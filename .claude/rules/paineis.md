@@ -52,7 +52,7 @@ Os nomes das etapas e dos valores são os do `GLOSSARY.md`.
   Fechamento, a faixa do ciclo na Início) ganha outro recorte (por contratante, por obra, por etapa) somando as
   MESMAS linhas que somam o total, pela mesma função de seleção (no Fechamento, no mesmo laço), nunca por uma
   consulta própria. O teste soma as partes e compara com o total em toda coluna (`test_fechamento._confere_soma`; na
-  Início, `test_api_diretoria.test_inicio_por_contratante_e_medido_fecham_com_as_outras_telas`). Motivo: consórcio, nota partilhada e nota paga em
+  Início, `test_api_diretoria.test_inicio_fecha_com_o_fechamento_e_o_resumo_das_medicoes`). Motivo: consórcio, nota partilhada e nota paga em
   parte já foram resolvidos na linha da medição; uma segunda conta chegaria a outro centavo.
 - **Lista nota a nota reaproveita as linhas do total.** A página que abre um total linha a linha lê as linhas da
   mesma função que monta o total (`fechamento._em_aberto_da_medicao`), e o teste compara as duas respostas: o total,

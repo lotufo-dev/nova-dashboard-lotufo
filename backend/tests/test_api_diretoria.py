@@ -82,11 +82,11 @@ def test_a_receber_para_quem_ve_o_fechamento_e_so_a_trava_sem_o_total_liberado(c
     assert client.get("/api/a-receber").status_code == 403
 
 
-def test_inicio_por_contratante_e_medido_fecham_com_as_outras_telas(client, monkeypatch):
-    """Issue #817: os dois blocos novos do Inicio, lidos pela diretoria nas rotas, fecham com o que ja' existia. O
-    ciclo por contratante soma, em cada etapa, o numero da faixa do ciclo; o a receber de cada contratante e' o da
-    pagina dele (a soma do a receber das obras dele na lista de Obras), e o total e' o a receber do Inicio; a serie
-    do medido em 12 meses e' a do Fechamento, competencia a competencia. Consorcio a 50% com centavo impar."""
+def test_inicio_fecha_com_o_fechamento_e_o_resumo_das_medicoes(client, monkeypatch):
+    """Decisao do dono de 30/11/2026: os numeros da Inicio, lidos pela diretoria nas rotas, sao os do Fechamento e do
+    Resumo das medicoes, na mesma competencia. O medido e as barras por contratante somam o medido do Fechamento; o
+    protocolado e a referencia dele sao o acumulado e a mesma altura do Resumo; cada mes das linhas e' o medido do
+    Fechamento e o protocolado acumulado do Resumo daquela competencia. Consorcio a 50% com centavo impar."""
     import datetime
     from app import cadastro_arquivos, tempo
     from tests.conftest import CADASTRO_EXEMPLO
@@ -111,34 +111,40 @@ def test_inicio_por_contratante_e_medido_fecham_com_as_outras_telas(client, monk
             nota_emitida_em="2026-10-02")                                                             # 150.002
     medicao(propria, 4, "2026-09", "protocolada", 70_007, protocolo="2026-10-08")
     medicao(propria, 5, "2025-12", "recebida", 20_001)
+    medicao(propria, 6, "2026-08", "protocolada", 10_001, protocolo="2026-09-10")   # ate' 15/09: na mesma altura
     c.commit(); c.close()
     _login(client, "dir5@exemplo.com.br")
     p = client.get("/api/inicio/painel").json()
     f = client.get("/api/fechamento").json()
-    obras = [o for o in client.get("/api/contratos").json()]
-
-    faixa = {e["etapa"]: e["valor_centavos"] for e in p["ciclo"]}
-    linhas = p["ciclo_por_contratante"]
-    assert (faixa["em_analise"], faixa["boletim"], faixa["nota"], faixa["protocolado"]) == (100_002, 0, 150_002, 70_007)
-    for etapa in ("em_analise", "boletim", "nota", "protocolado"):
-        assert sum(x[f"{etapa}_centavos"] for x in linhas) == faixa[etapa], etapa
-    assert p["a_receber"]["liberado"] is True
-    assert sum(x["a_receber_centavos"] for x in linhas) == p["a_receber"]["valor_centavos"] == 70_007
-    assert p["a_receber"]["valor_centavos"] == sum(o["posicao"]["a_receber_centavos"] for o in obras)
-    # o orgao do exemplo e' da familia SINFRA: uma linha, com a chave da pagina do contratante da lista de Obras
-    assert [(x["contratante"], x["chave"]) for x in linhas] == [("SINFRA", "sinfra")]
-    assert {o["contratante_chave"] for o in obras if o["id"] in (propria, consorcio)} == {"sinfra"}
-    # o a receber da linha e' o numero que a pagina do contratante mostra como "A receber": a soma das obras dele
-    for x in linhas:
-        assert x["a_receber_centavos"] == sum(o["posicao"]["a_receber_centavos"] for o in obras
-                                              if o["contratante_chave"] == x["chave"]), x["contratante"]
-
+    r = client.get("/api/resumo-medicoes").json()
     do_fechamento = {m["competencia"]: m["medido_centavos"] for m in f["meses"]}
-    serie = {x["competencia"]: x["valor_centavos"] for x in p["medido_12m"]}
-    assert list(serie) == [f"2025-{m:02d}" for m in (10, 11, 12)] + [f"2026-{m:02d}" for m in range(1, 10)]
-    assert serie == {comp: do_fechamento.get(comp, 0) for comp in serie}
-    assert (serie["2026-09"], serie["2026-08"], serie["2025-12"]) == (100_002 + 70_007, 150_002, 20_001)
-    assert sum(serie.values()) == sum(do_fechamento.values()) == f["por_ano"]["2025"]["medido_centavos"] + f["por_ano"]["2026"]["medido_centavos"]
+
+    assert p["competencia"] == r["mes"] == "2026-09"
+    assert p["medido"]["valor_centavos"] == r["medido"]["valor_centavos"] == do_fechamento["2026-09"] == 100_002 + 70_007
+    assert p["medido"]["anterior"] == {"competencia": "2026-08", "valor_centavos": do_fechamento["2026-08"]}
+    assert do_fechamento["2026-08"] == 150_002 + 10_001
+    # as barras somam o medido; as duas obras do exemplo sao da SINFRA, uma barra so'
+    assert [(x["contratante"], x["chave"], x["valor_centavos"]) for x in p["por_contratante"]] == [
+        ("SINFRA", "sinfra", 170_009)]
+    assert sum(x["valor_centavos"] for x in p["por_contratante"]) == p["medido"]["valor_centavos"]
+    # o protocolado e' o acumulado do Resumo; a referencia, a mesma altura (a do mes 08 protocolada em 10/09)
+    assert p["protocolado"] == {"valor_centavos": r["protocolado_acumulado_centavos"],
+                                "anterior": {"competencia": "2026-08", "ate": r["mesma_altura"]["ate"],
+                                             "valor_centavos": r["mesma_altura"]["protocolado_acumulado_centavos"]}}
+    assert (p["protocolado"]["valor_centavos"], p["protocolado"]["anterior"]["valor_centavos"]) == (70_007, 10_001)
+    etapas = {e["etapa"]: e["valor_centavos"] for e in r["etapas"]}
+    assert p["etapas"] == {"em_analise_centavos": etapas["em_analise"], "boletim_centavos": etapas["boletim"],
+                           "protocolado_centavos": 70_007}
+    assert p["etapas"]["em_analise_centavos"] == 100_002
+    # as linhas: o medido do Fechamento e o protocolado acumulado do Resumo de cada competencia
+    assert [m["competencia"] for m in p["meses"]] == [f"2025-{m:02d}" for m in (10, 11, 12)] + [f"2026-{m:02d}" for m in range(1, 10)]
+    for m in p["meses"]:
+        assert m["medido_centavos"] == do_fechamento.get(m["competencia"], 0), m["competencia"]
+    for m in p["meses"][-2:] + [p["meses"][2]]:
+        resumo = client.get(f"/api/resumo-medicoes?mes={m['competencia']}").json()
+        assert (m["medido_centavos"], m["protocolado_centavos"]) == (
+            resumo["medido"]["valor_centavos"], resumo["protocolado_acumulado_centavos"]), m["competencia"]
+    assert (p["meses"][2]["medido_centavos"], p["meses"][2]["protocolado_centavos"]) == (20_001, 20_001)   # 12/2025
 
 
 def test_custo_da_obra_vazio_sem_cadastro_404_inexistente_e_403_sem_ver_paineis(client, monkeypatch):
@@ -211,8 +217,8 @@ def test_custo_da_obra_com_planilha_sem_item_lida_pelos_titulos_do_cadastro(clie
 
 
 def test_nota_desconsiderada_some_das_rotas_sem_marca_e_aparece_so_na_auditoria(client):
-    """Issue #638: depois de `desconsiderar_nf`, a lista de Obras (a receber), o Fechamento (notas sem medicao), o
-    Inicio e a reconciliacao deixam
+    """Issue #638: depois de `desconsiderar_nf`, a lista de Obras (a receber), o Fechamento (notas sem medicao) e a
+    reconciliacao deixam
     de contar a nota, ao centavo, e nenhuma dessas respostas fala da correcao; a auditoria do admin traz o evento com
     o motivo e a fonte. `reconsiderar_nf` devolve os numeros e a auditoria fica com os dois eventos."""
     import datetime
@@ -245,18 +251,18 @@ def test_nota_desconsiderada_some_das_rotas_sem_marca_e_aparece_so_na_auditoria(
         assert all(v.status_code == 200 for v in rotas.values()), {r: v.status_code for r, v in rotas.items()}
         j = {r: v.json() for r, v in rotas.items()}
         a_receber = sum(o["posicao"]["a_receber_centavos"] or 0 for o in j["/api/contratos"])
+        # 30/11/2026: o a receber saiu da Inicio; a conta segue na lista de Obras (o primeiro numero)
         numeros = (a_receber, j["/api/fechamento"]["notas_sem_medicao"]["em_aberto_centavos"],
-                   j["/api/inicio/painel"]["a_receber"]["valor_centavos"],
                    sorted(n["numero"] for n in j["/api/rm/reconciliacao"]["nfs_sem_medicao"]),
                    j["/api/rm/reconciliacao"]["totais"]["nfs_sem_medicao"], j["/api/inicio"]["avisos"])
         return numeros, json.dumps(j, ensure_ascii=False).lower()
     antes, _ = retrato()
-    assert antes[3] == ["961", "962"]
+    assert antes[2] == ["961", "962"]
     correcao_medicoes.executar(c, 1, [{"operacao": "desconsiderar_nf", "nf": 961, "motivo": "cancelada na prefeitura",
                                        "fonte": "comprovante da prefeitura"}], ensaio=False)
     depois, texto = retrato()
-    assert depois[0] == antes[0] - 930_001 and depois[1] == antes[1] - 1_000_001 and depois[2] == antes[2] - 930_001
-    assert depois[3] == ["962"] and depois[4] == antes[4] - 1 and depois[5] == antes[5]
+    assert depois[0] == antes[0] - 930_001 and depois[1] == antes[1] - 1_000_001
+    assert depois[2] == ["962"] and depois[3] == antes[3] - 1 and depois[4] == antes[4]
     # nenhuma resposta traz a marca, o motivo ou a fonte (a coluna vem nula nas outras notas da reconciliacao)
     assert '"desconsiderada_em": "' not in texto and "desconsiderada_em" not in texto.replace('"desconsiderada_em": null', "")
     assert "cancelada na prefeitura" not in texto and "comprovante da prefeitura" not in texto
@@ -274,7 +280,7 @@ def test_nota_desconsiderada_some_das_rotas_sem_marca_e_aparece_so_na_auditoria(
 def test_tipo_extra_do_cadastro_muda_o_a_receber_e_o_faturado_so_da_obra_que_o_declara(client, tmp_path):
     """docs/adr/0015, de ponta a ponta: o cadastro em arquivo (`tipos_cobranca_extras_rm: ['2.2.03']` na Obra Consorcio
     do `cadastro-exemplo/`) aplicado, as notas e os titulos trazidos pela sincronizacao com o RM, e os numeros que as
-    telas do redesenho mostram: Inicio (o a receber, na cota), lista de Obras (a receber na cota), cabecalho da obra (a
+    telas do redesenho mostram: lista de Obras (a receber na cota e o total delas), cabecalho da obra (a
     receber em valor cheio) e Fechamento (a nota em aberto sem medicao ligada, pelo bruto na cota, que sai da mesma
     lista do faturado do RM, `diretoria._notas_do_rm`). As telas A receber e Diretoria sairam na #748. Sem a chave, a
     nota 2.2.03 do consorcio esta' fora de tudo; com ela, entra so' na obra que a declara, e a 2.2.03 da Obra Propria
@@ -313,7 +319,8 @@ def test_tipo_extra_do_cadastro_muda_o_a_receber_e_o_faturado_so_da_obra_que_o_d
         obras = {o["id"]: o["posicao"]["a_receber_centavos"] for o in client.get("/api/contratos").json()
                  if o["id"] in (propria, consorcio)}          # a Obra Encerrada do exemplo nao entra nesta conta
         cheio = {cid: client.get(f"/api/contratos/{cid}/cabecalho").json()["a_receber_centavos"] for cid in (propria, consorcio)}
-        return {"total": client.get("/api/inicio/painel").json()["a_receber"]["valor_centavos"],
+        # 30/11/2026: o a receber saiu da Inicio; o total e' o da lista de Obras
+        return {"total": sum(obras.values()),
                 "sem_medicao": {x["contrato_id"]: x["valor_centavos"] for x in soltas["em_aberto"]},
                 "sem_medicao_total": soltas["em_aberto_centavos"], "obras": obras, "cheio": cheio}
     assert retrato() == {"total": 40_001, "sem_medicao": {propria: 40_001}, "sem_medicao_total": 40_001,

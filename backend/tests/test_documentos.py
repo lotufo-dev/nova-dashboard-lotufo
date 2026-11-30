@@ -157,7 +157,11 @@ def test_avisos_uma_linha_por_empresa_e_regularidade_do_mes(conn):
     assert "municipal vencida em 20/09/2026" in doc[0]["mensagem"] and "FGTS vence em 4 dias" in doc[0]["mensagem"]
     assert "estadual" in doc[0]["mensagem"]             # exigida no reajuste e nunca anexada
     assert doc[0]["data"] == "2026-09-20"               # A8: a validade que pesa primeiro (a vencida)
-    reg = [a for a in av if a["tipo"] == "regularidade_mes"]
+    # 30/11/2026 (Inicio, "Proximos vencimentos"): cada certidao que venceu ou vence, com a validade; a que falta
+    # (estadual) nao tem data e fica fora da lista
+    assert doc[0]["certidoes"] == [{"rotulo": "FGTS", "validade": "2026-09-27"},
+                                   {"rotulo": "municipal", "validade": "2026-09-20"}]
+    reg =[a for a in av if a["tipo"] == "regularidade_mes"]
     assert len(reg) == 1 and "07/2026" in reg[0]["mensagem"]
     assert [a for a in documentos.avisos(conn, D(2026, 9, 9)) if a["tipo"] == "regularidade_mes"] == []
 

@@ -989,3 +989,27 @@ def test_resumo_le_um_retrato_so_do_banco(conn, cenario, monkeypatch):
 def test_rota_exige_login(client):
     assert client.get("/api/resumo-medicoes").status_code == 401
     assert client.get("/api/resumo-medicoes.csv").status_code == 401
+
+
+def test_partes_das_competencias_sao_as_da_pagina_e_ja_protocolada_e_a_selecao_do_acumulado(conn, cenario):
+    """30/11/2026 (Inicio): `partes_das_competencias` le de uma vez as mesmas medicoes que a pagina monta para cada
+    competencia, e `ja_protocolada` e' a selecao do protocolado acumulado: somar as partes que ela aceita da' o acumulado
+    da pagina, hoje e na mesma altura; a parte que ela nao situa no dia de corte apaga a referencia."""
+    partes = resumo_medicoes.partes_das_competencias(conn, [MES, "2026-09", "2026-07"])
+    assert partes["2026-07"] == []
+    for mes in (MES, "2026-09"):
+        r = resumo_medicoes.resumo(conn, HOJE, mes=mes)
+        ids = sorted(i for g in r["grupos"] for x in g["linhas"] for i in x["medicao_ids"])
+        assert sorted(p["id"] for p in partes[mes]) == ids, mes
+        assert {e["etapa"]: e["valor_centavos"] for e in resumo_medicoes._por_etapa(partes[mes])} == {
+            e["etapa"]: e["valor_centavos"] for e in r["etapas"]}, mes
+        aceitas = [p for p in partes[mes] if resumo_medicoes.ja_protocolada(p, HOJE, HOJE)]
+        assert sum(p["valor_centavos"] or 0 for p in aceitas) == r["protocolado_acumulado_centavos"], mes
+    # outubro: so' a protocolada da Propria (99.999, o aprovado); a nota emitida da obra sem envio nao protocola
+    assert [p["id"] for p in partes[MES] if resumo_medicoes.ja_protocolada(p, HOJE, HOJE)] == [cenario["p12"]]
+    # em 16/10 a 5a da Parada (protocolada em 20/10) ainda nao estava; a recebida em 30/10 sem protocolo nao se situa
+    corte = datetime.date(2026, 10, 16)
+    assert resumo_medicoes.ja_protocolada(next(p for p in partes["2026-09"] if p["id"] == cenario["x5"]), corte, HOJE) is False
+    recebida = next(p for p in partes["2026-09"] if p["etapa"] == "recebido")
+    assert resumo_medicoes.ja_protocolada(recebida, corte, HOJE) is None
+    assert resumo_medicoes._protocolado_ate(partes["2026-09"], corte, HOJE) is None

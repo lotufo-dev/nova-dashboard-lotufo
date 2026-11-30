@@ -84,17 +84,16 @@ describe("App: os Avisos têm página própria (#805)", () => {
 });
 
 const PAINEL_MINIMO = {
-  hoje: "2026-10-28",
-  protocoladas: { obras_protocoladas: 0, obras_ativas: 0, ultima: null },
-  medido: { competencia: "2026-10", valor_centavos: 0 },
-  a_receber: { liberado: false, valor_centavos: null, mais_60_centavos: null },
-  ciclo: ["em_analise", "boletim", "nota", "protocolado", "recebido_mes"].map(
-    etapa => ({ etapa, valor_centavos: 0, quantidade: 0, mais_antigo_dias: null })),
-  recebido_12m: [],
-  previsao: Object.fromEntries(["neste_mes", "proximo_mes", "atrasado", "sem_previsao", "depois"].map(
-    k => [k, { valor_centavos: 0, quantidade: 0 }])),
-  notas_mes: { mes: "2026-10", valor_centavos: 0, notas: 0, obras: 0 },
-  ciclo_por_contratante: [], medido_12m: [],       // #817: os blocos novos da Inicio
+  hoje: "2026-10-28", competencia: "2026-09",
+  medido: { valor_centavos: 0, anterior: null },
+  protocolado: { valor_centavos: 0, anterior: null },
+  por_contratante: [],
+  obras: { protocoladas: 0, ativas: 0, percentual_por_mil: null },
+  etapas: { em_analise_centavos: 0, boletim_centavos: 0, protocolado_centavos: 0 },
+  meses: Array.from({ length: 12 }, (_, i) => ({ competencia: `${i < 3 ? 2025 : 2026}-${String((i + 9) % 12 + 1).padStart(2, "0")}`,
+    medido_centavos: 0, protocolado_centavos: 0 })),
+  vencimentos: { itens: [], total: 0, na_tela: 6, grupos: ["reajuste", "prazo", "certidao", "garantia"].map(id => ({ id, rotulo: id, quantidade: 0 })),
+    limites: { critico_ate_dias: 15, breve_ate_dias: 45 } },
 };
 
 describe("App: a tela SIGA", () => {
@@ -137,7 +136,7 @@ describe("App: a tela SIGA", () => {
     entrar("engenharia", ["editar_cadastros", "ver_paineis"]);
     window.history.replaceState(null, "", "/siga");
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite)/ });      // o Início carregou
+    await screen.findByRole("heading", { level: 1, name: "Início" });      // o Início carregou
     await screen.findByRole("navigation", { name: "Navegação principal" });
     expect(within(screen.getByRole("navigation", { name: "Navegação principal" })).queryByRole("link", { name: "SIGA" })).toBeNull();
     expect(window.location.pathname).toBe("/inicio");
@@ -261,7 +260,7 @@ describe("App: a área Licitações (#908)", () => {
     entrar("engenharia", permissoesDe("engenharia"));
     window.history.replaceState(null, "", url);
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite)/ });      // o Início carregou
+    await screen.findByRole("heading", { level: 1, name: "Início" });      // o Início carregou
     expect(window.location.pathname).toBe("/inicio");
     expect(trilho().queryByRole("link", { name: "Triagem" })).toBeNull();
     expect(trilho().queryByRole("link", { name: "Favoritas" })).toBeNull();
@@ -273,7 +272,7 @@ describe("App: a área Licitações (#908)", () => {
     entrar("diretoria", permissoesDe("diretoria"));
     window.history.replaceState(null, "", "/licitacoes");
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite)/ });
+    await screen.findByRole("heading", { level: 1, name: "Início" });
     expect(window.location.pathname).toBe("/inicio");
     expect(api.mock.calls.some(c => String(c[0]).startsWith("/api/licitacoes"))).toBe(false);
   });
@@ -299,7 +298,7 @@ describe("App: instalação não autorizada", () => {
     subir("nao-autorizada");
     window.history.replaceState(null, "", "/inicio");
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite)/ });
+    await screen.findByRole("heading", { level: 1, name: "Início" });
     expect((await screen.findByRole("alert")).textContent).toBe(FAIXA);
   });
 
@@ -325,7 +324,7 @@ describe("App: instalação não autorizada", () => {
       });
       window.history.replaceState(null, "", "/inicio");
       render(<App />);
-      await screen.findByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite)/ });
+      await screen.findByRole("heading", { level: 1, name: "Início" });
       expect(screen.queryByText(FAIXA)).toBeNull();
       falhar = false;
       await act(async () => { vi.advanceTimersByTime(5 * 60_000); });
@@ -340,7 +339,7 @@ describe("App: instalação não autorizada", () => {
       subir(instalacao);
       window.history.replaceState(null, "", "/inicio");
       render(<App />);
-      await screen.findByRole("heading", { level: 1, name: /^(Bom dia|Boa tarde|Boa noite)/ });
+      await screen.findByRole("heading", { level: 1, name: "Início" });
       expect(api).toHaveBeenCalledWith("/api/health");
       expect(screen.queryByText(FAIXA)).toBeNull();
       cleanup(); api.mockReset();
@@ -770,7 +769,6 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
   });
 
   it.each([
-    ["/inicio", ["Painel", "Início"]],
     ["/resumo-medicoes", ["Medições", "Resumo das medições"]],
     ["/obras", ["Obras"]],
     ["/fechamento", ["Financeiro", "Fechamento"]],
@@ -787,10 +785,10 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     await screen.findByRole("navigation", { name: "Navegação principal" });
     await waitFor(() => expect(trechos()).toEqual(esperado));
     expect(screen.getAllByRole("navigation", { name: "Você está em" })).toHaveLength(1);
-    // o trecho da página é o título da barra (o h1); onde a página tem o dela (o Início e Obras) ele fica na letra dos
-    // outros trechos, sem a classe do título (19/11/2026)
+    // o trecho da página é o título da barra (o h1); onde a página tem o dela (Obras) ele fica na letra dos outros
+    // trechos, sem a classe do título (19/11/2026). O Início saiu desta lista: ele tem a casca da identidade TA, sem caminho.
     const titulo = topo().querySelector(".caminho__trecho--titulo");
-    if (url === "/inicio" || url === "/obras") {
+    if (url === "/obras") {
       expect(titulo).toBeNull();
     } else {
       expect(titulo!.textContent).toBe(esperado[esperado.length - 1] === "Usuários" ? "Administração" : esperado[esperado.length - 1]);
@@ -808,5 +806,43 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     expect([...nav.querySelectorAll(".menu__area--acesa .menu__area-nome")].map(n => n.textContent)).toEqual(["Sistema"]);
     // a diretoria não ganhou nada da área Sistema além da própria conta
     expect(within(within(nav).getByRole("list", { name: "Sistema" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Minha conta"]);
+  });
+});
+
+// Identidade TA (docs/adr/0019): o Início é a única rota na casca nova; as demais seguem na casca antiga.
+describe("App: a casca da identidade TA só no Início", () => {
+  const entrar = () => api.mockImplementation(async (caminho: string) => {
+    if (caminho === "/api/auth/eu") return { id: 1, nome: "Usuário Exemplo", email: "u@lotufo.com", perfil: "engenharia", permissoes: permissoesDe("engenharia"), csrf: "x" };
+    if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
+    return [];
+  });
+  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("o Início abre dentro da casca nova, com o menu, a busca, o sino e a conta, e sem o caminho da casca antiga", async () => {
+    entrar();
+    window.history.replaceState(null, "", "/inicio");
+    const { container } = render(<App />);
+    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
+    const raiz = container.querySelector(".ta")!;
+    expect(raiz.getAttribute("data-identidade")).toBe("ta");
+    expect(raiz.contains(nav)).toBe(true);
+    expect(container.querySelector(".casca")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Você está em" })).toBeNull();
+    expect(within(nav).getByRole("link", { name: "Início" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Pular para o conteúdo" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ir para os avisos" }).getAttribute("href")).toBe("/avisos");
+    expect(screen.getByRole("button", { name: "Buscar" })).toBeTruthy();       // sem matchMedia a janela conta como estreita
+    expect(raiz.contains(screen.getByRole("main"))).toBe(true);
+    expect(screen.getByRole("main").id).toBe("conteudo");
+  });
+
+  it("outra rota fica na casca antiga, sem a raiz .ta", async () => {
+    entrar();
+    window.history.replaceState(null, "", "/avisos");
+    const { container } = render(<App />);
+    expect(await screen.findByRole("navigation", { name: "Você está em" })).toBeTruthy();
+    expect(container.querySelector(".casca")).not.toBeNull();
+    expect(container.querySelector(".ta")).toBeNull();
+    expect(container.querySelector("[data-identidade]")).toBeNull();
   });
 });

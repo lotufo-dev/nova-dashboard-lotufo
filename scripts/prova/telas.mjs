@@ -32,7 +32,7 @@
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, espelhoEnviadoPorFora, espelhoGerado, falha,
-         fechamentoComValores, fichaComNecessario, inicioComAParte, inicioComVariacoes, semAvisoDePrazo,
+         fechamentoComValores, fichaComNecessario, inicioSimulado, semAvisoDePrazo,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, reconciliacaoComBaixados,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
@@ -43,8 +43,6 @@ import { fechamentoEmAbas } from "./simulados.mjs";   // #815: em linha propria,
 import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mjs";
 import { cabecalhoDeNomeLongo } from "./simulados.mjs";
 import { aReceberComNotas } from "./simulados.mjs";   // #816: em linha propria, para nao mexer nas listas de cima
-// issue #817 (reestrutura 5c): a Inicio com o ciclo por contratante e o medido em 12 meses
-import { inicioPorContratante, inicioSemCiclo } from "./simulados.mjs";
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
 import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os estados do login (ESTADOS_DO_LOGIN)
@@ -52,8 +50,9 @@ import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os
 export const PERFIS = ["admin", "engenharia", "diretoria"];
 export const LARGURAS = [1440, 1024, 390];
 
-// Os links do menu lateral (`frontend/src/Casca.tsx`): mudou a casca, muda aqui.
-export const MENU = "nav.menu a.menu__item";
+// Os links do menu lateral (`frontend/src/Casca.tsx`; na Inicio, `CascaNova.tsx`): mudou a casca, muda aqui. O perfil entra pela
+// Inicio, que ja' e' da casca nova; as outras telas seguem na antiga ate' migrarem.
+export const MENU = "nav.menu a.menu__item, .ta-lateral a.ta-item, .ta-lateral a.ta-subitem";
 
 const TODOS = PERFIS;
 const OPERA = ["admin", "engenharia"];        // quem lanca medicao e envia e-mail
@@ -146,23 +145,22 @@ const comResumo = opcoes => [{ caminho: /^\/api\/resumo-medicoes$/, ajustar: res
 
 export const TELAS = [
   // ---- Inicio
-  { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".ini" },
+  { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".ta-inicio .ta-grafico--area" },
   { rota: "inicio", id: "inicio-erro", caminho: "/inicio", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/inicio\/painel$/) },
-  { rota: "inicio", id: "inicio-avisos-erro", caminho: "/inicio", perfis: SO_ADMIN, espera: ".ini-avisos [role=alert]", erro: true,
-    simular: falha(/^\/api\/inicio$/) },
-  // o a receber antigo e o sem atualizacao do RM, na linha a' parte do painel do ciclo (docs/adr/0006)
-  { rota: "inicio", id: "inicio-a-parte", caminho: "/inicio", perfis: ["diretoria"], espera: ".ini-ciclo .em-aberto-a-parte",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioComAParte }] },
-  // as familias de valor (#805): os dois numeros do alto com a variacao contra as referencias (subiu, caiu e estavel)
-  { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".ini-numero__variacoes .variacao",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioComVariacoes }] },
-  // o que faltava apresentar a' diretoria (#817): o ciclo aberto por contratante e o medido em 12 meses, com o volume
-  // que o cadastro de exemplo nao tem; e a mesma tela sem nada no ciclo
-  { rota: "inicio", id: "inicio-por-contratante", caminho: "/inicio", perfis: TODOS, espera: ".ini-orgaos table tfoot",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioPorContratante }] },
-  { rota: "inicio", id: "inicio-sem-ciclo", caminho: "/inicio", perfis: ["diretoria"], espera: ".ini-orgaos .ini-vazio",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioSemCiclo }] },
+  // a Inicio na identidade TA (docs/adr/0019), com respostas inteiras no formato do contrato (ver simulados.mjs): os dois
+  // selos de variacao (o medido sobe, o protocolado cai), nada medido, seis vencimentos nos tres tons com um vencido, e
+  // sete contratantes (cinco barras e "Outros")
+  { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".ta-metrica__linha .ta-selo--ruim",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ prototipo: true }) }] },
+  { rota: "inicio", id: "inicio-vazio", caminho: "/inicio", perfis: ["diretoria"], espera: ".ta-cartao .ta-vazio",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vazio: true }) }] },
+  // oito linhas, seis na tela: "Ver todos" abre as outras duas na propria tabela
+  { rota: "inicio", id: "inicio-vencimentos", caminho: "/inicio", perfis: TODOS, antes: ".ta-venc tbody tr:nth-child(6)",
+    espera: ".ta-venc tbody tr:nth-child(8)", passos: [{ clicar: ".ta-botoes > button.ta-btn-contorno[aria-expanded=false]" }],
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vencimentosMais: 2 }) }] },
+  { rota: "inicio", id: "inicio-outros", caminho: "/inicio", perfis: TODOS, espera: ".ta-grafico--barras svg",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ barras: 7 }) }] },
   // a ultima rede: uma resposta que a tela nao sabe desenhar derruba o desenho e aparece "A tela parou de responder"
   { rota: "inicio", id: "tela-parou", caminho: "/inicio", perfis: TODOS, espera: ".falha", parou: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: RESPOSTA_QUE_QUEBRA }] },
@@ -514,9 +512,9 @@ export const TELAS = [
   // icones, com o fio entre as areas) e o abre por cima da tela no celular (onde ele nasce recolhido). No computador a
   // escolha fica guardada no navegador: a segunda tela desfaz o clique, e as telas seguintes voltam ao menu aberto.
   // As duas ficam JUNTAS e nesta ordem.
-  { rota: "inicio", id: "menu-alternado", caminho: "/inicio", perfis: TODOS, antes: ".ini", espera: "nav.menu .menu__recolher",
+  { rota: "avisos", id: "menu-alternado", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: "nav.menu .menu__recolher",
     passos: [{ clicar: "nav.menu .menu__recolher" }] },
-  { rota: "inicio", id: "menu-de-volta", caminho: "/inicio", perfis: TODOS, antes: ".ini", espera: "nav.menu .menu__recolher",
+  { rota: "avisos", id: "menu-de-volta", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: "nav.menu .menu__recolher",
     passos: [{ clicar: "nav.menu .menu__recolher" }] },
   // o caminho com os cinco trechos e nomes compridos (o contratante por extenso, a obra de nome longo): a barra do
   // topo quebra em linhas em vez de cortar ou de alargar a pagina
@@ -528,12 +526,12 @@ export const TELAS = [
   // cima dela: o primeiro passo clica o que estiver a' vista (a lupa ou o proprio campo). Os resultados abrem por cima
   // da pagina. A diretoria entra com o servidor de verdade: o recorte do perfil e' dele (desde a #829 ela tem `ver_siga`
   // e recebe o grupo Processos; o perfil sem a permissao e' coberto pelo teste do servidor, test_api_busca.py).
-  { rota: "inicio", id: "busca-fechada", caminho: "/inicio", perfis: TODOS, antes: ".ini", espera: ".topo .busca" },
-  { rota: "inicio", id: "busca-resultados", caminho: "/inicio", perfis: OPERA, antes: ".ini", espera: ".busca__opcao",
+  { rota: "avisos", id: "busca-fechada", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: ".topo .busca" },
+  { rota: "avisos", id: "busca-resultados", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".busca__opcao",
     simular: [{ caminho: /^\/api\/busca$/, corpo: BUSCA_CHEIA }], passos: abrirBusca("15") },
-  { rota: "inicio", id: "busca-sem-resultado", caminho: "/inicio", perfis: OPERA, antes: ".ini", espera: ".busca__vazio",
+  { rota: "avisos", id: "busca-sem-resultado", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".busca__vazio",
     simular: [{ caminho: /^\/api\/busca$/, corpo: BUSCA_VAZIA }], passos: abrirBusca("xyzw") },
-  { rota: "inicio", id: "busca-diretoria", caminho: "/inicio", perfis: ["diretoria"], antes: ".ini", espera: ".busca__opcao",
+  { rota: "avisos", id: "busca-diretoria", caminho: "/avisos", perfis: ["diretoria"], antes: "#conteudo", espera: ".busca__opcao",
     passos: abrirBusca("1") },
   // ---- As abas Medicoes, A receber e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
   // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
@@ -604,7 +602,7 @@ export const TELAS = [
     simular: comTriagem({ atrasada: true }) },
   { rota: "licitacoes", id: "licitacoes-erro", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/licitacoes\/triagem$/) },
-  { rota: "licitacoes", id: "licitacoes-sem-permissao", caminho: "/licitacoes", destino: "/inicio", perfis: SEM_LICITACOES, espera: ".ini" },
+  { rota: "licitacoes", id: "licitacoes-sem-permissao", caminho: "/licitacoes", destino: "/inicio", perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
     espera: ".lic .lic-leitura .aviso" },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-dados", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
@@ -618,7 +616,7 @@ export const TELAS = [
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-erro", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/favoritas$/) },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-sem-permissao", caminho: "/licitacoes/favoritas", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
 
   // ---- Licitacoes, fatia 2 da #906: decidir pela tela, o quadro, o calendario e a linha da Inicio. No banco da prova
   // o corte nao foi feito (as decisoes sao do radar): com o servidor de verdade as paginas abrem sem botao, o quadro
@@ -654,7 +652,7 @@ export const TELAS = [
   { rota: "licitacoes-favoritas", id: "licitacoes-quadro-dados", caminho: "/licitacoes/favoritas/quadro", perfis: VE_LICITACOES,
     espera: ".lic .lic-quadro .lic-cartao", simular: comFavoritas() },
   { rota: "licitacoes-favoritas", id: "licitacoes-quadro-sem-permissao", caminho: "/licitacoes/favoritas/quadro", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
     espera: ".lic .lic-cal .vazio" },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-dados", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
@@ -664,7 +662,7 @@ export const TELAS = [
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-erro", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/calendario$/) },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-sem-permissao", caminho: "/licitacoes/favoritas/calendario", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   // ---- Licitacoes, fatia 3 da #906: Todas e Grande vulto. Com o servidor de verdade, a lista vazia (o banco da prova
   // nunca recebeu leitura do radar). Simulados: com dados (antes e depois do corte), filtrada, sem resultado para o filtro,
   // vazia com a leitura atrasada e a falha de leitura; a vista de grande vulto com dados e vazia.
@@ -686,9 +684,9 @@ export const TELAS = [
   { rota: "licitacoes-todas", id: "licitacoes-grande-vulto-vazia", caminho: "/licitacoes/grande-vulto", perfis: VE_LICITACOES,
     espera: ".lic .lic-bloco .vazio", simular: comTodas({ vista: "grande-vulto", vazia: true }) },
   { rota: "licitacoes-todas", id: "licitacoes-todas-sem-permissao", caminho: "/licitacoes/todas", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-todas", id: "licitacoes-grande-vulto-sem-permissao", caminho: "/licitacoes/grande-vulto", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   // ---- Licitacoes, fatia 4 da #906: Fontes e Resultados. Com o servidor de verdade, sem leitura do radar: as tres
   // linhas curtas e o "ainda não mandou resultados". Simulados: com dados (antes e depois do corte, com os respondidos
   // abertos), vazia, falha de leitura; os resultados com o quadro.
@@ -705,7 +703,7 @@ export const TELAS = [
   { rota: "licitacoes-fontes", id: "licitacoes-fontes-erro", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/fontes$/) },
   { rota: "licitacoes-fontes", id: "licitacoes-fontes-sem-permissao", caminho: "/licitacoes/fontes", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: ".lic .lic-bloco .vazio" },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-dados", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
@@ -719,11 +717,7 @@ export const TELAS = [
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-erro", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/resultados$/) },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-sem-permissao", caminho: "/licitacoes/resultados", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
-  { rota: "inicio", id: "inicio-licitacoes", caminho: "/inicio", perfis: VE_LICITACOES, espera: ".ini-licitacoes .ini-aviso",
-    simular: [{ caminho: /^\/api\/licitacoes\/resumo$/, corpo: resumoDasLicitacoes() }] },
-  { rota: "inicio", id: "inicio-licitacoes-atrasada", caminho: "/inicio", perfis: VE_LICITACOES, espera: ".ini-licitacoes .aviso",
-    simular: [{ caminho: /^\/api\/licitacoes\/resumo$/, corpo: resumoDasLicitacoes({ atrasada: true }) }] },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
 ];
 
 // Rotas do roteador que a prova nao abre, cada uma com o motivo.
@@ -782,7 +776,6 @@ import { medicaoComProtocoloNovo, SIGA_ENCERRAMENTO } from "./simulados.mjs";
 // ---- Licitacoes (#908 e fatia 2 da #906): quem tem `ver_licitacoes` e as respostas simuladas das paginas (ver simulados.mjs)
 import {
   licitacaoAnalisada, licitacoesCalendario, licitacoesFavoritas, licitacoesFontes, licitacoesResultados, licitacoesTodas, licitacoesTriagem,
-  resumoDasLicitacoes,
 } from "./simulados.mjs";
 
 function comFontes(opcoes) {

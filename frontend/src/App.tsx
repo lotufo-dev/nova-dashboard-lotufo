@@ -3,6 +3,7 @@ import Admin from "./Admin";
 import { api, setCsrf } from "./api";
 import AReceber from "./AReceber";
 import { BarraSuperior, Trilho } from "./Casca";
+import CascaNova from "./CascaNova";
 import DocumentosCertidoes from "./DocumentosCertidoes";
 import DocumentosEmpresa from "./DocumentosEmpresa";
 import DocumentosGarantias from "./DocumentosGarantias";
@@ -142,6 +143,20 @@ export default function App() {
   const tituloProprio = ehDetalhe(rota) || rota.tela === "inicio" || rota.tela === "obras" || rota.tela === "contratante"
     || (rota.tela === "siga" && /^\d+$/.test(busca.processo ?? ""));   // o historico do processo tem o h1 dele
 
+  // O Inicio e' a unica tela na identidade TA (docs/adr/0019): a casca nova, com o mesmo <main id="conteudo"> e o que
+  // a casca antiga deixa em volta (aviso de resposta do orgao, faixa de instalacao). As outras rotas seguem na antiga.
+  if (rota.tela === "inicio") {
+    return (
+      <>
+        <CascaNova usuario={usuario} marcado={itemDe(rota, usuario.perfil)} ir={ir}>
+          <Inicio ir={ir} />
+        </CascaNova>
+        {usuario.perfil !== "diretoria" && <AvisoRespostas ir={ir} />}
+        {faixa}
+      </>
+    );
+  }
+
   return (
     <div className="casca">
       {/* Primeira parada de Tab: pula o trilho e a barra (menu, conta) direto para a tela. So' move o foco: a
@@ -155,7 +170,6 @@ export default function App() {
       <div className="coluna">
         <BarraSuperior rota={rota} busca={busca} origem={origem} ehH1={!tituloProprio} usuario={usuario} ir={ir} />
         <main className="principal" id="conteudo" tabIndex={-1}>
-          {rota.tela === "inicio" && <div className="pagina"><Inicio usuario={usuario} ir={ir} /></div>}
           {rota.tela === "medicoes" && <MedicoesPagina usuario={usuario} aba={rota.aba} busca={busca} />}
           {/* a diretoria le o SIGA sem botao de escrita: o servidor nega a ela toda rota que grava (#829) */}
           {rota.tela === "siga" && pode(usuario, "ver_siga") && <SigaPagina busca={busca} podeEditar={pode(usuario, "editar_cadastros")} />}

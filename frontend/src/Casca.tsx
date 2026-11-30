@@ -148,7 +148,7 @@ function iniciais(nome: string): string {
 /** Botao da conta, a' direita da barra: abre no clique (ou Enter/Espaco, que o <button> ja' da'), fecha com Esc
  *  (o foco volta ao botao) e com clique fora. Padrao de "disclosure" (aria-expanded), nao role=menu: sao dois
  *  destinos comuns, e um menu ARIA prometeria setas que nao fazem falta aqui. */
-function Conta({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
+export function Conta({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
   const [aberto, setAberto] = useState(false);
   const [saindo, setSaindo] = useState(false);
   const [erro, setErro] = useState("");

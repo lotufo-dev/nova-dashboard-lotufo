@@ -520,7 +520,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
         e = entidades.detalhe(conn, eid)
         if e is None or not e["ativo"]:
             continue
-        partes, grave, validades = [], False, []
+        partes, grave, validades, por_certidao = [], False, [], []
         for t in sorted(cert[eid].values(), key=lambda t: TIPOS.index(t["chave"]) if t["chave"] in TIPOS else 99):
             s = situacao(conn, eid, t, hoje)
             rot = ROTULO.get(t["chave"], t["nome"])
@@ -528,6 +528,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                 partes.append(f"{rot} vencida em {_br(s['certidao']['validade'])}")
                 grave = True
                 validades.append(s["certidao"]["validade"])
+                por_certidao.append({"rotulo": rot, "validade": s["certidao"]["validade"][:10]})
             elif s["situacao"] == "faltando":
                 partes.append(f"{rot} sem certidão")
                 grave = True
@@ -535,6 +536,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                 partes.append(f"{rot} vence hoje" if s["dias"] == 0 else
                               f"{rot} vence em {texto.dias(s['dias'])}")
                 validades.append(s["certidao"]["validade"])
+                por_certidao.append({"rotulo": rot, "validade": s["certidao"]["validade"][:10]})
         if partes:
             # D10 (o dono, 2026-09-26): certidao vencida ou faltando e' CRITICO, no aviso e na tela
             # (a matriz de Documentos e o checklist ja' a mostram em vermelho, como pendencia que trava).
@@ -543,7 +545,10 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
             out.append({"tipo": "documentos_empresa", "nivel": "critico" if grave else "atencao",
                         "entidade_id": eid, "entidade": _nome(e), "contrato_id": contrato_de[eid],
                         "mensagem": f"{_nome(e)}: {'; '.join(partes)}",
-                        "data": min(validades)[:10] if validades else None})
+                        "data": min(validades)[:10] if validades else None,
+                        # 30/11/2026 (Inicio, "Proximos vencimentos"): cada certidao que venceu ou vence, com a validade
+                        # dela, para a tabela abrir uma linha por certidao (as que faltam nao tem data e ficam fora)
+                        "certidoes": por_certidao})
     if hoje.day >= DIA_REGULARIDADE:
         for eid in sorted(regs):
             s = situacao_regularidade(conn, eid, hoje)

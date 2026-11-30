@@ -508,6 +508,20 @@ def test_link_colado_na_medicao_nao_cede_ao_processo_da_nota(conn):
     assert _ligados(conn) == [("SINFRA-PRO-2026/00111", 7, 31), ("SINFRA-PRO-2026/00222", None, None)]
 
 
+def test_aviso_do_siga_nao_entra_nos_proximos_vencimentos_da_inicio(conn):
+    """30/11/2026 (Inicio, "Proximos vencimentos"): o processo parado no SIGA e' aviso da fila de quem le o SIGA, nao
+    vencimento. Com o aviso de verdade na fila, ele nao aparece nas linhas nem na contagem dos grupos; a Inicio e' a
+    mesma para todo perfil."""
+    from app import avisos, inicio
+    _protocolo_enviado(conn, "SINFRA-PRO-2026/00001")
+    siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 11), _leitura(numero="SINFRA-PRO-2026/00001")[:1])
+    hoje = datetime.date(2026, 11, 12)
+    assert "siga_parado" in [a["tipo"] for a in avisos.listar(conn, hoje, publico="todos")]
+    v = inicio.painel(conn, hoje)["vencimentos"]
+    assert not [x for x in v["itens"] if x["tipo"].startswith("siga")]
+    assert sum(g["quantidade"] for g in v["grupos"]) == v["total"] == len(v["itens"])
+
+
 def test_aviso_de_processo_parado_conta_os_dias_sem_movimentacao_da_tela(conn):
     # #840: o aviso conta os mesmos dias da coluna "Dias sem movimentação" (nao o tempo no setor, #650); Marcacao e
     # Anotacao depois da ultima movimentacao nao recomecam a conta

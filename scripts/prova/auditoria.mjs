@@ -3,7 +3,8 @@
 //
 // Acha: texto cortado por uma caixa; texto fora da vista (passa da borda da janela sem caixa que role); um texto
 // por cima de outro; letra fora da familia ou dos tamanhos das variaveis de `frontend/src/tokens.css`; e canto
-// arredondado (a fundacao so' tem o avatar redondo). Texto com reticencias e' corte de proposito e sai a parte.
+// arredondado (a fundacao so' tem o avatar redondo). A tela na identidade TA (raiz com `data-identidade="ta"`, docs/adr/0019)
+// e' auditada pela escala dela: Outfit, os tamanhos e os raios de `frontend/src/ta-tokens.css`. Texto com reticencias e' corte de proposito e sai a parte.
 // Com uma janela aberta (<dialog>), olha so' a janela: o resto esta' atras do veu.
 
 // Os tamanhos de letra de `tokens.css` em px (1rem = 16): mini, meta, corpo, titulo de bloco e valor menor, marca,
@@ -12,11 +13,18 @@
 const TAMANHOS = [12, 14, 16, 19.2, 22, 23.04, 27.648, 33.184];
 const FAMILIAS = ["Archivo", "Barlow Condensed", "Barlow Semi Condensed"];
 // seletores cujo tamanho de letra e' calculado pela largura da caixa (clamp com cqi) ou relativo ao texto em volta
-const TAMANHO_LIVRE = ".ini-etapa__valor, .ini-previsao__valor, .ini-numero__valor, .ini-numeros *, .ini-etapas *, .ini-previsao *, "
-  + ".pag-numeros__valor, code";
+// A identidade TA (ta-tokens.css): Outfit; 12, 14, 16, 18 e 24 px, o L do logo (1,2 rem = 19,2) e o valor de 36 do grafico;
+// cantos de 6, 8, 10, 12 e 16 px, a pilula (999 px) e o redondo (50%).
+const FAMILIAS_TA = ["Outfit"];
+const TAMANHOS_TA = [12, 14, 16, 18, 19.2, 24, 36];
+const RAIOS_TA = [6, 8, 10, 12, 16];
+const TAMANHO_LIVRE = ".pag-numeros__valor, code";
+const TAMANHO_LIVRE_TA = "code";
 
 export async function auditar(pagina) {
-  return pagina.evaluate(({ TAMANHOS, FAMILIAS, TAMANHO_LIVRE }) => {
+  return pagina.evaluate(({ TAMANHOS, FAMILIAS, TAMANHO_LIVRE, FAMILIAS_TA, TAMANHOS_TA, RAIOS_TA, TAMANHO_LIVRE_TA }) => {
+    const ta = !!document.querySelector('[data-identidade="ta"]');
+    const familias = ta ? FAMILIAS_TA : FAMILIAS, tamanhos = ta ? TAMANHOS_TA : TAMANHOS, livre = ta ? TAMANHO_LIVRE_TA : TAMANHO_LIVRE;
     const achados = [];
     const vistos = new Set();
     const classeDe = el => (typeof el.className === "string" && el.className.trim()
@@ -41,11 +49,17 @@ export async function auditar(pagina) {
       }
     }
 
-    // cantos: so' o avatar e' redondo (--raio-avatar); a caixa de opcao (radio) e' do navegador
+    // cantos: na fundacao antiga so' o avatar e' redondo (--raio-avatar); a caixa de opcao (radio) e' do navegador.
+    // Na TA vale a escala de raios, mais a pilula e o redondo.
     for (const el of raiz.querySelectorAll("*")) {
       const s = estilo(el), b = el.getBoundingClientRect();
       if (b.width < 2 || b.height < 2 || s.visibility === "hidden") continue;
-      if (parseFloat(s.borderTopLeftRadius) > 0 && !/avatar/.test(String(el.className)) && el.type !== "radio") {
+      if (ta) {
+        const raio = s.borderTopLeftRadius, px = parseFloat(raio);
+        if (px > 0 && el.type !== "radio" && !raio.includes("%") && px < 999 && !RAIOS_TA.some(r => Math.abs(r - px) < 0.5)) {
+          achar("canto fora da escala", el, "", raio);
+        }
+      } else if (parseFloat(s.borderTopLeftRadius) > 0 && !/avatar/.test(String(el.className)) && el.type !== "radio") {
         achar("canto arredondado", el, "", s.borderTopLeftRadius);
       }
     }
@@ -107,8 +121,8 @@ export async function auditar(pagina) {
       const s = estilo(pai);
       const familia = s.fontFamily.split(",")[0].replace(/["']/g, "").trim();
       const tamanho = parseFloat(s.fontSize);
-      if (!FAMILIAS.includes(familia)) achar("letra fora da família", pai, texto, familia);
-      if (!TAMANHOS.some(t => Math.abs(t - tamanho) < 0.2) && !pai.closest(TAMANHO_LIVRE)) {
+      if (!familias.includes(familia)) achar("letra fora da família", pai, texto, familia);
+      if (!tamanhos.some(t => Math.abs(t - tamanho) < 0.2) && !pai.closest(livre)) {
         achar("tamanho de letra solto", pai, texto, `${Math.round(tamanho * 100) / 100}px`);
       }
     }
@@ -133,9 +147,9 @@ export async function auditar(pagina) {
       }
     }
     return achados;
-  }, { TAMANHOS, FAMILIAS, TAMANHO_LIVRE });
+  }, { TAMANHOS, FAMILIAS, TAMANHO_LIVRE, FAMILIAS_TA, TAMANHOS_TA, RAIOS_TA, TAMANHO_LIVRE_TA });
 }
 
 /** Os achados que reprovam com `--estrito`. As reticencias sao corte de proposito e so' entram no resumo. */
 export const REPROVA = ["texto cortado", "texto fora da vista", "texto sobreposto", "letra fora da família",
-  "tamanho de letra solto", "canto arredondado"];
+  "tamanho de letra solto", "canto arredondado", "canto fora da escala"];

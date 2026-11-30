@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from app import diretoria, inicio, medicoes
+from app import diretoria, inicio, medicoes, resumo_medicoes
 from tests.test_correcao_medicoes import _ativas, _correcoes, _estado, _ligar, _medicao, _nota, _rodar, cenario  # noqa: F401
 
 HOJE = datetime.date(2026, 11, 17)
@@ -31,6 +31,14 @@ def _liberar(c):
     c.commit()
 
 
+def _protocoladas(c, mid):
+    """As medicoes da competencia de `mid` ja' protocoladas hoje, pela selecao do protocolado acumulado (o cartao
+    "Protocolado" da Inicio e o Resumo das medicoes)."""
+    comp = _linha(c, mid)["competencia"]
+    partes = resumo_medicoes.partes_das_competencias(c, [comp])[comp]
+    return [p["id"] for p in partes if resumo_medicoes.ja_protocolada(p, HOJE, HOJE)]
+
+
 # ------------------------------------------------------------------ devolver
 
 def test_devolver_leva_a_em_analise_e_invalida_o_protocolo_sem_apagar(cenario):
@@ -39,7 +47,7 @@ def test_devolver_leva_a_em_analise_e_invalida_o_protocolo_sem_apagar(cenario):
     mid = _medicao(c, cid, 4, valor=31_207_403)
     pid = _protocolo_da_nota(c, mid)
     assert inicio._a_receber(c, HOJE)["valor_centavos"] == 31_207_403
-    assert [r["id"] for r in inicio._protocoladas_dia(c)] == [mid]
+    assert _protocoladas(c, mid) == [mid]
     rel = _rodar(c, uid, [{**DEVOLVER, "medicao_id": mid}])
     assert rel["feitos"] == 1 and rel["erros"] == 0, rel
     m = _linha(c, mid)
@@ -55,9 +63,9 @@ def test_devolver_leva_a_em_analise_e_invalida_o_protocolo_sem_apagar(cenario):
         ("planilha", "2026-10-02", "PROC-77/26", None)]
     d = medicoes.detalhe(c, mid)
     assert d["protocolos"] == [] and d["planilha_siga"] == {"data": "2026-10-02", "numero": "PROC-77/26"}
-    # sai do a receber e do "protocolado no dia"; continua no medido (em analise conta)
+    # sai do a receber e do protocolado da competencia (o da Inicio e do Resumo); continua no medido (em analise conta)
     assert inicio._a_receber(c, HOJE)["valor_centavos"] == 0
-    assert inicio._protocoladas_dia(c) == []
+    assert _protocoladas(c, mid) == []
     assert all(x["id"] != mid for x in diretoria.a_receber_na_cota(c))
     # auditoria: a mudanca de estado, o protocolo desfeito e a correcao, com motivo e fonte
     estado = [json.loads(r[0]) for r in c.execute("SELECT depois FROM audit_log WHERE acao='medicao.estado' "

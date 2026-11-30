@@ -1,51 +1,59 @@
-"""Pagina Inicio do redesenho (decisoes do dono de 08/10/2026). So' leitura; tudo de uma vez.
+"""Pagina Inicio. So' leitura; tudo de uma vez.
 
-Nada e' calculado de novo aqui: cada numero vem do modulo que ja' o calcula para a tela de origem.
-- obras protocoladas: `avisos.resumo_mes` (o mesmo "X de N obras ativas" da fila de Medicoes);
-- a receber: a regra da Carteira (`diretoria`), na COTA da Lotufo, so' com o total liberado;
-- faixa do ciclo (#642): `_ciclo`, na cota, so' com a data do evento de cada etapa;
-- recebido em 12 meses (#652): as baixas do RM de `diretoria.rm_por_mes`, mes a mes; quais notas contam e' de
-  `diretoria._pct_do_recebido` (em consorcio com a nota da propria empresa ligada, a baixa dela: docs/adr/0006);
-- previsao de entrada (#652): `_previsao`, as protocoladas da faixa do ciclo pela data esperada (protocolo + prazo
-  do orgao, o terceiro quartil de `diretoria.prazos_do_orgao`, docs/adr/0007);
-- a matriz obra por competencia (#659) saiu daqui em 19/11/2026 (decisao do dono, #805): mora no Resumo das
-  medicoes (`resumo_medicoes.matriz`), com a mesma conta.
+Decisoes do dono de 30/11/2026 (o redesenho na identidade TailAdmin): seis blocos, nesta ordem, e nada que dependa da
+baixa no RM (recebido, a receber) na primeira tela. Nada e' calculado de novo aqui: cada numero vem do modulo que ja'
+o calcula para a tela de origem.
 
-Medido do mes (decisao do dono de 19/11/2026, #805): a conta do Fechamento, na cota, na ultima competencia fechada
-(`_medido_das_competencias`). Uma definicao so': o numero do alto, o ponto do grafico daquela competencia e o medido do
-mes na pagina Fechamento sao o mesmo valor, lido da mesma funcao. Ate' 19/11/2026 o numero do alto era valor cheio, com
-o complemento das notas do RM sem medicao lancada (B-01, 10/10/2026).
+TUDO NO ALTO E' DA COMPETENCIA EM TRABALHO (o mes anterior a hoje; `GLOSSARY.md`), na cota. O medido de um mes so' e'
+lancado no seguinte (decisao de 06/11/2026), entao os dois numeros, as barras, o arco e o ultimo ponto das linhas sao da
+mesma competencia, com as mesmas medicoes, e fecham entre si:
+- medido: a conta do Fechamento (`fechamento.medido_das_competencias`, a mesma do Resumo das medicoes), com a
+  referencia na competencia anterior (`_referencia_do_medido`);
+- protocolado: o PROTOCOLADO ACUMULADO da competencia ate' hoje (`resumo_medicoes._protocolado_ate`, o numero do
+  Resumo das medicoes), com a referencia na mesma altura do mes anterior (`resumo_medicoes._mesma_altura`). Ate'
+  30/11/2026 era o valor das notas protocoladas no mes corrente, pelo valor de face da nota: fora da cota (a fatura do
+  consorcio entrava cheia), zero sem nota ligada e sem a obra sem o passo "Envio da nota";
+- medido por contratante: `fechamento.medido_por_contratante`, as mesmas medicoes do medido, somando o total; com mais
+  de `BARRAS_NA_TELA` contratantes, os maiores e "Outros" com o resto. A participacao e' `dinheiro.ratear_proporcional`;
+- obras protocoladas: das obras ativas que medem (`avisos.ativos`, fora as sem fluxo de medicao), as que tem a medicao
+  de execucao ou de projeto da competencia ja' protocolada (`resumo_medicoes.ja_protocolada`, a selecao do protocolado);
+- etapas do rodape do arco: em analise e boletim pela contagem do Resumo (`resumo_medicoes._por_etapa`) e o
+  protocolado acima;
+- medido e protocolado em 12 meses: as 12 ultimas competencias fechadas, cada uma com as duas contas acima. O
+  protocolado e' o da competencia (o medido das medicoes dela ja' protocoladas), nunca maior que o medido dela.
 
-Referencias dos dois numeros do alto (issue #805, decisao do dono de 18/11/2026: o valor diz se esta' melhor ou pior
-que antes). Cada referencia e' a MESMA conta do numero, em outro periodo; a tela so' desenha a variacao:
-- medido: a competencia anterior (`anterior`) e a mesma competencia do ano anterior (`ano_anterior`);
-- notas protocoladas no mes: o mes anterior ate' o mesmo dia do mes (`anterior`, com `ate_dia`).
-A referencia vem nula quando nao ha' com o que comparar: periodo anterior a `diretoria.ANO_INICIAL` ou sem valor.
+Proximos vencimentos: a fila de avisos (`avisos.listar`, de todo publico, sem o SIGA), so' os tipos de `PROVIDENCIA`
+com prazo e data, cada um na janela da propria fonte (nenhuma janela nova). A mesma lista para todo perfil (decisao de
+30/11/2026). O tom de cada linha sai daqui (`VENCIMENTO_CRITICO_DIAS`, `VENCIMENTO_BREVE_DIAS`); a tela nao refaz o
+limite e filtra pelo `grupo` sem contar (`grupos`).
 
-Issue #817 (reestrutura 5c, o que faltava apresentar a' diretoria): dois blocos novos, cada um com a conta de quem ja'
-a faz; nada do que existia mudou de conta.
-- ciclo por contratante: `_ciclo_por_contratante`, as MESMAS medicoes de cada etapa da faixa do ciclo (`_da_etapa`, a
-  selecao unica das duas) e as mesmas linhas do a receber (`diretoria.a_receber_na_cota`), agrupadas pelo contratante
-  (`diretoria._contratante`). Em cada etapa, a soma dos contratantes e' o numero da faixa; a do a receber e' o total
-  do a receber (`_a_receber`). E' o a receber da lista de Obras e da pagina do contratante, e NAO o em aberto do
-  Fechamento, que e' outra conta (docs/adr/0006);
-- medido em 12 meses: `_medido_12m`, o medido de cada competencia pela conta do Fechamento
-  (`fechamento.medido_das_competencias`), na cota. Desde 19/11/2026 e' tambem a conta do numero do alto (acima).
+`_a_receber`, `CICLO` e `_ultimas_12_competencias` ficam aqui porque outras paginas os leem (lista de Obras, matriz
+do Resumo das medicoes); a Inicio nao os mostra mais.
 """
-import calendar
 import datetime
 
-from app import avisos, diretoria, fechamento, tempo
+from app import avisos, db, dinheiro, diretoria, fechamento, medicoes, tempo
 
 MAIS_DE_DIAS = 60       # a faixa "ha' mais de 60 dias" do a receber (as outras faixas sairam com a tela A receber, #748)
 
+BARRAS_NA_TELA = 6                  # o medido por contratante: com mais, os cinco maiores e "Outros"
+OUTROS = "Outros"
+VENCIMENTO_CRITICO_DIAS = 15        # o prazo vencido ou ate' 15 dias e' critico (decisao do dono, prototipo de 30/11/2026)
+VENCIMENTO_BREVE_DIAS = 45          # ate' 45 dias vence em breve; acima, neutro
+VENCIMENTOS_NA_TELA = 6             # as linhas que a tela mostra antes de "Ver todos"
+VENCIMENTOS_TETO = 60               # o maximo de linhas que a resposta traz
 
-def _medido_das_competencias(conn, hoje: datetime.date) -> dict[str, int]:
-    """Decisao do dono de 19/11/2026 (#805): o medido do Inicio tem uma definicao so', a do Fechamento
-    (`fechamento.medido_das_competencias`: as medicoes enviadas ao orgao, o aprovado e, sem boletim, o pedido, na cota,
-    medicao a medicao). Uma leitura serve ao numero do alto, as duas referencias dele e ao grafico de 12 meses: as 12
-    ultimas competencias fechadas (`_ultimas_12_competencias`) e a do ano anterior a' do numero, que fica fora delas."""
-    return fechamento.medido_das_competencias(conn, [diretoria._mes(hoje, -13), *_ultimas_12_competencias(hoje)])
+# os tipos de aviso que entram nos proximos vencimentos: o grupo do filtro, a providencia e o detalhe
+PROVIDENCIA = {
+    "reajuste_pleito": ("reajuste", "Pedir reajuste", None),                # o detalhe e' a data-base (`_vencimentos`)
+    "execucao_vencendo": ("prazo", "Pedir prorrogação", "Fim da execução"),
+    "vigencia_vencendo": ("prazo", "Pedir prorrogação", "Fim da vigência"),
+    "endosso_garantia": ("garantia", "Entregar endosso", "Endosso do seguro-garantia"),
+    "garantia_vencendo": ("garantia", "Renovar garantia", "Garantia contratual"),
+    "garantia_aquem_execucao": ("garantia", "Endossar garantia", "Cobertura até o fim da execução"),
+    "documentos_empresa": ("certidao", "Renovar certidão", None),           # uma linha por certidao, com o nome dela
+}
+GRUPOS = (("reajuste", "Reajuste"), ("prazo", "Prazo"), ("certidao", "Certidão"), ("garantia", "Garantia"))
 
 
 def _referencia_do_medido(medido: dict[str, int], mes: str) -> dict | None:
@@ -57,161 +65,24 @@ def _referencia_do_medido(medido: dict[str, int], mes: str) -> dict | None:
     return {"competencia": mes, "valor_centavos": medido[mes]}
 
 
-def _medido(medido: dict[str, int], hoje: datetime.date) -> dict:
-    """O numero "Medido em <mes>" do alto. 06/11/2026: o mes e' a ULTIMA COMPETENCIA FECHADA (o mes anterior a hoje): a
-    medicao de um mes so' e' lancada no seguinte, entao o mes corrente ficava sempre zerado.
-    Decisao do dono de 19/11/2026 (#805): o numero passou para a cota, pela conta do Fechamento
-    (`_medido_das_competencias`). E' o mesmo valor do ultimo ponto do grafico de 12 meses (`_medido_12m`) e do medido
-    daquele mes na pagina Fechamento, para onde o numero leva. Antes era valor cheio e levava o complemento das notas do
-    RM sem medicao lancada (B-01); os dois "medidos" na mesma tela diferiam em obra de consorcio.
-    As referencias da variacao (#805, decisao de 18/11/2026) sao a mesma conta na competencia anterior (`anterior`) e
-    na mesma competencia do ano anterior (`ano_anterior`)."""
-    mes = diretoria._mes(hoje, -1)
-    return {"competencia": mes, "valor_centavos": medido[mes],
-            "anterior": _referencia_do_medido(medido, diretoria._mes(hoje, -2)),
-            "ano_anterior": _referencia_do_medido(medido, diretoria._mes(hoje, -13))}
-
-
-# Issue #642: a faixa do ciclo. Cada etapa com os estados dela e a coluna da data do evento que e' a evidencia (envio
-# da planilha, atesto, emissao da nota, primeiro protocolo da nota). "Recebido no mes" vem das baixas do RM.
+# Issue #642: as etapas do ciclo, cada uma com os estados dela e a coluna da data do evento. A Inicio nao mostra mais
+# a faixa do ciclo (30/11/2026); a matriz do Resumo das medicoes (`resumo_medicoes.matriz`) le as etapas daqui.
 CICLO = (("em_analise", ("planilha_enviada",), "planilha_enviada_em"),
          ("boletim", ("boletim_recebido", "espelho_gerado", "espelho_enviado"), "atestado_em"),
          ("nota", ("nota_emitida",), "nota_emitida_em"),
          ("protocolado", diretoria.PROTOCOLADAS, "protocolo_em"))
 
 
-def _medicoes_do_ciclo(conn) -> list[dict]:
-    """As medicoes que a faixa do ciclo e a abertura dela por contratante leem: as de `diretoria._medicoes`, com a
-    marca da pendencia a' parte (`diretoria.marcar_a_parte`, docs/adr/0006)."""
-    return diretoria.marcar_a_parte(conn, diretoria._medicoes(conn))
-
-
-def _da_etapa(ms: list[dict], etapa: str, estados: tuple, campo: str) -> list[tuple[dict, datetime.date]]:
-    """As medicoes de UMA etapa do ciclo, cada uma com a data do evento da etapa: a UNICA selecao da faixa do ciclo
-    (`_ciclo`) e da abertura dela por contratante (`_ciclo_por_contratante`, issue #817). Medicao no estado e sem a
-    data do evento fica fora."""
-    if etapa == "protocolado":
-        # #743: na obra sem o passo "Envio da nota", a nota emitida ja' e' a cobranca; a medicao esta' aqui, com
-        # a data da emissao da nota (`diretoria.cobrada_em`), e nao na etapa "Nota", que espera o protocolo
-        # 17/11/2026 (docs/adr/0006): a pendencia a' parte (competencia anterior a 2025, ou nota sem atualizacao
-        # do RM) fica fora da etapa; a tela a mostra numa linha propria (`_a_receber`, `a_parte`)
-        datadas = [(m, diretoria._d(diretoria.cobrada_em(m))) for m in ms
-                   if diretoria.espera_pagamento(m) and not m["a_parte"]]
-    else:
-        datadas = [(m, diretoria._d(m[campo])) for m in ms if m["estado"] in estados and not m["sem_protocolo"]]
-    return [(m, d) for m, d in datadas if d]
-
-
-def _ciclo(conn, hoje: datetime.date, ms: list[dict] | None = None) -> list[dict]:
-    """Quanto dinheiro esta' em cada etapa do ciclo da medicao, na COTA da Lotufo (`diretoria._cota`: o aprovado,
-    senao o pedido, medicao a medicao com o arredondamento unico), quantas medicoes e a idade, em dias, da mais
-    antiga. So' entra a medicao que tem a data do evento da etapa (`_da_etapa`): a idade conta dessa data ate' hoje,
-    nunca da competencia; medicao no estado e sem a data fica fora do valor e da quantidade. "Recebido no mes" sao as
-    baixas do RM com data no mes de hoje (`diretoria.recebido_rm_no_mes`); a quantidade dele e' de notas, e nao tem
-    idade. `ms`: as medicoes ja' lidas (`_medicoes_do_ciclo`), para o painel le-las uma vez so'."""
-    ms = _medicoes_do_ciclo(conn) if ms is None else ms
-    out = []
-    for etapa, estados, campo in CICLO:
-        com_data = _da_etapa(ms, etapa, estados, campo)
-        out.append({"etapa": etapa, "valor_centavos": sum(diretoria._cota(m) for m, _ in com_data),
-                    "quantidade": len(com_data),
-                    "mais_antigo_dias": max(0, max((hoje - d).days for _, d in com_data)) if com_data else None})
-    recebido = diretoria.recebido_rm_no_mes(conn, hoje.strftime("%Y-%m"))
-    out.append({"etapa": "recebido_mes", "valor_centavos": recebido["valor_centavos"], "quantidade": recebido["notas"],
-                "mais_antigo_dias": None})
-    return out
-
-
-def _ciclo_por_contratante(ms: list[dict], a_receber: list[dict] | None) -> list[dict]:
-    """Issue #817: onde o dinheiro esta' parado, por contratante. Uma linha por contratante (`diretoria._contratante`:
-    a SINFRA inteira, sem separar a superintendencia) com o valor de cada etapa do ciclo, na cota, e o a receber.
-    - As etapas: as MESMAS medicoes de `_ciclo` (`_da_etapa`), com o mesmo valor por medicao (`diretoria._cota`). A
-      cota arredonda medicao a medicao, entao a soma dos contratantes em cada etapa e' o numero da faixa, ao centavo.
-    - O a receber: as linhas do a receber que entram no total (`a_receber`: as de `diretoria.a_receber_na_cota` fora
-      da pendencia a' parte, as mesmas de `_a_receber`), pelo valor de cada uma (`diretoria._a_receber_cota`). A soma
-      dos contratantes e' `a_receber.valor_centavos`. E' o a receber da lista de Obras e da pagina do contratante, NAO
-      o em aberto do Fechamento (outra conta, docs/adr/0006). Sem o total liberado (`a_receber` nulo), vem nulo em
-      toda linha.
-    "Recebido no mes" nao abre por contratante: nenhuma tela o mostra assim.
-    `chave` e' a do endereco da pagina do contratante (`diretoria.chave_do_contratante`, a mesma da lista de Obras);
-    nula no contrato sem orgao no cadastro. A linha e' o par (nome, chave), como no Fechamento e na pagina Em aberto
-    (`diretoria.linha_do_contratante`, issue #864): dois orgaos do cadastro com o mesmo nome ficam em duas linhas.
-    So' sai o contratante com valor em alguma coluna, do que tem mais dinheiro nas quatro etapas para o que tem menos
-    (empate: mais a receber, depois o nome e a chave)."""
-    etapas = [etapa for etapa, _, _ in CICLO]
-    linhas: dict[tuple[str, str | None], dict] = {}
-
-    def do(x: dict) -> dict:
-        nome, chave = diretoria.linha_do_contratante(diretoria._contratante(x), x.get("orgao_familia"), x.get("orgao_chave"))
-        return linhas.setdefault((nome, chave), {"contratante": nome, "chave": chave, **{f"{e}_centavos": 0 for e in etapas},
-                                                 "a_receber_centavos": None if a_receber is None else 0})
-    for etapa, estados, campo in CICLO:
-        for m, _ in _da_etapa(ms, etapa, estados, campo):
-            do(m)[f"{etapa}_centavos"] += diretoria._cota(m)
-    for x in a_receber or []:
-        do(x)["a_receber_centavos"] += diretoria._a_receber_cota(x)
-    no_ciclo = lambda linha: sum(linha[f"{e}_centavos"] for e in etapas)
-    com_valor = [x for x in linhas.values() if no_ciclo(x) or x["a_receber_centavos"]]
-    return sorted(com_valor, key=lambda x: (-no_ciclo(x), -(x["a_receber_centavos"] or 0),
-                                            *diretoria.ordem_do_contratante((x["contratante"], x["chave"]))))
-
-
-def _ultimos_12_meses(hoje: datetime.date) -> list[str]:
-    return [diretoria._mes(hoje, -n) for n in range(11, -1, -1)]
-
-
 def _ultimas_12_competencias(hoje: datetime.date) -> list[str]:
-    """As 12 ultimas competencias FECHADAS, terminando no mes anterior a hoje: as do medido em 12 meses (#817) e da
-    matriz do Resumo das medicoes (#659, `resumo_medicoes.matriz`). A competencia de hoje fica fora, como no numero do
-    medido: a medicao dela so' e' lancada no mes seguinte (decisao do dono de 06/11/2026)."""
+    """As 12 ultimas competencias FECHADAS, terminando no mes anterior a hoje (a competencia em trabalho): as das linhas
+    da Inicio e as da matriz do Resumo das medicoes (#659, `resumo_medicoes.matriz`). A competencia de hoje fica fora:
+    a medicao dela so' e' lancada no mes seguinte (decisao do dono de 06/11/2026)."""
     return [diretoria._mes(hoje, -n) for n in range(12, 0, -1)]
-
-
-def _medido_12m(medido: dict[str, int], hoje: datetime.date) -> list[dict]:
-    """Issue #817: o medido de cada uma das 12 ultimas competencias fechadas, na cota. E' a conta do Fechamento
-    (`_medido_das_competencias`: as mesmas medicoes e o mesmo valor por medicao do `medido_centavos` de cada mes
-    daquela pagina), e o mes e' a competencia da medicao, como la'. Competencia sem medicao vem com zero. O ultimo
-    ponto e' o numero do alto (`_medido`)."""
-    return [{"competencia": c, "valor_centavos": medido[c]} for c in _ultimas_12_competencias(hoje)]
-
-
-def _recebido_12m(conn, hoje: datetime.date) -> list[dict]:
-    """Issue #652: o recebido de cada um dos 12 ultimos meses, terminando no mes de hoje (parcial). Sao as baixas do
-    RM pela data da baixa, na cota (`diretoria.rm_por_mes`, a conta do recebido por mes da diretoria)."""
-    _, recebido = diretoria.rm_por_mes(conn)
-    return [{"mes": mes, "valor_centavos": recebido.get(mes, 0)} for mes in _ultimos_12_meses(hoje)]
-
-
-def _previsao(conn, hoje: datetime.date) -> dict:
-    """Issue #652: quando o protocolado deve entrar. As medicoes sao as da etapa "Protocolado" da faixa do ciclo
-    (estado protocolado e com a data do primeiro protocolo da nota), na cota (`diretoria._cota`), e cada uma cai em
-    uma e so' uma linha, pela data esperada = protocolo + prazo do contratante (`diretoria.esperada`; issue #711,
-    docs/adr/0007: o prazo e' o terceiro quartil, entao so' quem passou do normal daquele orgao esta' atrasado):
-    `atrasado` (a data ja' passou), `neste_mes`, `proximo_mes`, `depois` (alem do proximo mes) e `sem_previsao`
-    (contratante sem prazo: menos de cinco recebimentos em doze meses)."""
-    ms = diretoria.marcar_a_parte(conn, diretoria._medicoes(conn))
-    prazos_ = diretoria.prazos_do_orgao(ms, hoje)
-    neste, proximo = diretoria._mes(hoje), diretoria._mes(hoje, 1)
-    out = {k: {"valor_centavos": 0, "quantidade": 0} for k in ("neste_mes", "proximo_mes", "atrasado", "sem_previsao", "depois")}
-    for m in ms:
-        # as mesmas medicoes da etapa "Protocolado" de `_ciclo`; a que espera o pagamento sem protocolo (#743) nao tem
-        # data esperada (o prazo do orgao conta do protocolo, docs/adr/0007) e cai em `sem_previsao`
-        if not diretoria.espera_pagamento(m) or not diretoria._d(diretoria.cobrada_em(m)) or m["a_parte"]:
-            continue                    # a pendencia a' parte (docs/adr/0006) fica fora, como na etapa do ciclo
-        esperada = None if m["sem_protocolo"] else diretoria.esperada(m, prazos_)
-        if esperada is None:
-            linha = "sem_previsao"
-        else:
-            mes = esperada.strftime("%Y-%m")
-            linha = "atrasado" if esperada < hoje else "neste_mes" if mes == neste else "proximo_mes" if mes == proximo else "depois"
-        out[linha]["valor_centavos"] += diretoria._cota(m)
-        out[linha]["quantidade"] += 1
-    return out
 
 
 def _no_total_do_a_receber(todas: list[dict]) -> list[dict]:
     """Das linhas de `diretoria.a_receber_na_cota`, as que entram no total do a receber: fora a pendencia a' parte
-    (docs/adr/0006). A UNICA escolha do total (`_a_receber`) e do a receber por contratante (issue #817)."""
+    (docs/adr/0006). A UNICA escolha do total (`_a_receber`)."""
     return [x for x in todas if not x["a_parte"]]
 
 
@@ -220,14 +91,14 @@ def _a_receber(conn, hoje: datetime.date, todas: list[dict] | None = None) -> di
     medicoes que esperam o pagamento, as cobrancas do RM em aberto e, em consorcio com a nota da propria empresa
     ligada, o em aberto dela, #756), a mesma da lista de Obras. A idade conta do protocolo; na medicao sem protocolo
     da obra sem o passo "Envio da nota" (#743) e na nota do RM, da emissao. Sem o total liberado (antes da
-    conciliacao), nulo.
+    conciliacao), nulo. A Inicio nao o mostra desde 30/11/2026; a lista de Obras le daqui (`diretoria`).
     Decisao do dono de 17/11/2026 (docs/adr/0006, "A receber antigo, a' parte"): o total e a faixa de mais de 60 dias
     somam so' a competencia de `diretoria.ANO_INICIAL` em diante que o RM ainda informa. O resto sai em `a_parte`,
     fora dos dois: `anterior_centavos` (competencia anterior ao ano inicial) e `sem_atualizacao_centavos` (nota que
     saiu da janela de 24 meses da sincronizacao com o RM e ficou em aberto: a dashboard nao sabe se foi paga), com o
     dia mais antigo em que o RM informou uma delas (`sem_atualizacao_desde`). A linha que e' as duas coisas conta em
     "sem atualizacao". As tres somas fecham com a lista inteira (`diretoria.a_receber_na_cota`).
-    `todas`: essa lista ja' lida, para o painel le-la uma vez so' (issue #817)."""
+    `todas`: essa lista ja' lida."""
     liberado = diretoria._liberado(conn)
     if not liberado:
         return {"liberado": False, "valor_centavos": None, "mais_60_centavos": None, "a_parte": None}
@@ -245,79 +116,111 @@ def _a_receber(conn, hoje: datetime.date, todas: list[dict] | None = None) -> di
                         "sem_atualizacao_desde": min((x["sem_atualizacao_desde"] for x in sem), default=None)}}
 
 
-def _protocoladas_dia(conn) -> list[dict]:
-    """Medicoes (nao canceladas nem desistidas) com a PRIMEIRA data de protocolo da nota (`etapa='nota'`, como em
-    `avisos.resumo_mes`): reprotocolo nao conta de novo."""
-    return [dict(r) for r in conn.execute(
-        "SELECT m.id, m.contrato_id, COALESCE(m.valor_protocolado_centavos, 0) AS valor, MIN(mp.data) AS data "
-        "FROM medicoes m JOIN medicao_protocolos mp ON mp.medicao_id=m.id AND mp.etapa='nota' AND mp.desfeita_em IS NULL "
-        "WHERE m.estado NOT IN ('cancelada','desistida') GROUP BY m.id")]
+def _por_contratante(conn, competencia: str) -> list[dict]:
+    """As barras "Medido por contratante": as linhas de `fechamento.medido_por_contratante` (que somam o medido da
+    competencia), cortadas em `BARRAS_NA_TELA` para caber no celular: com mais, as cinco maiores e "Outros" com a soma
+    das demais (sem chave: nao e' link). A participacao de cada barra, em milesimos, e' `dinheiro.ratear_proporcional`
+    (somam 1000); nula em todas sem total positivo ou com parte negativa, como no Fechamento. A parte negativa conta
+    antes do corte: dentro de "Outros" ela continua sendo parte negativa do total."""
+    linhas = fechamento.medido_por_contratante(conn, competencia)
+    com_participacao = all(x["valor_centavos"] >= 0 for x in linhas)
+    if len(linhas) > BARRAS_NA_TELA:
+        resto = linhas[BARRAS_NA_TELA - 1:]
+        linhas = linhas[:BARRAS_NA_TELA - 1] + [{"contratante": OUTROS, "chave": None,
+                                                  "valor_centavos": sum(x["valor_centavos"] for x in resto)}]
+    pesos = [x["valor_centavos"] for x in linhas]
+    partes = (dinheiro.ratear_proporcional(1000, pesos) if pesos and com_participacao and sum(pesos) > 0
+              else [None] * len(linhas))
+    return [{**x, "participacao_por_mil": parte} for x, parte in zip(linhas, partes)]
 
 
-def _soma_das_notas(alocacoes: list, medicoes_: dict[int, dict]) -> dict:
-    """A unica conta das "notas fiscais protocoladas" do Inicio, para o mes e para a referencia dele: das notas ativas
-    alocadas (`alocacoes`), as que estao ligadas a alguma das medicoes dadas, cada nota UMA vez, pelo valor da nota."""
-    notas: dict[int, dict] = {}
-    for a in alocacoes:
-        m = medicoes_.get(a["medicao_id"])
-        if m is None:
+def _obras(conn, partes: list[dict], hoje: datetime.date) -> dict:
+    """O arco: das obras ativas que podem protocolar (`avisos.ativos` cujo fluxo da medicao tem o passo "Envio da
+    nota", a etapa protocolado do Resumo, `resumo_medicoes.etapas_do_fluxo`; fora tambem a sem passos de medicao),
+    quantas ja' tem a medicao de execucao ou de projeto da competencia protocolada (`resumo_medicoes.ja_protocolada`, a
+    mesma selecao do protocolado acumulado). A obra sem o passo nunca protocola por essa selecao e ficaria sempre no
+    total sem poder entrar nas protocoladas (docs/backlog.md, 30/11/2026). O reajuste sozinho nao conta: nao e' a
+    medicao da obra. O percentual, em milesimos, meio para cima; nulo sem obra que possa protocolar."""
+    from app import resumo_medicoes      # import tardio: `resumo_medicoes` importa este modulo (`CICLO`)
+    # a obra sem passos no cadastro (`sem_fluxo`) cai nos passos da familia em `passos_da_obra`: sai pelo cadastro
+    ativas = {c["id"] for c in avisos.ativos(conn)
+              if "protocolado" in resumo_medicoes.etapas_do_fluxo(medicoes.passos_da_obra(conn, c["id"]))}         - medicoes.sem_fluxo(conn)
+    protocoladas = {p["contrato_id"] for p in partes
+                    if p["tipo"] in ("execucao", "projeto") and resumo_medicoes.ja_protocolada(p, hoje, hoje)} & ativas
+    n, total = len(protocoladas), len(ativas)
+    return {"protocoladas": n, "ativas": total, "percentual_por_mil": (2000 * n + total) // (2 * total) if total else None}
+
+
+def _situacao_do_prazo(dias: int) -> str:
+    return "critico" if dias <= VENCIMENTO_CRITICO_DIAS else "breve" if dias <= VENCIMENTO_BREVE_DIAS else "neutro"
+
+
+def _vencimentos(conn, hoje: datetime.date) -> dict:
+    """Proximos vencimentos: os avisos de fato (`avisos.listar`, de todo publico e sem o SIGA) dos tipos de
+    `PROVIDENCIA`, com prazo (`sentido` "prazo") e data, cada um na janela da propria fonte. O aviso das certidoes de
+    uma empresa abre uma linha por certidao que venceu ou vence, pela validade dela (a que falta nao tem data). O
+    vencido entra, com os dias negativos. Da data mais proxima (ou mais vencida) para a mais longe; empate pela obra.
+    Todas ate' `VENCIMENTOS_TETO`; `total` e a quantidade de cada grupo contam todas."""
+    obras = medicoes._obras_com_contratante(conn)
+    linhas = []
+    for a in avisos.listar(conn, hoje, publico="todos", com_siga=False):
+        if a["tipo"] not in PROVIDENCIA or a["sentido"] != "prazo" or not a["data"]:
             continue
-        n = notas.setdefault(a["nota_id"], {"valor": a["valor_centavos"], "obras": set()})
-        n["obras"].add(m["contrato_id"])
-    return {"valor_centavos": sum(n["valor"] for n in notas.values()), "notas": len(notas),
-            "obras": len({o for n in notas.values() for o in n["obras"]})}
+        grupo, providencia, detalhe = PROVIDENCIA[a["tipo"]]
+        obra = obras.get(a["contrato_id"]) if a["contrato_id"] else None
+        base = {"tipo": a["tipo"], "grupo": grupo, "providencia": providencia, "detalhe": detalhe,
+                "contrato_id": a["contrato_id"], "obra": a["obra"], "contratante": obra["contratante"] if obra else None,
+                "entidade_id": a.get("entidade_id"), "empresa": None, "destino": a["destino"],
+                "data_base_mes": a.get("data_base_mes")}
+        if a["tipo"] == "documentos_empresa":
+            # a certidao e' da empresa, nao da obra: a linha leva a empresa e fica sem obra e sem contratante
+            datas = [(c["validade"], c["rotulo"]) for c in a.get("certidoes") or []]
+            base.update(obra=None, contratante=None, empresa=a.get("entidade"))
+        else:
+            mes = base["data_base_mes"]
+            datas = [(a["data"][:10], f"Data-base {mes[5:7]}/{mes[:4]}" if a["tipo"] == "reajuste_pleito" and mes else detalhe)]
+        for data, texto in datas:
+            dias = (datetime.date.fromisoformat(data) - hoje).days
+            linhas.append({**base, "detalhe": texto, "data": data, "dias": dias, "situacao": _situacao_do_prazo(dias)})
+    linhas.sort(key=lambda x: (x["data"], x["obra"] or x["empresa"] or "", x["tipo"]))
+    return {"itens": linhas[:VENCIMENTOS_TETO], "total": len(linhas), "na_tela": VENCIMENTOS_NA_TELA,
+            "grupos": [{"id": g, "rotulo": rotulo, "quantidade": sum(1 for x in linhas if x["grupo"] == g)}
+                       for g, rotulo in GRUPOS],
+            "limites": {"critico_ate_dias": VENCIMENTO_CRITICO_DIAS, "breve_ate_dias": VENCIMENTO_BREVE_DIAS}}
 
 
-def _notas_mes(conn, hoje: datetime.date, linhas: list[dict] | None = None) -> dict:
-    """Notas fiscais ativas alocadas (alocacao nao desfeita) as medicoes protocoladas no mes de hoje: valor da nota
-    (cada nota uma vez), quantidade de notas e de obras distintas. Issue #642: o acumulado por dia saiu com o
-    minigrafico do cartao.
-    Issue #805: `anterior` e' a mesma conta no mes anterior ATE' O MESMO DIA do mes (hoje e' dia N: as medicoes
-    protocoladas do dia 1 ao dia N do mes anterior; se ele nao tem o dia N, ate' o ultimo dia dele, que vai em
-    `ate_dia`). Comparar o mes corrente, que esta' pela metade, com o mes anterior inteiro diria sempre "caiu". Nulo
-    quando o mes anterior e' de antes de `diretoria.ANO_INICIAL` ou nao teve nota protocolada ate' esse dia."""
-    mes = hoje.strftime("%Y-%m")
-    linhas = _protocoladas_dia(conn) if linhas is None else linhas
-    alocacoes = conn.execute("SELECT a.medicao_id, a.nota_id, n.valor_centavos FROM nf_alocacoes a "
-                             "JOIN notas_fiscais n ON n.id=a.nota_id "
-                             "WHERE a.desfeita_em IS NULL AND n.situacao='ativa'").fetchall()
-    do_mes = {r["id"]: r for r in linhas if (r["data"] or "")[:7] == mes}
-    mes_anterior = diretoria._mes(hoje, -1)
-    ate_dia = min(hoje.day, calendar.monthrange(int(mes_anterior[:4]), int(mes_anterior[5:7]))[1])
-    limite = f"{mes_anterior}-{ate_dia:02d}"
-    ate_o_dia = {r["id"]: r for r in linhas if (r["data"] or "")[:7] == mes_anterior and (r["data"] or "")[:10] <= limite}
-    referencia = _soma_das_notas(alocacoes, ate_o_dia)["valor_centavos"]
-    return {"mes": mes, **_soma_das_notas(alocacoes, do_mes),
-            "anterior": {"mes": mes_anterior, "ate_dia": ate_dia, "valor_centavos": referencia}
-            if referencia > 0 and mes_anterior[:4] >= diretoria.ANO_INICIAL else None}
+def _numeros(conn, hoje: datetime.date) -> dict:
+    """Os cinco blocos de dinheiro, de um retrato so' do banco (ver o texto do modulo)."""
+    from app import resumo_medicoes      # import tardio: `resumo_medicoes` importa este modulo (`CICLO`)
+    competencias = _ultimas_12_competencias(hoje)
+    competencia, anterior = competencias[-1], competencias[-2]
+    medido = fechamento.medido_das_competencias(conn, competencias)
+    partes = resumo_medicoes.partes_das_competencias(conn, competencias)
+    # ate' hoje o estado basta: o acumulado de hoje nunca e' nulo (`resumo_medicoes.ja_protocolada`)
+    protocolado = {c: resumo_medicoes._protocolado_ate(partes[c], hoje, hoje) for c in competencias}
+    altura = resumo_medicoes._mesma_altura(partes[anterior], anterior, resumo_medicoes._um_mes_antes(hoje), hoje)
+    referencia = altura and altura["protocolado_acumulado_centavos"]
+    etapas = {e["etapa"]: e["valor_centavos"] for e in resumo_medicoes._por_etapa(partes[competencia])}
+    return {
+        "competencia": competencia,
+        "medido": {"valor_centavos": medido[competencia], "anterior": _referencia_do_medido(medido, anterior)},
+        "protocolado": {"valor_centavos": protocolado[competencia],
+                        "anterior": {"competencia": anterior, "ate": altura["ate"], "valor_centavos": referencia}
+                        if referencia else None},
+        "por_contratante": _por_contratante(conn, competencia),
+        "obras": _obras(conn, partes[competencia], hoje),
+        "etapas": {"em_analise_centavos": etapas["em_analise"], "boletim_centavos": etapas["boletim"],
+                   "protocolado_centavos": protocolado[competencia]},
+        "meses": [{"competencia": c, "medido_centavos": medido[c], "protocolado_centavos": protocolado[c]}
+                  for c in competencias],
+    }
 
 
 def painel(conn, hoje: datetime.date | None = None) -> dict:
-    """O painel e' o mesmo para todo perfil. Issue #666: a caixa "Avisos importantes" saiu daqui; a tela le a fila da
-    tela Avisos (GET /api/inicio, `avisos.listar`, com o recorte do perfil) e a divide pelo tempo. Issue #699: sairam
-    as chaves dos cartoes antigos, que nenhuma tela lia (notas a enviar, certidoes, reajustes, recebido no ano, prazos,
-    espelhos). Issue #817: `ciclo_por_contratante` e `medido_12m`. 19/11/2026 (#805): a `matriz` foi para o Resumo das
-    medicoes, e o `medido` do alto perdeu `quantidade` e `ultimo_lancamento`, que nenhuma tela lia.
-    As medicoes do ciclo e as linhas do a receber sao lidas uma vez e servem ao total e a' abertura por contratante:
-    os dois saem da mesma lista."""
+    """O painel e' o mesmo para todo perfil. Os numeros saem de um retrato so' do banco (`db.leitura`, como o
+    Fechamento e o Resumo das medicoes); os vencimentos leem a fila de avisos depois, fora dele (a fila e' a mesma da
+    tela Avisos, que nao roda num retrato)."""
     hoje = hoje or tempo.hoje_local()
-    ms = _medicoes_do_ciclo(conn)
-    # sem o total liberado o a receber nao sai do servidor, nem aberto por contratante
-    a_receber = diretoria.a_receber_na_cota(conn) if diretoria._liberado(conn) else None
-    resumo = avisos.resumo_mes(conn, hoje)
-    medido = _medido_das_competencias(conn, hoje)
-    ultima = conn.execute("SELECT MAX(mp.data) FROM medicao_protocolos mp JOIN medicoes m ON m.id=mp.medicao_id "
-                          "WHERE mp.etapa='nota' AND mp.desfeita_em IS NULL AND m.estado NOT IN ('cancelada','desistida')").fetchone()[0]
-    return {
-        "hoje": hoje.isoformat(),
-        "protocoladas": {"obras_protocoladas": resumo["obras_protocoladas"], "obras_ativas": resumo["obras_ativas"],
-                         "ultima": ultima[:10] if ultima else None},
-        "medido": _medido(medido, hoje),
-        "a_receber": _a_receber(conn, hoje, a_receber),
-        "ciclo": _ciclo(conn, hoje, ms),
-        "ciclo_por_contratante": _ciclo_por_contratante(ms, None if a_receber is None else _no_total_do_a_receber(a_receber)),
-        "recebido_12m": _recebido_12m(conn, hoje),
-        "medido_12m": _medido_12m(medido, hoje),
-        "previsao": _previsao(conn, hoje),
-        "notas_mes": _notas_mes(conn, hoje),
-    }
+    with db.leitura(conn):
+        numeros = _numeros(conn, hoje)
+    return {"hoje": hoje.isoformat(), **numeros, "vencimentos": _vencimentos(conn, hoje)}

@@ -1,0 +1,210 @@
+/* CASCA DA IDENTIDADE TA (CascaNova.tsx): menu lateral de 290 px (90 recolhido) a partir de 1280 px, gaveta com veu abaixo
+   disso, barra do topo com botao do menu, busca, sino e conta. Medidas do prototipo aprovado
+   (prototipos/inicio-tailadmin/index.html). Toda classe leva `ta-` e vale so' sob a raiz `.ta` (data-identidade="ta");
+   cor, familia, tamanho de letra e raio vem so' de `ta-tokens.css`. */
+
+/* ------------------------------------------------------------------ raiz e reposicao dos elementos
+   tokens.css pinta elemento nu (button, a, h1-h3, p, table, input, code, foco). Dentro de `.ta` cada um e' reposto aqui,
+   para a fundacao antiga nao vazar. Os estados de botao repetem o seletor da fundacao (hover/active com :not(:disabled))
+   para vencer por especificidade; a peca da TA que quiser outro fundo no hover usa `.ta .classe:hover:not(:disabled)`. */
+.ta {
+  min-height: 100vh; background: var(--ta-cinza-50); color: var(--ta-cinza-800);
+  font-family: var(--ta-fonte); font-size: var(--ta-texto-16); line-height: 1.5;
+}
+.ta button {
+  display: inline-flex; align-items: center; gap: 0; height: auto; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: inherit; font: inherit; line-height: inherit; transition: none; cursor: pointer;
+}
+.ta button:hover:not(:disabled), .ta button:active:not(:disabled) { background: transparent; color: inherit; box-shadow: none; }
+.ta button:disabled { color: inherit; opacity: 0.6; cursor: not-allowed; box-shadow: none; }
+.ta a { color: inherit; text-decoration: none; }
+.ta a:hover { text-decoration: none; }
+.ta h1, .ta h2, .ta h3 {
+  margin: 0; font-family: var(--ta-fonte); font-stretch: normal; font-weight: 600; line-height: 28px; letter-spacing: normal;
+  text-transform: none; color: var(--ta-cinza-800);
+}
+.ta h1 { font-size: var(--ta-texto-24); line-height: 32px; }
+.ta h2 { font-size: var(--ta-texto-18); }
+.ta h3 { font-size: var(--ta-texto-18); }
+.ta p, .ta dd { max-width: none; }
+.ta table { border-collapse: collapse; }
+.ta code { font-family: inherit; font-size: inherit; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.ta input, .ta select, .ta textarea {
+  height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; transition: none;
+}
+.ta input:hover, .ta select:hover, .ta textarea:hover,
+.ta input:focus-visible, .ta select:focus-visible, .ta textarea:focus-visible { border-color: var(--ta-cinza-200); }
+.ta input::placeholder, .ta textarea::placeholder { color: var(--ta-cinza-400); }
+.ta :focus-visible { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
+.ta-conteudo:focus { outline: none; }
+
+/* icone de traco (iconesTa.tsx) */
+.ta .ta-i { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* "Pular para o conteudo": fora da tela ate' receber o foco do teclado */
+.ta .ta-pular {
+  position: absolute; left: 16px; top: -64px; z-index: 60; padding: 8px 12px; background: var(--ta-branco); color: var(--ta-cinza-800);
+  border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10); box-shadow: var(--ta-sombra-xs);
+  font-size: var(--ta-texto-14); font-weight: 500; line-height: 20px;
+}
+.ta .ta-pular:focus-visible { top: 12px; }
+
+/* ------------------------------------------------------------------ menu lateral */
+.ta .ta-lateral {
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; width: 290px; background: var(--ta-branco); border-right: 1px solid var(--ta-cinza-200);
+  padding: env(safe-area-inset-top, 0px) 20px 20px max(20px, env(safe-area-inset-left, 0px)); overflow-y: auto; box-sizing: border-box;
+  transform: translateX(-100%); visibility: hidden;
+  transition: transform 0.3s ease, width 0.3s ease, visibility 0s linear 0.3s;
+}
+.ta[data-gaveta="aberta"] .ta-lateral { transform: none; visibility: visible; transition-delay: 0s; }
+.ta .ta-veu { position: fixed; inset: 0; z-index: 45; background: var(--ta-veu); border: 0; padding: 0; }
+.ta .ta-veu[hidden] { display: none; }
+
+.ta .ta-marca { display: flex; align-items: center; gap: 9px; padding: 24px 0 36px; }
+.ta .ta-marca__simbolo {
+  width: 32px; height: 32px; border-radius: var(--ta-raio-8); background: var(--ta-logo); color: var(--ta-branco);
+  font-weight: 700; font-size: var(--ta-texto-logo); display: grid; place-items: center; flex: none;
+}
+.ta .ta-marca__nome { font-weight: 600; font-size: var(--ta-texto-24); line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
+
+.ta .ta-grupo { margin: 0 0 16px; font-size: var(--ta-texto-12); line-height: 20px; font-weight: 500; color: var(--ta-cinza-400); text-transform: uppercase; }
+.ta .ta-itens { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ta .ta-itens:last-child { margin-bottom: 24px; }
+
+.ta .ta-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px; border: 0; border-radius: var(--ta-raio-8); background: transparent;
+  color: var(--ta-cinza-700); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; white-space: nowrap;
+  box-sizing: border-box;
+}
+.ta .ta-item .ta-i { color: var(--ta-cinza-500); }
+.ta .ta-item .ta-seta { margin-left: auto; width: 20px; height: 20px; color: var(--ta-cinza-700); transition: transform 0.2s ease; }
+.ta .ta-item[aria-expanded="true"] .ta-seta { transform: rotate(180deg); }
+.ta .ta-item:hover:not(:disabled) { background: var(--ta-cinza-100); color: var(--ta-cinza-700); }
+.ta .ta-item:hover .ta-i { color: var(--ta-cinza-700); }
+.ta .ta-item[aria-current="page"], .ta .ta-item[aria-current="page"]:hover:not(:disabled),
+.ta .ta-item[data-ativa="true"], .ta .ta-item[data-ativa="true"]:hover:not(:disabled) { background: var(--ta-marca-50); color: var(--ta-marca); }
+.ta .ta-item[aria-current="page"] .ta-i, .ta .ta-item[data-ativa="true"] .ta-i { color: var(--ta-marca); }
+
+/* as paginas de uma area com varias: lista recuada sob o item, abre pela seta */
+.ta .ta-subitens { list-style: none; margin: 4px 0 0; padding: 0 0 0 36px; display: flex; flex-direction: column; gap: 4px; }
+.ta .ta-subitens[hidden] { display: none; }
+.ta .ta-subitem {
+  display: block; padding: 8px 12px; border-radius: var(--ta-raio-8); color: var(--ta-cinza-700);
+  font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; white-space: nowrap;
+}
+.ta .ta-subitem:hover { background: var(--ta-cinza-100); }
+.ta .ta-subitem[aria-current="page"], .ta .ta-subitem[aria-current="page"]:hover { background: var(--ta-marca-50); color: var(--ta-marca); }
+
+/* ------------------------------------------------------------------ topo */
+.ta .ta-topo { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 30; background: var(--ta-branco); border-bottom: 1px solid var(--ta-cinza-200); }
+.ta .ta-topo__dentro {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px));
+}
+.ta .ta-quadrado {
+  width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--ta-raio-10); box-shadow: var(--ta-sombra-xs);
+  border: 1px solid var(--ta-cinza-300); background: var(--ta-branco); color: var(--ta-cinza-500); cursor: pointer; flex: none;
+}
+.ta .ta-quadrado:hover:not(:disabled) { background: var(--ta-cinza-50); color: var(--ta-cinza-800); }
+.ta .ta-quadrado--sino, .ta .ta-quadrado--busca { color: var(--ta-cinza-700); }
+.ta .ta-quadrado .ta-i { width: 20px; height: 20px; }
+.ta .ta-topo__fim { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+
+/* abaixo de 1280 px: a busca abre numa fileira sob a barra, na largura toda, com o mesmo recuo lateral da barra */
+.ta .ta-busca-linha {
+  padding: 12px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px)); border-top: 1px solid var(--ta-cinza-200);
+}
+.ta .ta-busca-linha .busca--aberta .busca__caixa { position: static; padding: 0; background: transparent; border: 0; }
+.ta .ta-busca-linha .busca__resultado { position: absolute; top: calc(100% + 8px); max-height: min(60vh, 560px); }
+
+/* a busca unica (Busca.tsx e busca.css), com a pele da TA, inline a partir de 1280 px, como no prototipo */
+.ta .ta-busca { flex: 1; max-width: 430px; position: relative; display: none; }
+.ta .busca { position: relative; width: 100%; }
+.ta .busca__abrir, .ta .busca__fechar { display: none; }
+.ta .busca__caixa { display: block; }
+.ta .busca__linha { width: 100%; }
+.ta .busca__lupa { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px; color: var(--ta-cinza-500); }
+.ta .busca__campo {
+  width: 100%; box-sizing: border-box; height: 44px; border-radius: var(--ta-raio-10); border: 1px solid var(--ta-cinza-200); background: transparent;
+  color: var(--ta-cinza-800); font-family: var(--ta-fonte); font-size: var(--ta-texto-14); font-weight: 400; padding: 0 76px 0 42px; box-shadow: var(--ta-sombra-xs);
+}
+.ta .busca__campo:hover, .ta .busca__campo:focus-visible { border-color: var(--ta-cinza-300); }
+.ta .ta-busca__atalho {
+  position: absolute; right: 15px; top: 11px; height: 22px; box-sizing: border-box; display: inline-flex; align-items: center; pointer-events: none;
+  letter-spacing: -0.2px; font-family: var(--ta-fonte); font-size: var(--ta-texto-12); font-weight: 500; line-height: 16px; color: var(--ta-cinza-500);
+  background: var(--ta-cinza-50); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-8); padding: 0 7px;
+}
+.ta .busca__resultado {
+  right: 0; left: 0; width: auto; padding: 8px 0; background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12);
+  box-shadow: var(--ta-sombra-sm);
+}
+.ta .busca__titulo { font-size: var(--ta-texto-12); font-weight: 500; color: var(--ta-cinza-500); }
+.ta .busca__grupo + .busca__grupo { border-top: 1px solid var(--ta-cinza-100); }
+.ta .busca__opcao { border-left: 0; color: var(--ta-cinza-800); }
+.ta .busca__opcao[aria-selected="true"] { background: var(--ta-cinza-100); border-left-color: transparent; }
+.ta .busca__principal { font-size: var(--ta-texto-14); }
+.ta .busca__detalhe, .ta .busca__vazio { font-size: var(--ta-texto-12); color: var(--ta-cinza-500); }
+
+/* a conta (Conta, de Casca.tsx): avatar de iniciais, nome e o menu "Minha conta" / "Sair" */
+.ta .conta { margin-left: 4px; }
+.ta .conta__botao, .ta .conta__botao:hover:not(:disabled), .ta .conta__botao[aria-expanded="true"] {
+  min-height: 0; height: auto; padding: 0; gap: 12px; border: 0; background: transparent; color: var(--ta-cinza-700);
+  font-size: var(--ta-texto-14); font-weight: 500; line-height: 20px;
+}
+.ta .conta__avatar {
+  width: 40px; height: 40px; border-radius: var(--ta-raio-8); background: var(--ta-marca-50); color: var(--ta-marca);
+  font-size: var(--ta-texto-14); font-weight: 600; line-height: 20px;
+}
+.ta .conta__nome { display: none; max-width: 28ch; }
+.ta .conta__seta { width: 20px; height: 20px; color: var(--ta-cinza-500); }
+.ta .conta__botao .conta__nome + .conta__seta { display: none; }
+.ta .conta__menu {
+  z-index: 45; width: 220px; padding: 8px; background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12);
+  box-shadow: var(--ta-sombra-sm);
+}
+.ta .conta__menu[hidden] { display: none; }
+.ta .conta__item {
+  height: 40px; padding: 0 12px; border-radius: var(--ta-raio-8); color: var(--ta-cinza-700); font-size: var(--ta-texto-14); font-weight: 500; line-height: 20px;
+}
+.ta .conta__item:hover:not(:disabled) { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
+.ta .conta__erro { font-size: var(--ta-texto-12); }
+
+/* ------------------------------------------------------------------ conteudo: a pagina vai aqui dentro */
+.ta .ta-conteudo {
+  padding-block: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  max-width: var(--ta-largura-conteudo); margin-inline: auto; box-sizing: border-box; min-width: 0;
+}
+
+/* ------------------------------------------------------------------ larguras */
+@media (max-width: 1279px) { .ta .ta-lateral { width: min(75vw, 384px); } }
+@media (min-width: 640px) {
+  .ta .ta-topo__dentro { gap: 16px; }
+  .ta .conta__nome { display: inline; }
+  .ta .conta__botao .conta__nome + .conta__seta { display: inline-block; }
+}
+@media (min-width: 768px) {
+  .ta .ta-conteudo { padding-block: 24px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+}
+@media (min-width: 1024px) {
+  .ta .ta-quadrado, .ta .conta__avatar { width: 44px; height: 44px; }
+}
+@media (min-width: 1280px) {
+  .ta .ta-lateral { transform: none; visibility: visible; }
+  .ta .ta-veu { display: none; }
+  .ta .ta-principal { margin-left: var(--ta-largura-menu); transition: margin-left 0.3s ease; }
+  .ta .ta-topo__dentro { padding-block: 16px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+  .ta .ta-busca { display: block; }
+  .ta .ta-quadrado--busca, .ta .ta-busca-linha { display: none; }
+  /* recolhido: so' os icones; o nome de cada item continua para o leitor de tela */
+  .ta[data-menu="recolhido"] .ta-lateral { width: var(--ta-largura-menu-recolhido); }
+  .ta[data-menu="recolhido"] .ta-principal { margin-left: var(--ta-largura-menu-recolhido); }
+  .ta[data-menu="recolhido"] .ta-marca__nome, .ta[data-menu="recolhido"] .ta-seta, .ta[data-menu="recolhido"] .ta-grupo,
+  .ta[data-menu="recolhido"] .ta-subitens { display: none; }
+  .ta[data-menu="recolhido"] .ta-item__rotulo {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .ta[data-menu="recolhido"] .ta-item { justify-content: center; padding-inline: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ta .ta-lateral, .ta .ta-principal, .ta .ta-seta { transition: none; }
+}

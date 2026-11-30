@@ -25,8 +25,8 @@ def inicio(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
 
 @router.get("/api/inicio/painel")
 def painel(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
-    """Pagina Inicio do redesenho (08/10/2026): cartoes, numeros, faixa do ciclo (#642) e prazos, os mesmos para todo
-    perfil. Issue #666: a caixa de avisos da pagina le `inicio` (acima), a fila da tela Avisos, com o recorte do perfil."""
+    """Pagina Inicio (decisoes do dono de 30/11/2026): os numeros da competencia em trabalho, o medido e o protocolado
+    em 12 meses e os proximos vencimentos (`inicio.painel`), os mesmos para todo perfil."""
     return pagina_inicio.painel(conn)
 
 
