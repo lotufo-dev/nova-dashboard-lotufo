@@ -1,0 +1,98 @@
+<section class="pg" id="pg-contratante" data-menu="obras" data-titulo="SINFRA · Obras" hidden>
+  <div class="titulo">
+    <h1>SINFRA</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#obras">Obras</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">SINFRA</li>
+      </ol>
+    </nav>
+  </div>
+
+  <!-- o alto: os numeros do contratante (das obras em andamento dele), no desenho do "Personal Information" de /profile -->
+  <section class="cartao resumo-c" aria-labelledby="contratante-t-resumo">
+    <div class="resumo-c__cab">
+      <div class="resumo-c__id">
+        <h2 id="contratante-t-resumo">Resumo</h2>
+        <p class="resumo-c__meta"><span>4 obras em andamento</span><span class="risco" aria-hidden="true"></span><span>cota da Lotufo</span></p>
+      </div>
+      <a class="btn btn--contorno btn--peq" href="#avisos">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9.861 1.876v1.25m0 0a5.625 5.625 0 015.625 5.625v6.041H4.236V8.751a5.625 5.625 0 015.625-5.625zm-1.25 14.166h2.5m-7.917-2.5h13.334"/></svg>
+        Avisos</a>
+    </div>
+    <dl class="fatos-c" id="contratante-fatos"></dl>
+    <ul class="etiquetas" aria-label="O que pede atenção">
+      <li><span class="selo alerta">1 em atenção</span></li>
+      <li><span class="selo ruim">2 devagar</span></li>
+    </ul>
+  </section>
+
+  <!-- as abas, cada uma com a quantidade de linhas -->
+  <section class="cartao secoes" aria-label="Seções de SINFRA">
+    <div class="abas-linha" role="tablist" aria-label="Seções de SINFRA" id="contratante-abas">
+      <button type="button" role="tab" id="contratante-aba-obras" aria-controls="contratante-p-obras" aria-selected="true">Obras<span class="conta">4</span></button>
+      <button type="button" role="tab" id="contratante-aba-medicoes" aria-controls="contratante-p-medicoes" aria-selected="false" tabindex="-1">Medições<span class="conta">4</span></button>
+      <button type="button" role="tab" id="contratante-aba-receber" aria-controls="contratante-p-receber" aria-selected="false" tabindex="-1">A receber<span class="conta">4</span></button>
+      <button type="button" role="tab" id="contratante-aba-siga" aria-controls="contratante-p-siga" aria-selected="false" tabindex="-1">Processos no SIGA<span class="conta">3</span></button>
+    </div>
+
+    <div class="painel" role="tabpanel" id="contratante-p-obras" aria-labelledby="contratante-aba-obras">
+      <div class="rolagem">
+        <table class="fila tab-c">
+          <caption class="so-leitor">Obras de SINFRA: executado, andamento, medido no mês, a receber e situação</caption>
+          <thead><tr><th scope="col">Obra</th><th scope="col">Executado</th><th scope="col">Andamento</th><th scope="col" class="dir">Medido em out</th>
+            <th scope="col" class="dir">A receber</th><th scope="col">Situação</th></tr></thead>
+          <tbody id="contratante-obras"></tbody>
+        </table>
+      </div>
+      <div class="rodape"><span id="contratante-mostrando"></span><button type="button" class="link" id="contratante-ver-todas">Ver todas</button></div>
+    </div>
+
+    <div class="painel" role="tabpanel" id="contratante-p-medicoes" aria-labelledby="contratante-aba-medicoes" hidden>
+      <div class="painel__cab"><h3>Outubro de 2026</h3><span class="painel__meta">competência em trabalho</span></div>
+      <div class="rolagem">
+        <table class="fila tab-c">
+          <caption class="so-leitor">Medições de SINFRA na competência em trabalho</caption>
+          <thead><tr><th scope="col">Obra</th><th scope="col">Medição</th><th scope="col">Passo</th><th scope="col" class="dir">Pedido</th>
+            <th scope="col" class="dir">Aprovado</th><th scope="col">Situação</th><th scope="col"><span class="so-leitor">Ação</span></th></tr></thead>
+          <tbody id="contratante-medicoes"></tbody>
+        </table>
+      </div>
+      <div class="dois">
+        <section class="bloco-p" aria-labelledby="contratante-t-concluidas">
+          <h3 id="contratante-t-concluidas">Concluídas no mês</h3>
+          <ul class="linhas">
+            <li><a href="#medicao"><span class="obra__n">041/2024</span> · Ponte sobre o Rio Cuiabá · 21ª medição</a><span class="selo bom">Recebida</span></li>
+          </ul>
+        </section>
+      </div>
+    </div>
+
+    <div class="painel" role="tabpanel" id="contratante-p-receber" aria-labelledby="contratante-aba-receber" hidden>
+      <dl class="nums">
+        <div><dt>Em aberto</dt><dd class="nums__v em-aberto">R$ 4.440.350,55</dd><dd class="nums__apoio"><span class="selo ruim">1 além do prazo</span></dd></div>
+        <div><dt>Prazo de pagamento</dt><dd class="nums__v">38 dias</dd></div>
+      </dl>
+      <div class="rolagem">
+        <table class="fila tab-c">
+          <caption class="so-leitor">Em aberto de SINFRA nota a nota, na cota da Lotufo</caption>
+          <thead><tr><th scope="col">Medição</th><th scope="col">Nota</th><th scope="col">Protocolo</th><th scope="col">Parada há</th><th scope="col" class="dir">Em aberto</th></tr></thead>
+          <tbody id="contratante-receber"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="painel" role="tabpanel" id="contratante-p-siga" aria-labelledby="contratante-aba-siga" hidden>
+      <p class="aviso-linha">2 processos em andamento sem obra ligada · <a href="#siga">Ver na tela SIGA</a></p>
+      <div class="rolagem">
+        <table class="fila tab-c">
+          <caption class="so-leitor">Processos de SINFRA no SIGA, do mais parado para o menos</caption>
+          <thead><tr><th scope="col">Processo</th><th scope="col">Setor</th><th scope="col">Com quem</th><th scope="col" class="dir">No setor há</th>
+            <th scope="col">Última movimentação</th><th scope="col"><span class="so-leitor">Abrir</span></th></tr></thead>
+          <tbody id="contratante-siga"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</section>

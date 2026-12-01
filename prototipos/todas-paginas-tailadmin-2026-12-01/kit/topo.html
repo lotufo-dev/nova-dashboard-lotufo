@@ -1,0 +1,24 @@
+<aside class="lateral" id="menu" aria-label="Menu">
+  <div class="marca"><span class="marca__l" aria-hidden="true">L</span><span class="marca__nome">Lotufo</span></div>
+  <nav>
+    <p class="grupo">Menu</p>
+    <ul class="itens" id="itens-menu"></ul>
+    <p class="grupo">Sistema</p>
+    <ul class="itens" id="itens-sistema"></ul>
+  </nav>
+</aside>
+<button class="veu" id="veu" type="button" aria-label="Fechar o menu" hidden></button>
+
+<div class="principal">
+  <header class="topo">
+    <div class="topo__dentro">
+      <button class="quadrado" id="abre-menu" type="button" aria-label="Menu" aria-controls="menu" aria-expanded="false"></button>
+      <div class="busca"><span id="ico-busca"></span><input id="busca" type="search" placeholder="Buscar obra, medição ou nota" aria-label="Buscar"><kbd>Ctrl K</kbd></div>
+      <div class="topo__fim">
+        <span class="exemplo">Dados de exemplo</span>
+        <button class="quadrado sino" id="sino" type="button" aria-label="Ir para os avisos"></button>
+        <div class="pessoa"><span class="avatar" aria-hidden="true">AD</span><span class="pessoa__nome" id="pessoa-nome">Administrador</span></div>
+      </div>
+    </div>
+  </header>
+  <main class="conteudo" id="conteudo" tabindex="-1">

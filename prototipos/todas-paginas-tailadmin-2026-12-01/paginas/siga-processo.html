@@ -1,0 +1,81 @@
+<section class="pg" id="pg-siga-processo" data-menu="siga" data-titulo="Histórico · 12ª medição · MT-388" hidden>
+  <div class="titulo">
+    <h1><span class="n">082/2025</span> · Rodovia MT-388</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#siga">SIGA</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">12ª medição</li>
+      </ol>
+    </nav>
+  </div>
+
+  <section class="cartao faixa" aria-labelledby="siga-processo-t">
+    <div class="faixa__dados">
+      <div class="faixa__medicao"><h2 id="siga-processo-t">12ª medição</h2><span class="selo alerta">6 dias úteis sem movimentação</span></div>
+      <span class="faixa__risco" aria-hidden="true"></span>
+      <p class="faixa__comp">MT-PRO-2026/41873</p>
+    </div>
+    <div class="faixa__acoes">
+      <a class="btn btn--cheio" href="#" id="siga-processo-abrir">Abrir no SIGA
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.667 3.333h5v5M16.667 3.333L9.167 10.833M14.167 11.667v4.166c0 .46-.373.834-.834.834H4.167a.833.833 0 01-.834-.834V6.667c0-.46.373-.834.834-.834h4.166"/></svg></a>
+      <button class="btn btn--contorno" type="button" id="siga-processo-ler">Pedir leitura</button>
+      <div class="menu-acoes">
+        <button class="btn btn--contorno" id="siga-processo-abre-acoes" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="siga-processo-lista-acoes">Mais ações
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.792 7.396L10 12.604l5.208-5.208"/></svg></button>
+        <ul class="menu-acoes__lista" id="siga-processo-lista-acoes" hidden>
+          <li><button type="button">Corrigir categoria</button></li>
+          <li><button type="button">Desfazer vínculo com a medição</button></li>
+          <li class="risco" aria-hidden="true"></li>
+          <li><button type="button" class="perigo">Encerrar processo</button></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="grade">
+    <section class="cartao sgp-movs" aria-labelledby="siga-processo-t-movs">
+      <div class="sgp-cab">
+        <h2 class="cartao__titulo" id="siga-processo-t-movs">Movimentações</h2>
+        <label class="procura"><span class="procura__lupa"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M14.382 14.383l3.325 3.326m-1.249-8.334a7.082 7.082 0 01-7.083 7.081 7.082 7.082 0 110-14.163 7.082 7.082 0 017.083 7.082z"/></svg></span>
+          <input id="siga-processo-busca" type="search" placeholder="Buscar setor, pessoa ou documento" aria-label="Buscar setor, pessoa ou documento" autocomplete="off"></label>
+      </div>
+      <div class="sgp-filtros">
+        <div class="filtro">
+          <button class="btn-filtro" id="siga-processo-abre-tipo" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="siga-processo-tipos">
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M2.25 3.75C2.25 3.336 2.586 3 3 3h12a.75.75 0 010 1.5H3a.75.75 0 01-.75-.75zM4.5 9a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5h-7.5A.75.75 0 014.5 9zm3 5.25a.75.75 0 01.75-.75h1.5a.75.75 0 010 1.5h-1.5a.75.75 0 01-.75-.75z" fill="currentColor"/></svg>
+            <span id="siga-processo-tipo-rot">Todas as movimentações</span><span class="conta" id="siga-processo-tipo-n">9</span></button>
+          <div class="filtro__painel" id="siga-processo-tipos" hidden>
+            <fieldset class="filtro__grupo"><legend class="filtro__titulo">Tipo de movimentação</legend><div id="siga-processo-abas"></div></fieldset>
+          </div>
+        </div>
+      </div>
+      <div class="mini">
+        <table>
+          <caption class="so-leitor">Movimentações do processo, da mais recente para a mais antiga</caption>
+          <thead><tr><th scope="col">Data e hora</th><th scope="col">Evento</th><th scope="col">De</th><th scope="col">Para</th></tr></thead>
+          <tbody id="siga-processo-linhas"></tbody>
+        </table>
+      </div>
+      <p class="sgp-rodape" id="siga-processo-rodape"></p>
+    </section>
+
+    <div class="lado">
+      <section class="cartao" aria-labelledby="siga-processo-t-resumo">
+        <h2 class="cartao__titulo" id="siga-processo-t-resumo">Resumo</h2>
+        <dl class="pares">
+          <div><dt>Número</dt><dd>MT-PRO-2026/41873</dd></div>
+          <div><dt>Categoria</dt><dd>Medições</dd></div>
+          <div><dt>Obra</dt><dd><a class="sgp-link" href="#obra"><span class="n">082/2025</span> · Rodovia MT-388</a></dd></div>
+          <div><dt>Medição</dt><dd><a class="sgp-link" href="#medicao">12ª medição</a></dd></div>
+          <div><dt>Contratante</dt><dd>SINFRA<br><span class="sgp-fraco">Superintendência de Obras</span></dd></div>
+          <div><dt>Setor atual</dt><dd>Gerência de Medições</dd></div>
+          <div><dt>Com quem</dt><dd>Fiscal do contrato</dd></div>
+          <div><dt>No setor há</dt><dd>6 dias úteis</dd></div>
+          <div><dt>Protocolado em</dt><dd>14/11/2026</dd></div>
+          <div><dt>Movimentações</dt><dd>14/11/2026 a 24/11/2026</dd></div>
+        </dl>
+      </section>
+    </div>
+  </div>
+</section>

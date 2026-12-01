@@ -1,0 +1,46 @@
+/* Garantias: a "Data Table 3" do TailAdmin (referencias/ref-garantias-1440.txt): cartao com titulo 16/24, corpo com fio
+   em cima e recuo 24 e, dentro, uma caixa de tabela por orgao (borda, canto de 16, barra de 16/24, cabecalho cinza 50
+   com fio entre as colunas, selo de situacao na celula). Pecas novas: o cartao de tabela (.gr-cartao, .gr-cab,
+   .gr-corpo, .gr-caixa, .gr-barra), a legenda de pontos (.gr-legenda) e o selo neutro. */
+#pg-garantias .gr-cartao { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; }
+#pg-garantias .gr-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 24px; }
+#pg-garantias .gr-cab h2 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-garantias .gr-legenda { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none; }
+#pg-garantias .gr-legenda li { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-garantias .gr-legenda i { width: 8px; height: 8px; border-radius: 999px; }
+#pg-garantias .gr-legenda .bom { background: var(--verde-500); }
+#pg-garantias .gr-legenda .alerta { background: var(--ambar-500); }
+#pg-garantias .gr-legenda .ruim { background: var(--vermelho-600); }
+#pg-garantias .gr-corpo { display: flex; flex-direction: column; gap: 24px; border-top: 1px solid var(--g100); padding: 24px; }
+#pg-garantias .gr-caixa { border: 1px solid var(--g200); border-radius: 16px; overflow: hidden; }
+#pg-garantias .gr-barra { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; min-height: 36px; }
+#pg-garantias .gr-barra h3 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 0.875rem; line-height: 20px; font-weight: 600; color: var(--g800); }
+#pg-garantias .gr-conta { font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-garantias .gr-mais { height: 36px; padding: 8px 14px; border: 1px solid var(--g300); border-radius: 8px; background: var(--branco); box-shadow: var(--sombra-xs);
+  color: var(--g700); font-size: 0.875rem; line-height: 20px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+#pg-garantias .gr-mais:hover { background: var(--g50); }
+#pg-garantias .gr-rolagem { overflow-x: auto; }
+#pg-garantias .gr-tabela { width: 100%; min-width: 860px; border-collapse: collapse; }
+#pg-garantias .gr-tabela thead { background: rgba(249, 250, 251, 0.75); }
+#pg-garantias .gr-tabela th, #pg-garantias .gr-tabela td { border: 1px solid var(--g200); }
+#pg-garantias .gr-tabela tr > :first-child { border-left: 0; }
+#pg-garantias .gr-tabela tr > :last-child { border-right: 0; }
+#pg-garantias .gr-tabela tbody tr:last-child > * { border-bottom: 0; }
+#pg-garantias .gr-tabela thead th { padding: 12px 24px; height: 18px; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; }
+#pg-garantias .gr-tabela tbody th, #pg-garantias .gr-tabela td { padding: 14px 24px; height: 22px; text-align: left; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g700); white-space: nowrap; }
+#pg-garantias .gr-tabela tbody th { white-space: normal; }
+#pg-garantias .gr-tabela tbody th a { font-weight: 500; color: var(--g800); text-decoration: none; }
+#pg-garantias .gr-tabela tbody th a:hover { color: var(--marca); }
+/* as mesmas larguras em todo orgao: o olho desce pela mesma coluna de uma caixa para a outra */
+#pg-garantias .gr-c-ap { width: 150px; }
+#pg-garantias .gr-c-val { width: 230px; }
+#pg-garantias .gr-c-cob { width: 210px; }
+#pg-garantias .gr-c-cno { width: 150px; }
+#pg-garantias .gr-n { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-garantias .gr-num { font-variant-numeric: tabular-nums; }
+#pg-garantias .selo.neutro { color: var(--g700); background: var(--g100); }
+
+@media (max-width: 639px) {
+  #pg-garantias .gr-cab, #pg-garantias .gr-corpo { padding: 16px; }
+  #pg-garantias .gr-barra { padding: 12px 16px; }
+}

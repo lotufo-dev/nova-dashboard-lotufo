@@ -1,0 +1,109 @@
+<section class="pg" id="pg-empresa" data-menu="certidoes" data-titulo="Consórcio Via Leste · Documentos" hidden>
+  <div class="titulo">
+    <h1>Consórcio Via Leste</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#certidoes" id="empresa-mae">Certidões</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Consórcio Via Leste</li>
+      </ol>
+    </nav>
+  </div>
+
+  <section class="cartao em-perfil" aria-label="Empresa">
+    <div class="em-quem">
+      <span class="em-sigla" aria-hidden="true">VL</span>
+      <div class="em-quem__texto">
+        <h2>Consórcio Via Leste</h2>
+        <div class="em-quem__linha">
+          <span>consórcio</span><span class="em-risco" aria-hidden="true"></span>
+          <span>CNPJ <span class="em-num">12.345.678/0001-90</span></span>
+          <button type="button" class="em-copiar" id="empresa-copiar" aria-label="Copiar o CNPJ de Consórcio Via Leste">Copiar</button>
+          <span class="em-copiado" id="empresa-copiado" role="status"></span>
+        </div>
+        <span class="selo ruim em-pilula">1 vencida · 1 vence em 28 dias · regularidade atrasada · garantia vence em 2 dias</span>
+      </div>
+    </div>
+    <div class="em-zip">
+      <label class="em-campo"><span>Certidões vigentes em</span><input type="date" value="2026-12-01"></label>
+      <button class="btn btn--contorno" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.333v9.584M6.25 9.167L10 12.917l3.75-3.75M3.333 12.5v2.917c0 .69.56 1.25 1.25 1.25h10.834c.69 0 1.25-.56 1.25-1.25V12.5"/></svg>Baixar ZIP</button>
+    </div>
+  </section>
+
+  <section class="cartao em-abas-cartao" aria-label="Documentos da empresa">
+    <div class="abas-linha" role="tablist" aria-label="Documentos da empresa" id="empresa-abas">
+      <button type="button" role="tab" id="empresa-aba-certidoes" aria-controls="empresa-corpo-certidoes" data-aba="certidoes">Certidões<span class="conta">2</span></button>
+      <button type="button" role="tab" id="empresa-aba-regularidade" aria-controls="empresa-corpo-regularidade" data-aba="regularidade">Regularidade do mês<span class="conta">1</span></button>
+      <button type="button" role="tab" id="empresa-aba-garantia" aria-controls="empresa-corpo-garantia" data-aba="garantia">Garantia por obra<span class="conta">1</span></button>
+    </div>
+
+    <div class="em-corpo" role="tabpanel" id="empresa-corpo-certidoes" aria-labelledby="empresa-aba-certidoes">
+      <div class="em-rolagem">
+        <table class="em-tabela">
+          <caption class="so-leitor">Certidões de Consórcio Via Leste</caption>
+          <thead><tr><th scope="col">Certidão</th><th scope="col">Emissão</th><th scope="col">Válida até</th><th scope="col">Situação</th><th scope="col" class="em-c-acoes">Ações</th></tr></thead>
+          <tbody id="empresa-certidoes"></tbody>
+        </table>
+      </div>
+
+      <div class="bloco em-consorciadas">
+        <div class="bloco__cab"><h3>Consorciadas</h3></div>
+        <ul class="em-lista" id="empresa-consorciadas"></ul>
+      </div>
+
+      <div class="em-zona">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4.5M7.5 9L12 4.5 16.5 9M4 15v3.5c0 .83.67 1.5 1.5 1.5h13c.83 0 1.5-.67 1.5-1.5V15"/></svg>
+        <p>Arraste os PDFs das certidões aqui ou <button type="button" class="em-link">escolher os arquivos</button></p>
+      </div>
+    </div>
+
+    <div class="em-corpo" role="tabpanel" id="empresa-corpo-regularidade" aria-labelledby="empresa-aba-regularidade" hidden>
+      <div class="bloco">
+        <div class="bloco__cab"><h3>Situação</h3><span class="selo alerta">atrasada</span></div>
+        <dl class="fatos">
+          <div><dt>Competência anexada</dt><dd>setembro de 2026</dd></div>
+          <div><dt>Competência esperada</dt><dd>outubro de 2026</dd></div>
+        </dl>
+      </div>
+      <form class="bloco" aria-label="Regularidade de Consórcio Via Leste" id="empresa-reg-form">
+        <div class="bloco__cab"><h3>Anexar regularidade</h3></div>
+        <div class="em-form">
+          <label class="btn btn--contorno btn--peq em-arquivo">Escolher PDF<input type="file" accept="application/pdf" hidden></label>
+          <label class="em-campo"><span>Competência</span><input type="month" value="2026-10"></label>
+          <button class="btn btn--cheio btn--peq" type="submit">Gravar regularidade</button>
+          <button class="btn btn--contorno btn--peq" type="reset">Limpar</button>
+        </div>
+      </form>
+      <div class="bloco">
+        <div class="bloco__cab"><h3>Anexadas</h3></div>
+        <div class="mini">
+          <table>
+            <caption class="so-leitor">Regularidades anexadas</caption>
+            <thead><tr><th scope="col">Competência</th><th scope="col">Anexada em</th><th scope="col"><span class="so-leitor">PDF</span></th></tr></thead>
+            <tbody>
+              <tr><td class="forte">setembro de 2026</td><td>09/10/2026</td><td><a class="em-pdf" href="#">Ver PDF</a></td></tr>
+              <tr><td class="forte">agosto de 2026</td><td>08/09/2026</td><td><a class="em-pdf" href="#">Ver PDF</a></td></tr>
+              <tr><td class="forte">julho de 2026</td><td>11/08/2026</td><td><a class="em-pdf" href="#">Ver PDF</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="em-corpo" role="tabpanel" id="empresa-corpo-garantia" aria-labelledby="empresa-aba-garantia" hidden>
+      <div class="em-rolagem">
+        <table class="em-tabela">
+          <caption class="so-leitor">Garantia por obra</caption>
+          <thead><tr><th scope="col">Obra</th><th scope="col">Garantia</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="#obra"><span class="em-n">082/2025</span> · Rodovia MT-388</a></th>
+              <td><span class="selo alerta">vence em 2 dias</span><span class="em-nota">até 03/12/2026 · apólice 0457.21.0001</span></td></tr>
+            <tr><th scope="row"><a href="#obra"><span class="em-n">066/2025</span> · Rodovia MT-130</a></th>
+              <td><span class="selo bom">em dia</span><span class="em-nota">até 15/09/2027 (endosso) · apólice 0457.21.0092</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</section>

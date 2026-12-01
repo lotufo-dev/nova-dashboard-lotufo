@@ -1,0 +1,43 @@
+<section class="pg" id="pg-resultados" data-titulo="Resultados" hidden>
+  <div class="titulo">
+    <h1>Resultados</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#triagem">Licitações</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Resultados</li>
+      </ol>
+    </nav>
+  </div>
+
+  <dl class="cartoes" id="resultados-funil" aria-label="Funil das licitações"></dl>
+
+  <div class="res-par">
+    <section class="cartao res-bloco" aria-labelledby="resultados-t-tipo">
+      <h2 class="res-bloco__titulo" id="resultados-t-tipo">Por tipo de obra</h2>
+      <div class="res-bloco__corpo"><div class="res-caixa"><table class="res-tabela">
+        <thead><tr><th scope="col">Tipo de obra</th><th scope="col" class="res-n">Participadas</th><th scope="col" class="res-n">Vencidas</th><th scope="col" class="res-n">Taxa</th></tr></thead>
+        <tbody id="resultados-tipo"></tbody></table></div></div>
+    </section>
+    <section class="cartao res-bloco" aria-labelledby="resultados-t-mod">
+      <h2 class="res-bloco__titulo" id="resultados-t-mod">Por modalidade</h2>
+      <div class="res-bloco__corpo"><div class="res-caixa"><table class="res-tabela">
+        <thead><tr><th scope="col">Modalidade</th><th scope="col" class="res-n">Participadas</th><th scope="col" class="res-n">Vencidas</th><th scope="col" class="res-n">Taxa</th></tr></thead>
+        <tbody id="resultados-mod"></tbody></table></div></div>
+    </section>
+  </div>
+
+  <section class="cartao res-bloco" aria-labelledby="resultados-t-perdas">
+    <h2 class="res-bloco__titulo" id="resultados-t-perdas">Perdas</h2>
+    <div class="res-bloco__corpo"><div class="res-caixa"><table class="res-tabela res-tabela--larga">
+      <thead><tr><th scope="col">Licitação</th><th scope="col">Motivo</th><th scope="col">Data</th></tr></thead>
+      <tbody id="resultados-perdas"></tbody></table></div></div>
+  </section>
+
+  <section class="cartao res-bloco" aria-labelledby="resultados-t-desc">
+    <h2 class="res-bloco__titulo" id="resultados-t-desc">Descontos</h2>
+    <div class="res-bloco__corpo"><div class="res-caixa"><table class="res-tabela res-tabela--larga">
+      <thead><tr><th scope="col">Licitação</th><th scope="col" class="res-n">Desconto da empresa</th><th scope="col" class="res-n">Desconto do vencedor</th></tr></thead>
+      <tbody id="resultados-desc"></tbody></table></div></div>
+  </section>
+</section>

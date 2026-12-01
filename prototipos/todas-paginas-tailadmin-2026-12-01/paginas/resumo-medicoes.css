@@ -1,0 +1,146 @@
+/* Resumo das medicoes: Task Kanban da referencia (referencias/ref-resumo-medicoes-1440.txt). As cores das etapas sao
+   desta pagina: do azul claro ao azul da marca, o verde do recebido e o vermelho do atrasado. */
+#pg-resumo-medicoes { --rdm-em_analise: #c2d6ff; --rdm-boletim: #9cb9ff; --rdm-nota: #7592ff; --rdm-protocolado: var(--marca); --rdm-recebido: var(--verde-500); --rdm-atrasado: var(--vermelho-600); }
+#pg-resumo-medicoes .rdm-cor--em_analise { background: var(--rdm-em_analise); }
+#pg-resumo-medicoes .rdm-cor--boletim { background: var(--rdm-boletim); }
+#pg-resumo-medicoes .rdm-cor--nota { background: var(--rdm-nota); }
+#pg-resumo-medicoes .rdm-cor--protocolado { background: var(--rdm-protocolado); }
+#pg-resumo-medicoes .rdm-cor--recebido { background: var(--rdm-recebido); }
+#pg-resumo-medicoes .rdm-cor--atrasado { background: var(--rdm-atrasado); }
+#pg-resumo-medicoes .rdm-marca { display: inline-block; width: 10px; height: 10px; border-radius: 999px; margin-right: 8px; flex: none; vertical-align: 0; }
+#pg-resumo-medicoes .rdm-obra__n { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-resumo-medicoes .rdm-neutro { color: var(--g700); background: var(--g100); }
+#pg-resumo-medicoes .rdm-traco { color: var(--g400); }
+
+/* linha do titulo: a competencia com as setas; a porta para o Fechamento e o CSV */
+#pg-resumo-medicoes .rdm-mes { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#pg-resumo-medicoes .rdm-volta { padding: 0; border: 0; background: transparent; color: var(--marca); font-size: 0.875rem; line-height: 20px; font-weight: 500; cursor: pointer; }
+#pg-resumo-medicoes .rdm-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+#pg-resumo-medicoes .rdm-link { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--marca); text-decoration: none; }
+#pg-resumo-medicoes .rdm-link:hover { text-decoration: underline; }
+#pg-resumo-medicoes a.btn { text-decoration: none; }
+
+/* o cartao do quadro (o da referencia: canto 16, as abas no alto com recuo de 24) */
+#pg-resumo-medicoes .rdm-cartao { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; }
+#pg-resumo-medicoes .rdm-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 20px; padding: 24px 24px 16px; }
+#pg-resumo-medicoes .rdm-barra .abas button { height: 38px; padding: 8px 16px; gap: 8px; }
+#pg-resumo-medicoes .rdm-barra .abas button .conta { line-height: 18px; padding: 2px 8px; height: 22px; }
+#pg-resumo-medicoes .rdm-barra .abas button[aria-pressed="false"] .conta { background: var(--branco); color: var(--g500); }
+#pg-resumo-medicoes .rdm-barra__fim { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#pg-resumo-medicoes .rdm-barra__fim[hidden], #pg-resumo-medicoes .rdm-vistas[hidden] { display: none; }
+#pg-resumo-medicoes .btn-filtro { height: 42px; padding: 10px 14px; border-radius: 8px; }
+#pg-resumo-medicoes .rdm-opcao { justify-content: flex-start; }
+#pg-resumo-medicoes .rdm-opcao input { border-radius: 999px; }
+#pg-resumo-medicoes .rdm-opcao__n { margin-left: auto; font-size: 0.75rem; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-resumo-medicoes .rdm-base { margin: 0; padding: 0 24px 16px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-resumo-medicoes .rdm-base[hidden] { display: none; }
+
+/* a faixa das etapas: as celulas da "Overview" de Invoices, uma por etapa e o medido do mes */
+#pg-resumo-medicoes .rdm-faixa { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border-top: 1px solid var(--g200); }
+#pg-resumo-medicoes .rdm-faixa[hidden] { display: none; }
+#pg-resumo-medicoes .rdm-faixa__item { display: flex; flex-direction: column; gap: 4px; padding: 20px 16px; border-bottom: 1px solid var(--g200); border-right: 1px solid var(--g200); min-width: 0; }
+#pg-resumo-medicoes .rdm-faixa dt { display: flex; align-items: center; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-resumo-medicoes .rdm-faixa dd { margin: 0; }
+#pg-resumo-medicoes .rdm-faixa__valor { margin-top: 2px !important; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-resumo-medicoes .rdm-faixa__apoio { font-size: 0.75rem; line-height: 16px; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-resumo-medicoes .rdm-faixa__var { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-resumo-medicoes .rdm-faixa__var--duas { flex-direction: column; align-items: flex-start; }
+#pg-resumo-medicoes .rdm-par { display: inline-flex; align-items: center; gap: 6px; }
+#pg-resumo-medicoes .rdm-acum { flex-basis: 100%; font-variant-numeric: tabular-nums; }
+#pg-resumo-medicoes .rdm-ref { font-size: 0.75rem; color: var(--g500); white-space: nowrap; }
+#pg-resumo-medicoes .rdm-faixa__item--medido { background: var(--g50); }
+#pg-resumo-medicoes .selo.seta svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
+
+/* o quadro: uma coluna por etapa (as colunas da referencia, com recuo de 16 para caberem cinco) */
+#pg-resumo-medicoes .rdm-quadro { display: grid; grid-template-columns: minmax(0, 1fr); }
+#pg-resumo-medicoes .rdm-coluna { display: flex; flex-direction: column; gap: 20px; padding: 24px 16px; border-bottom: 1px solid var(--g200); min-width: 0; }
+#pg-resumo-medicoes .rdm-coluna:last-child { border-bottom: 0; }
+#pg-resumo-medicoes .rdm-coluna__cab { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+#pg-resumo-medicoes .rdm-coluna__cab h3 { display: flex; align-items: center; margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); white-space: nowrap; }
+#pg-resumo-medicoes .rdm-pilula { display: inline-flex; align-items: center; height: 20px; box-sizing: border-box; margin-left: 12px; padding: 2px 8px; border-radius: 999px; background: var(--g100);
+  color: var(--g700); font-size: 0.75rem; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#pg-resumo-medicoes .rdm-coluna__total { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-resumo-medicoes .rdm-coluna__vazia { margin: 0; font-size: 0.875rem; color: var(--g400); }
+#pg-resumo-medicoes .rdm-cards { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
+#pg-resumo-medicoes .rdm-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 16px; background: var(--branco); border: 1px solid var(--g200); border-radius: 12px; box-shadow: var(--sombra-sm); min-width: 0; }
+#pg-resumo-medicoes .rdm-card__obra { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); text-decoration: none; }
+#pg-resumo-medicoes .rdm-card__obra:hover { color: var(--marca); }
+#pg-resumo-medicoes .rdm-card__sub { margin: 0; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-resumo-medicoes .rdm-card__sub a, #pg-resumo-medicoes .rdm-itens a:not(.rdm-itens__obra), #pg-resumo-medicoes .rdm-med { color: var(--marca); text-decoration: none; }
+#pg-resumo-medicoes .rdm-card__sub a:hover, #pg-resumo-medicoes .rdm-itens a:hover, #pg-resumo-medicoes .rdm-med:hover { text-decoration: underline; }
+#pg-resumo-medicoes .rdm-card__valor { margin: 8px 0 0; font-size: 1rem; line-height: 24px; font-weight: 600; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-resumo-medicoes .rdm-card__tempo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; }
+#pg-resumo-medicoes .rdm-card .selo svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+#pg-resumo-medicoes .rdm-card .selo.seta svg { fill: currentColor; stroke: none; }
+#pg-resumo-medicoes .rdm-desde { font-size: 0.75rem; line-height: 16px; color: var(--g500); white-space: nowrap; }
+#pg-resumo-medicoes .rdm-dif { margin-top: 4px; }
+
+/* a tabela: uma linha por medicao, uma coluna por etapa (a tabela de Invoices) */
+#pg-resumo-medicoes .rdm-rolagem { border-top: 1px solid var(--g200); border-radius: 0 0 16px 16px; }
+#pg-resumo-medicoes .rdm-tabela { width: 100%; min-width: 920px; border-collapse: collapse; }
+#pg-resumo-medicoes .rdm-tabela thead th { height: 44px; box-sizing: border-box; padding: 8px 16px; background: var(--cabeca); border-bottom: 1px solid var(--g100); text-align: left;
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; }
+#pg-resumo-medicoes .rdm-tabela thead th:first-child { padding-left: 24px; width: 30%; }
+#pg-resumo-medicoes .rdm-tabela th .rdm-marca { width: 8px; height: 8px; margin-right: 6px; }
+#pg-resumo-medicoes .rdm-tabela tbody tr { border-bottom: 1px solid var(--g100); }
+#pg-resumo-medicoes .rdm-tabela tbody th, #pg-resumo-medicoes .rdm-tabela td { padding: 12px 16px; text-align: left; vertical-align: middle; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g700); }
+#pg-resumo-medicoes .rdm-tabela tbody th { padding-left: 24px; }
+#pg-resumo-medicoes .rdm-tabela .obra { display: block; font-weight: 500; color: var(--g800); text-decoration: none; }
+#pg-resumo-medicoes .rdm-tabela .obra:hover { color: var(--marca); }
+#pg-resumo-medicoes .rdm-med { display: block; font-size: 0.75rem; line-height: 16px; }
+#pg-resumo-medicoes .rdm-grupo th, #pg-resumo-medicoes .rdm-grupo td { background: var(--g50); font-weight: 600 !important; color: var(--g800) !important; padding-top: 10px !important; padding-bottom: 10px !important; }
+#pg-resumo-medicoes .rdm-grupo__n { margin-left: 8px; font-size: 0.75rem; font-weight: 400; color: var(--g500); }
+#pg-resumo-medicoes .rdm-num { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; padding-right: 24px !important; }
+#pg-resumo-medicoes thead .rdm-num { text-align: right; }
+#pg-resumo-medicoes .rdm-num__dif { display: block; font-size: 0.75rem; line-height: 16px; color: var(--vermelho-600); }
+#pg-resumo-medicoes .rdm-etapa { min-width: 72px; }
+#pg-resumo-medicoes .rdm-etapa__barra { display: block; height: 4px; border-radius: 999px; background: var(--g200); }
+#pg-resumo-medicoes .rdm-etapa--futuro .rdm-etapa__barra { background: var(--g100); }
+#pg-resumo-medicoes .rdm-etapa__dado { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 0.75rem; line-height: 16px; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-resumo-medicoes .rdm-etapa__dado svg { width: 14px; height: 14px; fill: none; stroke: var(--verde-600); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#pg-resumo-medicoes .rdm-etapa--atual .rdm-etapa__dado { color: var(--g800); font-weight: 500; }
+#pg-resumo-medicoes .rdm-etapa--atual .rdm-etapa__dado svg { stroke: var(--marca); }
+
+/* a matriz dos ultimos 12 meses */
+#pg-resumo-medicoes .rdm-mz { border-top: 1px solid var(--g200); padding: 24px; }
+#pg-resumo-medicoes .rdm-mz__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 20px; }
+#pg-resumo-medicoes .rdm-mz__cab h3 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-resumo-medicoes .rdm-mz__legenda { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+#pg-resumo-medicoes .rdm-mz__legenda li { display: flex; align-items: center; }
+#pg-resumo-medicoes .rdm-mz__grade { display: flex; flex-direction: column; gap: 6px; min-width: 820px; }
+#pg-resumo-medicoes .rdm-mz__linha { display: grid; grid-template-columns: minmax(220px, 1fr) repeat(12, 44px); gap: 6px; align-items: center; }
+#pg-resumo-medicoes .rdm-mz__linha--meses span { font-size: 0.75rem; line-height: 16px; color: var(--g500); text-align: center; }
+#pg-resumo-medicoes .rdm-mz__linha--meses small { display: block; font-size: 0.75rem; color: var(--g400); }
+#pg-resumo-medicoes .rdm-mz__grupo { margin: 12px 0 2px; font-size: 0.75rem; line-height: 16px; font-weight: 600; color: var(--g500); }
+#pg-resumo-medicoes .rdm-mz__obra { font-size: 0.875rem; line-height: 20px; color: var(--g800); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pg-resumo-medicoes .rdm-mz__cel { display: grid; place-items: center; height: 28px; border-radius: 6px; color: var(--branco); font-size: 0.75rem; font-weight: 700; text-decoration: none; }
+#pg-resumo-medicoes span.rdm-mz__cel { background: var(--g50); }
+#pg-resumo-medicoes a.rdm-mz__cel:hover { outline: 2px solid var(--g800); outline-offset: 1px; }
+
+/* os dois blocos curtos sob o quadro */
+#pg-resumo-medicoes .rdm-blocos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin-top: 24px; }
+#pg-resumo-medicoes .rdm-blocos[hidden] { display: none; }
+#pg-resumo-medicoes .rdm-bloco__cab { display: flex; align-items: center; margin-bottom: 8px; }
+#pg-resumo-medicoes .rdm-bloco__cab h2 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-resumo-medicoes .rdm-itens { margin: 0; padding: 0; list-style: none; }
+#pg-resumo-medicoes .rdm-itens li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--g100); font-size: 0.875rem; line-height: 20px; }
+#pg-resumo-medicoes .rdm-itens li:last-child { border-bottom: 0; padding-bottom: 0; }
+#pg-resumo-medicoes .rdm-itens__obra { font-weight: 500; color: var(--g800); text-decoration: none; margin-right: auto; }
+#pg-resumo-medicoes a.rdm-itens__obra:hover { color: var(--marca); }
+#pg-resumo-medicoes .rdm-itens__apoio { color: var(--g500); }
+
+@media (min-width: 640px) {
+  #pg-resumo-medicoes .rdm-faixa { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 768px) {
+  #pg-resumo-medicoes .rdm-quadro { grid-template-columns: repeat(5, minmax(180px, 1fr)); overflow-x: auto; }
+  #pg-resumo-medicoes .rdm-coluna { border-bottom: 0; border-right: 1px solid var(--g200); }
+  #pg-resumo-medicoes .rdm-coluna:last-child { border-right: 0; }
+  #pg-resumo-medicoes .rdm-blocos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1400px) {
+  #pg-resumo-medicoes .rdm-faixa { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #pg-resumo-medicoes .rdm-faixa--seis { grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.3fr); }
+  #pg-resumo-medicoes .rdm-faixa__item { border-bottom: 0; }
+  #pg-resumo-medicoes .rdm-faixa__item:last-child { border-right: 0; }
+}

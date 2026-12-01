@@ -1,0 +1,79 @@
+/* Ancoras DocuSign. Referencia: Form Layout (cartao de formulario com cabecalho de 64 px e corpo sob um risco, campo
+   de 44 px, grade de duas colunas) e a Dropzone de Form Elements; a tabela das paginas e' a de API Keys
+   (referencias/ref-ancoras-1440.txt). */
+#pg-ancoras .anc-grade { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+#pg-ancoras .anc-coluna { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+
+/* cartao do Form Layout */
+#pg-ancoras .anc-cartao { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; }
+#pg-ancoras .anc-cartao__cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 20px 24px; }
+#pg-ancoras .anc-cartao__cab h2 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-ancoras .anc-cartao__corpo { margin: 0; padding: 24px; border: 0; border-top: 1px solid var(--g100); min-width: 0; }
+
+/* area de soltar os PDFs (Dropzone de Form Elements) */
+#pg-ancoras .anc-soltar { display: flex; flex-direction: column; align-items: center; padding: 40px; border: 1px dashed var(--g300); border-radius: 12px; background: var(--g50); text-align: center; }
+#pg-ancoras .anc-soltar.sobre { border-color: var(--marca); background: var(--marca-50); }
+#pg-ancoras .anc-soltar__icone { width: 68px; height: 68px; display: grid; place-items: center; margin: 0 0 16px; border-radius: 999px; background: var(--g200); color: var(--g700); }
+#pg-ancoras .anc-soltar__icone svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-ancoras .anc-soltar__titulo { margin: 0 0 8px; font-size: 1.25rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-ancoras .anc-soltar__escolher { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--marca); text-decoration: underline; cursor: pointer; }
+#pg-ancoras .anc-soltar:focus-within .anc-soltar__escolher { outline: 2px solid var(--marca); outline-offset: 2px; }
+
+/* os PDFs na ordem em que serao juntados */
+#pg-ancoras .anc-arquivos { list-style: none; margin: 16px 0 0; padding: 0; }
+#pg-ancoras .anc-arquivos[hidden] { display: none; }
+#pg-ancoras .anc-arquivos li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--g100); }
+#pg-ancoras .anc-arquivos li:last-child { border-bottom: 0; padding-bottom: 0; }
+#pg-ancoras .anc-arquivos__ordem { width: 16px; flex: none; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g400); font-variant-numeric: tabular-nums; }
+#pg-ancoras .anc-arquivos svg { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--g500); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-ancoras .anc-arquivos__nome { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+
+/* quem assina: rotulo e campo do Form Layout, em duas colunas */
+#pg-ancoras .anc-nomes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+#pg-ancoras .anc-campo { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#pg-ancoras .anc-campo label { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); }
+#pg-ancoras .anc-campo input { width: 100%; height: 44px; box-sizing: border-box; padding: 10px 16px; border: 1px solid var(--g300); border-radius: 10px; background: var(--branco);
+  box-shadow: var(--sombra-xs); color: var(--g800); font: 400 0.875rem/20px var(--fonte); }
+#pg-ancoras .anc-campo input::placeholder { color: var(--g400); }
+#pg-ancoras .anc-campo input:focus { outline: none; border-color: var(--marca-claro); box-shadow: 0 0 0 3px rgba(70, 95, 255, 0.12); }
+
+/* paginas: as acoes e a caixa "Mostrar ancoras" */
+#pg-ancoras .anc-selos { display: flex; flex-wrap: wrap; gap: 8px; }
+#pg-ancoras .selo.neutro { color: var(--g700); background: var(--g100); }
+#pg-ancoras .anc-acoes-bloco { display: flex; flex-direction: column; gap: 16px; }
+#pg-ancoras .anc-acoes { display: flex; flex-wrap: wrap; gap: 12px; }
+#pg-ancoras .anc-marcar { display: flex; align-items: center; gap: 12px; font-size: 0.875rem; line-height: 20px; color: var(--g700); cursor: pointer; }
+#pg-ancoras input[type="checkbox"] { appearance: none; width: 16px; height: 16px; margin: 0; flex: none; border: 1px solid var(--g300); border-radius: 6px; background: var(--branco); box-shadow: var(--sombra-xs); cursor: pointer; }
+#pg-ancoras input[type="checkbox"]:checked { border-color: var(--marca); background: var(--marca) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.2l2.6 2.6L12 5.4'/%3E%3C/svg%3E") center / 12px no-repeat; }
+
+/* a tabela das paginas (API Keys): cabecalho em cinza 12 px sob risco claro, linha de 52 px */
+#pg-ancoras .anc-rolagem { overflow-x: auto; border-top: 1px solid var(--g100); border-radius: 0 0 16px 16px; }
+#pg-ancoras .anc-tabela { width: 100%; border-collapse: collapse; }
+#pg-ancoras .anc-tabela thead tr { border-bottom: 1px solid var(--g100); }
+#pg-ancoras .anc-tabela th { height: 44px; box-sizing: border-box; padding: 12px 16px; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; }
+#pg-ancoras .anc-tabela td { padding: 16px; font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+#pg-ancoras .anc-tabela th:first-child, #pg-ancoras .anc-tabela td:first-child { padding-left: 24px; width: 48px; }
+#pg-ancoras .anc-tabela th:last-child, #pg-ancoras .anc-tabela td:last-child { padding-right: 24px; width: 72px; }
+#pg-ancoras .anc-tabela tbody tr + tr { border-top: 1px solid var(--g100); }
+#pg-ancoras .anc-tabela td.num { font-weight: 500; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-ancoras .anc-tabela tr.sem td { color: var(--g400); }
+#pg-ancoras .anc-caixa { display: block; }
+
+@media (min-width: 640px) {
+  #pg-ancoras .anc-nomes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* a 1280 px ou mais, as duas colunas em 5 por 7, como hoje: a meio a meio da referencia quebrava "Para quem" em duas
+   linhas em quase toda pagina; a coluna da esquerda fica estreita para dois campos lado a lado, e eles se empilham */
+@media (min-width: 1280px) {
+  #pg-ancoras .anc-grade { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+  #pg-ancoras .anc-nomes { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 639px) {
+  #pg-ancoras .anc-soltar { padding: 32px 16px; }
+  #pg-ancoras .anc-acoes > .btn { flex: 1 1 100%; }
+}
+@media (max-width: 639px) {
+  #pg-ancoras .anc-tabela th, #pg-ancoras .anc-tabela td { padding-inline: 12px; }
+  #pg-ancoras .anc-tabela th:first-child, #pg-ancoras .anc-tabela td:first-child { padding-left: 16px; }
+  #pg-ancoras .anc-tabela th:last-child, #pg-ancoras .anc-tabela td:last-child { padding-right: 16px; }
+}

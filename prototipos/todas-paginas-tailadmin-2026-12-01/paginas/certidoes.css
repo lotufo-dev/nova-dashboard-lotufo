@@ -1,0 +1,61 @@
+/* Certidoes: o "File Manager" do TailAdmin (referencias/ref-certidoes-1440.txt). O alto do cartao "All Media" (titulo e
+   o botao "Upload File", aqui "Anexar PDF") e a tabela "Recent Files" (cabecalho 12/16 cinza, linhas de 57 px com fio
+   cinza 100 e o icone do arquivo no nome). Pecas novas: o cartao sem recuo com cabecalho de fio (.ct-cartao, .ct-cab),
+   a tabela de arquivo (.ct-tabela), a legenda de pontos (.ct-legenda) e a janela pequena do ZIP (.ct-zip). */
+#pg-certidoes { position: relative; }
+#pg-certidoes .ct-pilha { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+#pg-certidoes .ct-cartao { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; overflow: hidden; }
+#pg-certidoes .ct-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 24px; border-bottom: 1px solid var(--g100); }
+#pg-certidoes .ct-cab--alto { padding: 16px 24px; }
+#pg-certidoes .ct-cab h2 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-certidoes .ct-cab .btn { padding: 10px 12px 10px 14px; }
+
+#pg-certidoes .ct-rolagem { position: relative; overflow-x: auto; }
+#pg-certidoes .ct-tabela { width: 100%; border-collapse: collapse; }
+#pg-certidoes .ct-tabela th { padding: 12px 16px; height: 44px; box-sizing: border-box; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; border-bottom: 1px solid var(--g100); }
+#pg-certidoes .ct-tabela td, #pg-certidoes .ct-tabela tbody th { padding: 12px 16px; height: 32px; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g700); vertical-align: middle; }
+#pg-certidoes .ct-tabela tr > :first-child { padding-left: 24px; }
+#pg-certidoes .ct-tabela tr > :last-child { padding-right: 24px; }
+#pg-certidoes .ct-tabela tbody tr + tr { border-top: 1px solid var(--g100); }
+#pg-certidoes .ct-tabela a { color: var(--g800); font-weight: 500; text-decoration: none; }
+#pg-certidoes .ct-tabela a:hover { color: var(--marca); }
+#pg-certidoes .ct-nome { display: flex; align-items: center; gap: 12px; }
+#pg-certidoes .ct-doc { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--g800); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+#pg-certidoes .ct-papel { display: block; font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-certidoes .ct-forte { font-weight: 500; color: var(--g800); }
+#pg-certidoes .ct-num, #pg-certidoes .ct-data { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-certidoes .traco { color: var(--g400); }
+#pg-certidoes .ct-tabela .ct-c-acoes { text-align: right; }
+#pg-certidoes .ct-tabela:not(.ct-matriz) { min-width: 760px; }
+#pg-certidoes .ct-acoes { display: flex; justify-content: flex-end; gap: 8px; }
+#pg-certidoes .acao { gap: 6px; font-weight: 500; text-decoration: none; }
+#pg-certidoes .acao svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+#pg-certidoes .ct-tabela a.acao { color: var(--g700); }
+
+/* a matriz: o selo da certidao e a validade embaixo; a celula inteira abre o PDF */
+#pg-certidoes .ct-matriz { min-width: 980px; }
+#pg-certidoes .ct-cel { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+#pg-certidoes .ct-cel .ct-data { font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-certidoes a.ct-cel:hover .ct-data { color: var(--marca); }
+
+#pg-certidoes .ct-legenda { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none; }
+#pg-certidoes .ct-legenda li { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-certidoes .ct-legenda i { width: 8px; height: 8px; border-radius: 999px; }
+#pg-certidoes .ct-legenda .bom { background: var(--verde-500); }
+#pg-certidoes .ct-legenda .alerta { background: var(--ambar-500); }
+#pg-certidoes .ct-legenda .ruim { background: var(--vermelho-600); }
+
+/* a janela pequena do ZIP: a do menu de botao */
+#pg-certidoes .ct-zip { position: absolute; z-index: 20; width: 280px; box-sizing: border-box; padding: 16px; background: var(--branco); border: 1px solid var(--g200); border-radius: 16px;
+  box-shadow: 0 12px 16px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.03); display: flex; flex-direction: column; gap: 12px; }
+#pg-certidoes .ct-zip[hidden] { display: none; }
+#pg-certidoes .ct-zip__titulo { margin: 0; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+#pg-certidoes .ct-zip__campo { display: flex; flex-direction: column; gap: 6px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-certidoes .ct-zip__campo input { height: 44px; box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--g300); border-radius: 8px; box-shadow: var(--sombra-xs); color: var(--g800); font: 400 0.875rem/20px var(--fonte); }
+#pg-certidoes .ct-zip__botoes { display: flex; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 639px) {
+  #pg-certidoes .ct-cab, #pg-certidoes .ct-cab--alto { padding: 16px; }
+  #pg-certidoes .ct-cab .btn { width: 100%; }
+  #pg-certidoes .ct-tabela tr > :first-child { padding-left: 16px; }
+}

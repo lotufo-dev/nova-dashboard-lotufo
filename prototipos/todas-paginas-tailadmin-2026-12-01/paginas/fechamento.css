@@ -1,0 +1,105 @@
+/* Fechamento: os cartoes de numero e o grafico da pagina Finance da referencia (referencias/ref-fechamento-1440.txt);
+   as tabelas sao a lista comum (.lista/.fila), com os valores a direita para comparar entre linhas. */
+#pg-fechamento .fch-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 24px; }
+#pg-fechamento .abas[hidden] { display: none; }
+#pg-fechamento .traco { color: var(--g400); }
+
+/* os cinco numeros do ano: o grupo de cartoes de Finance (fundo cinza de 6 px, cartoes brancos de canto 12) */
+#pg-fechamento .fch-numeros { margin: 0 0 24px; }
+#pg-fechamento .fch-numeros[hidden] { display: none; }
+#pg-fechamento .fch-numeros__cab { margin: 0 0 12px; }
+#pg-fechamento .fch-numeros__cab h2 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-fechamento .fch-numeros__cab p { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-fechamento .fch-numeros__grade { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 6px; background: var(--g100); border: 1px solid var(--g200); border-radius: 18px; }
+#pg-fechamento .fch-numero { display: flex; flex-direction: column; gap: 6px; padding: 20px 16px; background: var(--branco); border-radius: 12px; box-shadow: var(--sombra-xs); min-width: 0; }
+#pg-fechamento .fch-numero dt { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 1rem; line-height: 24px; color: var(--g500); }
+#pg-fechamento .fch-numero dd { margin: 0; }
+#pg-fechamento .fch-numero__icone { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; background: rgba(70, 95, 255, 0.1); color: var(--marca); flex: none; }
+#pg-fechamento .fch-numero__icone svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#pg-fechamento .fch-numero--recebido .fch-numero__icone { background: rgba(0, 201, 80, 0.1); color: var(--verde-500); }
+#pg-fechamento .fch-numero--aberto .fch-numero__icone { background: rgba(254, 154, 0, 0.1); color: var(--ambar-500); }
+#pg-fechamento .fch-numero__valor { margin-top: 6px !important; font-size: 1.25rem; line-height: 28px; font-weight: 500; color: var(--g700); white-space: nowrap; }
+#pg-fechamento .fch-numero__porta a { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--marca); text-decoration: none; }
+#pg-fechamento .fch-numero__porta a:hover { text-decoration: underline; }
+#pg-fechamento .avisos[hidden] { display: none; }
+
+/* as tabelas */
+#pg-fechamento .fch-lista { margin: 0; }
+#pg-fechamento table.fch-tabela { min-width: 900px; }
+#pg-fechamento table.fch-tabela--tres { min-width: 480px; }
+#pg-fechamento .fch-tabela th:first-child { width: 28%; }
+#pg-fechamento .fch-tabela .num { text-align: right; vertical-align: top; }
+#pg-fechamento .fch-tabela thead .num { vertical-align: middle; }
+#pg-fechamento .fch-tabela tbody th, #pg-fechamento .fch-tabela tfoot th { vertical-align: top; }
+#pg-fechamento .fch-tabela td { color: var(--g700); }
+#pg-fechamento .fch-tabela .fch-aberto { color: var(--ambar-600); }
+#pg-fechamento .fch-tabela tfoot tr { background: var(--g50); border-top: 1px solid var(--g200); }
+#pg-fechamento .fch-tabela tfoot th, #pg-fechamento .fch-tabela tfoot td { padding: 16px; font-size: 0.875rem; line-height: 20px; font-weight: 600; color: var(--g800); text-align: left; }
+#pg-fechamento .fch-tabela tfoot th { padding-left: 24px; }
+#pg-fechamento .fch-tabela tfoot td { text-align: right; }
+#pg-fechamento .fch-tabela tfoot td:last-child { padding-right: 24px; }
+#pg-fechamento .fch-marca { display: inline-block; width: 8px; height: 8px; border-radius: 999px; margin-right: 6px; vertical-align: 1px; }
+#pg-fechamento .fch-marca--aprovado { background: #9cb9ff; }
+#pg-fechamento .fch-marca--protocolado { background: var(--marca); }
+#pg-fechamento .fch-marca--recebido { background: var(--verde-500); }
+#pg-fechamento .fch-marca--aberto { background: var(--ambar-500); }
+#pg-fechamento .fch-marca--b25 { background: #7cd4fd; width: 10px; height: 10px; margin-right: 8px; }
+#pg-fechamento .fch-marca--b26 { background: var(--marca); width: 10px; height: 10px; margin-right: 8px; }
+#pg-fechamento .fch-var { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; font-size: 0.75rem; line-height: 16px; color: var(--g500); white-space: nowrap; }
+#pg-fechamento .fch-apoio { display: block; margin-top: 2px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-fechamento .selo.seta svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
+#pg-fechamento .fch-neutro { color: var(--g700); background: var(--g100); }
+
+/* o mes abre as obras e a obra abre as medicoes, na propria tabela */
+#pg-fechamento .fch-abre { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--g800); font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+#pg-fechamento .fch-abre:hover { color: var(--marca); }
+#pg-fechamento .fch-curto { display: none; }
+@media (max-width: 639px) { #pg-fechamento .fch-curto { display: inline; } }
+#pg-fechamento .fch-abre svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--g500); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+#pg-fechamento .fch-abre[aria-expanded="true"] svg { transform: rotate(90deg); }
+#pg-fechamento .fch-obra { background: var(--g50); }
+#pg-fechamento .fch-obra th { padding-left: 48px !important; }
+#pg-fechamento .fch-obra .fch-abre { font-weight: 400; }
+#pg-fechamento .obra__n { color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-fechamento .fch-medicao th { padding-left: 72px !important; }
+#pg-fechamento .fch-medicao a, #pg-fechamento .fch-tabela a.obra { color: var(--marca); font-weight: 500; text-decoration: none; }
+#pg-fechamento .fch-medicao a:hover, #pg-fechamento .fch-tabela a.obra:hover { text-decoration: underline; }
+#pg-fechamento .fch-notas { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 0.75rem; line-height: 22px; color: var(--g500); }
+
+/* os dois anos: o grafico de barras do "Cashflow Overview" (barras de canto 4, grade #f3f4f6, eixo em 12 px) */
+#pg-fechamento .fch-grafico-cartao { margin: 0 0 24px; }
+#pg-fechamento .fch-grafico__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
+#pg-fechamento .fch-grafico__cab h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-fechamento .fch-legenda { display: flex; justify-content: flex-end; gap: 20px; margin: 16px 0 8px; padding: 0; list-style: none; font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+#pg-fechamento .fch-legenda li { display: flex; align-items: center; }
+#pg-fechamento .fch-grafico { display: block; width: 100%; height: auto; }
+#pg-fechamento .fch-grafico text { font: 400 12px var(--fonte); fill: var(--g700); }
+#pg-fechamento .fch-grade line { stroke: var(--g100); stroke-width: 1; }
+#pg-fechamento .fch-b25 { fill: #7cd4fd; }
+#pg-fechamento .fch-b26 { fill: var(--marca); }
+
+@media (max-width: 639px) {
+  #pg-fechamento .fch-opc { display: none; }
+  #pg-fechamento table.fch-tabela { min-width: 0; table-layout: fixed; }
+  #pg-fechamento .fch-tabela thead th:first-child { width: 28%; }
+  #pg-fechamento .fch-tabela th, #pg-fechamento .fch-tabela td { padding-left: 10px !important; padding-right: 10px !important; }
+  #pg-fechamento .fch-tabela th:first-child { padding-left: 16px !important; }
+  #pg-fechamento .fch-tabela td:last-child { padding-right: 16px !important; }
+  #pg-fechamento .fch-var { flex-wrap: wrap; white-space: normal; }
+  #pg-fechamento .fch-longo { display: none; }
+  #pg-fechamento .fch-tabela tfoot th { white-space: normal; }
+  #pg-fechamento .fch-tabela th:first-child { width: auto; }
+  #pg-fechamento .fch-obra th { padding-left: 16px !important; }
+  #pg-fechamento .fch-medicao th { padding-left: 24px !important; }
+  #pg-fechamento .fch-tabela td { font-size: 0.75rem !important; padding-left: 4px !important; }
+  #pg-fechamento .fch-tabela tbody th { overflow-wrap: anywhere; }
+}
+@media (min-width: 640px) {
+  #pg-fechamento .fch-numeros__grade { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  #pg-fechamento .fch-numeros__grade { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1400px) {
+  #pg-fechamento .fch-numeros__grade { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}

@@ -50,6 +50,16 @@ prototipos/*
 !prototipos/login-3d/
 # Prototipo aprovado da #151 (Iniciar medicao), conferido sem dado real em 15/10/2026
 !prototipos/iniciar/
+# Prototipos do redesenho TailAdmin, com dado ficticio (01/12/2026). Capturas e paginas medidas do TailAdmin ficam
+# so' na maquina: sao pesadas e o conteudo da referencia nao e' nosso
+!prototipos/todas-paginas-tailadmin-2026-12-01/
+!prototipos/medicao-pagina-tailadmin-2026-11-30/
+prototipos/*/capturas/
+prototipos/*/referencias/
+prototipos/*/prototipo/previa-*.html
+prototipos/medicao-pagina-tailadmin-2026-11-30/ref-*.txt
+prototipos/medicao-pagina-tailadmin-2026-11-30/prot-*.txt
+prototipos/medicao-pagina-tailadmin-2026-11-30/base-medicoes-v4.html
 
 # Lista local de nomes de pessoas que scripts/vazamento.py barra (o dono mantem na maquina dele; na CI a parte e pulada)
 scripts/vazamento-nomes.txt

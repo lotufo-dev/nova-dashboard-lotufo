@@ -1,0 +1,105 @@
+/* Envio da nota: Ticket Reply da referencia (referencias/ref-envio-nota-1440.txt): o cartao da conversa com o
+   cabecalho de 20/24, o formulario de resposta numa caixa de canto 16 e o cartao "Ticket Details" ao lado; os anexos
+   sao os de Inbox Details (referencias/ref-envio-nota-anexos-1440.txt). */
+#pg-envio-nota .env-email { padding: 0; }
+#pg-envio-nota .env-email__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 20px 24px; border-bottom: 1px solid var(--g200); }
+#pg-envio-nota .env-email__cab h2, #pg-envio-nota .env-detalhe h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 500; color: var(--g800); }
+#pg-envio-nota .env-email__cab p { margin: 4px 0 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-envio-nota .env-email__corpo { display: flex; flex-direction: column; gap: 24px; padding: 24px; }
+
+/* juntar outra nota desta obra */
+#pg-envio-nota .env-outras { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 16px; border: 1px solid var(--g200); border-radius: 12px; }
+#pg-envio-nota .env-outras[hidden] { display: none; }
+#pg-envio-nota .env-outras legend { padding: 0 4px; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+
+/* os anexos (Inbox Details: caixa cinza de canto 12, cartoes de 66 px com o icone de 40 em azul claro) */
+#pg-envio-nota .env-anexos { padding: 16px; border: 1px solid var(--g200); border-radius: 12px; background: rgba(249, 250, 251, 0.7); }
+#pg-envio-nota .env-anexos__cab { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 0.75rem; line-height: 16px; font-weight: 600; color: var(--g500); }
+#pg-envio-nota .env-anexos__cab svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-envio-nota .env-anexos__lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; }
+#pg-envio-nota .env-anexo { display: flex; align-items: center; gap: 12px; padding: 12px; background: var(--branco); border: 1px solid var(--g200); border-radius: 12px; min-width: 0; }
+#pg-envio-nota .env-anexo__icone { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 8px; background: var(--marca-50); color: var(--marca); flex: none; }
+#pg-envio-nota .env-anexo__icone svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#pg-envio-nota .env-anexo__texto { flex: 1; min-width: 0; }
+#pg-envio-nota .env-anexo__nome { display: block; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pg-envio-nota .env-anexo__tam { display: block; font-size: 0.75rem; line-height: 16px; color: var(--g400); }
+#pg-envio-nota .env-anexo__baixar { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--g700); flex: none; }
+#pg-envio-nota .env-anexo__baixar:hover { background: var(--g100); }
+#pg-envio-nota .env-anexo__baixar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* documentos complementares e o link do OneDrive */
+#pg-envio-nota .env-compl { display: flex; flex-direction: column; gap: 12px; }
+#pg-envio-nota .env-compl__titulo { margin: 0; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+#pg-envio-nota .env-compl label.btn { cursor: pointer; }
+#pg-envio-nota .env-link { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+#pg-envio-nota .env-campo { display: flex; flex-direction: column; gap: 8px; flex: 1 1 180px; min-width: 0; }
+#pg-envio-nota .env-campo--largo { flex: 2 1 260px; }
+#pg-envio-nota .env-campo label { font-size: 0.875rem; line-height: 19.25px; font-weight: 500; color: var(--g700); }
+#pg-envio-nota .env-campo input { height: 44px; box-sizing: border-box; padding: 10px 16px; border: 1px solid var(--g300); border-radius: 10px; background: var(--branco); box-shadow: var(--sombra-xs);
+  font: 400 0.875rem/20px var(--fonte); color: var(--g800); }
+#pg-envio-nota .env-campo input::placeholder { color: var(--g400); }
+#pg-envio-nota .env-link .btn { height: 44px; }
+
+/* o e-mail: a caixa de resposta da referencia (canto 16, texto com recuo de 20, rodape de 12 com o botao) */
+#pg-envio-nota .env-compor { padding: 24px; border-top: 1px solid var(--g200); }
+#pg-envio-nota .env-caixa { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; }
+#pg-envio-nota .env-caixa:focus-within { border-color: var(--marca-claro); }
+#pg-envio-nota .env-linha { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 8px 20px; border-bottom: 1px solid var(--g100); }
+#pg-envio-nota .env-linha[hidden] { display: none; }
+#pg-envio-nota .env-rotulo { flex: none; width: 56px; height: 32px; padding: 0; border: 0; background: transparent; text-align: left; font-size: 0.875rem; line-height: 32px; font-weight: 500; color: var(--g500); cursor: pointer; }
+#pg-envio-nota .env-rotulo:hover { color: var(--marca); }
+#pg-envio-nota .env-rotulo--texto { cursor: default; }
+#pg-envio-nota .env-rotulo--texto:hover { color: var(--g500); }
+#pg-envio-nota .env-chips { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+#pg-envio-nota .env-chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; box-sizing: border-box; padding: 4px 4px 4px 10px; border-radius: 999px; background: var(--g100);
+  font-size: 0.875rem; line-height: 20px; color: var(--g800); max-width: 100%; }
+#pg-envio-nota .env-chip button { width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--g500); cursor: pointer; }
+#pg-envio-nota .env-chip button:hover { background: var(--g200); color: var(--g800); }
+#pg-envio-nota .env-chip svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+#pg-envio-nota .env-entrada { flex: 1 1 120px; min-width: 80px; height: 32px; padding: 0; border: 0; background: transparent; font: 400 0.875rem/20px var(--fonte); color: var(--g800); }
+#pg-envio-nota .env-entrada:focus, #pg-envio-nota .env-caixa textarea:focus { outline: none; }
+#pg-envio-nota .env-cco { flex: none; height: 32px; padding: 0 4px; border: 0; background: transparent; font-size: 0.875rem; font-weight: 500; color: var(--g500); cursor: pointer; }
+#pg-envio-nota .env-cco[hidden] { display: none; }
+#pg-envio-nota .env-cco:hover { color: var(--marca); }
+#pg-envio-nota .env-linha--assunto textarea { flex: 1; min-width: 0; padding: 6px 0; border: 0; resize: none; overflow: hidden; background: transparent; font: 500 0.875rem/20px var(--fonte); color: var(--g800); }
+#pg-envio-nota .env-texto { display: block; width: 100%; box-sizing: border-box; min-height: 200px; padding: 20px; border: 0; resize: vertical; background: transparent; font: 400 0.875rem/22.75px var(--fonte); color: var(--g700); }
+#pg-envio-nota .env-assinatura { margin: 0; padding: 0 20px 16px; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-envio-nota .env-caixa__pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border-top: 1px solid var(--g100); }
+#pg-envio-nota .env-de { padding: 0 8px; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-envio-nota .env-caixa__acoes { display: flex; align-items: center; gap: 8px; }
+#pg-envio-nota .env-lixo { width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--g500); cursor: pointer; }
+#pg-envio-nota .env-lixo:hover { background: var(--g100); color: var(--vermelho-600); }
+#pg-envio-nota .env-lixo svg, #pg-envio-nota .env-enviar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-envio-nota .env-enviar { height: 38px; padding: 10px 20px; }
+
+/* ao lado: os detalhes do envio (Ticket Details) e o que vai junto */
+#pg-envio-nota .env-detalhe { padding: 0; }
+#pg-envio-nota .env-detalhe h2 { padding: 20px 24px; border-bottom: 1px solid var(--g200); }
+#pg-envio-nota .env-pares { margin: 0; padding: 12px 24px; list-style: none; }
+#pg-envio-nota .env-pares li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--g100); font-size: 0.875rem; line-height: 20px; }
+#pg-envio-nota .env-pares li:last-child { border-bottom: 0; }
+#pg-envio-nota .env-pares li > span:first-child { color: var(--g500); }
+#pg-envio-nota .env-pares li > span:last-child { color: var(--g800); text-align: right; font-variant-numeric: tabular-nums; }
+#pg-envio-nota .env-junto { display: flex; flex-direction: column; padding: 4px 24px 20px; }
+#pg-envio-nota .env-grupo { padding: 16px 0 12px; border-bottom: 1px solid var(--g100); }
+#pg-envio-nota .env-grupo:last-child { border-bottom: 0; padding-bottom: 0; }
+#pg-envio-nota .env-grupo__cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+#pg-envio-nota .env-grupo__cab h3 { margin: 0; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+#pg-envio-nota .env-grupo ul { margin: 0; padding: 0; list-style: none; }
+#pg-envio-nota .env-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+#pg-envio-nota .env-item > svg { width: 16px; height: 16px; margin-top: 2px; flex: none; fill: none; stroke: var(--verde-600); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#pg-envio-nota .env-item--aviso > svg { stroke: var(--ambar-500); }
+#pg-envio-nota .env-item--falta > svg { stroke: var(--vermelho-600); }
+#pg-envio-nota .env-item__texto { flex: 1; min-width: 0; }
+#pg-envio-nota .env-item__texto small { display: block; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-envio-nota .env-item__valor { font-variant-numeric: tabular-nums; color: var(--g800); white-space: nowrap; }
+#pg-envio-nota .env-item__anexar { cursor: pointer; flex: none; }
+
+@media (min-width: 640px) {
+  #pg-envio-nota .env-anexos__lista { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  #pg-envio-nota .env-email__corpo, #pg-envio-nota .env-compor { padding: 16px; }
+  #pg-envio-nota .env-linha { padding: 8px 12px; }
+  #pg-envio-nota .env-enviar { flex: 1; }
+}

@@ -1,0 +1,66 @@
+<section class="pg" id="pg-ancoras" data-titulo="Âncoras DocuSign" hidden>
+  <div class="titulo">
+    <h1>Âncoras DocuSign</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="https://claude.ai/artifact/UD98p8S9crzS3wU4KYNNRF" target="_blank" rel="noopener">Início</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Âncoras DocuSign</li>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="anc-grade">
+    <div class="anc-coluna">
+      <section class="anc-cartao" aria-labelledby="ancoras-t-pacote">
+        <div class="anc-cartao__cab"><h2 id="ancoras-t-pacote">Pacote</h2></div>
+        <div class="anc-cartao__corpo">
+          <div class="anc-soltar" id="ancoras-soltar">
+            <span class="anc-soltar__icone" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15V4m0 0l-4 4m4-4l4 4M5 14v4a2 2 0 002 2h10a2 2 0 002-2v-4"/></svg></span>
+            <p class="anc-soltar__titulo">Solte os PDFs aqui</p>
+            <label class="anc-soltar__escolher" for="ancoras-arquivos">Escolher PDFs</label>
+            <input id="ancoras-arquivos" class="so-leitor" type="file" multiple accept=".pdf,application/pdf">
+          </div>
+          <ol class="anc-arquivos" id="ancoras-arquivos-lista" aria-label="PDFs do pacote, na ordem em que serão juntados"></ol>
+        </div>
+      </section>
+
+      <section class="anc-cartao" aria-labelledby="ancoras-t-quem">
+        <div class="anc-cartao__cab"><h2 id="ancoras-t-quem">Quem assina</h2></div>
+        <fieldset class="anc-cartao__corpo anc-nomes">
+          <legend class="so-leitor">Nome de quem assina, como está impresso nos documentos</legend>
+          <div class="anc-campo"><label for="ancoras-fiscal">Fiscal do órgão</label>
+            <input id="ancoras-fiscal" type="text" maxlength="200" value="Carlos Antunes" placeholder="Como está impresso nos documentos"></div>
+          <div class="anc-campo"><label for="ancoras-supervisor">Supervisor (supervisora)</label>
+            <input id="ancoras-supervisor" type="text" maxlength="200" value="Renata Freitas" placeholder="Como está impresso nos documentos"></div>
+          <div class="anc-campo"><label for="ancoras-executora">Responsável técnico da executora</label>
+            <input id="ancoras-executora" type="text" maxlength="200" value="Marcos Teixeira" placeholder="Como está impresso nos documentos"></div>
+          <div class="anc-campo"><label for="ancoras-superior">Superior imediato do fiscal</label>
+            <input id="ancoras-superior" type="text" maxlength="200" placeholder="Como está impresso nos documentos"></div>
+        </fieldset>
+      </section>
+    </div>
+
+    <section class="anc-cartao" aria-labelledby="ancoras-t-paginas">
+      <div class="anc-cartao__cab">
+        <h2 id="ancoras-t-paginas">Páginas</h2>
+        <div class="anc-selos" id="ancoras-selos"></div>
+      </div>
+      <div class="anc-cartao__corpo anc-acoes-bloco">
+        <div class="anc-acoes">
+          <button class="btn btn--cheio" type="button">Ver as páginas com âncora</button>
+          <button class="btn btn--contorno" type="button">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.333v9.167m0 0L6.25 8.75M10 12.5l3.75-3.75M3.333 13.333v1.667c0 .92.746 1.667 1.667 1.667h10c.92 0 1.667-.746 1.667-1.667v-1.667"/></svg>Baixar PDF com âncoras</button>
+        </div>
+        <label class="anc-marcar"><input type="checkbox" id="ancoras-mostrar">Mostrar âncoras (versão de conferência, em vermelho)</label>
+      </div>
+      <div class="anc-rolagem">
+        <table class="anc-tabela">
+          <caption class="so-leitor">Páginas do pacote, em ordem, com a âncora de cada uma</caption>
+          <thead><tr><th scope="col">Página</th><th scope="col">Âncora</th><th scope="col">Para quem</th><th scope="col">Pôr âncora</th></tr></thead>
+          <tbody id="ancoras-paginas"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</section>

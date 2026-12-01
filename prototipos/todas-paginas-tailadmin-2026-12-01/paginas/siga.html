@@ -1,0 +1,85 @@
+<section class="pg" id="pg-siga" data-titulo="SIGA" hidden>
+  <div class="titulo">
+    <h1>SIGA</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="https://claude.ai/artifact/UD98p8S9crzS3wU4KYNNRF" target="_blank" rel="noopener">Início</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">SIGA</li>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="cartoes" role="group" aria-label="Processos no SIGA">
+    <section class="numero sg-n--todos" aria-labelledby="siga-n-1">
+      <div class="numero__icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7z M14 3v4h4 M9 13h6 M9 17h6"/></svg></div>
+      <div><p class="numero__valor">13</p><p class="numero__rotulo" id="siga-n-1">Processos acompanhados</p><p class="sg-n__apoio">última leitura 07:45</p></div>
+    </section>
+    <section class="numero sg-n--parados" aria-labelledby="siga-n-2">
+      <div class="numero__icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 2.5h8.2l5.4 5.4v8.2l-5.4 5.4H7.9l-5.4-5.4V7.9z M12 8v5 M12 16.5v.5"/></svg></div>
+      <div><p class="numero__valor">4</p><p class="numero__rotulo" id="siga-n-2">Sem movimentação há 10+ dias úteis</p></div>
+    </section>
+    <section class="numero numero--protocoladas" aria-labelledby="siga-n-3">
+      <div class="numero__icone"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M16 9l-5.5 5.5L8 12"/></svg></div>
+      <div><p class="numero__valor">3</p><p class="numero__rotulo" id="siga-n-3">Andaram hoje</p></div>
+    </section>
+    <section class="numero numero--pendentes" aria-labelledby="siga-n-4">
+      <div class="numero__icone"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l9.5 16.5h-19z M12 10v4 M12 17v.5"/></svg></div>
+      <div><p class="numero__valor">1</p><p class="numero__rotulo" id="siga-n-4">Não lidos na última rodada</p></div>
+    </section>
+  </div>
+
+  <section class="lista" aria-labelledby="siga-t-lista">
+    <div class="lista__cab">
+      <h2 id="siga-t-lista">Processos</h2>
+      <div class="controles">
+        <div class="abas" role="group" aria-label="Categoria dos processos" id="siga-abas"></div>
+        <button class="btn btn--contorno" type="button" id="siga-ler">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.25 10a6.25 6.25 0 11-1.83-4.42M16.25 3.75v3.333h-3.333"/></svg>Pedir leitura</button>
+        <button class="btn btn--cheio" type="button" id="siga-abre-novo" aria-expanded="false" aria-controls="siga-novo">Acompanhar processo</button>
+      </div>
+    </div>
+
+    <form class="sg-novo" id="siga-novo" aria-label="Acompanhar processo" hidden>
+      <label class="sg-campo"><span>Categoria</span>
+        <select id="siga-categoria"><option value="">Escolha</option><option>Medições</option><option>Aditivos</option><option>Indenizatórios</option><option>Outros</option></select></label>
+      <label class="sg-campo"><span>Obra</span>
+        <select><option value="">Sem obra</option><option>082/2025 · Rodovia MT-388</option><option>114/2024 · Ponte sobre o Rio Cuiabá</option><option>047/2025 · Hospital Regional de Sinop</option></select></label>
+      <label class="sg-campo"><span>Complemento</span><input type="text" placeholder="de prazo…" autocomplete="off"></label>
+      <label class="sg-campo sg-campo--largo"><span>Link do SIGA</span><input type="text" placeholder="https://…?n=…" autocomplete="off" spellcheck="false"></label>
+      <div class="sg-novo__botoes">
+        <button class="btn btn--cheio" type="submit">Acompanhar</button>
+        <button class="btn btn--contorno" type="button" id="siga-cancela">Cancelar</button>
+      </div>
+    </form>
+
+    <div class="rolagem">
+      <table class="fila sg-fila">
+        <caption class="so-leitor">Do processo mais parado ao menos. Escolha um para ver o histórico.</caption>
+        <thead><tr>
+          <th scope="col" class="sg-c-proc">Processo</th><th scope="col">Contratante</th><th scope="col">Setor e com quem</th>
+          <th scope="col">No setor há</th><th scope="col">Dias sem movimentação</th><th scope="col">Última movimentação</th>
+          <th scope="col"><span class="so-leitor">Abrir</span></th>
+        </tr></thead>
+        <tbody id="siga-linhas"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details class="sg-encerrados">
+    <summary>Encerrados <span class="conta">4</span>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.792 7.396L10 12.604l5.208-5.208"/></svg></summary>
+    <div class="lista">
+      <div class="rolagem">
+        <table class="fila sg-fila">
+          <caption class="so-leitor">Processos encerrados. Escolha um para ver o histórico.</caption>
+          <thead><tr>
+            <th scope="col" class="sg-c-proc">Processo</th><th scope="col">Contratante</th><th scope="col">Setor</th><th scope="col">Situação</th>
+            <th scope="col">Última movimentação</th><th scope="col"><span class="so-leitor">Abrir</span></th>
+          </tr></thead>
+          <tbody id="siga-encerrados"></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
+</section>

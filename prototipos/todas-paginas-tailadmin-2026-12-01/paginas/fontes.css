@@ -1,0 +1,62 @@
+/* Fontes: o cartao da API Keys (ref-fontes-1440.txt): p 24; cabecalho 18/28/600 com fio cinza-100 embaixo (p 0/24/16,
+   sangrando ate' a borda); tabela com cabeca 12/16 cinza (p 12/16, 24 nas pontas) e linha com p 16. */
+#pg-fontes .fon-bloco { padding: 24px 0 0; }
+#pg-fontes .fon-bloco + .fon-bloco { margin-top: 24px; }
+#pg-fontes .fon-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 0 24px 16px; border-bottom: 1px solid var(--g100); }
+#pg-fontes .fon-cab__titulo { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-fontes .fon-conta { padding: 2px 8px; border-radius: 999px; background: var(--g100); font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g700); font-variant-numeric: tabular-nums; }
+#pg-fontes .fon-lido { margin: 0; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-fontes .fon-lido span { font-variant-numeric: tabular-nums; }
+#pg-fontes .fon-rolagem { overflow-x: auto; border-radius: 0 0 16px 16px; }
+#pg-fontes .fon-tabela { width: 100%; border-collapse: collapse; }
+#pg-fontes .fon-tabela--pares { min-width: 900px; }
+#pg-fontes .fon-tabela--alertas, #pg-fontes .fon-tabela--fontes { min-width: 640px; }
+#pg-fontes .fon-tabela thead tr { border-bottom: 1px solid var(--g100); }
+#pg-fontes .fon-tabela thead th { padding: 12px 16px; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; }
+#pg-fontes .fon-tabela tbody tr { border-bottom: 1px solid var(--g100); }
+#pg-fontes .fon-tabela tbody:last-child tr:last-child { border-bottom: 0; }
+#pg-fontes .fon-tabela td, #pg-fontes .fon-tabela tbody th { padding: 16px; vertical-align: top; text-align: left; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: #4a5565; }
+#pg-fontes .fon-tabela tbody th { font-weight: 500; color: var(--g700); }
+#pg-fontes .fon-tabela tr > :first-child { padding-left: 24px; }
+#pg-fontes .fon-tabela tr > :last-child { padding-right: 24px; }
+#pg-fontes .fon-tabela--fontes td, #pg-fontes .fon-tabela--fontes tbody th { vertical-align: middle; }
+#pg-fontes .fon-n { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-fontes .fon-num { font-variant-numeric: tabular-nums; }
+#pg-fontes .fon-traco { color: var(--g400); }
+#pg-fontes .fon-lic { display: block; font-weight: 500; color: var(--g800); text-decoration: none; }
+#pg-fontes .fon-lic:hover { color: var(--marca); }
+#pg-fontes .fon-lic__fim { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-fontes .fon-ext { width: 16px; height: 16px; margin-left: 4px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+#pg-fontes .fon-objeto { display: block; margin-top: 2px; font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-fontes .fon-valor { font-weight: 500; color: var(--g800); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#pg-fontes .fon-data { display: block; white-space: nowrap; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-fontes .fon-data + .selo { margin-top: 4px; }
+#pg-fontes .fon-sub { display: block; font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+/* grupo dos alertas: a faixa cinza-50 com o nome da regra e a contagem */
+#pg-fontes .fon-grupo th { padding-top: 10px !important; padding-bottom: 10px !important; background: var(--g50); }
+#pg-fontes .fon-grupo th > * { vertical-align: middle; }
+#pg-fontes .fon-grupo__nome { margin-right: 12px; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+/* conferencia: motivo, os dois lados (licitacao, valor e sessao) e as respostas */
+#pg-fontes .fon-motivo { width: 180px; }
+#pg-fontes .fon-lado { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 16px; margin-top: 8px; }
+#pg-fontes .fon-lado .fon-data { display: inline; }
+#pg-fontes .fon-lado .selo { margin-top: 0; }
+#pg-fontes .fon-decisao { width: 1%; }
+#pg-fontes .fon-acoes { display: flex; flex-direction: column; gap: 8px; }
+#pg-fontes .fon-selo { display: inline-flex; align-items: center; height: 24px; box-sizing: border-box; padding: 2px 10px; border-radius: 8px; background: var(--g100);
+  font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); margin-bottom: 4px; }
+#pg-fontes .fon-respondidos { border-top: 1px solid var(--g100); }
+#pg-fontes .fon-respondidos summary { display: flex; align-items: center; gap: 12px; padding: 16px 24px; list-style: none; cursor: pointer;
+  font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-fontes .fon-respondidos summary::-webkit-details-marker { display: none; }
+#pg-fontes .fon-seta { width: 20px; height: 20px; margin-right: -4px; flex: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%236a7282' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4.792L12.708 10 7.5 15.208'/%3E%3C/svg%3E") center / 20px no-repeat; }
+#pg-fontes .fon-respondidos[open] .fon-seta { transform: rotate(90deg); }
+#pg-fontes .fon-respondidos .fon-rolagem { border-top: 1px solid var(--g100); }
+
+@media (max-width: 639px) {
+  #pg-fontes .fon-bloco { padding-top: 16px; }
+  #pg-fontes .fon-cab { padding: 0 16px 16px; }
+  #pg-fontes .fon-tabela tr > :first-child { padding-left: 16px; }
+  #pg-fontes .fon-tabela tr > :last-child { padding-right: 16px; }
+}

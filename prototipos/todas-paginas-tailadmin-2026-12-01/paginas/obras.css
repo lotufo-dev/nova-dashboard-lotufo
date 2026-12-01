@@ -1,0 +1,119 @@
+/* Obras (lista). Referencia: /crm (referencias/ref-obras-1440.txt). A faixa de numeros e' a linha de numeros do cartao
+   "Statistics" (valor 18/28/700, selo da variacao, rotulo 12/16); o executado e' a barra do "Estimated Revenue" (100x6,
+   canto 2); os blocos por contratante tem os pares rotulo/valor do "Personal Information" de /profile (14/20 sobre
+   16/24/500); as tabelas sao a .lista/.fila do kit (a da lista de Medicoes aprovada). */
+#pg-obras .titulo h1 .base { margin-left: 6px; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g500); }
+
+/* faixa de numeros */
+#pg-obras .nums-cartao { margin: 0 0 24px; }
+#pg-obras .nums-cartao[hidden] { display: none; }
+#pg-obras .nums { display: flex; flex-wrap: wrap; gap: 20px 36px; margin: 0; }
+#pg-obras .nums > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#pg-obras .nums dt { order: 2; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-obras .nums dd { margin: 0; }
+#pg-obras .nums__v { order: 1; font-size: 1.125rem; line-height: 28px; font-weight: 700; color: var(--g800); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-obras .nums__apoio { order: 3; display: flex; align-items: center; gap: 6px; margin-top: 4px !important; }
+#pg-obras .sobre { font-size: 0.75rem; line-height: 16px; color: var(--g500); white-space: nowrap; }
+#pg-obras .selo svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
+#pg-obras .selo.neutro { color: var(--g700); background: var(--g100); }
+#pg-obras .em-aberto { color: var(--ambar-600); }
+
+/* Por contratante */
+#pg-obras .blocos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+#pg-obras .bloco-c__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 20px; }
+#pg-obras .bloco-c__nome { display: flex; align-items: baseline; gap: 12px; }
+#pg-obras .bloco-c h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-obras .bloco-c h2 a { color: inherit; text-decoration: none; }
+#pg-obras .bloco-c h2 a::after { content: ""; position: absolute; inset: 0; border-radius: 16px; }
+#pg-obras .bloco-c { position: relative; }
+#pg-obras .bloco-c:hover { border-color: var(--g300); }
+#pg-obras .bloco-c:hover h2 a { color: var(--marca); }
+#pg-obras .bloco-c__n { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-obras .etiquetas { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+#pg-obras .em-dia { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-obras .fatos-c { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 20px 24px; margin: 0; }
+#pg-obras .fatos-c div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#pg-obras .fatos-c dt { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-obras .fatos-c dd { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-obras .fatos-c .apoio { display: block; font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-obras .com-selo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+#pg-obras .fatos-c .com-selo .sobre { margin-left: -2px; }
+
+/* executado: a barra do "Estimated Revenue" */
+#pg-obras .exec { display: inline-flex; align-items: center; gap: 12px; }
+#pg-obras .exec__trilho { width: 100px; height: 6px; border-radius: 2px; background: var(--g200); overflow: hidden; flex: none; }
+#pg-obras .exec__trilho span { display: block; height: 100%; border-radius: 2px; background: var(--marca); }
+#pg-obras .exec__pct { min-width: 36px; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); font-variant-numeric: tabular-nums; }
+
+/* andamento: a mesma barra, ate' 130% do necessario, com o risco do necessario */
+#pg-obras .and { display: flex; flex-direction: column; gap: 6px; min-width: 120px; max-width: 180px; }
+#pg-obras .and__trilho { position: relative; width: 120px; height: 6px; border-radius: 2px; background: var(--g200); }
+#pg-obras .and__barra { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
+#pg-obras .and__nec { position: absolute; left: 76.9%; top: -3px; width: 2px; height: 12px; border-radius: 1px; background: var(--g700); }
+#pg-obras .and--ruim .and__barra { background: var(--vermelho-600); }
+#pg-obras .and--alerta .and__barra { background: var(--ambar-500); }
+#pg-obras .and--bom .and__barra { background: var(--verde-500); }
+#pg-obras .and__texto, #pg-obras .and__valores { font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-obras .and__palavra { font-weight: 500; }
+#pg-obras .and--ruim .and__palavra { color: var(--vermelho-600); }
+#pg-obras .and--alerta .and__palavra { color: var(--ambar-600); }
+#pg-obras .and--bom .and__palavra { color: var(--verde-600); }
+#pg-obras .and--fora { min-width: 0; font-size: 0.75rem; line-height: 16px; color: var(--g700); }
+
+/* tabelas (.fila do kit): valores alinhados a' direita, linha de apoio e o grupo do contratante */
+#pg-obras .tab-obras { min-width: 1000px; }
+#pg-obras .tab-obras th.dir, #pg-obras .tab-obras td.dir { text-align: right; }
+#pg-obras .tab-obras td { color: var(--g700); }
+#pg-obras .tab-obras td:first-child { min-width: 180px; }
+#pg-obras .tab-obras .apoio { display: block; margin-top: 2px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-obras .tab-obras .selo + .apoio { margin-top: 4px; }
+#pg-obras .situ { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+#pg-obras .situ__motivo { font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-obras .tab-obras tr.grp { background: var(--g50); }
+#pg-obras .tab-obras tr.grp th, #pg-obras .tab-obras tr.grp td { padding-top: 12px; padding-bottom: 12px; font-weight: 600; color: var(--g800); }
+#pg-obras .tab-obras tr.grp th a { color: var(--g800); text-decoration: none; }
+#pg-obras .tab-obras tr.grp th a:hover { color: var(--marca); }
+#pg-obras .grp__n { margin-left: 8px; font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-obras .tab-obras tfoot th, #pg-obras .tab-obras tfoot td { padding: 16px; font-size: 0.875rem; line-height: 20px; font-weight: 600; color: var(--g800); text-align: left; border-top: 1px solid var(--g200); }
+#pg-obras .tab-obras tfoot th { padding-left: 24px; }
+#pg-obras .tab-obras tfoot td.dir { text-align: right; }
+#pg-obras .rodape { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 0; padding: 16px 24px; border-top: 1px solid var(--g200);
+  font-size: 0.875rem; line-height: 20px; color: var(--g500); list-style: none; }
+#pg-obras .rodape a, #pg-obras .rodape .link { padding: 0; border: 0; background: none; color: var(--marca); font: inherit; font-weight: 500; text-decoration: none; cursor: pointer; }
+#pg-obras .rodape a:hover, #pg-obras .rodape .link:hover { text-decoration: underline; }
+
+/* reajustes esperando apostilamento: recolhido, com a quantidade e o total na faixa */
+#pg-obras .reajustes { margin: 0 0 24px; padding: 0; }
+#pg-obras .reajustes summary { display: flex; align-items: center; gap: 10px; padding: 16px 24px; cursor: pointer; list-style: none; }
+#pg-obras .reajustes summary::-webkit-details-marker { display: none; }
+#pg-obras .reajustes h2 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 600; color: var(--g800); }
+#pg-obras .reajustes .seta { width: 20px; height: 20px; fill: none; stroke: var(--g500); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.2s; }
+#pg-obras .reajustes[open] .seta { transform: rotate(90deg); }
+#pg-obras .reajustes__total { margin-left: auto; font-size: 0.875rem; line-height: 20px; font-weight: 600; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-obras .reajustes .mini { margin: 0 24px 24px; }
+#pg-obras .reajustes .mini .dir { text-align: right; }
+#pg-obras .reajustes .mini a.obra { color: var(--g800); text-decoration: none; }
+#pg-obras .reajustes .mini a.obra:hover { color: var(--marca); }
+#pg-obras .obra__n { font-weight: 400; color: var(--g500); }
+
+@media (max-width: 639px) {
+  #pg-obras .titulo .abas { width: 100%; }
+  #pg-obras .nums { gap: 16px 24px; }
+  #pg-obras .nums > div { flex: 1 1 140px; }
+  #pg-obras .bloco-c { padding: 20px; }
+  #pg-obras .fatos-c { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #pg-obras .lista__cab .controles .btn { width: 100%; }
+}
+/* nas tabelas a barra do executado e a do andamento encolhem: as sete colunas cabem nos 1102 px do conteudo a 1440 */
+#pg-obras .tab-obras .exec { gap: 8px; }
+#pg-obras .tab-obras .exec__trilho { width: 64px; }
+#pg-obras .tab-obras .and { max-width: 140px; }
+#pg-obras .tab-obras .and__trilho { width: 100px; }
+#pg-obras .tab-obras th, #pg-obras .tab-obras td { padding-left: 12px; padding-right: 12px; }
+#pg-obras .tab-obras th:first-child, #pg-obras .tab-obras td:first-child { padding-left: 24px; }
+#pg-obras .tab-obras th:last-child, #pg-obras .tab-obras td:last-child { padding-right: 24px; }
+@media (max-width: 639px) {
+  /* no celular os valores de 18 px nao cabem dois por linha: um por linha, e as quatro vistas em duas linhas */
+  #pg-obras .nums > div { flex-basis: 100%; }
+  #pg-obras .titulo .abas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

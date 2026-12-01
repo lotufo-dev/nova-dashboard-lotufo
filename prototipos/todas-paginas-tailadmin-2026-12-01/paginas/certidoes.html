@@ -1,0 +1,55 @@
+<section class="pg" id="pg-certidoes" data-titulo="Certidões" hidden>
+  <div class="titulo">
+    <h1>Certidões</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="https://claude.ai/artifact/UD98p8S9crzS3wU4KYNNRF" target="_blank" rel="noopener">Início</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Certidões</li>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="ct-pilha">
+    <section class="ct-cartao" aria-labelledby="certidoes-t-renovar">
+      <div class="ct-cab ct-cab--alto">
+        <h2 id="certidoes-t-renovar">Renovar agora <span class="selo ruim">5 a renovar</span></h2>
+        <button class="btn btn--cheio" type="button" id="certidoes-anexar">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13.333V3.75M6.25 7.5L10 3.75l3.75 3.75M3.333 12.5v2.917c0 .69.56 1.25 1.25 1.25h10.834c.69 0 1.25-.56 1.25-1.25V12.5"/></svg>Anexar PDF</button>
+        <input type="file" id="certidoes-arquivo" accept="application/pdf" multiple hidden aria-label="Escolher PDFs para anexar">
+      </div>
+      <div class="ct-rolagem">
+        <table class="ct-tabela">
+          <caption class="so-leitor">Certidões que vencem antes do próximo protocolo</caption>
+          <thead><tr><th scope="col">Empresa</th><th scope="col">Certidão</th><th scope="col">Válida até</th><th scope="col">Situação</th><th scope="col" class="ct-c-acoes">Ações</th></tr></thead>
+          <tbody id="certidoes-renovar"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="ct-cartao" aria-labelledby="certidoes-t-empresas">
+      <div class="ct-cab">
+        <h2 id="certidoes-t-empresas">Por empresa</h2>
+        <ul class="ct-legenda" aria-label="Legenda">
+          <li><i class="bom" aria-hidden="true"></i>em dia</li>
+          <li><i class="alerta" aria-hidden="true"></i>vence antes do próximo protocolo</li>
+          <li><i class="ruim" aria-hidden="true"></i>vencida</li>
+        </ul>
+      </div>
+      <div class="ct-rolagem">
+        <table class="ct-tabela ct-matriz">
+          <caption class="so-leitor">Certidões por empresa; cada certidão abre o PDF</caption>
+          <thead><tr><th scope="col">Empresa</th><th scope="col">Federal</th><th scope="col">FGTS</th><th scope="col">CNDT</th><th scope="col">Estadual</th>
+            <th scope="col">Municipal</th><th scope="col">Falência</th><th scope="col" class="ct-c-acoes"><span class="so-leitor">ZIP</span></th></tr></thead>
+          <tbody id="certidoes-matriz"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="ct-zip" id="certidoes-zip" role="dialog" aria-modal="false" aria-labelledby="certidoes-zip-t" hidden>
+    <p class="ct-zip__titulo" id="certidoes-zip-t">ZIP das certidões vigentes</p>
+    <label class="ct-zip__campo"><span>Certidões vigentes em</span><input type="date" value="2026-12-01"></label>
+    <div class="ct-zip__botoes"><button class="acao" type="button" data-fecha>Cancelar</button><button class="acao forte" type="button" data-fecha>Baixar ZIP</button></div>
+  </div>
+</section>

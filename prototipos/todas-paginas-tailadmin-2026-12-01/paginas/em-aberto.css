@@ -1,0 +1,107 @@
+/* Em aberto: a pagina Invoices da referencia (referencias/ref-em-aberto-1440.txt): o cartao "Overview" com as celulas
+   de numero e a lista, aqui a lista comum (.lista/.fila) com o cabecalho de grupo por contratante. */
+#pg-em-aberto .traco { color: var(--g400); }
+#pg-em-aberto .arc-marca { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 999px; background: var(--ambar-500); vertical-align: 1px; }
+#pg-em-aberto .arc-neutro { color: var(--g700); background: var(--g100); }
+
+/* as celulas de numero (a "Overview" de Invoices: canto 12, celulas de 20 px separadas por fio) */
+#pg-em-aberto .arc-visao { display: flex; flex-direction: column; gap: 24px; margin: 0 0 20px; }
+#pg-em-aberto .arc-visao__cab { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; }
+#pg-em-aberto .arc-visao__cab h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-em-aberto .arc-celulas { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; border: 1px solid var(--g200); border-radius: 12px; }
+#pg-em-aberto .arc-celula { display: flex; flex-direction: column; gap: 6px; padding: 20px; border-bottom: 1px solid var(--g200); min-width: 0; }
+#pg-em-aberto .arc-celula:last-child { border-bottom: 0; }
+#pg-em-aberto .arc-celula dt { display: flex; align-items: center; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-em-aberto .arc-celula dd { display: flex; align-items: baseline; gap: 4px; margin: 0; font-size: 1.75rem; line-height: 40px; font-weight: 500; color: var(--g800); white-space: nowrap; }
+#pg-em-aberto .arc-celula dd.arc-ruim { color: var(--vermelho-600); }
+#pg-em-aberto .arc-unidade { font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g500); }
+
+/* a lista: o cabecalho com o titulo, a base e a escolha do contratante */
+#pg-em-aberto .arc-lista { margin: 0 0 20px; }
+#pg-em-aberto .arc-lista__titulo { display: flex; flex-direction: column; gap: 2px; }
+#pg-em-aberto .arc-lista__titulo p { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-em-aberto table.arc-tabela { min-width: 920px; }
+#pg-em-aberto .arc-tabela thead th:first-child { width: 34%; }
+#pg-em-aberto .arc-tabela td, #pg-em-aberto .arc-tabela tbody th { vertical-align: top; }
+#pg-em-aberto .arc-tabela .obra__n { font-weight: 400; }
+#pg-em-aberto .arc-tabela .apoio a { color: var(--marca); text-decoration: none; }
+#pg-em-aberto .arc-tabela .apoio a:hover { text-decoration: underline; }
+#pg-em-aberto .arc-tabela .num { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--g700); }
+#pg-em-aberto .arc-valor { text-align: right !important; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#pg-em-aberto .arc-ambar { color: var(--ambar-600) !important; font-weight: 500; }
+#pg-em-aberto .arc-nota { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+#pg-em-aberto .arc-nf { font-variant-numeric: tabular-nums; color: var(--g800); }
+#pg-em-aberto .arc-parada { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+#pg-em-aberto .arc-prazo { font-size: 0.75rem; line-height: 16px; color: var(--g500); white-space: nowrap; }
+#pg-em-aberto .arc-prazo--venceu { color: var(--vermelho-600); }
+
+/* o cabecalho de grupo do contratante: nome (abre e fecha), quantas, o prazo do orgao, as alem do prazo e o subtotal */
+#pg-em-aberto .arc-grupo { background: var(--g50); }
+#pg-em-aberto .fila .arc-grupo th, #pg-em-aberto .fila .arc-grupo td { padding-top: 12px; padding-bottom: 12px; vertical-align: middle; font-weight: 600; color: var(--g800); }
+#pg-em-aberto .arc-grupo__cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+#pg-em-aberto .arc-grupo__meta { font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-em-aberto .arc-abre { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: var(--g800); font: inherit; font-weight: 600; cursor: pointer; }
+#pg-em-aberto .arc-abre:hover { color: var(--marca); }
+#pg-em-aberto .arc-abre svg { width: 16px; height: 16px; fill: none; stroke: var(--g500); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+#pg-em-aberto .arc-abre[aria-expanded="true"] svg { transform: rotate(90deg); }
+
+/* o menu da linha (os tres pontos da referencia, 32 px) */
+#pg-em-aberto .arc-acoes { width: 32px; padding-left: 0 !important; }
+#pg-em-aberto .arc-menu { position: relative; }
+#pg-em-aberto .arc-pontos { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--g400); cursor: pointer; }
+#pg-em-aberto .arc-pontos:hover, #pg-em-aberto .arc-pontos[aria-expanded="true"] { background: var(--g100); color: var(--g700); }
+#pg-em-aberto .arc-pontos svg { width: 20px; height: 20px; fill: currentColor; }
+#pg-em-aberto .arc-menu__lista { width: 260px; top: calc(100% + 4px); }
+#pg-em-aberto .arc-menu__lista a { display: block; padding: 8px 12px; border-radius: 8px; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); text-decoration: none; }
+#pg-em-aberto .arc-menu__lista a:hover { background: var(--g100); color: var(--g800); }
+
+/* fora do total */
+#pg-em-aberto .arc-parte { display: flex; flex-direction: column; gap: 16px; }
+#pg-em-aberto .arc-parte .cartao__titulo { margin: 0; }
+#pg-em-aberto .arc-sub { margin: 4px 0 0; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+#pg-em-aberto .arc-parte .mini table { min-width: 620px; }
+#pg-em-aberto .arc-parte .mini tfoot tr { border-top: 1px solid var(--g100); background: var(--g50); }
+#pg-em-aberto .arc-parte .mini tfoot th, #pg-em-aberto .arc-parte .mini tfoot td { padding: 8px 20px; height: 38px; text-align: left; font-size: 0.875rem; line-height: 20px; font-weight: 600; color: var(--g800); }
+#pg-em-aberto .arc-parte .mini tfoot td { text-align: right; }
+#pg-em-aberto .arc-cinza { font-weight: 400; color: var(--g500); }
+#pg-em-aberto .arc-antigo dt { width: auto; flex: 1; }
+#pg-em-aberto .arc-antigo dd { font-weight: 500; color: var(--g800); }
+
+/* a janela do recebimento a' mao */
+#pg-em-aberto .arc-veu { position: fixed; inset: 0; z-index: 60; background: rgba(16, 24, 40, 0.5); }
+#pg-em-aberto .arc-janela { position: fixed; inset: 0; z-index: 61; display: grid; place-items: center; padding: 16px; pointer-events: none; }
+#pg-em-aberto .arc-veu[hidden], #pg-em-aberto .arc-janela[hidden] { display: none; }
+#pg-em-aberto .arc-janela__caixa { width: 100%; max-width: 560px; box-sizing: border-box; padding: 24px; background: var(--branco); border-radius: 16px; pointer-events: auto;
+  box-shadow: 0 20px 24px -4px rgba(16, 24, 40, 0.08), 0 8px 8px -4px rgba(16, 24, 40, 0.03); }
+#pg-em-aberto .arc-janela__cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+#pg-em-aberto .arc-janela__cab h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-em-aberto .arc-janela__cab p { margin: 4px 0 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-em-aberto .arc-fechar { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: var(--g100); color: var(--g500); cursor: pointer; flex: none; }
+#pg-em-aberto .arc-fechar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+#pg-em-aberto .arc-campos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+#pg-em-aberto .arc-campo { display: flex; flex-direction: column; gap: 8px; }
+#pg-em-aberto .arc-campo label { font-size: 0.875rem; line-height: 19.25px; font-weight: 500; color: var(--g700); }
+#pg-em-aberto .arc-campo input { height: 44px; box-sizing: border-box; padding: 10px 16px; border: 1px solid var(--g300); border-radius: 10px; background: var(--branco); box-shadow: var(--sombra-xs);
+  font: 400 0.875rem/20px var(--fonte); color: var(--g800); }
+#pg-em-aberto .arc-campo input::placeholder { color: var(--g400); }
+#pg-em-aberto .arc-campo input:focus { outline: none; border-color: var(--marca-claro); box-shadow: 0 0 0 3px rgba(70, 95, 255, 0.12); }
+#pg-em-aberto .arc-erro { margin: 0; font-size: 0.75rem; line-height: 16px; color: var(--vermelho-600); }
+#pg-em-aberto .arc-erro[hidden] { display: none; }
+#pg-em-aberto .arc-janela__pe { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+#pg-em-aberto .arc-janela__pe .btn { height: 40px; padding: 10px 16px; }
+
+@media (min-width: 640px) {
+  #pg-em-aberto .arc-celulas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #pg-em-aberto .arc-celula { border-right: 1px solid var(--g200); }
+  #pg-em-aberto .arc-celula:nth-child(2n) { border-right: 0; }
+  #pg-em-aberto .arc-celula:nth-child(n + 3) { border-bottom: 0; }
+  #pg-em-aberto .arc-campos { grid-template-columns: 200px minmax(0, 1fr); }
+}
+@media (min-width: 1400px) {
+  #pg-em-aberto .arc-celulas { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #pg-em-aberto .arc-celula { border-bottom: 0; border-right: 1px solid var(--g200) !important; }
+  #pg-em-aberto .arc-celula:last-child { border-right: 0 !important; }
+}
+@media (max-width: 639px) {
+  #pg-em-aberto .arc-celula dd { font-size: 1.5rem; line-height: 32px; }
+}

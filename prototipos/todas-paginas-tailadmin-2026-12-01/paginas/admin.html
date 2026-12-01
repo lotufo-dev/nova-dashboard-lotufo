@@ -1,0 +1,122 @@
+<section class="pg" id="pg-admin" data-titulo="Administração" hidden>
+  <div class="titulo">
+    <h1>Administração</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="https://claude.ai/artifact/UD98p8S9crzS3wU4KYNNRF" target="_blank" rel="noopener">Início</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Administração</li>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="abas-linha adm-abas" role="tablist" aria-label="Seções da Administração" id="admin-abas"></div>
+
+  <!-- ============================================================ Saude -->
+  <div class="adm-painel" role="tabpanel" id="admin-p-saude" aria-labelledby="admin-a-saude" hidden>
+    <ul class="adm-sits" aria-label="Situação do servidor" id="admin-sits"></ul>
+
+    <section class="adm-cartao" aria-labelledby="admin-t-rodadas">
+      <div class="adm-cab">
+        <h2 id="admin-t-rodadas">Rodadas de sincronização com o RM</h2>
+        <button class="btn btn--cheio" type="button">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.25 10a6.25 6.25 0 01-11.25 3.75M3.75 10A6.25 6.25 0 0115 6.25M15 2.917v3.333h-3.333M5 17.083V13.75h3.333"/></svg>Sincronizar agora</button>
+      </div>
+      <div class="adm-rolagem" tabindex="0" role="region" aria-label="Rodadas de sincronização com o RM" id="admin-rodadas"></div>
+    </section>
+
+    <div class="adm-tres">
+      <section class="adm-cartao" aria-labelledby="admin-t-rec">
+        <div class="adm-cab"><h2 id="admin-t-rec">Reconciliação RM × dashboard</h2></div>
+        <ul class="adm-contagens adm-corpo" id="admin-contagens"></ul>
+      </section>
+
+      <section class="adm-cartao" aria-labelledby="admin-t-backup">
+        <div class="adm-cab"><div class="adm-cab__nome"><h2 id="admin-t-backup">Backup</h2><span class="selo bom">OK</span></div></div>
+        <div class="adm-corpo adm-pilha">
+          <dl class="adm-linhas">
+            <div><dt>Cópia do dono</dt><dd>28/11/2026 02:00</dd></div>
+          </dl>
+          <div class="botoes">
+            <button class="btn btn--contorno btn--peq" type="button">Gerar cópia do dono agora</button>
+            <button class="btn btn--contorno btn--peq" type="button">Reenviar cópia do dono</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="adm-cartao" aria-labelledby="admin-t-seg">
+        <div class="adm-cab"><h2 id="admin-t-seg">Segurança</h2></div>
+        <div class="adm-corpo adm-pilha">
+          <div class="aviso" role="status">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
+            <p class="aviso__titulo">Senha recusada 5 vezes seguidas</p>
+            <p class="aviso__texto">Conta de Bruno Costa, em 30/11/2026 22:14. 3 vezes desde 28/11/2026 08:02.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ==================================================== Reconciliacao -->
+  <div class="adm-painel" role="tabpanel" id="admin-p-reconciliacao" aria-labelledby="admin-a-reconciliacao" hidden>
+    <section class="adm-cartao" aria-labelledby="admin-t-rec-filtros">
+      <div class="adm-cab"><h2 id="admin-t-rec-filtros">Reconciliação RM × dashboard</h2></div>
+      <div class="adm-corpo adm-filtros">
+        <div class="adm-campo"><label for="admin-rec-grupo">Grupo</label>
+          <select id="admin-rec-grupo"><option>Todos</option><option>NFs sem medição</option><option>Medições sem NF do RM</option><option>Divergências de valor</option>
+            <option>Alocações desfeitas</option><option>Notas de medições recebidas sem baixa no RM</option><option>Títulos baixados no RM por valor menor</option></select></div>
+        <div class="adm-campo"><label for="admin-rec-obra">Obra</label>
+          <select id="admin-rec-obra"><option>Todas</option><option>014/2024 · Ponte sobre o Rio Cuiabá</option><option>045/2025 · Hospital Regional de Sinop</option>
+            <option>067/2025 · Escola Estadual em Sorriso</option><option>082/2025 · Rodovia MT-388</option><option>103/2024 · Terminal BRT Várzea Grande</option></select></div>
+      </div>
+    </section>
+    <div class="adm-grupos" id="admin-grupos"></div>
+  </div>
+
+  <!-- ========================================================= Usuarios -->
+  <div class="adm-painel" role="tabpanel" id="admin-p-usuarios" aria-labelledby="admin-a-usuarios" hidden>
+    <section class="adm-cartao" aria-labelledby="admin-t-usuarios">
+      <div class="adm-cab"><h2 id="admin-t-usuarios">Usuários</h2></div>
+      <div class="adm-rolagem" tabindex="0" role="region" aria-label="Usuários" id="admin-usuarios"></div>
+    </section>
+
+    <section class="adm-cartao" aria-labelledby="admin-t-novo">
+      <div class="adm-cab"><h2 id="admin-t-novo">Novo usuário</h2></div>
+      <form class="adm-corpo adm-novo" onsubmit="return false">
+        <div class="adm-campo"><label for="admin-novo-nome">Nome</label><input id="admin-novo-nome" autocomplete="off"></div>
+        <div class="adm-campo"><label for="admin-novo-email">E-mail</label><input id="admin-novo-email" type="email" autocomplete="off" spellcheck="false"></div>
+        <div class="adm-campo"><label for="admin-novo-senha">Senha</label><input id="admin-novo-senha" type="password" autocomplete="new-password" placeholder="Mínimo de 10 caracteres"></div>
+        <div class="adm-campo"><label for="admin-novo-perfil">Perfil</label>
+          <select id="admin-novo-perfil"><option>Engenharia</option><option>Diretoria</option><option>Administrador</option></select></div>
+        <button class="btn btn--cheio" type="submit">Criar usuário</button>
+      </form>
+    </section>
+  </div>
+
+  <!-- ======================================================== Auditoria -->
+  <div class="adm-painel" role="tabpanel" id="admin-p-auditoria" aria-labelledby="admin-a-auditoria" hidden>
+    <section class="adm-cartao" aria-labelledby="admin-t-auditoria">
+      <div class="adm-cab"><div class="adm-cab__nome"><h2 id="admin-t-auditoria">Auditoria</h2><span class="selo bom">Cadeia íntegra</span></div></div>
+      <div class="adm-corpo adm-filtros adm-filtros--tres">
+        <div class="adm-campo"><label for="admin-aud-acao">Ação</label>
+          <select id="admin-aud-acao"><option>Todas</option><option>Correção de nota</option><option>Cópia do dono gerada</option><option>Entrada no sistema</option>
+            <option>Medição registrada</option><option>Nota enviada</option><option>Perfil alterado</option><option>Sincronização com o RM</option></select></div>
+        <div class="adm-campo"><label for="admin-aud-pessoa">Pessoa</label>
+          <select id="admin-aud-pessoa"><option>Todas</option><option>Ana Pereira</option><option>Bruno Costa</option><option>Carla Mendes</option><option>sistema</option></select></div>
+        <div class="adm-campo"><label for="admin-aud-desde">Desde</label><input id="admin-aud-desde" type="date"></div>
+      </div>
+      <div class="adm-rolagem adm-rolagem--risco" tabindex="0" role="region" aria-label="Eventos de auditoria" id="admin-auditoria"></div>
+      <div class="adm-pe"><button class="btn btn--contorno btn--peq" type="button">Carregar mais</button></div>
+    </section>
+  </div>
+
+  <!-- ======================================================= Pendencias -->
+  <div class="adm-painel" role="tabpanel" id="admin-p-pendencias" aria-labelledby="admin-a-pendencias" hidden>
+    <section class="adm-cartao" aria-labelledby="admin-t-pend">
+      <div class="adm-cab"><h2 id="admin-t-pend">Pendências de cadastro</h2></div>
+      <div class="adm-rolagem" tabindex="0" role="region" aria-label="Pendências de cadastro" id="admin-pendencias"></div>
+      <div class="adm-sub"><h3 id="admin-t-semdata">Sem data</h3></div>
+      <div class="adm-rolagem" tabindex="0" role="region" aria-label="Avisos sem data" id="admin-semdata"></div>
+    </section>
+  </div>
+</section>

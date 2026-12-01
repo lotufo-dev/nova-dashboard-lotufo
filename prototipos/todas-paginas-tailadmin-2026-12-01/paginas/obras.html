@@ -1,0 +1,112 @@
+<section class="pg" id="pg-obras" data-titulo="Obras" hidden>
+  <div class="titulo">
+    <h1>Obras <span class="base">cota da Lotufo</span></h1>
+    <div class="abas" role="group" aria-label="Vistas de Obras" id="obras-vistas">
+      <button type="button" data-vista="contratantes" aria-pressed="true">Por contratante</button>
+      <button type="button" data-vista="todas" aria-pressed="false">Todas as obras</button>
+      <button type="button" data-vista="andamento" aria-pressed="false">Andamento</button>
+      <button type="button" data-vista="qdop" aria-pressed="false">QDOP</button>
+    </div>
+  </div>
+
+  <section class="cartao nums-cartao" aria-label="Números da carteira">
+    <dl class="nums" id="obras-numeros"></dl>
+  </section>
+
+  <!-- Por contratante: um bloco por contratante, do maior contratado para o menor -->
+  <div id="obras-v-contratantes">
+    <ul class="blocos" id="obras-blocos" aria-label="Contratantes"></ul>
+  </div>
+
+  <!-- Todas as obras: a tabela de posicao agrupada por contratante -->
+  <div id="obras-v-todas" hidden>
+    <details class="cartao reajustes">
+      <summary>
+        <svg class="seta" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 4.5L13 10l-5.5 5.5"/></svg>
+        <h2>Reajustes esperando apostilamento</h2>
+        <span class="conta">3</span>
+        <span class="reajustes__total" id="obras-reaj-total"></span>
+      </summary>
+      <div class="mini">
+        <table>
+          <caption class="so-leitor">Reajustes esperando apostilamento por obra</caption>
+          <thead><tr><th scope="col">Obra</th><th scope="col" class="dir">Competências</th><th scope="col" class="dir">Medido</th></tr></thead>
+          <tbody id="obras-reaj"></tbody>
+        </table>
+      </div>
+    </details>
+
+    <section class="lista" aria-labelledby="obras-t-todas">
+      <div class="lista__cab">
+        <h2 id="obras-t-todas">Todas as obras</h2>
+        <div class="controles">
+          <label class="procura"><span class="procura__lupa" id="obras-lupa"></span>
+            <input id="obras-busca" type="search" placeholder="Buscar obra ou contrato" aria-label="Buscar obra ou contrato"></label>
+        </div>
+      </div>
+      <div class="rolagem">
+        <table class="fila tab-obras">
+          <caption class="so-leitor">Obras, posição financeira, por contratante</caption>
+          <thead><tr>
+            <th scope="col">Obra</th><th scope="col" class="dir">Valor vigente</th><th scope="col" class="dir">Medido</th>
+            <th scope="col" class="dir">Saldo a executar</th><th scope="col">Executado</th><th scope="col">Andamento</th>
+            <th scope="col" class="dir">A receber</th>
+          </tr></thead>
+          <tbody id="obras-todas"></tbody>
+        </table>
+      </div>
+      <div class="rodape">
+        <span id="obras-mostrando"></span>
+        <button type="button" class="link" id="obras-ver-todas">Ver todas</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Andamento: as obras com prazo a cumprir, da que mede a menor parte do necessario para a maior -->
+  <div id="obras-v-andamento" hidden>
+    <section class="lista" aria-labelledby="obras-t-andamento">
+      <div class="lista__cab"><h2 id="obras-t-andamento">Andamento das obras</h2></div>
+      <div class="rolagem">
+        <table class="fila tab-obras">
+          <caption class="so-leitor">Obras pelo andamento: o ritmo contra o necessário por mês, do menor para o maior</caption>
+          <thead><tr>
+            <th scope="col">Obra</th><th scope="col" class="dir">Do necessário</th><th scope="col">Andamento</th>
+            <th scope="col" class="dir">Ritmo mensal</th><th scope="col" class="dir">Necessário por mês</th><th scope="col">Fim da execução</th>
+          </tr></thead>
+          <tbody id="obras-andamento"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- QDOP: o quadro no leiaute oficial, com o farol e os motivos -->
+  <div id="obras-v-qdop" hidden>
+    <section class="lista" aria-labelledby="obras-t-qdop">
+      <div class="lista__cab">
+        <h2 id="obras-t-qdop">QDOP</h2>
+        <div class="controles">
+          <div class="abas" role="group" aria-label="Filtrar o QDOP pelo farol" id="obras-farois"></div>
+          <button type="button" class="btn btn--contorno">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.333v9.167M6.25 8.75L10 12.5l3.75-3.75M3.333 13.333v2.5c0 .46.373.834.834.834h11.666c.46 0 .834-.373.834-.834v-2.5"/></svg>
+            Exportar QDOP (.xlsx)</button>
+        </div>
+      </div>
+      <div class="rolagem">
+        <table class="fila tab-obras">
+          <caption class="so-leitor">QDOP, na cota da Lotufo: as obras pelo farol</caption>
+          <thead><tr>
+            <th scope="col">Obra</th><th scope="col" class="dir">Contratual de execução (PI+VA)</th><th scope="col" class="dir">Faturado</th>
+            <th scope="col" class="dir">Saldo</th><th scope="col">Término</th><th scope="col">Farol</th>
+          </tr></thead>
+          <tbody id="obras-qdop"></tbody>
+          <tfoot id="obras-qdop-total"></tfoot>
+        </table>
+      </div>
+      <ul class="rodape rodape--links">
+        <li><a href="#obras" data-vista-ir="todas">2 obras terminam em 90 dias</a></li>
+        <li><a href="#obras" data-vista-ir="todas">3 obras terminam em 6 meses</a></li>
+        <li><a href="#avisos">7 avisos da diretoria</a></li>
+      </ul>
+    </section>
+  </div>
+</section>

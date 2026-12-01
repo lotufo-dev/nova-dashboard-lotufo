@@ -1,0 +1,45 @@
+/* Regularidade mensal: a "Data Table 2" do TailAdmin (referencias/ref-regularidade-1440.txt). Cartao com titulo 16/24,
+   corpo com fio em cima e recuo 24, a caixa da tabela com borda e canto de 16, a barra de 16/24 (aqui a legenda, no
+   lugar do "Show 10 entries"), cabecalho cinza 50 com fio entre as colunas e celulas de 14/24. Pecas novas: o cartao de
+   tabela (.rg-cartao, .rg-cab, .rg-corpo, .rg-caixa, .rg-barra, .rg-pe) e os icones do mes (.rg-ico). */
+#pg-regularidade .rg-cartao { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; }
+#pg-regularidade .rg-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 24px; }
+#pg-regularidade .rg-cab h2 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-regularidade .rg-cab .btn { padding: 10px 12px 10px 14px; }
+#pg-regularidade .rg-corpo { border-top: 1px solid var(--g100); padding: 24px; }
+#pg-regularidade .rg-caixa { border: 1px solid var(--g200); border-radius: 16px; overflow: hidden; }
+#pg-regularidade .rg-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; }
+#pg-regularidade .rg-legenda { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; }
+#pg-regularidade .rg-legenda li { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g500); }
+#pg-regularidade .rg-rolagem { overflow-x: auto; }
+#pg-regularidade .rg-tabela { width: 100%; min-width: 760px; border-collapse: collapse; }
+#pg-regularidade .rg-tabela thead { background: rgba(249, 250, 251, 0.75); }
+#pg-regularidade .rg-tabela th, #pg-regularidade .rg-tabela td { border: 1px solid var(--g200); }
+#pg-regularidade .rg-tabela tr > :first-child { border-left: 0; }
+#pg-regularidade .rg-tabela tr > :last-child { border-right: 0; }
+#pg-regularidade .rg-tabela thead th { padding: 12px 24px; height: 18px; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; }
+#pg-regularidade .rg-tabela tbody th, #pg-regularidade .rg-tabela td { padding: 14px 24px; height: 40px; text-align: left; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g700); }
+#pg-regularidade .rg-tabela tbody th { width: 100%; }
+#pg-regularidade .rg-tabela tbody th a { font-weight: 500; color: var(--g800); text-decoration: none; }
+#pg-regularidade .rg-tabela tbody th a:hover { color: var(--marca); }
+#pg-regularidade .rg-papel { display: block; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-regularidade .rg-tabela .rg-mes { text-align: center; padding-inline: 20px; }
+#pg-regularidade .rg-ultima { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#pg-regularidade .rg-traco { color: var(--g400); }
+#pg-regularidade .rg-pdf { display: inline-flex; border-radius: 999px; }
+#pg-regularidade .rg-pe { padding: 16px 24px; border-top: 1px solid var(--g200); }
+#pg-regularidade .rg-pe p { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-regularidade .rg-pe p + p { margin-top: 4px; }
+
+/* os icones do mes: a forma e a cor da situacao (visto verde, relogio azul-claro, triangulo ambar) */
+#pg-regularidade .rg-ico { display: inline-block; width: 20px; height: 20px; flex: none; vertical-align: middle; background: center / 20px no-repeat; }
+#pg-regularidade .rg-ico--anexada { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2300a63e' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10' cy='10' r='7.5'/%3E%3Cpath d='M7 10.2l2.2 2.2L13.2 8'/%3E%3C/svg%3E"); }
+#pg-regularidade .rg-ico--aguardando { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2300a6f4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='10' cy='10' r='7.5'/%3E%3Cpath d='M10 6v4l2.6 1.6'/%3E%3C/svg%3E"); }
+#pg-regularidade .rg-ico--faltando { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23fe9a00' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3l7.5 13h-15z M10 8.5v3 M10 14v.3'/%3E%3C/svg%3E"); }
+
+@media (max-width: 639px) {
+  #pg-regularidade .rg-cab { padding: 16px; }
+  #pg-regularidade .rg-cab .btn { width: 100%; }
+  #pg-regularidade .rg-corpo { padding: 16px; }
+  #pg-regularidade .rg-barra, #pg-regularidade .rg-pe { padding: 16px; }
+}

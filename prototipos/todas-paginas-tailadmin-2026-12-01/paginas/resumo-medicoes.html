@@ -1,0 +1,59 @@
+<section class="pg" id="pg-resumo-medicoes" data-titulo="Resumo das medições" hidden>
+  <div class="titulo">
+    <div class="rdm-mes">
+      <h1 id="resumo-medicoes-mes" aria-live="polite">Novembro de 2026</h1>
+      <div class="mes__setas" role="group" aria-label="Trocar a competência">
+        <button class="seta-mes" type="button" id="resumo-medicoes-antes" aria-label="Mês anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+        <button class="seta-mes" type="button" id="resumo-medicoes-depois" aria-label="Mês seguinte"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
+      </div>
+      <button class="rdm-volta" type="button" id="resumo-medicoes-volta" hidden>Voltar à competência em trabalho</button>
+    </div>
+    <div class="rdm-acoes">
+      <a class="rdm-link" href="#fechamento">Mês a mês no Fechamento</a>
+      <a class="btn btn--contorno btn--peq" href="#resumo-medicoes" id="resumo-medicoes-csv">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.333v9.167M6.25 8.75L10 12.5l3.75-3.75M3.333 13.333v2.5c0 .46.373.834.834.834h11.666c.46 0 .834-.373.834-.834v-2.5"/></svg>Exportar CSV</a>
+    </div>
+  </div>
+
+  <section class="rdm-cartao" aria-label="Medições por etapa">
+    <div class="rdm-barra">
+      <div class="abas" role="group" aria-label="Resumo das medições" id="resumo-medicoes-abas">
+        <button type="button" data-aba="mes" aria-pressed="true" id="resumo-medicoes-aba-mes">Novembro em trabalho</button>
+        <button type="button" data-aba="anteriores" aria-pressed="false">Meses anteriores<span class="conta">7</span></button>
+        <button type="button" data-aba="doze" aria-pressed="false">Últimos 12 meses</button>
+      </div>
+      <div class="rdm-barra__fim" id="resumo-medicoes-controles">
+        <div class="filtro">
+          <button class="btn-filtro" id="resumo-medicoes-abre-filtro" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="resumo-medicoes-filtro">
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M2.25 3.75C2.25 3.336 2.586 3 3 3h12a.75.75 0 010 1.5H3a.75.75 0 01-.75-.75zM4.5 9a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5h-7.5A.75.75 0 014.5 9zm3 5.25a.75.75 0 01.75-.75h1.5a.75.75 0 010 1.5h-1.5a.75.75 0 01-.75-.75z" fill="currentColor"/></svg>
+            <span id="resumo-medicoes-filtro-rotulo">Todos os contratantes</span>
+          </button>
+          <div class="filtro__painel" id="resumo-medicoes-filtro" hidden>
+            <div class="filtro__grupo" role="radiogroup" aria-labelledby="resumo-medicoes-t-contratante">
+              <p class="filtro__titulo" id="resumo-medicoes-t-contratante">Contratante</p>
+              <div id="resumo-medicoes-opcoes"></div>
+            </div>
+          </div>
+        </div>
+        <div class="abas rdm-vistas" role="group" aria-label="Vista do mês" id="resumo-medicoes-vistas">
+          <button type="button" data-vista="quadro" aria-pressed="true">Quadro</button>
+          <button type="button" data-vista="tabela" aria-pressed="false">Tabela</button>
+        </div>
+      </div>
+    </div>
+    <p class="rdm-base" id="resumo-medicoes-base">Cota da Lotufo · último lançamento em 28/11/2026 às 16:02 · RM lido em 01/12/2026 às 07:45</p>
+    <dl class="rdm-faixa" id="resumo-medicoes-faixa"></dl>
+    <div id="resumo-medicoes-corpo"></div>
+  </section>
+
+  <div class="rdm-blocos" id="resumo-medicoes-blocos">
+    <section class="cartao rdm-bloco" aria-labelledby="resumo-medicoes-t-antes">
+      <div class="rdm-bloco__cab"><h2 id="resumo-medicoes-t-antes">Planilha/carta a enviar</h2><span class="rdm-pilula">1</span></div>
+      <ul class="rdm-itens" id="resumo-medicoes-antes-lista"></ul>
+    </section>
+    <section class="cartao rdm-bloco" aria-labelledby="resumo-medicoes-t-sem">
+      <div class="rdm-bloco__cab"><h2 id="resumo-medicoes-t-sem">Sem medição em novembro</h2><span class="rdm-pilula">3</span></div>
+      <ul class="rdm-itens" id="resumo-medicoes-sem-lista"></ul>
+    </section>
+  </div>
+</section>

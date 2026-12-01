@@ -1,0 +1,133 @@
+/* Administracao. Referencias (referencias/ref-admin-1440.txt): API Keys para o cartao de tabela (cabecalho de 24/16 px
+   sob risco claro, titulo 18/600, botao cheio a' direita, cabecalho de coluna 12/500 cinza, linhas sob risco claro);
+   AI Settings > General para o bloco de linhas (rotulo e valor numa linha sob risco); Form Layout para o campo; as abas
+   sao as .abas-linha do kit. Selo ruim, alerta e neutro, o contador e a caixa de selecao estao aqui porque as do kit
+   ficaram dentro do @media (max-width: 639px) de comum.css e nao valem a 1440 px. */
+#pg-admin .adm-abas { margin: 0 0 24px; }
+#pg-admin .adm-painel { display: flex; flex-direction: column; gap: 24px; }
+#pg-admin .adm-painel[hidden] { display: none; }
+#pg-admin .selo.ruim { color: var(--vermelho-600); background: var(--vermelho-50); }
+#pg-admin .selo.alerta { color: var(--ambar-600); background: var(--ambar-50); }
+#pg-admin .selo.neutro { color: var(--g700); background: var(--g100); }
+#pg-admin .traco { color: var(--g400); }
+#pg-admin .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* situacao do servidor: cinco cartoes (o .numero do kit, sem o icone: a hora nao cabe ao lado dele com cinco na fila) */
+#pg-admin .adm-sits { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0; padding: 0; list-style: none; }
+#pg-admin .adm-sit { display: flex; flex-direction: column; padding: 16px; background: var(--branco); border: 1px solid var(--g200); border-radius: 12px; min-width: 0; }
+#pg-admin .adm-sit__titulo { margin: 0; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g500); }
+#pg-admin .adm-sit__valor { margin: 8px 0 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-admin .adm-sit__pe { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 12px; }
+#pg-admin .adm-sit__nota { font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+
+/* cartao de tabela (API Keys) */
+#pg-admin .adm-cartao { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; }
+#pg-admin .adm-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 24px 24px 16px; border-bottom: 1px solid var(--g100); }
+#pg-admin .adm-cab h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-admin .adm-cab__nome { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#pg-admin .adm-corpo { padding: 20px 24px 24px; }
+#pg-admin .adm-pe { padding: 16px 24px; border-top: 1px solid var(--g100); }
+#pg-admin .adm-conta { min-width: 20px; height: 20px; box-sizing: border-box; padding: 2px 6px; border-radius: 999px; background: var(--marca-50); color: var(--marca);
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#pg-admin .adm-rolagem { overflow-x: auto; border-radius: 0 0 16px 16px; }
+#pg-admin .adm-rolagem--risco { border-top: 1px solid var(--g100); border-radius: 0; }
+#pg-admin .adm-tabela { width: 100%; border-collapse: collapse; }
+#pg-admin .adm-tabela thead tr { border-bottom: 1px solid var(--g100); }
+#pg-admin .adm-tabela th { height: 44px; box-sizing: border-box; padding: 12px 16px; text-align: left; vertical-align: bottom; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; }
+#pg-admin .adm-tabela td { padding: 16px; vertical-align: middle; font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+#pg-admin .adm-tabela th:first-child, #pg-admin .adm-tabela td:first-child { padding-left: 24px; }
+#pg-admin .adm-tabela th:last-child, #pg-admin .adm-tabela td:last-child { padding-right: 24px; }
+#pg-admin .adm-tabela tbody tr + tr { border-top: 1px solid var(--g100); }
+#pg-admin .adm-obra { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); text-decoration: none; white-space: nowrap; }
+#pg-admin .adm-obra .n { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-admin .adm-obra:hover { color: var(--marca); }
+#pg-admin .adm-link { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--marca); text-decoration: none; white-space: nowrap; }
+#pg-admin .adm-link:hover { text-decoration: underline; }
+/* as rodadas tem onze colunas: o cabecalho de duas palavras quebra, para a tabela caber sem rolar a 1440 px */
+#pg-admin .adm-tabela--rodadas th { white-space: normal; }
+#pg-admin .adm-tabela--rodadas td { white-space: nowrap; }
+#pg-admin .adm-erro { display: block; margin-top: 4px; font-size: 0.75rem; line-height: 16px; color: var(--vermelho-600); white-space: nowrap; }
+
+/* os tres cartoes de baixo da Saude */
+#pg-admin .adm-tres { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 24px; align-items: start; }
+#pg-admin .adm-pilha { display: flex; flex-direction: column; gap: 16px; }
+#pg-admin .adm-contagens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px; margin: 0; list-style: none; }
+#pg-admin .adm-cont { display: flex; flex-direction: column; gap: 4px; text-decoration: none; }
+#pg-admin .adm-cont__n { font-size: 1.5rem; line-height: 32px; font-weight: 600; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-admin .adm-cont__r { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-admin a.adm-cont:hover .adm-cont__n, #pg-admin a.adm-cont:focus-visible .adm-cont__n { color: var(--marca); text-decoration: underline; }
+#pg-admin div.adm-cont .adm-cont__n { color: var(--g400); }
+/* bloco de linhas (AI Settings > General): rotulo e valor numa linha sob risco claro */
+#pg-admin .adm-linhas { margin: 0; }
+#pg-admin .adm-linhas div { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--g100); }
+#pg-admin .adm-linhas div:first-child { padding-top: 0; }
+#pg-admin .adm-linhas dt { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+#pg-admin .adm-linhas dd { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g700); font-variant-numeric: tabular-nums; }
+
+/* campos (Form Layout) */
+#pg-admin .adm-filtros { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 24px; }
+#pg-admin .adm-campo { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#pg-admin .adm-campo label { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); }
+#pg-admin .adm-campo input, #pg-admin .adm-campo select { width: 100%; height: 44px; box-sizing: border-box; padding: 10px 16px; border: 1px solid var(--g300); border-radius: 10px;
+  background-color: var(--branco); box-shadow: var(--sombra-xs); color: var(--g800); font: 400 0.875rem/20px var(--fonte); }
+#pg-admin .adm-campo input::placeholder { color: var(--g400); }
+#pg-admin select { appearance: none; padding-right: 40px; cursor: pointer;
+  background: var(--branco) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%236a7282' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.792 7.396L10 12.604l5.208-5.208'/%3E%3C/svg%3E") right 14px center / 20px no-repeat; }
+#pg-admin .adm-campo input:focus, #pg-admin select:focus { outline: none; border-color: var(--marca-claro); box-shadow: 0 0 0 3px rgba(70, 95, 255, 0.12); }
+
+/* usuarios: nome e e-mail numa celula, perfil num campo baixo, as acoes em icone (a acao da linha de API Keys) */
+#pg-admin .adm-pessoa { display: block; font-weight: 500; color: var(--g800); }
+#pg-admin .adm-email { display: block; color: var(--g500); overflow-wrap: anywhere; }
+#pg-admin .adm-sel-peq { height: 36px; box-sizing: border-box; padding: 6px 36px 6px 12px; border: 1px solid var(--g300); border-radius: 8px; color: var(--g700);
+  box-shadow: var(--sombra-xs); font: 500 0.875rem/20px var(--fonte); background-position: right 10px center; background-size: 16px; }
+#pg-admin .adm-sit-linha { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+#pg-admin .adm-tabela--usuarios td { white-space: nowrap; }
+#pg-admin .adm-c-acoes { width: 1%; text-align: right; }
+#pg-admin .adm-acoes { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+#pg-admin .adm-icone { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--g500); cursor: pointer; }
+#pg-admin .adm-icone:hover { background: var(--g100); color: var(--g800); }
+#pg-admin .adm-icone[aria-expanded="true"] { background: var(--marca-50); color: var(--marca); }
+#pg-admin .adm-icone svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-admin .adm-tabela tr.adm-aberta > td { padding: 16px 24px 20px; background: var(--g50); white-space: normal; }
+#pg-admin .adm-tabela--dentro { background: var(--branco); border: 1px solid var(--g200); border-radius: 12px; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+#pg-admin .adm-tabela--dentro td { padding-block: 12px; }
+#pg-admin .adm-tabela--dentro tbody tr + tr td { border-top: 1px solid var(--g100); }
+#pg-admin .adm-redefinir { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+#pg-admin .adm-redefinir .adm-campo { flex: 0 1 320px; }
+#pg-admin .adm-redefinir p { margin: 0; align-self: center; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+#pg-admin .adm-perigo { background: var(--vermelho-600); color: var(--branco); }
+#pg-admin .adm-perigo:hover { background: #c10007; }
+#pg-admin .adm-novo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 24px; align-items: end; }
+
+/* reconciliacao: grupos; o grupo sem linha fica numa faixa so', sem gastar a altura de um cartao */
+#pg-admin .adm-grupos { display: flex; flex-direction: column; gap: 24px; }
+#pg-admin .adm-cartao--vazio { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 16px 24px; }
+#pg-admin .adm-cartao--vazio h2 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g500); }
+#pg-admin .adm-cartao--vazio p { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+
+/* pendencias: "Sem data" dentro do mesmo cartao */
+#pg-admin .adm-sub { padding: 20px 24px 12px; border-top: 1px solid var(--g100); }
+#pg-admin .adm-sub h3 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-admin .adm-sub + .adm-rolagem { border-top: 1px solid var(--g100); }
+
+@media (min-width: 640px) {
+  #pg-admin .adm-sits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #pg-admin .adm-filtros { grid-template-columns: repeat(2, minmax(0, 320px)); }
+  #pg-admin .adm-novo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 768px) { #pg-admin .adm-sits { gap: 24px; } }
+@media (min-width: 1024px) {
+  #pg-admin .adm-sits { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #pg-admin .adm-filtros--tres { grid-template-columns: repeat(3, minmax(0, 260px)); }
+}
+@media (min-width: 1280px) {
+  #pg-admin .adm-novo { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
+}
+/* os cinco numa fila so' a partir de 1400 px: abaixo disso a data e a hora quebram em duas linhas */
+@media (min-width: 1400px) {
+  #pg-admin .adm-sits { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+}
+@media (max-width: 639px) {
+  #pg-admin .adm-cab > .btn { width: 100%; }
+  #pg-admin .adm-novo > .btn { width: 100%; }
+}

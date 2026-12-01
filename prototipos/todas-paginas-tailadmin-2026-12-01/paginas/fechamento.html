@@ -1,0 +1,42 @@
+<section class="pg" id="pg-fechamento" data-titulo="Fechamento" hidden>
+  <div class="titulo">
+    <h1>Fechamento</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#fechamento">Financeiro</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Fechamento</li>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="fch-barra">
+    <div class="abas" role="group" aria-label="Fechamento" id="fechamento-abas">
+      <button type="button" data-aba="meses" aria-pressed="true">Mês a mês</button>
+      <button type="button" data-aba="comparacao" aria-pressed="false">2026 × 2025</button>
+      <button type="button" data-aba="contratantes" aria-pressed="false">Por contratante</button>
+    </div>
+    <div class="abas" role="group" aria-label="Ano" id="fechamento-anos">
+      <button type="button" data-ano="2026" aria-pressed="true">2026</button>
+      <button type="button" data-ano="2025" aria-pressed="false">2025</button>
+    </div>
+  </div>
+
+  <section class="fch-numeros" id="fechamento-numeros" aria-labelledby="fechamento-t-numeros">
+    <div class="fch-numeros__cab">
+      <h2 id="fechamento-t-numeros">Totais de 2026</h2>
+      <p>Cota da Lotufo, pelo mês de competência da medição</p>
+    </div>
+    <dl class="fch-numeros__grade" id="fechamento-grade"></dl>
+  </section>
+
+  <div class="avisos" id="fechamento-avisos">
+    <div class="aviso" role="status">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
+      <p class="aviso__titulo">Nota sem vínculo com a medição</p>
+      <p class="aviso__texto">Em 2026, só R$ 125.204.880,30 (97,6%) dos R$ 128.284.508,50 aprovados com nota emitida têm nota ligada; 3 medições aparecem sem protocolado nem recebido.</p>
+    </div>
+  </div>
+
+  <div id="fechamento-corpo"></div>
+</section>

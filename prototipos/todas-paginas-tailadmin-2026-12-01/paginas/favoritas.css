@@ -1,0 +1,129 @@
+/* Favoritas: o cartao da Task Kanban (ref-favoritas-1440.txt): barra com as abas (p 24) e o corpo com fio em cima.
+   A vista do calendario segue a Calendar (ref-favoritas-calendario-1440.txt). */
+#pg-favoritas .fav-painel { padding: 0; overflow: hidden; }
+#pg-favoritas .acao[hidden] { display: none; }
+#pg-favoritas .fav-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 24px; border-bottom: 1px solid var(--g200); }
+/* as abas da referencia: 38 de altura, 8/16 de recuo */
+#pg-favoritas .abas button { height: 38px; padding: 8px 16px; gap: 8px; }
+#pg-favoritas .abas .conta { line-height: 18px; height: 22px; padding: 2px 8px; }
+#pg-favoritas .abas button[aria-pressed="false"] .conta { background: var(--branco); color: var(--g500); }
+#pg-favoritas .fav-lido { margin: 0; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-favoritas .fav-lido span { font-variant-numeric: tabular-nums; }
+#pg-favoritas .fav-vista[hidden] { display: none; }
+
+/* ---------------- lista: a tabela da lista de Medicoes */
+#pg-favoritas .rolagem { border-radius: 0; }
+#pg-favoritas .fav-tabela th:first-child { min-width: 260px; }
+#pg-favoritas .fav-tabela tbody th, #pg-favoritas .fav-tabela td { vertical-align: top; }
+#pg-favoritas .fav-nome { display: block; }
+#pg-favoritas .fav-lic { font-weight: 500; color: var(--g800); text-decoration: none; }
+#pg-favoritas .fav-lic:hover { color: var(--marca); }
+#pg-favoritas .fav-lic__fim { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-favoritas .fav-ext { width: 16px; height: 16px; margin-left: 4px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+#pg-favoritas .fav-objeto { display: block; margin-top: 2px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-favoritas .fav-etapa { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#pg-favoritas .fav-sub { display: block; margin-top: 4px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-favoritas .fav-selo { display: inline-flex; align-items: center; height: 20px; box-sizing: border-box; padding: 2px 8px; border-radius: 999px; background: var(--g100);
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g700); white-space: nowrap; }
+#pg-favoritas .fav-escolha { height: 36px; box-sizing: border-box; padding: 0 32px 0 12px; border: 1px solid var(--g300); border-radius: 8px; box-shadow: var(--sombra-xs);
+  background: var(--branco) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%236a7282' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.792 7.396L10 12.604l5.208-5.208'/%3E%3C/svg%3E") right 8px center / 16px no-repeat;
+  appearance: none; font: 500 0.875rem/20px var(--fonte); color: var(--g700); cursor: pointer; }
+#pg-favoritas .fav-escolha:focus { border-color: var(--marca-claro); outline: none; }
+#pg-favoritas .fav-lista { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+#pg-favoritas .fav-lista li { font-size: 0.875rem; line-height: 20px; color: var(--g800); white-space: nowrap; }
+#pg-favoritas .fav-prazo { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+#pg-favoritas .fav-prazo__rot { color: var(--g500); }
+#pg-favoritas .fav-num { font-variant-numeric: tabular-nums; }
+#pg-favoritas .fav-dias { color: var(--g500); }
+#pg-favoritas .fav-lista .fav-fraco, #pg-favoritas .fav-fraco { color: var(--g400); }
+#pg-favoritas .fav-nova { font-weight: 500; }
+#pg-favoritas .traco { color: var(--g400); }
+#pg-favoritas td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* encerradas: o grupo recolhido no fim (o cabecalho de grupo da Task List) */
+#pg-favoritas .fav-encerradas { border-top: 1px solid var(--g200); }
+#pg-favoritas .fav-encerradas summary { display: flex; align-items: center; gap: 12px; padding: 20px 24px; list-style: none; cursor: pointer;
+  font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-favoritas .fav-encerradas summary::-webkit-details-marker { display: none; }
+#pg-favoritas .fav-encerradas__seta { width: 20px; height: 20px; margin-right: -4px; flex: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%236a7282' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.5 4.792L12.708 10 7.5 15.208'/%3E%3C/svg%3E") center / 20px no-repeat; }
+#pg-favoritas .fav-encerradas[open] .fav-encerradas__seta { transform: rotate(90deg); }
+#pg-favoritas .fav-encerradas .rolagem { border-top: 1px solid var(--g200); }
+#pg-favoritas .fav-conta { padding: 2px 8px; border-radius: 999px; background: var(--g100); font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g700); font-variant-numeric: tabular-nums; }
+
+/* ---------------- quadro: as colunas da Kanban (p 24, fio a' direita), que descem quando nao cabem */
+#pg-favoritas .fav-quadro { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin: 0 -1px -1px 0; padding: 0; list-style: none; }
+#pg-favoritas .fav-coluna { display: flex; flex-direction: column; gap: 20px; padding: 24px; border-right: 1px solid var(--g200); border-bottom: 1px solid var(--g200); min-width: 0; }
+#pg-favoritas .fav-coluna__cab { display: flex; align-items: center; gap: 12px; margin: 0 0 4px; min-height: 28px; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-favoritas .fav-cartoes { display: flex; flex-direction: column; gap: 16px; margin: 0; padding: 0; list-style: none; }
+#pg-favoritas .fav-cartao { padding: 20px; border: 1px solid var(--g200); border-radius: 12px; background: var(--branco); box-shadow: var(--sombra-sm); }
+#pg-favoritas .fav-cartao__nome { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; }
+#pg-favoritas .fav-cartao__nome .fav-lic { font-weight: 500; }
+#pg-favoritas .fav-cartao__objeto { margin: 4px 0 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-favoritas .fav-cartao__prazo { display: flex; align-items: flex-start; gap: 4px; margin: 20px 0 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-favoritas .fav-cartao__prazo > svg { width: 16px; height: 16px; margin-top: 2px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+#pg-favoritas .fav-cartao__prazo .fav-prazo { color: var(--g500); }
+#pg-favoritas .fav-cartao__prazo .fav-prazo__rot { color: inherit; }
+#pg-favoritas .fav-cartao__selos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#pg-favoritas .fav-coluna__vazia { margin: 0; font-size: 0.875rem; line-height: 20px; }
+
+/* ---------------- calendario: cabecalho (p 24/24/16), dias da semana em cinza-50 (56 de altura), celulas de 136 */
+#pg-favoritas .fav-cal__cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 24px 24px 16px; }
+#pg-favoritas .fav-cal__setas { display: flex; gap: 8px; }
+#pg-favoritas .fav-cal__vazio { width: 88px; }
+#pg-favoritas .fav-cal__seta { width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 1px solid var(--g200); border-radius: 8px; background: var(--branco); color: var(--g700); cursor: pointer; }
+#pg-favoritas .fav-cal__seta:hover { background: var(--g50); }
+#pg-favoritas .fav-cal__seta svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-favoritas .fav-cal__mes { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); text-align: center; }
+#pg-favoritas .fav-cal { width: 100%; table-layout: fixed; border-collapse: collapse; border-top: 1px solid var(--g200); }
+#pg-favoritas .fav-cal thead th { height: 56px; padding: 0; background: var(--g50); border-bottom: 1px solid var(--g200); font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g400); text-transform: uppercase; }
+#pg-favoritas .fav-cal abbr { text-decoration: none; }
+#pg-favoritas .fav-dia { height: 136px; box-sizing: border-box; padding: 8px; vertical-align: top; border-bottom: 1px solid var(--g200); }
+#pg-favoritas .fav-dia + .fav-dia { border-left: 1px solid var(--g200); }
+#pg-favoritas .fav-cal tbody tr:last-child .fav-dia { border-bottom: 0; }
+#pg-favoritas .fav-dia__data { display: flex; justify-content: flex-end; height: 28px; }
+#pg-favoritas .fav-dia__numero { margin: 4px; font-size: 0.875rem; line-height: 20px; color: var(--g700); font-variant-numeric: tabular-nums; }
+#pg-favoritas .fav-dia--fora .fav-dia__numero { color: var(--g400); }
+#pg-favoritas .fav-dia--hoje .fav-dia__numero { min-width: 24px; height: 24px; margin: 2px; box-sizing: border-box; padding: 2px 6px; border-radius: 999px; background: var(--marca); color: var(--branco); text-align: center; }
+#pg-favoritas .fav-dia__extenso { display: none; }
+#pg-favoritas .fav-dia__prazos { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+/* o evento da Calendar: fundo -50, fio -200, barra de 4 x 14 a' esquerda, 12/16 */
+#pg-favoritas .fav-evento { position: relative; padding: 6px 8px 6px 20px; border: 1px solid var(--ceu-200); border-radius: 8px; background: var(--ceu-50); }
+#pg-favoritas .fav-evento::before { content: ""; position: absolute; left: 8px; top: 8px; width: 4px; height: 14px; border-radius: 999px; background: var(--ceu-500); }
+#pg-favoritas .fav-evento--critico { border-color: var(--vermelho-200); background: var(--vermelho-50); }
+#pg-favoritas .fav-evento--critico::before { background: var(--vermelho-600); }
+#pg-favoritas .fav-evento--breve { border-color: var(--ambar-200); background: var(--ambar-50); }
+#pg-favoritas .fav-evento--breve::before { background: var(--ambar-500); }
+#pg-favoritas .fav-evento__rot { display: block; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g700); }
+#pg-favoritas .fav-evento__lic { display: block; font-size: 0.75rem; line-height: 16px; color: var(--g500); overflow-wrap: anywhere; }
+
+@media (max-width: 639px) {
+  #pg-favoritas .fav-barra { padding: 16px; }
+  #pg-favoritas .abas { width: 100%; }
+  #pg-favoritas .abas button { flex: 1; padding: 8px 10px; }
+  #pg-favoritas .fav-coluna { padding: 16px; }
+  #pg-favoritas .fav-cal__cab { padding: 16px; }
+  #pg-favoritas .fav-cal__vazio { display: none; }
+  /* na pagina estreita o calendario vira a lista dos dias que tem prazo */
+  #pg-favoritas .fav-cal, #pg-favoritas .fav-cal tbody, #pg-favoritas .fav-cal tr { display: block; }
+  #pg-favoritas .fav-cal thead { display: none; }
+  #pg-favoritas .fav-dia { display: block; height: auto; padding: 12px 16px; border-left: 0 !important; }
+  #pg-favoritas .fav-dia--vazio, #pg-favoritas .fav-dia--fora { display: none; }
+  #pg-favoritas .fav-dia__data { justify-content: flex-start; height: auto; margin-bottom: 8px; }
+  #pg-favoritas .fav-dia__numero { display: none; }
+  #pg-favoritas .fav-dia__extenso { display: inline; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+}
+#pg-favoritas .fav-lista--mud li { white-space: normal; min-width: 150px; }
+#pg-favoritas .fav-inteiro { white-space: nowrap; }
+
+/* "Tirar a favorita" e' a estrela antes do nome (a estrela da Inbox), e nao uma coluna: com a coluna, a tabela nao
+   cabia no cartao a 1280 px. Abre a mesma confirmacao de hoje. */
+#pg-favoritas table.fav-tabela { min-width: 880px; }
+#pg-favoritas .fav-tabela th:first-child { min-width: 220px; }
+#pg-favoritas .fav-nome-linha { display: flex; align-items: flex-start; gap: 10px; }
+#pg-favoritas .fav-estrela { flex: none; width: 24px; height: 24px; display: grid; place-items: center; margin-top: -2px; padding: 0; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+#pg-favoritas .fav-estrela:hover { background: var(--g100); }
+#pg-favoritas .fav-estrela svg { width: 20px; height: 20px; fill: var(--ambar-500); }
+#pg-favoritas .fav-lista li { white-space: normal; }
+#pg-favoritas .fav-num { white-space: nowrap; }
+#pg-favoritas .fav-lista--mud li { min-width: 140px; }

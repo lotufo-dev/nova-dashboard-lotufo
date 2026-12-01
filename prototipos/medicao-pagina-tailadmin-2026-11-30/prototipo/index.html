@@ -1,0 +1,505 @@
+<title>Página da medição Lotufo, protótipo TailAdmin</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<style>
+/* Um tema so', o claro (identidade TA). Casca igual a do prototipo aprovado da lista de Medicoes. */
+:root {
+  --g50: #f9fafb; --g100: #f3f4f6; --g200: #e5e7eb; --g300: #d1d5dc; --g400: #99a1af; --g500: #6a7282; --g700: #364153; --g800: #1e2939; --g900: #101828;
+  --branco: #ffffff; --marca: #465fff; --marca-50: #ecf3ff; --marca-claro: #9cb9ff; --logo: #ff6501;
+  --verde-50: #f0fdf4; --verde-500: #00c950; --verde-600: #00a63e; --vermelho-50: #fef2f2; --vermelho-600: #e7000b;
+  --ambar-50: #fffbeb; --ambar-500: #fe9a00; --ambar-600: #e17100;
+  --ceu-50: #f0f9ff; --ceu-200: #b8e6fe; --ceu-500: #00a6f4;
+  --verde-200: #b9f8cf; --vermelho-200: #ffc9c9; --ambar-200: rgba(254, 223, 137, 0.6);
+  --cabeca: rgba(249, 250, 251, 0.6);
+  --sombra-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --sombra-sm: 0 1px 3px rgba(16, 24, 40, 0.1), 0 1px 2px rgba(16, 24, 40, 0.06);
+  --fonte: Outfit, "Trebuchet MS", sans-serif;
+}
+body { background: var(--g50); color: var(--g800); font-family: var(--fonte); font-size: 1rem; line-height: 1.5; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 40; background: var(--branco); }
+button { font-family: inherit; }
+svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--marca); outline-offset: 2px; }
+
+/* menu lateral (igual ao prototipo da Inicio) */
+.lateral { position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; width: 290px; background: var(--branco); border-right: 1px solid var(--g200);
+  padding: env(safe-area-inset-top, 0px) 20px 20px max(20px, env(safe-area-inset-left, 0px)); overflow-y: auto;
+  transform: translateX(-100%); transition: transform 0.3s ease, width 0.3s ease; box-sizing: border-box; }
+body.menu-aberto .lateral { transform: none; }
+.veu { position: fixed; inset: 0; z-index: 45; background: rgba(16, 24, 40, 0.5); border: 0; padding: 0; }
+.marca { display: flex; align-items: center; gap: 9px; padding: 24px 0 36px; }
+.marca__l { width: 32px; height: 32px; border-radius: 8px; background: var(--logo); color: #fff; font-weight: 700; font-size: 1.2rem; display: grid; place-items: center; flex: none; }
+.marca__nome { font-weight: 600; font-size: 1.5rem; line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
+.grupo { margin: 0 0 16px; font-size: 0.75rem; line-height: 20px; font-weight: 500; color: var(--g400); text-transform: uppercase; }
+.itens { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.itens:last-child { margin-bottom: 24px; }
+.item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--g700); font-size: 0.875rem; line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; white-space: nowrap; }
+.item svg.i { color: var(--g500); }
+.item:hover { background: var(--g100); }
+.item svg.i.seta { color: var(--g700); }
+.item:hover svg.i { color: var(--g700); }
+.item[aria-current="page"] { background: var(--marca-50); color: var(--marca); }
+.item[aria-current="page"] svg.i { color: var(--marca); }
+.item .seta { margin-left: auto; width: 20px; height: 20px; }
+
+/* topo (igual ao prototipo da Inicio; o sino sem ponto, como na casca construida) */
+.topo { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 30; background: var(--branco); border-bottom: 1px solid var(--g200); }
+.topo__dentro { display: flex; align-items: center; gap: 8px;
+  padding: 12px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px)); }
+.quadrado { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; box-shadow: var(--sombra-xs); border: 1px solid var(--g300); background: var(--branco); color: var(--g500); cursor: pointer; flex: none; }
+.quadrado.sino { color: var(--g700); }
+.quadrado svg.i { width: 20px; height: 20px; }
+.busca { flex: 1; max-width: 430px; position: relative; display: none; }
+.busca svg.i { position: absolute; left: 15px; top: 12px; color: var(--g500); width: 20px; height: 20px; }
+.busca input { width: 100%; box-sizing: border-box; height: 44px; border-radius: 10px; border: 1px solid var(--g200); background: transparent; color: var(--g800);
+  font: 400 0.875rem var(--fonte); padding: 0 76px 0 42px; box-shadow: var(--sombra-xs); }
+.busca input::placeholder { color: var(--g400); }
+.busca kbd { position: absolute; right: 15px; top: 11px; height: 22px; box-sizing: border-box; display: inline-flex; align-items: center; letter-spacing: -0.2px; font: 500 0.75rem/16px var(--fonte); color: var(--g500); background: var(--g50); border: 1px solid var(--g200); border-radius: 8px; padding: 0 7px; }
+.topo__fim { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.exemplo { font-size: 0.75rem; font-weight: 500; color: var(--ambar-600); background: var(--ambar-50); border-radius: 999px; padding: 4px 12px; white-space: nowrap; }
+.pessoa { display: flex; align-items: center; gap: 12px; font-size: 0.875rem; font-weight: 500; color: var(--g700); margin-left: 4px; line-height: 20px; }
+.avatar { width: 40px; height: 40px; border-radius: 8px; background: var(--marca-50); color: var(--marca); display: grid; place-items: center; font-weight: 600; }
+.pessoa__nome { display: none; align-items: center; gap: 4px; }
+.pessoa__nome svg.i { width: 20px; height: 20px; color: var(--g500); }
+
+/* conteudo */
+.conteudo { padding-block: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  max-width: 1536px; margin-inline: auto; box-sizing: border-box; min-width: 0; }
+
+/* ------------------------------------------------------------------ pagina da medicao
+   Medidas copiadas da "Single Transaction" do TailAdmin React (react-demo.tailadmin.com/single-transaction), medida com
+   o Playwright em 01/12/2026 (ref-single-transaction-1440.txt): linha do titulo com caminho, faixa do alto, grade de
+   12 colunas (8 + 4) com o cartao principal e dois cartoes laterais. As abas dos passos sao a "Line Variant" da pagina
+   Tabs (ref-tabs-1440.txt) e o aviso e' o "Warning Alert" da pagina Alerts (ref-alerts-1440.txt). */
+:root { --amarelo-50: #fefce8; }
+
+.titulo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 24px; }
+.titulo h1 { margin: 0; font-size: 1.25rem; line-height: 30px; font-weight: 600; color: var(--g800); }
+.titulo h1 .n { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; }
+.caminho ol { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.caminho a { font-size: 0.875rem; line-height: 20px; color: var(--g500); text-decoration: none; }
+.caminho a:hover { color: var(--marca); }
+.caminho li[aria-current] { font-size: 0.875rem; line-height: 20px; color: var(--g800); }
+.caminho svg { width: 16px; height: 16px; display: block; fill: none; stroke: var(--g500); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* cartao base: o mesmo das tres caixas da referencia */
+.cartao { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; padding: 24px; box-sizing: border-box; min-width: 0; }
+.cartao__titulo { margin: 0 0 8px; font-size: 1.125rem; line-height: 28px; font-weight: 500; color: var(--g800); }
+
+/* faixa do alto: medicao, situacao, competencia e orgao; o proximo passo e as outras acoes */
+.faixa { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; margin: 0 0 24px; }
+.faixa__dados { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.faixa__medicao { display: flex; align-items: center; gap: 8px; }
+.faixa__medicao h2 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g700); }
+.faixa__risco { width: 1px; height: 16px; background: var(--g300); }
+.faixa__comp { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+.faixa__acoes { display: flex; align-items: center; gap: 12px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 12px 20px; border-radius: 10px;
+  font-size: 0.875rem; line-height: 20px; font-weight: 500; box-shadow: var(--sombra-xs); white-space: nowrap; cursor: pointer; border: 1px solid transparent; }
+.btn--cheio { background: var(--marca); color: var(--branco); }
+.btn--cheio:hover { background: #3641f5; }
+.btn--contorno { background: var(--branco); color: var(--g700); border-color: var(--g300); }
+.btn--contorno:hover { background: var(--g50); color: var(--g800); }
+.btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.btn--peq { height: 36px; padding: 8px 14px; border-radius: 8px; }
+.btn--peq svg { width: 16px; height: 16px; }
+.selo { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 22px; box-sizing: border-box; border-radius: 8px; padding: 2px 8px;
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; white-space: nowrap; }
+.selo.info { color: var(--ceu-500); background: var(--ceu-50); }
+.selo.bom { color: var(--verde-600); background: var(--verde-50); }
+
+/* "Mais acoes": menu do botao */
+.menu-acoes { position: relative; }
+.menu-acoes__lista { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: 300px; max-width: calc(100vw - 48px); box-sizing: border-box; margin: 0; padding: 8px;
+  list-style: none; background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; box-shadow: 0 12px 16px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.03); }
+.menu-acoes__lista button { display: block; width: 100%; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent; text-align: left;
+  font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); cursor: pointer; }
+.menu-acoes__lista button:hover { background: var(--g100); color: var(--g800); }
+.menu-acoes__lista .risco { height: 1px; margin: 4px 0; background: var(--g100); }
+.menu-acoes__lista button.perigo { color: var(--vermelho-600); }
+
+/* aviso (Warning Alert da referencia), so' quando o estado existe */
+.avisos { display: flex; flex-direction: column; gap: 16px; margin: 0 0 24px; }
+.aviso { display: grid; grid-template-columns: 20px 1fr; gap: 2px 8px; padding: 16px; border: 1px solid var(--ambar-500); border-radius: 12px; background: var(--amarelo-50); }
+.aviso svg { grid-row: span 2; width: 20px; height: 20px; margin-top: 2px; fill: var(--ambar-500); }
+.aviso__titulo { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+.aviso__texto { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+.aviso__texto a { font-weight: 500; color: var(--g500); text-decoration: underline; }
+.aviso__texto a:hover { color: var(--g800); }
+
+/* grade: 12 colunas, o passo em 8 e o resumo com a linha do tempo em 4 */
+.grade { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.lado { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+
+/* cartao do passo: abas dos passos (Line Variant com icone e selo) e o passo aberto */
+.passo { display: flex; flex-direction: column; gap: 20px; }
+.abas-passos { display: flex; gap: 8px; border-bottom: 1px solid var(--g200); overflow-x: auto; }
+.abas-passos button { display: flex; align-items: center; justify-content: center; gap: 6px; height: 48px; margin-bottom: -1px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--g500); font-size: 0.875rem; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; flex: none; }
+.abas-passos button:hover { color: var(--g700); }
+.abas-passos button[aria-selected="true"] { color: var(--marca); border-bottom-color: var(--marca); }
+.abas-passos svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.abas-passos .feito svg { stroke: var(--verde-600); }
+/* so' o passo feito leva icone (o visto verde); o passo que ainda nao liberou fica mais claro. Com um icone em cada
+   aba, os cinco passos nao cabem no cartao a 1280 px */
+.abas-passos button.espera { color: var(--g400); }
+.abas-passos .data { display: inline-flex; align-items: center; height: 22px; box-sizing: border-box; padding: 2px 8px; border-radius: 999px; background: var(--marca-50); color: var(--marca);
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.passo__corpo { display: flex; flex-direction: column; gap: 24px; }
+.passo__corpo[hidden] { display: none; }
+.bloco { display: flex; flex-direction: column; gap: 16px; }
+.bloco + .bloco { padding-top: 24px; border-top: 1px solid var(--g100); }
+.bloco__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+.bloco__cab h3 { margin: 0; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+.bloco__lido { font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+.fatos { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px 24px; margin: 0; }
+.fatos dt { margin: 0 0 8px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+.fatos dd { margin: 0; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); font-variant-numeric: tabular-nums; }
+.fatos dd a { color: var(--marca); text-decoration: none; }
+.fatos dd a:hover { text-decoration: underline; }
+.botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.espera { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+.de-volta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-radius: 12px; background: var(--g50); font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+.de-volta button { padding: 0; border: 0; background: transparent; color: var(--marca); font: inherit; font-weight: 500; cursor: pointer; }
+
+/* tabela pequena dentro do passo: a de "Order Details" da referencia */
+.mini { border: 1px solid var(--g100); border-radius: 12px; overflow-x: auto; }
+.mini table { width: 100%; border-collapse: collapse; }
+.mini thead tr { background: var(--g50); border-bottom: 1px solid var(--g100); }
+.mini th { padding: 8px 20px; height: 28px; text-align: left; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); white-space: nowrap; }
+.mini td { padding: 8px 20px; height: 38px; font-size: 0.875rem; line-height: 20px; color: var(--g500); font-variant-numeric: tabular-nums; }
+.mini td.forte { font-weight: 500; color: var(--g800); }
+.mini tbody tr + tr { border-top: 1px solid var(--g100); }
+
+/* resumo: linhas de rotulo e valor ("Customer Details" da referencia; o rotulo e' mais largo, para caber em portugues) */
+.pares { display: flex; flex-direction: column; margin: 0; }
+.pares div { display: flex; align-items: flex-start; gap: 20px; padding: 10px 0; border-bottom: 1px solid var(--g100); }
+.pares div:last-child { border-bottom: 0; padding-bottom: 0; }
+.pares dt { width: 112px; flex: none; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+.pares dd { margin: 0; min-width: 0; font-size: 0.875rem; line-height: 20px; color: var(--g700); font-variant-numeric: tabular-nums; }
+.pares .traco { color: var(--g400); }
+
+/* linha do tempo ("Order History" da referencia) */
+.tempo { list-style: none; margin: 0; padding: 8px 0 0; }
+.tempo li { display: flex; gap: 16px; }
+.tempo__marca { display: flex; flex-direction: column; align-items: center; width: 48px; flex: none; }
+.tempo__bola { width: 48px; height: 48px; box-sizing: border-box; padding: 4px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--g200); border-radius: 999px; background: var(--g50); }
+.tempo__bola span { width: 38px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--branco); box-shadow: var(--sombra-xs); color: var(--g700); }
+.tempo__bola svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.tempo__fio { flex: 1; width: 0; min-height: 10px; margin: 6px 0; border-left: 1px solid var(--g200); }
+.tempo li:last-child .tempo__fio { display: none; }
+.tempo__texto { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 2px 0 24px; }
+.tempo li:last-child .tempo__texto { padding-bottom: 0; }
+.tempo__linha { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tempo__linha p { margin: 0; font-size: 0.875rem; line-height: 20px; }
+.tempo__linha span { font-size: 0.75rem; line-height: 16px; color: var(--g500); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tempo__evento { font-weight: 500; color: var(--g800); }
+.tempo__detalhe { color: var(--g500); }
+
+@media (max-width: 639px) {
+  .faixa__risco { display: none; }
+  .faixa__acoes { width: 100%; }
+  .faixa__acoes > .btn, .menu-acoes, .menu-acoes > .btn { flex: 1; }
+  .menu-acoes > .btn { width: 100%; }
+}
+@media (min-width: 1280px) {
+  .grade { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .grade > .cartao { grid-column: span 8; }
+  .grade > .lado { grid-column: span 4; }
+}
+@media (max-width: 639px) { .exemplo { display: none; } }
+@media (min-width: 640px) {
+  .topo__dentro { gap: 16px; }
+  .pessoa__nome { display: inline-flex; }
+  .cartoes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lista__cab { padding: 20px 24px; }
+}
+@media (min-width: 768px) {
+  .conteudo { padding-block: 24px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+  .cartoes { gap: 24px; }
+}
+@media (max-width: 1279px) { .lateral { width: min(75vw, 384px); } }
+@media (min-width: 1024px) { .quadrado, .avatar { width: 44px; height: 44px; } }
+@media (min-width: 1280px) {
+  .lateral { transform: none; }
+  .veu { display: none; }
+  .principal { margin-left: 290px; transition: margin-left 0.3s ease; }
+  body.recolhido .lateral { width: 90px; }
+  body.recolhido .principal { margin-left: 90px; }
+  body.recolhido .marca__nome, body.recolhido .item span, body.recolhido .item .seta, body.recolhido .grupo { display: none; }
+  body.recolhido .item { justify-content: center; padding-inline: 0; }
+  .topo__dentro { padding-block: 16px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+  .busca { display: block; }
+}
+@media (min-width: 1400px) {
+  .lista__cab { flex-direction: row; align-items: center; justify-content: space-between; }
+  .controles { flex-wrap: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .lateral, .principal { transition: none; } }
+</style>
+
+<aside class="lateral" id="menu" aria-label="Menu">
+  <div class="marca"><span class="marca__l" aria-hidden="true">L</span><span class="marca__nome">Lotufo</span></div>
+  <nav>
+    <p class="grupo">Menu</p>
+    <ul class="itens" id="itens-menu"></ul>
+    <p class="grupo">Sistema</p>
+    <ul class="itens" id="itens-sistema"></ul>
+  </nav>
+</aside>
+<button class="veu" id="veu" type="button" aria-label="Fechar o menu" hidden></button>
+
+<div class="principal">
+  <header class="topo">
+    <div class="topo__dentro">
+      <button class="quadrado" id="abre-menu" type="button" aria-label="Menu" aria-controls="menu" aria-expanded="false"></button>
+      <div class="busca"><span id="ico-busca"></span><input id="busca" type="search" placeholder="Buscar obra, medição ou nota" aria-label="Buscar"><kbd>Ctrl K</kbd></div>
+      <div class="topo__fim">
+        <span class="exemplo">Dados de exemplo</span>
+        <button class="quadrado sino" id="sino" type="button" aria-label="Ir para os avisos"></button>
+        <div class="pessoa"><span class="avatar" aria-hidden="true">AD</span><span class="pessoa__nome" id="pessoa-nome">Administrador</span></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="conteudo">
+    <div class="titulo">
+      <h1><span class="n">082/2025</span> · Rodovia MT-388</h1>
+      <nav class="caminho" aria-label="Caminho">
+        <ol>
+          <li><a href="#">Medições</a></li>
+          <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+          <li aria-current="page">12ª medição</li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="cartao faixa" aria-labelledby="t-medicao">
+      <div class="faixa__dados">
+        <div class="faixa__medicao"><h2 id="t-medicao">12ª medição</h2><span class="selo info">Enviada</span></div>
+        <span class="faixa__risco" aria-hidden="true"></span>
+        <p class="faixa__comp">Outubro de 2026 · SINFRA</p>
+      </div>
+      <div class="faixa__acoes">
+        <button class="btn btn--cheio" type="button">Registrar o boletim</button>
+        <div class="menu-acoes">
+          <button class="btn btn--contorno" id="abre-acoes" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="lista-acoes">Mais ações
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.792 7.396L10 12.604l5.208-5.208"/></svg></button>
+          <ul class="menu-acoes__lista" id="lista-acoes" hidden>
+            <li><button type="button">Definir o atestado</button></li>
+            <li><button type="button">Registrar assinatura (DocuSign)</button></li>
+            <li><button type="button">Enviar documentos assinados</button></li>
+            <li><button type="button">Registrar envio dos assinados por fora</button></li>
+            <li><button type="button">Marcar como medição final</button></li>
+            <li class="risco" aria-hidden="true"></li>
+            <li><button type="button">Registrar desistência</button></li>
+            <li><button type="button" class="perigo">Cancelar a medição</button></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <div class="avisos">
+      <div class="aviso" role="status">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
+        <p class="aviso__titulo">Período fora de ordem</p>
+        <p class="aviso__texto">A 12ª medição começa em 01/10/2026, antes do fim da 11ª, em 05/10/2026. <a href="#" data-ir="1">Abrir Planilha e carta</a></p>
+      </div>
+    </div>
+
+    <div class="grade">
+      <section class="cartao passo" aria-label="Passos da medição">
+        <div class="abas-passos" role="tablist" aria-label="Passos" id="abas-passos"></div>
+        <div id="corpos"></div>
+      </section>
+
+      <div class="lado">
+        <section class="cartao" aria-labelledby="t-resumo">
+          <h2 class="cartao__titulo" id="t-resumo">Resumo</h2>
+          <dl class="pares">
+            <div><dt>Contrato</dt><dd>082/2025</dd></div>
+            <div><dt>Órgão</dt><dd>SINFRA</dd></div>
+            <div><dt>Competência</dt><dd>Outubro de 2026</dd></div>
+            <div><dt>Período</dt><dd>01/10 a 31/10/2026</dd></div>
+            <div><dt>Valor pedido</dt><dd>R$ 1.284.650,40</dd></div>
+            <div><dt>Valor aprovado</dt><dd><span class="traco">—</span></dd></div>
+            <div><dt>Atestado</dt><dd><span class="traco">—</span></dd></div>
+            <div><dt>Medição final</dt><dd>Não</dd></div>
+            <div><dt>Processo SIGA</dt><dd>MT-PRO-2026/41873</dd></div>
+          </dl>
+        </section>
+
+        <section class="cartao" aria-labelledby="t-tempo">
+          <h2 class="cartao__titulo" id="t-tempo">Linha do tempo</h2>
+          <ol class="tempo" id="tempo"></ol>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+const I = {
+  medicoes: "M9 4h6v3H9z M9 5H5v16h14V5h-4 M9 14l2 2 4-4",
+  obras: "M4 21V9l8-6 8 6v12 M9 21v-7h6v7 M2 21h20",
+  financeiro: "M5 20V11 M11 20V4 M17 20v-7 M2 20h20",
+  prazos: "M4 6h16v15H4z M4 10h16 M8 3v4 M16 3v4",
+  orgaos: "M3 21h18 M6 21V11 M10 21V11 M14 21V11 M18 21V11 M3 11l9-7 9 7z",
+  licitacoes: "M14 3H6v18h12V7z M14 3v4h4 M9 13h6 M9 17h6",
+  documentos: "M3 6h6l2 2h10v11H3z",
+  admin: "M4 6h9 M17 6h3 M4 12h3 M11 12h9 M4 18h11 M19 18h1 M15 4v4 M9 10v4 M17 16v4",
+  conta: "M12 12a4 4 0 100-8 4 4 0 000 8z M4 21c0-4 4-6 8-6s8 2 8 6",
+};
+const I20 = { inicio: "M3.333 4.583c0-.69.56-1.25 1.25-1.25H7.5c.69 0 1.25.56 1.25 1.25V7.5c0 .69-.56 1.25-1.25 1.25H4.583c-.69 0-1.25-.56-1.25-1.25V4.583zM3.333 12.5c0-.69.56-1.25 1.25-1.25H7.5c.69 0 1.25.56 1.25 1.25v2.917c0 .69-.56 1.25-1.25 1.25H4.583c-.69 0-1.25-.56-1.25-1.25V12.5zM11.25 4.583c0-.69.56-1.25 1.25-1.25h2.917c.69 0 1.25.56 1.25 1.25V7.5c0 .69-.56 1.25-1.25 1.25H12.5c-.69 0-1.25-.56-1.25-1.25V4.583zM11.25 12.5c0-.69.56-1.25 1.25-1.25h2.917c.69 0 1.25.56 1.25 1.25v2.917c0 .69-.56 1.25-1.25 1.25H12.5c-.69 0-1.25-.56-1.25-1.25V12.5z", busca: "M14.382 14.383l3.325 3.326m-1.249-8.334a7.082 7.082 0 01-7.083 7.081 7.082 7.082 0 110-14.163 7.082 7.082 0 017.083 7.082z",
+  sino: "M9.861 1.876v1.25m0 0a5.625 5.625 0 015.625 5.625v6.041H4.236V8.751a5.625 5.625 0 015.625-5.625zm-1.25 14.166h2.5m-7.917-2.5h13.334", seta: "M4.792 7.396L10 12.604l5.208-5.208" };
+const ico = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="' + (I20[n] ? "0 0 20 20" : "0 0 24 24") + '" aria-hidden="true"><path d="' + (I20[n] || I[n]) + '"/></svg>';
+const brl = v => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* casca: as areas de hoje, como marcador; a organizacao do menu e' outra etapa do redesenho */
+const MENU = [["inicio", "Início", 0], ["medicoes", "Medições", 1, 1], ["obras", "Obras", 0], ["financeiro", "Financeiro", 1], ["prazos", "Prazos e avisos", 0],
+  ["orgaos", "Órgãos", 0], ["licitacoes", "Licitações", 1], ["documentos", "Documentos", 1]];
+const SISTEMA = [["admin", "Administração", 0], ["conta", "Minha conta", 0]];
+const itemHtml = ([i, nome, sub, atual]) => '<li><button class="item" type="button"' + (atual ? ' aria-current="page"' : "") + ">" + ico(i) + "<span>" + nome + "</span>" + (sub ? ico("seta", "seta") : "") + "</button></li>";
+document.getElementById("itens-menu").innerHTML = MENU.map(itemHtml).join("");
+document.getElementById("itens-sistema").innerHTML = SISTEMA.map(itemHtml).join("");
+document.getElementById("abre-menu").innerHTML = '<svg width="16" height="12" viewBox="0 0 16 12" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M0.583 1C0.583 0.586 0.919 0.25 1.333 0.25H14.667C15.081 0.25 15.417 0.586 15.417 1C15.417 1.414 15.081 1.75 14.667 1.75L1.333 1.75C0.919 1.75 0.583 1.414 0.583 1ZM0.583 11C0.583 10.586 0.919 10.25 1.333 10.25L14.667 10.25C15.081 10.25 15.417 10.586 15.417 11C15.417 11.414 15.081 11.75 14.667 11.75L1.333 11.75C0.919 11.75 0.583 11.414 0.583 11ZM1.333 5.25C0.919 5.25 0.583 5.586 0.583 6C0.583 6.414 0.919 6.75 1.333 6.75L8 6.75C8.414 6.75 8.75 6.414 8.75 6C8.75 5.586 8.414 5.25 8 5.25L1.333 5.25Z" fill="currentColor"/></svg>';
+document.getElementById("ico-busca").innerHTML = ico("busca");
+document.getElementById("sino").innerHTML = ico("sino");
+document.getElementById("pessoa-nome").insertAdjacentHTML("beforeend", ico("seta"));
+const largo = () => matchMedia("(min-width: 1280px)").matches;
+const botaoMenu = document.getElementById("abre-menu"), veu = document.getElementById("veu");
+function menu(aberto) { document.body.classList.toggle("menu-aberto", aberto); veu.hidden = !aberto; botaoMenu.setAttribute("aria-expanded", String(aberto)); }
+botaoMenu.addEventListener("click", () => { if (largo()) document.body.classList.toggle("recolhido"); else menu(!document.body.classList.contains("menu-aberto")); });
+veu.addEventListener("click", () => menu(false));
+
+/* ------------------------------------------------------------------ dados de exemplo
+   A 12ª medição da MT-388 no passo 2 (Análise do órgão), há 12 dias úteis com o órgão; os mesmos valores da linha dela
+   no protótipo da lista de Medições. O passo Pagamento saiu da página (decisão do dono, 01/12/2026). */
+const PASSOS = [
+  { nome: "Planilha e carta", feito: "13/11" },
+  { nome: "Análise do órgão", atual: true },
+  { nome: "Espelhos" },
+  { nome: "Notas" },
+  { nome: "Envio da nota" },
+];
+const ATUAL = PASSOS.findIndex(p => p.atual);
+const SVG = {
+  feito: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M5.5 8.2l1.8 1.8 3.2-3.5"/></svg>',
+  atual: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.8V8l2.2 1.4"/></svg>',
+  espera: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/></svg>',
+};
+
+const corpoAnalise = `
+  <div class="bloco">
+    <dl class="fatos">
+      <div><dt>Com o órgão há</dt><dd>12 dias úteis</dd></div>
+      <div><dt>Enviada em</dt><dd>13/11/2026</dd></div>
+      <div><dt>Ofício</dt><dd>245/2026</dd></div>
+    </dl>
+  </div>
+  <div class="bloco">
+    <div class="bloco__cab">
+      <h3>Onde está o processo</h3>
+      <div class="botoes"><span class="bloco__lido">Lido do SIGA às 07:45</span>
+        <button class="btn btn--contorno btn--peq" type="button">Abrir no SIGA
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.667 3.333h5v5M16.667 3.333L9.167 10.833M14.167 11.667v4.166c0 .46-.373.834-.834.834H4.167a.833.833 0 01-.834-.834V6.667c0-.46.373-.834.834-.834h4.166"/></svg></button></div>
+    </div>
+    <dl class="fatos">
+      <div><dt>Setor atual</dt><dd>Gerência de Medições</dd></div>
+      <div><dt>Com quem</dt><dd>Fiscal do contrato</dd></div>
+      <div><dt>Desde</dt><dd>24/11/2026</dd></div>
+    </dl>
+    <div class="mini">
+      <table>
+        <caption class="so-leitor">Últimas movimentações</caption>
+        <thead><tr><th scope="col">Data</th><th scope="col">De</th><th scope="col">Para</th></tr></thead>
+        <tbody>
+          <tr><td>24/11/2026</td><td>Protocolo Geral</td><td class="forte">Gerência de Medições</td></tr>
+          <tr><td>17/11/2026</td><td>Superintendência de Obras</td><td class="forte">Protocolo Geral</td></tr>
+          <tr><td>14/11/2026</td><td>Protocolo Geral</td><td class="forte">Superintendência de Obras</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="bloco">
+    <div class="bloco__cab"><h3>Resposta do órgão</h3></div>
+    <p class="espera">Aguardando a resposta do órgão</p>
+    <div class="botoes">
+      <button class="btn btn--contorno btn--peq" type="button">Aprovou a medição</button>
+      <button class="btn btn--contorno btn--peq" type="button">Pediu revisão</button>
+    </div>
+  </div>`;
+
+const corpoFeito = `
+  <div class="de-volta">Você está vendo Planilha e carta, passo já feito.<button type="button" data-ir="${ATUAL}">Voltar ao passo atual</button></div>
+  <div class="bloco">
+    <dl class="fatos">
+      <div><dt>Enviada ao órgão em</dt><dd>13/11/2026</dd></div>
+      <div><dt>Ofício</dt><dd>245/2026</dd></div>
+      <div><dt>Versão</dt><dd>1</dd></div>
+    </dl>
+    <div class="botoes">
+      <button class="btn btn--contorno btn--peq" type="button">Baixar a carta</button>
+      <button class="btn btn--contorno btn--peq" type="button">Baixar a planilha</button>
+    </div>
+  </div>`;
+
+const corpoFuturo = () => `<p class="espera">Libera depois de ${PASSOS[ATUAL].nome}.</p>`;
+
+const abas = document.getElementById("abas-passos"), corpos = document.getElementById("corpos");
+abas.innerHTML = PASSOS.map((p, i) => {  /* a data do passo feito fica na linha do tempo: com ela na aba, os cinco passos nao cabem a 1440 px */
+  const tipo = p.feito ? "feito" : p.atual ? "atual" : "espera";
+  const lido = p.feito ? ", feito" : p.atual ? ", passo atual" : "";
+  return '<button type="button" role="tab" id="aba-' + i + '" class="' + tipo + '" aria-controls="corpo-' + i + '" aria-selected="false" tabindex="-1">' +
+    (p.feito ? SVG.feito : "") + p.nome + '<span class="so-leitor">' + lido + "</span>" + "</button>";
+}).join("");
+corpos.innerHTML = PASSOS.map((p, i) => '<div class="passo__corpo" role="tabpanel" id="corpo-' + i + '" aria-labelledby="aba-' + i + '" hidden>' +
+  (p.feito ? corpoFeito : p.atual ? corpoAnalise : corpoFuturo()) + "</div>").join("");
+
+function abrir(i, foco) {
+  abas.querySelectorAll("button").forEach((b, j) => { b.setAttribute("aria-selected", String(j === i)); b.tabIndex = j === i ? 0 : -1; });
+  corpos.querySelectorAll(".passo__corpo").forEach((c, j) => { c.hidden = j !== i; });
+  if (foco) document.getElementById("aba-" + i).focus();
+}
+abas.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) abrir(+b.id.slice(4)); });
+abas.addEventListener("keydown", ev => {
+  const i = [...abas.children].indexOf(document.activeElement);
+  if (ev.key === "ArrowRight") abrir((i + 1) % PASSOS.length, true);
+  if (ev.key === "ArrowLeft") abrir((i + PASSOS.length - 1) % PASSOS.length, true);
+});
+document.addEventListener("click", ev => {
+  const a = ev.target.closest("[data-ir]"); if (!a) return;
+  ev.preventDefault(); abrir(+a.dataset.ir, true);
+});
+abrir(ATUAL);
+
+/* linha do tempo: do mais recente para o mais antigo */
+const ICO = {
+  siga: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z M4 9h16 M9 9v11"/></svg>',
+  envio: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L3 10l7 3 3 7z M10 13l5-5"/></svg>',
+  planilha: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7z M14 3v4h4 M9 13h6 M9 17h6"/></svg>',
+};
+const TEMPO = [
+  ["siga", "Movimentação no SIGA", "Para Gerência de Medições", "24/11/2026", "10:12"],
+  ["siga", "Processo aberto no SIGA", "MT-PRO-2026/41873", "14/11/2026", "09:30"],
+  ["envio", "Enviada ao órgão", "Ofício 245/2026, por e-mail", "13/11/2026", "16:48"],
+  ["planilha", "Planilha e carta registradas", "Versão 1", "12/11/2026", "11:05"],
+];
+document.getElementById("tempo").innerHTML = TEMPO.map(([i, ev, det, dia, hora]) =>
+  '<li><div class="tempo__marca"><div class="tempo__bola"><span>' + ICO[i] + '</span></div><div class="tempo__fio"></div></div>' +
+  '<div class="tempo__texto"><div class="tempo__linha"><p class="tempo__evento">' + ev + "</p><span>" + hora + "</span></div>" +
+  '<div class="tempo__linha"><p class="tempo__detalhe">' + det + "</p><span>" + dia + "</span></div></div></li>").join("");
+
+/* "Mais acoes" */
+const abreAcoes = document.getElementById("abre-acoes"), listaAcoes = document.getElementById("lista-acoes");
+function acoes(aberto) { listaAcoes.hidden = !aberto; abreAcoes.setAttribute("aria-expanded", String(aberto)); }
+abreAcoes.addEventListener("click", () => acoes(listaAcoes.hidden));
+document.addEventListener("mousedown", ev => { if (!listaAcoes.hidden && !ev.target.closest(".menu-acoes")) acoes(false); });
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape") return;
+  if (!listaAcoes.hidden) { acoes(false); abreAcoes.focus(); } else menu(false);
+});
+</script>

@@ -1,0 +1,58 @@
+<section class="pg" id="pg-favoritas" data-titulo="Favoritas" hidden>
+  <div class="titulo">
+    <h1>Favoritas</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#triagem">Licitações</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Favoritas</li>
+      </ol>
+    </nav>
+  </div>
+
+  <section class="cartao fav-painel" aria-label="Favoritas">
+    <div class="fav-barra">
+      <div class="abas" role="group" aria-label="Vistas das Favoritas" id="favoritas-abas">
+        <button type="button" data-vista="lista" aria-pressed="true">Lista<span class="conta" id="favoritas-n">0</span></button>
+        <button type="button" data-vista="quadro" aria-pressed="false">Quadro</button>
+        <button type="button" data-vista="calendario" aria-pressed="false">Calendário</button>
+      </div>
+      <p class="fav-lido">Radar lido em <span>01/12 às 07:40</span></p>
+    </div>
+
+    <div class="fav-vista" id="favoritas-lista">
+      <div class="rolagem">
+        <table class="fila fav-tabela" aria-label="Favoritas em aberto">
+          <thead><tr><th scope="col">Licitação</th><th scope="col">Etapa</th><th scope="col">Prazos</th><th scope="col">Valor</th><th scope="col">Mudanças</th></tr></thead>
+          <tbody id="favoritas-abertas"></tbody>
+        </table>
+      </div>
+      <details class="fav-encerradas">
+        <summary><span class="fav-encerradas__seta" aria-hidden="true"></span>Encerradas<span class="fav-conta" id="favoritas-n-enc"></span></summary>
+        <div class="rolagem">
+          <table class="fila fav-tabela" aria-label="Favoritas encerradas">
+            <thead><tr><th scope="col">Licitação</th><th scope="col">Etapa</th><th scope="col">Prazos</th><th scope="col">Valor</th><th scope="col">Mudanças</th></tr></thead>
+            <tbody id="favoritas-encerradas"></tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+
+    <ol class="fav-vista fav-quadro" id="favoritas-quadro" aria-label="Favoritas por etapa" hidden></ol>
+
+    <div class="fav-vista" id="favoritas-calendario" hidden>
+      <div class="fav-cal__cab">
+        <div class="fav-cal__setas" role="group" aria-label="Trocar o mês">
+          <button class="fav-cal__seta" type="button" aria-label="Mês anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
+          <button class="fav-cal__seta" type="button" aria-label="Próximo mês"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button>
+        </div>
+        <h2 class="fav-cal__mes" aria-live="polite">Dezembro de 2026</h2>
+        <span class="fav-cal__vazio" aria-hidden="true"></span>
+      </div>
+      <table class="fav-cal" aria-label="Prazos das favoritas em dezembro de 2026, um dia por célula">
+        <thead><tr id="favoritas-semana"></tr></thead>
+        <tbody id="favoritas-dias"></tbody>
+      </table>
+    </div>
+  </section>
+</section>

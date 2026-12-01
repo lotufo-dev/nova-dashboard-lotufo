@@ -1,0 +1,74 @@
+<section class="pg" id="pg-conta" data-titulo="Minha conta" hidden>
+  <div class="titulo">
+    <h1>Minha conta</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="https://claude.ai/artifact/UD98p8S9crzS3wU4KYNNRF" target="_blank" rel="noopener">Início</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Minha conta</li>
+      </ol>
+    </nav>
+  </div>
+
+  <div class="ct-pilha">
+    <section class="ct-cartao" aria-labelledby="conta-t-sua">
+      <div class="ct-cab">
+        <h2 id="conta-t-sua">Sua conta</h2>
+        <button class="ct-btn" id="conta-abre-acessos" type="button" aria-expanded="false" aria-controls="conta-acessos">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 6.667V10l2.083 1.25M17.5 10a7.5 7.5 0 11-15 0 7.5 7.5 0 0115 0z"/></svg>Últimos acessos</button>
+      </div>
+      <dl class="ct-fatos">
+        <div><dt>E-mail</dt><dd>usuario@exemplo.com.br</dd></div>
+        <div><dt>Perfil</dt><dd>Administrador</dd></div>
+      </dl>
+      <div class="ct-rolagem" id="conta-acessos" hidden>
+        <table class="ct-tabela">
+          <caption class="so-leitor">Seus últimos acessos, do mais recente ao mais antigo</caption>
+          <thead><tr><th scope="col">Data e hora</th><th scope="col">Origem</th><th scope="col">Navegador</th><th scope="col">Resultado</th></tr></thead>
+          <tbody id="conta-acessos-linhas"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="ct-cartao" aria-labelledby="conta-t-senha">
+      <div class="ct-cab"><h2 id="conta-t-senha">Trocar senha</h2></div>
+      <form class="ct-senha" id="conta-form-senha" novalidate>
+        <div class="ct-campos" id="conta-campos"></div>
+        <div><button class="btn btn--cheio" type="submit">Trocar senha</button></div>
+      </form>
+    </section>
+
+    <section class="ct-cartao" aria-labelledby="conta-t-ms">
+      <div class="ct-cab">
+        <div class="ct-cab__nome"><h2 id="conta-t-ms">Conta Microsoft</h2><span class="selo bom">Conectada</span></div>
+        <button class="ct-btn" type="button">Conectar de novo</button>
+      </div>
+    </section>
+
+    <section class="ct-cartao" aria-labelledby="conta-t-ass">
+      <div class="ct-cab">
+        <div class="ct-cab__nome"><h2 id="conta-t-ass">Assinatura de e-mail</h2><span class="selo bom">Cadastrada</span></div>
+      </div>
+      <div class="ct-alvo" tabindex="0" role="button" aria-label="Colar ou arrastar a imagem da assinatura" aria-describedby="conta-alvo-dica">
+        <svg class="ct-alvo__img" viewBox="0 0 320 88" role="img" aria-label="Sua assinatura">
+          <rect x="0" y="8" width="56" height="56" rx="8" fill="#ff6501"/><text x="28" y="47" text-anchor="middle" font-family="Outfit, sans-serif" font-size="28" font-weight="700" fill="#fff">L</text>
+          <rect x="72" y="12" width="150" height="12" rx="3" fill="#364153"/>
+          <rect x="72" y="34" width="110" height="8" rx="3" fill="#99a1af"/>
+          <rect x="72" y="50" width="180" height="8" rx="3" fill="#99a1af"/>
+          <rect x="72" y="66" width="130" height="8" rx="3" fill="#d1d5dc"/>
+        </svg>
+        <span class="ct-alvo__dica" id="conta-alvo-dica">Cole (Ctrl+V) ou arraste a imagem</span>
+      </div>
+      <details class="ct-detalhes">
+        <summary>Onde achar a imagem</summary>
+        <p><code>%APPDATA%\Microsoft\Signatures</code>, na pasta que termina em “_arquivos” (image001.png)</p>
+      </details>
+      <div class="ct-botoes">
+        <button class="btn btn--cheio" type="button">Trocar a imagem</button>
+        <button class="btn btn--contorno" type="button">Enviar e-mail de teste</button>
+        <button class="ct-btn ct-btn--perigo" type="button">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.333 5h13.334M8.333 9.167v5M11.667 9.167v5M4.167 5l.833 10c0 .92.746 1.667 1.667 1.667h6.666c.92 0 1.667-.746 1.667-1.667l.833-10M7.5 5V3.333c0-.46.373-.833.833-.833h3.334c.46 0 .833.373.833.833V5"/></svg>Remover a assinatura</button>
+      </div>
+    </section>
+  </div>
+</section>

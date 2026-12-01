@@ -1,0 +1,82 @@
+/* Triagem: os quatro numeros (cartoes de numero do kit) e o cartao da Task List (ref-triagem-1440.txt) */
+#pg-triagem .cartoes { margin: 0 0 24px; }
+#pg-triagem .tri-numero__texto { display: flex; flex-direction: column-reverse; }
+#pg-triagem .tri-numero dd, #pg-triagem .tri-numero dt { margin: 0; }
+#pg-triagem .tri-numero--rec .numero__icone { background: rgba(70, 95, 255, 0.1); color: var(--marca); }
+#pg-triagem .tri-numero--fav .numero__icone { background: rgba(0, 166, 244, 0.1); color: var(--ceu-500); }
+#pg-triagem .tri-numero--novas .numero__icone { background: var(--g100); color: var(--g500); }
+#pg-triagem .tri-numero--problema .numero__icone { background: rgba(254, 154, 0, 0.1); color: var(--ambar-500); }
+#pg-triagem .tri-porta { color: inherit; text-decoration: none; }
+#pg-triagem .tri-porta:hover { color: var(--marca); }
+#pg-triagem .tri-apoio { margin-left: 8px; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--verde-600); vertical-align: middle; }
+
+/* o cartao: barra do alto (p 24) e o corpo com fio em cima (p 24) */
+#pg-triagem .tri-cartao { padding: 0; }
+#pg-triagem .tri-barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 24px; }
+#pg-triagem .tri-orgaos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+#pg-triagem .tri-orgaos__rotulo { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g500); }
+#pg-triagem .tri-orgaos ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+#pg-triagem .tri-orgaos li { display: inline-flex; align-items: center; gap: 8px; height: 38px; box-sizing: border-box; padding: 8px 8px 8px 16px; border-radius: 8px;
+  background: var(--g100); font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); white-space: nowrap; }
+#pg-triagem .tri-orgaos .conta { background: var(--branco); color: var(--g500); line-height: 18px; height: 22px; padding: 2px 8px; }
+#pg-triagem .tri-lido { margin: 0; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-triagem .tri-lido span { font-variant-numeric: tabular-nums; }
+#pg-triagem .tri-corpo { border-top: 1px solid var(--g200); padding: 24px; }
+
+/* grupo: titulo 16/24/500 com a contagem em pilula cinza; 16 ate' o primeiro item; 32 entre grupos */
+#pg-triagem .tri-grupo + .tri-grupo { margin-top: 32px; }
+#pg-triagem .tri-grupo__titulo { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-triagem .tri-conta { padding: 2px 8px; border-radius: 999px; background: var(--g100); font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g700); font-variant-numeric: tabular-nums; }
+#pg-triagem .tri-itens { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+#pg-triagem .tri-item { margin: 0 0 16px; padding: 20px; border: 1px solid var(--g200); border-radius: 12px; background: var(--branco); box-shadow: var(--sombra-sm); min-width: 0; }
+#pg-triagem .tri-item:last-child { margin-bottom: 0; }
+#pg-triagem .tri-item__alto { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+#pg-triagem .tri-item__nome { display: flex; align-items: center; gap: 12px; min-width: 0; }
+#pg-triagem .tri-lic { font-size: 1rem; line-height: 24px; font-weight: 400; color: var(--g800); text-decoration: none; }
+#pg-triagem .tri-lic:hover { color: var(--marca); }
+#pg-triagem .tri-lic__fim { color: var(--g500); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-triagem .tri-ext { width: 16px; height: 16px; margin-left: 4px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+#pg-triagem .tri-estrela { display: flex; flex: none; }
+#pg-triagem .tri-estrela svg { width: 20px; height: 20px; fill: var(--ambar-500); }
+#pg-triagem .tri-nota { flex: none; min-width: 32px; height: 32px; box-sizing: border-box; padding: 0 6px; display: grid; place-items: center; border-radius: 8px; background: var(--marca-50);
+  color: var(--marca); font-size: 0.875rem; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#pg-triagem .tri-item__acoes { display: flex; align-items: center; gap: 8px; }
+#pg-triagem .acao svg { width: 16px; height: 16px; margin-right: 6px; fill: currentColor; }
+#pg-triagem .tri-mais { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--g400); cursor: pointer; }
+#pg-triagem .tri-mais:hover { background: var(--g100); color: var(--g700); }
+#pg-triagem .tri-mais svg { width: 20px; height: 20px; fill: currentColor; }
+#pg-triagem .tri-menu { width: 200px; }
+#pg-triagem .tri-item__objeto { margin: 8px 0 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-triagem .tri-item__motivo { margin: 4px 0 0; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-triagem .tri-item__nome + * { min-width: 0; }
+
+/* metadados: 14/20 cinza com icone de 16, 20 entre eles (a linha "Tomorrow · 1" da referencia) */
+#pg-triagem .tri-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 16px; }
+#pg-triagem .tri-meta__i { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px 6px; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-triagem .tri-meta__i > svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+#pg-triagem .tri-meta__i .selo { margin-left: 2px; }
+#pg-triagem .tri-valor { color: var(--g800); font-weight: 500; }
+#pg-triagem .tri-valor svg { color: var(--g500); }
+#pg-triagem .tri-num { font-variant-numeric: tabular-nums; }
+#pg-triagem .tri-dias { color: var(--g500); }
+#pg-triagem .tri-fraco { color: var(--g400); }
+/* etapa: selo neutro (o "Dev" da referencia); tipo de obra: o selo azul (o "Marketing") */
+#pg-triagem .tri-etapa, #pg-triagem .tri-tipo { display: inline-flex; align-items: center; height: 20px; box-sizing: border-box; padding: 2px 8px; border-radius: 999px;
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; white-space: nowrap; }
+#pg-triagem .tri-etapa { background: var(--g100); color: var(--g700); }
+#pg-triagem .tri-etapa + .tri-etapa { margin-left: -12px; }
+#pg-triagem .tri-tipo { background: var(--marca-50); color: var(--marca); }
+
+@media (min-width: 640px) {
+  #pg-triagem .cartoes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1280px) {
+  #pg-triagem .cartoes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  #pg-triagem .tri-barra, #pg-triagem .tri-corpo { padding: 16px; }
+  #pg-triagem .tri-item { padding: 16px; }
+  #pg-triagem .tri-item__acoes { width: 100%; }
+  #pg-triagem .tri-item__acoes > .acao { flex: 1; }
+}
+#pg-triagem .tri-meta__i > span { min-width: 0; }

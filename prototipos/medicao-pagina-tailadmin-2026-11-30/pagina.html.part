@@ -1,0 +1,76 @@
+
+  <main class="conteudo">
+    <div class="titulo">
+      <h1><span class="n">082/2025</span> · Rodovia MT-388</h1>
+      <nav class="caminho" aria-label="Caminho">
+        <ol>
+          <li><a href="#">Medições</a></li>
+          <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+          <li aria-current="page">12ª medição</li>
+        </ol>
+      </nav>
+    </div>
+
+    <section class="cartao faixa" aria-labelledby="t-medicao">
+      <div class="faixa__dados">
+        <div class="faixa__medicao"><h2 id="t-medicao">12ª medição</h2><span class="selo info">Enviada</span></div>
+        <span class="faixa__risco" aria-hidden="true"></span>
+        <p class="faixa__comp">Outubro de 2026 · SINFRA</p>
+      </div>
+      <div class="faixa__acoes">
+        <button class="btn btn--cheio" type="button">Registrar o boletim</button>
+        <div class="menu-acoes">
+          <button class="btn btn--contorno" id="abre-acoes" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="lista-acoes">Mais ações
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.792 7.396L10 12.604l5.208-5.208"/></svg></button>
+          <ul class="menu-acoes__lista" id="lista-acoes" hidden>
+            <li><button type="button">Definir o atestado</button></li>
+            <li><button type="button">Registrar assinatura (DocuSign)</button></li>
+            <li><button type="button">Enviar documentos assinados</button></li>
+            <li><button type="button">Registrar envio dos assinados por fora</button></li>
+            <li><button type="button">Marcar como medição final</button></li>
+            <li class="risco" aria-hidden="true"></li>
+            <li><button type="button">Registrar desistência</button></li>
+            <li><button type="button" class="perigo">Cancelar a medição</button></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <div class="avisos">
+      <div class="aviso" role="status">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
+        <p class="aviso__titulo">Período fora de ordem</p>
+        <p class="aviso__texto">A 12ª medição começa em 01/10/2026, antes do fim da 11ª, em 05/10/2026. <a href="#" data-ir="1">Abrir Planilha e carta</a></p>
+      </div>
+    </div>
+
+    <div class="grade">
+      <section class="cartao passo" aria-label="Passos da medição">
+        <div class="abas-passos" role="tablist" aria-label="Passos" id="abas-passos"></div>
+        <div id="corpos"></div>
+      </section>
+
+      <div class="lado">
+        <section class="cartao" aria-labelledby="t-resumo">
+          <h2 class="cartao__titulo" id="t-resumo">Resumo</h2>
+          <dl class="pares">
+            <div><dt>Contrato</dt><dd>082/2025</dd></div>
+            <div><dt>Órgão</dt><dd>SINFRA</dd></div>
+            <div><dt>Competência</dt><dd>Outubro de 2026</dd></div>
+            <div><dt>Período</dt><dd>01/10 a 31/10/2026</dd></div>
+            <div><dt>Valor pedido</dt><dd>R$ 1.284.650,40</dd></div>
+            <div><dt>Valor aprovado</dt><dd><span class="traco">—</span></dd></div>
+            <div><dt>Atestado</dt><dd><span class="traco">—</span></dd></div>
+            <div><dt>Medição final</dt><dd>Não</dd></div>
+            <div><dt>Processo SIGA</dt><dd>MT-PRO-2026/41873</dd></div>
+          </dl>
+        </section>
+
+        <section class="cartao" aria-labelledby="t-tempo">
+          <h2 class="cartao__titulo" id="t-tempo">Linha do tempo</h2>
+          <ol class="tempo" id="tempo"></ol>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>

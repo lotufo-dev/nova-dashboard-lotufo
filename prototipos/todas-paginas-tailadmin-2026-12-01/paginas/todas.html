@@ -1,0 +1,53 @@
+<section class="pg" id="pg-todas" data-titulo="Todas" hidden>
+  <div class="titulo">
+    <h1>Todas</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#triagem">Licitações</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page" id="todas-caminho">Todas</li>
+      </ol>
+    </nav>
+  </div>
+
+  <section class="cartao tod-painel" aria-labelledby="todas-t">
+    <div class="tod-cab">
+      <div>
+        <h2 class="tod-cab__titulo" id="todas-t">Licitações</h2>
+        <p class="tod-cab__n" id="todas-n" role="status"></p>
+      </div>
+      <div class="tod-cab__fim">
+        <span class="tod-lido">Radar lido em <span>01/12 às 07:40</span></span>
+        <div class="abas" role="group" aria-label="Vistas de Todas" id="todas-vistas">
+          <button type="button" data-vista="novas" aria-pressed="true">Todas</button>
+          <button type="button" data-vista="grande-vulto" aria-pressed="false">Grande vulto</button>
+        </div>
+      </div>
+    </div>
+
+    <form class="tod-barra" role="search" aria-label="Buscar e filtrar as licitações" onsubmit="return false">
+      <label class="procura"><span class="procura__lupa"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M14.382 14.383l3.325 3.326m-1.249-8.334a7.082 7.082 0 01-7.083 7.081 7.082 7.082 0 110-14.163 7.082 7.082 0 017.083 7.082z"/></svg></span>
+        <input id="todas-busca" type="search" autocomplete="off" maxlength="200" placeholder="Órgão, edital, objeto ou município" aria-label="Buscar"></label>
+      <div class="tod-barra__fim">
+        <button class="tod-limpar" id="todas-limpar" type="button" hidden>Limpar os filtros</button>
+        <label class="tod-ordem"><span>Ordem</span>
+          <select id="todas-ordem"><option value="padrao">Padrão</option><option value="prazo">Prazo</option><option value="publicacao">Publicação</option><option value="valor">Valor</option></select></label>
+        <div class="filtro">
+          <button class="tod-btn-filtro" id="todas-abre-filtro" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="todas-painel-filtro">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.833h15M5 10h10M8.333 14.167h3.334"/></svg><span>Filtrar</span><span class="conta" id="todas-n-filtros" hidden>0</span>
+          </button>
+          <div class="tod-painel-filtro" id="todas-painel-filtro" hidden>
+            <div class="tod-campos" id="todas-campos"></div>
+          </div>
+        </div>
+      </div>
+    </form>
+
+    <div class="tod-rolagem">
+      <table class="tod-tabela" id="todas-tabela" aria-label="Licitações novas">
+        <thead><tr><th scope="col">Licitação</th><th scope="col">Tipo de obra</th><th scope="col">Local</th><th scope="col">Valor</th><th scope="col">Sessão</th><th scope="col">Decisão</th></tr></thead>
+        <tbody id="todas-linhas"></tbody>
+      </table>
+    </div>
+  </section>
+</section>

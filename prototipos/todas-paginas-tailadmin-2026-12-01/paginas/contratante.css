@@ -1,0 +1,94 @@
+/* Pagina do contratante. Referencia: /profile (referencias/ref-contratante-1440.txt): o cartao "Personal Information"
+   (titulo 18/28/600, a linha de apoio 14/20 com o risco de 1x14, o botao de 36 px a' direita e os pares rotulo 14/20
+   sobre valor 16/24/500 numa grade de colunas com 24 px). As abas sao as .abas-linha do kit (a pagina da medicao) com
+   o contador .conta; as tabelas, a .fila do kit. Executado, andamento e situacao repetem as pecas de paginas/obras.css. */
+#pg-contratante .resumo-c { display: flex; flex-direction: column; gap: 24px; margin: 0 0 24px; }
+#pg-contratante .resumo-c__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+#pg-contratante .resumo-c__id { display: flex; flex-direction: column; gap: 4px; }
+#pg-contratante .resumo-c h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-contratante .resumo-c__meta { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-contratante .risco { width: 1px; height: 14px; background: var(--g300); }
+#pg-contratante .btn svg { width: 18px; height: 18px; }
+#pg-contratante .fatos-c { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; margin: 0; }
+#pg-contratante .fatos-c div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#pg-contratante .fatos-c dt { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-contratante .fatos-c dd { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-contratante .fatos-c .apoio { display: block; font-size: 0.75rem; line-height: 16px; font-weight: 400; color: var(--g500); }
+#pg-contratante .etiquetas { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+#pg-contratante .com-selo { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#pg-contratante .com-selo.dir { justify-content: flex-end; }
+#pg-contratante .selo svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
+#pg-contratante .em-aberto { color: var(--ambar-600); }
+#pg-contratante .obra__n { font-weight: 400; color: var(--g500); }
+
+/* o cartao das abas: a faixa de abas com 24 px dos lados e o painel da aba aberta */
+#pg-contratante .secoes { padding: 0; overflow: hidden; }
+#pg-contratante .secoes .abas-linha { padding: 0 24px; }
+#pg-contratante .abas-linha .conta { display: inline-flex; align-items: center; margin-left: 2px; }
+#pg-contratante .abas-linha button[aria-selected="false"] .conta { background: var(--g100); color: var(--g500); }
+#pg-contratante .painel[hidden] { display: none; }
+#pg-contratante .painel__cab { display: flex; align-items: baseline; gap: 12px; padding: 20px 24px 16px; }
+#pg-contratante .painel__cab h3, #pg-contratante .bloco-p h3 { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 600; color: var(--g800); }
+#pg-contratante .painel__meta { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-contratante .painel > .nums { display: flex; flex-wrap: wrap; gap: 20px 36px; margin: 0; padding: 20px 24px; }
+#pg-contratante .nums > div { display: flex; flex-direction: column; gap: 2px; }
+#pg-contratante .nums dt { order: 2; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-contratante .nums dd { margin: 0; }
+#pg-contratante .nums__v { order: 1; font-size: 1.125rem; line-height: 28px; font-weight: 700; color: var(--g800); font-variant-numeric: tabular-nums; }
+#pg-contratante .nums__v.em-aberto { color: var(--ambar-600); }
+#pg-contratante .nums__apoio { order: 3; margin-top: 4px !important; }
+#pg-contratante .aviso-linha { margin: 0; padding: 16px 24px; font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+#pg-contratante .aviso-linha a { color: var(--marca); font-weight: 500; text-decoration: none; }
+
+/* tabelas */
+#pg-contratante .rolagem { border-radius: 0; }
+#pg-contratante .tab-c { min-width: 960px; }
+#pg-contratante .tab-c thead { border-top: 1px solid var(--g200); }
+#pg-contratante .tab-c td { color: var(--g700); }
+#pg-contratante .tab-c th.dir, #pg-contratante .tab-c td.dir { text-align: right; }
+#pg-contratante .tab-c .apoio { display: block; margin-top: 2px; font-size: 0.75rem; line-height: 16px; color: var(--g500); text-decoration: none; }
+#pg-contratante .tab-c a.apoio:hover, #pg-contratante .tab-c a.med:hover { color: var(--marca); }
+#pg-contratante .tab-c a.med { color: var(--g800); font-weight: 500; text-decoration: none; }
+#pg-contratante .tab-c .forte { font-weight: 500; color: var(--g800); }
+#pg-contratante .tab-c tbody tr:last-child { border-bottom: 0; }
+#pg-contratante .situ { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+#pg-contratante .situ__motivo { font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-contratante .exec { display: inline-flex; align-items: center; gap: 12px; }
+#pg-contratante .exec__trilho { width: 100px; height: 6px; border-radius: 2px; background: var(--g200); overflow: hidden; flex: none; }
+#pg-contratante .exec__trilho span { display: block; height: 100%; border-radius: 2px; background: var(--marca); }
+#pg-contratante .exec__pct { min-width: 36px; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); font-variant-numeric: tabular-nums; }
+#pg-contratante .and { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
+#pg-contratante .and__trilho { position: relative; width: 120px; height: 6px; margin-bottom: 2px; border-radius: 2px; background: var(--g200); }
+#pg-contratante .and__barra { position: absolute; inset: 0 auto 0 0; border-radius: 2px; }
+#pg-contratante .and__nec { position: absolute; left: 76.9%; top: -3px; width: 2px; height: 12px; border-radius: 1px; background: var(--g700); }
+#pg-contratante .and--ruim .and__barra { background: var(--vermelho-600); }
+#pg-contratante .and--alerta .and__barra { background: var(--ambar-500); }
+#pg-contratante .and--bom .and__barra { background: var(--verde-500); }
+#pg-contratante .and__texto { font-size: 0.75rem; line-height: 16px; color: var(--g500); white-space: nowrap; }
+#pg-contratante .and__palavra { font-weight: 500; }
+#pg-contratante .and--ruim .and__palavra { color: var(--vermelho-600); }
+#pg-contratante .and--alerta .and__palavra { color: var(--ambar-600); }
+#pg-contratante .and--bom .and__palavra { color: var(--verde-600); }
+#pg-contratante .rodape { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 16px 24px; border-top: 1px solid var(--g200);
+  font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-contratante .rodape .link { padding: 0; border: 0; background: none; color: var(--marca); font: inherit; font-weight: 500; cursor: pointer; }
+#pg-contratante .rodape .link:hover { text-decoration: underline; }
+
+/* Medicoes: os dois blocos de baixo */
+#pg-contratante .dois { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; padding: 20px 24px 24px; border-top: 1px solid var(--g200); }
+#pg-contratante .bloco-p { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+#pg-contratante .linhas { margin: 0; padding: 0; list-style: none; border: 1px solid var(--g100); border-radius: 12px; }
+#pg-contratante .linhas li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; font-size: 0.875rem; line-height: 20px; }
+#pg-contratante .linhas li + li { border-top: 1px solid var(--g100); }
+#pg-contratante .linhas a { color: var(--g800); font-weight: 500; text-decoration: none; }
+#pg-contratante .linhas a:hover { color: var(--marca); }
+
+@media (max-width: 639px) {
+  #pg-contratante .resumo-c__cab .btn { width: 100%; }
+  #pg-contratante .fatos-c { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; }
+  #pg-contratante .secoes .abas-linha { padding: 0 8px; }
+}
+#pg-contratante a.btn, #pg-contratante a.acao { text-decoration: none; }
+#pg-contratante .tab-c td:first-child { min-width: 200px; }
+@media (min-width: 1024px) { #pg-contratante .fatos-c { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 639px) { #pg-contratante .nums > div { flex-basis: 100%; } }

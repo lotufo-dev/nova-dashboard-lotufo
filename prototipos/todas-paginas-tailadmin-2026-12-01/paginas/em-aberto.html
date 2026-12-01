@@ -1,0 +1,90 @@
+<section class="pg" id="pg-em-aberto" data-titulo="Em aberto" hidden>
+  <div class="titulo">
+    <h1>Em aberto</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#fechamento">Financeiro</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Em aberto</li>
+      </ol>
+    </nav>
+  </div>
+
+  <section class="cartao arc-visao" aria-labelledby="em-aberto-t-totais">
+    <div class="arc-visao__cab">
+      <h2 id="em-aberto-t-totais">Totais</h2>
+    </div>
+    <dl class="arc-celulas" id="em-aberto-celulas"></dl>
+  </section>
+
+  <section class="lista arc-lista" aria-labelledby="em-aberto-t-lista">
+    <div class="lista__cab">
+      <div class="arc-lista__titulo">
+        <h2 id="em-aberto-t-lista">Por contratante</h2>
+        <p>Cota da Lotufo, pelo valor bruto da nota</p>
+      </div>
+      <div class="controles">
+        <div class="abas" role="group" aria-label="Contratante" id="em-aberto-contratantes"></div>
+      </div>
+    </div>
+    <div class="rolagem">
+      <table class="fila arc-tabela">
+        <caption class="so-leitor">Em aberto nota a nota, na cota da Lotufo, por contratante e pela data do protocolo</caption>
+        <thead><tr>
+          <th scope="col">Medição</th><th scope="col">Nota</th><th scope="col">Protocolo</th><th scope="col">Parada há</th>
+          <th scope="col" class="arc-valor"><span class="arc-marca" aria-hidden="true"></span>Em aberto</th><th scope="col"><span class="so-leitor">Ações</span></th>
+        </tr></thead>
+        <tbody id="em-aberto-linhas"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="cartao arc-parte" aria-labelledby="em-aberto-t-parte">
+    <h2 class="cartao__titulo" id="em-aberto-t-parte">Fora do total</h2>
+    <div class="aviso" role="status">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
+      <p class="aviso__titulo">Possível cobrança em dobro</p>
+      <p class="aviso__texto">Medição sem nota ligada e nota sem medição ligada podem ser a mesma cobrança enquanto o vínculo não for feito.</p>
+    </div>
+    <h3 class="arc-sub" id="em-aberto-t-soltas">Nota sem medição ligada</h3>
+    <div class="mini">
+      <table aria-labelledby="em-aberto-t-soltas">
+        <thead><tr><th scope="col">Obra</th><th scope="col">Nota</th><th scope="col">Emissão</th><th scope="col" class="arc-valor">Em aberto</th></tr></thead>
+        <tbody id="em-aberto-soltas"></tbody>
+        <tfoot><tr><th scope="row" colspan="3">Subtotal fora do total</th><td class="arc-valor" id="em-aberto-soltas-total"></td></tr></tfoot>
+      </table>
+    </div>
+    <dl class="pares arc-antigo">
+      <div><dt>Em aberto de competências anteriores a 2025</dt><dd>R$ 88.410,00</dd></div>
+    </dl>
+  </section>
+
+  <div class="arc-veu" id="em-aberto-veu" hidden></div>
+  <div class="arc-janela" id="em-aberto-janela" role="dialog" aria-modal="true" aria-labelledby="em-aberto-t-janela" hidden>
+    <form class="arc-janela__caixa" id="em-aberto-form" novalidate>
+      <div class="arc-janela__cab">
+        <div>
+          <h2 id="em-aberto-t-janela">Registrar recebimento à mão</h2>
+          <p id="em-aberto-janela-sub">—</p>
+        </div>
+        <button class="arc-fechar" type="button" data-fecha aria-label="Fechar"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+      </div>
+      <div class="arc-campos">
+        <div class="arc-campo">
+          <label for="em-aberto-data">Data do recebimento</label>
+          <input id="em-aberto-data" type="date" required>
+          <p class="arc-erro" id="em-aberto-erro-data" hidden></p>
+        </div>
+        <div class="arc-campo arc-campo--largo">
+          <label for="em-aberto-motivo">Motivo</label>
+          <input id="em-aberto-motivo" type="text" maxlength="1000" autocomplete="off" placeholder="Pelo menos 10 caracteres">
+          <p class="arc-erro" id="em-aberto-erro-motivo" hidden></p>
+        </div>
+      </div>
+      <div class="arc-janela__pe">
+        <button class="btn btn--contorno" type="button" data-fecha>Cancelar</button>
+        <button class="btn btn--cheio" type="submit">Registrar recebimento</button>
+      </div>
+    </form>
+  </div>
+</section>

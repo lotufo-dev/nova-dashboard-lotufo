@@ -1,0 +1,34 @@
+<section class="pg" id="pg-triagem" data-titulo="Triagem" hidden>
+  <div class="titulo">
+    <h1>Triagem</h1>
+    <nav class="caminho" aria-label="Caminho">
+      <ol>
+        <li><a href="#triagem">Licitações</a></li>
+        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
+        <li aria-current="page">Triagem</li>
+      </ol>
+    </nav>
+  </div>
+
+  <dl class="cartoes" id="triagem-numeros" aria-label="Licitações na triagem"></dl>
+
+  <section class="cartao tri-cartao" aria-label="Triagem">
+    <div class="tri-barra">
+      <div class="tri-orgaos">
+        <span class="tri-orgaos__rotulo" id="triagem-t-orgaos">Novas por órgão</span>
+        <ul aria-labelledby="triagem-t-orgaos" id="triagem-orgaos"></ul>
+      </div>
+      <p class="tri-lido">Radar lido em <span>01/12 às 07:40</span></p>
+    </div>
+    <div class="tri-corpo">
+      <section class="tri-grupo" aria-labelledby="triagem-t-fav">
+        <h2 class="tri-grupo__titulo" id="triagem-t-fav">Favoritas que pedem atenção<span class="tri-conta" id="triagem-n-fav"></span></h2>
+        <ul class="tri-itens" id="triagem-fav"></ul>
+      </section>
+      <section class="tri-grupo" aria-labelledby="triagem-t-rec">
+        <h2 class="tri-grupo__titulo" id="triagem-t-rec">Recomendadas a decidir<span class="tri-conta" id="triagem-n-rec"></span></h2>
+        <ul class="tri-itens" id="triagem-rec"></ul>
+      </section>
+    </div>
+  </section>
+</section>

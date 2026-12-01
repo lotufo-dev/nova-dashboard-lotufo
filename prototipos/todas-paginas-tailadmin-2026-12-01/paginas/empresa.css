@@ -1,0 +1,86 @@
+/* Empresa: o "Profile" do TailAdmin (referencias/ref-empresa-1440.txt) no cartao do alto (o circulo de 80 px, o nome
+   18/28, a linha cinza com o risco de 1x14 e o botao contornado a' direita), e as abas de linha da pagina da medicao no
+   cartao dos documentos. Pecas novas: o cabecalho da empresa (.em-quem, .em-sigla), a tabela dos documentos (.em-tabela,
+   a "Recent Files" do File Manager), a lista das consorciadas com os pontos (.em-lista, .em-pontos) e a area de
+   arrastar (.em-zona, o "Dropzone" de Form Elements). */
+#pg-empresa .em-perfil { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; margin: 0 0 24px; }
+#pg-empresa .em-quem { display: flex; align-items: center; gap: 24px; min-width: 0; }
+#pg-empresa .em-sigla { width: 80px; height: 80px; box-sizing: border-box; flex: none; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--g200); background: var(--marca-50);
+  color: var(--marca); font-size: 1.5rem; line-height: 32px; font-weight: 600; }
+#pg-empresa .em-quem__texto { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+#pg-empresa .em-quem h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-empresa .em-quem__linha { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-empresa .em-risco { width: 1px; height: 14px; background: var(--g300); }
+#pg-empresa .em-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-empresa .em-copiar { padding: 0; border: 0; background: transparent; color: var(--marca); font: inherit; font-weight: 500; cursor: pointer; }
+#pg-empresa .em-copiado { font-size: 0.75rem; line-height: 16px; color: var(--verde-600); }
+#pg-empresa .em-pilula { height: auto; margin-top: 4px; white-space: normal; text-align: left; }
+#pg-empresa .em-zip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+#pg-empresa .em-campo { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); }
+#pg-empresa .em-campo input { height: 44px; box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--g300); border-radius: 8px; background: var(--branco); box-shadow: var(--sombra-xs);
+  color: var(--g800); font: 400 0.875rem/20px var(--fonte); }
+#pg-empresa .em-zip .btn { height: 44px; }
+
+/* o cartao das abas: as abas de linha encostam no alto do cartao */
+#pg-empresa .em-abas-cartao { padding-top: 8px; }
+#pg-empresa .abas-linha .conta { display: inline-flex; align-items: center; background: var(--vermelho-50); color: var(--vermelho-600); }
+#pg-empresa .em-corpo { display: flex; flex-direction: column; gap: 24px; padding-top: 24px; }
+#pg-empresa .em-corpo[hidden] { display: none; }
+
+/* a tabela dos documentos: a "Recent Files" (cabecalho 12/16 cinza, linhas com fio cinza 100) dentro do cartao */
+#pg-empresa .em-rolagem { overflow-x: auto; border: 1px solid var(--g100); border-radius: 12px; }
+#pg-empresa .em-tabela { width: 100%; min-width: 760px; border-collapse: collapse; }
+#pg-empresa .em-tabela thead { background: var(--g50); }
+#pg-empresa .em-tabela thead th { padding: 12px 16px; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; border-bottom: 1px solid var(--g100); }
+#pg-empresa .em-tabela tbody th, #pg-empresa .em-tabela td { padding: 12px 16px; height: 32px; text-align: left; vertical-align: middle; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g700); }
+#pg-empresa .em-tabela tbody th { font-weight: 500; color: var(--g800); }
+#pg-empresa .em-tabela tbody th a { color: var(--g800); text-decoration: none; }
+#pg-empresa .em-tabela tbody th a:hover { color: var(--marca); }
+#pg-empresa .em-tabela tr > :first-child { padding-left: 20px; }
+#pg-empresa .em-tabela tr > :last-child { padding-right: 20px; }
+#pg-empresa .em-tabela tbody tr + tr { border-top: 1px solid var(--g100); }
+#pg-empresa .em-n { font-weight: 400; color: var(--g500); }
+#pg-empresa .em-traco { color: var(--g400); }
+#pg-empresa .em-nota { display: block; margin-top: 2px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-empresa .selo.neutro { color: var(--g700); background: var(--g100); }
+#pg-empresa .em-c-acoes { text-align: right; }
+#pg-empresa .em-acoes { display: flex; justify-content: flex-end; gap: 8px; }
+#pg-empresa .acao { gap: 6px; text-decoration: none; }
+#pg-empresa .acao svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+#pg-empresa .acao:disabled { opacity: 0.5; cursor: default; }
+
+/* consorciadas */
+#pg-empresa .em-lista { list-style: none; margin: 0; padding: 0; }
+#pg-empresa .em-lista > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 0; border-top: 1px solid var(--g100); }
+#pg-empresa .em-lista > li:first-child { border-top: 0; padding-top: 0; }
+#pg-empresa .em-cons__nome { width: 220px; }
+#pg-empresa .em-cons__nome a { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); text-decoration: none; }
+#pg-empresa .em-cons__nome a:hover { color: var(--marca); }
+#pg-empresa .em-pontos { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 0 auto; padding: 0; list-style: none; }
+#pg-empresa .em-pontos li { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+#pg-empresa .em-pontos i { width: 8px; height: 8px; border-radius: 999px; }
+#pg-empresa .em-pontos .bom { background: var(--verde-500); }
+#pg-empresa .em-pontos .alerta { background: var(--ambar-500); }
+#pg-empresa .em-pontos .ruim { background: var(--vermelho-600); }
+#pg-empresa .em-pontos .neutro { background: var(--g300); }
+
+/* a area de arrastar: o Dropzone de Form Elements */
+#pg-empresa .em-zona { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px; border: 1px dashed var(--g300); border-radius: 12px; background: var(--g50); text-align: center; }
+#pg-empresa .em-zona svg { width: 40px; height: 40px; padding: 10px; box-sizing: border-box; border-radius: 999px; background: var(--g200); fill: none; stroke: var(--g700); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#pg-empresa .em-zona p { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-empresa .em-link { padding: 0; border: 0; background: transparent; color: var(--marca); font: inherit; font-weight: 500; text-decoration: underline; cursor: pointer; }
+
+/* regularidade */
+#pg-empresa .em-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+#pg-empresa .em-form .em-campo input { height: 36px; padding: 6px 12px; }
+#pg-empresa .em-arquivo { cursor: pointer; }
+#pg-empresa .em-pdf { color: var(--marca); font-weight: 500; text-decoration: none; }
+#pg-empresa .em-pdf:hover { text-decoration: underline; }
+
+@media (max-width: 639px) {
+  #pg-empresa .em-quem { gap: 16px; align-items: flex-start; }
+  #pg-empresa .em-sigla { width: 56px; height: 56px; font-size: 1.125rem; }
+  #pg-empresa .em-zip, #pg-empresa .em-zip .em-campo { width: 100%; }
+  #pg-empresa .em-pontos { margin-left: 0; }
+}
+#pg-empresa .em-tabela thead th.em-c-acoes { text-align: right; }

@@ -1,0 +1,29 @@
+@media (max-width: 639px) { .exemplo { display: none; } }
+@media (min-width: 640px) {
+  .topo__dentro { gap: 16px; }
+  .pessoa__nome { display: inline-flex; }
+  .cartoes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lista__cab { padding: 20px 24px; }
+}
+@media (min-width: 768px) {
+  .conteudo { padding-block: 24px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+  .cartoes { gap: 24px; }
+}
+@media (max-width: 1279px) { .lateral { width: min(75vw, 384px); } }
+@media (min-width: 1024px) { .quadrado, .avatar { width: 44px; height: 44px; } }
+@media (min-width: 1280px) {
+  .lateral { transform: none; }
+  .veu { display: none; }
+  .principal { margin-left: 290px; transition: margin-left 0.3s ease; }
+  body.recolhido .lateral { width: 90px; }
+  body.recolhido .principal { margin-left: 90px; }
+  body.recolhido .marca__nome, body.recolhido .item span, body.recolhido .item .seta, body.recolhido .grupo { display: none; }
+  body.recolhido .item { justify-content: center; padding-inline: 0; }
+  .topo__dentro { padding-block: 16px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+  .busca { display: block; }
+}
+@media (min-width: 1400px) {
+  .lista__cab { flex-direction: row; align-items: center; justify-content: space-between; }
+  .controles { flex-wrap: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .lateral, .principal { transition: none; } }

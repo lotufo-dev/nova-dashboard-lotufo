@@ -1,0 +1,65 @@
+/* Avisos: a "Task List" do TailAdmin (referencias/ref-avisos-1440.txt). Os quatro numeros sao os cartoes de numero da
+   lista de Medicoes; o quadro e' o cartao da Task List: abas segmentadas com contador, grupos com titulo e contador, e
+   cada aviso num cartao de linha. */
+#pg-avisos .numero__valor, #pg-avisos .numero__rotulo { margin: 0; }
+#pg-avisos .avs-n--vencido .numero__icone { background: rgba(231, 0, 11, 0.1); color: var(--vermelho-600); }
+#pg-avisos .avs-n--semana .numero__icone, #pg-avisos .avs-n--mes .numero__icone { background: rgba(254, 154, 0, 0.1); color: var(--ambar-500); }
+#pg-avisos .avs-n--depois .numero__icone, #pg-avisos .avs-n--zero .numero__icone { background: var(--g100); color: var(--g500); }
+#pg-avisos .avs-n__apoio { margin: 2px 0 0; font-size: 0.75rem; line-height: 16px; color: var(--g500); }
+
+/* o cartao da Task List: sem recuo; o alto com 24 px e o corpo com fio em cima */
+#pg-avisos .avs-quadro { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; }
+#pg-avisos .avs-quadro__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; padding: 24px; }
+#pg-avisos .avs-quadro__corpo { border-top: 1px solid var(--g200); padding: 24px; }
+/* abas segmentadas da Task List: 38 px, recuo 8/16, contador de 22 px (azul na aba escolhida, branco nas outras) */
+#pg-avisos .abas { gap: 4px; }
+#pg-avisos .abas button { height: 38px; padding: 8px 16px; gap: 8px; }
+#pg-avisos .abas .conta { display: inline-flex; align-items: center; height: 22px; padding: 2px 8px; line-height: 18px; background: var(--branco); color: var(--g500); }
+#pg-avisos .abas button[aria-pressed="true"] .conta { background: var(--marca-50); color: var(--marca); }
+
+/* grupo: titulo 16/24 com o contador ao lado; 32 px entre grupos */
+#pg-avisos .avs-secao + .avs-secao { margin-top: 32px; }
+#pg-avisos .avs-secao h3 { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-avisos .avs-conta { display: inline-flex; align-items: center; height: 20px; box-sizing: border-box; padding: 2px 8px; border-radius: 999px; background: var(--g100); color: var(--g700);
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#pg-avisos .avs-conta.ruim { background: var(--vermelho-50); color: var(--vermelho-600); }
+#pg-avisos .avs-conta.alerta { background: var(--ambar-50); color: var(--ambar-600); }
+#pg-avisos .avs-itens, #pg-avisos .avs-grupo__itens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+
+/* o cartao de linha: borda, canto de 12, recuo de 20 dos lados e a sombra sm */
+#pg-avisos .avs-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; width: 100%; box-sizing: border-box; padding: 16px 20px; border: 1px solid var(--g200); border-radius: 12px;
+  background: var(--branco); box-shadow: var(--sombra-sm); color: inherit; text-decoration: none; text-align: left; font: inherit; cursor: pointer; }
+#pg-avisos a.avs-item:hover, #pg-avisos .avs-grupo__cab:hover { border-color: var(--g300); }
+#pg-avisos a.avs-item:hover .avs-item__fato { color: var(--marca); }
+#pg-avisos .avs-dias { min-width: 84px; flex: none; }
+#pg-avisos .selo.neutro { color: var(--g700); background: var(--g100); }
+#pg-avisos .avs-item__texto { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; }
+#pg-avisos .avs-item__quem { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); }
+#pg-avisos .avs-item__quem .n { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-avisos .avs-item__fato { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-avisos .avs-item__fim { display: flex; align-items: center; gap: 20px; margin-left: auto; flex: none; }
+#pg-avisos .avs-assunto { display: inline-flex; align-items: center; height: 20px; box-sizing: border-box; padding: 2px 8px; border-radius: 999px; background: var(--marca-50); color: var(--marca);
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; white-space: nowrap; }
+#pg-avisos .avs-data { display: inline-flex; align-items: center; gap: 4px; min-width: 92px; font-size: 0.875rem; line-height: 20px; color: var(--g500); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-avisos .avs-data svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+#pg-avisos .avs-seta, #pg-avisos .avs-abre { width: 20px; height: 20px; fill: none; stroke: var(--g400); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#pg-avisos .avs-quantos { font-size: 0.875rem; line-height: 20px; color: var(--g500); white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* o vencido por obra: o cabecalho abre os avisos dela dentro do mesmo cartao */
+#pg-avisos .avs-grupo.aberto { border: 1px solid var(--g200); border-radius: 12px; box-shadow: var(--sombra-sm); background: var(--branco); }
+#pg-avisos .avs-grupo.aberto .avs-grupo__cab { border-color: transparent; box-shadow: none; border-radius: 12px 12px 0 0; }
+#pg-avisos .avs-grupo__cab[aria-expanded="true"] .avs-abre { transform: rotate(180deg); }
+#pg-avisos .avs-grupo__itens { gap: 0; padding: 0 20px 4px; }
+#pg-avisos .avs-grupo__itens[hidden] { display: none; }
+#pg-avisos .avs-grupo__itens .avs-item { border: 0; border-top: 1px solid var(--g100); border-radius: 0; box-shadow: none; padding: 14px 0; }
+#pg-avisos .avs-vazio { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+
+@media (min-width: 640px) { #pg-avisos .cartoes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1024px) { #pg-avisos .cartoes { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 639px) {
+  #pg-avisos .avs-quadro__cab, #pg-avisos .avs-quadro__corpo { padding: 16px; }
+  #pg-avisos .avs-item { padding: 14px 16px; }
+  #pg-avisos .avs-item__fim { width: 100%; margin-left: 0; gap: 12px; }
+  #pg-avisos .avs-item__fim > :last-child { margin-left: auto; }
+  #pg-avisos .avs-grupo__itens { padding: 0 16px 4px; }
+}

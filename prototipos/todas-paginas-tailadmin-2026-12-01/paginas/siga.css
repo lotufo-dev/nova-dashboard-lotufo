@@ -1,0 +1,61 @@
+/* SIGA: a "Ticket List" do TailAdmin (referencias/ref-siga-1440.txt), a mesma da lista de Medicoes: cartoes de numero,
+   o cartao da lista com as categorias em abas segmentadas e a tabela. As categorias viram linhas de grupo da tabela. */
+#pg-siga .numero__valor, #pg-siga .numero__rotulo { margin: 0; }
+#pg-siga .sg-n--todos .numero__icone { background: var(--g100); color: var(--g500); }
+#pg-siga .sg-n--parados .numero__icone { background: rgba(231, 0, 11, 0.1); color: var(--vermelho-600); }
+#pg-siga .sg-n__apoio { margin: 2px 0 0; font-size: 0.75rem; line-height: 16px; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-siga .abas .conta { display: inline-flex; align-items: center; background: var(--branco); color: var(--g500); }
+#pg-siga .abas button[aria-pressed="true"] .conta { background: var(--marca-50); color: var(--marca); }
+#pg-siga .btn:disabled { opacity: 0.6; cursor: default; }
+
+/* Acompanhar processo: o formulario abre no cartao, entre o alto e a tabela */
+#pg-siga .sg-novo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px; padding: 20px 24px; border-top: 1px solid var(--g200); background: var(--g50); }
+#pg-siga .sg-novo[hidden] { display: none; }
+#pg-siga .sg-campo { display: flex; flex-direction: column; gap: 6px; width: 200px; max-width: 100%; }
+#pg-siga .sg-campo--largo { width: 320px; }
+#pg-siga .sg-campo span { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); }
+#pg-siga .sg-campo input, #pg-siga .sg-campo select { height: 44px; box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--g300); border-radius: 8px; background: var(--branco);
+  box-shadow: var(--sombra-xs); color: var(--g800); font: 400 0.875rem/20px var(--fonte); }
+#pg-siga .sg-campo input::placeholder { color: var(--g400); }
+#pg-siga .sg-novo__botoes { display: flex; gap: 12px; }
+
+/* a tabela: sete colunas (o "Com quem" sob o setor e o tipo sob a data, para caber sem rolar a 1440 px); o Processo fica
+   com o que sobra */
+#pg-siga table.sg-fila { min-width: 1000px; }
+#pg-siga .sg-c-proc { min-width: 250px; }
+#pg-siga .sg-c-proc .obra { white-space: nowrap; }
+#pg-siga .fila thead th.sg-c-proc { width: 100%; }
+#pg-siga .sg-oque { display: block; font-size: 0.875rem; line-height: 20px; color: var(--g700); text-decoration: none; }
+#pg-siga a.sg-oque:hover { color: var(--marca); }
+#pg-siga .fila td.curto { white-space: nowrap; }
+#pg-siga .sg-naolido { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 4px; }
+#pg-siga .sg-naolido .apoio { display: inline; }
+#pg-siga .sg-sobrestado { font-size: 0.875rem; line-height: 20px; color: var(--g700); }
+#pg-siga .sg-linha { cursor: pointer; }
+#pg-siga .sg-linha:hover { background: var(--g50); }
+#pg-siga .sg-seta { width: 20px; height: 20px; fill: none; stroke: var(--g400); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+/* linha de grupo: o nome da categoria, quantos processos e quantos parados */
+#pg-siga .fila tbody tr.sg-grupo { background: var(--g50); }
+#pg-siga .fila tbody tr.sg-grupo th { padding: 10px 24px; height: auto; }
+#pg-siga .sg-grupo th { font-weight: 400; }
+#pg-siga .sg-grupo__nome { font-size: 0.875rem; line-height: 20px; font-weight: 600; color: var(--g800); margin-right: 12px; }
+#pg-siga .sg-grupo__n { font-size: 0.75rem; line-height: 16px; color: var(--g500); margin-right: 12px; font-variant-numeric: tabular-nums; }
+
+/* encerrados: recolhidos no fim da pagina */
+#pg-siga .sg-encerrados { margin-top: 24px; }
+#pg-siga .sg-encerrados summary { display: inline-flex; align-items: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 10px 16px; border: 1px solid var(--g300); border-radius: 10px;
+  background: var(--branco); box-shadow: var(--sombra-xs); color: var(--g700); font-size: 0.875rem; line-height: 20px; font-weight: 500; cursor: pointer; list-style: none; }
+#pg-siga .sg-encerrados summary::-webkit-details-marker { display: none; }
+#pg-siga .sg-encerrados summary svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-siga .sg-encerrados[open] summary svg { transform: rotate(180deg); }
+#pg-siga .sg-encerrados .lista { margin-top: 16px; }
+#pg-siga .sg-encerrados table.sg-fila { min-width: 820px; }
+#pg-siga .sg-reabrir { margin-top: 8px; display: flex; }
+
+@media (min-width: 640px) { #pg-siga .cartoes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1024px) { #pg-siga .cartoes { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 639px) {
+  #pg-siga .sg-novo { padding: 16px; }
+  #pg-siga .sg-campo, #pg-siga .sg-campo--largo { width: 100%; }
+  #pg-siga .controles > .btn { flex: 1; }
+}

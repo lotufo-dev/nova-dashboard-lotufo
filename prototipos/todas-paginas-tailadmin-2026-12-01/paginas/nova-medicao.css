@@ -1,0 +1,53 @@
+/* Nova medicao: a casca da pagina da medicao (faixa, passos, grade 8/4) com os campos de Add Product
+   (referencias/ref-nova-medicao-1440.txt: rotulo 14/500, campo de 44 px com canto 10, colunas a 20 px, area de soltar
+   tracejada de 2 px) e o saldo no "Order summary" de Create Invoice (referencias/ref-nova-medicao-resumo-1440.txt). */
+#pg-nova-medicao .nmd-form { display: flex; flex-direction: column; gap: 24px; }
+#pg-nova-medicao .nmd-linha { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+#pg-nova-medicao .nmd-campo { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#pg-nova-medicao .nmd-campo label:not(.nmd-soltar), #pg-nova-medicao .nmd-rotulo { font-size: 0.875rem; line-height: 19.25px; font-weight: 500; color: var(--g700); }
+#pg-nova-medicao .nmd-campo input:not([type="file"]), #pg-nova-medicao .nmd-select select {
+  width: 100%; height: 44px; box-sizing: border-box; padding: 10px 16px; border: 1px solid var(--g300); border-radius: 10px; background: var(--branco); box-shadow: var(--sombra-xs);
+  font: 400 0.875rem/20px var(--fonte); color: var(--g800); }
+#pg-nova-medicao .nmd-campo input::placeholder { color: var(--g400); }
+#pg-nova-medicao .nmd-campo input:focus, #pg-nova-medicao .nmd-select select:focus { outline: none; border-color: var(--marca-claro); box-shadow: 0 0 0 3px rgba(70, 95, 255, 0.12); }
+#pg-nova-medicao .nmd-num { font-variant-numeric: tabular-nums; }
+#pg-nova-medicao .nmd-select { position: relative; display: block; }
+#pg-nova-medicao .nmd-select select { appearance: none; padding: 10px 40px 10px 16px; cursor: pointer; }
+#pg-nova-medicao .nmd-select::after { content: ""; position: absolute; right: 16px; top: 50%; width: 8px; height: 8px; margin-top: -6px; border-right: 1.5px solid var(--g500); border-bottom: 1.5px solid var(--g500); transform: rotate(45deg); pointer-events: none; }
+#pg-nova-medicao .nmd-moeda { position: relative; display: block; }
+#pg-nova-medicao .nmd-moeda > span { position: absolute; left: 16px; top: 12px; font-size: 0.875rem; line-height: 20px; color: var(--g500); pointer-events: none; }
+#pg-nova-medicao .nmd-moeda input { padding-left: 44px !important; }
+
+/* a area de soltar (Add Product: tracejado de 2 px, canto 8, o icone num circulo de 52 px) */
+#pg-nova-medicao .nmd-soltar { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 160px; box-sizing: border-box; padding: 24px;
+  border: 2px dashed var(--g300); border-radius: 8px; background: var(--branco); text-align: center; cursor: pointer; }
+#pg-nova-medicao .nmd-soltar:hover { border-color: var(--marca-claro); background: var(--g50); }
+#pg-nova-medicao .nmd-soltar:focus-within { outline: 2px solid var(--marca); outline-offset: 2px; }
+#pg-nova-medicao .nmd-soltar__icone { width: 52px; height: 52px; display: grid; place-items: center; margin-bottom: 12px; border: 1px solid var(--g200); border-radius: 999px; background: var(--branco); color: var(--g700); }
+#pg-nova-medicao .nmd-soltar__icone svg, #pg-nova-medicao .nmd-soltar__tipo svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#pg-nova-medicao .nmd-soltar__texto { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-nova-medicao .nmd-soltar__texto strong { font-weight: 500; color: var(--g800); }
+#pg-nova-medicao .nmd-soltar__formato { font-size: 0.875rem; line-height: 20px; color: var(--g400); }
+#pg-nova-medicao .nmd-soltar--com { flex-direction: row; justify-content: space-between; gap: 12px; text-align: left; border-style: solid; border-width: 1px; border-color: var(--g200); border-radius: 12px; min-height: 0; padding: 12px; }
+#pg-nova-medicao .nmd-soltar__arquivo { display: flex; align-items: center; gap: 12px; min-width: 0; }
+#pg-nova-medicao .nmd-soltar__tipo { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 8px; background: var(--marca-50); color: var(--marca); flex: none; }
+#pg-nova-medicao .nmd-soltar__nome { display: block; font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g800); overflow-wrap: anywhere; }
+#pg-nova-medicao .nmd-soltar__tam { display: block; font-size: 0.75rem; line-height: 16px; color: var(--g400); }
+#pg-nova-medicao .nmd-erro { margin: 0; font-size: 0.75rem; line-height: 16px; color: var(--vermelho-600); }
+#pg-nova-medicao .nmd-erro[hidden] { display: none; }
+#pg-nova-medicao .nmd-pe { display: flex; justify-content: flex-end; gap: 12px; padding-top: 24px; border-top: 1px solid var(--g100); }
+
+/* o saldo: o "Order summary" (linhas 14 px a 8 px uma da outra; o total em 16/500 com o valor em 18/600) */
+#pg-nova-medicao .nmd-resumo { margin: 12px 0 0; }
+#pg-nova-medicao .nmd-resumo div { display: flex; justify-content: space-between; gap: 16px; margin: 0 0 8px; font-size: 0.875rem; line-height: 20px; }
+#pg-nova-medicao .nmd-resumo dt { color: var(--g500); }
+#pg-nova-medicao .nmd-resumo dd { margin: 0; font-weight: 500; color: var(--g800); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#pg-nova-medicao .nmd-resumo .nmd-resumo__total { align-items: center; margin: 0; padding-top: 12px; border-top: 1px solid var(--g100); }
+#pg-nova-medicao .nmd-resumo__total dt { font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); }
+#pg-nova-medicao .nmd-resumo__total dd { font-size: 1.125rem; line-height: 28px; font-weight: 600; }
+#pg-nova-medicao .nmd-negativo { color: var(--vermelho-600) !important; }
+
+@media (min-width: 640px) {
+  #pg-nova-medicao .nmd-linha--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #pg-nova-medicao .nmd-linha--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

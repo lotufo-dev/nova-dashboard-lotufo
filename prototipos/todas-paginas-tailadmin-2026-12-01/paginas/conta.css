@@ -1,0 +1,79 @@
+/* Minha conta. Referencia: Profile (cartoes empilhados de 24 px de recuo e titulo 18/600; fatos com rotulo 14 cinza e
+   valor 16/500; botao contornado de 40 px no canto do cartao; o botao de perigo do "Danger Zone"). A tabela dos
+   ultimos acessos e' a de API Keys (referencias/ref-conta-1440.txt). */
+#pg-conta .ct-pilha { display: flex; flex-direction: column; gap: 24px; }
+#pg-conta .ct-cartao { display: flex; flex-direction: column; gap: 20px; padding: 24px; background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; min-width: 0; }
+#pg-conta .ct-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; min-height: 36px; }
+#pg-conta .ct-cab h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+#pg-conta .ct-cab__nome { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#pg-conta .selo.alerta { color: var(--ambar-600); background: var(--ambar-50); }
+
+/* botao contornado do Profile ("Edit", "Change Password"): 40 px, canto de 10 */
+#pg-conta .ct-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; box-sizing: border-box; padding: 10px 16px 10px 12px;
+  border: 1px solid var(--g300); border-radius: 10px; background: var(--branco); box-shadow: var(--sombra-xs); color: var(--g700);
+  font-size: 0.875rem; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+#pg-conta .ct-btn:hover { background: var(--g50); color: var(--g800); }
+#pg-conta .ct-btn svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-conta .ct-btn--perigo { border-color: #ffa2a2; color: #fb2c36; }
+#pg-conta .ct-btn--perigo:hover { background: var(--vermelho-50); color: var(--vermelho-600); }
+#pg-conta .ct-btn[aria-expanded="true"] { background: var(--g100); }
+
+/* fatos da conta (Personal Information) */
+#pg-conta .ct-fatos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; margin: 0; }
+#pg-conta .ct-fatos div { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#pg-conta .ct-fatos dt { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-conta .ct-fatos dd { margin: 0; font-size: 1rem; line-height: 24px; font-weight: 500; color: var(--g800); overflow-wrap: anywhere; }
+
+/* ultimos acessos: a tabela encosta na moldura do cartao */
+#pg-conta .ct-rolagem { margin: 0 -24px -24px; overflow-x: auto; border-top: 1px solid var(--g100); border-radius: 0 0 16px 16px; }
+#pg-conta .ct-rolagem[hidden] { display: none; }
+#pg-conta .ct-tabela { width: 100%; border-collapse: collapse; }
+#pg-conta .ct-tabela thead tr { border-bottom: 1px solid var(--g100); }
+#pg-conta .ct-tabela th { height: 44px; box-sizing: border-box; padding: 12px 16px; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; }
+#pg-conta .ct-tabela td { padding: 16px; font-size: 0.875rem; line-height: 20px; color: var(--g700); white-space: nowrap; }
+#pg-conta .ct-tabela .num { font-variant-numeric: tabular-nums; }
+#pg-conta .ct-tabela th:first-child, #pg-conta .ct-tabela td:first-child { padding-left: 24px; }
+#pg-conta .ct-tabela th:last-child, #pg-conta .ct-tabela td:last-child { padding-right: 24px; }
+#pg-conta .ct-tabela tbody tr + tr { border-top: 1px solid var(--g100); }
+
+/* trocar senha: campo do Form Layout com o olho dentro */
+#pg-conta .ct-senha { display: flex; flex-direction: column; gap: 24px; }
+#pg-conta .ct-campos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px 24px; }
+#pg-conta .ct-campo { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#pg-conta .ct-campo label { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--g700); }
+#pg-conta .ct-campo__caixa { position: relative; }
+#pg-conta .ct-campo input { width: 100%; height: 44px; box-sizing: border-box; padding: 10px 48px 10px 16px; border: 1px solid var(--g300); border-radius: 10px; background: var(--branco);
+  box-shadow: var(--sombra-xs); color: var(--g800); font: 400 0.875rem/20px var(--fonte); }
+#pg-conta .ct-campo input::placeholder { color: var(--g400); }
+#pg-conta .ct-campo input:focus { outline: none; border-color: var(--marca-claro); box-shadow: 0 0 0 3px rgba(70, 95, 255, 0.12); }
+#pg-conta .ct-campo input[aria-invalid] { border-color: #fb2c36; }
+#pg-conta .ct-olho { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--g500); cursor: pointer; }
+#pg-conta .ct-olho:hover, #pg-conta .ct-olho[aria-pressed="true"] { color: var(--g800); background: var(--g100); }
+#pg-conta .ct-olho svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+#pg-conta .ct-erro { margin: 0; font-size: 0.75rem; line-height: 16px; color: var(--vermelho-600); }
+#pg-conta .ct-erro:empty { display: none; }
+
+/* assinatura: area de colar ou arrastar (a Dropzone, mais baixa) com a imagem cadastrada */
+#pg-conta .ct-alvo { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px; border: 1px dashed var(--g300); border-radius: 12px; background: var(--g50); cursor: pointer; }
+#pg-conta .ct-alvo:hover { border-color: var(--marca-claro); }
+#pg-conta .ct-alvo__img { width: 320px; max-width: 100%; height: auto; padding: 12px; box-sizing: border-box; background: var(--branco); border: 1px solid var(--g200); border-radius: 8px; }
+#pg-conta .ct-alvo__dica { font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-conta .ct-detalhes summary { font-size: 0.875rem; line-height: 20px; font-weight: 500; color: var(--marca); cursor: pointer; }
+#pg-conta .ct-detalhes p { margin: 8px 0 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-conta .ct-detalhes code { padding: 2px 6px; border-radius: 6px; background: var(--g100); color: var(--g800); font-size: 0.75rem; }
+#pg-conta .ct-botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+#pg-conta .ct-botoes .ct-btn--perigo { margin-left: auto; }
+
+@media (min-width: 640px) {
+  #pg-conta .ct-fatos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  #pg-conta .ct-fatos { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #pg-conta .ct-campos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  #pg-conta .ct-botoes > * { flex: 1 1 100%; }
+  #pg-conta .ct-botoes .ct-btn--perigo { margin-left: 0; }
+  #pg-conta .ct-cab > .ct-btn { width: 100%; }
+}

@@ -1,0 +1,32 @@
+/* Historico do processo: a "Single Transaction" do TailAdmin (referencias/ref-siga-processo-1440.txt), na mesma forma da
+   pagina da medicao: faixa do alto, o cartao principal com a tabela "Order Details" e o Resumo ao lado. */
+#pg-siga-processo .sgp-movs { display: flex; flex-direction: column; gap: 20px; }
+#pg-siga-processo .sgp-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+#pg-siga-processo .sgp-cab .cartao__titulo { margin: 0; }
+/* o tipo de movimentacao: o "Filtrar" da Ticket List, com uma escolha so' e a quantidade de cada tipo (seis abas nao
+   cabem no cartao de 8 colunas) */
+#pg-siga-processo .sgp-filtros { display: flex; }
+#pg-siga-processo .filtro__painel { left: 0; right: auto; }
+#pg-siga-processo .opcao input { border-radius: 999px; }
+#pg-siga-processo .sgp-opcao { flex: 1; }
+#pg-siga-processo .sgp-opcao__n { font-size: 0.75rem; line-height: 16px; color: var(--g500); font-variant-numeric: tabular-nums; }
+#pg-siga-processo .btn-filtro .conta { display: inline-flex; align-items: center; }
+#pg-siga-processo .mini table { min-width: 620px; }
+#pg-siga-processo .mini td { vertical-align: top; }
+#pg-siga-processo .sgp-data { white-space: nowrap; }
+#pg-siga-processo .sgp-doc { display: block; font-weight: 400; color: var(--g500); font-size: 0.75rem; line-height: 16px; }
+/* a entrada no setor atual */
+#pg-siga-processo .mini tr.sgp-atual { background: var(--marca-50); }
+#pg-siga-processo .sgp-vazio { text-align: center; padding: 24px; }
+#pg-siga-processo .sgp-rodape { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+#pg-siga-processo .sgp-link { color: var(--marca); text-decoration: none; }
+#pg-siga-processo .sgp-link:hover { text-decoration: underline; }
+#pg-siga-processo .sgp-link .n { color: var(--g500); }
+#pg-siga-processo .sgp-fraco { color: var(--g500); }
+#pg-siga-processo .btn:disabled { opacity: 0.6; cursor: default; }
+#pg-siga-processo a.btn { text-decoration: none; }
+@media (max-width: 639px) {
+  #pg-siga-processo .faixa__acoes { flex-wrap: wrap; }
+  #pg-siga-processo .faixa__acoes > .btn { flex: 1 1 140px; }
+  #pg-siga-processo .procura { width: 100%; }
+}
