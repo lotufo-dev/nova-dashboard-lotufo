@@ -43,6 +43,7 @@ ROTAS = (
     "/api/medicoes/andamento",
     "/api/medicoes/resumo",
     "/api/medicoes/fila",
+    "/api/medicoes/lista",
     "/api/contratos",
     "/api/contratos/{contrato}",
     "/api/contratos/{contrato}/cabecalho",

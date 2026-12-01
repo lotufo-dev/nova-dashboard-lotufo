@@ -1,6 +1,7 @@
 """Tela inicial e lista de medicoes em andamento (bloco 6; spec 2026-09-21 §10.1 e §10.2). So' leitura.
 
-Registrado ANTES do router de medicoes: `/api/medicoes/andamento`, `/api/medicoes/resumo` e `/api/medicoes/fila` nao podem cair em
+Registrado ANTES do router de medicoes: `/api/medicoes/andamento`, `/api/medicoes/resumo`, `/api/medicoes/fila` e
+`/api/medicoes/lista` nao podem cair em
 `/api/medicoes/{medicao_id}`."""
 import sqlite3
 
@@ -56,3 +57,13 @@ def fila(mes: str | None = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
     (`fila_medicoes.fila`). So' leitura, para todo perfil que ve os paineis; a posicao do processo no SIGA, no quadro,
     so' para quem tem `ver_siga` (#853)."""
     return fila_medicoes.fila(conn, mes=mes, com_siga=tem(usuario["perfil"], VER_SIGA))
+
+
+@router.get("/api/medicoes/lista")
+def lista(mes: str | None = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
+          _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """Tela Medicoes na identidade TA (issue #923): a competencia `mes` (AAAA-MM; padrao, o mes de hoje) em tres
+    situacoes (pendente, enviada, aprovada) numa lista so', e as competencias anteriores sem a nota enviada
+    (`fila_medicoes.lista`, que guarda o contrato da resposta). So' leitura, igual para todo perfil que ve os paineis.
+    A rota `/api/medicoes/fila` continua para o quadro do mes e para a aba Medicoes da pagina do contratante."""
+    return fila_medicoes.lista(conn, mes=mes)
