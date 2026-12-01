@@ -33,7 +33,7 @@ export type ProcessoSiga = {
   categoria_sugerida?: boolean;
   // #805: o nome mostrado indica outra categoria que a escolhida por quem cadastrou (so' aviso; nada muda sozinho)
   categoria_a_conferir: Categoria | null;
-  contrato_id: number | null; obra: string | null; obra_numero?: string | null; medicao_id: number | null; medicao_titulo: string | null;
+  contrato_id: number | null; obra: string | null; obra_numero?: string | null; nome_curto?: string | null; medicao_id: number | null; medicao_titulo: string | null;
   // #805: o contratante da obra ("SINFRA", "SUEF II"); processo sem obra nao tem
   contratante: string | null; orgao_sub: string | null;
   // #805/#840: a leitura de "parado" do servidor (`siga.parado`: a regua do tempo parado sobre os dias sem
@@ -201,11 +201,12 @@ export function nomeDoProcesso(p: ProcessoSiga): string {
 
 const semAcento = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** Filtro por obra: obra, nome do robo, numero e medicao, sem maiuscula nem acento. */
+/** Filtro por obra: obra (o nome da tela ou o nome curto de antes), nome do robo, numero e medicao, sem maiuscula
+ *  nem acento. */
 export function casaComBusca(p: ProcessoSiga, texto: string): boolean {
   const q = semAcento(texto.trim());
   if (!q) return true;
-  return [p.obra, p.nome, p.numero, p.medicao_titulo].some(c => c && semAcento(c).includes(q));
+  return [p.obra, p.nome_curto, p.nome, p.numero, p.medicao_titulo].some(c => c && semAcento(c).includes(q));
 }
 
 /* ------------------------------------------------------------ historico do processo (#512) */

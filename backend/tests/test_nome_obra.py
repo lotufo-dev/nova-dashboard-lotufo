@@ -2,7 +2,8 @@
 proprio, com o `nome_curto` intacto como chave do cadastro e nome do que sai para fora. Obras e orgao ficticios."""
 import pytest
 
-from app import auth, avisos, busca, carga_medicoes, contratos, db, medicoes, nome_obra, pleitos, protocolo, siga
+from app import (auth, avisos, busca, carga_medicoes, contratos, db, medicoes, nome_obra, planilha_envio, pleitos,
+                 protocolo, siga)
 from tests.conftest import novo_contrato
 
 SENHA = "senha-forte-123"
@@ -178,6 +179,33 @@ def test_busca_acha_pela_forma_antiga_pelo_numero_e_pelo_nome_novo(client, obras
     # o numero solto so' acha a obra pelo numero do contrato inteiro: "90" nao e' a "901/2025", e a obra sem numero
     # curto continua fora ("902" e' pedaco do instrumento dela)
     assert ids("90") == [] and ids("902") == []
+    # com palavra de medicao, tipo ou ordinal a pergunta e' so' de medicao, como antes: nao traz a obra pelo numero
+    for q in ("901ª", "medição 901", "901 reajuste", "901ª medição"):
+        assert ids(q) == [], q
+
+
+def test_numero_do_contrato_sai_do_primeiro_grupo_de_digitos_do_numero_curto():
+    assert [busca._numero_do_contrato(x) for x in ("082/2025", "CT 12-2024", "508.2025", "sem número", None)] == [
+        82, 12, 508, None, None]
+
+
+def test_busca_acha_o_processo_do_siga_pelo_nome_curto_da_obra(client, obras):
+    _entrar(client)
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO siga_processos (codigo, numero, nome, contrato_id, complemento) VALUES (?,?,?,?,?)",
+                     ("ABC123", None, "Processo do robô", obras["nova"], "Pedido de paralisação"))
+    conn.close()
+    for q in ("vila alfa", "901/2025", "pavimentação"):
+        itens = client.get("/api/busca", params={"q": q}).json()["processos"]["itens"]
+        assert [p["assunto"] for p in itens] == ["901/2025 · Pavimentação Vila Alfa · Pedido de paralisação"], q
+
+
+def test_listas_com_filtro_na_tela_levam_o_nome_curto_ao_lado(client, obras):
+    """Janela "Iniciar" e SIGA filtram no navegador: a resposta leva o `nome_curto` para o nome de antes achar a obra."""
+    _entrar(client)
+    por_id = {o["contrato_id"]: o for o in client.get("/api/medicoes/resumo").json()["obras"]}
+    assert (por_id[obras["nova"]]["obra"], por_id[obras["nova"]]["nome_curto"]) == ("901/2025 · Pavimentação Vila Alfa", "Vila Alfa")
 
 
 def test_busca_de_medicao_pelo_nome_antigo_mostra_a_obra_pelo_nome_novo(client, obras):
@@ -219,5 +247,8 @@ def test_o_cabecalho_da_obra_na_carta_nao_ganha_o_numero(obras):
         v = contratos.vigente(conn, obras["nova"])
         assert pleitos._obra(v) == "Vila Alfa" and protocolo._obra(v) == "Vila Alfa"
         assert busca.normalizar(nome_obra.exibicao(v)) == "901/2025 · pavimentacao vila alfa"
+        # o nome do arquivo que vai ao orgao: o nome curto, sem o numero e sem a barra dele
+        m = {"numero": 3, "tipo": "execucao", "competencia": "2026-10"}
+        assert planilha_envio._base(v, m, 1) == "Vila Alfa - 03ª Medição (10.2026)"
     finally:
         conn.close()

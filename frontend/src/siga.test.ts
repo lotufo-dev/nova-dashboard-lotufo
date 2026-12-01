@@ -150,6 +150,9 @@ describe("siga", () => {
     const x = p({ obra: "Obra Épsilon", nome: "Processo X", numero: "ORGAO-PRO-2026/00011", medicao_titulo: "2ª Medição" });
     expect(["epsilon", "PROCESSO x", "pro-2026/00011", "", "  "].map(q => casaComBusca(x, q))).toEqual([true, true, true, true, true]);
     expect(casaComBusca(x, "beta")).toBe(false);
+    // a obra com nome novo continua sendo achada pelo nome curto de antes, que o nome da tela não traz
+    const y = p({ obra: "041/2025 · Corredor Beta", obra_numero: "041/2025", nome_curto: "Integra Beta", nome: "Processo Y" });
+    expect(["corredor", "041/2025", "integra"].map(q => casaComBusca(y, q))).toEqual([true, true, true]);
   });
 
   it("botão de atualizar: 'lendo' com a rodada que o cobre, 'na_fila' com pedido que o cobre, senão livre", () => {

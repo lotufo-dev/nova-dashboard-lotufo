@@ -32,7 +32,7 @@ export type NotaEnvio = { numero: string | null; natureza: string; municipio?: s
 export const rotuloDaNota = (n: { numero: string | null; arquivo?: string | null }) =>
   n.numero ? `NF ${n.numero}` : n.arquivo || "Nota sem número";
 export type Envio = {
-  chave: string; contrato_id: number; obra: string; obra_numero?: string | null; orgao: string; orgao_sub?: string | null; familia: string;
+  chave: string; contrato_id: number; obra: string; obra_numero?: string | null; nome_curto?: string | null; orgao: string; orgao_sub?: string | null; familia: string;
   grupo: string; a_pedido: boolean; medicao_ids: number[]; descricao: string; notas: NotaEnvio[];
   valor_centavos: number; emitida_em: string | null; dias: number | null; situacao: string;
   aviso: string | null; itens: ItemEnvio[]; protocolo_id: number | null;
@@ -414,7 +414,7 @@ export default function NotasAEnviar({ busca, podeEditar }: { busca: Busca; pode
   const envios = dados?.envios ?? [];
   const doFiltro = (e: Envio, f: FiltroId) => f === "todas" || (f === "prontas" ? resumoDe(e).situacao === "pronto" : resumoDe(e).situacao === "pendencia");
   const filtrados = envios.filter(e => (!grupo || e.grupo === grupo) && doFiltro(e, filtro)
-    && (!termo || [e.obra, e.descricao, e.orgao, ...e.notas.map(n => n.numero)].join(" ").toLocaleLowerCase("pt-BR").includes(termo)));
+    && (!termo || [e.obra, e.nome_curto ?? "", e.descricao, e.orgao, ...e.notas.map(n => n.numero)].join(" ").toLocaleLowerCase("pt-BR").includes(termo)));
   const atual = filtrados.find(e => e.chave === sel) ?? filtrados[0] ?? null;
   const grupos = [...GRUPOS, ...[...new Set(envios.map(e => e.grupo))].filter(g => !GRUPOS.includes(g))];
   const comFiltro = (mudanca: Record<string, string>): Busca => {

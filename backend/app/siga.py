@@ -1240,6 +1240,8 @@ def painel(conn, agora: datetime.datetime | None = None) -> dict:
             "id": p["id"], "codigo": p["codigo"], "link": link_do_processo(p["codigo"]), "numero": p["numero"], "nome": p["nome"],
             "contrato_id": p["contrato_id"],
             **(nome_obra.campos(p) if p["contrato_id"] else {"obra": None, "obra_numero": None}),
+            # o filtro da tela acha a obra tambem pelo nome de antes, que o nome da tela pode nao trazer
+            "nome_curto": p["nome_curto"] if p["contrato_id"] else None,
             # o contratante da obra, como em Medicoes e em Obras ("SINFRA", "SUEF II"); processo sem obra nao tem
             "contratante": obra["contratante"] if obra else None, "orgao_sub": obra["orgao_sub"] if obra else None,
             "medicao_id": p["medicao_id"], "medicao_titulo": medicao_titulo,

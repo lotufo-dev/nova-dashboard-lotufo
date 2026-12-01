@@ -14,7 +14,8 @@ export type SerieObra = {
   ultima: { numero: number; competencia: string } | null;   // competencia AAAA-MM
 };
 export type ObraResumo = {
-  contrato_id: number; obra: string; obra_numero?: string | null; contratante: string; orgao_sub: string | null; aberta: boolean;
+  contrato_id: number; obra: string; obra_numero?: string | null; nome_curto?: string | null; contratante: string;
+  orgao_sub: string | null; aberta: boolean;
   prevista_id: number | null;   // a prevista mais antiga de qualquer serie (a da aba Sem medicao aberta, #154)
   // #151: cada serie no seu bloco; o `prevista_id` e a `ultima` de fora sao os da aba Sem medicao aberta
   execucao: SerieObra;
@@ -109,9 +110,10 @@ export function porContratante(obras: ObraResumo[]): GrupoContratante[] {
 
 const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase("pt-BR");
 
-/** Busca da janela "Iniciar processo de medição": obra, contratante ou sub-orgao, sem acento nem caixa. */
+/** Busca da janela "Iniciar processo de medição": obra (o nome da tela ou o nome curto de antes), contratante ou
+ *  sub-orgao, sem acento nem caixa. */
 export function filtrarObras(obras: ObraResumo[], termo: string): ObraResumo[] {
   const t = semAcento(termo.trim());
   if (!t) return obras;
-  return obras.filter(o => semAcento([o.obra, o.contratante, o.orgao_sub ?? ""].join(" ")).includes(t));
+  return obras.filter(o => semAcento([o.obra, o.nome_curto ?? "", o.contratante, o.orgao_sub ?? ""].join(" ")).includes(t));
 }

@@ -336,7 +336,8 @@ def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: i
     ids = sorted(m["id"] for m in ms)
     emitida = max((m["desde"] for m in ms if m.get("desde")), default=None)
     return {"chave": f"c{c['id']}:" + "-".join(f"m{i}" for i in ids), "contrato_id": c["id"],
-            **nome_obra.campos(c), "orgao": _grupo(familia, o),
+            # `nome_curto`: a busca da tela acha a obra tambem pelo nome de antes
+            **nome_obra.campos(c), "nome_curto": c.get("nome_curto"), "orgao": _grupo(familia, o),
             "orgao_sub": SUB_SINFRA.get(o["chave"]) if familia == "sinfra" else None, "familia": familia,
             "grupo": _grupo(familia, o), "a_pedido": o["chave"] == "pref-cuiaba", "medicao_ids": ids,
             "descricao": _descricao(ms), "notas": nfs, "espera": esperas[0] if esperas else None,

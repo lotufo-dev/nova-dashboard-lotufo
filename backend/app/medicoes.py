@@ -1475,7 +1475,7 @@ def _dia(valor: str | None) -> datetime.date | None:
 def _obras_com_contratante(conn) -> dict[int, dict]:
     """Todo contrato com o nome da obra, o estado e o contratante (sigla e sub-orgao de `contratante`)."""
     obras = {r["id"]: dict(r) for r in conn.execute(
-        f"SELECT c.id, c.estado, {nome_obra.SQL}, c.orgao AS orgao_texto, "
+        f"SELECT c.id, c.estado, {nome_obra.SQL}, c.nome_curto, c.orgao AS orgao_texto, "
         "c.encerramento_iniciado_em, o.familia, o.chave, o.nome FROM contratos c LEFT JOIN orgaos o ON o.id=c.orgao_id")}
     for o in obras.values():
         o["contratante"], o["orgao_sub"] = contratante(o["familia"], o["chave"], o["nome"], o["orgao_texto"])
@@ -1670,7 +1670,9 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
         return max(0, (hoje - datetime.date(ano, mes, calendar.monthrange(ano, mes)[1])).days)
     sem_fluxo_medicao = sem_fluxo(conn)
     ativas = sorted((o for o in obras.values() if o["estado"] == "ativo"), key=lambda o: _chave_nome(o["obra"]))
-    lista_obras = [{"contrato_id": o["id"], **nome_obra.repassar(o), "contratante": o["contratante"],
+    # `nome_curto`: a janela "Iniciar" filtra tambem pelo nome de antes, que o nome da tela pode nao trazer
+    lista_obras = [{"contrato_id": o["id"], **nome_obra.repassar(o), "nome_curto": o["nome_curto"],
+                    "contratante": o["contratante"],
                     "orgao_sub": o["orgao_sub"], "aberta": o["id"] in abertas,
                     "prevista_id": prevista_de.get(o["id"]),
                     # #151: cada serie no seu bloco; o `prevista_id` e a `ultima` de fora sao os da aba Sem medicao (#154)

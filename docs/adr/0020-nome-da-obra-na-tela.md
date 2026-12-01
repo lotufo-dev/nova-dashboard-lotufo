@@ -26,7 +26,11 @@ está em carta, e-mail e nome de arquivo já enviados. Por isso o nome da tela m
   nome de arquivo. A decisão foi sobre a tela; o texto que vai ao órgão não muda por ela, e a barra do número não
   cabe em nome de arquivo. Mudar o que sai é outra decisão, com exemplo na mão.
 - O nome gravado do processo do SIGA, que o robô recebe e por onde a obra é achada, continua com o `nome_curto`.
-- A busca acha pela forma de antes (`nome_curto`), pelo número do contrato, inteiro ou sem o ano, e pelo nome novo.
+- O arquivo que é cópia de uma tela segue a tela: o CSV do Resumo das medições leva o nome novo na coluna da obra.
+  O relatório dos comandos de cadastro e de correção, que só a sessão lê, também.
+- A busca do topo acha pela forma de antes (`nome_curto`), pelo número do contrato, inteiro ou sem o ano, e pelo nome
+  novo. Os filtros de lista (Obras, janela "Iniciar", SIGA, Notas a enviar) também acham pelo `nome_curto`, que a
+  resposta leva ao lado do nome.
 
 ## Consequência nas listas
 
