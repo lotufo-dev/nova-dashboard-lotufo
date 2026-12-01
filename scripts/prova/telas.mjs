@@ -32,7 +32,7 @@
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, espelhoEnviadoPorFora, espelhoGerado, falha,
-         fechamentoComValores, fichaComNecessario, inicioSimulado, semAvisoDePrazo,
+         fechamentoComValores, fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, reconciliacaoComBaixados,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
@@ -88,6 +88,8 @@ const comCarteira = [
 ];
 // issue #805: o mes de Medicoes com medicao em cada grupo da fila (ver simulados.mjs)
 const comFila = [{ caminho: /^\/api\/medicoes\/fila$/, ajustar: filaSimulada }];
+// issue #923: a lista de Medicoes com os valores do prototipo aprovado (ver simulados.mjs)
+const comLista = [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo() }];
 const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo button:has-text("${item}")` }];
 const passo = nome => [{ clicar: `nav.passos button:has-text("${nome}")` }];
 // a medicao com a nota emitida e o envio ao orgao por fazer (ver simulados.mjs)
@@ -165,22 +167,31 @@ export const TELAS = [
   { rota: "inicio", id: "tela-parou", caminho: "/inicio", perfis: TODOS, espera: ".falha", parou: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: RESPOSTA_QUE_QUEBRA }] },
 
-  // ---- Medicoes (#805): a fila de trabalho (a entrada), o quadro do mes e os meses anteriores; a janela de iniciar e
-  // a falha de leitura. As telas `-cheia` trocam o cadastro de exemplo (sem medicao no mes) por um mes com medicao em
-  // cada grupo, parada ha' pouco e ha' muito, com o aprovado abaixo, acima e igual ao pedido (ver simulados.mjs).
-  // A diretoria nao tem Medicoes no menu, mas o link abre a tela para leitura, sem botao de escrita
-  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: ".fila-numeros" },
-  { rota: "medicoes", id: "medicoes-cheia", caminho: "/medicoes", perfis: TODOS, espera: ".fila-grupo .fila__tabela", simular: comFila },
+  // ---- Medicoes na identidade TA (#923): a lista da competencia em tres situacoes, com o cadastro de exemplo; as telas
+  // `-prototipo` trocam a resposta pela do prototipo aprovado (22 linhas, 5 nos meses anteriores; ver simulados.mjs), e
+  // e' nelas que a tela real e' medida contra ele. O filtro aberto, a aba de uma situacao (pela busca do endereco), a
+  // competencia sem medicao, a janela de iniciar (o "Continuar" da obra sem medicao) e a falha de leitura.
+  // A diretoria nao tem Medicoes no menu, mas o link abre a tela para leitura, sem botao de escrita.
+  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela tbody tr" },
+  { rota: "medicoes", id: "medicoes-prototipo", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela .ta-selo--seta", simular: comLista },
+  { rota: "medicoes", id: "medicoes-enviadas", caminho: "/medicoes?situacao=enviada", perfis: SO_ADMIN, espera: ".ta-med__tabela .ta-selo--info",
+    simular: comLista },
+  { rota: "medicoes", id: "medicoes-filtro", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__tabela .ta-selo--seta",
+    espera: ".ta-filtro__painel:not([hidden]) .ta-opcao", simular: comLista, passos: [{ clicar: ".ta-filtro > button" }] },
+  { rota: "medicoes", id: "medicoes-anteriores", caminho: "/medicoes/anteriores", perfis: TODOS, espera: ".ta-med__tabela tbody tr" },
+  { rota: "medicoes", id: "medicoes-anteriores-prototipo", caminho: "/medicoes/anteriores", perfis: TODOS, espera: ".ta-med__tabela .ta-selo--seta",
+    simular: comLista },
+  { rota: "medicoes", id: "medicoes-vazia", caminho: "/medicoes", perfis: SO_ADMIN, espera: ".ta-med__vazio",
+    simular: [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo({ vazia: true }) }] },
+  { rota: "medicoes", id: "medicoes-iniciar", caminho: "/medicoes", perfis: OPERA, antes: ".ta-med__tabela button.ta-btn-cheio", espera: JANELA,
+    passos: [{ clicar: ".ta-med__tabela button.ta-btn-cheio" }] },
+  { rota: "medicoes", id: "medicoes-erro", caminho: "/medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+    simular: falha(/^\/api\/medicoes\/lista$/) },
+  // ---- o quadro do mes (#643), que segue na casca antiga e espera a decisao do dono (docs/backlog.md): o cadastro de
+  // exemplo e o mes simulado, com medicao em cada passo (`filaSimulada`)
   { rota: "medicoes", id: "medicoes-quadro", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".medicoes__painel" },
   { rota: "medicoes", id: "medicoes-quadro-cheio", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".quadro__tabela .quadro__grupo",
     simular: comFila },
-  { rota: "medicoes", id: "medicoes-anteriores", caminho: "/medicoes/anteriores", perfis: TODOS, espera: ".medicoes__vistas" },
-  { rota: "medicoes", id: "medicoes-anteriores-cheia", caminho: "/medicoes/anteriores", perfis: TODOS, espera: ".fila-resumo",
-    simular: comFila },
-  { rota: "medicoes", id: "medicoes-iniciar", caminho: "/medicoes", perfis: OPERA, antes: ".fila-bloco", espera: JANELA,
-    passos: [{ clicar: '.fila-bloco button:has-text("Iniciar")' }] },
-  { rota: "medicoes", id: "medicoes-erro", caminho: "/medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
-    simular: falha(/^\/api\/medicoes\/fila$/) },
   // ---- Resumo das medicoes em quadro por etapa (#805): o cadastro de exemplo, e o mes simulado (ver simulados.mjs)
   // com medicao em cada etapa, as diferencas para o pedido, as obras sem medicao e os meses anteriores, nas duas
   // vistas, na aba dos meses anteriores, com o filtro por contratante (etapas vazias) e no mes sem medicao

@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
 import Contador from "./Contador";
 import { contar } from "./formato";
-import { porComQuem, type Anteriores, type FilaMedicoes, type Limites } from "./filaMedicoes";
+import type { FilaMedicoes } from "./filaMedicoes";
 import IniciarMedicao from "./IniciarMedicao";
 import Janela from "./Janela";
 import LegendaCor from "./LegendaCor";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
-import MedicoesFila, { GruposDaFila, SemMedicaoNoMes } from "./MedicoesFila";
+import { SemMedicaoNoMes } from "./MedicoesFila";
 import MedicoesQuadro from "./MedicoesQuadro";
 import { mesPorExtenso, somarMes, type ObraResumo } from "./resumoMedicoes";
 import { trocarBusca, type AbaMedicoes, type Busca } from "./rota";
@@ -16,41 +16,20 @@ import { hojeLocal } from "./tempo";
 import "./medicoes.css";
 import Falha from "./Falha";
 
-// Medições (#805, etapa 3a; decisão do dono de 18/11/2026): a tela de quem opera, em três vistas com endereço próprio.
-// A FILA DE TRABALHO (a padrão, "/medicoes") responde "o que eu preciso fazer agora?"; o QUADRO DO MÊS (#643,
-// "/medicoes/quadro") é a matriz obra × passo; os MESES ANTERIORES ("/medicoes/anteriores") ficam só com o que ainda
-// pede ação de quem opera. A competência é a em trabalho (o mês anterior ao de hoje) ou a escolhida nas setas, e fica
-// na URL (?mes=). Pedido e aprovado são o valor cheio da medição. Tudo vem de GET /api/medicoes/fila; a tela só desenha.
+// O QUADRO DO MÊS de Medições (#643, "/medicoes/quadro"): a matriz obra × passo da competência, por contratante, com as
+// obras sem medição embaixo. É o que ficou da página de três vistas da #805: a fila de trabalho e os meses anteriores
+// viraram a lista na identidade TA (`MedicoesLista.tsx`, issue #923), e o quadro espera a decisão do dono sobre continuar
+// como segunda vista (`docs/backlog.md`); por isso segue como estava, na casca antiga, e a lista nova não aponta para
+// ele. As abas daqui levam de volta à lista. A competência é a em trabalho (o mês anterior ao de hoje) ou a escolhida
+// nas setas, e fica na URL (?mes=). Pedido e aprovado são o valor cheio. Tudo vem de GET /api/medicoes/fila.
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const VISTAS: { id: AbaMedicoes; rotulo: string }[] = [
   { id: "fila", rotulo: "Fila de trabalho" }, { id: "quadro", rotulo: "Quadro do mês" }, { id: "anteriores", rotulo: "Meses anteriores" },
 ];
 
-/** Meses anteriores: os mesmos painéis da fila, com a competência em cada linha, e o que só espera o pagamento (ou é
- *  de antes do primeiro ano que as telas contam) numa linha de resumo que leva à página Em aberto (#816), onde o em
- *  aberto está nota a nota. */
-function MesesAnteriores({ a, limites, opera }: { a: Anteriores; limites: Limites; opera: boolean }) {
-  const resto = [
-    a.esperam_pagamento > 0 ? (a.esperam_pagamento === 1 ? "1 medição espera pagamento" : `${a.esperam_pagamento.toLocaleString("pt-BR")} medições esperam pagamento`) : null,
-    a.antes_do_ano_inicial > 0 ? `${contar(a.antes_do_ano_inicial, "medição aberta", "medições abertas")} de antes de ${a.ano_inicial}` : null,
-  ].filter(Boolean);
-  return (
-    <>
-      {a.linhas.length === 0
-        ? <p className="medicoes__vazio medicoes__vazio--pagina">Nenhuma medição de meses anteriores pede ação.</p>
-        : <GruposDaFila grupos={porComQuem(a.linhas)} limites={limites} opera={opera} comCompetencia />}
-      {resto.length > 0 && (
-        <p className="fila-resumo">
-          <span className="num">{resto.join(" · ")}</span>
-          <Link para={{ tela: "a-receber" }}>Ver na página Em aberto</Link>
-        </p>
-      )}
-    </>
-  );
-}
-
-export default function MedicoesPagina({ usuario, aba = "fila", busca = {} }: { usuario: Usuario; aba?: AbaMedicoes; busca?: Busca }) {
+export default function MedicoesPagina({ usuario, busca = {} }: { usuario: Usuario; busca?: Busca }) {
+  const aba: AbaMedicoes = "quadro";
   const [dados, setDados] = useState<FilaMedicoes | null>(null);
   const [erro, setErro] = useState("");
   // a competência em trabalho: o mês anterior ao de hoje
@@ -113,14 +92,8 @@ export default function MedicoesPagina({ usuario, aba = "fila", busca = {} }: { 
       </nav>
       {erro && <Falha>Não foi possível ler as medições: {erro}</Falha>}
 
-      {aba === "fila" && <MedicoesFila d={dados} opera={opera} podeIniciar={podeIniciar} aoIniciar={aoIniciar} />}
-      {aba === "quadro" && (
-        <>
-          <MedicoesQuadro grupos={dados.quadro} limites={dados.limites} carregando={carregando} />
-          {dados.sem_medicao.length > 0 && <SemMedicaoNoMes obras={dados.sem_medicao} mes={dados.mes} podeIniciar={podeIniciar} aoIniciar={aoIniciar} />}
-        </>
-      )}
-      {aba === "anteriores" && <MesesAnteriores a={dados.anteriores} limites={dados.limites} opera={opera} />}
+      <MedicoesQuadro grupos={dados.quadro} limites={dados.limites} carregando={carregando} />
+      {dados.sem_medicao.length > 0 && <SemMedicaoNoMes obras={dados.sem_medicao} mes={dados.mes} podeIniciar={podeIniciar} aoIniciar={aoIniciar} />}
 
       {iniciando && (
         <Janela titulo={`${iniciando.obra} · ${mesPorExtenso(mes)}`} aoFechar={() => setIniciando(null)}>

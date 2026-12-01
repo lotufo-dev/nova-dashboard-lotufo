@@ -10,7 +10,7 @@ import type { Ir } from "./rota";
 import "./ta-tokens.css";
 import "./ta-casca.css";
 
-// Casca da identidade TA (docs/adr/0019, docs/identidade-ta.md), hoje so' na rota Inicio (App.tsx): menu lateral de 290 px
+// Casca da identidade TA (docs/adr/0019, docs/identidade-ta.md), nas rotas Inicio e Medicoes (App.tsx): menu lateral de 290 px
 // (90 recolhido) a partir de 1280 px, gaveta com veu abaixo disso, barra do topo com o botao do menu, a busca unica, o
 // sino (link para os Avisos, sem bolinha nem contagem) e a conta. O menu e' o de hoje: `menuDe(perfil, permissoes)`, os
 // mesmos nomes e enderecos; area com uma pagina e' item direto, area com varias abre a lista dela. A area Sistema vem

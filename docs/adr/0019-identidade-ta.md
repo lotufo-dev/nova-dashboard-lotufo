@@ -34,5 +34,8 @@ Decidimos três coisas.
   e em mais nenhum lugar. `pecasBase.test.tsx` confere o uso do laranja, do azul e a reposição, dentro de `.ta`, de cada
   elemento que `tokens.css` pinta. A auditoria da prova das telas escolhe a escala pela raiz `data-identidade="ta"`.
 - **A troca de aparência aparece ao sair da Início.** É aceitável num rascunho que só vai ao ar quando o dono pedir.
+- **Depois da Início** (30/11/2026, issue #923): a lista de Medições entrou na casca nova; o quadro do mês
+  (`/medicoes/quadro`) segue na antiga. A escala ganhou o tamanho de 20 px (a linha do título da página) e o selo, o
+  tom de informação em azul-claro. O estado corrente fica em `docs/identidade-ta.md`.
 - **Este ADR fica como a ponte.** Quando a última tela passar para a TA, a fundação antiga, `tokens.css` e as regras
   de `docs/identidade-visual.md` saem, e a TA vira a identidade única.

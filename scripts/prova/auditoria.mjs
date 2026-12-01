@@ -13,10 +13,10 @@
 const TAMANHOS = [12, 14, 16, 19.2, 22, 23.04, 27.648, 33.184];
 const FAMILIAS = ["Archivo", "Barlow Condensed", "Barlow Semi Condensed"];
 // seletores cujo tamanho de letra e' calculado pela largura da caixa (clamp com cqi) ou relativo ao texto em volta
-// A identidade TA (ta-tokens.css): Outfit; 12, 14, 16, 18 e 24 px, o L do logo (1,2 rem = 19,2) e o valor de 36 do grafico;
+// A identidade TA (ta-tokens.css): Outfit; 12, 14, 16, 18, 20 e 24 px, o L do logo (1,2 rem = 19,2) e o valor de 36 do grafico;
 // cantos de 6, 8, 10, 12 e 16 px, a pilula (999 px) e o redondo (50%).
 const FAMILIAS_TA = ["Outfit"];
-const TAMANHOS_TA = [12, 14, 16, 18, 19.2, 24, 36];
+const TAMANHOS_TA = [12, 14, 16, 18, 19.2, 20, 24, 36];
 const RAIOS_TA = [6, 8, 10, 12, 16];
 const TAMANHO_LIVRE = ".pag-numeros__valor, code";
 const TAMANHO_LIVRE_TA = "code";

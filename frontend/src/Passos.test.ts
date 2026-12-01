@@ -81,6 +81,10 @@ describe("vocabulário de passos (#653)", () => {
     expect(Object.keys(fontes)).not.toContain("./Etapas.tsx");
     // texto de tela (entre aspas ou crases) com o nome de etapa antigo, e link ou secao para #etapa-N
     const antigos = /["'`>](Faturamento|Envio ao órgão)["'`<]|secao[=:]\s*\{?["'`]etapa-\d|#etapa-\d["'`]/;
-    expect(Object.entries(fontes).filter(([, texto]) => antigos.test(texto)).map(([arquivo]) => arquivo)).toEqual([]);
+    // "Faturamento" em listaMedicoes.ts não é a etapa antiga: é o setor, no filtro "Com quem está" da lista de Medições
+    // (Lotufo, Faturamento, Órgão; protótipo aprovado da issue #923). A linha dele sai da conferência; o resto do arquivo, não.
+    const semOSetor = (arquivo: string, texto: string) => arquivo === "./listaMedicoes.ts" ? texto.replace(/^export const ROTULO_DE_QUEM.*$/m, "") : texto;
+    expect(fontes["./listaMedicoes.ts"]).toMatch(/^export const ROTULO_DE_QUEM.*faturamento: "Faturamento"/m);
+    expect(Object.entries(fontes).filter(([arquivo, texto]) => antigos.test(semOSetor(arquivo, texto))).map(([arquivo]) => arquivo)).toEqual([]);
   });
 });

@@ -6,8 +6,8 @@ paths:
 
 # Frontend (React 18 + Vite + TypeScript strict)
 
-As regras de aparência abaixo valem para a identidade antiga; a tela sob a raiz `.ta` (hoje, a Início) segue
-`docs/identidade-ta.md` e `docs/adr/0019`.
+As regras de aparência abaixo valem para a identidade antiga; a tela sob a raiz `.ta` (hoje, a Início e a lista de
+Medições) segue `docs/identidade-ta.md` e `docs/adr/0019`.
 
 O porquê de cada regra visual está em `docs/identidade-visual.md`. A referência são a Início e a página da medição,
 montadas pelo dono: onde outra tela divergir delas, valem elas.

@@ -1374,3 +1374,66 @@ export const licitacoesResultados = ({ vazio = false, atrasada = false } = {}) =
       { licitacao: "DER-EX · CE 002/2026", empresa: 1105, vencedor: null, vencemos: true },
       { licitacao: "Prefeitura Municipal de Vila Exemplo · Concorrência 08/2026", empresa: 450, vencedor: 690, vencemos: false }],
   } });
+
+// ---- Medicoes na identidade TA (issue #923): a resposta de GET /api/medicoes/lista com os VALORES DO PROTOTIPO APROVADO
+// (22 linhas na competencia: 3 pendentes, 5 enviadas e 14 aprovadas; 5 nos meses anteriores), para a tela real ser
+// medida contra ele. Os nomes de obra sao ficticios e os valores, inventados; o prototipo escreve o numero do contrato
+// antes do nome (o padrao novo, ainda sem campo no servidor) e aqui vai so' o nome, como a rota devolve hoje.
+// passo: 0 = obra sem medicao na competencia; 1 a 5 = o passo da vez; 6 = nota enviada.
+const PASSOS_DA_LISTA = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota"];
+const QUEM_DO_PASSO = { 1: "lotufo", 2: "orgao", 3: "lotufo", 4: "faturamento", 5: "lotufo" };
+// [obra, medicao, contratante, passo, pedido, aprovado, dia da nota enviada (MM-DD), meses antes da competencia]
+const LISTA_DO_MES = [
+  ["Sede Alfa", null, "SINFRA", 0, null, null],
+  ["Maternidade Beta", "4ª medição", "Pref. de Várzea Grande", 1, 41238055, null],
+  ["Pavimentação Gama 3ª Etapa", "9ª medição", "Pref. de Cuiabá", 1, 18894010, null],
+  ["Rodovia Delta", "12ª medição", "SINFRA", 2, 128465040, null],
+  ["Estações Épsilon", "17ª medição e reajuste", "SINFRA", 2, 96321000, null],
+  ["Hospital Zeta", "21ª medição", "SES-MT", 3, 47800000, 47156030],
+  ["Rodovia Eta", "6ª medição", "Rota do Oeste", 4, 74200000, 74200000],
+  ["Terminais Teta", "14ª medição", "SINFRA", 5, 65512075, 65512075],
+  ["Trincheira Iota", "11ª medição", "SINFRA", 6, 88431020, 88431020, "11-27"],
+  ["Complexo Capa", "7ª medição", "MTPAR", 6, 51670000, 50322045, "11-26"],
+  ["Rodovia Lambda", "19ª medição", "SINFRA", 6, 110248090, 110248090, "11-24"],
+  ["Rodovia Eta Lote 2", "3ª medição", "Rota do Oeste", 6, 39125000, 39125000, "11-23"],
+  ["Rodovia Mi", "8ª medição e reajuste", "SINFRA", 6, 70791535, 70791535, "11-20"],
+  ["Corredor Ni", "15ª medição", "SINFRA", 6, 134060000, 133811260, "11-19"],
+  ["Manutenção Viária Região Csi", "5ª medição", "Pref. de Cuiabá", 6, 26843080, 26843080, "11-18"],
+  ["Pavimentação Ômicron", "10ª medição", "SINFRA", 6, 55987015, 56211075, "11-17"],
+  ["Complexo Pi", "13ª medição", "MTPAR", 6, 30194060, 30194060, "11-13"],
+  ["Encosta Rô", "22ª medição", "SINFRA", 6, 82630000, 82630000, "11-12"],
+  ["Complexo Sigma", "16ª medição", "MTPAR", 6, 61874525, 61103000, "11-11"],
+  ["Cobertura Tau", "2ª medição", "MTPAR", 6, 14398040, 14398040, "11-10"],
+  ["Revestimento Úpsilon", "18ª medição", "MTPAR", 6, 93412070, 93412070, "11-06"],
+  ["Complexo Viário Parque Fi", "6ª medição", "SINFRA", 6, 22761055, 22761055, "11-04"],
+];
+const LISTA_ANTERIORES = [
+  ["Complexo Capa", "5ª medição", "MTPAR", 2, 49830000, null, null, 2],
+  ["Rodovia Lambda", "18ª medição", "SINFRA", 2, 60211580, null, null, 1],
+  ["Corredor Ni", "14ª medição", "SINFRA", 3, 87139025, 86800410, null, 1],
+  ["Cobertura Tau", "1ª medição", "MTPAR", 4, 9645000, 9645000, null, 1],
+  ["Estações Épsilon", "15ª medição", "SINFRA", 5, 91264000, 91264000, null, 2],
+];
+function linhaDaLista([obra, medicao, contratante, passo, pedido, aprovado, dia, antes = 0], i, resposta, base) {
+  const ha = pedido !== null && aprovado !== null;
+  const noPasso = passo >= 1 && passo <= 5;
+  // a obra sem medicao e' uma obra de verdade da resposta, para o "Continuar" abrir o Iniciar dela
+  const contrato = passo === 0 ? resposta.obras[0]?.contrato_id ?? base : base + i;
+  // a nota enviada sai no ano de hoje: a tela escreve o dia sem o ano, como o prototipo
+  return { contrato_id: contrato, obra, contratante, medicao_id: passo === 0 ? null : base + i, medicao_ids: passo === 0 ? [] : [base + i],
+    medicao, competencia: mesAntes(resposta.mes, antes), situacao: passo <= 1 ? "pendente" : passo <= 5 ? "enviada" : "aprovada",
+    com_quem: QUEM_DO_PASSO[passo] ?? null,
+    passo: { numero: passo, nome: noPasso ? PASSOS_DA_LISTA[passo - 1] : null, posicao: noPasso ? passo : null, total: 5 },
+    passos: PASSOS_DA_LISTA.map((nome, p) => ({ numero: p + 1, nome, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
+    nota_enviada_em: dia ? `${resposta.hoje.slice(0, 4)}-${dia}` : null,
+    pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
+    abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null };
+}
+/** A lista de Medicoes com os valores do prototipo; `vazia`: a competencia sem medicao nenhuma. */
+export const listaDoPrototipo = ({ vazia = false } = {}) => resposta => {
+  const linhas = vazia ? [] : LISTA_DO_MES.map((l, i) => linhaDaLista(l, i, resposta, 9300));
+  const anteriores = vazia ? [] : LISTA_ANTERIORES.map((l, i) => linhaDaLista(l, i, resposta, 9400));
+  const conta = s => linhas.filter(l => l.situacao === s).length;
+  return { ...resposta, linhas, anteriores,
+    numeros: { pendentes: conta("pendente"), enviadas: conta("enviada"), aprovadas: conta("aprovada"), anteriores: anteriores.length } };
+};

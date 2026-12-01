@@ -150,6 +150,14 @@ export function fmtMesCurto(c: string): string {
   return m && nome ? `${nome}/${m[1].slice(2)}` : c;
 }
 
+/** Competencia "AAAA-MM" -> "set/2026": a coluna Competencia das tabelas da identidade TA (o prototipo aprovado da tela
+ *  Medicoes, issue #923). Nas telas da identidade antiga a competencia segue `fmtCompetencia`. */
+export function fmtMesAno(c: string): string {
+  const m = /^(\d{4})-(\d{2})/.exec((c ?? "").trim());
+  const nome = m ? MESES[Number(m[2]) - 1] : undefined;
+  return m && nome ? `${nome}/${m[1]}` : c;
+}
+
 /** Competencia "AAAA-MM" -> nome do mes por extenso ("setembro"), pelo Intl pt-BR (nada de lista a mao). `antes`
  *  recua meses (1 = o mes anterior, virando o ano se preciso). Mes de calendario, em UTC puro, sem fuso do
  *  navegador; o que nao for competencia volta cru. */
