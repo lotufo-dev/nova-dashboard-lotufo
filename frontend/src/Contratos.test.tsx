@@ -76,6 +76,20 @@ describe("Obras: posição financeira na cota da Lotufo, por contratante", () =>
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
+  it("a obra aparece como número do contrato e nome: o número em cinza, o nome no link; sem nome novo, como antes", async () => {
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho === "/api/contratos") return [{ ...OBRAS[1], obra: "082/2025 · Rodovia MT-388", obra_numero: "082/2025" }, OBRAS[2]];
+      if (caminho === "/api/entidades") return [];
+      if (caminho === "/api/inicio") return { avisos: [] };
+      if (caminho === "/api/diretoria") return { ...PAINEL, obras: [], reajustes_apostilamento: undefined };
+      throw new Error(`chamada inesperada: ${caminho}`);
+    });
+    abrir("/obras/todas");
+    const link = await screen.findByRole("link", { name: "082/2025 · Rodovia MT-388" });
+    expect(link.querySelector(".nome-obra__numero")?.textContent).toBe("082/2025 ·");
+    expect(screen.getByRole("link", { name: "Granito" }).querySelector(".nome-obra__numero")).toBeNull();
+  });
+
   it("#774: os números da lista são exatos, somam as linhas e trazem o medido do ano só com a lista inteira", async () => {
     abrir("/obras/todas");
     await screen.findByRole("table");

@@ -14,20 +14,21 @@ import Rolagem from "./Rolagem";
 import Selo from "./Selo";
 import { situacaoDoNivel } from "./situacao";
 import Falha from "./Falha";
+import NomeObra from "./NomeObra";
 
 // As pecas da lista de Obras que vieram da Carteira (#748; bloco 8, spec §10.5): os reajustes esperando apostilamento
 // e o QDOP. Tudo na COTA da Lotufo, com as regras em `app/diretoria.py` (`/api/diretoria`); quem pede o painel e' a
 // lista (`Contratos.tsx`), uma vez para as duas vistas. A curva do previsto e do medido saiu na #802.
 
 type Obra = {
-  contrato_id: number; seq: number; obra: string; contratante: string; empreita: string; direito: number;
+  contrato_id: number; seq: number; obra: string; obra_numero?: string | null; contratante: string; empreita: string; direito: number;
   pi_va: number; faturados: number; saldo: number; status: string; termino: string | null;
   vigencia?: string | null; farol: "verde" | "atencao" | "acao" | "vermelho"; motivo: string; motivos?: Motivo[];
 };
 /** A obra no painel da diretoria: o farol e os motivos dele, que a lista e a pagina do contratante mostram (#805). */
 export type ObraPainel = Obra;
 /** #279: por obra, as competências de reajuste já medidas sem apostilamento e o medido delas, na cota. */
-type ReajusteObra = { contrato_id: number; obra: string; competencias: number; valor_centavos: number };
+type ReajusteObra = { contrato_id: number; obra: string; obra_numero?: string | null; competencias: number; valor_centavos: number };
 export type Painel = {
   hoje: string; medido_ano: { ano: string; valor_centavos: number }; obras: Obra[]; avisos: Aviso[];
   reajustes_apostilamento?: { competencias: number; valor_centavos: number; obras: ReajusteObra[] };
@@ -87,7 +88,7 @@ export function Reajustes({ r, ir, recolhido = false }: { r: NonNullable<Painel[
               {r.obras.map(o => (
                 <tr key={o.contrato_id}>
                   <td><Link className="nome-link truncar truncar--nome" title={o.obra}
-                    para={{ tela: "obra", id: o.contrato_id, aba: "reajuste" }} ir={ir}>{o.obra}</Link></td>
+                    para={{ tela: "obra", id: o.contrato_id, aba: "reajuste" }} ir={ir}><NomeObra obra={o.obra} numero={o.obra_numero} /></Link></td>
                   <td className="col-num num">{o.competencias}</td>
                   <td className="col-num dinheiro num">{brl(o.valor_centavos)}</td>
                 </tr>
@@ -171,7 +172,7 @@ export function Qdop({ p, ir }: { p: Painel; ir: Ir }) {
               return (
                 <tr key={o.contrato_id}>
                   <td data-rotulo="Obra">
-                    <Link className="nome-link qdop-tabela__nome" para={{ tela: "obra", id: o.contrato_id, aba: "medicoes" }} ir={ir}>{o.obra}</Link>
+                    <Link className="nome-link qdop-tabela__nome" para={{ tela: "obra", id: o.contrato_id, aba: "medicoes" }} ir={ir}><NomeObra obra={o.obra} numero={o.obra_numero} /></Link>
                     <div className="qdop-tabela__sub">{o.empreita}{o.direito < 1 ? ` (${pct(o.direito)})` : ""} · {o.status}</div>
                   </td>
                   <td data-rotulo="Contratual de execução (PI+VA)" className="col-num dinheiro num">{brl(o.pi_va)}</td>

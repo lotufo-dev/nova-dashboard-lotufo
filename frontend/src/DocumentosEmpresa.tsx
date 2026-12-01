@@ -18,6 +18,7 @@ import { AnexarCertidoes, CnpjCopiar, EmDia, Pilula, Ponto, SituacaoSelo, type A
 import { cnpjBR, competenciaDoNome, ROTULO_TIPO, useCopiarCnpj, usePainel } from "./documentosDados";
 import Falha from "./Falha";
 import ErroCampo from "./ErroCampo";
+import NomeObra from "./NomeObra";
 
 /* A pagina de UMA empresa em Documentos (#161): cabecalho com nome, CNPJ e situacao; tres abas, cada uma com
  * endereco (Certidoes, Regularidade do mes, Garantia por obra). A tabela de certidoes traz Emitir, Anexar e Ver
@@ -364,7 +365,7 @@ export default function DocumentosEmpresa({ usuario, id, aba = "certidoes", orig
                             return (
                               <tr key={k.contrato_id}>
                                 <th scope="row" className="col-largo" data-rotulo="Obra">
-                                  <Link para={{ tela: "obra", id: k.contrato_id, aba: "documentos" }}>{k.obra}</Link>
+                                  <Link para={{ tela: "obra", id: k.contrato_id, aba: "documentos" }}><NomeObra obra={k.obra} numero={k.obra_numero} /></Link>
                                 </th>
                                 <td data-rotulo="Garantia">
                                   <SituacaoSelo nivel={g.nivel} texto={g.texto} />

@@ -69,6 +69,7 @@ import time
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 
+from app import nome_obra
 from app import auditoria, cobranca_orgao, contratos, db, dinheiro, medicoes, rm, tempo
 
 log = logging.getLogger("app.rm")
@@ -1368,8 +1369,8 @@ def datar_recebidas(conn, ensaio: bool = False, disparo: str = "rodada") -> dict
     rel = {"ensaio": ensaio, "datadas": 0, "linhas": []}
     try:
         with db.mutacao(conn):
-            pendentes = conn.execute("""
-                SELECT m.id, m.numero, m.tipo, m.competencia, COALESCE(c.nome_curto, c.numero_instrumento) AS obra
+            pendentes = conn.execute(f"""
+                SELECT m.id, m.numero, m.tipo, m.competencia, {nome_obra.SQL_OBRA} AS obra
                 FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
                 WHERE m.estado='recebida' AND m.recebida_em IS NULL
                   AND EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.medicao_id=m.id AND a.desfeita_em IS NULL)

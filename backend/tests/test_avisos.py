@@ -72,7 +72,7 @@ def test_execucao_sem_prazo_conhecido_sai_dos_avisos_e_entra_nas_pendencias_de_c
     [a] = [x for x in avisos.listar(c, hoje, publico="todos", natureza="ausencia") if x["tipo"] == "execucao_sem_prazo"]
     assert a["natureza"] == "ausencia"
     assert [p for p in avisos.pendencias_cadastro(c, hoje) if p["aba"] == "prazos"] == [
-        {"contrato_id": ids["contrato"], "obra": "Obra A", "desde": "2026-11-10", "aba": "prazos",
+        {"contrato_id": ids["contrato"], "obra": "Obra A", "obra_numero": None, "desde": "2026-11-10", "aba": "prazos",
          "falta": "Aditivo de 10/11/2026 prorroga a vigência sem o prazo de execução; "
                   "último prazo de execução registrado: 20/10/2026"}]
     assert not [p for p in avisos.sem_data(c, hoje) if "execução" in p["aviso"]]
@@ -109,7 +109,7 @@ def test_resumo_do_mes_conta_primeiro_protocolo(cenario):
 
 def test_resumo_do_mes_diz_quais_obras_faltam(cenario):
     c, ids = cenario                          # A1: a lista, para cobrar as que faltam
-    obra = {"contrato_id": ids["contrato"], "obra": "Obra A"}
+    obra = {"contrato_id": ids["contrato"], "obra": "Obra A", "obra_numero": None}
     r = avisos.resumo_mes(c, D(2026, 9, 20))
     assert (r["protocoladas"], r["faltam"]) == ([obra], [])
     r = avisos.resumo_mes(c, D(2026, 10, 2))
@@ -1005,7 +1005,7 @@ def test_nota_de_reajuste_antes_do_apostilamento_e_critico_e_some_com_o_termo(ob
         assert not [x for x in avisos.listar(c, D(2026, 10, 1), publico=publico) if x["natureza"] != "fato"]
     # a competencia tem os dois avisos (sem termo e nota sem termo): uma linha so' na lista do admin
     assert avisos.pendencias_cadastro(c, D(2026, 10, 1)) == [
-        {"contrato_id": cid, "obra": "Cultural", "falta": "Termo de apostilamento da competência 09/2026 não está no cadastro",
+        {"contrato_id": cid, "obra": "Cultural", "obra_numero": None, "falta": "Termo de apostilamento da competência 09/2026 não está no cadastro",
          "desde": "2026-09", "aba": "reajuste"}]
     _r_termo_do_ciclo(c, cid)
     assert _r_ausencia(c, "reajuste_nota_antes_do_apostilamento") == []
@@ -1432,6 +1432,6 @@ def test_aviso_de_fato_sem_data_vai_para_o_grupo_sem_data_do_admin(cenario, monk
         dict(tipo="reajuste_sem_termo", nivel="acao", mensagem="Termo não está no cadastro", contrato_id=cid,
              obra="Obra A", natureza="ausencia")])
     assert avisos.sem_data(c, D(2026, 9, 20)) == [
-        {"contrato_id": None, "obra": None, "aviso": "aviso sem obra"},
-        {"contrato_id": cid, "obra": "Obra A", "aviso": "2ª medição: o aprovado mudou"}]
+        {"contrato_id": None, "obra": None, "obra_numero": None, "aviso": "aviso sem obra"},
+        {"contrato_id": cid, "obra": "Obra A", "obra_numero": None, "aviso": "2ª medição: o aprovado mudou"}]
     assert [p["falta"] for p in avisos.pendencias_cadastro(c, D(2026, 9, 20))] == ["Termo não está no cadastro"]

@@ -10,6 +10,7 @@ import { diaMes } from "./Passos";
 import Selo, { Glifo } from "./Selo";
 import TempoParado from "./TempoParado";
 import { fmtCompetencia, fmtMesExtenso } from "./tempo";
+import NomeObra from "./NomeObra";
 
 // A FILA DE TRABALHO de Medicoes (#805, etapa 3a; decisao do dono de 18/11/2026): a entrada da tela de quem opera. A
 // pergunta e' "o que eu preciso fazer agora?": um painel por quem tem de agir (a Lotufo, o faturamento, o orgao), cada
@@ -37,7 +38,7 @@ function LinhaDaFila({ l, limite, opera, comCompetencia }: { l: LinhaFila; limit
   return (
     <tr>
       <th scope="row" className="fila__obra">
-        <Link className="medicoes__obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }}>{l.obra}</Link>
+        <Link className="medicoes__obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }}><NomeObra obra={l.obra} numero={l.obra_numero} /></Link>
         <span className="fila__medicao">
           <Link para={medicao}>{l.titulo}</Link>
           {comCompetencia && <> · <span className="num">{fmtCompetencia(l.competencia)}</span></>}
@@ -153,7 +154,7 @@ export function SemMedicaoNoMes({ obras, mes, podeIniciar, aoIniciar }: {
         <ul className="fila-lista">
           {obras.map(o => (
             <li key={o.contrato_id} className="fila-lista__item">
-              <Link className="medicoes__obra" para={{ tela: "obra", id: o.contrato_id, aba: "medicoes" }}>{o.obra}</Link>
+              <Link className="medicoes__obra" para={{ tela: "obra", id: o.contrato_id, aba: "medicoes" }}><NomeObra obra={o.obra} numero={o.obra_numero} /></Link>
               {podeIniciar && <button type="button" className="btn btn--pequeno" aria-label={`Iniciar a medição de ${o.obra}`} onClick={() => aoIniciar(o.contrato_id)}>Iniciar</button>}
             </li>
           ))}
@@ -178,7 +179,7 @@ export function Concluidas({ d }: { d: Pick<FilaMedicoes, "concluidas"> }) {
               <li key={c.medicao_id} className="fila-lista__item">
                 <span className="fila-lista__feita">
                   <Glifo situacao="feito" />
-                  <Link className="medicoes__obra" para={{ tela: "medicao", obra: c.contrato_id, id: c.medicao_id }}>{c.obra} · {c.titulo}</Link>
+                  <Link className="medicoes__obra" para={{ tela: "medicao", obra: c.contrato_id, id: c.medicao_id }}><NomeObra obra={c.obra} numero={c.obra_numero} /> · {c.titulo}</Link>
                 </span>
                 <span className="fila-lista__apoio">{dia ? <>recebida em <span className="num">{dia}</span></> : "recebida"}</span>
               </li>

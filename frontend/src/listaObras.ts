@@ -9,6 +9,8 @@ import { andamento, type AndamentoDoServidor } from "./valores";
 
 export type ObraLista = {
   id: number; orgao: string; numero_instrumento: string; nome_curto?: string | null; estado: string;
+  // o nome da obra como a tela o mostra e a parte dele em cinza (`NomeObra`), do servidor (`app/nome_obra.py`)
+  obra?: string | null; obra_numero?: string | null;
   encerramento_iniciado_em?: string | null; entidade_id?: number | null;
   valor_vigente_centavos?: number | null; valor_vigente_execucao_centavos?: number | null; valor_reajuste_centavos?: number | null;
   execucao_fim_vigente?: string | null; vigencia_fim_vigente?: string | null;
@@ -52,8 +54,20 @@ export type FiltroObras = {
 // "Em andamento": a obra que ainda nao foi encerrada nem rescindida (inclui a suspensa e a em encerramento).
 const FORA = new Set(["encerrado", "rescindido"]);
 
+/** O nome inteiro da obra, como o servidor o manda; a resposta sem ele (a de antes do nome de exibicao) cai no
+ *  `nome_curto`, senao no numero do instrumento. */
 export function nomeDaObra(o: ObraLista): string {
-  return o.nome_curto || o.numero_instrumento;
+  return o.obra || o.nome_curto || o.numero_instrumento;
+}
+
+/** O ponto do meio entre o numero do contrato e o nome, como o servidor o escreve em `obra` (`app/nome_obra.py`). */
+export const SEPARADOR_DA_OBRA = " · ";
+
+/** O numero do contrato (a parte em cinza) e o resto do nome, para a peca `NomeObra`. O numero e' o que o servidor
+ *  disse (`obra_numero`), nunca adivinhado pelo texto; sem ele, ou se ele nao abre o nome, o nome fica inteiro. */
+export function partesDaObra(obra: string, numero?: string | null): { numero: string | null; nome: string } {
+  const comeco = numero ? `${numero}${SEPARADOR_DA_OBRA}` : "";
+  return comeco && obra.startsWith(comeco) ? { numero: numero ?? null, nome: obra.slice(comeco.length) } : { numero: null, nome: obra };
 }
 
 /** Termina em ate' N dias: a execucao ou a vigencia (a que o orgao nao prorroga junto) que acaba ate' N dias a
@@ -138,7 +152,7 @@ export function filtrarObras(lista: ObraLista[], f: FiltroObras): ObraLista[] {
   return lista.filter(o => (f.todas || !FORA.has(o.estado))
       && (!f.orgao || o.orgao === f.orgao)
       && (!f.termina || terminaEm(o, f.termina, parada(o)))
-      && (!q || paraBusca(nomeDaObra(o)).includes(q) || paraBusca(o.numero_instrumento).includes(q)
+      && (!q || paraBusca(nomeDaObra(o)).includes(q) || paraBusca(o.nome_curto ?? "").includes(q) || paraBusca(o.numero_instrumento).includes(q)
         || paraBusca(o.orgao).includes(q) || paraBusca(o.contratante ?? "").includes(q) || (o.entidade_id != null && paraBusca(f.empresas?.get(o.entidade_id) ?? "").includes(q))))
     .sort((a, b) => (f.termina ? primeiroFim(a, parada(a)) - primeiroFim(b, parada(b)) : 0) || nomeDaObra(a).localeCompare(nomeDaObra(b), "pt-BR"));
 }

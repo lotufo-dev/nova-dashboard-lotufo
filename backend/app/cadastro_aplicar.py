@@ -217,7 +217,7 @@ _CAMPOS_CONTRATO = ("nome_curto", "orgao", "orgao_id", "entidade_id", "objeto", 
                     "estado", "documentos", "objeto_completo", "cno_arquivo", "folga_vigencia_dias",
                     "centros_custo_anteriores_rm", "objeto_carta", "garantia_apolice", "garantia_vigencia_fim",
                     "garantia_arquivo", "indice_reajuste", "pecas_no_oficio", "passos_medicao",
-                    "tipos_cobranca_extras_rm", "centro_custo_empresa_rm")
+                    "tipos_cobranca_extras_rm", "centro_custo_empresa_rm", "numero_curto", "nome_exibicao")
 _CAMPOS_FISCAL = ("cargo", "tratamento", "portaria")
 
 
@@ -352,7 +352,9 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
             "tipos_cobranca_extras_rm": _json(c["tipos_cobranca_extras_rm"])
             if c.get("tipos_cobranca_extras_rm") else None,
             # docs/adr/0005: o centro de custo da propria empresa para o contrato de consorcio; sem a chave, NULL
-            "centro_custo_empresa_rm": c.get("centro_custo_empresa_rm")}
+            "centro_custo_empresa_rm": c.get("centro_custo_empresa_rm"),
+            # o nome da obra na tela (`app.nome_obra`, migracao 101); sem as chaves, NULL: aparece o nome_curto
+            "numero_curto": c.get("numero_curto"), "nome_exibicao": c.get("nome_exibicao")}
     mudou = False
     # A troca dos tipos de cobranca muda o a receber, o faturado e o vinculo das notas da obra: o relatorio (e o
     # ensaio) diz o antes e o depois ao lado do nome, em vez de so' "alterado".

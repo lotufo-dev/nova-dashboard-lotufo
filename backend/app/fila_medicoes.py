@@ -43,6 +43,7 @@ da lista de Obras (`fechamento.medido_na_cota`), e a diferenca pela mesma conta 
 """
 import datetime
 
+from app import nome_obra
 from app import avisos_medicao, contratos, diretoria, fechamento, feriados, medicoes, siga, tempo
 
 COM_QUEM = ("lotufo", "faturamento", "orgao")       # a ordem dos grupos na fila
@@ -169,7 +170,7 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
         # a medicao da vez na linha de medicao + reajuste: a menos adiantada, como o passo de `linhas_em_andamento`
         m = min(ms, key=lambda m: medicoes.passo_do_estado(m["estado"], passos_de(m)))
         tem, n = passos_de(m), x["passo"]["numero"]
-        return {"contrato_id": x["contrato_id"], "obra": x["obra"], "contratante": x["contratante"],
+        return {"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"],
                 "orgao_sub": x["orgao_sub"], "medicao_id": x["medicao_id"], "medicao_ids": x["medicao_ids"],
                 "titulo": x["titulo"], "competencia": x["competencia"], "com_quem": com_quem(n, m["estado"]),
                 "passo": {**x["passo"], "posicao": tem.index(n) + 1 if n in tem else None, "total": len(tem)},
@@ -185,11 +186,11 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
 
     # as medicoes da competencia que o quadro conta (as mesmas de `medicoes._quadro_do_mes`)
     da_competencia = [m for m in todas if m["competencia"] == mes and m["estado"] not in ("prevista", "cancelada", "desistida")]
-    concluidas = sorted(({"contrato_id": m["contrato_id"], "obra": m["obra"], "medicao_id": m["id"],
+    concluidas = sorted(({"contrato_id": m["contrato_id"], **nome_obra.repassar(m), "medicao_id": m["id"],
                           "titulo": medicoes.titulo(m), "recebida_em": (m["recebida_em"] or "")[:10] or None}
                          for m in da_competencia if m["estado"] == "recebida"),
                         key=lambda c: (c["recebida_em"] or "9", medicoes._chave_nome(c["obra"]), c["medicao_id"]))
-    sem_medicao = [{"contrato_id": x["contrato_id"], "obra": x["obra"], "contratante": x["contratante"]}
+    sem_medicao = [{"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"]}
                    for x in base["quadro"] if x["iniciar"]]
 
     return {"hoje": hoje.isoformat(), "mes": mes, "obras": base["obras"],

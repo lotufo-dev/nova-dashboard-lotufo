@@ -21,7 +21,7 @@ import re
 import sqlite3
 import unicodedata
 
-from app import medicoes, siga
+from app import medicoes, nome_obra, siga
 from app.permissoes import VER_SIGA, tem
 
 LIMITE = 8
@@ -80,25 +80,38 @@ def ler_pergunta(pergunta: str) -> dict:
     return {"palavras": palavras, "numero": numero, "tipo": tipo, "da_obra": da_obra}
 
 
+def _numero_do_contrato(numero_curto: str | None) -> int | None:
+    """O numero do contrato sem o ano ("082/2025" -> 82), para o numero solto na busca achar a obra por ele: o
+    primeiro grupo de digitos do numero curto, que o cadastro nao prende a um formato."""
+    m = re.search(r"\d{1,4}", numero_curto or "")
+    return int(m.group(0)) if m else None
+
+
 def _obras(conn: sqlite3.Connection) -> list[dict]:
     saida = []
     for r in conn.execute(
-            "SELECT c.id, c.nome_curto, c.numero_instrumento, c.orgao AS orgao_texto, c.municipio, "
+            f"SELECT c.id, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, c.municipio, "
             "ob.nome AS obra_nome, o.familia, o.chave, o.nome FROM contratos c "
             "LEFT JOIN orgaos o ON o.id=c.orgao_id LEFT JOIN obras ob ON ob.id=c.obra_id ORDER BY c.id"):
         contratante, sub = medicoes.contratante(r["familia"], r["chave"], r["nome"], r["orgao_texto"])
-        nome = r["nome_curto"] or r["numero_instrumento"]
-        alvo = normalizar(" ".join(x for x in (r["nome_curto"], r["numero_instrumento"], r["obra_nome"], contratante,
+        nome = nome_obra.exibicao(r)
+        # acha pela forma de antes (`nome_curto`) e pelo numero e o nome que a tela mostra (`nome_obra`)
+        alvo = normalizar(" ".join(x for x in (r["nome_curto"], r["numero_curto"], r["nome_exibicao"],
+                                               r["numero_instrumento"], r["obra_nome"], contratante,
                                                sub, r["municipio"]) if x))
-        saida.append({"id": r["id"], "nome": nome, "contratante": contratante, "orgao_sub": sub,
-                      "_alvo": alvo, "_nome": normalizar(nome)})
+        saida.append({"id": r["id"], "nome": nome, "contratante": contratante, "orgao_sub": sub, "_alvo": alvo,
+                      # os nomes da obra sem o numero do contrato: o da tela e o de antes ("15" nao acha "155/2022")
+                      "_nomes": list(dict.fromkeys(normalizar(x)
+                                                   for x in (nome_obra.partes(r)[1], r["nome_curto"]) if x)),
+                      "_numero": _numero_do_contrato(r["numero_curto"])})
     return saida
 
 
 def _ordem_da_obra(o: dict, palavras: list[str]) -> tuple:
     """O apelido que comeca com a pergunta vem antes; depois o que a contem; depois o resto, por nome."""
     junta = " ".join(palavras)
-    return (not o["_nome"].startswith(junta), junta not in o["_nome"], o["_nome"])
+    nomes = o["_nomes"]
+    return (not any(n.startswith(junta) for n in nomes), not any(junta in n for n in nomes), nomes[0] if nomes else "")
 
 
 def _publica(o: dict) -> dict:
@@ -115,9 +128,14 @@ def buscar(conn: sqlite3.Connection, pergunta: str, perfil: str) -> dict:
         return grupos
 
     obras = _obras(conn)
-    # so' o numero da medicao ("15", "15ª"): a obra casa pelo nome, nao pelo instrumento ("155/2022" nao e' a 15ª)
+    # so' o numero da medicao ("15", "15ª"): a obra casa pelo nome, nao por um pedaco do instrumento ("155/2022" nao
+    # e' a 15ª). O numero digitado sozinho, so' digitos ("082", "82"), tambem acha a obra pelo numero do contrato
+    # inteiro; com palavra de medicao, tipo ou ordinal ("2ª medição", "1 reajuste") e' so' medicao, como antes.
     so_numero = q["numero"] is not None and not q["da_obra"]
-    casadas = sorted((o for o in obras if _todas(q["palavras"], o["_nome"] if so_numero else o["_alvo"])),
+    numero_puro = q["numero"] if len(q["palavras"]) == 1 and q["palavras"][0].isdigit() else None
+    casadas = sorted((o for o in obras if (_todas(q["palavras"], " ".join(o["_nomes"]))
+                                           or (numero_puro is not None and o["_numero"] == numero_puro)
+                                           if so_numero else _todas(q["palavras"], o["_alvo"]))),
                      key=lambda o: _ordem_da_obra(o, q["palavras"]))
     grupos["obras"] = {"itens": [_publica(o) for o in casadas[:LIMITE]], "total": len(casadas)}
 
@@ -158,7 +176,9 @@ def _processos(conn: sqlite3.Connection, palavras: list[str], obras: dict[int, d
         obra = obras.get(p["contrato_id"]) if p["contrato_id"] else None
         assunto = f"{obra['nome']} · {siga.o_que_e(categoria, p['complemento'], titulo_medicao)}" if obra \
             else p["complemento"] or p["nome"] or p["numero"] or p["codigo"] or "Processo sem nome"
-        alvo = normalizar(" ".join(x for x in (p["numero"], p["codigo"], p["nome"], p["complemento"], assunto) if x))
+        # a obra do processo tambem se acha pelo nome de antes (`nome_curto`), que o assunto nao mostra mais
+        alvo = normalizar(" ".join(x for x in (p["numero"], p["codigo"], p["nome"], p["complemento"], assunto,
+                                               *(obra["_nomes"] if obra else ())) if x))
         if _todas(palavras, alvo):
             casados.append({"id": p["id"], "numero": p["numero"], "assunto": assunto})
     return {"itens": casados[:LIMITE], "total": len(casados)}

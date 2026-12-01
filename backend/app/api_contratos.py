@@ -4,7 +4,8 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app import contratos, custo_obra, diretoria, fechamento, ficha_obra, medicoes, notas, paineis, prazos, tempo
+from app import (contratos, custo_obra, diretoria, fechamento, ficha_obra, medicoes, nome_obra, notas, paineis, prazos,
+                 tempo)
 from app.api_auth import conexao
 from app.api_medicoes import ID
 from app.permissoes import exigir
@@ -56,7 +57,8 @@ def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
         feito = medido.get(c["id"], 0)
         posicao = paineis.posicao_na_cota(c["valor_vigente_execucao_centavos"], feito, c["percentual_direito_bp"])
         ritmo = prazos.ritmo_na_cota(conn, c["id"], hoje, c["percentual_direito_bp"], posicao["saldo_centavos"])
-        saida.append({**c, **prazos.resumo(conn, c["id"], hoje), "contratante": contratante, "orgao_sub": orgao_sub,
+        saida.append({**c, **nome_obra.campos(c), **prazos.resumo(conn, c["id"], hoje), "contratante": contratante,
+                      "orgao_sub": orgao_sub,
                       "contratante_chave": diretoria.chave_do_contratante(o["familia"], o["chave"]),
                       "medido_centavos": feito, "saldo_centavos": c["valor_vigente_execucao_centavos"] - feito,
                       "posicao": {**posicao,

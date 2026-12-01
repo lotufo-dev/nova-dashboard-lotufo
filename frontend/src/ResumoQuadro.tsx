@@ -7,6 +7,7 @@ import { type Ir } from "./rota";
 import Selo from "./Selo";
 import { fmtDataCurta } from "./tempo";
 import TempoParado from "./TempoParado";
+import NomeObra from "./NomeObra";
 
 // O quadro por etapa do Resumo das medicoes (#805, decisao do dono de 18/11/2026): uma coluna por etapa do ciclo (em
 // analise, boletim, nota, protocolado, recebido) e um cartao por medicao dentro da coluna em que ela esta'. Responde
@@ -22,7 +23,7 @@ export function CartaoDaMedicao({ l, limitePorMil, ir }: { l: Linha; limitePorMi
   const recebida = l.etapa === "recebido";
   return (
     <li className="rdm-cartao">
-      <Link className="rdm-cartao__obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}>{l.obra}</Link>
+      <Link className="rdm-cartao__obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}><NomeObra obra={l.obra} numero={l.obra_numero} /></Link>
       <span className="rdm-cartao__sub">
         {l.contratante && <>{l.contratante} · </>}
         <Link className="link" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{l.titulo}</Link>

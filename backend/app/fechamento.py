@@ -113,6 +113,7 @@ import datetime
 from contextlib import contextmanager
 from decimal import ROUND_HALF_UP, Decimal
 
+from app import nome_obra
 from app import (avisos_medicao, cobranca_orgao, contratos, db, diretoria, dinheiro, medicoes, notas as notas_fiscais,
                  sincronizacao_rm, tempo)
 
@@ -350,7 +351,7 @@ def _medicoes(conn) -> list[dict]:
         f"""SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia, m.estado, m.planilha_enviada_em,
                    m.nota_emitida_em,
                    m.valor_protocolado_centavos AS pedido, m.valor_atestado_centavos AS aprovado,
-                   c.percentual_direito_bp AS pct, COALESCE(c.nome_curto, c.numero_instrumento) AS obra,
+                   c.percentual_direito_bp AS pct, {nome_obra.SQL},
                    e.coligada_rm AS coligada, e.papel='consorcio' AS consorcio,
                    {medicoes.SQL_PRIMEIRO_PROTOCOLO} AS protocolo_em
             FROM medicoes m JOIN contratos c ON c.id=m.contrato_id
@@ -468,7 +469,7 @@ def _pares_mistos(linhas: list[dict]) -> list[dict]:
         pela_empresa = [x for x in xs if x["_conta_por"] == "empresa"]
         for x in xs:
             if x["_conta_por"] == "consorcio" and pela_empresa and x["competencia"][:4] in ANOS:
-                out.append({"contrato_id": x["contrato_id"], "obra": x["obra"], "medicao_id": x["medicao_id"],
+                out.append({"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "medicao_id": x["medicao_id"],
                             "medicao_numero": x["numero"], "tipo": x["tipo"], "competencia": x["competencia"],
                             "par_medicao_id": pela_empresa[0]["medicao_id"], "par_tipo": pela_empresa[0]["tipo"]})
     return sorted(out, key=lambda e: (e["competencia"], e["obra"], e["contrato_id"], e["medicao_numero"], e["tipo"]))
@@ -567,7 +568,7 @@ def _linha_medicao(conn, m: dict, notas: list[dict]) -> dict:
     if sem_nota and valor is not None:                       # (b): protocolada sem nota ligada, pelo valor da medicao
         n["sem_nota_centavos"] = n["medido_centavos"]
         n["em_aberto_centavos"] += n["sem_nota_centavos"]
-    return {"medicao_id": m["id"], "contrato_id": m["contrato_id"], "obra": m["obra"], "numero": m["numero"],
+    return {"medicao_id": m["id"], "contrato_id": m["contrato_id"], **nome_obra.repassar(m), "numero": m["numero"],
             "tipo": m["tipo"], "competencia": m["competencia"],
             "protocolo_em": (m["protocolo_em"] or "")[:10] or None, **n, "notas": saida,
             # so' na medicao (nao soma): o aprovado acima do pedido, que e' pedido a conferir, e nao corte
@@ -603,8 +604,8 @@ def _notas_sem_medicao(conn) -> dict:
             continue
         aberto = _falta_na_cota(falta, c["pct"], v) if no_rm == "parte" else v
         numero = conn.execute("SELECT numero FROM notas_fiscais WHERE id=?", (n["id"],)).fetchone()[0]
-        abertas.append({"nota_id": n["id"], "numero": _numero_nota(numero), "contrato_id": c["id"], "obra": c["obra"],
-                        "emissao": (n["emissao"] or "")[:10] or None, "valor_centavos": aberto,
+        abertas.append({"nota_id": n["id"], "numero": _numero_nota(numero), "contrato_id": c["id"],
+                        **nome_obra.repassar(c), "emissao": (n["emissao"] or "")[:10] or None, "valor_centavos": aberto,
                         "paga_em_parte": no_rm == "parte" and aberto < v})
     abertas.sort(key=lambda e: (e["emissao"] or "9999", e["obra"], e["numero"]))
     return {"em_aberto": abertas, "em_aberto_centavos": sum(e["valor_centavos"] for e in abertas), "pagas": pagas}
@@ -691,7 +692,7 @@ def _em_aberto_da_medicao(x: dict, emitida_em: str | None) -> list[dict]:
     if x["sem_nota_centavos"]:
         abertas.append({"tipo_aberto": "sem_nota", "nota_id": None, "numero": None,
                         "valor_centavos": x["sem_nota_centavos"], "paga_em_parte": False})
-    return [{**e, "contrato_id": x["contrato_id"], "obra": x["obra"], "medicao_id": x["medicao_id"],
+    return [{**e, "contrato_id": x["contrato_id"], **nome_obra.repassar(x), "medicao_id": x["medicao_id"],
              "medicao_numero": x["numero"], "tipo": x["tipo"], "competencia": x["competencia"],
              "protocolo_em": x["protocolo_em"], "emitida_em": emitida_em} for e in abertas]
 
@@ -729,7 +730,7 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
         if ano not in ANOS:
             continue
         mes = meses.setdefault(x["competencia"], {"competencia": x["competencia"], **_zero(), "obras": {}})
-        obra = mes["obras"].setdefault(x["contrato_id"], {"contrato_id": x["contrato_id"], "obra": x["obra"],
+        obra = mes["obras"].setdefault(x["contrato_id"], {"contrato_id": x["contrato_id"], **nome_obra.repassar(x),
                                                           **_zero(), "medicoes": []})
         obra["medicoes"].append(x)
         _somar(obra, x)
@@ -738,7 +739,7 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
         _somar(do_contratante[ano].setdefault((nome, chave), {"contratante": nome, "contratante_chave": chave, **_zero()}), x)
         em_aberto += abertas
         if difere:
-            diferem.append({"contrato_id": x["contrato_id"], "obra": x["obra"], "medicao_id": x["medicao_id"],
+            diferem.append({"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "medicao_id": x["medicao_id"],
                             "medicao_numero": x["numero"], "tipo": x["tipo"], "competencia": x["competencia"], **difere})
 
     lista = []

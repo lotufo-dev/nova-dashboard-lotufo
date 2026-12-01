@@ -4,6 +4,7 @@ import MarcaEtapa from "./MarcaEtapa";
 import { fmtCompetencia, fmtMesCurto } from "./tempo";
 import type { Etapa } from "./valores";
 import "./resumoMatriz.css";
+import NomeObra from "./NomeObra";
 
 // Matriz obra por competencia (#659). Ate' 19/11/2026 ficava na Inicio; a decisao do dono de 19/11/2026 (#805) a trouxe
 // para o Resumo das medicoes, na aba "Últimos 12 meses". Tudo vem pronto de GET /api/resumo-medicoes/matriz
@@ -13,7 +14,7 @@ import "./resumoMatriz.css";
  *  previsao de entrada da Inicio). Celula nula = sem medicao na competencia */
 export type EtapaMatriz = "em_analise" | "boletim" | "nota" | "protocolado" | "atrasado" | "recebida";
 type CelulaMatriz = { etapa: EtapaMatriz; medicao_id: number } | null;
-type ObraMatriz = { contrato_id: number; obra: string; celulas: CelulaMatriz[] };
+type ObraMatriz = { contrato_id: number; obra: string; obra_numero?: string | null; celulas: CelulaMatriz[] };
 export type RespostaMatriz = { competencias: string[]; grupos: { contratante: string; obras: ObraMatriz[] }[] };
 
 // as etapas na ordem da legenda: do azul mais claro ao mais escuro, o verde do recebido e o vermelho da protocolada alem
@@ -59,7 +60,7 @@ export default function ResumoMatriz({ matriz }: { matriz: RespostaMatriz }) {
               <h4 className="rdm-matriz__grupo">{g.contratante}</h4>
               {g.obras.map(o => (
                 <div key={o.contrato_id} className="rdm-matriz__linha rdm-matriz__linha--obra">
-                  <span className="rdm-matriz__obra">{o.obra}</span>
+                  <span className="rdm-matriz__obra"><NomeObra obra={o.obra} numero={o.obra_numero} /></span>
                   {competencias.map((c, i) => {
                     const cel = o.celulas[i];
                     if (!cel) return <span key={c} className="rdm-matriz__celula" aria-hidden="true" />;
@@ -77,7 +78,7 @@ export default function ResumoMatriz({ matriz }: { matriz: RespostaMatriz }) {
           <tbody>
             {grupos.flatMap(g => g.obras.map(o => (
               <tr key={o.contrato_id}>
-                <th scope="row">{o.obra}</th><td>{g.contratante}</td>
+                <th scope="row"><NomeObra obra={o.obra} numero={o.obra_numero} /></th><td>{g.contratante}</td>
                 {competencias.map((c, i) => { const cel = o.celulas[i]; return <td key={c}>{cel ? ROTULO_MATRIZ[cel.etapa] : "—"}</td>; })}
               </tr>)))}
           </tbody>

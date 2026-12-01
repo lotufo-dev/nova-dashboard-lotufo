@@ -3,7 +3,7 @@
 
 export type Farol = "verde" | "atencao" | "acao" | "vermelho";
 export type Motivo = { tipo: string; nivel: string; dias: number | null; valor_centavos: number | null; texto: string };
-export type ObraCarteira = { contrato_id: number; seq: number; obra: string; farol: Farol; motivos?: Motivo[] };
+export type ObraCarteira = { contrato_id: number; seq: number; obra: string; obra_numero?: string | null; farol: Farol; motivos?: Motivo[] };
 
 const ORDEM_FAROL: Record<Farol, number> = { vermelho: 0, acao: 1, atencao: 2, verde: 3 };
 

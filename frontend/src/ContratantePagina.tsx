@@ -20,6 +20,7 @@ import { vistaDe } from "./navegacao";
 import { type AbaContratante, type Busca, type Ir } from "./rota";
 import "./obras.css";
 import "./contratante.css";
+import NomeObra from "./NomeObra";
 
 // A pagina do contratante (#805), o segundo nivel de Obras: "/obras/contratante/<chave>". A chave e' a que o servidor
 // manda em cada obra (`contratante_chave`: a familia "sinfra" ou a chave do orgao no cadastro), nunca o nome escrito.
@@ -169,7 +170,7 @@ export default function ContratantePagina({ chave, aba = "obras", perfil, permis
                         return (
                           <tr key={o.id} className="linha linha--obra" onClick={e => { if (!(e.target as HTMLElement).closest("a")) ir({ tela: "obra", id: o.id, aba: "ficha" }); }}>
                             <td data-rotulo="Obra">
-                              <Link className="nome-link obras-posicao__nome" para={{ tela: "obra", id: o.id, aba: "ficha" }} ir={ir}>{nomeDaObra(o)}</Link>
+                              <Link className="nome-link obras-posicao__nome" para={{ tela: "obra", id: o.id, aba: "ficha" }} ir={ir}><NomeObra obra={nomeDaObra(o)} numero={o.obra_numero} /></Link>
                               {fim && <div className="obras-posicao__sub">{fim}</div>}
                             </td>
                             <td data-rotulo="Executado"><Executado pct={pctExecutado(o)} /></td>

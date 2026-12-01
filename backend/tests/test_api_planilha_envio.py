@@ -825,7 +825,7 @@ def test_resposta_fica_nao_vista_para_quem_enviou_ate_ela_marcar(api, tmp_path):
     assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 2
     ids = [r["id"] for r in db.get_conn().execute("SELECT id FROM medicao_respostas_orgao ORDER BY id")]
     # uma linha por medicao (duas respostas da mesma conversa nao viram dois avisos), com o que o aviso escreve
-    esperado = [{"medicao_id": mid, "contrato_id": cid, "orgao": "SINFRA", "obra": "Obra SINFRA", "numero": 1,
+    esperado = [{"medicao_id": mid, "contrato_id": cid, "orgao": "SINFRA", "obra": "Obra SINFRA", "obra_numero": None, "numero": 1,
                  "tipo": "execucao", "respostas": 2, "ate": ids[1], "recebida_em": "2026-11-11T09:00:00Z"}]
     assert cl.get("/api/correio/respostas/nao-vistas").json() == esperado
     # a leitura seguinte nao traz nada novo, e a resposta continua nao vista (o aviso nao depende de `novas`)

@@ -6,6 +6,7 @@ import { chipValidadeGarantia, garantiasAConferir, obrasPorOrgao, type ObraDoc }
 import { fmtDataPura } from "./tempo";
 import { Chip, MolduraDocumentos } from "./documentosComum";
 import { usePainel } from "./documentosDados";
+import NomeObra from "./NomeObra";
 
 /* Garantias (#65, #651, #658; pagina propria na #820): "a garantia de cada obra ativa cobre a execucao?". Um painel
  * por orgao, uma linha por obra com apolice, validade, se cobre a execucao e o CNO. Sem acao de escrita, como
@@ -35,7 +36,7 @@ function GrupoGarantias({ orgao, obras }: { orgao: string; obras: ObraDoc[] }) {
           const cob = o.cobre_execucao;
           return (
             <li key={o.contrato_id} className="doc-linha doc-linha--obra">
-              <div className="doc-linha__nome"><span className="doc-linha__obra">{o.obra}</span></div>
+              <div className="doc-linha__nome"><span className="doc-linha__obra"><NomeObra obra={o.obra} numero={o.obra_numero} /></span></div>
               <div className="doc-chips doc-chips--4">
                 <Chip semRotulo cor={g?.apolice ? "feito" : "critico"} rotulo="Apólice" valor={g?.apolice || "sem registro"} />
                 <Chip semRotulo cor={valida.cor} rotulo="Válida até" valor={valida.valor} />

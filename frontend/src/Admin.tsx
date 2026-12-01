@@ -23,6 +23,7 @@ import Rolagem from "./Rolagem";
 import Selo, { Glifo } from "./Selo";
 import type { Situacao } from "./situacao";
 import { Abas } from "./Topo";
+import NomeObra from "./NomeObra";
 
 // Administracao (NAVEGACAO.md › Administracao), em abas na URL: Saude (a padrao: o RM, a reconciliacao em contagens e
 // o backup), Reconciliacao (?categoria=, ?obra=), Usuarios (com a conta Microsoft de cada um) e Auditoria (?acao=,
@@ -648,7 +649,7 @@ function ReconciliacaoAba({ busca }: { busca: Busca }) {
   );
   const nomeObra = (id: number, instrumento: string) => {
     const o = porId.get(id);
-    return <Link className="nome-link" para={{ tela: "obra", id, aba: "medicoes" }}>{o ? nomeDaObra(o) : instrumento}</Link>;
+    return <Link className="nome-link" para={{ tela: "obra", id, aba: "medicoes" }}>{o ? <NomeObra obra={nomeDaObra(o)} numero={o.obra_numero} /> : instrumento}</Link>;
   };
   const obrasOrdenadas = [...(obras ?? [])].sort((a, b) => nomeDaObra(a).localeCompare(nomeDaObra(b), "pt-BR"));
   const linhas = CATEGORIAS_REC.filter(c => mostra(c.id)).reduce((soma, c) => soma + d[c.campo].length, 0);
@@ -765,7 +766,7 @@ function ReconciliacaoAba({ busca }: { busca: Busca }) {
                   const o = porInstrumento.get(x.numero_instrumento);
                   return (
                     <tr key={x.id} className={`linha${i % 2 === 1 ? " par" : ""}`}>
-                      <td>{o ? <Link className="nome-link" para={{ tela: "obra", id: o.id, aba: "medicoes" }}>{nomeDaObra(o)}</Link> : x.numero_instrumento}</td>
+                      <td>{o ? <Link className="nome-link" para={{ tela: "obra", id: o.id, aba: "medicoes" }}><NomeObra obra={nomeDaObra(o)} numero={o.obra_numero} /></Link> : x.numero_instrumento}</td>
                       <td>{o ? <Link para={{ tela: "medicao", obra: o.id, id: x.medicao_id }} secao="notas">{x.numero_medicao}ª Medição</Link> : `${x.numero_medicao}ª Medição`}</td>
                       <td className="num">{x.numero}{x.serie ? `/${x.serie}` : ""}</td>
                       <td className="num">{fmtDataHora(x.desfeita_em)}</td>
@@ -1226,7 +1227,7 @@ function PendenciasCadastro() {
             <tbody>
               {lista.map((p, i) => (
                 <tr key={`${p.contrato_id}-${p.falta}`} className={`linha${i % 2 === 1 ? " par" : ""}`}>
-                  <td><Link className="nome-link" para={{ tela: "obra", id: p.contrato_id, aba: p.aba ?? "ficha" }}>{p.obra ?? `Obra ${p.contrato_id}`}</Link></td>
+                  <td><Link className="nome-link" para={{ tela: "obra", id: p.contrato_id, aba: p.aba ?? "ficha" }}>{p.obra ? <NomeObra obra={p.obra} numero={p.obra_numero} /> : `Obra ${p.contrato_id}`}</Link></td>
                   <td>{p.falta}</td>
                   <td className="num">{desde(p.desde)}</td>
                 </tr>
@@ -1248,7 +1249,7 @@ function PendenciasCadastro() {
                 {semData.map((p, i) => (
                   <tr key={`${p.contrato_id}-${p.aviso}-${i}`} className={`linha${i % 2 === 1 ? " par" : ""}`}>
                     <td>{p.contrato_id === null ? "—"
-                      : <Link className="nome-link" para={{ tela: "obra", id: p.contrato_id, aba: "ficha" }}>{p.obra ?? `Obra ${p.contrato_id}`}</Link>}</td>
+                      : <Link className="nome-link" para={{ tela: "obra", id: p.contrato_id, aba: "ficha" }}>{p.obra ? <NomeObra obra={p.obra} numero={p.obra_numero} /> : `Obra ${p.contrato_id}`}</Link>}</td>
                     <td>{p.aviso}</td>
                   </tr>
                 ))}

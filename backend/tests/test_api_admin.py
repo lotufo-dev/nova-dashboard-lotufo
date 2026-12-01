@@ -211,7 +211,7 @@ def test_pendencias_de_cadastro_trazem_o_grupo_sem_data(client_admin, monkeypatc
         avisos.aviso("nota_divergente", "critico", "nota 10 diverge do espelho"),
         avisos.aviso("execucao_vencendo", "acao", "execução termina", data="2030-01-10", sentido="prazo")]])
     assert client_admin.get("/api/admin/pendencias-cadastro").json() == {
-        "documentos": [], "sem_data": [{"contrato_id": None, "obra": None, "aviso": "nota 10 diverge do espelho"}]}
+        "documentos": [], "sem_data": [{"contrato_id": None, "obra": None, "obra_numero": None, "aviso": "nota 10 diverge do espelho"}]}
 
 
 def test_seguranca_negada_a_engenharia_e_diretoria(client_admin):
@@ -236,7 +236,7 @@ def test_pendencias_de_cadastro_so_do_admin(client_admin):
     r = client_admin.get("/api/admin/pendencias-cadastro")
     assert r.status_code == 200, r.text
     assert set(r.json()) == {"documentos", "sem_data"}
-    assert r.json()["documentos"] == [{"contrato_id": cid, "obra": "Obra A",
+    assert r.json()["documentos"] == [{"contrato_id": cid, "obra": "Obra A", "obra_numero": None,
                                        "falta": "Último registro da garantia venceu em 05/03/2020",
                                        "desde": "2020-03-05", "aba": "prazos"}]
     assert not [a for a in client_admin.get("/api/inicio").json()["avisos"] if a["tipo"] == "garantia_vencendo"]

@@ -9,6 +9,7 @@ import type { SigaNoQuadro } from "./resumoMedicoes";
 import Selo, { Glifo } from "./Selo";
 import { situacaoDoAtraso, textoSemMovimentacao } from "./siga";
 import { textoDoTempo } from "./parada";
+import NomeObra from "./NomeObra";
 
 // O QUADRO DO MES (#643, aprovado pelo dono em 10/11/2026), a segunda vista de Medicoes desde a #805: uma linha por
 // obra e uma coluna por passo do fluxo, na competencia. Tres mudancas da #805: as obras vem agrupadas por contratante,
@@ -74,7 +75,7 @@ function Linha({ linha, limite }: { linha: LinhaDoQuadro; limite: number }) {
   return (
     <tr>
       <th scope="row" className="quadro__obra">
-        <Link className="medicoes__obra" para={{ tela: "obra", id: linha.contrato_id, aba: "medicoes" }}>{linha.obra}</Link>
+        <Link className="medicoes__obra" para={{ tela: "obra", id: linha.contrato_id, aba: "medicoes" }}><NomeObra obra={linha.obra} numero={linha.obra_numero} /></Link>
         {linha.medicoes.map(m => (
           <Link key={m.id} className="quadro__medicao" para={{ tela: "medicao", obra: linha.contrato_id, id: m.id }}>{m.titulo}</Link>
         ))}
