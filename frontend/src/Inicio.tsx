@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { destinoDoAviso, type Aviso } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
 import Falha from "./Falha";
 import { brl, fmtDias } from "./formato";
 import { GraficoArco, GraficoArea, GraficoBarras, milhoes, type SeriesVisiveis } from "./GraficosTa";
-import { IconeSetaSeloTa, IconeTa } from "./iconesTa";
+import { IconeTa } from "./iconesTa";
 import { Link } from "./Link";
+import { AbasTa, MenuTa as Menu, SeloTa } from "./pecasTa";
 import { useRota, trocarBusca, type Ir, type Rota } from "./rota";
 import { fmtDataPura, fmtMesExtenso } from "./tempo";
 import { variacao } from "./valores";
@@ -13,7 +14,8 @@ import "./ta-inicio.css";
 
 // A Início na identidade TA (docs/adr/0019), do protótipo aprovado (prototipos/inicio-tailadmin): seis blocos, todos da
 // competência em trabalho, vindos de GET /api/inicio/painel. As regras de cada número moram em `backend/app/inicio.py`; a
-// tela só desenha. Sem saudação, sem título visível e sem frase de apoio (`.claude/rules/texto-na-tela.md`).
+// tela só desenha. Sem saudação, sem título visível e sem frase de apoio (`.claude/rules/texto-na-tela.md`). Cartão, selo,
+// abas, tabela, botão e menu são as peças comuns de `pecasTa.tsx` e `ta-pecas.css`, que entram antes da folha da tela.
 
 type Referencia = { competencia: string; valor_centavos: number } | null;
 type Tom = "critico" | "breve" | "neutro";
@@ -56,9 +58,9 @@ function SeloDeVariacao({ atual, referencia, atualMes, complemento = "" }:
   const mes = mesDaReferencia(referencia.competencia, atualMes);
   const frase = v.direcao === "estavel" ? `estável em relação a ${mes}${complemento}` : `${VERBO[v.direcao]} ${v.percentual} em relação a ${mes}${complemento}`;
   return (
-    <span className={`ta-selo ta-selo--${TOM_DO_SELO[v.direcao]}${v.direcao === "estavel" ? "" : " ta-selo--seta"}`} role="img" aria-label={frase}>
-      {v.direcao !== "estavel" && <IconeSetaSeloTa sobe={v.direcao === "subiu"} />}{v.percentual}
-    </span>
+    <SeloTa tom={TOM_DO_SELO[v.direcao]} seta={v.direcao === "estavel" ? undefined : v.direcao === "subiu" ? "sobe" : "desce"} role="img" aria-label={frase}>
+      {v.percentual}
+    </SeloTa>
   );
 }
 
@@ -79,39 +81,6 @@ function CartaoDeValor({ rotulo, icone, valor, porta, selo }:
         {valor > 0 && selo}
       </div>
     </section>
-  );
-}
-
-/** Menu de botao ("⋯", "Filtrar"): `aria-haspopup="menu"`, Esc e clique fora fecham, e o foco volta ao botao. */
-function Menu({ rotulo, icone, classe, texto, children }:
-    { rotulo?: string; icone: "mais" | "filtrar"; classe: string; texto?: string; children: React.ReactNode }) {
-  const [aberto, setAberto] = useState(false);
-  const raiz = useRef<HTMLDivElement>(null);
-  const botao = useRef<HTMLButtonElement>(null);
-  const fechar = () => { setAberto(false); botao.current?.focus(); };
-  useEffect(() => {
-    if (!aberto) return;
-    const fora = (ev: MouseEvent) => { if (!raiz.current?.contains(ev.target as Node)) setAberto(false); };
-    document.addEventListener("mousedown", fora);
-    raiz.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
-    return () => document.removeEventListener("mousedown", fora);
-  }, [aberto]);
-  const teclar = (ev: React.KeyboardEvent) => {
-    if (ev.key === "Escape" && aberto) { ev.stopPropagation(); fechar(); return; }
-    if (!aberto || (ev.key !== "ArrowDown" && ev.key !== "ArrowUp")) return;
-    const itens = [...(raiz.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
-    const aqui = itens.indexOf(document.activeElement as HTMLElement);
-    itens[(aqui + (ev.key === "ArrowDown" ? 1 : itens.length - 1)) % itens.length]?.focus();
-    ev.preventDefault();
-  };
-  return (
-    <div className="ta-menu" ref={raiz} onKeyDown={teclar}>
-      <button type="button" ref={botao} className={classe} aria-haspopup="menu" aria-expanded={aberto} aria-label={rotulo}
-        onClick={() => setAberto(a => !a)}>
-        <IconeTa nome={icone} />{texto}
-      </button>
-      {aberto && <div className="ta-menu__lista" role="menu" onClick={fechar}>{children}</div>}
-    </div>
   );
 }
 
@@ -140,11 +109,7 @@ function Linhas({ meses }: { meses: PainelInicio["meses"] }) {
             <span><i className="ta-dica__ponto ta-dica__ponto--medido" />Medido</span>
             <span><i className="ta-dica__ponto ta-dica__ponto--protocolado" />Protocolado</span>
           </div>
-          <div className="ta-abas" role="group" aria-label="Séries do gráfico">
-            {SERIES_DA_ABA.map(a => (
-              <button key={a.id} type="button" aria-pressed={serie === a.id} onClick={() => setSerie(a.id)}>{a.rotulo}</button>
-            ))}
-          </div>
+          <AbasTa rotulo="Séries do gráfico" opcoes={SERIES_DA_ABA} valor={serie} aoEscolher={setSerie} />
         </div>
       </div>
       <GraficoArea visiveis={visiveis}
@@ -190,7 +155,7 @@ function Vencimentos({ dados, ir }: { dados: PainelInicio["vencimentos"]; ir: Ir
         </div>
       </div>
       {linhas.length === 0 ? <p className="ta-vazio">Nenhum vencimento.</p> : (
-        <table className="ta-venc">
+        <table className="ta-tabela ta-venc">
           <thead><tr><th>Providência</th><th>Obra</th><th>Contratante</th><th>Vencimento</th><th>Prazo</th></tr></thead>
           <tbody>
             {linhas.map(v => {
@@ -207,7 +172,7 @@ function Vencimentos({ dados, ir }: { dados: PainelInicio["vencimentos"]; ir: Ir
                   <td className="ta-venc__obra">{obra}</td>
                   <td className="ta-venc__orgao">{v.contratante ?? "—"}</td>
                   <td className="ta-venc__data">{fmtDataPura(v.data)}</td>
-                  <td className="ta-venc__prazo"><span className={`ta-selo ta-selo--p ta-selo--${TOM_DO_PRAZO[v.situacao]}`}>{prazoEscrito(v.dias)}</span></td>
+                  <td className="ta-venc__prazo"><SeloTa tom={TOM_DO_PRAZO[v.situacao]} pequeno>{prazoEscrito(v.dias)}</SeloTa></td>
                 </tr>
               );
             })}

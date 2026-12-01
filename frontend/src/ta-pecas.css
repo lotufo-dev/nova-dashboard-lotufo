@@ -1,0 +1,128 @@
+/* PECAS COMUNS DA IDENTIDADE TA (pecasTa.tsx): o que mais de uma tela usa. Sairam da Inicio (cartao, selo, abas, tabela,
+   botao contornado e menu) quando a tela Medicoes precisou delas (issue #923), com as medidas de cada prototipo aprovado.
+   Toda classe leva `ta-` e vale so' sob a raiz `.ta`; cor, familia, tamanho de letra e raio vem so' de `ta-tokens.css`.
+   Esta folha entra ANTES da folha de cada tela (`ta-inicio.css`, `ta-medicoes.css`): a tela que muda uma peca escreve a
+   regra dela com a mesma forca (`.ta .ta-…`) e vence por vir depois. */
+
+/* ------------------------------------------------------------------ cartao */
+.ta .ta-cartao { background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-16); padding: 20px; min-width: 0; box-sizing: border-box; }
+.ta .ta-carregando, .ta .ta-vazio { margin: 0; color: var(--ta-cinza-500); font-size: var(--ta-texto-14); line-height: 20px; }
+.ta .ta-vazio { padding: 24px 0; text-align: center; }
+
+/* ------------------------------------------------------------------ selo (variacao, prazo, situacao)
+   O azul de acao (`--ta-marca`) nunca entra aqui; a informacao sem juizo (a medicao enviada) usa o azul-claro. */
+.ta .ta-selo {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; box-sizing: border-box; border-radius: var(--ta-raio-8);
+  padding: 2px 10px; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; flex: none;
+}
+.ta .ta-selo--seta { padding: 2px 8px; }
+.ta .ta-selo--seta .ta-i-seta { width: 14px; height: 14px; fill: currentColor; stroke: none; }
+.ta .ta-selo--p { height: 22px; padding: 2px 8px; font-size: var(--ta-texto-12); line-height: 16px; }
+.ta .ta-selo--p .ta-i-seta { width: 12px; height: 12px; }
+.ta .ta-selo--bom { color: var(--ta-verde-600); background: var(--ta-verde-50); text-shadow: 0 4px 4px var(--ta-verde-200); }
+.ta .ta-selo--ruim { color: var(--ta-vermelho-600); background: var(--ta-vermelho-50); text-shadow: 0 4px 4px var(--ta-vermelho-200); }
+.ta .ta-selo--alerta { color: var(--ta-ambar-600); background: var(--ta-ambar-50); text-shadow: 0 4px 4px var(--ta-ambar-200); }
+.ta .ta-selo--neutro { color: var(--ta-cinza-700); background: var(--ta-cinza-100); text-shadow: 0 4px 4px var(--ta-cinza-300); }
+.ta .ta-selo--info { color: var(--ta-ceu-500); background: var(--ta-ceu-50); text-shadow: 0 4px 4px var(--ta-ceu-200); }
+/* a dica do selo: o detalhe do numero (a diferenca em reais), na cor do selo, com o mouse em cima ou com o foco do teclado */
+.ta .ta-selo--dica { position: relative; cursor: default; }
+.ta .ta-selo__dica {
+  position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 5; padding: 6px 10px; border: 1px solid var(--ta-cinza-200);
+  border-radius: var(--ta-raio-8); background: var(--ta-branco); box-shadow: var(--ta-sombra-sm); font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500;
+  white-space: nowrap; text-shadow: none; visibility: hidden; opacity: 0; pointer-events: none;
+}
+.ta .ta-selo--dica:hover .ta-selo__dica, .ta .ta-selo--dica:focus-visible .ta-selo__dica { visibility: visible; opacity: 1; }
+
+/* a quantidade ao lado de um rotulo (aba, botao de filtro) */
+.ta .ta-conta {
+  min-width: 20px; height: 20px; box-sizing: border-box; padding: 2px 6px; border-radius: var(--ta-raio-pilula); background: var(--ta-marca-50); color: var(--ta-marca);
+  font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: center;
+}
+
+/* ------------------------------------------------------------------ menu de botao ("⋯", "Filtrar") */
+.ta .ta-mais { width: 32px; height: 32px; flex: none; justify-content: center; border-radius: var(--ta-raio-8); color: var(--ta-cinza-700); }
+.ta .ta-mais:hover:not(:disabled) { background: var(--ta-cinza-50); color: var(--ta-cinza-800); }
+.ta .ta-mais .ta-i { width: 20px; height: 20px; stroke-width: 2; }
+.ta .ta-menu { position: relative; flex: none; }
+.ta .ta-menu__lista {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; min-width: 220px; padding: 8px; box-sizing: border-box;
+  background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); box-shadow: var(--ta-sombra-sm);
+}
+.ta .ta-menu__item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; height: 40px; padding: 0 12px; box-sizing: border-box;
+  border-radius: var(--ta-raio-8); color: var(--ta-cinza-700); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; text-align: left; white-space: nowrap;
+}
+.ta .ta-menu__item:hover:not(:disabled) { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
+.ta .ta-menu__item[aria-checked="true"] { background: var(--ta-marca-50); color: var(--ta-marca); }
+.ta .ta-menu__n { color: var(--ta-cinza-500); font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------------ abas (escolha entre vistas da mesma peca)
+   `--g`: a fileira alta do cabecalho de uma lista (40 px), que rola de lado quando nao cabe. */
+.ta .ta-abas { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--ta-raio-8); background: var(--ta-cinza-100); }
+.ta .ta-abas button {
+  justify-content: center; line-height: 20px; white-space: nowrap; height: 32px; color: var(--ta-cinza-500); font-size: var(--ta-texto-14); font-weight: 500;
+  padding: 0 12px; border-radius: var(--ta-raio-6);
+}
+.ta .ta-abas button:hover:not(:disabled) { color: var(--ta-cinza-900); }
+.ta .ta-abas button[aria-pressed="true"], .ta .ta-abas button[aria-pressed="true"]:hover:not(:disabled) { background: var(--ta-branco); color: var(--ta-cinza-900); box-shadow: var(--ta-sombra-xs); }
+.ta .ta-abas--g { display: flex; max-width: 100%; overflow-x: auto; box-sizing: border-box; }
+.ta .ta-abas--g button { gap: 6px; height: 40px; padding: 8px 14px; flex: none; }
+/* a fileira rola de lado e cortaria o contorno de foco de fora do botao: aqui ele fica por dentro */
+.ta .ta-abas--g button:focus-visible { outline-offset: -2px; }
+
+/* ------------------------------------------------------------------ botoes
+   contornado (40 px; `--campo`: 44 px, ao lado de um campo de busca) e cheio, a acao da linha (36 px). */
+.ta .ta-btn-contorno {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; box-sizing: border-box; padding: 10px 16px;
+  border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10); background: transparent; color: var(--ta-cinza-700);
+  font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; box-shadow: var(--ta-sombra-xs); white-space: nowrap; flex: none;
+}
+.ta .ta-btn-contorno--icone { padding-inline: 12px; }
+.ta .ta-btn-contorno .ta-i { width: 20px; height: 20px; }
+.ta .ta-btn-contorno:hover:not(:disabled) { background: var(--ta-cinza-50); color: var(--ta-cinza-800); }
+.ta .ta-btn-contorno--campo { height: 44px; padding: 10px 16px 10px 12px; background: var(--ta-branco); }
+.ta .ta-btn-contorno--campo svg { width: 20px; height: 20px; flex: none; }
+.ta .ta-btn-cheio, .ta a.ta-btn-cheio {
+  display: inline-flex; align-items: center; justify-content: center; height: 36px; box-sizing: border-box; padding: 8px 14px;
+  border: 1px solid var(--ta-marca); border-radius: var(--ta-raio-8); background: var(--ta-marca); color: var(--ta-branco);
+  font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; box-shadow: var(--ta-sombra-xs); white-space: nowrap; cursor: pointer;
+}
+.ta .ta-btn-cheio:hover:not(:disabled), .ta a.ta-btn-cheio:hover { background: var(--ta-marca-forte); border-color: var(--ta-marca-forte); color: var(--ta-branco); }
+
+/* ------------------------------------------------------------------ campo de busca de uma lista */
+.ta .ta-procura {
+  display: flex; align-items: center; width: 300px; max-width: 100%; height: 44px; box-sizing: border-box; border: 1px solid var(--ta-cinza-300);
+  border-radius: var(--ta-raio-10); background: var(--ta-branco); box-shadow: var(--ta-sombra-xs);
+}
+.ta .ta-procura:focus-within { border-color: var(--ta-marca-claro); box-shadow: 0 0 0 3px var(--ta-marca-10); }
+.ta .ta-procura__lupa { display: flex; padding: 6px 0 6px 14px; color: var(--ta-cinza-400); }
+.ta .ta-procura__lupa .ta-i { width: 20px; height: 20px; }
+/* o foco aparece na moldura do campo (`:focus-within`, acima: a borda azul e o anel, como nos campos da referencia) */
+.ta .ta-procura input, .ta .ta-procura input:focus-visible {
+  flex: 1; min-width: 0; height: 42px; box-sizing: border-box; padding: 10px 16px 10px 8px; border: 0; border-radius: var(--ta-raio-10); background: transparent;
+  color: var(--ta-cinza-800); font-size: var(--ta-texto-14); font-weight: 400; line-height: 20px; outline: none;
+}
+
+/* ------------------------------------------------------------------ caixa de marcar (filtro) */
+.ta .ta-opcao { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-700); cursor: pointer; }
+.ta .ta-opcao input, .ta .ta-opcao input:hover {
+  appearance: none; width: 16px; height: 16px; margin: 0; flex: none; border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-6); background: var(--ta-branco);
+  box-shadow: var(--ta-sombra-xs); cursor: pointer;
+}
+.ta .ta-opcao input:checked, .ta .ta-opcao input:checked:hover { border-color: var(--ta-marca); background: var(--ta-marca); }
+/* o visto: a cor vem da variavel; o desenho e' so' a mascara (a cor escrita nela nao aparece) */
+.ta .ta-opcao input:checked::before {
+  content: ""; display: block; width: 100%; height: 100%; background: var(--ta-branco);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.2l2.6 2.6L12 5.4'/%3E%3C/svg%3E") center / 14px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.2l2.6 2.6L12 5.4'/%3E%3C/svg%3E") center / 14px no-repeat;
+}
+
+/* ------------------------------------------------------------------ tabela
+   A base: cabecalho pequeno e cinza, celula de 14 px. Recuo, fios e a cor do texto sao de cada tabela. */
+.ta .ta-tabela { width: 100%; border-collapse: collapse; }
+.ta .ta-tabela th { text-align: left; font-weight: 500; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); white-space: nowrap; }
+.ta .ta-tabela td { vertical-align: middle; font-size: var(--ta-texto-14); line-height: 20px; }
+
+@media (min-width: 640px) {
+  .ta .ta-cartao { padding: 24px; }
+}

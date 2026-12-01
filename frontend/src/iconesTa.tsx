@@ -1,6 +1,6 @@
 // Icones da identidade TA, copiados do prototipo aprovado. Sempre decorativos (aria-hidden): o nome vem do texto ao
-// lado ou do aria-label do botao. Icone novo: acrescente o traco (path) em TRACOS_24 (grade de 24) ou TRACOS_20 (grade de
-// 20, onde o original foi desenhado assim); o nome vira o tipo `NomeIconeTa` sozinho.
+// lado ou do aria-label do botao. Icone novo: acrescente o traco (path) em TRACOS_24 (grade de 24), TRACOS_20 ou
+// TRACOS_28 (onde o original foi desenhado nessa grade); o nome vira o tipo `NomeIconeTa` sozinho.
 
 const TRACOS_24 = {
   inicio: "M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z",
@@ -18,6 +18,9 @@ const TRACOS_24 = {
   medido: "M3 17l6-6 4 4 8-8 M15 7h6v6",
   enviado: "M21 3L3 10l7 3 3 7z M10 13l5-5",
   mais: "M12 11a1 1 0 100 2 1 1 0 000-2z M19 11a1 1 0 100 2 1 1 0 000-2z M5 11a1 1 0 100 2 1 1 0 000-2z",
+  anterior: "M15 18l-6-6 6-6",
+  seguinte: "M9 18l6-6-6-6",
+  feito: "M12 22a10 10 0 100-20 10 10 0 000 20z M16 9l-5.5 5.5L8 12",
 } as const;
 
 const TRACOS_20 = {
@@ -28,15 +31,29 @@ const TRACOS_20 = {
   filtrar: "M14.653 5.905a2.57 2.57 0 00-5.141 0m5.141 0a2.57 2.57 0 01-5.141 0m5.141 0h3.055m-8.196 0h-7.22m3.055 8.192a2.57 2.57 0 015.141 0m-5.141 0a2.57 2.57 0 005.141 0m-5.141 0H2.292m8.196 0h7.22",
 } as const;
 
-export type NomeIconeTa = keyof typeof TRACOS_24 | keyof typeof TRACOS_20;
+const TRACOS_28 = {
+  pendente: "M4.667 4.667h18.666M4.667 23.333h18.666M21 4.667V7a7 7 0 01-7 7M7 4.667V7a7 7 0 007 7m0 0a7 7 0 017 7v2.333M14 14a7 7 0 00-7 7v2.333",
+} as const;
+
+export type NomeIconeTa = keyof typeof TRACOS_24 | keyof typeof TRACOS_20 | keyof typeof TRACOS_28;
+
+const GRADES: readonly [number, Record<string, string>][] = [[20, TRACOS_20], [28, TRACOS_28], [24, TRACOS_24]];
 
 /** Icone de traco da TA: 24 px (`.ta-i`); o tamanho muda por CSS onde o desenho pede (menu, topo, selo). */
 export function IconeTa({ nome, className }: { nome: NomeIconeTa; className?: string }) {
-  const vinte = nome in TRACOS_20;
-  const traco = vinte ? TRACOS_20[nome as keyof typeof TRACOS_20] : TRACOS_24[nome as keyof typeof TRACOS_24];
+  const [grade, tracos] = GRADES.find(([, t]) => nome in t) ?? GRADES[2];
   return (
-    <svg className={className ? `ta-i ${className}` : "ta-i"} viewBox={vinte ? "0 0 20 20" : "0 0 24 24"} aria-hidden="true">
-      <path d={traco} />
+    <svg className={className ? `ta-i ${className}` : "ta-i"} viewBox={`0 0 ${grade} ${grade}`} aria-hidden="true">
+      <path d={tracos[nome]} />
+    </svg>
+  );
+}
+
+/** O funil do botao "Filtrar" de uma lista (preenchido, nao de traco), como o da referencia. */
+export function IconeFiltroTa() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path d="M2.25 3.75C2.25 3.336 2.586 3 3 3h12a.75.75 0 010 1.5H3a.75.75 0 01-.75-.75zM4.5 9a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5h-7.5A.75.75 0 014.5 9zm3 5.25a.75.75 0 01.75-.75h1.5a.75.75 0 010 1.5h-1.5a.75.75 0 01-.75-.75z" fill="currentColor" />
     </svg>
   );
 }

@@ -21,21 +21,32 @@
 
   /* marca: o azul e' a cor de acao e do item ativo; o laranja e' so' o bloco do L (nunca situacao nem acao) */
   --ta-marca: #465fff; --ta-marca-50: #ecf3ff; --ta-marca-claro: #9cb9ff; --ta-marca-topo: #7592ff;
+  --ta-marca-forte: #3641f5;               /* o botao de acao cheio com o mouse em cima */
   --ta-logo: #ff6501;
 
   /* situacao: bom (verde), ruim (vermelho), alerta (ambar); fundo -50, texto -600, sombra do texto -200 */
   --ta-verde-50: #f0fdf4; --ta-verde-200: #b9f8cf; --ta-verde-600: #00a63e;
   --ta-vermelho-50: #fef2f2; --ta-vermelho-200: #ffc9c9; --ta-vermelho-600: #e7000b;
   --ta-ambar-50: #fffbeb; --ta-ambar-200: rgba(254, 223, 137, 0.6); --ta-ambar-600: #e17100;
+  /* informacao (azul-claro, o "In Progress" da referencia): a medicao enviada, que ainda nao e' boa nem ruim */
+  --ta-ceu-50: #f0f9ff; --ta-ceu-200: #b8e6fe; --ta-ceu-500: #00a6f4;
 
-  /* o veu da gaveta e as duas sombras */
+  /* o icone dos cartoes de numero (Medicoes): o tom -500 sobre o mesmo tom a 10% */
+  --ta-ambar-500: #fe9a00; --ta-verde-500: #00c950;
+  --ta-ambar-500-10: rgba(254, 154, 0, 0.1); --ta-marca-10: rgba(70, 95, 255, 0.1); --ta-verde-500-10: rgba(0, 201, 80, 0.1);
+  /* o cabecalho de tabela dentro de cartao: o cinza do papel a 60% */
+  --ta-cabeca-tabela: rgba(249, 250, 251, 0.6);
+
+  /* o veu da gaveta e as sombras */
   --ta-veu: rgba(16, 24, 40, 0.5);
   --ta-sombra-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --ta-sombra-fio: 0 1px 2px rgba(0, 0, 0, 0.05);     /* o cartao de lista e o botao de seta da "Ticket List" da referencia */
   --ta-sombra-sm: 0 1px 3px rgba(16, 24, 40, 0.1), 0 1px 2px rgba(16, 24, 40, 0.06);
 
   /* letra: Outfit, com reserva de verdade (Trebuchet existe no Windows e no Mac) */
   --ta-fonte: Outfit, "Trebuchet MS", "Segoe UI", Arial, sans-serif;
   --ta-texto-12: 0.75rem; --ta-texto-14: 0.875rem; --ta-texto-16: 1rem; --ta-texto-18: 1.125rem;
+  --ta-texto-20: 1.25rem;                  /* a linha do titulo da pagina (a competencia, em Medicoes) */
   --ta-texto-24: 1.5rem; --ta-texto-36: 2.25rem;
   --ta-texto-logo: 1.2rem;                 /* o L do bloco da marca */
 
