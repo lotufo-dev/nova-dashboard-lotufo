@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 from html import escape
 
+from app import nome_obra
 from app import (arquivos, assinatura, auditoria, carta, cadastro_arquivos, certidoes, checklist, correio, db,
                  documentos, envio_reserva, espelhos, frc, leitura_pdf, medicoes, oficios, pdfs, tempo)
 from app import html_email, reajuste, siga
@@ -164,7 +165,7 @@ titulo = medicoes.titulo          # bloco 6: o titulo mora em `medicoes` (lista 
 
 
 def _obra(c: dict) -> str:
-    return c.get("nome_curto") or c.get("numero_instrumento") or ""
+    return nome_obra.curto(c)
 
 
 def _medicoes(conn, protocolo_id: int) -> list[dict]:

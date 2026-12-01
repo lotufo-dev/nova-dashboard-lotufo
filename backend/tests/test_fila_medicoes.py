@@ -265,11 +265,11 @@ def test_numeros_da_faixa(conn, cenario):
 def test_concluidas_e_obras_sem_medicao(conn, cenario):
     ids = cenario
     f = fila_medicoes.fila(conn, HOJE, MES)
-    assert f["concluidas"] == [{"contrato_id": ids["k"], "obra": "Obra K", "medicao_id": ids["k7"], "titulo": "7ª Medição",
+    assert f["concluidas"] == [{"contrato_id": ids["k"], "obra": "Obra K", "obra_numero": None, "medicao_id": ids["k7"], "titulo": "7ª Medição",
                                 "recebida_em": "2026-11-10"}]
     # a obra ativa sem medicao na competencia (a que so' tem medicao de 2024 tambem); a encerrada nao entra
-    assert f["sem_medicao"] == [{"contrato_id": ids["d"], "obra": "Obra D", "contratante": "SINFRA"},
-                                {"contrato_id": ids["x"], "obra": "Obra X", "contratante": "SINFRA"}]
+    assert f["sem_medicao"] == [{"contrato_id": ids["d"], "obra": "Obra D", "obra_numero": None, "contratante": "SINFRA"},
+                                {"contrato_id": ids["x"], "obra": "Obra X", "obra_numero": None, "contratante": "SINFRA"}]
     assert {o["obra"] for o in f["obras"]} >= {"Obra D", "Obra X"}
 
 

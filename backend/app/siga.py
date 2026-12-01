@@ -17,7 +17,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from app import auditoria, db, medicoes, tempo, texto
+from app import auditoria, db, medicoes, nome_obra, tempo, texto
 from app import avisos as registro_avisos
 from app.feriados import dia_util
 
@@ -599,8 +599,10 @@ def codigo_do_protocolo(conn, protocolo_id: int) -> str | None:
 
 
 def _obra(conn, contrato_id: int) -> str:
-    c = conn.execute("SELECT nome_curto, numero_instrumento FROM contratos WHERE id=?", (contrato_id,)).fetchone()
-    return (c["nome_curto"] or c["numero_instrumento"]) if c else ""
+    """A obra no NOME do processo, o texto gravado que o robo recebe e por onde `_obras_do_nome` acha a obra: o
+    `nome_curto`, nao o nome da tela (`nome_obra.curto`)."""
+    c = conn.execute(f"SELECT {nome_obra.COLUNAS} FROM contratos c WHERE c.id=?", (contrato_id,)).fetchone()
+    return nome_obra.curto(c) if c else ""
 
 
 def registrar_link_protocolo(conn, usuario_id, protocolo_id: int, codigo: str, numero: str | None) -> None:
@@ -1008,7 +1010,7 @@ def propostas_de_medicao(conn, processos: list) -> dict[int, dict]:
         if len(ms) == 1 and (p["id"], ms[0]["id"]) not in desfeitos:
             m = dict(ms[0])
             out[p["id"]] = {"id": m["id"], "contrato_id": m["contrato_id"], "titulo": medicoes.titulo(m),
-                            "obra": _obra(conn, m["contrato_id"]), "estado": m["estado"]}
+                            "obra": nome_obra.do_contrato(conn, m["contrato_id"]), "estado": m["estado"]}
     return out
 
 
@@ -1204,7 +1206,7 @@ def painel(conn, agora: datetime.datetime | None = None) -> dict:
     obras = medicoes._obras_com_contratante(conn)
     situacoes, manuais = _situacoes(conn), _manuais(conn)
     linhas = conn.execute(
-        "SELECT sp.*, c.nome_curto, c.numero_instrumento, m.numero AS m_numero, m.tipo AS m_tipo, "
+        f"SELECT sp.*, {nome_obra.COLUNAS}, m.numero AS m_numero, m.tipo AS m_tipo, "
         "m.estado AS m_estado, u.nome AS vinculado_por "
         "FROM siga_processos sp LEFT JOIN contratos c ON c.id=sp.contrato_id "
         "LEFT JOIN medicoes m ON m.id=sp.medicao_id LEFT JOIN usuarios u ON u.id=sp.medicao_vinculada_por "
@@ -1237,7 +1239,7 @@ def painel(conn, agora: datetime.datetime | None = None) -> dict:
         saida.append({
             "id": p["id"], "codigo": p["codigo"], "link": link_do_processo(p["codigo"]), "numero": p["numero"], "nome": p["nome"],
             "contrato_id": p["contrato_id"],
-            "obra": (p["nome_curto"] or p["numero_instrumento"]) if p["contrato_id"] else None,
+            **(nome_obra.campos(p) if p["contrato_id"] else {"obra": None, "obra_numero": None}),
             # o contratante da obra, como em Medicoes e em Obras ("SINFRA", "SUEF II"); processo sem obra nao tem
             "contratante": obra["contratante"] if obra else None, "orgao_sub": obra["orgao_sub"] if obra else None,
             "medicao_id": p["medicao_id"], "medicao_titulo": medicao_titulo,

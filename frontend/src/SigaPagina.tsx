@@ -6,7 +6,7 @@ import { contar } from "./formato";
 import { IconeLinkExterno, IconeSeta, IconeSiga, IconeVoltar } from "./icones";
 import LegendaCor, { type ItemLegenda } from "./LegendaCor";
 import { Link } from "./Link";
-import type { ObraLista } from "./listaObras";
+import { nomeDaObra, type ObraLista } from "./listaObras";
 import { FINAIS, tituloMedicao } from "./medicao";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { ir, trocarBusca, type Busca } from "./rota";
@@ -20,6 +20,7 @@ import type { Situacao } from "./situacao";
 import { fmtData, fmtDataHora, fmtHora } from "./tempo";
 import "./siga.css";
 import Falha from "./Falha";
+import NomeObra from "./NomeObra";
 
 // Tela SIGA (#329; redesenho #512; fundacao do redesenho na #767; um painel por categoria na #805): responde "onde
 // esta' cada processo e qual esta' parado ha' mais tempo". Duas paginas. A principal abre com a faixa de numeros
@@ -143,7 +144,7 @@ function Linha({ p, agora, robo, categoria, podeEditar = false, aoGravar }: {
         <span className="sg__nome">
           {p.obra && p.contrato_id !== null ? (
             <>
-              <Link className="sg__link" para={{ tela: "obra", id: p.contrato_id, aba: "ficha" }}>{p.obra}</Link>
+              <Link className="sg__link" para={{ tela: "obra", id: p.contrato_id, aba: "ficha" }}><NomeObra obra={p.obra} numero={p.obra_numero} /></Link>
               {" · "}
               {p.medicao_id !== null
                 ? <Link className="sg__link" para={{ tela: "medicao", obra: p.contrato_id, id: p.medicao_id }} secao="passo-5">{p.o_que_e}</Link>
@@ -422,7 +423,7 @@ function useObras(aberto: boolean, aoFalhar: (erro: string) => void) {
   useEffect(() => {
     if (!aberto || obras !== null) return;
     api<ObraLista[]>("/api/contratos")
-      .then(lista => setObras([...lista].sort((a, b) => (a.nome_curto || a.numero_instrumento).localeCompare(b.nome_curto || b.numero_instrumento))))
+      .then(lista => setObras([...lista].sort((a, b) => nomeDaObra(a).localeCompare(nomeDaObra(b), "pt-BR"))))
       .catch(e => { setObras([]); aoFalhar(mensagemDeErro(e)); });
   }, [aberto, obras, aoFalhar]);
   return obras ?? [];
@@ -463,7 +464,7 @@ function CamposCategoria({ id, valor, mudar, obras, aoFalhar, comRecebidas = fal
         <label className="campo__rotulo" htmlFor={`${id}-obra`}>Obra</label>
         <select id={`${id}-obra`} value={valor.obra} onChange={e => mudar({ ...valor, obra: e.target.value, medicao: "" })}>
           <option value="">Sem obra</option>
-          {obras.map(o => <option key={o.id} value={o.id}>{o.nome_curto || o.numero_instrumento}</option>)}
+          {obras.map(o => <option key={o.id} value={o.id}>{nomeDaObra(o)}</option>)}
         </select>
       </div>
       {valor.categoria === "medicoes" ? (

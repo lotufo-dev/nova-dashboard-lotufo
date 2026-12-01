@@ -11,6 +11,7 @@ import json
 import re
 from html import escape
 
+from app import nome_obra
 from app import (arquivos, assinatura, auditoria, carta, correio, db, dinheiro, envio_reserva, espelhos,
                  leitura_planilha_reajuste, medicoes, oficios, paineis, pdfs, prazos, reajuste, tempo, texto)
 from app import html_email
@@ -67,7 +68,7 @@ def _orgao(conn, c: dict) -> tuple[str, dict, dict]:
 
 
 def _obra(c: dict) -> str:
-    return c.get("nome_curto") or c.get("numero_instrumento") or ""
+    return nome_obra.curto(c)
 
 
 def _br(iso: str | None) -> str:

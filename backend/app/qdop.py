@@ -63,6 +63,7 @@ def linhas(conn, hoje: datetime.date | None = None) -> list[dict]:
         s = prazos.situacao(conn, c["id"], hoje)
         status = ("CONCLUÍDA" if v.get("encerramento_iniciado_em") or v["estado"] == "encerrado"
                   else "PARALISADA" if s["paralisacao"] or v["estado"] == "suspenso" else "EM ANDAMENTO")
+        # o QDOP e' arquivo que sai da empresa: leva o `nome_curto`, nao o nome da tela (`nome_obra`)
         out.append({"contrato_id": c["id"], "obra": v.get("nome_curto"),
                     "contratante": regras.get("nome_qdop") or c["orgao_nome"],
                     "tipo": regras.get("tipo_contratante") or "PÚBLICO",

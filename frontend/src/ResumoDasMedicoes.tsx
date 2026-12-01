@@ -19,6 +19,7 @@ import { fmtDataHora, fmtMesExtenso } from "./tempo";
 import TempoParado from "./TempoParado";
 import Variacao from "./Variacao";
 import "./resumoDasMedicoes.css";
+import NomeObra from "./NomeObra";
 
 export type { RespostaResumo } from "./resumoEtapas";
 
@@ -128,7 +129,7 @@ function PlanilhaAEnviar({ d, ir }: { d: RespostaResumo; ir: Ir }) {
       <ul className="rdm-itens">
         {linhas.map(l => (
           <li key={l.medicao_id}>
-            <span className="rdm-itens__obra">{l.obra}</span>
+            <span className="rdm-itens__obra"><NomeObra obra={l.obra} numero={l.obra_numero} /></span>
             <Link className="link" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{l.titulo}</Link>
             {l.parada && <TempoParado parada={l.parada} frase />}
           </li>
@@ -151,7 +152,7 @@ function SemMedicaoNoMes({ d, ir }: { d: RespostaResumo; ir: Ir }) {
       <ul className="rdm-itens">
         {d.sem_medicao.map(o => (
           <li key={o.contrato_id}>
-            <Link className="rdm-itens__obra" para={{ tela: "obra", id: o.contrato_id, aba: "medicoes" }} ir={ir}>{o.obra}</Link>
+            <Link className="rdm-itens__obra" para={{ tela: "obra", id: o.contrato_id, aba: "medicoes" }} ir={ir}><NomeObra obra={o.obra} numero={o.obra_numero} /></Link>
             {o.ultima ? (
               <span className="rdm-itens__apoio">
                 última em{" "}

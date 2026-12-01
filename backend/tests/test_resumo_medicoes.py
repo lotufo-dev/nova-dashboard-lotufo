@@ -427,7 +427,7 @@ def test_obras_sem_medicao_no_mes(conn, cenario):
     ids = cenario
     r = resumo_medicoes.resumo(conn, HOJE, mes=MES)
     # so' a prevista nao conta; a suspensa e a sem fluxo de medicao no cadastro ficam fora
-    assert r["sem_medicao"] == [{"contrato_id": ids["parada"], "obra": "Obra Parada", "contratante": "SINFRA",
+    assert r["sem_medicao"] == [{"contrato_id": ids["parada"], "obra": "Obra Parada", "obra_numero": None, "contratante": "SINFRA",
                                  "ultima": {"medicao_id": ids["x5"], "titulo": "5ª Medição", "competencia": "2026-09",
                                             "etapa": "protocolado"}}]
     # em encerramento e sem medicao na competencia: fora

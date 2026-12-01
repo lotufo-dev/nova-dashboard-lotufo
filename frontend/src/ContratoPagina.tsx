@@ -20,10 +20,11 @@ import Selo from "./Selo";
 import { situacaoDoNivel } from "./situacao";
 import "./obra.css";
 import Falha from "./Falha";
+import NomeObra from "./NomeObra";
 
 // Bloco 6 (spec §10.3): cabecalho da obra, montado no servidor (`contratos.cabecalho`).
 type Cabecalho = {
-  id: number; obra: string; orgao: string; instrumento: string;
+  id: number; obra: string; obra_numero?: string | null; orgao: string; instrumento: string;
   // #805: a sigla do contratante e a chave da pagina dele, para o caminho "Obras › contratante › obra"
   contratante?: string | null; contratante_chave?: string | null;
   percentual_lotufo_bp: number;
@@ -158,7 +159,7 @@ export default function ContratoPagina({ contratoId, usuario, aba, origem, busca
           </div>
         </div>
         <div className="topbar__linha topbar__linha--quebra">
-          <h1 className="topbar__titulo topbar__titulo--grande" title={c?.obra}>{c ? c.obra : "Obra"}</h1>
+          <h1 className="topbar__titulo topbar__titulo--grande" title={c?.obra}>{c ? <NomeObra obra={c.obra} numero={c.obra_numero} /> : "Obra"}</h1>
           {c && c.status !== "ativo" && <Selo situacao={situacaoDoNivel(STATUS[c.status]?.classe)}>{STATUS[c.status]?.rotulo ?? c.status}</Selo>}
           {/* a base dos numeros do resumo entra uma vez, aqui: a cota da Lotufo, so' onde ela nao tem 100% */}
           {c && <p className="topbar__meta topbar__meta--obra">{[c.orgao, `Contrato ${c.instrumento}`, cotaDaObra(c)].filter(Boolean).join(" · ")}</p>}

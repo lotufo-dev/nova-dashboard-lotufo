@@ -1360,6 +1360,9 @@ a.resumo__rotulo:hover { color: var(--cor-menu-realce); }
 /* N05-08: sublinhado fino em --linha-forte para se ler como o mesmo link da obra em outros cartoes; vira --acento no hover */
 .nome-link { font-weight: 600; color: var(--cor-tinta); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: var(--cor-borda-controle); }
 .nome-link:hover { color: var(--cor-menu-realce); text-decoration-color: var(--cor-tinta); }
+/* O numero do contrato que abre o nome da obra (`NomeObra`, decisao do dono de 30/11/2026): em cinza e em peso normal,
+   para o tipo e o nome ficarem com o destaque de quem os cerca (link, titulo, celula) */
+.nome-obra__numero { color: var(--cor-texto-terciario); font-weight: var(--peso-normal); font-variant-numeric: tabular-nums; }
 /* `.alerta` como ancora (lista de pendencias): a base de botao nao alcanca <a>. */
 a.alerta { text-decoration: none; color: var(--cor-tinta); }
 a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }

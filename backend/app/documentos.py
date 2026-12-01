@@ -18,6 +18,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
+from app import nome_obra
 from app import (arquivos, auditoria, certidoes, contratos, db, entidades, feriados, garantias, leitura_certidao,
                  leitura_pdf, tempo, texto)
 
@@ -455,8 +456,7 @@ def _cobre_execucao(conn, contrato_id: int, g: dict | None) -> dict:
 def painel(conn, hoje: datetime.date | None = None) -> dict:
     hoje = hoje or tempo.hoje_local()
     cert, _, regs, obras_de = _exigidos_ativos(conn)
-    nomes = {r["id"]: r["nome_curto"] or r["numero_instrumento"]
-             for r in conn.execute("SELECT id, nome_curto, numero_instrumento FROM contratos")}
+    nomes = {r["id"]: nome_obra.campos(r) for r in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c")}
     tipos = [tipo_por_chave(conn, k) for k in TIPOS]
     com_docs = {r[0] for r in conn.execute(
         "SELECT entidade_id FROM certidoes UNION SELECT entidade_id FROM regularidades")}
@@ -486,7 +486,7 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
                            "renovar": r is not None, "proximo_protocolo": r["proximo_protocolo"] if r else None})
         tem_reg = e["id"] in regs or regularidade_vigente(conn, e["id"]) is not None
         # A7 (mapa de 2026-09-28): as obras ativas que exigem a empresa, para saber de quem e' a certidao.
-        obras = sorted(({"contrato_id": cid, "obra": nomes[cid]} for cid in obras_de.get(e["id"], [])),
+        obras = sorted(({"contrato_id": cid, **nomes[cid]} for cid in obras_de.get(e["id"], [])),
                        key=lambda o: o["obra"])
         empresas.append({"entidade_id": e["id"], "entidade": _nome(e), "cnpj": e["cnpj"], "papel": e["papel"],
                          "certidoes": linhas, "regularidade_exigida": e["id"] in regs,
@@ -500,9 +500,10 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
     # Issue #65: garantia (com validade) por contrato ativo, junto das certidoes.
     obras = []
     for r in conn.execute("SELECT c.id, c.entidade_id, c.orgao, c.cno, c.art, o.familia, o.regras FROM contratos c "
-                          "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado='ativo' ORDER BY c.nome_curto, c.id"):
+                          "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado='ativo' "
+                          f"ORDER BY {nome_obra.SQL_OBRA}, c.id"):
         g = garantias.garantia(conn, r["id"], hoje)
-        obras.append({"contrato_id": r["id"], "obra": nomes[r["id"]], "entidade_id": contratos.entidade_de(r),
+        obras.append({"contrato_id": r["id"], **nomes[r["id"]], "entidade_id": contratos.entidade_de(r),
                       "orgao": FAMILIAS.get(r["familia"]) or (r["orgao"] or "").strip() or "Sem órgão",
                       # #651: o mesmo padrao do QDOP (sem a chave no cadastro, publico)
                       "tipo_contratante": json.loads(r["regras"] or "{}").get("tipo_contratante") or "PÚBLICO",

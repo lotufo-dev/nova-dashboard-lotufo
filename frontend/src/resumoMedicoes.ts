@@ -14,7 +14,7 @@ export type SerieObra = {
   ultima: { numero: number; competencia: string } | null;   // competencia AAAA-MM
 };
 export type ObraResumo = {
-  contrato_id: number; obra: string; contratante: string; orgao_sub: string | null; aberta: boolean;
+  contrato_id: number; obra: string; obra_numero?: string | null; contratante: string; orgao_sub: string | null; aberta: boolean;
   prevista_id: number | null;   // a prevista mais antiga de qualquer serie (a da aba Sem medicao aberta, #154)
   // #151: cada serie no seu bloco; o `prevista_id` e a `ultima` de fora sao os da aba Sem medicao aberta
   execucao: SerieObra;
@@ -46,12 +46,12 @@ export type PassoQuadro = {
 };
 /** Uma obra no quadro: os passos que ela tem, as medições da competência e o pedido e o aprovado somados. Sem medição, `iniciar`. */
 export type LinhaQuadro = {
-  contrato_id: number; obra: string; contratante: string; orgao_sub: string | null; medicoes: { id: number; titulo: string }[];
+  contrato_id: number; obra: string; obra_numero?: string | null; contratante: string; orgao_sub: string | null; medicoes: { id: number; titulo: string }[];
   passos: PassoQuadro[]; iniciar: boolean; pedido_centavos: number | null; aprovado_centavos: number | null;
 };
 /** Medição aberta de uma competência anterior à do quadro. */
 export type LinhaAnterior = {
-  contrato_id: number; obra: string; medicao_id: number; titulo: string; numero: number; competencia: string;
+  contrato_id: number; obra: string; obra_numero?: string | null; medicao_id: number; titulo: string; numero: number; competencia: string;
   passo: { numero: number; nome: string };
 };
 export type ResumoMedicoes = {

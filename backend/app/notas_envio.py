@@ -11,6 +11,7 @@ from email import policy
 from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 
+from app import nome_obra
 from app import arquivos, auditoria, certidoes, db, documentos, frc, medicoes, notas, oficios, protocolo, tempo, texto
 
 log = logging.getLogger(__name__)
@@ -335,7 +336,7 @@ def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: i
     ids = sorted(m["id"] for m in ms)
     emitida = max((m["desde"] for m in ms if m.get("desde")), default=None)
     return {"chave": f"c{c['id']}:" + "-".join(f"m{i}" for i in ids), "contrato_id": c["id"],
-            "obra": c.get("nome_curto") or c.get("numero_instrumento"), "orgao": _grupo(familia, o),
+            **nome_obra.campos(c), "orgao": _grupo(familia, o),
             "orgao_sub": SUB_SINFRA.get(o["chave"]) if familia == "sinfra" else None, "familia": familia,
             "grupo": _grupo(familia, o), "a_pedido": o["chave"] == "pref-cuiaba", "medicao_ids": ids,
             "descricao": _descricao(ms), "notas": nfs, "espera": esperas[0] if esperas else None,
@@ -768,7 +769,7 @@ def _ultimo_protocolo(conn, medicao_id: int):
 def aguardando_pagamento(conn) -> list[dict]:
     out = []
     for r in conn.execute(
-            "SELECT m.*, c.nome_curto, c.numero_instrumento, o.familia, o.chave AS orgao_chave, o.nome AS orgao_nome "
+            f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, o.chave AS orgao_chave, o.nome AS orgao_nome "
             "FROM medicoes m JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "WHERE m.estado='protocolada'"):
         p = _protocolo_enviado(conn, r["id"])
@@ -781,7 +782,7 @@ def aguardando_pagamento(conn) -> list[dict]:
             enviada = mp["data"][:10] if mp else None
         numero = (p["numero_orgao"] if p else None) or (mp["numero_processo"] if mp else None)
         out.append({"medicao_id": r["id"], "contrato_id": r["contrato_id"],
-                    "obra": r["nome_curto"] or r["numero_instrumento"],
+                    **nome_obra.campos(r),
                     "orgao": _grupo(r["familia"], {"chave": r["orgao_chave"], "nome": r["orgao_nome"]})
                     if r["familia"] else None,
                     "descricao": medicoes.titulo(r).replace("Medição", "medição"),

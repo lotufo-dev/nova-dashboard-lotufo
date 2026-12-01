@@ -125,6 +125,34 @@ def test_contrato_sem_copia_extras_continua_igual_depois_da_migracao_037(conn):
     assert r["contratos"] == {"criados": [], "alterados": [], "iguais": 1}
 
 
+def test_nome_de_exibicao_da_obra_grava_audita_some_sem_a_chave_e_o_ensaio_nao_grava(conn):
+    """`numero_curto` e `nome_exibicao` (migracao 101, `app.nome_obra`): gravados ao lado do `nome_curto`, que nao
+    muda; sem as chaves no arquivo, voltam a nulo e a tela mostra o `nome_curto` de novo."""
+    def gravado():
+        return tuple(conn.execute("SELECT nome_curto, numero_curto, nome_exibicao FROM contratos").fetchone())
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato()]))
+    assert gravado() == ("MT-402", None, None)
+    com = _cad(contratos=[_contrato(numero_curto="019/2024", nome_exibicao="Rodovia MT-402")])
+    ensaio = cadastro_aplicar.aplicar(conn, 1, com, ensaio=True)
+    assert ensaio["contratos"]["alterados"] == ["MT-402"] and gravado() == ("MT-402", None, None)
+    r = cadastro_aplicar.aplicar(conn, 1, com)
+    assert r["contratos"] == {"criados": [], "alterados": ["MT-402"], "iguais": 0}
+    assert gravado() == ("MT-402", "019/2024", "Rodovia MT-402")
+    a = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='cadastro.contrato' ORDER BY id DESC LIMIT 1").fetchone()
+    assert json.loads(a["antes"]) == {"numero_curto": None, "nome_exibicao": None}
+    assert json.loads(a["depois"]) == {"numero_curto": "019/2024", "nome_exibicao": "Rodovia MT-402"}
+    assert cadastro_aplicar.aplicar(conn, 1, com)["contratos"] == {"criados": [], "alterados": [], "iguais": 1}
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato()]))
+    assert gravado() == ("MT-402", None, None)
+
+
+def test_contrato_novo_ja_nasce_com_o_nome_de_exibicao(conn):
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(numero_curto="019/2024", nome_exibicao="Rodovia MT-402")]))
+    from app import nome_obra
+    c = conn.execute("SELECT * FROM contratos").fetchone()
+    assert nome_obra.campos(c) == {"obra": "019/2024 · Rodovia MT-402", "obra_numero": "019/2024"}
+
+
 def test_passos_medicao_do_contrato_grava_a_lista_e_sem_a_chave_fica_nulo(conn):
     # issue #660: sem a chave, NULL (vale a familia do orgao) e o contrato continua igual; a lista vazia e' gravada
     def gravado():

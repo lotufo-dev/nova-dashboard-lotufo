@@ -910,8 +910,34 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
             falha("centro_custo_empresa_rm", "use o código do centro de custo do RM entre aspas (ex.: '9.005.001')")
         else:
             c["centro_custo_empresa_rm"] = cce.strip()
+    c["numero_curto"], c["nome_exibicao"] = _nome_de_exibicao(bruto, falha)
     c["custo"] = _custo(bruto.get("custo"), falha)
     return c
+
+
+def _nome_de_exibicao(bruto: dict, falha) -> tuple[str | None, str | None]:
+    """O nome com que a obra aparece nas telas (`app.nome_obra`, decisao do dono de 30/11/2026): `numero_curto`
+    ("082/2025") e `nome_exibicao` ("Rodovia MT-388"), os dois juntos ou nenhum. Sem eles a tela mostra o
+    `nome_curto`. O numero vem escrito, nao derivado do instrumento: o formato do instrumento muda de orgao para
+    orgao. O ponto do meio e' o separador das duas partes na tela e nao entra em nenhuma."""
+    lidos = {}
+    for campo in ("numero_curto", "nome_exibicao"):
+        v = bruto.get(campo)
+        if v is None:
+            lidos[campo] = None
+        elif not isinstance(v, str) or not v.strip():
+            falha(campo, "use um texto entre aspas" + (" (ex.: '082/2025')" if campo == "numero_curto" else ""))
+            return None, None
+        elif "·" in v:
+            falha(campo, "sem o ponto do meio (·): ele separa o número do nome na tela")
+            return None, None
+        else:
+            lidos[campo] = " ".join(v.split())
+    if (lidos["numero_curto"] is None) != (lidos["nome_exibicao"] is None):
+        falta = "nome_exibicao" if lidos["nome_exibicao"] is None else "numero_curto"
+        falha(falta, "numero_curto e nome_exibicao vão juntos: a obra aparece como 'número · nome'")
+        return None, None
+    return lidos["numero_curto"], lidos["nome_exibicao"]
 
 
 def _centros_da_empresa(contratos: list[dict], ents: list[dict], erros: list[str]) -> None:
@@ -1234,6 +1260,10 @@ def preparar(raiz: Path) -> dict:
         valores = [c[campo] for c in contratos if c[campo]]
         if len(set(valores)) != len(valores):
             erros.append(f"contratos: {campo} repetido")
+    # duas obras com o mesmo nome na tela nao se distinguem em lista nenhuma
+    exibidos = [(c["numero_curto"], c["nome_exibicao"]) for c in contratos if c["numero_curto"]]
+    for numero, nome in sorted({x for x in exibidos if exibidos.count(x) > 1}):
+        erros.append(f"contratos: numero_curto e nome_exibicao repetidos: {numero} · {nome}")
     _centros_da_empresa(contratos, ents, erros)
 
     geral = _geral(raiz, erros)

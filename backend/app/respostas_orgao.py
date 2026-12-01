@@ -12,6 +12,7 @@ hora, assunto, trecho inicial (ate' 500 caracteres) e nomes dos anexos. O corpo 
 import json
 import logging
 
+from app import nome_obra
 from app import auditoria, correio, db, graph, siga
 
 log = logging.getLogger("app.respostas_orgao")
@@ -45,15 +46,15 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
     from app import medicoes
     saida = []
     for r in conn.execute(
-            "SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, c.nome_curto, c.orgao AS orgao_texto, o.familia, "
-            "o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em "
+            f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
+            "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em "
             "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id JOIN medicoes m ON m.id=r.medicao_id "
             "JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "WHERE e.usuario_id=? AND r.vista_em IS NULL GROUP BY r.medicao_id "
             "ORDER BY MAX(r.recebida_em) DESC, MAX(r.id) DESC", (usuario_id,)):
         orgao, _ = medicoes.contratante(r["familia"], r["chave"], r["nome"], r["orgao_texto"])
         saida.append({"medicao_id": r["medicao_id"], "contrato_id": r["contrato_id"], "orgao": orgao,
-                      "obra": r["nome_curto"], "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
+                      **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
                       "ate": r["ate"], "recebida_em": r["recebida_em"]})
     return saida
 

@@ -22,6 +22,7 @@ import datetime
 import json
 from decimal import Decimal
 
+from app import nome_obra
 from app import contratos, cronograma, db, dinheiro, medicao_grupos, tempo
 from app.cadastro_arquivos import _dentro_do_prefixo, _segmentos
 from app.diretoria import FORA as ESTADOS_FORA   # fora do medido: o mesmo recorte da Carteira
@@ -78,12 +79,12 @@ def _conferir_centros(conn, c) -> None:
     if c["coligada_rm"] is None or not meus:
         return
     choques = []
-    for o in conn.execute(f"SELECT c.id, c.nome_curto, c.numero_instrumento, c.centro_custo_rm, "
+    for o in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS}, c.centro_custo_rm, "
                           f"c.centros_custo_anteriores_rm {_OBRA} AND c.id<>? AND e.coligada_rm=? ORDER BY c.id",
                           (c["id"], c["coligada_rm"])):
         comuns = meus & set(_centros(o))
         if comuns:
-            choques.append(f"{', '.join(sorted(comuns))} na obra {o['nome_curto'] or o['numero_instrumento']}")
+            choques.append(f"{', '.join(sorted(comuns))} na obra {nome_obra.exibicao(o)}")
     if choques:
         raise CentroDisputado("O centro de custo desta obra também está em outra obra com cadastro de custo ("
                               + "; ".join(choques) + "). Corrija o cadastro para cada centro ficar numa obra só.")
@@ -297,6 +298,6 @@ def _custo_da_obra(conn, contrato_id: int) -> dict:
     acumulado = {k: sum(x[k] for x in linhas) for k in ("medido_centavos", "apontado_centavos", "rateado_centavos",
                                                          "custo_centavos", "diferenca_centavos")}
     acumulado["previsto_centavos"] = sum(x["previsto_centavos"] or 0 for x in linhas)
-    return {"contrato_id": contrato_id, "obra": c["nome_curto"] or c["numero_instrumento"], "grupos": nomes,
+    return {"contrato_id": contrato_id, **nome_obra.campos(c), "grupos": nomes,
             "linhas": linhas, "acumulado": acumulado, "itens_chave": _itens_chave(grupos, linhas, medido),
             "rm": _sincronizacao(conn)}

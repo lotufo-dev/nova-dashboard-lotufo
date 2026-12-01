@@ -19,6 +19,7 @@ import datetime
 import json
 import math
 
+from app import nome_obra
 from app import (avisos as _av, cobranca_orgao, conciliacao, contratos, medicoes, paineis, qdop, reajuste,
                  sincronizacao_rm, tempo)
 
@@ -62,7 +63,7 @@ def _medicoes(conn) -> list[dict]:
     passos_de = medicoes.passos_das_medicoes(conn)
     return [{**dict(r), "sem_protocolo": medicoes.recebe_sem_protocolo(r["estado"], passos_de(r))} for r in conn.execute(
         "SELECT m.*, c.percentual_direito_bp AS pct, c.orgao_id, c.estado AS contrato_estado, "
-        "COALESCE(c.nome_curto, c.numero_instrumento) AS obra, o.nome AS orgao_nome, o.familia AS orgao_familia, "
+        f"{nome_obra.SQL}, o.nome AS orgao_nome, o.familia AS orgao_familia, "
         f"o.chave AS orgao_chave, {sincronizacao_rm.SQL_DATADA_PELO_REPASSE} AS recebida_pelo_repasse, "
         "(SELECT MIN(mp.data) FROM medicao_protocolos mp WHERE mp.medicao_id=m.id AND mp.etapa='nota' AND mp.desfeita_em IS NULL) AS protocolo_em "
         "FROM medicoes m JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id")]
@@ -131,8 +132,8 @@ def esperada(m: dict, prazos: dict[str, int]) -> datetime.date | None:
 def _mapa_contratos(conn) -> tuple[dict, dict, dict]:
     """Os contratos com a coligada da entidade, e os indices para achar a obra de uma nota do RM sem medicao:
     por (coligada, centro de custo, atual ou anterior) e, para consorcio sem centro, so' pela coligada."""
-    contr = {r["id"]: dict(r) for r in conn.execute("""
-        SELECT c.id, c.percentual_direito_bp pct, c.orgao_id, c.estado, COALESCE(c.nome_curto, c.numero_instrumento) obra,
+    contr = {r["id"]: dict(r) for r in conn.execute(f"""
+        SELECT c.id, c.percentual_direito_bp pct, c.orgao_id, c.estado, {nome_obra.SQL},
                c.centro_custo_rm, c.centros_custo_anteriores_rm, e.coligada_rm col, o.nome orgao_nome,
                o.familia orgao_familia, o.chave orgao_chave
         FROM contratos c JOIN entidades e ON e.id=COALESCE(c.entidade_id, 1) LEFT JOIN orgaos o ON o.id=c.orgao_id""")}
@@ -301,7 +302,7 @@ def _notas_em_aberto(conn, preteridas=frozenset()) -> list[dict]:
                     "valor_atestado_centavos": None, "valor_protocolado_centavos": falta, "pct": c["pct"],
                     "protocolo_em": n["emissao"], "orgao_id": c["orgao_id"], "orgao_nome": c["orgao_nome"],
                     "orgao_familia": c["orgao_familia"], "orgao_chave": c["orgao_chave"],
-                    "obra": c["obra"], "contrato_id": c["id"], "contrato_estado": c["estado"],
+                    **nome_obra.repassar(c), "contrato_id": c["id"], "contrato_estado": c["estado"],
                     "competencia": None, "recebida_em": None, "nota_id": n["id"],
                     # para `marcar_a_parte`: a competencia da medicao (fechada) a que a nota esta' ligada
                     "competencia_da_medicao": min((r["competencia"] for r in ligadas), default=None)})
@@ -597,11 +598,12 @@ def _reajustes_sem_apostilamento(conn) -> dict:
     convertido uma vez, como a carteira (arredondamento unico). Obra sem nenhuma nao aparece. As competencias de uma
     obra sao os meses (a mesma competencia em duas datas-base conta uma vez)."""
     obras = []
-    for c in conn.execute("SELECT id, COALESCE(nome_curto, numero_instrumento) obra, percentual_direito_bp pct "
-                          "FROM contratos WHERE estado<>'rescindido'"):
+    for c in conn.execute(f"SELECT c.id, {nome_obra.SQL}, c.percentual_direito_bp pct "
+                          "FROM contratos c WHERE c.estado<>'rescindido'"):
         xs = _esperando_apostilamento(conn, c["id"])
         if xs:
-            obras.append({"contrato_id": c["id"], "obra": c["obra"], "competencias": len({x["competencia"] for x in xs}),
+            obras.append({"contrato_id": c["id"], **nome_obra.repassar(c),
+                          "competencias": len({x["competencia"] for x in xs}),
                           "valor_centavos": contratos.cota(sum(x["medido_nao_recebido_centavos"] or 0 for x in xs),
                                                            c["pct"]) or 0})
     obras.sort(key=lambda o: (-o["valor_centavos"], o["obra"]))
@@ -683,7 +685,9 @@ def _obras(conn, ms: list[dict], hoje: datetime.date, avisos: list[dict], cache:
         motivos = [{"tipo": a["tipo"], "nivel": a["nivel"], "dias": a["dias"], "valor_centavos": a["valor_centavos"],
                     "texto": a["mensagem"][len(prefixo):] if prefixo and a["mensagem"].startswith(prefixo) else a["mensagem"]}
                    for a in av]
-        out.append({**linha, **_a_precos_iniciais(conn, linha, medido.get(linha["contrato_id"], 0), cache), "farol": farol,
+        # a linha do `qdop.linhas` traz o `nome_curto` (e' a do arquivo exportado); a tela mostra o nome de `nome_obra`
+        out.append({**linha, **nome_obra.campos(_vigente(conn, linha["contrato_id"], cache)),
+                    **_a_precos_iniciais(conn, linha, medido.get(linha["contrato_id"], 0), cache), "farol": farol,
                     "motivo": "; ".join(a["mensagem"] for a in av), "motivos": motivos})
     return out
 

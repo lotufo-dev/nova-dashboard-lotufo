@@ -1125,7 +1125,7 @@ def test_consorcio_avisa_quando_as_notas_da_empresa_ligadas_nao_somam_a_cota_da_
     velha = medir(c, k, 7, "2024-12", "protocolada", 400_001, aprovado=400_001, protocolo="2025-01-10")
     nota(c, 1, [velha], coligada=EMPRESA, centro="5.001.001")                   # competencia fora dos anos da pagina
     f = fechamento.fechamento(c)
-    obra = {"contrato_id": k, "obra": "Obra Consórcio", "tipo": "execucao"}
+    obra = {"contrato_id": k, "obra": "002/2025 · Pavimentação Obra Consórcio", "obra_numero": "002/2025", "tipo": "execucao"}
     esperado = [
         {**obra, "medicao_id": falta, "medicao_numero": 1, "competencia": "2026-03", "notas_centavos": 700_001,
          "cota_centavos": 1_000_001, "diferenca_centavos": -300_000},
@@ -1319,7 +1319,7 @@ def test_consorcio_avisa_o_par_misto_execucao_e_reajuste_contando_por_notas_dife
     a = medir(c, p, 9, "2026-09", "protocolada", 500_001, aprovado=500_001, protocolo="2026-09-28")
     nota(c, 500_001, [a], coligada=EMPRESA)                              # obra propria: fora
     f = fechamento.fechamento(c)
-    obra = {"contrato_id": k, "obra": "Obra Consórcio"}
+    obra = {"contrato_id": k, "obra": "002/2025 · Pavimentação Obra Consórcio", "obra_numero": "002/2025"}
     esperado = [
         {**obra, "medicao_id": e1, "medicao_numero": 1, "tipo": "execucao", "competencia": "2026-03",
          "par_medicao_id": r1, "par_tipo": "reajuste"},
