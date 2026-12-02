@@ -79,7 +79,7 @@ describe("Página da medição: falhas na conferência da revisão (cartão real
     apiForm.mockImplementation(async () => { versoes = [V1, V2]; return { ok: true }; });
     pagina();
     await screen.findByRole("button", { name: "Gerar o espelho sem o boletim" });
-    fireEvent.click(screen.getByRole("button", { name: /^Pediu revisão/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar pedido de revisão" }));
     preencherRevisao();
     expect(await screen.findByText("Revisão registrada.")).toBeTruthy();
     expect(apiForm.mock.calls[0][0]).toBe("/api/medicoes/5/planilhas");
@@ -97,7 +97,7 @@ describe("Página da medição: falhas na conferência da revisão (cartão real
     });
     const { container } = pagina();
     await screen.findByRole("button", { name: "Gerar o espelho sem o boletim" });
-    fireEvent.click(screen.getByRole("button", { name: /^Pediu revisão/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar pedido de revisão" }));
     preencherRevisao();
     expect(await screen.findByText("Revisão registrada.")).toBeTruthy();
     const barra = screen.getByRole("navigation", { name: "Passos da medição" });
@@ -140,15 +140,15 @@ describe("Página da medição: falhas na conferência da revisão (cartão real
     apiForm.mockImplementation(async () => ({ ok: true })); // a releitura devolve o mesmo (sem revisão pendente)
     pagina();
     await screen.findByRole("button", { name: "Gerar o espelho sem o boletim" });
-    fireEvent.click(screen.getByRole("button", { name: /^Pediu revisão/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar pedido de revisão" }));
     preencherRevisao();
     expect(await screen.findByText(/Não foi possível conferir a planilha\/carta\./)).toBeTruthy();
     expect(semBoletim()).toBeNull();
     // a conferencia antiga foi descartada ao gravar (gate Sol, PR #553): sem leitura certa, nada de outra revisao
-    expect(screen.queryByRole("button", { name: /^Pediu revisão/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Registrar pedido de revisão" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
     await waitFor(() => expect(screen.queryByText(/Não foi possível conferir/)).toBeNull());
     expect(await screen.findByRole("button", { name: "Gerar o espelho sem o boletim" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /^Pediu revisão/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Registrar pedido de revisão" })).toBeTruthy();
   });
 });

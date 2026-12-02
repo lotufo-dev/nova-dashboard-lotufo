@@ -85,22 +85,19 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     await screen.findByRole("heading", { name: "Envio da nota", level: 2 });
     expect(container.querySelectorAll(".med-passo")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Voltar ao passo atual" })).toBeNull();
-    // 100% da Lotufo: o cabecalho nao fala de cota nem de "valores cheios"
-    expect(container.querySelector(".med-meta")!.textContent).not.toMatch(/cota|valores cheios/);
     const trilho = screen.getByRole("navigation", { name: "Passos da medição" });
     expect(trilho.querySelector("[aria-current='step']")!.textContent).toContain("Envio da nota");
     fireEvent.click(within(trilho).getByRole("button", { name: /Passo 2: Notas/ }));
     expect(screen.getByRole("heading", { name: "Notas", level: 2 })).toBeTruthy();
     expect(container.querySelectorAll(".med-passo")).toHaveLength(1);
-    expect(screen.getByText(/Você está vendo o passo 2, já feito/)).toBeTruthy();
+    expect(screen.getByText("Você está vendo Notas, passo já feito.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Voltar ao passo atual" }));
     expect(screen.getByRole("heading", { name: "Envio da nota", level: 2 })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Voltar ao passo atual" })).toBeNull();
-    // etapa que ainda não começou: abre, so' com o selo de que libera depois (o corpo nao repete)
-    fireEvent.click(within(trilho).getByRole("button", { name: /Passo 4: Pagamento/ }));
-    expect(screen.getByRole("button", { name: "Voltar ao passo atual" })).toBeTruthy();
-    expect(screen.getByText("Libera depois do passo 3")).toBeTruthy();
-    expect(screen.queryByText("Libera depois do passo 3.")).toBeNull();
+    // #925: o passo que ainda não começou não abre; o Pagamento é o último, só para leitura
+    const pagamento = within(trilho).getByRole("button", { name: /Passo 4: Pagamento/ }) as HTMLButtonElement;
+    expect(pagamento.disabled).toBe(true);
+    expect(pagamento.closest("li")!.className).toContain("ta-medp__passo--leitura");
   });
 
   it("a âncora #etapa-N abre a etapa; as âncoras antigas (#notas) abrem a etapa 3", async () => {
@@ -134,48 +131,48 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     expect(document.querySelector(".med-trilha")).toBeNull();
   });
 
-  it("vindo de uma tela que não está no caminho (a fila de Medições), a página mostra o “← Medições” com os filtros", async () => {
-    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }] });
-    const { unmount } = render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario}
-      origem={{ tela: "medicoes", href: "/medicoes/quadro?mes=2026-09" }} />);
-    await screen.findByRole("navigation", { name: "Passos da medição" });
-    const voltar = document.querySelector<HTMLAnchorElement>(".med-trilha .topbar__trilha > a.btn--voltar")!;
-    expect([voltar.textContent!.trim(), voltar.getAttribute("href")]).toEqual(["Medições", "/medicoes/quadro?mes=2026-09"]);
-    unmount();
-    // de Obras ou da página do contratante o trecho do caminho já volta: sem botão
-    render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={{ tela: "obras", href: "/obras/todas?q=hosp" }} />);
-    await screen.findByRole("navigation", { name: "Passos da medição" });
+  it("#925: o caminho no alto é Obras › contratante › obra › medição, e o nome da obra leva à obra", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }],
+      "/api/contratos/1/cabecalho": { obra: "082/2025 · Hospital", obra_numero: "082/2025", orgao: "SES", instrumento: "CT 1/2026",
+        percentual_lotufo_bp: 10000, contratante: "SES-MT", contratante_chave: "ses-mt" } });
+    render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={{ tela: "medicoes", href: "/medicoes" }} />);
+    const caminho = await screen.findByRole("navigation", { name: "Caminho" });
+    await waitFor(() => expect(within(caminho).getByRole("link", { name: "082/2025 · Hospital" })).toBeTruthy());
+    expect(within(caminho).getAllByRole("listitem").map(li => li.textContent)).toEqual(["Obras", "SES-MT", "082/2025 · Hospital", "23ª medição"]);
+    expect(within(caminho).getByRole("link", { name: "082/2025 · Hospital" }).getAttribute("href")).toBe("/obras/1/medicoes");
+    expect(within(caminho).getByRole("link", { name: "SES-MT" }).getAttribute("href")).toBe("/obras/contratante/ses-mt");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("23ª medição · competência setembro de 2026");
+    // a página não desenha mais o "← origem": o caminho volta
     expect(document.querySelector(".med-trilha")).toBeNull();
   });
 
-  it("título “Nª Medição + Reajuste”, o total somado no alto, o Resumo em faixa e a Linha do tempo ao lado", async () => {
+  it("#925: no par, o título é “Nª medição e reajuste” e o Resumo soma o pedido; a Linha do tempo fica ao lado", async () => {
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", valor_protocolado_centavos: 50000 };
     responder({ "/api/contratos/1/medicoes": [MEDICAO, REAJ] });
     pagina();
-    expect(await screen.findByRole("heading", { name: "Hospital", level: 1 })).toBeTruthy();
-    // #722: o Resumo sobe para a faixa logo abaixo da identificacao; ao lado do passo fica so' a Linha do tempo
-    const resumo = screen.getByRole("region", { name: "Resumo da medição" });
-    expect(within(resumo).getByText("Reajuste").closest("div")!.textContent).toContain("500,00");
-    expect(within(screen.getByRole("complementary")).getByRole("region", { name: "Linha do tempo" })).toBeTruthy();
-    // o total dos dois e' o valor grande do alto, com o rotulo dele
-    expect(screen.getByText("Total").closest("div")!.textContent).toContain("10.500,00");
-    expect(screen.getByLabelText(/^Valor: R\$\s10\.500,00$/).className).toContain("med-valor");
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent)
+      .toBe("23ª medição e reajuste · competência setembro de 2026");
+    // o Resumo só com Período, Pedido, Aprovado e Processo SIGA (o resto está no título)
+    const resumo = screen.getByRole("region", { name: "Resumo" });
+    expect([...resumo.querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período", "Pedido", "Aprovado", "Processo SIGA"]);
+    expect(within(resumo).getByText("Pedido").closest("div")!.textContent).toContain("10.500,00");
+    expect(screen.getByRole("region", { name: "Linha do tempo" })).toBeTruthy();
   });
 
-  it("“Mais ações” só tem atestado, boletim, assinatura, medição final, cancelar, desistir e liberar envio preso", async () => {
+  it("#925: “Mais ações” só tem as exceções: medição final, desistência e cancelamento (sem boletim, sem atestado a definir)", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }] });
     pagina();
     fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
     const itens = within(screen.getByRole("menu")).getAllByRole("menuitem").map(x => x.textContent);
-    // #290: sem boletim ainda, a assinatura (do boletim, no DocuSign) nao aparece
-    expect(itens).toEqual(["Definir o atestado", "Registrar boletim", "Marcar como medição final", "Cancelar a medição", "Registrar desistência"]);
+    // a obra sem o passo Análise do órgão (esta) acha o boletim aqui
+    expect(itens).toEqual(["Registrar boletim", "Marcar como medição final", "Registrar desistência", "Cancelar a medição"]);
+    expect(screen.getByRole("menuitem", { name: "Cancelar a medição" }).className).toBe("ta-medp__perigo");
     fireEvent.click(screen.getByRole("menuitem", { name: "Cancelar a medição" }));
     expect(screen.getByRole("heading", { name: "Cancelar a medição", level: 2 })).toBeTruthy();
   });
 
-  it("#568: o próximo passo “Registrar o boletim” é um botão que abre o registro do boletim", async () => {
+  it("#925: sem o passo Análise do órgão, o boletim fica em “Mais ações” (não há mais o botão no alto)", async () => {
     api.mockImplementation(async (url: string) => {
-      // a obra sem os passos da planilha (o servidor diz "Espelhos") com a planilha enviada: o boletim e' um ato da janela
       if (url.startsWith("/api/medicoes/andamento")) return [{ id: 5, proximo_passo: "Espelhos", desde: "2026-11-01" }];
       if (url.endsWith("/cabecalho")) return { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 10000 };
       if (url === "/api/contratos/1/medicoes") return [{ ...MEDICAO, estado: "planilha_enviada", com_envio_planilha: false }];
@@ -185,7 +182,9 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
       return {};
     });
     pagina();
-    fireEvent.click(await screen.findByRole("button", { name: "Registrar o boletim" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
+    expect(screen.queryByRole("button", { name: "Registrar o boletim" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Registrar boletim" }));
     expect(await screen.findByText(/Registrar o boletim da 23ª medição/)).toBeTruthy();
   });
 
@@ -244,7 +243,7 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     const { container } = pagina();
     const link = await screen.findByRole("link", { name: "gere o espelho de novo" });
     expect(link.getAttribute("href")).toBe("/obras/1/medicoes/5#espelho");
-    const caixa = link.closest(".aviso")!;
+    const caixa = link.closest(".ta-aviso")!;
     expect(caixa.textContent).toContain("O aprovado mudou depois do espelho");
     expect(container.textContent).not.toMatch(/glosa/i);
   });
@@ -265,7 +264,7 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     pagina();
     const link = await screen.findByRole("link", { name: "ver as notas" });
     expect(link.getAttribute("href")).toBe("/obras/1/medicoes/5#notas");
-    expect(link.closest(".aviso")!.textContent).toContain("O aprovado mudou depois do espelho e a nota já foi emitida");
+    expect(link.closest(".ta-aviso")!.textContent).toContain("O aprovado mudou depois do espelho e a nota já foi emitida");
     expect(screen.queryByRole("link", { name: "gere o espelho de novo" })).toBeNull();
   });
 
@@ -273,7 +272,7 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado", espelho_desatualizado: "nao_conferido" }] });
     pagina();
     const link = await screen.findByRole("link", { name: "gere o espelho de novo" });
-    expect(link.closest(".aviso")!.textContent).toContain("Não foi possível conferir o valor do espelho antigo");
+    expect(link.closest(".ta-aviso")!.textContent).toContain("Não foi possível conferir o valor do espelho antigo");
     expect(screen.queryByText(/O aprovado mudou/)).toBeNull();
   });
 
@@ -282,12 +281,12 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "espelho_enviado", espelho_desatualizado: "aprovado_mudou" };
     responder({ "/api/contratos/1/medicoes": [EXE, REAJ] });
     pagina();
-    await screen.findByRole("heading", { name: "Hospital", level: 1 });
+    await screen.findByRole("heading", { name: /· competência/, level: 1 });
     const gerar = screen.getByRole("link", { name: "gere o espelho de novo" });
-    expect(gerar.closest(".aviso")!.textContent).toContain("Reajuste da 23ª Medição: o aprovado mudou depois do espelho, ");
+    expect(gerar.closest(".ta-aviso")!.textContent).toContain("Reajuste da 23ª Medição: o aprovado mudou depois do espelho, ");
     const notas = screen.getByRole("link", { name: "ver as notas" });
-    expect(notas.closest(".aviso")!.textContent).toContain("23ª Medição: o aprovado mudou depois do espelho e a nota já foi emitida, ");
-    expect(document.querySelectorAll(".aviso")).toHaveLength(2);
+    expect(notas.closest(".ta-aviso")!.textContent).toContain("23ª Medição: o aprovado mudou depois do espelho e a nota já foi emitida, ");
+    expect(document.querySelectorAll(".ta-aviso")).toHaveLength(2);
   });
 
   it("#286: no par, a mesma frase da capa do SMO aparece uma vez só; a de uma medição leva o título dela", async () => {
@@ -297,8 +296,8 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", capa_divergencias: [comum, so] };
     responder({ "/api/contratos/1/medicoes": [EXE, REAJ] });
     pagina();
-    await screen.findByRole("heading", { name: "Hospital", level: 1 });
-    const textos = [...document.querySelectorAll(".aviso")].map(x => x.textContent ?? "");
+    await screen.findByRole("heading", { name: /· competência/, level: 1 });
+    const textos = [...document.querySelectorAll(".ta-aviso")].map(x => x.textContent ?? "");
     expect(textos.filter(t => t.includes(comum))).toEqual([`Atenção: ${comum}`]);
     expect(textos.filter(t => t.includes(so))).toEqual([`Atenção: Reajuste da 23ª Medição: ${so}`]);
   });
@@ -313,7 +312,7 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     pagina();
     const link = await screen.findByRole("link", { name: "ver as notas" });
     expect(link.getAttribute("href")).toBe("/obras/1/medicoes/5#passo-4");
-    expect(link.closest(".aviso")!.textContent).toBe("Atenção: NF 101 foi cancelada no RM e nenhuma nota nova foi vinculada: ver as notas");
+    expect(link.closest(".ta-aviso")!.textContent).toBe("Atenção: NF 101 foi cancelada no RM e nenhuma nota nova foi vinculada: ver as notas");
     fireEvent.click(link);
     expect(await screen.findByRole("heading", { name: "Notas", level: 2 })).toBeTruthy();
   });
@@ -323,8 +322,8 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
       { nivel: "critico" })] } });
     pagina();
     const link = await screen.findByRole("link", { name: "ver as notas" });
-    const caixa = link.closest(".aviso")!;
-    expect(caixa.classList.contains("aviso--critico")).toBe(true);
+    const caixa = link.closest(".ta-aviso")!;
+    expect(caixa.classList.contains("ta-aviso--critico")).toBe(true);
     expect(caixa.textContent).toContain("NF 102 de R$ 20,00 é maior que a medição (R$ 10,00)");
   });
 
@@ -334,14 +333,15 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     pagina();
     const link = await screen.findByRole("link", { name: "ver as notas" });
     expect(link.getAttribute("href")).toBe("/obras/1/medicoes/5#passo-4");
-    const caixa = link.closest(".aviso")!;
-    expect(caixa.classList.contains("aviso--critico")).toBe(true);
+    const caixa = link.closest(".ta-aviso")!;
+    expect(caixa.classList.contains("ta-aviso--critico")).toBe(true);
     expect(caixa.textContent).toBe("Crítico: Notas pagas somam R$ 9,99 e não cobrem a medição (R$ 10,00): ver as notas");
   });
 
   const ACIMA = pendencia("nota_acima_da_medicao", "nota 102 de R$ 20,00 é maior que a medição (R$ 10,00)", { nivel: "critico" });
   const acimaDe = (medicaoId: number) => ({ medicao_id: medicaoId, nota_id: 7, numero: 102, alocado_centavos: 2000, medicao_centavos: 1000 });
-  const caixasAcima = () => [...document.querySelectorAll(".aviso")].filter(x => /é maior que a medição/.test(x.textContent ?? ""));
+  // a caixa do alto (TA) e a da conferencia do passo Envio da nota (identidade antiga)
+  const caixasAcima = () => [...document.querySelectorAll(".ta-aviso, .aviso")].filter(x => /é maior que a medição/.test(x.textContent ?? ""));
 
   it("#712: com o passo Envio da nota mostrando a nota maior que a medição, a caixa do alto não se repete", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }], "/api/inicio": { avisos: [ACIMA] },
@@ -359,7 +359,7 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     pagina();
     await screen.findByRole("heading", { name: "Envio da nota", level: 2 });
     const link = await screen.findByRole("link", { name: "ver as notas" });
-    expect(link.closest(".aviso")!.textContent).toBe("Crítico: NF 102 de R$ 20,00 é maior que a medição (R$ 10,00): ver as notas");
+    expect(link.closest(".ta-aviso")!.textContent).toBe("Crítico: NF 102 de R$ 20,00 é maior que a medição (R$ 10,00): ver as notas");
   });
 
   it("#712: com a leitura dos envios falhando, a caixa do alto aparece", async () => {
@@ -381,7 +381,7 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
       "/api/notas/a-enviar": { envios: [{ ...ENVIO_COMECADO, envio_reservado_em: null, acima_da_medicao: [acimaDe(5)] }], contadores: {} } });
     pagina();
     const link = await screen.findByRole("link", { name: "ver as notas" });
-    expect(link.closest(".aviso")!.textContent)
+    expect(link.closest(".ta-aviso")!.textContent)
       .toBe("Crítico: Reajuste da 23ª Medição: NF 103 de R$ 30,00 é maior que a medição (R$ 10,00), ver as notas");
     // a da execucao, que o passo Envio da nota ja' mostra, nao se repete
     expect(screen.getAllByRole("link", { name: "ver as notas" })).toHaveLength(1);
@@ -408,17 +408,30 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     expect(screen.queryByText(/foi cancelada no RM/)).toBeNull();
   });
 
-  it("#712: o período fora de ordem avisa e leva à planilha/carta", async () => {
+  it("#925: o período fora de ordem avisa com o ato: corrigir o período (no passo 1) ou dizer que está certo assim", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_gerada" }],
       "/api/medicoes/5": detalhePlanilha("planilha_gerada"),
       "/api/inicio": { avisos: [pendencia("medicao_fora_de_ordem",
         "23ª Medição: o período se sobrepõe ao da 22ª medição, que vai até 05/09/2026", { nivel: "atencao" })] } });
     pagina();
-    const link = await screen.findByRole("link", { name: "revise a planilha/carta" });
+    const link = await screen.findByRole("link", { name: "Corrigir o período" });
     expect(link.getAttribute("href")).toBe("/obras/1/medicoes/5#passo-1");
-    // o titulo da medicao, que o cabecalho ja' diz, sai da frase; um so' dois-pontos, antes do link
-    expect(link.closest(".aviso")!.textContent)
-      .toBe("Atenção: O período se sobrepõe ao da 22ª medição, que vai até 05/09/2026: revise a planilha/carta");
+    // o titulo da medicao, que o alto ja' diz, sai da frase
+    const caixa = link.closest(".ta-aviso")!;
+    expect(caixa.querySelector(".ta-aviso__titulo")!.textContent).toBe("Período fora de ordem");
+    expect(caixa.querySelector(".ta-aviso__texto")!.textContent).toBe("Atenção: O período se sobrepõe ao da 22ª medição, que vai até 05/09/2026.");
+    fireEvent.click(within(caixa as HTMLElement).getByRole("button", { name: "Está certo assim" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/periodo-confirmado", { method: "POST" }));
+  });
+
+  it("#925: quem só consulta vê o aviso do período sem os atos", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_gerada" }],
+      "/api/inicio": { avisos: [pendencia("medicao_fora_de_ordem", "23ª Medição: o período pula dias", { nivel: "atencao" })] } });
+    pagina("diretoria");
+    const caixa = await waitFor(() => { const c = document.querySelector(".ta-aviso"); expect(c).not.toBeNull(); return c!; });
+    expect(caixa.textContent).toContain("O período pula dias.");
+    expect(within(caixa as HTMLElement).queryAllByRole("button")).toHaveLength(0);
+    expect(within(caixa as HTMLElement).queryAllByRole("link")).toHaveLength(0);
   });
 
   it("#712: só a pendência sem data desta medição, dos tipos que nenhum passo mostra", async () => {
@@ -428,7 +441,7 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
       pendencia("nota_divergente", "nota 105 diverge do espelho: valor", { nivel: "critico" }),
     ] } });
     pagina();
-    await screen.findByRole("heading", { name: "Hospital", level: 1 });
+    await screen.findByRole("heading", { name: /· competência/, level: 1 });
     await waitFor(() => expect(leituras("/api/inicio").length).toBeGreaterThan(0));
     expect(screen.queryByText(/nota 10[345]/i)).toBeNull();
   });
@@ -738,10 +751,10 @@ describe("Página da medição: medição e reajuste", () => {
     pagina();
     const botao = await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" });
     const trilho = screen.getByRole("navigation", { name: "Passos da medição" });
-    expect(trilho.querySelector(".passo--espera")!.textContent).toContain("Envio da nota");
+    expect(trilho.querySelector(".ta-medp__passo--espera")!.textContent).toContain("Envio da nota");
     expect(screen.queryByRole("button", { name: "Enviar a nota" })).toBeNull();    // nada a iniciar: falta a outra metade
-    // o próximo passo, "Esperando as notas do reajuste", leva à etapa 4 (onde a espera e a saída de emergência moram)
-    expect(screen.getByRole("link", { name: "Esperando as notas do reajuste" }).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-5");
+    // #925: a faixa do alto diz a espera no lugar do proximo passo
+    expect(screen.getByRole("region", { name: "Passo da vez" }).textContent).toContain("esperando as notas do reajuste");
     fireEvent.click(botao);
     const enviar = screen.getByRole("button", { name: "Liberar o envio só da medição" }) as HTMLButtonElement;
     expect(enviar.disabled).toBe(true);
@@ -759,7 +772,7 @@ describe("Página da medição: medição e reajuste", () => {
     pagina("admin", 6);
     expect(await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" })).toBeTruthy();
     const trilho = screen.getByRole("navigation", { name: "Passos da medição" });
-    expect(trilho.querySelector(".passo--espera")).toBeNull();
+    expect(trilho.querySelector(".ta-medp__passo--espera")).toBeNull();
     expect(trilho.querySelector("[aria-current='step']")!.textContent).toContain("Notas");
   });
 
@@ -778,7 +791,7 @@ describe("Página da medição: medição e reajuste", () => {
     const { container } = pagina();
     await screen.findByRole("button", { name: "Enviar a nota" });
     expect(screen.getAllByRole("navigation", { name: "Passos da medição" })).toHaveLength(1);
-    expect(container.querySelector(".passo--espera")).toBeNull();
+    expect(container.querySelector(".ta-medp__passo--espera")).toBeNull();
     expect(screen.queryByRole("button", { name: /sem o reajuste/ })).toBeNull();
   });
 
@@ -786,7 +799,7 @@ describe("Página da medição: medição e reajuste", () => {
     abrirEtapa(3);
     responder({ "/api/medicoes/5/par": { junta: true, orgao: "SINFRA", metades: [] } });
     const { container } = pagina();
-    expect(await screen.findByRole("heading", { name: "Hospital", level: 1 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /· competência/, level: 1 })).toBeTruthy();
     await waitFor(() => expect(container.querySelectorAll("[data-medicao]")).toHaveLength(1));
     expect(screen.queryByRole("region", { name: "Execução · 23ª Medição" })).toBeNull();
   });
@@ -797,10 +810,13 @@ describe("Página da medição: pagamento (etapa 5)", () => {
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
 
-  it("o admin vê “Registrar recebimento” na medição protocolada e ele abre a janela", async () => {
+  it("#925: o Pagamento é só leitura; o admin registra o recebimento em “Mais ações”, que abre a janela", async () => {
     responder();
     pagina();
-    fireEvent.click(await screen.findByRole("button", { name: "Registrar recebimento" }));
+    await screen.findByText("Aguardando o órgão");
+    expect(screen.queryByRole("button", { name: "Registrar recebimento" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Mais ações/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Registrar recebimento" }));
     expect(screen.getByLabelText("Motivo")).toBeTruthy();
   });
 
@@ -869,7 +885,7 @@ describe("Página da medição: a planilha/carta na etapa 1", () => {
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"),
       "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
     pagina();
-    expect(await screen.findByRole("heading", { name: "Com o órgão há 1 dia útil" })).toBeTruthy();
+    expect((await screen.findByText("Com o órgão há")).nextElementSibling!.textContent).toBe("1 dia útil");
     const barra = screen.getByRole("navigation", { name: "Passos da medição" });
     expect(barra.querySelector("[aria-current='step']")!.textContent).toContain("Análise do órgão");
     expect(within(barra).getByRole("button", { name: "Passo 1: Planilha e carta, feito em 05/11" })).toBeTruthy();
@@ -908,12 +924,12 @@ describe("Página da medição: a planilha/carta na etapa 1", () => {
     expect(screen.getByRole("menuitem", { name: "Registrar boletim" })).toBeTruthy();
   });
 
-  it("no passo 2 (sem revisão pendente) o boletim mora em “Aprovou a medição”, não em Mais ações", async () => {
+  it("no passo 2 (sem revisão pendente) o boletim mora em “Registrar boletim” do painel, não em Mais ações", async () => {
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"),
       "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
     pagina();
     await screen.findByRole("button", { name: "Gerar o espelho sem o boletim" });
-    expect(screen.getByRole("button", { name: "Aprovou a medição" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Registrar boletim" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Mais ações/ }));
     expect(screen.queryByRole("menuitem", { name: "Registrar boletim" })).toBeNull();
   });
@@ -922,7 +938,7 @@ describe("Página da medição: a planilha/carta na etapa 1", () => {
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"),
       "/api/medicoes/5": new Promise(() => {}) });
     pagina();
-    await screen.findByRole("heading", { name: "Com o órgão há 1 dia útil" });
+    await screen.findByText("Com o órgão há");
     expect(screen.queryByRole("button", { name: "Gerar o espelho sem o boletim" })).toBeNull();
   });
 
@@ -1001,7 +1017,7 @@ describe("Página da medição: a planilha/carta na etapa 1", () => {
       "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
     pagina("diretoria");
     expect(await screen.findByText("Aguardando a resposta do órgão")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Aprovou a medição" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Registrar boletim" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Gerar o espelho sem o boletim" })).toBeNull();
     fireEvent.click(within(screen.getByRole("navigation", { name: "Passos da medição" })).getByRole("button", { name: /Passo 1: Planilha e carta/ }));
     expect(document.querySelector("[data-cartao-planilha='5']")!.getAttribute("data-pode-editar")).toBe("false");
@@ -1029,14 +1045,14 @@ describe("Boletim do órgão na página da medição (issue #290)", () => {
       { data: "2026-08-12", texto: "Boletim assinado no DocuSign em 12/08/2026 por Admin" },
     ] };
 
-  it("a planilha enviada tem o boletim no passo 2 (“Aprovou a medição”); arrastar a capa preenche e aceitar grava", async () => {
+  it("a planilha enviada tem o boletim no passo 2 (“Registrar boletim”); arrastar a capa preenche e aceitar grava", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_enviada", valor_protocolado_centavos: 1234567, com_envio_planilha: true }],
       "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
     apiForm.mockImplementation(async (url: string) => url.endsWith("/boletim/leitura")
       ? { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } }
       : { id: 9 });
     pagina();
-    fireEvent.click(await screen.findByRole("button", { name: "Aprovou a medição" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar boletim" }));
     const janela = screen.getByRole("form", { name: "Registrar boletim" });
     const pdf = new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" });
     fireEvent.drop(within(janela).getByTestId("soltar-boletim"), { dataTransfer: { files: [pdf] } });
@@ -1067,26 +1083,34 @@ describe("Boletim do órgão na página da medição (issue #290)", () => {
     expect(within(tempo).getByRole("link", { name: "Ver o boletim" }).getAttribute("href")).toBe("/api/medicoes/5/boletins/9");
   });
 
-  it("“Registrar assinatura” aparece depois do boletim; o atestado não se edita mais à mão", async () => {
+  // #925: os atos do boletim (o boletim novo, a assinatura do DocuSign e os assinados) moram no passo Análise do órgão
+  const atosDoBoletim = async () => {
+    const barra = await screen.findByRole("navigation", { name: "Passos da medição" });
+    fireEvent.click(within(barra).getByRole("button", { name: /Análise do órgão/ }));
+    const grupo = screen.queryByRole("group", { name: "Atos do boletim" });
+    return grupo ? within(grupo).getAllByRole("button").map(b => b.textContent) : [];
+  };
+
+  it("#925: “Registrar assinatura” aparece depois do boletim, no passo Análise do órgão; “Mais ações” só corrige o aprovado", async () => {
     responder({ "/api/contratos/1/medicoes": [COM_BOLETIM] });
     pagina();
-    fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
-    const itens = within(screen.getByRole("menu")).getAllByRole("menuitem").map(x => x.textContent);
+    const itens = await atosDoBoletim();
     expect(itens).toContain("Registrar assinatura");
     expect(itens).toContain("Registrar boletim novo");
-    expect(itens).not.toContain("Editar o atestado");
+    fireEvent.click(screen.getByRole("button", { name: /Mais ações/ }));
+    const menu = within(screen.getByRole("menu")).getAllByRole("menuitem").map(x => x.textContent);
+    expect(menu).not.toContain("Registrar assinatura");
+    expect(menu).not.toContain("Editar o atestado");
+    expect(menu).not.toContain("Definir o atestado");
   });
 
   // issue #627: o servidor diz se ha' o envio dos assinados (SINFRA, depois do boletim, antes do envio da nota)
   const ASSINADOS = (disponivel: boolean) => ({ envio_assinados: { disponivel, motivo: disponivel ? null : "Os documentos assinados só vão ao órgão por e-mail na SINFRA",
     reajuste: null, limite: 25 * 1024 * 1024, limite_recusa: "PDF acima de 25 MB, o limite por documento do órgão: divida o arquivo",
     envios: [], reserva: null } });
-  const itensDoMenu = async () => {
-    fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
-    return within(screen.getByRole("menu")).getAllByRole("menuitem").map(x => x.textContent);
-  };
+  const itensDoMenu = atosDoBoletim;
 
-  it("na SINFRA com boletim, “Mais ações” tem o envio dos documentos assinados (issue #627)", async () => {
+  it("na SINFRA com boletim, o passo Análise do órgão tem o envio dos documentos assinados (issue #627, #925)", async () => {
     responder({ "/api/contratos/1/medicoes": [COM_BOLETIM], "/api/medicoes/5": ASSINADOS(true) });
     pagina();
     await waitFor(() => expect(leituras("/api/medicoes/5").length).toBeGreaterThan(0));
@@ -1094,7 +1118,7 @@ describe("Boletim do órgão na página da medição (issue #290)", () => {
     const itens = await itensDoMenu();
     expect(itens).toContain("Enviar documentos assinados");
     expect(itens).toContain("Registrar envio dos assinados por fora");
-    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Enviar documentos assinados" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Atos do boletim" })).getByRole("button", { name: "Enviar documentos assinados" }));
     expect(screen.getByLabelText("PDF assinado da medição")).toBeTruthy();
   });
 
@@ -1106,6 +1130,7 @@ describe("Boletim do órgão na página da medição (issue #290)", () => {
     pagina();
     await waitFor(() => expect(leituras("/api/medicoes/6").length).toBeGreaterThan(0));
     await new Promise(r => setTimeout(r, 0));
+    // a execucao protocolada fora do fluxo da planilha: a obra sem o passo Análise do órgão acha os atos em "Mais ações"
     fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Enviar documentos assinados" }));
     fireEvent.change(screen.getByLabelText("PDF assinado da medição"),
@@ -1128,8 +1153,8 @@ describe("Boletim do órgão na página da medição (issue #290)", () => {
     for (const [item, botao, url] of [
       ["Enviar documentos assinados", "Prévia do e-mail", "/api/medicoes/6/assinados/previa"],
       ["Registrar envio dos assinados por fora", "Registrar envio", "/api/medicoes/6/assinados/envio-externo"]]) {
-      fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
-      fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
+      await atosDoBoletim();
+      fireEvent.click(within(screen.getByRole("group", { name: "Atos do boletim" })).getByRole("button", { name: item }));
       expect(screen.getByLabelText("PDF assinado da medição")).toBeTruthy();
       fireEvent.click(screen.getByLabelText("Só o PDF do reajuste"));
       fireEvent.change(screen.getByLabelText("PDF assinado do reajuste"),
@@ -1202,15 +1227,22 @@ describe("Página da obra em medição: barra de passos (issue #508)", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
   const ATIVA = { espelhos: [], regra: { situacao: "ativa" } };
   const SINFRA = { ...MEDICAO, com_envio_planilha: true, planilha_enviada_em: "2026-11-05" };
-  const nomes = () => [...screen.getByRole("navigation", { name: "Passos da medição" }).querySelectorAll(".passo__nome")].map(x => x.textContent);
-  const daVez = () => screen.getByRole("navigation", { name: "Passos da medição" }).querySelector("[aria-current='step'] .passo__nome")!.textContent;
+  const nomes = () => [...screen.getByRole("navigation", { name: "Passos da medição" }).querySelectorAll(".ta-medp__passo-nome")].map(x => x.textContent);
+  const daVez = () => screen.getByRole("navigation", { name: "Passos da medição" }).querySelector("[aria-current='step'] .ta-medp__passo-nome")!.textContent;
 
-  it("cabeçalho: a obra, a medição, o mês por extenso, o órgão e o valor grande", async () => {
-    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }] });
-    const { container } = pagina();
-    expect(await screen.findByRole("heading", { name: "Hospital", level: 1 })).toBeTruthy();
-    await waitFor(() => expect([...container.querySelectorAll(".med-meta span")].map(x => x.textContent)).toEqual(["23ª Medição", "setembro de 2026", "SES"]));
-    expect(container.querySelector(".med-valor")!.textContent).toBe("R$ 10.000,00");
+  it("#925: a faixa do alto diz o passo, com quem e há quanto tempo, a posição e o próximo passo", async () => {
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...SINFRA, estado: "planilha_enviada" }],
+      "/api/medicoes/5": detalhePlanilha("planilha_enviada"),
+      "/api/medicoes/andamento?contrato_id=1": [{ id: 5, proximo_passo: "Análise do órgão", desde: "2026-11-05", com_quem: "orgao",
+        parada: { dias_uteis: 12 } }] });
+    pagina();
+    const faixa = await screen.findByRole("region", { name: "Passo da vez" });
+    await waitFor(() => expect(faixa.querySelector(".ta-selo")?.textContent).toBe("Com o órgão há 12 dias úteis"));
+    expect(faixa.querySelector(".ta-medp__faixa-nome")!.textContent).toBe("Análise do órgão");
+    expect(faixa.querySelector(".ta-medp__faixa-comp")!.textContent).toBe("Passo 2 de 5 · próximo: espelhos");
+    // sai o botão do boletim do alto: a decisão fica no painel do passo
+    expect(within(faixa).queryByRole("button", { name: /boletim/ })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("23ª medição · competência setembro de 2026");
   });
 
   it("a barra marca o passo da vez pelo estado da medição, com os seis passos onde a planilha/carta vai ao órgão", async () => {
@@ -1237,8 +1269,8 @@ describe("Página da obra em medição: barra de passos (issue #508)", () => {
     await waitFor(() => expect(within(barra).getByRole("button", { name: "Passo 1: Planilha e carta, feito em 05/11" })).toBeTruthy());
     expect(within(barra).getByRole("button", { name: "Passo 2: Análise do órgão, feito em 09/11" })).toBeTruthy();
     expect(within(barra).getByRole("button", { name: "Passo 3: Espelhos, feito em 11/11" })).toBeTruthy();
-    expect(within(barra).getByRole("button", { name: "Passo 4: Notas" }).closest("li")!.className).toContain("passo--atual");
-    expect(within(barra).getByRole("button", { name: "Passo 6: Pagamento" }).closest("li")!.className).toContain("passo--futuro");
+    expect(within(barra).getByRole("button", { name: "Passo 4: Notas" }).closest("li")!.className).toContain("ta-medp__passo--atual");
+    expect(within(barra).getByRole("button", { name: "Passo 6: Pagamento" }).closest("li")!.className).toContain("ta-medp__passo--futuro");
   });
 
   // issue #798: o espelho que foi ao faturamento por fora tem o dia informado no registro, sem e-mail do sistema
@@ -1253,7 +1285,7 @@ describe("Página da obra em medição: barra de passos (issue #508)", () => {
     pagina();
     const barra = await screen.findByRole("navigation", { name: "Passos da medição" });
     await waitFor(() => expect(within(barra).getByRole("button", { name: "Passo 3: Espelhos, feito em 10/11" })).toBeTruthy());
-    expect(within(barra).getByRole("button", { name: "Passo 4: Notas" }).closest("li")!.className).toContain("passo--atual");
+    expect(within(barra).getByRole("button", { name: "Passo 4: Notas" }).closest("li")!.className).toContain("ta-medp__passo--atual");
   });
 
   it("medição cancelada depois do registro por fora: o passo Espelhos continua feito, com a data (#798)", async () => {
@@ -1262,10 +1294,10 @@ describe("Página da obra em medição: barra de passos (issue #508)", () => {
     pagina();
     const barra = await screen.findByRole("navigation", { name: "Passos da medição" });
     const espelhos = await waitFor(() => within(barra).getByRole("button", { name: "Passo 3: Espelhos, feito em 10/11" }));
-    expect(espelhos.closest("li")!.className).toContain("passo--feito");
-    expect(espelhos.querySelector(".glifo--feito")).not.toBeNull();
+    expect(espelhos.closest("li")!.className).toContain("ta-medp__passo--feito");
+    expect(espelhos.querySelector(".ta-medp__visto")).not.toBeNull();
     // o que nao aconteceu fica sem o visto
-    expect(within(barra).getByRole("button", { name: "Passo 4: Notas" }).closest("li")!.className).toContain("passo--encerrado");
+    expect(within(barra).getByRole("button", { name: "Passo 4: Notas" }).closest("li")!.className).toContain("ta-medp__passo--encerrado");
   });
 
   it("na MT-PAR a barra começa em Espelhos, com 4 passos, e a planilha/carta mora no passo dos espelhos", async () => {
@@ -1282,13 +1314,13 @@ describe("Página da obra em medição: barra de passos (issue #508)", () => {
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...SINFRA, estado: "planilha_enviada", dias_uteis_no_orgao: 3 }],
       "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
     const { container } = pagina();
-    await screen.findByRole("heading", { name: "Com o órgão há 3 dias úteis" });
+    expect((await screen.findByText("Com o órgão há")).nextElementSibling!.textContent).toBe("3 dias úteis");
     expect(screen.queryByRole("button", { name: "Voltar ao passo atual" })).toBeNull();
     fireEvent.click(within(screen.getByRole("navigation", { name: "Passos da medição" })).getByRole("button", { name: /Passo 1: Planilha e carta/ }));
-    expect(screen.getByText(/Você está vendo o passo 1, já feito/)).toBeTruthy();
+    expect(screen.getByText("Você está vendo Planilha e carta, passo já feito.")).toBeTruthy();
     expect(container.querySelector("[data-cartao-planilha='5']")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Voltar ao passo atual" }));
-    expect(screen.getByRole("heading", { name: "Com o órgão há 3 dias úteis" })).toBeTruthy();
+    expect(screen.getByText("Com o órgão há").nextElementSibling!.textContent).toBe("3 dias úteis");
     expect(screen.queryByText(/Você está vendo o passo/)).toBeNull();
   });
 
@@ -1302,19 +1334,20 @@ describe("Página da obra em medição: barra de passos (issue #508)", () => {
     expect(container.querySelector("[data-espelho]")).toBeNull();
   });
 
-  it("a conferência da revisão que chega depois não descarta o passo aberto pela âncora (code-review)", async () => {
+  it("a conferência da revisão que chega depois devolve a página ao passo da vez: o passo futuro não abre (#925)", async () => {
     window.history.replaceState(null, "", "/obras/1/medicoes/5#passo-2");
     let soltar: (v: unknown) => void = () => {};
     const pendente = detalhePlanilha("planilha_enviada", { planilhas: [V1, { ...V1, id: 32, versao: 2, motivo: "Rev01" }] });
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...SINFRA, estado: "planilha_enviada" }],
       "/api/medicoes/5": new Promise(r => { soltar = r; }) });
     pagina();
-    await screen.findByRole("heading", { name: /^Com o órgão/ });
+    await screen.findByText("Com o órgão há");
     soltar(pendente);
-    // a vez passa ao passo 1 (revisao a enviar), mas a pagina continua no passo 2 que o link pediu (agora futuro)
+    // a vez passa ao passo 1 (revisao a enviar); #925: o passo futuro nao abre, entao a pagina vai ao passo da vez
     await waitFor(() => expect(daVez()).toBe("Planilha e carta"));
-    expect(screen.getByRole("heading", { name: "Análise do órgão", level: 2 })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Voltar ao passo atual" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Planilha e carta", level: 2 })).toBeTruthy());
+    expect(screen.queryByRole("heading", { name: "Análise do órgão", level: 2 })).toBeNull();
+    expect((within(screen.getByRole("navigation", { name: "Passos da medição" })).getByRole("button", { name: /Análise do órgão/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("a âncora antiga #etapa-4 abre o Envio da nota; a nova #passo-2 abre a Análise do órgão", async () => {
@@ -1327,7 +1360,7 @@ describe("Página da obra em medição: barra de passos (issue #508)", () => {
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...SINFRA, estado: "espelho_gerado" }] });
     pagina();
     expect(await screen.findByRole("heading", { name: "Análise do órgão", level: 2 })).toBeTruthy();
-    expect(screen.getByText(/Você está vendo o passo 2, já feito/)).toBeTruthy();
+    expect(screen.getByText("Você está vendo Análise do órgão, passo já feito.")).toBeTruthy();
   });
 });
 
@@ -1347,25 +1380,28 @@ describe("Página da obra em medição: passo 2, análise do órgão (issue #508
   const SIGA = { lido_em: "2026-11-07T18:17:00Z", atrasado: false, processos: [{ ...PROC, id: 3, medicao_id: 99, numero: "OUTRO" }, PROC],
     pode_atualizar: true, robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] } };
 
-  it("com o órgão há N dias úteis, a data do envio, o processo SIGA com o link e onde está o processo", async () => {
+  it("#925: com o órgão há N dias úteis, a data do envio e o ofício; onde está o processo, com o link para o histórico do SIGA", async () => {
     responder({ "/api/contratos/1/espelho": { espelhos: [], regra: { situacao: "ativa" } }, "/api/contratos/1/medicoes": [ENVIADA],
       "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilha_siga: { data: "2026-11-05", numero: "PRO-2026/0001" } }), "/api/siga": SIGA });
     pagina();
-    const faixa = (await screen.findByRole("heading", { name: "Com o órgão há 1 dia útil" })).closest("section")!;
-    expect(within(faixa).getByText("Enviada em").nextElementSibling!.textContent).toBe("05/11/2026");
-    expect(within(faixa).getByText("Processo SIGA").nextElementSibling!.textContent).toBe("PRO-2026/0001");
-    expect(within(faixa).getByText("Valor pedido").nextElementSibling!.textContent).toBe("R$ 2.000.000,00");
-    await waitFor(() => expect(within(faixa).getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROC.link));
-    const onde = screen.getByRole("heading", { name: "Onde está o processo" }).closest("section")!;
-    expect(within(onde).getByText("Fiscalização")).toBeTruthy();
-    expect(within(onde).getByText("fiscal do contrato desde 06/11")).toBeTruthy();
-    // as tres mais recentes, da mais nova para a mais velha
-    const movs = within(within(onde).getByRole("list", { name: "Últimas movimentações" })).getAllByRole("listitem").map(li => li.textContent);
-    expect(movs).toHaveLength(3);
-    expect(movs[0]).toContain("06/11 09:20");
-    expect(movs[0]).toContain("Em análise");
-    expect(movs[2]).toContain("Protocolo recebido");
+    const dt = await screen.findByText("Com o órgão há");
+    expect(dt.nextElementSibling!.textContent).toBe("1 dia útil");
+    const fatos = dt.closest("dl")!;
+    expect(within(fatos).getByText("Enviada em").nextElementSibling!.textContent).toBe("05/11/2026");
+    expect(within(fatos).getByText("Ofício")).toBeTruthy();
+    const onde = screen.getByRole("region", { name: "Onde está o processo" });
+    await waitFor(() => expect(within(onde).getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROC.link));
+    expect(within(onde).getByText("Setor atual").nextElementSibling!.textContent).toBe("Fiscalização");
+    expect(within(onde).getByText("Pessoa no órgão").nextElementSibling!.textContent).toBe("fiscal do contrato");
+    expect(within(onde).getByText("Desde").nextElementSibling!.textContent).toBe("06/11/2026");
+    // as movimentações viram link para o histórico do processo na tela SIGA
+    expect(within(onde).queryByRole("list", { name: "Últimas movimentações" })).toBeNull();
+    const historico = within(onde).getByRole("link", { name: /movimentações no histórico do SIGA/ });
+    expect(historico.getAttribute("href")).toBe(`/siga?processo=${PROC.id}`);
     expect(within(onde).getByText(/Lido do SIGA às/).textContent).toContain("14:17");
+    // o Resumo leva ao mesmo histórico, pelo número do processo
+    const resumo = screen.getByRole("region", { name: "Resumo" });
+    expect(within(resumo).getByRole("link", { name: PROC.numero }).getAttribute("href")).toBe(`/siga?processo=${PROC.id}`);
   });
 
   it("revisão enviada: “Enviada em” e a data do passo 1 são as do envio mais recente (gate Sol, PR #553)", async () => {
@@ -1373,7 +1409,7 @@ describe("Página da obra em medição: passo 2, análise do órgão (issue #508
       "/api/contratos/1/medicoes": [{ ...ENVIADA, planilha_enviada_em: "2026-10-01", planilha_ultimo_envio_em: "2026-11-05" }],
       "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilha_enviada_em: "2026-10-01" }), "/api/siga": SIGA });
     pagina();
-    const faixa = (await screen.findByRole("heading", { name: "Com o órgão há 1 dia útil" })).closest("section")!;
+    const faixa = (await screen.findByText("Com o órgão há")).closest("dl")!;
     expect(within(faixa).getByText("Enviada em").nextElementSibling!.textContent).toBe("05/11/2026");
     expect(within(screen.getByRole("navigation", { name: "Passos da medição" }))
       .getByRole("button", { name: "Passo 1: Planilha e carta, feito em 05/11" })).toBeTruthy();
@@ -1387,12 +1423,12 @@ describe("Página da obra em medição: passo 2, análise do órgão (issue #508
     expect(within(onde).getByRole("textbox", { name: "Nº do SIGA" })).toBeTruthy();
   });
 
-  it("“Pediu revisão” grava a nova versão da planilha pela mesma rota da revisão", async () => {
+  it("“Registrar pedido de revisão” grava a nova versão da planilha pela mesma rota da revisão", async () => {
     responder({ "/api/contratos/1/espelho": { espelhos: [], regra: { situacao: "ativa" } }, "/api/contratos/1/medicoes": [ENVIADA],
       "/api/medicoes/5": detalhePlanilha("planilha_enviada"), "/api/siga": SIGA });
     apiForm.mockResolvedValue({ ok: true });
     pagina();
-    fireEvent.click(await screen.findByRole("button", { name: /^Pediu revisão/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar pedido de revisão" }));
     const form = screen.getByRole("form", { name: "Registrar revisão Rev01" });
     fireEvent.change(within(form).getByLabelText("Motivo (obrigatório)"), { target: { value: "Fiscal pediu ajuste" } });
     fireEvent.change(within(form).getByLabelText("Ofício assinado (PDF)"), { target: { files: [new File(["%PDF-1.4"], "o.pdf", { type: "application/pdf" })] } });
@@ -1417,7 +1453,7 @@ describe("Página da obra em medição: passo 2, análise do órgão (issue #508
     apiForm.mockResolvedValue({ ok: true });
     pagina();
     await screen.findByRole("button", { name: "Gerar o espelho sem o boletim" });
-    fireEvent.click(screen.getByRole("button", { name: /^Pediu revisão/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Registrar pedido de revisão" }));
     const form = screen.getByRole("form", { name: "Registrar revisão Rev01" });
     fireEvent.change(within(form).getByLabelText("Motivo (obrigatório)"), { target: { value: "Fiscal pediu ajuste" } });
     fireEvent.change(within(form).getByLabelText("Ofício assinado (PDF)"), { target: { files: [new File(["%PDF-1.4"], "o.pdf", { type: "application/pdf" })] } });
@@ -1425,7 +1461,7 @@ describe("Página da obra em medição: passo 2, análise do órgão (issue #508
     fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
     expect(await screen.findByText("Revisão registrada.")).toBeTruthy();
     await waitFor(() => expect(leituras).toBeGreaterThanOrEqual(2));
-    expect(screen.queryByRole("button", { name: /^Pediu revisão/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Registrar pedido de revisão" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Gerar o espelho sem o boletim" })).toBeNull();
   });
 });
@@ -1475,7 +1511,8 @@ describe("Página da obra em medição: passos 3 a 6 (issue #514)", () => {
     expect(within(numeros as HTMLElement).getByText("R$ 10.000,00")).toBeTruthy();
     expect(within(numeros as HTMLElement).getByText("Recebida")).toBeTruthy();
     expect(within(numeros as HTMLElement).getByText("20/11/2026")).toBeTruthy();
-    expect(screen.getByLabelText(/^Valor: R\$\s10\.000,00$/)).toBeTruthy();       // o valor grande, sem o reajuste cancelado
+    // o pedido do Resumo, sem o reajuste cancelado
+    expect(within(screen.getByRole("region", { name: "Resumo" })).getByText("Pedido").closest("div")!.textContent).toContain("10.000,00");
   });
 });
 
@@ -1521,7 +1558,7 @@ describe("MT-PAR: o passo do boletim antes do espelho (issue #753)", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MT, estado: "nota_emitida", nota_emitida_em: "2026-10-02", boletim_pendente: true }] });
     pagina();
     await screen.findByRole("heading", { name: "Envio da nota", level: 2 });
-    const caixa = screen.getByText(/Boletim não anexado/).closest(".aviso") as HTMLElement;
+    const caixa = screen.getByText(/Boletim não anexado/).closest(".ta-aviso") as HTMLElement;
     fireEvent.click(within(caixa).getByRole("link", { name: "anexe o boletim" }));
     expect(await screen.findByRole("region", { name: "Boletim" })).toBeTruthy();
     // com o passo do boletim aberto, a caixa do alto sai: o próprio passo diz
@@ -1546,7 +1583,7 @@ describe("processo do SIGA arquivado ou juntado: pendência do protocolo novo (i
   it("a medição diz a pendência com o link para o passo; sem ela, nada", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", siga_protocolo_novo: true }] });
     const { unmount } = pagina();
-    const caixa = (await screen.findByText(/Processo do SIGA arquivado ou juntado/)).closest(".aviso") as HTMLElement;
+    const caixa = (await screen.findByText(/Processo do SIGA arquivado ou juntado/)).closest(".ta-aviso") as HTMLElement;
     expect(within(caixa).getByRole("link", { name: "cole o link do protocolo novo" })).toBeTruthy();
     unmount();
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", siga_protocolo_novo: false }] });

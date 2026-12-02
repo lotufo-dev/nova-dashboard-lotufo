@@ -1,0 +1,191 @@
+/* PAGINA DA MEDICAO NA IDENTIDADE TA (MedicaoTa.tsx, MedicaoPagina.tsx; issue #925): medidas do prototipo aprovado em
+   01/12/2026 (prototipos/medicoes-revisto-2026-12-01/medicao.html), que copia a "Single Transaction" do TailAdmin React:
+   linha do titulo com caminho, faixa do alto, grade de 12 colunas (8 + 4) com o cartao do passo e dois cartoes ao lado.
+   As abas dos passos sao a "Line Variant" da pagina Tabs e o aviso, o "Warning Alert". Toda classe leva `ta-` e vale
+   so' sob a raiz `.ta`; cor, familia, tamanho de letra e raio vem so' de `ta-tokens.css`. O corpo de cada passo que
+   ainda e' da identidade antiga mora na ilha `.ta-legado` (ta-casca.css). */
+
+/* ------------------------------------------------------------------ titulo e caminho */
+.ta .ta-medp__titulo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 24px; }
+.ta .ta-medp__titulo h1 { font-size: var(--ta-texto-20); line-height: 30px; font-weight: 600; color: var(--ta-cinza-800); }
+.ta .ta-medp__n { font-weight: 400; color: var(--ta-cinza-500); font-variant-numeric: tabular-nums; }
+.ta .ta-caminho ol { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ta .ta-caminho li { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.ta .ta-caminho li[aria-current] { color: var(--ta-cinza-800); }
+.ta .ta-caminho a { color: var(--ta-cinza-500); }
+.ta .ta-caminho a:hover { color: var(--ta-marca); }
+.ta .ta-caminho .nome-obra__numero { color: inherit; font-weight: 400; }
+.ta .ta-caminho__seta { width: 16px; height: 16px; stroke-width: 1.2; color: var(--ta-cinza-500); }
+
+/* ------------------------------------------------------------------ cartao base da pagina (24 px por dentro) */
+.ta .ta-medp .ta-cartao { padding: 24px; }
+.ta .ta-medp__cartao-titulo { margin: 0 0 8px; font-size: var(--ta-texto-18); line-height: 28px; font-weight: 500; color: var(--ta-cinza-800); }
+
+/* ------------------------------------------------------------------ faixa do alto */
+.ta .ta-medp__faixa { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px; margin: 0 0 24px; }
+.ta .ta-medp__faixa-dados { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.ta .ta-medp__faixa-passo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ta .ta-medp__faixa-nome { margin: 0;  font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-700); }
+.ta .ta-medp__risco { width: 1px; height: 16px; background: var(--ta-cinza-300); }
+.ta .ta-medp__faixa-comp { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.ta .ta-medp__faixa-acoes { display: flex; align-items: center; gap: 12px; }
+.ta .ta-medp__faixa .ta-selo--info { color: var(--ta-ceu-700); }
+
+/* "Mais acoes": o menu do botao */
+.ta .ta-medp__menu { position: relative; }
+.ta .ta-medp__menu > button .ta-i { width: 20px; height: 20px; }
+.ta .ta-medp__menu-lista {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: 300px; max-width: calc(100vw - 48px); box-sizing: border-box; margin: 0; padding: 8px;
+  list-style: none; background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-16); box-shadow: var(--ta-sombra-lg);
+}
+.ta .ta-medp__menu-lista button {
+  display: block; width: 100%; padding: 8px 12px; border-radius: var(--ta-raio-8); text-align: left;
+  font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-700);
+}
+.ta .ta-medp__menu-lista button:hover:not(:disabled), .ta .ta-medp__menu-lista button:focus-visible { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
+.ta .ta-medp__menu-lista .ta-medp__menu-risco { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--ta-cinza-100); }
+.ta .ta-medp__menu-lista button.ta-medp__perigo, .ta .ta-medp__menu-lista button.ta-medp__perigo:hover:not(:disabled) { color: var(--ta-vermelho-600); }
+
+/* ------------------------------------------------------------------ aviso (Warning Alert), so' quando o estado existe */
+.ta .ta-medp__avisos { display: flex; flex-direction: column; gap: 16px; margin: 0 0 24px; }
+.ta .ta-aviso {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 2px 8px; padding: 16px; border: 1px solid var(--ta-ambar-500);
+  border-radius: var(--ta-raio-12); background: var(--ta-ambar-50);
+}
+.ta .ta-aviso--critico { border-color: var(--ta-vermelho-600); background: var(--ta-vermelho-50); }
+.ta .ta-aviso > svg { grid-row: span 2; width: 20px; height: 20px; margin-top: 2px; fill: var(--ta-ambar-500); }
+.ta .ta-aviso--critico > svg { fill: var(--ta-vermelho-600); }
+.ta .ta-aviso__titulo { margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); }
+.ta .ta-aviso__texto { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.ta .ta-aviso__texto a { font-weight: 500; color: var(--ta-cinza-500); text-decoration: underline; }
+.ta .ta-aviso__texto a:hover { color: var(--ta-cinza-800); }
+.ta .ta-aviso__acoes { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* botoes da pagina: o cheio e o contornado da referencia (44 px), o pequeno (36 px) e o de texto */
+.ta .ta-medp__btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 12px 20px;
+  border: 1px solid transparent; border-radius: var(--ta-raio-10); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500;
+  box-shadow: var(--ta-sombra-xs); white-space: nowrap;
+}
+.ta .ta-medp__btn--cheio, .ta .ta-medp__btn--cheio:hover:not(:disabled) { background: var(--ta-marca); color: var(--ta-branco); }
+.ta .ta-medp__btn--cheio:hover:not(:disabled) { background: var(--ta-marca-forte); }
+.ta .ta-medp__btn--contorno { background: var(--ta-branco); color: var(--ta-cinza-700); border-color: var(--ta-cinza-300); }
+.ta .ta-medp__btn--contorno:hover:not(:disabled) { background: var(--ta-cinza-50); color: var(--ta-cinza-800); }
+.ta .ta-medp__btn--peq { height: 36px; padding: 8px 14px; border-radius: var(--ta-raio-8); }
+.ta .ta-medp__btn--texto, .ta .ta-medp__btn--texto:hover:not(:disabled) { background: transparent; border-color: transparent; box-shadow: none; color: var(--ta-cinza-500); }
+.ta .ta-medp__btn--texto:hover:not(:disabled) { color: var(--ta-cinza-800); }
+.ta .ta-medp__btn .ta-i { width: 16px; height: 16px; }
+
+/* ------------------------------------------------------------------ grade: o passo em 8 colunas, o lado em 4 */
+.ta .ta-medp__grade { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.ta .ta-medp__lado { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.ta .ta-medp__passo { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+/* as abas dos passos: so' o feito leva o visto verde; o futuro fica claro e nao abre; o Pagamento e' so' leitura */
+.ta .ta-medp__passos { border-bottom: 1px solid var(--ta-cinza-200); overflow-x: auto; }
+.ta .ta-medp__passos ol { display: flex; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ta .ta-medp__passos li { flex: none; }
+.ta .ta-medp__passos button {
+  display: flex; align-items: center; justify-content: center; gap: 6px; height: 48px; margin-bottom: -1px; padding: 0 12px;
+  border-bottom: 2px solid transparent; color: var(--ta-cinza-500); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; white-space: nowrap;
+}
+.ta .ta-medp__passos button:hover:not(:disabled) { color: var(--ta-cinza-700); }
+.ta .ta-medp__passos button[aria-pressed="true"], .ta .ta-medp__passos button[aria-pressed="true"]:hover:not(:disabled) { color: var(--ta-marca); border-bottom-color: var(--ta-marca); }
+.ta .ta-medp__passos button:disabled { opacity: 1; color: var(--ta-cinza-400); cursor: default; }
+.ta .ta-medp__passos button:focus-visible { outline-offset: -2px; }
+.ta .ta-medp__passo--leitura { padding-left: 8px; border-left: 1px dashed var(--ta-cinza-300); }
+.ta .ta-medp__visto { width: 16px; height: 16px; stroke-width: 1.6; color: var(--ta-verde-600); }
+
+.ta .ta-medp__corpo { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.ta .ta-medp__de-volta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-radius: var(--ta-raio-12); background: var(--ta-cinza-50);
+  font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-700);
+}
+.ta .ta-medp__de-volta button { color: var(--ta-marca); font-weight: 500; }
+.ta .ta-medp__de-volta button:hover:not(:disabled) { color: var(--ta-marca-forte); }
+
+/* blocos dentro do passo: fatos (rotulo em cima), titulo pequeno e botoes */
+.ta .ta-bloco { display: flex; flex-direction: column; gap: 16px; }
+.ta .ta-bloco + .ta-bloco { padding-top: 24px; border-top: 1px solid var(--ta-cinza-100); }
+.ta .ta-bloco__cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; }
+.ta .ta-bloco__cab h3 { font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-800); }
+.ta .ta-bloco__lido { font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); }
+.ta .ta-fatos { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px 24px; margin: 0; }
+.ta .ta-fatos dt { margin: 0 0 8px; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); }
+.ta .ta-fatos dd { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-800); font-variant-numeric: tabular-nums; }
+.ta .ta-fatos dd a, .ta .ta-bloco__link a { color: var(--ta-marca); }
+.ta .ta-fatos dd a:hover, .ta .ta-bloco__link a:hover { text-decoration: underline; }
+.ta .ta-bloco__link { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; }
+.ta .ta-botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ta .ta-espera, .ta .ta-depois { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.ta .ta-depois { font-size: var(--ta-texto-12); line-height: 16px; }
+
+/* ------------------------------------------------------------------ resumo e linha do tempo */
+.ta .ta-medp__pares { display: flex; flex-direction: column; margin: 0; }
+.ta .ta-medp__pares div { display: flex; align-items: flex-start; gap: 20px; padding: 10px 0; border-bottom: 1px solid var(--ta-cinza-100); }
+.ta .ta-medp__pares div:last-child { border-bottom: 0; padding-bottom: 0; }
+.ta .ta-medp__pares dt { width: 112px; flex: none; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.ta .ta-medp__pares dd { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; min-width: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-700); font-variant-numeric: tabular-nums; }
+.ta .ta-medp__pares a, .ta .ta-medp__pares dd button { color: var(--ta-marca); font-weight: 500; }
+.ta .ta-medp__traco { color: var(--ta-cinza-400); }
+.ta .ta-medp__vazio { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+
+.ta .ta-tempo { list-style: none; margin: 0; padding: 8px 0 0; }
+.ta .ta-tempo li { display: flex; gap: 16px; }
+.ta .ta-tempo__marca { display: flex; flex-direction: column; align-items: center; width: 48px; flex: none; }
+.ta .ta-tempo__bola {
+  width: 48px; height: 48px; box-sizing: border-box; padding: 4px; display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-50);
+}
+.ta .ta-tempo__bola span {
+  width: 38px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: var(--ta-raio-pilula);
+  background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); color: var(--ta-cinza-700);
+}
+.ta .ta-tempo__bola svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ta .ta-tempo__fio { flex: 1; width: 0; min-height: 10px; margin: 6px 0; border-left: 1px solid var(--ta-cinza-200); }
+.ta .ta-tempo li:last-child .ta-tempo__fio { display: none; }
+.ta .ta-tempo__texto { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 2px 0 24px; }
+.ta .ta-tempo li:last-child .ta-tempo__texto { padding-bottom: 0; }
+.ta .ta-tempo__linha { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.ta .ta-tempo__linha p { margin: 0; min-width: 0; font-size: var(--ta-texto-14); line-height: 20px; overflow-wrap: anywhere; }
+.ta .ta-tempo__linha time, .ta .ta-tempo__linha span { font-size: var(--ta-texto-12); line-height: 20px; color: var(--ta-cinza-500); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ta .ta-tempo__evento { font-weight: 500; color: var(--ta-cinza-800); }
+.ta .ta-tempo__detalhe { color: var(--ta-cinza-500); }
+.ta .ta-tempo__detalhe a { color: var(--ta-marca); }
+
+/* a ilha da identidade antiga dentro do passo: sem o espaco que a pagina antiga dava em volta */
+.ta .ta-medp .ta-legado { min-width: 0; }
+
+@media (max-width: 639px) {
+  .ta .ta-medp__risco { display: none; }
+  .ta .ta-medp__faixa-acoes { width: 100%; }
+  .ta .ta-medp__faixa-acoes > *, .ta .ta-medp__menu > button { flex: 1; width: 100%; }
+}
+@media (max-width: 767px) {
+  .ta .ta-medp .ta-cartao { padding: 20px 16px; }
+}
+@media (min-width: 1280px) {
+  .ta .ta-medp__grade { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .ta .ta-medp__grade > .ta-medp__passo { grid-column: span 8; }
+  .ta .ta-medp__grade > .ta-medp__lado { grid-column: span 4; }
+}
+
+/* o titulo de cada passo da identidade antiga: a aba ja' diz o nome; fica so' para quem ouve a tela */
+.ta .ta-medp .ta-legado .med-quadro__titulo { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ta .ta-medp .ta-legado .med-quadro__cab:not(:has(> :not(.med-quadro__titulo))) { display: none; }
+
+/* o painel do passo na identidade TA (Analise do orgao): blocos com o fio entre eles */
+.ta .ta-medp__painel { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.ta .ta-medp__painel > .ta-bloco + .ta-bloco { padding-top: 24px; border-top: 1px solid var(--ta-cinza-100); }
+.ta .ta-bloco__lido .num { font-variant-numeric: tabular-nums; }
+.ta .ta-bloco a.ta-medp__btn .ta-i { width: 16px; height: 16px; }
+
+/* as respostas do orgao por e-mail */
+.ta .ta-respostas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.ta .ta-respostas li { display: flex; flex-direction: column; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--ta-cinza-100); }
+.ta .ta-respostas li:last-child { padding-bottom: 0; border-bottom: 0; }
+.ta .ta-respostas p { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-700); }
+.ta .ta-respostas__de { display: flex; justify-content: space-between; gap: 8px; font-weight: 500; }
+.ta .ta-respostas__de time { font-size: var(--ta-texto-12); font-weight: 400; color: var(--ta-cinza-500); white-space: nowrap; }
+.ta .ta-respostas__siga { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ta .ta-respostas__siga a { color: var(--ta-marca); }

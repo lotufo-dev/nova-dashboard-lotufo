@@ -54,7 +54,7 @@
 /* o cabecalho do grupo: quem age, a contagem e o que se espera dele */
 .ta .ta-med__tabela tr.ta-med__grupo th {
   width: auto; padding: 10px 24px; height: auto; background: var(--ta-cinza-50); border-top: 1px solid var(--ta-cinza-200);
-  font-size: var(--ta-texto-13); line-height: 20px; font-weight: 600; color: var(--ta-cinza-700); text-transform: uppercase;
+  font-size: var(--ta-texto-12); line-height: 20px; font-weight: 600; color: var(--ta-cinza-700); text-transform: uppercase;
 }
 .ta .ta-med__grupo .ta-conta { display: inline-block; margin-left: 8px; text-transform: none; }
 .ta .ta-med__grupo-nota { margin-left: 8px; font-weight: 400; color: var(--ta-cinza-500); }
@@ -74,7 +74,7 @@
 .ta .ta-med__dias--ruim::before { background: var(--ta-vermelho-600); }
 
 /* "Aguardando", na linha do faturamento e do orgao */
-.ta .ta-med__espera { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ta-texto-13); color: var(--ta-cinza-500); white-space: nowrap; }
+.ta .ta-med__espera { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ta-texto-12); color: var(--ta-cinza-500); white-space: nowrap; }
 .ta .ta-med__espera .ta-i { width: 16px; height: 16px; }
 
 /* o aprovado com o selo da diferenca colado nele */

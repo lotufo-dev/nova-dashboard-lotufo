@@ -77,7 +77,8 @@ describe("Link de acompanhamento do SIGA no passo de análise (issue #668)", () 
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga/medicoes/5/link",
       { method: "POST", body: JSON.stringify({ link: PROCESSO.link }) }));
     expect(await screen.findByText("COFIN")).toBeTruthy();
-    expect(screen.getByText("Fulano desde 22/10")).toBeTruthy();
+    expect(screen.getByText("Pessoa no órgão").nextElementSibling!.textContent).toBe("Fulano");
+    expect(screen.getByText("Desde").nextElementSibling!.textContent).toMatch(/^22\/10\/\d{4}$/);
     expect(screen.getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROCESSO.link);
     expect(screen.queryByRole("button", { name: "Colar o link de acompanhamento" })).toBeNull();
   });

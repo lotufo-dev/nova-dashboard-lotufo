@@ -11,31 +11,40 @@
   min-height: 100vh; background: var(--ta-cinza-50); color: var(--ta-cinza-800);
   font-family: var(--ta-fonte); font-size: var(--ta-texto-16); line-height: 1.5;
 }
-.ta button {
+.ta :where(button:not(.ta-legado *)) {
   display: inline-flex; align-items: center; gap: 0; height: auto; padding: 0; border: 0; border-radius: 0;
   background: transparent; color: inherit; font: inherit; line-height: inherit; transition: none; cursor: pointer;
 }
-.ta button:hover:not(:disabled), .ta button:active:not(:disabled) { background: transparent; color: inherit; box-shadow: none; }
-.ta button:disabled { color: inherit; opacity: 0.6; cursor: not-allowed; box-shadow: none; }
-.ta a { color: inherit; text-decoration: none; }
-.ta a:hover { text-decoration: none; }
-.ta h1, .ta h2, .ta h3 {
+.ta :where(button:not(.ta-legado *)):hover:not(:disabled), .ta :where(button:not(.ta-legado *)):active:not(:disabled) { background: transparent; color: inherit; box-shadow: none; }
+.ta :where(button:not(.ta-legado *)):disabled { color: inherit; opacity: 0.6; cursor: not-allowed; box-shadow: none; }
+.ta :where(a:not(.ta-legado *)) { color: inherit; text-decoration: none; }
+.ta :where(a:not(.ta-legado *)):hover { text-decoration: none; }
+.ta :where(h1:not(.ta-legado *)), .ta :where(h2:not(.ta-legado *)), .ta :where(h3:not(.ta-legado *)) {
   margin: 0; font-family: var(--ta-fonte); font-stretch: normal; font-weight: 600; line-height: 28px; letter-spacing: normal;
   text-transform: none; color: var(--ta-cinza-800);
 }
-.ta h1 { font-size: var(--ta-texto-24); line-height: 32px; }
-.ta h2 { font-size: var(--ta-texto-18); }
-.ta h3 { font-size: var(--ta-texto-18); }
-.ta p, .ta dd { max-width: none; }
-.ta table { border-collapse: collapse; }
-.ta code { font-family: inherit; font-size: inherit; padding: 0; border: 0; border-radius: 0; background: transparent; }
-.ta input, .ta select, .ta textarea {
+.ta :where(h1:not(.ta-legado *)) { font-size: var(--ta-texto-24); line-height: 32px; }
+.ta :where(h2:not(.ta-legado *)) { font-size: var(--ta-texto-18); }
+.ta :where(h3:not(.ta-legado *)) { font-size: var(--ta-texto-18); }
+.ta :where(p:not(.ta-legado *)), .ta :where(dd:not(.ta-legado *)) { max-width: none; }
+.ta :where(table:not(.ta-legado *)) { border-collapse: collapse; }
+.ta :where(code:not(.ta-legado *)) { font-family: inherit; font-size: inherit; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.ta :where(input:not(.ta-legado *)), .ta :where(select:not(.ta-legado *)), .ta :where(textarea:not(.ta-legado *)) {
   height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; transition: none;
 }
-.ta input:hover, .ta select:hover, .ta textarea:hover,
-.ta input:focus-visible, .ta select:focus-visible, .ta textarea:focus-visible { border-color: var(--ta-cinza-200); }
-.ta input::placeholder, .ta textarea::placeholder { color: var(--ta-cinza-400); }
+.ta :where(input:not(.ta-legado *)):hover, .ta :where(select:not(.ta-legado *)):hover, .ta :where(textarea:not(.ta-legado *)):hover,
+.ta :where(input:not(.ta-legado *)):focus-visible, .ta :where(select:not(.ta-legado *)):focus-visible, .ta :where(textarea:not(.ta-legado *)):focus-visible { border-color: var(--ta-cinza-200); }
+.ta :where(input:not(.ta-legado *))::placeholder, .ta :where(textarea:not(.ta-legado *))::placeholder { color: var(--ta-cinza-400); }
 .ta :focus-visible { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
+/* A ILHA DA IDENTIDADE ANTIGA (`.ta-legado`, issue #925): o painel antigo que mora numa pagina da TA (o corpo de cada
+   passo da pagina da medicao, enquanto nao e' redesenhado) fica fora da reposicao acima (o `:not(.ta-legado *)` de
+   cada seletor) e volta a' letra e a' tinta da fundacao antiga. O `:where` mantem a forca da reposicao em uma classe,
+   abaixo da de toda peca da TA. */
+.ta .ta-legado {
+  color: var(--cor-tinta); font-family: var(--fonte-texto); font-size: var(--texto-corpo); line-height: var(--entrelinha);
+  caret-color: var(--cor-tinta);
+}
+.ta .ta-legado :focus-visible { outline: revert; outline-offset: revert; }
 .ta-conteudo:focus { outline: none; }
 
 /* icone de traco (iconesTa.tsx) */

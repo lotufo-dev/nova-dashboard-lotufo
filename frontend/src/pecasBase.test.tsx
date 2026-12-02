@@ -117,14 +117,17 @@ describe("identidade TA", () => {
     const comLogo = blocosTa.filter(b => b.corpo.includes("--ta-logo")).map(b => b.seletor);
     expect(comLogo).toEqual([".ta .ta-marca__simbolo"]);
     for (const b of blocosTa.filter(b => /\.ta-selo/.test(b.seletor))) expect(b.corpo, b.seletor).not.toContain("--ta-marca");
-    // a fundação antiga não vaza para as folhas da TA
-    expect(regrasTa).not.toContain("--cor-");
+    // a fundação antiga não vaza para as folhas da TA; só a ilha da identidade antiga (`.ta-legado`, #925) volta a ela
+    expect(blocosTa.filter(b => b.corpo.includes("--cor-")).map(b => b.seletor)).toEqual([".ta .ta-legado"]);
   });
 
   it("dentro de .ta cada elemento que tokens.css pinta tem a regra de reposição", () => {
     const seletores = blocosTa.flatMap(b => b.seletor.split(",").map(x => x.trim()));
-    const repostos = [".ta button", ".ta button:hover:not(:disabled)", ".ta button:disabled", ".ta a", ".ta a:hover", ".ta h1", ".ta h2", ".ta h3",
-      ".ta p", ".ta table", ".ta code", ".ta input", ".ta input:hover", ".ta input:focus-visible", ".ta :focus-visible"];
+    // #925: cada reposição vale fora da ilha da identidade antiga (`:not(.ta-legado *)`), com a força de uma classe
+    const fora = (el: string, resto = "") => `.ta :where(${el}:not(.ta-legado *))${resto}`;
+    const repostos = [fora("button"), fora("button", ":hover:not(:disabled)"), fora("button", ":disabled"), fora("a"), fora("a", ":hover"),
+      fora("h1"), fora("h2"), fora("h3"), fora("p"), fora("table"), fora("code"), fora("input"), fora("input", ":hover"),
+      fora("input", ":focus-visible"), ".ta :focus-visible"];
     for (const r of repostos) expect(seletores, r).toContain(r);
     // o foco da TA é o contorno azul da marca de ação
     expect(blocosTa.find(b => b.seletor === ".ta :focus-visible")?.corpo).toMatch(/outline:\s*2px solid var\(--ta-marca\)/);

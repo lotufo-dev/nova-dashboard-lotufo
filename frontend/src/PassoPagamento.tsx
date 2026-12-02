@@ -55,13 +55,15 @@ export function aReceber(grupo: Medicao[]):
   return { falta: b.falta_centavos, recebido: b.recebido_centavos, total: b.total_centavos, parcial: b.parcial, completo: true };
 }
 
-export default function PassoPagamento({ grupo, junta, usuario, protocolos, aqui, percentualBp, total, aoReceber }: {
+export default function PassoPagamento({ grupo, junta, usuario, protocolos, aqui, percentualBp, total, aoReceber, soLeitura = false }: {
   grupo: Medicao[]; junta: boolean; usuario: Usuario; protocolos: ProtocoloLido[]; aqui: Rota;
   /** o valor cheio da pagina (o mesmo do cabecalho) */
   total: number | null;
   /** a cota da Lotufo no contrato, em pontos-base (10000 = obra so' da Lotufo; null = cabecalho ainda nao lido) */
   percentualBp: number | null;
   aoReceber: (m: Medicao) => void;
+  /** #925: o passo so' para leitura (a pagina da medicao na identidade TA); o recebimento a' mao vai para "Mais ações" */
+  soLeitura?: boolean;
 }) {
   const [siga, setSiga] = useState<PainelSiga | null>(null);
   const chave = grupo.map(x => x.id).join(",");
@@ -98,7 +100,7 @@ export default function PassoPagamento({ grupo, junta, usuario, protocolos, aqui
   const pct = receber.total && receber.recebido !== null ? Math.min(100, Math.floor((receber.recebido * 100) / receber.total)) : 0;
   // onde o orgao junta medicao e reajuste, um processo so'; onde separa, um por medicao
   const linhas = junta && grupo.length > 1 ? [grupo] : grupo.map(x => [x]);
-  const recebiveis = usuario.perfil === "admin"
+  const recebiveis = usuario.perfil === "admin" && !soLeitura
     ? grupo.filter(x => (PROXIMOS[x.estado] ?? []).includes("recebida") || x.recebe_sem_protocolo) : [];
 
   return (

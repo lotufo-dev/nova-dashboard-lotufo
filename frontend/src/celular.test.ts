@@ -50,13 +50,13 @@ describe("celular", () => {
     expect(bloco).toMatch(/\.rdm-matriz__obra\s*\{\s*grid-column:\s*1 \/ -1/);
   });
 
-  it("Medição: abaixo de 600 px a meta desce para baixo do título", () => {
-    // pagina da obra em medicao (#508): obra, meta e o valor grande num cabecalho, valor e "Mais acoes" ao lado; no
-    // celular desce tudo para uma coluna
-    expect(medicaoPagina).toContain('className="med-topo"');
-    expect(medicaoPagina).toContain('className="med-meta"');
-    const bloco = blocoMedia(ler("passos.css"), 767);
-    expect(bloco).toMatch(/\.med-topo\s*\{[^}]*flex-direction:\s*column/);
+  it("Medição (#925): abaixo de 640 px o \"Mais ações\" da faixa ocupa a linha toda, e o lado desce para baixo do passo", () => {
+    // a pagina da medicao na identidade TA: a faixa do alto com o passo e o menu das excecoes; a grade 8 + 4 so' a
+    // partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
+    expect(medicaoPagina).toContain("<FaixaDaMedicao");
+    const css = ler("ta-medicao.css");
+    expect(blocoMedia(css, 639)).toMatch(/\.ta \.ta-medp__faixa-acoes\s*\{[^}]*width:\s*100%/);
+    expect(css).toMatch(/@media \(min-width: 1280px\)\s*\{[^@]*\.ta-medp__grade\s*\{[^}]*repeat\(12/);
   });
 
   it("Topo (issue #13): a meta cede com reticências e o topo não alarga a página em 375 px", () => {

@@ -35,6 +35,8 @@
   --ta-ambar-500: #fe9a00; --ta-verde-500: #00c950;
   /* a letra do "Parada há" da lista de Medicoes (issue #925): ambar e vermelho escuros, legiveis sobre o branco */
   --ta-ambar-700: #a65200; --ta-vermelho-700: #b4000a;
+  /* a letra do selo azul-claro na faixa da medicao (#925): o --ta-ceu-500 nao tem contraste sobre o --ta-ceu-50 */
+  --ta-ceu-700: #0069a8;
   --ta-ambar-500-10: rgba(254, 154, 0, 0.1); --ta-marca-10: rgba(70, 95, 255, 0.1); --ta-verde-500-10: rgba(0, 201, 80, 0.1);
   /* o cabecalho de tabela dentro de cartao: o cinza do papel a 60% */
   --ta-cabeca-tabela: rgba(249, 250, 251, 0.6);
@@ -44,10 +46,11 @@
   --ta-sombra-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
   --ta-sombra-fio: 0 1px 2px rgba(0, 0, 0, 0.05);     /* o cartao de lista e o botao de seta da "Ticket List" da referencia */
   --ta-sombra-sm: 0 1px 3px rgba(16, 24, 40, 0.1), 0 1px 2px rgba(16, 24, 40, 0.06);
+  --ta-sombra-lg: 0 12px 16px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.03);   /* menu solto (Mais acoes) */
 
   /* letra: Outfit, com reserva de verdade (Trebuchet existe no Windows e no Mac) */
   --ta-fonte: Outfit, "Trebuchet MS", "Segoe UI", Arial, sans-serif;
-  --ta-texto-12: 0.75rem; --ta-texto-13: 0.8125rem; --ta-texto-14: 0.875rem; --ta-texto-16: 1rem; --ta-texto-18: 1.125rem;
+  --ta-texto-12: 0.75rem; --ta-texto-14: 0.875rem; --ta-texto-16: 1rem; --ta-texto-18: 1.125rem;
   --ta-texto-20: 1.25rem;                  /* a linha do titulo da pagina (a competencia, em Medicoes) */
   --ta-texto-24: 1.5rem; --ta-texto-36: 2.25rem;
   --ta-texto-logo: 1.2rem;                 /* o L do bloco da marca */

@@ -147,11 +147,16 @@ export default function App() {
   // As telas na identidade TA (docs/adr/0019), o Inicio e a lista de Medicoes (issue #923): a casca nova, com o mesmo
   // <main id="conteudo"> e o que a casca antiga deixa em volta (aviso de resposta do orgao, faixa de instalacao). As
   // outras rotas seguem na antiga, inclusive o quadro do mes ("/medicoes/quadro"), que espera a decisao do dono.
-  if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro")) {
+  // A pagina da medicao (issue #925) tambem: o corpo de cada passo que ainda e' da identidade antiga mora na ilha dela.
+  if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao") {
     return (
       <>
         <CascaNova usuario={usuario} marcado={itemDe(rota, usuario.perfil)} ir={ir}>
-          {rota.tela === "inicio" ? <Inicio ir={ir} /> : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />}
+          {rota.tela === "inicio" ? <Inicio ir={ir} />
+            : rota.tela === "medicao"
+              // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
+              ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
+              : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />}
         </CascaNova>
         {usuario.perfil !== "diretoria" && <AvisoRespostas ir={ir} />}
         {faixa}
@@ -203,10 +208,6 @@ export default function App() {
           {rota.tela === "contratante" && (
             <ContratantePagina key={rota.chave} chave={rota.chave} aba={rota.aba ?? "obras"} perfil={usuario.perfil}
               permissoes={usuario.permissoes} busca={busca} ir={ir} />
-          )}
-          {rota.tela === "medicao" && (
-            // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
-            <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
           )}
           {rota.tela === "nova-medicao" && <MedicaoNova key={rota.obra} contratoId={rota.obra} usuario={usuario} origem={origem} busca={busca} />}
           {/* as tres paginas de Documentos (#814, #820), cada uma no proprio endereco */}
