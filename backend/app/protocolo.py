@@ -47,6 +47,7 @@ JUSTIFICATIVA_NOTA_DIVERGENTE = ("A nota diverge do espelho: escreva o motivo do
 # saida e' "Enviar sem ela, com justificativa". O servidor exige a justificativa escrita, alem da confirmacao da lista,
 # e a grava na auditoria na transacao da reserva, antes do e-mail. Vale so' onde quem chama pede (`justificar_faltas`):
 # o envio da nota (notas_envio.enviar); o protocolo da planilha/carta segue a #213.
+ETAPAS_DA_NOTA = ("nota", "unico")       # o envio da nota ao orgao (notas_envio._etapa)
 JUSTIFICATIVA_FALTA = ("Falta documento neste envio: escreva a justificativa do envio sem ele, com pelo menos "
                        f"{MIN_JUSTIFICATIVA} caracteres")
 APOSTILAMENTO_MUDOU = ("O apostilamento do reajuste mudou depois da montagem: monte o pacote de novo (e assine de novo, "
@@ -796,11 +797,11 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
             for irma in _irmas_fora(conn, p, ms):
                 if irma["separado"]:
                     msg = (f"{titulo(irma)} (mesma competência) está em outro envio separado: na SINFRA e na Pref. VG "
-                           "medição e reajuste vão no mesmo e-mail — junte pela opção 'Juntar outra nota desta obra' "
-                           "(o outro rascunho é descartado) ou confirme o envio sem ela")
+                           "medição e reajuste vão no mesmo e-mail — junte as duas notas neste e-mail "
+                           "(o outro rascunho é descartado) ou envie sem ela, com justificativa")
                 else:
                     msg = (f"{titulo(irma)} (mesma competência) está com nota emitida e não vai neste e-mail: junte "
-                           "pela opção 'Juntar outra nota desta obra' ou confirme o envio sem ela")
+                           "as duas notas neste e-mail ou envie sem ela, com justificativa")
                 out.append({"codigo": "irma_fora", "medicao_id": irma["id"], "mensagem": msg})
     if "certidoes" in e.partes or "certidoes_zip" in e.soltos or "regularidade" in e.soltos:
         ck = checklist.pronto_para_protocolar(conn, c["id"], p["natureza"])
@@ -1357,6 +1358,8 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
             "corpo": corpo, "links": por_link,
             "anexos": [{"nome": n, "tamanho": len(b), "origem": o} for n, b, o in anexos], "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend, "exige_justificativa": exige_justificativa(pend),
+            # issue #925: no envio da nota, o que falta pede a justificativa escrita (protocolo.enviar confere)
+            "justifica_faltas": any(x["etapa"] in ETAPAS_DA_NOTA for x in ps),
             "bloqueio": " · ".join(dict.fromkeys(bloqueios)) or None}
 
 
@@ -1400,6 +1403,8 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
     ps = [_linha(conn, i) for i in protocolo_ids]
     pv = previa_envio(conn, protocolo_ids, hoje=hoje)
     _, _, e, _ = _contexto(conn, ps[0])
+    # issue #925 (segunda revisao): a regra e' do protocolo da nota, nao de quem chama; a rota de protocolos tambem a segue
+    justificar_faltas = justificar_faltas or any(x["etapa"] in ETAPAS_DA_NOTA for x in ps)
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
     for x in ps:
         if x["situacao"] in ("enviado", "descartado"):

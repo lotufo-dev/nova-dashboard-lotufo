@@ -150,6 +150,8 @@ const PRONOME: Record<Artigo, string> = { a: "ela", o: "ele", as: "elas", os: "e
  *  metade fora do e-mail, a nota divergente) conta pelas pendências do servidor. */
 export function fraseDaFalta(grupos: GrupoAnexos[], pendencias: number): { botao: string; saida: string } {
   const faltas = grupos.flatMap(g => g.linhas).filter(l => l.estado === "falta" && l.falta);
+  // o servidor conta mais do que a lista mostra (a outra metade fora do e-mail, a nota divergente): a frase nao diz menos
+  if (pendencias > Math.max(faltas.length, 1)) return { botao: `Faltam ${pendencias} itens`, saida: "Enviar sem eles, com justificativa" };
   if (faltas.length === 1) {
     const f = faltas[0].falta!;
     return { botao: `Falta ${f.artigo} ${f.nome}`, saida: `Enviar sem ${PRONOME[f.artigo]}, com justificativa` };

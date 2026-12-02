@@ -394,8 +394,11 @@ def a_enviar(conn, hoje: datetime.date | None = None) -> dict:
 
 # --- iniciar, detalhe, enviar ----------------------------------------------------------------------
 
-def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], numero_oficio: str | None = None) -> int:
-    """Cria (ou devolve) o protocolo do envio. Outra composicao (juntar/separar) descarta o que nao foi enviado."""
+def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], numero_oficio: str | None = None,
+            manter: bool = False) -> int:
+    """Cria (ou devolve) o protocolo do envio. Outra composicao (juntar/separar) descarta o que nao foi enviado.
+    `manter` (issue #925, a abertura automatica do passo): com protocolo ativo de alguma destas medicoes, devolve esse
+    e nao recompoe; a lista lida na tela pode ser anterior a um juntar feito noutra aba."""
     c = protocolo._contrato(conn, contrato_id)
     familia, regras, o = protocolo._orgao(conn, c)
     etapa = _etapa(familia)
@@ -426,6 +429,8 @@ def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], num
                                                        (p["id"],)))
             if atuais == ids and (canon is None or canon == p["numero_oficio"]):
                 return p["id"]
+        if manter and ativos:
+            return min(ativos)
         anterior = next((p["numero_oficio"] for p in ativos.values() if p["numero_oficio"]), None)
         for p in ativos.values():
             protocolo.descartar(conn, usuario_id, p["id"], "Envio recomposto na página Notas")

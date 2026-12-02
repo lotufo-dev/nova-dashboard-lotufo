@@ -170,11 +170,38 @@ describe("Envio da nota na identidade TA (#925)", () => {
     const semProtocolo = { ...ENVIO, protocolo_id: null };
     const { recarregarEnvios } = montar({ envio: semProtocolo });
     await waitFor(() => expect(recarregarEnvios).toHaveBeenCalledTimes(1));
-    expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/iniciar")).toHaveLength(1);
+    const aberturas = api.mock.calls.filter(c => c[0] === "/api/notas/envio/iniciar");
+    expect(aberturas).toHaveLength(1);
+    // `manter`: o servidor devolve o envio que ja' existe, sem recompor o que outra aba juntou (segunda revisao)
+    expect(JSON.parse(aberturas[0][1].body)).toEqual({ contrato_id: 1, medicao_ids: [10], manter: true });
     cleanup(); api.mockClear();
     montar({ envio: semProtocolo, podeEditar: false });
     await new Promise(r => setTimeout(r, 0));
     expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/iniciar")).toHaveLength(0);
+  });
+
+  it("a abertura que falha diz o motivo e oferece tentar de novo", async () => {
+    let vezes = 0;
+    responder(det(), caminho => caminho === "/api/notas/envio/iniciar" && ++vezes === 1
+      ? new ApiErro(422, "A medição não está com a nota emitida") : undefined);
+    const { recarregarEnvios } = montar({ envio: { ...ENVIO, protocolo_id: null } });
+    expect(await screen.findByText(/não está com a nota emitida/)).toBeTruthy();
+    expect(screen.queryByText("Montando o e-mail…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(recarregarEnvios).toHaveBeenCalledTimes(1));
+    expect(vezes).toBe(2);
+  });
+
+  it("a lista do que falta que volta vazia fecha a justificativa e libera o envio", async () => {
+    responder(det(), caminho => caminho === "/api/notas/envio/7/enviar" && enviados().length === 1
+      ? new ApiErro(422, "mudou", { codigo: "CONFIRMAR_PENDENCIAS", pendencias: [] }) : undefined);
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar sem ela, com justificativa" }));
+    fireEvent.change(screen.getByLabelText("Justificativa"), { target: { value: JUST } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar com justificativa" }));
+    expect(await screen.findByRole("button", { name: "Enviar o e-mail" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancelar" })).toBeNull();
+    expect(screen.queryByLabelText("Justificativa")).toBeNull();
   });
 
   it("quem só consulta lê o e-mail montado, sem ações", async () => {

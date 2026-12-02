@@ -974,7 +974,7 @@ def test_sinfra_medicao_sem_o_reajuste_irmao_vira_pendencia(svc):
     pid = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"]])
     pend = notas_envio.detalhe_envio(c, pid, hoje=HOJE)["pendencias"]
     assert [p for p in pend if p.startswith(IRMA)] == [
-        IRMA + ": junte pela opção 'Juntar outra nota desta obra' ou confirme o envio sem ela"]
+        IRMA + ": junte as duas notas neste e-mail ou envie sem ela, com justificativa"]
     assert "irma_fora" in [p["codigo"] for p in protocolo.previa_envio(c, [pid], hoje=HOJE)["pendencias"]]
     # VG tambem junta (D9); a MTPAR nao junta: cada nota no seu e-mail, sem pendencia
     p_vg = notas_envio.iniciar(c, ids["uid"], ids["vg"], [ids["vg_exec"]], "254")
@@ -990,8 +990,8 @@ def test_reajuste_irmao_em_outro_envio_separado_tambem_cobra(svc):
     p_reaj = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_reaj"]])
     assert notas_envio.detalhe_envio(c, pid, hoje=HOJE)["pendencias"] == [
         "Reajuste da 23ª Medição (mesma competência) está em outro envio separado: na SINFRA e na Pref. VG medição "
-        "e reajuste vão no mesmo e-mail — junte pela opção 'Juntar outra nota desta obra' (o outro rascunho é "
-        "descartado) ou confirme o envio sem ela"]
+        "e reajuste vão no mesmo e-mail — junte as duas notas neste e-mail (o outro rascunho é "
+        "descartado) ou envie sem ela, com justificativa"]
     assert [p.split(" (")[0] for p in notas_envio.detalhe_envio(c, p_reaj, hoje=HOJE)["pendencias"]] == ["23ª Medição"]
     # os dois protocolos no MESMO e-mail: a irma vai junto, nao ha' o que cobrar
     assert "irma_fora" not in [p["codigo"] for p in protocolo.previa_envio(c, [pid, p_reaj], hoje=HOJE)["pendencias"]]
@@ -1005,7 +1005,7 @@ def test_protocolo_ja_enviado_nao_lista_mais_a_irma_fora(svc):
     assert "irma_fora" in cods()                                          # rascunho: como hoje
     pv = protocolo.previa_envio(c, [pid], hoje=HOJE)
     protocolo.enviar(c, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"],
-                     confirmadas=[x["mensagem"] for x in pv["pendencias"]])
+                     confirmadas=[x["mensagem"] for x in pv["pendencias"]], justificativa=JUSTIFICATIVA)
     assert protocolo.detalhe(c, pid, hoje=HOJE)["situacao"] == "enviado"
     assert c.execute("SELECT estado FROM medicoes WHERE id=?", (ids["sinfra_reaj"],)).fetchone()[0] == "nota_emitida"
     assert "irma_fora" not in cods()
@@ -1152,6 +1152,39 @@ def test_envio_com_o_que_falta_sem_justificativa_e_recusado(api):
         assert r.status_code == 422 and r.json()["detail"] == protocolo.JUSTIFICATIVA_FALTA, r.text
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0 and _confirmacoes(c) == []
     assert c.execute("SELECT envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()[0] is None
+
+
+def test_rota_de_protocolos_tambem_exige_a_justificativa_no_envio_da_nota(api):
+    """Segunda revisao da #925: a regra e' do protocolo da nota, nao da rota. POST /api/protocolos/envio com o protocolo
+    da nota, a lista confirmada e sem justificativa e' recusado; nada sai nem e' gravado."""
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                    "medicao_ids": [ids["sinfra_exec"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert d["pendencias"]
+    r = cl.post("/api/protocolos/envio", json={**_corpo(d, confirmadas=d["pendencias"]), "protocolo_ids": [pid]})
+    assert r.status_code == 422 and protocolo.JUSTIFICATIVA_FALTA in r.text, r.text
+    assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0 and _confirmacoes(c) == []
+    r = cl.post("/api/protocolos/envio", json={**_corpo(d, confirmadas=d["pendencias"], justificativa=JUSTIFICATIVA),
+                                               "protocolo_ids": [pid]})
+    assert r.status_code == 200, r.text
+    assert json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.envio_confirmado'").fetchone()[0])[
+        "justificativa"] == JUSTIFICATIVA
+
+
+def test_abertura_automatica_nao_recompoe_o_envio_juntado_noutra_aba(api):
+    """Segunda revisao da #925: a aba B leu a lista antes de a aba A juntar medicao e reajuste; a abertura automatica
+    de B (`manter`) devolve o protocolo de A, sem descarta-lo; o "Juntar neste e-mail" (sem `manter`) recompoe."""
+    cl, c, ids = api
+    juntos = [ids["sinfra_exec"], ids["sinfra_reaj"]]
+    pa = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": juntos}).json()["protocolo_id"]
+    pb = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [ids["sinfra_exec"]],
+                                                   "manter": True}).json()["protocolo_id"]
+    assert pb == pa
+    assert c.execute("SELECT situacao FROM protocolos WHERE id=?", (pa,)).fetchone()[0] == "rascunho"
+    outro = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                      "medicao_ids": [ids["sinfra_exec"]]}).json()["protocolo_id"]
+    assert outro != pa and c.execute("SELECT situacao FROM protocolos WHERE id=?", (pa,)).fetchone()[0] == "descartado"
 
 
 def test_justificativa_sem_nada_faltando_continua_opcional(api):

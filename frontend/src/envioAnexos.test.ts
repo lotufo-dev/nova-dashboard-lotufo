@@ -65,6 +65,9 @@ describe("fraseDaFalta", () => {
   it("mais de um: a contagem", () => {
     expect(fraseDaFalta(gruposDeAnexos(envio(), CERTIDOES, null), 2)).toEqual({ botao: "Faltam 2 documentos", saida: "Enviar sem eles, com justificativa" });
   });
+  it("o servidor conta mais do que a lista mostra: a frase não diz menos do que falta (segunda revisão)", () => {
+    expect(fraseDaFalta(gruposDeAnexos(envio(), null, null), 2)).toEqual({ botao: "Faltam 2 itens", saida: "Enviar sem eles, com justificativa" });
+  });
   it("sem documento faltando, a pendência do servidor (a outra metade fora do e-mail, p. ex.)", () => {
     const e = envio({ itens: [] });
     expect(fraseDaFalta(gruposDeAnexos(e, null, null), 1)).toEqual({ botao: "1 pendência no envio", saida: "Enviar com justificativa" });

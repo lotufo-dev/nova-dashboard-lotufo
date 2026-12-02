@@ -69,16 +69,20 @@ export default function EnvioNotaTa({ envio, outras, podeEditar, versaoDocs, rec
   const certidoes = useCertidoes(envio.contrato_id, naturezaDoEnvio(envio));
   const anexosLidos = useRef<string | null>(null);
 
-  // o envio comeca sozinho na primeira visita de quem edita, uma vez por composicao (o servidor devolve o que ja' existe)
+  // o envio comeca sozinho na primeira visita de quem edita, uma vez por composicao. `manter`: o servidor devolve o
+  // protocolo que ja' existe para estas medicoes, sem recompor o que outra aba juntou depois da leitura da lista
   const iniciados = useRef(new Set<string>());
+  const [falhouAbrir, setFalhouAbrir] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
   const abre = podeEditar && pid === null && ["pronto", "pendente", "a_pedido"].includes(envio.situacao);
   useEffect(() => {
-    if (!abre || iniciados.current.has(envio.chave)) return;
-    iniciados.current.add(envio.chave);
-    setOcupado(true);
-    iniciarEnvio(envio.contrato_id, envio.medicao_ids).then(() => recarregarEnvios())
-      .catch(x => setErroAcao(mensagem(x))).finally(() => setOcupado(false));
-  }, [abre, envio.chave, envio.contrato_id, envio.medicao_ids, recarregarEnvios]);
+    const vez = `${envio.chave}#${tentativa}`;
+    if (!abre || iniciados.current.has(vez)) return;
+    iniciados.current.add(vez);
+    setOcupado(true); setFalhouAbrir(false);
+    iniciarEnvio(envio.contrato_id, envio.medicao_ids, undefined, true).then(() => recarregarEnvios())
+      .catch(x => { setErroAcao(mensagem(x)); setFalhouAbrir(true); }).finally(() => setOcupado(false));
+  }, [abre, tentativa, envio.chave, envio.contrato_id, envio.medicao_ids, recarregarEnvios]);
 
   const carregar = useCallback(async () => {
     if (pid === null) { setDet(null); return; }
@@ -128,6 +132,7 @@ export default function EnvioNotaTa({ envio, outras, podeEditar, versaoDocs, rec
         if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
           const agora: string[] = x.corpo.pendencias ?? [];
           setDet(d => d && { ...d, pendencias: agora });
+          if (agora.length === 0) setJustificando(false);
           void recarregarEnvios();
           setAviso(agora.length > 0 ? "O que falta mudou: confira a lista e envie de novo." : "");
           return;
@@ -325,7 +330,13 @@ export default function EnvioNotaTa({ envio, outras, podeEditar, versaoDocs, rec
           inicial={{ para: det.previa.para, copia: det.previa.copia, cco: [], assunto: det.previa.assunto, corpo: det.previa.corpo }}
           aoMexer={setEmailMexido} aoEnviar={m => void enviar(m)} aoDescartar={() => undefined}
           ta={{ depois: caixaJustificativa, acoes: rodape }} />
-      ) : !podeEditar && det ? <EmailLido det={det} /> : (pid === null && abre) || (pid !== null && !det && !erro) ? <p className="ta-medp__vazio">Montando o e-mail…</p> : null}
+      ) : !podeEditar && det ? <EmailLido det={det} />
+        : falhouAbrir && pid === null ? (
+          <div className="ta-botoes">
+            <button type="button" className="ta-medp__btn ta-medp__btn--contorno ta-medp__btn--peq" disabled={ocupado}
+              onClick={() => { setErroAcao(""); setTentativa(t => t + 1); }}>Tentar de novo</button>
+          </div>)
+        : (pid === null && abre) || (pid !== null && !det && !erro) ? <p className="ta-medp__vazio">Montando o e-mail…</p> : null}
     </section>
   );
 

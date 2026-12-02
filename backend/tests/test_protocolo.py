@@ -338,8 +338,9 @@ def test_enviar_com_pendencia_exige_a_confirmacao_da_lista_e_nada_muda_antes(cen
     assert json.loads(depois)["justificativa"] == "assinado fisicamente pelo diretor"
     conf = c.execute("SELECT usuario_id, entidade_id, depois FROM audit_log "
                      "WHERE acao='protocolo.envio_confirmado'").fetchone()
-    assert (conf["usuario_id"], conf["entidade_id"], json.loads(conf["depois"])) == (ids["uid"], str(pid),
-                                                                                     {"pendencias": faltam})
+    # issue #925: o protocolo da nota grava a justificativa junto da confirmacao, antes do e-mail
+    assert (conf["usuario_id"], conf["entidade_id"], json.loads(conf["depois"])) == (
+        ids["uid"], str(pid), {"pendencias": faltam, "justificativa": "assinado fisicamente pelo diretor"})
 
 
 def test_bloqueio_recusa_o_protocolo_mesmo_confirmado(cenario):
@@ -923,8 +924,12 @@ def test_sinfra_medicao_nao_protocola_e_nota_protocola_com_o_oficio_da_medicao(c
     assert any(n.startswith("Certidoes - Lotufo") for n in nomes) and "Regularidade mensal - Lotufo - 07-2026.pdf" in nomes
     # D5: a nota nao leva mais a ficha do CNO; A-18 (10/10/2026): o reajuste irmao ficou fora do e-mail
     assert [x["codigo"] for x in pv2["pendencias"]] == ["irma_fora"]
+    assert pv2["justifica_faltas"] is True        # issue #925: a nota com o que falta pede a justificativa
+    with pytest.raises(ValueError, match="escreva a justificativa"):
+        protocolo.enviar(c, ids["usuario"], [p2], pv2["para"], pv2["copia"], pv2["assunto"], pv2["corpo"],
+                         confirmadas=[x["mensagem"] for x in pv2["pendencias"]])
     protocolo.enviar(c, ids["usuario"], [p2], pv2["para"], pv2["copia"], pv2["assunto"], pv2["corpo"],
-                     confirmadas=[x["mensagem"] for x in pv2["pendencias"]])
+                     confirmadas=[x["mensagem"] for x in pv2["pendencias"]], justificativa="O reajuste vai depois")
     mp = c.execute("SELECT numero_oficio, protocolo_id FROM medicao_protocolos WHERE medicao_id=?",
                    (ids["sinfra_exec"],)).fetchone()
     assert (mp["numero_oficio"], mp["protocolo_id"]) == ("CT-310-LT-2026", p2)

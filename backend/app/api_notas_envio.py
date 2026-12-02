@@ -19,6 +19,7 @@ class IniciarIn(BaseModel):
     contrato_id: int = Field(ge=1, le=MAX_INT64)
     medicao_ids: list[int] = Field(min_length=1, max_length=10)
     numero_oficio: str | None = Field(default=None, max_length=40)     # MTPAR/SES/prefeitura: ofício da carta
+    manter: bool = False        # issue #925: a abertura automatica do passo nao recompoe o envio de outra aba
 
 
 class EnviarIn(BaseModel):
@@ -54,7 +55,8 @@ def iniciar(dados: IniciarIn, usuario: dict = Depends(exigir("editar_cadastros")
             conn: sqlite3.Connection = Depends(conexao)):
     _contrato_existe(conn, dados.contrato_id)
     try:
-        pid = notas_envio.iniciar(conn, usuario["id"], dados.contrato_id, dados.medicao_ids, dados.numero_oficio)
+        pid = notas_envio.iniciar(conn, usuario["id"], dados.contrato_id, dados.medicao_ids, dados.numero_oficio,
+                                  manter=dados.manter)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"protocolo_id": pid}

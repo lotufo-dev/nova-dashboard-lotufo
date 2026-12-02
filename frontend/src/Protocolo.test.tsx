@@ -147,6 +147,29 @@ describe("Protocolo", () => {
     expect(corpo).toMatchObject({ justificativa: "o órgão pediu a nota antes do termo", confirmadas: [AVISO] });
   });
 
+  // issue #925: o protocolo da nota com documento faltando pede a justificativa escrita, que vai com a lista confirmada
+  it("protocolo da nota com o que falta: o Enviar pede a justificativa do envio sem o que falta", async () => {
+    const FALTA = "Construtora Alfa: Regularidade mensal sem validade hoje";
+    render(<ProtocolosDaMedicao contratoId={1} medicaoId={5} dados={{ ...LISTA, protocolos: [{ ...PROT, pendencias: [{ codigo: "certidao", mensagem: FALTA }] }] }}
+      carregar={async () => {}} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByLabelText(/Incluir neste e-mail/));
+    api.mockResolvedValueOnce({ para: ["protocolo@exemplo.com.br"], copia: [], assunto: "A", corpo: "Bom dia.", anexos: [],
+      total: 0, limite: 26214400, pendencias: [{ codigo: "certidao", mensagem: FALTA }], exige_justificativa: false, justifica_faltas: true });
+    fireEvent.click(screen.getByRole("button", { name: /Prévia do e-mail/ }));
+    const enviar = await screen.findByRole("button", { name: "Enviar" });
+    const campo = screen.getByLabelText(/Justificativa do envio sem o que falta/);
+    fireEvent.click(enviar);
+    expect(screen.getByText(/Escreva a justificativa/)).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.change(campo, { target: { value: "A regularidade chega amanhã" } });
+    api.mockResolvedValue({});
+    fireEvent.click(enviar);
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "ATENÇÃO" })).getByRole("button", { name: "Continuar com o envio" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/protocolos/envio")).toBe(true));
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/envio")![1].body))
+      .toMatchObject({ justificativa: "A regularidade chega amanhã", confirmadas: [FALTA] });
+  });
+
   // issue #10: o e-mail leva exatamente os protocolos vistos na prévia
   const PREVIA = { para: ["protocolo@exemplo.com.br"], copia: [], assunto: "CT-301-LT-2026 - 23ª Medição - Obra",
     corpo: "Bom dia.", anexos: [{ nome: "CT.pdf", tamanho: 2048 }], total: 2048, limite: 26214400, pendencias: [] };
