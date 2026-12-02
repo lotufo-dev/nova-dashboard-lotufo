@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 from pathlib import Path
@@ -205,7 +206,15 @@ def test_cadastro_exemplo_valida_e_aplica_em_banco_vazio(tmp_path, monkeypatch, 
     assert [r[0] for r in conn.execute("SELECT mes FROM contrato_datas_base WHERE contrato_id=? AND aplica_a<>'' "
                                        "ORDER BY mes", (cid,))] == ["2024-06", "2025-01"]
     from app import reajuste
-    assert any(c["situacao"] == "apostilado" for c in reajuste.ciclos(conn, cid))
+
+    def situacoes(dia):
+        return [(c["data_base_mes"], c["ciclo"], c["situacao"])
+                for c in reajuste.ciclos(conn, cid, datetime.date.fromisoformat(dia))]
+    # datas fixas: o ciclo corrente anda com o relogio. A janela do ciclo 2027 da data-base 01/2025 abre 30 dias
+    # antes de 01/01/2027, em 02/12/2026, e o exemplo so' apostilou o ciclo 2026 dela.
+    assert situacoes("2026-03-20") == [("2024-06", 2025, "apostilado"), ("2025-01", 2026, "apostilado")]
+    assert situacoes("2026-12-01") == [("2024-06", 2026, "pleito_pendente"), ("2025-01", 2026, "apostilado")]
+    assert situacoes("2026-12-02") == [("2024-06", 2026, "pleito_pendente"), ("2025-01", 2027, "pleito_pendente")]
     capsys.readouterr()
     assert cli.main(["cadastro", "aplicar", "--usuario", "leo@l.com"]) == 0     # de novo: nada muda
     assert "contratos: 0 criados, 0 alterados" in capsys.readouterr().out
