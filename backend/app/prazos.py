@@ -12,6 +12,7 @@ import re
 from decimal import Decimal
 from fractions import Fraction
 
+from app import nome_obra
 from app import avisos as _av, contratos, dinheiro, tempo, texto
 
 # Os limites do prazo da obra, num lugar so' (spec de 21/09/2026, §11, aviso "Execução vencendo": 60 dias do fim,
@@ -469,8 +470,8 @@ def ritmo_na_cota(conn, contrato_id: int, hoje: datetime.date, percentual_bp: in
 def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     hoje = hoje or tempo.hoje_local()
     out = []
-    for c in conn.execute("SELECT id, nome_curto, numero_instrumento FROM contratos WHERE estado='ativo'"):
-        nome, cid = c["nome_curto"] or c["numero_instrumento"], c["id"]
+    for c in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c WHERE c.estado='ativo'"):
+        nome, cid = nome_obra.exibicao(c), c["id"]
         s = situacao(conn, cid, hoje)
         destino = {"tela": "contrato", "id": cid, "aba": "prazos"}
         if s["encerramento"]:

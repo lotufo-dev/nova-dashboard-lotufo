@@ -14,10 +14,10 @@ export const ABAS_ADMIN: { id: AbaAdmin; rotulo: string }[] = [
 
 // Issue #649: o documento que nao foi achado no cadastro (`/api/admin/pendencias-cadastro`, so' admin). `desde` e' data
 // (AAAA-MM-DD) ou competencia (AAAA-MM); `aba`, a da obra onde o documento se confere (nula: a ficha da obra).
-export type PendenciaCadastro = { contrato_id: number; obra: string | null; falta: string; desde: string | null;
+export type PendenciaCadastro = { contrato_id: number; obra: string | null; obra_numero?: string | null; falta: string; desde: string | null;
                                   aba: "reajuste" | "prazos" | null };
 // Issue #656: o aviso de fato sem data, que nao entra na agenda da tela Avisos; sem obra, `contrato_id` nulo.
-export type AvisoSemData = { contrato_id: number | null; obra: string | null; aviso: string };
+export type AvisoSemData = { contrato_id: number | null; obra: string | null; obra_numero?: string | null; aviso: string };
 export type PendenciasCadastro = { documentos: PendenciaCadastro[]; sem_data: AvisoSemData[] };
 
 /** A mesma pendencia repetida por competencia na mesma obra (o termo de apostilamento que falta, mes a mes) vira uma

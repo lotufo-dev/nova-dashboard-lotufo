@@ -8,6 +8,7 @@ import datetime
 import json
 import re
 
+from app import nome_obra
 from app import auditoria, avisos as _av, contratos, db, dinheiro, tempo, texto
 
 JANELA_DIAS, DIRETORIA_DIAS = 30, 90
@@ -1033,9 +1034,9 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     previsao; e entram os avisos do motor de apostilamento (`_avisos_dos_ciclos` e `_avisos_das_competencias`)."""
     hoje = hoje or tempo.hoje_local()
     out = []
-    for c in conn.execute("SELECT id, nome_curto, numero_instrumento, percentual_direito_bp FROM contratos "
-                          "WHERE estado IN ('ativo','suspenso')"):
-        nome = c["nome_curto"] or c["numero_instrumento"]
+    for c in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS}, c.percentual_direito_bp FROM contratos c "
+                          "WHERE c.estado IN ('ativo','suspenso')"):
+        nome = nome_obra.exibicao(c)
         destino = {"tela": "contrato", "id": c["id"], "aba": "reajuste"}
         ks = ciclos(conn, c["id"], hoje)
         previstos: dict[tuple[str, int], int] = {}

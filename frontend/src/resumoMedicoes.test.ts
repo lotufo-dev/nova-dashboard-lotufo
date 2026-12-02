@@ -39,4 +39,10 @@ describe("página Medições (regras de apresentação)", () => {
     expect(filtrarObras(os, "suef").map(o => o.contrato_id)).toEqual([1]);
     expect(filtrarObras(os, "  ")).toHaveLength(2);
   });
+
+  it("a busca da janela acha a obra pelo nome da tela, pelo número do contrato e pelo nome curto de antes", () => {
+    const corredor = { ...obra(3, "041/2025 · Corredor Beta", "SINFRA"), obra_numero: "041/2025", nome_curto: "Integra Beta" };
+    for (const q of ["corredor", "041/2025", "integra"]) expect(filtrarObras([corredor], q).map(o => o.contrato_id)).toEqual([3]);
+    expect(filtrarObras([corredor], "gama")).toEqual([]);
+  });
 });

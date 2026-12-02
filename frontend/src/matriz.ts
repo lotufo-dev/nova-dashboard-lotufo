@@ -22,13 +22,13 @@ export type RenovarDoc = {
 export type RegularidadeDoc = { situacao: "ok" | "atrasada" | "faltando"; competencia: string | null; esperada: string };
 export type Garantia = { apolice: string | null; vigencia_fim: string; dias: number; origem: "contrato" | "endosso";
   situacao: "ok" | "vencendo" | "vencida" | "baixada" };
-export type ObraDoc = { contrato_id: number; obra: string; entidade_id?: number; garantia: Garantia | null;
+export type ObraDoc = { contrato_id: number; obra: string; obra_numero?: string | null; entidade_id?: number; garantia: Garantia | null;
   orgao?: string; tipo_contratante?: string;      // #651: "PRIVADO" vai para o grupo "Privados"
   cobre_execucao?: { cobre: boolean | null; ate: string | null }; art?: string | null; cno?: string | null };
 export type EmpresaDoc = {
   entidade_id: number; entidade: string; cnpj: string; papel: string; certidoes: LinhaCertidao[];
   regularidade_exigida: boolean; regularidade: RegularidadeDoc | null;
-  obras?: { contrato_id: number; obra: string }[];      // A7: as obras ativas que exigem a empresa
+  obras?: { contrato_id: number; obra: string; obra_numero?: string | null }[];      // A7: as obras ativas que exigem a empresa
   consorciadas?: number[]; consorcios?: number[];       // #161: quem compoe o consorcio / de quais consorcios participa
   regularidades_anexadas?: { id: number; competencia: string; anexada_em: string }[];   // #161: a mais recente primeiro
   primeira_regularidade?: string | null;                // #651: a competencia mais antiga ja' anexada

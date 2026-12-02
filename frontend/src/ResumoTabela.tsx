@@ -7,6 +7,7 @@ import Rolagem from "./Rolagem";
 import { type Ir } from "./rota";
 import Selo, { Glifo } from "./Selo";
 import { fmtDataCurta, fmtDataPura } from "./tempo";
+import NomeObra from "./NomeObra";
 
 // A vista Tabela do Resumo das medicoes (#749; segunda vista desde a #805): uma linha por medicao e uma coluna por
 // etapa, com a data registrada de cada uma, para comparar os valores entre as linhas. Tambem e' a forma dos meses
@@ -24,8 +25,8 @@ const valor = (c: number | null) => (c === null || c === 0 ? "—" : brl(c));
 function Primeira({ l, repetida, ir, children }: { l: Linha; repetida: boolean; ir: Ir; children?: React.ReactNode }) {
   return (
     <th scope="row" className="rdm-primeira">
-      {repetida ? <span className="rdm-obra rdm-obra--repetida">{l.obra}</span>
-        : <Link className="rdm-obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}>{l.obra}</Link>}
+      {repetida ? <span className="rdm-obra rdm-obra--repetida"><NomeObra obra={l.obra} numero={l.obra_numero} /></span>
+        : <Link className="rdm-obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}><NomeObra obra={l.obra} numero={l.obra_numero} /></Link>}
       <Link className="link rdm-medicao" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{l.titulo}</Link>
       {children}
     </th>

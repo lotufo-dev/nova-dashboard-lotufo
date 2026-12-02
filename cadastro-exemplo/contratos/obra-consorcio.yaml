@@ -1,6 +1,8 @@
 # Obra Consórcio: contrato do Consórcio Exemplo (empresa própria 50% e Engenharia Beta 50%). Dados fictícios.
 nome_curto: Obra Consórcio
 numero_instrumento: 002/2025/00/00-EXEMPLO
+numero_curto: '002/2025'
+nome_exibicao: Pavimentação Obra Consórcio
 orgao: secretaria-exemplo
 entidade: consorcio-exemplo
 objeto: Obra Consórcio

@@ -1,6 +1,14 @@
 # Obra Própria: contrato da empresa sozinha. Todos os dados são fictícios.
 nome_curto: Obra Própria
 numero_instrumento: 001/2025/00/00-EXEMPLO
+# Opcional: o nome com que a obra aparece nas telas, "número do contrato curto · tipo + nome" (aqui,
+# "001/2025 · Rodovia Obra Própria"), com o número em cinza e o resto em destaque. As duas chaves vão juntas. O
+# `numero_curto` é escrito, não derivado do instrumento: o formato do instrumento muda de órgão para órgão. Sem elas
+# (como em obra-encerrada.yaml), a tela mostra o `nome_curto`. O `nome_curto` continua sendo a chave do cadastro (o
+# nome deste arquivo e o de `medicoes/<nome>.csv` saem dele) e o nome que vai para fora, em carta, e-mail e nome
+# de arquivo.
+numero_curto: '001/2025'
+nome_exibicao: Rodovia Obra Própria
 orgao: secretaria-exemplo
 entidade: lotufo
 objeto: Obra Própria

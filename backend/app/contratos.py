@@ -3,6 +3,7 @@ import json
 import sqlite3
 from decimal import Decimal, ROUND_HALF_UP
 
+from app import nome_obra
 from app import auditoria, db, entidades, tempo
 
 CAMPOS = ["obra_id", "entidade_id", "orgao", "numero_instrumento", "objeto",
@@ -193,7 +194,7 @@ def cabecalho(conn: sqlite3.Connection, contrato_id: int, hoje: datetime.date | 
     sem_fluxo = contrato_id in medicoes.sem_fluxo(conn)
     dias_execucao = None if sem_prazo else _dias_ate(v["execucao_fim_vigente"], hoje)
     dias_vigencia = _dias_ate(v["vigencia_fim_vigente"], hoje)
-    return {"id": contrato_id, "obra": v.get("nome_curto") or v["numero_instrumento"],
+    return {"id": contrato_id, **nome_obra.campos(v),
             "orgao": o["nome"] if o else v["orgao"], "instrumento": v["numero_instrumento"],
             "valor_vigente_centavos": v["valor_vigente_centavos"], "cota_vigente_centavos": v["cota_vigente_centavos"],
             "percentual_lotufo_bp": v["percentual_direito_bp"] or DIREITO_INTEGRAL_BP,

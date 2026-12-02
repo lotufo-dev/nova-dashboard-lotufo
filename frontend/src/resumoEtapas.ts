@@ -11,7 +11,7 @@ export type EtapaDaVez = Etapa | "antes";
 /** `sem_registro`: a etapa ficou para tras e o sistema nao tem o registro do evento dela. */
 export type EtapaDaLinha = { etapa: Etapa; situacao: "feito" | "sem_registro" | "atual" | "futuro"; data: string | null };
 export type Linha = {
-  contrato_id: number; obra: string; contratante: string | null; medicao_id: number; medicao_ids: number[]; titulo: string;
+  contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null; medicao_id: number; medicao_ids: number[]; titulo: string;
   numero: number; tipo: string; competencia: string; etapa: EtapaDaVez; etapas: EtapaDaLinha[]; valor_centavos: number | null;
   /** Ha' quanto tempo a medicao esta' parada: o mesmo `parada` da fila de trabalho da tela Medicoes (parada.ts).
    *  Nulo na recebida, que nao esta' parada. */
@@ -22,7 +22,7 @@ export type Linha = {
   pedido_do_aprovado_centavos: number | null; abaixo_do_pedido_centavos: number | null; acima_do_pedido_centavos: number | null;
 };
 export type SemMedicao = {
-  contrato_id: number; obra: string; contratante: string | null;
+  contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null;
   ultima: { medicao_id: number; titulo: string; competencia: string; etapa: EtapaDaVez } | null;
 };
 export type ContagemDaEtapa = { etapa: EtapaDaVez; medicoes: number; valor_centavos: number };

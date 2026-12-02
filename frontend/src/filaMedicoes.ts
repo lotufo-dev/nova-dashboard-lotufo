@@ -22,15 +22,15 @@ export type ComparadosDaLinha = Comparados & { acima_do_pedido_centavos: number 
 
 /** Uma medicao aberta (ou a medicao com o reajuste dela, na mesma situacao). */
 export type LinhaFila = ComparadosDaLinha & {
-  contrato_id: number; obra: string; contratante: string | null; orgao_sub: string | null;
+  contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null; orgao_sub: string | null;
   medicao_id: number; medicao_ids: number[]; titulo: string; competencia: string; com_quem: ComQuem;
   passo: { numero: number; nome: string; posicao: number | null; total: number };
   passos: PassoDaBarra[]; parada: Parada; acao: Acao | null;
 };
 export type GrupoFila = { com_quem: ComQuem; linhas: LinhaFila[] };
 export type ContagemFila = { quantidade: number; criticas: number; breves: number; alem_do_prazo: number };
-export type Concluida = { contrato_id: number; obra: string; medicao_id: number; titulo: string; recebida_em: string | null };
-export type SemMedicao = { contrato_id: number; obra: string; contratante: string | null };
+export type Concluida = { contrato_id: number; obra: string; obra_numero?: string | null; medicao_id: number; titulo: string; recebida_em: string | null };
+export type SemMedicao = { contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null };
 
 export type PassoDoQuadro = PassoQuadro & { parada: Parada | null };
 export type LinhaDoQuadro = Omit<LinhaQuadro, "passos" | "pedido_centavos" | "aprovado_centavos"> & ComparadosDaLinha & { passos: PassoDoQuadro[] };

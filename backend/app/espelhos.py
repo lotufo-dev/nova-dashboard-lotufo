@@ -10,6 +10,7 @@ import html
 import json
 import re
 
+from app import nome_obra
 from app import arquivos, auditoria, contratos, correio, db, envio_reserva, espelho, espelho_docx, medicoes, tempo
 from app import html_email
 
@@ -522,7 +523,7 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
         f"  WHERE estado IN ({marcas}) AND valor_atestado_centavos IS NOT NULL AND (? IS NULL OR id=?)), "
         "vig AS (SELECT em.medicao_id, MAX(e.versao) AS versao FROM alvo JOIN espelho_medicoes em ON em.medicao_id=alvo.id "
         "  JOIN espelhos e ON e.id=em.espelho_id WHERE e.situacao='vigente' GROUP BY em.medicao_id) "
-        "SELECT m.id, m.contrato_id, COALESCE(c.nome_curto, c.numero_instrumento) AS obra, m.numero, m.tipo, m.estado, "
+        f"SELECT m.id, m.contrato_id, {nome_obra.SQL}, m.numero, m.tipo, m.estado, "
         "m.valor_atestado_centavos AS aprovado, m.valor_protocolado_centavos AS pedido, e.id AS espelho_id, "
         # issue #589: o valor da 065 manda; so' o negativo (que a 065 nao guarda) vem da coluna com sinal (078). A 065
         # nula sem negativo continua sendo o espelho de antes da coluna
@@ -552,7 +553,7 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
             situacao = NOTA_EMITIDA if r["estado"] == "nota_emitida" else APROVADO_MUDOU
         else:
             continue
-        out.append({"id": r["id"], "contrato_id": r["contrato_id"], "obra": r["obra"], "numero": r["numero"],
+        out.append({"id": r["id"], "contrato_id": r["contrato_id"], **nome_obra.repassar(r), "numero": r["numero"],
                     "tipo": r["tipo"], "estado": r["estado"], "espelho_id": r["espelho_id"], "situacao": situacao,
                     "aprovado_centavos": r["aprovado"], "espelho_centavos": valor})
     return out

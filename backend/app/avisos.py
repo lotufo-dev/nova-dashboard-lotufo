@@ -22,7 +22,7 @@ usa para pôr o mais atrasado primeiro. Aviso sem data de fato (nota divergente,
 """
 import datetime
 
-from app import documentos, notas, tempo
+from app import documentos, nome_obra, notas, tempo
 
 NIVEIS = ("critico", "acao", "atencao")
 NATUREZAS = ("fato", "ausencia")
@@ -39,17 +39,14 @@ def aviso(tipo, nivel, mensagem, contrato_id=None, obra=None, dias=None, valor_c
 
 
 def obra(conn, contrato_id: int | None) -> str | None:
-    if not contrato_id:
-        return None
-    r = conn.execute("SELECT nome_curto, numero_instrumento FROM contratos WHERE id=?", (contrato_id,)).fetchone()
-    return (r["nome_curto"] or r["numero_instrumento"]) if r else None
+    return nome_obra.do_contrato(conn, contrato_id)
 
 
 def ativos(conn) -> list[dict]:
     """Contratos `ativo` sem encerramento iniciado (os que ainda medem)."""
     return [dict(r) for r in conn.execute(
-        "SELECT * FROM contratos WHERE estado='ativo' AND encerramento_iniciado_em IS NULL "
-        "ORDER BY nome_curto, id")]
+        "SELECT c.* FROM contratos c WHERE c.estado='ativo' AND c.encerramento_iniciado_em IS NULL "
+        f"ORDER BY {nome_obra.SQL_OBRA}, c.id")]
 
 
 def _de_documentos(conn, hoje: datetime.date) -> list[dict]:
@@ -156,6 +153,11 @@ def listar(conn, hoje: datetime.date | None = None, publico: str = "operacao", n
     todos = [_com_dias(a, hoje) for fonte in fontes for a in fonte(conn, hoje) if a.get("natureza", "fato") == natureza]
     if publico != "todos":
         todos = [a for a in todos if publico in a["publico"]]
+    # a parte do nome que a tela poe em cinza (`nome_obra`); so' quando o aviso leva o nome inteiro da obra dele
+    nomes = {r["id"]: nome_obra.campos(r) for r in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c")}
+    for a in todos:
+        da_obra = nomes.get(a["contrato_id"])
+        a["obra_numero"] = da_obra["obra_numero"] if da_obra and da_obra["obra"] == a["obra"] else None
     # nivel; depois o mais atrasado primeiro (os piores no topo do nivel); sem data nem dias, no fim
     return sorted(todos, key=lambda a: (_ORDEM[a["nivel"]], _chave_atraso(a, hoje), a["obra"] or ""))
 
@@ -175,8 +177,8 @@ def pendencias_cadastro(conn, hoje: datetime.date | None = None) -> list[dict]:
             if (a["contrato_id"], p["falta"]) in vistos:
                 continue
             vistos.add((a["contrato_id"], p["falta"]))
-            out.append({"contrato_id": a["contrato_id"], "obra": a["obra"], "falta": p["falta"], "desde": p["desde"],
-                        "aba": _ABA_DA_PENDENCIA.get(a["tipo"].split("_")[0])})
+            out.append({"contrato_id": a["contrato_id"], **nome_obra.repassar(a), "falta": p["falta"],
+                        "desde": p["desde"], "aba": _ABA_DA_PENDENCIA.get(a["tipo"].split("_")[0])})
     return sorted(out, key=lambda p: (p["obra"] or "", p["desde"] or "", p["falta"]))
 
 
@@ -190,7 +192,7 @@ def sem_data(conn, hoje: datetime.date | None = None) -> list[dict]:
             continue
         prefixo = f"{a['obra']}: " if a["obra"] else ""
         texto = a["mensagem"][len(prefixo):] if prefixo and a["mensagem"].startswith(prefixo) else a["mensagem"]
-        out.append({"contrato_id": a["contrato_id"], "obra": a["obra"], "aviso": texto})
+        out.append({"contrato_id": a["contrato_id"], **nome_obra.repassar(a), "aviso": texto})
     return sorted(out, key=lambda p: (p["obra"] or "", p["aviso"]))
 
 
@@ -230,7 +232,7 @@ def resumo_mes(conn, hoje: datetime.date | None = None) -> dict:
     no_mes = [r for r in linhas if (r["data"] or "")[:7] == mes]
     protocolaram = {r["contrato_id"] for r in no_mes} & ids_ativos
     # A1 (mapa de 2026-09-28): QUAIS obras ativas protocolaram e quais faltam, para cobrar as que faltam.
-    lista = [{"contrato_id": c["id"], "obra": c["nome_curto"] or c["numero_instrumento"]} for c in ativos(conn)]
+    lista = [{"contrato_id": c["id"], **nome_obra.campos(c)} for c in ativos(conn)]
     return {"mes": mes, "obras_ativas": len(ids_ativos),
             "obras_protocoladas": len(protocolaram),
             "valor_mes_centavos": sum(r["valor"] for r in no_mes),

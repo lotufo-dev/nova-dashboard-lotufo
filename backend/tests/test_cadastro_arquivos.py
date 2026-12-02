@@ -319,6 +319,48 @@ def test_cadastro_de_exemplo_declara_um_tipo_extra_so_na_obra_de_consorcio():
     assert tipos == {"Obra Própria": [], "Obra Consórcio": ["2.2.03"], "Obra Encerrada": []}
 
 
+def test_nome_de_exibicao_da_obra_vai_em_duas_chaves_juntas(tmp_path):
+    """Decisao do dono de 30/11/2026 (`app.nome_obra`): a obra aparece como "numero curto · tipo + nome". Opcional; as
+    duas chaves vao juntas, sao texto, e o ponto do meio (o separador da tela) nao entra em nenhuma."""
+    def com(pasta, **chaves):
+        return _escrever(tmp_path / pasta, contratos=[{**CONTRATO, **chaves}])
+    lido = ca.preparar(com("a", numero_curto=" 019/2024 ", nome_exibicao="Rodovia  MT-402 "))["contratos"][0]
+    assert (lido["numero_curto"], lido["nome_exibicao"]) == ("019/2024", "Rodovia MT-402")
+    assert lido["nome_curto"] == "MT-402"                                   # a chave do cadastro nao muda
+    sem = ca.preparar(com("b"))["contratos"][0]
+    assert (sem["numero_curto"], sem["nome_exibicao"]) == (None, None)      # sem as chaves: aparece o nome_curto
+    junto = "numero_curto e nome_exibicao vão juntos: a obra aparece como 'número · nome'"
+    assert _erros(com("c", numero_curto="019/2024")) == [f"contratos/mt-402.yaml: nome_exibicao: {junto}"]
+    assert _erros(com("d", nome_exibicao="Rodovia MT-402")) == [f"contratos/mt-402.yaml: numero_curto: {junto}"]
+    # 2024 sem aspas e' numero no YAML, e a data sem aspas vira data: o validador pede o texto
+    for i, ruim in enumerate((2024, "", "   ", ["019/2024"])):
+        assert _erros(com(f"e{i}", numero_curto=ruim, nome_exibicao="Rodovia MT-402")) == [
+            "contratos/mt-402.yaml: numero_curto: use um texto entre aspas (ex.: '082/2025')"], ruim
+    assert _erros(com("f", numero_curto="019/2024", nome_exibicao=402)) == [
+        "contratos/mt-402.yaml: nome_exibicao: use um texto entre aspas"]
+    for i, (numero, nome, campo) in enumerate((("019/2024 · MT", "Rodovia", "numero_curto"), ("019/2024", "Rodovia · MT-402", "nome_exibicao"))):
+        assert _erros(com(f"g{i}", numero_curto=numero, nome_exibicao=nome)) == [
+            f"contratos/mt-402.yaml: {campo}: sem o ponto do meio (·): ele separa o número do nome na tela"]
+
+
+def test_duas_obras_nao_aparecem_com_o_mesmo_nome(tmp_path):
+    a = {**CONTRATO, "numero_curto": "019/2024", "nome_exibicao": "Rodovia MT-402"}
+    b = {**CONTRATO, "nome_curto": "Lote 2", "numero_instrumento": "019/2024/00/01-SINFRA", "_arquivo": "lote-2",
+         "numero_curto": "019/2024", "nome_exibicao": "Rodovia MT-402"}
+    assert _erros(_escrever(tmp_path / "a", contratos=[a, b])) == [
+        "contratos: numero_curto e nome_exibicao repetidos: 019/2024 · Rodovia MT-402"]
+    # o mesmo numero em dois contratos vale (lotes do mesmo edital), desde que o nome os separe
+    lidos = ca.preparar(_escrever(tmp_path / "b", contratos=[a, {**b, "nome_exibicao": "Rodovia MT-402 Lote 2"}]))["contratos"]
+    assert sorted(c["nome_exibicao"] for c in lidos) == ["Rodovia MT-402", "Rodovia MT-402 Lote 2"]
+
+
+def test_cadastro_de_exemplo_tem_obra_com_e_sem_nome_de_exibicao():
+    from tests.conftest import CADASTRO_EXEMPLO
+    nomes = {c["nome_curto"]: (c["numero_curto"], c["nome_exibicao"]) for c in ca.preparar(CADASTRO_EXEMPLO)["contratos"]}
+    assert nomes == {"Obra Própria": ("001/2025", "Rodovia Obra Própria"),
+                     "Obra Consórcio": ("002/2025", "Pavimentação Obra Consórcio"), "Obra Encerrada": (None, None)}
+
+
 def test_orgao_com_cnpj_valido_normaliza_e_invalido_e_erro(tmp_path):
     cad = ca.preparar(_escrever(tmp_path, orgaos=[{**ORGAO, "cnpj": "31.300.101/0001-01"}]))
     assert cad["orgaos"][0]["cnpj"] == "31300101000101"

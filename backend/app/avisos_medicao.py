@@ -17,7 +17,7 @@
 import datetime
 import json
 
-from app import avisos as _av, contratos, prazos, tempo, texto
+from app import avisos as _av, contratos, nome_obra, prazos, tempo, texto
 from app.medicao_planilhas import _mes_br, _mes_seguinte
 from app.medicoes import _data_br, diferenca_aceita, passos_do_cadastro, tem_boletim, titulo
 
@@ -75,7 +75,7 @@ def _planilhas_nao_enviadas(conn, hoje: datetime.date) -> list[dict]:
             if dia > hoje:
                 break
             out.append(_av.aviso("planilha_nao_enviada", "acao", f"planilha/carta de {_mes_br(mes)} não enviada",
-                                 c["id"], c["nome_curto"] or c["numero_instrumento"], dias=(hoje - dia).days,
+                                 c["id"], nome_obra.exibicao(c), dias=(hoje - dia).days,
                                  destino=_destino(c["id"]), data=dia.isoformat(), sentido="desde"))
             mes = seguinte
     return out
@@ -104,7 +104,7 @@ def _ultimo_envio(conn, m: dict) -> datetime.date | None:
 def _pedidos_sem_boletim(conn, hoje: datetime.date) -> list[dict]:
     out = []
     for m in conn.execute(
-            "SELECT m.*, c.nome_curto, c.numero_instrumento, o.regras FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
+            f"SELECT m.*, {nome_obra.COLUNAS}, o.regras FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
             "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE m.estado='planilha_enviada' ORDER BY m.id").fetchall():
         m = dict(m)
         try:
@@ -123,7 +123,7 @@ def _pedidos_sem_boletim(conn, hoje: datetime.date) -> list[dict]:
         out.append({**_av.aviso(
             "pedido_sem_boletim", "acao" if diretoria else "atencao",
             f"{titulo(m)}: pedido enviado há {texto.dias(dias)} sem boletim do órgão (prazo de {texto.dias(x)})",
-            m["contrato_id"], m["nome_curto"] or m["numero_instrumento"], dias=dias,
+            m["contrato_id"], nome_obra.exibicao(m), dias=dias,
             valor_centavos=m["valor_protocolado_centavos"],
             publico=("operacao", "diretoria") if diretoria else ("operacao",), destino=_destino(m["contrato_id"]),
             data=enviado.isoformat(), sentido="desde"), "medicao_id": m["id"]})
@@ -134,7 +134,7 @@ def _aprovados_abaixo(conn, hoje: datetime.date) -> list[dict]:
     from app.dinheiro import format_brl
     out = []
     for m in conn.execute(
-            "SELECT m.*, c.nome_curto, c.numero_instrumento FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
+            f"SELECT m.*, {nome_obra.COLUNAS} FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
             "WHERE m.estado NOT IN ('cancelada','desistida') AND m.valor_atestado_centavos IS NOT NULL "
             "AND m.valor_protocolado_centavos IS NOT NULL AND m.valor_atestado_centavos < m.valor_protocolado_centavos "
             "ORDER BY m.id").fetchall():
@@ -152,7 +152,7 @@ def _aprovados_abaixo(conn, hoje: datetime.date) -> list[dict]:
             "aprovado_abaixo_do_pedido", "acao",
             f"{titulo(m)}: aprovado {format_brl(aprovado)}, abaixo do pedido de {format_brl(pedido)} "
             f"(diferença de {format_brl(falta)})",
-            m["contrato_id"], m["nome_curto"] or m["numero_instrumento"],
+            m["contrato_id"], nome_obra.exibicao(m),
             dias=(hoje - datetime.date.fromisoformat(data)).days if data else None, valor_centavos=falta,
             publico=("operacao", "diretoria") if diretoria else ("operacao",), destino=_destino(m["contrato_id"]),
             data=data, sentido="desde" if data else None), "medicao_id": m["id"]})
@@ -173,7 +173,7 @@ def _fora_de_ordem(conn, hoje: datetime.date) -> list[dict]:
     from app.medicao_planilhas import _anterior
     out = []
     for m in conn.execute(
-            "SELECT m.*, c.nome_curto, c.numero_instrumento FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
+            f"SELECT m.*, {nome_obra.COLUNAS} FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
             f"WHERE m.estado IN ({','.join('?' * len(ESTADOS_PERIODO))}) ORDER BY m.id", ESTADOS_PERIODO).fetchall():
         m = dict(m)
         inicio, _ = _periodo(conn, m)
@@ -198,7 +198,7 @@ def _fora_de_ordem(conn, hoje: datetime.date) -> list[dict]:
         else:
             continue
         out.append({**_av.aviso("medicao_fora_de_ordem", "atencao", f"{titulo(m)}: {texto}", m["contrato_id"],
-                                m["nome_curto"] or m["numero_instrumento"], destino=_destino(m["contrato_id"])),
+                                nome_obra.exibicao(m), destino=_destino(m["contrato_id"])),
                     "medicao_id": m["id"]})
     return out
 

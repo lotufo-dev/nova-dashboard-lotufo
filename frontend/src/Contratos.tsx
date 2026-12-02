@@ -19,6 +19,7 @@ import Rolagem from "./Rolagem";
 import { Abas } from "./Topo";
 import "./obras.css";
 import Falha from "./Falha";
+import NomeObra from "./NomeObra";
 
 // Obras em niveis, comecando pelo contratante (#805, decisao do dono de 18/11/2026: "e' tudo uma lista, um em cima do
 // outro"; "todos os numeros estao em preto"). Tudo NA COTA DA LOTUFO (o cabecalho diz uma vez; os numeros vem prontos
@@ -213,7 +214,7 @@ export default function Contratos({ ir, busca = {}, aba = "contratantes" }: { ir
                           <tr key={o.id} className="linha linha--obra" onClick={e => { if (!(e.target as HTMLElement).closest("a")) ir({ tela: "obra", id: o.id, aba: "ficha" }); }}>
                             <td data-rotulo="Obra">
                               <Link className="nome-link obras-posicao__nome" para={{ tela: "obra", id: o.id, aba: "ficha" }} ir={ir}
-                                >{nomeDaObra(o)}</Link>
+                                ><NomeObra obra={nomeDaObra(o)} numero={o.obra_numero} /></Link>
                               {o.nome_curto && <div className="obras-posicao__sub">{o.numero_instrumento}</div>}
                               {fim && <div className="obras-posicao__sub">{fim}</div>}
                               {/* a situacao com o motivo escrito, e so' quando pede atencao: a obra em dia nao leva marca */}

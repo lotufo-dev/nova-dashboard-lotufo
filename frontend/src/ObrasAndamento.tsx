@@ -8,6 +8,7 @@ import { NumerosDeObras } from "./ObrasPecas";
 import Rolagem from "./Rolagem";
 import { type Ir } from "./rota";
 import { fmtDataPura } from "./tempo";
+import NomeObra from "./NomeObra";
 
 // "Andamento" (#805): as obras com prazo a cumprir, da que mede a menor parte do necessario para a que mede a maior.
 // Com o dado real quase toda obra fica abaixo de 100%, entao o percentual e' o que separa uma da outra: ele tem coluna
@@ -50,7 +51,7 @@ export default function ObrasAndamento({ obras, painel, ir }: { obras: ObraLista
                   return (
                     <tr key={o.id} className="linha linha--obra" onClick={e => { if (!(e.target as HTMLElement).closest("a")) ir({ tela: "obra", id: o.id, aba: "ficha" }); }}>
                       <td data-rotulo="Obra">
-                        <Link className="nome-link obras-posicao__nome" para={{ tela: "obra", id: o.id, aba: "ficha" }} ir={ir}>{nomeDaObra(o)}</Link>
+                        <Link className="nome-link obras-posicao__nome" para={{ tela: "obra", id: o.id, aba: "ficha" }} ir={ir}><NomeObra obra={nomeDaObra(o)} numero={o.obra_numero} /></Link>
                         <div className="obras-posicao__sub">{contratanteDaObra(o)}</div>
                       </td>
                       <td data-rotulo="Do necessário" className="col-num num obras-andamento__pct">{a ? `${a.pct.toLocaleString("pt-BR")}%` : "—"}</td>

@@ -25,6 +25,7 @@ from pathlib import Path
 
 import yaml
 
+from app import nome_obra
 from app import auditoria, db, dinheiro, medicoes, tempo
 from app.cadastro_arquivos import slug
 
@@ -184,8 +185,7 @@ def _resolver(conn, op: dict):
 
 
 def _rotulo(conn, m) -> str:
-    obra = conn.execute("SELECT COALESCE(nome_curto, numero_instrumento) FROM contratos WHERE id=?",
-                        (m["contrato_id"],)).fetchone()[0]
+    obra = nome_obra.do_contrato(conn, m["contrato_id"])
     return f"{obra}: {medicoes.nome_medicao(m['numero'], m['tipo']).lower()} (id {m['id']})"
 
 

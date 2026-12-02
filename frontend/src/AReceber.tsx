@@ -13,6 +13,7 @@ import Selo from "./Selo";
 import TempoParado from "./TempoParado";
 import { fmtCompetencia, fmtDataPura, fmtDiaNoAno } from "./tempo";
 import "./aReceber.css";
+import NomeObra from "./NomeObra";
 
 // EM ABERTO (#816; decisao do dono de 18/11/2026, #805): o em aberto do Fechamento nota a nota, na area Financeiro.
 // Ate' 19/11/2026 a pagina se chamava "A receber"; o endereco `/a-receber` e a rota `/api/a-receber` ficaram.
@@ -41,7 +42,7 @@ import "./aReceber.css";
  *  consorcio; quem deve e' o consorcio) ou (b) medicao protocolada sem nota ligada. */
 export type LinhaAReceber = {
   tipo_aberto: "nota" | "repasse" | "sem_nota"; nota_id: number | null; numero: string | null; valor_centavos: number;
-  paga_em_parte: boolean; contrato_id: number; obra: string; medicao_id: number; medicao_numero: number; tipo: string;
+  paga_em_parte: boolean; contrato_id: number; obra: string; obra_numero?: string | null; medicao_id: number; medicao_numero: number; tipo: string;
   competencia: string; protocolo_em: string | null;
   /** #743: na obra sem o passo "Envio da nota" nao ha' protocolo; a espera conta da emissao da nota */
   emitida_em: string | null;
@@ -52,7 +53,7 @@ export type LinhaAReceber = {
 };
 /** Nota de cobranca em aberto no RM sem medicao ligada: sem competencia, fora do total. `ligada_a_medicao_nao_enviada`:
  *  o vinculo existe, mas com medicao que ainda nao foi ao orgao (prevista ou com a planilha/carta so' gerada). */
-export type NotaSemMedicao = { nota_id: number; numero: string; contrato_id: number; obra: string; emissao: string | null;
+export type NotaSemMedicao = { nota_id: number; numero: string; contrato_id: number; obra: string; obra_numero?: string | null; emissao: string | null;
   valor_centavos: number; paga_em_parte: boolean; ligada_a_medicao_nao_enviada: boolean };
 type Anteriores = { quantidade: number; valor_centavos: number };
 /** Um contratante: `chave` e' a da pagina dele em Obras (nula sem orgao no cadastro); `prazo_orgao_dias`, o prazo de
@@ -125,7 +126,7 @@ function Linha({ l, ir }: { l: LinhaAReceber; ir: Ir }) {
   return (
     <tr>
       <th scope="row" className="arc-a-medicao">
-        <Link className="arc-obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}>{l.obra}</Link>
+        <Link className="arc-obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}><NomeObra obra={l.obra} numero={l.obra_numero} /></Link>
         <span className="arc-sub">
           <Link para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{tituloMedicao({ numero: l.medicao_numero, tipo: l.tipo })}</Link>
           {" · "}<span className="num">{fmtCompetencia(l.competencia)}</span>
@@ -251,7 +252,7 @@ export function APartes({ v, anos, comSemNota }: { v: Vista; anos: string[]; com
             <tbody>
               {v.soltas.map(n => (
                 <tr key={n.nota_id}>
-                  <th scope="row" className="arc-a-medicao"><span className="arc-obra">{n.obra}</span></th>
+                  <th scope="row" className="arc-a-medicao"><span className="arc-obra"><NomeObra obra={n.obra} numero={n.obra_numero} /></span></th>
                   <td className="arc-a-nota" data-rotulo="Nota">
                     <span className="arc-nota"><span className="num">{n.numero}</span>
                       {n.ligada_a_medicao_nao_enviada && <Selo>ligada a medição ainda não enviada</Selo>}

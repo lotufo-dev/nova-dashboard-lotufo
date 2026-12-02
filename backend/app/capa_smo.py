@@ -21,6 +21,7 @@ volta). Nivel `acao`, so' para a operacao.
 """
 import datetime
 
+from app import nome_obra
 from app import avisos as _av, contratos
 from app.dinheiro import format_brl
 
@@ -184,7 +185,7 @@ def avisos(conn, hoje: datetime.date) -> list[dict]:
     from app.medicoes import titulo
     out = []
     for c in _av.ativos(conn):
-        nome = c["nome_curto"] or c["numero_instrumento"]
+        nome = nome_obra.exibicao(c)
         destino = {"tela": "contrato", "id": c["id"], "aba": "medicoes"}
         recente = _mais_recente(conn, c["id"])
         if recente is not None and not aceita(conn, recente["atesto_id"]):

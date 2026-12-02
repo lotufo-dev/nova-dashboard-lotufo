@@ -33,6 +33,7 @@ import "./etapas.css";
 import "./passos.css";
 import Falha from "./Falha";
 import ErroCampo from "./ErroCampo";
+import NomeObra from "./NomeObra";
 
 // Pagina da obra em medicao (issue #508, aprovada em 06/11/2026): "Nª Medição + Reajuste" numa pagina so', com o
 // cabecalho (obra, medicao, mes e o valor grande), a BARRA DE PASSOS -- Planilha e carta, Analise do orgao,
@@ -44,7 +45,7 @@ import ErroCampo from "./ErroCampo";
 // #722 (montada pelo dono em 16/11/2026): a identificacao com o valor no alto e o Resumo em faixa logo abaixo; os
 // passos em abas ligadas ao painel do passo aberto; a Linha do tempo na coluna ao lado (embaixo na tela estreita).
 
-type Cabecalho = { obra: string; orgao: string; instrumento: string; percentual_lotufo_bp: number;
+type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; instrumento: string; percentual_lotufo_bp: number;
   // #805: a sigla do contratante e a chave da pagina dele, para o caminho do topo
   contratante?: string | null; contratante_chave?: string | null };
 // as telas que estao no caminho da medicao (Obras › contratante › obra › ...): o trecho delas ja' volta sozinho
@@ -587,7 +588,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario, origem }
       <div className="pagina med">
         <div className="med-topo">
           <div className="med-topo__id">
-            <h1 title={`${obra} · ${titulo}`}>{obra}</h1>
+            <h1 title={`${obra} · ${titulo}`}><NomeObra obra={obra} numero={cab?.obra_numero} /></h1>
             <p className="med-meta">
               <span>{titulo}</span>
               <span>{fmtMesExtenso(m.competencia)} de {m.competencia.slice(0, 4)}</span>

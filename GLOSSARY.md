@@ -17,6 +17,17 @@ um, um contratante. É o primeiro nível de Obras: cada contratante tem página 
 prazo de pagamento (`docs/adr/0007`).
 _Avoid_: órgão (é quem assina o contrato: "SINFRA - SUEF II"), cliente
 
+**Nome da obra**:
+Como a obra aparece nas telas: o número curto do contrato e o tipo com o nome, "082/2025 · Rodovia MT-388", com o
+número em cinza. As duas partes são escritas no cadastro (`numero_curto` e `nome_exibicao`); a obra sem elas aparece
+pelo nome curto (`docs/adr/0020`).
+_Avoid_: apelido, nome fantasia
+
+**Nome curto**:
+O nome de uma palavra ou duas que identifica a obra no cadastro ("MT-388"): dele saem o nome do arquivo do contrato e
+o da planilha de medições, e é ele que vai para fora, em carta, e-mail e nome de arquivo. Não é o que a tela mostra
+(ver Nome da obra).
+
 **Entidade**:
 Empresa ou consórcio que assina contrato ou emite nota: a construtora, um consórcio ou uma consorciada.
 _Avoid_: empresa (quando pode ser consórcio), coligada (é o número da entidade no RM)

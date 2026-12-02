@@ -67,7 +67,8 @@ def test_garantia_vencida_vira_pendencia_de_cadastro_e_sai_dos_avisos(cenario):
     assert (a["natureza"], a["data"], a["dias"]) == ("ausencia", "2026-10-14", -1)
     assert a["mensagem"] == "Último registro da garantia venceu em 14/10/2026"
     assert [p for p in avisos.pendencias_cadastro(c, HOJE) if "garantia" in p["falta"]] == [
-        {"contrato_id": ids["contrato"], "obra": "Obra A", "falta": "Último registro da garantia venceu em 14/10/2026",
+        {"contrato_id": ids["contrato"], "obra": "Obra A", "obra_numero": None,
+         "falta": "Último registro da garantia venceu em 14/10/2026",
          "desde": "2026-10-14", "aba": "prazos"}]
     # o endosso carregado com vigencia a frente tira a pendencia
     ids["instrumento"]("endosso_garantia", "2026-10-15", {"apolice": "AP-1", "vigencia_fim": "2028-03-01"}, "end-1")

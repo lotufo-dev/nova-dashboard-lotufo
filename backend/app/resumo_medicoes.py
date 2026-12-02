@@ -112,6 +112,7 @@ O QUE A #805 ACRESCENTOU (todo numero na cota, em centavos inteiros):
 import calendar
 import datetime
 
+from app import nome_obra
 from app import avisos_medicao, contratos, db, diretoria, fechamento, fila_medicoes, inicio, medicoes, tempo
 
 ETAPAS = ("em_analise", "boletim", "nota", "protocolado", "recebido")
@@ -256,7 +257,7 @@ def _linhas(partes: list[dict], obras: dict[int, dict], paradas: dict[int, dict]
                             for k in ("pedido_do_aprovado_centavos", "abaixo_do_pedido_centavos", "acima_do_pedido_centavos")}
             o = obras.get(principal["contrato_id"], {})
             linhas.append({
-                "contrato_id": principal["contrato_id"], "obra": o.get("obra"), "contratante": o.get("contratante"),
+                "contrato_id": principal["contrato_id"], **nome_obra.repassar(o), "contratante": o.get("contratante"),
                 "medicao_id": principal["id"], "medicao_ids": [p["id"] for p in juntas],
                 "titulo": f"{principal['titulo']} + Reajuste" if len(juntas) == 2 else principal["titulo"],
                 "numero": principal["numero"], "tipo": principal["tipo"], "competencia": principal["competencia"],
@@ -470,7 +471,8 @@ def _resumo(conn, hoje: datetime.date | None, mes: str | None, contratante: str 
                                             "competencia": m["competencia"], "etapa": da_vez}
     com_medicao = {p["contrato_id"] for p in do_mes}
     sem_fluxo = medicoes.sem_fluxo(conn)
-    sem_medicao = [{"contrato_id": o["id"], "obra": o["obra"], "contratante": o["contratante"], "ultima": ultima.get(o["id"])}
+    sem_medicao = [{"contrato_id": o["id"], **nome_obra.repassar(o), "contratante": o["contratante"],
+                    "ultima": ultima.get(o["id"])}
                    for o in sorted(obras.values(), key=lambda o: (medicoes._chave_nome(o["obra"]), o["id"]))
                    if o["id"] not in com_medicao and o["id"] not in sem_fluxo and o["estado"] == "ativo"
                    and not o["encerramento_iniciado_em"] and (do_recorte is None or o["id"] in do_recorte)]
@@ -555,12 +557,12 @@ def matriz(conn, hoje: datetime.date | None = None) -> dict:
             chave, nova = (m["contrato_id"], m["competencia"]), (ETAPAS_MATRIZ.index(etapa), m["id"])
             celulas[chave] = min(celulas.get(chave, nova), nova)
         grupos: dict[str, list[dict]] = {}
-        for c in conn.execute("SELECT c.id, COALESCE(c.nome_curto, c.numero_instrumento) AS obra, o.nome AS orgao_nome, "
+        for c in conn.execute(f"SELECT c.id, {nome_obra.SQL}, o.nome AS orgao_nome, "
                               "o.familia AS orgao_familia, o.chave AS orgao_chave FROM contratos c "
                               "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado='ativo'"):
             linha = [celulas.get((c["id"], comp)) for comp in competencias]
             grupos.setdefault(diretoria._contratante(dict(c)), []).append({
-                "contrato_id": c["id"], "obra": c["obra"],
+                "contrato_id": c["id"], **nome_obra.repassar(c),
                 "celulas": [x and {"etapa": ETAPAS_MATRIZ[x[0]], "medicao_id": x[1]} for x in linha]})
     return {"competencias": competencias,
             "grupos": [{"contratante": k, "obras": sorted(v, key=lambda o: (o["obra"] or "", o["contrato_id"]))}

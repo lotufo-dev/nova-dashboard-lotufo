@@ -12,7 +12,7 @@ import re
 import sqlite3
 import unicodedata
 
-from app import auditoria, checklist, db, tempo
+from app import auditoria, checklist, db, nome_obra, tempo
 
 log = logging.getLogger(__name__)
 
@@ -1385,7 +1385,7 @@ def revisoes_do_protocolo(conn, medicao_id: int | None = None) -> dict[int, dict
 def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None) -> list[dict]:
     """Medicoes entre o espelho e o pagamento, com o proximo passo e a data do ultimo marco. O marco do protocolo e' o
     PRIMEIRO protocolo da nota (issue #914, `SQL_PRIMEIRO_PROTOCOLO`)."""
-    sql = (f"SELECT m.*, c.nome_curto, c.numero_instrumento, o.familia, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em "
+    sql = (f"SELECT m.*, {nome_obra.COLUNAS}, o.familia, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em "
            "FROM medicoes m JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
            f"WHERE m.estado IN ({','.join('?' * len(PROXIMO_PASSO))})")
     args: list = list(PROXIMO_PASSO)
@@ -1396,7 +1396,7 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
         sql += " AND m.estado=?"
         args.append(estado)
     out = []
-    linhas = conn.execute(sql + " ORDER BY c.nome_curto, c.id, m.numero DESC, m.tipo", args).fetchall()
+    linhas = conn.execute(sql + f" ORDER BY {nome_obra.SQL_OBRA}, c.id, m.numero DESC, m.tipo", args).fetchall()
     passos_de = passos_das_medicoes(conn)
     for r in linhas:
         passos = passos_de(r)
@@ -1411,7 +1411,7 @@ def em_andamento(conn, contrato_id: int | None = None, estado: str | None = None
         marcos = [d.isoformat() for d in map(_dia, brutos) if d]
         criado = _dia(r["criado_em"])
         out.append({"id": r["id"], "contrato_id": r["contrato_id"],
-                    "obra": r["nome_curto"] or r["numero_instrumento"], "numero": r["numero"], "tipo": r["tipo"],
+                    **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"],
                     "titulo": titulo(r), "competencia": r["competencia"], "estado": r["estado"],
                     # #284: o valor da linha e' o que vale para a nota (aprovado, senao pedido), em todo estado
                     "valor_centavos": (valor_travado(r) or (r["valor_protocolado_centavos"],))[0],
@@ -1475,7 +1475,7 @@ def _dia(valor: str | None) -> datetime.date | None:
 def _obras_com_contratante(conn) -> dict[int, dict]:
     """Todo contrato com o nome da obra, o estado e o contratante (sigla e sub-orgao de `contratante`)."""
     obras = {r["id"]: dict(r) for r in conn.execute(
-        "SELECT c.id, c.estado, COALESCE(c.nome_curto, c.numero_instrumento) AS obra, c.orgao AS orgao_texto, "
+        f"SELECT c.id, c.estado, {nome_obra.SQL}, c.nome_curto, c.orgao AS orgao_texto, "
         "c.encerramento_iniciado_em, o.familia, o.chave, o.nome FROM contratos c LEFT JOIN orgaos o ON o.id=c.orgao_id")}
     for o in obras.values():
         o["contratante"], o["orgao_sub"] = contratante(o["familia"], o["chave"], o["nome"], o["orgao_texto"])
@@ -1558,7 +1558,7 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
             d = min(datas) if datas else None
             o = obras.get(cid, {})
             linhas.append({
-                "situacao": situacao, "contrato_id": cid, "obra": principal["obra"],
+                "situacao": situacao, "contrato_id": cid, **nome_obra.repassar(principal),
                 "contratante": o.get("contratante"), "orgao_sub": o.get("orgao_sub"),
                 "medicao_id": principal["id"], "medicao_ids": [m["id"] for m in p],
                 "numero": principal["numero"], "competencia": principal["competencia"],
@@ -1670,7 +1670,9 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
         return max(0, (hoje - datetime.date(ano, mes, calendar.monthrange(ano, mes)[1])).days)
     sem_fluxo_medicao = sem_fluxo(conn)
     ativas = sorted((o for o in obras.values() if o["estado"] == "ativo"), key=lambda o: _chave_nome(o["obra"]))
-    lista_obras = [{"contrato_id": o["id"], "obra": o["obra"], "contratante": o["contratante"],
+    # `nome_curto`: a janela "Iniciar" filtra tambem pelo nome de antes, que o nome da tela pode nao trazer
+    lista_obras = [{"contrato_id": o["id"], **nome_obra.repassar(o), "nome_curto": o["nome_curto"],
+                    "contratante": o["contratante"],
                     "orgao_sub": o["orgao_sub"], "aberta": o["id"] in abertas,
                     "prevista_id": prevista_de.get(o["id"]),
                     # #151: cada serie no seu bloco; o `prevista_id` e a `ultima` de fora sao os da aba Sem medicao (#154)
@@ -1847,7 +1849,7 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
                            "siga": siga.mais_parado(no_siga)})
         pedidos = [m["valor_protocolado_centavos"] for m in ms if m["valor_protocolado_centavos"] is not None]
         aprovados = [m["valor_atestado_centavos"] for m in ms if m["valor_atestado_centavos"] is not None]
-        quadro.append({"contrato_id": o["id"], "obra": o["obra"], "contratante": o["contratante"],
+        quadro.append({"contrato_id": o["id"], **nome_obra.repassar(o), "contratante": o["contratante"],
                        "orgao_sub": o["orgao_sub"], "medicoes": [{"id": m["id"], "titulo": titulo(m)} for m in ms],
                        "passos": passos, "iniciar": not ms,
                        "pedido_centavos": sum(pedidos) if pedidos else None,
@@ -1862,7 +1864,7 @@ def _meses_anteriores(mes: str, linhas: list[dict]) -> list[dict]:
     for x in linhas:
         if not x["competencia"] or x["competencia"] >= mes:
             continue
-        out.append({"contrato_id": x["contrato_id"], "obra": x["obra"], "medicao_id": x["medicao_id"],
+        out.append({"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "medicao_id": x["medicao_id"],
                     "titulo": x["titulo"], "numero": x["numero"], "competencia": x["competencia"],
                     "passo": x["passo"]})
     out.sort(key=lambda x: (x["competencia"], _chave_nome(x["obra"]), x["contrato_id"], -x["numero"], x["titulo"]))

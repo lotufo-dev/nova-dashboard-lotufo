@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Aviso } from "./Alertas";
 import {
   andamentoDaObra, avisoPrincipal, contratantesDe, contratantesPorContratado, criticosPorObra, escopoDaUrl, estaParalisada, execucaoVencida,
-  filtrarObras, fimDaExecucao, gruposPorContratante, medidoDoMes, mesesDoMedido, participacao, pctExecutado, pctPiso, porAndamento, posicaoDe,
+  filtrarObras, fimDaExecucao, gruposPorContratante, medidoDoMes, mesesDoMedido, nomeDaObra, participacao, pctExecutado, pctPiso, porAndamento, posicaoDe,
   prazoDaObra, resumoDe, totaisDe, type ObraLista,
 } from "./listaObras";
 import { leituraDeTeste } from "./andamentoTeste";
@@ -34,6 +34,19 @@ describe("lista de obras", () => {
 
   it("busca sem acento e sem caixa", () => {
     expect(filtrarObras([o(9, "Coxipó 2ª Etapa")], { q: "coxipo 2a" }).map(x => x.id)).toEqual([9]);
+  });
+
+  it("o nome da obra é o que o servidor manda; a busca acha pelo número, pelo nome novo e pelo nome curto de antes", () => {
+    const rodovia = o(7, "MT-388", { obra: "082/2025 · Rodovia MT-388", obra_numero: "082/2025" });
+    expect(nomeDaObra(rodovia)).toBe("082/2025 · Rodovia MT-388");
+    expect(nomeDaObra(o(8, "Granito"))).toBe("Granito");                    // sem nome de exibição: como antes
+    expect(nomeDaObra(o(8, "", { nome_curto: null }))).toBe("8/2026");
+    for (const q of ["082/2025", "rodovia", "mt-388", "Rodovia MT"]) expect(filtrarObras([rodovia], { q }).map(x => x.id)).toEqual([7]);
+    // o nome curto que não está no nome novo continua achando a obra
+    const corredor = o(9, "Integra BRT", { obra: "041/2025 · Corredor BRT", obra_numero: "041/2025" });
+    expect(filtrarObras([corredor], { q: "integra" }).map(x => x.id)).toEqual([9]);
+    // a lista segue a ordem do nome inteiro, que começa pelo número do contrato
+    expect(filtrarObras([rodovia, corredor, o(8, "Granito")], {}).map(x => x.id)).toEqual([9, 7, 8]);
   });
 
   it("busca por nome ou instrumento, e órgão", () => {

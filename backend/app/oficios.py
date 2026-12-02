@@ -6,6 +6,8 @@ oficio (consorcio com carta propria, como o Integra BRT) numera "CARTA-048-2026"
 """
 import re
 
+from app import nome_obra
+
 _NUMERO = re.compile(r"(?<!\d)(\d{1,4})(?!\d)")
 _ANO = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
 
@@ -31,15 +33,15 @@ def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
     """Outros documentos com o mesmo numero de oficio (aviso, nao trava)."""
     out = []
     for r in conn.execute(
-            "SELECT p.id, c.nome_curto, c.numero_instrumento FROM protocolos p JOIN contratos c ON c.id=p.contrato_id "
+            f"SELECT p.id, {nome_obra.COLUNAS} FROM protocolos p JOIN contratos c ON c.id=p.contrato_id "
             "WHERE p.numero_oficio=? AND p.situacao<>'descartado' ORDER BY p.id", (canon,)):
         if ignorar == ("protocolo", r["id"]):
             continue
-        out.append(f"protocolo {r['id']} ({r['nome_curto'] or r['numero_instrumento']})")
+        out.append(f"protocolo {r['id']} ({nome_obra.exibicao(r)})")
     for r in conn.execute(          # bloco 7: pleitos de reajuste, prazo e conclusao usam a mesma numeracao
-            "SELECT p.id, p.tipo, c.nome_curto, c.numero_instrumento FROM pleitos p JOIN contratos c ON c.id=p.contrato_id "
+            f"SELECT p.id, p.tipo, {nome_obra.COLUNAS} FROM pleitos p JOIN contratos c ON c.id=p.contrato_id "
             "WHERE p.numero_oficio=? AND p.situacao<>'descartado' ORDER BY p.id", (canon,)):
         if ignorar == ("pleito", r["id"]):
             continue
-        out.append(f"pleito de {r['tipo']} {r['id']} ({r['nome_curto'] or r['numero_instrumento']})")
+        out.append(f"pleito de {r['tipo']} {r['id']} ({nome_obra.exibicao(r)})")
     return out

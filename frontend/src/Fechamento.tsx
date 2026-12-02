@@ -15,6 +15,7 @@ import { diferenca, variacao, type Etapa } from "./valores";
 import Variacao from "./Variacao";
 import "./fechamento.css";
 import Falha from "./Falha";
+import NomeObra from "./NomeObra";
 
 // Fechamento (#748): o que foi medido, aprovado, protocolado e recebido em cada mes de competencia de 2025 e 2026, na
 // cota da Lotufo, e o total do que esta' em aberto. Os numeros vem prontos do servidor (`app/fechamento.py`), ja'
@@ -61,12 +62,12 @@ type NotaLinha = { nota_id: number; numero: string; valor_centavos: number; rece
 /** Em consorcio com a nota da propria empresa ligada, a fatura do consorcio ligada a' mesma medicao: sem valor, nao soma. */
 type NotaFora = { nota_id: number; numero: string };
 type MedicaoLinha = Numeros & {
-  medicao_id: number; contrato_id: number; obra: string; numero: number; tipo: string;
+  medicao_id: number; contrato_id: number; obra: string; obra_numero?: string | null; numero: number; tipo: string;
   competencia: string; protocolo_em: string | null; notas: NotaLinha[]; notas_fora_da_conta?: NotaFora[]; sem_nota?: boolean;
   /** so' a medicao tem: quanto o aprovado passou do pedido (quase sempre pedido gravado errado, a conferir) */
   acima_do_pedido_centavos?: number;
 };
-type ObraLinha = Numeros & { contrato_id: number; obra: string; medicoes: MedicaoLinha[] };
+type ObraLinha = Numeros & { contrato_id: number; obra: string; obra_numero?: string | null; medicoes: MedicaoLinha[] };
 /** #805: `medido_ano_anterior_centavos` e' o medido do mesmo mes do ano anterior; nulo no mes ainda aberto e quando o
  *  ano anterior nao esta' na pagina ou nao teve medido no mes */
 type Mes = Numeros & { competencia: string; obras: ObraLinha[]; medido_ano_anterior_centavos?: number | null };
@@ -79,24 +80,24 @@ type DoContratante = Numeros & { contratante: string; contratante_chave: string 
 /** (a) nota protocolada nao paga (a paga em parte, pelo que falta), (a') nota da empresa ao consorcio sem baixa em
  *  medicao que o orgao ja' pagou, ou (b) medicao protocolada sem nota ligada. */
 type EmAberto = {
-  tipo_aberto: "nota" | "repasse" | "sem_nota"; nota_id: number | null; numero: string | null; contrato_id: number; obra: string;
+  tipo_aberto: "nota" | "repasse" | "sem_nota"; nota_id: number | null; numero: string | null; contrato_id: number; obra: string; obra_numero?: string | null;
   medicao_id: number; medicao_numero: number; tipo: string; competencia: string; protocolo_em: string | null;
   /** #743: na obra sem o passo "Envio da nota" nao ha' protocolo; a espera conta da emissao da nota */
   emitida_em?: string | null;
   valor_centavos: number; paga_em_parte: boolean;
 };
 /** (c) nota de cobranca em aberto no RM sem medicao ligada: sem competencia, fora dos meses e do total. */
-type NotaSolta = { nota_id: number; numero: string; contrato_id: number; obra: string; emissao: string | null;
+type NotaSolta = { nota_id: number; numero: string; contrato_id: number; obra: string; obra_numero?: string | null; emissao: string | null;
   valor_centavos: number; paga_em_parte: boolean };
 type Contagem = { quantidade: number; valor_centavos: number | null };
 type Cobertura = { aprovado_centavos: number; com_nota_centavos: number; sem_nota_centavos: number; medicoes_sem_nota: number;
   percentual: number | null };
 /** Medicao de consorcio cujas notas da empresa ligadas nao somam a cota dela (diferenca = notas - cota). */
-type NotaDifere = { contrato_id: number; obra: string; medicao_id: number; medicao_numero: number; tipo: string;
+type NotaDifere = { contrato_id: number; obra: string; obra_numero?: string | null; medicao_id: number; medicao_numero: number; tipo: string;
   competencia: string; notas_centavos: number; cota_centavos: number; diferenca_centavos: number };
 /** A execucao ou o reajuste que ainda conta pela fatura do consorcio enquanto a outra metade do par (`par_*`) ja'
  *  conta pela nota da empresa: a mesma cobranca pode estar somada duas vezes. */
-type ParMisto = { contrato_id: number; obra: string; medicao_id: number; medicao_numero: number; tipo: string;
+type ParMisto = { contrato_id: number; obra: string; obra_numero?: string | null; medicao_id: number; medicao_numero: number; tipo: string;
   competencia: string; par_medicao_id: number; par_tipo: string };
 export type RespostaFechamento = {
   anos: string[]; meses: Mes[]; por_ano: Record<string, DoAno>;
@@ -292,7 +293,7 @@ function LinhasDoMes({ m, ab, ir, limite }: { m: Mes; ab: Abertos; ir: Ir; limit
             <tr className="fch-linha fch-linha--obra" id={i === 0 ? `fch-mes-${m.competencia}` : undefined}>
               <th scope="row" className="fch-primeira">
                 <BotaoAbre aberto={ab.tem(chave)} controla={id} rotulo={`${o.obra}, medições de ${fmtCompetencia(m.competencia)}`}
-                  onClick={() => ab.trocar(chave)}>{o.obra}</BotaoAbre>
+                  onClick={() => ab.trocar(chave)}><NomeObra obra={o.obra} numero={o.obra_numero} /></BotaoAbre>
               </th>
               <Celulas x={o} limite={limite} />
             </tr>
@@ -491,7 +492,7 @@ function AvisoNotasDiferem({ f, ano, ir }: { f: RespostaFechamento; ano: string;
         <Fragment key={e.medicao_id}>
           {i > 0 && "; "}
           <Link className="link" para={{ tela: "medicao", obra: e.contrato_id, id: e.medicao_id }} ir={ir}>
-            {e.obra}, {tituloMedicao({ numero: e.medicao_numero, tipo: e.tipo })}
+            <NomeObra obra={e.obra} numero={e.obra_numero} />, {tituloMedicao({ numero: e.medicao_numero, tipo: e.tipo })}
           </Link>
           {" "}(<span className="num">{brl(Math.abs(e.diferenca_centavos))}</span> a {e.diferenca_centavos > 0 ? "mais" : "menos"})
         </Fragment>
@@ -512,7 +513,7 @@ function AvisoParesMistos({ f, ano, ir }: { f: RespostaFechamento; ano: string; 
         <Fragment key={e.medicao_id}>
           {i > 0 && "; "}
           <Link className="link" para={{ tela: "medicao", obra: e.contrato_id, id: e.medicao_id }} ir={ir}>
-            {e.obra}, {tituloMedicao({ numero: e.medicao_numero, tipo: e.tipo })}
+            <NomeObra obra={e.obra} numero={e.obra_numero} />, {tituloMedicao({ numero: e.medicao_numero, tipo: e.tipo })}
           </Link>
         </Fragment>
       ))}.
