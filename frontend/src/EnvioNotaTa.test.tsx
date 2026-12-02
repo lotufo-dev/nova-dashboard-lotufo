@@ -188,8 +188,25 @@ describe("Envio da nota na identidade TA (#925)", () => {
     expect(await screen.findByText(/não está com a nota emitida/)).toBeTruthy();
     expect(screen.queryByText("Montando o e-mail…")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
-    await waitFor(() => expect(recarregarEnvios).toHaveBeenCalledTimes(1));
-    expect(vezes).toBe(2);
+    // le' os envios antes de tentar (o estado pode ter mudado) e, aberto, le' de novo
+    await waitFor(() => expect(vezes).toBe(2));
+    await waitFor(() => expect(recarregarEnvios).toHaveBeenCalledTimes(2));
+  });
+
+  it("a abertura que falhou não oferece tentar de novo quando o envio deixou de poder abrir", async () => {
+    responder(det(), caminho => caminho === "/api/notas/envio/iniciar" ? new ApiErro(422, "Esperando o reajuste") : undefined);
+    const props = { envio: { ...ENVIO, protocolo_id: null } };
+    const recarregarEnvios = vi.fn(() => Promise.resolve());
+    const filhos = (email: React.ReactNode) => <>{email}</>;
+    const { rerender } = render(
+      <EnvioNotaTa {...props} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
+        aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{filhos}</EnvioNotaTa>);
+    expect(await screen.findByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+    rerender(
+      <EnvioNotaTa envio={{ ...ENVIO, protocolo_id: null, situacao: "esperando" }} outras={[]} podeEditar versaoDocs={0}
+        recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}} aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}}
+        aoIrNotas={() => {}}>{filhos}</EnvioNotaTa>);
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
   });
 
   it("a lista do que falta que volta vazia fecha a justificativa e libera o envio", async () => {

@@ -331,10 +331,11 @@ export default function EnvioNotaTa({ envio, outras, podeEditar, versaoDocs, rec
           aoMexer={setEmailMexido} aoEnviar={m => void enviar(m)} aoDescartar={() => undefined}
           ta={{ depois: caixaJustificativa, acoes: rodape }} />
       ) : !podeEditar && det ? <EmailLido det={det} />
-        : falhouAbrir && pid === null ? (
+        : falhouAbrir && abre && pid === null ? (
           <div className="ta-botoes">
+            {/* o estado pode ter mudado (a outra metade, o registro por fora): le' os envios de novo antes de tentar */}
             <button type="button" className="ta-medp__btn ta-medp__btn--contorno ta-medp__btn--peq" disabled={ocupado}
-              onClick={() => { setErroAcao(""); setTentativa(t => t + 1); }}>Tentar de novo</button>
+              onClick={() => { setErroAcao(""); void recarregarEnvios().then(() => setTentativa(t => t + 1)); }}>Tentar de novo</button>
           </div>)
         : (pid === null && abre) || (pid !== null && !det && !erro) ? <p className="ta-medp__vazio">Montando o e-mail…</p> : null}
     </section>
