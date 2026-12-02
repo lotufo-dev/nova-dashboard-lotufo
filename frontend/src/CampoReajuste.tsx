@@ -79,6 +79,13 @@ export default function CampoReajuste({ contratoId, competencia, numero, prefixo
 
   return (
     <div className="form-inline">
+      {/* #925: com uma data-base so', ela aparece, sem campo */}
+      {sug.bases.length === 1 && (
+        <div className="campo">
+          <span className="campo__rotulo">Data-base</span>
+          <p className="campo__fixo">{rotuloBase(sug.bases[0])}</p>
+        </div>
+      )}
       {sug.bases.length > 1 && (
         <div className="campo">
           <label className="campo__rotulo" htmlFor={`${prefixo}-data-base`}>Data-base</label>

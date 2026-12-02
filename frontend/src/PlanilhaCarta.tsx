@@ -161,9 +161,15 @@ export function saldoDoNumero(numero: string, sug: { numero: number; acumulado_a
 /** Passo 1: "Nova planilha/carta". `inicial`: a medicao prevista que este registro promove (nº e competencia dela).
  *  `tipo`: o tipo pre-selecionado; sem ele, o servidor escolhe o da ultima medicao da obra (issue #567). `tipoFixo`: a
  *  prevista promovida nao muda de tipo (outro tipo seria outra medicao). */
-export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = false, inicial, aoRegistrar }: {
+export type ResumoDaNova = { numero: string; competencia: string; anterior: number | null; acumulado: number | null;
+  saldo: number | null; pedido: number | null };
+
+/** #925: `rotuloRegistrar` e' o texto do botao ("Registrar e abrir a medição" na nova medicao); `aoResumo` recebe o nº, a
+ *  competencia e o saldo enquanto a pessoa preenche (a pagina da nova medicao os mostra fora do formulario), e com ele
+ *  o formulario nao desenha o saldo dentro de si. */
+export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = false, inicial, aoRegistrar, rotuloRegistrar = "Registrar planilha/carta", aoResumo }: {
   contratoId: number; tipo?: TipoPlanilha; tipoFixo?: boolean; inicial?: { numero?: number; competencia?: string };
-  aoRegistrar: (r: Registrada) => void;
+  aoRegistrar: (r: Registrada) => void; rotuloRegistrar?: string; aoResumo?: (r: ResumoDaNova) => void;
 }) {
   // `tipoPedido`: o tipo com que se pede a sugestao (null: o servidor escolhe); `tipo`: o do campo, que vai no registro
   const [tipoPedido, setTipoPedido] = useState<TipoPlanilha | null>(tipoInicial ?? null);
@@ -174,6 +180,8 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
   const [erroSug, setErroSug] = useState("");
   const [numero, setNumero] = useState("");
   const [numeroOrgao, setNumeroOrgao] = useState("");
+  // #925: o nº no orgao fica sob demanda ("Outro número no órgão"); abre sozinho quando o sugerido e' outro que o nº
+  const [comNumeroOrgao, setComNumeroOrgao] = useState(false);
   const [form, setForm] = useState<FormPedido>({ competencia: "", inicio: "", fim: "", valor: "", oficio: null, planilha: null });
   const [tentou, setTentou] = useState(false);
   const [ocupado, setOcupado] = useState(false);
@@ -195,7 +203,9 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
         const [ini, fim] = competencia === s.competencia ? [s.periodo_inicio, s.periodo_fim] : mesCivil(competencia);
         setNumero(String(inicialNumero ?? s.numero));
         // o nº do orgao sugerido e' o do nº sugerido; na prevista fica vazio e o servidor mantem o que ela ja' tem
-        setNumeroOrgao(s.numero_orgao !== null && (inicialNumero ?? s.numero) === s.numero ? String(s.numero_orgao) : "");
+        const orgao = s.numero_orgao !== null && (inicialNumero ?? s.numero) === s.numero ? String(s.numero_orgao) : "";
+        setNumeroOrgao(orgao);
+        if (orgao && orgao !== String(inicialNumero ?? s.numero)) setComNumeroOrgao(true);
         setForm(f => ({ ...f, competencia, inicio: ini, fim }));
       })
       // depois de trocar o tipo, a falha nao apaga o que ja' foi preenchido: vira erro no formulario
@@ -209,6 +219,14 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
   const sugDoTipo = sug?.tipo === tipo;
   const avisos = confDoTipo?.avisos ?? [];
   const pedido = centavosDoTexto(form.valor);
+  // o saldo do nº (o da conferencia, senao o da sugestao) e o resumo para a pagina da nova medicao
+  const saldo = sug && sugDoTipo ? saldoDoNumero(numero, sug, confDoTipo) : { acumulado: null, saldo: null };
+  const anterior = sug && String(sug.numero) === numero && sug.numero > 1 ? sug.numero - 1 : null;
+  const resumo = useRef(aoResumo);
+  useEffect(() => { resumo.current = aoResumo; });
+  useEffect(() => {
+    resumo.current?.({ numero, competencia: form.competencia, anterior, acumulado: saldo.acumulado, saldo: saldo.saldo, pedido });
+  }, [numero, form.competencia, anterior, saldo.acumulado, saldo.saldo, pedido]);
 
   async function registrar(ev: React.FormEvent) {
     ev.preventDefault();
@@ -237,7 +255,6 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
 
   if (erroSug) return <Falha>Não foi possível abrir a planilha/carta: {erroSug}</Falha>;
   if (!sug) return <p role="status">Carregando…</p>;
-  const saldo = sugDoTipo ? saldoDoNumero(numero, sug, confDoTipo) : { acumulado: null, saldo: null };
 
   return (
     <form className="cartao__corpo pilha" onSubmit={registrar} aria-label="Nova planilha/carta">
@@ -256,29 +273,36 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
           <input id="pl-numero" name="numero" autoComplete="off" spellCheck={false} className="entrada--curta entrada--num num" required
             inputMode="numeric" pattern="[0-9]{1,3}" value={numero} onChange={e => setNumero(e.target.value)} />
         </div>
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor="pl-numero-orgao">Nº no órgão</label>
-          <input id="pl-numero-orgao" name="numero_orgao" autoComplete="off" spellCheck={false} className="entrada--curta entrada--num num"
-            inputMode="numeric" pattern="[0-9]{1,4}" value={numeroOrgao} onChange={e => setNumeroOrgao(e.target.value)} />
-        </div>
+        {comNumeroOrgao ? (
+          <div className="campo">
+            <label className="campo__rotulo" htmlFor="pl-numero-orgao">Nº no órgão</label>
+            <input id="pl-numero-orgao" name="numero_orgao" autoComplete="off" spellCheck={false} className="entrada--curta entrada--num num"
+              inputMode="numeric" pattern="[0-9]{1,4}" value={numeroOrgao} onChange={e => setNumeroOrgao(e.target.value)} />
+          </div>
+        ) : (
+          <div className="campo">
+            <span className="campo__rotulo" aria-hidden="true">&nbsp;</span>
+            <button type="button" className="botao-link" onClick={() => setComNumeroOrgao(true)}>Outro número no órgão</button>
+          </div>
+        )}
       </div>
       <CamposDoPedido prefixo="pl" form={form} setForm={setForm} comCompetencia tentou={tentou} />
       {tipo === "execucao" && (
         <CampoReajuste contratoId={contratoId} competencia={form.competencia} numero={numero} prefixo="pl" valor={reaj} aoMudar={setReaj} />
       )}
-      <dl className="planilha__saldo">
+      {!aoResumo && <dl className="planilha__saldo">
         <div><dt>Acumulado anterior</dt><dd className="num">{brl(saldo.acumulado)}</dd></div>
         <div><dt>Saldo</dt><dd className="num">{brl(saldo.saldo)}</dd></div>
         {saldo.saldo !== null && pedido !== null && (
           <div><dt>Saldo depois do pedido</dt>
             <dd className={`num${saldo.saldo - pedido < 0 ? " planilha__negativo" : ""}`}>{brl(saldo.saldo - pedido)}</dd></div>
         )}
-      </dl>
+      </dl>}
       {avisos.length > 0 && (
         <div role="status">{avisos.map(a => <CaixaAviso nivel="atencao" key={a}>{a}</CaixaAviso>)}</div>
       )}
       <div className="painel__rodape form-inline">
-        <button type="submit" className="btn btn--primario" disabled={ocupado || !sugDoTipo}>{ocupado ? "Registrando…" : "Registrar planilha/carta"}</button>
+        <button type="submit" className="btn btn--primario" disabled={ocupado || !sugDoTipo}>{ocupado ? "Registrando…" : rotuloRegistrar}</button>
       </div>
     </form>
   );

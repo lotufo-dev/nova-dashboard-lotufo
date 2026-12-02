@@ -71,6 +71,8 @@ describe("Nova planilha/carta", () => {
     expect(apiForm).not.toHaveBeenCalled();
     anexar("Ofício assinado (PDF)", pdf("oficio.pdf"));
     anexar("Planilha (.xlsx ou PDF)", new File(["PK"], "planilha.xlsx"));
+    // #925: o nº no órgão fica sob demanda
+    fireEvent.click(screen.getByRole("button", { name: "Outro número no órgão" }));
     fireEvent.change(screen.getByLabelText("Nº no órgão"), { target: { value: "12" } });
     fireEvent.click(screen.getByRole("button", { name: "Registrar planilha/carta" }));
     await waitFor(() => expect(aoRegistrar).toHaveBeenCalledWith(expect.objectContaining({ medicao_id: 77 })));
@@ -222,7 +224,8 @@ describe("Nova planilha/carta", () => {
     expect((screen.getByLabelText("Período: de") as HTMLInputElement).value).toBe("2026-02-01");
     expect((screen.getByLabelText("até") as HTMLInputElement).value).toBe("2026-02-28");
     // o 9 e' o do nº sugerido (4): na prevista o campo fica vazio e o servidor mantem o que ela ja' tem
-    expect((screen.getByLabelText("Nº no órgão") as HTMLInputElement).value).toBe("");
+    // sem o nº do órgão de outro nº: o campo nem abre
+    expect(screen.queryByLabelText("Nº no órgão")).toBeNull();
   });
 
   it("só a competência veio da janela Iniciar processo (#151): nº sugerido, período no mês civil dela", async () => {

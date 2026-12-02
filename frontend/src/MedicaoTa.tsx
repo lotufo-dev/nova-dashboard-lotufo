@@ -22,10 +22,12 @@ import "./ta-medicao.css";
 export type TrechoDoCaminho = { rotulo: React.ReactNode; para?: Rota; nome?: string };
 
 /** "12ª medição · competência outubro de 2026" e o caminho Obras › contratante › obra › medição, que leva à obra. */
-export function TituloDaMedicao({ titulo, competencia, caminho }: { titulo: string; competencia: string; caminho: TrechoDoCaminho[] }) {
+export function TituloDaMedicao({ titulo, competencia, caminho, prefixo = "" }: {
+  titulo: string; competencia: string | null; caminho: TrechoDoCaminho[]; prefixo?: string;
+}) {
   return (
     <div className="ta-medp__titulo">
-      <h1>{titulo} <span className="ta-medp__n">· competência {fmtMesExtenso(competencia)} de {competencia.slice(0, 4)}</span></h1>
+      <h1>{titulo}{competencia && <> <span className="ta-medp__n">· {prefixo}competência {fmtMesExtenso(competencia)} de {competencia.slice(0, 4)}</span></>}</h1>
       <nav className="ta-caminho" aria-label="Caminho">
         <ol>
           {caminho.map((t, i) => (

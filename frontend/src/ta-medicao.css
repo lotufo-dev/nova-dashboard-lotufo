@@ -83,17 +83,18 @@
 
 /* as abas dos passos: so' o feito leva o visto verde; o futuro fica claro e nao abre; o Pagamento e' so' leitura */
 .ta .ta-medp__passos { border-bottom: 1px solid var(--ta-cinza-200); overflow-x: auto; }
-.ta .ta-medp__passos ol { display: flex; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ta .ta-medp__passos ol { display: flex; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .ta .ta-medp__passos li { flex: none; }
 .ta .ta-medp__passos button {
-  display: flex; align-items: center; justify-content: center; gap: 6px; height: 48px; margin-bottom: -1px; padding: 0 12px;
+  /* seis abas com o visto cabem no cartao de 8 colunas a 1440 px: o lado de cada aba e' menor que o da referencia */
+  display: flex; align-items: center; justify-content: center; gap: 6px; height: 48px; margin-bottom: -1px; padding: 0 8px;
   border-bottom: 2px solid transparent; color: var(--ta-cinza-500); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; white-space: nowrap;
 }
 .ta .ta-medp__passos button:hover:not(:disabled) { color: var(--ta-cinza-700); }
 .ta .ta-medp__passos button[aria-pressed="true"], .ta .ta-medp__passos button[aria-pressed="true"]:hover:not(:disabled) { color: var(--ta-marca); border-bottom-color: var(--ta-marca); }
 .ta .ta-medp__passos button:disabled { opacity: 1; color: var(--ta-cinza-400); cursor: default; }
 .ta .ta-medp__passos button:focus-visible { outline-offset: -2px; }
-.ta .ta-medp__passo--leitura { padding-left: 8px; border-left: 1px dashed var(--ta-cinza-300); }
+.ta .ta-medp__passo--leitura { padding-left: 4px; border-left: 1px dashed var(--ta-cinza-300); }
 .ta .ta-medp__visto { width: 16px; height: 16px; stroke-width: 1.6; color: var(--ta-verde-600); }
 
 .ta .ta-medp__corpo { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
@@ -154,7 +155,9 @@
 .ta .ta-tempo__detalhe a { color: var(--ta-marca); }
 
 /* a ilha da identidade antiga dentro do passo: sem o espaco que a pagina antiga dava em volta */
-.ta .ta-medp .ta-legado { min-width: 0; }
+/* o painel antigo que nao cabe (o envio da nota a 390 px, ate' ser redesenhado) rola dentro da propria caixa, nunca a
+   pagina */
+.ta .ta-medp .ta-legado { min-width: 0; overflow-x: auto; }
 
 @media (max-width: 639px) {
   .ta .ta-medp__risco { display: none; }
@@ -189,3 +192,10 @@
 .ta .ta-respostas__de time { font-size: var(--ta-texto-12); font-weight: 400; color: var(--ta-cinza-500); white-space: nowrap; }
 .ta .ta-respostas__siga { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ta .ta-respostas__siga a { color: var(--ta-marca); }
+
+/* ------------------------------------------------------------------ nova medicao (MedicaoNova.tsx) */
+.ta .ta-nova__topo { display: flex; flex-direction: column; gap: 4px; }
+.ta .ta-nova__topo .ta-medp__cartao-titulo { margin: 0; }
+.ta .ta-medp__pares dd.ta-nova__negativo { color: var(--ta-vermelho-600); font-weight: 500; }
+/* os atos do boletim, abaixo do painel do passo: o mesmo fio entre blocos */
+.ta .ta-medp__corpo > .ta-bloco { padding-top: 24px; border-top: 1px solid var(--ta-cinza-100); }
