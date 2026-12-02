@@ -159,6 +159,26 @@ describe("Página da medição: o trilho, a etapa aberta e a coluna da direita",
     expect(screen.getByRole("region", { name: "Linha do tempo" })).toBeTruthy();
   });
 
+  it("#925 (revisão): as janelas dos atos moram na ilha da identidade antiga; no par, o “Editar” diz de qual metade", async () => {
+    const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: 50000 };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }, REAJ] });
+    pagina();
+    fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Cancelar a medição" }));
+    expect(screen.getByRole("heading", { name: "Cancelar a medição", level: 2 }).closest(".ta-legado")).not.toBeNull();
+    expect(within(screen.getByRole("region", { name: "Resumo" })).queryByRole("button", { name: "Editar o da medição" })).toBeTruthy();
+  });
+
+  it("#925 (revisão): no par com a medição recebida, o admin ainda recebe o reajuste em “Mais ações”; a base vai no Resumo em consórcio", async () => {
+    const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "protocolada", valor_protocolado_centavos: 50000 };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "recebida", recebida_em: "2026-11-20" }, REAJ],
+      "/api/contratos/1/cabecalho": { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 4000 } });
+    pagina();
+    fireEvent.click(await screen.findByRole("button", { name: /Mais ações/ }));
+    expect(screen.getByRole("menuitem", { name: "Registrar recebimento do reajuste" })).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Resumo" })).getByText(/40%/)).toBeTruthy());
+  });
+
   it("#925: “Mais ações” só tem as exceções: medição final, desistência e cancelamento (sem boletim, sem atestado a definir)", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }] });
     pagina();

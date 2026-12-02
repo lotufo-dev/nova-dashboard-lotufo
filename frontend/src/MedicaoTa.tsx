@@ -69,9 +69,11 @@ export function MaisAcoesTa({ itens, desabilitado = false, aoEscolher }: { itens
     ev.preventDefault();
   };
   return (
-    <div className="ta-medp__menu" ref={raiz} onKeyDown={teclar}>
+    <div className="ta-medp__menu" ref={raiz} onKeyDown={teclar}
+      // o foco que sai do menu pelo teclado fecha a lista (o clique fora ja' fecha)
+      onBlur={ev => { if (ev.relatedTarget instanceof Node && !raiz.current?.contains(ev.relatedTarget)) setAberto(false); }}>
       <button ref={botao} type="button" className="ta-btn-contorno ta-btn-contorno--campo" aria-haspopup="menu" aria-expanded={aberto}
-        aria-controls={`${id}-menu`} disabled={desabilitado} onClick={() => setAberto(a => !a)}>
+        aria-controls={aberto ? `${id}-menu` : undefined} disabled={desabilitado} onClick={() => setAberto(a => !a)}>
         Mais ações<IconeTa nome="seta" />
       </button>
       {aberto && (
@@ -108,7 +110,7 @@ export function FaixaDaMedicao({ passo, selo, detalhe, children }: { passo: stri
 /** O aviso da página (o "Warning Alert" da referência): o título, a frase e o ato que o resolve. Só existe com o estado. */
 export function AvisoTa({ titulo, children, acoes, nivel = "atencao" }: { titulo?: string; children: React.ReactNode; acoes?: React.ReactNode; nivel?: "atencao" | "critico" }) {
   return (
-    <div className={`ta-aviso ta-aviso--${nivel}`} role="status">
+    <div className={`ta-aviso ta-aviso--${nivel}`} role={nivel === "critico" ? "alert" : "status"}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fillRule="evenodd" clipRule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z" /></svg>
       {titulo && <p className="ta-aviso__titulo">{titulo}</p>}
       {/* o nivel se le antes da frase, como na caixa de aviso da identidade antiga */}
@@ -168,9 +170,11 @@ export function DeVolta({ vendo, atual, aoVoltar }: { vendo: number; atual: numb
 }
 
 /** O Resumo: período, pedido, aprovado e o processo do SIGA (que leva ao histórico dele). O resto já está no título. */
-export function ResumoTa({ periodo, pedido, aprovado, processo, editarPedido }: {
+export function ResumoTa({ periodo, pedido, aprovado, processo, editarPedido, base }: {
   periodo: { inicio: string | null; fim: string | null }; pedido: number | null; aprovado: number | null;
   processo: { id: number; numero: string } | { id: null; numero: string } | null; editarPedido?: React.ReactNode;
+  /** a base dos valores, so' em consorcio (`baseDosValores`): entra uma vez, sob o titulo */
+  base?: string | null;
 }) {
   const traco = <span className="ta-medp__traco">—</span>;
   const dia = (iso: string | null) => (iso ? fmtDataPura(iso.slice(0, 10)) : null);
@@ -180,6 +184,7 @@ export function ResumoTa({ periodo, pedido, aprovado, processo, editarPedido }: 
   return (
     <section className="ta-cartao ta-medp__lado-cartao" aria-labelledby="ta-medp-resumo">
       <h2 className="ta-medp__cartao-titulo" id="ta-medp-resumo">Resumo</h2>
+      {base && <p className="ta-medp__vazio">{base}</p>}
       <dl className="ta-medp__pares">
         <div><dt>Período</dt><dd>{texto ?? traco}</dd></div>
         <div><dt>Pedido</dt><dd>{pedido === null ? traco : brl(pedido)}{editarPedido}</dd></div>

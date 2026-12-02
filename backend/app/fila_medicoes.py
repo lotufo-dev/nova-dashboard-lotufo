@@ -316,7 +316,8 @@ def _barra_da_lista(tem: tuple[int, ...], passo: int) -> tuple[dict, list[dict]]
 
 
 def _na_fila(linha: dict) -> tuple:
-    """A ordem dentro do grupo: a de `_mais_parada`, com a nao iniciada (sem `medicao_id`) depois da medicao."""
+    """A ordem dentro do grupo: a de `_mais_parada` (mais dias primeiro; a sem dias, a nao iniciada e a medicao sem
+    marco, no fim, pelo nome da obra). `medicao_id` nulo (a nao iniciada) vale 0 so' para a chave comparar."""
     p = linha["parada"] or {"dias_uteis": None, "desde": None}
     return (-(p["dias_uteis"] if p["dias_uteis"] is not None else -1), p["desde"] or "9",
             medicoes._chave_nome(linha["obra"]), linha["contrato_id"], linha["medicao_id"] or 0)

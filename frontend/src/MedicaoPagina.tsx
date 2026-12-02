@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Aviso } from "./Alertas";
 import CaixaAviso from "./CaixaAviso";
 import { api, mensagemDeErro } from "./api";
+import { baseDosValores } from "./formato";
 import Espelho, { type Referencia } from "./Espelho";
 import { CartaoPlanilha, type DetalhePlanilha, NovaPlanilhaCarta, revisaoPendente, type TipoPlanilha } from "./PlanilhaCarta";
 import { EtapaEnvio, useEnvios } from "./EtapaEnvio";
@@ -111,7 +112,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const m = medicoes?.find(x => x.id === medicaoId) ?? null;
   // a execucao e o reajuste do mesmo numero formam a pagina "Nª Medição + Reajuste"
   // #557: so' a metade valida forma o par (como notas_envio.par()): a cancelada ou desistida fica de fora do grupo
-  // (total, pagamento, envio) e aparece em "Da mesma competência"
+  // (total, pagamento, envio); desde a #925 ela se acha pela aba Medicoes da obra
   const valida = (x: Medicao) => !["cancelada", "desistida"].includes(x.estado);
   const execucao = !m || m.tipo === "projeto" ? null : m.tipo === "execucao" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "execucao" && valida(x)) ?? null;
   const reajuste = !m || m.tipo === "projeto" ? null : m.tipo === "reajuste" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "reajuste" && valida(x)) ?? null;
@@ -358,7 +359,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // a versao que recebeu) volta para ca' (revisor, PR #553)
   const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
   // #925: o Pagamento e' so' leitura; o recebimento a' mao (so' do admin, docs/adr/0006) e' excecao e vem para ca'
-  const recebiveis = usuario.perfil === "admin" && atual === 6
+  // no par com uma metade ja' recebida a pagina pode estar no passo 7: a outra metade ainda se recebe aqui
+  const recebiveis = usuario.perfil === "admin" && atual >= 6
     ? grupo.filter(x => (PROXIMOS[x.estado] ?? []).includes("recebida") || x.recebe_sem_protocolo) : [];
   const atosDoBoletim: ItemAcao[] = [
     ...(podeBoletim && !boletimNaEtapa ? [{ id: "boletim", rotulo: comBoletim ? "Registrar boletim novo" : "Registrar boletim" }] : []),
@@ -628,7 +630,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const proc = processosSiga ? processoDa(processosSiga, m.id, numeroSiga) : null;
   const processo = proc ? { id: proc.id, numero: proc.numero ?? proc.codigo ?? `Processo ${proc.id}` } : numeroSiga ? { id: null, numero: numeroSiga } : null;
   const editarPedido = valorEditavel(m, "protocolado", podeEditar) ? (
-    <button type="button" disabled={salvando} onClick={() => abrir("protocolado")}>{m.valor_protocolado_centavos === null ? "Definir" : "Editar"}</button>
+    // no par o pedido do Resumo e' a soma: o botao diz de qual metade e' o valor que ele edita
+    <button type="button" disabled={salvando} onClick={() => abrir("protocolado")}>
+      {`${m.valor_protocolado_centavos === null ? "Definir" : "Editar"}${doPar ? (m.tipo === "reajuste" ? " o do reajuste" : " o da medição") : ""}`}</button>
   ) : null;
   // os atos do boletim no passo Analise do orgao: o boletim (fora do passo da vez), a assinatura e os assinados
   const atosNoPasso2 = podeEditar && !semPasso2 && atosDoBoletim.length > 0 ? (
@@ -734,12 +738,15 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             </div>
           </section>
           <div className="ta-medp__lado">
-            <ResumoTa periodo={periodo} pedido={valor} aprovado={aprovadoDaPagina} processo={processo} editarPedido={editarPedido} />
+            <ResumoTa periodo={periodo} pedido={valor} aprovado={aprovadoDaPagina} processo={processo} editarPedido={editarPedido}
+              base={cab ? baseDosValores(cab.percentual_lotufo_bp) : null} />
             <LinhaDoTempoTa eventos={eventos} />
           </div>
         </div>
       </div>
 
+      {/* as janelas dos atos sao da identidade antiga: moram na ilha dela (o <dialog> fica dentro da raiz `.ta`) */}
+      <div className="ta-legado">
       {(painel === "protocolado" || painel === "atestado") && (
         <Janela titulo={painel === "protocolado" ? "Editar o valor" : "Editar o atestado"} aoFechar={fechar}>
           <FormValor m={m} campo={painel} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
@@ -813,6 +820,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           ))}
         </Janela>
       )}
+      </div>
     </>
   );
 }

@@ -551,3 +551,26 @@ def test_rota_do_periodo_confirmado(client_admin):
     assert r.status_code == 201, r.text
     r = client_admin.post(f"/api/medicoes/{m2}/periodo-confirmado")
     assert r.status_code in (400, 409, 422) and "já foi confirmado" in r.text
+
+
+def test_revisao_enviada_recomeca_a_conta_na_lista_e_na_pagina(conn, cenario, monkeypatch):
+    """Gate Sol (PR #553) e #925: a medicao com a revisao da planilha/carta reenviada conta "com o orgao ha" do envio
+    MAIS RECENTE, na lista (e na faixa da pagina, que le a mesma `parada`) e no painel do passo (`dias_uteis_no_orgao`)."""
+    from app import api_medicoes, medicoes, tempo
+    monkeypatch.setattr(tempo, "hoje_local", lambda: HOJE)
+    c, ids = conn, cenario
+    uid = c.execute("SELECT id FROM usuarios LIMIT 1").fetchone()[0]
+    mid = ids["c3"]                                   # planilha enviada em 10/11
+    for versao, enviado in ((1, "2026-11-10 14:00:00"), (2, "2026-11-16 14:00:00")):
+        pid = c.execute("INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
+                        "acumulado_anterior_centavos, origem, motivo) VALUES (?,?, '2026-10-01', '2026-10-31', 70001, 0, 'manual', ?)",
+                        (mid, versao, None if versao == 1 else "Rev01")).lastrowid
+        envio = c.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto, enviado_em) "
+                          "VALUES ('planilha', ?, 'eng@exemplo.com.br', '[]', '[]', 'Planilha', ?)", (uid, enviado)).lastrowid
+        c.execute("INSERT INTO medicao_planilha_envios (medicao_id, planilha_id, envio_id) VALUES (?,?,?)", (mid, pid, envio))
+    c.commit()
+    linha = next(x for g in fila_medicoes.lista(c, HOJE)["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    m = medicoes.detalhe(c, mid)
+    painel = api_medicoes._dias_uteis_no_orgao(m, api_medicoes._ultimo_envio_planilha(c, m))
+    assert linha["parada"]["desde"] == "2026-11-16"
+    assert linha["parada"]["dias_uteis"] == painel == 2
