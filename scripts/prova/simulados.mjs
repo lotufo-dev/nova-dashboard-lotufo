@@ -1375,65 +1375,68 @@ export const licitacoesResultados = ({ vazio = false, atrasada = false } = {}) =
       { licitacao: "Prefeitura Municipal de Vila Exemplo · Concorrência 08/2026", empresa: 450, vencedor: 690, vencemos: false }],
   } });
 
-// ---- Medicoes na identidade TA (issue #923): a resposta de GET /api/medicoes/lista com os VALORES DO PROTOTIPO APROVADO
-// (22 linhas na competencia: 3 pendentes, 5 enviadas e 14 aprovadas; 5 nos meses anteriores), para a tela real ser
-// medida contra ele. Os nomes de obra sao ficticios e os valores, inventados; o prototipo escreve o numero do contrato
-// antes do nome (o padrao novo, ainda sem campo no servidor) e aqui vai so' o nome, como a rota devolve hoje.
-// passo: 0 = obra sem medicao na competencia; 1 a 5 = o passo da vez; 6 = nota enviada.
+// ---- Medicoes na identidade TA, uma fila sem mes (issue #925): a resposta de GET /api/medicoes/lista com os VALORES DO
+// PROTOTIPO APROVADO em 01/12/2026 (13 abertas: 7 com a Lotufo, 2 com o faturamento, 4 com o orgao; 14 concluidas no
+// mes), para a tela real ser medida contra ele. Os nomes de obra sao ficticios e os valores, inventados.
+// passo: 0 = obra sem medicao na competencia em trabalho; 1 a 5 = o passo da vez; 6 = nota enviada.
 const PASSOS_DA_LISTA = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota"];
-const QUEM_DO_PASSO = { 1: "lotufo", 2: "orgao", 3: "lotufo", 4: "faturamento", 5: "lotufo" };
-// [obra, medicao, contratante, passo, pedido, aprovado, dia da nota enviada (MM-DD), meses antes da competencia]
-const LISTA_DO_MES = [
-  ["Sede Alfa", null, "SINFRA", 0, null, null],
-  ["Maternidade Beta", "4ª medição", "Pref. de Várzea Grande", 1, 41238055, null],
-  ["Pavimentação Gama 3ª Etapa", "9ª medição", "Pref. de Cuiabá", 1, 18894010, null],
-  ["Rodovia Delta", "12ª medição", "SINFRA", 2, 128465040, null],
-  ["Estações Épsilon", "17ª medição e reajuste", "SINFRA", 2, 96321000, null],
-  ["Hospital Zeta", "21ª medição", "SES-MT", 3, 47800000, 47156030],
-  ["Rodovia Eta", "6ª medição", "Rota do Oeste", 4, 74200000, 74200000],
-  ["Terminais Teta", "14ª medição", "SINFRA", 5, 65512075, 65512075],
-  ["Trincheira Iota", "11ª medição", "SINFRA", 6, 88431020, 88431020, "11-27"],
-  ["Complexo Capa", "7ª medição", "MTPAR", 6, 51670000, 50322045, "11-26"],
-  ["Rodovia Lambda", "19ª medição", "SINFRA", 6, 110248090, 110248090, "11-24"],
-  ["Rodovia Eta Lote 2", "3ª medição", "Rota do Oeste", 6, 39125000, 39125000, "11-23"],
-  ["Rodovia Mi", "8ª medição e reajuste", "SINFRA", 6, 70791535, 70791535, "11-20"],
-  ["Corredor Ni", "15ª medição", "SINFRA", 6, 134060000, 133811260, "11-19"],
-  ["Manutenção Viária Região Csi", "5ª medição", "Pref. de Cuiabá", 6, 26843080, 26843080, "11-18"],
-  ["Pavimentação Ômicron", "10ª medição", "SINFRA", 6, 55987015, 56211075, "11-17"],
-  ["Complexo Pi", "13ª medição", "MTPAR", 6, 30194060, 30194060, "11-13"],
-  ["Encosta Rô", "22ª medição", "SINFRA", 6, 82630000, 82630000, "11-12"],
-  ["Complexo Sigma", "16ª medição", "MTPAR", 6, 61874525, 61103000, "11-11"],
-  ["Cobertura Tau", "2ª medição", "MTPAR", 6, 14398040, 14398040, "11-10"],
-  ["Revestimento Úpsilon", "18ª medição", "MTPAR", 6, 93412070, 93412070, "11-06"],
-  ["Complexo Viário Parque Fi", "6ª medição", "SINFRA", 6, 22761055, 22761055, "11-04"],
+const QUEM_DO_PASSO = { 0: "lotufo", 1: "lotufo", 2: "orgao", 3: "lotufo", 4: "faturamento", 5: "lotufo" };
+const ATO_DO_PASSO = { 0: "iniciar_medicao", 1: "enviar_planilha", 3: "gerar_espelho", 5: "enviar_nota" };
+// [numero, obra, medicao, contratante, passo, dias uteis parada, pedido, aprovado, dia da nota enviada (DD), meses antes da competencia em trabalho]
+const FILA_DO_PROTOTIPO = [
+  ["004/2026", "Sede Alfa", null, "SINFRA", 0, null, null, null],
+  ["118/2025", "Maternidade Beta", "4ª medição", "Pref. de Várzea Grande", 1, 6, 41238055, null],
+  ["248/2024", "Pavimentação Gama 3ª Etapa", "9ª medição", "Pref. de Cuiabá", 1, 2, 18894010, null],
+  ["082/2025", "Rodovia Delta", "12ª medição", "SINFRA", 2, 12, 128465040, null],
+  ["176/2025", "Estações Épsilon", "17ª medição e reajuste", "SINFRA", 2, 4, 96321000, null],
+  ["102/2022", "Hospital Zeta", "21ª medição", "SES-MT", 3, 7, 47800000, 47156030],
+  ["508/2025", "Rodovia Eta", "6ª medição", "Rota do Oeste", 4, 3, 74200000, 74200000],
+  ["044/2026", "Terminais Teta", "14ª medição", "SINFRA", 5, 1, 65512075, 65512075],
+  ["077/2025", "Complexo Capa", "5ª medição", "MTPAR", 2, 48, 49830000, null, null, 2],
+  ["014/2023", "Rodovia Lambda", "18ª medição", "SINFRA", 2, 31, 60211580, null, null, 1],
+  ["060/2024", "Cobertura Tau", "1ª medição", "MTPAR", 4, 11, 9645000, 9645000, null, 1],
+  ["041/2025", "Corredor Ni", "14ª medição", "SINFRA", 3, 9, 87139025, 86800410, null, 1],
+  ["176/2025", "Estações Épsilon", "15ª medição", "SINFRA", 5, 3, 91264000, 91264000, null, 2],
 ];
-const LISTA_ANTERIORES = [
-  ["Complexo Capa", "5ª medição", "MTPAR", 2, 49830000, null, null, 2],
-  ["Rodovia Lambda", "18ª medição", "SINFRA", 2, 60211580, null, null, 1],
-  ["Corredor Ni", "14ª medição", "SINFRA", 3, 87139025, 86800410, null, 1],
-  ["Cobertura Tau", "1ª medição", "MTPAR", 4, 9645000, 9645000, null, 1],
-  ["Estações Épsilon", "15ª medição", "SINFRA", 5, 91264000, 91264000, null, 2],
+const CONCLUIDAS_DO_PROTOTIPO = [
+  ["012/2024", "Trincheira Iota", "11ª medição", "SINFRA", 6, null, 88431020, 88431020, "27"],
+  ["077/2025", "Complexo Capa", "7ª medição", "MTPAR", 6, null, 51670000, 50322045, "26"],
+  ["014/2023", "Rodovia Lambda", "19ª medição", "SINFRA", 6, null, 110248090, 110248090, "24"],
+  ["572/2025", "Rodovia Eta Lote 2", "3ª medição", "Rota do Oeste", 6, null, 39125000, 39125000, "23"],
+  ["019/2024", "Rodovia Mi", "8ª medição e reajuste", "SINFRA", 6, null, 70791535, 70791535, "20"],
+  ["041/2025", "Corredor Ni", "15ª medição", "SINFRA", 6, null, 134060000, 133811260, "19"],
+  ["128/2022", "Manutenção Viária Região Csi", "5ª medição", "Pref. de Cuiabá", 6, null, 26843080, 26843080, "18"],
+  ["161/2022", "Pavimentação Ômicron", "10ª medição", "SINFRA", 6, null, 55987015, 56211075, "17"],
+  ["099/2024", "Complexo Pi", "13ª medição", "MTPAR", 6, null, 30194060, 30194060, "13"],
+  ["155/2022", "Encosta Rô", "22ª medição", "SINFRA", 6, null, 82630000, 82630000, "12"],
+  ["067/2024", "Complexo Sigma", "16ª medição", "MTPAR", 6, null, 61874525, 61103000, "11"],
+  ["060/2024", "Cobertura Tau", "2ª medição", "MTPAR", 6, null, 14398040, 14398040, "10"],
+  ["130/2025", "Revestimento Úpsilon", "18ª medição", "MTPAR", 6, null, 93412070, 93412070, "06"],
+  ["074/2021", "Complexo Viário Parque Fi", "6ª medição", "SINFRA", 6, null, 22761055, 22761055, "04"],
 ];
-function linhaDaLista([obra, medicao, contratante, passo, pedido, aprovado, dia, antes = 0], i, resposta, base) {
+const tomNaLista = d => d === null ? null : d >= 20 ? "ruim" : d >= 10 ? "alerta" : "neutro";
+function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, aprovado, dia, antes = 0], i, resposta, base) {
   const ha = pedido !== null && aprovado !== null;
   const noPasso = passo >= 1 && passo <= 5;
-  // a obra sem medicao e' uma obra de verdade da resposta, para o "Continuar" abrir o Iniciar dela
+  // a obra sem medicao e' uma obra de verdade da resposta, para o "Iniciar medicao" abrir o Iniciar dela
   const contrato = passo === 0 ? resposta.obras[0]?.contrato_id ?? base : base + i;
-  // a nota enviada sai no ano de hoje: a tela escreve o dia sem o ano, como o prototipo
-  return { contrato_id: contrato, obra, contratante, medicao_id: passo === 0 ? null : base + i, medicao_ids: passo === 0 ? [] : [base + i],
-    medicao, competencia: mesAntes(resposta.mes, antes), situacao: passo <= 1 ? "pendente" : passo <= 5 ? "enviada" : "aprovada",
-    com_quem: QUEM_DO_PASSO[passo] ?? null,
+  return { contrato_id: contrato, obra: `${numero} · ${nome}`, obra_numero: numero, contratante,
+    medicao_id: passo === 0 ? null : base + i, medicao_ids: passo === 0 ? [] : [base + i],
+    medicao, competencia: mesAntes(resposta.em_trabalho, antes), com_quem: QUEM_DO_PASSO[passo] ?? null,
     passo: { numero: passo, nome: noPasso ? PASSOS_DA_LISTA[passo - 1] : null, posicao: noPasso ? passo : null, total: 5 },
-    passos: PASSOS_DA_LISTA.map((nome, p) => ({ numero: p + 1, nome, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
-    nota_enviada_em: dia ? `${resposta.hoje.slice(0, 4)}-${dia}` : null,
+    passos: PASSOS_DA_LISTA.map((n, p) => ({ numero: p + 1, nome: n, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
+    parada: noPasso ? { dias_uteis: dias, desde: null, tom: tomNaLista(dias) } : null, acao: ATO_DO_PASSO[passo] ?? null,
+    nota_enviada_em: dia ? `${resposta.hoje.slice(0, 7)}-${dia}` : null,
     pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
     abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null };
 }
-/** A lista de Medicoes com os valores do prototipo; `vazia`: a competencia sem medicao nenhuma. */
+/** A fila de Medicoes com os valores do prototipo, agrupada e ordenada como o servidor faz; `vazia`: nada em aberto. */
 export const listaDoPrototipo = ({ vazia = false } = {}) => resposta => {
-  const linhas = vazia ? [] : LISTA_DO_MES.map((l, i) => linhaDaLista(l, i, resposta, 9300));
-  const anteriores = vazia ? [] : LISTA_ANTERIORES.map((l, i) => linhaDaLista(l, i, resposta, 9400));
-  const conta = s => linhas.filter(l => l.situacao === s).length;
-  return { ...resposta, linhas, anteriores,
-    numeros: { pendentes: conta("pendente"), enviadas: conta("enviada"), aprovadas: conta("aprovada"), anteriores: anteriores.length } };
+  const abertas = vazia ? [] : FILA_DO_PROTOTIPO.map((l, i) => linhaDaLista(l, i, resposta, 9300));
+  const concluidas = vazia ? [] : CONCLUIDAS_DO_PROTOTIPO.map((l, i) => linhaDaLista(l, i, resposta, 9400));
+  const dias = l => l.parada?.dias_uteis ?? -1;
+  const grupos = ["lotufo", "faturamento", "orgao"].map(com_quem => ({ com_quem,
+    linhas: abertas.filter(l => l.com_quem === com_quem).sort((a, b) => dias(b) - dias(a)) }));
+  return { ...resposta, grupos: grupos.filter(g => g.linhas.length), concluidas,
+    numeros: { abertas: abertas.length, com: Object.fromEntries(grupos.map(g => [g.com_quem, g.linhas.length])), concluidas: concluidas.length } };
 };

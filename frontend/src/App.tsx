@@ -151,7 +151,7 @@ export default function App() {
     return (
       <>
         <CascaNova usuario={usuario} marcado={itemDe(rota, usuario.perfil)} ir={ir}>
-          {rota.tela === "inicio" ? <Inicio ir={ir} /> : <MedicoesLista usuario={usuario} aba={rota.aba} busca={busca} ir={ir} />}
+          {rota.tela === "inicio" ? <Inicio ir={ir} /> : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />}
         </CascaNova>
         {usuario.perfil !== "diretoria" && <AvisoRespostas ir={ir} />}
         {faixa}

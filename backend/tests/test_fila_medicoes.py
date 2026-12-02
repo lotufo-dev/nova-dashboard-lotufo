@@ -378,184 +378,105 @@ def test_rota_da_fila_exige_login(client):
 
 # --- a lista da competencia em tres situacoes (issue #923) -------------------------------------------------------------
 
-def _da_lista(resposta, chave="linhas"):
-    return {x["medicao_id"]: x for x in resposta[chave]}
+def _da_lista(r):
+    """medicao_id (ou "obra:<id>" na nao iniciada) -> linha, de todos os grupos."""
+    return {x["medicao_id"] or f"obra:{x['contrato_id']}": x for g in r["grupos"] for x in g["linhas"]}
 
 
-@pytest.mark.parametrize("passo, situacao", [(0, "pendente"), (1, "pendente"), (2, "enviada"), (3, "enviada"),
-                                             (4, "enviada"), (5, "enviada"), (6, "aprovada"), (7, "aprovada")])
-def test_situacao_na_lista_sai_do_passo_da_vez(passo, situacao):
-    assert fila_medicoes.situacao_na_lista(passo) == situacao
-
-
-def test_lista_le_a_competencia_em_tres_situacoes(conn, cenario):
+def test_lista_e_uma_fila_sem_mes_agrupada_por_quem_age_da_mais_parada_para_a_menos(conn, cenario):
     ids = cenario
-    ids["d1"] = _medicao(conn, ids["d"], 1, "planilha_gerada", pedido=12345)       # em "Planilha e carta": pendente
-    conn.commit()
-    r = fila_medicoes.lista(conn, HOJE, MES)
-    linhas = _da_lista(r)
-    assert {i: x["situacao"] for i, x in linhas.items() if i} == {
-        ids["d1"]: "pendente",
-        ids["c3"]: "enviada", ids["m8"]: "enviada", ids["a5"]: "enviada", ids["f2"]: "enviada", ids["b12"]: "enviada",
-        ids["g9"]: "aprovada", ids["h4"]: "aprovada", ids["p1"]: "aprovada", ids["k7"]: "aprovada"}
-    # a obra ativa sem medicao na competencia e' uma linha pendente, nao iniciada, com o "Iniciar"
-    nao_iniciadas = [x for x in r["linhas"] if x["medicao_id"] is None]
-    assert [(x["obra"], x["situacao"], x["passo"]["numero"], x["passo"]["nome"], x["com_quem"], x["medicao"], x["medicao_ids"])
-            for x in nao_iniciadas] == [("Obra X", "pendente", 0, None, None, None, [])]
-    assert {s["situacao"] for s in nao_iniciadas[0]["passos"]} == {"futuro"}
-    # os numeros contam as linhas que a tela desenha
-    assert r["numeros"] == {"pendentes": 2, "enviadas": 5, "aprovadas": 4, "anteriores": 2}
-    assert sum(r["numeros"][k] for k in ("pendentes", "enviadas", "aprovadas")) == len(r["linhas"])
-    assert set(r) == {"hoje", "mes", "obras", "numeros", "linhas", "anteriores"}
+    r = fila_medicoes.lista(conn, HOJE)
+    assert set(r) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
+    assert r["em_trabalho"] == "2026-10"
+    por = {g["com_quem"]: [x["medicao_id"] or x["obra"] for x in g["linhas"]] for g in r["grupos"]}
+    # de qualquer competencia (a4 e' de setembro, c2 de agosto); a de 2024 fica fora (antes de diretoria.ANO_INICIAL);
+    # a sem dias (a nao iniciada, a sem marco) no fim do grupo
+    assert por == {"lotufo": [ids["a4"], ids["a5"], ids["b12"], "Obra D", ids["m8"], "Obra X"],
+                   "faturamento": [ids["f2"]], "orgao": [ids["c3"], ids["c2"]]}
+    assert [g["com_quem"] for g in r["grupos"]] == ["lotufo", "faturamento", "orgao"]
+    assert r["numeros"] == {"abertas": 9, "com": {"lotufo": 6, "faturamento": 1, "orgao": 2}, "concluidas": 3}
+    # a lista termina na nota enviada: nada no Pagamento (g9, h4, g8, p1) nem recebida (k7) entre as abertas
+    assert not {ids[k] for k in ("g9", "h4", "g8", "p1", "k7", "x1", "x0")} & set(_da_lista(r))
 
 
-def test_lista_vai_do_passo_menos_adiantado_ao_mais_e_as_aprovadas_da_nota_mais_recente(conn, cenario):
+def test_linha_da_fila_traz_a_competencia_o_passo_os_dias_e_o_ato(conn, cenario):
     ids = cenario
-    ids["d1"] = _medicao(conn, ids["d"], 1, "planilha_gerada", pedido=12345)
-    conn.commit()
-    r = fila_medicoes.lista(conn, HOJE, MES)
-    # nao iniciada (0), planilha (1), analise (2: a mais parada primeiro, a sem marco no fim), espelhos (3), notas (4),
-    # envio da nota (5); depois as aprovadas, pela nota enviada: 12/11, 10/11, 01/10 e a recebida sem data no fim
-    assert [x["medicao_id"] for x in r["linhas"]] == [
-        None, ids["d1"], ids["c3"], ids["m8"], ids["a5"], ids["f2"], ids["b12"],
-        ids["p1"], ids["h4"], ids["g9"], ids["k7"]]
-    # a aprovada sai igual esperando o pagamento ou ja' recebida: passo 6, sem nome
-    assert [x["passo"]["numero"] for x in r["linhas"]] == [0, 1, 2, 2, 3, 4, 5, 6, 6, 6, 6]
-    assert {x["passo"]["nome"] for x in r["linhas"][7:]} == {None}
-    assert [x["nota_enviada_em"] for x in r["linhas"][7:]] == ["2026-11-12", "2026-11-10", "2026-10-01", None]
-    assert all(x["nota_enviada_em"] is None for x in r["linhas"][:7])
-
-
-def test_linha_da_lista_traz_a_barra_sem_o_pagamento_e_com_quem_esta(conn, cenario):
-    ids = cenario
-    linhas = _da_lista(fila_medicoes.lista(conn, HOJE, MES))
+    linhas = _da_lista(fila_medicoes.lista(conn, HOJE))
     a = linhas[ids["a5"]]
-    assert (a["medicao"], a["medicao_ids"], a["com_quem"], a["competencia"]) == ("5ª medição e reajuste", [ids["a5"], ids["a5r"]], "lotufo", MES)
+    assert (a["medicao"], a["medicao_ids"], a["competencia"], a["com_quem"], a["acao"]) == (
+        "5ª medição e reajuste", [ids["a5"], ids["a5r"]], MES, "lotufo", "enviar_espelho")
     assert a["passo"] == {"numero": 3, "nome": "Espelhos", "posicao": 3, "total": 5}
     assert [(p["numero"], p["situacao"]) for p in a["passos"]] == [(1, "feito"), (2, "feito"), (3, "atual"), (4, "futuro"), (5, "futuro")]
-    assert a["contratante"] == "SINFRA"
-    # a aprovada tem os passos todos feitos, nenhum Pagamento e ninguem na vez: a lista termina na nota enviada
-    g = linhas[ids["g9"]]
-    assert (g["medicao"], g["com_quem"], g["passo"]["numero"], g["passo"]["posicao"]) == ("9ª medição", None, 6, None)
-    assert [(p["numero"], p["situacao"]) for p in g["passos"]] == [(n, "feito") for n in range(1, 6)]
-    # a obra sem o passo "Envio da nota": a nota emitida ja' conta como enviada, no dia da emissao
-    p = linhas[ids["p1"]]
-    assert (p["situacao"], p["nota_enviada_em"], [x["numero"] for x in p["passos"]]) == ("aprovada", "2026-11-12", [3, 4])
-    # a MT-PAR no passo do boletim, antes de enviar: o passo diz "enviada" e a vez e' da Lotufo (`com_quem`)
+    assert a["parada"] == {"dias_uteis": 10, "desde": "2026-11-04", "tom": "alerta"}
+    assert (a["obra"], a["contratante"]) == ("Obra A", "SINFRA")
+    assert linhas[ids["a4"]]["competencia"] == "2026-09"
+    # a MT-PAR no passo do boletim antes de enviar: com a Lotufo, registrar o boletim, sem dias
     m = linhas[ids["m8"]]
-    assert (m["situacao"], m["com_quem"], m["passo"]["nome"], m["passo"]["posicao"]) == ("enviada", "lotufo", "Análise do órgão", 1)
-    assert (linhas[ids["c3"]]["com_quem"], linhas[ids["f2"]]["com_quem"], linhas[ids["b12"]]["com_quem"]) == ("orgao", "faturamento", "lotufo")
+    assert (m["com_quem"], m["acao"], m["parada"]) == ("lotufo", "registrar_boletim", {"dias_uteis": None, "desde": None, "tom": None})
+    assert (linhas[ids["c3"]]["acao"], linhas[ids["f2"]]["acao"], linhas[ids["b12"]]["acao"]) == (None, None, "enviar_nota")
+    # a obra sem medicao na competencia em trabalho: nao iniciada, com a Lotufo, para iniciar
+    x = linhas[f"obra:{ids['x']}"]
+    assert (x["medicao"], x["medicao_ids"], x["competencia"], x["passo"]["numero"], x["acao"], x["parada"]) == (
+        None, [], MES, 0, "iniciar_medicao", None)
+    assert {s["situacao"] for s in x["passos"]} == {"futuro"}
+
+
+@pytest.mark.parametrize("dias, tom", [(None, None), (0, "neutro"), (9, "neutro"), (10, "alerta"), (19, "alerta"),
+                                       (20, "ruim"), (48, "ruim")])
+def test_tom_do_parada_ha_na_lista(dias, tom):
+    assert fila_medicoes.tom_na_lista(dias) == tom
 
 
 def test_lista_e_fila_leem_a_mesma_medicao_do_mesmo_jeito(conn, cenario):
-    """Com quem esta', o passo da vez e o aprovado contra o pedido saem das mesmas funcoes nas duas respostas."""
-    fila = _linhas(fila_medicoes.fila(conn, HOJE, MES))
-    lista = _da_lista(fila_medicoes.lista(conn, HOJE, MES))
-    assert len(fila) == 8 and set(fila) <= set(lista)
-    for mid, f in fila.items():
+    """Com quem esta', os dias parados, o ato e o aprovado contra o pedido saem das mesmas funcoes nas duas respostas."""
+    f = fila_medicoes.fila(conn, HOJE, MES)
+    fila = {**_linhas(f), **{x["medicao_id"]: x for x in f["anteriores"]["linhas"]}}
+    lista = _da_lista(fila_medicoes.lista(conn, HOJE))
+    abertas = {i: x for i, x in fila.items() if x["passo"]["numero"] < 6}
+    assert set(abertas) == {i for i in lista if isinstance(i, int)}
+    for mid, x in abertas.items():
         linha = lista[mid]
-        assert linha["medicao_ids"] == f["medicao_ids"]
-        assert linha["passo"]["numero"] == f["passo"]["numero"]
-        if linha["situacao"] != "aprovada":
-            assert linha["com_quem"] == f["com_quem"]
+        assert (linha["medicao_ids"], linha["passo"]["numero"], linha["com_quem"], linha["acao"]) == (
+            x["medicao_ids"], x["passo"]["numero"], x["com_quem"], x["acao"])
+        assert (linha["parada"]["dias_uteis"], linha["parada"]["desde"]) == (x["parada"]["dias_uteis"], x["parada"]["desde"])
         for k in ("pedido_centavos", "aprovado_centavos", *fila_medicoes._COMPARAVEIS):
-            assert linha[k] == f[k], (mid, k)
-    # o centavo impar: 1.000,01 pedido e 999,97 aprovado e' igual (ate' R$ 0,05); o reajuste entra na mesma linha
-    a = lista[cenario["a5"]]
-    assert (a["pedido_centavos"], a["aprovado_centavos"], a["abaixo_do_pedido_centavos"], a["acima_do_pedido_centavos"]) == (103002, 102998, 0, 0)
+            assert linha[k] == x[k], (mid, k)
     b = lista[cenario["b12"]]       # consorcio: aqui o valor cheio, nao a cota
     assert (b["pedido_centavos"], b["aprovado_centavos"], b["abaixo_do_pedido_centavos"]) == (200003, 190000, 10003)
-    assert lista[cenario["g9"]]["acima_do_pedido_centavos"] == 10
-    assert lista[cenario["c3"]]["abaixo_do_pedido_centavos"] is None        # sem boletim nao ha' o que comparar
 
 
-def test_lista_junta_a_medicao_e_o_reajuste_recebidos_numa_linha(conn, cenario):
+def test_concluidas_no_mes_sao_as_de_nota_enviada_no_mes_de_hoje(conn, cenario):
     ids = cenario
-    k7r = _medicao(conn, ids["k"], 7, "recebida", tipo="reajuste", pedido=1001, aprovado=1001, protocolo="2026-11-06",
-                   recebida_em="2026-11-12")
-    conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-04', 'manual')", (ids["k7"],))
-    projeto = _medicao(conn, ids["k"], 7, "recebida", tipo="projeto", pedido=500, protocolo="2026-11-05")
-    conn.commit()
-    r = fila_medicoes.lista(conn, HOJE, MES)
-    linhas = _da_lista(r)
-    k = linhas[ids["k7"]]
-    # o par e' uma linha, com a nota enviada mais recente das duas; a de projeto, de mesmo numero, fica na dela
-    assert (k["medicao"], k["medicao_ids"], k["nota_enviada_em"], k["pedido_centavos"]) == ("7ª medição e reajuste", [ids["k7"], k7r], "2026-11-06", 61001)
-    assert k7r not in linhas and linhas[projeto]["medicao"] == "7ª medição de projeto"
-    assert r["numeros"]["aprovadas"] == 5
+    r = fila_medicoes.lista(conn, HOJE)
+    # p1 (nota emitida em 12/11, obra sem o passo "Envio da nota"), h4 (protocolo em 10/11) e g8 (05/11, de setembro);
+    # g9 (protocolada em 01/10) e a recebida sem protocolo (k7) ficam fora
+    assert [(x["medicao_id"], x["nota_enviada_em"]) for x in r["concluidas"]] == [
+        (ids["p1"], "2026-11-12"), (ids["h4"], "2026-11-10"), (ids["g8"], "2026-11-05")]
+    assert {(x["com_quem"], x["acao"], x["parada"], x["passo"]["numero"]) for x in r["concluidas"]} == {(None, None, None, 6)}
+    assert [(p["numero"], p["situacao"]) for p in r["concluidas"][1]["passos"]] == [(n, "feito") for n in range(1, 6)]
 
 
-def test_lista_dos_meses_anteriores_so_o_que_nao_tem_a_nota_enviada(conn, cenario):
+def test_concluida_junta_a_medicao_e_o_reajuste_e_nao_muda_com_a_baixa(conn, cenario):
     ids = cenario
-    r = fila_medicoes.lista(conn, HOJE, MES)
-    # o envio da nota (passo 5) depois da analise (passo 2); a protocolada e as de antes de 2025 ficam fora
-    assert [(x["medicao_id"], x["competencia"], x["situacao"], x["com_quem"]) for x in r["anteriores"]] == [
-        (ids["c2"], "2026-08", "enviada", "orgao"), (ids["a4"], "2026-09", "enviada", "lotufo")]
-    assert r["numeros"]["anteriores"] == 2
-    # a competencia da lista nao e' "anterior": em setembro so' sobra a de agosto, e a de setembro vira linha do mes
-    setembro = fila_medicoes.lista(conn, HOJE, "2026-09")
-    assert [x["medicao_id"] for x in setembro["anteriores"]] == [ids["c2"]]
-    assert _da_lista(setembro)[ids["a4"]]["situacao"] == "enviada" and _da_lista(setembro)[ids["g8"]]["situacao"] == "aprovada"
-
-
-def test_rota_da_lista(client_admin):
-    r = client_admin.get("/api/medicoes/lista?mes=2026-10")
-    assert r.status_code == 200, r.text
-    assert set(r.json()) == {"hoje", "mes", "obras", "numeros", "linhas", "anteriores"}
-    assert r.json()["mes"] == "2026-10" and r.json()["anteriores"] == []
-    assert r.json()["numeros"] == {"pendentes": len(r.json()["linhas"]), "enviadas": 0, "aprovadas": 0, "anteriores": 0}
-    assert all(x["medicao_id"] is None and x["situacao"] == "pendente" for x in r.json()["linhas"])
-    assert client_admin.get("/api/medicoes/lista?mes=2026-13").status_code == 422
-    assert client_admin.get("/api/medicoes/lista").json()["mes"] == client_admin.get("/api/medicoes/fila").json()["mes"]
-
-
-def test_rota_da_lista_exige_login(client):
-    assert client.get("/api/medicoes/lista").status_code == 401
-
-
-def test_rota_da_lista_e_a_mesma_para_quem_so_consulta(client_admin):
-    do_admin = client_admin.get("/api/medicoes/lista?mes=2026-10").json()
-    c = db.get_conn()
-    auth.criar_usuario(c, "Diretoria", "diretoria@exemplo.com.br", "senha-forte-123", "diretoria")
-    c.close()
-    r = client_admin.post("/api/auth/login", json={"email": "diretoria@exemplo.com.br", "senha": "senha-forte-123"})
-    client_admin.cookies.set("sessao", r.cookies.get("sessao") or client_admin.cookies.get("sessao"))
-    assert client_admin.get("/api/auth/eu").json()["perfil"] == "diretoria"
-    assert client_admin.get("/api/medicoes/lista?mes=2026-10").json() == do_admin
-
-
-def _retrato(conn):
-    r = fila_medicoes.lista(conn, HOJE, MES)
-    return r["numeros"], [(x["medicao"], x["medicao_ids"], x["situacao"], x["passo"], x["nota_enviada_em"], x["pedido_centavos"])
-                          for x in r["linhas"]]
-
-
-@pytest.mark.parametrize("protocolo_do_reajuste", ["2026-11-10", "2026-11-12"])
-def test_lista_nao_muda_com_a_baixa_a_fila_termina_na_nota_enviada(conn, cenario, protocolo_do_reajuste):
-    """O par com a nota enviada e' UMA linha aprovada, protocolado no mesmo dia ou nao (a fila separa, issue #914), e
-    a linha e a contagem ficam iguais quando o RM baixa uma das duas e depois a outra."""
-    ids = cenario
-    h4r = _medicao(conn, ids["h"], 4, "protocolada", tipo="reajuste", pedido=2001, aprovado=2001, protocolo=protocolo_do_reajuste)
+    h4r = _medicao(conn, ids["h"], 4, "protocolada", tipo="reajuste", pedido=2001, aprovado=2001, protocolo="2026-11-12")
     conn.commit()
-    antes = _retrato(conn)
-    par = next(x for x in antes[1] if x[1] == [ids["h4"], h4r])
-    assert par[0] == "4ª medição e reajuste" and par[2] == "aprovada" and par[4] == protocolo_do_reajuste and par[5] == 82001
-    assert antes[0]["aprovadas"] == 4
-    conn.execute("UPDATE medicoes SET estado='recebida', recebida_em='2026-11-17' WHERE id=?", (ids["h4"],))
+    antes = fila_medicoes.lista(conn, HOJE)["concluidas"]
+    h = next(x for x in antes if x["medicao_id"] == ids["h4"])
+    assert (h["medicao"], h["medicao_ids"], h["nota_enviada_em"], h["pedido_centavos"]) == (
+        "4ª medição e reajuste", [ids["h4"], h4r], "2026-11-12", 82001)
+    conn.execute("UPDATE medicoes SET estado='recebida', recebida_em='2026-11-17' WHERE id IN (?, ?)", (ids["h4"], h4r))
     conn.commit()
-    assert _retrato(conn) == antes
-    conn.execute("UPDATE medicoes SET estado='recebida', recebida_em='2026-11-18' WHERE id=?", (h4r,))
-    conn.commit()
-    assert _retrato(conn) == antes
+    assert fila_medicoes.lista(conn, HOJE)["concluidas"] == antes
 
 
-def test_lista_o_reajuste_que_ainda_nao_tem_a_nota_enviada_fica_na_linha_dele(conn, cenario):
+def test_lista_o_reajuste_sem_a_nota_enviada_fica_aberto_na_linha_dele(conn, cenario):
     ids = cenario
     h4r = _medicao(conn, ids["h"], 4, "nota_emitida", tipo="reajuste", pedido=2001, aprovado=2001, nota_emitida_em="2026-11-12")
     conn.commit()
-    linhas = _da_lista(fila_medicoes.lista(conn, HOJE, MES))
-    assert (linhas[ids["h4"]]["medicao"], linhas[ids["h4"]]["situacao"]) == ("4ª medição", "aprovada")
-    assert (linhas[h4r]["medicao"], linhas[h4r]["situacao"], linhas[h4r]["com_quem"]) == ("Reajuste da 4ª medição", "enviada", "lotufo")
+    r = fila_medicoes.lista(conn, HOJE)
+    reajuste = _da_lista(r)[h4r]
+    assert (reajuste["medicao"], reajuste["com_quem"], reajuste["acao"]) == ("Reajuste da 4ª medição", "lotufo", "enviar_nota")
+    assert [x["medicao"] for x in r["concluidas"] if x["medicao_id"] == ids["h4"]] == ["4ª medição"]
 
 
 def test_lista_nao_iniciada_so_a_obra_ativa_com_fluxo_e_sem_medicao_que_conte(conn, cenario):
@@ -569,10 +490,32 @@ def test_lista_nao_iniciada_so_a_obra_ativa_com_fluxo_e_sem_medicao_que_conte(co
     _medicao(c, so_cancelada, 1, "cancelada")
     aberta = _medicao(c, sem_fluxo, 3, "planilha_enviada", pedido=5000, planilha_enviada_em="2026-11-16")
     c.commit()
-    r = fila_medicoes.lista(c, HOJE, MES)
+    r = fila_medicoes.lista(c, HOJE)
     # a encerrada (Obra Hist), a em encerramento e a sem fluxo nao viram "nao iniciada"; a so' com prevista ou cancelada, sim
-    assert [x["obra"] for x in r["linhas"] if x["medicao_id"] is None] == ["Obra Cancelada", "Obra D", "Obra Prevista", "Obra X"]
-    # a medicao aberta da obra sem fluxo aparece, como na fila; a prevista e a cancelada nao sao linha
-    assert _da_lista(r)[aberta]["situacao"] == "enviada"
-    assert sum(1 for x in r["linhas"] if x["obra"] in ("Obra Prevista", "Obra Cancelada")) == 2
-    assert sum(r["numeros"][k] for k in ("pendentes", "enviadas", "aprovadas")) == len(r["linhas"])
+    assert sorted(x["obra"] for g in r["grupos"] for x in g["linhas"] if x["medicao_id"] is None) == [
+        "Obra Cancelada", "Obra D", "Obra Prevista", "Obra X"]
+    assert _da_lista(r)[aberta]["com_quem"] == "orgao"
+    assert r["numeros"]["abertas"] == sum(len(g["linhas"]) for g in r["grupos"]) == sum(r["numeros"]["com"].values())
+
+
+def test_rota_da_lista(client_admin):
+    r = client_admin.get("/api/medicoes/lista")
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
+    assert r.json()["limites"] == {"dias_alerta": 10, "dias_ruim": 20}
+    assert r.json()["concluidas"] == []
+
+
+def test_rota_da_lista_exige_login(client):
+    assert client.get("/api/medicoes/lista").status_code == 401
+
+
+def test_rota_da_lista_e_a_mesma_para_quem_so_consulta(client_admin):
+    do_admin = client_admin.get("/api/medicoes/lista").json()
+    c = db.get_conn()
+    auth.criar_usuario(c, "Diretoria", "diretoria@exemplo.com.br", "senha-forte-123", "diretoria")
+    c.close()
+    r = client_admin.post("/api/auth/login", json={"email": "diretoria@exemplo.com.br", "senha": "senha-forte-123"})
+    client_admin.cookies.set("sessao", r.cookies.get("sessao") or client_admin.cookies.get("sessao"))
+    assert client_admin.get("/api/auth/eu").json()["perfil"] == "diretoria"
+    assert client_admin.get("/api/medicoes/lista").json() == do_admin

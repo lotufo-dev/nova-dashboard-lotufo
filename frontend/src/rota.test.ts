@@ -107,11 +107,10 @@ describe("rota", () => {
     for (const c of ["/medicoes/x", "/medicoes/enviar-nota/1", "/medicoes/em-andamento/1", "/medicoes/quadro/1"]) expect(parseRota(c)).toEqual({ tela: "raiz" });
   });
 
-  it("as vistas de Medições têm endereço: o quadro do mês e os meses anteriores; a fila é a padrão e não entra na URL (#805)", () => {
+  it("as vistas de Medições têm endereço: o quadro do mês; a fila é a padrão e não entra na URL (#805); os meses anteriores voltam à fila (#925)", () => {
     expect(parseRota("/medicoes/quadro")).toEqual({ tela: "medicoes", aba: "quadro" });
-    expect(parseRota("/medicoes/anteriores")).toEqual({ tela: "medicoes", aba: "anteriores" });
+    expect(parseRota("/medicoes/anteriores")).toEqual({ tela: "medicoes" });
     expect(caminhoDe({ tela: "medicoes", aba: "quadro" })).toBe("/medicoes/quadro");
-    expect(caminhoDe({ tela: "medicoes", aba: "anteriores" })).toBe("/medicoes/anteriores");
     expect(parseRota("/medicoes/fila")).toEqual({ tela: "medicoes" });
     expect(caminhoDe({ tela: "medicoes", aba: "fila" })).toBe("/medicoes");
     // a competência vai na busca, em qualquer vista

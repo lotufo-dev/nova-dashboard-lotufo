@@ -122,11 +122,10 @@ describe("Medições: o quadro do mês e as peças da fila de trabalho (#805)", 
     await screen.findByRole("table", { name: "Quadro do mês" });
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/fila?mes=2026-10");
     expect(screen.getByText("outubro de 2026")).toBeTruthy();
-    // as três vistas são endereços; a do quadro leva aria-current, e os meses anteriores, a quantidade que pede ação
+    // as duas vistas são endereços (a fila sem mês engoliu os meses anteriores, #925); a do quadro leva aria-current
     const vistas = within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link");
-    expect(vistas.map(v => v.getAttribute("href"))).toEqual(["/medicoes", "/medicoes/quadro", "/medicoes/anteriores"]);
-    expect(vistas.map(v => v.getAttribute("aria-current"))).toEqual([null, "page", null]);
-    expect(texto(vistas[2])).toBe("Meses anteriores2, 2 medições pedem ação");
+    expect(vistas.map(v => v.getAttribute("href"))).toEqual(["/medicoes", "/medicoes/quadro"]);
+    expect(vistas.map(v => [texto(v), v.getAttribute("aria-current")])).toEqual([["Fila", null], ["Quadro do mês", "page"]]);
     // a base dos valores entra uma vez, no cabeçalho da página
     expect(screen.getByText("Competência · valor cheio")).toBeTruthy();
   });
@@ -213,7 +212,7 @@ describe("Medições: o quadro do mês e as peças da fila de trabalho (#805)", 
     expect(window.location.search).toBe("?mes=2026-09");
     // as vistas levam a competência escolhida
     await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link").map(v => v.getAttribute("href")))
-      .toEqual(["/medicoes?mes=2026-09", "/medicoes/quadro?mes=2026-09", "/medicoes/anteriores?mes=2026-09"]));
+      .toEqual(["/medicoes?mes=2026-09", "/medicoes/quadro?mes=2026-09"]));
     await waitFor(() => expect(document.querySelector(".medicoes")?.getAttribute("aria-busy")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Iniciar a medição de Cinco Bairros" }));
     const janela = await screen.findByRole("dialog");

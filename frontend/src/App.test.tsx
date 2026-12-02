@@ -474,16 +474,17 @@ describe("App: o menu lateral no celular (375 px)", () => {
   });
 });
 
+// a lista de Medições sem nada em aberto (GET /api/medicoes/lista, issue #925)
+const LISTA_VAZIA = { hoje: "2026-11-07", em_trabalho: "2026-10", obras: [], limites: { dias_alerta: 10, dias_ruim: 20 },
+  numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 }, grupos: [], concluidas: [] };
+
 describe("App: Medições abre na lista da identidade TA; o quadro do mês segue na casca antiga (#643, #805, #923)", () => {
   const SEM = { quantidade: 0, criticas: 0, breves: 0, alem_do_prazo: 0 };
   beforeEach(() => {
     try { localStorage.removeItem("menu-lateral"); } catch { /* sem armazenamento */ }
     api.mockImplementation(async (caminho: string) => {
       if (caminho === "/api/auth/eu") return { id: 1, nome: "Pessoa da Engenharia", email: "eng@lotufo.com", perfil: "engenharia", permissoes: permissoesDe("engenharia"), csrf: "x" };
-      if (caminho.startsWith("/api/medicoes/lista")) {
-        return { hoje: "2026-11-07", mes: caminho.split("mes=")[1], obras: [], numeros: { pendentes: 0, enviadas: 0, aprovadas: 0, anteriores: 0 },
-          linhas: [], anteriores: [] };
-      }
+      if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
       if (caminho.startsWith("/api/medicoes/fila")) {
         return { hoje: "2026-11-07", mes: caminho.split("mes=")[1], obras: [], limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 },
           numeros: { com: { lotufo: SEM, faturamento: SEM, orgao: SEM }, concluidas: 0, sem_medicao: 0, pedido_centavos: null, aprovado_centavos: null,
@@ -496,29 +497,30 @@ describe("App: Medições abre na lista da identidade TA; o quadro do mês segue
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("o endereço /medicoes/quadro abre o quadro do mês na casca antiga, e /medicoes/anteriores, a aba dos meses anteriores da lista", async () => {
+  it("o endereço /medicoes/quadro abre o quadro do mês na casca antiga, e a vista Fila volta à lista; /medicoes/anteriores abre a fila", async () => {
     window.history.replaceState(null, "", "/medicoes/quadro");
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Quadro do mês" })).toBeTruthy();
     expect(window.location.pathname).toBe("/medicoes/quadro");
     expect(document.querySelector('[data-identidade="ta"]')).toBeNull();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: "Meses anteriores" }));
-    const abas = within(await screen.findByRole("group", { name: "Situação" }));
-    expect(window.location.pathname).toBe("/medicoes/anteriores");
-    expect(abas.getByRole("button", { name: /Meses anteriores/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Fila", "Quadro do mês"]);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: "Fila" }));
+    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/medicoes");
     expect(document.querySelector('[data-identidade="ta"] .ta-med')).not.toBeNull();
-    expect(screen.getByRole("columnheader", { name: "Competência" })).toBeTruthy();
-    // a lista nova não aponta para o quadro
-    expect(screen.queryByRole("link", { name: /Quadro do mês/ })).toBeNull();
-    expect(document.title).toBe("Medições · Meses anteriores · grupolotufo");
+    expect(within(screen.getByRole("group", { name: "Vista" })).getByRole("button", { name: /Fila/ }).getAttribute("aria-pressed")).toBe("true");
+    cleanup();
+    window.history.replaceState(null, "", "/medicoes/anteriores");
+    render(<App />);
+    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/medicoes");
   });
 
   it.each(["/medicoes/em-andamento", "/medicoes/iniciar", "/notas"])("o endereço antigo %s leva à lista e o menu tem só o item Medições", async (antigo) => {
     window.history.replaceState(null, "", antigo);
     render(<App />);
-    expect(await screen.findByRole("table", { name: "Medições" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
     expect(window.location.pathname).toBe("/medicoes");
-    expect(within(screen.getByRole("group", { name: "Situação" })).getByRole("button", { name: "Todas" }).getAttribute("aria-pressed")).toBe("true");
     const nav = within(screen.getByRole("navigation", { name: "Navegação principal" }));
     expect(nav.getByRole("link", { name: "Medições" }).getAttribute("aria-current")).toBe("page");
     expect(nav.queryByRole("link", { name: /Iniciar medição/ })).toBeNull();
@@ -572,9 +574,7 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     if (caminho === "/api/documentos") return (await import("./documentosTeste")).PAINEL;
     if (caminho === "/api/siga") return { lido_em: null, atrasado: false, processos: [], pode_atualizar: false,
       robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, ...SIGA_SEM_PROCESSO };
-    if (caminho.startsWith("/api/medicoes/lista")) {
-      return { hoje: "2026-11-07", mes: "2026-10", obras: [], numeros: { pendentes: 0, enviadas: 0, aprovadas: 0, anteriores: 0 }, linhas: [], anteriores: [] };
-    }
+    if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
     if (caminho.startsWith("/api/medicoes/fila")) {
       return { hoje: "2026-11-07", mes: "2026-11", obras: [], limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 },
         numeros: { com: { lotufo: SEM, faturamento: SEM, orgao: SEM }, concluidas: 0, sem_medicao: 0, pedido_centavos: null, aprovado_centavos: null,
@@ -754,7 +754,7 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     // o trecho "Medições" leva à lista, que está na casca nova (sem caminho na barra do topo)
     await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Medições" })); });
     expect(endereco()).toBe("/medicoes");
-    expect(await screen.findByRole("table", { name: "Medições" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
     expect(document.title).toBe("Medições · grupolotufo");
   });
 

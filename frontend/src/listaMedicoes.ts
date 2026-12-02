@@ -1,66 +1,84 @@
-import type { ComQuem, ComparadosDaLinha } from "./filaMedicoes";
+import type { Acao, ComQuem, ComparadosDaLinha } from "./filaMedicoes";
 import type { ObraResumo } from "./resumoMedicoes";
 import type { Busca } from "./rota";
 
-// Tela Medicoes na identidade TA (issue #923): os tipos de GET /api/medicoes/lista (`fila_medicoes.lista` no servidor,
-// que guarda o contrato da resposta) e o que a tela filtra. A situacao, com quem esta', o passo da vez, a ordem das
-// linhas, os numeros dos cartoes e a diferenca entre o aprovado e o protocolado vem prontos; aqui so' ha' filtro.
+// Tela Medicoes na identidade TA, uma fila sem mes (issue #925, aprovada pelo dono em 01/12/2026): os tipos de
+// GET /api/medicoes/lista (`fila_medicoes.lista` no servidor, que guarda o contrato da resposta) e o que a tela filtra.
+// Com quem esta', os grupos, a ordem das linhas, os dias parados com o tom, o proximo ato e a diferenca entre o aprovado
+// e o pedido vem prontos; aqui so' ha' filtro e rotulo.
 
-export type SituacaoDaLista = "pendente" | "enviada" | "aprovada";
 export type PassoDaLista = { numero: number; nome: string; situacao: "feito" | "atual" | "futuro" };
+export type TomDaParada = "neutro" | "alerta" | "ruim";
+/** O ato do botao da linha: o da fila, mais o "Iniciar" da obra sem medicao na competencia em trabalho. */
+export type AtoDaLista = Acao | "iniciar_medicao";
 
-/** Uma linha da lista: a medicao (ou a medicao com o reajuste dela) ou a obra ativa sem medicao na competencia (sem
- *  `medicao_id`). `passo.numero`: 0 na nao iniciada, 1 a 5 no passo da vez, 6 com a nota enviada (recebida ou nao: a
- *  lista nao distingue). */
+/** Uma linha: a medicao aberta (ou a medicao com o reajuste dela), a obra sem medicao na competencia em trabalho (sem
+ *  `medicao_id`, passo 0) ou a concluida no mes (passo 6, com a nota enviada, sem `com_quem` nem `parada`). */
 export type LinhaDaLista = ComparadosDaLinha & {
-  contrato_id: number; obra: string; contratante: string | null;
+  contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null;
   medicao_id: number | null; medicao_ids: number[]; medicao: string | null; competencia: string;
-  situacao: SituacaoDaLista; com_quem: ComQuem | null;
+  com_quem: ComQuem | null;
   passo: { numero: number; nome: string | null; posicao: number | null; total: number };
-  passos: PassoDaLista[]; nota_enviada_em: string | null;
+  passos: PassoDaLista[];
+  parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
+  acao: AtoDaLista | null; nota_enviada_em: string | null;
 };
+export type GrupoDaLista = { com_quem: ComQuem; linhas: LinhaDaLista[] };
 export type ListaMedicoes = {
-  hoje: string; mes: string; obras: ObraResumo[];
-  numeros: { pendentes: number; enviadas: number; aprovadas: number; anteriores: number };
-  linhas: LinhaDaLista[]; anteriores: LinhaDaLista[];
+  hoje: string; em_trabalho: string; obras: ObraResumo[];
+  limites: { dias_alerta: number; dias_ruim: number };
+  numeros: { abertas: number; com: Record<ComQuem, number>; concluidas: number };
+  grupos: GrupoDaLista[]; concluidas: LinhaDaLista[];
 };
 
-export const SITUACOES: readonly SituacaoDaLista[] = ["pendente", "enviada", "aprovada"];
-export const ROTULO_DA_SITUACAO: Record<SituacaoDaLista, string> = { pendente: "Pendente", enviada: "Enviada", aprovada: "Aprovada" };
-export const COM_QUEM: readonly ComQuem[] = ["lotufo", "faturamento", "orgao"];
-export const ROTULO_DE_QUEM: Record<ComQuem, string> = { lotufo: "Lotufo", faturamento: "Faturamento", orgao: "Órgão" };
+/** O cabecalho de cada grupo: quem age e o que espera dele. */
+export const GRUPO_DE_QUEM: Record<ComQuem, { rotulo: string; nota: string }> = {
+  lotufo: { rotulo: "Com a Lotufo", nota: "a próxima ação é nossa" },
+  faturamento: { rotulo: "Com o faturamento", nota: "emissão das notas" },
+  orgao: { rotulo: "Com o órgão", nota: "análise e boletim" },
+};
+/** O texto do botao da linha da Lotufo: o nome do ato. */
+export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
+  iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
+  gerar_espelho: "Conferir espelhos", enviar_espelho: "Conferir espelhos", enviar_nota: "Enviar a nota",
+};
 
-/** O que a pessoa escolheu: a aba da situacao (nula = todas), o texto da busca por obra e os dois filtros. */
-export type Filtros = { situacao: SituacaoDaLista | null; busca: string; quem: ComQuem[]; contratantes: string[] };
+/** O que a pessoa escolheu: o texto da busca por obra e os dois filtros. */
+export type Filtros = { busca: string; competencias: string[]; contratantes: string[] };
 
 /** Sem acento e sem caixa: "estacoes" acha "Estações". */
 export const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-/** As linhas que passam nos filtros, na ordem em que vieram (a do servidor). A linha sem `com_quem` (a nao iniciada e a
- *  aprovada) e a sem contratante saem quando o filtro correspondente tem alguma escolha. */
+/** As linhas que passam nos filtros, na ordem em que vieram (a do servidor). A linha sem contratante sai quando o filtro
+ *  de contratante tem alguma escolha. */
 export function filtrar(linhas: LinhaDaLista[], f: Filtros): LinhaDaLista[] {
   const termo = semAcento(f.busca.trim());
-  return linhas.filter(l => (f.situacao === null || l.situacao === f.situacao)
-    && (termo === "" || semAcento(l.obra).includes(termo))
-    && (f.quem.length === 0 || (l.com_quem !== null && f.quem.includes(l.com_quem)))
+  return linhas.filter(l => (termo === "" || semAcento(l.obra).includes(termo))
+    && (f.competencias.length === 0 || f.competencias.includes(l.competencia))
     && (f.contratantes.length === 0 || (l.contratante !== null && f.contratantes.includes(l.contratante))));
 }
 
-/** Os contratantes do filtro: os das linhas da resposta e os que ja' estao escolhidos (o escolhido num mes continua a'
- *  vista no mes em que nao tem linha, para poder ser desmarcado), em ordem alfabetica. */
-export function contratantesDe(d: Pick<ListaMedicoes, "linhas" | "anteriores">, escolhidos: string[] = []): string[] {
-  const nomes = [...d.linhas, ...d.anteriores].map(l => l.contratante).filter((c): c is string => !!c);
+const todasAsLinhas = (d: Pick<ListaMedicoes, "grupos" | "concluidas">) => [...d.grupos.flatMap(g => g.linhas), ...d.concluidas];
+
+/** As competencias do filtro: as das linhas e as ja' escolhidas (para poder desmarcar), da mais recente para a mais antiga. */
+export function competenciasDe(d: Pick<ListaMedicoes, "grupos" | "concluidas">, escolhidas: string[] = []): string[] {
+  return [...new Set([...todasAsLinhas(d).map(l => l.competencia), ...escolhidas])].sort((a, b) => b.localeCompare(a));
+}
+
+/** Os contratantes do filtro: os das linhas e os ja' escolhidos, em ordem alfabetica. */
+export function contratantesDe(d: Pick<ListaMedicoes, "grupos" | "concluidas">, escolhidos: string[] = []): string[] {
+  const nomes = todasAsLinhas(d).map(l => l.contratante).filter((c): c is string => !!c);
   return [...new Set([...nomes, ...escolhidos])].sort((a, b) => a.localeCompare(b, "pt-BR"));
 }
 
-// Os filtros moram na busca do endereco (F5 e o link copiado abrem a mesma lista): `?situacao=enviada`,
-// `?quem=lotufo;orgao`, `?contratante=SINFRA;MTPAR`. O texto da busca por obra nao vai para la'.
+// Os filtros moram na busca do endereco (F5 e o link copiado abrem a mesma lista): `?competencia=2026-10;2026-09`,
+// `?contratante=SINFRA;MTPAR`. O texto da busca por obra nao vai para la'.
 const SEPARADOR = ";";
 const partes = (v: string | undefined) => (v ?? "").split(SEPARADOR).map(s => s.trim()).filter(Boolean);
+const COMPETENCIA = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export function filtrosDaBusca(busca: Busca): Omit<Filtros, "busca"> {
-  const situacao = SITUACOES.find(s => s === busca.situacao) ?? null;
-  return { situacao, quem: COM_QUEM.filter(q => partes(busca.quem).includes(q)), contratantes: partes(busca.contratante) };
+  return { competencias: partes(busca.competencia).filter(c => COMPETENCIA.test(c)), contratantes: partes(busca.contratante) };
 }
 
 /** O valor de um filtro de varias escolhas para a busca do endereco; vazio vira nulo (sai da URL). */
@@ -69,3 +87,6 @@ export const paraBusca = (escolhas: string[]) => (escolhas.length ? escolhas.joi
 /** Marca ou desmarca uma escolha, sem repetir. */
 export const alternar = <T extends string>(lista: T[], item: T, marcado: boolean): T[] =>
   marcado ? [...new Set([...lista, item])] : lista.filter(x => x !== item);
+
+/** "6 dias úteis", "1 dia útil". */
+export const diasUteis = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;

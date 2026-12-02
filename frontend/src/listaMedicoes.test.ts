@@ -1,73 +1,60 @@
 import { describe, expect, it } from "vitest";
-import { alternar, contratantesDe, filtrar, filtrosDaBusca, paraBusca, semAcento, type Filtros, type LinhaDaLista } from "./listaMedicoes";
-import { fmtMesAno } from "./tempo";
-import { percentualDaBase } from "./valores";
+import { alternar, competenciasDe, contratantesDe, diasUteis, filtrar, filtrosDaBusca, paraBusca, ROTULO_DO_ATO, semAcento,
+         type Filtros, type LinhaDaLista } from "./listaMedicoes";
 
 const linha = (obra: string, extra: Partial<LinhaDaLista> = {}) =>
-  ({ obra, contratante: "SINFRA", situacao: "enviada", com_quem: "orgao", ...extra }) as LinhaDaLista;
+  ({ obra, contratante: "SINFRA", competencia: "2026-10", com_quem: "orgao", ...extra }) as LinhaDaLista;
 const LINHAS = [
-  linha("Sede Alfa", { situacao: "pendente", com_quem: null }),
-  linha("Estações Beta"),
-  linha("Hospital Gama", { contratante: "SES-MT", com_quem: "lotufo" }),
-  linha("Trincheira Delta", { situacao: "aprovada", com_quem: null }),
+  linha("Sede Alfa", { com_quem: "lotufo" }),
+  linha("Estações Beta", { competencia: "2026-09" }),
+  linha("Hospital Gama", { contratante: "SES-MT", com_quem: "lotufo", competencia: "2026-08" }),
   linha("Obra sem órgão", { contratante: null, com_quem: "faturamento" }),
 ];
-const TUDO: Filtros = { situacao: null, busca: "", quem: [], contratantes: [] };
+const TUDO: Filtros = { busca: "", competencias: [], contratantes: [] };
 const nomes = (f: Partial<Filtros>) => filtrar(LINHAS, { ...TUDO, ...f }).map(l => l.obra);
 
-describe("listaMedicoes (#923)", () => {
+describe("listaMedicoes (#925)", () => {
   it("sem filtro passam todas, na ordem do servidor", () => {
     expect(nomes({})).toEqual(LINHAS.map(l => l.obra));
-  });
-
-  it("a aba da situação fica só com as linhas dela", () => {
-    expect(nomes({ situacao: "pendente" })).toEqual(["Sede Alfa"]);
-    expect(nomes({ situacao: "aprovada" })).toEqual(["Trincheira Delta"]);
   });
 
   it("a busca por obra não diferencia acento nem caixa, e ignora espaço nas pontas", () => {
     expect(semAcento("Estações")).toBe("estacoes");
     expect(nomes({ busca: " estacoes " })).toEqual(["Estações Beta"]);
-    expect(nomes({ busca: "ÓRGÃO" })).toEqual(["Obra sem órgão"]);
-    expect(nomes({ busca: "xyz" })).toEqual([]);
+    expect(nomes({ busca: "GAMA" })).toEqual(["Hospital Gama"]);
   });
 
-  it("com quem está: a linha sem ninguém na vez (não iniciada, aprovada) sai quando há escolha", () => {
-    expect(nomes({ quem: ["orgao"] })).toEqual(["Estações Beta"]);
-    expect(nomes({ quem: ["lotufo", "faturamento"] })).toEqual(["Hospital Gama", "Obra sem órgão"]);
-  });
-
-  it("contratante: soma com os outros filtros; a linha sem contratante sai quando há escolha", () => {
+  it("competência e contratante filtram juntos; a linha sem contratante sai quando o filtro dele está ligado", () => {
+    expect(nomes({ competencias: ["2026-10"] })).toEqual(["Sede Alfa", "Obra sem órgão"]);
+    expect(nomes({ competencias: ["2026-09", "2026-08"] })).toEqual(["Estações Beta", "Hospital Gama"]);
     expect(nomes({ contratantes: ["SES-MT"] })).toEqual(["Hospital Gama"]);
-    expect(nomes({ contratantes: ["SINFRA"], situacao: "enviada" })).toEqual(["Estações Beta"]);
-    expect(nomes({ contratantes: ["SINFRA"], quem: ["lotufo"] })).toEqual([]);
+    expect(nomes({ competencias: ["2026-10"], contratantes: ["SINFRA"] })).toEqual(["Sede Alfa"]);
   });
 
-  it("os contratantes do filtro: os das linhas do mês e dos anteriores, sem repetir, em ordem; o escolhido continua à vista", () => {
-    const d = { linhas: LINHAS, anteriores: [linha("Outra", { contratante: "MTPAR" })] };
+  it("as opções do filtro vêm das linhas, mais as já escolhidas; competência da mais recente para a mais antiga", () => {
+    const d = { grupos: [{ com_quem: "orgao" as const, linhas: LINHAS }], concluidas: [linha("Ponte Delta", { competencia: "2026-07", contratante: "MTPAR" })] };
+    expect(competenciasDe(d)).toEqual(["2026-10", "2026-09", "2026-08", "2026-07"]);
+    expect(competenciasDe(d, ["2025-12"])).toEqual(["2026-10", "2026-09", "2026-08", "2026-07", "2025-12"]);
     expect(contratantesDe(d)).toEqual(["MTPAR", "SES-MT", "SINFRA"]);
-    expect(contratantesDe(d, ["Pref. de Cuiabá"])).toEqual(["MTPAR", "Pref. de Cuiabá", "SES-MT", "SINFRA"]);
+    expect(contratantesDe(d, ["Pref. de Exemplo"])).toEqual(["MTPAR", "Pref. de Exemplo", "SES-MT", "SINFRA"]);
   });
 
-  it("os filtros vão e voltam da busca do endereço; o que não é situação nem quem conhecido é ignorado", () => {
-    expect(filtrosDaBusca({})).toEqual({ situacao: null, quem: [], contratantes: [] });
-    expect(filtrosDaBusca({ situacao: "enviada", quem: "orgao;lotufo;alguem", contratante: "SINFRA;Pref. de Cuiabá" }))
-      .toEqual({ situacao: "enviada", quem: ["lotufo", "orgao"], contratantes: ["SINFRA", "Pref. de Cuiabá"] });
-    expect(filtrosDaBusca({ situacao: "protocolada" }).situacao).toBeNull();
-    expect(paraBusca(["SINFRA", "Pref. de Cuiabá"])).toBe("SINFRA;Pref. de Cuiabá");
+  it("os filtros vêm da busca do endereço; competência fora do formato é ignorada", () => {
+    expect(filtrosDaBusca({})).toEqual({ competencias: [], contratantes: [] });
+    expect(filtrosDaBusca({ competencia: "2026-10;2026-13;x", contratante: "SINFRA; MTPAR" }))
+      .toEqual({ competencias: ["2026-10"], contratantes: ["SINFRA", "MTPAR"] });
     expect(paraBusca([])).toBeNull();
+    expect(paraBusca(["2026-10", "2026-09"])).toBe("2026-10;2026-09");
     expect(alternar(["a"], "b", true)).toEqual(["a", "b"]);
-    expect(alternar(["a", "b"], "a", true)).toEqual(["a", "b"]);
     expect(alternar(["a", "b"], "a", false)).toEqual(["b"]);
+    expect(alternar(["a"], "a", true)).toEqual(["a"]);
   });
 
-  it("os dois formatos que a lista escreve: a competência curta com o ano inteiro e o percentual da diferença sobre o protocolado", () => {
-    expect([fmtMesAno("2026-08"), fmtMesAno("2025-12"), fmtMesAno("sem data")]).toEqual(["ago/2026", "dez/2025", "sem data"]);
-    // 6.439,70 de 478.000,00 = 1,347%: uma casa; o que arredonda para zero não vira "0,0%"; sem base não há percentual
-    expect(percentualDaBase(643970, 47800000)).toBe("1,3%");
-    expect(percentualDaBase(224060, 55987015)).toBe("0,4%");
-    expect(percentualDaBase(10, 5000000)).toBe("< 0,1%");
-    expect(percentualDaBase(-643970, 47800000)).toBe("1,3%");
-    expect([percentualDaBase(10, 0), percentualDaBase(10, null)]).toEqual([null, null]);
+  it("o botão diz o ato; os dois passos do espelho são o mesmo 'Conferir espelhos'", () => {
+    expect(ROTULO_DO_ATO).toEqual({
+      iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
+      gerar_espelho: "Conferir espelhos", enviar_espelho: "Conferir espelhos", enviar_nota: "Enviar a nota",
+    });
+    expect([diasUteis(0), diasUteis(1), diasUteis(12)]).toEqual(["0 dias úteis", "1 dia útil", "12 dias úteis"]);
   });
 });

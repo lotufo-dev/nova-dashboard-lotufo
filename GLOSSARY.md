@@ -409,19 +409,20 @@ andamento. A obra que nunca mediu execução não leva a frase.
 _Avoid_: paralisada (é a obra com ordem de paralisação)
 
 **Fila de trabalho**:
-As medições abertas da competência, agrupadas por com quem estão e, em cada grupo, da mais parada para a menos. Foi a
-entrada da tela Medições até a lista de Medições (#923); hoje é a aba Medições da página do contratante.
+As medições abertas, agrupadas por com quem estão e, em cada grupo, da mais parada para a menos. É a lista de
+Medições (#925) e a aba Medições da página do contratante (esta, ainda por competência).
 _Avoid_: lista de pendências (pendência é outra coisa), em andamento como nome de tela
 
 **Lista de Medições**:
-A entrada da tela Medições na identidade TA (#923, decisão do dono de 30/11/2026): a competência numa tabela só, lida
-em três situações pelo passo da vez. **Pendente**: a obra ativa sem medição na competência ("não iniciada") e a
-medição em "Planilha e carta". **Enviada**: a que está em "Análise do órgão", "Espelhos", "Notas" ou "Envio da nota";
-a medição com boletim e sem a nota enviada fica aqui. **Aprovada**: da nota enviada em diante. A lista termina na nota
-enviada: pagamento e recebimento ficam na página Em aberto e no Fechamento. Os rótulos são do dono para esta tela e
-diferem do resto do glossário: a coluna "Protocolado" é o pedido, a coluna "Aprovado" é o valor do boletim (uma linha
-Enviada pode ter valor aprovado) e a situação "Aprovada" é a que as outras telas chamam de protocolada.
-_Avoid_: aprovada para a medição com boletim (na lista ela é Enviada); protocolada como situação da lista
+A entrada da tela Medições na identidade TA (#925, aprovada pelo dono em 01/12/2026, no lugar das três situações da
+#923): uma fila sem mês, com toda medição em aberto de qualquer competência (de `diretoria.ANO_INICIAL` em diante),
+agrupada por com quem está (Lotufo, faturamento, órgão) e, em cada grupo, da mais parada para a menos. A competência é
+dado da linha; o mês fica no quadro do mês, a outra vista. A obra ativa sem medição na competência em trabalho entra
+"não iniciada", com a Lotufo. A lista termina na nota enviada: as concluídas no mês (nota enviada no mês de hoje)
+ficam numa linha recolhida no fim, e pagamento e recebimento ficam na página Em aberto e no Fechamento. A coluna
+"Pedido" é o valor pedido (antes "Protocolado") e "Aprovado" é o valor do boletim. O "Parada há" leva cor própria
+desta tela: cinza abaixo de 10 dias úteis, âmbar de 10 a 19, vermelho de 20 em diante.
+_Avoid_: pendente, enviada e aprovada como situações da lista (saíram com a #925)
 
 **Com quem está**:
 Quem tem de agir na medição, pelo passo da vez: a Lotufo (planilha e carta, espelhos, envio da nota), o faturamento

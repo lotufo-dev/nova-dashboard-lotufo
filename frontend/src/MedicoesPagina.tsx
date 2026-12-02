@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
-import Contador from "./Contador";
-import { contar } from "./formato";
 import type { FilaMedicoes } from "./filaMedicoes";
 import IniciarMedicao from "./IniciarMedicao";
 import Janela from "./Janela";
@@ -25,7 +23,7 @@ import Falha from "./Falha";
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const VISTAS: { id: AbaMedicoes; rotulo: string }[] = [
-  { id: "fila", rotulo: "Fila de trabalho" }, { id: "quadro", rotulo: "Quadro do mês" }, { id: "anteriores", rotulo: "Meses anteriores" },
+  { id: "fila", rotulo: "Fila" }, { id: "quadro", rotulo: "Quadro do mês" },
 ];
 
 export default function MedicoesPagina({ usuario, busca = {} }: { usuario: Usuario; busca?: Busca }) {
@@ -82,11 +80,6 @@ export default function MedicoesPagina({ usuario, busca = {} }: { usuario: Usuar
         {VISTAS.map(v => (
           <Link key={v.id} className="aba" para={{ tela: "medicoes", aba: v.id }} busca={daUrl} aria-current={v.id === aba ? "page" : undefined}>
             {v.rotulo}
-            {v.id === "anteriores" && dados.anteriores.linhas.length > 0 && (
-              <Contador rotulo={`, ${contar(dados.anteriores.linhas.length, "medição pede ação", "medições pedem ação")}`}>
-                {dados.anteriores.linhas.length.toLocaleString("pt-BR")}
-              </Contador>
-            )}
           </Link>
         ))}
       </nav>

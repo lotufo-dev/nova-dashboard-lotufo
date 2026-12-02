@@ -292,7 +292,6 @@ describe("o caminho de cada rota (#814)", () => {
     expect(rotulos(de({ tela: "medicoes" }))).toEqual(["Medições"]);
     expect(rotulos(de({ tela: "medicoes", aba: "fila" }))).toEqual(["Medições"]);
     expect(rotulos(de({ tela: "medicoes", aba: "quadro" }))).toEqual(["Medições", "Quadro do mês"]);
-    expect(rotulos(de({ tela: "medicoes", aba: "anteriores" }))).toEqual(["Medições", "Meses anteriores"]);
     expect(rotulos(de({ tela: "obras", aba: "todas" }))).toEqual(["Obras", "Todas as obras"]);
     expect(rotulos(de({ tela: "obras", aba: "andamento" }))).toEqual(["Obras", "Andamento"]);
     expect(enderecos(de({ tela: "obras", aba: "qdop" }))).toEqual(["/obras", "/obras/qdop"]);

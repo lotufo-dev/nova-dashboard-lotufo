@@ -176,7 +176,7 @@ export type NomesDoCaminho = {
 
 // As vistas (abas) que entram no caminho como ultimo trecho. A vista padrao de cada pagina nao entra, como nao entra na
 // URL. Os nomes sao os das abas de cada pagina.
-const VISTAS_DE_MEDICOES: Record<string, string> = { quadro: "Quadro do mês", anteriores: "Meses anteriores" };
+const VISTAS_DE_MEDICOES: Record<string, string> = { quadro: "Quadro do mês" };
 const VISTAS_DE_OBRAS: Record<string, string> = { todas: "Todas as obras", andamento: "Andamento", qdop: "QDOP" };
 const ABAS_DA_OBRA: Record<string, string> = { medicoes: "Medições", prazos: "Prazos", reajuste: "Reajuste", documentos: "Documentos", contrato: "Contrato" };
 const ABAS_DO_CONTRATANTE: Record<Exclude<AbaContratante, "obras">, string> = {

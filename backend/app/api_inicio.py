@@ -60,10 +60,9 @@ def fila(mes: str | None = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
 
 
 @router.get("/api/medicoes/lista")
-def lista(mes: str | None = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
-          _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
-    """Tela Medicoes na identidade TA (issue #923): a competencia `mes` (AAAA-MM; padrao, o mes de hoje) em tres
-    situacoes (pendente, enviada, aprovada) numa lista so', e as competencias anteriores sem a nota enviada
-    (`fila_medicoes.lista`, que guarda o contrato da resposta). So' leitura, igual para todo perfil que ve os paineis.
-    A rota `/api/medicoes/fila` continua para o quadro do mes e para a aba Medicoes da pagina do contratante."""
-    return fila_medicoes.lista(conn, mes=mes)
+def lista(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """Tela Medicoes na identidade TA (issue #925): toda medicao em aberto, de qualquer competencia, agrupada por quem
+    age, e as concluidas no mes (`fila_medicoes.lista`, que guarda o contrato da resposta). So' leitura, igual para todo
+    perfil que ve os paineis. A rota `/api/medicoes/fila` continua para o quadro do mes e para a aba Medicoes da
+    pagina do contratante."""
+    return fila_medicoes.lista(conn)
