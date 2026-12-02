@@ -519,3 +519,35 @@ def test_rota_da_lista_e_a_mesma_para_quem_so_consulta(client_admin):
     client_admin.cookies.set("sessao", r.cookies.get("sessao") or client_admin.cookies.get("sessao"))
     assert client_admin.get("/api/auth/eu").json()["perfil"] == "diretoria"
     assert client_admin.get("/api/medicoes/lista").json() == do_admin
+
+
+def test_andamento_da_obra_traz_com_quem_e_os_dias_da_mesma_leitura_da_lista(client_admin):
+    """Issue #925: a faixa do alto da pagina da medicao (GET /api/medicoes/andamento?contrato_id=) e a lista de Medicoes
+    leem com quem esta' e os dias parados da mesma funcao (`fila_medicoes.paradas`)."""
+    c = db.get_conn()
+    orgao = _orgao(c, "sinfra-suef2", "SINFRA - SUEF II", "sinfra")
+    cid = _obra(c, "Obra Faixa", orgao)
+    mid = _medicao(c, cid, 3, "planilha_enviada", competencia="2026-11", pedido=1000, planilha_enviada_em="2026-11-20")
+    c.commit()
+    c.close()
+    linha = next(x for x in client_admin.get(f"/api/medicoes/andamento?contrato_id={cid}").json() if x["id"] == mid)
+    da_lista = next(x for g in client_admin.get("/api/medicoes/lista").json()["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    assert linha["com_quem"] == da_lista["com_quem"] == "orgao"
+    assert linha["parada"]["dias_uteis"] == da_lista["parada"]["dias_uteis"] is not None
+    assert linha["parada"]["desde"] == da_lista["parada"]["desde"] == "2026-11-20"
+    # sem a obra, a resposta fica como era (a lista de todas as obras nao paga a conta)
+    assert all("parada" not in x for x in client_admin.get("/api/medicoes/andamento").json())
+
+
+def test_rota_do_periodo_confirmado(client_admin):
+    c = db.get_conn()
+    orgao = _orgao(c, "sinfra-suef2", "SINFRA - SUEF II", "sinfra")
+    cid = _obra(c, "Obra Periodo", orgao)
+    _medicao(c, cid, 1, "protocolada", competencia="2026-09", periodo_inicio="2026-09-01", periodo_fim="2026-09-30")
+    m2 = _medicao(c, cid, 2, "planilha_gerada", competencia="2026-10", pedido=100, periodo_inicio="2026-10-03", periodo_fim="2026-10-31")
+    c.commit()
+    c.close()
+    r = client_admin.post(f"/api/medicoes/{m2}/periodo-confirmado")
+    assert r.status_code == 201, r.text
+    r = client_admin.post(f"/api/medicoes/{m2}/periodo-confirmado")
+    assert r.status_code in (400, 409, 422) and "já foi confirmado" in r.text

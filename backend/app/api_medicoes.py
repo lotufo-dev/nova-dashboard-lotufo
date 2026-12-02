@@ -826,6 +826,19 @@ def aceitar_diferenca(medicao_id: ID, dados: AceiteDiferencaIn, usuario: dict = 
         raise _erro_do_cliente(conn, e)
 
 
+@router.post("/api/medicoes/{medicao_id}/periodo-confirmado", status_code=201)
+def confirmar_periodo(medicao_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                      conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #925: "Está certo assim" no aviso de periodo fora de ordem (operacao e engenharia; a diretoria so' le).
+    O aviso some enquanto o periodo for o confirmado (`avisos_medicao.confirmar_periodo`)."""
+    from app import avisos_medicao
+    _medicao_existe(conn, medicao_id)
+    try:
+        return {"id": avisos_medicao.confirmar_periodo(conn, usuario["id"], medicao_id)}
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+
+
 # --- issue #283: planilha/carta enviada por fora e nº do SIGA (spec 2026-10-20 §2.1, passo 2; E3) ---------------
 
 @router.post("/api/medicoes/{medicao_id}/planilhas/envio-externo", status_code=201)

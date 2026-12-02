@@ -7,7 +7,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from app import avisos, fila_medicoes, inicio as pagina_inicio, medicoes
+from app import avisos, fila_medicoes, inicio as pagina_inicio, medicoes, tempo
 from app.api_auth import conexao
 from app.api_medicoes import MAX_INT64
 from app.permissoes import VER_SIGA, exigir, tem
@@ -34,7 +34,15 @@ def painel(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Conne
 @router.get("/api/medicoes/andamento")
 def andamento(contrato_id: int | None = Query(None, ge=1, le=MAX_INT64), estado: str | None = Query(None, max_length=30),
               _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
-    return medicoes.em_andamento(conn, contrato_id, estado)
+    linhas = medicoes.em_andamento(conn, contrato_id, estado)
+    if contrato_id is not None:
+        # #925: a faixa do alto da pagina da medicao diz com quem esta' e ha' quantos dias uteis, pela leitura unica do
+        # tempo parado (`fila_medicoes.paradas`, a mesma da lista de Medicoes)
+        paradas = fila_medicoes.paradas(conn, tempo.hoje_local())
+        for x in linhas:
+            x["com_quem"] = fila_medicoes.com_quem(x["passo"]["numero"], x["estado"])
+            x["parada"] = paradas.get(x["id"])
+    return linhas
 
 
 @router.get("/api/medicoes/resumo")

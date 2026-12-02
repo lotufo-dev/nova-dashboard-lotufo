@@ -824,6 +824,43 @@ def test_periodo_contiguo_ou_anterior_sem_periodo_nao_avisa_fora_de_ordem(motor)
     assert _do_tipo(c, "medicao_fora_de_ordem", D(2026, 11, 8)) == []
 
 
+def test_periodo_confirmado_tira_o_aviso_ate_o_periodo_mudar(motor):
+    """Issue #925: "Está certo assim" registra a confirmacao DAQUELE periodo; revisao com outro inicio traz o aviso."""
+    import sqlite3
+    from app import avisos_medicao
+    c, u, cid = motor
+    _med(c, cid, 1, "2026-09", "protocolada", inicio="2026-09-01", fim="2026-09-30")
+    m2 = _med(c, cid, 2, "2026-10", "planilha_gerada", pedido=100, inicio="2026-10-03", fim="2026-10-31")
+    assert len(_do_tipo(c, "medicao_fora_de_ordem", D(2026, 11, 8))) == 1
+    avisos_medicao.confirmar_periodo(c, u["id"], m2)
+    assert _do_tipo(c, "medicao_fora_de_ordem", D(2026, 11, 8), "todos") == []
+    log = c.execute("SELECT acao, depois FROM audit_log WHERE entidade='medicao' AND entidade_id=? ORDER BY id DESC",
+                    (m2,)).fetchone()
+    assert log["acao"] == "medicao.periodo_confirmado" and "2026-10-03" in log["depois"]
+    with pytest.raises(ValueError, match="já foi confirmado"):
+        avisos_medicao.confirmar_periodo(c, u["id"], m2)
+    # o periodo mudou (outro inicio): o aviso volta, e a confirmacao velha nao vale para ele
+    c.execute("UPDATE medicoes SET periodo_inicio='2026-10-05' WHERE id=?", (m2,)); c.commit()
+    assert len(_do_tipo(c, "medicao_fora_de_ordem", D(2026, 11, 8))) == 1
+    # e' evento: nao se altera nem se apaga
+    for sql in ("UPDATE medicao_periodos_confirmados SET inicio='x'", "DELETE FROM medicao_periodos_confirmados"):
+        with pytest.raises(sqlite3.IntegrityError):
+            c.execute(sql)
+    c.rollback()
+
+
+def test_confirmar_periodo_recusa_o_que_esta_em_ordem_ou_ja_tem_boletim(motor):
+    from app import avisos_medicao
+    c, u, cid = motor
+    _med(c, cid, 1, "2026-09", "protocolada", inicio="2026-09-01", fim="2026-09-30")
+    em_ordem = _med(c, cid, 2, "2026-10", "planilha_gerada", pedido=100, inicio="2026-10-01", fim="2026-10-31")
+    with pytest.raises(ValueError, match="não há o que confirmar"):
+        avisos_medicao.confirmar_periodo(c, u["id"], em_ordem)
+    c.execute("UPDATE medicoes SET periodo_inicio='2026-10-09', estado='boletim_recebido' WHERE id=?", (em_ordem,)); c.commit()
+    with pytest.raises(ValueError, match="sem o boletim|não tem o boletim"):
+        avisos_medicao.confirmar_periodo(c, u["id"], em_ordem)
+
+
 # ---- Avisos do motor de apostilamento (issue #274; spec 2026-10-20 §2.2, decisao do dono de 08/11/2026) ----
 
 @pytest.fixture
