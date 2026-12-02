@@ -525,6 +525,12 @@ table.fila { width: 100%; min-width: 1040px; border-collapse: collapse; }
   #pg-nova-medicao .nmd-linha--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #pg-nova-medicao .nmd-linha--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.nmd-topo { padding: 4px 0 8px; } .nmd-topo h2 { margin: 0; } .nmd-topo p { margin: 4px 0 0; font-size: .875rem; color: var(--g500); }
+.nmd-link { height: 44px; border: 0; background: none; color: #465fff; font: inherit; font-size: .875rem; text-align: left; padding: 0; cursor: pointer; }
+.nmd-fixo { margin: 0; height: 44px; display: flex; align-items: center; font-size: .875rem; color: var(--g700); }
+.nmd-dica { margin: 0 0 8px; font-size: .8125rem; color: var(--g500); }
+.titulo h1 .n { font-weight: 400; color: var(--g500); }
 /* ---------------- pagina envio-nota */
 /* Envio da nota: Ticket Reply da referencia (referencias/ref-envio-nota-1440.txt): o cartao da conversa com o
    cabecalho de 20/24, o formulario de resposta numa caixa de canto 16 e o cartao "Ticket Details" ao lado; os anexos
@@ -631,6 +637,23 @@ table.fila { width: 100%; min-width: 1040px; border-collapse: collapse; }
   #pg-envio-nota .env-linha { padding: 8px 12px; }
   #pg-envio-nota .env-enviar { flex: 1; }
 }
+
+.mini-passos { display: flex; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: .8125rem; color: var(--g500); }
+.mini-passos li { display: flex; align-items: center; gap: 6px; }
+.mini-passos li::before { content: ""; width: 8px; height: 8px; border-radius: 999px; background: var(--g300); }
+.mini-passos li.f::before { background: #9cb9ff; } .mini-passos li.a { color: var(--g800); font-weight: 600; } .mini-passos li.a::before { background: #465fff; }
+.mini-passos li.l { color: var(--g400); } .mini-passos li.l::before { background: none; border: 1px dashed var(--g300); }
+.juntar-faixa { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 10px; background: #ecf3ff; font-size: .875rem; color: #1e2939; }
+.anx-cab { display: flex; align-items: center; justify-content: space-between; } .anx-cab h2 { margin: 0; }
+.anx-sub { margin: 4px 0 12px; font-size: .8125rem; color: var(--g500); }
+.anx-pe { margin-top: 14px; }
+.btn--texto { background: none; border: 0; color: var(--g500); }
+.env-enviar[disabled] { background: #e5e7eb; color: #364153; cursor: not-allowed; }
+.titulo h1 .n { font-weight: 400; color: var(--g500); }
+#pg-envio-nota .anx-cab { padding: 20px 24px 0; }
+#pg-envio-nota .anx-cab h2 { padding: 0; border: 0; }
+#pg-envio-nota .anx-sub { padding: 0 24px 4px; margin: 4px 0 0; border-bottom: 1px solid var(--g200); padding-bottom: 16px; }
+#pg-envio-nota .anx-pe { padding: 0 24px 20px; margin: 0; }
 /* ---------------- pagina obras */
 /* Obras (lista). Referencia: /crm (referencias/ref-obras-1440.txt). A faixa de numeros e' a linha de numeros do cartao
    "Statistics" (valor 18/28/700, selo da variacao, rotulo 12/16); o executado e' a barra do "Estimated Revenue" (100x6,
@@ -2475,33 +2498,18 @@ table.fila { width: 100%; min-width: 1040px; border-collapse: collapse; }
 
 <section class="pg" id="pg-nova-medicao" data-menu="https://claude.ai/artifact/BFbh39tSN82MhDZKGsa8XA" data-titulo="Nova medição · MT-388" hidden>
   <div class="titulo">
-    <h1><span class="n">082/2025</span> · Rodovia MT-388</h1>
-    <nav class="caminho" aria-label="Caminho">
-      <ol>
-        <li><a href="https://claude.ai/artifact/BFbh39tSN82MhDZKGsa8XA" target="_blank" rel="noopener">Medições</a></li>
-        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
-        <li aria-current="page">Nova medição</li>
-      </ol>
-    </nav>
+    <h1>13ª medição <span class="n">· nova, competência novembro de 2026</span></h1>
+    <nav class="caminho" aria-label="Caminho"><ol><li><a href="#">Obras</a></li><li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li><li><a href="#">SINFRA</a></li><li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li><li><a href="#">082/2025 · Rodovia MT-388</a></li><li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li><li aria-current="page">Nova medição</li></ol></nav>
   </div>
-
-  <section class="cartao faixa" aria-labelledby="nova-medicao-t">
-    <div class="faixa__dados">
-      <div class="faixa__medicao"><h2 id="nova-medicao-t">Nova medição</h2></div>
-      <span class="faixa__risco" aria-hidden="true"></span>
-      <p class="faixa__comp">SINFRA · Contrato 082/2025</p>
-    </div>
-  </section>
-
   <div class="grade">
     <section class="cartao passo" aria-label="Passos da medição">
-      <div class="abas-linha" role="tablist" aria-label="Passos" id="nova-medicao-abas"></div>
+      <div class="nmd-topo"><h2 class="cartao__titulo">Planilha e carta</h2><p>Preenchido a partir da 12ª medição. Confira e anexe a planilha.</p></div>
       <div id="nova-medicao-corpos"></div>
     </section>
 
     <div class="lado">
       <section class="cartao" aria-labelledby="nova-medicao-t-saldo">
-        <h2 class="cartao__titulo" id="nova-medicao-t-saldo">Saldo do contrato</h2>
+        <h2 class="cartao__titulo" id="nova-medicao-t-saldo">Saldo a executar</h2>
         <dl class="nmd-resumo">
           <div><dt>Acumulado anterior</dt><dd>R$ 14.862.304,18</dd></div>
           <div><dt>Saldo</dt><dd>R$ 9.137.695,82</dd></div>
@@ -2514,37 +2522,17 @@ table.fila { width: 100%; min-width: 1040px; border-collapse: collapse; }
 
 <section class="pg" id="pg-envio-nota" data-menu="https://claude.ai/artifact/BFbh39tSN82MhDZKGsa8XA" data-titulo="Envio da nota · MT-388" hidden>
   <div class="titulo">
-    <h1><span class="n">082/2025</span> · Rodovia MT-388</h1>
-    <nav class="caminho" aria-label="Caminho">
-      <ol>
-        <li><a href="https://claude.ai/artifact/BFbh39tSN82MhDZKGsa8XA" target="_blank" rel="noopener">Medições</a></li>
-        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
-        <li><a href="#medicao">12ª medição</a></li>
-        <li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li>
-        <li aria-current="page">Envio da nota</li>
-      </ol>
-    </nav>
+    <h1>12ª medição e reajuste <span class="n">· competência outubro de 2026</span></h1>
+    <nav class="caminho" aria-label="Caminho"><ol><li><a href="#">Obras</a></li><li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li><li><a href="#">SINFRA</a></li><li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li><li><a href="#">082/2025 · Rodovia MT-388</a></li><li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li><li><a href="#">12ª medição</a></li><li aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M6.083 3.417L10.667 8l-4.584 4.583"/></svg></li><li aria-current="page">Envio da nota</li></ol></nav>
   </div>
-
   <section class="cartao faixa" aria-labelledby="envio-nota-t">
     <div class="faixa__dados">
-      <div class="faixa__medicao"><h2 id="envio-nota-t">12ª medição e reajuste</h2><span class="selo info">Nota emitida</span></div>
+      <div class="faixa__medicao"><h2 id="envio-nota-t">Envio da nota</h2><span class="selo info">Passo 5 de 5</span></div>
       <span class="faixa__risco" aria-hidden="true"></span>
-      <p class="faixa__comp">Outubro de 2026 · SINFRA</p>
+      <ol class="mini-passos"><li class="f">Planilha e carta</li><li class="f">Análise do órgão</li><li class="f">Espelhos</li><li class="f">Notas</li><li class="a">Envio da nota</li><li class="l">Pagamento</li></ol>
     </div>
-    <div class="faixa__acoes">
-      <button class="btn btn--contorno" type="button">Já enviei por fora</button>
-    </div>
+    <div class="faixa__acoes"><button class="btn btn--contorno" type="button">Já enviei por fora</button></div>
   </section>
-
-  <div class="avisos">
-    <div class="aviso" role="status">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
-      <p class="aviso__titulo">Falta 1 item para enviar</p>
-      <p class="aviso__texto">A regularidade fiscal de novembro de 2026. <a href="#regularidade">Abrir Regularidade mensal</a></p>
-    </div>
-  </div>
-
   <div class="grade">
     <section class="cartao env-email" aria-labelledby="envio-nota-t-email">
       <div class="env-email__cab">
@@ -2552,40 +2540,10 @@ table.fila { width: 100%; min-width: 1040px; border-collapse: collapse; }
           <h2 id="envio-nota-t-email">E-mail ao órgão</h2>
           <p>Medição e reajuste · NF 2318 e NF 2319 · R$ 1.412.880,10</p>
         </div>
-        <div class="botoes">
-          <button class="btn btn--contorno btn--peq" type="button" id="envio-nota-juntar" aria-expanded="false" aria-controls="envio-nota-outras">Juntar outra nota desta obra</button>
-          <button class="btn btn--contorno btn--peq" type="button">Separar</button>
-        </div>
+        
       </div>
 
-      <div class="env-email__corpo">
-        <fieldset class="env-outras" id="envio-nota-outras" hidden>
-          <legend>Notas desta obra que ainda não foram enviadas</legend>
-          <label class="opcao"><input type="checkbox">11ª medição · NF 2302 · R$ 512.300,00</label>
-          <div class="botoes"><button class="btn btn--cheio btn--peq" type="button">Juntar neste e-mail</button><button class="btn btn--contorno btn--peq" type="button" data-fecha-outras>Cancelar</button></div>
-        </fieldset>
-
-        <div class="env-anexos" aria-labelledby="envio-nota-t-anexos">
-          <p class="env-anexos__cab" id="envio-nota-t-anexos">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 9.2l-5.6 5.6a3.5 3.5 0 01-5-5l6-6a2.3 2.3 0 013.3 3.3l-6 6a1.2 1.2 0 01-1.6-1.6l5.5-5.5"/></svg>
-            5 anexos · 4,1 MB</p>
-          <ul class="env-anexos__lista" id="envio-nota-anexos"></ul>
-        </div>
-
-        <div class="env-compl">
-          <p class="env-compl__titulo">Documentos complementares</p>
-          <div class="botoes">
-            <label class="btn btn--contorno btn--peq">Anexar outro documento<input type="file" class="so-leitor" accept=".pdf,.zip" multiple aria-label="Anexar outro documento em PDF ou .zip"></label>
-          </div>
-          <p class="env-compl__titulo">Arquivo grande por link do OneDrive</p>
-          <form class="env-link" id="envio-nota-link" novalidate>
-            <div class="env-campo"><label for="envio-nota-link-nome">Nome do arquivo</label><input id="envio-nota-link-nome" type="text" maxlength="200" autocomplete="off"></div>
-            <div class="env-campo env-campo--largo"><label for="envio-nota-link-url">Link do OneDrive</label><input id="envio-nota-link-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://…sharepoint.com/…"></div>
-            <button class="btn btn--contorno btn--peq" type="submit">Adicionar link</button>
-          </form>
-        </div>
-      </div>
-
+      <div class="env-email__corpo"><div class="juntar-faixa"><span>Há 1 nota desta obra ainda não enviada: <strong>11ª medição · NF 2302 · R$ 512.300,00</strong></span><button class="btn btn--contorno btn--peq" type="button">Juntar neste e-mail</button></div></div>
       <form class="env-compor" id="envio-nota-compor" aria-label="E-mail" novalidate>
         <div class="env-caixa">
           <div class="env-linha"><button class="env-rotulo" type="button">Para</button>
@@ -2599,7 +2557,7 @@ table.fila { width: 100%; min-width: 1040px; border-collapse: collapse; }
             <textarea id="envio-nota-assunto" rows="1" aria-label="Assunto">Contrato 082/2025 · Rodovia MT-388 · NF 2318 e 2319 · 12ª medição e reajuste · outubro de 2026</textarea></div>
           <textarea class="env-texto" id="envio-nota-corpo" aria-label="Corpo do e-mail" rows="9">Prezados,
 
-Encaminhamos as notas fiscais nº 2318 (12ª medição) e nº 2319 (reajuste da 12ª medição) do Contrato 082/2025, Rodovia MT-388, competência outubro de 2026, com as certidões, a regularidade fiscal e o relatório de medição assinado.
+Encaminhamos as notas fiscais nº 2318 (12ª medição) e nº 2319 (reajuste da 12ª medição) do Contrato 082/2025, Rodovia MT-388, competência outubro de 2026, com as certidões e o relatório de medição assinado.
 
 Atenciosamente,</textarea>
           <p class="env-assinatura">Faturamento · Lotufo Engenharia</p>
@@ -2607,7 +2565,7 @@ Atenciosamente,</textarea>
             <span class="env-de">De: sua conta Microsoft</span>
             <div class="env-caixa__acoes">
               <button class="env-lixo" type="button" aria-label="Descartar"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13 M8 5.5V4a1 1 0 011-1h2a1 1 0 011 1v1.5 M5 5.5l.8 10.1a1.5 1.5 0 001.5 1.4h5.4a1.5 1.5 0 001.5-1.4l.8-10.1 M8.5 9v4.5 M11.5 9v4.5"/></svg></button>
-              <button class="btn btn--cheio env-enviar" type="submit"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17.5 2.5L2.5 8.8l6.2 2.5 2.5 6.2z M8.7 11.3l4.4-4.4"/></svg>Enviar o e-mail</button>
+              <button class="btn btn--texto" type="button">Enviar sem ela, com justificativa</button><button class="btn btn--cheio env-enviar" type="submit" disabled>Falta a regularidade de novembro</button>
             </div>
           </div>
         </div>
@@ -2615,19 +2573,11 @@ Atenciosamente,</textarea>
     </section>
 
     <div class="lado">
-      <section class="cartao env-detalhe" aria-labelledby="envio-nota-t-envio">
-        <h2 id="envio-nota-t-envio">Envio</h2>
-        <ul class="env-pares">
-          <li><span>Envio</span><span>Medição e reajuste</span></li>
-          <li><span>Nota fiscal</span><span>NF 2318 · NF 2319</span></li>
-          <li><span>Valor</span><span>R$ 1.412.880,10</span></li>
-          <li><span>Emitida em</span><span>27/11/2026</span></li>
-          <li><span>Documentos</span><span class="selo alerta">Falta 1</span></li>
-        </ul>
-      </section>
       <section class="cartao env-detalhe" aria-labelledby="envio-nota-t-junto">
-        <h2 id="envio-nota-t-junto">O que vai junto</h2>
+        <div class="anx-cab"><h2 id="envio-nota-t-junto">Anexos do e-mail</h2><span class="selo alerta">8 de 9</span></div>
+        <p class="anx-sub">Só sai o que está aqui. O texto do e-mail acompanha esta lista.</p>
         <div class="env-junto" id="envio-nota-junto"></div>
+        <div class="anx-pe"><button class="btn btn--contorno btn--peq" type="button">Anexar documento ou link do OneDrive</button></div>
       </section>
     </div>
   </div>
@@ -4486,11 +4436,11 @@ const formulario = `
       <div class="nmd-linha nmd-linha--3">
         ${campo("tipo", "Tipo", '<span class="nmd-select"><select id="nova-medicao-tipo" name="tipo"><option>Execução</option><option>Projeto</option></select></span>')}
         ${campo("numero", "Nº da medição", entrada("numero", "13", ' inputmode="numeric" class="nmd-num"'))}
-        ${campo("numero-orgao", "Nº no órgão", entrada("numero-orgao", "13", ' inputmode="numeric" class="nmd-num"'))}
+        <div class="nmd-campo"><span class="nmd-rotulo">&nbsp;</span><button type="button" class="nmd-link">Outro número no órgão</button></div>
       </div>
       <div class="nmd-linha nmd-linha--3">
         ${campo("competencia", "Competência", entrada("competencia", "2026-11", ' type="month"'))}
-        ${campo("inicio", "Período: de", entrada("inicio", "2026-11-01", ' type="date"'))}
+        ${campo("inicio", "Período: de", entrada("inicio", "2026-11-06", ' type="date"'))}
         ${campo("fim", "até", entrada("fim", "2026-11-30", ' type="date"'))}
       </div>
       <div class="nmd-linha nmd-linha--3">
@@ -4501,7 +4451,7 @@ const formulario = `
       <div class="bloco__cab"><h3>Reajuste da mesma competência</h3></div>
       <div class="nmd-linha nmd-linha--3">
         ${campo("reajuste", "Reajuste", '<span class="nmd-moeda"><span aria-hidden="true">R$</span>' + entrada("reajuste", "", ' inputmode="numeric" class="nmd-num" placeholder="0,00"') + "</span>")}
-        ${campo("data-base", "Data-base", entrada("data-base", "", ' type="month"'))}
+        <div class="nmd-campo"><span class="nmd-rotulo">Data-base</span><p class="nmd-fixo">jan/2025, do contrato</p></div>
       </div>
     </div>
     <div class="bloco">
@@ -4511,26 +4461,21 @@ const formulario = `
         ${soltar("planilha", "Planilha (.xlsx ou PDF)", ".xlsx ou PDF", null)}
       </div>
     </div>
-    <div class="aviso" role="status">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
-      <p class="aviso__titulo">Período sobreposto</p>
-      <p class="aviso__texto">A 13ª medição começa em 01/11/2026, antes do fim da 12ª, em 05/11/2026.</p>
-    </div>
-    <div class="nmd-pe"><button class="btn btn--cheio" type="submit">Registrar planilha/carta</button></div>
+<p class="nmd-dica">O período começa no dia seguinte ao fim da 12ª medição (05/11/2026).</p>
+    <div class="nmd-pe"><button class="btn btn--cheio" type="submit">Registrar e abrir a medição</button></div>
   </form>`;
 
 const abas = document.getElementById("nova-medicao-abas"), corpos = document.getElementById("nova-medicao-corpos");
-abas.innerHTML = PASSOS.map((p, i) => '<button type="button" role="tab" id="nova-medicao-aba-' + i + '" class="' + (i ? "espera" : "atual") + '" aria-controls="nova-medicao-corpo-' + i +
+if (abas) abas.innerHTML = PASSOS.map((p, i) => '<button type="button" role="tab" id="nova-medicao-aba-' + i + '" class="' + (i ? "espera" : "atual") + '" aria-controls="nova-medicao-corpo-' + i +
   '" aria-selected="false" tabindex="-1">' + p + '<span class="so-leitor">' + (i ? ", ainda não liberado" : ", passo atual") + "</span></button>").join("");
-corpos.innerHTML = PASSOS.map((p, i) => '<div class="passo__corpo" role="tabpanel" id="nova-medicao-corpo-' + i + '" aria-labelledby="nova-medicao-aba-' + i + '" hidden>' +
-  (i ? '<p class="espera">Libera depois de Planilha e carta.</p>' : formulario) + "</div>").join("");
+corpos.innerHTML = formulario;
 function abrir(i, foco) {
-  abas.querySelectorAll("button").forEach((b, j) => { b.setAttribute("aria-selected", String(j === i)); b.tabIndex = j === i ? 0 : -1; });
-  corpos.querySelectorAll(".passo__corpo").forEach((c, j) => { c.hidden = j !== i; });
+  (abas ? abas.querySelectorAll("button") : []).forEach((b, j) => { b.setAttribute("aria-selected", String(j === i)); b.tabIndex = j === i ? 0 : -1; });
+  
   if (foco) document.getElementById("nova-medicao-aba-" + i).focus();
 }
-abas.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) abrir(+b.id.split("-").pop()); });
-abas.addEventListener("keydown", ev => {
+abas && abas.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) abrir(+b.id.split("-").pop()); });
+abas && abas.addEventListener("keydown", ev => {
   const i = [...abas.children].indexOf(document.activeElement);
   if (ev.key === "ArrowRight") abrir((i + 1) % PASSOS.length, true);
   if (ev.key === "ArrowLeft") abrir((i + PASSOS.length - 1) % PASSOS.length, true);
@@ -4569,7 +4514,7 @@ const ANEXOS = [
 const JUNTO = [
   ["Notas fiscais", [["NF 2318 · medição", "Cuiabá", "R$ 1.184.650,40", "ok"], ["NF 2319 · reajuste", "Cuiabá", "R$ 228.229,70", "ok"]]],
   ["Certidões", [["CND Federal", "vence 14/01/2027", null, "ok"], ["CND Estadual", "vence 02/02/2027", null, "ok"], ["CND Municipal", "vence 19/12/2026", null, "aviso"], ["FGTS", "vence 21/12/2026", null, "ok"], ["CNDT", "vence 30/04/2027", null, "ok"]]],
-  ["Documentos", [["Relatório de medição assinado", null, null, "ok"], ["Regularidade fiscal de novembro de 2026", null, null, "falta"]]],
+  ["Documentos", [["Boletim de medição 12", "PDF · 640 KB", null, "ok"], ["Relatório de medição assinado", "ZIP · 1,9 MB", null, "ok"], ["Regularidade fiscal de novembro de 2026", null, null, "falta"]]],
 ];
 const ICONE_ARQ = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7z M14 3v4h4 M9 13h6 M9 17h6"/></svg>';
 const BAIXAR = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3.3v9.2 M6.2 8.8L10 12.5l3.8-3.7 M3.3 13.3v2.5c0 .5.4.9.9.9h11.6c.5 0 .9-.4.9-.9v-2.5"/></svg>';
@@ -4580,9 +4525,6 @@ const GLIFO = {
 };
 const LIDO = { ok: "pronto", aviso: "vence em breve", falta: "falta" };
 
-document.getElementById("envio-nota-anexos").innerHTML = ANEXOS.map(([n, t, s]) => '<li class="env-anexo"><span class="env-anexo__icone">' + ICONE_ARQ + '</span><span class="env-anexo__texto"><span class="env-anexo__nome" title="' + n + '">' + n +
-  '</span><span class="env-anexo__tam">' + t + " · " + s + '</span></span><a class="env-anexo__baixar" href="#envio-nota" aria-label="Baixar ' + n + '">' + BAIXAR + "</a></li>").join("");
-
 document.getElementById("envio-nota-junto").innerHTML = JUNTO.map(([t, itens]) => {
   const ok = itens.filter(i => i[3] !== "falta").length, tudo = ok === itens.length;
   return '<div class="env-grupo"><div class="env-grupo__cab"><h3>' + t + '</h3><span class="selo ' + (tudo ? "bom" : "alerta") + '">' + ok + " de " + itens.length + "</span></div><ul>" +
@@ -4591,19 +4533,13 @@ document.getElementById("envio-nota-junto").innerHTML = JUNTO.map(([t, itens]) =
       (e === "falta" ? '<label class="btn btn--contorno btn--peq env-item__anexar">Anexar<input type="file" class="so-leitor" accept="application/pdf" aria-label="Anexar ' + r + '"></label>' : "") + "</li>").join("") + "</ul></div>";
 }).join("");
 
-/* juntar outra nota da obra; Cco; o assunto cresce com o texto; o envio pede o "Para" e o assunto */
-const juntar = document.getElementById("envio-nota-juntar"), outras = document.getElementById("envio-nota-outras");
-juntar.addEventListener("click", () => { outras.hidden = !outras.hidden; juntar.setAttribute("aria-expanded", String(!outras.hidden)); });
-document.querySelector("#pg-envio-nota [data-fecha-outras]").addEventListener("click", () => { outras.hidden = true; juntar.setAttribute("aria-expanded", "false"); juntar.focus(); });
-document.getElementById("envio-nota-abre-cco").addEventListener("click", ev => { document.getElementById("envio-nota-linha-cco").hidden = false; ev.currentTarget.hidden = true; });
-document.querySelectorAll("#pg-envio-nota .env-chip button").forEach(b => b.addEventListener("click", () => b.parentElement.remove()));
 const assunto = document.getElementById("envio-nota-assunto");
 function crescer() { assunto.style.height = "auto"; assunto.style.height = assunto.scrollHeight + "px"; }
 assunto.addEventListener("input", () => { assunto.value = assunto.value.replace(/[\r\n]+/g, " "); crescer(); });
 assunto.addEventListener("keydown", ev => { if (ev.key === "Enter") ev.preventDefault(); });
 AO_ABRIR["envio-nota"] = crescer;
 document.getElementById("envio-nota-compor").addEventListener("submit", ev => ev.preventDefault());
-document.getElementById("envio-nota-link").addEventListener("submit", ev => ev.preventDefault());
+
 })();
 /* ---------------- pagina obras */
 (() => {

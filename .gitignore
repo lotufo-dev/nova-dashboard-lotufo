@@ -54,6 +54,8 @@ prototipos/*
 # so' na maquina: sao pesadas e o conteudo da referencia nao e' nosso
 !prototipos/todas-paginas-tailadmin-2026-12-01/
 !prototipos/medicao-pagina-tailadmin-2026-11-30/
+# Fluxo das Medicoes revisto depois da analise independente, aprovado pelo dono em 01/12/2026 (dado ficticio)
+!prototipos/medicoes-revisto-2026-12-01/
 prototipos/*/capturas/
 prototipos/*/referencias/
 prototipos/*/prototipo/previa-*.html

@@ -22,11 +22,11 @@ const formulario = `
       <div class="nmd-linha nmd-linha--3">
         ${campo("tipo", "Tipo", '<span class="nmd-select"><select id="nova-medicao-tipo" name="tipo"><option>Execução</option><option>Projeto</option></select></span>')}
         ${campo("numero", "Nº da medição", entrada("numero", "13", ' inputmode="numeric" class="nmd-num"'))}
-        ${campo("numero-orgao", "Nº no órgão", entrada("numero-orgao", "13", ' inputmode="numeric" class="nmd-num"'))}
+        <div class="nmd-campo"><span class="nmd-rotulo">&nbsp;</span><button type="button" class="nmd-link">Outro número no órgão</button></div>
       </div>
       <div class="nmd-linha nmd-linha--3">
         ${campo("competencia", "Competência", entrada("competencia", "2026-11", ' type="month"'))}
-        ${campo("inicio", "Período: de", entrada("inicio", "2026-11-01", ' type="date"'))}
+        ${campo("inicio", "Período: de", entrada("inicio", "2026-11-06", ' type="date"'))}
         ${campo("fim", "até", entrada("fim", "2026-11-30", ' type="date"'))}
       </div>
       <div class="nmd-linha nmd-linha--3">
@@ -37,7 +37,7 @@ const formulario = `
       <div class="bloco__cab"><h3>Reajuste da mesma competência</h3></div>
       <div class="nmd-linha nmd-linha--3">
         ${campo("reajuste", "Reajuste", '<span class="nmd-moeda"><span aria-hidden="true">R$</span>' + entrada("reajuste", "", ' inputmode="numeric" class="nmd-num" placeholder="0,00"') + "</span>")}
-        ${campo("data-base", "Data-base", entrada("data-base", "", ' type="month"'))}
+        <div class="nmd-campo"><span class="nmd-rotulo">Data-base</span><p class="nmd-fixo">jan/2025, do contrato</p></div>
       </div>
     </div>
     <div class="bloco">
@@ -47,26 +47,21 @@ const formulario = `
         ${soltar("planilha", "Planilha (.xlsx ou PDF)", ".xlsx ou PDF", null)}
       </div>
     </div>
-    <div class="aviso" role="status">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5a9.5 9.5 0 100 19 9.5 9.5 0 000-19zM11 8a1 1 0 112 0v4.5a1 1 0 11-2 0V8zm1 7a1.1 1.1 0 100 2.2 1.1 1.1 0 000-2.2z"/></svg>
-      <p class="aviso__titulo">Período sobreposto</p>
-      <p class="aviso__texto">A 13ª medição começa em 01/11/2026, antes do fim da 12ª, em 05/11/2026.</p>
-    </div>
-    <div class="nmd-pe"><button class="btn btn--cheio" type="submit">Registrar planilha/carta</button></div>
+<p class="nmd-dica">O período começa no dia seguinte ao fim da 12ª medição (05/11/2026).</p>
+    <div class="nmd-pe"><button class="btn btn--cheio" type="submit">Registrar e abrir a medição</button></div>
   </form>`;
 
 const abas = document.getElementById("nova-medicao-abas"), corpos = document.getElementById("nova-medicao-corpos");
-abas.innerHTML = PASSOS.map((p, i) => '<button type="button" role="tab" id="nova-medicao-aba-' + i + '" class="' + (i ? "espera" : "atual") + '" aria-controls="nova-medicao-corpo-' + i +
+if (abas) abas.innerHTML = PASSOS.map((p, i) => '<button type="button" role="tab" id="nova-medicao-aba-' + i + '" class="' + (i ? "espera" : "atual") + '" aria-controls="nova-medicao-corpo-' + i +
   '" aria-selected="false" tabindex="-1">' + p + '<span class="so-leitor">' + (i ? ", ainda não liberado" : ", passo atual") + "</span></button>").join("");
-corpos.innerHTML = PASSOS.map((p, i) => '<div class="passo__corpo" role="tabpanel" id="nova-medicao-corpo-' + i + '" aria-labelledby="nova-medicao-aba-' + i + '" hidden>' +
-  (i ? '<p class="espera">Libera depois de Planilha e carta.</p>' : formulario) + "</div>").join("");
+corpos.innerHTML = formulario;
 function abrir(i, foco) {
-  abas.querySelectorAll("button").forEach((b, j) => { b.setAttribute("aria-selected", String(j === i)); b.tabIndex = j === i ? 0 : -1; });
-  corpos.querySelectorAll(".passo__corpo").forEach((c, j) => { c.hidden = j !== i; });
+  (abas ? abas.querySelectorAll("button") : []).forEach((b, j) => { b.setAttribute("aria-selected", String(j === i)); b.tabIndex = j === i ? 0 : -1; });
+  
   if (foco) document.getElementById("nova-medicao-aba-" + i).focus();
 }
-abas.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) abrir(+b.id.split("-").pop()); });
-abas.addEventListener("keydown", ev => {
+abas && abas.addEventListener("click", ev => { const b = ev.target.closest("button"); if (b) abrir(+b.id.split("-").pop()); });
+abas && abas.addEventListener("keydown", ev => {
   const i = [...abas.children].indexOf(document.activeElement);
   if (ev.key === "ArrowRight") abrir((i + 1) % PASSOS.length, true);
   if (ev.key === "ArrowLeft") abrir((i + PASSOS.length - 1) % PASSOS.length, true);

@@ -1,0 +1,405 @@
+<title>Medições Lotufo, protótipo TailAdmin</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap">
+<style>
+/* Um tema so', o claro (identidade TA). A casca e' a do prototipo aprovado da Inicio; o conteudo copia as medidas da
+   "Ticket List" do TailAdmin React (react-demo.tailadmin.com/support-tickets): linha do titulo, tres cartoes de numero
+   e um cartao com abas, busca, filtro e tabela. */
+:root {
+  --g50: #f9fafb; --g100: #f3f4f6; --g200: #e5e7eb; --g300: #d1d5dc; --g400: #99a1af; --g500: #6a7282; --g700: #364153; --g800: #1e2939; --g900: #101828;
+  --branco: #ffffff; --marca: #465fff; --marca-50: #ecf3ff; --marca-claro: #9cb9ff; --logo: #ff6501;
+  --verde-50: #f0fdf4; --verde-500: #00c950; --verde-600: #00a63e; --vermelho-50: #fef2f2; --vermelho-600: #e7000b;
+  --ambar-50: #fffbeb; --ambar-500: #fe9a00; --ambar-600: #e17100;
+  --ceu-50: #f0f9ff; --ceu-200: #b8e6fe; --ceu-500: #00a6f4;
+  --verde-200: #b9f8cf; --vermelho-200: #ffc9c9; --ambar-200: rgba(254, 223, 137, 0.6);
+  --cabeca: rgba(249, 250, 251, 0.6);
+  --sombra-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --sombra-sm: 0 1px 3px rgba(16, 24, 40, 0.1), 0 1px 2px rgba(16, 24, 40, 0.06);
+  --fonte: Outfit, "Trebuchet MS", sans-serif;
+}
+body { background: var(--g50); color: var(--g800); font-family: var(--fonte); font-size: 1rem; line-height: 1.5; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 40; background: var(--branco); }
+button { font-family: inherit; }
+svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.so-leitor { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--marca); outline-offset: 2px; }
+
+/* menu lateral (igual ao prototipo da Inicio) */
+.lateral { position: fixed; top: 0; bottom: 0; left: 0; z-index: 50; width: 290px; background: var(--branco); border-right: 1px solid var(--g200);
+  padding: env(safe-area-inset-top, 0px) 20px 20px max(20px, env(safe-area-inset-left, 0px)); overflow-y: auto;
+  transform: translateX(-100%); transition: transform 0.3s ease, width 0.3s ease; box-sizing: border-box; }
+body.menu-aberto .lateral { transform: none; }
+.veu { position: fixed; inset: 0; z-index: 45; background: rgba(16, 24, 40, 0.5); border: 0; padding: 0; }
+.marca { display: flex; align-items: center; gap: 9px; padding: 24px 0 36px; }
+.marca__l { width: 32px; height: 32px; border-radius: 8px; background: var(--logo); color: #fff; font-weight: 700; font-size: 1.2rem; display: grid; place-items: center; flex: none; }
+.marca__nome { font-weight: 600; font-size: 1.5rem; line-height: 1; letter-spacing: -0.01em; white-space: nowrap; }
+.grupo { margin: 0 0 16px; font-size: 0.75rem; line-height: 20px; font-weight: 500; color: var(--g400); text-transform: uppercase; }
+.itens { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.itens:last-child { margin-bottom: 24px; }
+.item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--g700); font-size: 0.875rem; line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; white-space: nowrap; }
+.item svg.i { color: var(--g500); }
+.item:hover { background: var(--g100); }
+.item svg.i.seta { color: var(--g700); }
+.item:hover svg.i { color: var(--g700); }
+.item[aria-current="page"] { background: var(--marca-50); color: var(--marca); }
+.item[aria-current="page"] svg.i { color: var(--marca); }
+.item .seta { margin-left: auto; width: 20px; height: 20px; }
+
+/* topo (igual ao prototipo da Inicio; o sino sem ponto, como na casca construida) */
+.topo { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 30; background: var(--branco); border-bottom: 1px solid var(--g200); }
+.topo__dentro { display: flex; align-items: center; gap: 8px;
+  padding: 12px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px)); }
+.quadrado { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; box-shadow: var(--sombra-xs); border: 1px solid var(--g300); background: var(--branco); color: var(--g500); cursor: pointer; flex: none; }
+.quadrado.sino { color: var(--g700); }
+.quadrado svg.i { width: 20px; height: 20px; }
+.busca { flex: 1; max-width: 430px; position: relative; display: none; }
+.busca svg.i { position: absolute; left: 15px; top: 12px; color: var(--g500); width: 20px; height: 20px; }
+.busca input { width: 100%; box-sizing: border-box; height: 44px; border-radius: 10px; border: 1px solid var(--g200); background: transparent; color: var(--g800);
+  font: 400 0.875rem var(--fonte); padding: 0 76px 0 42px; box-shadow: var(--sombra-xs); }
+.busca input::placeholder { color: var(--g400); }
+.busca kbd { position: absolute; right: 15px; top: 11px; height: 22px; box-sizing: border-box; display: inline-flex; align-items: center; letter-spacing: -0.2px; font: 500 0.75rem/16px var(--fonte); color: var(--g500); background: var(--g50); border: 1px solid var(--g200); border-radius: 8px; padding: 0 7px; }
+.topo__fim { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.exemplo { font-size: 0.75rem; font-weight: 500; color: var(--ambar-600); background: var(--ambar-50); border-radius: 999px; padding: 4px 12px; white-space: nowrap; }
+.pessoa { display: flex; align-items: center; gap: 12px; font-size: 0.875rem; font-weight: 500; color: var(--g700); margin-left: 4px; line-height: 20px; }
+.avatar { width: 40px; height: 40px; border-radius: 8px; background: var(--marca-50); color: var(--marca); display: grid; place-items: center; font-weight: 600; }
+.pessoa__nome { display: none; align-items: center; gap: 4px; }
+.pessoa__nome svg.i { width: 20px; height: 20px; color: var(--g500); }
+
+/* conteudo */
+.conteudo { padding-block: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  max-width: 1536px; margin-inline: auto; box-sizing: border-box; min-width: 0; }
+
+/* linha do titulo: a competencia e as setas (na referencia, o titulo da pagina e o caminho) */
+.mes { display: flex; align-items: center; gap: 12px; margin: 0 0 24px; min-height: 30px; }
+.mes h1 { margin: 0; font-size: 1.25rem; line-height: 30px; font-weight: 600; color: var(--g800); }
+.mes__setas { display: flex; gap: 6px; margin-block: -5px; }
+.seta-mes { width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 1px solid var(--g200); border-radius: 10px; background: var(--branco);
+  color: var(--g700); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); cursor: pointer; }
+.seta-mes:hover { background: var(--g50); }
+.seta-mes svg.i { width: 16px; height: 16px; }
+
+/* os tres cartoes de numero */
+.cartoes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0 0 24px; }
+.numero { display: flex; align-items: center; gap: 20px; padding: 16px; background: var(--branco); border: 1px solid var(--g200); border-radius: 12px; min-width: 0; box-sizing: border-box; }
+.numero__icone { width: 56px; height: 56px; border-radius: 8px; display: grid; place-items: center; flex: none; }
+.numero__icone svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.numero--pendentes .numero__icone { background: rgba(254, 154, 0, 0.1); color: var(--ambar-500); }
+.numero--enviadas .numero__icone { background: rgba(70, 95, 255, 0.1); color: var(--marca); }
+.numero--protocoladas .numero__icone { background: rgba(0, 201, 80, 0.1); color: var(--verde-500); }
+.numero__valor { margin: 0; font-size: 1.5rem; line-height: 32px; font-weight: 600; color: var(--g800); font-variant-numeric: tabular-nums; }
+.numero__rotulo { margin: 0; font-size: 0.875rem; line-height: 20px; color: var(--g500); }
+
+/* o cartao da tabela */
+.lista { background: var(--branco); border: 1px solid var(--g200); border-radius: 16px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05); min-width: 0; }
+.lista__cab { display: flex; flex-direction: column; gap: 16px; padding: 20px 16px; }
+.lista__cab h2 { margin: 0; font-size: 1.125rem; line-height: 28px; font-weight: 600; color: var(--g800); }
+.controles { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.abas { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--g100); max-width: 100%; overflow-x: auto; box-sizing: border-box; }
+.abas button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 40px; padding: 8px 14px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--g500); font-size: 0.875rem; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; flex: none; }
+.abas button:hover { color: var(--g900); }
+.abas button[aria-pressed="true"] { background: var(--branco); color: var(--g900); box-shadow: var(--sombra-xs); }
+.conta { min-width: 20px; height: 20px; box-sizing: border-box; padding: 2px 6px; border-radius: 999px; background: var(--marca-50); color: var(--marca);
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.procura { display: flex; align-items: center; width: 300px; max-width: 100%; height: 44px; box-sizing: border-box; border: 1px solid var(--g300); border-radius: 10px; background: var(--branco); box-shadow: var(--sombra-xs); }
+.procura:focus-within { border-color: var(--marca-claro); }
+.procura__lupa { display: flex; padding: 6px 0 6px 14px; color: var(--g400); }
+.procura__lupa svg.i { width: 20px; height: 20px; }
+.procura input { flex: 1; min-width: 0; height: 42px; box-sizing: border-box; padding: 10px 16px 10px 8px; border: 0; border-radius: 10px; background: transparent; color: var(--g800);
+  font: 400 0.875rem/20px var(--fonte); outline: none; }
+.procura input::placeholder { color: var(--g400); }
+.filtro { position: relative; }
+.btn-filtro { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; box-sizing: border-box; padding: 10px 16px 10px 12px; border: 1px solid var(--g300); border-radius: 10px;
+  background: var(--branco); color: var(--g700); font-size: 0.875rem; line-height: 20px; font-weight: 500; box-shadow: var(--sombra-xs); white-space: nowrap; cursor: pointer; }
+.btn-filtro:hover { background: var(--g50); color: var(--g800); }
+.btn-filtro svg { width: 20px; height: 20px; flex: none; }
+.filtro__painel { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: 260px; max-width: calc(100vw - 48px); box-sizing: border-box; padding: 16px;
+  background: var(--branco); border: 1px solid var(--g200); border-radius: 12px; box-shadow: var(--sombra-sm); }
+.filtro__grupo { margin: 0; padding: 0; border: 0; }
+.filtro__grupo + .filtro__grupo { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--g100); }
+.filtro__titulo { margin: 0 0 8px; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); }
+.opcao { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 0.875rem; line-height: 20px; color: var(--g700); cursor: pointer; }
+.opcao input { appearance: none; width: 16px; height: 16px; margin: 0; flex: none; border: 1px solid var(--g300); border-radius: 6px; background: var(--branco); box-shadow: var(--sombra-xs); cursor: pointer; }
+.opcao input:checked { border-color: var(--marca); background: var(--marca) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.2l2.6 2.6L12 5.4'/%3E%3C/svg%3E") center / 14px no-repeat; }
+.filtro__limpar { margin-top: 12px; padding: 0; border: 0; background: transparent; color: var(--marca); font-size: 0.875rem; line-height: 20px; font-weight: 500; cursor: pointer; }
+
+.rolagem { position: relative; overflow-x: auto; border-radius: 0 0 16px 16px; }
+table.fila { width: 100%; min-width: 1040px; border-collapse: collapse; }
+.fila thead { background: var(--cabeca); border-bottom: 1px solid var(--g200); }
+.fila th { padding: 12px 16px; text-align: left; font-size: 0.75rem; line-height: 16px; font-weight: 500; color: var(--g500); white-space: nowrap; height: 24px; }
+.fila td { padding: 16px; height: 36px; vertical-align: middle; font-size: 0.875rem; line-height: 20px; color: var(--g800); }
+.fila tbody th { padding: 16px 16px 16px 24px; height: 36px; text-align: left; font-size: 0.875rem; line-height: 20px; font-weight: 400; color: var(--g800); white-space: normal; }
+.fila th:first-child, .fila td:first-child { padding-left: 24px; }
+.fila th:last-child, .fila td:last-child { padding-right: 24px; }
+.fila tbody tr { border-bottom: 1px solid var(--g200); }
+.fila tbody tr:last-child { border-bottom: 0; }
+.fila .num { text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fila .obra { display: block; font-weight: 500; color: var(--g800); text-decoration: none; }
+.fila a.obra:hover { color: var(--marca); }
+.fila .obra__n { font-weight: 400; color: var(--g500); font-variant-numeric: tabular-nums; }
+/* a Obra fica com o que sobra; a Medicao quebra em ate' duas linhas ("17ª medição e reajuste") */
+#cabeca th:first-child { width: 100%; }
+.fila .c-medicao { min-width: 112px; box-sizing: content-box; }
+.fila .apoio { display: block; font-size: 0.75rem; line-height: 16px; color: var(--g500); font-variant-numeric: tabular-nums; }
+.fila .apoio.ruim { color: var(--vermelho-600); }
+.fila .selo + .apoio { margin-top: -2px; }
+.fila .traco { color: var(--g400); }
+.fila .curto { white-space: nowrap; }
+.fila .vazio { padding: 32px 24px; text-align: center; color: var(--g500); }
+.passos { display: flex; gap: 3px; margin-top: 6px; height: 4px; }
+.passos i { width: 20px; height: 4px; border-radius: 999px; background: var(--g200); }
+.passos i.feito { background: var(--marca); }
+.passos i.atual { background: var(--marca-claro); }
+.selo { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 22px; box-sizing: border-box; border-radius: 8px; padding: 2px 8px;
+  font-size: 0.75rem; line-height: 16px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.selo.bom { color: var(--verde-600); background: var(--verde-50); text-shadow: 0 4px 4px var(--verde-200); }
+.selo.ruim { color: var(--vermelho-600); background: var(--vermelho-50); text-shadow: 0 4px 4px var(--vermelho-200); }
+.selo.alerta { color: var(--ambar-600); background: var(--ambar-50); text-shadow: 0 4px 4px var(--ambar-200); }
+.selo.info { color: var(--ceu-500); background: var(--ceu-50); text-shadow: 0 4px 4px var(--ceu-200); }
+.acao { display: inline-flex; align-items: center; justify-content: center; height: 36px; box-sizing: border-box; padding: 8px 14px; border: 1px solid var(--g300); border-radius: 8px;
+  background: var(--branco); color: var(--g700); font-size: 0.875rem; line-height: 20px; font-weight: 500; box-shadow: var(--sombra-xs); white-space: nowrap; cursor: pointer; }
+.acao:hover { background: var(--g50); color: var(--g800); }
+.acao.forte { border-color: var(--marca); background: var(--marca); color: var(--branco); }
+.acao.forte:hover { background: #3641f5; border-color: #3641f5; color: var(--branco); }
+.c-acao { text-align: right; }
+/* o aprovado com o selo da variacao contra o protocolado AO LADO (o selo de seta dos cartoes da Inicio); a vaga do selo
+   tem largura fixa para os valores ficarem alinhados */
+.valor { display: flex; align-items: center; gap: 8px; }
+.selo.seta { position: relative; cursor: default; }
+.selo.seta svg { width: 12px; height: 12px; fill: currentColor; flex: none; }
+/* a dica do selo: a diferenca em reais, na cor do selo, ao passar o mouse ou ao focar pelo teclado */
+.dica { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); z-index: 5; padding: 6px 10px; border: 1px solid var(--g200); border-radius: 8px;
+  background: var(--branco); box-shadow: var(--sombra-sm); font-size: 0.75rem; line-height: 16px; font-weight: 500; white-space: nowrap; text-shadow: none;
+  visibility: hidden; opacity: 0; pointer-events: none; }
+.selo.seta:hover .dica, .selo.seta:focus-visible .dica { visibility: visible; opacity: 1; }
+
+@media (max-width: 639px) { .exemplo { display: none; } }
+@media (min-width: 640px) {
+  .topo__dentro { gap: 16px; }
+  .pessoa__nome { display: inline-flex; }
+  .cartoes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lista__cab { padding: 20px 24px; }
+}
+@media (min-width: 768px) {
+  .conteudo { padding-block: 24px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+  .cartoes { gap: 24px; }
+}
+@media (max-width: 1279px) { .lateral { width: min(75vw, 384px); } }
+@media (min-width: 1024px) { .quadrado, .avatar { width: 44px; height: 44px; } }
+@media (min-width: 1280px) {
+  .lateral { transform: none; }
+  .veu { display: none; }
+  .principal { margin-left: 290px; transition: margin-left 0.3s ease; }
+  body.recolhido .lateral { width: 90px; }
+  body.recolhido .principal { margin-left: 90px; }
+  body.recolhido .marca__nome, body.recolhido .item span, body.recolhido .item .seta, body.recolhido .grupo { display: none; }
+  body.recolhido .item { justify-content: center; padding-inline: 0; }
+  .topo__dentro { padding-block: 16px; padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
+  .busca { display: block; }
+}
+@media (min-width: 1400px) {
+  .lista__cab { flex-direction: row; align-items: center; justify-content: space-between; }
+  .controles { flex-wrap: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) { .lateral, .principal { transition: none; } }
+
+.mes { flex-direction: column; align-items: flex-start; gap: 2px; }
+.mes__sub { margin: 0; font-size: .875rem; line-height: 20px; color: var(--g500); }
+.fila tr.grupo th { background: var(--g50); padding: 10px 24px; font-size: .8125rem; font-weight: 600; color: var(--g700); border-top: 1px solid var(--g200); }
+.fila tr.grupo .grupo__nota { font-weight: 400; color: var(--g500); margin-left: 8px; }
+.fila tr.grupo .conta { margin-left: 8px; }
+.dias { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dias::before { content: ""; width: 8px; height: 8px; border-radius: 999px; background: var(--g300); }
+.dias--ruim { color: #b4000a; font-weight: 600; } .dias--ruim::before { background: #e7000b; }
+.dias--alerta { color: #a65200; font-weight: 500; } .dias--alerta::before { background: #fe9a00; }
+.passos i.feito { background: var(--marca-claro); }
+.passos i.atual { background: var(--marca); }
+.espera-txt { display: inline-flex; align-items: center; gap: 6px; font-size: .8125rem; color: var(--g500); white-space: nowrap; }
+.espera-txt svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.fila tr.concl td { padding: 14px 24px; background: var(--g50); }
+.concl button { display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; font: inherit; font-size: .875rem; font-weight: 500; color: var(--g700); cursor: pointer; padding: 0; }
+.concl button span { color: var(--g500); font-weight: 400; }
+.acao.forte { white-space: nowrap; }
+.fila tbody th { min-width: 0; width: 34%; } .fila td.c-acao { text-align: right; width: 1%; white-space: nowrap; } table.fila { min-width: 0; } .fila .apoio { margin-top: 2px; }
+</style>
+
+<aside class="lateral" id="menu" aria-label="Menu">
+  <div class="marca"><span class="marca__l" aria-hidden="true">L</span><span class="marca__nome">Lotufo</span></div>
+  <nav>
+    <p class="grupo">Menu</p>
+    <ul class="itens" id="itens-menu"></ul>
+    <p class="grupo">Sistema</p>
+    <ul class="itens" id="itens-sistema"></ul>
+  </nav>
+</aside>
+<button class="veu" id="veu" type="button" aria-label="Fechar o menu" hidden></button>
+
+<div class="principal">
+  <header class="topo">
+    <div class="topo__dentro">
+      <button class="quadrado" id="abre-menu" type="button" aria-label="Menu" aria-controls="menu" aria-expanded="false"></button>
+      <div class="busca"><span id="ico-busca"></span><input id="busca" type="search" placeholder="Buscar obra, medição ou nota" aria-label="Buscar"><kbd>Ctrl K</kbd></div>
+      <div class="topo__fim">
+        <span class="exemplo">Dados de exemplo</span>
+        <button class="quadrado sino" id="sino" type="button" aria-label="Ir para os avisos"></button>
+        <div class="pessoa"><span class="avatar" aria-hidden="true">AD</span><span class="pessoa__nome" id="pessoa-nome">Administrador</span></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="conteudo">
+    <div class="mes"><h1>Medições</h1><p class="mes__sub">Toda medição em aberto, de qualquer competência. A mais parada primeiro.</p></div>
+
+    <section class="lista" aria-labelledby="t-lista">
+      <div class="lista__cab">
+        <h2 id="t-lista">Em aberto</h2>
+        <div class="controles">
+          <div class="abas" role="group" aria-label="Vista" id="abas">
+            <button type="button" aria-pressed="true">Fila<span class="conta" id="n-abertas">0</span></button>
+            <button type="button" aria-pressed="false">Quadro do mês</button>
+          </div>
+          <label class="procura"><span class="procura__lupa"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M14.382 14.383l3.325 3.326m-1.249-8.334a7.082 7.082 0 01-7.083 7.081 7.082 7.082 0 110-14.163 7.082 7.082 0 017.083 7.082z"/></svg></span>
+            <input id="procura" type="search" placeholder="Buscar obra" aria-label="Buscar obra"></label>
+          <div class="filtro">
+            <button class="btn-filtro" id="abre-filtro" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="painel-filtro">
+              <svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M2.25 3.75C2.25 3.336 2.586 3 3 3h12a.75.75 0 010 1.5H3a.75.75 0 01-.75-.75zM4.5 9a.75.75 0 01.75-.75h7.5a.75.75 0 010 1.5h-7.5A.75.75 0 014.5 9zm3 5.25a.75.75 0 01.75-.75h1.5a.75.75 0 010 1.5h-1.5a.75.75 0 01-.75-.75z" fill="currentColor"/></svg>
+              <span>Filtrar</span><span class="conta" id="n-filtros" hidden>0</span>
+            </button>
+            <div class="filtro__painel" id="painel-filtro" hidden>
+              <div class="filtro__grupo" id="f-quem" role="group" aria-labelledby="t-quem"><p class="filtro__titulo" id="t-quem">Competência</p></div>
+              <div class="filtro__grupo" id="f-contratante" role="group" aria-labelledby="t-contratante"><p class="filtro__titulo" id="t-contratante">Contratante</p></div>
+              <button class="filtro__limpar" id="limpar" type="button">Limpar filtros</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="rolagem">
+        <table class="fila" aria-labelledby="t-lista">
+          <thead><tr id="cabeca"></tr></thead>
+          <tbody id="linhas"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const I = {
+  medicoes: "M9 4h6v3H9z M9 5H5v16h14V5h-4 M9 14l2 2 4-4",
+  obras: "M4 21V9l8-6 8 6v12 M9 21v-7h6v7 M2 21h20",
+  financeiro: "M5 20V11 M11 20V4 M17 20v-7 M2 20h20",
+  prazos: "M4 6h16v15H4z M4 10h16 M8 3v4 M16 3v4",
+  orgaos: "M3 21h18 M6 21V11 M10 21V11 M14 21V11 M18 21V11 M3 11l9-7 9 7z",
+  licitacoes: "M14 3H6v18h12V7z M14 3v4h4 M9 13h6 M9 17h6",
+  documentos: "M3 6h6l2 2h10v11H3z",
+  admin: "M4 6h9 M17 6h3 M4 12h3 M11 12h9 M4 18h11 M19 18h1 M15 4v4 M9 10v4 M17 16v4",
+  conta: "M12 12a4 4 0 100-8 4 4 0 000 8z M4 21c0-4 4-6 8-6s8 2 8 6",
+};
+const I20 = { inicio: "M3.333 4.583c0-.69.56-1.25 1.25-1.25H7.5c.69 0 1.25.56 1.25 1.25V7.5c0 .69-.56 1.25-1.25 1.25H4.583c-.69 0-1.25-.56-1.25-1.25V4.583zM3.333 12.5c0-.69.56-1.25 1.25-1.25H7.5c.69 0 1.25.56 1.25 1.25v2.917c0 .69-.56 1.25-1.25 1.25H4.583c-.69 0-1.25-.56-1.25-1.25V12.5zM11.25 4.583c0-.69.56-1.25 1.25-1.25h2.917c.69 0 1.25.56 1.25 1.25V7.5c0 .69-.56 1.25-1.25 1.25H12.5c-.69 0-1.25-.56-1.25-1.25V4.583zM11.25 12.5c0-.69.56-1.25 1.25-1.25h2.917c.69 0 1.25.56 1.25 1.25v2.917c0 .69-.56 1.25-1.25 1.25H12.5c-.69 0-1.25-.56-1.25-1.25V12.5z", busca: "M14.382 14.383l3.325 3.326m-1.249-8.334a7.082 7.082 0 01-7.083 7.081 7.082 7.082 0 110-14.163 7.082 7.082 0 017.083 7.082z",
+  sino: "M9.861 1.876v1.25m0 0a5.625 5.625 0 015.625 5.625v6.041H4.236V8.751a5.625 5.625 0 015.625-5.625zm-1.25 14.166h2.5m-7.917-2.5h13.334", seta: "M4.792 7.396L10 12.604l5.208-5.208" };
+const ico = (n, cls) => '<svg class="i' + (cls ? " " + cls : "") + '" viewBox="' + (I20[n] ? "0 0 20 20" : "0 0 24 24") + '" aria-hidden="true"><path d="' + (I20[n] || I[n]) + '"/></svg>';
+const brl = v => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* casca: as areas de hoje, como marcador; a organizacao do menu e' outra etapa do redesenho */
+const MENU = [["inicio", "Início", 0], ["medicoes", "Medições", 1, 1], ["obras", "Obras", 0], ["financeiro", "Financeiro", 1], ["prazos", "Prazos e avisos", 0],
+  ["orgaos", "Órgãos", 0], ["licitacoes", "Licitações", 1], ["documentos", "Documentos", 1]];
+const SISTEMA = [["admin", "Administração", 0], ["conta", "Minha conta", 0]];
+const itemHtml = ([i, nome, sub, atual]) => '<li><button class="item" type="button"' + (atual ? ' aria-current="page"' : "") + ">" + ico(i) + "<span>" + nome + "</span>" + (sub ? ico("seta", "seta") : "") + "</button></li>";
+document.getElementById("itens-menu").innerHTML = MENU.map(itemHtml).join("");
+document.getElementById("itens-sistema").innerHTML = SISTEMA.map(itemHtml).join("");
+document.getElementById("abre-menu").innerHTML = '<svg width="16" height="12" viewBox="0 0 16 12" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M0.583 1C0.583 0.586 0.919 0.25 1.333 0.25H14.667C15.081 0.25 15.417 0.586 15.417 1C15.417 1.414 15.081 1.75 14.667 1.75L1.333 1.75C0.919 1.75 0.583 1.414 0.583 1ZM0.583 11C0.583 10.586 0.919 10.25 1.333 10.25L14.667 10.25C15.081 10.25 15.417 10.586 15.417 11C15.417 11.414 15.081 11.75 14.667 11.75L1.333 11.75C0.919 11.75 0.583 11.414 0.583 11ZM1.333 5.25C0.919 5.25 0.583 5.586 0.583 6C0.583 6.414 0.919 6.75 1.333 6.75L8 6.75C8.414 6.75 8.75 6.414 8.75 6C8.75 5.586 8.414 5.25 8 5.25L1.333 5.25Z" fill="currentColor"/></svg>';
+document.getElementById("ico-busca").innerHTML = ico("busca");
+document.getElementById("sino").innerHTML = ico("sino");
+document.getElementById("pessoa-nome").insertAdjacentHTML("beforeend", ico("seta"));
+const largo = () => matchMedia("(min-width: 1280px)").matches;
+const botaoMenu = document.getElementById("abre-menu"), veu = document.getElementById("veu");
+function menu(aberto) { document.body.classList.toggle("menu-aberto", aberto); veu.hidden = !aberto; botaoMenu.setAttribute("aria-expanded", String(aberto)); }
+botaoMenu.addEventListener("click", () => { if (largo()) document.body.classList.toggle("recolhido"); else menu(!document.body.classList.contains("menu-aberto")); });
+veu.addEventListener("click", () => menu(false));
+
+/* ------------------------------------------------------------------ dados de exemplo
+   passo: 0 = medicao nao iniciada; 1 a 5 = o passo da vez; 6 = nota enviada (protocolada).
+   A leitura do fluxo (decisao do dono, 30/11/2026): Pendente ate' enviar a planilha (passos 0 e 1); Enviada do envio da
+   planilha ate' a nota sair (passos 2 a 5); Protocolada com a nota enviada. O pagamento nao entra nesta tela. */
+const PASSOS = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota"];
+const QUEM_DO_PASSO = { 1: "lotufo", 2: "orgao", 3: "lotufo", 4: "faturamento", 5: "lotufo" };
+const ROTULO_QUEM = { lotufo: "Lotufo", faturamento: "Faturamento", orgao: "Órgão" };
+/* [obra, medicao, contratante, passo, dias uteis parada, pedido, aprovado, protocolo (dd/mm), competencia (so' nas anteriores)] */
+const DO_MES = [
+  ["004/2026 · Sede Cavalaria", null, "SINFRA", 0, null, null, null],
+  ["118/2025 · Maternidade Várzea Grande", "4ª medição", "Pref. de Várzea Grande", 1, 6, 412380.55, null],
+  ["248/2024 · Pavimentação Coxipó 3ª Etapa", "9ª medição", "Pref. de Cuiabá", 1, 2, 188940.10, null],
+  ["082/2025 · Rodovia MT-388", "12ª medição", "SINFRA", 2, 12, 1284650.40, null],
+  ["176/2025 · Estações BRT", "17ª medição e reajuste", "SINFRA", 2, 4, 963210.00, null],
+  ["102/2022 · Hospital Alta Floresta", "21ª medição", "SES-MT", 3, 7, 478000.00, 471560.30],
+  ["508/2025 · Rodovia BR-163", "6ª medição", "Rota do Oeste", 4, 3, 742000.00, 742000.00],
+  ["044/2026 · Terminais BRT", "14ª medição", "SINFRA", 5, 1, 655120.75, 655120.75],
+  ["012/2024 · Trincheira Leblon", "11ª medição", "SINFRA", 6, null, 884310.20, 884310.20, "27/11"],
+  ["077/2025 · Complexo Xtreme", "7ª medição", "MTPAR", 6, null, 516700.00, 503220.45, "26/11"],
+  ["014/2023 · Rodovia MT-401", "19ª medição", "SINFRA", 6, null, 1102480.90, 1102480.90, "24/11"],
+  ["572/2025 · Rodovia BR-163 Lote 2", "3ª medição", "Rota do Oeste", 6, null, 391250.00, 391250.00, "23/11"],
+  ["019/2024 · Rodovia MT-402", "8ª medição e reajuste", "SINFRA", 6, null, 707915.35, 707915.35, "20/11"],
+  ["041/2025 · Corredor BRT", "15ª medição", "SINFRA", 6, null, 1340600.00, 1338112.60, "19/11"],
+  ["128/2022 · Manutenção Viária Região Oeste", "5ª medição", "Pref. de Cuiabá", 6, null, 268430.80, 268430.80, "18/11"],
+  ["161/2022 · Pavimentação 5 Bairros", "10ª medição", "SINFRA", 6, null, 559870.15, 562110.75, "17/11"],
+  ["099/2024 · Complexo Cultural", "13ª medição", "MTPAR", 6, null, 301940.60, 301940.60, "13/11"],
+  ["155/2022 · Encosta Deciolândia", "22ª medição", "SINFRA", 6, null, 826300.00, 826300.00, "12/11"],
+  ["067/2024 · Complexo Orla", "16ª medição", "MTPAR", 6, null, 618745.25, 611030.00, "11/11"],
+  ["060/2024 · Cobertura Espaço Show", "2ª medição", "MTPAR", 6, null, 143980.40, 143980.40, "10/11"],
+  ["130/2025 · Revestimento Granito", "18ª medição", "MTPAR", 6, null, 934120.70, 934120.70, "06/11"],
+  ["074/2021 · Complexo Viário Parque Atalaia", "6ª medição", "SINFRA", 6, null, 227610.55, 227610.55, "04/11"],
+];
+const ANTERIORES = [
+  ["077/2025 · Complexo Xtreme", "5ª medição", "MTPAR", 2, 48, 498300.00, null, null, "ago/2026"],
+  ["014/2023 · Rodovia MT-401", "18ª medição", "SINFRA", 2, 31, 602115.80, null, null, "set/2026"],
+  ["060/2024 · Cobertura Espaço Show", "1ª medição", "MTPAR", 4, 11, 96450.00, 96450.00, null, "set/2026"],
+  ["041/2025 · Corredor BRT", "14ª medição", "SINFRA", 3, 9, 871390.25, 868004.10, null, "set/2026"],
+  ["176/2025 · Estações BRT", "15ª medição", "SINFRA", 5, 3, 912640.00, 912640.00, null, "ago/2026"],
+];
+const linha = ([obra, medicao, contratante, passo, dias, pedido, aprovado, protocolo, competencia]) => ({
+  obra, medicao, contratante, passo, dias, pedido, aprovado, protocolo, competencia: competencia || "out/2026",
+  quem: passo === 0 ? "lotufo" : QUEM_DO_PASSO[passo] || null });
+const todas = [...DO_MES, ...ANTERIORES].map(linha);
+const abertas = todas.filter(l => l.passo <= 5), concluidas = todas.filter(l => l.passo === 6);
+const ATO = { 0: "Iniciar medição", 1: "Enviar ao órgão", 3: "Conferir espelhos", 5: "Enviar a nota" };
+const ESPERA = { 2: "Aguardando", 4: "Aguardando" };
+const GRUPOS = [["lotufo", "Com a Lotufo", "a próxima ação é nossa"], ["faturamento", "Com o faturamento", "emissão das notas"], ["orgao", "Com o órgão", "análise e boletim"]];
+const traco = '<span class="traco">—</span>';
+function passoHtml(l) {
+  const nome = l.passo === 0 ? "Não iniciada" : PASSOS[l.passo - 1];
+  const barras = PASSOS.map((_, i) => '<i class="' + (i + 1 < l.passo ? "feito" : i + 1 === l.passo ? "atual" : "") + '"></i>').join("");
+  return nome + '<span class="passos" aria-hidden="true">' + barras + "</span>";
+}
+const SETA_DESCE = '<svg viewBox="0 0 12 12" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M5.315 10.376c.137.153.336.25.558.25h.001a.748.748 0 00.531-.22l3-2.998a.75.75 0 10-1.06-1.06l-1.722 1.72V1.875a.75.75 0 10-1.5 0v6.19L3.405 6.346a.75.75 0 00-1.06 1.061l2.97 2.968z"/></svg>';
+function aprovadoHtml(l) {
+  if (l.aprovado === null) return traco;
+  const dif = Math.round((l.aprovado - l.pedido) * 100) / 100;
+  let selo = "";
+  if (Math.abs(dif) > 0.05) selo = '<span class="selo seta ruim">' + SETA_DESCE + (Math.abs(dif) / l.pedido * 100).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%</span>";
+  return '<span class="valor">' + brl(l.aprovado) + selo + "</span>";
+}
+const diasHtml = d => d == null ? traco : '<span class="dias' + (d >= 20 ? " dias--ruim" : d >= 10 ? " dias--alerta" : "") + '">' + d + (d === 1 ? " dia útil" : " dias úteis") + "</span>";
+const RELOGIO = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 4.8V8l2.2 1.4"/></svg>';
+const nomeHtml = nome => { const [n, ...resto] = nome.split(" · "); return '<span class="obra__n">' + esc(n) + "</span> · " + esc(resto.join(" · ")); };
+function linhaHtml(l) {
+  const acao = l.quem === "lotufo" ? '<button type="button" class="acao forte">' + ATO[l.passo] + "</button>" : '<span class="espera-txt">' + RELOGIO + ESPERA[l.passo] + "</span>";
+  return "<tr>" + '<th scope="row"><a class="obra" href="#">' + nomeHtml(l.obra) + '</a><span class="apoio">' + (l.medicao ? esc(l.medicao) + " · " : "") + "competência " + esc(l.competencia) + "</span></th>" +
+    '<td class="curto">' + passoHtml(l) + "</td>" +
+    "<td>" + diasHtml(l.dias) + "</td>" +
+    '<td class="num">' + (l.pedido === null ? traco : brl(l.pedido)) + "</td>" +
+    '<td class="num">' + aprovadoHtml(l) + "</td>" +
+    '<td class="c-acao">' + acao + "</td></tr>";
+}
+document.getElementById("cabeca").innerHTML = '<th scope="col">Medição</th><th scope="col">Passo</th><th scope="col">Parada há</th><th scope="col" class="num">Pedido</th><th scope="col" class="num">Aprovado</th><th scope="col"><span class="so-leitor">Ação</span></th>';
+let corpo = "";
+for (const [q, rot, nota] of GRUPOS) {
+  const ls = abertas.filter(l => l.quem === q).sort((a, b) => (b.dias ?? -1) - (a.dias ?? -1));
+  if (!ls.length) continue;
+  corpo += '<tr class="grupo"><th colspan="6" scope="colgroup">' + rot + '<span class="conta">' + ls.length + '</span><span class="grupo__nota">' + nota + "</span></th></tr>" + ls.map(linhaHtml).join("");
+}
+corpo += '<tr class="concl"><td colspan="6"><button type="button"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M9 6l6 6-6 6"/></svg>Concluídas no mês · ' + concluidas.length + ' <span>com a nota enviada ao órgão</span></button></td></tr>';
+document.getElementById("linhas").innerHTML = corpo;
+document.getElementById("n-abertas").textContent = abertas.length;
+</script>
