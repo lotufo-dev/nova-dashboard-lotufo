@@ -6,6 +6,9 @@ import { baseDosValores } from "./formato";
 import Espelho, { type Referencia } from "./Espelho";
 import { CartaoPlanilha, type DetalhePlanilha, NovaPlanilhaCarta, revisaoPendente, type TipoPlanilha } from "./PlanilhaCarta";
 import { EtapaEnvio, useEnvios } from "./EtapaEnvio";
+import EnvioNotaTa from "./EnvioNotaTa";
+import { usaEnvioTa } from "./envioAnexos";
+import RegistrarFora from "./RegistrarFora";
 import { diaMes, PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
@@ -95,6 +98,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [alvoRecebimento, setAlvoRecebimento] = useState<Medicao | null>(null);
   // a etapa aberta no lugar da atual (clique na seta ou ancora); null = a da vez
   const [vendo, setVendo] = useState<number | null>(null);
+  const [fora, setFora] = useState(false);          // #925: "Já enviei por fora", na faixa do alto do passo Envio da nota
   // #508: no passo 2, "Gerar o espelho sem o boletim" abre o formulario do espelho embaixo da resposta do orgao
   const [semBoletim, setSemBoletim] = useState(false);
   const protocolos = useProtocolos(contratoId);
@@ -593,6 +597,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // `ConferenciaNotas` (EtapaEnvio) e os envios CARREGADOS trazem o aviso daquela medicao: a obra sem orgao, a falha da
   // leitura e a metade do par fora de "a enviar" nao tiram a medicao dos envios sem tirar o aviso da pagina junto
   const envioAberto = aberta === 5 && sit(5) !== "feito" && (sit(5) !== "futuro" || !!pronta);
+  // #925: o envio sem carta abre no desenho novo (EnvioNotaTa), com os anexos no lugar do Resumo e da Linha do tempo
+  const envioTa = envioAberto && usaEnvioTa(envios.envios);
+  const registraveis = (envios.envios ?? []).filter(e => e.situacao !== "bloqueado" && e.situacao !== "esperando");
   const envioMostraAcima = (medicaoId: number | null | undefined) => envioAberto
     && (envios.envios ?? []).some(e => (e.acima_da_medicao ?? []).some(x => x.medicao_id === medicaoId));
   // #514: todo passo aberto tem estrutura propria; so' o futuro (sem corpo) fica no cartao "Libera depois do passo N"
@@ -647,12 +654,19 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     </div>
   ) : null;
   const verPasso = (n: number) => (p: Rota, o?: Parameters<typeof ir>[1]) => { setVendo(n); ir(p, o); };
+  const barraDePassos = (
+    <PassosTa passos={passos} atual={atual} vendo={aberta} datas={datas} espera={!!esperaAqui}
+      abre={pronta && sit(5) === "futuro" ? 5 : null} aoIr={n => setVendo(n === atual && atual !== 0 ? null : n)} />
+  );
 
   return (
     <>
       <div className="ta-medp">
         <TituloDaMedicao titulo={tituloTa} competencia={m.competencia} caminho={caminho} />
         <FaixaDaMedicao passo={nomeFaixa} selo={seloFaixa} detalhe={detalheFaixa}>
+          {envioTa && podeEditar && registraveis.length > 0 && (
+            <button type="button" className="ta-btn-contorno ta-btn-contorno--campo" onClick={() => setFora(true)}>Já enviei por fora</button>
+          )}
           {acoes.length > 0 && <MaisAcoesTa itens={acoes} desabilitado={salvando} aoEscolher={escolherAcao} />}
         </FaixaDaMedicao>
 
@@ -724,10 +738,28 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           return avisosDaPagina.length > 0 ? <div className="ta-medp__avisos">{avisosDaPagina}</div> : null;
         })()}
 
+        {envioTa && envios.envios ? (
+          <EnvioNotaTa envio={envios.envios[0]} outras={envios.outros} podeEditar={podeEditar} versaoDocs={versaoNotas + versaoFrc}
+            recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
+            aoMudar={aviso => { setErro(""); setFeito(aviso ?? ""); recarregar(); }}
+            pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => verPasso(4)(aqui, { secao: "passo-4" })}>
+            {(email, anexos) => (
+              <div className="ta-medp__grade">
+                <section className="ta-cartao ta-medp__passo" aria-label="Passo da medição">
+                  {barraDePassos}
+                  <div className="ta-medp__corpo" id="passo-5">
+                    <DeVolta vendo={aberta} atual={atual} aoVoltar={() => setVendo(null)} />
+                    {email}
+                  </div>
+                </section>
+                <div className="ta-medp__lado">{anexos}</div>
+              </div>
+            )}
+          </EnvioNotaTa>
+        ) : (
         <div className="ta-medp__grade">
           <section className="ta-cartao ta-medp__passo" aria-label="Passo da medição">
-            <PassosTa passos={passos} atual={atual} vendo={aberta} datas={datas} espera={!!esperaAqui}
-              abre={pronta && sit(5) === "futuro" ? 5 : null} aoIr={n => setVendo(n === atual && atual !== 0 ? null : n)} />
+            {barraDePassos}
             <div className="ta-medp__corpo">
               <DeVolta vendo={aberta} atual={atual} aoVoltar={() => setVendo(null)} />
               {/* o painel do passo aberto; o que ainda e' da identidade antiga fica na ilha dela */}
@@ -743,10 +775,15 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             <LinhaDoTempoTa eventos={eventos} />
           </div>
         </div>
+        )}
       </div>
 
       {/* as janelas dos atos sao da identidade antiga: moram na ilha dela (o <dialog> fica dentro da raiz `.ta`) */}
       <div className="ta-legado">
+      {fora && envioTa && (
+        <RegistrarFora envios={registraveis} medicaoId={m.id} aoRecarregar={() => recarregar()} aoFechar={() => setFora(false)}
+          aoFeito={aviso => { setFora(false); setErro(""); setFeito(aviso); recarregar(); }} />
+      )}
       {(painel === "protocolado" || painel === "atestado") && (
         <Janela titulo={painel === "protocolado" ? "Editar o valor" : "Editar o atestado"} aoFechar={fechar}>
           <FormValor m={m} campo={painel} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />

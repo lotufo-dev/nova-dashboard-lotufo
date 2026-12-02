@@ -1,0 +1,153 @@
+/* ENVIO DA NOTA NA IDENTIDADE TA (EnvioNotaTa.tsx, ComporEmail.tsx com `ta`; issue #925): medidas do protótipo
+   aprovado em 01/12/2026 (prototipos/todas-paginas-tailadmin-2026-12-01/paginas/envio-nota.css), que copia a "Ticket
+   Reply" do TailAdmin React: a caixa de resposta de canto 16, as linhas do e-mail de 48 px com recuo de 20, o rodapé de
+   12 com o botão, e o cartão de detalhes ao lado (a lista dos anexos). Só sob a raiz `.ta`; cor, letra e canto vêm de
+   `ta-tokens.css`. O editor do corpo e o catálogo de destinatários continuam os da identidade antiga. */
+
+/* ------------------------------------------------------------------ o bloco do e-mail, no cartão do passo */
+.ta .ta-env { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.ta .ta-env__cab h2 { margin: 0; font-size: var(--ta-texto-18); line-height: 28px; font-weight: 500; color: var(--ta-cinza-800); }
+.ta .ta-env__cab p { margin: 4px 0 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); font-variant-numeric: tabular-nums; }
+.ta .ta-env-aviso { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-ambar-700); }
+.ta .ta-env-erro { margin: 4px 0 0; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-vermelho-600); }
+
+/* a outra nota desta obra ainda não enviada */
+.ta .ta-env-juntar {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: var(--ta-raio-10); background: var(--ta-marca-50);
+  font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-800);
+}
+.ta .ta-env-juntar p { margin: 0; }
+.ta .ta-env-juntar__linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.ta .ta-env-juntar__linha strong { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------ a caixa do e-mail */
+.ta .ta-env-caixa { background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-16); min-width: 0; }
+.ta .ta-env-caixa:focus-within { border-color: var(--ta-marca-claro); }
+.ta .ta-env-linha {
+  position: relative; display: flex; align-items: flex-start; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 8px 20px;
+  border-bottom: 1px solid var(--ta-cinza-100);
+}
+.ta .ta-env-rotulo {
+  flex: none; width: 56px; height: 32px; padding: 0; text-align: left; font-size: var(--ta-texto-14); line-height: 32px; font-weight: 500;
+  color: var(--ta-cinza-500);
+}
+.ta .ta-env-rotulo:hover:not(:disabled) { color: var(--ta-marca); }
+.ta .ta-env-rotulo--texto { display: block; }
+.ta .ta-env-campo { position: relative; flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.ta .ta-env-campo__direita { margin-left: auto; }
+.ta .ta-env-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 28px; box-sizing: border-box; padding: 4px 4px 4px 10px;
+  border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-100); font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-800);
+}
+.ta .ta-env-chip__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ta .ta-env-chip button {
+  flex: none; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border-radius: var(--ta-raio-pilula); color: var(--ta-cinza-500);
+}
+.ta .ta-env-chip button:hover:not(:disabled) { background: var(--ta-cinza-200); color: var(--ta-cinza-800); }
+.ta .ta-env-entrada {
+  flex: 1 1 120px; min-width: 80px; height: 32px; padding: 0; border: 0; background: transparent; box-shadow: none;
+  font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; color: var(--ta-cinza-800);
+}
+.ta .ta-env-entrada:focus, .ta .ta-env-caixa textarea:focus { outline: none; box-shadow: none; }
+.ta .ta-env-cco { flex: none; height: 32px; padding: 0 4px; font-size: var(--ta-texto-14); font-weight: 500; color: var(--ta-cinza-500); }
+.ta .ta-env-cco:hover:not(:disabled) { color: var(--ta-marca); }
+.ta .ta-env-sugestoes {
+  position: absolute; left: 0; top: calc(100% + 4px); z-index: 20; width: 320px; max-width: calc(100vw - 48px); box-sizing: border-box; margin: 0;
+  padding: 4px; list-style: none; background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); box-shadow: var(--ta-sombra-lg);
+}
+.ta .ta-env-sugestao { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: var(--ta-raio-8); cursor: pointer; }
+.ta .ta-env-sugestao--ativa { background: var(--ta-cinza-100); }
+.ta .ta-env-sugestao__texto { display: flex; flex-direction: column; min-width: 0; }
+.ta .ta-env-sugestao__nome { font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-800); }
+.ta .ta-env-sugestao__email { font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); overflow-wrap: anywhere; }
+.ta .ta-env-linha--assunto textarea {
+  flex: 1; min-width: 0; height: auto; field-sizing: content; padding: 6px 0; border: 0; resize: none; overflow: hidden; background: transparent; box-shadow: none;
+  font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-800);
+}
+.ta .ta-env-caixa > .campo__erro { margin: 4px 20px 0; }
+
+/* o corpo: o editor da identidade antiga, sem a moldura dela, com a letra da TA */
+.ta .ta-env-corpo { padding: 12px 20px 0; }
+.ta .ta-env-corpo .ol-barra { margin: 0 0 4px; padding: 0 0 8px; border-bottom: 1px solid var(--ta-cinza-100); }
+.ta .ta-env-corpo .ol-editor {
+  min-height: 200px; padding: 8px 0; border: 0; box-shadow: none; background: transparent;
+  font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 22.75px; color: var(--ta-cinza-700);
+}
+.ta .ta-env-corpo .ol-editor:focus { outline: none; }
+.ta .ta-env-assinatura { padding: 0 20px 16px; }
+.ta .ta-env-assinatura img { display: block; max-width: 100%; height: auto; }
+.ta .ta-env-assinatura p { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.ta .ta-env-assinatura a { color: var(--ta-marca); }
+
+/* a confirmação do descarte e a justificativa, acima do rodapé */
+.ta .ta-env-descarte, .ta .ta-env-just { display: flex; flex-direction: column; gap: 8px; padding: 16px 20px; border-top: 1px solid var(--ta-cinza-100); }
+.ta .ta-env-descarte { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-700); }
+.ta .ta-env-just { background: var(--ta-ambar-50); }
+.ta .ta-env-just__titulo { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-800); }
+.ta .ta-env-just ul { margin: 4px 0 0; padding-left: 20px; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-700); }
+.ta .ta-env-just label { font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-700); }
+.ta .ta-env-just textarea, .ta .ta-env-dado input {
+  width: 100%; box-sizing: border-box; padding: 10px 14px; border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10); background: var(--ta-branco);
+  box-shadow: var(--ta-sombra-xs); font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; color: var(--ta-cinza-800);
+}
+.ta .ta-env-just textarea { min-height: 72px; resize: vertical; }
+.ta .ta-env-just textarea[aria-invalid="true"], .ta .ta-env-dado input[aria-invalid="true"] { border-color: var(--ta-vermelho-600); }
+.ta .ta-env-perigo, .ta .ta-env-perigo:hover:not(:disabled) { color: var(--ta-vermelho-600); }
+
+/* o rodapé: "De:", a lixeira, a saída com justificativa e o botão de envio */
+.ta .ta-env-pe { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; border-top: 1px solid var(--ta-cinza-100); }
+.ta .ta-env-de { padding: 0 8px; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); overflow-wrap: anywhere; }
+.ta .ta-env-pe__acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.ta .ta-env-lixo { width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border-radius: var(--ta-raio-8); color: var(--ta-cinza-500); }
+.ta .ta-env-lixo:hover:not(:disabled) { background: var(--ta-cinza-100); color: var(--ta-vermelho-600); }
+.ta .ta-env-enviar {
+  height: 38px; box-sizing: border-box; padding: 10px 20px; border-radius: var(--ta-raio-8); background: var(--ta-marca); color: var(--ta-branco);
+  font-size: var(--ta-texto-14); line-height: 18px; font-weight: 500; box-shadow: var(--ta-sombra-xs);
+}
+.ta .ta-env-enviar:hover:not(:disabled) { background: var(--ta-marca-forte); color: var(--ta-branco); }
+.ta .ta-env-enviar:disabled { opacity: 1; background: var(--ta-cinza-200); color: var(--ta-cinza-700); cursor: not-allowed; }
+
+/* quem só consulta: o e-mail montado, para ler */
+.ta .ta-env-lido { display: flex; flex-direction: column; margin: 0; border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-16); }
+.ta .ta-env-lido > div { display: flex; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--ta-cinza-100); font-size: var(--ta-texto-14); line-height: 20px; }
+.ta .ta-env-lido > div:last-child { border-bottom: 0; }
+.ta .ta-env-lido dt { flex: none; width: 56px; color: var(--ta-cinza-500); font-weight: 500; }
+.ta .ta-env-lido dd { margin: 0; min-width: 0; color: var(--ta-cinza-800); overflow-wrap: anywhere; }
+.ta .ta-env-lido__corpo dd { white-space: pre-wrap; color: var(--ta-cinza-700); }
+
+/* ------------------------------------------------------------------ os anexos do e-mail, ao lado */
+.ta .ta-env-anexos__cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ta .ta-env-anexos__cab .ta-medp__cartao-titulo { margin: 0; }
+.ta .ta-env-grupo { padding: 16px 0 12px; border-bottom: 1px solid var(--ta-cinza-100); }
+.ta .ta-env-grupo:last-of-type { border-bottom: 0; padding-bottom: 0; }
+.ta .ta-env-grupo__cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ta .ta-env-grupo__cab h3 { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-800); }
+.ta .ta-env-grupo ul { margin: 0; padding: 0; list-style: none; }
+.ta .ta-env-item { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; padding: 6px 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-700); }
+.ta .ta-env-item > svg {
+  width: 16px; height: 16px; margin-top: 2px; flex: none; fill: none; stroke: var(--ta-verde-600); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.ta .ta-env-item--aviso > svg { stroke: var(--ta-ambar-500); }
+.ta .ta-env-item--falta > svg, .ta .ta-env-item--vencida > svg { stroke: var(--ta-vermelho-600); }
+.ta .ta-env-item__texto { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.ta .ta-env-item__texto small { display: block; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); }
+.ta .ta-env-item--vencida .ta-env-item__texto small { color: var(--ta-vermelho-600); }
+.ta .ta-env-item__valor { color: var(--ta-cinza-800); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ta .ta-env-item__acao { flex: none; cursor: pointer; }
+.ta .ta-env-item__confirmar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding-left: 24px; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); }
+.ta .ta-env-anexos__pe { margin-top: 14px; }
+
+/* anexar documento ou link do OneDrive */
+.ta .ta-env-anexar { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ta-cinza-100); }
+.ta .ta-env-anexar label.ta-medp__btn { cursor: pointer; }
+.ta .ta-env-anexar__link { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.ta .ta-env-dado label { display: block; margin-bottom: 6px; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-700); }
+.ta .ta-env-dado input { height: 44px; }
+
+@media (max-width: 639px) {
+  .ta .ta-env-linha { padding: 8px 12px; }
+  .ta .ta-env-corpo { padding: 12px 12px 0; }
+  .ta .ta-env-assinatura { padding: 0 12px 16px; }
+  .ta .ta-env-pe__acoes { width: 100%; }
+  .ta .ta-env-enviar { flex: 1; }
+}

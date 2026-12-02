@@ -31,7 +31,7 @@
 //            existe). Sem medicao nesse estado a tela sai como "sem registro", que nao reprova. `--medicao` manda
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
-import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, espelhoEnviadoPorFora, espelhoGerado, falha,
+import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
          fechamentoComValores, fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, reconciliacaoComBaixados,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
@@ -116,7 +116,10 @@ const comEnvioAberto = divergente => [
   { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: detalheDoEnvio(divergente) },
   ...(divergente ? [{ caminho: /^\/api\/medicoes\/\d+\/notas$/, corpo: NOTAS_COM_DIVERGENCIA }] : []),
 ];
-const abrirEnvio = [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Enviar a nota")' }];
+// issue #925: o passo abre o e-mail ja' montado (sem carta); "Enviar sem ela, com justificativa" abre a justificativa
+const abrirEnvio = passo("Envio da nota");
+const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
+  { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
 const OBRA_GRADE = ".obra-grade";
 // issue #803: a obra com a execucao em dia e o necessario por mes; `noRitmo` poe o ritmo acima dele
 const comNecessario = noRitmo => [
@@ -418,8 +421,13 @@ export const TELAS = [
     passos: maisAcoes("Corrigir o valor aprovado") },
   { rota: "medicao", id: "medicao-protocolo-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     medicaoQue: "protocolo-fora", passos: [...passo("Envio da nota"), { clicar: '#conteudo button:has-text("Registrar protocolo feito fora")' }] },
-  { rota: "medicao", id: "medicao-a-enviar", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-5 table",
-    simular: comNotaAEnviar("sinfra"), passos: passo("Envio da nota") },
+  // issue #925: o passo Envio da nota na identidade TA (o e-mail no cartao do passo, os anexos ao lado); a diretoria le
+  { rota: "medicao", id: "medicao-a-enviar", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env",
+    simular: comEnvioAberto(false), passos: passo("Envio da nota") },
+  { rota: "medicao", id: "medicao-envio-juntar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-juntar",
+    simular: comOutraNota, passos: passo("Envio da nota") },
+  { rota: "medicao", id: "medicao-envio-anexar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: ".ta-env-anexar",
+    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#conteudo button:has-text("Anexar documento ou link do OneDrive")' }] },
   // o espelho gerado e nao enviado, e o e-mail ao faturamento aberto (assunto comprido, anexo, aviso)
   { rota: "medicao", id: "medicao-espelho-gerado", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-3 .espelho__item",
     simular: comEspelhoGerado, passos: passo("Espelhos") },
@@ -431,14 +439,14 @@ export const TELAS = [
   { rota: "medicao", id: "medicao-espelho-enviado-fora", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos",
     espera: '#passo-3 .selo:has-text("Enviado por fora em 21/05/2025")', simular: comEspelhoEnviadoPorFora, passos: passo("Espelhos") },
   // o e-mail ao orgao aberto no passo "Envio da nota"; com a nota divergente, a caixa de justificativa acima dele
-  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#envio-aberto .nota-secao",
-    simular: comEnvioAberto(false), passos: abrirEnvio },
+  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-just",
+    simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("com justificativa")' }] },
   { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-4 table",
     simular: comEnvioAberto(true), passos: passo("Notas") },
-  { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#envio-aberto .justificativa",
+  { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-just",
     simular: comEnvioAberto(true), passos: abrirEnvio },
   { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
-    simular: comNotaAEnviar("sinfra"), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Já enviei por fora")' }] },
+    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#conteudo .ta-medp__faixa button:has-text("Já enviei por fora")' }] },
   { rota: "medicao", id: "medicao-oficio", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     simular: comNotaAEnviar("mtpar"), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
   { rota: "medicao", id: "medicao-recebimento", caminho: MEDICAO, perfis: SO_ADMIN, antes: "nav.ta-medp__passos", espera: JANELA,
@@ -458,7 +466,7 @@ export const TELAS = [
   { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".ta-medp__grade" },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"
-  { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: "#passo-5 table",
+  { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: "#passo-5 .ta-env",
     simular: comEnvioAberto(false) },
   { rota: "notas-envio", id: "notas-envio-erro", caminho: "/notas/envio/1", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: [{ caminho: /^\/api\/notas\/envio\/\d+$/, status: 404, corpo: { detail: "Protocolo não encontrado" } }] },

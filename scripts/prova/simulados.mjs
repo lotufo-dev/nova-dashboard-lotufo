@@ -224,14 +224,22 @@ export const PREVIA_DO_ESPELHO = {
 export const PROTOCOLO_ID = 9201;
 const DIVERGENCIA = reg => ({ medicao_id: reg.medicao, nota_id: 9001, numero: "2322", campo: "iss", espelho: 824691, nota: 804691, grau: "divergente" });
 
+// Issue #925: os itens como no prototipo aprovado (envio-nota.html): a nota pronta e a regularidade de novembro faltando
 const envioAberto = (reg, divergente) => ({
-  ...notasAEnviar("sinfra")(reg).envios[0], protocolo_id: PROTOCOLO_ID,
-  itens: [{ chave: `nf:${reg.medicao}`, rotulo: "Nota fiscal 2322", estado: "ok" },
-    { chave: `frc:${reg.medicao}`, rotulo: "FRC assinada", estado: "falta", acao: "anexar_frc", medicao_id: reg.medicao }],
+  ...notasAEnviar("sinfra")(reg).envios[0], protocolo_id: PROTOCOLO_ID, situacao: "pendente",
+  notas: [{ numero: "2322", natureza: "execucao", municipio: "Cidade de Exemplo", valor_centavos: 41234567 }],
+  itens: [{ chave: "notas", rotulo: "Nota fiscal (1)", estado: "ok", sem_pdf: [] },
+    { chave: "regularidade:exemplo", rotulo: "Regularidade mensal", estado: "falta", acao: "anexar_regularidade", entidade_id: 1,
+      competencia: "2025-04-01", detalhe: "O DP ainda não enviou o arquivo de 04/2025" }],
   ...(divergente ? { divergencias: [DIVERGENCIA(reg)] } : {}),
 });
 
 export const notasComEnvioAberto = (divergente = false) => reg => ({ contadores: { Todas: 1 }, envios: [envioAberto(reg, divergente)] });
+
+// Issue #925: outra nota da mesma obra ainda nao enviada: o passo oferece "Juntar neste e-mail" logo de saida
+export const notasComOutraNota = reg => ({ contadores: { Todas: 2 }, envios: [envioAberto(reg, false), {
+  ...notasAEnviar("sinfra")(reg).envios[0], chave: `c${reg.obra}:m9301`, medicao_ids: [9301], descricao: "Reajuste da 1ª medição",
+  notas: [{ numero: "2323", natureza: "reajuste", valor_centavos: 5123400 }], valor_centavos: 5123400, itens: [] }] });
 
 export const detalheDoEnvio = (divergente = false) => reg => ({
   envio: envioAberto(reg, divergente), familia: "sinfra", etapa: "nota", situacao_protocolo: "rascunho", carta: null,
@@ -239,10 +247,11 @@ export const detalheDoEnvio = (divergente = false) => reg => ({
     para: ["protocolo@exemplo.com.br"], copia: ["fiscal.do.contrato@exemplo.com.br"],
     assunto: "Nota fiscal 2322 da 1ª medição da Obra Própria, contrato 001/2025/00/00-EXEMPLO, com a FRC e as certidões de regularidade",
     corpo: "Prezados,\n\nEncaminhamos a nota fiscal 2322, referente à 1ª medição da Obra Própria, com os documentos de regularidade.\n\nAtenciosamente,",
-    anexos: [{ nome: "NF 2322.pdf", origem: "nota", tamanho: 182044 }, { nome: "Certidão federal.pdf", origem: "certidao", tamanho: 95120 }],
+    anexos: [{ nome: "NF 2322.pdf", origem: "nota", tamanho: 182044 }, { nome: "Certidões Construtora Alfa.zip", origem: "certidoes", tamanho: 1258291 },
+      { nome: "Relatório de medição assinado.zip", origem: "pecas", tamanho: 1992294 }],
     links: [],
   },
-  bloqueio: null, pendencias: ["FRC assinada não anexada"], exige_justificativa: divergente, extras: [],
+  bloqueio: null, pendencias: ["Construtora Alfa: Regularidade mensal sem validade hoje"], exige_justificativa: divergente, extras: [],
 });
 
 // A medicao com a nota emitida que diverge do espelho no ISS: o passo "Notas" destaca a celula e diz a diferenca, e o
