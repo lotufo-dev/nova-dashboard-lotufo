@@ -67,9 +67,13 @@ export function tamanhoAceito(valor: string): boolean {
   return ponta(args[0]) && ponta(args[args.length - 1]);
 }
 
+// Os arquivos onde o literal e' aceito (no :root e no @font-face): a fundacao antiga e a camada da identidade TA
+// (docs/adr/0019). Pelo nome-base: no Windows o caminho vem com a barra invertida.
+const ARQUIVOS_DE_VARIAVEIS = ["tokens.css", "ta-tokens.css"];
+
 export function achadosCss(arquivo: string, fonte: string): Achado[] {
   let css = fonte.replace(/\/\*[\s\S]*?\*\//g, apagar).replace(/url\([^)]*\)/g, apagar);
-  if (arquivo === "tokens.css") {
+  if (ARQUIVOS_DE_VARIAVEIS.includes(arquivo.split(/[\\/]/).pop() ?? arquivo)) {
     // o bloco de variaveis (os :root) e as declaracoes de fonte sao o lugar do literal
     css = css.replace(/(^|\n):root\s*\{[^}]*\}/g, apagar).replace(/@font-face\s*\{[^}]*\}/g, apagar);
   }
@@ -167,5 +171,8 @@ describe("estilos sem literal (#719)", () => {
     // o bloco de variaveis de tokens.css e' o lugar do literal; fora dele, nao
     const tokens = ":root {\n  --cor-x: #123456;\n}\n.c { color: #123456; }";
     expect(achadosCss("tokens.css", tokens).map(a => a.linha)).toEqual([4]);
+    // a camada da identidade TA e' o segundo lugar do literal; um arquivo qualquer com o mesmo :root nao e'
+    expect(achadosCss("ta-tokens.css", tokens).map(a => a.linha)).toEqual([4]);
+    expect(achadosCss("x.css", tokens).map(a => a.linha)).toEqual([2, 4]);
   });
 });

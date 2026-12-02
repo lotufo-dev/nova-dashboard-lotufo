@@ -224,14 +224,22 @@ export const PREVIA_DO_ESPELHO = {
 export const PROTOCOLO_ID = 9201;
 const DIVERGENCIA = reg => ({ medicao_id: reg.medicao, nota_id: 9001, numero: "2322", campo: "iss", espelho: 824691, nota: 804691, grau: "divergente" });
 
+// Issue #925: os itens como no prototipo aprovado (envio-nota.html): a nota pronta e a regularidade de novembro faltando
 const envioAberto = (reg, divergente) => ({
-  ...notasAEnviar("sinfra")(reg).envios[0], protocolo_id: PROTOCOLO_ID,
-  itens: [{ chave: `nf:${reg.medicao}`, rotulo: "Nota fiscal 2322", estado: "ok" },
-    { chave: `frc:${reg.medicao}`, rotulo: "FRC assinada", estado: "falta", acao: "anexar_frc", medicao_id: reg.medicao }],
+  ...notasAEnviar("sinfra")(reg).envios[0], protocolo_id: PROTOCOLO_ID, situacao: "pendente",
+  notas: [{ numero: "2322", natureza: "execucao", municipio: "Cidade de Exemplo", valor_centavos: 41234567 }],
+  itens: [{ chave: "notas", rotulo: "Nota fiscal (1)", estado: "ok", sem_pdf: [] },
+    { chave: "regularidade:exemplo", rotulo: "Regularidade mensal", estado: "falta", acao: "anexar_regularidade", entidade_id: 1,
+      competencia: "2025-04-01", detalhe: "O DP ainda não enviou o arquivo de 04/2025" }],
   ...(divergente ? { divergencias: [DIVERGENCIA(reg)] } : {}),
 });
 
 export const notasComEnvioAberto = (divergente = false) => reg => ({ contadores: { Todas: 1 }, envios: [envioAberto(reg, divergente)] });
+
+// Issue #925: outra nota da mesma obra ainda nao enviada: o passo oferece "Juntar neste e-mail" logo de saida
+export const notasComOutraNota = reg => ({ contadores: { Todas: 2 }, envios: [envioAberto(reg, false), {
+  ...notasAEnviar("sinfra")(reg).envios[0], chave: `c${reg.obra}:m9301`, medicao_ids: [9301], descricao: "Reajuste da 1ª medição",
+  notas: [{ numero: "2323", natureza: "reajuste", valor_centavos: 5123400 }], valor_centavos: 5123400, itens: [] }] });
 
 export const detalheDoEnvio = (divergente = false) => reg => ({
   envio: envioAberto(reg, divergente), familia: "sinfra", etapa: "nota", situacao_protocolo: "rascunho", carta: null,
@@ -239,10 +247,11 @@ export const detalheDoEnvio = (divergente = false) => reg => ({
     para: ["protocolo@exemplo.com.br"], copia: ["fiscal.do.contrato@exemplo.com.br"],
     assunto: "Nota fiscal 2322 da 1ª medição da Obra Própria, contrato 001/2025/00/00-EXEMPLO, com a FRC e as certidões de regularidade",
     corpo: "Prezados,\n\nEncaminhamos a nota fiscal 2322, referente à 1ª medição da Obra Própria, com os documentos de regularidade.\n\nAtenciosamente,",
-    anexos: [{ nome: "NF 2322.pdf", origem: "nota", tamanho: 182044 }, { nome: "Certidão federal.pdf", origem: "certidao", tamanho: 95120 }],
+    anexos: [{ nome: "NF 2322.pdf", origem: "nota", tamanho: 182044 }, { nome: "Certidões Construtora Alfa.zip", origem: "certidoes", tamanho: 1258291 },
+      { nome: "Relatório de medição assinado.zip", origem: "pecas", tamanho: 1992294 }],
     links: [],
   },
-  bloqueio: null, pendencias: ["FRC assinada não anexada"], exige_justificativa: divergente, extras: [],
+  bloqueio: null, pendencias: ["Construtora Alfa: Regularidade mensal sem validade hoje"], exige_justificativa: divergente, extras: [],
 });
 
 // A medicao com a nota emitida que diverge do espelho no ISS: o passo "Notas" destaca a celula e diz a diferenca, e o
@@ -271,65 +280,107 @@ export const CUSTO_DA_OBRA = {
     { competencia: "2025-06", custo_centavos: 0 }],
 };
 
-// O a receber que fica a' parte (docs/adr/0006): o cadastro de exemplo nao tem pendencia anterior a 2025 nem nota fora da
-// janela do RM. No Inicio, a linha sob o ciclo; na lista de Obras, sob os totais (a primeira obra leva os dois valores).
-export const inicioComAParte = painel => ({ ...painel, a_receber: { ...painel.a_receber, liberado: true,
-  a_parte: { ano_inicial: "2025", valor_centavos: 110004, anterior_centavos: 70003, sem_atualizacao_centavos: 40001,
-    sem_atualizacao_desde: "2026-10-02" } } });
-// As familias de valor na Inicio (#805): o cadastro de exemplo so' tem medicoes de 2025, entao os dois numeros do alto
-// nao tem com o que comparar. Aqui eles ganham as referencias, com as tres leituras da variacao: subiu (bom), caiu
-// (ruim) e estavel. Os meses saem do `hoje` da resposta verdadeira; os valores sao inventados.
+// Os meses de uma competencia: `mesAntes("2026-10", 1)` e' "2026-09"; negativo avanca.
 const mesAntes = (mes, n) => {
   const [ano, m] = mes.split("-").map(Number), total = ano * 12 + m - 1 - n;
   return `${Math.floor(total / 12)}-${String(total % 12 + 1).padStart(2, "0")}`;
 };
-export const inicioComVariacoes = painel => {
-  const mesDeHoje = painel.hoje.slice(0, 7), competencia = painel.medido.competencia;
-  return { ...painel,
-    notas_mes: { ...painel.notas_mes, valor_centavos: 1124000001, notas: 6, obras: 4,
-      anterior: { mes: mesAntes(mesDeHoje, 1), ate_dia: Number(painel.hoje.slice(8, 10)), valor_centavos: 1000000001 } },
-    medido: { ...painel.medido, valor_centavos: 400000007,
-      anterior: { competencia: mesAntes(competencia, 1), valor_centavos: 500000005 },
-      ano_anterior: { competencia: mesAntes(competencia, 12), valor_centavos: 400000003 } } };
+
+// A Inicio na identidade TA (GET /api/inicio/painel, contrato de 30/11/2026): o cadastro de exemplo so' tem medicoes de 2025,
+// entao a tela e' provada com respostas inteiras no formato do contrato e dado inventado (centavos inteiros, na cota).
+const iniCentavos = m => m * 1000000;   // m em centesimos de milhao de reais: 841 e' R$ 8,41 mi, em centavos
+const INI_COMPETENCIA = "2026-10";
+const INI_BARRAS = [["SINFRA", "sinfra", 4210], ["MT-PAR", "mt-par", 1864], ["Prefeitura de Exemplo", "prefeitura-de-exemplo", 1118],
+  ["DNIT", "dnit", 742], ["Consórcio Intermunicipal de Desenvolvimento do Vale do Rio Exemplo", "consorcio-exemplo", 478], ["Autarquia Alfa", "autarquia-alfa", 301],
+  ["Autarquia Beta", "autarquia-beta", 205]];
+// 12 competencias: o medido sobe e desce, e o protocolado do mes recente ainda nao alcancou o medido
+const INI_MESES = [610, 480, 560, 720, 690, 780, 840, 710, 890, 930, 758, 841];
+const INI_PROTOCOLADO = [610, 480, 560, 700, 690, 760, 800, 700, 860, 870, 740, 693];
+
+const venc = (tipo, grupo, providencia, detalhe, obra, contratante, dias, extra = {}) => {
+  const [ano, mes, dia] = "2026-11-30".split("-").map(Number), d = new Date(Date.UTC(ano, mes - 1, dia + dias));
+  return { tipo, grupo, providencia, detalhe, contrato_id: 3, obra, contratante, entidade_id: null, empresa: null,
+    data: d.toISOString().slice(0, 10), dias, situacao: dias <= 15 ? "critico" : dias <= 45 ? "breve" : "neutro",
+    destino: { tela: "contrato", id: 3, aba: "prazos" }, data_base_mes: null, ...extra };
+};
+// seis linhas, os tres tons e um vencido; so' a certidao leva a empresa no lugar da obra (a garantia tem obra e entidade)
+const INI_VENCIMENTOS = [
+  venc("garantia_vencendo", "garantia", "Renovar garantia", "Garantia contratual", "Obra Exemplo Norte", "Prefeitura de Exemplo", -3,
+    { entidade_id: 2, destino: { tela: "documentos" } }),
+  venc("reajuste_pleito", "reajuste", "Pedir reajuste", "Data-base 12/2025", "MT-388", "SINFRA", 0,
+    { destino: { tela: "contrato", id: 3, aba: "reajuste" }, data_base_mes: "2025-12" }),
+  venc("documentos_empresa", "certidao", "Renovar certidão", "CND federal", null, null, 9,
+    { empresa: "Construtora Alfa Ltda", entidade_id: 1, destino: { tela: "documentos" } }),
+  venc("execucao_vencendo", "prazo", "Pedir prorrogação", "Fim da execução", "Estações BRT", "SINFRA", 20, { contrato_id: 5 }),
+  venc("vigencia_vencendo", "prazo", "Pedir prorrogação", "Fim da vigência", "Terminais BRT", "MT-PAR", 41, { contrato_id: 6 }),
+  venc("vigencia_vencendo", "prazo", "Pedir prorrogação", "Fim da vigência", "Viaduto Exemplo", "SINFRA", 59, { contrato_id: 8 }),
+];
+const iniGrupos = itens => ["reajuste", "prazo", "certidao", "garantia"].map(id => ({ id,
+  rotulo: { reajuste: "Reajuste", prazo: "Prazo", certidao: "Certidão", garantia: "Garantia" }[id], quantidade: itens.filter(i => i.grupo === id).length }));
+
+// Os mesmos numeros e textos do prototipo aprovado (prototipos/inicio-tailadmin/previa.html), no formato do contrato: a prova
+// compara a tela com ele medindo, e para isso os dois mostram o mesmo conteudo (competencia 2026-11, hoje 30/11/2026).
+const protoVenc = (tipo, grupo, providencia, detalhe, obra, contratante, dias, extra = {}) =>
+  venc(tipo, grupo, providencia, detalhe, obra, contratante, dias, extra);
+const INI_PROTO_VENCIMENTOS = [
+  protoVenc("reajuste_pleito", "reajuste", "Pedir reajuste", "Data-base do contrato", "MT-388", "SINFRA", 5,
+    { destino: { tela: "contrato", id: 3, aba: "reajuste" }, data_base_mes: "2025-12" }),
+  protoVenc("documentos_empresa", "certidao", "Renovar certidão", "CND federal", null, null, 9,
+    { empresa: "Todas as obras", entidade_id: 1, destino: { tela: "documentos" } }),
+  protoVenc("execucao_vencendo", "prazo", "Pedir prorrogação", "Fim da execução", "Estações BRT", "SINFRA", 20, { contrato_id: 5 }),
+  protoVenc("garantia_vencendo", "garantia", "Renovar garantia", "Seguro-garantia", "Complexo Xtreme", "Pref. de Cuiabá", 35,
+    { entidade_id: 2, destino: { tela: "documentos" } }),
+  protoVenc("reajuste_pleito", "reajuste", "Pedir reajuste", "Data-base do contrato", "Viaduto do Centro de Eventos", "SINFRA", 41,
+    { destino: { tela: "contrato", id: 3, aba: "reajuste" }, data_base_mes: "2026-01" }),
+  protoVenc("vigencia_vencendo", "prazo", "Pedir prorrogação", "Fim da vigência", "Terminais BRT", "MTPAR", 59, { contrato_id: 6 }),
+];
+const inicioDoPrototipo = () => {
+  const barras = [["SINFRA", "sinfra", 421030000, 500], ["MTPAR", "mtpar", 186390000, 222], ["Pref. de Cuiabá", "pref-de-cuiaba", 111845000, 133],
+    ["DNIT", "dnit", 74200000, 88], ["SES-MT", "ses-mt", 47800000, 57]];
+  const protocolado = 692730000, medido = 841265000;
+  const meses = [[6.1, 5.2], [4.8, 5.9], [5.6, 4.4], [7.2, 5.8], [6.9, 7.0], [7.8, 6.3], [8.4, 7.5], [7.1, 8.0], [8.9, 6.6], [9.3, 8.7],
+    [7.579, 7.62], [medido / 1e8, protocolado / 1e8]];   // em milhoes de reais
+  const itens = INI_PROTO_VENCIMENTOS;
+  return {
+    hoje: "2026-11-30", competencia: "2026-11",
+    medido: { valor_centavos: medido, anterior: { competencia: "2026-10", valor_centavos: 757900000 } },
+    protocolado: { valor_centavos: protocolado, anterior: { competencia: "2026-10", ate: "2026-10-30", valor_centavos: 762000000 } },
+    por_contratante: barras.map(([contratante, chave, valor, mil]) => ({ contratante, chave, valor_centavos: valor, participacao_por_mil: mil })),
+    obras: { protocoladas: 14, ativas: 22, percentual_por_mil: 636 },
+    etapas: { em_analise_centavos: 231000000, boletim_centavos: 118000000, protocolado_centavos: protocolado },
+    meses: meses.map(([m, p], i) => ({ competencia: mesAntes("2026-11", 11 - i), medido_centavos: Math.round(m * 1e8), protocolado_centavos: Math.round(p * 1e8) })),
+    vencimentos: { itens, total: itens.length, na_tela: 6, grupos: iniGrupos(itens), limites: { critico_ate_dias: 15, breve_ate_dias: 45 } },
+  };
 };
 
-// O que faltava apresentar a' diretoria na Inicio (#817): o cadastro de exemplo tem um orgao so' e poucas medicoes, e a
-// tela foi desenhada para varios contratantes com valores de dezenas de milhoes. Aqui o ciclo abre em cinco
-// contratantes ficticios (um de nome longo e um sem orgao no cadastro, que nao tem pagina), a faixa do ciclo e o a
-// receber saem da soma das linhas (como no servidor: a tela mostra os dois e eles tem de fechar), e o medido das 12
-// competencias ganha uma serie regular, com um mes sem medicao. Valores de tabela, em milhoes de reais: cada
-// contratante tem as cinco colunas em degraus de um milhao; o de nome longo tem duas colunas vazias ("—").
-const MI = 100000000;   // R$ 1.000.000,00 em centavos
-//                         contratante, chave, em analise, boletim, nota, protocolado, a receber (em milhoes)
-const INI_CONTRATANTES = [
-  ["Contratante Alfa", "contratante-alfa", 1, 2, 3, 4, 5],
-  ["Contratante Beta", "contratante-beta", 2, 3, 4, 5, 6],
-  ["Contratante Gama", "contratante-gama", 3, 4, 5, 6, 7],
-  ["Consórcio Intermunicipal de Desenvolvimento do Vale do Rio Exemplo", "consorcio-exemplo", 1, 0, 2, 0, 3],
-  ["sem órgão", null, 1, 1, 1, 1, 1],
-];
-const INI_ETAPAS = ["em_analise", "boletim", "nota", "protocolado"];
-// o medido de cada competencia, em milhoes: dois a mais por mes, e o setimo mes sem medicao
-const INI_MEDIDO = [2, 4, 6, 8, 10, 12, 0, 16, 18, 20, 22, 24];
-export const inicioPorContratante = painel => {
-  const linhas = INI_CONTRATANTES.map(([contratante, chave, ...valores]) => ({ contratante, chave,
-    ...Object.fromEntries(INI_ETAPAS.map((e, i) => [`${e}_centavos`, valores[i] * MI])), a_receber_centavos: valores[4] * MI }));
-  const soma = campo => linhas.reduce((s, l) => s + l[campo], 0);
-  return { ...painel,
-    ciclo: painel.ciclo.map(e => INI_ETAPAS.includes(e.etapa)
-      ? { ...e, valor_centavos: soma(`${e.etapa}_centavos`), quantidade: 2 * (INI_ETAPAS.indexOf(e.etapa) + 1),
-        mais_antigo_dias: 10 * (INI_ETAPAS.indexOf(e.etapa) + 1) }
-      : e),
-    a_receber: { liberado: true, valor_centavos: soma("a_receber_centavos"), mais_60_centavos: 2 * MI,
-      a_parte: painel.a_receber.a_parte ?? { ano_inicial: "2025", valor_centavos: 0, anterior_centavos: 0, sem_atualizacao_centavos: 0,
-        sem_atualizacao_desde: null } },
-    ciclo_por_contratante: linhas,
-    medido_12m: painel.medido_12m.map((m, i) => ({ ...m, valor_centavos: (INI_MEDIDO[i] ?? 0) * MI })) };
+/** A resposta de GET /api/inicio/painel. `barras`: quantas contratantes o servidor mandaria (mais de seis viram cinco e "Outros");
+ *  `vazio`: sem medido, sem barras, sem obra ativa e sem vencimento; `variacoes`: o medido sobe e o protocolado cai. */
+export const inicioSimulado = ({ barras = 5, vazio = false, vencimentos = INI_VENCIMENTOS, prototipo = false, vencimentosMais = 0 } = {}) => {
+  if (prototipo) return inicioDoPrototipo();
+  const medido = vazio ? 0 : iniCentavos(INI_MESES[11]), protocolado = vazio ? 0 : iniCentavos(INI_PROTOCOLADO[11]);
+  const base = INI_BARRAS.slice(0, Math.min(barras, INI_BARRAS.length));
+  const linhas = base.length > 6 ? [...base.slice(0, 5), ["Outros", null, base.slice(5).reduce((n, b) => n + b[2], 0)]] : base;
+  const total = linhas.reduce((n, l) => n + l[2], 0);
+  const porMil = linhas.map(l => Math.round(l[2] * 1000 / total));
+  porMil[0] += 1000 - porMil.reduce((n, v) => n + v, 0);
+  const valores = linhas.map(l => Math.round(medido * l[2] / total));
+  valores[0] += medido - valores.reduce((n, v) => n + v, 0);   // as barras somam o medido, como no servidor
+  // `vencimentosMais`: linhas alem das seis da tela, para provar o "Ver todos" que abre a tabela
+  const itens = vazio ? [] : [...vencimentos, ...Array.from({ length: vencimentosMais }, (_, i) =>
+    venc("vigencia_vencendo", "prazo", "Pedir prorrogação", "Fim da vigência", `Obra Exemplo ${i + 1}`, "SINFRA", 60 + i, { contrato_id: 20 + i }))];
+  return {
+    hoje: "2026-11-30", competencia: INI_COMPETENCIA,
+    medido: { valor_centavos: medido, anterior: vazio ? null : { competencia: mesAntes(INI_COMPETENCIA, 1), valor_centavos: 757900000 } },
+    protocolado: { valor_centavos: protocolado,
+      anterior: vazio ? null : { competencia: mesAntes(INI_COMPETENCIA, 1), ate: "2026-10-30", valor_centavos: 740000000 } },
+    por_contratante: vazio ? [] : valores.map((v, i) => ({ contratante: linhas[i][0], chave: linhas[i][1], valor_centavos: v, participacao_por_mil: porMil[i] })),
+    obras: vazio ? { protocoladas: 0, ativas: 0, percentual_por_mil: null } : { protocoladas: 14, ativas: 22, percentual_por_mil: 636 },
+    etapas: { em_analise_centavos: vazio ? 0 : iniCentavos(231), boletim_centavos: vazio ? 0 : iniCentavos(118), protocolado_centavos: protocolado },
+    meses: INI_MESES.map((m, i) => ({ competencia: mesAntes(INI_COMPETENCIA, 11 - i), medido_centavos: vazio ? 0 : iniCentavos(m),
+      protocolado_centavos: vazio ? 0 : iniCentavos(INI_PROTOCOLADO[i]) })),
+    vencimentos: { itens, total: itens.length, na_tela: 6, grupos: iniGrupos(itens), limites: { critico_ate_dias: 15, breve_ate_dias: 45 } },
+  };
 };
-// Nada no ciclo nem a receber, e nenhuma competencia com medido: a linha curta no lugar da tabela e o grafico sem coluna.
-export const inicioSemCiclo = painel => ({ ...painel,
-  ciclo: painel.ciclo.map(e => ({ ...e, valor_centavos: 0, quantidade: 0, mais_antigo_dias: null })),
-  ciclo_por_contratante: [], medido_12m: painel.medido_12m.map(m => ({ ...m, valor_centavos: 0 })) });
 
 // As familias de valor no Fechamento (#805): dois anos, para o medido de cada mes ter o mesmo mes do ano anterior, e
 // as leituras da diferenca entre o aprovado e o pedido. Julho: um corte critico. Agosto: um corte que, no mes, fica
@@ -1223,11 +1274,6 @@ export const licitacaoAnalisada = ({ semLink = false } = {}) => ({
   id: 31, favoritou: true, comando: semLink ? "/analisar-edital" : "/analisar-edital https://exemplo.com.br/editais/31",
   aviso: semLink ? "Esta licitação não tem link de edital: baixe o edital e passe o arquivo ao comando" : null });
 
-/** GET /api/licitacoes/resumo: a linha das licitacoes na Inicio (os numeros da Triagem acima). `atrasada`: o radar
- *  nao le ha' dias. */
-export const resumoDasLicitacoes = ({ atrasada = false } = {}) => () => ({
-  leitura: licLeitura({ atrasada }), recomendadas: licRecomendadas().length, favoritas: 3 });
-
 // ---- Todas e Grande vulto (fatia 3 da #906): a lista inteira, com busca, filtros e ordem. As linhas sao as mesmas da
 // Triagem e das Favoritas, com a decisao em vigor (favorita, descartada ou nenhuma); duas descartadas, para a pagina
 // mostrar o motivo e o "Desfazer o descarte". Os filtros vem com as opcoes e as quantidades, como o servidor conta.
@@ -1337,3 +1383,69 @@ export const licitacoesResultados = ({ vazio = false, atrasada = false } = {}) =
       { licitacao: "DER-EX · CE 002/2026", empresa: 1105, vencedor: null, vencemos: true },
       { licitacao: "Prefeitura Municipal de Vila Exemplo · Concorrência 08/2026", empresa: 450, vencedor: 690, vencemos: false }],
   } });
+
+// ---- Medicoes na identidade TA, uma fila sem mes (issue #925): a resposta de GET /api/medicoes/lista com os VALORES DO
+// PROTOTIPO APROVADO em 01/12/2026 (13 abertas: 7 com a Lotufo, 2 com o faturamento, 4 com o orgao; 14 concluidas no
+// mes), para a tela real ser medida contra ele. Os nomes de obra sao ficticios e os valores, inventados.
+// passo: 0 = obra sem medicao na competencia em trabalho; 1 a 5 = o passo da vez; 6 = nota enviada.
+const PASSOS_DA_LISTA = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota"];
+const QUEM_DO_PASSO = { 0: "lotufo", 1: "lotufo", 2: "orgao", 3: "lotufo", 4: "faturamento", 5: "lotufo" };
+const ATO_DO_PASSO = { 0: "iniciar_medicao", 1: "enviar_planilha", 3: "gerar_espelho", 5: "enviar_nota" };
+// [numero, obra, medicao, contratante, passo, dias uteis parada, pedido, aprovado, dia da nota enviada (DD), meses antes da competencia em trabalho]
+const FILA_DO_PROTOTIPO = [
+  ["004/2026", "Sede Alfa", null, "SINFRA", 0, null, null, null],
+  ["118/2025", "Maternidade Beta", "4ª medição", "Pref. de Várzea Grande", 1, 6, 41238055, null],
+  ["248/2024", "Pavimentação Gama 3ª Etapa", "9ª medição", "Pref. de Cuiabá", 1, 2, 18894010, null],
+  ["082/2025", "Rodovia Delta", "12ª medição", "SINFRA", 2, 12, 128465040, null],
+  ["176/2025", "Estações Épsilon", "17ª medição e reajuste", "SINFRA", 2, 4, 96321000, null],
+  ["102/2022", "Hospital Zeta", "21ª medição", "SES-MT", 3, 7, 47800000, 47156030],
+  ["508/2025", "Rodovia Eta", "6ª medição", "Rota do Oeste", 4, 3, 74200000, 74200000],
+  ["044/2026", "Terminais Teta", "14ª medição", "SINFRA", 5, 1, 65512075, 65512075],
+  ["077/2025", "Complexo Capa", "5ª medição", "MTPAR", 2, 48, 49830000, null, null, 2],
+  ["014/2023", "Rodovia Lambda", "18ª medição", "SINFRA", 2, 31, 60211580, null, null, 1],
+  ["060/2024", "Cobertura Tau", "1ª medição", "MTPAR", 4, 11, 9645000, 9645000, null, 1],
+  ["041/2025", "Corredor Ni", "14ª medição", "SINFRA", 3, 9, 87139025, 86800410, null, 1],
+  ["176/2025", "Estações Épsilon", "15ª medição", "SINFRA", 5, 3, 91264000, 91264000, null, 2],
+];
+const CONCLUIDAS_DO_PROTOTIPO = [
+  ["012/2024", "Trincheira Iota", "11ª medição", "SINFRA", 6, null, 88431020, 88431020, "27"],
+  ["077/2025", "Complexo Capa", "7ª medição", "MTPAR", 6, null, 51670000, 50322045, "26"],
+  ["014/2023", "Rodovia Lambda", "19ª medição", "SINFRA", 6, null, 110248090, 110248090, "24"],
+  ["572/2025", "Rodovia Eta Lote 2", "3ª medição", "Rota do Oeste", 6, null, 39125000, 39125000, "23"],
+  ["019/2024", "Rodovia Mi", "8ª medição e reajuste", "SINFRA", 6, null, 70791535, 70791535, "20"],
+  ["041/2025", "Corredor Ni", "15ª medição", "SINFRA", 6, null, 134060000, 133811260, "19"],
+  ["128/2022", "Manutenção Viária Região Csi", "5ª medição", "Pref. de Cuiabá", 6, null, 26843080, 26843080, "18"],
+  ["161/2022", "Pavimentação Ômicron", "10ª medição", "SINFRA", 6, null, 55987015, 56211075, "17"],
+  ["099/2024", "Complexo Pi", "13ª medição", "MTPAR", 6, null, 30194060, 30194060, "13"],
+  ["155/2022", "Encosta Rô", "22ª medição", "SINFRA", 6, null, 82630000, 82630000, "12"],
+  ["067/2024", "Complexo Sigma", "16ª medição", "MTPAR", 6, null, 61874525, 61103000, "11"],
+  ["060/2024", "Cobertura Tau", "2ª medição", "MTPAR", 6, null, 14398040, 14398040, "10"],
+  ["130/2025", "Revestimento Úpsilon", "18ª medição", "MTPAR", 6, null, 93412070, 93412070, "06"],
+  ["074/2021", "Complexo Viário Parque Fi", "6ª medição", "SINFRA", 6, null, 22761055, 22761055, "04"],
+];
+const tomNaLista = d => d === null ? null : d >= 20 ? "ruim" : d >= 10 ? "alerta" : "neutro";
+function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, aprovado, dia, antes = 0], i, resposta, base) {
+  const ha = pedido !== null && aprovado !== null;
+  const noPasso = passo >= 1 && passo <= 5;
+  // a obra sem medicao e' uma obra de verdade da resposta, para o "Iniciar medicao" abrir o Iniciar dela
+  const contrato = passo === 0 ? resposta.obras[0]?.contrato_id ?? base : base + i;
+  return { contrato_id: contrato, obra: `${numero} · ${nome}`, obra_numero: numero, contratante,
+    medicao_id: passo === 0 ? null : base + i, medicao_ids: passo === 0 ? [] : [base + i],
+    medicao, competencia: mesAntes(resposta.em_trabalho, antes), com_quem: QUEM_DO_PASSO[passo] ?? null,
+    passo: { numero: passo, nome: noPasso ? PASSOS_DA_LISTA[passo - 1] : null, posicao: noPasso ? passo : null, total: 5 },
+    passos: PASSOS_DA_LISTA.map((n, p) => ({ numero: p + 1, nome: n, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
+    parada: noPasso ? { dias_uteis: dias, desde: null, tom: tomNaLista(dias) } : null, acao: ATO_DO_PASSO[passo] ?? null,
+    nota_enviada_em: dia ? `${resposta.hoje.slice(0, 7)}-${dia}` : null,
+    pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
+    abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null };
+}
+/** A fila de Medicoes com os valores do prototipo, agrupada e ordenada como o servidor faz; `vazia`: nada em aberto. */
+export const listaDoPrototipo = ({ vazia = false } = {}) => resposta => {
+  const abertas = vazia ? [] : FILA_DO_PROTOTIPO.map((l, i) => linhaDaLista(l, i, resposta, 9300));
+  const concluidas = vazia ? [] : CONCLUIDAS_DO_PROTOTIPO.map((l, i) => linhaDaLista(l, i, resposta, 9400));
+  const dias = l => l.parada?.dias_uteis ?? -1;
+  const grupos = ["lotufo", "faturamento", "orgao"].map(com_quem => ({ com_quem,
+    linhas: abertas.filter(l => l.com_quem === com_quem).sort((a, b) => dias(b) - dias(a)) }));
+  return { ...resposta, grupos: grupos.filter(g => g.linhas.length), concluidas,
+    numeros: { abertas: abertas.length, com: Object.fromEntries(grupos.map(g => [g.com_quem, g.linhas.length])), concluidas: concluidas.length } };
+};

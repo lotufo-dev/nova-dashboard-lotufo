@@ -833,19 +833,17 @@ def test_nota_e_titulo_excluidos_no_rm_saem_do_a_receber_do_faturado_e_do_recebi
     ids["liberar"]()
 
     def retrato():
-        return _notas_a_receber(c), diretoria.rm_por_mes(c), diretoria.recebido_rm_no_mes(c, "2026-09")
+        return _notas_a_receber(c), diretoria.rm_por_mes(c)
     # antes da marca: o titulo aberto antigo soma na falta e a nota antiga dobra faturado e recebido
     em_dobro = retrato()
     assert em_dobro == ([(k, 250_001)],
-                        ({"2026-08": 166_667 + 100_001 + 100_001}, {"2026-09": 50_001 + 90_001 + 90_001}),
-                        {"valor_centavos": 50_001 + 90_001 + 90_001, "notas": 3})
+                        ({"2026-08": 166_667 + 100_001 + 100_001}, {"2026-09": 50_001 + 90_001 + 90_001}))
     antigo = c.execute("SELECT MIN(id) FROM baixas WHERE nota_id=?", (refeita,)).fetchone()[0]
     c.execute("UPDATE baixas SET excluida_rm_em='2026-09-10 12:00:00' WHERE id=? OR nota_id=?", (antigo, sumida))
     c.execute("UPDATE notas_fiscais SET excluida_rm_em='2026-09-10 12:00:00', situacao='cancelada' WHERE id=?", (sumida,))
     c.commit()
     # a receber: 300.001 - 100.001 = 200.000 cheio -> 100.000 na cota
-    assert retrato() == ([(k, 100_000)], ({"2026-08": 166_667 + 100_001}, {"2026-09": 50_001 + 90_001}),
-                         {"valor_centavos": 50_001 + 90_001, "notas": 2})
+    assert retrato() == ([(k, 100_000)], ({"2026-08": 166_667 + 100_001}, {"2026-09": 50_001 + 90_001}))
     c.execute("UPDATE baixas SET excluida_rm_em=NULL")
     c.execute("UPDATE notas_fiscais SET excluida_rm_em=NULL, situacao='ativa'")
     c.commit()
@@ -1011,8 +1009,6 @@ def test_faturado_e_recebido_reais_saem_do_rm_por_mes_na_cota(cenario):
     cota_cons = 500_001                                                  # 1.000.001 x 50%, arredondamento unico
     assert faturado == {"2026-08": 1_000_001 + cota_cons, "2025-08": 400_000}
     assert recebido == {"2026-09": 900_000 + cota_cons, "2025-09": 380_000}
-    # o recebido do mes do Inicio (#642) e' a mesma conta
-    assert diretoria.recebido_rm_no_mes(c, "2026-09") == {"valor_centavos": 900_000 + cota_cons, "notas": 2}
 
 
 def test_nota_do_rm_sem_medicao_lancada_entra_no_medido_da_diretoria(cenario):

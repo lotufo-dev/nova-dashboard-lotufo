@@ -52,7 +52,9 @@ def ativos(conn) -> list[dict]:
 def _de_documentos(conn, hoje: datetime.date) -> list[dict]:
     return [{**aviso(a["tipo"], a["nivel"], a["mensagem"], a.get("contrato_id"), obra(conn, a.get("contrato_id")),
                      destino={"tela": "documentos"}, data=a.get("data"), sentido="prazo" if a.get("data") else None),
-             "entidade_id": a["entidade_id"], "entidade": a.get("entidade")}
+             "entidade_id": a["entidade_id"], "entidade": a.get("entidade"),
+             # a certidao a certidao do aviso da empresa (`documentos.avisos`), para a tabela de vencimentos da Inicio
+             **({"certidoes": a["certidoes"]} if "certidoes" in a else {})}
             for a in documentos.avisos(conn, hoje)]
 
 

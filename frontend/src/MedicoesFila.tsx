@@ -2,21 +2,21 @@ import BarraDePassos from "./BarraDePassos";
 import Contador from "./Contador";
 import Diferenca from "./Diferenca";
 import { brl, contar } from "./formato";
-import { contratanteDe, ROTULO_COM_QUEM, ROTULO_DA_ACAO, type ComparadosDaLinha, type Comparados, type ContagemFila,
+import { contratanteDe, ROTULO_COM_QUEM, ROTULO_DA_ACAO, type ComparadosDaLinha, type Comparados,
          type FilaMedicoes, type GrupoFila, type Limites, type LinhaFila, type SemMedicao } from "./filaMedicoes";
 import { Link } from "./Link";
 import MarcaEtapa from "./MarcaEtapa";
 import { diaMes } from "./Passos";
-import Selo, { Glifo } from "./Selo";
+import { Glifo } from "./Selo";
 import TempoParado from "./TempoParado";
-import { fmtCompetencia, fmtMesExtenso } from "./tempo";
+import { fmtMesExtenso } from "./tempo";
 import NomeObra from "./NomeObra";
 
-// A FILA DE TRABALHO de Medicoes (#805, etapa 3a; decisao do dono de 18/11/2026): a entrada da tela de quem opera. A
-// pergunta e' "o que eu preciso fazer agora?": um painel por quem tem de agir (a Lotufo, o faturamento, o orgao), cada
-// um da medicao mais parada para a menos, com a barra de passos da obra, o tempo parado, o pedido, o aprovado com a
-// diferenca e o botao do proximo passo, que so' LEVA a' pagina da medicao. Embaixo, as concluidas no mes e as obras
-// sem medicao. Tudo vem de GET /api/medicoes/fila; a tela so' desenha.
+// As pecas da fila de trabalho de Medicoes (#805, etapa 3a): um painel por quem tem de agir (a Lotufo, o faturamento, o
+// orgao), cada um da medicao mais parada para a menos, com a barra de passos, o tempo parado, o pedido, o aprovado com a
+// diferenca e o botao do proximo passo, que so' LEVA a' pagina da medicao; as concluidas no mes e as obras sem medicao.
+// Quem as usa hoje e' a aba Medicoes da pagina do contratante (ContratanteAbas.tsx) e o quadro do mes (as obras sem
+// medicao); a tela Medicoes passou a ser a lista na identidade TA (MedicoesLista.tsx, issue #923).
 
 const traco = <span className="medicoes__traco">—</span>;
 
@@ -32,7 +32,7 @@ export function Aprovado({ v, limite, comAcima = false }: { v: Comparados | Comp
   );
 }
 
-function LinhaDaFila({ l, limite, opera, comCompetencia }: { l: LinhaFila; limite: number; opera: boolean; comCompetencia: boolean }) {
+function LinhaDaFila({ l, limite, opera }: { l: LinhaFila; limite: number; opera: boolean }) {
   const medicao = { tela: "medicao" as const, obra: l.contrato_id, id: l.medicao_id };
   const quem = contratanteDe(l);
   return (
@@ -41,7 +41,6 @@ function LinhaDaFila({ l, limite, opera, comCompetencia }: { l: LinhaFila; limit
         <Link className="medicoes__obra" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }}><NomeObra obra={l.obra} numero={l.obra_numero} /></Link>
         <span className="fila__medicao">
           <Link para={medicao}>{l.titulo}</Link>
-          {comCompetencia && <> · <span className="num">{fmtCompetencia(l.competencia)}</span></>}
           {quem && <> · {quem}</>}
         </span>
       </th>
@@ -60,11 +59,8 @@ function LinhaDaFila({ l, limite, opera, comCompetencia }: { l: LinhaFila; limit
   );
 }
 
-/** Um painel por quem tem de agir, com o cabecalho de grupo forte e as linhas na ordem do servidor. `comCompetencia`:
- *  a vista "Meses anteriores", em que cada linha e' de um mes. */
-export function GruposDaFila({ grupos, limites, opera, comCompetencia = false }: {
-  grupos: GrupoFila[]; limites: Limites; opera: boolean; comCompetencia?: boolean;
-}) {
+/** Um painel por quem tem de agir, com o cabecalho de grupo forte e as linhas na ordem do servidor. */
+export function GruposDaFila({ grupos, limites, opera }: { grupos: GrupoFila[]; limites: Limites; opera: boolean }) {
   return (
     <>
       {grupos.map(g => {
@@ -90,7 +86,7 @@ export function GruposDaFila({ grupos, limites, opera, comCompetencia = false }:
                   </tr>
                 </thead>
                 <tbody>
-                  {g.linhas.map(l => <LinhaDaFila key={l.medicao_id} l={l} limite={limites.diferenca_critica_por_mil} opera={opera} comCompetencia={comCompetencia} />)}
+                  {g.linhas.map(l => <LinhaDaFila key={l.medicao_id} l={l} limite={limites.diferenca_critica_por_mil} opera={opera} />)}
                 </tbody>
               </table>
             </div>
@@ -98,45 +94,6 @@ export function GruposDaFila({ grupos, limites, opera, comCompetencia = false }:
         );
       })}
     </>
-  );
-}
-
-/** O que chama atencao no grupo, no selo da situacao: no orgao, as que passaram do prazo dele; nos demais (e no orgao
- *  sem atraso de pagamento), as paradas alem dos limites do tempo parado, que o servidor manda. */
-function DestaqueDoGrupo({ c, limites, orgao }: { c: ContagemFila; limites: Limites; orgao: boolean }) {
-  if (orgao && c.alem_do_prazo > 0) return <Selo situacao="critico">{c.alem_do_prazo} além do prazo<span className="sr-only"> do órgão</span></Selo>;
-  // a faixa e' estreita: "10+ dias úteis" para quem ve, por extenso para quem ouve
-  const parado = (quantas: number, dias: number) => (
-    <><span aria-hidden="true">{quantas} há {dias}+ dias úteis</span><span className="sr-only">{quantas} há {dias} dias úteis ou mais</span></>
-  );
-  if (c.criticas > 0) return <Selo situacao="critico">{parado(c.criticas, limites.dias_critico)}</Selo>;
-  if (c.breves > 0) return <Selo situacao="breve">{parado(c.breves, limites.dias_atencao)}</Selo>;
-  return null;
-}
-
-/** A faixa de numeros: quantas medicoes estao com cada um, as concluidas, as obras sem medicao e o aprovado do mes com
- *  a diferenca contra o pedido (so' o corte, como no Fechamento; aqui no valor cheio). */
-function Numeros({ d }: { d: FilaMedicoes }) {
-  const n = d.numeros;
-  const mes = fmtMesExtenso(d.mes);
-  return (
-    <dl className="fila-numeros" aria-label={`Números de ${mes}`}>
-      {(["lotufo", "faturamento", "orgao"] as const).map(q => (
-        <div key={q} className="fila-numero">
-          <dt>{ROTULO_COM_QUEM[q]}</dt><dd>{n.com[q].quantidade.toLocaleString("pt-BR")}</dd>
-          <dd className="fila-numero__apoio"><DestaqueDoGrupo c={n.com[q]} limites={d.limites} orgao={q === "orgao"} /></dd>
-        </div>
-      ))}
-      <div className="fila-numero"><dt>Concluídas no mês</dt><dd>{n.concluidas.toLocaleString("pt-BR")}</dd></div>
-      <div className="fila-numero"><dt>Sem medição</dt><dd>{n.sem_medicao.toLocaleString("pt-BR")}</dd></div>
-      <div className="fila-numero fila-numero--valor">
-        <dt><MarcaEtapa etapa="boletim">Aprovado em {mes}</MarcaEtapa></dt>
-        <dd>{n.aprovado_centavos === null ? "—" : brl(n.aprovado_centavos)}</dd>
-        <dd className="fila-numero__apoio">
-          <Diferenca abaixo={n.abaixo_do_pedido_centavos} base={n.pedido_do_aprovado_centavos} nomeBase="pedido" limitePorMil={d.limites.diferenca_critica_por_mil} />
-        </dd>
-      </div>
-    </dl>
   );
 }
 
@@ -188,22 +145,5 @@ export function Concluidas({ d }: { d: Pick<FilaMedicoes, "concluidas"> }) {
         </ul>
       )}
     </section>
-  );
-}
-
-export default function MedicoesFila({ d, opera, podeIniciar, aoIniciar }: {
-  d: FilaMedicoes; opera: boolean; podeIniciar: boolean; aoIniciar: (contratoId: number) => void;
-}) {
-  return (
-    <>
-      <Numeros d={d} />
-      {d.grupos.length === 0
-        ? <p className="medicoes__vazio medicoes__vazio--pagina">Nenhuma medição em andamento em {fmtMesExtenso(d.mes)}.</p>
-        : <GruposDaFila grupos={d.grupos} limites={d.limites} opera={opera} />}
-      <div className="fila-blocos">
-        <Concluidas d={d} />
-        <SemMedicaoNoMes obras={d.sem_medicao} mes={d.mes} podeIniciar={podeIniciar} aoIniciar={aoIniciar} />
-      </div>
-    </>
   );
 }

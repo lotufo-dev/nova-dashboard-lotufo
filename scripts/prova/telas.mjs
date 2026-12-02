@@ -31,8 +31,8 @@
 //            existe). Sem medicao nesse estado a tela sai como "sem registro", que nao reprova. `--medicao` manda
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
-import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, espelhoEnviadoPorFora, espelhoGerado, falha,
-         fechamentoComValores, fichaComNecessario, inicioComAParte, inicioComVariacoes, semAvisoDePrazo,
+import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
+         fechamentoComValores, fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, reconciliacaoComBaixados,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
@@ -43,8 +43,6 @@ import { fechamentoEmAbas } from "./simulados.mjs";   // #815: em linha propria,
 import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mjs";
 import { cabecalhoDeNomeLongo } from "./simulados.mjs";
 import { aReceberComNotas } from "./simulados.mjs";   // #816: em linha propria, para nao mexer nas listas de cima
-// issue #817 (reestrutura 5c): a Inicio com o ciclo por contratante e o medido em 12 meses
-import { inicioPorContratante, inicioSemCiclo } from "./simulados.mjs";
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
 import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os estados do login (ESTADOS_DO_LOGIN)
@@ -52,8 +50,9 @@ import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os
 export const PERFIS = ["admin", "engenharia", "diretoria"];
 export const LARGURAS = [1440, 1024, 390];
 
-// Os links do menu lateral (`frontend/src/Casca.tsx`): mudou a casca, muda aqui.
-export const MENU = "nav.menu a.menu__item";
+// Os links do menu lateral (`frontend/src/Casca.tsx`; na Inicio, `CascaNova.tsx`): mudou a casca, muda aqui. O perfil entra pela
+// Inicio, que ja' e' da casca nova; as outras telas seguem na antiga ate' migrarem.
+export const MENU = "nav.menu a.menu__item, .ta-lateral a.ta-item, .ta-lateral a.ta-subitem";
 
 const TODOS = PERFIS;
 const OPERA = ["admin", "engenharia"];        // quem lanca medicao e envia e-mail
@@ -89,8 +88,10 @@ const comCarteira = [
 ];
 // issue #805: o mes de Medicoes com medicao em cada grupo da fila (ver simulados.mjs)
 const comFila = [{ caminho: /^\/api\/medicoes\/fila$/, ajustar: filaSimulada }];
-const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo button:has-text("${item}")` }];
-const passo = nome => [{ clicar: `nav.passos button:has-text("${nome}")` }];
+// issue #925: a fila de Medicoes com os valores do prototipo aprovado (ver simulados.mjs)
+const comLista = [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo() }];
+const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo [role=menuitem]:has-text("${item}")` }];
+const passo = nome => [{ clicar: `nav.ta-medp__passos button:has-text("${nome}")` }];
 // a medicao com a nota emitida e o envio ao orgao por fazer (ver simulados.mjs)
 const MEDICOES_DA_OBRA = /^\/api\/contratos\/\d+\/medicoes$/;
 const comNotaAEnviar = familia => [
@@ -115,7 +116,10 @@ const comEnvioAberto = divergente => [
   { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: detalheDoEnvio(divergente) },
   ...(divergente ? [{ caminho: /^\/api\/medicoes\/\d+\/notas$/, corpo: NOTAS_COM_DIVERGENCIA }] : []),
 ];
-const abrirEnvio = [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Enviar a nota")' }];
+// issue #925: o passo abre o e-mail ja' montado (sem carta); "Enviar sem ela, com justificativa" abre a justificativa
+const abrirEnvio = passo("Envio da nota");
+const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
+  { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
 const OBRA_GRADE = ".obra-grade";
 // issue #803: a obra com a execucao em dia e o necessario por mes; `noRitmo` poe o ritmo acima dele
 const comNecessario = noRitmo => [
@@ -146,43 +150,47 @@ const comResumo = opcoes => [{ caminho: /^\/api\/resumo-medicoes$/, ajustar: res
 
 export const TELAS = [
   // ---- Inicio
-  { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".ini" },
+  { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".ta-inicio .ta-grafico--area" },
   { rota: "inicio", id: "inicio-erro", caminho: "/inicio", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/inicio\/painel$/) },
-  { rota: "inicio", id: "inicio-avisos-erro", caminho: "/inicio", perfis: SO_ADMIN, espera: ".ini-avisos [role=alert]", erro: true,
-    simular: falha(/^\/api\/inicio$/) },
-  // o a receber antigo e o sem atualizacao do RM, na linha a' parte do painel do ciclo (docs/adr/0006)
-  { rota: "inicio", id: "inicio-a-parte", caminho: "/inicio", perfis: ["diretoria"], espera: ".ini-ciclo .em-aberto-a-parte",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioComAParte }] },
-  // as familias de valor (#805): os dois numeros do alto com a variacao contra as referencias (subiu, caiu e estavel)
-  { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".ini-numero__variacoes .variacao",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioComVariacoes }] },
-  // o que faltava apresentar a' diretoria (#817): o ciclo aberto por contratante e o medido em 12 meses, com o volume
-  // que o cadastro de exemplo nao tem; e a mesma tela sem nada no ciclo
-  { rota: "inicio", id: "inicio-por-contratante", caminho: "/inicio", perfis: TODOS, espera: ".ini-orgaos table tfoot",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioPorContratante }] },
-  { rota: "inicio", id: "inicio-sem-ciclo", caminho: "/inicio", perfis: ["diretoria"], espera: ".ini-orgaos .ini-vazio",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, ajustar: inicioSemCiclo }] },
+  // a Inicio na identidade TA (docs/adr/0019), com respostas inteiras no formato do contrato (ver simulados.mjs): os dois
+  // selos de variacao (o medido sobe, o protocolado cai), nada medido, seis vencimentos nos tres tons com um vencido, e
+  // sete contratantes (cinco barras e "Outros")
+  { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".ta-metrica__linha .ta-selo--ruim",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ prototipo: true }) }] },
+  { rota: "inicio", id: "inicio-vazio", caminho: "/inicio", perfis: ["diretoria"], espera: ".ta-cartao .ta-vazio",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vazio: true }) }] },
+  // oito linhas, seis na tela: "Ver todos" abre as outras duas na propria tabela
+  { rota: "inicio", id: "inicio-vencimentos", caminho: "/inicio", perfis: TODOS, antes: ".ta-venc tbody tr:nth-child(6)",
+    espera: ".ta-venc tbody tr:nth-child(8)", passos: [{ clicar: ".ta-botoes > button.ta-btn-contorno[aria-expanded=false]" }],
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vencimentosMais: 2 }) }] },
+  { rota: "inicio", id: "inicio-outros", caminho: "/inicio", perfis: TODOS, espera: ".ta-grafico--barras svg",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ barras: 7 }) }] },
   // a ultima rede: uma resposta que a tela nao sabe desenhar derruba o desenho e aparece "A tela parou de responder"
   { rota: "inicio", id: "tela-parou", caminho: "/inicio", perfis: TODOS, espera: ".falha", parou: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: RESPOSTA_QUE_QUEBRA }] },
 
-  // ---- Medicoes (#805): a fila de trabalho (a entrada), o quadro do mes e os meses anteriores; a janela de iniciar e
-  // a falha de leitura. As telas `-cheia` trocam o cadastro de exemplo (sem medicao no mes) por um mes com medicao em
-  // cada grupo, parada ha' pouco e ha' muito, com o aprovado abaixo, acima e igual ao pedido (ver simulados.mjs).
-  // A diretoria nao tem Medicoes no menu, mas o link abre a tela para leitura, sem botao de escrita
-  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: ".fila-numeros" },
-  { rota: "medicoes", id: "medicoes-cheia", caminho: "/medicoes", perfis: TODOS, espera: ".fila-grupo .fila__tabela", simular: comFila },
+  // ---- Medicoes na identidade TA, uma fila sem mes (#925): com o cadastro de exemplo e com a resposta do prototipo
+  // aprovado em 01/12/2026 (`-prototipo`; ver simulados.mjs), em que a tela real e' medida contra ele. O filtro aberto,
+  // as concluidas no mes abertas, a fila vazia, a janela de iniciar (o "Iniciar medicao" da obra sem medicao) e a falha.
+  // A diretoria nao tem Medicoes no menu, mas o link abre a tela para leitura, sem botao de ato.
+  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela tbody tr" },
+  { rota: "medicoes", id: "medicoes-prototipo", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela .ta-selo--seta", simular: comLista },
+  { rota: "medicoes", id: "medicoes-concluidas", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__concl button",
+    espera: ".ta-med__concl button[aria-expanded=true]", simular: comLista, passos: [{ clicar: ".ta-med__concl button" }] },
+  { rota: "medicoes", id: "medicoes-filtro", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__tabela .ta-selo--seta",
+    espera: ".ta-filtro__painel:not([hidden]) .ta-opcao", simular: comLista, passos: [{ clicar: ".ta-filtro > button" }] },
+  { rota: "medicoes", id: "medicoes-vazia", caminho: "/medicoes", perfis: SO_ADMIN, espera: ".ta-med__vazio",
+    simular: [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo({ vazia: true }) }] },
+  { rota: "medicoes", id: "medicoes-iniciar", caminho: "/medicoes", perfis: OPERA, antes: ".ta-med__tabela button.ta-btn-cheio", espera: JANELA,
+    simular: comLista, passos: [{ clicar: ".ta-med__tabela button.ta-btn-cheio" }] },
+  { rota: "medicoes", id: "medicoes-erro", caminho: "/medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+    simular: falha(/^\/api\/medicoes\/lista$/) },
+  // ---- o quadro do mes (#643), que segue na casca antiga e espera a decisao do dono (docs/backlog.md): o cadastro de
+  // exemplo e o mes simulado, com medicao em cada passo (`filaSimulada`)
   { rota: "medicoes", id: "medicoes-quadro", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".medicoes__painel" },
   { rota: "medicoes", id: "medicoes-quadro-cheio", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".quadro__tabela .quadro__grupo",
     simular: comFila },
-  { rota: "medicoes", id: "medicoes-anteriores", caminho: "/medicoes/anteriores", perfis: TODOS, espera: ".medicoes__vistas" },
-  { rota: "medicoes", id: "medicoes-anteriores-cheia", caminho: "/medicoes/anteriores", perfis: TODOS, espera: ".fila-resumo",
-    simular: comFila },
-  { rota: "medicoes", id: "medicoes-iniciar", caminho: "/medicoes", perfis: OPERA, antes: ".fila-bloco", espera: JANELA,
-    passos: [{ clicar: '.fila-bloco button:has-text("Iniciar")' }] },
-  { rota: "medicoes", id: "medicoes-erro", caminho: "/medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
-    simular: falha(/^\/api\/medicoes\/fila$/) },
   // ---- Resumo das medicoes em quadro por etapa (#805): o cadastro de exemplo, e o mes simulado (ver simulados.mjs)
   // com medicao em cada etapa, as diferencas para o pedido, as obras sem medicao e os meses anteriores, nas duas
   // vistas, na aba dos meses anteriores, com o filtro por contratante (etapas vazias) e no mes sem medicao
@@ -387,72 +395,78 @@ export const TELAS = [
     simular: falha(/^\/api\/contratos\/\d+\/cabecalho$/) },
 
   // ---- Pagina da medicao: cada passo aberto, o menu "Mais acoes" e as janelas
-  { rota: "medicao", id: "medicao", caminho: MEDICAO, perfis: TODOS, espera: "nav.passos" },
-  { rota: "medicao", id: "medicao-planilha", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "nav.passos",
+  { rota: "medicao", id: "medicao", caminho: MEDICAO, perfis: TODOS, espera: "nav.ta-medp__passos" },
+  { rota: "medicao", id: "medicao-planilha", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
     passos: passo("Planilha e carta") },
-  { rota: "medicao", id: "medicao-analise", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "nav.passos",
+  { rota: "medicao", id: "medicao-analise", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
     passos: passo("Análise do órgão") },
-  { rota: "medicao", id: "medicao-espelhos", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "nav.passos",
+  { rota: "medicao", id: "medicao-espelhos", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
     passos: passo("Espelhos") },
-  { rota: "medicao", id: "medicao-notas", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "nav.passos",
+  { rota: "medicao", id: "medicao-notas", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
     passos: passo("Notas") },
-  { rota: "medicao", id: "medicao-envio", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "nav.passos",
+  { rota: "medicao", id: "medicao-envio", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
     passos: passo("Envio da nota") },
-  { rota: "medicao", id: "medicao-mais-acoes", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: "#conteudo .conta__item",
+  { rota: "medicao", id: "medicao-mais-acoes", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#conteudo [role=menuitem]",
     passos: [{ clicar: '#conteudo button:has-text("Mais ações")' }] },
-  { rota: "medicao", id: "medicao-cancelar", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-cancelar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     medicaoQue: "cancelar", passos: maisAcoes("Cancelar a medição") },
-  { rota: "medicao", id: "medicao-desistencia", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-desistencia", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     medicaoQue: "desistir", passos: maisAcoes("Registrar desistência") },
-  { rota: "medicao", id: "medicao-final", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-final", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     passos: maisAcoes("Marcar como medição final") },
-  { rota: "medicao", id: "medicao-boletim", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
-    passos: maisAcoes("Registrar boletim") },
-  { rota: "medicao", id: "medicao-atestado", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
-    passos: maisAcoes("Editar o atestado") },
-  { rota: "medicao", id: "medicao-protocolo-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
+  // #925: na obra com o passo Análise do órgão, o boletim mora no painel dele (fora do passo da vez, em "Atos do boletim")
+  { rota: "medicao", id: "medicao-boletim", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
+    passos: [...passo("Análise do órgão"), { clicar: '#conteudo [role=group][aria-label="Atos do boletim"] button:has-text("Registrar boletim")' }] },
+  { rota: "medicao", id: "medicao-atestado", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
+    passos: maisAcoes("Corrigir o valor aprovado") },
+  { rota: "medicao", id: "medicao-protocolo-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     medicaoQue: "protocolo-fora", passos: [...passo("Envio da nota"), { clicar: '#conteudo button:has-text("Registrar protocolo feito fora")' }] },
-  { rota: "medicao", id: "medicao-a-enviar", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "#passo-5 table",
-    simular: comNotaAEnviar("sinfra"), passos: passo("Envio da nota") },
+  // issue #925: o passo Envio da nota na identidade TA (o e-mail no cartao do passo, os anexos ao lado); a diretoria le
+  { rota: "medicao", id: "medicao-a-enviar", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env",
+    simular: comEnvioAberto(false), passos: passo("Envio da nota") },
+  { rota: "medicao", id: "medicao-envio-juntar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-juntar",
+    simular: comOutraNota, passos: passo("Envio da nota") },
+  { rota: "medicao", id: "medicao-envio-anexar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: ".ta-env-anexar",
+    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#conteudo button:has-text("Anexar documento ou link do OneDrive")' }] },
   // o espelho gerado e nao enviado, e o e-mail ao faturamento aberto (assunto comprido, anexo, aviso)
-  { rota: "medicao", id: "medicao-espelho-gerado", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "#passo-3 .espelho__item",
+  { rota: "medicao", id: "medicao-espelho-gerado", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-3 .espelho__item",
     simular: comEspelhoGerado, passos: passo("Espelhos") },
-  { rota: "medicao", id: "medicao-espelho-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: "#passo-3 .ol-janela",
+  { rota: "medicao", id: "medicao-espelho-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-3 .ol-janela",
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Enviar ao faturamento")' }] },
   // issue #798: a janela "Já enviei por fora" do espelho, e o passo depois do registro (o envio por fora e a data)
-  { rota: "medicao", id: "medicao-espelho-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-espelho-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Já enviei por fora")' }] },
-  { rota: "medicao", id: "medicao-espelho-enviado-fora", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos",
+  { rota: "medicao", id: "medicao-espelho-enviado-fora", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos",
     espera: '#passo-3 .selo:has-text("Enviado por fora em 21/05/2025")', simular: comEspelhoEnviadoPorFora, passos: passo("Espelhos") },
   // o e-mail ao orgao aberto no passo "Envio da nota"; com a nota divergente, a caixa de justificativa acima dele
-  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: "#envio-aberto .nota-secao",
-    simular: comEnvioAberto(false), passos: abrirEnvio },
-  { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "#passo-4 table",
+  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-just",
+    simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("com justificativa")' }] },
+  { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-4 table",
     simular: comEnvioAberto(true), passos: passo("Notas") },
-  { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: "#envio-aberto .justificativa",
+  { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-just",
     simular: comEnvioAberto(true), passos: abrirEnvio },
-  { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
-    simular: comNotaAEnviar("sinfra"), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Já enviei por fora")' }] },
-  { rota: "medicao", id: "medicao-oficio", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
+    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#conteudo .ta-medp__faixa button:has-text("Já enviei por fora")' }] },
+  { rota: "medicao", id: "medicao-oficio", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
     simular: comNotaAEnviar("mtpar"), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
-  { rota: "medicao", id: "medicao-recebimento", caminho: MEDICAO, perfis: SO_ADMIN, antes: "nav.passos", espera: JANELA,
-    medicaoQue: "receber", passos: [{ clicar: '#conteudo button:has-text("Registrar recebimento")' }] },
+  { rota: "medicao", id: "medicao-recebimento", caminho: MEDICAO, perfis: SO_ADMIN, antes: "nav.ta-medp__passos", espera: JANELA,
+    medicaoQue: "receber", passos: maisAcoes("Registrar recebimento") },
   // o passo do boletim da MT-PAR (#753): a pendencia na pagina, o formulario do boletim e o boletim anexado
-  { rota: "medicao", id: "medicao-mtpar-sem-boletim", caminho: MEDICAO, perfis: TODOS, espera: "nav.passos",
+  { rota: "medicao", id: "medicao-mtpar-sem-boletim", caminho: MEDICAO, perfis: TODOS, espera: "nav.ta-medp__passos",
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoDaMtpar() }] },
-  { rota: "medicao", id: "medicao-mtpar-boletim", caminho: MEDICAO, perfis: OPERA, antes: "nav.passos", espera: "#passo-2 .planilha__soltar",
+  { rota: "medicao", id: "medicao-mtpar-boletim", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-2 .planilha__soltar",
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoDaMtpar() }], passos: passo("Análise do órgão") },
-  { rota: "medicao", id: "medicao-mtpar-anexado", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "#passo-2 .orgao-faixa__dados",
+  { rota: "medicao", id: "medicao-mtpar-anexado", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-2 .orgao-faixa__dados",
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoDaMtpar(true) }], passos: passo("Análise do órgão") },
   // o que o RM deixou de devolver (#755): o titulo e a nota ditos como excluidos no passo Pagamento
-  { rota: "medicao", id: "medicao-excluidos-rm", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: "#passo-6 table",
+  { rota: "medicao", id: "medicao-excluidos-rm", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-6 table",
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComExcluidosNoRm }], passos: passo("Pagamento") },
   { rota: "medicao", id: "medicao-erro", caminho: MEDICAO, perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/medicoes$/) },
-  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".med-grade" },
+  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".ta-medp__grade" },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"
-  { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: "#passo-5 table",
+  { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: "#passo-5 .ta-env",
     simular: comEnvioAberto(false) },
   { rota: "notas-envio", id: "notas-envio-erro", caminho: "/notas/envio/1", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: [{ caminho: /^\/api\/notas\/envio\/\d+$/, status: 404, corpo: { detail: "Protocolo não encontrado" } }] },
@@ -514,13 +528,13 @@ export const TELAS = [
   // icones, com o fio entre as areas) e o abre por cima da tela no celular (onde ele nasce recolhido). No computador a
   // escolha fica guardada no navegador: a segunda tela desfaz o clique, e as telas seguintes voltam ao menu aberto.
   // As duas ficam JUNTAS e nesta ordem.
-  { rota: "inicio", id: "menu-alternado", caminho: "/inicio", perfis: TODOS, antes: ".ini", espera: "nav.menu .menu__recolher",
+  { rota: "avisos", id: "menu-alternado", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: "nav.menu .menu__recolher",
     passos: [{ clicar: "nav.menu .menu__recolher" }] },
-  { rota: "inicio", id: "menu-de-volta", caminho: "/inicio", perfis: TODOS, antes: ".ini", espera: "nav.menu .menu__recolher",
+  { rota: "avisos", id: "menu-de-volta", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: "nav.menu .menu__recolher",
     passos: [{ clicar: "nav.menu .menu__recolher" }] },
   // o caminho com os cinco trechos e nomes compridos (o contratante por extenso, a obra de nome longo): a barra do
   // topo quebra em linhas em vez de cortar ou de alargar a pagina
-  { rota: "medicao", id: "caminho-longo", caminho: MEDICAO, perfis: TODOS, antes: "nav.passos", espera: ".topo .caminho li:nth-child(5)",
+  { rota: "medicao", id: "caminho-longo", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: ".ta-caminho li:nth-child(4)",
     simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   { rota: "obra", id: "caminho-longo-obra", caminho: "/obras/:obra/prazos", perfis: ["diretoria"], antes: OBRA_GRADE,
     espera: ".topo .caminho li:nth-child(4)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
@@ -528,12 +542,12 @@ export const TELAS = [
   // cima dela: o primeiro passo clica o que estiver a' vista (a lupa ou o proprio campo). Os resultados abrem por cima
   // da pagina. A diretoria entra com o servidor de verdade: o recorte do perfil e' dele (desde a #829 ela tem `ver_siga`
   // e recebe o grupo Processos; o perfil sem a permissao e' coberto pelo teste do servidor, test_api_busca.py).
-  { rota: "inicio", id: "busca-fechada", caminho: "/inicio", perfis: TODOS, antes: ".ini", espera: ".topo .busca" },
-  { rota: "inicio", id: "busca-resultados", caminho: "/inicio", perfis: OPERA, antes: ".ini", espera: ".busca__opcao",
+  { rota: "avisos", id: "busca-fechada", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: ".topo .busca" },
+  { rota: "avisos", id: "busca-resultados", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".busca__opcao",
     simular: [{ caminho: /^\/api\/busca$/, corpo: BUSCA_CHEIA }], passos: abrirBusca("15") },
-  { rota: "inicio", id: "busca-sem-resultado", caminho: "/inicio", perfis: OPERA, antes: ".ini", espera: ".busca__vazio",
+  { rota: "avisos", id: "busca-sem-resultado", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".busca__vazio",
     simular: [{ caminho: /^\/api\/busca$/, corpo: BUSCA_VAZIA }], passos: abrirBusca("xyzw") },
-  { rota: "inicio", id: "busca-diretoria", caminho: "/inicio", perfis: ["diretoria"], antes: ".ini", espera: ".busca__opcao",
+  { rota: "avisos", id: "busca-diretoria", caminho: "/avisos", perfis: ["diretoria"], antes: "#conteudo", espera: ".busca__opcao",
     passos: abrirBusca("1") },
   // ---- As abas Medicoes, A receber e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
   // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
@@ -587,7 +601,7 @@ export const TELAS = [
     passos: [{ clicar: '#conteudo button:has-text("Encerrar processo")' }] },
   { rota: "siga", id: "siga-841-encerrado-a-mao", caminho: "/siga?processo=23", perfis: TODOS, espera: ".sg-hist .sg__filtros",
     simular: comSiga(SIGA_ENCERRAMENTO) },
-  { rota: "medicao", id: "medicao-841-protocolo-novo", caminho: MEDICAO, perfis: TODOS, espera: "nav.passos",
+  { rota: "medicao", id: "medicao-841-protocolo-novo", caminho: MEDICAO, perfis: TODOS, espera: "nav.ta-medp__passos",
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComProtocoloNovo }] },
 
   // ---- Licitacoes (#908): a Triagem e as Favoritas, so' leitura, de quem tem `ver_licitacoes` (so' o
@@ -604,7 +618,7 @@ export const TELAS = [
     simular: comTriagem({ atrasada: true }) },
   { rota: "licitacoes", id: "licitacoes-erro", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/licitacoes\/triagem$/) },
-  { rota: "licitacoes", id: "licitacoes-sem-permissao", caminho: "/licitacoes", destino: "/inicio", perfis: SEM_LICITACOES, espera: ".ini" },
+  { rota: "licitacoes", id: "licitacoes-sem-permissao", caminho: "/licitacoes", destino: "/inicio", perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
     espera: ".lic .lic-leitura .aviso" },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-dados", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
@@ -618,7 +632,7 @@ export const TELAS = [
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-erro", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/favoritas$/) },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-sem-permissao", caminho: "/licitacoes/favoritas", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
 
   // ---- Licitacoes, fatia 2 da #906: decidir pela tela, o quadro, o calendario e a linha da Inicio. No banco da prova
   // o corte nao foi feito (as decisoes sao do radar): com o servidor de verdade as paginas abrem sem botao, o quadro
@@ -654,7 +668,7 @@ export const TELAS = [
   { rota: "licitacoes-favoritas", id: "licitacoes-quadro-dados", caminho: "/licitacoes/favoritas/quadro", perfis: VE_LICITACOES,
     espera: ".lic .lic-quadro .lic-cartao", simular: comFavoritas() },
   { rota: "licitacoes-favoritas", id: "licitacoes-quadro-sem-permissao", caminho: "/licitacoes/favoritas/quadro", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
     espera: ".lic .lic-cal .vazio" },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-dados", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
@@ -664,7 +678,7 @@ export const TELAS = [
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-erro", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/calendario$/) },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-sem-permissao", caminho: "/licitacoes/favoritas/calendario", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   // ---- Licitacoes, fatia 3 da #906: Todas e Grande vulto. Com o servidor de verdade, a lista vazia (o banco da prova
   // nunca recebeu leitura do radar). Simulados: com dados (antes e depois do corte), filtrada, sem resultado para o filtro,
   // vazia com a leitura atrasada e a falha de leitura; a vista de grande vulto com dados e vazia.
@@ -686,9 +700,9 @@ export const TELAS = [
   { rota: "licitacoes-todas", id: "licitacoes-grande-vulto-vazia", caminho: "/licitacoes/grande-vulto", perfis: VE_LICITACOES,
     espera: ".lic .lic-bloco .vazio", simular: comTodas({ vista: "grande-vulto", vazia: true }) },
   { rota: "licitacoes-todas", id: "licitacoes-todas-sem-permissao", caminho: "/licitacoes/todas", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-todas", id: "licitacoes-grande-vulto-sem-permissao", caminho: "/licitacoes/grande-vulto", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   // ---- Licitacoes, fatia 4 da #906: Fontes e Resultados. Com o servidor de verdade, sem leitura do radar: as tres
   // linhas curtas e o "ainda não mandou resultados". Simulados: com dados (antes e depois do corte, com os respondidos
   // abertos), vazia, falha de leitura; os resultados com o quadro.
@@ -705,7 +719,7 @@ export const TELAS = [
   { rota: "licitacoes-fontes", id: "licitacoes-fontes-erro", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/fontes$/) },
   { rota: "licitacoes-fontes", id: "licitacoes-fontes-sem-permissao", caminho: "/licitacoes/fontes", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: ".lic .lic-bloco .vazio" },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-dados", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
@@ -719,11 +733,7 @@ export const TELAS = [
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-erro", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/resultados$/) },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-sem-permissao", caminho: "/licitacoes/resultados", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ini" },
-  { rota: "inicio", id: "inicio-licitacoes", caminho: "/inicio", perfis: VE_LICITACOES, espera: ".ini-licitacoes .ini-aviso",
-    simular: [{ caminho: /^\/api\/licitacoes\/resumo$/, corpo: resumoDasLicitacoes() }] },
-  { rota: "inicio", id: "inicio-licitacoes-atrasada", caminho: "/inicio", perfis: VE_LICITACOES, espera: ".ini-licitacoes .aviso",
-    simular: [{ caminho: /^\/api\/licitacoes\/resumo$/, corpo: resumoDasLicitacoes({ atrasada: true }) }] },
+    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
 ];
 
 // Rotas do roteador que a prova nao abre, cada uma com o motivo.
@@ -782,7 +792,6 @@ import { medicaoComProtocoloNovo, SIGA_ENCERRAMENTO } from "./simulados.mjs";
 // ---- Licitacoes (#908 e fatia 2 da #906): quem tem `ver_licitacoes` e as respostas simuladas das paginas (ver simulados.mjs)
 import {
   licitacaoAnalisada, licitacoesCalendario, licitacoesFavoritas, licitacoesFontes, licitacoesResultados, licitacoesTodas, licitacoesTriagem,
-  resumoDasLicitacoes,
 } from "./simulados.mjs";
 
 function comFontes(opcoes) {

@@ -1,0 +1,124 @@
+/* MEDICOES NA IDENTIDADE TA, UMA FILA SEM MES (MedicoesLista.tsx, issue #925): medidas do prototipo aprovado em
+   01/12/2026 (prototipos/medicoes-revisto-2026-12-01/lista.html), que parte da "Ticket List" da referencia: titulo com a
+   linha de apoio e um cartao com as vistas, a busca, o filtro e a tabela agrupada por quem age. Toda classe leva `ta-`
+   e vale so' sob a raiz `.ta`; cor, familia, tamanho de letra e raio vem so' de `ta-tokens.css`. Cartao, selo, abas,
+   botoes, campo de busca e a base da tabela sao as pecas de `ta-pecas.css`, que entra antes desta folha. */
+
+/* ------------------------------------------------------------------ titulo */
+.ta .ta-med__titulo { display: flex; flex-direction: column; gap: 2px; margin: 0 0 24px; }
+.ta .ta-med__titulo h1 { margin: 0; font-size: var(--ta-texto-20); line-height: 30px; font-weight: 600; color: var(--ta-cinza-800); }
+.ta .ta-med__sub { margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+
+/* ------------------------------------------------------------------ o cartao da lista */
+.ta .ta-med__lista { padding: 0; box-shadow: var(--ta-sombra-fio); }
+.ta .ta-med__cab { display: flex; flex-direction: column; gap: 16px; padding: 20px 16px; }
+.ta .ta-med__cab h2 { margin: 0; }
+.ta .ta-med__controles { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+
+/* o filtro: o painel abre sob o botao, alinhado a' direita dele; com o botao encostado na esquerda da tela, a' esquerda */
+.ta .ta-filtro { position: relative; }
+.ta .ta-filtro__painel {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: 260px; max-width: calc(100vw - 48px); box-sizing: border-box; padding: 16px;
+  background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); box-shadow: var(--ta-sombra-sm);
+}
+.ta .ta-filtro__painel[hidden] { display: none; }
+.ta .ta-filtro__painel[data-lado="esquerda"] { right: auto; left: 0; }
+.ta .ta-filtro__grupo + .ta-filtro__grupo { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--ta-cinza-100); }
+.ta .ta-filtro__titulo { margin: 0 0 8px; font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; color: var(--ta-cinza-500); }
+.ta .ta-filtro__limpar { margin-top: 12px; color: var(--ta-marca); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; }
+.ta .ta-filtro__limpar:hover:not(:disabled) { color: var(--ta-marca); }
+
+/* ------------------------------------------------------------------ a tabela */
+.ta .ta-med__rolagem { position: relative; overflow-x: auto; border-radius: 0 0 var(--ta-raio-16) var(--ta-raio-16); }
+.ta .ta-med__tabela thead { background: var(--ta-cabeca-tabela); border-bottom: 1px solid var(--ta-cinza-200); }
+/* a fundacao antiga (tokens.css) poe algarismo de largura fixa em toda celula; aqui so' as colunas de valor o tem */
+.ta .ta-med__tabela th { padding: 12px 16px; height: 24px; font-variant-numeric: normal; }
+.ta .ta-med__tabela td { padding: 16px; height: 36px; color: var(--ta-cinza-800); font-variant-numeric: normal; }
+.ta .ta-med__tabela tbody th {
+  width: 34%; padding: 16px 16px 16px 24px; height: 36px; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; color: var(--ta-cinza-800); white-space: normal;
+}
+.ta .ta-med__tabela th:first-child, .ta .ta-med__tabela td:first-child { padding-left: 24px; }
+.ta .ta-med__tabela th:last-child, .ta .ta-med__tabela td:last-child { padding-right: 24px; }
+.ta .ta-med__tabela tbody tr { border-bottom: 1px solid var(--ta-cinza-200); }
+.ta .ta-med__tabela tbody:last-child tr:last-child { border-bottom: 0; }
+.ta .ta-med__tabela .ta-med__num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ta .ta-med__curto { white-space: nowrap; }
+.ta .ta-med__tabela td.ta-med__c-acao { width: 1%; text-align: right; white-space: nowrap; }
+.ta .ta-med__obra { display: block; font-weight: 500; color: var(--ta-cinza-800); }
+.ta a.ta-med__obra:hover { color: var(--ta-marca); }
+.ta .ta-med__obra .nome-obra__numero { color: var(--ta-cinza-500); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ta .ta-med__apoio { display: block; margin-top: 2px; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); font-variant-numeric: tabular-nums; }
+.ta .ta-med__traco { color: var(--ta-cinza-400); }
+.ta .ta-med__tabela td.ta-med__vazio { padding: 32px 24px; text-align: center; color: var(--ta-cinza-500); }
+
+/* o cabecalho do grupo: quem age, a contagem e o que se espera dele */
+.ta .ta-med__tabela tr.ta-med__grupo th {
+  width: auto; padding: 10px 24px; height: auto; background: var(--ta-cinza-50); border-top: 1px solid var(--ta-cinza-200);
+  font-size: var(--ta-texto-12); line-height: 20px; font-weight: 600; color: var(--ta-cinza-700); text-transform: uppercase;
+}
+.ta .ta-med__grupo .ta-conta { display: inline-block; margin-left: 8px; text-transform: none; }
+.ta .ta-med__grupo-nota { margin-left: 8px; font-weight: 400; color: var(--ta-cinza-500); }
+
+/* a barra dos passos da medicao, sem o Pagamento: os feitos (claro), o da vez (forte) e os que faltam */
+.ta .ta-med__passos { display: flex; gap: 3px; margin-top: 6px; height: 4px; }
+.ta .ta-med__passos i { width: 20px; height: 4px; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-200); }
+.ta .ta-med__passos i.ta-med__passo--feito { background: var(--ta-marca-claro); }
+.ta .ta-med__passos i.ta-med__passo--atual { background: var(--ta-marca); }
+
+/* o "Parada ha'": o ponto e a letra no tom que o servidor leu */
+.ta .ta-med__dias { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ta .ta-med__dias::before { content: ""; width: 8px; height: 8px; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-300); flex: none; }
+.ta .ta-med__dias--alerta { color: var(--ta-ambar-700); font-weight: 500; }
+.ta .ta-med__dias--alerta::before { background: var(--ta-ambar-500); }
+.ta .ta-med__dias--ruim { color: var(--ta-vermelho-700); font-weight: 600; }
+.ta .ta-med__dias--ruim::before { background: var(--ta-vermelho-600); }
+
+/* "Aguardando", na linha do faturamento e do orgao */
+.ta .ta-med__espera { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ta-texto-12); color: var(--ta-cinza-500); white-space: nowrap; }
+.ta .ta-med__espera .ta-i { width: 16px; height: 16px; }
+
+/* o aprovado com o selo da diferenca colado nele */
+.ta .ta-med__valor { display: flex; align-items: center; gap: 8px; }
+
+/* a linha recolhida das concluidas no mes */
+.ta .ta-med__tabela tr.ta-med__concl td { padding: 14px 24px; background: var(--ta-cinza-50); }
+.ta .ta-med__concl button { display: inline-flex; align-items: center; gap: 8px; padding: 0; font-size: var(--ta-texto-14); font-weight: 500; color: var(--ta-cinza-700); }
+.ta .ta-med__concl button:hover:not(:disabled) { color: var(--ta-cinza-800); }
+.ta .ta-med__concl button span { color: var(--ta-cinza-500); font-weight: 400; }
+.ta .ta-med__concl .ta-i { width: 18px; height: 18px; transition: transform 0.15s ease; }
+.ta .ta-med__concl button[aria-expanded="true"] .ta-i { transform: rotate(90deg); }
+
+@media (min-width: 640px) {
+  .ta .ta-med__cab { padding: 20px 24px; }
+}
+@media (min-width: 1400px) {
+  .ta .ta-med__cab { flex-direction: row; align-items: center; justify-content: space-between; }
+  .ta .ta-med__controles { flex-wrap: nowrap; }
+}
+
+/* ------------------------------------------------------------------ celular: um bloco por linha, sem rolagem de lado
+   O nome e a competencia em cima; o passo e o "Parada ha'" lado a lado; o pedido e o aprovado com o rotulo da coluna;
+   o botao embaixo. O cabecalho da tabela fica so' para quem ouve a tela. */
+@media (max-width: 767px) {
+  .ta .ta-med__tabela, .ta .ta-med__tabela tbody, .ta .ta-med__tabela tr, .ta .ta-med__tabela th, .ta .ta-med__tabela td { display: block; }
+  .ta .ta-med__tabela tbody[hidden] { display: none; }
+  .ta .ta-med__tabela thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ta .ta-med__tabela tbody tr:not(.ta-med__grupo):not(.ta-med__concl) {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; padding: 16px;
+  }
+  .ta .ta-med__tabela tbody tr > * { width: auto; height: auto; padding: 0; }
+  .ta .ta-med__tabela tbody th:first-child, .ta .ta-med__tabela tbody td:first-child { padding: 0; }
+  .ta .ta-med__tabela tbody tr > th[scope="row"] { grid-column: 1 / -1; }
+  .ta .ta-med__tabela td[data-rotulo]::before {
+    content: attr(data-rotulo); display: block; margin-bottom: 2px; font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; color: var(--ta-cinza-500);
+  }
+  .ta .ta-med__tabela td.ta-med__c-acao { grid-column: 1 / -1; width: auto; text-align: left; }
+  .ta .ta-med__tabela td.ta-med__c-acao:empty { display: none; }
+  .ta .ta-med__tabela tr.ta-med__grupo th { padding: 10px 16px; }
+  .ta .ta-med__grupo-nota { display: block; margin: 2px 0 0; text-transform: none; }
+  .ta .ta-med__tabela tr.ta-med__concl td { padding: 14px 16px; }
+  .ta .ta-med__concl button { flex-wrap: wrap; text-align: left; }
+  .ta .ta-med__valor { flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: reduce) { .ta .ta-med__concl .ta-i { transition: none; } }

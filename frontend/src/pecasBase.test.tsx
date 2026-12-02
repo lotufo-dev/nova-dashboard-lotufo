@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ describe("botão", () => {
     // o laranja da marca so' no icone do item ativo do menu (o simbolo o usa no proprio SVG; o foco do menu tem a variavel dele)
     const comMarca = [...regras.matchAll(/([^{}]+)\{[^}]*var\(--cor-marca\)[^}]*\}/g)].map(m => m[1].trim());
     expect(comMarca).toEqual(['.menu__item[aria-current="page"] .menu__icone']);
-    for (const f of ["index.css", "passos.css", "medicoes.css", "notas.css", "documentos.css", "inicio.css"])
+    for (const f of ["index.css", "passos.css", "medicoes.css", "notas.css", "documentos.css"])
       expect(ler(f), f).not.toContain("--cor-marca");
   });
 
@@ -97,5 +97,42 @@ describe("tabela, painel e variáveis", () => {
     expect(tokensCss).toMatch(/--largura-menu:\s*232px/);
     expect(tokensCss).toMatch(/--largura-menu-recolhido:\s*64px/);
     expect(regra(".pagina")).toMatch(/max-width:\s*var\(--pagina-largura-max\)/);
+  });
+});
+
+// Identidade TA (docs/adr/0019): a camada nova mora em ta-tokens.css e nas folhas `ta-*.css`, sob a raiz `.ta`. As regras
+// da fundacao antiga acima seguem como estao; aqui o que a TA impoe de si.
+const folhasTa = readdirSync(join(process.cwd(), "src")).filter(f => /^ta-.*\.css$/.test(f) && f !== "ta-tokens.css");
+const regrasTa = folhasTa.map(ler).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+const blocosTa = [...regrasTa.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(m => ({ seletor: m[1].trim(), corpo: m[2] }));
+
+describe("identidade TA", () => {
+  it("as variáveis da TA ficam fora de tokens.css, que não ganha outro :root (o recorte das peças depende do último)", () => {
+    expect(tokensCss).not.toContain("--ta-");
+    expect(ler("ta-tokens.css")).toMatch(/\n:root\s*\{/);
+  });
+
+  it("o laranja do logo só pinta o L do bloco da marca; o azul é a cor de ação e do item ativo, nunca de situação", () => {
+    expect(folhasTa).toContain("ta-casca.css");
+    const comLogo = blocosTa.filter(b => b.corpo.includes("--ta-logo")).map(b => b.seletor);
+    expect(comLogo).toEqual([".ta .ta-marca__simbolo"]);
+    for (const b of blocosTa.filter(b => /\.ta-selo/.test(b.seletor))) expect(b.corpo, b.seletor).not.toContain("--ta-marca");
+    // a fundação antiga não vaza para as folhas da TA; só a ilha da identidade antiga (`.ta-legado`, #925) volta a ela
+    expect(blocosTa.filter(b => b.corpo.includes("--cor-")).map(b => b.seletor)).toEqual([".ta .ta-legado"]);
+  });
+
+  it("dentro de .ta cada elemento que tokens.css pinta tem a regra de reposição", () => {
+    const seletores = blocosTa.flatMap(b => b.seletor.split(",").map(x => x.trim()));
+    // #925: cada reposição vale fora da ilha da identidade antiga (`:not(.ta-legado *)`), com a força de uma classe
+    const fora = (el: string, resto = "") => `.ta :where(${el}:not(.ta-legado *))${resto}`;
+    const repostos = [fora("button"), fora("button", ":hover:not(:disabled)"), fora("button", ":disabled"), fora("a"), fora("a", ":hover"),
+      fora("h1"), fora("h2"), fora("h3"), fora("p"), fora("table"), fora("code"), fora("input"), fora("input", ":hover"),
+      fora("input", ":focus-visible"), ".ta :focus-visible"];
+    for (const r of repostos) expect(seletores, r).toContain(r);
+    // o foco da TA é o contorno azul da marca de ação
+    expect(blocosTa.find(b => b.seletor === ".ta :focus-visible")?.corpo).toMatch(/outline:\s*2px solid var\(--ta-marca\)/);
+    // e cada elemento da lista é de fato pintado por tokens.css (a reposição não é sobra)
+    for (const el of ["button", "a", "h1", "table", "code", "input", "p"])
+      expect(regras, el).toMatch(new RegExp(`\\n${el}[,\\s{:]`));
   });
 });

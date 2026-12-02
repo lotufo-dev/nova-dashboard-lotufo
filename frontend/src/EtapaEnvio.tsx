@@ -24,6 +24,8 @@ import Falha from "./Falha";
 /** Os envios da lista de Notas a enviar que contem alguma destas medicoes, relidos a cada acao da pagina. */
 export function useEnvios(ids: number[]) {
   const [envios, setEnvios] = useState<Envio[] | null>(null);
+  // issue #925: os outros envios das mesmas obras, para o passo oferecer "Juntar neste e-mail" logo de saida
+  const [outros, setOutros] = useState<Envio[]>([]);
   const [erro, setErro] = useState("");
   const chave = ids.join(",");
   const alvo = useMemo(() => chave.split(",").filter(Boolean).map(Number), [chave]);
@@ -34,12 +36,15 @@ export function useEnvios(ids: number[]) {
     try {
       const l = await api<ListaEnvios>("/api/notas/a-enviar");
       if (minha !== leitura.current) return;
-      setEnvios(l.envios.filter(e => e.medicao_ids.some(id => alvo.includes(id))));
+      const daqui = l.envios.filter(e => e.medicao_ids.some(id => alvo.includes(id)));
+      const obras = new Set(daqui.map(e => e.contrato_id));
+      setEnvios(daqui);
+      setOutros(l.envios.filter(e => obras.has(e.contrato_id) && !daqui.includes(e)));
       setErro("");
     } catch (x) { if (minha === leitura.current) { setErro(mensagem(x)); setEnvios([]); } }
   }, [alvo]);
   useEffect(() => { void carregar(); }, [carregar]);
-  return { envios, erro, carregar };
+  return { envios, outros, erro, carregar };
 }
 
 function SeloDocs({ e }: { e: Envio }) {

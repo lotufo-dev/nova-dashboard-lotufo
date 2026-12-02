@@ -26,11 +26,11 @@ export type AbaObras = "contratantes" | "todas" | "andamento" | "qdop";
 // Abas da Administracao (NAVEGACAO.md › Administracao). A Saude e' a padrao e nao entra na URL.
 export type AbaAdmin = "saude" | "reconciliacao" | "usuarios" | "auditoria" | "pendencias";
 // Resumo das medicoes (#749): "/resumo-medicoes", com a competencia na busca (?mes=2026-09).
-// Medicoes (#805): tres vistas. A fila de trabalho e' a padrao e nao entra na URL ("/medicoes"); "/medicoes/quadro" (o
-// quadro do mes, #643) e "/medicoes/anteriores" (os meses anteriores que pedem acao). A competencia vai na busca
-// (?mes=2026-09). Os enderecos de antes ("/medicoes/iniciar", "/medicoes/em-andamento", as oito abas antigas e as telas
+// Medicoes (#805, #925): duas vistas. A fila (sem mes) e' a padrao e nao entra na URL ("/medicoes"); "/medicoes/quadro"
+// e' o quadro do mes (#643), com a competencia na busca (?mes=2026-09). "/medicoes/anteriores", de antes da fila sem mes,
+// abre a fila. Os enderecos de antes ("/medicoes/iniciar", "/medicoes/em-andamento", as oito abas antigas e as telas
 // Notas "/notas", "/notas/aguardando") abrem a fila.
-export type AbaMedicoes = "fila" | "quadro" | "anteriores";
+export type AbaMedicoes = "fila" | "quadro";
 
 // Abas da pagina da empresa em Documentos (#161). As Certidoes sao a padrao e nao entram na URL.
 export type AbaDocumentos = "certidoes" | "regularidade" | "garantia";
@@ -99,9 +99,9 @@ const ABAS_OBRAS: readonly AbaObras[] = ["contratantes", "todas", "andamento", "
 // As vistas de antes da #805: a Posicao era a tabela de todas as obras; o Resumo, os totais por contratante.
 const ABAS_OBRAS_ANTIGAS: Record<string, AbaObras> = { posicao: "todas", resumo: "contratantes" };
 const ABAS_ADMIN: readonly AbaAdmin[] = ["saude", "reconciliacao", "usuarios", "auditoria", "pendencias"];
-const ABAS_MEDICOES: readonly AbaMedicoes[] = ["fila", "quadro", "anteriores"];
+const ABAS_MEDICOES: readonly AbaMedicoes[] = ["fila", "quadro"];
 // Os enderecos de Medicoes de antes do quadro (#643): o link guardado em e-mail ou favorito abre a tela.
-const ABAS_MEDICOES_ANTIGAS: readonly string[] = ["iniciar", "em-andamento", "resumo", "sem-medicao", "planilha-gerada", "planilha-enviada", "boletim-recebido",
+const ABAS_MEDICOES_ANTIGAS: readonly string[] = ["anteriores", "iniciar", "em-andamento", "resumo", "sem-medicao", "planilha-gerada", "planilha-enviada", "boletim-recebido",
   "faturamento", "aguardando-nota", "enviar-nota", "aguardando-pagamento"];
 // Links antigos (e-mails, favoritos) continuam abrindo a secao que absorveu a aba.
 // A aba Notas saiu (mapa de 2026-09-28): as notas estao na medicao e na coluna Notas das medicoes da obra.
@@ -225,7 +225,8 @@ export function parseRota(pathname: string): Rota {
   if (a === "notas" && partes.length === 1) return { tela: "medicoes" };
   if (a === "notas" && partes.length === 2 && b === "aguardando") return { tela: "medicoes" };
   if (a === "notas" && partes.length === 3 && b === "envio" && ehId(c)) return { tela: "notas-envio", id: Number(c) };
-  // As vistas de Medicoes (#805): "/medicoes/quadro" e "/medicoes/anteriores"; a fila e' "/medicoes".
+  // As vistas de Medicoes (#805, #925): "/medicoes/quadro"; a fila e' "/medicoes", e "/medicoes/anteriores", que a fila
+  // sem mes engoliu, volta para ela.
   if (a === "medicoes" && partes.length === 2 && (ABAS_MEDICOES as readonly string[]).includes(b)) {
     return b === "fila" ? { tela: "medicoes" } : { tela: "medicoes", aba: b as AbaMedicoes };
   }

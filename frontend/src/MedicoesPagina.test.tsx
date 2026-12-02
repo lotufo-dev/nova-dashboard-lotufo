@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Anteriores, ComparadosDaLinha, FilaMedicoes, GrupoDoQuadro, LinhaDoQuadro, LinhaFila, PassoDoQuadro } from "./filaMedicoes";
 import type { Usuario } from "./Login";
+import { Concluidas, GruposDaFila, SemMedicaoNoMes } from "./MedicoesFila";
 import MedicoesPagina from "./MedicoesPagina";
 import type { Parada } from "./parada";
 import type { ObraResumo, SerieObra } from "./resumoMedicoes";
@@ -20,7 +21,8 @@ vi.mock("./PlanilhaCarta", async (original) => ({
   ),
 }));
 
-// Obras, medições e valores inventados. A resposta é a de GET /api/medicoes/fila (`fila_medicoes.fila`).
+// Obras, medições e valores inventados. A resposta é a de GET /api/medicoes/fila (`fila_medicoes.fila`). A lista de
+// Medições na identidade TA tem teste próprio (MedicoesLista.test.tsx).
 const usuario = { id: 1, nome: "Pessoa da Engenharia", email: "eng@exemplo.com.br", perfil: "admin" } as Usuario;
 
 const SERIE: SerieObra = { aberta_id: null, aberta_numero: null, aberta_passo: null, ultima: null, prevista_id: null, prevista_numero: null,
@@ -105,7 +107,7 @@ function responder(extra: (url: string, opcoes?: { method?: string }) => unknown
 const linhaDa = (tabela: HTMLElement, nome: string) => within(tabela).getByRole("link", { name: nome }).closest("tr") as HTMLElement;
 const texto = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s/g, " ");
 
-describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)", () => {
+describe("Medições: o quadro do mês e as peças da fila de trabalho (#805)", () => {
   // só a data é falsa (os timers reais seguem): a competência em trabalho é o mês anterior ao de hoje
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -114,26 +116,23 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); api.mockReset(); apiForm.mockReset(); });
 
-  it("abre na fila de trabalho da competência anterior ao mês corrente, com um painel por quem tem de agir", async () => {
+  it("abre o quadro da competência anterior ao mês corrente; as abas levam de volta à lista", async () => {
     responder();
     render(<MedicoesPagina usuario={usuario} />);
-    await screen.findByRole("table", { name: "Com a Lotufo" });
+    await screen.findByRole("table", { name: "Quadro do mês" });
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/fila?mes=2026-10");
     expect(screen.getByText("outubro de 2026")).toBeTruthy();
-    expect(screen.getAllByRole("heading", { level: 2 }).map(h => h.textContent).slice(1, 4)).toEqual(["Com a Lotufo", "Com o faturamento", "Com o órgão"]);
-    // as três vistas são endereços; a da vez leva aria-current, e os meses anteriores, a quantidade que pede ação
+    // as duas vistas são endereços (a fila sem mês engoliu os meses anteriores, #925); a do quadro leva aria-current
     const vistas = within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link");
-    expect(vistas.map(v => v.getAttribute("href"))).toEqual(["/medicoes", "/medicoes/quadro", "/medicoes/anteriores"]);
-    expect(vistas.map(v => v.getAttribute("aria-current"))).toEqual(["page", null, null]);
-    expect(texto(vistas[2])).toBe("Meses anteriores2, 2 medições pedem ação");
+    expect(vistas.map(v => v.getAttribute("href"))).toEqual(["/medicoes", "/medicoes/quadro"]);
+    expect(vistas.map(v => [texto(v), v.getAttribute("aria-current")])).toEqual([["Fila", null], ["Quadro do mês", "page"]]);
     // a base dos valores entra uma vez, no cabeçalho da página
     expect(screen.getByText("Competência · valor cheio")).toBeTruthy();
   });
 
-  it("a linha traz a obra, a medição, a barra de passos, o tempo parado, o pedido, o aprovado com a diferença e o botão do passo", async () => {
-    responder();
-    render(<MedicoesPagina usuario={usuario} />);
-    const tabela = await screen.findByRole("table", { name: "Com a Lotufo" });
+  it("a linha da fila traz a obra, a medição, a barra de passos, o tempo parado, o pedido, o aprovado com a diferença e o botão do passo", () => {
+    render(<GruposDaFila grupos={FILA.grupos} limites={FILA.limites} opera />);
+    const tabela = screen.getByRole("table", { name: "Com a Lotufo" });
     expect(within(tabela).getAllByRole("columnheader").map(c => c.textContent)).toEqual(["Obra", "Passo", "Parada há", "Pedido", "Aprovado", "Próximo passo"]);
     // a ordem é a do servidor: a mais parada primeiro
     expect(within(tabela).getAllByRole("row").slice(1).map(r => r.querySelector(".medicoes__obra")?.textContent)).toEqual(["Estações Alfa", "Corredor Beta"]);
@@ -161,10 +160,9 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
       .toBe("/obras/13/medicoes/130#passo-5");
   });
 
-  it("com o faturamento e com o órgão o botão é Abrir; o pagamento diz o prazo do órgão, e o aprovado acima do pedido sai escrito", async () => {
-    responder();
-    render(<MedicoesPagina usuario={usuario} />);
-    const faturamento = await screen.findByRole("table", { name: "Com o faturamento" });
+  it("com o faturamento e com o órgão o botão é Abrir; o pagamento diz o prazo do órgão, e o aprovado acima do pedido sai escrito", () => {
+    render(<GruposDaFila grupos={FILA.grupos} limites={FILA.limites} opera />);
+    const faturamento = screen.getByRole("table", { name: "Com o faturamento" });
     const zeta = linhaDa(faturamento, "Complexo Zeta");
     expect(within(zeta).getAllByRole("cell")[0].querySelectorAll(".barra-passos__passo")).toHaveLength(5);
     expect(texto(within(zeta).getAllByRole("cell")[1])).toBe("hoje");
@@ -181,26 +179,9 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
     expect([texto(delta[1]), texto(delta[3])]).toEqual(["—", "—"]);
   });
 
-  it("a faixa de números: com quem está, concluídas, sem medição e o aprovado do mês com o corte", async () => {
-    responder();
-    render(<MedicoesPagina usuario={usuario} />);
-    const faixa = (await screen.findByLabelText("Números de outubro")) as HTMLElement;
-    const numero = (rotulo: string) => texto(within(faixa).getByText(rotulo).closest(".fila-numero"));
-    expect(numero("Com a Lotufo")).toBe("Com a Lotufo21 há 10+ dias úteis1 há 10 dias úteis ou mais");
-    expect(numero("Com o faturamento")).toBe("Com o faturamento1");
-    expect(numero("Com o órgão")).toBe("Com o órgão21 além do prazo do órgão");
-    expect(numero("Concluídas no mês")).toBe("Concluídas no mês1");
-    expect(numero("Sem medição")).toBe("Sem medição2");
-    const aprovado = within(faixa).getByText("Aprovado em outubro").closest(".fila-numero") as HTMLElement;
-    expect(texto(aprovado)).toMatch(/19\.870\.001,00/);
-    expect(aprovado.querySelector(".diferenca")?.className).toBe("diferenca diferenca--leve");
-    expect(aprovado.querySelector(".marca-etapa__cor--boletim")).not.toBeNull();
-  });
-
-  it("embaixo da fila: as concluídas no mês e as obras sem medição, com o Iniciar", async () => {
-    responder();
-    render(<MedicoesPagina usuario={usuario} />);
-    const concluidas = (await screen.findByRole("heading", { name: "Concluídas no mês" })).closest("section") as HTMLElement;
+  it("as concluídas no mês e as obras sem medição, com o Iniciar", () => {
+    render(<><Concluidas d={FILA} /><SemMedicaoNoMes obras={FILA.sem_medicao} mes={FILA.mes} podeIniciar aoIniciar={() => undefined} /></>);
+    const concluidas = screen.getByRole("heading", { name: "Concluídas no mês" }).closest("section") as HTMLElement;
     expect(within(concluidas).getByRole("link", { name: "Ponte Ni · 7ª Medição" }).getAttribute("href")).toBe("/obras/30/medicoes/300");
     expect(texto(concluidas)).toContain("recebida em 10/11");
     const sem = screen.getByRole("heading", { name: "Sem medição em outubro" }).closest("section") as HTMLElement;
@@ -224,14 +205,14 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
     responder(url => url.startsWith("/api/medicoes/fila")
       ? { ...FILA, mes: url.split("mes=")[1], obras: [obra({ contrato_id: 1, obra: "Cinco Bairros", proxima: 3, proxima_tipo: "projeto" })] } : undefined);
     render(<MedicoesPagina usuario={usuario} />);
-    await screen.findByRole("table", { name: "Com a Lotufo" });
+    await screen.findByRole("table", { name: "Quadro do mês" });
     fireEvent.click(screen.getByRole("button", { name: "Mês anterior" }));
     expect(screen.getByText("setembro de 2026")).toBeTruthy();
     await waitFor(() => expect(api.mock.calls.map(c => c[0])).toContain("/api/medicoes/fila?mes=2026-09"));
     expect(window.location.search).toBe("?mes=2026-09");
     // as vistas levam a competência escolhida
     await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link").map(v => v.getAttribute("href")))
-      .toEqual(["/medicoes?mes=2026-09", "/medicoes/quadro?mes=2026-09", "/medicoes/anteriores?mes=2026-09"]));
+      .toEqual(["/medicoes?mes=2026-09", "/medicoes/quadro?mes=2026-09"]));
     await waitFor(() => expect(document.querySelector(".medicoes")?.getAttribute("aria-busy")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Iniciar a medição de Cinco Bairros" }));
     const janela = await screen.findByRole("dialog");
@@ -246,7 +227,7 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
   it("a competência pedida na URL (?mes=) é a que a tela abre", async () => {
     responder();
     render(<MedicoesPagina usuario={usuario} busca={{ mes: "2026-08" }} />);
-    await screen.findByRole("table", { name: "Com a Lotufo" });
+    await screen.findByRole("table", { name: "Quadro do mês" });
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/fila?mes=2026-08");
     expect(screen.getByText("agosto de 2026")).toBeTruthy();
   });
@@ -266,31 +247,26 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
     expect(JSON.parse((chamada![1] as { body: string }).body)).toEqual({ numero: 24, tipo: "execucao", competencia: "2026-10" });
   });
 
-  it("Fechar a janela tira o formulário e a fila continua", async () => {
+  it("Fechar a janela tira o formulário e o quadro continua", async () => {
     responder();
     render(<MedicoesPagina usuario={usuario} />);
     fireEvent.click(await screen.findByRole("button", { name: "Iniciar a medição de Cinco Bairros" }));
     const janela = await screen.findByRole("dialog");
     fireEvent.click(within(janela).getByRole("button", { name: "Fechar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByRole("table", { name: "Com a Lotufo" })).toBeTruthy();
-  });
-
-  it("sem medição em andamento na competência: uma linha curta, e os blocos de baixo continuam", async () => {
-    responder(url => url.startsWith("/api/medicoes/fila") ? { ...FILA, grupos: [] } : undefined);
-    render(<MedicoesPagina usuario={usuario} />);
-    expect(await screen.findByText("Nenhuma medição em andamento em outubro.")).toBeTruthy();
-    expect(screen.queryByRole("table")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Sem medição em outubro" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Quadro do mês" })).toBeTruthy();
   });
 
   it("quem só consulta vê a fila sem botão de escrita: Abrir em toda linha e nenhum Iniciar", async () => {
-    responder();
-    render(<MedicoesPagina usuario={{ ...usuario, perfil: "diretoria" }} />);
-    const tabela = await screen.findByRole("table", { name: "Com a Lotufo" });
+    const { unmount } = render(<GruposDaFila grupos={FILA.grupos} limites={FILA.limites} opera={false} />);
+    const tabela = screen.getByRole("table", { name: "Com a Lotufo" });
     const abrir = within(tabela).getByRole("link", { name: "Abrir: 8ª Medição de Estações Alfa" });
     expect(abrir.className).toBe("btn btn--pequeno");
     expect(within(tabela).queryByRole("link", { name: /Gerar espelho/ })).toBeNull();
+    unmount();
+    responder();
+    render(<MedicoesPagina usuario={{ ...usuario, perfil: "diretoria" }} />);
+    await screen.findByRole("table", { name: "Quadro do mês" });
     expect(screen.queryByRole("button", { name: /Iniciar/ })).toBeNull();
     expect(screen.getByRole("heading", { name: "Sem medição em outubro" }).closest("section")?.textContent).toContain("Cinco Bairros");
   });
@@ -304,7 +280,7 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
   describe("Quadro do mês (#643)", () => {
     it("uma linha por obra e uma coluna por passo, agrupadas por contratante sob o cabeçalho com o pedido, o aprovado e o corte", async () => {
       responder();
-      render(<MedicoesPagina usuario={usuario} aba="quadro" />);
+      render(<MedicoesPagina usuario={usuario} />);
       const tabela = await screen.findByRole("table", { name: "Quadro do mês" });
       expect(within(tabela).getAllByRole("columnheader").map(c => c.textContent)).toEqual(["Obra", ...NOMES, "Pedido", "Aprovado"]);
       const grupos = [...tabela.querySelectorAll("tr.quadro__grupo")] as HTMLElement[];
@@ -322,7 +298,7 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
 
     it("o passo feito mostra a data, o da vez é o link com o selo do tempo parado e os dias, e o que falta fica a fazer", async () => {
       responder();
-      render(<MedicoesPagina usuario={usuario} aba="quadro" />);
+      render(<MedicoesPagina usuario={usuario} />);
       const tabela = await screen.findByRole("table", { name: "Quadro do mês" });
       const celulas = within(linhaDa(tabela, "Estações Alfa")).getAllByRole("cell");
       expect(celulas[0].textContent).toContain("01/11");
@@ -354,7 +330,7 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
       const comSiga = noQuadro(DELTA, { passos: noQuadro(DELTA).passos.map(p => p.numero === 2 ? { ...p, siga } : p) });
       responder(url => url.startsWith("/api/medicoes/fila")
         ? { ...FILA, quadro: [{ ...QUADRO[0], linhas: [comSiga] }] } : undefined);
-      render(<MedicoesPagina usuario={usuario} aba="quadro" />);
+      render(<MedicoesPagina usuario={usuario} />);
       const tabela = await screen.findByRole("table", { name: "Quadro do mês" });
       const posicao = within(linhaDa(tabela, "Rodovia Delta")).getAllByRole("cell")[1].querySelector(".quadro__siga") as HTMLElement;
       expect(posicao.textContent).toBe("No SIGA: SUPE sem movimentação há 5 dias úteis");
@@ -363,7 +339,7 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
 
     it("as obras sem medição saem da matriz e ficam no bloco de baixo, com o Iniciar", async () => {
       responder();
-      render(<MedicoesPagina usuario={usuario} aba="quadro" />);
+      render(<MedicoesPagina usuario={usuario} />);
       await screen.findByRole("table", { name: "Quadro do mês" });
       const sem = screen.getByRole("heading", { name: "Sem medição em outubro" }).closest("section") as HTMLElement;
       fireEvent.click(within(sem).getByRole("button", { name: "Iniciar a medição de Cinco Bairros" }));
@@ -372,7 +348,7 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
 
     it("o quadro cabe a 1024 px: tabela de largura fixa, sem caixa de rolagem; no celular a célula leva o nome do passo", async () => {
       responder();
-      render(<MedicoesPagina usuario={usuario} aba="quadro" />);
+      render(<MedicoesPagina usuario={usuario} />);
       const tabela = await screen.findByRole("table", { name: "Quadro do mês" });
       expect(tabela.className).toContain("quadro__tabela");
       expect(tabela.closest(".tabela-wrap")).toBeNull();
@@ -382,53 +358,9 @@ describe("Medições: fila de trabalho, quadro do mês e meses anteriores (#805)
 
     it("sem medição na competência: uma linha curta no lugar da tabela", async () => {
       responder(url => url.startsWith("/api/medicoes/fila") ? { ...FILA, quadro: [] } : undefined);
-      render(<MedicoesPagina usuario={usuario} aba="quadro" />);
+      render(<MedicoesPagina usuario={usuario} />);
       expect(await screen.findByText("Nenhuma medição na competência.")).toBeTruthy();
       expect(screen.queryByRole("table", { name: "Quadro do mês" })).toBeNull();
-    });
-  });
-
-  describe("Meses anteriores", () => {
-    it("só o que pede ação, nos painéis de quem tem de agir, com a competência, o valor e o tempo parado", async () => {
-      responder();
-      render(<MedicoesPagina usuario={usuario} aba="anteriores" />);
-      const lotufo = await screen.findByRole("table", { name: "Com a Lotufo" });
-      const epsilon = linhaDa(lotufo, "MT Épsilon");
-      expect(texto(epsilon.querySelector(".fila__medicao"))).toBe("29ª Medição · 09/2026 · SINFRA · SUEF II");
-      const celulas = within(epsilon).getAllByRole("cell");
-      expect(texto(celulas[1])).toBe("19 dias úteis");
-      expect(texto(celulas[2])).toMatch(/1\.510\.000,00/);
-      expect(within(epsilon).getByRole("link", { name: "Enviar a nota: 29ª Medição de MT Épsilon" }).getAttribute("href")).toBe("/obras/21/medicoes/210#passo-5");
-      expect(within(screen.getByRole("table", { name: "Com o órgão" })).getByRole("link", { name: "Rodovia Capa" })).toBeTruthy();
-      expect(screen.queryByRole("table", { name: "Com o faturamento" })).toBeNull();
-      expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link").map(v => v.getAttribute("aria-current")))
-        .toEqual([null, null, "page"]);
-    });
-
-    it("o que só espera pagamento e o que é de antes de 2025 viram uma linha, com o link para a página Em aberto (#816)", async () => {
-      responder();
-      render(<MedicoesPagina usuario={usuario} aba="anteriores" />);
-      await screen.findByRole("table", { name: "Com a Lotufo" });
-      const resumo = document.querySelector(".fila-resumo") as HTMLElement;
-      expect(texto(resumo)).toBe("17 medições esperam pagamento · 4 medições abertas de antes de 2025Ver na página Em aberto");
-      expect(within(resumo).getByRole("link", { name: "Ver na página Em aberto" }).getAttribute("href")).toBe("/a-receber");
-      expect(within(resumo).queryByRole("link", { name: /Fechamento/ })).toBeNull();
-    });
-
-    it("nada pede ação: uma linha curta; sem nada esperando pagamento, a linha de resumo não aparece", async () => {
-      responder(url => url.startsWith("/api/medicoes/fila")
-        ? { ...FILA, anteriores: { linhas: [], esperam_pagamento: 1, antes_do_ano_inicial: 0, ano_inicial: "2025" } } : undefined);
-      const { unmount } = render(<MedicoesPagina usuario={usuario} aba="anteriores" />);
-      expect(await screen.findByText("Nenhuma medição de meses anteriores pede ação.")).toBeTruthy();
-      expect(texto(document.querySelector(".fila-resumo"))).toBe("1 medição espera pagamentoVer na página Em aberto");
-      // sem contagem, a aba não leva o contador
-      expect(texto(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link")[2])).toBe("Meses anteriores");
-      unmount();
-      responder(url => url.startsWith("/api/medicoes/fila")
-        ? { ...FILA, anteriores: { linhas: [], esperam_pagamento: 0, antes_do_ano_inicial: 0, ano_inicial: "2025" } } : undefined);
-      render(<MedicoesPagina usuario={usuario} aba="anteriores" />);
-      await screen.findByText("Nenhuma medição de meses anteriores pede ação.");
-      expect(document.querySelector(".fila-resumo")).toBeNull();
     });
   });
 });

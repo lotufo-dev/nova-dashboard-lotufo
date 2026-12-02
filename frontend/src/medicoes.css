@@ -99,21 +99,6 @@
 /* as vistas: abas com endereco proprio; a quantidade dos meses anteriores que pedem acao vai no contador */
 .medicoes__vistas .aba { gap: var(--espaco-pp); }
 
-/* a faixa de numeros: rotulo, numero e, embaixo, o que chama atencao (o selo do tempo parado, a diferenca) */
-.fila-numeros {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1.3fr)) minmax(0, 0.9fr) minmax(0, 0.8fr) minmax(0, 1.5fr);
-  gap: var(--espaco-m) var(--espaco-g); margin: 0;
-}
-.fila-numero { min-width: 0; }
-.fila-numero dt { color: var(--cor-texto-secundario); font-size: var(--texto-meta); }
-.fila-numero dd {
-  margin: 0; white-space: nowrap;
-  font-family: var(--fonte-numero); font-stretch: var(--largura-numero); font-weight: var(--peso-numero);
-  font-variant-numeric: tabular-nums lining-nums; font-size: var(--texto-valor-menor); line-height: var(--entrelinha-numero);
-}
-.fila-numero dd.fila-numero__apoio { margin-top: var(--espaco-mini); white-space: normal; font-size: var(--texto-mini); line-height: var(--entrelinha-titulo); }
-.fila-numero__apoio:empty { display: none; }
-
 /* o grupo de quem tem de agir: um painel com o cabecalho de grupo forte e a tabela dentro */
 .fila-grupo { min-width: 0; border: var(--borda-painel); background: var(--cor-superficie); box-shadow: var(--sombra-painel); }
 .fila-grupo__cabeca {
@@ -160,11 +145,6 @@
 .fila-lista__item:first-child { border-top: 0; }
 .fila-lista__feita { display: inline-flex; align-items: center; gap: var(--espaco-pp); min-width: 0; }
 .fila-lista__apoio { color: var(--cor-texto-secundario); font-size: var(--texto-mini); white-space: nowrap; }
-/* meses anteriores: o que so' espera pagamento vira uma linha, com o link para o Fechamento */
-.fila-resumo {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--espaco-mini) var(--espaco-m); margin: 0; max-width: none;
-  border-top: var(--regua-secao); padding-top: var(--regua-secao-respiro); font-size: var(--texto-meta);
-}
 
 /* faixa media: letra de apoio nos passos e nos valores, para as nove colunas caberem */
 @container medicoes-pagina (max-width: 900px) {
@@ -182,8 +162,7 @@
   .medicoes .quadro__tabela .col-num { padding-left: var(--espaco-traco); padding-right: var(--espaco-traco); font-size: var(--texto-mini); }
   .medicoes .quadro__tabela td.col-num:last-child, .medicoes .quadro__tabela th.col-num:last-child { padding-right: var(--espaco-p); }
   .quadro__passo .selo { padding-left: var(--espaco-mini); padding-right: var(--espaco-mini); font-size: var(--texto-mini); }
-  /* #805: os numeros em 3 + 3; a tabela da fila com as colunas mais juntas e os valores na letra de apoio */
-  .fila-numeros { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* #805: a tabela da fila com as colunas mais juntas e os valores na letra de apoio */
   .fila-grupo__cabeca, .fila-lista { padding-left: var(--espaco-m); padding-right: var(--espaco-m); }
   .medicoes .fila__tabela th, .medicoes .fila__tabela td { padding-left: var(--espaco-mini); padding-right: var(--espaco-mini); }
   .medicoes .fila__tabela .col-num { font-size: var(--texto-mini); }
@@ -221,11 +200,7 @@
   .quadro__siga-setor { display: inline; overflow-wrap: normal; }
   .quadro__siga-tempo { margin-top: 0; align-items: center; }
   .medicoes .tabela tbody td.quadro__acao { justify-content: flex-end; padding-top: var(--espaco-pp); }
-  /* #805: os numeros viram lista (rotulo a' esquerda, numero a' direita, o destaque embaixo) e os blocos descem */
-  .fila-numeros { grid-template-columns: minmax(0, 1fr); gap: var(--espaco-pp); }
-  .fila-numero { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--espaco-m); }
-  .fila-numero dd { font-size: var(--texto-corpo); }
-  .fila-numero dd.fila-numero__apoio { flex-basis: 100%; margin-top: 0; text-align: right; }
+  /* #805: os blocos de baixo descem */
   .fila-blocos { grid-template-columns: minmax(0, 1fr); }
   /* as tres vistas cabem em duas linhas: a faixa de abas quebra em vez de rolar de lado */
   .medicoes .medicoes__vistas { flex-wrap: wrap; overflow-x: visible; }

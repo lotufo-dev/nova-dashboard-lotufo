@@ -1,0 +1,136 @@
+/* A INICIO NA IDENTIDADE TA (Inicio.tsx, GraficosTa.tsx): medidas do prototipo aprovado
+   (prototipos/inicio-tailadmin/index.html) e, nos graficos, da geometria medida nele a 1440 e a 390 px. Toda classe leva
+   `ta-` e vale so' sob a raiz `.ta`; cor, familia, tamanho de letra e raio vem so' de `ta-tokens.css`. As pecas que outra
+   tela tambem usa (cartao, selo, abas, tabela, botao, menu) moram em `ta-pecas.css`, que entra ANTES desta folha: o que
+   aqui muda uma peca (`.ta-cartao--tabela`, `.ta-venc`) vence por vir depois. */
+
+/* ------------------------------------------------------------------ grade */
+.ta .ta-inicio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.ta .ta-esq { display: grid; gap: 24px; min-width: 0; align-content: start; }
+.ta .ta-metricas { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.ta .ta-sub { margin: 4px 0 0; color: var(--ta-cinza-500); font-size: var(--ta-texto-14); line-height: 20px; }
+.ta .ta-inicio--espera { display: block; }
+
+/* ------------------------------------------------------------------ cartoes do alto */
+.ta .ta-metrica__icone { width: 48px; height: 48px; border-radius: var(--ta-raio-12); background: var(--ta-cinza-100); color: var(--ta-cinza-800); display: grid; place-items: center; }
+.ta .ta-metrica__linha { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.ta .ta-metrica__rotulo { font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.ta .ta-metrica__valor { margin: 8px 0 0; font-size: var(--ta-texto-18); line-height: 28px; font-weight: 700; color: var(--ta-cinza-800); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* numero que e' porta: sem sublinhado em repouso, com ele ao passar o mouse e ao receber o foco */
+.ta .ta-porta:hover, .ta .ta-porta:focus-visible { text-decoration: underline; }
+
+/* ------------------------------------------------------------------ cartao de grafico e menus */
+.ta .ta-cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ta .ta-cab--topo { align-items: flex-start; }
+
+/* ------------------------------------------------------------------ graficos (GraficosTa.tsx) */
+.ta .ta-grafico { position: relative; margin-bottom: 15px; }
+.ta .ta-grafico svg { display: block; overflow: visible; }
+.ta .ta-grafico text { font-family: var(--ta-fonte); font-size: var(--ta-texto-12); font-weight: 400; }
+.ta .ta-g-grade { stroke: var(--ta-cinza-100); stroke-width: 1; }
+.ta .ta-g-barra-topo { stop-color: var(--ta-marca-topo); }
+.ta .ta-g-barra-base { stop-color: var(--ta-marca); }
+.ta .ta-g-eixo { fill: var(--ta-cinza-500); }
+.ta .ta-g-rotulo, .ta .ta-g-eixo--escuro { fill: var(--ta-cinza-700); }
+.ta .ta-g-alvo { fill: transparent; cursor: default; }
+.ta .ta-g-trilha { fill: none; stroke: var(--ta-cinza-200); stroke-opacity: 0.85; stroke-linecap: round; }
+.ta .ta-g-arco { fill: none; stroke-linecap: round; }
+.ta .ta-g-arco-ini { stop-color: var(--ta-marca-claro); }
+.ta .ta-g-arco-fim { stop-color: var(--ta-marca); }
+.ta .ta-grafico text.ta-g-valor { fill: var(--ta-cinza-800); font-size: var(--ta-texto-36); font-weight: 600; }
+.ta .ta-g-area-topo--medido { stop-color: var(--ta-marca); stop-opacity: 0.3; }
+.ta .ta-g-area-topo--protocolado { stop-color: var(--ta-marca-claro); stop-opacity: 0.3; }
+.ta .ta-g-linha { fill: none; stroke-width: 2; }
+.ta .ta-g-linha--medido { stroke: var(--ta-marca); }
+.ta .ta-g-linha--protocolado { stroke: var(--ta-marca-claro); }
+.ta .ta-g-guia-topo { stop-color: var(--ta-branco); }
+.ta .ta-g-guia-base { stop-color: var(--ta-marca-claro); }
+.ta .ta-g-marca { stroke: var(--ta-branco); stroke-width: 2; pointer-events: none; }
+.ta .ta-g-marca--medido { fill: var(--ta-marca); }
+.ta .ta-g-marca--protocolado { fill: var(--ta-marca-claro); }
+
+/* a dica: decoracao, o dado esta' na tabela so' para leitor de tela */
+.ta .ta-dica {
+  position: absolute; z-index: 10; pointer-events: none; padding: 10px 12px; box-sizing: border-box; white-space: nowrap;
+  background: var(--ta-branco); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-8); box-shadow: var(--ta-sombra-sm);
+  font-size: var(--ta-texto-12); line-height: 18px; color: var(--ta-cinza-800);
+}
+.ta .ta-dica--esquerda { transform: translateX(-100%); }
+.ta .ta-dica__titulo { margin: 0 0 4px; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); }
+.ta .ta-dica__linha { display: flex; align-items: center; gap: 6px; }
+.ta .ta-dica__linha b { font-weight: 500; margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
+.ta .ta-dica__ponto { display: inline-block; width: 6px; height: 6px; border-radius: var(--ta-raio-redondo); flex: none; }
+.ta .ta-dica__ponto--medido { background: var(--ta-marca); }
+.ta .ta-dica__ponto--protocolado { background: var(--ta-marca-claro); }
+
+/* ------------------------------------------------------------------ arco, como o "Monthly Target" */
+.ta .ta-alvo { background: var(--ta-cinza-100); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-16); min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
+.ta .ta-alvo__cima { background: var(--ta-branco); border-radius: var(--ta-raio-16); padding: 20px; flex: 1; display: flex; flex-direction: column; }
+.ta .ta-arco { position: relative; margin: auto 0; height: 180px; }
+.ta .ta-arco .ta-grafico { margin-bottom: 0; }
+.ta .ta-arco__selo {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); border-radius: var(--ta-raio-pilula); background: var(--ta-verde-50); color: var(--ta-verde-600);
+  padding: 4px 12px; font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.ta .ta-tres { display: flex; align-items: center; justify-content: center; gap: 20px; padding: 14px 24px; margin: 0; }
+.ta .ta-tres div { min-width: 0; }
+.ta .ta-tres dt { margin-bottom: 4px; text-align: center; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); white-space: nowrap; }
+.ta .ta-tres dd { margin: 0; text-align: center; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 600; color: var(--ta-cinza-800); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ta .ta-tres__fio { width: 1px; height: 28px; background: var(--ta-cinza-200); flex: none; }
+
+/* ------------------------------------------------------------------ 12 competencias, como o "Statistics" */
+.ta .ta-linha-cab { display: flex; flex-direction: column; gap: 20px; margin-bottom: 24px; }
+.ta .ta-linha-fim { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ta .ta-legenda { display: flex; gap: 16px; font-size: var(--ta-texto-12); color: var(--ta-cinza-500); }
+.ta .ta-legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.ta .ta-legenda i { width: 8px; height: 8px; }
+
+/* ------------------------------------------------------------------ tabela, como a "Recent Orders" */
+.ta .ta-cartao--tabela { padding: 16px 16px 12px; }
+.ta .ta-tabela-cab { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.ta .ta-botoes { display: flex; align-items: center; gap: 12px; }
+.ta .ta-venc th { padding: 12px 0; border-block: 1px solid var(--ta-cinza-100); }
+.ta .ta-venc td { padding: 12px 0; border-bottom: 1px solid var(--ta-cinza-100); color: var(--ta-cinza-500); }
+.ta .ta-venc tr:last-child td { border-bottom: 0; }
+.ta .ta-venc__oque { font-weight: 500; color: var(--ta-cinza-800); }
+.ta a.ta-venc__oque:hover { text-decoration: underline; }
+.ta .ta-venc__detalhe { display: block; font-size: var(--ta-texto-12); line-height: 16px; margin-top: 6px; color: var(--ta-cinza-500); }
+.ta .ta-venc__data { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ta .ta-venc__so-celular { display: none; }
+
+@media (max-width: 639px) {
+  .ta .ta-venc thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ta .ta-venc, .ta .ta-venc tbody { display: block; }
+  .ta .ta-venc tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 0; border-bottom: 1px solid var(--ta-cinza-100); }
+  .ta .ta-venc tr:first-child { border-top: 1px solid var(--ta-cinza-100); }
+  .ta .ta-venc tr:last-child { border-bottom: 0; }
+  .ta .ta-venc td { display: block; padding: 0; border: 0; }
+  .ta .ta-venc td.ta-venc__obra, .ta .ta-venc td.ta-venc__orgao { display: none; }
+  .ta .ta-venc td.ta-venc__oque-celula { grid-column: 1; grid-row: 1 / span 2; }
+  .ta .ta-venc td.ta-venc__prazo { grid-column: 2; grid-row: 1; text-align: right; }
+  .ta .ta-venc td.ta-venc__data { grid-column: 2; grid-row: 2; text-align: right; font-size: var(--ta-texto-12); }
+  .ta .ta-venc .ta-venc__so-celular { display: block; }
+  .ta .ta-venc .ta-venc__detalhe { margin-top: 0; }
+  .ta .ta-botoes .ta-menu__lista { right: auto; left: 0; }
+}
+@media (min-width: 640px) {
+  .ta .ta-metricas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ta .ta-cartao--grafico { padding: 24px 24px 20px; overflow: visible; }
+  .ta .ta-cartao--tabela { padding: 16px 24px 12px; }
+  .ta .ta-alvo .ta-alvo__cima { padding: 24px; }
+  .ta .ta-tres { gap: 32px; padding-block: 20px; }
+  .ta .ta-tres dt { font-size: var(--ta-texto-14); line-height: 20px; }
+  .ta .ta-tres dd { font-size: var(--ta-texto-18); line-height: 28px; }
+  .ta .ta-linha-cab { flex-direction: row; align-items: center; justify-content: space-between; }
+  .ta .ta-tabela-cab { flex-direction: row; align-items: center; justify-content: space-between; }
+  .ta .ta-venc td { height: 75px; box-sizing: border-box; }
+}
+@media (min-width: 768px) {
+  .ta .ta-inicio, .ta .ta-metricas { gap: 24px; }
+}
+@media (min-width: 1280px) {
+  .ta .ta-inicio { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    .ta .ta-esq { grid-column: span 7; }
+  .ta .ta-alvo { grid-column: span 5; }
+  .ta .ta-largo { grid-column: 1 / -1; }
+}

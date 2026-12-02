@@ -43,6 +43,13 @@ JUSTIFICATIVA_SEM_APOSTILAMENTO = ("Sem apostilamento que cubra a competência d
 NOTA_DIVERGENTE = "nota_divergente"
 JUSTIFICATIVA_NOTA_DIVERGENTE = ("A nota diverge do espelho: escreva o motivo do envio, com pelo menos "
                                  f"{MIN_JUSTIFICATIVA} caracteres")
+# Issue #925 (decisao do dono de 01/12/2026, inverte a #213 no envio da nota): documento faltando trava o "Enviar"; a
+# saida e' "Enviar sem ela, com justificativa". O servidor exige a justificativa escrita, alem da confirmacao da lista,
+# e a grava na auditoria na transacao da reserva, antes do e-mail. Vale so' onde quem chama pede (`justificar_faltas`):
+# o envio da nota (notas_envio.enviar); o protocolo da planilha/carta segue a #213.
+ETAPAS_DA_NOTA = ("nota", "unico")       # o envio da nota ao orgao (notas_envio._etapa)
+JUSTIFICATIVA_FALTA = ("Falta documento neste envio: escreva a justificativa do envio sem ele, com pelo menos "
+                       f"{MIN_JUSTIFICATIVA} caracteres")
 APOSTILAMENTO_MUDOU = ("O apostilamento do reajuste mudou depois da montagem: monte o pacote de novo (e assine de novo, "
                        "se já tinha assinado)")
 # Rodada 2 da PR #435: a frase do termo nunca fica no texto editavel. O texto da carta (o padrao, o gravado e o editado)
@@ -790,11 +797,11 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
             for irma in _irmas_fora(conn, p, ms):
                 if irma["separado"]:
                     msg = (f"{titulo(irma)} (mesma competência) está em outro envio separado: na SINFRA e na Pref. VG "
-                           "medição e reajuste vão no mesmo e-mail — junte pela opção 'Juntar outra nota desta obra' "
-                           "(o outro rascunho é descartado) ou confirme o envio sem ela")
+                           "medição e reajuste vão no mesmo e-mail — junte as duas notas neste e-mail "
+                           "(o outro rascunho é descartado) ou envie sem ela, com justificativa")
                 else:
                     msg = (f"{titulo(irma)} (mesma competência) está com nota emitida e não vai neste e-mail: junte "
-                           "pela opção 'Juntar outra nota desta obra' ou confirme o envio sem ela")
+                           "as duas notas neste e-mail ou envie sem ela, com justificativa")
                 out.append({"codigo": "irma_fora", "medicao_id": irma["id"], "mensagem": msg})
     if "certidoes" in e.partes or "certidoes_zip" in e.soltos or "regularidade" in e.soltos:
         ck = checklist.pronto_para_protocolar(conn, c["id"], p["natureza"])
@@ -1302,10 +1309,13 @@ def exige_justificativa(pend: list[dict]) -> bool:
     return any(x["codigo"] in (SEM_APOSTILAMENTO, NOTA_DIVERGENTE) for x in pend)
 
 
-def _conferir_justificativa(pend: list[dict], justificativa: str | None) -> None:
-    if exige_justificativa(pend) and len((justificativa or "").strip()) < MIN_JUSTIFICATIVA:
-        raise ValueError(JUSTIFICATIVA_NOTA_DIVERGENTE if any(x["codigo"] == NOTA_DIVERGENTE for x in pend)
-                         else JUSTIFICATIVA_SEM_APOSTILAMENTO)
+def _conferir_justificativa(pend: list[dict], justificativa: str | None, faltas: bool = False) -> None:
+    """Issue #278/#562: o motivo escrito do reajuste sem apostilamento e da nota divergente. `faltas` (issue #925): todo
+    item faltando pede a justificativa (o envio da nota)."""
+    if not (exige_justificativa(pend) or (faltas and pend)) or len((justificativa or "").strip()) >= MIN_JUSTIFICATIVA:
+        return
+    raise ValueError(JUSTIFICATIVA_NOTA_DIVERGENTE if any(x["codigo"] == NOTA_DIVERGENTE for x in pend)
+                     else JUSTIFICATIVA_SEM_APOSTILAMENTO if exige_justificativa(pend) else JUSTIFICATIVA_FALTA)
 
 
 def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
@@ -1348,6 +1358,8 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
             "corpo": corpo, "links": por_link,
             "anexos": [{"nome": n, "tamanho": len(b), "origem": o} for n, b, o in anexos], "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend, "exige_justificativa": exige_justificativa(pend),
+            # issue #925: no envio da nota, o que falta pede a justificativa escrita (protocolo.enviar confere)
+            "justifica_faltas": any(x["etapa"] in ETAPAS_DA_NOTA for x in ps),
             "bloqueio": " · ".join(dict.fromkeys(bloqueios)) or None}
 
 
@@ -1381,15 +1393,18 @@ def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
 def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia: list[str], assunto: str,
            corpo: str, justificativa: str | None = None, hoje: datetime.date | None = None,
            cco: list[str] | None = None, anexos_previa: list[dict] | None = None,
-           confirmadas: list[str] | None = None) -> int:
-    """`confirmadas` (issue #213): as pendencias que a pessoa viu no aviso "ATENÇÃO" e confirmou. Com pendencia na
-    previa, o envio so' sai com elas iguais as de agora, conferidas de novo sob o lock da reserva; a confirmacao
-    (quem, quando, a lista) entra na auditoria na mesma transacao da reserva, antes do e-mail. A justificativa
-    escrita deixou de ser exigida: e' opcional e, quando vem, fica gravada como antes."""
+           confirmadas: list[str] | None = None, justificar_faltas: bool = False) -> int:
+    """`confirmadas` (issue #213): as pendencias que a pessoa viu e confirmou. Com pendencia na previa, o envio so' sai
+    com elas iguais as de agora, conferidas de novo sob o lock da reserva; a confirmacao (quem, quando, a lista) entra
+    na auditoria na mesma transacao da reserva, antes do e-mail. Sem `justificar_faltas` a justificativa escrita e'
+    opcional e, quando vem, fica gravada como antes. Com ela (issue #925, o envio da nota), toda pendencia exige a
+    justificativa de pelo menos MIN_JUSTIFICATIVA caracteres, gravada junto da confirmacao."""
     hoje = hoje or tempo.hoje_local()
     ps = [_linha(conn, i) for i in protocolo_ids]
     pv = previa_envio(conn, protocolo_ids, hoje=hoje)
     _, _, e, _ = _contexto(conn, ps[0])
+    # issue #925 (segunda revisao): a regra e' do protocolo da nota, nao de quem chama; a rota de protocolos tambem a segue
+    justificar_faltas = justificar_faltas or any(x["etapa"] in ETAPAS_DA_NOTA for x in ps)
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
     for x in ps:
         if x["situacao"] in ("enviado", "descartado"):
@@ -1417,7 +1432,7 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         _conferir_anexos(anexos_previa, pv["anexos"])
     justificativa = (justificativa or "").strip() or None
     _conferir_confirmacao(pv["pendencias"], confirmadas)
-    _conferir_justificativa(pv["pendencias"], justificativa)          # issue #278
+    _conferir_justificativa(pv["pendencias"], justificativa, justificar_faltas)      # issues #278 e #925
     # Reserva atomica antes do e-mail (A-02, 10/10/2026): dois cliques simultaneos nao mandam dois e-mails.
     # Todos os protocolos do e-mail numa transacao so': se um ja' esta' em envio, nenhum fica reservado.
     with db.mutacao(conn):
@@ -1433,7 +1448,7 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         # A lista lida aqui e' a que vale: e' ela que vai na auditoria e na ressalva (revisor adversarial da PR #227)
         no_lock = _pendencias_envio(conn, [_linha(conn, x["id"]) for x in ps], hoje)
         _conferir_confirmacao(no_lock, confirmadas)
-        _conferir_justificativa(no_lock, justificativa)
+        _conferir_justificativa(no_lock, justificativa, justificar_faltas)
         for x in ps:            # issue #278: o pacote cita o termo de apostilamento de agora (de novo, sob o lock)
             if mudou := apostilamento_mudou(conn, _linha(conn, x["id"])):
                 raise Bloqueio(mudou)
@@ -1444,10 +1459,12 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
                 raise ValueError(f"Protocolo {x['id']} já {sit}")
             envio_reserva.reservar(conn, "protocolos", x["id"], usuario["id"], x["envio_id"])
             if faltam:      # quem confirmou e quando: o usuario e o carimbo da propria linha da auditoria
-                # issue #562: o motivo escrito (nota divergente, reajuste sem termo) entra junto, antes do e-mail
+                # issue #562: o motivo escrito (nota divergente, reajuste sem termo) entra junto, antes do e-mail;
+                # issue #925: no envio da nota, a justificativa do envio sem o que falta tambem
                 auditoria.registrar(conn, usuario["id"], "protocolo.envio_confirmado", "protocolo", x["id"], None,
                                     {"pendencias": faltam, **({"justificativa": justificativa}
-                                                              if exige_justificativa(no_lock) else {})})
+                                                              if justificar_faltas or exige_justificativa(no_lock)
+                                                              else {})})
     try:
         # Revisor adversarial na rodada 3 da PR #179: a FRC assinada pode ter mudado entre a previa e a reserva (FRC
         # gerada de novo, outra assinada anexada). Os anexos sao lidos primeiro e a FRC conferida DEPOIS da leitura:

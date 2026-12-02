@@ -2,8 +2,9 @@ import type { ObraResumo, PassoQuadro, LinhaQuadro } from "./resumoMedicoes";
 import type { Parada } from "./parada";
 import type { PassoDaBarra } from "./BarraDePassos";
 
-// Tela Medicoes como fila de trabalho (#805, etapa 3a): os tipos de GET /api/medicoes/fila (`fila_medicoes.fila` no
-// servidor) e os rotulos que a tela escreve. Com quem esta', ha' quantos dias uteis, a situacao do tempo parado, a
+// A fila de trabalho de Medicoes (#805, etapa 3a): os tipos de GET /api/medicoes/fila (`fila_medicoes.fila` no
+// servidor) e os rotulos que a tela escreve. Quem le essa resposta hoje e' o quadro do mes (MedicoesPagina.tsx) e a
+// aba Medicoes da pagina do contratante; a lista de Medicoes na identidade TA tem a propria (listaMedicoes.ts). Com quem esta', ha' quantos dias uteis, a situacao do tempo parado, a
 // diferenca aprovado x pedido e o proximo ato vem prontos do servidor; aqui nao ha' conta.
 
 export type ComQuem = "lotufo" | "faturamento" | "orgao";
@@ -45,7 +46,6 @@ export type FilaMedicoes = {
   quadro: GrupoDoQuadro[]; anteriores: Anteriores;
 };
 
-export const ORDEM_COM_QUEM: readonly ComQuem[] = ["lotufo", "faturamento", "orgao"];
 export const ROTULO_COM_QUEM: Record<ComQuem, string> = {
   lotufo: "Com a Lotufo", faturamento: "Com o faturamento", orgao: "Com o órgão",
 };
@@ -54,11 +54,6 @@ export const ROTULO_DA_ACAO: Record<Acao, string> = {
   enviar_planilha: "Enviar planilha", registrar_boletim: "Registrar boletim", gerar_espelho: "Gerar espelho",
   enviar_espelho: "Enviar espelho", enviar_nota: "Enviar a nota",
 };
-
-/** As linhas na ordem do servidor (da mais parada para a menos), separadas por quem tem de agir; grupo vazio nao sai. */
-export function porComQuem(linhas: LinhaFila[]): GrupoFila[] {
-  return ORDEM_COM_QUEM.map(q => ({ com_quem: q, linhas: linhas.filter(l => l.com_quem === q) })).filter(g => g.linhas.length > 0);
-}
 
 /** "SINFRA · SUEF II"; sem sub-orgao, so' a sigla. */
 export function contratanteDe(l: { contratante: string | null; orgao_sub: string | null }): string {

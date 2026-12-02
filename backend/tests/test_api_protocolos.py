@@ -53,7 +53,9 @@ def test_fluxo_completo_pela_api(api):
     assert d["conferencia"]["ok"] is True
     pv = cl.post("/api/protocolos/envio/previa", json={"protocolo_ids": [pid]}).json()
     r = cl.post("/api/protocolos/envio", json={"protocolo_ids": [pid], **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
-                                              "confirmadas": [x["mensagem"] for x in pv["pendencias"]]})
+                                              "confirmadas": [x["mensagem"] for x in pv["pendencias"]],
+                                              # issue #925: o protocolo da nota com o que falta pede a justificativa
+                                              **({"justificativa": "Assinado na mão pelo diretor"} if pv["pendencias"] else {})})
     assert r.status_code == 200, r.text
     assert cl.get(f"/api/protocolos/{pid}").json()["situacao"] == "enviado"
 
@@ -758,7 +760,9 @@ def test_texto_da_carta_legivel_na_tela_e_guardado_depois_do_envio(api):
     cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(_assinar(pac)))
     pv = cl.post("/api/protocolos/envio/previa", json={"protocolo_ids": [pid]}).json()
     r = cl.post("/api/protocolos/envio", json={"protocolo_ids": [pid], **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
-                                              "confirmadas": [x["mensagem"] for x in pv["pendencias"]]})
+                                              "confirmadas": [x["mensagem"] for x in pv["pendencias"]],
+                                              # issue #925: o protocolo da nota com o que falta pede a justificativa
+                                              **({"justificativa": "Assinado na mão pelo diretor"} if pv["pendencias"] else {})})
     assert r.status_code == 200, r.text
     d = cl.get(f"/api/protocolos/{pid}").json()
     # enviado, a tela mostra o texto que foi ao orgao: no oficio so' de execucao, sem o paragrafo do termo

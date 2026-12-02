@@ -1,512 +1,257 @@
-import { useEffect, useState } from "react";
-import type { Aviso } from "./Alertas";
+import { useEffect, useId, useState } from "react";
+import { destinoDoAviso, type Aviso } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
-import { daAgenda, porSecao, type Secao } from "./avisos";
-import CaixaAviso from "./CaixaAviso";
-import Contador from "./Contador";
-import EmAbertoAParte from "./EmAbertoAParte";
 import Falha from "./Falha";
-import { brl, contar } from "./formato";
-import LegendaCor from "./LegendaCor";
-import { avisoDaLeitura, type ResumoDasLicitacoes } from "./licitacoes";
-import type { Usuario } from "./Login";
-import MarcaEtapa from "./MarcaEtapa";
-import { pode } from "./permissoes";
-import Rolagem from "./Rolagem";
-import { type Ir } from "./rota";
+import { brl, fmtDias } from "./formato";
+import { GraficoArco, GraficoArea, GraficoBarras, milhoes, type SeriesVisiveis } from "./GraficosTa";
+import { IconeTa } from "./iconesTa";
 import { Link } from "./Link";
-import { Glifo } from "./Selo";
-import type { Situacao } from "./situacao";
-import { fmtCompetencia, fmtMesCurto, fmtMesExtenso } from "./tempo";
-import type { Etapa } from "./valores";
-import Variacao from "./Variacao";
-import "./inicio.css";
+import { AbasTa, MenuTa as Menu, SeloTa } from "./pecasTa";
+import { useRota, trocarBusca, type Ir, type Rota } from "./rota";
+import { fmtDataPura, fmtMesExtenso } from "./tempo";
+import { variacao } from "./valores";
+import "./ta-inicio.css";
 
-// Inicio do redesenho de 11/2026: informacao geral para a diretoria. Issue #642 (decisao do dono de 10/11/2026): a
-// faixa do ciclo da medicao entrou no lugar do destaque de protocoladas e das barras por contratante.
-// Tudo vem de GET /api/inicio/painel; as regras de cada numero moram em `backend/app/inicio.py`. A tela so' desenha.
-// Acao operacional (nota a enviar, espelho a conferir) saiu daqui: vive nas telas dela e na tela Avisos.
-// #666: a caixa "Avisos importantes" le GET /api/inicio, a MESMA fila da tela Avisos (com o recorte do perfil), e usa a
-// mesma regra de secao (`avisos.ts`): a contagem dela e' a soma de Vencido, Esta semana e Este mes daquela tela.
-// #721 (redesenho, etapa 2a): a tela como o dono a montou em 15/11/2026. Os mesmos blocos e os mesmos numeros, em outra
-// disposicao: saudacao e numeros do mes no alto; o grupo "Cota da Lotufo" (a base dita uma vez, no titulo do grupo) com
-// o ciclo e a previsao lado a lado e o recebido embaixo; depois os avisos e a matriz, na largura toda.
-// #805 (decisao do dono de 18/11/2026): os dois numeros do alto dizem se estao melhor ou pior que antes, com a peca
-// Variacao. As referencias vem do servidor, com a mesma conta do numero em outro periodo; a tela so' desenha.
-// 19/11/2026 (decisoes do dono, #805): o "Medido" do alto passou para a conta do Fechamento (na cota, o mesmo valor do
-// ultimo mes do grafico do medido); a matriz obra por competencia foi para o Resumo das medicoes (ResumoMatriz); os
-// avisos ficam so' com a contagem.
-// #817 (reestrutura 5c): o que faltava apresentar a' diretoria, acrescentado sem mexer no que o dono montou. No grupo da
-// cota entram o ciclo aberto por contratante (logo abaixo do ciclo e da previsao) e o medido em 12 meses (ao lado do
-// recebido, com a mesma forma). Todo numero novo e' uma porta: o contratante e o a receber dele abrem a pagina do
-// contratante, e o medido de cada mes abre o mes no Fechamento (o do alto tambem). As contas moram em
-// `backend/app/inicio.py`; a tela nao soma nada.
+// A Início na identidade TA (docs/adr/0019), do protótipo aprovado (prototipos/inicio-tailadmin): seis blocos, todos da
+// competência em trabalho, vindos de GET /api/inicio/painel. As regras de cada número moram em `backend/app/inicio.py`; a
+// tela só desenha. Sem saudação, sem título visível e sem frase de apoio (`.claude/rules/texto-na-tela.md`). Cartão, selo,
+// abas, tabela, botão e menu são as peças comuns de `pecasTa.tsx` e `ta-pecas.css`, que entram antes da folha da tela.
 
-type ChaveEtapa = "em_analise" | "boletim" | "nota" | "protocolado" | "recebido_mes";
-// #642: uma etapa da faixa do ciclo, na cota da Lotufo; `mais_antigo_dias` nulo = etapa vazia ou sem idade (recebido)
-type EtapaCiclo = { etapa: ChaveEtapa; valor_centavos: number; quantidade: number; mais_antigo_dias: number | null };
-// #652: o recebido de um mes (baixas do RM, na cota) e uma linha da previsao de entrada
-type MesRecebido = { mes: string; valor_centavos: number };
-type GrupoPrevisao = { valor_centavos: number; quantidade: number };
-/** #805: o medido de outra competencia, a referencia da variacao; nulo sem com o que comparar */
-type ReferenciaMedido = { competencia: string; valor_centavos: number } | null;
-// #817: as quatro etapas do ciclo que abrem por contratante (o recebido no mes nao abre)
-type EtapaAberta = Exclude<ChaveEtapa, "recebido_mes">;
-/** #817: um contratante no ciclo, na cota. `chave` e' a do endereco da pagina dele (nula sem orgao no cadastro);
- *  `a_receber_centavos` e' o a receber da pagina do contratante e da lista de Obras (nao o em aberto do Fechamento,
- *  docs/adr/0006), e vem nulo sem o total a receber liberado */
-type LinhaContratante = { contratante: string; chave: string | null; a_receber_centavos: number | null }
-  & Record<`${EtapaAberta}_centavos`, number>;
-/** #817: o medido de uma competencia, pela conta do Fechamento */
-type MesMedido = { competencia: string; valor_centavos: number };
+type Referencia = { competencia: string; valor_centavos: number } | null;
+type Tom = "critico" | "breve" | "neutro";
+type GrupoVencimento = "reajuste" | "prazo" | "certidao" | "garantia";
+export type VencimentoDoPainel = {
+  tipo: string; grupo: GrupoVencimento; providencia: string; detalhe: string | null; contrato_id: number | null;
+  obra: string | null; contratante: string | null; entidade_id: number | null; empresa: string | null;
+  data: string; dias: number; situacao: Tom; destino: Aviso["destino"]; data_base_mes: string | null;
+};
 export type PainelInicio = {
   hoje: string;
-  protocoladas: { obras_protocoladas: number; obras_ativas: number; ultima: string | null };
-  // #805: `anterior` e' a competencia anterior e `ano_anterior` a mesma competencia do ano anterior. 19/11/2026
-  // (decisao do dono): o medido do Fechamento, na cota; o mesmo valor do ultimo mes de `medido_12m`
-  medido: { competencia: string; valor_centavos: number; anterior: ReferenciaMedido; ano_anterior: ReferenciaMedido };
-  // 17/11/2026 (docs/adr/0006): o total soma so' a competencia de `ano_inicial` em diante que o RM ainda informa; o
-  // resto vem em `a_parte` (nulo sem o total liberado) e a tela o mostra numa linha propria, fora do total
-  a_receber: { liberado: boolean; valor_centavos: number | null; mais_60_centavos: number | null;
-    a_parte: { ano_inicial: string; valor_centavos: number; anterior_centavos: number; sem_atualizacao_centavos: number;
-      sem_atualizacao_desde: string | null } | null };
-  ciclo: EtapaCiclo[];
-  // #817: em cada etapa, a soma das linhas e' o valor da etapa em `ciclo`; a do a receber, `a_receber.valor_centavos`
-  ciclo_por_contratante: LinhaContratante[];
-  // #817: as 12 ultimas competencias fechadas, na cota, pela conta do Fechamento
-  medido_12m: MesMedido[];
-  recebido_12m: MesRecebido[];
-  // #652: `depois` = data esperada alem do proximo mes
-  previsao: Record<"neste_mes" | "proximo_mes" | "atrasado" | "sem_previsao" | "depois", GrupoPrevisao>;
-  // #805: `anterior` e' o mes anterior ate' o mesmo dia do mes (`ate_dia`: o dia de hoje, ou o ultimo dia do mes
-  // anterior quando ele e' mais curto); nulo sem com o que comparar
-  notas_mes: { mes: string; valor_centavos: number; notas: number; obras: number;
-    anterior: { mes: string; ate_dia: number; valor_centavos: number } | null };
+  competencia: string;
+  medido: { valor_centavos: number; anterior: Referencia };
+  protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null };
+  por_contratante: { contratante: string; chave: string | null; valor_centavos: number; participacao_por_mil: number | null }[];
+  obras: { protocoladas: number; ativas: number; percentual_por_mil: number | null };
+  etapas: { em_analise_centavos: number; boletim_centavos: number; protocolado_centavos: number };
+  meses: { competencia: string; medido_centavos: number; protocolado_centavos: number }[];
+  vencimentos: {
+    itens: VencimentoDoPainel[]; total: number; na_tela: number;
+    grupos: { id: GrupoVencimento; rotulo: string; quantidade: number }[];
+    limites: { critico_ate_dias: number; breve_ate_dias: number };
+  };
 };
 
-/** O mes de uma referencia, curto e por extenso. O ano so' entra quando nao e' o do numero comparado: "set" e
- *  "setembro" no mesmo ano; "dez/25" e "dezembro de 2025" em outro. */
-function mesDaReferencia(referencia: string, atual: string): { curto: string; extenso: string } {
-  const mesmoAno = referencia.slice(0, 4) === atual.slice(0, 4);
-  const curto = fmtMesCurto(referencia), extenso = fmtMesExtenso(referencia);
-  return mesmoAno ? { curto: curto.split("/")[0], extenso } : { curto, extenso: `${extenso} de ${referencia.slice(0, 4)}` };
+/** O mes da referencia por extenso; com o ano quando ele muda ("dezembro de 2025"). */
+function mesDaReferencia(referencia: string, atual: string): string {
+  const mes = fmtMesExtenso(referencia);
+  return referencia.slice(0, 4) === atual.slice(0, 4) ? mes : `${mes} de ${referencia.slice(0, 4)}`;
 }
 
-/** "Bom dia" / "Boa tarde" / "Boa noite" pela hora de Cuiaba. */
-export function saudacao(agora: Date = new Date()): string {
-  const h = Number(new Intl.DateTimeFormat("pt-BR", { hour: "numeric", hourCycle: "h23", timeZone: "America/Cuiaba" }).format(agora));
-  return h >= 5 && h < 12 ? "Bom dia" : h >= 12 && h < 18 ? "Boa tarde" : "Boa noite";
-}
+const TOM_DO_SELO = { subiu: "bom", caiu: "ruim", estavel: "neutro" } as const;
+const VERBO = { subiu: "subiu", caiu: "caiu", estavel: "estável" } as const;
 
-// #642: o rotulo de cada etapa. #721: a cor e' a da propria etapa (inicio.css, --etapa-*), do azul claro da analise
-// ao azul escuro do protocolado, e o verde do recebido
-const ETAPAS: Record<ChaveEtapa, { rotulo: string }> = {
-  em_analise: { rotulo: "Em análise" },
-  boletim: { rotulo: "Boletim" },
-  nota: { rotulo: "Nota" },
-  protocolado: { rotulo: "Protocolado" },
-  recebido_mes: { rotulo: "Recebido no mês" },
-};
-
-const dias = (n: number) => contar(n, "dia", "dias");
-/** A quantidade da etapa: medicoes; no recebido, as notas com baixa no mes. */
-const quantos = (e: EtapaCiclo) => e.etapa === "recebido_mes" ? contar(e.quantidade, "nota", "notas") : contar(e.quantidade, "medição", "medições");
-
-/** Ciclo da medicao (#642, #721): uma etapa por linha, com a faixa na cor da etapa em cima. O comprimento da faixa e' a
- *  fracao da etapa de maior valor (`--ini-etapa-fracao`); etapa com valor nunca fica sem faixa (minimo de 1%) e etapa
- *  zerada nao tem faixa. A faixa e' desenho (o ::before da linha, em inicio.css); quem usa leitor de tela le a tabela
- *  equivalente. */
-function CicloMedicao({ etapas, aParte }: { etapas: EtapaCiclo[]; aParte: PainelInicio["a_receber"]["a_parte"] }) {
-  const maior = Math.max(0, ...etapas.map(e => e.valor_centavos));
-  const fracao = (e: EtapaCiclo) => maior > 0 && e.valor_centavos > 0 ? Math.max(1, Math.round(100 * e.valor_centavos / maior)) : 0;
+/** O selo de variacao: seta e percentual (estavel e' neutro, sem seta). `complemento` fecha a frase lida ("na mesma altura"). */
+function SeloDeVariacao({ atual, referencia, atualMes, complemento = "" }:
+    { atual: number; referencia: Referencia; atualMes: string; complemento?: string }) {
+  const v = referencia ? variacao(atual, referencia.valor_centavos) : null;
+  if (!referencia || !v) return null;
+  const mes = mesDaReferencia(referencia.competencia, atualMes);
+  const frase = v.direcao === "estavel" ? `estável em relação a ${mes}${complemento}` : `${VERBO[v.direcao]} ${v.percentual} em relação a ${mes}${complemento}`;
   return (
-    <section aria-labelledby="ini-ciclo" className="cartao ini-painel ini-ciclo">
-      <div className="ini-painel__cab"><h2 id="ini-ciclo">Ciclo da medição</h2></div>
-      <ol className="ini-etapas" aria-hidden="true">
-        {etapas.map(e => (
-          <li key={e.etapa} className={`ini-etapa ini-etapa--${e.etapa}`}
-            style={{ "--ini-etapa-fracao": `${fracao(e)}%` } as React.CSSProperties}>
-            <span className="ini-etapa__rotulo">{ETAPAS[e.etapa].rotulo}</span>
-            <span className="ini-etapa__valor">{brl(e.valor_centavos)}</span>
-            <span className="ini-etapa__qtd">{quantos(e)}</span>
-            {e.mais_antigo_dias !== null && (
-              <span className="ini-etapa__idade">
-                {e.mais_antigo_dias === 0 ? "mais antiga de hoje" : `mais antiga há ${dias(e.mais_antigo_dias)}`}</span>)}
-          </li>
-        ))}
-      </ol>
-      {/* fora da etapa "Protocolado" e de todo total: o em aberto antigo e o que o RM deixou de informar */}
-      {aParte && <EmAbertoAParte anoInicial={aParte.ano_inicial} anterior={aParte.anterior_centavos}
-        semAtualizacao={aParte.sem_atualizacao_centavos} desde={aParte.sem_atualizacao_desde} />}
-      {/* `sr-only` no div, nao na <table>: tabela ignora largura e overflow e alargava a pagina no celular (PR #676) */}
-      <div className="sr-only"><table>
-        <caption>Ciclo da medição por etapa, na cota da Lotufo</caption>
-        <thead><tr><th scope="col">Etapa</th><th scope="col">Valor</th><th scope="col">Quantidade</th><th scope="col">Mais antiga</th></tr></thead>
-        <tbody>
-          {etapas.map(e => (
-            <tr key={e.etapa}>
-              <th scope="row">{ETAPAS[e.etapa].rotulo}</th>
-              <td>{brl(e.valor_centavos)}</td>
-              <td>{quantos(e)}</td>
-              <td>{e.mais_antigo_dias === null ? "—" : dias(e.mais_antigo_dias)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table></div>
+    <SeloTa tom={TOM_DO_SELO[v.direcao]} seta={v.direcao === "estavel" ? undefined : v.direcao === "subiu" ? "sobe" : "desce"} role="img" aria-label={frase}>
+      {v.percentual}
+    </SeloTa>
+  );
+}
+
+/** Um dos dois cartoes do alto: rotulo, valor (a porta para a pagina que o explica) e o selo de variacao. */
+function CartaoDeValor({ rotulo, icone, valor, porta, selo }:
+    { rotulo: string; icone: "medido" | "enviado"; valor: number; porta: { para: Rota; busca: Record<string, string> }; selo: React.ReactNode }) {
+  const id = useId();
+  return (
+    <section className="ta-cartao" aria-labelledby={id}>
+      <div className="ta-metrica__icone"><IconeTa nome={icone} /></div>
+      <div className="ta-metrica__linha">
+        <div>
+          <span className="ta-metrica__rotulo" id={id}>{rotulo}</span>
+          <p className="ta-metrica__valor">
+            {valor > 0 ? <Link className="ta-porta" para={porta.para} busca={porta.busca}>{brl(valor)}</Link> : "—"}
+          </p>
+        </div>
+        {valor > 0 && selo}
+      </div>
     </section>
   );
 }
 
-/** Valor de eixo, curto: "1,2 mi", "350 mil"; mes sem recebimento, tracinho. O valor inteiro esta' na tabela. */
-function curto(centavos: number): string {
-  return centavos > 0 ? (centavos / 100).toLocaleString("pt-BR", { notation: "compact", maximumFractionDigits: 1 }) : "—";
-}
-
-/** Recebido em 12 meses (#652): uma barra de tinta por mes, a ultima e' o mes corrente; o tamanho de cada uma e' a
- *  fracao do maior mes (`--ini-rec-tamanho`), com o valor curto logo acima dela (#721). Em painel estreito as barras
- *  deitam, um mes por linha (inicio.css). */
-function Recebido12Meses({ meses }: { meses: MesRecebido[] }) {
-  const maior = Math.max(0, ...meses.map(m => m.valor_centavos));
+function CartaoDoMenu({ titulo, id, children, menu }: { titulo: string; id: string; children: React.ReactNode; menu: React.ReactNode }) {
   return (
-    <section aria-labelledby="ini-recebido" className="cartao ini-painel ini-recebido">
-      <div className="ini-painel__cab"><h2 id="ini-recebido">Recebido em 12 meses</h2></div>
-      <ol className="ini-rec" aria-hidden="true">
-        {meses.map(m => (
-          <li key={m.mes} className="ini-rec__mes" style={tamanhoDaColuna(m.valor_centavos, maior)}>
-            <ColunaDoMes mes={m.mes} centavos={m.valor_centavos} />
-          </li>
-        ))}
-      </ol>
-      <div className="sr-only"><table>
-        <caption>Recebido por mês, na cota da Lotufo</caption>
-        <thead><tr><th scope="col">Mês</th><th scope="col">Recebido</th></tr></thead>
-        <tbody>
-          {meses.map(m => <tr key={m.mes}><th scope="row">{fmtCompetencia(m.mes)}</th><td>{brl(m.valor_centavos)}</td></tr>)}
-        </tbody>
-      </table></div>
+    <section className="ta-cartao ta-cartao--grafico" aria-labelledby={id}>
+      <div className="ta-cab"><h2 id={id}>{titulo}</h2>{menu}</div>
+      {children}
     </section>
   );
 }
 
-/** O tamanho da coluna de um mes: a fracao do maior mes da serie (`--ini-rec-tamanho`); serie zerada nao divide por zero. */
-function tamanhoDaColuna(centavos: number, maior: number): React.CSSProperties {
-  return { "--ini-rec-tamanho": `${maior > 0 ? Math.round(100 * Math.max(0, centavos) / maior) : 0}%` } as React.CSSProperties;
-}
-
-/** O desenho de um mes nos graficos de 12 meses (recebido, #652, e medido, #817): o valor curto sobre a coluna e o mes embaixo. */
-function ColunaDoMes({ mes, centavos }: { mes: string; centavos: number }) {
-  return <>
-    <span className="ini-rec__trilho"><span className="ini-rec__valor">{curto(centavos)}</span><span className="ini-rec__coluna" /></span>
-    <span className="ini-rec__rotulo">{fmtMesCurto(mes)}</span>
-  </>;
-}
-
-/** Medido em 12 meses (#817): a mesma forma do recebido, uma coluna por competencia, as 12 ultimas fechadas. O valor e' o
- *  medido do mes no Fechamento (a conta dele, na cota), e a coluna e' a porta para o mes la'; competencia sem medido nao
- *  tem o que abrir. A coluna e' um link com o nome escrito (`aria-label`); a tabela equivalente fica para o leitor de tela. */
-function Medido12Meses({ meses, ir }: { meses: MesMedido[]; ir: Ir }) {
-  const maior = Math.max(0, ...meses.map(m => m.valor_centavos));
-  return (
-    <section aria-labelledby="ini-medido" className="cartao ini-painel ini-medido">
-      <div className="ini-painel__cab"><h2 id="ini-medido">Medido em 12 meses</h2></div>
-      <ol className="ini-rec">
-        {meses.map(m => {
-          const nome = `Medido em ${fmtCompetencia(m.competencia)}: ${brl(m.valor_centavos)}`;
-          const coluna = <ColunaDoMes mes={m.competencia} centavos={m.valor_centavos} />;
-          return (
-            <li key={m.competencia}>
-              {m.valor_centavos > 0
-                ? <Link para={{ tela: "fechamento" }} busca={{ mes: m.competencia }} ir={ir} className="ini-rec__mes ini-rec__mes--porta"
-                  style={tamanhoDaColuna(m.valor_centavos, maior)} aria-label={nome} title={nome}>{coluna}</Link>
-                : <span className="ini-rec__mes" style={tamanhoDaColuna(0, maior)} aria-hidden="true">{coluna}</span>}
-            </li>);
-        })}
-      </ol>
-      <div className="sr-only"><table>
-        <caption>Medido por mês de competência, na cota da Lotufo</caption>
-        <thead><tr><th scope="col">Competência</th><th scope="col">Medido</th></tr></thead>
-        <tbody>
-          {meses.map(m => <tr key={m.competencia}><th scope="row">{fmtCompetencia(m.competencia)}</th><td>{brl(m.valor_centavos)}</td></tr>)}
-        </tbody>
-      </table></div>
-    </section>
-  );
-}
-
-// #817: as colunas do ciclo por contratante, na ordem do ciclo; a marca e' a da etapa (MarcaEtapa)
-const ETAPAS_ABERTAS: { chave: EtapaAberta; etapa: Etapa }[] = [
-  { chave: "em_analise", etapa: "em_analise" }, { chave: "boletim", etapa: "boletim" },
-  { chave: "nota", etapa: "nota" }, { chave: "protocolado", etapa: "protocolado" },
+const SERIES_DA_ABA: { id: "tudo" | "medido" | "protocolado"; rotulo: string }[] = [
+  { id: "tudo", rotulo: "Tudo" }, { id: "medido", rotulo: "Medido" }, { id: "protocolado", rotulo: "Protocolado" },
 ];
 
-/** Ciclo por contratante (#817): onde o dinheiro esta' parado, por orgao. Uma linha por contratante e uma coluna por
- *  etapa do ciclo, com a marca da etapa, mais o a receber (so' com o total a receber liberado). A linha "Total" repete
- *  os numeros do painel do ciclo e o a receber: sao os que o servidor manda para eles, nao uma soma feita aqui (um teste
- *  do servidor confere que as linhas fecham com eles). O a receber e' o da pagina do contratante e da lista de Obras, e
- *  leva o mesmo rotulo que la' ("A receber"): o "Em aberto" e' o numero do Fechamento, outra conta (docs/adr/0006).
- *  O contratante e o a receber dele abrem a pagina do contratante, que mostra o mesmo valor; o contratante sem orgao no
- *  cadastro e o total nao tem pagina. Em painel estreito (celular) cada contratante vira um bloco, com a etapa escrita
- *  ao lado do valor (inicio.css). */
-function CicloPorContratante({ linhas, ciclo, aReceber, ir }:
-    { linhas: LinhaContratante[]; ciclo: EtapaCiclo[]; aReceber: PainelInicio["a_receber"]; ir: Ir }) {
-  const comAReceber = aReceber.liberado;
-  const total = (chave: EtapaAberta) => ciclo.find(e => e.etapa === chave)?.valor_centavos ?? 0;
-  const valor = (centavos: number) => centavos > 0 ? brl(centavos) : "—";
-  // no celular a etapa vai escrita na celula; no computador ela esta' no cabecalho da coluna e esta copia fica escondida
-  const rotulo = (etapa: Etapa, texto?: string) =>
-    <span className="ini-orgaos__rotulo" aria-hidden="true"><MarcaEtapa etapa={etapa}>{texto}</MarcaEtapa></span>;
-  const aReceberDe = (centavos: number | null, nome: string, chave: string | null) => (
-    <td className="col-num dinheiro num">
-      {rotulo("em_aberto", "A receber")}
-      <span className="ini-orgaos__valor">
-        {centavos === null || centavos <= 0 ? "—"
-          : chave ? <Link para={{ tela: "contratante", chave }} ir={ir} className="ini-porta"
-            aria-label={`${nome}: ${brl(centavos)} a receber`}>{brl(centavos)}</Link>
-          : brl(centavos)}
-      </span>
-    </td>);
+function Linhas({ meses }: { meses: PainelInicio["meses"] }) {
+  const [serie, setSerie] = useState<"tudo" | "medido" | "protocolado">("tudo");
+  const visiveis: SeriesVisiveis = { medido: serie !== "protocolado", protocolado: serie !== "medido" };
   return (
-    <section aria-labelledby="ini-orgaos" className="cartao ini-painel ini-orgaos">
-      <div className="ini-painel__cab"><h2 id="ini-orgaos">Ciclo por contratante</h2></div>
-      {linhas.length === 0 ? <p className="ini-vazio">Nenhum contratante com valor no ciclo.</p> : (
-        <Rolagem rotulo="Tabela do ciclo por contratante">
-          <table className="tabela ini-orgaos__tabela">
-            <caption className="sr-only">Valor em cada etapa do ciclo por contratante, na cota da Lotufo</caption>
-            <thead>
-              <tr>
-                <th scope="col">Contratante</th>
-                {ETAPAS_ABERTAS.map(c => <th key={c.chave} scope="col" className="col-num"><MarcaEtapa etapa={c.etapa} /></th>)}
-                {comAReceber && <th scope="col" className="col-num"><MarcaEtapa etapa="em_aberto">A receber</MarcaEtapa></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {linhas.map(l => (
-                <tr key={`${l.contratante}|${l.chave ?? ""}`} className="linha">
-                  <th scope="row" className="ini-orgaos__nome">
-                    {l.chave ? <Link para={{ tela: "contratante", chave: l.chave }} ir={ir}>{l.contratante}</Link> : l.contratante}
-                  </th>
-                  {ETAPAS_ABERTAS.map(c => (
-                    <td key={c.chave} className="col-num dinheiro num">
-                      {rotulo(c.etapa)}<span className="ini-orgaos__valor">{valor(l[`${c.chave}_centavos`])}</span>
-                    </td>))}
-                  {comAReceber && aReceberDe(l.a_receber_centavos, l.contratante, l.chave)}
-                </tr>))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <th scope="row" className="ini-orgaos__nome">Total</th>
-                {ETAPAS_ABERTAS.map(c => (
-                  <td key={c.chave} className="col-num dinheiro num">
-                    {rotulo(c.etapa)}<span className="ini-orgaos__valor">{valor(total(c.chave))}</span>
-                  </td>))}
-                {comAReceber && aReceberDe(aReceber.valor_centavos, "Total", null)}
-              </tr>
-            </tfoot>
-          </table>
-        </Rolagem>)}
-    </section>
-  );
-}
-
-// #652: as cinco linhas da previsao, na ordem da tela. Juntas somam a etapa "Protocolado" da faixa do ciclo: "Depois"
-// (data esperada alem do proximo mes) entrou para o numero fechar na tela
-const LINHAS_PREVISAO: { chave: keyof PainelInicio["previsao"]; rotulo: string }[] = [
-  { chave: "neste_mes", rotulo: "Neste mês" },
-  { chave: "proximo_mes", rotulo: "No próximo mês" },
-  { chave: "depois", rotulo: "Depois" },
-  { chave: "atrasado", rotulo: "Atrasado" },
-  { chave: "sem_previsao", rotulo: "Sem previsão" },
-];
-
-/** Previsao de entrada (#652, #721): o protocolado pela data esperada (protocolo + prazo do orgao), em extrato: a
- *  chave de cor e o rotulo a' esquerda, o valor colado a' direita. Em cima, a faixa proporcional: um trecho por linha
- *  que tem valor, na cor da chave dela (desenho; os numeros estao nas linhas). So' o atrasado, quando existe, e'
- *  critico: texto no tom do critico e o simbolo da situacao; o resto fica em tinta. */
-function PrevisaoEntrada({ previsao }: { previsao: PainelInicio["previsao"] }) {
-  const total = LINHAS_PREVISAO.reduce((s, { chave }) => s + Math.max(0, previsao[chave].valor_centavos), 0);
-  return (
-    <section aria-labelledby="ini-previsao" className="cartao ini-painel ini-previsao">
-      <div className="ini-painel__cab"><h2 id="ini-previsao">Previsão de entrada</h2></div>
-      {total > 0 && (
-        <div className="ini-previsao__faixa" aria-hidden="true">
-          {LINHAS_PREVISAO.filter(({ chave }) => previsao[chave].valor_centavos > 0).map(({ chave, rotulo }) =>
-            <span key={chave} className={`ini-previsao__seg ini-previsao__seg--${chave}`} title={rotulo}
-              style={{ flexGrow: previsao[chave].valor_centavos / total }} />)}
-        </div>)}
-      <ul className="ini-previsao__linhas">
-        {LINHAS_PREVISAO.map(({ chave, rotulo }) => {
-          const g = previsao[chave];
-          const critico = chave === "atrasado" && g.quantidade > 0;
-          return (
-            <li key={chave} className={`ini-previsao__linha ini-previsao__linha--${chave}${critico ? " ini-previsao__linha--critico" : ""}`}>
-              <span className="ini-previsao__rotulo">{critico && <Glifo situacao="critico" />}{rotulo}</span>
-              <span className="ini-previsao__valor">{brl(g.valor_centavos)}</span>
-              <span className="ini-previsao__conta">{contar(g.quantidade, "medição", "medições")}</span>
-            </li>);
-        })}
-      </ul>
-    </section>
-  );
-}
-
-// #666: as secoes da caixa, na ordem da tela Avisos; "Depois" (31 a 90 dias) fica so' la'. A situacao vem da secao (o
-// tempo), nao do `nivel` do aviso: vencido = critico; o que vence na semana ou no mes = vence em breve. #721: sao as
-// situacoes das pecas Contador e Selo, ditas direto. Nao passam por `situacaoDoNivel`: la' "acao" e' critico, e o
-// nome antigo daqui ("acao" no vencido, "atencao" no que vence) so' confundia.
-const SECOES_DA_CAIXA: Partial<Record<Secao, Situacao>> = { vencido: "critico", semana: "breve", mes: "breve" };
-
-/** Caixa "Avisos importantes" (#666): so' o que esta' na agenda da tela Avisos, em tres secoes pelo tempo. Decisao do
- *  dono de 19/11/2026 (#805): so' a contagem de cada secao e o total; os itens ficam na tela Avisos ("Ver todos").
- *  `avisos`: `undefined` carregando, `null` falhou (como em AvisosPagina). */
-function CaixaAvisos({ avisos, ir }: { avisos: Aviso[] | null | undefined; ir: Ir }) {
-  const secoes = porSecao(daAgenda(avisos ?? [])).filter(s => SECOES_DA_CAIXA[s.id]);
-  const total = secoes.reduce((n, s) => n + s.itens.length, 0);
-  return (
-    <aside aria-labelledby="ini-avisos" className="cartao ini-painel ini-avisos">
-      <header className="ini-painel__cab">
-        <h2 id="ini-avisos">Avisos importantes</h2>
-        {avisos && <Contador rotulo={contar(total, "aviso", "avisos")}>{total.toLocaleString("pt-BR")}</Contador>}
-        <Link para={{ tela: "avisos" }} ir={ir} className="ini-ver-todos" aria-label="Ver todos os avisos">Ver todos</Link>
-      </header>
-      {avisos === undefined && <p className="ini-carregando">Carregando…</p>}
-      {avisos === null && <Falha>Não foi possível verificar os avisos. Recarregue a página para tentar de novo.</Falha>}
-      {avisos && total === 0 && <p className="ini-vazio">Nenhum aviso.</p>}
-      {avisos && total > 0 && (
-        <dl className="ini-avisos__secoes">
-          {secoes.map(s => {
-            const situacao = SECOES_DA_CAIXA[s.id] ?? "breve", n = s.itens.length;
-            return (
-              <div key={s.id} className="ini-aviso">
-                <dt>{s.rotulo}</dt>
-                {/* secao sem aviso: contador neutro, sem o simbolo da situacao */}
-                <dd><Contador situacao={n > 0 ? situacao : undefined} rotulo={contar(n, "aviso", "avisos")}>{n.toLocaleString("pt-BR")}</Contador></dd>
-              </div>);
-          })}
-        </dl>)}
-    </aside>
-  );
-}
-
-/** A linha das licitacoes: quantas recomendadas esperam decisao e quantas favoritas pedem atencao, com a porta para a
- *  Triagem; com a leitura atrasada, desde quando o radar nao le. Os rotulos sao os da Triagem, porque os numeros sao os
- *  mesmos. Enquanto o radar nunca entregou leitura (a area ainda nao esta' em uso), a linha nao aparece: o aviso de que
- *  falta a primeira leitura fica na Triagem. `licitacoes` nulo: quem nao tem `ver_licitacoes`, a leitura que ainda nao
- *  chegou ou que falhou (a linha so' nao aparece; o resto da Inicio segue). */
-function LinhaDasLicitacoes({ licitacoes, ir }: { licitacoes: ResumoDasLicitacoes | null; ir: Ir }) {
-  if (!licitacoes?.leitura?.lido_em) return null;
-  const numeros: [string, number][] = [["Recomendadas a decidir", licitacoes.recomendadas], ["Favoritas que pedem atenção", licitacoes.favoritas]];
-  return (
-    <section aria-labelledby="ini-licitacoes" className="cartao ini-painel ini-licitacoes">
-      <header className="ini-painel__cab">
-        <h2 id="ini-licitacoes">Licitações</h2>
-        <Link para={{ tela: "licitacoes" }} ir={ir} className="ini-ver-todos" aria-label="Ver a triagem das licitações">Ver a triagem</Link>
-      </header>
-      {licitacoes.leitura.atrasada && <CaixaAviso nivel="atencao" role="status">{avisoDaLeitura(licitacoes.leitura)}</CaixaAviso>}
-      <dl className="ini-avisos__secoes">
-        {numeros.map(([rotulo, n]) => (
-          <div key={rotulo} className="ini-aviso">
-            <dt>{rotulo}</dt>
-            <dd><Contador>{n.toLocaleString("pt-BR")}</Contador></dd>
+    <section className="ta-cartao ta-cartao--grafico ta-largo" aria-labelledby="ta-t-linhas">
+      <div className="ta-linha-cab">
+        <div><h2 id="ta-t-linhas">Medido e protocolado</h2><p className="ta-sub">Últimas 12 competências, em milhões de reais</p></div>
+        <div className="ta-linha-fim">
+          <div className="ta-legenda" aria-hidden="true">
+            <span><i className="ta-dica__ponto ta-dica__ponto--medido" />Medido</span>
+            <span><i className="ta-dica__ponto ta-dica__ponto--protocolado" />Protocolado</span>
           </div>
-        ))}
-      </dl>
+          <AbasTa rotulo="Séries do gráfico" opcoes={SERIES_DA_ABA} valor={serie} aoEscolher={setSerie} />
+        </div>
+      </div>
+      <GraficoArea visiveis={visiveis}
+        meses={meses.map(m => ({ competencia: m.competencia, medidoCentavos: m.medido_centavos, protocoladoCentavos: m.protocolado_centavos }))} />
     </section>
   );
 }
 
-export default function Inicio({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
+const TOM_DO_PRAZO = { critico: "ruim", breve: "alerta", neutro: "neutro" } as const;
+const prazoEscrito = (dias: number) => dias < 0 ? "Vencido" : dias === 0 ? "Hoje" : fmtDias(dias);
+
+/** O aviso que `destinoDoAviso` (a mesma regra da tela Avisos) precisa para dizer onde a linha abre. */
+function destinoDaLinha(v: VencimentoDoPainel) {
+  return destinoDoAviso({ tipo: v.tipo, nivel: "atencao", publico: [], contrato_id: v.contrato_id, obra: v.obra, dias: v.dias, valor_centavos: null,
+    mensagem: "", destino: v.destino, entidade_id: v.entidade_id ?? undefined, data_base_mes: v.data_base_mes });
+}
+
+function Vencimentos({ dados, ir }: { dados: PainelInicio["vencimentos"]; ir: Ir }) {
+  const { busca } = useRota();
+  const escolhido = dados.grupos.find(g => g.id === busca.vencimento);
+  const [aberta, setAberta] = useState(false);
+  const doFiltro = escolhido ? dados.itens.filter(i => i.grupo === escolhido.id) : dados.itens;
+  const cabem = doFiltro.length <= dados.na_tela;
+  const linhas = aberta ? doFiltro : doFiltro.slice(0, dados.na_tela);
+  const escolher = (id: string | null) => trocarBusca({ vencimento: id });
+  return (
+    <section className="ta-cartao ta-cartao--tabela ta-largo" aria-labelledby="ta-t-venc">
+      <div className="ta-tabela-cab">
+        <h2 id="ta-t-venc">Próximos vencimentos</h2>
+        <div className="ta-botoes">
+          <Menu icone="filtrar" classe="ta-btn-contorno ta-btn-contorno--icone" texto={escolhido ? `Filtrar: ${escolhido.rotulo}` : "Filtrar"}>
+            <button type="button" role="menuitemradio" aria-checked={!escolhido} className="ta-menu__item" onClick={() => escolher(null)}>Todos</button>
+            {dados.grupos.map(g => (
+              <button key={g.id} type="button" role="menuitemradio" aria-checked={escolhido?.id === g.id} className="ta-menu__item"
+                onClick={() => escolher(g.id)}>{g.rotulo}<span className="ta-menu__n">{g.quantidade}</span></button>
+            ))}
+          </Menu>
+          {!cabem && (
+            <button type="button" className="ta-btn-contorno" aria-expanded={aberta} onClick={() => setAberta(a => !a)}>
+              {aberta ? "Ver menos" : `Ver todos (${doFiltro.length.toLocaleString("pt-BR")})`}
+            </button>
+          )}
+        </div>
+      </div>
+      {linhas.length === 0 ? <p className="ta-vazio">Nenhum vencimento.</p> : (
+        <table className="ta-tabela ta-venc">
+          <thead><tr><th>Providência</th><th>Obra</th><th>Contratante</th><th>Vencimento</th><th>Prazo</th></tr></thead>
+          <tbody>
+            {linhas.map(v => {
+              const destino = destinoDaLinha(v);
+              const obra = v.obra ?? v.empresa ?? "—";
+              return (
+                <tr key={`${v.tipo}-${v.contrato_id}-${v.entidade_id}-${v.data}-${v.detalhe}`}>
+                  <td className="ta-venc__oque-celula">
+                    {destino ? <Link className="ta-venc__oque" para={destino.para} busca={destino.busca} secao={destino.secao} ir={ir}>{v.providencia}</Link>
+                      : <span className="ta-venc__oque">{v.providencia}</span>}
+                    {v.detalhe && <span className="ta-venc__detalhe">{v.detalhe}</span>}
+                    <span className="ta-venc__detalhe ta-venc__so-celular">{[v.obra ?? v.empresa, v.contratante].filter(Boolean).join(" · ")}</span>
+                  </td>
+                  <td className="ta-venc__obra">{obra}</td>
+                  <td className="ta-venc__orgao">{v.contratante ?? "—"}</td>
+                  <td className="ta-venc__data">{fmtDataPura(v.data)}</td>
+                  <td className="ta-venc__prazo"><SeloTa tom={TOM_DO_PRAZO[v.situacao]} pequeno>{prazoEscrito(v.dias)}</SeloTa></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>)}
+    </section>
+  );
+}
+
+export default function Inicio({ ir }: { ir: Ir }) {
   const [p, setP] = useState<PainelInicio | null>(null);
   const [erro, setErro] = useState("");
-  const [avisos, setAvisos] = useState<Aviso[] | null | undefined>(undefined);
-  const [licitacoes, setLicitacoes] = useState<ResumoDasLicitacoes | null>(null);
-  const veLicitacoes = pode(usuario, "ver_licitacoes");
 
   useEffect(() => {
     let vivo = true;
     api<PainelInicio>("/api/inicio/painel")
       .then(d => { if (vivo) setP(d); })
       .catch(e => { if (vivo) setErro(mensagemDeErro(e)); });
-    // a fila da tela Avisos; se falhar, so' a caixa mostra o erro
-    api<{ avisos: Aviso[] }>("/api/inicio")
-      .then(d => { if (vivo) setAvisos(d.avisos); })
-      .catch(() => { if (vivo) setAvisos(null); });
-    // a linha das licitacoes (fatia 2 da #906): rota propria, pedida so' por quem tem `ver_licitacoes`; se falhar, a
-    // linha nao aparece e o resto da pagina segue
-    if (veLicitacoes) {
-      api<ResumoDasLicitacoes>("/api/licitacoes/resumo")
-        .then(d => { if (vivo) setLicitacoes(d); })
-        .catch(() => {});
-    }
     return () => { vivo = false; };
-  }, [veLicitacoes]);
+  }, []);
 
-  const nome = usuario.nome.trim().split(/\s+/)[0] ?? "";
-  const titulo = <h1 className="ini-titulo">{saudacao()}{nome ? `, ${nome}` : ""}</h1>;
+  const titulo = <h1 className="sr-only">Início</h1>;
   if (!p) {
     return (
-      <div className="ini">
+      <div className="ta-inicio ta-inicio--espera">
         {titulo}
-        {erro ? <Falha>Não foi possível carregar o início: {erro}</Falha>
-          : <p className="ini-carregando">Carregando…</p>}
+        {erro ? <Falha>Não foi possível carregar o início: {erro}</Falha> : <p className="ta-carregando">Carregando…</p>}
       </div>
     );
   }
 
-  const m = p.medido, nm = p.notas_mes;
-  const mesDeHoje = p.hoje.slice(0, 7);
-  const refNotas = nm.anterior && mesDaReferencia(nm.anterior.mes, mesDeHoje);
-  const refAnterior = m.anterior && mesDaReferencia(m.anterior.competencia, m.competencia);
-  const refAnoAnterior = m.ano_anterior && mesDaReferencia(m.ano_anterior.competencia, m.competencia);
+  const mes = fmtMesExtenso(p.competencia);
+  const ordem = { para: { tela: "fechamento" } as Rota, busca: { mes: p.competencia } };
+  const resumo = { para: { tela: "resumo-medicoes" } as Rota, busca: { mes: p.competencia } };
+  const abrirNoResumo = <Link role="menuitem" className="ta-menu__item" para={resumo.para} busca={resumo.busca} ir={ir}>Abrir no Resumo das medições</Link>;
+  const abrirNoFechamento = <Link role="menuitem" className="ta-menu__item" para={ordem.para} busca={ordem.busca} ir={ir}>Abrir no Fechamento</Link>;
+  const mais = (itens: React.ReactNode) => <Menu icone="mais" classe="ta-mais" rotulo="Mais opções">{itens}</Menu>;
+  const o = p.obras, e = p.etapas;
 
   return (
-    <div className="ini">
-      <div className="ini-grade">
-        <div className="ini-saudacao">
-          {titulo}
-          <LegendaCor />
+    <div className="ta-inicio">
+      {titulo}
+      <div className="ta-esq">
+        <div className="ta-metricas">
+          <CartaoDeValor rotulo={`Medido em ${mes}`} icone="medido" valor={p.medido.valor_centavos} porta={ordem}
+            selo={<SeloDeVariacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} atualMes={p.competencia} />} />
+          <CartaoDeValor rotulo={`Protocolado de ${mes}`} icone="enviado" valor={p.protocolado.valor_centavos} porta={resumo}
+            selo={<SeloDeVariacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} atualMes={p.competencia} complemento=" na mesma altura" />} />
         </div>
-        <section aria-label="Números do mês" className="ini-numeros">
-          <dl className="ini-numeros__lista">
-            <div className="ini-numero">
-              <dt className="ini-numero__rotulo">Notas fiscais protocoladas em {fmtMesExtenso(mesDeHoje)}</dt>
-              {/* #817: o numero e' a porta para a pagina que diz em que etapa esta' a medicao de cada obra */}
-              <dd className="ini-numero__valor"><Link para={{ tela: "resumo-medicoes" }} ir={ir} className="ini-porta">{brl(nm.valor_centavos)}</Link></dd>
-              {/* o mes de hoje esta' pela metade: compara com o mes anterior ate' o mesmo dia, e o rotulo diz isso */}
-              {nm.anterior && refNotas && (
-                <dd className="ini-numero__variacoes">
-                  <Variacao atual={nm.valor_centavos} referencia={nm.anterior.valor_centavos}
-                    rotulo={`${refNotas.curto} até o dia ${nm.anterior.ate_dia}`} porExtenso={`${refNotas.extenso} até o dia ${nm.anterior.ate_dia}`} />
-                </dd>)}
-            </div>
-            <div className="ini-numero">
-              {/* 19/11/2026 (decisao do dono, #805): o medido do Fechamento daquela competencia, na cota. O rotulo diz
-                  que o mes e' a competencia (a da medicao, nao o mes do lancamento); a base fica dita uma vez, no
-                  titulo "Cota da Lotufo" (#721), e o numero leva ao Fechamento, que e' todo na cota */}
-              <dt className="ini-numero__rotulo">Medido na competência de {fmtMesExtenso(m.competencia)}</dt>
-              {/* #817: o medido do mes abre o mes no Fechamento, que mostra o mesmo valor */}
-              <dd className="ini-numero__valor">
-                <Link para={{ tela: "fechamento" }} busca={{ mes: m.competencia }} ir={ir} className="ini-porta">{brl(m.valor_centavos)}</Link>
-              </dd>
-              {(m.anterior || m.ano_anterior) && (
-                <dd className="ini-numero__variacoes">
-                  {m.anterior && refAnterior && <Variacao atual={m.valor_centavos} referencia={m.anterior.valor_centavos}
-                    rotulo={refAnterior.curto} porExtenso={refAnterior.extenso} />}
-                  {m.ano_anterior && refAnoAnterior && <Variacao atual={m.valor_centavos} referencia={m.ano_anterior.valor_centavos}
-                    rotulo={refAnoAnterior.curto} porExtenso={refAnoAnterior.extenso} />}
-                </dd>)}
-            </div>
-          </dl>
-        </section>
-        {/* a base dos valores, dita uma vez: vale para os paineis que vem a seguir, ate' os avisos */}
-        <div className="ini-cota"><h2>Cota da Lotufo</h2></div>
-        <CicloMedicao etapas={p.ciclo} aParte={p.a_receber.a_parte} />
-        <PrevisaoEntrada previsao={p.previsao} />
-        <CicloPorContratante linhas={p.ciclo_por_contratante} ciclo={p.ciclo} aReceber={p.a_receber} ir={ir} />
-        <Recebido12Meses meses={p.recebido_12m} />
-        <Medido12Meses meses={p.medido_12m} ir={ir} />
-        <CaixaAvisos avisos={avisos} ir={ir} />
-        <LinhaDasLicitacoes licitacoes={licitacoes} ir={ir} />
+        <CartaoDoMenu titulo="Medido por contratante" id="ta-t-barras" menu={mais(abrirNoFechamento)}>
+          {p.por_contratante.length === 0 ? <p className="ta-vazio">Nenhum valor medido.</p>
+            : <GraficoBarras titulo={`Medido por contratante em ${mes}`}
+              barras={p.por_contratante.map(c => ({ rotulo: c.contratante, centavos: c.valor_centavos, porMil: c.participacao_por_mil }))} />}
+        </CartaoDoMenu>
       </div>
+
+      <section className="ta-alvo" aria-labelledby="ta-t-arco">
+        <div className="ta-alvo__cima">
+          <div className="ta-cab ta-cab--topo">
+            <div><h2 id="ta-t-arco">Medições protocoladas</h2><p className="ta-sub">Obras ativas com a medição de {mes} protocolada</p></div>
+            {mais(abrirNoResumo)}
+          </div>
+          {o.percentual_por_mil === null ? <p className="ta-vazio">Nenhuma obra ativa.</p> : (
+            <div className="ta-arco">
+              <GraficoArco porMil={o.percentual_por_mil} protocoladas={o.protocoladas} ativas={o.ativas} />
+              <span className="ta-arco__selo">{o.protocoladas.toLocaleString("pt-BR")} de {o.ativas.toLocaleString("pt-BR")} obras</span>
+            </div>)}
+        </div>
+        <dl className="ta-tres">
+          <div><dt>Em análise</dt><dd>{milhoes(e.em_analise_centavos, { rs: true })}</dd></div>
+          <span className="ta-tres__fio" />
+          <div><dt>Aguardando nota</dt><dd>{milhoes(e.boletim_centavos, { rs: true })}</dd></div>
+          <span className="ta-tres__fio" />
+          <div><dt>Protocolado</dt><dd>{milhoes(e.protocolado_centavos, { rs: true })}</dd></div>
+        </dl>
+      </section>
+
+      <Linhas meses={p.meses} />
+      <Vencimentos dados={p.vencimentos} ir={ir} />
     </div>
   );
 }

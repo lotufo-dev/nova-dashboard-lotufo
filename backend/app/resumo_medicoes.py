@@ -314,38 +314,45 @@ def _medido(conn, hoje: datetime.date, mes: str, contratos_ids) -> dict:
     return {"valor_centavos": soma[mes], "mes_anterior": referencia(anterior), "ano_anterior": referencia(ano_anterior)}
 
 
+def ja_protocolada(p: dict, ate: datetime.date, hoje: datetime.date) -> bool | None:
+    """Se UMA medicao (`p`, uma parte de `_medicao`) ja' estava protocolada em `ate`, tenha ou nao sido recebida depois:
+    a UNICA selecao do protocolado acumulado (`_protocolado_ate`) e das obras protocoladas da Inicio (decisao do dono
+    de 30/11/2026). Estava com o primeiro protocolo da nota ate' o dia ou, na obra que tem a etapa (ou com protocolo
+    registrado), com o recebimento ate' o dia: o recebimento prova o protocolo ate' a data dele. Nulo sem lastro: na
+    referencia (`ate` anterior a `hoje`), a medicao sem a data do protocolo que nao da' para situar naquele dia; ate'
+    hoje, o estado basta (ver o texto do modulo)."""
+    if p["etapa"] not in ("protocolado", "recebido"):
+        return False                                # ainda nao chegou ao protocolado
+    limite = ate.isoformat()
+    protocolo = p["protocolado_em"]
+    if protocolo is not None and protocolo <= limite:
+        return True
+    if p["etapa"] == "recebido":
+        if protocolo is None and not any(e["etapa"] == "protocolado" for e in p["etapas"]):
+            return False                            # a obra nao tem a etapa e nao ha' protocolo: nunca protocolou
+        recebimento = next(e["data"] for e in p["etapas"] if e["etapa"] == "recebido")
+        if recebimento is not None and recebimento <= limite:
+            return True                             # o recebimento prova o protocolo ate' a data dele
+    if protocolo is not None:
+        return False                                # protocolada depois do dia, e nao recebida ate' ele
+    # sem a data do protocolo: a protocolada pelo estado, e a recebida sem a data do recebimento ou recebida depois
+    if ate < hoje:
+        return None                                 # nao da' para dizer se ja' estava protocolada naquele dia
+    return True                                     # ate' hoje: o estado diz que ja' passou pelo protocolado
+
+
 def _protocolado_ate(partes: list[dict], ate: datetime.date, hoje: datetime.date) -> int | None:
     """O ACUMULADO protocolado de uma competencia em `ate` (decisao do dono de 18/11/2026): o medido de hoje, na cota,
-    das medicoes dela (`partes`, as de `_medicao`) que ja' estavam protocoladas naquele dia, tenham ou nao sido
-    recebidas depois. Receber nao tira a medicao daqui, ao contrario do valor da etapa. Estava protocolada com o
-    primeiro protocolo da nota ate' o dia ou, na obra que tem a etapa (ou com protocolo registrado), com o recebimento
-    ate' o dia: o recebimento prova o protocolo ate' a data dele. Nulo sem lastro: na referencia (`ate` anterior a
-    `hoje`), a medicao sem a data do protocolo que nao da' para situar naquele dia; ate' hoje, o estado basta (ver o
-    texto do modulo)."""
-    limite = ate.isoformat()
-    ate_hoje = ate >= hoje
+    das medicoes dela (`partes`, as de `_medicao`) que ja' estavam protocoladas naquele dia (`ja_protocolada`), tenham
+    ou nao sido recebidas depois. Receber nao tira a medicao daqui, ao contrario do valor da etapa. Nulo sem lastro:
+    alguma medicao que nao da' para situar no dia (ver `ja_protocolada` e o texto do modulo)."""
     soma = 0
     for p in partes:
-        if p["etapa"] not in ("protocolado", "recebido"):
-            continue                                # ainda nao chegou ao protocolado
-        valor = p["valor_centavos"] or 0
-        protocolo = p["protocolado_em"]
-        if protocolo is not None and protocolo <= limite:
-            soma += valor
-            continue
-        if p["etapa"] == "recebido":
-            if protocolo is None and not any(e["etapa"] == "protocolado" for e in p["etapas"]):
-                continue                            # a obra nao tem a etapa e nao ha' protocolo: nunca protocolou
-            recebimento = next(e["data"] for e in p["etapas"] if e["etapa"] == "recebido")
-            if recebimento is not None and recebimento <= limite:
-                soma += valor                       # o recebimento prova o protocolo ate' a data dele
-                continue
-        if protocolo is not None:
-            continue                                # protocolada depois do dia, e nao recebida ate' ele
-        # sem a data do protocolo: a protocolada pelo estado, e a recebida sem a data do recebimento ou recebida depois
-        if not ate_hoje:
-            return None                             # nao da' para dizer se ja' estava protocolada naquele dia
-        soma += valor                               # ate' hoje: o estado diz que ja' passou pelo protocolado
+        ja = ja_protocolada(p, ate, hoje)
+        if ja is None:
+            return None
+        if ja:
+            soma += p["valor_centavos"] or 0
     return soma
 
 
@@ -371,6 +378,31 @@ def _mesma_altura(partes: list[dict], competencia: str, ate: datetime.date, hoje
             "recebido_centavos": recebido if recebido_tem_lastro else None}
 
 
+def _sql_das_partes() -> str:
+    """As medicoes que a pagina le (fora a prevista, a cancelada e a desistida), com a cota do contrato. A data do
+    protocolo e' a do PRIMEIRO protocolo da nota (a que comeca a contar o prazo do orgao), como no Inicio. Os
+    parametros sao `_FORA`, e quem chama completa o filtro."""
+    marcas = ",".join("?" * len(_FORA))
+    return (f"SELECT m.*, c.percentual_direito_bp AS pct, {medicoes.SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m "
+            f"JOIN contratos c ON c.id=m.contrato_id WHERE m.estado NOT IN ({marcas}) ")
+
+
+def partes_das_competencias(conn, competencias) -> dict[str, list[dict]]:
+    """As medicoes (`_medicao`) de cada competencia pedida, numa consulta so': as mesmas partes que a pagina monta para
+    uma competencia (`_resumo`), para a Inicio (decisao do dono de 30/11/2026) ler o protocolado acumulado
+    (`_protocolado_ate`), a mesma altura (`_mesma_altura`), a contagem por etapa (`_por_etapa`) e as obras
+    protocoladas (`ja_protocolada`) com a conta desta pagina. Competencia sem medicao vem com a lista vazia."""
+    competencias = list(competencias)
+    out: dict[str, list[dict]] = {c: [] for c in competencias}
+    passos_de = medicoes.passos_das_medicoes(conn)
+    marcas = ",".join("?" * len(competencias))
+    for r in conn.execute(_sql_das_partes() + f"AND m.competencia IN ({marcas})", (*_FORA, *competencias)):
+        p = _medicao(conn, dict(r), passos_de)
+        if p is not None:
+            out[p["competencia"]].append(p)
+    return out
+
+
 def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, contratante: str | None = None) -> dict:
     """A competencia `mes` (AAAA-MM; sem ela, a competencia em trabalho: o mes anterior ao de hoje): as linhas por
     contratante, a contagem por etapa, o medido do mes com as referencias, as obras ativas sem medicao nela (com a
@@ -389,10 +421,7 @@ def _resumo(conn, hoje: datetime.date | None, mes: str | None, contratante: str 
     anterior = _mes_mais(mes, -1)
     obras = medicoes._obras_com_contratante(conn)
     passos_de = medicoes.passos_das_medicoes(conn)
-    marcas = ",".join("?" * len(_FORA))
-    # a data do protocolo e' a do PRIMEIRO protocolo da nota (a que comeca a contar o prazo do orgao), como no Inicio
-    sql = (f"SELECT m.*, c.percentual_direito_bp AS pct, {medicoes.SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m "
-           f"JOIN contratos c ON c.id=m.contrato_id WHERE m.estado NOT IN ({marcas}) ")
+    sql = _sql_das_partes()
     # a competencia, as abertas de antes dela (so' de `ANO_INICIAL` em diante) e a competencia anterior inteira (as
     # recebidas tambem: e' a referencia da "mesma altura")
     do_mes, anteriores, da_anterior = [], [], []

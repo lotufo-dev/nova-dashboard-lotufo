@@ -63,6 +63,14 @@ export function diferenca(abaixo: number | null | undefined, acima: number | nul
   return { sentido: "igual", tom: "igual", centavos: 0, percentual: "" };
 }
 
+/** O tamanho de uma diferenca sobre a base dela, com uma casa: "1,3%"; o que arredonda para zero sai "< 0,1%", para
+ *  a etiqueta nao dizer "0,0%" de uma diferenca que existe (a mesma escrita de `diferenca`). Nulo sem base positiva. */
+export function percentualDaBase(centavos: number, base: number | null | undefined): string | null {
+  if (base === null || base === undefined || base <= 0) return null;
+  const decimos = Math.round(Math.abs(centavos) * 1000 / base);
+  return decimos === 0 ? "< 0,1%" : umaCasa(decimos);
+}
+
 // ---------------------------------------------------------------- andamento
 
 export type LeituraDoAndamento = "adiantada" | "atencao" | "devagar";

@@ -90,14 +90,6 @@ def test_a_receber_do_inicio_separa_o_anterior_e_o_sem_atualizacao(cenario):
     assert diretoria.a_receber_por_obra(c, na_cota=True) == {cid: total}
 
 
-def test_ciclo_e_previsao_do_inicio_deixam_de_fora_a_pendencia_a_parte(cenario):
-    c, cid, uid = cenario
-    v = _cenario_completo(c, cid)
-    protocolado = next(e for e in inicio._ciclo(c, HOJE) if e["etapa"] == "protocolado")
-    assert (protocolado["valor_centavos"], protocolado["quantidade"]) == (v["nova_velha"] + v["nova"], 2)
-    assert sum(x["valor_centavos"] for x in inicio._previsao(c, HOJE).values()) == v["nova_velha"] + v["nova"]
-
-
 def test_a_conta_com_o_fechamento_fecha_ao_centavo_dos_dois_lados(cenario):
     """docs/adr/0006: o a receber do Inicio = o em aberto do Fechamento + as cobrancas do RM que nenhuma medicao em
     aberto representa, agora em duas contas separadas: a de 2025 em diante e a que fica a' parte."""

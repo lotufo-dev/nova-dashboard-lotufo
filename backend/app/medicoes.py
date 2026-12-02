@@ -1522,7 +1522,11 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
         if m["estado"] == "planilha_gerada":
             return _dia(planilha_de.get(m["id"]))
         if m["estado"] == "planilha_enviada":
-            return _dia(m["planilha_enviada_em"])
+            # gate Sol (PR #553): a revisao enviada recomeca a conta do passo 2. #925: o mesmo dia do "com o orgao ha" do
+            # painel do passo (`api_medicoes._ultimo_envio_planilha`), para a faixa, a lista e o painel dizerem o mesmo
+            from app import planilha_envio      # import local: planilha_envio importa este modulo
+            dias = [d for d in (_dia(e["enviado_em"]) for e in planilha_envio.envios(conn, m["id"])) if d]
+            return max(dias) if dias else _dia(m["planilha_enviada_em"])
         if m["estado"] == "boletim_recebido":
             return _dia(m["atestado_em"])
         if m["estado"] == "espelho_gerado":

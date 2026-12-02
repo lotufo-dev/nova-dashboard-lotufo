@@ -9,3 +9,6 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
 
 - Trava nova precisa passar pelo teste: o erro sai para fora e não se desfaz? Divergência entre nota e espelho,
   documento faltando e reajuste sem apostilamento não passam: seguem com confirmação ou justificativa.
+- No envio da nota ao órgão (decisão do dono de 01/12/2026, issue #925), o documento faltando segue só com
+  justificativa escrita: o botão de envio diz o que falta e a saída é "Enviar sem ela, com justificativa". Não é
+  trava, porque a saída existe; a confirmação da lista sozinha, que valia desde a #213, deixou de bastar ali.

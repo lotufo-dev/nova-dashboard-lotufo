@@ -87,7 +87,7 @@ O mês a que a medição se refere.
 _Avoid_: período, mês de referência
 
 **Competência em trabalho**:
-O mês anterior ao de hoje, cuja medição está sendo feita agora. É a competência que a tela Medições e o Resumo das
+O mês anterior ao de hoje, cuja medição está sendo feita agora. É a competência que a lista de Medições e o Resumo das
 medições abrem.
 
 **Em análise**:
@@ -107,6 +107,8 @@ _Avoid_: NF na tela (vale em nome de arquivo e no número do documento)
 A nota e o pacote foram enviados formalmente ao órgão. A data do protocolo começa a contar o prazo de pagamento.
 Na obra sem o passo "Envio da nota", a medição com nota emitida conta como protocolada nas somas (protocolado, em
 aberto, a receber), com a data da emissão da nota (`docs/adr/0006`).
+Na lista de Medições a palavra tem outro uso, pedido pelo dono para aquela tela: "Protocolado" é o rótulo da coluna
+do pedido, e a medição com a nota enviada aparece como "Aprovada" (ver **Lista de Medições**).
 _Avoid_: protocolada para a planilha enviada (isso é "em análise")
 
 **Reapresentada**:
@@ -132,8 +134,9 @@ recebimento. O título que o RM dá como baixado (baixa total) com valor não te
 menor que o original (`docs/adr/0006`).
 
 **Pedido**:
-O valor que a planilha/carta pede ao órgão.
-_Avoid_: valor protocolado
+O valor que a planilha/carta pede ao órgão. Na lista de Medições a coluna dele se chama "Protocolado" (palavra do dono
+para aquela tela, 30/11/2026); nas outras telas, no servidor e no código, continua pedido.
+_Avoid_: valor protocolado (fora da coluna da lista de Medições)
 
 **Aprovado**:
 O valor que o órgão fixa no boletim. Na MT-PAR, o "Valor Total da Nª Medição" da página do "Visto" do boletim
@@ -406,9 +409,20 @@ andamento. A obra que nunca mediu execução não leva a frase.
 _Avoid_: paralisada (é a obra com ordem de paralisação)
 
 **Fila de trabalho**:
-A entrada da tela Medições: as medições abertas da competência, agrupadas por com quem estão e, em cada grupo, da
-mais parada para a menos.
+As medições abertas, agrupadas por com quem estão e, em cada grupo, da mais parada para a menos. É a lista de
+Medições (#925) e a aba Medições da página do contratante (esta, ainda por competência).
 _Avoid_: lista de pendências (pendência é outra coisa), em andamento como nome de tela
+
+**Lista de Medições**:
+A entrada da tela Medições na identidade TA (#925, aprovada pelo dono em 01/12/2026, no lugar das três situações da
+#923): uma fila sem mês, com toda medição em aberto de qualquer competência (de `diretoria.ANO_INICIAL` em diante),
+agrupada por com quem está (Lotufo, faturamento, órgão) e, em cada grupo, da mais parada para a menos. A competência é
+dado da linha; o mês fica no quadro do mês, a outra vista. A obra ativa sem medição na competência em trabalho entra
+"não iniciada", com a Lotufo. A lista termina na nota enviada: as concluídas no mês (nota enviada no mês de hoje)
+ficam numa linha recolhida no fim, e pagamento e recebimento ficam na página Em aberto e no Fechamento. A coluna
+"Pedido" é o valor pedido (antes "Protocolado") e "Aprovado" é o valor do boletim. O "Parada há" leva cor própria
+desta tela: cinza abaixo de 10 dias úteis, âmbar de 10 a 19, vermelho de 20 em diante.
+_Avoid_: pendente, enviada e aprovada como situações da lista (saíram com a #925)
 
 **Com quem está**:
 Quem tem de agir na medição, pelo passo da vez: a Lotufo (planilha e carta, espelhos, envio da nota), o faturamento

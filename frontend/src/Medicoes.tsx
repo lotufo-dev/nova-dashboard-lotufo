@@ -87,6 +87,9 @@ export type Medicao = {
   planilha_ultimo_envio_em?: string | null;     // o dia do envio mais recente (a revisao enviada recomeca a conta)
   dias_uteis_no_orgao?: number | null;
   com_envio_planilha?: boolean;
+  /** #925: o periodo da medicao (o da planilha/carta vigente manda quando ela existe) e o nº do SIGA dela */
+  periodo_inicio?: string | null; periodo_fim?: string | null;
+  planilha_siga?: { data: string; numero: string | null } | null;
   /** #660: os passos (1 a 6) que a medição tem, decididos no servidor (família do órgão e cadastro da obra) */
   passos?: number[];
   /** #743: nota emitida na obra sem o passo "Envio da nota": recebida sem protocolo (pela baixa ou pelo admin) */

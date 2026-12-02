@@ -495,6 +495,23 @@ def medido_das_competencias(conn, competencias, contratos_ids=None) -> dict[str,
     return soma
 
 
+def medido_por_contratante(conn, competencia: str) -> list[dict]:
+    """Decisao do dono de 30/11/2026 (Inicio, "Medido por contratante"): o medido de UMA competencia aberto pelo
+    contratante, na cota. As mesmas medicoes (`_medicoes`) e a mesma conta por medicao (`medido_na_cota`) de
+    `medido_das_competencias`, agrupadas pela linha do contratante desta pagina (`_contratantes`: o par nome e chave,
+    a SINFRA inteira numa linha so'). A soma das linhas e' o medido da competencia, ao centavo. So' a linha com medido
+    diferente de zero; do maior para o menor (empate: `diretoria.ordem_do_contratante`)."""
+    contratante_de = _contratantes(conn)
+    linhas: dict[tuple[str, str | None], int] = {}
+    for m in _medicoes(conn):
+        if m["competencia"] == competencia:
+            linha = contratante_de[m["contrato_id"]]
+            linhas[linha] = linhas.get(linha, 0) + medido_na_cota(m)
+    return [{"contratante": nome, "chave": chave, "valor_centavos": valor}
+            for (nome, chave), valor in sorted(linhas.items(), key=lambda kv: (-kv[1], *diretoria.ordem_do_contratante(kv[0])))
+            if valor]
+
+
 def medido_do_mes_fechado(conn, hoje: datetime.date) -> dict:
     """Issue #805 (Obras por contratante): o medido de cada obra na ultima competencia FECHADA (o mes anterior ao de
     `hoje`; o mes em curso ainda recebe medicao, como em `_medido_do_ano_anterior`) e na competencia anterior a ela, a

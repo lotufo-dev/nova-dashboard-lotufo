@@ -182,14 +182,16 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date) -> 
     nfs = [d for d in docs if d["tipo_doc"] != "fatura"]
     # o numero da nota: o lido do PDF; sem ele (PDF que a leitura nao entendeu), o da nota ligada a este documento. Sem
     # nenhum dos dois fica nulo e a tela mostra o nome do arquivo: nunca "NF" sozinho
+    # issue #925: e o valor da nota ligada ao documento, para a lista de anexos do passo mostrar o valor de cada NF
     for d in nfs:
+        r = conn.execute("SELECT numero, valor_centavos FROM notas_fiscais WHERE documento_id=? ORDER BY id DESC LIMIT 1",
+                         (d["id"],)).fetchone()
         if not d["numero_nf"]:
-            r = conn.execute("SELECT numero FROM notas_fiscais WHERE documento_id=? ORDER BY id DESC LIMIT 1",
-                             (d["id"],)).fetchone()
             d["numero_nf"] = _sem_zeros(r["numero"]) if r else None
+        d["valor_nota"] = r["valor_centavos"] if r else None
     notas = [{"numero": d["numero_nf"], "natureza": tipo_de[d["medicao_id"]], "municipio": d["municipio"],
               "arquivo": d["nome"], "consorciada": d["consorciada"], "medicao_id": d["medicao_id"],
-              "valor_centavos": None} for d in nfs]
+              "valor_centavos": d["valor_nota"]} for d in nfs]
     itens, curtos = [], []
     sem_nota = [m for m in ms if not any(d["medicao_id"] == m["id"] for d in nfs)]
     por_natureza = {}
@@ -392,8 +394,11 @@ def a_enviar(conn, hoje: datetime.date | None = None) -> dict:
 
 # --- iniciar, detalhe, enviar ----------------------------------------------------------------------
 
-def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], numero_oficio: str | None = None) -> int:
-    """Cria (ou devolve) o protocolo do envio. Outra composicao (juntar/separar) descarta o que nao foi enviado."""
+def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], numero_oficio: str | None = None,
+            manter: bool = False) -> int:
+    """Cria (ou devolve) o protocolo do envio. Outra composicao (juntar/separar) descarta o que nao foi enviado.
+    `manter` (issue #925, a abertura automatica do passo): com protocolo ativo de alguma destas medicoes, devolve esse
+    e nao recompoe; a lista lida na tela pode ser anterior a um juntar feito noutra aba."""
     c = protocolo._contrato(conn, contrato_id)
     familia, regras, o = protocolo._orgao(conn, c)
     etapa = _etapa(familia)
@@ -410,19 +415,23 @@ def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], num
         recusar_se_espera(conn, m, c)
     if len(ids) > 1 and not protocolo.junta_naturezas(regras, o, e):
         raise ValueError("Neste órgão cada nota vai no seu e-mail (um ofício por nota)")
-    ativos = {p["id"]: p for mid in ids for p in _ativos(conn, etapa, mid)}
     canon = None
     if e.carta and numero_oficio:
         sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?",
                              (c["entidade_id"],)).fetchone()["sigla_oficio"] if c.get("entidade_id") else "LT"
         canon = oficios.canonico(numero_oficio, sigla, tempo.hoje_local().year)
-    for p in ativos.values():
-        atuais = sorted(r[0] for r in conn.execute("SELECT medicao_id FROM protocolo_medicoes WHERE protocolo_id=?",
-                                                   (p["id"],)))
-        if atuais == ids and (canon is None or canon == p["numero_oficio"]):
-            return p["id"]
-    anterior = next((p["numero_oficio"] for p in ativos.values() if p["numero_oficio"]), None)
+    # issue #925: o passo Envio da nota abre o envio sozinho; a leitura do que ja' existe e a criacao vao na mesma
+    # transacao, para duas abas abertas ao mesmo tempo nao criarem dois protocolos (a segunda devolve o da primeira)
     with db.mutacao(conn):
+        ativos = {p["id"]: p for mid in ids for p in _ativos(conn, etapa, mid)}
+        for p in ativos.values():
+            atuais = sorted(r[0] for r in conn.execute("SELECT medicao_id FROM protocolo_medicoes WHERE protocolo_id=?",
+                                                       (p["id"],)))
+            if atuais == ids and (canon is None or canon == p["numero_oficio"]):
+                return p["id"]
+        if manter and ativos:
+            return min(ativos)
+        anterior = next((p["numero_oficio"] for p in ativos.values() if p["numero_oficio"]), None)
         for p in ativos.values():
             protocolo.descartar(conn, usuario_id, p["id"], "Envio recomposto na página Notas")
         return protocolo.criar(conn, usuario_id, contrato_id, etapa, ids, numero_oficio or anterior)
@@ -484,7 +493,7 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
     return {"envio": _envio(conn, c, familia, o, ms, protocolo_id, hoje) if ms else None, "familia": familia,
             "etapa": p["etapa"], "protocolo_id": protocolo_id, "situacao_protocolo": p["situacao"], "carta": carta,
             "previa": {k: pv[k] for k in ("para", "copia", "assunto", "corpo", "anexos", "total", "limite", "links")},
-            # issue #213: com pendencia, o Enviar abre o aviso "ATENÇÃO" com esta lista e manda a lista confirmada
+            # issue #925: com pendencia, o Enviar fica travado; o envio sem o que falta manda esta lista e a justificativa
             "bloqueio": pv["bloqueio"], "pendencias": [x["mensagem"] for x in pv["pendencias"]],
             # issue #278: reajuste sem apostilamento que cubra a competencia: o envio pede justificativa escrita;
             # `remontar`: o termo mudou depois da montagem e o pacote tem de ser montado de novo (o bloqueio diz isso);
@@ -504,7 +513,9 @@ def enviar(conn, usuario: dict, protocolo_id: int, para: list[str], copia: list[
     """Envia pelo Outlook de quem esta' logado e marca `protocolada` (protocolo.enviar). Bloqueio -> protocolo.Bloqueio.
     `anexos_previa` (issue #100): os anexos que a tela mostrou; se o servidor montar outros, recusa antes de reservar
     (protocolo.AnexosMudaram). Obrigatorio (gate Sol S1, PR #141): None nao vira envio sem conferencia.
-    `confirmadas` (issue #213): o que falta, confirmado no aviso; sem ela ou diferente -> protocolo.ConfirmarPendencias."""
+    `confirmadas` (issue #213): o que falta, confirmado; sem ela ou diferente -> protocolo.ConfirmarPendencias.
+    Issue #925: com algo faltando, o envio da nota so' sai com a `justificativa` escrita (protocolo.JUSTIFICATIVA_FALTA),
+    gravada na auditoria antes do e-mail."""
     if anexos_previa is None:
         raise ValueError("Faltam os anexos da prévia: abra a prévia de novo para conferir o que vai no e-mail")
     p = protocolo._linha(conn, protocolo_id)
@@ -512,7 +523,7 @@ def enviar(conn, usuario: dict, protocolo_id: int, para: list[str], copia: list[
         raise ValueError("Este protocolo não é de envio de nota")
     # issue #188: a espera pela outra metade e' conferida dentro de protocolo.enviar, sob o lock da reserva
     return protocolo.enviar(conn, usuario, [protocolo_id], para, copia, assunto, corpo, justificativa, cco=cco,
-                            anexos_previa=anexos_previa, confirmadas=confirmadas)
+                            anexos_previa=anexos_previa, confirmadas=confirmadas, justificar_faltas=True)
 
 
 # --- envio feito por fora --------------------------------------------------------------------------

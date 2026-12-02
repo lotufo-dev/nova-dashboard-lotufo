@@ -252,15 +252,14 @@ def test_consorcio_com_varias_faturas_o_protocolado_fecha_com_o_aprovado(cenario
 
 def test_varias_faturas_o_centavo_do_rm_por_mes_nao_aparece_em_numero_comparavel_ao_do_fechamento(cenario):
     """Linha do backlog de 17/11/2026 ("Cota em consorcio com varias faturas na mesma medicao"). O Fechamento arredonda
-    a cota das faturas de uma medicao uma vez, na soma (`_cotas`); `diretoria.rm_por_mes` e `recebido_rm_no_mes`
-    arredondam nota a nota e baixa a baixa. A diferenca existe, mas nao aparece em numero que a tela compare com o do
+    a cota das faturas de uma medicao uma vez, na soma (`_cotas`); `diretoria.rm_por_mes`
+    arredonda nota a nota e baixa a baixa. A diferenca existe, mas nao aparece em numero que a tela compare com o do
     Fechamento:
     - o faturado por mes (um centavo acima do protocolado do Fechamento) nao tem tela desde a #756 e cai no mes da
       emissao, nao na competencia;
-    - o recebido do Inicio e' o LIQUIDO baixado, pelo mes da baixa; o do Fechamento, o BRUTO, pela competencia. Entre
-      os dois ha' as retencoes, nao um centavo: nenhum dos dois e' o outro arredondado de outro jeito;
-    - o recebido do mes e o dos 12 meses do Inicio sao a mesma conta e fecham entre si; o do mes nao abre por
-      contratante.
+    - o recebido do RM por mes e' o LIQUIDO baixado, pelo mes da baixa; o do Fechamento, o BRUTO, pela competencia.
+      Entre os dois ha' as retencoes, nao um centavo: nenhum dos dois e' o outro arredondado de outro jeito (a Inicio
+      deixou de mostrar o recebido em 30/11/2026).
     E a baixa a baixa e' o que mantem o recebido de um mes fechado: a baixa de outra fatura da mesma medicao, em outro
     mes, nao mexe no centavo do mes que ja' passou (com a cota da soma das baixas da medicao, mexeria)."""
     c, ids = cenario
@@ -277,18 +276,13 @@ def test_varias_faturas_o_centavo_do_rm_por_mes_nao_aparece_em_numero_comparavel
     # recebido do RM, baixa a baixa e liquido: 3 x 465.001 (930.001 x 50%, meio para cima) = 1.395.003. A cota da soma
     # das baixas seria 1.395.002 (2.790.003 x 50% = 1.395.001,5); nenhuma tela mostra um numero que deva dar esse valor
     assert recebido == {"2026-05": 1_395_003}
-    assert diretoria.recebido_rm_no_mes(c, "2026-05") == {"valor_centavos": 1_395_003, "notas": 3}
-    p = inicio.painel(c, datetime.date(2026, 5, 20))
-    assert next(x for x in p["ciclo"] if x["etapa"] == "recebido_mes")["valor_centavos"] == 1_395_003
-    assert p["recebido_12m"][-1] == {"mes": "2026-05", "valor_centavos": 1_395_003}
-    # o que separa o recebido do Inicio do recebido do Fechamento sao as retencoes (3 x 70.000 na cota), nao o centavo
+    # o que separa o recebido do RM por mes do recebido do Fechamento sao as retencoes (3 x 70.000 na cota), nao o centavo
     assert md["recebido_centavos"] - recebido["2026-05"] == 104_999
 
     # mais uma fatura da mesma medicao, baixada em junho: maio nao muda; junho leva so' a cota da baixa dele
     nota(c, 1_000_001, [mid], coligada=12, titulos=PAGO(930_001))
     c.execute("UPDATE baixas SET data_baixa='2026-06-10' WHERE nota_id=(SELECT MAX(id) FROM notas_fiscais)"); c.commit()
     assert diretoria.rm_por_mes(c)[1] == {"2026-05": 1_395_003, "2026-06": 465_001}
-    assert diretoria.recebido_rm_no_mes(c, "2026-05")["valor_centavos"] == 1_395_003
 
 
 def test_consorcio_com_varias_faturas_e_uma_delas_partilhada_com_outra_medicao(cenario):
@@ -1371,7 +1365,7 @@ def _a_receber_das_telas(c, cid):
 def test_nota_emitida_da_obra_sem_o_passo_envio_da_nota_conta_como_a_protocolada(exemplo):
     """Issue #743: na obra cujo cadastro nao tem o passo "Envio da nota", a nota emitida ja' e' a cobranca. A medicao
     em `nota_emitida` entra no protocolado e no em aberto do Fechamento (com nota ligada, pela nota; sem ela, pelo
-    valor da medicao), no a receber do Inicio, da lista de Obras e da pagina da obra, com a espera contada da emissao
+    valor da medicao), no a receber (`inicio._a_receber`), da lista de Obras e da pagina da obra, com a espera contada da emissao
     da nota. Na obra COM o passo (a Obra Consorcio, pela familia do orgao), a nota emitida espera o protocolo e nao
     entra em nenhum deles."""
     c, k = exemplo
@@ -1389,8 +1383,6 @@ def test_nota_emitida_da_obra_sem_o_passo_envio_da_nota_conta_como_a_protocolada
     f = fechamento.fechamento(c)
     assert [_numeros(_medicao(f, m))[2:] for m in (com_passo, a, b)] == [(0, 0, 0)] * 3 and f["em_aberto"] == []
     assert _a_receber_das_telas(c, p) == (0, 0, 0, 0)
-    ciclo = {e["etapa"]: (e["valor_centavos"], e["quantidade"]) for e in inicio._ciclo(c, HOJE_TESTE)}
-    assert ciclo["nota"] == (200_001 + 500_001 + 300_001, 3) and ciclo["protocolado"] == (0, 0)
 
     c.execute("UPDATE contratos SET passos_medicao=? WHERE id=?", (SEM_ENVIO_DA_NOTA, p)); c.commit()
     f = fechamento.fechamento(c)
@@ -1405,13 +1397,8 @@ def test_nota_emitida_da_obra_sem_o_passo_envio_da_nota_conta_como_a_protocolada
     # Inicio, lista de Obras e pagina da obra: a soma das duas; a de 01/09 espera ha' mais de 60 dias
     assert _a_receber_das_telas(c, p) == (800_002, 500_001, 800_002, 800_002)
     assert _a_receber_das_telas(c, k)[2:] == (0, 0)
-    # a nota ligada a ela nao entra de novo como cobranca do RM, e a medicao sai da etapa que espera o protocolo
+    # a nota ligada a ela nao entra de novo como cobranca do RM
     assert diretoria._notas_em_aberto(c) == []
-    ciclo = {e["etapa"]: (e["valor_centavos"], e["quantidade"], e["mais_antigo_dias"]) for e in inicio._ciclo(c, HOJE_TESTE)}
-    assert ciclo["nota"] == (200_001, 1, 77) and ciclo["protocolado"] == (800_002, 2, 77)
-    prev = inicio._previsao(c, HOJE_TESTE)
-    assert prev["sem_previsao"] == {"valor_centavos": 800_002, "quantidade": 2}        # sem protocolo nao ha' data esperada
-    assert sum(g["valor_centavos"] for g in prev.values()) == ciclo["protocolado"][0]
 
     # paga a nota no RM (a medicao segue com nota emitida ate' a sincronizacao): sai do em aberto do Fechamento
     c.execute("UPDATE baixas SET valor_baixado_centavos=valor_original_centavos, status_lan=1, data_baixa='2026-11-10'"); c.commit()
@@ -1496,13 +1483,11 @@ def _baixada_em(c, numero, dia):
               "AND valor_baixado_centavos>0", (dia, f"{int(numero):09d}")); c.commit()
 
 
-def test_recebido_do_inicio_segue_a_nota_da_empresa_em_consorcio(exemplo):
-    """Issue #756 no recebido do Inicio (o do mes e o dos 12 meses), pela escolha do Fechamento (`_notas_da_conta`):
+def test_recebido_do_rm_por_mes_segue_a_nota_da_empresa_em_consorcio(exemplo):
+    """Issue #756 no recebido do RM por mes (`diretoria.rm_por_mes`), pela escolha do Fechamento (`_notas_da_conta`):
     com a nota da propria empresa ligada a' medicao, o recebido e' a baixa do titulo DELA, pela face e no mes da baixa
     dela (o repasse do consorcio), e a baixa da fatura do consorcio da mesma medicao nao entra. Sem a nota da empresa,
     vale a baixa da fatura do consorcio vezes a cota, como antes. Centavo impar na cota."""
-    import datetime
-    from app import inicio
     c, k = exemplo
     # o orgao pagou o consorcio em junho; o consorcio repassou em agosto (baixa da nota da empresa)
     repassada = medir(c, k, 1, "2026-05", "recebida", 2_000_001, aprovado=2_000_001, protocolo="2026-06-02")
@@ -1524,12 +1509,6 @@ def test_recebido_do_inicio_segue_a_nota_da_empresa_em_consorcio(exemplo):
 
     _, recebido = diretoria.rm_por_mes(c)
     assert recebido == {"2026-08": 930_001, "2026-09": 100_001 + 465_001 + 250_001}
-    assert diretoria.recebido_rm_no_mes(c, "2026-06") == {"valor_centavos": 0, "notas": 0}
-    assert diretoria.recebido_rm_no_mes(c, "2026-08") == {"valor_centavos": 930_001, "notas": 1}
-    assert diretoria.recebido_rm_no_mes(c, "2026-09") == {"valor_centavos": 815_003, "notas": 3}
-    p = inicio.painel(c, datetime.date(2026, 9, 30))
-    assert {x["mes"]: x["valor_centavos"] for x in p["recebido_12m"] if x["valor_centavos"]} == recebido
-    assert next(x for x in p["ciclo"] if x["etapa"] == "recebido_mes")["valor_centavos"] == 815_003
     # o estado das medicoes nao muda com a conta, e as duas telas escolhem as mesmas notas
     assert [_estado(c, m) for m in (repassada, sem_repasse, em_parte, so_fatura)] == ["recebida"] * 4
     f = fechamento.fechamento(c)
@@ -1541,13 +1520,12 @@ def test_recebido_do_inicio_segue_a_nota_da_empresa_em_consorcio(exemplo):
     assert diretoria.rm_por_mes(c)[1]["2026-07"] == 558_002                # 1.116.003 x 50%, meio para cima
 
 
-def test_recebido_do_inicio_na_obra_propria_nao_muda_com_a_regra_do_consorcio(exemplo):
+def test_recebido_do_rm_por_mes_na_obra_propria_nao_muda_com_a_regra_do_consorcio(exemplo):
     c, _ = exemplo
     p = _propria(c)
     m = medir(c, p, 1, "2026-05", "recebida", 500_001, aprovado=500_001, protocolo="2026-06-02")
     _baixada_em(c, nota(c, 500_001, [m], coligada=EMPRESA, centro="9.001.001", titulos=PAGO(465_001)), "2026-06-20")
     assert diretoria.rm_por_mes(c)[1] == {"2026-06": 465_001}
-    assert diretoria.recebido_rm_no_mes(c, "2026-06") == {"valor_centavos": 465_001, "notas": 1}
 
 
 def test_passo_pagamento_em_consorcio_conta_a_nota_da_empresa_ou_a_fatura_pela_cota(exemplo):

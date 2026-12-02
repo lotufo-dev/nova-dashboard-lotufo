@@ -3,6 +3,7 @@ import Admin from "./Admin";
 import { api, setCsrf } from "./api";
 import AReceber from "./AReceber";
 import { BarraSuperior, Trilho } from "./Casca";
+import CascaNova from "./CascaNova";
 import DocumentosCertidoes from "./DocumentosCertidoes";
 import DocumentosEmpresa from "./DocumentosEmpresa";
 import DocumentosGarantias from "./DocumentosGarantias";
@@ -15,6 +16,7 @@ import Contratos from "./Contratos";
 import Inicio from "./Inicio";
 import Login, { type Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
+import MedicoesLista from "./MedicoesLista";
 import MedicoesPagina from "./MedicoesPagina";
 import MinhaConta from "./MinhaConta";
 import MedicaoNova from "./MedicaoNova";
@@ -142,6 +144,28 @@ export default function App() {
   const tituloProprio = ehDetalhe(rota) || rota.tela === "inicio" || rota.tela === "obras" || rota.tela === "contratante"
     || (rota.tela === "siga" && /^\d+$/.test(busca.processo ?? ""));   // o historico do processo tem o h1 dele
 
+  // As telas na identidade TA (docs/adr/0019), o Inicio e a lista de Medicoes (issue #923): a casca nova, com o mesmo
+  // <main id="conteudo"> e o que a casca antiga deixa em volta (aviso de resposta do orgao, faixa de instalacao). As
+  // outras rotas seguem na antiga, inclusive o quadro do mes ("/medicoes/quadro"), que espera a decisao do dono.
+  // A pagina da medicao (issue #925) tambem: o corpo de cada passo que ainda e' da identidade antiga mora na ilha dela.
+  if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao") {
+    return (
+      <>
+        <CascaNova usuario={usuario} marcado={itemDe(rota, usuario.perfil)} ir={ir}>
+          {rota.tela === "inicio" ? <Inicio ir={ir} />
+            : rota.tela === "medicao"
+              // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
+              ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
+              : rota.tela === "nova-medicao"
+                ? <MedicaoNova key={rota.obra} contratoId={rota.obra} usuario={usuario} origem={origem} busca={busca} />
+              : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />}
+        </CascaNova>
+        {usuario.perfil !== "diretoria" && <AvisoRespostas ir={ir} />}
+        {faixa}
+      </>
+    );
+  }
+
   return (
     <div className="casca">
       {/* Primeira parada de Tab: pula o trilho e a barra (menu, conta) direto para a tela. So' move o foco: a
@@ -155,8 +179,8 @@ export default function App() {
       <div className="coluna">
         <BarraSuperior rota={rota} busca={busca} origem={origem} ehH1={!tituloProprio} usuario={usuario} ir={ir} />
         <main className="principal" id="conteudo" tabIndex={-1}>
-          {rota.tela === "inicio" && <div className="pagina"><Inicio usuario={usuario} ir={ir} /></div>}
-          {rota.tela === "medicoes" && <MedicoesPagina usuario={usuario} aba={rota.aba} busca={busca} />}
+          {/* de Medicoes so' o quadro do mes chega aqui: a lista esta' na casca nova, acima */}
+          {rota.tela === "medicoes" && <MedicoesPagina usuario={usuario} busca={busca} />}
           {/* a diretoria le o SIGA sem botao de escrita: o servidor nega a ela toda rota que grava (#829) */}
           {rota.tela === "siga" && pode(usuario, "ver_siga") && <SigaPagina busca={busca} podeEditar={pode(usuario, "editar_cadastros")} />}
           {/* Licitacoes (#908 e fatia 2 da #906), de quem tem `ver_licitacoes`: a Triagem e as tres vistas das Favoritas */}
@@ -187,11 +211,6 @@ export default function App() {
             <ContratantePagina key={rota.chave} chave={rota.chave} aba={rota.aba ?? "obras"} perfil={usuario.perfil}
               permissoes={usuario.permissoes} busca={busca} ir={ir} />
           )}
-          {rota.tela === "medicao" && (
-            // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
-            <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
-          )}
-          {rota.tela === "nova-medicao" && <MedicaoNova key={rota.obra} contratoId={rota.obra} usuario={usuario} origem={origem} busca={busca} />}
           {/* as tres paginas de Documentos (#814, #820), cada uma no proprio endereco */}
           {rota.tela === "documentos" && (rota.pagina ?? "certidoes") === "certidoes" && <DocumentosCertidoes usuario={usuario} />}
           {rota.tela === "documentos" && rota.pagina === "regularidade" && <DocumentosRegularidade usuario={usuario} />}

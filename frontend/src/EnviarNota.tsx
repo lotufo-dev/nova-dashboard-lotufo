@@ -257,8 +257,9 @@ export default function EnviarNota({ protocoloId, embutido, podeEditar, versao =
   const montado = det.situacao_protocolo === "montado" || assinado;
   // issue #213: o que falta nao trava o envio; o Enviar abre o aviso "ATENÇÃO" com esta lista
   const faltam = det.pendencias.map(p => typeof p === "string" ? p : p.mensagem);
-  // issue #278: sem apostilamento que cubra a competencia do reajuste, o Enviar confere a justificativa antes do aviso
-  const exige = !!det.exige_justificativa;
+  // issue #278: sem apostilamento que cubra a competencia do reajuste, o Enviar confere a justificativa antes do aviso.
+  // Issue #925: no envio da nota, todo item faltando pede a justificativa escrita (o servidor a exige e grava)
+  const exige = !!det.exige_justificativa || faltam.length > 0;
   const idJustificativa = `justificativa-envio-${protocoloId}`;
   const erroJustificativa = exige && tentouJustificativa ? erroDaJustificativa(justificativa) : undefined;
   function validarJustificativa(): boolean {
@@ -303,9 +304,10 @@ export default function EnviarNota({ protocoloId, embutido, podeEditar, versao =
         if (erro instanceof ApiErro && erro.status === 422 && erro.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
           const itens: string[] = erro.corpo.pendencias ?? [];
           // issue #278: a lista nova pode trazer o reajuste sem apostilamento; sem a justificativa, o campo pede antes
-          const exigeAgora = pedeJustificativa(erro.corpo.itens ?? []);
+          const semApostilamento = pedeJustificativa(erro.corpo.itens ?? []);
+          const exigeAgora = semApostilamento || itens.length > 0;     // issue #925: o que falta tambem pede o texto
           setDivergenteAgora((erro.corpo.itens ?? []).some((i: { codigo: string }) => i.codigo === "nota_divergente"));
-          setDet(d => d && { ...d, pendencias: itens, exige_justificativa: exigeAgora });
+          setDet(d => d && { ...d, pendencias: itens, exige_justificativa: semApostilamento });
           if (exigeAgora && erroDaJustificativa(justificativa)) { setTentouJustificativa(true); return; }
           setConfirmar({ m, itens, mudou: confirmadas.length > 0 });
           return;
@@ -369,7 +371,8 @@ export default function EnviarNota({ protocoloId, embutido, podeEditar, versao =
         bloqueado={travado} anexos={det.previa.anexos}
         inicial={{ para: det.previa.para, copia: det.previa.copia, cco: [], assunto: det.previa.assunto, corpo: det.previa.corpo }}
         antes={exige && <JustificativaEnvio id={idJustificativa} valor={justificativa} aoMudar={setJustificativa} erro={erroJustificativa}
-          notaDivergente={divergenteAgora ?? (e?.divergencias ?? []).some(d => d.grau === "divergente")} />}
+          notaDivergente={divergenteAgora ?? (e?.divergencias ?? []).some(d => d.grau === "divergente")}
+          semApostilamento={!!det.exige_justificativa} />}
         validarAntes={validarJustificativa}
         aoMexer={setEmailMexido} aoEnviar={enviar} aoDescartar={() => embutido.aoDescartar?.()} />
       {refeita && <CaixaAviso nivel="atencao" role="status">A prévia foi refeita com os anexos de agora e o texto voltou ao padrão; confira antes de enviar.</CaixaAviso>}

@@ -2,16 +2,18 @@ import { useEffect, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
 import { AceiteDiferenca, FormBoletim } from "./Boletim";
 import { brl } from "./formato";
-import { IconeLinkExterno } from "./icones";
 import type { Agir } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
-import { IconeCheck } from "./NotasAEnviar";
 import { diaMes } from "./Passos";
 import { type DetalhePlanilha, NumeroSiga, Revisao } from "./PlanilhaCarta";
 import { EVENTO_RESPOSTAS_LIDAS, type RespostaOrgao } from "./respostasOrgao";
-import { quemDaMovimentacao, sigla, tituloDoEvento, type PainelSiga, type ProcessoSiga } from "./siga";
+import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
 import "./passos.css";
+import { IconeTa } from "./iconesTa";
+import { Link } from "./Link";
+import { diasUteis } from "./listaMedicoes";
+import { SeloTa } from "./pecasTa";
 import Falha from "./Falha";
 
 // Issue #508, passo 2 da pagina da obra (aprovado em 06/11/2026): "com o orgao ha N dias uteis", a data do envio, o
@@ -107,7 +109,6 @@ export default function PassoAnalise({ m, planilha, podeEditar, salvando, agir, 
   const proc = siga ? processoDa(siga.processos ?? [], m.id, numero) : null;
   // #668: com o nº digitado e sem processo ligado a' medicao (o avulso de mesmo nº nao conta), oferece o link
   const ofereceLink = podeEditar && siga !== null && numero !== null && proc?.medicao_id !== m.id;
-  const movs = proc ? [...proc.movimentacoes].sort((a, b) => Date.parse(b.data) - Date.parse(a.data)).slice(0, 3) : [];
   const esperando = m.estado === "planilha_enviada";
   const podeResponder = podeEditar && esperando;
   const vigente = planilha?.planilhas.at(-1) ?? null;
@@ -117,125 +118,122 @@ export default function PassoAnalise({ m, planilha, podeEditar, salvando, agir, 
   // o boletim vigente: a resposta que o orgao ja' deu (valor aprovado e data)
   const aprovado = (m.boletins ?? []).filter(b => b.tem_arquivo).at(-1) ?? null;
 
+  // o oficio do envio mais recente da planilha/carta
+  const oficio = planilha?.envio_planilha?.envios?.at(-1)?.numero_oficio ?? null;
+  const dias = m.dias_uteis_no_orgao;
+  const historico = proc ? <Link para={{ tela: "siga" }} busca={{ processo: String(proc.id) }}>
+    {proc.movimentacoes.length === 1 ? "Ver a movimentação no histórico do SIGA"
+      : `Ver as ${proc.movimentacoes.length} movimentações no histórico do SIGA`}</Link> : null;
+
+  // #925 (protótipo aprovado em 01/12/2026): o painel do passo em blocos da identidade TA. O que ainda e' formulario da
+  // identidade antiga (o nº do SIGA, o link, o boletim, a revisao, o aceite da diferenca) fica na ilha dela.
   return (
-    <div className="pilha">
-      <section className="cartao orgao-faixa" aria-labelledby="orgao-prazo">
-        <h2 id="orgao-prazo">{esperando ? frasePrazo(m.dias_uteis_no_orgao) : aprovado ? "Aprovada pelo órgão" : "Análise concluída"}</h2>
-        <dl className="orgao-faixa__dados">
+    <>
+      <div className="ta-bloco">
+        <dl className="ta-fatos" aria-label={esperando ? "Planilha e carta no órgão" : aprovado ? "Aprovada pelo órgão" : "Análise concluída"}>
+          <div><dt>{esperando ? "Com o órgão há" : "Situação"}</dt>
+            <dd>{esperando ? (dias === null || dias === undefined ? "—" : dias < 1 ? "menos de 1 dia útil" : diasUteis(dias))
+              : aprovado ? "Aprovada pelo órgão" : "Análise concluída"}</dd></div>
           <div><dt>Enviada em</dt><dd>{enviadaEm ? fmtDataPura(enviadaEm.slice(0, 10)) : "—"}</dd></div>
-          <div><dt>Processo SIGA</dt><dd>{numero ?? proc?.numero ?? "—"}</dd></div>
-          <div><dt>Valor pedido</dt><dd>{brl(m.valor_protocolado_centavos)}</dd></div>
-          {proc?.link && (
-            <a className="link orgao-faixa__link" href={proc.link} target="_blank" rel="noreferrer">
-              Abrir no SIGA <IconeLinkExterno className="icone icone--p" /></a>
-          )}
+          <div><dt>Ofício</dt><dd>{oficio ?? "—"}</dd></div>
         </dl>
-      </section>
-
-      <div className="med-duas">
-        <section className="cartao med-painel" aria-labelledby="orgao-onde">
-          <h3 className="med-painel__titulo" id="orgao-onde">Onde está o processo</h3>
-          {proc ? (
-            <>
-              <div className="orgao-setor">
-                <p className="orgao-setor__rotulo">Setor atual</p>
-                <p className="orgao-setor__nome">{proc.setor || "—"}</p>
-                {(proc.com_quem || proc.desde) && (
-                  <p>{proc.com_quem}{proc.desde ? ` desde ${diaMes(proc.desde)}` : ""}</p>
-                )}
-              </div>
-              {movs.length > 0 && (
-                <ol className="orgao-mov" aria-label="Últimas movimentações">
-                  {movs.map((x, i) => (
-                    <li key={`${x.data}-${i}`}>
-                      <time dateTime={x.data}>{diaMes(x.data)} {fmtHora(x.data)}</time>
-                      <span>{[tituloDoEvento(x.evento), quemDaMovimentacao(x) || sigla(x.at_lotacao)].filter(Boolean).join(" · ")}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              {siga?.lido_em && <p className="orgao-lido">Lido do SIGA às <span className="num">{fmtHora(siga.lido_em)}</span></p>}
-            </>
-          ) : (
-            enviadaEm ? <NumeroSiga medicaoId={m.id} atual={numero} podeEditar={podeEditar && esperando} aoGravar={aoMudarSiga} /> : <p>—</p>
-          )}
-          {ofereceLink && <LinkSiga medicaoId={m.id} aoGravar={() => setRelido(n => n + 1)} />}
-        </section>
-
-        <section className="cartao med-painel" aria-labelledby="orgao-resposta">
-          <h3 className="med-painel__titulo" id="orgao-resposta">Resposta do órgão</h3>
-          {!esperando && aprovado ? (
-            <>
-              <dl className="orgao-faixa__dados" aria-label="Aprovação">
-                <div><dt>Valor aprovado</dt><dd>{brl(aprovado.valor_centavos ?? null)}</dd></div>
-                <div><dt>Data da aprovação</dt><dd>{aprovado.atestado_em ? fmtDataPura(aprovado.atestado_em) : "—"}</dd></div>
-                {/* #288: a diferenca do aprovado vigente abaixo do pedido, so' enquanto existe (aceita, vira o selo) */}
-                {m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-                  && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita && (
-                  <div><dt>Diferença</dt><dd className="num">{brl(m.valor_atestado_centavos - m.valor_protocolado_centavos)}</dd></div>
-                )}
-              </dl>
-              <AceiteDiferenca m={m} podeEditar={podeEditar} salvando={salvando} agir={agir} />
-            </>
-          ) : !podeResponder ? <p>{esperando ? "Aguardando a resposta do órgão" : "—"}</p> : (
-            <>
-              <div className={`resposta${aberta === "aprovou" ? " resposta--aberta" : ""}`}>
-                <button type="button" aria-expanded={aberta === "aprovou"} onClick={() => alternar("aprovou")}>
-                  <span className="resposta__marca resposta__marca--ok" aria-hidden="true"><IconeCheck /></span>
-                  <span className="resposta__texto"><span className="resposta__titulo">Aprovou a medição</span></span>
-                </button>
-                {aberta === "aprovou" && (
-                  <div className="resposta__corpo">
-                    <FormBoletim m={m} salvando={salvando} agir={agir} aoFechar={() => setAberta(null)} />
-                  </div>
-                )}
-              </div>
-              {/* a revisao parte da versao vigente: so' se oferece depois de a planilha/carta ser lida */}
-              {planilha && vigente && <div className={`resposta${aberta === "revisao" ? " resposta--aberta" : ""}`}>
-                <button type="button" aria-expanded={aberta === "revisao"} onClick={() => alternar("revisao")}>
-                  <span className="resposta__marca resposta__marca--rev" aria-hidden="true">↻</span>
-                  <span className="resposta__texto"><span className="resposta__titulo">Pediu revisão</span>
-                    <span className="resposta__sub">registrar nova versão da planilha</span></span>
-                </button>
-                {aberta === "revisao" && (
-                  <div className="resposta__corpo">
-                    <Revisao medicao={planilha} vigente={vigente} ocupado={salvando} aoFechar={() => setAberta(null)}
-                      aoRegistrar={async fd => {
-                        const ok = await agir(async () => {
-                          await apiForm(`/api/medicoes/${m.id}/planilhas`, fd);
-                          aoRevisar?.();
-                        }, "Revisão registrada.");
-                        if (ok) setAberta(null);
-                      }} />
-                  </div>
-                )}
-              </div>}
-            </>
-          )}
-        </section>
       </div>
 
+      <section className="ta-bloco" aria-labelledby="orgao-onde">
+        <div className="ta-bloco__cab">
+          <h3 id="orgao-onde">Onde está o processo</h3>
+          {(siga?.lido_em || proc?.link) && (
+            <div className="ta-botoes">
+              {siga?.lido_em && <span className="ta-bloco__lido">Lido do SIGA às <span className="num">{fmtHora(siga.lido_em)}</span></span>}
+              {proc?.link && (
+                <a className="ta-medp__btn ta-medp__btn--contorno ta-medp__btn--peq" href={proc.link} target="_blank" rel="noreferrer">
+                  Abrir no SIGA <IconeTa nome="externo" /></a>
+              )}
+            </div>
+          )}
+        </div>
+        {proc ? (
+          <>
+            <dl className="ta-fatos">
+              <div><dt>Setor atual</dt><dd>{proc.setor || "—"}</dd></div>
+              <div><dt>Pessoa no órgão</dt><dd>{proc.com_quem || "—"}</dd></div>
+              <div><dt>Desde</dt><dd>{proc.desde ? fmtDataPura(proc.desde.slice(0, 10)) : "—"}</dd></div>
+            </dl>
+            {proc.movimentacoes.length > 0 && <p className="ta-bloco__link">{historico}</p>}
+          </>
+        ) : (
+          <div className="ta-legado">
+            {enviadaEm ? <NumeroSiga medicaoId={m.id} atual={numero} podeEditar={podeEditar && esperando} aoGravar={aoMudarSiga} /> : <p>—</p>}
+          </div>
+        )}
+        {ofereceLink && <div className="ta-legado"><LinkSiga medicaoId={m.id} aoGravar={() => setRelido(n => n + 1)} /></div>}
+      </section>
+
+      <section className="ta-bloco" aria-labelledby="orgao-resposta">
+        <div className="ta-bloco__cab"><h3 id="orgao-resposta">Resposta do órgão</h3></div>
+        {!esperando && aprovado ? (
+          <>
+            <dl className="ta-fatos" aria-label="Aprovação">
+              <div><dt>Valor aprovado</dt><dd>{brl(aprovado.valor_centavos ?? null)}</dd></div>
+              <div><dt>Data da aprovação</dt><dd>{aprovado.atestado_em ? fmtDataPura(aprovado.atestado_em) : "—"}</dd></div>
+              {/* #288: a diferenca do aprovado vigente abaixo do pedido, so' enquanto existe (aceita, vira o selo) */}
+              {m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
+                && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita && (
+                <div><dt>Diferença</dt><dd className="num">{brl(m.valor_atestado_centavos - m.valor_protocolado_centavos)}</dd></div>
+              )}
+            </dl>
+            <div className="ta-legado"><AceiteDiferenca m={m} podeEditar={podeEditar} salvando={salvando} agir={agir} /></div>
+          </>
+        ) : !podeResponder ? <p className="ta-espera">{esperando ? "Aguardando a resposta do órgão" : "—"}</p> : (
+          <>
+            <p className="ta-espera">Quando o órgão responder, registre aqui.</p>
+            <div className="ta-botoes">
+              <button type="button" className="ta-medp__btn ta-medp__btn--cheio" aria-expanded={aberta === "aprovou"}
+                onClick={() => alternar("aprovou")}>Registrar boletim</button>
+              {/* a revisao parte da versao vigente: so' se oferece depois de a planilha/carta ser lida */}
+              {planilha && vigente && (
+                <button type="button" className="ta-medp__btn ta-medp__btn--contorno" aria-expanded={aberta === "revisao"}
+                  onClick={() => alternar("revisao")}>Registrar pedido de revisão</button>
+              )}
+            </div>
+            {aberta === "aprovou" && (
+              <div className="ta-legado"><FormBoletim m={m} salvando={salvando} agir={agir} aoFechar={() => setAberta(null)} /></div>
+            )}
+            {aberta === "revisao" && planilha && vigente && (
+              <div className="ta-legado">
+                <Revisao medicao={planilha} vigente={vigente} ocupado={salvando} aoFechar={() => setAberta(null)}
+                  aoRegistrar={async fd => {
+                    const ok = await agir(async () => {
+                      await apiForm(`/api/medicoes/${m.id}/planilhas`, fd);
+                      aoRevisar?.();
+                    }, "Revisão registrada.");
+                    if (ok) setAberta(null);
+                  }} />
+              </div>
+            )}
+            <p className="ta-depois">Depois do boletim: assinatura no DocuSign e envio dos assinados ao órgão.</p>
+          </>
+        )}
+      </section>
+
       {respostas.length > 0 && (
-        <section className="cartao med-painel" aria-labelledby="orgao-emails">
-          <h3 className="med-painel__titulo" id="orgao-emails">Respostas do órgão por e-mail</h3>
-          <ol className="orgao-emails" aria-labelledby="orgao-emails">
+        <section className="ta-bloco" aria-labelledby="orgao-emails">
+          <div className="ta-bloco__cab"><h3 id="orgao-emails">Respostas do órgão por e-mail</h3></div>
+          <ol className="ta-respostas" aria-labelledby="orgao-emails">
             {respostas.map(r => {
               // #667: a resposta que trouxe o link de acompanhamento; o processo vem da tela SIGA (sem ela, so' a marca)
               const protocolo = r.siga_processo_id ? siga?.processos?.find(p => p.id === r.siga_processo_id) ?? null : null;
               return (
                 <li key={r.id}>
-                  <p className="orgao-emails__de">
+                  <p className="ta-respostas__de">
                     <span>{r.remetente_nome || r.remetente}</span>
                     <time dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
                   </p>
                   {r.siga_processo_id ? (
-                    <p className="orgao-emails__siga">
-                      <span className="selo selo--feito"><span className="glifo glifo--feito" aria-hidden="true" /><span className="selo__texto">Protocolo do SIGA</span></span>
+                    <p className="ta-respostas__siga">
+                      <SeloTa tom="bom" pequeno>Protocolo do SIGA</SeloTa>
                       {protocolo && <span>{[`Processo ${protocolo.numero ?? protocolo.codigo ?? ""}`.trim(), protocolo.setor].filter(Boolean).join(" · ")}</span>}
-                      {protocolo?.link && (
-                        <a className="link" href={protocolo.link} target="_blank" rel="noreferrer">
-                          Abrir no SIGA <IconeLinkExterno className="icone icone--p" /></a>
-                      )}
+                      {protocolo?.link && <a href={protocolo.link} target="_blank" rel="noreferrer">Abrir no SIGA</a>}
                     </p>
                   ) : null}
                   <p>{r.trecho}</p>
@@ -245,6 +243,6 @@ export default function PassoAnalise({ m, planilha, podeEditar, salvando, agir, 
           </ol>
         </section>
       )}
-    </div>
+    </>
   );
 }

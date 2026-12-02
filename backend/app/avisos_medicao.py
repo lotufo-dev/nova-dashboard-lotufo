@@ -12,12 +12,14 @@
   0,5% do pedido (#741; ate' 0,5% a diferenca so' aparece na pagina da medicao); some com a diferenca aceita
   (do boletim vigente) ou com boletim novo que nao fique abaixo.
 - `medicao_fora_de_ordem` (operacao): planilha/carta gerada ou enviada com periodo que pula ou sobrepoe o da medicao
-  anterior; some com o periodo corrigido (revisao desta ou da anterior) ou com o boletim registrado.
+  anterior; some com o periodo corrigido (revisao desta ou da anterior), com o boletim registrado ou com o periodo
+  confirmado ("Está certo assim", issue #925; `confirmar_periodo`), que vale enquanto o inicio desta e o fim da
+  anterior forem os que a pessoa viu.
 """
 import datetime
 import json
 
-from app import avisos as _av, contratos, nome_obra, prazos, tempo, texto
+from app import auditoria, avisos as _av, contratos, db, nome_obra, prazos, tempo, texto
 from app.medicao_planilhas import _mes_br, _mes_seguinte
 from app.medicoes import _data_br, diferenca_aceita, passos_do_cadastro, tem_boletim, titulo
 
@@ -169,35 +171,70 @@ def _periodo(conn, m: dict) -> tuple[str | None, str | None]:
     return m["periodo_inicio"], m["periodo_fim"]
 
 
-def _fora_de_ordem(conn, hoje: datetime.date) -> list[dict]:
+def fora_de_ordem(conn, m: dict) -> dict | None:
+    """O periodo da medicao `m` (linha de `medicoes`) contra o da anterior: {"texto", "inicio", "fim_anterior"} quando
+    pula dias ou se sobrepoe, None quando segue em ordem ou nao ha' com o que comparar. Nao olha a confirmacao."""
     from app.medicao_planilhas import _anterior
+    inicio, _ = _periodo(conn, m)
+    ant = _anterior(conn, m["contrato_id"], m["tipo"], m["numero"])
+    if not inicio or ant is None:
+        return None
+    ant_id = conn.execute("SELECT id FROM medicoes WHERE contrato_id=? AND tipo=? AND numero=?",
+                          (m["contrato_id"], m["tipo"], ant["numero"])).fetchone()["id"]
+    _, fim_ant = _periodo(conn, {"id": ant_id, "periodo_inicio": ant["periodo_inicio"], "periodo_fim": ant["periodo_fim"]})
+    if not fim_ant:
+        return None         # anterior sem periodo registrado (historico): nao ha' com o que comparar
+    try:
+        ini, fim = datetime.date.fromisoformat(inicio), datetime.date.fromisoformat(fim_ant)
+    except ValueError:
+        return None
+    if ini <= fim:
+        texto_ = f"o período se sobrepõe ao da {ant['numero']}ª medição, que vai até {_data_br(fim_ant)}"
+    elif ini > fim + datetime.timedelta(days=1):
+        texto_ = (f"o período pula dias (a {ant['numero']}ª medição terminou em {_data_br(fim_ant)} e esta começa "
+                  f"em {_data_br(inicio)})")
+    else:
+        return None
+    return {"texto": texto_, "inicio": inicio, "fim_anterior": fim_ant}
+
+
+def periodo_confirmado(conn, medicao_id: int, inicio: str, fim_anterior: str) -> bool:
+    """A pessoa ja' confirmou ESTE periodo (o mesmo inicio desta e o mesmo fim da anterior)."""
+    return conn.execute("SELECT 1 FROM medicao_periodos_confirmados WHERE medicao_id=? AND inicio=? AND fim_anterior=?",
+                        (medicao_id, inicio, fim_anterior)).fetchone() is not None
+
+
+def confirmar_periodo(conn, usuario_id: int, medicao_id: int) -> int:
+    """"Está certo assim" (issue #925): registra que o periodo fora de ordem da medicao esta' certo, e o aviso some.
+    Evento append-only (migracao 102), com auditoria. Recusa quando nao ha' aviso a confirmar."""
+    with db.mutacao(conn):
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        if m is None:
+            raise ValueError("Medição não encontrada")
+        if m["estado"] not in ESTADOS_PERIODO:
+            raise ValueError("O período só se confirma enquanto a planilha/carta não tem o boletim")
+        fora = fora_de_ordem(conn, dict(m))
+        if fora is None:
+            raise ValueError("O período desta medição segue o da anterior: não há o que confirmar")
+        if periodo_confirmado(conn, medicao_id, fora["inicio"], fora["fim_anterior"]):
+            raise ValueError("Este período já foi confirmado")
+        cid = conn.execute("INSERT INTO medicao_periodos_confirmados (medicao_id, inicio, fim_anterior, usuario_id) "
+                           "VALUES (?,?,?,?)", (medicao_id, fora["inicio"], fora["fim_anterior"], usuario_id)).lastrowid
+        auditoria.registrar(conn, usuario_id, "medicao.periodo_confirmado", "medicao", medicao_id, None,
+                            {"inicio": fora["inicio"], "fim_anterior": fora["fim_anterior"], "aviso": fora["texto"]})
+    return cid
+
+
+def _fora_de_ordem(conn, hoje: datetime.date) -> list[dict]:
     out = []
     for m in conn.execute(
             f"SELECT m.*, {nome_obra.COLUNAS} FROM medicoes m JOIN contratos c ON c.id=m.contrato_id "
             f"WHERE m.estado IN ({','.join('?' * len(ESTADOS_PERIODO))}) ORDER BY m.id", ESTADOS_PERIODO).fetchall():
         m = dict(m)
-        inicio, _ = _periodo(conn, m)
-        ant = _anterior(conn, m["contrato_id"], m["tipo"], m["numero"])
-        if not inicio or ant is None:
+        fora = fora_de_ordem(conn, m)
+        if fora is None or periodo_confirmado(conn, m["id"], fora["inicio"], fora["fim_anterior"]):
             continue
-        ant_id = conn.execute("SELECT id FROM medicoes WHERE contrato_id=? AND tipo=? AND numero=?",
-                              (m["contrato_id"], m["tipo"], ant["numero"])).fetchone()["id"]
-        _, fim_ant = _periodo(conn, {"id": ant_id, "periodo_inicio": ant["periodo_inicio"],
-                                     "periodo_fim": ant["periodo_fim"]})
-        if not fim_ant:
-            continue        # anterior sem periodo registrado (historico): nao ha' com o que comparar
-        try:
-            ini, fim = datetime.date.fromisoformat(inicio), datetime.date.fromisoformat(fim_ant)
-        except ValueError:
-            continue
-        if ini <= fim:
-            texto = f"o período se sobrepõe ao da {ant['numero']}ª medição, que vai até {_data_br(fim_ant)}"
-        elif ini > fim + datetime.timedelta(days=1):
-            texto = (f"o período pula dias (a {ant['numero']}ª medição terminou em {_data_br(fim_ant)} e esta começa "
-                     f"em {_data_br(inicio)})")
-        else:
-            continue
-        out.append({**_av.aviso("medicao_fora_de_ordem", "atencao", f"{titulo(m)}: {texto}", m["contrato_id"],
+        out.append({**_av.aviso("medicao_fora_de_ordem", "atencao", f"{titulo(m)}: {fora['texto']}", m["contrato_id"],
                                 nome_obra.exibicao(m), destino=_destino(m["contrato_id"])),
                     "medicao_id": m["id"]})
     return out

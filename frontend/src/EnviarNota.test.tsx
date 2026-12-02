@@ -69,18 +69,24 @@ describe("Enviar a nota", () => {
     expect(screen.queryByRole("button", { name: /Juntar outra nota/ })).toBeNull();
   });
 
-  // issue #213 (decisão do dono de 16/10/2026): documento faltando não bloqueia; o Enviar abre o aviso com a lista
+  // issue #213: o Enviar abre o aviso com a lista. Issue #925 (envio com carta, que segue nesta tela): o que falta
+  // tambem pede a justificativa escrita, que o servidor exige e grava
   describe("aviso do que falta", () => {
     const FALTAM = ["FRC assinada não anexada", "Falta a certidão federal"];
+    const JUST = "O fiscal pediu a nota hoje";
     const enviados = () => api.mock.calls.filter(c => c[0] === "/api/notas/envio/3/enviar");
+    const justificar = () => fireEvent.change(screen.getByLabelText(/Justificativa do envio sem o que falta/), { target: { value: JUST } });
 
-    it("abre o ATENÇÃO com a lista; Cancelar não envia nada", async () => {
+    it("pede a justificativa; com ela, abre o ATENÇÃO com a lista; Cancelar não envia nada", async () => {
       api.mockImplementation((caminho: string) => Promise.resolve(caminho === "/api/notas/envio/3"
         ? { ...det, pendencias: FALTAM } : {}));
       render(<EnviarNota protocoloId={3} podeEditar embutido={{ aoConcluir: () => {}, aoTrocar: () => {} }} />);
       const botao = await screen.findByRole("button", { name: "Enviar o e-mail" }) as HTMLButtonElement;
       expect(botao.disabled).toBe(false);
-      expect(screen.queryByLabelText(/Justificativa/)).toBeNull();
+      fireEvent.click(botao);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.getByText(/Escreva a justificativa/)).toBeTruthy();
+      justificar();
       fireEvent.click(botao);
       const aviso = screen.getByRole("alertdialog", { name: "ATENÇÃO" });
       expect(within(aviso).getByText("Faltam 2 itens neste envio:")).toBeTruthy();
@@ -97,10 +103,14 @@ describe("Enviar a nota", () => {
         ? { ...det, pendencias: FALTAM } : {}));
       const aoConcluir = vi.fn();
       render(<EnviarNota protocoloId={3} podeEditar embutido={{ aoConcluir, aoTrocar: () => {} }} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Enviar o e-mail" }));
+      const botao = await screen.findByRole("button", { name: "Enviar o e-mail" });
+      justificar();
+      fireEvent.click(botao);
       fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Continuar com o envio" }));
       await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
-      expect(JSON.parse(enviados()[0][1].body).confirmadas).toEqual(FALTAM);
+      const corpo = JSON.parse(enviados()[0][1].body);
+      expect(corpo.confirmadas).toEqual(FALTAM);
+      expect(corpo.justificativa).toBe(JUST);
     });
 
     it("sem nada faltando não há aviso, e o envio não leva confirmação", async () => {
@@ -135,7 +145,9 @@ describe("Enviar a nota", () => {
       });
       const aoConcluir = vi.fn();
       render(<EnviarNota protocoloId={3} podeEditar embutido={{ aoConcluir, aoTrocar: () => {} }} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Enviar o e-mail" }));
+      const botao = await screen.findByRole("button", { name: "Enviar o e-mail" });
+      justificar();
+      fireEvent.click(botao);
       fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Continuar com o envio" }));
       const aviso = await screen.findByText(/mudou desde a sua confirmação/);
       const caixa = aviso.closest("[role=alertdialog]") as HTMLElement;

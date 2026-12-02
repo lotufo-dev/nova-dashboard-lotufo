@@ -1994,9 +1994,14 @@ def test_numero_do_siga_da_planilha_nao_conta_como_protocolo_nos_paineis(client_
     """Revisor e gate Sol (rodada 1, C1): o nº do SIGA da planilha nao vira a data do protocolo da nota no Inicio,
     na diretoria nem na lista em andamento; depois do protocolo da nota, a data usada e' a da nota."""
     import datetime
-    from app import avisos, db, diretoria, inicio, medicoes
+    from app import avisos, db, diretoria, medicoes, resumo_medicoes
     cid = _contrato(client_admin)
     mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
+
+    def protocolo_da_inicio(conn):
+        # a data do protocolo que o protocolado da Inicio e o Resumo das medicoes leem (`resumo_medicoes`)
+        comp = conn.execute("SELECT competencia FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
+        return next(p for p in resumo_medicoes.partes_das_competencias(conn, [comp])[comp] if p["id"] == mid)["protocolado_em"]
     assert _enviar_por_fora(client_admin, mid).status_code == 201
     conn = db.get_conn()
     try:
@@ -2004,7 +2009,7 @@ def test_numero_do_siga_da_planilha_nao_conta_como_protocolo_nos_paineis(client_
         antes = avisos.resumo_mes(conn, agosto)
         assert _numero_siga(client_admin, mid, "123.456/2026").status_code == 200
         assert avisos.resumo_mes(conn, agosto) == antes and antes["valor_mes_centavos"] == 0
-        assert inicio.painel(conn, agosto)["protocoladas"]["ultima"] is None
+        assert protocolo_da_inicio(conn) is None
         assert next(m for m in diretoria._medicoes(conn) if m["id"] == mid)["protocolo_em"] is None
         assert next(m for m in medicoes.em_andamento(conn, contrato_id=cid) if m["id"] == mid)["protocolado_em"] is None
     finally:
@@ -2016,7 +2021,7 @@ def test_numero_do_siga_da_planilha_nao_conta_como_protocolo_nos_paineis(client_
     try:
         setembro = avisos.resumo_mes(conn, datetime.date(2026, 9, 20))
         assert setembro["valor_mes_centavos"] == 12_345_67 and setembro["valor_mes_anterior_centavos"] == 0
-        assert inicio.painel(conn, datetime.date(2026, 9, 20))["protocoladas"]["ultima"] == "2026-09-15"
+        assert protocolo_da_inicio(conn) == "2026-09-15"
         assert next(m for m in diretoria._medicoes(conn) if m["id"] == mid)["protocolo_em"] == "2026-09-15"
     finally:
         conn.close()

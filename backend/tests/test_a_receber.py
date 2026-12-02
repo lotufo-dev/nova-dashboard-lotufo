@@ -197,7 +197,7 @@ def test_reapresentada_e_par_em_datas_diferentes_tem_os_mesmos_dias_em_todas_as_
     e leva a revisao (o primeiro protocolo, quantas vezes foi reapresentada, o ultimo envio). O par medicao +
     reajuste protocolado em dias diferentes vira duas linhas na fila e no Resumo, cada uma com os proprios dias e a
     propria data esperada, como na Em aberto. O total da Em aberto continua o do Fechamento."""
-    from app import inicio, resumo_medicoes
+    from app import resumo_medicoes
     c, ids = contratantes
     _recebidas(c, ids["Escola"], 50, [10, 20, 30, 40, 50])            # Secretaria X: prazo de 40 dias
     reapresentada = medir(c, ids["Escola"], 2, "2026-10", "protocolada", 300_001, aprovado=300_001, protocolo="2026-10-01")
@@ -237,11 +237,8 @@ def test_reapresentada_e_par_em_datas_diferentes_tem_os_mesmos_dias_em_todas_as_
     assert next(e for e in da_reapresentada["etapas"] if e["etapa"] == "protocolado")["data"] == "2026-10-01"
     assert [x["medicao_ids"] for x in rdm if execucao in x["medicao_ids"] or reajuste in x["medicao_ids"]] == [[execucao], [reajuste]]
     assert all(x["parada"] == em_aberto[x["medicao_id"]] for x in rdm if x["medicao_id"] in em_aberto)
-    # a Inicio: atrasada e' a mesma medicao que passou da data esperada nas outras telas (a reapresentada e a execucao)
-    previsao = inicio._previsao(c, HOJE)
-    da_escola = [m for m in (reapresentada, execucao, reajuste, unico) if em_aberto[m]["alem_do_prazo"]]
-    assert da_escola == [reapresentada, execucao]
-    assert previsao["atrasado"]["quantidade"] == len([e for e in _linhas(r) if e["parada"] and e["parada"]["alem_do_prazo"]])
+    # passaram da data esperada a reapresentada e a execucao (a previsao de entrada da Inicio saiu em 30/11/2026)
+    assert [m for m in (reapresentada, execucao, reajuste, unico) if em_aberto[m]["alem_do_prazo"]] == [reapresentada, execucao]
 
 
 def test_obra_sem_o_passo_envio_da_nota_conta_da_emissao_da_nota_sem_data_prevista(exemplo):

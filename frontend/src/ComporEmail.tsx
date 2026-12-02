@@ -1,6 +1,6 @@
 import { useRascunho } from "./rascunho";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { api } from "./api";
 import EditorCorpo from "./EditorCorpo";
 import ErroCampo from "./ErroCampo";
@@ -48,11 +48,14 @@ const IconeFechar = () => (
 );
 
 
-function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita, idCampo, erro }: {
+function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita, idCampo, erro, ta = false }: {
   campo: Campo; valor: string[]; nomes: Map<string, string | null>;
   aoMudar: (v: string[]) => void; aoAbrirCatalogo: () => void; direita?: React.ReactNode;
   idCampo: string; erro?: string;     // `erro`: a recusa do clique em Enviar, mostrada logo abaixo do campo
+  /** issue #925: a linha da caixa de e-mail da identidade TA (o passo Envio da nota); a mesma logica, outras classes */
+  ta?: boolean;
 }) {
+  const k = (nome: string) => `${ta ? "ta-env-" : "ol-"}${nome}`;
   const [texto, setTexto] = useState("");
   const [sugestoes, setSugestoes] = useState<Contato[]>([]);
   const [ativa, setAtiva] = useState(0);
@@ -94,19 +97,19 @@ function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita,
 
   return (
     <>
-    <div className="ol-linha">
-      <button type="button" className="ol-rotulo" onClick={aoAbrirCatalogo}
+    <div className={k("linha")}>
+      <button type="button" className={k("rotulo")} onClick={aoAbrirCatalogo}
         title={`Escolher destinatários (${ROTULO[campo]})`}>{ROTULO[campo]}</button>
-      <div className="ol-campo" onClick={() => entrada.current?.focus()}>
+      <div className={k("campo")} onClick={() => entrada.current?.focus()}>
         {valor.map(e => (
-          <span className="ol-chip" key={e} title={e}>
-            <IconePessoa />
-            <span className="ol-chip__nome">{nomes.get(e) || e}</span>
+          <span className={k("chip")} key={e} title={e}>
+            {!ta && <IconePessoa />}
+            <span className={k("chip__nome")}>{nomes.get(e) || e}</span>
             <button type="button" aria-label={`Remover ${nomes.get(e) || e}`}
               onClick={ev => { ev.stopPropagation(); aoMudar(valor.filter(x => x !== e)); }}><IconeFechar /></button>
           </span>
         ))}
-        <input ref={entrada} id={idCampo} className="ol-entrada" value={texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
+        <input ref={entrada} id={idCampo} className={k("entrada")} value={texto} aria-label={`${ROTULO[campo]}: digite um nome ou e-mail`}
           aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${idCampo}-erro` : undefined}
           role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
           aria-activedescendant={sugestoes.length > 0 ? `${lista}-${ativa}` : undefined}
@@ -114,18 +117,18 @@ function Destinatarios({ campo, valor, nomes, aoMudar, aoAbrirCatalogo, direita,
           onChange={e => setTexto(e.target.value)} onKeyDown={teclas}
           onBlur={() => { if (EMAIL.test(texto.trim())) adicionar(texto, false); else setTimeout(() => setSugestoes([]), 150); }} />
         {sugestoes.length > 0 && (
-          <ul className="ol-sugestoes" role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`}>
+          <ul className={k("sugestoes")} role="listbox" id={lista} aria-label={`Sugestões para ${ROTULO[campo]}`}>
             {sugestoes.map((c, i) => (
-              <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa} className={`ol-sugestao${i === ativa ? " ol-sugestao--ativa" : ""}`}
+              <li key={c.email} id={`${lista}-${i}`} role="option" aria-selected={i === ativa} className={`${k("sugestao")}${i === ativa ? ` ${k("sugestao--ativa")}` : ""}`}
                 onMouseDown={ev => { ev.preventDefault(); adicionar(c.email); }} onMouseEnter={() => setAtiva(i)}>
                 <Avatar c={c} />
-                <span className="ol-sugestao__texto"><span className="ol-sugestao__nome">{c.nome || c.email}</span>
-                  <span className="ol-sugestao__email">{c.email}</span></span>
+                <span className={k("sugestao__texto")}><span className={k("sugestao__nome")}>{c.nome || c.email}</span>
+                  <span className={k("sugestao__email")}>{c.email}</span></span>
               </li>
             ))}
           </ul>
         )}
-        {direita && <span className="ol-campo__direita">{direita}</span>}
+        {direita && <span className={k("campo__direita")}>{direita}</span>}
       </div>
     </div>
     <ErroCampo id={`${idCampo}-erro`} erro={erro} />
@@ -223,10 +226,13 @@ function Catalogo({ campo, inicial, aoSalvar, aoCancelar }: {
 // bloqueia o botao: o clique mostra o erro junto do campo (issue #11); `validarAntes` e' a parte de quem abriu
 // (ex.: a justificativa que fica acima do e-mail) -- mostra o proprio erro e devolve false se nao pode enviar.
 // `aoMexer`: avisa quem abriu se o e-mail difere do que abriu (ex.: para avisar antes de uma acao que remonta o e-mail).
-export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes, aoEnviar, aoDescartar, validarAntes, rotuloEnviar = "Enviar", aoMexer }: {
+export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes, aoEnviar, aoDescartar, validarAntes, rotuloEnviar = "Enviar", aoMexer, ta }: {
   inicial: Mensagem; anexos: { nome: string; tamanho?: number }[]; ocupado: boolean; bloqueado?: boolean;
   antes?: React.ReactNode; aoEnviar: (m: Mensagem) => void; aoDescartar: () => void; validarAntes?: () => boolean;
   rotuloEnviar?: string; aoMexer?: (mexido: boolean) => void;
+  /** issue #925: a caixa de e-mail da identidade TA (passo Envio da nota). Os anexos ficam fora dela (o cartao ao
+   *  lado); `depois` entra acima do rodape (a justificativa) e `acoes` recebe o `enviar` e desenha os botoes do rodape. */
+  ta?: { depois?: React.ReactNode; acoes: (enviar: () => void) => React.ReactNode };
 }) {
   const base = useId();
   const [tentou, setTentou] = useState(false);
@@ -281,9 +287,68 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
   }
 
   const campo = (c: Campo, direita?: React.ReactNode) => (
-    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM({ ...m, [c]: v })}
+    <Destinatarios campo={c} valor={m[c]} nomes={nomes} aoMudar={v => setM({ ...m, [c]: v })} ta={!!ta}
       aoAbrirCatalogo={() => setCatalogo(c)} direita={direita} idCampo={`${base}-${c}`} erro={c === "para" ? erroPara : undefined} />
   );
+  const lixeira = (classe: string) => (
+    <button type="button" className={classe} onClick={descartar} title="Descartar" aria-label="Descartar">
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor"
+        d="M8.5 4h3a1.5 1.5 0 0 0-3 0Zm-1 0a2.5 2.5 0 0 1 5 0h5a.5.5 0 0 1 0 1h-1.05l-1.2 10.34A3 3 0 0 1 12.27 18H7.73a3 3 0 0 1-2.98-2.66L3.55 5H2.5a.5.5 0 0 1 0-1h5ZM5.74 15.23A2 2 0 0 0 7.73 17h4.54a2 2 0 0 0 1.99-1.77L15.44 5H4.56l1.18 10.23Z" /></svg>
+    </button>
+  );
+  // o catalogo de destinatarios fica como hoje (identidade antiga): na TA abre fora da raiz `.ta`, como manda a regra
+  const janelaCatalogo = catalogo && (
+    <Catalogo campo={catalogo} inicial={m[catalogo]}
+      aoSalvar={v => { setM({ ...m, [catalogo]: v }); setCatalogo(null); }} aoCancelar={() => setCatalogo(null)} />
+  );
+
+  if (ta) {
+    return (
+      <div className="ta-env-caixa">
+        {antes}
+        {campo("para", !comCco && <button type="button" className="ta-env-cco" onClick={() => setComCco(true)}>Cco</button>)}
+        {campo("copia")}
+        {comCco && campo("cco")}
+        <div className="ta-env-linha ta-env-linha--assunto">
+          <span className="ta-env-rotulo ta-env-rotulo--texto" aria-hidden="true">Assunto</span>
+          <textarea id={`${base}-assunto`} rows={1} value={m.assunto} maxLength={300} placeholder="Adicionar um assunto…" aria-label="Assunto"
+            aria-invalid={erroAssunto ? true : undefined} aria-describedby={erroAssunto ? `${base}-assunto-erro` : undefined}
+            onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }}
+            onChange={e => setM({ ...m, assunto: e.target.value.replace(/[\r\n]+/g, " ") })} />
+        </div>
+        <ErroCampo id={`${base}-assunto-erro`} erro={erroAssunto} />
+        {/* o editor com a barra de formatacao continua o da identidade antiga, na ilha dela */}
+        <div className="ta-env-corpo ta-legado">
+          <EditorCorpo key={versaoCorpo} inicial={inicial.corpo} aoMudar={corpo => setM(x => ({ ...x, corpo }))} />
+        </div>
+        <div className="ta-env-assinatura">
+          {assinatura !== "nao" && (
+            <img src={`/api/correio/assinatura?v=${versao}`} alt="Sua assinatura"
+              onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
+          )}
+          {assinatura === "nao" && <p>Sem assinatura: cadastre a sua em <Link para={{ tela: "conta" }}>Minha conta</Link>.</p>}
+        </div>
+        {confirmarDescarte && (
+          <div className="ta-env-descarte" role="group" aria-label="Confirmar o descarte">
+            <span aria-live="polite">Descartar o que foi escrito neste e-mail? O texto não fica guardado.</span>
+            <div className="ta-botoes">
+              <button type="button" className="ta-medp__btn ta-medp__btn--contorno ta-medp__btn--peq ta-env-perigo" onClick={confirmarDescartar}>Descartar o e-mail</button>
+              <button type="button" className="ta-medp__btn ta-medp__btn--texto ta-medp__btn--peq" autoFocus onClick={() => setConfirmarDescarte(false)}>Continuar escrevendo</button>
+            </div>
+          </div>
+        )}
+        {ta.depois}
+        <div className="ta-env-pe">
+          <span className="ta-env-de">De: {remetente ?? "sua conta Microsoft"}</span>
+          <div className="ta-env-pe__acoes">
+            {lixeira("ta-env-lixo")}
+            {ta.acoes(enviar)}
+          </div>
+        </div>
+        {janelaCatalogo && createPortal(janelaCatalogo, document.body)}
+      </div>
+    );
+  }
 
   return (
     <div className="ol-janela">
@@ -295,10 +360,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
           {ocupado ? "Enviando…" : rotuloEnviar}
         </button>
         <span className="ol-de">De: {remetente ?? "sua conta Microsoft"}</span>
-        <button type="button" className="ol-icone ol-descartar" onClick={descartar} title="Descartar" aria-label="Descartar">
-          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor"
-            d="M8.5 4h3a1.5 1.5 0 0 0-3 0Zm-1 0a2.5 2.5 0 0 1 5 0h5a.5.5 0 0 1 0 1h-1.05l-1.2 10.34A3 3 0 0 1 12.27 18H7.73a3 3 0 0 1-2.98-2.66L3.55 5H2.5a.5.5 0 0 1 0-1h5ZM5.74 15.23A2 2 0 0 0 7.73 17h4.54a2 2 0 0 0 1.99-1.77L15.44 5H4.56l1.18 10.23Z" /></svg>
-        </button>
+        {lixeira("ol-icone ol-descartar")}
       </div>
       {confirmarDescarte && (
         <div className="ol-confirmar" role="group" aria-label="Confirmar o descarte">
@@ -348,10 +410,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
           )}
         </div>
       </div>
-      {catalogo && (
-        <Catalogo campo={catalogo} inicial={m[catalogo]}
-          aoSalvar={v => { setM({ ...m, [catalogo]: v }); setCatalogo(null); }} aoCancelar={() => setCatalogo(null)} />
-      )}
+      {janelaCatalogo}
     </div>
   );
 }
