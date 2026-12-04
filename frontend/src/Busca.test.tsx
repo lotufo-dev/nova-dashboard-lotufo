@@ -1,11 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Busca from "./Busca";
 import { ESPERA_MS, type RespostaBusca } from "./buscaDados";
 import { ApiErro } from "./api";
 
-// Busca unica do topo (#819). Obras e orgaos ficticios ou publicos; o servidor aplica o recorte do perfil, a tela
-// desenha o que vier.
+// Busca unica do topo (#819; moldura do kit, 03/12/2026). Obras, orgaos, notas e entidades ficticios ou publicos; o
+// servidor aplica o recorte do perfil, a peca desenha o que vier.
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
 
@@ -16,15 +16,19 @@ const CHEIA: RespostaBusca = {
     { id: 71, contrato_id: 8, titulo: "15ª Medição", competencia: "2026-09", obra: "Obra Beta", contratante: "MTPAR", estado: "cancelada" },
   ], total: 12 },
   processos: { itens: [{ id: 3, numero: "ORGAO-PRO-2026/00001", assunto: "Obra Exemplo · 15ª Medição" }], total: 1 },
+  notas: { itens: [{ id: 5, numero: "15", medicao_id: 70, contrato_id: 7, medicao: "15ª Medição", obra: "Obra Exemplo", emissao: "2026-11-18" }], total: 1 },
+  entidades: { itens: [{ id: 2, nome: "Consórcio Exemplo 15", cnpj: "00.000.000/0001-00", papel: "consorcio" }], total: 1 },
 };
-const VAZIA: RespostaBusca = { obras: { itens: [], total: 0 }, medicoes: { itens: [], total: 0 }, processos: { itens: [], total: 0 } };
+const VAZIA: RespostaBusca = { obras: { itens: [], total: 0 }, medicoes: { itens: [], total: 0 }, processos: { itens: [], total: 0 },
+  notas: { itens: [], total: 0 }, entidades: { itens: [], total: 0 } };
 
-const campo = () => screen.getByRole("combobox", { name: "Buscar obra, medição ou processo" });
-const lista = () => screen.getByRole("listbox", { name: "Resultados da busca" });
+const ROTULO = "Buscar obra, medição, processo, nota ou entidade";
+const campo = () => screen.getByRole("combobox", { name: ROTULO });
+const lista = () => screen.getByRole("listbox", { name: "Resultados da busca", hidden: true });
 
-function montar(perfil = "engenharia") {
+function montar(extra: { aoEsc?: () => void } = {}) {
   const ir = vi.fn();
-  render(<><button>antes</button><Busca perfil={perfil} ir={ir} /></>);
+  render(<><button>antes</button><Busca variante="topo" ir={ir} {...extra} /></>);
   return ir;
 }
 
@@ -50,76 +54,94 @@ describe("Busca", () => {
     expect(api.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
   });
 
-  it("cancela a pergunta anterior quando o texto muda", async () => {
+  it("cancela a pergunta anterior quando o texto muda; enquanto le, o girador toma o lugar do atalho", async () => {
     let primeiro: AbortSignal | undefined;
     api.mockImplementation((_u: string, o: { signal: AbortSignal }) => { primeiro ??= o.signal; return new Promise(() => {}); });
     montar();
     await digitar("obra");
+    expect(screen.getByRole("search").getAttribute("aria-busy")).toBe("true");
+    expect(document.querySelector(".k-girador")).not.toBeNull();
+    expect(document.querySelector(".k-busca__atalho")).toBeNull();
     fireEvent.change(campo(), { target: { value: "obra e" } });
     expect(primeiro?.aborted).toBe(true);
   });
 
-  it("agrupa em Obras, Medições e Processos, cada item com o que o identifica e o endereço dele", async () => {
+  it("agrupa em Obras, Medições, Processos, Notas e Entidades, cada item com o endereço dele", async () => {
     api.mockResolvedValue(CHEIA);
     montar();
     await digitar("15");
     const grupos = await within(lista()).findAllByRole("group");
-    expect(grupos.map(g => g.getAttribute("aria-labelledby") && document.getElementById(g.getAttribute("aria-labelledby")!)!.firstChild!.textContent))
-      .toEqual(["Obras", "Medições", "Processos"]);
+    expect(grupos.map(g => g.getAttribute("aria-label"))).toEqual(["Obras", "Medições", "Processos", "Notas", "Entidades"]);
     const opcoes = within(lista()).getAllByRole("option");
-    expect(opcoes.map(o => o.textContent)).toEqual([
+    expect(opcoes.map(o => o.textContent!.replace("Enter ↵", ""))).toEqual([
       "Obra ExemploSINFRA · SUEF II",
-      "15ª Medição · Obra ExemploSINFRA · 10/2026",
-      "15ª Medição · Obra BetaMTPAR · 09/2026 · cancelada",   // a medição que não anda diz o estado na linha
+      "15ª Medição · Obra Exemplocompetência out/2026 · SINFRA",
+      "15ª Medição · Obra Betacompetência set/2026 · MTPAR · cancelada",   // a medição que não anda diz o estado na linha
       "Obra Exemplo · 15ª MediçãoORGAO-PRO-2026/00001",
+      "Nota 15 · 15ª MediçãoObra Exemplo · emitida em 18/11/2026",
+      "Consórcio Exemplo 1500.000.000/0001-00 · consórcio",
     ]);
-    expect(opcoes.map(o => o.getAttribute("href"))).toEqual(["/obras/7", "/obras/7/medicoes/70", "/obras/8/medicoes/71", "/siga?processo=3"]);
-    // a contagem do grupo cortado diz quantos ha' ao todo
-    expect(within(grupos[1]).getByText("2 de 12 medições")).toBeTruthy();
-    expect(screen.getByText("4 resultados.")).toBeTruthy();
+    expect(opcoes.map(o => o.getAttribute("href"))).toEqual(
+      ["/obras/7", "/obras/7/medicoes/70", "/obras/8/medicoes/71", "/siga?processo=3", "/obras/7/medicoes/70#notas", "/documentos/2"]);
+    // a contagem do grupo cortado diz quantos ha' ao todo; o realce marca a palavra achada
+    expect(within(grupos[1]).getByText("2 de 12")).toBeTruthy();
+    expect([...opcoes[1].querySelectorAll("mark")].map(m => m.textContent)).toEqual(["15"]);
+    expect(screen.getByText("6 resultados.")).toBeTruthy();
   });
 
-  it("sem processo na resposta (perfil sem SIGA), o grupo nao aparece", async () => {
+  it("grupo que o servidor nao manda (perfil sem SIGA) nao aparece", async () => {
     const { processos: _p, ...semSiga } = CHEIA;
     api.mockResolvedValue(semSiga);
-    montar("diretoria");
+    montar();
     await digitar("15");
     await within(lista()).findAllByRole("option");
-    expect(within(lista()).getAllByRole("group")).toHaveLength(2);
-    expect(screen.queryByText(/Processos/)).toBeNull();
+    expect(within(lista()).getAllByRole("group").map(g => g.getAttribute("aria-label"))).toEqual(["Obras", "Medições", "Notas", "Entidades"]);
   });
 
-  it("sem resultado, uma linha diz isso", async () => {
+  it("grupo com mais de 8 diz que ha' mais e pede para estreitar", async () => {
+    const itens = Array.from({ length: 8 }, (_, i) => ({ id: i + 1, nome: `Obra ${i + 1}`, contratante: "SINFRA", orgao_sub: null }));
+    api.mockResolvedValue({ ...VAZIA, obras: { itens, total: 20 } });
+    montar();
+    await digitar("obra");
+    expect(await screen.findByText("Mostrando 8 de 20. Escreva mais para estreitar.")).toBeTruthy();
+  });
+
+  it("sem resultado, a frase diz o que foi buscado e por onde buscar", async () => {
     api.mockResolvedValue(VAZIA);
     montar();
     await digitar("xyzw");
-    expect(await screen.findByText("Nada encontrado para “xyzw”.")).toBeTruthy();
+    const vazio = await within(lista()).findByText(/Nenhuma obra, medição, processo, nota ou entidade com/);
+    expect(vazio.textContent).toBe("Nenhuma obra, medição, processo, nota ou entidade com “xyzw”. Busque pelo nome da obra, pelo nº da "
+      + "medição, do processo ou da nota, ou pelo nome ou CNPJ da entidade.");
     expect(within(lista()).queryAllByRole("option")).toHaveLength(0);
     expect(screen.getByText("Nada encontrado.")).toBeTruthy();       // o aviso do leitor de tela
   });
 
-  it("falha do servidor vira uma linha em portugues", async () => {
-    api.mockRejectedValue(new ApiErro(0, "Sem conexão com o servidor."));
+  it("falha do servidor vira a frase em portugues, com Tentar novamente que pergunta de novo", async () => {
+    api.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor.")).mockResolvedValue(CHEIA);
     montar();
     await digitar("obra");
-    expect((await screen.findByRole("alert")).textContent).toBe("Não deu para buscar agora. Tente de novo em instantes.");
+    expect((await screen.findByRole("alert")).textContent).toContain("Não foi possível buscar agora.");
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2), { timeout: ESPERA_MS * 4 });
+    expect(await within(lista()).findAllByRole("option")).toHaveLength(6);
   });
 
-  it("setas andam pelos resultados, Enter abre o item escolhido", async () => {
+  it("a primeira linha ja' vem pronta para o Enter; setas andam e Enter abre a escolhida", async () => {
     api.mockResolvedValue(CHEIA);
     const ir = montar();
     await digitar("15");
-    await within(lista()).findAllByRole("option");
+    const opcoes = await within(lista()).findAllByRole("option");
+    expect(opcoes[0].getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(campo(), { key: "ArrowDown" });
-    fireEvent.keyDown(campo(), { key: "ArrowDown" });
-    const opcoes = within(lista()).getAllByRole("option");
     expect(opcoes[1].getAttribute("aria-selected")).toBe("true");
     expect(campo().getAttribute("aria-activedescendant")).toBe(opcoes[1].id);
     fireEvent.keyDown(campo(), { key: "ArrowUp" });
     fireEvent.keyDown(campo(), { key: "ArrowUp" });          // do primeiro volta ao ultimo
-    expect(opcoes[3].getAttribute("aria-selected")).toBe("true");
+    expect(opcoes[5].getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(campo(), { key: "ArrowUp" });
     fireEvent.keyDown(campo(), { key: "Enter" });
-    expect(ir).toHaveBeenCalledWith({ tela: "siga" }, { busca: { processo: "3" } });
+    expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 7, id: 70 }, { busca: undefined, secao: "notas" });
     expect((campo() as HTMLInputElement).value).toBe("");
     expect(campo().getAttribute("aria-expanded")).toBe("false");
   });
@@ -128,82 +150,21 @@ describe("Busca", () => {
     api.mockResolvedValue(CHEIA);
     const ir = montar();
     await digitar("15");
-    fireEvent.click((await within(lista()).findAllByRole("option"))[1], { button: 0 });
-    expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 7, id: 70 }, undefined);
+    fireEvent.click((await within(lista()).findAllByRole("option"))[3], { button: 0 });
+    expect(ir).toHaveBeenCalledWith({ tela: "siga" }, { busca: { processo: "3" }, secao: undefined });
   });
 
-  it("o atalho / (fora de campo) e Ctrl+K poem o foco no campo; Esc fecha e devolve o foco", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      montar();
-      const antes = screen.getByRole("button", { name: "antes" });
-      antes.focus();
-      fireEvent.keyDown(antes, { key: "/" });
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(document.activeElement).toBe(campo());
-      fireEvent.keyDown(campo(), { key: "Escape" });
-      expect(document.activeElement).toBe(antes);
-      fireEvent.keyDown(antes, { key: "k", ctrlKey: true });
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(document.activeElement).toBe(campo());
-      // "/" digitado dentro do campo e' texto, nao atalho
-      const ev = new KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true });
-      campo().dispatchEvent(ev);
-      expect(ev.defaultPrevented).toBe(false);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  /** Tecla num elemento qualquer; devolve se o atalho a tomou (preventDefault). */
-  function apertar(alvo: Element, init: KeyboardEventInit): boolean {
-    const ev = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-    alvo.dispatchEvent(ev);
-    return ev.defaultPrevented;
-  }
-
-  it("dentro de textarea e de editor, \"/\" e' texto; fora do Mac, Ctrl+K abre a busca e Cmd+K nao", () => {
-    montar();
-    const area = document.createElement("textarea");
-    const editor = document.createElement("div");
-    editor.setAttribute("contenteditable", "true");     // o jsdom nao implementa a propriedade contentEditable
-    document.body.append(area, editor);
-    try {
-      expect(apertar(area, { key: "/" })).toBe(false);
-      expect(apertar(editor, { key: "/" })).toBe(false);
-      expect(apertar(area, { key: "k", metaKey: true })).toBe(false);
-      expect(apertar(area, { key: "k", ctrlKey: true })).toBe(true);
-    } finally {
-      area.remove(); editor.remove();
-    }
-  });
-
-  it("no Mac, so' Cmd+K abre a busca: o Ctrl+K fica com o campo de texto (apaga ate' o fim da linha)", () => {
-    const plataforma = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    try {
-      montar();
-      const area = document.createElement("textarea");
-      document.body.append(area);
-      expect(apertar(area, { key: "k", ctrlKey: true })).toBe(false);
-      expect(apertar(area, { key: "k", metaKey: true })).toBe(true);
-      expect(campo().getAttribute("aria-keyshortcuts")).toBe("/ Meta+K");
-      area.remove();
-    } finally {
-      plataforma.mockRestore();
-    }
-  });
-
-  it("com uma janela aberta, o atalho nao age", () => {
-    montar();
-    const janela = document.createElement("dialog");
-    janela.setAttribute("open", "");
-    document.body.append(janela);
-    try {
-      expect(apertar(document.body, { key: "/" })).toBe(false);
-      expect(apertar(document.body, { key: "k", ctrlKey: true })).toBe(false);
-    } finally {
-      janela.remove();
-    }
+  it("Esc fecha a lista; com a lista fechada, o Esc vai para a moldura", async () => {
+    api.mockResolvedValue(CHEIA);
+    const aoEsc = vi.fn();
+    montar({ aoEsc });
+    await digitar("15");
+    await within(lista()).findAllByRole("option");
+    fireEvent.keyDown(campo(), { key: "Escape" });
+    expect(campo().getAttribute("aria-expanded")).toBe("false");
+    expect(aoEsc).not.toHaveBeenCalled();
+    fireEvent.keyDown(campo(), { key: "Escape" });
+    expect(aoEsc).toHaveBeenCalledTimes(1);
   });
 
   it("sair do campo com Tab fecha a lista; o clique num item nao tira o foco do campo", async () => {
@@ -211,31 +172,25 @@ describe("Busca", () => {
     montar();
     await digitar("15");
     const opcoes = await within(lista()).findAllByRole("option");
-    // o clique comeca com mousedown: a lista o segura para o campo nao perder o foco
+    // o clique comeca com mousedown: o painel o segura para o campo nao perder o foco
     expect(fireEvent.mouseDown(opcoes[0])).toBe(false);
-    expect(fireEvent.mouseDown(lista())).toBe(false);
-    // dentro da caixa (o Fechar do celular) a lista continua
-    fireEvent.blur(campo(), { relatedTarget: screen.getByRole("button", { name: "Fechar" }) });
     expect(campo().getAttribute("aria-expanded")).toBe("true");
     fireEvent.blur(campo(), { relatedTarget: screen.getByRole("button", { name: "antes" }) });
     expect(campo().getAttribute("aria-expanded")).toBe("false");
-    expect(document.querySelector(".busca__resultado")!.hasAttribute("hidden")).toBe(true);
+    expect(document.querySelector(".k-busca__painel")!.hasAttribute("hidden")).toBe(true);
   });
 
-  it("no celular, o botao da lupa abre o campo e o Fechar o fecha", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("no Mac o atalho mostrado e' Cmd K; nos outros, Ctrl K", () => {
+    const plataforma = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     try {
       montar();
-      const lupa = screen.getByRole("button", { name: "Buscar obra, medição ou processo" });
-      expect(lupa.getAttribute("aria-expanded")).toBe("false");
-      fireEvent.click(lupa);
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(lupa.getAttribute("aria-expanded")).toBe("true");
-      expect(document.querySelector(".busca--aberta")).not.toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Fechar" }));
-      expect(document.querySelector(".busca--aberta")).toBeNull();
+      expect(document.querySelector(".k-busca__atalho")!.textContent).toBe("⌘ K");
+      expect(campo().getAttribute("aria-keyshortcuts")).toBe("/ Meta+K");
     } finally {
-      vi.useRealTimers();
+      plataforma.mockRestore();
     }
+    cleanup();
+    montar();
+    expect(document.querySelector(".k-busca__atalho")!.textContent).toBe("Ctrl K");
   });
 });

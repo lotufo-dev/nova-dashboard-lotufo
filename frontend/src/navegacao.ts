@@ -1,7 +1,7 @@
 import { pode } from "./permissoes";
 import type { AbaContratante, AbaDocumentos, AbaFechamento, Busca, PaginaDocumentos, Rota, VistaFavoritas, VistaTodas } from "./rota";
 
-// Menu, entrada e caminho por perfil. Funcoes puras: a casca (Casca.tsx, Caminho.tsx) so' desenha o que sai daqui.
+// Menu, entrada e caminho por perfil. Funcoes puras: a moldura (Moldura.tsx, Caminho.tsx) so' desenha o que sai daqui.
 //
 // MENU EM AREAS (decisao do dono de 18/11/2026, #805; issue #814): o menu tem areas, cada uma com o nome escrito e as
 // paginas dentro, na ordem Painel, Medicoes, Obras, Financeiro, Prazos e avisos, Orgaos, Licitacoes (#908), Documentos e Sistema. Esta

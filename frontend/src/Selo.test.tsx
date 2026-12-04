@@ -65,7 +65,8 @@ describe("Selo: as quatro situações", () => {
   // So' as classes GLOBAIS removidas. Os pontos proprios de tela (documentos, SIGA, abas de Medicoes) seguem com as
   // classes de tres niveis de cada tela e ficam para a etapa de cada uma: este teste nao os cobre.
   it("as classes globais antigas do selo, do ponto e da pílula não voltam", () => {
-    const velho = /selo--(?:ok|atencao|acao|forte)\b|selo__ponto|pilula-info|aviso__ponto/;
+    // o selo do kit (.k-selo--acao, kit.css) e' outra peca: o `k-` na frente nao conta
+    const velho = /(?<!k-)selo--(?:ok|atencao|acao|forte)\b|(?<!k-)selo__ponto|pilula-info|aviso__ponto/;
     const restos = readdirSync(SRC)
       .filter(f => /\.(?:tsx?|css)$/.test(f) && !/\.test\.tsx?$/.test(f))
       .filter(f => velho.test(readFileSync(join(SRC, f), "utf8")));

@@ -105,7 +105,7 @@ describe("Medições: uma fila sem mês, por quem age (#925)", () => {
     expect(screen.queryByRole("button", { name: /Mês anterior/ })).toBeNull();
     expect(document.querySelector(".ta-numero")).toBeNull();      // saem os três cartões
     const vistas = within(screen.getByRole("group", { name: "Vista" })).getAllByRole("button");
-    expect(vistas.map(b => [texto(b), b.getAttribute("aria-pressed")])).toEqual([["Fila8", "true"], ["Quadro do mês", "false"]]);
+    expect(vistas.map(b => [texto(b), b.getAttribute("aria-pressed")])).toEqual([["Fila8", "true"], ["Quadro do mês", "false"], ["Resumo das medições", "false"]]);
     expect(within(tabela.querySelector("thead")!).getAllByRole("columnheader").map(c => c.textContent)).toEqual(["Medição", "Passo", "Parada há", "Pedido", "Aprovado", "Ação"]);
     const grupos = [...tabela.querySelectorAll("tr.ta-med__grupo th")].map(texto);
     expect(grupos).toEqual(["Com a Lotufo5a próxima ação é nossa", "Com o faturamento1emissão das notas", "Com o órgão2análise e boletim"]);

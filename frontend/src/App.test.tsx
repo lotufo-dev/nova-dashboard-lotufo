@@ -13,9 +13,36 @@ const PERMISSOES: Record<string, string[]> = {
   diretoria: ["ver_paineis", "ver_siga"],
 };
 const permissoesDe = (perfil: string) => PERMISSOES[perfil] ?? [];
+// nomes ficticios, pelo papel
+const NOMES: Record<string, string> = { admin: "Administração de Exemplo", engenharia: "Engenharia de Exemplo", diretoria: "Diretoria de Exemplo" };
+const eu = (perfil: string, permissoes = permissoesDe(perfil)) =>
+  ({ id: 1, nome: NOMES[perfil] ?? "Pessoa de Exemplo", email: "exemplo@exemplo.invalid", perfil, permissoes, csrf: "x" });
+
+// A moldura (Moldura.tsx, 03/12/2026) pede o sino e o estado da conta Microsoft a quem envia: o servidor de mentira de
+// cada teste responde a esses dois antes do resto. O estado tem o corpo inteiro de GET /api/correio/status, que a Minha
+// conta tambem le.
+const DA_MOLDURA: Record<string, unknown> = {
+  "/api/sino": { itens: [] },
+  "/api/correio/status": { configurado: true, conectado: true, login: { estado: "nenhum", user_code: null, verification_uri: null }, assinatura: false },
+};
+function servir(resto: (caminho: string) => unknown) {
+  api.mockImplementation(async (caminho: string) => (caminho in DA_MOLDURA ? DA_MOLDURA[caminho] : resto(caminho)));
+}
+
+// o menu da moldura: oito itens sem subitens; o item aceso vale para a area toda
+const menu = () => within(screen.getByRole("navigation", { name: "Páginas" }));
+const aceso = () => menu().getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent);
+// as abas provisorias da area, no alto da pagina antiga (menuMoldura.abasDe)
+const abas = () => within(screen.getByRole("navigation", { name: "Vistas" }));
+const rotulosDasAbas = () => abas().getAllByRole("link").map(l => l.textContent);
+const abaAcesa = () => abas().getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent);
+// o aviso azul do endereco fora do perfil, no alto do main
+const avisoAzul = () => document.querySelector<HTMLElement>("main#conteudo > .k-aviso.k-aviso--info[role=status]");
 
 // a faixa de numeros e os limites do tempo parado que GET /api/siga manda sempre (#805)
 const SIGA_SEM_PROCESSO = { numeros: { acompanhados: 0, parados: 0, andaram_hoje: 0, nao_lidos: 0 }, limites: { dias_atencao: 5, dias_critico: 10 } };
+const SIGA_VAZIO = { lido_em: null, atrasado: false, processos: [], pode_atualizar: false,
+  robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, ...SIGA_SEM_PROCESSO };
 
 const OBRA = { id: 7, orgao: "SINFRA - SUEF II", contratante: "SINFRA", numero_instrumento: "IC 7/2026", nome_curto: "Granito",
   estado: "ativo", entidade_id: 1, valor_vigente_centavos: 1000_00, medido_centavos: 250_00, saldo_centavos: 750_00,
@@ -23,65 +50,6 @@ const OBRA = { id: 7, orgao: "SINFRA - SUEF II", contratante: "SINFRA", numero_i
 const AVISO = { tipo: "execucao_vencendo", nivel: "critico", publico: ["operacao"], contrato_id: 7, obra: "Granito", dias: 5,
   valor_centavos: null, mensagem: "Granito: execução termina em 5 dias (04/11/2026)", destino: { tela: "contrato", id: 7, aba: "prazos" },
   data: "2026-11-04", sentido: "prazo" };
-
-describe("App: os Avisos têm página própria (#805)", () => {
-  const servir = (perfil: string) => api.mockImplementation(async (caminho: string) => {
-    if (caminho === "/api/auth/eu") return { id: 1, nome: "Pessoa Exemplo", email: "a@lotufo.com", perfil, permissoes: permissoesDe(perfil), csrf: "x" };
-    if (caminho === "/api/contratos") return [OBRA];
-    if (caminho === "/api/inicio") return { avisos: [AVISO] };
-    return [];
-  });
-  beforeEach(() => { servir("admin"); });
-  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
-
-  const trilho = () => within(screen.getByRole("navigation", { name: "Navegação principal" }));
-
-  it("/avisos abre a página Avisos: o título do topo e o da aba do navegador dizem Avisos, e o item do menu fica aceso", async () => {
-    window.history.replaceState(null, "", "/avisos");
-    render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Avisos" })).toBeTruthy();
-    expect(await screen.findByRole("heading", { level: 2, name: "Agenda" })).toBeTruthy();
-    expect(window.location.pathname + window.location.search).toBe("/avisos");
-    expect(document.title).toBe("Avisos · grupolotufo");
-    expect(trilho().getByRole("link", { name: "Avisos" }).getAttribute("aria-current")).toBe("page");
-    expect(trilho().getByRole("link", { name: "Obras" }).getAttribute("aria-current")).toBeNull();
-    // não é mais a lista de Obras com os avisos em cima
-    expect(screen.queryByRole("heading", { name: /^Obras/ })).toBeNull();
-    expect(screen.queryByRole("table", { name: "Obras, posição financeira" })).toBeNull();
-  });
-
-  it("o endereço de antes (/obras?avisos=1, com os filtros) leva para /avisos com os filtros equivalentes", async () => {
-    window.history.replaceState(null, "", "/obras?c=todas&avisos=1&obra=7&familia=prazos&nivel=critico");
-    render(<App />);
-    expect(await screen.findByRole("heading", { level: 2, name: "Avisos · Granito" })).toBeTruthy();
-    expect(window.location.pathname + window.location.search).toBe("/avisos?familia=prazos&obra=7");
-    expect(screen.getByRole("heading", { level: 1, name: "Avisos" })).toBeTruthy();
-    expect(trilho().getByRole("link", { name: "Avisos" }).getAttribute("aria-current")).toBe("page");
-    expect(trilho().getByRole("link", { name: "Obras" }).getAttribute("aria-current")).toBeNull();
-  });
-
-  it("quem só consulta (diretoria) abre a mesma página", async () => {
-    servir("diretoria");
-    window.history.replaceState(null, "", "/avisos");
-    render(<App />);
-    expect(await screen.findByRole("heading", { level: 2, name: "Agenda" })).toBeTruthy();
-    expect(window.location.pathname).toBe("/avisos");
-    expect(trilho().getByRole("link", { name: "Avisos" }).getAttribute("aria-current")).toBe("page");
-  });
-
-  it("/obras sem ?avisos=1 continua sendo a lista de Obras", async () => {
-    window.history.replaceState(null, "", "/obras?c=SINFRA");
-    render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: /^Obras/ })).toBeTruthy();
-    // O filtro de antes da #805 (?c=) abre a tabela de todas as obras, com o filtro, quando a lista chega
-    // (Contratos.tsx). O teste espera esse endereco final: conferir o endereco logo que o titulo aparece dependia de a
-    // lista ja' ter chegado ou nao, e o teste passava ou falhava conforme a maquina.
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/obras/todas?c=SINFRA"));
-    expect(screen.getByRole("heading", { level: 1, name: /^Obras/ })).toBeTruthy();
-    expect(trilho().getByRole("link", { name: "Obras" }).getAttribute("aria-current")).toBe("page");
-    expect(trilho().getByRole("link", { name: "Avisos" }).getAttribute("aria-current")).toBeNull();
-  });
-});
 
 const PAINEL_MINIMO = {
   hoje: "2026-10-28", competencia: "2026-09",
@@ -96,26 +64,91 @@ const PAINEL_MINIMO = {
     limites: { critico_ate_dias: 15, breve_ate_dias: 45 } },
 };
 
+// a lista de Medições sem nada em aberto (GET /api/medicoes/lista, issue #925)
+const LISTA_VAZIA = { hoje: "2026-11-07", em_trabalho: "2026-10", obras: [], limites: { dias_alerta: 10, dias_ruim: 20 },
+  numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 }, grupos: [], concluidas: [] };
+const SEM = { quantidade: 0, criticas: 0, breves: 0, alem_do_prazo: 0 };
+// o quadro do mês sem medição (GET /api/medicoes/fila)
+const filaVazia = (mes: string) => ({ hoje: "2026-11-07", mes, obras: [], limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 },
+  numeros: { com: { lotufo: SEM, faturamento: SEM, orgao: SEM }, concluidas: 0, sem_medicao: 0, pedido_centavos: null, aprovado_centavos: null,
+    aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null, abaixo_do_pedido_centavos: null },
+  grupos: [], concluidas: [], sem_medicao: [], quadro: [],
+  anteriores: { linhas: [], esperam_pagamento: 0, antes_do_ano_inicial: 0, ano_inicial: "2025" } });
+
+describe("App: os Avisos têm página própria (#805)", () => {
+  const entrar = (perfil: string) => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil);
+    if (caminho === "/api/contratos") return [OBRA];
+    if (caminho === "/api/inicio") return { avisos: [AVISO] };
+    return [];
+  });
+  beforeEach(() => { entrar("admin"); });
+  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("/avisos abre a página Avisos: o título do caminho e o da aba do navegador dizem Avisos; fora do menu, nenhum item acende", async () => {
+    window.history.replaceState(null, "", "/avisos");
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Avisos" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 2, name: "Agenda" })).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe("/avisos");
+    expect(document.title).toBe("Avisos · grupolotufo");
+    // o mapa de 02/12/2026 tirou os Avisos do menu: o endereço continua abrindo, sem item aceso
+    expect(menu().queryByRole("link", { name: "Avisos" })).toBeNull();
+    expect(aceso()).toEqual([]);
+    // não é mais a lista de Obras com os avisos em cima
+    expect(screen.queryByRole("heading", { name: /^Obras/ })).toBeNull();
+    expect(screen.queryByRole("table", { name: "Obras, posição financeira" })).toBeNull();
+  });
+
+  it("o endereço de antes (/obras?avisos=1, com os filtros) leva para /avisos com os filtros equivalentes", async () => {
+    window.history.replaceState(null, "", "/obras?c=todas&avisos=1&obra=7&familia=prazos&nivel=critico");
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 2, name: "Avisos · Granito" })).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe("/avisos?familia=prazos&obra=7");
+    expect(screen.getByRole("heading", { level: 1, name: "Avisos" })).toBeTruthy();
+    expect(aceso()).toEqual([]);
+  });
+
+  it("quem só consulta (diretoria) abre a mesma página", async () => {
+    entrar("diretoria");
+    window.history.replaceState(null, "", "/avisos");
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 2, name: "Agenda" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/avisos");
+    expect(aceso()).toEqual([]);
+  });
+
+  it("/obras sem ?avisos=1 continua sendo a lista de Obras, com Obras aceso", async () => {
+    window.history.replaceState(null, "", "/obras?c=SINFRA");
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: /^Obras/ })).toBeTruthy();
+    // O filtro de antes da #805 (?c=) abre a tabela de todas as obras, com o filtro, quando a lista chega
+    // (Contratos.tsx). O teste espera esse endereco final: conferir o endereco logo que o titulo aparece dependia de a
+    // lista ja' ter chegado ou nao, e o teste passava ou falhava conforme a maquina.
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/obras/todas?c=SINFRA"));
+    expect(screen.getByRole("heading", { level: 1, name: /^Obras/ })).toBeTruthy();
+    expect(aceso()).toEqual(["Obras"]);
+  });
+});
+
 describe("App: a tela SIGA", () => {
-  const entrar = (perfil: string, permissoes = permissoesDe(perfil)) => api.mockImplementation(async (caminho: string) => {
-    if (caminho === "/api/auth/eu") return { id: 1, nome: "Usuário Exemplo", email: "u@lotufo.com", perfil, permissoes, csrf: "x" };
-    if (caminho === "/api/siga") return { lido_em: null, atrasado: false, processos: [], pode_atualizar: false,
-      robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, ...SIGA_SEM_PROCESSO };
-    // o Inicio (entrada da diretoria) le este painel: sem o corpo minimo ele quebra e derruba a casca
+  const entrar = (perfil: string, permissoes = permissoesDe(perfil)) => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil, permissoes);
+    if (caminho === "/api/siga") return SIGA_VAZIO;
+    // o Inicio (a entrada) le este painel: sem o corpo minimo ele quebra
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
     return [];
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("a engenharia vê o item SIGA no trilho, logo depois de Avisos, e /siga abre a tela com o título SIGA na barra", async () => {
+  it("a engenharia vê o item SIGA em Operação, entre Obras e Documentos, e /siga abre a tela com o título SIGA no caminho", async () => {
     entrar("engenharia");
     window.history.replaceState(null, "", "/siga");
     render(<App />);
     expect(await screen.findByText("Nenhum processo acompanhado.")).toBeTruthy();
-    const trilho = within(screen.getByRole("navigation", { name: "Navegação principal" }));
-    const nomes = trilho.getAllByRole("link").map(l => l.textContent);
-    expect(nomes[nomes.indexOf("Avisos") + 1]).toBe("SIGA");
-    expect(trilho.getByRole("link", { name: "SIGA" }).getAttribute("aria-current")).toBe("page");
+    expect(within(menu().getByRole("list", { name: "Operação" })).getAllByRole("link").map(l => l.textContent))
+      .toEqual(["Medições", "Obras", "SIGA", "Documentos"]);
+    expect(aceso()).toEqual(["SIGA"]);
     expect(screen.getByRole("heading", { level: 1, name: "SIGA" })).toBeTruthy();
     expect(window.location.pathname).toBe("/siga");
   });
@@ -125,8 +158,7 @@ describe("App: a tela SIGA", () => {
     window.history.replaceState(null, "", "/siga");
     render(<App />);
     expect(await screen.findByText("Nenhum processo acompanhado.")).toBeTruthy();
-    const trilho = within(screen.getByRole("navigation", { name: "Navegação principal" }));
-    expect(trilho.getByRole("link", { name: "SIGA" }).getAttribute("aria-current")).toBe("page");
+    expect(aceso()).toEqual(["SIGA"]);
     expect(window.location.pathname).toBe("/siga");
     expect(screen.queryByRole("button", { name: "Acompanhar processo" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Pedir leitura" })).toBeNull();
@@ -137,8 +169,9 @@ describe("App: a tela SIGA", () => {
     window.history.replaceState(null, "", "/siga");
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Início" });      // o Início carregou
-    await screen.findByRole("navigation", { name: "Navegação principal" });
-    expect(within(screen.getByRole("navigation", { name: "Navegação principal" })).queryByRole("link", { name: "SIGA" })).toBeNull();
+    expect(menu().queryByRole("link", { name: "SIGA" })).toBeNull();
+    expect(within(menu().getByRole("list", { name: "Operação" })).getAllByRole("link").map(l => l.textContent))
+      .toEqual(["Medições", "Obras", "Documentos"]);
     expect(window.location.pathname).toBe("/inicio");
     expect(api).not.toHaveBeenCalledWith("/api/siga");
   });
@@ -148,8 +181,8 @@ describe("App: a tela SIGA", () => {
 // administrador, decisão do dono de 24/11/2026); a regra vem da permissão que o servidor informa, como no SIGA.
 describe("App: a área Licitações (#908)", () => {
   const LEITURA = { lido_em: null, atrasada: true, fontes_com_problema: 0 };
-  const entrar = (perfil: string, permissoes: string[]) => api.mockImplementation(async (caminho: string) => {
-    if (caminho === "/api/auth/eu") return { id: 1, nome: "Usuário Exemplo", email: "u@lotufo.com", perfil, permissoes, csrf: "x" };
+  const entrar = (perfil: string, permissoes: string[]) => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil, permissoes);
     if (caminho === "/api/licitacoes/triagem") return { leitura: LEITURA, favoritas: [], recomendadas: [],
       contagens: { recomendadas: 0, favoritas: 0, novas: 0, novas_desde: null, por_orgao: [] } };
     if (caminho === "/api/licitacoes/favoritas") return { leitura: LEITURA, etapas: [{ etapa: "acompanhando", rotulo: "Acompanhando" }], favoritas: [] };
@@ -160,22 +193,22 @@ describe("App: a área Licitações (#908)", () => {
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  const trilho = () => within(screen.getByRole("navigation", { name: "Navegação principal" }));
   const caminho = () => screen.getByRole("navigation", { name: "Você está em" });
   const trechos = () => [...caminho().querySelectorAll("li")].map(li => li.textContent);
 
-  it("o administrador vê a área depois de Órgãos e antes de Documentos, e /licitacoes abre a Triagem", async () => {
+  it("o administrador vê o item em Gestão, depois de Financeiro, e /licitacoes abre a Triagem com as cinco abas", async () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes");
     render(<App />);
     expect(await screen.findByText("Nenhuma recomendada a decidir.")).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/licitacoes/triagem");
-    expect(within(trilho().getByRole("list", { name: "Licitações" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Triagem", "Favoritas", "Todas", "Resultados", "Fontes"]);
-    const nomes = trilho().getAllByRole("link").map(l => l.textContent);
-    expect(nomes[nomes.indexOf("SIGA") + 1]).toBe("Triagem");
-    expect(nomes[nomes.indexOf("Fontes") + 1]).toBe("Certidões");
-    expect(trilho().getByRole("link", { name: "Triagem" }).getAttribute("aria-current")).toBe("page");
-    // o caminho é da casca: a área (texto, porque a Triagem é a primeira página dela) e a página, que é o h1
+    expect(within(menu().getByRole("list", { name: "Gestão" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Financeiro", "Licitações"]);
+    expect(aceso()).toEqual(["Licitações"]);
+    // as páginas da área são abas provisórias no alto da página, não subitens do menu
+    expect(rotulosDasAbas()).toEqual(["Triagem", "Favoritas", "Todas", "Resultados", "Fontes"]);
+    expect(abaAcesa()).toEqual(["Triagem"]);
+    expect(menu().queryByRole("link", { name: "Triagem" })).toBeNull();
+    // o caminho: a área (texto, porque a Triagem é a primeira página dela) e a página, que é o h1
     expect(trechos()).toEqual(["Licitações", "Triagem"]);
     expect(within(caminho()).queryByRole("link", { name: "Licitações" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Triagem" })).toBeTruthy();
@@ -189,8 +222,8 @@ describe("App: a área Licitações (#908)", () => {
     render(<App />);
     expect(await screen.findByText("Nenhuma favorita.")).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/licitacoes/favoritas");
-    expect(trilho().getByRole("link", { name: "Favoritas" }).getAttribute("aria-current")).toBe("page");
-    expect(trilho().getByRole("link", { name: "Triagem" }).getAttribute("aria-current")).toBeNull();
+    expect(aceso()).toEqual(["Licitações"]);
+    expect(abaAcesa()).toEqual(["Favoritas"]);
     expect(trechos()).toEqual(["Licitações", "Favoritas"]);
     expect(screen.getByRole("heading", { level: 1, name: "Favoritas" })).toBeTruthy();
     expect(document.title).toBe("Favoritas · grupolotufo");
@@ -198,6 +231,7 @@ describe("App: a área Licitações (#908)", () => {
     await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Licitações" })); });
     expect(window.location.pathname).toBe("/licitacoes");
     expect(await screen.findByText("Nenhuma recomendada a decidir.")).toBeTruthy();
+    expect(abaAcesa()).toEqual(["Triagem"]);
     // e o número de favoritas da Triagem é a porta de volta
     await act(async () => { fireEvent.click(within(screen.getByLabelText("Licitações na triagem")).getByRole("link", { name: "0" })); });
     expect(window.location.pathname).toBe("/licitacoes/favoritas");
@@ -212,14 +246,15 @@ describe("App: a área Licitações (#908)", () => {
     expect(window.location.pathname).toBe("/licitacoes");
   });
 
-  // fatia 2 da #906: as Favoritas têm três vistas, cada uma com endereço; o item do menu continua aceso nas três
-  it("/licitacoes/favoritas/quadro abre o quadro, com Favoritas acesa no menu e a vista no caminho e no título", async () => {
+  // fatia 2 da #906: as Favoritas têm três vistas, cada uma com endereço; o item e a aba continuam acesos nas três
+  it("/licitacoes/favoritas/quadro abre o quadro, com Licitações aceso, a aba Favoritas acesa e a vista no caminho e no título", async () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes/favoritas/quadro");
     render(<App />);
     expect(await screen.findByRole("list", { name: "Favoritas por etapa" })).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/licitacoes/favoritas");
-    expect(trilho().getByRole("link", { name: "Favoritas" }).getAttribute("aria-current")).toBe("page");
+    expect(aceso()).toEqual(["Licitações"]);
+    expect(abaAcesa()).toEqual(["Favoritas"]);
     expect(trechos()).toEqual(["Licitações", "Favoritas", "Quadro"]);
     expect(screen.getByRole("heading", { level: 1, name: "Favoritas" })).toBeTruthy();
     expect(document.title).toBe("Favoritas · Quadro · grupolotufo");
@@ -232,13 +267,14 @@ describe("App: a área Licitações (#908)", () => {
     expect(api.mock.calls.filter(c => c[0] === "/api/licitacoes/favoritas")).toHaveLength(leituras);
   });
 
-  it("/licitacoes/favoritas/calendario abre o calendário no mês da busca, com Favoritas acesa no menu", async () => {
+  it("/licitacoes/favoritas/calendario abre o calendário no mês da busca, com Licitações aceso", async () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes/favoritas/calendario?mes=2026-12");
     render(<App />);
     expect(await screen.findByText("Nenhum prazo em dezembro de 2026.")).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/licitacoes/calendario?mes=2026-12");
-    expect(trilho().getByRole("link", { name: "Favoritas" }).getAttribute("aria-current")).toBe("page");
+    expect(aceso()).toEqual(["Licitações"]);
+    expect(abaAcesa()).toEqual(["Favoritas"]);
     expect(trechos()).toEqual(["Licitações", "Favoritas", "Calendário"]);
     expect(document.title).toBe("Favoritas · Calendário · grupolotufo");
     // o link do mês seguinte troca só a busca, e o calendário pede o mês novo
@@ -256,15 +292,14 @@ describe("App: a área Licitações (#908)", () => {
   });
 
   it.each([["/licitacoes"], ["/licitacoes/favoritas"], ["/licitacoes/favoritas/quadro"], ["/licitacoes/favoritas/calendario?mes=2026-12"]])(
-    "quem não tem `ver_licitacoes` (a engenharia) não tem a área, e %s aberto à mão cai na entrada do perfil", async (url) => {
+    "quem não tem `ver_licitacoes` (a engenharia) não tem o item, e %s aberto à mão cai na entrada do perfil", async (url) => {
     entrar("engenharia", permissoesDe("engenharia"));
     window.history.replaceState(null, "", url);
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Início" });      // o Início carregou
     expect(window.location.pathname).toBe("/inicio");
-    expect(trilho().queryByRole("link", { name: "Triagem" })).toBeNull();
-    expect(trilho().queryByRole("link", { name: "Favoritas" })).toBeNull();
-    expect(trilho().queryByRole("list", { name: "Licitações" })).toBeNull();
+    expect(menu().queryByRole("link", { name: "Licitações" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
     expect(api.mock.calls.some(c => String(c[0]).startsWith("/api/licitacoes"))).toBe(false);
   });
 
@@ -274,38 +309,44 @@ describe("App: a área Licitações (#908)", () => {
     render(<App />);
     await screen.findByRole("heading", { level: 1, name: "Início" });
     expect(window.location.pathname).toBe("/inicio");
+    expect(menu().queryByRole("link", { name: "Licitações" })).toBeNull();
     expect(api.mock.calls.some(c => String(c[0]).startsWith("/api/licitacoes"))).toBe(false);
   });
 });
 
-// Issue #417: fora do servidor oficial a dashboard sobe em modo copia; o health diz isso e toda tela mostra a faixa.
+// Issue #417: fora do servidor oficial a dashboard sobe em modo copia; o health diz isso e toda tela mostra a faixa: a
+// do kit na moldura, a antiga no login (que ainda nao foi refeito no kit).
 describe("App: instalação não autorizada", () => {
-  const FAIXA = "Instalação não autorizada da Dashboard Lotufo. Envio de e-mail e sincronização com o RM estão desligados.";
-  const subir = (instalacao: string, logado = true) => api.mockImplementation(async (caminho: string) => {
+  const FAIXA = "Instalação não autorizada: envio de e-mail e sincronização com o RM desligados.";
+  const FAIXA_LOGIN = "Instalação não autorizada da Dashboard Lotufo. Envio de e-mail e sincronização com o RM estão desligados.";
+  const subir = (instalacao: string, logado = true) => servir(caminho => {
     if (caminho === "/api/health") {
       return { status: "ok", banco: "ok", instalacao, instalacao_motivo: instalacao === "nao-autorizada" ? "ausente" : null };
     }
     if (caminho === "/api/auth/eu") {
       if (!logado) throw new Error("sem sessão");
-      return { id: 1, nome: "Admin Exemplo", email: "a@lotufo.com", perfil: "admin", permissoes: permissoesDe("admin"), csrf: "x" };
+      return eu("admin");
     }
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
     return [];
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("mostra a faixa vermelha nas telas logadas quando o health diz nao-autorizada", async () => {
+  it.each([["/inicio"], ["/conta"]])("mostra a faixa vermelha do kit na moldura quando o health diz nao-autorizada: %s", async (url) => {
     subir("nao-autorizada");
-    window.history.replaceState(null, "", "/inicio");
+    window.history.replaceState(null, "", url);
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: "Início" });
-    expect((await screen.findByRole("alert")).textContent).toBe(FAIXA);
+    const faixa = await screen.findByText(FAIXA);
+    expect(faixa.getAttribute("role")).toBe("alert");
+    expect(faixa.classList.contains("k-faixa-instalacao")).toBe(true);
+    expect(document.querySelector(".k-casca")!.contains(faixa)).toBe(true);
+    expect(screen.queryByText(FAIXA_LOGIN)).toBeNull();
   });
 
-  it("mostra a faixa também na tela de login", async () => {
+  it("mostra a faixa antiga na tela de login", async () => {
     subir("nao-autorizada", false);
     render(<App />);
-    expect((await screen.findByRole("alert")).textContent).toBe(FAIXA);
+    expect((await screen.findByRole("alert")).textContent).toBe(FAIXA_LOGIN);
     expect(screen.getByRole("button", { name: "Entrar" })).toBeTruthy();
   });
 
@@ -313,12 +354,12 @@ describe("App: instalação não autorizada", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       let falhar = true;
-      api.mockImplementation(async (caminho: string) => {
+      servir(caminho => {
         if (caminho === "/api/health") {
           if (falhar) throw new Error("servidor reiniciando");
           return { status: "ok", banco: "ok", instalacao: "nao-autorizada", instalacao_motivo: "ausente" };
         }
-        if (caminho === "/api/auth/eu") return { id: 1, nome: "Admin Exemplo", email: "a@lotufo.com", perfil: "admin", permissoes: permissoesDe("admin"), csrf: "x" };
+        if (caminho === "/api/auth/eu") return eu("admin");
         if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
         return [];
       });
@@ -342,172 +383,158 @@ describe("App: instalação não autorizada", () => {
       await screen.findByRole("heading", { level: 1, name: "Início" });
       expect(api).toHaveBeenCalledWith("/api/health");
       expect(screen.queryByText(FAIXA)).toBeNull();
+      expect(document.querySelector(".k-faixa-instalacao")).toBeNull();
       cleanup(); api.mockReset();
     }
   });
 });
 
-
-describe("App: o menu lateral largo", () => {
-  const entrar = () => api.mockImplementation(async (caminho: string) => {
-    if (caminho === "/api/auth/eu") return { id: 1, nome: "Usuário Exemplo", email: "u@lotufo.com", perfil: "admin", permissoes: permissoesDe("admin"), csrf: "x" };
-    if (caminho === "/api/siga") return { lido_em: null, atrasado: false, processos: [], pode_atualizar: false,
-      robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, ...SIGA_SEM_PROCESSO };
+// A moldura do kit (03/12/2026) em toda rota logada. O comportamento do menu (recolher, gaveta, dica) e' de
+// Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
+describe("App: a moldura em toda rota logada", () => {
+  const LEGADO = ["/siga", "/fechamento", "/avisos", "/conta", "/medicoes/quadro", "/documentos/garantias"];
+  const TA = ["/inicio", "/medicoes"];
+  const entrar = (perfil = "engenharia") => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
-    return [];
+    if (caminho === "/api/siga") return SIGA_VAZIO;
+    if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
+    if (caminho.startsWith("/api/medicoes/fila")) return filaVazia("2026-11");
+    // o que a página pedir além disso falha: ela mostra a falha de leitura dela, e a moldura continua de pé
+    throw new Error("sem dado neste teste");
   });
-  beforeEach(() => { try { localStorage.clear(); } catch { /* sem armazenamento: o menu abre largo */ } });
+  beforeEach(() => { try { localStorage.clear(); } catch { /* sem armazenamento */ } });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("abre largo, com ícone e nome em cada item, e marca o item ativo", async () => {
+  it.each([...TA, ...LEGADO].map(u => [u]))("%s abre dentro da moldura: uma raiz .ta, o menu, um main#conteudo só", async (url) => {
     entrar();
-    window.history.replaceState(null, "", "/siga");
-    render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
-    expect(nav.getAttribute("data-estado")).toBe("largo");
-    const links = within(nav).getAllByRole("link");
-    // #814: as páginas na ordem das áreas (Painel, Medições, Obras, Financeiro, Prazos e avisos, Órgãos, Licitações,
-    // Documentos, Sistema); as Licitações (#908) são do administrador
-    expect(links.map(l => l.textContent)).toEqual(
-      ["Início", "Medições", "Resumo das medições", "Obras", "Fechamento", "Em aberto", "Avisos", "SIGA", "Triagem", "Favoritas", "Todas", "Resultados", "Fontes",
-        "Certidões", "Regularidade mensal", "Garantias", "Âncoras DocuSign", "Administração", "Minha conta"]);
-    for (const l of links) expect(l.querySelector("svg")).not.toBeNull();
-    expect(within(nav).getByRole("link", { name: "SIGA" }).getAttribute("aria-current")).toBe("page");
-    expect(links.filter(l => l.getAttribute("aria-current") === "page")).toHaveLength(1);
-    // a área da página aberta fica com o nome aceso
-    expect([...nav.querySelectorAll(".menu__area--acesa .menu__area-nome")].map(n => n.textContent)).toEqual(["Órgãos"]);
+    window.history.replaceState(null, "", url);
+    const { container } = render(<App />);
+    const nav = await screen.findByRole("navigation", { name: "Páginas" });
+    const raizes = container.querySelectorAll(".k-pagina.k-casca.ta[data-identidade='ta']");
+    expect(raizes).toHaveLength(1);
+    expect(raizes[0].contains(nav)).toBe(true);
+    const principal = screen.getByRole("main");
+    expect(principal.id).toBe("conteudo");
+    expect(principal.classList.contains("k-conteudo")).toBe(true);
+    expect(container.querySelectorAll("main")).toHaveLength(1);
+    // a casca antiga saiu
+    expect(container.querySelector("header.topo, .casca, main.principal")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Navegação principal" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Pular para o conteúdo" })).toBeTruthy();
+    // o topo do kit: o sino (quem envia) e o avatar
+    expect(screen.getByRole("button", { name: "Sem notificações" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Engenharia de Exemplo, Engenharia: abrir o menu da conta/ })).toBeTruthy();
   });
 
-  it("recolhe pelo botão (só ícones, nome continua acessível) e lembra a escolha", async () => {
+  it.each(LEGADO.map(u => [u]))("a página antiga %s entra na ilha .ta-legado, com o caminho de hoje no alto", async (url) => {
     entrar();
-    window.history.replaceState(null, "", "/siga");
+    window.history.replaceState(null, "", url);
+    const { container } = render(<App />);
+    const caminho = await screen.findByRole("navigation", { name: "Você está em" });
+    const topo = container.querySelector("main#conteudo > .moldura-legado__topo")!;
+    expect(topo).not.toBeNull();
+    expect(caminho.closest(".ta-legado")!.parentElement).toBe(topo);
+    // a página vem depois do topo, na ilha dela
+    const ilha = topo.nextElementSibling!;
+    expect(ilha.classList.contains("ta-legado")).toBe(true);
+    expect(ilha.parentElement!.id).toBe("conteudo");
+    expect(screen.getAllByRole("navigation", { name: "Você está em" })).toHaveLength(1);
+  });
+
+  it.each(TA.map(u => [u]))("a tela já refeita na TA (%s) entra direto na moldura, sem o caminho da casca antiga", async (url) => {
+    entrar();
+    window.history.replaceState(null, "", url);
+    const { container } = render(<App />);
+    await screen.findByRole("navigation", { name: "Páginas" });
+    await act(async () => {});
+    expect(container.querySelector(".moldura-legado__topo")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Você está em" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
+  });
+
+  it("o Início fica aceso no Início, e a busca abre pela lupa na janela estreita", async () => {
+    entrar();
+    window.history.replaceState(null, "", "/inicio");
     render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
-    const botao = within(nav).getByRole("button", { name: "Recolher o menu" });
-    expect(botao.getAttribute("aria-expanded")).toBe("true");
-    await act(async () => { botao.click(); });
-    expect(nav.getAttribute("data-estado")).toBe("recolhido");
-    expect(within(nav).getByRole("button", { name: "Expandir o menu" }).getAttribute("aria-expanded")).toBe("false");
-    expect(within(nav).getByRole("link", { name: "SIGA" })).toBeTruthy();
-    cleanup();
-    render(<App />);
-    expect((await screen.findByRole("navigation", { name: "Navegação principal" })).getAttribute("data-estado")).toBe("recolhido");
+    await screen.findByRole("heading", { level: 1, name: "Início" });
+    expect(aceso()).toEqual(["Início"]);
+    // sem matchMedia o jsdom conta como janela estreita: a busca fica atrás da lupa
+    expect(screen.getByRole("button", { name: "Abrir a busca" })).toBeTruthy();
   });
 });
 
-describe("App: o menu lateral no celular (375 px)", () => {
-  let ouvintes: Array<(ev: { matches: boolean }) => void>;
-  beforeEach(() => {
-    try { localStorage.clear(); } catch { /* sem armazenamento */ }
-    ouvintes = [];
-    // o jsdom nao tem matchMedia: simula "(max-width: 767px)" como verdadeiro (janela de 375 px)
-    Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: (q: string) => ({
-      matches: q === "(max-width: 767px)", media: q,
-      addEventListener: (_: string, f: (ev: { matches: boolean }) => void) => { ouvintes.push(f); },
-      removeEventListener: (_: string, f: (ev: { matches: boolean }) => void) => { ouvintes = ouvintes.filter(o => o !== f); },
-    }) });
-    api.mockImplementation(async (caminho: string) => {
-      if (caminho === "/api/auth/eu") return { id: 1, nome: "Usuário Exemplo", email: "u@lotufo.com", perfil: "admin", permissoes: permissoesDe("admin"), csrf: "x" };
-      if (caminho === "/api/siga") return { lido_em: null, atrasado: false, processos: [], pode_atualizar: false,
-        robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, ...SIGA_SEM_PROCESSO };
-      if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
-      return [];
+describe("App: as abas provisórias da área na página antiga (menuMoldura.abasDe)", () => {
+  const entrar = () => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu("engenharia");
+    if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
+    if (caminho.startsWith("/api/medicoes/fila")) return filaVazia(caminho.split("mes=")[1] ?? "2026-11");
+    throw new Error("sem dado neste teste");
+  });
+  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("/fechamento mostra Em aberto e Fechamento, com Fechamento aceso; a outra aba leva à página dela", async () => {
+    entrar();
+    window.history.replaceState(null, "", "/fechamento");
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Vistas" });
+    expect(rotulosDasAbas()).toEqual(["Em aberto", "Fechamento"]);
+    expect(abaAcesa()).toEqual(["Fechamento"]);
+    expect(aceso()).toEqual(["Financeiro"]);
+    expect(abas().getByRole("link", { name: "Em aberto" }).getAttribute("href")).toBe("/a-receber");
+    await act(async () => { fireEvent.click(abas().getByRole("link", { name: "Em aberto" })); });
+    expect(window.location.pathname).toBe("/a-receber");
+    expect(abaAcesa()).toEqual(["Em aberto"]);
+    expect(aceso()).toEqual(["Financeiro"]);
+  });
+
+  it("/medicoes/quadro mostra Fila, Quadro do mês e Resumo das medições, com Quadro do mês aceso", async () => {
+    entrar();
+    window.history.replaceState(null, "", "/medicoes/quadro");
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Vistas" });
+    expect(rotulosDasAbas()).toEqual(["Fila", "Quadro do mês", "Resumo das medições"]);
+    expect(abaAcesa()).toEqual(["Quadro do mês"]);
+    expect(aceso()).toEqual(["Medições"]);
+    expect(abas().getByRole("link", { name: "Resumo das medições" }).getAttribute("href")).toBe("/resumo-medicoes");
+  });
+
+  it("a área de uma página só (SIGA) não tem abas", async () => {
+    servir(caminho => {
+      if (caminho === "/api/auth/eu") return eu("engenharia");
+      if (caminho === "/api/siga") return SIGA_VAZIO;
+      throw new Error("sem dado neste teste");
     });
     window.history.replaceState(null, "", "/siga");
-  });
-  afterEach(() => {
-    cleanup(); api.mockReset(); window.history.replaceState(null, "", "/");
-    Reflect.deleteProperty(window, "matchMedia");
-  });
-
-  it("nasce recolhido, abre pelo botão, fecha ao navegar e não grava a escolha", async () => {
     render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
-    expect(nav.getAttribute("data-estado")).toBe("recolhido");
-    await act(async () => { within(nav).getByRole("button", { name: "Expandir o menu" }).click(); });
-    expect(nav.getAttribute("data-estado")).toBe("largo");
-    await act(async () => { within(nav).getByRole("link", { name: "Obras" }).click(); });
-    expect(nav.getAttribute("data-estado")).toBe("recolhido");
-    expect(localStorage.getItem("menu-lateral")).toBeNull();
-  });
-
-  it("aberto por cima da tela, fecha com Esc e com toque fora", async () => {
-    render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
-    const abrir = () => act(async () => { within(nav).getByRole("button", { name: "Expandir o menu" }).click(); });
-    await abrir();
-    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-    expect(nav.getAttribute("data-estado")).toBe("recolhido");
-    await abrir();
-    await act(async () => { document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
-    expect(nav.getAttribute("data-estado")).toBe("recolhido");
-  });
-
-  it("estreitar a janela com o menu largo o recolhe", async () => {
-    Reflect.deleteProperty(window, "matchMedia");
-    Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: (q: string) => ({
-      matches: false, media: q,
-      addEventListener: (_: string, f: (ev: { matches: boolean }) => void) => { ouvintes.push(f); },
-      removeEventListener: () => {},
-    }) });
-    render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
-    expect(nav.getAttribute("data-estado")).toBe("largo");
-    await act(async () => { ouvintes.forEach(f => f({ matches: true })); });
-    expect(nav.getAttribute("data-estado")).toBe("recolhido");
-    // #779: alargar de volta devolve a escolha guardada (largo), em vez de deixar recolhido ate' recarregar
-    await act(async () => { ouvintes.forEach(f => f({ matches: false })); });
-    expect(nav.getAttribute("data-estado")).toBe("largo");
-    // quem escolheu recolhido no computador continua recolhido depois de estreitar e alargar
-    try { localStorage.setItem("menu-lateral", "recolhido"); } catch { /* sem armazenamento */ }
-    await act(async () => { ouvintes.forEach(f => f({ matches: true })); });
-    await act(async () => { ouvintes.forEach(f => f({ matches: false })); });
-    expect(nav.getAttribute("data-estado")).toBe("recolhido");
-  });
-
-  it("recolhido no computador, cada link ganha o nome como dica", async () => {
-    Reflect.deleteProperty(window, "matchMedia");
-    try { localStorage.setItem("menu-lateral", "recolhido"); } catch { /* sem armazenamento */ }
-    render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
-    expect(within(nav).getByRole("link", { name: "SIGA" }).getAttribute("title")).toBe("SIGA");
+    expect(await screen.findByText("Nenhum processo acompanhado.")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
   });
 });
 
-// a lista de Medições sem nada em aberto (GET /api/medicoes/lista, issue #925)
-const LISTA_VAZIA = { hoje: "2026-11-07", em_trabalho: "2026-10", obras: [], limites: { dias_alerta: 10, dias_ruim: 20 },
-  numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 }, grupos: [], concluidas: [] };
-
-describe("App: Medições abre na lista da identidade TA; o quadro do mês segue na casca antiga (#643, #805, #923)", () => {
-  const SEM = { quantidade: 0, criticas: 0, breves: 0, alem_do_prazo: 0 };
+describe("App: Medições abre na lista da identidade TA; o quadro do mês segue como página antiga na moldura (#643, #805, #923)", () => {
   beforeEach(() => {
-    try { localStorage.removeItem("menu-lateral"); } catch { /* sem armazenamento */ }
-    api.mockImplementation(async (caminho: string) => {
-      if (caminho === "/api/auth/eu") return { id: 1, nome: "Pessoa da Engenharia", email: "eng@lotufo.com", perfil: "engenharia", permissoes: permissoesDe("engenharia"), csrf: "x" };
+    servir(caminho => {
+      if (caminho === "/api/auth/eu") return eu("engenharia");
       if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
-      if (caminho.startsWith("/api/medicoes/fila")) {
-        return { hoje: "2026-11-07", mes: caminho.split("mes=")[1], obras: [], limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 },
-          numeros: { com: { lotufo: SEM, faturamento: SEM, orgao: SEM }, concluidas: 0, sem_medicao: 0, pedido_centavos: null, aprovado_centavos: null,
-            aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null, abaixo_do_pedido_centavos: null },
-          grupos: [], concluidas: [], sem_medicao: [], quadro: [],
-          anteriores: { linhas: [], esperam_pagamento: 0, antes_do_ano_inicial: 0, ano_inicial: "2025" } };
-      }
+      if (caminho.startsWith("/api/medicoes/fila")) return filaVazia(caminho.split("mes=")[1]);
       return [];
     });
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("o endereço /medicoes/quadro abre o quadro do mês na casca antiga, e a vista Fila volta à lista; /medicoes/anteriores abre a fila", async () => {
+  it("o endereço /medicoes/quadro abre o quadro do mês na ilha antiga, e a aba Fila volta à lista; /medicoes/anteriores abre a fila", async () => {
     window.history.replaceState(null, "", "/medicoes/quadro");
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Quadro do mês" })).toBeTruthy();
     expect(window.location.pathname).toBe("/medicoes/quadro");
-    expect(document.querySelector('[data-identidade="ta"]')).toBeNull();
+    expect(screen.getByRole("heading", { name: "Quadro do mês" }).closest(".ta-legado")).not.toBeNull();
     expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Fila", "Quadro do mês"]);
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: "Fila" }));
+    fireEvent.click(abas().getByRole("link", { name: "Fila" }));
     expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
     expect(window.location.pathname).toBe("/medicoes");
     expect(document.querySelector('[data-identidade="ta"] .ta-med')).not.toBeNull();
+    expect(document.querySelector(".ta-med")!.closest(".ta-legado")).toBeNull();
     expect(within(screen.getByRole("group", { name: "Vista" })).getByRole("button", { name: /Fila/ }).getAttribute("aria-pressed")).toBe("true");
     cleanup();
     window.history.replaceState(null, "", "/medicoes/anteriores");
@@ -516,72 +543,144 @@ describe("App: Medições abre na lista da identidade TA; o quadro do mês segue
     expect(window.location.pathname).toBe("/medicoes");
   });
 
-  it.each(["/medicoes/em-andamento", "/medicoes/iniciar", "/notas"])("o endereço antigo %s leva à lista e o menu tem só o item Medições", async (antigo) => {
+  it.each(["/medicoes/em-andamento", "/medicoes/iniciar", "/notas"])("o endereço antigo %s leva à lista, com Medições aceso", async (antigo) => {
     window.history.replaceState(null, "", antigo);
     render(<App />);
     expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
     expect(window.location.pathname).toBe("/medicoes");
-    const nav = within(screen.getByRole("navigation", { name: "Navegação principal" }));
-    expect(nav.getByRole("link", { name: "Medições" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.queryByRole("link", { name: /Iniciar medição/ })).toBeNull();
-    expect(nav.queryByRole("link", { name: /Em andamento/ })).toBeNull();
+    expect(aceso()).toEqual(["Medições"]);
+    expect(menu().queryByRole("link", { name: /Iniciar medição/ })).toBeNull();
+    expect(menu().queryByRole("link", { name: /Em andamento/ })).toBeNull();
     expect(document.title).toBe("Medições · grupolotufo");
   });
 });
 
-describe("App: aviso flutuante de resposta do órgão (issue #654)", () => {
-  const NAO_VISTA = { medicao_id: 31, contrato_id: 7, orgao: "SINFRA", obra: "Granito", numero: 3, tipo: "execucao",
-    respostas: 1, ate: 9, recebida_em: "2026-11-10T14:00:00Z" };
-  const entrar = (perfil: string) => api.mockImplementation(async (caminho: string) => {
-    if (caminho === "/api/auth/eu") return { id: 1, nome: "Usuário Exemplo", email: "u@lotufo.com", perfil, permissoes: permissoesDe(perfil), csrf: "x" };
+// O aviso flutuante de resposta do orgao (#654) saiu com a casca antiga: quem envia tem o sino da moldura; quem so'
+// consulta (diretoria) nao tem sino nem dispara leitura das respostas.
+describe("App: o sino de quem envia (no lugar do aviso de resposta do órgão)", () => {
+  const entrar = (perfil: string) => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
-    if (caminho === "/api/siga") return { lido_em: null, atrasado: false, processos: [], pode_atualizar: false,
-      robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, ...SIGA_SEM_PROCESSO };
-    if (caminho === "/api/correio/respostas/nao-vistas") return [NAO_VISTA];
+    if (caminho === "/api/siga") return SIGA_VAZIO;
     if (caminho === "/api/correio/respostas/ler") return { novas: [] };
     return [];
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("quem envia vê o aviso em qualquer página, fora do conteúdo da tela", async () => {
+  it("quem envia tem o sino, que lê GET /api/sino, e as respostas são lidas ao entrar", async () => {
     entrar("engenharia");
     window.history.replaceState(null, "", "/siga");
     render(<App />);
-    const aviso = (await screen.findByText("SINFRA respondeu:")).closest(".aviso-respostas")!;
-    expect(aviso.textContent).toContain("SINFRA respondeu: Granito, 3ª Medição");
-    expect(document.getElementById("conteudo")!.contains(aviso)).toBe(false);
+    expect(await screen.findByRole("button", { name: "Sem notificações" })).toBeTruthy();
+    expect(api).toHaveBeenCalledWith("/api/sino");
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/correio/respostas/ler")).toBe(true));
+    // não pede mais a lista do aviso flutuante
+    expect(api).not.toHaveBeenCalledWith("/api/correio/respostas/nao-vistas");
+    expect(document.querySelector(".aviso-respostas")).toBeNull();
   });
 
-  it("a diretoria nunca vê o aviso nem pede as respostas não vistas", async () => {
+  it("a diretoria não tem sino e não pede o sino, as respostas nem a conta Microsoft", async () => {
     entrar("diretoria");
     render(<App />);
-    await screen.findByRole("navigation", { name: "Navegação principal" });
+    await screen.findByRole("navigation", { name: "Páginas" });
     await act(async () => {});
-    expect(screen.queryByText("SINFRA respondeu:")).toBeNull();
-    expect(api.mock.calls.some(c => String(c[0]).startsWith("/api/correio/respostas"))).toBe(false);
+    expect(document.querySelector(".k-sino")).toBeNull();
+    expect(screen.queryByRole("button", { name: /notificações/i })).toBeNull();
+    expect(api).not.toHaveBeenCalledWith("/api/sino");
+    expect(api.mock.calls.some(c => String(c[0]).startsWith("/api/correio/"))).toBe(false);
   });
 });
 
-// #814 (decisão do dono de 18/11/2026, #805): o caminho no alto de toda página, as rotas das páginas novas e os
-// endereços de antes.
-describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", () => {
-  const SEM = { quantidade: 0, criticas: 0, breves: 0, alem_do_prazo: 0 };
-  const entrar = (perfil: string, permissoes = permissoesDe(perfil)) => api.mockImplementation(async (caminho: string) => {
-    if (caminho === "/api/auth/eu") return { id: 1, nome: "Pessoa Exemplo", email: "p@lotufo.com", perfil, permissoes, csrf: "x" };
+// Endereço fora do perfil: o App leva à entrada (Início) e a moldura mostra o aviso azul no alto do main.
+describe("App: o aviso azul do endereço fora do perfil", () => {
+  const RESTRITO = "Acesso restrito à Administração.";
+  const FORA = "Essa página não está liberada para o seu perfil.";
+  const entrar = (perfil: string, permissoes = permissoesDe(perfil)) => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil, permissoes);
+    if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
+    if (caminho === "/api/contratos") return [OBRA];
+    if (caminho === "/api/siga") return SIGA_VAZIO;
+    return [];
+  });
+  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it.each([
+    ["/admin", "engenharia", permissoesDe("engenharia"), RESTRITO],
+    ["/licitacoes", "engenharia", permissoesDe("engenharia"), RESTRITO],
+    ["/siga", "engenharia", ["editar_cadastros", "ver_paineis"], FORA],
+    ["/ancoras-docusign", "diretoria", permissoesDe("diretoria"), FORA],
+  ])("%s aberto pela %s leva ao Início com o aviso", async (url, perfil, permissoes, texto) => {
+    entrar(perfil, permissoes);
+    window.history.replaceState(null, "", url);
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Início" });
+    expect(window.location.pathname).toBe("/inicio");
+    await waitFor(() => expect(avisoAzul()).not.toBeNull());
+    expect(avisoAzul()!.textContent).toBe(texto);
+    // no alto do main, antes da página
+    expect(document.getElementById("conteudo")!.firstElementChild).toBe(avisoAzul());
+    expect(aceso()).toEqual(["Início"]);
+  });
+
+  it("o aviso fecha no X", async () => {
+    entrar("engenharia");
+    window.history.replaceState(null, "", "/admin");
+    render(<App />);
+    await waitFor(() => expect(avisoAzul()).not.toBeNull());
+    await act(async () => { fireEvent.click(within(avisoAzul()!).getByRole("button", { name: "Fechar o aviso" })); });
+    expect(avisoAzul()).toBeNull();
+    expect(window.location.pathname).toBe("/inicio");
+  });
+
+  it("o aviso sai ao ir para outra tela, e não volta ao voltar para o Início", async () => {
+    entrar("engenharia");
+    window.history.replaceState(null, "", "/admin");
+    render(<App />);
+    await waitFor(() => expect(avisoAzul()).not.toBeNull());
+    await act(async () => { fireEvent.click(menu().getByRole("link", { name: "Obras" })); });
+    expect(window.location.pathname).toBe("/obras");
+    expect(avisoAzul()).toBeNull();
+    await act(async () => { fireEvent.click(menu().getByRole("link", { name: "Início" })); });
+    expect(window.location.pathname).toBe("/inicio");
+    await screen.findByRole("heading", { level: 1, name: "Início" });
+    expect(avisoAzul()).toBeNull();
+  });
+
+  it("o aviso não volta depois de passar por uma tela que o perfil vê, ainda que seja do tipo das recusadas", async () => {
+    // a diretoria e' recusada nas Ancoras, mas ve o SIGA: ir ao SIGA e voltar ao Inicio nao traz o aviso de volta
+    entrar("diretoria");
+    window.history.replaceState(null, "", "/ancoras-docusign");
+    render(<App />);
+    await waitFor(() => expect(avisoAzul()).not.toBeNull());
+    await act(async () => { fireEvent.click(menu().getByRole("link", { name: "SIGA" })); });
+    expect(window.location.pathname).toBe("/siga");
+    await act(async () => { fireEvent.click(menu().getByRole("link", { name: "Início" })); });
+    await screen.findByRole("heading", { level: 1, name: "Início" });
+    expect(avisoAzul()).toBeNull();
+  });
+
+  it("o endereço do próprio perfil abre sem aviso", async () => {
+    entrar("admin");
+    window.history.replaceState(null, "", "/inicio");
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Início" });
+    await act(async () => {});
+    expect(avisoAzul()).toBeNull();
+  });
+});
+
+// #814 (decisão do dono de 18/11/2026, #805): o caminho no alto de toda página antiga, as rotas das páginas e os
+// endereços de antes. Na moldura, o caminho fica no topo da página antiga (.moldura-legado__topo).
+describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
+  const entrar = (perfil: string, permissoes = permissoesDe(perfil)) => servir(async caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil, permissoes);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
     if (caminho === "/api/inicio") return { avisos: [] };
     if (caminho === "/api/contratos") return [{ ...OBRA, contratante_chave: "sinfra" }];
     if (caminho === "/api/documentos") return (await import("./documentosTeste")).PAINEL;
-    if (caminho === "/api/siga") return { lido_em: null, atrasado: false, processos: [], pode_atualizar: false,
-      robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, ...SIGA_SEM_PROCESSO };
+    if (caminho === "/api/siga") return SIGA_VAZIO;
     if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
-    if (caminho.startsWith("/api/medicoes/fila")) {
-      return { hoje: "2026-11-07", mes: "2026-11", obras: [], limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 },
-        numeros: { com: { lotufo: SEM, faturamento: SEM, orgao: SEM }, concluidas: 0, sem_medicao: 0, pedido_centavos: null, aprovado_centavos: null,
-          aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null, abaixo_do_pedido_centavos: null },
-        grupos: [], concluidas: [], sem_medicao: [], quadro: [],
-        anteriores: { linhas: [], esperam_pagamento: 0, antes_do_ano_inicial: 0, ano_inicial: "2025" } };
-    }
+    if (caminho.startsWith("/api/medicoes/fila")) return filaVazia("2026-11");
     if (caminho === "/api/health" || caminho.startsWith("/api/correio/respostas")) return [];
     // #816: a página Em aberto sem nada em aberto, com a SINFRA na fileira (contrato ativo), com zero
     if (caminho === "/api/a-receber") {
@@ -591,21 +690,19 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
           por_ano: { 2025: 0, 2026: 0 }, alem_do_prazo: 0, linhas: [], notas_sem_medicao: [], notas_sem_medicao_centavos: 0,
           anteriores: { quantidade: 0, valor_centavos: 0 } }] };
     }
-    // o que a página pedir além disso falha: ela mostra a falha de leitura dela, e a casca continua de pé
+    // o que a página pedir além disso falha: ela mostra a falha de leitura dela, e a moldura continua de pé
     throw new Error("sem dado neste teste");
   });
-  beforeEach(() => { try { localStorage.clear(); } catch { /* sem armazenamento: o menu abre largo */ } });
+  beforeEach(() => { try { localStorage.clear(); } catch { /* sem armazenamento */ } });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  // a barra do topo (as páginas de detalhe têm o próprio <header>, que não é ela)
-  const topo = () => document.querySelector<HTMLElement>("header.topo")!;
+  // o topo da página antiga (as páginas de detalhe têm o próprio <header>, que não é ele)
+  const topo = () => document.querySelector<HTMLElement>(".moldura-legado__topo")!;
   const caminho = () => within(topo()).getByRole("navigation", { name: "Você está em" });
   const trechos = () => [...caminho().querySelectorAll("li")].map(li => li.textContent);
-  const aceso = () => within(screen.getByRole("navigation", { name: "Navegação principal" })).getAllByRole("link")
-    .filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent);
   const endereco = () => window.location.pathname + window.location.search;
 
-  it("/a-receber abre a página Em aberto, com o caminho, o título e o estado vazio; o item fica aceso", async () => {
+  it("/a-receber abre a página Em aberto, com o caminho, o título e o estado vazio; Financeiro fica aceso e a aba Em aberto também", async () => {
     entrar("diretoria");
     window.history.replaceState(null, "", "/a-receber");
     render(<App />);
@@ -614,7 +711,8 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     expect(within(caminho()).getByRole("link", { name: "Financeiro" }).getAttribute("href")).toBe("/fechamento");
     expect(await screen.findByText("Nenhuma nota em aberto.")).toBeTruthy();
     expect(endereco()).toBe("/a-receber");                    // da #748 até aqui o endereço levava ao Fechamento
-    expect(aceso()).toEqual(["Em aberto"]);
+    expect(aceso()).toEqual(["Financeiro"]);
+    expect(abaAcesa()).toEqual(["Em aberto"]);
     expect(document.title).toBe("Em aberto · grupolotufo");
   });
 
@@ -629,28 +727,33 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     expect(screen.getByText("Nenhuma nota em aberto.")).toBeTruthy();
   });
 
-  it("Documentos tem três endereços, cada um com a página acesa, o caminho e o título dele", async () => {
+  it("Documentos tem três endereços, cada um com a aba acesa, o caminho e o título dele; o item Documentos fica aceso", async () => {
     entrar("diretoria");
     window.history.replaceState(null, "", "/documentos/garantias");
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Garantias" })).toBeTruthy();
     expect(trechos()).toEqual(["Documentos", "Garantias"]);
-    expect(aceso()).toEqual(["Garantias"]);
+    expect(aceso()).toEqual(["Documentos"]);
+    expect(rotulosDasAbas()).toEqual(["Certidões", "Regularidade mensal", "Garantias"]);
+    expect(abaAcesa()).toEqual(["Garantias"]);
     expect(document.title).toBe("Garantias · Documentos · grupolotufo");
     await screen.findAllByRole("region", { name: /^Garantias de / });
-    // do menu para a Regularidade mensal: outro endereço, outra página acesa
-    await act(async () => {
-      fireEvent.click(within(screen.getByRole("navigation", { name: "Navegação principal" })).getByRole("link", { name: "Regularidade mensal" }));
-    });
+    // pela aba, a Regularidade mensal: outro endereço, outra aba acesa, o mesmo item
+    await act(async () => { fireEvent.click(abas().getByRole("link", { name: "Regularidade mensal" })); });
     expect(endereco()).toBe("/documentos/regularidade");
     expect(await screen.findByRole("list", { name: "Regularidade mensal por empresa" })).toBeTruthy();
     expect(trechos()).toEqual(["Documentos", "Regularidade mensal"]);
-    expect(aceso()).toEqual(["Regularidade mensal"]);
+    expect(abaAcesa()).toEqual(["Regularidade mensal"]);
+    expect(aceso()).toEqual(["Documentos"]);
     // e pelo trecho da área, de volta à primeira página dela
     await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Documentos" })); });
     expect(endereco()).toBe("/documentos");
     expect(await screen.findByRole("heading", { level: 1, name: "Certidões" })).toBeTruthy();
-    expect(aceso()).toEqual(["Certidões"]);
+    expect(abaAcesa()).toEqual(["Certidões"]);
+    // e pelo item do menu, a primeira página da área
+    await act(async () => { fireEvent.click(abas().getByRole("link", { name: "Garantias" })); });
+    await act(async () => { fireEvent.click(menu().getByRole("link", { name: "Documentos" })); });
+    expect(endereco()).toBe("/documentos");
   });
 
   it("o link salvo da tela antiga /documentos?empresa=N abre a página da empresa (o App troca, ao lado do ?aba=)", async () => {
@@ -660,7 +763,9 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     await waitFor(() => expect(endereco()).toBe("/documentos/3"));
     expect(window.location.hash).toBe("");
     await waitFor(() => expect(trechos()).toEqual(["Documentos", "Certidões", "Beta Ltda"]));
-    expect(aceso()).toEqual(["Certidões"]);
+    // a página da empresa acende Documentos e não tem as abas da área (é de dentro de uma delas)
+    expect(aceso()).toEqual(["Documentos"]);
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
     // número que não é de empresa: fica a página Certidões
     cleanup();
     window.history.replaceState(null, "", "/documentos?empresa=abc");
@@ -681,7 +786,8 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: titulo })).toBeTruthy();
     expect(endereco()).toBe(novo);
-    expect(aceso()).toEqual([titulo]);
+    expect(aceso()).toEqual(["Documentos"]);
+    expect(abaAcesa()).toEqual([titulo]);
   });
 
   it("a página do contratante diz o nome ao caminho do topo quando a lista chega; a obra não ganha trilha na página", async () => {
@@ -705,8 +811,8 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
       await waitFor(() => expect(trechos()).toEqual(["Obras", "SINFRA", nome]));
       await act(async () => {});
       expect(endereco()).toBe(`/obras/contratante/sinfra/${aba}`);
-      const abas = screen.getByRole("navigation", { name: "Seções de SINFRA" });
-      expect(within(abas).getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.getAttribute("href")))
+      const abasDoContratante = screen.getByRole("navigation", { name: "Seções de SINFRA" });
+      expect(within(abasDoContratante).getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.getAttribute("href")))
         .toEqual([`/obras/contratante/sinfra/${aba}`]);
     });
 
@@ -751,10 +857,11 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     expect(trechos()).toEqual(["Medições", "Quadro do mês"]);
     expect(within(topo()).getByRole("heading", { level: 1 }).textContent).toBe("Medições");
     expect(document.title).toBe("Medições · Quadro do mês · grupolotufo");
-    // o trecho "Medições" leva à lista, que está na casca nova (sem caminho na barra do topo)
+    // o trecho "Medições" leva à lista, que já é da TA (sem o caminho da página antiga)
     await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Medições" })); });
     expect(endereco()).toBe("/medicoes");
     expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
+    expect(document.querySelector(".moldura-legado__topo")).toBeNull();
     expect(document.title).toBe("Medições · grupolotufo");
   });
 
@@ -773,6 +880,9 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     expect(document.title).toBe("Fechamento · 2026 × 2025 · grupolotufo");
     expect(within(topo()).getByRole("heading", { level: 1 }).textContent).toBe("Fechamento");
     expect(within(caminho()).getByRole("link", { name: "Fechamento" }).getAttribute("href")).toBe("/fechamento");
+    // a aba provisória da área continua no Fechamento em qualquer vista dele
+    expect(aceso()).toEqual(["Financeiro"]);
+    expect(abaAcesa()).toEqual(["Fechamento"]);
     // pela aba da página, a outra vista
     await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Por contratante" })); });
     expect(endereco()).toBe("/fechamento/contratantes");
@@ -786,24 +896,25 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
   });
 
   it.each([
-    ["/resumo-medicoes", ["Medições", "Resumo das medições"]],
-    ["/obras", ["Obras"]],
-    ["/fechamento", ["Financeiro", "Fechamento"]],
-    ["/avisos", ["Prazos e avisos", "Avisos"]],
-    ["/siga", ["Órgãos", "SIGA"]],
-    ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"]],
-    ["/admin", ["Sistema", "Administração"]],
-    ["/admin/usuarios", ["Sistema", "Administração", "Usuários"]],
-    ["/conta", ["Sistema", "Minha conta"]],
-  ])("toda página tem o caminho no alto: %s", async (url, esperado) => {
+    ["/resumo-medicoes", ["Medições", "Resumo das medições"], ["Medições"]],
+    ["/obras", ["Obras"], ["Obras"]],
+    ["/fechamento", ["Financeiro", "Fechamento"], ["Financeiro"]],
+    ["/avisos", ["Prazos e avisos", "Avisos"], []],
+    ["/siga", ["Órgãos", "SIGA"], ["SIGA"]],
+    ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],
+    ["/admin", ["Sistema", "Administração"], ["Administração"]],
+    ["/admin/usuarios", ["Sistema", "Administração", "Usuários"], ["Administração"]],
+    ["/conta", ["Sistema", "Minha conta"], []],
+  ])("toda página antiga tem o caminho no alto: %s", async (url, esperado, itemAceso) => {
     entrar("admin");
     window.history.replaceState(null, "", url);
     render(<App />);
-    await screen.findByRole("navigation", { name: "Navegação principal" });
+    await screen.findByRole("navigation", { name: "Páginas" });
     await waitFor(() => expect(trechos()).toEqual(esperado));
     expect(screen.getAllByRole("navigation", { name: "Você está em" })).toHaveLength(1);
-    // o trecho da página é o título da barra (o h1); onde a página tem o dela (Obras) ele fica na letra dos outros
-    // trechos, sem a classe do título (19/11/2026). O Início saiu desta lista: ele tem a casca da identidade TA, sem caminho.
+    expect(aceso()).toEqual(itemAceso);
+    // o trecho da página é o título (o h1); onde a página tem o dela (Obras) ele fica na letra dos outros trechos, sem a
+    // classe do título (19/11/2026)
     const titulo = topo().querySelector(".caminho__trecho--titulo");
     if (url === "/obras") {
       expect(titulo).toBeNull();
@@ -813,53 +924,20 @@ describe("App: o caminho no alto e as páginas novas do menu em áreas (#814)", 
     }
   });
 
-  it("a Minha conta entra pelo menu (área Sistema) e pelo avatar, e fica acesa", async () => {
+  it("a Minha conta abre pelo menu do avatar; fora do menu lateral, nenhum item acende", async () => {
     entrar("diretoria");
-    window.history.replaceState(null, "", "/conta");
-    render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Minha conta" })).toBeTruthy();
-    expect(aceso()).toEqual(["Minha conta"]);
-    const nav = screen.getByRole("navigation", { name: "Navegação principal" });
-    expect([...nav.querySelectorAll(".menu__area--acesa .menu__area-nome")].map(n => n.textContent)).toEqual(["Sistema"]);
-    // a diretoria não ganhou nada da área Sistema além da própria conta
-    expect(within(within(nav).getByRole("list", { name: "Sistema" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Minha conta"]);
-  });
-});
-
-// Identidade TA (docs/adr/0019): o Início é a única rota na casca nova; as demais seguem na casca antiga.
-describe("App: a casca da identidade TA só no Início", () => {
-  const entrar = () => api.mockImplementation(async (caminho: string) => {
-    if (caminho === "/api/auth/eu") return { id: 1, nome: "Usuário Exemplo", email: "u@lotufo.com", perfil: "engenharia", permissoes: permissoesDe("engenharia"), csrf: "x" };
-    if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
-    return [];
-  });
-  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
-
-  it("o Início abre dentro da casca nova, com o menu, a busca, o sino e a conta, e sem o caminho da casca antiga", async () => {
-    entrar();
     window.history.replaceState(null, "", "/inicio");
-    const { container } = render(<App />);
-    const nav = await screen.findByRole("navigation", { name: "Navegação principal" });
-    const raiz = container.querySelector(".ta")!;
-    expect(raiz.getAttribute("data-identidade")).toBe("ta");
-    expect(raiz.contains(nav)).toBe(true);
-    expect(container.querySelector(".casca")).toBeNull();
-    expect(screen.queryByRole("navigation", { name: "Você está em" })).toBeNull();
-    expect(within(nav).getByRole("link", { name: "Início" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Pular para o conteúdo" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Ir para os avisos" }).getAttribute("href")).toBe("/avisos");
-    expect(screen.getByRole("button", { name: "Buscar" })).toBeTruthy();       // sem matchMedia a janela conta como estreita
-    expect(raiz.contains(screen.getByRole("main"))).toBe(true);
-    expect(screen.getByRole("main").id).toBe("conteudo");
-  });
-
-  it("outra rota fica na casca antiga, sem a raiz .ta", async () => {
-    entrar();
-    window.history.replaceState(null, "", "/avisos");
-    const { container } = render(<App />);
-    expect(await screen.findByRole("navigation", { name: "Você está em" })).toBeTruthy();
-    expect(container.querySelector(".casca")).not.toBeNull();
-    expect(container.querySelector(".ta")).toBeNull();
-    expect(container.querySelector("[data-identidade]")).toBeNull();
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Início" });
+    expect(menu().queryByRole("link", { name: "Minha conta" })).toBeNull();
+    // a diretoria vê os seis itens de todos, sem Licitações nem Administração
+    expect(menu().getAllByRole("link").map(l => l.textContent)).toEqual(["Início", "Medições", "Obras", "SIGA", "Documentos", "Financeiro"]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Diretoria de Exemplo, Diretoria: abrir o menu da conta/ })); });
+    const conta = screen.getByRole("menu", { name: "Conta" });
+    await act(async () => { fireEvent.click(within(conta).getByRole("menuitem", { name: "Minha conta" })); });
+    expect(endereco()).toBe("/conta");
+    expect(await screen.findByRole("heading", { level: 1, name: "Minha conta" })).toBeTruthy();
+    expect(aceso()).toEqual([]);
+    expect(document.title).toBe("Minha conta · grupolotufo");
   });
 });

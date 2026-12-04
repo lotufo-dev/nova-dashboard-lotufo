@@ -1,64 +1,12 @@
-/* IDENTIDADE TA (TailAdmin), a camada de variaveis (docs/adr/0019, docs/identidade-ta.md).
-   So' vale dentro de `.ta` (ta-casca.css), mas as variaveis moram no :root para os graficos as lerem em tempo de
-   execucao (`getComputedStyle(document.documentElement)`). Cor, familia, tamanho de letra e raio so' nascem aqui;
-   `literais.test.ts` aceita o literal so' no :root e no @font-face deste arquivo e de tokens.css. Medidas copiadas do
-   prototipo aprovado (prototipos/inicio-tailadmin/index.html). Um tema so', o claro. NAO ha' outro :root neste arquivo
-   nem em tokens.css depois deste: `pecasBase.test.tsx` corta tokens.css no ultimo :root dele. */
+/* IDENTIDADE TA (TailAdmin): a fonte (docs/adr/0019, docs/identidade-ta.md).
+   Desde a moldura do kit (03/12/2026), as variaveis --ta-* e --k-* moram no unico :root de kit.css (a folha do kit
+   aprovado). Este arquivo guarda so' a face da Outfit, que o kit nao traz porque o arquivo da fonte so' existe no app.
+   `literais.test.ts` aceita o literal so' no :root e no @font-face de tokens.css, ta-tokens.css e kit.css. */
 
 /* Outfit (licenca OFL), variavel de 400 a 700, servida pelo proprio app como a Archivo e a Barlow: rede interna, nada
-   de fonte externa. O arquivo fica em public/fonts. Sem ele vale a reserva abaixo. */
+   de fonte externa. O arquivo fica em public/fonts. Sem ele vale a reserva do --ta-fonte. */
 @font-face {
   font-family: "Outfit";
   src: url("/fonts/outfit-var.woff2") format("woff2-variations"), url("/fonts/outfit-var.woff2") format("woff2");
   font-weight: 400 700; font-style: normal; font-display: swap;
-}
-
-:root {
-  /* cinzas, do papel ao texto */
-  --ta-branco: #ffffff;
-  --ta-cinza-50: #f9fafb; --ta-cinza-100: #f3f4f6; --ta-cinza-200: #e5e7eb; --ta-cinza-300: #d1d5dc; --ta-cinza-400: #99a1af;
-  --ta-cinza-500: #6a7282; --ta-cinza-700: #364153; --ta-cinza-800: #1e2939; --ta-cinza-900: #101828;
-
-  /* marca: o azul e' a cor de acao e do item ativo; o laranja e' so' o bloco do L (nunca situacao nem acao) */
-  --ta-marca: #465fff; --ta-marca-50: #ecf3ff; --ta-marca-claro: #9cb9ff; --ta-marca-topo: #7592ff;
-  --ta-marca-forte: #3641f5;               /* o botao de acao cheio com o mouse em cima */
-  --ta-logo: #ff6501;
-
-  /* situacao: bom (verde), ruim (vermelho), alerta (ambar); fundo -50, texto -600, sombra do texto -200 */
-  --ta-verde-50: #f0fdf4; --ta-verde-200: #b9f8cf; --ta-verde-600: #00a63e;
-  --ta-vermelho-50: #fef2f2; --ta-vermelho-200: #ffc9c9; --ta-vermelho-600: #e7000b;
-  --ta-ambar-50: #fffbeb; --ta-ambar-200: rgba(254, 223, 137, 0.6); --ta-ambar-600: #e17100;
-  /* informacao (azul-claro, o "In Progress" da referencia): a medicao enviada, que ainda nao e' boa nem ruim */
-  --ta-ceu-50: #f0f9ff; --ta-ceu-200: #b8e6fe; --ta-ceu-500: #00a6f4;
-
-  /* o icone dos cartoes de numero (Medicoes): o tom -500 sobre o mesmo tom a 10% */
-  --ta-ambar-500: #fe9a00; --ta-verde-500: #00c950;
-  /* a letra do "Parada há" da lista de Medicoes (issue #925): ambar e vermelho escuros, legiveis sobre o branco */
-  --ta-ambar-700: #a65200; --ta-vermelho-700: #b4000a;
-  /* a letra do selo azul-claro na faixa da medicao (#925): o --ta-ceu-500 nao tem contraste sobre o --ta-ceu-50 */
-  --ta-ceu-700: #0069a8;
-  --ta-ambar-500-10: rgba(254, 154, 0, 0.1); --ta-marca-10: rgba(70, 95, 255, 0.1); --ta-verde-500-10: rgba(0, 201, 80, 0.1);
-  /* o cabecalho de tabela dentro de cartao: o cinza do papel a 60% */
-  --ta-cabeca-tabela: rgba(249, 250, 251, 0.6);
-
-  /* o veu da gaveta e as sombras */
-  --ta-veu: rgba(16, 24, 40, 0.5);
-  --ta-sombra-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --ta-sombra-fio: 0 1px 2px rgba(0, 0, 0, 0.05);     /* o cartao de lista e o botao de seta da "Ticket List" da referencia */
-  --ta-sombra-sm: 0 1px 3px rgba(16, 24, 40, 0.1), 0 1px 2px rgba(16, 24, 40, 0.06);
-  --ta-sombra-lg: 0 12px 16px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.03);   /* menu solto (Mais acoes) */
-
-  /* letra: Outfit, com reserva de verdade (Trebuchet existe no Windows e no Mac) */
-  --ta-fonte: Outfit, "Trebuchet MS", "Segoe UI", Arial, sans-serif;
-  --ta-texto-12: 0.75rem; --ta-texto-14: 0.875rem; --ta-texto-16: 1rem; --ta-texto-18: 1.125rem;
-  --ta-texto-20: 1.25rem;                  /* a linha do titulo da pagina (a competencia, em Medicoes) */
-  --ta-texto-24: 1.5rem; --ta-texto-36: 2.25rem;
-  --ta-texto-logo: 1.2rem;                 /* o L do bloco da marca */
-
-  /* cantos */
-  --ta-raio-6: 6px; --ta-raio-8: 8px; --ta-raio-10: 10px; --ta-raio-12: 12px; --ta-raio-16: 16px;
-  --ta-raio-pilula: 999px; --ta-raio-redondo: 50%;
-
-  /* medidas da casca */
-  --ta-largura-menu: 290px; --ta-largura-menu-recolhido: 90px; --ta-largura-conteudo: 1536px;
 }

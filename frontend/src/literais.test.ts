@@ -69,7 +69,7 @@ export function tamanhoAceito(valor: string): boolean {
 
 // Os arquivos onde o literal e' aceito (no :root e no @font-face): a fundacao antiga e a camada da identidade TA
 // (docs/adr/0019). Pelo nome-base: no Windows o caminho vem com a barra invertida.
-const ARQUIVOS_DE_VARIAVEIS = ["tokens.css", "ta-tokens.css"];
+const ARQUIVOS_DE_VARIAVEIS = ["tokens.css", "ta-tokens.css", "kit.css"];
 
 export function achadosCss(arquivo: string, fonte: string): Achado[] {
   let css = fonte.replace(/\/\*[\s\S]*?\*\//g, apagar).replace(/url\([^)]*\)/g, apagar);

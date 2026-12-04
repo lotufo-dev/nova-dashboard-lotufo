@@ -1,0 +1,41 @@
+/* MOLDURA (Moldura.tsx, Busca.tsx, Sino.tsx): so' o que a moldura aprovada (03/12/2026) usa e o kit (kit.css) ainda nao
+   desenha. Prefixo `moldura-`, sempre por var() dos tokens do kit; cor, familia, tamanho de letra e raio escritos ficam
+   fora (literais.test.ts). */
+
+/* ------------------------------------------------------------ busca: a dica "Enter ↵" na opcao realcada, o realce das
+   palavras achadas e o rodape com as teclas */
+.moldura-busca__campo::-webkit-search-cancel-button { appearance: none; }   /* o X nativo do campo cobria o atalho */
+.moldura-busca__opcao { position: relative; padding-right: 72px; }
+.moldura-busca__opcao mark { background: transparent; color: var(--ta-marca); font-weight: 600; }
+.moldura-busca__enter { position: absolute; right: var(--k-espaco-3); top: 50%; transform: translateY(-50%); color: var(--ta-cinza-500);
+  font-size: var(--ta-texto-12); line-height: 16px; white-space: nowrap; visibility: hidden; }
+.moldura-busca__opcao[aria-selected="true"] .moldura-busca__enter { visibility: visible; }
+.moldura-busca__rodape { display: flex; gap: var(--k-espaco-4); margin-top: var(--k-espaco-1); padding: var(--k-espaco-2) var(--k-espaco-4) 2px;
+  border-top: 1px solid var(--ta-cinza-100); color: var(--ta-cinza-500); font-size: var(--ta-texto-12); line-height: 16px; }
+.moldura-busca__rodape kbd { padding: 0 5px; border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-6); background: var(--ta-cinza-50);
+  font-family: var(--ta-fonte); font-size: var(--ta-texto-12); }
+@media (max-width: 639px) {
+  .moldura-busca__opcao { padding-right: var(--k-espaco-2); }
+  .moldura-busca__enter, .moldura-busca__rodape { display: none; }
+}
+/* o atalho de teclado (Ctrl K / ⌘ K) nao serve no telefone: abaixo de 640 px ou em tela de toque ele some do campo */
+@media (max-width: 639px), (pointer: coarse) {
+  .k-busca__atalho { display: none; }
+}
+
+/* ------------------------------------------------------------ sino: o pe' "Mais N abaixo" quando a lista rola (sem "Ver
+   todas") e o lugar do vazio e da falha dentro da lista */
+.moldura-sino__mais { display: flex; flex: none; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 40px; margin: 0;
+  border: 0; border-top: 1px solid var(--ta-cinza-100); background: var(--ta-branco); color: var(--ta-cinza-500); font-family: inherit;
+  font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; cursor: pointer; box-shadow: var(--ta-sombra-sm); }
+.moldura-sino__mais:hover { color: var(--ta-marca); }
+.moldura-sino__estado { padding-top: var(--k-espaco-2); list-style: none; }
+
+/* ------------------------------------------------------------ o aviso da pagina inteira, acima do cabecalho */
+.moldura-aviso-pagina { margin-bottom: var(--k-espaco-6); }
+
+/* ------------------------------------------------------------ a pagina antiga dentro da moldura (ilha .ta-legado):
+   o caminho de hoje em cima (ele e' o titulo das telas de lista) e as abas provisorias da area, enquanto a tela nao e'
+   refeita no kit */
+.moldura-legado__topo { display: flex; flex-direction: column; gap: var(--k-espaco-3); margin-bottom: var(--k-espaco-6); }
+.moldura-legado__topo .k-abas { margin: 0; }
