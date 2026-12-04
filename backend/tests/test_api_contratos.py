@@ -479,23 +479,25 @@ def test_listar_traz_a_posicao_na_cota_igual_ao_topo_da_pagina_da_obra(client_ad
             assert lista[cid]["posicao"][campo] == topo[campo]
 
 
-def test_listar_traz_o_a_receber_na_cota_so_com_o_total_liberado(client_admin):
-    """#645: o a receber da lista vai na cota, cobranca a cobranca (a conta da tela A receber); nulo ate' liberar."""
+def test_listar_traz_o_em_aberto_do_financeiro_so_com_o_total_liberado(client_admin):
+    """Tela Obras no kit (docs/adr/0023): o Em aberto da lista e' o do Financeiro (`fechamento.em_aberto_por_obra`, a
+    conta unica), nulo ate' liberar; o "a receber" antigo saiu da lista."""
     import json
-    from app import db, diretoria
+    from app import db, fechamento
     cid = _obra_com_reajuste_e_medicoes(bp=4900)          # protocoladas: 300.000,33 e 100.000,00
     outro = novo_contrato({**NOVO, "numero_instrumento": "IC 084/2025"})
     lista = {c["id"]: c for c in client_admin.get("/api/contratos").json()}
-    assert lista[cid]["posicao"]["a_receber_centavos"] is None
+    assert lista[cid]["posicao"]["em_aberto_centavos"] is None
+    assert "a_receber_centavos" not in lista[cid]["posicao"]
     conn = db.get_conn()
     conn.execute("INSERT OR REPLACE INTO cadastro_geral (chave, valor) VALUES ('diretoria', ?)", (json.dumps({"total_a_receber_liberado": True}),))
     conn.commit()
-    tela = diretoria.a_receber_por_obra(conn, na_cota=True)
+    tela = fechamento.em_aberto_por_obra(conn)
     conn.close()
     lista = {c["id"]: c for c in client_admin.get("/api/contratos").json()}
-    assert lista[cid]["posicao"]["a_receber_centavos"] == 147_000_16 + 49_000_00 == tela[cid]   # 147.000,1617 e 49.000,00
+    assert lista[cid]["posicao"]["em_aberto_centavos"] == tela[cid] > 0
     assert "a_receber_centavos" not in lista[cid]                         # o cheio saiu da lista
-    assert lista[outro]["posicao"]["a_receber_centavos"] == 0
+    assert lista[outro]["posicao"]["em_aberto_centavos"] == 0
 
 
 def test_ficha_vencimentos_sem_certidao_da_empresa(client_admin, monkeypatch):

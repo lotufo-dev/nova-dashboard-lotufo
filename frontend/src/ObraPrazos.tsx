@@ -194,7 +194,7 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
         <Escolha legenda="Meio" nome="meio-envio-externo" valor={meio} aoMudar={setMeio} arranjo="fileira"
           opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
         <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu ao receber, se houver.">
-          <input type="text" maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
+          <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
         </Campo>
         {arquivo ? (
           <div className="k-anexo-arquivo">

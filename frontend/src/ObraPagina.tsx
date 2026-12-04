@@ -14,7 +14,7 @@ import { pode } from "./permissoes";
 import type { AbaObra, Busca, Ir } from "./rota";
 import { fmtDataPura, hojeLocal } from "./tempo";
 import type { AndamentoDoServidor } from "./valores";
-import "./obra.css";
+import "./ta-obra.css";
 
 // A pagina da obra no kit (prototipo aprovado prototipos/obra/final-kit, 03/12/2026; docs/adr/0027): o caminho
 // "Obras › contratante", o titulo, o cartao do alto (os numeros e a faixa do prazo) e, embaixo, as tres abas (Medicoes,
@@ -186,7 +186,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   const [tentativa, setTentativa] = useState(0);
   const mudou = useCallback(() => setVersao(v => v + 1), []);
   const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
-  const atual: AbaDaPagina = aba === "prazos" || aba === "contrato" ? aba : "medicoes";
+  const atual: AbaDaPagina = aba === "prazos" || aba === "reajuste" ? "prazos" : aba === "contrato" ? "contrato" : "medicoes";
 
   useEffect(() => {
     let vivo = true;

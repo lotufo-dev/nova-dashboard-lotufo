@@ -163,7 +163,7 @@ describe("assunto do aviso (#805): as abas da página Avisos", () => {
   const COM_DICIONARIO = ["documentos.py", "notas.py", "garantias.py", "capa_smo.py"];
   // as fontes da fila (`FONTES`, em avisos.py): fonte nova pode trazer os tipos de outra forma, e este teste precisa saber
   const FONTES = ["_de_documentos", "_de_notas", "_de_prazos", "_de_reajuste", "_de_garantias", "_de_siga", "_de_espelhos",
-    "_de_motor_medicao", "_de_capa_smo"];
+    "_de_motor_medicao"];   // a capa do boletim saiu da fila (pagina da obra no kit): o aviso mora na pagina da medicao
 
   function tiposDoServidor(): Set<string> {
     const tipos = new Set<string>();

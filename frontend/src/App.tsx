@@ -9,7 +9,7 @@ import DocumentosRegularidade from "./DocumentosRegularidade";
 import AbrirEnvio from "./AbrirEnvio";
 import { ABAS_PRONTAS } from "./abasDoContratante";
 import ContratantePagina from "./ContratantePagina";
-import ContratoPagina from "./ContratoPagina";
+import ObraPagina from "./ObraPagina";
 import Contratos from "./Contratos";
 import Financeiro from "./Financeiro";
 import Inicio from "./Inicio";
@@ -217,9 +217,13 @@ export default function App() {
   // nega a ela toda rota que grava (#829).
   const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
-    || rota.tela === "financeiro" || siga) {
+    || rota.tela === "financeiro" || rota.tela === "obra" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
+        // a pagina da obra no kit (prototipo aprovado de 03/12/2026); `key` no id: trocar de obra REMONTA a pagina, para
+        // o rascunho de um formulario da obra anterior nao sobreviver a' troca
+        : rota.tela === "obra"
+          ? <ObraPagina key={rota.id} contratoId={rota.id} usuario={usuario} aba={rota.aba} busca={busca} secao={secao} ir={ir} />
         : rota.tela === "financeiro" ? <Financeiro aba={rota.aba ?? "em-aberto"} busca={busca} ir={ir} usuario={usuario} />
         : rota.tela === "siga" ? <SigaPagina busca={busca} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} />
         : rota.tela === "siga-processo"
@@ -266,13 +270,6 @@ export default function App() {
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
           {rota.tela === "obras" && <Contratos ir={ir} busca={busca} aba={rota.aba} />}
-          {rota.tela === "obra" && (
-            // `key` no id: trocar de obra REMONTA a pagina em vez de reaproveitar a
-            // instancia. Sem isso, o painel aberto e os rascunhos de formulario da
-            // obra anterior sobreviviam a troca — e um cronograma digitado para a
-            // obra A podia ser publicado na B. A aba vem da URL: cada aba tem link; sem aba, a pagina abre na primeira (#646).
-            <ContratoPagina key={rota.id} contratoId={rota.id} usuario={usuario} aba={rota.aba} origem={origem} busca={busca} />
-          )}
           {/* a pagina do contratante (#805), entre a lista de Obras e a obra; `key` na chave: outro contratante remonta */}
           {rota.tela === "contratante" && (
             <ContratantePagina key={rota.chave} chave={rota.chave} aba={rota.aba ?? "obras"} perfil={usuario.perfil}
