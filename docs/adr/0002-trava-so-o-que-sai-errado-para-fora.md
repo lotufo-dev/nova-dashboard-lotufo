@@ -17,3 +17,15 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   digitação (CNPJ no texto do PDF, datas plausíveis, natureza), grava com leitura manual e deixa na auditoria o que foi
   lido e o que foi corrigido (`certidao.correcao_manual`). Certidão positiva e CNPJ fora do cadastro continuam
   recusados: corrigir não passa por cima deles.
+- A trava confere a validade digitada, não só a lida (segunda revisão da frente 0a, 04/12/2026). Com texto legível
+  no PDF (lido pelo pypdf, não pelo OCR), o tipo e as datas digitados têm de bater com o PDF: o tipo é o da assinatura
+  do texto ("O PDF é a CNDT, não a CND Federal") e a emissão e a validade aparecem no texto, em dd/mm/aaaa ou por
+  extenso; a da falência é a calculada (30 dias úteis). Vale para a correção e para a digitação, porque a trava não
+  pode depender da bandeira `corrigido`. PDF lido por OCR, ou sem texto, aceita o digitado, com a auditoria. Corrigir
+  sem mudar nada grava como leitura automática, sem auditoria. Corrigir o mesmo PDF já vigente para a empresa e o tipo
+  revoga a anterior na mesma transação (`certidao.marcar_estado`), porque não há tela de revogar e a vigente seria a
+  de maior validade; sem `corrigido`, o mesmo PDF de novo é recusado.
+- A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate) e a
+  empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
+  nenhuma segue com a escolha da pessoa. A escolha que troca a empresa lida fica na auditoria
+  (`regularidade.correcao_manual`, com o lido e o gravado).

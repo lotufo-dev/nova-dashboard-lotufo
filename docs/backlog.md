@@ -7,7 +7,6 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
-- 2026-12-04 janela do anexo (`JanelaAnexo.tsx`), Corrigir da folha do DP: grava pela rota da regularidade (`/api/documentos/regularidades`, que confere a competência impressa), sem o par lido e corrigido na auditoria que a certidão tem (`certidao.correcao_manual`). Levar o `corrigido=1` também para a regularidade, se a correção dela passar a acontecer.
 - 2026-12-04 janela do anexo, a frase "Fora de A renovar agora e da cobrança de amanhã." do protótipo, depois de salvar a certidão que estava a renovar, não entrou: o servidor não diz na resposta se a certidão saiu da fila. Entra com a tela Documentos no kit (frente 5).
 - 2026-12-04 mensagem flutuante (`mensagemFlutuante.tsx`) com uma `Janela` aberta: a pilha fica atrás do véu da `<dialog>` modal (a camada de cima é da janela). Hoje nenhuma janela dispara mensagem com ela aberta; quando uma disparar, levar a pilha para dentro da janela ou abrir a pilha como popover.
 - 2026-12-04 página da empresa em Documentos: a área tracejada de arrastar continua no desenho antigo (`doc-zona`), agora abrindo a janela do anexo. Sai com a tela Documentos no kit (frente 5).

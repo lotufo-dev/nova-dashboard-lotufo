@@ -60,3 +60,24 @@ def test_cnpj_do_cadastro_vence_o_primeiro_do_texto():
 def test_normalizacao_desfaz_ligadura_e_espaco_nao_quebravel():
     assert lc.plano("Certiﬁcado de  Regularidade") == "CERTIFICADO DE REGULARIDADE"
     assert lc.plano("Certi fi cado") == "CERTIFICADO"
+
+
+def test_tipo_no_texto_pela_assinatura():
+    def texto(nome):
+        return (FIX / f"{nome}.txt").read_text(encoding="utf-8")
+    assert lc.tipo_no_texto(texto("trabalhista-alfa")) == "trabalhista"
+    assert lc.tipo_no_texto(texto("federal-alfa")) == "federal"
+    assert lc.tipo_no_texto("Folha analitica do DP 4.001.00108/2026 Per:0") is None
+
+
+def test_data_no_texto_em_barras_e_por_extenso():
+    """A data digitada contra o PDF de texto legivel (ADR 0002, 04/12/2026)."""
+    municipal = (FIX / "municipal-alfa.txt").read_text(encoding="utf-8")
+    assert lc.data_no_texto(municipal, "2026-07-24")            # "valida até 24 de Julho de 2026"
+    assert lc.data_no_texto(municipal, "2026-06-24")            # "quarta-feira, 24 de junho de 2026"
+    assert not lc.data_no_texto(municipal, "2026-07-25")
+    assert lc.data_no_texto("Validade: 21/12/2026", "2026-12-21")
+    assert not lc.data_no_texto("Validade: 21/12/2026", "2026-12-20")
+    assert lc.data_no_texto("emitida em 3 de março de 2026", "2026-03-03")
+    assert lc.data_no_texto("emitida em 03 de março de 2026", "2026-03-03")
+    assert not lc.data_no_texto("emitida em 13 de março de 2026", "2026-03-03")

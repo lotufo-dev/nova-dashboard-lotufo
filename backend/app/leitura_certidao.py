@@ -127,12 +127,30 @@ def cnpjs_no_texto(texto: str) -> list[str]:
     return vistos
 
 
+def tipo_no_texto(texto: str) -> str | None:
+    """O tipo da certidao pela assinatura do texto (a mesma ordem de `ler`), ou None. Tambem diz que um PDF
+    mandado como folha do DP e' na verdade uma certidao."""
+    p = plano(texto)
+    return next((t for t, rx in _ASSINATURAS if rx.search(p)), None)
+
+
+def data_no_texto(texto: str, iso: str) -> bool:
+    """A data (AAAA-MM-DD) aparece no texto, como dd/mm/aaaa ou por extenso ("20 de dezembro de 2026")? Confere a
+    data digitada contra o PDF de texto legivel (ADR 0002)."""
+    d = datetime.date.fromisoformat(iso)
+    p = plano(texto)
+    if d.strftime("%d/%m/%Y") in p:
+        return True
+    mes = next(m for m, i in _MESES.items() if i == d.month)
+    return re.search(rf"(?<!\d)0?{d.day} DE {mes} DE {d.year}(?!\d)", p) is not None
+
+
 def ler(texto: str, cnpjs_cadastrados: frozenset[str] = frozenset()) -> dict:
     p = plano(texto)
     if sem_texto(texto):
         raise Recusa("sem-texto", "O PDF não tem texto legível (foi digitalizado ou salvo como imagem) — "
                                   "informe empresa, tipo, emissão e validade.")
-    tipo = next((t for t, rx in _ASSINATURAS if rx.search(p)), None)
+    tipo = tipo_no_texto(texto)
     if tipo is None:
         raise Recusa("tipo-desconhecido", "Não reconheci a certidão (federal, FGTS, trabalhista, estadual, "
                                           "municipal de Cuiabá ou falência) — informe os campos.")
