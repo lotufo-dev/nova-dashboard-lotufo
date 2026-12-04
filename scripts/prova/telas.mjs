@@ -165,6 +165,13 @@ export const TELAS = [
   // a ultima rede: uma resposta que a tela nao sabe desenhar derruba o desenho e aparece "A tela parou de responder"
   { rota: "inicio", id: "tela-parou", caminho: "/inicio", perfis: TODOS, espera: ".falha", parou: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: RESPOSTA_QUE_QUEBRA }] },
+  // a janela "Sessao expirada" por cima da tela (tela Entrar aprovada em 03/12/2026, docs/adr/0022): o 401 de um pedido
+  // qualquer depois de entrar a abre (api.ts). Quem envia: a leitura do sino; a diretoria (sem sino): a da propria Inicio,
+  // que mostra atras da janela a falha de leitura com a frase do 401 ("Sessão expirada: entre novamente para continuar.")
+  { rota: "inicio", id: "sessao-expirada", caminho: "/inicio", perfis: OPERA, espera: "dialog.k-janela--presa[open] input[name=senha]",
+    simular: [{ caminho: /^\/api\/sino$/, status: 401, corpo: { detail: "Sessão inválida ou expirada" } }] },
+  { rota: "inicio", id: "sessao-expirada", caminho: "/inicio", perfis: ["diretoria"], espera: "dialog.k-janela--presa[open] input[name=senha]", erro: true,
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, status: 401, corpo: { detail: "Sessão inválida ou expirada" } }] },
 
   // ---- Medicoes no kit (#925, docs/adr/0024): tres vistas na mesma pagina. A Fila (/medicoes) com o cadastro de exemplo
   // e com a resposta do prototipo aprovado (`-prototipo`; ver simulados.mjs); as concluidas abertas, o filtro de
@@ -730,7 +737,7 @@ export const ROTAS_FORA = {
 };
 
 // A tela de login (antes de entrar) e' conferida a parte, uma vez por perfil: ela nao tem `#conteudo`.
-export const LOGIN = { id: "login", caminho: "/", espera: "form.entrar__form" };
+export const LOGIN = { id: "login", caminho: "/", espera: "main.k-entrar form.k-entrar__bloco" };
 
 // Resposta com erro que faz parte do funcionamento normal e por isso nao reprova a tela. Cada uma com o motivo.
 // Qualquer outra resposta 4xx ou 5xx reprova (as de `simular` sao da propria tela e nao contam).
@@ -745,20 +752,30 @@ export function telasDoPerfil(perfil) {
   return TELAS.filter(t => t.perfis.includes(perfil));
 }
 
-// ---- Tela de login (#821): os estados alem da tela parada. A prova abre cada um antes de entrar, uma vez por
-// largura, preenche e-mail e senha de mentira e aperta "Entrar", com a resposta do servidor simulada.
+// ---- Tela Entrar (#821; refeita no kit em 03/12/2026, docs/adr/0022): os estados alem da tela parada. A prova abre
+// cada um antes de entrar, uma vez por largura, preenche e-mail e senha de mentira e aperta "Entrar", com a resposta do
+// servidor simulada.
 //   id       vira o nome da captura: `login-<id>-<largura>.png`
-//   simular  como nas telas; `pendurar: true` deixa o pedido sem resposta, e o botao fica em "Entrando…"
+//   simular  como nas telas; `pendurar: true` deixa o pedido sem resposta, e o botao fica em "Entrando…"; `cabecalhos`
+//            vai na resposta (o Retry-After do 429)
 //   espera   seletor do estado ja' na tela
 
 const ENTRAR = /^\/api\/auth\/login$/;
+const LINHA = ".k-entrar__situacao .k-campo__mensagem";
 export const ESTADOS_DO_LOGIN = [
   { id: "recusa", simular: [{ metodo: "POST", caminho: ENTRAR, status: 401, corpo: LOGIN_RECUSADO }],
-    espera: "form.entrar__form .aviso--falha [role=alert]" },
-  { id: "limite", simular: [{ metodo: "POST", caminho: ENTRAR, status: 429, corpo: LOGIN_NO_LIMITE }],
-    espera: "form.entrar__form .aviso--falha [role=alert]" },
+    espera: `.k-entrar__situacao .k-campo[data-estado=erro] .k-campo__mensagem` },
+  { id: "limite", simular: [{ metodo: "POST", caminho: ENTRAR, status: 429, corpo: LOGIN_NO_LIMITE, cabecalhos: { "Retry-After": "690" } }],
+    espera: LINHA },
+  { id: "limite-sem-minutos", simular: [{ metodo: "POST", caminho: ENTRAR, status: 429, corpo: LOGIN_NO_LIMITE }], espera: LINHA },
+  // o servidor sem resposta: a linha em ambar
+  { id: "servidor", simular: [{ metodo: "POST", caminho: ENTRAR, status: 503, corpo: {} }],
+    espera: `.k-entrar__situacao .k-campo[data-estado=aviso] .k-campo__mensagem` },
+  // o login aceita, mas o navegador nao devolve o cookie: /api/auth/eu responde 401 depois do login
+  { id: "sessao-nao-guardada", simular: [{ metodo: "POST", caminho: ENTRAR, status: 200, corpo: { nome: "Exemplo", perfil: "engenharia", csrf: "x" } },
+    { metodo: "GET", caminho: /^\/api\/auth\/eu$/, status: 401, corpo: { detail: "Sessão inválida ou expirada" } }], espera: LINHA },
   { id: "espera", simular: [{ metodo: "POST", caminho: ENTRAR, pendurar: true }],
-    espera: 'form.entrar__form button[type="submit"]:disabled' },
+    espera: 'form.k-entrar__bloco button[type="submit"]:disabled' },
 ];
 
 // ---- Documentos em tres paginas (#820): o painel vazio

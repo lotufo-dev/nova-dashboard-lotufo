@@ -59,7 +59,8 @@ describe("Nova medição no kit (#925)", () => {
     responder();
     const { container } = await abrir();
     await formularioPronto();
-    expect(texto(screen.getByRole("heading", { level: 1 }))).toMatch(/^13ª medição ?· nova, competência novembro de 2026$/);
+    // o titulo chega depois do render (a sugestao e a conferencia): espera, como na master
+    await waitFor(() => expect(texto(screen.getByRole("heading", { level: 1 }))).toMatch(/^13ª medição ?· nova, competência novembro de 2026$/));
     expect(within(screen.getByRole("navigation", { name: "Caminho" })).getAllByRole("listitem").map(texto)).toEqual(["Obras", "045/2025 · Escola Alfa", "Nova medição"]);
     expect(container.querySelector(".ta-legado")).toBeNull();
     expect((screen.getByLabelText("Competência") as HTMLInputElement).value).toBe("11/2026");

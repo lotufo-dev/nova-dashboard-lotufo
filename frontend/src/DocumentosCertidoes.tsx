@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiErro, baixarArquivo, comPontoFinal } from "./api";
 import Contador from "./Contador";
 import { IconeClipe, IconeLinkExterno } from "./icones";
 import type { ItemLegenda } from "./LegendaCor";
@@ -38,21 +39,13 @@ function JanelaZip({ empresas, hoje, aoFechar }: { empresas: EmpresaDoc[]; hoje:
     // Um por vez: o servidor monta cada ZIP na hora, e a empresa sem certidao vigente naquele dia responde com o
     // motivo (que a janela mostra), em vez de baixar uma pagina de erro.
     for (const e of lista) {
+      // pelo baixarArquivo de api.ts: o 401 abre a janela "Sessao expirada", como em qualquer pedido (docs/adr/0022)
       try {
-        const r = await fetch(`/api/documentos/zip?entidade_id=${e.entidade_id}&data=${data}`, { credentials: "same-origin" });
-        if (!r.ok) {
-          const corpo = await r.json().catch(() => null) as { detail?: unknown } | null;
-          falhas.push(`${e.entidade}: ${typeof corpo?.detail === "string" ? corpo.detail : "não deu para montar o ZIP"}.`);
-          continue;
-        }
-        const nome = /filename\*=UTF-8''([^;]+)/i.exec(r.headers.get("Content-Disposition") ?? "")?.[1];
-        const url = URL.createObjectURL(await r.blob());
-        const a = document.createElement("a");
-        a.href = url; a.download = nome ? decodeURIComponent(nome) : `Certidoes - ${e.entidade}.zip`;
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        await baixarArquivo(`/api/documentos/zip?entidade_id=${e.entidade_id}&data=${data}`, `Certidoes - ${e.entidade}.zip`);
         feitos++;
-      } catch { falhas.push(`${e.entidade}: não deu para baixar.`); }
+      } catch (erro) {
+        falhas.push(`${e.entidade}: ${erro instanceof ApiErro && erro.status !== 0 ? comPontoFinal(erro.message) : "não deu para baixar."}`);
+      }
     }
     setBaixando(false);
     setResultado({

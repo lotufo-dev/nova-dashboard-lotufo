@@ -26,9 +26,6 @@
 .med-siga .k-parada__dias { font-size: var(--ta-texto-12); line-height: 16px; }
 .med-siga .k-parada__apoio { padding-left: 0; }
 
-/* o menu Competência da Fila */
-.med-seletor-comp { position: relative; }
-
 @media (min-width: 768px) {
   .med-fila .k-tabela__principal { min-width: 300px; }
   .med-fila .k-tabela__acao { text-align: right; }
@@ -92,8 +89,3 @@
 @media (max-width: 639px) {
   .med-controles > .k-procura { width: auto; flex: 1 1 140px; }
 }
-
-/* A caixa de marcar do kit (.k-marcar__caixa, no menu Competência) perde a altura para o `input[type="checkbox"]
-   { height: auto }` da fundação antiga (tokens.css), de mais especificidade; sem isto a caixa vira um traço. O conserto
-   de vez é no kit (pedido à frente 0a). */
-.med-pagina .k-marcar__caixa { height: 16px; }

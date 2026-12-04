@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { avisarSessaoExpirada } from "./api";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -347,11 +348,14 @@ describe("App: instalação não autorizada", () => {
     expect(screen.queryByText(FAIXA_LOGIN)).toBeNull();
   });
 
-  it("mostra a faixa antiga na tela de login", async () => {
+  it("mostra a faixa do kit na tela Entrar (refeita no kit, fora da moldura)", async () => {
     subir("nao-autorizada", false);
     render(<App />);
-    expect((await screen.findByRole("alert")).textContent).toBe(FAIXA_LOGIN);
+    const faixa = await screen.findByText(FAIXA_LOGIN);
+    expect(faixa.classList.contains("k-faixa-instalacao")).toBe(true);
+    expect(faixa.getAttribute("role")).toBe("status");
     expect(screen.getByRole("button", { name: "Entrar" })).toBeTruthy();
+    expect(document.querySelector(".k-casca")).toBeNull();
   });
 
   it("relê o health: a leitura que falhou na abertura não esconde a faixa para sempre", async () => {
@@ -976,5 +980,72 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Minha conta" })).toBeTruthy();
     expect(aceso()).toEqual([]);
     expect(document.title).toBe("Minha conta · grupolotufo");
+  });
+});
+
+// A janela "Sessao expirada" (tela Entrar aprovada em 03/12/2026; docs/adr/0022): o 401 unico de api.ts avisa o App, que a
+// abre por cima da moldura sem desmontar a pagina. Aqui `api` e' substituida: o aviso vem de `avisarSessaoExpirada`, o
+// mesmo que api.ts chama no 401 (api.test.ts).
+describe("App: a janela Sessão expirada", () => {
+  const entrar = (perfil = "engenharia") => servir(caminho => {
+    if (caminho === "/api/auth/login") return { nome: NOMES[perfil], perfil, csrf: "ficha-nova" };
+    if (caminho === "/api/auth/eu") return eu(perfil);
+    if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
+    throw new Error("sem dado neste teste");
+  });
+  const janelas = () => document.querySelectorAll<HTMLDialogElement>("dialog.k-janela--presa");
+  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("um 401 abre a janela por cima da tela, sem desmontá-la; dois 401 juntos abrem uma só; entrar fecha e o digitado continua", async () => {
+    entrar();
+    window.history.replaceState(null, "", "/inicio");
+    render(<App />);
+    const titulo = await screen.findByRole("heading", { level: 1, name: "Início" });
+    fireEvent.click(screen.getByRole("button", { name: "Abrir a busca" }));
+    const busca = document.querySelector<HTMLInputElement>(".k-busca__campo")!;
+    fireEvent.change(busca, { target: { value: "MT-251" } });
+
+    act(() => { avisarSessaoExpirada(); avisarSessaoExpirada(); });
+    expect(janelas()).toHaveLength(1);
+    expect(janelas()[0].open).toBe(true);
+    expect(document.querySelector(".k-casca")!.contains(janelas()[0])).toBe(true);
+    expect(document.contains(titulo)).toBe(true);
+    expect(document.title).toBe("Sessão expirada · grupolotufo");
+    expect((within(janelas()[0]).getByLabelText("E-mail") as HTMLInputElement).value).toBe("exemplo@exemplo.invalid");
+
+    fireEvent.change(within(janelas()[0]).getByLabelText("Senha"), { target: { value: "senha-de-teste" } });
+    fireEvent.click(within(janelas()[0]).getByRole("button", { name: "Entrar" }));
+    await waitFor(() => expect(janelas()).toHaveLength(0));
+    expect(document.contains(titulo)).toBe(true);
+    expect(document.contains(busca)).toBe(true);
+    expect(busca.value).toBe("MT-251");
+    expect(document.title).toBe("Início · grupolotufo");
+    expect(window.location.pathname).toBe("/inicio");
+  });
+
+  it("Entrar com outra conta: a tela Entrar inteira, vazia, no mesmo endereço; depois de entrar, o endereço continua", async () => {
+    entrar();
+    window.history.replaceState(null, "", "/inicio");
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Início" });
+    act(() => { avisarSessaoExpirada(); });
+    fireEvent.click(screen.getByRole("button", { name: "Entrar com outra conta" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Entrar" })).toBeTruthy();
+    expect(document.querySelector(".k-casca")).toBeNull();
+    expect((screen.getByLabelText("E-mail") as HTMLInputElement).value).toBe("");
+    expect(window.location.pathname).toBe("/inicio");
+    fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "administracao@exemplo.com.br" } });
+    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "senha-de-teste" } });
+    fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Início" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/inicio");
+  });
+
+  it("na tela Entrar (sem sessão), o aviso não abre janela nenhuma", async () => {
+    servir(() => { throw new Error("sem sessão"); });
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Entrar" });
+    act(() => { avisarSessaoExpirada(); });
+    expect(janelas()).toHaveLength(0);
   });
 });

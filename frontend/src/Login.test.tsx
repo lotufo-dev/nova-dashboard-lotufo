@@ -1,146 +1,245 @@
 /// <reference types="node" />
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import Login from "./Login";
+import Login, { Abrindo } from "./Login";
 import { ApiErro } from "./api";
+
+// A tela Entrar no kit (prototipo aprovado em 03/12/2026, prototipos/entrar/final-kit; docs/adr/0022). Os textos sao os
+// do prototipo, conferidos letra a letra. Dado ficticio, pelo papel.
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
 
+const RECUSA = "E-mail ou senha não conferem.";
+const RECUSA_REPETIDA = "E-mail ou senha não conferem. Com 5 erros seguidos a conta é bloqueada por 15 minutos; se esqueceu a senha, solicite uma nova ao administrador.";
+const SERVIDOR = "Não foi possível entrar: o servidor não respondeu. Tente novamente em instantes.";
+const SEM_COOKIE = "Não foi possível entrar: o navegador não guardou a sessão.";
+
+const linha = () => document.querySelector<HTMLElement>(".k-entrar__situacao")!;
+const botao = () => screen.getByRole("button", { name: /^Entra/ }) as HTMLButtonElement;
+const senha = () => screen.getByLabelText("Senha") as HTMLInputElement;
+
+function preencher() {
+  fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "engenharia@exemplo.com.br" } });
+  fireEvent.change(senha(), { target: { value: "senha-de-teste-123" } });
+}
 function tentar(aoEntrar: () => void = () => {}) {
   render(<Login aoEntrar={aoEntrar} />);
-  fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "admin@lotufo.com" } });
-  fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "senha-forte-123" } });
-  fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
+  preencher();
+  fireEvent.click(botao());
 }
 
-describe("Login: recusas", () => {
-  afterEach(() => { cleanup(); api.mockReset(); });
+afterEach(() => { cleanup(); api.mockReset(); vi.useRealTimers(); });
 
-  it("429 (limite por computador) mostra o aviso do servidor, não 'senha errada'", async () => {
-    const texto = "Muitas tentativas de entrar a partir deste computador. Tente de novo em alguns minutos.";
-    api.mockRejectedValue(new ApiErro(429, texto));
-    tentar();
-    expect((await screen.findByRole("alert")).textContent).toBe(texto);
+describe("Login: o desenho aprovado", () => {
+  it("duas metades do kit: o formulário e o painel escuro só com a marca; a marca pequena acima do título (abaixo de 1024 px)", () => {
+    const { container } = render(<Login aoEntrar={() => {}} />);
+    const entrar = container.querySelector("main.k-entrar")!;
+    expect(entrar.querySelector(".k-entrar__formulario > form.k-entrar__bloco")).not.toBeNull();
+    const painel = entrar.querySelector(".k-entrar__painel")!;
+    expect(painel.getAttribute("aria-hidden")).toBe("true");
+    expect(painel.querySelector("svg.k-marca.k-marca--clara.k-marca--grande")).not.toBeNull();
+    expect(painel.querySelector(".k-menu__nome-marca")!.textContent).toBe("grupolotufo");
+    expect(painel.querySelector("form, input, button")).toBeNull();
+    const pequena = entrar.querySelector("form .k-entrar__marca-pequena")!;
+    expect(pequena.getAttribute("aria-hidden")).toBe("true");
+    expect(pequena.nextElementSibling!.matches("h1.k-titulo-pagina")).toBe(true);
+    expect(screen.getByRole("heading", { level: 1, name: "Entrar" })).toBeTruthy();
+    // a raiz e' a pagina do kit, na identidade TA (a auditoria da prova escolhe a escala por ela)
+    expect(container.firstElementChild!.matches(".k-pagina.ta[data-identidade=ta]")).toBe(true);
   });
 
-  it("401 continua com a mensagem de credencial recusada", async () => {
+  it("foco no E-mail ao abrir; o título da aba diz Entrar", () => {
+    render(<Login aoEntrar={() => {}} />);
+    expect(document.activeElement).toBe(screen.getByLabelText("E-mail"));
+    expect(document.title).toBe("Entrar · grupolotufo");
+  });
+
+  it("sem frase de apoio, placeholder, ajuda ou rodapé", () => {
+    const { container } = render(<Login aoEntrar={() => {}} />);
+    expect(screen.getByLabelText("E-mail").getAttribute("placeholder")).toBeNull();
+    expect(senha().getAttribute("placeholder")).toBeNull();
+    expect(container.textContent).not.toMatch(/Esqueceu|Lembrar|cadastrados pelo administrador|rede interna|©/);
+  });
+
+  it("a linha de situação tem o lugar reservado entre a Senha e o botão, mesmo vazia, e a Senha aponta para ela", () => {
+    render(<Login aoEntrar={() => {}} />);
+    const l = linha();
+    expect(l.getAttribute("role")).toBe("alert");
+    expect(l.textContent).toBe("");
+    expect(l.previousElementSibling!.classList.contains("k-campo--senha")).toBe(true);
+    expect(l.nextElementSibling).toBe(botao());
+    expect(senha().getAttribute("aria-describedby")).toBe(l.id);
+  });
+
+  it("a folha da tela não anima nada e esconde o olho nativo do Edge; a folha antiga saiu", () => {
+    const css = readFileSync(join(process.cwd(), "src", "entrar.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).not.toMatch(/@keyframes|animation|transition/);
+    expect(css).toMatch(/::-ms-reveal[^{]*\{\s*display: none;/);
+    expect(existsSync(join(process.cwd(), "src", "login.css"))).toBe(false);
+  });
+});
+
+describe("Login: o olho e o Caps Lock", () => {
+  it("o olho é um botão acessível: mostra e oculta a senha, com aria-pressed", () => {
+    render(<Login aoEntrar={() => {}} />);
+    const olho = screen.getByRole("button", { name: "Mostrar senha" });
+    expect(olho.getAttribute("aria-pressed")).toBe("false");
+    expect(olho.getAttribute("aria-controls")).toBe(senha().id);
+    expect(senha().type).toBe("password");
+    fireEvent.click(olho);
+    expect(senha().type).toBe("text");
+    const ocultar = screen.getByRole("button", { name: "Ocultar senha" });
+    expect(ocultar.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(ocultar);
+    expect(senha().type).toBe("password");
+  });
+
+  it("Caps Lock ligado na Senha mostra o selo; sair do campo o tira", () => {
+    render(<Login aoEntrar={() => {}} />);
+    senha().focus();
+    fireEvent.keyDown(senha(), { key: "A", modifierCapsLock: true });
+    const selo = screen.getByText("Caps Lock");
+    expect(selo.classList.contains("k-selo")).toBe(true);
+    expect(selo.closest("[aria-live=polite]")).not.toBeNull();
+    fireEvent.keyUp(senha(), { key: "A", modifierCapsLock: false });
+    expect(screen.queryByText("Caps Lock")).toBeNull();
+    fireEvent.keyDown(senha(), { key: "A", modifierCapsLock: true });
+    fireEvent.blur(senha());
+    expect(screen.queryByText("Caps Lock")).toBeNull();
+  });
+});
+
+describe("Login: recusas e falhas", () => {
+  it("1ª recusa: só que não conferem; da 2ª em diante, a regra dos 5 erros e 15 minutos; a senha é apagada e recebe o foco", async () => {
     api.mockRejectedValue(new ApiErro(401, "E-mail ou senha inválidos, ou usuário bloqueado"));
     tentar();
-    const alerta = await screen.findByRole("alert");
-    expect(alerta.textContent).toContain("Confira os dois e tente de novo.");
-    // #768: a recusa vai na caixa de critico da fundacao (o octogono)
-    expect(alerta.closest(".aviso--critico")?.querySelector(".glifo--critico")).toBeTruthy();
+    await waitFor(() => expect(linha().textContent).toBe(RECUSA));
+    expect(linha().querySelector(".k-campo[data-estado=erro] .k-campo__mensagem svg")).not.toBeNull();
+    expect(senha().value).toBe("");
+    await waitFor(() => expect(document.activeElement).toBe(senha()));
+    fireEvent.change(senha(), { target: { value: "outra-senha" } });
+    fireEvent.click(botao());
+    await waitFor(() => expect(linha().textContent).toBe(RECUSA_REPETIDA));
+    // o texto do servidor ("ou usuário bloqueado") não aparece: quem explica é a linha
+    expect(document.body.textContent).not.toContain("inválidos");
   });
 
-  it("servidor fora do ar diz que não deu para falar com ele", async () => {
-    api.mockRejectedValue(new TypeError("Failed to fetch"));
+  it("429 com Retry-After: os minutos do cabeçalho, arredondados para cima, descendo sozinhos", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    api.mockRejectedValue(new ApiErro(429, "Muitas tentativas…", undefined, 690));
     tentar();
-    expect((await screen.findByRole("alert")).textContent).toBe("Não foi possível falar com o servidor. Tente de novo em instantes.");
+    await waitFor(() => expect(linha().textContent).toBe("Muitas tentativas neste computador. Tente novamente em 12 minutos."));
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(linha().textContent).toBe("Muitas tentativas neste computador. Tente novamente em 11 minutos.");
+    await act(async () => { vi.advanceTimersByTime(11 * 60_000); });
+    // para em "1 minuto": a próxima tentativa diz se já liberou
+    expect(linha().textContent).toBe("Muitas tentativas neste computador. Tente novamente em 1 minuto.");
+    // a senha fica (não é recusa)
+    expect(senha().value).toBe("senha-de-teste-123");
+  });
+
+  it("429 com a tela aberta há tempo: o primeiro desenho já traz os minutos de agora, sem piscar outro número", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    api.mockRejectedValue(new ApiErro(429, "Muitas tentativas…", undefined, 690));
+    render(<Login aoEntrar={() => {}} />);
+    vi.setSystemTime(Date.now() + 10 * 60_000);          // dez minutos com a tela aberta antes de tentar
+    preencher();
+    const vistos: string[] = [];
+    const olho = new MutationObserver(registros => {
+      for (const r of registros) {
+        if (r.type === "characterData" && r.oldValue) vistos.push(r.oldValue);
+        r.addedNodes.forEach(n => vistos.push(n.textContent ?? ""));
+      }
+    });
+    olho.observe(linha(), { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+    fireEvent.click(botao());
+    await waitFor(() => expect(linha().textContent).toBe("Muitas tentativas neste computador. Tente novamente em 12 minutos."));
+    olho.disconnect();
+    expect(vistos.filter(t => /\d+ minutos?/.test(t) && !t.includes("12 minutos"))).toEqual([]);
+  });
+
+  it("429 sem o cabeçalho: alguns minutos", async () => {
+    api.mockRejectedValue(new ApiErro(429, "Muitas tentativas…"));
+    tentar();
+    await waitFor(() => expect(linha().textContent).toBe("Muitas tentativas neste computador. Tente novamente em alguns minutos."));
+  });
+
+  it.each([[new ApiErro(0, "Sem conexão com o servidor.")], [new ApiErro(503, "Servidor indisponível")]])(
+    "servidor sem resposta (%s): a linha em âmbar, e os campos ficam", async (erro) => {
+      api.mockRejectedValue(erro);
+      tentar();
+      await waitFor(() => expect(linha().textContent).toBe(SERVIDOR));
+      expect(linha().querySelector(".k-campo[data-estado=aviso]")).not.toBeNull();
+      expect(senha().value).toBe("senha-de-teste-123");
+      expect((screen.getByLabelText("E-mail") as HTMLInputElement).value).toBe("engenharia@exemplo.com.br");
+    });
+
+  it("o login aceita, mas o navegador não devolve o cookie: diz isso, e não 'senha errada'", async () => {
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho === "/api/auth/login") return { nome: "Engenharia", perfil: "engenharia", csrf: "ficha" };
+      throw new ApiErro(401, "Sessão inválida ou expirada");
+    });
+    const aoEntrar = vi.fn();
+    tentar(aoEntrar);
+    await waitFor(() => expect(linha().textContent).toBe(SEM_COOKIE));
+    expect(aoEntrar).not.toHaveBeenCalled();
+    expect(linha().querySelector(".k-campo[data-estado=erro]")).not.toBeNull();
   });
 });
 
 describe("Login: entrar e esperar", () => {
-  afterEach(() => { cleanup(); api.mockReset(); });
-
-  it("enquanto o servidor não responde o botão diz 'Entrando…' desligado, e volta depois da recusa", async () => {
-    let recusar: (e: Error) => void = () => {};
-    api.mockReturnValue(new Promise((_, rejeitar) => { recusar = rejeitar; }));
-    tentar();
-    const botao = await screen.findByRole("button", { name: "Entrando…" });
-    expect((botao as HTMLButtonElement).disabled).toBe(true);
-    recusar(new ApiErro(401, "recusado"));
-    const deVolta = await screen.findByRole("button", { name: "Entrar" });
-    expect((deVolta as HTMLButtonElement).disabled).toBe(false);
-  });
-
   it("credencial aceita: pergunta quem entrou e entrega o usuário a quem chamou", async () => {
-    const eu = { id: 7, nome: "Faturamento", perfil: "operacao", email: "faturamento@exemplo.com.br" };
+    const eu = { id: 7, nome: "Faturamento", perfil: "engenharia", email: "faturamento@exemplo.com.br", csrf: "ficha-2" };
     api.mockImplementation(async (caminho: string) =>
       caminho === "/api/auth/login" ? { nome: eu.nome, perfil: eu.perfil, csrf: "ficha-de-teste" } : eu);
     const aoEntrar = vi.fn();
     tentar(aoEntrar);
     await waitFor(() => expect(aoEntrar).toHaveBeenCalledWith(eu));
     expect(api.mock.calls.map(c => c[0])).toEqual(["/api/auth/login", "/api/auth/eu"]);
-    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ email: "admin@lotufo.com", senha: "senha-forte-123" });
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ email: "engenharia@exemplo.com.br", senha: "senha-de-teste-123" });
+    expect(linha().textContent).toBe("");
+  });
+
+  it("esperando: 'Entrando…' desligado e ocupado; aos 5 s diz que o servidor está demorando; aos 15 s desiste", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    api.mockImplementation((_caminho: string, opts: RequestInit) => new Promise((_, rejeitar) => {
+      // o fetch abortado vira ApiErro(0) em api.ts
+      opts.signal?.addEventListener("abort", () => rejeitar(new ApiErro(0, "Sem conexão com o servidor.")));
+    }));
+    tentar();
+    expect(botao().textContent).toBe("Entrando…");
+    expect(botao().disabled).toBe(true);
+    expect(botao().getAttribute("aria-busy")).toBe("true");
+    expect(senha().readOnly).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(5_000); });
+    expect(botao().textContent).toBe("Entrando… o servidor está demorando");
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    expect(linha().textContent).toBe(SERVIDOR);
+    expect(botao().textContent).toBe("Entrar");
+    expect(botao().disabled).toBe(false);
+    expect(botao().hasAttribute("aria-busy")).toBe(false);
   });
 });
 
-describe("Login: só o que se usa para entrar", () => {
-  afterEach(cleanup);
-
-  it("sem frase de apoio, subtítulo da marca, ajuda, placeholder de e-mail nem rodapé", () => {
-    const { container } = render(<Login aoEntrar={() => {}} />);
-    expect(screen.getByRole("heading", { name: "Entrar" })).toBeTruthy();
-    // #768: a marca e' o L em vetor, como no menu
-    expect(container.querySelector("svg.entrar__simbolo")).not.toBeNull();
-    expect(container.textContent).not.toMatch(/Medições, protocolos|Plataforma de Obras|cadastrados pelo administrador|rede interna|©/);
-    expect(screen.getByLabelText("E-mail").getAttribute("placeholder")).toBeNull();
-  });
-});
-
-describe("Login: a marca ocupa o lado escuro, parada (#821)", () => {
-  afterEach(cleanup);
-  const css = readFileSync(join(process.cwd(), "src", "login.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  const regraDaMarca = /\.entrar__marca \{([^}]*)\}/.exec(css)![1];
-
-  it("o L e o nome em dois pesos ficam no bloco da marca, fora do formulário, uma vez só", () => {
-    const { container } = render(<Login aoEntrar={() => {}} />);
-    const marca = container.querySelector(".entrar__marca")!;
-    expect(marca.querySelector("svg.entrar__simbolo")).not.toBeNull();
-    expect(marca.querySelector(".entrar__nome")!.textContent).toBe("grupolotufo");
-    expect(marca.querySelector(".entrar__nome-apoio")!.textContent).toBe("grupo");
-    expect(marca.querySelector("form, input, button")).toBeNull();
-    expect(container.querySelectorAll("svg.entrar__simbolo")).toHaveLength(1);
-    expect(container.querySelector(".entrar__painel .entrar__nome")).toBeNull();
-    // a marca e' o fundo escuro do menu, com a letra clara dele
-    expect(regraDaMarca).toContain("background: var(--cor-menu)");
-    expect(regraDaMarca).toContain("color: var(--cor-menu-texto)");
+describe("Login: instalação não autorizada e abertura", () => {
+  it("a faixa vermelha do kit no pé, e a tela reserva a altura dela", () => {
+    const { container } = render(<Login aoEntrar={() => {}} copia />);
+    const faixa = screen.getByRole("status");
+    expect(faixa.classList.contains("k-faixa-instalacao")).toBe(true);
+    expect(faixa.textContent).toBe("Instalação não autorizada da Dashboard Lotufo. Envio de e-mail e sincronização com o RM estão desligados.");
+    expect(container.firstElementChild!.classList.contains("entrar--com-faixa")).toBe(true);
   });
 
-  it("nenhuma animação: sem tela de desenho, sem quadro-chave e sem transição na folha da tela", () => {
-    const { container } = render(<Login aoEntrar={() => {}} />);
-    expect(container.querySelector("canvas")).toBeNull();
-    expect(css).not.toMatch(/@keyframes|animation|transition/);
-  });
-
-  it("a biblioteca de 3D, que só o fundo animado usava, saiu das dependências", () => {
-    const pacote = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8"));
-    expect(Object.keys({ ...pacote.dependencies, ...pacote.devDependencies }).filter(n => /(^|\/)three$/.test(n))).toEqual([]);
-  });
-
-  it("o formulário não sobe quando a caixa de recusa aparece: o bloco é centrado e a caixa sai do fluxo, sem altura escrita à mão (#866)", () => {
-    // o painel centra o bloco pela altura dele, sem medida fixa; nenhum token nem número de altura do bloco
-    const painel = [...css.matchAll(/\.entrar__painel,?\s*\{([^}]*)\}/g)].map(m => m[1]);
-    expect(painel.some(r => r.includes("justify-content: center"))).toBe(true);
-    expect(css).not.toContain("altura-bloco-entrar");
-    expect(readFileSync(join(process.cwd(), "src", "tokens.css"), "utf8")).not.toContain("altura-bloco-entrar");
-    // a caixa de recusa não conta na altura do bloco: sai do fluxo embaixo dele (e volta ao fluxo no celular)
-    const emFluxo = css.split("@media")[0];
-    expect(/\.entrar__bloco \{([^}]*)\}/.exec(emFluxo)![1]).toContain("position: relative");
-    expect(/\.entrar__form \.aviso--falha \{([^}]*)\}/.exec(emFluxo)![1]).toContain("position: absolute");
-    expect(/\.entrar__form \.aviso--falha \{([^}]*)\}/.exec(css.split("@media")[1])![1]).toContain("position: static");
-  });
-
-  it("a recusa continua no formulário, antes do botão, para o leitor de tela", async () => {
-    api.mockRejectedValue(new ApiErro(401, "nope"));
-    const { container } = render(<Login aoEntrar={() => {}} />);
-    fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "a@b.c" } });
-    fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
-    const alerta = await screen.findByRole("alert");
-    const form = container.querySelector(".entrar__form")!;
-    expect(form.contains(alerta)).toBe(true);
-    expect(alerta.compareDocumentPosition(form.querySelector("button")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("no celular o formulário vem primeiro e a marca embaixo, em uma coluna", () => {
-    const celular = /@media \(max-width: \d+px\) \{([\s\S]*)\}\s*$/.exec(css)![1];
-    expect(celular).toMatch(/\.entrar \{ flex-direction: column; \}/);
-    expect(/\.entrar__painel \{([^}]*)\}/.exec(celular)![1]).toContain("order: 1");
-    expect(/\.entrar__marca \{([^}]*)\}/.exec(celular)![1]).toContain("order: 2");
+  it("abrindo: em branco no primeiro segundo, depois o girador do kit", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { container } = render(<Abrindo />);
+    const abrindo = screen.getByRole("status", { name: "Conferindo a sessão" });
+    expect(abrindo.querySelector("svg")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(abrindo.querySelector("svg.k-girador.k-girador--marca")).not.toBeNull();
+    expect(container.querySelector("form")).toBeNull();
   });
 });

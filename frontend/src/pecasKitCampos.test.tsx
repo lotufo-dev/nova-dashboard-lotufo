@@ -1,4 +1,6 @@
 import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Campo, Escolha, Filtros, Janela, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar } from "./pecasKit";
@@ -103,6 +105,15 @@ describe("Seletor", () => {
     expect(gatilho.textContent).toContain("Escolha");
   });
 
+  it("o foco que sai para outro controle (Tab) fecha a lista sem puxar o foco de volta", () => {
+    render(<><Seletor rotulo="Farol" opcoes={opcoes} valor="todos" aoMudar={() => {}} /><button type="button">Depois</button></>);
+    const gatilho = screen.getByRole("button", { name: "Farol" });
+    fireEvent.click(gatilho);
+    const depois = screen.getByRole("button", { name: "Depois" });
+    fireEvent.blur(screen.getByRole("option", { name: "Todos" }), { relatedTarget: depois });
+    expect(gatilho.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("busca filtra a lista; o Esc fecha a lista e não a Janela em volta", () => {
     render(<Janela titulo="T" aoFechar={vi.fn()}><Seletor rotulo="Obra" opcoes={opcoes} valor="" busca aoMudar={() => {}} /></Janela>);
     fireEvent.click(screen.getByRole("button", { name: "Obra" }));
@@ -117,6 +128,32 @@ describe("Seletor", () => {
   });
 });
 
+describe("folha do kit", () => {
+  const regras = readFileSync(join(process.cwd(), "src", "kit.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const corpo = (seletor: string) => [...regras.matchAll(/([^{}]+)\{([^}]*)\}/g)].find(m => m[1].trim() === seletor)?.[2] ?? "";
+  it("a caixa e a bola vencem o `input[type=checkbox|radio] { height: auto }` do tokens.css (0,1,1) com 16 px", () => {
+    expect(corpo(".k-marcar__caixa[type], .k-escolha__bola[type]")).toMatch(/height: 16px/);
+  });
+  it("a lista das abas prende o texto só para leitor da contagem (sem rolagem lateral a 390 px)", () => {
+    expect(regras.match(/\.k-abas__lista \{([^}]*)\}/)![1]).toMatch(/position: relative/);
+  });
+});
+
+describe("Escolha em cartões lado a lado", () => {
+  it("arranjo cartoes: os cartões dentro do .k-form__opcoes--cartoes; sem arranjo, direto no conjunto", () => {
+    const opcoes = [{ valor: "sim", texto: "Sim", ajuda: "Já foi ao órgão" }, { valor: "nao", texto: "Não" }];
+    const { container, rerender } = render(<Escolha legenda="Enviada?" nome="env" valor="sim" aoMudar={vi.fn()} opcoes={opcoes} arranjo="cartoes" />);
+    const grade = container.querySelector(".k-form__conjunto > .k-form__opcoes.k-form__opcoes--cartoes")!;
+    expect(grade.querySelectorAll(":scope > label.k-escolha.k-escolha--cartao")).toHaveLength(2);
+    rerender(<Escolha legenda="Enviada?" nome="env" valor="sim" aoMudar={vi.fn()} opcoes={opcoes} arranjo="fileira" />);
+    expect(container.querySelector(".k-form__opcoes")!.className).toBe("k-form__opcoes");
+    expect(container.querySelector(".k-escolha--cartao")).toBeNull();
+    rerender(<Escolha legenda="Enviada?" nome="env" valor="sim" aoMudar={vi.fn()} opcoes={opcoes} />);
+    expect(container.querySelector(".k-form__opcoes")).toBeNull();
+    expect(container.querySelectorAll(".k-form__conjunto > label.k-escolha")).toHaveLength(2);
+  });
+});
+
 describe("Segmentos", () => {
   it("botões com aria-pressed num grupo", () => {
     const escolher = vi.fn();
@@ -125,6 +162,27 @@ describe("Segmentos", () => {
     expect(screen.getByRole("button", { name: "Gráfico" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: /Tabela/ }));
     expect(escolher).toHaveBeenCalledWith("tabela");
+  });
+
+  it("opção desligada com motivo: aria-disabled e focável, o clique não escolhe, o motivo é a dica do foco", () => {
+    const escolher = vi.fn();
+    render(<Segmentos rotulo="Período" atual="ano" aoEscolher={escolher} opcoes={[
+      { chave: "ano", rotulo: "2026" },
+      { chave: "comparar", rotulo: "Comparar com 2025", desligado: true, motivo: "Sem dados de 2025" },
+      { chave: "mes", rotulo: "Mês", desligado: true },
+    ]} />);
+    const comparar = screen.getByRole("button", { name: "Comparar com 2025" });
+    expect([comparar.getAttribute("aria-disabled"), comparar.hasAttribute("disabled")]).toEqual(["true", false]);
+    comparar.focus();
+    expect(document.activeElement).toBe(comparar);                 // continua no Tab
+    expect(screen.getByRole("tooltip").textContent).toBe("Sem dados de 2025");
+    expect(comparar.getAttribute("aria-describedby")).toBe(screen.getByRole("tooltip").id);
+    expect(comparar.closest(".k-dica")).not.toBeNull();
+    fireEvent.click(comparar);
+    expect(escolher).not.toHaveBeenCalled();
+    // sem motivo, segue o disabled nativo, fora do Tab
+    const mes = screen.getByRole("button", { name: "Mês" });
+    expect([mes.hasAttribute("disabled"), mes.hasAttribute("aria-disabled")]).toEqual([true, false]);
   });
 });
 
@@ -149,6 +207,18 @@ describe("Filtros", () => {
     fireEvent.keyDown(painel, { key: "Escape" });
     expect(painel.hidden).toBe(true);
     expect(document.activeElement).toBe(botao);
+    expect(botao.querySelector("svg")!.innerHTML).toContain("M3 6h18M6 12h12M10 18h4");     // o funil do catálogo
+  });
+
+  it("o painel fecha quando o foco sai dele (Tab), e o clique dentro de uma área sem foco não fecha", () => {
+    render(<><Filtros aoLimpar={() => {}} grupos={[{ titulo: "Órgão", marcados: [], aoMudar: () => {}, opcoes: [{ valor: "a", texto: "A" }] }]} />
+      <button type="button">Depois</button></>);
+    fireEvent.click(screen.getByRole("button", { name: /Filtrar/ }));
+    const painel = screen.getByRole("dialog", { name: "Filtros" });
+    fireEvent.blur(within(painel).getByRole("checkbox"), { relatedTarget: null });
+    expect(painel.hidden).toBe(false);
+    fireEvent.blur(within(painel).getByRole("checkbox"), { relatedTarget: screen.getByRole("button", { name: "Depois" }) });
+    expect(painel.hidden).toBe(true);
   });
 });
 
@@ -166,6 +236,15 @@ describe("Soltar e VeuSoltar", () => {
     expect(area.getAttribute("data-estado")).toBeNull();
     fireEvent.change(input, { target: { files: [arquivo] } });
     expect(escolher).toHaveBeenCalledTimes(2);
+  });
+
+  it("o pedido como no catálogo: sem título, um span só (__pede __texto); com título, título e texto", () => {
+    const { container, rerender } = render(<Soltar rotulo="Anexar" variante="compacta" aoEscolher={() => {}} />);
+    expect(container.querySelector(".k-soltar__pede")!.className).toBe("k-soltar__pede k-soltar__texto");
+    expect(container.querySelector(".k-soltar__solte")!.className).toBe("k-soltar__solte k-soltar__texto");
+    rerender(<Soltar rotulo="Anexar" titulo="Solte os PDFs aqui" aoEscolher={() => {}} />);
+    expect(container.querySelector(".k-soltar__pede > .k-soltar__titulo")!.textContent).toBe("Solte os PDFs aqui");
+    expect(container.querySelector(".k-soltar__solte")!.className).toBe("k-soltar__solte k-soltar__titulo");
   });
 
   it("desligada não recebe o que é solto", () => {
