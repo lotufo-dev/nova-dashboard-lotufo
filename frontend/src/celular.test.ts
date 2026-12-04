@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 // o vitest entrega CSS vazio (mesmo com ?raw): le o arquivo do disco (o vitest roda na pasta frontend)
 const ler = (nome: string) => readFileSync(join(process.cwd(), "src", nome), "utf8");
-const taInicioCss = ler("ta-inicio.css");
+const inicioCss = ler("inicio.css");
 const medicoesCss = ler("medicoesLista.css");
 const tokensCss = ler("tokens.css");
 const medicaoPagina = ler("MedicaoPagina.tsx");
@@ -24,14 +24,9 @@ function blocoMedia(css: string, largura: number): string {
 }
 
 describe("celular", () => {
-  it("Início (TA): abaixo de 640 px os cartões empilham, os vencimentos viram lista e nada alarga a página", () => {
-    const bloco = blocoMedia(taInicioCss, 639);
-    expect(bloco).toMatch(/\.ta \.ta-venc td\.ta-venc__obra, \.ta \.ta-venc td\.ta-venc__orgao\s*\{\s*display:\s*none/);
-    expect(bloco).toMatch(/\.ta \.ta-venc tr\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto/);
-    expect(bloco).toMatch(/\.ta \.ta-venc thead\s*\{[^}]*clip-path:\s*inset\(50%\)/);
-    expect(taInicioCss).toMatch(/\.ta \.ta-metricas\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
-    expect(taInicioCss).toMatch(/\.ta \.ta-esq\s*\{[^}]*min-width:\s*0/);
-    expect(taInicioCss).toMatch(/\.ta \.ta-metrica__valor\s*\{[^}]*white-space:\s*nowrap/);
+  it("Início (kit): a página não rola de lado e o selo da situação quebra em vez de alargar a tabela", () => {
+    expect(inicioCss).toMatch(/\.in-pagina\s*\{[^}]*overflow-x:\s*clip/);
+    expect(inicioCss).toMatch(/td\[data-rotulo="Situação"\] \.k-selo\s*\{[^}]*white-space:\s*normal/);
   });
 
   it("Medições (#925): a página não rola de lado, a matriz e a tabela do Mês rolam dentro do cartão e a busca encolhe no celular", () => {

@@ -1,0 +1,20 @@
+/* Início no kit (protótipo aprovado de 03/12/2026, docs/adr/0031). Toda peça vem do kit.css; aqui fica só o que o kit
+   não tem e a tela precisa, com o prefixo in- da tela. Cada bloco diz o pedido ao kit que o tiraria daqui. */
+
+/* Ações pendentes e Aguardando terceiros a 8 + 4 (como no protótipo aprovado): no 7 + 5 do kit a tabela das medições,
+   com o ato empilhado, passa da coluna e o botão fica escondido na rolagem.
+   Pedido ao kit: .k-grade--8-4 (a partir de 1440, ou de 1280 com .k-casca--recolhido) para a Início. */
+@media (min-width: 1440px) {
+  .in-pagina .k-grade--7-5 > .k-grade__principal { grid-column: span 8; }
+  .in-pagina .k-grade--7-5 > .k-grade__lado { grid-column: span 4; }
+}
+@media (min-width: 1280px) {
+  .k-casca--recolhido .in-pagina .k-grade--7-5 > .k-grade__principal { grid-column: span 8; }
+  .k-casca--recolhido .in-pagina .k-grade--7-5 > .k-grade__lado { grid-column: span 4; }
+}
+
+/* o selo da situação quebra em duas linhas em vez de alargar a tabela. Pedido ao kit: .k-selo--quebra. */
+.in-pagina td[data-rotulo="Situação"] .k-selo { white-space: normal; height: auto; min-height: 22px; text-align: left; }
+
+/* a página não rola de lado no celular: as tabelas rolam dentro do cartão. */
+.in-pagina { min-width: 0; overflow-x: clip; }
