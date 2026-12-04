@@ -93,7 +93,8 @@ export function etapaDaBusca(v: string | undefined): EtapaMes | null {
 // ---------------------------------------------------------------------------------------------------- 12 meses
 
 export type SituacaoDaCelula = "recebida" | "andamento" | "breve" | "critico";
-export type CelulaDoze = null | { sem_medicao: true } | {
+/** null antes do contrato; `sem_medicao`; `baixada` (so' medicao com baixa na competencia: existe, mas nao aparece). */
+export type CelulaDoze = null | { sem_medicao: true } | { baixada: true } | {
   etapa: EtapaMes; situacao: SituacaoDaCelula; medicao_id: number | null; numero: number | null; medicao: string | null;
   nao_iniciada: boolean; passo: string | null; desde: string | null; dias_uteis: number | null;
 };

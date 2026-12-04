@@ -156,14 +156,14 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
   it("a não iniciada diz a última medição da obra, ou \"sem medições\"", async () => {
     const tabela = await abrir();
     const sub = () => texto(within(linhaDa(tabela, "Sede Alfa")).getByRole("rowheader").querySelector(".k-tabela__sub"));
-    expect(sub()).toBe("competência nov/2026 · última em set/2026 · SINFRA");
+    expect(sub()).toBe("última em set/2026 · competência nov/2026 · SINFRA");
     cleanup();
     const semNenhuma = structuredClone(LISTA);
     semNenhuma.grupos.flatMap(g => g.linhas).find(l => l.obra === "Sede Alfa")!.ultima_competencia = null;
     api.mockImplementation(async () => semNenhuma);
     const outra = await abrir();
     expect(texto(within(linhaDa(outra, "Sede Alfa")).getByRole("rowheader").querySelector(".k-tabela__sub")))
-      .toBe("competência nov/2026 · sem medições · SINFRA");
+      .toBe("sem medições · competência nov/2026 · SINFRA");
   });
 
   it("o ato: botão na linha da Lotufo, levando ao passo da medição; a não iniciada vai à Nova medição na competência dela", async () => {

@@ -113,9 +113,27 @@ def test_baixa_tem_a_mesma_regra_nas_tres_vistas(conn, cenario):
             "Reajuste da 5ª medição", [ids["a5r"]], 3001, 3001)
     m = medicoes_mes.doze_meses(conn, HOJE)
     c = next(o for g in m["grupos"] for o in g["obras"] if o["contrato_id"] == ids["c"])
-    assert c["celulas"][-1] == {"sem_medicao": True}                            # nao vira "A enviar"
+    assert c["celulas"][-1] == {"baixada": True}                                # existe, mas nao aparece; nem "A enviar"
     a = next(o for g in m["grupos"] for o in g["obras"] if o["contrato_id"] == ids["a"])
     assert a["celulas"][-1]["medicao_id"] == ids["a5r"]
+
+
+def test_par_com_uma_baixada_conta_o_tempo_parado_so_da_que_sobrou(conn, cenario):
+    """Medicao e reajuste na mesma situacao viram uma linha com o marco mais antigo; com a execucao baixada, o marco e
+    os dias parados sao so' os do reajuste, na Fila e no Mes."""
+    ids = cenario
+    exe = _medicao(conn, ids["d"], 2, "planilha_enviada", pedido=1000, planilha_enviada_em="2026-10-01")
+    rea = _medicao(conn, ids["d"], 2, "planilha_enviada", tipo="reajuste", pedido=100, planilha_enviada_em="2026-11-16")
+    conn.commit()
+    assert _da_lista(fila_medicoes.lista(conn, HOJE))[exe]["parada"]["desde"] == "2026-10-01"
+    conn.execute(f"ALTER TABLE medicoes ADD COLUMN {fila_medicoes.COLUNA_BAIXA} TEXT")
+    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id=?", (exe,))
+    conn.commit()
+    fila, mes = _da_lista(fila_medicoes.lista(conn, HOJE)), _linhas(medicoes_mes.mes(conn, HOJE))
+    for vista in (fila, mes):
+        assert exe not in vista
+        assert (vista[rea]["parada"]["desde"], vista[rea]["parada"]["dias_uteis"]) == ("2026-11-16", 2)
+    assert fila_medicoes.paradas(conn, HOJE)[rea]["desde"] == "2026-11-16" and exe not in fila_medicoes.paradas(conn, HOJE)
 
 
 def test_obra_nao_iniciada_traz_a_ultima_competencia_na_fila_e_no_mes(conn, cenario):

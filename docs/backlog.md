@@ -11,6 +11,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 - 2026-12-04 #925, Mês de Medições na MT-PAR: a medição antes do envio aparece como "A enviar", mas o fluxo dela começa no boletim (sem o passo 1). Decidir o rótulo da etapa para a obra sem envio pela tela.
 - 2026-12-04 #925, a contagem da Fila só aparece na aba Fila: no Mês e nos 12 meses a página não lê a fila. Ler o número junto (um `GET` leve) se o dono quiser a contagem nas três abas.
 - 2026-12-04 #925, linha do Protocolado no Mês: o "Rev. N" não tem a dica com as datas das revisões; o servidor só manda o número.
+- 2026-12-04 #925, janela Nova medição: a obra cuja única medição da competência está baixada não aparece na lista (a baixada não aparece no Mês e conta como existente, então a obra não vira "não iniciada"). Coerente com a regra única da baixa; se o dono quiser a obra na janela, decide depois.
 - 2026-12-04 #925, reajuste registrado com a planilha e carta: nasce sempre com o mesmo nº da medição de execução (`medicao_planilhas.registrar`). A obra que numera o reajuste à parte precisa do nº próprio na Nova medição.
 - 2026-12-04 #925, Nova medição: o selo "Prevista no cronograma" do protótipo não entrou; `/planilhas/sugestao` não diz se o nº sugerido é de uma medição prevista.
 - 2026-12-04 #925, Nova medição, cartão Contrato: a Data-base vem das bases do reajuste da competência (`/reajuste/sugestao`); o cabeçalho do contrato não traz a data-base. Sem base de reajuste, a linha não aparece.

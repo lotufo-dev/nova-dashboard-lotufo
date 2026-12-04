@@ -13,7 +13,7 @@ const COMPS = Array.from({ length: 12 }, (_, i) => {
   return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
 });
 const cel = (situacao: "recebida" | "andamento" | "breve" | "critico", etapa: "recebido" | "em_analise" | "boletim" | "protocolado", id: number | null,
-             extra: Partial<Exclude<CelulaDoze, null | { sem_medicao: true }>> = {}): CelulaDoze =>
+             extra: Partial<Exclude<CelulaDoze, null | { sem_medicao: true } | { baixada: true }>> = {}): CelulaDoze =>
   ({ etapa, situacao, medicao_id: id, numero: id, medicao: id ? `${id}ª medição` : null, nao_iniciada: false, passo: null, desde: null, dias_uteis: null, ...extra });
 const DOZE: DozeMeses = {
   hoje: "2026-12-02", em_trabalho: "2026-11", competencias: COMPS, limites: { dias_alerta: 10, dias_ruim: 20 },
@@ -28,7 +28,8 @@ const DOZE: DozeMeses = {
           cel("andamento", "em_analise", 3), cel("andamento", "em_analise", null, { nao_iniciada: true })] },
     ] },
     { contratante: "SES-MT", obras: [
-      { contrato_id: 21, obra: "Hospital Delta", encerrando: false, inicio: null, celulas: Array.from({ length: 12 }, () => ({ sem_medicao: true as const })) },
+      { contrato_id: 21, obra: "Hospital Delta", encerrando: false, inicio: null,
+        celulas: [...Array.from({ length: 11 }, () => ({ sem_medicao: true as const })), { baixada: true as const }] },
     ] },
   ],
 };
@@ -85,6 +86,14 @@ describe("Medições: os 12 meses no kit (#925)", () => {
     expect(within(mu[11]).getByRole("link").getAttribute("href")).toBe("/obras/7/medicoes");
     expect(texto(linhaDa(tabela, "Ponte Mu").querySelector("th"))).toBe("Ponte Muencerrando");
     expect(within(linhaDa(tabela, "Hospital Delta")).getAllByRole("cell").map(c => texto(c))).toEqual(Array(12).fill("—"));
+  });
+
+  it("a competência que só tem medição com baixa: o traço, com a dica \"medição com baixa\"", async () => {
+    const tabela = await abrir();
+    const delta = within(linhaDa(tabela, "Hospital Delta")).getAllByRole("cell");
+    expect(texto(delta[11])).toBe("—");
+    expect(delta[11].querySelector(".k-vazio-valor")?.getAttribute("title")).toBe("Hospital Delta · nov/2026 · medição com baixa");
+    expect(delta[10].querySelector(".k-vazio-valor")?.getAttribute("title")).toBe("Hospital Delta · out/2026 · sem medição");
   });
 
   it("os grupos por contratante; o chip e a busca filtram; sem resultado, o vazio por filtro limpa", async () => {

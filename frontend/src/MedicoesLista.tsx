@@ -87,7 +87,8 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
 function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; hoje: string; ir: Ir }) {
   const naoIniciada = l.medicao_id === null;
   const destino: Rota = naoIniciada ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id! };
-  const apoio = [l.medicao, `competência ${compCurta(l.competencia)}`, naoIniciada && ultimaMedicao(l.ultima_competencia),
+  // na nao iniciada, "sem medições" ou "última em" no lugar do nome da medicao, como no prototipo
+  const apoio = [naoIniciada ? ultimaMedicao(l.ultima_competencia) : l.medicao, `competência ${compCurta(l.competencia)}`,
     l.contratante].filter(Boolean).join(" · ");
   const dias = l.parada?.dias_uteis;
   const passo = l.passo.posicao !== null ? l.passo.posicao - 1 : -1;

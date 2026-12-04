@@ -124,8 +124,9 @@ export default function Medicoes12Meses({ busca, ir }: { busca: Busca; ir: Ir })
                   const c = comps[i];
                   const cls = `med-m12__cel${c === dados.em_trabalho ? " med-m12__trab" : ""}`;
                   if (v === null) return <td key={c} className={cls}><span className="k-so-leitor">antes do contrato</span></td>;
-                  if ("sem_medicao" in v) {
-                    return <td key={c} className={cls}><span className="k-vazio-valor" title={`${o.obra} · ${compCurta(c)} · sem medição`}>—</span></td>;
+                  if ("sem_medicao" in v || "baixada" in v) {
+                    const qual = "baixada" in v ? "medição com baixa" : "sem medição";
+                    return <td key={c} className={cls}><span className="k-vazio-valor" title={`${o.obra} · ${compCurta(c)} · ${qual}`}>—</span></td>;
                   }
                   const s = SITUACAO[v.situacao];
                   const desc = [o.obra, compCurta(c), v.medicao ?? "sem medição",

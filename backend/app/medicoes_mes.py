@@ -46,7 +46,8 @@ resposta e' o contrato entre o servidor e a tela:
 
 12 MESES (`doze_meses`): uma linha por obra ativa (a em encerramento com `encerrando`), agrupada pelo contratante, e
 uma celula por competencia, as 12 ultimas terminando na competencia em trabalho. A celula e' nula antes do inicio do
-contrato, `{"sem_medicao": True}` na competencia sem medicao, ou a etapa da linha menos adiantada daquela
+contrato, `{"sem_medicao": True}` na competencia sem medicao, `{"baixada": True}` na que so' tem medicao com baixa
+(ela nao aparece, mas existe: `fila_medicoes.com_baixa`), ou a etapa da linha menos adiantada daquela
 competencia com a SITUACAO: recebida; em andamento (protocolada, ou parada ha' menos de 10 dias uteis); vence em
 breve (10 a 19); critica (20 ou mais) — o criterio da Fila, sem atraso. Na competencia em trabalho, a obra que entraria
 como nao iniciada no Mes tem a celula A enviar, em andamento.
@@ -205,8 +206,9 @@ def _nao_iniciada(ctx: _Contexto, o: dict, competencia: str, ultima: str | None)
 
 
 def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = True,
-                           com_siga: bool = True) -> tuple[list[dict], list[dict]]:
-    """As linhas da competencia (com as nao iniciadas) e as obras em encerramento que ficam fora dela."""
+                           com_siga: bool = True) -> tuple[list[dict], list[dict], set[int]]:
+    """As linhas da competencia (com as nao iniciadas), as obras em encerramento que ficam fora dela e as obras com
+    medicao com baixa nela (que nao aparece, mas conta como existente)."""
     ms, com_baixa = ctx.medicoes_de([competencia])
     partes = {m["id"]: {**resumo_medicoes._medicao(ctx.conn, m, ctx.passos_de), "etapa": _etapa(m["estado"])}
               for m in ms} if com_datas else {m["id"]: {"etapa": _etapa(m["estado"]), "etapas": []} for m in ms}
@@ -232,7 +234,7 @@ def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = T
     linhas.sort(key=lambda x: (medicoes._chave_nome(x["obra"]), x["contrato_id"], x["nao_iniciada"],
                                resumo_medicoes._ORDEM_TIPO.index(x["_ms"][0]["tipo"]) if x["_ms"] else 0,
                                x["numero"] or 0, x["medicao_id"] or 0))
-    return linhas, encerramento
+    return linhas, encerramento, com_baixa
 
 
 def _faixa(linhas: list[dict]) -> dict:
@@ -264,7 +266,7 @@ def mes(conn, hoje: datetime.date | None = None, competencia: str | None = None,
         competencia = competencia or ctx.em_trabalho
         if competencia > ctx.em_trabalho:
             raise ValueError("A competência ainda não começou a ser medida")
-        linhas, encerramento = _linhas_da_competencia(ctx, competencia, com_siga=com_siga)
+        linhas, encerramento, _ = _linhas_da_competencia(ctx, competencia, com_siga=com_siga)
         rm = conn.execute("SELECT MAX(terminado_em) FROM rm_sincronizacoes WHERE estado='success'").fetchone()[0]
         primeira = _primeira(conn)
     por: dict[str, list[dict]] = {}
@@ -292,7 +294,7 @@ def doze_meses(conn, hoje: datetime.date | None = None) -> dict:
         competencias = [diretoria._mes(hoje, -n) for n in range(12, 0, -1)]
         celulas: dict[tuple[int, str], dict] = {}
         for comp in competencias:
-            linhas, _ = _linhas_da_competencia(ctx, comp, com_datas=False)
+            linhas, _, com_baixa = _linhas_da_competencia(ctx, comp, com_datas=False)
             for x in linhas:
                 if x["nao_iniciada"] and comp != ctx.em_trabalho:
                     continue
@@ -306,6 +308,8 @@ def doze_meses(conn, hoje: datetime.date | None = None) -> dict:
                 # com mais de uma linha na competencia, a menos adiantada
                 if atual is None or ETAPAS.index(celula["etapa"]) < ETAPAS.index(atual["etapa"]):
                     celulas[chave] = celula
+            for cid in com_baixa:                  # a obra que so' tem a baixada: existe, mas nao aparece
+                celulas.setdefault((cid, comp), {"baixada": True})
         grupos: dict[str, list[dict]] = {}
         for o in ctx.obras.values():
             if o["estado"] != "ativo" or o["id"] in ctx.sem_fluxo:

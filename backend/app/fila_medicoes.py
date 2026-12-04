@@ -155,12 +155,12 @@ def paradas(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> 
     tempo parado de uma medicao: a da tela Medicoes (`fila`) e a do cartao do Resumo das medicoes
     (`resumo_medicoes.py`), para a mesma medicao nao sair critica numa tela e em andamento na outra. A medicao e o
     reajuste que a fila junta numa linha levam o mesmo `parada`. `obras` e' o de `medicoes._obras_com_contratante`,
-    para quem ja' o leu."""
+    para quem ja' o leu. A medicao com baixa fica de fora: no par, o marco e os dias sao so' os da que sobrou."""
     todas = diretoria._medicoes(conn)
     de = {m["id"]: m for m in todas}
     prazos = diretoria.prazos_do_orgao(todas, hoje)
     out: dict[int, dict] = {}
-    for x in medicoes.linhas_em_andamento(conn, hoje, obras=obras):
+    for x in em_andamento_sem_baixa(conn, hoje, obras):
         parada = _parada_da_linha(x, [de[i] for i in x["medicao_ids"]], hoje, prazos)
         out.update(dict.fromkeys(x["medicao_ids"], parada))
     return out
@@ -314,6 +314,14 @@ def com_baixa(conn) -> set[int]:
     return {r[0] for r in conn.execute(f"SELECT id FROM medicoes WHERE {COLUNA_BAIXA} IS NOT NULL")}
 
 
+def em_andamento_sem_baixa(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> list[dict]:
+    """As linhas de `medicoes.linhas_em_andamento` sem as medicoes com baixa: o par medicao + reajuste em que uma esta'
+    baixada vira a linha da outra, com o marco, os dias e o passo so' dela."""
+    baixadas = com_baixa(conn)
+    andamento = [m for m in medicoes.em_andamento(conn) if m["id"] not in baixadas]
+    return medicoes.linhas_em_andamento(conn, hoje, obras, andamento)
+
+
 def ultimas_competencias(conn, antes: str) -> dict[int, str]:
     """{obra: a competencia da ultima medicao (execucao ou projeto, enviada) antes de `antes`}: o "última em" da obra
     nao iniciada na Fila e no Mes. A obra sem nenhuma fica de fora ("sem medições")."""
@@ -416,7 +424,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                 "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []
-    for x in medicoes.linhas_em_andamento(conn, hoje, obras):
+    for x in em_andamento_sem_baixa(conn, hoje, obras):
         n = x["passo"]["numero"]
         if not x["competencia"] or x["competencia"][:4] < diretoria.ANO_INICIAL or n >= PASSO_PAGAMENTO:
             continue
