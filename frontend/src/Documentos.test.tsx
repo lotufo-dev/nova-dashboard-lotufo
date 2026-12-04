@@ -18,7 +18,7 @@ vi.mock("./api", async (original) => ({
   apiForm: vi.fn(),
 }));
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.mocked(apiForm).mockReset(); window.history.replaceState(null, "", "/"); });
 
 const usuario = { id: 1, nome: "U", email: "u@lotufo.com", perfil: "engenharia" };
 
@@ -224,12 +224,12 @@ test("Anexar PDF: datas lidas implausíveis abrem a digitação já preenchida (
   await screen.findByText(/não batem com o prazo normal/);
   expect(vi.mocked(apiForm).mock.calls.at(-1)![0]).toBe("/api/documentos/anexar/ler");
   expect((screen.getByLabelText("Empresa") as HTMLSelectElement).value).toBe("1");
-  expect((screen.getByLabelText("Tipo") as HTMLSelectElement).value).toBe("trabalhista");
+  expect((screen.getByLabelText("Documento") as HTMLSelectElement).value).toBe("trabalhista");
   expect((screen.getByLabelText("Emissão") as HTMLInputElement).value).toBe("2026-06-24");
   expect((screen.getByLabelText(/^Validade/) as HTMLInputElement).value).toBe("2028-12-21");
 });
 
-test("Anexar PDF: certidão lida vai para conferir e descarta", async () => {
+test("Anexar PDF: certidão lida abre a janela do anexo para conferir, e descarta", async () => {
   vi.mocked(apiForm).mockResolvedValueOnce({
     ok: true, leitura: { tipo: "fgts", tipo_nome: "FGTS", natureza: "negativa", entidade_id: 1, entidade: "Lotufo",
       emissao: "2026-09-20", validade: "2026-10-19", numero: "123", validade_calculada: false },
@@ -237,9 +237,12 @@ test("Anexar PDF: certidão lida vai para conferir e descarta", async () => {
   render(<DocumentosCertidoes usuario={usuario} />);
   await screen.findByRole("link", { name: "Lotufo" });
   fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [pdf("crf.pdf")] } });
-  await screen.findByText(/válida até 19\/10\/2026/);
-  fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
-  expect(screen.queryByText("crf.pdf")).toBeNull();
+  await screen.findByText("19/10/2026");
+  const janela = screen.getByRole("dialog", { name: /Anexar PDF/ });
+  within(janela).getByRole("article", { name: "crf.pdf" });
+  within(janela).getByText("Confira");
+  fireEvent.click(within(janela).getByRole("button", { name: "Descartar" }));
+  expect(within(janela).queryByRole("article", { name: "crf.pdf" })).toBeNull();
 });
 
 test("Anexar PDF: a folha do DP aparece como regularidade e grava pelo endpoint único", async () => {
@@ -251,8 +254,8 @@ test("Anexar PDF: a folha do DP aparece como regularidade e grava pelo endpoint 
   await screen.findByRole("link", { name: "Lotufo" });
   fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [pdf("folha.pdf")] } });
   await screen.findByText(/regularidade mensal de 08\/2026/);
-  fireEvent.click(screen.getByRole("button", { name: /Gravar regularidade/ }));
-  await screen.findByText(/gravada: Lotufo · regularidade de 08\/2026/);
+  fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+  expect((await screen.findAllByText("Salva: Lotufo · regularidade mensal de 08/2026")).length).toBeGreaterThan(0);
   expect(vi.mocked(apiForm).mock.calls.at(-1)![0]).toBe("/api/documentos/anexar");
 });
 

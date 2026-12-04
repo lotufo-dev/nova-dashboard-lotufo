@@ -137,7 +137,7 @@ function PorEmpresa({ empresas, aoZip }: { empresas: EmpresaDoc[]; aoZip: (e: Em
 
 /** "Renovar agora" (#658): o que trava o proximo protocolo, uma linha por certidao. A lista e' do servidor; sem nada
  *  a renovar o bloco nao existe. Quem so' consulta ve as linhas, sem Emitir nem Anexar. */
-function RenovarAgora({ itens, podeEditar, aoAnexar }: { itens: RenovarDoc[]; podeEditar: boolean; aoAnexar: (chave: string) => void }) {
+function RenovarAgora({ itens, podeEditar, aoAnexar }: { itens: RenovarDoc[]; podeEditar: boolean; aoAnexar: (chave: string, entidadeId: number) => void }) {
   if (itens.length === 0) return null;
   return (
     <section className="cartao doc-bloco doc-renovar" aria-labelledby="titulo-renovar">
@@ -162,7 +162,7 @@ function RenovarAgora({ itens, podeEditar, aoAnexar }: { itens: RenovarDoc[]; po
                     </a>
                   )}
                   <button type="button" className="btn btn--pequeno" aria-label={`Anexar ${nome} de ${x.entidade}`}
-                    onClick={() => aoAnexar(x.chave)}>
+                    onClick={() => aoAnexar(x.chave, x.entidade_id)}>
                     <IconeClipe className="icone" />Anexar
                   </button>
                 </div>
@@ -198,7 +198,7 @@ export default function DocumentosCertidoes({ usuario }: { usuario: Usuario }) {
       contador={n > 0 ? <Contador situacao="critico">{`${n} a renovar`}</Contador> : null}
       anexar={podeEditar ? (painel ? { empresas, aoGravar: carregar } : null) : undefined} refAnexar={anexar}>
       {comCertidao.length === 0 && <div className="vazio"><p className="vazio__titulo">Nenhuma empresa.</p></div>}
-      <RenovarAgora itens={renovar ?? []} podeEditar={podeEditar} aoAnexar={chave => anexar.current?.escolher(chave)} />
+      <RenovarAgora itens={renovar ?? []} podeEditar={podeEditar} aoAnexar={(chave, entidadeId) => anexar.current?.escolher(chave, entidadeId)} />
       {comCertidao.length > 0 && <PorEmpresa empresas={comCertidao} aoZip={setZip} />}
       {zip && painel && <JanelaZip empresas={[zip]} hoje={painel.hoje} aoFechar={() => setZip(null)} />}
     </MolduraDocumentos>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiForm, mensagemDeErro } from "./api";
 import CampoCompetencia from "./CampoCompetencia";
 import Contador from "./Contador";
-import { IconeArquivo, IconeBaixar, IconeClipe, IconeLinkExterno } from "./icones";
+import { IconeArquivo, IconeBaixar, IconeClipe, IconeEnviarNuvem, IconeLinkExterno } from "./icones";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import {
@@ -14,7 +14,8 @@ import Selo from "./Selo";
 import { fmtCompetencia as mesBR, fmtDataPura } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { VoltarOrigem } from "./Topo";
-import { AnexarCertidoes, CnpjCopiar, EmDia, Pilula, Ponto, SituacaoSelo, type AnexarRef } from "./documentosComum";
+import { CnpjCopiar, EmDia, Pilula, Ponto, SituacaoSelo } from "./documentosComum";
+import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { cnpjBR, competenciaDoNome, ROTULO_TIPO, useCopiarCnpj, usePainel } from "./documentosDados";
 import Falha from "./Falha";
 import ErroCampo from "./ErroCampo";
@@ -261,7 +262,10 @@ export default function DocumentosEmpresa({ usuario, id, aba = "certidoes", orig
                   )}
 
                   {podeEditar && (
-                    <AnexarCertidoes ref={anexar} empresas={painel.empresas} empresaPadrao={e} aoGravar={carregar} anunciar={setAnuncio} />
+                    <>
+                      <ZonaAnexar aoReceber={arquivos => anexar.current?.receber(arquivos)} aoEscolher={() => anexar.current?.escolher()} />
+                      <JanelaAnexo ref={anexar} empresas={painel.empresas} empresaPadrao={e} aoGravar={carregar} anunciar={setAnuncio} />
+                    </>
                   )}
                 </div>
             )}
@@ -385,5 +389,22 @@ export default function DocumentosEmpresa({ usuario, id, aba = "certidoes", orig
         )}
       </div>
     </>
+  );
+}
+
+/** A area tracejada da pagina da empresa: arrastar os PDFs aqui (ou escolher) abre a janela do anexo ja' na empresa.
+ *  O que nao e' PDF entra na janela como "Somente PDF." (a janela diz o motivo na ficha). */
+function ZonaAnexar({ aoReceber, aoEscolher }: { aoReceber: (arquivos: File[]) => void; aoEscolher: () => void }) {
+  const [sobre, setSobre] = useState(false);
+  return (
+    <div className={`doc-zona${sobre ? " doc-zona--sobre" : ""}`}
+      onDragEnter={ev => { ev.preventDefault(); setSobre(true); }}
+      onDragOver={ev => { ev.preventDefault(); setSobre(true); }}
+      onDragLeave={ev => { ev.preventDefault(); setSobre(false); }}
+      onDrop={ev => { ev.preventDefault(); setSobre(false); aoReceber(Array.from(ev.dataTransfer.files)); }}>
+      <IconeEnviarNuvem className="icone doc-zona__icone" />
+      <p>Arraste os PDFs das certidões aqui ou{" "}
+        <button type="button" className="doc-zona__link" onClick={aoEscolher}>escolher os arquivos</button></p>
+    </div>
   );
 }
