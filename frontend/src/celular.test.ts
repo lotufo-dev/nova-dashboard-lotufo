@@ -73,3 +73,14 @@ describe("celular", () => {
     expect(blocoMedia(tokensCss, 900)).toMatch(/\.pagina\s*\{[^}]*padding-left:\s*16px/);
   });
 });
+
+describe("Safari", () => {
+  // 04/12/2026: position: relative num <tr> não segura o ::after esticado no Safari, e todo clique na tabela caía na
+  // última linha. O transform segura. O jsdom não mede layout: aqui só a regra; a medida foi conferida no WebKit.
+  it("a linha clicável e o grupo que abre seguram a própria área de clique", () => {
+    const kit = ler("kit.css");
+    expect(kit).toMatch(/\.k-tabela__linha--clicavel, \.k-tabela__grupo--abre\s*\{[^}]*transform:\s*translate\(0\)/);
+    // o transform prende a dica na linha: a linha em uso sobe, para a dica que abre para baixo não ficar atrás da seguinte
+    expect(kit).toMatch(/\.k-tabela__linha--clicavel:is\(:hover, :focus-within\)\s*\{[^}]*z-index:\s*1/);
+  });
+});

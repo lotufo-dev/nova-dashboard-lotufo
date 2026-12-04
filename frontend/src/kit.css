@@ -1332,7 +1332,10 @@
      --k-tabela-fio-ruim); --alerta (fundo âmbar-50, fio âmbar, --k-tabela-fio-alerta). Ganham do passar o mouse.
    Etapa: --concluida (já saiu da vez: tudo cinza-500); --cancelada (esmaecida e com o nome riscado). */
 .k-tabela__linha--sub > :first-child { padding-left: var(--k-espaco-12); }
-.k-tabela__linha--clicavel { position: relative; cursor: pointer; }
+/* o transform não move nada: no Safari, position: relative num <tr> não segura o ::after esticado, e a área de clique da
+   última linha cobria a tabela inteira (04/12/2026). Ele prende as dicas na linha; por isso a linha em uso sobe. */
+.k-tabela__linha--clicavel, .k-tabela__grupo--abre { position: relative; transform: translate(0); cursor: pointer; }
+.k-tabela__linha--clicavel:is(:hover, :focus-within) { z-index: 1; }
 .k-tabela__alvo::after { content: ""; position: absolute; inset: 0; }
 .k-tabela__linha--clicavel .k-tabela__acoes, .k-tabela__linha--clicavel .k-tabela__acima { position: relative; z-index: 1; }
 .k-tabela__linha--clicavel:hover, .k-tabela__linha--clicavel[data-estado~="passar"] { --k-tabela-fundo: var(--ta-cinza-50); }
@@ -1370,7 +1373,6 @@
 .k-tabela__grupo-nome { margin-right: var(--k-espaco-2); font-size: var(--ta-texto-12); line-height: 20px; font-weight: 600; color: var(--ta-cinza-700); text-transform: uppercase; }
 .k-tabela__grupo-nota { margin-left: var(--k-espaco-2); font-size: var(--ta-texto-12); line-height: 20px; font-weight: 400; color: var(--ta-cinza-500); }
 .k-tabela__grupo-linha2 { display: block; margin-top: 2px; font-size: var(--ta-texto-12); line-height: 16px; font-weight: 400; color: var(--ta-cinza-500); }
-.k-tabela__grupo--abre { position: relative; cursor: pointer; }
 .k-tabela__grupo--abre:hover, .k-tabela__grupo--abre[data-estado~="passar"] { --k-tabela-fundo: var(--ta-cinza-100); }
 .k-tabela__grupo--abre:is(:hover, [data-estado~="passar"]) :is(.k-tabela__grupo-nota, .k-tabela__grupo-linha2) { color: var(--ta-cinza-700); }
 .k-tabela__grupo-botao { display: inline-flex; align-items: flex-start; gap: var(--k-espaco-2); margin: 0; padding: 0; border: 0; background: none;
