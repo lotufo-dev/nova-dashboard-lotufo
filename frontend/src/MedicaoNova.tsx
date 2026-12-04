@@ -560,7 +560,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
               </Campo>
             )}
             <CampoCompetenciaKit id="nm-competencia" valor={s.competencia} erro={erros.competencia} desligado={desl || lendo}
-              aoMudar={c => { const [ini, fim] = c ? mesCivil(c) : ["", ""]; muda(c ? { competencia: c, inicio: ini, fim } : { competencia: "" }); }} />
+              aoMudar={c => { const [ini, fim] = c ? periodoSugerido(c, anterior?.periodo_fim) : ["", ""]; muda(c ? { competencia: c, inicio: ini, fim } : { competencia: "" }); }} />
           </div>
           <div className="k-form__grade k-form__grade--2">
             <div className="k-campo k-campo--data" data-estado={erros.periodo ? "erro" : avisosPeriodo.length ? "aviso" : undefined}>
@@ -719,6 +719,18 @@ function diaSeguinte(iso: string): string {
   const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
   const t = new Date(Date.UTC(a, m - 1, d + 1));
   return t.toISOString().slice(0, 10);
+}
+
+/** O periodo sugerido para a competencia, a regra de `medicao_planilhas.periodo_sugerido` (decisao B6, 03/12/2026):
+ *  ate' o fim do mes; do dia seguinte ao fim da anterior quando esse dia cai no mes anterior a' competencia ou dentro
+ *  dela (o periodo quebrado continua de onde parou); senao, do dia 1. Trocar a competencia na tela usa a mesma conta. */
+export function periodoSugerido(competencia: string, fimAnterior: string | null | undefined): [string, string] {
+  const [inicio, fim] = mesCivil(competencia);
+  if (!inicio || !fimAnterior || !DATA.test(fimAnterior.slice(0, 10))) return [inicio, fim];
+  const seguinte = diaSeguinte(fimAnterior);
+  const [a, m] = competencia.split("-").map(Number);
+  const mesAntes = new Date(Date.UTC(a, m - 2, 1)).toISOString().slice(0, 10);
+  return [mesAntes <= seguinte && seguinte <= fim ? seguinte : inicio, fim];
 }
 
 // ------------------------------------------------------------------------------------------- lancamento manual

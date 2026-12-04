@@ -294,6 +294,20 @@ describe("Nova medição no kit (#925)", () => {
     expect(window.location.pathname).toBe("/obras/7/medicoes");
   });
 
+  it("trocar a competência mantém o período sugerido: continua do fim da anterior quando cabe, senão do dia 1", async () => {
+    const quebrada = { ...ANTERIOR, periodo_fim: "2026-11-15" };
+    responder({ sug: { ...SUG, periodo_inicio: "2026-11-16", anterior: quebrada }, avisos: { ...AVISOS, anterior: quebrada } });
+    await abrir();
+    await formularioPronto();
+    const inicio = () => (document.getElementById("nm-inicio") as HTMLInputElement).value;
+    const fim = () => (document.getElementById("nm-fim") as HTMLInputElement).value;
+    expect([inicio(), fim()]).toEqual(["2026-11-16", "2026-11-30"]);
+    fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "12/2026" } });
+    expect([inicio(), fim()]).toEqual(["2026-11-16", "2026-12-31"]);      // o dia seguinte cai no mes anterior: continua
+    fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "02/2027" } });
+    expect([inicio(), fim()]).toEqual(["2027-02-01", "2027-02-28"]);      // longe da anterior: do dia 1
+  });
+
   it("prazo de execução vencido: o selo “Venceu há N dias”; primeira medição da obra", async () => {
     responder({ cab: { ...CAB, execucao_fim: "2026-11-01", dias_execucao: -33 }, sug: { ...SUG, numero: 1, numero_orgao: null, anterior: null, acumulado_anterior_centavos: 0 },
       avisos: { ...AVISOS, anterior: null, acumulado_anterior_centavos: 0 } });
