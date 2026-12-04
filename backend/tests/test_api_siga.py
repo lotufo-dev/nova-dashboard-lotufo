@@ -305,13 +305,17 @@ def test_formulario_sem_categoria_e_422(api, com_token):
     assert cl.get("/api/siga/processos", headers=_robo()).json() == []
 
 
-def test_codigo_ja_acompanhado_e_409_com_o_nome_existente(api, com_token):
+def test_codigo_ja_acompanhado_e_409_com_o_nome_e_o_id_existentes(api, com_token):
     cl, cid, _mid = api
-    assert cl.post("/api/siga/processos-avulsos", json={"link": LINK_SIGA, "categoria": "aditivos", "contrato_id": cid,
-                                                        "complemento": "de prazo"}).status_code == 200
+    r = cl.post("/api/siga/processos-avulsos", json={"link": LINK_SIGA, "categoria": "aditivos", "contrato_id": cid,
+                                                     "complemento": "de prazo"})
+    assert r.status_code == 200
+    pid = r.json()["id"]
     r = cl.post("/api/siga/processos-avulsos", json={"link": "AbCdEf1234", "categoria": "outros"})
     assert r.status_code == 409
-    assert r.json()["detail"] == "Este processo do SIGA já está sendo acompanhado: Obra MTPAR · Aditivo de prazo"
+    # com o id do existente: a janela leva a ele ("Abrir o processo")
+    assert r.json()["detail"] == {"mensagem": "Este processo do SIGA já está sendo acompanhado: "
+                                              "Obra MTPAR · Aditivo de prazo", "id": pid}
     assert [p["nome"] for p in cl.get("/api/siga/processos", headers=_robo()).json()] == ["Obra MTPAR · Aditivo de prazo"]
 
 
@@ -1001,3 +1005,153 @@ def test_protocolo_novo_aparece_em_avisos_so_para_quem_tem_ver_siga(api, monkeyp
         r = cl.get(rota)
         assert r.status_code == 200, rota
         assert [a for a in avisos_de(r.json()) if a["tipo"].startswith("siga_")] == [], rota
+
+
+# --- pagina do processo e o que a lista nova le (telas aprovadas, 04/12/2026) --------------------------------
+
+def _segunda_leitura(cl, movimentacoes, situacao="2º Volume - Aguardando Andamento [COFIN, [X]]"):
+    """Uma rodada depois da de `_processo_da_23`, so' com o processo da 23. As leituras anteriores ficam com o
+    `criado_em` de antes, como numa rodada da hora anterior (no teste tudo cai no mesmo segundo)."""
+    c = db.get_conn()
+    c.execute("UPDATE siga_leituras SET criado_em='2026-10-28 15:00:00'")
+    c.execute("UPDATE siga_movimentacoes SET criado_em='2026-10-28 15:00:00'")
+    c.commit(); c.close()
+    corpo = {"lido_em": "2026-10-28T11:30:00-04:00", "processos": [
+        {"codigo": "PRC2300", "numero": "MTPAR-PRO-2026/00023", "nome": "x", "situacao": situacao,
+         "movimentacoes": movimentacoes}]}
+    assert cl.post("/api/siga/leituras", json=corpo, headers=_robo()).status_code == 200
+
+
+def test_pagina_do_processo_traz_a_medicao_com_passo_acao_e_competencia(api, com_token):
+    cl, cid, mid = api
+    p = _processo_da_23(cl)
+    r = cl.get(f"/api/siga/processos/{p['id']}")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    # antes do vinculo: a proposta, com a competencia; nenhuma medicao ligada
+    assert d["processo"]["medicao_proposta"]["competencia"] == "2026-09" and d["processo"]["medicoes"] == []
+    assert d["processo"]["lido_em"] == "2026-10-28T15:00:00+00:00" and d["processo"]["novas"] == 0
+    assert d["lido_em"] == "2026-10-28T15:00:00+00:00" and d["atrasado"] is False and d["robo"]["estado"] == "parado"
+    assert cl.post(f"/api/siga/processos/{p['id']}/vinculo", json={"medicao_id": mid}).status_code == 200
+    (m,) = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]["medicoes"]
+    assert (m["id"], m["contrato_id"], m["titulo"], m["estado"], m["competencia"]) == (
+        mid, cid, "23ª Medição", "nota_emitida", "2026-09")
+    assert (m["passo"], m["passo_nome"], m["com_quem"], m["acao"], m["outros_processos"]) == (
+        5, "Envio da nota", "lotufo", "enviar_nota", [])
+    # a linha da pagina e' a mesma da lista
+    na_lista = next(x for x in cl.get("/api/siga").json()["processos"] if x["id"] == p["id"])
+    pagina = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]
+    assert {k: v for k, v in pagina.items() if k in na_lista} == na_lista
+
+
+def test_pagina_do_processo_que_nao_existe_e_404_com_quantos_a_lista_acompanha(api, com_token):
+    cl, _cid, _mid = api
+    _processo_da_23(cl)
+    r = cl.get("/api/siga/processos/9999")
+    assert r.status_code == 404
+    assert r.json()["detail"] == {"mensagem": "Processo do SIGA não encontrado", "acompanhados": 1}
+
+
+def test_diretoria_le_a_pagina_do_processo_sem_pedir_leitura(api, com_token, monkeypatch):
+    cl, _cid, _mid = api
+    monkeypatch.setenv("DASH_SIGA_TAREFA", "Monitor SIGA")
+    p = _processo_da_23(cl)
+    assert cl.get(f"/api/siga/processos/{p['id']}").json()["pode_atualizar"] is True
+    _diretoria(cl)
+    r = cl.get(f"/api/siga/processos/{p['id']}")
+    assert r.status_code == 200 and r.json()["pode_atualizar"] is False
+
+
+def test_perfil_sem_ver_siga_nao_le_a_pagina_nem_as_rotas_novas(api, com_token, monkeypatch):
+    cl, cid, _mid = api
+    p = _processo_da_23(cl)
+    monkeypatch.setitem(permissoes.PERFIS, "admin", permissoes.PERFIS["admin"] - {permissoes.VER_SIGA})
+    for rota in (f"/api/siga/processos/{p['id']}", f"/api/siga/obras/{cid}/medicoes", "/api/siga/a-conferir"):
+        assert cl.get(rota).status_code == 403, rota
+
+
+def test_movimentacao_nova_da_ultima_leitura_marca_o_processo_e_o_resumo(api, com_token):
+    cl, _cid, _mid = api
+    cl.post("/api/siga/leituras", json=CORPO, headers=_robo())          # o Alfa e o Beta, na primeira rodada
+    p = _processo_da_23(cl)
+    antes = cl.get("/api/siga").json()
+    # a primeira leitura traz tudo e nada e' "nova"
+    assert not any(m["nova"] for x in antes["processos"] for m in x["movimentacoes"])
+    assert antes["resumo_leitura"]["andaram"] == 0
+    nova = {"data": "28/10/2026 09:00:00", "evento": "Transferência", "cad_lotacao": "COFIN/ORGAO",
+            "cad_pessoa": "Fulano", "at_lotacao": "GABIN/ORGAO", "at_pessoa": ""}
+    _segunda_leitura(cl, [*CORPO["processos"][0]["movimentacoes"], nova])
+    d = cl.get("/api/siga").json()
+    da_23 = next(x for x in d["processos"] if x["id"] == p["id"])
+    assert da_23["andou_na_ultima_leitura"] is True and da_23["lido_em"] == "2026-10-28T15:30:00+00:00"
+    assert [m["nova"] for m in da_23["movimentacoes"]] == [True, False, False]
+    assert not any(x["andou_na_ultima_leitura"] for x in d["processos"] if x["id"] != p["id"])
+    assert d["resumo_leitura"] == {"lido_em": "2026-10-28T15:30:00+00:00", "andaram": 1}
+    assert cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]["novas"] == 1
+
+
+def test_so_marcacao_nova_nao_conta_como_movimentado(api, com_token):
+    cl, _cid, _mid = api
+    p = _processo_da_23(cl)
+    marcacao = {"data": "28/10/2026 09:00:00", "evento": "Marcação", "cad_lotacao": "COFIN/ORGAO",
+                "cad_pessoa": "Fulano", "at_lotacao": "COFIN/ORGAO", "at_pessoa": "Fulano"}
+    _segunda_leitura(cl, [*CORPO["processos"][0]["movimentacoes"], marcacao])
+    d = cl.get("/api/siga").json()
+    da_23 = next(x for x in d["processos"] if x["id"] == p["id"])
+    assert da_23["movimentacoes"][0]["nova"] is True and da_23["andou_na_ultima_leitura"] is False
+    assert d["resumo_leitura"]["andaram"] == 0
+
+
+def test_medicoes_da_obra_tem_competencia_e_o_processo_vivo_ja_ligado(api, com_token):
+    cl, cid, mid = api
+    c = db.get_conn()
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+              "VALUES (?, 22, 'execucao', '2026-08', 'recebida', 1000000)", (cid,))
+    recebida = c.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    c.commit(); c.close()
+    lista = cl.get(f"/api/siga/obras/{cid}/medicoes").json()
+    # a recebida nao se oferece; a 23 (nota emitida) sim, com a competencia e sem processo ainda
+    assert lista == [{"id": mid, "titulo": "23ª Medição", "competencia": "2026-09", "estado": "nota_emitida",
+                      "processos": []}]
+    p = _processo_da_23(cl)
+    assert cl.post(f"/api/siga/processos/{p['id']}/vinculo", json={"medicao_id": mid}).status_code == 200
+    (m,) = cl.get(f"/api/siga/obras/{cid}/medicoes").json()
+    assert m["processos"] == [{"id": p["id"], "numero": "MTPAR-PRO-2026/00023"}]
+    # pedido pelo proprio processo, o vinculo dele nao conta como "outro processo"
+    (m,) = cl.get(f"/api/siga/obras/{cid}/medicoes", params={"processo": p["id"]}).json()
+    assert m["processos"] == []
+    # a ligada ao processo entra mesmo recebida
+    assert cl.post(f"/api/siga/processos/{p['id']}/vinculo", json={"medicao_id": recebida}).status_code == 200
+    ids = [x["id"] for x in cl.get(f"/api/siga/obras/{cid}/medicoes", params={"processo": p["id"]}).json()]
+    assert ids == [mid, recebida]
+    assert cl.get("/api/siga/obras/9999/medicoes").status_code == 404
+    assert cl.get(f"/api/siga/obras/{cid}/medicoes", params={"processo": 9999}).status_code == 404
+
+
+def test_processos_a_conferir_sao_os_de_medicoes_sem_medicao(api, com_token):
+    cl, _cid, mid = api
+    cl.post("/api/siga/leituras", json=CORPO, headers=_robo())          # Alfa e Beta: Outros, nao entram
+    p = _processo_da_23(cl)
+    (a,) = cl.get("/api/siga/a-conferir").json()
+    assert (a["id"], a["medicao_proposta"]["id"], a["categoria_sugerida"], a["o_que_e"]) == (
+        p["id"], mid, True, "23ª Medição")         # em Medicoes pela sugestao do nome
+    assert cl.post(f"/api/siga/processos/{p['id']}/vinculo", json={"medicao_id": mid}).status_code == 200
+    assert cl.get("/api/siga/a-conferir").json() == []
+    c = db.get_conn()
+    try:
+        assert siga.processos_a_conferir(c) == []
+    finally:
+        c.close()
+    _diretoria(cl)
+    assert cl.get("/api/siga/a-conferir").status_code == 200
+
+
+def test_pagina_do_processo_arquivado_diz_que_a_medicao_pede_o_protocolo_novo(api, com_token):
+    cl, _cid, mid = api
+    p = _processo_da_23(cl)
+    assert cl.post(f"/api/siga/processos/{p['id']}/vinculo", json={"medicao_id": mid}).status_code == 200
+    assert cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]["protocolo_novo_pendente"] is False
+    _segunda_leitura(cl, CORPO["processos"][0]["movimentacoes"], situacao="2º Volume - Arquivado [PROTOC, [X]]")
+    d = cl.get(f"/api/siga/processos/{p['id']}").json()["processo"]
+    assert d["encerrado"] == "arquivado" and d["protocolo_novo_pendente"] is True
+    assert d["andou_na_ultima_leitura"] is False
