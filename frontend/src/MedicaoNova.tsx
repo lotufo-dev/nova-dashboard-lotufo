@@ -98,8 +98,9 @@ function CampoArquivo({ id, rotulo, tipos, aceita, arquivo, aoEscolher, erro, de
 function CampoCompetenciaKit({ id, valor, aoMudar, erro, desligado, rotulo = "Competência" }: {
   id: string; valor: string; aoMudar: (v: string) => void; erro?: string; desligado?: boolean; rotulo?: string;
 }) {
-  const [texto, setTexto] = useState(competenciaParaTela(valor));
-  useEffect(() => { if (competenciaDaTela(texto) !== valor) setTexto(competenciaParaTela(valor)); }, [valor]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [digitado, setTexto] = useState(competenciaParaTela(valor));
+  // o valor que mudou por fora (a sugestao, a troca do tipo) vale na mesma pintura; o digitado pela metade fica
+  const texto = competenciaDaTela(digitado) === valor ? digitado : competenciaParaTela(valor);
   return (
     <Campo rotulo={rotulo} variante="competencia" icone="calendario" erro={erro}>
       <input id={id} name="competencia" inputMode="numeric" placeholder="MM/AAAA…" maxLength={7} autoComplete="off" spellCheck={false} value={texto}
