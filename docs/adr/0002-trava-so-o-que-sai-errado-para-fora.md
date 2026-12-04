@@ -12,3 +12,8 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
 - No envio da nota ao órgão (decisão do dono de 01/12/2026, issue #925), o documento faltando segue só com
   justificativa escrita: o botão de envio diz o que falta e a saída é "Enviar sem ela, com justificativa". Não é
   trava, porque a saída existe; a confirmação da lista sozinha, que valia desde a #213, deixou de bastar ali.
+- A validade que a trava do pacote confere pode vir da correção da pessoa na janela do anexo (decisão do dono de
+  03/12/2026, tela Documentos): "Corrigir" manda o digitado com `corrigido=1`, que passa pelas mesmas conferências da
+  digitação (CNPJ no texto do PDF, datas plausíveis, natureza), grava com leitura manual e deixa na auditoria o que foi
+  lido e o que foi corrigido (`certidao.correcao_manual`). Certidão positiva e CNPJ fora do cadastro continuam
+  recusados: corrigir não passa por cima deles.

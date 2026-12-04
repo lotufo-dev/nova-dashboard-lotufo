@@ -64,6 +64,30 @@ não os repete.
 - **A letra-base das telas refeitas antes do kit continua 16/1.5** (`ta-casca.css`): o `.k-pagina` (14/20) ganharia na
   raiz. A tela refeita no kit, com raiz `k-`, fica com a base do kit.
 - **O que a moldura usa e o kit não desenha** fica em `moldura.css`, com prefixo `moldura-`.
+- **Na tela refeita no kit, use as peças React do kit** (`pecasKit.tsx`, `mensagemFlutuante.tsx`, `emitirCertidao.tsx`,
+  `JanelaAnexo.tsx`), não as antigas (`pecasTa.tsx`, `Janela.tsx`, `Selo.tsx`, `Falha.tsx`, `Contador.tsx`), que ficam nas
+  telas que ainda as usam até cada uma ser refeita. Peça que falta nasce em `pecasKit.tsx`, com o HTML do catálogo e só
+  classes `k-`, e com teste de comportamento e de acessibilidade em `pecasKit.test.tsx`.
+
+| Para… | Use |
+|---|---|
+| formulário curto, confirmação ou registro sem sair da página | `Janela` (`<dialog>` com `showModal`: foco preso, Esc fecha, o foco volta a quem abriu; `presa` sem X nem Esc; larguras `estreita`, `media`, `larga`, `tela-cheia`; `formulario` com corpo que rola). Vai por portal para a casca, fora da ilha `.ta-legado`. Não fecha no clique fora |
+| completar o que está na tela (valor cheio, régua de um selo, destino de uma seta) | `Dica` em volta do gatilho; o ⓘ ao lado de um rótulo é `DicaIcone` ("Sobre …") |
+| filtro aplicado que a pessoa tira | `Ficha` dentro de `Fichas` (o "Limpar filtros" aparece com mais de uma) |
+| filtro que liga e desliga, com contagem | `Chip` dentro de `Chips` |
+| situação de uma linha | `Selo` com `tom` (`bom`, `ruim`, `alerta`, `info`, `neutro`; o glifo vem com o tom); `acao` só no farol de obra; `pequeno` na tabela; `aoClicar` no selo que filtra |
+| quantidade ao lado de um título ou de uma aba | `Contador`, com `rotulo` para o leitor de tela |
+| alto da página (caminho, título, apoio, ações e abas) | `CabecaPagina` com `Abas` (links com `para`, ou abas de verdade com `aoEscolher`); substitui o `Caminho` e as abas provisórias |
+| número do alto da página | `CartaoNumero`; vários lado a lado em `Numeros`; `aoClicar` faz a porta |
+| as exceções de uma linha ou de uma página | `MaisAcoes` ("Mais ações ▾" ou o ⋯ com `soIcone`) |
+| lista de valores | `Tabela` com `LinhaGrupo` e `LinhaVazia` |
+| lista sem item | `Vazio` (`filtro` traz "Limpar filtros") |
+| a leitura de um bloco falhou | `Falha` do kit, com `aoTentar` ("Tentar novamente") |
+| bloco que ainda não chegou | `Carregando` (espera de 300 ms) ou `Esqueleto` solto |
+| aviso de estado (não falha) | `Aviso` |
+| confirmar um ato, com Desfazer quando houver volta | `useMensagem()` (`mensagemFlutuante.tsx`): 6 s; com `desfazer`, 15 s contando no botão. O provedor está na `Moldura`. Erro nunca vai nela |
+| emitir uma certidão no site do emissor | `BotaoEmitir` (`emitirCertidao.tsx`): abre o site em outra aba e copia o CNPJ, com a mensagem |
+| anexar PDF de certidão ou da folha do DP, de qualquer tela | `JanelaAnexo`, com `empresaPadrao` e `tipoPedido` quando a tela já sabe a empresa e o documento; `ref.escolher()` abre a escolha (ou reabre a fila pendente) e `ref.receber(arquivos)` recebe o que foi arrastado |
 
 ## Moldura
 

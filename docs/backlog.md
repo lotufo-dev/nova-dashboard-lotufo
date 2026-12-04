@@ -7,6 +7,10 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-04 janela do anexo (`JanelaAnexo.tsx`), Corrigir da folha do DP: grava pela rota da regularidade (`/api/documentos/regularidades`, que confere a competência impressa), sem o par lido e corrigido na auditoria que a certidão tem (`certidao.correcao_manual`). Levar o `corrigido=1` também para a regularidade, se a correção dela passar a acontecer.
+- 2026-12-04 janela do anexo, a frase "Fora de A renovar agora e da cobrança de amanhã." do protótipo, depois de salvar a certidão que estava a renovar, não entrou: o servidor não diz na resposta se a certidão saiu da fila. Entra com a tela Documentos no kit (frente 5).
+- 2026-12-04 mensagem flutuante (`mensagemFlutuante.tsx`) com uma `Janela` aberta: a pilha fica atrás do véu da `<dialog>` modal (a camada de cima é da janela). Hoje nenhuma janela dispara mensagem com ela aberta; quando uma disparar, levar a pilha para dentro da janela ou abrir a pilha como popover.
+- 2026-12-04 página da empresa em Documentos: a área tracejada de arrastar continua no desenho antigo (`doc-zona`), agora abrindo a janela do anexo. Sai com a tela Documentos no kit (frente 5).
 - 2026-12-03 moldura do kit (`docs/adr/0021`): sem deploy até as 14 telas aprovadas estarem no sistema (decisão do dono, "esperar as telas"). Próximo marco: Entrar e Início. Apagar esta linha no deploy que levar as telas.
 - 2026-12-03 moldura do kit (`docs/adr/0021`), estados do sino que esperam o servidor guardar a falha: "Protocolo não enviado: recusado pela conta Microsoft", "Cobrança de certidões: N e-mails não enviados" e a conta Microsoft que "precisa reconectar" (hoje o sino só sabe "desconectada"). Cada um entra em `sino.py` quando a falha tiver registro próprio.
 - 2026-12-03 moldura do kit, servidor: conferir a conta Microsoft ao abrir a moldura (hoje o ponto do avatar lê `/api/correio/status`, que diz só configurado e conectado) e ler as respostas do órgão a cada 15 minutos no servidor, em vez de a tela de quem envia disparar a leitura a cada 5.
