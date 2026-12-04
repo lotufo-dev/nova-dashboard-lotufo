@@ -167,6 +167,19 @@ describe("Administração > Monitoramento", () => {
     expect(document.body.textContent).not.toMatch(/Cópia do dono/);
   });
 
+  it("a cópia presa mostra os dois assuntos a procurar nos Enviados (o de antes da troca de nome)", async () => {
+    const presa = { mensagem: "reservado", reservado_em: AGORA, reservado_por_nome: "Administração", liberavel_a_partir_de: null,
+                    tabela: "copia_dono_envios", id: 4, parte: 2, partes: 3,
+                    assunto: "Dashboard Lotufo: cópia de segurança por e-mail de 29/10/2026 (parte 2 de 3)",
+                    assunto_antigo: "Dashboard Lotufo: cópia cifrada de 29/10/2026 (parte 2 de 3)" };
+    servir({ "/api/admin/monitoramento": monitoramento({ copia_email: { nivel: "atencao", estado: "presa", selo: "Atenção", tom: "alerta", presa } }) });
+    abrir("monitoramento");
+    fireEvent.click(await screen.findByRole("button", { name: "Liberar envio" }));
+    const janela = screen.getByRole("dialog", { name: /Liberar envio/ });
+    expect(janela.textContent).toContain("“Dashboard Lotufo: cópia de segurança por e-mail de 29/10/2026 (parte 2 de 3)”");
+    expect(janela.textContent).toContain("ou, se a cópia saiu antes da troca de nome, “Dashboard Lotufo: cópia cifrada de 29/10/2026 (parte 2 de 3)”");
+  });
+
   it("a leitura que falhou vira o cartão de erro, sem derrubar a aba", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ radar: { nivel: "erro", estado: "erro", selo: "Não conferido", tom: "neutro",
                                                                   erro: "tabela ausente" } }) });
@@ -383,6 +396,14 @@ describe("Administração > Envios", () => {
     expect(janela.textContent).toContain("protocolo@exemplo.com.br, fiscal@exemplo.com.br");
     expect(janela.textContent).toMatch(/nota\.pdf · 2\sKB/);
     expect(within(janela).getByRole("link", { name: "Medição 3" }).getAttribute("href")).toBe("/obras/7/medicoes/70#passo-5");
+  });
+
+  it("o e-mail de teste redirecionado diz para onde foi, na linha e nos detalhes", async () => {
+    servir({ "/api/admin/envios": { ...resposta, envios: [envio("e1", { teste: "teste, foi para teste@exemplo.com.br" })] } });
+    abrir("envios");
+    const linha = (await screen.findByText("teste, foi para teste@exemplo.com.br")).closest("tr")!;
+    fireEvent.click(linha);
+    expect(screen.getByRole("dialog", { name: "Detalhes do envio" }).textContent).toContain("teste, foi para teste@exemplo.com.br");
   });
 
   it("sem resultado no período: o convite a ver todo o período", async () => {

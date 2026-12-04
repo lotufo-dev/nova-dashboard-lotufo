@@ -57,7 +57,8 @@ export type AlertaSeguranca = { nivel: "critico" | "atencao"; mensagem: string; 
 /** A reserva presa da copia por e-mail (`copia_dono_envio.reserva_presa`): o que a liberacao precisa. */
 export type ReservaPresa = { mensagem: string; reservado_em: string | null; reservado_por_nome: string | null;
                              liberavel_a_partir_de: string | null; tabela: string; id: number; parte: number | null;
-                             partes: number | null; assunto: string | null };
+                             partes: number | null; assunto: string | null;
+                             assunto_antigo?: string | null };
 
 /** Um servico como `monitoramento.situacao` o manda: a situacao (nivel, selo, tom, a frase da faixa) e os dados do
  *  cartao dele (cada servico traz os seus; os outros campos vem ausentes). */
@@ -492,6 +493,8 @@ export type Envio = {
   conta: string | null; para: string[]; copia: string[]; cco: string[]; assunto: string | null;
   lista_anexos: { nome: string; tamanho: number | null }[]; anexos: number; contrato_id: number | null; obra: string | null;
   obra_numero: string | null; medicoes: MedicaoDoEnvio[];
+  // o e-mail de teste que nao foi a quem esta' em `para` ("teste, foi para <endereco>")
+  teste?: string | null;
   // a cobranca de certidoes conta uma vez por rodada
   rodada?: boolean; certidoes?: number; empresas?: { empresa: string; certidoes: string[] }[];
   // a copia por e-mail junta as partes

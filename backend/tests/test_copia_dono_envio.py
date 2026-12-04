@@ -652,6 +652,8 @@ def test_saude_oferece_a_liberacao_da_reserva_presa_de_copia_anterior(api, tmp_p
     assert (d["codigo"], d["tabela"], d["id"], d["parte"], d["partes"]) == (
         "ENVIO_RESERVADO", "copia_dono_envios", rid, 2, 3)
     assert d["assunto"] == "Dashboard Lotufo: cópia de segurança por e-mail de 29/10/2026 (parte 2 de 3)"
+    # a parte presa de uma rodada de antes da troca de nome saiu com o assunto antigo: os dois vao para a procura
+    assert d["assunto_antigo"] == "Dashboard Lotufo: cópia cifrada de 29/10/2026 (parte 2 de 3)"
     assert d["liberavel_a_partir_de"] and d["reservado_por_nome"]
     r = api.post("/api/envios/liberar", json={"tabela": "copia_dono_envios", "id": rid,
                                               "justificativa": "conferi os Enviados e não saiu", "conferi_enviados": True})

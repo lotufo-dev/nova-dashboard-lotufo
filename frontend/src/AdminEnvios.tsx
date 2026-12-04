@@ -47,7 +47,8 @@ function Para({ e }: { e: Envio }) {
   if (e.meio === "externo") return <span className="k-tabela__curta">{[e.meio_externo, e.numero_protocolo].filter(Boolean).join(" · ") || "registrado"}</span>;
   if (e.tipo === "certidao" && e.rodada) return <>{`${e.certidoes ?? 0} certidões`}</>;
   if (!e.para.length) return <Traco />;
-  return <><span className="ad-corta" title={e.para.join(", ")}>{e.para[0]}</span>{e.para.length > 1 && <Sub>{`e mais ${e.para.length - 1}`}</Sub>}</>;
+  return <><span className="ad-corta" title={e.para.join(", ")}>{e.para[0]}</span>{e.para.length > 1 && <Sub>{`e mais ${e.para.length - 1}`}</Sub>}
+    {e.teste && <Sub><SeloP tom="alerta">{e.teste}</SeloP></Sub>}</>;
 }
 
 function JanelaEnvio({ e, nomeTipo, ir, aoFechar }: { e: Envio; nomeTipo: string; ir: Ir; aoFechar: () => void }) {
@@ -71,7 +72,8 @@ function JanelaEnvio({ e, nomeTipo, ir, aoFechar }: { e: Envio; nomeTipo: string
              ["Empresas", (e.empresas ?? []).length ? <>{(e.empresas ?? []).map((x, i) => <Fragment key={i}>{i > 0 && <br />}<strong className="k-texto--forte">{x.empresa}</strong>: {x.certidoes.join(", ")}</Fragment>)}</> : "—"],
              ["Para", lista(e.para)], ["Assunto", e.assunto ?? "—"]];
   } else {
-    itens = [["Tipo", nomeTipo], ["Meio", "Pelo sistema"], ["Data e hora", quando(e)], ["Conta", e.conta ?? "—"], ["Para", lista(e.para)],
+    itens = [["Tipo", nomeTipo], ["Meio", "Pelo sistema"], ["Data e hora", quando(e)], ["Conta", e.conta ?? "—"],
+             ["Para", e.teste ? <>{lista(e.para)} <SeloP tom="alerta">{e.teste}</SeloP></> : lista(e.para)],
              ["Cópia", lista(e.copia)], ["Cco", lista(e.cco)], ["Assunto", e.assunto ?? "—"], ["Anexos", anexos], ["Obra e medição", obraMed]];
     if (e.tipo === "dono" && e.partes) itens.push(["Partes enviadas", `${e.partes_enviadas ?? 0} de ${e.partes}`]);
     if (e.alerta) itens.push(["Alerta", e.alerta]);

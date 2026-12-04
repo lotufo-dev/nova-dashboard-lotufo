@@ -466,7 +466,8 @@ function JanelaLiberar({ s, aoFechar, aoLiberar }: { s: Servico; aoFechar: () =>
         <button type="button" className="k-botao k-botao--cheio" aria-busy={gravando || undefined} aria-disabled={gravando || !pronto || undefined}
           onClick={() => { if (!gravando && pronto) void liberar(); }}>{gravando ? "Liberando…" : "Liberar envio"}</button></>}>
       <Aviso tom="alerta" linha>Liberar apenas remove a reserva: nenhum e-mail é enviado. Confira antes se a parte realmente não foi enviada.</Aviso>
-      {p.assunto && <p className="k-texto">Procure nos Enviados o assunto “{p.assunto}”.</p>}
+      {p.assunto && <p className="k-texto">Procure nos Enviados o assunto “{p.assunto}”{p.assunto_antigo && p.assunto_antigo !== p.assunto
+        ? <> ou, se a cópia saiu antes da troca de nome, “{p.assunto_antigo}”</> : null}.</p>}
       {p.liberavel_a_partir_de && <p className="k-apoio k-apoio--pequeno">Só pode ser liberado a partir de {hoje(p.liberavel_a_partir_de)}.</p>}
       <div className="k-campo k-campo--area">
         <label className="k-campo__rotulo" htmlFor="ad-lib-just">Justificativa</label>

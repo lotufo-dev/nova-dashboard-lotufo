@@ -91,6 +91,17 @@ def _do_sistema(conn, desde: str | None, obras: _Obras) -> list[dict]:
         f"SELECT envio_id, tipo FROM alertas_seguranca_envios WHERE envio_id IN ({marca})", ids)}
     partes = {r["envio_id"]: dict(r) for r in conn.execute(
         f"SELECT envio_id, arquivo, rodada, parte, partes FROM copia_dono_envios WHERE envio_id IN ({marca})", ids)}
+    # o e-mail de teste (DASH_EMAIL_TESTE) nao foi a quem esta' em `para`: so' a auditoria `correio.envio` guarda para
+    # onde ele foi de verdade (`correio.registrar_envio`)
+    redirecionado: dict[int, str] = {}
+    for r in conn.execute(f"SELECT entidade_id, depois FROM audit_log WHERE acao='correio.envio' AND entidade='envio' "
+                          f"AND entidade_id IN ({marca}) AND depois LIKE '%redirecionado_para%'", [str(i) for i in ids]):
+        try:
+            destino = (json.loads(r["depois"]) or {}).get("redirecionado_para")
+        except (TypeError, ValueError):
+            continue
+        if destino:
+            redirecionado[int(r["entidade_id"])] = str(destino)
 
     out, copias = [], {}
     for r in linhas:
@@ -102,6 +113,8 @@ def _do_sistema(conn, desde: str | None, obras: _Obras) -> list[dict]:
              "remetente": r["remetente"], "para": _lista(r["para"]), "copia": _lista(r["copia"]), "cco": _lista(r["cco"]),
              "assunto": r["assunto"], "lista_anexos": anexos.get(r["id"], []), "anexos": len(anexos.get(r["id"], [])),
              **obras.campos(cid), "medicoes": [{**m, **obras.campos(m["contrato_id"])} for m in ms]}
+        if r["id"] in redirecionado:
+            e["teste"] = f"teste, foi para {redirecionado[r['id']]}"
         if grupo == "alerta" and r["id"] in alerta:
             e["alerta"] = _ALERTA.get(alerta[r["id"]], alerta[r["id"]])
         if grupo == "certidao":

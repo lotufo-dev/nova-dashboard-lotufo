@@ -63,6 +63,20 @@ def test_envios_pelo_sistema_com_obra_medicao_anexos_e_tipo_da_tela(conn, base):
     assert [x["tipo"] for x in registro_envios.listar(conn, "7")["envios"]] == ["espelho", "outro"]
 
 
+def test_email_de_teste_redirecionado_diz_para_onde_foi(conn, base):
+    """O e-mail de teste (DASH_EMAIL_TESTE) nao foi a quem esta' em `para`: a linha diz para onde foi, lido da
+    auditoria `correio.envio`."""
+    from app import correio
+    teste = correio.registrar_envio(conn, base["uid"], "espelho", "eng@exemplo.com.br", ["fiscal@exemplo.com.br"], [],
+                                    "Espelho", None, [], redirecionado_para="teste@exemplo.com.br")
+    normal = correio.registrar_envio(conn, base["uid"], "espelho", "eng@exemplo.com.br", ["fiscal@exemplo.com.br"], [],
+                                     "Espelho", None, [])
+    por_id = {e["envio_id"]: e for e in registro_envios.listar(conn)["envios"]}
+    assert por_id[teste]["teste"] == "teste, foi para teste@exemplo.com.br"
+    assert por_id[teste]["para"] == ["fiscal@exemplo.com.br"]
+    assert "teste" not in por_id[normal]
+
+
 def test_cobranca_conta_uma_vez_por_rodada_e_copia_junta_as_partes(conn, base):
     hoje = tempo.hoje_local()
     with db.mutacao(conn):

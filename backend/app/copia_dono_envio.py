@@ -134,9 +134,14 @@ def _tamanho(n: int) -> str:
     return f"{n / 1024 / 1024:.1f}".replace(".", ",") + f" MB ({em_bytes})"
 
 
-def assunto(gerada: datetime.datetime, parte: int, partes: int) -> str:
-    base = f"Dashboard Lotufo: {NOME.lower()} de {gerada:%d/%m/%Y}"
+def assunto(gerada: datetime.datetime, parte: int, partes: int, nome: str | None = None) -> str:
+    base = f"Dashboard Lotufo: {(nome or NOME).lower()} de {gerada:%d/%m/%Y}"
     return base if partes == 1 else f"{base} (parte {parte} de {partes})"
+
+
+# o nome do assunto antes da troca para "Copia de seguranca por e-mail" (docs/adr/0026, decisao 5): a parte presa de
+# uma rodada de antes saiu com ele, e e' ele que esta' nos Enviados
+NOME_ANTIGO = "Cópia cifrada"
 
 
 def corpo(nome: str, gerada: datetime.datetime, tamanho: int, sha: str, parte: int, partes: int) -> str:
@@ -221,7 +226,9 @@ def _detalhe_presa(conn, presa) -> dict:
     gerada = _carimbo(presa["arquivo"])             # o arquivo pode ja' ter sido apagado: so' o nome
     recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"])
     return recusa.detalhe() | {"tabela": TABELA, "id": presa["id"], "parte": presa["parte"], "partes": presa["partes"],
-                               "assunto": assunto(gerada, presa["parte"], presa["partes"]) if gerada else None}
+                               "assunto": assunto(gerada, presa["parte"], presa["partes"]) if gerada else None,
+                               "assunto_antigo": (assunto(gerada, presa["parte"], presa["partes"], NOME_ANTIGO)
+                                                  if gerada else None)}
 
 
 def _auditar_reenvio(conn, quem: dict, arquivo: Path, depois: dict) -> bool:
