@@ -230,6 +230,18 @@ def redefinir_senha(conn: sqlite3.Connection, admin_id: int | None, usuario_id: 
         conn.execute("DELETE FROM sessoes WHERE usuario_id=?", (usuario_id,))
         auditoria.registrar(conn, admin_id, "usuario.senha_redefinida", "usuario", str(usuario_id))
 
+class ContaSuspensa(ValueError):
+    """A troca da propria senha encontrou a conta bloqueada pelos erros da senha atual (o mesmo bloqueio do login)."""
+
+    def __init__(self):
+        super().__init__("Conta temporariamente suspensa.")
+
+
+def conta_suspensa(conn: sqlite3.Connection, usuario_id: int) -> bool:
+    ate = conn.execute("SELECT bloqueado_ate FROM usuarios WHERE id=?", (usuario_id,)).fetchone()
+    return bool(ate and ate["bloqueado_ate"] and datetime.fromisoformat(ate["bloqueado_ate"]) > _agora())
+
+
 def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: str, token_atual: str) -> None:
     """O proprio usuario troca a senha. A atual passa pelo MESMO verificador do login (`autenticar`):
     errar aqui conta para o bloqueio, senao uma sessao roubada viraria um chute de senha sem limite.
@@ -242,6 +254,10 @@ def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: st
     # gravar por cima: exige a sessao ainda viva e o hash ainda igual ao observado.
     observado = conn.execute("SELECT senha_hash FROM usuarios WHERE id=?", (usuario_id,)).fetchone()
     if autenticar(conn, _usuario(conn, usuario_id)["email"], atual) is None:
+        # Minha conta, decisao 6 do dono (03/12/2026): a conta suspensa (5 erros, 15 minutos, o bloqueio do login) diz
+        # so' isso; de 1 a 4 erros, "nao confere". A sessao aberta continua.
+        if conta_suspensa(conn, usuario_id):
+            raise ContaSuspensa()
         raise ValueError("Senha atual não confere")
     senha_hash = _ph.hash(nova)
     with db.mutacao(conn):

@@ -37,8 +37,9 @@ export const AREAS: readonly Area[] = [
   // Licitacoes (#908): a Triagem e' a pagina padrao da area ("/licitacoes")
   { id: "licitacoes", rotulo: "Licitações", paginas: ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"] },
   { id: "documentos", rotulo: "Documentos", paginas: ["certidoes", "regularidade", "garantias"] },
-  // "Sistema", o grupo do menu da moldura (a Administracao, refeita, escreve "Sistema › Administração" no cabecalho dela)
-  { id: "sistema", rotulo: "Sistema", paginas: ["ancoras-docusign", "conta"] },
+  // "Sistema", o grupo do menu da moldura. A Administracao e Minha conta (04/12/2026) foram refeitas no kit e escrevem o
+  // proprio cabecalho; Minha conta abre pelo menu do avatar e nao tem caminho no alto
+  { id: "sistema", rotulo: "Sistema", paginas: ["ancoras-docusign"] },
 ];
 
 // O RECORTE de cada perfil, o mesmo de antes do menu em areas: nenhuma permissao mudou com ele (#814).

@@ -678,6 +678,20 @@ def test_responsavel_tecnico_no_geral(tmp_path):
         assert campo in "\n".join(_erros(raiz))
 
 
+def test_rede_do_escritorio_no_geral(tmp_path):
+    # Minha conta, coluna Local (decisao 7 do dono, 03/12/2026): faixas de rede, opcionais; a real so' no privado
+    raiz = _escrever(tmp_path)
+    base = {"faturamento": {"para": ["f@exemplo.com.br"], "assunto": "{medicao} {obra}", "corpo": "x"}}
+    (raiz / "geral.yaml").write_text(yaml.safe_dump(base), "utf-8")
+    assert "rede_escritorio" not in ca.preparar(raiz)["geral"]
+    (raiz / "geral.yaml").write_text(yaml.safe_dump({**base, "rede_escritorio": [" 172.16.10.7/24 ", "192.168.77.0/24"]}), "utf-8")
+    assert ca.preparar(raiz)["geral"]["rede_escritorio"] == ["172.16.10.0/24", "192.168.77.0/24"]
+    for invalido, trecho in ((["172.16.10.0/24", "nao-e-faixa"], "faixa inválida"), ("172.16.10.0/24", "use uma lista"),
+                             ([], "use uma lista")):
+        (raiz / "geral.yaml").write_text(yaml.safe_dump({**base, "rede_escritorio": invalido}), "utf-8")
+        assert trecho in "\n".join(_erros(raiz))
+
+
 def test_alertas_seguranca_no_geral(tmp_path):
     # issue #424: quem recebe os alertas de seguranca e o resumo diario e o login de quem os envia
     raiz = _escrever(tmp_path)

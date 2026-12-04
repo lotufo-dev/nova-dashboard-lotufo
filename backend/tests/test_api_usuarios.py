@@ -425,7 +425,9 @@ def test_minha_conta_mostra_so_os_proprios_acessos(client_admin):
     _entrar(client_admin, NOVO["email"], NOVO["senha"])
     r = client_admin.get("/api/auth/acessos")
     assert r.status_code == 200, r.text
-    assert [(a["sucesso"], a["origem"]) for a in r.json()] == [(True, "testclient"), (False, "10.0.0.41")]
+    # decisao 7 do dono (03/12/2026): Minha conta mostra so' o local; o endereco fica na administracao
+    assert [(a["sucesso"], a["local"]) for a in r.json()] == [(True, "fora"), (False, "fora")]
+    assert all("origem" not in a for a in r.json())
 
 def test_minha_conta_sem_sessao_401(client):
     assert client.get("/api/auth/acessos").status_code == 401

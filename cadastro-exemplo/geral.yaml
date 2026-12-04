@@ -39,3 +39,6 @@ qdop:
 responsavel_tecnico:
   nome: Responsável Técnico
   email: responsavel@exemplo.com.br
+# Faixas de endereço da rede do escritório (Minha conta › Últimos acessos: "Escritório" ou "Fora do escritório").
+# Opcional. Aqui, uma faixa fictícia de rede privada; a real fica só no cadastro privado.
+rede_escritorio: [172.16.10.0/24]

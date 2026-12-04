@@ -1484,9 +1484,13 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         anexos = [(n, b) for n, b, _ in rotulados]
         # issue #448: lido antes do e-mail, do retrato de onde saiu o PDF (o mesmo montado_sha256)
         texto_enviado = {x["id"]: _texto_montado(conn, x) for x in agora_ps}
+        # docs/adr/0029: a recusa da conta Microsoft deixa o protocolo no sino ("Protocolo nao enviado") ate' ele sair
+        m0 = next(iter(_medicoes(conn, ps[0]["id"])), None)
+        falha = {"chave": "protocolo:" + ",".join(str(x["id"]) for x in ps), "objeto_id": ps[0]["id"],
+                 "contrato_id": ps[0]["contrato_id"], "medicao_id": m0["id"] if m0 else None}
         envio_id = correio.enviar_e_registrar(conn, usuario, "protocolo", para,
                                               [x.strip() for x in copia if x.strip()], assunto, _html(corpo),
-                                              anexos, cco=cco)
+                                              anexos, cco=cco, falha=falha)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:

@@ -9,11 +9,11 @@ import { useMensagem } from "./mensagemFlutuante";
 import { rotuloPerfil } from "./navegacao";
 import { Aviso, Esqueleto, Falha, Janela, MaisAcoes, Selo, type ItemMenu } from "./pecasKit";
 import { fmtDataHora, fmtHora } from "./tempo";
+import type { Acesso } from "./Acessos";
 
 // Administracao > Usuarios (prototipo aprovado de 03/12/2026): quem entra e com que perfil, a conta Microsoft e o ultimo
 // acesso. Tudo o que muda a conta abre numa janela (novo, senha, perfil, desativar, reativar, desbloquear, acessos).
 
-type Acesso = { data: string; sucesso: boolean; origem: string | null; navegador: string | null };
 type JanelaUsuario = { tipo: "novo" } | { tipo: "senha" | "perfil" | "desativar" | "reativar" | "desbloquear" | "acessos"; u: Usuario };
 
 function CampoSenha({ id, senha, aoMudar, desligado, erro }: { id: string; senha: string; aoMudar: (v: string) => void; desligado?: boolean; erro?: string }) {
