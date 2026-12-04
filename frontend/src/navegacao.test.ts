@@ -365,17 +365,14 @@ describe("o caminho de cada rota (#814)", () => {
     expect(enderecos(garantia)).toEqual(["/documentos", "/documentos/garantias", "/documentos/3/garantia"]);
   });
 
-  it("o histórico do SIGA: o trecho SIGA volta para a categoria de onde se veio", () => {
-    const busca = { categoria: "aditivos", processo: "21" };
-    const historico = trechosDe({ tela: "siga" }, { busca, permissoes: PERMISSOES.diretoria, nomes: { processo: "Obra Alfa · Aditivo de prazo" } });
-    expect(rotulos(historico)).toEqual(["Operação", "SIGA", "Obra Alfa · Aditivo de prazo"]);
-    expect(enderecos(historico)).toEqual(["/siga", "/siga?categoria=aditivos", "/siga?categoria=aditivos&processo=21"]);
-    expect(historico.map(t => !!t.titulo)).toEqual([false, false, true]);
-    // sem filtro além do processo, a área levaria ao mesmo lugar que o trecho "SIGA": fica texto (19/11/2026)
-    expect(enderecos(trechosDe({ tela: "siga" }, { busca: { processo: "21" } }))).toEqual([null, "/siga", "/siga?processo=21"]);
-    // sem processo na busca (ou com lixo nela), é a lista
-    expect(rotulos(trechosDe({ tela: "siga" }, { busca: { categoria: "aditivos" } }))).toEqual(["Operação", "SIGA"]);
-    expect(rotulos(trechosDe({ tela: "siga" }, { busca: { processo: "x" } }))).toEqual(["Operação", "SIGA"]);
+  it("a lista do SIGA é Operação › SIGA, com ou sem ?processo= (o endereço antigo redireciona para a página do processo)", () => {
+    const buscas: Record<string, string>[] = [{ categoria: "aditivos" }, { categoria: "aditivos", processo: "21" }, { processo: "21" }, { processo: "x" }];
+    for (const busca of buscas) {
+      const lista = trechosDe({ tela: "siga" }, { busca, permissoes: PERMISSOES.diretoria, nomes: { processo: "Obra Alfa · Aditivo de prazo" } });
+      expect(rotulos(lista)).toEqual(["Operação", "SIGA"]);
+      // a área levaria ao mesmo lugar que o trecho "SIGA": fica texto
+      expect(enderecos(lista)[0]).toBeNull();
+    }
   });
 
   it("a página do processo (04/12/2026): Operação › SIGA › o processo, no item SIGA do menu", () => {
