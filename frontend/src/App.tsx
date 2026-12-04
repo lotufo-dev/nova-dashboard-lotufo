@@ -125,14 +125,12 @@ export default function App() {
     } else if (rota.tela === "contratante") {
       // A lista de Obras no kit (prototipo aprovado de 03/12/2026) tomou o lugar da pagina do contratante: o endereco de
       // antes abre a lista no chip dele, e as abas dela abrem a tela que tem o mesmo recorte (Medicoes e SIGA).
-      const recorte = { contratante: rota.chave };
       substituir(rota.aba === "medicoes" ? { tela: "medicoes" } : rota.aba === "siga" && pode(usuario, "ver_siga") ? { tela: "siga" } : { tela: "obras" },
-        { busca: recorte });
+        { busca: { ...busca, contratante: rota.chave } });
     } else if (rota.tela === "obras" && rota.aba) {
       // as quatro vistas de antes ("/obras/todas", "/obras/andamento", "/obras/qdop") sao uma lista so': o Andamento vira
-      // a ordem por andamento; o filtro de prazo e a busca seguem
-      const { c: _c, orgao: _o, ...resto } = busca;
-      substituir({ tela: "obras" }, { busca: rota.aba === "andamento" ? { ...resto, ordem: "andamento" } : resto });
+      // a ordem por andamento; o filtro de prazo, o contratante (?c=, que a lista troca pela chave) e a busca seguem
+      substituir({ tela: "obras" }, { busca: rota.aba === "andamento" ? { ...busca, ordem: "andamento" } : busca });
     } else if (rota.tela === "medicoes" && rota.aba === "mes" && busca.aba === "12-meses") {
       // o Resumo das medicoes tinha a aba dos 12 meses ("/resumo-medicoes?aba=12-meses"): ela tem endereco proprio
       const { aba: _aba, mes: _mes, ...resto } = busca;

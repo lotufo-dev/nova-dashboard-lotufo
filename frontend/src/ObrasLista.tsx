@@ -3,7 +3,7 @@ import { type Aviso } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { contratanteDaObra, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
+import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
 import { brl } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import {
@@ -254,6 +254,14 @@ export default function ObrasLista({ busca, ir }: { busca: Busca; ir: Ir }) {
     for (const o of todas) if (o.contratante_chave) m.set(o.contratante_chave, contratanteDaObra(o));
     return m;
   }, [todas]);
+  // O filtro de antes da lista no kit (?c=SINFRA, ou o ?orgao= mais antigo) dizia o nome do contratante: quando a lista
+  // chega, o endereco passa a levar a chave dele (?contratante=sinfra); o nome que nao e' de contratante some.
+  const nomeAntigo = busca.c ?? busca.orgao;
+  useEffect(() => {
+    if (nomeAntigo === undefined || lista === undefined) return;
+    const chave = nomeAntigo === "todas" ? undefined : (lista ?? []).find(o => ehDoContratante(o, nomeAntigo) && o.contratante_chave)?.contratante_chave;
+    trocarBusca({ c: null, orgao: null, ...(chave && !busca.contratante ? { contratante: chave } : {}) });
+  }, [nomeAntigo, lista, busca.contratante]);
   const contratanteValido = r.contratante && chaves.has(r.contratante) ? r.contratante : "";
   const doContratante = (o: ObraLista) => !contratanteValido || o.contratante_chave === contratanteValido;
   const naSit = todas.filter(o => naSituacao(o, r.situacao));
