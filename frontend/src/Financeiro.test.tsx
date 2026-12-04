@@ -158,16 +158,75 @@ describe("Financeiro: Em aberto", () => {
     expect(endereco()).toBe("/financeiro");
   });
 
+  // revisao do codigo (04/12/2026): administracao e engenharia vinculam onde o vinculo acontece, anexando o PDF da nota
+  // no passo Notas da medicao (MedicaoPagina.test confere que as duas editam ali); com o par sugerido, a medicao dele
   it.each([
-    ["admin", "/admin/reconciliacao?categoria=nfs&obra=7"],
-    ["engenharia", "/obras/7/medicoes"],
+    ["admin", "/obras/7/medicoes/12#passo-4"],
+    ["engenharia", "/obras/7/medicoes/12#passo-4"],
     ["diretoria", null],
-  ])("Vincular à medição, no À parte, para %s", async (perfil, destino) => {
+  ])("Vincular à medição, no À parte, para %s: a medição do par no passo Notas", async (perfil, destino) => {
     abrir("/financeiro?contratante=sinfra", perfil);
     await screen.findByRole("region", { name: "À parte, fora do total" });
     const vincular = within(parte()).queryByRole("link", { name: "Vincular à medição" });
     expect(vincular?.getAttribute("href") ?? null).toBe(destino);
     if (perfil === "diretoria") expect(within(parte()).queryByRole("link", { name: /no passo Notas/ })).toBeNull();
+  });
+
+  it.each(["admin", "engenharia"])("Vincular à medição sem par sugerido, para %s: as medições da obra", async (perfil) => {
+    const r = emAberto();
+    const sinfra = r.contratantes!.find(g => g.chave === "sinfra")!;
+    sinfra.a_parte = { ...sinfra.a_parte, pares: [] };
+    abrir("/financeiro?contratante=sinfra", perfil, { aberto: { ...r, a_parte: { ...r.a_parte!, pares: [] } } });
+    await screen.findByRole("region", { name: "À parte, fora do total" });
+    expect(within(parte()).getByRole("link", { name: "Vincular à medição" }).getAttribute("href")).toBe("/obras/7/medicoes");
+    expect(within(parte()).queryByRole("link", { name: /no passo Notas/ })).toBeNull();
+  });
+
+  it("o aviso do par sugerido traz o número da obra antes do nome, como no protótipo", async () => {
+    const r = emAberto();
+    const sinfra = r.contratantes!.find(g => g.chave === "sinfra")!;
+    const par = { ...sinfra.a_parte.pares[0], obra: "041/2025 · Travessia urbana de Jaciara", obra_numero: "041/2025" };
+    sinfra.a_parte = { ...sinfra.a_parte, pares: [par] };
+    abrir("/financeiro?contratante=sinfra", "engenharia", { aberto: r });
+    await screen.findByRole("region", { name: "À parte, fora do total" });
+    expect(texto(parte())).toContain("A nota 501 pode ser a cobrança da 2ª medição de 041/2025 Travessia urbana de Jaciara, que está");
+  });
+
+  it("o contratante do endereço vale sem diferenciar maiúsculas: SINFRA é a sinfra do servidor, no filtro e no CSV", async () => {
+    abrir("/financeiro?contratante=SINFRA");
+    const chips = await screen.findByRole("group", { name: "Contratante" });
+    expect(within(chips).getByRole("button", { name: /^SINFRA/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(chips).queryByRole("button", { name: /^SINFRA · 0|^SINFRA 0/ })).toBeNull();
+    expect(tabela().querySelectorAll("tr.fin-linha")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/a-receber.csv?contratante=sinfra", "em-aberto-sinfra-2026-12-04.csv");
+  });
+
+  it("o número do alto é o total e os anos que o servidor mandou, sem somar de novo na tela", async () => {
+    const r = emAberto({ em_aberto_centavos: 12345600, por_ano: { 2025: 2345600, 2026: 10000000 } });
+    abrir("/financeiro", "engenharia", { aberto: r });
+    await screen.findByRole("region", { name: "Notas em aberto" });
+    const n = screen.getByRole("region", { name: "Números" });
+    expect(texto(n)).toContain("R$ 123.456,00");
+    expect(texto(n)).toContain("2025: R$ 23.456,00");
+    // no recorte de um contratante, o total e os anos do grupo dele, como o servidor os mandou
+    cleanup();
+    const r2 = emAberto();
+    const sinfra = r2.contratantes!.find(g => g.chave === "sinfra")!;
+    sinfra.em_aberto_centavos = 7654300;
+    abrir("/financeiro?contratante=sinfra", "engenharia", { aberto: r2 });
+    await screen.findByRole("region", { name: "Notas em aberto" });
+    expect(texto(screen.getByRole("region", { name: "Números" }))).toContain("R$ 76.543,00");
+  });
+
+  it("o CSV conta no À parte também as notas sem atualização do RM", async () => {
+    const r = emAberto();
+    const sinfra = r.contratantes!.find(g => g.chave === "sinfra")!;
+    sinfra.a_parte = { ...sinfra.a_parte, sem_atualizacao: { desde: "2026-09-03", valor_centavos: 800000, quantidade: 2 } };
+    abrir("/financeiro?contratante=sinfra", "engenharia", { aberto: r });
+    fireEvent.click(await screen.findByRole("button", { name: "Exportar CSV" }));
+    expect(await screen.findByText("Baixado: em-aberto-sinfra-2026-12-04.csv")).toBeTruthy();
+    expect(texto(document.querySelector(".k-toast-pilha"))).toContain("SINFRA · 2 notas, mais 3 À parte, marcadas como fora do total");
   });
 
   it("o contratante que não existe entra como ele mesmo, com zero, e o vazio leva de volta a todos", async () => {
@@ -317,6 +376,39 @@ describe("Financeiro: Fechamento", () => {
     fireEvent.click(screen.getByRole("button", { name: /Métrica:/ }));
     fireEvent.click(screen.getByRole("option", { name: "Protocolado" }));
     expect(endereco()).toBe("/financeiro/fechamento?vista=comparar&metrica=prot");
+  });
+
+  it("a linha Ano do comparar é o total do ano que o servidor mandou", async () => {
+    const f = fechamento();
+    f.por_ano["2026"] = { ...f.por_ano["2026"], medido_centavos: 98765400 };
+    abrir("/financeiro/fechamento?vista=comparar", "engenharia", { fech: f });
+    const t = within(await screen.findByRole("region", { name: "Tabela de 2026" })).getByRole("table");
+    const ano = [...t.querySelectorAll("tfoot tr")].map(texto).find(l => l.startsWith("Ano"));
+    expect(ano).toContain("R$ 987.654,00");
+  });
+
+  it("sem atualização do RM: o selo da medição com o dia, a parte abaixo do em aberto do mês e no número do ano", async () => {
+    const f = fechamento();
+    const nov = f.meses.find(m => m.competencia === "2025-11")!;
+    const sem = 5000000;
+    const md = nov.obras[0].medicoes[0];
+    Object.assign(md, { situacao: "sem_atualizacao", em_aberto_centavos: 0, sem_atualizacao_centavos: sem,
+      notas: [{ nota_id: 1, numero: "111", sem_atualizacao_desde: "2026-09-03" }] });
+    Object.assign(nov.obras[0], { em_aberto_centavos: 0, sem_atualizacao_centavos: sem });
+    Object.assign(nov, { em_aberto_centavos: 0, sem_atualizacao_centavos: sem });
+    f.por_ano["2025"] = { ...f.por_ano["2025"], em_aberto_centavos: 0, sem_atualizacao_centavos: sem };
+    abrir("/financeiro/fechamento?mes=2025-11", "engenharia", { fech: f });
+    const numeros = await screen.findByRole("region", { name: "Números de 2025" });
+    expect(texto(numeros)).toContain("R$ 50.000,00 sem atualização do RM, fora do em aberto");
+    const t = within(screen.getByRole("region", { name: "Tabela de 2025" })).getByRole("table");
+    expect(within(t).getByText("Sem atualização do RM desde 03/09")).toBeTruthy();
+    const linhaDoMes = [...t.querySelectorAll("tbody tr")].map(texto).find(l => l.startsWith("Novembro"));
+    expect(linhaDoMes).toContain("R$ 50.000,00 sem atualização do RM");
+    // a trava esconde a parte junto com o em aberto
+    cleanup();
+    abrir("/financeiro/fechamento?mes=2025-11", "engenharia", { fech: { ...f, total_a_receber_liberado: false } });
+    await screen.findByRole("region", { name: "Números de 2025" });
+    expect(screen.queryByText(/sem atualização do RM/)).toBeNull();
   });
 
   it("por contratante: a participação e o em aberto que leva às notas do contratante", async () => {

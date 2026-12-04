@@ -55,11 +55,15 @@ export type Numeros = {
   medido_centavos: number; aprovado_centavos: number; protocolado_centavos: number; recebido_centavos: number | null;
   em_aberto_centavos: number | null; aprovado_com_pedido_centavos: number; pedido_do_aprovado_centavos: number;
   abaixo_do_pedido_centavos: number;
+  // o que falta nas notas que o RM deixou de informar: fora do em aberto (protocolado - recebido = em aberto + este)
+  sem_atualizacao_centavos?: number | null;
 };
-export type Situacao = "aprovada_sem_protocolo" | "em_analise" | "sem_nota" | "aguarda_repasse" | "paga_em_parte" | "em_aberto" | "recebida";
+export type Situacao = "aprovada_sem_protocolo" | "em_analise" | "sem_nota" | "aguarda_repasse" | "paga_em_parte" | "em_aberto"
+  | "sem_atualizacao" | "recebida";
 export type MedicaoDoMes = Numeros & {
   medicao_id: number; contrato_id: number; obra: string; obra_numero: string | null; numero: number; tipo: string;
-  competencia: string; notas: { nota_id: number; numero: string }[]; acima_do_pedido_centavos: number; situacao: Situacao | null;
+  competencia: string; notas: { nota_id: number; numero: string; sem_atualizacao_desde?: string | null }[]; acima_do_pedido_centavos: number;
+  situacao: Situacao | null;
 };
 export type ObraDoMes = Numeros & { contrato_id: number; obra: string; obra_numero: string | null; medicoes: MedicaoDoMes[]; sem_protocolo: number };
 export type MesDoAno = Numeros & { competencia: string; obras: ObraDoMes[]; sem_protocolo: number; aprovadas_sem_protocolo: number };
@@ -141,6 +145,22 @@ export function opcoesDeContratante(grupos: GrupoEmAberto[], atual: string | nul
   return out;
 }
 
+/** A chave do contratante escolhido como o servidor a escreve: "?contratante=SINFRA" e' a "sinfra" da resposta (o
+ *  servidor compara sem diferenciar maiusculas, `contratante.py`). A que nao e' de grupo nenhum fica como veio. */
+export function chaveDoRecorte(grupos: GrupoEmAberto[], valor: string | null | undefined): string | null {
+  if (!valor) return null;
+  const alvo = valor.toLowerCase();
+  return grupos.find(g => g.chave !== null && g.chave.toLowerCase() === alvo)?.chave ?? valor;
+}
+
+/** O numero do recorte como o servidor o manda: o total e os anos da resposta (todos ou a obra) ou os do grupo
+ *  escolhido. A tela nao soma de novo o que o servidor ja' somou. */
+export function numeroDoRecorte(r: RespostaEmAberto, atual: string | null): { total: number; porAno: Record<string, number> } {
+  if (!atual) return { total: r.em_aberto_centavos ?? 0, porAno: r.por_ano ?? {} };
+  const g = r.contratantes?.find(x => x.chave === atual);
+  return { total: g?.em_aberto_centavos ?? 0, porAno: g?.por_ano ?? {} };
+}
+
 /** Os grupos do recorte: todos, ou so' o do contratante escolhido. */
 export const gruposDoRecorte = (grupos: GrupoEmAberto[], atual: string | null) =>
   atual ? grupos.filter(g => g.chave === atual) : grupos;
@@ -161,11 +181,11 @@ export function recorteDoCsv(nome: string | null, notas: number, aParte: number)
 
 /** O recorte do CSV, para a dica do botao e a mensagem de baixado (o texto, igual ao do prototipo). */
 export function recorteDoEmAberto(r: RespostaEmAberto, busca: Busca): string {
-  const ct = busca.contratante || null;
+  const ct = chaveDoRecorte(r.contratantes ?? [], busca.contratante);
   const grupos = gruposDoRecorte(r.contratantes ?? [], ct);
   const notas = grupos.reduce((a, g) => a + g.quantidade, 0);
   const ap = aParteDoRecorte(r, ct);
-  const parte = ap ? ap.notas_sem_medicao.length + ap.anteriores.length : 0;
+  const parte = ap ? ap.notas_sem_medicao.length + ap.anteriores.length + (ap.sem_atualizacao?.quantidade ?? 0) : 0;
   const nome = r.obra ? `obra ${r.obra.obra}` : ct ? (r.contratantes?.find(g => g.chave === ct)?.contratante ?? ct) : null;
   return recorteDoCsv(nome, notas, parte);
 }
@@ -188,6 +208,13 @@ export function escalaDoGrafico(maior: number): { passo: number; topo: number } 
 
 /** O que o endereco pede ao Fechamento: o ano (o mais novo quando falta ou nao e' da pagina), a vista, a metrica e o mes
  *  aberto (?mes=AAAA-MM, que tambem escolhe o ano dele). */
+/** Os anos enquanto a resposta nao chega: de 2025 ao ano de hoje, como o servidor (`fechamento.anos`). */
+export function anosAteHoje(hoje: Date = new Date()): string[] {
+  const out: string[] = [];
+  for (let a = 2025; a <= Math.max(2025, hoje.getFullYear()); a++) out.push(String(a));
+  return out;
+}
+
 export function estadoDoFechamento(busca: Busca, anos: string[]): { ano: string; vista: Vista; metrica: Metrica; mes: string | null } {
   const mes = /^\d{4}-\d{2}$/.test(busca.mes ?? "") && anos.includes(busca.mes.slice(0, 4)) ? busca.mes : null;
   const ano = mes ? mes.slice(0, 4) : anos.includes(busca.ano ?? "") ? busca.ano : anos[anos.length - 1];

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiErro, baixarArquivo } from "./api";
-import { diaEHora, estadoDoFechamento, nomeDoCsvEmAberto, recorteDoEmAberto, type BaixasRm, type Metrica, type RespostaEmAberto, type RespostaFechamento, type Vista } from "./financeiroDados";
+import { anosAteHoje, chaveDoRecorte, diaEHora, estadoDoFechamento, nomeDoCsvEmAberto, recorteDoEmAberto, type BaixasRm, type Metrica, type RespostaEmAberto, type RespostaFechamento, type Vista } from "./financeiroDados";
 import FinanceiroEmAberto, { CarregandoEmAberto } from "./FinanceiroEmAberto";
 import FinanceiroFechamento, { CarregandoFechamento } from "./FinanceiroFechamento";
 import { Girador, IconeKit } from "./iconesKit";
@@ -83,7 +83,7 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
   const trocarAba = (a: AbaFinanceiro) => { if (a !== aba) irPara(a, memoria.current[a]); };
 
   const anos = fech?.estado === "ok" ? fech.dado.anos : [];
-  const estado = estadoDoFechamento(busca, anos.length ? anos : ["2025", "2026"]);
+  const estado = estadoDoFechamento(busca, anos.length ? anos : anosAteHoje());
   const mudarFechamento = (m: { ano?: string; vista?: Vista; metrica?: Metrica; mes?: string | null }) => {
     const n = { ...estado, ...m };
     const ultimo = anos[anos.length - 1];
@@ -104,10 +104,11 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
     if (qual === "em-aberto") {
       const r = emAberto?.leitura.estado === "ok" ? emAberto.leitura.dado : null;
       const q = new URLSearchParams();
+      const chave = chaveDoRecorte(r?.contratantes ?? [], busca.contratante);
       if (obra) q.set("obra", obra);
-      else if (busca.contratante) q.set("contratante", busca.contratante);
+      else if (chave) q.set("contratante", chave);
       caminho = `/api/a-receber.csv${q.size ? `?${q}` : ""}`;
-      nome = nomeDoCsvEmAberto(r?.hoje ?? "", obra || null, obra ? null : busca.contratante || null);
+      nome = nomeDoCsvEmAberto(r?.hoje ?? "", obra || null, obra ? null : chave);
       texto = r ? recorteDoEmAberto(r, busca) : "uma linha por nota do recorte";
     } else {
       caminho = `/api/fechamento.csv?ano=${estado.ano}`;

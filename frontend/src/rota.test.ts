@@ -270,6 +270,9 @@ describe("rota: as páginas novas do menu em áreas (#814)", () => {
     expect(buscaDoFinanceiroAntigo("/fechamento/contratantes", {})).toEqual({ vista: "contratantes" });
     expect(buscaDoFinanceiroAntigo("/obras/contratante/sinfra/a-receber", { x: "1" })).toEqual({ contratante: "sinfra" });
     expect(buscaDoFinanceiroAntigo("/financeiro", { aba: "fechamento", ano: "2025" })).toEqual({ ano: "2025" });
+    // "/financeiro/em-aberto" é a aba padrão: volta a "/financeiro" com a mesma busca; a chave vai como veio
+    expect(buscaDoFinanceiroAntigo("/financeiro/em-aberto", { contratante: "sinfra" })).toEqual({ contratante: "sinfra" });
+    expect(buscaDoFinanceiroAntigo("/obras/contratante/SINFRA/a-receber", {})).toEqual({ contratante: "SINFRA" });
     // o endereço que já é do Financeiro não muda
     expect(buscaDoFinanceiroAntigo("/financeiro", { contratante: "sinfra" })).toBeNull();
     expect(buscaDoFinanceiroAntigo("/financeiro/fechamento", { vista: "comparar" })).toBeNull();

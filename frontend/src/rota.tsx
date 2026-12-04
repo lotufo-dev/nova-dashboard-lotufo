@@ -271,8 +271,11 @@ export function buscaDoFinanceiroAntigo(pathname: string, busca: Busca): Busca |
   }
   if (partes[0] === "a-receber") return busca;
   if (partes[0] === "obras" && partes[1] === "contratante" && partes[3] === "a-receber" && ehChave(partes[2])) {
+    // a chave vai como veio: o Em aberto a casa com a do servidor sem diferenciar maiusculas (`chaveDoRecorte`)
     return { contratante: partes[2] };
   }
+  // "/financeiro/em-aberto" e' a aba padrao: o endereco volta a ser "/financeiro", com a mesma busca
+  if (partes[0] === "financeiro" && partes[1] === "em-aberto" && partes.length === 2) return busca;
   if (partes[0] === "financeiro" && partes.length === 1 && busca.aba === "fechamento") {
     const { aba: _aba, ...resto } = busca;
     return resto;

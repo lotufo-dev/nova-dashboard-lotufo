@@ -3,7 +3,7 @@ import { brl } from "./formato";
 import {
   CAMPO_DA_METRICA, diferencaDoAprovado, escalaDoGrafico, limiteEmTexto, mesCurto, milhoes, nomeDaMedicao, nomeDoMes,
   nomeDoMesGrande, obraEmPartes, porcento, ROTULO_DA_METRICA, variacaoTexto,
-  type MedicaoCitada, type MesDoAno, type Metrica, type Numeros, type RespostaFechamento, type Situacao, type Vista,
+  type MedicaoCitada, type MedicaoDoMes, type MesDoAno, type Metrica, type Numeros, type RespostaFechamento, type Situacao, type Vista,
 } from "./financeiroDados";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -23,7 +23,27 @@ const SITUACAO: Record<Situacao, [string, TomSelo]> = {
   recebida: ["Recebida", "bom"], paga_em_parte: ["Paga em parte", "info"], aguarda_repasse: ["Aguardando repasse", "info"],
   em_aberto: ["Em aberto", "alerta"], sem_nota: ["Sem nota vinculada", "neutro"],
   aprovada_sem_protocolo: ["Aprovada, sem protocolo", "alerta"], em_analise: ["Em análise no órgão", "neutro"],
+  sem_atualizacao: ["Sem atualização do RM", "neutro"],
 };
+
+/** O texto do selo da medicao; o "Sem atualização do RM" diz desde quando (a nota aberta mais antiga nessa). */
+function textoDaSituacao(x: MedicaoDoMes, s: Situacao): string {
+  if (s !== "sem_atualizacao") return SITUACAO[s][0];
+  const desde = x.notas.map(n => n.sem_atualizacao_desde).filter((d): d is string => !!d).sort()[0];
+  return desde ? `${SITUACAO[s][0]} desde ${desde.slice(8, 10)}/${desde.slice(5, 7)}` : SITUACAO[s][0];
+}
+
+/** A celula do Em aberto; abaixo, a parte que o RM deixou de informar, que fica fora dele (docs/adr/0023): assim
+ *  protocolado - recebido fecha com o que a linha mostra. */
+function EmAberto({ x, trava }: { x: Numeros | undefined; trava: boolean }) {
+  const sem = trava ? 0 : (x?.sem_atualizacao_centavos ?? 0);
+  return (
+    <td className="k-tabela__num">
+      {valorOu(trava ? null : x?.em_aberto_centavos)}
+      {sem > 0 && <span className="k-tabela__sub">{brl(sem)} sem atualização do RM</span>}
+    </td>
+  );
+}
 
 export type PropsFechamento = {
   f: RespostaFechamento; ano: string; vista: Vista; metrica: Metrica; mes: string | null; ir: Ir; perfil: string;
@@ -58,6 +78,7 @@ function NumerosDoAno({ f, ano, vazio, trava, verEmAberto }: { f: RespostaFecham
     <DicaIcone sobre={sobre} posicao="baixo" alinhar="inicio" texto="Pelo valor bruto da nota, no mês de competência da medição." />
   );
   const aberto = !trava && !vazio && t?.em_aberto_centavos ? t.em_aberto_centavos : 0;
+  const semRm = !trava && !vazio ? (t?.sem_atualizacao_centavos ?? 0) : 0;
   return (
     <section className="k-cartao k-cartao--sem-recuo k-numeros k-numeros--5" aria-label={`Números de ${ano}`}>
       <div className="k-numeros__grade">
@@ -81,6 +102,7 @@ function NumerosDoAno({ f, ano, vazio, trava, verEmAberto }: { f: RespostaFecham
               Ver as notas <IconeKit nome="flecha-direita" className="k-icone--16" />
             </button>
           )}
+          {semRm > 0 && <span className="k-numero__apoio">{brl(semRm)} sem atualização do RM, fora do em aberto</span>}
         </div>
       </div>
     </section>
@@ -431,7 +453,7 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
                   </span>
                 </th>
                 <Num c={m.medido_centavos} /><Aprovado x={m} limite={limite} /><Num c={m.protocolado_centavos} />
-                <Num c={rec(m.recebido_centavos)} /><Num c={rec(m.em_aberto_centavos)} />
+                <Num c={rec(m.recebido_centavos)} /><EmAberto x={m} trava={trava} />
               </tr>
               {ab && m.obras.map(o => {
                 const oab = obraAberta(k, o.contrato_id);
@@ -449,7 +471,7 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
                       </span>
                     </th>
                     <Num c={o.medido_centavos} /><Aprovado x={o} limite={limite} /><Num c={o.protocolado_centavos} />
-                    <Num c={rec(o.recebido_centavos)} /><Num c={rec(o.em_aberto_centavos)} />
+                    <Num c={rec(o.recebido_centavos)} /><EmAberto x={o} trava={trava} />
                   </tr>,
                   ...(oab ? o.medicoes.map(x => {
                     const s = x.situacao ? SITUACAO[x.situacao] : null;
@@ -464,13 +486,13 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
                             <span className="k-tabela__sub">
                               <span className="k-pilha k-pilha--linha k-pilha--2">
                                 {notas && <span>Nota {notas}</span>}
-                                {s && <Selo tom={s[1]} pequeno>{s[0]}</Selo>}
+                                {s && x.situacao && <Selo tom={s[1]} pequeno>{textoDaSituacao(x, x.situacao)}</Selo>}
                               </span>
                             </span>
                           )}
                         </th>
                         <Num c={x.medido_centavos} /><Aprovado x={x} limite={limite} /><Num c={x.protocolado_centavos} />
-                        <Num c={rec(x.recebido_centavos)} /><Num c={rec(x.em_aberto_centavos)} />
+                        <Num c={rec(x.recebido_centavos)} /><EmAberto x={x} trava={trava} />
                       </tr>
                     );
                   }) : []),
@@ -483,7 +505,7 @@ function TabelaMeses({ f, ano, meses, trava, mes, ir, aoFecharMes }: {
           <tr>
             <th scope="row">Total de {ano}</th>
             <Num c={total?.medido_centavos} /><td className="k-tabela__num">{valorOu(total?.aprovado_centavos)}</td>
-            <Num c={total?.protocolado_centavos} /><Num c={rec(total?.recebido_centavos ?? null)} /><Num c={rec(total?.em_aberto_centavos ?? null)} />
+            <Num c={total?.protocolado_centavos} /><Num c={rec(total?.recebido_centavos ?? null)} /><EmAberto x={total} trava={trava} />
           </tr>
         </tfoot>
       </table>
@@ -528,7 +550,8 @@ function TabelaComparar({ f, ano, anterior, meses, mesesAnteriores, metrica }: {
       </tr>,
     );
   }
-  const soma = (xs: MesDoAno[]) => xs.reduce((s, y) => s + ((y[campo] as number | null) ?? 0), 0);
+  // a linha "Ano" e' o total que o servidor ja' somou (`por_ano`), nao uma soma refeita aqui
+  const doAno = (a: string) => ((f.por_ano[a] as Numeros | undefined)?.[campo] as number | null | undefined) ?? 0;
   const sa = acum(anterior), sb = acum(ano);
   return (
     <div className="k-cartao__rolagem">
@@ -547,7 +570,7 @@ function TabelaComparar({ f, ano, anterior, meses, mesesAnteriores, metrica }: {
               <td className="k-tabela__num">{sa && sb ? <Variacao a={sa} b={sb} /> : null}</td>
             </tr>
           )}
-          <tr><th scope="row">Ano</th><Num c={soma(mesesAnteriores)} /><Num c={soma(meses)} /><td /></tr>
+          <tr><th scope="row">Ano</th><Num c={doAno(anterior)} /><Num c={doAno(ano)} /><td /></tr>
         </tfoot>
       </table>
     </div>

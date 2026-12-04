@@ -1012,7 +1012,9 @@ export const aReceberComNotas = ({ vazio = false, trava = false, soAParte = fals
       }
     }
   }
-  const lista = grupos.sort((a, b) => b.em_aberto_centavos - a.em_aberto_centavos || porNome(a.contratante, b.contratante));
+  // a ordem do servidor (`a_receber.a_receber`): o grupo sem orgao no cadastro no fim, depois o maior em aberto
+  const lista = grupos.sort((a, b) => Number(a.chave === null) - Number(b.chave === null)
+    || b.em_aberto_centavos - a.em_aberto_centavos || porNome(a.contratante, b.contratante));
   const soma = k => lista.reduce((t, g) => t + g[k], 0);
   const juntar = k => lista.flatMap(g => g.a_parte[k]);
   const a_parte = { ...arVazia(), notas_sem_medicao: juntar("notas_sem_medicao"), anteriores: juntar("anteriores"), pares: juntar("pares") };

@@ -716,6 +716,7 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     ["/fechamento/comparacao?ano=2025", "/financeiro/fechamento?ano=2025&vista=comparar"],
     ["/fechamento/contratantes", "/financeiro/fechamento?vista=contratantes"],
     ["/financeiro?aba=fechamento", "/financeiro/fechamento"],
+    ["/financeiro/em-aberto?contratante=sinfra", "/financeiro?contratante=sinfra"],
     ["/carteira/producao", "/financeiro/fechamento"],
   ])("o endereço de antes %s abre o Financeiro em %s", async (de, para) => {
     entrar("engenharia");

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { brl } from "./formato";
 import {
-  aParteDoRecorte, gruposDoRecorte, mesAno, nomeDaMedicao, obraEmPartes, opcoesDeContratante, textoDoProcesso,
-  type APartes, type GrupoEmAberto, type LinhaEmAberto, type NotaSolta, type RespostaEmAberto,
+  aParteDoRecorte, chaveDoRecorte, gruposDoRecorte, mesAno, numeroDoRecorte, nomeDaMedicao, obraEmPartes, opcoesDeContratante, textoDoProcesso,
+  type APartes, type GrupoEmAberto, type LinhaEmAberto, type NotaSolta, type ParSugerido, type RespostaEmAberto,
 } from "./financeiroDados";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -27,6 +27,12 @@ function NomeDaObra({ o }: { o: { obra: string; obra_numero?: string | null } })
 
 const paraMedicao = (l: { contrato_id: number; medicao_id: number }): Rota => ({ tela: "medicao", obra: l.contrato_id, id: l.medicao_id });
 
+/** A obra dentro de uma frase, como no prototipo: "041/2025 Travessia urbana de Jaciara" (o numero antes do nome). */
+const obraNoTexto = (o: { obra: string; obra_numero?: string | null }) => {
+  const p = obraEmPartes(o);
+  return p.numero ? `${p.numero} ${p.nome}` : p.nome;
+};
+
 export type PropsEmAberto = {
   r: RespostaEmAberto; busca: Busca; ir: Ir; perfil: string; mudar: (b: Busca) => void;
   csv: ReactNode; erroCsv: ReactNode;
@@ -37,7 +43,7 @@ export default function FinanceiroEmAberto({ r, busca, ir, perfil, mudar, csv, e
     return <Aviso tom="alerta" papel="status">O Em aberto ainda não está liberado no cadastro: a aba fica sem valor.</Aviso>;
   }
   const todos = r.contratantes ?? [];
-  const ct = busca.contratante || null;
+  const ct = chaveDoRecorte(todos, busca.contratante);
   const obra = r.obra;
   const grupos = gruposDoRecorte(todos, ct);
   const nomeCt = ct ? (todos.find(g => g.chave === ct)?.contratante ?? ct) : null;
@@ -72,7 +78,7 @@ export default function FinanceiroEmAberto({ r, busca, ir, perfil, mudar, csv, e
         )
         : <FiltroContratante grupos={todos} atual={ct} total={totalNotas} trocar={trocar} />)}
 
-      {notasDoRecorte > 0 && <NumeroEmAberto grupos={grupos} vindo={busca.vindo ?? null} />}
+      {notasDoRecorte > 0 && <NumeroEmAberto {...numeroDoRecorte(r, ct)} vindo={busca.vindo ?? null} />}
 
       {erroCsv}
       <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="fin-t-notas">
@@ -132,11 +138,8 @@ function FiltroContratante({ grupos, atual, total, trocar }: {
   );
 }
 
-function NumeroEmAberto({ grupos, vindo }: { grupos: GrupoEmAberto[]; vindo: string | null }) {
-  const total = grupos.reduce((a, g) => a + g.em_aberto_centavos, 0);
-  const porAno: Record<string, number> = {};
-  for (const g of grupos) for (const [a, v] of Object.entries(g.por_ano)) if (v) porAno[a] = (porAno[a] ?? 0) + v;
-  const anos = Object.keys(porAno).sort().reverse();
+function NumeroEmAberto({ total, porAno, vindo }: { total: number; porAno: Record<string, number>; vindo: string | null }) {
+  const anos = Object.keys(porAno).filter(a => porAno[a]).sort().reverse();
   return (
     <section className="k-cartao k-cartao--sem-recuo k-numeros" aria-label="Números">
       <div className="k-numeros__grade">
@@ -308,7 +311,7 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
                 </Link>
               ) : undefined}>
                 {pares.length
-                  ? pares.map(p => `A nota ${p.nota_numero} pode ser a cobrança da ${nomeDaMedicao({ numero: p.medicao_numero, tipo: p.tipo })} de ${p.obra}, que está sem nota vinculada; o valor já conta no total pela medição, e a nota fica fora dele.`).join(" ")
+                  ? pares.map(p => `A nota ${p.nota_numero} pode ser a cobrança da ${nomeDaMedicao({ numero: p.medicao_numero, tipo: p.tipo })} de ${obraNoTexto(p)}, que está sem nota vinculada; o valor já conta no total pela medição, e a nota fica fora dele.`).join(" ")
                   : "Pode ser a mesma cobrança de uma medição sem nota vinculada: anexe o PDF da nota na medição para conferir."}
               </Aviso>
             )}
@@ -322,7 +325,7 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
                   {!diretoria && <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ação</span></th>}
                 </tr>
               </thead>
-              <tbody>{sm.map(x => <LinhaSolta key={x.nota_id} x={x} perfil={perfil} ir={ir} />)}</tbody>
+              <tbody>{sm.map(x => <LinhaSolta key={x.nota_id} x={x} par={pares.find(p => p.nota_id === x.nota_id)} perfil={perfil} ir={ir} />)}</tbody>
               <tfoot className="k-tabela__pe">
                 <tr>
                   <th scope="row" colSpan={3}>Subtotal</th>
@@ -385,7 +388,14 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
   );
 }
 
-function LinhaSolta({ x, perfil, ir }: { x: NotaSolta; perfil: string; ir: Ir }) {
+/** "Vincular à medição" leva aonde o vinculo acontece, para a administracao e a engenharia (as duas anexam o PDF da nota
+ *  no passo Notas, `MedicaoPagina`): com o par sugerido, a medicao dele no passo Notas; sem par, as medicoes da obra. */
+function destinoDoVinculo(x: NotaSolta, par: ParSugerido | undefined): { para: Rota; secao?: string } {
+  return par ? { para: paraMedicao(par), secao: "passo-4" } : { para: { tela: "obra", id: x.contrato_id, aba: "medicoes" } };
+}
+
+function LinhaSolta({ x, par, perfil, ir }: { x: NotaSolta; par: ParSugerido | undefined; perfil: string; ir: Ir }) {
+  const destino = destinoDoVinculo(x, par);
   return (
     <tr className="k-tabela__linha">
       <th scope="row" className="k-tabela__principal"><span className="k-tabela__titulo"><NomeDaObra o={x} /></span></th>
@@ -407,11 +417,8 @@ function LinhaSolta({ x, perfil, ir }: { x: NotaSolta; perfil: string; ir: Ir })
       {perfil !== "diretoria" && (
         <td className="k-tabela__acao">
           <span className="k-tabela__acoes">
-            {perfil === "admin"
-              ? <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "admin", aba: "reconciliacao" }}
-                  busca={{ categoria: "nfs", obra: String(x.contrato_id) }} ir={ir}>Vincular à medição</Link>
-              : <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "obra", id: x.contrato_id, aba: "medicoes" }} ir={ir}>
-                  Vincular à medição</Link>}
+            <Link className="k-botao k-botao--contorno k-botao--pequeno" para={destino.para} secao={destino.secao} ir={ir}>
+              Vincular à medição</Link>
           </span>
         </td>
       )}
