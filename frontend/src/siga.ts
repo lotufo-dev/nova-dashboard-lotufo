@@ -244,7 +244,7 @@ export function detalheDoEvento(evento: string | null): string {
   return i < 0 ? "" : (evento as string).slice(i + 1).trim();
 }
 
-/** "COFIN · Ana": setor (sigla) e pessoa; so' o que houver. */
+/** "COFIN · Fulano": setor (sigla) e pessoa; so' o que houver. */
 export function setorPessoa(lotacao: string | null, pessoa: string | null): string {
   return [sigla(lotacao), (pessoa ?? "").trim()].filter(Boolean).join(" · ");
 }
@@ -458,7 +458,7 @@ export function seloDoProcesso(p: ProcessoSiga): { texto: string; tom: TomSituac
   return { texto: dias === 0 ? "Sem movimentação há menos de 1 dia útil" : `Sem movimentação há ${diasUteis(dias)}`, tom, regua: true };
 }
 
-/** "COFIN · Ana" de quem fez e, quando a movimentacao leva a outro setor ou pessoa, para onde foi. */
+/** "COFIN · Fulano" de quem fez e, quando a movimentacao leva a outro setor ou pessoa, para onde foi. */
 export function rotaDaMovimentacao(m: Movimentacao): { de: string; para: string | null } {
   const de = setorPessoa(m.cad_lotacao, m.cad_pessoa), para = setorPessoa(m.at_lotacao, m.at_pessoa);
   return { de: de || para, para: de && para && para !== de ? para : null };

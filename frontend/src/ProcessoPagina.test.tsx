@@ -17,15 +17,15 @@ const tipoDe = (evento: string): TipoMovimentacao => {
     : e.startsWith("juntada") ? "juntada" : e.startsWith("marca") ? "marcacao" : "outras";
 };
 const mov = (data: string, evento: string, extra: Partial<Movimentacao> = {}): Movimentacao => ({
-  data, evento, tipo: tipoDe(evento), cad_lotacao: "COFIN/ORGAO", cad_pessoa: "Ana", at_lotacao: "", at_pessoa: "", ...extra });
+  data, evento, tipo: tipoDe(evento), cad_lotacao: "COFIN/ORGAO", cad_pessoa: "Fulano", at_lotacao: "", at_pessoa: "", ...extra });
 const medicao = (extra: Partial<MedicaoDoProcesso> = {}): MedicaoDoProcesso => ({
   id: 32, contrato_id: 8, titulo: "2ª Medição", estado: "boletim_recebido", competencia: "2026-10", passo: 3, passo_nome: "Espelho",
   com_quem: "lotufo", acao: "gerar_espelho", outros_processos: [], ...extra });
 const MOVS = [
   mov("2026-11-14T09:00:00-04:00", "Juntada | documento ORGAO-DIC-2026/00001"),
   mov("2026-11-16T15:00:00-04:00", "Transferência", { at_lotacao: "GABIN/ORGAO" }),
-  mov("2026-11-17T10:00:00-04:00", "Recebimento", { cad_lotacao: "GABIN/ORGAO", cad_pessoa: "Fulano" }),
-  mov("2026-12-02T10:00:00-04:00", "Marcação", { cad_lotacao: "GABIN/ORGAO", cad_pessoa: "Bruna", nova: true }),
+  mov("2026-11-17T10:00:00-04:00", "Recebimento", { cad_lotacao: "GABIN/ORGAO", cad_pessoa: "Sicrano" }),
+  mov("2026-12-02T10:00:00-04:00", "Marcação", { cad_lotacao: "GABIN/ORGAO", cad_pessoa: "Beltrano", nova: true }),
 ];
 const processo = (extra: Partial<ProcessoDetalhe> = {}): ProcessoDetalhe => ({
   id: 2, codigo: "BETA00002", link: "https://siga.exemplo.com.br/acompanhar?n=BETA00002", numero: "SINFRA-PRO-2026/00002",
@@ -319,7 +319,7 @@ describe("ProcessoPagina: movimentações", () => {
     expect(within(marcacao as HTMLElement).getByText("Nova")).toBeTruthy();
     expect(recebimento.classList.contains("k-linha-tempo__item--destaque")).toBe(true);
     expect(within(recebimento as HTMLElement).getByText("Entrada no setor atual")).toBeTruthy();
-    expect(transferencia.querySelector(".k-linha-tempo__rota")?.textContent).toBe("COFIN · Ana para GABIN");
+    expect(transferencia.querySelector(".k-linha-tempo__rota")?.textContent).toBe("COFIN · Fulano para GABIN");
     expect(juntada.querySelector(".k-linha-tempo__detalhe")?.textContent).toBe("documento ORGAO-DIC-2026/00001");
   });
 
@@ -331,7 +331,7 @@ describe("ProcessoPagina: movimentações", () => {
     expect(itensDaLinha()).toHaveLength(1);
     fireEvent.click(chips()[0]);
     const busca = within(movimentacoes()).getByRole("searchbox", { name: "Buscar setor, pessoa ou documento" });
-    fireEvent.change(busca, { target: { value: "ana" } });
+    fireEvent.change(busca, { target: { value: "fulano" } });
     expect(itensDaLinha()).toHaveLength(2);
     expect(chips().map(c => c.textContent)).toEqual(["Todas2", "Transferências1", "Recebimentos0", "Juntadas1", "Marcações0", "Outras0"]);
     fireEvent.change(busca, { target: { value: "dic-2026" } });

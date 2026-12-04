@@ -69,7 +69,7 @@ describe("siga", () => {
 
   // issue #512: histórico do processo
   const mv = (data: string, evento: string, tipo: Movimentacao["tipo"], extra: Partial<Movimentacao> = {}): Movimentacao => ({
-    data, evento, tipo, cad_lotacao: "COFIN/ORGAO", cad_pessoa: "Ana", at_lotacao: "CCONT/ORGAO", at_pessoa: "", ...extra });
+    data, evento, tipo, cad_lotacao: "COFIN/ORGAO", cad_pessoa: "Fulano", at_lotacao: "CCONT/ORGAO", at_pessoa: "", ...extra });
   const MOVS = [
     mv("2026-10-02T09:00:00-04:00", "Transferência", "transferencia"),
     mv("2026-10-23T17:05:00-04:00", "Recebimento", "recebimento", { at_pessoa: "Athayde" }),
@@ -96,7 +96,7 @@ describe("siga", () => {
   it("documento da juntada, setor · pessoa e período", () => {
     expect(detalheDoEvento("Juntada | documento ORGAO-DIC-2026/96012-A")).toBe("documento ORGAO-DIC-2026/96012-A");
     expect(detalheDoEvento("Recebimento")).toBe("");
-    expect(setorPessoa("COFIN/ORGAO", "Ana")).toBe("COFIN · Ana");
+    expect(setorPessoa("COFIN/ORGAO", "Fulano")).toBe("COFIN · Fulano");
     expect(setorPessoa("COFIN/ORGAO", "")).toBe("COFIN");
     expect(setorPessoa("", "")).toBe("");
     expect(periodoDe(MOVS, iso => iso.slice(8, 10))).toBe("02 a 23");
@@ -305,15 +305,15 @@ describe("a página do processo (04/12/2026)", () => {
 
   it("a linha do tempo: de quem para quem, filtro por tipo e palavras em qualquer ordem, o dia por extenso", () => {
     const m = (data: string, evento: string, tipo: Movimentacao["tipo"], extra: Partial<Movimentacao> = {}): Movimentacao =>
-      ({ data, evento, tipo, cad_lotacao: "COFIN/ORGAO", cad_pessoa: "Ana", at_lotacao: "", at_pessoa: "", ...extra });
+      ({ data, evento, tipo, cad_lotacao: "COFIN/ORGAO", cad_pessoa: "Fulano", at_lotacao: "", at_pessoa: "", ...extra });
     const t = m("2026-11-16T15:00:00-04:00", "Transferência", "transferencia", { at_lotacao: "GABIN/ORGAO" });
     const j = m("2026-11-14T09:00:00-04:00", "Juntada | documento DOC-1", "juntada");
-    expect(rotaDaMovimentacao(t)).toEqual({ de: "COFIN · Ana", para: "GABIN" });
+    expect(rotaDaMovimentacao(t)).toEqual({ de: "COFIN · Fulano", para: "GABIN" });
     expect(rotaDaMovimentacao(m("2026-11-16T15:00:00-04:00", "Recebimento", "recebimento", { cad_lotacao: "", cad_pessoa: "", at_lotacao: "GABIN/ORGAO" })))
       .toEqual({ de: "GABIN", para: null });
     expect(filtrarLinhaDoTempo([j, t], null, "")).toEqual([t, j]);
     expect(filtrarLinhaDoTempo([j, t], "juntada", "")).toEqual([j]);
-    expect(filtrarLinhaDoTempo([j, t], null, "ana gabin")).toEqual([t]);
+    expect(filtrarLinhaDoTempo([j, t], null, "fulano gabin")).toEqual([t]);
     expect(filtrarLinhaDoTempo([j, t], null, "doc-1")).toEqual([j]);
     expect(rotuloDoDia("2026-12-03", "2026-12-03")).toBe("Hoje");
     expect(rotuloDoDia("2026-12-02", "2026-12-03")).toBe("Ontem");
