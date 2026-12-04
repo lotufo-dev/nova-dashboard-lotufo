@@ -1244,17 +1244,25 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-icone:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
 .ol-descartar { margin-left: auto; }
 .ol-confirmar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 12px 8px; }
-
+.ol-linha { display: flex; align-items: center; gap: 10px; padding: 4px 12px; }
+.ol-rotulo { min-width: 42px; background: var(--cor-superficie); border: 1px solid var(--cor-borda-controle); border-radius: var(--raio-controle); padding: 4px 10px;
+  font: inherit; color: var(--cor-tinta); cursor: pointer; }
+.ol-rotulo:hover { background: var(--cor-papel-sombreado); }
+.ol-campo { position: relative; flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
+  border-bottom: 1px solid var(--cor-linha); cursor: text; }
+.ol-campo:focus-within { border-bottom: 2px solid var(--cor-foco); }
 .ol-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--cor-papel-sombreado); border: 1px solid var(--cor-linha);
   border-radius: var(--raio-controle); padding: 1px 4px 1px 6px; white-space: nowrap; }
 .ol-chip__icone { color: var(--cor-texto-secundario); font-size: var(--texto-mini); }
 .ol-chip button { border: 0; background: none; cursor: pointer; color: var(--cor-tinta); font-size: var(--texto-corpo); line-height: 1; padding: 0 2px; }
-
+.ol-entrada { flex: 1; min-width: 140px; border: 0; outline: 0; font: inherit; padding: 4px 0; background: transparent; }
 .ol-cco { border: 0; background: none; color: var(--cor-tinta); font: inherit; cursor: pointer; padding: 4px 6px; border-radius: var(--raio-controle); }
 .ol-cco:hover { background: var(--cor-papel-sombreado); }
-
+.ol-sugestoes { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 300px; margin: 0; padding: 4px 0;
+  list-style: none; background: var(--cor-superficie); border-radius: var(--raio-controle); box-shadow: var(--sombra-painel); }
 .ol-sugestao { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; }
-
+.ol-sugestao--ativa { background: var(--cor-papel-sombreado); outline: 2px solid var(--cor-tinta); outline-offset: -2px; border-radius: var(--raio-controle); }
+.ol-sugestao__texto { display: grid; }
 .ol-sugestao__nome { color: var(--cor-tinta); }
 .ol-sugestao__email { color: var(--cor-texto-secundario); font-size: var(--texto-mini); }
 .ol-avatar { flex: none; width: 28px; height: 28px; border-radius: var(--raio-avatar); display: grid; place-items: center; font-size: var(--texto-mini);
@@ -1335,7 +1343,7 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-escolhidos__rotulo { color: var(--cor-texto-secundario); }
 .ol-modal__rodape { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; }
 @media (max-width: 640px) {
-
+  .ol-sugestoes { width: 100%; }
   .ol-topo { flex-wrap: wrap; }
 }
 .ol-pendencias { padding: var(--espaco-p) var(--espaco-m); border-bottom: var(--borda-situacao-breve); background: var(--situacao-breve-fundo); }
@@ -1351,9 +1359,17 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .confirmar-faltas__acoes { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .ol-corpo .ol-editor { height: auto; padding: 0; border-radius: 0; max-width: none; }
 .ol-janela input, .ol-janela textarea { box-shadow: none; }
-
+.ol-entrada { height: auto; padding: 4px 0; border-radius: 0; }
 .ol-assunto textarea { height: auto; border-radius: 0; padding: 8px 0; }
 
+/* Ajuste fino das linhas Para/Cc/Cco contra o print do Outlook (2026-09-25): botao branco com borda e texto
+   semibold alinhado a primeira linha, etiqueta branca com borda fina, linha do campo cinza escura. */
+.ol-janela .ol-linha { align-items: flex-start; padding: 6px 12px; }
+.ol-janela .ol-rotulo { background: var(--cor-superficie); border: 1px solid var(--cor-borda-controle); border-radius: var(--raio-controle); min-width: 52px; height: 32px;
+  padding: 0 12px; font-weight: 600; color: var(--cor-tinta); box-shadow: none; }
+.ol-janela .ol-rotulo:hover { background: var(--cor-papel-sombreado); border-color: var(--cor-tinta); }
+.ol-janela .ol-campo { gap: 6px; min-height: 32px; padding: 2px 0 6px; border-bottom: 1px solid var(--cor-borda-controle); }
+.ol-janela .ol-campo:focus-within { border-bottom: 2px solid var(--cor-foco); padding-bottom: 5px; }
 .ol-janela .ol-chip { background: var(--cor-superficie); border: 1px solid var(--cor-linha); border-radius: var(--raio-controle); height: 26px; box-sizing: border-box;
   padding: 0 4px 0 6px; gap: 4px; color: var(--cor-tinta); font-size: var(--texto-meta); }
 .ol-janela .ol-chip:hover { background: var(--cor-papel-sombreado); }
@@ -1362,7 +1378,8 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-janela .ol-chip button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
   margin-left: 6px; border: 0; border-radius: var(--raio-controle); background: none; color: var(--cor-texto-secundario); padding: 0; }
 .ol-janela .ol-chip button:hover { background: var(--cor-papel-escuro); }
-
+.ol-janela .ol-entrada { height: 26px; min-width: 120px; }
+.ol-janela .ol-campo__direita { margin-left: auto; align-self: center; }
 .ol-janela .ol-cco { height: 26px; padding: 0 6px; color: var(--cor-tinta); }
 
 /* Lista de pendencias com o nivel no selo: o selo numa coluna, o texto ao lado, alinhados pela linha

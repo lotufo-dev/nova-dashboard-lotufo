@@ -147,14 +147,20 @@
 .notas-v3 .ol-janela .ol-enviar:hover:not(:disabled), .notas-v3 .ol-janela .ol-enviar:active:not(:disabled) { background: var(--cor-menu-realce); color: var(--cor-papel); }
 .notas-v3 .ol-janela .ol-enviar:disabled { background: var(--cor-borda-controle); color: var(--cor-papel); }
 .notas-v3 .ol-janela .ol-de { color: var(--cor-texto-secundario); font-size: var(--texto-meta); }
-
+.notas-v3 .ol-janela .ol-linha { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: start; padding: 0; }
+.notas-v3 .ol-janela .ol-rotulo { justify-self: start; height: auto; min-width: 0; margin-top: 10px; padding: 0; border: 0; background: none;
+  color: var(--cor-texto-secundario); font-weight: 400; box-shadow: none; }
+.notas-v3 .ol-janela .ol-rotulo:hover { background: none; color: var(--cor-tinta); text-decoration: underline; }
+.notas-v3 .ol-janela .ol-campo { gap: 6px; min-height: 40px; padding: 5px 6px; box-sizing: border-box; border: 1px solid var(--nota-campo);
+  border-radius: var(--raio-canto); background: var(--cor-superficie); }
+.notas-v3 .ol-janela .ol-campo:focus-within { border: 1px solid var(--cor-tinta); padding: 5px 6px; box-shadow: 0 0 0 1px var(--cor-tinta); }
 .notas-v3 .ol-janela .ol-chip { height: 28px; padding: 0 4px 0 10px; gap: 2px; border: 0; border-radius: var(--raio-selo);
   background: var(--nota-cinza); color: var(--cor-tinta); font-size: var(--texto-meta); }
 .notas-v3 .ol-janela .ol-chip:hover { background: var(--cor-papel-sombreado); }
 .notas-v3 .ol-janela .ol-chip__icone { display: none; }
 .notas-v3 .ol-janela .ol-chip__nome { line-height: 28px; }
 .notas-v3 .ol-janela .ol-chip button { margin-left: 2px; color: var(--cor-texto-secundario); border-radius: var(--raio-selo); }
-
+.notas-v3 .ol-janela .ol-entrada { font-size: var(--texto-meta); }
 .notas-v3 .ol-janela .ol-cco { color: var(--cor-texto-secundario); font-size: var(--texto-meta); }
 .notas-v3 .ol-janela .ol-assunto,
 .notas-v3 .ol-janela .ol-corpo,
@@ -168,7 +174,8 @@
 .notas-v3 .ol-janela .ol-corpo .ol-editor:focus { outline: 0; border-color: var(--cor-tinta); box-shadow: 0 0 0 1px var(--cor-tinta); }
 .notas-v3 .ol-janela + .campo__nota { margin: 0 0 0 76px; font-size: var(--texto-meta); }
 @media (max-width: 640px) {
-
+  .notas-v3 .ol-janela .ol-linha { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .notas-v3 .ol-janela .ol-rotulo { margin-top: 0; }
   .notas-v3 .ol-janela .ol-assunto, .notas-v3 .ol-janela .ol-corpo, .notas-v3 .ol-janela .ol-anexos,
   .notas-v3 .ol-janela + .campo__nota { margin-left: 0; }
   .notas-v3 .nota-secao { padding: 16px; gap: 12px; }
