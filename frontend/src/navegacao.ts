@@ -1,24 +1,21 @@
 import { pode } from "./permissoes";
 import type { AbaContratante, AbaDocumentos, Busca, PaginaDocumentos, Rota, VistaFavoritas, VistaTodas } from "./rota";
 
-// Menu, entrada e caminho por perfil. Funcoes puras: a moldura (Moldura.tsx, Caminho.tsx) so' desenha o que sai daqui.
+// As paginas, a entrada, o titulo da aba e o caminho por perfil. Funcoes puras: a moldura (Moldura.tsx, Caminho.tsx)
+// so' desenha o que sai daqui. O MENU e' o da moldura do kit (menuMoldura.ts, 03/12/2026), que acende o item pela
+// pagina daqui (`itemDe`); o menu em areas de 18/11/2026 (#805, #814) saiu com ele.
 //
-// MENU EM AREAS (decisao do dono de 18/11/2026, #805; issue #814): o menu tem areas, cada uma com o nome escrito e as
-// paginas dentro, na ordem Painel, Medicoes, Obras, Financeiro, Prazos e avisos, Orgaos, Licitacoes (#908), Documentos e Sistema. Esta
-// decisao SUBSTITUI a de 09/10/2026 (o "trilho de icones": uma lista so', sem rotulos de grupo), que valeu ate' aqui.
-// Continuam valendo: cada perfil ve o recorte dele (DO_PERFIL); as Notas nao estao no menu (sao da pagina da
-// medicao); os Avisos tem pagina propria ("/avisos"). Custos entra na area Financeiro quando a #804 tiver dado.
-//
-// CAMINHO (a mesma decisao): toda pagina diz no alto onde se esta', da area ate' o objeto, cada trecho um link
-// ("Obras › SINFRA › MT-388 › Medições › 15ª Medição"). `trechosDe` monta o caminho de qualquer rota; o nome do
-// objeto (obra, contratante, medicao, empresa, processo) vem da pagina que ja' o tem carregado (nomesDoCaminho.ts).
+// CAMINHO (#805, #814): a pagina antiga diz no alto onde se esta', da area ate' o objeto, cada trecho um link
+// ("Obras › SINFRA › MT-388"). `trechosDe` monta o caminho; o nome do objeto (obra, contratante, empresa) vem da pagina
+// que ja' o tem carregado (nomesDoCaminho.ts). A pagina refeita no kit traz o proprio caminho (`CabecaPagina`), e o que
+// era so' dela sai daqui (acabamento da moldura, 04/12/2026).
 
 export type Perfil = "engenharia" | "diretoria" | "admin";
 
 /** As paginas do menu. */
 export type ItemMenu = "inicio" | "medicoes" | "obras" | "financeiro" | "avisos" | "siga"
   | "licitacoes" | "licitacoes-favoritas" | "licitacoes-todas" | "licitacoes-resultados" | "licitacoes-fontes" | "certidoes" | "regularidade" | "garantias" | "ancoras-docusign" | "admin" | "conta";
-export type IdArea = "painel" | "medicoes" | "obras" | "financeiro" | "prazos" | "orgaos" | "licitacoes" | "documentos" | "sistema";
+export type IdArea = "painel" | "obras" | "licitacoes" | "documentos" | "sistema";
 
 export const ROTULO: Record<ItemMenu, string> = {
   inicio: "Início", medicoes: "Medições", obras: "Obras", financeiro: "Financeiro",
@@ -30,20 +27,18 @@ export const ROTULO: Record<ItemMenu, string> = {
 
 export type Area = { id: IdArea; rotulo: string; paginas: readonly ItemMenu[] };
 
-/** As areas, na ordem do menu, cada uma com as paginas dela. */
+/** As areas do `Caminho` das paginas que ainda sao da identidade antiga (o menu e' o da moldura, menuMoldura.ts).
+ *  A pagina refeita no kit traz o proprio caminho no cabecalho (`CabecaPagina`) e a area dela sai daqui (acabamento da
+ *  moldura, 04/12/2026): Medicoes, Financeiro, SIGA e Administracao ja' sairam. Os Avisos ficaram sem area (a do menu
+ *  antigo, "Prazos e avisos", nao existe no menu da moldura): o caminho deles e' so' o nome da pagina. */
 export const AREAS: readonly Area[] = [
   { id: "painel", rotulo: "Painel", paginas: ["inicio"] },
-  { id: "medicoes", rotulo: "Medições", paginas: ["medicoes"] },
   { id: "obras", rotulo: "Obras", paginas: ["obras"] },
-  // o Financeiro (docs/adr/0023): uma pagina so', com as abas Em aberto e Fechamento dentro dela
-  { id: "financeiro", rotulo: "Financeiro", paginas: ["financeiro"] },
-  { id: "prazos", rotulo: "Prazos e avisos", paginas: ["avisos"] },
-  // a area do SIGA no caminho e' "Operação", o grupo do menu da moldura (04/12/2026, telas aprovadas: "Operação › SIGA")
-  { id: "orgaos", rotulo: "Operação", paginas: ["siga"] },
-  // Licitacoes (#908): depois de Orgaos e antes de Documentos; a Triagem e' a pagina padrao da area ("/licitacoes")
+  // Licitacoes (#908): a Triagem e' a pagina padrao da area ("/licitacoes")
   { id: "licitacoes", rotulo: "Licitações", paginas: ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"] },
   { id: "documentos", rotulo: "Documentos", paginas: ["certidoes", "regularidade", "garantias"] },
-  { id: "sistema", rotulo: "Sistema", paginas: ["ancoras-docusign", "admin", "conta"] },
+  // "Sistema", o grupo do menu da moldura (a Administracao, refeita, escreve "Sistema › Administração" no cabecalho dela)
+  { id: "sistema", rotulo: "Sistema", paginas: ["ancoras-docusign", "conta"] },
 ];
 
 // O RECORTE de cada perfil, o mesmo de antes do menu em areas: nenhuma permissao mudou com ele (#814).
@@ -95,21 +90,6 @@ export function temPagina(perfil: string, i: ItemMenu, permissoes: readonly stri
   return recorte === null || DO_PERFIL[perfilDe(perfil)].includes(recorte);
 }
 
-/** O menu do perfil: as areas, na ordem, cada uma com as paginas que o perfil ve. Area sem pagina nao aparece. */
-export function menuDe(perfil: string, permissoes: readonly string[] = []): Area[] {
-  return AREAS.map(a => ({ ...a, paginas: a.paginas.filter(i => temPagina(perfil, i, permissoes)) })).filter(a => a.paginas.length > 0);
-}
-
-/** As paginas do menu do perfil, em fila, na ordem do menu. */
-export function paginasDe(perfil: string, permissoes: readonly string[] = []): ItemMenu[] {
-  return menuDe(perfil, permissoes).flatMap(a => a.paginas);
-}
-
-/** A area que so' tem uma pagina, com o mesmo nome dela (Obras): no menu e no caminho aparece uma vez so'. */
-export function areaEhAPagina(a: Area): boolean {
-  return a.paginas.length === 1 && ROTULO[a.paginas[0]] === a.rotulo;
-}
-
 const PAGINA_DOCUMENTOS: Record<PaginaDocumentos, ItemMenu> = { certidoes: "certidoes", regularidade: "regularidade", garantias: "garantias" };
 // a aba da pagina da empresa e a pagina de Documentos que trata do mesmo assunto
 const PAGINA_DA_ABA_DA_EMPRESA: Record<AbaDocumentos, PaginaDocumentos> = { certidoes: "certidoes", regularidade: "regularidade", garantia: "garantias" };
@@ -138,12 +118,6 @@ export function itemDe(r: Rota, perfil?: string): ItemMenu | null {
     case "siga-processo": return "siga";
     default: return r.tela;
   }
-}
-
-/** A area da pagina acesa. */
-export function areaDe(r: Rota, perfil?: string): IdArea | null {
-  const item = itemDe(r, perfil);
-  return item === null ? null : AREAS.find(a => a.paginas.includes(item))?.id ?? null;
 }
 
 /** Nome da tela, como o menu e o titulo da aba do navegador dizem. */
@@ -214,9 +188,9 @@ export function vistaDe(r: Rota, _nomes: NomesDoCaminho = {}): string | undefine
 }
 
 /** O caminho da rota, da area ate' onde se esta'. O ultimo trecho e' onde se esta'; os de antes sao links.
- *  - A area leva a' primeira pagina dela no menu do perfil; a area que e' a propria pagina (Obras; Medicoes na
- *    pagina Medicoes) aparece uma vez so'.
- *  - A medicao fica dentro da obra, que fica dentro do contratante: "Obras › SINFRA › MT-388 › Medições › 15ª Medição".
+ *  - A area leva a' primeira pagina dela que o perfil tem; a area que e' a propria pagina (Obras) aparece uma vez so'.
+ *  - A obra fica dentro do contratante: "Obras › SINFRA › MT-388". A medicao, refeita no kit, escreve o caminho dela.
+ *  - A pagina sem area (os Avisos) e a pagina refeita (que nao desenha este caminho) saem so' com o proprio nome.
  *  - `busca` nao muda mais o caminho: servia ao historico do SIGA (?processo=7), que virou a pagina do processo
  *    (04/12/2026). Fica na assinatura porque o Caminho ainda a passa. */
 export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: readonly string[]; nomes?: NomesDoCaminho; busca?: Busca } = {}): Trecho[] {
@@ -236,19 +210,15 @@ export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: reado
       return [obras, { rotulo: nomes.contratante?.nome ?? "Contratante", para: { tela: "contratante", chave: r.chave }, titulo: true }, ...fim];
     case "obra":
       return [obras, ...contratante(), { rotulo: nomes.obra ?? "Obra", para: { tela: "obra", id: r.id, aba: "ficha" }, titulo: true }, ...fim];
-    case "medicao": case "nova-medicao":
-      return [obras, ...contratante(), { rotulo: nomes.obra ?? "Obra", para: { tela: "obra", id: r.obra, aba: "ficha" } },
-        { rotulo: ABAS_DA_OBRA.medicoes, para: { tela: "obra", id: r.obra, aba: "medicoes" } },
-        { rotulo: nomes.medicao ?? tituloDe(r.tela), para: r, titulo: true }];
     default: break;
   }
 
   // as outras: a area, a pagina do menu e o que houver abaixo dela
   const item = itemDe(r);
   const area = item === null ? undefined : AREAS.find(a => a.paginas.includes(item));
-  // Reserva: a tela que entrar no tipo `Rota` sem pagina no menu (sem area) sai so' com o proprio nome, em vez de
-  // derrubar a barra do topo, que esta' em toda pagina.
-  if (item === null || area === undefined) return [{ rotulo: tituloDe(r.tela) || "grupolotufo", titulo: true }];
+  // A pagina sem area (os Avisos; o envio da nota, que redireciona para a medicao) sai so' com o proprio nome. E' tambem
+  // a reserva da tela que entrar no tipo `Rota` sem area: o caminho nao derruba a pagina.
+  if (item === null || area === undefined) return [{ rotulo: tituloDe(r.tela) || "grupolotufo", para: r, titulo: true }];
   const pagina: Trecho = { rotulo: ROTULO[item], para: rotaDoItem(item) };
   const inicio: Trecho[] = [];
   if (area.rotulo !== ROTULO[item]) {
@@ -259,11 +229,7 @@ export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: reado
     const leva = primeira && primeira !== item ? rotaDoItem(primeira) : undefined;
     inicio.push({ rotulo: area.rotulo, para: leva, area: true });
   }
-  if (r.tela === "notas-envio") return [...inicio, pagina, { rotulo: tituloDe("notas-envio"), para: r, titulo: true }];
   if (r.tela === "documentos-empresa") return [...inicio, pagina, { rotulo: nomes.empresa ?? "Empresa", para: r, titulo: true }];
-  // a pagina do processo (04/12/2026): "Operação › SIGA › <processo>"; o trecho SIGA volta para a lista
-  // (o endereco antigo `/siga?processo=N` redireciona para ela antes de chegar aqui)
-  if (r.tela === "siga-processo") return [...inicio, pagina, { rotulo: nomes.processo ?? "Processo", para: r, titulo: true }];
   return [...inicio, { ...pagina, titulo: true }, ...fim];
 }
 

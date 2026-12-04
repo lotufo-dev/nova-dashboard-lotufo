@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import Caminho from "./Caminho";
 import type { Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
 
@@ -142,22 +141,6 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
 
   // O caminho é da barra do topo (#814): aqui ele entra ao lado da página, como a casca o desenha, e a página diz os
   // nomes que carregou (a obra, o contratante dela e a medição).
-  it("o caminho do topo: Obras › contratante › obra › Medições › a medição, cada trecho com o endereço dele", async () => {
-    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }],
-      "/api/contratos/1/cabecalho": { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 10000,
-        contratante: "SES-MT", contratante_chave: "ses-mt" } });
-    render(<><Caminho rota={{ tela: "medicao", obra: 1, id: 5 }} ehH1={false} />
-      <MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} /></>);
-    const caminho = await screen.findByRole("navigation", { name: "Você está em" });
-    await waitFor(() => expect(within(caminho).getByRole("link", { name: "Hospital" })).toBeTruthy());
-    await waitFor(() => expect([...caminho.querySelectorAll("li")].map(li => li.textContent))
-      .toEqual(["Obras", "SES-MT", "Hospital", "Medições", "23ª medição"]));
-    expect(within(caminho).getByRole("link", { name: "SES-MT" }).getAttribute("href")).toBe("/obras/contratante/ses-mt");
-    expect(within(caminho).getByRole("link", { name: "Hospital" }).getAttribute("href")).toBe("/obras/1");
-    expect(within(caminho).getByRole("link", { name: "Medições" }).getAttribute("href")).toBe("/obras/1/medicoes");
-    expect(screen.getAllByRole("navigation", { name: "Você está em" })).toHaveLength(1);
-  });
-
   it("#925: o caminho no alto é Obras › contratante › obra, e o nome da obra leva às medições dela", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }],
       "/api/contratos/1/cabecalho": { obra: "082/2025 · Hospital", obra_numero: "082/2025", orgao: "SES", instrumento: "CT 1/2026",
