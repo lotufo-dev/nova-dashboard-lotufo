@@ -51,7 +51,7 @@ def test_as_migracoes_tem_tabelas_arquivo_para_conferir():
     assert "arquivo_sugestoes" in _tabelas_arquivo()
 
 
-# A unica excecao decidida (docs/adr/0023, decisao 6 do dono em 03/12/2026): a Conferencia com o RM le a fila antiga,
+# A unica excecao decidida (docs/adr/0026, decisao 6 do dono em 03/12/2026): a Conferencia com o RM le a fila antiga,
 # so' leitura, ate' o dono arquiva-la de uma vez. Outro modulo continua barrado.
 LEITORES_DA_FILA_ANTIGA = {"conferencia_rm.py"}
 

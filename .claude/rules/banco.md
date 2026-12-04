@@ -16,7 +16,7 @@ paths:
   renomeia coluna em uso. Reconstrução de tabela sai com teste que compara a contagem de linhas antes e depois.
 - Contador ou reserva que precisa ser atômico usa `BEGIN IMMEDIATE`.
 - Tabelas com prefixo `arquivo_` são o histórico da detecção antiga: ficam como estão, sem leitura, migração ou
-  limpeza. Exceção única (`docs/adr/0023`): `conferencia_rm.py` lê as pendentes de `arquivo_sugestoes` para o grupo
+  limpeza. Exceção única (`docs/adr/0026`): `conferencia_rm.py` lê as pendentes de `arquivo_sugestoes` para o grupo
   "Detectadas a conferir", até a fila ser arquivada na tabela nova `fila_antiga_arquivada`; a trava
   `test_travas_repositorio` recusa outro leitor.
 - **Cadastro.** O cadastro real mora no repositório privado, lido por `DASH_CADASTRO_DIR`; aqui existe só

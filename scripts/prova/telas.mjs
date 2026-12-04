@@ -564,7 +564,7 @@ export const TELAS = [
   { rota: "inicio", id: "avatar-aberto", caminho: "/inicio", perfis: TODOS, antes: "#conteudo", espera: ".k-avatar .k-lista-solta:not([hidden])",
     passos: [{ clicar: ".k-avatar__botao" }] },
   { rota: "inicio", id: "sem-permissao", caminho: "/admin", destino: "/inicio", perfis: ["engenharia"], espera: "#conteudo .k-aviso--info" },
-  // a Administracao recusada nas abas Envios e Conferencia: a segunda linha diz onde ver aquilo (docs/adr/0023)
+  // a Administracao recusada nas abas Envios e Conferencia: a segunda linha diz onde ver aquilo (docs/adr/0026)
   { rota: "inicio", id: "sem-permissao-envios", caminho: "/admin/envios", destino: "/inicio", perfis: ["engenharia", "diretoria"],
     espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
   { rota: "inicio", id: "sem-permissao-conferencia", caminho: "/admin/conferencia", destino: "/inicio", perfis: ["engenharia", "diretoria"],

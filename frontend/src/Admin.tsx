@@ -14,7 +14,7 @@ import { Abas, CabecaPagina, type Aba, type TrechoCaminho } from "./pecasKit";
 import type { AbaAdmin, Busca, Ir } from "./rota";
 import "./admin.css";
 
-// A Administracao (prototipo aprovado de 03/12/2026, docs/adr/0023), so' do perfil admin: Monitoramento (o endereco
+// A Administracao (prototipo aprovado de 03/12/2026, docs/adr/0026), so' do perfil admin: Monitoramento (o endereco
 // /admin), Conferencia com o RM, Usuarios, Auditoria, Cadastro e Envios. Cada aba tem endereco proprio
 // (/admin/conferencia...); os enderecos de antes (saude, reconciliacao, pendencias) redirecionam (rota.tsx). A aba
 // mostra contagem so' quando ha' o que olhar: Monitoramento (servicos em falha ou que pedem atencao), Conferencia (as

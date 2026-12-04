@@ -96,7 +96,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 - 2026-12-04 Administração › Monitoramento, cartão SIGA: "leitura do SIGA pedida e não chegou" não tem estado próprio; o pedido que o monitor não atendeu só aparece como atraso (`monitoramento._siga`).
 - 2026-12-04 Sino da administração: os itens que dependem de o servidor guardar a falha (protocolo recusado pela conta Microsoft, cobrança de certidões não enviada, "precisa reconectar") seguem fora; são da frente Minha conta (`docs/adr/0021`).
 - 2026-12-04 Administração › Conferência com o RM: o protótipo mostra a nota ambígua com selo e as medições candidatas; a sincronização não guarda as candidatas de cada nota, então "Notas sem medição" lista a nota sem o selo (`conferencia_rm.notas_sem_medicao`).
-- 2026-12-04 `/api/admin/saude` e `/api/admin/backup` ficaram sem uso pela tela desde a Administração no kit (`docs/adr/0023`): apagar as rotas e os testes delas, ou ligá-las a `monitoramento.situacao`.
+- 2026-12-04 `/api/admin/saude` e `/api/admin/backup` ficaram sem uso pela tela desde a Administração no kit (`docs/adr/0026`): apagar as rotas e os testes delas, ou ligá-las a `monitoramento.situacao`.
 
 ## Cadastro (dono)
 
