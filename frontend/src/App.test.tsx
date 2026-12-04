@@ -887,7 +887,7 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
   });
 
   // A lista de Obras no kit (protótipo aprovado de 03/12/2026) tomou o lugar da página do contratante: o endereço de
-  // antes abre a lista no chip dele; as abas abrem a tela que tem o mesmo recorte (Medições e SIGA)
+  // antes, de qualquer aba, abre a lista no chip dele
   it("a página do contratante de antes abre a lista de Obras no chip dele, com o caminho do kit", async () => {
     entrar("diretoria");
     window.history.replaceState(null, "", "/obras/contratante/sinfra?situacao=todas");
@@ -901,11 +901,11 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
   });
 
   it.each([
-    ["medicoes", "engenharia", "/medicoes?contratante=sinfra"],
-    ["siga", "engenharia", "/siga?contratante=sinfra"],
+    ["medicoes", "engenharia", "/obras?contratante=sinfra"],
+    ["siga", "engenharia", "/obras?contratante=sinfra"],
     ["avisos", "engenharia", "/obras?contratante=sinfra"],
     ["obras", "engenharia", "/obras?contratante=sinfra"],
-  ])("a aba %s do contratante de antes abre a tela com o recorte dele (%s)", async (aba, perfil, destino) => {
+  ])("a aba %s do contratante de antes abre a lista de Obras no chip dele (%s)", async (aba, perfil, destino) => {
     entrar(perfil);
     window.history.replaceState(null, "", `/obras/contratante/sinfra/${aba}`);
     render(<App />);

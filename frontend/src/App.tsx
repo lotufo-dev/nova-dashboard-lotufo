@@ -124,9 +124,9 @@ export default function App() {
       substituir(destino, { busca: nova });
     } else if (rota.tela === "contratante") {
       // A lista de Obras no kit (prototipo aprovado de 03/12/2026) tomou o lugar da pagina do contratante: o endereco de
-      // antes abre a lista no chip dele, e as abas dela abrem a tela que tem o mesmo recorte (Medicoes e SIGA).
-      substituir(rota.aba === "medicoes" ? { tela: "medicoes" } : rota.aba === "siga" && pode(usuario, "ver_siga") ? { tela: "siga" } : { tela: "obras" },
-        { busca: { ...busca, contratante: rota.chave } });
+      // antes, de qualquer aba, abre a lista no chip dele. O grupo do contratante leva a Medicoes, Em aberto e Processos
+      // com o recorte; daqui nao, porque Medicoes e SIGA recortam pelo nome, que so' a lista sabe.
+      substituir({ tela: "obras" }, { busca: { ...busca, contratante: rota.chave } });
     } else if (rota.tela === "obras" && rota.aba) {
       // as quatro vistas de antes ("/obras/todas", "/obras/andamento", "/obras/qdop") sao uma lista so': o Andamento vira
       // a ordem por andamento; o filtro de prazo, o contratante (?c=, que a lista troca pela chave) e a busca seguem
@@ -222,7 +222,7 @@ export default function App() {
     || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
-        : rota.tela === "obras" ? <ObrasLista busca={busca} ir={ir} />
+        : rota.tela === "obras" ? <ObrasLista busca={busca} siga={pode(usuario, "ver_siga")} ir={ir} />
         // a pagina da obra no kit (prototipo aprovado de 03/12/2026); `key` no id: trocar de obra REMONTA a pagina, para
         // o rascunho de um formulario da obra anterior nao sobreviver a' troca
         : rota.tela === "obra"

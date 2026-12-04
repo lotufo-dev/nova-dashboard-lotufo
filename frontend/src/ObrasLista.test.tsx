@@ -1,0 +1,115 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { leituraDeTeste } from "./andamentoTeste";
+import type { ObraLista } from "./listaObras";
+import { ProvedorMensagens } from "./mensagemFlutuante";
+import ObrasLista from "./ObrasLista";
+import { caminhoDe, useRota } from "./rota";
+
+// A lista de Obras no kit (protótipo aprovado de 03/12/2026), com o roteador de verdade: o recorte mora no endereço.
+// O servidor é simulado; as obras são inventadas.
+
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+
+const obra = (id: number, contratante: string, extra: Partial<ObraLista> = {}): ObraLista => ({
+  id, orgao: contratante, contratante, contratante_chave: contratante.toLowerCase(), numero_instrumento: `IC ${id}/2026`,
+  nome_curto: `Obra ${id}`, estado: "ativo", dias_execucao: 300, dias_vigencia: 400, execucao_fim_vigente: "2027-09-30",
+  posicao: { vigente_centavos: id * 1_000_000_00, medido_centavos: id * 100_000_00, saldo_centavos: id * 900_000_00, em_aberto_centavos: null },
+  medido_mes: { competencia: "2026-11", valor_centavos: 10_000_00, referencia_competencia: null, referencia_centavos: null, medida: id !== 2, esperada: true },
+  ...extra,
+});
+const OBRAS = [
+  obra(1, "SINFRA", { andamento: { ritmo_centavos: 30, necessario_centavos: 100, leitura: leituraDeTeste(30, 100) } }),
+  obra(2, "SINFRA", { paralisada_desde: "2026-10-01" }),
+  obra(3, "DNIT", { posicao: { vigente_centavos: 500_000_00, medido_centavos: 50_000_00, saldo_centavos: 450_000_00, em_aberto_centavos: null }, andamento: { ritmo_centavos: 120, necessario_centavos: 100, leitura: leituraDeTeste(120, 100) } }),
+];
+const PAINEL = { obras: [{ contrato_id: 1, farol: "vermelho", motivos: [{ tipo: "x", nivel: "critico", texto: "Execução vence em 5 dias" }] }],
+  avisos: [], prazo_pagamento: { SINFRA: 42 } };
+
+function Pagina({ siga = true }: { siga?: boolean }) {
+  const { rota, busca, ir } = useRota();
+  if (rota.tela !== "obras") return <p data-testid="fora">{caminhoDe(rota)}</p>;
+  return <ObrasLista busca={busca} siga={siga} ir={ir} />;
+}
+
+function abrir(url: string, { contratos = OBRAS as unknown, painel = PAINEL as unknown, siga = true } = {}) {
+  api.mockImplementation(async (c: string) => {
+    if (c === "/api/contratos") { if (contratos instanceof Error) throw contratos; return contratos; }
+    if (c === "/api/diretoria") { if (painel instanceof Error) throw painel; return painel; }
+    throw new Error(`sem dado: ${c}`);
+  });
+  window.history.replaceState(null, "", url);
+  return render(<ProvedorMensagens><Pagina siga={siga} /></ProvedorMensagens>);
+}
+const tabela = () => within(screen.getByRole("region", { name: "Tabela de obras" }));
+const endereco = () => window.location.pathname + window.location.search;
+
+beforeEach(() => { api.mockReset(); });
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
+
+describe("a lista de Obras no kit", () => {
+  it("agrupa por contratante, do maior vigente para o menor, com os links do grupo e o farol da obra", async () => {
+    abrir("/obras");
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const grupos = tabela().getAllByRole("rowheader").filter(th => th.getAttribute("scope") === "rowgroup")
+      .map(th => th.querySelector(".k-tabela__grupo-nome")!.textContent);
+    expect(grupos).toEqual(["SINFRA", "DNIT"]);
+    // Medições e SIGA recortam pelo nome do contratante; o Financeiro, pela chave
+    expect(tabela().getAllByRole("link", { name: "Medições ›" })[0].getAttribute("href")).toBe("/medicoes?contratante=SINFRA");
+    expect(tabela().getAllByRole("link", { name: "Processos ›" })[0].getAttribute("href")).toBe("/siga?contratante=SINFRA");
+    expect(tabela().getAllByRole("link", { name: "Em aberto ›" })[0].getAttribute("href")).toBe("/financeiro?contratante=sinfra");
+    expect(tabela().getAllByRole("link", { name: "Processos ›" })).toHaveLength(2);
+    expect((await tabela().findAllByText("Execução vence em 5 dias")).length).toBeGreaterThan(0);
+    // a faixa: obras abaixo do ritmo entre as que têm leitura
+    const faixa = within(screen.getByRole("region", { name: "Números da carteira, na participação da Lotufo" }));
+    expect(faixa.getByText("Valor vigente")).toBeTruthy();
+    expect(faixa.getByRole("button", { name: /^1 de 2 obras abaixo do ritmo/ })).toBeTruthy();
+  });
+
+  it("sem `ver_siga` o grupo não leva o link dos processos", async () => {
+    abrir("/obras", { siga: false });
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    expect(tabela().queryByRole("link", { name: "Processos ›" })).toBeNull();
+  });
+
+  it("o chip do contratante vai para o endereço e recorta a tabela e os números", async () => {
+    abrir("/obras");
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^DNIT/ })); });
+    expect(endereco()).toBe("/obras?contratante=dnit");
+    expect(tabela().getByRole("heading", { level: 2 }).textContent).toBe("1 obra");
+    expect(tabela().queryByText("Obra 1")).toBeNull();
+  });
+
+  it("o número de obras abaixo do ritmo ordena por andamento: a paralisada vem no alto, com a faixa do ranking", async () => {
+    abrir("/obras");
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /obras abaixo do ritmo/ })); });
+    expect(endereco()).toBe("/obras?ordem=andamento");
+    const linhas = tabela().getAllByRole("row").map(r => r.textContent ?? "");
+    const i = (t: string) => linhas.findIndex(l => l.includes(t));
+    expect(i("Paralisadas ou com execução vencida (1)")).toBeGreaterThan(-1);
+    expect(i("Paralisadas ou com execução vencida")).toBeLessThan(i("Obra 2"));
+    expect(i("Obra 2")).toBeLessThan(i("Obra 1"));
+    expect(i("Obra 1")).toBeLessThan(i("Obra 3"));
+  });
+
+  it("o filtro de antes (?c=, o nome do contratante) vira a chave dele quando a lista chega", async () => {
+    abrir("/obras?c=SINFRA&q=obra");
+    await waitFor(() => expect(endereco()).toBe("/obras?q=obra&contratante=sinfra"));
+  });
+
+  it("sem o painel da diretoria a lista abre, e o filtro do farol fica desligado", async () => {
+    abrir("/obras", { painel: new Error("falhou") });
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    expect(tabela().getByText("Obra 1")).toBeTruthy();
+    await waitFor(() => expect((screen.getByRole("button", { name: /^Farol:/ }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it("a lista que não chega mostra a falha com Tentar de novo", async () => {
+    abrir("/obras", { contratos: new Error("falhou") });
+    expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Tabela de obras" })).toBeNull();
+  });
+});

@@ -178,22 +178,24 @@ function LinhaObra({ o, farol, ranking, comContratante, termina, ir }: {
   );
 }
 
-function CabecalhoGrupo({ nome, chave, obras, farois, paga, aoCriticas, ir }: {
+function CabecalhoGrupo({ nome, chave, obras, farois, paga, aoCriticas, siga, ir }: {
   nome: string; chave: string | null; obras: ObraLista[]; farois: ReadonlyMap<number, FarolDaObra>; paga: number | undefined | null;
-  aoCriticas: () => void; ir: Ir;
+  aoCriticas: () => void; siga: boolean; ir: Ir;
 }) {
   const n = numerosDe(obras);
   const pct = n.vigente > 0 ? Math.floor((n.medido * 100) / n.vigente) : null;
   const criticas = obras.filter(o => farois.get(o.id)?.farol === "vermelho").length;
-  const busca: Busca | undefined = chave ? { contratante: chave } : undefined;
+  // Medicoes e SIGA recortam pelo nome do contratante (o da tabela); o Financeiro, pela chave (ou pelo nome)
+  const porNome: Busca = { contratante: nome };
+  const busca: Busca = chave ? { contratante: chave } : porNome;
   return (
     <tr className="k-tabela__grupo">
       <th scope="rowgroup" className="k-tabela__principal">
         <div className="k-pilha k-pilha--linha k-pilha--1"><span className="k-tabela__grupo-nome">{nome}</span><Contador>{obras.length}</Contador></div>
         <span className="k-tabela__grupo-linha2 ob-grupo__links">
-          <Link className="k-link" para={{ tela: "medicoes" }} busca={busca} ir={ir}>Medições ›</Link>
+          <Link className="k-link" para={{ tela: "medicoes" }} busca={porNome} ir={ir}>Medições ›</Link>
           <Link className="k-link" para={{ tela: "financeiro" }} busca={busca} ir={ir}>Em aberto ›</Link>
-          <Link className="k-link" para={{ tela: "siga" }} busca={busca} ir={ir}>Processos ›</Link>
+          {siga && <Link className="k-link" para={{ tela: "siga" }} busca={porNome} ir={ir}>Processos ›</Link>}
         </span>
       </th>
       <td className="k-tabela__num"><div><Valor centavos={n.vigente} /></div></td>
@@ -224,7 +226,8 @@ function baixarTexto(texto: string, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function ObrasLista({ busca, ir }: { busca: Busca; ir: Ir }) {
+/** `siga`: o perfil abre a tela SIGA (`ver_siga`, #829); sem ela, o grupo nao leva o link dos processos. */
+export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; siga?: boolean; ir: Ir }) {
   const [lista, setLista] = useState<ObraLista[] | null | undefined>(undefined);
   const [erro, setErro] = useState("");
   const [painel, setPainel] = useState<Painel | null | undefined>(undefined);
@@ -323,7 +326,7 @@ export default function ObrasLista({ busca, ir }: { busca: Busca; ir: Ir }) {
     if (mm.medidas < mm.esperadas) {
       celMes = <Valor centavos={mm.valor} />;
       apoioMes = (
-        <Link className="k-link" para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: mm.competencia, ...(contratanteValido ? { contratante: contratanteValido } : {}) }} ir={ir}>
+        <Link className="k-link" para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: mm.competencia, ...(nomeCt ? { contratante: nomeCt } : {}) }} ir={ir}>
           {mm.medidas} de {mm.esperadas} obras medidas ›
         </Link>
       );
@@ -468,7 +471,7 @@ export default function ObrasLista({ busca, ir }: { busca: Busca; ir: Ir }) {
       .sort((a, b) => numerosDe(b.obras).vigente - numerosDe(a.obras).vigente || a.nome.localeCompare(b.nome, "pt-BR"));
     corpo = grupos.map(g => (
       <tbody key={g.nome}>
-        <CabecalhoGrupo nome={g.nome} chave={g.chave} obras={g.obras} farois={farois} ir={ir}
+        <CabecalhoGrupo nome={g.nome} chave={g.chave} obras={g.obras} farois={farois} siga={siga} ir={ir}
           paga={semFarol || !painel ? undefined : painel.prazo_pagamento?.[g.nome] ?? null}
           aoCriticas={() => mudar({ contratante: g.chave ?? "", farol: "critico" })} />
         {linhas(g.obras)}
