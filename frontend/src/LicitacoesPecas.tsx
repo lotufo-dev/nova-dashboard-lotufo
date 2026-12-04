@@ -421,7 +421,7 @@ export function JanelaDaAnalise({ l, duplicidade, aoGravar, aoDesfazer, aoFechar
     const { c, a } = estado;
     setEstado({ fase: "feita", c, a, desfazendo: true });
     try {
-      await api(`/api/licitacoes/${l.id}/analise/desfazer`, { method: "POST", body: JSON.stringify({ favoritou: a.favoritou, etapa_antes: a.etapa_antes }) });
+      await api(`/api/licitacoes/${l.id}/analise/desfazer`, { method: "POST", body: JSON.stringify({ favoritou: a.favoritou, etapa_antes: a.etapa_antes, favorita_id: a.favorita_id }) });
       await aoDesfazer();
     } catch (e) {
       setEstado({ fase: "feita", c, a, recusa: mensagemDeErro(e) });

@@ -100,7 +100,7 @@ export type SessaoDeAnalise = { nome: string; link: string };
 export type ComandoDaAnalise = { id: number; comando: string; aviso: string | null; sessao: SessaoDeAnalise | null };
 /** O que POST /api/licitacoes/{id}/analise devolve ("Copiar e pôr em análise"): o comando e o que valia antes, para o
  *  Desfazer (`favoritou`: a analise criou a favorita; `etapa_antes`: a etapa que ela tinha). */
-export type AnaliseDoEdital = { id: number; favoritou: boolean; etapa_antes: string | null; comando: string; aviso: string | null };
+export type AnaliseDoEdital = { id: number; favoritou: boolean; etapa_antes: string | null; favorita_id: number; comando: string; aviso: string | null };
 
 /** Le uma rota de Licitacoes ao abrir a pagina; `tentar` le de novo (depois da falha, ou depois de uma decisao) e
  *  termina quando a leitura chega. So' a resposta do ultimo pedido vale. */

@@ -33,6 +33,7 @@ NADA_A_DESFAZER = "Esta análise já foi desfeita ou mudou depois: atualize a p�
 TEXTO_MAX = 120
 FAVORITA_NAO_SE_DESCARTA = "Favorita não se descarta: tire a favorita"
 JA_DESCARTADA = "Esta licitação já foi descartada"
+DESCARTADA_NAO_SE_ANALISA = "Esta licitação foi descartada: desfaça o descarte antes de analisar"
 NAO_DESCARTADA = "Esta licitação não está descartada"
 SEM_MUDANCA_NOVA = "Esta favorita não tem mudança nova"
 SEM_LINK = "Esta licitação não tem link de edital: baixe o edital e passe o arquivo ao comando"
@@ -130,7 +131,7 @@ def _certame(conn, certame_id: int):
 
 
 def _favorita(conn, chave: str):
-    return conn.execute("SELECT id, desde, etapa, mudancas_vistas FROM lic_favoritas "
+    return conn.execute("SELECT id, desde, etapa, etapa_em, origem, criada_por, criada_em, mudancas_vistas FROM lic_favoritas "
                         "WHERE chave=? AND removida_em IS NULL", (chave,)).fetchone()
 
 
@@ -279,19 +280,26 @@ def analisar(conn, usuario_id: int, certame_id: int) -> dict:
         fav = _favorita(conn, c["chave"])
         favoritou = fav is None
         etapa_antes = None if fav is None else fav["etapa"]
+        # a descartada nao vira favorita pela analise: o Desfazer nao devolveria o descarte
+        if favoritou and _descarte(conn, c["chave"]) is not None:
+            raise Recusa(DESCARTADA_NAO_SE_ANALISA)
         if favoritou:
             _criar_favorita(conn, usuario_id, c, None if do_dossie else ETAPA_DA_ANALISE)
+            fav = _favorita(conn, c["chave"])
         elif not do_dossie and fav["etapa"] != ETAPA_DA_ANALISE:
             conn.execute("UPDATE lic_favoritas SET etapa=?, etapa_em=? WHERE id=?",
                          (ETAPA_DA_ANALISE, _agora(), fav["id"]))
             auditoria.registrar(conn, usuario_id, "licitacoes.etapa", "licitacao", c["id"],
                                 {"etapa": fav["etapa"]}, {"etapa": ETAPA_DA_ANALISE})
-    return {"favoritou": favoritou, "etapa_antes": etapa_antes, **_comando(c)}
+    return {"favoritou": favoritou, "etapa_antes": etapa_antes, "favorita_id": fav["id"], **_comando(c)}
 
 
-def desfazer_analise(conn, usuario_id: int, certame_id: int, favoritou: bool, etapa_antes: str | None) -> None:
+def desfazer_analise(conn, usuario_id: int, certame_id: int, favoritou: bool, etapa_antes: str | None,
+                     favorita_id: int) -> None:
     """O Desfazer do aviso verde da analise: tira a favorita que a analise criou, ou volta a etapa que valia antes. So'
-    desfaz o que a analise fez: a favorita que mudou de etapa depois (por outra pessoa) nao e' tocada."""
+    desfaz o que a analise fez: a favorita tem de ser a que a analise devolveu (`favorita_id`), e, para tirar, criada
+    pela dashboard por quem desfaz, ainda sem outra troca de etapa; a favorita que mudou de etapa depois (por outra
+    pessoa) nao e' tocada. Tirar uma favorita qualquer e' o "Remover dos favoritos", com a confirmacao dele."""
     with db.mutacao(conn):
         _exigir_corte(conn)
         if etapa_antes is not None and etapa_antes not in licitacoes.ROTULO_ETAPA:
@@ -299,7 +307,10 @@ def desfazer_analise(conn, usuario_id: int, certame_id: int, favoritou: bool, et
         c = _certame(conn, certame_id)
         fav = _favorita(conn, c["chave"])
         do_dossie = _etapa_do_dossie(c)
-        if fav is None or (not do_dossie and fav["etapa"] != ETAPA_DA_ANALISE):
+        if fav is None or fav["id"] != favorita_id or (not do_dossie and fav["etapa"] != ETAPA_DA_ANALISE):
+            raise Recusa(NADA_A_DESFAZER)
+        if favoritou and (fav["origem"] != "dashboard" or fav["criada_por"] != usuario_id
+                          or (not do_dossie and fav["etapa_em"] != fav["criada_em"])):
             raise Recusa(NADA_A_DESFAZER)
         if favoritou:
             conn.execute("UPDATE lic_favoritas SET removida_em=?, removida_por=? WHERE id=?",

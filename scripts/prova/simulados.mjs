@@ -1322,7 +1322,7 @@ const licComando = semLink => ({ comando: semLink ? "/analisar-edital" : "/anali
   aviso: semLink ? "Esta licitação não tem link de edital: baixe o edital e passe o arquivo ao comando" : null });
 export const comandoDaAnalise = ({ semLink = false } = {}) => ({ id: 31, ...licComando(semLink), sessao: null });
 /** POST /api/licitacoes/{id}/analise: grava e devolve o que valia antes, para o Desfazer. */
-export const licitacaoAnalisada = ({ semLink = false } = {}) => ({ id: 31, favoritou: true, etapa_antes: null, ...licComando(semLink) });
+export const licitacaoAnalisada = ({ semLink = false } = {}) => ({ id: 31, favoritou: true, etapa_antes: null, favorita_id: 7, ...licComando(semLink) });
 
 // ---- Todas e Grande vulto (fatia 3 da #906): a lista inteira, com busca, filtros e ordem. As linhas sao as mesmas da
 // Triagem e das Favoritas, com a decisao em vigor (favorita, descartada ou nenhuma); duas descartadas, para a pagina

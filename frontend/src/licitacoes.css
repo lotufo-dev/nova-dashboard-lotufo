@@ -40,7 +40,7 @@
 .lc-aviso-dossie > .k-icone { flex: none; margin-top: 3px; color: var(--ta-ambar-600); }
 
 /* Quadro: as quatro colunas em aberto cabem a 1440 px com o menu aberto */
-@media (min-width: 1280px) { .lc-quadro { grid-auto-columns: minmax(240px, 1fr); } }
+@media (min-width: 1280px) { .k-quadro.lc-quadro { grid-auto-columns: minmax(220px, 1fr); } }
 .lc-cartao-cabeca { flex-wrap: nowrap; }
 .lc-cartao-cabeca .k-mais:first-child { flex: 0 1 auto; min-width: 0; }
 .lc-cartao-cabeca .k-mais:first-child > .k-botao { max-width: 100%; }
@@ -62,3 +62,6 @@
 
 /* o nome fora da tabela (cartao do quadro, janela) */
 .lc-nome .k-icone { width: 14px; height: 14px; }
+/* o nome no cartao (o quadro, o calendario) corre como texto: o link do kit e' flex e poria o orgao e o edital lado a lado */
+.lc-nome > .k-link--icone { display: inline; }
+.lc-nome > .k-link--icone > .k-icone { display: inline-block; margin-left: var(--k-espaco-1); vertical-align: -2px; }

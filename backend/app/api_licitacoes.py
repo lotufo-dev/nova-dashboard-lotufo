@@ -168,12 +168,14 @@ def analisar(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
 class DesfazerAnaliseIn(BaseModel):
     favoritou: bool
     etapa_antes: str | None = Field(default=None, max_length=30)      # licitacoes_decisoes confere a lista
+    favorita_id: int = Field(ge=1)                                    # a favorita que a analise devolveu
 
 
 @router.post("/api/licitacoes/{certame_id}/analise/desfazer")
 def desfazer_analise(certame_id: ID, dados: DesfazerAnaliseIn, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
                      conn: sqlite3.Connection = Depends(conexao)):
-    _decidir(licitacoes_decisoes.desfazer_analise, conn, usuario, certame_id, dados.favoritou, dados.etapa_antes)
+    _decidir(licitacoes_decisoes.desfazer_analise, conn, usuario, certame_id, dados.favoritou, dados.etapa_antes,
+             dados.favorita_id)
     return {"id": certame_id}
 
 

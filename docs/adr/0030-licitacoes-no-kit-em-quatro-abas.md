@@ -18,10 +18,11 @@ Decidimos oito coisas.
    favoritos" pede confirmação, porque tira a licitação de todas as listas.
 3. **Analisar o edital só grava no botão da janela** (decisão 1): abrir a janela lê o comando
    (`GET .../analise/comando`) sem gravar; "Copiar e pôr em análise" grava (favorita na etapa Em análise) e devolve o
-   que valia antes, para o Desfazer. O botão existe na Triagem, em Todas e, na favorita em Acompanhando, no menu ⋯ das
+   que valia antes, para o Desfazer. O Desfazer só tira a favorita que a própria análise criou, por quem desfaz e
+   sem outra troca de etapa depois; a descartada não se analisa (desfaz-se o descarte antes). O botão existe na Triagem, em Todas e, na favorita em Acompanhando, no menu ⋯ das
    Favoritas.
-4. **O descarte por "Outro" leva um texto curto e opcional** (decisão 2; migração 109, `lic_descartes.texto`, até
-   120 caracteres). A faixa e Todas mostram "Outro: <texto>".
+4. **O descarte por "Outro" leva um texto curto e opcional** (decisão 2; migração 109, `lic_descartes.motivo_texto`,
+   até 120 caracteres). A faixa e Todas mostram "Outro: <texto>".
 5. **Alertas do dia viram selo na linha** (decisão 3): a linha pega por uma regra ganha o selo da regra, e o bloco
    "Alertas do dia" lista só a sobra, sem favorita, descarte nem recomendada em aberto. O servidor manda as duas
    coisas (`chaves` e `linhas` de cada alerta).

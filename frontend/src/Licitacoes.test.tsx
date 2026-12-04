@@ -27,7 +27,7 @@ const FAV = linha(2, { favorita: favorita({ etapa: "acompanhando", etapa_rotulo:
 /** O servidor de mentira: GET pelo caminho; POST devolve {} e fica anotado. */
 function servir(rotas: Record<string, unknown>) {
   api.mockImplementation(async (caminho: string, init?: RequestInit) => {
-    if (init?.method === "POST") return caminho.endsWith("/analise") ? { id: 1, favoritou: true, etapa_antes: null, comando: "/analisar x", aviso: null } : {};
+    if (init?.method === "POST") return caminho.endsWith("/analise") ? { id: 1, favoritou: true, etapa_antes: null, favorita_id: 5, comando: "/analisar x", aviso: null } : {};
     for (const [prefixo, r] of Object.entries(rotas)) if (caminho.startsWith(prefixo)) return r;
     if (caminho === "/api/licitacoes/resumo") return { leitura: leitura(), recomendadas: 0, favoritas: 0 };
     throw new Error(`rota não servida: ${caminho}`);
@@ -96,7 +96,7 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(posts()).toEqual([["/api/licitacoes/1/analise", "{}"]]);
     expect(await within(janela).findByText("A licitação agora é favorita, na etapa Em análise.")).toBeTruthy();
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Desfazer" })); });
-    expect(posts()).toContainEqual(["/api/licitacoes/1/analise/desfazer", JSON.stringify({ favoritou: true, etapa_antes: null })]);
+    expect(posts()).toContainEqual(["/api/licitacoes/1/analise/desfazer", JSON.stringify({ favoritou: true, etapa_antes: null, favorita_id: 5 })]);
   });
 
   it("as Favoritas: a etapa grava na hora e o Desfazer volta à etapa de antes", async () => {
