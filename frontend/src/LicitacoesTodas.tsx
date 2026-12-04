@@ -5,7 +5,7 @@ import type { DaPagina } from "./Licitacoes";
 import {
   FILTROS_DE_TODAS, nomeDaLicitacao, pedidoDeTodas, SEPARADOR, temFiltro, useDecisoes, useLicitacoes,
   type LinhaDeTodas, type RespostaTodas,
-} from "./licitacoes";
+} from "./licitacoesDados";
 import { BotaoDecisao, CelulaDaLicitacao, desfazerPor, Estrela, Forte, JanelaDaAnalise, Local, Recado, Sessao, Traco, Valor } from "./LicitacoesPecas";
 import { Carregando, Chip, Chips, Falha, Ficha, Fichas, Filtros, MaisAcoes, Procura, Selo, Seletor, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type VistaTodas } from "./rota";

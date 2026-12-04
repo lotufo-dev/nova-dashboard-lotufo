@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { IconeKit } from "./iconesKit";
-import { avisoDaLeitura, quandoLeu, type LeituraDoRadar, type ResumoDasLicitacoes } from "./licitacoes";
+import { avisoDaLeitura, quandoLeu, type LeituraDoRadar, type ResumoDasLicitacoes } from "./licitacoesDados";
 import LicitacoesFavoritas from "./LicitacoesFavoritas";
 import { Faixa, type Retorno } from "./LicitacoesPecas";
 import LicitacoesResultados from "./LicitacoesResultados";

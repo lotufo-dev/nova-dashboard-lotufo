@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Licitacoes, { type AbaLicitacoes } from "./Licitacoes";
-import type { RespostaFavoritas, RespostaFontes, RespostaResultados, RespostaTodas, RespostaTriagem } from "./licitacoes";
+import type { RespostaFavoritas, RespostaFontes, RespostaResultados, RespostaTodas, RespostaTriagem } from "./licitacoesDados";
 import { ETAPAS, favorita, HOJE_DO_TESTE, leitura, linha, MOTIVOS, recomendada } from "./licitacoesTeste";
 import type { Usuario } from "./Login";
 import type { Busca } from "./rota";

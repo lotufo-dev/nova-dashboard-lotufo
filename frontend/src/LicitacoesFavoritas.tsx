@@ -5,7 +5,7 @@ import type { DaPagina } from "./Licitacoes";
 import {
   linkExterno, nomeDaLicitacao, useDecisoes, useLicitacoes,
   type DiaDoCalendario, type LinhaLicitacao, type PrazoNoCalendario, type RespostaCalendario, type RespostaFavoritas,
-} from "./licitacoes";
+} from "./licitacoesDados";
 import {
   desfazerPor, Forte, JanelaDaAnalise, JanelaDeRemover, MenuSolto, Moeda, NomeDaLicitacao, CelulaDaLicitacao, Prazo, Recado,
   SeloDosDias, SelosDoDossie, Traco, Valor, dataHora,
