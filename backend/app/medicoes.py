@@ -1350,9 +1350,8 @@ SEM_BAIXA_COM_NOTA = ("tem nota fiscal ligada: a nota é dinheiro a receber e a 
 
 
 def ids_com_baixa(conn) -> set[int]:
-    """As medicoes com baixa, pela definicao unica (`SQL_COM_BAIXA`), para quem filtra em Python e nao no SQL. Fica
-    sem chamador neste ramo de proposito: e' o que a Fila de Medicoes da frente 1a (`fila_medicoes.com_baixa`) passa a
-    ler na juncao dos ramos (docs/backlog.md); as consultas daqui usam `SQL_COM_BAIXA` direto no WHERE."""
+    """As medicoes com baixa, pela definicao unica (`SQL_COM_BAIXA`), para quem filtra em Python e nao no SQL: a Fila,
+    o Mes e os 12 meses (`fila_medicoes.com_baixa`). As consultas daqui usam `SQL_COM_BAIXA` direto no WHERE."""
     return {r[0] for r in conn.execute(f"SELECT id FROM medicoes WHERE {SQL_COM_BAIXA}")}
 
 

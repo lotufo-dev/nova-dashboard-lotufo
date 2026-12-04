@@ -1,28 +1,469 @@
-// Administracao (NAVEGACAO.md › Administracao): as abas, os grupos da reconciliacao RM × dashboard e os filtros da
-// auditoria, no front, sobre o que a API ja' manda (`/api/rm/reconciliacao`, `/api/admin/auditoria`).
+// Administracao (prototipo aprovado de 03/12/2026): as abas, os tipos do que cada rota manda e as contas da tela sobre
+// eles. A situacao de cada servico NAO se calcula aqui: vem pronta de `GET /api/admin/monitoramento`
+// (`monitoramento.situacao`, a regra unica do cartao, da faixa, da aba e do sino); a tela so' junta e desenha.
 import type { AbaAdmin, Rota } from "./rota";
-import { diaLocal } from "./tempo";
+import { diaLocal, fmtHora, hojeLocal } from "./tempo";
 
-/** As abas da Administracao, na ordem do mapa (a Saude e' a padrao). */
-export const ABAS_ADMIN: { id: AbaAdmin; rotulo: string }[] = [
-  { id: "saude", rotulo: "Saúde" }, { id: "reconciliacao", rotulo: "Reconciliação" },
-  { id: "usuarios", rotulo: "Usuários" }, { id: "auditoria", rotulo: "Auditoria" },
-  { id: "pendencias", rotulo: "Pendências de cadastro" },
+/** As abas, na ordem do prototipo (o Monitoramento e' a padrao). */
+export const ABAS_ADMIN: { chave: AbaAdmin; rotulo: string }[] = [
+  { chave: "monitoramento", rotulo: "Monitoramento" }, { chave: "conferencia", rotulo: "Conferência com o RM" },
+  { chave: "usuarios", rotulo: "Usuários" }, { chave: "auditoria", rotulo: "Auditoria" },
+  { chave: "cadastro", rotulo: "Cadastro" }, { chave: "envios", rotulo: "Envios" },
 ];
 
-/* ------------------------------------------------------ pendencias de cadastro */
+/* ------------------------------------------------------------------------------------------------- tempo */
 
-// Issue #649: o documento que nao foi achado no cadastro (`/api/admin/pendencias-cadastro`, so' admin). `desde` e' data
-// (AAAA-MM-DD) ou competencia (AAAA-MM); `aba`, a da obra onde o documento se confere (nula: a ficha da obra).
+/** Instante -> "hoje às 10:40", "ontem às 16:05", "28/11 às 09:10" (outro ano: "28/11/2025 às 09:10"), em Cuiaba.
+ *  `hoje` ("AAAA-MM-DD") e' para o teste. Ilegivel: o texto cru. */
+export function diaHora(iso: string | null | undefined, hoje: string = hojeLocal()): string {
+  if (!iso) return "—";
+  const dia = diaLocal(iso);
+  if (dia === null) return iso;
+  const hora = fmtHora(iso);
+  if (dia === hoje) return `hoje às ${hora}`;
+  const ontem = new Date(`${hoje}T12:00:00Z`);
+  ontem.setUTCDate(ontem.getUTCDate() - 1);
+  if (dia === ontem.toISOString().slice(0, 10)) return `ontem às ${hora}`;
+  const [a, m, d] = dia.split("-");
+  return a === hoje.slice(0, 4) ? `${d}/${m} às ${hora}` : `${d}/${m}/${a} às ${hora}`;
+}
+
+/** Data pura ("AAAA-MM-DD") -> "28/11" no ano de hoje, "28/11/2025" em outro. */
+export function diaCurto(dia: string | null | undefined, hoje: string = hojeLocal()): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dia ?? "");
+  if (m === null) return dia || "—";
+  return m[1] === hoje.slice(0, 4) ? `${m[3]}/${m[2]}` : `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+/** Horas inteiras entre o instante e agora ("há 4 h"); null sem data. */
+export function horasDesde(iso: string | null | undefined, agora: Date = new Date()): number | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return null;
+  return Math.max(0, Math.floor((agora.getTime() - t) / 3_600_000));
+}
+
+/* --------------------------------------------------------------------------------------- monitoramento */
+
+export type NivelServico = "ok" | "atencao" | "falha" | "neutro" | "erro";
+export type TomServico = "bom" | "ruim" | "alerta" | "info" | "neutro";
+export type ChaveServico = "rm" | "siga" | "radar" | "backup" | "externa" | "copia_email" | "emails" | "seguranca";
+export type FonteRadar = { fonte: string; nome: string; situacao: "problema" | "aguardando" | "lida"; lidos: number | null;
+                           hora: string | null; problema: string | null; aguardando: string | null };
+export type LinhaEmail = { chave: string; nome: string; situacao: string; selo: string; tom: TomServico;
+                           remetente: { usuario_id: number; nome: string } | null; ultimo_envio: string | null };
+export type AlertaSeguranca = { nivel: "critico" | "atencao"; mensagem: string; data: string; ultima: string; primeira: string;
+                                vezes: number };
+/** A reserva presa da copia por e-mail (`copia_dono_envio.reserva_presa`): o que a liberacao precisa. */
+export type ReservaPresa = { mensagem: string; reservado_em: string | null; reservado_por_nome: string | null;
+                             liberavel_a_partir_de: string | null; tabela: string; id: number; parte: number | null;
+                             partes: number | null; assunto: string | null;
+                             assunto_antigo?: string | null };
+
+/** Um servico como `monitoramento.situacao` o manda: a situacao (nivel, selo, tom, a frase da faixa) e os dados do
+ *  cartao dele (cada servico traz os seus; os outros campos vem ausentes). */
+export type Servico = {
+  chave: ChaveServico; nome: string; ancora: string; nivel: NivelServico; estado: string; selo: string; tom: TomServico;
+  atencao: string | null;
+  // RM
+  ultima_rodada?: { id: number; disparo: string; estado: string; iniciado_em: string | null; terminado_em: string | null; erro: string | null } | null;
+  ultima_boa_em?: string | null; lidas?: { notas: number; baixas: number; ambiguas: number; disparo: string } | null;
+  exclusao_aviso?: string | null; atraso_horas?: number;
+  // SIGA e radar
+  ultima_leitura?: string | null; processos?: number; pedido_em?: string | null; erro_disparo?: string | null;
+  pode_pedir?: boolean; atrasado?: boolean; atrasada?: boolean; fontes?: FonteRadar[];
+  // Backup e Copia externa
+  banco?: string | null; arquivos?: string | null; guardadas?: number; tamanho_bytes?: number | null; erro?: string | null;
+  erro_em?: string | null; erro_arquivos?: boolean;
+  // Copia de seguranca por e-mail
+  ultima_copia?: string | null; ultimo_envio?: string | null; presa?: ReservaPresa | null; dias?: number | null;
+  periodo_dias?: number;
+  // E-mails automaticos
+  linhas?: LinhaEmail[]; contas_conectadas?: number; usuarios_ativos?: number; redirecionamento?: boolean; alertas_erro?: string | null;
+  // Seguranca
+  alertas?: AlertaSeguranca[]; alertas_fora?: number; cadeia_integra?: boolean; cadeia_em?: string | null;
+  sentinela?: { roda: boolean; verificada_em: string | null; parada: boolean; intervalo_min: number };
+};
+export type Monitoramento = { conferido_em: string; servicos: Servico[];
+                              responsavel_tecnico: { nome: string; email: string | null } | null };
+
+/** Quem avisar quando o problema e' de infraestrutura (disco, destino externo, cadeia da auditoria): o responsavel
+ *  tecnico do cadastro (`geral.yaml`, chave `responsavel_tecnico`). Sem ele no cadastro, a frase sem nome. */
+export function contatoTecnico(rt: Monitoramento["responsavel_tecnico"] | undefined): string {
+  if (!rt) return "o responsável técnico";
+  return `o responsável técnico, ${rt.nome}${rt.email ? ` (${rt.email})` : ""}`;
+}
+
+/** Os servicos que a faixa cita: em falha, que pedem atencao e os que nao se leram. */
+export function resumoMonitoramento(servicos: Servico[]): { falha: Servico[]; atencao: Servico[]; erro: Servico[] } {
+  return { falha: servicos.filter(s => s.nivel === "falha"), atencao: servicos.filter(s => s.nivel === "atencao"),
+           erro: servicos.filter(s => s.nivel === "erro") };
+}
+
+/** A contagem da aba Monitoramento: os servicos em falha (vermelha); sem falha, os que pedem atencao (ambar); nada a
+ *  olhar, sem contagem. */
+export function contagemMonitoramento(servicos: Servico[]): { n: number; tom: "ruim" | "alerta"; rotulo: string } | null {
+  const r = resumoMonitoramento(servicos);
+  if (r.falha.length) return { n: r.falha.length, tom: "ruim", rotulo: `${r.falha.length} em falha` };
+  if (r.atencao.length) return { n: r.atencao.length, tom: "alerta", rotulo: `${r.atencao.length} requer atenção` };
+  return null;
+}
+
+/* ---------------------------------------------------------------------------------- conferencia com o RM */
+
+export type ParadaConf = { desde: string | null; dias_uteis: number | null; hoje: boolean; situacao: string | null } | null;
+type DaObra = { contrato_id: number; obra: string | null; obra_numero: string | null };
+export type NotaSemMedicao = DaObra & { nota_id: number; numero: string; serie: string | null; coligada: number; empresa: string | null;
+                                        emissao: string | null; valor_centavos: number; campo_livre1: string | null };
+export type MedicaoSemNota = DaObra & { medicao_id: number; numero: number; tipo: string; competencia: string; estado: string;
+                                        rotulo_estado: string; titulo: string; valor_centavos: number | null; desvinculada: boolean;
+                                        parada: ParadaConf };
+export type DivergenciaConf = DaObra & { medicao_id: number; titulo: string; competencia: string | null; valor_centavos: number;
+                                         alocado_centavos: number };
+export type VinculoDesfeito = DaObra & { id: number; medicao_id: number; desfeita_em: string; motivo_desfazer: string; numero: string;
+                                         serie: string | null; titulo: string; estado: string;
+                                         /** null: a linha veio do "Carregar mais" (a rota do RM nao diz se a medicao tem nota hoje) */
+                                         vinculada_agora: boolean | null };
+export type RecebidaSemBaixa = DaObra & { medicao_id: number; titulo: string; competencia: string | null; recebida_em: string | null;
+                                          nota_id: number; numero_nf: string; serie: string | null; falta_centavos: number; a_mao: boolean };
+export type BaixadaMenor = DaObra & { titulo_id: number; nota_id: number; medicao_id: number | null; titulo?: string;
+                                      competencia: string | null; numero_nf: string; serie: string | null;
+                                      valor_original_centavos: number; valor_baixado_centavos: number; diferenca_centavos: number;
+                                      data_baixa: string | null };
+export type Detectada = DaObra & { id: number; numero: number | null; tipo: string | null; competencia: string | null;
+                                   valor_centavos: number | null; detectada_em: string | null };
+export type FilaAntiga = { arquivada: { arquivada_em: string; usuario: string | null; medicoes: number; notas: number } | null;
+                           detectadas: Detectada[]; notas: number };
+export type Conferencia = {
+  hoje: string; desfeitas_desde: string; notas_sem_medicao: NotaSemMedicao[]; medicoes_sem_nf: MedicaoSemNota[];
+  divergencias: DivergenciaConf[]; alocacoes_desfeitas: VinculoDesfeito[]; recebidas_sem_baixa: RecebidaSemBaixa[];
+  baixados_com_diferenca: BaixadaMenor[]; totais: { alocacoes_desfeitas: number }; ha_mais: { alocacoes_desfeitas: boolean };
+  fila_antiga: FilaAntiga; rm: Servico;
+};
+
+export type GrupoConf = "notas" | "semnota" | "diverg" | "vinculos" | "recebidas" | "baixadas" | "detectadas";
+/** Os grupos da Conferencia, na ordem da coluna. `conta`: entra na contagem da aba (o historico nao entra). */
+export const GRUPOS_CONF: { id: GrupoConf; nome: string; desc: string; conta: boolean }[] = [
+  { id: "notas", nome: "Notas sem medição", conta: true,
+    desc: "Notas de cobrança ao órgão, com a obra identificada pelo centro de custo, que ainda não estão vinculadas a uma medição." },
+  { id: "semnota", nome: "Medições sem nota do RM", conta: true,
+    desc: "Medições com a nota emitida ou recebida que ainda não têm a nota do RM vinculada." },
+  { id: "diverg", nome: "Divergências de valor", conta: true, desc: "A soma das notas vinculadas difere do valor da medição." },
+  { id: "vinculos", nome: "Vínculos desfeitos (30 dias)", conta: false,
+    desc: "Histórico: vínculos entre nota e medição desfeitos nos últimos 30 dias. Não entra na contagem da aba." },
+  { id: "recebidas", nome: "Recebidas sem baixa", conta: true,
+    desc: "Medições marcadas como recebidas cujo título ainda está em aberto no RM." },
+  { id: "baixadas", nome: "Baixadas por valor menor", conta: true, desc: "Títulos que o RM baixou por um valor abaixo do emitido." },
+  { id: "detectadas", nome: "Detectadas a conferir", conta: false,
+    desc: "Temporário: as medições que a fila antiga detectou, para conferência antes do arquivamento. Ao terminar, use "
+      + "Arquivar a fila antiga, no fim da lista: a fila é arquivada de uma só vez e o grupo deixa de aparecer." },
+];
+
+/** As linhas de um grupo (sem filtro de obra). Recebidas e baixadas, da mais antiga para a mais nova; as medicoes sem
+ *  nota, da que espera ha' mais dias uteis para a mais nova. */
+export function linhasDoGrupo(c: Conferencia, g: GrupoConf): DaObra[] {
+  switch (g) {
+    case "notas": return c.notas_sem_medicao;
+    case "semnota": return [...c.medicoes_sem_nf].sort((a, b) => (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1));
+    case "diverg": return c.divergencias;
+    case "vinculos": return c.alocacoes_desfeitas;
+    case "recebidas": return [...c.recebidas_sem_baixa].sort((a, b) => (a.recebida_em ?? "").localeCompare(b.recebida_em ?? ""));
+    case "baixadas": return [...c.baixados_com_diferenca].sort((a, b) => (a.data_baixa ?? "").localeCompare(b.data_baixa ?? ""));
+    case "detectadas": return c.fila_antiga.detectadas;
+  }
+}
+
+/** A contagem da aba: a soma dos grupos que pedem acao (sem o historico e sem a fila antiga). */
+export function contagemConferencia(c: Conferencia): number {
+  return GRUPOS_CONF.filter(g => g.conta).reduce((s, g) => s + linhasDoGrupo(c, g.id).length, 0);
+}
+
+/** Os grupos que aparecem: a fila antiga so' enquanto nao foi arquivada e tem o que conferir. */
+export function gruposVisiveis(c: Conferencia): typeof GRUPOS_CONF {
+  return GRUPOS_CONF.filter(g => g.id !== "detectadas" || (!c.fila_antiga.arquivada && c.fila_antiga.detectadas.length > 0));
+}
+
+/** O grupo que abre: o pedido no endereco (se existe), senao o primeiro com linhas, senao Notas sem medicao. */
+export function grupoInicial(c: Conferencia, pedido: string | undefined): GrupoConf {
+  const vis = gruposVisiveis(c);
+  const achado = vis.find(g => g.id === pedido);
+  if (achado) return achado.id;
+  return vis.find(g => linhasDoGrupo(c, g.id).length > 0)?.id ?? "notas";
+}
+
+/** A obra como a tela a escreve ("082/2025 · Rodovia MT-388"), com o que houver. */
+export function textoDaObra(o: { obra: string | null; obra_numero: string | null }): string {
+  return [o.obra_numero, o.obra].filter(Boolean).join(" · ") || "—";
+}
+
+/* --------------------------------------------------------------------------------------------- usuarios */
+
+export type Usuario = { id: number; nome: string; email: string; perfil: string; ativo: number; bloqueado_ate?: string | null;
+                        ultimo_acesso?: { data: string; origem: string | null } | null };
+export type ContaMicrosoft = { usuario_id: number; conectada: boolean; token_em: string | null };
+export const SENHA_MINIMA = 10;
+/** Os perfis na janela de Novo usuario e Alterar perfil, com a frase de cada um. */
+export const PERFIS: { id: "engenharia" | "admin" | "diretoria"; rotulo: string; ajuda: string }[] = [
+  { id: "engenharia", rotulo: "Engenharia", ajuda: "Opera as medições e envia e-mails." },
+  { id: "admin", rotulo: "Administrador", ajuda: "Acesso total, inclusive a esta Administração." },
+  { id: "diretoria", rotulo: "Diretoria", ajuda: "Somente leitura." },
+];
+
+/** Ativos por nome e, no fim, os inativos. */
+export function usuariosOrdenados(l: Usuario[]): Usuario[] {
+  const nome = (a: Usuario, b: Usuario) => a.nome.localeCompare(b.nome, "pt-BR");
+  return [...l.filter(u => u.ativo).sort(nome), ...l.filter(u => !u.ativo).sort(nome)];
+}
+
+/** O campo do formulario de Novo usuario a que a mensagem de erro da API se refere, se der para saber. */
+export function campoDoErroDeUsuario(msg: string): "nome" | "email" | "senha" | "perfil" | null {
+  if (/senha/i.test(msg)) return "senha";
+  if (/e-?mail/i.test(msg)) return "email";
+  if (/perfil/i.test(msg)) return "perfil";
+  if (/nome/i.test(msg)) return "nome";
+  return null;
+}
+
+/* ---------------------------------------------------------------------------------------------- auditoria */
+
+export type Evento = { id: number; acao: string; entidade: string | null; entidade_id?: string | null; criado_em: string;
+                       usuario_id: number | null; usuario_nome?: string | null;
+                       /** O registro do evento (JSON), como a auditoria o gravou. */
+                       depois?: string | null;
+                       /** A obra da medicao ou do protocolo (a API resolve); nulo quando o objeto sumiu. */
+                       contrato_id?: number | null };
+export type PaginaAuditoria = { cadeia_integra: boolean | null; ha_mais: boolean; total: number; acoes: string[];
+                                pessoas: { id: number; nome: string }[]; tem_sistema: boolean; eventos: Evento[] };
+
+// A acao e o objeto do evento em portugues; o mapa cobre toda acao que backend/app grava (grep de
+// auditoria.registrar) e as que scripts gravaram no banco; a desconhecida cai no codigo legivel.
+const ROTULO_ACAO: Record<string, string> = {
+  "auth.login": "Entrada", "usuario.login": "Entrada",
+  "auth.login_falha": "Entrada recusada", "auth.logout": "Saída",
+  "auth.lockout": "Conta bloqueada por tentativas",
+  "seguranca.alerta": "Alerta de segurança", "seguranca.alerta_resolvido": "Alerta de segurança resolvido",
+  "seguranca.alerta_envio_conferido": "E-mail de alerta de segurança conferido",
+  "seguranca.sentinela": "Alerta da sentinela", "seguranca.sentinela.ponto": "Sentinela: ponto de leitura do log",
+  "seguranca.arvore_alterada": "Arquivos do sistema alterados",
+  "usuario.criar": "Usuário criado", "usuario.atualizar": "Usuário alterado", "usuario.desbloquear": "Usuário desbloqueado",
+  "usuario.senha_redefinida": "Senha redefinida pelo administrador", "usuario.senha_trocada": "Senha trocada",
+  "medicao.criar": "Medição criada", "medicao.estado": "Situação da medição alterada",
+  "medicao.protocolo": "Protocolo da medição", "medicao.protocolo_desfeito": "Protocolo da medição desfeito",
+  "medicao.final": "Medição final marcada", "medicao.valor_protocolado": "Valor protocolado alterado",
+  "medicao.valor_atestado": "Atestado alterado", "medicao.numero_orgao": "Número do órgão registrado na medição",
+  "medicao.numero_siga": "Número do SIGA registrado na medição", "medicao.remover_teste": "Medição de teste removida",
+  "medicao.documento": "Documento da medição", "medicao.faturada_legado": "Faturamento carregado do legado",
+  "medicao.recebida_com_diferenca": "Recebida com diferença dentro da tolerância",
+  "medicao.recebida_em": "Data do recebimento pela baixa do RM",
+  "medicao.planilha_envio": "Planilha e carta enviadas ao protocolo", "medicao.planilha_peca": "Peça da planilha e carta",
+  "medicao.planilha": "Planilha da medição", "medicao.assinados_envio": "Documentos assinados enviados",
+  "medicao.assinatura": "Assinatura da medição", "medicao.resposta_orgao": "Resposta do órgão registrada",
+  "medicao.sem_boletim": "Espelho gerado sem boletim", "medicao.competencia": "Competência da medição alterada",
+  "medicao.tipo": "Tipo da medição alterado", "medicao.periodo_confirmado": "Período da medição confirmado",
+  "medicao.diferenca_aceita": "Diferença aceita na medição", "medicao.correcao_cadastro": "Medição corrigida pelo cadastro",
+  "medicao.carga_historico": "Histórico da medição carregado", "medicao.reajuste_da_planilha": "Reajuste da planilha",
+  "medicao.reajuste_congelado": "Pedido do reajuste congelado no envio da planilha e carta",
+  "espelho.gerar": "Espelho gerado", "espelho.enviar": "Espelho enviado ao faturamento",
+  "espelho.envio_externo": "Envio externo do espelho registrado",
+  "protocolo.criar": "Protocolo criado", "protocolo.peca": "Peça do protocolo anexada",
+  "protocolo.peca_removida": "Peça do protocolo removida", "protocolo.montar": "Protocolo montado",
+  "protocolo.assinado": "Protocolo assinado", "protocolo.enviar": "Nota enviada ao órgão",
+  "protocolo.envio_confirmado": "Envio da nota confirmado",
+  "protocolo.numero_orgao": "Número do órgão registrado", "protocolo.descartar": "Protocolo descartado",
+  "protocolo.link": "Link adicionado ao protocolo", "protocolo.link_removido": "Link removido do protocolo",
+  "envio.liberar": "Envio liberado à mão", "notas.envio_externo": "Envio externo da nota registrado", "frc.gerar": "FRC gerada",
+  "pleito.criar": "Pleito criado", "pleito.anexo": "Anexo do pleito", "pleito.anexo_removido": "Anexo do pleito removido",
+  "pleito.montar": "Pleito montado", "pleito.assinado": "Pleito assinado", "pleito.enviar": "Carta de reajuste ou prazo enviada",
+  "pleito.descartar": "Pleito descartado", "pleito.curva_s": "Curva S do pleito gerada",
+  "pleito.curva_s_removida": "Curva S do pleito retirada", "pleito.previsao": "Previsão do pleito", "pleito.resposta": "Resposta do pleito",
+  "reajuste.justificativa": "Justificativa do reajuste",
+  "nf.alocar": "Nota vinculada à medição", "nf.desalocar": "Vínculo de nota desfeito",
+  "nota.confirmacao": "Nota confirmada pelo RM", "nota.conferencia": "Nota conferida", "nota.justificar": "Nota justificada",
+  "nota.manual": "Nota lançada à mão", "nota.desconsiderar": "Nota desconsiderada", "nota.reconsiderar": "Nota reconsiderada",
+  "nota.releitura": "Nota relida", "nota.residuo_encerrado": "Resíduo da nota encerrado", "nota.residuo_reaberto": "Resíduo da nota reaberto",
+  "rm.sincronizacao": "Sincronização com o RM", "rm.exclusao_em_massa_recusada": "Exclusão em massa do RM recusada",
+  "rm.exclusao_em_massa_liberada": "Exclusão em massa do RM liberada", "rm.nota_excluida": "Nota excluída no RM",
+  "rm.nota_voltou": "Nota voltou do RM", "rm.titulo_excluido": "Título excluído no RM", "rm.titulo_voltou": "Título voltou do RM",
+  "rm.vinculo_nao_refeito": "Vínculo não refeito pela sincronização",
+  "conferencia.fila_arquivada": "Fila antiga arquivada",
+  "siga.vinculo": "Processo do SIGA ligado ao protocolo ou à medição", "protocolo.siga": "Link do SIGA registrado",
+  "siga.vinculo_desfeito": "Vínculo do SIGA desfeito", "siga.vinculo_medicao": "Processo do SIGA ligado à medição",
+  "siga.classificacao": "Processo do SIGA classificado", "siga.encerramento": "Processo do SIGA encerrado",
+  "siga.reabertura": "Processo do SIGA reaberto",
+  "aditivo.criar": "Aditivo criado", "aditivo.atualizar": "Aditivo alterado", "aditivo.cancelar": "Aditivo cancelado",
+  "aditivo.assinar": "Aditivo assinado", "aditivo.carga": "Aditivos carregados do legado",
+  "contrato.criar": "Obra criada", "contrato.atualizar": "Obra alterada", "contrato.mudar_estado": "Situação da obra alterada",
+  "contrato.encerramento": "Obra em encerramento", "cronograma.nova_versao": "Nova versão do cronograma",
+  "certidao.marcar_estado": "Situação da certidão alterada", "certidao_tipo.criar": "Tipo de certidão criado",
+  "certidao.registrar": "Certidão registrada", "certidao.nao_se_aplica": "Certidão marcada como não se aplica",
+  "certidao.correcao_manual": "Certidão corrigida à mão",
+  "regularidade.registrar": "Regularidade registrada", "regularidade.competencia_corrigida": "Competência da regularidade corrigida",
+  "entidade.criar": "Entidade criada", "entidade.coligada_rm": "Coligada do RM da entidade", "entidade.desativar": "Entidade desativada",
+  "correio.envio": "E-mail enviado", "correio.assinatura": "Assinatura de e-mail gravada",
+  "copia_dono.reenviar": "Cópia de segurança por e-mail reenviada",
+  "cadastro.aplicar": "Cadastro aplicado", "cadastro.orgao": "Cadastro: órgão", "cadastro.entidade": "Cadastro: entidade",
+  "cadastro.consorciadas": "Cadastro: consorciadas", "cadastro.contrato": "Cadastro: obra", "cadastro.datas_base": "Cadastro: datas-base",
+  "cadastro.fiscal": "Cadastro: fiscal", "cadastro.pleito": "Cadastro: pleito", "cadastro.instrumento": "Cadastro: instrumento",
+  "cadastro.geral": "Cadastro: geral", "cadastro.espelho": "Cadastro: espelho", "cadastro.cronograma": "Cadastro: cronograma",
+  "cadastro.custo": "Cadastro: custo", "cadastro.frc": "Cadastro: FRC", "cadastro.contrato_evento": "Cadastro: evento da obra",
+  "cadastro.reajuste_previsoes": "Cadastro: previsões do reajuste", "cadastro.pleito_atendido": "Cadastro: pleito atendido",
+  "cadastro.cronograma_superada": "Cadastro: cronograma superado",
+  "licitacoes.favorita": "Licitação marcada como favorita", "licitacoes.favorita.remover": "Licitação tirada das favoritas",
+  "licitacoes.descarte": "Licitação descartada", "licitacoes.descarte.desfazer": "Descarte de licitação desfeito",
+  "licitacoes.etapa": "Etapa da licitação alterada", "licitacoes.conferencia": "Licitação conferida",
+  "licitacoes.conferencia.desfazer": "Conferência de licitação desfeita", "licitacoes.corte": "Corte das licitações alterado",
+  "licitacoes.mudancas_vistas": "Mudanças da licitação vistas",
+};
+const ROTULO_ENTIDADE: Record<string, string> = {
+  medicao: "Medição", contrato: "Obra", usuario: "Usuário", entidade: "Entidade", orgao: "Órgão", instrumento: "Instrumento",
+  aditivo: "Aditivo", cadastro: "Cadastro", cadastro_geral: "Cadastro geral", certidao: "Certidão", certidao_tipo: "Tipo de certidão",
+  regularidade: "Regularidade", protocolo: "Protocolo", pleito: "Pleito", envio: "E-mail", nota: "Nota", nf: "Nota",
+  fila_antiga: "Fila antiga", copia_dono: "Cópia de segurança por e-mail",
+};
+
+/** A acao de um evento em portugues; sem rotulo, o codigo legivel ("algo.novo_aqui" vira "Algo novo aqui"). */
+export function rotuloAcao(acao: string): string {
+  if (ROTULO_ACAO[acao]) return ROTULO_ACAO[acao];
+  const texto = acao.replace(/[._]+/g, " ").trim();
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+
+/** O objeto de um evento em portugues ("medicao 700" vira "Medição 700"); sem entidade, "—". */
+export function rotuloObjeto(entidade: string | null, id?: string | null): string {
+  if (!entidade) return "—";
+  const nome = ROTULO_ENTIDADE[entidade] ?? entidade.charAt(0).toUpperCase() + entidade.slice(1).replace(/_/g, " ");
+  return id ? `${nome} ${id}` : nome;
+}
+
+/** A nota desconsiderada (ou reconsiderada) pela correcao de cadastro so' aparece aqui, entao o objeto do evento traz a
+ *  nota, o motivo e a fonte que a auditoria gravou ("NF 501. Motivo: … Fonte: …"). Null nos outros eventos. */
+export function objetoDaCorrecaoDeNota(ev: Pick<Evento, "acao" | "depois">): string | null {
+  if (ev.acao !== "nota.desconsiderar" && ev.acao !== "nota.reconsiderar") return null;
+  let d: Record<string, unknown>;
+  try {
+    d = JSON.parse(ev.depois ?? "") as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!d || typeof d !== "object" || d.numero == null) return null;
+  const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().replace(/\.+$/, "") : null);
+  const partes = [`NF ${String(d.numero)}`, texto(d.motivo) && `Motivo: ${texto(d.motivo)}`,
+                  texto(d.substituida_por) && `Substituída por: ${texto(d.substituida_por)}`,
+                  texto(d.fonte) && `Fonte: ${texto(d.fonte)}`];
+  return partes.filter(Boolean).join(". ") + ".";
+}
+
+/** A entrada (certa ou recusada) mostra no Objeto a origem e o navegador que o login grava (`api_auth.login`, desde o
+ *  #418): "Origem 10.0.0.12 · Edge 131". Null nos outros eventos e na entrada antiga, sem origem. */
+export function objetoDoAcesso(ev: Pick<Evento, "acao" | "depois">): string | null {
+  if (ev.acao !== "auth.login" && ev.acao !== "auth.login_falha") return null;
+  let d: Record<string, unknown>;
+  try {
+    d = JSON.parse(ev.depois ?? "") as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!d || typeof d !== "object" || typeof d.origem !== "string" || !d.origem) return null;
+  return [`Origem ${d.origem}`, typeof d.navegador === "string" && d.navegador ? d.navegador : null].filter(Boolean).join(" · ");
+}
+
+/** A tela do objeto de um evento, ou null quando ele nao tem tela (fica como texto). */
+export function rotaDoObjeto(ev: Pick<Evento, "entidade" | "entidade_id" | "contrato_id">): Rota | null {
+  const id = ev.entidade_id && /^[0-9]+$/.test(ev.entidade_id) ? Number(ev.entidade_id) : null;
+  if (id === null || id < 1) return null;
+  switch (ev.entidade) {
+    case "contrato": return { tela: "obra", id, aba: "medicoes" };
+    case "medicao": return ev.contrato_id ? { tela: "medicao", obra: ev.contrato_id, id } : null;
+    case "protocolo": return ev.contrato_id ? { tela: "obra", id: ev.contrato_id, aba: "medicoes" } : null;
+    case "usuario": return { tela: "admin", aba: "usuarios" };
+    default: return null;
+  }
+}
+
+// As areas do filtro de acao (prototipo: a acao agrupada por area). A acao cai na area pelo prefixo; as excecoes
+// vem antes. A ordem e' a da lista do filtro.
+const AREAS: { area: string; prefixos: string[] }[] = [
+  { area: "Entrada e usuários", prefixos: ["auth.", "usuario."] },
+  { area: "Medição", prefixos: ["medicao.", "espelho.", "protocolo.", "frc."] },
+  { area: "Notas e RM", prefixos: ["nf.", "nota.", "rm.", "conferencia."] },
+  { area: "Envios", prefixos: ["envio.", "notas.envio_externo", "correio.", "copia_dono."] },
+  { area: "Pleitos e reajuste", prefixos: ["pleito.", "reajuste."] },
+  { area: "Obras", prefixos: ["contrato.", "aditivo.", "cronograma."] },
+  { area: "Documentos", prefixos: ["certidao", "regularidade.", "entidade."] },
+  { area: "Cadastro", prefixos: ["cadastro."] },
+  { area: "SIGA", prefixos: ["siga."] },
+  { area: "Licitações", prefixos: ["licitacoes."] },
+  { area: "Segurança", prefixos: ["seguranca."] },
+];
+const EXCECOES_DE_AREA: Record<string, string> = {
+  "protocolo.siga": "SIGA", "medicao.numero_siga": "SIGA", "medicao.planilha_envio": "Envios", "medicao.assinados_envio": "Envios",
+  "espelho.enviar": "Envios", "espelho.envio_externo": "Envios", "protocolo.enviar": "Envios", "pleito.enviar": "Envios",
+};
+export const OUTRA_AREA = "Outros";
+
+/** A area de uma acao (o grupo dela no filtro). */
+export function areaDaAcao(acao: string): string {
+  if (EXCECOES_DE_AREA[acao]) return EXCECOES_DE_AREA[acao];
+  return AREAS.find(a => a.prefixos.some(p => acao.startsWith(p)))?.area ?? OUTRA_AREA;
+}
+
+/** As acoes do filtro agrupadas por area, na ordem das areas e, dentro, pelo rotulo. */
+export function acoesPorArea(acoes: string[]): { area: string; acoes: { acao: string; rotulo: string }[] }[] {
+  const ordem = [...AREAS.map(a => a.area), OUTRA_AREA];
+  const grupos = new Map<string, { acao: string; rotulo: string }[]>();
+  for (const acao of acoes) {
+    const area = areaDaAcao(acao);
+    grupos.set(area, [...(grupos.get(area) ?? []), { acao, rotulo: rotuloAcao(acao) }]);
+  }
+  return ordem.filter(a => grupos.has(a))
+    .map(area => ({ area, acoes: grupos.get(area)!.sort((x, y) => x.rotulo.localeCompare(y.rotulo, "pt-BR")) }));
+}
+
+export const MINIMO_DA_SEQUENCIA = 3;
+export type LinhaAuditoria = { tipo: "evento"; ev: Evento }
+  | { tipo: "sequencia"; chave: string; area: string; titulo: string; resumo: string; eventos: Evento[] };
+
+/** As sequencias repetidas numa linha so' (a carga de cadastro que grava dezenas de eventos no mesmo minuto): eventos
+ *  seguidos da mesma pessoa, no mesmo minuto e na mesma area, a partir de `MINIMO_DA_SEQUENCIA`. A linha diz a area (ou
+ *  a acao, quando todas sao a mesma), quantos eventos e as acoes que entraram. */
+export function agruparSequencias(eventos: Evento[]): LinhaAuditoria[] {
+  const out: LinhaAuditoria[] = [];
+  let i = 0;
+  while (i < eventos.length) {
+    const a = eventos[i];
+    const chave = (e: Evento) => `${e.usuario_id ?? "s"}|${e.criado_em.slice(0, 16)}|${areaDaAcao(e.acao)}`;
+    let j = i + 1;
+    while (j < eventos.length && chave(eventos[j]) === chave(a)) j++;
+    const bloco = eventos.slice(i, j);
+    if (bloco.length >= MINIMO_DA_SEQUENCIA) {
+      const rotulos = [...new Set(bloco.map(e => rotuloAcao(e.acao).replace(/^Cadastro: /, "")))];
+      const area = areaDaAcao(a.acao);
+      const titulo = rotulos.length === 1 ? rotuloAcao(a.acao) : area === "Cadastro" ? "Carga de cadastro" : area;
+      const resumo = rotulos.length === 1 ? "" : rotulos.slice(0, 4).join(", ").toLowerCase() + (rotulos.length > 4 ? "…" : "");
+      out.push({ tipo: "sequencia", chave: `${a.id}`, area, titulo, resumo, eventos: bloco });
+    } else {
+      for (const ev of bloco) out.push({ tipo: "evento", ev });
+    }
+    i = j;
+  }
+  return out;
+}
+
+/* ----------------------------------------------------------------------------------------------- cadastro */
+
+// O documento que nao foi achado no cadastro. `desde` e' data (AAAA-MM-DD) ou competencia (AAAA-MM); `aba`, a da obra
+// onde o documento se confere (nula: a ficha da obra).
 export type PendenciaCadastro = { contrato_id: number; obra: string | null; obra_numero?: string | null; falta: string; desde: string | null;
                                   aba: "reajuste" | "prazos" | null };
-// Issue #656: o aviso de fato sem data, que nao entra na agenda da tela Avisos; sem obra, `contrato_id` nulo.
 export type AvisoSemData = { contrato_id: number | null; obra: string | null; obra_numero?: string | null; aviso: string };
-export type PendenciasCadastro = { documentos: PendenciaCadastro[]; sem_data: AvisoSemData[] };
+export type CapaDiferente = { contrato_id: number; obra: string | null; obra_numero: string | null; medicao_id: number; titulo: string;
+                              campo: string; formato: "data" | "dinheiro" | "texto"; na_capa: string | number | null;
+                              no_cadastro: string | number | null; diferenca_centavos: number | null };
+export type PendenciasCadastro = { documentos: PendenciaCadastro[]; sem_data: AvisoSemData[]; capa: CapaDiferente[];
+                                   ultima_aplicacao: { aplicado_em: string; usuario: string | null } | null };
 
-/** A mesma pendencia repetida por competencia na mesma obra (o termo de apostilamento que falta, mes a mes) vira uma
- *  linha so': "... da competência entre 05/2022 e 05/2026 (49 competências) ...", com o `desde` da primeira. So' a
- *  apresentacao: a lista do servidor nao muda, e a pendencia de uma competencia so' fica como veio. */
+/** A mesma pendencia repetida por competencia na mesma obra vira uma linha so': "... entre 05/2022 e 05/2026 (49
+ *  competências) ...", com o `desde` da primeira. So' a apresentacao. */
 export function pendenciasAgrupadas(lista: PendenciaCadastro[]): PendenciaCadastro[] {
   const COMPETENCIA = /\b\d{2}\/\d{4}\b/;
   const grupos = new Map<string, PendenciaCadastro[]>();
@@ -40,278 +481,53 @@ export function pendenciasAgrupadas(lista: PendenciaCadastro[]): PendenciaCadast
   });
 }
 
-/* ------------------------------------------------------------ reconciliacao */
-
-export type NfSolta = { id: number; coligada: number; numero: string; serie: string | null; emissao: string | null;
-                        valor_centavos: number; campo_livre1: string | null };
-export type MedSemNf = { medicao_id: number; contrato_id: number; numero_instrumento: string; numero: number; tipo: string;
-                         competencia: string; estado: string; valor_centavos: number | null };
-export type Divergencia = { medicao_id: number; contrato_id: number; numero_instrumento: string; numero: number; tipo: string;
-                            competencia: string | null; valor_centavos: number; alocado_centavos: number };
-// A API nao manda o id da obra na alocacao desfeita, so' o instrumento.
-// `id` e' o da alocacao (o cursor da pagina seguinte).
-export type Desfeita = { id: number; medicao_id: number; desfeita_em: string; motivo_desfazer: string; numero: string; serie: string | null;
-                         numero_instrumento: string; numero_medicao: number; estado: string };
-// Issue #203: medicao recebida a mao com a NF ligada e o titulo ainda aberto no RM (uma linha por NF); `falta_centavos`
-// e' o que o RM mostra em aberto, cheio. O recebimento manual vale; a linha e' o aviso de que o RM nao tem a baixa.
-export type RecebidaSemBaixa = { medicao_id: number; contrato_id: number; numero_instrumento: string; numero: number; tipo: string;
-                                 competencia: string | null; recebida_em: string | null; nota_id: number; numero_nf: string;
-                                 serie: string | null; falta_centavos: number; a_mao: boolean };
-// docs/adr/0006: titulo que o RM deu como baixado com o valor baixado menor que o original por mais de R$ 1,00 (uma
-// linha por titulo, valor cheio). Nao e' divida; fica a' vista para o administrador conferir. A nota sem medicao ligada
-// vem com a medicao nula.
-export type BaixadoComDiferenca = { titulo_id: number; nota_id: number; contrato_id: number; numero_instrumento: string;
-                                    medicao_id: number | null; numero: number | null; tipo: string | null; competencia: string | null;
-                                    numero_nf: string; serie: string | null; valor_original_centavos: number;
-                                    valor_baixado_centavos: number; diferenca_centavos: number; data_baixa: string | null };
-// #22: as NFs sem medicao e as alocacoes desfeitas chegam em paginas; `totais` e' o numero exato de cada uma e
-// `ha_mais` diz se existe pagina seguinte
-type PorPaginado<T> = { nfs_sem_medicao: T; alocacoes_desfeitas: T };
-export type Reconciliacao = { nfs_sem_medicao: NfSolta[]; medicoes_sem_nf: MedSemNf[]; divergencias: Divergencia[];
-                              alocacoes_desfeitas: Desfeita[]; recebidas_sem_baixa: RecebidaSemBaixa[];
-                              baixados_com_diferenca: BaixadoComDiferenca[];
-                              totais: PorPaginado<number>; ha_mais: PorPaginado<boolean> };
-type CampoPaginado = keyof PorPaginado<unknown>;
-
-export type CategoriaRec = "nfs" | "medicoes" | "divergencias" | "desfeitas" | "recebidas" | "baixados";
-/** Os grupos, na ordem da tela (`?categoria=` na URL). */
-export const CATEGORIAS_REC: { id: CategoriaRec; campo: Exclude<keyof Reconciliacao, "totais" | "ha_mais">; titulo: string }[] = [
-  { id: "nfs", campo: "nfs_sem_medicao", titulo: "NFs sem medição" },
-  { id: "medicoes", campo: "medicoes_sem_nf", titulo: "Medições sem NF do RM" },
-  { id: "divergencias", campo: "divergencias", titulo: "Divergências de valor" },
-  { id: "desfeitas", campo: "alocacoes_desfeitas", titulo: "Alocações desfeitas" },
-  { id: "recebidas", campo: "recebidas_sem_baixa", titulo: "Notas de medições recebidas sem baixa no RM" },
-  { id: "baixados", campo: "baixados_com_diferenca", titulo: "Títulos baixados no RM por valor menor" },
-];
-
-/** A resposta da API com todo grupo presente: o servidor de antes do grupo "baixados" nao o manda (a tela nova pode
- *  abrir antes de o servidor reiniciar no deploy). */
-export function completarRec(r: Reconciliacao): Reconciliacao {
-  return { ...r, baixados_com_diferenca: r.baixados_com_diferenca ?? [] };
-}
-
-// #22: a API (`sincronizacao_rm.reconciliacao`) manda duas listas em paginas (200 NFs sem medicao, 50 alocacoes
-// desfeitas, das mais recentes), depois da linha de id `?<parametro>=` (a ultima que a tela ja' tem: o cursor nao
-// repete nem pula linha se a sincronizacao mudar a lista no meio), com o total exato em `totais`.
-const PAGINADOS: Partial<Record<CategoriaRec, { campo: CampoPaginado; parametro: string }>> = {
-  nfs: { campo: "nfs_sem_medicao", parametro: "nfs_apos" },
-  desfeitas: { campo: "alocacoes_desfeitas", parametro: "desfeitas_apos" },
-};
-
-/** A contagem de um grupo: `n` linhas (exato, ou piso quando `piso`) e se ha' pagina seguinte na API.
- *  `rec` e' o que chegou; `d`, o recorte da obra (ou o proprio `rec`). Com a obra escolhida, as desfeitas da obra
- *  so' se contam no que ja' chegou: enquanto houver pagina, o numero e' piso. */
-export function contaRec(rec: Reconciliacao, d: Reconciliacao, c: CategoriaRec, daObra: boolean): { n: number; piso: boolean; haMais: boolean } {
-  const pag = PAGINADOS[c];
-  const campo = CATEGORIAS_REC.find(x => x.id === c)!.campo;
-  if (!pag) return { n: d[campo].length, piso: false, haMais: false };
-  const haMais = rec.ha_mais[pag.campo];
-  if (!daObra) return { n: rec.totais[pag.campo], piso: false, haMais };
-  // as NFs sem medicao nao tem obra: com o filtro, o grupo fica vazio e nao ha' o que carregar
-  if (c === "nfs") return { n: 0, piso: false, haMais: false };
-  return { n: d[pag.campo].length, piso: haMais, haMais };
-}
-
-/** O endereco da pagina seguinte de um grupo paginado: depois do id da ultima linha que ja' chegou (as NFs vem da
- *  API pelo id, que nao muda; a tela as reordena pela emissao com `nfsPorEmissao`). */
-export function urlPaginaRec(rec: Reconciliacao, c: CategoriaRec): string {
-  const pag = PAGINADOS[c]!;
-  const lista = rec[pag.campo];
-  return `/api/rm/reconciliacao?${pag.parametro}=${lista[lista.length - 1].id}`;
-}
-
-/** Junta a pagina seguinte de um grupo ao que ja' chegou, descartando o id que ja' esta' na tela; o total e o
- *  `ha_mais` passam a ser os da pagina nova. As outras listas ficam como estavam. */
-export function juntarPaginaRec(rec: Reconciliacao, c: CategoriaRec, pagina: Reconciliacao): Reconciliacao {
-  const pag = PAGINADOS[c]!;
-  const totais = { ...rec.totais, [pag.campo]: pagina.totais[pag.campo] };
-  const ha_mais = { ...rec.ha_mais, [pag.campo]: pagina.ha_mais[pag.campo] };
-  const novas = <T extends { id: number }>(ja: T[], vindas: T[]) => {
-    const ids = new Set(ja.map(x => x.id));
-    return [...ja, ...vindas.filter(x => !ids.has(x.id))];
-  };
-  return pag.campo === "nfs_sem_medicao"
-    ? { ...rec, totais, ha_mais, nfs_sem_medicao: novas(rec.nfs_sem_medicao, pagina.nfs_sem_medicao) }
-    : { ...rec, totais, ha_mais, alocacoes_desfeitas: novas(rec.alocacoes_desfeitas, pagina.alocacoes_desfeitas) };
-}
-
-/** As NFs sem medicao na ordem da tela: da emissao mais recente a mais antiga, as sem data por ultimo (empate: a que
- *  chegou depois primeiro). */
-export function nfsPorEmissao(nfs: NfSolta[]): NfSolta[] {
-  const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
-  return [...nfs].sort((a, b) => cmp(b.emissao ?? "", a.emissao ?? "") || b.id - a.id);
-}
-
-/** A quantidade de um grupo: "37", ou "3 ou mais" quando o numero e' piso. */
-export function quantidadeRec(n: number, piso = false): string {
-  return piso ? `${n} ou mais` : String(n);
-}
-
-/** O rotulo de um grupo sem o numero ("divergências de valor"), no singular quando n vale 1. */
-export function rotuloRec(c: CategoriaRec, n: number): string {
-  switch (c) {
-    case "nfs": return n === 1 ? "NF sem medição" : "NFs sem medição";
-    case "medicoes": return n === 1 ? "medição sem NF do RM" : "medições sem NF do RM";
-    case "divergencias": return n === 1 ? "divergência de valor" : "divergências de valor";
-    case "desfeitas": return n === 1 ? "alocação desfeita" : "alocações desfeitas";
-    case "recebidas": return n === 1 ? "nota de medição recebida sem baixa no RM" : "notas de medições recebidas sem baixa no RM";
-    case "baixados": return n === 1 ? "título baixado no RM por valor menor" : "títulos baixados no RM por valor menor";
+/** As linhas agrupadas pela obra, na ordem em que a obra aparece primeiro; sem obra, "Sem obra" no fim. */
+export function porObra<T extends { contrato_id: number | null; obra: string | null; obra_numero?: string | null }>(l: T[]):
+  { contrato_id: number | null; nome: string; itens: T[] }[] {
+  const grupos = new Map<string, { contrato_id: number | null; nome: string; itens: T[] }>();
+  for (const x of l) {
+    const k = String(x.contrato_id ?? "sem");
+    if (!grupos.has(k)) grupos.set(k, { contrato_id: x.contrato_id, nome: x.contrato_id === null ? "Sem obra" : textoDaObra({ obra: x.obra, obra_numero: x.obra_numero ?? null }), itens: [] });
+    grupos.get(k)!.itens.push(x);
   }
+  const lista = [...grupos.values()];
+  return [...lista.filter(g => g.contrato_id !== null), ...lista.filter(g => g.contrato_id === null)];
 }
 
-/** A contagem de um grupo, em palavras ("37 divergências de valor"; "3 ou mais alocações desfeitas" quando piso). */
-export function contagemRec(c: CategoriaRec, n: number, piso = false): string {
-  return `${quantidadeRec(n, piso)} ${rotuloRec(c, n)}`;
+/** A contagem da aba Cadastro: as pendencias que pedem acao (documentos agrupados, capa diferente e avisos sem data). */
+export function contagemCadastro(p: PendenciasCadastro): number {
+  return pendenciasAgrupadas(p.documentos).length + p.capa.length + p.sem_data.length;
 }
 
-/** A reconciliacao de uma obra: as medicoes sem NF e as divergencias pelo id da obra; as alocacoes desfeitas pelo
- *  instrumento; as NFs sem medicao nao tem obra e saem. Sem obra, tudo. */
-export function reconciliacaoDaObra(rec: Reconciliacao, obra: { id: number; numero_instrumento: string | null } | null): Reconciliacao {
-  if (obra === null) return rec;
-  return {
-    nfs_sem_medicao: [],
-    medicoes_sem_nf: rec.medicoes_sem_nf.filter(m => m.contrato_id === obra.id),
-    divergencias: rec.divergencias.filter(d => d.contrato_id === obra.id),
-    alocacoes_desfeitas: obra.numero_instrumento === null ? [] : rec.alocacoes_desfeitas.filter(d => d.numero_instrumento === obra.numero_instrumento),
-    recebidas_sem_baixa: rec.recebidas_sem_baixa.filter(x => x.contrato_id === obra.id),
-    baixados_com_diferenca: rec.baixados_com_diferenca.filter(x => x.contrato_id === obra.id),
-    // os totais sao os da API, sem obra; a contagem da obra sai de `contaRec`
-    totais: rec.totais, ha_mais: rec.ha_mais,
-  };
-}
+/* ------------------------------------------------------------------------------------------------ envios */
 
-/* ---------------------------------------------------------------- auditoria */
-
-export type Evento = { id: number; acao: string; entidade: string | null; entidade_id?: string | null; criado_em: string;
-                       usuario_id: number | null;
-                       /** O registro do evento (JSON), como a auditoria o gravou. */
-                       depois?: string | null;
-                       /** A obra da medicao ou do protocolo (a API resolve); nulo quando o objeto sumiu. */
-                       contrato_id?: number | null };
-export type FiltroAuditoria = { acao?: string | null; pessoa?: string | null; desde?: string | null };
-
-// F-85: a acao e o objeto do evento em portugues. B-11 (10/10/2026): o mapa cobre toda acao que backend/app grava
-// (grep de auditoria.registrar) e as que scripts gravaram no banco; a desconhecida cai no codigo legivel.
-const ROTULO_ACAO: Record<string, string> = {
-  "auth.login": "Entrada no sistema", "usuario.login": "Entrada no sistema",
-  "auth.login_falha": "Tentativa de entrada recusada", "auth.logout": "Saída do sistema",
-  "seguranca.alerta": "Alerta de segurança", "seguranca.alerta_resolvido": "Alerta de segurança resolvido",
-  "seguranca.alerta_envio_conferido": "E-mail de alerta de segurança conferido",
-  "seguranca.sentinela": "Alerta da sentinela", "seguranca.sentinela.ponto": "Sentinela: ponto de leitura do log",
-  "usuario.criar": "Usuário criado", "usuario.atualizar": "Usuário alterado", "usuario.desbloquear": "Usuário desbloqueado",
-  "usuario.senha_redefinida": "Senha redefinida pelo admin", "usuario.senha_trocada": "Senha trocada",
-  "medicao.criar": "Medição criada", "medicao.estado": "Mudança de estado da medição",
-  "medicao.protocolo": "Protocolo da medição", "medicao.final": "Medição final marcada",
-  "medicao.valor_protocolado": "Valor protocolado alterado", "medicao.valor_atestado": "Atestado alterado",
-  "medicao.numero_orgao": "Número do órgão registrado na medição", "medicao.remover_teste": "Medição de teste removida",
-  "medicao.documento": "Documento da medição", "medicao.faturada_legado": "Faturamento carregado do legado",
-  "medicao.recebida_com_diferenca": "Recebida com diferença dentro da tolerância",
-  "medicao.recebida_em": "Data do recebimento pela baixa do RM",   // #842
-  "medicao.planilha_envio": "Planilha/carta enviada ao protocolo", "medicao.planilha_peca": "Peça da planilha/carta",
-  "medicao.sem_boletim": "Espelho gerado sem boletim",
-  "medicao.reajuste_congelado": "Pedido do reajuste congelado no envio da planilha/carta",
-  "espelho.gerar": "Espelho gerado", "espelho.enviar": "Espelho enviado",
-  "espelho.envio_externo": "Envio do espelho feito por fora registrado",   // #798
-  "protocolo.criar": "Protocolo criado", "protocolo.peca": "Peça do protocolo anexada",
-  "protocolo.peca_removida": "Peça do protocolo removida", "protocolo.montar": "Protocolo montado",
-  "protocolo.assinado": "Protocolo assinado", "protocolo.enviar": "Protocolo enviado",
-  "protocolo.numero_orgao": "Número do órgão registrado", "protocolo.descartar": "Protocolo descartado",
-  "protocolo.link": "Link adicionado ao protocolo", "protocolo.link_removido": "Link removido do protocolo",
-  "envio.liberar": "Envio liberado à mão", "notas.envio_externo": "Envio feito por fora registrado", "frc.gerar": "FRC gerada",
-  "pleito.criar": "Pleito criado", "pleito.anexo": "Anexo do pleito", "pleito.anexo_removido": "Anexo do pleito removido",
-  "pleito.montar": "Pleito montado", "pleito.assinado": "Pleito assinado", "pleito.enviar": "Pleito enviado",
-  "pleito.descartar": "Pleito descartado", "pleito.curva_s": "Curva S do pleito gerada",
-  "pleito.curva_s_removida": "Curva S do pleito retirada",
-  "nf.alocar": "NF alocada à medição", "nf.desalocar": "Alocação de NF desfeita",
-  "nota.confirmacao": "Nota confirmada pelo RM", "nota.conferencia": "Nota conferida", "nota.justificar": "Nota justificada",
-  "nota.manual": "Nota lançada à mão", "nota.desconsiderar": "Nota desconsiderada", "nota.reconsiderar": "Nota reconsiderada",
-  "rm.sincronizacao": "Sincronização com o RM",
-  "siga.vinculo": "Processo do SIGA ligado ao protocolo ou à medição", "protocolo.siga": "Link do SIGA registrado",
-  "aditivo.criar": "Aditivo criado", "aditivo.atualizar": "Aditivo alterado", "aditivo.cancelar": "Aditivo cancelado",
-  "aditivo.assinar": "Aditivo assinado", "aditivo.carga": "Aditivos carregados do legado",
-  "contrato.criar": "Obra criada", "contrato.atualizar": "Obra alterada", "contrato.mudar_estado": "Mudança de estado da obra",
-  "contrato.encerramento": "Obra em encerramento", "cronograma.nova_versao": "Nova versão do cronograma",
-  "certidao.marcar_estado": "Estado da certidão alterado", "certidao_tipo.criar": "Tipo de certidão criado",
-  "certidao.registrar": "Certidão registrada", "certidao.nao_se_aplica": "Certidão marcada como não se aplica",
-  "regularidade.registrar": "Regularidade registrada", "regularidade.competencia_corrigida": "Competência da regularidade corrigida",
-  "entidade.criar": "Entidade criada", "entidade.coligada_rm": "Coligada do RM da entidade", "entidade.desativar": "Entidade desativada",
-  "correio.envio": "E-mail enviado", "correio.assinatura": "Assinatura de e-mail gravada",
-  "cadastro.aplicar": "Cadastro aplicado", "cadastro.orgao": "Cadastro: órgão", "cadastro.entidade": "Cadastro: entidade",
-  "cadastro.consorciadas": "Cadastro: consorciadas", "cadastro.contrato": "Cadastro: obra", "cadastro.datas_base": "Cadastro: datas-base",
-  "cadastro.fiscal": "Cadastro: fiscal", "cadastro.pleito": "Cadastro: pleito", "cadastro.instrumento": "Cadastro: instrumento",
-  "cadastro.geral": "Cadastro: geral", "cadastro.espelho": "Cadastro: espelho", "cadastro.cronograma": "Cadastro: cronograma",
+export type MedicaoDoEnvio = { medicao_id: number; contrato_id: number; titulo: string; competencia: string | null;
+                               obra: string | null; obra_numero: string | null };
+export type Envio = {
+  id: string; envio_id: number | null; tipo: string; codigo: string; meio: "sistema" | "externo"; quando: string; so_dia: boolean;
+  conta: string | null; para: string[]; copia: string[]; cco: string[]; assunto: string | null;
+  lista_anexos: { nome: string; tamanho: number | null }[]; anexos: number; contrato_id: number | null; obra: string | null;
+  obra_numero: string | null; medicoes: MedicaoDoEnvio[];
+  // o e-mail de teste que nao foi a quem esta' em `para` ("teste, foi para <endereco>")
+  teste?: string | null;
+  // a cobranca de certidoes conta uma vez por rodada
+  rodada?: boolean; certidoes?: number; empresas?: { empresa: string; certidoes: string[] }[];
+  // a copia por e-mail junta as partes
+  partes?: number; partes_enviadas?: number; alerta?: string | null;
+  // o envio externo registrado
+  observacao?: string | null; numero_protocolo?: string | null; arquivo?: boolean; meio_externo?: string | null;
+  versao?: number | null; registrado_em?: string | null;
 };
-const ROTULO_ENTIDADE: Record<string, string> = {
-  medicao: "Medição", contrato: "Obra", usuario: "Usuário", entidade: "Entidade", orgao: "Órgão", instrumento: "Instrumento",
-  aditivo: "Aditivo", cadastro: "Cadastro", cadastro_geral: "Cadastro geral", certidao: "Certidão", certidao_tipo: "Tipo de certidão",
-  regularidade: "Regularidade", protocolo: "Protocolo", pleito: "Pleito", envio: "E-mail", nota: "Nota", nf: "NF",
-};
+export type RespostaEnvios = { periodo: "30" | "7" | "todo"; desde: string | null; ate: string; tipos: { id: string; nome: string }[];
+                               envios: Envio[] };
 
-/** A acao de um evento em portugues ("medicao.protocolo" vira "Protocolo da medição"); sem rotulo, o codigo legivel
- *  ("algo.novo_aqui" vira "Algo novo aqui"). */
-export function rotuloAcao(acao: string): string {
-  if (ROTULO_ACAO[acao]) return ROTULO_ACAO[acao];
-  const texto = acao.replace(/[._]+/g, " ").trim();
-  return texto.charAt(0).toUpperCase() + texto.slice(1);
-}
+export type FiltroEnvios = { tipo?: string; meio?: string; conta?: string; obra?: string };
 
-/** O objeto de um evento em portugues ("medicao 700" vira "Medição 700"); sem entidade, "—". */
-export function rotuloObjeto(entidade: string | null, id?: string | null): string {
-  if (!entidade) return "—";
-  const nome = ROTULO_ENTIDADE[entidade] ?? entidade.charAt(0).toUpperCase() + entidade.slice(1).replace(/_/g, " ");
-  return id ? `${nome} ${id}` : nome;
-}
-
-/** Issue #638: a nota desconsiderada (ou reconsiderada) pela correcao de cadastro so' aparece aqui, entao o objeto do
- *  evento traz a nota, o motivo e a fonte que a auditoria gravou ("NF 501. Motivo: … Fonte: …"). Null nos outros
- *  eventos e quando o registro nao se le. */
-export function objetoDaCorrecaoDeNota(ev: Pick<Evento, "acao" | "depois">): string | null {
-  if (ev.acao !== "nota.desconsiderar" && ev.acao !== "nota.reconsiderar") return null;
-  let d: Record<string, unknown>;
-  try {
-    d = JSON.parse(ev.depois ?? "") as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (!d || typeof d !== "object" || d.numero == null) return null;
-  const texto = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().replace(/\.+$/, "") : null);
-  const partes = [`NF ${String(d.numero)}`, texto(d.motivo) && `Motivo: ${texto(d.motivo)}`,
-                  texto(d.substituida_por) && `Substituída por: ${texto(d.substituida_por)}`,
-                  texto(d.fonte) && `Fonte: ${texto(d.fonte)}`];
-  return partes.filter(Boolean).join(". ") + ".";
-}
-
-/** A tela do objeto de um evento, ou null quando ele nao tem tela (fica como texto): a obra, a medicao (na obra dela),
- *  o protocolo (que mora na aba Medicoes da obra dele) e o usuario (aba Usuarios da Administracao). */
-export function rotaDoObjeto(ev: Pick<Evento, "entidade" | "entidade_id" | "contrato_id">): Rota | null {
-  const id = ev.entidade_id && /^[0-9]+$/.test(ev.entidade_id) ? Number(ev.entidade_id) : null;
-  if (id === null || id < 1) return null;
-  switch (ev.entidade) {
-    case "contrato": return { tela: "obra", id, aba: "medicoes" };
-    case "medicao": return ev.contrato_id ? { tela: "medicao", obra: ev.contrato_id, id } : null;
-    case "protocolo": return ev.contrato_id ? { tela: "obra", id: ev.contrato_id, aba: "medicoes" } : null;
-    case "usuario": return { tela: "admin", aba: "usuarios" };
-    default: return null;
-  }
-}
-
-/** O campo do formulario de Novo usuario a que a mensagem de erro da API se refere (para o aria-invalid), se der para saber. */
-export function campoDoErroDeUsuario(msg: string): "nome" | "email" | "senha" | "perfil" | null {
-  if (/senha/i.test(msg)) return "senha";
-  if (/e-?mail/i.test(msg)) return "email";
-  if (/perfil/i.test(msg)) return "perfil";
-  if (/nome/i.test(msg)) return "nome";
-  return null;
-}
-
-/** A pessoa de um evento, como o filtro a guarda na URL: o id do usuario, ou "sistema" quando nao ha usuario. */
-export function pessoaDoEvento(e: Evento): string {
-  return e.usuario_id === null ? "sistema" : String(e.usuario_id);
-}
-
-/** Os eventos que passam nos filtros: a acao exata, a pessoa, e `desde` (AAAA-MM-DD) pelo dia de Cuiaba do evento. */
-export function filtrarEventos(eventos: Evento[], f: FiltroAuditoria): Evento[] {
-  return eventos.filter(e => (!f.acao || e.acao === f.acao)
-    && (!f.pessoa || pessoaDoEvento(e) === f.pessoa)
-    && (!f.desde || (diaLocal(e.criado_em) ?? "") >= f.desde));
+/** Os envios que passam nos filtros (`ignora`: o filtro que nao entra, para a contagem de cada opcao dele). */
+export function filtrarEnvios(l: Envio[], f: FiltroEnvios, ignora?: keyof FiltroEnvios): Envio[] {
+  return l.filter(e => (ignora === "tipo" || !f.tipo || e.tipo === f.tipo)
+    && (ignora === "meio" || !f.meio || e.meio === f.meio)
+    && (ignora === "conta" || !f.conta || e.conta === f.conta)
+    && (ignora === "obra" || !f.obra || String(e.contrato_id ?? "") === f.obra
+      || e.medicoes.some(m => String(m.contrato_id) === f.obra)));
 }

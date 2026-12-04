@@ -8,6 +8,8 @@ enviada, e a revisao so' acrescenta a versao. So' total e periodo (D3): a planil
 Modulo proprio, ao lado de `medicoes.py`: o boletim, a assinatura e a lista em andamento (issues irmas) mexem la'.
 """
 import datetime
+import re
+from urllib.parse import urlsplit
 
 from app import arquivos, auditoria, contratos, db, espelho, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
@@ -45,7 +47,8 @@ def acumulado_anterior(conn, contrato_id: int, tipo: str, numero: int) -> int:
 def _anterior(conn, contrato_id: int, tipo: str, numero: int):
     """A medicao imediatamente anterior (maior numero abaixo deste), fora prevista, cancelada e desistida."""
     return conn.execute(
-        "SELECT numero, competencia, periodo_inicio, periodo_fim FROM medicoes WHERE contrato_id=? AND tipo=? "
+        "SELECT id, numero, competencia, periodo_inicio, periodo_fim, valor_protocolado_centavos "
+        "FROM medicoes WHERE contrato_id=? AND tipo=? "
         f"AND numero<? AND estado NOT IN ({','.join('?' * len(FORA_DO_ACUMULADO))}) ORDER BY numero DESC LIMIT 1",
         (contrato_id, tipo, numero, *FORA_DO_ACUMULADO)).fetchone()
 
@@ -71,6 +74,60 @@ def avisos(conn, contrato_id: int, tipo: str, numero: int, competencia: str, ini
         saida.append(f"Competência {_mes_br(competencia)} anterior à da {ant['numero']}ª medição "
                      f"({_mes_br(ant['competencia'])})")
     return saida
+
+
+def anterior_da_tela(conn, contrato_id: int, tipo: str, numero: int) -> dict | None:
+    """A medicao anterior para a Nova medicao (#925): o nº, a competencia, o periodo e o SOLICITADO dela (o valor
+    pedido; o aviso de valor muito baixo compara o pedido com o pedido). Nula na primeira."""
+    ant = _anterior(conn, contrato_id, tipo, numero)
+    if ant is None:
+        return None
+    return {"medicao_id": ant["id"], "numero": ant["numero"], "competencia": ant["competencia"],
+            "periodo_inicio": ant["periodo_inicio"], "periodo_fim": ant["periodo_fim"],
+            "pedido_centavos": ant["valor_protocolado_centavos"]}
+
+
+def periodo_sugerido(conn, contrato_id: int, tipo: str, numero: int, competencia: str) -> tuple[str, str]:
+    """O periodo da Nova medicao (#925, decisao do dono de 03/12/2026): ate' o fim do mes da competencia, a partir do
+    dia seguinte ao fim da medicao anterior quando esse dia cai no mes anterior a' competencia ou dentro dela (o
+    periodo quebrado continua de onde parou); senao, do dia 1 (a anterior sem periodo, ou longe da competencia)."""
+    inicio, fim = espelho.periodo_do_mes(competencia)
+    ant = _anterior(conn, contrato_id, tipo, numero)
+    if ant is None or not ant["periodo_fim"]:
+        return inicio, fim
+    seguinte = (datetime.date.fromisoformat(ant["periodo_fim"]) + datetime.timedelta(days=1)).isoformat()
+    primeiro = datetime.date.fromisoformat(inicio)
+    mes_antes = (primeiro - datetime.timedelta(days=1)).replace(day=1).isoformat()
+    return (seguinte if mes_antes <= seguinte <= fim else inicio), fim
+
+
+def avisos_da_tela(conn, contrato_id: int, tipo: str, numero: int, competencia: str, inicio: str,
+                   fim: str | None, hoje: datetime.date | None = None) -> dict:
+    """O que a Nova medicao avisa enquanto a pessoa preenche (#925), sem impedir a gravacao (as recusas continuam em
+    `conferir_registro`): os avisos de periodo (`avisos`) e o fim do periodo depois de hoje e depois do prazo de
+    execucao do contrato; o nº que ja' existe (o registro o recusa: a tela avisa antes, com o link); a prevista desse
+    nº que era de outra competencia (o registro a usa na competencia escolhida); a situacao da obra (suspensa, em
+    encerramento, encerrada ou rescindida; o registro continua liberado) e a medicao anterior."""
+    hoje = hoje or tempo.hoje_local()
+    saida = avisos(conn, contrato_id, tipo, numero, competencia, inicio)
+    c = contratos.vigente(conn, contrato_id)
+    prazo = (c["execucao_fim_vigente"] or "")[:10] or None
+    if fim and fim > hoje.isoformat():
+        saida.append(f"O período termina em {_data_br(fim)}, depois de hoje")
+    if fim and prazo and fim > prazo:
+        saida.append(f"O período ultrapassa o prazo de execução do contrato, {_data_br(prazo)}")
+    ja = conn.execute("SELECT id, estado, competencia FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?",
+                      (contrato_id, numero, tipo)).fetchone()
+    existente = prevista = None
+    if ja is not None and ja["estado"] != "prevista":
+        existente = {"medicao_id": ja["id"], "estado": ja["estado"], "rotulo": rotulo_estado(ja["estado"])}
+    elif ja is not None and ja["competencia"] and ja["competencia"] != competencia:
+        prevista = {"medicao_id": ja["id"], "numero": numero, "competencia": ja["competencia"]}
+    cab = contratos.cabecalho(conn, contrato_id, hoje)
+    situacao = cab["status"] if cab["status"] in ("suspenso", "em_encerramento", "encerrado", "rescindido") else None
+    return {"avisos": saida, "numero_existente": existente, "prevista_de_outra_competencia": prevista,
+            "obra": {"situacao": situacao, "desde": cab["status_desde"] if situacao else None},
+            "prazo_execucao": prazo, "anterior": anterior_da_tela(conn, contrato_id, tipo, numero)}
 
 
 def _saldo(conn, contrato_id: int, tipo: str, acumulado: int, pedido: int | None) -> dict:
@@ -105,16 +162,18 @@ def tipo_da_ultima(conn, contrato_id: int) -> str:
     return r["tipo"] if r is not None else "execucao"
 
 
-def sugestao(conn, contrato_id: int, tipo: str | None = None) -> dict:
+def sugestao(conn, contrato_id: int, tipo: str | None = None, competencia: str | None = None) -> dict:
     """Nº (ultimo + 1; o do orgao tambem, onde ja' difere, D6), competencia (a da 1a prevista, senao o mes
-    seguinte ao da ultima, senao o mes corrente), periodo (o mes civil da competencia), acumulado e saldo.
+    seguinte ao da ultima, senao o mes corrente), periodo (`periodo_sugerido`: do dia seguinte ao fim da anterior),
+    a medicao anterior (`anterior_da_tela`), acumulado e saldo.
     Sem tipo, o da ultima medicao da obra (issue #567: a obra so' de projeto sugere a proxima de projeto). Tudo de
-    um retrato so' (db.leitura): uma medicao gravada no meio nao mistura o nº de depois com a competencia de antes."""
+    um retrato so' (db.leitura): uma medicao gravada no meio nao mistura o nº de depois com a competencia de antes.
+    `competencia` (#925): a escolhida pela pessoa no lugar da sugerida (o nº continua o sugerido)."""
     with db.leitura(conn):
-        return _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo)
+        return _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia)
 
 
-def _sugestao(conn, contrato_id: int, tipo: str) -> dict:
+def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -> dict:
     # a prevista com baixa nao e' a proxima: a obra nao mediu naquela competencia (medicoes.SQL_COM_BAIXA)
     prevista = conn.execute(
         "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND estado='prevista' "
@@ -133,13 +192,15 @@ def _sugestao(conn, contrato_id: int, tipo: str) -> dict:
         numero, competencia = maior + 1, _mes_seguinte(ultima["competencia"])
     else:
         numero, competencia = maior + 1, tempo.hoje_local().isoformat()[:7]
+    competencia = escolhida or competencia
     numero_orgao = None
     if ultima is not None and ultima["numero_orgao"] is not None and numero > ultima["numero"]:
         numero_orgao = ultima["numero_orgao"] + (numero - ultima["numero"])
-    inicio, fim = espelho.periodo_do_mes(competencia)
+    inicio, fim = periodo_sugerido(conn, contrato_id, tipo, numero, competencia)
     acumulado = acumulado_anterior(conn, contrato_id, tipo, numero)
     return {"tipo": tipo, "numero": numero, "numero_orgao": numero_orgao, "competencia": competencia,
-            "periodo_inicio": inicio, "periodo_fim": fim, **_saldo(conn, contrato_id, tipo, acumulado, None)}
+            "periodo_inicio": inicio, "periodo_fim": fim, "anterior": anterior_da_tela(conn, contrato_id, tipo, numero),
+            **_saldo(conn, contrato_id, tipo, acumulado, None)}
 
 
 def _conferir_periodo(inicio: str, fim: str) -> None:
@@ -451,10 +512,6 @@ TETO_NUMERO_PROTOCOLO = 100     # o nº do processo; o link do SIGA vai ate' `TE
 TETO_PROCESSO_OU_LINK = 300
 
 
-def _e_link(texto: str) -> bool:
-    return texto.lower().startswith(("http://", "https://"))
-
-
 def oficio_e_processo(conn, m: dict, dados: dict, data: datetime.date) -> dict:
     """O oficio e o campo "Processo ou link do SIGA" do envio por fora (pagina da medicao, 04/12/2026), conferidos e
     normalizados. O oficio segue o do envio pelo sistema (`planilha_envio._oficio`: `oficios.canonico` com a sigla da
@@ -474,7 +531,7 @@ def oficio_e_processo(conn, m: dict, dados: dict, data: datetime.date) -> dict:
     processo = (dados.get("numero_protocolo") or "").strip()
     if len(processo) > TETO_PROCESSO_OU_LINK:
         raise ValueError(f"Processo ou link do SIGA longo demais (até {TETO_PROCESSO_OU_LINK} caracteres)")
-    if processo and _e_link(processo):
+    if processo and e_link(processo):       # a mesma regra da Nova medicao (com esquema, www. ou o dominio do SIGA)
         out["codigo_siga"] = siga.extrair_codigo(processo)      # outro dominio ou sem codigo: siga.LINK_INVALIDO
         out["link_siga"] = processo
     elif processo:
@@ -525,7 +582,9 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                             eml: tuple[str, bytes] | None = None) -> dict:
     """"Enviado por fora": data, meio, nº do protocolo (opcional; e' o nº do SIGA) e o .eml (opcional, com a mesma
     conferencia do envio da nota por fora). A 1a vez poe a medicao em `planilha_enviada` com origem `externo` e
-    congela o pedido; uma revisao enviada por fora so' registra o envio dela (o pedido fica o da 1a enviada)."""
+    congela o pedido; uma revisao enviada por fora so' registra o envio dela (o pedido fica o da 1a enviada).
+    `eml` na resposta: o arquivo gravado (`rel`) e se foi ESTE registro que o criou (`novo`), para quem chama dentro
+    de uma transacao maior (`registrar_com_envio`) apagar o .eml se ela falhar depois; a rota nao o devolve."""
     from app import notas_envio       # import local: notas_envio importa protocolo, que importa medicoes
     conferir_envio_externo(conn, medicao_id, dados)
     if eml:
@@ -601,9 +660,11 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
         if gravado.get("novo"):                 # falha no proprio COMMIT
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
-    # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro)
+    # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro);
+    # `eml`: o que a Nova medicao (`registrar_com_envio`) limpa se a transacao de fora voltar atras
     return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
-            "envio_auditoria_id": envio_id}
+            "envio_auditoria_id": envio_id,
+            "eml": {"rel": gravado["rel"], "novo": bool(gravado.get("novo"))} if gravado.get("rel") else None}
 
 
 # --- desfazer o envio por fora (pagina da medicao, 04/12/2026; regras comuns em `desfazer`) -------------------------
@@ -761,6 +822,71 @@ def _voltar_processos(conn, retrato: dict) -> list[dict]:
                      (*(r[c] for c in _COLUNAS_PROCESSO), r["id"]))
         mudou.append({"id": r["id"], "voltou": True})
     return mudou
+
+
+def e_link(texto: str | None) -> bool:
+    """O texto do "Nº do protocolo ou link do SIGA" e' um link (vai para o acompanhamento do processo): com esquema,
+    comecando em "www." ou, sem esquema, no dominio do modelo de link do SIGA ("siga.exemplo/...?n=...")."""
+    from app import siga               # import local: siga importa medicoes
+    t = (texto or "").strip().lower()
+    if "://" in t or t.startswith("www."):
+        return True
+    modelo = siga.link_do_processo("x" * 6)
+    host = (urlsplit(modelo).hostname or "").lower() if modelo else ""
+    return bool(host) and re.split(r"[/?#]", t, maxsplit=1)[0] == host
+
+
+def conferir_envio_da_nova(dados: dict) -> None:
+    """Recusas do envio por fora da Nova medicao que nao dependem da medicao (ValueError), antes de gravar os anexos:
+    a data (valida e nao futura), o meio e o link do SIGA (que o acompanhamento recusaria depois)."""
+    from app import siga               # import local: siga importa medicoes
+    try:
+        data = datetime.date.fromisoformat(dados.get("enviado_em") or "")
+    except (TypeError, ValueError):
+        raise ValueError("Informe a data do envio (AAAA-MM-DD)") from None
+    if data > tempo.hoje_local():
+        raise ValueError("A data do envio não pode ser futura")
+    if not (dados.get("meio") or "").strip():
+        raise ValueError("Informe o meio do envio (como a planilha/carta foi enviada)")
+    texto = (dados.get("numero_protocolo") or "").strip()
+    if e_link(texto):
+        siga.extrair_codigo(texto)
+    elif len(texto) > TETO_NUMERO_PROTOCOLO:
+        raise ValueError(f"O nº do protocolo passa de {TETO_NUMERO_PROTOCOLO} caracteres: cole o link do SIGA ou só o nº")
+
+
+def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, anexos: dict,
+                        envio: dict | None = None, eml: tuple[str, bytes] | None = None) -> dict:
+    """A Nova medicao numa transacao so' (#925): a 1a versao da planilha/carta (`registrar`) e, com `envio` ("Sim,
+    enviada fora do sistema"), o envio por fora (`registrar_envio_externo`: o pedido congela, e o do reajuste que nasce
+    junto tambem) e o link do SIGA, se colado (`siga.acompanhar_link_da_medicao`). TUDO OU NADA: a recusa de qualquer
+    parte desfaz a medicao, para nao ficar uma medicao criada sem o envio que a pessoa informou. O `db.mutacao` e'
+    reentrante: as tres partes rodam dentro da mesma transacao. A obra que nao envia a planilha/carta ao orgao (sem o
+    passo "Planilha e carta", a MT-PAR) recusa o envio."""
+    from app import notas_envio, siga  # import local: os dois importam medicoes
+    gravado: dict = {}
+    try:
+        with db.mutacao(conn):
+            r = registrar(conn, usuario_id, contrato_id, dados, anexos)
+            if envio is None:
+                return r
+            m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (r["medicao_id"],)).fetchone())
+            if 1 not in medicoes.passos_das_medicoes(conn)(m):
+                raise ValueError("Esta obra não envia a planilha/carta ao órgão: registre a medição sem o envio")
+            texto = (envio.get("numero_protocolo") or "").strip()
+            link = texto if e_link(texto) else None
+            if link:            # antes do envio: o .eml e' a ultima escrita, e o link recusado nao chega a grava-lo
+                siga.acompanhar_link_da_medicao(conn, usuario_id, r["medicao_id"], link)
+            feito = registrar_envio_externo(conn, usuario_id, r["medicao_id"],
+                                            {**envio, "numero_protocolo": None if link else texto}, eml)
+            gravado.update(feito.get("eml") or {})
+    except BaseException:
+        # a transacao voltou atras (o COMMIT de fora falhou, ou algo depois do envio): o .eml que este registro criou
+        # sai, se nenhuma linha o cita (`_remover_eml_sem_registro`, sob o lock de escrita)
+        if gravado.get("novo"):
+            notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
+        raise
+    return {**r, "estado": "planilha_enviada"}
 
 
 def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:

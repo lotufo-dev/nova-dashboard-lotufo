@@ -32,17 +32,18 @@
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
-         fechamentoComValores, fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
-         medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, reconciliacaoComBaixados,
+         fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
+         medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
-         prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro, RM_EXCLUSAO_RECUSADA,
+         prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro,
          SIGA_COM_NAO_LIDOS, SIGA_COM_PROCESSOS, SIGA_SO_MEDICOES } from "./simulados.mjs";
-import { fechamentoEmAbas } from "./simulados.mjs";   // #815: em linha propria, para nao mexer na lista de cima
+import { fechamentoEmAbas } from "./simulados.mjs";   // o Fechamento do Financeiro (docs/adr/0023)
+import { monitoramentoComExclusaoRecusada, monitoramentoComRadarComProblema } from "./simulados.mjs";   // Administracao no kit
 
 import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mjs";
 import { cabecalhoDeNomeLongo } from "./simulados.mjs";
-import { aReceberComNotas } from "./simulados.mjs";   // #816: em linha propria, para nao mexer nas listas de cima
+import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
 import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os estados do login (ESTADOS_DO_LOGIN)
@@ -87,8 +88,9 @@ const comCarteira = [
   // #818: as abas da pagina dos contratantes da carteira que o cadastro de exemplo nao tem
   ...ABAS_DA_CARTEIRA,
 ];
-// issue #805: o mes de Medicoes com medicao em cada grupo da fila (ver simulados.mjs)
-const comFila = [{ caminho: /^\/api\/medicoes\/fila$/, ajustar: filaSimulada }];
+// o Financeiro (docs/adr/0023): o Em aberto e o Fechamento com o volume que o cadastro de exemplo nao tem
+const COM_EM_ABERTO = opcoes => [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas(opcoes) }];
+const COM_FECHAMENTO = opcoes => [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas(opcoes) }];
 // issue #925: a fila de Medicoes com os valores do prototipo aprovado (ver simulados.mjs)
 const comLista = [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo() }];
 const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo [role=menuitem]:has-text("${item}")` }];
@@ -151,8 +153,6 @@ const comAvisosEmVolume = tela => [
 
 // issue #805: o SIGA com processos, que o cadastro de exemplo nao tem (ver simulados.mjs)
 const comSiga = corpo => [{ caminho: /^\/api\/siga$/, corpo }];
-// issue #805: o mes do Resumo das medicoes com medicao em cada etapa (ver simulados.mjs)
-const comResumo = opcoes => [{ caminho: /^\/api\/resumo-medicoes$/, ajustar: resumoEmQuadro(opcoes) }];
 
 export const TELAS = [
   // ---- Inicio
@@ -183,53 +183,35 @@ export const TELAS = [
   { rota: "inicio", id: "sessao-expirada", caminho: "/inicio", perfis: ["diretoria"], espera: "dialog.k-janela--presa[open] input[name=senha]", erro: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, status: 401, corpo: { detail: "Sessão inválida ou expirada" } }] },
 
-  // ---- Medicoes na identidade TA, uma fila sem mes (#925): com o cadastro de exemplo e com a resposta do prototipo
-  // aprovado em 01/12/2026 (`-prototipo`; ver simulados.mjs), em que a tela real e' medida contra ele. O filtro aberto,
-  // as concluidas no mes abertas, a fila vazia, a janela de iniciar (o "Iniciar medicao" da obra sem medicao) e a falha.
-  // A diretoria tem Medicoes no menu (moldura do kit, 03/12/2026) e le a tela sem botao de ato.
-  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela tbody tr" },
-  { rota: "medicoes", id: "medicoes-prototipo", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela .ta-selo--seta", simular: comLista },
-  { rota: "medicoes", id: "medicoes-concluidas", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__concl button",
-    espera: ".ta-med__concl button[aria-expanded=true]", simular: comLista, passos: [{ clicar: ".ta-med__concl button" }] },
-  { rota: "medicoes", id: "medicoes-filtro", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__tabela .ta-selo--seta",
-    espera: ".ta-filtro__painel:not([hidden]) .ta-opcao", simular: comLista, passos: [{ clicar: ".ta-filtro > button" }] },
-  { rota: "medicoes", id: "medicoes-vazia", caminho: "/medicoes", perfis: SO_ADMIN, espera: ".ta-med__vazio",
+  // ---- Medicoes no kit (#925, docs/adr/0024): tres vistas na mesma pagina. A Fila (/medicoes) com o cadastro de exemplo
+  // e com a resposta do prototipo aprovado (`-prototipo`; ver simulados.mjs); as concluidas abertas, o filtro de
+  // competencia aberto, a fila vazia, a janela "Nova medição" e a falha. O Mes (/medicoes/mes) e os 12 meses
+  // (/medicoes/12-meses), com o cadastro de exemplo, vazios e com falha. A diretoria le as tres vistas sem botao de ato.
+  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: "table[aria-label='Medições em aberto'] tbody tr" },
+  { rota: "medicoes", id: "medicoes-prototipo", caminho: "/medicoes", perfis: TODOS, espera: "table[aria-label='Medições em aberto'] .k-tabela__grupo",
+    simular: comLista },
+  { rota: "medicoes", id: "medicoes-concluidas", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".k-tabela__grupo-botao",
+    espera: ".k-tabela__grupo-botao[aria-expanded=true]", simular: comLista, passos: [{ clicar: ".k-tabela__grupo-botao" }] },
+  { rota: "medicoes", id: "medicoes-filtro", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".med-seletor-comp .k-seletor__gatilho",
+    espera: ".med-seletor-comp .k-lista-solta:not([hidden])", simular: comLista, passos: [{ clicar: ".med-seletor-comp .k-seletor__gatilho" }] },
+  { rota: "medicoes", id: "medicoes-vazia", caminho: "/medicoes", perfis: SO_ADMIN, espera: "table[aria-label='Medições em aberto'] .k-vazio",
     simular: [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo({ vazia: true }) }] },
-  { rota: "medicoes", id: "medicoes-iniciar", caminho: "/medicoes", perfis: OPERA, antes: ".ta-med__tabela button.ta-btn-cheio", espera: JANELA,
-    simular: comLista, passos: [{ clicar: ".ta-med__tabela button.ta-btn-cheio" }] },
+  { rota: "medicoes", id: "medicoes-nova", caminho: "/medicoes", perfis: OPERA, antes: ".med-abertura .k-botao--contorno", espera: "dialog[open].med-janela .med-janela__obras",
+    passos: [{ clicar: ".med-abertura .k-botao--contorno" }] },
   { rota: "medicoes", id: "medicoes-erro", caminho: "/medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/medicoes\/lista$/) },
-  // ---- o quadro do mes (#643), que segue na casca antiga e espera a decisao do dono (docs/backlog.md): o cadastro de
-  // exemplo e o mes simulado, com medicao em cada passo (`filaSimulada`)
-  { rota: "medicoes", id: "medicoes-quadro", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".medicoes__painel" },
-  { rota: "medicoes", id: "medicoes-quadro-cheio", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".quadro__tabela .quadro__grupo",
-    simular: comFila },
-  // ---- Resumo das medicoes em quadro por etapa (#805): o cadastro de exemplo, e o mes simulado (ver simulados.mjs)
-  // com medicao em cada etapa, as diferencas para o pedido, as obras sem medicao e os meses anteriores, nas duas
-  // vistas, na aba dos meses anteriores, com o filtro por contratante (etapas vazias) e no mes sem medicao
-  { rota: "resumo-medicoes", id: "resumo-medicoes", caminho: "/resumo-medicoes", perfis: TODOS, espera: ".rdm-abas" },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-quadro", caminho: "/resumo-medicoes", perfis: TODOS, espera: ".rdm-quadro .rdm-cartao .diferenca",
-    simular: comResumo() },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-tabela", caminho: "/resumo-medicoes?vista=tabela", perfis: ["diretoria"],
-    espera: ".rdm-tabela--etapas .rdm-grupo", simular: comResumo() },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-anteriores", caminho: "/resumo-medicoes?aba=anteriores", perfis: ["diretoria"],
-    espera: ".rdm-tabela--etapas .rdm-grupo", simular: comResumo() },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-contratante", caminho: "/resumo-medicoes?contratante=MTPAR", perfis: ["diretoria"],
-    espera: ".rdm-quadro .rdm-coluna__vazia", simular: comResumo({ contratante: "MTPAR" }) },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-vazio", caminho: "/resumo-medicoes", perfis: ["diretoria"], espera: ".rdm-vazio",
-    simular: comResumo({ vazio: true }) },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-erro", caminho: "/resumo-medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]",
-    erro: true, simular: falha(/^\/api\/resumo-medicoes$/) },
-  // peca "inicio" (19/11/2026, #805): a matriz obra por competencia, que saiu da Inicio, na aba "Últimos 12 meses":
-  // com o cadastro de exemplo (os tres perfis, que viam a matriz na Inicio), com o volume da carteira, sem obra ativa
-  // e com a leitura da matriz falhando
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses", caminho: "/resumo-medicoes?aba=12-meses", perfis: TODOS, espera: ".rdm-matriz" },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses-cheia", caminho: "/resumo-medicoes?aba=12-meses", perfis: ["diretoria"],
-    espera: ".rdm-matriz .rdm-matriz__celula--atrasado", simular: [{ caminho: /^\/api\/resumo-medicoes\/matriz$/, ajustar: matrizEmVolume }] },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses-vazia", caminho: "/resumo-medicoes?aba=12-meses", perfis: ["diretoria"],
-    espera: ".rdm-matriz .rdm-vazio", simular: [{ caminho: /^\/api\/resumo-medicoes\/matriz$/, ajustar: matrizVazia }] },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses-erro", caminho: "/resumo-medicoes?aba=12-meses", perfis: SO_ADMIN,
-    espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/resumo-medicoes\/matriz$/) },
+  { rota: "medicoes", id: "medicoes-mes", caminho: "/medicoes/mes", perfis: TODOS, espera: ".med-comp .k-periodo" },
+  { rota: "medicoes", id: "medicoes-mes-vazio", caminho: "/medicoes/mes", perfis: ["diretoria"], espera: "#conteudo .k-vazio",
+    simular: [{ caminho: /^\/api\/medicoes\/mes$/, ajustar: r => ({ ...r, grupos: [], encerramento: [] }) }] },
+  { rota: "medicoes", id: "medicoes-mes-erro", caminho: "/medicoes/mes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+    simular: falha(/^\/api\/medicoes\/mes$/) },
+  // o endereco antigo do Resumo das medicoes abre o Mes
+  { rota: "medicoes", id: "medicoes-resumo-antigo", caminho: "/resumo-medicoes", destino: "/medicoes/mes", perfis: ["diretoria"], espera: ".med-comp .k-periodo" },
+  { rota: "medicoes", id: "medicoes-12-meses", caminho: "/medicoes/12-meses", perfis: TODOS, espera: ".med-m12 .k-legenda" },
+  { rota: "medicoes", id: "medicoes-12-meses-vazio", caminho: "/medicoes/12-meses", perfis: ["diretoria"], espera: ".med-m12 .k-vazio",
+    simular: [{ caminho: /^\/api\/medicoes\/12-meses$/, ajustar: r => ({ ...r, grupos: [] }) }] },
+  { rota: "medicoes", id: "medicoes-12-meses-erro", caminho: "/medicoes/12-meses", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+    simular: falha(/^\/api\/medicoes\/12-meses$/) },
 
   // ---- Obras em niveis (#805): "Por contratante" (a entrada), "Todas as obras", "Andamento" e o QDOP; a pagina de
   // um contratante; a lista vazia e a falha. As telas `-carteira` trocam o cadastro de exemplo (um orgao, duas obras)
@@ -286,27 +268,31 @@ export const TELAS = [
   { rota: "avisos", id: "avisos-endereco-de-antes", caminho: "/obras?c=todas&avisos=1", destino: "/avisos", perfis: SO_ADMIN,
     espera: ".avs-numeros" },
 
-  // ---- SIGA (#805, um painel por categoria): sem processo (o cadastro de exemplo); todos, com processo em cada
-  // categoria e em cada faixa do tempo parado; uma categoria; a categoria sem processo; com nao lidos; o historico de
-  // um processo e os dois formularios
-  // a faixa de numeros existe com ou sem processo: a tela abre tambem sobre uma copia do banco, que tem processos
-  { rota: "siga", id: "siga", caminho: "/siga", perfis: OPERA, espera: ".sg-numeros" },
-  { rota: "siga", id: "siga-acompanhar", caminho: "/siga", perfis: OPERA, antes: ".sg-numeros", espera: 'form[aria-label="Acompanhar processo"]',
-    passos: [{ clicar: '#conteudo button:has-text("Acompanhar processo")' }] },
-  { rota: "siga", id: "siga-processos", caminho: "/siga", perfis: OPERA, espera: ".sg-grupo table", simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-categoria", caminho: "/siga?categoria=medicoes", perfis: OPERA, espera: ".sg-grupo table",
+  // ---- SIGA no kit (04/12/2026, prototipo siga/final-kit): sem processo (o cadastro de exemplo); com processo em cada
+  // categoria e em cada faixa do tempo sem movimentacao; uma categoria; a categoria sem processo; com nao lidos; os
+  // encerrados abertos; o painel Filtrar; a janela Acompanhar processo; a falha de leitura
+  // o cabecalho existe com ou sem processo: a tela abre tambem sobre uma copia do banco, que tem processos
+  { rota: "siga", id: "siga", caminho: "/siga", perfis: OPERA, espera: ".sg-cab h1" },
+  { rota: "siga", id: "siga-acompanhar", caminho: "/siga", perfis: OPERA, antes: ".sg-cab h1", espera: 'dialog[open] .k-janela__titulo:has-text("Acompanhar processo")',
+    passos: [{ clicar: '#conteudo .sg-cab button:has-text("Acompanhar processo")' }] },
+  { rota: "siga", id: "siga-processos", caminho: "/siga", perfis: OPERA, espera: ".sg-tabela tr[data-id]", simular: comSiga(SIGA_COM_PROCESSOS) },
+  { rota: "siga", id: "siga-categoria", caminho: "/siga?categoria=medicoes", perfis: OPERA, espera: ".sg-tabela tr[data-id]",
     simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-categoria-vazia", caminho: "/siga?categoria=aditivos", perfis: OPERA, espera: ".sg__barra + .sg__quadro",
+  { rota: "siga", id: "siga-categoria-vazia", caminho: "/siga?categoria=aditivos", perfis: OPERA, espera: ".sg-tabela .k-vazio--tabela",
     simular: comSiga(SIGA_SO_MEDICOES) },
-  { rota: "siga", id: "siga-nao-lidos", caminho: "/siga", perfis: OPERA, espera: ".sg__etiqueta", simular: comSiga(SIGA_COM_NAO_LIDOS) },
-  { rota: "siga", id: "siga-encerrados", caminho: "/siga", perfis: OPERA, antes: ".sg-grupo table", espera: ".sg__encerrados[open] table",
-    simular: comSiga(SIGA_COM_PROCESSOS), passos: [{ clicar: ".sg__encerrados > summary" }] },
-  { rota: "siga", id: "siga-historico", caminho: "/siga?processo=1", perfis: OPERA, espera: ".sg__quadro table", simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-corrigir", caminho: "/siga?processo=2", perfis: OPERA, antes: ".sg__quadro",
-    espera: 'form[aria-label="Corrigir categoria"]', simular: comSiga(SIGA_COM_PROCESSOS),
-    passos: [{ clicar: '#conteudo button:has-text("Corrigir categoria")' }] },
+  { rota: "siga", id: "siga-nao-lidos", caminho: "/siga", perfis: OPERA, espera: ".sg-tabela .sg-motivo", simular: comSiga(SIGA_COM_NAO_LIDOS) },
+  { rota: "siga", id: "siga-encerrados", caminho: "/siga", perfis: OPERA, antes: ".sg-tabela tr[data-id]", espera: "#sg-enc tr[data-id]",
+    simular: comSiga(SIGA_COM_PROCESSOS), passos: [{ clicar: "button.k-tabela__grupo-botao" }] },
+  { rota: "siga", id: "siga-filtrar", caminho: "/siga", perfis: OPERA, antes: ".sg-tabela tr[data-id]", espera: "#sg-painel:not([hidden])",
+    simular: comSiga(SIGA_COM_PROCESSOS), passos: [{ clicar: '#conteudo button[aria-controls="sg-painel"]' }] },
   { rota: "siga", id: "siga-erro", caminho: "/siga", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/siga$/) },
+
+  // ---- A pagina do processo (04/12/2026, prototipo processo/final-kit), com o processo do SIGA simulado (ver
+  // simulados.mjs): o que andou hoje, o parado com a acao pendente da Lotufo, a medicao proposta e a janela de
+  // vincular, a janela de encerrar, o encerrado a' mao, o arquivado com o protocolo novo pendente, o endereco de
+  // antes (/siga?processo=N), o que nao esta' entre os acompanhados e a falha de leitura. A diretoria le sem botao.
+  ...paginaDoProcesso(),
 
   // ---- Documentos: as tres paginas (#820: Certidoes, Regularidade mensal e Garantias, cada uma no proprio endereco e
   // no proprio item do menu; antes eram abas de "/documentos"), a janela do "Anexar PDF" (JanelaAnexo), a janela do ZIP e a empresa
@@ -339,37 +325,38 @@ export const TELAS = [
   { rota: "documentos-empresa", id: "documentos-empresa-garantia", caminho: "/documentos/:empresa/garantia", perfis: TODOS,
     espera: ".doc-abas-cartao" },
 
-  // ---- Fechamento e Ancoras
-  { rota: "fechamento", id: "fechamento", caminho: "/fechamento", perfis: TODOS, espera: ".fch-numeros" },
-  { rota: "fechamento", id: "fechamento-2025", caminho: "/fechamento", perfis: TODOS, antes: ".fch-numeros",
-    espera: '.escolha[aria-pressed="true"]:has-text("2025")', passos: [{ clicar: '.escolha:has-text("2025")' }] },
-  // as familias de valor (#805): a tabela do mes com dois anos (a variacao do medido), a diferenca entre o aprovado e
-  // o pedido (so' o corte, no mes) e o em aberto; no segundo estado, tres meses abertos ate' a medicao: o corte
-  // critico, o corte ao lado de um arredondamento, e o aprovado acima do pedido, que so' aparece na linha da medicao
-  { rota: "fechamento", id: "fechamento-valores", caminho: "/fechamento", perfis: ["diretoria"], espera: ".fch-tabela--meses .variacao",
-    simular: [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoComValores }] },
-  { rota: "fechamento", id: "fechamento-valores-medicao", caminho: "/fechamento", perfis: ["diretoria"], antes: ".fch-tabela--meses .variacao",
-    espera: ".fch-linha--medicao", simular: [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoComValores }],
-    passos: ["Julho", "Agosto", "Setembro"].flatMap((mes, i) => [
-      { clicar: `.fch-abre[aria-label^="${mes} de 2026"]` },
-      { clicar: `.fch-abre[aria-label="Obra Exemplo, medições de 0${7 + i}/2026"]` }]) },
-  { rota: "fechamento", id: "fechamento-erro", caminho: "/fechamento", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+  // ---- Financeiro (docs/adr/0023), aba Fechamento, do prototipo aprovado: cada estado pelo endereco, com o cadastro
+  // de exemplo e com o simulado de dois anos e quatro contratantes (`fechamentoEmAbas`, ver simulados.mjs): os cinco
+  // numeros e o grafico, o ano pelo periodo, o mes aberto pelo endereco, o selo das medicoes sem protocolo, as vistas
+  // Comparar (com a metrica) e Por contratante, a pagina sem lancamento, a trava e a falha
+  { rota: "financeiro", id: "fechamento", caminho: "/financeiro/fechamento", perfis: TODOS, espera: "#fin-painel .k-numeros--5" },
+  { rota: "financeiro", id: "fechamento-valores", caminho: "/financeiro/fechamento", perfis: TODOS, espera: "#fin-painel .k-grafico",
+    simular: COM_FECHAMENTO() },
+  { rota: "financeiro", id: "fechamento-2025", caminho: "/financeiro/fechamento?ano=2025", perfis: ["diretoria"],
+    espera: '#fin-painel [aria-label="Números de 2025"]', simular: COM_FECHAMENTO() },
+  { rota: "financeiro", id: "fechamento-mes-aberto", caminho: "/financeiro/fechamento?mes=2026-08", perfis: ["diretoria"],
+    espera: "#fin-painel .fin-med", simular: COM_FECHAMENTO() },
+  { rota: "financeiro", id: "fechamento-sem-protocolo", caminho: "/financeiro/fechamento", perfis: ["diretoria"], antes: "#fin-painel .k-selo--botao",
+    espera: "#fin-painel .fin-med", passos: [{ clicar: "#fin-painel .k-selo--botao" }], simular: COM_FECHAMENTO() },
+  { rota: "financeiro", id: "fechamento-comparar", caminho: "/financeiro/fechamento?vista=comparar", perfis: TODOS,
+    espera: "#fin-painel .fin-tabela-ano", simular: COM_FECHAMENTO() },
+  { rota: "financeiro", id: "fechamento-comparar-recebido", caminho: "/financeiro/fechamento?vista=comparar&metrica=receb", perfis: ["diretoria"],
+    espera: "#fin-painel .fin-tabela-ano", simular: COM_FECHAMENTO() },
+  { rota: "financeiro", id: "fechamento-contratantes", caminho: "/financeiro/fechamento?vista=contratantes", perfis: TODOS,
+    espera: "#fin-painel .k-progresso", simular: COM_FECHAMENTO() },
+  { rota: "financeiro", id: "fechamento-sem-lancamento", caminho: "/financeiro/fechamento", perfis: ["diretoria"], espera: "#fin-painel .k-vazio",
+    simular: COM_FECHAMENTO({ vazio: true }) },
+  { rota: "financeiro", id: "fechamento-comparar-vazio", caminho: "/financeiro/fechamento?vista=comparar", perfis: ["diretoria"],
+    espera: "#fin-painel .k-vazio", simular: COM_FECHAMENTO({ vazio: true }) },
+  { rota: "financeiro", id: "fechamento-trava", caminho: "/financeiro/fechamento", perfis: ["diretoria"], espera: "#fin-painel .k-aviso--alerta",
+    simular: COM_FECHAMENTO({ trava: true }) },
+  { rota: "financeiro", id: "fechamento-erro", caminho: "/financeiro/fechamento", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/fechamento$/) },
-  // Fechamento em abas (#815): cada aba pelo endereco dela, com o cadastro de exemplo (um contratante so') e com o
-  // simulado de quatro contratantes e dois anos (a variacao na comparacao, a participacao e o nome comprido); o ano
-  // pelo endereco; o mes aberto pelo endereco; e a pagina sem lancamento nas tres abas
-  { rota: "fechamento", id: "fechamento-comparacao", caminho: "/fechamento/comparacao", perfis: TODOS, espera: ".fch-tabela--comparacao" },
-  { rota: "fechamento", id: "fechamento-contratantes", caminho: "/fechamento/contratantes?ano=2025", perfis: TODOS,
-    espera: ".fch-tabela--contratantes" },   // o cadastro de exemplo so' mede em 2025: o ano vai no endereco
-  { rota: "fechamento", id: "fechamento-comparacao-valores", caminho: "/fechamento/comparacao", perfis: ["diretoria"],
-    espera: ".fch-tabela--comparacao .variacao", simular: [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas() }] },
-  { rota: "fechamento", id: "fechamento-contratantes-valores", caminho: "/fechamento/contratantes", perfis: TODOS,
-    espera: ".fch-tabela--contratantes .fch-parte", simular: [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas() }] },
-  { rota: "fechamento", id: "fechamento-mes-aberto", caminho: "/fechamento?mes=2026-08", perfis: ["diretoria"],
-    espera: ".fch-linha--obra", simular: [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas() }] },
-  ...[["", "meses"], ["/comparacao", "comparacao"], ["/contratantes", "contratantes"]].map(([aba, nome]) => (
-    { rota: "fechamento", id: `fechamento-${nome}-vazio`, caminho: `/fechamento${aba}`, perfis: ["diretoria"], espera: ".fch-painel .fch-vazio",
-      simular: [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas({ vazio: true }) }] })),
+  // os enderecos de antes abrem a aba que ficou no lugar, com a vista na busca
+  { rota: "financeiro", id: "fechamento-endereco-de-antes", caminho: "/fechamento/comparacao", destino: "/financeiro/fechamento", perfis: ["diretoria"],
+    espera: "#fin-painel .fin-tabela-ano", simular: COM_FECHAMENTO() },
+
+  // ---- Ancoras
   { rota: "ancoras-docusign", id: "ancoras-docusign", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc" },
 
   // ---- Pagina da obra: as seis abas e a falha
@@ -477,7 +464,10 @@ export const TELAS = [
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComExcluidosNoRm }], passos: passo("Pagamento") },
   { rota: "medicao", id: "medicao-erro", caminho: MEDICAO, perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/medicoes$/) },
-  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".ta-medp__grade" },
+  // a Nova medicao no kit (#925): o formulario, e o "Sim, enviada fora do sistema" aberto, com data, meio e protocolo
+  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".nm-grade" },
+  { rota: "nova-medicao", id: "nova-medicao-envio", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, antes: "#nm-envio-sim",
+    espera: "#nm-edata", passos: [{ clicar: "label:has(#nm-envio-sim)" }] },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"
   { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: ENVIO_MED,
@@ -485,51 +475,70 @@ export const TELAS = [
   { rota: "notas-envio", id: "notas-envio-erro", caminho: "/notas/envio/1", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: [{ caminho: /^\/api\/notas\/envio\/\d+$/, status: 404, corpo: { detail: "Protocolo não encontrado" } }] },
 
-  // ---- Administracao: as cinco abas, os formularios de Usuarios, a auditoria vazia e a falha
-  { rota: "admin", id: "admin", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  { rota: "admin", id: "admin-reconciliacao", caminho: "/admin/reconciliacao", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  { rota: "admin", id: "admin-reconciliacao-baixados", caminho: "/admin/reconciliacao?categoria=baixados", perfis: SO_ADMIN,
-    espera: "#conteudo table",
-    simular: [{ caminho: /^\/api\/rm\/reconciliacao$/, ajustar: reconciliacaoComBaixados }] },
-  { rota: "admin", id: "admin-usuarios", caminho: "/admin/usuarios", perfis: SO_ADMIN, espera: "#conteudo h2" },
+  // ---- Administracao (prototipo aprovado de 03/12/2026): as seis abas, as janelas de Usuarios, a auditoria vazia, o
+  // endereco antigo que leva a' aba de hoje e a falha
+  { rota: "admin", id: "admin", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo .ad-serv h3" },
+  { rota: "admin", id: "admin-conferencia", caminho: "/admin/conferencia", perfis: SO_ADMIN, espera: "#conteudo .ad-inbox h2" },
+  { rota: "admin", id: "admin-conferencia-baixadas", caminho: "/admin/conferencia?grupo=baixadas", perfis: SO_ADMIN,
+    espera: "#conteudo .ad-inbox table",
+    simular: [{ caminho: /^\/api\/admin\/conferencia$/, ajustar: conferenciaComBaixadas }] },
+  { rota: "admin", id: "admin-reconciliacao-antiga", caminho: "/admin/reconciliacao", destino: "/admin/conferencia", perfis: SO_ADMIN,
+    espera: "#conteudo .ad-inbox h2" },
+  { rota: "admin", id: "admin-usuarios", caminho: "/admin/usuarios", perfis: SO_ADMIN, espera: "#conteudo table" },
   { rota: "admin", id: "admin-usuarios-redefinir", caminho: "/admin/usuarios", perfis: SO_ADMIN, antes: "#conteudo table",
-    espera: "#conteudo table form", passos: [{ clicar: '#conteudo table button:has-text("Redefinir senha")' }] },
+    espera: "dialog[open] input[type=password]", passos: [{ clicar: '#conteudo tbody tr:nth-child(2) button[aria-label^="Ações de"]' },
+                                          { clicar: '[role=menuitem]:has-text("Redefinir senha")' }] },
   { rota: "admin", id: "admin-usuarios-acessos", caminho: "/admin/usuarios", perfis: SO_ADMIN, antes: "#conteudo table",
-    espera: "#conteudo table", passos: [{ clicar: '#conteudo table button:has-text("Últimos acessos")' }] },
+    espera: "dialog[open]", passos: [{ clicar: '#conteudo tbody tr:nth-child(1) button[aria-label^="Ações de"]' },
+                                     { clicar: '[role=menuitem]:has-text("Últimos acessos")' }] },
   { rota: "admin", id: "admin-auditoria", caminho: "/admin/auditoria", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  { rota: "admin", id: "admin-auditoria-vazia", caminho: "/admin/auditoria", perfis: SO_ADMIN, espera: "#conteudo h2",
-    simular: [{ caminho: /^\/api\/admin\/auditoria$/, corpo: { cadeia_integra: true, ha_mais: false, eventos: [] } }] },
-  { rota: "admin", id: "admin-pendencias", caminho: "/admin/pendencias", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  // a rodada do RM que recusou uma exclusao em massa (#755): atencao no cartao do RM e o aviso no das rodadas
-  { rota: "admin", id: "admin-exclusao-recusada", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo .aviso",
-    simular: [{ caminho: /^\/api\/rm\/status$/, corpo: RM_EXCLUSAO_RECUSADA }] },
+  { rota: "admin", id: "admin-auditoria-vazia", caminho: "/admin/auditoria", perfis: SO_ADMIN, espera: "#conteudo .k-vazio",
+    simular: [{ caminho: /^\/api\/admin\/auditoria$/, corpo: { cadeia_integra: true, ha_mais: false, total: 0, acoes: [], pessoas: [],
+                                                             tem_sistema: false, eventos: [] } }] },
+  { rota: "admin", id: "admin-cadastro", caminho: "/admin/cadastro", perfis: SO_ADMIN, espera: "#conteudo h2" },
+  { rota: "admin", id: "admin-envios", caminho: "/admin/envios", perfis: SO_ADMIN, espera: "#conteudo .ad-inbox h2" },
+  // a rodada do RM que recusou uma exclusao em massa (#755): atencao no cartao do RM, com o aviso
+  { rota: "admin", id: "admin-exclusao-recusada", caminho: "/admin", perfis: SO_ADMIN, espera: "#rm .k-aviso",
+    simular: [{ caminho: /^\/api\/admin\/monitoramento$/, ajustar: monitoramentoComExclusaoRecusada }] },
   { rota: "admin", id: "admin-erro", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
-    simular: falha(/^\/api\/admin\/backup$/) },
+    simular: falha(/^\/api\/admin\/monitoramento$/) },
 
   // ---- Minha conta
   { rota: "conta", id: "conta", caminho: "/conta", perfis: TODOS, espera: ".conta-eu" },
 
   // ---- Menu em areas, caminho no alto e as rotas das paginas novas (#814)
-  // A receber (#816): o em aberto nota a nota. A do cadastro de exemplo; com notas (os grupos recolhidos e um aberto),
-  // filtrada por contratante, o contratante sem nada em aberto, a pagina vazia, a trava e a falha (ver simulados.mjs)
-  { rota: "a-receber", id: "a-receber", caminho: "/a-receber", perfis: TODOS, espera: "#conteudo .arc" },
-  { rota: "a-receber", id: "a-receber-notas", caminho: "/a-receber", perfis: TODOS, espera: "#conteudo tr.arc-grupo",
-    simular: [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas() }] },
-  { rota: "a-receber", id: "a-receber-grupo-aberto", caminho: "/a-receber", perfis: ["diretoria"], antes: "#conteudo tr.arc-grupo",
-    espera: "#conteudo .arc-a-parada", passos: [{ clicar: "#conteudo .arc-grupo__abre" }],
-    simular: [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas() }] },
-  { rota: "a-receber", id: "a-receber-contratante", caminho: "/a-receber?contratante=sinfra", perfis: TODOS, espera: "#conteudo .arc-a-parada",
-    simular: [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas() }] },
-  { rota: "a-receber", id: "a-receber-contratante-a-parte", caminho: "/a-receber?contratante=pref-vg", perfis: ["diretoria"],
-    espera: "#conteudo .arc-antigo", simular: [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas() }] },
-  { rota: "a-receber", id: "a-receber-contratante-vazio", caminho: "/a-receber?contratante=ses-mt", perfis: ["diretoria"],
-    espera: '#conteudo .vazio a[href="/a-receber"]', simular: [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas() }] },
-  { rota: "a-receber", id: "a-receber-vazia", caminho: "/a-receber", perfis: ["diretoria"], espera: "#conteudo .vazio",
-    simular: [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas({ vazio: true }) }] },
-  { rota: "a-receber", id: "a-receber-trava", caminho: "/a-receber", perfis: ["diretoria"], espera: "#conteudo .arc .aviso",
-    simular: [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas({ trava: true }) }] },
-  { rota: "a-receber", id: "a-receber-erro", caminho: "/a-receber", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+  // Financeiro (docs/adr/0023), aba Em aberto, do prototipo aprovado: a do cadastro de exemplo; com notas (o simulado
+  // `aReceberComNotas`, ver simulados.mjs); filtrada por contratante (com o par sugerido no À parte), o contratante so'
+  // com o que fica a' parte, o contratante sem nada em aberto, o filtro por obra (o servidor de verdade), vindo do
+  // Fechamento, mais de sete contratantes (o seletor), a pagina vazia, so' o À parte, a trava, as baixas do RM atrasadas
+  // e a falha
+  { rota: "financeiro", id: "em-aberto", caminho: "/financeiro", perfis: TODOS, espera: "#fin-painel #fin-t-notas" },
+  { rota: "financeiro", id: "em-aberto-notas", caminho: "/financeiro", perfis: TODOS, espera: "#fin-painel tr.fin-linha", simular: COM_EM_ABERTO() },
+  { rota: "financeiro", id: "em-aberto-sinfra", caminho: "/financeiro?contratante=sinfra", perfis: TODOS, espera: "#fin-painel #fin-t-parte",
+    simular: COM_EM_ABERTO() },
+  { rota: "financeiro", id: "em-aberto-a-parte", caminho: "/financeiro?contratante=pref-vg", perfis: ["diretoria"], espera: "#fin-painel #fin-t-parte",
+    simular: COM_EM_ABERTO() },
+  { rota: "financeiro", id: "em-aberto-desconhecido", caminho: "/financeiro?contratante=ses-mt", perfis: ["diretoria"], espera: "#fin-painel .k-vazio",
+    simular: COM_EM_ABERTO() },
+  { rota: "financeiro", id: "em-aberto-obra", caminho: "/financeiro?obra=:obra", perfis: TODOS, espera: "#fin-painel .k-filtros__resumo" },
+  { rota: "financeiro", id: "em-aberto-vindo-fechamento", caminho: "/financeiro?vindo=2025", perfis: ["diretoria"], espera: "#fin-painel .fin-vindo",
+    simular: COM_EM_ABERTO() },
+  { rota: "financeiro", id: "em-aberto-muitos-contratantes", caminho: "/financeiro", perfis: ["diretoria"], espera: "#fin-painel .k-seletor",
+    simular: COM_EM_ABERTO({ muitos: true }) },
+  { rota: "financeiro", id: "em-aberto-vazio", caminho: "/financeiro", perfis: ["diretoria"], espera: "#fin-painel .k-vazio",
+    simular: COM_EM_ABERTO({ vazio: true }) },
+  { rota: "financeiro", id: "em-aberto-so-a-parte", caminho: "/financeiro", perfis: ["diretoria"], espera: "#fin-painel #fin-t-parte",
+    simular: COM_EM_ABERTO({ soAParte: true }) },
+  { rota: "financeiro", id: "em-aberto-trava", caminho: "/financeiro", perfis: ["diretoria"], espera: "#fin-painel .k-aviso--alerta",
+    simular: COM_EM_ABERTO({ trava: true }) },
+  { rota: "financeiro", id: "em-aberto-rm-atrasado", caminho: "/financeiro", perfis: ["diretoria"], espera: ".k-parada--alerta",
+    simular: COM_EM_ABERTO({ rmAtrasado: true }) },
+  { rota: "financeiro", id: "em-aberto-erro", caminho: "/financeiro", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/a-receber$/) },
+  { rota: "financeiro", id: "em-aberto-endereco-de-antes", caminho: "/a-receber?contratante=sinfra", destino: "/financeiro", perfis: ["diretoria"],
+    espera: "#fin-painel #fin-t-notas" },
+  { rota: "financeiro", id: "em-aberto-do-contratante", caminho: "/obras/contratante/sinfra/a-receber", destino: "/financeiro", perfis: ["diretoria"],
+    espera: "#fin-painel #fin-t-notas" },
   // os enderecos de antes de Documentos: a aba na busca e "/documentos/certidoes" abrem a pagina do assunto
   { rota: "documentos", id: "documentos-endereco-de-antes", caminho: "/documentos?aba=garantias", destino: "/documentos/garantias",
     perfis: SO_ADMIN, espera: ".doc-garantias .doc-corpo" },
@@ -570,10 +579,15 @@ export const TELAS = [
   { rota: "inicio", id: "avatar-aberto", caminho: "/inicio", perfis: TODOS, antes: "#conteudo", espera: ".k-avatar .k-lista-solta:not([hidden])",
     passos: [{ clicar: ".k-avatar__botao" }] },
   { rota: "inicio", id: "sem-permissao", caminho: "/admin", destino: "/inicio", perfis: ["engenharia"], espera: "#conteudo .k-aviso--info" },
-  // ---- As abas Medicoes, A receber e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
+  // a Administracao recusada nas abas Envios e Conferencia: a segunda linha diz onde ver aquilo (docs/adr/0026)
+  { rota: "inicio", id: "sem-permissao-envios", caminho: "/admin/envios", destino: "/inicio", perfis: ["engenharia", "diretoria"],
+    espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
+  { rota: "inicio", id: "sem-permissao-conferencia", caminho: "/admin/conferencia", destino: "/inicio", perfis: ["engenharia", "diretoria"],
+    espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
+  // ---- As abas Medicoes e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
   // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
-  // quatro contratantes (ver simulados.mjs); a trava do a receber, o contratante so' com o que fica a' parte, a aba sem
-  // linha e a falha. A aba do SIGA e' de quem tem `ver_siga` (#829: os tres perfis; a diretoria, so' para ler).
+  // quatro contratantes (ver simulados.mjs); a aba sem linha e a falha. O Em aberto do contratante e' o do Financeiro
+  // (docs/adr/0023), na lista do Financeiro. A aba do SIGA e' de quem tem `ver_siga` (#829: os tres perfis; a diretoria, so' para ler).
   { rota: "contratante", id: "contratante-medicoes", caminho: "/obras/contratante/sinfra/medicoes", perfis: TODOS, espera: ".ct-aba.medicoes" },
   { rota: "contratante", id: "contratante-medicoes-fila", caminho: "/obras/contratante/sinfra/medicoes", perfis: TODOS,
     espera: ".ct-aba .fila__tabela", simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/medicoes$/, ajustar: medicoesDoContratante }] },
@@ -581,14 +595,6 @@ export const TELAS = [
     espera: ".ct-aba .medicoes__vazio", simular: comCarteira },
   { rota: "contratante", id: "contratante-medicoes-erro", caminho: "/obras/contratante/sinfra/medicoes", perfis: SO_ADMIN,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/contratantes\/sinfra\/medicoes$/) },
-  { rota: "contratante", id: "contratante-a-receber", caminho: "/obras/contratante/sinfra/a-receber", perfis: TODOS, espera: ".ct-aba.arc" },
-  { rota: "contratante", id: "contratante-a-receber-notas", caminho: "/obras/contratante/sinfra/a-receber", perfis: TODOS,
-    espera: ".ct-aba tr.arc-grupo", simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/a-receber$/, corpo: aReceberDoContratante() }] },
-  { rota: "contratante", id: "contratante-a-receber-a-parte", caminho: "/obras/contratante/pref-cuiaba/a-receber", perfis: ["diretoria"],
-    espera: ".ct-aba .arc-antigo",
-    simular: [...comCarteira, { caminho: /^\/api\/contratantes\/pref-cuiaba\/a-receber$/, corpo: aReceberDoContratante({ de: "pref-vg", como: ["Pref. Cuiabá", "pref-cuiaba"] }) }] },
-  { rota: "contratante", id: "contratante-a-receber-trava", caminho: "/obras/contratante/sinfra/a-receber", perfis: ["diretoria"],
-    espera: ".ct-aba.arc .aviso", simular: [{ caminho: /^\/api\/contratantes\/sinfra\/a-receber$/, corpo: aReceberDoContratante({ trava: true }) }] },
   { rota: "contratante", id: "contratante-siga", caminho: "/obras/contratante/sinfra/siga", perfis: OPERA, espera: ".ct-aba.siga" },
   { rota: "contratante", id: "contratante-siga-processos", caminho: "/obras/contratante/sinfra/siga", perfis: OPERA, espera: ".ct-aba .sg-grupo",
     simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/siga$/, corpo: SIGA_DO_CONTRATANTE }] },
@@ -600,28 +606,19 @@ export const TELAS = [
     espera: ".ct-aba .sg-grupo", simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/siga$/, corpo: SIGA_DO_CONTRATANTE }] },
 
   // ---- SIGA para a diretoria, so' leitura (#829): a permissao `ver_siga` lhe da' o item do menu e a tela; os botoes
-  // que gravam (acompanhar processo, corrigir categoria, pedir leitura) nao aparecem, e o servidor os nega (403). O
-  // quadro vazio (o cadastro de exemplo), o quadro com processos e o historico de um processo.
-  { rota: "siga", id: "siga-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-numeros" },
-  { rota: "siga", id: "siga-processos-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-grupo table",
-    simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-historico-diretoria", caminho: "/siga?processo=2", perfis: ["diretoria"], espera: ".sg__quadro table",
-    simular: comSiga(SIGA_COM_PROCESSOS) },
+  // que gravam (acompanhar processo, solicitar leitura) nao aparecem, e o servidor os nega (403). A lista vazia (o
+  // cadastro de exemplo) e a lista com processos.
+  { rota: "siga", id: "siga-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-cab h1" },
+  { rota: "siga", id: "siga-processos-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-tabela tr[data-id]",
+    simular: comSiga({ ...SIGA_COM_PROCESSOS, pode_atualizar: false }) },   // o servidor nega o Solicitar leitura a' diretoria
 
   // ---- Criterio de encerramento do SIGA (#841): o quadro com o sobrestado e o "medição a ligar"; os Encerrados com o
   // juntado e o encerrado a' mao ("Reabrir" so' para quem edita); o historico com a medicao proposta e o formulario de
   // encerrar; o historico do encerrado a' mao; e a medicao com a pendencia do protocolo novo. A diretoria ve tudo sem
   // botao nenhum.
-  { rota: "siga", id: "siga-841-quadro", caminho: "/siga", perfis: TODOS, espera: ".sg-grupo table", simular: comSiga(SIGA_ENCERRAMENTO) },
-  { rota: "siga", id: "siga-841-encerrados", caminho: "/siga", perfis: TODOS, antes: ".sg-grupo table", espera: ".sg__encerrados[open] table",
-    simular: comSiga(SIGA_ENCERRAMENTO), passos: [{ clicar: ".sg__encerrados > summary" }] },
-  { rota: "siga", id: "siga-841-proposta", caminho: "/siga?processo=21", perfis: TODOS, espera: ".sg-hist .sg__filtros",
-    simular: comSiga(SIGA_ENCERRAMENTO) },
-  { rota: "siga", id: "siga-841-encerrar", caminho: "/siga?processo=8", perfis: OPERA, antes: ".sg__quadro",
-    espera: 'form[aria-label="Encerrar processo"]', simular: comSiga(SIGA_ENCERRAMENTO),
-    passos: [{ clicar: '#conteudo button:has-text("Encerrar processo")' }] },
-  { rota: "siga", id: "siga-841-encerrado-a-mao", caminho: "/siga?processo=23", perfis: TODOS, espera: ".sg-hist .sg__filtros",
-    simular: comSiga(SIGA_ENCERRAMENTO) },
+  { rota: "siga", id: "siga-841-quadro", caminho: "/siga", perfis: TODOS, espera: ".sg-tabela tr[data-id]", simular: comSiga(SIGA_ENCERRAMENTO) },
+  { rota: "siga", id: "siga-841-encerrados", caminho: "/siga", perfis: TODOS, antes: ".sg-tabela tr[data-id]", espera: "#sg-enc tr[data-id]",
+    simular: comSiga(SIGA_ENCERRAMENTO), passos: [{ clicar: "button.k-tabela__grupo-botao" }] },
   { rota: "medicao", id: "medicao-841-protocolo-novo", caminho: MEDICAO, perfis: TODOS, espera: PASSOS_MED,
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComProtocoloNovo }] },
 
@@ -747,10 +744,9 @@ export const TELAS = [
     espera: ".lic .lic-funil", simular: comResultados() },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-atrasada", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: ".lic .lic-leitura .aviso", simular: comResultados({ atrasada: true }) },
-  // a Saude com o radar lido e uma fonte com problema (o cartao em critico, o tom que o servidor manda)
-  { rota: "admin", id: "admin-radar", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo h2",
-    simular: [{ caminho: /^\/api\/admin\/saude$/, ajustar: corpo => ({ ...corpo,
-      radar: { lido_em: new Date(Date.now() - 3600_000).toISOString(), atrasada: false, fontes_com_problema: 1, situacao: "critico" } }) }] },
+  // o Monitoramento com o radar lido e uma fonte com problema (o cartao em falha, a situacao que o servidor manda)
+  { rota: "admin", id: "admin-radar", caminho: "/admin", perfis: SO_ADMIN, espera: "#radar .k-lista",
+    simular: [{ caminho: /^\/api\/admin\/monitoramento$/, ajustar: monitoramentoComRadarComProblema }] },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-erro", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/resultados$/) },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-sem-permissao", caminho: "/licitacoes/resultados", destino: "/inicio",
@@ -815,10 +811,49 @@ function abrirBusca(texto) {
 }
 
 // ---- As abas da pagina do contratante (#818): o recorte simulado de cada aba (ver simulados.mjs)
-import { ABAS_DA_CARTEIRA, aReceberDoContratante, medicoesDoContratante, SIGA_DO_CONTRATANTE } from "./simulados.mjs";
+import { ABAS_DA_CARTEIRA, medicoesDoContratante, SIGA_DO_CONTRATANTE } from "./simulados.mjs";
 
 // ---- Criterio de encerramento do SIGA (#841): o quadro, os encerrados, o historico e a medicao (ver simulados.mjs)
 import { medicaoComProtocoloNovo, SIGA_ENCERRAMENTO } from "./simulados.mjs";
+
+// ---- A pagina do processo do SIGA (04/12/2026): o processo simulado em cada estado (ver simulados.mjs)
+import { MEDICOES_DA_OBRA_NO_SIGA, processoDoSiga } from "./simulados.mjs";
+function paginaDoProcesso() {
+  const PROCESSO = /^\/api\/siga\/processos\/\d+$/;
+  const daObra = { caminho: /^\/api\/siga\/obras\/\d+\/medicoes$/, corpo: MEDICOES_DA_OBRA_NO_SIGA };
+  const com = (id, opcoes) => [{ caminho: PROCESSO, corpo: processoDoSiga(id, opcoes) }, daObra];
+  // a diretoria so' le: o servidor responde pode_atualizar falso para ela (sem Solicitar leitura)
+  const daDiretoria = (id, opcoes = {}) => com(id, { ...opcoes, painel: { ...SIGA_ENCERRAMENTO, pode_atualizar: false } });
+  const FAIXA = ".processo-faixa .k-titulo-bloco, .processo-faixa .k-selo";
+  const parado = { medicao: { estado: "boletim_recebido", passo: 3, passo_nome: "Espelho", com_quem: "lotufo", acao: "gerar_espelho" } };
+  const arquivado = { extra: { encerrado: "arquivado", situacao_tempo: null, protocolo_novo_pendente: true,
+    movimentacoes: [{ data: "2026-10-28T10:00:00-04:00", evento: "Arquivamento | processo arquivado por conclusão", tipo: "outras",
+      cad_lotacao: "CCONT/ORGAO", cad_pessoa: "Beltrano", at_lotacao: "", at_pessoa: "" }] },
+    medicao: { estado: "planilha_enviada", passo: 2, passo_nome: "Análise do órgão" } };
+  return [
+    { rota: "siga-processo", id: "siga-processo", caminho: "/siga/processos/1", perfis: OPERA, espera: FAIXA, simular: com(1) },
+    { rota: "siga-processo", id: "siga-processo-diretoria", caminho: "/siga/processos/1", perfis: ["diretoria"], espera: FAIXA, simular: daDiretoria(1) },
+    { rota: "siga-processo", id: "siga-processo-parado", caminho: "/siga/processos/6", perfis: OPERA, espera: FAIXA, simular: com(6, parado) },
+    { rota: "siga-processo", id: "siga-processo-proposta", caminho: "/siga/processos/21", perfis: OPERA, espera: FAIXA, simular: com(21) },
+    { rota: "siga-processo", id: "siga-processo-proposta-diretoria", caminho: "/siga/processos/21", perfis: ["diretoria"], espera: FAIXA,
+      simular: daDiretoria(21) },
+    { rota: "siga-processo", id: "siga-processo-vincular", caminho: "/siga/processos/21", perfis: OPERA, antes: FAIXA,
+      espera: 'dialog[open] .k-janela__titulo:has-text("Vincular à medição")', simular: com(21),
+      passos: [{ clicar: '#conteudo button:has-text("Escolher outra")' }] },
+    { rota: "siga-processo", id: "siga-processo-encerrar", caminho: "/siga/processos/8", perfis: OPERA, antes: FAIXA,
+      espera: 'dialog[open] .k-janela__titulo:has-text("Encerrar processo")', simular: com(8), passos: maisAcoes("Encerrar processo") },
+    { rota: "siga-processo", id: "siga-processo-encerrado-a-mao", caminho: "/siga/processos/23", perfis: OPERA, espera: FAIXA, simular: com(23) },
+    { rota: "siga-processo", id: "siga-processo-arquivado", caminho: "/siga/processos/8", perfis: OPERA, espera: FAIXA, simular: com(8, arquivado) },
+    { rota: "siga-processo", id: "siga-processo-arquivado-diretoria", caminho: "/siga/processos/8", perfis: ["diretoria"], espera: FAIXA,
+      simular: daDiretoria(8, arquivado) },
+    { rota: "siga-processo", id: "siga-processo-endereco-de-antes", caminho: "/siga?processo=1", destino: "/siga/processos/1", perfis: OPERA,
+      espera: FAIXA, simular: com(1) },
+    { rota: "siga-processo", id: "siga-processo-nao-acompanhado", caminho: "/siga/processos/999", perfis: OPERA, espera: ".k-nao-encontrado",
+      simular: [{ caminho: PROCESSO, status: 404, corpo: { detail: { mensagem: "Processo não encontrado.", acompanhados: 13 } } }] },
+    { rota: "siga-processo", id: "siga-processo-erro", caminho: "/siga/processos/1", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+      simular: falha(PROCESSO) },
+  ];
+}
 
 // ---- Licitacoes (#908 e fatia 2 da #906): quem tem `ver_licitacoes` e as respostas simuladas das paginas (ver simulados.mjs)
 import {

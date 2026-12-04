@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Caminho from "./Caminho";
-import { ABAS_PRONTAS, type AReceberDoContratante, type MedicoesDoContratante, type SigaDoContratante } from "./abasDoContratante";
+import { ABAS_PRONTAS, type MedicoesDoContratante, type SigaDoContratante } from "./abasDoContratante";
 import { comLeitura, leituraDeTeste } from "./andamentoTeste";
-import AReceber, { type ContratanteAReceber, type LinhaAReceber } from "./AReceber";
 import ContratantePagina from "./ContratantePagina";
 import type { LinhaFila } from "./filaMedicoes";
 import type { ObraLista } from "./listaObras";
@@ -55,8 +54,8 @@ const PAINEL = {
 // #818: o recorte da SINFRA que o servidor manda para cada aba (`app/contratante.py`). Obras, medições, notas,
 // processos e valores inventados.
 const parada = (dias: number | null, situacao: Parada["situacao"], extra: Partial<Parada> = {}): Parada => ({
-  desde: dias === null ? null : "2026-11-02", dias_uteis: dias, hoje: dias === 0, situacao, prazo_orgao_dias: null, esperada: null,
-  alem_do_prazo: false, revisao: null, ...extra });
+  desde: dias === null ? null : "2026-11-02", dias_uteis: dias, hoje: dias === 0, situacao,
+  revisao: null, ...extra });
 const PASSOS = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota", "Pagamento"];
 const naFila = (contrato_id: number, obra_: string, atual: number, com_quem: LinhaFila["com_quem"], extra: Partial<LinhaFila> = {}): LinhaFila => ({
   contrato_id, obra: obra_, contratante: "SINFRA", orgao_sub: "SUEF II", medicao_id: contrato_id * 100, medicao_ids: [contrato_id * 100],
@@ -71,24 +70,13 @@ const MEDICOES: MedicoesDoContratante = {
     { com_quem: "lotufo", linhas: [naFila(1, "Estações BRT", 3, "lotufo", { parada: parada(12, "critico"), acao: "gerar_espelho",
       aprovado_centavos: 180_000_00, aprovado_com_pedido_centavos: 180_000_00, pedido_do_aprovado_centavos: 200_000_00,
       abaixo_do_pedido_centavos: 20_000_00, acima_do_pedido_centavos: 0 })] },
-    { com_quem: "orgao", linhas: [naFila(2, "Cavalaria", 6, "orgao", { parada: parada(20, "critico", { prazo_orgao_dias: 47, esperada: "2026-11-10", alem_do_prazo: true }) }),
+    { com_quem: "orgao", linhas: [naFila(2, "Cavalaria", 6, "orgao", { parada: parada(20, "andamento") }),
       naFila(3, "5 Bairros", 2, "orgao", { parada: parada(6, "breve") })] },
   ],
   concluidas: [{ contrato_id: 4, obra: "Trevo Antigo", medicao_id: 401, titulo: "9ª Medição", recebida_em: "2026-11-10" }],
   sem_medicao: [{ contrato_id: 6, obra: "Anel Viário", contratante: "SINFRA" }],
   quantidade: 4,                       // as três linhas da fila e a concluída
 };
-const emAberto = (medicao_id: number, obra_: string, valor_centavos: number, protocolo_em: string): LinhaAReceber => ({
-  tipo_aberto: "nota", nota_id: medicao_id, numero: String(9000 + medicao_id), valor_centavos, paga_em_parte: false, contrato_id: 1, obra: obra_,
-  medicao_id, medicao_numero: 7, tipo: "execucao", competencia: "2026-08", protocolo_em, emitida_em: null,
-  parada: parada(30, "andamento", { prazo_orgao_dias: 47, esperada: "2026-12-01" }), orgao_pagou_em: null });
-const GRUPO_SINFRA: ContratanteAReceber = {
-  contratante: "SINFRA", chave: "sinfra", prazo_orgao_dias: 47, quantidade: 2, em_aberto_centavos: 350_000_01,
-  por_ano: { 2025: 0, 2026: 350_000_01 }, alem_do_prazo: 0,
-  linhas: [emAberto(71, "Estações BRT", 300_000_00, "2026-09-01"), emAberto(72, "Cavalaria", 50_000_01, "2026-10-01")],
-  notas_sem_medicao: [], notas_sem_medicao_centavos: 0, anteriores: { quantidade: 0, valor_centavos: 0 },
-};
-const A_RECEBER: AReceberDoContratante = { anos: ["2025", "2026"], total_a_receber_liberado: true, contratante: GRUPO_SINFRA, quantidade: 2 };
 const noSiga = (id: number, extra: Partial<ProcessoSiga>): ProcessoSiga => ({
   id, codigo: null, link: null, numero: `ORGAO-PRO-2026/0000${id}`, nome: null, categoria: "medicoes", complemento: null, o_que_e: "8ª Medição",
   categoria_a_conferir: null, contrato_id: 1, obra: "Estações BRT", medicao_id: null, medicao_titulo: null, contratante: "SINFRA", orgao_sub: "SUEF II",
@@ -123,13 +111,12 @@ function servidor(troca: Record<string, unknown> = {}) {
   return async (caminho: string) => {
     const r = caminho in troca ? troca[caminho] : ({
       "/api/contratos": OBRAS, "/api/diretoria": PAINEL, "/api/contratantes/sinfra/medicoes": MEDICOES,
-      "/api/contratantes/sinfra/a-receber": A_RECEBER, "/api/contratantes/sinfra/siga": SIGA,
+      "/api/contratantes/sinfra/siga": SIGA,
     } as Record<string, unknown>)[caminho];
     if (r instanceof Error) throw r;
     if (r !== undefined) return r;
     // outro contratante da lista (a MTPAR, com a obra Granito): sem nada em cada aba
     if (/^\/api\/contratantes\/mtpar\/medicoes$/.test(caminho)) return { ...MEDICOES, grupos: [], concluidas: [], sem_medicao: [], quantidade: 0 };
-    if (/^\/api\/contratantes\/mtpar\/a-receber$/.test(caminho)) return { ...A_RECEBER, contratante: null, quantidade: 0 };
     if (/^\/api\/contratantes\/mtpar\/siga$/.test(caminho)) return { ...SIGA, processos: [], quantidade: 0 };
     throw new Error(`chamada inesperada: ${caminho}`);
   };
@@ -160,8 +147,8 @@ describe("Página do contratante (#805)", () => {
     expect(document.querySelector(".topbar .caminho, .topbar__trilha")).toBeNull();
   });
 
-  it("#818: a página desenha Obras, Medições, Em aberto e Processos no SIGA; Avisos ainda leva à página dos Avisos", async () => {
-    expect(ABAS_PRONTAS).toEqual(["obras", "medicoes", "a-receber", "siga"]);
+  it("#818: a página desenha Obras, Medições e Processos no SIGA; o Em aberto é o do Financeiro filtrado (docs/adr/0023)", async () => {
+    expect(ABAS_PRONTAS).toEqual(["obras", "medicoes", "siga"]);
   });
 
   it("o cabeçalho traz os números do bloco: contratado e participação, medido, medido no mês, a receber, prazo e andamento", async () => {
@@ -311,16 +298,17 @@ describe("Página do contratante (#805)", () => {
     expect([...document.querySelectorAll(".pagina > .obras-etiquetas li")].map(li => limpo(li.textContent))).toEqual(["1 aviso crítico"]);
   });
 
-  it("o atalho leva aos Avisos do contratante; o a receber e o SIGA, que levavam ao Fechamento e à tela SIGA, são abas", async () => {
+  it("os atalhos levam ao Em aberto do Financeiro e aos Avisos, filtrados pelo contratante; o SIGA é aba", async () => {
     for (const perfil of ["diretoria", "engenharia"]) {
       abrir("/obras/contratante/sinfra", perfil);
       const atalhos = await screen.findByRole("navigation", { name: "SINFRA em outras páginas" });
-      expect(within(atalhos).getAllByRole("link").map(a => [a.textContent, a.getAttribute("href")])).toEqual([["Avisos", "/avisos?c=SINFRA"]]);
+      expect(within(atalhos).getAllByRole("link").map(a => [a.textContent, a.getAttribute("href")]))
+        .toEqual([["Em aberto", "/financeiro?contratante=sinfra"], ["Avisos", "/avisos?c=SINFRA"]]);
       expect(document.querySelector('a[href="/fechamento"], a[href="/siga"]')).toBeNull();
       cleanup();
     }
     // quem só consulta não vê botão de escrita: a página não tem nenhum, em aba nenhuma
-    for (const aba of ["", "/medicoes", "/a-receber"]) {
+    for (const aba of ["", "/medicoes"]) {
       abrir(`/obras/contratante/sinfra${aba}`, "diretoria");
       await screen.findByRole("navigation", { name: "Seções de SINFRA" });
       await act(async () => {});
@@ -387,32 +375,31 @@ describe("Página do contratante: as abas (#818)", () => {
 
   const linhasDaFila = () => [...document.querySelectorAll<HTMLElement>(".fila__tabela tbody tr")];
   const concluidas = () => [...document.querySelectorAll("#concluidas-titulo ~ .fila-lista .fila-lista__item, .fila-bloco:has(#concluidas-titulo) .fila-lista__item")];
-  const linhasEmAberto = () => [...document.querySelectorAll(".arc-tabela:not(.arc-tabela--soltas) tbody tr:not(.arc-grupo)")];
   const linhasDoSiga = () => [...document.querySelectorAll("tr.sg__linha")];
 
   it("cada aba com endereço e a quantidade de linhas; quem não tem `ver_siga` não tem a do SIGA e a página nem pede o dado dela", async () => {
     abrir("/obras/contratante/sinfra", "engenharia");
-    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", "4", "2", "3"]));
+    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", "4", "3"]));
     expect(abas()).toEqual([
       ["Obras", "3", "/obras/contratante/sinfra"], ["Medições", "4", "/obras/contratante/sinfra/medicoes"],
-      ["Em aberto", "2", "/obras/contratante/sinfra/a-receber"], ["Processos no SIGA", "3", "/obras/contratante/sinfra/siga"]]);
+      ["Processos no SIGA", "3", "/obras/contratante/sinfra/siga"]]);
     expect(abaAtual()).toEqual(["Obras"]);
     // o leitor de tela ouve a quantidade com o que ela conta
     expect([...document.querySelectorAll(".ct-abas .contador .sr-only")].map(s => s.textContent))
-      .toEqual([", 3 obras", ", 4 medições", ", 2 em aberto", ", 3 processos"]);
+      .toEqual([", 3 obras", ", 4 medições", ", 3 processos"]);
     // a quantidade de Obras e' a da tabela, e muda com ela
     expect(document.querySelectorAll("tr.linha--obra")).toHaveLength(3);
     cleanup();
 
     // #829: a diretoria tem a aba do SIGA, como os outros perfis
     abrir("/obras/contratante/sinfra", "diretoria");
-    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", "4", "2", "3"]));
+    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", "4", "3"]));
     cleanup();
 
     api.mockClear();
     abrir("/obras/contratante/sinfra", "diretoria", ["ver_paineis"]);
-    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", "4", "2"]));
-    expect(abas().map(a => a[0])).toEqual(["Obras", "Medições", "Em aberto"]);
+    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", "4"]));
+    expect(abas().map(a => a[0])).toEqual(["Obras", "Medições"]);
     expect(api.mock.calls.map(c => String(c[0])).filter(c => c.endsWith("/siga"))).toEqual([]);
   });
 
@@ -458,55 +445,6 @@ describe("Página do contratante: as abas (#818)", () => {
     expect(abas()[1]).toEqual(["Medições", "0", "/obras/contratante/sinfra/medicoes"]);
   });
 
-  it("Em aberto: o subtotal e o prazo do órgão, e o total igual ao da página Em aberto filtrada pelo mesmo contratante", async () => {
-    abrir("/obras/contratante/sinfra/a-receber");
-    const painel = await screen.findByRole("region", { name: "Em aberto de SINFRA" });
-    expect(abaAtual()).toEqual(["Em aberto"]);
-    const total = document.querySelector(".arc-numero__valor")!.textContent;
-    const cabeca = painel.querySelector("tr.arc-grupo")!;
-    const subtotal = cabeca.querySelector("td.dinheiro")!.textContent;
-    expect(limpo(total)).toBe("R$ 350.000,01");
-    expect(subtotal).toBe(total);
-    expect(limpo(cabeca.textContent)).toContain("2 em aberto · prazo do órgão: 47 dias");
-    // o grupo nasce aberto (um contratante só), com as linhas pela data do protocolo; a quantidade da aba bate com elas
-    expect(linhasEmAberto().map(l => l.querySelector(".arc-obra")!.textContent)).toEqual(["Estações BRT", "Cavalaria"]);
-    expect(linhasEmAberto()).toHaveLength(Number(abas()[2][1]));
-    expect(painel.querySelector("button")).toBeNull();
-    // a frase que explicava o total saiu com o nome novo da aba (decisão do dono de 19/11/2026)
-    expect(document.querySelector(".arc-base")).toBeNull();
-    const daAba = { total, subtotal, linhas: linhasEmAberto().map(l => limpo(l.textContent)) };
-    cleanup();
-
-    // a página Em aberto com o mesmo grupo, filtrada pela mesma chave: os mesmos números e as mesmas linhas
-    api.mockImplementation(async (caminho: string) => {
-      if (caminho !== "/api/a-receber") throw new Error(`chamada inesperada: ${caminho}`);
-      return { anos: ["2025", "2026"], total_a_receber_liberado: true, em_aberto_centavos: 350_000_01, por_ano: { 2025: 0, 2026: 350_000_01 },
-        quantidade: 2, alem_do_prazo: 0, notas_sem_medicao: [], notas_sem_medicao_centavos: 0, anteriores: { quantidade: 0, valor_centavos: 0 },
-        contratantes: [GRUPO_SINFRA, { ...GRUPO_SINFRA, contratante: "MTPAR", chave: "mtpar", em_aberto_centavos: 0, quantidade: 0, linhas: [] }] };
-    });
-    render(<AReceber busca={{ contratante: "sinfra" }} ir={vi.fn()} />);
-    const daPagina = await screen.findByRole("region", { name: "Em aberto de SINFRA" });
-    expect(document.querySelector(".arc-numero__valor")!.textContent).toBe(daAba.total);
-    expect(daPagina.querySelector("tr.arc-grupo td.dinheiro")!.textContent).toBe(daAba.subtotal);
-    expect(linhasEmAberto().map(l => limpo(l.textContent))).toEqual(daAba.linhas);
-  });
-
-  it("Em aberto com a trava do total: a aba diz a trava, sem valor e sem quantidade", async () => {
-    api.mockImplementation(servidor({ "/api/contratantes/sinfra/a-receber": { anos: ["2025", "2026"], total_a_receber_liberado: false } }));
-    abrir("/obras/contratante/sinfra/a-receber");
-    expect(await screen.findByText("O total a receber ainda não está liberado: o em aberto fica sem valor.")).toBeTruthy();
-    expect(document.querySelector(".arc-numero__valor, .arc-tabela")).toBeNull();
-    await waitFor(() => expect(abas()[1][1]).toBe("4"));
-    expect(abas()[2]).toEqual(["Em aberto", null, "/obras/contratante/sinfra/a-receber"]);
-  });
-
-  it("Em aberto de contratante sem nota em aberto: a linha curta", async () => {
-    api.mockImplementation(servidor({ "/api/contratantes/sinfra/a-receber": { ...A_RECEBER, contratante: null, quantidade: 0 } }));
-    abrir("/obras/contratante/sinfra/a-receber");
-    expect(await screen.findByText("Nenhuma nota em aberto de SINFRA.")).toBeTruthy();
-    expect(abas()[2][1]).toBe("0");
-  });
-
   it("Processos no SIGA: um painel por categoria, do mais parado para o menos, com a borda do tempo parado", async () => {
     abrir("/obras/contratante/sinfra/siga", "engenharia");
     await waitFor(() => expect(linhasDoSiga()).toHaveLength(3));
@@ -516,10 +454,10 @@ describe("Página do contratante: as abas (#818)", () => {
     expect([...paineis[0].querySelectorAll("tr.sg__linha")].map(l => l.getAttribute("aria-label"))).toEqual(
       ["Estações BRT · 8ª Medição", "Cavalaria · 8ª Medição"]);
     expect(paineis[0].querySelector("tr.sg__linha")!.classList.contains("sg__linha--critico")).toBe(true);
-    expect(linhasDoSiga()).toHaveLength(Number(abas()[3][1]));
+    expect(linhasDoSiga()).toHaveLength(Number(abas()[2][1]));
     // a linha abre o histórico do processo na tela SIGA
     fireEvent.click(paineis[1].querySelector("tr.sg__linha td.sg__proc")!);
-    expect(window.location.pathname + window.location.search).toBe("/siga?processo=3");
+    expect(window.location.pathname + window.location.search).toBe("/siga/processos/3");
   });
 
   it("Processos no SIGA sem obra ligada (#845): a aba diz quantos são, com o link para a tela SIGA; sem nenhum, nada", async () => {
@@ -529,7 +467,7 @@ describe("Página do contratante: as abas (#818)", () => {
     const linha = document.querySelector(".ct-sem-obra")!;
     expect(limpo(linha.textContent)).toBe("2 processos em andamento sem obra ligada · Ver na tela SIGA");
     // a contagem é de toda a tela SIGA: os processos sem obra não entram nas linhas nem na quantidade da aba
-    expect(abas()[3][1]).toBe("3");
+    expect(abas()[2][1]).toBe("3");
     fireEvent.click(within(linha as HTMLElement).getByRole("link", { name: "Ver na tela SIGA" }));
     expect(window.location.pathname + window.location.search).toBe("/siga");
     cleanup();
@@ -538,7 +476,7 @@ describe("Página do contratante: as abas (#818)", () => {
     api.mockImplementation(servidor({ "/api/contratantes/sinfra/siga": { ...SIGA, processos: [], quantidade: 0, sem_obra: 1 } }));
     abrir("/obras/contratante/sinfra/siga", "diretoria");
     expect(await screen.findByText("Nenhum processo em andamento nas obras de SINFRA.")).toBeTruthy();
-    expect(abas()[3][1]).toBe("0");
+    expect(abas()[2][1]).toBe("0");
     expect(limpo(document.querySelector(".ct-sem-obra")!.textContent)).toBe("1 processo em andamento sem obra ligada · Ver na tela SIGA");
     expect(document.querySelector('.ct-aba a[href="/siga"]')).toBeTruthy();
     cleanup();
@@ -574,11 +512,10 @@ describe("Página do contratante: as abas (#818)", () => {
     api.mockImplementation(servidor({ "/api/contratantes/sinfra/medicoes": new Error("falhou") }));
     abrir("/obras/contratante/sinfra/medicoes", "engenharia");
     expect((await screen.findByRole("alert")).textContent).toContain("Não foi possível carregar as medições");
-    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", null, "2", "3"]));
-    fireEvent.click(screen.getByRole("link", { name: /^Em aberto/ }));
-    expect(window.location.pathname).toBe("/obras/contratante/sinfra/a-receber");
-    await screen.findByRole("region", { name: "Em aberto de SINFRA" });
-    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(abas().map(a => a[1])).toEqual(["3", null, "3"]));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Seções de SINFRA" })).getByRole("link", { name: /^Obras/ }));
+    expect(window.location.pathname).toBe("/obras/contratante/sinfra");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });
 

@@ -8,6 +8,8 @@ export type TipoMovimentacao = "transferencia" | "recebimento" | "juntada" | "ma
 
 export type Movimentacao = {
   data: string; evento: string | null; tipo: TipoMovimentacao; cad_lotacao: string; cad_pessoa: string; at_lotacao: string; at_pessoa: string;
+  // 04/12/2026: chegou na ultima leitura do processo (a primeira leitura traz tudo e nada e' novo)
+  nova?: boolean;
 };
 
 // #663: quatro categorias fechadas. "medicoes" e' automatica (processo ligado a medicao ou a protocolo de medicao).
@@ -23,7 +25,7 @@ export type LeituraDoTempo = Situacao | "sobrestado";
 // #657/#841: por que o processo esta' encerrado; derivado pelo servidor a cada leitura
 export type MotivoEncerrado = "recebida" | "arquivado" | "juntado" | "manual";
 // #841: a medicao que o nome do processo indica (obra e numero), para a pessoa confirmar ou trocar
-export type MedicaoProposta = { id: number; contrato_id: number; titulo: string; obra: string; estado: string };
+export type MedicaoProposta = { id: number; contrato_id: number; titulo: string; obra: string; estado: string; competencia?: string | null };
 
 export type ProcessoSiga = {
   id: number; codigo: string | null; link: string | null; numero: string | null; nome: string | null;
@@ -50,6 +52,8 @@ export type ProcessoSiga = {
   // (fora Marcacao e Anotacao), e `hoje` sao as movimentacoes de hoje fora Marcacao e Anotacao
   desde: string | null; dias_uteis: number | null; dias_sem_movimentacao: number | null; hoje: number; ultima: Movimentacao | null;
   protocolado_em: string | null; movimentacoes: Movimentacao[];
+  // 04/12/2026: a ultima leitura do processo e se ele andou nela (movimentacao nova que nao e' marcacao)
+  lido_em?: string | null; andou_na_ultima_leitura?: boolean;
 };
 
 // Bloco `robo` (issue #342): rodada em andamento, pedidos em aberto (processo_id null = todos) e os avisos ja' com
@@ -70,6 +74,8 @@ export type LimitesSiga = { dias_atencao: number; dias_critico: number };
 export type PainelSiga = {
   lido_em: string | null; atrasado: boolean; processos: ProcessoSiga[]; pode_atualizar: boolean; robo: Robo;
   numeros: NumerosSiga; limites: LimitesSiga;
+  // 04/12/2026: a ultima rodada e quantos processos vivos ela movimentou (o cabecalho da tela)
+  resumo_leitura?: { lido_em: string | null; andaram: number };
 };
 
 /** Ha' pedido que o robo ainda vai atender sozinho? O travado nao conta: a tela nao rele a cada 5 s por ele. */
@@ -238,7 +244,7 @@ export function detalheDoEvento(evento: string | null): string {
   return i < 0 ? "" : (evento as string).slice(i + 1).trim();
 }
 
-/** "COFIN · Ana": setor (sigla) e pessoa; so' o que houver. */
+/** "COFIN · Fulano": setor (sigla) e pessoa; so' o que houver. */
 export function setorPessoa(lotacao: string | null, pessoa: string | null): string {
   return [sigla(lotacao), (pessoa ?? "").trim()].filter(Boolean).join(" · ");
 }
@@ -257,3 +263,258 @@ export function periodoDe(movs: Movimentacao[], fmt: (iso: string) => string): s
   const menor = movs[tempos.indexOf(Math.min(...tempos))], maior = movs[tempos.indexOf(Math.max(...tempos))];
   return fmt(menor.data) === fmt(maior.data) ? fmt(menor.data) : `${fmt(menor.data)} a ${fmt(maior.data)}`;
 }
+
+/* ------------------------------------------------------------ a lista no kit e a pagina do processo (04/12/2026) */
+
+/** Os tres numeros que filtram a lista (os cartoes do topo), no endereco como `?situacao=`. */
+export type SituacaoFiltro = "parados" | "andaram-hoje" | "nao-lidos";
+const SITUACOES_FILTRO: readonly SituacaoFiltro[] = ["parados", "andaram-hoje", "nao-lidos"];
+
+/** Os filtros da lista, no endereco como em Medicoes: ?categoria=, ?situacao=, ?contratante=A;B, ?obra=, ?sem-obra=1. */
+export type FiltrosSiga = {
+  categoria: Categoria | null; situacao: SituacaoFiltro | null; contratantes: string[]; obra: number | null; semObra: boolean;
+};
+
+export function filtrosDaBusca(busca: Record<string, string>): FiltrosSiga {
+  const obra = /^[1-9]\d{0,14}$/.test(busca.obra ?? "") ? Number(busca.obra) : null;
+  return {
+    categoria: categoriaDaBusca(busca),
+    situacao: SITUACOES_FILTRO.find(s => s === busca.situacao) ?? null,
+    contratantes: (busca.contratante ?? "").split(";").map(c => c.trim()).filter(Boolean),
+    obra, semObra: obra === null && busca["sem-obra"] === "1",
+  };
+}
+
+export function buscaDosFiltros(f: FiltrosSiga): Record<string, string> {
+  const b: Record<string, string> = {};
+  if (f.categoria) b.categoria = f.categoria;
+  if (f.situacao) b.situacao = f.situacao;
+  if (f.contratantes.length) b.contratante = f.contratantes.join(";");
+  if (f.obra !== null) b.obra = String(f.obra);
+  if (f.semObra) b["sem-obra"] = "1";
+  return b;
+}
+
+/** Quantos filtros o painel "Filtrar" tem ligados (o contador do botao). */
+export function filtrosDoPainel(f: FiltrosSiga): number {
+  return f.contratantes.length + (f.semObra ? 1 : 0) + (f.obra !== null ? 1 : 0);
+}
+
+// NFKD tambem transforma "ª" e "º" em "a" e "o": "7a" acha "7ª Medição" e "1o" acha "1º"
+const normalizar = (s: string | null | undefined) => (s ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** As unidades dos orgaos que aparecem na lista ("suef ii"), da mais comprida para a mais curta. */
+export function unidadesDe(processos: ProcessoSiga[]): string[] {
+  return [...new Set(processos.map(p => normalizar(p.orgao_sub)).filter(Boolean))].sort((a, b) => b.length - a.length);
+}
+
+/** A busca da lista: obra (nome e numero), unidade do orgao, o que e', nome do robo, complemento, numero do processo e
+ *  medicao. Cada palavra precisa aparecer, sem maiuscula nem acento. Quando o texto nomeia uma unidade inteira, vale a
+ *  unidade exata (decisao do dono, 03/12/2026): "SUEF II" nao traz os da SUEF III. */
+export function casaComTexto(p: ProcessoSiga, texto: string, unidades: string[]): boolean {
+  let termo = normalizar(texto).trim();
+  if (!termo) return true;
+  const un = unidades.find(u => ` ${termo} `.includes(` ${u} `));
+  if (un) {
+    if (normalizar(p.orgao_sub) !== un) return false;
+    termo = ` ${termo} `.replace(` ${un} `, " ").trim();
+    if (!termo) return true;
+  }
+  const campos = [p.obra, p.obra_numero, p.orgao_sub, p.o_que_e, p.nome, p.nome_curto, p.complemento, p.numero, p.medicao_titulo,
+    p.medicao_proposta?.titulo].map(normalizar).join(" | ");
+  return termo.split(/\s+/).every(pedaco => campos.includes(pedaco));
+}
+
+/** O processo esta' no numero (cartao) escolhido? Parados: a leitura critica do servidor (a mesma do numero); hoje: andou
+ *  hoje; nao lidos: o robo avisou que nao o leu. */
+export function naSituacao(p: ProcessoSiga, s: SituacaoFiltro, robo: Robo): boolean {
+  if (s === "parados") return p.situacao_tempo === "critico";
+  if (s === "andaram-hoje") return p.hoje > 0;
+  return naoLidoDe(robo, p.id) !== null;
+}
+
+/** O processo passa nos filtros? `ignorar` tira um deles da conta: a contagem de cada chip e de cada numero recorta pelos
+ *  outros filtros. */
+export function passaNosFiltros(p: ProcessoSiga, f: FiltrosSiga, texto: string, unidades: string[], robo: Robo,
+  ignorar?: "categoria" | "situacao"): boolean {
+  if (ignorar !== "categoria" && f.categoria && p.categoria !== f.categoria) return false;
+  if (f.contratantes.length || f.semObra) {
+    const ok = (p.contrato_id !== null && p.contratante !== null && f.contratantes.includes(p.contratante)) || (f.semObra && p.contrato_id === null);
+    if (!ok) return false;
+  }
+  if (f.obra !== null && p.contrato_id !== f.obra) return false;
+  if (!casaComTexto(p, texto, unidades)) return false;
+  if (ignorar !== "situacao" && f.situacao && (p.encerrado !== null || !naSituacao(p, f.situacao, robo))) return false;
+  return true;
+}
+
+/** "1 dia útil", "12 dias úteis". */
+export function diasUteis(n: number): string {
+  return n === 1 ? "1 dia útil" : `${n.toLocaleString("pt-BR")} dias úteis`;
+}
+
+/** O aviso do robo no vocabulario das telas aprovadas: "leitura" no lugar de "rodada" e "leitura automática" no lugar
+ *  de "robô". O servidor manda o texto de sempre (outras telas e o e-mail o leem). */
+export function textoDoAviso(a: AvisoRobo): string {
+  const t = a.texto;
+  if (a.tipo === "sem_inicio") return "A leitura automática não foi iniciada. O usuário da leitura automática pode estar desconectado do servidor.";
+  if (a.tipo === "disparo") return t.replace(/^O Windows não iniciou o robô:\s*/, "A leitura automática não foi iniciada: ");
+  if (a.tipo === "falha") return t.replace(/^A rodada das (\d{2}:\d{2}) falhou:\s*/, "Falha na leitura das $1: ");
+  if (a.tipo === "nao_terminou") return t.replace(/^A rodada das/, "A leitura das");
+  if (a.tipo === "nao_lido") return t.charAt(0).toUpperCase() + t.slice(1);
+  return t;
+}
+
+/** O "nao lido" do processo por extenso ("Não lido às 11:00: a página não abriu"), ou null. */
+export function naoLidoPorExtenso(robo: Robo, processoId: number): string | null {
+  const resto = naoLidoDe(robo, processoId);
+  return resto === null ? null : `Não lido ${resto}`.trim();
+}
+
+/** O rotulo de cada motivo de encerramento na lista e na pagina. */
+export const ROTULO_ENCERRADO_KIT: Record<MotivoEncerrado, string> = {
+  recebida: "Medição recebida", arquivado: "Arquivado", juntado: "Juntado a outro processo", manual: "Encerrado manualmente",
+};
+
+// o codigo como o servidor aceita (`siga._CODIGO`): 6 a 20 letras e numeros
+const CODIGO = /^[A-Za-z0-9]{6,20}$/;
+
+/** O texto e' o numero do processo ("SINFRA-PRO-2026/55120"), e nao o link nem o codigo. */
+export function ehNumeroDeProcesso(texto: string): boolean {
+  return /^[A-Z]{2,12}-PRO-\d{4}\s*\/\s*\d{3,6}$/i.test(texto.trim());
+}
+
+/** O codigo do processo como o servidor aceita (`siga.extrair_codigo`): o `n=` do link ou o codigo solto. O numero do
+ *  processo nao e' codigo: o robo le o processo pelo link, e nao ha' caminho para acompanhar so' pelo numero. */
+export function codigoDoLink(texto: string): string | null {
+  const s = texto.trim();
+  const m = /[?&]n=([^&#\s]*)/.exec(s);
+  if (m) {
+    let v = m[1];
+    try { v = decodeURIComponent(v); } catch { /* fica o texto cru, que o CODIGO recusa se tiver % */ }
+    return CODIGO.test(v) ? v : null;
+  }
+  return CODIGO.test(s) ? s : null;
+}
+
+/** O processo da lista que ja' tem esse link ou codigo, para avisar antes de gravar; o numero do processo colado
+ *  (que nao se grava) acha o processo pelos digitos do numero inteiro. O servidor confere de novo (409). */
+export function jaAcompanhado(texto: string, processos: ProcessoSiga[]): ProcessoSiga | null {
+  const codigo = codigoDoLink(texto);
+  if (codigo) return processos.find(p => p.codigo !== null && p.codigo.toUpperCase() === codigo.toUpperCase()) ?? null;
+  if (!ehNumeroDeProcesso(texto)) return null;
+  const digitos = (s: string) => s.replace(/\D/g, "");
+  const alvo = texto.trim().split(/-PRO-/i)[0].toUpperCase();
+  return processos.find(p => p.numero !== null && p.numero.toUpperCase().startsWith(`${alvo}-PRO-`)
+    && digitos(p.numero) === digitos(texto)) ?? null;
+}
+
+/* ------------------------------------------------------------ pagina do processo */
+
+/** Uma medicao ligada ao processo, como GET /api/siga/processos/:id a manda: o passo da vez, de quem e' a vez e o
+ *  proximo ato (as mesmas leituras da fila das Medicoes) e os outros processos vivos dela. */
+export type MedicaoDoProcesso = {
+  id: number; contrato_id: number; titulo: string; estado: string; competencia: string | null; passo: number;
+  passo_nome: string | null; com_quem: "lotufo" | "faturamento" | "orgao" | null; acao: string | null;
+  outros_processos: { id: number; numero: string | null }[];
+};
+
+export type ProcessoDetalhe = ProcessoSiga & { medicoes: MedicaoDoProcesso[]; novas: number; protocolo_novo_pendente: boolean };
+
+export type DetalheProcesso = {
+  processo: ProcessoDetalhe; lido_em: string | null; atrasado: boolean; robo: Robo; pode_atualizar: boolean; limites: LimitesSiga;
+};
+
+/** Uma medicao que a janela "Vincular" oferece (GET /api/siga/obras/:id/medicoes). */
+export type MedicaoDaObraSiga = { id: number; titulo: string; competencia: string | null; estado: string; processos: { id: number; numero: string | null }[] };
+
+/** O titulo da pagina: obra e o que e'. O processo de Medicoes sem medicao nao afirma uma medicao: a proposta vai
+ *  marcada como tal e, sem ela, "Medição a vincular". Sem obra, o complemento ou o nome que o robo mandou. */
+export function tituloDoProcesso(p: ProcessoSiga): string {
+  if (p.categoria === "medicoes" && p.medicao_id === null && p.protocolo_id === null) {
+    // a obra da proposta vale quando o processo ainda nao tem obra (a proposta vem do nome no SIGA)
+    const obra = p.obra || p.medicao_proposta?.obra;
+    if (obra) return `${obra} · ${p.medicao_proposta ? `${p.medicao_proposta.titulo} (proposta)` : "Medição a vincular"}`;
+  }
+  if (p.obra) return `${p.obra} · ${p.o_que_e}`;
+  return p.complemento || p.nome || p.numero || p.codigo || "Processo sem nome";
+}
+
+export type TomSituacao = "bom" | "ruim" | "alerta" | "neutro";
+
+/** O selo da faixa: o encerramento, ou o tempo sem movimentacao na leitura do servidor (com a regua na dica). */
+export function seloDoProcesso(p: ProcessoSiga): { texto: string; tom: TomSituacao; regua: boolean } {
+  if (p.encerrado) {
+    const texto = { recebida: "Encerrado · medição recebida", arquivado: "Encerrado · arquivado",
+      juntado: "Encerrado · juntado a outro processo", manual: "Encerrado manualmente" }[p.encerrado];
+    return { texto, tom: "neutro", regua: false };
+  }
+  if (p.movimentacoes.length === 0) return { texto: "Ainda sem movimentações", tom: "neutro", regua: false };
+  if (p.situacao_tempo === "sobrestado") return { texto: "Sobrestado", tom: "neutro", regua: false };
+  if (p.hoje > 0) return { texto: "Movimentado hoje", tom: "bom", regua: true };
+  const dias = p.dias_sem_movimentacao;
+  if (dias === null) return { texto: "Ainda sem movimentações", tom: "neutro", regua: false };
+  const tom: TomSituacao = p.situacao_tempo === "critico" ? "ruim" : p.situacao_tempo === "breve" ? "alerta" : "neutro";
+  return { texto: dias === 0 ? "Sem movimentação há menos de 1 dia útil" : `Sem movimentação há ${diasUteis(dias)}`, tom, regua: true };
+}
+
+/** "COFIN · Fulano" de quem fez e, quando a movimentacao leva a outro setor ou pessoa, para onde foi. */
+export function rotaDaMovimentacao(m: Movimentacao): { de: string; para: string | null } {
+  const de = setorPessoa(m.cad_lotacao, m.cad_pessoa), para = setorPessoa(m.at_lotacao, m.at_pessoa);
+  return { de: de || para, para: de && para && para !== de ? para : null };
+}
+
+/** A linha do tempo: por tipo (null = todas) e por texto, cada palavra em evento, setor, pessoa ou documento, em
+ *  qualquer ordem. A mais recente primeiro. */
+export function filtrarLinhaDoTempo(movs: Movimentacao[], tipo: TipoMovimentacao | null, texto: string): Movimentacao[] {
+  const palavras = normalizar(texto).trim().split(/\s+/).filter(Boolean);
+  return [...movs]
+    .sort((a, b) => Date.parse(b.data) - Date.parse(a.data))
+    .filter(m => (tipo === null || m.tipo === tipo)
+      && palavras.every(w => normalizar([m.evento, m.cad_lotacao, m.cad_pessoa, m.at_lotacao, m.at_pessoa].join(" ")).includes(w)));
+}
+
+const DIAS_DA_SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+
+/** O rotulo do dia na linha do tempo: "Hoje", "Ontem" ou "27/11/2026 · sexta". `dia` e `hoje` sao "AAAA-MM-DD" locais. */
+export function rotuloDoDia(dia: string, hoje: string): string {
+  const [a, m, d] = dia.split("-").map(Number);
+  const [ha, hm, hd] = hoje.split("-").map(Number);
+  const dif = Math.round((Date.UTC(ha, hm - 1, hd) - Date.UTC(a, m - 1, d)) / 86_400_000);
+  if (dif === 0) return "Hoje";
+  if (dif === 1) return "Ontem";
+  return `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}/${a} · ${DIAS_DA_SEMANA[new Date(Date.UTC(a, m - 1, d)).getUTCDay()]}`;
+}
+
+/** O que o SIGA disse no fim do processo arquivado ou juntado, para o aviso do protocolo novo: o numero do processo de
+ *  destino da juntada ("Juntado ao SINFRA-PRO-2026/04388. ") ou o texto da ultima movimentacao ("No SIGA: ..."). */
+export function fimNoSiga(movs: Movimentacao[]): string {
+  const ultima = [...movs].sort((a, b) => Date.parse(b.data) - Date.parse(a.data))[0];
+  const fim = ultima ? detalheDoEvento(ultima.evento) : "";
+  const destino = /[A-Z]+-PRO-\d{4}\/\d{5}/.exec(fim)?.[0];
+  if (destino) return `Juntado ao ${destino}. `;
+  return fim ? `No SIGA: ${fim.charAt(0).toUpperCase()}${fim.slice(1)}. ` : "";
+}
+
+/** O passo da medicao com o detalhe do estado, no cartao Processo ("Análise do órgão · aguardando o boletim"). */
+export function passoDaMedicao(m: MedicaoDoProcesso): string {
+  const detalhe: Record<string, string> = { planilha_enviada: " · aguardando o boletim", boletim_recebido: " · boletim registrado" };
+  if (m.estado === "recebida") return "Recebida";
+  return `${m.passo_nome ?? "—"}${detalhe[m.estado] ?? ""}`;
+}
+
+/** A previa do nome na janela de categoria e na de acompanhar: "<obra> · <o que e'>". */
+export function previaDoNome(categoria: Categoria | "", obra: string | null, medicao: string | null, complemento: string): string | null {
+  const singular: Record<Categoria, string> = { medicoes: "", aditivos: "Aditivo", indenizatorios: "Indenizatório", outros: "" };
+  if (!categoria) return null;
+  const compl = complemento.trim();
+  const oque = categoria === "medicoes" ? medicao : categoria === "outros" ? compl || null : `${singular[categoria]}${compl ? ` ${compl}` : ""}`;
+  if (obra) return oque ? `${obra} · ${oque.charAt(0).toUpperCase()}${oque.slice(1)}` : obra;
+  return categoria === "outros" ? compl || null : null;
+}
+
+// A busca da lista do SIGA quando se saiu dela: a pagina do processo volta para a mesma lista, com os filtros
+let ultimaBusca: Record<string, string> = {};
+export function guardarBuscaDaLista(busca: Record<string, string>) { ultimaBusca = busca; }
+/** Os filtros da lista de onde se veio (o trecho "SIGA" da pagina do processo volta com eles). */
+export function buscaDaListaSiga(): Record<string, string> { return ultimaBusca; }

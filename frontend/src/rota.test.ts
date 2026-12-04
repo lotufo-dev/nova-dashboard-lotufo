@@ -1,26 +1,37 @@
 import { describe, expect, it } from "vitest";
-import { buscaDosAvisos, caminhoDe, hrefDe, mesDaBusca, origemPara, parseRota, substituir, type Rota } from "./rota";
+import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, hrefDe, mesDaBusca, origemPara, parseRota, substituir, type Rota } from "./rota";
 
 describe("rota", () => {
   it("toda rota tem um caminho canônico e volta igual", () => {
     const rotas: Rota[] = [
-      { tela: "inicio" }, { tela: "medicoes" }, { tela: "resumo-medicoes" }, { tela: "fechamento" }, { tela: "obras" },
+      { tela: "inicio" }, { tela: "medicoes" }, { tela: "medicoes", aba: "mes" }, { tela: "medicoes", aba: "12-meses" },
+      { tela: "financeiro" }, { tela: "financeiro", aba: "fechamento" }, { tela: "obras" },
       { tela: "obras", aba: "todas" }, { tela: "obras", aba: "andamento" }, { tela: "obras", aba: "qdop" },
       { tela: "contratante", chave: "sinfra" }, { tela: "contratante", chave: "pref-cuiaba" },
       { tela: "documentos" }, { tela: "admin" }, { tela: "conta" }, { tela: "avisos" }, { tela: "siga" },
+      { tela: "siga-processo", id: 21 },
       { tela: "obra", id: 7, aba: "ficha" },
       { tela: "medicao", obra: 7, id: 723 },
       { tela: "obra", id: 7, aba: "documentos" },
       { tela: "obra", id: 12, aba: "reajuste" },
       { tela: "obra", id: 12, aba: "prazos" },
       { tela: "obra", id: 12, aba: "contrato" },
-      { tela: "admin", aba: "reconciliacao" }, { tela: "admin", aba: "usuarios" }, { tela: "admin", aba: "auditoria" }, { tela: "admin", aba: "pendencias" },
+      { tela: "admin", aba: "conferencia" }, { tela: "admin", aba: "usuarios" }, { tela: "admin", aba: "auditoria" }, { tela: "admin", aba: "cadastro" },
+      { tela: "admin", aba: "envios" },
       { tela: "notas-envio", id: 55 },
       { tela: "documentos-empresa", id: 3 }, { tela: "documentos-empresa", id: 3, aba: "regularidade" },
       { tela: "documentos-empresa", id: 3, aba: "garantia" },
       { tela: "medicoes" },
     ];
     for (const r of rotas) expect(parseRota(caminhoDe(r))).toEqual(r);
+  });
+
+  it("a página do processo do SIGA (04/12/2026): /siga/processos/:id, só com id válido", () => {
+    expect(caminhoDe({ tela: "siga-processo", id: 21 })).toBe("/siga/processos/21");
+    expect(parseRota("/siga/processos/21")).toEqual({ tela: "siga-processo", id: 21 });
+    expect(parseRota("/siga/processos/abc").tela).not.toBe("siga-processo");
+    expect(parseRota("/siga/processos/0").tela).not.toBe("siga-processo");
+    expect(parseRota("/siga/processos").tela).not.toBe("siga-processo");
   });
 
   it("a empresa em Documentos tem endereço e cada aba tem o seu; a aba padrão não entra na URL (#161)", () => {
@@ -48,7 +59,7 @@ describe("rota", () => {
     expect(parseRota("/carteira")).toEqual({ tela: "obras" });
     expect(parseRota("/carteira/resumo")).toEqual({ tela: "obras" });
     expect(parseRota("/carteira/qdop")).toEqual({ tela: "obras", aba: "qdop" });
-    expect(parseRota("/carteira/producao")).toEqual({ tela: "fechamento" });
+    expect(parseRota("/carteira/producao")).toEqual({ tela: "financeiro", aba: "fechamento" });
     expect(parseRota("/carteira/custo")).toEqual({ tela: "obras" });
     expect(caminhoDe(parseRota("/carteira/qdop"))).toBe("/obras/qdop");
     expect(parseRota("/obras/x")).toEqual({ tela: "raiz" });
@@ -95,6 +106,12 @@ describe("rota", () => {
     expect(parseRota("/obras/contratantes")).toEqual({ tela: "obras" });
     expect(caminhoDe({ tela: "obras", aba: "qdop" })).toBe("/obras/qdop");
     expect(parseRota("/admin/saude")).toEqual({ tela: "admin" });
+    // os enderecos de antes da Administracao no kit (03/12/2026) abrem a aba de hoje
+    expect(parseRota("/admin/monitoramento")).toEqual({ tela: "admin" });
+    expect(parseRota("/admin/reconciliacao")).toEqual({ tela: "admin", aba: "conferencia" });
+    expect(parseRota("/admin/pendencias")).toEqual({ tela: "admin", aba: "cadastro" });
+    expect(caminhoDe({ tela: "admin", aba: "monitoramento" })).toBe("/admin");
+    expect(caminhoDe({ tela: "admin", aba: "envios" })).toBe("/admin/envios");
     expect(hrefDe({ tela: "documentos" }, { pendentes: "1", vazio: "" }, "emp-3")).toBe("/documentos?pendentes=1#emp-3");
     expect(hrefDe({ tela: "avisos" }, { familia: "prazo", obra: "7" })).toBe("/avisos?familia=prazo&obra=7");
   });
@@ -107,14 +124,18 @@ describe("rota", () => {
     for (const c of ["/medicoes/x", "/medicoes/enviar-nota/1", "/medicoes/em-andamento/1", "/medicoes/quadro/1"]) expect(parseRota(c)).toEqual({ tela: "raiz" });
   });
 
-  it("as vistas de Medições têm endereço: o quadro do mês; a fila é a padrão e não entra na URL (#805); os meses anteriores voltam à fila (#925)", () => {
-    expect(parseRota("/medicoes/quadro")).toEqual({ tela: "medicoes", aba: "quadro" });
+  it("as três vistas de Medições têm endereço; o Quadro do mês e o Resumo das medições abrem o Mês (#925)", () => {
+    expect(parseRota("/medicoes/mes")).toEqual({ tela: "medicoes", aba: "mes" });
+    expect(parseRota("/medicoes/12-meses")).toEqual({ tela: "medicoes", aba: "12-meses" });
+    expect(caminhoDe({ tela: "medicoes", aba: "mes" })).toBe("/medicoes/mes");
+    expect(caminhoDe({ tela: "medicoes", aba: "12-meses" })).toBe("/medicoes/12-meses");
+    expect(parseRota("/medicoes/quadro")).toEqual({ tela: "medicoes", aba: "mes" });
+    expect(parseRota("/resumo-medicoes")).toEqual({ tela: "medicoes", aba: "mes" });
     expect(parseRota("/medicoes/anteriores")).toEqual({ tela: "medicoes" });
-    expect(caminhoDe({ tela: "medicoes", aba: "quadro" })).toBe("/medicoes/quadro");
     expect(parseRota("/medicoes/fila")).toEqual({ tela: "medicoes" });
     expect(caminhoDe({ tela: "medicoes", aba: "fila" })).toBe("/medicoes");
-    // a competência vai na busca, em qualquer vista
-    expect(hrefDe({ tela: "medicoes", aba: "quadro" }, { mes: "2026-09" })).toBe("/medicoes/quadro?mes=2026-09");
+    // a competência vai na busca
+    expect(hrefDe({ tela: "medicoes", aba: "mes" }, { competencia: "2026-09" })).toBe("/medicoes/mes?competencia=2026-09");
   });
 
   it("as abas antigas de Medições levam à fila", () => {
@@ -236,7 +257,7 @@ describe("rota: as páginas de Licitações (#908)", () => {
 describe("rota: as páginas novas do menu em áreas (#814)", () => {
   it("cada rota nova tem um caminho canônico e volta igual", () => {
     const rotas: Rota[] = [
-      { tela: "a-receber" },
+      { tela: "financeiro" },
       { tela: "documentos" }, { tela: "documentos", pagina: "regularidade" }, { tela: "documentos", pagina: "garantias" },
       { tela: "contratante", chave: "sinfra", aba: "medicoes" }, { tela: "contratante", chave: "sinfra", aba: "a-receber" },
       { tela: "contratante", chave: "sinfra", aba: "siga" }, { tela: "contratante", chave: "pref-cuiaba", aba: "avisos" },
@@ -244,13 +265,39 @@ describe("rota: as páginas novas do menu em áreas (#814)", () => {
     for (const r of rotas) expect(parseRota(caminhoDe(r))).toEqual(r);
   });
 
-  it("A receber voltou a ser página (/a-receber); o contratante vai na busca", () => {
-    expect(parseRota("/a-receber")).toEqual({ tela: "a-receber" });      // da #748 até aqui o endereço abria o Fechamento
-    expect(caminhoDe({ tela: "a-receber" })).toBe("/a-receber");
-    expect(hrefDe({ tela: "a-receber" }, { contratante: "SINFRA" })).toBe("/a-receber?contratante=SINFRA");
+  it("o Financeiro (docs/adr/0023): o Em aberto é /financeiro e o Fechamento /financeiro/fechamento; o resto vai na busca", () => {
+    expect(parseRota("/financeiro")).toEqual({ tela: "financeiro" });
+    expect(parseRota("/financeiro/em-aberto")).toEqual({ tela: "financeiro" });
+    expect(parseRota("/financeiro/fechamento")).toEqual({ tela: "financeiro", aba: "fechamento" });
+    expect(caminhoDe({ tela: "financeiro", aba: "em-aberto" })).toBe("/financeiro");
+    expect(hrefDe({ tela: "financeiro" }, { contratante: "sinfra" })).toBe("/financeiro?contratante=sinfra");
+    expect(hrefDe({ tela: "financeiro", aba: "fechamento" }, { vista: "comparar", ano: "2025" })).toBe("/financeiro/fechamento?vista=comparar&ano=2025");
+    expect(parseRota("/financeiro/x")).toEqual({ tela: "raiz" });
     expect(parseRota("/a-receber/x")).toEqual({ tela: "raiz" });
-    // o Fechamento continua no endereço dele
-    expect(parseRota("/fechamento")).toEqual({ tela: "fechamento" });
+    expect(parseRota("/fechamento/x")).toEqual({ tela: "raiz" });
+  });
+
+  it("os endereços de antes abrem a aba que ficou no lugar, com a vista na busca", () => {
+    expect(parseRota("/a-receber")).toEqual({ tela: "financeiro" });
+    for (const c of ["/fechamento", "/fechamento/meses", "/fechamento/comparacao", "/fechamento/contratantes"]) {
+      expect(parseRota(c), c).toEqual({ tela: "financeiro", aba: "fechamento" });
+    }
+    expect(parseRota("/obras/contratante/sinfra/a-receber")).toEqual({ tela: "contratante", chave: "sinfra", aba: "a-receber" });
+    // a busca com que o App troca a URL pela canônica
+    expect(buscaDoFinanceiroAntigo("/a-receber", { contratante: "sinfra" })).toEqual({ contratante: "sinfra" });
+    expect(buscaDoFinanceiroAntigo("/fechamento", { ano: "2025" })).toEqual({ ano: "2025" });
+    expect(buscaDoFinanceiroAntigo("/fechamento/meses", {})).toEqual({});
+    expect(buscaDoFinanceiroAntigo("/fechamento/comparacao", { ano: "2025" })).toEqual({ ano: "2025", vista: "comparar" });
+    expect(buscaDoFinanceiroAntigo("/fechamento/contratantes", {})).toEqual({ vista: "contratantes" });
+    expect(buscaDoFinanceiroAntigo("/obras/contratante/sinfra/a-receber", { x: "1" })).toEqual({ contratante: "sinfra" });
+    expect(buscaDoFinanceiroAntigo("/financeiro", { aba: "fechamento", ano: "2025" })).toEqual({ ano: "2025" });
+    // "/financeiro/em-aberto" é a aba padrão: volta a "/financeiro" com a mesma busca; a chave vai como veio
+    expect(buscaDoFinanceiroAntigo("/financeiro/em-aberto", { contratante: "sinfra" })).toEqual({ contratante: "sinfra" });
+    expect(buscaDoFinanceiroAntigo("/obras/contratante/SINFRA/a-receber", {})).toEqual({ contratante: "SINFRA" });
+    // o endereço que já é do Financeiro não muda
+    expect(buscaDoFinanceiroAntigo("/financeiro", { contratante: "sinfra" })).toBeNull();
+    expect(buscaDoFinanceiroAntigo("/financeiro/fechamento", { vista: "comparar" })).toBeNull();
+    expect(buscaDoFinanceiroAntigo("/obras/contratante/sinfra/siga", {})).toBeNull();
   });
 
   it("Documentos tem três endereços; as Certidões ficam no que a tela sempre teve (/documentos)", () => {

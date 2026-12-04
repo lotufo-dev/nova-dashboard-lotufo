@@ -160,14 +160,27 @@ export const medicaoComExcluidosNoRm = (medicoes, reg) => medicoes.map(m => (m.i
 } : m));
 
 // A Saude com a ultima rodada do RM recusando uma exclusao em massa.
-export const RM_EXCLUSAO_RECUSADA = {
-  configurado: true, ultima_sincronizacao: "2025-06-02T10:40:38-04:00", ultimo_erro: null, em_andamento: false,
-  rodadas: [{ id: 2, disparo: "agendada", estado: "success", iniciado_em: "2025-06-02T10:40:00-04:00",
-    terminado_em: "2025-06-02T10:40:38-04:00", nfs: 600, baixas: 900, alocacoes: 0, sugestoes: 0, recebimentos: 0, erro: null }],
-  custo_aviso: null,
+// O Monitoramento (GET /api/admin/monitoramento) com um servico trocado: a situacao vem pronta do servidor
+// (`monitoramento.situacao`), entao a prova troca o servico inteiro, como o servidor o mandaria.
+const trocarServico = (corpo, chave, troca) => ({ ...corpo, servicos: corpo.servicos.map(s => (s.chave === chave ? { ...s, ...troca } : s)) });
+
+export const monitoramentoComExclusaoRecusada = corpo => trocarServico(corpo, "rm", {
+  nivel: "atencao", estado: "exclusao", selo: "Atenção", tom: "alerta", atencao: "exclusão em massa recusada",
   exclusao_aviso: "Exclusão em massa recusada: 412 notas deixaram de vir do RM, inteiras ou em algum título (teto de 30). "
     + "Nada foi marcado como excluído. Ver docs/runbook.md, TOTVS RM.",
-};
+  ultima_rodada: { id: 2, disparo: "agendada", estado: "success", iniciado_em: new Date(Date.now() - 1200_000).toISOString(),
+                   terminado_em: new Date(Date.now() - 1160_000).toISOString(), erro: null },
+  lidas: { notas: 600, baixas: 900, ambiguas: 0, disparo: "agendada" },
+});
+
+export const monitoramentoComRadarComProblema = corpo => trocarServico(corpo, "radar", {
+  nivel: "falha", estado: "problema", selo: "Com problema", tom: "ruim", atencao: null,
+  ultima_leitura: new Date(Date.now() - 3600_000).toISOString(), atrasada: false,
+  fontes: [{ fonte: "portal-estado", nome: "Portal de compras do Estado", situacao: "problema", lidos: 0, hora: null,
+             problema: "a página não respondeu depois de três tentativas", aguardando: null },
+           { fonte: "pncp", nome: "PNCP", situacao: "lida", lidos: 41, hora: new Date(Date.now() - 3600_000).toISOString(),
+             problema: null, aguardando: null }],
+});
 
 // ---- Segunda passada do acabamento (#717): o que a primeira deixou sem estado na prova.
 
@@ -398,13 +411,18 @@ const fchMedicao = (aprovado, pedido, recebido, emAnalise = 0) => {
     abaixo_do_pedido_centavos: falta > FCH_TOLERANCIA ? falta : 0, acima_do_pedido_centavos: -falta > FCH_TOLERANCIA ? -falta : 0 };
 };
 const igual = v => [fchMedicao(v, v, v)];
+// a medicao aprovada que ainda nao foi protocolada (o selo "N sem protocolo" do mes, Financeiro)
+const semProtocolo = v => ({ ...fchMedicao(v, v, 0), protocolado_centavos: 0, em_aberto_centavos: 0, em_aberto_notas_centavos: 0 });
+// a competencia atual dos simulados e o ultimo mes encerrado, o do acumulado "Ate' outubro"
+const FCH_MES_ATUAL = "11";
+const FCH_ATE = "10";
 const FCH_MESES = [
   ["2025-07", igual(3391300001)], ["2025-08", igual(2644600003)], ["2025-09", igual(2341800005)], ["2025-10", igual(2273400007)],
   ["2026-07", [fchMedicao(2305000001, 2340000001, 2287000001)]],                                              // corte de 1,5%
   ["2026-08", [fchMedicao(1894000003, 1906400003, 1894000003), fchMedicao(1200000000, 1200000003, 1200000000)]],   // corte e arredondamento
   ["2026-09", [fchMedicao(1768000005, 1768000005, 842000005), fchMedicao(600000000, 60000000, 600000000)]],         // igual e acima
   ["2026-10", [fchMedicao(1873000007, 1873000009, 1624000007), fchMedicao(0, 0, 0, 555000000)]],                    // arredondamento e analise
-  ["2026-11", [fchMedicao(0, 0, 0, 310000009)]],                                                              // o mes em curso
+  ["2026-11", [fchMedicao(0, 0, 0, 310000009), semProtocolo(450000011)]],                                    // o mes em curso
 ];
 // o acima do pedido e' so' da medicao: nao soma
 const FCH_SOMAVEIS = Object.keys(fchMedicao(0, 0, 0)).filter(k => k !== "acima_do_pedido_centavos");
@@ -414,58 +432,53 @@ export const fechamentoComValores = reg => {
   const meses = FCH_MESES.map(([comp, linhas]) => {
     const medicoes = linhas.map((x, j) => {
       numero += 1;
-      const aberto = x.em_aberto_centavos > 0;
-      return { ...x, medicao_id: j === 0 ? reg.medicao : 9500 + numero, contrato_id: reg.obra, obra: "Obra Exemplo", numero, tipo: "execucao",
-        competencia: comp, protocolo_em: x.protocolado_centavos ? `${mesAntes(comp, -1)}-20` : null, notas_fora_da_conta: [], sem_nota: false,
-        notas: x.protocolado_centavos ? [{ nota_id: 9400 + numero, numero: String(900 + numero), valor_centavos: x.protocolado_centavos,
-          recebido_centavos: x.recebido_centavos, em_aberto_centavos: x.em_aberto_centavos, recebida: !aberto, paga_em_parte: aberto,
-          aguarda_repasse: false }] : [] };
+      const situacao = x.recebido_centavos && x.em_aberto_centavos ? "paga_em_parte" : x.recebido_centavos ? "recebida"
+        : x.aprovado_centavos && !x.protocolado_centavos ? "aprovada_sem_protocolo" : !x.aprovado_centavos ? "em_analise" : "em_aberto";
+      return { ...x, medicao_id: j === 0 ? reg.medicao : 9500 + numero, contrato_id: reg.obra, obra: "Obra Exemplo", obra_numero: null,
+        numero, tipo: "execucao", competencia: comp, situacao,
+        notas: x.protocolado_centavos ? [{ nota_id: 9400 + numero, numero: String(900 + numero) }] : [] };
     });
     const soma = fchSoma(medicoes);
-    return { competencia: comp, ...soma, obras: [{ contrato_id: reg.obra, obra: "Obra Exemplo", ...soma, medicoes }] };
+    const semProtocolo = medicoes.filter(x => !x.protocolado_centavos && x.medido_centavos).length;
+    return { competencia: comp, ...soma, sem_protocolo: semProtocolo,
+      aprovadas_sem_protocolo: medicoes.filter(x => x.situacao === "aprovada_sem_protocolo").length,
+      obras: [{ contrato_id: reg.obra, obra: "Obra Exemplo", obra_numero: null, ...soma, sem_protocolo: semProtocolo, medicoes }] };
   });
-  const medido = Object.fromEntries(meses.map(m => [m.competencia, m.medido_centavos]));
-  for (const m of meses) {
-    const anterior = medido[mesAntes(m.competencia, 12)];
-    m.medido_ano_anterior_centavos = anterior && m.competencia < "2026-11" ? anterior : null;
-  }
   const doAno = ano => meses.filter(m => m.competencia.startsWith(ano));
   const cobertura = ano => { const t = fchSoma(doAno(ano)); return { aprovado_centavos: t.aprovado_centavos,
-    com_nota_centavos: t.aprovado_centavos, sem_nota_centavos: 0, medicoes_sem_nota: 0, percentual: 100 }; };
+    com_nota_centavos: t.aprovado_centavos, sem_nota_centavos: 0, medicoes_sem_nota: 0, percentual: 100, medicoes: [] }; };
+  const ate = ano => fchSoma(doAno(ano).filter(m => m.competencia.slice(5) <= FCH_ATE));
+  const porAno = { 2025: { ...fchSoma(doAno("2025")), meses: 4 }, 2026: { ...fchSoma(doAno("2026")), meses: 5 } };
   return {
-    anos: ["2025", "2026"], meses,
-    por_ano: { 2025: { ...fchSoma(doAno("2025")), meses: 4 }, 2026: { ...fchSoma(doAno("2026")), meses: 5 } },
-    acumulado: { ate_mes: "11", 2025: fchSoma(doAno("2025")), 2026: fchSoma(doAno("2026")) },
-    em_aberto: meses.flatMap(m => m.obras[0].medicoes.filter(md => md.em_aberto_centavos > 0).map(md => (
-      { tipo_aberto: "nota", nota_id: md.notas[0].nota_id, numero: md.notas[0].numero, contrato_id: reg.obra, obra: "Obra Exemplo",
-        medicao_id: md.medicao_id, medicao_numero: md.numero, tipo: "execucao", competencia: m.competencia, protocolo_em: md.protocolo_em,
-        emitida_em: null, valor_centavos: md.em_aberto_centavos, paga_em_parte: true }))),
-    em_aberto_anteriores: { quantidade: 0, valor_centavos: 0 },
-    notas_sem_medicao: { em_aberto: [], em_aberto_centavos: 0, pagas: { quantidade: 0, valor_centavos: 0 } },
+    anos: ["2025", "2026"], competencia_atual: `2026-${FCH_MES_ATUAL}`, meses, por_ano: porAno,
+    acumulado: { ate_mes: FCH_ATE, 2025: ate("2025"), 2026: ate("2026") },
+    por_contratante: { 2025: fchPorContratante(porAno[2025]), 2026: fchPorContratante(porAno[2026]) },
     cobertura: { 2025: cobertura("2025"), 2026: cobertura("2026") }, notas_diferem: [], pares_mistos: [],
     diferenca_critica_por_mil: 5, total_a_receber_liberado: true,
+    baixas_rm: { lidas_em: `${dataEm(hojeDaProva())}T08:10`, atrasadas: false },
   };
 };
 
-// #815, Fechamento em abas: a aba Por contratante com o que o cadastro de exemplo nao tem (ele tem um orgao so'). O
-// total de cada ano de `fechamentoComValores` repartido entre quatro contratantes, o ultimo de nome comprido e sem
-// pagina (sem orgao no cadastro); cada coluna das linhas soma o total do ano, como no servidor, com o resto no
-// primeiro. `vazio` e' a pagina sem lancamento nenhum, nas tres abas. Valores inventados.
+// #815 e Financeiro (docs/adr/0023): a vista Por contratante com o que o cadastro de exemplo nao tem (ele tem um
+// orgao so'). O total de cada ano repartido entre quatro contratantes, o ultimo de nome comprido e sem pagina (sem
+// orgao no cadastro); cada coluna das linhas soma o total do ano, como no servidor, com o resto no primeiro. `vazio`
+// e' a pagina sem lancamento nenhum; `trava`, o total a receber nao liberado. Valores inventados.
 const FCH_CONTRATANTES = [["SINFRA", "sinfra", 560], ["MTPAR", "mtpar", 250], ["Pref. Várzea Grande", "pref-vg", 120],
   ["Secretaria Municipal de Infraestrutura e Obras de Exemplo do Norte", null, 70]];
-const fchPorContratante = total => {
+function fchPorContratante(total) {
   const linhas = FCH_CONTRATANTES.map(([contratante, chave, porMil]) => ({ contratante, contratante_chave: chave,
     ...Object.fromEntries(FCH_SOMAVEIS.map(k => [k, Math.floor(total[k] * porMil / 1000)])), participacao_medido_por_mil: porMil }));
   for (const k of FCH_SOMAVEIS) linhas[0][k] += total[k] - linhas.reduce((t, x) => t + x[k], 0);
   return linhas;
-};
-export const fechamentoEmAbas = ({ vazio = false } = {}) => reg => {
+}
+export const fechamentoEmAbas = ({ vazio = false, trava = false } = {}) => reg => {
   const f = fechamentoComValores(reg);
-  if (!vazio) return { ...f, por_contratante: { 2025: fchPorContratante(f.por_ano[2025]), 2026: fchPorContratante(f.por_ano[2026]) } };
+  if (trava) return { ...f, total_a_receber_liberado: false };
+  if (!vazio) return f;
   const zero = fchSoma([]);
-  const semCobertura = { aprovado_centavos: 0, com_nota_centavos: 0, sem_nota_centavos: 0, medicoes_sem_nota: 0, percentual: null };
+  const semCobertura = { aprovado_centavos: 0, com_nota_centavos: 0, sem_nota_centavos: 0, medicoes_sem_nota: 0, percentual: null, medicoes: [] };
   return { ...f, meses: [], por_ano: { 2025: { ...zero, meses: 0 }, 2026: { ...zero, meses: 0 } },
-    acumulado: { ate_mes: null, 2025: zero, 2026: zero }, por_contratante: { 2025: [], 2026: [] }, em_aberto: [],
+    acumulado: { ate_mes: null, 2025: zero, 2026: zero }, por_contratante: { 2025: [], 2026: [] },
     cobertura: { 2025: semCobertura, 2026: semCobertura } };
 };
 
@@ -487,18 +500,18 @@ export const resumoEmQuadro = ({ contratante = null, vazio = false } = {}) => re
   const hoje = Date.parse(`${resposta.hoje}T00:00:00Z`), mes = resposta.mes;
   let id = 9600;
   // a linha de uma medicao: a etapa da vez e, de cada etapa alcancada, a data (ha' quantos dias). O `parada` e' o da
-  // fila de trabalho: os limites do SIGA fora do protocolado; nele, `prazo: [dias do orgao, a data esperada em dias a
-  // partir de hoje]` (negativa = ja' passou, critico); sem prazo, em andamento
-  const linha = (contrato_id, obra, quem, titulo, etapa, valor, dias, uteis, { prazo = null, ...extra } = {}) => {
+  // fila de trabalho: os limites do SIGA fora do protocolado; nele, em andamento (sem prazo do orgao nem data esperada,
+  // decisao do dono de 03/12/2026)
+  const linha = (contrato_id, obra, quem, titulo, etapa, valor, dias, uteis, extra = {}) => {
     id += 1;
-    const pos = ETAPAS_DO_RESUMO.indexOf(etapa), recebida = etapa === "recebido", alem = prazo !== null && prazo[1] < 0;
+    const pos = ETAPAS_DO_RESUMO.indexOf(etapa), recebida = etapa === "recebido";
     const etapas = ETAPAS_DO_RESUMO.map((e, i) => ({ etapa: e,
       situacao: i > pos ? "futuro" : i < pos || recebida ? "feito" : "atual",
       data: i > pos || dias === null ? null : dataEm(hoje, -(dias + (pos - i) * 6)) }));
-    const situacao = dias === null ? null : alem ? "critico" : dias === 0 ? "feito"
+    const situacao = dias === null ? null : dias === 0 ? "feito"
       : etapa === "protocolado" || uteis < 5 ? "andamento" : uteis < 10 ? "breve" : "critico";
     const parada = recebida ? null : { desde: dias === null ? null : dataEm(hoje, -dias), dias_uteis: dias === null ? null : uteis,
-      hoje: dias === 0, situacao, prazo_orgao_dias: prazo ? prazo[0] : null, esperada: prazo ? dataEm(hoje, prazo[1]) : null, alem_do_prazo: alem, revisao: null };
+      hoje: dias === 0, situacao, revisao: null };
     return { contrato_id, obra, contratante: quem, medicao_id: id, medicao_ids: [id], titulo, numero: parseInt(titulo, 10) || 1, tipo: "execucao",
       competencia: mes, etapa, etapas, valor_centavos: valor * REAIS, parada, recebida_em: recebida ? dataEm(hoje, -dias) : null,
       dias_da_nota_ao_recebimento: null,
@@ -514,11 +527,9 @@ export const resumoEmQuadro = ({ contratante = null, vazio = false } = {}) => re
     linha(9009, "Orla Iota", "Pref. Cuiabá", "30ª Medição", "nota", 800_000, 8, 6, comPedido(790_000, 0, 10_000)),
     { ...linha(9007, "Trevo Eta", "MTPAR", "25ª Medição + Reajuste", "protocolado", 2_000_000, 6, 4, comPedido(2_000_000)), medicao_ids: [9690, 9691] },
     linha(9008, "Anel Teta", "MTPAR", "8ª Medição", "protocolado", 600_000, 11, 8),
-    // protocoladas com o prazo do orgao: dentro dele (a data esperada vai escrita) e alem dele (critico). O prazo curto
-    // da segunda e' para o estado caber no mes da prova
-    // #914: reapresentada duas vezes; os dias e a data esperada contam do primeiro protocolo, a revisao vai embaixo
-    reapresentada(linha(9004, "Quartel Delta", "SINFRA", "14ª Medição", "protocolado", 200_000, 12, 8, { prazo: [45, 35] }), 2, dataEm(hoje, -3)),
-    linha(9015, "Viaduto Ômicron", "SES-MT", "3ª Medição", "protocolado", 250_000, 16, 11, { prazo: [14, -2] }),
+    // #914: reapresentada duas vezes; os dias contam do primeiro protocolo, a revisao vai embaixo
+    reapresentada(linha(9004, "Quartel Delta", "SINFRA", "14ª Medição", "protocolado", 200_000, 12, 8), 2, dataEm(hoje, -3)),
+    linha(9015, "Viaduto Ômicron", "SES-MT", "3ª Medição", "protocolado", 250_000, 16, 11),
     linha(9003, "Estações Gama", "SINFRA", "8ª Medição", "recebido", 15_000_000, 5, null, { ...comPedido(15_000_000), dias_da_nota_ao_recebimento: 4 }),
     linha(9001, "Avenida Alfa", "SINFRA", "Reajuste da 28ª Medição", "recebido", 2_000_000, 9, null,
       { tipo: "reajuste", ...comPedido(2_500_000, 500_000), dias_da_nota_ao_recebimento: 31 }),
@@ -656,12 +667,13 @@ export const painelDaCarteira = painel => {
 
 // A reconciliacao com o grupo "Títulos baixados no RM por valor menor" (docs/adr/0006): o banco da prova nao tem titulo
 // baixado com diferenca. Uma linha com medicao e outra de nota sem medicao, na primeira obra da prova.
-export const reconciliacaoComBaixados = (rec, reg) => ({ ...rec, baixados_com_diferenca: [
-  { titulo_id: 9301, nota_id: 9311, contrato_id: reg.obra, numero_instrumento: "001/2025/00/00-EXEMPLO", medicao_id: reg.medicao, numero: 1,
-    tipo: "execucao", competencia: "2025-04", numero_nf: "101", serie: "1", valor_original_centavos: 38000001,
+// A Conferencia com o RM com dois titulos baixados por valor menor: um da medicao da prova, outro de nota sem medicao.
+export const conferenciaComBaixadas = (conf, reg) => ({ ...conf, baixados_com_diferenca: [
+  { titulo_id: 9301, nota_id: 9311, contrato_id: reg.obra, obra: "Obra de exemplo", obra_numero: "001/2025", medicao_id: reg.medicao,
+    titulo: "Medição 1", competencia: "2025-04", numero_nf: "101", serie: "1", valor_original_centavos: 38000001,
     valor_baixado_centavos: 37800000, diferenca_centavos: 200001, data_baixa: "2025-07-10" },
-  { titulo_id: 9302, nota_id: 9312, contrato_id: reg.obra, numero_instrumento: "001/2025/00/00-EXEMPLO", medicao_id: null, numero: null,
-    tipo: null, competencia: null, numero_nf: "115", serie: null, valor_original_centavos: 50001, valor_baixado_centavos: 40000,
+  { titulo_id: 9302, nota_id: 9312, contrato_id: reg.obra, obra: "Obra de exemplo", obra_numero: "001/2025", medicao_id: null,
+    competencia: null, numero_nf: "115", serie: null, valor_original_centavos: 50001, valor_baixado_centavos: 40000,
     diferenca_centavos: 10001, data_baixa: null }] });
 
 // A obra paralisada e a obra em encerramento: o cabecalho muda o selo do estado e a aba Prazos mostra a paralisacao
@@ -835,9 +847,8 @@ export const RESPOSTA_QUE_QUEBRA = { medido: null };
 const reapresentada = (l, vezes, ultimo) => ({ ...l, parada: { ...l.parada,
   revisao: { primeiro_protocolo_em: l.parada.desde, reapresentacoes: vezes, ultimo_envio_em: ultimo } } });
 const NOMES_DOS_PASSOS = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota", "Pagamento"];
-const paradaDaFila = (dias, situacao, x = {}) => ({
+const paradaDaFila = (dias, situacao) => ({
   desde: dias === null ? null : dataEm(hojeDaProva(), -Math.round(dias * 1.4)), dias_uteis: dias, hoje: dias === 0, situacao,
-  prazo_orgao_dias: x.prazo ?? null, esperada: x.esperada === undefined ? null : dataEm(hojeDaProva(), x.esperada), alem_do_prazo: (x.esperada ?? 1) < 0,
   revisao: null,
 });
 const comparadosDaFila = (pedido, aprovado) => {
@@ -874,16 +885,16 @@ export const filaSimulada = (resposta, reg) => {
     linhaDaFila(reg, 7, "Anel Teta", "11ª Medição", "faturamento", CINCO, 4, paradaDaFila(1, "andamento"), 2_000_000, 2_000_000, mtpar),
   ];
   const orgao = [
-    // #914: reapresentada uma vez, alem do prazo contado do primeiro protocolo
-    { ...reapresentada(linhaDaFila(reg, 8, "Bairros Épsilon", "14ª Medição", "orgao", SEIS, 6, paradaDaFila(41, "critico", { prazo: 45, esperada: -9 }), 200_000, 200_000, { sub: "SUPU" }), 1, dataEm(hojeDaProva(), -12)) },
+    // #914: reapresentada uma vez, os dias contados do primeiro protocolo
+    { ...reapresentada(linhaDaFila(reg, 8, "Bairros Épsilon", "14ª Medição", "orgao", SEIS, 6, paradaDaFila(41, "critico"), 200_000, 200_000, { sub: "SUPU" }), 1, dataEm(hojeDaProva(), -12)) },
     linhaDaFila(reg, 9, "Rodovia Capa", "29ª Medição", "orgao", SEIS, 2, paradaDaFila(11, "critico"), 800_000, null),
     linhaDaFila(reg, 10, "Avenida Alfa", "11ª Medição", "orgao", SEIS, 2, paradaDaFila(5, "breve"), 4_000_000, null),
-    linhaDaFila(reg, 11, "Complexo Lambda", "10ª Medição + Reajuste", "orgao", CINCO, 6, paradaDaFila(4, "andamento", { prazo: 45, esperada: 39 }), 2_000_000, 2_000_000, mtpar),
+    linhaDaFila(reg, 11, "Complexo Lambda", "10ª Medição + Reajuste", "orgao", CINCO, 6, paradaDaFila(4, "andamento"), 2_000_000, 2_000_000, mtpar),
     linhaDaFila(reg, 12, "Praça Mi", "2ª Medição", "orgao", TRES, 6, paradaDaFila(3, "andamento"), 80_000, 80_000, { contratante: "Pref. Cuiabá", sub: null }),
   ];
   const doMes = [...lotufo, ...faturamento, ...orgao];
   const contar = ls => ({ quantidade: ls.length, criticas: ls.filter(l => l.parada.situacao === "critico").length,
-    breves: ls.filter(l => l.parada.situacao === "breve").length, alem_do_prazo: ls.filter(l => l.parada.alem_do_prazo).length });
+    breves: ls.filter(l => l.parada.situacao === "breve").length });
   const concluidas = [
     { contrato_id: reg.obra, obra: "Ponte Ni", medicao_id: reg.medicao, titulo: "8ª Medição", recebida_em: dataEm(hojeDaProva(), -8) },
     { contrato_id: reg.obra, obra: "Rodovia Csi", medicao_id: reg.medicao + 500, titulo: "15ª Medição", recebida_em: dataEm(hojeDaProva(), -2) },
@@ -936,70 +947,96 @@ export const cabecalhoDeNomeLongo = cabecalho => ({
 export const LOGIN_RECUSADO = { detail: "E-mail ou senha inválidos, ou usuário bloqueado" };
 export const LOGIN_NO_LIMITE = { detail: "Muitas tentativas de entrar a partir deste computador. Tente de novo em alguns minutos." };
 
-// ---- A receber (#816): o em aberto nota a nota com o que o cadastro de exemplo nao tem. Quatro contratantes com
-// linhas (um de nome comprido e sem pagina, sem orgao no cadastro) e um sem nada em aberto, que fica na fileira com
-// zero; valores de nove e dez digitos; tempo parado em cada leitura (alem do prazo do orgao, dentro dele, sem prazo,
-// protocolo de hoje), o repasse sem baixa, a paga em parte, a medicao sem nota e a nota sem protocolo; a' parte, duas
-// notas sem medicao e o em aberto antigo. O subtotal, o total e o de cada ano sao somados aqui como o servidor soma,
-// para a tela receber numeros que fecham. `vazio`: nada em aberto (a fileira so' com zeros); `trava`: o total a
-// receber nao liberado. Tudo inventado.
+// ---- Em aberto do Financeiro (docs/adr/0023): o em aberto nota a nota com o que o cadastro de exemplo nao tem. Quatro
+// contratantes com linhas (um de nome comprido e sem pagina, sem orgao no cadastro) e um sem nada em aberto, que fica
+// so' pela chave no endereco; valores de nove e dez digitos; os dias uteis desde o primeiro protocolo (a reapresentada
+// com o selo Rev., a de protocolo de hoje), o repasse sem baixa, a paga em parte, a medicao sem nota e a nota sem
+// protocolo; a' parte, duas notas sem medicao, uma com o par sugerido, e o em aberto de competencia anterior. O
+// subtotal, o total e o de cada ano sao somados aqui como o servidor soma, para a tela receber numeros que fecham.
+// `vazio`: nada em aberto; `trava`: o total a receber nao liberado; `soAParte`: nada vinculado, so' o que fica a'
+// parte; `muitos`: mais de sete contratantes (o filtro vira seletor); `rmAtrasado`: as baixas do RM lidas ha' dias.
+// Nenhum prazo do orgao nem data esperada (decisao do dono de 03/12/2026). Tudo inventado.
 const AR_ANOS = ["2025", "2026"];
-const arParada = (desde, dias, situacao, esperada = null, prazo = null, revisao = null) => ({
-  desde, dias_uteis: dias, hoje: dias === 0, situacao, prazo_orgao_dias: prazo, esperada, alem_do_prazo: situacao === "critico", revisao });
-const arGrupo = (contratante, chave, prazo, linhas = [], extra = {}) => {
+const arParada = (desde, dias, revisao = null) => ({ desde, dias_uteis: dias, hoje: dias === 0, situacao: "andamento", revisao });
+const arVazia = () => ({ notas_sem_medicao: [], notas_sem_medicao_centavos: 0, anteriores: [], anteriores_centavos: 0, sem_atualizacao: null, pares: [] });
+const arGrupo = (contratante, chave, linhas = [], aParte = {}) => {
   const por_ano = Object.fromEntries(AR_ANOS.map(a => [a, linhas.filter(l => l.competencia.startsWith(a)).reduce((t, l) => t + l.valor_centavos, 0)]));
-  const soltas = extra.notas_sem_medicao ?? [];
-  return { contratante, chave, prazo_orgao_dias: prazo, quantidade: linhas.length, em_aberto_centavos: linhas.reduce((t, l) => t + l.valor_centavos, 0),
-    por_ano, alem_do_prazo: linhas.filter(l => l.parada?.alem_do_prazo).length, linhas, notas_sem_medicao: soltas,
-    notas_sem_medicao_centavos: soltas.reduce((t, n) => t + n.valor_centavos, 0), anteriores: { quantidade: 0, valor_centavos: 0 }, ...extra };
+  const a_parte = { ...arVazia(), ...aParte };
+  a_parte.notas_sem_medicao_centavos = a_parte.notas_sem_medicao.reduce((t, n) => t + n.valor_centavos, 0);
+  a_parte.anteriores_centavos = a_parte.anteriores.reduce((t, n) => t + n.valor_centavos, 0);
+  return { contratante, chave, quantidade: linhas.length, em_aberto_centavos: linhas.reduce((t, l) => t + l.valor_centavos, 0), por_ano, linhas, a_parte };
 };
-export const aReceberComNotas = ({ vazio = false, trava = false } = {}) => reg => {
-  if (trava) return { anos: AR_ANOS, total_a_receber_liberado: false };
+export const aReceberComNotas = ({ vazio = false, trava = false, soAParte = false, muitos = false, rmAtrasado = false } = {}) => reg => {
+  const hoje = dataEm(hojeDaProva());
+  const baixas_rm = { lidas_em: rmAtrasado ? `${dataEm(hojeDaProva(), -4)}T07:40` : `${hoje}T08:10`, atrasadas: rmAtrasado };
+  if (trava) return { anos: AR_ANOS, hoje, baixas_rm, obra: null, total_a_receber_liberado: false };
   let id = 9800;
   const l = (obra, competencia, protocolo, valor, parada, extra = {}) => {
     id += 1;
-    return { tipo_aberto: "nota", nota_id: id, numero: String(41000 + id), valor_centavos: valor, paga_em_parte: false, contrato_id: reg.obra,
-      obra, medicao_id: id === 9801 ? reg.medicao : id, medicao_numero: 3 + (id % 20), tipo: "execucao", competencia, protocolo_em: protocolo,
-      emitida_em: null, parada, orgao_pagou_em: null, ...extra };
+    return { tipo_aberto: "nota", nota_id: id, numero: String(41000 + id), valor_centavos: valor, nota_valor_centavos: null, paga_em_parte: false,
+      sem_atualizacao_desde: null, contrato_id: reg.obra, obra, obra_numero: null, medicao_id: id === 9801 ? reg.medicao : id,
+      medicao_numero: 3 + (id % 20), tipo: "execucao", competencia, protocolo_em: protocolo, emitida_em: null,
+      processo: protocolo ? { tipo: id % 3 ? "processo" : "oficio", numero: id % 3 ? `2026/0${id - 9400}` : `0${id - 9400}/2026` } : null,
+      parada, orgao_pagou_em: null, ...extra };
   };
-  const hoje = dataEm(hojeDaProva());
-  const grupos = vazio ? [arGrupo("SINFRA", "sinfra", 52), arGrupo("SES-MT", "ses-mt", null)] : [
-    arGrupo("SINFRA", "sinfra", 52, [
-      l("Rodovia Alfa", "2026-05", "2026-06-10", 412_345_678_90, arParada("2026-06-10", 112, "critico", "2026-08-01", 52)),
-      // #914: reapresentada duas vezes: a data na linha e os dias sao do primeiro protocolo
-      l("Avenida Beta", "2026-07", "2026-08-04", 98_765_432_10, arParada("2026-08-04", 74, "critico", "2026-09-25", 52,
-        { primeiro_protocolo_em: "2026-08-04", reapresentacoes: 2, ultimo_envio_em: "2026-10-14" }), { paga_em_parte: true }),
-      l("Rodovia Alfa", "2026-08", "2026-09-15", 205_000_000_00, arParada("2026-09-15", 46, "andamento", "2026-11-06", 52), { tipo: "reajuste" }),
-      l("Ponte Gama", "2026-09", "2026-10-06", 31_250_000_01, arParada("2026-10-06", 31, "andamento", "2026-11-27", 52)),
-      l("Corredor Delta", "2026-09", "2026-10-20", 7_000_000_03, arParada("2026-10-20", 21, "andamento", "2026-12-11", 52),
-        { tipo_aberto: "sem_nota", nota_id: null, numero: null }),
-      l("Avenida Beta", "2026-10", hoje, 64_800_000_00, arParada(hoje, 0, "feito", null, 52)),
-    ]),
-    arGrupo("MTPAR", "mtpar", 38, [
-      l("Trevo Épsilon", "2025-11", "2025-12-15", 150_000_000_00, arParada("2025-12-15", 230, "critico", "2026-01-22", 38)),
-      l("Trevo Épsilon", "2026-08", "2026-09-01", 55_555_555_55, arParada("2026-09-01", 55, "andamento", "2026-10-09", 38)),
-      l("Viaduto Zeta", "2026-09", "2026-10-02", 12_000_000_00, null, { tipo_aberto: "repasse", orgao_pagou_em: "2026-11-03" }),
-    ]),
-    arGrupo("Pref. Várzea Grande", "pref-vg", null, [
-      l("Escola Eta", "2026-09", null, 3_333_333_33, arParada("2026-10-14", 25, "andamento"), { emitida_em: "2026-10-14" }),
-    ], { notas_sem_medicao: [{ nota_id: 9890, numero: "41990", contrato_id: reg.obra, obra: "Escola Eta", emissao: "2026-07-01",
-      valor_centavos: 1_777_777_77, paga_em_parte: false, ligada_a_medicao_nao_enviada: false }], anteriores: { quantidade: 2, valor_centavos: 4_000_000_00 } }),
-    arGrupo("Secretaria Municipal de Infraestrutura e Obras de Exemplo do Norte", null, null, [
-      l("Requalificação urbana do corredor central, trecho do terminal ao distrito industrial, lote 3", "2026-06", "2026-07-08", 23_456_789_01,
-        arParada("2026-07-08", 94, "andamento")),
-    ], { notas_sem_medicao: [{ nota_id: 9891, numero: "41991", contrato_id: reg.obra, obra: "Requalificação urbana do corredor central",
-      emissao: null, valor_centavos: 890_000_00, paga_em_parte: true, ligada_a_medicao_nao_enviada: true }] }),
-    arGrupo("SES-MT", "ses-mt", null),
-  ];
-  const lista = grupos.sort((a, b) => b.em_aberto_centavos - a.em_aberto_centavos || porNome(a.contratante, b.contratante));
+  const solta = (nota_id, obra, emissao, valor, extra = {}) => ({ nota_id, numero: String(41000 + nota_id - 9800), contrato_id: reg.obra, obra,
+    obra_numero: null, emissao, valor_centavos: valor, paga_em_parte: false, ligada_a_medicao_nao_enviada: false, ...extra });
+  const semNota = l("Corredor Delta", "2026-09", "2026-10-20", 7_000_000_03, arParada("2026-10-20", 21), { tipo_aberto: "sem_nota", nota_id: null, numero: null });
+  const sinfraAParte = { notas_sem_medicao: [solta(9892, "Corredor Delta", "2026-10-18", 7_000_000_03)],
+    pares: [{ nota_id: 9892, nota_numero: "41092", contrato_id: reg.obra, obra: "Corredor Delta", obra_numero: null, medicao_id: semNota.medicao_id,
+      medicao_numero: semNota.medicao_numero, tipo: "execucao", competencia: semNota.competencia }] };
+  const vgAParte = { notas_sem_medicao: [solta(9890, "Escola Eta", "2026-07-01", 1_777_777_77)],
+    anteriores: [l("Escola Eta", "2024-11", "2024-12-10", 2_500_000_00, arParada("2024-12-10", 480)),
+      l("Escola Eta", "2024-12", "2025-01-14", 1_500_000_00, arParada("2025-01-14", 460), { tipo_aberto: "sem_nota", nota_id: null, numero: null })] };
+  const longoAParte = { notas_sem_medicao: [solta(9891, "Requalificação urbana do corredor central", null, 890_000_00,
+    { paga_em_parte: true, ligada_a_medicao_nao_enviada: true })] };
+  let grupos;
+  if (vazio) grupos = [arGrupo("SINFRA", "sinfra")];
+  else if (soAParte) grupos = [arGrupo("SINFRA", "sinfra", [], sinfraAParte), arGrupo("Pref. Várzea Grande", "pref-vg", [], vgAParte)];
+  else {
+    grupos = [
+      arGrupo("SINFRA", "sinfra", [
+        l("Rodovia Alfa", "2026-05", "2026-06-10", 412_345_678_90, arParada("2026-06-10", 112)),
+        // #914: reapresentada duas vezes: a data na linha e os dias sao do primeiro protocolo
+        l("Avenida Beta", "2026-07", "2026-08-04", 98_765_432_10, arParada("2026-08-04", 74,
+          { primeiro_protocolo_em: "2026-08-04", reapresentacoes: 2, ultimo_envio_em: "2026-10-14" }),
+          { paga_em_parte: true, nota_valor_centavos: 120_000_000_00 }),
+        l("Rodovia Alfa", "2026-08", "2026-09-15", 205_000_000_00, arParada("2026-09-15", 46), { tipo: "reajuste" }),
+        l("Ponte Gama", "2026-09", "2026-10-06", 31_250_000_01, arParada("2026-10-06", 31)),
+        semNota,
+        l("Avenida Beta", "2026-10", hoje, 64_800_000_00, arParada(hoje, 0)),
+      ], sinfraAParte),
+      arGrupo("MTPAR", "mtpar", [
+        l("Trevo Épsilon", "2025-11", "2025-12-15", 150_000_000_00, arParada("2025-12-15", 230)),
+        l("Trevo Épsilon", "2026-08", "2026-09-01", 55_555_555_55, arParada("2026-09-01", 55)),
+        l("Viaduto Zeta", "2026-09", "2026-10-02", 12_000_000_00, null, { tipo_aberto: "repasse", orgao_pagou_em: "2026-11-03" }),
+      ]),
+      arGrupo("Pref. Várzea Grande", "pref-vg", [
+        l("Escola Eta", "2026-09", null, 3_333_333_33, arParada("2026-10-14", 25), { emitida_em: "2026-10-14" }),
+      ], vgAParte),
+      arGrupo("Secretaria Municipal de Infraestrutura e Obras de Exemplo do Norte", null, [
+        l("Requalificação urbana do corredor central, trecho do terminal ao distrito industrial, lote 3", "2026-06", "2026-07-08", 23_456_789_01,
+          arParada("2026-07-08", 94)),
+      ], longoAParte),
+    ];
+    if (muitos) {
+      for (const [nome, chave] of [["SES-MT", "ses-mt"], ["DETRAN-MT", "detran-mt"], ["Pref. Cuiabá", "pref-cuiaba"], ["Pref. Sinop", "pref-sinop"],
+        ["Pref. Rondonópolis", "pref-roo"]]) {
+        grupos.push(arGrupo(nome, chave, [l("Obra de Exemplo", "2026-09", "2026-10-01", 1_000_000_00 + id, arParada("2026-10-01", 32))]));
+      }
+    }
+  }
+  // a ordem do servidor (`a_receber.a_receber`): o grupo sem orgao no cadastro no fim, depois o maior em aberto
+  const lista = grupos.sort((a, b) => Number(a.chave === null) - Number(b.chave === null)
+    || b.em_aberto_centavos - a.em_aberto_centavos || porNome(a.contratante, b.contratante));
   const soma = k => lista.reduce((t, g) => t + g[k], 0);
-  return { anos: AR_ANOS, total_a_receber_liberado: true, em_aberto_centavos: soma("em_aberto_centavos"),
+  const juntar = k => lista.flatMap(g => g.a_parte[k]);
+  const a_parte = { ...arVazia(), notas_sem_medicao: juntar("notas_sem_medicao"), anteriores: juntar("anteriores"), pares: juntar("pares") };
+  a_parte.notas_sem_medicao_centavos = lista.reduce((t, g) => t + g.a_parte.notas_sem_medicao_centavos, 0);
+  a_parte.anteriores_centavos = lista.reduce((t, g) => t + g.a_parte.anteriores_centavos, 0);
+  return { anos: AR_ANOS, hoje, baixas_rm, obra: null, total_a_receber_liberado: true, em_aberto_centavos: soma("em_aberto_centavos"),
     por_ano: Object.fromEntries(AR_ANOS.map(a => [a, lista.reduce((t, g) => t + g.por_ano[a], 0)])), quantidade: soma("quantidade"),
-    alem_do_prazo: soma("alem_do_prazo"), notas_sem_medicao_centavos: soma("notas_sem_medicao_centavos"),
-    notas_sem_medicao: lista.flatMap(g => g.notas_sem_medicao).sort((a, b) => (a.emissao ?? "9999").localeCompare(b.emissao ?? "9999")),
-    anteriores: { quantidade: lista.reduce((t, g) => t + g.anteriores.quantidade, 0),
-      valor_centavos: lista.reduce((t, g) => t + g.anteriores.valor_centavos, 0) },
-    contratantes: lista };
+    a_parte, contratantes: lista };
 };
 
 // ---- Documentos em tres paginas (#820): o painel sem empresa, sem obra e sem nada a renovar (cada pagina mostra o
@@ -1044,8 +1081,6 @@ const OUTROS_DA_CARTEIRA = "(mtpar|pref-cuiaba|ses-mt)";
 export const ABAS_DA_CARTEIRA = [
   { caminho: new RegExp(`^/api/contratantes/${OUTROS_DA_CARTEIRA}/medicoes$`), corpo: () => ({ hoje: dataEm(hojeDaProva()), mes: competenciaHa(1),
     limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 }, grupos: [], concluidas: [], sem_medicao: [], quantidade: 0 }) },
-  { caminho: new RegExp(`^/api/contratantes/${OUTROS_DA_CARTEIRA}/a-receber$`),
-    corpo: { anos: AR_ANOS, total_a_receber_liberado: true, contratante: null, quantidade: 0 } },
   { caminho: new RegExp(`^/api/contratantes/${OUTROS_DA_CARTEIRA}/siga$`), corpo: { lido_em: null, limites: { dias_atencao: 5, dias_critico: 10 },
     robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] }, processos: [], quantidade: 0, sem_obra: 0 } },
 ];
@@ -1058,16 +1093,6 @@ export const medicoesDoContratante = (resposta, reg) => {
   const sem_medicao = f.sem_medicao.filter(daSinfra);
   return { hoje: resposta.hoje, mes: resposta.mes, limites: resposta.limites, grupos, concluidas: f.concluidas, sem_medicao,
     quantidade: grupos.reduce((t, g) => t + g.linhas.length, 0) + f.concluidas.length };
-};
-
-/** Em aberto: o grupo de um contratante na pagina Em aberto simulada (`aReceberComNotas`). `de`: a chave do grupo
- *  tirado de la'; `como`: o nome e a chave com que ele vem (o contratante da carteira simulada que a pagina abre). */
-export const aReceberDoContratante = ({ trava = false, de = "sinfra", como = null } = {}) => reg => {
-  const r = aReceberComNotas({ trava })(reg);
-  if (trava) return r;
-  const g = r.contratantes.find(x => x.chave === de);
-  const grupo = como ? { ...g, contratante: como[0], chave: como[1] } : g;
-  return { anos: r.anos, total_a_receber_liberado: true, contratante: grupo, quantidade: grupo.quantidade };
 };
 
 /** Processos no SIGA: os vivos da SINFRA no SIGA simulado, do mais parado para o menos, com o "nao lido" deles. */
@@ -1130,6 +1155,28 @@ export const SIGA_ENCERRAMENTO = painelDoSiga(PROCESSOS_DO_ENCERRAMENTO);
 // a medicao da prova com o processo do SIGA arquivado (o pleito): a pendencia do protocolo novo no alto da pagina
 export const medicaoComProtocoloNovo = (medicoes, reg) => medicoes.map(m => (m.id === reg.medicao
   ? { ...m, siga_protocolo_novo: true } : m));
+
+// ---- A pagina do processo do SIGA (04/12/2026): GET /api/siga/processos/:id de um processo do SIGA simulado, com a
+// medicao vinculada (passo, de quem e' a vez e a acao pendente), as movimentacoes novas da ultima leitura e a
+// pendencia do protocolo novo. `medicao` muda a medicao; `extra`, o processo. Obras, numeros e pessoas inventados.
+const PROCESSOS_DA_PAGINA = [...PROCESSOS_DO_ENCERRAMENTO];
+export const processoDoSiga = (id, { medicao = {}, extra = {}, painel = SIGA_ENCERRAMENTO } = {}) => {
+  const p = PROCESSOS_DA_PAGINA.find(x => x.id === id);
+  const medicoes = p.medicao_id ? [{ id: p.medicao_id, contrato_id: p.contrato_id, titulo: p.medicao_titulo, estado: "protocolada",
+    competencia: "2026-09", passo: 5, passo_nome: "Protocolo", com_quem: "orgao", acao: null, outros_processos: [], ...medicao }] : [];
+  const movimentacoes = p.movimentacoes.map((m, i) => (i === p.movimentacoes.length - 1 && p.hoje > 0 ? { ...m, nova: true } : m));
+  return {
+    processo: { ...p, link: p.link || `https://siga.exemplo.com.br/acompanhar?n=PROVA${p.id}`, movimentacoes, medicoes, novas: p.hoje, protocolo_novo_pendente: false, lido_em: painel.lido_em,
+      andou_na_ultima_leitura: p.hoje > 0, vinculo: p.medicao_id && !p.protocolo_id ? { por: "Pessoa de teste", em: "2026-10-02T10:00:00-04:00" } : null,
+      ...extra },
+    lido_em: painel.lido_em, atrasado: painel.atrasado, robo: painel.robo, pode_atualizar: painel.pode_atualizar, limites: painel.limites,
+  };
+};
+// as medicoes de uma obra para a janela de vincular: a proposta e outra que ja' tem processo
+export const MEDICOES_DA_OBRA_NO_SIGA = [
+  { id: 3, titulo: "9ª Medição", competencia: "2026-09", estado: "recebida", processos: [] },
+  { id: 4, titulo: "10ª Medição", competencia: "2026-10", estado: "planilha_enviada", processos: [{ id: 8, numero: "ORGAO-PRO-2026/00033" }] },
+];
 
 // ---- Licitacoes (#908): a Triagem e as Favoritas com o que o cadastro de exemplo nao tem (o banco da prova nunca
 // recebeu leitura do radar). Orgaos, editais, objetos, valores e pastas inventados; o CNPJ das chaves e' o ficticio de
@@ -1424,6 +1471,24 @@ const CONCLUIDAS_DO_PROTOTIPO = [
   ["074/2021", "Complexo Viário Parque Fi", "6ª medição", "SINFRA", 6, null, 22761055, 22761055, "04"],
 ];
 const tomNaLista = d => d === null ? null : d >= 20 ? "ruim" : d >= 10 ? "alerta" : "neutro";
+// O dia util `n` dias uteis antes de `hoje` (AAAA-MM-DD), sem sabado nem domingo: o `desde` da parada.
+const diaUtilAntes = (hoje, n) => {
+  const d = new Date(`${hoje}T12:00:00Z`);
+  for (let falta = n; falta > 0;) { d.setUTCDate(d.getUTCDate() - 1); if (d.getUTCDay() % 6) falta--; }
+  return d.toISOString().slice(0, 10);
+};
+// O SIGA das linhas do orgao, como no prototipo: a UNJUR sobrestada, a SUPE parada e lida em 28/11 (seis dias antes de
+// 04/12), a GCONT movimentada hoje e o Complexo Capa sem processo.
+const SIGA_DO_PROTOTIPO = {
+  "014/2023|18ª medição": () => ({ setor: "UNJUR", dias_sem_movimentacao: 23, sobrestado: true, lido_em: null, processo_id: 8812 }),
+  "082/2025|12ª medição": hoje => ({ setor: "SUPE", dias_sem_movimentacao: 11, sobrestado: false, processo_id: 9120,
+    lido_em: `${dataEm(Date.parse(`${hoje}T00:00:00Z`), -6)}T09:00:00-04:00` }),
+  "176/2025|17ª medição e reajuste": () => ({ setor: "GCONT", dias_sem_movimentacao: 0, sobrestado: false, lido_em: null, processo_id: 12204 }),
+};
+const sigaNaLista = (numero, medicao, hoje) => {
+  const s = SIGA_DO_PROTOTIPO[`${numero}|${medicao}`];
+  return s ? { sem_processo: false, link: null, situacao_tempo: null, ...s(hoje) } : { sem_processo: true };
+};
 function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, aprovado, dia, antes = 0], i, resposta, base) {
   const ha = pedido !== null && aprovado !== null;
   const noPasso = passo >= 1 && passo <= 5;
@@ -1434,7 +1499,10 @@ function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, 
     medicao, competencia: mesAntes(resposta.em_trabalho, antes), com_quem: QUEM_DO_PASSO[passo] ?? null,
     passo: { numero: passo, nome: noPasso ? PASSOS_DA_LISTA[passo - 1] : null, posicao: noPasso ? passo : null, total: 5 },
     passos: PASSOS_DA_LISTA.map((n, p) => ({ numero: p + 1, nome: n, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
-    parada: noPasso ? { dias_uteis: dias, desde: null, tom: tomNaLista(dias) } : null, acao: ATO_DO_PASSO[passo] ?? null,
+    parada: noPasso ? { dias_uteis: dias, desde: dias === null ? null : diaUtilAntes(resposta.hoje, dias), tom: tomNaLista(dias) } : null,
+    // o faturamento parado ha' 7 dias uteis ou mais ganha o "Anexar PDF da nota" (`limites.dias_anexar_nota`)
+    acao: passo === 4 ? (dias >= 7 ? "anexar_nota" : null) : ATO_DO_PASSO[passo] ?? null,
+    siga: QUEM_DO_PASSO[passo] === "orgao" ? sigaNaLista(numero, medicao, resposta.hoje) : null,
     nota_enviada_em: dia ? `${resposta.hoje.slice(0, 7)}-${dia}` : null,
     pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
     abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null };

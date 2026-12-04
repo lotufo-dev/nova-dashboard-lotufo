@@ -73,10 +73,10 @@ def test_envia_o_arquivo_inteiro_como_anexo_da_conta_configurada(ambiente):
     assert copia_dono_envio.enviar_nova(conn, arq) == _ok(1)
     [m] = _enviados(tmp)
     assert m["remetente"] == DONO and m["para"] == [PARA] and m["copia"] == []
-    assert m["assunto"] == "Dashboard Lotufo: cópia cifrada de 05/11/2026"
+    assert m["assunto"] == "Dashboard Lotufo: cópia de segurança por e-mail de 05/11/2026"
     assert m["anexos"] == [{"nome": arq.name, "tamanho": 2500, "sha256": sha}]
     assert sha in m["corpo"] and "05/11/2026" in m["corpo"] and "2.500 bytes" in m["corpo"]
-    assert "Abre só com a chave do dono; instruções no runbook, seção Cópia do dono" in m["corpo"]
+    assert "Abre só com a chave do dono; instruções no runbook, seção Cópia de segurança por e-mail" in m["corpo"]
     assert conn.execute("SELECT tipo FROM envios").fetchall()[0][0] == "copia_dono"
     linha = conn.execute("SELECT * FROM copia_dono_envios").fetchone()
     assert (linha["arquivo"], linha["sha256"], linha["rodada"], linha["parte"], linha["partes"]) == \
@@ -93,7 +93,7 @@ def test_arquivo_acima_do_teto_vai_em_partes_com_o_sha256_do_inteiro(ambiente, m
     sha = hashlib.sha256(dados).hexdigest()
     assert copia_dono_envio.enviar_nova(conn, arq) == _ok(3)
     msgs = _enviados(tmp)
-    assert [m["assunto"] for m in msgs] == [f"Dashboard Lotufo: cópia cifrada de 05/11/2026 (parte {n} de 3)"
+    assert [m["assunto"] for m in msgs] == [f"Dashboard Lotufo: cópia de segurança por e-mail de 05/11/2026 (parte {n} de 3)"
                                             for n in (1, 2, 3)]
     pedacos = [dados[0:1000], dados[1000:2000], dados[2000:]]
     for n, (m, pedaco) in enumerate(zip(msgs, pedacos), start=1):
@@ -139,7 +139,7 @@ def test_reenviar_manda_de_novo_a_copia_mais_recente_e_fica_na_auditoria(ambient
 
 def test_reenviar_sem_copia_gerada_recusa(ambiente):
     conn, tmp = ambiente
-    with pytest.raises(ValueError, match="Nenhuma cópia do dono gerada"):
+    with pytest.raises(ValueError, match="Nenhuma cópia de segurança por e-mail gerada"):
         copia_dono_envio.reenviar(conn, tmp / "dados" / "backups", _admin(conn))
     assert _enviados(tmp) == []
 
@@ -153,7 +153,7 @@ def test_sem_copia_dono_no_cadastro_nada_sai_e_fica_no_log(ambiente, caplog):
     assert _enviados(tmp) == [] and conn.execute("SELECT COUNT(*) FROM copia_dono_envios").fetchone()[0] == 0
     assert "copia_dono" in caplog.text
     erro = backup.ESTADO["ultimo_envio_copia_dono_erro"]
-    assert "Configure o destinatário da cópia do dono no cadastro" in erro
+    assert "Configure o destinatário da cópia de segurança por e-mail no cadastro" in erro
     _sem_codigo_interno(erro)
 
 
@@ -198,7 +198,7 @@ def test_sem_enviada_por_no_cadastro_a_saude_diz_o_que_configurar(ambiente):
     assert copia_dono_envio.enviar_nova(conn, _copia(tmp)) == NADA
     assert _enviados(tmp) == []
     erro = backup.ESTADO["ultimo_envio_copia_dono_erro"]
-    assert "Configure quem envia a cópia do dono no cadastro" in erro
+    assert "Configure quem envia a cópia de segurança por e-mail no cadastro" in erro
     _sem_codigo_interno(erro)
 
 
@@ -487,7 +487,7 @@ def test_botao_reenviar_manda_a_copia(api, tmp_path):
 
 def test_botao_reenviar_sem_copia_ou_sem_cadastro_responde_o_motivo(api, tmp_path):
     r = api.post("/api/admin/copia-dono/reenviar")
-    assert r.status_code == 409 and "Nenhuma cópia do dono gerada" in r.json()["detail"]
+    assert r.status_code == 409 and "Nenhuma cópia de segurança por e-mail gerada" in r.json()["detail"]
     _copia_na_pasta()
     conn = db.get_conn()
     conn.execute("DELETE FROM cadastro_geral WHERE chave='copia_dono'")
@@ -651,7 +651,9 @@ def test_saude_oferece_a_liberacao_da_reserva_presa_de_copia_anterior(api, tmp_p
     d = s["copia_dono_presa"]
     assert (d["codigo"], d["tabela"], d["id"], d["parte"], d["partes"]) == (
         "ENVIO_RESERVADO", "copia_dono_envios", rid, 2, 3)
-    assert d["assunto"] == "Dashboard Lotufo: cópia cifrada de 29/10/2026 (parte 2 de 3)"
+    assert d["assunto"] == "Dashboard Lotufo: cópia de segurança por e-mail de 29/10/2026 (parte 2 de 3)"
+    # a parte presa de uma rodada de antes da troca de nome saiu com o assunto antigo: os dois vao para a procura
+    assert d["assunto_antigo"] == "Dashboard Lotufo: cópia cifrada de 29/10/2026 (parte 2 de 3)"
     assert d["liberavel_a_partir_de"] and d["reservado_por_nome"]
     r = api.post("/api/envios/liberar", json={"tabela": "copia_dono_envios", "id": rid,
                                               "justificativa": "conferi os Enviados e não saiu", "conferi_enviados": True})
@@ -688,7 +690,7 @@ def test_reenviar_com_reserva_presa_da_mesma_copia_diz_a_parte(api, monkeypatch)
     assert r.status_code == 409
     d = r.json()["detail"]
     assert (d["codigo"], d["id"], d["parte"], d["partes"], d["assunto"]) == (
-        "ENVIO_RESERVADO", rid, 3, 4, "Dashboard Lotufo: cópia cifrada de 05/11/2026 (parte 3 de 4)")
+        "ENVIO_RESERVADO", rid, 3, 4, "Dashboard Lotufo: cópia de segurança por e-mail de 05/11/2026 (parte 3 de 4)")
 
 
 class CorreioQueDemora:

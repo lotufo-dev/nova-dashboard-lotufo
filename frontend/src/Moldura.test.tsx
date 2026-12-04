@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Usuario } from "./Login";
 import Moldura, { iniciais } from "./Moldura";
-import { abasDe, itemAceso } from "./menuMoldura";
+import { abasDe, itemAceso, paraDoItem } from "./menuMoldura";
 import { useRascunho } from "./rascunho";
 import type { Rota } from "./rota";
 
@@ -350,10 +350,10 @@ describe("menu da moldura", () => {
 
   it("cada rota acende o item da area dela; Avisos, Ancoras e Minha conta nao acendem nada", () => {
     expect(itemAceso({ tela: "obra", id: 7, aba: "ficha" })).toBe("obras");
-    expect(itemAceso({ tela: "resumo-medicoes" })).toBe("medicoes");
+    expect(itemAceso({ tela: "medicoes", aba: "12-meses" })).toBe("medicoes");
     expect(itemAceso({ tela: "notas-envio", id: 3 })).toBe("medicoes");
     expect(itemAceso({ tela: "documentos", pagina: "garantias" })).toBe("documentos");
-    expect(itemAceso({ tela: "fechamento" })).toBe("financeiro");
+    expect(itemAceso({ tela: "financeiro", aba: "fechamento" })).toBe("financeiro");
     expect(itemAceso({ tela: "licitacoes-fontes" })).toBe("licitacoes");
     expect(itemAceso({ tela: "admin" })).toBe("administracao");
     expect(itemAceso({ tela: "avisos" })).toBeNull();
@@ -362,10 +362,13 @@ describe("menu da moldura", () => {
   });
 
   it("as abas provisorias da pagina antiga: a area com varias paginas, com a aba acesa", () => {
-    expect(abasDe({ tela: "medicoes", aba: "quadro" })).toMatchObject({ acesa: "medicoes-quadro" });
-    expect(abasDe({ tela: "medicoes", aba: "quadro" })!.abas.map(a => a.rotulo)).toEqual(["Fila", "Quadro do mês", "Resumo das medições"]);
+    // Medicoes tem as tres vistas como abas da propria pagina, no kit (#925): sem abas provisorias
+    expect(abasDe({ tela: "medicoes", aba: "mes" })).toBeNull();
+    expect(paraDoItem("medicoes", "diretoria")).toEqual({ tela: "medicoes", aba: "mes" });
+    expect(paraDoItem("medicoes", "engenharia")).toEqual({ tela: "medicoes" });
     expect(abasDe({ tela: "documentos" })).toMatchObject({ acesa: "certidoes" });
-    expect(abasDe({ tela: "fechamento" })!.abas.map(a => a.rotulo)).toEqual(["Em aberto", "Fechamento"]);
+    // o Financeiro (docs/adr/0023) tem as abas Em aberto e Fechamento dentro da pagina, no kit: sem a fileira provisoria
+    expect(abasDe({ tela: "financeiro" })).toBeNull();
     // a area de uma pagina so' e o objeto dentro da area nao tem abas
     expect(abasDe({ tela: "obras" })).toBeNull();
     expect(abasDe({ tela: "documentos-empresa", id: 2 })).toBeNull();

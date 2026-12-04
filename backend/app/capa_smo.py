@@ -95,6 +95,13 @@ def _folga_cota(conn, contrato_id: int, bp: int | None) -> int:
     return n // 2
 
 
+def _lado(campo: str, formato: str, na_capa, no_cadastro) -> dict:
+    """O lado a lado da divergencia, para a tabela "Capa do boletim diferente do cadastro" (Administracao > Cadastro):
+    o campo, o que a capa diz e o que o cadastro (ou a soma das medicoes) diz; `formato` e' "data" (AAAA-MM-DD) ou
+    "dinheiro" (centavos). A `mensagem` continua a frase inteira, para o aviso."""
+    return {"campo": campo, "formato": formato, "na_capa": na_capa, "no_cadastro": no_cadastro}
+
+
 def _contrato(conn, capa: dict) -> list[dict]:
     """Prazos, valor aditivo e valor do contrato da capa contra o cadastro."""
     cid = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (capa["medicao_id"],)).fetchone()[0]
@@ -104,7 +111,7 @@ def _contrato(conn, capa: dict) -> list[dict]:
                                    ("vigencia_fim", "vigencia_fim_vigente", "Fim da vigência")):
         lido, cadastro = capa[campo], (v[vigente] or "")[:10] or None
         if lido and lido != cadastro:
-            out.append({"tipo": "capa_prazo_divergente", "valor_centavos": None,
+            out.append({"tipo": "capa_prazo_divergente", "valor_centavos": None, **_lado(rotulo, "data", lido, cadastro),
                         "mensagem": f"{rotulo}: capa do SMO diz {_data_br(lido)}, cadastro diz {_data_br(cadastro)}"})
     bp = v["percentual_direito_bp"]
     if capa["valor_aditivo_centavos"] is not None:
@@ -115,6 +122,7 @@ def _contrato(conn, capa: dict) -> list[dict]:
             frase = ("Capa do SMO cita instrumento que o cadastro não tem" if lido > cadastro
                      else "Cadastro tem aditivo que a capa do SMO não traz")
             out.append({"tipo": "capa_instrumento_ausente", "valor_centavos": lido - cadastro,
+                        **_lado("Valor aditivo", "dinheiro", lido, cadastro),
                         "mensagem": f"{frase}: valor aditivo de {format_brl(lido)} na capa, "
                                     f"{format_brl(cadastro)} no cadastro"})
     if capa["valor_contrato_centavos"] is not None:
@@ -122,6 +130,7 @@ def _contrato(conn, capa: dict) -> list[dict]:
         cadastro = v["valor_original_centavos"]
         if lido != cadastro:
             out.append({"tipo": "capa_valor_contrato_divergente", "valor_centavos": lido - cadastro,
+                        **_lado("Valor do contrato", "dinheiro", lido, cadastro),
                         "mensagem": f"Valor do contrato: capa do SMO diz {format_brl(lido)}, "
                                     f"cadastro diz {format_brl(cadastro)}"})
     return out
@@ -159,6 +168,7 @@ def _acumulado(conn, capa: dict) -> list[dict]:
         lido = capa[campo]
         if lido is not None and lido != soma:
             out.append({"tipo": "capa_acumulado_divergente", "valor_centavos": lido - soma,
+                        **_lado(f"Acumulado {rotulo}", "dinheiro", lido, soma),
                         "mensagem": f"Acumulado {rotulo} até a {capa['numero']}ª medição: capa do SMO diz "
                                     f"{format_brl(lido)}, soma das medições diz {format_brl(soma)}"})
     return out
@@ -179,6 +189,10 @@ def divergencias(conn, medicao_id: int, com_aceitas: bool = False) -> list[dict]
     return out + _acumulado(conn, capa)
 
 
+def _lado_de(d: dict) -> dict:
+    return {k: d[k] for k in ("campo", "formato", "na_capa", "no_cadastro")}
+
+
 def avisos(conn, hoje: datetime.date) -> list[dict]:
     """Os avisos das obras ativas: os do contrato pela capa mais recente, o acumulado pela capa vigente de cada
     medicao (a mesma capa em duas medicoes do mesmo numero, execucao e reajuste, avisa uma vez)."""
@@ -192,7 +206,7 @@ def avisos(conn, hoje: datetime.date) -> list[dict]:
             for d in _contrato(conn, recente):
                 out.append({**_av.aviso(d["tipo"], "acao", d["mensagem"], c["id"], nome,
                                         valor_centavos=d["valor_centavos"], destino=destino),
-                            "medicao_id": recente["medicao_id"]})
+                            "medicao_id": recente["medicao_id"], **_lado_de(d)})
         vistos = set()
         for m in conn.execute(f"SELECT * FROM medicoes WHERE contrato_id=? AND estado NOT IN ({','.join('?' * len(_FORA))}) "
                               "ORDER BY tipo, numero, id", (c["id"], *_FORA)).fetchall():
@@ -206,5 +220,5 @@ def avisos(conn, hoje: datetime.date) -> list[dict]:
                 vistos.add(chave)
                 out.append({**_av.aviso(d["tipo"], "acao", f"{titulo(dict(m))}: {d['mensagem']}", c["id"], nome,
                                         valor_centavos=d["valor_centavos"], destino=destino),
-                            "medicao_id": m["id"]})
+                            "medicao_id": m["id"], **_lado_de(d)})
     return out

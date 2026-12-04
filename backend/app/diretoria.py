@@ -149,7 +149,7 @@ def _mapa_contratos(conn) -> tuple[dict, dict, dict]:
 
 # Decisao do dono de 17/11/2026 (docs/adr/0006, "A receber antigo, a' parte"): pendencia de competencia anterior a este
 # ano fica fora do total das telas da diretoria e aparece a' parte. A UNICA definicao do ano: o Fechamento conta o "em
-# aberto anterior" pelo mesmo valor (`fechamento.ANOS` comeca nele), e o Inicio e a lista de Obras separam por ele.
+# aberto anterior" pelo mesmo valor (`fechamento.anos` comeca nele), e o Inicio e a lista de Obras separam por ele.
 ANO_INICIAL = "2025"
 DIAS_SEM_ATUALIZACAO = 2    # nota que o RM nao informa ha' mais que isto, contado da ultima nota que ele informou
 

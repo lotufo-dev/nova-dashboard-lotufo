@@ -362,6 +362,43 @@ def test_capturar_recusa_lista_vazia_de_perfis_ou_de_telas():
         assert f"{opcao} veio vazio" in feito.stderr
 
 
+def test_lista_simulada_de_medicoes_segue_o_contrato_do_servidor():
+    """A fila de Medicoes simulada na prova (`listaDoPrototipo`) com o contrato de `fila_medicoes.lista`: a parada
+    com o `desde` (dias uteis antes de hoje), o "anexar_nota" no faturamento parado ha' 7 dias uteis ou mais e o SIGA
+    so' na linha do orgao, com as chaves de `siga_da_linha`."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("sem Node nesta máquina")
+    import json
+
+    from app import fila_medicoes
+    codigo = (f"const m = await import({json.dumps((RAIZ / 'scripts' / 'prova' / 'simulados.mjs').as_uri())});"
+              "console.log(JSON.stringify(m.listaDoPrototipo()({hoje: '2026-12-04', em_trabalho: '2026-11', obras: []})));")
+    feito = subprocess.run([node, "--input-type=module", "-e", codigo], capture_output=True, text=True, encoding="utf-8")
+    assert feito.returncode == 0, feito.stderr
+    resposta = json.loads(feito.stdout)
+    linhas = [x for g in resposta["grupos"] for x in g["linhas"]]
+    paradas = [x for x in linhas if x["parada"]]
+    assert paradas and all(x["parada"]["desde"] for x in paradas)
+    delta = next(x for x in linhas if x["obra"] == "082/2025 · Rodovia Delta")
+    assert delta["parada"]["desde"] == "2026-11-18"                     # 12 dias uteis antes de 04/12, sem fim de semana
+    for x in linhas:
+        if x["com_quem"] == "faturamento":
+            assert x["acao"] == ("anexar_nota" if x["parada"]["dias_uteis"] >= fila_medicoes.DIAS_ANEXAR_NOTA else None)
+    assert any(x["acao"] == "anexar_nota" for x in linhas)
+    com_processo = set(fila_medicoes.siga_da_linha({1: {k: None for k in (
+        "processo_id", "setor", "link", "dias_sem_movimentacao", "sobrestado", "lido_em", "situacao_tempo", "ultima_em")}},
+        [1]))
+    for x in linhas:
+        if x["com_quem"] != "orgao":
+            assert x["siga"] is None
+        elif not x["siga"]["sem_processo"]:
+            assert set(x["siga"]) == com_processo
+    setores = {x["siga"].get("setor") for x in linhas if x["com_quem"] == "orgao"}
+    assert setores == {"UNJUR", "SUPE", "GCONT", None}                  # o Complexo Capa sem processo
+    assert all(x["siga"] is None for x in resposta["concluidas"])
+
+
 def test_cadastro_faltando_ou_inexistente_recusa(repo):
     _, fora = repo
     with pytest.raises(comum.Recusa, match="DASH_CADASTRO_DIR não definida"):

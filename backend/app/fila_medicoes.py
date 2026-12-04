@@ -21,16 +21,16 @@ a planilha gerada, o envio da planilha/carta, o boletim, o espelho vigente, o e-
 nota, o PRIMEIRO protocolo), nunca da competencia nem do lancamento. Em DIAS UTEIS, pela conta que o sistema ja' tem
 (`feriados.dias_uteis_entre`: o dia do evento conta, hoje nao). A situacao e' a da familia "tempo parado"
 (docs/identidade-visual.md), com os limites do SIGA (`siga.DIAS_ATENCAO` e `siga.DIAS_ACAO`): o evento de hoje e'
-feito; ate' 4 dias uteis, em andamento; de 5 a 9, vence em breve; 10 ou mais, critico. No Pagamento a regua e' outra,
-porque esperar o orgao dentro do prazo dele nao e' alerta: critico so' depois da data esperada do recebimento
-(`diretoria.esperada`: o primeiro protocolo + o prazo do orgao, docs/adr/0007, o mesmo "Atrasado" do Inicio); antes
-dela, ou sem prazo do orgao, em andamento. Sem marco, nao ha' dias nem situacao.
+feito; ate' 4 dias uteis, em andamento; de 5 a 9, vence em breve; 10 ou mais, critico. No Pagamento a espera e' do
+orgao e nao vira alerta em dia nenhum (decisao do dono de 03/12/2026: sem atraso, sem prazo do orgao e sem data
+esperada em tela nenhuma): o protocolo de hoje e' feito, o resto em andamento, so' com os dias uteis desde o PRIMEIRO
+protocolo. Sem marco, nao ha' dias nem situacao.
 
-MEDICAO REAPRESENTADA (issue #914, decisao do dono de 26/11/2026): a nota protocolada mais de uma vez conta os dias, o
-atraso e a data esperada do PRIMEIRO protocolo, como a pagina Em aberto, o Inicio e o Fechamento. No Pagamento o
+MEDICAO REAPRESENTADA (issue #914, decisao do dono de 26/11/2026): a nota protocolada mais de uma vez conta os dias do
+PRIMEIRO protocolo, como o Financeiro, o Inicio e o Fechamento. No Pagamento o
 `parada` leva a `revisao` (`medicoes.revisoes_do_protocolo`: o primeiro protocolo, quantas vezes foi reapresentada e o
 ultimo envio), nula na de protocolo unico; o ultimo envio e' informacao, nao conta. Toda tela que mostra o tempo
-parado (esta fila, o Resumo das medicoes e a pagina Em aberto) mostra a revisao com ele.
+parado (esta fila, o Resumo das medicoes e o Em aberto do Financeiro) mostra a revisao com ele.
 
 DIFERENCA aprovado x pedido: a conta e' a do Fechamento (`fechamento.aprovado_contra_o_pedido`: so' a medicao com os
 dois valores gravados, a partir do boletim; o corte soma so' o aprovado abaixo do pedido; ate' R$ 0,05 e' igual) e o
@@ -47,7 +47,7 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
 
     {"hoje": "AAAA-MM-DD", "em_trabalho": "AAAA-MM",
      "obras": [...],                  # as de `medicoes.resumo`, para a janela "Iniciar" (na competencia em trabalho)
-     "limites": {"dias_alerta": 10, "dias_ruim": 20},
+     "limites": {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7},
      "numeros": {"abertas": n, "com": {"lotufo": n, "faturamento": n, "orgao": n}, "concluidas": n},
      "grupos": [{"com_quem": "lotufo" | "faturamento" | "orgao", "linhas": [linha, ...]}, ...],
      "concluidas": [linha, ...]}
@@ -60,8 +60,12 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
              "passos": [{"numero", "nome", "situacao": "feito" | "atual" | "futuro"}, ...],
              "parada": {"dias_uteis": n | None, "desde": "AAAA-MM-DD" | None, "tom": "neutro" | "alerta" | "ruim" | None} | None,
              "acao": "iniciar_medicao" | "enviar_planilha" | "registrar_boletim" | "gerar_espelho" | "enviar_espelho"
-                     | "enviar_nota" | None,
+                     | "anexar_nota" | "enviar_nota" | None,
+             "siga": None | {"sem_processo": True} | {"sem_processo": False, "processo_id", "setor", "link",
+                     "dias_sem_movimentacao", "sobrestado", "lido_em", "situacao_tempo"},   # so' na linha do orgao,
+                                                                            # e so' para quem tem `ver_siga`
              "nota_enviada_em": "AAAA-MM-DD" | None,
+             "ultima_competencia": "AAAA-MM" | None,   # so' na nao iniciada: a da ultima medicao da obra
              "pedido_centavos", "aprovado_centavos", "aprovado_com_pedido_centavos", "pedido_do_aprovado_centavos",
              "abaixo_do_pedido_centavos", "acima_do_pedido_centavos"}
 
@@ -79,6 +83,13 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
   obra sem o passo "Envio da nota", a emissao) no mes de hoje, esperando o pagamento ou recebidas; a medicao e o
   reajuste de mesmo numero numa linha so', da nota enviada mais recente para a mais antiga.
 - Pedido, aprovado e a diferenca sao os de `_comparar`, no valor cheio, como na fila.
+- A LINHA DO ORGAO leva o processo do SIGA ligado a ela (`siga.posicao_das_medicoes`, o mais parado entre as medicoes
+  da linha): setor, link, dias uteis sem movimentacao (com o criterio do SIGA, nao o da lista), sobrestado e quando
+  foi lido; sem processo vivo, `sem_processo`. A LINHA DO FATURAMENTO parada ha' `DIAS_ANEXAR_NOTA` dias uteis ou mais
+  ganha o ato "anexar_nota" (antes disso, nenhum: a vez e' do faturamento).
+- A MEDICAO COM BAIXA (`com_baixa`: so' a prevista, `medicoes.SQL_COM_BAIXA`, a regra da frente 1b) nao entra na lista nem
+  nas concluidas (a prevista nunca esta' em andamento), e a obra dela nao vira "nao iniciada" na competencia
+  (`baixas_na`). A que seguiu depois volta a contar.
 """
 import datetime
 
@@ -109,36 +120,27 @@ def acao(passo: int, estado: str) -> str | None:
     return _ACAO_DO_PASSO[passo]
 
 
-def _parada(desde: datetime.date | None, hoje: datetime.date, passo: int, esperada: datetime.date | None,
-            prazo_dias: int | None, revisao: dict | None = None) -> dict:
+def _parada(desde: datetime.date | None, hoje: datetime.date, passo: int, revisao: dict | None = None) -> dict:
     """Ha' quanto tempo a medicao esta' na situacao atual e a leitura disso (ver o cabecalho, "PARADA HA'"). `revisao`
     (a de `medicoes.revisoes_do_protocolo`) so' sai no Pagamento ("MEDICAO REAPRESENTADA")."""
-    alem = passo == PASSO_PAGAMENTO and esperada is not None and esperada < hoje
     dias = feriados.dias_uteis_entre(desde, hoje) if desde else None
     if desde is None:
-        situacao = "critico" if alem else None
+        situacao = None
     elif passo == PASSO_PAGAMENTO:
-        situacao = "critico" if alem else "feito" if desde >= hoje else "andamento"
+        situacao = "feito" if desde >= hoje else "andamento"
     elif desde >= hoje:
         situacao = "feito"
     else:
         situacao = "critico" if dias >= siga.DIAS_ACAO else "breve" if dias >= siga.DIAS_ATENCAO else "andamento"
     no_pagamento = passo == PASSO_PAGAMENTO
     return {"desde": desde.isoformat() if desde else None, "dias_uteis": dias, "hoje": bool(desde and desde >= hoje),
-            "situacao": situacao, "prazo_orgao_dias": prazo_dias if no_pagamento else None,
-            "esperada": esperada.isoformat() if no_pagamento and esperada else None, "alem_do_prazo": alem,
-            "revisao": revisao if no_pagamento else None}
+            "situacao": situacao, "revisao": revisao if no_pagamento else None}
 
 
-def _parada_da_linha(x: dict, ms: list[dict], hoje: datetime.date, prazos: dict) -> dict:
-    """O `parada` de uma linha de `medicoes.linhas_em_andamento` (`x`), com as medicoes dela (`ms`, as de
-    `diretoria._medicoes`) e os prazos de `diretoria.prazos_do_orgao`: o marco, o passo e a revisao sao os da linha; a
-    data esperada do recebimento (docs/adr/0007) e' a mais proxima entre as medicoes dela (no Pagamento o par so' esta'
-    junto com o mesmo primeiro protocolo, issue #914, entao e' a de cada uma)."""
-    esperadas = [e for e in (diretoria.esperada(i, prazos) for i in ms) if e]
+def _parada_da_linha(x: dict, hoje: datetime.date) -> dict:
+    """O `parada` de uma linha de `medicoes.linhas_em_andamento` (`x`): o marco, o passo e a revisao sao os da linha."""
     marco = datetime.date.fromisoformat(x["marco"]) if x["marco"] else None
-    return _parada(marco, hoje, x["passo"]["numero"], min(esperadas) if esperadas else None,
-                   prazos.get(diretoria._contratante(ms[0])), x.get("revisao"))
+    return _parada(marco, hoje, x["passo"]["numero"], x.get("revisao"))
 
 
 def paradas(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> dict[int, dict]:
@@ -147,12 +149,9 @@ def paradas(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> 
     (`resumo_medicoes.py`), para a mesma medicao nao sair critica numa tela e em andamento na outra. A medicao e o
     reajuste que a fila junta numa linha levam o mesmo `parada`. `obras` e' o de `medicoes._obras_com_contratante`,
     para quem ja' o leu."""
-    todas = diretoria._medicoes(conn)
-    de = {m["id"]: m for m in todas}
-    prazos = diretoria.prazos_do_orgao(todas, hoje)
     out: dict[int, dict] = {}
     for x in medicoes.linhas_em_andamento(conn, hoje, obras=obras):
-        parada = _parada_da_linha(x, [de[i] for i in x["medicao_ids"]], hoje, prazos)
+        parada = _parada_da_linha(x, hoje)
         out.update(dict.fromkeys(x["medicao_ids"], parada))
     return out
 
@@ -186,8 +185,7 @@ def _mais_parada(linha: dict) -> tuple:
 
 def _contagem(linhas: list[dict]) -> dict:
     situacoes = [x["parada"]["situacao"] for x in linhas]
-    return {"quantidade": len(linhas), "criticas": situacoes.count("critico"), "breves": situacoes.count("breve"),
-            "alem_do_prazo": sum(1 for x in linhas if x["parada"]["alem_do_prazo"])}
+    return {"quantidade": len(linhas), "criticas": situacoes.count("critico"), "breves": situacoes.count("breve")}
 
 
 def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_siga: bool = True,
@@ -202,7 +200,6 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
     todas = diretoria._medicoes(conn)
     de = {m["id"]: m for m in todas}
     passos_de = medicoes.passos_das_medicoes(conn)
-    prazos = diretoria.prazos_do_orgao(todas, hoje)
 
     def linha(x: dict) -> dict:
         ms = [de[i] for i in x["medicao_ids"]]
@@ -215,7 +212,7 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
                 "passo": {**x["passo"], "posicao": tem.index(n) + 1 if n in tem else None, "total": len(tem)},
                 "passos": [{"numero": p, "nome": medicoes.PASSOS[p - 1],
                             "situacao": "feito" if p < n else "atual" if p == n else "futuro"} for p in tem],
-                "parada": _parada_da_linha(x, ms, hoje, prazos),
+                "parada": _parada_da_linha(x, hoje),
                 **_comparar(ms, na_cota), "acao": acao(n, m["estado"])}
 
     abertas = [linha(x) for x in medicoes.linhas_em_andamento(conn, hoje) if x["competencia"]]
@@ -286,6 +283,55 @@ def _anteriores(mes: str, abertas: list[dict]) -> dict:
 # --- a lista de Medicoes, uma fila sem mes (issue #925; o contrato esta' no cabecalho) --------------------------------
 PASSO_NAO_INICIADA, PASSO_PLANILHA = 0, 1
 DIAS_ALERTA_NA_LISTA, DIAS_RUIM_NA_LISTA = 10, 20
+# a medicao com o faturamento (espelho enviado, nota por emitir) ha' este tanto de dias uteis ganha o ato "Anexar PDF
+# da nota" (decisao do dono de 03/12/2026, pedido comum 11: era 10); antes disso a vez e' so' do faturamento
+DIAS_ANEXAR_NOTA = 7
+
+
+def _baixadas(conn) -> list[tuple[int, int, str | None]]:
+    """(id, obra, competencia) das medicoes com baixa, pela definicao unica (`medicoes.SQL_COM_BAIXA`, migracao 105):
+    so' a prevista; a que seguiu depois volta a contar."""
+    return [(r[0], r[1], r[2]) for r in conn.execute(
+        f"SELECT id, contrato_id, competencia FROM medicoes WHERE {medicoes.SQL_COM_BAIXA}")]
+
+
+def com_baixa(conn) -> set[int]:
+    """As medicoes com baixa (a "Dar baixa" da pagina da medicao, so' da administracao, na medicao PREVISTA:
+    `SQL_COM_BAIXA`). REGRA UNICA das tres vistas (Fila, Mes e 12 meses): a medicao com baixa nao aparece, mas conta
+    como existente na competencia dela, entao a obra nao ganha o "Iniciar medicao" por causa dela (`baixas_na`). A
+    medicao com `baixa_em` que ja' seguiu (nao esta' mais prevista) volta a contar e aparece normalmente."""
+    return medicoes.ids_com_baixa(conn)
+
+
+def baixas_na(conn) -> set[tuple[int, str]]:
+    """(obra, competencia) com medicao com baixa: a obra existe na competencia, sem linha e sem o "Iniciar medicao"."""
+    return {(cid, comp) for _, cid, comp in _baixadas(conn) if comp}
+
+
+def ultimas_competencias(conn, antes: str) -> dict[int, str]:
+    """{obra: a competencia da ultima medicao (execucao ou projeto, enviada) antes de `antes`}: o "última em" da obra
+    nao iniciada na Fila e no Mes. A obra sem nenhuma fica de fora ("sem medições")."""
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT contrato_id, MAX(competencia) FROM medicoes WHERE tipo IN ('execucao','projeto') "
+        "AND estado NOT IN ('prevista','cancelada','desistida') AND competencia<? GROUP BY contrato_id", (antes,))}
+
+
+def acao_na_lista(passo: int, estado: str, dias: int | None) -> str | None:
+    """O ato da linha da lista: o de `acao`; com o faturamento parado ha' `DIAS_ANEXAR_NOTA` dias uteis ou mais,
+    "anexar_nota" (quem opera anexa o PDF da nota que o faturamento ja' emitiu fora do sistema)."""
+    if com_quem(passo, estado) == "faturamento":
+        return "anexar_nota" if dias is not None and dias >= DIAS_ANEXAR_NOTA else None
+    return acao(passo, estado)
+
+
+def siga_da_linha(posicoes: dict[int, dict], ids: list[int]) -> dict:
+    """O SIGA da linha do orgao: o processo vivo mais parado entre as medicoes da linha, ou `sem_processo`."""
+    p = siga.mais_parado([posicoes[i] for i in ids if i in posicoes])
+    if p is None:
+        return {"sem_processo": True}
+    return {"sem_processo": False, "processo_id": p["processo_id"], "setor": p["setor"], "link": p["link"],
+            "dias_sem_movimentacao": p["dias_sem_movimentacao"], "sobrestado": p["sobrestado"],
+            "lido_em": p["lido_em"], "situacao_tempo": p["situacao_tempo"]}
 
 
 def tom_na_lista(dias: int | None) -> str | None:
@@ -323,16 +369,16 @@ def _na_fila(linha: dict) -> tuple:
             medicoes._chave_nome(linha["obra"]), linha["contrato_id"], linha["medicao_id"] or 0)
 
 
-def lista(conn, hoje: datetime.date | None = None) -> dict:
+def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dict:
     """A resposta da tela Medicoes na identidade TA (issue #925): toda medicao em aberto, agrupada por quem age, e as
-    concluidas no mes. O contrato e as regras estao no cabecalho."""
+    concluidas no mes. O contrato e as regras estao no cabecalho. Sem `com_siga` (o perfil sem `ver_siga`, a regra
+    unica do SIGA, #829), a linha do orgao sai com `siga` nulo, sem ler o SIGA."""
     hoje = hoje or tempo.hoje_local()
     em_trabalho = diretoria._mes(hoje, -1)
     base = medicoes.resumo(conn, hoje, em_trabalho, com_siga=False)      # a lista nao mostra o SIGA
     todas = diretoria._medicoes(conn)
     de = {m["id"]: m for m in todas}
     passos_de = medicoes.passos_das_medicoes(conn)
-    prazos = diretoria.prazos_do_orgao(todas, hoje)
     obras = medicoes._obras_com_contratante(conn)
 
     def enviada_em(m: dict) -> datetime.date | None:
@@ -358,8 +404,8 @@ def lista(conn, hoje: datetime.date | None = None) -> dict:
                 "passo": do_passo, "passos": barra,
                 "parada": {"dias_uteis": parada["dias_uteis"], "desde": parada["desde"],
                            "tom": tom_na_lista(parada["dias_uteis"])} if parada else None,
-                "acao": acao(passo, m["estado"]) if aberta else None,
-                "nota_enviada_em": max(dias).isoformat() if dias else None, **_comparar(ms)}
+                "acao": acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None) if aberta else None,
+                "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []
     for x in medicoes.linhas_em_andamento(conn, hoje, obras):
@@ -367,17 +413,27 @@ def lista(conn, hoje: datetime.date | None = None) -> dict:
         if not x["competencia"] or x["competencia"][:4] < diretoria.ANO_INICIAL or n >= PASSO_PAGAMENTO:
             continue
         ms = [de[i] for i in x["medicao_ids"]]
-        abertas.append(linha(ms, n, _parada_da_linha(x, ms, hoje, prazos)))
-    # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar
+        abertas.append(linha(ms, n, _parada_da_linha(x, hoje)))
+    # a linha do orgao leva o processo do SIGA (setor, dias sem movimentacao, sobrestado, lido em) ou `sem_processo`
+    do_orgao = [x for x in abertas if x["com_quem"] == "orgao"]
+    posicoes = (siga.posicao_das_medicoes(conn, [i for x in do_orgao for i in x["medicao_ids"]], hoje)
+                if do_orgao and com_siga else {})
+    for x in abertas:
+        x["siga"] = siga_da_linha(posicoes, x["medicao_ids"]) if x["com_quem"] == "orgao" and com_siga else None
+    # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar (a medicao com baixa conta como
+    # existente: o `iniciar` do quadro nao a descarta)
+    ultimas = ultimas_competencias(conn, em_trabalho)
+    com_baixa_na = baixas_na(conn)
     for x in base["quadro"]:
-        if not x["iniciar"]:
+        if not x["iniciar"] or (x["contrato_id"], em_trabalho) in com_baixa_na:
             continue
         tem = passos_de({"contrato_id": x["contrato_id"], "tipo": "execucao", "estado": "prevista", "planilha_enviada_em": None})
         do_passo, barra = _barra_da_lista(tem, PASSO_NAO_INICIADA)
         abertas.append({"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"],
                         "medicao_id": None, "medicao_ids": [], "medicao": None, "competencia": em_trabalho,
                         "com_quem": "lotufo", "passo": do_passo, "passos": barra, "parada": None,
-                        "acao": "iniciar_medicao", "nota_enviada_em": None, **_comparar([])})
+                        "acao": "iniciar_medicao", "nota_enviada_em": None, "siga": None,
+                        "ultima_competencia": ultimas.get(x["contrato_id"]), **_comparar([])})
     grupos = [{"com_quem": quem, "linhas": sorted((x for x in abertas if x["com_quem"] == quem), key=_na_fila)}
               for quem in COM_QUEM]
 
@@ -394,7 +450,8 @@ def lista(conn, hoje: datetime.date | None = None) -> dict:
                                    medicoes._chave_nome(x["obra"]), x["contrato_id"], x["medicao_id"]))
 
     return {"hoje": hoje.isoformat(), "em_trabalho": em_trabalho, "obras": base["obras"],
-            "limites": {"dias_alerta": DIAS_ALERTA_NA_LISTA, "dias_ruim": DIAS_RUIM_NA_LISTA},
+            "limites": {"dias_alerta": DIAS_ALERTA_NA_LISTA, "dias_ruim": DIAS_RUIM_NA_LISTA,
+                        "dias_anexar_nota": DIAS_ANEXAR_NOTA},
             "numeros": {"abertas": len(abertas), "com": {g["com_quem"]: len(g["linhas"]) for g in grupos},
                         "concluidas": len(concluidas)},
             "grupos": [g for g in grupos if g["linhas"]], "concluidas": concluidas}

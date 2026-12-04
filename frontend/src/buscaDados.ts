@@ -75,7 +75,7 @@ export function secoesDe(r: RespostaBusca): Secao[] {
   if (r.processos) {
     secoes.push({ id: "processos", rotulo: "Processos", total: r.processos.total,
       opcoes: r.processos.itens.map(p => ({ chave: `p${p.id}`, principal: p.assunto, detalhe: p.numero ?? "",
-        para: { tela: "siga" }, busca: { processo: String(p.id) } })) });
+        para: { tela: "siga-processo", id: p.id } })) });
   }
   if (r.notas) {
     secoes.push({ id: "notas", rotulo: "Notas", total: r.notas.total,

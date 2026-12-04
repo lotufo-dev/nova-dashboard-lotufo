@@ -1,0 +1,43 @@
+/* O Financeiro (Em aberto · Fechamento), do prototipo aprovado com o kit: so' o que kit.css ainda nao tem e a tela
+   precisa. Prefixo fin-. Cor, canto e duracao so' por var() do kit. */
+
+/* A seta › no fim da linha clicavel do Em aberto: cinza, fica azul e anda 2 px com o mouse. A 390 px, quando a linha
+   vira bloco, a seta senta no canto de cima a' direita, na altura do titulo da medicao. */
+.k-tabela > * > tr > .fin-ir { width: 1%; padding-left: 0; padding-right: var(--k-espaco-3); }
+.k-tabela > tbody > .fin-linha > .fin-ir { background: transparent; pointer-events: none; }
+.fin-ir__seta { color: var(--ta-cinza-400); transition: transform var(--k-duracao-curta) ease, color var(--k-duracao-curta) ease; }
+.fin-linha:hover .fin-ir__seta, .fin-linha:focus-within .fin-ir__seta { color: var(--ta-marca); transform: translateX(2px); }
+@media (max-width: 767px) {
+  .k-tabela--blocos > tbody > .fin-linha { padding-right: var(--k-espaco-10); }
+  .k-tabela--blocos > tbody > .fin-linha > .fin-ir { position: absolute; grid-column: auto; grid-row: auto; top: var(--k-espaco-4); right: var(--k-espaco-3); width: auto; padding: 0; }
+  .k-tabela--blocos > * > .k-tabela__grupo > .fin-ir { display: none; }
+  /* a celula com selo longo ocupa a linha inteira do bloco */
+  .k-tabela--blocos > tbody > .k-tabela__linha > .fin-bloco-largo { grid-column: 1 / -1; }
+}
+
+/* Chegada vinda do Fechamento: a parte do ano de origem destacada no apoio do numero Em aberto */
+.fin-vindo { padding: 0 6px; border-radius: var(--ta-raio-6); background: var(--ta-marca-50); color: var(--ta-marca-forte); font-weight: 600; }
+
+/* Fechamento › Mes a mes: o segundo nivel de sub-linha (a medicao dentro da obra) e o recuo da obra */
+.k-tabela > tbody > .fin-obra > :first-child { padding-left: var(--k-espaco-12); }
+.k-tabela > tbody > .fin-med > :first-child { padding-left: 84px; }
+@media (max-width: 767px) {
+  /* a 390 px a coluna presa ganha 40 px (200 em vez de 160) para o selo "Aprovada, sem protocolo" caber */
+  .fin-tabela-ano { --k-tabela-coluna-presa: 200px; }
+  .k-tabela > tbody > .fin-obra > :first-child { padding-left: var(--k-espaco-5); }
+  .k-tabela > tbody > .fin-med > :first-child { padding-left: var(--k-espaco-8); }
+}
+.fin-mes-corpo { scroll-margin-top: 96px; }
+
+/* Lista de links dentro do aviso (as medicoes citadas nos avisos de divergencia) */
+.fin-aviso__lista { display: flex; flex-wrap: wrap; gap: 2px var(--k-espaco-5); margin: var(--k-espaco-1) 0 0; padding: 0; list-style: none; }
+
+/* Coluna Participacao (Por contratante): largura minima para a barra ler */
+.fin-participacao { min-width: 128px; }
+
+/* A' parte: o bloco das notas sem medicao e as linhas soltas, com o fio de cima do cartao */
+.k-cartao--sem-recuo > .fin-parte__corpo { padding-top: 0; }
+.k-cartao--sem-recuo > .fin-parte__linhas { border-top: 1px solid var(--ta-cinza-200); }
+
+/* Repasse: o selo Paga pelo orgao fica do tamanho do texto, com a explicacao embaixo */
+.fin-repasse { align-items: flex-start; }

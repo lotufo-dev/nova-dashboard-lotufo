@@ -179,6 +179,19 @@ def test_retoma_pelo_ultimo_registro_lido(maquina, conn):
     assert "EventRecordID>1030" in maquina.consultas[0]
 
 
+def test_cada_rodada_grava_a_hora_da_verificacao(maquina, conn):
+    """Migracao 104: o Monitoramento avisa quando a sentinela para; a rodada grava a hora, mesmo sem nada novo."""
+    assert sentinela.ultima_verificacao(conn) is None
+    _com_ponto_de_partida(maquina, conn)
+    primeira = sentinela.ultima_verificacao(conn)
+    assert primeira is not None
+    conn.execute("UPDATE sentinela_verificacao SET verificado_em='2026-01-01 00:00:00'")
+    conn.commit()
+    _rodar(maquina, conn)
+    assert sentinela.ultima_verificacao(conn) > "2026-01-01T00:00:00+00:00"
+    assert conn.execute("SELECT COUNT(*) FROM sentinela_verificacao").fetchone()[0] == 1
+
+
 def test_log_limpo_volta_a_ler_do_comeco(maquina, conn):
     maquina.adicionar("auditoria.xml", maquina.raiz)
     _com_ponto_de_partida(maquina, conn)

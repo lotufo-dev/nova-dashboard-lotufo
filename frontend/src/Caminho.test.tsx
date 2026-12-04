@@ -21,22 +21,22 @@ describe("Caminho", () => {
   afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
   it("cada trecho de antes é um link; o último é onde se está, sem link", () => {
-    render(<Caminho rota={{ tela: "a-receber" }} ehH1 />);
-    expect(trechos()).toEqual(["Financeiro", "Em aberto"]);
-    expect(link("Financeiro")).toBe("/fechamento");
-    expect(within(caminho()).queryByRole("link", { name: "Em aberto" })).toBeNull();
+    render(<Caminho rota={{ tela: "financeiro", aba: "fechamento" }} ehH1 />);
+    expect(trechos()).toEqual(["Financeiro", "Fechamento"]);
+    expect(link("Financeiro")).toBe("/financeiro");
+    expect(within(caminho()).queryByRole("link", { name: "Fechamento" })).toBeNull();
     const itens = [...caminho().querySelectorAll("li")];
     expect(itens.map(li => li.getAttribute("aria-current"))).toEqual([null, "page"]);
   });
 
   it("o trecho da página é o título: h1 nas listas; onde a página tem o próprio h1, só texto na letra dos outros", () => {
-    const { rerender } = render(<Caminho rota={{ tela: "medicoes", aba: "quadro" }} ehH1 />);
-    expect(trechos()).toEqual(["Medições", "Quadro do mês"]);
+    const { rerender } = render(<Caminho rota={{ tela: "medicoes", aba: "mes" }} ehH1 />);
+    expect(trechos()).toEqual(["Medições", "Mês"]);
     // com a vista depois dele, o título é link para a vista padrão
     const h1 = within(caminho()).getByRole("heading", { level: 1, name: "Medições" });
     expect(within(h1).getByRole("link", { name: "Medições" }).getAttribute("href")).toBe("/medicoes");
     expect(caminho().querySelectorAll(".caminho__trecho--titulo")).toHaveLength(1);
-    rerender(<Caminho rota={{ tela: "medicoes", aba: "quadro" }} ehH1={false} />);
+    rerender(<Caminho rota={{ tela: "medicoes", aba: "mes" }} ehH1={false} />);
     expect(within(caminho()).queryByRole("heading")).toBeNull();
     // 19/11/2026: sem a classe do título, o trecho final tem a letra dos outros trechos
     expect(caminho().querySelector(".caminho__trecho--titulo")).toBeNull();
@@ -44,8 +44,8 @@ describe("Caminho", () => {
   });
 
   it("o trecho que levaria à própria página é texto, não link", () => {
-    render(<Caminho rota={{ tela: "resumo-medicoes" }} perfil="diretoria" ehH1 />);
-    expect(trechos()).toEqual(["Medições", "Resumo das medições"]);
+    render(<Caminho rota={{ tela: "medicoes" }} perfil="diretoria" ehH1 />);
+    expect(trechos()).toEqual(["Medições"]);
     expect(within(caminho()).queryAllByRole("link")).toHaveLength(0);
   });
 
@@ -95,10 +95,10 @@ describe("Caminho", () => {
   });
 
   it("o trecho navega pelo roteador", async () => {
-    window.history.replaceState(null, "", "/a-receber");
-    render(<Caminho rota={{ tela: "a-receber" }} ehH1 />);
+    window.history.replaceState(null, "", "/financeiro/fechamento");
+    render(<Caminho rota={{ tela: "financeiro", aba: "fechamento" }} ehH1 />);
     await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Financeiro" })); });
-    expect(window.location.pathname).toBe("/fechamento");
+    expect(window.location.pathname).toBe("/financeiro");
   });
 
   it("a raiz não tem caminho", () => {

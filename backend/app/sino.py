@@ -1,11 +1,12 @@
 """O sino do topo: o que o servidor ja' sabe que deu errado ou chegou, junto numa lista so' (so' leitura).
 
-Nada aqui grava nem decide regra nova: cada item le a mesma fonte da tela que ja' mostra o fato (Saude do backup, do
-RM, do SIGA, do radar e da Seguranca; a reserva de envio de `envio_reserva`; a conta Microsoft de `correio`; as
+Nada aqui grava nem decide regra nova: cada item le a mesma fonte da tela que ja' mostra o fato (a situacao dos
+servicos de `monitoramento`; a reserva de envio de `envio_reserva`; a conta Microsoft de `correio`; as
 respostas nao vistas de `respostas_orgao`). Os textos sao o vocabulario aprovado pelo dono.
 
 Quem ve o que (o recorte e' daqui, a rota so' exige `editar_cadastros`; a diretoria nao tem sino):
-- nivel 0, falhas do servidor: so' quem tem `administrar`, com destino a aba Saude da Administracao;
+- nivel 0, falhas do servidor: so' quem tem `administrar`, com destino ao cartao do servico em Administracao >
+  Monitoramento; o item, o texto e o tempo de cada um sao os de `monitoramento.situacao`;
 - nivel 1, envio da nota retido (reserva com mais de `envio_reserva.IDADE_MINIMA_LIBERACAO` minutos): quem envia;
 - nivel 2, a conta Microsoft da propria pessoa desconectada (so' quem envia e-mail);
 - nivel 3, resposta do orgao nao vista: a de quem enviou (a mesma lista do aviso flutuante).
@@ -16,15 +17,15 @@ A lista sai por nivel crescente e, no mesmo nivel, do mais novo ao mais antigo.
 """
 import datetime
 
-from app import (backup, correio, envio_reserva, instalacao, licitacoes, medicoes, nome_obra, respostas_orgao, rm, seguranca,
-                 siga, tempo)
+from app import correio, envio_reserva, medicoes, monitoramento, nome_obra, respostas_orgao, tempo
 from app.permissoes import tem
 
 _UTC = datetime.timezone.utc
-# RM sem rodada bem-sucedida por este tempo, contado corrido (noite e fim de semana contam)
-RM_ATRASO = datetime.timedelta(hours=3)
+# RM sem rodada bem-sucedida por este tempo, contado corrido (noite e fim de semana contam): a regra mora no
+# Monitoramento (`monitoramento.RM_ATRASO`)
+RM_ATRASO = monitoramento.RM_ATRASO
 OBJETO_MAX = 120
-_SAUDE = {"tipo": "admin", "aba": "saude"}
+_MONITORAMENTO = {"tipo": "admin", "aba": "monitoramento"}
 
 
 def _instante(texto: str | None) -> datetime.datetime | None:
@@ -74,81 +75,15 @@ def _medicao_e_obra(m, obra: str | None) -> str:
 
 # --- nivel 0: administracao --------------------------------------------------------------------------------
 
-def _backup(agora: datetime.datetime) -> list[dict]:
-    """Snapshot atrasado pelo criterio do backup (`atrasado`, 2 h). Sem snapshot nenhum nao ha' "desde" para
-    escrever: a Saude continua mostrando o caso."""
-    externa = backup.pasta_externa() is not None and instalacao.ligada()
-    s = backup.situacao(backup.pasta_local(), externa, agora)
+def _servicos(conn, agora: datetime.datetime) -> list[dict]:
+    """Os servicos em falha do Monitoramento cujo item ja' entra no sino: a regra e o texto sao os de
+    `monitoramento.situacao` (a mesma conta do cartao, da faixa e da aba). O destino e' o cartao do servico."""
     out = []
-    ultimo = _instante(s["ultimo_backup"])
-    if s["atrasado"] and ultimo is not None:
-        local = tempo.para_local(ultimo)
-        dia = "hoje" if local.date() == tempo.para_local(agora).date() else local.strftime("em %d/%m")
-        out.append(_item(f"backup:{_iso(ultimo)}", "falha", 0, f"Backup sem cópia há {_horas(ultimo, agora)} h",
-                         f"Última cópia válida {dia} às {local.strftime('%H:%M')}", ultimo, _SAUDE))
-    if externa:
-        erros = [(_instante(s[f"{chave}_erro_em"]), s[f"{chave}_erro"])
-                 for chave in ("ultima_copia_externa", "ultima_copia_externa_arquivos") if s[f"{chave}_erro"]]
-        if erros:
-            em, erro = max(erros, key=lambda e: e[0] or agora)
-            em = em or agora
-            out.append(_item(f"copia-externa:{_iso(em)}", "falha", 0, "Cópia externa dos arquivos não feita",
-                             _curto(erro), em, _SAUDE))
-    return out
-
-
-def _rm(conn, agora: datetime.datetime) -> list[dict]:
-    """3 h corridas sem rodada bem-sucedida, so' com o RM configurado e ligado. Sem rodada boa nenhuma, conta da
-    primeira tentativa; sem rodada nenhuma (o servidor acabou de ganhar o RM), nada."""
-    if rm.de_ambiente() is None or not instalacao.ligada():
-        return []
-    boa = conn.execute("SELECT MAX(terminado_em) FROM rm_sincronizacoes WHERE estado='success'").fetchone()[0]
-    desde = _instante(boa) or _instante(conn.execute("SELECT MIN(iniciado_em) FROM rm_sincronizacoes").fetchone()[0])
-    if desde is None or agora - desde <= RM_ATRASO:
-        return []
-    ultima = conn.execute("SELECT estado FROM rm_sincronizacoes ORDER BY id DESC LIMIT 1").fetchone()
-    objeto = ("A última sincronização terminou com erro" if ultima and ultima[0] == "failed"
-              else f"Sem sincronização bem-sucedida há {_horas(desde, agora)} h")
-    return [_item(f"rm:{_iso(desde)}", "falha", 0, f"RM sem sincronizar desde {_hora(desde, agora)}", objeto, desde,
-                  _SAUDE)]
-
-
-def _siga(conn, agora: datetime.datetime) -> list[dict]:
-    s = siga.saude(conn)
-    lido = _instante(s["ultima_leitura"])
-    if not s["atrasado"] or lido is None:
-        return []
-    return [_item(f"siga:{_iso(lido)}", "falha", 0, f"SIGA sem leitura desde {_hora(lido, agora)}",
-                  f"Sem leitura automática há {_horas(lido, agora)} h", lido, _SAUDE)]
-
-
-def _radar(conn, agora: datetime.datetime) -> list[dict]:
-    """O cartao critico do radar por leitura atrasada; o critico so' por fonte com problema, com a leitura em dia,
-    nao e' "sem leitura" e fica na Saude."""
-    s = licitacoes.saude(conn)
-    lido = _instante(s["lido_em"])
-    if s["situacao"] != "critico" or not s["atrasada"] or lido is None:
-        return []
-    return [_item(f"radar:{_iso(lido)}", "falha", 0, f"Radar de licitações sem leitura desde {_hora(lido, agora)}",
-                  f"Sem leitura automática há {_horas(lido, agora)} h", lido, _SAUDE)]
-
-
-def _seguranca(conn, agora: datetime.datetime) -> list[dict]:
-    """A cadeia da auditoria quebrada (resultado guardado da conferencia horaria: nada se recalcula aqui) e o alerta
-    critico mais recente do bloco Seguranca, fora o da cadeia."""
-    out = []
-    criticos = [i for i in seguranca.itens(conn, agora) if i["nivel"] == "critico"]
-    cadeia = next((i for i in criticos if i["mensagem"] == seguranca.CADEIA_QUEBRADA), None)
-    if cadeia is not None:
-        em = _instante(cadeia["data"]) or agora
-        out.append(_item(f"auditoria:{_iso(em)}", "falha", 0, "Registro da auditoria adulterado",
-                         "Um registro foi alterado ou apagado fora do sistema", em, _SAUDE))
-    outros = sorted((i for i in criticos if i["mensagem"] != seguranca.CADEIA_QUEBRADA),
-                    key=lambda i: _instante(i["data"]) or agora, reverse=True)
-    if outros:
-        em = _instante(outros[0]["data"]) or agora
-        out.append(_item(f"seguranca:{_iso(em)}", "falha", 0, "Alerta crítico de segurança",
-                         _curto(outros[0]["mensagem"]), em, _SAUDE))
+    for chave, s in monitoramento.itens_do_sino(conn, agora):
+        quando = _instante(s["quando"]) or agora
+        id_ = "auditoria" if s["titulo"] == "Registro da auditoria adulterado" else monitoramento.ANCORAS[chave]
+        out.append(_item(f"{id_}:{_iso(quando)}", "falha", 0, s["titulo"], s["objeto"], quando,
+                         {**_MONITORAMENTO, "secao": monitoramento.ANCORAS[chave]}))
     return out
 
 
@@ -203,7 +138,7 @@ def itens(conn, usuario: dict, agora: datetime.datetime | None = None) -> list[d
     perfil = usuario["perfil"]
     out: list[dict] = []
     if tem(perfil, "administrar"):
-        out += _backup(agora) + _rm(conn, agora) + _siga(conn, agora) + _radar(conn, agora) + _seguranca(conn, agora)
+        out += _servicos(conn, agora)
     if tem(perfil, "editar_cadastros"):
         out += _envios_retidos(conn, agora) + _conta(usuario, agora) + _respostas(conn, usuario, agora)
     out.sort(key=lambda i: i["_quando"], reverse=True)

@@ -1,705 +1,834 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, mensagemDeErro } from "./api";
-import CaixaAviso from "./CaixaAviso";
-import Contador from "./Contador";
-import { contar } from "./formato";
-import { IconeLinkExterno, IconeSeta, IconeSiga, IconeVoltar } from "./icones";
-import LegendaCor, { type ItemLegenda } from "./LegendaCor";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, ApiErro, mensagemDeErro } from "./api";
+import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
-import { FINAIS, tituloMedicao } from "./medicao";
-import { useNomesDoCaminho } from "./nomesDoCaminho";
-import { ir, trocarBusca, type Busca } from "./rota";
+import { Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
+import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
-  CATEGORIAS, categoriaDaBusca, contagemPorTipo, dataHoraCurta, detalheDoEvento, ehEntradaNoSetorAtual, filtrarMovimentacoes, naoLidoDe, nomeDoProcesso,
-  periodoDe, porCategoria, roboAtivo, ROTULO_ENCERRADO, setorPessoa, situacaoDaLinha, situacaoDoBotao, tempoNoSetor, textoSemMovimentacao, tituloDoEvento, TIPOS, volumeDe,
-  type Categoria, type LimitesSiga, type Movimentacao, type PainelSiga, type ProcessoSiga, type Robo, type TipoMovimentacao,
+  buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
+  passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, situacaoDoBotao, tempoNoSetor, textoDoAviso, tituloDoEvento,
+  unidadesDe, type Categoria, type FiltrosSiga, type MedicaoDaObraSiga, type PainelSiga, type ProcessoSiga, type Robo, type SituacaoFiltro,
 } from "./siga";
-import Selo, { Glifo } from "./Selo";
-import type { Situacao } from "./situacao";
-import { fmtData, fmtDataHora, fmtHora } from "./tempo";
-import "./siga.css";
-import Falha from "./Falha";
-import NomeObra from "./NomeObra";
+import { fmtData, fmtHora, fmtMesAno, hojeLocal, diaLocal } from "./tempo";
+import "./ta-siga.css";
 
-// Tela SIGA (#329; redesenho #512; fundacao do redesenho na #767; um painel por categoria na #805): responde "onde
-// esta' cada processo e qual esta' parado ha' mais tempo". Duas paginas. A principal abre com a faixa de numeros
-// (acompanhados, parados, andaram hoje, nao lidos), as categorias como escolha na URL (?categoria=aditivos) e UM
-// PAINEL POR CATEGORIA, com o cabecalho de grupo forte; dentro dele, do processo mais parado ao menos, com a borda da
-// linha na cor do tempo parado. Clicar na linha abre o historico completo do processo (a mesma rota, com
-// ?processo=<id>). Tudo vem de GET /api/siga, inclusive as contagens e a leitura do tempo; aqui so' se desenha.
-// #663: o nome do processo e' montado pelo sistema (obra e assunto); quem edita cadastros corrige categoria, obra e
-// complemento no historico.
-// #840: "No setor há" e' so' o tempo de permanencia, em texto comum; o destaque (a cor da linha e o selo) vai para
-// "Dias sem movimentação", que conta da mesma movimentacao que "Última movimentação" mostra. O historico abre com o
-// botao "‹ SIGA", que volta ao quadro com a categoria de onde se veio.
+// A tela SIGA no kit (04/12/2026, prototipo aprovado siga/final-kit): "onde esta' cada processo e qual esta' parado ha'
+// mais tempo". Cabecalho com a hora da ultima leitura, Solicitar leitura e Acompanhar processo; os quatro numeros, que
+// filtram (?situacao=); o cartao "Em andamento" com a busca (obra, processo, unidade do orgao), o painel Filtrar
+// (contratante, sem obra, obra), as categorias em chips (?categoria=) e a tabela agrupada por categoria, do mais parado
+// ao menos (a ordem do servidor, #861). Os encerrados ficam recolhidos no fim. Clicar na linha abre a pagina do processo
+// (/siga/processos/:id). Tudo vem de GET /api/siga, inclusive a leitura do tempo; aqui so' se desenha e se filtra.
 
 const RELER_A_CADA_MS = 60 * 60_000;   // o robo le de hora em hora (#657)
-const RELER_COM_ROBO_MS = 5_000;   // pedido na fila ou rodada em andamento (#343): a tela acompanha o robo
-const traco = <span className="sg__traco">—</span>;
+const RELER_COM_ROBO_MS = 5_000;       // pedido na fila ou leitura em andamento (#343): a tela acompanha o robo
+const ENCERRADOS_POR_VEZ = 20;
+const COLUNAS = 6;
 
-// Os dias sem movimentacao sao a situacao da linha (#840): o selo da situacao que o SERVIDOR leu (a regua do tempo
-// parado). O tempo no setor fica em texto comum, sem selo, sem cor e sem icone.
-// #841: o processo sobrestado (suspenso pelo orgao) diz "Sobrestado" no lugar dos dias, em tinta, sem selo de atraso.
-function SemMovimentacao({ p }: { p: ProcessoSiga }) {
-  const texto = textoSemMovimentacao(p);
-  if (p.situacao_tempo === "sobrestado") return <span className="sg__sobrestado">{texto}</span>;
-  const situacao = situacaoDaLinha(p);
-  if (!situacao) return <span className="sg__traco">{texto}</span>;
-  return <Selo situacao={situacao} className="sg__dias">{texto}</Selo>;
+
+const traco = <span className="k-vazio-valor">—</span>;
+
+function Icone({ nome, tam }: { nome: NomeIconeKit; tam?: 12 | 14 | 16 }) {
+  return <IconeKit nome={nome} className={tam ? `k-icone--${tam}` : undefined} />;
 }
 
-/** Uma escrita de um clique sobre o processo (#841: ligar a' medicao proposta, desfazer o vinculo, reabrir), com o
- *  erro do servidor ao lado. */
-function BotaoDoProcesso({ rotulo, caminho, corpo, aoGravar }: {
-  rotulo: string; caminho: string; corpo?: unknown; aoGravar: () => Promise<void>;
-}) {
-  const [erro, setErro] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-  async function gravar() {
-    setOcupado(true); setErro("");
-    try {
-      await api(caminho, { method: "POST", body: JSON.stringify(corpo ?? {}) });
-      await aoGravar();
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
-  }
+/** "02/12 às 11:00", com o ano quando nao e' o de hoje. */
+function dataHora(iso: string): string {
+  const dia = fmtData(iso), ano = hojeLocal().slice(0, 4);
+  return `${dia.slice(6) === ano ? dia.slice(0, 5) : dia} às ${fmtHora(iso)}`;
+}
+const ehHoje = (iso: string | null) => iso !== null && diaLocal(iso) === hojeLocal();
+
+/** O selo pequeno que abre a dica embaixo (o "Não lido", "Categoria a conferir", "Medição a vincular"). */
+function SeloDica({ tom, rotulo, texto, icone }: { tom: "alerta" | "neutro"; rotulo: string; texto: string; icone?: boolean }) {
   return (
-    <>
-      <button type="button" className="btn btn--pequeno" disabled={ocupado} onClick={() => void gravar()}>{rotulo}</button>
-      {erro && <Falha className="sg__erro">{erro}</Falha>}
-    </>
+    <Dica texto={texto} posicao="baixo" alinhar="inicio">
+      <span className={`k-selo k-selo--pequeno k-selo--${tom} sg-selo-dica`} tabIndex={0}>{rotulo}{icone && <Icone nome="info" tam={12} />}</span>
+    </Dica>
   );
 }
 
-// "Encerrar processo" (#841), com motivo curto, para o que nao tem sinal automatico. O robo continua lendo o processo,
-// que volta sozinho com movimentacao nova.
-function EncerrarProcesso({ p, aoGravar }: { p: ProcessoSiga; aoGravar: () => Promise<void> }) {
-  const [aberto, setAberto] = useState(false);
-  const [motivo, setMotivo] = useState("");
-  const [erro, setErro] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-  async function enviar(ev: FormEvent) {
-    ev.preventDefault();
-    setOcupado(true); setErro("");
-    try {
-      await api(`/api/siga/processos/${p.id}/encerrar`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) });
-      await aoGravar();
-      setAberto(false); setMotivo("");
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
-  }
-  if (!aberto) return <button type="button" className="btn btn--pequeno" onClick={() => setAberto(true)}>Encerrar processo</button>;
+function NomeNaLinha({ p }: { p: ProcessoSiga }) {
+  if (p.obra) return <>{p.obra_numero && <span className="k-tabela__numero">{p.obra_numero} · </span>}{p.obra} · {p.o_que_e}</>;
+  return <>{p.nome || p.complemento || p.codigo} {p.numero && <span className="k-tabela__numero">({p.numero})</span>}</>;
+}
+
+/** A segunda linha: contratante, unidade, o numero do processo no orgao (o que se cita ao cobrar) e o protocolo. */
+function ApoioDoProcesso({ p }: { p: ProcessoSiga }) {
+  const partes: ReactNode[] = p.contrato_id !== null ? [p.contratante, p.orgao_sub].filter(Boolean) : ["Sem obra vinculada"];
+  if (p.contrato_id !== null && p.numero) partes.push(<span className="k-num">{p.numero}</span>);
+  if (p.protocolado_em) partes.push(`protocolado em ${fmtData(p.protocolado_em)}`);
+  return <span className="k-tabela__sub">{partes.map((x, i) => <span key={i}>{i > 0 && " · "}{x}</span>)}</span>;
+}
+
+/** A coluna Movimentacao (a Parada do kit, no tom da regua do servidor): parado, a frase inteira em duas linhas. O
+ *  sobrestado fica a' mao: a Parada `nada` so' escreve "—", e aqui o texto diz por que nao conta. */
+function Movimentacao({ p }: { p: ProcessoSiga }) {
+  if (p.situacao_tempo === "sobrestado") return <span className="k-parada k-parada--nada"><span className="k-parada__dias">Sobrestado</span></span>;
+  if (p.hoje > 0) return <Parada tom="bom" dias="Movimentado hoje" apoio={p.andou_na_ultima_leitura ? "na última leitura" : undefined} />;
+  const dias = p.dias_sem_movimentacao;
+  if (dias === null) return traco;
+  const tom = p.situacao_tempo === "critico" ? "ruim" : p.situacao_tempo === "breve" ? "alerta" : undefined;
   return (
-    <form className="form-inline sg__novo" onSubmit={enviar} aria-label="Encerrar processo">
-      <div className="campo">
-        <label className="campo__rotulo" htmlFor="siga-motivo">Motivo</label>
-        <input id="siga-motivo" name="motivo" className="entrada--larga" autoComplete="off" maxLength={200}
-          placeholder="aditivo publicado, pedido respondido…" value={motivo} onChange={e => setMotivo(e.target.value)} />
-      </div>
-      <button type="submit" className="btn btn--primario" disabled={ocupado}>Encerrar</button>
-      <button type="button" className="btn" onClick={() => { setAberto(false); setErro(""); }}>Cancelar</button>
-      {erro && <Falha className="sg__erro">{erro}</Falha>}
-    </form>
+    <Parada tom={tom} dias={<span className="sg-mov">
+      <span className="sg-mov__linha">Sem movimentação</span>{" "}
+      <span className="sg-mov__linha">{dias === 0 ? "há menos de 1 dia útil" : `há ${diasUteis(dias)}`}</span>
+    </span>} />
   );
 }
 
-const legendaDe = (l: LimitesSiga): ItemLegenda[] => [
-  { situacao: "feito", texto: "andou hoje" },
-  { situacao: "andamento", texto: `sem movimentação há menos de ${l.dias_atencao} dias úteis` },
-  { situacao: "breve", texto: `sem movimentação há ${l.dias_atencao} dias úteis ou mais` },
-  { situacao: "critico", texto: `${l.dias_critico} dias úteis ou mais` },
-];
-
-/** A busca da tela sem o processo aberto: so' a categoria escolhida, quando ha'. */
-const buscaDa = (categoria: Categoria | null): Busca => (categoria ? { categoria } : {});
-const abrirHistorico = (id: number, categoria: Categoria | null) =>
-  ir({ tela: "siga" }, { busca: { ...buscaDa(categoria), processo: String(id) } });
-
-// As nove colunas (#840), as mesmas em todo painel: o olho desce pela mesma coluna de uma categoria para a outra.
-const COLUNAS = (
-  <colgroup>
-    <col className="sg__c-proc" /><col className="sg__c-contr" /><col className="sg__c-onde" /><col className="sg__c-quem" />
-    <col className="sg__c-setor" /><col className="sg__c-parado" /><col className="sg__c-ultima" /><col className="sg__c-tipo" />
-    <col className="sg__c-seta" />
-  </colgroup>
-);
-
-function Linha({ p, agora, robo, categoria, podeEditar = false, aoGravar }: {
-  p: ProcessoSiga; agora: Date; robo: Robo; categoria: Categoria | null; podeEditar?: boolean; aoGravar?: () => Promise<void>;
+function Linha({ p, agora, robo, podeEditar, ir, destaque }: {
+  p: ProcessoSiga; agora: Date; robo: Robo; podeEditar: boolean; ir: Ir; destaque: boolean;
 }) {
-  const volume = volumeDe(p.situacao);
-  const ultima = p.ultima;
-  const lendo = robo.rodada?.processos.includes(p.id) ?? false;
-  // encerrado (#657): sem "nao lido" e sem cor de atraso; no lugar de "Com quem", "No setor ha'" e "Dias sem
-  // movimentação", a situacao
-  const naoLido = p.encerrado ? null : naoLidoDe(robo, p.id);
-  const abrir = () => abrirHistorico(p.id, categoria);
-  const situacao = situacaoDaLinha(p);
+  const naoLido = p.encerrado ? null : naoLidoPorExtenso(robo, p.id);
+  const proposta = podeEditar && !p.encerrado && p.medicao_proposta && p.medicao_id === null && p.protocolo_id === null ? p.medicao_proposta : null;
+  const conferir = podeEditar && p.categoria_a_conferir ? CATEGORIAS.find(c => c.categoria === p.categoria_a_conferir)?.rotulo : undefined;
+  const selos = naoLido || conferir || proposta;
+  const abrir = () => ir({ tela: "siga-processo", id: p.id });
+  const esperando = p.lido_em == null && p.movimentacoes.length === 0;
+  const pedido = situacaoDoBotao(robo, p.id);
+  const marcada = destaque || (!p.encerrado && p.andou_na_ultima_leitura);
   return (
-    <tr className={`sg__linha${situacao ? ` sg__linha--${situacao}` : ""}`} tabIndex={0} aria-label={nomeDoProcesso(p)}
-      // o link da obra ou da medicao (e o botao "Reabrir", #841) dentro da linha agem sozinhos, sem abrir o historico
-      onClick={ev => { if (!(ev.target as HTMLElement).closest("a, button, .aviso--falha")) abrir(); }}
-      onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); abrir(); } }}>
-      {/* sem obra nao ha' contratante: o nome que o robo mandou, que e' comprido, ocupa as duas colunas */}
-      <td className="sg__proc" colSpan={p.contratante ? undefined : 2}>
-        <span className="sg__nome">
-          {p.obra && p.contrato_id !== null ? (
-            <>
-              <Link className="sg__link" para={{ tela: "obra", id: p.contrato_id, aba: "ficha" }}><NomeObra obra={p.obra} numero={p.obra_numero} /></Link>
-              {" · "}
-              {p.medicao_id !== null
-                ? <Link className="sg__link" para={{ tela: "medicao", obra: p.contrato_id, id: p.medicao_id }} secao="passo-5">{p.o_que_e}</Link>
-                : p.o_que_e}
-            </>
-          ) : nomeDoProcesso(p)}
-        </span>
-        {p.protocolado_em && <span className="sg__fraco">protocolado em <span className="num">{fmtData(p.protocolado_em)}</span></span>}
-        {lendo && <span className="sg__fraco sg__lendo">lendo...</span>}
-        {naoLido !== null && (
-          <span className="sg__etiqueta"><Selo situacao="breve">Não lido</Selo>{naoLido && <span className="sg__fraco">{naoLido}</span>}</span>
+    <tr className={`k-tabela__linha k-tabela__linha--clicavel${p.encerrado ? " k-tabela__linha--concluida" : ""}${marcada ? " sg-linha--destaque" : ""}`}
+      data-id={p.id} data-andou={p.andou_na_ultima_leitura ? "" : undefined}
+      // os links e a dica dentro da linha agem sozinhos
+      onClick={ev => { if (!(ev.target as HTMLElement).closest("a, button, .k-dica")) abrir(); }}>
+      <th scope="row" className="k-tabela__principal">
+        <Link className="k-tabela__titulo k-tabela__alvo" para={{ tela: "siga-processo", id: p.id }} ir={ir}><NomeNaLinha p={p} /></Link>
+        <ApoioDoProcesso p={p} />
+        {selos && (
+          <span className="k-tabela__acima sg-selos">
+            {naoLido && <SeloDica tom="alerta" rotulo="Não lido" texto={naoLido} icone />}
+            {conferir && <SeloDica tom="neutro" rotulo="Categoria a conferir" texto={`O nome indica ${conferir}`} />}
+            {proposta && <SeloDica tom="neutro" rotulo="Medição a vincular" texto={`Proposta: ${proposta.titulo} · ${proposta.obra}`} />}
+          </span>
         )}
-        {p.categoria_a_conferir && <span className="sg__fraco sg__conferir">categoria a conferir</span>}
-        {/* #841: processo de Medicoes sem medicao, com a medicao que o nome indica: quem edita liga no historico */}
-        {podeEditar && !p.encerrado && p.medicao_proposta && <span className="sg__fraco sg__conferir">medição a ligar</span>}
-      </td>
-      {p.contratante && (
-        <td data-rotulo="Contratante">{p.contratante}{p.orgao_sub && <span className="sg__fraco">{p.orgao_sub}</span>}</td>
-      )}
-      <td data-rotulo="Setor">
-        <span className="sg__nome">{p.setor || "—"}</span>
-        {p.caixa_entrada && <span className="sg__fraco">caixa de entrada</span>}
-        {volume && <span className="sg__fraco">{volume}</span>}
-      </td>
+        {naoLido && <span className="k-tabela__sub sg-motivo"><span className="k-prazo k-prazo--texto k-prazo--alerta">{naoLido}</span></span>}
+      </th>
       {p.encerrado ? (
-        <td colSpan={3} data-rotulo="Situação">
-          <span className="sg__nome">{ROTULO_ENCERRADO[p.encerrado]}</span>
-          {/* #841: o encerrado a' mao diz o motivo e quem encerrou; quem edita reabre aqui */}
-          {p.encerramento && <span className="sg__fraco">{p.encerramento.motivo} · {p.encerramento.por}, <span className="num">{fmtData(p.encerramento.em)}</span></span>}
-          {podeEditar && aoGravar && p.encerrado === "manual" && (
-            <span className="sg__acao-linha"><BotaoDoProcesso rotulo="Reabrir" caminho={`/api/siga/processos/${p.id}/reabrir`} aoGravar={aoGravar} /></span>
-          )}
+        <>
+          <td data-rotulo="Setor"><span className="k-tabela__forte">{p.setor || "—"}</span></td>
+          <td colSpan={2} className="sg-c-situacao" data-rotulo="Situação">
+            <span className="k-selo k-selo--pequeno k-selo--neutro">{ROTULO_ENCERRADO_KIT[p.encerrado]}</span>
+            {p.encerramento && <span className="k-tabela__sub">{p.encerramento.motivo} · {p.encerramento.por}, {fmtData(p.encerramento.em)}</span>}
+          </td>
+        </>
+      ) : esperando ? (
+        <td colSpan={4} className="sg-c-espera">
+          <span className="k-tabela__espera sg-espera">
+            {pedido === "lendo" ? <Girador className="k-icone--16" /> : <Icone nome="relogio" tam={16} />}
+            <span><b>Aguardando a primeira leitura</b>{pedido && ` · ${pedido === "lendo" ? "leitura em andamento" : "na fila"}`}</span>
+          </span>
         </td>
       ) : (
         <>
-          <td data-rotulo="Com quem">{p.com_quem || traco}</td>
-          <td data-rotulo="No setor há">{p.desde === null ? traco : tempoNoSetor(p, agora)}</td>
-          <td data-rotulo="Dias sem movimentação"><SemMovimentacao p={p} /></td>
+          <td data-rotulo="Setor" className="k-tabela__curta">
+            {p.setor ? <><span className="k-tabela__forte">{p.setor}</span>
+              {p.com_quem ? <span className="k-tabela__sub">com {p.com_quem}</span> : p.caixa_entrada && <span className="k-tabela__sub">na caixa de entrada</span>}</> : traco}
+          </td>
+          <td data-rotulo="No setor há" className="k-tabela__curta k-num sg-no-setor">
+            {p.desde === null ? traco : <>{tempoNoSetor(p, agora)}{!ehHoje(p.desde) && <span className="k-tabela__sub">desde {fmtData(p.desde).slice(0, 5)}</span>}</>}
+          </td>
+          <td data-rotulo="Movimentação" className="k-tabela__curta"><Movimentacao p={p} /></td>
         </>
       )}
-      <td data-rotulo="Última movimentação">{ultima ? <span className="num">{dataHoraCurta(ultima.data, agora)}</span> : traco}</td>
-      <td data-rotulo="Tipo de movimentação">{ultima ? tituloDoEvento(ultima.evento) || traco : traco}</td>
-      <td className="sg__seta" aria-hidden="true"><IconeSeta className="icone" /></td>
+      {!esperando || p.encerrado ? (
+        <td data-rotulo="Última movimentação" className="k-tabela__curta">
+          {p.ultima ? <><span className="k-num">{dataHora(p.ultima.data)}</span><span className="k-tabela__sub">{tituloDoEvento(p.ultima.evento)}</span></> : traco}
+        </td>
+      ) : null}
+      <td className="k-tabela__acao sg-seta" aria-hidden="true"><IconeKit nome="direita" className="k-tabela__seta" /></td>
     </tr>
   );
 }
 
-/** O painel de uma categoria (#805): o cabecalho de grupo forte, com quantos processos ela tem e quantos estao sem
- *  movimentacao alem do limite critico (#840), e as linhas do mais parado ao menos (a ordem do servidor, #861). */
-export function PainelDaCategoria({ secao, limites, agora, robo, categoria, podeEditar = false }: {
-  secao: { categoria: Categoria; rotulo: string; processos: ProcessoSiga[] }; limites: LimitesSiga; agora: Date; robo: Robo;
-  categoria: Categoria | null; podeEditar?: boolean;
+function CabecaDaTabela({ limites }: { limites: PainelSiga["limites"] }) {
+  return (
+    <thead className="k-tabela__cabeca">
+      <tr>
+        <th scope="col">Processo</th><th scope="col">Setor</th>
+        <th scope="col"><span className="sg-th-dica">No setor há<DicaIcone sobre="No setor há" posicao="baixo"
+          texto="Desde que o processo chegou ao setor atual. Pode ser maior que o tempo sem movimentação quando houve juntada ou outra movimentação sem mudança de setor." /></span></th>
+        <th scope="col"><span className="sg-th-dica">Movimentação<DicaIcone sobre="Movimentação" posicao="baixo"
+          texto={`Dias úteis desde a última movimentação. É o número considerado no indicador “Sem movimentação há ${limites.dias_critico}+ dias úteis”. Âmbar a partir de ${limites.dias_atencao} dias úteis; vermelho a partir de ${limites.dias_critico}.`} /></span></th>
+        <th scope="col">Última movimentação</th><th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Abrir</span></th>
+      </tr>
+    </thead>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------- janela Acompanhar */
+
+type Escolha = number | null | undefined;   // undefined: nada escolhido; null: "Sem obra" (so' em Outros)
+const SINGULAR: Partial<Record<Categoria, string>> = { aditivos: "Aditivo", indenizatorios: "Indenizatório" };
+
+function juntarComE(l: string[]): string {
+  return l.length > 1 ? `${l.slice(0, -1).join(", ")} e ${l[l.length - 1]}` : l[0] ?? "";
+}
+
+function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }: {
+  processos: ProcessoSiga[]; aoFechar: () => void; aoGravar: (id: number, nome: string) => Promise<void>; aoAbrirExistente: (id: number) => void;
 }) {
-  const id = `sg-grupo-${secao.categoria}`;
-  const parados = secao.processos.filter(p => p.situacao_tempo === "critico").length;
-  return (
-    <section className="sg-grupo" aria-labelledby={id}>
-      <div className="sg-grupo__cabeca">
-        <h2 id={id} className="sg-grupo__nome">{secao.rotulo}</h2>
-        <span className="sg-grupo__n">
-          <span className="num">{contar(secao.processos.length, "processo", "processos")}</span>
-          {parados > 0 && (
-            <Selo situacao="critico">
-              {/* a faixa e' estreita: "10+ dias úteis" para quem ve, por extenso para quem ouve */}
-              <span aria-hidden="true">{parados.toLocaleString("pt-BR")} sem movimentação há {limites.dias_critico}+ dias úteis</span>
-              <span className="sr-only">{parados.toLocaleString("pt-BR")} sem movimentação há {limites.dias_critico} dias úteis ou mais</span>
-            </Selo>
-          )}
-        </span>
-      </div>
-      <table className="sg__tabela" role="grid" aria-labelledby={id}>
-        <caption className="sr-only">Do processo mais parado ao menos. Escolha um para ver o histórico.</caption>
-        {COLUNAS}
-        <thead>
-          <tr>
-            <th scope="col">Processo</th><th scope="col">Contratante</th><th scope="col">Setor</th><th scope="col">Com quem</th>
-            <th scope="col">No setor há</th><th scope="col">Dias sem movimentação</th><th scope="col">Última movimentação</th>
-            <th scope="col">Tipo de movimentação</th><th scope="col"><span className="sr-only">Abrir</span></th>
-          </tr>
-        </thead>
-        <tbody>
-          {secao.processos.map(p => <Linha key={p.id} p={p} agora={agora} robo={robo} categoria={categoria} podeEditar={podeEditar} />)}
-        </tbody>
-      </table>
-    </section>
-  );
-}
-
-/** Um numero da faixa: o rotulo com o simbolo da situacao (so' quando ha' o que contar), o numero em tinta e, embaixo,
- *  o apoio (a hora da ultima leitura). */
-function Numero({ rotulo, n, situacao, children }: { rotulo: string; n: number; situacao?: Situacao; children?: React.ReactNode }) {
-  return (
-    <div className="sg-numero">
-      <dt>{situacao && n > 0 && <Glifo situacao={situacao} />}{rotulo}</dt>
-      <dd className="sg-numero__valor">{n.toLocaleString("pt-BR")}</dd>
-      {children && <dd className="sg-numero__apoio">{children}</dd>}
-    </div>
-  );
-}
-
-// "Pedir leitura" (#343): aparece quando o servidor diz `pode_atualizar` (robo configurado e quem pode pedir: desde a
-// #829 a diretoria le o SIGA e nao pede leitura).
-// Com pedido ou rodada que ja' cobre o clique, o botao mostra o estado e fica desabilitado.
-function Atualizar({ rotulo, processoId, robo, aoPedir }: {
-  rotulo: string; processoId: number | null; robo: Robo; aoPedir: () => Promise<void>;
-}) {
-  const [erro, setErro] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-  const situacao = situacaoDoBotao(robo, processoId);
-  async function pedir() {
-    setOcupado(true); setErro("");
-    try {
-      await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify(processoId === null ? {} : { processo_id: processoId }) });
-      await aoPedir();
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
-  }
-  return (
-    <>
-      <button type="button" className="btn btn--pequeno" disabled={ocupado || situacao !== null} onClick={() => void pedir()}>
-        {situacao === "lendo" ? "Lendo..." : ocupado || situacao === "na_fila" ? "Na fila" : rotulo}
-      </button>
-      {erro && <Falha className="sg__erro">{erro}</Falha>}
-    </>
-  );
-}
-
-// No lugar do "Lido as" enquanto o robo trabalha: a rodada em andamento ou o pedido mais antigo na fila
-function RoboAgora({ robo }: { robo: Robo }) {
-  if (robo.rodada) {
-    return (
-      <p className="sg__lido sg__robo">
-        <span className="sg__pulsa"><Glifo situacao="andamento" /></span>
-        Robô lendo agora · começou às <span className="num">{fmtHora(robo.rodada.iniciada_em)}</span> · {robo.rodada.tipo === "automatica" ? "rodada automática" : "pedido feito na tela"}
-      </p>
-    );
-  }
-  const primeiro = robo.pedidos[0];
-  if (!primeiro) return null;
-  return <p className="sg__lido">Pedido de atualização às <span className="num">{fmtHora(primeiro.pedido_em)}</span>, aguardando o robô</p>;
-}
-
-const PASSO_HISTORICO = 30;
-const PRIMEIRAS = 15;
-
-// Pagina do historico de um processo (#512): todas as movimentacoes gravadas, com filtro por tipo e busca.
-function Historico({ p, dados, aoPedir, podeEditar, categoria }: {
-  p: ProcessoSiga; dados: PainelSiga; aoPedir: () => Promise<void>; podeEditar: boolean; categoria: Categoria | null;
-}) {
-  const [tipo, setTipo] = useState<TipoMovimentacao | null>(null);
-  const [texto, setTexto] = useState("");
-  const [mostrando, setMostrando] = useState(PRIMEIRAS);
-  const nome = nomeDoProcesso(p);
-  const contagem = useMemo(() => contagemPorTipo(p.movimentacoes), [p.movimentacoes]);
-  const lista = useMemo(() => filtrarMovimentacoes(p.movimentacoes, tipo, texto), [p.movimentacoes, tipo, texto]);
-  const periodo = periodoDe(p.movimentacoes, fmtData);
-  const total = p.movimentacoes.length;
-  const escolher = (t: TipoMovimentacao | null) => { setTipo(t); setMostrando(PRIMEIRAS); };
-  // o caminho ("Órgãos › SIGA › processo") e' da barra do topo (#814): o trecho SIGA volta para a categoria de onde se
-  // veio, que continua na busca do endereco; a pagina so' diz o nome do processo
-  useNomesDoCaminho({ processo: nome });
-  return (
-    <div className="pagina siga sg-hist">
-      <header className="sg__cabeca sg__cabeca--regua">
-        {/* #840: o botao de voltar ao quadro, a vista, com a categoria de onde se veio; o caminho do topo continua */}
-        <Link className="btn--voltar sg__voltar" para={{ tela: "siga" }} busca={buscaDa(categoria)}>
-          <IconeVoltar className="icone icone--p" /> SIGA
-        </Link>
-        <h1>Histórico · {nome}</h1>
-        <p className="sg__sub">
-          {/* o aviso da linha continua aqui, onde quem edita corrige a categoria (#805) */}
-          {[p.numero, `${total} ${total === 1 ? "movimentação" : "movimentações"}`, periodo, p.categoria_a_conferir && "categoria a conferir",
-            // #841: encerrado (o motivo; no encerrado a' mao, quem e quando) e sobrestado
-            p.encerrado && (p.encerramento
-              ? `encerrado: ${p.encerramento.motivo} (${p.encerramento.por}, ${fmtData(p.encerramento.em)})`
-              : ROTULO_ENCERRADO[p.encerrado].toLowerCase()),
-            !p.encerrado && p.situacao_tempo === "sobrestado" && "sobrestado"]
-            .filter(Boolean).join(" · ")}
-        </p>
-        {/* #841: a medicao que o nome indica; quem edita liga com um clique ou escolhe outra em "Confirmar categoria" */}
-        {podeEditar && !p.encerrado && p.medicao_proposta && p.medicao_id === null && p.protocolo_id === null && (
-          <div className="sg__proposta">
-            <span>Medição proposta: <strong>{p.medicao_proposta.obra} · {p.medicao_proposta.titulo}</strong></span>
-            <BotaoDoProcesso rotulo="Ligar à medição" caminho={`/api/siga/processos/${p.id}/vinculo`}
-              corpo={{ medicao_id: p.medicao_proposta.id }} aoGravar={aoPedir} />
-          </div>
-        )}
-        <div className="sg__acoes">
-          {p.link && (
-            <a className="btn btn--pequeno sg__abrir" href={p.link} target="_blank" rel="noopener noreferrer">
-              Abrir no SIGA<IconeLinkExterno className="icone icone--p" />
-            </a>
-          )}
-          {p.medicao_id !== null && p.contrato_id !== null && (
-            <Link className="sg__link" para={{ tela: "medicao", obra: p.contrato_id, id: p.medicao_id }} secao="passo-5">Ver a medição</Link>
-          )}
-          {dados.pode_atualizar && <Atualizar rotulo="Pedir leitura" processoId={p.id} robo={dados.robo} aoPedir={aoPedir} />}
-          {/* o processo de protocolo enviado pelo sistema e' sempre Medicoes: nao ha' o que corrigir */}
-          {podeEditar && p.protocolo_id === null && <CorrigirCategoria p={p} aoGravar={aoPedir} />}
-          {/* #841: o vinculo feito pela tela (ou pelo numero) se desfaz; o do protocolo enviado pelo sistema, nao */}
-          {podeEditar && p.protocolo_id === null && p.medicao_id !== null && (
-            <BotaoDoProcesso rotulo="Desfazer vínculo" caminho={`/api/siga/processos/${p.id}/vinculo/desfazer`} aoGravar={aoPedir} />
-          )}
-          {podeEditar && p.encerrado === null && <EncerrarProcesso p={p} aoGravar={aoPedir} />}
-          {podeEditar && p.encerrado === "manual" && (
-            <BotaoDoProcesso rotulo="Reabrir" caminho={`/api/siga/processos/${p.id}/reabrir`} aoGravar={aoPedir} />
-          )}
-        </div>
-      </header>
-      <div className="sg__filtros">
-        <div className="escolhas" role="group" aria-label="Tipo de movimentação">
-          <button type="button" className="escolha" aria-pressed={tipo === null} onClick={() => escolher(null)}>
-            Todas <span className="escolha__n num">{total}</span>
-          </button>
-          {TIPOS.map(t => (
-            <button key={t.tipo} type="button" className="escolha" aria-pressed={tipo === t.tipo} onClick={() => escolher(t.tipo)}>
-              {t.rotulo} <span className="escolha__n num">{contagem[t.tipo]}</span>
-            </button>
-          ))}
-        </div>
-        <label className="sr-only" htmlFor="siga-historico-busca">Buscar setor, pessoa ou documento</label>
-        <input id="siga-historico-busca" type="search" className="sg__busca" value={texto} placeholder="Buscar setor, pessoa ou documento…"
-          autoComplete="off" onChange={ev => { setTexto(ev.target.value); setMostrando(PRIMEIRAS); }} />
-      </div>
-      {lista.length === 0 ? (
-        <section className="cartao sg__quadro"><div className="sg__vazio"><p>{total === 0 ? "Nenhuma movimentação gravada." : "Nenhuma movimentação encontrada."}</p></div></section>
-      ) : (
-        <section className="cartao sg__quadro" aria-label="Movimentações do processo">
-          <table className="sg__tabela sg__tabela--hist">
-            <caption className="sr-only">Movimentações do processo, da mais recente para a mais antiga.</caption>
-            <thead>
-              <tr><th scope="col">Data e hora</th><th scope="col">Evento</th><th scope="col">De (setor · pessoa)</th><th scope="col">Para (setor · pessoa)</th></tr>
-            </thead>
-            <tbody>
-              {lista.slice(0, mostrando).map((m, i) => <LinhaMovimentacao key={`${m.data}-${i}`} m={m} destaque={ehEntradaNoSetorAtual(p, m)} />)}
-            </tbody>
-          </table>
-          <p className="sg__rodape">
-            Mostrando {Math.min(mostrando, lista.length)} de {lista.length}
-            {mostrando < lista.length && <> · <button type="button" className="sg__mais" onClick={() => setMostrando(n => n + PASSO_HISTORICO)}>Ver mais</button></>}
-          </p>
-        </section>
-      )}
-    </div>
-  );
-}
-
-function LinhaMovimentacao({ m, destaque }: { m: Movimentacao; destaque: boolean }) {
-  const documento = detalheDoEvento(m.evento);
-  return (
-    <tr className={destaque ? "sg__mov--atual" : undefined} aria-current={destaque ? "true" : undefined}>
-      <td className="num" data-rotulo="Data e hora">{fmtDataHora(m.data)}</td>
-      <td>
-        <span className="sg__nome">{tituloDoEvento(m.evento)}</span>
-        {documento && <span className="sg__fraco">{documento}</span>}
-      </td>
-      <td data-rotulo="De">{setorPessoa(m.cad_lotacao, m.cad_pessoa) || <span className="sg__traco">—</span>}</td>
-      <td data-rotulo="Para">{setorPessoa(m.at_lotacao, m.at_pessoa) || <span className="sg__traco">—</span>}</td>
-    </tr>
-  );
-}
-
-// Categoria, obra, medicao e complemento (#663): os mesmos campos em "Acompanhar processo" e em "Corrigir categoria".
-// Medicao so' na categoria Medicoes, com as medicoes abertas da obra; nela nao ha' complemento (o nome e' o titulo da
-// medicao). O servidor valida e responde em portugues.
-type Classificacao = { categoria: string; obra: string; medicao: string; complemento: string };
-type MedicaoDaObra = { id: number; numero: number; tipo: string; estado: string };
-
-const corpoDa = (c: Classificacao) => ({
-  categoria: c.categoria, contrato_id: c.obra ? Number(c.obra) : null,
-  medicao_id: c.categoria === "medicoes" && c.medicao ? Number(c.medicao) : null,
-  complemento: c.categoria === "medicoes" ? null : c.complemento.trim() || null,
-});
-
-function useObras(aberto: boolean, aoFalhar: (erro: string) => void) {
-  const [obras, setObras] = useState<ObraLista[] | null>(null);
-  useEffect(() => {
-    if (!aberto || obras !== null) return;
-    api<ObraLista[]>("/api/contratos")
-      .then(lista => setObras([...lista].sort((a, b) => nomeDaObra(a).localeCompare(nomeDaObra(b), "pt-BR"))))
-      .catch(e => { setObras([]); aoFalhar(mensagemDeErro(e)); });
-  }, [aberto, obras, aoFalhar]);
-  return obras ?? [];
-}
-
-function CamposCategoria({ id, valor, mudar, obras, aoFalhar, comRecebidas = false }: {
-  id: string; valor: Classificacao; mudar: (v: Classificacao) => void; obras: ObraLista[]; aoFalhar: (erro: string) => void;
-  // #841: no processo que ja' esta' no quadro, a medicao recebida tambem se escolhe (ligado a ela, ele encerra)
-  comRecebidas?: boolean;
-}) {
-  const [medicoes, setMedicoes] = useState<{ obra: string; lista: MedicaoDaObra[] } | null>(null);
-  const pedeMedicao = valor.categoria === "medicoes" && valor.obra !== "";
-  const obra = valor.obra;
-  // texto livre: fora da marcacao do campo, o nome da variavel nao o faz passar por campo de valor (formularios.test.ts)
-  const complemento = valor.complemento;
-  const mudarComplemento = (texto: string) => mudar({ ...valor, complemento: texto });
-  useEffect(() => {
-    if (!pedeMedicao) return;
-    let vale = true;
-    api<MedicaoDaObra[]>(`/api/contratos/${obra}/medicoes`)
-      .then(lista => { if (vale) setMedicoes({ obra, lista }); })
-      .catch(e => { if (vale) { setMedicoes({ obra, lista: [] }); aoFalhar(mensagemDeErro(e)); } });
-    return () => { vale = false; };
-  }, [pedeMedicao, obra, aoFalhar]);
-  // as abertas da obra; a medicao ja' ligada ao processo continua na lista mesmo depois de recebida
-  const fora = comRecebidas ? FINAIS.filter(e => e !== "recebida") : FINAIS;
-  const abertas = (medicoes?.obra === obra ? medicoes.lista : []).filter(m => !fora.includes(m.estado) || String(m.id) === valor.medicao);
-  return (
-    <>
-      <div className="campo">
-        <label className="campo__rotulo" htmlFor={`${id}-categoria`}>Categoria</label>
-        <select id={`${id}-categoria`} value={valor.categoria} onChange={e => mudar({ ...valor, categoria: e.target.value, medicao: "" })}>
-          <option value="">Escolha</option>
-          {CATEGORIAS.map(c => <option key={c.categoria} value={c.categoria}>{c.rotulo}</option>)}
-        </select>
-      </div>
-      <div className="campo">
-        <label className="campo__rotulo" htmlFor={`${id}-obra`}>Obra</label>
-        <select id={`${id}-obra`} value={valor.obra} onChange={e => mudar({ ...valor, obra: e.target.value, medicao: "" })}>
-          <option value="">Sem obra</option>
-          {obras.map(o => <option key={o.id} value={o.id}>{nomeDaObra(o)}</option>)}
-        </select>
-      </div>
-      {valor.categoria === "medicoes" ? (
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor={`${id}-medicao`}>Medição</label>
-          <select id={`${id}-medicao`} value={valor.medicao} onChange={e => mudar({ ...valor, medicao: e.target.value })}>
-            <option value="">Escolha</option>
-            {abertas.map(m => <option key={m.id} value={m.id}>{tituloMedicao(m)}</option>)}
-          </select>
-        </div>
-      ) : (
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor={`${id}-complemento`}>Complemento</label>
-          <input id={`${id}-complemento`} name="complemento" className="entrada--media" autoComplete="off" maxLength={100} placeholder="de prazo…"
-            value={complemento} onChange={e => mudarComplemento(e.target.value)} />
-        </div>
-      )}
-    </>
-  );
-}
-
-const SEM_CLASSIFICACAO: Classificacao = { categoria: "", obra: "", medicao: "", complemento: "" };
-
-// Link colado na tela SIGA (issue #339; formulario da #663): ninguem digita o nome, o sistema monta a partir da
-// categoria, da obra, da medicao e do complemento.
-function AcompanharProcesso({ aoGravar }: { aoGravar: (id: number) => Promise<void> }) {
-  const [aberto, setAberto] = useState(false);
   const [link, setLink] = useState("");
-  const [valor, setValor] = useState(SEM_CLASSIFICACAO);
-  const [erro, setErro] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-  const obras = useObras(aberto, setErro);
+  const [categoria, setCategoria] = useState<Categoria | "">("");
+  const [obra, setObra] = useState<Escolha>(undefined);
+  const [medicao, setMedicao] = useState("");
+  const [complemento, setComplemento] = useState("");
+  const [obras, setObras] = useState<ObraLista[] | null>(null);
+  const [obrasErro, setObrasErro] = useState(false);
+  const [medicoes, setMedicoes] = useState<{ obra: number; lista: MedicaoDaObraSiga[] } | null>(null);
+  const [lista, setLista] = useState(false);
+  const [procura, setProcura] = useState("");
+  const [erroLink, setErroLink] = useState("");
+  const [erroTopo, setErroTopo] = useState<{ texto: string; id: number | null } | null>(null);
+  const [gravando, setGravando] = useState(false);
+  const gatilho = useRef<HTMLButtonElement>(null);
 
-  async function enviar(ev: FormEvent) {
-    ev.preventDefault();
-    setOcupado(true); setErro("");
+  const lerObras = useCallback(() => {
+    setObrasErro(false); setObras(null);
+    api<ObraLista[]>("/api/contratos")
+      .then(l => setObras([...l].filter(o => o.estado !== "encerrado").sort((a, b) => nomeDaObra(a).localeCompare(nomeDaObra(b), "pt-BR"))))
+      .catch(() => setObrasErro(true));
+  }, []);
+  useEffect(() => { lerObras(); }, [lerObras]);
+  useEffect(() => {
+    if (categoria !== "medicoes" || typeof obra !== "number") return;
+    let vale = true;
+    api<MedicaoDaObraSiga[]>(`/api/siga/obras/${obra}/medicoes`)
+      .then(l => { if (vale) setMedicoes({ obra, lista: l }); })
+      .catch(() => { if (vale) setMedicoes({ obra, lista: [] }); });
+    return () => { vale = false; };
+  }, [categoria, obra]);
+
+  // o link e' conferido assim que e' colado, antes de preencher o resto
+  const existente = jaAcompanhado(link, processos);
+  const obraEscolhida = typeof obra === "number" ? obras?.find(o => o.id === obra) ?? null : null;
+  const medicoesDaObra = medicoes && medicoes.obra === obra ? medicoes.lista : null;
+  const semMedicao = categoria === "medicoes" && medicoesDaObra !== null && medicoesDaObra.length === 0;
+  const tituloMedicao = medicoesDaObra?.find(m => String(m.id) === medicao)?.titulo ?? null;
+  const previa = previaDoNome(categoria, obraEscolhida ? nomeDaObra(obraEscolhida) : null, tituloMedicao, complemento);
+
+  const falta: string[] = [];
+  if (!link.trim()) falta.push("o link do SIGA");
+  if (!categoria) falta.push("a categoria");
+  if (categoria && categoria !== "outros" && typeof obra !== "number") falta.push("a obra");
+  if (categoria === "outros" && obra === undefined) falta.push("a obra (ou Sem obra)");
+  if (categoria === "medicoes" && !semMedicao && !medicao) falta.push("a medição");
+  if (categoria === "outros" && obra === null && !complemento.trim()) falta.push("o complemento");
+  const desligado = falta.length > 0 || gravando || existente !== null || semMedicao;
+
+  async function gravar() {
+    setErroLink(""); setErroTopo(null);
+    if (!codigoDoLink(link)) {
+      // o numero do processo nao basta: o robo le o processo pelo link (codigo `n=`)
+      setErroLink(ehNumeroDeProcesso(link) ? "O número do processo não basta: cole o link enviado pelo órgão, que traz o código de acompanhamento"
+        : "Link do SIGA inválido: cole o link enviado pelo órgão");
+      return;
+    }
+    setGravando(true);
     try {
       const { id } = await api<{ id: number }>("/api/siga/processos-avulsos", { method: "POST", body: JSON.stringify({
-        link: link.trim(), ...corpoDa(valor) }) });
-      await aoGravar(id);
-      setAberto(false); setLink(""); setValor(SEM_CLASSIFICACAO);
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
+        link: link.trim(), categoria, contrato_id: typeof obra === "number" ? obra : null,
+        medicao_id: categoria === "medicoes" && medicao ? Number(medicao) : null,
+        complemento: categoria === "medicoes" ? null : complemento.trim() || null,
+      }) });
+      await aoGravar(id, previa ?? link.trim());
+    } catch (e) {
+      // 409: o servidor ja' acompanha esse codigo e diz qual e' o processo
+      const id = e instanceof ApiErro && e.status === 409 && typeof e.corpo?.id === "number" ? e.corpo.id as number : null;
+      setErroTopo({ texto: mensagemDeErro(e), id });
+      setGravando(false);
+    }
   }
 
-  if (!aberto) return <button type="button" className="btn btn--pequeno" onClick={() => setAberto(true)}>Acompanhar processo</button>;
+  const escolherObra = (v: Escolha) => { setObra(v); setMedicao(""); setLista(false); gatilho.current?.focus(); };
+  const visiveis = (obras ?? []).filter(o => `${nomeDaObra(o)} ${o.obra_numero ?? ""} ${o.orgao}`.toLowerCase().includes(procura.trim().toLowerCase()));
+  const prefixo = categoria ? SINGULAR[categoria] : undefined;
+  const complementoObrigatorio = categoria === "outros" && obra === null;
+  const valorObra = obraEscolhida ? <span className="k-seletor__valor">{nomeDaObra(obraEscolhida)}</span>
+    : obra === null && categoria === "outros" ? <span className="k-seletor__valor">Sem obra</span>
+    : <span className="k-seletor__espera">{categoria ? "Escolha a obra" : "Escolha antes a categoria"}</span>;
+  const opcao = (v: Escolha, texto: string, apoio: string, chave: string) => (
+    <button key={chave} type="button" className="k-lista-solta__item" role="option" aria-selected={obra === v} onClick={() => escolherObra(v)}>
+      <span className="k-lista-solta__texto">{texto}<span className="k-lista-solta__apoio">{apoio}</span></span>
+    </button>
+  );
+  const existenteTexto = existente ? `Este processo do SIGA já está sendo acompanhado: ${existente.obra ? `${existente.obra} · ${existente.o_que_e}` : existente.nome ?? existente.numero}.` : null;
+  const topo = erroTopo ?? (existenteTexto ? { texto: existenteTexto, id: existente?.id ?? null } : null);
+
   return (
-    <form className="form-inline sg__novo" onSubmit={enviar} aria-label="Acompanhar processo">
-      <CamposCategoria id="siga" valor={valor} mudar={setValor} obras={obras} aoFalhar={setErro} />
-      <div className="campo">
-        <label className="campo__rotulo" htmlFor="siga-link">Link do SIGA</label>
-        <input id="siga-link" className="entrada--larga" autoComplete="off" spellCheck={false} maxLength={500} placeholder="https://…?n=…"
-          value={link} onChange={e => setLink(e.target.value)} />
-      </div>
-      <button type="submit" className="btn btn--primario" disabled={ocupado}>Acompanhar</button>
-      <button type="button" className="btn" onClick={() => { setAberto(false); setErro(""); }}>Cancelar</button>
-      {erro && <Falha className="sg__erro">{erro}</Falha>}
-    </form>
+    <Janela titulo="Acompanhar processo" largura="media" formulario aoFechar={() => { if (!gravando) aoFechar(); }}
+      texto="Cole o link enviado pelo órgão. O processo é incluído na lista e lido automaticamente em seguida."
+      pe={<>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar} disabled={gravando}>Cancelar</button>
+        <button type="button" className="k-botao k-botao--cheio" aria-busy={gravando || undefined} aria-disabled={gravando || undefined}
+          disabled={desligado && !gravando} aria-describedby={desligado && !gravando && falta.length ? "sg-falta" : undefined}
+          onClick={() => { if (!gravando) void gravar(); }}>
+          {gravando ? <><Girador />Acompanhando…</> : "Acompanhar"}
+        </button>
+      </>}>
+      <fieldset className="k-form__trava" disabled={gravando}>
+        {topo && (
+          <Aviso tom="ruim" titulo={topo.texto} papel="alert">
+            {topo.id !== null && <button type="button" className="k-link" onClick={() => aoAbrirExistente(topo.id as number)}>Abrir o processo</button>}
+          </Aviso>
+        )}
+        <div className="k-campo" data-estado={erroLink ? "erro" : undefined}>
+          <label className="k-campo__rotulo" htmlFor="sg-j-link">Link do SIGA <span className="k-campo__obrigatorio">*</span></label>
+          <input id="sg-j-link" className="k-campo__entrada" placeholder="https://…?n=…" autoComplete="off" spellCheck={false} maxLength={500}
+            value={link} data-foco-inicial="" aria-invalid={erroLink ? true : undefined} aria-describedby={erroLink ? "sg-j-link-m" : "sg-j-link-a"}
+            onChange={ev => { setLink(ev.target.value); setErroLink(""); setErroTopo(null); }} />
+          {erroLink
+            ? <p className="k-campo__mensagem" id="sg-j-link-m"><Icone nome="erro" tam={14} />{erroLink}</p>
+            : <p className="k-campo__ajuda" id="sg-j-link-a">Aceita o link completo ou só o código, o que vem depois de n= no link.</p>}
+        </div>
+        <fieldset className="k-form__conjunto">
+          <legend className="k-form__legenda">Categoria <span className="k-campo__obrigatorio">*</span></legend>
+          <div className="k-form__opcoes" role="radiogroup">
+            {CATEGORIAS.map(c => (
+              <label key={c.categoria} className="k-escolha">
+                <input className="k-escolha__bola" type="radio" name="sg-j-categoria" value={c.categoria} checked={categoria === c.categoria}
+                  onChange={() => { setCategoria(c.categoria); if (c.categoria !== "outros" && obra === null) setObra(undefined); if (c.categoria !== "medicoes") setMedicao(""); }} />
+                <span className="k-escolha__texto">{c.rotulo}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="k-campo">
+          <span className="k-campo__rotulo" id="sg-j-obra-rot">Obra {categoria === "outros" ? <span className="k-campo__opcional">(opcional em Outros)</span> : <span className="k-campo__obrigatorio">*</span>}</span>
+          {obrasErro ? (
+            <Aviso tom="ruim" titulo="Não foi possível carregar as obras: o servidor não respondeu." papel="alert"
+              acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={lerObras}><Icone nome="atualizar" tam={16} />Tentar novamente</button>} />
+          ) : obras === null ? (
+            <p className="k-apoio sg-campo-carregando"><Girador className="k-icone--16 k-girador--marca" />Carregando obras…</p>
+          ) : (
+            <div className="k-seletor k-seletor--bloco sg-combo">
+              <button ref={gatilho} type="button" id="sg-j-obra" className="k-seletor__gatilho" aria-expanded={lista} aria-haspopup="listbox"
+                aria-labelledby="sg-j-obra-rot sg-j-obra" disabled={!categoria} onClick={() => { setLista(v => !v); setProcura(""); }}
+                onKeyDown={ev => { if (ev.key === "Escape" && lista) { ev.stopPropagation(); ev.preventDefault(); setLista(false); } }}>
+                {valorObra}<IconeKit nome="baixo" className="k-seletor__seta" />
+              </button>
+              {lista && (
+                <div className="k-lista-solta k-lista-solta--esquerda k-lista-solta--largo sg-combo__lista"
+                  onKeyDown={ev => { if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); setLista(false); gatilho.current?.focus(); } }}>
+                  <div className="k-seletor__busca">
+                    <label className="k-procura k-procura--menu">
+                      <span className="k-procura__lupa"><Icone nome="lupa" tam={16} /></span>
+                      {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
+                      <input className="k-procura__campo" type="search" placeholder="Buscar obra…" aria-label="Buscar obra" autoFocus
+                        value={procura} onChange={ev => setProcura(ev.target.value)} />
+                    </label>
+                  </div>
+                  <div role="listbox" aria-label="Obra" className="sg-combo__opcoes">
+                    {categoria === "outros" && opcao(null, "Sem obra", "O processo não é de uma obra da Lotufo", "sem")}
+                    {visiveis.map(o => opcao(o.id, nomeDaObra(o), o.orgao, String(o.id)))}
+                    {visiveis.length === 0 && <p className="k-lista-solta__vazio">Nenhuma obra com esse nome.</p>}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {!categoria && obras !== null && !obrasErro && <p className="k-campo__ajuda">Escolha a categoria para liberar a obra.</p>}
+        </div>
+        {categoria === "medicoes" && (typeof obra !== "number" ? (
+          <div className="k-campo k-campo--lista">
+            <label className="k-campo__rotulo" htmlFor="sg-j-med">Medição <span className="k-campo__obrigatorio">*</span></label>
+            <div className="k-campo__controle"><select id="sg-j-med" className="k-campo__entrada" disabled><option value="">Escolha antes a obra</option></select><IconeKit nome="baixo" className="k-campo__icone" /></div>
+            <p className="k-campo__ajuda">Em Medições, o processo fica vinculado a uma medição em aberto da obra.</p>
+          </div>
+        ) : medicoesDaObra === null ? (
+          <div className="k-campo"><span className="k-campo__rotulo">Medição <span className="k-campo__obrigatorio">*</span></span>
+            <p className="k-apoio sg-campo-carregando"><Girador className="k-icone--16 k-girador--marca" />Carregando medições…</p></div>
+        ) : semMedicao ? (
+          <div className="k-campo" data-estado="erro"><span className="k-campo__rotulo">Medição <span className="k-campo__obrigatorio">*</span></span>
+            <p className="k-campo__mensagem"><Icone nome="erro" tam={14} />Nenhuma medição em aberto nesta obra.</p></div>
+        ) : (
+          <div className="k-campo k-campo--lista">
+            <label className="k-campo__rotulo" htmlFor="sg-j-med">Medição <span className="k-campo__obrigatorio">*</span></label>
+            <div className="k-campo__controle">
+              <select id="sg-j-med" className="k-campo__entrada" value={medicao} onChange={ev => setMedicao(ev.target.value)}>
+                <option value="">Escolha a medição em aberto</option>
+                {medicoesDaObra.map(m => <option key={m.id} value={m.id}>{m.titulo}{m.competencia ? ` · ${fmtMesAno(m.competencia)}` : ""}</option>)}
+              </select>
+              <IconeKit nome="baixo" className="k-campo__icone" />
+            </div>
+          </div>
+        ))}
+        {categoria && categoria !== "medicoes" && (
+          <div className={`k-campo${prefixo ? " sg-compl" : ""}`} style={prefixo ? { ["--sg-prefixo" as string]: `${prefixo.length}ch` } : undefined}>
+            <label className="k-campo__rotulo" htmlFor="sg-j-compl">Complemento {complementoObrigatorio
+              ? <span className="k-campo__obrigatorio">*</span> : <span className="k-campo__opcional">(opcional)</span>}</label>
+            <div className="k-campo__controle">
+              {prefixo && <span className="k-campo__prefixo" aria-hidden="true">{prefixo}</span>}
+              <input id="sg-j-compl" className="k-campo__entrada" maxLength={100} autoComplete="off"
+                placeholder={categoria === "outros" ? "Licença ambiental de instalação…" : "de prazo…"} value={complemento}
+                aria-describedby="sg-j-compl-a" onChange={ev => setComplemento(ev.target.value)} />
+            </div>
+            <div className="k-campo__rodape">
+              <p className="k-campo__ajuda" id="sg-j-compl-a">{categoria === "outros"
+                ? (complementoObrigatorio ? "Sem obra, o complemento é o nome do processo na lista." : "Descrição do processo.")
+                : `Completa “${prefixo}” no nome: “${prefixo} de prazo”.`}</p>
+              <span className="k-campo__contador">{complemento.length}/100</span>
+            </div>
+          </div>
+        )}
+        <div className="k-aviso sg-previa">
+          <IconeKit nome="olho" className="k-aviso__icone" />
+          <p className="k-aviso__texto">{previa ? <>Na lista: <strong>{previa}</strong></>
+            : categoria === "outros" && obra === null ? "Preencha o complemento: sem obra, ele é o nome do processo na lista."
+            : categoria === "medicoes" && typeof obra === "number" ? "Escolha a medição para ver o nome na lista."
+            : "A prévia do nome aparece quando a categoria e a obra estiverem escolhidas."}</p>
+        </div>
+        {desligado && !gravando && !existente && falta.length > 0 && <p className="k-form__nota" id="sg-falta">Para acompanhar, preencha: {juntarComE(falta)}.</p>}
+      </fieldset>
+    </Janela>
   );
 }
 
-// Pagina do historico (#663): quem edita cadastros corrige categoria, obra e complemento do processo; passando a
-// Medicoes, liga o processo a uma medicao da obra.
-function CorrigirCategoria({ p, aoGravar }: { p: ProcessoSiga; aoGravar: () => Promise<void> }) {
-  // #841: sem medicao ligada e com a proposta do servidor, o formulario abre em Medicoes com a obra e a medicao
-  // propostas; a pessoa confirma ou troca
-  const proposta = p.medicao_id === null ? p.medicao_proposta ?? null : null;
-  const atual = (): Classificacao => proposta
-    ? { categoria: "medicoes", obra: String(proposta.contrato_id), medicao: String(proposta.id), complemento: "" }
-    : { categoria: p.categoria, obra: p.contrato_id === null ? "" : String(p.contrato_id),
-        medicao: p.medicao_id === null ? "" : String(p.medicao_id), complemento: p.complemento ?? "" };
+/* ------------------------------------------------------------------------------------------------ painel Filtrar */
+
+function PainelFiltrar({ processos, filtros, visiveis, mudar, limpar }: {
+  processos: ProcessoSiga[]; filtros: FiltrosSiga; visiveis: number; mudar: (f: FiltrosSiga) => void; limpar: () => void;
+}) {
   const [aberto, setAberto] = useState(false);
-  const [valor, setValor] = useState(atual);
-  const [erro, setErro] = useState("");
-  const [gravado, setGravado] = useState(false);
-  const [ocupado, setOcupado] = useState(false);
-  const obras = useObras(aberto, setErro);
-
-  async function enviar(ev: FormEvent) {
-    ev.preventDefault();
-    setOcupado(true); setErro("");
-    try {
-      await api(`/api/siga/processos/${p.id}/classificacao`, { method: "POST", body: JSON.stringify(corpoDa(valor)) });
-      await aoGravar();
-      setAberto(false); setGravado(true);
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
+  const raiz = useRef<HTMLDivElement>(null);
+  const botao = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!aberto) return;
+    const fora = (ev: MouseEvent) => { if (!raiz.current?.contains(ev.target as Node)) setAberto(false); };
+    document.addEventListener("mousedown", fora);
+    return () => document.removeEventListener("mousedown", fora);
+  }, [aberto]);
+  const comObra = processos.filter(p => p.contrato_id !== null);
+  const contratantes = [...new Set(comObra.map(p => p.contratante).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const vivosDe = (c: string) => processos.filter(p => !p.encerrado && p.contratante === c).length;
+  const semObra = processos.filter(p => p.contrato_id === null);
+  const obras = new Map<number, string>();
+  for (const p of comObra) {
+    if (p.contrato_id !== null && (!filtros.contratantes.length || filtros.contratantes.includes(p.contratante ?? ""))) {
+      obras.set(p.contrato_id, `${p.obra_numero ? `${p.obra_numero} · ` : ""}${p.obra ?? ""}`);
+    }
   }
-
-  if (!aberto) {
-    return (
-      <>
-        <button type="button" className="btn btn--pequeno" onClick={() => { setValor(atual()); setGravado(false); setAberto(true); }}>
-          {p.categoria_sugerida ? "Confirmar categoria" : "Corrigir categoria"}</button>
-        <span className="sg__gravado" role="status">{gravado ? "Categoria gravada." : ""}</span>
-      </>
-    );
-  }
+  const n = filtrosDoPainel(filtros);
+  const fechar = () => { setAberto(false); botao.current?.focus(); };
   return (
-    <form className="form-inline sg__novo" onSubmit={enviar} aria-label="Corrigir categoria">
-      <CamposCategoria id="siga-corrigir" valor={valor} mudar={setValor} obras={obras} aoFalhar={setErro} comRecebidas />
-      <button type="submit" className="btn btn--primario" disabled={ocupado}>Salvar</button>
-      <button type="button" className="btn" onClick={() => { setAberto(false); setErro(""); }}>Cancelar</button>
-      {erro && <Falha className="sg__erro">{erro}</Falha>}
-    </form>
+    <div className="k-filtros" ref={raiz} onKeyDown={ev => { if (ev.key === "Escape" && aberto) { ev.stopPropagation(); fechar(); } }}>
+      <button ref={botao} type="button" className="k-botao k-botao--contorno" aria-haspopup="dialog" aria-expanded={aberto} aria-controls="sg-painel"
+        onClick={() => setAberto(v => !v)}>
+        <IconeKit nome="funil" />Filtrar{n > 0 && <span className="k-contador k-contador--ativo">{n}</span>}
+      </button>
+      <div className="k-filtros__painel" id="sg-painel" role="dialog" aria-label="Filtros" hidden={!aberto}>
+        <div className="k-filtros__topo">
+          <span className="k-titulo-bloco">Filtros</span>
+          <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label="Fechar os filtros" onClick={fechar}><IconeKit nome="x" /></button>
+        </div>
+        <fieldset className="k-filtros__grupo">
+          <legend className="k-filtros__titulo">Contratante</legend>
+          {contratantes.map(c => (
+            <label key={c} className="k-filtros__opcao">
+              <input className="k-marcar__caixa" type="checkbox" checked={filtros.contratantes.includes(c)}
+                onChange={ev => {
+                  const lista = ev.target.checked ? [...filtros.contratantes, c] : filtros.contratantes.filter(x => x !== c);
+                  const obraFica = filtros.obra === null || !lista.length || lista.includes(comObra.find(p => p.contrato_id === filtros.obra)?.contratante ?? "");
+                  mudar({ ...filtros, contratantes: lista, obra: obraFica ? filtros.obra : null });
+                }} />
+              <span className="k-filtros__texto">{c}</span><span className="k-contador">{vivosDe(c)}</span>
+            </label>
+          ))}
+          {semObra.length > 0 && (
+            <label className="k-filtros__opcao">
+              <input className="k-marcar__caixa" type="checkbox" checked={filtros.semObra}
+                onChange={ev => mudar({ ...filtros, semObra: ev.target.checked, obra: ev.target.checked ? null : filtros.obra })} />
+              <span className="k-filtros__texto">Sem obra vinculada</span><span className="k-contador">{semObra.filter(p => !p.encerrado).length}</span>
+            </label>
+          )}
+        </fieldset>
+        <div className="k-filtros__grupo">
+          <div className="k-campo k-campo--lista">
+            <label className="k-filtros__titulo" htmlFor="sg-f-obra">Obra</label>
+            <div className="k-campo__controle">
+              <select className="k-campo__entrada" id="sg-f-obra" value={filtros.obra ?? ""}
+                onChange={ev => mudar({ ...filtros, obra: ev.target.value ? Number(ev.target.value) : null, semObra: ev.target.value ? false : filtros.semObra })}>
+                <option value="">Todas</option>
+                {[...obras].sort((a, b) => a[1].localeCompare(b[1], "pt-BR")).map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
+              </select>
+              <IconeKit nome="baixo" className="k-campo__icone" />
+            </div>
+          </div>
+        </div>
+        <div className="k-filtros__pe">
+          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>
+          <span className="k-texto-fraco k-num" role="status">{visiveis === 0 ? "Nenhum processo" : visiveis === 1 ? "1 processo" : `${visiveis} processos`}</span>
+        </div>
+      </div>
+    </div>
   );
 }
 
-// `podeEditar`: os botoes que gravam (acompanhar processo, corrigir categoria); o App passa `editar_cadastros` (#829)
-export default function SigaPagina({ busca, agora, podeEditar = true }: { busca: Busca; agora?: Date; podeEditar?: boolean }) {
+/* --------------------------------------------------------------------------------------------------------- pagina */
+
+// `podeEditar`: os botoes que gravam (Acompanhar processo); o App passa `editar_cadastros` (#829). O Solicitar leitura
+// segue o `pode_atualizar` do servidor (robo configurado e quem pode pedir).
+export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { busca: Busca; ir: Ir; podeEditar?: boolean; agora?: Date }) {
   const [dados, setDados] = useState<PainelSiga | null>(null);
   const [erro, setErro] = useState("");
+  const [tentando, setTentando] = useState(false);
+  const [falhaAtualizar, setFalhaAtualizar] = useState<{ hora: string; motivo: string } | null>(null);
+  const [lidaEm, setLidaEm] = useState<string | null>(null);
+  const [texto, setTexto] = useState("");
+  const [encAberto, setEncAberto] = useState(false);
+  const [encMostrar, setEncMostrar] = useState(ENCERRADOS_POR_VEZ);
+  const [janela, setJanela] = useState(false);
+  const [sucesso, setSucesso] = useState<{ id: number; nome: string } | null>(null);
+  const [destaque, setDestaque] = useState<number | null>(null);
+  const [pedidoErro, setPedidoErro] = useState("");
+  const [pedindo, setPedindo] = useState(false);
+  const [concluida, setConcluida] = useState(false);
+  const comRoboAntes = useRef(false);
+
+  useEffect(() => { guardarBuscaDaLista(busca); }, [busca]);
+
   const carregar = useCallback(async () => {
-    try { setDados(await api<PainelSiga>("/api/siga")); setErro(""); } catch (e) { setErro(mensagemDeErro(e)); }
+    try {
+      const d = await api<PainelSiga>("/api/siga");
+      setDados(d); setErro(""); setFalhaAtualizar(null); setLidaEm(new Date().toISOString());
+    } catch (e) {
+      const motivo = mensagemDeErro(e).replace(/\.$/, "");
+      setErro(motivo);
+      setFalhaAtualizar({ hora: fmtHora(new Date().toISOString()), motivo });
+    }
   }, []);
   useEffect(() => { void carregar(); }, [carregar]);
-  // O robo le de hora em hora (#657): com a aba aberta a tela rele no mesmo ritmo. Com pedido na fila ou rodada em
-  // andamento, a cada 5 segundos, ate' a leitura nova chegar (pedido travado nao conta).
   const comRobo = dados !== null && roboAtivo(dados.robo);
   useEffect(() => {
     const relogio = window.setInterval(() => { void carregar(); }, comRobo ? RELER_COM_ROBO_MS : RELER_A_CADA_MS);
     return () => window.clearInterval(relogio);
   }, [carregar, comRobo]);
-
-  // #861: a lista vem do servidor do mais parado para o menos; a tela so' segue
-  const processos = dados?.processos ?? [];
-
-  // processo que nao existe: sai o ?processo= da URL (a barra volta a ter o h1 da secao)
-  const idPedido = /^\d+$/.test(busca.processo ?? "") ? Number(busca.processo) : null;
-  const existe = dados !== null && idPedido !== null && dados.processos.some(p => p.id === idPedido);
+  // fim da leitura acompanhada na tela: o resultado fica alguns segundos como "concluída", depois no lugar da hora
   useEffect(() => {
-    if (dados !== null && idPedido !== null && !existe) trocarBusca({ processo: null });
-  }, [dados, idPedido, existe]);
+    if (comRoboAntes.current && !comRobo) {
+      setConcluida(true);
+      const t = window.setTimeout(() => setConcluida(false), 10_000);
+      comRoboAntes.current = comRobo;
+      return () => window.clearTimeout(t);
+    }
+    comRoboAntes.current = comRobo;
+  }, [comRobo]);
+  useEffect(() => {
+    if (!sucesso) return;
+    const t = window.setTimeout(() => setSucesso(null), 8_000);
+    return () => window.clearTimeout(t);
+  }, [sucesso]);
+
+  const filtros = filtrosDaBusca(busca);
+  const mudar = (f: FiltrosSiga) => {
+    const b = buscaDosFiltros(f);
+    trocarBusca({ categoria: b.categoria ?? null, situacao: b.situacao ?? null, contratante: b.contratante ?? null, obra: b.obra ?? null, "sem-obra": b["sem-obra"] ?? null });
+  };
+  const limpar = () => { setTexto(""); mudar({ ...filtros, situacao: null, contratantes: [], obra: null, semObra: false }); };
+  const processos = useMemo(() => dados?.processos ?? [], [dados]);
+  const unidades = useMemo(() => unidadesDe(processos), [processos]);
+
+  async function pedirLeitura() {
+    setPedindo(true); setPedidoErro("");
+    try {
+      await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({}) });
+      await carregar();
+    } catch (e) { setPedidoErro(`Não foi possível solicitar a leitura: ${mensagemDeErro(e).replace(/^./, c => c.toLowerCase())}`); }
+    finally { setPedindo(false); }
+  }
+
+  const rolarAte = (seletor: string) => window.setTimeout(() => {
+    const tr = document.querySelector<HTMLElement>(seletor);
+    tr?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    tr?.querySelector<HTMLElement>(".k-tabela__alvo")?.focus({ preventScroll: true });
+  }, 0);
+
+  const cabeca = (acoes?: ReactNode) => (
+    <div className={pedidoErro ? "sg-cab sg-cab--erro" : "sg-cab"}>
+      <CabecaPagina titulo="SIGA" caminho={[{ rotulo: "Operação" }]} apoio="Todo processo acompanhado no SIGA, por categoria e tempo sem movimentação." acoes={acoes} />
+    </div>
+  );
 
   if (!dados) {
-    return (
-      <div className="pagina">
-        {erro
-          ? <div className="form-inline"><Falha>Não foi possível ler os processos do SIGA: {erro}</Falha>
-              <button type="button" className="btn btn--pequeno" onClick={() => void carregar()}>Tentar de novo</button></div>
-          : <p className="campo__nota">Carregando os processos…</p>}
-      </div>
-    );
+    if (erro) {
+      // `aviso--falha`: a marca (sem estilo) que a prova usa para separar a falha de leitura do aviso de estado
+      return <>{cabeca()}<div className="k-pilha aviso--falha">
+        <Aviso tom="ruim" titulo={`Não foi possível ler os processos do SIGA: ${erro}.`} papel="alert"
+          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={tentando || undefined}
+            onClick={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }}>
+            {tentando ? <Girador className="k-icone--16" /> : <Icone nome="atualizar" tam={16} />}Tentar novamente</button>}>
+          Os números e a lista aparecem quando a leitura for concluída.
+        </Aviso>
+      </div></>;
+    }
+    return <>{cabeca()}<div className="k-pilha">
+      <div className="k-numeros k-numeros--soltos k-numeros--4" data-estado="carregando" aria-busy="true"><div className="k-numeros__grade">
+        {["Acompanhados", "Sem movimentação há 10+ dias úteis", "Movimentados hoje", "Não lidos na última leitura"].map(r => (
+          <div key={r} className="k-cartao k-numero k-numero--horizontal"><span className="k-numero__icone"><Esqueleto forma="icone" /></span>
+            <span className="k-numero__textos"><span className="k-numero__rotulo">{r}</span><span className="k-numero__valor">—</span></span></div>
+        ))}
+      </div></div>
+      <section className="k-cartao k-cartao--sem-recuo" aria-busy="true">
+        <CabecaCartao titulo="Em andamento" />
+        <p className="k-so-leitor" role="status">Carregando os processos…</p>
+        <div className="k-cartao__rolagem"><table className="k-tabela k-tabela--blocos sg-tabela" aria-label="Em andamento" aria-busy="true">
+          <tbody>{[0, 1, 2, 3, 4].map(i => (
+            <tr key={i} className="k-tabela__linha"><th scope="row" className="k-tabela__principal"><Esqueleto forma="longo" /><Esqueleto forma="rotulo" /></th>
+              <td><Esqueleto forma="medio" /></td><td><Esqueleto forma="curto" /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto forma="medio" /></td><td className="k-tabela__acao" /></tr>
+          ))}</tbody>
+        </table></div>
+      </section>
+    </div></>;
   }
-  // ?processo=<id> abre o historico (o "Abrir" do aviso tambem); id que nao existe cai na tabela
-  const categoria = categoriaDaBusca(busca);
-  const aberto = /^\d+$/.test(busca.processo ?? "") ? processos.find(p => p.id === Number(busca.processo)) : undefined;
-  if (aberto) return <Historico key={aberto.id} p={aberto} dados={dados} aoPedir={carregar} podeEditar={podeEditar} categoria={categoria} />;
 
   const robo = dados.robo;
-  // #657: os paineis so' tem os vivos; os encerrados ficam recolhidos no fim da pagina
+  const limites = dados.limites;
+  const agoraDe = agora ?? new Date();
   const vivos = processos.filter(p => p.encerrado === null);
-  const n = vivos.length;
-  // #805: um painel por categoria que tem processo; com a categoria escolhida na URL, so' o dela (e os encerrados dela)
-  const secoes = porCategoria(vivos);
-  const mostradas = categoria ? secoes.filter(s => s.categoria === categoria) : secoes;
-  const encerrados = processos.filter(p => p.encerrado !== null && (categoria === null || p.categoria === categoria));
-  const quantos = (c: Categoria) => secoes.find(s => s.categoria === c)?.processos.length ?? 0;
-  const topo = (
-    <div className="sg__topo">
-      <div className="sg__vivo" aria-live="polite">{robo.estado !== "parado" && <RoboAgora robo={robo} />}</div>
-      {dados.atrasado && dados.lido_em && (
-        <CaixaAviso nivel="atencao" role="status">O monitor do SIGA não lê desde {fmtData(dados.lido_em).slice(0, 5)} {fmtHora(dados.lido_em)}.</CaixaAviso>
+  const encerrados = processos.filter(p => p.encerrado !== null);
+
+  // --- cabecalho: a hora da leitura, Solicitar leitura, Acompanhar processo
+  const resumo = dados.resumo_leitura;
+  const naoLidos = dados.numeros.nao_lidos;
+  const andaram = resumo?.andaram ?? 0;
+  const linkAndaram = andaram === 0 ? "nenhum processo movimentado"
+    : <button type="button" className="k-link" onClick={() => { limpar(); rolarAte("tr[data-andou]"); }}>{andaram === 1 ? "1 processo movimentado" : `${andaram} processos movimentados`}</button>;
+  const linkNaoLidos = naoLidos > 0 && <> · <button type="button" className="k-link" onClick={() => mudar({ ...filtros, situacao: "nao-lidos" })}>{naoLidos === 1 ? "1 não lido" : `${naoLidos} não lidos`}</button></>;
+  let leitura: ReactNode = null;
+  const pedidoMaisAntigo = robo.pedidos[0];
+  if (robo.estado === "lendo" && robo.rodada) {
+    leitura = <span className="sg-leitura sg-leitura--robo" role="status"><Girador className="k-icone--16 k-girador--marca" />Lendo o SIGA · início às {fmtHora(robo.rodada.iniciada_em)} · {robo.rodada.tipo === "automatica" ? "leitura automática" : "leitura solicitada na tela"}</span>;
+  } else if (robo.estado === "na_fila" && pedidoMaisAntigo) {
+    leitura = <span className="sg-leitura sg-leitura--robo" role="status"><Icone nome="relogio" tam={16} />Solicitada às {fmtHora(pedidoMaisAntigo.pedido_em)} · aguardando a leitura automática</span>;
+  } else if (dados.lido_em && !dados.atrasado && ehHoje(dados.lido_em) && (concluida || andaram > 0)) {
+    leitura = concluida
+      ? <span className="sg-leitura sg-leitura--feita" role="status"><Icone nome="feito" tam={16} /><span>Leitura das {fmtHora(dados.lido_em)} concluída<br /><span className="sg-ponto"> · </span>{linkAndaram}{linkNaoLidos}</span></span>
+      : <span className="sg-leitura sg-leitura--feita"><Icone nome="relogio" tam={16} /><span>Última leitura às {fmtHora(dados.lido_em)}<br /><span className="sg-ponto"> · </span>{linkAndaram}{linkNaoLidos}</span></span>;
+  } else if (dados.lido_em) {
+    const quando = ehHoje(dados.lido_em) && !dados.atrasado ? `às ${fmtHora(dados.lido_em)}` : `${fmtData(dados.lido_em).slice(0, 5)} às ${fmtHora(dados.lido_em)}`;
+    leitura = <span className={`sg-leitura${dados.atrasado ? " sg-leitura--atrasada" : ""}`}><Icone nome={dados.atrasado ? "alerta" : "relogio"} tam={16} />Última leitura {quando}</span>;
+  }
+  const botaoPedir = situacaoDoBotao(robo, null);
+  const pedir = dados.pode_atualizar && (
+    <span className="sg-pedir">
+      {botaoPedir === "lendo" || pedindo
+        ? <button type="button" className="k-botao k-botao--contorno" aria-busy="true" aria-disabled="true"><Girador />{pedindo ? "Solicitando…" : "Lendo…"}</button>
+        : botaoPedir === "na_fila"
+          ? <button type="button" className="k-botao k-botao--contorno" aria-disabled="true"><IconeKit nome="relogio" />Na fila</button>
+          : <button type="button" className="k-botao k-botao--contorno" onClick={() => void pedirLeitura()}><IconeKit nome="atualizar" />Solicitar leitura</button>}
+      {pedidoErro && <p className="sg-pedir__erro" role="alert">{pedidoErro}</p>}
+    </span>
+  );
+  const acompanhar = podeEditar && (
+    <button type="button" className="k-botao k-botao--contorno" onClick={() => setJanela(true)}><IconeKit nome="somar" />Acompanhar processo</button>
+  );
+  const janelaAcompanhar = janela && (
+    <AcompanharProcesso processos={processos} aoFechar={() => setJanela(false)}
+      aoAbrirExistente={id => { setJanela(false); ir({ tela: "siga-processo", id }); }}
+      aoGravar={async (id, nome) => {
+        await carregar();
+        setJanela(false); setSucesso({ id, nome }); setDestaque(id);
+        rolarAte(`tr[data-id="${id}"]`);
+      }} />
+  );
+
+  // --- avisos da tela
+  const avisosRobo = robo.avisos.filter(a => a.processo_id === null).map(textoDoAviso);
+  const avisos = (
+    <>
+      {sucesso && (
+        <Aviso tom="bom" titulo={`Processo acompanhado: ${sucesso.nome}.`} papel="status"
+          acoes={<button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={() => {
+            limpar(); setDestaque(sucesso.id); rolarAte(`tr[data-id="${sucesso.id}"]`);
+          }}>Ver na lista</button>} />
       )}
-      {dados.pode_atualizar && <Atualizar rotulo="Pedir leitura" processoId={null} robo={robo} aoPedir={carregar} />}
-      {podeEditar && <AcompanharProcesso aoGravar={carregar} />}
-      {robo.avisos.some(a => a.processo_id === null) && (
-        <div className="sg__avisos">
-          {robo.avisos.filter(a => a.processo_id === null).map((a, i) => (
-            <CaixaAviso key={i} nivel="critico" role="alert">{a.texto}</CaixaAviso>
-          ))}
+      {dados.atrasado && dados.lido_em && (
+        <Aviso tom="alerta" titulo={`Sem leitura do SIGA desde ${fmtData(dados.lido_em).slice(0, 5)} às ${fmtHora(dados.lido_em)}.`} papel="status">
+          Os dias e setores abaixo podem estar desatualizados.
+        </Aviso>
+      )}
+      {podeEditar && avisosRobo.length > 0 && (
+        <div className="k-aviso k-aviso--ruim sg-aviso" role="alert">
+          <IconeKit nome="selo-ruim" className="k-aviso__icone" />
+          <p className="k-aviso__titulo">A leitura automática do SIGA apresentou falhas</p>
+          {avisosRobo.map((t, i) => <p key={i} className="k-aviso__texto">{t}</p>)}
+          <p className="k-aviso__texto"><strong>Os dias e setores abaixo podem estar desatualizados.</strong> Solicitar leitura faz uma nova tentativa; a falha também aparece nos avisos da Administração.</p>
         </div>
       )}
-    </div>
-  );
-  // A faixa de numeros (#805): as contagens e os limites vem do servidor, pela mesma leitura que pinta a linha. O
-  // numero fica em tinta; a situacao vai no simbolo ao lado do rotulo, so' quando ha' o que contar.
-  const numeros = (
-    <dl className="sg-numeros" aria-label="Processos no SIGA">
-      <Numero rotulo="Processos acompanhados" n={dados.numeros.acompanhados}>
-        {dados.lido_em && <>última leitura <span className="num">{fmtHora(dados.lido_em)}</span></>}
-      </Numero>
-      <Numero rotulo={`Sem movimentação há ${dados.limites.dias_critico} dias úteis ou mais`} n={dados.numeros.parados} situacao="critico" />
-      <Numero rotulo="Andaram hoje" n={dados.numeros.andaram_hoje} situacao="feito" />
-      <Numero rotulo="Não lidos na última rodada" n={dados.numeros.nao_lidos} situacao="breve" />
-    </dl>
-  );
-  // As categorias (#805): escolha com endereco proprio e a quantidade de processos vivos. A categoria sem processo
-  // continua na fileira, com zero, para as escolhas nao mudarem de lugar de um dia para o outro.
-  const categorias = (
-    <div className="sg__barra">
-      <nav className="escolhas sg__categorias" aria-label="Categoria dos processos">
-        <Link className="escolha" para={{ tela: "siga" }} aria-current={categoria === null ? "true" : undefined}>
-          Todos <span className="escolha__n num">{n.toLocaleString("pt-BR")}</span>
-        </Link>
-        {CATEGORIAS.map(c => (
-          <Link key={c.categoria} className="escolha" para={{ tela: "siga" }} busca={buscaDa(c.categoria)}
-            aria-current={categoria === c.categoria ? "true" : undefined}>
-            {c.rotulo} <span className="escolha__n num">{quantos(c.categoria).toLocaleString("pt-BR")}</span>
-          </Link>
-        ))}
-      </nav>
-      <LegendaCor itens={legendaDe(dados.limites)} />
-    </div>
-  );
-  const agoraDe = agora ?? new Date();
-  const vazio = processos.length === 0 ? "Nenhum processo acompanhado."
-    : categoria && n > 0 ? `Nenhum processo em andamento em ${CATEGORIAS.find(c => c.categoria === categoria)?.rotulo}.`
-    : "Nenhum processo em andamento.";
-  return (
-    <div className="pagina siga">
-      {numeros}
-      {topo}
-      {(n > 0 || categoria !== null) && categorias}
-      {mostradas.length === 0 ? (
-        <section className="cartao sg__quadro"><div className="sg__vazio"><IconeSiga className="icone" /><p>{vazio}</p></div></section>
-      ) : mostradas.map(s => <PainelDaCategoria key={s.categoria} secao={s} limites={dados.limites} agora={agoraDe} robo={robo} categoria={categoria} podeEditar={podeEditar} />)}
-      {encerrados.length > 0 && (
-        <details className="sg__encerrados" aria-label="Encerrados">
-          <summary>Encerrados <Contador>{encerrados.length}</Contador></summary>
-          <section className="cartao sg__quadro">
-            <table className="sg__tabela">
-              <caption className="sr-only">Processos encerrados: medição recebida, processo arquivado, juntado a outro ou encerrado à mão. Escolha um para ver o histórico.</caption>
-              {COLUNAS}
-              <thead>
-                <tr>
-                  <th scope="col">Processo</th><th scope="col">Contratante</th><th scope="col">Setor</th><th scope="col" colSpan={3}>Situação</th>
-                  <th scope="col">Última movimentação</th><th scope="col">Tipo de movimentação</th><th scope="col"><span className="sr-only">Abrir</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {encerrados.map(p => <Linha key={p.id} p={p} agora={agoraDe} robo={robo} categoria={categoria} podeEditar={podeEditar} aoGravar={carregar} />)}
-              </tbody>
-            </table>
-          </section>
-        </details>
+      {falhaAtualizar && lidaEm && (
+        <Aviso tom="alerta" titulo={`Não foi possível atualizar às ${falhaAtualizar.hora}: ${falhaAtualizar.motivo}.`} papel="alert"
+          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => void carregar()}><Icone nome="atualizar" tam={16} />Tentar novamente</button>}>
+          A lista exibida é das {fmtHora(lidaEm)}{dados.lido_em ? ` e mostra a leitura automática das ${fmtHora(dados.lido_em)}` : ""}.
+        </Aviso>
       )}
-    </div>
+    </>
+  );
+
+  const acoes = (leitura || pedir || acompanhar) ? <>{leitura}{pedir}{acompanhar}</> : undefined;
+
+  if (processos.length === 0) {
+    return <>{cabeca(acoes)}<div className="k-pilha">
+      {avisos}
+      <section className="k-cartao"><div className="k-vazio k-vazio--acao">
+        <h2 className="k-titulo-cartao">Nenhum processo acompanhado ainda.</h2>
+        <p className="k-vazio__texto">O processo é incluído automaticamente quando a carta da medição é protocolada, ou quando você cola o link do SIGA.</p>
+        {podeEditar && <div className="k-vazio__acoes"><button type="button" className="k-botao k-botao--contorno" onClick={() => setJanela(true)}><IconeKit nome="somar" />Acompanhar processo</button></div>}
+      </div></section>
+    </div>{janelaAcompanhar}</>;
+  }
+
+  // --- numeros: o recorte de todos os filtros menos o da situacao
+  const recorte = vivos.filter(p => passaNosFiltros(p, filtros, texto, unidades, robo, "situacao"));
+  const semLeituraHoje = !dados.lido_em || !ehHoje(dados.lido_em);
+  const cartao = (sit: SituacaoFiltro | null, rotulo: string, icone: NomeIconeKit, tom: "neutro" | "ruim" | "bom" | "alerta") => {
+    const v = sit ? recorte.filter(p => naSituacao(p, sit, robo)).length : recorte.length;
+    const semDado = sit === "andaram-hoje" && semLeituraHoje;
+    const marcado = sit ? filtros.situacao === sit : !filtros.situacao;
+    const zero = !semDado && v === 0;
+    return (
+      <button key={rotulo} type="button" className={`k-cartao k-numero k-numero--horizontal k-numero--porta${semDado ? " k-numero--sem-dado" : ""}`}
+        aria-pressed={marcado} disabled={semDado || (sit !== null && zero && !marcado)}
+        onClick={() => mudar({ ...filtros, situacao: sit && filtros.situacao !== sit ? sit : null })}>
+        <span className={`k-numero__icone${semDado || zero ? "" : ` k-numero__icone--${tom}`}`}><IconeKit nome={icone} /></span>
+        <span className="k-numero__textos"><span className="k-numero__rotulo">{rotulo}</span>
+          <span className="k-numero__valor">{semDado ? traco : v.toLocaleString("pt-BR")}</span></span>
+      </button>
+    );
+  };
+
+  // --- o cartao Em andamento
+  const visiveis = vivos.filter(p => passaNosFiltros(p, filtros, texto, unidades, robo));
+  const encVis = filtros.situacao ? [] : encerrados.filter(p => passaNosFiltros(p, filtros, texto, unidades, robo))
+    .sort((a, b) => (b.ultima?.data ?? "").localeCompare(a.ultima?.data ?? ""));
+  const daCategoria = vivos.filter(p => !filtros.categoria || p.categoria === filtros.categoria).length;
+  const alemDaCategoria = !!(filtros.situacao || filtros.contratantes.length || filtros.semObra || filtros.obra !== null || texto.trim());
+  let fora = 0;
+  if (filtros.contratantes.length && !filtros.semObra) {
+    fora = vivos.filter(p => p.contrato_id === null && (!filtros.categoria || p.categoria === filtros.categoria)
+      && passaNosFiltros(p, { ...filtros, contratantes: [], obra: null }, texto, unidades, robo)).length;
+  }
+  const botaoLimpar = <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+  const nomeCategoria = filtros.categoria ? CATEGORIAS.find(c => c.categoria === filtros.categoria)?.rotulo : undefined;
+
+  let corpo: ReactNode;
+  if (visiveis.length === 0) {
+    const emCat = nomeCategoria ? ` em ${nomeCategoria}` : "";
+    const comBusca = texto.trim() ? ` com “${texto.trim()}”` : "";
+    let msg: string, extra: ReactNode = null, botoes: ReactNode = null;
+    if (encVis.length) {
+      msg = `Nenhum processo em andamento${emCat}${comBusca}.`;
+      extra = <p className="k-vazio__texto">{encVis.length === 1 ? "1 processo encerrado aparece" : `${encVis.length} processos encerrados aparecem`} {encAberto ? "abaixo" : "nos Encerrados, abaixo"}.</p>;
+      botoes = <>{!encAberto && <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-controls="sg-enc" onClick={() => setEncAberto(true)}>Ver os encerrados ({encVis.length})</button>}{alemDaCategoria && botaoLimpar}</>;
+    } else if (alemDaCategoria) {
+      msg = "Nenhum processo com esses filtros.";
+      botoes = <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={limpar}>Limpar filtros</button>;
+    } else msg = `Nenhum processo em andamento${emCat}.`;
+    corpo = (
+      <tbody><tr className="k-tabela__vazia"><td colSpan={COLUNAS}>
+        <div className={`k-vazio k-vazio--tabela${botoes ? " k-vazio--filtro" : ""}`}>
+          <p className="k-vazio__texto">{msg}</p>{extra}{botoes && <div className="k-vazio__acoes">{botoes}</div>}
+        </div>
+      </td></tr></tbody>
+    );
+  } else if (!filtros.categoria) {
+    corpo = CATEGORIAS.map(c => {
+      const grupo = visiveis.filter(p => p.categoria === c.categoria);
+      if (!grupo.length) return null;
+      const parados = filtros.situacao === "parados" ? 0 : grupo.filter(p => naSituacao(p, "parados", robo)).length;
+      return (
+        <tbody key={c.categoria} aria-label={c.rotulo}>
+          <tr className="k-tabela__grupo"><th scope="rowgroup" colSpan={COLUNAS}>
+            <span className="k-tabela__grupo-nome">{c.rotulo}</span><span className="k-contador">{grupo.length}</span>
+            {parados > 0 && <span className="k-selo k-selo--pequeno k-selo--ruim sg-grupo-selo">{parados} sem movimentação há {limites.dias_critico}+ dias úteis</span>}
+          </th></tr>
+          {grupo.map(p => <Linha key={p.id} p={p} agora={agoraDe} robo={robo} podeEditar={podeEditar} ir={ir} destaque={destaque === p.id} />)}
+        </tbody>
+      );
+    });
+  } else {
+    corpo = <tbody>{visiveis.map(p => <Linha key={p.id} p={p} agora={agoraDe} robo={robo} podeEditar={podeEditar} ir={ir} destaque={destaque === p.id} />)}</tbody>;
+  }
+  const encMostrados = encVis.slice(0, encMostrar);
+
+  return (
+    <>
+      {cabeca(acoes)}
+      <div className="k-pilha">
+        {avisos}
+        <div className="k-numeros k-numeros--soltos k-numeros--4" role="group" aria-label="Filtrar pela situação"><div className="k-numeros__grade">
+          {cartao(null, "Acompanhados", "orgao", "neutro")}
+          {cartao("parados", `Sem movimentação há ${limites.dias_critico}+ dias úteis`, "relogio", "ruim")}
+          {cartao("andaram-hoje", "Movimentados hoje", "feito", "bom")}
+          {cartao("nao-lidos", "Não lidos na última leitura", "alerta", "alerta")}
+        </div></div>
+        <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="sg-t-lista">
+          <div className="k-cartao__cabeca">
+            <div className="k-cartao__titulos"><div className="k-cartao__titulo-linha"><h2 className="k-titulo-cartao" id="sg-t-lista">Em andamento</h2></div></div>
+            <div className="k-cartao__acoes k-cartao__acoes--esticar">
+              <label className="k-procura sg-procura">
+                <span className="k-procura__lupa"><IconeKit nome="lupa" /></span>
+                <input className="k-procura__campo" type="search" placeholder="Buscar obra ou processo…" aria-label="Buscar obra ou processo"
+                  value={texto} onChange={ev => setTexto(ev.target.value)} />
+              </label>
+              <PainelFiltrar processos={processos} filtros={filtros} visiveis={visiveis.length} mudar={mudar} limpar={limpar} />
+            </div>
+            {alemDaCategoria && (
+              <p className="k-filtros__resumo k-cartao__linha" role="status">
+                <span className="k-filtros__contagem">Mostrando <strong>{visiveis.length}</strong> de <strong>{daCategoria}</strong></span>
+                <span aria-hidden="true">·</span>{botaoLimpar}
+                {fora > 0 && (
+                  <span className="sg-fora">
+                    <span className="k-sep" aria-hidden="true">·</span>
+                    <DicaIcone sobre="os processos sem obra" posicao="baixo" alinhar="inicio"
+                      texto="Processo sem obra vinculada não tem contratante, por isso não aparece no filtro por contratante. Incluir mostra também os processos sem obra, de qualquer contratante." />
+                    <span>{fora === 1 ? "1 processo sem obra vinculada (de qualquer contratante) não está incluído" : `${fora} processos sem obra vinculada (de qualquer contratante) não estão incluídos`}</span>
+                    <span aria-hidden="true">·</span>
+                    <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={() => mudar({ ...filtros, semObra: true, obra: null })}>Incluir</button>
+                  </span>
+                )}
+              </p>
+            )}
+            <div className="k-cartao__linha sg-chips-linha">
+              <Chips rotulo="Categoria">
+                {[{ categoria: null as Categoria | null, rotulo: "Todos" }, ...CATEGORIAS].map(c => (
+                  <Chip key={c.rotulo} rotulo={c.rotulo} ligado={filtros.categoria === c.categoria}
+                    contagem={vivos.filter(p => passaNosFiltros(p, filtros, texto, unidades, robo, "categoria") && (c.categoria === null || p.categoria === c.categoria)).length}
+                    aoAlternar={() => { setEncAberto(false); setEncMostrar(ENCERRADOS_POR_VEZ); mudar({ ...filtros, categoria: c.categoria }); }} />
+                ))}
+              </Chips>
+            </div>
+          </div>
+          <div className="k-cartao__rolagem">
+            <table className="k-tabela k-tabela--blocos sg-tabela" aria-labelledby="sg-t-lista">
+              <CabecaDaTabela limites={limites} />
+              {corpo}
+              {encVis.length > 0 && (
+                <tbody>
+                  <tr className="k-tabela__grupo k-tabela__grupo--abre"><th scope="rowgroup" colSpan={COLUNAS}>
+                    <button type="button" className="k-tabela__grupo-botao" aria-expanded={encAberto} aria-controls="sg-enc"
+                      onClick={() => { setEncAberto(v => !v); setEncMostrar(ENCERRADOS_POR_VEZ); }}>
+                      <IconeKit nome="direita" className="k-icone--16 k-tabela__seta" /><span className="k-tabela__grupo-nome">Encerrados</span><span className="k-contador">{encVis.length}</span>
+                    </button>
+                    <span className="k-tabela__grupo-nota">· medições recebidas, arquivados, juntados e encerrados manualmente</span>
+                  </th></tr>
+                </tbody>
+              )}
+              {encVis.length > 0 && encAberto && (
+                <tbody id="sg-enc">{encMostrados.map(p => <Linha key={p.id} p={p} agora={agoraDe} robo={robo} podeEditar={podeEditar} ir={ir} destaque={false} />)}</tbody>
+              )}
+            </table>
+          </div>
+          {encAberto && encVis.length > encMostrados.length && (
+            <footer className="k-cartao__pe k-cartao__pe--centro">
+              <span className="k-texto-fraco k-num">Mostrando {encMostrados.length} de {encVis.length} encerrados</span>
+              <span className="k-texto-fraco" aria-hidden="true">·</span>
+              <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={() => setEncMostrar(n => n + ENCERRADOS_POR_VEZ)}>Carregar mais</button>
+            </footer>
+          )}
+        </section>
+      </div>
+      {janelaAcompanhar}
+    </>
   );
 }

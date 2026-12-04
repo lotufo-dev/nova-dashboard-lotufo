@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 // o vitest entrega CSS vazio (mesmo com ?raw): le o arquivo do disco (o vitest roda na pasta frontend)
 const ler = (nome: string) => readFileSync(join(process.cwd(), "src", nome), "utf8");
 const taInicioCss = ler("ta-inicio.css");
-const matrizCss = ler("resumoMatriz.css");
+const medicoesCss = ler("medicoesLista.css");
 const tokensCss = ler("tokens.css");
 const medicaoPagina = ler("MedicaoPagina.tsx");
 
@@ -34,20 +34,10 @@ describe("celular", () => {
     expect(taInicioCss).toMatch(/\.ta \.ta-metrica__valor\s*\{[^}]*white-space:\s*nowrap/);
   });
 
-  it("Matriz do Resumo das medições (#805): a célula atrasada leva a marca", () => {
-    expect(matrizCss).toMatch(/\.rdm-matriz__celula--atrasado::after\s*\{[^}]*content:\s*var\(--etapa-atrasado-marca\)/);
-    expect(tokensCss).toMatch(/--etapa-atrasado-marca:\s*"!"/);
-  });
-
-  it("Resumo das medições (#659, desde 19/11/2026 #805): a matriz cabe na largura do painel e, em painel estreito, o nome da obra sobe para a própria linha", () => {
-    // 12 colunas que encolhem (minmax(0, 1fr)) ao lado do nome, que tambem encolhe: nenhuma largura fixa empurra a
-    // pagina. #721: o container e' o painel, e a largura do nome vem de tokens.css
-    expect(matrizCss).toMatch(/\.rdm-matriz\s*\{[^}]*container-type:\s*inline-size/);
-    expect(matrizCss).toMatch(/\.rdm-matriz__linha\s*\{[^}]*grid-template-columns:\s*minmax\(0, var\(--largura-nome-obra\)\) repeat\(12, minmax\(0, 1fr\)\)/);
-    expect(matrizCss).toMatch(/\.rdm-matriz__obra\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/);
-    const bloco = matrizCss.slice(matrizCss.indexOf(".rdm-matriz__celula--atrasado {"));
-    expect(bloco).toMatch(/@container \(max-width:\s*\d+px\)\s*\{\s*\.rdm-matriz__linha\s*\{\s*grid-template-columns:\s*repeat\(12, minmax\(0, 1fr\)\)/);
-    expect(bloco).toMatch(/\.rdm-matriz__obra\s*\{\s*grid-column:\s*1 \/ -1/);
+  it("Medições (#925): a página não rola de lado, a matriz e a tabela do Mês rolam dentro do cartão e a busca encolhe no celular", () => {
+    expect(medicoesCss).toMatch(/\.med-pagina\s*\{[^}]*overflow-x:\s*clip/);
+    expect(blocoMedia(medicoesCss, 639)).toMatch(/\.med-controles > \.k-procura\s*\{[^}]*flex:\s*1 1 140px/);
+    expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-siga, \.med-siga \.k-parada\s*\{[^}]*align-items:\s*flex-start/);
   });
 
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {

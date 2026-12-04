@@ -12,6 +12,9 @@ leitura) grava o pedido de leitura e manda o Windows iniciar o robo; o robo conv
 `POST /api/siga/rodadas/{id}/fim` ("terminei") e `POST /api/siga/rodadas/{id}/falha` ("cai"), com o mesmo token.
 Issue #841: ligar o processo a' medicao (`.../vinculo`), desfazer o vinculo (`.../vinculo/desfazer`), encerrar a' mao
 (`.../encerrar`, com motivo) e reabrir (`.../reabrir`), todas com sessao, CSRF e `editar_cadastros` (403 a' diretoria).
+Telas aprovadas (04/12/2026), leituras com `ver_siga`: a pagina do processo (`GET /api/siga/processos/{id}`), as
+medicoes da obra para vincular (`GET /api/siga/obras/{id}/medicoes`) e os processos de Medicoes sem medicao, para a
+Inicio (`GET /api/siga/a-conferir`).
 """
 import hmac
 import logging
@@ -19,7 +22,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, Field
 
 from app import siga
@@ -106,6 +109,35 @@ def painel(conn: sqlite3.Connection = Depends(conexao), usuario: dict = Depends(
     return {**dados, "pode_atualizar": dados["pode_atualizar"] and tem(usuario["perfil"], ESCREVER_SIGA)}
 
 
+@router.get("/api/siga/processos/{processo_id}")
+def detalhe(processo_id: ID, conn: sqlite3.Connection = Depends(conexao),
+            usuario: dict = Depends(exigir(VER_SIGA, com_csrf=False))):
+    """A pagina do processo (`/siga/processos/:id`). Processo que nao existe: 404 com quantos a lista acompanha."""
+    try:
+        dados = siga.detalhe(conn, processo_id)
+    except LookupError as e:
+        raise HTTPException(404, {"mensagem": str(e), "acompanhados": siga.acompanhados(conn)}) from None
+    return {**dados, "pode_atualizar": dados["pode_atualizar"] and tem(usuario["perfil"], ESCREVER_SIGA)}
+
+
+@router.get("/api/siga/obras/{contrato_id}/medicoes")
+def medicoes_da_obra(contrato_id: ID, processo: int | None = Query(default=None, ge=1, le=MAX_INT64), conn: sqlite3.Connection = Depends(conexao),
+                     _usuario: dict = Depends(exigir(VER_SIGA, com_csrf=False))):
+    """As medicoes da janela "Vincular" e de "Acompanhar processo": as em aberto da obra, com a competencia e o
+    numero do processo vivo ja' ligado; com `processo`, mais a ligada a ele e a proposta."""
+    try:
+        return siga.medicoes_da_obra(conn, contrato_id, processo)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+
+
+@router.get("/api/siga/a-conferir")
+def processos_a_conferir(conn: sqlite3.Connection = Depends(conexao),
+                         _usuario: dict = Depends(exigir(VER_SIGA, com_csrf=False))):
+    """Processos vivos de Medicoes sem medicao ligada, para a Inicio."""
+    return siga.processos_a_conferir(conn)
+
+
 class AvulsoIn(BaseModel):
     link: str = Field(max_length=500)                 # link inteiro ou so' o codigo (siga.extrair_codigo)
     categoria: str = Field(max_length=20)             # uma das quatro (siga.CATEGORIAS confere, em portugues)
@@ -122,7 +154,8 @@ def acompanhar_avulso(dados: AvulsoIn, usuario: dict = Depends(exigir(ESCREVER_S
         pid = siga.acompanhar_avulso(conn, usuario["id"], dados.link, dados.numero, dados.categoria,
                                      dados.contrato_id, dados.medicao_id, dados.complemento)
     except siga.JaAcompanhado as e:
-        raise HTTPException(409, str(e)) from None
+        # com o id do processo existente: a janela leva a ele ("Abrir o processo")
+        raise HTTPException(409, {"mensagem": str(e), "id": e.processo_id}) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"id": pid}

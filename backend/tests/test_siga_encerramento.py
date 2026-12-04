@@ -46,6 +46,8 @@ def test_sobrestado_sem_destaque_de_atraso_fora_dos_parados_e_do_aviso(conn):
     # na posicao da medicao a leitura e' a mesma, e o sobrestado vai depois do parado
     posicao = siga.posicao_das_medicoes(conn, [31], agora.date())[31]
     assert posicao["situacao_tempo"] == "sobrestado"
+    # a linha do orgao na lista de Medicoes le o sobrestado e quando o robo leu (UTC com o fuso)
+    assert posicao["sobrestado"] is True and posicao["lido_em"].endswith("+00:00")
     assert siga.mais_parado([{**posicao, "processo_id": 1},
                              {**posicao, "processo_id": 2, "situacao_tempo": "breve", "dias_sem_movimentacao": 5}]
                             )["processo_id"] == 2
@@ -229,7 +231,7 @@ def test_processo_no_quadro_ganha_proposta_e_ligado_a_medicao_recebida_encerra(c
     p = _painel_de(conn, agora, "PRC777")
     assert (p["categoria"], p["categoria_sugerida"], p["medicao_id"]) == ("medicoes", True, None)
     assert p["medicao_proposta"] == {"id": 71, "contrato_id": 9, "titulo": "7ª Medição", "obra": "Ponte do Exemplo",
-                                     "estado": "protocolada"}
+                                     "estado": "protocolada", "competencia": "2026-08"}
     siga.vincular_medicao(conn, uid, p["id"], 71)
     p = _painel_de(conn, agora, "PRC777")
     assert (p["medicao_id"], p["contrato_id"], p["categoria"], p["encerrado"], p["medicao_proposta"]) == (

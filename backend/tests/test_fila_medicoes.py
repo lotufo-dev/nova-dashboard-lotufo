@@ -88,10 +88,10 @@ def cenario(conn):
     # F: espelho enviado ao faturamento hoje (14:00 UTC = 10:00 em Cuiaba) -> com o faturamento, feito
     ids["f2"] = _medicao(c, ids["f"], 2, "espelho_enviado", pedido=40000, aprovado=40000, planilha_enviada_em="2026-10-22")
     _email_ao_faturamento(c, uid, ids["f2"], "2026-11-18 14:00:00")
-    # G: protocolada em 01/10 -> esperada em 31/10, alem do prazo do orgao; aprovado acima do pedido
+    # G: protocolada em 01/10; aprovado acima do pedido
     ids["g9"] = _medicao(c, ids["g"], 9, "protocolada", pedido=50000, aprovado=50010, planilha_enviada_em="2026-09-20",
                          protocolo="2026-10-01")
-    # H: protocolada em 10/11 -> esperada em 10/12, dentro do prazo
+    # H: protocolada em 10/11
     ids["h4"] = _medicao(c, ids["h"], 4, "protocolada", pedido=80000, aprovado=80000, planilha_enviada_em="2026-10-23",
                          protocolo="2026-11-10")
     # K: recebida
@@ -141,24 +141,19 @@ def test_acao_so_existe_quando_a_vez_e_de_quem_opera():
     ("2026-10-30", 12, "critico"),     # 02/11 (segunda) e' feriado e nao conta
 ])
 def test_parada_conta_dias_uteis_com_os_limites_do_siga(desde, dias, situacao):
-    p = fila_medicoes._parada(datetime.date.fromisoformat(desde), HOJE, 3, None, None)
+    p = fila_medicoes._parada(datetime.date.fromisoformat(desde), HOJE, 3)
     assert (p["dias_uteis"], p["situacao"], p["hoje"]) == (dias, situacao, desde == "2026-11-18")
-    assert p["prazo_orgao_dias"] is None and p["esperada"] is None and p["alem_do_prazo"] is False
+    assert set(p) == {"desde", "dias_uteis", "hoje", "situacao", "revisao"}
 
 
-def test_parada_no_pagamento_so_e_critica_alem_do_prazo_do_orgao():
-    protocolo = datetime.date(2026, 10, 1)
-    dentro = fila_medicoes._parada(protocolo, HOJE, 6, datetime.date(2026, 11, 30), 60)
-    assert (dentro["situacao"], dentro["alem_do_prazo"], dentro["esperada"], dentro["prazo_orgao_dias"]) == (
-        "andamento", False, "2026-11-30", 60)
-    alem = fila_medicoes._parada(protocolo, HOJE, 6, datetime.date(2026, 11, 17), 47)
-    assert (alem["situacao"], alem["alem_do_prazo"]) == ("critico", True)
-    # no dia esperado ainda nao passou; sem prazo do orgao, espera sem alerta
-    assert fila_medicoes._parada(protocolo, HOJE, 6, HOJE, 48)["situacao"] == "andamento"
-    assert fila_medicoes._parada(protocolo, HOJE, 6, None, None)["situacao"] == "andamento"
-    assert fila_medicoes._parada(None, HOJE, 3, None, None) == {
-        "desde": None, "dias_uteis": None, "hoje": False, "situacao": None, "prazo_orgao_dias": None, "esperada": None,
-        "alem_do_prazo": False, "revisao": None}
+def test_parada_no_pagamento_nunca_e_critica():
+    """Decisao do dono de 03/12/2026: no Pagamento a espera e' do orgao; sem atraso, sem prazo e sem data esperada."""
+    for protocolo in (datetime.date(2026, 10, 1), datetime.date(2025, 1, 10)):
+        assert fila_medicoes._parada(protocolo, HOJE, 6)["situacao"] == "andamento"
+    assert fila_medicoes._parada(HOJE, HOJE, 6)["situacao"] == "feito"
+    assert fila_medicoes._parada(None, HOJE, 6)["situacao"] is None
+    assert fila_medicoes._parada(None, HOJE, 3) == {
+        "desde": None, "dias_uteis": None, "hoje": False, "situacao": None, "revisao": None}
 
 
 def test_fila_agrupa_por_quem_age_da_mais_parada_para_a_menos(conn, cenario):
@@ -189,8 +184,7 @@ def test_linha_traz_passos_da_obra_tempo_parado_e_o_proximo_ato(conn, cenario):
     assert [x["nome"] for x in p["passos"]] == ["Espelhos", "Notas", "Pagamento"]
     assert p["passo"] == {"numero": 6, "nome": "Pagamento", "posicao": 3, "total": 3}
     assert p["com_quem"] == "orgao" and p["acao"] is None
-    assert p["parada"] == {"desde": "2026-11-12", "dias_uteis": 4, "hoje": False, "situacao": "andamento",
-                           "prazo_orgao_dias": 30, "esperada": None, "alem_do_prazo": False, "revisao": None}
+    assert p["parada"] == {"desde": "2026-11-12", "dias_uteis": 4, "hoje": False, "situacao": "andamento", "revisao": None}
     # a MT-PAR comeca no passo do boletim, que e' da Lotufo enquanto nada foi ao orgao; sem marco, sem dias
     m = linhas[ids["m8"]]
     assert m["passo"] == {"numero": 2, "nome": "Análise do órgão", "posicao": 1, "total": 5}
@@ -200,14 +194,13 @@ def test_linha_traz_passos_da_obra_tempo_parado_e_o_proximo_ato(conn, cenario):
     assert linhas[ids["c3"]]["parada"]["situacao"] == "breve" and linhas[ids["c3"]]["acao"] is None
 
 
-def test_pagamento_usa_o_prazo_do_orgao_para_o_critico(conn, cenario):
+def test_pagamento_nao_usa_o_prazo_do_orgao(conn, cenario):
+    """Com amostra de recebimentos que dava prazo ao orgao, o Pagamento continua sem critico (decisao de 03/12/2026)."""
     ids = cenario
     linhas = _linhas(fila_medicoes.fila(conn, HOJE, MES))
     g, h = linhas[ids["g9"]]["parada"], linhas[ids["h4"]]["parada"]
-    assert (g["prazo_orgao_dias"], g["esperada"], g["alem_do_prazo"], g["situacao"]) == (30, "2026-10-31", True, "critico")
-    assert (h["prazo_orgao_dias"], h["esperada"], h["alem_do_prazo"], h["situacao"]) == (30, "2026-12-10", False, "andamento")
-    # fora do pagamento o prazo do orgao nao aparece: ele conta do protocolo ao recebimento (docs/adr/0007)
-    assert linhas[ids["c3"]]["parada"]["prazo_orgao_dias"] is None
+    assert (g["desde"], g["situacao"]) == ("2026-10-01", "andamento")
+    assert (h["desde"], h["situacao"]) == ("2026-11-10", "andamento")
 
 
 def test_diferenca_no_valor_cheio_com_a_regra_do_fechamento(conn, cenario):
@@ -256,9 +249,9 @@ def test_a_conta_da_diferenca_e_uma_so_no_cheio_aqui_e_na_cota_no_fechamento():
 def test_numeros_da_faixa(conn, cenario):
     n = fila_medicoes.fila(conn, HOJE, MES)["numeros"]
     assert n["com"] == {
-        "lotufo": {"quantidade": 3, "criticas": 1, "breves": 0, "alem_do_prazo": 0},
-        "faturamento": {"quantidade": 1, "criticas": 0, "breves": 0, "alem_do_prazo": 0},
-        "orgao": {"quantidade": 4, "criticas": 1, "breves": 1, "alem_do_prazo": 1}}
+        "lotufo": {"quantidade": 3, "criticas": 1, "breves": 0},
+        "faturamento": {"quantidade": 1, "criticas": 0, "breves": 0},
+        "orgao": {"quantidade": 4, "criticas": 0, "breves": 1}}
     assert (n["concluidas"], n["sem_medicao"]) == (1, 2)
 
 
@@ -314,14 +307,14 @@ def test_grupo_vazio_nao_aparece(conn, cenario):
 
 def test_reapresentada_conta_do_primeiro_protocolo_e_leva_a_revisao(conn, cenario):
     """#914: a nota da H reapresentada em 16/11 (o primeiro protocolo foi em 10/11): a linha conta do primeiro, com a
-    data esperada dele, e leva a revisao; o quadro do mes mostra o dia do primeiro protocolo no passo "Envio da nota",
+    e leva a revisao; o quadro do mes mostra o dia do primeiro protocolo no passo "Envio da nota",
     o mesmo do Resumo das medicoes. A de protocolo unico nao ganha revisao."""
     ids = cenario
     conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-16', 'manual')", (ids["h4"],))
     conn.commit()
     f = fila_medicoes.fila(conn, HOJE, MES)
     h = _linhas(f)[ids["h4"]]["parada"]
-    assert (h["desde"], h["dias_uteis"], h["esperada"], h["situacao"]) == ("2026-11-10", 6, "2026-12-10", "andamento")
+    assert (h["desde"], h["dias_uteis"], h["situacao"]) == ("2026-11-10", 6, "andamento")
     assert h["revisao"] == {"primeiro_protocolo_em": "2026-11-10", "reapresentacoes": 1, "ultimo_envio_em": "2026-11-16"}
     assert _linhas(f)[ids["g9"]]["parada"]["revisao"] is None
     # fora do Pagamento nao ha' revisao
@@ -336,7 +329,7 @@ def test_reapresentada_conta_do_primeiro_protocolo_e_leva_a_revisao(conn, cenari
 @pytest.mark.parametrize("protocolo_do_reajuste,linhas", [("2026-11-10", 1), ("2026-11-12", 2)])
 def test_par_medicao_e_reajuste_no_pagamento_so_e_uma_linha_com_o_mesmo_protocolo(conn, cenario, protocolo_do_reajuste, linhas):
     """#914: o reajuste da H protocolado no mesmo dia da execucao fica na linha dela; em outro dia, cada um na sua
-    linha, com os proprios dias e a propria data esperada (como na pagina Em aberto, nota a nota)."""
+    linha, com os proprios dias (como no Em aberto do Financeiro, nota a nota)."""
     ids = cenario
     r = _medicao(conn, ids["h"], 4, "protocolada", tipo="reajuste", pedido=1001, aprovado=1001, protocolo=protocolo_do_reajuste)
     conn.commit()
@@ -345,8 +338,7 @@ def test_par_medicao_e_reajuste_no_pagamento_so_e_uma_linha_com_o_mesmo_protocol
         assert f[ids["h4"]]["medicao_ids"] == [ids["h4"], r] and r not in f
         return
     assert f[ids["h4"]]["medicao_ids"] == [ids["h4"]] and f[r]["medicao_ids"] == [r]
-    assert (f[ids["h4"]]["parada"]["desde"], f[ids["h4"]]["parada"]["esperada"]) == ("2026-11-10", "2026-12-10")
-    assert (f[r]["parada"]["desde"], f[r]["parada"]["esperada"]) == ("2026-11-12", "2026-12-12")
+    assert (f[ids["h4"]]["parada"]["desde"], f[r]["parada"]["desde"]) == ("2026-11-10", "2026-11-12")
     # o reajuste reapresentado e a execucao nao, mesmo com o primeiro protocolo no mesmo dia: duas linhas
     conn.execute("UPDATE medicao_protocolos SET data='2026-11-10' WHERE medicao_id=?", (r,))
     conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-11-17', 'manual')", (r,))
@@ -371,7 +363,8 @@ def test_quadro_por_contratante_com_os_dias_no_passo_da_vez_e_a_diferenca(conn, 
     assert all(p["parada"] is None for p in a["passos"] if p["situacao"] != "atual")
     assert (a["pedido_centavos"], a["aprovado_centavos"], a["abaixo_do_pedido_centavos"]) == (103002, 102998, 0)
     g = next(x for x in sinfra["linhas"] if x["obra"] == "Obra G")
-    assert g["acima_do_pedido_centavos"] == 10 and next(p for p in g["passos"] if p["situacao"] == "atual")["parada"]["alem_do_prazo"]
+    assert g["acima_do_pedido_centavos"] == 10
+    assert next(p for p in g["passos"] if p["situacao"] == "atual")["parada"]["situacao"] == "andamento"
     assert quadro[1]["abaixo_do_pedido_centavos"] is None      # a MT-PAR nao tem medicao comparavel no mes
     assert all("_ms" not in x for grupo in quadro for x in grupo["linhas"])
 
@@ -532,7 +525,7 @@ def test_rota_da_lista(client_admin):
     r = client_admin.get("/api/medicoes/lista")
     assert r.status_code == 200, r.text
     assert set(r.json()) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
-    assert r.json()["limites"] == {"dias_alerta": 10, "dias_ruim": 20}
+    assert r.json()["limites"] == {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7}
     assert r.json()["concluidas"] == []
 
 
@@ -604,3 +597,58 @@ def test_revisao_enviada_recomeca_a_conta_na_lista_e_na_pagina(conn, cenario, mo
     painel = api_medicoes._dias_uteis_no_orgao(m, api_medicoes._ultimo_envio_planilha(c, m))
     assert linha["parada"]["desde"] == "2026-11-16"
     assert linha["parada"]["dias_uteis"] == painel == 2
+
+
+# --- a linha do orgao com o SIGA, o "Anexar PDF da nota" e a baixa (#925, prototipo aprovado de 03/12/2026) -------------
+
+def test_linha_do_orgao_leva_o_processo_do_siga_ou_sem_processo(conn, cenario, monkeypatch):
+    ids = cenario
+    posicao = {"processo_id": 7, "setor": "GSPO", "link": None, "dias_uteis": 4, "dias_sem_movimentacao": 12, "ultima_em": None,
+               "sobrestado": True, "lido_em": "2026-11-18T12:00:00+00:00", "situacao_tempo": "sobrestado"}
+    pedidas = []
+
+    def posicao_das_medicoes(c, mids, hoje):
+        pedidas.append(sorted(mids))
+        return {ids["c3"]: posicao}
+    monkeypatch.setattr(fila_medicoes.siga, "posicao_das_medicoes", posicao_das_medicoes)
+    linhas = _da_lista(fila_medicoes.lista(conn, HOJE))
+    assert pedidas == [sorted([ids["c3"], ids["c2"]])]          # uma leitura so', das linhas do orgao
+    assert linhas[ids["c3"]]["siga"] == {"sem_processo": False, "processo_id": 7, "setor": "GSPO", "link": None,
+                                         "dias_sem_movimentacao": 12, "sobrestado": True,
+                                         "lido_em": "2026-11-18T12:00:00+00:00", "situacao_tempo": "sobrestado"}
+    assert linhas[ids["c2"]]["siga"] == {"sem_processo": True}
+    assert linhas[ids["a5"]]["siga"] is None and linhas[ids["f2"]]["siga"] is None
+
+
+@pytest.mark.parametrize("dias, ato", [(None, None), (0, None), (6, None), (7, "anexar_nota"), (30, "anexar_nota")])
+def test_faturamento_parado_ha_7_dias_uteis_ganha_anexar_a_nota(dias, ato):
+    assert fila_medicoes.acao_na_lista(4, "espelho_enviado", dias) == ato
+    # nos outros passos o ato e' o da fila, com ou sem dias
+    assert fila_medicoes.acao_na_lista(5, "nota_emitida", dias) == "enviar_nota"
+    assert fila_medicoes.acao_na_lista(2, "planilha_enviada", dias) is None
+
+
+def test_linha_do_faturamento_parada_traz_o_ato_e_o_limite_vem_do_servidor(conn, cenario):
+    ids = cenario
+    f9 = _medicao(conn, ids["d"], 3, "espelho_enviado", "2026-09", pedido=1000, aprovado=1000, planilha_enviada_em="2026-09-20")
+    _email_ao_faturamento(conn, 1, f9, "2026-11-05 14:00:00")        # 9 dias uteis ate' 18/11
+    conn.commit()
+    r = fila_medicoes.lista(conn, HOJE)
+    assert r["limites"] == {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7}
+    linhas = _da_lista(r)
+    assert (linhas[f9]["com_quem"], linhas[f9]["parada"]["dias_uteis"], linhas[f9]["acao"]) == ("faturamento", 9, "anexar_nota")
+    assert linhas[ids["f2"]]["acao"] is None                          # enviado hoje: a vez e' so' do faturamento
+
+
+def test_baixa_so_vale_na_medicao_prevista(conn, cenario):
+    """A regra da frente 1b (`medicoes.SQL_COM_BAIXA`): a baixa so' vale enquanto a medicao esta' prevista."""
+    ids = cenario
+    assert fila_medicoes.com_baixa(conn) == set()                     # sem baixa, nenhuma
+    prevista = _medicao(conn, ids["c"], 4, "prevista", "2026-11")
+    conn.execute("UPDATE medicoes SET baixa_em='2026-11-17 10:00:00' WHERE id IN (?, ?, ?)", (ids["c2"], ids["h4"], prevista))
+    conn.commit()
+    assert fila_medicoes.com_baixa(conn) == {prevista}
+    assert fila_medicoes.baixas_na(conn) == {(ids["c"], "2026-11")}
+    r = fila_medicoes.lista(conn, HOJE)
+    assert ids["c2"] in _da_lista(r) and ids["c3"] in _da_lista(r)
+    assert ids["h4"] in [x["medicao_id"] for x in r["concluidas"]]

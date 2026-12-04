@@ -1864,7 +1864,8 @@ def _pagina(conn, sql_de: str, chave: tuple[str, ...], cursor: tuple | None, tam
     return linhas[:tamanho], len(linhas) > tamanho
 
 
-def reconciliacao(conn, nfs_apos: int | None = None, desfeitas_apos: int | None = None) -> dict:
+def reconciliacao(conn, nfs_apos: int | None = None, desfeitas_apos: int | None = None,
+                  desfeitas_desde: str | None = None) -> dict:
     """RM x dashboard (spec §7 tela 8): o que esta' de um lado so'.
 
     #22: as NFs sem medicao e as alocacoes desfeitas vem em paginas (200 e 50), depois da ultima linha que a tela
@@ -1872,14 +1873,16 @@ def reconciliacao(conn, nfs_apos: int | None = None, desfeitas_apos: int | None 
     nao muda: as NFs paginam pelo id (das que chegaram por ultimo as mais antigas; a sincronizacao regrava a
     emissao, e paginar por ela pularia ou repetiria NF), e a tela as ordena pela emissao no que ja' chegou; as
     desfeitas, por (desfeita_em, id), que nao mudam depois de gravados. Desfeita que nao existe e' ValueError.
+    `desfeitas_desde` (AAAA-MM-DD, dia de Cuiaba): so' as desfeitas desse dia em diante, na lista e no total
+    (Administracao > Conferencia mostra os ultimos 30 dias).
 
     Tudo e' lido num retrato so' do banco (uma transacao de leitura): a lista e o total nao se desencontram se a
     sincronizacao gravar no meio."""
     if conn.in_transaction:
-        return _reconciliacao(conn, nfs_apos, desfeitas_apos)
+        return _reconciliacao(conn, nfs_apos, desfeitas_apos, desfeitas_desde)
     conn.execute("BEGIN")
     try:
-        return _reconciliacao(conn, nfs_apos, desfeitas_apos)
+        return _reconciliacao(conn, nfs_apos, desfeitas_apos, desfeitas_desde)
     finally:
         conn.rollback()   # so' leitura: nada a gravar
 
@@ -1952,7 +1955,7 @@ def _baixados_com_diferenca(conn) -> list[dict]:
     return out
 
 
-def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None) -> dict:
+def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None, desfeitas_desde: str | None = None) -> dict:
     de_nfs = """
         FROM notas_fiscais n
         WHERE n.situacao='ativa'
@@ -1985,6 +1988,9 @@ def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None) -> di
         FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
         JOIN medicoes m ON m.id=a.medicao_id JOIN contratos c ON c.id=m.contrato_id
         WHERE a.desfeita_em IS NOT NULL"""
+    if desfeitas_desde is not None:
+        # o dia vem validado (AAAA-MM-DD) e vira carimbo UTC: a f-string nao ve entrada do cliente
+        de_desfeitas += f" AND a.desfeita_em >= '{tempo.inicio_do_dia_utc(datetime.date.fromisoformat(desfeitas_desde).isoformat())}'"
     cursor_desfeitas = None
     if desfeitas_apos is not None:
         cursor_desfeitas = conn.execute("SELECT desfeita_em, id FROM nf_alocacoes WHERE id=? AND desfeita_em IS NOT NULL",
@@ -1994,7 +2000,7 @@ def _reconciliacao(conn, nfs_apos: int | None, desfeitas_apos: int | None) -> di
     # o id da alocacao vai junto: e' o cursor da pagina seguinte e a chave da linha na tela
     desfeitas, mais_desfeitas = _pagina(conn, f"""
         SELECT a.id, a.medicao_id, a.desfeita_em, a.motivo_desfazer, n.numero, n.serie, n.coligada, c.numero_instrumento,
-               m.numero AS numero_medicao, m.estado {de_desfeitas}""", ("a.desfeita_em", "a.id"),
+               m.numero AS numero_medicao, m.estado, m.contrato_id, m.tipo AS tipo_medicao {de_desfeitas}""", ("a.desfeita_em", "a.id"),
         cursor_desfeitas and tuple(cursor_desfeitas), PAGINA_DESFEITAS)
     total_desfeitas = conn.execute(f"SELECT COUNT(*) {de_desfeitas}").fetchone()[0]
     return {"nfs_sem_medicao": nfs_sem_medicao, "medicoes_sem_nf": medicoes_sem_nf,

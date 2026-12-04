@@ -284,6 +284,8 @@ export const idDaAba = (idBase: string, chave: string) => `${idBase}-aba-${chave
 
 export type Aba<C extends string = string> = {
   chave: C; rotulo: string; contagem?: number; tomContagem?: "ruim" | "alerta" | "info"; rotuloContagem?: string; para?: Rota;
+  /** o complemento cinza depois do rotulo (.k-abas__detalhe): "Mês · nov/26" */
+  detalhe?: string;
 };
 
 /** As abas do kit (.k-abas). Com `para` em cada aba, sao links (a pagina muda de endereco: aria-current="page"). Com
@@ -296,9 +298,10 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
   const proprio = useId();
   const id = idBase ?? proprio;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const contagem = (a: Aba<C>) => a.contagem !== undefined && (
-    <Contador tom={a.tomContagem} rotulo={a.rotuloContagem}>{a.contagem}</Contador>
-  );
+  const contagem = (a: Aba<C>) => <>
+    {a.detalhe && <span className="k-abas__detalhe"> · {a.detalhe}</span>}
+    {a.contagem !== undefined && <Contador tom={a.tomContagem} rotulo={a.rotuloContagem}>{a.contagem}</Contador>}
+  </>;
   if (aoEscolher) {
     const mover = (ev: KeyboardEvent<HTMLDivElement>) => {
       const i = abas.findIndex(a => a.chave === atual);
@@ -692,3 +695,26 @@ export {
   Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
   type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type PosicaoDica, type Segmento,
 } from "./pecasKitCampos";
+
+// ------------------------------------------------------------------------------------------------------------ periodo
+
+/** O periodo do kit (.k-periodo): o valor no meio e os dois passos (anterior e proximo). O passo sem destino fica
+ *  desligado (disabled). */
+export function Periodo({ rotulo, valor, anterior, proximo }: {
+  rotulo: string; valor: ReactNode;
+  anterior: { rotulo: string; aoIr?: () => void }; proximo: { rotulo: string; aoIr?: () => void };
+}) {
+  const passo = (p: { rotulo: string; aoIr?: () => void }, icone: NomeIconeKit) => (
+    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-periodo__passo" aria-label={p.rotulo}
+      disabled={!p.aoIr} onClick={p.aoIr}>
+      <IconeKit nome={icone} />
+    </button>
+  );
+  return (
+    <div className="k-periodo" role="group" aria-label={rotulo}>
+      {passo(anterior, "esquerda")}
+      <span className="k-periodo__valor">{valor}</span>
+      {passo(proximo, "direita")}
+    </div>
+  );
+}

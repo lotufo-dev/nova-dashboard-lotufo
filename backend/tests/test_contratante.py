@@ -3,7 +3,6 @@ do contratante, de uma resposta que outra tela ja' mostra. Nenhuma conta nova: a
 receber e' o da pagina Em aberto filtrada, ao centavo, e a aba do SIGA e' de quem tem `ver_siga`. Obras, orgaos, processos
 e valores ficticios (os cenarios de test_fila_medicoes e test_fechamento)."""
 import datetime
-import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -139,73 +138,39 @@ def test_rota_das_medicoes_na_cota_bate_com_o_medido_no_mes_da_lista_de_obras(co
 
 def test_chave_sem_diferenca_de_maiuscula_e_chave_que_nenhuma_obra_tem_e_desconhecida(conn, cenario):
     assert contratante.medicoes(conn, "SINFRA", HOJE) == contratante.medicoes(conn, "sinfra", HOJE)
-    for ler in (contratante.medicoes, contratante.em_aberto, contratante.processos_no_siga):
+    for ler in (contratante.medicoes, contratante.processos_no_siga):
         with pytest.raises(contratante.ContratanteDesconhecido):
             ler(conn, "orgao-que-nao-existe")
 
 
-# --- A receber ---------------------------------------------------------------------------------------------------
+# --- Em aberto ---------------------------------------------------------------------------------------------------
+# O Em aberto do contratante e' o do Financeiro filtrado por ele (docs/adr/0023): a aba e a rota
+# /api/contratantes/<chave>/a-receber sairam. Fica o que a tela usa: o grupo de cada contratante na resposta inteira.
 
 def _da_pagina(r, chave):
-    """O contratante da pagina Em aberto filtrada por `chave` (como AReceber.tsx acha o `?contratante=`)."""
+    """O contratante do Em aberto filtrado por `chave` (como a tela acha o `?contratante=`)."""
     return next(g for g in r["contratantes"] if g["chave"] is not None and g["chave"].lower() == chave.lower())
 
 
-def test_a_receber_e_o_grupo_da_pagina_a_receber_filtrada_ao_centavo(contratantes):
+def test_o_grupo_de_cada_contratante_soma_o_em_aberto_ao_centavo(contratantes):
     """O subtotal de cada contratante (com consorcio, nota partilhada entre dois contratantes, paga em parte e medicao
-    sem nota) e' o da pagina Em aberto filtrada por ele; o grupo inteiro, linha a linha, e' o mesmo objeto."""
+    sem nota) soma o total do Em aberto; cada grupo conta as linhas dele."""
     c, ids = contratantes
     _lancar_dois_anos(c, ids)
     pagina = a_receber.a_receber(c, HOJE)
-    somados = 0
-    for chave in ("sinfra", "orgao-x", "companhia-y"):
-        aba = contratante.em_aberto(c, chave, HOJE)
-        g = _da_pagina(pagina, chave)
-        assert aba["contratante"]["em_aberto_centavos"] == g["em_aberto_centavos"]
-        assert aba["contratante"] == g
-        assert aba["quantidade"] == g["quantidade"] == len(g["linhas"])
-        assert aba["anos"] == pagina["anos"] and aba["total_a_receber_liberado"] is True
-        somados += aba["contratante"]["em_aberto_centavos"]
-    # os tres contratantes tem chave: somam o total da pagina
-    assert somados == pagina["em_aberto_centavos"] == 1_434_994
-    assert [contratante.em_aberto(c, k, HOJE)["contratante"]["em_aberto_centavos"] for k in ("sinfra", "orgao-x", "companhia-y")] == [
-        1_200_002, 234_992, 0]
-    assert contratante.em_aberto(c, "SINFRA", HOJE) == contratante.em_aberto(c, "sinfra", HOJE)
+    grupos = [_da_pagina(pagina, k) for k in ("sinfra", "orgao-x", "companhia-y")]
+    assert [g["em_aberto_centavos"] for g in grupos] == [1_200_002, 234_992, 0]
+    assert sum(g["em_aberto_centavos"] for g in grupos) == pagina["em_aberto_centavos"] == 1_434_994
+    assert all(g["quantidade"] == len(g["linhas"]) for g in grupos)
 
 
-def test_a_receber_sem_o_total_liberado_so_a_trava_e_contratante_sem_grupo(contratantes):
+def test_a_rota_do_em_aberto_do_contratante_saiu(contratantes, monkeypatch):
+    """docs/adr/0023: o link Em aberto da pagina do contratante leva a /financeiro?contratante=<chave>."""
     c, ids = contratantes
-    _lancar_dois_anos(c, ids)
-    # o contratante cujas obras estao todas encerradas e sem nada em aberto nao tem grupo na pagina Em aberto
-    c.execute("UPDATE contratos SET estado='encerrado' WHERE id=?", (ids["Galpão"],))
-    c.commit()
-    assert all(g["chave"] != "companhia-y" for g in a_receber.a_receber(c, HOJE)["contratantes"])
-    assert contratante.em_aberto(c, "companhia-y", HOJE) == {"anos": ["2025", "2026"], "total_a_receber_liberado": True,
-                                                             "contratante": None, "quantidade": 0}
-    c.execute("UPDATE cadastro_geral SET valor=? WHERE chave='diretoria'", (json.dumps({"total_a_receber_liberado": False}),))
-    c.commit()
-    # nem valor, nem linha, nem contagem: a contagem de notas em aberto deixaria deduzir quais foram pagas
-    assert contratante.em_aberto(c, "sinfra", HOJE) == {"anos": ["2025", "2026"], "total_a_receber_liberado": False}
-
-
-def test_rota_compara_as_duas_respostas_a_receber_e_e_de_todo_perfil(contratantes, monkeypatch):
-    """GET /api/contratantes/<chave>/a-receber contra GET /api/a-receber: o mesmo grupo e o mesmo subtotal."""
-    c, ids = contratantes
-    _lancar_dois_anos(c, ids)
     _perfis(c)
-    _relogio(monkeypatch, datetime.datetime(2026, 11, 18, 15, 0, tzinfo=UTC))
     with _cliente(monkeypatch) as cliente:
-        assert cliente.get("/api/contratantes/sinfra/a-receber").status_code == 401
-        for email in ("adm@exemplo.com.br", "diretoria@exemplo.com.br", "engenharia@exemplo.com.br"):
-            _entrar(cliente, email)
-            pagina = cliente.get("/api/a-receber").json()
-            for chave in ("sinfra", "orgao-x", "companhia-y"):
-                r = cliente.get(f"/api/contratantes/{chave}/a-receber")
-                assert r.status_code == 200, r.text
-                g = _da_pagina(pagina, chave)
-                assert r.json()["contratante"]["em_aberto_centavos"] == g["em_aberto_centavos"]
-                assert r.json()["contratante"] == g and r.json()["quantidade"] == g["quantidade"]
-        assert cliente.post("/api/contratantes/sinfra/a-receber").status_code == 405
+        _entrar(cliente, "engenharia@exemplo.com.br")
+        assert cliente.get("/api/contratantes/sinfra/a-receber").status_code == 404
 
 
 # --- Processos no SIGA -------------------------------------------------------------------------------------------
@@ -317,7 +282,6 @@ def test_rota_do_siga_e_de_quem_tem_ver_siga(processos, monkeypatch):
             assert negado.status_code == 403 and "processos" not in negado.json() and "ORGAO-PRO" not in negado.text
             assert "sem_obra" not in negado.json()
             assert cliente.get("/api/contratantes/sinfra/medicoes").status_code == 200
-            assert cliente.get("/api/contratantes/sinfra/a-receber").status_code == 200
         for email in ("diretoria@exemplo.com.br", "engenharia@exemplo.com.br", "adm@exemplo.com.br"):
             _entrar(cliente, email)
             r = cliente.get("/api/contratantes/sinfra/siga")
@@ -341,6 +305,5 @@ def test_rota_das_medicoes_e_a_chave_invalida(conn, cenario, monkeypatch):
         # a chave e' a do endereco da pagina (letras, digitos, ponto, traco e sublinhado); a que nenhuma obra tem, 404
         for ruim in ("-sinfra", "sin%20fra", "a" * 81):
             assert cliente.get(f"/api/contratantes/{ruim}/medicoes").status_code == 422
-        for aba in ("medicoes", "a-receber"):
-            r = cliente.get(f"/api/contratantes/orgao-que-nao-existe/{aba}")
-            assert r.status_code == 404 and r.json()["detail"] == "Contratante não encontrado"
+        r = cliente.get("/api/contratantes/orgao-que-nao-existe/medicoes")
+        assert r.status_code == 404 and r.json()["detail"] == "Contratante não encontrado"

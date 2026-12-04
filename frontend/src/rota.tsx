@@ -23,14 +23,17 @@ export type AbaObra = "ficha" | "medicoes" | "prazos" | "reajuste" | "documentos
 // todas as obras), "/obras/andamento" e "/obras/qdop". Os enderecos de antes: "/obras/posicao" abre "Todas as obras"
 // e "/obras/resumo" (os totais por contratante que vieram da Carteira, #748) abre "Por contratante".
 export type AbaObras = "contratantes" | "todas" | "andamento" | "qdop";
-// Abas da Administracao (NAVEGACAO.md › Administracao). A Saude e' a padrao e nao entra na URL.
-export type AbaAdmin = "saude" | "reconciliacao" | "usuarios" | "auditoria" | "pendencias";
-// Resumo das medicoes (#749): "/resumo-medicoes", com a competencia na busca (?mes=2026-09).
-// Medicoes (#805, #925): duas vistas. A fila (sem mes) e' a padrao e nao entra na URL ("/medicoes"); "/medicoes/quadro"
-// e' o quadro do mes (#643), com a competencia na busca (?mes=2026-09). "/medicoes/anteriores", de antes da fila sem mes,
-// abre a fila. Os enderecos de antes ("/medicoes/iniciar", "/medicoes/em-andamento", as oito abas antigas e as telas
-// Notas "/notas", "/notas/aguardando") abrem a fila.
-export type AbaMedicoes = "fila" | "quadro";
+// Abas da Administracao (prototipo aprovado de 03/12/2026). O Monitoramento e' a padrao e nao entra na URL ("/admin").
+// Os enderecos de antes ("/admin/saude", "/admin/reconciliacao", "/admin/pendencias") abrem a aba nova e o App troca a
+// URL pela canonica.
+export type AbaAdmin = "monitoramento" | "conferencia" | "usuarios" | "auditoria" | "cadastro" | "envios";
+// Medicoes (#925, docs/adr/0024): tres vistas, cada uma no proprio endereco. A Fila e' a padrao e nao entra na URL
+// ("/medicoes"); "/medicoes/mes" (a competencia na busca, ?competencia=2026-10) e "/medicoes/12-meses". O Quadro do mes
+// ("/medicoes/quadro") e o Resumo das medicoes ("/resumo-medicoes", ?mes=) sairam: os dois enderecos abrem o Mes (o App
+// troca o ?mes= por ?competencia=). "/medicoes/anteriores", de antes da fila sem mes, e os enderecos de antes
+// ("/medicoes/iniciar", "/medicoes/em-andamento", as oito abas antigas e as telas Notas "/notas", "/notas/aguardando")
+// abrem a Fila.
+export type AbaMedicoes = "fila" | "mes" | "12-meses";
 
 // Abas da pagina da empresa em Documentos (#161). As Certidoes sao a padrao e nao entram na URL.
 export type AbaDocumentos = "certidoes" | "regularidade" | "garantia";
@@ -41,8 +44,10 @@ export type PaginaDocumentos = "certidoes" | "regularidade" | "garantias";
 // Abas da pagina do contratante (#805): "Obras" e' a padrao e nao entra na URL ("/obras/contratante/sinfra");
 // "/obras/contratante/sinfra/medicoes", ".../a-receber", ".../siga" e ".../avisos".
 export type AbaContratante = "obras" | "medicoes" | "a-receber" | "siga" | "avisos";
-// Abas do Fechamento (#815). "Mes a mes" e' a padrao e nao entra na URL.
-export type AbaFechamento = "meses" | "comparacao" | "contratantes";
+// As abas do Financeiro (04/12/2026, docs/adr/0023): o Em aberto e' a padrao e nao entra na URL ("/financeiro"); o
+// Fechamento e' "/financeiro/fechamento". A vista, o ano, o mes, a metrica, o contratante e a obra vao na busca
+// (?vista=comparar&ano=2026, ?contratante=sinfra, ?obra=7).
+export type AbaFinanceiro = "em-aberto" | "fechamento";
 // Vistas das Favoritas das Licitacoes (fatia 2 da #906). A lista e' a padrao e nao entra na URL.
 export type VistaFavoritas = "lista" | "quadro" | "calendario";
 // As duas vistas de Todas (fatia 3 da #906): as novas ("/licitacoes/todas", a padrao) e as de grande vulto
@@ -53,9 +58,11 @@ export type Rota =
   | { tela: "raiz" }
   | { tela: "inicio" }
   | { tela: "medicoes"; aba?: AbaMedicoes }
-  | { tela: "resumo-medicoes" }
   | { tela: "avisos" }
   | { tela: "siga" }
+  // a pagina de um processo do SIGA (04/12/2026, tela aprovada): "/siga/processos/7". O endereco de antes
+  // ("/siga?processo=7") abre esta pagina e o App troca a URL pela canonica.
+  | { tela: "siga-processo"; id: number }
   // Licitacoes (#908): duas paginas, cada uma no proprio endereco. "/licitacoes" e' a Triagem (a pagina padrao da
   // area) e "/licitacoes/favoritas", as Favoritas. As duas sao de quem tem `ver_licitacoes` (permissoes.ts). As
   // Favoritas tem tres vistas (fatia 2 da #906): a lista e' a padrao e nao entra na URL; "/licitacoes/favoritas/quadro"
@@ -71,11 +78,10 @@ export type Rota =
   | { tela: "obras"; aba?: AbaObras }
   // a pagina de um contratante (#805): "/obras/contratante/sinfra". A chave vem do servidor (`contratante_chave`)
   | { tela: "contratante"; chave: string; aba?: AbaContratante }
-  // A receber (#805): o em aberto nota a nota, na area Financeiro. O contratante vai na busca (?contratante=SINFRA)
-  | { tela: "a-receber" }
-  // Fechamento (#815): tres abas. "Mes a mes" e' a padrao e nao entra na URL ("/fechamento");
-  // "/fechamento/comparacao" (os dois anos lado a lado) e "/fechamento/contratantes". O ano vai na busca (?ano=2025).
-  | { tela: "fechamento"; aba?: AbaFechamento }
+  // O Financeiro (docs/adr/0023): a aba Em aberto ("/financeiro") e a aba Fechamento ("/financeiro/fechamento"). Os
+  // enderecos de antes ("/a-receber", "/fechamento", "/fechamento/comparacao", "/fechamento/contratantes") abrem a aba
+  // certa, com a vista na busca (`buscaDoFinanceiroAntigo`), e o App troca a URL pela canonica.
+  | { tela: "financeiro"; aba?: AbaFinanceiro }
   | { tela: "notas-envio"; id: number }
   | { tela: "obra"; id: number; aba: AbaObra }
   | { tela: "medicao"; obra: number; id: number }
@@ -98,8 +104,9 @@ const ABAS_CONTRATANTE: readonly AbaContratante[] = ["obras", "medicoes", "a-rec
 const ABAS_OBRAS: readonly AbaObras[] = ["contratantes", "todas", "andamento", "qdop"];
 // As vistas de antes da #805: a Posicao era a tabela de todas as obras; o Resumo, os totais por contratante.
 const ABAS_OBRAS_ANTIGAS: Record<string, AbaObras> = { posicao: "todas", resumo: "contratantes" };
-const ABAS_ADMIN: readonly AbaAdmin[] = ["saude", "reconciliacao", "usuarios", "auditoria", "pendencias"];
-const ABAS_MEDICOES: readonly AbaMedicoes[] = ["fila", "quadro"];
+const ABAS_ADMIN: readonly AbaAdmin[] = ["monitoramento", "conferencia", "usuarios", "auditoria", "cadastro", "envios"];
+const ABAS_ADMIN_ANTIGAS: Record<string, AbaAdmin> = { saude: "monitoramento", reconciliacao: "conferencia", pendencias: "cadastro" };
+const ABAS_MEDICOES: readonly AbaMedicoes[] = ["fila", "mes", "12-meses"];
 // Os enderecos de Medicoes de antes do quadro (#643): o link guardado em e-mail ou favorito abre a tela.
 const ABAS_MEDICOES_ANTIGAS: readonly string[] = ["anteriores", "iniciar", "em-andamento", "resumo", "sem-medicao", "planilha-gerada", "planilha-enviada", "boletim-recebido",
   "faturamento", "aguardando-nota", "enviar-nota", "aguardando-pagamento"];
@@ -109,7 +116,7 @@ const ABA_ANTIGA: Record<string, AbaObra> = { ficha: "ficha", protocolo: "medico
 
 // Telas de um segmento so' ("/medicoes"), sem parametro, e os nomes antigos de cada uma.
 // Bloco 9: "/engenharia" e "/sugestoes" sairam; por nao estarem aqui, caem na raiz (entrada do perfil).
-const SIMPLES = ["inicio", "medicoes", "resumo-medicoes", "avisos", "siga", "licitacoes", "documentos", "obras", "fechamento", "ancoras-docusign", "admin", "conta"] as const;
+const SIMPLES = ["inicio", "medicoes", "avisos", "siga", "licitacoes", "documentos", "obras", "financeiro", "ancoras-docusign", "admin", "conta"] as const;
 type Simples = (typeof SIMPLES)[number];
 const SIMPLES_ANTIGAS: Record<string, Simples> = {
   certidoes: "documentos",   // bloco 4: Certidoes virou Documentos de protocolo
@@ -118,7 +125,7 @@ const SIMPLES_ANTIGAS: Record<string, Simples> = {
 // #748: a Carteira saiu. O Resumo e o QDOP foram para a lista de Obras; a Producao (faturado por mes) virou o
 // Fechamento; o Custo virou coluna na aba Medicoes de cada obra. "/painel" e "/diretoria" eram a Carteira antes.
 const CARTEIRA_ANTIGA: Record<string, Rota> = {
-  resumo: { tela: "obras" }, qdop: { tela: "obras", aba: "qdop" }, producao: { tela: "fechamento" },
+  resumo: { tela: "obras" }, qdop: { tela: "obras", aba: "qdop" }, producao: { tela: "financeiro", aba: "fechamento" },
   custo: { tela: "obras" },
 };
 
@@ -164,9 +171,18 @@ export function parseRota(pathname: string): Rota {
   if (partes.length === 0) return { tela: "raiz" };
   const [a, b, c] = partes;
   if (partes.length === 1 && ehSimples(a)) return { tela: a };
-  // A receber (#805) voltou a ser pagina, na area Financeiro: da #748 ate' aqui o endereco abria o Fechamento.
-  if (partes.length === 1 && a === "a-receber") return { tela: "a-receber" };
+  // O Financeiro (docs/adr/0023): "/financeiro/fechamento"; "/financeiro/em-aberto" abre a padrao. Os enderecos de antes
+  // abrem a aba que ficou no lugar: "/a-receber" o Em aberto, "/fechamento" (e as abas dele) o Fechamento.
+  if (a === "financeiro" && partes.length === 2 && (b === "fechamento" || b === "em-aberto")) {
+    return b === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : { tela: "financeiro" };
+  }
+  if (partes.length === 1 && a === "a-receber") return { tela: "financeiro" };
+  if (a === "fechamento" && (partes.length === 1 || (partes.length === 2 && ehVistaAntigaDoFechamento(b)))) {
+    return { tela: "financeiro", aba: "fechamento" };
+  }
   if (partes.length === 1 && Object.prototype.hasOwnProperty.call(SIMPLES_ANTIGAS, a)) return { tela: SIMPLES_ANTIGAS[a] };
+  // o Resumo das medicoes saiu (#925): o Mes mostra a mesma competencia, etapa por etapa
+  if (partes.length === 1 && a === "resumo-medicoes") return { tela: "medicoes", aba: "mes" };
   if (partes.length === 1 && (a === "carteira" || a === "painel" || a === "diretoria")) return CARTEIRA_ANTIGA.resumo;
   if (a === "carteira" && partes.length === 2 && Object.prototype.hasOwnProperty.call(CARTEIRA_ANTIGA, b)) return CARTEIRA_ANTIGA[b];
   // Licitacoes (#908): "/licitacoes/favoritas"; a Triagem e' "/licitacoes" ("/licitacoes/triagem" tambem a abre, e o
@@ -218,18 +234,19 @@ export function parseRota(pathname: string): Rota {
     }
     if (partes.length === 3 && ehAba(c)) return { tela: "obra", id, aba: c };
   }
-  // A Administracao tem abas; a padrao ("/admin/saude") vira a forma canonica ("/admin"), que o App poe na URL.
+  // A Administracao tem abas; a padrao ("/admin/monitoramento") vira a forma canonica ("/admin"), que o App poe na URL.
   // Notas (2026-10-09): a lista e as que aguardam pagamento viraram abas de Medicoes (09/10/2026); os links antigos
   // ("/notas", "/notas/aguardando", com os filtros) abrem a aba e o App troca a URL pela canonica. O envio de um
   // protocolo continua com caminho proprio.
   if (a === "notas" && partes.length === 1) return { tela: "medicoes" };
   if (a === "notas" && partes.length === 2 && b === "aguardando") return { tela: "medicoes" };
   if (a === "notas" && partes.length === 3 && b === "envio" && ehId(c)) return { tela: "notas-envio", id: Number(c) };
-  // As vistas de Medicoes (#805, #925): "/medicoes/quadro"; a fila e' "/medicoes", e "/medicoes/anteriores", que a fila
-  // sem mes engoliu, volta para ela.
+  // As vistas de Medicoes (#925): "/medicoes/mes" e "/medicoes/12-meses"; a Fila e' "/medicoes". O Quadro do mes saiu
+  // e abre o Mes; "/medicoes/anteriores", que a fila sem mes engoliu, volta para a Fila.
   if (a === "medicoes" && partes.length === 2 && (ABAS_MEDICOES as readonly string[]).includes(b)) {
     return b === "fila" ? { tela: "medicoes" } : { tela: "medicoes", aba: b as AbaMedicoes };
   }
+  if (a === "medicoes" && partes.length === 2 && b === "quadro") return { tela: "medicoes", aba: "mes" };
   if (a === "medicoes" && partes.length === 2 && ABAS_MEDICOES_ANTIGAS.includes(b)) return { tela: "medicoes" };
   // As tres paginas de Documentos (#805): "/documentos" (Certidoes), "/documentos/regularidade", "/documentos/garantias".
   // "/documentos/certidoes" tambem abre as Certidoes, e o App troca a URL pela canonica.
@@ -241,12 +258,42 @@ export function parseRota(pathname: string): Rota {
     if (partes.length === 2) return { tela: "documentos-empresa", id: Number(b) };
     if (ehAbaDocumentos(c)) return c === "certidoes" ? { tela: "documentos-empresa", id: Number(b) } : { tela: "documentos-empresa", id: Number(b), aba: c };
   }
-  if (a === "admin" && partes.length === 2 && ehAbaAdmin(b)) return b === "saude" ? { tela: "admin" } : { tela: "admin", aba: b };
-  // As abas do Fechamento (#815): "/fechamento/comparacao" e "/fechamento/contratantes"; "Mes a mes" e' "/fechamento".
-  if (a === "fechamento" && partes.length === 2 && (b === "meses" || b === "comparacao" || b === "contratantes")) {
-    return b === "meses" ? { tela: "fechamento" } : { tela: "fechamento", aba: b };
+  if (a === "siga" && b === "processos" && partes.length === 3 && ehId(c)) return { tela: "siga-processo", id: Number(c) };
+  if (a === "admin" && partes.length === 2 && (ehAbaAdmin(b) || Object.prototype.hasOwnProperty.call(ABAS_ADMIN_ANTIGAS, b))) {
+    const aba = ehAbaAdmin(b) ? b : ABAS_ADMIN_ANTIGAS[b];
+    return aba === "monitoramento" ? { tela: "admin" } : { tela: "admin", aba };
   }
   return { tela: "raiz" };
+}
+
+const VISTAS_ANTIGAS_DO_FECHAMENTO: Record<string, string> = { meses: "", comparacao: "comparar", contratantes: "contratantes" };
+
+function ehVistaAntigaDoFechamento(s: string): boolean {
+  return Object.prototype.hasOwnProperty.call(VISTAS_ANTIGAS_DO_FECHAMENTO, s);
+}
+
+/** A busca com que um endereco de antes abre o Financeiro: as abas do Fechamento viraram vistas
+ *  ("/fechamento/comparacao" e' `?vista=comparar`), e a aba Em aberto do contratante ("/obras/contratante/sinfra/a-receber")
+ *  e' o Em aberto filtrado por ele. Nulo quando o endereco ja' e' do Financeiro. */
+export function buscaDoFinanceiroAntigo(pathname: string, busca: Busca): Busca | null {
+  const partes = pathname.split("/").filter(p => p !== "");
+  if (partes[0] === "fechamento") {
+    const vista = VISTAS_ANTIGAS_DO_FECHAMENTO[partes[1] ?? "meses"] ?? "";
+    const { vista: _antiga, ...resto } = busca;
+    return vista ? { ...resto, vista } : resto;
+  }
+  if (partes[0] === "a-receber") return busca;
+  if (partes[0] === "obras" && partes[1] === "contratante" && partes[3] === "a-receber" && ehChave(partes[2])) {
+    // a chave vai como veio: o Em aberto a casa com a do servidor sem diferenciar maiusculas (`chaveDoRecorte`)
+    return { contratante: partes[2] };
+  }
+  // "/financeiro/em-aberto" e' a aba padrao: o endereco volta a ser "/financeiro", com a mesma busca
+  if (partes[0] === "financeiro" && partes[1] === "em-aberto" && partes.length === 2) return busca;
+  if (partes[0] === "financeiro" && partes.length === 1 && busca.aba === "fechamento") {
+    const { aba: _aba, ...resto } = busca;
+    return resto;
+  }
+  return null;
 }
 
 export function caminhoDe(r: Rota): string {
@@ -264,9 +311,10 @@ export function caminhoDe(r: Rota): string {
     case "contratante": return `/obras/contratante/${encodeURIComponent(r.chave)}${r.aba && r.aba !== "obras" ? `/${r.aba}` : ""}`;
     // as Certidoes ficam no endereco que a tela Documentos sempre teve: os links que ja' existem continuam canonicos
     case "documentos": return r.pagina && r.pagina !== "certidoes" ? `/documentos/${r.pagina}` : "/documentos";
-    case "admin": return r.aba && r.aba !== "saude" ? `/admin/${r.aba}` : "/admin";
+    case "admin": return r.aba && r.aba !== "monitoramento" ? `/admin/${r.aba}` : "/admin";
     case "notas-envio": return `/notas/envio/${r.id}`;
-    case "fechamento": return r.aba && r.aba !== "meses" ? `/fechamento/${r.aba}` : "/fechamento";
+    case "financeiro": return r.aba === "fechamento" ? "/financeiro/fechamento" : "/financeiro";
+    case "siga-processo": return `/siga/processos/${r.id}`;
     case "licitacoes-favoritas": return r.vista && r.vista !== "lista" ? `/licitacoes/favoritas/${r.vista}` : "/licitacoes/favoritas";
     case "licitacoes-todas": return r.vista === "grande-vulto" ? "/licitacoes/grande-vulto" : "/licitacoes/todas";
     case "licitacoes-resultados": return "/licitacoes/resultados";

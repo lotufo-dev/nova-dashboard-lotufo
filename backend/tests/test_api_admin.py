@@ -54,6 +54,32 @@ def test_auditoria_ha_mais_falso_quando_a_pagina_pega_o_ultimo(client_admin):
     assert len(r["eventos"]) == total and r["ha_mais"] is False
 
 
+def test_auditoria_filtra_no_servidor_por_acao_pessoa_e_dia(client_admin):
+    # Administracao > Auditoria: os filtros contam na auditoria inteira (nao so' no que a tela ja' carregou)
+    from app import auditoria
+    conn = db.get_conn()
+    admin = conn.execute("SELECT id FROM usuarios WHERE perfil='admin'").fetchone()[0]
+    with db.mutacao(conn):
+        auditoria.registrar(conn, None, "teste.sistema")
+        auditoria.registrar(conn, admin, "teste.admin")
+        auditoria.registrar(conn, admin, "teste.admin")
+    ultimo = conn.execute("SELECT MAX(id) FROM audit_log").fetchone()[0]
+    conn.close()
+    tudo = client_admin.get("/api/admin/auditoria").json()
+    assert "teste.admin" in tudo["acoes"] and {"id": admin, "nome": "Admin"} in tudo["pessoas"] and tudo["tem_sistema"]
+    r = client_admin.get("/api/admin/auditoria", params={"acao": "teste.admin"}).json()
+    assert (r["total"], [e["usuario_nome"] for e in r["eventos"]]) == (2, ["Admin", "Admin"])
+    r = client_admin.get("/api/admin/auditoria", params={"pessoa": "sistema", "acao": "teste.sistema"}).json()
+    assert r["total"] == 1 and r["eventos"][0]["usuario_id"] is None
+    hoje = datetime.date.today()
+    futuro = (hoje + datetime.timedelta(days=3)).isoformat()
+    assert client_admin.get("/api/admin/auditoria", params={"de": futuro}).json()["total"] == 0
+    r = client_admin.get("/api/admin/auditoria", params={"ate": futuro, "pessoa": str(admin)}).json()
+    assert r["total"] >= 2 and all(e["usuario_id"] == admin for e in r["eventos"]) and r["eventos"][0]["id"] == ultimo
+    for errado in ({"pessoa": "0"}, {"pessoa": "x"}, {"de": "ontem"}):
+        assert client_admin.get("/api/admin/auditoria", params=errado).status_code == 422
+
+
 def test_auditoria_cursor_invalido_e_422_nao_500(client_admin):
     for cursor in (0, -1, 2 ** 63):
         assert client_admin.get("/api/admin/auditoria", params={"antes_de": cursor}).status_code == 422
@@ -207,11 +233,42 @@ def test_seguranca_nao_avisa_quem_nao_e_administrador_nem_login_falho(client_adm
 def test_pendencias_de_cadastro_trazem_o_grupo_sem_data(client_admin, monkeypatch):
     # issue #656: o aviso de fato sem data sai da agenda da tela Avisos e aparece para o admin, no grupo "Sem data"
     from app import avisos
+    # Administracao > Cadastro (prototipo de 03/12/2026): a certidao da empresa (com `entidade_id`) vai para a tela
+    # Documentos e a capa do boletim tem tabela propria; nenhum dos dois fica em "Avisos sem data"
     monkeypatch.setattr(avisos, "FONTES", [lambda conn, hoje: [
         avisos.aviso("nota_divergente", "critico", "nota 10 diverge do espelho"),
+        {**avisos.aviso("certidao_faltando", "acao", "Consorciada Beta: FGTS sem certidão"), "entidade_id": 3},
+        avisos.aviso("capa_valor_contrato_divergente", "acao", "Valor do contrato: capa do SMO diz..."),
         avisos.aviso("execucao_vencendo", "acao", "execução termina", data="2030-01-10", sentido="prazo")]])
+    monkeypatch.setattr("app.capa_smo.avisos", lambda conn, hoje: [])
     assert client_admin.get("/api/admin/pendencias-cadastro").json() == {
-        "documentos": [], "sem_data": [{"contrato_id": None, "obra": None, "obra_numero": None, "aviso": "nota 10 diverge do espelho"}]}
+        "documentos": [], "sem_data": [{"contrato_id": None, "obra": None, "obra_numero": None, "aviso": "nota 10 diverge do espelho"}],
+        "capa": [], "ultima_aplicacao": None}
+
+
+def test_pendencias_de_cadastro_trazem_a_capa_lado_a_lado_e_a_ultima_aplicacao(client_admin, monkeypatch):
+    from app import avisos, capa_smo
+    monkeypatch.setattr(avisos, "FONTES", [])        # so' a capa (as fontes de aviso leem a capa de verdade)
+    conn = db.get_conn()
+    conn.execute("INSERT INTO contratos (orgao, numero_instrumento, nome_curto, objeto, valor_original_centavos, numero_curto, "
+                 "nome_exibicao) VALUES ('SINFRA', 'IC 1/2026', 'Obra A', 'obra', 100, '001/2026', 'Rodovia MT-1')")
+    cid = conn.execute("SELECT MAX(id) FROM contratos").fetchone()[0]
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia) VALUES (?, 14, 'execucao', '2026-10')", (cid,))
+    mid = conn.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    uid = conn.execute("SELECT id FROM usuarios WHERE perfil='admin'").fetchone()[0]
+    conn.execute("INSERT INTO cadastro_aplicacoes (usuario_id, aplicado_em, resumo) VALUES (?, '2026-12-02 14:06:00', '{}')", (uid,))
+    conn.commit(); conn.close()
+    monkeypatch.setattr(capa_smo, "avisos", lambda conn, hoje: [
+        {"contrato_id": cid, "medicao_id": mid, "valor_centavos": 100000_00, "campo": "Valor do contrato",
+         "formato": "dinheiro", "na_capa": 10100000_00, "no_cadastro": 10000000_00},
+        {"contrato_id": cid, "medicao_id": mid, "valor_centavos": None, "campo": "Fim da vigência", "formato": "data",
+         "na_capa": "2027-02-28", "no_cadastro": "2026-12-28"}])
+    r = client_admin.get("/api/admin/pendencias-cadastro").json()
+    assert r["ultima_aplicacao"] == {"aplicado_em": "2026-12-02T14:06:00+00:00", "usuario_id": uid, "usuario": "Admin"}
+    assert [(c["campo"], c["titulo"], c["obra_numero"], c["na_capa"], c["no_cadastro"], c["diferenca_centavos"])
+            for c in r["capa"]] == [
+        ("Fim da vigência", "14ª Medição", "001/2026", "2027-02-28", "2026-12-28", None),
+        ("Valor do contrato", "14ª Medição", "001/2026", 10100000_00, 10000000_00, 100000_00)]
 
 
 def test_seguranca_negada_a_engenharia_e_diretoria(client_admin):
@@ -235,7 +292,7 @@ def test_pendencias_de_cadastro_so_do_admin(client_admin):
     conn.commit(); conn.close()
     r = client_admin.get("/api/admin/pendencias-cadastro")
     assert r.status_code == 200, r.text
-    assert set(r.json()) == {"documentos", "sem_data"}
+    assert set(r.json()) == {"documentos", "sem_data", "capa", "ultima_aplicacao"}
     assert r.json()["documentos"] == [{"contrato_id": cid, "obra": "Obra A", "obra_numero": None,
                                        "falta": "Último registro da garantia venceu em 05/03/2020",
                                        "desde": "2020-03-05", "aba": "prazos"}]
@@ -308,10 +365,10 @@ def test_seguranca_devolve_no_maximo_20_e_diz_quantos_ficaram_de_fora(client_adm
 
 
 def test_copia_dono_botao_so_admin_e_sem_chave_nao_gera(client_admin):
-    # issue #419: sem chave publica, o botao responde "Cópia do dono não configurada" e nada e' gerado
+    # issue #419: sem chave publica, o botao responde "Cópia de segurança por e-mail não configurada" e nada e' gerado
     from app import backup
     r = client_admin.post("/api/admin/copia-dono")
-    assert r.status_code == 409 and r.json()["detail"] == "Cópia do dono não configurada"
+    assert r.status_code == 409 and r.json()["detail"] == "Cópia de segurança por e-mail não configurada"
     assert not (backup.pasta_local() / "dono").exists()
     s = client_admin.get("/api/admin/backup").json()
     assert s["copia_dono_configurada"] is False and s["ultima_copia_dono"] is None

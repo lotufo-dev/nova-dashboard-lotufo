@@ -3,12 +3,13 @@
 O simulador le `<pasta>/<CODIGO>.json` no formato exato da API (chaves NULL omitidas,
 datas com fuso, decimais de 4 casas) -- os fixtures abaixo sao montados assim.
 """
+import datetime
 import json
 import pathlib
 
 import pytest
 
-from app import auditoria, contratos, db, documentos, entidades, medicoes, rm, sincronizacao_rm
+from app import auditoria, contratos, db, documentos, entidades, medicoes, rm, sincronizacao_rm, tempo
 
 
 @pytest.fixture
@@ -585,6 +586,13 @@ def test_nf_cancelada_desfaz_alocacao(conn, cid, tmp_path):
     desf_id = rec["alocacoes_desfeitas"][0]["id"]
     assert sincronizacao_rm.reconciliacao(conn, desfeitas_apos=desf_id)["alocacoes_desfeitas"] == []
     assert [x["medicao_id"] for x in rec["medicoes_sem_nf"]] == [mid]
+    assert rec["alocacoes_desfeitas"][0]["contrato_id"] == cid
+    # Administracao > Conferencia: so' as desfeitas desde um dia (os ultimos 30 dias), na lista e no total
+    hoje = tempo.hoje_local()
+    rec = sincronizacao_rm.reconciliacao(conn, desfeitas_desde=hoje.isoformat())
+    assert rec["totais"]["alocacoes_desfeitas"] == 1 and len(rec["alocacoes_desfeitas"]) == 1
+    rec = sincronizacao_rm.reconciliacao(conn, desfeitas_desde=(hoje + datetime.timedelta(days=1)).isoformat())
+    assert rec["totais"]["alocacoes_desfeitas"] == 0 and rec["alocacoes_desfeitas"] == []
     assert auditoria.verificar_cadeia(conn)
 
 
