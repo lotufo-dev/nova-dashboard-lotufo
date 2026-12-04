@@ -4,7 +4,7 @@ import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { casaBusca, diasUteis, type SigaDaLinha } from "./listaMedicoes";
-import { Dica } from "./pecasKit";
+import { Dica, Parada as ParadaKit, Procura as ProcuraKit } from "./pecasKit";
 import type { Ir, Rota } from "./rota";
 import { diaLocal, fmtDiaNoAno } from "./tempo";
 import { percentualDaBase } from "./valores";
@@ -66,16 +66,11 @@ export function Aprovado({ l, nota }: {
   return tem ? <span className="med-aprovado"><Valor centavos={l.aprovado_centavos} />{dif}</span> : <Valor centavos={l.aprovado_centavos} />;
 }
 
-const CLASSE_DO_TOM: Record<string, string> = { alerta: " k-parada--alerta", ruim: " k-parada--ruim", bom: " k-parada--bom" };
+const TOM_DA_PARADA: Record<string, "alerta" | "ruim" | "bom"> = { alerta: "alerta", ruim: "ruim", bom: "bom" };
 
-/** Os dias uteis sem movimentacao, com o tom que o servidor leu (critério 10/20) e o apoio embaixo. */
+/** Os dias uteis sem movimentacao, com o tom que o servidor leu (critério 10/20) e o apoio embaixo (a Parada do kit). */
 export function Parada({ dias, tom, apoio }: { dias: number; tom?: string | null; apoio?: ReactNode }) {
-  return (
-    <span className={`k-parada${CLASSE_DO_TOM[tom ?? ""] ?? ""}`}>
-      <span className="k-parada__dias">{diasUteis(dias)}</span>
-      {apoio && <span className="k-parada__apoio">{apoio}</span>}
-    </span>
-  );
+  return <ParadaKit dias={diasUteis(dias)} tom={TOM_DA_PARADA[tom ?? ""]} apoio={apoio || undefined} />;
 }
 
 /** O passo sem a data do evento que o abriu: "sem data", com a dica que explica por que a linha esta' no fim. */
@@ -169,23 +164,13 @@ export function Procura({ valor, aoMudar }: { valor: string; aoMudar: (v: string
   const espera = useRef<number | undefined>(undefined);
   useEffect(() => { setTexto(valor); }, [valor]);
   useEffect(() => () => window.clearTimeout(espera.current), []);
-  const mudar = (v: string, ja = false) => {
+  // a busca filtra 250 ms depois da ultima tecla; limpar (o X do kit) vale na hora
+  const mudar = (v: string) => {
     setTexto(v);
     window.clearTimeout(espera.current);
-    if (ja) aoMudar(v); else espera.current = window.setTimeout(() => aoMudar(v), 250);
+    if (!v) aoMudar(v); else espera.current = window.setTimeout(() => aoMudar(v), 250);
   };
-  return (
-    <label className="k-procura">
-      <span className="k-procura__lupa"><IconeKit nome="lupa" /></span>
-      <input className="k-procura__campo" type="search" placeholder="Buscar obra…" aria-label="Buscar obra pelo nome ou nº" value={texto}
-        onChange={ev => mudar(ev.target.value)} onKeyDown={ev => { if (ev.key === "Escape" && texto) { ev.preventDefault(); mudar("", true); } }} />
-      {texto && (
-        <button type="button" className="k-procura__limpar" aria-label="Limpar a busca" onClick={() => mudar("", true)}>
-          <IconeKit nome="x" className="k-icone--16" />
-        </button>
-      )}
-    </label>
-  );
+  return <ProcuraKit valor={texto} aoMudar={mudar} rotulo="Buscar obra pelo nome ou nº" espera="Buscar obra…" />;
 }
 
 /** O nome do passo sobre o trilho dos passos (.k-passos-barra). `passo` conta de 0; negativo e' "Não iniciada". */
