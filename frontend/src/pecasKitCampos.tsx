@@ -103,22 +103,26 @@ export function Marcar({ texto, ajuda, marcado, aoMudar, misto, invalido, deslig
 export type OpcaoEscolha = { valor: string; texto: ReactNode; ajuda?: ReactNode; desligado?: boolean };
 
 /** A escolha unica (.k-escolha num .k-form__conjunto): 2 a 5 opcoes a' vista, com a legenda. `cartao`: cada opcao em
- *  cartao, com a frase da consequencia na `ajuda`. `erro`: nenhuma escolhida (aria-invalid nas bolas e a mensagem). */
-export function Escolha({ legenda, nome, opcoes, valor, aoMudar, cartao, erro }: {
+ *  cartao, com a frase da consequencia na `ajuda`. `arranjo` (o .k-form__opcoes do catalogo): "fileira" (quebra),
+ *  "coluna", ou "cartoes" (os cartoes dois a dois lado a lado quando cabe; implica `cartao`). Sem `arranjo`, uma por
+ *  linha. `erro`: nenhuma escolhida (aria-invalid nas bolas e a mensagem). */
+export function Escolha({ legenda, nome, opcoes, valor, aoMudar, cartao, arranjo, erro }: {
   legenda: ReactNode; nome: string; opcoes: OpcaoEscolha[]; valor: string | null; aoMudar: (valor: string) => void;
-  cartao?: boolean; erro?: ReactNode;
+  cartao?: boolean; arranjo?: "fileira" | "coluna" | "cartoes"; erro?: ReactNode;
 }) {
   const id = useId();
+  const emCartao = cartao || arranjo === "cartoes";
+  const lista = opcoes.map(o => (
+    <label key={o.valor} className={cx("k-escolha", emCartao && "k-escolha--cartao")}>
+      <input className="k-escolha__bola" type="radio" name={nome} value={o.valor} checked={valor === o.valor} disabled={o.desligado}
+        aria-invalid={erro ? true : undefined} onChange={() => aoMudar(o.valor)} />
+      <span className="k-escolha__texto">{o.texto}{o.ajuda && <span className="k-escolha__ajuda">{o.ajuda}</span>}</span>
+    </label>
+  ));
   return (
     <fieldset className="k-form__conjunto" data-estado={erro ? "erro" : undefined} aria-describedby={erro ? `${id}-m` : undefined}>
       <legend className="k-form__legenda">{legenda}</legend>
-      {opcoes.map(o => (
-        <label key={o.valor} className={cx("k-escolha", cartao && "k-escolha--cartao")}>
-          <input className="k-escolha__bola" type="radio" name={nome} value={o.valor} checked={valor === o.valor} disabled={o.desligado}
-            aria-invalid={erro ? true : undefined} onChange={() => aoMudar(o.valor)} />
-          <span className="k-escolha__texto">{o.texto}{o.ajuda && <span className="k-escolha__ajuda">{o.ajuda}</span>}</span>
-        </label>
-      ))}
+      {arranjo ? <div className={cx("k-form__opcoes", arranjo !== "fileira" && `k-form__opcoes--${arranjo}`)}>{lista}</div> : lista}
       {erro && <p className="k-campo__mensagem" id={`${id}-m`} role="alert"><IconeKit nome="erro" className="k-icone--14" />{erro}</p>}
     </fieldset>
   );

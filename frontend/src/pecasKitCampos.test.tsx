@@ -1,4 +1,6 @@
 import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Campo, Escolha, Filtros, Janela, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar } from "./pecasKit";
@@ -123,6 +125,32 @@ describe("Seletor", () => {
     fireEvent.keyDown(busca, { key: "Escape" });
     expect(screen.getByRole("button", { name: "Obra" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByRole("dialog").hasAttribute("open")).toBe(true);
+  });
+});
+
+describe("folha do kit", () => {
+  const regras = readFileSync(join(process.cwd(), "src", "kit.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const corpo = (seletor: string) => [...regras.matchAll(/([^{}]+)\{([^}]*)\}/g)].find(m => m[1].trim() === seletor)?.[2] ?? "";
+  it("a caixa e a bola vencem o `input[type=checkbox|radio] { height: auto }` do tokens.css (0,1,1) com 16 px", () => {
+    expect(corpo(".k-marcar__caixa[type], .k-escolha__bola[type]")).toMatch(/height: 16px/);
+  });
+  it("a lista das abas prende o texto só para leitor da contagem (sem rolagem lateral a 390 px)", () => {
+    expect(regras.match(/\.k-abas__lista \{([^}]*)\}/)![1]).toMatch(/position: relative/);
+  });
+});
+
+describe("Escolha em cartões lado a lado", () => {
+  it("arranjo cartoes: os cartões dentro do .k-form__opcoes--cartoes; sem arranjo, direto no conjunto", () => {
+    const opcoes = [{ valor: "sim", texto: "Sim", ajuda: "Já foi ao órgão" }, { valor: "nao", texto: "Não" }];
+    const { container, rerender } = render(<Escolha legenda="Enviada?" nome="env" valor="sim" aoMudar={vi.fn()} opcoes={opcoes} arranjo="cartoes" />);
+    const grade = container.querySelector(".k-form__conjunto > .k-form__opcoes.k-form__opcoes--cartoes")!;
+    expect(grade.querySelectorAll(":scope > label.k-escolha.k-escolha--cartao")).toHaveLength(2);
+    rerender(<Escolha legenda="Enviada?" nome="env" valor="sim" aoMudar={vi.fn()} opcoes={opcoes} arranjo="fileira" />);
+    expect(container.querySelector(".k-form__opcoes")!.className).toBe("k-form__opcoes");
+    expect(container.querySelector(".k-escolha--cartao")).toBeNull();
+    rerender(<Escolha legenda="Enviada?" nome="env" valor="sim" aoMudar={vi.fn()} opcoes={opcoes} />);
+    expect(container.querySelector(".k-form__opcoes")).toBeNull();
+    expect(container.querySelectorAll(".k-form__conjunto > label.k-escolha")).toHaveLength(2);
   });
 });
 
