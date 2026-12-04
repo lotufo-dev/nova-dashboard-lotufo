@@ -50,6 +50,25 @@ describe("SessaoExpirada: a janela presa do kit", () => {
     expect(janela.open).toBe(true);
   });
 
+  it("o Esc não chega aos atalhos da página atrás", () => {
+    const daPagina = vi.fn();
+    document.addEventListener("keydown", daPagina);
+    try {
+      abrir();
+      fireEvent.keyDown(screen.getByLabelText("Senha"), { key: "Escape" });
+      expect(daPagina).not.toHaveBeenCalled();
+      fireEvent.keyDown(screen.getByLabelText("Senha"), { key: "a" });
+      expect(daPagina).toHaveBeenCalledTimes(1);
+    } finally { document.removeEventListener("keydown", daPagina); }
+  });
+
+  it("a página atrás não rola enquanto a janela está aberta", () => {
+    const { unmount } = abrir();
+    expect(document.documentElement.classList.contains("entrar-travado")).toBe(true);
+    unmount();
+    expect(document.documentElement.classList.contains("entrar-travado")).toBe(false);
+  });
+
   it("a mesma linha de situação do Entrar: a recusa repetida explica a trava", async () => {
     api.mockRejectedValue(new ApiErro(401, "E-mail ou senha inválidos, ou usuário bloqueado"));
     abrir();

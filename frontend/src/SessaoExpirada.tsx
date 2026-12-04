@@ -12,6 +12,7 @@ import { confirmarSaida } from "./rascunho";
 // outra aba, a janela fecha sozinha (com o CSRF novo); se foi outra pessoa, a pagina recarrega.
 
 const TITULO = `Sessão expirada · ${NOME_DA_MARCA}`;
+const TRAVA = "entrar-travado";
 
 export default function SessaoExpirada({ usuario, aoEntrar, aoEntrarComOutraConta }: {
   usuario: Usuario;
@@ -35,8 +36,11 @@ export default function SessaoExpirada({ usuario, aoEntrar, aoEntrarComOutraCont
     d.querySelector<HTMLInputElement>('input[name="senha"]')?.focus();
     const anterior = document.title;
     document.title = TITULO;
+    // a pagina atras nao rola enquanto a janela esta' aberta (entrar.css)
+    document.documentElement.classList.add(TRAVA);
     return () => {
       aberta.current = false;
+      document.documentElement.classList.remove(TRAVA);
       if (d.open) { if (typeof d.close === "function") d.close(); else d.removeAttribute("open"); }
       if (document.title === TITULO) document.title = anterior;
     };
@@ -51,7 +55,8 @@ export default function SessaoExpirada({ usuario, aoEntrar, aoEntrarComOutraCont
 
   // o Tab fica dentro da janela (o <dialog> modal deixa o foco sair para a barra do navegador)
   function prenderTab(ev: React.KeyboardEvent<HTMLDialogElement>) {
-    if (ev.key === "Escape") { ev.preventDefault(); return; }
+    // o Esc tambem nao sobe: os atalhos da pagina atras (fechar a busca, um menu) nao agem por baixo da janela
+    if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); return; }
     if (ev.key !== "Tab") return;
     const alvos = [...(ref.current?.querySelectorAll<HTMLElement>("input, button") ?? [])]
       .filter(el => !(el as HTMLButtonElement).disabled && el.tabIndex >= 0);

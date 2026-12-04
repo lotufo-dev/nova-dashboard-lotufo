@@ -23,3 +23,8 @@
    botao nao ficar atras, como a .k-casca--com-faixa faz na casca; e o foco num campo rola o necessario acima dela */
 .k-pagina.entrar--com-faixa .k-entrar { padding-bottom: var(--entrar-faixa-h, var(--k-faixa-altura)); }
 html:has(.entrar--com-faixa) { scroll-padding-bottom: calc(var(--k-faixa-altura) * 2); }
+
+/* ------------------------------------------------------------ com a janela Sessao expirada aberta
+   a pagina atras fica parada onde estava (a roda do mouse e o toque nao rolam a tela atras do veu). So' o overflow: a
+   altura presa da casca, que o prototipo tambem poe, levaria a pagina rolada de volta ao alto */
+html.entrar-travado, html.entrar-travado body { overflow: hidden; }
