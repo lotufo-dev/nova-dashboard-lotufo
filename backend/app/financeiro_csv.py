@@ -17,13 +17,28 @@ A_PARTE = {"nota_sem_medicao": "fora do total: nota sem medição vinculada",
 
 CABECALHO_EM_ABERTO = ["Contratante", "Obra", "Medição", "Competência", "Nota", "Protocolo", "Processo",
                        "Dias úteis sem movimentação", "Em aberto (R$)", "Situação", "Conta"]
+# protocolado - recebido = em aberto + sem atualizacao do RM, linha a linha (docs/adr/0023)
 CABECALHO_FECHAMENTO = ["Competência", "Contratante", "Obra", "Medição", "Notas", "Situação", "Medido (R$)",
-                        "Aprovado (R$)", "Protocolado (R$)", "Recebido (R$)", "Em aberto (R$)"]
+                        "Aprovado (R$)", "Protocolado (R$)", "Recebido (R$)", "Em aberto (R$)",
+                        "Sem atualização do RM (R$)"]
 
 SITUACAO_DA_LINHA = {"nota": "Nota em aberto", "repasse": "Aguardando repasse", "sem_nota": "Sem nota vinculada"}
 SITUACAO_DA_MEDICAO = {"aprovada_sem_protocolo": "Aprovada, sem protocolo", "em_analise": "Em análise no órgão",
                        "sem_nota": "Sem nota vinculada", "aguarda_repasse": "Aguardando repasse",
-                       "paga_em_parte": "Paga em parte", "em_aberto": "Em aberto", "recebida": "Recebida"}
+                       "paga_em_parte": "Paga em parte", "em_aberto": "Em aberto", "recebida": "Recebida",
+                       "sem_atualizacao": "Sem atualização do RM desde {}"}
+
+
+def _situacao_da_medicao(x: dict) -> str:
+    """O texto da situacao da medicao; a sem atualizacao do RM diz desde quando (a nota aberta mais antiga nessa)."""
+    s = x["situacao"]
+    if not s:
+        return ""
+    texto = SITUACAO_DA_MEDICAO.get(s, "")
+    if s == "sem_atualizacao":
+        desde = min((n["sem_atualizacao_desde"] for n in x["notas"] if n.get("sem_atualizacao_desde")), default=None)
+        return texto.format(_data(desde)) if desde else "Sem atualização do RM"
+    return texto
 
 
 def _data(iso: str | None) -> str:
@@ -44,6 +59,15 @@ def _processo(p: dict | None) -> str:
     return ("Ofício " if p["tipo"] == "oficio" else "Proc. ") + p["numero"]
 
 
+def chave_da_resposta(r: dict, chave: str | None) -> str | None:
+    """A chave de `?contratante=` como a resposta a escreve ("SINFRA" e' a "sinfra"): sem diferenciar maiusculas, como
+    `contratante.py`. A que nao e' de grupo nenhum fica como veio (e nao recorta nada)."""
+    if chave is None:
+        return None
+    alvo = chave.lower()
+    return next((g["chave"] for g in r["contratantes"] if g["chave"] is not None and g["chave"].lower() == alvo), chave)
+
+
 def nome_em_aberto(r: dict, chave: str | None, hoje: datetime.date) -> str:
     """O nome do arquivo do Em aberto: com o recorte da tela (o contratante pela chave, ou a obra), e o dia."""
     recorte = f"obra-{r['obra']['contrato_id']}-" if r.get("obra") else f"{chave}-" if chave else ""
@@ -55,6 +79,7 @@ def linhas_em_aberto(r: dict, chave: str | None) -> list[list]:
     contratante (`chave`, a de `?contratante=`; nula = todos). Os valores vao em centavos inteiros; quem escreve formata.
     Cada linha: os campos de `CABECALHO_EM_ABERTO` e, no fim, o valor em centavos para a formatacao."""
     out = []
+    chave = chave_da_resposta(r, chave)
     for g in r["contratantes"]:
         if chave is not None and g["chave"] != chave:
             continue
@@ -97,9 +122,9 @@ def linhas_fechamento(f: dict, ano: str, contratantes: dict[int, str]) -> list[l
                 notas = ", ".join(n["numero"] for n in x["notas"] if n["numero"])
                 out.append([_competencia(m["competencia"]), contratantes.get(o["contrato_id"], ""), o["obra"],
                             nome_da_medicao(x["numero"], x["tipo"]), notas,
-                            SITUACAO_DA_MEDICAO.get(x["situacao"], "") if x["situacao"] else "",
+                            _situacao_da_medicao(x),
                             x["medido_centavos"], x["aprovado_centavos"], x["protocolado_centavos"],
-                            x["recebido_centavos"], x["em_aberto_centavos"]])
+                            x["recebido_centavos"], x["em_aberto_centavos"], x[fechamento.SEM_ATUALIZACAO]])
     return out
 
 

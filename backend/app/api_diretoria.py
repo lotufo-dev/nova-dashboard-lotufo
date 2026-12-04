@@ -24,7 +24,7 @@ def painel(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Conne
 
 @router.get("/api/fechamento")
 def fechamento_mensal(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
-    """Issue #748: medido, aprovado, protocolado e recebido por mes de competencia de 2025 e 2026, na cota, com o em
+    """Issue #748: medido, aprovado, protocolado e recebido por mes de competencia, de 2025 ao ano corrente (`fechamento.anos`), na cota, com o em
     aberto nota a nota (`app/fechamento.py`). Issue #815: e os mesmos numeros de cada contratante no ano
     (`por_contratante`), que somam o total do ano. `baixas_rm`: quando as baixas do RM foram lidas, o mesmo do Em aberto
     (o cabecalho do Financeiro mostra nas duas abas)."""
@@ -62,6 +62,7 @@ def a_receber_csv(obra: int | None = OBRA, contratante: str | None = CHAVE,
     r = _em_aberto(conn, obra)
     if not r["total_a_receber_liberado"]:
         raise HTTPException(403, "O Em aberto ainda não está liberado no cadastro.")
+    contratante = financeiro_csv.chave_da_resposta(r, contratante)
     linhas = [[*map(_texto_seguro, x[:8]), format_brl(x[8]), *x[9:]]
               for x in financeiro_csv.linhas_em_aberto(r, contratante)]
     return _csv(financeiro_csv.nome_em_aberto(r, contratante, tempo.hoje_local()), financeiro_csv.CABECALHO_EM_ABERTO, linhas)
@@ -71,10 +72,10 @@ def a_receber_csv(obra: int | None = OBRA, contratante: str | None = CHAVE,
 def fechamento_csv(ano: str | None = ANO, _=Depends(exigir("ver_paineis", com_csrf=False)),
                    conn: sqlite3.Connection = Depends(conexao)):
     """O CSV do Fechamento de `ano` (padrao, o mais novo da pagina), uma linha por medicao, com a trava da pagina."""
-    ano = ano or fechamento.ANOS[-1]
-    if ano not in fechamento.ANOS:
-        raise HTTPException(422, "Ano fora do Fechamento.")
     f = fechamento.fechamento(conn)
+    ano = ano or f["anos"][-1]
+    if ano not in f["anos"]:
+        raise HTTPException(422, "Ano fora do Fechamento.")
     brl = lambda v: "" if v is None else format_brl(v)
     linhas = [[*map(_texto_seguro, x[:5]), x[5], *map(brl, x[6:])]
               for x in financeiro_csv.linhas_fechamento(f, ano, financeiro_csv.contratantes_das_obras(conn))]

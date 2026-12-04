@@ -8,7 +8,7 @@ import json
 import pytest
 
 from app import a_receber, fechamento, feriados, fila_medicoes, financeiro_csv
-from tests.test_fechamento import (CONSORCIO, EMPRESA, PAGO, SEM_ENVIO_DA_NOTA, _emitir, _lancar_dois_anos,  # noqa: F401
+from tests.test_fechamento import (CONSORCIO, EMPRESA, PAGO, SEM_ENVIO_DA_NOTA, _confere_soma, _emitir, _lancar_dois_anos,  # noqa: F401
                                    _propria, cenario, contratantes, exemplo, medir, nota)
 
 HOJE = datetime.date(2026, 11, 18)
@@ -354,11 +354,47 @@ def test_nota_que_o_rm_deixou_de_informar_sai_do_total_e_do_mes_do_fechamento(ce
     assert abril["protocolado_centavos"] - abril["recebido_centavos"] == abril["em_aberto_centavos"] + abril["sem_atualizacao_centavos"]
     [md] = abril["obras"][0]["medicoes"]
     assert md["notas"][0]["sem_atualizacao_desde"] == "2026-09-03"
+    # revisao de dinheiro (04/12/2026): a medicao tem a situacao propria, e na nota o em aberto e o sem atualizacao
+    # ficam separados; todas as somas fecham (protocolado - recebido = (a) + (a') + sem atualizacao)
+    assert md["situacao"] == "sem_atualizacao"
+    assert (md["em_aberto_centavos"], md["sem_atualizacao_centavos"]) == (0, 80_003)
+    assert (md["notas"][0]["em_aberto_centavos"], md["notas"][0]["sem_atualizacao_centavos"]) == (0, 80_003)
+    _confere_soma(f)
+    # o CSV do Fechamento: a situacao com o dia e a coluna do sem atualizacao
+    [linha] = [x for x in financeiro_csv.linhas_fechamento(f, "2025", financeiro_csv.contratantes_das_obras(c))
+               if x[0] == "04/2025"]
+    assert (linha[5], linha[10], linha[11]) == ("Sem atualização do RM desde 03/09/2026", 0, 80_003)
     # a funcao unica: o total e as partes, sem a trava
     partes = fechamento.em_aberto(c)
     assert sum(e["valor_centavos"] for e in partes["total"]) == 90_001
     assert sorted(e["valor_centavos"] for e in partes["sem_atualizacao"]) == [10_001, 80_003]
     assert fechamento.em_aberto_por_obra(c) == {ids["propria"]: 90_001}
+
+
+def test_competencia_de_2027_entra_no_total_com_o_relogio_em_2027(cenario):
+    """Revisao de dinheiro (04/12/2026): os anos nao sao fixos. Com o relogio em 2027, a medicao protocolada de 2027-01
+    entra no total do Em aberto, no ano 2027 do Fechamento e no CSV; e a competencia de um ano a' frente do relogio
+    tambem conta (nunca some do total por causa do ano)."""
+    c, ids = cenario
+    jan = medir(c, ids["propria"], 4, "2027-01", "protocolada", 70_001, aprovado=70_001, protocolo="2027-02-01")
+    nota(c, 70_001, [jan], emissao="2027-01-28")
+    hoje = datetime.date(2027, 2, 10)
+    f = fechamento.fechamento(c, hoje)
+    assert f["anos"] == ["2025", "2026", "2027"]
+    assert f["por_ano"]["2027"]["em_aberto_centavos"] == 70_001
+    assert f["competencia_atual"] == "2027-01"
+    _confere_soma(f)
+    r = a_receber.a_receber(c, hoje, agora=AGORA)
+    _confere_com_o_fechamento(r, f)
+    assert r["anos"] == ["2025", "2026", "2027"] and r["por_ano"]["2027"] == 70_001
+    assert jan in {e["medicao_id"] for e in _linhas(r)}
+    assert sum(e["valor_centavos"] for e in fechamento.em_aberto(c)["total"]) == r["em_aberto_centavos"]
+    assert [x[0] for x in financeiro_csv.linhas_fechamento(f, "2027", financeiro_csv.contratantes_das_obras(c))] == ["01/2027"]
+    # com o relogio ainda em 2026, a competencia de 2027 nao some: o ano dela entra na pagina
+    antes = a_receber.a_receber(c, datetime.date(2026, 12, 4), agora=AGORA)
+    assert antes["anos"][-1] == "2027" and antes["por_ano"]["2027"] == 70_001
+    assert fechamento.fechamento(c, datetime.date(2026, 12, 4))["anos"] == ["2025", "2026", "2027"]
+    assert fechamento.anos(datetime.date(2026, 12, 4)) == ("2025", "2026")
 
 
 def _nota_solta_na_escola(c, ids):
@@ -533,6 +569,10 @@ def test_csv_do_em_aberto_marca_o_que_fica_fora_do_total_e_fecha_com_a_tela(cont
     assert all(len(x) == len(financeiro_csv.CABECALHO_EM_ABERTO) for x in linhas)
     so_x = financeiro_csv.linhas_em_aberto(r, "orgao-x")
     assert {x[0] for x in so_x} == {"Secretaria X"}
+    # a chave sem diferenciar maiusculas, como na pagina do contratante: "ORGAO-X" recorta e nomeia como "orgao-x"
+    assert financeiro_csv.linhas_em_aberto(r, "ORGAO-X") == so_x
+    assert financeiro_csv.chave_da_resposta(r, "ORGAO-X") == "orgao-x"
+    assert financeiro_csv.chave_da_resposta(r, "detran-mt") == "detran-mt"
     assert financeiro_csv.nome_em_aberto(r, "orgao-x", HOJE) == "em-aberto-orgao-x-2026-11-18.csv"
     assert financeiro_csv.nome_em_aberto(r, None, HOJE) == "em-aberto-2026-11-18.csv"
     assert financeiro_csv.nome_em_aberto(_ler(c, contrato_id=ids["Escola"]), None, HOJE) == f"em-aberto-obra-{ids['Escola']}-2026-11-18.csv"
@@ -548,9 +588,13 @@ def test_csv_do_fechamento_uma_linha_por_medicao_e_a_trava(contratantes):
     assert len(linhas) == len(medicoes)
     assert sum(x[8] for x in linhas) == f["por_ano"]["2026"]["protocolado_centavos"]
     assert sum(x[10] for x in linhas) == f["por_ano"]["2026"]["em_aberto_centavos"]
+    # linha a linha, protocolado - recebido = em aberto + sem atualizacao do RM (a coluna do fim); a medicao sem nota
+    # ligada entra no em aberto pelo valor dela, sem protocolado
+    assert all(len(x) == len(financeiro_csv.CABECALHO_FECHAMENTO) for x in linhas)
+    assert all(x[8] - x[9] == x[10] + x[11] for x in linhas if x[5] != "Sem nota vinculada")
     assert "Em análise no órgão" in {x[5] for x in linhas}
     c.execute("UPDATE cadastro_geral SET valor=? WHERE chave='diretoria'", (json.dumps({"total_a_receber_liberado": False}),))
     c.commit()
     travado = financeiro_csv.linhas_fechamento(fechamento.fechamento(c, HOJE), "2026", nomes)
-    assert {x[9] for x in travado} == {None} and {x[10] for x in travado} == {None}
+    assert {x[9] for x in travado} == {None} and {x[10] for x in travado} == {None} and {x[11] for x in travado} == {None}
     assert {x[5] for x in travado} <= {"", "Em análise no órgão", "Aprovada, sem protocolo"}

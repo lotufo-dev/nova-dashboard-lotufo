@@ -92,9 +92,9 @@ def _a_parte_vazia() -> dict:
             "sem_atualizacao": None, "pares": []}
 
 
-def _grupo(nome: str, chave: str | None) -> dict:
+def _grupo(nome: str, chave: str | None, anos: list[str]) -> dict:
     return {"contratante": nome, "chave": chave, "quantidade": 0, "em_aberto_centavos": 0,
-            "por_ano": dict.fromkeys(fechamento.ANOS, 0), "linhas": [], "a_parte": _a_parte_vazia()}
+            "por_ano": dict.fromkeys(anos, 0), "linhas": [], "a_parte": _a_parte_vazia()}
 
 
 def _somar_sem_atualizacao(a_parte: dict, e: dict) -> None:
@@ -161,22 +161,24 @@ def _obra(conn, contrato_id: int) -> dict:
 
 
 def _a_receber(conn, hoje: datetime.date, contrato_id: int | None, agora: datetime.datetime) -> dict:
-    anos = list(fechamento.ANOS)
     obra = _obra(conn, contrato_id) if contrato_id is not None else None
-    cabeca = {"anos": anos, "hoje": hoje.isoformat(), "baixas_rm": baixas_do_rm(conn, agora), "obra": obra}
+    cabeca = {"hoje": hoje.isoformat(), "baixas_rm": baixas_do_rm(conn, agora), "obra": obra}
     if not diretoria._liberado(conn):
-        return {**cabeca, "total_a_receber_liberado": False}
+        return {**cabeca, "anos": list(fechamento.anos(hoje)), "total_a_receber_liberado": False}
     contratante_de = fechamento._contratantes(conn)
     de = {m["id"]: m for m in diretoria._medicoes(conn)}
     revisoes = medicoes.revisoes_do_protocolo(conn)
     procs = processos(conn)
     partes = fechamento.em_aberto(conn, contrato_id)
+    # os anos vao de 2025 ao corrente (relogio do servidor) ou ao da competencia mais nova: nenhuma cobranca some
+    anos = list(fechamento.anos(hoje, [e["competencia"] for e in partes["total"]]))
+    cabeca["anos"] = anos
     # issue #864: o grupo e' o par (nome, chave), a linha do contratante na aba "Por contratante" do Fechamento
     grupos: dict[tuple[str, str | None], dict] = {}
 
     def grupo_de(cid: int) -> dict:
         nome, chave = contratante_de[cid]
-        return grupos.setdefault((nome, chave), _grupo(nome, chave))
+        return grupos.setdefault((nome, chave), _grupo(nome, chave, anos))
 
     for e in partes["total"]:
         g = grupo_de(e["contrato_id"])

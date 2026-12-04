@@ -14,6 +14,15 @@ def _login(client, email):
     client.cookies.set("sessao", r.cookies.get("sessao") or client.cookies.get("sessao"))
 
 
+def test_texto_do_csv_neutraliza_formula_tambem_com_tab_e_retorno():
+    """Revisao de dinheiro (04/12/2026): o texto do cadastro que comeca com tab ou retorno de carro tambem abre formula
+    no Excel; ganha o prefixo `'`, como os outros gatilhos. Texto comum fica como esta'."""
+    from app.api_paineis import _texto_seguro
+    for g in ("=", "+", "-", "@", "\t", "\r"):
+        assert _texto_seguro(f"{g}SOMA(A1)") == f"'{g}SOMA(A1)", repr(g)
+    assert _texto_seguro("Ponte do Rio Exemplo") == "Ponte do Rio Exemplo" and _texto_seguro(None) == ""
+
+
 def test_painel_e_qdop_para_a_diretoria_e_401_sem_sessao(client):
     assert client.get("/api/diretoria").status_code == 401
     c = db.get_conn()
@@ -34,7 +43,10 @@ def test_painel_e_qdop_para_a_diretoria_e_401_sem_sessao(client):
 
 def test_fechamento_so_leitura_e_401_sem_sessao(client, monkeypatch):
     """Issue #748: a pagina Fechamento no lugar da Carteira. A rota de A receber voltou com a pagina nova (#816)."""
-    from app import permissoes
+    import datetime
+    from app import permissoes, tempo
+    # os anos vao de 2025 ao ano corrente (`fechamento.anos`): o relogio fixo em 2026
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 4))
     assert client.get("/api/fechamento").status_code == 401
     c = db.get_conn()
     auth.criar_usuario(c, "Dir", "dir2@l.com", "senha-forte-123", "diretoria")

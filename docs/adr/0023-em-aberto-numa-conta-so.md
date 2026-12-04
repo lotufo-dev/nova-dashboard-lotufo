@@ -15,17 +15,22 @@ Decidimos cinco coisas.
 1. **A regra do Em aberto** (`fechamento.em_aberto(conn, contrato_id=None)`, a única): soma, na cota, pelo valor bruto
    da nota e no mês de competência da medição, (a) a nota protocolada não paga (a paga em parte, pelo que falta nos
    títulos), (a') o repasse sem baixa e (b) a medição protocolada sem nota vinculada, das competências de 2025 em
-   diante. Fica **à parte, fora do total**, pela regra do `docs/adr/0006`: a nota de cobrança sem medição vinculada, a
+   diante, inclusive a de ano futuro: os anos vão de 2025 ao corrente, pelo relógio do servidor (`fechamento.anos`), e
+   a competência de um ano ainda não coberto conta no total, nunca some. Fica **à parte, fora do total**, pela regra do `docs/adr/0006`: a nota de cobrança sem medição vinculada, a
    competência anterior a 2025 (nota a nota) e o que o RM deixou de informar (`diretoria.sem_atualizacao_do_rm`). A
    linha que é anterior a 2025 e também sem atualização conta como sem atualização.
 2. **O Fechamento usa a mesma regra no mês.** O em aberto de cada competência é a soma das linhas do total daquela
    competência, ao centavo; o que o RM deixou de informar passa para `sem_atualizacao_centavos` do mês, e protocolado
-   menos recebido continua fechando (em aberto + sem atualização). O Protocolado de uma competência sai de
+   menos recebido continua fechando (em aberto + sem atualização). Na nota, o em aberto e o sem atualização ficam
+   separados; a medição cujas únicas notas abertas são essas tem a situação própria ("Sem atualização do RM desde
+   dd/mm"), o CSV do Fechamento traz a coluna "Sem atualização do RM (R$)" e a tela diz essa parte no mês e no ano.
+   O Protocolado de uma competência sai de
    `fechamento.protocolado_das_competencias(conn, competencias, contratos_ids=None)`.
 3. **Quem usa.** O Financeiro (as duas abas, `a_receber.py` e `fechamento.py`) e as duas exportações CSV
    (`financeiro_csv.py`). A lista de Obras e a página da obra adotam `fechamento.em_aberto_por_obra` quando forem
    refeitas no kit, na próxima onda; até lá, o "a receber" delas (`diretoria.a_receber_na_cota`) continua como no
-   `docs/adr/0006`, e a regra `paineis.md` diz isso.
+   `docs/adr/0006`, e a regra `paineis.md` diz isso. **Ainda fora da conta única, até a onda 2:** a lista de Obras, a
+   página da obra e o a receber antigo do `/api/inicio` (o número da Início).
 4. **O Pagamento nunca é crítico.** `fila_medicoes._parada` perdeu a data esperada, o prazo do órgão e a marca "além do
    prazo": no passo Pagamento, o protocolo de hoje é feito e o resto em andamento. A fila de Medições, o Resumo das
    medições e o Em aberto leem a mesma coisa. O prazo do órgão (`docs/adr/0007`) continua calculado para quem ainda o
