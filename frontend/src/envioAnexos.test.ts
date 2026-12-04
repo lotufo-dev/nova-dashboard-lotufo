@@ -28,10 +28,12 @@ describe("gruposDeAnexos", () => {
   it("agrupa em Notas fiscais, Certidões e Documentos, com a natureza da NF quando o envio mistura, o valor e a validade", () => {
     const g = gruposDeAnexos(envio(), CERTIDOES, PREVIA, [{ id: 3, nome: "Justificativa técnica.pdf", tamanho: 1024 }]);
     expect(g.map(x => x.titulo)).toEqual(["Notas fiscais", "Certidões", "Documentos"]);
-    expect(g[0].linhas.map(l => [l.texto, l.valor, l.estado])).toEqual([["NF 2318 · medição", 118465040, "ok"], ["NF 2319 · reajuste", 22822970, "ok"]]);
+    expect(g[0].linhas.map(l => [l.texto, l.valor, l.estado])).toEqual([["Nota 2318 · medição", 118465040, "ok"], ["Nota 2319 · reajuste", 22822970, "ok"]]);
     expect(g[1].linhas.map(l => [l.texto, l.apoio, l.estado])).toEqual([
-      ["CND Federal", "vence 14/01/2027", "ok"], ["CND Municipal", "vence 19/12/2026", "aviso"], ["FGTS", "não cadastrada", "falta"]]);
-    expect(g[1].linhas[2].acao).toEqual({ tipo: "documentos" });
+      ["CND Federal", "vale até 14/01/2027", "ok"], ["CND Municipal", "vence 19/12/2026", "aviso"], ["FGTS", "não cadastrada", "falta"]]);
+    // a certidao que falta se anexa na janela do anexo, sem sair da medicao; a linha leva a empresa e o tipo (Emitir)
+    expect(g[1].linhas[2].acao).toEqual({ tipo: "certidao", entidadeId: 1, chave: null });
+    expect(g[1].linhas[2].certidao).toEqual({ entidadeId: 1, chave: null, entidade: "Alfa", tipo: "FGTS" });
     // o boletim anexado entra com o tamanho; o documento complementar e o link se tiram do e-mail; a regularidade falta
     expect(g[2].linhas.map(l => [l.texto, l.estado, l.acao?.tipo ?? null])).toEqual([
       ["Boletim de medição 12.pdf", "ok", null], ["Justificativa técnica.pdf", "ok", "extra"], ["Fotos da obra", "ok", "link"],
@@ -44,8 +46,8 @@ describe("gruposDeAnexos", () => {
     const e = envio({ notas: [], itens: [{ chave: "notas", rotulo: "Notas fiscais (0)", estado: "falta",
       sem_pdf: [{ numero: "2318", natureza: "execucao", medicao_id: 10, valor_centavos: 100 }] }] });
     const [notas] = gruposDeAnexos(e, null, null);
-    expect(notas.linhas).toEqual([expect.objectContaining({ texto: "NF 2318", apoio: "falta o PDF", estado: "falta", acao: { tipo: "notas" } })]);
-    expect(fraseDaFalta([notas], 1)).toEqual({ botao: "Falta o PDF da NF 2318", saida: "Enviar sem ele, com justificativa" });
+    expect(notas.linhas).toEqual([expect.objectContaining({ texto: "Nota 2318", apoio: "falta o PDF", estado: "falta", acao: { tipo: "notas" } })]);
+    expect(fraseDaFalta([notas], 1)).toEqual({ botao: "Falta o PDF da Nota 2318", saida: "Enviar sem ele, com justificativa" });
   });
 
   it("a FRC recusada trava (não é só falta) e a regularidade em dia diz o mês do arquivo", () => {
@@ -71,5 +73,17 @@ describe("fraseDaFalta", () => {
   it("sem documento faltando, a pendência do servidor (a outra metade fora do e-mail, p. ex.)", () => {
     const e = envio({ itens: [] });
     expect(fraseDaFalta(gruposDeAnexos(e, null, null), 1)).toEqual({ botao: "1 pendência no envio", saida: "Enviar com justificativa" });
+  });
+});
+
+describe("certidão vencida e falta pelo resumo do envio", () => {
+  it("a vencida diz quando venceu e se anexa na janela; sem o checklist, a do resumo vai para a janela da empresa", () => {
+    const vencida: ItemCertidao[] = [{ entidade_id: 1, entidade: "Alfa", tipo: "CND Federal", chave: "cnd_federal", situacao: "pendente",
+      validade: "2026-11-20", dias: -5 }];
+    const [, certs] = gruposDeAnexos(envio(), vencida, null);
+    expect(certs.linhas[0]).toEqual(expect.objectContaining({ apoio: "venceu em 20/11/2026", estado: "vencida",
+      acao: { tipo: "certidao", entidadeId: 1, chave: "cnd_federal" } }));
+    const semChecklist = envio({ itens: [{ chave: "certidoes:alfa", rotulo: "Certidões Alfa (5)", estado: "vencida", entidade_id: 1 }] });
+    expect(gruposDeAnexos(semChecklist, null, null).find(g => g.titulo === "Certidões")!.linhas[0].acao).toEqual({ tipo: "certidao", entidadeId: 1, chave: null });
   });
 });

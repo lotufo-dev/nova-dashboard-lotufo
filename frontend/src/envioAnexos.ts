@@ -1,5 +1,5 @@
 import { fmtTamanho } from "./formato";
-import { rotuloDaNota, type Envio, type ItemCertidao, type ItemEnvio } from "./NotasAEnviar";
+import { type Envio, type ItemCertidao, type ItemEnvio } from "./NotasAEnviar";
 import { fmtDataPura, fmtMesExtenso } from "./tempo";
 
 // Issue #925 (protótipo aprovado pelo dono em 01/12/2026, envio-nota.html): a lista única dos anexos do e-mail da nota,
@@ -8,16 +8,19 @@ import { fmtDataPura, fmtMesExtenso } from "./tempo";
 // anexa (os documentos do protocolo e os links do OneDrive). A regra do que falta e do que trava é do servidor; aqui
 // só se agrupa e se diz o que falta numa frase ("Falta a regularidade de novembro").
 
-/** O envio da página da medição que abre no desenho novo (EnvioNotaTa): um e-mail só e sem carta (SINFRA). */
-export const usaEnvioTa = (envios: Envio[] | null) => !!envios && envios.length === 1 && envios[0].familia === "sinfra";
+/** O envio da página da medição que abre no desenho do kit (EnvioNotaTa): desde a página refeita no kit (03/12/2026), todo
+ *  envio da lista, com ou sem carta, um ou dois e-mails. */
+export const usaEnvioTa = (envios: Envio[] | null) => !!envios && envios.length > 0;
 
 export type EstadoAnexo = "ok" | "aviso" | "falta" | "vencida";
 
-/** O que a linha oferece: anexar no próprio passo (regularidade, FRC assinada), ir aonde se anexa (certidão em
- *  Documentos, PDF da nota no passo Notas) ou tirar do e-mail (documento complementar, link do OneDrive). */
+/** O que a linha oferece: anexar no próprio passo (regularidade, FRC assinada, a certidão pela janela do anexo), ir aonde
+ *  se anexa (certidão sem a empresa em Documentos, PDF da nota no passo Notas) ou tirar do e-mail (documento
+ *  complementar, link do OneDrive). */
 export type AcaoAnexo =
   | { tipo: "regularidade"; entidadeId: number }
   | { tipo: "frc"; medicaoId: number }
+  | { tipo: "certidao"; entidadeId: number; chave: string | null }
   | { tipo: "documentos" }
   | { tipo: "notas" }
   | { tipo: "extra"; id: number }
@@ -28,6 +31,8 @@ export type LinhaAnexo = {
   chave: string; texto: string; apoio?: string | null; valor?: number | null; estado: EstadoAnexo; acao?: AcaoAnexo;
   /** o que falta, como o botão travado o diz: { artigo: "a", nome: "regularidade de novembro" } */
   falta?: { artigo: Artigo; nome: string };
+  /** a certidão da linha (empresa e tipo): o "Emitir" e a janela do anexo abrem com elas */
+  certidao?: { entidadeId: number; chave: string | null; entidade: string | null; tipo: string };
 };
 export type GrupoAnexos = { titulo: "Notas fiscais" | "Certidões" | "Documentos"; linhas: LinhaAnexo[] };
 export type AnexoPrevia = { nome: string; tamanho: number; origem?: string };
@@ -36,6 +41,8 @@ export type Extra = { id: number; nome: string; tamanho: number };
 
 const tipoDe = (chave: string) => chave.split(":")[0];
 const natureza = (n: { natureza: string }) => (n.natureza === "reajuste" ? "reajuste" : "medição");
+/** "Nota 2322"; sem o número, o nome do arquivo anexado (como no protótipo aprovado, "Nota" e não "NF") */
+export const nomeDaNota = (n: { numero: string | null; arquivo?: string | null }) => (n.numero ? `Nota ${n.numero}` : n.arquivo || "Nota sem número");
 const ok = (l: LinhaAnexo) => l.estado === "ok" || l.estado === "aviso";
 const extensao = (nome: string) => (/\.([a-z0-9]{2,4})$/i.exec(nome)?.[1] ?? "").toUpperCase();
 /** "PDF · 640 KB" (sem extensão conhecida, só o tamanho) */
@@ -55,12 +62,12 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
   const mistura = new Set([...e.notas, ...semPdf].map(n => n.natureza === "reajuste")).size > 1;
   const sufixo = (n: { natureza: string }) => (mistura ? ` · ${natureza(n)}` : "");
   const linhas: LinhaAnexo[] = e.notas.map((n, k) => ({
-    chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${rotuloDaNota(n)}${sufixo(n)}`, apoio: n.municipio ?? null,
+    chave: `nf-${n.numero ?? n.arquivo ?? k}-${n.natureza}`, texto: `${nomeDaNota(n)}${sufixo(n)}`, apoio: n.municipio ?? null,
     valor: n.valor_centavos, estado: "ok" }));
   semPdf.forEach((n, k) => linhas.push({
-    chave: `sem-pdf-${n.medicao_id}-${n.numero ?? k}`, texto: `${n.numero ? `NF ${n.numero}` : "Nota fiscal"}${sufixo(n)}`,
+    chave: `sem-pdf-${n.medicao_id}-${n.numero ?? k}`, texto: `${n.numero ? `Nota ${n.numero}` : "Nota fiscal"}${sufixo(n)}`,
     apoio: n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta", acao: { tipo: "notas" },
-    falta: n.numero ? { artigo: "o", nome: `PDF da NF ${n.numero}` } : { artigo: "a", nome: "nota fiscal" } }));
+    falta: n.numero ? { artigo: "o", nome: `PDF da Nota ${n.numero}` } : { artigo: "a", nome: "nota fiscal" } }));
   if (itemNotas && itemNotas.estado !== "ok" && semPdf.length === 0) {
     linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" }, falta: { artigo: "a", nome: "nota fiscal" } });
   }
@@ -91,17 +98,21 @@ function certidoesDe(e: Envio, certidoes: ItemCertidao[] | null): LinhaAnexo[] {
       const texto = `${i.tipo}${varias && i.entidade ? ` · ${i.entidade}` : ""}`;
       return {
         chave: `cert-${i.entidade_id}-${i.tipo}`, texto,
-        apoio: nunca ? "não cadastrada" : vencida ? (validade ? `venceu em ${validade}` : "sem validade hoje") : validade ? `vence ${validade}` : null,
+        apoio: nunca ? "não cadastrada" : vencida ? (validade ? `venceu em ${validade}` : "sem validade hoje")
+          : validade ? (i.situacao === "vencendo" ? `vence ${validade}` : `vale até ${validade}`) : null,
         estado: nunca ? "falta" : vencida ? "vencida" : i.situacao === "vencendo" ? "aviso" : "ok",
-        acao: nunca || vencida ? { tipo: "documentos" } : undefined,
+        acao: nunca || vencida ? { tipo: "certidao", entidadeId: i.entidade_id, chave: i.chave ?? null } : undefined,
         falta: { artigo: artigoDaCertidao(i.tipo), nome: texto },
+        certidao: { entidadeId: i.entidade_id, chave: i.chave ?? null, entidade: i.entidade, tipo: i.tipo },
       };
     });
   }
   // sem o checklist (falha de leitura), o resumo do servidor por empresa
   return e.itens.filter(i => tipoDe(i.chave) === "certidoes").map(i => ({
     chave: i.chave, texto: i.rotulo, apoio: i.estado === "ok" ? null : i.detalhe ?? null, estado: i.estado,
-    acao: i.estado === "falta" || i.estado === "vencida" ? { tipo: "documentos" } : undefined, falta: { artigo: "as", nome: "certidões" } }));
+    acao: i.estado === "falta" || i.estado === "vencida"
+      ? (i.entidade_id ? { tipo: "certidao", entidadeId: i.entidade_id, chave: null } : { tipo: "documentos" }) : undefined,
+    falta: { artigo: "as", nome: "certidões" } }));
 }
 
 function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extras: Extra[]): LinhaAnexo[] {
@@ -110,7 +121,7 @@ function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extr
     return { chave: `anexo-${k}-${a.nome}`, texto: a.nome, apoio: tamanhoDoArquivo(a), estado: "ok",
       acao: extra ? { tipo: "extra", id: extra.id } : undefined };
   });
-  links.forEach(x => linhas.push({ chave: `link-${x.id}`, texto: x.nome, apoio: "Link do OneDrive", estado: "ok", acao: { tipo: "link", id: x.id } }));
+  links.forEach(x => linhas.push({ chave: `link-${x.id}`, texto: x.nome, apoio: "link do OneDrive", estado: "ok", acao: { tipo: "link", id: x.id } }));
   const regularidade = anexos.find(a => a.origem === "regularidade");
   for (const i of e.itens) {
     const t = tipoDe(i.chave);

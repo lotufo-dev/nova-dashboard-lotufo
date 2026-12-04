@@ -109,3 +109,18 @@
    Salvar · Corrigir (ou Desfazer correção) · Descartar ficam embaixo do nome do arquivo, na largura toda (como em Documentos) */
 .medicao-ficha { align-items: flex-start; }
 .medicao-ficha__corpo { display: grid; gap: var(--k-espaco-3); flex: 1 1 100%; min-width: 0; padding-top: var(--k-espaco-2); }
+
+/* Envio da nota: o campo de digitar o destinatario e o assunto sem caixa, dentro da linha, e a assinatura. O foco
+   aparece na linha inteira (o fio de baixo fica azul). */
+
+.medicao-envio__digitar { position: relative; display: flex; flex: 1 1 140px; min-width: 120px; }
+.medicao-envio__entrada, .medicao-envio__assunto {
+  box-sizing: border-box; width: 100%; min-height: 32px; margin: 0; padding: 6px 0; border: 0; background: transparent;
+  color: var(--ta-cinza-800); font: inherit; font-size: var(--ta-texto-14); line-height: 20px; outline: none;
+}
+.medicao-envio__assunto { resize: none; overflow: hidden; field-sizing: content; font-weight: 500; }
+.medicao-email__linha:focus-within { border-bottom-color: var(--ta-marca); }
+.medicao-email__corpo[contenteditable="true"] { min-height: 120px; outline: none; }
+.medicao-email__corpo[contenteditable="true"]:focus-visible { box-shadow: inset 2px 0 0 var(--ta-marca); padding-left: var(--k-espaco-2); }
+.medicao-envio__assinatura img { display: block; max-width: 100%; height: auto; }
+.medicao-envio__digitar > .k-lista-solta { left: 0; right: auto; min-width: 260px; max-width: min(360px, 90vw); }
