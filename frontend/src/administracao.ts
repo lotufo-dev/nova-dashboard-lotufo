@@ -274,6 +274,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "envio.liberar": "Envio liberado à mão", "notas.envio_externo": "Envio externo da nota registrado", "frc.gerar": "FRC gerada",
   "pleito.criar": "Pleito criado", "pleito.anexo": "Anexo do pleito", "pleito.anexo_removido": "Anexo do pleito removido",
   "pleito.montar": "Pleito montado", "pleito.assinado": "Pleito assinado", "pleito.enviar": "Carta de reajuste ou prazo enviada",
+  "pleito.envio_externo": "Envio externo da carta registrado", "prorrogacao.resposta": "Resposta do órgão à prorrogação registrada",
   "pleito.descartar": "Pleito descartado", "pleito.curva_s": "Curva S do pleito gerada",
   "pleito.curva_s_removida": "Curva S do pleito retirada", "pleito.previsao": "Previsão do pleito", "pleito.resposta": "Resposta do pleito",
   "reajuste.justificativa": "Justificativa do reajuste",
@@ -397,7 +398,7 @@ const AREAS: { area: string; prefixos: string[] }[] = [
 ];
 const EXCECOES_DE_AREA: Record<string, string> = {
   "protocolo.siga": "SIGA", "medicao.numero_siga": "SIGA", "medicao.planilha_envio": "Envios", "medicao.assinados_envio": "Envios",
-  "espelho.enviar": "Envios", "espelho.envio_externo": "Envios", "protocolo.enviar": "Envios", "pleito.enviar": "Envios",
+  "espelho.enviar": "Envios", "espelho.envio_externo": "Envios", "protocolo.enviar": "Envios", "pleito.enviar": "Envios", "pleito.envio_externo": "Envios",
 };
 export const OUTRA_AREA = "Outros";
 
