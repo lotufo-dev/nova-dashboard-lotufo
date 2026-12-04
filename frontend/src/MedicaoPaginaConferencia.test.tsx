@@ -1,16 +1,16 @@
-// issue #384: a conferencia da revisao pendente na pagina, com o CartaoPlanilha de verdade (Espelho, Frc e Notas falsos)
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+// issue #384: a conferencia da revisao pendente na pagina, com o PassoPlanilha de verdade (Espelho, Frc e Notas falsos)
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
-vi.mock("./Espelho", () => ({ default: ({ parte }: { parte?: string }) => <div data-espelho={parte} /> }));
+vi.mock("./Espelho", () => ({ default: () => <div data-espelho="" /> }));
 vi.mock("./Frc", () => ({ FrcConsorcio: () => <div /> }));
 vi.mock("./Notas", () => ({ Notas: () => <div /> }));
 
-const usuario = { id: 1, nome: "X", email: "x@x", perfil: "admin" } as Usuario;
+const usuario = { id: 1, nome: "Admin Exemplo", email: "admin@exemplo.com.br", perfil: "admin" } as Usuario;
 const MED = { id: 5, numero: 4, tipo: "execucao", competencia: "2026-08", estado: "planilha_gerada",
   valor_protocolado_centavos: 1000000, valor_protocolado_origem: null, valor_atestado_centavos: null,
   valor_atestado_origem: null, atestado_em: null, nf_emitida_em: null, recebida_em: null, congelada: 0,
@@ -42,31 +42,40 @@ function responder(travarReleitura = false) {
   apiForm.mockImplementation(async () => { estado = "planilha_enviada"; return { ok: true }; });
   return () => leituras;
 }
-async function enviarPorFora() {
-  fireEvent.click(await screen.findByRole("button", { name: "Já enviei por fora" }));
-  fireEvent.change(screen.getByLabelText("Meio"), { target: { value: "Outlook" } });
-  fireEvent.click(screen.getByRole("button", { name: "Registrar envio" }));
+const abas = () => screen.getByRole("tablist", { name: "Passos da medição" });
+const abaEspelhos = () => within(abas()).getByRole("tab", { name: /^Espelhos/ });
+const daVez = () => abas().querySelector("[aria-current='step']")?.textContent ?? null;
+// o passo da vez (Planilha e carta) com o envio feito por fora: data de hoje e o primeiro meio, ja' preenchidos
+async function registrarEnvioExterno() {
+  const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+  fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
 }
 
-describe("Página da medição: conferência da revisão pendente (cartão real)", () => {
+describe("Página da medição: conferência da revisão pendente (passo real)", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); estado = "planilha_gerada"; });
-    it("gerada -> enviada pelo cartao: o espelho aparece depois da conferencia", async () => {
+
+  it("gerada -> enviada pelo passo 1: a aba Espelhos abre depois da conferência", async () => {
     window.history.replaceState(null, "", "/obras/1/medicoes/5");
     responder();
     const { container } = render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} />);
-    await enviarPorFora();
-    // #508: enviada, a vez e' do passo 2; o espelho sem o boletim sai de la' depois da conferencia
-    fireEvent.click(await screen.findByRole("button", { name: "Gerar o espelho sem o boletim" }, { timeout: 3000 }));
-    expect(container.querySelector("[data-espelho='espelho']")).not.toBeNull();
+    await registrarEnvioExterno();
+    expect(apiForm.mock.calls[0][0]).toBe("/api/medicoes/5/planilhas/envio-externo");
+    // #508: enviada, a vez e' da Analise; os Espelhos antes do boletim abrem so' depois da conferencia
+    await waitFor(() => expect(daVez()).toContain("Análise do órgão"), { timeout: 3000 });
+    await waitFor(() => expect(abaEspelhos().getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(abaEspelhos());
+    expect(container.querySelector("[data-espelho]")).not.toBeNull();
   });
-    it("gerada -> enviada: enquanto o cartao rele, o espelho nao aparece", async () => {
+
+  it("gerada -> enviada: enquanto a planilha/carta é relida, a aba Espelhos fica fechada", async () => {
     window.history.replaceState(null, "", "/obras/1/medicoes/5");
     const leituras = responder(true);
     const { container } = render(<MedicaoPagina contratoId={1} medicaoId={5} usuario={usuario} origem={null} />);
-    await enviarPorFora();
+    await registrarEnvioExterno();
     await waitFor(() => expect(leituras()).toBeGreaterThanOrEqual(2));
     await new Promise(r => setTimeout(r, 50));
+    expect(abaEspelhos().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(abaEspelhos());
     expect(container.querySelector("[data-espelho]")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Gerar o espelho sem o boletim" })).toBeNull();
   });
 });

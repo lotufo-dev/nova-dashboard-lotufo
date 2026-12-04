@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
+import { semRSOrfao } from "./avisos";
 import { baseDosValores, brl } from "./formato";
 import { type Referencia } from "./Espelho";
 import { PassoEspelhos } from "./PassoEspelhos";
@@ -364,9 +365,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const espelhoEspera = comPlanilha && ((enviada && revisao !== "livre") || (gerada && !geradaLivre));
   // passo fora da barra desta obra (ancora antiga, MT-PAR) abre o primeiro dela. O passo futuro nao abre (a ancora
   // para ele cai no passo da vez); abrem a metade pronta do par no Envio e, para quem grava, os Espelhos antes do
-  // boletim (o espelho sem o boletim, a excecao com justificativa)
+  // boletim (o espelho sem o boletim, a excecao com justificativa; na MT-PAR tambem: o passo do boletim nao trava, #753)
   const abrivel = (n: number) => sit(n) !== "futuro" || (n === 5 && !!pronta)
-    || (n === 3 && atual === 2 && podeEditar && !espelhoEspera && !passoBoletim);
+    || (n === 3 && atual === 2 && podeEditar && !espelhoEspera);
   const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : passoInicial(atual, !!m.nota_emitida_em, passos);
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
@@ -634,7 +635,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       return;
     }
     avisos.push({ chave, tom: a.nivel === "critico" ? "ruim" : "alerta", nome: ROTULO_PENDENCIA[a.tipo] ?? "pendência", texto: frase,
-      acoes: botaoPasso(4, a.tipo === "nota_acima_da_medicao" ? "Ver as notas" : "Anexar o PDF da nota nova") });
+      acoes: botaoPasso(4, a.tipo === "nota_acima_da_medicao" ? "Ver as notas"
+        : a.tipo === "nota_cancelada_rm" ? "Anexar o PDF da nota nova" : "Anexar o PDF da nota que falta") });
   });
   // #359: o aprovado mudou depois do espelho (o servidor compara com o espelho vigente)
   for (const x of grupo.filter(g => g.espelho_desatualizado)) {
@@ -838,7 +840,7 @@ function LinhaDoTempo({ eventos, aberto, aoAbrir }: { eventos: Evento[]; aberto:
                   <span className="k-linha-tempo__marca"><span className="k-linha-tempo__bola"><span className="k-linha-tempo__miolo"><IconeKit nome={icone} /></span></span><span className="k-linha-tempo__fio" /></span>
                   <div className="k-linha-tempo__texto">
                     <div className="k-linha-tempo__linha">
-                      <p className="k-linha-tempo__evento">{e.texto}</p>
+                      <p className="k-linha-tempo__evento">{semRSOrfao(e.texto)}</p>
                       <time className="k-linha-tempo__quando" dateTime={e.data}>{dia(e.data)?.slice(0, 10)}</time>
                     </div>
                     {e.href && <p className="k-linha-tempo__detalhe"><a className="k-link" href={e.href} target="_blank" rel="noopener noreferrer">Ver o boletim</a></p>}

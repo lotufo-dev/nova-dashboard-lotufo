@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
-import { CartaoPlanilha, centavosDoTexto, dataDoEnvio, NovaPlanilhaCarta, revisaoPendente, rotuloVersao, seloDoEnvio, type DetalhePlanilha } from "./PlanilhaCarta";
+import { centavosDoTexto, dataDoEnvio, NovaPlanilhaCarta, revisaoPendente, rotuloVersao, type DetalhePlanilha } from "./PlanilhaCarta";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -342,197 +341,27 @@ describe("Nova planilha/carta", () => {
   });
 });
 
-// ------------------------------------------------------------------------------------------------ cartao
-
+// O passo Planilha e carta da medicao registrada mora em PassoPlanilha.tsx (com teste proprio); daqui ficam as contas.
 const V1 = { id: 31, versao: 1, periodo_inicio: "2026-08-01", periodo_fim: "2026-08-31", valor_pedido_centavos: 12_345_67,
-  acumulado_anterior_centavos: 0, motivo: null, criado_em: "2026-09-01 12:00:00", usuario: "Operação" };
+  acumulado_anterior_centavos: 0, motivo: null, criado_em: "2026-09-01 12:00:00", usuario: "Opera\u00e7\u00e3o" };
 function detalhe(extra: Partial<DetalhePlanilha> = {}, envio: Partial<DetalhePlanilha["envio_planilha"]> = {}): DetalhePlanilha {
   return { id: 5, contrato_id: 9, numero: 4, tipo: "execucao", competencia: "2026-08", estado: "planilha_gerada", planilha_enviada_em: null, planilha_envio_origem: null,
     planilhas: [V1], planilha_siga: null, ...extra,
     envio_planilha: { disponivel: true, motivo: null, envios: [], reserva: null, pecas: [], pecas_do_orgao: [], ...envio } };
 }
-const PREVIA = { numero_oficio: "CT-301-LT-2026", versao: 1, para: ["protocolo@exemplo.com.br"], copia: ["fiscal@exemplo.com.br"],
-  assunto: "CT-301-LT-2026 - 4ª Medição (08_2026) - Obra Exemplo", corpo: "Encaminho arquivo para protocolo.",
-  anexos: [{ nome: "CT-301-LT-2026.pdf", tamanho: 1200, sha256: "a".repeat(64) },
-    { nome: "4a Medicao.zip", tamanho: 3400, sha256: "b".repeat(64) }], total: 4600, limite: 30_000_000, pendencias: [] };
 
-describe("Cartão da planilha/carta", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
-
-  it("Enviar para protocolo abre o e-mail com assunto, corpo e anexos; depois do envio o cartão mostra Enviada em dd/mm", async () => {
-    let atual = detalhe();
-    api.mockImplementation(async (url: string, opts?: RequestInit) => {
-      if (url === "/api/medicoes/5") return atual;
-      if (url === "/api/medicoes/5/envio-planilha/previa") return PREVIA;
-      if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") {
-        atual = detalhe({ estado: "planilha_enviada", planilha_enviada_em: "2026-09-03", planilha_envio_origem: "sistema" },
-          { disponivel: false, motivo: "A versão 1 da planilha/carta já foi enviada: para enviar de novo, registre uma revisão" });
-        return { envio_id: 1 };
-      }
-      return [];
-    });
-    const aoMudar = vi.fn();
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={aoMudar} />);
-    expect(await screen.findByText("Gerada")).toBeTruthy();
-    // issue #508: o pacote do envio lista a carta e a planilha da versao vigente (a tabela de versoes so' com revisao)
-    const pacote = screen.getByRole("list", { name: "Carta e planilha" });
-    expect(within(pacote).getByRole("link", { name: "Carta assinada" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/31/oficio");
-    expect(within(pacote).getByRole("link", { name: "Planilha da 4ª medição · original" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/31/planilha");
-    expect(screen.queryByRole("table", { name: "Versões da planilha/carta" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
-    fireEvent.change(screen.getByLabelText("Nº do ofício (CT)"), { target: { value: "301" } });
-    fireEvent.click(screen.getByRole("button", { name: "Prévia do e-mail" }));
-    expect(((await screen.findByLabelText("Assunto")) as HTMLInputElement).value).toBe(PREVIA.assunto);
-    const anexos = screen.getByRole("list", { name: "Anexos" });
-    expect(within(anexos).getByText("CT-301-LT-2026.pdf")).toBeTruthy();
-    expect(within(anexos).getByText("4a Medicao.zip")).toBeTruthy();
-    expect(screen.getByText("Encaminho arquivo para protocolo.")).toBeTruthy();
-    expect(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha/previa")![1].body).toBe(JSON.stringify({ numero_oficio: "301" }));
-    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
-    expect(await screen.findByText("Enviada em 03/09")).toBeTruthy();
-    expect(screen.getByText(/^Planilha\/carta enviada às \d{2}:\d{2}\.$/)).toBeTruthy();
-    const envio = api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha")!;
-    const corpo = JSON.parse(envio[1].body);
-    expect(corpo.numero_oficio).toBe("CT-301-LT-2026");
-    expect(corpo.para).toEqual(["protocolo@exemplo.com.br"]);
-    expect(corpo.assunto).toBe(PREVIA.assunto);
-    expect(corpo.anexos_previa).toEqual(PREVIA.anexos);
-    expect(aoMudar).toHaveBeenCalled();
-    // enviada a versao vigente, o envio pelo sistema some ate' a revisao; o nº do SIGA aparece para digitar
-    expect(screen.queryByRole("button", { name: "Enviar ao órgão" })).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Nº do SIGA" })).toBeTruthy();
+describe("Ajudantes da planilha/carta", () => {
+  it("centavos inteiros, r\u00f3tulo da vers\u00e3o e dia do envio", () => {
+    expect(centavosDoTexto("12.345,67")).toBe(1234567);
+    expect(centavosDoTexto("")).toBeNull();
+    expect([rotuloVersao(1), rotuloVersao(2), rotuloVersao(11)]).toEqual(["Original", "Rev01", "Rev10"]);
+    // gate Sol (PR #382): o envio pelo sistema as 21h30 em Cuiaba (01h30 UTC do dia seguinte) e' do dia 03
+    const base = { planilha_id: 1, versao: 1, numero_oficio: null, usuario: null };
+    expect(dataDoEnvio({ ...base, enviado_em: "2026-09-04 01:30:00", origem: "sistema" })).toBe("03/09/2026");
+    expect(dataDoEnvio({ ...base, enviado_em: "2026-09-02", origem: "externo" })).toBe("02/09/2026");
   });
 
-  it("planilha não lida por grupo: o cartão avisa a diferença; lida, não avisa nada", async () => {
-    const aviso = "Planilha não lida: diferença de R$ 6,90 entre a soma dos grupos da planilha (R$ 20.693,10) e o valor pedido da medição (R$ 20.700,00)";
-    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5"
-      ? detalhe({ leitura_planilha: { situacao: "recusada", aviso } }) : []));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText(aviso)).toBeTruthy();
-    cleanup();
-    api.mockImplementation(async (url: string) => (url === "/api/medicoes/5"
-      ? detalhe({ leitura_planilha: { situacao: "lida", aviso: null } }) : []));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText("Gerada")).toBeTruthy();
-    expect(screen.queryByText(/Planilha não lida/)).toBeNull();
-  });
-
-  it("envio com pendência pede a justificativa antes de sair", async () => {
-    api.mockImplementation(async (url: string) => {
-      if (url === "/api/medicoes/5") return detalhe();
-      if (url === "/api/medicoes/5/envio-planilha/previa") return { ...PREVIA, pendencias: [{ codigo: "peca", mensagem: "Falta a peça que o órgão exige: Memória de cálculo" }] };
-      return [];
-    });
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
-    fireEvent.change(screen.getByLabelText("Nº do ofício (CT)"), { target: { value: "301" } });
-    fireEvent.click(screen.getByRole("button", { name: "Prévia do e-mail" }));
-    expect(await screen.findByText("Falta a peça que o órgão exige: Memória de cálculo")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Enviar ao órgão" }));
-    expect(await screen.findByText("Escreva a justificativa, com pelo menos 10 caracteres.")).toBeTruthy();
-    expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(false);
-  });
-
-  it("peça que vai no ofício assinado mostra o selo e não tem Anexar; a sem a marca continua com Anexar (issue #462)", async () => {
-    // a memoria foi anexada antes de receber a marca: nao vai no e-mail, entao nao aparece como Anexada
-    const antiga = { id: 7, tipo: "boletim", nome: "memoria.pdf", tamanho: 10, ext: "pdf", sha256: "c".repeat(64), criado_em: "2026-11-01" };
-    api.mockResolvedValue(detalhe({}, { pecas: [antiga], pecas_do_orgao: [
-      { tipo: "boletim", rotulo: "Memória de cálculo", exigida: true, no_oficio: true },
-      { tipo: "fotos", rotulo: "Registro fotográfico", exigida: false, no_oficio: false }] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    const tabela = await screen.findByRole("table", { name: "Peças da planilha/carta" });
-    const memoria = within(tabela).getByRole("rowheader", { name: /^Memória de cálculo/ }).closest("tr")!;
-    expect(within(memoria).getByText("memoria.pdf")).toBeTruthy();        // ainda se remove
-    expect(within(memoria).getByText("No ofício assinado")).toBeTruthy();
-    expect(within(memoria).queryByText("Falta")).toBeNull();
-    expect(within(memoria).queryByText("Anexada")).toBeNull();
-    expect(within(memoria).queryByLabelText("Anexar Memória de cálculo")).toBeNull();
-    const fotos = within(tabela).getByRole("rowheader", { name: "Registro fotográfico" }).closest("tr")!;
-    expect(within(fotos).getByText("Opcional")).toBeTruthy();
-    expect(within(fotos).getByLabelText("Anexar Registro fotográfico")).toBeTruthy();
-  });
-
-  it("onde o sistema não envia (MT-PAR), o motivo aparece e fica o registro por fora", async () => {
-    const motivo = "Na MT-PAR não há envio da planilha/carta: o ofício vai com a nota";
-    api.mockResolvedValue(detalhe({}, { disponivel: false, motivo }));
-    apiForm.mockResolvedValue({ medicao_id: 5, estado: "planilha_enviada", versao: 1 });
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText(motivo)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Enviar ao órgão" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Já enviei por fora" }));
-    fireEvent.change(screen.getByLabelText("Data do envio"), { target: { value: "2026-09-02" } });
-    fireEvent.change(screen.getByLabelText("Meio"), { target: { value: "Balcão do protocolo" } });
-    fireEvent.change(screen.getByLabelText("Nº do protocolo"), { target: { value: "SIGA 123/2026" } });
-    fireEvent.click(screen.getByRole("button", { name: "Registrar envio" }));
-    await waitFor(() => expect(apiForm).toHaveBeenCalled());
-    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
-    expect(url).toBe("/api/medicoes/5/planilhas/envio-externo");
-    expect([fd.get("enviado_em"), fd.get("meio"), fd.get("numero_protocolo")]).toEqual(["2026-09-02", "Balcão do protocolo", "SIGA 123/2026"]);
-    expect(await screen.findByText("Envio por fora registrado.")).toBeTruthy();
-  });
-
-  it("na SES e nas prefeituras, o motivo do órgão aparece, fica o registro por fora e somem o envio e as peças (issue #463)", async () => {
-    const motivo = "Na SES-MT não há envio da planilha/carta: a medição vai com a nota";
-    // o servidor nao manda peca do orgao onde nao ha' envio (planilha_envio.situacao)
-    api.mockResolvedValue(detalhe({}, { disponivel: false, motivo, pecas_do_orgao: [] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText(motivo)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Enviar ao órgão" })).toBeNull();
-    expect(screen.queryByText("Documentos que o órgão exige")).toBeNull();
-    expect(screen.getByRole("button", { name: "Já enviei por fora" })).toBeTruthy();
-  });
-
-  it("a revisão pede o motivo; com ele, grava a versão nova (Rev01)", async () => {
-    api.mockImplementation(async (url: string) => (url.startsWith("/api/contratos/9/planilhas/avisos") ? { avisos: [SOBREPOE] }
-      : detalhe({ estado: "planilha_enviada", planilha_enviada_em: "2026-09-03" }, { disponivel: false, motivo: "já enviada" })));
-    apiForm.mockResolvedValue({ medicao_id: 5, versao: 2, estado: "planilha_enviada", avisos: [] });
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão da planilha" }));
-    const form = screen.getByRole("form", { name: "Registrar revisão Rev01" });
-    // a revisao parte do periodo e do valor da versao vigente
-    expect((within(form).getByLabelText("Valor pedido") as HTMLInputElement).value).toBe("12.345,67");
-    anexar("Ofício assinado (PDF)", pdf("oficio-rev01.pdf"));
-    anexar("Planilha (.xlsx ou PDF)", new File(["PK"], "planilha-rev01.xlsx"));
-    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
-    expect(await screen.findByText("Informe o motivo da revisão.")).toBeTruthy();
-    // a revisao avisa o periodo sobreposto como a 1a versao
-    expect(await screen.findByText(SOBREPOE)).toBeTruthy();
-    expect(apiForm).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Motivo (obrigatório)"), { target: { value: "Supervisora pediu ajuste no item 3" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
-    await waitFor(() => expect(apiForm).toHaveBeenCalled());
-    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
-    expect(url).toBe("/api/medicoes/5/planilhas");
-    expect([fd.get("motivo"), fd.get("periodo_inicio"), fd.get("periodo_fim"), fd.get("valor")])
-      .toEqual(["Supervisora pediu ajuste no item 3", "2026-08-01", "2026-08-31", "12.345,67"]);
-    expect(await screen.findByText("Revisão registrada.")).toBeTruthy();
-  });
-
-  it("diretoria vê as versões e o selo, sem nenhum botão", async () => {
-    api.mockResolvedValue(detalhe({ estado: "planilha_enviada", planilha_enviada_em: "2026-09-03",
-      planilha_siga: { data: "2026-09-03", numero: "SIGA 55" } }, { disponivel: true }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar={false} aoMudar={() => {}} />);
-    expect(await screen.findByText("Enviada em 03/09")).toBeTruthy();
-    expect(screen.getByText("SIGA 55")).toBeTruthy();
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(screen.queryByRole("textbox")).toBeNull();
-  });
-
-  it("a lista de envios traz o do sistema no dia de Cuiabá e o de fora com o selo", async () => {
-    api.mockResolvedValue(detalhe({ estado: "planilha_enviada", planilha_enviada_em: "2026-09-02",
-      planilhas: [V1, { ...V1, id: 32, versao: 2, motivo: "Rev01" }] }, { disponivel: false, envios: [
-      { planilha_id: 31, versao: 1, numero_oficio: null, enviado_em: "2026-09-02", usuario: "Operação", origem: "externo" },
-      { planilha_id: 32, versao: 2, numero_oficio: "CT-302-LT-2026", enviado_em: "2026-09-04 01:30:00", usuario: "Operação", origem: "sistema" }] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    const original = (await screen.findByText(/^Original enviada em/)).closest("li")!;
-    expect(original.textContent).toContain("02/09/2026");
-    expect(within(original).getByText("Fora do sistema")).toBeTruthy();
-    const rev = screen.getByText(/^Rev01 enviada em/).closest("li")!;
-    expect(rev.textContent).toContain("03/09/2026");
-    expect(within(rev).queryByText("Fora do sistema")).toBeNull();
-  });
-
-  it("revisão registrada e não enviada é pendente; enviada (por fora serve), deixa de ser; e o cartão avisa a página", async () => {
+  it("revis\u00e3o registrada e n\u00e3o enviada \u00e9 pendente; enviada (por fora serve), deixa de ser", () => {
     const env = (versao: number, origem: "sistema" | "externo") =>
       ({ planilha_id: 30 + versao, versao, numero_oficio: null, enviado_em: "2026-09-02", usuario: null, origem });
     const rev = { estado: "planilha_enviada", planilha_enviada_em: "2026-09-02", planilhas: [V1, { ...V1, id: 32, versao: 2, motivo: "Rev01" }] };
@@ -541,186 +370,6 @@ describe("Cartão da planilha/carta", () => {
     expect(revisaoPendente(detalhe(rev, { envios: [] }))).toBe(true);
     expect(revisaoPendente(detalhe(rev, { envios: [env(1, "sistema"), env(2, "externo")] }))).toBe(false);
     expect(revisaoPendente(detalhe({ estado: "planilha_enviada", planilha_enviada_em: "2026-09-02" }, { envios: [] }))).toBe(false);
-    api.mockResolvedValue(detalhe(rev, { envios: [env(1, "sistema")] }));
-    const aoRevisaoPendente = vi.fn();
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} aoRevisaoPendente={aoRevisaoPendente} />);
-    await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(true));
-  });
-
-  it("estado muda de gerada para enviada: o cartão relê e avisa a página de novo, mesmo sem mudar o valor (issue #384)", async () => {
-    const gerada = detalhe({ estado: "planilha_gerada", planilhas: [V1] }, { envios: [] });
-    api.mockResolvedValue(gerada);
-    const primeiro = vi.fn();
-    const { rerender } = render(<CartaoPlanilha medicaoId={5} estado="planilha_gerada" podeEditar aoMudar={() => {}} aoRevisaoPendente={primeiro} />);
-    await waitFor(() => expect(primeiro).toHaveBeenCalledWith(false));
-    api.mockResolvedValue(detalhe({ estado: "planilha_enviada", planilha_enviada_em: "2026-09-02", planilhas: [V1] }, { envios: [] }));
-    const segundo = vi.fn();
-    rerender(<CartaoPlanilha medicaoId={5} estado="planilha_enviada" podeEditar aoMudar={() => {}} aoRevisaoPendente={segundo} />);
-    await waitFor(() => expect(segundo).toHaveBeenCalledWith(false));
-  });
-
-  it("avisa a página se o envio da planilha/carta está reservado (gate Sol, PR #528)", async () => {
-    api.mockResolvedValue(detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Maria" } }));
-    const aoEnvioReservado = vi.fn();
-    const { rerender } = render(<CartaoPlanilha medicaoId={5} estado="planilha_gerada" podeEditar aoMudar={() => {}} aoEnvioReservado={aoEnvioReservado} />);
-    await waitFor(() => expect(aoEnvioReservado).toHaveBeenCalledWith(true));
-    api.mockResolvedValue(detalhe({}, { reserva: null }));
-    const livre = vi.fn();
-    rerender(<CartaoPlanilha medicaoId={6} estado="planilha_gerada" podeEditar aoMudar={() => {}} aoEnvioReservado={livre} />);
-    await waitFor(() => expect(livre).toHaveBeenCalledWith(false));
-  });
-
-  it("consulta do cartão falha: avisa a página com null (issue #384)", async () => {
-    api.mockRejectedValue(new Error("falhou"));
-    const aoRevisaoPendente = vi.fn();
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} aoRevisaoPendente={aoRevisaoPendente} />);
-    await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(null));
-  });
-
-  it("medição sem planilha/carta registrada: o cartão não aparece", async () => {
-    api.mockResolvedValue(detalhe({ planilhas: [] }));
-    const { container } = render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    await waitFor(() => expect(api).toHaveBeenCalled());
-    expect(container.innerHTML).toBe("");
-  });
-
-  // issue #508: o pacote do envio conta o que esta' pronto, mostra o tamanho de cada peca e o medidor contra o limite
-  it("pacote do envio: “N de M”, o tamanho da carta e da planilha, o que falta e o medidor", async () => {
-    api.mockResolvedValue(detalhe({ pacote_planilha: { carta: 400 * 1024, planilha: 8 * 1024 * 1024, pecas: 0,
-      total: 8 * 1024 * 1024 + 400 * 1024, limite: 25 * 1024 * 1024 } }, { pecas_do_orgao: [
-      { tipo: "boletim", rotulo: "Diário de obras", exigida: true, no_oficio: false },
-      { tipo: "fotos", rotulo: "Relatório fotográfico", exigida: false, no_oficio: false }] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    const titulo = await screen.findByRole("heading", { name: /Pacote do envio/ });
-    expect(titulo.textContent).toContain("2 de 3");     // carta e planilha prontas; falta o diario (o opcional nao conta)
-    cleanup();
-    // a opcional anexada nao muda a conta (code-review): continua "2 de 3"
-    api.mockResolvedValue(detalhe({}, { pecas: [{ id: 8, tipo: "fotos", nome: "fotos.pdf", tamanho: 10 }], pecas_do_orgao: [
-      { tipo: "boletim", rotulo: "Diário de obras", exigida: true, no_oficio: false },
-      { tipo: "fotos", rotulo: "Relatório fotográfico", exigida: false, no_oficio: false }] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect((await screen.findByRole("heading", { name: /Pacote do envio/ })).textContent).toContain("2 de 3");
-    cleanup();
-    api.mockResolvedValue(detalhe({ pacote_planilha: { carta: 400 * 1024, planilha: 8 * 1024 * 1024, pecas: 0,
-      total: 8 * 1024 * 1024 + 400 * 1024, limite: 25 * 1024 * 1024 } }, { pecas_do_orgao: [
-      { tipo: "boletim", rotulo: "Diário de obras", exigida: true, no_oficio: false },
-      { tipo: "fotos", rotulo: "Relatório fotográfico", exigida: false, no_oficio: false }] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    await screen.findByRole("heading", { name: /Pacote do envio/ });
-    const pacote = screen.getByRole("list", { name: "Carta e planilha" });
-    expect(pacote.textContent).toContain("400 KB");
-    expect(pacote.textContent).toContain("8,0 MB");
-    const diario = within(screen.getByRole("table", { name: "Peças da planilha/carta" })).getByRole("rowheader", { name: "Diário de obras" }).closest("tr")!;
-    expect(within(diario).getByText("Falta")).toBeTruthy();
-    expect(screen.getByRole("meter", { name: "Tamanho dos anexos" }).getAttribute("aria-valuetext")).toBe("8,4 MB de 25,0 MB");
-  });
-
-  it("acima do limite o medidor fica vermelho; com revisão, a tabela das versões aparece", async () => {
-    api.mockResolvedValue(detalhe({ planilhas: [V1, { ...V1, id: 32, versao: 2, motivo: "Rev01" }],
-      pacote_planilha: { carta: 1, planilha: 30 * 1024 * 1024, pecas: 0, total: 30 * 1024 * 1024 + 1, limite: 25 * 1024 * 1024 } }));
-    const { container } = render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByRole("table", { name: "Versões da planilha/carta" })).toBeTruthy();
-    expect(container.querySelector(".medidor--acima")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Planilha da 4ª medição · rev01" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/32/planilha");
   });
 });
 
-describe("Ajudantes da planilha/carta", () => {
-  it("centavos inteiros, rótulo da versão e selo do envio", () => {
-    expect(centavosDoTexto("12.345,67")).toBe(1234567);
-    expect(centavosDoTexto("")).toBeNull();
-    expect([rotuloVersao(1), rotuloVersao(2), rotuloVersao(11)]).toEqual(["Original", "Rev01", "Rev10"]);
-    expect(seloDoEnvio("2026-09-03")).toBe("Enviada em 03/09");
-    expect(seloDoEnvio(null)).toBeNull();
-    // gate Sol (PR #382): o envio pelo sistema as 21h30 em Cuiaba (01h30 UTC do dia seguinte) e' do dia 03
-    const base = { planilha_id: 1, versao: 1, numero_oficio: null, usuario: null };
-    expect(dataDoEnvio({ ...base, enviado_em: "2026-09-04 01:30:00", origem: "sistema" })).toBe("03/09/2026");
-    expect(dataDoEnvio({ ...base, enviado_em: "2026-09-02", origem: "externo" })).toBe("02/09/2026");
-  });
-});
-
-describe("O que mudou entre as versões (issue #611)", () => {
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
-  const DUAS = detalhe({ planilhas: [V1, { ...V1, id: 32, versao: 2, motivo: "Rev01" }] });
-  const URL_COMP = "/api/medicoes/5/planilhas/comparacao";
-  const ITEM_A = { codigo: "1234567", discriminacao: "Serviço fictício A", unidade: "m³", situacao: "alterado",
-    quantidade_de: "1250.500", quantidade_para: "0.000", valor_de_centavos: 2000001, valor_para_centavos: 0, diferenca_centavos: -2000001 };
-  const ITEM_B = { codigo: "s/c", discriminacao: "Serviço fictício B", unidade: "und", situacao: "retirado",
-    quantidade_de: "0.050", quantidade_para: null, valor_de_centavos: 500000, valor_para_centavos: null, diferenca_centavos: -500000 };
-  const ITEM_C = { codigo: "777", discriminacao: "Serviço fictício C", unidade: "und", situacao: "incluido",
-    quantidade_de: null, quantidade_para: "2.000", valor_de_centavos: null, valor_para_centavos: 30000, diferenca_centavos: 30000 };
-  const COMP = { comparavel: true, de: { versao: 1, planilha_id: 31, total_centavos: 10000001 },
-    para: { versao: 2, planilha_id: 32, total_centavos: 7500000 }, diferenca_centavos: -2500001, itens: [ITEM_A, ITEM_B] };
-  const txt = (e: Element) => (e.textContent ?? "").replace(/\u00a0/g, " ");
-  function responder(comp: () => Promise<unknown>, det = DUAS) {
-    api.mockImplementation(async (url: string) => (url === URL_COMP ? comp() : det));
-  }
-
-  it("mostra os itens que mudaram, com antes e depois, e o rodapé com os totais e a diferença", async () => {
-    responder(async () => COMP);
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText("O que mudou da versão 1 para a versão 2")).toBeTruthy();
-    const tabela = await screen.findByRole("table", { name: "O que mudou da versão 1 para a versão 2" });
-    const linhas = within(tabela).getAllByRole("row");
-    expect(txt(linhas[1])).toContain("1234567 · Serviço fictício A");
-    expect(txt(linhas[1])).toContain("m³");
-    expect(txt(linhas[1])).toContain("1.250,500 → 0,000");
-    expect(txt(linhas[1])).toContain("R$ 20.000,01 → R$ 0,00");
-    expect(txt(linhas[1])).toContain("−R$ 20.000,01");
-    expect(txt(tabela.querySelector("tfoot")!)).toContain("R$ 100.000,01");
-    expect(txt(tabela.querySelector("tfoot")!)).toContain("R$ 75.000,00");
-    expect(txt(tabela.querySelector("tfoot")!)).toContain("−R$ 25.000,01");
-  });
-
-  it("item incluído leva a etiqueta Incluído e o retirado, Retirado", async () => {
-    responder(async () => ({ ...COMP, itens: [ITEM_B, ITEM_C] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    const tabela = await screen.findByRole("table", { name: "O que mudou da versão 1 para a versão 2" });
-    const linhas = within(tabela).getAllByRole("row");
-    expect(linhas[1].textContent).toContain("Retirado");
-    expect(linhas[2].textContent).toContain("Incluído");
-    expect(linhas[2].textContent).toContain("— → 2,000");
-  });
-
-  it("versões com a mesma planilha dizem que os itens e valores são os mesmos", async () => {
-    responder(async () => ({ ...COMP, diferenca_centavos: 0, itens: [] }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText("A planilha desta revisão tem os mesmos itens e valores da versão anterior")).toBeTruthy();
-  });
-
-  it("não comparável mostra a mensagem e os links das duas planilhas", async () => {
-    const msg = "Não reconheci a planilha desta versão para comparar; abra os dois arquivos";
-    responder(async () => ({ comparavel: false, mensagem: msg, de: { versao: 1, planilha_id: 10 }, para: { versao: 2, planilha_id: 11 } }));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText(msg, { exact: false })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Planilha da versão 1" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/10/planilha");
-    expect(screen.getByRole("link", { name: "Planilha da versão 2" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/11/planilha");
-  });
-
-  it("uma versão só não mostra o bloco nem chama a rota", async () => {
-    responder(async () => COMP, detalhe());
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText("Gerada")).toBeTruthy();
-    expect(screen.queryByText(/O que mudou/)).toBeNull();
-    expect(api).not.toHaveBeenCalledWith(URL_COMP);
-  });
-
-  it("enquanto compara, mostra Comparando as planilhas… e o resto da página continua", async () => {
-    responder(() => new Promise(() => {}));
-    render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-    expect(await screen.findByText("Comparando as planilhas…")).toBeTruthy();
-    expect(screen.getByRole("table", { name: "Versões da planilha/carta" })).toBeTruthy();
-  });
-
-  it("sem permissão (403) ou rota ausente (404) o bloco some e a página não mostra erro", async () => {
-    for (const status of [403, 404]) {
-      responder(async () => { throw new ApiErro(status, "x"); });
-      const { container } = render(<CartaoPlanilha medicaoId={5} podeEditar aoMudar={() => {}} />);
-      await waitFor(() => expect(api).toHaveBeenCalledWith(URL_COMP));
-      await waitFor(() => expect(screen.queryByText(/Comparando as planilhas/)).toBeNull());
-      expect(screen.queryByText(/O que mudou/)).toBeNull();
-      expect(container.querySelector('[role="alert"]')).toBeNull();
-      cleanup(); api.mockReset();
-    }
-  });
-});
