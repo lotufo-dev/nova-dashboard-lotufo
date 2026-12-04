@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import Admin from "./Admin";
-import { api, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
+import { api, definirPessoaDaSessao, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
 import AReceber from "./AReceber";
 import Caminho from "./Caminho";
 import DocumentosCertidoes from "./DocumentosCertidoes";
@@ -59,6 +59,8 @@ export default function App() {
   // desmontar a pagina. Uma so': dois pedidos que voltam 401 juntos (a tela e o sino) caem no mesmo estado.
   const [sessaoExpirada, setSessaoExpirada] = useState(false);
   useEffect(() => {
+    // quem esta' logado nesta aba: o 403 de CSRF velho (api.ts) decide por ele entre ler o token novo e recarregar
+    definirPessoaDaSessao(usuario?.id ?? null);
     if (!usuario) return;
     return ouvirSessaoExpirada(() => setSessaoExpirada(true));
   }, [usuario]);

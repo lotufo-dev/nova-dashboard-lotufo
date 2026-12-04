@@ -16,7 +16,21 @@ export class ApiErro extends Error {
   }
 }
 
-export function setCsrf(token: string | null) { csrf = token; }
+// A GERACAO DA SESSAO: soma a cada CSRF novo guardado (entrar pela tela, pela janela "Sessao expirada" ou pela conferencia
+// de /api/auth/eu). Cada pedido guarda a geracao em que saiu: um 401 que ja' estava no ar quando a pessoa entrou de novo
+// e' da sessao velha e nao reabre a janela.
+let geracao = 0;
+// Quem esta' logado nesta aba (o App diz, a cada usuario que entra): o 403 de CSRF velho decide por ele se a sessao nova
+// do navegador e' da mesma pessoa ou de outra.
+let pessoaDaSessao: number | null = null;
+
+export function setCsrf(token: string | null) {
+  if (token) geracao += 1;
+  csrf = token;
+}
+
+/** O App diz quem esta' logado nesta aba (null ao sair). */
+export function definirPessoaDaSessao(id: number | null) { pessoaDaSessao = id; }
 
 /** `Retry-After` em segundos: o numero de segundos ou a data HTTP (RFC 9110). */
 export function lerRetryAfter(valor: string | null, agora = Date.now()): number | null {
@@ -61,6 +75,11 @@ function caminhoSemBusca(caminho: string): string {
  *  le que nada foi salvo; quem lia, que precisa entrar de novo. */
 export const SESSAO_EXPIRADA_GRAVACAO = "Sessão expirada: nada foi salvo. Entre novamente e repita a ação.";
 export const SESSAO_EXPIRADA_LEITURA = "Sessão expirada: entre novamente para continuar.";
+/** A frase do 403 de CSRF velho: a pessoa entrou de novo em outra aba, o cookie desta aba ja' e' da sessao nova e o token
+ *  ainda era o antigo. O token novo ja' foi lido; o ato nao foi feito e nao e' reenviado sozinho. */
+export const SESSAO_RENOVADA = "A sessão foi renovada em outra aba: nada foi salvo. Repita a ação.";
+// o texto do 403 do servidor (api_auth.exigir_csrf)
+const CSRF_RECUSADO = "CSRF token ausente ou inválido";
 
 // O FastAPI manda `detail` como string nos nossos HTTPException, mas como LISTA de
 // objetos {loc, msg, ...} quando a validacao do Pydantic falha (ex.: campo obrigatorio
@@ -98,32 +117,58 @@ function padraoDoStatus(status: number): string {
 // CORS): o erro nativo e' um TypeError com mensagem em ingles que as telas jogavam na
 // tela via `String(e)`. Vira `ApiErro` com status 0 — nao ha resposta HTTP, e nenhum
 // status real e' 0 — para as telas tratarem a falha de rede como qualquer outra.
-async function pedir(caminho: string, init: RequestInit): Promise<Response> {
+// O pedido leva junto a geracao da sessao em que saiu (ver `geracao`).
+interface Resposta { r: Response; geracao: number }
+
+async function pedir(caminho: string, init: RequestInit): Promise<Resposta> {
+  const minha = geracao;
   try {
-    return await fetch(caminho, init);
+    return { r: await fetch(caminho, init), geracao: minha };
   } catch {
     throw new ApiErro(0, "Sem conexão com o servidor.");
   }
 }
 
-/** O `ApiErro` de uma resposta recusada. O 401 de sessao avisa a janela "Sessao expirada" e leva a frase geral. */
-async function erroDaResposta(caminho: string, r: Response, metodo: string): Promise<ApiErro> {
+/** O `ApiErro` de uma resposta recusada. O 401 de sessao avisa a janela "Sessao expirada" e leva a frase geral; o 403 de
+ *  CSRF velho le o token da sessao nova. */
+async function erroDaResposta(caminho: string, { r, geracao: doPedido }: Resposta, metodo: string): Promise<ApiErro> {
   const corpo = await r.json().catch(() => ({}));
   const retry = lerRetryAfter(r.headers?.get?.("Retry-After") ?? null);
-  if (r.status === 401 && !SEM_AVISO_DE_SESSAO.has(caminhoSemBusca(caminho))) {
-    avisarSessaoExpirada();
+  const comAviso = !SEM_AVISO_DE_SESSAO.has(caminhoSemBusca(caminho));
+  if (r.status === 401 && comAviso) {
+    // 401 de um pedido que saiu antes de a pessoa entrar de novo: a sessao dele ja' acabou e a nova esta' valendo
+    if (doPedido === geracao) avisarSessaoExpirada();
     const leitura = metodo === "GET" || metodo === "HEAD";
     return new ApiErro(401, leitura ? SESSAO_EXPIRADA_LEITURA : SESSAO_EXPIRADA_GRAVACAO, corpo?.detail, retry);
   }
+  if (r.status === 403 && comAviso && corpo?.detail === CSRF_RECUSADO) {
+    await renovarCsrf(doPedido);
+    return new ApiErro(403, SESSAO_RENOVADA, corpo?.detail, retry);
+  }
   return new ApiErro(r.status, mensagemErro(corpo, padraoDoStatus(r.status), r.status), corpo?.detail, retry);
+}
+
+/** O 403 de CSRF velho: a sessao do cookie e' outra que a do token (a pessoa entrou de novo em outra aba, e esta aba nao
+ *  tinha a janela aberta). Pergunta quem esta' logado: a mesma pessoa leva o token novo; outra pessoa recarrega a pagina,
+ *  no mesmo endereco, com a sessao dela (docs/adr/0022). Se o token ja' mudou desde o pedido, nao ha' o que ler. */
+async function renovarCsrf(doPedido: number): Promise<void> {
+  if (doPedido !== geracao) return;
+  let eu: { id?: number; csrf?: string } | null = null;
+  try {
+    const r = await fetch("/api/auth/eu", { credentials: "include" });
+    if (r.ok) eu = await r.json();
+  } catch { /* sem resposta: a pessoa repete e o proximo pedido decide */ }
+  if (!eu || doPedido !== geracao) return;
+  if (pessoaDaSessao != null && eu.id !== pessoaDaSessao) { window.location.reload(); return; }
+  if (eu.csrf) setCsrf(eu.csrf);
 }
 
 export async function api<T = unknown>(caminho: string, opts: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  const r = await pedir(caminho, { credentials: "include", ...opts, headers });
-  if (!r.ok) throw await erroDaResposta(caminho, r, (opts.method ?? "GET").toUpperCase());
-  return r.json();
+  const resposta = await pedir(caminho, { credentials: "include", ...opts, headers });
+  if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, (opts.method ?? "GET").toUpperCase());
+  return resposta.r.json();
 }
 
 /** POST de multipart (upload de PDF e leitura do PDF). Irmao de `api`, nao atalho.
@@ -142,9 +187,9 @@ export async function api<T = unknown>(caminho: string, opts: RequestInit = {}):
 export async function apiForm<T = unknown>(caminho: string, dados: FormData): Promise<T> {
   const headers: Record<string, string> = {};
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  const r = await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers });
-  if (!r.ok) throw await erroDaResposta(caminho, r, "POST");
-  return r.json();
+  const resposta = await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers });
+  if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, "POST");
+  return resposta.r.json();
 }
 
 /** Download que pode ser recusado (issue #169: FRC desatualizada). Um `<a href>` abriria o JSON do erro no lugar da
@@ -160,8 +205,9 @@ export async function baixarArquivoForm(caminho: string, dados: FormData, nomePa
   await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao);
 }
 
-async function salvarResposta(caminho: string, metodo: string, r: Response, nomePadrao: string): Promise<void> {
-  if (!r.ok) throw await erroDaResposta(caminho, r, metodo);
+async function salvarResposta(caminho: string, metodo: string, resposta: Resposta, nomePadrao: string): Promise<void> {
+  const { r } = resposta;
+  if (!r.ok) throw await erroDaResposta(caminho, resposta, metodo);
   const disp = r.headers.get("Content-Disposition") ?? "";
   const utf8 = /filename\*=utf-8''([^;]+)/i.exec(disp);
   const simples = /filename="?([^";]+)"?/i.exec(disp);
