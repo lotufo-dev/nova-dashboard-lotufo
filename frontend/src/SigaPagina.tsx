@@ -3,7 +3,7 @@ import { api, ApiErro, mensagemDeErro } from "./api";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
-import { Aviso, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela } from "./pecasKit";
+import { Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
@@ -61,27 +61,19 @@ function ApoioDoProcesso({ p }: { p: ProcessoSiga }) {
   return <span className="k-tabela__sub">{partes.map((x, i) => <span key={i}>{i > 0 && " · "}{x}</span>)}</span>;
 }
 
-/** A coluna Movimentacao (.k-parada na regua do servidor): parado, a frase inteira em duas linhas. */
+/** A coluna Movimentacao (a Parada do kit, no tom da regua do servidor): parado, a frase inteira em duas linhas. O
+ *  sobrestado fica a' mao: a Parada `nada` so' escreve "—", e aqui o texto diz por que nao conta. */
 function Movimentacao({ p }: { p: ProcessoSiga }) {
   if (p.situacao_tempo === "sobrestado") return <span className="k-parada k-parada--nada"><span className="k-parada__dias">Sobrestado</span></span>;
-  if (p.hoje > 0) {
-    return (
-      <span className="k-parada k-parada--bom">
-        <span className="k-parada__dias">Movimentado hoje</span>
-        {p.andou_na_ultima_leitura && <span className="k-parada__apoio">na última leitura</span>}
-      </span>
-    );
-  }
+  if (p.hoje > 0) return <Parada tom="bom" dias="Movimentado hoje" apoio={p.andou_na_ultima_leitura ? "na última leitura" : undefined} />;
   const dias = p.dias_sem_movimentacao;
   if (dias === null) return traco;
-  const tom = p.situacao_tempo === "critico" ? " k-parada--ruim" : p.situacao_tempo === "breve" ? " k-parada--alerta" : "";
+  const tom = p.situacao_tempo === "critico" ? "ruim" : p.situacao_tempo === "breve" ? "alerta" : undefined;
   return (
-    <span className={`k-parada${tom}`}>
-      <span className="k-parada__dias sg-mov"><span>
-        <span className="sg-mov__linha">Sem movimentação</span>{" "}
-        <span className="sg-mov__linha">{dias === 0 ? "há menos de 1 dia útil" : `há ${diasUteis(dias)}`}</span>
-      </span></span>
-    </span>
+    <Parada tom={tom} dias={<span className="sg-mov">
+      <span className="sg-mov__linha">Sem movimentação</span>{" "}
+      <span className="sg-mov__linha">{dias === 0 ? "há menos de 1 dia útil" : `há ${diasUteis(dias)}`}</span>
+    </span>} />
   );
 }
 
@@ -573,7 +565,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { bu
         ))}
       </div></div>
       <section className="k-cartao k-cartao--sem-recuo" aria-busy="true">
-        <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><h2 className="k-titulo-cartao">Em andamento</h2></div></div>
+        <CabecaCartao titulo="Em andamento" />
         <p className="k-so-leitor" role="status">Carregando os processos…</p>
         <div className="k-cartao__rolagem"><table className="k-tabela k-tabela--blocos sg-tabela" aria-label="Em andamento" aria-busy="true">
           <tbody>{[0, 1, 2, 3, 4].map(i => (

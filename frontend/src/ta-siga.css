@@ -59,7 +59,7 @@
 .sg-espera b { font-weight: 500; color: var(--ta-cinza-700); }
 /* coluna Movimentacao: o processo parado diz a frase inteira sempre em duas linhas ("Sem movimentação" / "há 12 dias
    úteis"). A quebra e o ponto presos a' 1a linha no celular vem do kit; aqui so' a quebra fixa no computador. */
-.sg-mov::before { align-self: flex-start; margin-top: 6px; }
+.k-parada__dias:has(> .sg-mov)::before { align-self: flex-start; margin-top: 6px; }
 .sg-mov__linha { display: block; white-space: nowrap; }
 /* "Sem movimentação" e "Movimentado hoje" alargam a 4a coluna; o recuo de 10 px nas colunas curtas devolve ao Processo a largura */
 @media (min-width: 768px) { .sg-tabela > * > tr > :not(:first-child):not(:last-child) { padding-left: 10px; padding-right: 10px; } }

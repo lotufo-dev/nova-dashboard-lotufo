@@ -7,7 +7,7 @@ import { nomeDaObra, type ObraLista } from "./listaObras";
 import { ROTULO_ESTADO } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
-import { Aviso, Chip, Chips, Dica, Esqueleto, Janela, MaisAcoes, type ItemMenu } from "./pecasKit";
+import { Aviso, CabecaCartao, Chip, Chips, Dica, Esqueleto, Janela, MaisAcoes, Pares, type ItemMenu, type Par } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import {
   buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, naoLidoDe,
@@ -31,7 +31,6 @@ const PASSO_LISTA = 30;
 type Janelas = { tipo: "categoria"; origem: "confirmar" | "corrigir" | "ligar"; categoria?: Categoria } | { tipo: "encerrar" } | { tipo: "desfazer" };
 
 const rotuloCategoria = (c: Categoria | null | undefined) => CATEGORIAS.find(x => x.categoria === c)?.rotulo ?? "";
-const traco = <span className="k-vazio-valor">—</span>;
 const ehHoje = (iso: string | null | undefined) => !!iso && diaLocal(iso) === hojeLocal();
 /** "hoje às 11:00" ou "em 28/11/2026 às 16:40" */
 const lidoQuando = (iso: string) => (ehHoje(iso) ? `hoje às ${fmtHora(iso)}` : `em ${fmtData(iso)} às ${fmtHora(iso)}`);
@@ -259,37 +258,33 @@ function CartaoProcesso({ p, ir, podeEditar, abrir }: { p: ProcessoDetalhe; ir: 
         onClick={() => abrir({ tipo: "categoria", origem: "corrigir", categoria: p.categoria_a_conferir ?? undefined })}>a conferir · corrigir</button>
       : <span className="k-selo k-selo--pequeno k-selo--alerta">a conferir</span>;
   }
-  const par = (rotulo: string, valor: ReactNode) => (
-    <div className="k-pares__par"><dt className="k-pares__rotulo">{rotulo}</dt><dd className="k-pares__valor">{valor}</dd></div>
-  );
+  // os pares que se aplicam a este processo (vazio vira "—" na peca)
+  const pares: Par[] = [
+    { rotulo: "Categoria", valor: <>{rotuloCategoria(p.categoria)}{selo && <> {selo}</>}</> },
+    { rotulo: "Obra", valor: p.contrato_id !== null && p.obra
+      ? <Link className="k-link" para={{ tela: "obra", id: p.contrato_id, aba: "ficha" }} ir={ir}>{p.obra_numero ? `${p.obra_numero} · ` : ""}{p.obra}</Link> : null },
+  ];
+  if (p.contrato_id !== null && p.contratante) pares.push({ rotulo: "Contratante", valor: [p.contratante, p.orgao_sub].filter(Boolean).join(" · ") });
+  if (p.categoria === "medicoes") {
+    pares.push({ rotulo: p.medicoes.length > 1 ? "Medições" : "Medição", valor: p.medicoes.length
+      ? <span className="k-pilha k-pilha--3">{p.medicoes.map(m => <LinhaMedicao key={m.id} m={m} ir={ir} peloProtocolo={p.protocolo_id !== null} vinculo={p.vinculo} />)}</span>
+      : null });
+  } else if (p.complemento) pares.push({ rotulo: "Complemento", valor: p.complemento });
+  if (p.protocolado_em) pares.push({ rotulo: "Protocolado em", valor: fmtData(p.protocolado_em), num: true });
+  if (p.nome) {
+    pares.push({ rotulo: "Nome no SIGA", valor: (
+      <button type="button" className="processo-nome-siga" aria-expanded={nomeAberto} title={nomeAberto ? "Recolher" : "Ver o nome inteiro"}
+        onClick={() => setNomeAberto(v => !v)}>{p.nome}</button>
+    ) });
+  }
   return (
     <aside className="k-grade__lado processo-lado">
       <section className="k-cartao" aria-labelledby="processo-t-proc">
-        <div className="k-cartao__cabeca">
-          <h2 className="k-titulo-cartao" id="processo-t-proc">Processo</h2>
-          {podeEditar && p.protocolo_id === null && (
-            <div className="k-cartao__acoes">
-              <button type="button" className="k-link k-link--icone" data-foco="corrigir" onClick={() => abrir({ tipo: "categoria", origem: "corrigir" })}>
-                <IconeKit nome="lapis" className="k-icone--16" />Corrigir</button>
-            </div>
-          )}
-        </div>
-        <dl className="k-pares">
-          {par("Categoria", <>{rotuloCategoria(p.categoria)}{selo && <> {selo}</>}</>)}
-          {par("Obra", p.contrato_id !== null && p.obra
-            ? <Link className="k-link" para={{ tela: "obra", id: p.contrato_id, aba: "ficha" }} ir={ir}>{p.obra_numero ? `${p.obra_numero} · ` : ""}{p.obra}</Link> : traco)}
-          {p.contrato_id !== null && p.contratante && par("Contratante", [p.contratante, p.orgao_sub].filter(Boolean).join(" · "))}
-          {p.categoria === "medicoes"
-            ? par(p.medicoes.length > 1 ? "Medições" : "Medição", p.medicoes.length
-              ? <span className="k-pilha k-pilha--3">{p.medicoes.map(m => <LinhaMedicao key={m.id} m={m} ir={ir} peloProtocolo={p.protocolo_id !== null} vinculo={p.vinculo} />)}</span>
-              : traco)
-            : p.complemento && par("Complemento", p.complemento)}
-          {p.protocolado_em && par("Protocolado em", <span className="k-num">{fmtData(p.protocolado_em)}</span>)}
-          {p.nome && par("Nome no SIGA", (
-            <button type="button" className="processo-nome-siga" aria-expanded={nomeAberto} title={nomeAberto ? "Recolher" : "Ver o nome inteiro"}
-              onClick={() => setNomeAberto(v => !v)}>{p.nome}</button>
-          ))}
-        </dl>
+        <CabecaCartao titulo="Processo" id="processo-t-proc" acoes={podeEditar && p.protocolo_id === null ? (
+          <button type="button" className="k-link k-link--icone" data-foco="corrigir" onClick={() => abrir({ tipo: "categoria", origem: "corrigir" })}>
+            <IconeKit nome="lapis" className="k-icone--16" />Corrigir</button>
+        ) : undefined} />
+        <Pares pares={pares} />
       </section>
     </aside>
   );
