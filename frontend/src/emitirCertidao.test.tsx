@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotaoEmitir } from "./emitirCertidao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
@@ -42,12 +42,20 @@ it("em http (sem navigator.clipboard) copia pelo caminho antigo, dentro do cliqu
   expect((await screen.findByRole("status")).textContent).toContain("CNPJ copiado");
 });
 
-it("sem cópia possível, a mensagem diz o número para digitar", async () => {
+it("sem cópia possível, o alerta diz o número para digitar e fica até a pessoa fechar", async () => {
   vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
   Object.defineProperty(document, "execCommand", { value: () => false, configurable: true });
   emitir();
   fireEvent.click(screen.getByRole("link", { name: /Emitir FGTS/ }));
-  const toast = await screen.findByRole("status");
+  const toast = await screen.findByRole("alert");
+  expect(toast.className).toBe("k-toast k-toast--alerta");
   expect(toast.textContent).toContain("Não foi possível copiar o CNPJ");
   expect(toast.textContent).toContain("Construtora Alfa Ltda · 31.200.101/0001-30. Digite o número no site do emissor.");
+  vi.useFakeTimers();
+  try {
+    for (let i = 0; i < 30; i++) act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByRole("alert")).toBe(toast);
+  } finally { vi.useRealTimers(); }
+  fireEvent.click(screen.getByRole("button", { name: "Fechar a mensagem" }));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
