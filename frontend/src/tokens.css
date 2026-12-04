@@ -577,16 +577,6 @@ td, th { font-variant-numeric: tabular-nums; }
 .casca:has(.menu[data-estado="largo"]) { padding-left: var(--largura-menu); }
 .coluna { min-width: 0; min-height: 100vh; display: flex; flex-direction: column; }
 
-/* Instalacao nao autorizada (issue #417, App.tsx): faixa vermelha presa ao pe da janela em toda tela. Fica no fluxo
-   DEPOIS da tela (sticky, nao fixed): no fim da rolagem ela para abaixo do conteudo em vez de cobrir a ultima linha.
-   Abaixo do menu sobreposto (40) e das janelas (100). */
-.faixa-instalacao {
-  position: sticky; bottom: 0; z-index: 35;
-  margin: 0; padding: 10px 16px;
-  background: var(--situacao-critico-texto); color: var(--cor-sobre-ponto);
-  font-size: var(--texto-meta); line-height: 20px; font-weight: 600; text-align: center;
-}
-
 /* Aviso flutuante "o orgao respondeu" (issue #654, AvisoRespostas.tsx): preso ao canto de baixo, a' direita, em
    qualquer pagina. Abaixo do menu (40) e do menu da conta (45), acima da faixa da instalacao (35). A largura desconta
    o menu recolhido: a 390 px cabe ao lado dele, sem rolagem horizontal; o texto quebra em vez de cortar. A regiao

@@ -1,0 +1,25 @@
+/* ENTRAR (Login.tsx, entrarComum.tsx, SessaoExpirada.tsx): so' o que a tela aprovada (03/12/2026, prototipos/entrar/
+   final-kit) usa e o kit (kit.css) nao desenha. Prefixo `entrar-`, sempre por var() do kit; cor, familia, tamanho de
+   letra e raio escritos ficam fora (literais.test.ts). Esta folha entra antes do kit na ordem do pacote: por isso cada
+   regra que disputa com uma peca do kit traz especificidade maior que a dela, e nao confia na ordem. */
+
+/* ------------------------------------------------------------ abrindo: a conferencia da sessao antes de qualquer tela
+   fundo branco na janela inteira; o girador do kit (.k-girador.k-girador--marca) aparece no centro depois de 1 s */
+.entrar-abrindo { position: fixed; inset: 0; z-index: var(--k-camada-aviso); display: grid; place-items: center; background: var(--ta-branco); }
+
+/* ------------------------------------------------------------ Caps Lock dentro da Senha, a' esquerda do olho
+   o selo e' o do kit (.k-selo.k-selo--alerta.k-selo--pequeno); aqui so' o lugar dele dentro do .k-campo__controle, e a
+   folga do texto para ele (vence o padding do campo com botao do kit) */
+.entrar-caps { position: absolute; top: 50%; right: 44px; transform: translateY(-50%); display: flex; pointer-events: none; }
+.entrar-caps:empty { display: none; }
+.k-campo--senha > .k-campo__controle.entrar-com-caps > .k-campo__entrada { padding-right: 128px; }
+
+/* o olho nativo do Edge (e o X do antigo IE) duplicava o olho do kit no campo da senha */
+.k-campo--senha .k-campo__entrada::-ms-reveal,
+.k-campo--senha .k-campo__entrada::-ms-clear { display: none; }
+
+/* ------------------------------------------------------------ faixa de instalacao no Entrar
+   a .k-faixa-instalacao do kit e' fixa ao pe; o Entrar reserva a altura dela (medida na hora, --entrar-faixa-h) para o
+   botao nao ficar atras, como a .k-casca--com-faixa faz na casca; e o foco num campo rola o necessario acima dela */
+.k-pagina.entrar--com-faixa .k-entrar { padding-bottom: var(--entrar-faixa-h, var(--k-faixa-altura)); }
+html:has(.entrar--com-faixa) { scroll-padding-bottom: calc(var(--k-faixa-altura) * 2); }
