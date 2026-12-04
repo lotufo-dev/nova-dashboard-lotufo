@@ -363,6 +363,15 @@ describe("Página da medição: a fila de origem", () => {
     expect(await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 2 de 3" })).toBeTruthy();
   });
 
+  it("no par em que só o reajuste ficou na fila, a página aberta pela medição acha a linha do reajuste", async () => {
+    const SO_REAJUSTE = { ...LISTA_MEDICOES, grupos: [LISTA_MEDICOES.grupos[0],
+      { com_quem: "orgao", linhas: [linha(1, 6, "Reajuste da 23ª medição"), linha(2, 9, "3ª medição")] }] };
+    responder({ "/api/medicoes/lista": SO_REAJUSTE,
+      "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada" }, { ...MEDICAO, id: 6, tipo: "reajuste" }] });
+    pagina();
+    expect(await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 2 de 3" })).toBeTruthy();
+  });
+
   it("fora da lista, ou com a leitura dela falhando, não há fila", async () => {
     responder({ "/api/medicoes/lista": { ...LISTA_MEDICOES, grupos: [LISTA_MEDICOES.grupos[0]] } });
     pagina();

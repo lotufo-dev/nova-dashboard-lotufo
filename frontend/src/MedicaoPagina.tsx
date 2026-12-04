@@ -56,6 +56,7 @@ type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desist
 // a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
 type Vizinha = { rota: Rota; nome: string };
 type Fila = { posicao: number; total: number; anterior: Vizinha | null; proxima: Vizinha | null };
+type LinhaFila = ListaMedicoes["grupos"][number]["linhas"][number];
 
 // Ancoras antigas (#notas, #espelho, #protocolo e as #etapa-N do trilho de cinco setas, que ficaram em endereco
 // guardado; desde a #653 nenhum link da dashboard usa as #etapa-N) abrem o passo onde a coisa mora hoje.
@@ -135,7 +136,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [pendencias, setPendencias] = useState<AvisoDoServidor[]>([]);
   // #925: os processos do SIGA, para o Resumo levar ao historico do processo desta medicao (quem nao ve o SIGA fica sem)
   const [processosSiga, setProcessosSiga] = useState<ProcessoSiga[] | null>(null);
-  const [fila, setFila] = useState<Fila | null>(null);
+  const [linhasFila, setLinhasFila] = useState<LinhaFila[] | null>(null);
   const [limites, setLimites] = useState(LIMITES_PADRAO);
   const leituraAvisos = useRef(0);
 
@@ -148,6 +149,18 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const doPar = !!execucao && !!reajuste && valida(execucao) && valida(reajuste);
   const grupo = doPar ? [execucao, reajuste] : m ? [m] : [];
   const envios = useEnvios(grupo.map(x => x.id));
+  // a linha da fila e' de qualquer metade da pagina: no par cuja medicao ja' saiu da fila (a protocolada), a linha que
+  // fica e' a do reajuste, e a pagina aberta pela medicao e' a mesma
+  const idsDaPagina = [medicaoId, ...grupo.map(x => x.id)];
+  const iFila = linhasFila ? linhasFila.findIndex(l => idsDaPagina.some(id => l.medicao_ids.includes(id) || l.medicao_id === id)) : -1;
+  const vizinha = (j: number): Vizinha | null => {
+    const l = linhasFila?.[j];
+    if (!l || l.medicao_id === null) return null;
+    return { rota: { tela: "medicao", obra: l.contrato_id, id: l.medicao_id },
+      nome: [l.obra_numero, l.obra, l.medicao].filter(Boolean).join(" · ") };
+  };
+  const fila: Fila | null = linhasFila && iFila >= 0
+    ? { posicao: iFila + 1, total: linhasFila.length, anterior: vizinha(iFila - 1), proxima: vizinha(iFila + 1) } : null;
 
   // Tudo o que a pagina le alem dos passos que se leem sozinhos (espelho, notas, protocolos).
   const carregar = useCallback(async () => {
@@ -195,17 +208,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     api<ListaMedicoes>("/api/medicoes/lista").then(d => {
       if (!vivo || !d?.grupos) return;
       if (d.limites) setLimites(d.limites);
-      const linhas = d.grupos.flatMap(g => g.linhas).filter(l => l.medicao_id !== null);
-      const i = linhas.findIndex(l => l.medicao_ids.includes(medicaoId) || l.medicao_id === medicaoId);
-      if (i < 0) { setFila(null); return; }
-      const vizinha = (j: number): Vizinha | null => {
-        const l = linhas[j];
-        if (!l || l.medicao_id === null) return null;
-        return { rota: { tela: "medicao", obra: l.contrato_id, id: l.medicao_id },
-          nome: [l.obra_numero, l.obra, l.medicao].filter(Boolean).join(" · ") };
-      };
-      setFila({ posicao: i + 1, total: linhas.length, anterior: vizinha(i - 1), proxima: vizinha(i + 1) });
-    }).catch(() => { if (vivo) setFila(null); });
+      setLinhasFila(d.grupos.flatMap(g => g.linhas).filter(l => l.medicao_id !== null));
+    }).catch(() => { if (vivo) setLinhasFila(null); });
     return () => { vivo = false; };
   }, [medicaoId]);
 
