@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Usuario } from "./Login";
 import Moldura, { iniciais } from "./Moldura";
 import { abasDe, itemAceso } from "./menuMoldura";
+import { useRascunho } from "./rascunho";
 import type { Rota } from "./rota";
 
 // A moldura do kit (03/12/2026): menu de oito itens em quatro grupos, topo com busca, sino e avatar, aviso de endereco
@@ -249,6 +250,63 @@ describe("Moldura", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Sair" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Não foi possível sair: o servidor não confirmou.");
     expect(screen.getByRole("menuitem", { name: "Sair" }).hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it("Sair confirmado: o endereço volta para '/' antes de recarregar (quem entra depois cai na própria Início)", async () => {
+    const real = window.location;
+    const ordem: string[] = [];
+    const recarregar = vi.fn(() => { ordem.push(`reload ${real.pathname}`); });
+    window.history.replaceState(null, "", "/obras/7/medicoes/3");
+    vi.spyOn(window, "location", "get").mockReturnValue({ get pathname() { return real.pathname; }, reload: recarregar } as unknown as Location);
+    try {
+      servidor();
+      montar();
+      fireEvent.click(screen.getByRole("button", { name: /abrir o menu da conta/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Sair" }));
+      await waitFor(() => expect(recarregar).toHaveBeenCalled());
+      expect(ordem).toEqual(["reload /"]);
+      expect(api).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+    } finally {
+      vi.restoreAllMocks();
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("Sair com rascunho pergunta ANTES do logout: recusar fica logado e na tela; aceitar sai sem a caixa do navegador", async () => {
+    const real = window.location;
+    const recarregar = vi.fn();
+    vi.spyOn(window, "location", "get").mockReturnValue({ get pathname() { return real.pathname; }, reload: recarregar } as unknown as Location);
+    const confirmar = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    function ComRascunho() { useRascunho(true); return null; }
+    try {
+      servidor();
+      render(<Moldura usuario={usuarioDe("engenharia")} rota={{ tela: "inicio" }} ir={vi.fn()}><ComRascunho /></Moldura>);
+      fireEvent.click(screen.getByRole("button", { name: /abrir o menu da conta/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Sair" }));
+      expect(confirmar).toHaveBeenCalledTimes(1);
+      expect(api).not.toHaveBeenCalledWith("/api/auth/logout", expect.anything());
+      fireEvent.click(screen.getByRole("menuitem", { name: "Sair" }));
+      await waitFor(() => expect(recarregar).toHaveBeenCalled());
+      expect(api).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+      // o recarregar nao pergunta de novo pela caixa "sair do site?" do navegador
+      const fechar = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(fechar);
+      expect(fechar.defaultPrevented).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("a janela que o App passa (Sessão expirada) fica dentro da raiz, depois da página, que continua montada", () => {
+    const r = render(
+      <Moldura usuario={usuarioDe("engenharia")} rota={{ tela: "inicio" }} ir={vi.fn()} janela={<dialog open aria-label="Sessão expirada" />}>
+        <p>Conteúdo da página</p>
+      </Moldura>,
+    );
+    const raiz = r.container.querySelector(".k-casca")!;
+    expect(raiz.lastElementChild!.matches("dialog[aria-label='Sessão expirada']")).toBe(true);
+    expect(screen.getByText("Conteúdo da página")).toBeTruthy();
   });
 
   it("conta Microsoft configurada e nao conectada: o ponto no avatar e a linha em Minha conta (so' quem envia)", async () => {
