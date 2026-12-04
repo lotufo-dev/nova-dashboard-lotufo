@@ -78,9 +78,11 @@
 .med-m12__selo:hover { text-decoration: underline; }
 .med-m12__esqueleto { display: grid; grid-template-columns: 2fr repeat(12, 1fr); gap: var(--k-espaco-3); padding: var(--k-espaco-2) 0; }
 
-/* janela Nova medição: a lista de obras no fluxo, na largura da janela e sem sombra */
+/* janela Nova medição: a lista de obras no fluxo, na largura da janela e sem sombra. Com duas classes: o kit.css entra
+   depois desta folha (o App importa Medicoes antes da Moldura) e o .k-lista-solta, de uma classe so', a deixava solta
+   (absolute) e escondida pela rolagem da janela (04/12/2026, a busca "nao achava" a obra) */
 .med-janela .k-campo { display: flex; flex-direction: column; gap: var(--k-espaco-2); }
-.med-janela__obras { position: static; max-width: none; min-width: 0; margin-top: 0; box-shadow: none; max-height: 320px; overflow-y: auto; }
+.med-janela .med-janela__obras { position: static; max-width: none; min-width: 0; margin-top: 0; box-shadow: none; max-height: 320px; overflow-y: auto; }
 .med-janela__obras .k-lista-solta__item > .k-lista-solta__apoio { flex: none; }
 .med-janela .k-aviso { margin-top: var(--k-espaco-4); }
 
