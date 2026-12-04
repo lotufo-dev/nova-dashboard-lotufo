@@ -100,22 +100,26 @@ página não está liberada para o seu perfil." também na Administração e nas
 
 | Frente | Onda | Ramo | PR | Estado |
 |---|---|---|---|---|
-| 0a Peças do kit e janela do anexo | 0 | `claude/telas-kit-react` | 930 | na fila de merge |
+| 0a Peças do kit e janela do anexo | 0 | `claude/telas-kit-react` | 930 | na `master` |
 | 0b Entrar | 0 | `claude/telas-entrar` | 929 | na `master` |
-| 1a Medições e Nova medição | 1 | `claude/telas-medicoes` | | correções da revisão |
-| 1b Medição (página) | 1 | `claude/telas-medicao` | | prova e fotos |
-| 2 SIGA e Processo | 1 | `claude/telas-siga-processo` | | revisada; PR depois da 0a |
-| 3 Financeiro | 1 | `claude/telas-financeiro` | | revisada; PR depois da 0a |
-| 4 Administração | 1 | `claude/telas-administracao` | | correções da revisão |
-| 5 Documentos | 2 | | | não iniciada |
-| 6 Obras e Obra | 2 | | | não iniciada |
-| 7 Licitações | 2 | | | não iniciada |
-| 8 Minha conta | 2 | | | não iniciada |
-| 9 Acabamento da moldura | 2 | | | não iniciada |
+| 1a Medições e Nova medição | 1 | `claude/telas-medicoes` | 934 | na `master` |
+| 1b Medição (página) | 1 | `claude/telas-medicao` | 935 | na `master` (migração 105) |
+| 2 SIGA e Processo | 1 | `claude/telas-siga-processo` | 931 | na `master` |
+| 3 Financeiro | 1 | `claude/telas-financeiro` | 932 | na `master` |
+| 4 Administração | 1 | `claude/telas-administracao` | 933 | na `master` (migrações 103 e 104) |
+| 5 Documentos | 2 | `claude/telas-documentos` | | em construção |
+| 6 Obras e Obra | 2 | `claude/telas-obras` | | em construção (migração 106) |
+| 7 Licitações | 2 | `claude/telas-licitacoes` | | em construção (migração 107) |
+| 8 Minha conta | 2 | `claude/telas-conta` | | em construção (migração 108) |
+| 9 Acabamento da moldura | 2 | `claude/telas-acabamento` | | em construção |
 | 10 Início | 3 | | | não iniciada |
 | 11 Limpeza final | 3 | | | não iniciada |
 
+O "Registrar boletim desta medição" da página do Processo passa a abrir o formulário do boletim (`#boletim`) num PR à
+parte, depois da 1b.
+
 ## Pendências com o dono
 
-- Licitações: nome e link da ferramenta de análise (pendência 14 do protótipo). A tela fica pronta para receber pela
-  configuração; perguntar ao chegar na onda 2.
+- Licitações: nome e link da ferramenta de análise (pendência 14 do protótipo). Decidido em 04/12: fica genérico
+  ("Comando para a sessão de análise"), sem nome nem link; a configuração aceita os dois se o dono quiser depois.
+- "Retirar baixa" da medição (rota da administração, auditada): proposta de issue.
