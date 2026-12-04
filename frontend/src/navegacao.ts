@@ -38,7 +38,8 @@ export const AREAS: readonly Area[] = [
   // o Financeiro (docs/adr/0023): uma pagina so', com as abas Em aberto e Fechamento dentro dela
   { id: "financeiro", rotulo: "Financeiro", paginas: ["financeiro"] },
   { id: "prazos", rotulo: "Prazos e avisos", paginas: ["avisos"] },
-  { id: "orgaos", rotulo: "Órgãos", paginas: ["siga"] },
+  // a area do SIGA no caminho e' "Operação", o grupo do menu da moldura (04/12/2026, telas aprovadas: "Operação › SIGA")
+  { id: "orgaos", rotulo: "Operação", paginas: ["siga"] },
   // Licitacoes (#908): depois de Orgaos e antes de Documentos; a Triagem e' a pagina padrao da area ("/licitacoes")
   { id: "licitacoes", rotulo: "Licitações", paginas: ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"] },
   { id: "documentos", rotulo: "Documentos", paginas: ["certidoes", "regularidade", "garantias"] },
@@ -132,6 +133,7 @@ export function itemDe(r: Rota, perfil?: string): ItemMenu | null {
     case "documentos-empresa": return PAGINA_DOCUMENTOS[PAGINA_DA_ABA_DA_EMPRESA[r.aba ?? "certidoes"]];
     case "medicao": case "nova-medicao": return perfil !== undefined && !temPagina(perfil, "medicoes") ? "obras" : "medicoes";
     case "notas-envio": return "medicoes";
+    case "siga-processo": return "siga";
     default: return r.tela;
   }
 }
@@ -152,6 +154,7 @@ export function tituloDe(tela: Rota["tela"]): string {
     case "nova-medicao": return "Nova medição";
     case "notas-envio": return "Enviar a nota";
     case "contratante": return "Obras";
+    case "siga-processo": return "Processo";
     default: return ROTULO[tela];
   }
 }
@@ -212,10 +215,10 @@ export function vistaDe(r: Rota, _nomes: NomesDoCaminho = {}): string | undefine
  *  - A area leva a' primeira pagina dela no menu do perfil; a area que e' a propria pagina (Obras; Medicoes na
  *    pagina Medicoes) aparece uma vez so'.
  *  - A medicao fica dentro da obra, que fica dentro do contratante: "Obras › SINFRA › MT-388 › Medições › 15ª Medição".
- *  - `busca` so' serve ao historico do SIGA: o processo aberto vai na busca (?processo=7), e o trecho "SIGA" volta
- *    para a categoria de onde se veio. */
+ *  - `busca` nao muda mais o caminho: servia ao historico do SIGA (?processo=7), que virou a pagina do processo
+ *    (04/12/2026). Fica na assinatura porque o Caminho ainda a passa. */
 export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: readonly string[]; nomes?: NomesDoCaminho; busca?: Busca } = {}): Trecho[] {
-  const { perfil = "admin", permissoes = [], nomes = {}, busca = {} } = opcoes;
+  const { perfil = "admin", permissoes = [], nomes = {} } = opcoes;
   if (r.tela === "raiz") return [];
   const vista = vistaDe(r, nomes);
   const fim: Trecho[] = vista ? [{ rotulo: vista, para: r }] : [];
@@ -249,19 +252,16 @@ export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: reado
   if (area.rotulo !== ROTULO[item]) {
     // A area leva a' primeira pagina dela no menu do perfil. Quando essa pagina e' a propria (Financeiro no
     // Fechamento; para a diretoria, Medicoes no Resumo das medicoes e Sistema na Minha conta), o trecho e' so' texto:
-    // o link levaria para onde ja' se esta', ou para onde o trecho da pagina, logo depois, ja' leva. A excecao e' o
-    // historico do SIGA com filtro: ali o trecho "SIGA" volta para a categoria, e a area leva ao SIGA inteiro.
+    // o link levaria para onde ja' se esta', ou para onde o trecho da pagina, logo depois, ja' leva.
     const primeira = area.paginas.find(i => temPagina(perfil, i, permissoes));
-    const filtroDoHistorico = r.tela === "siga" && /^\d+$/.test(busca.processo ?? "") && Object.keys(busca).some(k => k !== "processo");
-    const leva = primeira && (primeira !== item || filtroDoHistorico) ? rotaDoItem(primeira) : undefined;
+    const leva = primeira && primeira !== item ? rotaDoItem(primeira) : undefined;
     inicio.push({ rotulo: area.rotulo, para: leva, area: true });
   }
   if (r.tela === "notas-envio") return [...inicio, pagina, { rotulo: tituloDe("notas-envio"), para: r, titulo: true }];
   if (r.tela === "documentos-empresa") return [...inicio, pagina, { rotulo: nomes.empresa ?? "Empresa", para: r, titulo: true }];
-  if (r.tela === "siga" && /^\d+$/.test(busca.processo ?? "")) {
-    const { processo: _processo, ...resto } = busca;
-    return [...inicio, { ...pagina, busca: resto }, { rotulo: nomes.processo ?? "Processo", para: r, busca, titulo: true }];
-  }
+  // a pagina do processo (04/12/2026): "Operação › SIGA › <processo>"; o trecho SIGA volta para a lista
+  // (o endereco antigo `/siga?processo=N` redireciona para ela antes de chegar aqui)
+  if (r.tela === "siga-processo") return [...inicio, pagina, { rotulo: nomes.processo ?? "Processo", para: r, titulo: true }];
   return [...inicio, { ...pagina, titulo: true }, ...fim];
 }
 

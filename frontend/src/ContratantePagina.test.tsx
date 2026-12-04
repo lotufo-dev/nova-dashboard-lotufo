@@ -457,7 +457,7 @@ describe("Página do contratante: as abas (#818)", () => {
     expect(linhasDoSiga()).toHaveLength(Number(abas()[2][1]));
     // a linha abre o histórico do processo na tela SIGA
     fireEvent.click(paineis[1].querySelector("tr.sg__linha td.sg__proc")!);
-    expect(window.location.pathname + window.location.search).toBe("/siga?processo=3");
+    expect(window.location.pathname + window.location.search).toBe("/siga/processos/3");
   });
 
   it("Processos no SIGA sem obra ligada (#845): a aba diz quantos são, com o link para a tela SIGA; sem nenhum, nada", async () => {

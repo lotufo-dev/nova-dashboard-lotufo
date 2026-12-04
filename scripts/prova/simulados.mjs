@@ -1142,6 +1142,28 @@ export const SIGA_ENCERRAMENTO = painelDoSiga(PROCESSOS_DO_ENCERRAMENTO);
 export const medicaoComProtocoloNovo = (medicoes, reg) => medicoes.map(m => (m.id === reg.medicao
   ? { ...m, siga_protocolo_novo: true } : m));
 
+// ---- A pagina do processo do SIGA (04/12/2026): GET /api/siga/processos/:id de um processo do SIGA simulado, com a
+// medicao vinculada (passo, de quem e' a vez e a acao pendente), as movimentacoes novas da ultima leitura e a
+// pendencia do protocolo novo. `medicao` muda a medicao; `extra`, o processo. Obras, numeros e pessoas inventados.
+const PROCESSOS_DA_PAGINA = [...PROCESSOS_DO_ENCERRAMENTO];
+export const processoDoSiga = (id, { medicao = {}, extra = {}, painel = SIGA_ENCERRAMENTO } = {}) => {
+  const p = PROCESSOS_DA_PAGINA.find(x => x.id === id);
+  const medicoes = p.medicao_id ? [{ id: p.medicao_id, contrato_id: p.contrato_id, titulo: p.medicao_titulo, estado: "protocolada",
+    competencia: "2026-09", passo: 5, passo_nome: "Protocolo", com_quem: "orgao", acao: null, outros_processos: [], ...medicao }] : [];
+  const movimentacoes = p.movimentacoes.map((m, i) => (i === p.movimentacoes.length - 1 && p.hoje > 0 ? { ...m, nova: true } : m));
+  return {
+    processo: { ...p, link: p.link || `https://siga.exemplo.com.br/acompanhar?n=PROVA${p.id}`, movimentacoes, medicoes, novas: p.hoje, protocolo_novo_pendente: false, lido_em: painel.lido_em,
+      andou_na_ultima_leitura: p.hoje > 0, vinculo: p.medicao_id && !p.protocolo_id ? { por: "Pessoa de teste", em: "2026-10-02T10:00:00-04:00" } : null,
+      ...extra },
+    lido_em: painel.lido_em, atrasado: painel.atrasado, robo: painel.robo, pode_atualizar: painel.pode_atualizar, limites: painel.limites,
+  };
+};
+// as medicoes de uma obra para a janela de vincular: a proposta e outra que ja' tem processo
+export const MEDICOES_DA_OBRA_NO_SIGA = [
+  { id: 3, titulo: "9ª Medição", competencia: "2026-09", estado: "recebida", processos: [] },
+  { id: 4, titulo: "10ª Medição", competencia: "2026-10", estado: "planilha_enviada", processos: [{ id: 8, numero: "ORGAO-PRO-2026/00033" }] },
+];
+
 // ---- Licitacoes (#908): a Triagem e as Favoritas com o que o cadastro de exemplo nao tem (o banco da prova nunca
 // recebeu leitura do radar). Orgaos, editais, objetos, valores e pastas inventados; o CNPJ das chaves e' o ficticio de
 // digito valido. As datas saem do dia da prova, e os dias uteis e a situacao de cada prazo vem escritos, como o

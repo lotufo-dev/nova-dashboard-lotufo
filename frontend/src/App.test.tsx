@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { avisarSessaoExpirada } from "./api";
+import { ApiErro, avisarSessaoExpirada } from "./api";
 import { emAberto, fechamento } from "./financeiroTeste";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
@@ -137,6 +137,7 @@ describe("App: a tela SIGA", () => {
   const entrar = (perfil: string, permissoes = permissoesDe(perfil)) => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil, permissoes);
     if (caminho === "/api/siga") return SIGA_VAZIO;
+    if (caminho.startsWith("/api/siga/processos/")) throw new ApiErro(404, "Processo não encontrado.", { mensagem: "Processo não encontrado.", acompanhados: 0 });
     // o Inicio (a entrada) le este painel: sem o corpo minimo ele quebra
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
     return [];
@@ -147,7 +148,7 @@ describe("App: a tela SIGA", () => {
     entrar("engenharia");
     window.history.replaceState(null, "", "/siga");
     render(<App />);
-    expect(await screen.findByText("Nenhum processo acompanhado.")).toBeTruthy();
+    expect(await screen.findByText("Nenhum processo acompanhado ainda.")).toBeTruthy();
     expect(within(menu().getByRole("list", { name: "Operação" })).getAllByRole("link").map(l => l.textContent))
       .toEqual(["Medições", "Obras", "SIGA", "Documentos"]);
     expect(aceso()).toEqual(["SIGA"]);
@@ -159,11 +160,28 @@ describe("App: a tela SIGA", () => {
     entrar("diretoria");
     window.history.replaceState(null, "", "/siga");
     render(<App />);
-    expect(await screen.findByText("Nenhum processo acompanhado.")).toBeTruthy();
+    expect(await screen.findByText("Nenhum processo acompanhado ainda.")).toBeTruthy();
     expect(aceso()).toEqual(["SIGA"]);
     expect(window.location.pathname).toBe("/siga");
-    expect(screen.queryByRole("button", { name: "Acompanhar processo" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Pedir leitura" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Acompanhar processo/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Solicitar leitura/ })).toBeNull();
+  });
+
+  it("/siga?processo=N vira a página do processo, /siga/processos/N, com o SIGA aceso (04/12/2026)", async () => {
+    entrar("engenharia");
+    window.history.replaceState(null, "", "/siga?processo=3");
+    render(<App />);
+    await waitFor(() => expect(window.location.pathname).toBe("/siga/processos/3"));
+    expect(window.location.search).toBe("");
+    // o processo que nao existe: a pagina diz que ele nao esta' entre os acompanhados
+    expect(await screen.findByText("Este processo não está entre os acompanhados.")).toBeTruthy();
+    expect(aceso()).toEqual(["SIGA"]);
+    // lixo no lugar do numero: fica na lista
+    cleanup();
+    window.history.replaceState(null, "", "/siga?processo=abc");
+    render(<App />);
+    expect(await screen.findByText("Nenhum processo acompanhado ainda.")).toBeTruthy();
+    expect(window.location.pathname).toBe("/siga");
   });
 
   it("quem não tem `ver_siga` não tem o item e /siga cai na entrada, qualquer que seja o perfil (#829)", async () => {
@@ -397,9 +415,9 @@ describe("App: instalação não autorizada", () => {
 // A moldura do kit (03/12/2026) em toda rota logada. O comportamento do menu (recolher, gaveta, dica) e' de
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
-  const LEGADO = ["/siga", "/obras", "/avisos", "/conta", "/medicoes/quadro", "/documentos/garantias"];
-  // o Financeiro (docs/adr/0023) e' do kit, como o Inicio e a lista de Medicoes
-  const TA = ["/inicio", "/medicoes", "/financeiro", "/financeiro/fechamento"];
+  const LEGADO = ["/obras", "/avisos", "/conta", "/medicoes/quadro", "/documentos/garantias"];
+  // o Financeiro (docs/adr/0023) e o SIGA sao do kit, como o Inicio e a lista de Medicoes
+  const TA = ["/inicio", "/medicoes", "/siga", "/financeiro", "/financeiro/fechamento"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
@@ -508,7 +526,7 @@ describe("App: as abas provisórias da área na página antiga (menuMoldura.abas
     });
     window.history.replaceState(null, "", "/siga");
     render(<App />);
-    expect(await screen.findByText("Nenhum processo acompanhado.")).toBeTruthy();
+    expect(await screen.findByText("Nenhum processo acompanhado ainda.")).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
   });
 });
@@ -884,7 +902,6 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     ["/resumo-medicoes", ["Medições", "Resumo das medições"], ["Medições"]],
     ["/obras", ["Obras"], ["Obras"]],
     ["/avisos", ["Prazos e avisos", "Avisos"], []],
-    ["/siga", ["Órgãos", "SIGA"], ["SIGA"]],
     ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],
     ["/admin", ["Sistema", "Administração"], ["Administração"]],
     ["/admin/usuarios", ["Sistema", "Administração", "Usuários"], ["Administração"]],

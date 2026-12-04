@@ -38,7 +38,7 @@ describe("destino do aviso", () => {
     // #330: o processo parado leva a tela SIGA com o processo aberto; o aviso do monitor, a tela
     const parado: Aviso = { ...base, tipo: "siga_parado", contrato_id: 7, medicao_id: 31, destino: { tela: "siga", processo: 4 } };
     const d6 = destinoDoAviso(parado)!;
-    expect(hrefDe(d6.para, d6.busca, d6.secao)).toBe("/siga?processo=4");
+    expect(hrefDe(d6.para, d6.busca, d6.secao)).toBe("/siga/processos/4");
     const sem: Aviso = { ...base, tipo: "siga_sem_leitura", contrato_id: null, destino: { tela: "siga" } };
     const d7 = destinoDoAviso(sem)!;
     expect(hrefDe(d7.para, d7.busca, d7.secao)).toBe("/siga");

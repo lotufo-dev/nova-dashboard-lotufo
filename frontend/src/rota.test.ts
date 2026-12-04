@@ -8,6 +8,7 @@ describe("rota", () => {
       { tela: "obras", aba: "todas" }, { tela: "obras", aba: "andamento" }, { tela: "obras", aba: "qdop" },
       { tela: "contratante", chave: "sinfra" }, { tela: "contratante", chave: "pref-cuiaba" },
       { tela: "documentos" }, { tela: "admin" }, { tela: "conta" }, { tela: "avisos" }, { tela: "siga" },
+      { tela: "siga-processo", id: 21 },
       { tela: "obra", id: 7, aba: "ficha" },
       { tela: "medicao", obra: 7, id: 723 },
       { tela: "obra", id: 7, aba: "documentos" },
@@ -21,6 +22,14 @@ describe("rota", () => {
       { tela: "medicoes" },
     ];
     for (const r of rotas) expect(parseRota(caminhoDe(r))).toEqual(r);
+  });
+
+  it("a página do processo do SIGA (04/12/2026): /siga/processos/:id, só com id válido", () => {
+    expect(caminhoDe({ tela: "siga-processo", id: 21 })).toBe("/siga/processos/21");
+    expect(parseRota("/siga/processos/21")).toEqual({ tela: "siga-processo", id: 21 });
+    expect(parseRota("/siga/processos/abc").tela).not.toBe("siga-processo");
+    expect(parseRota("/siga/processos/0").tela).not.toBe("siga-processo");
+    expect(parseRota("/siga/processos").tela).not.toBe("siga-processo");
   });
 
   it("a empresa em Documentos tem endereço e cada aba tem o seu; a aba padrão não entra na URL (#161)", () => {
