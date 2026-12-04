@@ -1,0 +1,369 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
+import type { Medicao } from "./Medicoes";
+import { ProvedorMensagens } from "./mensagemFlutuante";
+import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
+import type { DetalhePlanilha } from "./PlanilhaCarta";
+import { hojeLocal, mesAtualLocal } from "./tempo";
+
+const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+
+// o passo mora dentro da Moldura, que traz o provedor da mensagem flutuante
+const montar = (el: ReactElement) => render(<ProvedorMensagens>{el}</ProvedorMensagens>);
+
+const M = { id: 5, numero: 4, tipo: "execucao", competencia: "2026-08", estado: "planilha_gerada", protocolos: [] } as unknown as Medicao;
+const V1 = { id: 31, versao: 1, periodo_inicio: "2026-08-01", periodo_fim: "2026-08-31", valor_pedido_centavos: 12_345_67,
+  acumulado_anterior_centavos: 0, motivo: null, criado_em: "2026-09-01 12:00:00", usuario: "Engenharia" };
+const V2 = { ...V1, id: 32, versao: 2, valor_pedido_centavos: 12_000_00, motivo: "Fiscal pediu a retirada do item 3.2" };
+function detalhe(extra: Partial<DetalhePlanilha> = {}, envio: Partial<DetalhePlanilha["envio_planilha"]> = {}): DetalhePlanilha {
+  return { id: 5, contrato_id: 9, numero: 4, tipo: "execucao", competencia: "2026-08", estado: "planilha_gerada", planilha_enviada_em: null,
+    planilha_envio_origem: null, planilhas: [V1], planilha_siga: null, ...extra,
+    envio_planilha: { disponivel: true, motivo: null, envios: [], reserva: null, pecas: [], pecas_do_orgao: [], ...envio } };
+}
+const PREVIA = { numero_oficio: "CT-301-LT-2026", versao: 1, para: ["protocolo@exemplo.com.br"], copia: ["fiscal@exemplo.com.br"],
+  assunto: "CT-301-LT-2026 - 4ª Medição (08_2026) - Obra Exemplo", corpo: "Encaminho arquivo para protocolo.",
+  anexos: [{ nome: "CT-301-LT-2026.pdf", tamanho: 1200, sha256: "a".repeat(64) },
+    { nome: "Planilha - 4a Medicao.zip", tamanho: 3400, sha256: "b".repeat(64) }], total: 4600, limite: 10_000_000, pendencias: [] };
+const ENVIADA = { estado: "planilha_enviada", planilha_enviada_em: "2026-09-02", planilha_envio_origem: "externo" } as const;
+const externo = (versao: number, extra = {}) => ({ planilha_id: 30 + versao, versao, numero_oficio: "CT-301-LT-2026", enviado_em: "2026-09-02",
+  usuario: "Engenharia", origem: "externo" as const, meio: "SIGA", numero_protocolo: "0041872-33.2026", ...extra });
+
+function servidor(det: () => DetalhePlanilha, outros: Record<string, unknown> = {}) {
+  api.mockImplementation(async (url: string) => {
+    if (url === "/api/medicoes/5") return det();
+    if (url in outros) { const v = outros[url]; if (v instanceof Error) throw v; return v; }
+    return [];
+  });
+}
+const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
+  <PassoPlanilha m={M} contratoId={9} titulo="4ª medição" obra="034/2025 · Obra Exemplo" podeEditar admin={false} aoMudar={() => {}} {...props} />);
+
+describe("Passo Planilha e carta: a vez", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("registrada e não enviada: os pares, o envio externo aberto, Enviar ao órgão, o conteúdo e sem o aviso antigo", async () => {
+    servidor(() => detalhe({ pacote_planilha: { carta: 220 * 1024, planilha: 1_150_000, pecas: 0, total: 0, limite: 1 } }));
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    expect(screen.getByText("Original")).toBeTruthy();
+    expect(screen.getByText("01/08/2026 a 31/08/2026")).toBeTruthy();
+    expect(screen.getByText(/12\.345,67/)).toBeTruthy();
+    expect(screen.getByText(/01\/09\/2026 por Engenharia/)).toBeTruthy();
+    expect((within(form).getByLabelText(/Data do envio/) as HTMLInputElement).value).toBe(hojeLocal());
+    expect([...(within(form).getByLabelText(/Meio/) as HTMLSelectElement).options].map(o => o.value)).toEqual(["SIGA", "E-mail", "Balcão do órgão", "Outro"]);
+    expect(within(form).getByRole("button", { name: "Registrar revisão" })).toBeTruthy();
+    expect(within(form).getByRole("button", { name: "Enviar ao órgão" })).toBeTruthy();
+    expect(screen.getByText("Carta assinada")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar Carta assinada" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/31/oficio");
+    expect(screen.getByRole("link", { name: "Baixar Planilha da 4ª medição · original" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/31/planilha");
+    expect(screen.getByText("PDF · 220 KB")).toBeTruthy();
+    expect(screen.queryByText(/não registrado/)).toBeNull();
+    expect(document.querySelector("[class^='ta-'], [class*=' ta-'], [class^='med-'], [class*=' med-'], .btn, .cartao, .campo, .tabela")).toBeNull();
+  });
+
+  it("registra o envio externo com data, meio, ofício e processo; a mensagem traz o Desfazer, que desfaz e relê", async () => {
+    let atual = detalhe();
+    const posts: string[] = [];
+    servidor(() => atual);
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return atual;
+      if (opts?.method === "POST") { posts.push(url); atual = detalhe(); return { ok: true }; }
+      return [];
+    });
+    apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); return { versao: 1 }; });
+    const aoMudar = vi.fn();
+    passo({ aoMudar });
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.change(within(form).getByLabelText(/Data do envio/), { target: { value: "2026-09-02" } });
+    fireEvent.change(within(form).getByLabelText(/Meio/), { target: { value: "Balcão do órgão" } });
+    fireEvent.change(within(form).getByLabelText(/Nº do ofício/), { target: { value: "301/2026" } });
+    fireEvent.change(within(form).getByLabelText(/Processo ou link do SIGA/), { target: { value: "https://siga.exemplo.gov.br/processo/123" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalled());
+    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/medicoes/5/planilhas/envio-externo");
+    expect([fd.get("enviado_em"), fd.get("meio"), fd.get("numero_oficio"), fd.get("numero_protocolo"), fd.get("eml")])
+      .toEqual(["2026-09-02", "Balcão do órgão", "301/2026", "https://siga.exemplo.gov.br/processo/123", null]);
+    const toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    // relido, o passo ja' e' o feito: a tabela dos envios
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
+    fireEvent.click(within(toast).getByRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(posts).toEqual(["/api/medicoes/5/planilhas/envio-externo/desfazer"]));
+    expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Registrar envio externo" })).toBeTruthy();
+    expect(aoMudar).toHaveBeenCalledTimes(2);
+  });
+
+  it("data futura não sai; a recusa do servidor aparece no formulário, sem a mensagem flutuante", async () => {
+    servidor(() => detalhe());
+    apiForm.mockRejectedValue(new ApiErro(422, "Processo ou link do SIGA longo demais (até 300 caracteres)"));
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    fireEvent.change(within(form).getByLabelText(/Data do envio/), { target: { value: "2999-01-01" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect(await within(form).findByText("Não aceita data futura.")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getByLabelText(/Data do envio/), { target: { value: "2026-09-02" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo" }));
+    expect((await within(form).findByRole("alert")).textContent).toContain("longo demais");
+    expect(document.querySelector(".k-toast")).toBeNull();
+  });
+
+  it("o Desfazer recusado aparece no passo; com o passo fora da tela, vai para a página", async () => {
+    const MSG = "Passou o prazo para desfazer o registro do envio.";
+    servidor(() => detalhe(), { "/api/medicoes/5/planilhas/envio-externo/desfazer": new ApiErro(409, MSG) });
+    apiForm.mockResolvedValue({ versao: 1 });
+    passo();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+    let toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+    fireEvent.click(within(toast).getByRole("button", { name: "Desfazer" }));
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe(MSG);
+    expect(document.querySelector(".k-toast")).toBeNull();
+    cleanup();
+
+    const aoFalharDesfazer = vi.fn();
+    const { rerender } = passo({ aoFalharDesfazer });
+    fireEvent.click(within(await screen.findByRole("region", { name: "Registrar envio externo" })).getByRole("button", { name: "Registrar envio externo" }));
+    toast = (await screen.findByText("Envio registrado.")).closest(".k-toast") as HTMLElement;
+    rerender(<ProvedorMensagens><p>Análise do órgão</p></ProvedorMensagens>);
+    fireEvent.click(within(screen.getByText("Envio registrado.").closest(".k-toast") as HTMLElement).getByRole("button", { name: "Desfazer" }));
+    await waitFor(() => expect(aoFalharDesfazer).toHaveBeenCalledWith(MSG));
+  });
+
+  it("Enviar ao órgão abre a janela: o ofício monta o e-mail pela prévia, com os anexos e o medidor, e o envio sai", async () => {
+    let atual = detalhe();
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return atual;
+      if (url === "/api/medicoes/5/envio-planilha/previa") return PREVIA;
+      if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") {
+        atual = detalhe({ ...ENVIADA, planilha_envio_origem: "sistema" }, { disponivel: false, envios: [
+          { planilha_id: 31, versao: 1, numero_oficio: "CT-301-LT-2026", enviado_em: "2026-09-03 13:00:00", usuario: "Engenharia", origem: "sistema" }] });
+        return { envio_id: 1 };
+      }
+      return [];
+    });
+    const aoMudar = vi.fn();
+    passo({ aoMudar });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
+    expect(janela.className).toContain("k-janela--tela-cheia");
+    // sem o e-mail montado, o envio diz o que falta
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await within(janela).findByText("Informe o nº do ofício.")).toBeTruthy();
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    expect(((await within(janela).findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe(PREVIA.assunto);
+    expect(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha/previa")![1].body).toBe(JSON.stringify({ numero_oficio: "301" }));
+    const anexos = within(janela).getByRole("list", { name: "Anexos" });
+    expect(within(anexos).getByText("CT-301-LT-2026.pdf")).toBeTruthy();
+    expect(within(janela).getByRole("progressbar", { name: "Tamanho dos anexos" }).getAttribute("aria-valuetext")).toMatch(/^4\sKB de 9,5\sMB$/);
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(true));
+    const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha")![1].body);
+    expect(corpo.numero_oficio).toBe("CT-301-LT-2026");
+    expect(corpo.para).toEqual(["protocolo@exemplo.com.br"]);
+    expect(corpo.anexos_previa).toEqual(PREVIA.anexos);
+    expect(corpo.justificativa).toBeNull();
+    expect(await screen.findByText("Planilha enviada ao órgão.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(aoMudar).toHaveBeenCalled();
+    const linha = within(await screen.findByRole("table", { name: "Envios da planilha e carta" })).getAllByRole("row")[1];
+    expect(within(linha).getByText("Pelo sistema")).toBeTruthy();
+  });
+
+  it("envio pelo sistema com pendência pede a justificativa antes de sair", async () => {
+    servidor(() => detalhe(), { "/api/medicoes/5/envio-planilha/previa": { ...PREVIA, pendencias: [{ codigo: "peca", mensagem: "Falta a peça que o órgão exige: Memória de cálculo" }] } });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog");
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    expect(await within(janela).findByText("Falta a peça que o órgão exige: Memória de cálculo")).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await within(janela).findByText("Escreva a justificativa, com 10 caracteres ou mais.")).toBeTruthy();
+    expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(false);
+  });
+
+  it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
+    const motivo = "Na SES-MT não há envio da planilha/carta: a medição vai com a nota";
+    servidor(() => detalhe({}, { disponivel: false, motivo }));
+    passo();
+    expect(await screen.findByText(motivo)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enviar ao órgão" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Registrar envio externo" })).toBeTruthy();
+    expect(screen.queryByText("Documentos que o órgão exige")).toBeNull();
+  });
+
+  it("Registrar revisão abre a caixa: motivo com 10 caracteres ou mais, os arquivos, e a confirmação no alto", async () => {
+    let atual = detalhe();
+    servidor(() => atual, { "/api/contratos/9/planilhas/avisos?tipo=execucao&numero=4&competencia=2026-08&periodo_inicio=2026-08-01": { avisos: ["O período se sobrepõe ao da 3ª medição"] } });
+    apiForm.mockImplementation(async () => { atual = detalhe({ planilhas: [V1, V2] }); return { versao: 2 }; });
+    const aoMudar = vi.fn();
+    passo({ aoMudar });
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Rev01" });
+    expect(screen.getByText("Versão vigente")).toBeTruthy();
+    expect((within(form).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("12.345,67");
+    expect(await within(form).findByText("O período se sobrepõe ao da 3ª medição")).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: "curto" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
+    expect(await within(form).findByText("Escreva o motivo da revisão, com 10 caracteres ou mais.")).toBeTruthy();
+    expect(within(form).getByText("Anexe o ofício assinado.")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
+    const [entradaOficio, entradaPlanilha] = form.querySelectorAll<HTMLInputElement>("input[type=file]");
+    fireEvent.change(entradaOficio, { target: { files: [new File(["%PDF-1.4"], "oficio-rev01.pdf", { type: "application/pdf" })] } });
+    fireEvent.change(entradaPlanilha, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    expect(within(form).getByText("oficio-rev01.pdf")).toBeTruthy();
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalled());
+    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/medicoes/5/planilhas");
+    expect([fd.get("motivo"), fd.get("periodo_inicio"), fd.get("periodo_fim"), fd.get("valor")])
+      .toEqual(["Fiscal pediu a retirada do item 3.2", "2026-08-01", "2026-08-31", "12.345,67"]);
+    expect((fd.get("oficio") as File).name).toBe("oficio-rev01.pdf");
+    expect(await screen.findByText("Revisão registrada: Rev01 da 4ª medição. Falta registrar o envio da Rev01 ao órgão.")).toBeTruthy();
+    expect(aoMudar).toHaveBeenCalled();
+    expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
+  });
+
+  it("revisão registrada e não enviada é a vez: “… · Rev01”, sem Registrar revisão, com Versões e Ver as alterações; avisa a página", async () => {
+    const comparacao = { comparavel: true, de: { versao: 1, planilha_id: 31, total_centavos: 12_345_67 }, para: { versao: 2, planilha_id: 32, total_centavos: 12_000_00 },
+      diferenca_centavos: -345_67, itens: [{ codigo: "3.2", discriminacao: "Fresagem", unidade: "m²", situacao: "alterado", quantidade_de: "4380",
+        quantidade_para: "4200", valor_de_centavos: 182_646_00, valor_para_centavos: 175_140_00, diferenca_centavos: -7_506_00 }] };
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { envios: [externo(1)] }), { "/api/medicoes/5/planilhas/comparacao": comparacao });
+    const aoRevisaoPendente = vi.fn();
+    passo({ aoRevisaoPendente });
+    const form = await screen.findByRole("region", { name: "Registrar envio externo · Rev01" });
+    expect(within(form).getByRole("button", { name: "Registrar envio externo · Rev01" })).toBeTruthy();
+    expect(within(form).queryByRole("button", { name: "Registrar revisão" })).toBeNull();
+    expect(screen.getByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
+    expect(screen.getByText("Fiscal pediu a retirada do item 3.2")).toBeTruthy();
+    const resumo = await screen.findByText("Ver as alterações da Original para a Rev01");
+    expect(resumo.closest("details")).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Alterações da Original para a Rev01" }).textContent).toContain("−R$ 7.506,00");
+    await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(true));
+  });
+
+  it("documentos que o órgão exige: “N de M”, o que vai no ofício, o anexado com o X e o que falta com Anexar", async () => {
+    servidor(() => detalhe({}, { pecas: [{ id: 8, tipo: "fotos", nome: "fotos.pdf", tamanho: 4_800_000, criado_em: "2026-09-01 12:00:00" } as never], pecas_do_orgao: [
+      { tipo: "fotos", rotulo: "Relatório fotográfico", exigida: true, no_oficio: false },
+      { tipo: "memoria", rotulo: "Memória de cálculo", exigida: true, no_oficio: true },
+      { tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }] }));
+    apiForm.mockResolvedValue({ id: 9 });
+    passo();
+    const titulo = await screen.findByText("Documentos que o órgão exige");
+    const bloco = titulo.closest(".k-pilha--3") as HTMLElement;
+    expect(within(bloco).getByText("2 de 3")).toBeTruthy();
+    expect(within(bloco).getByText("incluída no ofício")).toBeTruthy();
+    expect(within(bloco).getByText(/fotos\.pdf · 4,6 MB · anexado em 01\/09\/2026/)).toBeTruthy();
+    expect(within(bloco).getByRole("button", { name: "Remover fotos.pdf" })).toBeTruthy();
+    expect(within(bloco).getByText("faltando")).toBeTruthy();
+    fireEvent.click(within(bloco).getByRole("button", { name: "Anexar Laudo dos ensaios" }));
+    fireEvent.change(bloco.querySelector("input[type=file]")!, { target: { files: [new File(["%PDF"], "laudo.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect(apiForm).toHaveBeenCalled());
+    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/medicoes/5/envio-planilha/pecas");
+    expect(fd.get("tipo")).toBe("laudo");
+    expect(await screen.findByText("Documento anexado.")).toBeTruthy();
+  });
+
+  it("envio iniciado e não concluído: avisa a página, mostra o aviso e abre a liberação", async () => {
+    servidor(() => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } }));
+    const aoEnvioReservado = vi.fn();
+    passo({ aoEnvioReservado });
+    expect(await screen.findByText("Envio iniciado e não concluído por Engenharia.")).toBeTruthy();
+    await waitFor(() => expect(aoEnvioReservado).toHaveBeenCalledWith(true));
+    fireEvent.click(screen.getByRole("button", { name: "Liberar o envio" }));
+    expect(screen.getByRole("dialog", { name: "Liberar o envio retido" })).toBeTruthy();
+  });
+
+  it("a leitura falha: avisa a página com null e oferece Tentar novamente", async () => {
+    api.mockRejectedValueOnce(new Error("falhou"));
+    const aoRevisaoPendente = vi.fn();
+    passo({ aoRevisaoPendente });
+    await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(null));
+    servidor(() => detalhe());
+    fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("region", { name: "Registrar envio externo" })).toBeTruthy();
+    await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(false));
+  });
+
+  it("diretoria: aguardando a engenharia, os pares e o conteúdo, sem formulário nem botão", async () => {
+    servidor(() => detalhe());
+    passo({ podeEditar: false });
+    expect(await screen.findByText("Aguardando o registro do envio pela engenharia")).toBeTruthy();
+    expect(screen.getByText("Enviada em")).toBeTruthy();
+    expect(screen.getByText("Conteúdo do envio ao órgão")).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+});
+
+describe("Passo Planilha e carta: feito", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("Feito em, a tabela dos envios (mais novo em cima) com o selo, a nota, as versões e o conteúdo", async () => {
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { disponivel: false, envios: [
+      externo(1, { meio: "E-mail", numero_protocolo: null }),
+      externo(2, { enviado_em: "2026-09-05", numero_oficio: "CT-318-LT-2026", link_siga: "https://siga.exemplo.gov.br/p/1", numero_protocolo: null })] }));
+    const aoIrAtual = vi.fn();
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, atual: "Análise do órgão", aoIrAtual });
+    expect(await screen.findByText("Feito em 05/09/2026")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Análise do órgão)" }));
+    expect(aoIrAtual).toHaveBeenCalled();
+    const linhas = within(screen.getByRole("table", { name: "Envios da planilha e carta" })).getAllByRole("row");
+    expect(within(linhas[1]).getByRole("rowheader").textContent).toBe("Rev01");
+    expect(within(linhas[1]).getByText("CT-318-LT-2026")).toBeTruthy();
+    expect(within(linhas[1]).getByRole("link", { name: "Abrir no SIGA" }).getAttribute("href")).toBe("https://siga.exemplo.gov.br/p/1");
+    expect(within(linhas[1]).getByText("Fora do sistema")).toBeTruthy();
+    expect(within(linhas[2]).getByText("E-mail")).toBeTruthy();
+    expect(screen.getByText(/Registrar solicitação de revisão/)).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
+    expect(screen.getByText("Carta CT-318-LT-2026 assinada")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /Registrar envio externo/ })).toBeNull();
+  });
+});
+
+describe("Passo Planilha e carta: prevista", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  const mes = mesAtualLocal();
+  const anterior = (() => { const [a, m] = mes.split("-").map(Number); return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, "0")}`; })();
+  const prevista = (extra: Partial<Medicao> = {}) => ({ ...M, numero: 8, estado: "prevista", competencia: mes, ...extra }) as Medicao;
+
+  it("só a caixa da prevista com os pares e Iniciar esta medição, que leva à Nova medição com o nº e a competência", async () => {
+    passo({ m: prevista({ periodo_inicio: `${mes}-01`, periodo_fim: `${mes}-28` }) });
+    expect(screen.getByRole("heading", { name: "8ª medição prevista no cronograma" })).toBeTruthy();
+    expect(screen.getByText("Prevista")).toBeTruthy();
+    const iniciar = screen.getByRole("link", { name: "Iniciar esta medição" });
+    expect(iniciar.getAttribute("href")).toBe(`/obras/9/medicoes/nova?numero=8&competencia=${mes}`);
+    expect(iniciar.className).toContain("k-botao--cheio");
+    expect(screen.queryByRole("button", { name: "Dar baixa" })).toBeNull();
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("prevista antiga: o selo Competência anterior e, só para a administração, Dar baixa abre a janela", async () => {
+    passo({ m: prevista({ competencia: anterior }) });
+    expect(screen.getByText("Competência anterior")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Dar baixa" })).toBeNull();
+    cleanup();
+    passo({ m: prevista({ competencia: anterior }), admin: true });
+    fireEvent.click(screen.getByRole("button", { name: "Dar baixa" }));
+    expect(screen.getByRole("dialog", { name: "Dar baixa na 8ª medição prevista" })).toBeTruthy();
+  });
+
+  it("com baixa, só os pares e a nota; a diretoria não vê botão", async () => {
+    passo({ m: prevista({ baixa_em: "2026-11-01" }), admin: true });
+    expect(screen.getByText(/Medição com baixa/)).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+    cleanup();
+    passo({ m: prevista({ competencia: anterior }), admin: true, podeEditar: false });
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+});
