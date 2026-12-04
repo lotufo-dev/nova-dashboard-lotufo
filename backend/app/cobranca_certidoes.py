@@ -154,7 +154,8 @@ def situacao(conn, agora_local: datetime.datetime, a_renovar: int) -> dict | Non
         return None
     hoje = agora_local.date()
     ultima = tempo.para_local(datetime.datetime.fromisoformat(r["em"])).replace(tzinfo=None) if r else None
-    deveria = feriados.dia_util(hoje) and agora_local.hour >= INICIO + 1 and a_renovar > 0
+    # sem destinatario no cadastro a cobranca nao sai por desenho: nao e' "deveria ter saido"
+    deveria = config is not None and feriados.dia_util(hoje) and agora_local.hour >= INICIO + 1 and a_renovar > 0
     return {"ultima": ultima.isoformat(timespec="minutes") if ultima else None,
             "certidoes": r["n"] if r else 0,
             "para": list((config or {}).get("para") or []),

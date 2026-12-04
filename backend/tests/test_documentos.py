@@ -537,3 +537,8 @@ def test_situacao_da_cobranca_automatica(conn):
     conn.commit()
     s = cc.situacao(conn, agora, 3)
     assert (s["ultima"], s["certidoes"], s["nao_enviada_hoje"]) == ("2026-09-23T08:01", 1, False)
+    # sem destinatario no cadastro, a cobranca nao sai por desenho: a de amanha nao vira "nao saiu"
+    conn.execute("DELETE FROM cadastro_geral WHERE chave='cobranca_certidoes'")
+    conn.commit()
+    s = cc.situacao(conn, datetime.datetime(2026, 9, 24, 10, 0), 3)
+    assert (s["ultima"], s["para"], s["nao_enviada_hoje"]) == ("2026-09-23T08:01", [], False)
