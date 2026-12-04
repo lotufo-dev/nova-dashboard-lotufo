@@ -31,6 +31,9 @@ describe("celular", () => {
 
   it("Medições (#925): a página não rola de lado, a matriz e a tabela do Mês rolam dentro do cartão e a busca encolhe no celular", () => {
     expect(medicoesCss).toMatch(/\.med-pagina\s*\{[^}]*overflow-x:\s*clip/);
+    // a lista da janela "Nova medição" fica no fluxo: com duas classes, para vencer o .k-lista-solta (absolute) do kit.css,
+    // que entra depois desta folha (04/12/2026: a lista ficava escondida e a busca parecia não achar a obra)
+    expect(medicoesCss).toMatch(/\.med-janela \.med-janela__obras\s*\{[^}]*position:\s*static/);
     expect(blocoMedia(medicoesCss, 639)).toMatch(/\.med-controles > \.k-procura\s*\{[^}]*flex:\s*1 1 140px/);
     expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-siga, \.med-siga \.k-parada\s*\{[^}]*align-items:\s*flex-start/);
   });
