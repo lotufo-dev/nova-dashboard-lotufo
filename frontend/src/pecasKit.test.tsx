@@ -53,7 +53,14 @@ describe("Janela", () => {
     const janela = screen.getByRole("dialog") as HTMLDialogElement;
     expect(janela.className).toContain("k-janela--presa");
     expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+    // o onCancel segura o Esc: o cancel sai cancelado e a <dialog> nem chega a fechar (nao e' o onClose que reabre)
+    const cancelado = vi.fn();
+    janela.addEventListener("cancel", ev => cancelado(ev.defaultPrevented));
+    const fechou = vi.spyOn(janela, "close");
     fireEvent.keyDown(janela, { key: "Escape" });
+    expect(cancelado).toHaveBeenCalledWith(true);
+    expect(fechou).not.toHaveBeenCalled();
+    fechou.mockRestore();
     expect(janela.hasAttribute("open")).toBe(true);
     janela.close();      // o segundo Esc do Chrome fecha sem cancel
     expect(janela.hasAttribute("open")).toBe(true);
@@ -102,8 +109,10 @@ describe("Janela", () => {
   });
 
   it("a Dica dentro da janela: o Esc esconde a dica e não fecha a janela", () => {
-    render(<Janela titulo="Com dica" aoFechar={vi.fn()}><Dica texto="desde 14/11"><button type="button">Parada</button></Dica></Janela>);
+    const aoFechar = vi.fn();
+    render(<Janela titulo="Com dica" aoFechar={aoFechar}><Dica texto="desde 14/11"><button type="button">Parada</button></Dica></Janela>);
     fireEvent.keyDown(screen.getByRole("button", { name: "Parada" }), { key: "Escape" });
+    expect(aoFechar).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog").hasAttribute("open")).toBe(true);
     expect(screen.getByRole("button", { name: "Parada" }).parentElement!.getAttribute("data-estado")).toBe("escondido");
   });
