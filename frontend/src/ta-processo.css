@@ -1,11 +1,12 @@
 /* Pagina do processo no SIGA (04/12/2026, prototipo aprovado processo/final-kit): so' o que kit.css nao tem e a tela
    precisa, com o prefixo processo-. Cor, letra, canto e tempo so' por var() do kit. */
 
-/* grade: o cartao Processo vem antes no codigo (e no celular), mas fica a' direita a partir de 1280 px, preso ao rolar. */
+/* grade: o cartao Processo vem antes no codigo (e no celular), mas fica a' direita a partir de 1280 px, preso ao rolar.
+   Com .k-grade--principal no seletor: o kit.css entra depois no pacote e, com o mesmo peso, venceria. */
 @media (min-width: 1280px) {
   .processo-grade { align-items: start; }
-  .processo-grade > .k-grade__principal { grid-column: 1 / span 8; grid-row: 1; }
-  .processo-grade > .processo-lado { grid-column: 9 / span 4; grid-row: 1; position: sticky; top: 100px; }
+  .k-grade--principal.processo-grade > .k-grade__principal { grid-column: 1 / span 8; grid-row: 1; }
+  .k-grade--principal.processo-grade > .processo-lado { grid-column: 9 / span 4; grid-row: 1; position: sticky; top: 100px; }
 }
 
 /* faixa "onde esta'": a cabeca do cartao e' o cartao inteiro (sem o vao de baixo) */
