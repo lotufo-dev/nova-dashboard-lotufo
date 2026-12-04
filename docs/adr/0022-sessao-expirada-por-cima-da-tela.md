@@ -20,7 +20,17 @@ Decidimos quatro coisas.
    (`setCsrf`) e a conferência em `/api/auth/eu` confirma a mesma pessoa.
 3. **Outra aba resolve pelo servidor.** Quando a aba volta ao foco com a janela aberta, ela pergunta `/api/auth/eu`: a
    mesma pessoa fecha a janela (com o CSRF da sessão nova); outra pessoa recarrega a página. Nada fica guardado no
-   navegador.
+   navegador. A aba que não tinha a janela aberta descobre a sessão nova no primeiro envio: o cookie já é o da sessão
+   nova, o token ainda é o velho, e o servidor responde 403 "CSRF token ausente ou inválido". `api.ts` trata esse 403
+   do mesmo jeito: pergunta `/api/auth/eu`, guarda o token novo se for a mesma pessoa e devolve "A sessão foi renovada
+   em outra aba: nada foi salvo. Repita a ação." (nada é reenviado sozinho); se for outra pessoa, recarrega.
+   **Outra pessoa recarrega no mesmo endereço, já com a sessão dela**, e não cai no Entrar vazio que o protótipo
+   desenha: o cookie do navegador é um só para as abas, então a sessão desta aba já é a da outra pessoa; mostrar o
+   Entrar vazio pediria a ela uma senha para uma sessão que já está aberta, e "Entrar com outra conta" derrubaria a
+   sessão dela na outra aba. Recarregar descarta a página de quem saiu (o rascunho dela não pode ser salvo na conta de
+   outra pessoa) e abre o mesmo endereço com o perfil de quem está logado, que é o que o servidor vai aceitar.
+   Um 401 que já estava no ar quando a pessoa entrou de novo não reabre a janela: cada pedido guarda a geração da
+   sessão em que saiu (soma a cada CSRF novo) e só avisa se ela não mudou.
 4. **"Entrar com outra conta" vai à tela Entrar no mesmo endereço**, sem recarregar: o App solta o usuário e mostra o
    Entrar; a página sai, e o rascunho, se havia, a janela já perguntou com a confirmação de hoje (`confirmarSaida`).
    Depois de entrar, o endereço continua valendo, como no link aberto sem sessão.
