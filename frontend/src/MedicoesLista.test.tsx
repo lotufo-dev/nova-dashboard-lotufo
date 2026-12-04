@@ -251,7 +251,7 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     const tabela = await abrir("/medicoes?competencia=2026-09;2026-08");
     expect(nomes(tabela)).toEqual(["041/2025 · Corredor Iota", "Rodovia Gama"]);
     const gatilho = screen.getByRole("button", { name: /Competência/ });
-    expect(texto(gatilho)).toBe("Competência2");
+    expect(texto(gatilho)).toBe("2 escolhidas2");
     fireEvent.click(gatilho);
     const painel = screen.getByRole("group", { name: "Competência" });
     expect(within(painel).getAllByRole("checkbox").map(c => texto(c.closest("label")))).toEqual(["nov/20261", "out/20266", "set/20261", "ago/20261"]);

@@ -88,7 +88,8 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
   foi lido; sem processo vivo, `sem_processo`. A LINHA DO FATURAMENTO parada ha' `DIAS_ANEXAR_NOTA` dias uteis ou mais
   ganha o ato "anexar_nota" (antes disso, nenhum: a vez e' do faturamento).
 - A MEDICAO COM BAIXA (`com_baixa`: so' a prevista, `SQL_COM_BAIXA`, a regra da frente 1b) nao entra na lista nem
-  nas concluidas, e a obra dela nao vira "nao iniciada" na competencia (`baixas_na`). A que seguiu depois volta a contar.
+  nas concluidas (a prevista nunca esta' em andamento), e a obra dela nao vira "nao iniciada" na competencia
+  (`baixas_na`). A que seguiu depois volta a contar.
 """
 import datetime
 
@@ -156,12 +157,12 @@ def paradas(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> 
     tempo parado de uma medicao: a da tela Medicoes (`fila`) e a do cartao do Resumo das medicoes
     (`resumo_medicoes.py`), para a mesma medicao nao sair critica numa tela e em andamento na outra. A medicao e o
     reajuste que a fila junta numa linha levam o mesmo `parada`. `obras` e' o de `medicoes._obras_com_contratante`,
-    para quem ja' o leu. A medicao com baixa fica de fora: no par, o marco e os dias sao so' os da que sobrou."""
+    para quem ja' o leu."""
     todas = diretoria._medicoes(conn)
     de = {m["id"]: m for m in todas}
     prazos = diretoria.prazos_do_orgao(todas, hoje)
     out: dict[int, dict] = {}
-    for x in em_andamento_sem_baixa(conn, hoje, obras):
+    for x in medicoes.linhas_em_andamento(conn, hoje, obras=obras):
         parada = _parada_da_linha(x, [de[i] for i in x["medicao_ids"]], hoje, prazos)
         out.update(dict.fromkeys(x["medicao_ids"], parada))
     return out
@@ -331,14 +332,6 @@ def baixas_na(conn) -> set[tuple[int, str]]:
     return {(cid, comp) for _, cid, comp in _baixadas(conn) if comp}
 
 
-def em_andamento_sem_baixa(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> list[dict]:
-    """As linhas de `medicoes.linhas_em_andamento` sem as medicoes com baixa: o par medicao + reajuste em que uma esta'
-    baixada vira a linha da outra, com o marco, os dias e o passo so' dela."""
-    baixadas = com_baixa(conn)
-    andamento = [m for m in medicoes.em_andamento(conn) if m["id"] not in baixadas]
-    return medicoes.linhas_em_andamento(conn, hoje, obras, andamento)
-
-
 def ultimas_competencias(conn, antes: str) -> dict[int, str]:
     """{obra: a competencia da ultima medicao (execucao ou projeto, enviada) antes de `antes`}: o "última em" da obra
     nao iniciada na Fila e no Mes. A obra sem nenhuma fica de fora ("sem medições")."""
@@ -412,7 +405,6 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
     passos_de = medicoes.passos_das_medicoes(conn)
     prazos = diretoria.prazos_do_orgao(todas, hoje)
     obras = medicoes._obras_com_contratante(conn)
-    baixadas = com_baixa(conn)
 
     def enviada_em(m: dict) -> datetime.date | None:
         if m["protocolo_em"]:
@@ -441,14 +433,11 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                 "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []
-    for x in em_andamento_sem_baixa(conn, hoje, obras):
+    for x in medicoes.linhas_em_andamento(conn, hoje, obras):
         n = x["passo"]["numero"]
         if not x["competencia"] or x["competencia"][:4] < diretoria.ANO_INICIAL or n >= PASSO_PAGAMENTO:
             continue
-        ms = [de[i] for i in x["medicao_ids"] if i not in baixadas]     # sai so' a baixada; a linha, se nao sobrar nada
-        if not ms:
-            continue
-        x = {**x, "medicao_ids": [m["id"] for m in ms]}
+        ms = [de[i] for i in x["medicao_ids"]]
         abertas.append(linha(ms, n, _parada_da_linha(x, ms, hoje, prazos)))
     # a linha do orgao leva o processo do SIGA (setor, dias sem movimentacao, sobrestado, lido em) ou `sem_processo`
     do_orgao = [x for x in abertas if x["com_quem"] == "orgao"]
@@ -477,7 +466,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
     # projeto, de numeracao propria, fica na dela)
     mes_de_hoje = hoje.isoformat()[:7]
     com_nota: dict[tuple, list[dict]] = {}
-    for m in sorted((m for m in todas if passo_de(m) >= PASSO_PAGAMENTO and m["id"] not in baixadas),
+    for m in sorted((m for m in todas if passo_de(m) >= PASSO_PAGAMENTO),
                     key=lambda m: (medicoes._ORDEM_TIPO.index(m["tipo"]), m["id"])):
         com_nota.setdefault((m["contrato_id"], m["numero"], m["tipo"] == "projeto"), []).append(m)
     concluidas = [x for x in (linha(ms, PASSO_PAGAMENTO, None) for ms in com_nota.values())

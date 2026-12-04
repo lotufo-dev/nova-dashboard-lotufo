@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
-  alternar, casaBusca, compAbrev, compCurta, competenciasDe, compSoma, contagemPorContratante, contratantesDe, filtrar,
+  casaBusca, compAbrev, compCurta, competenciasDe, compSoma, contagemPorContratante, contratantesDe, filtrar,
   filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
   type ListaMedicoes, type Mes,
 } from "./listaMedicoes";
@@ -15,6 +15,7 @@ import {
   TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
 import { Abas, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Vazio } from "./pecasKit";
+import { Procura as ProcuraKit, Seletor } from "./pecasKitCampos";
 import { trocarBusca, type AbaMedicoes, type Busca, type Ir, type Rota } from "./rota";
 import { fmtDiaNoAno, mesAtualLocal } from "./tempo";
 import "./medicoesLista.css";
@@ -128,48 +129,6 @@ function LinhaConcluida({ l, hoje, ir }: { l: LinhaDaLista; hoje: string; ir: Ir
   );
 }
 
-/** O menu Competência da Fila: varias escolhas, com a quantidade de linhas de cada competencia. Esc e o clique fora
- *  fecham; o Esc devolve o foco ao gatilho. */
-function SeletorCompetencia({ opcoes, marcadas, aoMudar }: { opcoes: [string, number][]; marcadas: string[]; aoMudar: (c: string[]) => void }) {
-  const [aberto, setAberto] = useState(false);
-  const raiz = useRef<HTMLDivElement>(null);
-  const gatilho = useRef<HTMLButtonElement>(null);
-  const id = useId();
-  useEffect(() => {
-    if (!aberto) return;
-    const fora = (ev: MouseEvent) => { if (!raiz.current?.contains(ev.target as Node)) setAberto(false); };
-    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setAberto(false); gatilho.current?.focus(); } };
-    document.addEventListener("mousedown", fora);
-    document.addEventListener("keydown", tecla);
-    return () => { document.removeEventListener("mousedown", fora); document.removeEventListener("keydown", tecla); };
-  }, [aberto]);
-  return (
-    <div className="k-seletor med-seletor-comp" ref={raiz}>
-      <button ref={gatilho} type="button" className="k-seletor__gatilho" aria-haspopup="true" aria-expanded={aberto} aria-controls={`${id}-painel`}
-        onClick={() => setAberto(a => !a)}>
-        <IconeKit nome="calendario" className="k-seletor__icone" />
-        <span className="k-seletor__rotulo">Competência</span>
-        {marcadas.length > 0 && <span className="k-contador k-contador--ativo">{marcadas.length}</span>}
-        <IconeKit nome="baixo" className="k-seletor__seta" />
-      </button>
-      <div className="k-lista-solta" id={`${id}-painel`} role="group" aria-label="Competência" hidden={!aberto}>
-        <p className="k-lista-solta__titulo">Competência</p>
-        {opcoes.map(([c, n]) => (
-          <label key={c} className="k-lista-solta__item">
-            <input className="k-marcar__caixa" type="checkbox" checked={marcadas.includes(c)}
-              onChange={ev => aoMudar(alternar(marcadas, c, ev.target.checked).sort((a, b) => b.localeCompare(a)))} />
-            <span className="k-lista-solta__texto">{compCurta(c)}</span>
-            <span className="k-contador">{n}</span>
-          </label>
-        ))}
-        <div className="k-seletor__pe">
-          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={() => { aoMudar([]); setAberto(false); }}>Limpar</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function CabecaDaTabela() {
   return (
     <thead className="k-tabela__cabeca">
@@ -203,8 +162,12 @@ function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca
       <div className="k-cartao__titulos">{chips}</div>
       <div className="k-cartao__acoes k-cartao__acoes--esticar med-controles">
         <Procura valor={f.busca} aoMudar={v => trocarBusca({ busca: v })} />
-        <SeletorCompetencia opcoes={dados ? competenciasDe(dados, f.competencias) : []} marcadas={f.competencias}
-          aoMudar={c => trocarBusca({ competencia: paraBusca(c) })} />
+        <div className="med-seletor-comp">
+          <Seletor rotulo="Competência" espera="Competência" multiplo icone="calendario"
+            opcoes={(dados ? competenciasDe(dados, f.competencias) : []).map(([c, n]) => ({ valor: c, texto: compCurta(c), contagem: n }))}
+            valor={f.competencias}
+            aoMudar={v => trocarBusca({ competencia: paraBusca([...(v as string[])].sort((a, b) => b.localeCompare(a))) })} />
+        </div>
       </div>
     </header>
   );
@@ -331,12 +294,8 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
       </>}>
       <div className="k-campo">
         <label className="k-campo__rotulo" htmlFor="med-janela-busca">Obra</label>
-        <label className="k-procura k-procura--largo">
-          <span className="k-procura__lupa"><IconeKit nome="lupa" /></span>
-          <input className="k-procura__campo" id="med-janela-busca" type="search" placeholder="Nome ou nº da obra…" value={q}
-            autoComplete="off" data-foco-inicial onChange={ev => setQ(ev.target.value)} />
-          {q && <button type="button" className="k-procura__limpar" aria-label="Limpar a busca" onClick={() => setQ("")}><IconeKit nome="x" className="k-icone--16" /></button>}
-        </label>
+        {/* a busca e' o primeiro controle da janela: a Janela poe o foco nela ao abrir */}
+        <ProcuraKit id="med-janela-busca" rotulo="Obra" espera="Nome ou nº da obra…" largo valor={q} aoMudar={setQ} />
         {erro && !dados && <Falha variante="compacta" aoTentar={tentar} tentando={lendo}>Não foi possível ler as obras: {erro}</Falha>}
         {!dados && !erro && <p className="k-apoio" role="status">Carregando as obras…</p>}
         {dados && (

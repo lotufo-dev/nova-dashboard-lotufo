@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  alternar, casaBusca, compLonga, compSoma, compTitulo, competenciasDe, contagemPorContratante, contratantesDe, diasUteis, etapaDaBusca,
+  casaBusca, compLonga, compSoma, compTitulo, competenciasDe, contagemPorContratante, contratantesDe, diasUteis, etapaDaBusca,
   filtrar, filtrosDaBusca, paraBusca, ROTULO_DO_ATO, semAcento, type Filtros, type LinhaDaLista,
 } from "./listaMedicoes";
 
@@ -51,9 +51,6 @@ describe("listaMedicoes (#925)", () => {
       .toEqual({ busca: "ponte", competencias: ["2026-10"], contratante: "SINFRA" });
     expect(paraBusca([])).toBeNull();
     expect(paraBusca(["2026-10", "2026-09"])).toBe("2026-10;2026-09");
-    expect(alternar(["a"], "b", true)).toEqual(["a", "b"]);
-    expect(alternar(["a", "b"], "a", false)).toEqual(["b"]);
-    expect(alternar(["a"], "a", true)).toEqual(["a"]);
   });
 
   it("a etapa do Mês no endereço é a palavra sem acento; a desconhecida não filtra", () => {

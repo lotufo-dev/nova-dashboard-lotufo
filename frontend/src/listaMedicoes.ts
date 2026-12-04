@@ -207,9 +207,5 @@ export function filtrosDaBusca(busca: Busca): Filtros {
 /** O valor de um filtro de varias escolhas para a busca do endereco; vazio vira nulo (sai da URL). */
 export const paraBusca = (escolhas: string[]) => (escolhas.length ? escolhas.join(SEPARADOR) : null);
 
-/** Marca ou desmarca uma escolha, sem repetir. */
-export const alternar = <T extends string>(lista: T[], item: T, marcado: boolean): T[] =>
-  marcado ? [...new Set([...lista, item])] : lista.filter(x => x !== item);
-
 /** "hoje", "1 dia útil", "6 dias úteis". */
 export const diasUteis = (n: number) => (n === 0 ? "hoje" : `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`);
