@@ -1137,19 +1137,44 @@ def test_desfazer_o_envio_deixa_o_eml_que_outra_medicao_cita(api):
     assert arquivos.caminho_seguro(rel).exists()
 
 
+def test_desfazer_o_envio_deixa_o_eml_que_o_envio_dos_assinados_cita(api):
+    # o envio por fora dos assinados (`assinados_envio`) grava o .eml na mesma pasta, pelo mesmo sha: a linha dele
+    # tambem guarda o arquivo
+    from app import arquivos
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora_com_eml(cl, mid).status_code == 201
+    [rel] = _evidencias_de(mid)
+    c = db.get_conn()
+    try:
+        c.execute("INSERT INTO medicao_assinados_envios (medicao_id, origem, assinado_em, arquivo, sha256, nome, eml) "
+                  "VALUES (?, 'externo', '2026-08-04', 'assinados/x.pdf', 'x', 'x.pdf', ?)", (mid, rel))
+        c.commit()
+    finally:
+        c.close()
+    assert _desfazer(cl, mid).status_code == 200
+    assert _evidencias_de(mid) == [] and arquivos.caminho_seguro(rel).exists()
+
+
 def test_desfazer_recebe_o_id_do_envio_e_recusa_outro(api):
+    # dois envios reais (o da 1a versao e o da revisao): o Desfazer da tela do primeiro chega depois do segundo e recusa
     cl, cid, _ = api
     mid = _planilha(cl, cid)
     r = _fora(cl, mid)
     assert r.status_code == 201
-    envio = r.json()["envio_auditoria_id"]
-    assert _linha("SELECT acao FROM audit_log WHERE id=?", envio)["acao"] == medicao_planilhas.ENVIO
-    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={"envio_auditoria_id": envio + 999})
+    primeiro = r.json()["envio_auditoria_id"]
+    assert _linha("SELECT acao FROM audit_log WHERE id=?", primeiro)["acao"] == medicao_planilhas.ENVIO
+    _revisar(cl, mid, "12.000,00")
+    r = _fora(cl, mid)
+    assert r.status_code == 201, r.text
+    segundo = r.json()["envio_auditoria_id"]
+    assert segundo > primeiro
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={"envio_auditoria_id": primeiro})
     assert r.status_code == 409 and "Outro envio da planilha/carta" in r.json()["detail"]
-    assert _medicao(cl, mid)["estado"] == "planilha_enviada"
-    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={"envio_auditoria_id": envio})
+    assert _acoes(mid).count(medicao_planilhas.ENVIO_DESFEITO) == 0
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={"envio_auditoria_id": segundo})
     assert r.status_code == 200, r.text
-    assert _medicao(cl, mid)["estado"] == "planilha_gerada"
+    assert _acoes(mid).count(medicao_planilhas.ENVIO_DESFEITO) == 1
 
 
 def test_dois_desfazer_simultaneos_dao_um_200_e_um_409(api):

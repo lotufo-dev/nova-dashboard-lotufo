@@ -742,7 +742,10 @@ def _remover_eml_sem_registro(conn, rel: str) -> None:
         if proprio:
             conn.execute("BEGIN IMMEDIATE")
         try:
-            if not conn.execute("SELECT 1 FROM medicao_documentos WHERE arquivo=? LIMIT 1", (rel,)).fetchone():
+            # quem cita o .eml de `evidencias`: a evidencia da medicao e o envio por fora dos assinados
+            # (`assinados_envio`, coluna `eml`), que grava na mesma pasta pelo mesmo sha
+            if not conn.execute("SELECT 1 FROM medicao_documentos WHERE arquivo=? UNION ALL "
+                                "SELECT 1 FROM medicao_assinados_envios WHERE eml=? LIMIT 1", (rel, rel)).fetchone():
                 arquivos.caminho_seguro(rel).unlink(missing_ok=True)
         finally:
             if proprio:
