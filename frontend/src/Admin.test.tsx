@@ -125,6 +125,13 @@ describe("Administração > Monitoramento", () => {
     expect(chamadas("/api/admin/monitoramento").length).toBe(antes + 1);
   });
 
+  it("o backup que nunca rodou não diz \"desde —\"", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ backup: { nivel: "falha", estado: "atrasado", selo: "Falha", tom: "ruim", banco: null } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText(/^Nenhum snapshot feito neste servidor\. Confira a tarefa/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/desde —/);
+  });
+
   it("tudo em dia: a faixa diz isso, sem contagem na aba", async () => {
     servir();
     abrir("monitoramento");
@@ -185,10 +192,19 @@ describe("Administração > Conferência com o RM", () => {
     expect(new URLSearchParams(window.location.search).get("grupo")).toBe("vinculos");
   });
 
-  it("tudo zerado: a frase de que não há diferença", async () => {
-    servir();
+  it("tudo zerado: a frase de que não há diferença, com a última sincronização", async () => {
+    servir({ "/api/admin/conferencia": conferencia({ rm: servico("rm", { ultima_boa_em: AGORA }) }) });
     abrir("conferencia");
     expect(await screen.findByText("Nenhuma diferença com o RM.")).toBeTruthy();
+    expect(screen.getByText(/Todos os grupos estão zerados\. Última sincronização:/)).toBeTruthy();
+  });
+
+  it("sem nenhuma sincronização, não afirma que não há diferença", async () => {
+    servir();
+    abrir("conferencia");
+    expect(await screen.findByText("Nada a conferir ainda.")).toBeTruthy();
+    expect(screen.queryByText("Nenhuma diferença com o RM.")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/sincronização: —/);
   });
 
   it("Arquivar a fila antiga pede confirmação e só então arquiva", async () => {

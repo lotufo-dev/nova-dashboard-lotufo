@@ -239,8 +239,8 @@ function CartaoBackup({ s, m }: { s: Servico; m: Monitoramento }) {
     <Pares itens={[["Banco de dados", hoje(s.banco), falha && (s.atrasado || !s.erro_arquivos) ? "ruim" : undefined],
                    ["Arquivos", hoje(s.arquivos), falha && s.erro_arquivos ? "ruim" : undefined], ["Guardadas", guardadas]]} />
     {falha && <Aviso tom="ruim" linha>{s.erro
-      ? `Falha ${s.erro_em ? `em ${hoje(s.erro_em)} ` : ""}(${s.erro}). Último snapshot válido: ${hoje(s.banco)}. Confira a tarefa do servidor e a pasta de backups.`
-      : `Sem snapshot desde ${hoje(s.banco)}. Confira a tarefa do servidor e a pasta de backups.`}</Aviso>}</>}
+      ? `Falha ${s.erro_em ? `em ${hoje(s.erro_em)} ` : ""}(${s.erro}). ${s.banco ? `Último snapshot válido: ${hoje(s.banco)}. ` : ""}Confira a tarefa do servidor e a pasta de backups.`
+      : `${s.banco ? `Sem snapshot desde ${hoje(s.banco)}.` : "Nenhum snapshot feito neste servidor."} Confira a tarefa do servidor e a pasta de backups.`}</Aviso>}</>}
     pe={<PeCartao esquerda={<Nota>{nota}</Nota>} />} />;
 }
 

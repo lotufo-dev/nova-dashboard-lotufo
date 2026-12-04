@@ -116,10 +116,11 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   const cob = rodadas.reduce((s, e) => s + (e.certidoes ?? 0), 0);
   const intervalo = dados ? (dados.desde ? `${diaCurto(dados.desde)} a ${diaCurto(dados.ate)}` : `até ${diaCurto(dados.ate)}`) : "";
 
-  const sel = (k: string, rotulo: string, valor: string, opcoes: ReactNode, cls?: string, suf = "") => (
-    <div className={`k-campo${cls ? ` ${cls}` : ""}`}>
-      <label className="k-campo__rotulo" htmlFor={`${id}-${k}${suf}`}>{rotulo}</label>
-      <div className="k-campo__controle"><select className="k-campo__entrada" id={`${id}-${k}${suf}`} value={valor} onChange={ev => mudar(k, ev.target.value)}>{opcoes}</select></div>
+  // como no prototipo: o rotulo fica visivel so' no painel do Filtrar; nos outros, a primeira opcao ja' diz o que e'
+  const sel = (k: string, rotulo: string, valor: string, opcoes: ReactNode, cls?: string, suf = "", visivel = false) => (
+    <div className={`k-campo k-campo--lista${cls ? ` ${cls}` : ""}`}>
+      <label className={`k-campo__rotulo${visivel ? "" : " k-so-leitor"}`} htmlFor={`${id}-${k}${suf}`}>{rotulo}</label>
+      <div className="k-campo__controle"><select className="k-campo__entrada" id={`${id}-${k}${suf}`} value={valor} onChange={ev => mudar(k, ev.target.value)}>{opcoes}</select><IconeKit nome="baixo" className="k-campo__icone" /></div>
     </div>
   );
   const opTipo = <><option value="">{`Todos os tipos (${nTipo()})`}</option>{tiposVis.map(t => <option key={t.id} value={t.id}>{`${t.nome} (${nTipo(t.id)})`}</option>)}</>;
@@ -237,7 +238,7 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
                 <div className="k-filtros__painel k-filtros__painel--esquerda" id={`${id}-painel`} role="dialog" aria-label="Filtros" hidden={!painel}>
                   <div className="k-filtros__topo"><span className="k-titulo-bloco">Filtros</span>
                     <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label="Fechar" onClick={() => setPainel(false)}><IconeKit nome="x" /></button></div>
-                  <div className="k-pilha k-pilha--3">{sel("meio", "Meio", f.meio ?? "", opMeio, undefined, "-cc")}{sel("conta", "Conta", f.conta ?? "", opConta, undefined, "-cc")}{sel("periodo", "Período", periodo, opPeriodo, undefined, "-cc")}</div>
+                  <div className="k-pilha k-pilha--3">{sel("meio", "Meio", f.meio ?? "", opMeio, undefined, "-cc", true)}{sel("conta", "Conta", f.conta ?? "", opConta, undefined, "-cc", true)}{sel("periodo", "Período", periodo, opPeriodo, undefined, "-cc", true)}</div>
                   <div className="k-filtros__pe"><button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" disabled={!filtrou && periodo === "30"} onClick={limpar}>Limpar filtros</button></div>
                 </div>
               </div>

@@ -7,6 +7,7 @@ import {
 } from "./administracao";
 import { FalhaDaAba, Fraco, LinhasEsqueleto, MedicaoLink, ObraCelula, RodapeTabela, SeloP, Sub, Traco } from "./adminPecas";
 import { brl } from "./formato";
+import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { tituloMedicao } from "./medicao";
 import { useMensagem } from "./mensagemFlutuante";
@@ -156,9 +157,8 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
   const obras = [...obrasMap.entries()].sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
 
   const rm = c.rm;
-  const ultima = rm.ultima_boa_em ? diaHora(rm.ultima_boa_em) : "—";
   const sinc = (
-    <>Última sincronização: {ultima}
+    <>{rm.ultima_boa_em ? `Última sincronização: ${diaHora(rm.ultima_boa_em)}` : "Nenhuma sincronização com o RM ainda"}
       {(rm.nivel === "falha") && <> <SeloP tom="ruim">{rm.selo}</SeloP> <Link className="k-link" para={{ tela: "admin" }} secao="rm" ir={ir}>Ver no Monitoramento</Link></>}</>
   );
   const escolher = (id: GrupoConf) => trocarBusca({ grupo: id });
@@ -223,7 +223,10 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
   const cols = COLUNAS[g];
   let corpo: ReactNode;
   if (zerada && anteriores.length === 0) {
-    corpo = <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhuma diferença com o RM.</h3><p className="k-vazio__texto">Todos os grupos estão zerados. {sinc}.</p></div>;
+    // sem nenhuma sincronizacao, "nenhuma diferenca" afirmaria o que ninguem conferiu
+    corpo = rm.ultima_boa_em
+      ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhuma diferença com o RM.</h3><p className="k-vazio__texto">Todos os grupos estão zerados. {sinc}.</p></div>
+      : <div className="k-vazio"><h3 className="k-titulo-bloco">Nada a conferir ainda.</h3><p className="k-vazio__texto">Nenhuma sincronização com o RM ainda: os grupos se enchem a partir da primeira.</p></div>;
   } else if (!linhas.length) {
     corpo = <div className="k-vazio"><h3 className="k-titulo-bloco">{obra !== null ? "Nenhuma linha neste grupo para esta obra." : "Nenhuma linha neste grupo."}</h3>
       {obra !== null && <><p className="k-vazio__texto">{obrasMap.get(obra) ?? ""}</p>
@@ -268,22 +271,22 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
       <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="ad-tconf">
         <div className="k-cartao__cabeca">
           <div className="k-cartao__titulos"><h2 className="k-titulo-cartao" id="ad-tconf">Conferência com o RM</h2><p className="k-apoio">{sinc}</p></div>
-          <div className="k-cartao__acoes">
-            <div className="k-campo ad-filtro--obra">
+          <div className="k-cartao__acoes k-cartao__acoes--esticar">
+            <div className="k-campo k-campo--lista ad-filtro--obra">
               <label className="k-campo__rotulo k-so-leitor" htmlFor={idSelObra}>Obra</label>
               <div className="k-campo__controle"><select className="k-campo__entrada" id={idSelObra} value={obra ?? ""}
                 onChange={ev => trocarBusca({ obra: ev.target.value || null })}>
                 <option value="">Todas as obras</option>
                 {obras.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
-              </select></div>
+              </select><IconeKit nome="baixo" className="k-campo__icone" /></div>
             </div>
           </div>
           <div className="k-cartao__linha k-filtros__estreito ad-estreito">
-            <div className="k-campo">
-              <label className="k-campo__rotulo" htmlFor={idSelGrupo}>Grupo</label>
+            <div className="k-campo k-campo--lista">
+              <label className="k-campo__rotulo k-so-leitor" htmlFor={idSelGrupo}>Grupo</label>
               <div className="k-campo__controle"><select className="k-campo__entrada" id={idSelGrupo} value={g} onChange={ev => escolher(ev.target.value as GrupoConf)}>
                 {grupos.map(x => <option key={x.id} value={x.id}>{`${x.nome} (${n(x.id)})`}</option>)}
-              </select></div>
+              </select><IconeKit nome="baixo" className="k-campo__icone" /></div>
             </div>
           </div>
           {!zerada && <div className="k-cartao__linha k-filtros__resumo"><span><strong className="k-texto--forte">{info.nome}</strong> · {info.desc}</span></div>}

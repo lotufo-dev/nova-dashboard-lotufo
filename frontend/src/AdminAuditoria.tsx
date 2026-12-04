@@ -124,9 +124,9 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   }
 
   const campoSel = (k: "acao" | "pessoa", rotulo: string, opcoes: ReactNode) => (
-    <div className="k-campo">
+    <div className="k-campo k-campo--lista">
       <label className="k-campo__rotulo" htmlFor={`${id}-${k}`}>{rotulo}</label>
-      <div className="k-campo__controle"><select className="k-campo__entrada" id={`${id}-${k}`} value={filtros[k]} onChange={ev => mudar(k, ev.target.value)}>{opcoes}</select></div>
+      <div className="k-campo__controle"><select className="k-campo__entrada" id={`${id}-${k}`} value={filtros[k]} onChange={ev => mudar(k, ev.target.value)}>{opcoes}</select><IconeKit nome="baixo" className="k-campo__icone" /></div>
     </div>
   );
   const campoData = (k: "de" | "ate", rotulo: string) => (
