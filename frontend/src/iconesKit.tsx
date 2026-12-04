@@ -37,6 +37,16 @@ const DESENHOS = {
   mais: <path d="M12 11a1 1 0 100 2 1 1 0 000-2z M19 11a1 1 0 100 2 1 1 0 000-2z M5 11a1 1 0 100 2 1 1 0 000-2z" />,
   lapis: <path d="M4 20h4L19 9l-4-4L4 16z M14 6l4 4" />,
   repetir: <path d="M4 12a8 8 0 0113.7-5.6L20 9 M20 4v5h-5 M20 12a8 8 0 01-13.7 5.6L4 15 M4 20v-5h5" />,
+  // pagina da medicao (prototipo aprovado de 03/12/2026): os tracos dos passos, dos envios e da Linha do tempo
+  subir: <><path d="M12 16V4M7 9l5-5 5 5" /><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></>,
+  correio: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>,
+  enviar: <><path d="M21 3L10 14" /><path d="M21 3l-7 18-4-7-7-4z" /></>,
+  dinheiro: <><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /></>,
+  nota: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6" /></>,
+  espelho: <><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h4" /></>,
+  planilha: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M9 4v16" /></>,
+  documento: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>,
+  semrede: <><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10.5 10.5 0 0 1 14 0M8.5 15.5a5.5 5.5 0 0 1 7 0" /><path d="M12 19v.01" /><path d="M3 3l18 18" /></>,
   // o Financeiro (04/12/2026): a seta da variacao (sobe, desce) e a flecha do "Ver as notas"
   sobe: <path d="M12 19V5M6 11l6-6 6 6" />,
   desce: <path d="M12 5v14M6 13l6 6 6-6" />,

@@ -1,32 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
-import { AceiteDiferenca, FormBoletim } from "./Boletim";
-import { brl } from "./formato";
-import type { Agir } from "./MedicaoAtos";
+import { boletimVigente, CaixaBoletim, JanelaAceiteDiferenca, LinhaBoletim, LinhaDiferenca, precisaAceite, useAgirLocal } from "./Boletim";
+import CampoValor from "./CampoValor";
+import { digitosParaBrl, fmtTamanho } from "./formato";
+import { IconeKit } from "./iconesKit";
+import { Link } from "./Link";
+import { diasUteis } from "./listaMedicoes";
+import { EXCECOES } from "./medicao";
+import { JanelaAncoras } from "./MedicaoJanelas";
+import {
+  Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, Nota, Pares, Recusa, Rodape,
+  Soltar, Tirar, Traco, type Par,
+} from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
+import { useMensagem } from "./mensagemFlutuante";
+import { Contador, Falha, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
-import { type DetalhePlanilha, NumeroSiga, Revisao } from "./PlanilhaCarta";
+import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
 import { EVENTO_RESPOSTAS_LIDAS, type RespostaOrgao } from "./respostasOrgao";
 import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
-import "./passos.css";
-import { IconeTa } from "./iconesTa";
-import { Link } from "./Link";
-import { diasUteis } from "./listaMedicoes";
-import { SeloTa } from "./pecasTa";
-import Falha from "./Falha";
 
-// Issue #508, passo 2 da pagina da obra (aprovado em 06/11/2026): "com o orgao ha N dias uteis", a data do envio, o
-// processo SIGA, "onde esta' o processo" (setor atual e ultimas movimentacoes, da tela SIGA) e a resposta do orgao:
-// aprovou (o boletim, com valor e data, leva ao passo 3) ou pediu revisao (nova versao da planilha, que volta ao
-// passo 1 para ser enviada).
-
-/** "Com o órgão há N dias úteis" (o servidor conta: o dia do envio entra, hoje nao). */
-export function frasePrazo(dias: number | null | undefined): string {
-  if (dias === null || dias === undefined) return "Com o órgão";
-  if (dias < 1) return "Com o órgão há menos de 1 dia útil";
-  return dias === 1 ? "Com o órgão há 1 dia útil" : `Com o órgão há ${dias} dias úteis`;
-}
+// Passo 2, "Análise do órgão", da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js,
+// pAnalise e blocoProcesso). Na vez: os fatos do envio (enviada em, oficio, versao), a localizacao do processo no SIGA
+// (#508/#668: o processo ligado a' medicao, ou o campo unico "Processo ou link do SIGA"), a caixa "Boletim" (Boletim.tsx;
+// a revisao troca a caixa pela "Solicitação de revisão", #553) e as respostas do orgao por e-mail (#644/#667); o pe'
+// "Preparar PDF para assinatura" (as ancoras do DocuSign, em toda obra). Feito (aberto depois): "Feito em", o boletim
+// registrado, a diferenca e o processo em leitura. Diretoria: tudo em leitura, sem formulario.
 
 /** O processo do SIGA desta medicao: o ligado a ela (o do nº da planilha, se houver), senao o avulso (sem medicao)
  *  com o mesmo nº. O ligado a outra medicao nunca aparece aqui. */
@@ -36,63 +36,245 @@ export function processoDa(processos: ProcessoSiga[], medicaoId: number, numero:
     ?? (numero ? processos.find(p => p.medicao_id === null && p.numero === numero) ?? null : null);
 }
 
-type Resposta = "aprovou" | "revisao" | null;
+const dia = (iso: string | null | undefined) => (iso ? fmtDataPura(iso.slice(0, 10)) : "—");
+const ehLink = (t: string) => /^https?:\/\//i.test(t);
 
-/** Issue #668: o link de acompanhamento que o orgao manda poe o processo da medicao em acompanhamento (o nº sozinho
- *  nao cria processo: o robo so' abre o que tem o codigo do link). O erro do servidor (link invalido, codigo ligado a
- *  outra medicao) fica no campo. */
-function LinkSiga({ medicaoId, aoGravar }: { medicaoId: number; aoGravar: () => void }) {
-  const [aberto, setAberto] = useState(false);
-  const [link, setLink] = useState("");
+/** O campo unico "Processo ou link do SIGA": o link de acompanhamento vai para POST /api/siga/medicoes/{id}/link (#668:
+ *  poe o processo em acompanhamento); o nº, para POST /api/medicoes/{id}/planilhas/numero-siga. O erro fica no campo. */
+function CampoProcesso({ medicaoId, inicial, aoSalvar }: { medicaoId: number; inicial: string; aoSalvar: () => void }) {
+  const id = useId();
+  const mostrar = useMensagem();
+  const [valor, setValor] = useState(inicial);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
-  async function gravar(ev: React.FormEvent) {
-    ev.preventDefault();
-    setOcupado(true); setErro("");
+  const [tentou, setTentou] = useState(false);
+  const falta = tentou && !valor.trim() ? "Informe o nº do processo ou o link do SIGA." : undefined;
+  async function salvar() {
+    setTentou(true); setErro("");
+    const t = valor.trim();
+    if (!t) { document.getElementById(id)?.focus(); return; }
+    setOcupado(true);
     try {
-      await api(`/api/siga/medicoes/${medicaoId}/link`, { method: "POST", body: JSON.stringify({ link: link.trim() }) });
-      setAberto(false); setLink("");
-      aoGravar();
+      if (ehLink(t)) await api(`/api/siga/medicoes/${medicaoId}/link`, { method: "POST", body: JSON.stringify({ link: t }) });
+      else await api(`/api/medicoes/${medicaoId}/planilhas/numero-siga`, { method: "POST", body: JSON.stringify({ numero: t }) });
+      mostrar({ titulo: "Processo salvo." });
+      aoSalvar();
     } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
   }
-  if (!aberto) {
-    return <p><button type="button" className="btn btn--pequeno" onClick={() => setAberto(true)}>Colar o link de acompanhamento</button></p>;
-  }
-  const idErro = `link-siga-erro-${medicaoId}`;
+  const mensagem = falta ?? (erro || undefined);
   return (
-    <div className="pilha">
-      <form className="form-inline" onSubmit={gravar} aria-label="Link de acompanhamento">
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor={`link-siga-${medicaoId}`}>Link de acompanhamento</label>
-          <input id={`link-siga-${medicaoId}`} name="link_siga_processo" autoComplete="off" spellCheck={false} required
-            className="entrada--larga" maxLength={500} placeholder="Cole o link que o órgão mandou…" value={link} aria-invalid={erro ? true : undefined}
-            aria-describedby={erro ? idErro : undefined} onChange={e => { setLink(e.target.value); setErro(""); }} />
-        </div>
-        <button type="submit" className="btn" disabled={ocupado || !link.trim()}>{ocupado ? "Gravando…" : "Gravar"}</button>
-        <button type="button" className="btn" onClick={() => { setAberto(false); setLink(""); setErro(""); }}>Voltar</button>
-      </form>
-      {erro && <Falha id={idErro}>{erro}</Falha>}
-    </div>
+    <form className="k-pilha k-pilha--3" noValidate aria-label="Processo do SIGA" onSubmit={ev => { ev.preventDefault(); void salvar(); }}>
+      <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
+        <Campo rotulo="Processo ou link do SIGA" id={id} erro={mensagem}>
+          <input id={id} name="processo_siga" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={500}
+            placeholder="nº do processo ou https://…" value={valor} aria-invalid={mensagem ? true : undefined}
+            aria-describedby={mensagem ? `${id}-erro` : undefined} onChange={ev => { setValor(ev.target.value); setErro(""); }} />
+        </Campo>
+        <Botao type="submit" ocupado={ocupado}>Salvar</Botao>
+      </div>
+    </form>
   );
 }
 
-/** `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga e espera o detalhe novo (gate Sol, PR
- *  #553): ate' la' nem outra revisao nem o espelho sem o boletim se oferecem. */
-export default function PassoAnalise({ m, planilha, podeEditar, salvando, agir, aoMudarSiga, aoRevisar }: {
-  m: Medicao; planilha: DetalhePlanilha | null; podeEditar: boolean; salvando: boolean; agir: Agir;
-  aoMudarSiga: () => void; aoRevisar?: () => void;
+/** "Localização do processo": os pares do processo lido do SIGA, "Abrir no SIGA" e "Ver as movimentações"; sem processo
+ *  ligado (e quem edita), o campo "Processo ou link do SIGA". A falha da leitura do SIGA tem "Tentar novamente". */
+function BlocoProcesso({ medicaoId, siga, falhou, tentando, numero, podeLigar, aoTentar, aoSalvar }: {
+  medicaoId: number; siga: PainelSiga | null; falhou: boolean; tentando: boolean; numero: string | null;
+  /** quem edita, no passo da vez: oferece o campo quando falta o processo ligado a' medicao */
+  podeLigar: boolean; aoTentar: () => void; aoSalvar: () => void;
+}) {
+  if (falhou) {
+    return (
+      <Bloco titulo="Localização do processo">
+        <Falha aoTentar={aoTentar} tentando={tentando}>Não foi possível ler o SIGA agora.</Falha>
+      </Bloco>
+    );
+  }
+  if (!siga) return null;
+  const proc = processoDa(siga.processos ?? [], medicaoId, numero);
+  // o avulso de mesmo nº (sem medicao) aparece, mas o link ainda pode ligar o processo a' medicao (#668)
+  const ligar = podeLigar && proc?.medicao_id !== medicaoId;
+  if (!proc) {
+    if (!ligar) return numero ? <Bloco titulo="Localização do processo"><Pares itens={[["Nº do SIGA", numero]]} /></Bloco> : null;
+    return (
+      <Bloco titulo="Localização do processo" sub="Nenhum processo vinculado a esta medição">
+        <CampoProcesso medicaoId={medicaoId} inicial={numero ?? ""} aoSalvar={aoSalvar} />
+      </Bloco>
+    );
+  }
+  const n = proc.numero ?? proc.codigo ?? `Processo ${proc.id}`;
+  const historico = { para: { tela: "siga" as const }, busca: { processo: String(proc.id) } };
+  const itens: Par[] = [
+    ["Processo", <Link key="p" {...historico} className="k-link">{n}</Link>],
+    ["Setor atual", proc.setor || <Traco />],
+    ["Pessoa no órgão", proc.com_quem || <Traco />],
+    ["No setor desde", proc.desde ? `${dia(proc.desde)}${proc.dias_uteis !== null && proc.dias_uteis !== undefined ? ` · ${diasUteis(proc.dias_uteis)}` : ""}` : <Traco />],
+  ];
+  if (proc.ultima) itens.push(["Última movimentação", `${dia(proc.ultima.data)}: ${proc.ultima.evento || proc.ultima.tipo}`, true]);
+  return (
+    <Bloco titulo="Localização do processo" sub={siga.lido_em ? `Lido do SIGA às ${fmtHora(siga.lido_em)}` : undefined}>
+      <Pares itens={itens} />
+      {(proc.link || proc.movimentacoes.length > 0) && (
+        <div className="k-botao-lista">
+          {proc.link && (
+            <a className="k-botao k-botao--contorno k-botao--pequeno" href={proc.link} target="_blank" rel="noreferrer">
+              <IconeKit nome="externo" />Abrir no SIGA</a>
+          )}
+          {proc.movimentacoes.length > 0 && <Link {...historico} className="k-link">Ver as movimentações</Link>}
+        </div>
+      )}
+      {ligar && <CampoProcesso medicaoId={medicaoId} inicial={proc.link ?? ""} aoSalvar={aoSalvar} />}
+    </Bloco>
+  );
+}
+
+/** As respostas do orgao lidas da conversa do e-mail enviado (#644), no desenho da mensagem do kit; a que trouxe o
+ *  link de acompanhamento (#667) leva o selo "Protocolo do SIGA" e o processo dela. Os anexos so' tem o nome (o
+ *  servidor nao guarda o arquivo). */
+function Respostas({ respostas, siga }: { respostas: RespostaOrgao[]; siga: PainelSiga | null }) {
+  if (respostas.length === 0) return null;
+  return (
+    <Bloco titulo="Respostas do órgão por e-mail" lado={<Contador tom="info">{respostas.length}</Contador>}>
+      <ol className="k-pilha k-pilha--3" aria-label="Respostas do órgão por e-mail">
+        {respostas.map(r => {
+          const protocolo = r.siga_processo_id ? siga?.processos?.find(p => p.id === r.siga_processo_id) ?? null : null;
+          return (
+            <li key={r.id}>
+              <article className="k-cartao k-mensagem">
+                <div className="k-mensagem__cabeca">
+                  <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}</span>
+                  <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
+                </div>
+                <div className="k-mensagem__corpo"><p className="k-texto">{r.trecho}</p></div>
+                {r.anexos.length > 0 && (
+                  <ul className="k-mensagem__anexos">
+                    {r.anexos.map(a => <li key={a}><Arquivo tipo="pdf" nome={a} /></li>)}
+                  </ul>
+                )}
+                {r.siga_processo_id ? (
+                  <div className="k-mensagem__pe medicao-selos-quebram">
+                    <Selo tom="info">Protocolo do SIGA</Selo>
+                    {protocolo && <span className="k-texto k-texto--pequeno">
+                      {[`Processo ${protocolo.numero ?? protocolo.codigo ?? ""}`.trim(), protocolo.setor].filter(Boolean).join(" · ")}</span>}
+                    {protocolo?.link && (
+                      <a className="k-link k-link--icone" href={protocolo.link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir no SIGA</a>
+                    )}
+                  </div>
+                ) : null}
+              </article>
+            </li>
+          );
+        })}
+      </ol>
+    </Bloco>
+  );
+}
+
+/** "Solicitação de revisão" (Rev01, Rev02...): a versao nova da planilha/carta, com motivo, periodo, valor solicitado,
+ *  oficio assinado e planilha. A mesma chamada de antes (POST /api/medicoes/{id}/planilhas); gravada, a medicao volta a'
+ *  Planilha e carta para o envio da revisao (a pagina rele). A recusa fica dentro da caixa, sem perder o digitado. */
+function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
+  medicaoId: number; vigente: Versao; aoVoltar: () => void; aoRegistrada: () => void;
+}) {
+  const p = useId();
+  const { agir, erro, ocupado } = useAgirLocal();
+  const [motivo, setMotivo] = useState("");
+  const [inicio, setInicio] = useState(vigente.periodo_inicio);
+  const [fim, setFim] = useState(vigente.periodo_fim);
+  const [valor, setValor] = useState(digitosParaBrl(String(vigente.valor_pedido_centavos)));
+  const [oficio, setOficio] = useState<File | null>(null);
+  const [planilha, setPlanilha] = useState<File | null>(null);
+  const [tentou, setTentou] = useState(false);
+  const erros = {
+    motivo: !motivo.trim() ? "Informe o motivo da revisão." : undefined,
+    oficio: !oficio ? "Anexe o ofício assinado." : undefined,
+    planilha: !planilha ? "Anexe a planilha." : undefined,
+  };
+  const mostra = (k: keyof typeof erros) => (tentou ? erros[k] : undefined);
+  async function registrar() {
+    setTentou(true);
+    if (erros.motivo) { document.getElementById(`${p}-motivo`)?.focus(); return; }
+    if (!oficio || !planilha) return;
+    const fd = new FormData();
+    fd.append("motivo", motivo.trim());
+    fd.append("periodo_inicio", inicio);
+    fd.append("periodo_fim", fim);
+    fd.append("valor", valor);
+    fd.append("oficio", oficio);
+    fd.append("planilha", planilha);
+    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/planilhas`, fd), `Revisão ${rotuloVersao(vigente.versao + 1)} registrada.`);
+    if (ok) aoRegistrada();
+  }
+  const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
+    <CampoRotulo rotulo={rotulo} obrigatorio erro={mostra(k)}>
+      {arquivo ? <Arquivo tipo={k === "planilha" && !arquivo.name.toLowerCase().endsWith(".pdf") ? "xls" : "pdf"} nome={arquivo.name}
+        detalhe={fmtTamanho(arquivo.size)} acoes={<Tirar rotulo={`Remover ${arquivo.name}`} aoTirar={() => set(null)} desligado={ocupado} />} />
+        : <Soltar texto={texto} linha aceitar={aceitar} erro={!!mostra(k)} desligado={ocupado} aoEscolher={a => set(a[0] ?? null)} />}
+    </CampoRotulo>
+  );
+  return (
+    <CaixaForm titulo="Solicitação de revisão" id="form-revisao" aoEnviar={() => void registrar()}
+      sub={`Salva a revisão, a medição volta à Planilha e carta para o registro do envio da ${rotuloVersao(vigente.versao + 1)}`}
+      pe={<>
+        <Botao onClick={aoVoltar} disabled={ocupado}>Voltar ao boletim</Botao>
+        <Botao tom="cheio" type="submit" ocupado={ocupado}>{ocupado ? "Registrando…" : "Registrar revisão"}</Botao>
+      </>}>
+      <fieldset disabled={ocupado} style={{ display: "contents" }}>
+        <Grade n={2}>
+          <Campo rotulo="Motivo" id={`${p}-motivo`} obrigatorio largo tipo="area" erro={mostra("motivo")}>
+            <textarea id={`${p}-motivo`} name="motivo" className="k-campo__entrada" rows={2} maxLength={1000} autoFocus
+              placeholder="Alterações solicitadas pelo órgão…" value={motivo} onChange={ev => setMotivo(ev.target.value)}
+              aria-invalid={mostra("motivo") ? true : undefined} aria-describedby={mostra("motivo") ? `${p}-motivo-erro` : undefined} />
+          </Campo>
+          <Campo rotulo="Período de" id={`${p}-inicio`}>
+            <input id={`${p}-inicio`} name="periodo_inicio" type="date" className="k-campo__entrada" autoComplete="off" required
+              value={inicio} onChange={ev => setInicio(ev.target.value)} />
+          </Campo>
+          <Campo rotulo="até" id={`${p}-fim`}>
+            <input id={`${p}-fim`} name="periodo_fim" type="date" className="k-campo__entrada" autoComplete="off" required
+              value={fim} onChange={ev => setFim(ev.target.value)} />
+          </Campo>
+          <Campo rotulo="Valor solicitado" id={`${p}-valor`}>
+            <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
+          </Campo>
+          <div />
+          {anexo("Ofício assinado (PDF)", "oficio", oficio, setOficio, "Arraste o ofício", ".pdf,application/pdf")}
+          {anexo("Planilha (xlsx)", "planilha", planilha, setPlanilha, "Arraste a planilha", ".xlsx,.pdf,application/pdf")}
+        </Grade>
+      </fieldset>
+      {erro && <Recusa>{erro}</Recusa>}
+    </CaixaForm>
+  );
+}
+
+/** Passo 2 nas obras com planilha/carta (a MT-PAR usa `PassoBoletim`, Boletim.tsx).
+ *  - `feito`: o passo ja' foi feito e esta' aberto depois ("Feito em", o boletim em leitura); sem a prop, vale o estado
+ *    da medicao (depois de `planilha_enviada`).
+ *  - `atual`/`aoIrAtual`: "Ir ao passo atual (…)" no Feito em.
+ *  - `focarBoletim`: o endereco veio com #boletim (a frente do SIGA): rola ate' a caixa e foca o primeiro campo;
+ *    `aoFocar` consome a ancora (uma vez: voltar a' aba nao reabre nem rouba o foco).
+ *  - `comSiga` (padrao true): a obra acompanha o processo pelo SIGA (o bloco "Localização do processo").
+ *  - `aoMudar`: depois de gravar (boletim, aceite, processo): a pagina le de novo; a confirmacao ja' saiu na mensagem
+ *    flutuante. `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga (gate Sol, PR #553). */
+export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar }: {
+  m: Medicao; planilha: DetalhePlanilha | null; podeEditar: boolean;
+  feito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
+  aoMudar: () => void; aoRevisar?: () => void;
 }) {
   const [siga, setSiga] = useState<PainelSiga | null>(null);
-  const [aberta, setAberta] = useState<Resposta>(null);
-  const numero = planilha?.planilha_siga?.numero ?? null;
-  const [relido, setRelido] = useState(0);     // #668: o link gravado cria o processo; a tela SIGA e' relida
+  const [sigaFalhou, setSigaFalhou] = useState(false);
+  const [lendoSiga, setLendoSiga] = useState(false);
+  const numero = planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero ?? null;
+  const [relido, setRelido] = useState(0);     // #668: o processo salvo cria o acompanhamento; a tela SIGA e' relida
   useEffect(() => {
+    if (!comSiga) return;
     let vivo = true;
-    // a tela SIGA e' a fonte (relida quando o nº do SIGA muda); sem ela (falha, sem processo), o passo mostra o que a
-    // medicao tem
-    api<PainelSiga>("/api/siga").then(p => { if (vivo) setSiga(p); }).catch(() => {});
+    api<PainelSiga>("/api/siga")
+      .then(p => { if (vivo) { setSiga(p); setSigaFalhou(false); } })
+      .catch(() => { if (vivo) setSigaFalhou(true); })
+      .finally(() => { if (vivo) setLendoSiga(false); });
     return () => { vivo = false; };
-  }, [m.id, numero, relido]);
+  }, [m.id, numero, relido, comSiga]);
   // #644: as respostas do orgao lidas da conversa do e-mail enviado; relidas quando uma leitura registra resposta nova
   const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
   useEffect(() => {
@@ -106,143 +288,89 @@ export default function PassoAnalise({ m, planilha, podeEditar, salvando, agir, 
     return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler); };
   }, [m.id]);
 
-  const proc = siga ? processoDa(siga.processos ?? [], m.id, numero) : null;
-  // #668: com o nº digitado e sem processo ligado a' medicao (o avulso de mesmo nº nao conta), oferece o link
-  const ofereceLink = podeEditar && siga !== null && numero !== null && proc?.medicao_id !== m.id;
+  const [caixa, setCaixa] = useState<"boletim" | "revisao">("boletim");
+  // "Registrar boletim novo" no passo feito. #boletim com o boletim ja' recebido abre ja' com ele (o foco vai junto)
+  const [novo, setNovo] = useState(() => !!focarBoletim && (feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado))
+    && podeEditar && !EXCECOES.includes(m.estado));
+  const [ancoras, setAncoras] = useState(false);
+  const [aceitando, setAceitando] = useState(false);
+  const boletim = useAgirLocal();
+  const aceite = useAgirLocal(() => { setAceitando(false); aoMudar(); });
+
   const esperando = m.estado === "planilha_enviada";
-  const podeResponder = podeEditar && esperando;
+  const ehFeito = feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado);
+  const edita = podeEditar && !EXCECOES.includes(m.estado);
   const vigente = planilha?.planilhas.at(-1) ?? null;
+  const ultimoEnvio = planilha?.envio_planilha?.envios?.at(-1) ?? null;
   // o envio mais recente (a revisao enviada recomeca a conta, gate Sol PR #553); sem ele, o 1o envio
   const enviadaEm = m.planilha_ultimo_envio_em ?? m.planilha_enviada_em ?? planilha?.planilha_enviada_em ?? null;
-  const alternar = (r: Exclude<Resposta, null>) => setAberta(a => (a === r ? null : r));
-  // o boletim vigente: a resposta que o orgao ja' deu (valor aprovado e data)
-  const aprovado = (m.boletins ?? []).filter(b => b.tem_arquivo).at(-1) ?? null;
+  const fatos: Par[] = [
+    ["Enviada em", enviadaEm ? `${dia(enviadaEm)}${ultimoEnvio?.origem === "sistema" ? " · pelo sistema" : ""}` : <Traco />],
+    ["Ofício", ultimoEnvio?.numero_oficio || <Traco />],
+    ["Versão", vigente ? rotuloVersao(vigente.versao) : <Traco />],
+  ];
+  const processo = comSiga ? (
+    <BlocoProcesso medicaoId={m.id} siga={siga} falhou={sigaFalhou} tentando={lendoSiga} numero={numero}
+      podeLigar={edita && !ehFeito && !!enviadaEm} aoTentar={() => { setLendoSiga(true); setRelido(n => n + 1); }}
+      aoSalvar={() => { setRelido(n => n + 1); aoMudar(); }} />
+  ) : null;
+  const janelaAceite = aceitando && (
+    <JanelaAceiteDiferenca m={m} salvando={aceite.ocupado} agir={aceite.agir} erro={aceite.erro} aoFechar={() => setAceitando(false)} />
+  );
+  // #boletim: a caixa (filha) ja' focou no efeito dela, que roda antes deste; a ancora e' consumida (uma vez)
+  useEffect(() => { if (focarBoletim) aoFocar?.(); }, [focarBoletim, aoFocar]);
 
-  // o oficio do envio mais recente da planilha/carta
-  const oficio = planilha?.envio_planilha?.envios?.at(-1)?.numero_oficio ?? null;
-  const dias = m.dias_uteis_no_orgao;
-  const historico = proc ? <Link para={{ tela: "siga" }} busca={{ processo: String(proc.id) }}>
-    {proc.movimentacoes.length === 1 ? "Ver a movimentação no histórico do SIGA"
-      : `Ver as ${proc.movimentacoes.length} movimentações no histórico do SIGA`}</Link> : null;
+  if (ehFeito) {
+    const b = boletimVigente(m);
+    return (
+      <>
+        <FeitoEm data={dia(b?.atestado_em ?? m.atestado_em)} atual={atual} aoIrAtual={aoIrAtual} />
+        <Bloco titulo="Boletim">
+          <LinhaBoletim m={m} />
+          <LinhaDiferenca m={m} aoAceitar={edita && precisaAceite(m) ? () => setAceitando(true) : undefined} />
+          {edita && !novo && <div><BotaoLink onClick={() => setNovo(true)}>Registrar boletim novo</BotaoLink></div>}
+        </Bloco>
+        {edita && novo && (
+          <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} titulo="Boletim novo" id="form-boletim"
+            focar aoCancelar={() => setNovo(false)} aoConcluir={() => { setNovo(false); aoMudar(); }} />
+        )}
+        {processo}
+        {janelaAceite}
+      </>
+    );
+  }
 
-  // #925 (protótipo aprovado em 01/12/2026): o painel do passo em blocos da identidade TA. O que ainda e' formulario da
-  // identidade antiga (o nº do SIGA, o link, o boletim, a revisao, o aceite da diferenca) fica na ilha dela.
+  if (!podeEditar) {
+    return (
+      <>
+        {esperando && <EsperaLeitura texto="Responsável: órgão" />}
+        <Pares itens={fatos} />
+        {processo}
+        <Respostas respostas={respostas} siga={siga} />
+      </>
+    );
+  }
+
   return (
     <>
-      <div className="ta-bloco">
-        <dl className="ta-fatos" aria-label={esperando ? "Planilha e carta no órgão" : aprovado ? "Aprovada pelo órgão" : "Análise concluída"}>
-          <div><dt>{esperando ? "Com o órgão há" : "Situação"}</dt>
-            <dd>{esperando ? (dias === null || dias === undefined ? "—" : dias < 1 ? "menos de 1 dia útil" : diasUteis(dias))
-              : aprovado ? "Aprovada pelo órgão" : "Análise concluída"}</dd></div>
-          <div><dt>Enviada em</dt><dd>{enviadaEm ? fmtDataPura(enviadaEm.slice(0, 10)) : "—"}</dd></div>
-          <div><dt>Ofício</dt><dd>{oficio ?? "—"}</dd></div>
-        </dl>
-      </div>
-
-      <section className="ta-bloco" aria-labelledby="orgao-onde">
-        <div className="ta-bloco__cab">
-          <h3 id="orgao-onde">Onde está o processo</h3>
-          {(siga?.lido_em || proc?.link) && (
-            <div className="ta-botoes">
-              {siga?.lido_em && <span className="ta-bloco__lido">Lido do SIGA às <span className="num">{fmtHora(siga.lido_em)}</span></span>}
-              {proc?.link && (
-                <a className="ta-medp__btn ta-medp__btn--contorno ta-medp__btn--peq" href={proc.link} target="_blank" rel="noreferrer">
-                  Abrir no SIGA <IconeTa nome="externo" /></a>
-              )}
-            </div>
-          )}
-        </div>
-        {proc ? (
-          <>
-            <dl className="ta-fatos">
-              <div><dt>Setor atual</dt><dd>{proc.setor || "—"}</dd></div>
-              <div><dt>Pessoa no órgão</dt><dd>{proc.com_quem || "—"}</dd></div>
-              <div><dt>Desde</dt><dd>{proc.desde ? fmtDataPura(proc.desde.slice(0, 10)) : "—"}</dd></div>
-            </dl>
-            {proc.movimentacoes.length > 0 && <p className="ta-bloco__link">{historico}</p>}
-          </>
-        ) : (
-          <div className="ta-legado">
-            {enviadaEm ? <NumeroSiga medicaoId={m.id} atual={numero} podeEditar={podeEditar && esperando} aoGravar={aoMudarSiga} /> : <p>—</p>}
-          </div>
-        )}
-        {ofereceLink && <div className="ta-legado"><LinkSiga medicaoId={m.id} aoGravar={() => setRelido(n => n + 1)} /></div>}
-      </section>
-
-      <section className="ta-bloco" aria-labelledby="orgao-resposta">
-        <div className="ta-bloco__cab"><h3 id="orgao-resposta">Resposta do órgão</h3></div>
-        {!esperando && aprovado ? (
-          <>
-            <dl className="ta-fatos" aria-label="Aprovação">
-              <div><dt>Valor aprovado</dt><dd>{brl(aprovado.valor_centavos ?? null)}</dd></div>
-              <div><dt>Data da aprovação</dt><dd>{aprovado.atestado_em ? fmtDataPura(aprovado.atestado_em) : "—"}</dd></div>
-              {/* #288: a diferenca do aprovado vigente abaixo do pedido, so' enquanto existe (aceita, vira o selo) */}
-              {m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-                && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita && (
-                <div><dt>Diferença</dt><dd className="num">{brl(m.valor_atestado_centavos - m.valor_protocolado_centavos)}</dd></div>
-              )}
-            </dl>
-            <div className="ta-legado"><AceiteDiferenca m={m} podeEditar={podeEditar} salvando={salvando} agir={agir} /></div>
-          </>
-        ) : !podeResponder ? <p className="ta-espera">{esperando ? "Aguardando a resposta do órgão" : "—"}</p> : (
-          <>
-            <p className="ta-espera">Quando o órgão responder, registre aqui.</p>
-            <div className="ta-botoes">
-              <button type="button" className="ta-medp__btn ta-medp__btn--cheio" aria-expanded={aberta === "aprovou"}
-                onClick={() => alternar("aprovou")}>Registrar boletim</button>
-              {/* a revisao parte da versao vigente: so' se oferece depois de a planilha/carta ser lida */}
-              {planilha && vigente && (
-                <button type="button" className="ta-medp__btn ta-medp__btn--contorno" aria-expanded={aberta === "revisao"}
-                  onClick={() => alternar("revisao")}>Registrar pedido de revisão</button>
-              )}
-            </div>
-            {aberta === "aprovou" && (
-              <div className="ta-legado"><FormBoletim m={m} salvando={salvando} agir={agir} aoFechar={() => setAberta(null)} /></div>
-            )}
-            {aberta === "revisao" && planilha && vigente && (
-              <div className="ta-legado">
-                <Revisao medicao={planilha} vigente={vigente} ocupado={salvando} aoFechar={() => setAberta(null)}
-                  aoRegistrar={async fd => {
-                    const ok = await agir(async () => {
-                      await apiForm(`/api/medicoes/${m.id}/planilhas`, fd);
-                      aoRevisar?.();
-                    }, "Revisão registrada.");
-                    if (ok) setAberta(null);
-                  }} />
-              </div>
-            )}
-            <p className="ta-depois">Depois do boletim: assinatura no DocuSign e envio dos assinados ao órgão.</p>
-          </>
-        )}
-      </section>
-
-      {respostas.length > 0 && (
-        <section className="ta-bloco" aria-labelledby="orgao-emails">
-          <div className="ta-bloco__cab"><h3 id="orgao-emails">Respostas do órgão por e-mail</h3></div>
-          <ol className="ta-respostas" aria-labelledby="orgao-emails">
-            {respostas.map(r => {
-              // #667: a resposta que trouxe o link de acompanhamento; o processo vem da tela SIGA (sem ela, so' a marca)
-              const protocolo = r.siga_processo_id ? siga?.processos?.find(p => p.id === r.siga_processo_id) ?? null : null;
-              return (
-                <li key={r.id}>
-                  <p className="ta-respostas__de">
-                    <span>{r.remetente_nome || r.remetente}</span>
-                    <time dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
-                  </p>
-                  {r.siga_processo_id ? (
-                    <p className="ta-respostas__siga">
-                      <SeloTa tom="bom" pequeno>Protocolo do SIGA</SeloTa>
-                      {protocolo && <span>{[`Processo ${protocolo.numero ?? protocolo.codigo ?? ""}`.trim(), protocolo.setor].filter(Boolean).join(" · ")}</span>}
-                      {protocolo?.link && <a href={protocolo.link} target="_blank" rel="noreferrer">Abrir no SIGA</a>}
-                    </p>
-                  ) : null}
-                  <p>{r.trecho}</p>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      )}
+      <Pares itens={fatos} />
+      {processo}
+      {caixa === "revisao" && vigente ? (
+        <CaixaRevisao medicaoId={m.id} vigente={vigente} aoVoltar={() => setCaixa("boletim")}
+          aoRegistrada={() => { setCaixa("boletim"); aoRevisar?.(); aoMudar(); }} />
+      ) : edita ? (
+        <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} id="form-boletim" focar={focarBoletim}
+          sub="Registre assim que o órgão aprovar; a medição passa a Espelhos (responsável: Lotufo)"
+          // a revisao parte da versao vigente: so' se oferece depois de a planilha/carta ser lida
+          aoRevisao={esperando && planilha && vigente ? () => setCaixa("revisao") : undefined}
+          aoConcluir={aoMudar} />
+      ) : null}
+      <Respostas respostas={respostas} siga={siga} />
+      <Rodape lado={<Nota>Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.</Nota>}>
+        <BotaoLink onClick={() => setAncoras(true)}>Preparar PDF para assinatura</BotaoLink>
+      </Rodape>
+      {ancoras && <JanelaAncoras aoFechar={() => setAncoras(false)} />}
+      {janelaAceite}
     </>
   );
 }

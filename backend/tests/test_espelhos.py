@@ -1255,8 +1255,10 @@ def test_registro_por_fora_leva_a_espelho_enviado_sem_email_e_fica_na_linha_do_t
     a = conn.execute("SELECT usuario_id, entidade, entidade_id, depois FROM audit_log "
                      "WHERE acao='espelho.envio_externo'").fetchall()
     assert len(a) == 1 and (a[0]["usuario_id"], a[0]["entidade"], a[0]["entidade_id"]) == (u["id"], "espelho", str(eid))
+    # o estado de cada medicao antes e depois: o que o desfazer (pagina da medicao, 04/12/2026) volta
     assert json.loads(a[0]["depois"]) == {"envio_externo_em": "2026-02-10", "observacao": "pelo Outlook, ao faturamento",
-                                         "versao": 1, "medicoes": [mid]}
+                                         "versao": 1, "medicoes": [mid], "estados_antes": {str(mid): "espelho_gerado"},
+                                         "estados_depois": {str(mid): "espelho_enviado"}}
     assert {"data": "2026-02-10", "texto": "Espelho enviado ao faturamento por fora em 10/02/2026 (pelo Outlook, ao "
                                            "faturamento), registrado por Maria"} in medicoes.edicoes_valor(conn, [mid])[mid]
     # o dia informado e' o marco de quem espera a nota e o dia do passo Espelhos

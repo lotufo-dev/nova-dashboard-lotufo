@@ -192,6 +192,15 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     from app import espelhos
     d["espelho_desatualizado"] = next((x["situacao"] for x in espelhos.desatualizadas(conn, medicao_id=medicao_id)),
                                       None)
+    # a baixa da prevista (migracao 105): quem deu, pelo nome; `baixa_em` e `baixa_motivo` ja' vem da linha. A baixa so'
+    # vale enquanto a medicao esta' prevista (`SQL_COM_BAIXA`): a que seguiu depois sai sem baixa, como as somas a contam
+    # (o registro fica na auditoria, `medicao.baixa`)
+    d["baixa_por_nome"] = None
+    if not (d.get("estado") == "prevista" and d.get("baixa_em")):
+        d["baixa_em"] = d["baixa_por"] = d["baixa_motivo"] = None
+    if d.get("baixa_por") is not None:
+        u = conn.execute("SELECT nome FROM usuarios WHERE id=?", (d["baixa_por"],)).fetchone()
+        d["baixa_por_nome"] = u["nome"] if u else None
     return d
 
 def _json_dict(texto) -> dict | None:
@@ -1328,6 +1337,72 @@ def _registrar_volta_a_gerado(conn, usuario_id: int, ja) -> None:
                             {"estado": "espelho_gerado", "motivo": "versão nova do espelho"})
 
 
+# --- baixa da medicao prevista (migracao 105; decisao do dono no prototipo de 03/12/2026) -----------------------------
+
+BAIXA = "medicao.baixa"
+MOTIVO_BAIXA_MINIMO = 3
+SEM_MOTIVO_BAIXA = "Informe o motivo."
+# a prevista com baixa sai da Fila de Medicoes e da Inicio: toda leitura usa esta condicao (a baixa so' vale enquanto
+# a medicao esta' prevista; a que seguiu depois volta a contar)
+SQL_COM_BAIXA = "estado='prevista' AND baixa_em IS NOT NULL"
+SEM_BAIXA_COM_NOTA = ("tem nota fiscal ligada: a nota é dinheiro a receber e a medição não recebe baixa "
+                      "(desfaça o vínculo da nota antes)")
+
+
+def ids_com_baixa(conn) -> set[int]:
+    """As medicoes com baixa, pela definicao unica (`SQL_COM_BAIXA`), para quem filtra em Python e nao no SQL: a Fila,
+    o Mes e os 12 meses (`fila_medicoes.com_baixa`). As consultas daqui usam `SQL_COM_BAIXA` direto no WHERE."""
+    return {r[0] for r in conn.execute(f"SELECT id FROM medicoes WHERE {SQL_COM_BAIXA}")}
+
+
+def dar_baixa(conn, usuario_id: int, medicao_id: int, motivo: str) -> None:
+    """"Dar baixa" na medicao prevista (so' a administracao; a rota confere o perfil): grava quando, quem e o motivo, e
+    o evento na auditoria. Recusa (ValueError) o motivo curto, a medicao fora de `prevista`, a que tem nota fiscal
+    ligada, a que ja' foi enviada ao orgao (o reajuste prevista com o pedido congelado pelo envio da execucao) e a que
+    ja' tem baixa."""
+    motivo = (motivo or "").strip()
+    if len(motivo) < MOTIVO_BAIXA_MINIMO:
+        raise ValueError(SEM_MOTIVO_BAIXA)
+    with db.mutacao(conn):
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        if m is None:
+            raise ValueError("Medição não encontrada")
+        if m["estado"] != "prevista":
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
+                             "só a medição prevista recebe baixa")
+        # a prevista com nota ligada (vinculo ativo) ja' e' dinheiro: a baixa esconderia a nota da Inicio e da fila
+        if conn.execute("SELECT 1 FROM nf_alocacoes WHERE medicao_id=? AND desfeita_em IS NULL LIMIT 1",
+                        (medicao_id,)).fetchone():
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} {SEM_BAIXA_COM_NOTA}")
+        # o envio ao orgao (`planilha_enviada_em`, que congela o pedido do reajuste prevista) ja' saiu da casa: a baixa
+        # diria que a obra nao mediu numa competencia cujo pedido o orgao recebeu
+        if m["planilha_enviada_em"]:
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} já foi enviada ao órgão em "
+                             f"{_data_br(m['planilha_enviada_em'][:10])}: a baixa não vale para ela")
+        if m["baixa_em"]:
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} já tem baixa desde "
+                             f"{tempo.para_local(datetime.datetime.fromisoformat(m['baixa_em'])):%d/%m/%Y}")
+        cur = conn.execute("UPDATE medicoes SET baixa_em=datetime('now'), baixa_por=?, baixa_motivo=? "
+                           "WHERE id=? AND estado='prevista' AND baixa_em IS NULL", (usuario_id, motivo, medicao_id))
+        db.exigir_uma_linha(cur, "A medição mudou enquanto a baixa era registrada: confira e tente de novo")
+        novo = conn.execute("SELECT baixa_em FROM medicoes WHERE id=?", (medicao_id,)).fetchone()["baixa_em"]
+        auditoria.registrar(conn, usuario_id, BAIXA, "medicao", medicao_id,
+                            {"estado": "prevista", "baixa_em": None, "baixa_por": None, "baixa_motivo": None},
+                            {"estado": "prevista", "baixa_em": novo, "baixa_por": usuario_id, "baixa_motivo": motivo,
+                             "competencia": m["competencia"]})
+
+
+def baixadas_na_competencia(conn, competencia: str) -> set[int]:
+    """As obras cuja medicao de execucao ou de projeto prevista para `competencia` recebeu baixa e que nao tem outra
+    medicao de execucao ou de projeto que conte nela: a obra nao mediu no mes e sai do "sem medicao" (o "Iniciar" da
+    Fila de Medicoes, o quadro do mes) e das obras ativas da Inicio naquela competencia."""
+    return {r[0] for r in conn.execute(
+        f"SELECT DISTINCT contrato_id FROM medicoes WHERE competencia=? AND tipo IN ('execucao','projeto') AND "
+        f"{SQL_COM_BAIXA} AND contrato_id NOT IN (SELECT contrato_id FROM medicoes WHERE competencia=? "
+        "AND tipo IN ('execucao','projeto') AND estado NOT IN ('prevista','cancelada','desistida'))",
+        (competencia, competencia))}
+
+
 def marcar_espelho_enviado(conn, usuario_id: int, medicao_id: int) -> None:
     """Transicao do SISTEMA no ato do envio ao faturamento. Ja' enviado: nada a fazer."""
     with db.mutacao(conn):
@@ -1597,8 +1672,9 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
     # a de Projeto so' existe na obra que ja' teve uma medicao de Projeto.
     prevista_serie: dict[tuple[int, bool], dict] = {}
     teve_projeto: set[int] = set()
+    # a prevista com baixa (migracao 105) nao se abre pelo "Iniciar": a obra nao mediu naquela competencia
     for r in conn.execute("SELECT contrato_id, id, numero, tipo, competencia FROM medicoes WHERE estado='prevista' "
-                          "AND tipo IN ('execucao','projeto') ORDER BY competencia, numero, id"):
+                          f"AND NOT ({SQL_COM_BAIXA}) AND tipo IN ('execucao','projeto') ORDER BY competencia, numero, id"):
         # a prevista de reajuste (lancada a mao) nao e' a da serie: abriria o reajuste no lugar da execucao
         chave = (r["contrato_id"], r["tipo"] == "projeto")
         if chave not in prevista_serie:   # a mais antiga da serie
@@ -1633,7 +1709,8 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
     prevista_de: dict[int, int] = {}
     prevista_dados: dict[int, dict] = {}   # a MESMA medicao de prevista_de: o rotulo e o link da aba nao divergem
     for r in conn.execute("SELECT contrato_id, id, numero, tipo, competencia FROM medicoes WHERE estado='prevista' "
-                          "AND tipo IN ('execucao','projeto') ORDER BY competencia, tipo='projeto', numero, id"):
+                          f"AND NOT ({SQL_COM_BAIXA}) AND tipo IN ('execucao','projeto') "
+                          "ORDER BY competencia, tipo='projeto', numero, id"):
         if r["contrato_id"] not in prevista_de:
             prevista_de[r["contrato_id"]] = r["id"]
             prevista_dados[r["contrato_id"]] = {"numero": r["numero"], "tipo": r["tipo"], "competencia": r["competencia"]}
@@ -1657,6 +1734,8 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
     com_medicao_no_mes = {(r[0], r[1]) for r in conn.execute(
         "SELECT DISTINCT contrato_id, tipo FROM medicoes WHERE competencia=? AND tipo IN ('execucao','projeto') "
         "AND estado NOT IN ('prevista','cancelada','desistida')", (mes,))}
+    # a obra cuja prevista do mes recebeu baixa (migracao 105) nao mediu nele: nao fica "sem medicao no mes"
+    baixadas = baixadas_na_competencia(conn, mes)
     maior = {(r[0], r[1]): r[2] for r in conn.execute(
         "SELECT contrato_id, tipo, MAX(numero) FROM medicoes WHERE tipo IN ('execucao','projeto') GROUP BY contrato_id, tipo")}
 
@@ -1689,7 +1768,7 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
                     # A-21: a obra em encerramento nao e' ativa (o bloco `encerramento` acima): fica fora de "Iniciar medicao"
                     # #660: a obra sem fluxo de medicao no cadastro (`passos_medicao: []`) tambem
                     "sem_no_mes": not o["encerramento_iniciado_em"] and o["id"] not in sem_fluxo_medicao
-                    and (o["id"], proxima(o["id"])[1]) not in com_medicao_no_mes,
+                    and (o["id"], proxima(o["id"])[1]) not in com_medicao_no_mes and o["id"] not in baixadas,
                     "ha_dias": ha_dias(ultima_de[o["id"]]["competencia"]) if o["id"] in ultima_de else None,
                     "prevista": prevista_dados.get(o["id"]),
                     "proxima": proxima(o["id"])[0], "proxima_tipo": proxima(o["id"])[1]}
@@ -1817,6 +1896,7 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
     from app import siga                # import local: siga importa este modulo
     passos_de = passos_das_medicoes(conn)
     do_mes: dict[int, list[dict]] = {}
+    baixadas = baixadas_na_competencia(conn, mes)
     for r in conn.execute(
             f"SELECT m.*, {SQL_PRIMEIRO_PROTOCOLO} AS protocolado_em FROM medicoes m WHERE m.competencia=? "
             "AND m.estado NOT IN ('prevista','cancelada','desistida')", (mes,)):
@@ -1833,6 +1913,9 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
         ms = sorted(do_mes.get(o["id"], []), key=lambda m: (_ORDEM_TIPO.index(m["tipo"]), m["numero"], m["id"]))
         # A-21: a obra em encerramento nao e' ativa; sem medicao na competencia ela nao tem o que mostrar nem iniciar
         if o["id"] in sem_fluxo_medicao or (not ms and (o["estado"] != "ativo" or o["encerramento_iniciado_em"])):
+            continue
+        # a prevista do mes com baixa (migracao 105): a obra nao mediu nele, nada a mostrar nem a iniciar
+        if not ms and o["id"] in baixadas:
             continue
         # por medicao: (medicao, passos que ela tem, passo da vez, dia de cada passo)
         partes = [(m, *passo_de[m["id"]], _datas_dos_passos(conn, m)) for m in ms]

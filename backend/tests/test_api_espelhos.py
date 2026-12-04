@@ -532,3 +532,100 @@ def test_api_envio_pelo_sistema_depois_do_registro_por_fora_pede_a_confirmacao_d
     assert client_admin.post(f"/api/espelhos/{e2}/enviar", json=corpo2).status_code == 200
     r = client_admin.post(f"/api/espelhos/{e2}/envio-externo", json={"enviado_em": "2026-10-20"})
     assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ESPELHO_JA_ENVIADO", r.text
+
+
+# --- pagina da medicao (04/12/2026): o desfazer (15 s na tela) do "Já enviei por fora" -------------------------------
+
+def _fora_e_medicao(cl, cid, numero=40):
+    eid, corpo = _pronto(cl, cid, numero)
+    assert cl.post(f"/api/espelhos/{eid}/envio-externo",
+                   json={"enviado_em": "2026-10-20", "observacao": "pelo Outlook"}).status_code == 200
+    return eid, cl.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["id"], corpo
+
+
+def test_desfazer_o_envio_por_fora_do_espelho_volta_ao_espelho_gerado(client_admin, ambiente_api):
+    import json
+    eid, mid, _ = _fora_e_medicao(client_admin, ambiente_api)
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
+    assert r.status_code == 200 and r.json() == {"ok": True}, r.text
+    d = client_admin.get(f"/api/espelhos/{eid}").json()
+    assert d["envio_externo"] is None and d["medicoes"][0]["estado"] == "espelho_gerado"
+    assert _externo(eid) == ((None, None, None), 1)          # o registro fica na auditoria
+    m = client_admin.get(f"/api/medicoes/{mid}").json()
+    assert not any("por fora" in e["texto"] for e in m["edicoes_valor"])
+    c = db.get_conn()
+    try:
+        antes, depois = c.execute("SELECT antes, depois FROM audit_log WHERE acao=?",
+                                  (espelhos.ENVIO_EXTERNO_DESFEITO,)).fetchone()
+    finally:
+        c.close()
+    assert json.loads(antes)["envio_externo_em"] == "2026-10-20" and json.loads(antes)["envio_externo_observacao"] == \
+        "pelo Outlook"
+    assert json.loads(depois)["medicoes_voltaram"] == [mid]
+    # o envio volta a poder ser registrado (ou mandado pelo sistema)
+    assert client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-21"}).status_code == 200
+
+
+def test_dois_desfazer_do_envio_do_espelho_simultaneos_dao_um_200_e_um_409(client_admin, ambiente_api):
+    eid, _, _ = _fora_e_medicao(client_admin, ambiente_api)
+    largada, respostas = threading.Barrier(2), []
+
+    def dispara():
+        largada.wait()
+        respostas.append(client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer"))
+
+    ts = [threading.Thread(target=dispara) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (espelhos.ENVIO_EXTERNO_DESFEITO,)).fetchone()[0] == 1
+    finally:
+        c.close()
+
+
+def test_desfazer_o_envio_do_espelho_duas_vezes_ou_sem_registro_recusa(client_admin, ambiente_api):
+    eid, _, _ = _fora_e_medicao(client_admin, ambiente_api)
+    assert client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer").status_code == 200
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
+    assert r.status_code == 409 and "já foi desfeito" in r.json()["detail"]
+    e2, _ = _pronto(client_admin, ambiente_api, numero=41)
+    r = client_admin.post(f"/api/espelhos/{e2}/envio-externo/desfazer")
+    assert r.status_code == 422 and "não tem envio por fora" in r.json()["detail"]
+    assert client_admin.post("/api/espelhos/999/envio-externo/desfazer").status_code == 404
+
+
+def test_desfazer_o_envio_do_espelho_depois_de_60_segundos_recusa(client_admin, ambiente_api, monkeypatch):
+    import datetime
+    from app import tempo
+    eid, _, _ = _fora_e_medicao(client_admin, ambiente_api)
+    agora = tempo.agora_utc()
+    monkeypatch.setattr(tempo, "agora_utc", lambda: agora + datetime.timedelta(seconds=62))
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
+    assert r.status_code == 409 and "prazo para desfazer passou" in r.json()["detail"]
+    assert _externo(eid)[0][0] == "2026-10-20"
+
+
+def test_desfazer_o_envio_do_espelho_so_quem_registrou_ou_o_administrador(client, client_admin, ambiente_api):
+    conn = db.get_conn()
+    auth.criar_usuario(conn, "Eng", "eng@l.com", "senha-forte-123", "engenharia")
+    auth.criar_usuario(conn, "Eng 2", "eng2@l.com", "senha-forte-123", "engenharia")
+    conn.close()
+    eid, _ = _pronto(client_admin, ambiente_api)
+    _login(client, "eng@l.com")
+    assert client.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"}).status_code == 200
+    _login(client, "eng2@l.com")
+    r = client.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
+    assert r.status_code == 403 and "Só quem registrou" in r.json()["detail"]
+    assert _externo(eid)[0][0] == "2026-10-20"
+    _login(client, "eng@l.com")
+    assert client.post(f"/api/espelhos/{eid}/envio-externo/desfazer").status_code == 200
+
+
+def test_desfazer_o_envio_do_espelho_recusa_depois_do_envio_pelo_sistema(client_admin, ambiente_api, monkeypatch):
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    eid, _, corpo = _fora_e_medicao(client_admin, ambiente_api)
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True}).status_code == 200
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
+    assert r.status_code == 409 and "Algo aconteceu" in r.json()["detail"]

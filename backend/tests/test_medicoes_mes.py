@@ -96,13 +96,12 @@ def test_competencia_anterior_e_futura(conn, cenario):
 
 
 def test_baixa_tem_a_mesma_regra_nas_tres_vistas(conn, cenario):
-    """A baixa (so' na medicao prevista, `fila_medicoes.SQL_COM_BAIXA`, a regra da frente 1b) nao aparece na Fila, no
+    """A baixa (so' na medicao prevista, `medicoes.SQL_COM_BAIXA`, a regra da frente 1b) nao aparece na Fila, no
     Mes nem nos 12 meses, mas conta como existente na competencia: a obra que so' tinha ela nao ganha o "Iniciar
     medição" e, nos 12 meses, a celula diz "baixada" (nao "A enviar")."""
     ids = cenario
-    conn.execute(f"ALTER TABLE medicoes ADD COLUMN {fila_medicoes.COLUNA_BAIXA} TEXT")
     d1 = _medicao(conn, ids["d"], 1, "prevista")
-    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id=?", (d1,))
+    conn.execute("UPDATE medicoes SET baixa_em='2026-11-17 10:00:00' WHERE id=?", (d1,))
     conn.commit()
     assert fila_medicoes.com_baixa(conn) == {d1} and fila_medicoes.baixas_na(conn) == {(ids["d"], MES)}
     fila, mes = _da_lista(fila_medicoes.lista(conn, HOJE)), _linhas(medicoes_mes.mes(conn, HOJE))
@@ -118,8 +117,7 @@ def test_baixa_em_medicao_que_ja_seguiu_nao_vale(conn, cenario):
     """A baixa so' vale enquanto a medicao esta' prevista: a que seguiu depois (com `baixa_em` preenchido e outro
     estado) volta a contar e continua na Fila, no Mes e nas concluidas."""
     ids = cenario
-    conn.execute(f"ALTER TABLE medicoes ADD COLUMN {fila_medicoes.COLUNA_BAIXA} TEXT")
-    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id IN (?, ?, ?)",
+    conn.execute("UPDATE medicoes SET baixa_em='2026-11-17 10:00:00' WHERE id IN (?, ?, ?)",
                  (ids["c3"], ids["a5"], ids["h4"]))
     conn.commit()
     assert fila_medicoes.com_baixa(conn) == set() and fila_medicoes.baixas_na(conn) == set()

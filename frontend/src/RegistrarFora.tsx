@@ -1,222 +1,369 @@
-import { useState } from "react";
-import { CaixaJustificativa } from "./CaixaAviso";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { api, apiForm, ApiErro } from "./api";
-import ConfirmarFaltas from "./ConfirmarFaltas";
-import Janela from "./Janela";
+import { IconeKit } from "./iconesKit";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
-import { avisoPorFora, mensagem, notasDe, type Envio, type Irma } from "./NotasAEnviar";
+import { FINAIS, tituloMedicao } from "./medicao";
+import { Arquivo, Botao, Campo, CampoRotulo, Grade, MensagemCampo, Recusa, Soltar, Tirar } from "./medicaoKit";
+import type { Medicao } from "./Medicoes";
+import { useMensagem } from "./mensagemFlutuante";
+import { mensagem, type Envio } from "./NotasAEnviar";
+import { brl } from "./formato";
+import { Janela } from "./pecasKit";
 import { hojeLocal } from "./tempo";
-import Falha from "./Falha";
-import ErroCampo from "./ErroCampo";
 
-// "Registrar envio feito fora do sistema" (16/10/2026): UMA acao so', na etapa 4 da pagina da medicao, para o que ja'
-// saiu por fora (e-mail pelo Outlook, protocolo no balcao do orgao). Junta o antigo "Registrar envio feito por fora"
-// (Notas a enviar) e o "Registrar protocolo feito fora" (pagina da medicao): data, oficio e processo opcionais, o
-// e-mail (.eml) opcional. As notas vao para Aguardando pagamento.
+// "Registrar envio externo" da nota (prototipo aprovado em 03/12/2026, final-kit/janelas.js, nota-fora): a janela unica
+// para o que ja' saiu por fora (e-mail pelo Outlook, protocolo no balcao do orgao) e para o reprotocolo da medicao ja'
+// protocolada. Data, oficio, UM campo "Processo ou link do SIGA" e o e-mail (.eml) opcionais; "Como e para quem a nota
+// foi enviada" e' obrigatorio so' sem nenhum deles. As pendencias do envio (documento que falta, certidao vencida) nao
+// travam o registro: "Registrar apesar das pendências" e a justificativa (10 caracteres ou mais) vao com ele. Desde
+// 04/12/2026 a certidao vencida tambem passa assim no envio externo (o envio ja' aconteceu fora do sistema; so' o envio
+// PELO sistema continua travado, docs/adr/0002).
 //
-// O registro grava pelo mesmo POST de antes (/api/notas/envio-externo, que congela o valor protocolado, descarta o
-// rascunho do envio e guarda o .eml). O nº do processo no orgao segue por /api/notas/{id}/numero-orgao, que e'
-// onde o servidor guarda esse numero nos protocolos feitos por fora. O nº do oficio vai no campo proprio
-// (`numero_oficio`, issue #231), que o servidor normaliza e grava no protocolo da medicao; a observacao vai como digitada.
-// Issue #230: o registro segue a regra do envio (#213). Falta documento nao bloqueia: o servidor responde 422
-// CONFIRMAR_PENDENCIAS com a lista, o aviso "ATENÇÃO" (ConfirmarFaltas) pede a confirmacao e o registro daquele envio
-// vai de novo com a lista confirmada (`confirmadas`), que o servidor confere outra vez sob o lock.
+// O envio da nota: POST /api/notas/envio-externo (congela o valor protocolado, descarta o rascunho do envio, guarda o
+// .eml e grava o nº do processo, `numero_processo`). O servidor confere o que falta de novo: com a lista diferente da
+// confirmada responde 422 CONFIRMAR_PENDENCIAS com a lista de agora, que toma o lugar na janela.
+// O reprotocolo (a medicao ja' protocolada, passo feito): POST /api/medicoes/{id}/protocolo, com o checklist do contrato
+// e a nota divergente como pendencias. Depois de registrar, a mensagem flutuante diz "Envio registrado.".
 
-export default function RegistrarFora({ envios, medicaoId, aoFechar, aoFeito, aoRecarregar }: {
-  envios: Envio[]; aoFechar: () => void; aoFeito: (aviso: string) => void;
-  /** a medicao da pagina: so' o envio dela comeca marcado */
-  medicaoId: number;
-  /** falha no meio, com algo ja' gravado: a pagina le de novo */
+type Checklist = { itens: { entidade_id: number; entidade: string | null; tipo: string; situacao: string }[] };
+
+const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
+const SEM_COMO = "Informe como e para quem a nota foi enviada, ou preencha o ofício, o processo ou anexe o e-mail enviado.";
+const ehLink = (t: string) => /^https?:\/\//i.test(t.trim());
+const invalido = (erro: string | undefined, id: string) =>
+  erro ? { "aria-invalid": true as const, "aria-describedby": `${id}-erro` } : {};
+
+/** O que o envio diz que falta (os itens que faltam ou venceram), enquanto o servidor nao devolve a lista dele. */
+function faltasDoEnvio(e: Envio): { texto: string; vencida: boolean }[] {
+  return e.itens.filter(i => i.estado === "falta" || i.estado === "vencida")
+    .map(i => ({ texto: [i.rotulo, i.detalhe].filter(Boolean).join(" · "), vencida: i.estado === "vencida" }));
+}
+const notasCurto = (e: Envio) => {
+  const nums = e.notas.filter(n => n.numero).map(n => n.numero as string);
+  return nums.length === 0 ? "" : nums.length === 1 ? `Nota ${nums[0]}` : `Notas ${nums.slice(0, -1).join(", ")} e ${nums.at(-1)}`;
+};
+
+export default function RegistrarFora({ envios = [], medicaoId, pendencias, reprotocolo, comSiga = false, aoFechar, aoFeito, aoRecarregar }: {
+  /** o envio da nota: os envios registraveis da pagina (so' o da medicao comeca marcado) */
+  envios?: Envio[];
+  medicaoId?: number;
+  /** o que o servidor ja' disse que falta em cada envio (por chave), quando o envio estava aberto */
+  pendencias?: Record<string, string[]>;
+  /** o reprotocolo da medicao ja' protocolada (passo feito): a obra e as medicoes da pagina */
+  reprotocolo?: { contratoId: number; medicoes: Medicao[]; medicaoId: number };
+  /** a obra acompanha o processo pelo SIGA: o campo e' "Processo ou link do SIGA" */
+  comSiga?: boolean;
+  aoFechar: () => void;
+  /** registrado: a pagina le de novo. `aviso` vem vazio: a mensagem flutuante ja' disse "Envio registrado." */
+  aoFeito: (aviso: string) => void;
+  /** falha no meio, com algo ja' gravado: a pagina le de novo ao fechar */
   aoRecarregar: () => void;
 }) {
+  const id = useId();
+  const mostrar = useMensagem();
+  const modoNota = !reprotocolo;
   const [data, setData] = useState(hojeLocal());
   const [oficio, setOficio] = useState("");
   const [processo, setProcesso] = useState("");
   const [obs, setObs] = useState("");
-  // issue #562: com nota divergente do espelho, o motivo vai num campo proprio (a observacao nao faz as vezes dele)
   const [motivo, setMotivo] = useState("");
   const [eml, setEml] = useState<File | null>(null);
-  const dela = envios.filter(e => e.medicao_ids.includes(medicaoId));
-  const [marcados, setMarcados] = useState<string[]>((dela.length > 0 ? dela : envios.slice(0, 1)).map(e => e.chave));
-  const [parcial, setParcial] = useState(false);
-  const [irmasFora, setIrmasFora] = useState<number[]>([]);   // irmas desmarcadas
+  const [apesar, setApesar] = useState(false);
+  const [justificativa, setJustificativa] = useState("");
+  const [tentou, setTentou] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
-  // issue #230: a lista confirmada de cada envio, e o envio esperando a confirmacao no aviso
-  const [confirmadas, setConfirmadas] = useState<Record<string, string[]>>({});
-  const [confirmar, setConfirmar] = useState<{ chave: string; itens: string[]; mudou: boolean } | null>(null);
+  const [parcial, setParcial] = useState(false);
+  const [irmasFora, setIrmasFora] = useState<number[]>([]);
+  // a lista do que falta como o servidor a devolveu (422 CONFIRMAR_PENDENCIAS), por envio
+  const [doServidor, setDoServidor] = useState<Record<string, string[]>>({});
 
+  // o que sai neste envio: no envio da nota, os envios (chave); no reprotocolo, as medicoes (id)
+  const medicoesRepro = (reprotocolo?.medicoes ?? []).filter(m => !FINAIS.includes(m.estado));
+  const dela = envios.filter(e => medicaoId !== undefined && e.medicao_ids.includes(medicaoId));
+  const [marcados, setMarcados] = useState<string[]>(() => modoNota
+    ? (dela.length > 0 ? dela : envios.slice(0, 1)).map(e => e.chave)
+    : medicoesRepro.map(m => String(m.id)));
+
+  // reprotocolo: o checklist do contrato (por natureza) e a nota divergente
+  const [checklist, setChecklist] = useState<Record<string, Checklist | null>>({});
+  const naturezas = [...new Set(medicoesRepro.filter(m => marcados.includes(String(m.id))).map(m => m.tipo))].sort().join(",");
+  useEffect(() => {
+    if (!reprotocolo) return;
+    let vivo = true;
+    for (const nat of naturezas.split(",").filter(Boolean)) {
+      api<Checklist>(`/api/contratos/${reprotocolo.contratoId}/checklist-protocolo?natureza=${nat}`)
+        .then(c => { if (vivo) setChecklist(x => ({ ...x, [nat]: c })); })
+        .catch(() => { if (vivo) setChecklist(x => ({ ...x, [nat]: null })); });
+    }
+    return () => { vivo = false; };
+  }, [reprotocolo, naturezas]);
+
+  const escolhidos = envios.filter(e => marcados.includes(e.chave));
+  const medicoesEscolhidas = medicoesRepro.filter(m => marcados.includes(String(m.id)));
   const divergente = (ds?: { grau: string }[]) => (ds ?? []).some(d => d.grau === "divergente");
-  // #562 (revisor, rodada 2 da PR #581): a irma marcada junto (SINFRA, Pref. VG) tambem pode trazer a nota divergente
-  const diverge = envios.some(e => marcados.includes(e.chave) && (divergente(e.divergencias)
-    || (e.irmas ?? []).some(i => !irmasFora.includes(i.medicao_id) && divergente(i.divergencias))));
-  const motivoCurto = diverge && motivo.trim().length < MIN_JUSTIFICATIVA;
+
+  // as pendencias que a janela mostra: a lista do servidor quando ha', senao a que o envio diz
+  type Pendencia = { texto: string; vencida: boolean };
+  // a lista do envio aberto (`pendencias`) nao traz a certidao vencida (ela trava o envio pelo sistema, nao e' falta):
+  // com vencida, so' a lista que o registro devolve vale
+  const doServidorDe = (e: Envio): string[] | undefined =>
+    doServidor[e.chave] ?? (faltasDoEnvio(e).some(f => f.vencida) ? undefined : pendencias?.[e.chave]);
+  const pendenciasDe = (e: Envio): Pendencia[] => {
+    const servidor = doServidorDe(e);
+    return servidor ? servidor.map(t => ({ texto: t, vencida: false })) : faltasDoEnvio(e);
+  };
+  const listaPendencias: Pendencia[] = modoNota
+    ? escolhidos.flatMap(pendenciasDe)
+    : [
+      ...[...new Set(medicoesEscolhidas.map(m => m.tipo))].flatMap(nat => {
+        const itens = (checklist[nat]?.itens ?? []).filter(i => i.situacao === "pendente");
+        const varias = new Set(itens.map(i => i.entidade_id)).size > 1;
+        return itens.map(i => ({ texto: `${i.tipo}${varias && i.entidade ? ` · ${i.entidade}` : ""}`, vencida: true }));
+      }).filter((p, i, l) => l.findIndex(x => x.texto === p.texto) === i),
+      ...[...new Set(medicoesEscolhidas.flatMap(m => (m.notas ?? [])
+        .filter(n => (n.situacao ?? "ativa") === "ativa" && divergente(n.conferencia)).map(n => n.numero)))]
+        .map(nf => ({ texto: `Nota ${nf} diverge do espelho`, vencida: false })),
+    ];
+  const comPendencia = listaPendencias.length > 0;
+  // #562: com nota divergente do espelho, o motivo vai num campo proprio no envio da nota
+  const diverge = modoNota && escolhidos.some(e => divergente(e.divergencias)
+    || (e.irmas ?? []).some(i => !irmasFora.includes(i.medicao_id) && divergente(i.divergencias)));
+  const um = marcados.length === 1;
+  const rotuloProcesso = comSiga ? "Processo ou link do SIGA" : "Nº do processo no órgão";
 
   // O botao nao fica apagado esperando o formulario valer (issue #11): o clique diz o que falta, junto do campo.
-  // As regras sao as de antes (data obrigatoria e nao futura, como o `max` do campo; observacao; motivo minimo).
-  const [tentou, setTentou] = useState(false);
   const faltas = {
     data: !data ? "Informe a data do envio." : data > hojeLocal() ? "A data do envio não pode ser futura." : undefined,
-    obs: !obs.trim() ? "Escreva como e para quem a nota foi enviada." : undefined,
-    motivo: motivoCurto ? `Escreva o motivo, com pelo menos ${MIN_JUSTIFICATIVA} caracteres.` : undefined,
+    obs: modoNota && !obs.trim() && !(um && oficio.trim()) && !(um && processo.trim()) && !eml ? SEM_COMO : undefined,
+    motivo: diverge && motivo.trim().length < MIN_JUSTIFICATIVA ? `Escreva o motivo, com ${MIN_JUSTIFICATIVA} caracteres ou mais.` : undefined,
+    apesar: comPendencia && !apesar ? "Marque para registrar o envio com as pendências." : undefined,
+    justificativa: comPendencia && justificativa.trim().length < MIN_JUSTIFICATIVA ? JUSTIFICATIVA_CURTA : undefined,
   };
-  const erroDe = (campo: keyof typeof faltas) => tentou ? faltas[campo] : undefined;
-  const ligacao = (campo: keyof typeof faltas, id: string) =>
-    erroDe(campo) ? { "aria-invalid": true as const, "aria-describedby": `${id}-erro` } : {};
+  type Chave = keyof typeof faltas;
+  const erroDe = (c: Chave) => (tentou ? faltas[c] : undefined);
+  const ids: Record<Chave, string> = { data: `${id}-data`, obs: `${id}-obs`, motivo: `${id}-motivo`, apesar: `${id}-apesar`, justificativa: `${id}-just` };
 
   const fechar = () => { if (parcial) aoRecarregar(); aoFechar(); };
 
-  function registrar(ev: React.FormEvent) {
-    ev.preventDefault();
+  function registrar() {
     setTentou(true);
-    const primeira = faltas.data ? "porfora-data" : faltas.obs ? "porfora-obs" : faltas.motivo ? "porfora-motivo" : null;
-    if (primeira) { document.getElementById(primeira)?.focus(); return; }
-    void executar(confirmadas);
+    const primeira = (Object.keys(faltas) as Chave[]).find(c => faltas[c]);
+    if (primeira) { document.getElementById(ids[primeira])?.focus(); return; }
+    if (marcados.length === 0) { setErro("Marque o conteúdo deste envio."); return; }
+    void (modoNota ? registrarNota() : registrarReprotocolo());
   }
 
-  async function executar(conf: Record<string, string[]>) {
-    setConfirmar(null);
-    const escolhidos = envios.filter(e => marcados.includes(e.chave));
-    if (escolhidos.length === 0) { setErro("Marque o que saiu neste envio."); return; }
-    // a observacao vira a justificativa da ressalva na auditoria: nao ha' texto padrao
-    const observacao = obs.trim();
+  // o registro de um envio por vez; os ja' gravados saem da lista e ficam ditos se o seguinte for recusado
+  function depoisDaFalha(x: unknown, feitos: string[], nomes: (c: string) => string) {
+    const ja = feitos.length > 0 ? ` Já registrados: ${feitos.map(nomes).join(", ")}.` : "";
+    if (feitos.length > 0) { setMarcados(m => m.filter(c => !feitos.includes(c))); setParcial(true); }
+    setErro(`O servidor recusou o registro: ${mensagem(x)}${ja} Os dados informados foram mantidos.`);
+  }
+
+  async function registrarNota() {
     setOcupado(true); setErro("");
     const feitos: string[] = [];
-    const semNumero: string[] = [];
-    let todasJuntas: Irma[] = [];
     try {
       for (const e of escolhidos) {
         const juntas = (e.irmas ?? []).filter(i => !irmasFora.includes(i.medicao_id));
+        const lista = doServidorDe(e);
         const fd = new FormData();
-        for (const id of e.medicao_ids) fd.append("medicao_ids", String(id));
+        for (const mid of e.medicao_ids) fd.append("medicao_ids", String(mid));
         // a irma vai a' parte: o servidor confere de novo se ela pode ir junto (revisor da PR #178)
         for (const i of juntas) fd.append("irma_ids", String(i.medicao_id));
         fd.append("enviado_em", data);
-        fd.append("observacao", observacao);
+        fd.append("observacao", obs.trim());
         if (diverge) fd.append("motivo_divergencia", motivo.trim());
-        // como o processo: cada envio tem o seu oficio, entao so' vai com um envio marcado
+        // cada envio tem o seu oficio e o seu processo: so' vao com um envio marcado
         if (oficio.trim() && escolhidos.length === 1) fd.append("numero_oficio", oficio.trim());
+        if (processo.trim() && escolhidos.length === 1) fd.append("numero_processo", processo.trim());
         if (eml) fd.append("eml", eml);
-        for (const x of conf[e.chave] ?? []) fd.append("confirmadas", x);
-        await apiForm("/api/notas/envio-externo", fd);
-        feitos.push(e.chave);
-        todasJuntas = [...todasJuntas, ...juntas];
-        if (processo.trim() && escolhidos.length === 1) {
-          // o envio ja' esta' gravado: se o numero nao entrar, a pessoa o registra na etapa 4 (nao refaz o envio)
-          for (const id of [...e.medicao_ids, ...juntas.map(i => i.medicao_id)]) {
-            try { await api(`/api/notas/${id}/numero-orgao`, { method: "POST", body: JSON.stringify({ numero: processo.trim() }) }); }
-            catch (x) { semNumero.push(mensagem(x)); }
+        if (comPendencia && apesar) {
+          // so' a lista que o servidor devolveu se confirma; sem ela, o servidor responde com a dele
+          for (const p of lista ?? []) fd.append("confirmadas", p);
+          fd.append("justificativa", justificativa.trim());
+        }
+        try {
+          await apiForm("/api/notas/envio-externo", fd);
+        } catch (x) {
+          if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
+            // o servidor conta o que falta de outro jeito (ou mudou): a lista dele toma o lugar e o registro espera o
+            // novo clique. Se a pessoa ja' tinha confirmado uma lista do servidor, ela confere de novo
+            const agora: string[] = x.corpo.pendencias ?? [];
+            const confirmouLista = lista !== undefined && apesar;
+            setDoServidor(d => ({ ...d, [e.chave]: agora }));
+            if (confirmouLista) setApesar(false);
+            if (feitos.length > 0) { setMarcados(m => m.filter(c => !feitos.includes(c))); setParcial(true); }
+            setErro(`${confirmouLista ? "O que falta mudou: confira as pendências e registre novamente."
+              : "Confira as pendências deste envio, como o servidor as registra, e clique em Registrar novamente."}${feitos.length > 0
+              ? ` Já registrados: ${feitos.map(c => envios.find(x2 => x2.chave === c)?.descricao ?? c).join(", ")}.` : ""}`);
+            setOcupado(false);
+            return;
           }
+          throw x;
         }
+        feitos.push(e.chave);
       }
-      // depois de um registro parcial (o aviso "ATENÇÃO" no meio), o que sobrou e' um so', mas foram varios envios
-      const aviso = escolhidos.length === 1 && !parcial ? avisoPorFora(todasJuntas, escolhidos[0].medicao_ids.length)
-        : "Envios registrados: as notas foram para Aguardando pagamento.";
-      aoFeito(semNumero.length > 0 ? `${aviso} O nº do processo não foi gravado (${semNumero[0]}): registre-o no envio da nota da medição.` : aviso);
     } catch (x) {
-      const pendente = escolhidos[feitos.length];
-      if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS" && pendente) {
-        // falta documento neste envio: o aviso pede a confirmacao; os ja' registrados saem da lista e ficam ditos
-        if (feitos.length > 0) {
-          setMarcados(marcados.filter(c => !feitos.includes(c))); setParcial(true);
-          setErro(`Já registrados: ${escolhidos.filter(e => feitos.includes(e.chave)).map(e => e.descricao).join(", ")}.`);
-        }
-        setConfirmar({ chave: pendente.chave, itens: x.corpo.pendencias ?? [], mudou: (conf[pendente.chave] ?? []).length > 0 });
-        setOcupado(false);
-        return;
-      }
-      setErro(feitos.length > 0 ? `${mensagem(x)} Já registrados: ${escolhidos.filter(e => feitos.includes(e.chave)).map(e => e.descricao).join(", ")}.`
-        : mensagem(x));
-      if (feitos.length > 0) { setMarcados(marcados.filter(c => !feitos.includes(c))); setParcial(true); }
+      depoisDaFalha(x, feitos, c => envios.find(e => e.chave === c)?.descricao ?? c);
       setOcupado(false);
       return;
     }
     setOcupado(false);
+    const varias = escolhidos.length > 1 || escolhidos.some(e => e.medicao_ids.length > 1) || parcial;
+    mostrar({ titulo: "Envio registrado.", texto: varias ? "As notas foram para Aguardando pagamento." : "A nota foi para Aguardando pagamento." });
+    aoFeito("");
   }
 
+  async function registrarReprotocolo() {
+    setOcupado(true); setErro("");
+    const feitos: string[] = [];
+    try {
+      for (const m of medicoesEscolhidas) {
+        const p = processo.trim();
+        await api(`/api/medicoes/${m.id}/protocolo`, { method: "POST", body: JSON.stringify({
+          data, numero_oficio: (um && oficio.trim()) || null,
+          numero_processo: um && p && !ehLink(p) ? p : null,
+          ...(um && p && ehLink(p) ? { link_siga: p } : {}),
+          // so' quando a pessoa assumiu a pendencia: sem isso o servidor trava com certidao pendente (422)
+          ...(comPendencia && apesar ? { apesar_das_pendencias: true, justificativa: justificativa.trim() } : {}),
+        }) });
+        feitos.push(String(m.id));
+      }
+    } catch (x) {
+      depoisDaFalha(x, feitos, c => { const m = medicoesRepro.find(y => String(y.id) === c); return m ? tituloMedicao(m) : c; });
+      setOcupado(false);
+      return;
+    }
+    setOcupado(false);
+    mostrar({ titulo: "Envio registrado." });
+    aoFeito("");
+  }
+
+  const marcar = (chave: string, sim: boolean) => {
+    const novo = sim ? [...marcados, chave] : marcados.filter(c => c !== chave);
+    setMarcados(novo);
+  };
+  const sub = modoNota
+    ? `${escolhidos.map(e => e.descricao).join(" e ") || "Envio da nota"}${escolhidos.length === 1 && notasCurto(escolhidos[0]) ? ` · ${notasCurto(escolhidos[0])}` : ""} · também para reprotocolo`
+    : `${medicoesEscolhidas.map(tituloMedicao).join(" e ") || "Medição"} · reprotocolo`;
+  const comVencida = modoNota && escolhidos.some(e => faltasDoEnvio(e).some(f => f.vencida));
+
   return (
-    <Janela titulo="Registrar envio feito fora do sistema" aoFechar={fechar}>
-      <form className="pilha" onSubmit={registrar} noValidate>
-        <div className="form-inline porfora__linha">
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor="porfora-data">Data do envio (obrigatória)</label>
-            <input id="porfora-data" type="date" required autoFocus className="entrada--media" value={data} max={hojeLocal()}
-              {...ligacao("data", "porfora-data")}
-              onChange={e => setData(e.target.value)} />
-            <ErroCampo id="porfora-data-erro" erro={erroDe("data")} />
+    <Janela titulo="Registrar envio externo" texto={sub} largura="larga" formulario aoFechar={fechar}
+      pe={<>
+        <Botao tom="contorno" onClick={fechar}>Cancelar</Botao>
+        <Botao tom="cheio" type="submit" form={id} ocupado={ocupado}>Registrar</Botao>
+      </>}>
+      <form id={id} className="k-pilha k-pilha--4" noValidate onSubmit={(ev: FormEvent) => { ev.preventDefault(); registrar(); }}>
+        <Grade n={2}>
+          <Campo rotulo="Data do envio" id={ids.data} obrigatorio ajuda="Não aceita data futura" erro={erroDe("data")}>
+            <input id={ids.data} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()} value={data}
+              {...invalido(erroDe("data"), ids.data)} onChange={ev => setData(ev.target.value)} />
+          </Campo>
+          <Campo rotulo="Nº do ofício" id={`${id}-oficio`} ajuda={!um ? "Marque um envio só para informar ofício e processo." : undefined}>
+            <input id={`${id}-oficio`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false}
+              maxLength={modoNota ? 40 : 100} value={oficio} disabled={!um} onChange={ev => setOficio(ev.target.value)} />
+          </Campo>
+          <Campo rotulo={rotuloProcesso} id={`${id}-processo`} largo
+            ajuda={comSiga ? "O nº do processo ou o link de acompanhamento do SIGA" : undefined}>
+            <input id={`${id}-processo`} name="numero_processo" className="k-campo__entrada" autoComplete="off" spellCheck={false}
+              maxLength={300} value={processo} disabled={!um}
+              placeholder={comSiga ? "0041872-33.2026 ou https://…" : "nº atribuído pelo órgão ao protocolo…"}
+              onChange={ev => setProcesso(ev.target.value)} />
+          </Campo>
+          {modoNota && (
+            <CampoRotulo rotulo="E-mail enviado (.eml, opcional)" largo>
+              {eml ? <Arquivo tipo="eml" nome={eml.name} detalhe={`.eml · ${Math.max(1, Math.round(eml.size / 1024))} KB`}
+                acoes={<Tirar rotulo="Remover o e-mail" aoTirar={() => setEml(null)} />} />
+                : <Soltar texto="Arraste o .eml" linha aceitar=".eml,message/rfc822" aoEscolher={a => setEml(a[0] ?? null)} desligado={ocupado} />}
+            </CampoRotulo>
+          )}
+          {modoNota && (
+            <Campo rotulo="Como e para quem a nota foi enviada" id={ids.obs} largo tipo="area" erro={erroDe("obs")}
+              ajuda="Obrigatório sem ofício, processo ou e-mail anexado; opcional quando houver um deles.">
+              <textarea id={ids.obs} name="observacao" className="k-campo__entrada" maxLength={2000} value={obs}
+                placeholder="Ex.: protocolada no balcão do órgão, com as certidões impressas…" {...invalido(erroDe("obs"), ids.obs)}
+                onChange={ev => setObs(ev.target.value)} />
+            </Campo>
+          )}
+          {diverge && (
+            <Campo rotulo="Motivo do registro com a nota divergente" id={ids.motivo} largo tipo="area" obrigatorio erro={erroDe("motivo")}
+              ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais`}>
+              <textarea id={ids.motivo} name="motivo_divergencia" className="k-campo__entrada" maxLength={2000} value={motivo}
+                {...invalido(erroDe("motivo"), ids.motivo)} onChange={ev => setMotivo(ev.target.value)} />
+            </Campo>
+          )}
+        </Grade>
+
+        <fieldset className="k-form__conjunto">
+          <legend className="k-form__legenda">Conteúdo deste envio</legend>
+          <div className="k-form__opcoes k-form__opcoes--coluna">
+            {modoNota ? envios.map(e => (
+              <div key={e.chave} className="k-pilha k-pilha--2">
+                <Marcar marcado={marcados.includes(e.chave)} aoMudar={sim => marcar(e.chave, sim)}>
+                  {[e.descricao, notasCurto(e), brl(e.valor_centavos)].filter(Boolean).join(" · ")}
+                </Marcar>
+                {(e.irmas ?? []).map(i => (
+                  <Marcar key={i.medicao_id} marcado={!irmasFora.includes(i.medicao_id)}
+                    aoMudar={sim => {
+                      setIrmasFora(sim ? irmasFora.filter(x => x !== i.medicao_id) : [...irmasFora, i.medicao_id]);
+                      setDoServidor({});     // outra composicao: a lista do servidor era a das medicoes de antes
+                    }}>
+                    Incluir também {i.tipo === "reajuste" ? "o" : "a"} {i.titulo}
+                  </Marcar>
+                ))}
+              </div>
+            )) : medicoesRepro.map(m => (
+              <Marcar key={m.id} marcado={marcados.includes(String(m.id))} aoMudar={sim => marcar(String(m.id), sim)}>
+                {tituloMedicao(m)}
+              </Marcar>
+            ))}
           </div>
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor="porfora-oficio">Nº do ofício (opcional)</label>
-            <input id="porfora-oficio" name="numero_oficio" type="text" autoComplete="off" spellCheck={false} maxLength={40} placeholder="Ex.: 1234/2026…"
-              value={oficio} disabled={marcados.length !== 1} onChange={e => setOficio(e.target.value)} />
-          </div>
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor="porfora-processo">Nº do processo no órgão (opcional)</label>
-            <input id="porfora-processo" name="numero_processo" type="text" autoComplete="off" spellCheck={false} maxLength={100} placeholder="Ex.: 0001234-56.2026…"
-              value={processo} disabled={marcados.length !== 1} onChange={e => setProcesso(e.target.value)} />
-            {marcados.length > 1 && <span className="campo__nota">Marque um envio só para informar ofício e processo.</span>}
-          </div>
-        </div>
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor="porfora-eml">E-mail enviado (.eml, opcional)</label>
-          <input id="porfora-eml" type="file" accept=".eml,message/rfc822" onChange={e => setEml(e.target.files?.[0] ?? null)} />
-        </div>
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor="porfora-obs">Como e para quem a nota foi enviada</label>
-          <textarea id="porfora-obs" rows={2} maxLength={2000} required value={obs}
-            {...ligacao("obs", "porfora-obs")}
-            onChange={e => setObs(e.target.value)} />
-          <ErroCampo id="porfora-obs-erro" erro={erroDe("obs")} />
-        </div>
-        {diverge && (
-          <CaixaJustificativa>
-            <label className="campo__rotulo" htmlFor="porfora-motivo">Motivo do registro com a nota divergente (obrigatório)</label>
-            <textarea id="porfora-motivo" name="motivo_divergencia" rows={2} maxLength={2000} required value={motivo}
-              {...ligacao("motivo", "porfora-motivo")}
-              onChange={e => setMotivo(e.target.value)} />
-            <ErroCampo id="porfora-motivo-erro" erro={erroDe("motivo")} />
-          </CaixaJustificativa>
-        )}
-        <fieldset className="opcoes">
-          <legend className="campo__rotulo">O que saiu neste envio</legend>
-          {envios.map(e => (
-            <div key={e.chave} className="pilha">
-              <label className="campo--linha">
-                <input type="checkbox" checked={marcados.includes(e.chave)}
-                  onChange={ev => { const novo = ev.target.checked ? [...marcados, e.chave] : marcados.filter(c => c !== e.chave); setMarcados(novo); if (novo.length > 1) { setProcesso(""); setOficio(""); } }} />
-                {e.descricao} · {notasDe(e)}
-              </label>
-              {(e.irmas ?? []).map(i => (
-                <label key={i.medicao_id} className="campo--linha">
-                  <input type="checkbox" checked={!irmasFora.includes(i.medicao_id)}
-                    onChange={ev => {
-                      setIrmasFora(ev.target.checked ? irmasFora.filter(x => x !== i.medicao_id) : [...irmasFora, i.medicao_id]);
-                      setConfirmadas({});     // outra composicao: a lista confirmada era a das medicoes de antes
-                    }} />
-                  Incluir também {i.tipo === "reajuste" ? "o" : "a"} {i.titulo}
-                </label>
-              ))}
-            </div>
-          ))}
         </fieldset>
-        {erro && <Falha>{erro}</Falha>}
-        <div className="iniciar__rodape">
-          <button type="submit" className="btn btn--primario" disabled={ocupado}>{ocupado ? "Gravando…" : "Registrar"}</button>
-          <button type="button" className="btn" onClick={fechar}>Cancelar</button>
-        </div>
+
+        {comPendencia && (
+          <div className="k-aviso k-aviso--alerta">
+            <IconeKit nome="alerta" className="k-aviso__icone" />
+            <p className="k-aviso__titulo">Pendências deste envio</p>
+            <div className="k-aviso__texto k-pilha k-pilha--3">
+              <ul className="k-lista k-lista--compacta k-lista--sem-fio">
+                {listaPendencias.map((p, i) => (
+                  <li key={i} className="k-lista__item"><span className="k-lista__textos"><span className="k-lista__titulo">{p.texto}</span></span></li>
+                ))}
+              </ul>
+              {comVencida && (
+                <p className="k-texto k-texto--pequeno">O envio pelo sistema segue bloqueado; o registro do envio externo é aceito com justificativa.</p>
+              )}
+              <div className="k-campo" data-estado={erroDe("apesar") ? "erro" : undefined}>
+                <label className="k-marcar">
+                  <input id={ids.apesar} className="k-marcar__caixa" type="checkbox" checked={apesar} {...invalido(erroDe("apesar"), ids.apesar)}
+                    onChange={ev => setApesar(ev.target.checked)} />
+                  <span className="k-marcar__texto">Registrar apesar das pendências</span>
+                </label>
+                {erroDe("apesar") && <MensagemCampo id={`${ids.apesar}-erro`}>{erroDe("apesar")}</MensagemCampo>}
+              </div>
+              <Campo rotulo="Justificativa" id={ids.justificativa} obrigatorio tipo="area" ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais`}
+                erro={erroDe("justificativa")}>
+                <textarea id={ids.justificativa} name="justificativa" className="k-campo__entrada" maxLength={modoNota ? 2000 : 500}
+                  value={justificativa} placeholder="Motivo para registrar o envio com a pendência…"
+                  {...invalido(erroDe("justificativa"), ids.justificativa)} onChange={ev => setJustificativa(ev.target.value)} />
+              </Campo>
+            </div>
+          </div>
+        )}
+        {erro && <Recusa>{erro}</Recusa>}
       </form>
-      {confirmar && <ConfirmarFaltas itens={confirmar.itens} mudou={confirmar.mudou}
-        aoCancelar={() => {
-          // cancelou: o proximo Registrar pergunta de novo (nao reaproveita uma confirmacao que nao valeu)
-          setConfirmadas(c => Object.fromEntries(Object.entries(c).filter(([k]) => k !== confirmar.chave)));
-          setConfirmar(null);
-        }}
-        pergunta="Deseja continuar com o registro do envio?" rotuloContinuar="Continuar com o registro"
-        aoContinuar={() => {
-          const conf = { ...confirmadas, [confirmar.chave]: confirmar.itens };
-          setConfirmadas(conf);
-          void executar(conf);
-        }} />}
     </Janela>
+  );
+}
+
+function Marcar({ marcado, aoMudar, children }: { marcado: boolean; aoMudar: (sim: boolean) => void; children: ReactNode }) {
+  return (
+    <label className="k-marcar">
+      <input className="k-marcar__caixa" type="checkbox" checked={marcado} onChange={ev => aoMudar(ev.target.checked)} />
+      <span className="k-marcar__texto">{children}</span>
+    </label>
   );
 }

@@ -98,20 +98,26 @@ def _recusa(conn, m: dict) -> str | None:
 
 def envios(conn, medicao_id: int) -> list[dict]:
     """As versoes ja' enviadas, da 1a a ultima (a linha do tempo da medicao): pelo sistema (`origem` sistema,
-    `enviado_em` instante UTC) e por fora (`origem` externo, `enviado_em` a data informada, sem hora)."""
+    `enviado_em` instante UTC) e por fora (`origem` externo, `enviado_em` a data informada, sem hora). O por fora leva
+    o oficio (`numero_oficio`, pagina da medicao, 04/12/2026), o nº do processo ou o link do SIGA (`link_siga`) e o
+    instante do registro (`registrado_em`, ISO UTC); o desfeito (`medicao_planilhas.desfazer_envio_externo`) nao entra."""
     from app import medicao_planilhas
     lista = [{**dict(r), "origem": "sistema"} for r in conn.execute(
         f"SELECT e.planilha_id, p.versao, e.numero_oficio, e.envio_id, v.enviado_em, u.nome AS usuario "
         f"FROM {TABELA} e JOIN medicao_planilhas p ON p.id=e.planilha_id JOIN envios v ON v.id=e.envio_id "
         "LEFT JOIN usuarios u ON u.id=v.usuario_id WHERE e.medicao_id=? ORDER BY p.versao", (medicao_id,))]
-    for r in conn.execute("SELECT a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+    desfeitos = medicao_planilhas.envios_desfeitos(conn, [medicao_id])
+    for r in conn.execute("SELECT a.id, a.depois, a.criado_em, u.nome FROM audit_log a "
+                          "LEFT JOIN usuarios u ON u.id=a.usuario_id "
                           "WHERE a.entidade='medicao' AND a.entidade_id=? AND a.acao=? ORDER BY a.id",
                           (str(medicao_id), medicao_planilhas.ENVIO)):
         d = medicoes._json_dict(r["depois"]) or {}
-        if d.get("origem") == "externo" and isinstance(d.get("versao"), int):
-            lista.append({"planilha_id": d.get("planilha_id"), "versao": d["versao"], "numero_oficio": None,
+        if d.get("origem") == "externo" and isinstance(d.get("versao"), int) and r["id"] not in desfeitos:
+            lista.append({"planilha_id": d.get("planilha_id"), "versao": d["versao"],
+                          "numero_oficio": d.get("numero_oficio"),
                           "envio_id": None, "enviado_em": d.get("enviado_em"), "usuario": r["nome"],
-                          "origem": "externo", "meio": d.get("meio"), "numero_protocolo": d.get("numero_protocolo")})
+                          "origem": "externo", "meio": d.get("meio"), "numero_protocolo": d.get("numero_protocolo"),
+                          "link_siga": d.get("link_siga"), "registrado_em": tempo.iso_utc(r["criado_em"])})
     return sorted(lista, key=lambda x: x["versao"])
 
 

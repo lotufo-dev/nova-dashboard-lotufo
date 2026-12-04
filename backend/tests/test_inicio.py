@@ -361,6 +361,24 @@ def test_obras_sem_o_passo_envio_da_nota_ficam_fora_do_total_do_arco(cenario):
     assert inicio.painel(c, HOJE)["obras"] == {"protocoladas": 1, "ativas": 1, "percentual_por_mil": 1000}
 
 
+def test_obra_com_a_prevista_da_competencia_com_baixa_sai_do_total_do_arco(cenario):
+    """Migracao 103: a obra cuja medicao prevista da competencia em trabalho recebeu baixa nao mediu nela e sai das
+    obras ativas do arco. A prevista sem baixa continua contando como obra que ainda nao protocolou."""
+    from app import auth, medicoes
+    c, a = cenario
+    c.execute("UPDATE contratos SET estado='encerrado' WHERE id=?", (a,))
+    b = _obra_de(c, "orgao_b", "Órgão B", "prefeitura", "CT 11/2025")
+    com_baixa = _obra_de(c, "orgao_c", "Órgão C", "prefeitura", "CT 12/2025")
+    sem_baixa = _obra_de(c, "orgao_d", "Órgão D", "prefeitura", "CT 13/2025")
+    _no_mes(c, b, 1, "protocolada", 1_000, "2026-09", protocolo="2026-10-02")
+    p_baixa = _no_mes(c, com_baixa, 1, "prevista", None, "2026-09")
+    _no_mes(c, sem_baixa, 1, "prevista", None, "2026-09")
+    assert inicio.painel(c, HOJE)["obras"] == {"protocoladas": 1, "ativas": 3, "percentual_por_mil": 333}
+    uid = auth.criar_usuario(c, "Administração", "adm@exemplo.com.br", "senha-forte-123", "admin")
+    medicoes.dar_baixa(c, uid, p_baixa, "Obra parada no mês")
+    assert inicio.painel(c, HOJE)["obras"] == {"protocoladas": 1, "ativas": 2, "percentual_por_mil": 500}
+
+
 def test_obras_sem_obra_ativa_fica_sem_percentual(cenario):
     c, cid = cenario
     c.execute("UPDATE contratos SET estado='encerrado' WHERE id=?", (cid,)); c.commit()
