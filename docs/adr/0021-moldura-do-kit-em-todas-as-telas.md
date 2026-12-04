@@ -21,9 +21,11 @@ Decidimos quatro coisas.
    com a letra Outfit. A ordem de entrada é `ta-tokens.css`, `ta-casca.css` (a reposição dos elementos sob `.ta`),
    `kit.css` e `moldura.css`: a reposição vem antes do kit e não alcança peça com classe `k-`.
 4. **Endereço fora do perfil leva à Início com um aviso azul** no alto da página, que fecha no X e sai ao navegar.
-   Dois textos, do vocabulário aprovado: "Acesso restrito à Administração." (a Administração e as Licitações, hoje só
-   do admin) e "Essa página não está liberada para o seu perfil." (o SIGA sem `ver_siga` e as Âncoras DocuSign na
-   diretoria).
+   Dois textos, do vocabulário aprovado: "Acesso restrito à Administração." (as Licitações, hoje só do admin) e "Essa
+   página não está liberada para o seu perfil." (o SIGA sem `ver_siga`, as Âncoras DocuSign na diretoria e, desde o
+   protótipo da Administração aprovado em 03/12/2026, a Administração). Nas abas Envios e Conferência da
+   Administração, o aviso ganha uma segunda linha com onde ver aquilo na página da medição e o link ("Abrir
+   Medições", ou "Abrir a obra" quando o endereço trazia `?obra=`; `docs/adr/0026`).
 
 ## Opções consideradas
 

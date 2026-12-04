@@ -658,6 +658,26 @@ def test_copia_dono_no_geral(tmp_path):
         assert "copia_dono.para" in erros and "copia_dono.enviada_por" in erros
 
 
+def test_responsavel_tecnico_no_geral(tmp_path):
+    # Administracao > Monitoramento: o contato de quem cuida do servidor, opcional
+    raiz = _escrever(tmp_path)
+    base = {"faturamento": {"para": ["f@exemplo.com.br"], "assunto": "{medicao} {obra}", "corpo": "x"}}
+    (raiz / "geral.yaml").write_text(yaml.safe_dump(base), "utf-8")
+    assert "responsavel_tecnico" not in ca.preparar(raiz)["geral"]
+    (raiz / "geral.yaml").write_text(yaml.safe_dump({**base, "responsavel_tecnico": {
+        "nome": " Responsável Técnico ", "email": "Responsavel@Exemplo.com.br"}}), "utf-8")
+    assert ca.preparar(raiz)["geral"]["responsavel_tecnico"] == {
+        "nome": "Responsável Técnico", "email": "responsavel@exemplo.com.br"}
+    (raiz / "geral.yaml").write_text(yaml.safe_dump({**base, "responsavel_tecnico": {"nome": "Responsável Técnico"}}),
+                                     "utf-8")
+    assert ca.preparar(raiz)["geral"]["responsavel_tecnico"] == {"nome": "Responsável Técnico", "email": None}
+    for invalido, campo in (({"email": "responsavel@exemplo.com.br"}, "responsavel_tecnico.nome"),
+                            ({"nome": "Responsável", "email": "nao-e-email"}, "responsavel_tecnico.email"),
+                            ("Responsável", "responsavel_tecnico.nome")):
+        (raiz / "geral.yaml").write_text(yaml.safe_dump({**base, "responsavel_tecnico": invalido}), "utf-8")
+        assert campo in "\n".join(_erros(raiz))
+
+
 def test_alertas_seguranca_no_geral(tmp_path):
     # issue #424: quem recebe os alertas de seguranca e o resumo diario e o login de quem os envia
     raiz = _escrever(tmp_path)

@@ -38,7 +38,7 @@ def _csv(nome: str, cabecalho: list[str], linhas: list[list[str]]) -> Response:
 
 
 # Caracteres com que o Excel/LibreOffice comeca a interpretar a celula como FORMULA.
-_GATILHOS_DE_FORMULA = ("=", "+", "-", "@")
+_GATILHOS_DE_FORMULA = ("=", "+", "-", "@", "\t", "\r")   # o \t e o \r tambem abrem formula no Excel (OWASP)
 
 
 def _texto_seguro(valor) -> str:

@@ -92,6 +92,7 @@ ROTAS = (
     "/api/rm/status",
     "/api/rm/reconciliacao",
     "/api/siga",
+    "/api/siga/a-conferir",
     "/api/licitacoes/triagem",          # 25/11/2026 (#908): as duas leituras das Licitacoes, do administrador
     "/api/licitacoes/favoritas",
     "/api/licitacoes/calendario",       # fatia 2 da #906: o mes das favoritas
@@ -100,7 +101,8 @@ ROTAS = (
     "/api/licitacoes/fontes",           # fatia 4 da #906: fontes, alertas e conferencia
     "/api/licitacoes/resultados",       # idem: o quadro de resultados
     "/api/admin/pendencias-cadastro",
-    "/api/admin/usuarios",
+    "/api/admin/usuarios",            # ultimo_acesso muda a cada login: compare com --ignorar ultimo_acesso
+    "/api/admin/envios",              # 04/12/2026: Administracao > Envios
 )
 
 # De onde saem os ids de cada marcador: (rota que lista, caminho ate' a lista dentro da resposta). Mais de uma
@@ -118,7 +120,7 @@ _ARQUIVO = "devolve arquivo (PDF, planilha, zip), não JSON"
 _SESSAO = "muda a cada sessão ou a cada minuto (acesso, auditoria, saúde): só faria ruído na comparação"
 _CORREIO = "estado da caixa de e-mail de quem está logado; no servidor de prova é o simulador"
 _PARAMETRO = "só responde com os parâmetros que a tela manda (número, competência, período)"
-_RECORTE = "recorte por contratante de rota que já está no retrato (/api/medicoes/fila, /api/a-receber, /api/siga)"
+_RECORTE = "recorte por contratante de rota que já está no retrato (/api/medicoes/fila, /api/siga)"
 FORA = {
     "/api/health": _SESSAO,
     "/api/auth/eu": _SESSAO,
@@ -126,6 +128,10 @@ FORA = {
     "/api/admin/auditoria": _SESSAO,
     "/api/admin/saude": _SESSAO,
     "/api/admin/backup": _SESSAO,
+    "/api/admin/monitoramento": _SESSAO,
+    # Administracao > Conferencia com o RM (04/12/2026): os grupos de /api/rm/reconciliacao, que ja' esta' no retrato,
+    # com a situacao do RM e o tempo parado, que mudam a cada rodada e a cada dia
+    "/api/admin/conferencia": _SESSAO,
     "/api/admin/usuarios/{alvo_id}/acessos": _SESSAO,
     "/api/admin/contas-microsoft": _CORREIO,
     "/api/correio/status": _CORREIO,
@@ -140,6 +146,8 @@ FORA = {
     "/api/contratos/{contrato_id}/medicoes.csv": _ARQUIVO,
     "/api/resumo-medicoes.csv": _ARQUIVO,
     "/api/medicoes/mes.csv": _ARQUIVO,
+    "/api/a-receber.csv": _ARQUIVO,
+    "/api/fechamento.csv": _ARQUIVO,
     "/api/certidoes/{certidao_id}/arquivo": _ARQUIVO,
     "/api/diretoria/qdop.xlsx": _ARQUIVO,
     "/api/documentos/zip": _ARQUIVO,
@@ -156,8 +164,11 @@ FORA = {
     "/api/protocolos/{pid}/comprovante": _ARQUIVO,
     # as abas da pagina do contratante (#818): o recorte por contratante de rotas que ja' estao no retrato
     "/api/contratantes/{chave}/medicoes": _RECORTE,
-    "/api/contratantes/{chave}/a-receber": _RECORTE,
     "/api/contratantes/{chave}/siga": _RECORTE,
+    # a pagina do processo do SIGA (04/12/2026): o detalhe de um processo que ja' esta' no retrato em /api/siga, e as
+    # medicoes da obra para a janela de vincular, que ja' estao no retrato por obra
+    "/api/siga/processos/{processo_id}": "detalhe de um processo que já está no retrato em /api/siga",
+    "/api/siga/obras/{contrato_id}/medicoes": "lista de escolha da janela de vincular; as medições da obra já estão no retrato",
 }
 
 _MARCADOR = re.compile(r"\{([^}]+)\}")

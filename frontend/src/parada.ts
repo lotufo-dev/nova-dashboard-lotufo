@@ -5,17 +5,16 @@ import type { Situacao } from "./situacao";
 // (`fila_medicoes._parada`); a peca que desenha e' TempoParado.tsx.
 
 /** Em que revisao esta' a cobranca da medicao reapresentada (#914, `medicoes.revisoes_do_protocolo`): o primeiro
- *  protocolo da nota (de onde contam os dias e a data esperada), quantas vezes foi reapresentada e o ultimo envio,
- *  que e' so' informacao. */
+ *  protocolo da nota (de onde contam os dias), quantas vezes foi reapresentada e o ultimo envio, que e' so'
+ *  informacao. */
 export type Revisao = { primeiro_protocolo_em: string; reapresentacoes: number; ultimo_envio_em: string };
 
 /** `desde` e' o dia do evento que abriu a situacao (AAAA-MM-DD); `dias_uteis` nao conta hoje; `hoje` diz que o evento
- *  foi hoje; `situacao` e' a leitura do tempo (nula sem a data do evento). `esperada` e `prazo_orgao_dias` so' no
- *  Pagamento, com o prazo do orgao (docs/adr/0007); `alem_do_prazo`, quando a data esperada ja' passou. `revisao`, so'
- *  no Pagamento da medicao reapresentada (#914); nula na de protocolo unico. */
+ *  foi hoje; `situacao` e' a leitura do tempo (nula sem a data do evento; no Pagamento, nunca critica: decisao do dono
+ *  de 03/12/2026, docs/adr/0023). `revisao`, so' no Pagamento da medicao reapresentada (#914); nula na de protocolo
+ *  unico. */
 export type Parada = {
-  desde: string | null; dias_uteis: number | null; hoje: boolean; situacao: Situacao | null;
-  prazo_orgao_dias: number | null; esperada: string | null; alem_do_prazo: boolean; revisao: Revisao | null;
+  desde: string | null; dias_uteis: number | null; hoje: boolean; situacao: Situacao | null; revisao: Revisao | null;
 };
 
 /** A revisao da cobranca (#914, decisao do dono de 26/11/2026): o envio original e' a Rev. 0, que nao ganha selo; cada
@@ -29,7 +28,7 @@ export function seloDaRevisao(r: Revisao): { curto: string; extenso: string } {
 /** As duas datas da revisao, que a tela escreve numa linha separadas por " · ": ["1º protocolo 30/09", "último envio
  *  14/11"]. Cada parte vai inteira (sem quebra dentro dela): em coluna estreita a linha quebra so' no " · ", e o rotulo
  *  nao fica longe da data. `comPrimeiro=false` onde a linha ja' mostra a data do primeiro protocolo em coluna propria
- *  (a pagina Em aberto): so' o ultimo envio. `dia` formata a data (o `fmtDiaNoAno` da tela: sem o ano no ano de hoje). */
+ *  (o Em aberto do Financeiro): so' o ultimo envio. `dia` formata a data (o `fmtDiaNoAno` da tela: sem o ano no ano de hoje). */
 export function datasDaRevisao(r: Revisao, dia: (iso: string) => string | null, comPrimeiro = true): string[] {
   const ultimo = `último envio ${dia(r.ultimo_envio_em) ?? "—"}`;
   return comPrimeiro ? [`1º protocolo ${dia(r.primeiro_protocolo_em) ?? "—"}`, ultimo] : [ultimo];

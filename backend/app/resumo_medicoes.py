@@ -87,8 +87,8 @@ O QUE A #805 ACRESCENTOU (todo numero na cota, em centavos inteiros):
     nota") e sem protocolo nunca protocolou: fica fora dos dois lados.
 - PARADA HA' (`parada`): ha' quanto tempo a medicao esta' parada e a leitura disso. E' o MESMO `parada` da fila de
   trabalho da tela Medicoes (`fila_medicoes.paradas`, a unica leitura do tempo parado): os dias uteis desde o evento
-  que abriu a situacao atual da medicao, com os limites do SIGA; no passo Pagamento, critico so' depois da data
-  esperada do recebimento pelo prazo do orgao (docs/adr/0007). A mesma medicao tem o mesmo tom nas duas telas. O
+  que abriu a situacao atual da medicao, com os limites do SIGA; no passo Pagamento, nunca critico (a espera e' do
+  orgao: decisao do dono de 03/12/2026). A mesma medicao tem o mesmo tom nas duas telas. O
   evento e' o da situacao, que pode ser mais novo que o da etapa: na etapa do boletim, o espelho gerado ou o e-mail
   ao faturamento. No protocolado e' o PRIMEIRO protocolo, o mesmo dia da etapa (issue #914: a medicao reapresentada
   conta do primeiro protocolo em todas as telas, e o `parada` leva a revisao). A data de cada etapa continua em
@@ -208,11 +208,11 @@ def _dia(iso: str | None) -> datetime.date | None:
 def _parada_da_linha(juntas: list[dict], paradas: dict[int, dict]) -> dict | None:
     """#805: o `parada` da linha, o da fila de trabalho (`fila_medicoes.paradas`). A fila junta execucao e reajuste
     pela situacao e esta pagina pela etapa: quando as duas medicoes da linha tem leituras diferentes, vale a da mais
-    parada (alem do prazo do orgao primeiro; depois, mais dias uteis). Nulo quando nenhuma esta' aberta (a recebida)."""
+    parada (mais dias uteis). Nulo quando nenhuma esta' aberta (a recebida)."""
     das_partes = [paradas[p["id"]] for p in juntas if p["id"] in paradas]
     if not das_partes:
         return None
-    return max(das_partes, key=lambda x: (x["alem_do_prazo"], x["dias_uteis"] if x["dias_uteis"] is not None else -1))
+    return max(das_partes, key=lambda x: x["dias_uteis"] if x["dias_uteis"] is not None else -1)
 
 
 def _recebimento(etapa: str, datas: dict) -> dict:

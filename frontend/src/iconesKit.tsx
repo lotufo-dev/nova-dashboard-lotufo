@@ -37,12 +37,24 @@ const DESENHOS = {
   mais: <path d="M12 11a1 1 0 100 2 1 1 0 000-2z M19 11a1 1 0 100 2 1 1 0 000-2z M5 11a1 1 0 100 2 1 1 0 000-2z" />,
   lapis: <path d="M4 20h4L19 9l-4-4L4 16z M14 6l4 4" />,
   repetir: <path d="M4 12a8 8 0 0113.7-5.6L20 9 M20 4v5h-5 M20 12a8 8 0 01-13.7 5.6L4 15 M4 20v-5h5" />,
-  // Medicoes no kit (#925): os tracos do prototipo aprovado (Nova medicao, responsavel, competencia, link com seta)
-  adicionar: <path d="M12 5v14M5 12h14" />,
-  relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  // o Financeiro (04/12/2026): a seta da variacao (sobe, desce) e a flecha do "Ver as notas"
+  sobe: <path d="M12 19V5M6 11l6-6 6 6" />,
+  desce: <path d="M12 5v14M6 13l6 6 6-6" />,
+  "flecha-direita": <path d="M5 12h14M13 6l6 6-6 6" />,
+  // SIGA e Processo (04/12/2026): os tracos dos prototipos aprovados; os cinco tipos de movimentacao na linha do tempo
+  relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5V12l3 2" /></>,
+  funil: <path d="M4 6.5h16M7 12h10M10 17.5h4" />,
+  somar: <path d="M12 5v14M5 12h14" />,
+  olho: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></>,
+  atualizar: <><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12a8 8 0 0 1 14.3-4.9" /><path d="M18.5 3.5v4h-4M5.5 20.5v-4h4" /></>,
+  boletim: <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4" />,
+  transferencia: <path d="M5 12h14M13 6l6 6-6 6" />,
+  recebimento: <path d="M4 13h4l2 3h4l2-3h4M4 13l2.5-7h11L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />,
+  juntada: <path d="m20 11.5-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7.2" />,
+  marcacao: <><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z" /><circle cx="7.5" cy="7.5" r="1.2" /></>,
+  outras: <circle cx="12" cy="12" r="3" />,
+  // Medicoes no kit (#925): a competencia e a janela de descartar da Nova medicao
   calendario: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>,
-  seta: <path d="M5 12h14M13 6l6 6-6 6" />,
-  // a janela de descartar (Nova medicao, #925)
   lixo: <path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />,
   // os glifos do selo (vitrine do kit, bloco selos): bom, ruim (octogono), alerta (triangulo), info (meia-lua), acao (i-circ)
   "selo-bom": <path d="M5 12.5l4.5 4.5L19 7.5" />,

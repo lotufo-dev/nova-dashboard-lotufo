@@ -88,7 +88,7 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(api).toHaveBeenCalledWith("/api/medicoes/mes?competencia=2026-10");
     expect(texto(screen.getByRole("heading", { level: 2, name: "Outubro de 2026" }))).toBe("Outubro de 2026");
     expect(screen.getByText("valor integral, como no boletim")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Mês a mês no Financeiro" }).getAttribute("href")).toBe("/fechamento");
+    expect(screen.getByRole("link", { name: "Mês a mês no Financeiro" }).getAttribute("href")).toBe("/financeiro/fechamento");
     // a próxima é a competência atual: o endereço fica sem ?competencia=
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Próxima competência" })); });
     expect(busca()).toEqual({});

@@ -225,7 +225,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
           </div>
         </div>
         <div className="k-cartao__acoes">
-          <Link className="k-link k-link--icone" para={{ tela: "fechamento" }} ir={ir}>Mês a mês no Financeiro<IconeKit nome="seta" className="k-icone--16" /></Link>
+          <Link className="k-link k-link--icone" para={{ tela: "financeiro", aba: "fechamento" }} ir={ir}>Mês a mês no Financeiro<IconeKit nome="flecha-direita" className="k-icone--16" /></Link>
         </div>
         <div className="k-cartao__linha">
           <ChipsContratante contratantes={contratantes} contagem={contagemPorContratante(paraChip)} atual={contratante}

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import Admin from "./Admin";
+import Admin, { dicaDaAdministracao } from "./Admin";
 import { api, definirPessoaDaSessao, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
-import AReceber from "./AReceber";
 import Caminho from "./Caminho";
 import DocumentosCertidoes from "./DocumentosCertidoes";
 import DocumentosEmpresa from "./DocumentosEmpresa";
@@ -12,16 +11,17 @@ import { ABAS_PRONTAS } from "./abasDoContratante";
 import ContratantePagina from "./ContratantePagina";
 import ContratoPagina from "./ContratoPagina";
 import Contratos from "./Contratos";
+import Financeiro from "./Financeiro";
 import Inicio from "./Inicio";
 import Login, { Abrindo, type Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
 import MedicoesLista from "./MedicoesLista";
 import MinhaConta from "./MinhaConta";
 import MedicaoNova from "./MedicaoNova";
-import Fechamento from "./Fechamento";
 import { entradaDe, itemDe, ROTULO, tituloDe, vistaDe } from "./navegacao";
 import { useVistaPublicada } from "./nomesDoCaminho";
 import { pode } from "./permissoes";
+import ProcessoPagina from "./ProcessoPagina";
 import SigaPagina from "./SigaPagina";
 import LicitacoesFavoritas from "./LicitacoesFavoritas";
 import LicitacoesFontes from "./LicitacoesFontes";
@@ -32,10 +32,10 @@ import AncorasDocusign from "./AncorasDocusign";
 import AvisosPagina from "./AvisosPagina";
 import { Link } from "./Link";
 import { abasDe } from "./menuMoldura";
-import Moldura from "./Moldura";
+import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import SessaoExpirada from "./SessaoExpirada";
-import { buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota } from "./rota";
+import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota, type Rota } from "./rota";
 
 // A entrada por perfil e o caminho de cada rota moram em navegacao.ts; o menu, em menuMoldura.ts; a moldura (menu, topo,
 // sino, avatar), em Moldura.tsx. O App so' escolhe a tela. Todo perfil entra pelo Inicio (decisao do dono, 08/10/2026).
@@ -52,7 +52,8 @@ export default function App() {
   // O endereco aberto nao era do perfil: a Inicio abre com o aviso azul no alto (moldura aprovada, 03/12/2026). `na`: a
   // tela onde o aviso vale; `de`: a tela recusada, que ainda e' a rota no instante do redirecionamento. Navegar para
   // qualquer outra o tira.
-  const [aviso, setAviso] = useState<{ texto: string; na: string; de: string } | null>(null);
+  // `dica`: onde ver o que a pagina recusada mostrava (Administracao > Envios e Conferencia, prototipo de 03/12/2026).
+  const [aviso, setAviso] = useState<{ texto: string; na: string; de: string; dica?: DicaDoAviso } | null>(null);
   // A janela "Sessao expirada" (docs/adr/0022): um 401 de qualquer pedido (api.ts) a abre por cima da moldura, sem
   // desmontar a pagina. Uma so': dois pedidos que voltam 401 juntos (a tela e o sino) caem no mesmo estado.
   const [sessaoExpirada, setSessaoExpirada] = useState(false);
@@ -103,16 +104,26 @@ export default function App() {
     const licitacoes = rota.tela === "licitacoes" || rota.tela === "licitacoes-favoritas" || rota.tela === "licitacoes-todas"
       || rota.tela === "licitacoes-resultados" || rota.tela === "licitacoes-fontes";
     // a Administracao e' do perfil admin; as Licitacoes (#908), hoje, tambem so' dele: "Acesso restrito a' Administracao."
-    // (vocabulario da moldura). As outras paginas fora do perfil: a frase da decisao 10 da revisao das telas.
+    // (vocabulario da moldura). As outras paginas fora do perfil, e a Administracao desde o prototipo aprovado de
+    // 03/12/2026 (docs/adr/0021): a frase da decisao 10 da revisao das telas.
     const restrita = (rota.tela === "admin" && usuario.perfil !== "admin") || (licitacoes && !pode(usuario, "ver_licitacoes"));
-    const fora = (rota.tela === "siga" && !pode(usuario, "ver_siga"))
+    const fora = ((rota.tela === "siga" || rota.tela === "siga-processo") && !pode(usuario, "ver_siga"))
       || (rota.tela === "ancoras-docusign" && usuario.perfil === "diretoria");
     if (rota.tela === "raiz" || restrita || fora) {
       const entrada = entradaDe(usuario.perfil);
       if (restrita || fora) {
-        setAviso({ texto: restrita ? "Acesso restrito à Administração." : "Essa página não está liberada para o seu perfil.", na: entrada.tela, de: rota.tela });
+        setAviso({ texto: restrita && licitacoes ? "Acesso restrito à Administração." : "Essa página não está liberada para o seu perfil.",
+                   na: entrada.tela, de: rota.tela, dica: rota.tela === "admin" ? dicaDaAdministracao(rota.aba, busca) : undefined });
       }
       substituir(entrada);
+    } else if ((rota.tela === "financeiro" || (rota.tela === "contratante" && rota.aba === "a-receber"))
+      && buscaDoFinanceiroAntigo(window.location.pathname, busca) !== null) {
+      // o Financeiro (docs/adr/0023) no lugar de Em aberto, Fechamento e da aba Em aberto do contratante: o endereco de
+      // antes abre a aba certa, com o recorte que tinha (a vista do Fechamento e o contratante vao para a busca)
+      const nova = buscaDoFinanceiroAntigo(window.location.pathname, busca) ?? {};
+      const destino: Rota = rota.tela === "contratante" ? { tela: "financeiro" }
+        : rota.tela === "financeiro" && !rota.aba && busca.aba === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : rota;
+      substituir(destino, { busca: nova });
     } else if (rota.tela === "contratante" && rota.aba
       && (!ABAS_PRONTAS.includes(rota.aba) || (rota.aba === "siga" && !pode(usuario, "ver_siga")))) {
       // A aba do contratante que a pagina ainda nao desenha (ABAS_PRONTAS, abasDoContratante.ts) abre a pagina como ela e'
@@ -137,6 +148,10 @@ export default function App() {
       // O link salvo da tela antiga ("/documentos?empresa=3#emp-3") abre a pagina da empresa. Mora aqui, e nao na
       // pagina Certidoes: o efeito da pagina roda antes deste e o App devolvia o endereco para /documentos.
       substituir({ tela: "documentos-empresa", id: Number(busca.empresa) }, { semBusca: true });
+    } else if (rota.tela === "siga" && /^[1-9][0-9]{0,14}$/.test(busca.processo ?? "")) {
+      // o historico do processo de antes ("/siga?processo=7", nos links da medicao e dos avisos) abre a pagina do
+      // processo (04/12/2026)
+      substituir({ tela: "siga-processo", id: Number(busca.processo) }, { semBusca: true });
     } else if (caminhoDe(rota) !== window.location.pathname) {
       substituir(rota);
     }
@@ -178,11 +193,12 @@ export default function App() {
   // A barra do topo escreve o caminho, e o trecho da pagina e' o titulo. Quem tem titulo proprio (o objeto, ou o "Bom
   // dia" do Inicio) fica com o h1 da pagina, e a barra nao repete um segundo h1.
   const tituloProprio = ehDetalhe(rota) || rota.tela === "inicio" || rota.tela === "obras" || rota.tela === "contratante"
-    || (rota.tela === "siga" && /^\d+$/.test(busca.processo ?? ""));   // o historico do processo tem o h1 dele
+    || rota.tela === "siga-processo";   // o processo tem o h1 dele
 
   const avisoAqui = aviso && aviso.na === rota.tela ? aviso.texto : null;
+  const dicaAqui = aviso && aviso.na === rota.tela ? aviso.dica ?? null : null;
   const moldura = (pagina: React.ReactNode) => (
-    <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} aoFecharAviso={() => setAviso(null)}
+    <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} dica={dicaAqui} aoFecharAviso={() => setAviso(null)}
       janela={sessaoExpirada
         ? <SessaoExpirada usuario={usuario} aoEntrar={sessaoVoltou} aoEntrarComOutraConta={entrarComOutraConta} />
         : null}>
@@ -191,11 +207,23 @@ export default function App() {
   );
 
   // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, Medicoes com as tres vistas (issue #925,
-  // docs/adr/0024), a pagina da medicao e a Nova medicao, direto na moldura. O corpo de cada passo da medicao que ainda e'
-  // da identidade antiga mora na ilha dela.
-  if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao") {
+  // docs/adr/0024), a pagina da medicao, a Nova medicao e o Financeiro (docs/adr/0023, no kit), direto na moldura. O
+  // corpo de cada passo da medicao que ainda e' da identidade antiga mora na ilha dela.
+  // A Administracao (prototipo aprovado de 03/12/2026), so' do perfil admin, tambem direto na moldura.
+  if (rota.tela === "admin") {
+    return moldura(usuario.perfil === "admin" ? <Admin aba={rota.aba ?? "monitoramento"} busca={busca} ir={ir} eu={usuario.id} /> : null);
+  }
+  // O SIGA e a pagina do processo (04/12/2026), de quem tem `ver_siga`; a diretoria le sem botao de escrita: o servidor
+  // nega a ela toda rota que grava (#829).
+  const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
+  if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
+    || rota.tela === "financeiro" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
+        : rota.tela === "financeiro" ? <Financeiro aba={rota.aba ?? "em-aberto"} busca={busca} ir={ir} usuario={usuario} />
+        : rota.tela === "siga" ? <SigaPagina busca={busca} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} />
+        : rota.tela === "siga-processo"
+          ? <ProcessoPagina key={rota.id} id={rota.id} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} perfil={usuario.perfil} />
         : rota.tela === "medicao"
           // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
           ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
@@ -226,8 +254,6 @@ export default function App() {
         )}
       </div>
       <div className="ta-legado">
-          {/* a diretoria le o SIGA sem botao de escrita: o servidor nega a ela toda rota que grava (#829) */}
-          {rota.tela === "siga" && pode(usuario, "ver_siga") && <SigaPagina busca={busca} podeEditar={pode(usuario, "editar_cadastros")} />}
           {/* Licitacoes (#908 e fatia 2 da #906), de quem tem `ver_licitacoes`: a Triagem e as tres vistas das Favoritas */}
           {rota.tela === "licitacoes" && pode(usuario, "ver_licitacoes") && <LicitacoesTriagem />}
           {rota.tela === "licitacoes-favoritas" && pode(usuario, "ver_licitacoes") && <LicitacoesFavoritas vista={rota.vista} busca={busca} />}
@@ -238,9 +264,6 @@ export default function App() {
           {rota.tela === "licitacoes-fontes" && pode(usuario, "ver_licitacoes") && <LicitacoesFontes />}
           {rota.tela === "ancoras-docusign" && usuario.perfil !== "diretoria" && <div className="pagina"><AncorasDocusign /></div>}
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
-          {rota.tela === "fechamento" && <div className="pagina"><Fechamento ir={ir} /></div>}
-          {/* A receber (#805): a pagina-casca; o contratante vem na busca (?contratante=) */}
-          {rota.tela === "a-receber" && <div className="pagina"><AReceber busca={busca} ir={ir} /></div>}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
           {rota.tela === "obras" && <Contratos ir={ir} busca={busca} aba={rota.aba} />}
           {rota.tela === "obra" && (
@@ -264,11 +287,6 @@ export default function App() {
             <DocumentosEmpresa key={rota.id} usuario={usuario} id={rota.id} aba={rota.aba ?? "certidoes"} origem={origem} />
           )}
           {rota.tela === "conta" && <div className="pagina"><MinhaConta usuario={usuario} /></div>}
-          {rota.tela === "admin" && usuario.perfil === "admin" && (
-            <div className="pagina">
-              <Admin aba={rota.aba ?? "saude"} busca={busca} eu={usuario.id} />
-            </div>
-          )}
       </div>
     </>,
   );

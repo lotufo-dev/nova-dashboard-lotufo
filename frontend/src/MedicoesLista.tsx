@@ -322,7 +322,7 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
       {sit && !sit.nao_iniciada && sit.medicao_id !== null && (
         <Aviso tom="alerta" papel="status"
           acoes={<Link className="k-link k-link--icone" para={{ tela: "medicao", obra: sit.contrato_id, id: sit.medicao_id }} ir={ir}>
-            Abrir a {sit.medicao}<IconeKit nome="seta" className="k-icone--16" /></Link>}>
+            Abrir a {sit.medicao}<IconeKit nome="flecha-direita" className="k-icone--16" /></Link>}>
           <strong>{sit.obra} já tem a {sit.medicao} de {compCurta(comp)}</strong>, em {ROTULO_DA_ETAPA[sit.etapa]}
           {sit.passo ? ` (${sit.passo.nome})` : ""}. Uma medição nova seria a seguinte a ela. Para alterar esta, abra a medição.
         </Aviso>
@@ -346,7 +346,7 @@ export default function MedicoesLista({ usuario, aba = "fila", busca = {}, ir }:
         <CabecaPagina titulo="Medições" apoio={APOIO[aba]}
           acoes={opera && (
             <button type="button" className="k-botao k-botao--contorno" onClick={() => setJanela(true)}>
-              <IconeKit nome="adicionar" />Nova medição
+              <IconeKit nome="somar" />Nova medição
             </button>
           )}
           abas={<Abas rotulo="Vistas de Medições" atual={aba} ir={ir} abas={[

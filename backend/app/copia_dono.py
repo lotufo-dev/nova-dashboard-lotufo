@@ -28,7 +28,7 @@ INTERVALO = datetime.timedelta(days=7)  # primeira rodada do backup depois de 7 
 ATRASO_MAX = datetime.timedelta(days=8)  # acima disso a tela de Saude acusa
 SUBPASTA = "dono"
 PADRAO = "dashboard-dono-*.tar.age"
-NAO_CONFIGURADA = "Cópia do dono não configurada"
+NAO_CONFIGURADA = "Cópia de segurança por e-mail não configurada"
 _NOME = re.compile(r"dashboard-dono-\d{8}-\d{6}\.tar\.age$")
 _lock = threading.Lock()  # uma geracao por vez no processo (botao e rodada semanal)
 

@@ -13,6 +13,7 @@ from tests.test_protocolo import _contrato
 MODELO = pathlib.Path(__file__).parents[2] / "cadastro-exemplo" / "modelos" / "qdop" / "qdop-modelo.xlsx"
 NUMEROS = fechamento.NUMEROS
 SOMAS = fechamento.SOMAS
+SEM = fechamento.SEM_ATUALIZACAO
 
 
 @pytest.fixture
@@ -111,11 +112,15 @@ def _confere_soma(f):
             for md in o["medicoes"]:
                 assert md["protocolado_centavos"] == sum(n["valor_centavos"] for n in md["notas"])
                 assert md["recebido_centavos"] == sum(n["recebido_centavos"] for n in md["notas"])
-                for n in md["notas"]:                       # cada nota: recebido + em aberto = o valor bruto dela
-                    assert n["recebido_centavos"] + n["em_aberto_centavos"] == n["valor_centavos"]
-                    assert n["recebido_centavos"] >= 0 and n["em_aberto_centavos"] >= 0
-                    assert n["recebida"] == (n["em_aberto_centavos"] == 0)
-                    assert n["paga_em_parte"] == (0 < n["em_aberto_centavos"] < n["valor_centavos"])
+                for n in md["notas"]:
+                    # cada nota: recebido + em aberto + sem atualizacao do RM = o valor bruto dela; o que o RM deixou
+                    # de informar nao e' em aberto (docs/adr/0023), e so' a nota com `sem_atualizacao_desde` o tem
+                    falta = n["em_aberto_centavos"] + n[SEM]
+                    assert n["recebido_centavos"] + falta == n["valor_centavos"]
+                    assert n["recebido_centavos"] >= 0 and n["em_aberto_centavos"] >= 0 and n[SEM] >= 0
+                    assert not (n["em_aberto_centavos"] and n[SEM]) and (n[SEM] == 0 or n["sem_atualizacao_desde"])
+                    assert n["recebida"] == (falta == 0)
+                    assert n["paga_em_parte"] == (0 < falta < n["valor_centavos"])
                     # repasse sem baixa: so' nota em aberto (da medicao recebida, que cada teste confere no banco)
                     assert not n["aguarda_repasse"] or n["em_aberto_centavos"] > 0
                 assert "estado" not in md                   # o estado da medicao nao sai na resposta (PR #754)
@@ -123,8 +128,15 @@ def _confere_soma(f):
                 assert all(set(n) == {"nota_id", "numero"} for n in md["notas_fora_da_conta"])
                 assert md["notas_fora_da_conta"] == [] or md["notas"]
                 # em aberto = (a) nota protocolada nao paga (ou paga em parte) + (a') repasse sem baixa + (b) medicao
-                # protocolada sem nota ligada; protocolado - recebido = (a) + (a'), e uma medicao nao tem (a) e (a') juntas
-                assert md["em_aberto_notas_centavos"] + md["em_aberto_repasse_centavos"] == md["protocolado_centavos"] - md["recebido_centavos"]
+                # protocolada sem nota ligada; protocolado - recebido = (a) + (a') + sem atualizacao do RM, e uma
+                # medicao nao tem (a) e (a') juntas
+                assert (md["em_aberto_notas_centavos"] + md["em_aberto_repasse_centavos"] + md[SEM]
+                        == md["protocolado_centavos"] - md["recebido_centavos"])
+                assert md[SEM] == sum(n[SEM] for n in md["notas"])
+                # a situacao propria quando as unicas notas abertas sao as que o RM deixou de informar
+                abertas = [n for n in md["notas"] if not n["recebida"]]
+                if abertas and all(n["sem_atualizacao_desde"] for n in abertas) and not md["sem_nota"]:
+                    assert md["situacao"] == "sem_atualizacao"
                 assert md["em_aberto_centavos"] == md["em_aberto_notas_centavos"] + md["em_aberto_repasse_centavos"] + md["sem_nota_centavos"]
                 assert md["em_aberto_repasse_centavos"] == sum(n["em_aberto_centavos"] for n in md["notas"] if n["aguarda_repasse"])
                 assert not (md["em_aberto_notas_centavos"] and md["em_aberto_repasse_centavos"])
@@ -144,7 +156,8 @@ def _confere_soma(f):
         assert tot["em_aberto_notas_centavos"] == sum(e["valor_centavos"] for e in do_ano if e["tipo_aberto"] == "nota")
         assert tot["em_aberto_repasse_centavos"] == sum(e["valor_centavos"] for e in do_ano if e["tipo_aberto"] == "repasse")
         assert tot["sem_nota_centavos"] == sum(e["valor_centavos"] for e in do_ano if e["tipo_aberto"] == "sem_nota")
-        assert tot["em_aberto_centavos"] == tot["protocolado_centavos"] - tot["recebido_centavos"] + tot["sem_nota_centavos"]
+        assert (tot["em_aberto_centavos"] + tot[SEM]
+                == tot["protocolado_centavos"] - tot["recebido_centavos"] + tot["sem_nota_centavos"])
         assert tot["em_aberto_centavos"] == sum(tot[k] for k in fechamento.PARTES_DO_ABERTO)
         # por contratante (issue #815): as linhas do ano somam o total do ano em TODA coluna, e cada contratante
         # aparece uma vez; a participacao do medido soma 1000 milesimos, ou nao existe em linha nenhuma
@@ -186,7 +199,7 @@ def test_sem_lancamento_a_pagina_vem_vazia_sem_zero_disfarcado(cenario):
     assert f["por_contratante"] == {"2025": [], "2026": []}
     assert f["notas_sem_medicao"] == {"em_aberto": [], "em_aberto_centavos": 0, "pagas": {"quantidade": 0, "valor_centavos": 0}}
     assert f["cobertura"]["2026"] == {"aprovado_centavos": 0, "com_nota_centavos": 0, "sem_nota_centavos": 0,
-                                      "medicoes_sem_nota": 0, "percentual": None}
+                                      "medicoes_sem_nota": 0, "percentual": None, "medicoes": []}
 
 
 def test_os_quatro_numeros_pela_competencia_da_medicao(cenario):
@@ -509,8 +522,11 @@ def test_cobertura_do_vinculo_por_ano(cenario):
     b = medir(c, p, 4, "2026-01", "protocolada", 100_000, aprovado=100_000, protocolo="2026-02-01")
     nota(c, 100_000, [b])
     f = fechamento.fechamento(c)
+    sem = f["cobertura"]["2025"].pop("medicoes")
     assert f["cobertura"]["2025"] == {"aprovado_centavos": 900_001, "com_nota_centavos": 600_000,
                                       "sem_nota_centavos": 300_001, "medicoes_sem_nota": 1, "percentual": 66.7}
+    # a medicao sem nota ligada vai na lista, para o aviso do Financeiro levar a ela
+    assert [(x["medicao_numero"], x["competencia"], x["contrato_id"]) for x in sem] == [(2, "2025-04", p)]
     assert f["cobertura"]["2026"]["sem_nota_centavos"] == 0 and f["cobertura"]["2026"]["percentual"] == 100.0
 
 
@@ -682,7 +698,7 @@ def test_nota_paga_em_parte_ligada_a_medicao_fica_em_aberto_pelo_que_falta_nos_t
     md = next(x for o in m["obras"] for x in o["medicoes"] if x["medicao_id"] == b)
     assert md["notas"] == [{"nota_id": md["notas"][0]["nota_id"], "numero": cons, "valor_centavos": 1_000_001,
                             "recebido_centavos": 550_000, "em_aberto_centavos": 450_001, "recebida": False,
-                            "paga_em_parte": True, "aguarda_repasse": False}]
+                            "paga_em_parte": True, "aguarda_repasse": False, "sem_atualizacao_desde": None, "sem_atualizacao_centavos": 0}]
     assert f["por_ano"]["2026"]["em_aberto_centavos"] == aberto and f["por_ano"]["2026"]["sem_nota_centavos"] == 0
     _confere_soma(f)
 
@@ -851,7 +867,7 @@ def test_consorcio_nota_da_empresa_paga_em_parte_fica_pelo_que_falta_sem_aplicar
     # faltam 530.001 nos titulos da nota da empresa: e' o em aberto (x 50% daria 265.001)
     assert md["notas"] == [{"nota_id": md["notas"][0]["nota_id"], "numero": emp, "valor_centavos": 1_000_001,
                             "recebido_centavos": 470_000, "em_aberto_centavos": 530_001, "recebida": False,
-                            "paga_em_parte": True, "aguarda_repasse": False}]
+                            "paga_em_parte": True, "aguarda_repasse": False, "sem_atualizacao_desde": None, "sem_atualizacao_centavos": 0}]
     assert _numeros(md) == (1_000_001, 1_000_001, 1_000_001, 470_000, 530_001)
     # a falta (170.000) acima do valor da nota fica no teto; ate' R$ 1,00 de falta, paga
     assert _numeros(_medicao(f, teto))[2:] == (100_001, 0, 100_001)
@@ -921,6 +937,7 @@ def test_consorcio_cobertura_do_vinculo_conta_a_nota_da_empresa(exemplo):
     nota(c, 50_001, [e], coligada=OUTRA)                                        # de outra consorciada: nao cobre
     f = fechamento.fechamento(c)
     # a base e' o aprovado na cota: 1.000.001 + 200.001 + 300.001 + 50.001
+    assert [x["medicao_id"] for x in f["cobertura"]["2026"].pop("medicoes")] == [e]
     assert f["cobertura"]["2026"] == {"aprovado_centavos": 1_550_004, "com_nota_centavos": 1_500_003,
                                       "sem_nota_centavos": 50_001, "medicoes_sem_nota": 1, "percentual": 96.8}
     assert _medicao(f, b)["protocolado_centavos"] == 0 and _medicao(f, b)["notas"] == []
@@ -1009,7 +1026,7 @@ def test_consorcio_medicao_recebida_a_nota_da_empresa_so_entra_no_recebido_pela_
     assert _numeros(i) == (400_001, 400_001, 400_001, 400_001, 0)                   # tudo no recebido
     assert a["notas"] == [{"nota_id": a["notas"][0]["nota_id"], "numero": n1, "valor_centavos": 1_000_001,
                            "recebido_centavos": 0, "em_aberto_centavos": 1_000_001, "recebida": False,
-                           "paga_em_parte": False, "aguarda_repasse": True}]
+                           "paga_em_parte": False, "aguarda_repasse": True, "sem_atualizacao_desde": None, "sem_atualizacao_centavos": 0}]
     assert [(n["numero"], n["recebido_centavos"], n["em_aberto_centavos"], n["recebida"], n["paga_em_parte"])
             for n in p["notas"] + i["notas"]] == [(n2, 242_001, 358_001, False, True), (n3, 400_001, 0, True, False)]
     # a fatura do consorcio quitada continua fora da conta: nao leva a nota da empresa ao recebido
@@ -2183,3 +2200,75 @@ def test_por_contratante_com_a_trava_nao_leva_o_recebido_nem_o_em_aberto(contrat
     # nenhum recebido nem em aberto de contratante sobra na resposta (os de 2026 e o recebido de 2025)
     texto = json.dumps(f)
     assert all(str(v) not in texto for v in (1_400_002, 1_200_002, 435_000, 234_992, 1_835_002, 1_434_994, 164_991))
+
+
+# --- Financeiro (04/12/2026, docs/adr/0023): a situacao de cada medicao, o "N sem protocolo" do mes, a competencia
+# atual e o acumulado ate' o ultimo mes encerrado, e as funcoes unicas do Em aberto e do Protocolado.
+
+def _situacoes(f):
+    return {md["medicao_id"]: md["situacao"] for m in f["meses"] for o in m["obras"] for md in o["medicoes"]}
+
+
+def test_situacao_de_cada_medicao_e_o_sem_protocolo_do_mes(cenario):
+    """O selo da linha da medicao e a contagem "N sem protocolo" do mes e da obra (o selo do mes filtra): antes do
+    protocolo, "Aprovada, sem protocolo" (tem aprovado) ou "Em analise no orgao"; depois, a do dinheiro. O estado da
+    medicao continua fora da resposta (PR #754)."""
+    c, ids = cenario
+    p, k = ids["propria"], ids["consorcio"]
+    analise = medir(c, p, 1, "2026-05", "planilha_enviada", 100_001)
+    aprovada = medir(c, p, 2, "2026-05", "boletim_recebido", 200_003, aprovado=199_999)
+    sem_nota = medir(c, p, 3, "2026-05", "protocolada", 300_001, aprovado=300_001, protocolo="2026-06-02")
+    aberta = medir(c, k, 4, "2026-05", "protocolada", 400_001, aprovado=400_001, protocolo="2026-06-03")
+    nota(c, 400_001, [aberta], coligada=12)
+    parte = medir(c, p, 5, "2026-05", "protocolada", 500_001, aprovado=500_001, protocolo="2026-06-04")
+    nota(c, 500_001, [parte], titulos=[(465_001, 400_000, 4)])
+    recebida = medir(c, p, 6, "2026-05", "recebida", 600_001, aprovado=600_001, protocolo="2026-06-05")
+    nota(c, 600_001, [recebida], titulos=PAGO(558_001))
+    f = fechamento.fechamento(c, datetime.date(2026, 11, 18))
+    assert _situacoes(f) == {analise: "em_analise", aprovada: "aprovada_sem_protocolo", sem_nota: "sem_nota",
+                             aberta: "em_aberto", parte: "paga_em_parte", recebida: "recebida"}
+    [maio] = f["meses"]
+    assert (maio["sem_protocolo"], maio["aprovadas_sem_protocolo"]) == (2, 1)
+    assert {o["contrato_id"]: o["sem_protocolo"] for o in maio["obras"]} == {p: 2, k: 0}
+    assert all("estado" not in md for o in maio["obras"] for md in o["medicoes"])
+    # com a trava, so' a situacao de antes do protocolo sai (nao diz nada do recebido)
+    c.execute("UPDATE cadastro_geral SET valor=? WHERE chave='diretoria'", (json.dumps({"total_a_receber_liberado": False}),))
+    c.commit()
+    travada = _situacoes(fechamento.fechamento(c, datetime.date(2026, 11, 18)))
+    assert travada == {analise: "em_analise", aprovada: "aprovada_sem_protocolo", sem_nota: None, aberta: None,
+                       parte: None, recebida: None}
+
+
+def test_competencia_atual_e_o_acumulado_ate_o_ultimo_mes_encerrado(cenario):
+    """Decisao do dono de 03/12/2026: a competencia atual e' a em trabalho (o mes anterior ao de hoje) e entra na tabela
+    "parcial"; a comparacao dos dois anos acumula ate' o ultimo mes com lancamento antes dela."""
+    c, ids = cenario
+    p = ids["propria"]
+    for comp, valor in (("2025-09", 100_001), ("2025-11", 200_003), ("2026-09", 300_001), ("2026-11", 400_003)):
+        medir(c, p, int(comp[5:]) + int(comp[:4]), comp, "planilha_enviada", valor)
+    f = fechamento.fechamento(c, datetime.date(2026, 12, 4))
+    assert f["competencia_atual"] == "2026-11"
+    assert f["acumulado"]["ate_mes"] == "09"
+    assert (f["acumulado"]["2026"]["medido_centavos"], f["acumulado"]["2025"]["medido_centavos"]) == (300_001, 100_001)
+    # em 15/01 do ano seguinte a competencia atual e' dezembro: novembro ja' e' encerrado
+    g = fechamento.fechamento(c, datetime.date(2027, 1, 15))
+    assert (g["competencia_atual"], g["acumulado"]["ate_mes"]) == ("2026-12", "11")
+    assert g["acumulado"]["2025"]["medido_centavos"] == 300_004
+
+
+def test_protocolado_das_competencias_e_o_do_mes_do_fechamento(contratantes):
+    """A funcao unica do Protocolado (adr 0023): o protocolado de cada competencia e' o do mes do Fechamento, na cota,
+    ao centavo, com consorcio a 33,33% e nota partilhada; o recorte por obras soma as obras pedidas."""
+    c, ids = contratantes
+    _lancar_dois_anos(c, ids)
+    f = fechamento.fechamento(c, datetime.date(2026, 11, 18))
+    comps = [m["competencia"] for m in f["meses"]] + ["2026-12"]
+    soma = fechamento.protocolado_das_competencias(c, comps)
+    assert soma == {**{m["competencia"]: m["protocolado_centavos"] for m in f["meses"]}, "2026-12": 0}
+    so_hospital = fechamento.protocolado_das_competencias(c, ["2026-03"], {ids["Hospital"]})
+    mar = next(m for m in f["meses"] if m["competencia"] == "2026-03")
+    assert so_hospital == {"2026-03": next(o["protocolado_centavos"] for o in mar["obras"] if o["contrato_id"] == ids["Hospital"])}
+    # e o Em aberto de cada mes e' a soma das linhas de `em_aberto` daquela competencia
+    total = fechamento.em_aberto(c)["total"]
+    for m in f["meses"]:
+        assert m["em_aberto_centavos"] == sum(e["valor_centavos"] for e in total if e["competencia"] == m["competencia"])

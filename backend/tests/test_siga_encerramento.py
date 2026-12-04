@@ -231,7 +231,7 @@ def test_processo_no_quadro_ganha_proposta_e_ligado_a_medicao_recebida_encerra(c
     p = _painel_de(conn, agora, "PRC777")
     assert (p["categoria"], p["categoria_sugerida"], p["medicao_id"]) == ("medicoes", True, None)
     assert p["medicao_proposta"] == {"id": 71, "contrato_id": 9, "titulo": "7ª Medição", "obra": "Ponte do Exemplo",
-                                     "estado": "protocolada"}
+                                     "estado": "protocolada", "competencia": "2026-08"}
     siga.vincular_medicao(conn, uid, p["id"], 71)
     p = _painel_de(conn, agora, "PRC777")
     assert (p["medicao_id"], p["contrato_id"], p["categoria"], p["encerrado"], p["medicao_proposta"]) == (
