@@ -44,7 +44,7 @@ export function situacaoDaObra(c: Cabecalho): { tom: TomSelo; texto: string } | 
   return null;
 }
 
-const PALAVRA_ANDAMENTO = { adiantada: ["bom", "Adiantada"], atencao: ["alerta", "Próxima do ritmo"], devagar: ["ruim", "Devagar"] } as const;
+const PALAVRA_ANDAMENTO = { adiantada: ["bom", "Adiantada"], atencao: ["alerta", "Próxima do ritmo"], devagar: ["ruim", "Abaixo do ritmo"] } as const;
 const ESCALA_ANDAMENTO = 1.5;   // a barra vai ate' 150% do necessario; a marca do necessario fica em 2/3
 
 /** O andamento (ritmo sobre o necessario) na barra do kit com a marca do necessario; fora da regua, o motivo. */

@@ -33,7 +33,7 @@
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
-         medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, conferenciaComBaixadas,
+         medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
          prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro,
@@ -85,8 +85,6 @@ const JANELA = "dialog[open] .iniciar__caixa";
 const comCarteira = [
   { caminho: /^\/api\/contratos$/, corpo: carteiraSimulada },
   { caminho: /^\/api\/diretoria$/, ajustar: painelDaCarteira },
-  // #818: as abas da pagina dos contratantes da carteira que o cadastro de exemplo nao tem
-  ...ABAS_DA_CARTEIRA,
 ];
 // o Financeiro (docs/adr/0023): o Em aberto e o Fechamento com o volume que o cadastro de exemplo nao tem
 const COM_EM_ABERTO = opcoes => [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas(opcoes) }];
@@ -128,7 +126,7 @@ const comEnvioAberto = divergente => [
 const abrirEnvio = passo("Envio da nota");
 const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
   { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
-const OBRA_GRADE = ".obra-grade";
+const OBRA_GRADE = ".ob-grade";
 // issue #803: a obra com a execucao em dia e o necessario por mes; `noRitmo` poe o ritmo acima dele
 const comNecessario = noRitmo => [
   { caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoEmDia },
@@ -213,40 +211,28 @@ export const TELAS = [
   { rota: "medicoes", id: "medicoes-12-meses-erro", caminho: "/medicoes/12-meses", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/medicoes\/12-meses$/) },
 
-  // ---- Obras em niveis (#805): "Por contratante" (a entrada), "Todas as obras", "Andamento" e o QDOP; a pagina de
-  // um contratante; a lista vazia e a falha. As telas `-carteira` trocam o cadastro de exemplo (um orgao, duas obras)
-  // por uma carteira de quatro contratantes, com obra devagar, em atencao, adiantada, paralisada e vencida
-  { rota: "obras", id: "obras", caminho: "/obras", perfis: TODOS, espera: ".obras-contratantes" },
-  { rota: "obras", id: "obras-carteira", caminho: "/obras", perfis: TODOS, espera: ".obras-contratantes .obras-etiquetas .selo",
+  // ---- Obras no kit (prototipo aprovado de 03/12/2026): uma lista so', agrupada por contratante, com os chips, a
+  // faixa de numeros, os reajustes recolhidos, o ranking por andamento e o QDOP numa janela; a lista vazia e a falha.
+  // As telas `-carteira` trocam o cadastro de exemplo (um orgao, duas obras) por uma carteira de quatro contratantes,
+  // com obra devagar, em atencao, adiantada, paralisada e vencida
+  { rota: "obras", id: "obras", caminho: "/obras", perfis: TODOS, espera: ".ob-lista .k-tabela__grupo" },
+  { rota: "obras", id: "obras-carteira", caminho: "/obras", perfis: TODOS, espera: ".ob-lista .ob-andamento", simular: comCarteira },
+  { rota: "obras", id: "obras-todas-carteira", caminho: "/obras?situacao=todas", perfis: TODOS, espera: ".ob-lista .ob-andamento",
     simular: comCarteira },
-  { rota: "obras", id: "obras-todas", caminho: "/obras/todas", perfis: TODOS, espera: ".obras-posicao" },
-  { rota: "obras", id: "obras-todas-carteira", caminho: "/obras/todas", perfis: TODOS, espera: ".obras-posicao .andamento",
+  { rota: "obras", id: "obras-reajustes", caminho: "/obras", perfis: ["diretoria"], antes: ".ob-reajustes__botao",
+    espera: "#ob-reajustes-corpo table", simular: comCarteira, passos: [{ clicar: ".ob-reajustes__botao" }] },
+  { rota: "obras", id: "obras-andamento-carteira", caminho: "/obras?ordem=andamento", perfis: TODOS, espera: ".ob-lista .ob-andamento",
     simular: comCarteira },
-  { rota: "obras", id: "obras-todas-reajustes", caminho: "/obras/todas", perfis: ["diretoria"], antes: ".obras-reajustes",
-    espera: ".obras-reajustes[open] table", simular: comCarteira, passos: [{ clicar: ".obras-reajustes > summary" }] },
-  { rota: "obras", id: "obras-andamento", caminho: "/obras/andamento", perfis: TODOS, espera: ".obras-painel" },
-  { rota: "obras", id: "obras-andamento-carteira", caminho: "/obras/andamento", perfis: TODOS, espera: ".obras-andamento .andamento",
-    simular: comCarteira },
-  { rota: "obras", id: "obras-qdop", caminho: "/obras/qdop", perfis: TODOS, espera: "#conteudo .cartao" },
-  // a pagina do contratante: o do cadastro de exemplo (a familia "sinfra"); da carteira simulada, um com prazo de
-  // pagamento e de tudo um pouco (SINFRA, com as encerradas a' vista) e um sem prazo no sistema (MTPAR)
-  { rota: "contratante", id: "contratante", caminho: "/obras/contratante/sinfra", perfis: TODOS, espera: ".obras-do-contratante" },
-  { rota: "contratante", id: "contratante-carteira", caminho: "/obras/contratante/sinfra", perfis: TODOS,
-    espera: ".obras-do-contratante .andamento", simular: comCarteira },
-  { rota: "contratante", id: "contratante-todas", caminho: "/obras/contratante/sinfra?situacao=todas", perfis: ["diretoria"],
-    espera: ".obras-do-contratante .andamento", simular: comCarteira },
-  { rota: "contratante", id: "contratante-sem-prazo", caminho: "/obras/contratante/mtpar", perfis: ["diretoria"],
-    espera: ".obras-do-contratante .andamento", simular: comCarteira },
-  // decisao do dono de 19/11/2026: a obra com o prazo no fim e sem aviso no farol (Pref. Cuiabá, na carteira simulada)
-  // diz "Prazo no fim · execução até dd/mm" na Situação, no lugar de "Em dia"
-  { rota: "contratante", id: "contratante-prazo-no-fim", caminho: "/obras/contratante/pref-cuiaba", perfis: ["diretoria"],
-    espera: ".obras-do-contratante .obras-situacao__prazo", simular: comCarteira },
-  { rota: "contratante", id: "contratante-nao-encontrado", caminho: "/obras/contratante/nao-existe", perfis: SO_ADMIN, espera: "#conteudo .vazio" },
-  { rota: "contratante", id: "contratante-erro", caminho: "/obras/contratante/sinfra", perfis: SO_ADMIN, espera: "#conteudo [role=alert]",
-    erro: true, simular: falha(/^\/api\/contratos$/) },
-  { rota: "obras", id: "obras-a-parte", caminho: "/obras", perfis: ["diretoria"], espera: ".em-aberto-a-parte",
-    simular: [{ caminho: /^\/api\/contratos$/, ajustar: obrasComAParte }] },
-  { rota: "obras", id: "obras-vazia", caminho: "/obras/todas", perfis: SO_ADMIN, espera: ".obras-painel .vazio",
+  { rota: "obras", id: "obras-contratante-carteira", caminho: "/obras?contratante=sinfra", perfis: ["diretoria"],
+    espera: ".ob-lista .ob-andamento", simular: comCarteira },
+  // o QDOP abre numa janela: no computador pelo botao, no celular pelo menu "Exportar" (o segundo passo, no computador,
+  // so' clica o titulo da janela ja' aberta)
+  { rota: "obras", id: "obras-qdop", caminho: "/obras", perfis: TODOS, antes: ".ob-lista", espera: "dialog[open].k-janela table",
+    passos: [{ clicar: '#conteudo .ob-acoes-largas button:has-text("Exportar QDOP"):visible, #conteudo .ob-acoes-estreitas button:visible' },
+      { clicar: '[role=menuitem]:has-text("Exportar QDOP"):visible, dialog[open].k-janela h2' }] },
+  // a pagina do contratante de antes abre a lista no chip dele
+  { rota: "contratante", id: "contratante", caminho: "/obras/contratante/sinfra", destino: "/obras", perfis: SO_ADMIN, espera: ".ob-lista" },
+  { rota: "obras", id: "obras-vazia", caminho: "/obras", perfis: SO_ADMIN, espera: ".ob-lista .k-vazio",
     simular: [{ caminho: /^\/api\/contratos$/, corpo: [] }] },
   { rota: "obras", id: "obras-erro", caminho: "/obras", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos$/) },
@@ -360,12 +346,12 @@ export const TELAS = [
   { rota: "ancoras-docusign", id: "ancoras-docusign", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc" },
 
   // ---- Pagina da obra: as seis abas e a falha
-  { rota: "obra", id: "obra", caminho: "/obras/:obra", perfis: TODOS, espera: ".obra-grade" },
-  { rota: "obra", id: "obra-medicoes", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: ".obra-grade" },
-  { rota: "obra", id: "obra-prazos", caminho: "/obras/:obra/prazos", perfis: TODOS, espera: ".obra-grade" },
-  { rota: "obra", id: "obra-reajuste", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: ".obra-grade" },
-  { rota: "obra", id: "obra-documentos", caminho: "/obras/:obra/documentos", perfis: TODOS, espera: ".obra-grade" },
-  { rota: "obra", id: "obra-contrato", caminho: "/obras/:obra/contrato", perfis: TODOS, espera: ".obra-grade" },
+  { rota: "obra", id: "obra", caminho: "/obras/:obra", perfis: TODOS, espera: OBRA_GRADE },
+  { rota: "obra", id: "obra-medicoes", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE },
+  { rota: "obra", id: "obra-prazos", caminho: "/obras/:obra/prazos", perfis: TODOS, espera: OBRA_GRADE },
+  { rota: "obra", id: "obra-reajuste", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: OBRA_GRADE },
+  { rota: "obra", id: "obra-documentos", caminho: "/obras/:obra/documentos", perfis: TODOS, espera: OBRA_GRADE },
+  { rota: "obra", id: "obra-contrato", caminho: "/obras/:obra/contrato", perfis: TODOS, espera: OBRA_GRADE },
   // o que a obra de exemplo nao tem: o custo lancado no RM, a paralisacao e o encerramento
   { rota: "obra", id: "obra-medicoes-custo", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE,
     simular: [{ caminho: /^\/api\/contratos\/\d+\/custo$/, corpo: CUSTO_DA_OBRA }] },
@@ -381,15 +367,15 @@ export const TELAS = [
     simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoCom("encerrado", { status_desde: null }) }] },
   // #803: a obra de exemplo tem a execucao vencida e mostra "—" no necessario; aqui, a execucao em dia com o ritmo
   // abaixo do necessario (selo critico com os dias) e com o ritmo acima dele (selo "No ritmo do prazo")
-  { rota: "obra", id: "obra-ritmo-abaixo", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".obra-ritmo .selo--critico",
+  { rota: "obra", id: "obra-ritmo-abaixo", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".ob-andamento .k-progresso--ruim",
     simular: comNecessario(false) },
-  { rota: "obra", id: "obra-no-ritmo", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".obra-ritmo .selo--feito",
+  { rota: "obra", id: "obra-no-ritmo", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".ob-andamento .k-progresso--bom",
     simular: comNecessario(true) },
   // #822: fora da regua do andamento, o painel "Prazo" escreve o motivo (prazo no fim com a prorrogacao pedida; sem
   // medicao ha' tres competencias); o selo da conclusao estimada continua (decisao do dono de 19/11/2026)
-  { rota: "obra", id: "obra-prazo-no-fim", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".obra-ritmo .selo--critico",
+  { rota: "obra", id: "obra-prazo-no-fim", caminho: "/obras/:obra", perfis: ["diretoria"], espera: OBRA_GRADE,
     simular: foraDaRegua({ motivo: "prazo_no_fim", prorrogacao_pedida: true }, true) },
-  { rota: "obra", id: "obra-sem-medicao", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".obra-ritmo .andamento--fora",
+  { rota: "obra", id: "obra-sem-medicao", caminho: "/obras/:obra", perfis: ["diretoria"], espera: OBRA_GRADE,
     simular: foraDaRegua({ motivo: "sem_medicao", sem_medicao_desde: "2026-07" }) },
   { rota: "obra", id: "obra-erro", caminho: "/obras/:obra", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/cabecalho$/) },
@@ -544,9 +530,9 @@ export const TELAS = [
     perfis: SO_ADMIN, espera: ".doc-garantias .doc-corpo" },
   { rota: "documentos", id: "documentos-certidoes-por-extenso", caminho: "/documentos/certidoes", destino: "/documentos", perfis: SO_ADMIN,
     espera: ".doc-certidoes .doc-corpo" },
-  // a aba Avisos do contratante ja' tem endereco; enquanto a pagina nao a desenha, ele abre a pagina do contratante
-  { rota: "contratante", id: "contratante-aba", caminho: "/obras/contratante/sinfra/avisos", destino: "/obras/contratante/sinfra",
-    perfis: ["diretoria"], espera: ".obras-do-contratante" },
+  // a aba de antes do contratante (Avisos, Medicoes, SIGA) abre a lista de Obras no chip dele
+  { rota: "contratante", id: "contratante-aba", caminho: "/obras/contratante/sinfra/medicoes", destino: "/obras",
+    perfis: ["diretoria"], espera: ".ob-lista" },
   // O menu no estado que as outras telas nao mostram: o botao do menu, no alto da barra, o recolhe no computador (90 px,
   // so' os icones, com o fio entre os grupos) e abre a gaveta abaixo de 1280 px. No computador a escolha fica guardada
   // no navegador: a segunda tela desfaz o clique, e as telas seguintes voltam ao menu aberto. As duas ficam JUNTAS e
@@ -560,7 +546,7 @@ export const TELAS = [
   { rota: "medicao", id: "caminho-longo", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: ".k-caminho__lista li:nth-child(3)",
     simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   { rota: "obra", id: "caminho-longo-obra", caminho: "/obras/:obra/prazos", perfis: ["diretoria"], antes: OBRA_GRADE,
-    espera: ".moldura-legado__topo .caminho li:nth-child(4)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
+    espera: ".k-caminho__lista li:nth-child(3)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   // ---- Busca unica do topo (#819). No computador o campo esta' na barra; no celular, o botao da lupa abre o campo por
   // cima dela: o primeiro passo clica o que estiver a' vista (a lupa ou o proprio campo). Os resultados abrem por cima
   // da pagina. A diretoria entra com o servidor de verdade: o recorte do perfil e' dele (desde a #829 ela tem `ver_siga`
@@ -584,27 +570,6 @@ export const TELAS = [
     espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
   { rota: "inicio", id: "sem-permissao-conferencia", caminho: "/admin/conferencia", destino: "/inicio", perfis: ["engenharia", "diretoria"],
     espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
-  // ---- As abas Medicoes e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
-  // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
-  // quatro contratantes (ver simulados.mjs); a aba sem linha e a falha. O Em aberto do contratante e' o do Financeiro
-  // (docs/adr/0023), na lista do Financeiro. A aba do SIGA e' de quem tem `ver_siga` (#829: os tres perfis; a diretoria, so' para ler).
-  { rota: "contratante", id: "contratante-medicoes", caminho: "/obras/contratante/sinfra/medicoes", perfis: TODOS, espera: ".ct-aba.medicoes" },
-  { rota: "contratante", id: "contratante-medicoes-fila", caminho: "/obras/contratante/sinfra/medicoes", perfis: TODOS,
-    espera: ".ct-aba .fila__tabela", simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/medicoes$/, ajustar: medicoesDoContratante }] },
-  { rota: "contratante", id: "contratante-medicoes-vazia", caminho: "/obras/contratante/mtpar/medicoes", perfis: ["diretoria"],
-    espera: ".ct-aba .medicoes__vazio", simular: comCarteira },
-  { rota: "contratante", id: "contratante-medicoes-erro", caminho: "/obras/contratante/sinfra/medicoes", perfis: SO_ADMIN,
-    espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/contratantes\/sinfra\/medicoes$/) },
-  { rota: "contratante", id: "contratante-siga", caminho: "/obras/contratante/sinfra/siga", perfis: OPERA, espera: ".ct-aba.siga" },
-  { rota: "contratante", id: "contratante-siga-processos", caminho: "/obras/contratante/sinfra/siga", perfis: OPERA, espera: ".ct-aba .sg-grupo",
-    simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/siga$/, corpo: SIGA_DO_CONTRATANTE }] },
-  // #845: o contratante sem processo nas obras dele, com processo sem obra ligada na tela SIGA (a linha e o link)
-  { rota: "contratante", id: "contratante-siga-sem-obra", caminho: "/obras/contratante/sinfra/siga", perfis: OPERA, espera: ".ct-aba .ct-sem-obra",
-    simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/siga$/, corpo: { ...SIGA_DO_CONTRATANTE, processos: [], quantidade: 0, sem_obra: 3 } }] },
-  // #829 (decisao do dono de 19/11/2026): a diretoria tem a aba do SIGA, so' para ler (a aba nao tem botao)
-  { rota: "contratante", id: "contratante-siga-diretoria", caminho: "/obras/contratante/sinfra/siga", perfis: ["diretoria"],
-    espera: ".ct-aba .sg-grupo", simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/siga$/, corpo: SIGA_DO_CONTRATANTE }] },
-
   // ---- SIGA para a diretoria, so' leitura (#829): a permissao `ver_siga` lhe da' o item do menu e a tela; os botoes
   // que gravam (acompanhar processo, solicitar leitura) nao aparecem, e o servidor os nega (403). A lista vazia (o
   // cadastro de exemplo) e a lista com processos.
@@ -811,7 +776,6 @@ function abrirBusca(texto) {
 }
 
 // ---- As abas da pagina do contratante (#818): o recorte simulado de cada aba (ver simulados.mjs)
-import { ABAS_DA_CARTEIRA, medicoesDoContratante, SIGA_DO_CONTRATANTE } from "./simulados.mjs";
 
 // ---- Criterio de encerramento do SIGA (#841): o quadro, os encerrados, o historico e a medicao (ver simulados.mjs)
 import { medicaoComProtocoloNovo, SIGA_ENCERRAMENTO } from "./simulados.mjs";
