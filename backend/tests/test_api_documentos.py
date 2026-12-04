@@ -119,10 +119,52 @@ def test_regularidade_e_zip(client_admin, monkeypatch):
     _texto(monkeypatch, "fgts-alfa")
     monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 8, 1))
     assert client_admin.post("/api/documentos/certidoes", files=_arq()).status_code == 201
-    z = client_admin.get("/api/documentos/zip", params={"entidade_id": 1, "data": "2026-08-01"})
+    _contrato_que_exige(["fgts"])
+    z = client_admin.get("/api/documentos/zip", params={"entidades": "1", "data": "2026-08-01"})
     assert z.status_code == 200 and z.headers["content-type"] == "application/zip"
     assert zipfile.ZipFile(io.BytesIO(z.content)).namelist()[0].endswith("FGTS - 2026-08-09.pdf")
-    assert client_admin.get("/api/documentos/zip", params={"entidade_id": 1, "data": "2026-12-01"}).status_code == 422
+    assert "_certidoes_2026-08-01.zip" in z.headers["content-disposition"]
+    assert client_admin.get("/api/documentos/zip", params={"entidades": "1", "data": "2026-12-01"}).status_code == 422
+    c = client_admin.get("/api/documentos/zip/conteudo", params={"entidades": "1", "data": "2026-12-01"})
+    assert c.status_code == 200 and c.json()["empresas"][0]["faltam"][0]["motivo"] == "valida_ate"
+    assert client_admin.get("/api/documentos/zip/conteudo", params={"entidades": ""}).status_code == 422
+    assert client_admin.get("/api/documentos/zip/conteudo", params={"entidades": "1,x"}).status_code == 422
+    assert client_admin.get("/api/documentos/zip/conteudo", params={"entidades": "999"}).status_code == 422
+
+
+def _contrato_que_exige(tipos: list[str]) -> int:
+    import json
+    conn = db.get_conn()
+    try:
+        conn.execute("INSERT INTO orgaos (chave, nome, familia, regras) VALUES ('sinfra-x','SINFRA X','sinfra',?)",
+                     (json.dumps({"documentos_medicao": tipos, "documentos_reajuste": []}),))
+        oid = conn.execute("SELECT id FROM orgaos WHERE chave='sinfra-x'").fetchone()[0]
+        conn.execute("INSERT INTO contratos (orgao, numero_instrumento, objeto, valor_original_centavos, orgao_id, "
+                     "entidade_id) VALUES ('SINFRA', 'C-1', 'obra', 100, ?, 1)", (oid,))
+        conn.commit()
+        return conn.execute("SELECT MAX(id) FROM contratos").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_apolice_e_comprovante_do_cno_da_obra(client_admin):
+    cid = _contrato_que_exige(["fgts"])
+    assert client_admin.get(f"/api/documentos/obras/{cid}/apolice").status_code == 404     # sem arquivo no cadastro
+    pasta = db.db_path().parent / "anexos"
+    pasta.mkdir(exist_ok=True)
+    (pasta / "apolice.pdf").write_bytes(_pdf_com_texto("apolice"))
+    conn = db.get_conn()
+    conn.execute("UPDATE contratos SET garantia_arquivo='anexos/apolice.pdf', cno_arquivo='anexos/sumiu.pdf' "
+                 "WHERE id=?", (cid,))
+    conn.commit(); conn.close()
+    r = client_admin.get(f"/api/documentos/obras/{cid}/apolice")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert client_admin.get(f"/api/documentos/obras/{cid}/cno").status_code == 404           # arquivo sumiu
+    assert client_admin.get("/api/documentos/obras/999/cno").status_code == 404
+    p = client_admin.get("/api/documentos").json()
+    obra = next(o for o in p["contratos"] if o["contrato_id"] == cid)
+    assert (obra["apolice_arquivo"], obra["cno_arquivo"]) == (True, True)
+    assert "cobranca" in p and p["cobranca"] is None          # sem destinatario no cadastro nem envio
 
 
 def test_painel_lista_a_empresa_com_documento(client_admin, monkeypatch):
