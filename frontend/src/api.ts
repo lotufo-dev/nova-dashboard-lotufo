@@ -5,14 +5,62 @@ export class ApiErro extends Error {
   // `detail` cru quando o servidor manda um objeto (10/10/2026: 409 de envio reservado traz `codigo`, quem e
   // quando). A tela decide por ele, nunca pelo texto da mensagem.
   corpo?: any;
-  constructor(status: number, mensagem: string, corpo?: any) {
+  // Segundos do cabecalho `Retry-After` (o 429 do login manda quanto falta para a cota do computador liberar);
+  // null sem o cabecalho ou com valor que nao se le.
+  retryAfter: number | null;
+  constructor(status: number, mensagem: string, corpo?: any, retryAfter: number | null = null) {
     super(mensagem);
     this.status = status;
     this.corpo = corpo;
+    this.retryAfter = retryAfter;
   }
 }
 
 export function setCsrf(token: string | null) { csrf = token; }
+
+/** `Retry-After` em segundos: o numero de segundos ou a data HTTP (RFC 9110). */
+export function lerRetryAfter(valor: string | null, agora = Date.now()): number | null {
+  if (valor == null || valor.trim() === "") return null;
+  const t = valor.trim();
+  if (/^\d+$/.test(t)) return Number(t);
+  const quando = Date.parse(t);
+  return Number.isNaN(quando) ? null : Math.max(0, Math.round((quando - agora) / 1000));
+}
+
+// ---- 401 unico (tela Entrar, 03/12/2026: a janela "Sessao expirada" entra por cima de qualquer tela sem perder o que foi
+// digitado). Todo pedido que volta 401 avisa quem ouve (o App, que abre a janela por cima da moldura), inclusive as
+// leituras automaticas (sino, respostas do orgao), que antes engoliam o erro. Fora do aviso: o proprio login (401 ali e'
+// senha recusada) e /api/auth/eu, que e' a pergunta "quem esta' logado?" da abertura, da conferencia depois de entrar e
+// da janela quando a aba volta ao foco (401 ali e' a resposta, nao uma sessao que acabou no meio do trabalho).
+const SEM_AVISO_DE_SESSAO = new Set(["/api/auth/login", "/api/auth/eu", "/api/auth/logout"]);
+type OuvinteDeSessao = () => void;
+const ouvintesDeSessao = new Set<OuvinteDeSessao>();
+
+/** Registra quem abre a janela "Sessao expirada"; devolve a funcao que desfaz o registro. */
+export function ouvirSessaoExpirada(fn: OuvinteDeSessao): () => void {
+  ouvintesDeSessao.add(fn);
+  return () => { ouvintesDeSessao.delete(fn); };
+}
+
+/** Avisa que a sessao acabou (o que um 401 de qualquer pedido faz). Exportada para os testes das telas, onde `api` e'
+ *  substituida e o 401 nao passa por aqui. */
+export function avisarSessaoExpirada(): void {
+  for (const fn of [...ouvintesDeSessao]) fn();
+}
+
+/** Disparado na janela quando a sessao volta (a janela "Sessao expirada" fechou): as leituras automaticas que falharam
+ *  no 401 (o sino) leem de novo na hora, sem esperar o proximo intervalo. */
+export const EVENTO_SESSAO_VOLTOU = "sessao-voltou";
+
+function caminhoSemBusca(caminho: string): string {
+  const i = caminho.search(/[?#]/);
+  return i < 0 ? caminho : caminho.slice(0, i);
+}
+
+/** A frase do 401 na tela que fez o pedido. O ato que levou o 401 nao foi feito e nada e' reenviado sozinho: quem gravava
+ *  le que nada foi salvo; quem lia, que precisa entrar de novo. */
+export const SESSAO_EXPIRADA_GRAVACAO = "Sessão expirada: nada foi salvo. Entre novamente e repita a ação.";
+export const SESSAO_EXPIRADA_LEITURA = "Sessão expirada: entre novamente para continuar.";
 
 // O FastAPI manda `detail` como string nos nossos HTTPException, mas como LISTA de
 // objetos {loc, msg, ...} quando a validacao do Pydantic falha (ex.: campo obrigatorio
@@ -58,14 +106,23 @@ async function pedir(caminho: string, init: RequestInit): Promise<Response> {
   }
 }
 
+/** O `ApiErro` de uma resposta recusada. O 401 de sessao avisa a janela "Sessao expirada" e leva a frase geral. */
+async function erroDaResposta(caminho: string, r: Response, metodo: string): Promise<ApiErro> {
+  const corpo = await r.json().catch(() => ({}));
+  const retry = lerRetryAfter(r.headers?.get?.("Retry-After") ?? null);
+  if (r.status === 401 && !SEM_AVISO_DE_SESSAO.has(caminhoSemBusca(caminho))) {
+    avisarSessaoExpirada();
+    const leitura = metodo === "GET" || metodo === "HEAD";
+    return new ApiErro(401, leitura ? SESSAO_EXPIRADA_LEITURA : SESSAO_EXPIRADA_GRAVACAO, corpo?.detail, retry);
+  }
+  return new ApiErro(r.status, mensagemErro(corpo, padraoDoStatus(r.status), r.status), corpo?.detail, retry);
+}
+
 export async function api<T = unknown>(caminho: string, opts: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
   if (csrf) headers["X-CSRF-Token"] = csrf;
   const r = await pedir(caminho, { credentials: "include", ...opts, headers });
-  if (!r.ok) {
-    const corpo = await r.json().catch(() => ({}));
-    throw new ApiErro(r.status, mensagemErro(corpo, padraoDoStatus(r.status), r.status), corpo?.detail);
-  }
+  if (!r.ok) throw await erroDaResposta(caminho, r, (opts.method ?? "GET").toUpperCase());
   return r.json();
 }
 
@@ -86,31 +143,25 @@ export async function apiForm<T = unknown>(caminho: string, dados: FormData): Pr
   const headers: Record<string, string> = {};
   if (csrf) headers["X-CSRF-Token"] = csrf;
   const r = await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers });
-  if (!r.ok) {
-    const corpo = await r.json().catch(() => ({}));
-    throw new ApiErro(r.status, mensagemErro(corpo, padraoDoStatus(r.status), r.status), corpo?.detail);
-  }
+  if (!r.ok) throw await erroDaResposta(caminho, r, "POST");
   return r.json();
 }
 
 /** Download que pode ser recusado (issue #169: FRC desatualizada). Um `<a href>` abriria o JSON do erro no lugar da
  * tela; aqui a recusa vira `ApiErro` com a mensagem do servidor, e o arquivo baixa com o nome que o servidor deu. */
 export async function baixarArquivo(caminho: string, nomePadrao: string): Promise<void> {
-  await salvarResposta(await pedir(caminho, { credentials: "include" }), nomePadrao);
+  await salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include" }), nomePadrao);
 }
 
 /** Igual a `baixarArquivo`, mas o arquivo nasce de um POST de multipart (ferramentas que recebem PDFs e devolvem um PDF). */
 export async function baixarArquivoForm(caminho: string, dados: FormData, nomePadrao: string): Promise<void> {
   const headers: Record<string, string> = {};
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  await salvarResposta(await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao);
+  await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao);
 }
 
-async function salvarResposta(r: Response, nomePadrao: string): Promise<void> {
-  if (!r.ok) {
-    const corpo = await r.json().catch(() => ({}));
-    throw new ApiErro(r.status, mensagemErro(corpo, padraoDoStatus(r.status), r.status), corpo?.detail);
-  }
+async function salvarResposta(caminho: string, metodo: string, r: Response, nomePadrao: string): Promise<void> {
+  if (!r.ok) throw await erroDaResposta(caminho, r, metodo);
   const disp = r.headers.get("Content-Disposition") ?? "";
   const utf8 = /filename\*=utf-8''([^;]+)/i.exec(disp);
   const simples = /filename="?([^";]+)"?/i.exec(disp);

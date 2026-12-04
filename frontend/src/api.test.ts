@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
+import {
+  api, ApiErro, apiForm, baixarArquivo, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, SESSAO_EXPIRADA_GRAVACAO, SESSAO_EXPIRADA_LEITURA,
+} from "./api";
 
 function responde(status: number, corpo: unknown) {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(corpo), { status })));
@@ -71,5 +73,64 @@ describe("baixarArquivo (issue #169)", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { nome = this.download; });
     await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf");
     expect(nome).toBe("FRC 22 - CONSÓRCIO.pdf");
+  });
+});
+
+// 401 unico (tela Entrar, 03/12/2026; docs/adr/0022): todo pedido que volta 401 avisa a janela "Sessao expirada", menos o
+// login e a pergunta "quem esta' logado?" (/api/auth/eu); o 429 traz os segundos do Retry-After.
+describe("api: sessão expirada e Retry-After", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  function respondeCom(status: number, corpo: unknown, headers: Record<string, string> = {}) {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify(corpo), { status, headers })));
+  }
+
+  it("o 401 de qualquer pedido avisa quem ouve, inclusive as leituras automáticas; a frase diz o que aconteceu", async () => {
+    const ouvinte = vi.fn();
+    const largar = ouvirSessaoExpirada(ouvinte);
+    try {
+      respondeCom(401, { detail: "Sessão inválida ou expirada" });
+      const gravacao = (await api("/api/medicoes/7/boletim", { method: "POST" }).catch(e => e)) as ApiErro;
+      expect(gravacao.status).toBe(401);
+      expect(gravacao.message).toBe(SESSAO_EXPIRADA_GRAVACAO);
+      expect(SESSAO_EXPIRADA_GRAVACAO).toBe("Sessão expirada: nada foi salvo. Entre novamente e repita a ação.");
+      const leitura = (await api("/api/sino").catch(e => e)) as ApiErro;
+      expect(leitura.message).toBe(SESSAO_EXPIRADA_LEITURA);
+      await apiForm("/api/certidoes/1/anexo", new FormData()).catch(() => {});
+      await baixarArquivo("/api/medicoes/7/frc/pdf", "FRC.pdf").catch(() => {});
+      expect(ouvinte).toHaveBeenCalledTimes(4);
+    } finally { largar(); }
+  });
+
+  it("o login, a conferência de quem está logado e a saída não abrem a janela: o 401 ali é resposta, não sessão que acabou", async () => {
+    const ouvinte = vi.fn();
+    const largar = ouvirSessaoExpirada(ouvinte);
+    try {
+      respondeCom(401, { detail: "E-mail ou senha inválidos, ou usuário bloqueado" });
+      const recusa = (await api("/api/auth/login", { method: "POST" }).catch(e => e)) as ApiErro;
+      expect(recusa.message).toBe("E-mail ou senha inválidos, ou usuário bloqueado");
+      await api("/api/auth/eu").catch(() => {});
+      await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+      expect(ouvinte).not.toHaveBeenCalled();
+    } finally { largar(); }
+  });
+
+  it("quem largou de ouvir não é mais avisado", async () => {
+    const ouvinte = vi.fn();
+    ouvirSessaoExpirada(ouvinte)();
+    respondeCom(401, {});
+    await api("/api/sino").catch(() => {});
+    expect(ouvinte).not.toHaveBeenCalled();
+  });
+
+  it("o 429 guarda os segundos do Retry-After (número ou data); sem o cabeçalho, null", async () => {
+    respondeCom(429, { detail: "Muitas tentativas" }, { "Retry-After": "690" });
+    expect(((await api("/api/auth/login", { method: "POST" }).catch(e => e)) as ApiErro).retryAfter).toBe(690);
+    respondeCom(429, { detail: "Muitas tentativas" });
+    expect(((await api("/api/auth/login", { method: "POST" }).catch(e => e)) as ApiErro).retryAfter).toBeNull();
+    const agora = Date.parse("2026-12-03T12:00:00Z");
+    expect(lerRetryAfter("Thu, 03 Dec 2026 12:10:00 GMT", agora)).toBe(600);
+    expect(lerRetryAfter("amanhã", agora)).toBeNull();
+    expect(lerRetryAfter(null, agora)).toBeNull();
   });
 });

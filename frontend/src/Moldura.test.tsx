@@ -251,6 +251,37 @@ describe("Moldura", () => {
     expect(screen.getByRole("menuitem", { name: "Sair" }).hasAttribute("aria-busy")).toBe(false);
   });
 
+  it("Sair confirmado: o endereço volta para '/' antes de recarregar (quem entra depois cai na própria Início)", async () => {
+    const real = window.location;
+    const ordem: string[] = [];
+    const recarregar = vi.fn(() => { ordem.push(`reload ${real.pathname}`); });
+    window.history.replaceState(null, "", "/obras/7/medicoes/3");
+    vi.spyOn(window, "location", "get").mockReturnValue({ get pathname() { return real.pathname; }, reload: recarregar } as unknown as Location);
+    try {
+      servidor();
+      montar();
+      fireEvent.click(screen.getByRole("button", { name: /abrir o menu da conta/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Sair" }));
+      await waitFor(() => expect(recarregar).toHaveBeenCalled());
+      expect(ordem).toEqual(["reload /"]);
+      expect(api).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+    } finally {
+      vi.restoreAllMocks();
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  it("a janela que o App passa (Sessão expirada) fica dentro da raiz, depois da página, que continua montada", () => {
+    const r = render(
+      <Moldura usuario={usuarioDe("engenharia")} rota={{ tela: "inicio" }} ir={vi.fn()} janela={<dialog open aria-label="Sessão expirada" />}>
+        <p>Conteúdo da página</p>
+      </Moldura>,
+    );
+    const raiz = r.container.querySelector(".k-casca")!;
+    expect(raiz.lastElementChild!.matches("dialog[aria-label='Sessão expirada']")).toBe(true);
+    expect(screen.getByText("Conteúdo da página")).toBeTruthy();
+  });
+
   it("conta Microsoft configurada e nao conectada: o ponto no avatar e a linha em Minha conta (so' quem envia)", async () => {
     servidor({ "/api/correio/status": { configurado: true, conectado: false } });
     montar();
