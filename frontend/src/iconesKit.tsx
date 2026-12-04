@@ -13,6 +13,7 @@ const DESENHOS = {
   menu: <path d="M4 6h16M4 12h10M4 18h16" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
   lupa: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
+  filtro: <path d="M3 6h18M6 12h12M10 18h4" />,      // o funil do botao Filtrar (#i-filtro do catalogo)
   sino: <><path d="M6 10a6 6 0 1 1 12 0c0 4.5 1.6 6 2 6.5H4c.4-.5 2-2 2-6.5Z" /><path d="M10 19.5a2.2 2.2 0 0 0 4 0" /></>,
   baixo: <path d="m6 9 6 6 6-6" />,
   conta: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></>,
@@ -20,6 +21,28 @@ const DESENHOS = {
   octo: <><path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2Z" /><path d="M12 8v4.5M12 16h.01" /></>,
   balao: <><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5Z" /><path d="M8.5 9.5h7M8.5 12.5h4.5" /></>,
   info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></>,
+  // pecas do kit e janela do anexo (03/12/2026): os tracos dos prototipos aprovados
+  nuvem: <path d="M7 18.5H6.5a4.5 4.5 0 01-.6-8.96A6.5 6.5 0 0118.4 8.1 5.2 5.2 0 0117.5 18.5H17 M12 20.5v-8 M8.8 15.2L12 12l3.2 3.2" />,
+  feito: <path d="M12 22a10 10 0 100-20 10 10 0 000 20z M16 9l-5.5 5.5L8 12" />,
+  visto: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  erro: <path d="M12 22a10 10 0 100-20 10 10 0 000 20z M12 7.5v5.5 M12 16.5v.01" />,
+  alerta: <path d="M12 3.8L2.8 19.8h18.4z M12 10v4.4 M12 17.2v.01" />,
+  copiar: <path d="M9 9h11v11H9z M15 9V4H4v11h5" />,
+  externo: <path d="M14 4h6v6 M20 4l-9 9 M17 13.5V19a1 1 0 01-1 1H5a1 1 0 01-1-1V8a1 1 0 011-1h5.5" />,
+  clipe: <path d="M20.5 11.2l-8.3 8.3a5.2 5.2 0 01-7.4-7.4l8.3-8.3a3.4 3.4 0 014.8 4.8l-8.3 8.3a1.7 1.7 0 01-2.4-2.4l7.6-7.6" />,
+  arquivo: <path d="M14 3H6v18h12V7z M14 3v4h4 M9 13h6 M9 17h4" />,
+  baixar: <path d="M12 4v11 M7 10.5l5 5 5-5 M4 20h16" />,
+  direita: <path d="M9 18l6-6-6-6" />,
+  esquerda: <path d="M15 18l-6-6 6-6" />,
+  mais: <path d="M12 11a1 1 0 100 2 1 1 0 000-2z M19 11a1 1 0 100 2 1 1 0 000-2z M5 11a1 1 0 100 2 1 1 0 000-2z" />,
+  lapis: <path d="M4 20h4L19 9l-4-4L4 16z M14 6l4 4" />,
+  repetir: <path d="M4 12a8 8 0 0113.7-5.6L20 9 M20 4v5h-5 M20 12a8 8 0 01-13.7 5.6L4 15 M4 20v-5h5" />,
+  // os glifos do selo (vitrine do kit, bloco selos): bom, ruim (octogono), alerta (triangulo), info (meia-lua), acao (i-circ)
+  "selo-bom": <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  "selo-ruim": <><path d="M8.5 3h7L21 8.5v7L15.5 21h-7L3 15.5v-7z" /><path d="M12 8v5M12 15.8v.2" /></>,
+  "selo-alerta": <><path d="M12 4l9 15.5H3z" /><path d="M12 10v4M12 16.8v.2" /></>,
+  "selo-info": <><circle cx="12" cy="12" r="8.5" /><path d="M12 9.25a2.75 2.75 0 0 0 0 5.5" strokeWidth="5.5" strokeLinecap="butt" /></>,
+  "selo-acao": <><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 15.8v.2" /></>,
 } as const;
 
 export type NomeIconeKit = keyof typeof DESENHOS;

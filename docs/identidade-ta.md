@@ -64,6 +64,42 @@ não os repete.
 - **A letra-base das telas refeitas antes do kit continua 16/1.5** (`ta-casca.css`): o `.k-pagina` (14/20) ganharia na
   raiz. A tela refeita no kit, com raiz `k-`, fica com a base do kit.
 - **O que a moldura usa e o kit não desenha** fica em `moldura.css`, com prefixo `moldura-`.
+- **Na tela refeita no kit, use as peças React do kit** (`pecasKit.tsx`, `mensagemFlutuante.tsx`, `emitirCertidao.tsx`,
+  `JanelaAnexo.tsx`), não as antigas (`pecasTa.tsx`, `Janela.tsx`, `Selo.tsx`, `Falha.tsx`, `Contador.tsx`), que ficam nas
+  telas que ainda as usam até cada uma ser refeita. Peça que falta nasce em `pecasKit.tsx` (as de formulário e filtro em
+  `pecasKitCampos.tsx`, reexportadas por `pecasKit.tsx`), com o HTML do catálogo e só classes `k-`, e com teste de
+  comportamento e de acessibilidade ao lado. Os testes passam pela `<dialog>` de verdade: `src/testesNavegador.ts` dá ao
+  jsdom o `showModal`, o `close` e o Esc que ele não tem.
+
+| Para… | Use |
+|---|---|
+| formulário curto, confirmação ou registro sem sair da página | `Janela` (`<dialog>` com `showModal`: foco preso, Esc fecha, o foco volta a quem abriu ou a `focoAoFechar`, quando ninguém tinha o foco, como na janela aberta por arrasto; `presa` sem X nem Esc, e reabre se o navegador a fechar por fora; larguras `estreita`, `media`, `larga`, `tela-cheia`; `formulario` com corpo que rola). Vai por portal para a casca, fora da ilha `.ta-legado`. Não fecha no clique fora. Avisa `EVENTO_JANELA` ao abrir e fechar |
+| completar o que está na tela (valor cheio, régua de um selo, destino de uma seta) | `Dica` em volta do gatilho; o ⓘ ao lado de um rótulo é `DicaIcone` ("Sobre …"). O Esc que esconde a dica não fecha a janela em volta |
+| filtro aplicado que a pessoa tira | `Ficha` dentro de `Fichas` (o "Limpar filtros" aparece com mais de uma); `focoAoEsvaziar` diz para onde o foco vai quando a última sai (sem ele, o controle de filtro do cartão) |
+| filtro que liga e desliga, com contagem | `Chip` dentro de `Chips` |
+| filtrar por vários grupos de caixas | `Filtros` (botão Filtrar com quantos estão ligados e o painel com `grupos`, "Limpar filtros" e `extra`) |
+| escolher um valor de uma lista curta no alto da lista | `Seletor` (`prefixo` "Farol:", `multiplo` com caixas e "Marcar todas · Limpar", `busca` para lista longa) |
+| duas a quatro vistas do mesmo dado ("Gráfico \| Tabela") | `Segmentos` (não muda de página; isso é `Abas`) |
+| buscar dentro da lista | `Procura` (o ✕ "Limpar a busca" volta o foco ao campo) |
+| campo de formulário | `Campo` em volta do `input`/`select`/`textarea` (rótulo, `ajuda`, `erro` com `role="alert"`, `aviso`, `certo`, `variante`, `prefixo`/`sufixo`, `obrigatorio`/`opcional`) |
+| marcar uma opção sim/não; escolher uma de 2 a 5 à vista | `Marcar` (`misto` para "algumas"); `Escolha` (`cartao` com a frase da consequência) |
+| anexar arrastando ou clicando | `Soltar` (`compacta`, `linha`); o véu da página inteira é `VeuSoltar` |
+| situação de uma linha | `Selo` com `tom` (`bom`, `ruim`, `alerta`, `info`, `neutro`; o glifo vem com o tom, e o neutro nunca tem); `acao` só no farol de obra; `pequeno` na tabela; `aoClicar` no selo que filtra (`aria-pressed` sempre) |
+| quanto falta para uma data; há quantos dias está parado | `Prazo` (selo, ou `texto` na linha de apoio); `Parada` (`dias`, `apoio`, `semData`, `nada`) |
+| quantidade ao lado de um título ou de uma aba | `Contador`, com `rotulo` para o leitor de tela |
+| alto da página (caminho, título, apoio, ações e abas) | `CabecaPagina` com `Abas` (links com `para`, ou abas de verdade com `aoEscolher`; `idBase` e `idDaAba()` dão ao painel o id da aba); substitui o `Caminho` e as abas provisórias. O "voltar" é o último trecho com link; trecho sem link é texto |
+| alto de um cartão (título, contagem, apoio, ações) | `CabecaCartao` (`linha` para fichas e chips embaixo; `esticar` desce as ações no celular) |
+| rótulo e valor | `Pares` (`colunas={2}`, `linha`; valor vazio vira "—") |
+| número do alto da página | `CartaoNumero`; vários lado a lado em `Numeros`; `aoClicar` faz a porta que filtra, `para` a que leva a outra tela (link) |
+| as exceções de uma linha ou de uma página | `MaisAcoes` ("Mais ações ▾" ou o ⋯ com `soIcone`); a lista abre em `position: fixed` para a rolagem da tabela não cortar; item desligado fica nas setas com o `motivo` lido |
+| lista de valores | `Tabela` com `LinhaGrupo` e `LinhaVazia`; `carregando` (aria-busy), `cabeca` (`CabecaCartao`), coluna `acao` |
+| lista sem item | `Vazio` (`filtro` traz "Limpar filtros") |
+| a leitura de um bloco falhou | `Falha` do kit, com `aoTentar` ("Tentar novamente") |
+| bloco que ainda não chegou | `Carregando` (espera de 300 ms) ou `Esqueleto` solto |
+| aviso de estado (não falha) | `Aviso` |
+| confirmar um ato, com Desfazer quando houver volta | `useMensagem()` (`mensagemFlutuante.tsx`): 6 s; com `desfazer`, 15 s contando no botão (para com o foco dentro, não com o mouse). Empilham até 3, a mais nova embaixo, e um Desfazer pendente não some por outra mensagem. Nada conta com a aba escondida. `tom`: `sucesso` (padrão), `info` (`.k-toast--info`, ícone azul-céu), `alerta` (`.k-toast--alerta`, âmbar, `role="alert"`), com `permanente` quando a pessoa precisa voltar para ler. Com uma `Janela` aberta, a pilha vai para dentro dela e sobe para a camada de cima. O provedor está na `Moldura`. Erro de formulário nunca vai nela |
+| emitir uma certidão no site do emissor | `BotaoEmitir` (`emitirCertidao.tsx`): abre o site em outra aba e copia o CNPJ, com a mensagem |
+| anexar PDF de certidão ou da folha do DP, de qualquer tela | `JanelaAnexo`, com `empresaPadrao` e `tipoPedido` quando a tela já sabe a empresa e o documento; `ref.escolher()` abre a escolha (ou reabre a fila pendente) e `ref.receber(arquivos)` recebe o que foi arrastado |
 
 ## Moldura
 

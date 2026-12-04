@@ -1,0 +1,14 @@
+/* A janela do anexo (JanelaAnexo.tsx, 03/12/2026): o que o prototipo aprovado de Documentos acrescenta ao kit na ficha
+   de cada PDF (.k-anexo-arquivo). Tudo por variavel do kit; nenhuma cor nem tamanho literal. */
+.anexo-ficha { align-items: flex-start; }
+.anexo-ficha:focus-visible { outline-offset: 2px; }
+.anexo-ficha--acao { border-color: var(--ta-marca-claro); }
+.anexo-ficha--gravada { border-color: var(--ta-verde-500); }
+.anexo-ficha__tipo { font-size: var(--ta-texto-12); line-height: 16px; font-weight: 600; }
+.anexo-ficha__corpo { display: grid; gap: var(--k-espaco-3); flex: 1 1 100%; min-width: 0; padding-top: var(--k-espaco-2); }
+.anexo-pares { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.anexo-trabalhando { display: inline-flex; align-items: center; gap: var(--k-espaco-2); }
+.anexo-selo-titulo { margin-left: var(--k-espaco-2); vertical-align: middle; }
+.anexo-selo-antes { margin-right: 6px; }
+.anexo-faltam { color: var(--ta-ambar-700); font-weight: 500; }
+.anexo-sem-quebra { white-space: nowrap; }

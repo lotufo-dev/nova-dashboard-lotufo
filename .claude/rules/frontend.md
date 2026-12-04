@@ -31,7 +31,9 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   acusa letra fora da escala e canto arredondado.
 - **`--cor-marca` (o laranja) não entra em regra de tela.** Nunca é situação nem ação; `pecasBase.test.tsx` reprova.
 - **Cantos retos.** Só o avatar é redondo.
-- **Use a peça de base; não escreva outra com a mesma função:**
+- **Use a peça de base; não escreva outra com a mesma função.** Na tela refeita no kit, as peças são as React do kit
+  (`pecasKit.tsx`, `mensagemFlutuante.tsx`, `emitirCertidao.tsx`, `JanelaAnexo.tsx`), com a tabela "Para… use…" de
+  `docs/identidade-ta.md` (seção Kit). Nas telas antigas, a tabela abaixo:
 
 | Para… | Use |
 |---|---|

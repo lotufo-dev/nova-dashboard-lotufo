@@ -127,12 +127,34 @@ def cnpjs_no_texto(texto: str) -> list[str]:
     return vistos
 
 
+def tipo_no_texto(texto: str) -> str | None:
+    """O tipo da certidao pela assinatura do texto (a mesma ordem de `ler`), ou None. Tambem diz que um PDF
+    mandado como folha do DP e' na verdade uma certidao."""
+    p = plano(texto)
+    return next((t for t, rx in _ASSINATURAS if rx.search(p)), None)
+
+
+def data_no_texto(texto: str, iso: str) -> bool:
+    """A data (AAAA-MM-DD) aparece no texto? Confere a data que a pessoa trocou contra o PDF de texto legivel
+    (ADR 0002). Aceita o que o extrator e os emissores produzem: barra, ponto ou hifen como separador, com espacos em
+    volta ("21/12/ 2026", "20.12.2026", "20 - 12 - 2026"), ano com 2 digitos ("20/12/26") e por extenso, com o "º"
+    do primeiro dia ("1º de dezembro de 2026"; o `plano` o deixa "1O")."""
+    d = datetime.date.fromisoformat(iso)
+    p = plano(texto)
+    sep = r"\s*[/.\-]\s*"
+    numerica = rf"(?<!\d)0?{d.day}{sep}0?{d.month}{sep}(?:{d.year}|{d.year % 100:02d})(?!\d)"
+    if re.search(numerica, p):
+        return True
+    mes = next(m for m, i in _MESES.items() if i == d.month)
+    return re.search(rf"(?<!\d)0?{d.day}\s?(?:O|º)?\s+DE\s+{mes}\s+DE\s+{d.year}(?!\d)", p) is not None
+
+
 def ler(texto: str, cnpjs_cadastrados: frozenset[str] = frozenset()) -> dict:
     p = plano(texto)
     if sem_texto(texto):
         raise Recusa("sem-texto", "O PDF não tem texto legível (foi digitalizado ou salvo como imagem) — "
                                   "informe empresa, tipo, emissão e validade.")
-    tipo = next((t for t, rx in _ASSINATURAS if rx.search(p)), None)
+    tipo = tipo_no_texto(texto)
     if tipo is None:
         raise Recusa("tipo-desconhecido", "Não reconheci a certidão (federal, FGTS, trabalhista, estadual, "
                                           "municipal de Cuiabá ou falência) — informe os campos.")

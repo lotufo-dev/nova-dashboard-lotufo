@@ -6,6 +6,7 @@ import { Girador, IconeKit, Marca } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso } from "./menuMoldura";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 import { confirmarSaida, liberarSaida } from "./rascunho";
 import Sino from "./Sino";
 import type { Ir, Rota } from "./rota";
@@ -342,7 +343,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, copia
               </button>
             </div>
           )}
-          {children}
+          <ProvedorMensagens acimaDoRodape={copia}>{children}</ProvedorMensagens>
         </main>
       </div>
       {copia && (

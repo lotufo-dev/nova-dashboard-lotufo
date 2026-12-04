@@ -10,5 +10,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
+    // a <dialog> modal que o jsdom nao tem (showModal, close, Esc): as pecas passam pelo caminho do navegador
+    setupFiles: ["src/testesNavegador.ts"],
   },
 });

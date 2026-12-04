@@ -271,23 +271,57 @@ def reconhecer_regularidade(conn, pdf: bytes) -> dict | None:
     competencia = competencia_do_pdf(pdf)
     if competencia is None:
         return None
+    achadas = empresas_na_folha(conn, _primeira_pagina(pdf))
+    candidatas = [e["id"] for e in achadas]
+    # Mais de uma empresa no cabecalho (folha do consorcio que cita a lider): nao adivinha, fila humana -- e a
+    # escolha fica restrita as que a folha cita (`candidatas`; vazia quando nenhuma aparece).
+    if len(achadas) != 1:
+        return {"competencia": competencia, "entidade_id": None, "entidade": None, "candidatas": candidatas}
+    return {"competencia": competencia, "entidade_id": achadas[0]["id"], "entidade": _nome(achadas[0]),
+            "candidatas": candidatas}
+
+
+def _primeira_pagina(pdf: bytes) -> str:
     try:
-        texto = _sem_acento_maiusculo(leitura_pdf.primeira_pagina_com_limite(pdf) or "")
+        return leitura_pdf.primeira_pagina_com_limite(pdf) or ""
     except (leitura_pdf.TextoInadequado, ValueError):
-        texto = ""
+        return ""
+
+
+def empresas_na_folha(conn, texto: str) -> list[dict]:
+    """As empresas ativas do cadastro cujo nome (ou nome curto) aparece no cabecalho da folha do DP."""
+    plano = _sem_acento_maiusculo(texto)
     achadas = []
     for e in entidades.listar(conn):
         if not e["ativo"]:
             continue
         for nome in (e["nome"], e.get("nome_curto")):
             n = _sem_acento_maiusculo(nome or "").strip()
-            if len(n) >= 4 and n in texto:
+            if len(n) >= 4 and n in plano:
                 achadas.append(e)
                 break
-    # Mais de uma empresa no cabecalho (folha do consorcio que cita a lider): nao adivinha, fila humana.
-    if len(achadas) != 1:
-        return {"competencia": competencia, "entidade_id": None, "entidade": None}
-    return {"competencia": competencia, "entidade_id": achadas[0]["id"], "entidade": _nome(achadas[0])}
+    return achadas
+
+
+def conferir_empresa_da_folha(conn, entidade_id: int, pdf: bytes) -> None:
+    """A folha do DP vai no pacote do protocolo: a empresa escolhida tem de aparecer nela (nome ou CNPJ) quando outra
+    do cadastro aparece (ADR 0002, 04/12/2026). Folha que nao cita empresa nenhuma do cadastro segue com a escolha
+    da pessoa. Tambem recusa o PDF que e' uma certidao: a rota da regularidade nao confere competencia de certidao.
+    So' quando o cabecalho da folha (a competencia) nao aparece: a folha legitima pode citar "PREFEITURA MUNICIPAL DE
+    CUIABA" numa secao e casar com a assinatura da certidao municipal."""
+    texto = _primeira_pagina(pdf)
+    tipo = leitura_certidao.tipo_no_texto(texto)
+    if tipo and competencia_do_pdf(pdf) is None:
+        raise ValueError(f"Este PDF é uma certidão ({tipo_por_chave(conn, tipo)['nome']}), não a folha do DP: "
+                         "anexe-o como certidão")
+    cnpjs = set(leitura_certidao.cnpjs_no_texto(texto))
+    citadas = {e["id"]: e for e in empresas_na_folha(conn, texto)}
+    citadas.update({e["id"]: e for e in entidades.listar(conn) if e["ativo"] and e["cnpj"] in cnpjs})
+    if citadas and entidade_id not in citadas:
+        nomes = ", ".join(sorted(_nome(e) for e in citadas.values()))
+        escolhida = entidades.detalhe(conn, entidade_id)
+        raise ValueError(f"A folha é de {nomes}, não de {_nome(escolhida) if escolhida else entidade_id}: "
+                         "confira o arquivo ou a empresa")
 
 
 def conferir_regularidade(conn, entidade_id: int, competencia: str) -> None:
@@ -304,7 +338,9 @@ def conferir_regularidade(conn, entidade_id: int, competencia: str) -> None:
 
 
 def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia: str, arquivo: str,
-                           sha256: str, tamanho: int, nome_original: str | None) -> int:
+                           sha256: str, tamanho: int, nome_original: str | None, lido: dict | None = None) -> int:
+    """`lido`: a pessoa corrigiu a empresa que a leitura da folha propos (ou escolheu a que ela nao achou); a
+    auditoria ganha, na mesma transacao, `regularidade.correcao_manual` com o lido e o gravado."""
     with db.mutacao(conn):
         conferir_regularidade(conn, entidade_id, competencia)
         if conn.execute("SELECT 1 FROM regularidades WHERE entidade_id=? AND competencia=? AND sha256=?",
@@ -317,6 +353,9 @@ def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia:
         auditoria.registrar(conn, usuario_id, "regularidade.registrar", "regularidade", rid, None,
                             {"entidade_id": entidade_id, "competencia": competencia, "arquivo": arquivo,
                              "sha256": sha256, "tamanho": tamanho, "nome_original": nome_original})
+        if lido is not None:
+            auditoria.registrar(conn, usuario_id, "regularidade.correcao_manual", "regularidade", rid, lido,
+                                {"entidade_id": entidade_id, "competencia": competencia})
     return rid
 
 
@@ -414,22 +453,108 @@ def dados_manuais(conn, entidade_id: int, tipo_chave: str, emissao: str, validad
             "natureza": natureza, "numero": (numero or "").strip() or None}
 
 
-def ja_cadastrada(conn, dados: dict) -> bool:
-    """A mesma certidao (empresa, tipo, emissao, validade) ja' esta' gravada e vigente?"""
-    return conn.execute("SELECT 1 FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? AND validade=? "
-                        "AND estado='vigente'", (dados["entidade_id"], dados["tipo_id"], dados["emissao"],
-                                                 dados["validade"])).fetchone() is not None
+def ja_cadastrada(conn, dados: dict, exceto: list[int] | tuple[int, ...] = ()) -> bool:
+    """A mesma certidao (empresa, tipo, emissao, validade) ja' esta' gravada e vigente? `exceto`: as linhas que a
+    correcao vai revogar (o mesmo PDF) nao contam -- salvo se a correcao nao muda nada nelas (natureza e numero
+    iguais): o clique repetido segue 409, sem revogar nem auditar."""
+    linhas = conn.execute("SELECT id, natureza, numero FROM certidoes WHERE entidade_id=? AND tipo_id=? AND emissao=? "
+                          "AND validade=? AND estado='vigente'", (dados["entidade_id"], dados["tipo_id"],
+                                                                  dados["emissao"], dados["validade"])).fetchall()
+    return any(r[0] not in exceto or (r[1] == dados["natureza"] and (r[2] or None) == (dados.get("numero") or None))
+               for r in linhas)
+
+
+def conferir_com_o_texto(conn, texto: str, dados: dict, lidos: dict | None = None) -> None:
+    """PDF de texto legivel (pypdf, nao OCR): o tipo e as datas digitados tem de bater com o PDF (ADR 0002,
+    04/12/2026). O tipo digitado e' o da assinatura do texto, quando ela existe. A data so' precisa aparecer no texto
+    quando o leitor a leu (`lidos`) e a pessoa a trocou: a correcao de uma leitura que deu certo. Data que o leitor nao
+    achou ("21/12/ 2026" quebrado pelo extrator, formato que o regex nao conhece) entra como digitada, com a auditoria
+    da correcao, como no OCR -- senao a certidao legitima ficaria sem saida. A validade da falencia e' calculada (30
+    dias uteis), nao impressa. Sem isso o Corrigir liberava a trava do pacote: CNDT gravada como CND Federal, validade
+    empurrada um dia."""
+    tipo = leitura_certidao.tipo_no_texto(texto)
+    if tipo and tipo != dados["tipo"]:
+        raise ValueError(f"O PDF é a {tipo_por_chave(conn, tipo)['nome']}, não a {dados['tipo_nome']}: "
+                         "escolha o tipo certo")
+    lidos = lidos or {}
+
+    def trocada(campo: str) -> bool:
+        return bool(lidos.get(campo)) and lidos[campo] != dados[campo]
+
+    if trocada("emissao") and not leitura_certidao.data_no_texto(texto, dados["emissao"]):
+        raise ValueError(f"A emissão {_br(dados['emissao'])} não aparece no PDF: confira a data no documento")
+    if dados["tipo"] == "falencia":
+        calculada = feriados.somar_dias_uteis(_d(dados["emissao"]), leitura_certidao.DIAS_UTEIS_FALENCIA).isoformat()
+        if dados["validade"] != calculada:
+            raise ValueError(f"A validade da certidão de falência é calculada: {_br(calculada)} "
+                             f"({leitura_certidao.DIAS_UTEIS_FALENCIA} dias úteis da emissão)")
+    elif trocada("validade") and not leitura_certidao.data_no_texto(texto, dados["validade"]):
+        raise ValueError(f"A validade {_br(dados['validade'])} não aparece no PDF: confira a data no documento")
+
+
+def mesmo_pdf_vigente(conn, dados: dict, sha256: str, qualquer: bool = False) -> list[int]:
+    """As certidoes vigentes da mesma empresa e tipo gravadas com este mesmo PDF; `qualquer`, de qualquer empresa e
+    tipo (a correcao: o PDF pode ter sido gravado antes no tipo ou na empresa errada)."""
+    if qualquer:
+        return [r[0] for r in conn.execute(
+            "SELECT id FROM certidoes WHERE sha256=? AND estado='vigente' ORDER BY id", (sha256.lower(),))]
+    return [r[0] for r in conn.execute(
+        "SELECT id FROM certidoes WHERE entidade_id=? AND tipo_id=? AND sha256=? AND estado='vigente' ORDER BY id",
+        (dados["entidade_id"], dados["tipo_id"], sha256.lower()))]
+
+
+def mesmo_pdf_diferente(conn, dados: dict, sha256: str) -> bool:
+    """Ha' linha vigente deste PDF (de qualquer empresa e tipo) com dados diferentes do digitado? Entao o digitado igual
+    ao lido nao e' "Corrigir sem mudar nada": e' a correcao de volta a' leitura, depois de uma correcao errada."""
+    for r in conn.execute("SELECT entidade_id, tipo_id, emissao, validade, natureza, numero FROM certidoes "
+                          "WHERE sha256=? AND estado='vigente'", (sha256.lower(),)):
+        if (r[0], r[1], r[2], r[3], r[4], r[5] or None) != (
+                dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], dados["natureza"],
+                dados.get("numero") or None):
+            return True
+    return False
+
+
+_CAMPOS_DA_LEITURA = ("entidade_id", "tipo", "emissao", "validade", "natureza", "numero")
+
+
+def resumo_da_leitura(dados: dict) -> dict:
+    """Os campos que a pessoa pode corrigir, como o leitor (ou a digitacao) os deixou: o par lido x corrigido da
+    auditoria da correcao manual."""
+    return {k: dados.get(k) for k in _CAMPOS_DA_LEITURA}
 
 
 def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: str,
-                    nome_original: str | None, leitura: str, ocr: bool = False) -> int:
+                    nome_original: str | None, leitura: str, ocr: bool = False, lido: dict | None = None) -> int:
+    """Grava a certidao. `lido`: a pessoa corrigiu o que o leitor propos (decisao 7 do dono na tela Documentos,
+    03/12/2026); a auditoria ganha, na mesma transacao, o evento `certidao.correcao_manual` com o lido e o corrigido.
+
+    O mesmo PDF ja' vigente para a empresa e o tipo (04/12/2026): sem correcao, recusa (seria uma segunda linha e a
+    vigente continuaria a de maior validade); com correcao, a anterior e' revogada na mesma transacao, com a
+    auditoria de `certidao.marcar_estado` -- nao ha' tela de revogar, e a correcao e' justamente a troca dela. Na
+    correcao, o mesmo PDF e' procurado em QUALQUER empresa e tipo (gravado antes no tipo errado pelo OCR ou pela
+    digitacao do PDF sem texto), a revogacao vem antes da conferencia de repetida (corrigir so' a natureza ou o numero
+    nao e' repetida) e os ids revogados vao no `lido` da auditoria."""
     with db.mutacao(conn):      # BEGIN IMMEDIATE: a conferencia e o INSERT nao se intercalam com outro escritor
-        if ja_cadastrada(conn, dados):
+        anteriores = mesmo_pdf_vigente(conn, dados, sha256, qualquer=lido is not None)
+        if ja_cadastrada(conn, dados, exceto=anteriores if lido is not None else ()):
             raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
-        return certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
-                                   dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
-                                   natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
-                                   observacao=OBS_OCR if ocr else None)
+        if lido is not None:
+            for anterior in anteriores:
+                certidoes.marcar_estado(conn, usuario_id, anterior, "revogada", "substituída pela correção manual")
+            if anteriores:
+                lido = {**lido, "revogadas": anteriores}
+        if anteriores and lido is None:
+            raise ValueError(f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
+                             f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
+        cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
+                                  dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
+                                  natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
+                                  observacao=OBS_OCR if ocr else None)
+        if lido is not None:
+            auditoria.registrar(conn, usuario_id, "certidao.correcao_manual", "certidao", cid,
+                                lido, resumo_da_leitura(dados))
+        return cid
 
 
 # --- painel, avisos, ZIP ----------------------------------------------------------------------

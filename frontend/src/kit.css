@@ -964,14 +964,15 @@
    .k-abas: as vistas de uma página, sob o título (Medições: Fila · Mês · 12 meses; Documentos; Financeiro; Licitações;
      Administração; Obra), com a ativa sublinhada em azul (TailAdmin /tabs "Line Variant": 48 px, 0 12 px, 8 px entre abas,
      fio cinza-200). Trocar de vista é aba; mudar a forma de ver o mesmo conteúdo é .k-segmentos; recortar a lista é .k-chip.
-   .k-abas__lista: a fileira (rola de lado na tela estreita, com o foco por dentro); __item: o <li> da aba com endereço.
+   .k-abas__lista: a fileira (rola de lado na tela estreita, com o foco por dentro; position: relative prende nela o
+     .k-so-leitor da contagem, que senão escapava e fazia a página rolar de lado a 390 px); __item: o <li> da aba com endereço.
    .k-abas__aba: a aba; link com aria-current="page" ou role="tab" com aria-selected="true". Pode levar ícone de 16, o
      __detalhe (complemento em peso normal: "Mês · nov/26") e um .k-contador (selos), que na aba ativa ganha as cores do
      --ativo (as de situação ficam como estão). Desligada: aria-disabled="true" ou disabled.
    .k-abas__lado: o que fica na mesma linha, à direita (seletor de ano, filtro de empresa); abaixo de 640 px desce, sem fio.
    .k-abas__painel: o conteúdo da aba aberta. */
 .k-abas { display: flex; flex-wrap: wrap; align-items: stretch; min-width: 0; }
-.k-abas__lista { display: flex; flex: 1 1 auto; gap: var(--k-espaco-2); min-width: 0; margin: 0; padding: 0; list-style: none;
+.k-abas__lista { position: relative; display: flex; flex: 1 1 auto; gap: var(--k-espaco-2); min-width: 0; margin: 0; padding: 0; list-style: none;
   overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; box-shadow: inset 0 -1px 0 var(--ta-cinza-200); }
 .k-abas__item { display: flex; flex: none; }
 .k-abas__aba { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 48px; padding: 0 var(--k-espaco-3);
@@ -2375,6 +2376,9 @@
 .k-marcar__caixa[aria-invalid="true"] { border-color: var(--ta-vermelho-600); box-shadow: var(--k-anel-erro); }
 .k-marcar__caixa:disabled { opacity: 0.5; box-shadow: none; cursor: not-allowed; }
 .k-marcar:has(.k-marcar__caixa:disabled) { color: var(--ta-cinza-400); cursor: not-allowed; }
+/* o `input[type=checkbox|radio] { height: auto }` do tokens.css antigo (0,1,1) ganhava da classe (0,1,0) e a caixa e a bola
+   viravam um traço: o [type] dá a especificidade (0,2,0) à altura do kit */
+.k-marcar__caixa[type], .k-escolha__bola[type] { width: 16px; height: 16px; padding: 0; }
 
 /* ================================================================== ESCOLHA ÚNICA
    .k-escolha: uma opção entre 2 e 5, todas à vista (Perfil, Meio do envio). 16 px redonda; marcada, o azul cheio com o ponto
@@ -2964,26 +2968,36 @@
      volta, em todo o sistema (C41). Cartão branco com sombra (o "Update Notification" do TailAdmin): o visto verde (__icone), o
      __titulo, o __texto, até duas ações de 36 (__acoes) e o X (um .k-botao.k-botao--texto.k-botao--pequeno.k-botao--icone
      que também leva .k-toast__fechar, só para a posição). Some sozinha em 6 s (para com o mouse ou o foco nela). Nunca leva
-     erro: o erro fica onde a ação foi feita.
+     erro de formulário: o erro fica onde a ação foi feita.
+   --info: o ícone em azul-céu (aviso neutro). --alerta: o ícone âmbar, para o que deu errado FORA da tela (o órgão não
+     respondeu); essa não some sozinha (permanente, só o X) e é role="alert".
    --fixo: não some e não tem X; sai quando a pessoa age ("Versão nova no ar" · Recarregar).
-   data-estado~="saindo": a saída (para quem anima e para a vitrine). */
+   data-estado~="entrou": a entrada já animou (a pilha movida para uma janela não repete a animação).
+   data-estado~="saindo": a saída (para quem anima e para a vitrine).
+   .k-toast-pilha[popover]: com uma janela (<dialog>) aberta, a pilha vai para dentro dela e sobe para a camada de cima do
+     navegador (popover="manual"); aqui sai o que o navegador põe no popover (moldura, fundo, centro) e fica o canto. */
 .k-toast-pilha { position: fixed; right: var(--k-espaco-6); bottom: var(--k-espaco-6); z-index: var(--k-camada-aviso); display: grid; gap: var(--k-espaco-3);
   width: min(var(--k-toast-largura), calc(100% - 32px)); }
+.k-toast-pilha[popover] { top: auto; left: auto; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: visible; }
+.k-toast-pilha[popover]:not(:popover-open) { display: none; }
 .k-toast-pilha--acima-do-rodape { bottom: calc(var(--k-faixa-altura) + var(--k-espaco-6)); }
 @media (max-width: 639px) {
-  .k-toast-pilha { left: var(--k-espaco-4); right: var(--k-espaco-4); bottom: var(--k-espaco-4); width: auto; }
+  .k-toast-pilha, .k-toast-pilha[popover] { left: var(--k-espaco-4); right: var(--k-espaco-4); bottom: var(--k-espaco-4); width: auto; }
   .k-toast-pilha--acima-do-rodape { bottom: calc(var(--k-faixa-altura) + var(--k-espaco-4)); }
 }
 .k-toast { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px var(--k-espaco-3); width: 100%; max-width: var(--k-toast-largura);
   padding: var(--k-espaco-4) 56px var(--k-espaco-4) var(--k-espaco-4); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco);
   box-shadow: var(--ta-sombra-lg); animation: k-toast-entra var(--k-duracao) ease-out both; }
 .k-toast__icone { grid-row: span 2; width: 24px; height: 24px; color: var(--ta-verde-600); }
+.k-toast--info .k-toast__icone { color: var(--ta-ceu-700); }
+.k-toast--alerta .k-toast__icone { color: var(--ta-ambar-600); }
 .k-toast__titulo { grid-column: 2; margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); }
 .k-toast__texto { grid-column: 2; margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
 .k-toast__acoes { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--k-espaco-2); margin-top: var(--k-espaco-3); }
 .k-toast > .k-toast__fechar { position: absolute; top: 10px; right: 10px; }
 .k-toast--fixo { padding-right: var(--k-espaco-4); }
 .k-toast--fixo .k-toast__icone { color: var(--ta-marca); }
+.k-toast[data-estado~="entrou"] { animation: none; }
 .k-toast[data-estado~="saindo"] { opacity: 0; transform: translateY(8px);
   transition: opacity var(--k-duracao-curta) ease-in, transform var(--k-duracao-curta) ease-in; }
 @keyframes k-toast-entra { from { opacity: 0; transform: translateY(8px); } }

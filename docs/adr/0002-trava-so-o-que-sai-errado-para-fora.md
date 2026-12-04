@@ -12,3 +12,29 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
 - No envio da nota ao órgão (decisão do dono de 01/12/2026, issue #925), o documento faltando segue só com
   justificativa escrita: o botão de envio diz o que falta e a saída é "Enviar sem ela, com justificativa". Não é
   trava, porque a saída existe; a confirmação da lista sozinha, que valia desde a #213, deixou de bastar ali.
+- A validade que a trava do pacote confere pode vir da correção da pessoa na janela do anexo (decisão do dono de
+  03/12/2026, tela Documentos): "Corrigir" manda o digitado com `corrigido=1`, que passa pelas mesmas conferências da
+  digitação (CNPJ no texto do PDF, datas plausíveis, natureza), grava com leitura manual e deixa na auditoria o que foi
+  lido e o que foi corrigido (`certidao.correcao_manual`). Certidão positiva e CNPJ fora do cadastro continuam
+  recusados: corrigir não passa por cima deles.
+- A trava confere a validade digitada, não só a lida (segunda revisão da frente 0a, 04/12/2026). Com texto legível
+  no PDF (lido pelo pypdf, não pelo OCR), o tipo digitado tem de ser o da assinatura do texto ("O PDF é a CNDT, não a
+  CND Federal"), na correção e na digitação, porque a trava não pode depender da bandeira `corrigido`. A data só
+  precisa aparecer no texto quando o leitor a leu e a pessoa a trocou; a procura normaliza o texto (espaço em volta de
+  `/ . -`, ponto e hífen como separador, "º" ou "o" depois do dia, ano com dois dígitos, por extenso). Data que o leitor
+  não achou (o extrator quebrou "21/12/ 2026", formato que o regex não conhece) entra como digitada, com o rastro em
+  `certidao.registrar` (`leitura=manual`), como no OCR, senão a certidão legítima ficaria sem saída. A validade da falência é a calculada (30 dias úteis). PDF
+  lido por OCR, ou sem texto, aceita o digitado, com a auditoria. Com texto legível, o tipo que o leitor leu errado se
+  conserta no regex do leitor, não na tela.
+- Corrigir sem mudar nada grava como leitura automática, sem auditoria. Corrigir revoga, na mesma transação e antes da
+  conferência de repetida (`certidao.marcar_estado`), as linhas vigentes do mesmo PDF em qualquer empresa e tipo (o PDF
+  sem texto digitado no tipo errado, a natureza ou o número trocados), porque não há tela de revogar e a vigente seria
+  a de maior validade; os ids revogados vão no lido da auditoria. A correção que não muda nada na linha vigente
+  continua repetida (409); o digitado igual ao lido só é "sem mudança" quando não há linha vigente do mesmo PDF
+  diferente dele (voltar ao lido depois de uma correção errada revoga e audita). Sem `corrigido`, o mesmo PDF de novo é recusado e a janela oferece Corrigir, também na ficha
+  digitada.
+- A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate e não há o cabeçalho da folha com a
+  competência: a folha cita a prefeitura nas retenções) e a
+  empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
+  nenhuma segue com a escolha da pessoa. A escolha que troca a empresa lida fica na auditoria
+  (`regularidade.correcao_manual`, com o lido e o gravado).

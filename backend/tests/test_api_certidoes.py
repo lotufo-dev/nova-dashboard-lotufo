@@ -153,12 +153,19 @@ def test_arquivo_acima_de_10mb_da_413(client_admin, tmp_path):
 
 def test_mesmo_pdf_duas_vezes_dedupe_o_arquivo(client_admin, tmp_path):
     """Bloco 4: a MESMA certidao (empresa, tipo, emissao e validade) anexada de novo e' recusada
-    como repetida (409); outra emissao com o mesmo PDF vira linha nova, e o arquivo em disco
-    continua UM so' (o nome e' o hash do conteudo)."""
+    como repetida (409). O mesmo PDF com outros dados (04/12/2026, segunda revisao da frente 0a)
+    tambem e' 409, porque viraria uma segunda vigente; com `corrigido=1` a anterior e' revogada e
+    a correcao vira a linha nova. O arquivo em disco continua UM so' (o nome e' o hash do conteudo)."""
     a = _upload(client_admin).json()["id"]
     assert _upload(client_admin).status_code == 409
-    b = _upload(client_admin, emissao="2026-08-02").json()["id"]
+    assert _upload(client_admin, emissao="2026-08-02").status_code == 409
+    r = _upload(client_admin, emissao="2026-08-02", corrigido="1")
+    assert r.status_code == 201, r.text
+    b = r.json()["id"]
     assert a != b
+    conn = db.get_conn()
+    assert dict(conn.execute("SELECT id, estado FROM certidoes").fetchall()) == {a: "revogada", b: "vigente"}
+    conn.close()
     assert [p.name for p in (tmp_path / "certidoes").iterdir()] == [f"{SHA_PDF}.pdf"]
     for cid in (a, b):
         assert client_admin.get(f"/api/certidoes/{cid}/arquivo").content == PDF

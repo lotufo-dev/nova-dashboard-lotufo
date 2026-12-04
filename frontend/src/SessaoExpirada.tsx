@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { api, ApiErro, setCsrf } from "./api";
 import { FormularioEntrar } from "./entrarComum";
 import { NOME_DA_MARCA, type Usuario } from "./Login";
+import { EVENTO_JANELA } from "./pecasKit";
 import { confirmarSaida } from "./rascunho";
 
 // A JANELA "SESSAO EXPIRADA" (tela Entrar aprovada em 03/12/2026; docs/adr/0022): quando um pedido volta 401 no meio do
@@ -32,6 +33,8 @@ export default function SessaoExpirada({ usuario, aoEntrar, aoEntrarComOutraCont
     aberta.current = true;
     // jsdom (testes) nao implementa showModal: la' a janela so' abre
     if (!d.open) { if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", ""); }
+    // a pilha de mensagens sobe para a camada da janela (senao fica atras do veu e o Desfazer expira inerte)
+    document.dispatchEvent(new Event(EVENTO_JANELA));
     // o showModal leva o foco ao primeiro campo (o e-mail travado): o foco e' da Senha
     d.querySelector<HTMLInputElement>('input[name="senha"]')?.focus();
     const anterior = document.title;
@@ -42,6 +45,7 @@ export default function SessaoExpirada({ usuario, aoEntrar, aoEntrarComOutraCont
       aberta.current = false;
       document.documentElement.classList.remove(TRAVA);
       if (d.open) { if (typeof d.close === "function") d.close(); else d.removeAttribute("open"); }
+      document.dispatchEvent(new Event(EVENTO_JANELA));    // e volta para a casca
       if (document.title === TITULO) document.title = anterior;
     };
   }, []);
@@ -50,7 +54,7 @@ export default function SessaoExpirada({ usuario, aoEntrar, aoEntrarComOutraCont
   function aoCancelar(ev: React.SyntheticEvent) { ev.preventDefault(); }
   function aoFechar() {
     const d = ref.current;
-    if (d && aberta.current && !d.open && typeof d.showModal === "function") d.showModal();
+    if (d && aberta.current && !d.open && typeof d.showModal === "function") { d.showModal(); document.dispatchEvent(new Event(EVENTO_JANELA)); }
   }
 
   // o Tab fica dentro da janela (o <dialog> modal deixa o foco sair para a barra do navegador)

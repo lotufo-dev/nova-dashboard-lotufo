@@ -11,16 +11,13 @@ export type Lida = {
 };
 // `lidos` (gate Sol S6, 10/10/2026): datas lidas fora do prazo normal; a digitacao abre ja' preenchida com elas.
 // A folha do DP lida pelo "Anexar PDF" unico (#513): a empresa vem do cabecalho, a competencia tambem.
-export type LidaRegularidade = { documento: "regularidade"; competencia: string; entidade_id: number; entidade: string };
+// `candidatas` (04/12/2026): as empresas do cadastro que o cabecalho da folha cita; a correcao so' escolhe entre elas.
+export type LidaRegularidade = { documento: "regularidade"; competencia: string; entidade_id: number; entidade: string; candidatas?: number[] };
+// A folha sem empresa reconhecida (janela do anexo, 03/12/2026) volta digitavel com a competencia lida do cabecalho.
+export type LidosCertidao = { entidade_id: number; tipo: string; emissao: string; validade: string; natureza: string };
+export type LidosRegularidade = { documento: "regularidade"; competencia: string; candidatas?: number[] };
 export type RespostaLer = { ok: true; leitura: Lida | LidaRegularidade } | { ok: false; motivo: string; mensagem: string; digitavel: boolean;
-  lidos?: { entidade_id: number; tipo: string; emissao: string; validade: string; natureza: string } };
-
-export type Manual = { entidade_id: string; tipo: string; emissao: string; validade: string; natureza: string };
-export type ItemFila = {
-  chave: number; arquivo: File; estado: "lendo" | "conferir" | "digitar" | "recusada" | "gravada";
-  leitura?: Lida; regularidade?: LidaRegularidade; mensagem?: string; manual?: Manual;
-  pedido?: string;      // o tipo da linha em que a pessoa clicou "Anexar" (a leitura do PDF e' quem decide o tipo)
-};
+  lidos?: LidosCertidao | LidosRegularidade };
 
 export const TIPOS: { chave: string; rotulo: string }[] = [
   { chave: "federal", rotulo: "Federal (RFB/PGFN)" }, { chave: "fgts", rotulo: "FGTS (CRF)" },
@@ -51,21 +48,26 @@ export function usePainel() {
   return { painel, erro, setErro, carregar };
 }
 
-/** O CNPJ com o botao Copiar. `navigator.clipboard` so' existe em contexto seguro, e a producao roda em http: sem ele,
- *  a copia antiga (textarea + execCommand). O resultado e' anunciado; se nada funcionar, a pessoa seleciona o numero. */
+/** Copia um texto. `navigator.clipboard` so' existe em contexto seguro, e a producao roda em http: sem ele, a copia
+ *  antiga (textarea + execCommand), que roda ainda dentro do clique (nada foi esperado antes dela). Serve ao Copiar do
+ *  CNPJ e ao Emitir (emitirCertidao.tsx). */
+export async function copiarTexto(texto: string): Promise<boolean> {
+  try { if (navigator.clipboard) { await navigator.clipboard.writeText(texto); return true; } } catch { /* cai na copia antiga */ }
+  const area = document.createElement("textarea");
+  area.value = texto; area.setAttribute("readonly", ""); area.className = "k-so-leitor";
+  document.body.appendChild(area); area.select();
+  let ok = false;
+  try { ok = typeof document.execCommand === "function" && document.execCommand("copy"); } catch { ok = false; }
+  area.remove();
+  return ok;
+}
+
+/** O CNPJ com o botao Copiar. O resultado e' anunciado; se nada funcionar, a pessoa seleciona o numero. */
 export function useCopiarCnpj(anunciar: (t: string) => void) {
   const [copia, setCopia] = useState<{ entidade_id: number; ok: boolean } | null>(null);
   const ultima = useRef<{ id: number; n: number } | null>(null);   // a mesma empresa copiada de novo muda o texto anunciado
   const copiar = async (id: number, cnpj: string, nome: string) => {
-    let ok = false;
-    try { if (navigator.clipboard) { await navigator.clipboard.writeText(cnpj); ok = true; } } catch { ok = false; }
-    if (!ok) {
-      const area = document.createElement("textarea");
-      area.value = cnpj; area.setAttribute("readonly", ""); area.style.position = "fixed"; area.style.opacity = "0";
-      document.body.appendChild(area); area.select();
-      try { ok = document.execCommand("copy"); } catch { ok = false; }
-      area.remove();
-    }
+    const ok = await copiarTexto(cnpj);
     // A regiao viva so' fala quando o texto muda: a 2a copia do mesmo CNPJ alterna a frase (N05-09).
     const n = ultima.current?.id === id ? ultima.current.n + 1 : 1;
     ultima.current = { id, n };

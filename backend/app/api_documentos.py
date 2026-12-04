@@ -1,8 +1,11 @@
 """Rotas dos documentos de protocolo (bloco 4, spec 2026-09-21 §9 e §10.4).
 
 Gravar RELE o PDF no servidor: o que a tela mostrou e' conferencia, nao fonte (decisao 5 do plano).
-Os campos do formulario so' valem quando o leitor nao consegue (motivo em DIGITAVEIS). O PDF so' vai
-para o disco depois de decidido gravar: recusa nao deixa arquivo orfao na pasta de dados.
+Os campos do formulario valem quando o leitor nao consegue (motivo em DIGITAVEIS) ou quando a pessoa corrige o que
+ele leu (`corrigido=1`, decisao 7 do dono na tela Documentos, 03/12/2026): ai' o digitado prevalece, passa pelas
+mesmas conferencias da digitacao (CNPJ no texto do PDF, datas, natureza; com texto legivel, tipo e datas batem com o
+PDF, ADR 0002), grava com `leitura='manual'` e a auditoria guarda o lido e o corrigido. O PDF so' vai para o disco depois de decidido gravar: recusa nao deixa arquivo orfao na
+pasta de dados.
 """
 import datetime
 import sqlite3
@@ -60,6 +63,7 @@ def gravar(arquivo: UploadFile = File(...),
            validade: datetime.date | None = Form(default=None),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),
            numero: str | None = Form(default=None, max_length=100),
+           corrigido: bool = Form(default=False),
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     # Guarda barata ANTES dos bytes e do subprocesso (como no upload da fase 3): entidade que nao
@@ -73,48 +77,102 @@ def gravar(arquivo: UploadFile = File(...),
     # Em memoria (teto de 10 MB em blocos); a extracao em subprocesso prova que o PDF abre.
     pdf = b"".join(arquivos.blocos_validados(arquivo))
     texto, ocr = documentos.texto_para_leitura(pdf, _texto(pdf, 415))
+    # Texto legivel (pypdf, nao OCR): o digitado tem de bater com o PDF -- tipo e datas (ADR 0002, 04/12/2026)
+    legivel = not ocr and not leitura_certidao.sem_texto(texto)
+    lido = None             # o que o leitor propos, quando a pessoa corrige (vai para a auditoria)
+    da_leitura = None       # a leitura automatica que deu certo, para saber se a correcao mudou alguma coisa
+    do_leitor: dict = {}    # as datas que o leitor achou (leitura que deu certo ou `lidos` da recusa digitavel)
     try:
         dados, leitura = documentos.ler(conn, texto), "automatica"
+        da_leitura = do_leitor = dados
+        if corrigido:
+            lido = {**documentos.resumo_da_leitura(dados), "ocr": ocr}
     except leitura_certidao.Recusa as e:
+        # Corrigir nao passa por cima de recusa que nao e' de digitacao (positiva, CNPJ fora do cadastro): a certidao
+        # positiva nao vira negativa porque alguem trocou a natureza no formulario.
         if e.motivo not in leitura_certidao.DIGITAVEIS:
             raise HTTPException(422, str(e))
         if entidade_id is None or tipo is None or emissao is None:
             raise HTTPException(422, f"{e} Faltam empresa, tipo e emissão.")
+        dados = None
+        do_leitor = e.lidos or {}
+        if corrigido:
+            lido = {**(e.lidos or {}), "recusa": e.motivo, "ocr": ocr}
+    if dados is None or corrigido:
+        if entidade_id is None or tipo is None or emissao is None:
+            raise HTTPException(422, "Faltam empresa, tipo e emissão.")
+        if da_leitura is not None and not (numero or "").strip():
+            numero = da_leitura.get("numero")       # o numero lido segue quando a correcao nao o traz
         try:
-            dados = documentos.dados_manuais(conn, entidade_id, tipo, emissao.isoformat(),
-                                             validade.isoformat() if validade else None, natureza, numero,
-                                             cnpjs_do_texto=leitura_certidao.cnpjs_no_texto(texto))
+            manuais = documentos.dados_manuais(conn, entidade_id, tipo, emissao.isoformat(),
+                                               validade.isoformat() if validade else None, natureza, numero,
+                                               cnpjs_do_texto=leitura_certidao.cnpjs_no_texto(texto))
         except ValueError as v:
             raise HTTPException(422, str(v))
-        if dados["validade"] <= dados["emissao"]:
-            raise HTTPException(422, f"A validade ({dados['validade']}) precisa ser posterior à emissão "
-                                     f"({dados['emissao']})")
-        leitura, ocr = "manual", False
+        if manuais["validade"] <= manuais["emissao"]:
+            raise HTTPException(422, f"A validade ({manuais['validade']}) precisa ser posterior à emissão "
+                                     f"({manuais['emissao']})")
+        if legivel:
+            try:
+                # a data so' e' conferida com o texto quando o leitor a leu e a pessoa a trocou (ADR 0002)
+                documentos.conferir_com_o_texto(conn, texto, manuais, do_leitor)
+            except ValueError as v:
+                raise HTTPException(422, str(v))
+        if (da_leitura is not None and documentos.resumo_da_leitura(manuais) == documentos.resumo_da_leitura(da_leitura)
+                and not documentos.mesmo_pdf_diferente(conn, manuais, arquivos.sha_de(pdf))):
+            # Corrigir sem mudar nada: continua a leitura automatica, sem auditoria de correcao. Com uma linha vigente
+            # deste PDF diferente (alguem corrigiu errado), voltar ao lido e' correcao: revoga e audita
+            lido = None
+        else:
+            dados, leitura, ocr = manuais, "manual", False
     # Tudo o que recusa vem ANTES de o PDF ir para o disco (gate Sol, achado 7); a conferencia de
-    # repetida se refaz dentro da transacao em `gravar_certidao`.
-    if documentos.ja_cadastrada(conn, dados):
+    # repetida se refaz dentro da transacao em `gravar_certidao`. Na correcao, as linhas do mesmo PDF (de qualquer
+    # empresa e tipo) vao ser revogadas: nao contam como repetida (corrigir so' a natureza ou o numero).
+    sha_pdf = arquivos.sha_de(pdf)
+    revogaveis = documentos.mesmo_pdf_vigente(conn, dados, sha_pdf, qualquer=True) if lido is not None else []
+    if documentos.ja_cadastrada(conn, dados, exceto=revogaveis):
         validade = datetime.date.fromisoformat(dados["validade"]).strftime("%d/%m/%Y")
         raise HTTPException(409, f"Esta certidão já está cadastrada (válida até {validade})")
+    if lido is None and documentos.mesmo_pdf_vigente(conn, dados, sha_pdf):
+        raise HTTPException(409, f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
+                                 f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
     try:
         cid = documentos.gravar_certidao(conn, usuario["id"], dados, f"certidoes/{sha}.pdf", sha,
-                                         arquivo.filename, leitura, ocr=ocr)
+                                         arquivo.filename, leitura, ocr=ocr, lido=lido)
     except ValueError as v:
-        raise HTTPException(409 if "já está cadastrada" in str(v) else 422, str(v))
-    return {"id": cid, "leitura": leitura, "ocr": ocr, **{k: v for k, v in dados.items() if k != "evidencia"}}
+        raise HTTPException(409 if "já está cadastrad" in str(v) else 422, str(v))
+    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None,
+            **{k: v for k, v in dados.items() if k != "evidencia"}}
 
 
 @router.post("/api/documentos/regularidades", status_code=201)
 def regularidade(arquivo: UploadFile = File(...),
                  entidade_id: int = Form(..., ge=1, le=MAX_INT64),
                  competencia: str | None = Form(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),  # A-14: \d casa "٢٠٢٦"
+                 corrigido: bool = Form(default=False),
                  usuario: dict = Depends(exigir("editar_cadastros")),
                  conn: sqlite3.Connection = Depends(conexao)):
     # A competencia que vale e' a impressa no PDF (09/10/2026): sem `competencia` (botao do envio) usa a do PDF;
     # com ela (formulario de Documentos), se nao bater com a do PDF, recusa dizendo qual e' a certa.
     inicio = arquivo.file.read(arquivos.TETO_BYTES + 1)
     arquivo.file.seek(0)
-    do_pdf = documentos.competencia_do_pdf(inicio) if len(inicio) <= arquivos.TETO_BYTES else None
+    cabe = len(inicio) <= arquivos.TETO_BYTES
+    # A folha vai no pacote do protocolo (ADR 0002, 04/12/2026): certidao mandada como folha e empresa que a folha
+    # nao cita (quando cita outra) param aqui, antes de o PDF ir para o disco.
+    if cabe:
+        try:
+            documentos.conferir_empresa_da_folha(conn, entidade_id, inicio)
+        except ValueError as v:
+            raise HTTPException(422, str(v))
+    # `corrigido=1` (janela do anexo): a pessoa escolheu a empresa no lugar da leitura; a auditoria guarda as duas
+    lido = None
+    if corrigido and cabe:
+        f = documentos.reconhecer_regularidade(conn, inicio) or {}
+        lido = {"entidade_id": f.get("entidade_id"), "competencia": f.get("competencia")}
+        if lido["entidade_id"] == entidade_id:
+            lido = None         # a mesma empresa que a leitura achou: nada foi corrigido
+    do_pdf = documentos.competencia_do_pdf(inicio) if cabe else None
     if competencia and do_pdf and competencia != do_pdf:
         raise HTTPException(422, f"O PDF é da competência {do_pdf[5:]}/{do_pdf[:4]} (cabeçalho da folha), mas foi "
                                  f"informada {competencia[5:]}/{competencia[:4]}. Confira o arquivo ou o mês.")
@@ -131,10 +189,10 @@ def regularidade(arquivo: UploadFile = File(...),
     try:
         rid = documentos.registrar_regularidade(conn, usuario["id"], entidade_id, competencia,
                                                 f"regularidades/{sha}.pdf", sha,
-                                                (pasta / f"{sha}.pdf").stat().st_size, arquivo.filename)
+                                                (pasta / f"{sha}.pdf").stat().st_size, arquivo.filename, lido=lido)
     except ValueError as v:
         raise HTTPException(422, str(v))
-    return {"id": rid}
+    return {"id": rid, "corrigido": lido is not None}
 
 
 @router.get("/api/documentos/regularidades/{rid}/arquivo")
@@ -212,7 +270,9 @@ def anexar_ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("
         r = ler(arquivo, usuario, conn)
         return {**r, "documento": "certidao"} if r.get("ok") else r
     if f["entidade_id"] is None:
-        return {"ok": False, "motivo": "regularidade-sem-empresa", "digitavel": False,
+        # Fila humana: a pessoa escolhe a empresa e grava pela rota da regularidade, que confere a competencia do PDF.
+        return {"ok": False, "motivo": "regularidade-sem-empresa", "digitavel": True,
+                "lidos": {"documento": "regularidade", "competencia": f["competencia"], "candidatas": f["candidatas"]},
                 "mensagem": f"Folha do DP de {f['competencia'][5:]}/{f['competencia'][:4]}: empresa não identificada no cadastro."}
     return {"ok": True, "documento": "regularidade", "leitura": {"documento": "regularidade", **f}}
 
@@ -225,13 +285,14 @@ def anexar(arquivo: UploadFile = File(...),
            validade: datetime.date | None = Form(default=None),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),
            numero: str | None = Form(default=None, max_length=100),
+           corrigido: bool = Form(default=False),
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     f = _folha(conn, arquivo)
     if f is None:
-        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, usuario, conn)
+        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, corrigido, usuario, conn)
         return {**g, "documento": "certidao"}
     if f["entidade_id"] is None:
         raise HTTPException(422, "Folha do DP: empresa não identificada no cadastro")
-    r = regularidade(arquivo, f["entidade_id"], f["competencia"], usuario, conn)
+    r = regularidade(arquivo, f["entidade_id"], f["competencia"], corrigido=False, usuario=usuario, conn=conn)
     return {**r, "documento": "regularidade", "entidade": f["entidade"], "competencia": f["competencia"]}

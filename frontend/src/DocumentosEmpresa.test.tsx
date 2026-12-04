@@ -13,7 +13,7 @@ vi.mock("./api", async (original) => ({
   apiForm: vi.fn(),
 }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.mocked(apiForm).mockReset(); });
 
 const usuario = { id: 1, nome: "U", email: "u@lotufo.com", perfil: "engenharia" };
 const diretoria = { ...usuario, perfil: "diretoria" };
@@ -98,10 +98,12 @@ test("área tracejada embaixo da tabela; Anexar abre a escolha de arquivos e a l
   fireEvent.click(within(linhaDa(/FGTS/)).getByRole("button", { name: /Anexar certidão FGTS/ }));
   expect(clique).toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText(/Escolher PDFs/i), { target: { files: [new File(["%PDF"], "x.pdf", { type: "application/pdf" })] } });
-  await screen.findByText(/Beta Ltda · Federal/);
-  screen.getByText(/Este PDF é de Beta Ltda, não de Lotufo/);
-  screen.getByText(/Você clicou em Anexar na certidão FGTS, mas o PDF é Federal/);
-  screen.getByRole("button", { name: /Gravar certidão/ });
+  const janela = await screen.findByRole("dialog", { name: /Anexar PDF/ });
+  within(janela).getByText("FGTS (CRF) · Lotufo");                      // o subtitulo: a linha de onde a janela abriu
+  await within(janela).findByText("Federal (RFB/PGFN)");
+  within(janela).getByText("Este PDF é de Beta Ltda, não de Lotufo. O PDF é Federal, não FGTS. É possível salvar o que foi lido.");
+  within(janela).getByRole("button", { name: "Salvar" });
+  within(janela).getByRole("button", { name: "Corrigir os dados lidos de x.pdf" });
   clique.mockRestore();
 });
 
