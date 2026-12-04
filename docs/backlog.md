@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-04 baixa da prevista (`docs/adr/0025`), junção das frentes 1a e 1b: `fila_medicoes.com_baixa` (ramo `claude/telas-medicoes`) lê `baixa_em IS NOT NULL`; a definição única é `medicoes.ids_com_baixa` (prevista e com `baixa_em`). Trocar na junção, senão a medição que seguiu depois da baixa some da fila e do mês.
 - 2026-12-04 página da medição no kit, servidor: o boletim da MT-PAR gerado no modelo do órgão ("Gerar o boletim preenchido" do protótipo) não existe; o passo só anexa o assinado e lê o PDF.
 - 2026-12-04 página da medição no kit, servidor: o meio "SIGA" do boletim não existe (`meio` aceita os valores de hoje); quem recebeu pelo SIGA grava "outro" com a observação.
 - 2026-12-04 página da medição no kit, servidor: o POST do boletim aceita um valor por medição; o protótipo pede "Aprovado · medição" e "Aprovado · reajuste" no mesmo formulário do par. Hoje a tela tem um campo e grava em cada metade pelo cartão dela.

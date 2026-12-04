@@ -18,6 +18,22 @@ na Início para sempre, e cancelar não servia: "cancelada" é medição que exi
    depois (alguém a inicia), a condição deixa de valer e ela volta a contar.
 3. **Só a administração dá baixa**, com motivo, e o ato vai para a auditoria (`medicao.baixa`, com o antes e o
    depois). A página mostra a baixa nos pares do passo 1 e o motivo na dica do selo da faixa; a diretoria só lê.
+4. **A prevista com nota fiscal ligada não recebe baixa.** O vínculo ativo da nota (`nf_alocacoes` sem
+   `desfeita_em`) já é dinheiro a receber; a baixa a tiraria da Início e da fila junto com a medição. O servidor
+   recusa com o porquê ("desfaça o vínculo da nota antes"); o vínculo desfeito não trava.
+5. **A baixa só vale enquanto a medição está prevista.** A medição que segue depois da baixa (alguém registra a
+   planilha nela) volta a contar em tudo, e a leitura dela (`/api/medicoes/{id}` e a lista da obra) vem com
+   `baixa_em`, `baixa_por` e `baixa_motivo` nulos; o registro do ato fica na auditoria. Toda leitura que esconde a
+   baixada usa `medicoes.SQL_COM_BAIXA` ou `medicoes.ids_com_baixa`, nunca `baixa_em IS NOT NULL` sozinho.
+
+### O que a baixa tira de cada soma
+
+Nada de dinheiro. O medido do Fechamento, o Resumo das medições e a Início (que lê os dois) já deixam a prevista de
+fora, e o a receber soma notas, não medições. Como a baixa só existe na prevista e a prevista com nota não a recebe,
+a medição baixada nunca entrou numa soma, e a nota já protocolada continua a receber até a baixa do RM, com ou sem
+baixa de medição. O que a baixa muda são as contagens de obras: a obra cuja prevista do mês tem baixa não fica "sem
+medição" no mês (`medicoes.baixadas_na_competencia`: o "Iniciar" da fila, o quadro do mês, as obras ativas da Início
+e o "sem medição" do Resumo) e a prevista baixada não abre pelo "Iniciar".
 
 ## O desfazer do envio por fora: 15 s na tela, 60 s no servidor
 

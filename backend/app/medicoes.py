@@ -192,8 +192,12 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     from app import espelhos
     d["espelho_desatualizado"] = next((x["situacao"] for x in espelhos.desatualizadas(conn, medicao_id=medicao_id)),
                                       None)
-    # a baixa da prevista (migracao 105): quem deu, pelo nome; `baixa_em` e `baixa_motivo` ja' vem da linha
+    # a baixa da prevista (migracao 105): quem deu, pelo nome; `baixa_em` e `baixa_motivo` ja' vem da linha. A baixa so'
+    # vale enquanto a medicao esta' prevista (`SQL_COM_BAIXA`): a que seguiu depois sai sem baixa, como as somas a contam
+    # (o registro fica na auditoria, `medicao.baixa`)
     d["baixa_por_nome"] = None
+    if not (d.get("estado") == "prevista" and d.get("baixa_em")):
+        d["baixa_em"] = d["baixa_por"] = d["baixa_motivo"] = None
     if d.get("baixa_por") is not None:
         u = conn.execute("SELECT nome FROM usuarios WHERE id=?", (d["baixa_por"],)).fetchone()
         d["baixa_por_nome"] = u["nome"] if u else None
@@ -1341,11 +1345,19 @@ SEM_MOTIVO_BAIXA = "Informe o motivo."
 # a prevista com baixa sai da Fila de Medicoes e da Inicio: toda leitura usa esta condicao (a baixa so' vale enquanto
 # a medicao esta' prevista; a que seguiu depois volta a contar)
 SQL_COM_BAIXA = "estado='prevista' AND baixa_em IS NOT NULL"
+SEM_BAIXA_COM_NOTA = ("tem nota fiscal ligada: a nota é dinheiro a receber e a medição não recebe baixa "
+                      "(desfaça o vínculo da nota antes)")
+
+
+def ids_com_baixa(conn) -> set[int]:
+    """As medicoes com baixa, pela definicao unica (`SQL_COM_BAIXA`): toda leitura que esconde a baixada usa esta."""
+    return {r[0] for r in conn.execute(f"SELECT id FROM medicoes WHERE {SQL_COM_BAIXA}")}
 
 
 def dar_baixa(conn, usuario_id: int, medicao_id: int, motivo: str) -> None:
     """"Dar baixa" na medicao prevista (so' a administracao; a rota confere o perfil): grava quando, quem e o motivo, e
-    o evento na auditoria. Recusa (ValueError) o motivo curto, a medicao fora de `prevista` e a que ja' tem baixa."""
+    o evento na auditoria. Recusa (ValueError) o motivo curto, a medicao fora de `prevista`, a que tem nota fiscal
+    ligada e a que ja' tem baixa."""
     motivo = (motivo or "").strip()
     if len(motivo) < MOTIVO_BAIXA_MINIMO:
         raise ValueError(SEM_MOTIVO_BAIXA)
@@ -1356,6 +1368,10 @@ def dar_baixa(conn, usuario_id: int, medicao_id: int, motivo: str) -> None:
         if m["estado"] != "prevista":
             raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                              "só a medição prevista recebe baixa")
+        # a prevista com nota ligada (vinculo ativo) ja' e' dinheiro: a baixa esconderia a nota da Inicio e da fila
+        if conn.execute("SELECT 1 FROM nf_alocacoes WHERE medicao_id=? AND desfeita_em IS NULL LIMIT 1",
+                        (medicao_id,)).fetchone():
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} {SEM_BAIXA_COM_NOTA}")
         if m["baixa_em"]:
             raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} já tem baixa desde "
                              f"{tempo.para_local(datetime.datetime.fromisoformat(m['baixa_em'])):%d/%m/%Y}")

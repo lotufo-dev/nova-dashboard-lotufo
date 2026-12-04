@@ -98,6 +98,60 @@ def test_baixa_e_so_do_administrador(client_admin):
     assert client_admin.get(f"/api/medicoes/{mid}").json()["baixa_em"] is None
 
 
+def test_prevista_com_nota_ligada_nao_recebe_baixa(client_admin):
+    # a nota ligada (vinculo ativo) ja' e' dinheiro a receber: a baixa nao a esconde. O vinculo desfeito nao trava.
+    _, mid = _prevista(client_admin)
+    [(nid,)] = _sql("INSERT INTO notas_fiscais (coligada, numero, numero_int, emissao, valor_centavos, situacao, origem) "
+                    "VALUES (1, '901', 901, '2026-07-20', 100001, 'ativa', 'pdf') RETURNING id")
+    _sql("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem) VALUES (?, ?, 100001, 'manual')",
+         (mid, nid))
+    r = client_admin.post(f"/api/medicoes/{mid}/baixa", json={"motivo": "Obra parada"})
+    assert r.status_code == 422 and "tem nota fiscal ligada" in r.json()["detail"]
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["baixa_em"] is None
+    _sql("UPDATE nf_alocacoes SET desfeita_em='2026-07-21 10:00:00' WHERE medicao_id=?", (mid,))
+    assert client_admin.post(f"/api/medicoes/{mid}/baixa", json={"motivo": "Obra parada"}).status_code == 200
+
+
+def test_a_baixa_so_vale_enquanto_prevista(client_admin):
+    # definicao unica (`medicoes.SQL_COM_BAIXA`, `ids_com_baixa`): a medicao que seguiu depois da baixa volta a contar
+    # e sai da leitura sem baixa; o registro fica na auditoria
+    from app import db, medicoes
+
+    def com_baixa():
+        conn = db.get_conn()
+        try:
+            return medicoes.ids_com_baixa(conn)
+        finally:
+            conn.close()
+
+    _, mid = _prevista(client_admin)
+    _, outra = _prevista(client_admin, numero=2, competencia="2026-08")
+    for x in (mid, outra):
+        assert client_admin.post(f"/api/medicoes/{x}/baixa", json={"motivo": "Obra parada"}).status_code == 200
+    assert com_baixa() == {mid, outra}
+    _sql("UPDATE medicoes SET estado='planilha_gerada' WHERE id=?", (mid,))
+    assert com_baixa() == {outra}
+    d = client_admin.get(f"/api/medicoes/{mid}").json()
+    assert (d["baixa_em"], d["baixa_motivo"], d["baixa_por_nome"]) == (None, None, None)
+    assert client_admin.get(f"/api/medicoes/{outra}").json()["baixa_em"]
+    assert len(_sql("SELECT 1 FROM audit_log WHERE acao='medicao.baixa' AND entidade_id=?", (str(mid),))) == 1
+
+
+def test_a_prevista_com_baixa_fica_fora_do_medido_e_do_resumo(client_admin):
+    # as somas (Fechamento, Resumo das medicoes, Inicio, que le os dois) ja' deixam a prevista de fora: a baixada, que
+    # so' existe na prevista e nunca tem nota (teste acima), nao entra em soma nenhuma, mesmo com valor de centavo impar
+    from app import db, fechamento, resumo_medicoes
+    _, mid = _prevista(client_admin)
+    _sql("UPDATE medicoes SET valor_protocolado_centavos=100001 WHERE id=?", (mid,))
+    assert client_admin.post(f"/api/medicoes/{mid}/baixa", json={"motivo": "Obra parada"}).status_code == 200
+    conn = db.get_conn()
+    try:
+        assert fechamento.medido_das_competencias(conn, ["2026-07"]) == {"2026-07": 0}
+        assert resumo_medicoes.partes_das_competencias(conn, ["2026-07"]) == {"2026-07": []}
+    finally:
+        conn.close()
+
+
 def test_migracao_105_e_idempotente_e_nao_mexe_nas_linhas(tmp_path, monkeypatch):
     from app import db
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "m.db"))
