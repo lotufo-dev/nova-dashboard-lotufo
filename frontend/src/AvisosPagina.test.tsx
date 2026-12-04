@@ -160,7 +160,7 @@ describe("Avisos: página própria, por data e por assunto", () => {
     expect([...primeira.querySelector(".avs-linha__link")!.childNodes].map(n => n.textContent)).toEqual(["Construtora Alfa: ", "FGTS vence"]);
     // cada linha leva ao lugar do aviso (`destinoDoAviso`)
     expect([...agenda.querySelectorAll(".avs-linha__link")].map(l => l.getAttribute("href")))
-      .toEqual(["/documentos/3", "/obras/8/prazos", "/obras/7/prazos", "/obras/7/prazos"]);
+      .toEqual(["/documentos?empresa=3", "/obras/8/prazos", "/obras/7/prazos", "/obras/7/prazos"]);
   });
 
   it("Vencidos por obra: uma linha por obra ou empresa, da maior idade para a menor, com os assuntos, a quantidade e o mais antigo", async () => {
@@ -185,7 +185,7 @@ describe("Avisos: página própria, por data e por assunto", () => {
       ["há 30 dias", "garantia não cobre o fim da execução", "Garantias"], ["há 3 dias", "execução vencida", "Prazos"]]);
     expect(itens.querySelector(".avs-linha__obra")).toBeNull();          // o grupo já diz a obra
     expect([...itens.querySelectorAll(".avs-linha__link")].map(l => l.getAttribute("href")))
-      .toEqual(["/obras/7/reajuste", "/documentos/3/garantia", "/obras/7/prazos"]);
+      .toEqual(["/obras/7/reajuste", "/documentos/garantias?empresa=3", "/obras/7/prazos"]);
     // a linha inteira também abre e fecha
     fireEvent.click(vencidos.querySelectorAll("tr.avs-vencido")[1].querySelector("td")!);
     expect(within(vencidos).getByRole("button", { name: "Maternidade" }).getAttribute("aria-expanded")).toBe("true");

@@ -8,9 +8,8 @@ import type { Rota } from "./rota";
 // item sao abas dentro da pagina. Engenharia ve 6 itens; administracao, 7 ou 8; diretoria, os mesmos 6 da engenharia
 // (sem botao de gravar). Minha conta fica no menu do avatar.
 //
-// Enquanto cada tela nao e' refeita no kit, a area que hoje tem varias paginas (Medicoes, Documentos, Financeiro,
-// Licitacoes) mostra uma fileira de ABAS PROVISORIAS no alto da pagina antiga, com os nomes de hoje, para nenhuma
-// pagina ficar sem caminho depois que o menu perdeu os subitens. A tela refeita traz as abas dela e a fileira sai.
+// Enquanto cada tela nao e' refeita no kit, a area que hoje tem varias paginas (Licitacoes) mostra uma fileira de ABAS
+// PROVISORIAS no alto da pagina antiga, com os nomes de hoje, para nenhuma pagina ficar sem caminho depois que o menu perdeu os subitens. A tela refeita traz as abas dela e a fileira sai.
 // Avisos e Ancoras DocuSign ficam fora do menu (o mapa as tira); o endereco continua abrindo.
 
 export type IdItem = "inicio" | "medicoes" | "obras" | "siga" | "documentos" | "financeiro" | "licitacoes" | "administracao";
@@ -37,12 +36,8 @@ export const ITENS: Record<IdItem, Item> = {
   obras: { id: "obras", rotulo: "Obras", icone: "predio", para: { tela: "obras" }, paginas: ["obras"] },
   siga: { id: "siga", rotulo: "SIGA", icone: "orgao", para: { tela: "siga" }, paginas: ["siga"] },
   documentos: {
+    // refeito no kit (docs/adr/0028): Certidoes, Regularidade mensal e Garantias sao abas da propria pagina
     id: "documentos", rotulo: "Documentos", icone: "pasta", para: { tela: "documentos" }, paginas: ["certidoes", "regularidade", "garantias"],
-    abas: [
-      { pagina: "certidoes", rotulo: "Certidões", para: { tela: "documentos" } },
-      { pagina: "regularidade", rotulo: "Regularidade mensal", para: { tela: "documentos", pagina: "regularidade" } },
-      { pagina: "garantias", rotulo: "Garantias", para: { tela: "documentos", pagina: "garantias" } },
-    ],
   },
   financeiro: {
     // refeito no kit (docs/adr/0023): as abas Em aberto e Fechamento sao da propria pagina, sem a fileira provisoria
@@ -112,7 +107,6 @@ export function abasDe(r: Rota): { abas: readonly Aba[]; acesa: Aba["pagina"] } 
   const id = itemAceso(r);
   const item = id ? ITENS[id] : null;
   if (!item?.abas) return null;
-  const acesa: Aba["pagina"] | null = r.tela === "documentos" ? (r.pagina ?? "certidoes")
-    : item.abas.some(a => a.pagina === r.tela) ? (r.tela as ItemMenu) : null;
+  const acesa: Aba["pagina"] | null = item.abas.some(a => a.pagina === r.tela) ? (r.tela as ItemMenu) : null;
   return acesa === null ? null : { abas: item.abas, acesa };
 }

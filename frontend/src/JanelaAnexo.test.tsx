@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiErro, apiForm } from "./api";
-import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
-import type { EmpresaDoc } from "./matriz";
+import JanelaAnexo, { type AnexarRef, type Salvo } from "./JanelaAnexo";
+import type { EmpresaDoc } from "./documentosTela";
 
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), apiForm: vi.fn() }));
 
@@ -19,7 +19,7 @@ const LIDA = { tipo: "trabalhista", tipo_nome: "Trabalhista", natureza: "negativ
 
 const pdf = (nome: string) => new File(["%PDF-1.4 exemplo"], nome, { type: "application/pdf" });
 
-function Teste({ aoGravar = vi.fn(), anunciar = vi.fn(), ...resto }: { aoGravar?: () => void; anunciar?: (t: string) => void; empresaPadrao?: EmpresaDoc; tipoPedido?: string }) {
+function Teste({ aoGravar = vi.fn(), anunciar = vi.fn(), ...resto }: { aoGravar?: (s: Salvo) => string | void; anunciar?: (t: string) => void; empresaPadrao?: EmpresaDoc; tipoPedido?: string; aoMudarPendentes?: (n: number) => void }) {
   const ref = useRef<AnexarRef>(null);
   return (
     <>
@@ -64,6 +64,25 @@ it("lê um PDF por vez, com o selo \"Lendo 1 de 2\" no título; a ficha lida ped
   expect(ultimoEnvio()[1].get("corrigido")).toBeNull();
   expect(aoGravar).toHaveBeenCalled();
   await waitFor(() => expect(document.activeElement).toBe(ficha("crf.pdf")));    // a próxima que pede ação
+});
+
+it("conta as lidas não salvas para a página e diz o que salvou; a página completa a mensagem (Documentos)", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockResolvedValueOnce({ id: 9, leitura: "automatica", entidade_id: 1, entidade: "Construtora Alfa Ltda", tipo: "trabalhista",
+      validade: "2026-12-21", documento: "certidao" });
+  const aoGravar = vi.fn(() => "Fora de A renovar agora e da cobrança de amanhã.");
+  const aoMudarPendentes = vi.fn();
+  render(<Teste aoGravar={aoGravar} aoMudarPendentes={aoMudarPendentes} />);
+  anexar(pdf("cndt.pdf"));
+  const c = await within(janela()).findByRole("article", { name: "cndt.pdf" });
+  await within(c).findByText("Confira");
+  expect(aoMudarPendentes).toHaveBeenLastCalledWith(1);
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(
+    "Salva: Construtora Alfa Ltda · Trabalhista (CNDT) · válida até 21/12/2026. Fora de A renovar agora e da cobrança de amanhã.");
+  expect(aoGravar).toHaveBeenCalledWith({ documento: "certidao", entidade_id: 1, tipo: "trabalhista" });
+  expect(aoMudarPendentes).toHaveBeenLastCalledWith(0);
 });
 
 it("Corrigir: o lido vira campos, selo Correção manual; Salvar manda corrigido=1 e marca informada manualmente", async () => {

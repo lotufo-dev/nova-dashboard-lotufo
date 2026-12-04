@@ -427,3 +427,118 @@ def test_renovar_agora_fica_fora_da_empresa_desativada(conn):
     conn.execute("UPDATE entidades SET ativo=0 WHERE id=3")
     conn.commit()
     assert {x["entidade_id"] for x in documentos.renovar_agora(conn, hoje)} == {1, 2}
+
+
+
+# --- Documentos no kit (04/12/2026): ZIP de varias empresas, proximo protocolo, apolice e CNO, cobranca -------------
+
+def _pdf_na_pasta(nome):
+    pasta = db.db_path().parent / "certidoes"
+    pasta.mkdir(exist_ok=True)
+    (pasta / nome).write_bytes(b"%PDF-1.4 " + nome.encode())
+
+
+def test_zip_de_varias_empresas_tem_uma_pasta_por_empresa_so_com_as_exigidas(conn):
+    _consorcio(conn)
+    _contrato(conn, _orgao(conn, ["fgts", "federal", "falencia"], []), entidade_id=2)
+    for ent in (1, 2, 3):
+        _pdf_na_pasta(f"{ent}fgts.pdf")
+        _cert(conn, ent, "fgts", "2026-08-31", "2026-09-29")
+    _pdf_na_pasta("1federal.pdf")
+    _cert(conn, 1, "federal", "2026-07-01", "2026-12-28")
+    _pdf_na_pasta("1falencia.pdf")
+    _cert(conn, 1, "falencia", "2026-09-01", "2026-10-20")         # falencia nunca entra
+    nome, dados, conteudo = documentos.zip_empresas(conn, [2, 1, 3], "2026-09-23")
+    assert nome == "certidoes_2026-09-23.zip"
+    assert sorted(zipfile.ZipFile(io.BytesIO(dados)).namelist()) == [
+        "Complexo Leblon/Complexo Leblon - FGTS - 2026-09-29.pdf",
+        "Lotufo/Lotufo - FEDERAL - 2026-12-28.pdf", "Lotufo/Lotufo - FGTS - 2026-09-29.pdf",
+        "Rivoli/Rivoli - FGTS - 2026-09-29.pdf"]
+    por = {c["entidade_id"]: c for c in conteudo}
+    assert [c["entidade_id"] for c in conteudo] == [2, 1, 3]
+    assert por[1] == {"entidade_id": 1, "entidade": "Lotufo", "vao": ["federal", "fgts"], "faltam": [], "total": 2,
+                      "falha": None}
+    assert por[2]["faltam"] == [{"chave": "federal", "motivo": "sem_registro", "validade": None}]
+
+
+def test_zip_de_uma_empresa_leva_o_nome_dela_e_diz_por_que_cada_uma_ficou_fora(conn):
+    _contrato(conn, _orgao(conn, ["fgts", "federal", "trabalhista"], []))
+    conn.execute("UPDATE entidades SET nome_curto='Construtora Alfa' WHERE id=1"); conn.commit()
+    _pdf_na_pasta("1fgts.pdf")
+    _cert(conn, 1, "fgts", "2026-08-31", "2026-09-29")
+    _cert(conn, 1, "federal", "2026-03-01", "2026-09-20")          # venceu antes de hoje (23/09)
+    _cert(conn, 1, "trabalhista", "2026-09-25", "2027-03-20")      # emitida depois da data pedida
+    nome, _, conteudo = documentos.zip_empresas(conn, [1], "2026-09-23")
+    assert nome == "construtora-alfa_certidoes_2026-09-23.zip"
+    assert conteudo[0]["faltam"] == [{"chave": "federal", "motivo": "vencida", "validade": "2026-09-20"},
+                                     {"chave": "trabalhista", "motivo": "emitida_depois", "validade": None}]
+    # numa data futura, a FGTS ainda valida hoje "vale somente ate'" antes da data
+    previa = documentos.previa_zip(conn, [1], "2026-10-05")[0]
+    assert {"chave": "fgts", "motivo": "valida_ate", "validade": "2026-09-29"} in previa["faltam"]
+    assert previa["vao"] == ["trabalhista"] and previa["falha"] == {"motivo": "arquivo", "chave": "trabalhista"}
+    assert "_arquivos" not in previa
+
+
+def test_zip_com_arquivo_sumido_deixa_so_aquela_empresa_sem_pasta(conn):
+    _consorcio(conn)
+    _contrato(conn, _orgao(conn, ["fgts"], []), entidade_id=2)
+    _pdf_na_pasta("1fgts.pdf")
+    _cert(conn, 1, "fgts", "2026-08-31", "2026-09-29")
+    _cert(conn, 3, "fgts", "2026-08-31", "2026-09-29")             # PDF nao esta' na pasta
+    nome, dados, conteudo = documentos.zip_empresas(conn, [1, 3], "2026-09-23")
+    assert zipfile.ZipFile(io.BytesIO(dados)).namelist() == ["Lotufo/Lotufo - FGTS - 2026-09-29.pdf"]
+    assert nome == "lotufo_certidoes_2026-09-23.zip"
+    assert {c["entidade_id"]: c["falha"] for c in conteudo} == {1: None, 3: {"motivo": "arquivo", "chave": "fgts"}}
+    with pytest.raises(ValueError, match="Nenhuma das empresas"):
+        documentos.zip_empresas(conn, [3], "2026-09-23")
+    assert documentos.previa_zip(conn, [2], "2026-09-23")[0]["falha"] == {"motivo": "nenhuma_vigente"}
+
+
+def test_zip_de_empresa_sem_exigencia_nao_gera_pasta(conn):
+    previa = documentos.previa_zip(conn, [1], "2026-09-23")[0]
+    assert (previa["vao"], previa["faltam"], previa["total"]) == ([], [], 0)
+    assert previa["falha"] == {"motivo": "nenhuma_exigida"}
+
+
+def test_painel_diz_o_proximo_protocolo_da_empresa_e_os_arquivos_da_apolice_e_do_cno(conn, monkeypatch):
+    oid = _orgao(conn, ["fgts"], [])
+    a = _contrato(conn, oid)
+    b = _contrato(conn, oid, documentos_json="{}")
+    monkeypatch.setattr(documentos, "proximos_protocolos",
+                        lambda c, hoje=None: {a: D(2026, 10, 9), b: D(2026, 9, 30)})
+    conn.execute("UPDATE contratos SET garantia_apolice=' AP-7 ', garantia_arquivo='anexos/a.pdf', "
+                 "cno_arquivo='anexos/c.pdf' WHERE id=?", (a,))
+    conn.commit()
+    p = documentos.painel(conn)
+    assert {e["entidade_id"]: e["proximo_protocolo"] for e in p["empresas"]} == {1: "2026-09-30"}
+    por = {o["contrato_id"]: o for o in p["contratos"]}
+    assert (por[a]["apolice"], por[a]["apolice_arquivo"], por[a]["cno_arquivo"]) == ("AP-7", True, True)
+    assert por[a]["garantia"] is None                           # sem vigencia: a apolice aparece mesmo assim
+    assert (por[b]["apolice"], por[b]["apolice_arquivo"], por[b]["cno_arquivo"]) == (None, False, False)
+
+
+def test_situacao_da_cobranca_automatica(conn):
+    from app import cobranca_certidoes as cc
+    agora = datetime.datetime(2026, 9, 23, 10, 0)                  # quarta-feira, 10h
+    assert cc.situacao(conn, agora, 3) is None                     # nunca houve cobranca nem destinatario
+    conn.execute("INSERT INTO cadastro_geral (chave, valor) VALUES ('cobranca_certidoes', ?)",
+                 (json.dumps({"para": ["engenharia@exemplo.com.br"], "enviada_por": ["u@l.com"]}),))
+    conn.execute("INSERT INTO cobranca_certidoes_envios (certidao_tipo, entidade_id, enviado_em, motivo) VALUES "
+                 "(1, 1, '2026-09-22 12:02:00', 'renovar 2026-09-22'), (2, 1, '2026-09-22 12:02:01', 'renovar 2026-09-22')")
+    conn.commit()
+    s = cc.situacao(conn, agora, 3)
+    assert s == {"ultima": "2026-09-22T08:02", "certidoes": 2, "para": ["engenharia@exemplo.com.br"],
+                 "nao_enviada_hoje": True}
+    assert cc.situacao(conn, agora.replace(hour=8, minute=30), 3)["nao_enviada_hoje"] is False   # ainda no horario
+    assert cc.situacao(conn, agora, 0)["nao_enviada_hoje"] is False                               # nada a renovar
+    assert cc.situacao(conn, datetime.datetime(2026, 9, 26, 15, 0), 3)["nao_enviada_hoje"] is False  # sabado
+    conn.execute("INSERT INTO cobranca_certidoes_envios (certidao_tipo, entidade_id, enviado_em, motivo) VALUES "
+                 "(1, 1, '2026-09-23 12:01:00', 'renovar 2026-09-23')")
+    conn.commit()
+    s = cc.situacao(conn, agora, 3)
+    assert (s["ultima"], s["certidoes"], s["nao_enviada_hoje"]) == ("2026-09-23T08:01", 1, False)
+    # sem destinatario no cadastro, a cobranca nao sai por desenho: a de amanha nao vira "nao saiu"
+    conn.execute("DELETE FROM cadastro_geral WHERE chave='cobranca_certidoes'")
+    conn.commit()
+    s = cc.situacao(conn, datetime.datetime(2026, 9, 24, 10, 0), 3)
+    assert (s["ultima"], s["para"], s["nao_enviada_hoje"]) == ("2026-09-23T08:01", [], False)

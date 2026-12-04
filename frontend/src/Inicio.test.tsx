@@ -211,9 +211,9 @@ describe("Início", () => {
     await abrir();
     const hrefs = [...cartao("Próximos vencimentos").querySelectorAll("tbody tr")].map(l => l.querySelector("a")?.getAttribute("href"));
     expect(hrefs[0]).toBe("/obras/3/reajuste#db-2025-12");
-    expect(hrefs[1]).toBe("/documentos/1");
+    expect(hrefs[1]).toBe("/documentos?empresa=1");
     expect(hrefs[2]).toBe("/obras/5/prazos");
-    expect(hrefs[3]).toBe("/documentos/2/garantia");
+    expect(hrefs[3]).toBe("/documentos/garantias?empresa=2");
   });
 
   it("Filtrar lista Todos e os grupos do servidor, com a quantidade, zero inclusive; a escolha vai para o endereço", async () => {

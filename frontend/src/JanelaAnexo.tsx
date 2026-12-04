@@ -4,7 +4,7 @@ import {
   cnpjBR, NATUREZA, ROTULO_TIPO, TIPOS, type Lida, type LidaRegularidade, type LidosCertidao, type LidosRegularidade, type RespostaLer,
 } from "./documentosDados";
 import { Girador, IconeKit } from "./iconesKit";
-import { NOME_CURTO, type EmpresaDoc } from "./matriz";
+import { NOME_CURTO, type EmpresaDoc } from "./documentosTela";
 import { Campo, Janela, Selo, type TomSelo } from "./pecasKit";
 // emissao/validade sao DATAS PURAS do papel que o orgao emitiu: fmtDataPura nao passa por fuso.
 import { fmtCompetencia, fmtDataPura } from "./tempo";
@@ -63,7 +63,12 @@ const MOTIVO_CORRIGIR = "Corrija o que a leitura errou e salve. A certidão fica
 const MOTIVO_CORRIGIR_DIGITADA = "Corrija os dados e salve. A certidão já salva com este PDF é substituída por esta.";
 const MOTIVO_CORRIGIR_FOLHA = "Escolha a empresa certa e salve. A troca fica registrada com o que foi lido.";
 
-type RespostaSalvar = { documento?: string; entidade?: string; tipo?: string; validade?: string; competencia?: string; leitura?: string };
+type RespostaSalvar = {
+  documento?: string; entidade_id?: number; entidade?: string; tipo?: string; validade?: string; competencia?: string; leitura?: string;
+};
+/** O que foi salvo, para a pagina reler e marcar a linha ("Salva agora"). A pagina pode devolver um complemento da
+ *  mensagem da ficha (Documentos: "Fora de A renovar agora e da cobrança de amanhã."). */
+export type Salvo = { documento: "certidao" | "regularidade"; entidade_id: number; tipo?: string; competencia?: string };
 
 const ehPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
 const tamanho = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
@@ -78,10 +83,12 @@ const validadeDaRepetida = (mensagem?: string) => /válida até (\d{2}\/\d{2}\/\
 
 const JanelaAnexo = forwardRef<AnexarRef, {
   empresas: EmpresaDoc[]; empresaPadrao?: EmpresaDoc; tipoPedido?: string;
-  aoGravar: () => Promise<void> | void;
+  aoGravar: (salvo: Salvo) => Promise<string | void> | string | void;
   /** O anuncio da pagina (fora da janela): o que ficou na fila quando a janela fecha. */
   anunciar?: (t: string) => void;
-}>(function JanelaAnexo({ empresas, empresaPadrao, tipoPedido, aoGravar, anunciar }, ref) {
+  /** Quantos arquivos lidos esperam a pessoa salvar (Confira, Digite): o contador "N não salvas" do botao da pagina. */
+  aoMudarPendentes?: (n: number) => void;
+}>(function JanelaAnexo({ empresas, empresaPadrao, tipoPedido, aoGravar, anunciar, aoMudarPendentes }, ref) {
   const id = useId();
   const [fila, setFila] = useState<Ficha[]>([]);
   const [aberta, setAberta] = useState(false);
@@ -112,6 +119,9 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
     el.focus({ preventScroll: true });
   }, 0);
+
+  const porSalvar = fila.filter(x => x.estado === "confira" || x.estado === "digite").length;
+  useEffect(() => { aoMudarPendentes?.(porSalvar); }, [porSalvar, aoMudarPendentes]);
 
   // as URLs do "Ver PDF" saem com a janela (a pagina que a usa pode sair com fila pendente)
   useEffect(() => () => { filaRef.current.forEach(x => soltarUrl(x.url)); }, []);
@@ -243,6 +253,11 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     try {
       const r = await apiForm<RespostaSalvar>(rota, fd);
       let mensagem: string;
+      const salvo: Salvo = rota.endsWith("/regularidades")
+        ? { documento: "regularidade", entidade_id: Number(c!.entidade_id), competencia: c!.competencia }
+        : r.documento === "regularidade"
+          ? { documento: "regularidade", entidade_id: r.entidade_id ?? 0, competencia: r.competencia }
+          : { documento: "certidao", entidade_id: r.entidade_id ?? 0, tipo: r.tipo };
       if (rota.endsWith("/regularidades")) {
         const nome = empresas.find(e => String(e.entidade_id) === c!.entidade_id)?.entidade ?? "";
         mensagem = `Salva: ${nome} · regularidade mensal de ${fmtCompetencia(c!.competencia)}`;
@@ -260,7 +275,10 @@ const JanelaAnexo = forwardRef<AnexarRef, {
           return prox ? domFicha(prox.id) : null;
         });
       }
-      try { await aoGravar(); } catch { /* a pagina relê depois; a certidao ja' esta' salva */ }
+      try {
+        const mais = await aoGravar(salvo);
+        if (mais) { atualizar(f.id, { mensagem: `${mensagem}. ${mais}` }); falar(`${mensagem}. ${mais}`); }
+      } catch { /* a pagina relê depois; a certidao ja' esta' salva */ }
       return true;
     } catch (e) {
       const status = e instanceof ApiErro ? e.status : 0;
