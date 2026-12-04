@@ -25,7 +25,7 @@ export type AbaObra = "ficha" | "medicoes" | "prazos" | "reajuste" | "documentos
 export type AbaObras = "contratantes" | "todas" | "andamento" | "qdop";
 // Abas da Administracao (NAVEGACAO.md › Administracao). A Saude e' a padrao e nao entra na URL.
 export type AbaAdmin = "saude" | "reconciliacao" | "usuarios" | "auditoria" | "pendencias";
-// Medicoes (#925, docs/adr/0023): tres vistas, cada uma no proprio endereco. A Fila e' a padrao e nao entra na URL
+// Medicoes (#925, docs/adr/0024): tres vistas, cada uma no proprio endereco. A Fila e' a padrao e nao entra na URL
 // ("/medicoes"); "/medicoes/mes" (a competencia na busca, ?competencia=2026-10) e "/medicoes/12-meses". O Quadro do mes
 // ("/medicoes/quadro") e o Resumo das medicoes ("/resumo-medicoes", ?mes=) sairam: os dois enderecos abrem o Mes (o App
 // troca o ?mes= por ?competencia=). "/medicoes/anteriores", de antes da fila sem mes, e os enderecos de antes

@@ -3,7 +3,7 @@ import type { ObraResumo } from "./resumoMedicoes";
 import type { Busca } from "./rota";
 import { fmtMesAno, fmtMesCurto, fmtMesExtenso } from "./tempo";
 
-// Medicoes, tres vistas no kit (issue #925, docs/adr/0023): a Fila (GET /api/medicoes/lista, `fila_medicoes.lista`),
+// Medicoes, tres vistas no kit (issue #925, docs/adr/0024): a Fila (GET /api/medicoes/lista, `fila_medicoes.lista`),
 // o Mes (GET /api/medicoes/mes, `medicoes_mes.mes`) e os 12 meses (GET /api/medicoes/12-meses). O servidor guarda o
 // contrato de cada resposta: com quem esta', os grupos, a ordem, os dias sem movimentacao com o tom, o ato, o SIGA da
 // linha do orgao, as etapas com as datas, as somas da faixa e a diferenca entre o aprovado e o solicitado vem prontos.

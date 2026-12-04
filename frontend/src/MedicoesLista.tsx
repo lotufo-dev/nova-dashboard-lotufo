@@ -19,7 +19,7 @@ import { trocarBusca, type AbaMedicoes, type Busca, type Ir, type Rota } from ".
 import { fmtDiaNoAno, mesAtualLocal } from "./tempo";
 import "./medicoesLista.css";
 
-// Medicoes no kit (issue #925, docs/adr/0023): tres vistas, cada uma no proprio endereco. A Fila ("/medicoes") e' toda
+// Medicoes no kit (issue #925, docs/adr/0024): tres vistas, cada uma no proprio endereco. A Fila ("/medicoes") e' toda
 // medicao em aberto, de qualquer competencia, agrupada pelo responsavel, a mais tempo sem movimentacao primeiro; o Mes
 // ("/medicoes/mes") e' cada obra ativa na competencia, etapa por etapa, no valor integral; os 12 meses
 // ("/medicoes/12-meses") e' a situacao de cada obra nas ultimas 12 competencias. O servidor manda tudo pronto

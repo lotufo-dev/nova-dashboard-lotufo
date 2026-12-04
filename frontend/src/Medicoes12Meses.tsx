@@ -9,7 +9,7 @@ import { ChipsContratante, desde, NomeDaObra, Procura, TextoComDica } from "./Me
 import { Esqueleto, Falha, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 
-// A vista 12 meses de Medicoes (#925, docs/adr/0023): a situacao da medicao de cada obra nas ultimas 12 competencias
+// A vista 12 meses de Medicoes (#925, docs/adr/0024): a situacao da medicao de cada obra nas ultimas 12 competencias
 // (GET /api/medicoes/12-meses). Quatro situacoes, pelo critério da Fila: recebida, em andamento, vence em breve e
 // critico. Antes do inicio do contrato a celula fica vazia; dentro dele, sem medicao, o traco. O cabecalho de cada mes
 // abre o Mes naquela competencia.

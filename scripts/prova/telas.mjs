@@ -166,7 +166,7 @@ export const TELAS = [
   { rota: "inicio", id: "tela-parou", caminho: "/inicio", perfis: TODOS, espera: ".falha", parou: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: RESPOSTA_QUE_QUEBRA }] },
 
-  // ---- Medicoes no kit (#925, docs/adr/0023): tres vistas na mesma pagina. A Fila (/medicoes) com o cadastro de exemplo
+  // ---- Medicoes no kit (#925, docs/adr/0024): tres vistas na mesma pagina. A Fila (/medicoes) com o cadastro de exemplo
   // e com a resposta do prototipo aprovado (`-prototipo`; ver simulados.mjs); as concluidas abertas, o filtro de
   // competencia aberto, a fila vazia, a janela "Nova medição" e a falha. O Mes (/medicoes/mes) e os 12 meses
   // (/medicoes/12-meses), com o cadastro de exemplo, vazios e com falha. A diretoria le as tres vistas sem botao de ato.

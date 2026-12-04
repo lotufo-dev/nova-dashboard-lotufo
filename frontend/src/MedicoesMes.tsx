@@ -15,7 +15,7 @@ import { Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataHora, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 
-// A vista Mes de Medicoes (#925, docs/adr/0023): cada obra ativa na competencia, etapa por etapa, no valor integral
+// A vista Mes de Medicoes (#925, docs/adr/0024): cada obra ativa na competencia, etapa por etapa, no valor integral
 // (como no boletim). GET /api/medicoes/mes?competencia= traz as linhas por contratante, as datas de cada etapa, a faixa
 // (somas por etapa, por contratante) e as obras em encerramento que ficam fora. A tela filtra pelo contratante, pela
 // busca e pela etapa da faixa (?etapa=), e o CSV leva o mesmo recorte.
