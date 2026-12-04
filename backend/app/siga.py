@@ -1233,15 +1233,43 @@ def _nova(criado_em: str, leitura: dict | None) -> bool:
                 and criado_em > leitura["anterior"])
 
 
+def _inicio_da_ultima_completa(conn) -> str | None:
+    """O inicio (carimbo UTC do servidor) da ultima rodada completa que terminou sem falha, ou None se nao houve. E' o
+    corte do "andou na ultima leitura": a leitura parcial (um processo so', os novos) que vem depois nao apaga o
+    destaque dos que a completa movimentou."""
+    return conn.execute("SELECT MAX(iniciada_em) FROM siga_rodadas WHERE completa=1 AND terminada_em IS NOT NULL "
+                        "AND falha IS NULL").fetchone()[0]
+
+
+def _segundas_leituras(conn, ids=None) -> dict[int, str]:
+    """{processo: `criado_em` da 2a leitura dele}: o que chegou antes dela veio na 1a, que traz tudo e nada e' novo."""
+    filtro, args = "", []
+    if ids is not None:
+        filtro, args = f"WHERE processo_id IN ({','.join('?' * len(ids))}) ", list(ids)
+    return dict(conn.execute(
+        "SELECT processo_id, criado_em FROM (SELECT processo_id, criado_em, ROW_NUMBER() OVER (PARTITION BY processo_id "
+        f"ORDER BY lido_em, id) AS n FROM siga_leituras {filtro}) WHERE n=2", args).fetchall())
+
+
+def _andou(movs: list[dict], leitura: dict | None, corte: str | None, segunda: str | None) -> bool:
+    """O processo andou na ultima leitura: movimentacao que conta nos dias (fora Marcacao e Anotacao) chegou desde o
+    inicio da ultima rodada completa terminada (`corte`), fora a 1a leitura do processo. Sem rodada completa no
+    registro, cada processo pela sua ultima leitura (a movimentacao `nova`). `movs` ainda com o `criado_em`."""
+    conta = [m for m in movs if not _marcacao_ou_anotacao(m["evento"])]
+    if corte is None:
+        return any(_nova(m["criado_em"], leitura) for m in conta)
+    return segunda is not None and any(m["criado_em"] >= max(corte, segunda) for m in conta)
+
+
 def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> list[dict]:
     """Os processos da tela SIGA (todos, ou so' `processo_id`), na ordem do id: a mesma linha na lista e na pagina
     do processo."""
-    ultima_rodada = conn.execute("SELECT MAX(lido_em) FROM siga_leituras").fetchone()[0]
     saida = []
     classificados = _classificados_por_pessoa(conn)
     obras = medicoes._obras_com_contratante(conn)
     ids = None if processo_id is None else [processo_id]
     situacoes, manuais, leituras = _situacoes(conn, ids), _manuais(conn), _leituras(conn, ids)
+    corte, segundas = _inicio_da_ultima_completa(conn), _segundas_leituras(conn, ids)
     linhas = conn.execute(_SQL_PROCESSOS + ("WHERE sp.id=? " if ids else "") + "ORDER BY sp.id", ids or []).fetchall()
     propostas = propostas_de_medicao(conn, linhas)
     for p in linhas:
@@ -1250,6 +1278,7 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
             "SELECT data, evento, cad_lotacao, cad_pessoa, at_lotacao, at_pessoa, criado_em FROM siga_movimentacoes "
             "WHERE processo_id=? ORDER BY data DESC, id DESC", (p["id"],))]
         leitura = leituras.get(p["id"])
+        andou = _andou(movs, leitura, corte, segundas.get(p["id"]))
         for m in movs:
             m["nova"] = _nova(m.pop("criado_em"), leitura)
         derivado = derivar(situacao, movs, hoje)
@@ -1298,12 +1327,10 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
             # o encerrado (#657) nao esta' parado nem andando: sem leitura de tempo
             "situacao_tempo": None if encerrado else parado(derivado),
             "movimentacoes": movs,
-            # a ultima leitura do processo (UTC) e se ela, a da ultima rodada, trouxe movimentacao nova que conta
-            # nos dias (fora Marcacao e Anotacao): a linha fica marcada na tela
+            # a ultima leitura do processo (UTC) e se ele andou desde a ultima rodada completa (`_andou`): a linha
+            # fica marcada na tela; leitura parcial depois da completa nao apaga a marca dos outros
             "lido_em": tempo.iso_utc(leitura["lido_em"]) if leitura else None,
-            "andou_na_ultima_leitura": bool(
-                not encerrado and leitura and leitura["lido_em"] == ultima_rodada
-                and any(m["nova"] and not _marcacao_ou_anotacao(m["evento"]) for m in movs)),
+            "andou_na_ultima_leitura": bool(not encerrado and andou),
         })
     return saida
 
