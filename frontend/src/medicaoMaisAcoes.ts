@@ -29,7 +29,7 @@ export type CtxMaisAcoes = {
 /** Os itens do "Mais ações" (so' as excecoes que valem no estado e no perfil), no padrao do kit, na ordem do prototipo
  *  (janelas.js, itensMenu): correcoes de valor, boletim, recebimento, medicao final e baixa; depois do separador, a
  *  desistencia e "Cancelar a medição" em vermelho, no fim. Os ids que `abrir` recebe: "atestado", "protocolado",
- *  "boletim", "diferenca", "receber-<id da metade>", "liberar", "final", "desfinal", "baixa", "desistida", "cancelada". */
+ *  "boletim", "diferenca", "receber-<id da metade>", "liberar", "final", "desfinal", "desistida", "cancelada". */
 export function itensMaisAcoes(ctx: CtxMaisAcoes, abrir: (id: string) => void): ItemMenu[] {
   const { m, grupo, podeEditar, admin } = ctx;
   if (!podeEditar) return [];
@@ -49,7 +49,7 @@ export function itensMaisAcoes(ctx: CtxMaisAcoes, abrir: (id: string) => void): 
   if (ctx.envioRetido) itens.push(item("liberar", "Liberar o envio retido"));
   if (m.final === 1) itens.push(item("desfinal", "Desmarcar a medição final"));
   else if (!EXCECOES.includes(m.estado)) itens.push(item("final", "Marcar como medição final"));
-  if (admin && m.estado === "prevista" && !m.baixa_em) itens.push(item("baixa", "Dar baixa"));
+  // a baixa nao mora aqui: so' na prevista antiga, pelo cartao dela no passo Planilha e carta (prototipo, decisao do dono)
   // com a nota ja' enviada ao orgao nao ha' desistencia (prototipo); cancelar segue onde o servidor aceita
   const proximos = PROXIMOS[m.estado] ?? [];
   const notaEnviada = m.protocolos.length > 0;

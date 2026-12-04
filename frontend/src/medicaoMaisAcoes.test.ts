@@ -43,18 +43,16 @@ describe("itensMaisAcoes", () => {
     expect(todos).toEqual(expect.arrayContaining(["Registrar boletim novo", "Aceitar a diferença", "Liberar o envio retido"]));
   });
 
-  it("prevista sem baixa: Dar baixa só para a administração; desistência antes de Cancelar, depois do separador", () => {
+  it("prevista: sem Dar baixa (mora no cartão da prevista antiga); desistência antes de Cancelar, depois do separador", () => {
     const prevista: Medicao = { ...base, estado: "prevista", valor_protocolado_centavos: null, valor_protocolado_origem: null,
       valor_atestado_centavos: null, congelada: 0, boletins: [], protocolos: [] };
     const c = ctx({ m: prevista, grupo: [prevista], recebiveis: [] });
     const itens = itensMaisAcoes(c, () => {});
     expect(itens.map(i => i.rotulo)).toEqual([
-      "Corrigir o valor solicitado", "Marcar como medição final", "Dar baixa", "Registrar desistência", "Cancelar a medição",
+      "Corrigir o valor solicitado", "Marcar como medição final", "Registrar desistência", "Cancelar a medição",
     ]);
-    expect(itens[3].separadorAntes).toBe(true);
-    expect(itens[4].separadorAntes).toBeUndefined();
-    expect(rotulos({ ...c, admin: false })).not.toContain("Dar baixa");
-    expect(rotulos({ ...c, m: { ...prevista, baixa_em: "2026-12-02" } })).not.toContain("Dar baixa");
+    expect(itens[2].separadorAntes).toBe(true);
+    expect(itens[3].separadorAntes).toBeUndefined();
   });
 
   it("com a nota já enviada não há desistência", () => {

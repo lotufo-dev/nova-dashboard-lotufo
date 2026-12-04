@@ -219,8 +219,8 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }] });
     pagina();
     await abrirMenu();
-    // a obra sem o passo Análise do órgão (esta) acha o boletim aqui; a prevista, para o admin, a baixa
-    expect(itensDoMenu()).toEqual(["Corrigir o valor solicitado", "Registrar boletim", "Marcar como medição final", "Dar baixa",
+    // a obra sem o passo Análise do órgão (esta) acha o boletim aqui; a baixa da prevista mora no cartão dela (passo 1)
+    expect(itensDoMenu()).toEqual(["Corrigir o valor solicitado", "Registrar boletim", "Marcar como medição final",
       "Registrar desistência", "Cancelar a medição"]);
     const cancelar = screen.getByRole("menuitem", { name: "Cancelar a medição" });
     expect(cancelar.className).toContain("k-lista-solta__item--perigo");
@@ -234,26 +234,10 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     pagina();
     await abrirMenu();
     expect(itensDoMenu()).not.toContain("Registrar boletim");
-    expect(itensDoMenu()).toContain("Dar baixa");
+    expect(itensDoMenu()).not.toContain("Dar baixa");
   });
 
-  it("“Dar baixa” é do admin e só na prevista; abre a janela e, com a baixa, a faixa diz a data e sai do menu", async () => {
-    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }] });
-    pagina();
-    await abrirMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Dar baixa" }));
-    expect(screen.getByRole("dialog", { name: "Dar baixa na 23ª medição prevista" })).toBeTruthy();
-    cleanup();
-    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }] });
-    pagina("engenharia");
-    await abrirMenu();
-    expect(itensDoMenu()).not.toContain("Dar baixa");
-    cleanup();
-    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado" }] });
-    pagina();
-    await abrirMenu();
-    expect(itensDoMenu()).not.toContain("Dar baixa");
-    cleanup();
+  it("“Dar baixa” não está em “Mais ações”; com a baixa, a faixa diz a data e o motivo fica na dica", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista", baixa_em: "2026-11-10", baixa_motivo: "obra paralisada",
       baixa_por_nome: "Admin Exemplo" }] });
     pagina();
@@ -372,6 +356,24 @@ describe("Página da medição: a fila de origem", () => {
     expect(await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 2 de 3" })).toBeTruthy();
   });
 
+  it("o par em duas linhas da fila: a página aberta pela linha 2 diz “2 de N” e as setas pulam a outra metade", async () => {
+    const DUAS = { ...LISTA_MEDICOES, grupos: [
+      { com_quem: "lotufo", linhas: [linha(1, 4, "22ª medição"), linha(1, 5, "23ª medição")] },
+      { com_quem: "orgao", linhas: [linha(1, 6, "Reajuste da 23ª medição"), linha(2, 9, "3ª medição")] }] };
+    window.history.replaceState(null, "", "/obras/1/medicoes/6");
+    responder({ "/api/medicoes/lista": DUAS, "/api/contratos/1/medicoes": [MEDICAO, { ...MEDICAO, id: 6, tipo: "reajuste" }] });
+    pagina("admin", 6);
+    const fila = await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 3 de 4" });
+    expect(within(fila).getByRole("link", { name: "Anterior: 082/2025 · Hospital · 22ª medição" }).getAttribute("href")).toBe("/obras/1/medicoes/4");
+    expect(within(fila).getByRole("link", { name: "Próxima: 082/2025 · Hospital · 3ª medição" }).getAttribute("href")).toBe("/obras/2/medicoes/9");
+    cleanup();
+    window.history.replaceState(null, "", "/obras/1/medicoes/5");
+    responder({ "/api/medicoes/lista": DUAS, "/api/contratos/1/medicoes": [MEDICAO, { ...MEDICAO, id: 6, tipo: "reajuste" }] });
+    pagina();
+    const daMedicao = await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 2 de 4" });
+    expect(within(daMedicao).getByRole("link", { name: "Próxima: 082/2025 · Hospital · 3ª medição" })).toBeTruthy();
+  });
+
   it("fora da lista, ou com a leitura dela falhando, não há fila", async () => {
     responder({ "/api/medicoes/lista": { ...LISTA_MEDICOES, grupos: [LISTA_MEDICOES.grupos[0]] } });
     pagina();
@@ -401,7 +403,7 @@ describe("Página da medição: a faixa da situação", () => {
     pagina();
     await waitFor(() => expect(selo()?.textContent).toBe("Aguardando o órgão há 12 dias úteis, atenção: de 10 a 19 dias úteis"));
     expect(faixa().querySelector(".k-etapa__passo")!.textContent).toBe("Análise do órgão");
-    expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Desde 05/11/2026 (o envio da planilha ao órgão) · Passo 2 de 5 · próximo: espelhos");
+    expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Desde 05/11/2026 (o envio da planilha ao órgão) · Passo 2 de 5 · próximo: Espelhos");
     expect(selo()!.closest(".k-dica")!.textContent).toContain("Conta em dias úteis desde o envio da planilha ao órgão.");
     // a decisão do boletim fica no painel do passo, não na faixa
     expect(within(faixa()).queryByRole("button", { name: /boletim/ })).toBeNull();
@@ -447,7 +449,7 @@ describe("Página da medição: a faixa da situação", () => {
     responder({ ...andamento(1, "faturamento"), "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado" }] });
     pagina();
     await waitFor(() => expect(selo()?.textContent).toBe("Aguardando o faturamento há 1 dia útil"));
-    expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Desde 05/11/2026 (o envio do espelho ao faturamento) · Passo 2 de 3 · próximo: envio da nota");
+    expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Desde 05/11/2026 (o envio do espelho ao faturamento) · Passo 2 de 3 · próximo: Envio da nota");
   });
 
   it("a recebida diz “Recebida” e o dia; a cancelada, o selo do estado", async () => {
@@ -457,10 +459,19 @@ describe("Página da medição: a faixa da situação", () => {
     expect(faixa().querySelector(".k-etapa__passo")!.textContent).toBe("Recebida");
     expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Recebida em 20/11/2026");
     cleanup();
-    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "cancelada" }] });
+    // a cancelada: o passo onde parou (o primeiro sem data), o selo e "Cancelada no passo X" (protótipo)
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "cancelada", passos: [2, 3, 4, 5, 6], atestado_em: "2026-10-01" }] });
     pagina();
     await screen.findByRole("tablist", { name: "Passos da medição" });
     expect(selo()!.textContent).toBe("Cancelada");
+    expect(faixa().querySelector(".k-etapa__passo")!.textContent).toBe("Espelhos");
+    expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Cancelada no passo Espelhos");
+    cleanup();
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "desistida", passos: [2, 3, 4, 5, 6] }] });
+    pagina();
+    await screen.findByRole("tablist", { name: "Passos da medição" });
+    expect(faixa().querySelector(".k-etapa__passo")!.textContent).toBe("Análise do órgão");
+    expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Desistida no passo Análise do órgão");
   });
 });
 
@@ -559,6 +570,16 @@ describe("Página da medição: os avisos", () => {
     expect(link.getAttribute("href")).toBe("/obras/1/medicoes/5#passo-4");
     expect(link.closest(".k-aviso")!.className).toContain("k-aviso--ruim");
     expect(textosDosAvisos()).toEqual(["Notas pagas somam R$ 9,99 e não cobrem a medição (R$ 10,00)."]);
+  });
+
+  it("a diretoria lê os avisos de nota e de espelho com “Ver as notas” e “Ver o passo”, sem anexar nem gerar", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, espelho_desatualizado: "aprovado_mudou" }],
+      "/api/inicio": { avisos: [pendencia("nota_cancelada_rm", "nota 101 foi cancelada no RM e nenhuma nota nova foi vinculada"),
+        pendencia("notas_pagas_nao_cobrem", "notas pagas somam R$ 9,99 e não cobrem a medição (R$ 10,00)")] } });
+    pagina("diretoria");
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "Ver as notas" })).toHaveLength(2));
+    expect(screen.getByRole("link", { name: "Ver o passo" }).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-3");
+    expect(screen.queryByRole("link", { name: /Anexar o PDF|Gerar o espelho/ })).toBeNull();
   });
 
   const ACIMA = pendencia("nota_acima_da_medicao", "nota 102 de R$ 20,00 é maior que a medição (R$ 10,00)", { nivel: "critico" });

@@ -15,7 +15,7 @@ import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPas
 import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
 import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
-import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal,
+import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
          JanelaLiberarEnvio, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
@@ -52,7 +52,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
 type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
   parada?: { dias_uteis: number | null; desde?: string | null } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
-  | "diferenca" | "sozinha" | "liberar" | "baixa" | "ancoras" | null;
+  | "diferenca" | "sozinha" | "liberar" | "ancoras" | null;
 // a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
 type Vizinha = { rota: Rota; nome: string };
 type Fila = { posicao: number; total: number; anterior: Vizinha | null; proxima: Vizinha | null };
@@ -149,18 +149,27 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const doPar = !!execucao && !!reajuste && valida(execucao) && valida(reajuste);
   const grupo = doPar ? [execucao, reajuste] : m ? [m] : [];
   const envios = useEnvios(grupo.map(x => x.id));
-  // a linha da fila e' de qualquer metade da pagina: no par cuja medicao ja' saiu da fila (a protocolada), a linha que
-  // fica e' a do reajuste, e a pagina aberta pela medicao e' a mesma
+  // A linha da fila: primeiro a desta medicao; sem ela, a da outra metade (no par cuja medicao ja' saiu da fila, a
+  // linha que fica e' a do reajuste). O par em situacoes diferentes tem duas linhas: a anterior e a proxima pulam as
+  // linhas desta mesma pagina, para a seta nao levar ao endereco aberto.
   const idsDaPagina = [medicaoId, ...grupo.map(x => x.id)];
-  const iFila = linhasFila ? linhasFila.findIndex(l => idsDaPagina.some(id => l.medicao_ids.includes(id) || l.medicao_id === id)) : -1;
-  const vizinha = (j: number): Vizinha | null => {
-    const l = linhasFila?.[j];
-    if (!l || l.medicao_id === null) return null;
-    return { rota: { tela: "medicao", obra: l.contrato_id, id: l.medicao_id },
-      nome: [l.obra_numero, l.obra, l.medicao].filter(Boolean).join(" · ") };
+  const daLinha = (l: LinhaFila, ids: number[]) => ids.some(id => l.medicao_ids.includes(id) || l.medicao_id === id);
+  const iFila = !linhasFila ? -1 : (() => {
+    const desta = linhasFila.findIndex(l => daLinha(l, [medicaoId]));
+    return desta >= 0 ? desta : linhasFila.findIndex(l => daLinha(l, idsDaPagina));
+  })();
+  const vizinha = (de: number, passo: 1 | -1): Vizinha | null => {
+    for (let j = de + passo; linhasFila && j >= 0 && j < linhasFila.length; j += passo) {
+      const l = linhasFila[j];
+      if (daLinha(l, idsDaPagina)) continue;
+      if (l.medicao_id === null) return null;
+      return { rota: { tela: "medicao", obra: l.contrato_id, id: l.medicao_id },
+        nome: [l.obra_numero, l.obra, l.medicao].filter(Boolean).join(" · ") };
+    }
+    return null;
   };
   const fila: Fila | null = linhasFila && iFila >= 0
-    ? { posicao: iFila + 1, total: linhasFila.length, anterior: vizinha(iFila - 1), proxima: vizinha(iFila + 1) } : null;
+    ? { posicao: iFila + 1, total: linhasFila.length, anterior: vizinha(iFila, -1), proxima: vizinha(iFila, 1) } : null;
 
   // Tudo o que a pagina le alem dos passos que se leem sozinhos (espelho, notas, protocolos).
   const carregar = useCallback(async () => {
@@ -513,17 +522,19 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passosDaConta = passos.filter(n => n < 6);
   const proximoN = passosDaConta[passosDaConta.indexOf(atual) + 1];
   const encerrada = EXCECOES.includes(m.estado);
-  const nomeFaixa = encerrada ? (ROTULO_ESTADO[m.estado] ?? m.estado) : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
+  // a encerrada (cancelada, desistida) parou no primeiro passo sem data (prototipo: "Cancelada no passo Análise do órgão")
+  const passoParado = passosDaConta.find(n => !datas[n]) ?? 6;
+  const nomeFaixa = encerrada ? PASSOS[passoParado - 1] : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
   const desdeTxt = quem && diasParada !== null && diasParada > 0 && linha?.parada?.desde && !m.baixa_em
     ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual)})` : null;
   let fimFaixa: string | null;
   if (m.baixa_em) fimFaixa = `Baixa registrada em ${dia(m.baixa_em)}${m.baixa_por_nome ? ` por ${m.baixa_por_nome}` : ""} · fora da Fila de Medições e da Início`;
-  else if (encerrada) fimFaixa = null;
+  else if (encerrada) fimFaixa = `${ROTULO_ESTADO[m.estado] ?? m.estado} no passo ${PASSOS[passoParado - 1]}`;
   else if (atual > 6) fimFaixa = datas[6] ? `Recebida em ${datas[6]}` : null;
   else if (atual === 6) fimFaixa = datas[5] ? `Nota enviada em ${datas[5]}` : null;
   else if (atual >= 1) {
     const pos = `Passo ${passosDaConta.indexOf(atual) + 1} de ${passosDaConta.length}`
-      + (esperaAqui ? ` · ${esperaAqui.texto}` : ` · próximo: ${minuscula(proximoN ? PASSOS[proximoN - 1] : "Pagamento")}`);
+      + (esperaAqui ? ` · ${esperaAqui.texto}` : ` · próximo: ${proximoN ? PASSOS[proximoN - 1] : "Pagamento"}`);
     fimFaixa = desdeTxt ? `${desdeTxt} · ${pos}` : pos;
   } else fimFaixa = null;
   let seloFaixa: ReactNode = null;
@@ -641,7 +652,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       return;
     }
     avisos.push({ chave, tom: a.nivel === "critico" ? "ruim" : "alerta", nome: ROTULO_PENDENCIA[a.tipo] ?? "pendência", texto: frase,
-      acoes: botaoPasso(4, a.tipo === "nota_acima_da_medicao" ? "Ver as notas"
+      acoes: botaoPasso(4, a.tipo === "nota_acima_da_medicao" || !podeEditar ? "Ver as notas"
         : a.tipo === "nota_cancelada_rm" ? "Anexar o PDF da nota nova" : "Anexar o PDF da nota que falta") });
   });
   // #359: o aprovado mudou depois do espelho (o servidor compara com o espelho vigente)
@@ -651,7 +662,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       : nota ? "o aprovado mudou depois do espelho e a nota já foi emitida" : "o aprovado mudou depois do espelho";
     avisos.push({ chave: `desat-${x.id}`, tom: "alerta", nome: "espelho desatualizado",
       texto: grupo.length > 1 ? `${tituloMedicao(x)}: ${frase}.` : `${maiuscula(frase)}.`,
-      acoes: botaoPasso(nota ? 4 : 3, nota ? "Ver as notas" : "Gerar o espelho de novo") });
+      acoes: botaoPasso(nota ? 4 : 3, nota ? "Ver as notas" : podeEditar ? "Gerar o espelho de novo" : "Ver o passo") });
   }
   // #286: a capa do SMO do boletim vigente diverge do cadastro; a mesma frase no par aparece uma vez so'
   const capaFrases = grupo.flatMap(x => (x.capa_divergencias ?? []).map(frase => ({ x, frase })));
@@ -802,7 +813,6 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       )}
       {painel === "final" && <JanelaFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "desfinal" && <JanelaDesmarcarFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
-      {painel === "baixa" && <JanelaDarBaixa m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "boletim" && <JanelaBoletim m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "diferenca" && <JanelaAceiteDiferenca m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "recebimento" && alvoRecebimento && (
