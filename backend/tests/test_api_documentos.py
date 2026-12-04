@@ -455,6 +455,33 @@ def test_corrigir_so_a_natureza_da_certidao_ja_salva_revoga_antes_de_conferir_re
     assert antes["revogadas"] == [salva.json()["id"]]
 
 
+@pytest.mark.parametrize("leitor, errado, certo", [
+    # o leitor le a CNDT negativa; alguem corrige errado para "positiva com efeito de negativa"
+    (_texto, {"natureza": "positiva_efeito_negativa"}, {"natureza": "negativa"}),
+    # PDF de OCR: a validade empurrada um dia
+    (_ocr, {"validade": "2026-12-22"}, {}),
+])
+def test_corrigir_de_volta_ao_lido_depois_de_correcao_errada_revoga_e_audita(client_admin, monkeypatch, leitor, errado, certo):
+    """Terceira conferencia do servidor (04/12/2026): o digitado igual ao lido zerava o `lido` mesmo com a linha vigente
+    do PDF diferente; salvar o lido dava 409 e corrigir de volta dava 409 de novo: sem saida pela tela."""
+    leitor(monkeypatch, "trabalhista-alfa")
+    lido = {"validade": "2026-12-21", "natureza": "negativa"}
+    errada = _corrigir(client_admin, **{**lido, **errado})
+    assert errada.status_code == 201, errada.text
+    assert client_admin.post("/api/documentos/anexar", files=_arq("cndt.pdf")).status_code == 409
+    r = _corrigir(client_admin, **{**lido, **certo})
+    assert r.status_code == 201, r.text
+    assert (r.json()["corrigido"], r.json()["natureza"], r.json()["validade"]) == (True, "negativa", "2026-12-21")
+    estados, antes = _estados_e_revogadas(r.json()["id"])
+    assert estados == {errada.json()["id"]: "revogada", r.json()["id"]: "vigente"}
+    assert antes["revogadas"] == [errada.json()["id"]]
+    # o clique repetido identico continua 409, sem nova auditoria
+    assert _corrigir(client_admin, **{**lido, **certo}).status_code == 409
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='certidao.correcao_manual'").fetchone()[0] == 2
+    c.close()
+
+
 def test_mesmo_pdf_digitado_de_novo_sem_corrigir_e_409(client_admin, monkeypatch):
     _texto(monkeypatch, "")
     assert _manual(client_admin, "2026-09-01", "2026-10-01").status_code == 201

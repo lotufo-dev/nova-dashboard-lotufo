@@ -118,8 +118,11 @@ def gravar(arquivo: UploadFile = File(...),
                 documentos.conferir_com_o_texto(conn, texto, manuais, do_leitor)
             except ValueError as v:
                 raise HTTPException(422, str(v))
-        if da_leitura is not None and documentos.resumo_da_leitura(manuais) == documentos.resumo_da_leitura(da_leitura):
-            lido = None         # Corrigir sem mudar nada: continua a leitura automatica, sem auditoria de correcao
+        if (da_leitura is not None and documentos.resumo_da_leitura(manuais) == documentos.resumo_da_leitura(da_leitura)
+                and not documentos.mesmo_pdf_diferente(conn, manuais, arquivos.sha_de(pdf))):
+            # Corrigir sem mudar nada: continua a leitura automatica, sem auditoria de correcao. Com uma linha vigente
+            # deste PDF diferente (alguem corrigiu errado), voltar ao lido e' correcao: revoga e audita
+            lido = None
         else:
             dados, leitura, ocr = manuais, "manual", False
     # Tudo o que recusa vem ANTES de o PDF ir para o disco (gate Sol, achado 7); a conferencia de

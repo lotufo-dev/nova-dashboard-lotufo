@@ -503,6 +503,18 @@ def mesmo_pdf_vigente(conn, dados: dict, sha256: str, qualquer: bool = False) ->
         (dados["entidade_id"], dados["tipo_id"], sha256.lower()))]
 
 
+def mesmo_pdf_diferente(conn, dados: dict, sha256: str) -> bool:
+    """Ha' linha vigente deste PDF (de qualquer empresa e tipo) com dados diferentes do digitado? Entao o digitado igual
+    ao lido nao e' "Corrigir sem mudar nada": e' a correcao de volta a' leitura, depois de uma correcao errada."""
+    for r in conn.execute("SELECT entidade_id, tipo_id, emissao, validade, natureza, numero FROM certidoes "
+                          "WHERE sha256=? AND estado='vigente'", (sha256.lower(),)):
+        if (r[0], r[1], r[2], r[3], r[4], r[5] or None) != (
+                dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], dados["natureza"],
+                dados.get("numero") or None):
+            return True
+    return False
+
+
 _CAMPOS_DA_LEITURA = ("entidade_id", "tipo", "emissao", "validade", "natureza", "numero")
 
 
