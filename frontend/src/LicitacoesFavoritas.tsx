@@ -1,188 +1,343 @@
-import { useRef, useState } from "react";
-import Contador from "./Contador";
-import Falha from "./Falha";
-import { contar } from "./formato";
+import { useEffect, useState } from "react";
+import { comPontoFinal } from "./api";
+import { IconeKit } from "./iconesKit";
+import type { DaPagina } from "./Licitacoes";
 import {
-  nomeDaLicitacao, useDecisoes, useLicitacoes,
-  type EtapaDaFavorita, type FalhaDaDecisao, type LinhaLicitacao, type RespostaFavoritas,
+  linkExterno, nomeDaLicitacao, useDecisoes, useLicitacoes,
+  type DiaDoCalendario, type LinhaLicitacao, type PrazoNoCalendario, type RespostaCalendario, type RespostaFavoritas,
 } from "./licitacoes";
-import LicitacoesCalendario from "./LicitacoesCalendario";
 import {
-  AbasDasFavoritas, Etapa, FalhaAoAtualizar, JanelaDeTirarAFavorita, LeituraDoRadarLinha, Licitacao, Mudanca, Prazo, RecusaSemLinha,
-  SemLeitura, Traco, Valor,
+  desfazerPor, Forte, JanelaDaAnalise, JanelaDeRemover, MenuSolto, Moeda, NomeDaLicitacao, CelulaDaLicitacao, Prazo, Recado,
+  SeloDosDias, SelosDoDossie, Traco, Valor, dataHora,
 } from "./LicitacoesPecas";
-import LicitacoesQuadro from "./LicitacoesQuadro";
-import Rolagem from "./Rolagem";
-import type { Busca, VistaFavoritas } from "./rota";
-import Selo from "./Selo";
+import { Carregando, Falha, MaisAcoes, Segmentos, Selo, Vazio, type ItemMenu } from "./pecasKit";
+import { mesDaBusca, type Busca, type VistaFavoritas } from "./rota";
+import { fmtDiaNoAno, fmtMesExtenso } from "./tempo";
 
-// FAVORITAS (#908 e fatia 2 da #906, docs/adr/0018): "/licitacoes/favoritas". Responde "em que etapa esta' cada uma e o
-// que vence", em tres vistas com endereco proprio: a lista (a padrao), o quadro por etapa ("/quadro",
-// LicitacoesQuadro.tsx) e o calendario dos prazos ("/calendario", LicitacoesCalendario.tsx).
-//
-// A lista e o quadro leem GET /api/licitacoes/favoritas, que manda tudo pronto: a ordem (as em aberto primeiro, pela
-// sessao; as encerradas no fim), a etapa com o rotulo, os dias uteis e a situacao de cada prazo, e as etapas na ordem.
-//
-// AS DECISOES (fatia 2), so' na lista e so' com `pode_decidir` (depois do corte, a quem decide): a etapa da favorita
-// sem etapa de dossie troca num controle de escolha, com as etapas que o servidor manda, e grava no botao Gravar que
-// aparece ao lado quando a escolha muda; a que tem etapa de dossie so' mostra, e diz que vem do dossie. Tirar a favorita
-// pede confirmacao. Depois de cada decisao a pagina le a rota de novo. Uma decisao por vez na pagina.
-//
-// As encerradas ficam num grupo recolhido no fim, como os encerrados do SIGA: nao tem prazo correndo, e a pagina
-// responde o que vence. Nelas o prazo e' so' o nome e a data, sem os dias e sem cor (o servidor ja' manda sem situacao).
+// FAVORITAS (prototipo aprovado de 03/12/2026, docs/adr/0030): as favoritas em aberto em tres formas de ver (Lista,
+// Quadro, Calendario, cada uma no proprio endereco). A etapa muda pelo menu da linha e grava na hora, com Desfazer na
+// faixa; as etapas finais (Perdida, Desistida, Encerrada) levam a favorita para Encerradas, que ficam recolhidas embaixo
+// da lista. A favorita com dossie tem a etapa do dossie e a tela nao a muda.
 
-/** Quantas mudancas a linha mostra; o resto vira a contagem ("e mais 2"). */
 const MUDANCAS_A_VISTA = 3;
+type Decidir = ReturnType<typeof useDecisoes>;
 
-/** O que as linhas precisam para decidir; nulo quando a pagina e' so' de leitura. `ocupada`: ha' decisao em curso.
- *  `mudarEtapa` devolve se gravou. */
-type Decisoes = {
-  etapas: EtapaDaFavorita[]; ocupada: boolean; falha: FalhaDaDecisao | null;
-  mudarEtapa: (l: LinhaLicitacao, etapa: string) => Promise<boolean>; tirar: (l: LinhaLicitacao) => void;
-};
-
-/** A etapa na lista de quem decide: o controle de escolha na favorita sem etapa de dossie; na que tem, o selo e de onde
- *  ela vem. O que o dossie diz alem da etapa continua ao lado.
- *
- *  A escolha nao grava sozinha: pelo teclado o controle fechado muda a cada seta, e cada passagem viraria uma etapa
- *  gravada que ninguem escolheu. A etapa escolhida fica no controle e o botao Gravar aparece ao lado enquanto ela for
- *  outra que a do servidor; o controle nao desliga enquanto grava, para o foco nao cair. */
-function EtapaQueSeDecide({ l, decisoes }: { l: LinhaLicitacao; decisoes: Decisoes }) {
-  const [escolhida, setEscolhida] = useState<string | null>(null);
-  const controle = useRef<HTMLSelectElement>(null);
-  const f = l.favorita;
-  if (!f) return null;
-  if (f.etapa_do_dossie) return <><Etapa f={f} /><span className="lic-sub">do dossiê</span></>;
-  const nome = nomeDaLicitacao(l);
-  const gravar = (etapa: string) => void decisoes.mudarEtapa(l, etapa).then(gravou => {
-    if (gravou) setEscolhida(null);
-    // o botao sumiu e o foco ficou sem dono: volta para o controle. Quem ja' foi para outro lugar fica onde esta'
-    if (document.activeElement === document.body) controle.current?.focus();
-  });
+/** As tres formas de ver, nos segmentos: trocar e' navegar (o endereco guarda a vista). */
+function Vistas({ atual, pagina }: { atual: VistaFavoritas; pagina: DaPagina }) {
   return (
-    <span className="lic-etapa">
-      <select ref={controle} className="lic-etapa__escolha" aria-label={`Etapa: ${nome}`} value={escolhida ?? f.etapa}
-        onChange={ev => setEscolhida(ev.target.value)}>
-        {decisoes.etapas.map(e => <option key={e.etapa} value={e.etapa}>{e.rotulo}</option>)}
-      </select>
-      {escolhida !== null && escolhida !== f.etapa && (
-        <button type="button" className="btn btn--pequeno" disabled={decisoes.ocupada} aria-label={`Gravar a etapa: ${nome}`}
-          onClick={() => gravar(escolhida)}>Gravar</button>
-      )}
-      {f.selos.map((s, i) => <Selo key={`${i}-${s}`}>{s}</Selo>)}
-    </span>
+    <Segmentos rotulo="Vista" atual={atual} aoEscolher={v => pagina.ir(v === "lista" ? { tela: "licitacoes-favoritas" } : { tela: "licitacoes-favoritas", vista: v })}
+      opcoes={[
+        { chave: "lista", rotulo: <><IconeKit nome="menu" />Lista</> },
+        { chave: "quadro", rotulo: <><IconeKit nome="grade" />Quadro</> },
+        { chave: "calendario", rotulo: <><IconeKit nome="calendario" />Calendário</> },
+      ]} />
   );
 }
 
-function Tabela({ linhas, legenda, encerradas = false, decisoes }: {
-  linhas: LinhaLicitacao[]; legenda: string; encerradas?: boolean; decisoes: Decisoes | null;
+/** O menu da etapa ("Proposta enviada ▾"): grava na hora; as finais vem sob "Vão para Encerradas". */
+function MenuEtapa({ l, dados, decisoes, aoMudar }: {
+  l: LinhaLicitacao; dados: RespostaFavoritas; decisoes: Decidir; aoMudar: (etapa: string, rotulo: string) => void;
 }) {
+  const f = l.favorita!;
+  const item = (e: { etapa: string; rotulo: string }) => ({ rotulo: e.rotulo, marcado: e.etapa === f.etapa, aoEscolher: () => { if (e.etapa !== f.etapa) aoMudar(e.etapa, e.rotulo); } });
   return (
-    <Rolagem rotulo={legenda}>
-      <table className={`tabela lic-tabela${decisoes ? " lic-tabela--decide" : ""}`}>
-        <caption className="sr-only">{legenda}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Licitação</th><th scope="col">Etapa</th><th scope="col">Prazos</th>
-            <th scope="col" className="col-num">Valor</th><th scope="col">Mudanças</th>
-            {decisoes && <th scope="col">Decisão</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {linhas.map(l => {
-            const f = l.favorita;
-            if (!f) return null;
-            const resto = f.mudancas.length - MUDANCAS_A_VISTA;
+    <MenuSolto nome={`Etapa: ${f.etapa_rotulo}. Mudar a etapa de ${nomeDaLicitacao(l)}`} classe="k-botao k-botao--contorno k-botao--pequeno" titulo="Etapa"
+      gatilho={<><span className="lc-etapa-rotulo">{f.etapa_rotulo}</span><IconeKit nome="baixo" className="k-botao__seta" /></>}
+      desligado={decisoes.ocupada} emCurso={decisoes.emCursoDe(l.id, "etapa")} gerundio="Salvando…"
+      itens={[...dados.etapas.filter(e => !e.final).map(item), { subtitulo: "Vão para Encerradas" }, ...dados.etapas.filter(e => e.final).map(item)]} />
+  );
+}
+
+/** A etapa: o menu para quem decide (sem dossie); senao o selo e, no dossie, de onde ela vem. */
+function Etapa({ l, dados, decisoes, aoMudar, encerrada }: {
+  l: LinhaLicitacao; dados: RespostaFavoritas; decisoes: Decidir | null; aoMudar: (l: LinhaLicitacao, etapa: string, rotulo: string) => void; encerrada?: boolean;
+}) {
+  const f = l.favorita!;
+  return (
+    <div>
+      {decisoes && !f.etapa_do_dossie && !encerrada
+        ? <MenuEtapa l={l} dados={dados} decisoes={decisoes} aoMudar={(e, r) => aoMudar(l, e, r)} />
+        : <><Selo pequeno>{f.etapa_rotulo}</Selo>{f.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}</>}
+      <SelosDoDossie selos={f.selos} />
+    </div>
+  );
+}
+
+function Mudancas({ l, cortado }: { l: LinhaLicitacao; cortado: boolean }) {
+  const f = l.favorita!;
+  if (f.mudancas.length === 0) return <Traco />;
+  const resto = f.mudancas.length - MUDANCAS_A_VISTA;
+  return (
+    <div className="k-pilha k-pilha--1">
+      {f.mudancas.slice(0, MUDANCAS_A_VISTA).map(m => !m.vista && cortado
+        ? <span key={m.chave} className="k-texto k-texto--forte"><span className="lc-ponto" aria-hidden="true" />{m.rotulo} <span className="k-texto-fraco k-num">{fmtDiaNoAno(m.data) ?? m.data}</span><span className="k-so-leitor"> (não vista)</span></span>
+        : <span key={m.chave} className="k-texto k-texto-fraco">{m.rotulo} <span className="k-num">{fmtDiaNoAno(m.data) ?? m.data}</span></span>)}
+      {resto > 0 && <span className="k-texto k-texto--pequeno k-texto-fraco">e mais {resto.toLocaleString("pt-BR")}</span>}
+    </div>
+  );
+}
+
+/** As acoes da favorita no ⋯: Analisar o edital (so' em Acompanhando) e Remover dos favoritos. */
+function itensDaFavorita(l: LinhaLicitacao, encerrada: boolean, analisar: () => void, remover: () => void): ItemMenu[] {
+  const itens: ItemMenu[] = [];
+  if (!encerrada && l.favorita?.etapa === "acompanhando") itens.push({ rotulo: "Analisar o edital", aoEscolher: analisar });
+  itens.push({ rotulo: "Remover dos favoritos…", perigo: true, aoEscolher: remover, separadorAntes: itens.length > 0 });
+  return itens;
+}
+
+function useFavoritas(pagina: DaPagina) {
+  const r = useLicitacoes<RespostaFavoritas>("/api/licitacoes/favoritas");
+  const decisoes = useDecisoes(r.tentar);
+  const { aoLer } = pagina;
+  useEffect(() => { if (r.dados) aoLer(r.dados.leitura, r.dados.decisoes); }, [r.dados, aoLer]);
+  return { ...r, decisoes };
+}
+
+/** A lista e o quadro: os mesmos dados (GET /api/licitacoes/favoritas). */
+function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lista" | "quadro"; busca: Busca }) {
+  const { dados, erro, tentar, decisoes } = useFavoritas(pagina);
+  const [encerradas, setEncerradas] = useState(busca.encerradas === "1");
+  const [analise, setAnalise] = useState<LinhaLicitacao | null>(null);
+  const [remover, setRemover] = useState<LinhaLicitacao | null>(null);
+  const { avisar } = pagina;
+  if (!dados) {
+    return erro
+      ? <Falha variante="corpo" titulo="Não foi possível ler as favoritas." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      : <section className="k-cartao"><Carregando rotulo="Carregando as favoritas…" /></section>;
+  }
+  const pode = dados.pode_decidir ? decisoes : null;
+  const cortado = dados.decisoes === "dashboard";
+  const abertas = dados.favoritas.filter(l => !l.encerrada);
+  const fechadas = dados.favoritas.filter(l => l.encerrada);
+
+  const mudarEtapa = (l: LinhaLicitacao, etapa: string, rotulo: string) => {
+    const antes = l.favorita!;
+    const final = dados.etapas.find(e => e.etapa === etapa)?.final;
+    void decisoes.decidir(l, "etapa", { etapa }).then(r => {
+      if (r === null) return;
+      avisar({
+        texto: etapa === "encerrada" ? <><Forte l={l} /> foi encerrada e passou para a lista de encerradas.</>
+          : <><Forte l={l} /> passou para {rotulo}{final ? " e foi para a lista de encerradas" : ""}.</>,
+        desfazer: desfazerPor(`/api/licitacoes/${l.id}/etapa`, { etapa: antes.etapa }, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou para {antes.etapa_rotulo}.</>),
+      });
+    });
+  };
+  const confirmarRemover = () => {
+    if (!remover) return;
+    const l = remover;
+    void decisoes.decidir(l, "favorita/remover").then(r => {
+      if (r === null) return;
+      setRemover(null);
+      avisar({ texto: <><Forte l={l} /> deixou de ser favorita.{l.recomendada && !l.encerrada ? " Ela voltou para a Triagem." : ""}</> });
+    });
+  };
+  const mais = (l: LinhaLicitacao, enc: boolean) => pode && (
+    <MaisAcoes soIcone rotulo={`Mais ações de ${nomeDaLicitacao(l)}`}
+      itens={itensDaFavorita(l, enc, () => setAnalise(l), () => { decisoes.limparFalha(); setRemover(l); })} />
+  );
+
+  const cabeca = (
+    <div className="k-pilha k-pilha--linha k-pilha--separada">
+      <div className="k-pilha k-pilha--linha k-pilha--2"><h2 className="k-titulo-cartao">Favoritas em aberto</h2><span className="k-contador">{abertas.length}</span></div>
+      <Vistas atual={vista} pagina={pagina} />
+    </div>
+  );
+  const linha = (l: LinhaLicitacao, enc: boolean) => {
+    const f = l.favorita!;
+    return (
+      <tr key={l.chave} className="k-tabela__linha">
+        <th scope="row" className="k-tabela__principal"><CelulaDaLicitacao l={l} /></th>
+        <td data-rotulo="Etapa"><Etapa l={l} dados={dados} decisoes={pode} aoMudar={mudarEtapa} encerrada={enc} /></td>
+        <td data-rotulo="Prazos">{f.prazos.length === 0 ? <Traco /> : (
+          <div className="k-pilha k-pilha--2">{f.prazos.map((p, i) => <Prazo key={`${i}-${p.codigo}-${p.data}`} p={p} link={l.link} corre={!enc} />)}</div>
+        )}</td>
+        <td className="k-tabela__num" data-rotulo="Valor"><Valor l={l} /></td>
+        <td data-rotulo="Mudanças"><Mudancas l={l} cortado={cortado && !enc} /></td>
+        {pode && <td className="k-tabela__acao">{mais(l, enc)}{decisoes.falha?.id === l.id && !remover && <Recado>{decisoes.falha.texto}</Recado>}</td>}
+      </tr>
+    );
+  };
+  const tabela = (linhas: LinhaLicitacao[], enc: boolean, rotulo: string) => (
+    <div className="k-cartao__rolagem">
+      <table className="k-tabela k-tabela--blocos" aria-label={rotulo}>
+        <thead className="k-tabela__cabeca"><tr>
+          <th scope="col">Licitação</th><th scope="col">Etapa</th><th scope="col">Prazos</th><th scope="col" className="k-tabela__num">Valor</th>
+          <th scope="col">Mudanças</th>{pode && <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ações</span></th>}
+        </tr></thead>
+        <tbody>{linhas.map(l => linha(l, enc))}</tbody>
+      </table>
+    </div>
+  );
+  const botaoEncerradas = fechadas.length > 0 && (
+    <div className="k-cartao__pe">
+      <div className="k-pilha k-pilha--linha k-pilha--1">
+        <button type="button" className="k-botao k-botao--texto k-botao--pequeno" aria-expanded={encerradas} onClick={() => setEncerradas(!encerradas)}>
+          <IconeKit nome="baixo" className="k-botao__seta" />Encerradas ({fechadas.length})
+        </button>
+        <span className="k-texto k-texto-fraco">· perdidas, desistidas e encerradas</span>
+      </div>
+    </div>
+  );
+
+  let corpo;
+  if (vista === "quadro") {
+    const colunas = dados.etapas.filter(e => !e.final);
+    corpo = abertas.length === 0 ? (
+      <section className="k-cartao"><Vazio acoes={fechadas.length > 0 ? <button type="button" className="k-botao k-botao--contorno k-botao--pequeno"
+        onClick={() => pagina.ir({ tela: "licitacoes-favoritas" }, { busca: { encerradas: "1" } })}>Encerradas ({fechadas.length})</button> : undefined}>Nenhuma favorita em aberto.</Vazio></section>
+    ) : (
+      <section className="k-pilha k-pilha--3" aria-label="Quadro por etapa">
+        <div className="k-quadro lc-quadro">
+          {colunas.map(e => {
+            const ls = abertas.filter(l => l.favorita?.etapa === e.etapa);
             return (
-              <tr key={l.chave}>
-                <th scope="row" className="lic-c-licitacao"><Licitacao l={l} /></th>
-                <td data-rotulo="Etapa">{decisoes ? <EtapaQueSeDecide l={l} decisoes={decisoes} /> : <Etapa f={f} />}</td>
-                <td data-rotulo="Prazos">
-                  {f.prazos.length === 0 ? <Traco /> : (
-                    <ul className="lic-prazos">
-                      {f.prazos.map((p, i) => <li key={`${i}-${p.codigo}-${p.data}`} className="lic-prazo"><Prazo p={p} corre={!encerradas} /></li>)}
-                    </ul>
-                  )}
-                </td>
-                <td className="col-num lic-c-valor" data-rotulo="Valor"><Valor l={l} /></td>
-                <td data-rotulo="Mudanças">
-                  {f.mudancas.length === 0 ? <Traco /> : (
-                    <ul className="lic-mudancas">
-                      {f.mudancas.slice(0, MUDANCAS_A_VISTA).map((m, i) => <li key={`${m.data}-${i}`}><Mudanca m={m} /></li>)}
-                      {resto > 0 && <li className="lic-fraco">e mais {resto.toLocaleString("pt-BR")}</li>}
-                    </ul>
-                  )}
-                </td>
-                {decisoes && (
-                  <td className="lic-c-decisao">
-                    <div className="lic-acoes">
-                      <button type="button" className="btn btn--pequeno" disabled={decisoes.ocupada}
-                        aria-label={`Tirar a favorita: ${nomeDaLicitacao(l)}`} onClick={() => decisoes.tirar(l)}>Tirar a favorita</button>
-                    </div>
-                    {decisoes.falha?.id === l.id && <Falha className="lic-falha">{decisoes.falha.texto}</Falha>}
-                  </td>
+              <section key={e.etapa} className="k-quadro__coluna" aria-labelledby={`lc-qc-${e.etapa}`}>
+                <div className="k-quadro__cabeca"><h3 className="k-quadro__titulo" id={`lc-qc-${e.etapa}`}>{e.rotulo}</h3><span className="k-contador">{ls.length}</span></div>
+                {ls.length === 0 ? <p className="k-quadro__vazio">—</p> : (
+                  <ul className="k-quadro__cartoes">
+                    {ls.map(l => {
+                      const f = l.favorita!;
+                      const p = f.proximo_prazo;
+                      return (
+                        <li key={l.chave} className="k-cartao">
+                          <div className="k-pilha k-pilha--3">
+                            <div className="k-pilha k-pilha--linha k-pilha--separada k-pilha--2 lc-cartao-cabeca">
+                              {pode && !f.etapa_do_dossie ? <MenuEtapa l={l} dados={dados} decisoes={decisoes} aoMudar={(et, r) => mudarEtapa(l, et, r)} />
+                                : <span><Selo pequeno>{f.etapa_rotulo}</Selo>{f.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}</span>}
+                              {mais(l, false)}
+                            </div>
+                            <div className="k-pilha k-pilha--1"><NomeDaLicitacao l={l} fora /><p className="k-texto k-texto--pequeno">{l.objeto}</p></div>
+                            <SelosDoDossie selos={f.selos} />
+                            {cortado && f.mudancas_novas > 0 && (
+                              <p className="k-texto k-texto--pequeno k-texto--forte"><span className="lc-ponto" aria-hidden="true" />{f.mudancas_novas} {f.mudancas_novas > 1 ? "mudanças novas" : "mudança nova"}</p>
+                            )}
+                            <div className="k-pilha k-pilha--linha k-pilha--separada">
+                              <span className="k-texto k-texto--forte">{l.valor_centavos !== null ? <Moeda centavos={l.valor_centavos} /> : l.valor_rotulo || "—"}</span>
+                              {p ? <span className="k-pilha k-pilha--linha k-pilha--2"><span className="k-texto k-texto--pequeno k-texto-fraco">{p.rotulo} {dataHora(p.data, p.hora)}</span>
+                                <SeloDosDias dias={p.dias_uteis} hoje={p.hoje} situacao={p.situacao} passado={p.passado} /></span>
+                                : <span className="k-texto k-texto--pequeno k-texto-fraco">sem prazo</span>}
+                            </div>
+                            {decisoes.falha?.id === l.id && !remover && <Recado>{decisoes.falha.texto}</Recado>}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
-              </tr>
+              </section>
             );
           })}
-        </tbody>
-      </table>
-    </Rolagem>
-  );
-}
-
-function Lista({ dados, decisoes }: { dados: RespostaFavoritas; decisoes: Decisoes | null }) {
-  const abertas = dados.favoritas.filter(l => !l.encerrada);
-  const encerradas = dados.favoritas.filter(l => l.encerrada);
+        </div>
+        {fechadas.length > 0 && (
+          <p className="k-texto"><button type="button" className="k-link lc-link-botao"
+            onClick={() => pagina.ir({ tela: "licitacoes-favoritas" }, { busca: { encerradas: "1" } })}>Encerradas ({fechadas.length})</button></p>
+        )}
+      </section>
+    );
+  } else {
+    corpo = (
+      <section className="k-cartao k-cartao--sem-recuo" aria-label="Lista das favoritas">
+        {abertas.length === 0
+          ? <Vazio acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => pagina.ir({ tela: "licitacoes" })}>Ver a Triagem</button>}>
+              {fechadas.length === 0 ? "Nenhuma favorita." : "Nenhuma favorita em aberto."}</Vazio>
+          : tabela(abertas, false, "Favoritas em aberto")}
+        {botaoEncerradas}
+        {encerradas && fechadas.length > 0 && tabela(fechadas, true, "Favoritas encerradas")}
+      </section>
+    );
+  }
   return (
     <>
-      {/* o nome da pagina ja' esta' no alto: o painel nao o repete como titulo */}
-      <section className="cartao lic-bloco" aria-label="Favoritas em aberto">
-        {abertas.length === 0
-          ? <div className="vazio vazio--curto"><p>{encerradas.length === 0 ? "Nenhuma favorita." : "Nenhuma favorita em aberto."}</p></div>
-          : <Tabela linhas={abertas} legenda="Favoritas em aberto" decisoes={decisoes} />}
-      </section>
-      {encerradas.length > 0 && (
-        <details className="lic-encerradas">
-          <summary>Encerradas <Contador rotulo={contar(encerradas.length, "favorita encerrada", "favoritas encerradas")}>{encerradas.length.toLocaleString("pt-BR")}</Contador></summary>
-          <section className="cartao lic-bloco" aria-label="Favoritas encerradas">
-            <Tabela linhas={encerradas} legenda="Favoritas encerradas" encerradas decisoes={decisoes} />
-          </section>
-        </details>
+      {erro && <Falha titulo="Não foi possível atualizar as favoritas." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>}
+      {decisoes.falha && !remover && !dados.favoritas.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
+      {cabeca}
+      {corpo}
+      {analise && (
+        <JanelaDaAnalise l={analise} aoFechar={() => setAnalise(null)} aoGravar={tentar}
+          aoDesfazer={async () => { await tentar(); setAnalise(null); avisar({ texto: <>Desfeito: a análise de <Forte l={analise} /> não ficou registrada.</> }); }} />
+      )}
+      {remover && (
+        <JanelaDeRemover l={remover} gravando={decisoes.emCursoDe(remover.id, "favorita/remover")}
+          recusa={decisoes.falha?.id === remover.id ? decisoes.falha.texto : null} aoConfirmar={confirmarRemover}
+          aoFechar={() => { decisoes.limparFalha(); setRemover(null); }} />
       )}
     </>
   );
 }
 
-/** A lista e o quadro: os mesmos dados, uma leitura so' (trocar de uma vista para a outra nao le de novo). */
-function ListaOuQuadro({ vista }: { vista: "lista" | "quadro" }) {
-  const { dados, erro, tentar } = useLicitacoes<RespostaFavoritas>("/api/licitacoes/favoritas");
-  const { ocupada, falha, decidir, limparFalha } = useDecisoes(tentar);
-  const [tirar, setTirar] = useState<LinhaLicitacao | null>(null);
-  if (!dados) return <SemLeitura erro={erro} tentar={() => void tentar()}><AbasDasFavoritas atual={vista} /></SemLeitura>;
+const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
-  const decisoes: Decisoes | null = dados.pode_decidir ? {
-    // a recusa de tirar a favorita aparece dentro da janela, e nao na linha
-    etapas: dados.etapas, ocupada, falha: tirar ? null : falha,
-    mudarEtapa: (l, etapa) => decidir(l, "etapa", { etapa }).then(resposta => resposta !== null),
-    tirar: l => { limparFalha(); setTirar(l); },
-  } : null;
+/** Um prazo no dia: o nome com a hora, o selo dos dias e a licitacao, com o link do edital. */
+function Evento({ p }: { p: PrazoNoCalendario }) {
+  const href = linkExterno(p.licitacao.link);
+  const nome = nomeDaLicitacao(p.licitacao);
   return (
-    <div className="pagina lic">
-      <AbasDasFavoritas atual={vista} />
-      <LeituraDoRadarLinha leitura={dados.leitura} />
-      <FalhaAoAtualizar erro={erro} tentar={() => void tentar()} />
-      <RecusaSemLinha falha={decisoes?.falha ?? null} linhas={dados.favoritas} />
-      {vista === "quadro" ? <LicitacoesQuadro dados={dados} /> : <Lista dados={dados} decisoes={decisoes} />}
-      {tirar && (
-        <JanelaDeTirarAFavorita l={tirar} ocupada={ocupada} falha={falha?.id === tirar.id ? falha.texto : null}
-          aoConfirmar={() => void decidir(tirar, "favorita/remover").then(feito => { if (feito) setTirar(null); })}
-          aoFechar={() => { limparFalha(); setTirar(null); }} />
-      )}
-    </div>
+    <li className="k-calendario__evento">
+      <span className="k-calendario__hora">{p.rotulo}{p.hora ? ` ${p.hora}` : ""}</span>
+      {!p.licitacao.encerrada && <SeloDosDias dias={p.dias_uteis} hoje={p.hoje} situacao={p.situacao} passado={p.passado} />}
+      <span className="k-texto k-texto--pequeno">
+        {href ? <a className="k-link" href={href} target="_blank" rel="noopener noreferrer" title={p.licitacao.objeto}>{nome} ↗</a> : nome}
+      </span>
+    </li>
   );
 }
 
-export default function LicitacoesFavoritas({ vista = "lista", busca = {} }: { vista?: VistaFavoritas; busca?: Busca }) {
-  return vista === "calendario" ? <LicitacoesCalendario busca={busca} /> : <ListaOuQuadro vista={vista} />;
+function Dia({ d, coluna }: { d: DiaDoCalendario; coluna: number }) {
+  const n = Number(d.data.slice(8));
+  return (
+    <li className={`k-calendario__dia${d.do_mes ? "" : " k-calendario__dia--fora"}`} aria-current={d.hoje ? "date" : undefined}>
+      <span className="k-calendario__numero" aria-label={d.hoje ? "hoje" : undefined}>{n}</span>
+      <span className="k-calendario__data">{d.hoje ? "hoje, " : ""}{DIAS[coluna]}, {fmtDiaNoAno(d.data) ?? d.data}</span>
+      {d.do_mes && d.prazos.length > 0 && <ul className="k-calendario__eventos">{d.prazos.map((p, i) => <Evento key={`${i}-${p.licitacao.chave}-${p.codigo}`} p={p} />)}</ul>}
+    </li>
+  );
+}
+
+/** O calendario dos prazos das favoritas em aberto (GET /api/licitacoes/calendario?mes=), um mes por vez. */
+function Calendario({ pagina, busca }: { pagina: DaPagina; busca: Busca }) {
+  const mes = mesDaBusca(busca);
+  const { dados, erro, tentar } = useLicitacoes<RespostaCalendario>(`/api/licitacoes/calendario${mes ? `?mes=${mes}` : ""}`);
+  const { aoLer } = pagina;
+  useEffect(() => { if (dados) aoLer(dados.leitura, dados.decisoes); }, [dados, aoLer]);
+  const cabeca = (
+    <div className="k-pilha k-pilha--linha k-pilha--separada">
+      <h2 className="k-titulo-cartao">Favoritas em aberto</h2>
+      <Vistas atual="calendario" pagina={pagina} />
+    </div>
+  );
+  if (!dados) {
+    return <>{cabeca}{erro
+      ? <Falha variante="corpo" titulo="Não foi possível ler o calendário." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      : <section className="k-cartao"><Carregando rotulo="Carregando o calendário…" /></section>}</>;
+  }
+  const ir = (m?: string) => pagina.ir({ tela: "licitacoes-favoritas", vista: "calendario" }, { busca: m ? { mes: m } : {} });
+  const titulo = `${fmtMesExtenso(dados.mes)} de ${dados.mes.slice(0, 4)}`;
+  const nome = titulo.charAt(0).toUpperCase() + titulo.slice(1);
+  return (
+    <>
+      {cabeca}
+      <section className="k-cartao" aria-label="Calendário dos prazos">
+        <div className="k-cartao__cabeca">
+          <div className="k-periodo k-periodo--titulo" role="group" aria-label="Mês">
+            <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-periodo__passo" aria-label="Mês anterior" onClick={() => ir(dados.anterior)}>
+              <IconeKit nome="esquerda" /></button>
+            <h2 className="k-titulo-cartao k-periodo__valor" aria-live="polite">{nome}</h2>
+            <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-periodo__passo" aria-label="Próximo mês" onClick={() => ir(dados.proximo)}>
+              <IconeKit nome="direita" /></button>
+          </div>
+          {!dados.mes_atual && <div className="k-cartao__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => ir()}>Mês atual</button></div>}
+        </div>
+        {dados.prazos === 0 ? <Vazio>Nenhum prazo das favoritas em {titulo}.</Vazio> : (
+          <div className="k-calendario">
+            <div className="k-periodo__semana" aria-hidden="true">{["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"].map(x => <span key={x}>{x}</span>)}</div>
+            <ol className="k-calendario__dias">{dados.semanas.flatMap(s => s.map((d, i) => <Dia key={d.data} d={d} coluna={i} />))}</ol>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+export default function LicitacoesFavoritas({ pagina, vista, busca }: { pagina: DaPagina; vista: VistaFavoritas; busca: Busca }) {
+  return vista === "calendario" ? <Calendario pagina={pagina} busca={busca} /> : <ListaOuQuadro pagina={pagina} vista={vista} busca={busca} />;
 }

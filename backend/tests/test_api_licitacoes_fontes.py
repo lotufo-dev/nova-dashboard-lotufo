@@ -286,3 +286,12 @@ def test_o_alerta_lista_so_o_que_nao_esta_nas_listas_da_triagem(client, com_toke
 
 def _id(n):
     return _linhas("SELECT id FROM lic_certames WHERE chave=?", _chave(n))[0]["id"]
+
+
+def test_o_quadro_de_resultados_leva_o_periodo_quando_o_radar_manda(admin):
+    """Decisao 10 do dono (03/12/2026): Resultados escreve o periodo acima dos numeros, so' quando o radar o manda."""
+    com = {**RESULTADOS, "periodo": {"de": "2025-12-03", "ate": "2026-12-02"}}
+    assert _fechar(admin, resultados=com).status_code == 200
+    assert admin.get("/api/licitacoes/resultados").json()["resultados"]["periodo"] == {"de": "2025-12-03", "ate": "2026-12-02"}
+    assert _fechar(admin, lido_em=LIDO_2, resultados=RESULTADOS).status_code == 200
+    assert admin.get("/api/licitacoes/resultados").json()["resultados"]["periodo"] is None

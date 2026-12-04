@@ -19,11 +19,7 @@ import { useVistaPublicada } from "./nomesDoCaminho";
 import { pode } from "./permissoes";
 import ProcessoPagina from "./ProcessoPagina";
 import SigaPagina from "./SigaPagina";
-import LicitacoesFavoritas from "./LicitacoesFavoritas";
-import LicitacoesFontes from "./LicitacoesFontes";
-import LicitacoesResultados from "./LicitacoesResultados";
-import LicitacoesTodas from "./LicitacoesTodas";
-import LicitacoesTriagem from "./LicitacoesTriagem";
+import Licitacoes from "./Licitacoes";
 import AncorasDocusign from "./AncorasDocusign";
 import AvisosPagina from "./AvisosPagina";
 import { Link } from "./Link";
@@ -120,6 +116,10 @@ export default function App() {
       const destino: Rota = rota.tela === "contratante" ? { tela: "financeiro" }
         : rota.tela === "financeiro" && !rota.aba && busca.aba === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : rota;
       substituir(destino, { busca: nova });
+    } else if (rota.tela === "licitacoes-fontes") {
+      // as Fontes de antes (docs/adr/0030): o estado de cada fonte mora no Monitoramento (o cartao do radar), e os
+      // alertas e a conferencia, na Triagem
+      substituir(usuario.perfil === "admin" ? { tela: "admin", aba: "monitoramento" } : { tela: "licitacoes" });
     } else if (rota.tela === "contratante") {
       // A lista de Obras no kit (prototipo aprovado de 03/12/2026) tomou o lugar da pagina do contratante: o endereco de
       // antes, de qualquer aba, abre a lista no chip dele. O grupo do contratante leva a Medicoes, Em aberto e Processos
@@ -218,6 +218,17 @@ export default function App() {
   // O SIGA e a pagina do processo (04/12/2026), de quem tem `ver_siga`; a diretoria le sem botao de escrita: o servidor
   // nega a ela toda rota que grava (#829).
   const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
+  // Licitacoes (prototipo aprovado de 03/12/2026, docs/adr/0030): quatro abas, de quem tem `ver_licitacoes`
+  const licitacoes = (rota.tela === "licitacoes" || rota.tela === "licitacoes-favoritas" || rota.tela === "licitacoes-todas"
+    || rota.tela === "licitacoes-resultados") && pode(usuario, "ver_licitacoes");
+  if (licitacoes) {
+    return moldura(
+      <Licitacoes aba={rota.tela === "licitacoes-favoritas" ? "favoritas" : rota.tela === "licitacoes-todas" ? "todas"
+        : rota.tela === "licitacoes-resultados" ? "resultados" : "triagem"}
+        vistaFavoritas={rota.tela === "licitacoes-favoritas" ? rota.vista : undefined}
+        vistaTodas={rota.tela === "licitacoes-todas" ? rota.vista : undefined} busca={busca} ir={ir} usuario={usuario} />,
+    );
+  }
   // Minha conta (04/12/2026, prototipo aprovado): de todos os perfis, pelo menu do avatar, com o "Voltar para…" da origem
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
     || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || rota.tela === "documentos"
@@ -266,14 +277,6 @@ export default function App() {
         )}
       </div>
       <div className="ta-legado">
-          {/* Licitacoes (#908 e fatia 2 da #906), de quem tem `ver_licitacoes`: a Triagem e as tres vistas das Favoritas */}
-          {rota.tela === "licitacoes" && pode(usuario, "ver_licitacoes") && <LicitacoesTriagem />}
-          {rota.tela === "licitacoes-favoritas" && pode(usuario, "ver_licitacoes") && <LicitacoesFavoritas vista={rota.vista} busca={busca} />}
-          {/* Todas e Grande vulto (fatia 3 da #906): a busca e os filtros vem do endereco */}
-          {rota.tela === "licitacoes-todas" && pode(usuario, "ver_licitacoes") && <LicitacoesTodas vista={rota.vista ?? "novas"} busca={busca} />}
-          {/* Resultados e Fontes (fatia 4 da #906) */}
-          {rota.tela === "licitacoes-resultados" && pode(usuario, "ver_licitacoes") && <LicitacoesResultados />}
-          {rota.tela === "licitacoes-fontes" && pode(usuario, "ver_licitacoes") && <LicitacoesFontes />}
           {rota.tela === "ancoras-docusign" && usuario.perfil !== "diretoria" && <div className="pagina"><AncorasDocusign /></div>}
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}

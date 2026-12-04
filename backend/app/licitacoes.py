@@ -502,7 +502,9 @@ def triagem(conn) -> dict:
             if l["orgao_de_interesse"]:
                 por_orgao[l["grupo_orgao"]] = por_orgao.get(l["grupo_orgao"], 0) + 1
         return {"leitura": leitura(conn), "decisoes": lado,
-                "contagens": {"recomendadas": len(recomendadas), "favoritas": len(favs), "novas": len(novas),
+                # "Favoritas em aberto" (o numero do alto no kit): a encerrada (etapa final, sessao passada) nao conta
+                "contagens": {"recomendadas": len(recomendadas), "favoritas": sum(1 for l in favs if not l["encerrada"]),
+                              "novas": len(novas),
                               "novas_desde": _novas_desde(conn, novas),
                               "por_orgao": [{"orgao": o, "novas": n} for o, n in sorted(por_orgao.items())]},
                 "favoritas": atencao, "recomendadas": recomendadas}

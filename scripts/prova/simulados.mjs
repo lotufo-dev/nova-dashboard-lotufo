@@ -1264,7 +1264,8 @@ const licLeitura = ({ atrasada = false, problemas = 2 } = {}) => ({
 // sem ele, as decisoes ainda sao espelho do radar, como no banco da prova. As etapas e os motivos vem do servidor.
 const licPoder = decide => ({ decisoes: decide ? "dashboard" : "radar", pode_decidir: decide });
 const LIC_ETAPAS = [["acompanhando", "Acompanhando"], ["em_analise", "Em análise"], ["proposta_enviada", "Proposta enviada"],
-  ["vencida", "Vencida"], ["perdida", "Perdida"], ["desistida", "Desistida"], ["encerrada", "Encerrada"]].map(([etapa, rotulo]) => ({ etapa, rotulo }));
+  ["vencida", "Ganha"], ["perdida", "Perdida"], ["desistida", "Desistida"], ["encerrada", "Encerrada"]]
+  .map(([etapa, rotulo]) => ({ etapa, rotulo, final: ["perdida", "desistida", "encerrada"].includes(etapa) }));
 const LIC_ETAPAS_FINAIS = ["perdida", "desistida"];
 const LIC_MOTIVOS = [["tipo de obra", "Tipo de obra"], ["local", "Local"], ["valor", "Valor"], ["órgão", "Órgão"], ["outro", "Outro"]]
   .map(([motivo, rotulo]) => ({ motivo, rotulo }));
@@ -1316,10 +1317,12 @@ export const licitacoesCalendario = ({ vazio = false } = {}) => () => {
     prazos: Object.values(porDia).flat().length, semanas };
 };
 
-/** POST /api/licitacoes/{id}/analise: o comando que o servidor devolve; `semLink`: sem o link do edital, com o aviso. */
-export const licitacaoAnalisada = ({ semLink = false } = {}) => ({
-  id: 31, favoritou: true, comando: semLink ? "/analisar-edital" : "/analisar-edital https://exemplo.com.br/editais/31",
+/** GET /api/licitacoes/{id}/analise/comando: o comando, sem gravar nada; `semLink`: sem o link do edital, com o aviso. */
+const licComando = semLink => ({ comando: semLink ? "/analisar-edital" : "/analisar-edital https://exemplo.com.br/editais/31",
   aviso: semLink ? "Esta licitação não tem link de edital: baixe o edital e passe o arquivo ao comando" : null });
+export const comandoDaAnalise = ({ semLink = false } = {}) => ({ id: 31, ...licComando(semLink), sessao: null });
+/** POST /api/licitacoes/{id}/analise: grava e devolve o que valia antes, para o Desfazer. */
+export const licitacaoAnalisada = ({ semLink = false } = {}) => ({ id: 31, favoritou: true, etapa_antes: null, ...licComando(semLink) });
 
 // ---- Todas e Grande vulto (fatia 3 da #906): a lista inteira, com busca, filtros e ordem. As linhas sao as mesmas da
 // Triagem e das Favoritas, com a decisao em vigor (favorita, descartada ou nenhuma); duas descartadas, para a pagina
@@ -1395,21 +1398,23 @@ const licPar = (id, a, b, motivo) => ({ id, par: `p-${a.id}-${b.id}`, motivo, a,
  *  `atrasada`: o radar nao le ha' dias. */
 export const licitacoesFontes = ({ vazia = false, decide = false, atrasada = false } = {}) => () => {
   if (vazia) return { leitura: licLeitura({ problemas: 0 }), ...licPoder(decide), fontes: [], alertas: [], pares: [], conferidos: [],
-    respostas: [{ resposta: "mesmo", rotulo: "É o mesmo" }, { resposta: "outro", rotulo: "É outro" }] };
+    respostas: [{ resposta: "mesmo", rotulo: "Mesmo registro" }, { resposta: "outro", rotulo: "Registro diferente" }] };
   const [r31, r32, r33] = licRecomendadas();
   const gv = licGrandeVulto();
   return {
     leitura: licLeitura({ problemas: 1, atrasada }), ...licPoder(decide),
     fontes: LIC_FONTES,
-    alertas: [{ regra: "interesse", nome: "Órgãos de interesse", linhas: [r31, r33] }, { regra: "grande-vulto", nome: "Grande vulto", linhas: gv },
-      { regra: "hospital", nome: "Hospitais", linhas: [] }],
-    respostas: [{ resposta: "mesmo", rotulo: "É o mesmo" }, { resposta: "outro", rotulo: "É outro" }],
+    // `chaves`: todas as que a regra pegou (o selo na linha); `linhas`: a sobra, sem favorita, descarte nem recomendada aberta
+    alertas: [{ regra: "interesse", nome: "Órgãos de interesse", chaves: [r31.chave, r33.chave], linhas: [] },
+      { regra: "grande-vulto", nome: "Grande vulto", chaves: gv.map(l => l.chave), linhas: gv },
+      { regra: "hospital", nome: "Hospitais", chaves: [], linhas: [] }],
+    respostas: [{ resposta: "mesmo", rotulo: "Mesmo registro" }, { resposta: "outro", rotulo: "Registro diferente" }],
     pares: [licPar(1, r31, licitacao(61, { ...SEOBRAS, edital: "Concorrência 31/2026", objeto: "Pavimentação de rodovia estadual com obras de arte correntes",
       tipo_obra: "Rodovia", valor_centavos: 12340000000, data_sessao: licDia(4), dias_uteis: 3, prazo: "critico", fontes: ["Agregador"] }),
       "mesmo objeto, mesmo valor e mesma data de sessão, números de edital diferentes"),
       licPar(2, r32, licitacao(62, { objeto: "Construção de hospital municipal", valor_centavos: 8700000000 }), "mesmo órgão e objeto parecido")],
     conferidos: [{ ...licPar(3, r33, licitacao(63, { ...DER, objeto: "Recuperação de pontes de madeira, lote 2", valor_centavos: null,
-      valor_rotulo: "sigiloso" }), "mesmo órgão e mesmo objeto"), resposta: "outro", resposta_rotulo: "É outro", quem: "Administração de prova",
+      valor_rotulo: "sigiloso" }), "mesmo órgão e mesmo objeto"), resposta: "outro", resposta_rotulo: "Registro diferente", quem: "Administração de prova",
       quando: `${licDia(0)}T12:30:00+00:00` }],
   };
 };

@@ -257,6 +257,11 @@ class DescontoIn(BaseModel):
     vencemos: bool = False
 
 
+class PeriodoIn(BaseModel):
+    de: Data
+    ate: Data
+
+
 class ResultadosIn(BaseModel):
     """O quadro que o radar calcula dos dossies: o funil, participadas e vencidas por tipo de obra e por modalidade,
     as perdas com o motivo e os descontos. A dashboard guarda o ultimo e mostra."""
@@ -265,6 +270,8 @@ class ResultadosIn(BaseModel):
     por_modalidade: list[GrupoIn] = Field(default_factory=list, max_length=60)
     perdas: list[PerdaIn] = Field(default_factory=list, max_length=500)
     descontos: list[DescontoIn] = Field(default_factory=list, max_length=500)
+    # o periodo que o quadro cobre (decisao 10 do dono, 03/12/2026: os ultimos 12 meses); sem ele, a tela nao o escreve
+    periodo: PeriodoIn | None = None
 
 
 class LeituraIn(BaseModel):

@@ -216,7 +216,7 @@ def test_favorita_com_dossie_tem_a_etapa_os_prazos_e_as_mudancas(client, com_tok
 
     # a Triagem mostra so' a que tem prazo chegando ou mudanca recente, e a mesma linha das Favoritas
     t = client.get("/api/licitacoes/triagem").json()
-    assert t["favoritas"] == [a] and t["recomendadas"] == [] and t["contagens"]["favoritas"] == 3
+    assert t["favoritas"] == [a] and t["recomendadas"] == [] and t["contagens"]["favoritas"] == 2   # a encerrada nao conta nas em aberto
 
 
 def test_favorita_longe_do_prazo_entra_na_triagem_so_com_mudanca_recente(client, com_token):

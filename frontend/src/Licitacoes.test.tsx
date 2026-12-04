@@ -1,0 +1,138 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Licitacoes, { type AbaLicitacoes } from "./Licitacoes";
+import type { RespostaFavoritas, RespostaFontes, RespostaResultados, RespostaTodas, RespostaTriagem } from "./licitacoes";
+import { ETAPAS, favorita, HOJE_DO_TESTE, leitura, linha, MOTIVOS, recomendada } from "./licitacoesTeste";
+import type { Usuario } from "./Login";
+import type { Busca } from "./rota";
+
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+
+// A página de Licitações no kit (docs/adr/0030), com licitações inventadas (licitacoesTeste.ts). 24/11/2026, 11h em Cuiabá.
+const ADMIN = { id: 1, nome: "Administração de Exemplo", email: "exemplo@exemplo.invalid", perfil: "admin",
+  permissoes: ["administrar", "ver_licitacoes"], csrf: "x" } as unknown as Usuario;
+const PODER = { decisoes: "dashboard" as const, pode_decidir: true };
+
+const triagem = (extra: Partial<RespostaTriagem> = {}): RespostaTriagem => ({ ...PODER, leitura: leitura(),
+  contagens: { recomendadas: 0, favoritas: 0, novas: 0, novas_desde: null, por_orgao: [] },
+  favoritas: [], recomendadas: [], motivos_descarte: MOTIVOS, ...extra });
+const fontes = (extra: Partial<RespostaFontes> = {}): RespostaFontes => ({ ...PODER, leitura: leitura(), fontes: [], alertas: [],
+  respostas: [], pares: [], conferidos: [], ...extra });
+const favoritas = (extra: Partial<RespostaFavoritas> = {}): RespostaFavoritas => ({ ...PODER, leitura: leitura(), etapas: ETAPAS, favoritas: [], ...extra });
+
+const REC = linha(1, { sigla_orgao: "SEOBRAS-EX", recomendada: recomendada(9) });
+const FAV = linha(2, { favorita: favorita({ etapa: "acompanhando", etapa_rotulo: "Acompanhando" }) });
+
+/** O servidor de mentira: GET pelo caminho; POST devolve {} e fica anotado. */
+function servir(rotas: Record<string, unknown>) {
+  api.mockImplementation(async (caminho: string, init?: RequestInit) => {
+    if (init?.method === "POST") return caminho.endsWith("/analise") ? { id: 1, favoritou: true, etapa_antes: null, comando: "/analisar x", aviso: null } : {};
+    for (const [prefixo, r] of Object.entries(rotas)) if (caminho.startsWith(prefixo)) return r;
+    if (caminho === "/api/licitacoes/resumo") return { leitura: leitura(), recomendadas: 0, favoritas: 0 };
+    throw new Error(`rota não servida: ${caminho}`);
+  });
+}
+const posts = () => api.mock.calls.filter(c => c[1]?.method === "POST").map(c => [c[0], c[1].body]);
+const mostrar = (aba: AbaLicitacoes, extra: { busca?: Busca; vistaFavoritas?: "lista" | "quadro" | "calendario" } = {}) => {
+  const ir = vi.fn();
+  render(<Licitacoes aba={aba} busca={extra.busca ?? {}} vistaFavoritas={extra.vistaFavoritas} ir={ir} usuario={ADMIN} />);
+  return ir;
+};
+const faixa = () => document.querySelector<HTMLElement>(".lc-faixa")!;
+
+describe("Licitações no kit (ADR 0030)", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(HOJE_DO_TESTE); });
+  afterEach(() => { cleanup(); api.mockReset(); vi.useRealTimers(); });
+
+  it("a Triagem: favoritar grava na hora e a faixa oferece Desfazer, que remove a favorita", async () => {
+    servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }),
+      "/api/licitacoes/fontes": fontes() });
+    mostrar("triagem");
+
+    const alvo = await screen.findByRole("button", { name: "Favoritar: SEOBRAS-EX · CE 001/2026" });
+    await act(async () => { fireEvent.click(alvo); });
+    expect(posts()).toEqual([["/api/licitacoes/1/favorita", "{}"]]);
+    await waitFor(() => expect(within(faixa()).getByText(/agora é favorita\./)).toBeTruthy());
+    await act(async () => { fireEvent.click(within(faixa()).getByRole("button", { name: "Desfazer" })); });
+    await waitFor(() => expect(posts()).toContainEqual(["/api/licitacoes/1/favorita/remover", "{}"]));
+    expect(await within(faixa()).findByText(/voltou a ficar sem decisão\./)).toBeTruthy();
+  });
+
+  it("a Triagem: o descarte por Outro leva o texto curto, e a faixa leva às descartadas em Todas", async () => {
+    servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }), "/api/licitacoes/fontes": fontes() });
+    const ir = mostrar("triagem");
+    fireEvent.click(await screen.findByRole("button", { name: "Descartar: SEOBRAS-EX · CE 001/2026" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Outro…" }));
+    fireEvent.change(screen.getByLabelText(/Qual é o motivo\?/), { target: { value: "  fora da região  " } });
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Descartar" })); });
+    expect(posts()).toEqual([["/api/licitacoes/1/descarte", JSON.stringify({ motivo: "outro", texto: "fora da região" })]]);
+    expect(await within(faixa()).findByText(/descartada \(Outro: fora da região\)\./)).toBeTruthy();
+    fireEvent.click(within(faixa()).getByRole("link", { name: "Ver as descartadas em Todas" }));
+    expect(ir).toHaveBeenCalledWith({ tela: "licitacoes-todas" }, { busca: { decisao: "descartada" } });
+  });
+
+  it("a Triagem: os alertas mostram só a sobra, e a linha pega por uma regra ganha o selo dela", async () => {
+    const SOBRA = linha(3, { objeto: "Objeto da sobra" });
+    servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }),
+      "/api/licitacoes/fontes": fontes({ alertas: [{ nome: "Rodovias", chaves: [REC.chave, SOBRA.chave], linhas: [SOBRA] } as unknown as RespostaFontes["alertas"][number]] }) });
+    mostrar("triagem");
+    const alertas = await screen.findByRole("region", { name: /Alertas do dia/ });
+    expect(within(alertas).getByText("Objeto da sobra")).toBeTruthy();
+    expect(within(alertas).queryByText(REC.objeto)).toBeNull();
+    const recs = screen.getByRole("region", { name: /Recomendadas a decidir/ });
+    expect(within(recs).getByText("Rodovias")).toBeTruthy();
+  });
+
+  it("Analisar o edital: abrir só lê o comando; copiar grava a análise, e o Desfazer devolve o que valia antes", async () => {
+    servir({ "/api/licitacoes/triagem": triagem({ recomendadas: [REC] }), "/api/licitacoes/fontes": fontes(),
+      "/api/licitacoes/1/analise/comando": { id: 1, comando: "/analisar SEOBRAS-EX CE 001/2026", aviso: null, sessao: null } });
+    mostrar("triagem");
+    fireEvent.click(await screen.findByRole("button", { name: "Analisar o edital: SEOBRAS-EX · CE 001/2026" }));
+    const janela = await screen.findByRole("dialog", { name: "Analisar o edital" });
+    expect(await within(janela).findByDisplayValue("/analisar SEOBRAS-EX CE 001/2026")).toBeTruthy();
+    expect(posts()).toEqual([]);
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Copiar e pôr em análise" })); });
+    expect(posts()).toEqual([["/api/licitacoes/1/analise", "{}"]]);
+    expect(await within(janela).findByText("A licitação agora é favorita, na etapa Em análise.")).toBeTruthy();
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Desfazer" })); });
+    expect(posts()).toContainEqual(["/api/licitacoes/1/analise/desfazer", JSON.stringify({ favoritou: true, etapa_antes: null })]);
+  });
+
+  it("as Favoritas: a etapa grava na hora e o Desfazer volta à etapa de antes", async () => {
+    servir({ "/api/licitacoes/favoritas": favoritas({ favoritas: [FAV] }) });
+    mostrar("favoritas");
+    fireEvent.click(await screen.findByRole("button", { name: "Etapa: Acompanhando. Mudar a etapa de PME · CE 002/2026" }));
+    expect(screen.getAllByRole("menuitemradio").map(i => i.textContent)).toEqual(ETAPAS.map(e => e.rotulo));
+    await act(async () => { fireEvent.click(screen.getByRole("menuitemradio", { name: "Proposta enviada" })); });
+    expect(posts()).toEqual([["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "proposta_enviada" })]]);
+    const desfazer = await within(faixa()).findByRole("button", { name: "Desfazer" });
+    await act(async () => { fireEvent.click(desfazer); });
+    await waitFor(() => expect(posts()).toContainEqual(["/api/licitacoes/2/etapa", JSON.stringify({ etapa: "acompanhando" })]));
+  });
+
+  it("Todas: os filtros com vários valores vão juntos no pedido, e cada valor vira uma ficha", async () => {
+    const todas: RespostaTodas = { ...PODER, leitura: leitura(), vista: "novas", total: 10, ordem: "padrao", ordens: [],
+      filtros: [{ filtro: "tipo", rotulo: "Tipo de obra", escolhido: ["Rodovia", "Ponte"], opcoes: [{ valor: "Rodovia", rotulo: "Rodovia", n: 3 }, { valor: "Ponte", rotulo: "Ponte", n: 2 }] }],
+      linhas: [{ ...linha(4), descarte: null }] } as unknown as RespostaTodas;
+    servir({ "/api/licitacoes/todas": todas });
+    mostrar("todas", { busca: { tipo: "Rodovia|Ponte", desde: "2026-11-20" } });
+    expect(await screen.findByText("Objeto inventado 4")).toBeTruthy();
+    const pedido = String(api.mock.calls.find(c => String(c[0]).startsWith("/api/licitacoes/todas"))![0]);
+    const q = new URLSearchParams(pedido.split("?")[1]);
+    expect(q.get("tipo")).toBe("Rodovia|Ponte");
+    expect(q.get("desde")).toBe("2026-11-20");
+    expect(screen.getByText("Só as novas desde")).toBeTruthy();
+    expect(screen.getAllByText(/^(Rodovia|Ponte)$/).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("Resultados: o funil diz Ganhas no lugar de Vencidas", async () => {
+    const res: RespostaResultados = { leitura: leitura(), lido_em: "2026-11-24T13:05:00+00:00", resultados: {
+      periodo: null, funil: [{ rotulo: "Participadas", n: 10 }, { rotulo: "Vencidas", n: 3 }], por_tipo: [], por_modalidade: [], perdas: [], descontos: [] } };
+    servir({ "/api/licitacoes/resultados": res });
+    mostrar("resultados");
+    const funil = await screen.findByRole("region", { name: "Funil das licitações" });
+    expect(within(funil).getByText("Ganhas")).toBeTruthy();
+    expect(within(funil).queryByText("Vencidas")).toBeNull();
+  });
+});

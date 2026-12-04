@@ -616,135 +616,102 @@ export const TELAS = [
   { rota: "medicao", id: "medicao-841-protocolo-novo", caminho: MEDICAO, perfis: TODOS, espera: PASSOS_MED,
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComProtocoloNovo }] },
 
-  // ---- Licitacoes (#908): a Triagem e as Favoritas, so' leitura, de quem tem `ver_licitacoes` (so' o
-  // administrador, decisao do dono de 24/11/2026). Com o servidor de verdade o banco da prova nunca recebeu leitura do radar: a pagina abre com o aviso
-  // "O radar ainda não entregou leitura" e as listas vazias. Simulados (ver simulados.mjs): com dados, com a leitura em
-  // dia e nada a mostrar, com a leitura atrasada e com a falha de leitura; nas Favoritas, tambem as encerradas abertas.
-  // A engenharia e a diretoria nao tem a area: o endereco aberto a' mao cai na entrada do perfil.
-  { rota: "licitacoes", id: "licitacoes", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lic .lic-leitura .aviso" },
-  { rota: "licitacoes", id: "licitacoes-dados", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lic .lic-tabela--nota",
-    simular: comTriagem() },
-  { rota: "licitacoes", id: "licitacoes-vazia", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lic .lic-lido",
-    simular: comTriagem({ vazia: true }) },
-  { rota: "licitacoes", id: "licitacoes-atrasada", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lic .lic-leitura .aviso",
-    simular: comTriagem({ atrasada: true }) },
+  // ---- Licitacoes no kit (prototipo aprovado de 03/12/2026, docs/adr/0030): uma pagina, quatro abas (Triagem,
+  // Favoritas, Todas, Resultados), de quem tem `ver_licitacoes` (so' o administrador, decisao do dono de 24/11/2026).
+  // Com o servidor de verdade o banco da prova nunca recebeu leitura do radar: as quatro abas abrem com o aviso "fica
+  // disponível após a primeira leitura". Simulados (simulados.mjs): com dados antes e depois do corte, vazia, com a
+  // leitura atrasada e com a falha de leitura; o Descartar com o "Outro…", a janela do comando (antes e depois de
+  // copiar), o menu da etapa, as Encerradas abertas, o quadro e o calendario. O endereco antigo das Fontes leva ao
+  // Monitoramento. A engenharia e a diretoria nao tem a area: o endereco aberto a' mao cai na entrada do perfil.
+  { rota: "licitacoes", id: "licitacoes", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lc-pagina > .k-aviso--info[role=status]" },
+  { rota: "licitacoes", id: "licitacoes-dados", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: "#lc-recomendadas tbody tr",
+    simular: [...comTriagem(), ...comFontes()] },
+  { rota: "licitacoes", id: "licitacoes-decidir", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: "#lc-recomendadas .k-tabela__acoes .k-botao--cheio",
+    simular: [...comTriagem({ decide: true }), ...comFontes({ decide: true })] },
+  { rota: "licitacoes", id: "licitacoes-vazia", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lc-pagina .k-vazio",
+    simular: [...comTriagem({ vazia: true }), ...comFontes({ vazia: true })] },
+  { rota: "licitacoes", id: "licitacoes-atrasada", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lc-pagina .k-aviso--alerta",
+    simular: [...comTriagem({ atrasada: true }), ...comFontes({ atrasada: true })] },
   { rota: "licitacoes", id: "licitacoes-erro", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/licitacoes\/triagem$/) },
+  { rota: "licitacoes", id: "licitacoes-descartar", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: "#lc-recomendadas .k-tabela__acoes",
+    espera: ".lc-solta:not([hidden]) [role=menuitem]", simular: [...comTriagem({ decide: true }), ...comFontes({ decide: true })],
+    passos: [{ clicar: '#lc-recomendadas button[aria-haspopup=menu] >> nth=0' }] },
+  { rota: "licitacoes", id: "licitacoes-descartar-outro", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: "#lc-recomendadas .k-tabela__acoes",
+    espera: ".lc-solta[role=dialog] .lc-outro input", simular: [...comTriagem({ decide: true }), ...comFontes({ decide: true })],
+    passos: [{ clicar: '#lc-recomendadas button[aria-haspopup=menu] >> nth=0' }, { clicar: '.lc-solta:not([hidden]) [role=menuitem]:has-text("Outro")' }] },
+  { rota: "licitacoes", id: "licitacoes-analisar", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: "#lc-recomendadas .k-tabela__acoes",
+    espera: "dialog[open] .lc-comando", simular: [...comTriagem({ decide: true }), ...comFontes({ decide: true }), comComando()],
+    passos: [{ clicar: '#lc-recomendadas button:has-text("Analisar o edital") >> nth=0' }] },
+  { rota: "licitacoes", id: "licitacoes-analisar-sem-link", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: "#lc-recomendadas .k-tabela__acoes",
+    espera: "dialog[open] .k-aviso--alerta", simular: [...comTriagem({ decide: true }), ...comFontes({ decide: true }), comComando({ semLink: true })],
+    passos: [{ clicar: '#lc-recomendadas button:has-text("Analisar o edital") >> nth=0' }] },
+  // o Copiar da janela, como na producao (http): grava a analise e diz se copiou do campo de dentro da janela
+  { rota: "licitacoes", id: "licitacoes-analisar-copiado", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: "#lc-recomendadas .k-tabela__acoes",
+    espera: 'dialog[open] .k-aviso--bom', simular: [...comTriagem({ decide: true }), ...comFontes({ decide: true }), comComando(), comAnalise()],
+    emHttp: true, passos: [{ clicar: '#lc-recomendadas button:has-text("Analisar o edital") >> nth=0' }, { clicar: 'dialog[open] button:has-text("Copiar e pôr em análise")' }] },
   { rota: "licitacoes", id: "licitacoes-sem-permissao", caminho: "/licitacoes", destino: "/inicio", perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-leitura .aviso" },
+    espera: ".lc-pagina > .k-aviso--info[role=status]" },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-dados", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-tabela .lic-prazos", simular: comFavoritas() },
-  { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-encerradas", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    antes: ".lic .lic-tabela", espera: ".lic-encerradas[open] table", simular: comFavoritas(), passos: [{ clicar: ".lic-encerradas > summary" }] },
+    espera: "section[aria-label='Lista das favoritas'] tbody tr", simular: comFavoritas() },
+  { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-etapa", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
+    antes: "section[aria-label='Lista das favoritas'] button[aria-haspopup=menu]", espera: ".lc-solta:not([hidden]) [role=menuitemradio]",
+    simular: comFavoritas({ decide: true }), passos: [{ clicar: "section[aria-label='Lista das favoritas'] button[aria-haspopup=menu] >> nth=0" }] },
+  { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-encerradas", caminho: "/licitacoes/favoritas?encerradas=1", perfis: VE_LICITACOES,
+    espera: "table[aria-label='Favoritas encerradas'] tbody tr", simular: comFavoritas() },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-vazia", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-bloco .vazio", simular: comFavoritas({ vazia: true }) },
+    espera: ".lc-pagina .k-vazio", simular: comFavoritas({ vazia: true }) },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-atrasada", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-leitura .aviso", simular: comFavoritas({ atrasada: true }) },
+    espera: ".lc-pagina .k-aviso--alerta", simular: comFavoritas({ atrasada: true }) },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-erro", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/favoritas$/) },
   { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-sem-permissao", caminho: "/licitacoes/favoritas", destino: "/inicio",
     perfis: SEM_LICITACOES, espera: ".ta-inicio" },
-
-  // ---- Licitacoes, fatia 2 da #906: decidir pela tela, o quadro, o calendario e a linha da Inicio. No banco da prova
-  // o corte nao foi feito (as decisoes sao do radar): com o servidor de verdade as paginas abrem sem botao, o quadro
-  // com as colunas vazias e o calendario sem prazo. Simulados (ver simulados.mjs): depois do corte, com os botoes; as
-  // janelas do descarte, do comando da analise (com e sem link) e de tirar a favorita; o quadro e o calendario com
-  // favoritas; e a linha das licitacoes na Inicio, em dia e com a leitura atrasada. So' o administrador tem a area.
-  { rota: "licitacoes", id: "licitacoes-decidir", caminho: "/licitacoes", perfis: VE_LICITACOES, espera: ".lic .lic-tabela--decide .lic-acoes .btn--primario",
-    simular: comTriagem({ decide: true }) },
-  { rota: "licitacoes", id: "licitacoes-descartar", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: ".lic .lic-tabela--decide",
-    espera: "dialog[open] input[type=radio]", simular: comTriagem({ decide: true }),
-    passos: [{ clicar: '#conteudo button:has-text("Descartar")' }] },
-  { rota: "licitacoes", id: "licitacoes-analisar", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: ".lic .lic-tabela--decide",
-    espera: "dialog[open] .lic-comando", simular: [...comTriagem({ decide: true }), comAnalise()],
-    passos: [{ clicar: '#conteudo button:has-text("Analisar o edital")' }] },
-  { rota: "licitacoes", id: "licitacoes-analisar-sem-link", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: ".lic .lic-tabela--decide",
-    espera: "dialog[open] .aviso", simular: [...comTriagem({ decide: true }), comAnalise({ semLink: true })],
-    passos: [{ clicar: '#conteudo button:has-text("Analisar o edital")' }] },
-  // o Copiar da janela, como na producao (http): so' diz "Comando copiado." se copiou do campo de dentro da janela
-  { rota: "licitacoes", id: "licitacoes-analisar-copiado", caminho: "/licitacoes", perfis: VE_LICITACOES, antes: ".lic .lic-tabela--decide",
-    espera: 'dialog[open] .lic-janela__dito:has-text("Comando copiado.")', simular: [...comTriagem({ decide: true }), comAnalise()],
-    emHttp: true, passos: [{ clicar: '#conteudo button:has-text("Analisar o edital")' }, { clicar: 'dialog[open] button:has-text("Copiar")' }] },
-  { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-decidir", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-tabela--decide .lic-etapa__escolha", simular: comFavoritas({ decide: true }) },
-  // a etapa escolhida e ainda nao gravada: o botao Gravar ao lado do controle
-  { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-etapa", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    antes: ".lic .lic-tabela--decide .lic-etapa__escolha", espera: '.lic-etapa button:has-text("Gravar")', simular: comFavoritas({ decide: true }),
-    passos: [{ escolher: [".lic-etapa__escolha", "proposta_enviada"] }] },
-  { rota: "licitacoes-favoritas", id: "licitacoes-favoritas-tirar", caminho: "/licitacoes/favoritas", perfis: VE_LICITACOES,
-    antes: ".lic .lic-tabela--decide", espera: "dialog[open] .iniciar__rodape", simular: comFavoritas({ decide: true }),
-    passos: [{ clicar: '#conteudo button:has-text("Tirar a favorita")' }] },
-  { rota: "licitacoes-favoritas", id: "licitacoes-quadro", caminho: "/licitacoes/favoritas/quadro", perfis: VE_LICITACOES,
-    espera: ".lic .lic-quadro .lic-coluna__vazia" },
   { rota: "licitacoes-favoritas", id: "licitacoes-quadro-dados", caminho: "/licitacoes/favoritas/quadro", perfis: VE_LICITACOES,
-    espera: ".lic .lic-quadro .lic-cartao", simular: comFavoritas() },
-  { rota: "licitacoes-favoritas", id: "licitacoes-quadro-sem-permissao", caminho: "/licitacoes/favoritas/quadro", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
-  { rota: "licitacoes-favoritas", id: "licitacoes-calendario", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
-    espera: ".lic .lic-cal .vazio" },
+    espera: ".k-quadro__coluna", simular: comFavoritas() },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-dados", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
-    espera: ".lic .lic-cal__grade .lic-dia__prazo", simular: comCalendario() },
+    espera: ".k-calendario", simular: comCalendario() },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-vazio", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
-    espera: ".lic .lic-cal .vazio", simular: comCalendario({ vazio: true }) },
+    espera: "section[aria-label='Calendário dos prazos'] .k-vazio", simular: comCalendario({ vazio: true }) },
   { rota: "licitacoes-favoritas", id: "licitacoes-calendario-erro", caminho: "/licitacoes/favoritas/calendario", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/calendario$/) },
-  { rota: "licitacoes-favoritas", id: "licitacoes-calendario-sem-permissao", caminho: "/licitacoes/favoritas/calendario", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
-  // ---- Licitacoes, fatia 3 da #906: Todas e Grande vulto. Com o servidor de verdade, a lista vazia (o banco da prova
-  // nunca recebeu leitura do radar). Simulados: com dados (antes e depois do corte), filtrada, sem resultado para o filtro,
-  // vazia com a leitura atrasada e a falha de leitura; a vista de grande vulto com dados e vazia.
-  { rota: "licitacoes-todas", id: "licitacoes-todas", caminho: "/licitacoes/todas", perfis: VE_LICITACOES, espera: ".lic .lic-filtros" },
+  { rota: "licitacoes-todas", id: "licitacoes-todas", caminho: "/licitacoes/todas", perfis: VE_LICITACOES, espera: ".lc-pagina > .k-aviso--info[role=status]" },
   { rota: "licitacoes-todas", id: "licitacoes-todas-dados", caminho: "/licitacoes/todas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-tabela--nota tbody tr", simular: comTodas() },
+    espera: "section[aria-labelledby=lc-t-todas] tbody tr", simular: comTodas() },
   { rota: "licitacoes-todas", id: "licitacoes-todas-decidir", caminho: "/licitacoes/todas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-tabela--decide .lic-acoes .btn", simular: comTodas({ decide: true }) },
+    espera: "section[aria-labelledby=lc-t-todas] .k-tabela__acoes .k-botao", simular: comTodas({ decide: true }) },
   { rota: "licitacoes-todas", id: "licitacoes-todas-filtrada", caminho: "/licitacoes/todas?tipo=Edifica%C3%A7%C3%A3o", perfis: VE_LICITACOES,
-    espera: ".lic .lic-limpar", simular: comTodas({ filtrado: true }) },
+    espera: "section[aria-labelledby=lc-t-todas] .k-filtros__fichas", simular: comTodas({ filtrado: true }) },
   { rota: "licitacoes-todas", id: "licitacoes-todas-nada", caminho: "/licitacoes/todas?tipo=Ferrovia", perfis: VE_LICITACOES,
-    espera: ".lic .lic-bloco .vazio", simular: comTodas({ nada: true }) },
+    espera: "section[aria-labelledby=lc-t-todas] .k-vazio", simular: comTodas({ nada: true }) },
   { rota: "licitacoes-todas", id: "licitacoes-todas-atrasada", caminho: "/licitacoes/todas", perfis: VE_LICITACOES,
-    espera: ".lic .lic-leitura .aviso", simular: comTodas({ vazia: true, atrasada: true }) },
+    espera: ".lc-pagina .k-aviso--alerta", simular: comTodas({ vazia: true, atrasada: true }) },
   { rota: "licitacoes-todas", id: "licitacoes-todas-erro", caminho: "/licitacoes/todas", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/todas$/) },
   { rota: "licitacoes-todas", id: "licitacoes-grande-vulto", caminho: "/licitacoes/grande-vulto", perfis: VE_LICITACOES,
-    espera: ".lic .lic-tabela--nota tbody tr", simular: comTodas({ vista: "grande-vulto" }) },
+    espera: "section[aria-labelledby=lc-t-todas] tbody tr", simular: comTodas({ vista: "grande-vulto" }) },
   { rota: "licitacoes-todas", id: "licitacoes-grande-vulto-vazia", caminho: "/licitacoes/grande-vulto", perfis: VE_LICITACOES,
-    espera: ".lic .lic-bloco .vazio", simular: comTodas({ vista: "grande-vulto", vazia: true }) },
+    espera: "section[aria-labelledby=lc-t-todas] .k-vazio", simular: comTodas({ vista: "grande-vulto", vazia: true }) },
   { rota: "licitacoes-todas", id: "licitacoes-todas-sem-permissao", caminho: "/licitacoes/todas", destino: "/inicio",
     perfis: SEM_LICITACOES, espera: ".ta-inicio" },
-  { rota: "licitacoes-todas", id: "licitacoes-grande-vulto-sem-permissao", caminho: "/licitacoes/grande-vulto", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
-  // ---- Licitacoes, fatia 4 da #906: Fontes e Resultados. Com o servidor de verdade, sem leitura do radar: as tres
-  // linhas curtas e o "ainda não mandou resultados". Simulados: com dados (antes e depois do corte, com os respondidos
-  // abertos), vazia, falha de leitura; os resultados com o quadro.
-  { rota: "licitacoes-fontes", id: "licitacoes-fontes", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES, espera: ".lic .lic-bloco .vazio" },
-  { rota: "licitacoes-fontes", id: "licitacoes-fontes-dados", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES,
-    espera: ".lic .lic-tabela--pares tbody tr", simular: comFontes() },
-  { rota: "licitacoes-fontes", id: "licitacoes-fontes-decidir", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES,
-    antes: ".lic .lic-tabela--pares", espera: ".lic-conferidos[open] table", simular: comFontes({ decide: true }),
-    passos: [{ clicar: ".lic-conferidos > summary" }] },
-  { rota: "licitacoes-fontes", id: "licitacoes-fontes-atrasada", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES,
-    espera: ".lic .lic-leitura .aviso", simular: comFontes({ atrasada: true }) },
-  { rota: "licitacoes-fontes", id: "licitacoes-fontes-vazia", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES,
-    espera: ".lic .lic-bloco .vazio", simular: comFontes({ vazia: true }) },
-  { rota: "licitacoes-fontes", id: "licitacoes-fontes-erro", caminho: "/licitacoes/fontes", perfis: VE_LICITACOES,
-    espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/fontes$/) },
-  { rota: "licitacoes-fontes", id: "licitacoes-fontes-sem-permissao", caminho: "/licitacoes/fontes", destino: "/inicio",
-    perfis: SEM_LICITACOES, espera: ".ta-inicio" },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
-    espera: ".lic .lic-bloco .vazio" },
+    espera: ".lc-pagina > .k-aviso--info[role=status]" },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-dados", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
-    espera: ".lic .lic-funil", simular: comResultados() },
+    espera: "section[aria-label='Funil das licitações']", simular: comResultados() },
+  { rota: "licitacoes-resultados", id: "licitacoes-resultados-vazio", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
+    espera: ".lc-pagina .k-vazio", simular: comResultados({ vazio: true }) },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-atrasada", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
-    espera: ".lic .lic-leitura .aviso", simular: comResultados({ atrasada: true }) },
-  // o Monitoramento com o radar lido e uma fonte com problema (o cartao em falha, a situacao que o servidor manda)
-  { rota: "admin", id: "admin-radar", caminho: "/admin", perfis: SO_ADMIN, espera: "#radar .k-lista",
-    simular: [{ caminho: /^\/api\/admin\/monitoramento$/, ajustar: monitoramentoComRadarComProblema }] },
+    espera: ".lc-pagina .k-aviso--alerta", simular: comResultados({ atrasada: true }) },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-erro", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/resultados$/) },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-sem-permissao", caminho: "/licitacoes/resultados", destino: "/inicio",
     perfis: SEM_LICITACOES, espera: ".ta-inicio" },
+  // o endereco antigo das Fontes: o radar mora no Monitoramento, com uma fonte com problema
+  { rota: "licitacoes-fontes", id: "licitacoes-fontes", caminho: "/licitacoes/fontes", destino: "/admin", perfis: VE_LICITACOES, espera: "#radar .k-lista",
+    simular: [{ caminho: /^\/api\/admin\/monitoramento$/, ajustar: monitoramentoComRadarComProblema }] },
+  { rota: "admin", id: "admin-radar", caminho: "/admin", perfis: SO_ADMIN, espera: "#radar .k-lista",
+    simular: [{ caminho: /^\/api\/admin\/monitoramento$/, ajustar: monitoramentoComRadarComProblema }] },
 ];
 
 // Rotas do roteador que a prova nao abre, cada uma com o motivo.
@@ -850,7 +817,7 @@ function paginaDoProcesso() {
 
 // ---- Licitacoes (#908 e fatia 2 da #906): quem tem `ver_licitacoes` e as respostas simuladas das paginas (ver simulados.mjs)
 import {
-  licitacaoAnalisada, licitacoesCalendario, licitacoesFavoritas, licitacoesFontes, licitacoesResultados, licitacoesTodas, licitacoesTriagem,
+  comandoDaAnalise, licitacaoAnalisada, licitacoesCalendario, licitacoesFavoritas, licitacoesFontes, licitacoesResultados, licitacoesTodas, licitacoesTriagem,
 } from "./simulados.mjs";
 
 function comFontes(opcoes) {
@@ -873,7 +840,10 @@ function comFavoritas(opcoes) {
 function comCalendario(opcoes) {
   return [{ caminho: /^\/api\/licitacoes\/calendario$/, corpo: licitacoesCalendario(opcoes) }];
 }
-// o pedido de analise do edital, aceito: o servidor devolve o comando (a leitura seguinte e' a Triagem simulada)
+// a janela do comando: abrir so' le (GET .../analise/comando); "Copiar e pôr em análise" grava (POST .../analise)
+function comComando(opcoes) {
+  return { caminho: /^\/api\/licitacoes\/\d+\/analise\/comando$/, corpo: comandoDaAnalise(opcoes) };
+}
 function comAnalise(opcoes) {
   return { caminho: /^\/api\/licitacoes\/\d+\/analise$/, metodo: "POST", corpo: licitacaoAnalisada(opcoes) };
 }

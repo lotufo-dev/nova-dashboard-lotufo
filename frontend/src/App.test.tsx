@@ -34,10 +34,6 @@ function servir(resto: (caminho: string) => unknown) {
 // o menu da moldura: oito itens sem subitens; o item aceso vale para a area toda
 const menu = () => within(screen.getByRole("navigation", { name: "Páginas" }));
 const aceso = () => menu().getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent);
-// as abas provisorias da area, no alto da pagina antiga (menuMoldura.abasDe)
-const abas = () => within(screen.getByRole("navigation", { name: "Vistas" }));
-const rotulosDasAbas = () => abas().getAllByRole("link").map(l => l.textContent);
-const abaAcesa = () => abas().getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent);
 // o aviso azul do endereco fora do perfil, no alto do main
 const avisoAzul = () => document.querySelector<HTMLElement>("main#conteudo > .k-aviso.k-aviso--info[role=status]");
 
@@ -199,63 +195,64 @@ describe("App: a tela SIGA", () => {
   });
 });
 
-// Issue #908: a área Licitações, com a Triagem e as Favoritas, é de quem tem `ver_licitacoes` (o servidor a dá só ao
-// administrador, decisão do dono de 24/11/2026); a regra vem da permissão que o servidor informa, como no SIGA.
-describe("App: a área Licitações (#908)", () => {
-  const LEITURA = { lido_em: null, atrasada: true, fontes_com_problema: 0 };
-  const entrar = (perfil: string, permissoes: string[]) => servir(caminho => {
+// Issue #908: a área Licitações é de quem tem `ver_licitacoes` (o servidor a dá só ao administrador, decisão do dono de
+// 24/11/2026). Desde 04/12/2026 ela é uma página do kit com quatro abas (docs/adr/0030), cada uma no próprio endereço;
+// as Fontes de antes moram na Administração › Monitoramento.
+describe("App: a área Licitações (#908, ADR 0030)", () => {
+  const LEITURA = { lido_em: "2026-12-04T10:00:00", atrasada: false, fontes_com_problema: 0 };
+  const PODER = { decisoes: "dashboard", pode_decidir: true };
+  const entrar = (perfil: string, permissoes: string[], leitura: Record<string, unknown> = LEITURA) => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil, permissoes);
-    if (caminho === "/api/licitacoes/triagem") return { leitura: LEITURA, favoritas: [], recomendadas: [],
+    if (caminho === "/api/licitacoes/resumo") return { leitura, recomendadas: 0, favoritas: 0 };
+    if (caminho === "/api/licitacoes/triagem") return { ...PODER, leitura, favoritas: [], recomendadas: [], motivos_descarte: [],
       contagens: { recomendadas: 0, favoritas: 0, novas: 0, novas_desde: null, por_orgao: [] } };
-    if (caminho === "/api/licitacoes/favoritas") return { leitura: LEITURA, etapas: [{ etapa: "acompanhando", rotulo: "Acompanhando" }], favoritas: [] };
-    if (caminho.startsWith("/api/licitacoes/calendario")) return { leitura: LEITURA, mes: "2026-12", anterior: "2026-11", proximo: "2027-01",
+    if (caminho === "/api/licitacoes/fontes") return { ...PODER, leitura, fontes: [], alertas: [], respostas: [], pares: [], conferidos: [] };
+    if (caminho === "/api/licitacoes/favoritas") return { ...PODER, leitura,
+      etapas: [{ etapa: "acompanhando", rotulo: "Acompanhando", final: false }], favoritas: [] };
+    if (caminho.startsWith("/api/licitacoes/calendario")) return { ...PODER, leitura, mes: "2026-12", anterior: "2026-11", proximo: "2027-01",
       mes_atual: false, prazos: 0, semanas: [] };
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
+    if (caminho.startsWith("/api/admin/")) return new Promise(() => {});   // a Administração fica carregando
     return [];
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  const caminho = () => screen.getByRole("navigation", { name: "Você está em" });
+  const caminho = () => screen.getByRole("navigation", { name: "Caminho" });
   const trechos = () => [...caminho().querySelectorAll("li")].map(li => li.textContent);
+  const abasDaPagina = () => within(screen.getByRole("navigation", { name: "Abas de Licitações" }));
+  const abaDaPaginaAcesa = () => abasDaPagina().getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent);
 
-  it("o administrador vê o item em Gestão, depois de Financeiro, e /licitacoes abre a Triagem com as cinco abas", async () => {
+  it("o administrador vê o item em Gestão, depois de Financeiro, e /licitacoes abre a Triagem com as quatro abas", async () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes");
     render(<App />);
-    expect(await screen.findByText("Nenhuma recomendada a decidir.")).toBeTruthy();
+    expect(await screen.findByText("Nenhuma decisão pendente.")).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/licitacoes/triagem");
     expect(within(menu().getByRole("list", { name: "Gestão" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Financeiro", "Licitações"]);
     expect(aceso()).toEqual(["Licitações"]);
-    // as páginas da área são abas provisórias no alto da página, não subitens do menu
-    expect(rotulosDasAbas()).toEqual(["Triagem", "Favoritas", "Todas", "Resultados", "Fontes"]);
-    expect(abaAcesa()).toEqual(["Triagem"]);
-    expect(menu().queryByRole("link", { name: "Triagem" })).toBeNull();
-    // o caminho: a área (texto, porque a Triagem é a primeira página dela) e a página, que é o h1
+    // as abas são da própria página, no kit; as provisórias da moldura saíram, e a de Fontes também
+    expect(abasDaPagina().getAllByRole("link").map(l => l.textContent)).toEqual(["Triagem", "Favoritas", "Todas", "Resultados"]);
+    expect(abaDaPaginaAcesa()).toEqual(["Triagem"]);
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
     expect(trechos()).toEqual(["Licitações", "Triagem"]);
-    expect(within(caminho()).queryByRole("link", { name: "Licitações" })).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "Triagem" })).toBeTruthy();
-    expect(document.title).toBe("Triagem · grupolotufo");
+    expect(screen.getByRole("heading", { level: 1, name: "Licitações" })).toBeTruthy();
     expect(window.location.pathname).toBe("/licitacoes");
   });
 
-  it("/licitacoes/favoritas abre as Favoritas; o número da Triagem e a área do caminho levam de uma à outra", async () => {
+  it("/licitacoes/favoritas abre as Favoritas; a aba Triagem e a porta das favoritas levam de uma à outra", async () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes/favoritas");
     render(<App />);
     expect(await screen.findByText("Nenhuma favorita.")).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/licitacoes/favoritas");
     expect(aceso()).toEqual(["Licitações"]);
-    expect(abaAcesa()).toEqual(["Favoritas"]);
+    expect(abaDaPaginaAcesa()).toEqual(["Favoritas"]);
     expect(trechos()).toEqual(["Licitações", "Favoritas"]);
-    expect(screen.getByRole("heading", { level: 1, name: "Favoritas" })).toBeTruthy();
-    expect(document.title).toBe("Favoritas · grupolotufo");
-    // a área do caminho leva à Triagem, a primeira página dela
-    await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Licitações" })); });
+    await act(async () => { fireEvent.click(abasDaPagina().getByRole("link", { name: "Triagem" })); });
     expect(window.location.pathname).toBe("/licitacoes");
-    expect(await screen.findByText("Nenhuma recomendada a decidir.")).toBeTruthy();
-    expect(abaAcesa()).toEqual(["Triagem"]);
-    // e o número de favoritas da Triagem é a porta de volta
-    await act(async () => { fireEvent.click(within(screen.getByLabelText("Licitações na triagem")).getByRole("link", { name: "0" })); });
+    expect(await screen.findByText("Nenhuma decisão pendente.")).toBeTruthy();
+    expect(abaDaPaginaAcesa()).toEqual(["Triagem"]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^0 Favoritas em aberto\./ })); });
     expect(window.location.pathname).toBe("/licitacoes/favoritas");
     expect(await screen.findByText("Nenhuma favorita.")).toBeTruthy();
   });
@@ -264,45 +261,34 @@ describe("App: a área Licitações (#908)", () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes/triagem");
     render(<App />);
-    expect(await screen.findByText("Nenhuma recomendada a decidir.")).toBeTruthy();
+    expect(await screen.findByText("Nenhuma decisão pendente.")).toBeTruthy();
     expect(window.location.pathname).toBe("/licitacoes");
   });
 
-  // fatia 2 da #906: as Favoritas têm três vistas, cada uma com endereço; o item e a aba continuam acesos nas três
-  it("/licitacoes/favoritas/quadro abre o quadro, com Licitações aceso, a aba Favoritas acesa e a vista no caminho e no título", async () => {
+  it("/licitacoes/favoritas/quadro abre o quadro com a aba Favoritas acesa, e o segmento Lista volta à vista padrão", async () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes/favoritas/quadro");
     render(<App />);
-    expect(await screen.findByRole("list", { name: "Favoritas por etapa" })).toBeTruthy();
-    expect(api).toHaveBeenCalledWith("/api/licitacoes/favoritas");
-    expect(aceso()).toEqual(["Licitações"]);
-    expect(abaAcesa()).toEqual(["Favoritas"]);
-    expect(trechos()).toEqual(["Licitações", "Favoritas", "Quadro"]);
-    expect(screen.getByRole("heading", { level: 1, name: "Favoritas" })).toBeTruthy();
-    expect(document.title).toBe("Favoritas · Quadro · grupolotufo");
+    expect(await screen.findByText("Nenhuma favorita em aberto.")).toBeTruthy();
+    expect(abaDaPaginaAcesa()).toEqual(["Favoritas"]);
     expect(window.location.pathname).toBe("/licitacoes/favoritas/quadro");
-    // a aba Lista leva à vista padrão, sem ler de novo: a lista e o quadro são os mesmos dados
-    const leituras = api.mock.calls.filter(c => c[0] === "/api/licitacoes/favoritas").length;
-    await act(async () => { fireEvent.click(within(screen.getByRole("navigation", { name: "Vistas das Favoritas" })).getByRole("link", { name: "Lista" })); });
+    const vista = within(screen.getByRole("group", { name: "Vista" }));
+    expect(vista.getByRole("button", { name: "Quadro" }).getAttribute("aria-pressed")).toBe("true");
+    await act(async () => { fireEvent.click(vista.getByRole("button", { name: "Lista" })); });
     expect(window.location.pathname).toBe("/licitacoes/favoritas");
     expect(await screen.findByText("Nenhuma favorita.")).toBeTruthy();
-    expect(api.mock.calls.filter(c => c[0] === "/api/licitacoes/favoritas")).toHaveLength(leituras);
   });
 
-  it("/licitacoes/favoritas/calendario abre o calendário no mês da busca, com Licitações aceso", async () => {
+  it("/licitacoes/favoritas/calendario abre o calendário no mês da busca, e o próximo mês troca só a busca", async () => {
     entrar("admin", permissoesDe("admin"));
     window.history.replaceState(null, "", "/licitacoes/favoritas/calendario?mes=2026-12");
     render(<App />);
-    expect(await screen.findByText("Nenhum prazo em dezembro de 2026.")).toBeTruthy();
+    expect(await screen.findByText("Nenhum prazo das favoritas em dezembro de 2026.")).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/licitacoes/calendario?mes=2026-12");
-    expect(aceso()).toEqual(["Licitações"]);
-    expect(abaAcesa()).toEqual(["Favoritas"]);
-    expect(trechos()).toEqual(["Licitações", "Favoritas", "Calendário"]);
-    expect(document.title).toBe("Favoritas · Calendário · grupolotufo");
-    // o link do mês seguinte troca só a busca, e o calendário pede o mês novo
-    await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Próximo mês" })); });
+    expect(abaDaPaginaAcesa()).toEqual(["Favoritas"]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Próximo mês" })); });
     expect(window.location.pathname + window.location.search).toBe("/licitacoes/favoritas/calendario?mes=2027-01");
-    expect(api).toHaveBeenCalledWith("/api/licitacoes/calendario?mes=2027-01");
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/licitacoes/calendario?mes=2027-01"));
   });
 
   it("a lista por extenso (/licitacoes/favoritas/lista) abre as Favoritas no endereço canônico", async () => {
@@ -313,7 +299,23 @@ describe("App: a área Licitações (#908)", () => {
     expect(window.location.pathname).toBe("/licitacoes/favoritas");
   });
 
-  it.each([["/licitacoes"], ["/licitacoes/favoritas"], ["/licitacoes/favoritas/quadro"], ["/licitacoes/favoritas/calendario?mes=2026-12"]])(
+  it("antes da primeira leitura do radar, a página diz que fica disponível depois dela", async () => {
+    entrar("admin", permissoesDe("admin"), { lido_em: null, atrasada: true, fontes_com_problema: 0 });
+    window.history.replaceState(null, "", "/licitacoes");
+    render(<App />);
+    expect(await screen.findByText(/Licitações fica disponível após a primeira leitura do radar\./)).toBeTruthy();
+    expect(screen.queryByText("Nenhuma decisão pendente.")).toBeNull();
+  });
+
+  it("o endereço antigo das Fontes leva o administrador ao Monitoramento", async () => {
+    entrar("admin", permissoesDe("admin"));
+    window.history.replaceState(null, "", "/licitacoes/fontes");
+    render(<App />);
+    await waitFor(() => expect(window.location.pathname).toBe("/admin"));
+    expect(api.mock.calls.some(c => String(c[0]).startsWith("/api/licitacoes/fontes"))).toBe(false);
+  });
+
+  it.each([["/licitacoes"], ["/licitacoes/favoritas"], ["/licitacoes/todas"], ["/licitacoes/resultados"], ["/licitacoes/favoritas/calendario?mes=2026-12"]])(
     "quem não tem `ver_licitacoes` (a engenharia) não tem o item, e %s aberto à mão cai na entrada do perfil", async (url) => {
     entrar("engenharia", permissoesDe("engenharia"));
     window.history.replaceState(null, "", url);
@@ -321,7 +323,6 @@ describe("App: a área Licitações (#908)", () => {
     await screen.findByRole("heading", { level: 1, name: "Início" });      // o Início carregou
     expect(window.location.pathname).toBe("/inicio");
     expect(menu().queryByRole("link", { name: "Licitações" })).toBeNull();
-    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
     expect(api.mock.calls.some(c => String(c[0]).startsWith("/api/licitacoes"))).toBe(false);
   });
 
