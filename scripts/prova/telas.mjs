@@ -358,7 +358,7 @@ export const TELAS = [
     simular: falha(/^\/api\/fechamento$/) },
   // os enderecos de antes abrem a aba que ficou no lugar, com a vista na busca
   { rota: "financeiro", id: "fechamento-endereco-de-antes", caminho: "/fechamento/comparacao", destino: "/financeiro/fechamento", perfis: ["diretoria"],
-    espera: "#fin-painel .fin-tabela-ano" },
+    espera: "#fin-painel .fin-tabela-ano", simular: COM_FECHAMENTO() },
 
   // ---- Ancoras
   { rota: "ancoras-docusign", id: "ancoras-docusign", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc" },
