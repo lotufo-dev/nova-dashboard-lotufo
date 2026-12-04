@@ -147,7 +147,7 @@ describe("Página do contratante (#805)", () => {
     expect(document.querySelector(".topbar .caminho, .topbar__trilha")).toBeNull();
   });
 
-  it("#818: a página desenha Obras, Medições e Processos no SIGA; o Em aberto é o do Financeiro filtrado (docs/adr/0022)", async () => {
+  it("#818: a página desenha Obras, Medições e Processos no SIGA; o Em aberto é o do Financeiro filtrado (docs/adr/0023)", async () => {
     expect(ABAS_PRONTAS).toEqual(["obras", "medicoes", "siga"]);
   });
 

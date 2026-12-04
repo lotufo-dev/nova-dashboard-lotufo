@@ -15,7 +15,7 @@ import "./contratante.css";
 
 // As abas Medicoes e Processos no SIGA da pagina do contratante (#818). Cada uma desenha, com as pecas da tela de onde
 // o dado vem, o recorte que o servidor manda (`app/contratante.py`): a fila de trabalho (MedicoesFila) e a tela SIGA
-// (SigaPagina). O Em aberto do contratante e' o do Financeiro filtrado por ele (docs/adr/0022). Nada se soma nem se conta aqui: a cota das Medicoes (#844)
+// (SigaPagina). O Em aberto do contratante e' o do Financeiro filtrado por ele (docs/adr/0023). Nada se soma nem se conta aqui: a cota das Medicoes (#844)
 // e a contagem dos processos sem obra (#845) chegam prontas do servidor. O invólucro de cada aba
 // leva a classe da pagina de origem (`medicoes`, `siga`): as pecas medem a largura por ela, e no celular a
 // linha vira bloco como la'.

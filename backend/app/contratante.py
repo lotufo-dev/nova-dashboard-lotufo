@@ -1,5 +1,5 @@
 """Pagina do contratante (issue #805), abas Medicoes e Processos no SIGA (issue #818). So' leitura. O Em aberto do
-contratante e' o do Financeiro filtrado por ele (docs/adr/0022: `GET /api/a-receber`, `?contratante=` na tela).
+contratante e' o do Financeiro filtrado por ele (docs/adr/0023: `GET /api/a-receber`, `?contratante=` na tela).
 
 Cada aba e' o RECORTE, pelas obras do contratante, de uma resposta que outra tela ja' mostra, lida pela mesma funcao:
 - Medicoes: a fila de trabalho (`fila_medicoes.fila`) na competencia em trabalho, o mes anterior ao de hoje (a mesma

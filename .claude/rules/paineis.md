@@ -61,7 +61,7 @@ Os nomes das etapas e dos valores são os do `GLOSSARY.md`.
 - **Participação fecha em 100%.** Percentual de cada parte num total sai de `dinheiro.ratear_proporcional` (só
   inteiros, o resíduo nos maiores restos), em milésimos, e a tela só formata. Sem total positivo, ou com parte
   negativa, não há participação (nulo, e a tela não mostra nada).
-- **Em aberto é uma conta só** (`docs/adr/0022`): `fechamento.em_aberto` soma, pela competência e pelo valor bruto
+- **Em aberto é uma conta só** (`docs/adr/0023`): `fechamento.em_aberto` soma, pela competência e pelo valor bruto
   da nota, a nota protocolada não paga, o repasse sem baixa e a medição protocolada sem nota; a nota sem medição, a
   competência anterior a 2025 e o que o RM deixou de informar ficam à parte. O Financeiro (Em aberto e Fechamento) já
   lê dali; tela nova que mostre em aberto também, e o Protocolado do mês sai de `fechamento.protocolado_das_competencias`.

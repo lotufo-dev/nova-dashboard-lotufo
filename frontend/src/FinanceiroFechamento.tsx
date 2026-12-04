@@ -10,7 +10,7 @@ import { Link } from "./Link";
 import { Aviso, Dica, DicaIcone, Esqueleto, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
 import type { Ir } from "./rota";
 
-// A aba Fechamento do Financeiro (docs/adr/0022), do prototipo aprovado: os cinco numeros do ano, os avisos de
+// A aba Fechamento do Financeiro (docs/adr/0023), do prototipo aprovado: os cinco numeros do ano, os avisos de
 // divergencia, o grafico do medido e do protocolado (.k-grafico, SVG proprio) e a tabela do ano em tres vistas (Mes a
 // mes, Comparar com o ano anterior, Por contratante). Tudo vem de GET /api/fechamento (`app/fechamento.py`): a tela
 // escolhe o ano e a vista e desenha; o acumulado "Ate' <mes>" e a competencia atual tambem vem prontos.

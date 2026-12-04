@@ -5,7 +5,7 @@ import "./barraDePassos.css";
 
 // TempoParado (#805, familia de valor "tempo parado" de docs/identidade-visual.md): ha' quantos dias uteis a medicao
 // esta' na situacao atual, no selo da situacao que o SERVIDOR leu (os limites do SIGA; no Pagamento, nunca critico,
-// docs/adr/0022). Aqui nao ha' conta nem limite: so' o desenho (o tipo e o texto estao em parada.ts).
+// docs/adr/0023). Aqui nao ha' conta nem limite: so' o desenho (o tipo e o texto estao em parada.ts).
 
 /** O selo do tempo parado. Nenhuma tela fala de prazo do orgao nem de data esperada (decisao do dono de 03/12/2026).
  *  Na medicao reapresentada (#914, desenho escolhido pelo dono em 26/11/2026), o selo "Rev. N" ao lado do dos dias e,

@@ -4,7 +4,7 @@ import { fraseDoTempo, textoDoTempo, type Parada } from "./parada";
 import TempoParado from "./TempoParado";
 
 // O tempo parado como o servidor manda: os dias úteis e a situação. Datas inventadas. Nenhuma tela fala de prazo do
-// órgão nem de data esperada (decisão do dono de 03/12/2026, docs/adr/0022).
+// órgão nem de data esperada (decisão do dono de 03/12/2026, docs/adr/0023).
 const parada = (extra: Partial<Parada>): Parada => ({
   desde: "2026-11-04", dias_uteis: 10, hoje: false, situacao: "critico", revisao: null, ...extra });
 

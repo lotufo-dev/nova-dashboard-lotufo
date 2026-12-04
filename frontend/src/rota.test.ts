@@ -244,7 +244,7 @@ describe("rota: as páginas novas do menu em áreas (#814)", () => {
     for (const r of rotas) expect(parseRota(caminhoDe(r))).toEqual(r);
   });
 
-  it("o Financeiro (docs/adr/0022): o Em aberto é /financeiro e o Fechamento /financeiro/fechamento; o resto vai na busca", () => {
+  it("o Financeiro (docs/adr/0023): o Em aberto é /financeiro e o Fechamento /financeiro/fechamento; o resto vai na busca", () => {
     expect(parseRota("/financeiro")).toEqual({ tela: "financeiro" });
     expect(parseRota("/financeiro/em-aberto")).toEqual({ tela: "financeiro" });
     expect(parseRota("/financeiro/fechamento")).toEqual({ tela: "financeiro", aba: "fechamento" });

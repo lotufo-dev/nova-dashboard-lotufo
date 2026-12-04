@@ -30,7 +30,7 @@ import NomeObra from "./NomeObra";
 // Lotufo, de `/api/contratos` e `/api/diretoria`; `?situacao=todas` traz as encerradas. Medicoes e Processos no SIGA:
 // ContratanteAbas.tsx, cada uma o recorte que o servidor manda de uma tela que ja' existe. A aba do SIGA nao aparece
 // para quem nao abre a tela SIGA (a diretoria), e a pagina nem pede o dado dela. O Em aberto e' um atalho para o
-// Financeiro filtrado pelo contratante (docs/adr/0022).
+// Financeiro filtrado pelo contratante (docs/adr/0023).
 
 const FORA = new Set(["encerrado", "rescindido"]);
 

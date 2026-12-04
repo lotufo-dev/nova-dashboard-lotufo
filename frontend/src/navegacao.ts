@@ -35,7 +35,7 @@ export const AREAS: readonly Area[] = [
   { id: "painel", rotulo: "Painel", paginas: ["inicio"] },
   { id: "medicoes", rotulo: "Medições", paginas: ["medicoes", "resumo-medicoes"] },
   { id: "obras", rotulo: "Obras", paginas: ["obras"] },
-  // o Financeiro (docs/adr/0022): uma pagina so', com as abas Em aberto e Fechamento dentro dela
+  // o Financeiro (docs/adr/0023): uma pagina so', com as abas Em aberto e Fechamento dentro dela
   { id: "financeiro", rotulo: "Financeiro", paginas: ["financeiro"] },
   { id: "prazos", rotulo: "Prazos e avisos", paginas: ["avisos"] },
   { id: "orgaos", rotulo: "Órgãos", paginas: ["siga"] },

@@ -48,7 +48,7 @@ def _em_aberto(conn, obra: int | None) -> dict:
 @router.get("/api/a-receber")
 def a_receber_nota_a_nota(obra: int | None = OBRA, _=Depends(exigir("ver_paineis", com_csrf=False)),
                           conn: sqlite3.Connection = Depends(conexao)):
-    """O Em aberto do Financeiro (`app/a_receber.py`, docs/adr/0022): nota a nota, por contratante e pela data do
+    """O Em aberto do Financeiro (`app/a_receber.py`, docs/adr/0023): nota a nota, por contratante e pela data do
     protocolo, com o tempo parado, o processo e o que fica a' parte. `obra` recorta tudo para um contrato. Quem ve o
     Fechamento ve esta aba; com o total a receber nao liberado, so' a trava."""
     return _em_aberto(conn, obra)

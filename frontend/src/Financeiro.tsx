@@ -10,7 +10,7 @@ import { Abas, CabecaPagina, Dica, Falha, Periodo } from "./pecasKit";
 import type { AbaFinanceiro, Busca, Ir } from "./rota";
 import "./financeiro.css";
 
-// O Financeiro (docs/adr/0022, prototipo aprovado prototipos/financeiro/final-kit): uma pagina, duas abas. Em aberto
+// O Financeiro (docs/adr/0023, prototipo aprovado prototipos/financeiro/final-kit): uma pagina, duas abas. Em aberto
 // ("/financeiro", ?contratante= e ?obra=) e Fechamento ("/financeiro/fechamento", ?ano=, ?vista=, ?metrica=, ?mes=).
 // Pagina do kit, fora da ilha .ta-legado: cabecalho, abas e o periodo do ano sao as pecas de pecasKit.tsx. Cada aba le
 // a sua rota uma vez e guarda a leitura (trocar de aba nao le de novo; o filtro por obra le o recorte da obra). A

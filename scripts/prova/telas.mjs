@@ -38,11 +38,11 @@ import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA,
          PDF_ILEGIVEL,
          prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro, RM_EXCLUSAO_RECUSADA,
          SIGA_COM_NAO_LIDOS, SIGA_COM_PROCESSOS, SIGA_SO_MEDICOES } from "./simulados.mjs";
-import { fechamentoEmAbas } from "./simulados.mjs";   // o Fechamento do Financeiro (docs/adr/0022)
+import { fechamentoEmAbas } from "./simulados.mjs";   // o Fechamento do Financeiro (docs/adr/0023)
 
 import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mjs";
 import { cabecalhoDeNomeLongo } from "./simulados.mjs";
-import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0022)
+import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
 import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os estados do login (ESTADOS_DO_LOGIN)
@@ -86,7 +86,7 @@ const comCarteira = [
   // #818: as abas da pagina dos contratantes da carteira que o cadastro de exemplo nao tem
   ...ABAS_DA_CARTEIRA,
 ];
-// o Financeiro (docs/adr/0022): o Em aberto e o Fechamento com o volume que o cadastro de exemplo nao tem
+// o Financeiro (docs/adr/0023): o Em aberto e o Fechamento com o volume que o cadastro de exemplo nao tem
 const COM_EM_ABERTO = opcoes => [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas(opcoes) }];
 const COM_FECHAMENTO = opcoes => [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas(opcoes) }];
 // issue #805: o mes de Medicoes com medicao em cada grupo da fila (ver simulados.mjs)
@@ -329,7 +329,7 @@ export const TELAS = [
   { rota: "documentos-empresa", id: "documentos-empresa-garantia", caminho: "/documentos/:empresa/garantia", perfis: TODOS,
     espera: ".doc-abas-cartao" },
 
-  // ---- Financeiro (docs/adr/0022), aba Fechamento, do prototipo aprovado: cada estado pelo endereco, com o cadastro
+  // ---- Financeiro (docs/adr/0023), aba Fechamento, do prototipo aprovado: cada estado pelo endereco, com o cadastro
   // de exemplo e com o simulado de dois anos e quatro contratantes (`fechamentoEmAbas`, ver simulados.mjs): os cinco
   // numeros e o grafico, o ano pelo periodo, o mes aberto pelo endereco, o selo das medicoes sem protocolo, as vistas
   // Comparar (com a metrica) e Por contratante, a pagina sem lancamento, a trava e a falha
@@ -500,7 +500,7 @@ export const TELAS = [
   { rota: "conta", id: "conta", caminho: "/conta", perfis: TODOS, espera: ".conta-eu" },
 
   // ---- Menu em areas, caminho no alto e as rotas das paginas novas (#814)
-  // Financeiro (docs/adr/0022), aba Em aberto, do prototipo aprovado: a do cadastro de exemplo; com notas (o simulado
+  // Financeiro (docs/adr/0023), aba Em aberto, do prototipo aprovado: a do cadastro de exemplo; com notas (o simulado
   // `aReceberComNotas`, ver simulados.mjs); filtrada por contratante (com o par sugerido no À parte), o contratante so'
   // com o que fica a' parte, o contratante sem nada em aberto, o filtro por obra (o servidor de verdade), vindo do
   // Fechamento, mais de sete contratantes (o seletor), a pagina vazia, so' o À parte, a trava, as baixas do RM atrasadas
@@ -575,7 +575,7 @@ export const TELAS = [
   // ---- As abas Medicoes e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
   // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
   // quatro contratantes (ver simulados.mjs); a aba sem linha e a falha. O Em aberto do contratante e' o do Financeiro
-  // (docs/adr/0022), na lista do Financeiro. A aba do SIGA e' de quem tem `ver_siga` (#829: os tres perfis; a diretoria, so' para ler).
+  // (docs/adr/0023), na lista do Financeiro. A aba do SIGA e' de quem tem `ver_siga` (#829: os tres perfis; a diretoria, so' para ler).
   { rota: "contratante", id: "contratante-medicoes", caminho: "/obras/contratante/sinfra/medicoes", perfis: TODOS, espera: ".ct-aba.medicoes" },
   { rota: "contratante", id: "contratante-medicoes-fila", caminho: "/obras/contratante/sinfra/medicoes", perfis: TODOS,
     espera: ".ct-aba .fila__tabela", simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/medicoes$/, ajustar: medicoesDoContratante }] },

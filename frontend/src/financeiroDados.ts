@@ -4,7 +4,7 @@ import { tituloMedicao } from "./medicao";
 import type { Parada } from "./parada";
 import type { Busca } from "./rota";
 
-// O Financeiro (docs/adr/0022): o que o servidor manda para as abas Em aberto (`app/a_receber.py`, GET /api/a-receber) e
+// O Financeiro (docs/adr/0023): o que o servidor manda para as abas Em aberto (`app/a_receber.py`, GET /api/a-receber) e
 // Fechamento (`app/fechamento.py`, GET /api/fechamento), e as contas de tela que nao sao dinheiro: o recorte do filtro,
 // a escala do grafico, o texto do recorte do CSV. O Em aberto e' a conta de `fechamento.em_aberto`, uma so' em todas as
 // telas; a tela nao soma nada que o servidor nao tenha somado, so' escolhe o grupo do contratante escolhido.

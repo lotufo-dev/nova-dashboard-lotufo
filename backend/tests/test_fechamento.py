@@ -2189,7 +2189,7 @@ def test_por_contratante_com_a_trava_nao_leva_o_recebido_nem_o_em_aberto(contrat
     assert all(str(v) not in texto for v in (1_400_002, 1_200_002, 435_000, 234_992, 1_835_002, 1_434_994, 164_991))
 
 
-# --- Financeiro (04/12/2026, docs/adr/0022): a situacao de cada medicao, o "N sem protocolo" do mes, a competencia
+# --- Financeiro (04/12/2026, docs/adr/0023): a situacao de cada medicao, o "N sem protocolo" do mes, a competencia
 # atual e o acumulado ate' o ultimo mes encerrado, e as funcoes unicas do Em aberto e do Protocolado.
 
 def _situacoes(f):
@@ -2244,7 +2244,7 @@ def test_competencia_atual_e_o_acumulado_ate_o_ultimo_mes_encerrado(cenario):
 
 
 def test_protocolado_das_competencias_e_o_do_mes_do_fechamento(contratantes):
-    """A funcao unica do Protocolado (adr 0022): o protocolado de cada competencia e' o do mes do Fechamento, na cota,
+    """A funcao unica do Protocolado (adr 0023): o protocolado de cada competencia e' o do mes do Fechamento, na cota,
     ao centavo, com consorcio a 33,33% e nota partilhada; o recorte por obras soma as obras pedidas."""
     c, ids = contratantes
     _lancar_dois_anos(c, ids)

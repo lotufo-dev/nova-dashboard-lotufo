@@ -8,7 +8,7 @@ import type { LimitesSiga, ProcessoSiga, Robo } from "./siga";
 // As abas da pagina do contratante (ContratantePagina.tsx, #805 e #818) e o dado de cada uma. O endereco de cada aba
 // esta' na rota ("/obras/contratante/<chave>/medicoes", #814); a aba que nao esta' em ABAS_PRONTAS o App leva de volta
 // a' pagina. Avisos ainda nao e' aba: a pagina leva aos Avisos filtrados pelo contratante. O Em aberto saiu da pagina
-// (docs/adr/0022): o endereco de antes (".../a-receber") abre o Em aberto do Financeiro filtrado pelo contratante.
+// (docs/adr/0023): o endereco de antes (".../a-receber") abre o Em aberto do Financeiro filtrado pelo contratante.
 
 /** As abas que a pagina desenha, na ordem da faixa. */
 export const ABAS_PRONTAS: readonly AbaContratante[] = ["obras", "medicoes", "siga"];

@@ -394,7 +394,7 @@ describe("App: instalação não autorizada", () => {
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
   const LEGADO = ["/siga", "/obras", "/avisos", "/conta", "/medicoes/quadro", "/documentos/garantias"];
-  // o Financeiro (docs/adr/0022) e' do kit, como o Inicio e a lista de Medicoes
+  // o Financeiro (docs/adr/0023) e' do kit, como o Inicio e a lista de Medicoes
   const TA = ["/inicio", "/medicoes", "/financeiro", "/financeiro/fechamento"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
@@ -475,7 +475,7 @@ describe("App: as abas provisórias da área na página antiga (menuMoldura.abas
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("o Financeiro (docs/adr/0022) não tem a fileira provisória: as abas Em aberto e Fechamento são da página", async () => {
+  it("o Financeiro (docs/adr/0023) não tem a fileira provisória: as abas Em aberto e Fechamento são da página", async () => {
     entrar();
     window.history.replaceState(null, "", "/fechamento");
     render(<App />);
@@ -679,7 +679,7 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
     if (caminho.startsWith("/api/medicoes/fila")) return filaVazia("2026-11");
     if (caminho === "/api/health" || caminho.startsWith("/api/correio/respostas")) return [];
-    // o Financeiro (docs/adr/0022), com os dados inventados de financeiroTeste.ts
+    // o Financeiro (docs/adr/0023), com os dados inventados de financeiroTeste.ts
     if (caminho === "/api/a-receber") return emAberto();
     if (caminho === "/api/fechamento") return fechamento();
     // o que a página pedir além disso falha: ela mostra a falha de leitura dela, e a moldura continua de pé

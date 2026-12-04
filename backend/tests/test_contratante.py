@@ -144,7 +144,7 @@ def test_chave_sem_diferenca_de_maiuscula_e_chave_que_nenhuma_obra_tem_e_desconh
 
 
 # --- Em aberto ---------------------------------------------------------------------------------------------------
-# O Em aberto do contratante e' o do Financeiro filtrado por ele (docs/adr/0022): a aba e a rota
+# O Em aberto do contratante e' o do Financeiro filtrado por ele (docs/adr/0023): a aba e a rota
 # /api/contratantes/<chave>/a-receber sairam. Fica o que a tela usa: o grupo de cada contratante na resposta inteira.
 
 def _da_pagina(r, chave):
@@ -165,7 +165,7 @@ def test_o_grupo_de_cada_contratante_soma_o_em_aberto_ao_centavo(contratantes):
 
 
 def test_a_rota_do_em_aberto_do_contratante_saiu(contratantes, monkeypatch):
-    """docs/adr/0022: o link Em aberto da pagina do contratante leva a /financeiro?contratante=<chave>."""
+    """docs/adr/0023: o link Em aberto da pagina do contratante leva a /financeiro?contratante=<chave>."""
     c, ids = contratantes
     _perfis(c)
     with _cliente(monkeypatch) as cliente:

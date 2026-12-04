@@ -1,4 +1,4 @@
-"""O Em aberto do Financeiro (docs/adr/0022): o em aberto nota a nota, por contratante e pela data do protocolo. O
+"""O Em aberto do Financeiro (docs/adr/0023): o em aberto nota a nota, por contratante e pela data do protocolo. O
 total, o subtotal de cada contratante e cada linha sao os de `fechamento.em_aberto`, a mesma conta do Fechamento, ao
 centavo; a' parte, fora do total, a nota sem medicao ligada, o anterior a 2025 nota a nota e o que o RM deixou de
 informar. Dados ficticios (os cenarios de test_fechamento), centavos impares."""
@@ -328,7 +328,7 @@ def _ver_pelo_rm(c, numero, visto):
 
 
 def test_nota_que_o_rm_deixou_de_informar_sai_do_total_e_do_mes_do_fechamento(cenario):
-    """docs/adr/0022: a nota que o RM deixou de informar (`diretoria.sem_atualizacao_do_rm`) sai do total do Em aberto e
+    """docs/adr/0023: a nota que o RM deixou de informar (`diretoria.sem_atualizacao_do_rm`) sai do total do Em aberto e
     do em aberto do mes do Fechamento, nos dois ao mesmo tempo, e fica a' parte somada, com o dia mais antigo. No mes,
     protocolado - recebido continua fechando: em aberto + sem atualizacao. Vale para a nota sem medicao tambem."""
     c, ids = cenario

@@ -103,7 +103,7 @@ def test_a_conta_com_o_fechamento_fecha_ao_centavo_dos_dois_lados(cenario):
     # o "anterior a 2025" do Fechamento e' o mesmo corte (uma definicao so': `diretoria.ANO_INICIAL`)
     assert fechamento.ANOS[0] == diretoria.ANO_INICIAL == "2025"
     assert f["em_aberto_anteriores"]["valor_centavos"] == v["anterior_medicao"]
-    # de 2025 em diante: desde a adr 0022 o Fechamento tambem poe a' parte a medicao cuja nota o RM deixou de informar
+    # de 2025 em diante: desde a adr 0023 o Fechamento tambem poe a' parte a medicao cuja nota o RM deixou de informar
     # (`sem_atualizacao_centavos` do ano); pela face da nota, onde o Inicio conta pelo titulo
     sem_atualizacao = sum(f["por_ano"][a]["sem_atualizacao_centavos"] for a in f["anos"])
     assert sem_atualizacao == v["sem_atualizacao_medicao"]

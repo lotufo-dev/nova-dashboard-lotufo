@@ -49,7 +49,7 @@ export const ITENS: Record<IdItem, Item> = {
     ],
   },
   financeiro: {
-    // refeito no kit (docs/adr/0022): as abas Em aberto e Fechamento sao da propria pagina, sem a fileira provisoria
+    // refeito no kit (docs/adr/0023): as abas Em aberto e Fechamento sao da propria pagina, sem a fileira provisoria
     id: "financeiro", rotulo: "Financeiro", icone: "barras", para: { tela: "financeiro" }, paginas: ["financeiro"],
   },
   licitacoes: {

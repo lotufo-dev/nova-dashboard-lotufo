@@ -446,7 +446,7 @@ export const fechamentoComValores = reg => {
   };
 };
 
-// #815 e Financeiro (docs/adr/0022): a vista Por contratante com o que o cadastro de exemplo nao tem (ele tem um
+// #815 e Financeiro (docs/adr/0023): a vista Por contratante com o que o cadastro de exemplo nao tem (ele tem um
 // orgao so'). O total de cada ano repartido entre quatro contratantes, o ultimo de nome comprido e sem pagina (sem
 // orgao no cadastro); cada coluna das linhas soma o total do ano, como no servidor, com o resto no primeiro. `vazio`
 // e' a pagina sem lancamento nenhum; `trava`, o total a receber nao liberado. Valores inventados.
@@ -933,7 +933,7 @@ export const cabecalhoDeNomeLongo = cabecalho => ({
 export const LOGIN_RECUSADO = { detail: "E-mail ou senha inválidos, ou usuário bloqueado" };
 export const LOGIN_NO_LIMITE = { detail: "Muitas tentativas de entrar a partir deste computador. Tente de novo em alguns minutos." };
 
-// ---- Em aberto do Financeiro (docs/adr/0022): o em aberto nota a nota com o que o cadastro de exemplo nao tem. Quatro
+// ---- Em aberto do Financeiro (docs/adr/0023): o em aberto nota a nota com o que o cadastro de exemplo nao tem. Quatro
 // contratantes com linhas (um de nome comprido e sem pagina, sem orgao no cadastro) e um sem nada em aberto, que fica
 // so' pela chave no endereco; valores de nove e dez digitos; os dias uteis desde o primeiro protocolo (a reapresentada
 // com o selo Rev., a de protocolo de hoje), o repasse sem baixa, a paga em parte, a medicao sem nota e a nota sem

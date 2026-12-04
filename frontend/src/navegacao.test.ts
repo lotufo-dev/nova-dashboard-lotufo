@@ -107,7 +107,7 @@ describe("navegação por perfil", () => {
       // `ver_licitacoes`. É a única tela ganha desde as áreas; a diretoria e a engenharia não a têm, e continuam protegidas
       admin: ["inicio", "medicoes", "resumo-medicoes", "obras", "avisos", "siga", "licitacoes", "documentos", "financeiro", "ancoras-docusign", "admin"],
     };
-    // (o Fechamento de antes é o Financeiro, docs/adr/0022.) De onde vem cada página que nasceu com as áreas: as três de Documentos eram
+    // (o Fechamento de antes é o Financeiro, docs/adr/0023.) De onde vem cada página que nasceu com as áreas: as três de Documentos eram
     // as abas da tela Documentos; a Minha conta sempre foi de todos (pelo avatar do topo); as Favoritas são de quem vê
     // a Triagem (a mesma permissão)
     const VEM_DE: Partial<Record<ItemMenu, string | null>> = {
@@ -198,7 +198,7 @@ describe("navegação por perfil", () => {
     expect(vistaDe({ tela: "medicoes", aba: "quadro" })).toBe("Quadro do mês");
     expect(vistaDe({ tela: "admin", aba: "usuarios" })).toBe("Usuários");
     expect(vistaDe({ tela: "admin", aba: "saude" })).toBeUndefined();
-    // as abas do Financeiro (docs/adr/0022): o Em aberto é a padrão; as vistas do Fechamento vão na busca, fora do caminho
+    // as abas do Financeiro (docs/adr/0023): o Em aberto é a padrão; as vistas do Fechamento vão na busca, fora do caminho
     expect(vistaDe({ tela: "financeiro" })).toBeUndefined();
     expect(vistaDe({ tela: "financeiro", aba: "em-aberto" })).toBeUndefined();
     expect(vistaDe({ tela: "financeiro", aba: "fechamento" })).toBe("Fechamento");
@@ -210,7 +210,7 @@ describe("o caminho de cada rota (#814)", () => {
 
   it("página do menu: a área e a página; a área leva à primeira página dela", () => {
     expect(rotulos(de({ tela: "inicio" }))).toEqual(["Painel", "Início"]);
-    // o Financeiro é a área e a página (docs/adr/0022): aparece uma vez; a aba Fechamento vem depois dele
+    // o Financeiro é a área e a página (docs/adr/0023): aparece uma vez; a aba Fechamento vem depois dele
     expect(rotulos(de({ tela: "financeiro" }))).toEqual(["Financeiro"]);
     expect(rotulos(de({ tela: "financeiro", aba: "fechamento" }))).toEqual(["Financeiro", "Fechamento"]);
     expect(enderecos(de({ tela: "financeiro", aba: "fechamento" }))).toEqual(["/financeiro", "/financeiro/fechamento"]);
@@ -297,7 +297,7 @@ describe("o caminho de cada rota (#814)", () => {
     expect(de({ tela: "obras", aba: "qdop" }).map(t => !!t.titulo)).toEqual([true, false]);
   });
 
-  it("as abas do Financeiro (docs/adr/0022): o Em aberto fora; o Fechamento no fim, e a página leva ao Em aberto", () => {
+  it("as abas do Financeiro (docs/adr/0023): o Em aberto fora; o Fechamento no fim, e a página leva ao Em aberto", () => {
     const vista = { vista: "2026 × 2025" };
     const fechamento = trechosDe({ tela: "financeiro", aba: "fechamento" }, { nomes: vista });
     expect(rotulos(fechamento)).toEqual(["Financeiro", "Fechamento"]);

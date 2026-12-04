@@ -307,7 +307,7 @@ describe("menu da moldura", () => {
     expect(abasDe({ tela: "medicoes", aba: "quadro" })).toMatchObject({ acesa: "medicoes-quadro" });
     expect(abasDe({ tela: "medicoes", aba: "quadro" })!.abas.map(a => a.rotulo)).toEqual(["Fila", "Quadro do mês", "Resumo das medições"]);
     expect(abasDe({ tela: "documentos" })).toMatchObject({ acesa: "certidoes" });
-    // o Financeiro (docs/adr/0022) tem as abas Em aberto e Fechamento dentro da pagina, no kit: sem a fileira provisoria
+    // o Financeiro (docs/adr/0023) tem as abas Em aberto e Fechamento dentro da pagina, no kit: sem a fileira provisoria
     expect(abasDe({ tela: "financeiro" })).toBeNull();
     // a area de uma pagina so' e o objeto dentro da area nao tem abas
     expect(abasDe({ tela: "obras" })).toBeNull();

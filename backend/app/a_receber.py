@@ -3,7 +3,7 @@ endereco `/api/a-receber` ficou do tempo em que a pagina se chamava "A receber")
 contratante e, dentro dele, pela data do protocolo, a mais antiga primeiro. So' leitura.
 
 Pergunta da tela: "o que foi cobrado e ainda nao entrou, e ha' quanto tempo esta' parado". A conta NAO e' desta pagina:
-e' a de `fechamento.em_aberto` (docs/adr/0022, "Em aberto numa conta so'"), a mesma do Fechamento ao centavo. Daqui sai
+e' a de `fechamento.em_aberto` (docs/adr/0023, "Em aberto numa conta so'"), a mesma do Fechamento ao centavo. Daqui sai
 so' o arranjo da tela, pronto:
 
 - o total (`em_aberto_centavos`, `por_ano`, `quantidade`) e, por contratante (`contratantes`), o subtotal, o de cada ano,
@@ -17,7 +17,7 @@ so' o arranjo da tela, pronto:
   (`fila_medicoes._parada`: nunca critico, a espera e' do orgao; decisao do dono de 03/12/2026, sem atraso nem prazo do
   orgao em tela nenhuma), com a revisao da medicao reapresentada (`medicoes.revisoes_do_protocolo`). No repasse sem
   baixa o orgao ja' pagou: a linha leva a data do recebimento (`orgao_pagou_em`) e nao tem tempo parado.
-- a' parte, fora do total (docs/adr/0006 e 0022): as notas de cobranca sem medicao ligada, uma a uma (a ligada a medicao
+- a' parte, fora do total (docs/adr/0006 e 0023): as notas de cobranca sem medicao ligada, uma a uma (a ligada a medicao
   ainda nao enviada leva `ligada_a_medicao_nao_enviada`); as linhas de competencia anterior a 2025, uma a uma; e o que o
   RM deixou de informar, somado, com o dia mais antigo e as linhas (`sem_atualizacao`, para o CSV). E o PAR SUGERIDO (`pares`): na obra com
   exatamente uma nota sem medicao (que nao esteja ligada a medicao nao enviada) e exatamente uma medicao protocolada sem

@@ -41,7 +41,7 @@ export type PaginaDocumentos = "certidoes" | "regularidade" | "garantias";
 // Abas da pagina do contratante (#805): "Obras" e' a padrao e nao entra na URL ("/obras/contratante/sinfra");
 // "/obras/contratante/sinfra/medicoes", ".../a-receber", ".../siga" e ".../avisos".
 export type AbaContratante = "obras" | "medicoes" | "a-receber" | "siga" | "avisos";
-// As abas do Financeiro (04/12/2026, docs/adr/0022): o Em aberto e' a padrao e nao entra na URL ("/financeiro"); o
+// As abas do Financeiro (04/12/2026, docs/adr/0023): o Em aberto e' a padrao e nao entra na URL ("/financeiro"); o
 // Fechamento e' "/financeiro/fechamento". A vista, o ano, o mes, a metrica, o contratante e a obra vao na busca
 // (?vista=comparar&ano=2026, ?contratante=sinfra, ?obra=7).
 export type AbaFinanceiro = "em-aberto" | "fechamento";
@@ -73,7 +73,7 @@ export type Rota =
   | { tela: "obras"; aba?: AbaObras }
   // a pagina de um contratante (#805): "/obras/contratante/sinfra". A chave vem do servidor (`contratante_chave`)
   | { tela: "contratante"; chave: string; aba?: AbaContratante }
-  // O Financeiro (docs/adr/0022): a aba Em aberto ("/financeiro") e a aba Fechamento ("/financeiro/fechamento"). Os
+  // O Financeiro (docs/adr/0023): a aba Em aberto ("/financeiro") e a aba Fechamento ("/financeiro/fechamento"). Os
   // enderecos de antes ("/a-receber", "/fechamento", "/fechamento/comparacao", "/fechamento/contratantes") abrem a aba
   // certa, com a vista na busca (`buscaDoFinanceiroAntigo`), e o App troca a URL pela canonica.
   | { tela: "financeiro"; aba?: AbaFinanceiro }
@@ -165,7 +165,7 @@ export function parseRota(pathname: string): Rota {
   if (partes.length === 0) return { tela: "raiz" };
   const [a, b, c] = partes;
   if (partes.length === 1 && ehSimples(a)) return { tela: a };
-  // O Financeiro (docs/adr/0022): "/financeiro/fechamento"; "/financeiro/em-aberto" abre a padrao. Os enderecos de antes
+  // O Financeiro (docs/adr/0023): "/financeiro/fechamento"; "/financeiro/em-aberto" abre a padrao. Os enderecos de antes
   // abrem a aba que ficou no lugar: "/a-receber" o Em aberto, "/fechamento" (e as abas dele) o Fechamento.
   if (a === "financeiro" && partes.length === 2 && (b === "fechamento" || b === "em-aberto")) {
     return b === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : { tela: "financeiro" };

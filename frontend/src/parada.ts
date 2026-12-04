@@ -11,7 +11,7 @@ export type Revisao = { primeiro_protocolo_em: string; reapresentacoes: number; 
 
 /** `desde` e' o dia do evento que abriu a situacao (AAAA-MM-DD); `dias_uteis` nao conta hoje; `hoje` diz que o evento
  *  foi hoje; `situacao` e' a leitura do tempo (nula sem a data do evento; no Pagamento, nunca critica: decisao do dono
- *  de 03/12/2026, docs/adr/0022). `revisao`, so' no Pagamento da medicao reapresentada (#914); nula na de protocolo
+ *  de 03/12/2026, docs/adr/0023). `revisao`, so' no Pagamento da medicao reapresentada (#914); nula na de protocolo
  *  unico. */
 export type Parada = {
   desde: string | null; dias_uteis: number | null; hoje: boolean; situacao: Situacao | null; revisao: Revisao | null;

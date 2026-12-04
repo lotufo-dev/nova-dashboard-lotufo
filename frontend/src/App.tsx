@@ -102,7 +102,7 @@ export default function App() {
       substituir(entrada);
     } else if ((rota.tela === "financeiro" || (rota.tela === "contratante" && rota.aba === "a-receber"))
       && buscaDoFinanceiroAntigo(window.location.pathname, busca) !== null) {
-      // o Financeiro (docs/adr/0022) no lugar de Em aberto, Fechamento e da aba Em aberto do contratante: o endereco de
+      // o Financeiro (docs/adr/0023) no lugar de Em aberto, Fechamento e da aba Em aberto do contratante: o endereco de
       // antes abre a aba certa, com o recorte que tinha (a vista do Fechamento e o contratante vao para a busca)
       const nova = buscaDoFinanceiroAntigo(window.location.pathname, busca) ?? {};
       const destino: Rota = rota.tela === "contratante" ? { tela: "financeiro" }
@@ -173,7 +173,7 @@ export default function App() {
   );
 
   // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, a lista de Medicoes (issue #923), a pagina da
-  // medicao (issue #925) e o Financeiro (docs/adr/0022, no kit), direto na moldura. O corpo de cada passo da medicao que
+  // medicao (issue #925) e o Financeiro (docs/adr/0023, no kit), direto na moldura. O corpo de cada passo da medicao que
   // ainda e' da identidade antiga mora na ilha dela.
   if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao"
     || rota.tela === "financeiro") {

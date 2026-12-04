@@ -11,7 +11,7 @@ import { Aviso, DicaIcone, Esqueleto, Seletor, Selo, Vazio } from "./pecasKit";
 import type { Busca, Ir, Rota } from "./rota";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 
-// A aba Em aberto do Financeiro (docs/adr/0022), do prototipo aprovado (prototipos/financeiro/final-kit): o filtro por
+// A aba Em aberto do Financeiro (docs/adr/0023), do prototipo aprovado (prototipos/financeiro/final-kit): o filtro por
 // contratante (chips ate' 7, seletor acima disso) ou o resumo do filtro por obra, o numero Em aberto com a parte de cada
 // ano, as notas em aberto por contratante e o que fica a' parte, fora do total. Tudo vem pronto de GET /api/a-receber
 // (`app/a_receber.py`); a tela so' escolhe o grupo do contratante escolhido e desenha.

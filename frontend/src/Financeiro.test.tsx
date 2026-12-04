@@ -8,7 +8,7 @@ import type { Usuario } from "./Login";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { caminhoDe, useRota } from "./rota";
 
-// A pagina Financeiro (docs/adr/0022): as abas Em aberto e Fechamento, com o roteador de verdade (o endereco e' o
+// A pagina Financeiro (docs/adr/0023): as abas Em aberto e Fechamento, com o roteador de verdade (o endereco e' o
 // estado: ?contratante=, ?obra=, ?ano=, ?vista=). O servidor e o download sao simulados; os dados sao inventados
 // (financeiroTeste.ts).
 
