@@ -1141,7 +1141,7 @@ export const processoDoSiga = (id, { medicao = {}, extra = {}, painel = SIGA_ENC
     competencia: "2026-09", passo: 5, passo_nome: "Protocolo", com_quem: "orgao", acao: null, outros_processos: [], ...medicao }] : [];
   const movimentacoes = p.movimentacoes.map((m, i) => (i === p.movimentacoes.length - 1 && p.hoje > 0 ? { ...m, nova: true } : m));
   return {
-    processo: { ...p, movimentacoes, medicoes, novas: p.hoje, protocolo_novo_pendente: false, lido_em: painel.lido_em,
+    processo: { ...p, link: p.link || `https://siga.exemplo.com.br/acompanhar?n=PROVA${p.id}`, movimentacoes, medicoes, novas: p.hoje, protocolo_novo_pendente: false, lido_em: painel.lido_em,
       andou_na_ultima_leitura: p.hoje > 0, vinculo: p.medicao_id && !p.protocolo_id ? { por: "Pessoa de teste", em: "2026-10-02T10:00:00-04:00" } : null,
       ...extra },
     lido_em: painel.lido_em, atrasado: painel.atrasado, robo: painel.robo, pode_atualizar: painel.pode_atualizar, limites: painel.limites,

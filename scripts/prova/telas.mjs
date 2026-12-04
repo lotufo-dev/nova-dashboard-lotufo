@@ -594,7 +594,7 @@ export const TELAS = [
   // cadastro de exemplo) e a lista com processos.
   { rota: "siga", id: "siga-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-cab h1" },
   { rota: "siga", id: "siga-processos-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-tabela tr[data-id]",
-    simular: comSiga(SIGA_COM_PROCESSOS) },
+    simular: comSiga({ ...SIGA_COM_PROCESSOS, pode_atualizar: false }) },   // o servidor nega o Solicitar leitura a' diretoria
 
   // ---- Criterio de encerramento do SIGA (#841): o quadro com o sobrestado e o "medição a ligar"; os Encerrados com o
   // juntado e o encerrado a' mao ("Reabrir" so' para quem edita); o historico com a medicao proposta e o formulario de
@@ -797,6 +797,8 @@ function paginaDoProcesso() {
   const PROCESSO = /^\/api\/siga\/processos\/\d+$/;
   const daObra = { caminho: /^\/api\/siga\/obras\/\d+\/medicoes$/, corpo: MEDICOES_DA_OBRA_NO_SIGA };
   const com = (id, opcoes) => [{ caminho: PROCESSO, corpo: processoDoSiga(id, opcoes) }, daObra];
+  // a diretoria so' le: o servidor responde pode_atualizar falso para ela (sem Solicitar leitura)
+  const daDiretoria = (id, opcoes = {}) => com(id, { ...opcoes, painel: { ...SIGA_ENCERRAMENTO, pode_atualizar: false } });
   const FAIXA = ".processo-faixa .k-titulo-bloco, .processo-faixa .k-selo";
   const parado = { medicao: { estado: "boletim_recebido", passo: 3, passo_nome: "Espelho", com_quem: "lotufo", acao: "gerar_espelho" } };
   const arquivado = { extra: { encerrado: "arquivado", situacao_tempo: null, protocolo_novo_pendente: true,
@@ -804,16 +806,21 @@ function paginaDoProcesso() {
       cad_lotacao: "CCONT/ORGAO", cad_pessoa: "Beltrano", at_lotacao: "", at_pessoa: "" }] },
     medicao: { estado: "planilha_enviada", passo: 2, passo_nome: "Análise do órgão" } };
   return [
-    { rota: "siga-processo", id: "siga-processo", caminho: "/siga/processos/1", perfis: TODOS, espera: FAIXA, simular: com(1) },
-    { rota: "siga-processo", id: "siga-processo-parado", caminho: "/siga/processos/6", perfis: TODOS, espera: FAIXA, simular: com(6, parado) },
-    { rota: "siga-processo", id: "siga-processo-proposta", caminho: "/siga/processos/21", perfis: TODOS, espera: FAIXA, simular: com(21) },
+    { rota: "siga-processo", id: "siga-processo", caminho: "/siga/processos/1", perfis: OPERA, espera: FAIXA, simular: com(1) },
+    { rota: "siga-processo", id: "siga-processo-diretoria", caminho: "/siga/processos/1", perfis: ["diretoria"], espera: FAIXA, simular: daDiretoria(1) },
+    { rota: "siga-processo", id: "siga-processo-parado", caminho: "/siga/processos/6", perfis: OPERA, espera: FAIXA, simular: com(6, parado) },
+    { rota: "siga-processo", id: "siga-processo-proposta", caminho: "/siga/processos/21", perfis: OPERA, espera: FAIXA, simular: com(21) },
+    { rota: "siga-processo", id: "siga-processo-proposta-diretoria", caminho: "/siga/processos/21", perfis: ["diretoria"], espera: FAIXA,
+      simular: daDiretoria(21) },
     { rota: "siga-processo", id: "siga-processo-vincular", caminho: "/siga/processos/21", perfis: OPERA, antes: FAIXA,
       espera: 'dialog[open] .k-janela__titulo:has-text("Vincular à medição")', simular: com(21),
       passos: [{ clicar: '#conteudo button:has-text("Escolher outra")' }] },
     { rota: "siga-processo", id: "siga-processo-encerrar", caminho: "/siga/processos/8", perfis: OPERA, antes: FAIXA,
       espera: 'dialog[open] .k-janela__titulo:has-text("Encerrar processo")', simular: com(8), passos: maisAcoes("Encerrar processo") },
-    { rota: "siga-processo", id: "siga-processo-encerrado-a-mao", caminho: "/siga/processos/23", perfis: TODOS, espera: FAIXA, simular: com(23) },
-    { rota: "siga-processo", id: "siga-processo-arquivado", caminho: "/siga/processos/8", perfis: TODOS, espera: FAIXA, simular: com(8, arquivado) },
+    { rota: "siga-processo", id: "siga-processo-encerrado-a-mao", caminho: "/siga/processos/23", perfis: OPERA, espera: FAIXA, simular: com(23) },
+    { rota: "siga-processo", id: "siga-processo-arquivado", caminho: "/siga/processos/8", perfis: OPERA, espera: FAIXA, simular: com(8, arquivado) },
+    { rota: "siga-processo", id: "siga-processo-arquivado-diretoria", caminho: "/siga/processos/8", perfis: ["diretoria"], espera: FAIXA,
+      simular: daDiretoria(8, arquivado) },
     { rota: "siga-processo", id: "siga-processo-endereco-de-antes", caminho: "/siga?processo=1", destino: "/siga/processos/1", perfis: OPERA,
       espera: FAIXA, simular: com(1) },
     { rota: "siga-processo", id: "siga-processo-nao-acompanhado", caminho: "/siga/processos/999", perfis: OPERA, espera: ".k-nao-encontrado",
