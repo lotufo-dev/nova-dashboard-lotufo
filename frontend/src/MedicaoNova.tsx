@@ -517,6 +517,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
   const dataDoEnvio = (() => {
     if (!s.eData || !DATA.test(s.eData)) return null;
     const doEml = s.eEml && s.eDataDoEml && s.eData === s.eDataDoEml ? "Lida do e-mail anexado. " : "";
+    // anterior ao periodo medido: provavel engano de data, mas avisa e segue (o servidor nao recusa)
+    if (DATA.test(s.inicio) && s.eData < s.inicio) return { tipo: "aviso" as const, texto: `${doEml}Antes do início do período, ${fmtDataPura(s.inicio)}. ${NAO_IMPEDE}` };
     if (DATA.test(s.fim) && s.eData < s.fim) return { tipo: "aviso" as const, texto: `${doEml}Antes do fim do período, ${fmtDataPura(s.fim)}. ${NAO_IMPEDE}` };
     if (doEml) return { tipo: "ajuda" as const, texto: "Lida do e-mail anexado; corrija se necessário." };
     return null;
