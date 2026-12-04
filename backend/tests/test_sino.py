@@ -146,7 +146,7 @@ def test_backup_sem_copia_pelo_criterio_do_backup(client):
     [item] = _itens(admin)
     assert item["titulo"] == "Backup sem cópia há 5 h"
     assert item["objeto"] == "Última cópia válida hoje às 05:00"
-    assert item["tipo"] == "falha" and item["nivel"] == 0 and item["destino"] == {"tipo": "admin", "aba": "saude"}
+    assert item["tipo"] == "falha" and item["nivel"] == 0 and item["destino"] == {"tipo": "admin", "aba": "monitoramento", "secao": "backup"}
     assert item["quando"] == "2026-12-02T05:00:00-04:00"
     _snapshot(30)
     [item] = _itens(admin)
@@ -172,11 +172,12 @@ def test_rm_depois_de_3_horas_corridas(client, monkeypatch, tmp_path):
     monkeypatch.setenv("DASH_RM_SIMULADOR", str(tmp_path))
     [item] = _itens(admin)
     assert item["titulo"] == "RM sem sincronizar desde 06:59"
-    assert item["objeto"] == "Sem sincronização bem-sucedida há 3 h"
-    assert item["destino"] == {"tipo": "admin", "aba": "saude"}
+    assert item["objeto"] == "Sem rodada bem-sucedida há 3 h"
+    assert item["destino"] == {"tipo": "admin", "aba": "monitoramento", "secao": "rm"}
     assert _itens(admin, AGORA - datetime.timedelta(minutes=2)) == []     # 2h59 ainda nao
+    # a rodada que falhou depois nao muda o item: conta desde a ultima bem-sucedida (o texto do prototipo aprovado)
     _rodada("failed", AGORA - datetime.timedelta(hours=1), AGORA - datetime.timedelta(minutes=59))
-    assert _itens(admin)[0]["objeto"] == "A última sincronização terminou com erro"
+    assert _itens(admin)[0]["titulo"] == "RM sem sincronizar desde 06:59"
 
 
 def test_rm_conta_noite_e_fim_de_semana(client, monkeypatch, tmp_path):
@@ -187,7 +188,7 @@ def test_rm_conta_noite_e_fim_de_semana(client, monkeypatch, tmp_path):
     _rodada("success", domingo - datetime.timedelta(hours=4), domingo - datetime.timedelta(hours=3, minutes=30))
     [item] = _itens(admin, domingo)
     assert item["titulo"] == "RM sem sincronizar desde 28/11 às 23:30"
-    assert item["objeto"] == "Sem sincronização bem-sucedida há 3 h"
+    assert item["objeto"] == "Sem rodada bem-sucedida há 3 h"
 
 
 def test_siga_e_radar_sem_leitura(client, monkeypatch):

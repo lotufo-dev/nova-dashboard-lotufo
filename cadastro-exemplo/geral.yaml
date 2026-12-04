@@ -34,3 +34,8 @@ alertas_seguranca:
 # rodapé nas linhas 16-17.
 qdop:
   modelo: modelos/qdop/qdop-modelo.xlsx
+# Quem cuida do servidor: os cartões Backup e Cópia externa (Administração › Monitoramento) e o alerta da cadeia da
+# auditoria citam o nome e o e-mail. Opcional: sem a chave, o texto aparece sem o nome.
+responsavel_tecnico:
+  nome: Responsável Técnico
+  email: responsavel@exemplo.com.br

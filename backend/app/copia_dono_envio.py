@@ -23,20 +23,23 @@ from app import auditoria, backup, cobranca_certidoes, copia_dono, correio, db, 
 log = logging.getLogger("app.copia_dono_envio")
 
 TABELA = "copia_dono_envios"
+# O tipo no registro de envios fica o codigo de sempre (os envios antigos sao do mesmo tipo); a tela o chama
+# "Cópia de segurança por e-mail" (decisao do dono de 03/12/2026), como o assunto abaixo.
 TIPO_ENVIO = "copia_dono"
+NOME = "Cópia de segurança por e-mail"
 # A parte e a assinatura de quem envia (ate' 1 MB, embutida no corpo) cabem juntas no teto do e-mail.
 TAMANHO_PARTE = correio.MAX_TOTAL - correio.ASSINATURA_MAX
 INSTRUCAO = "Abre só com a chave do dono; instruções no runbook, seção Cópia do dono."
-SEM_CADASTRO = "Configure o destinatário da cópia do dono no cadastro"
-SEM_REMETENTE = "Configure quem envia a cópia do dono no cadastro"
-SEM_USUARIO = "Nenhum usuário ativo é quem envia a cópia do dono: corrija o cadastro"
+SEM_CADASTRO = "Configure o destinatário da cópia de segurança por e-mail no cadastro"
+SEM_REMETENTE = "Configure quem envia a cópia de segurança por e-mail no cadastro"
+SEM_USUARIO = "Nenhum usuário ativo é quem envia a cópia de segurança por e-mail: corrija o cadastro"
 SERVICO_FORA = "o serviço de e-mail não respondeu; tente de novo mais tarde"
 SERVICO_RECUSOU = "o serviço de e-mail recusou o envio; tente de novo mais tarde"
 RECONECTAR = "a conta Microsoft de quem envia não foi aceita pelo serviço de e-mail: reconecte em Minha conta"
 SERVICO_FALHOU = "o envio pelo serviço de e-mail falhou; detalhes no log do servidor"
-COPIA_DANIFICADA = "o arquivo da cópia do dono está danificado: gere outra cópia; nada foi enviado"
+COPIA_DANIFICADA = "o arquivo da cópia de segurança por e-mail está danificado: gere outra cópia; nada foi enviado"
 SERVICO_NAO_CONFIGURADO = "o envio de e-mail não está configurado neste servidor"
-SEM_COPIA = "Nenhuma cópia do dono gerada ainda"
+SEM_COPIA = "Nenhuma cópia de segurança por e-mail gerada ainda"
 _CARIMBO = re.compile(r"dashboard-dono-(\d{8}-\d{6})\.tar\.age$")
 CABECALHO_AGE = b"age-encryption.org/v1\n"     # o que `pyrage.encrypt` grava no inicio de todo arquivo cifrado
 # o evento do resultado do "Reenviar" (issue #482): tentativas e pausa entre elas (banco ocupado depois do envio)
@@ -131,12 +134,12 @@ def _tamanho(n: int) -> str:
 
 
 def assunto(gerada: datetime.datetime, parte: int, partes: int) -> str:
-    base = f"Dashboard Lotufo: cópia cifrada de {gerada:%d/%m/%Y}"
+    base = f"Dashboard Lotufo: {NOME.lower()} de {gerada:%d/%m/%Y}"
     return base if partes == 1 else f"{base} (parte {parte} de {partes})"
 
 
 def corpo(nome: str, gerada: datetime.datetime, tamanho: int, sha: str, parte: int, partes: int) -> str:
-    linhas = [f"Cópia cifrada da Dashboard Lotufo de {gerada:%d/%m/%Y} às {gerada:%H:%M}.",
+    linhas = [f"{NOME} da Dashboard Lotufo, cifrada, de {gerada:%d/%m/%Y} às {gerada:%H:%M}.",
               f"Arquivo: {nome}", f"Tamanho: {_tamanho(tamanho)}", f"sha256 do arquivo inteiro: {sha}"]
     if partes > 1:
         linhas.append(f"Parte {parte} de {partes}: junte as {partes} partes, em ordem, num arquivo só antes de "

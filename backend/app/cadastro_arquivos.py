@@ -1334,6 +1334,18 @@ def _geral(raiz: Path, erros: list[str]) -> dict | None:
             if not emails or not all(_EMAIL.match(e) for e in emails):
                 erros.append(f"geral.yaml: {chave}.{campo}: use uma lista de e-mails")
         out[chave] = listas
+    # Administracao > Monitoramento (03/12/2026): quem cuida do servidor; os cartoes do Backup e da Copia externa e o
+    # alerta da cadeia da auditoria citam o nome e o e-mail. Opcional: sem a chave, o texto sai sem o nome.
+    rt = g.get("responsavel_tecnico")
+    if rt is not None:
+        nome = str(rt.get("nome") or "").strip() if isinstance(rt, dict) else ""
+        email = str(rt.get("email") or "").strip().lower() if isinstance(rt, dict) else ""
+        if not nome:
+            erros.append("geral.yaml: responsavel_tecnico.nome: obrigatório")
+        if email and not _EMAIL.match(email):
+            erros.append(f"geral.yaml: responsavel_tecnico.email: e-mail inválido: {email!r}")
+        if nome and (not email or _EMAIL.match(email)):
+            out["responsavel_tecnico"] = {"nome": nome, "email": email or None}
     return out
 
 

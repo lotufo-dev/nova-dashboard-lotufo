@@ -365,7 +365,7 @@ def test_resumo_diz_os_dias_sem_resumo_e_a_copia_ausente(ambiente, monkeypatch):
     alertas_seguranca.rodada(conn, _as(8, 0, dia=5))
     *_, m = _resumos(tmp)
     assert "Sem resumo em: 03/11/2026, 04/11/2026" in m["corpo"]
-    assert "Última cópia do dono: nenhuma encontrada" in m["corpo"]
+    assert "Última cópia de segurança por e-mail: nenhuma encontrada" in m["corpo"]
     alertas_seguranca.rodada(conn, _as(7, 0, dia=6))
     assert "Sem resumo" not in _resumos(tmp)[-1]["corpo"]
 
@@ -386,7 +386,7 @@ def test_resumo_traz_copia_do_dono_e_sentinela(ambiente, monkeypatch):
         conn.execute("UPDATE sentinela_ponto SET atualizado_em='2026-11-05 10:55:00' WHERE id=1")
     alertas_seguranca.rodada(conn, _as(7, 0))
     [m] = _resumos(tmp)
-    assert "Última cópia do dono: 04/11/2026 08:00" in m["corpo"]
+    assert "Última cópia de segurança por e-mail: 04/11/2026 08:00" in m["corpo"]
     assert "Sentinela: última leitura do log em 05/11/2026 06:55" in m["corpo"]
 
 
