@@ -70,7 +70,7 @@ def test_banco_vazio(client):
     # as etapas do quadro e do controle de etapa, na ordem, com os rotulos: a tela nao tem a lista
     assert favoritas["etapas"] == [
         {"etapa": "acompanhando", "rotulo": "Acompanhando"}, {"etapa": "em_analise", "rotulo": "Em análise"},
-        {"etapa": "proposta_enviada", "rotulo": "Proposta enviada"}, {"etapa": "vencida", "rotulo": "Vencida"},
+        {"etapa": "proposta_enviada", "rotulo": "Proposta enviada"}, {"etapa": "vencida", "rotulo": "Ganha"},
         {"etapa": "perdida", "rotulo": "Perdida"}, {"etapa": "desistida", "rotulo": "Desistida"},
         {"etapa": "encerrada", "rotulo": "Encerrada"}]
     # o calendario sem favorita: o mes de hoje, sem prazo

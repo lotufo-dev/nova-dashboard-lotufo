@@ -27,6 +27,10 @@ NAO_FAVORITA = "Esta licitação não é favorita"
 ETAPA_DO_DOSSIE = "A etapa desta licitação vem do dossiê e não se muda pela tela"
 ETAPA_INVALIDA = "Escolha a etapa da licitação"
 MOTIVO_INVALIDO = "Escolha o motivo do descarte"
+TEXTO_SO_NO_OUTRO = "O texto do motivo vale só para o motivo Outro"
+TEXTO_LONGO = "O motivo escrito passa de 120 caracteres"
+NADA_A_DESFAZER = "Esta análise já foi desfeita ou mudou depois: atualize a página"
+TEXTO_MAX = 120
 FAVORITA_NAO_SE_DESCARTA = "Favorita não se descarta: tire a favorita"
 JA_DESCARTADA = "Esta licitação já foi descartada"
 NAO_DESCARTADA = "Esta licitação não está descartada"
@@ -200,20 +204,26 @@ def mudar_etapa(conn, usuario_id: int, certame_id: int, etapa: str) -> None:
                             {"etapa": fav["etapa"]}, {"etapa": etapa})
 
 
-def descartar(conn, usuario_id: int, certame_id: int, motivo: str) -> None:
+def descartar(conn, usuario_id: int, certame_id: int, motivo: str, texto: str | None = None) -> None:
+    """Descarta com o motivo. No "Outro", o texto curto opcional que a pessoa escreveu (decisao 2 do dono, 03/12/2026)."""
+    texto = " ".join((texto or "").split()) or None
     with db.mutacao(conn):
         _exigir_corte(conn)
         if motivo not in MOTIVOS_DESCARTE:
             raise ForaDaLista(MOTIVO_INVALIDO)
+        if texto and motivo != "outro":
+            raise ForaDaLista(TEXTO_SO_NO_OUTRO)
+        if texto and len(texto) > TEXTO_MAX:
+            raise ForaDaLista(TEXTO_LONGO)
         c = _certame(conn, certame_id)
         if _favorita(conn, c["chave"]) is not None:
             raise Recusa(FAVORITA_NAO_SE_DESCARTA)
         if _descarte(conn, c["chave"]) is not None:
             raise Recusa(JA_DESCARTADA)
-        conn.execute("INSERT INTO lic_descartes (chave, motivo, origem, criado_por, criado_em) "
-                     "VALUES (?,?,'dashboard',?,?)", (c["chave"], motivo, usuario_id, _agora()))
+        conn.execute("INSERT INTO lic_descartes (chave, motivo, motivo_texto, origem, criado_por, criado_em) "
+                     "VALUES (?,?,?,'dashboard',?,?)", (c["chave"], motivo, texto, usuario_id, _agora()))
         auditoria.registrar(conn, usuario_id, "licitacoes.descarte", "licitacao", c["id"], None,
-                            {"chave": c["chave"], "motivo": motivo})
+                            {"chave": c["chave"], "motivo": motivo, **({"texto": texto} if texto else {})})
 
 
 def desfazer_descarte(conn, usuario_id: int, certame_id: int) -> None:
@@ -229,15 +239,46 @@ def desfazer_descarte(conn, usuario_id: int, certame_id: int) -> None:
                             {"chave": c["chave"], "motivo": descarte["motivo"]}, None)
 
 
+def _comando(c) -> dict:
+    link = (json.loads(c["dados"]).get("link") or "").strip()
+    tem_link = bool(_LINK.fullmatch(link))
+    return {"comando": f"{COMANDO_ANALISAR} {link}" if tem_link else COMANDO_ANALISAR,
+            "aviso": None if tem_link else LINK_FORA_DO_COMANDO if link else SEM_LINK}
+
+
+def sessao_de_analise(conn) -> dict | None:
+    """O nome da ferramenta da sessao de analise e o link para abri-la (`geral.yaml`, `sessao_analise`; decisao 14 do
+    dono, 03/12/2026). Sem a chave no cadastro, None: a janela usa o texto generico."""
+    r = conn.execute("SELECT valor FROM cadastro_geral WHERE chave='sessao_analise'").fetchone()
+    try:
+        v = json.loads(r["valor"]) if r else None
+    except ValueError:
+        return None
+    if not isinstance(v, dict) or not str(v.get("nome") or "").strip():
+        return None
+    link = str(v.get("link") or "").strip()
+    return {"nome": str(v["nome"]).strip(), "link": link if link.startswith("https://") else None}
+
+
+def comando_da_analise(conn, certame_id: int) -> dict:
+    """O que a janela "Analisar o edital" mostra ao abrir, sem gravar nada (decisao 1 do dono, 03/12/2026): o comando
+    para colar na sessao de analise, o aviso quando o link do edital nao vai nele e a ferramenta da sessao."""
+    with db.leitura(conn):
+        c = _certame(conn, certame_id)
+        return {**_comando(c), "sessao": sessao_de_analise(conn)}
+
+
 def analisar(conn, usuario_id: int, certame_id: int) -> dict:
-    """Pede a analise do edital: favorita, se ainda nao e'; sem etapa de dossie, poe em "Em analise"; devolve o
-    comando para colar na sessao de analise. A analise em si acontece fora da dashboard."""
+    """"Copiar e por em analise" (decisao 1 do dono, 03/12/2026): favorita, se ainda nao e'; sem etapa de dossie, poe
+    em "Em analise"; devolve o comando e o que valia antes (`favoritou`, `etapa_antes`), para o Desfazer. A analise em
+    si acontece fora da dashboard."""
     with db.mutacao(conn):
         _exigir_corte(conn)
         c = _certame(conn, certame_id)
         do_dossie = _etapa_do_dossie(c)
         fav = _favorita(conn, c["chave"])
         favoritou = fav is None
+        etapa_antes = None if fav is None else fav["etapa"]
         if favoritou:
             _criar_favorita(conn, usuario_id, c, None if do_dossie else ETAPA_DA_ANALISE)
         elif not do_dossie and fav["etapa"] != ETAPA_DA_ANALISE:
@@ -245,10 +286,31 @@ def analisar(conn, usuario_id: int, certame_id: int) -> dict:
                          (ETAPA_DA_ANALISE, _agora(), fav["id"]))
             auditoria.registrar(conn, usuario_id, "licitacoes.etapa", "licitacao", c["id"],
                                 {"etapa": fav["etapa"]}, {"etapa": ETAPA_DA_ANALISE})
-    link = (json.loads(c["dados"]).get("link") or "").strip()
-    tem_link = bool(_LINK.fullmatch(link))
-    return {"favoritou": favoritou, "comando": f"{COMANDO_ANALISAR} {link}" if tem_link else COMANDO_ANALISAR,
-            "aviso": None if tem_link else LINK_FORA_DO_COMANDO if link else SEM_LINK}
+    return {"favoritou": favoritou, "etapa_antes": etapa_antes, **_comando(c)}
+
+
+def desfazer_analise(conn, usuario_id: int, certame_id: int, favoritou: bool, etapa_antes: str | None) -> None:
+    """O Desfazer do aviso verde da analise: tira a favorita que a analise criou, ou volta a etapa que valia antes. So'
+    desfaz o que a analise fez: a favorita que mudou de etapa depois (por outra pessoa) nao e' tocada."""
+    with db.mutacao(conn):
+        _exigir_corte(conn)
+        if etapa_antes is not None and etapa_antes not in licitacoes.ROTULO_ETAPA:
+            raise ForaDaLista(ETAPA_INVALIDA)
+        c = _certame(conn, certame_id)
+        fav = _favorita(conn, c["chave"])
+        do_dossie = _etapa_do_dossie(c)
+        if fav is None or (not do_dossie and fav["etapa"] != ETAPA_DA_ANALISE):
+            raise Recusa(NADA_A_DESFAZER)
+        if favoritou:
+            conn.execute("UPDATE lic_favoritas SET removida_em=?, removida_por=? WHERE id=?",
+                         (_agora(), usuario_id, fav["id"]))
+            auditoria.registrar(conn, usuario_id, "licitacoes.analise.desfazer", "licitacao", c["id"],
+                                {"chave": c["chave"], "etapa": fav["etapa"]}, None)
+        elif not do_dossie and etapa_antes != ETAPA_DA_ANALISE:
+            conn.execute("UPDATE lic_favoritas SET etapa=?, etapa_em=? WHERE id=?",
+                         (etapa_antes, _agora() if etapa_antes else None, fav["id"]))
+            auditoria.registrar(conn, usuario_id, "licitacoes.analise.desfazer", "licitacao", c["id"],
+                                {"etapa": ETAPA_DA_ANALISE}, {"etapa": etapa_antes})
 
 
 def marcar_mudancas_vistas(conn, usuario_id: int, certame_id: int, chaves: list[str]) -> None:

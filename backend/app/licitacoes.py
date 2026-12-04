@@ -14,12 +14,12 @@ import unicodedata
 from app import db, feriados, tempo
 
 ETAPAS = (("acompanhando", "Acompanhando"), ("em_analise", "Em análise"), ("proposta_enviada", "Proposta enviada"),
-          ("vencida", "Vencida"), ("perdida", "Perdida"), ("desistida", "Desistida"), ("encerrada", "Encerrada"))
+          ("vencida", "Ganha"), ("perdida", "Perdida"), ("desistida", "Desistida"), ("encerrada", "Encerrada"))
 ROTULO_ETAPA = dict(ETAPAS)
 ETAPA_PADRAO = "acompanhando"
 # a etapa final encerra a favorita (decisao do dono de 26/11/2026, #906): sai da Triagem e do calendario e fica entre as
 # encerradas das Favoritas, onde o resultado publicado depois continua aparecendo
-ETAPAS_FINAIS = ("perdida", "desistida")
+ETAPAS_FINAIS = ("perdida", "desistida", "encerrada")    # decisao 6 do dono (03/12/2026): Encerrada tambem encerra
 
 PRAZO_CRITICO = 5                 # dias uteis ate' o prazo: critico ate' aqui
 PRAZO_BREVE = 15                  # vence em breve ate' aqui; e' tambem o corte da Triagem
@@ -535,9 +535,11 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("ascii").casefold()
 
 
-def rotulo_do_motivo(motivo: str) -> str:
-    """O motivo do descarte como a tela o escreve: "tipo de obra" vira "Tipo de obra"."""
-    return motivo[0].upper() + motivo[1:]
+def rotulo_do_motivo(motivo: str, texto: str | None = None) -> str:
+    """O motivo do descarte como a tela o escreve: "tipo de obra" vira "Tipo de obra"; o "Outro" com o texto que a
+    pessoa escreveu vira "Outro: <texto>" (decisao 2 do dono, 03/12/2026)."""
+    rotulo = motivo[0].upper() + motivo[1:]
+    return f"{rotulo}: {texto}" if motivo == "outro" and texto else rotulo
 
 
 def _faixa_valor(centavos: int | None) -> str:
@@ -597,14 +599,14 @@ def todas(conn, vista: str, filtros: dict, ordem: str = "padrao") -> dict:
         hoje = tempo.hoje_local()
         linhas = []
         for r in conn.execute(
-                "SELECT c.id, c.chave, c.dados, f.desde, f.etapa, f.mudancas_vistas, d.motivo, d.criado_em "
+                "SELECT c.id, c.chave, c.dados, f.desde, f.etapa, f.mudancas_vistas, d.motivo, d.motivo_texto, d.criado_em "
                 "FROM lic_certames c "
                 "LEFT JOIN lic_favoritas f ON f.chave=c.chave AND f.removida_em IS NULL "
                 "LEFT JOIN lic_descartes d ON d.chave=c.chave AND d.desfeito_em IS NULL "
                 f"WHERE c.fora_desde IS NULL AND c.{coluna}=1"):
             linha = _linha(r, hoje, r if r["desde"] is not None else None)
             linha["descarte"] = (None if r["motivo"] is None else
-                                 {"motivo": r["motivo"], "rotulo": rotulo_do_motivo(r["motivo"]),
+                                 {"motivo": r["motivo"], "rotulo": rotulo_do_motivo(r["motivo"], r["motivo_texto"]),
                                   "quando": tempo.iso_utc(r["criado_em"])})
             dados = json.loads(r["dados"])
             linha["_busca"] = _sem_acento(" ".join([r["chave"], *(str(dados.get(k) or "") for k in _BUSCAVEL)]))

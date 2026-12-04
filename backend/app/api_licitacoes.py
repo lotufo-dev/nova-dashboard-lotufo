@@ -89,6 +89,7 @@ class EtapaIn(BaseModel):
 
 class DescarteIn(BaseModel):
     motivo: str = Field(max_length=30)                    # idem
+    texto: str | None = Field(default=None, max_length=400)   # so' no "Outro"; o limite de 120 e' de licitacoes_decisoes
 
 
 class VistasIn(BaseModel):
@@ -135,7 +136,7 @@ def mudar_etapa(certame_id: ID, dados: EtapaIn, usuario: dict = Depends(exigir(E
 @router.post("/api/licitacoes/{certame_id}/descarte")
 def descartar(certame_id: ID, dados: DescarteIn, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
               conn: sqlite3.Connection = Depends(conexao)):
-    _decidir(licitacoes_decisoes.descartar, conn, usuario, certame_id, dados.motivo)
+    _decidir(licitacoes_decisoes.descartar, conn, usuario, certame_id, dados.motivo, dados.texto)
     return {"id": certame_id}
 
 
@@ -146,10 +147,32 @@ def desfazer_descarte(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICI
     return {"id": certame_id}
 
 
+@router.get("/api/licitacoes/{certame_id}/analise/comando")
+def comando_da_analise(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICITACOES, com_csrf=False)),
+                       conn: sqlite3.Connection = Depends(conexao)):
+    """A janela "Analisar o edital" abre sem gravar nada (decisao 1 do dono, 03/12/2026, docs/adr/0030)."""
+    try:
+        return {"id": certame_id, **licitacoes_decisoes.comando_da_analise(conn, certame_id)}
+    except licitacoes_decisoes.NaoEncontrada as e:
+        raise HTTPException(404, str(e)) from None
+
+
 @router.post("/api/licitacoes/{certame_id}/analise")
 def analisar(certame_id: ID, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
              conn: sqlite3.Connection = Depends(conexao)):
     return {"id": certame_id, **_decidir(licitacoes_decisoes.analisar, conn, usuario, certame_id)}
+
+
+class DesfazerAnaliseIn(BaseModel):
+    favoritou: bool
+    etapa_antes: str | None = Field(default=None, max_length=30)      # licitacoes_decisoes confere a lista
+
+
+@router.post("/api/licitacoes/{certame_id}/analise/desfazer")
+def desfazer_analise(certame_id: ID, dados: DesfazerAnaliseIn, usuario: dict = Depends(exigir(EDITAR_LICITACOES)),
+                     conn: sqlite3.Connection = Depends(conexao)):
+    _decidir(licitacoes_decisoes.desfazer_analise, conn, usuario, certame_id, dados.favoritou, dados.etapa_antes)
+    return {"id": certame_id}
 
 
 class ConferenciaIn(BaseModel):
