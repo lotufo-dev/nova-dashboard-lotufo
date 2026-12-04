@@ -1,4 +1,5 @@
-"""Busca unica do topo (issue #819; decisao do dono de 18/11/2026, #805): obra, numero de medicao e numero de processo.
+"""Busca unica do topo (issue #819; decisao do dono de 18/11/2026, #805): obra, numero de medicao e numero de processo;
+desde 03/12/2026, tambem numero de nota fiscal e entidade (nome ou CNPJ).
 
 Uma consulta so', com o recorte do perfil aplicado AQUI: o perfil sem `ver_siga` (a mesma regra da tela SIGA, #829)
 nao recebe o grupo de processos, nem a contagem dele.
@@ -11,6 +12,11 @@ Como a pergunta e' lida (sem acento e sem caixa: "Medição" = "medicao", "15ª"
   ("MT-388 15"). "medicao", "reajuste" e "projeto" escolhem o tipo ou somem da conta.
 - Processos: cada palavra aparece no numero do SIGA, no codigo, no nome que o robo leu, no complemento ou no nome
   montado (obra e assunto).
+- Notas: a pergunta tem um numero solto ("2260", "nf 2260", "nº 2260") que e' o numero da nota fiscal (sem os zeros
+  da frente); "nf", "nota" e "fiscal" somem da conta e as outras palavras filtram a obra ("MT-388 2260"). So' a nota
+  ligada a uma medicao (alocacao viva) entra, uma linha por nota, com a medicao e a obra dela.
+- Entidades (a Lotufo, consorcios e consorciadas ativos): cada palavra aparece no nome ou no nome curto; a pergunta
+  que e' so' digitos e pontuacao de CNPJ, com ao menos `MIN_DIGITOS_CNPJ` digitos, acha pelo pedaco do CNPJ.
 Cada grupo devolve no maximo LIMITE itens e o total que casou. Nada de valor em reais sai daqui.
 
 A medicao que nao anda (prevista, cancelada ou desistida) continua no resultado (a pagina dela abre, e quem procura
@@ -26,6 +32,7 @@ from app.permissoes import VER_SIGA, tem
 
 LIMITE = 8
 MAX_PERGUNTA = 100
+MIN_DIGITOS_CNPJ = 4
 # os estados em que a medicao nao anda: saem escritos na linha do resultado
 ESTADOS_MARCADOS = ("prevista", "cancelada", "desistida")
 
@@ -124,6 +131,8 @@ def buscar(conn: sqlite3.Connection, pergunta: str, perfil: str) -> dict:
     com_siga = ve_siga(perfil)
     if com_siga:
         grupos["processos"] = {"itens": [], "total": 0}
+    grupos["notas"] = {"itens": [], "total": 0}
+    grupos["entidades"] = {"itens": [], "total": 0}
     if not q["palavras"]:
         return grupos
 
@@ -158,7 +167,58 @@ def buscar(conn: sqlite3.Connection, pergunta: str, perfil: str) -> dict:
 
     if com_siga:
         grupos["processos"] = _processos(conn, q["palavras"], {o["id"]: o for o in obras})
+    grupos["notas"] = _notas(conn, q["palavras"], {o["id"]: o for o in obras})
+    grupos["entidades"] = _entidades(conn, pergunta[:MAX_PERGUNTA], q["palavras"])
     return grupos
+
+
+_NUMERO_DA_NOTA = re.compile(r"^(?:n[o.]?)?(\d{1,12})$")       # "2260", "000002260", "n2260", "no2260" (o "nº" aberto)
+_PALAVRAS_DE_NOTA = {"nf", "nfs", "nfse", "nfs-e", "nota", "notas", "fiscal", "fiscais", "n", "no", "n.", "numero"}
+
+
+def _notas(conn: sqlite3.Connection, palavras: list[str], obras: dict[int, dict]) -> dict:
+    """As notas pelo numero (o ultimo numero solto da pergunta), so' as ligadas a uma medicao por alocacao viva: uma
+    linha por nota, com a medicao da primeira alocacao (a execucao antes do reajuste). Sem valor em reais."""
+    numero, i_numero = None, None
+    for i, p in enumerate(palavras):
+        m = _NUMERO_DA_NOTA.match(p)
+        if m:
+            numero, i_numero = int(m.group(1)), i
+    if numero is None:
+        return {"itens": [], "total": 0}
+    da_obra = [p for i, p in enumerate(palavras) if i != i_numero and p not in _PALAVRAS_DE_NOTA]
+    vistas: set[int] = set()
+    casadas = []
+    for r in conn.execute(
+            "SELECT n.id, n.numero, n.numero_int, n.emissao, a.medicao_id, m.contrato_id, m.numero AS m_numero, "
+            "m.tipo AS m_tipo FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL "
+            "JOIN medicoes m ON m.id=a.medicao_id WHERE n.numero_int=? "
+            "ORDER BY n.emissao IS NULL, n.emissao DESC, n.id DESC, m.tipo='reajuste', a.id", (numero,)):
+        obra = obras.get(r["contrato_id"])
+        if r["id"] in vistas or obra is None or not _todas(da_obra, obra["_alvo"]):
+            continue
+        vistas.add(r["id"])
+        casadas.append({"id": r["id"], "numero": str(r["numero_int"]) if r["numero_int"] is not None else r["numero"],
+                        "medicao_id": r["medicao_id"], "contrato_id": r["contrato_id"],
+                        "medicao": medicoes.titulo({"numero": r["m_numero"], "tipo": r["m_tipo"]}), "obra": obra["nome"],
+                        "emissao": r["emissao"][:10] if r["emissao"] else None})
+    return {"itens": casadas[:LIMITE], "total": len(casadas)}
+
+
+def _cnpj(c: str) -> str:
+    return f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}" if len(c) == 14 else c
+
+
+def _entidades(conn: sqlite3.Connection, pergunta: str, palavras: list[str]) -> dict:
+    """As entidades ativas pelo nome (palavras soltas, como as obras) ou pelo pedaco do CNPJ (a pergunta so' de
+    digitos e da pontuacao do CNPJ, com ao menos `MIN_DIGITOS_CNPJ` digitos)."""
+    digitos = re.sub(r"[\s./-]", "", pergunta)
+    pelo_cnpj = digitos.isdigit() and len(digitos) >= MIN_DIGITOS_CNPJ
+    casadas = []
+    for e in conn.execute("SELECT id, nome, nome_curto, cnpj, papel FROM entidades WHERE ativo=1 ORDER BY nome, id"):
+        if digitos in e["cnpj"] if pelo_cnpj else _todas(palavras, normalizar(f"{e['nome']} {e['nome_curto'] or ''}")):
+            casadas.append({"id": e["id"], "nome": e["nome"], "cnpj": _cnpj(e["cnpj"]), "papel": e["papel"]})
+    return {"itens": casadas[:LIMITE], "total": len(casadas)}
 
 
 def _processos(conn: sqlite3.Connection, palavras: list[str], obras: dict[int, dict]) -> dict:

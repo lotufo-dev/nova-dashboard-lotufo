@@ -214,6 +214,8 @@ def create_app() -> FastAPI:
     app.include_router(radar_router)
     from app.api_busca import router as busca_router      # busca unica do topo (#819)
     app.include_router(busca_router)
+    from app.api_sino import router as sino_router        # o sino do topo: falhas e respostas do orgao
+    app.include_router(sino_router)
     from app.api_contratante import router as contratante_router      # abas da pagina do contratante (#818)
     app.include_router(contratante_router)
     app.include_router(usuarios_router)

@@ -1,0 +1,344 @@
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { api } from "./api";
+import Busca from "./Busca";
+import { ehMac } from "./buscaDados";
+import { Girador, IconeKit, Marca } from "./iconesKit";
+import { Link } from "./Link";
+import type { Usuario } from "./Login";
+import { gruposDe, ITENS, itemAceso } from "./menuMoldura";
+import Sino from "./Sino";
+import type { Ir, Rota } from "./rota";
+import "./ta-tokens.css";
+// a reposicao da TA entra antes do kit: ela (uma classe) perde para toda peca do kit
+import "./ta-casca.css";
+import "./kit.css";
+import "./moldura.css";
+
+// A MOLDURA de toda tela logada (kit e moldura aprovados pelo dono em 03/12/2026; decisoes em docs/identidade-ta.md,
+// secao "Moldura"), pelas pecas do kit (.k-casca, .k-menu, .k-topo, .k-busca, .k-sino, .k-avatar):
+// - menu lateral de 240 px a partir de 1280 px, recolhivel para 90 (so' icones, a dica com o nome), escolha guardada no
+//   navegador; abaixo de 1280 px, gaveta por cima da tela (no maximo 85% da largura), com o X, o veu e o Esc;
+// - barra do topo: o botao do menu, a busca (na barra a partir de 1280 px; abaixo, na fileira que a lupa abre), o sino
+//   (nao na diretoria) e o avatar com Minha conta e Sair;
+// - o aviso azul no alto da pagina quando o endereco aberto nao era do perfil (o App redireciona para a Inicio);
+// - a faixa vermelha presa ao pe na instalacao nao autorizada.
+// Raiz `.ta` com data-identidade="ta": as paginas ja' refeitas na TA continuam com o CSS delas; a pagina antiga entra
+// na ilha `.ta-legado` (App.tsx), com a letra e a tinta da identidade antiga.
+
+const CHAVE_MENU = "menu-lateral-ta";
+const LARGO = "(min-width: 1280px)";
+
+function telaLarga(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia(LARGO).matches;
+}
+
+/** A escolha guardada no computador: "recolhido" ou "aberto" (padrao aberto). */
+function recolhidoGuardado(): boolean {
+  try { return localStorage.getItem(CHAVE_MENU) === "recolhido"; } catch { return false; }
+}
+
+const PERFIL: Record<string, string> = { engenharia: "Engenharia", admin: "Administração", diretoria: "Diretoria" };
+
+/** As iniciais do avatar: a primeira letra do primeiro e do ultimo nome ("Admin Exemplo" -> "AE"). */
+export function iniciais(nome: string): string {
+  const partes = nome.trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return "";
+  const ult = partes.length > 1 ? partes[partes.length - 1] : "";
+  return (partes[0][0] + (ult ? ult[0] : "")).toUpperCase();
+}
+
+/* ------------------------------------------------------------------ avatar: Minha conta e Sair */
+
+function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
+  const [aberto, setAberto] = useState(false);
+  const [saindo, setSaindo] = useState(false);
+  const [erro, setErro] = useState(false);
+  // a conta Microsoft que envia os e-mails: so' quem envia (nao a diretoria); sem leitura, nada se afirma
+  const [semConta, setSemConta] = useState(false);
+  const caixa = useRef<HTMLDivElement>(null);
+  const botao = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const envia = usuario.perfil !== "diretoria";
+
+  useEffect(() => {
+    if (!envia) return;
+    api<{ configurado?: boolean; conectado?: boolean }>("/api/correio/status")
+      .then(s => setSemConta(!!s?.configurado && !s?.conectado)).catch(() => {});
+  }, [envia]);
+
+  useEffect(() => {
+    if (!aberto) return;
+    const fora = (ev: MouseEvent) => { if (!caixa.current?.contains(ev.target as Node)) setAberto(false); };
+    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setAberto(false); botao.current?.focus(); } };
+    document.addEventListener("mousedown", fora);
+    document.addEventListener("keydown", tecla);
+    return () => { document.removeEventListener("mousedown", fora); document.removeEventListener("keydown", tecla); };
+  }, [aberto]);
+
+  // A pagina recarrega so' DEPOIS de o servidor confirmar a saida: com a rede caida, quem clicou nao fica logado
+  // achando que saiu.
+  async function sair() {
+    if (saindo) return;
+    setErro(false); setSaindo(true);
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+      location.reload();
+    } catch {
+      setErro(true); setSaindo(false);
+    }
+  }
+
+  const perfil = PERFIL[usuario.perfil] ?? usuario.perfil;
+  return (
+    <div className="k-avatar" ref={caixa}>
+      <button ref={botao} type="button" className="k-avatar__botao" aria-haspopup="menu" aria-expanded={aberto} aria-controls={id}
+        aria-label={`${usuario.nome}, ${perfil}: abrir o menu da conta${semConta ? " (conta Microsoft: não conectada)" : ""}`}
+        onClick={() => setAberto(a => !a)}>
+        <span className="k-contador__alvo">
+          <span className="k-avatar__iniciais" aria-hidden="true">{iniciais(usuario.nome)}</span>
+          <span className="k-contador k-contador--ponto k-contador--alerta" aria-hidden="true" hidden={!semConta} />
+        </span>
+        <span className="k-avatar__nome">{usuario.nome}</span>
+        <IconeKit nome="baixo" className="k-avatar__seta" />
+      </button>
+      <div className="k-lista-solta" id={id} role="menu" aria-label="Conta" hidden={!aberto}>
+        <div className="k-avatar__quem" role="none">
+          <span className="k-avatar__nome-completo">{usuario.nome}</span>
+          <span className="k-avatar__perfil">{perfil}</span>
+        </div>
+        <hr className="k-lista-solta__separador" />
+        <Link className="k-lista-solta__item" role="menuitem" para={{ tela: "conta" }} menu ir={(d, o) => { setAberto(false); ir(d, o); }}>
+          <IconeKit nome="conta" />
+          <span className="k-lista-solta__texto">Minha conta
+            {semConta && (
+              <span className="k-lista-solta__situacao k-lista-solta__situacao--alerta">
+                <span className="k-contador k-contador--ponto k-contador--alerta" aria-hidden="true" />Conta Microsoft: não conectada
+              </span>
+            )}
+          </span>
+        </Link>
+        <hr className="k-lista-solta__separador" />
+        <button type="button" className="k-lista-solta__item" role="menuitem" aria-busy={saindo || undefined} aria-disabled={saindo || undefined}
+          onClick={() => void sair()}>
+          {saindo ? <><Girador />Saindo…</> : <><IconeKit nome="sair" />Sair</>}
+        </button>
+        {erro && <p className="k-avatar__erro" role="alert">Não foi possível sair: o servidor não confirmou.</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ a moldura */
+
+export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, copia, children }: {
+  usuario: Usuario; rota: Rota; ir: Ir;
+  /** o aviso azul no alto da pagina (o endereco aberto nao era do perfil) */
+  aviso?: string | null; aoFecharAviso?: () => void;
+  /** instalacao nao autorizada: a faixa vermelha no pe */
+  copia?: boolean;
+  children: React.ReactNode;
+}) {
+  const [recolhido, setRecolhido] = useState(recolhidoGuardado);
+  const [larga, setLarga] = useState(telaLarga);
+  const [gaveta, setGaveta] = useState(false);
+  const [buscaAberta, setBuscaAberta] = useState(false);
+  const id = useId();
+  const lateral = useRef<HTMLElement>(null);
+  const botaoMenu = useRef<HTMLButtonElement>(null);
+  const botaoLupa = useRef<HTMLButtonElement>(null);
+  const campoBusca = useRef<HTMLInputElement>(null);
+
+  const grupos = gruposDe(usuario);
+  const aceso = itemAceso(rota);
+  const recolhidoAgora = larga && recolhido;
+  const fileiraAberta = !larga && buscaAberta;
+
+  // ao passar para o computador a gaveta e a fileira da busca nao fazem mais sentido: fecham
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const m = window.matchMedia(LARGO);
+    const mudou = (ev: MediaQueryListEvent) => { setLarga(ev.matches); if (ev.matches) { setGaveta(false); setBuscaAberta(false); } };
+    m.addEventListener("change", mudou);
+    return () => m.removeEventListener("change", mudou);
+  }, []);
+
+  // gaveta aberta: o foco vai para o primeiro item e o Esc fecha, devolvendo o foco ao botao do menu
+  useEffect(() => {
+    if (!gaveta) return;
+    lateral.current?.querySelector<HTMLElement>(".k-menu__item")?.focus();
+    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setGaveta(false); botaoMenu.current?.focus(); } };
+    document.addEventListener("keydown", tecla);
+    return () => document.removeEventListener("keydown", tecla);
+  }, [gaveta]);
+
+  // a fileira da busca abre com o foco no campo
+  useEffect(() => { if (fileiraAberta) campoBusca.current?.focus(); }, [fileiraAberta]);
+
+  // Ctrl K (Cmd K no Mac) e "/" (fora de campo de texto) levam a' busca, de qualquer tela
+  // quem tinha o foco antes do atalho: o Esc, com a lista fechada, devolve o foco a ele
+  const anterior = useRef<HTMLElement | null>(null);
+  const irParaBusca = useCallback(() => {
+    const atual = document.activeElement;
+    if (atual instanceof HTMLElement && atual !== campoBusca.current && atual !== document.body) anterior.current = atual;
+    if (!telaLarga()) { setGaveta(false); setBuscaAberta(true); }
+    campoBusca.current?.focus();
+    campoBusca.current?.select();
+  }, []);
+  useEffect(() => {
+    const tecla = (ev: KeyboardEvent) => {
+      const alvo = ev.target as HTMLElement | null;
+      const digitando = !!alvo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
+      const modal = !!document.querySelector("dialog[open]");
+      if (modal) return;
+      // No Mac o atalho e' so' o Cmd K: o Ctrl K fica com o campo de texto, onde apaga ate' o fim da linha. Com Shift ou
+      // Alt a tecla e' do navegador (Ctrl Shift K abre o console do Firefox).
+      const comando = ehMac() ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
+      const k = (ev.key === "k" || ev.key === "K") && comando && !ev.altKey && !ev.shiftKey;
+      const barra = ev.key === "/" && !digitando && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+      if (k || barra) {
+        ev.preventDefault();
+        irParaBusca();
+      }
+    };
+    document.addEventListener("keydown", tecla);
+    return () => document.removeEventListener("keydown", tecla);
+  }, [irParaBusca]);
+
+  // Esc sobre a dica do menu recolhido a esconde ate' o mouse ou o foco sair dela (o kit: data-estado~="escondido")
+  useEffect(() => {
+    const tecla = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      const d = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>(".k-menu .k-dica");
+      if (!d) return;
+      d.dataset.estado = "escondido";
+      const limpar = () => d.removeAttribute("data-estado");
+      d.addEventListener("mouseleave", limpar, { once: true });
+      d.addEventListener("focusout", limpar, { once: true });
+    };
+    document.addEventListener("keydown", tecla);
+    return () => document.removeEventListener("keydown", tecla);
+  }, []);
+
+  function alternarMenu() {
+    if (larga) {
+      const novo = !recolhido;
+      setRecolhido(novo);
+      try { localStorage.setItem(CHAVE_MENU, novo ? "recolhido" : "aberto"); } catch { /* sem armazenamento: vale so' agora */ }
+    } else setGaveta(g => !g);
+  }
+
+  function fecharGaveta() { setGaveta(false); botaoMenu.current?.focus(); }
+
+  function fecharFileira() { setBuscaAberta(false); botaoLupa.current?.focus(); }
+
+  // Esc na busca do topo com a lista fechada: o foco volta para onde estava antes do atalho
+  function sairDaBusca() {
+    const volta = anterior.current;
+    anterior.current = null;
+    if (volta?.isConnected) volta.focus(); else campoBusca.current?.blur();
+  }
+
+  const rotuloMenu = larga ? (recolhido ? "Abrir o menu" : "Recolher o menu") : gaveta ? "Fechar o menu" : "Abrir o menu";
+
+  const busca = (
+    <Busca variante={larga ? "topo" : "linha"} ir={ir} campoRef={campoBusca}
+      aoAbrir={larga ? undefined : () => setBuscaAberta(false)} aoEsc={larga ? sairDaBusca : fecharFileira} />
+  );
+
+  const classes = ["k-pagina", "k-casca", "ta"];
+  if (recolhido) classes.push("k-casca--recolhido");
+  if (copia) classes.push("k-casca--com-faixa");
+
+  return (
+    <div className={classes.join(" ")} data-identidade="ta" data-estado={gaveta ? "aberto" : undefined}>
+      {/* Primeira parada de Tab: pula o menu e a barra direto para a tela. So' move o foco: a navegacao por fragmento
+          empilharia historico sem a origem e poria "conteudo" como secao na URL. */}
+      <a className="k-casca__pular" href="#conteudo" onClick={ev => {
+        ev.preventDefault();
+        document.getElementById("conteudo")?.focus();
+      }}>Pular para o conteúdo</a>
+
+      <aside className="k-casca__lateral" id={`${id}-menu`} aria-label="Menu principal" ref={lateral}
+        // na gaveta, navegar a fecha
+        onClick={ev => { if ((ev.target as HTMLElement).closest("a")) setGaveta(false); }}>
+        <div className="k-menu">
+          <Link className="k-menu__marca" para={{ tela: "inicio" }} menu ir={ir} aria-label="Lotufo, ir para a Início">
+            <Marca /><span className="k-menu__nome-marca" aria-hidden="true">Lotufo</span>
+          </Link>
+          <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-menu__fechar" aria-label="Fechar o menu"
+            onClick={fecharGaveta}>
+            <IconeKit nome="x" />
+          </button>
+          <nav aria-label="Páginas">
+            {grupos.map(g => {
+              const idGrupo = g.rotulo ? `${id}-g-${g.itens[0]}` : undefined;
+              return (
+                // o titulo e a lista ficam direto na <nav>, como no kit (a folga entre os grupos depende disso)
+                <Fragment key={g.itens[0]}>
+                  {g.rotulo && <h2 className="k-menu__grupo" id={idGrupo}>{g.rotulo}</h2>}
+                  <ul className="k-menu__lista" aria-labelledby={idGrupo}>
+                    {g.itens.map(i => {
+                      const item = ITENS[i];
+                      return (
+                        <li key={i} className="k-dica k-dica--direita">
+                          <Link className="k-menu__item k-dica__gatilho" para={item.para} menu ir={ir} aria-current={aceso === i ? "page" : undefined}>
+                            <IconeKit nome={item.icone} className="k-icone--24" />
+                            <span className="k-menu__rotulo">{item.rotulo}</span>
+                          </Link>
+                          <span className="k-dica__texto" role="tooltip" aria-hidden="true" hidden={!recolhidoAgora}>{item.rotulo}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </Fragment>
+              );
+            })}
+          </nav>
+        </div>
+      </aside>
+      <button type="button" className="k-veu" aria-label="Fechar o menu" tabIndex={-1} hidden={!gaveta} onClick={fecharGaveta} />
+
+      <div className="k-casca__principal">
+        <header className="k-topo k-casca__topo">
+          <div className="k-topo__barra">
+            <button ref={botaoMenu} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao" aria-label={rotuloMenu}
+              aria-controls={`${id}-menu`} aria-expanded={larga ? undefined : gaveta} onClick={alternarMenu}>
+              <IconeKit nome="menu" />
+            </button>
+            {larga && busca}
+            <div className="k-topo__fim">
+              {!larga && (
+                <button ref={botaoLupa} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao k-topo__botao--busca"
+                  aria-label="Abrir a busca" aria-expanded={buscaAberta} aria-controls={`${id}-linha-busca`}
+                  onClick={() => setBuscaAberta(a => !a)}>
+                  <IconeKit nome="lupa" />
+                </button>
+              )}
+              {usuario.perfil !== "diretoria" && <Sino ir={ir} />}
+              <Avatar usuario={usuario} ir={ir} />
+            </div>
+          </div>
+          {!larga && (
+            <div className="k-topo__linha-busca" id={`${id}-linha-busca`} hidden={!buscaAberta}>{buscaAberta && busca}</div>
+          )}
+        </header>
+        <main className="k-conteudo" id="conteudo" tabIndex={-1}>
+          {aviso && (
+            <div className="k-aviso k-aviso--info k-aviso--linha k-aviso--fechavel moldura-aviso-pagina" role="status">
+              <IconeKit nome="info" className="k-aviso__icone" />
+              <p className="k-aviso__texto">{aviso}</p>
+              <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-aviso__fechar" aria-label="Fechar o aviso"
+                onClick={aoFecharAviso}>
+                <IconeKit nome="x" />
+              </button>
+            </div>
+          )}
+          {children}
+        </main>
+      </div>
+      {copia && (
+        <div className="k-faixa-instalacao" role="alert">Instalação não autorizada: envio de e-mail e sincronização com o RM desligados.</div>
+      )}
+    </div>
+  );
+}

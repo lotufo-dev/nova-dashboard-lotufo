@@ -343,8 +343,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* BOTAO. O padrao e' o secundario: borda grossa de tinta, como o painel. O principal (.btn--primario) e' tinta
    cheia: o laranja da marca nao indica acao. `.btn` repete a base para que ANCORA tambem possa ser um botao (link
-   de download do CSV): o seletor de elemento sozinho nao alcanca <a>. */
-button, .btn {
+   de download do CSV): o seletor de elemento sozinho nao alcanca <a>. A peca do kit (classe `k-`, moldura de 03/12/2026)
+   traz o proprio desenho e fica fora do botao, do campo e dos estados deles (o `:where` nao muda a forca do seletor). */
+button:where(:not([class^="k-"], [class*=" k-"])), .btn {
   display: inline-flex; align-items: center; gap: var(--espaco-pp);
   height: var(--alvo-minimo); padding: 0 var(--espaco-m);
   border: var(--borda-painel);
@@ -355,12 +356,12 @@ button, .btn {
   cursor: pointer;
   transition: background .12s ease, border-color .12s ease;
 }
-button:hover:not(:disabled), .btn:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
-button:active:not(:disabled), .btn:active:not(:disabled) { background: var(--cor-papel-escuro); box-shadow: none; }
+button:where(:not([class^="k-"], [class*=" k-"])):hover:not(:disabled), .btn:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
+button:where(:not([class^="k-"], [class*=" k-"])):active:not(:disabled), .btn:active:not(:disabled) { background: var(--cor-papel-escuro); box-shadow: none; }
 /* Desabilitado: sai a tinta e fica o papel escuro, com o texto apagado. O fundo vem em :where() para o botao sem
    moldura (item de menu, nome clicavel) continuar sem fundo: a classe dele vence. */
-:where(button, .btn):disabled { background: var(--cor-papel-escuro); border-color: var(--cor-papel-escuro); }
-button:disabled, .btn:disabled { color: var(--cor-texto-terciario); cursor: not-allowed; box-shadow: none; }
+:where(button:not([class^="k-"], [class*=" k-"]), .btn):disabled { background: var(--cor-papel-escuro); border-color: var(--cor-papel-escuro); }
+button:where(:not([class^="k-"], [class*=" k-"])):disabled, .btn:disabled { color: var(--cor-texto-terciario); cursor: not-allowed; box-shadow: none; }
 
 /* ESCOLHA ENTRE OPCOES (filtro, vista, ano): fileira de botoes com moldura fina, a escolhida em tinta cheia. Uma
    classe so' para Fechamento, QDOP, SIGA, Documentos e Reconciliacao; serve em <button> (aria-pressed), em aba
@@ -382,7 +383,7 @@ button:disabled, .btn:disabled { color: var(--cor-texto-terciario); cursor: not-
 .escolha:is([aria-pressed="true"], [aria-selected="true"], [aria-current="true"]) .escolha__n { color: var(--cor-papel); }
 
 /* CAMPO: borda fina na cor de controle, cantos retos; o foco usa o contorno comum. */
-input, select, textarea {
+input:where(:not([class^="k-"], [class*=" k-"])), select:where(:not([class^="k-"], [class*=" k-"])), textarea:where(:not([class^="k-"], [class*=" k-"])) {
   height: var(--alvo-minimo); padding: 0 var(--espaco-p);
   border: var(--borda-campo);
   border-radius: var(--raio-controle);
@@ -398,8 +399,8 @@ textarea { height: auto; padding: var(--espaco-pp) var(--espaco-p); line-height:
    fora: ele centraliza na largura toda do cartao. */
 p, dd { max-width: 78ch; }
 p.vazio { max-width: none; }
-input:hover, select:hover, textarea:hover { border-color: var(--cor-tinta); }
-input:focus-visible, select:focus-visible, textarea:focus-visible { border-color: var(--cor-tinta); }
+input:where(:not([class^="k-"], [class*=" k-"])):hover, select:where(:not([class^="k-"], [class*=" k-"])):hover, textarea:where(:not([class^="k-"], [class*=" k-"])):hover { border-color: var(--cor-tinta); }
+input:where(:not([class^="k-"], [class*=" k-"])):focus-visible, select:where(:not([class^="k-"], [class*=" k-"])):focus-visible, textarea:where(:not([class^="k-"], [class*=" k-"])):focus-visible { border-color: var(--cor-tinta); }
 input::placeholder, textarea::placeholder { color: var(--cor-texto-terciario); }
 /* erro de validacao (aria-invalid, posto junto com a mensagem do ErroCampo): moldura grossa no critico */
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border: var(--borda-erro); }

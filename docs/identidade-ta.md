@@ -1,24 +1,26 @@
 # Identidade TA
 
-Regras de aparência das telas na identidade TA (TailAdmin), decidida em 30/11/2026 (`docs/adr/0019`). Vale para o que
-está sob a raiz `.ta` (hoje, a Início e a lista de Medições). As telas na casca antiga seguem
-`docs/identidade-visual.md`. Os valores estão em `frontend/src/ta-tokens.css`, e este arquivo não os repete.
+Regras de aparência das telas na identidade TA (TailAdmin), decidida em 30/11/2026 (`docs/adr/0019`). Desde 03/12/2026
+toda rota logada abre na moldura do kit (`docs/adr/0021`), sob a raiz `.ta`. A página antiga dentro dela fica na ilha
+`.ta-legado` e segue `docs/identidade-visual.md`. Os valores estão no `:root` de `frontend/src/kit.css`, e este arquivo
+não os repete.
 
 ## Raiz e folhas
 
-- A raiz é `.ta` com `data-identidade="ta"` (`CascaNova.tsx`). Toda classe da TA leva o prefixo `ta-` e a regra vale
+- A raiz é `.ta` com `data-identidade="ta"` (`Moldura.tsx`). Toda classe da TA leva o prefixo `ta-` e a regra vale
   só sob a raiz: `.ta .ta-cartao`, nunca `.ta-cartao` solto.
 - A folha da casca é `ta-casca.css`; a das peças comuns, `ta-pecas.css`. A folha de cada tela redesenhada também
   começa por `ta-` (a guarda de `pecasBase.test.tsx` lê todas as `ta-*.css`).
 - **A folha das peças entra antes da folha da tela.** A tela importa `pecasTa.tsx` antes da folha dela, e a regra que
   muda uma peça tem a mesma força (`.ta .ta-…`) e vence por vir depois. Motivo: `.ta .ta-cartao` tem um recuo a partir
   de 640 px que o cartão sem recuo (a lista de Medições) só vence nessa ordem.
-- A página entra em `<main class="ta-conteudo">`, que já traz margens de 16 px (24 a partir de 768 px) e largura
-  máxima de 1536 px. A página não repete título nem caminho: a barra do topo não tem caminho.
+- A página entra em `<main class="k-conteudo">`, que já traz as margens e a largura máxima. A barra do topo não tem
+  caminho: a página redesenhada traz o próprio título; a antiga, o `Caminho` acima dela (seção "Moldura").
 
 ## Variáveis
 
-- Cor, família, tamanho de letra e raio só por `var(--ta-…)`. Faltou um valor: ele nasce no `:root` de `ta-tokens.css`,
+- Cor, família, tamanho de letra e raio só por `var(--ta-…)` ou `var(--k-…)`. Faltou um valor: ele nasce no `:root`
+  de `kit.css`,
   com nome pelo papel, e a PR diz por quê. `literais.test.ts` reprova o literal em qualquer outro lugar.
 - Tamanhos: 12, 14, 16, 18, 20, 24 e 36 px (`--ta-texto-*`; o de 20 é a linha do título da página). Cantos: 6, 8, 10,
   12 e 16 px, a pílula e o redondo (`--ta-raio-*`). Sombras: `--ta-sombra-xs`, `--ta-sombra-sm` e `--ta-sombra-fio` (a
@@ -43,6 +45,43 @@ está sob a raiz `.ta` (hoje, a Início e a lista de Medições). As telas na ca
   tabela da Início ficou como foi aprovada.
 - **Peça da identidade antiga dentro de uma tela TA abre fora da raiz `.ta`** (`createPortal` em `document.body`), para
   a reposição dos elementos não a desmontar. É o caso da janela "Iniciar" de Medições, até ela ser redesenhada.
+
+## Kit
+
+- **O kit aprovado em 03/12/2026 é `kit.css`**: as peças com prefixo `k-` (botão, campo, aviso, abas, lista solta,
+  dica, sino, avatar, menu, topo, busca, marca e as demais) e, no `:root`, todas as variáveis `--ta-*` e `--k-*`.
+  `ta-tokens.css` só declara a letra Outfit.
+- **O estado da peça vai no atributo nativo** (`aria-expanded`, `aria-current`, `hidden`, `disabled`) ou em
+  `data-estado~=`, não em classe de estado.
+- **Ordem das folhas na moldura:** `ta-tokens.css`, `ta-casca.css`, `kit.css`, `moldura.css`. A reposição dos elementos
+  sob `.ta` (`ta-casca.css`) vem antes do kit e não alcança botão, link e campo com classe `k-`; título, parágrafo e
+  tabela continuam repostos também nas peças. A fundação antiga (`tokens.css`) também deixa de pintar botão e campo
+  com classe `k-`. Motivo: o hover da reposição e o da fundação ganhavam do hover do kit.
+- **O foco dentro da ilha `.ta-legado` é o da fundação antiga.** A regra de foco da TA e a do kit deixam a ilha de fora
+  no próprio seletor (`:where(:not(.ta-legado *))`); `outline: revert` voltaria ao contorno do navegador. A linha do
+  `kit.css` com essa exclusão é a única diferença para o kit aprovado: ao atualizar o kit, mantê-la
+  (`pecasBase.test.tsx` cobra).
+- **A letra-base das telas refeitas antes do kit continua 16/1.5** (`ta-casca.css`): o `.k-pagina` (14/20) ganharia na
+  raiz. A tela refeita no kit, com raiz `k-`, fica com a base do kit.
+- **O que a moldura usa e o kit não desenha** fica em `moldura.css`, com prefixo `moldura-`.
+
+## Moldura
+
+A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `Busca.tsx`) vale em toda rota logada.
+
+- **Menu**: 240 px, recolhido em 90 px a partir de 1280 px (a escolha fica guardada no navegador); abaixo de 1280,
+  gaveta com o X, de no máximo 85% da largura, que fecha no Esc, no véu e ao seguir um link. Oito itens sem subitens,
+  a Início no alto e os grupos Operação, Gestão e Sistema; o item aceso é o da área (`itemAceso`).
+- **Topo**: a busca (Ctrl K, ⌘ K ou "/"; abaixo de 1280, a lupa abre a linha da busca), o sino e o menu da conta. A
+  diretoria não tem sino. O ponto vermelho no avatar avisa a conta Microsoft desconectada.
+- **Sino**: lê `GET /api/sino` ao abrir e a cada 5 minutos. A falha leva ao passo onde se resolve; só a resposta do
+  órgão tem o X, que a marca como vista.
+- **Aviso da página**: endereço fora do perfil leva à Início com o aviso azul no alto do `main` ("Acesso restrito à
+  Administração." ou "Essa página não está liberada para o seu perfil."), que fecha no X e sai ao ir para outra tela.
+- **Instalação não autorizada**: a faixa vermelha do kit (`.k-faixa-instalacao`) no pé da moldura.
+- **Página antiga na moldura**: o `Caminho` de hoje no alto (o título das telas de lista) e, nas áreas com mais de uma
+  vista (Medições, Documentos, Financeiro, Licitações), as abas provisórias de `abasDe`, com os nomes de hoje. A tela
+  refeita no kit traz o próprio cabeçalho e as abas dela, e o caminho e a fileira provisória saem dela.
 
 ## Auditoria
 
@@ -73,8 +112,8 @@ O caminho que a Início percorreu em 30/11/2026, na ordem. Cada passo existe por
 
 O que a próxima tela encontra pronto e o que falta (estado de 30/11/2026, depois da lista de Medições, issue #923):
 
-- **Duas telas na casca nova**: a Início (`Inicio.tsx`, `ta-inicio.css`) e a lista de Medições (`MedicoesLista.tsx`,
-  `ta-medicoes.css`). `App.tsx` decide a casca pela rota; a terceira tela entra na mesma condição.
+- **Telas redesenhadas**: a Início (`Inicio.tsx`, `ta-inicio.css`), a lista de Medições (`MedicoesLista.tsx`,
+  `ta-medicoes.css`) e a página da medição. `App.tsx` as põe direto na moldura; as demais entram na ilha `.ta-legado`.
 - **Peças comuns** em `pecasTa.tsx` e `ta-pecas.css`: cartão (`.ta-cartao`), selo (`SeloTa`: cinco tons, pequeno, com
   seta e com dica), contador (`.ta-conta`), abas (`AbasTa`, a baixa e a alta, com contador), botão contornado (o de
   40 px e o de 44, ao lado de campo), botão cheio da linha (`.ta-btn-cheio`), campo de busca de lista (`.ta-procura`),
@@ -93,8 +132,8 @@ O que a próxima tela encontra pronto e o que falta (estado de 30/11/2026, depoi
 - **Gráficos são SVG próprio** (`GraficosTa.tsx`: barras, meio arco e área). O ApexCharts, que o TailAdmin usa, só é
   gratuito a partir da versão 5 para empresa com faturamento anual abaixo de 2 milhões de dólares; a regra do projeto
   é não ter esse custo.
-- **A barra nova não tem caminho.** Tela de detalhe (obra, medição, contratante) só entra na `CascaNova` depois de o
-  caminho ganhar lugar nela, e o menu ainda repete as áreas antigas: a organização do menu é etapa à parte. Por isso
-  o "Continuar" e o nome da obra, na lista de Medições, levam a páginas na casca antiga.
+- **A moldura não tem caminho.** A tela de detalhe redesenhada (obra, contratante) traz o próprio cabeçalho com o
+  caminho; até lá, ela fica na ilha `.ta-legado` com o `Caminho` de hoje, que ainda escreve as áreas antigas de
+  `AREAS` (`navegacao.ts`).
 - **O que espera o dono** está em `docs/backlog.md` (linhas de 30/11/2026 sobre Medições): o quadro do mês, o nome de
   exibição da obra, os dois sentidos de "Protocolado" e de "Aprovado" e a janela "Iniciar".

@@ -1,0 +1,143 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
+import Sino, { quandoFoi, rotaDoDestino, type ItemSino } from "./Sino";
+
+// O sino do topo (moldura do kit, 03/12/2026): o servidor manda os itens ja' na ordem e no recorte do perfil (GET
+// /api/sino); a peca conta, pinta a bolinha, abre o painel e marca a resposta como vista. Obras ficticias.
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+
+const AGORA = new Date();
+const FALHA: ItemSino = { id: "envio-3", tipo: "falha", nivel: 1, titulo: "Envio da nota retido", objeto: "Obra Exemplo · 15ª Medição",
+  quando: AGORA.toISOString(), destino: { tipo: "medicao", contrato_id: 7, medicao_id: 70, passo: "envio" } };
+const RESPOSTA: ItemSino = { id: "resposta-71", tipo: "resposta", nivel: 3, titulo: "Resposta do órgão", objeto: "Obra Beta · 9ª Medição",
+  quando: AGORA.toISOString(), destino: { tipo: "medicao", contrato_id: 8, medicao_id: 71, passo: "analise" }, medicao_id: 71, ate: 40 };
+
+function servidor(itens: ItemSino[] | Error) {
+  api.mockImplementation((url: string) => {
+    if (url === "/api/sino") return itens instanceof Error ? Promise.reject(itens) : Promise.resolve({ itens });
+    return Promise.resolve({});
+  });
+}
+
+function montar() {
+  const ir = vi.fn();
+  render(<Sino ir={ir} />);
+  return ir;
+}
+const painel = () => document.getElementById("painel-sino") as HTMLElement;
+
+describe("Sino", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  it("conta os itens na bolinha, vermelha quando ha' falha", async () => {
+    servidor([FALHA, RESPOSTA]);
+    montar();
+    const botao = await screen.findByRole("button", { name: "Notificações, 2 itens" });
+    const numero = botao.querySelector(".k-sino__numero")!;
+    expect(numero.textContent).toBe("2");
+    expect(numero.classList.contains("k-sino__numero--ruim")).toBe(true);
+    expect(numero.hasAttribute("hidden")).toBe(false);
+  });
+
+  it("so' respostas: bolinha azul; acima de 9, \"9+\"", async () => {
+    servidor(Array.from({ length: 12 }, (_, i) => ({ ...RESPOSTA, id: `r${i}`, medicao_id: 100 + i })));
+    montar();
+    const botao = await screen.findByRole("button", { name: "Notificações, 12 itens" });
+    expect(botao.querySelector(".k-sino__numero")!.textContent).toBe("9+");
+    expect(botao.querySelector(".k-sino__numero")!.classList.contains("k-sino__numero--info")).toBe(true);
+  });
+
+  it("sem item: sem bolinha, e o painel diz que nao ha' nada", async () => {
+    servidor([]);
+    montar();
+    const botao = await screen.findByRole("button", { name: "Sem notificações" });
+    expect(botao.querySelector(".k-sino__numero")!.hasAttribute("hidden")).toBe(true);
+    fireEvent.click(botao);
+    expect(botao.getAttribute("aria-expanded")).toBe("true");
+    expect(within(painel()).getByText("Nenhuma notificação agora.")).toBeTruthy();
+  });
+
+  it("falha na leitura: o botao nao afirma contagem, o painel diz e tenta de novo", async () => {
+    servidor(new Error("rede"));
+    montar();
+    const botao = await screen.findByRole("button", { name: "Notificações, não foi possível ler" });
+    expect(botao.querySelector(".k-sino__numero")!.hasAttribute("hidden")).toBe(true);
+    fireEvent.click(botao);
+    expect(within(painel()).getByRole("alert").textContent).toContain("Não foi possível carregar as notificações agora.");
+    servidor([FALHA]);
+    fireEvent.click(within(painel()).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("button", { name: "Notificações, 1 item" })).toBeTruthy();
+  });
+
+  it("cada item leva para onde se resolve: o envio retido abre o passo 5 da medicao", async () => {
+    servidor([FALHA, RESPOSTA]);
+    const ir = montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Notificações, 2 itens" }));
+    const links = within(painel()).getAllByRole("link");
+    expect(links.map(l => l.getAttribute("href"))).toEqual(["/obras/7/medicoes/70#passo-5", "/obras/8/medicoes/71#passo-2"]);
+    expect(links[0].textContent).toContain("Envio da nota retido");
+    expect(links[0].textContent).toContain("agora");
+    fireEvent.click(links[0], { button: 0 });
+    expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 7, id: 70 }, { secao: "passo-5" });
+    expect(painel().hasAttribute("hidden")).toBe(true);
+    // a falha nao se marca como vista
+    expect(api.mock.calls.map(c => c[0])).not.toContain("/api/correio/respostas/vistas/70");
+  });
+
+  it("so' a resposta do orgao tem o X: dispensar a marca como vista e ela nao volta na leitura seguinte", async () => {
+    servidor([FALHA, RESPOSTA]);
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Notificações, 2 itens" }));
+    const dispensar = within(painel()).getAllByRole("button", { name: /^Dispensar/ });
+    expect(dispensar).toHaveLength(1);
+    expect(dispensar[0].getAttribute("aria-label")).toBe("Dispensar: Resposta do órgão, Obra Beta · 9ª Medição");
+    fireEvent.click(dispensar[0]);
+    expect(api).toHaveBeenCalledWith("/api/correio/respostas/vistas/71", { method: "POST", body: JSON.stringify({ ate: 40 }) });
+    expect(within(painel()).getAllByRole("link")).toHaveLength(1);
+    // a leitura que chega depois (o servidor ainda nao registrou) nao traz a resposta de volta
+    window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
+    await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/sino")).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Notificações, 1 item", hidden: true })).toBeTruthy();
+  });
+
+  it("duas leituras no ar: vale a ultima pedida, ainda que a primeira responda depois", async () => {
+    let soltarPrimeira!: (r: { itens: ItemSino[] }) => void;
+    api.mockImplementationOnce(() => new Promise(ok => { soltarPrimeira = ok; }));       // a leitura ao entrar, lenta
+    api.mockImplementation(() => Promise.resolve({ itens: [FALHA, RESPOSTA] }));         // a do fim da leitura das respostas
+    montar();
+    window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
+    await screen.findByRole("button", { name: "Notificações, 2 itens" });
+    await act(async () => { soltarPrimeira({ itens: [] }); });                           // o retrato velho chega por ultimo
+    expect(screen.getByRole("button", { name: "Notificações, 2 itens" })).toBeTruthy();
+  });
+
+  it("Esc fecha o painel e devolve o foco ao sino", async () => {
+    servidor([FALHA]);
+    montar();
+    const botao = await screen.findByRole("button", { name: "Notificações, 1 item" });
+    fireEvent.click(botao);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(painel().hasAttribute("hidden")).toBe(true);
+    expect(document.activeElement).toBe(botao);
+  });
+});
+
+describe("quando e destino do sino", () => {
+  const agora = new Date(2026, 11, 3, 10, 0);
+  it("escreve o tempo do jeito do prototipo", () => {
+    expect(quandoFoi(new Date(2026, 11, 3, 9, 20).toISOString(), agora)).toBe("há 40 min");
+    expect(quandoFoi(new Date(2026, 11, 3, 7, 0).toISOString(), agora)).toBe("hoje às 07:00");
+    expect(quandoFoi(new Date(2026, 11, 2, 16, 40).toISOString(), agora)).toBe("ontem às 16:40");
+    expect(quandoFoi(new Date(2026, 10, 28, 9, 10).toISOString(), agora)).toBe("28/11 às 09:10");
+    expect(quandoFoi("lixo", agora)).toBe("");
+  });
+
+  it("leva cada destino a' rota da tela", () => {
+    expect(rotaDoDestino({ tipo: "medicao", contrato_id: 7, medicao_id: 70, passo: "analise" }))
+      .toEqual({ para: { tela: "medicao", obra: 7, id: 70 }, secao: "passo-2" });
+    expect(rotaDoDestino({ tipo: "conta" })).toEqual({ para: { tela: "conta" } });
+    expect(rotaDoDestino({ tipo: "admin", aba: "saude" })).toEqual({ para: { tela: "admin" } });
+  });
+});

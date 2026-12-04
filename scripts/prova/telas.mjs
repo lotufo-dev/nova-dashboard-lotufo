@@ -50,9 +50,9 @@ import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os
 export const PERFIS = ["admin", "engenharia", "diretoria"];
 export const LARGURAS = [1440, 1024, 390];
 
-// Os links do menu lateral (`frontend/src/Casca.tsx`; na Inicio, `CascaNova.tsx`): mudou a casca, muda aqui. O perfil entra pela
-// Inicio, que ja' e' da casca nova; as outras telas seguem na antiga ate' migrarem.
-export const MENU = "nav.menu a.menu__item, .ta-lateral a.ta-item, .ta-lateral a.ta-subitem";
+// Os links do menu lateral (a moldura do kit, `frontend/src/Moldura.tsx`, em toda tela logada desde 03/12/2026): mudou a
+// moldura, muda aqui.
+export const MENU = ".k-casca__lateral a.k-menu__item";
 
 const TODOS = PERFIS;
 const OPERA = ["admin", "engenharia"];        // quem lanca medicao e envia e-mail
@@ -173,7 +173,7 @@ export const TELAS = [
   // ---- Medicoes na identidade TA, uma fila sem mes (#925): com o cadastro de exemplo e com a resposta do prototipo
   // aprovado em 01/12/2026 (`-prototipo`; ver simulados.mjs), em que a tela real e' medida contra ele. O filtro aberto,
   // as concluidas no mes abertas, a fila vazia, a janela de iniciar (o "Iniciar medicao" da obra sem medicao) e a falha.
-  // A diretoria nao tem Medicoes no menu, mas o link abre a tela para leitura, sem botao de ato.
+  // A diretoria tem Medicoes no menu (moldura do kit, 03/12/2026) e le a tela sem botao de ato.
   { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela tbody tr" },
   { rota: "medicoes", id: "medicoes-prototipo", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela .ta-selo--seta", simular: comLista },
   { rota: "medicoes", id: "medicoes-concluidas", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__concl button",
@@ -524,31 +524,38 @@ export const TELAS = [
   // a aba Avisos do contratante ja' tem endereco; enquanto a pagina nao a desenha, ele abre a pagina do contratante
   { rota: "contratante", id: "contratante-aba", caminho: "/obras/contratante/sinfra/avisos", destino: "/obras/contratante/sinfra",
     perfis: ["diretoria"], espera: ".obras-do-contratante" },
-  // O menu no estado que as outras telas nao mostram: um clique no botao do pe' o recolhe no computador (so' os
-  // icones, com o fio entre as areas) e o abre por cima da tela no celular (onde ele nasce recolhido). No computador a
-  // escolha fica guardada no navegador: a segunda tela desfaz o clique, e as telas seguintes voltam ao menu aberto.
-  // As duas ficam JUNTAS e nesta ordem.
-  { rota: "avisos", id: "menu-alternado", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: "nav.menu .menu__recolher",
-    passos: [{ clicar: "nav.menu .menu__recolher" }] },
-  { rota: "avisos", id: "menu-de-volta", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: "nav.menu .menu__recolher",
-    passos: [{ clicar: "nav.menu .menu__recolher" }] },
+  // O menu no estado que as outras telas nao mostram: o botao do menu, no alto da barra, o recolhe no computador (90 px,
+  // so' os icones, com o fio entre os grupos) e abre a gaveta abaixo de 1280 px. No computador a escolha fica guardada
+  // no navegador: a segunda tela desfaz o clique, e as telas seguintes voltam ao menu aberto. As duas ficam JUNTAS e
+  // nesta ordem.
+  { rota: "avisos", id: "menu-alternado", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: ".k-casca__lateral .k-menu__item",
+    passos: [{ clicar: ".k-topo__barra > button.k-topo__botao" }] },
+  { rota: "avisos", id: "menu-de-volta", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: ".k-casca__lateral .k-menu__item",
+    passos: [{ clicar: ".k-topo__barra > button.k-topo__botao" }] },
   // o caminho com os cinco trechos e nomes compridos (o contratante por extenso, a obra de nome longo): a barra do
   // topo quebra em linhas em vez de cortar ou de alargar a pagina
   { rota: "medicao", id: "caminho-longo", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: ".ta-caminho li:nth-child(4)",
     simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   { rota: "obra", id: "caminho-longo-obra", caminho: "/obras/:obra/prazos", perfis: ["diretoria"], antes: OBRA_GRADE,
-    espera: ".topo .caminho li:nth-child(4)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
+    espera: ".moldura-legado__topo .caminho li:nth-child(4)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   // ---- Busca unica do topo (#819). No computador o campo esta' na barra; no celular, o botao da lupa abre o campo por
   // cima dela: o primeiro passo clica o que estiver a' vista (a lupa ou o proprio campo). Os resultados abrem por cima
   // da pagina. A diretoria entra com o servidor de verdade: o recorte do perfil e' dele (desde a #829 ela tem `ver_siga`
   // e recebe o grupo Processos; o perfil sem a permissao e' coberto pelo teste do servidor, test_api_busca.py).
-  { rota: "avisos", id: "busca-fechada", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: ".topo .busca" },
-  { rota: "avisos", id: "busca-resultados", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".busca__opcao",
+  { rota: "avisos", id: "busca-fechada", caminho: "/avisos", perfis: TODOS, antes: "#conteudo", espera: ".k-topo" },
+  { rota: "avisos", id: "busca-resultados", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".k-busca__opcao",
     simular: [{ caminho: /^\/api\/busca$/, corpo: BUSCA_CHEIA }], passos: abrirBusca("15") },
-  { rota: "avisos", id: "busca-sem-resultado", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".busca__vazio",
+  { rota: "avisos", id: "busca-sem-resultado", caminho: "/avisos", perfis: OPERA, antes: "#conteudo", espera: ".k-busca__painel .k-vazio",
     simular: [{ caminho: /^\/api\/busca$/, corpo: BUSCA_VAZIA }], passos: abrirBusca("xyzw") },
-  { rota: "avisos", id: "busca-diretoria", caminho: "/avisos", perfis: ["diretoria"], antes: "#conteudo", espera: ".busca__opcao",
+  { rota: "avisos", id: "busca-diretoria", caminho: "/avisos", perfis: ["diretoria"], antes: "#conteudo", espera: ".k-busca__opcao",
     passos: abrirBusca("1") },
+  // ---- Moldura do kit (03/12/2026): o sino aberto (quem envia; a diretoria nao tem sino), o menu do avatar e o endereco
+  // fora do perfil (a engenharia abrindo a Administracao cai na Inicio com o aviso azul)
+  { rota: "inicio", id: "sino-aberto", caminho: "/inicio", perfis: OPERA, antes: "#conteudo", espera: ".k-sino__painel:not([hidden])",
+    passos: [{ clicar: ".k-topo__botao--sino" }] },
+  { rota: "inicio", id: "avatar-aberto", caminho: "/inicio", perfis: TODOS, antes: "#conteudo", espera: ".k-avatar .k-lista-solta:not([hidden])",
+    passos: [{ clicar: ".k-avatar__botao" }] },
+  { rota: "inicio", id: "sem-permissao", caminho: "/admin", destino: "/inicio", perfis: ["engenharia"], espera: "#conteudo .k-aviso--info" },
   // ---- As abas Medicoes, A receber e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
   // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
   // quatro contratantes (ver simulados.mjs); a trava do a receber, o contratante so' com o que fica a' parte, a aba sem
@@ -780,7 +787,7 @@ import { DOCUMENTOS_VAZIO } from "./simulados.mjs";
 import { BUSCA_CHEIA, BUSCA_VAZIA } from "./simulados.mjs";
 
 function abrirBusca(texto) {
-  return [{ clicar: ".topo .busca__abrir:visible, .topo .busca__campo:visible" }, { preencher: [".topo .busca__campo", texto] }];
+  return [{ clicar: ".k-topo__botao--busca:visible, .k-busca__campo:visible" }, { preencher: [".k-busca__campo", texto] }];
 }
 
 // ---- As abas da pagina do contratante (#818): o recorte simulado de cada aba (ver simulados.mjs)

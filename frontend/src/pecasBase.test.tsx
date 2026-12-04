@@ -10,16 +10,18 @@ const ler = (nome: string) => readFileSync(join(process.cwd(), "src", nome), "ut
 const tokensCss = ler("tokens.css");
 // tudo depois dos blocos de variaveis: as regras das pecas
 const regras = tokensCss.slice(tokensCss.lastIndexOf("\n:root {")).replace(/^[^}]*\}/, "");
+// fora das pecas do kit (moldura de 03/12/2026): o botao e o campo da fundacao valem para o elemento sem classe `k-`
+const KIT = ':where(:not([class^="k-"], [class*=" k-"]))';
 const regra = (seletor: string) =>
-  new RegExp(`(?:^|\\n)${seletor.replace(/[.[\]()"=*+:-]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(regras)?.[1] ?? "";
+  new RegExp(`(?:^|\\n)${seletor.replace(/[.[\]()"=*+:^-]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(regras)?.[1] ?? "";
 
 describe("botão", () => {
   afterEach(cleanup);
 
   it("o principal é tinta cheia e o secundário leva a borda grossa de tinta; o laranja não indica ação", () => {
     expect(regra(".btn--primario")).toMatch(/background:\s*var\(--cor-tinta\);\s*border-color:\s*var\(--cor-tinta\);\s*color:\s*var\(--cor-papel\)/);
-    expect(regra("button, .btn")).toMatch(/border:\s*var\(--borda-painel\)/);
-    expect(regra("button, .btn")).toMatch(/height:\s*var\(--alvo-minimo\)/);
+    expect(regra(`button${KIT}, .btn`)).toMatch(/border:\s*var\(--borda-painel\)/);
+    expect(regra(`button${KIT}, .btn`)).toMatch(/height:\s*var\(--alvo-minimo\)/);
     // o laranja da marca so' no icone do item ativo do menu (o simbolo o usa no proprio SVG; o foco do menu tem a variavel dele)
     const comMarca = [...regras.matchAll(/([^{}]+)\{[^}]*var\(--cor-marca\)[^}]*\}/g)].map(m => m[1].trim());
     expect(comMarca).toEqual(['.menu__item[aria-current="page"] .menu__icone']);
@@ -35,8 +37,8 @@ describe("botão", () => {
     expect((screen.getByRole("button", { name: "Enviar ao faturamento" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Cancelar" }) as HTMLButtonElement).disabled).toBe(false);
     const apagado = /background:\s*var\(--cor-papel-escuro\);\s*border-color:\s*var\(--cor-papel-escuro\)/;
-    expect(regra(":where(button, .btn):disabled")).toMatch(apagado);
-    expect(regra("button:disabled, .btn:disabled")).toMatch(/color:\s*var\(--cor-texto-terciario\);\s*cursor:\s*not-allowed/);
+    expect(regra(':where(button:not([class^="k-"], [class*=" k-"]), .btn):disabled')).toMatch(apagado);
+    expect(regra(`button${KIT}:disabled, .btn:disabled`)).toMatch(/color:\s*var\(--cor-texto-terciario\);\s*cursor:\s*not-allowed/);
     expect(regra(".btn--primario:disabled, .btn--destrutivo:disabled")).toMatch(apagado);
     expect(regra(".btn--primario:disabled, .btn--destrutivo:disabled")).toMatch(/color:\s*var\(--cor-texto-terciario\)/);
     // o passar o mouse nao reacende o botao desligado
@@ -47,8 +49,8 @@ describe("botão", () => {
 
 describe("campo, foco e link", () => {
   it("campo: borda fina de controle na altura do alvo mínimo, com os estados de erro e desabilitado", () => {
-    expect(regra("input, select, textarea")).toMatch(/height:\s*var\(--alvo-minimo\)/);
-    expect(regra("input, select, textarea")).toMatch(/border:\s*var\(--borda-campo\)/);
+    expect(regra(`input${KIT}, select${KIT}, textarea${KIT}`)).toMatch(/height:\s*var\(--alvo-minimo\)/);
+    expect(regra(`input${KIT}, select${KIT}, textarea${KIT}`)).toMatch(/border:\s*var\(--borda-campo\)/);
     expect(regra('input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"]')).toMatch(/border:\s*var\(--borda-erro\)/);
     expect(regra(":where(input, select, textarea):disabled")).toMatch(/background:\s*var\(--cor-papel-sombreado\)[^}]*cursor:\s*not-allowed/);
   });
@@ -109,13 +111,18 @@ const blocosTa = [...regrasTa.matchAll(/([^{}]+)\{([^}]*)\}/g)].map(m => ({ sele
 describe("identidade TA", () => {
   it("as variáveis da TA ficam fora de tokens.css, que não ganha outro :root (o recorte das peças depende do último)", () => {
     expect(tokensCss).not.toContain("--ta-");
-    expect(ler("ta-tokens.css")).toMatch(/\n:root\s*\{/);
+    // desde a moldura do kit (03/12/2026) o :root das variáveis da TA e do kit é o de kit.css, a folha única
+    expect(ler("kit.css")).toMatch(/\n:root\s*\{/);
+    expect(ler("ta-tokens.css")).not.toMatch(/\n:root\s*\{/);
   });
 
   it("o laranja do logo só pinta o L do bloco da marca; o azul é a cor de ação e do item ativo, nunca de situação", () => {
     expect(folhasTa).toContain("ta-casca.css");
-    const comLogo = blocosTa.filter(b => b.corpo.includes("--ta-logo")).map(b => b.seletor);
-    expect(comLogo).toEqual([".ta .ta-marca__simbolo"]);
+    // a marca é a peça do kit (.k-marca, 03/12/2026): só o bloco dela usa o laranja do logo
+    expect(blocosTa.filter(b => b.corpo.includes("--ta-logo")).map(b => b.seletor)).toEqual([]);
+    const blocosKit = [...ler("kit.css").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .map(m => ({ seletor: m[1].trim(), corpo: m[2] }));
+    expect(blocosKit.filter(b => /var\(--ta-logo\)/.test(b.corpo)).map(b => b.seletor)).toEqual([".k-marca__bloco"]);
     for (const b of blocosTa.filter(b => /\.ta-selo/.test(b.seletor))) expect(b.corpo, b.seletor).not.toContain("--ta-marca");
     // a fundação antiga não vaza para as folhas da TA; só a ilha da identidade antiga (`.ta-legado`, #925) volta a ela
     expect(blocosTa.filter(b => b.corpo.includes("--cor-")).map(b => b.seletor)).toEqual([".ta .ta-legado"]);
@@ -123,14 +130,23 @@ describe("identidade TA", () => {
 
   it("dentro de .ta cada elemento que tokens.css pinta tem a regra de reposição", () => {
     const seletores = blocosTa.flatMap(b => b.seletor.split(",").map(x => x.trim()));
-    // #925: cada reposição vale fora da ilha da identidade antiga (`:not(.ta-legado *)`), com a força de uma classe
+    // #925: cada reposição vale fora da ilha da identidade antiga (`:not(.ta-legado *)`), com a força de uma classe. O botão,
+    // o link e o campo também ficam fora das peças do kit (classe `k-`, 03/12/2026): a reposição deles com estado
+    // (`:hover:not(:disabled)`) pesaria mais que a peça e apagaria o desenho dela. Título, parágrafo, tabela e código
+    // continuam repostos dentro das peças do kit, para a letra antiga (caixa alta, largura) não vazar nelas.
     const fora = (el: string, resto = "") => `.ta :where(${el}:not(.ta-legado *))${resto}`;
-    const repostos = [fora("button"), fora("button", ":hover:not(:disabled)"), fora("button", ":disabled"), fora("a"), fora("a", ":hover"),
-      fora("h1"), fora("h2"), fora("h3"), fora("p"), fora("table"), fora("code"), fora("input"), fora("input", ":hover"),
-      fora("input", ":focus-visible"), ".ta :focus-visible"];
+    const foraDoKit = (el: string, resto = "") => `.ta :where(${el}:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"]))${resto}`;
+    const FOCO_TA = ".ta :focus-visible:where(:not(.ta-legado *))";
+    const repostos = [foraDoKit("button"), foraDoKit("button", ":hover:not(:disabled)"), foraDoKit("button", ":disabled"), foraDoKit("a"),
+      foraDoKit("a", ":hover"), fora("h1"), fora("h2"), fora("h3"), fora("p"), fora("table"), fora("code"), foraDoKit("input"),
+      foraDoKit("input", ":hover"), foraDoKit("input", ":focus-visible"), FOCO_TA];
     for (const r of repostos) expect(seletores, r).toContain(r);
     // o foco da TA é o contorno azul da marca de ação
-    expect(blocosTa.find(b => b.seletor === ".ta :focus-visible")?.corpo).toMatch(/outline:\s*2px solid var\(--ta-marca\)/);
+    expect(blocosTa.find(b => b.seletor === FOCO_TA)?.corpo).toMatch(/outline:\s*2px solid var\(--ta-marca\)/);
+    // O foco da ilha antiga é o da fundação e o de cada página: a TA e o kit a deixam de fora no seletor, e ninguém usa
+    // `revert` (que voltaria ao contorno do navegador e apagaria o foco próprio das páginas antigas).
+    expect(ler("ta-casca.css")).not.toMatch(/outline:\s*revert/);
+    expect(ler("kit.css")).toContain(".k-pagina :focus-visible:where(:not(.ta-legado *)), .k-pagina [data-estado~=\"foco\"] {");
     // e cada elemento da lista é de fato pintado por tokens.css (a reposição não é sobra)
     for (const el of ["button", "a", "h1", "table", "code", "input", "p"])
       expect(regras, el).toMatch(new RegExp(`\\n${el}[,\\s{:]`));

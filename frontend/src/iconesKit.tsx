@@ -1,0 +1,44 @@
+// Os icones de traco do kit (.k-icone: traco de 1,5 em 24 px, a cor vem do texto), com os desenhos da moldura aprovada
+// (03/12/2026). Decorativos: quem diz o que o botao faz e' o aria-label ou o texto ao lado.
+
+const DESENHOS = {
+  grade: <><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></>,
+  prancheta: <><path d="M9 4.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2h-2" /><rect x="9" y="3" width="6" height="3.5" rx="1" /><path d="m9 13.5 2 2 4-4" /></>,
+  predio: <><path d="M3.5 21h17" /><path d="M5.5 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16" /><path d="M15.5 9h3a1 1 0 0 1 1 1v11" /><path d="M9 8h3M9 12h3M9 16h3" /></>,
+  orgao: <><path d="M3 20.5h18" /><path d="M4 9.5 12 4l8 5.5" /><path d="M5 9.5h14" /><path d="M6.5 9.5v8M10 9.5v8M14 9.5v8M17.5 9.5v8" /><path d="M4.5 17.5h15" /></>,
+  pasta: <path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7Z" />,
+  barras: <><path d="M4 20h16" /><path d="M7 20v-6M12 20V8M17 20v-9" /></>,
+  folha: <><path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5Z" /><path d="M14 3.5v5h5" /><path d="M9 13h6M9 16.5h4" /></>,
+  controles: <><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="17" r="2" /></>,
+  menu: <path d="M4 6h16M4 12h10M4 18h16" />,
+  x: <path d="M6 6l12 12M18 6 6 18" />,
+  lupa: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
+  sino: <><path d="M6 10a6 6 0 1 1 12 0c0 4.5 1.6 6 2 6.5H4c.4-.5 2-2 2-6.5Z" /><path d="M10 19.5a2.2 2.2 0 0 0 4 0" /></>,
+  baixo: <path d="m6 9 6 6 6-6" />,
+  conta: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></>,
+  sair: <><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 16l-4-4 4-4M6 12h10" /></>,
+  octo: <><path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2Z" /><path d="M12 8v4.5M12 16h.01" /></>,
+  balao: <><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5Z" /><path d="M8.5 9.5h7M8.5 12.5h4.5" /></>,
+  info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></>,
+} as const;
+
+export type NomeIconeKit = keyof typeof DESENHOS;
+
+export function IconeKit({ nome, className }: { nome: NomeIconeKit; className?: string }) {
+  return <svg className={`k-icone${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true">{DESENHOS[nome]}</svg>;
+}
+
+/** O girador do kit (.k-girador), no lugar do icone enquanto a acao roda. */
+export function Girador({ className }: { className?: string }) {
+  return <svg className={`k-icone k-girador${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>;
+}
+
+/** A marca da Lotufo (.k-marca), o desenho real, no menu e no Entrar. */
+export function Marca() {
+  return (
+    <svg className="k-marca" viewBox="0 0 506 524" aria-hidden="true">
+      <path className="k-marca__l" d="M72 13H130V325C130 400 190 472 330 477L478 481C490 481 492 488 484 494L462 507Q456 511 448 511H72C40 511 14 485 14 453V71C14 39 40 13 72 13Z" />
+      <path className="k-marca__bloco" d="M258 13H432C465 13 492 40 492 73V351H345C297 351 258 312 258 264Z" />
+    </svg>
+  );
+}

@@ -1,0 +1,212 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { IconeKit } from "./iconesKit";
+import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
+import { cliqueSimples, hrefDe, type Ir, type Rota } from "./rota";
+
+// O SINO do topo (moldura do kit, decisoes do dono de 03/12/2026, docs/identidade-ta.md, secao "Moldura"): o que falhou
+// ou chegou e pede olhar, cada item com o link para onde se resolve. O servidor junta os itens com o recorte do perfil e
+// na ordem da gravidade (GET /api/sino): rotinas paradas (so' administracao), envio da nota retido, e-mails nao enviados e
+// conta Microsoft, respostas do orgao; no mesmo nivel, o mais novo primeiro; sem os titulos "Falhas" e "Respostas".
+// A bolinha do botao mostra o numero de itens ("9+" acima de 9): vermelha se houver falha, azul se so' houver respostas;
+// sem item, ou sem leitura, nao ha' bolinha (nao se afirma o que nao se sabe). A diretoria nao tem sino (a moldura nao o
+// desenha). A resposta do orgao tem o X de dispensar, que a marca como vista, como abri-la.
+
+type Destino =
+  | { tipo: "medicao"; contrato_id: number; medicao_id: number; passo?: "envio" | "analise" | "notas" | "planilha" }
+  | { tipo: "conta" }
+  | { tipo: "admin"; aba?: string };
+
+export type ItemSino = {
+  id: string; tipo: "falha" | "resposta"; nivel: number; titulo: string; objeto: string; quando: string; destino: Destino;
+  /** so' na resposta do orgao: a medicao e a ultima resposta mostrada, para marcar como vista */
+  medicao_id?: number; ate?: number;
+};
+
+/** Le de novo a cada 5 minutos (a leitura das respostas do orgao tambem roda a cada 5; o sino rele depois de cada uma). */
+const INTERVALO_MS = 5 * 60_000;
+
+const PASSO: Record<string, string> = { planilha: "passo-1", analise: "passo-2", notas: "passo-4", envio: "passo-5" };
+
+export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
+  switch (d.tipo) {
+    case "medicao": return { para: { tela: "medicao", obra: d.contrato_id, id: d.medicao_id }, secao: d.passo ? PASSO[d.passo] : undefined };
+    case "conta": return { para: { tela: "conta" } };
+    case "admin": return { para: { tela: "admin" } };
+  }
+}
+
+const dois = (n: number) => String(n).padStart(2, "0");
+/** "há 40 min", "hoje às 07:00", "ontem às 16:40", "28/11 às 09:10" (o mesmo jeito do prototipo aprovado). */
+export function quandoFoi(iso: string, agora = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const min = Math.floor((agora.getTime() - d.getTime()) / 60_000);
+  const hora = `${dois(d.getHours())}:${dois(d.getMinutes())}`;
+  if (min >= 0 && min < 60) return min <= 1 ? "agora" : `há ${min} min`;
+  const dia = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const dias = Math.round((dia(agora) - dia(d)) / 86_400_000);
+  if (dias === 0) return `hoje às ${hora}`;
+  if (dias === 1) return `ontem às ${hora}`;
+  return `${dois(d.getDate())}/${dois(d.getMonth() + 1)} às ${hora}`;
+}
+
+export default function Sino({ ir }: { ir: Ir }) {
+  const [itens, setItens] = useState<ItemSino[] | null>(null);
+  const [falhou, setFalhou] = useState(false);
+  const [aberto, setAberto] = useState(false);
+  const [abaixo, setAbaixo] = useState(0);
+  const caixa = useRef<HTMLDivElement>(null);
+  const botao = useRef<HTMLButtonElement>(null);
+  const lista = useRef<HTMLUListElement>(null);
+  const fechar = useRef<HTMLButtonElement>(null);
+  // as respostas dispensadas nesta sessao (medicao -> ultima resposta vista): a leitura que chega depois nao as traz de volta
+  const vistas = useRef(new Map<number, number>());
+
+  // Duas leituras podem estar no ar (a do intervalo e a do fim da leitura das respostas): so' a ultima pedida vale, e
+  // nenhuma grava depois de a peca sair da tela.
+  const pedido = useRef(0);
+  const vivo = useRef(true);
+  useEffect(() => { vivo.current = true; return () => { vivo.current = false; }; }, []);
+
+  const ler = useCallback(() => {
+    const meu = ++pedido.current;
+    const vale = () => vivo.current && meu === pedido.current;
+    api<{ itens: ItemSino[] }>("/api/sino")
+      .then(r => {
+        if (!vale()) return;
+        setFalhou(false);
+        setItens((r?.itens ?? []).filter(i => !(i.tipo === "resposta" && i.medicao_id !== undefined
+          && (i.ate ?? 0) <= (vistas.current.get(i.medicao_id) ?? -1))));
+      })
+      .catch(() => { if (vale()) setFalhou(true); });
+  }, []);
+
+  useEffect(() => {
+    ler();
+    const id = window.setInterval(ler, INTERVALO_MS);
+    window.addEventListener(EVENTO_LEITURA_FEITA, ler);
+    return () => { window.clearInterval(id); window.removeEventListener(EVENTO_LEITURA_FEITA, ler); };
+  }, [ler]);
+
+  // Esc e clique fora fecham; o Esc devolve o foco ao sino
+  useEffect(() => {
+    if (!aberto) return;
+    const fora = (ev: MouseEvent) => { if (!caixa.current?.contains(ev.target as Node)) setAberto(false); };
+    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setAberto(false); botao.current?.focus(); } };
+    document.addEventListener("mousedown", fora);
+    document.addEventListener("keydown", tecla);
+    return () => { document.removeEventListener("mousedown", fora); document.removeEventListener("keydown", tecla); };
+  }, [aberto]);
+
+  // Quando a lista rola, o pe' diz quantos itens ainda estao abaixo (sem "Ver todas"). Ao abrir, a lista termina no fim
+  // de um item inteiro: nenhum item aparece cortado atras do pe'.
+  const contarAbaixo = useCallback(() => {
+    const l = lista.current;
+    if (!l) return;
+    const fundo = l.getBoundingClientRect().bottom;
+    setAbaixo([...l.querySelectorAll(".k-sino__linha")].filter(n => n.getBoundingClientRect().bottom > fundo + 1).length);
+  }, []);
+  useLayoutEffect(() => {
+    const l = lista.current;
+    if (!aberto || !l) return;
+    l.style.maxHeight = "";
+    l.scrollTop = 0;
+    if (l.scrollHeight > l.clientHeight + 1) {
+      const cabe = l.clientHeight, topo = l.getBoundingClientRect().top;
+      let corte = 0;
+      l.querySelectorAll(".k-sino__linha").forEach(n => { const fim = n.getBoundingClientRect().bottom - topo; if (fim <= cabe + 1) corte = Math.max(corte, fim); });
+      if (corte > 0) l.style.maxHeight = `${Math.ceil(corte)}px`;
+    }
+    contarAbaixo();
+  }, [aberto, itens, contarAbaixo]);
+
+  function marcarVista(i: ItemSino) {
+    if (i.tipo !== "resposta" || i.medicao_id === undefined) return;
+    vistas.current.set(i.medicao_id, i.ate ?? 0);
+    setItens(atual => (atual ?? []).filter(x => x.id !== i.id));
+    // falhou: a resposta volta na proxima leitura
+    api(`/api/correio/respostas/vistas/${i.medicao_id}`, { method: "POST", body: JSON.stringify({ ate: i.ate }) }).catch(() => {});
+  }
+
+  function dispensar(i: ItemSino, pos: number) {
+    marcarVista(i);
+    // o foco vai para o item que ficou no lugar (ou para o X do painel, se a lista esvaziou)
+    window.setTimeout(() => {
+      const novos = lista.current?.querySelectorAll<HTMLElement>(".k-sino__item");
+      (novos && novos.length ? novos[Math.min(pos, novos.length - 1)] : fechar.current)?.focus();
+    }, 0);
+  }
+
+  const lista_ = falhou ? [] : itens ?? [];
+  const n = lista_.length;
+  const temFalha = lista_.some(i => i.tipo === "falha");
+  const rotulo = falhou ? "Notificações, não foi possível ler" : n ? `Notificações, ${n} ${n === 1 ? "item" : "itens"}` : "Sem notificações";
+
+  return (
+    <div className="k-sino" ref={caixa}>
+      <button ref={botao} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao k-topo__botao--sino"
+        aria-haspopup="dialog" aria-expanded={aberto} aria-controls="painel-sino" aria-label={rotulo} onClick={() => setAberto(a => !a)}>
+        <IconeKit nome="sino" />
+        <span className={`k-sino__numero ${temFalha ? "k-sino__numero--ruim" : "k-sino__numero--info"}`} aria-hidden="true" hidden={n === 0}>
+          {n > 9 ? "9+" : n}
+        </span>
+      </button>
+      <section className={`k-sino__painel${abaixo ? " moldura-sino--rola" : ""}`} id="painel-sino" role="dialog" aria-labelledby="titulo-sino" hidden={!aberto}>
+        <div className="k-sino__cabeca">
+          <h2 className="k-sino__titulo-painel" id="titulo-sino">Notificações</h2>
+          <button ref={fechar} type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-sino__fechar"
+            aria-label="Fechar as notificações" onClick={() => { setAberto(false); botao.current?.focus(); }}>
+            <IconeKit nome="x" />
+          </button>
+        </div>
+        <ul className="k-sino__lista" ref={lista} onScroll={contarAbaixo}>
+          {falhou && (
+            <li className="moldura-sino__estado">
+              <div className="k-falha" role="alert">
+                <IconeKit nome="octo" className="k-falha__icone" />
+                <p className="k-falha__texto">Não foi possível carregar as notificações agora.</p>
+                <button type="button" className="k-botao k-botao--contorno k-botao--pequeno k-falha__acao" onClick={ler}>Tentar novamente</button>
+              </div>
+            </li>
+          )}
+          {!falhou && itens !== null && n === 0 && (
+            <li className="moldura-sino__estado"><div className="k-vazio"><p className="k-vazio__texto">Nenhuma notificação agora.</p></div></li>
+          )}
+          {lista_.map((i, pos) => {
+            const { para, secao } = rotaDoDestino(i.destino);
+            const resposta = i.tipo === "resposta";
+            return (
+              <li key={i.id} className={`k-sino__linha${resposta ? " k-sino__linha--dispensavel" : ""}`}>
+                <a className="k-sino__item" href={hrefDe(para, undefined, secao)}
+                  onClick={ev => {
+                    marcarVista(i);
+                    if (cliqueSimples(ev)) { ev.preventDefault(); setAberto(false); ir(para, secao ? { secao } : undefined); }
+                  }}>
+                  <span className={`k-sino__icone ${resposta ? "k-sino__icone--info" : "k-sino__icone--ruim"}`}><IconeKit nome={resposta ? "balao" : "octo"} /></span>
+                  <span className="k-sino__texto">
+                    <span className="k-sino__titulo">{i.titulo}</span>
+                    <span className="k-sino__objeto">{i.objeto}</span>
+                    <span className="k-sino__quando">{quandoFoi(i.quando)}</span>
+                  </span>
+                </a>
+                {resposta && (
+                  <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-sino__dispensar"
+                    aria-label={`Dispensar: ${i.titulo}, ${i.objeto}`} onClick={() => dispensar(i, pos)}>
+                    <IconeKit nome="x" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {abaixo > 0 && (
+          <button type="button" className="moldura-sino__mais"
+            onClick={() => { const l = lista.current; l?.scrollBy?.({ top: l.clientHeight - 40, behavior: "smooth" }); }}>
+            <span>Mais {abaixo} abaixo</span><IconeKit nome="baixo" className="k-icone--16" />
+          </button>
+        )}
+      </section>
+    </div>
+  );
+}

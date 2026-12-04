@@ -217,8 +217,11 @@ export default function MedicoesLista({ usuario, busca = {}, ir }: { usuario: Us
         <div className="ta-med__cab">
           <h2 id="ta-med-t-lista">Em aberto</h2>
           <div className="ta-med__controles">
-            <AbasTa rotulo="Vista" grande valor="fila" aoEscolher={v => { if (v === "quadro") ir({ tela: "medicoes", aba: "quadro" }); }}
-              opcoes={[{ id: "fila", rotulo: "Fila", quantidade: dados.numeros.abertas }, { id: "quadro", rotulo: "Quadro do mês" }]} />
+            {/* a moldura do kit tirou os subitens do menu (03/12/2026): o Resumo das medicoes, pagina da mesma area, fica aqui */}
+            <AbasTa rotulo="Vista" grande valor="fila"
+              aoEscolher={v => { if (v === "quadro") ir({ tela: "medicoes", aba: "quadro" }); else if (v === "resumo") ir({ tela: "resumo-medicoes" }); }}
+              opcoes={[{ id: "fila", rotulo: "Fila", quantidade: dados.numeros.abertas }, { id: "quadro", rotulo: "Quadro do mês" },
+                { id: "resumo", rotulo: "Resumo das medições" }]} />
             <label className="ta-procura">
               <span className="ta-procura__lupa"><IconeTa nome="busca" /></span>
               <input type="search" placeholder="Buscar obra…" aria-label="Buscar obra" value={texto} onChange={ev => setTexto(ev.target.value)} />

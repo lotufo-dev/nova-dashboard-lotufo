@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import Admin from "./Admin";
 import { api, setCsrf } from "./api";
 import AReceber from "./AReceber";
-import { BarraSuperior, Trilho } from "./Casca";
-import CascaNova from "./CascaNova";
+import Caminho from "./Caminho";
 import DocumentosCertidoes from "./DocumentosCertidoes";
 import DocumentosEmpresa from "./DocumentosEmpresa";
 import DocumentosGarantias from "./DocumentosGarantias";
@@ -32,16 +31,19 @@ import LicitacoesResultados from "./LicitacoesResultados";
 import LicitacoesTodas from "./LicitacoesTodas";
 import LicitacoesTriagem from "./LicitacoesTriagem";
 import AncorasDocusign from "./AncorasDocusign";
-import AvisoRespostas from "./AvisoRespostas";
 import AvisosPagina from "./AvisosPagina";
+import { Link } from "./Link";
+import { abasDe } from "./menuMoldura";
+import Moldura from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import { buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota } from "./rota";
 
-// O menu em areas, a entrada por perfil e o caminho de cada rota moram em navegacao.ts; o menu e a barra do topo, em
-// Casca.tsx. O App so' escolhe a tela. Todo perfil entra pelo Inicio (decisao do dono, 08/10/2026).
+// A entrada por perfil e o caminho de cada rota moram em navegacao.ts; o menu, em menuMoldura.ts; a moldura (menu, topo,
+// sino, avatar), em Moldura.tsx. O App so' escolhe a tela. Todo perfil entra pelo Inicio (decisao do dono, 08/10/2026).
 
 // Issue #417: fora do servidor oficial a dashboard sobe em modo copia (sem envio de e-mail e sem RM) e o
-// /api/health diz `instalacao: nao-autorizada`. A faixa fica em toda tela, inclusive no login, presa ao pe da janela.
+// /api/health diz `instalacao: nao-autorizada`. A faixa fica em toda tela, presa ao pe da janela: na moldura, a do kit
+// (Moldura.tsx); no login, que ainda nao foi refeito no kit, esta.
 function FaixaInstalacao() {
   return (
     <p className="faixa-instalacao" role="alert">
@@ -55,6 +57,10 @@ export default function App() {
   const { rota, busca, secao, origem, ir, substituir } = useRota();
   const [carregando, setCarregando] = useState(true);
   const [copia, setCopia] = useState(false);
+  // O endereco aberto nao era do perfil: a Inicio abre com o aviso azul no alto (moldura aprovada, 03/12/2026). `na`: a
+  // tela onde o aviso vale; `de`: a tela recusada, que ainda e' a rota no instante do redirecionamento. Navegar para
+  // qualquer outra o tira.
+  const [aviso, setAviso] = useState<{ texto: string; na: string; de: string } | null>(null);
 
   useEffect(() => {
     // O health e' aberto (sem login). Relido a cada 5 minutos: a leitura que falhou (servidor reiniciando) e o servidor
@@ -82,14 +88,19 @@ export default function App() {
   useEffect(() => {
     if (!usuario) return;
     // O SIGA (tela e aba do contratante) e' de quem tem `ver_siga`, a permissao que o servidor informa (#829)
-    if (rota.tela === "raiz" || (rota.tela === "admin" && usuario.perfil !== "admin")
-      || (rota.tela === "siga" && !pode(usuario, "ver_siga"))
-      // as Licitacoes (#908) seguem o SIGA: quem nao tem `ver_licitacoes` cai na entrada do perfil
-      || ((rota.tela === "licitacoes" || rota.tela === "licitacoes-favoritas" || rota.tela === "licitacoes-todas"
-        || rota.tela === "licitacoes-resultados" || rota.tela === "licitacoes-fontes")
-        && !pode(usuario, "ver_licitacoes"))
-      || (rota.tela === "ancoras-docusign" && usuario.perfil === "diretoria")) {
-      substituir(entradaDe(usuario.perfil));
+    const licitacoes = rota.tela === "licitacoes" || rota.tela === "licitacoes-favoritas" || rota.tela === "licitacoes-todas"
+      || rota.tela === "licitacoes-resultados" || rota.tela === "licitacoes-fontes";
+    // a Administracao e' do perfil admin; as Licitacoes (#908), hoje, tambem so' dele: "Acesso restrito a' Administracao."
+    // (vocabulario da moldura). As outras paginas fora do perfil: a frase da decisao 10 da revisao das telas.
+    const restrita = (rota.tela === "admin" && usuario.perfil !== "admin") || (licitacoes && !pode(usuario, "ver_licitacoes"));
+    const fora = (rota.tela === "siga" && !pode(usuario, "ver_siga"))
+      || (rota.tela === "ancoras-docusign" && usuario.perfil === "diretoria");
+    if (rota.tela === "raiz" || restrita || fora) {
+      const entrada = entradaDe(usuario.perfil);
+      if (restrita || fora) {
+        setAviso({ texto: restrita ? "Acesso restrito à Administração." : "Essa página não está liberada para o seu perfil.", na: entrada.tela, de: rota.tela });
+      }
+      substituir(entrada);
     } else if (rota.tela === "contratante" && rota.aba
       && (!ABAS_PRONTAS.includes(rota.aba) || (rota.aba === "siga" && !pode(usuario, "ver_siga")))) {
       // A aba do contratante que a pagina ainda nao desenha (ABAS_PRONTAS, abasDoContratante.ts) abre a pagina como ela e'
@@ -130,6 +141,11 @@ export default function App() {
   // #644: quem envia e-mail le as respostas do orgao ao entrar e a cada 5 minutos; quem so' consulta nao dispara leitura.
   useLeituraDasRespostas(!!usuario && usuario.perfil !== "diretoria");
 
+  // o aviso de endereco fora do perfil sai quando a pessoa vai para outra tela
+  useEffect(() => {
+    if (aviso && rota.tela !== aviso.na && rota.tela !== aviso.de && rota.tela !== "raiz") setAviso(null);
+  }, [rota, aviso]);
+
   // A ancora (#emp-3) leva a secao quando a tela terminar de montar.
   useRolarAteSecao(usuario ? secao : "", caminhoDe(rota));
 
@@ -144,42 +160,48 @@ export default function App() {
   const tituloProprio = ehDetalhe(rota) || rota.tela === "inicio" || rota.tela === "obras" || rota.tela === "contratante"
     || (rota.tela === "siga" && /^\d+$/.test(busca.processo ?? ""));   // o historico do processo tem o h1 dele
 
-  // As telas na identidade TA (docs/adr/0019), o Inicio e a lista de Medicoes (issue #923): a casca nova, com o mesmo
-  // <main id="conteudo"> e o que a casca antiga deixa em volta (aviso de resposta do orgao, faixa de instalacao). As
-  // outras rotas seguem na antiga, inclusive o quadro do mes ("/medicoes/quadro"), que espera a decisao do dono.
-  // A pagina da medicao (issue #925) tambem: o corpo de cada passo que ainda e' da identidade antiga mora na ilha dela.
+  const avisoAqui = aviso && aviso.na === rota.tela ? aviso.texto : null;
+  const moldura = (pagina: React.ReactNode) => (
+    <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} aoFecharAviso={() => setAviso(null)}>{pagina}</Moldura>
+  );
+
+  // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, a lista de Medicoes (issue #923) e a pagina da
+  // medicao (issue #925), direto na moldura. O corpo de cada passo da medicao que ainda e' da identidade antiga mora na
+  // ilha dela.
   if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao") {
-    return (
-      <>
-        <CascaNova usuario={usuario} marcado={itemDe(rota, usuario.perfil)} ir={ir}>
-          {rota.tela === "inicio" ? <Inicio ir={ir} />
-            : rota.tela === "medicao"
-              // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
-              ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
-              : rota.tela === "nova-medicao"
-                ? <MedicaoNova key={rota.obra} contratoId={rota.obra} usuario={usuario} origem={origem} busca={busca} />
-              : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />}
-        </CascaNova>
-        {usuario.perfil !== "diretoria" && <AvisoRespostas ir={ir} />}
-        {faixa}
-      </>
+    return moldura(
+      rota.tela === "inicio" ? <Inicio ir={ir} />
+        : rota.tela === "medicao"
+          // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
+          ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
+          : rota.tela === "nova-medicao"
+            ? <MedicaoNova key={rota.obra} contratoId={rota.obra} usuario={usuario} origem={origem} busca={busca} />
+            : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />,
     );
   }
 
-  return (
-    <div className="casca">
-      {/* Primeira parada de Tab: pula o trilho e a barra (menu, conta) direto para a tela. So' move o foco: a
-          navegacao por fragmento empilharia historico sem a origem e poria "conteudo" como secao na URL. */}
-      <a className="pular" href="#conteudo" onClick={ev => {
-        ev.preventDefault();
-        document.getElementById("conteudo")?.focus();
-      }}>Pular para o conteúdo</a>
-      <Trilho perfil={usuario.perfil} permissoes={usuario.permissoes} marcado={itemDe(rota, usuario.perfil)} ir={ir} />
-
-      <div className="coluna">
-        <BarraSuperior rota={rota} busca={busca} origem={origem} ehH1={!tituloProprio} usuario={usuario} ir={ir} />
-        <main className="principal" id="conteudo" tabIndex={-1}>
-          {/* de Medicoes so' o quadro do mes chega aqui: a lista esta' na casca nova, acima */}
+  // As outras paginas ainda sao da identidade antiga: entram na moldura dentro da ilha `.ta-legado`, com o caminho de hoje
+  // em cima (o trecho da pagina e' o titulo) e, na area que tem varias paginas, as abas provisorias com os nomes de hoje
+  // (menuMoldura.ts), ate' a tela ser refeita no kit.
+  const abas = abasDe(rota);
+  return moldura(
+    <>
+      <div className="moldura-legado__topo">
+        <div className="ta-legado"><Caminho rota={rota} perfil={usuario.perfil} permissoes={usuario.permissoes} busca={busca} origem={origem} ehH1={!tituloProprio} /></div>
+        {abas && (
+          <nav className="k-abas" aria-label="Vistas">
+            <ul className="k-abas__lista">
+              {abas.abas.map(a => (
+                <li key={a.pagina} className="k-abas__item">
+                  <Link className="k-abas__aba" para={a.para} menu ir={ir} aria-current={a.pagina === abas.acesa ? "page" : undefined}>{a.rotulo}</Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+      </div>
+      <div className="ta-legado">
+          {/* de Medicoes so' o quadro do mes chega aqui: a lista esta' acima */}
           {rota.tela === "medicoes" && <MedicoesPagina usuario={usuario} busca={busca} />}
           {/* a diretoria le o SIGA sem botao de escrita: o servidor nega a ela toda rota que grava (#829) */}
           {rota.tela === "siga" && pode(usuario, "ver_siga") && <SigaPagina busca={busca} podeEditar={pode(usuario, "editar_cadastros")} />}
@@ -225,11 +247,7 @@ export default function App() {
               <Admin aba={rota.aba ?? "saude"} busca={busca} eu={usuario.id} />
             </div>
           )}
-        </main>
       </div>
-      {/* #654: o aviso de resposta do orgao e' de quem envia; quem so' consulta (diretoria) nao tem */}
-      {usuario.perfil !== "diretoria" && <AvisoRespostas ir={ir} />}
-      {faixa}
-    </div>
+    </>,
   );
 }
