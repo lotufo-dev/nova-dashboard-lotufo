@@ -341,9 +341,27 @@ function Reiniciar {
     $script:tarefaParada = $false
     Start-Sleep -Seconds 15
 }
+# O servidor pode levar mais que os 15 s do Reiniciar para responder (deploy de 04/12/2026: pronto uns 5 s depois da
+# conferencia, e o rollback derrubou uma versao boa). Antes de julgar, espera o primeiro 200 por ate' $PrazoSaude s
+# contados do inicio da tarefa, com nova leitura a cada 3 s. Passado o prazo, a conferencia segue e falha como antes.
+$PrazoSaude = 60
+function EsperarPrimeiraResposta {
+    if (-not $script:reinicioEm) { return }
+    $prazo = $script:reinicioEm.AddSeconds($PrazoSaude)
+    while ($true) {
+        try {
+            $resposta = Invoke-SaudeLocal -Url $urlSaude -Certificado $certificado -TimeoutSec 12
+            if ($resposta.StatusCode -eq 200) { return }
+        } catch { }
+        if ((Get-Date) -ge $prazo) { return }
+        Etapa "saude: sem resposta ainda; nova leitura em 3 s (ate' $PrazoSaude s depois do inicio da tarefa)"
+        Start-Sleep -Seconds 3
+    }
+}
 # Saude so' vale se quem responde NASCEU depois do reinicio: health 200 de processo antigo
 # nao prova que o commit novo esta' no ar.
 function SaudavelENovo([switch]$ExigirInstalacao) {
+    EsperarPrimeiraResposta
     Etapa "saude: conferindo $urlSaude"
     if (-not (Saudavel -ExigirInstalacao:$ExigirInstalacao)) { return $false }
     # Consulta da porta que lanca (erro do WMI/CIM; travamento sem resposta nao lanca e nao e' coberto aqui) nao prova o processo novo: conta
