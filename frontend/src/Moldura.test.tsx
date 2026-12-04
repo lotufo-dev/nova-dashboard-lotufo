@@ -172,6 +172,47 @@ describe("Moldura", () => {
     expect(document.activeElement).toBe(botao);
   });
 
+  it("fechar a gaveta pelo véu devolve o foco ao botão do menu, mesmo com o véu focado (o Chrome o foca no clique)", () => {
+    janela(false);
+    const { raiz } = montar();
+    const botao = screen.getByRole("button", { name: "Abrir o menu" });
+    fireEvent.click(botao);
+    const veu = raiz.querySelector<HTMLButtonElement>(".k-veu")!;
+    veu.focus();
+    expect(document.activeElement).toBe(veu);
+    fireEvent.click(veu);
+    expect(raiz.hasAttribute("data-estado")).toBe(false);
+    expect(document.activeElement).toBe(botao);
+  });
+
+  it("com a janela “Sessão expirada” aberta por cima da gaveta, o Tab e o Esc são da janela", () => {
+    janela(false);
+    const ir = vi.fn();
+    const sessao = (
+      <dialog open aria-label="Sessão expirada">
+        <input aria-label="E-mail" /><input aria-label="Senha" /><button type="button">Entrar</button>
+      </dialog>
+    );
+    const { container, rerender } = render(
+      <Moldura usuario={usuarioDe("engenharia")} rota={{ tela: "inicio" }} ir={ir}><p>Conteúdo da página</p></Moldura>,
+    );
+    const raiz = container.querySelector(".k-casca") as HTMLElement;
+    fireEvent.click(screen.getByRole("button", { name: "Abrir o menu" }));
+    expect(raiz.getAttribute("data-estado")).toBe("aberto");
+    // a leitura de fundo levou 401: a janela abre com a gaveta ainda aberta
+    rerender(<Moldura usuario={usuarioDe("engenharia")} rota={{ tela: "inicio" }} ir={ir} janela={sessao}><p>Conteúdo da página</p></Moldura>);
+    const senha = screen.getByRole("textbox", { name: "Senha" });
+    senha.focus();
+    // o Tab no meio da janela segue o navegador: a gaveta nao o cancela nem leva o foco para a marca
+    expect(fireEvent.keyDown(senha, { key: "Tab" })).toBe(true);
+    expect(fireEvent.keyDown(senha, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(document.activeElement).toBe(senha);
+    // o Esc tambem e' da janela: a gaveta atras continua aberta, e o foco fica na janela
+    fireEvent.keyDown(senha, { key: "Escape" });
+    expect(raiz.getAttribute("data-estado")).toBe("aberto");
+    expect(document.activeElement).toBe(senha);
+  });
+
   it("abaixo de 1280 px a busca abre na fileira sob a barra, com o foco no campo; Esc fecha e volta a' lupa", () => {
     janela(false);
     montar();

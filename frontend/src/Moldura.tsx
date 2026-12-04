@@ -159,6 +159,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
   const [buscaAberta, setBuscaAberta] = useState(false);
   const id = useId();
   const lateral = useRef<HTMLElement>(null);
+  const principal = useRef<HTMLDivElement>(null);
   const botaoMenu = useRef<HTMLButtonElement>(null);
   const botaoLupa = useRef<HTMLButtonElement>(null);
   const campoBusca = useRef<HTMLInputElement>(null);
@@ -179,12 +180,17 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
 
   // Gaveta aberta: o foco vai para o primeiro item e fica preso nela (o Tab e o Shift Tab dao a volta entre a marca, o X
   // e os itens; a pagina atras do veu fica inerte); o Esc fecha. Fechada de qualquer jeito (Esc, X, veu, navegar), o
-  // foco que estava nela volta ao botao do menu, em vez de cair no corpo da pagina.
+  // foco que estava nela (ou no veu, que o Chrome foca no clique) volta ao botao do menu, em vez de cair no corpo da
+  // pagina. A janela aberta por cima (a "Sessao expirada", um <dialog> fora da pagina inerte) cuida das proprias teclas:
+  // com ela aberta, a gaveta nao prende o Tab nem fecha no Esc.
   useEffect(() => {
     if (!gaveta) return;
-    const caixa = lateral.current, botao = botaoMenu.current;
+    const caixa = lateral.current, botao = botaoMenu.current, pagina = principal.current;
     caixa?.querySelector<HTMLElement>(".k-menu__item")?.focus();
+    const janelaAberta = (alvo: EventTarget | null) =>
+      !!document.querySelector("dialog[open]") || (alvo instanceof Element && !!alvo.closest("dialog"));
     const tecla = (ev: KeyboardEvent) => {
+      if (janelaAberta(ev.target)) return;
       if (ev.key === "Escape") { setGaveta(false); return; }
       if (ev.key !== "Tab" || !caixa) return;
       const focaveis = [...caixa.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
@@ -201,9 +207,11 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
     document.addEventListener("keydown", tecla);
     return () => {
       document.removeEventListener("keydown", tecla);
-      // depois do commit que fechou a gaveta: a barra ja' nao esta' inerte e o botao recebe o foco
+      // Depois do commit que fechou a gaveta: a barra ja' nao esta' inerte e o botao recebe o foco, a menos que ele ja'
+      // esteja na pagina (o atalho da busca o leva ao campo) ou numa janela aberta por cima.
       const ativo = document.activeElement;
-      if (!telaLarga() && (!ativo || ativo === document.body || (caixa?.contains(ativo) ?? false))) botao?.focus();
+      if (telaLarga() || janelaAberta(ativo)) return;
+      if (!ativo || !(pagina?.contains(ativo) ?? false)) botao?.focus();
     };
   }, [gaveta]);
 
@@ -335,8 +343,9 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
       </aside>
       <button type="button" className="k-veu" aria-label="Fechar o menu" tabIndex={-1} hidden={!gaveta} onClick={fecharGaveta} />
 
-      {/* com a gaveta aberta, a barra e a pagina atras do veu ficam inertes (nem Tab nem leitor de tela chegam a elas) */}
-      <div className="k-casca__principal" {...(gaveta ? { inert: "" } : {})}>
+      {/* com a gaveta aberta, a barra e a pagina atras do veu ficam inertes (nem Tab nem leitor de tela chegam a elas).
+          `inert: ""` e' a forma do React 18, que nao conhece o atributo; no React 19 ele e' booleano (`inert={gaveta}`). */}
+      <div className="k-casca__principal" ref={principal} {...(gaveta ? { inert: "" } : {})}>
         <header className="k-topo k-casca__topo">
           <div className="k-topo__barra">
             <button ref={botaoMenu} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao" aria-label={rotuloMenu}
