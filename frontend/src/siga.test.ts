@@ -266,6 +266,9 @@ describe("a página do processo (04/12/2026)", () => {
       .toBe("Obra Alfa · 8ª Medição (proposta)");
     expect(tituloDoProcesso(p({ ...base, medicao_id: 3, o_que_e: "8ª Medição" }))).toBe("Obra Alfa · 8ª Medição");
     expect(tituloDoProcesso(p({ complemento: "Licença", nome: "NOME DO SIGA" }))).toBe("Licença");
+    // sem obra no processo, a obra da medicao proposta pelo nome
+    expect(tituloDoProcesso(p({ ...base, obra: null, contrato_id: null, nome: "9ª MEDIÇÃO OBRA ALFA",
+      medicao_proposta: { id: 3, contrato_id: 7, titulo: "9ª Medição", obra: "Obra Alfa", estado: "prevista" } }))).toBe("Obra Alfa · 9ª Medição (proposta)");
     expect(tituloDoProcesso(p({}))).toBe("Processo sem nome");
   });
 

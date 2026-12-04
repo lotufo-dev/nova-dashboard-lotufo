@@ -421,8 +421,10 @@ export type MedicaoDaObraSiga = { id: number; titulo: string; competencia: strin
 /** O titulo da pagina: obra e o que e'. O processo de Medicoes sem medicao nao afirma uma medicao: a proposta vai
  *  marcada como tal e, sem ela, "Medição a vincular". Sem obra, o complemento ou o nome que o robo mandou. */
 export function tituloDoProcesso(p: ProcessoSiga): string {
-  if (p.obra && p.categoria === "medicoes" && p.medicao_id === null && p.protocolo_id === null) {
-    return `${p.obra} · ${p.medicao_proposta ? `${p.medicao_proposta.titulo} (proposta)` : "Medição a vincular"}`;
+  if (p.categoria === "medicoes" && p.medicao_id === null && p.protocolo_id === null) {
+    // a obra da proposta vale quando o processo ainda nao tem obra (a proposta vem do nome no SIGA)
+    const obra = p.obra || p.medicao_proposta?.obra;
+    if (obra) return `${obra} · ${p.medicao_proposta ? `${p.medicao_proposta.titulo} (proposta)` : "Medição a vincular"}`;
   }
   if (p.obra) return `${p.obra} · ${p.o_que_e}`;
   return p.complemento || p.nome || p.numero || p.codigo || "Processo sem nome";
