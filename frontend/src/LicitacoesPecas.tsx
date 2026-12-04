@@ -5,7 +5,7 @@ import { Girador, IconeKit } from "./iconesKit";
 import {
   copiarTexto, emDiasUteis, linkExterno, nomeDaLicitacao, orgaoDaLinha,
   type AnaliseDoEdital, type ComandoDaAnalise, type LinhaLicitacao, type SituacaoDoPrazo,
-} from "./licitacoes";
+} from "./licitacoesDados";
 import { curto } from "./obrasDados";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo } from "./pecasKit";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";

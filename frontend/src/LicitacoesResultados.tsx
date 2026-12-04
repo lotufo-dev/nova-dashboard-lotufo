@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { comPontoFinal } from "./api";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import type { DaPagina } from "./Licitacoes";
-import { fmtCentesimos, fmtMilesimos, quandoLeu, useLicitacoes, type GrupoDeResultado, type QuadroDeResultados, type RespostaResultados } from "./licitacoes";
+import { fmtCentesimos, fmtMilesimos, quandoLeu, useLicitacoes, type GrupoDeResultado, type QuadroDeResultados, type RespostaResultados } from "./licitacoesDados";
 import { Traco } from "./LicitacoesPecas";
 import { Aviso, CabecaCartao, Carregando, Falha, Selo, Vazio } from "./pecasKit";
 import { fmtDataPura } from "./tempo";

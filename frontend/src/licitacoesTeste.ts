@@ -1,6 +1,6 @@
 import type {
   EtapaDaFavorita, Favorita, LeituraDoRadar, LinhaLicitacao, MotivoDeDescarte, MudancaDaFavorita, PrazoDaFavorita, Recomendada,
-} from "./licitacoes";
+} from "./licitacoesDados";
 
 // Licitacoes inventadas para os testes da Triagem e das Favoritas (#908): orgao, edital, objeto, valor e pasta nao
 // existem; o CNPJ da chave e' o ficticio de digito valido. Os testes fixam o dia em 24/11/2026, 11h de Cuiaba.
