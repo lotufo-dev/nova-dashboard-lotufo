@@ -43,7 +43,8 @@ export const AREAS: readonly Area[] = [
   // Licitacoes (#908): depois de Orgaos e antes de Documentos; a Triagem e' a pagina padrao da area ("/licitacoes")
   { id: "licitacoes", rotulo: "Licitações", paginas: ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"] },
   { id: "documentos", rotulo: "Documentos", paginas: ["certidoes", "regularidade", "garantias"] },
-  { id: "sistema", rotulo: "Sistema", paginas: ["ancoras-docusign", "admin", "conta"] },
+  // Minha conta nao esta' em area nenhuma (04/12/2026): abre pelo menu do avatar e nao tem caminho no alto
+  { id: "sistema", rotulo: "Sistema", paginas: ["ancoras-docusign", "admin"] },
 ];
 
 // O RECORTE de cada perfil, o mesmo de antes do menu em areas: nenhuma permissao mudou com ele (#814).

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react
 import { api } from "./api";
 import Busca from "./Busca";
 import { ehMac } from "./buscaDados";
+import { EVENTO_CONTA_MICROSOFT, situacaoDoAvatar, type SituacaoDoAvatar, type StatusCorreio } from "./contaMicrosoft";
 import { Girador, IconeKit, Marca } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
@@ -55,21 +56,30 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
   const [aberto, setAberto] = useState(false);
   const [saindo, setSaindo] = useState(false);
   const [erro, setErro] = useState(false);
-  // a conta Microsoft que envia os e-mails: so' quem envia (nao a diretoria); sem leitura, nada se afirma
-  const [semConta, setSemConta] = useState(false);
+  // a conta Microsoft que envia os e-mails (docs/adr/0029): so' quem envia (nao a diretoria); sem leitura, nada se
+  // afirma. Ponto amarelo sem conta conectada, vermelho com a conexao recusada pela Microsoft; Minha conta avisa quando
+  // a situacao muda (EVENTO_CONTA_MICROSOFT), sem esperar outra leitura.
+  const [situacao, setSituacao] = useState<SituacaoDoAvatar>(null);
   const caixa = useRef<HTMLDivElement>(null);
   const botao = useRef<HTMLButtonElement>(null);
+  const lista = useRef<HTMLDivElement>(null);
   const id = useId();
   const envia = usuario.perfil !== "diretoria";
 
   useEffect(() => {
     if (!envia) return;
-    api<{ configurado?: boolean; conectado?: boolean }>("/api/correio/status")
-      .then(s => setSemConta(!!s?.configurado && !s?.conectado)).catch(() => {});
+    api<StatusCorreio>("/api/correio/status").then(s => setSituacao(situacaoDoAvatar(s))).catch(() => {});
+    const mudou = (ev: Event) => setSituacao(situacaoDoAvatar((ev as CustomEvent<StatusCorreio>).detail));
+    window.addEventListener(EVENTO_CONTA_MICROSOFT, mudou);
+    return () => window.removeEventListener(EVENTO_CONTA_MICROSOFT, mudou);
   }, [envia]);
+
+  const itensDoMenu = () => Array.from(lista.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
 
   useEffect(() => {
     if (!aberto) return;
+    // o menu aberto recebe o foco no primeiro item (padrao do botao de menu): as setas andam entre os itens
+    itensDoMenu()[0]?.focus();
     const fora = (ev: MouseEvent) => { if (!caixa.current?.contains(ev.target as Node)) setAberto(false); };
     const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setAberto(false); botao.current?.focus(); } };
     document.addEventListener("mousedown", fora);
@@ -96,20 +106,32 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
     }
   }
 
+  /** Setas, Home e End andam entre os itens; Tab sai do menu e o fecha. */
+  function teclaNoMenu(ev: React.KeyboardEvent<HTMLDivElement>) {
+    if (ev.key === "Tab") { setAberto(false); return; }
+    const itens = itensDoMenu();
+    const i = itens.indexOf(document.activeElement as HTMLElement);
+    const alvo = ev.key === "ArrowDown" ? itens[(i + 1) % itens.length]
+      : ev.key === "ArrowUp" ? itens[(i - 1 + itens.length) % itens.length]
+      : ev.key === "Home" ? itens[0] : ev.key === "End" ? itens[itens.length - 1] : null;
+    if (alvo) { ev.preventDefault(); alvo.focus(); }
+  }
+
   const perfil = PERFIL[usuario.perfil] ?? usuario.perfil;
   return (
     <div className="k-avatar" ref={caixa}>
       <button ref={botao} type="button" className="k-avatar__botao" aria-haspopup="menu" aria-expanded={aberto} aria-controls={id}
-        aria-label={`${usuario.nome}, ${perfil}: abrir o menu da conta${semConta ? " (conta Microsoft: não conectada)" : ""}`}
-        onClick={() => setAberto(a => !a)}>
+        aria-label={`${usuario.nome}, ${perfil}: abrir o menu da conta${situacao ? ` (conta Microsoft: ${situacao.texto.toLowerCase()})` : ""}`}
+        onClick={() => setAberto(a => !a)}
+        onKeyDown={ev => { if (ev.key === "ArrowDown" && !aberto) { ev.preventDefault(); setAberto(true); } }}>
         <span className="k-contador__alvo">
           <span className="k-avatar__iniciais" aria-hidden="true">{iniciais(usuario.nome)}</span>
-          <span className="k-contador k-contador--ponto k-contador--alerta" aria-hidden="true" hidden={!semConta} />
+          <span className={`k-contador k-contador--ponto k-contador--${situacao?.tom ?? "alerta"}`} aria-hidden="true" hidden={!situacao} />
         </span>
         <span className="k-avatar__nome">{usuario.nome}</span>
         <IconeKit nome="baixo" className="k-avatar__seta" />
       </button>
-      <div className="k-lista-solta" id={id} role="menu" aria-label="Conta" hidden={!aberto}>
+      <div ref={lista} className="k-lista-solta" id={id} role="menu" aria-label="Conta" hidden={!aberto} onKeyDown={teclaNoMenu}>
         <div className="k-avatar__quem" role="none">
           <span className="k-avatar__nome-completo">{usuario.nome}</span>
           <span className="k-avatar__perfil">{perfil}</span>
@@ -118,9 +140,9 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
         <Link className="k-lista-solta__item" role="menuitem" para={{ tela: "conta" }} menu ir={(d, o) => { setAberto(false); ir(d, o); }}>
           <IconeKit nome="conta" />
           <span className="k-lista-solta__texto">Minha conta
-            {semConta && (
-              <span className="k-lista-solta__situacao k-lista-solta__situacao--alerta">
-                <span className="k-contador k-contador--ponto k-contador--alerta" aria-hidden="true" />Conta Microsoft: não conectada
+            {situacao && (
+              <span className={`k-lista-solta__situacao k-lista-solta__situacao--${situacao.tom}`}>
+                <span className={`k-contador k-contador--ponto k-contador--${situacao.tom}`} aria-hidden="true" />Conta Microsoft: {situacao.texto.toLowerCase()}
               </span>
             )}
           </span>

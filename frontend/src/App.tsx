@@ -216,10 +216,12 @@ export default function App() {
   // O SIGA e a pagina do processo (04/12/2026), de quem tem `ver_siga`; a diretoria le sem botao de escrita: o servidor
   // nega a ela toda rota que grava (#829).
   const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
+  // Minha conta (04/12/2026, prototipo aprovado): de todos os perfis, pelo menu do avatar, com o "Voltar para…" da origem
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
-    || rota.tela === "financeiro" || siga) {
+    || rota.tela === "financeiro" || rota.tela === "conta" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
+        : rota.tela === "conta" ? <MinhaConta usuario={usuario} origem={origem} ir={ir} />
         : rota.tela === "financeiro" ? <Financeiro aba={rota.aba ?? "em-aberto"} busca={busca} ir={ir} usuario={usuario} />
         : rota.tela === "siga" ? <SigaPagina busca={busca} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} />
         : rota.tela === "siga-processo"
@@ -286,7 +288,6 @@ export default function App() {
             // `key` na empresa: trocar de empresa (pelo link de consorciada) remonta a pagina e o formulario da regularidade.
             <DocumentosEmpresa key={rota.id} usuario={usuario} id={rota.id} aba={rota.aba ?? "certidoes"} origem={origem} />
           )}
-          {rota.tela === "conta" && <div className="pagina"><MinhaConta usuario={usuario} /></div>}
       </div>
     </>,
   );
