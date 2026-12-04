@@ -171,7 +171,9 @@ export function FormularioEntrar({ idBase, className, antes, emailFixo, focoInic
       window.setTimeout(() => campoSenha.current?.focus(), 0);
       return;
     }
-    // sem entrar e sem recusa: os campos ficam, e o foco volta a' Senha, para o Enter tentar de novo
+    // sem entrar e sem recusa: os campos ficam, e o foco volta a' Senha, para o Enter tentar de novo. O relogio anda junto
+    // com a linha: o limite ja' sai no primeiro desenho com os minutos de agora, e nao com os da montagem
+    setAgora(Date.now());
     setLinha(resultado.linha);
     window.setTimeout(focarSenha, 0);
   }

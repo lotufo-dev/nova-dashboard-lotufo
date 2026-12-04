@@ -141,6 +141,26 @@ describe("Login: recusas e falhas", () => {
     expect(senha().value).toBe("senha-de-teste-123");
   });
 
+  it("429 com a tela aberta há tempo: o primeiro desenho já traz os minutos de agora, sem piscar outro número", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    api.mockRejectedValue(new ApiErro(429, "Muitas tentativas…", undefined, 690));
+    render(<Login aoEntrar={() => {}} />);
+    vi.setSystemTime(Date.now() + 10 * 60_000);          // dez minutos com a tela aberta antes de tentar
+    preencher();
+    const vistos: string[] = [];
+    const olho = new MutationObserver(registros => {
+      for (const r of registros) {
+        if (r.type === "characterData" && r.oldValue) vistos.push(r.oldValue);
+        r.addedNodes.forEach(n => vistos.push(n.textContent ?? ""));
+      }
+    });
+    olho.observe(linha(), { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+    fireEvent.click(botao());
+    await waitFor(() => expect(linha().textContent).toBe("Muitas tentativas neste computador. Tente novamente em 12 minutos."));
+    olho.disconnect();
+    expect(vistos.filter(t => /\d+ minutos?/.test(t) && !t.includes("12 minutos"))).toEqual([]);
+  });
+
   it("429 sem o cabeçalho: alguns minutos", async () => {
     api.mockRejectedValue(new ApiErro(429, "Muitas tentativas…"));
     tentar();
