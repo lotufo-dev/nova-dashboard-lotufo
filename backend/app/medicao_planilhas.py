@@ -8,6 +8,8 @@ enviada, e a revisao so' acrescenta a versao. So' total e periodo (D3): a planil
 Modulo proprio, ao lado de `medicoes.py`: o boletim, a assinatura e a lista em andamento (issues irmas) mexem la'.
 """
 import datetime
+import re
+from urllib.parse import urlsplit
 
 from app import arquivos, auditoria, contratos, db, espelho, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
@@ -541,7 +543,9 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                             eml: tuple[str, bytes] | None = None) -> dict:
     """"Enviado por fora": data, meio, nº do protocolo (opcional; e' o nº do SIGA) e o .eml (opcional, com a mesma
     conferencia do envio da nota por fora). A 1a vez poe a medicao em `planilha_enviada` com origem `externo` e
-    congela o pedido; uma revisao enviada por fora so' registra o envio dela (o pedido fica o da 1a enviada)."""
+    congela o pedido; uma revisao enviada por fora so' registra o envio dela (o pedido fica o da 1a enviada).
+    `eml` na resposta: o arquivo gravado (`rel`) e se foi ESTE registro que o criou (`novo`), para quem chama dentro
+    de uma transacao maior (`registrar_com_envio`) apagar o .eml se ela falhar depois; a rota nao o devolve."""
     from app import notas_envio       # import local: notas_envio importa protocolo, que importa medicoes
     conferir_envio_externo(conn, medicao_id, dados)
     if eml:
@@ -598,13 +602,23 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
         if gravado.get("novo"):                 # falha no proprio COMMIT
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
-    return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"]}
+    return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
+            "eml": {"rel": gravado["rel"], "novo": bool(gravado.get("novo"))} if gravado.get("rel") else None}
+
+
+TETO_NUMERO_PROTOCOLO = 100     # o nº do protocolo digitado (o link do SIGA, mais longo, vai para o acompanhamento)
 
 
 def e_link(texto: str | None) -> bool:
-    """O texto do "Nº do protocolo ou link do SIGA" e' um link (vai para o acompanhamento do processo)."""
+    """O texto do "Nº do protocolo ou link do SIGA" e' um link (vai para o acompanhamento do processo): com esquema,
+    comecando em "www." ou, sem esquema, no dominio do modelo de link do SIGA ("siga.exemplo/...?n=...")."""
+    from app import siga               # import local: siga importa medicoes
     t = (texto or "").strip().lower()
-    return "://" in t or t.startswith("www.")
+    if "://" in t or t.startswith("www."):
+        return True
+    modelo = siga.link_do_processo("x" * 6)
+    host = (urlsplit(modelo).hostname or "").lower() if modelo else ""
+    return bool(host) and re.split(r"[/?#]", t, maxsplit=1)[0] == host
 
 
 def conferir_envio_da_nova(dados: dict) -> None:
@@ -619,8 +633,11 @@ def conferir_envio_da_nova(dados: dict) -> None:
         raise ValueError("A data do envio não pode ser futura")
     if not (dados.get("meio") or "").strip():
         raise ValueError("Informe o meio do envio (como a planilha/carta foi enviada)")
-    if e_link(dados.get("numero_protocolo")):
-        siga.extrair_codigo(dados["numero_protocolo"])
+    texto = (dados.get("numero_protocolo") or "").strip()
+    if e_link(texto):
+        siga.extrair_codigo(texto)
+    elif len(texto) > TETO_NUMERO_PROTOCOLO:
+        raise ValueError(f"O nº do protocolo passa de {TETO_NUMERO_PROTOCOLO} caracteres: cole o link do SIGA ou só o nº")
 
 
 def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, anexos: dict,
@@ -631,20 +648,29 @@ def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, an
     parte desfaz a medicao, para nao ficar uma medicao criada sem o envio que a pessoa informou. O `db.mutacao` e'
     reentrante: as tres partes rodam dentro da mesma transacao. A obra que nao envia a planilha/carta ao orgao (sem o
     passo "Planilha e carta", a MT-PAR) recusa o envio."""
-    from app import siga               # import local: siga importa medicoes
-    with db.mutacao(conn):
-        r = registrar(conn, usuario_id, contrato_id, dados, anexos)
-        if envio is None:
-            return r
-        m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (r["medicao_id"],)).fetchone())
-        if 1 not in medicoes.passos_das_medicoes(conn)(m):
-            raise ValueError("Esta obra não envia a planilha/carta ao órgão: registre a medição sem o envio")
-        texto = (envio.get("numero_protocolo") or "").strip()
-        link = texto if e_link(texto) else None
-        registrar_envio_externo(conn, usuario_id, r["medicao_id"],
-                                {**envio, "numero_protocolo": None if link else texto}, eml)
-        if link:
-            siga.acompanhar_link_da_medicao(conn, usuario_id, r["medicao_id"], link)
+    from app import notas_envio, siga  # import local: os dois importam medicoes
+    gravado: dict = {}
+    try:
+        with db.mutacao(conn):
+            r = registrar(conn, usuario_id, contrato_id, dados, anexos)
+            if envio is None:
+                return r
+            m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (r["medicao_id"],)).fetchone())
+            if 1 not in medicoes.passos_das_medicoes(conn)(m):
+                raise ValueError("Esta obra não envia a planilha/carta ao órgão: registre a medição sem o envio")
+            texto = (envio.get("numero_protocolo") or "").strip()
+            link = texto if e_link(texto) else None
+            if link:            # antes do envio: o .eml e' a ultima escrita, e o link recusado nao chega a grava-lo
+                siga.acompanhar_link_da_medicao(conn, usuario_id, r["medicao_id"], link)
+            feito = registrar_envio_externo(conn, usuario_id, r["medicao_id"],
+                                            {**envio, "numero_protocolo": None if link else texto}, eml)
+            gravado.update(feito.get("eml") or {})
+    except BaseException:
+        # a transacao voltou atras (o COMMIT de fora falhou, ou algo depois do envio): o .eml que este registro criou
+        # sai, se nenhuma linha o cita (`_remover_eml_sem_registro`, sob o lock de escrita)
+        if gravado.get("novo"):
+            notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
+        raise
     return {**r, "estado": "planilha_enviada"}
 
 

@@ -885,7 +885,8 @@ def envio_externo_planilha(medicao_id: ID,
         raise _erro_do_cliente(conn, e)
     arquivo = (eml.filename, eml.file.read(notas_envio.TETO_EML + 1)) if eml is not None and eml.filename else None
     try:
-        return medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
+        r = medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
+        return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
 

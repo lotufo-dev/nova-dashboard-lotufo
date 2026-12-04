@@ -2,6 +2,8 @@
 enquanto a pessoa preenche (periodo sugerido, nº que ja' existe, periodo depois de hoje e do prazo, situacao da obra)."""
 import datetime
 
+import pytest
+
 from app import tempo
 from tests.test_api_medicoes import _arquivos_planilha
 from tests.test_api_planilha_envio import LINK_SIGA, _linha, _processos, api, com_siga  # noqa: F401 (fixtures)
@@ -78,6 +80,69 @@ def test_link_do_siga_colado_cria_o_processo_da_medicao(api, com_siga):
     # o link nao vira o nº do protocolo da medicao
     assert _linha("SELECT COUNT(*) AS n FROM medicao_protocolos WHERE medicao_id=? AND numero_processo LIKE '%://%'",
                   r.json()["medicao_id"])["n"] == 0
+
+
+EML = (b"From: Engenharia <engenharia@exemplo.com.br>\r\nTo: medicao@orgao-a.exemplo.com.br\r\n"
+       b"Date: Mon, 03 Aug 2026 10:00:00 -0400\r\nSubject: 1a medicao\r\n\r\ncorpo")
+
+
+def _nova_com_eml(cl, cid, numero, **extra):
+    return cl.post(f"/api/contratos/{cid}/planilhas",
+                   files={**_arquivos_planilha(f"oficio {numero}"), "eml": ("envio.eml", EML, "message/rfc822")},
+                   data={"numero": numero, "competencia": "2026-07", "periodo_inicio": "2026-07-01",
+                         "periodo_fim": "2026-07-31", "valor": "12.345,67", "enviada": "sim",
+                         "enviado_em": "2026-08-03", "meio": "E-mail", **extra})
+
+
+def _emls():
+    from app import arquivos
+    return sorted(p.name for p in arquivos.pasta("evidencias").glob("*.eml"))
+
+
+def test_link_do_siga_recusado_nao_deixa_o_eml_na_pasta(api, com_siga):
+    """O link de um processo ja' ligado a outra medicao recusa a Nova medicao inteira (422) e o .eml nao fica sem
+    dono em `evidencias/`: o link e' conferido antes de o .eml ser gravado."""
+    cl, cid, _ = api
+    assert _nova(cl, cid, enviada="sim", enviado_em="2026-08-03", meio="SIGA", numero_protocolo=LINK_SIGA).status_code == 201
+    r = _nova_com_eml(cl, cid, 2, numero_protocolo=LINK_SIGA)
+    assert r.status_code == 422, r.text
+    assert _medicoes(cid) == 1 and _emls() == []
+
+
+def test_falha_no_commit_apaga_o_eml_que_o_registro_criou(api, monkeypatch):
+    """A Nova medicao cujo COMMIT falha (disco cheio) depois de o .eml ser gravado apaga o arquivo que este registro
+    criou: o banco voltou atras e nenhuma linha o cita."""
+    from app import medicao_planilhas
+    from tests.test_notas_envio import _ConexaoQueFalhaNoCommit
+    cl, cid, _ = api
+    real = medicao_planilhas.registrar_com_envio
+    monkeypatch.setattr(medicao_planilhas, "registrar_com_envio",
+                        lambda conn, *a, **k: real(_ConexaoQueFalhaNoCommit(conn), *a, **k))
+    with pytest.raises(OSError):
+        _nova_com_eml(cl, cid, 1)
+    assert _medicoes(cid) == 0 and _emls() == []
+    monkeypatch.setattr(medicao_planilhas, "registrar_com_envio", real)
+    r = _nova_com_eml(cl, cid, 1)
+    assert r.status_code == 201 and len(_emls()) == 1 and "eml" not in r.json()
+
+
+def test_numero_do_protocolo_acima_de_100_caracteres_recusa_e_o_link_sem_esquema_vale(api, com_siga):
+    cl, cid, _ = api
+    r = _nova(cl, cid, enviada="sim", enviado_em="2026-08-03", meio="Protocolo", numero_protocolo="1" * 101)
+    assert r.status_code == 422 and "100 caracteres" in r.json()["detail"]
+    assert _medicoes(cid) == 0
+    assert _nova(cl, cid, enviada="sim", enviado_em="2026-08-03", meio="Protocolo", numero_protocolo="1" * 100).status_code == 201
+    # o link do SIGA sem o "https://" e' link: vai para o acompanhamento, nao para o nº do protocolo
+    r = _nova(cl, cid, numero=2, enviada="sim", enviado_em="2026-08-03", meio="SIGA",
+              numero_protocolo=LINK_SIGA.removeprefix("https://"))
+    assert r.status_code == 201, r.text
+    assert [p["medicao_id"] for p in _processos(cl)] == [r.json()["medicao_id"]]
+
+
+def test_e_link_reconhece_o_link_sem_esquema_so_no_dominio_do_siga(com_siga):
+    from app.medicao_planilhas import e_link
+    assert e_link(LINK_SIGA) and e_link(LINK_SIGA.removeprefix("https://")) and e_link("www.exemplo.com.br/x")
+    assert not e_link("1234/2026") and not e_link("outro.exemplo.com.br/acompanhar?n=AbCdEf1234") and not e_link("")
 
 
 def test_periodo_sugerido_continua_do_dia_seguinte_ao_fim_da_anterior(api):
