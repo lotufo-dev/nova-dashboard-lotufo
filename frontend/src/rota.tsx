@@ -56,6 +56,9 @@ export type Rota =
   | { tela: "resumo-medicoes" }
   | { tela: "avisos" }
   | { tela: "siga" }
+  // a pagina de um processo do SIGA (04/12/2026, tela aprovada): "/siga/processos/7". O endereco de antes
+  // ("/siga?processo=7") abre esta pagina e o App troca a URL pela canonica.
+  | { tela: "siga-processo"; id: number }
   // Licitacoes (#908): duas paginas, cada uma no proprio endereco. "/licitacoes" e' a Triagem (a pagina padrao da
   // area) e "/licitacoes/favoritas", as Favoritas. As duas sao de quem tem `ver_licitacoes` (permissoes.ts). As
   // Favoritas tem tres vistas (fatia 2 da #906): a lista e' a padrao e nao entra na URL; "/licitacoes/favoritas/quadro"
@@ -241,6 +244,7 @@ export function parseRota(pathname: string): Rota {
     if (partes.length === 2) return { tela: "documentos-empresa", id: Number(b) };
     if (ehAbaDocumentos(c)) return c === "certidoes" ? { tela: "documentos-empresa", id: Number(b) } : { tela: "documentos-empresa", id: Number(b), aba: c };
   }
+  if (a === "siga" && b === "processos" && partes.length === 3 && ehId(c)) return { tela: "siga-processo", id: Number(c) };
   if (a === "admin" && partes.length === 2 && ehAbaAdmin(b)) return b === "saude" ? { tela: "admin" } : { tela: "admin", aba: b };
   // As abas do Fechamento (#815): "/fechamento/comparacao" e "/fechamento/contratantes"; "Mes a mes" e' "/fechamento".
   if (a === "fechamento" && partes.length === 2 && (b === "meses" || b === "comparacao" || b === "contratantes")) {
@@ -266,6 +270,7 @@ export function caminhoDe(r: Rota): string {
     case "documentos": return r.pagina && r.pagina !== "certidoes" ? `/documentos/${r.pagina}` : "/documentos";
     case "admin": return r.aba && r.aba !== "saude" ? `/admin/${r.aba}` : "/admin";
     case "notas-envio": return `/notas/envio/${r.id}`;
+    case "siga-processo": return `/siga/processos/${r.id}`;
     case "fechamento": return r.aba && r.aba !== "meses" ? `/fechamento/${r.aba}` : "/fechamento";
     case "licitacoes-favoritas": return r.vista && r.vista !== "lista" ? `/licitacoes/favoritas/${r.vista}` : "/licitacoes/favoritas";
     case "licitacoes-todas": return r.vista === "grande-vulto" ? "/licitacoes/grande-vulto" : "/licitacoes/todas";

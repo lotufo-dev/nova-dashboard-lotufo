@@ -24,6 +24,7 @@ import ResumoDasMedicoes from "./ResumoDasMedicoes";
 import { entradaDe, itemDe, ROTULO, tituloDe, vistaDe } from "./navegacao";
 import { useVistaPublicada } from "./nomesDoCaminho";
 import { pode } from "./permissoes";
+import ProcessoPagina from "./ProcessoPagina";
 import SigaPagina from "./SigaPagina";
 import LicitacoesFavoritas from "./LicitacoesFavoritas";
 import LicitacoesFontes from "./LicitacoesFontes";
@@ -107,7 +108,7 @@ export default function App() {
     // a Administracao e' do perfil admin; as Licitacoes (#908), hoje, tambem so' dele: "Acesso restrito a' Administracao."
     // (vocabulario da moldura). As outras paginas fora do perfil: a frase da decisao 10 da revisao das telas.
     const restrita = (rota.tela === "admin" && usuario.perfil !== "admin") || (licitacoes && !pode(usuario, "ver_licitacoes"));
-    const fora = (rota.tela === "siga" && !pode(usuario, "ver_siga"))
+    const fora = ((rota.tela === "siga" || rota.tela === "siga-processo") && !pode(usuario, "ver_siga"))
       || (rota.tela === "ancoras-docusign" && usuario.perfil === "diretoria");
     if (rota.tela === "raiz" || restrita || fora) {
       const entrada = entradaDe(usuario.perfil);
@@ -131,6 +132,10 @@ export default function App() {
       // O link salvo da tela antiga ("/documentos?empresa=3#emp-3") abre a pagina da empresa. Mora aqui, e nao na
       // pagina Certidoes: o efeito da pagina roda antes deste e o App devolvia o endereco para /documentos.
       substituir({ tela: "documentos-empresa", id: Number(busca.empresa) }, { semBusca: true });
+    } else if (rota.tela === "siga" && /^[1-9][0-9]{0,14}$/.test(busca.processo ?? "")) {
+      // o historico do processo de antes ("/siga?processo=7", nos links da medicao e dos avisos) abre a pagina do
+      // processo (04/12/2026)
+      substituir({ tela: "siga-processo", id: Number(busca.processo) }, { semBusca: true });
     } else if (caminhoDe(rota) !== window.location.pathname) {
       substituir(rota);
     }
@@ -172,7 +177,7 @@ export default function App() {
   // A barra do topo escreve o caminho, e o trecho da pagina e' o titulo. Quem tem titulo proprio (o objeto, ou o "Bom
   // dia" do Inicio) fica com o h1 da pagina, e a barra nao repete um segundo h1.
   const tituloProprio = ehDetalhe(rota) || rota.tela === "inicio" || rota.tela === "obras" || rota.tela === "contratante"
-    || (rota.tela === "siga" && /^\d+$/.test(busca.processo ?? ""));   // o historico do processo tem o h1 dele
+    || rota.tela === "siga-processo";   // o processo tem o h1 dele
 
   const avisoAqui = aviso && aviso.na === rota.tela ? aviso.texto : null;
   const moldura = (pagina: React.ReactNode) => (
@@ -187,9 +192,15 @@ export default function App() {
   // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, a lista de Medicoes (issue #923) e a pagina da
   // medicao (issue #925), direto na moldura. O corpo de cada passo da medicao que ainda e' da identidade antiga mora na
   // ilha dela.
-  if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao") {
+  // O SIGA e a pagina do processo (04/12/2026), de quem tem `ver_siga`; a diretoria le sem botao de escrita: o servidor
+  // nega a ela toda rota que grava (#829).
+  const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
+  if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
+        : rota.tela === "siga" ? <SigaPagina busca={busca} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} />
+        : rota.tela === "siga-processo"
+          ? <ProcessoPagina key={rota.id} id={rota.id} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} perfil={usuario.perfil} />
         : rota.tela === "medicao"
           // `key` na medicao: trocar de medicao (a da mesma competencia) remonta a pagina e os formularios dela.
           ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
@@ -222,8 +233,6 @@ export default function App() {
       <div className="ta-legado">
           {/* de Medicoes so' o quadro do mes chega aqui: a lista esta' acima */}
           {rota.tela === "medicoes" && <MedicoesPagina usuario={usuario} busca={busca} />}
-          {/* a diretoria le o SIGA sem botao de escrita: o servidor nega a ela toda rota que grava (#829) */}
-          {rota.tela === "siga" && pode(usuario, "ver_siga") && <SigaPagina busca={busca} podeEditar={pode(usuario, "editar_cadastros")} />}
           {/* Licitacoes (#908 e fatia 2 da #906), de quem tem `ver_licitacoes`: a Triagem e as tres vistas das Favoritas */}
           {rota.tela === "licitacoes" && pode(usuario, "ver_licitacoes") && <LicitacoesTriagem />}
           {rota.tela === "licitacoes-favoritas" && pode(usuario, "ver_licitacoes") && <LicitacoesFavoritas vista={rota.vista} busca={busca} />}

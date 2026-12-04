@@ -10,7 +10,7 @@ import { Concluidas, GruposDaFila, SemMedicaoNoMes } from "./MedicoesFila";
 import { mesPorExtenso } from "./resumoMedicoes";
 import type { Ir } from "./rota";
 import { porCategoria } from "./siga";
-import { PainelDaCategoria } from "./SigaPagina";
+import { PainelDaCategoria } from "./SigaLegado";
 import { fmtMesExtenso } from "./tempo";
 import "./medicoes.css";
 import "./contratante.css";
@@ -111,7 +111,7 @@ export function AbaSiga({ leitura, nome, ir, agora }: { leitura: Leitura<SigaDoC
             )}
             {secoes.length === 0 ? (
               <section className="cartao sg__quadro"><div className="sg__vazio"><IconeSiga className="icone" /><p>Nenhum processo em andamento nas obras de {nome}.</p></div></section>
-            ) : secoes.map(s => <PainelDaCategoria key={s.categoria} secao={s} limites={d.limites} agora={quando} robo={d.robo} categoria={null} />)}
+            ) : secoes.map(s => <PainelDaCategoria key={s.categoria} secao={s} limites={d.limites} agora={quando} robo={d.robo} />)}
           </div>
         );
       }}

@@ -90,6 +90,7 @@ ROTAS = (
     "/api/rm/status",
     "/api/rm/reconciliacao",
     "/api/siga",
+    "/api/siga/a-conferir",
     "/api/licitacoes/triagem",          # 25/11/2026 (#908): as duas leituras das Licitacoes, do administrador
     "/api/licitacoes/favoritas",
     "/api/licitacoes/calendario",       # fatia 2 da #906: o mes das favoritas
@@ -155,6 +156,10 @@ FORA = {
     "/api/contratantes/{chave}/medicoes": _RECORTE,
     "/api/contratantes/{chave}/a-receber": _RECORTE,
     "/api/contratantes/{chave}/siga": _RECORTE,
+    # a pagina do processo do SIGA (04/12/2026): o detalhe de um processo que ja' esta' no retrato em /api/siga, e as
+    # medicoes da obra para a janela de vincular, que ja' estao no retrato por obra
+    "/api/siga/processos/{processo_id}": "detalhe de um processo que já está no retrato em /api/siga",
+    "/api/siga/obras/{contrato_id}/medicoes": "lista de escolha da janela de vincular; as medições da obra já estão no retrato",
 }
 
 _MARCADOR = re.compile(r"\{([^}]+)\}")

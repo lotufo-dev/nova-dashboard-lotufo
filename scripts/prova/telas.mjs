@@ -280,27 +280,31 @@ export const TELAS = [
   { rota: "avisos", id: "avisos-endereco-de-antes", caminho: "/obras?c=todas&avisos=1", destino: "/avisos", perfis: SO_ADMIN,
     espera: ".avs-numeros" },
 
-  // ---- SIGA (#805, um painel por categoria): sem processo (o cadastro de exemplo); todos, com processo em cada
-  // categoria e em cada faixa do tempo parado; uma categoria; a categoria sem processo; com nao lidos; o historico de
-  // um processo e os dois formularios
-  // a faixa de numeros existe com ou sem processo: a tela abre tambem sobre uma copia do banco, que tem processos
-  { rota: "siga", id: "siga", caminho: "/siga", perfis: OPERA, espera: ".sg-numeros" },
-  { rota: "siga", id: "siga-acompanhar", caminho: "/siga", perfis: OPERA, antes: ".sg-numeros", espera: 'form[aria-label="Acompanhar processo"]',
-    passos: [{ clicar: '#conteudo button:has-text("Acompanhar processo")' }] },
-  { rota: "siga", id: "siga-processos", caminho: "/siga", perfis: OPERA, espera: ".sg-grupo table", simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-categoria", caminho: "/siga?categoria=medicoes", perfis: OPERA, espera: ".sg-grupo table",
+  // ---- SIGA no kit (04/12/2026, prototipo siga/final-kit): sem processo (o cadastro de exemplo); com processo em cada
+  // categoria e em cada faixa do tempo sem movimentacao; uma categoria; a categoria sem processo; com nao lidos; os
+  // encerrados abertos; o painel Filtrar; a janela Acompanhar processo; a falha de leitura
+  // o cabecalho existe com ou sem processo: a tela abre tambem sobre uma copia do banco, que tem processos
+  { rota: "siga", id: "siga", caminho: "/siga", perfis: OPERA, espera: ".sg-cab h1" },
+  { rota: "siga", id: "siga-acompanhar", caminho: "/siga", perfis: OPERA, antes: ".sg-cab h1", espera: 'dialog[open] .k-janela__titulo:has-text("Acompanhar processo")',
+    passos: [{ clicar: '#conteudo .sg-cab button:has-text("Acompanhar processo")' }] },
+  { rota: "siga", id: "siga-processos", caminho: "/siga", perfis: OPERA, espera: ".sg-tabela tr[data-id]", simular: comSiga(SIGA_COM_PROCESSOS) },
+  { rota: "siga", id: "siga-categoria", caminho: "/siga?categoria=medicoes", perfis: OPERA, espera: ".sg-tabela tr[data-id]",
     simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-categoria-vazia", caminho: "/siga?categoria=aditivos", perfis: OPERA, espera: ".sg__barra + .sg__quadro",
+  { rota: "siga", id: "siga-categoria-vazia", caminho: "/siga?categoria=aditivos", perfis: OPERA, espera: ".sg-tabela .k-vazio--tabela",
     simular: comSiga(SIGA_SO_MEDICOES) },
-  { rota: "siga", id: "siga-nao-lidos", caminho: "/siga", perfis: OPERA, espera: ".sg__etiqueta", simular: comSiga(SIGA_COM_NAO_LIDOS) },
-  { rota: "siga", id: "siga-encerrados", caminho: "/siga", perfis: OPERA, antes: ".sg-grupo table", espera: ".sg__encerrados[open] table",
-    simular: comSiga(SIGA_COM_PROCESSOS), passos: [{ clicar: ".sg__encerrados > summary" }] },
-  { rota: "siga", id: "siga-historico", caminho: "/siga?processo=1", perfis: OPERA, espera: ".sg__quadro table", simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-corrigir", caminho: "/siga?processo=2", perfis: OPERA, antes: ".sg__quadro",
-    espera: 'form[aria-label="Corrigir categoria"]', simular: comSiga(SIGA_COM_PROCESSOS),
-    passos: [{ clicar: '#conteudo button:has-text("Corrigir categoria")' }] },
+  { rota: "siga", id: "siga-nao-lidos", caminho: "/siga", perfis: OPERA, espera: ".sg-tabela .sg-motivo", simular: comSiga(SIGA_COM_NAO_LIDOS) },
+  { rota: "siga", id: "siga-encerrados", caminho: "/siga", perfis: OPERA, antes: ".sg-tabela tr[data-id]", espera: "#sg-enc tr[data-id]",
+    simular: comSiga(SIGA_COM_PROCESSOS), passos: [{ clicar: "button.k-tabela__grupo-botao" }] },
+  { rota: "siga", id: "siga-filtrar", caminho: "/siga", perfis: OPERA, antes: ".sg-tabela tr[data-id]", espera: "#sg-painel:not([hidden])",
+    simular: comSiga(SIGA_COM_PROCESSOS), passos: [{ clicar: '#conteudo button[aria-controls="sg-painel"]' }] },
   { rota: "siga", id: "siga-erro", caminho: "/siga", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/siga$/) },
+
+  // ---- A pagina do processo (04/12/2026, prototipo processo/final-kit), com o processo do SIGA simulado (ver
+  // simulados.mjs): o que andou hoje, o parado com a acao pendente da Lotufo, a medicao proposta e a janela de
+  // vincular, a janela de encerrar, o encerrado a' mao, o arquivado com o protocolo novo pendente, o endereco de
+  // antes (/siga?processo=N), o que nao esta' entre os acompanhados e a falha de leitura. A diretoria le sem botao.
+  ...paginaDoProcesso(),
 
   // ---- Documentos: as tres paginas (#820: Certidoes, Regularidade mensal e Garantias, cada uma no proprio endereco e
   // no proprio item do menu; antes eram abas de "/documentos"), a janela do "Anexar PDF" (JanelaAnexo), a janela do ZIP e a empresa
@@ -593,28 +597,19 @@ export const TELAS = [
     espera: ".ct-aba .sg-grupo", simular: [...comCarteira, { caminho: /^\/api\/contratantes\/sinfra\/siga$/, corpo: SIGA_DO_CONTRATANTE }] },
 
   // ---- SIGA para a diretoria, so' leitura (#829): a permissao `ver_siga` lhe da' o item do menu e a tela; os botoes
-  // que gravam (acompanhar processo, corrigir categoria, pedir leitura) nao aparecem, e o servidor os nega (403). O
-  // quadro vazio (o cadastro de exemplo), o quadro com processos e o historico de um processo.
-  { rota: "siga", id: "siga-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-numeros" },
-  { rota: "siga", id: "siga-processos-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-grupo table",
-    simular: comSiga(SIGA_COM_PROCESSOS) },
-  { rota: "siga", id: "siga-historico-diretoria", caminho: "/siga?processo=2", perfis: ["diretoria"], espera: ".sg__quadro table",
-    simular: comSiga(SIGA_COM_PROCESSOS) },
+  // que gravam (acompanhar processo, solicitar leitura) nao aparecem, e o servidor os nega (403). A lista vazia (o
+  // cadastro de exemplo) e a lista com processos.
+  { rota: "siga", id: "siga-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-cab h1" },
+  { rota: "siga", id: "siga-processos-diretoria", caminho: "/siga", perfis: ["diretoria"], espera: ".sg-tabela tr[data-id]",
+    simular: comSiga({ ...SIGA_COM_PROCESSOS, pode_atualizar: false }) },   // o servidor nega o Solicitar leitura a' diretoria
 
   // ---- Criterio de encerramento do SIGA (#841): o quadro com o sobrestado e o "medição a ligar"; os Encerrados com o
   // juntado e o encerrado a' mao ("Reabrir" so' para quem edita); o historico com a medicao proposta e o formulario de
   // encerrar; o historico do encerrado a' mao; e a medicao com a pendencia do protocolo novo. A diretoria ve tudo sem
   // botao nenhum.
-  { rota: "siga", id: "siga-841-quadro", caminho: "/siga", perfis: TODOS, espera: ".sg-grupo table", simular: comSiga(SIGA_ENCERRAMENTO) },
-  { rota: "siga", id: "siga-841-encerrados", caminho: "/siga", perfis: TODOS, antes: ".sg-grupo table", espera: ".sg__encerrados[open] table",
-    simular: comSiga(SIGA_ENCERRAMENTO), passos: [{ clicar: ".sg__encerrados > summary" }] },
-  { rota: "siga", id: "siga-841-proposta", caminho: "/siga?processo=21", perfis: TODOS, espera: ".sg-hist .sg__filtros",
-    simular: comSiga(SIGA_ENCERRAMENTO) },
-  { rota: "siga", id: "siga-841-encerrar", caminho: "/siga?processo=8", perfis: OPERA, antes: ".sg__quadro",
-    espera: 'form[aria-label="Encerrar processo"]', simular: comSiga(SIGA_ENCERRAMENTO),
-    passos: [{ clicar: '#conteudo button:has-text("Encerrar processo")' }] },
-  { rota: "siga", id: "siga-841-encerrado-a-mao", caminho: "/siga?processo=23", perfis: TODOS, espera: ".sg-hist .sg__filtros",
-    simular: comSiga(SIGA_ENCERRAMENTO) },
+  { rota: "siga", id: "siga-841-quadro", caminho: "/siga", perfis: TODOS, espera: ".sg-tabela tr[data-id]", simular: comSiga(SIGA_ENCERRAMENTO) },
+  { rota: "siga", id: "siga-841-encerrados", caminho: "/siga", perfis: TODOS, antes: ".sg-tabela tr[data-id]", espera: "#sg-enc tr[data-id]",
+    simular: comSiga(SIGA_ENCERRAMENTO), passos: [{ clicar: "button.k-tabela__grupo-botao" }] },
   { rota: "medicao", id: "medicao-841-protocolo-novo", caminho: MEDICAO, perfis: TODOS, espera: "nav.ta-medp__passos",
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComProtocoloNovo }] },
 
@@ -812,6 +807,45 @@ import { ABAS_DA_CARTEIRA, aReceberDoContratante, medicoesDoContratante, SIGA_DO
 
 // ---- Criterio de encerramento do SIGA (#841): o quadro, os encerrados, o historico e a medicao (ver simulados.mjs)
 import { medicaoComProtocoloNovo, SIGA_ENCERRAMENTO } from "./simulados.mjs";
+
+// ---- A pagina do processo do SIGA (04/12/2026): o processo simulado em cada estado (ver simulados.mjs)
+import { MEDICOES_DA_OBRA_NO_SIGA, processoDoSiga } from "./simulados.mjs";
+function paginaDoProcesso() {
+  const PROCESSO = /^\/api\/siga\/processos\/\d+$/;
+  const daObra = { caminho: /^\/api\/siga\/obras\/\d+\/medicoes$/, corpo: MEDICOES_DA_OBRA_NO_SIGA };
+  const com = (id, opcoes) => [{ caminho: PROCESSO, corpo: processoDoSiga(id, opcoes) }, daObra];
+  // a diretoria so' le: o servidor responde pode_atualizar falso para ela (sem Solicitar leitura)
+  const daDiretoria = (id, opcoes = {}) => com(id, { ...opcoes, painel: { ...SIGA_ENCERRAMENTO, pode_atualizar: false } });
+  const FAIXA = ".processo-faixa .k-titulo-bloco, .processo-faixa .k-selo";
+  const parado = { medicao: { estado: "boletim_recebido", passo: 3, passo_nome: "Espelho", com_quem: "lotufo", acao: "gerar_espelho" } };
+  const arquivado = { extra: { encerrado: "arquivado", situacao_tempo: null, protocolo_novo_pendente: true,
+    movimentacoes: [{ data: "2026-10-28T10:00:00-04:00", evento: "Arquivamento | processo arquivado por conclusão", tipo: "outras",
+      cad_lotacao: "CCONT/ORGAO", cad_pessoa: "Beltrano", at_lotacao: "", at_pessoa: "" }] },
+    medicao: { estado: "planilha_enviada", passo: 2, passo_nome: "Análise do órgão" } };
+  return [
+    { rota: "siga-processo", id: "siga-processo", caminho: "/siga/processos/1", perfis: OPERA, espera: FAIXA, simular: com(1) },
+    { rota: "siga-processo", id: "siga-processo-diretoria", caminho: "/siga/processos/1", perfis: ["diretoria"], espera: FAIXA, simular: daDiretoria(1) },
+    { rota: "siga-processo", id: "siga-processo-parado", caminho: "/siga/processos/6", perfis: OPERA, espera: FAIXA, simular: com(6, parado) },
+    { rota: "siga-processo", id: "siga-processo-proposta", caminho: "/siga/processos/21", perfis: OPERA, espera: FAIXA, simular: com(21) },
+    { rota: "siga-processo", id: "siga-processo-proposta-diretoria", caminho: "/siga/processos/21", perfis: ["diretoria"], espera: FAIXA,
+      simular: daDiretoria(21) },
+    { rota: "siga-processo", id: "siga-processo-vincular", caminho: "/siga/processos/21", perfis: OPERA, antes: FAIXA,
+      espera: 'dialog[open] .k-janela__titulo:has-text("Vincular à medição")', simular: com(21),
+      passos: [{ clicar: '#conteudo button:has-text("Escolher outra")' }] },
+    { rota: "siga-processo", id: "siga-processo-encerrar", caminho: "/siga/processos/8", perfis: OPERA, antes: FAIXA,
+      espera: 'dialog[open] .k-janela__titulo:has-text("Encerrar processo")', simular: com(8), passos: maisAcoes("Encerrar processo") },
+    { rota: "siga-processo", id: "siga-processo-encerrado-a-mao", caminho: "/siga/processos/23", perfis: OPERA, espera: FAIXA, simular: com(23) },
+    { rota: "siga-processo", id: "siga-processo-arquivado", caminho: "/siga/processos/8", perfis: OPERA, espera: FAIXA, simular: com(8, arquivado) },
+    { rota: "siga-processo", id: "siga-processo-arquivado-diretoria", caminho: "/siga/processos/8", perfis: ["diretoria"], espera: FAIXA,
+      simular: daDiretoria(8, arquivado) },
+    { rota: "siga-processo", id: "siga-processo-endereco-de-antes", caminho: "/siga?processo=1", destino: "/siga/processos/1", perfis: OPERA,
+      espera: FAIXA, simular: com(1) },
+    { rota: "siga-processo", id: "siga-processo-nao-acompanhado", caminho: "/siga/processos/999", perfis: OPERA, espera: ".k-nao-encontrado",
+      simular: [{ caminho: PROCESSO, status: 404, corpo: { detail: { mensagem: "Processo não encontrado.", acompanhados: 13 } } }] },
+    { rota: "siga-processo", id: "siga-processo-erro", caminho: "/siga/processos/1", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+      simular: falha(PROCESSO) },
+  ];
+}
 
 // ---- Licitacoes (#908 e fatia 2 da #906): quem tem `ver_licitacoes` e as respostas simuladas das paginas (ver simulados.mjs)
 import {

@@ -610,6 +610,16 @@ def test_acompanhar_avulso_normaliza_o_numero_e_le_o_codigo_do_link(conn, monkey
         siga.acompanhar_avulso(conn, None, "XyZ98765", None, "", None)
 
 
+def test_acompanhar_avulso_so_pelo_numero_do_processo_e_recusado(conn, monkeypatch):
+    # 04/12/2026: o robo le o processo pelo codigo do link (`n=`); nao ha' caminho para acompanhar so' pelo numero, e
+    # a tela aceita so' link ou codigo. O numero (com ou sem o orgao) nao vira codigo e nada se grava.
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", "https://siga.exemplo.com.br/acompanhar?n={codigo}")
+    for texto in ("SEMA-PRO-2026/12345", "sema-pro-2026/ 12345", "https://siga.exemplo.com.br/acompanhar?n=SEMA-PRO-2026/12345"):
+        with pytest.raises(ValueError, match=siga.LINK_INVALIDO):
+            siga.acompanhar_avulso(conn, None, texto, texto, "outros", None, complemento="Licença")
+    assert conn.execute("SELECT COUNT(*) FROM siga_processos").fetchone()[0] == 0
+
+
 def test_link_no_texto_acha_so_o_link_de_acompanhamento_do_siga(monkeypatch):
     # issue #667: o link e' procurado no corpo da resposta do orgao; so' vale o formato que extrair_codigo aceita
     link = "https://siga.exemplo.com.br/acompanhar?n=AbCdEf1234"
@@ -1411,3 +1421,68 @@ def test_processo_arquivado_nao_avisa_parado(conn):
     proc[0]["movimentacoes"] += [{**_mov("", "Arquivamento", at_lotacao="COFIN/ORGAO"), "data": "28/10/2026 10:30:00"}]
     siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 11), proc)
     assert parados() == []
+
+
+
+# --- andou na ultima leitura: corte na ultima rodada completa (04/12/2026) ---------------------------------
+
+def _leitura_de(i, novas=()):
+    movs = [_mov("2026-10-20 08:00:00", "Transferência", at_lotacao="GABIN/ORGAO"), *novas]
+    return {"codigo": f"ANDOU{i}0000", "numero": f"ORGAO-PRO-2026/0060{i}", "nome": f"Processo {i}",
+            "situacao": "1º Volume - Aguardando Andamento [COFIN, [X]]",
+            "movimentacoes": [{**m, "data": _br(m["data"])} for m in movs]}
+
+
+def _gravar_em(conn, lido, processos, criado):
+    """Grava a leitura e carimba o `criado_em` (o relogio do servidor) do que ela gravou: a linha do tempo do teste."""
+    antes = {t: conn.execute(f"SELECT COALESCE(MAX(id), 0) FROM {t}").fetchone()[0]
+             for t in ("siga_leituras", "siga_movimentacoes")}
+    siga.gravar_leitura(conn, lido, processos)
+    with db.mutacao(conn):
+        for t, ultimo in antes.items():
+            conn.execute(f"UPDATE {t} SET criado_em=? WHERE id>?", (_banco(criado), ultimo))
+
+
+def _rodada(conn, completa, inicio, fim, falha=None):
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO siga_rodadas (tipo, completa, processos, iniciada_em, terminada_em, falha, nao_lidos) "
+                     "VALUES ('automatica', ?, '[]', ?, ?, ?, ?)",
+                     (completa, _banco(inicio), _banco(fim), falha, None if falha else "[]"))
+
+
+def _andaram(conn):
+    d = siga.painel(conn, AGORA)
+    return sorted(p["numero"] for p in d["processos"] if p["andou_na_ultima_leitura"]), d["resumo_leitura"]["andaram"]
+
+
+NOVA_DAS_8H30 = _mov("2026-10-28 08:30:00", "Transferência", at_lotacao="COFIN/ORGAO")
+
+
+def test_leitura_parcial_depois_da_completa_mantem_os_movimentados_destacados(conn):
+    nova = NOVA_DAS_8H30
+    _gravar_em(conn, _cuiaba(2026, 10, 28, 8), [_leitura_de(i) for i in range(6)], _cuiaba(2026, 10, 28, 8))
+    # a rodada completa das 9h: quatro dos seis andaram
+    _rodada(conn, 1, _cuiaba(2026, 10, 28, 9), _cuiaba(2026, 10, 28, 9, 5))
+    _gravar_em(conn, _cuiaba(2026, 10, 28, 9), [_leitura_de(i, [nova] if i < 4 else []) for i in range(6)],
+               _cuiaba(2026, 10, 28, 9, 2))
+    quatro = [f"ORGAO-PRO-2026/0060{i}" for i in range(4)]
+    assert _andaram(conn) == (quatro, 4)
+    # a leitura parcial das 9h30 (um dos quatro e um dos parados, nada novo) nao apaga o destaque
+    _rodada(conn, 0, _cuiaba(2026, 10, 28, 9, 30), _cuiaba(2026, 10, 28, 9, 31))
+    _gravar_em(conn, _cuiaba(2026, 10, 28, 9, 30), [_leitura_de(0, [nova]), _leitura_de(5)], _cuiaba(2026, 10, 28, 9, 30))
+    assert _andaram(conn) == (quatro, 4)
+    pid = conn.execute("SELECT id FROM siga_processos WHERE numero=?", (quatro[0],)).fetchone()[0]
+    assert siga.detalhe(conn, pid)["processo"]["andou_na_ultima_leitura"] is True
+    # a completa seguinte, sem nada novo, tira o destaque de todos
+    _rodada(conn, 1, _cuiaba(2026, 10, 28, 9, 50), _cuiaba(2026, 10, 28, 9, 55))
+    _gravar_em(conn, _cuiaba(2026, 10, 28, 9, 50), [_leitura_de(i, [nova] if i < 4 else []) for i in range(6)],
+               _cuiaba(2026, 10, 28, 9, 52))
+    assert _andaram(conn) == ([], 0)
+
+
+def test_rodada_completa_com_falha_nao_vira_o_corte_do_destaque(conn):
+    _gravar_em(conn, _cuiaba(2026, 10, 28, 8), [_leitura_de(i) for i in range(2)], _cuiaba(2026, 10, 28, 8))
+    _rodada(conn, 1, _cuiaba(2026, 10, 28, 9), _cuiaba(2026, 10, 28, 9, 5))
+    _gravar_em(conn, _cuiaba(2026, 10, 28, 9), [_leitura_de(0, [NOVA_DAS_8H30]), _leitura_de(1)], _cuiaba(2026, 10, 28, 9, 2))
+    _rodada(conn, 1, _cuiaba(2026, 10, 28, 9, 40), _cuiaba(2026, 10, 28, 9, 41), falha="tempo esgotado")
+    assert _andaram(conn) == (["ORGAO-PRO-2026/00600"], 1)
