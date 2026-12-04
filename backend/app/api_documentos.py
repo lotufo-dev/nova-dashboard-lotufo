@@ -15,7 +15,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from app import arquivos, checklist, documentos, entidades, leitura_certidao, leitura_pdf, tempo
+from app import arquivos, checklist, cobranca_certidoes, documentos, entidades, leitura_certidao, leitura_pdf, tempo
 from app.api_auth import conexao
 from app.api_medicoes import ID
 from app.permissoes import exigir
@@ -39,7 +39,10 @@ def _texto(pdf: bytes, status_inadequado: int = 422) -> str:
 @router.get("/api/documentos")
 def painel(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
-    return documentos.painel(conn)
+    p = documentos.painel(conn)
+    # Documentos no kit (04/12/2026): o numero "Cobranca automatica" (a ultima e se a de hoje nao saiu)
+    p["cobranca"] = cobranca_certidoes.situacao(conn, tempo.para_local(tempo.agora_utc()), len(p["renovar_agora"]))
+    return p
 
 
 @router.post("/api/documentos/certidoes/ler")
@@ -213,17 +216,70 @@ def baixar_regularidade(rid: ID, usuario: dict = Depends(exigir("ver_paineis", c
                         headers={"X-Content-Type-Options": "nosniff"})
 
 
-@router.get("/api/documentos/zip")
-def zip_vigentes(entidade_id: int = Query(ge=1, le=MAX_INT64), data: datetime.date | None = None,
+def _ids(entidades_csv: str) -> list[int]:
+    try:
+        ids = [int(x) for x in entidades_csv.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(422, "Empresas inválidas")
+    if not ids or len(ids) > 200 or any(not 1 <= i <= MAX_INT64 for i in ids):
+        raise HTTPException(422, "Marque ao menos uma empresa.")
+    return ids
+
+
+@router.get("/api/documentos/zip/conteudo")
+def zip_conteudo(entidades: str = Query(max_length=4000), data: datetime.date | None = None,
                  usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                  conn: sqlite3.Connection = Depends(conexao)):
+    """O que cada empresa marcada leva no ZIP na data (previa da janela e conferencia do resultado)."""
     na_data = (data or tempo.hoje_local()).isoformat()
     try:
-        nome, dados = documentos.zip_vigentes(conn, entidade_id, na_data)
+        return {"data": na_data, "empresas": documentos.previa_zip(conn, _ids(entidades), na_data)}
+    except ValueError as v:
+        raise HTTPException(422, str(v))
+
+
+@router.get("/api/documentos/zip")
+def zip_vigentes(entidades: str = Query(max_length=4000), data: datetime.date | None = None,
+                 usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+                 conn: sqlite3.Connection = Depends(conexao)):
+    """Um ZIP so', com uma pasta por empresa marcada (`entidades=1,2,3`)."""
+    na_data = (data or tempo.hoje_local()).isoformat()
+    try:
+        nome, dados, _ = documentos.zip_empresas(conn, _ids(entidades), na_data)
     except ValueError as v:
         raise HTTPException(422, str(v))
     return Response(dados, media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(nome)}"})
+
+
+def _arquivo_da_obra(conn, contrato_id: int, coluna: str, rotulo: str, nome: str):
+    if not 1 <= contrato_id <= MAX_INT64:
+        raise HTTPException(404, f"{rotulo} não encontrado")
+    r = conn.execute(f"SELECT {coluna} FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    if r is None or not r[0]:
+        raise HTTPException(404, f"{rotulo} não encontrado")
+    try:
+        caminho = arquivos.caminho_seguro(r[0])
+    except Exception:
+        raise HTTPException(404, f"{rotulo} não encontrado")
+    if not caminho.is_file():
+        raise HTTPException(404, f"{rotulo} não encontrado")
+    return FileResponse(caminho, media_type=arquivos.MIME, filename=f"{nome}-{contrato_id}.pdf",
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/api/documentos/obras/{contrato_id}/apolice")
+def baixar_apolice(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+                   conn: sqlite3.Connection = Depends(conexao)):
+    """O PDF da apolice da garantia que o cadastro da obra trouxe ("Ver apolice")."""
+    return _arquivo_da_obra(conn, contrato_id, "garantia_arquivo", "Arquivo da apólice", "apolice")
+
+
+@router.get("/api/documentos/obras/{contrato_id}/cno")
+def baixar_cno(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+               conn: sqlite3.Connection = Depends(conexao)):
+    """O comprovante do CNO da obra ("Ver comprovante")."""
+    return _arquivo_da_obra(conn, contrato_id, "cno_arquivo", "Comprovante do CNO", "cno")
 
 
 # --- checklist do protocolo (era de api_certidoes ate' o bloco 9; mesmo caminho) -------------
@@ -295,4 +351,5 @@ def anexar(arquivo: UploadFile = File(...),
     if f["entidade_id"] is None:
         raise HTTPException(422, "Folha do DP: empresa não identificada no cadastro")
     r = regularidade(arquivo, f["entidade_id"], f["competencia"], corrigido=False, usuario=usuario, conn=conn)
-    return {**r, "documento": "regularidade", "entidade": f["entidade"], "competencia": f["competencia"]}
+    return {**r, "documento": "regularidade", "entidade_id": f["entidade_id"], "entidade": f["entidade"],
+            "competencia": f["competencia"]}
