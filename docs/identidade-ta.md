@@ -93,6 +93,7 @@ não os repete.
 | número do alto da página | `CartaoNumero`; vários lado a lado em `Numeros`; `aoClicar` faz a porta que filtra, `para` a que leva a outra tela (link) |
 | as exceções de uma linha ou de uma página | `MaisAcoes` ("Mais ações ▾" ou o ⋯ com `soIcone`); a lista abre em `position: fixed` para a rolagem da tabela não cortar; item desligado fica nas setas com o `motivo` lido |
 | lista de valores | `Tabela` com `LinhaGrupo` e `LinhaVazia`; `carregando` (aria-busy), `cabeca` (`CabecaCartao`), coluna `acao` |
+| andar de ano ou de mês | `Periodo` (o valor no meio e os dois passos; o passo sem `aoIr` fica desligado) |
 | lista sem item | `Vazio` (`filtro` traz "Limpar filtros") |
 | a leitura de um bloco falhou | `Falha` do kit, com `aoTentar` ("Tentar novamente") |
 | bloco que ainda não chegou | `Carregando` (espera de 300 ms) ou `Esqueleto` solto |

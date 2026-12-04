@@ -21,10 +21,10 @@ describe("Caminho", () => {
   afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); });
 
   it("cada trecho de antes é um link; o último é onde se está, sem link", () => {
-    render(<Caminho rota={{ tela: "a-receber" }} ehH1 />);
-    expect(trechos()).toEqual(["Financeiro", "Em aberto"]);
-    expect(link("Financeiro")).toBe("/fechamento");
-    expect(within(caminho()).queryByRole("link", { name: "Em aberto" })).toBeNull();
+    render(<Caminho rota={{ tela: "financeiro", aba: "fechamento" }} ehH1 />);
+    expect(trechos()).toEqual(["Financeiro", "Fechamento"]);
+    expect(link("Financeiro")).toBe("/financeiro");
+    expect(within(caminho()).queryByRole("link", { name: "Fechamento" })).toBeNull();
     const itens = [...caminho().querySelectorAll("li")];
     expect(itens.map(li => li.getAttribute("aria-current"))).toEqual([null, "page"]);
   });
@@ -95,10 +95,10 @@ describe("Caminho", () => {
   });
 
   it("o trecho navega pelo roteador", async () => {
-    window.history.replaceState(null, "", "/a-receber");
-    render(<Caminho rota={{ tela: "a-receber" }} ehH1 />);
+    window.history.replaceState(null, "", "/financeiro/fechamento");
+    render(<Caminho rota={{ tela: "financeiro", aba: "fechamento" }} ehH1 />);
     await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Financeiro" })); });
-    expect(window.location.pathname).toBe("/fechamento");
+    expect(window.location.pathname).toBe("/financeiro");
   });
 
   it("a raiz não tem caminho", () => {

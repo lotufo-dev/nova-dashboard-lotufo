@@ -205,7 +205,7 @@ export default function Inicio({ ir }: { ir: Ir }) {
   }
 
   const mes = fmtMesExtenso(p.competencia);
-  const ordem = { para: { tela: "fechamento" } as Rota, busca: { mes: p.competencia } };
+  const ordem = { para: { tela: "financeiro", aba: "fechamento" } as Rota, busca: { mes: p.competencia } };
   const resumo = { para: { tela: "resumo-medicoes" } as Rota, busca: { mes: p.competencia } };
   const abrirNoResumo = <Link role="menuitem" className="ta-menu__item" para={resumo.para} busca={resumo.busca} ir={ir}>Abrir no Resumo das medições</Link>;
   const abrirNoFechamento = <Link role="menuitem" className="ta-menu__item" para={ordem.para} busca={ordem.busca} ir={ir}>Abrir no Fechamento</Link>;

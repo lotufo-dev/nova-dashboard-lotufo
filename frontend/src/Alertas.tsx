@@ -36,8 +36,8 @@ const ABAS_OBRA: readonly string[] = ["medicoes", "prazos", "reajuste", "documen
 export function destinoDoAviso(a: Aviso): { para: Rota; secao?: string; busca?: Busca } | null {
   const d = a.destino;
   if (!d) return null;
-  // #330: a tela SIGA, com o processo do aviso aberto (o do monitor sem leitura abre so' a tela)
-  if (d.tela === "siga") return { para: { tela: "siga" }, busca: d.processo ? { processo: String(d.processo) } : undefined };
+  // #330: a pagina do processo do aviso (04/12/2026); o do monitor sem leitura abre a lista do SIGA
+  if (d.tela === "siga") return { para: d.processo ? { tela: "siga-processo", id: d.processo } : { tela: "siga" } };
   // a empresa em Documentos: a pagina dela (#161); o aviso da regularidade do mes leva direto a aba dela
   if (d.tela === "documentos") return a.entidade_id
     ? { para: { tela: "documentos-empresa", id: a.entidade_id, aba: a.tipo === "regularidade_mes" ? "regularidade" : (a.tipo === "garantia_vencendo" || a.tipo === "garantia_aquem_execucao") ? "garantia" : undefined } }

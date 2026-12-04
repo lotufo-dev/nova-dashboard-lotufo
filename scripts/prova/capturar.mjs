@@ -201,8 +201,10 @@ async function estadoDaTela(pagina) {
       // a tela Entrar (main.k-entrar); o formulario da janela "Sessao expirada" nao e' a tela de login
       login: !!document.querySelector("main.k-entrar"),
       falha: falha ? limpo(falha) : null,
-      // a falha de leitura ou de acao e' a peca Falha (.aviso--falha, ou .k-falha no kit); o aviso critico de estado nao e' erro
-      avisosDeErro: [...document.querySelectorAll("#conteudo .aviso--falha [role=alert], dialog[open] .aviso--falha [role=alert], #conteudo .k-falha[role=alert], dialog[open] .k-falha[role=alert]")].filter(visivel).map(limpo),
+      // a falha de leitura ou de acao e' a peca Falha (.aviso--falha; no kit, .k-falha); o aviso critico de estado nao e' erro
+      avisosDeErro: [...document.querySelectorAll(
+        "#conteudo .aviso--falha [role=alert], dialog[open] .aviso--falha [role=alert], #conteudo .k-falha[role=alert], dialog[open] .k-falha[role=alert]",
+      )].filter(visivel).map(limpo),
       texto: (conteudo?.innerText ?? "").trim().length,
       larguraDaPagina: document.documentElement.scrollWidth,
       larguraDaJanela: window.innerWidth,

@@ -1,0 +1,49 @@
+/* Pagina do processo no SIGA (04/12/2026, prototipo aprovado processo/final-kit): so' o que kit.css nao tem e a tela
+   precisa, com o prefixo processo-. Cor, letra, canto e tempo so' por var() do kit. */
+
+/* grade: o cartao Processo vem antes no codigo (e no celular), mas fica a' direita a partir de 1280 px, preso ao rolar.
+   Com .k-grade--principal no seletor: o kit.css entra depois no pacote e, com o mesmo peso, venceria. */
+@media (min-width: 1280px) {
+  .processo-grade { align-items: start; }
+  .k-grade--principal.processo-grade > .k-grade__principal { grid-column: 1 / span 8; grid-row: 1; }
+  .k-grade--principal.processo-grade > .processo-lado { grid-column: 9 / span 4; grid-row: 1; position: sticky; top: 100px; }
+}
+
+/* faixa "onde esta'": a cabeca do cartao e' o cartao inteiro (sem o vao de baixo) */
+.processo-faixa > .k-cartao__cabeca { margin-bottom: 0; }
+.processo-faixa__ultimo { color: var(--ta-cinza-500); }   /* encerrado: o ultimo setor lido, em cinza */
+
+/* o botao de copiar o no senta na linha do titulo sem aumentar a altura dela */
+.processo-copiar { margin: -4px 0 -4px 2px; }
+
+/* "Lido hoje às 11:00" com o relogio, na cabeca das Movimentacoes */
+.processo-lido { display: inline-flex; align-items: center; gap: var(--k-espaco-1); margin: 0; font-variant-numeric: tabular-nums; }
+.processo-falha { flex: 1 1 100%; }
+
+/* movimentacao que a ultima leitura trouxe: fundo verde, com o selo "Nova" */
+.processo-tl__nova .k-linha-tempo__texto { background: var(--ta-verde-50); }
+.processo-tl__nova .k-linha-tempo__bola { border-color: var(--ta-verde-200); color: var(--ta-verde-600); }
+
+/* Nome no SIGA: o nome do governo em duas linhas, que abre inteiro no clique */
+.processo-nome-siga { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; width: 100%; margin: 0; padding: 0;
+  border: 0; background: none; text-align: left; font: inherit; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); cursor: pointer; }
+.processo-nome-siga[aria-expanded="true"] { display: block; -webkit-line-clamp: unset; }
+.processo-nome-siga:hover { color: var(--ta-cinza-700); }
+
+/* previa do nome na janela de categoria */
+.processo-previa { display: grid; gap: var(--k-espaco-1); padding: var(--k-espaco-3) var(--k-espaco-4); border-radius: var(--ta-raio-12); background: var(--ta-cinza-50); }
+.processo-previa .k-texto { margin: 0; }
+
+/* o aviso com mais de um paragrafo (a nota da medicao proposta ja' recebida): o Aviso do kit tem um so' */
+.processo-aviso .k-aviso__texto + .k-aviso__texto { margin-top: var(--k-espaco-1); }
+
+/* esqueleto: as medidas do caminho, do titulo e da fileira de chips */
+.processo-esq-caminho { width: 64px; }
+.processo-esq-titulo { width: min(460px, 70%); }
+.processo-esq-chips { width: 100%; margin: var(--k-espaco-4) 0; }
+.processo-esq-pares { margin-top: var(--k-espaco-4); }
+
+/* a dica da regua (no selo da faixa) ancora no bloco de texto da faixa, nao no selo: a 390 px o selo fica no fim da
+   linha e a dica, presa a ele, saia da tela */
+.processo-faixa .k-cartao__titulos { position: relative; }
+.processo-faixa .k-cartao__titulos .k-dica { position: static; }

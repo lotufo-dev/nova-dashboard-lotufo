@@ -28,7 +28,7 @@ export type LinhaFila = ComparadosDaLinha & {
   passos: PassoDaBarra[]; parada: Parada; acao: Acao | null;
 };
 export type GrupoFila = { com_quem: ComQuem; linhas: LinhaFila[] };
-export type ContagemFila = { quantidade: number; criticas: number; breves: number; alem_do_prazo: number };
+export type ContagemFila = { quantidade: number; criticas: number; breves: number };
 export type Concluida = { contrato_id: number; obra: string; obra_numero?: string | null; medicao_id: number; titulo: string; recebida_em: string | null };
 export type SemMedicao = { contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null };
 

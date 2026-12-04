@@ -13,6 +13,7 @@ paths:
   - "backend/app/api_contratos.py"
   - "backend/app/fila_medicoes.py"
   - "backend/app/a_receber.py"
+  - "backend/app/financeiro_csv.py"
   - "frontend/src/Inicio.tsx"
   - "frontend/src/ObrasCarteira.tsx"
   - "frontend/src/Contratos.tsx"
@@ -21,8 +22,8 @@ paths:
   - "frontend/src/ObrasAndamento.tsx"
   - "frontend/src/ObrasPecas.tsx"
   - "frontend/src/listaObras.ts"
-  - "frontend/src/Fechamento.tsx"
-  - "frontend/src/AReceber.tsx"
+  - "frontend/src/Financeiro*.tsx"
+  - "frontend/src/financeiro*.ts"
   - "frontend/src/ResumoDasMedicoes.tsx"
   - "frontend/src/AvisosPagina.tsx"
   - "frontend/src/avisos.ts"
@@ -39,8 +40,8 @@ Os nomes das etapas e dos valores são os do `GLOSSARY.md`.
   (`docs/adr/0008`).
 - **Prazo do órgão:** uma conta só, a de `docs/adr/0007`.
 - **Tempo parado tem uma leitura só.** "Com quem está" e "parada há" de uma medição saem de `fila_medicoes` (o passo
-  da vez diz com quem está; os dias úteis contam do evento que abriu o passo; no Pagamento, crítico só depois do
-  prazo do órgão). Tela nova que mostre tempo parado usa essa leitura, para a mesma medição não ter dois tons.
+  da vez diz com quem está; os dias úteis contam do evento que abriu o passo; no Pagamento, nunca crítico: a espera é
+  do órgão, e nenhuma tela fala de atraso nem de prazo do órgão, decisão do dono de 03/12/2026). Tela nova que mostre tempo parado usa essa leitura, para a mesma medição não ter dois tons.
 - **Contagem que resume uma tabela nasce no servidor, junto com a leitura que pinta a linha.** A tela não repete
   limite (dias, percentual): recebe a situação pronta e os limites para escrever o rótulo.
 - **Leitura que aparece em duas telas nasce numa função só do servidor**, e as rotas a devolvem igual, com um teste
@@ -55,16 +56,17 @@ Os nomes das etapas e dos valores são os do `GLOSSARY.md`.
   Início, `test_api_diretoria.test_inicio_fecha_com_o_fechamento_e_o_resumo_das_medicoes`). Motivo: consórcio, nota partilhada e nota paga em
   parte já foram resolvidos na linha da medição; uma segunda conta chegaria a outro centavo.
 - **Lista nota a nota reaproveita as linhas do total.** A página que abre um total linha a linha lê as linhas da
-  mesma função que monta o total (`fechamento._em_aberto_da_medicao`), e o teste compara as duas respostas: o total,
-  o subtotal de cada recorte e cada linha.
+  mesma função que monta o total (`fechamento.em_aberto`), e o teste compara as duas respostas: o total, o subtotal
+  de cada recorte e cada linha.
 - **Participação fecha em 100%.** Percentual de cada parte num total sai de `dinheiro.ratear_proporcional` (só
   inteiros, o resíduo nos maiores restos), em milésimos, e a tela só formata. Sem total positivo, ou com parte
   negativa, não há participação (nulo, e a tela não mostra nada).
-- **Em aberto e a receber são dois números, com dois rótulos.** O "em aberto" (Fechamento e página Em aberto) soma,
-  pela competência e pelo valor bruto da nota, a nota protocolada não paga, o repasse sem baixa e a medição
-  protocolada sem nota; o "a receber" (Início, lista de Obras) soma a medição que espera o pagamento pelo valor dela e
-  as cobranças do RM sem medição em aberto, pelos títulos. A conta que os liga está no `docs/adr/0006`. Tela que
-  mostra um dos dois usa o rótulo dele.
+- **Em aberto é uma conta só** (`docs/adr/0023`): `fechamento.em_aberto` soma, pela competência e pelo valor bruto
+  da nota, a nota protocolada não paga, o repasse sem baixa e a medição protocolada sem nota; a nota sem medição, a
+  competência anterior a 2025 e o que o RM deixou de informar ficam à parte. O Financeiro (Em aberto e Fechamento) já
+  lê dali; tela nova que mostre em aberto também, e o Protocolado do mês sai de `fechamento.protocolado_das_competencias`.
+  O "a receber" antigo (Início e lista de Obras, `diretoria.a_receber_na_cota`, `docs/adr/0006`) segue até essas telas
+  serem refeitas e adotarem a função.
 - **Variação de etapa compara o acumulado, na mesma altura.** A variação do protocolado e do recebido de uma
   competência compara tudo o que a competência já protocolou (ou já recebeu) até hoje, tenha ou não seguido adiante
   depois, com o que a competência anterior já tinha protocolado (ou recebido) até o mesmo dia, um mês antes, pelas

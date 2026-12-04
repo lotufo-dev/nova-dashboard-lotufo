@@ -101,13 +101,15 @@ def test_a_conta_com_o_fechamento_fecha_ao_centavo_dos_dois_lados(cenario):
     rm = lambda a_parte: sum(diretoria._a_receber_cota(x) for x in do_rm if x["a_parte"] == a_parte)
     em_aberto_dos_anos = sum(f["por_ano"][a]["em_aberto_centavos"] for a in f["anos"])
     # o "anterior a 2025" do Fechamento e' o mesmo corte (uma definicao so': `diretoria.ANO_INICIAL`)
-    assert fechamento.ANOS[0] == diretoria.ANO_INICIAL == "2025"
+    assert fechamento.anos()[0] == diretoria.ANO_INICIAL == "2025"
     assert f["em_aberto_anteriores"]["valor_centavos"] == v["anterior_medicao"]
-    # de 2025 em diante: o Fechamento ainda conta a medicao cuja nota o RM deixou de informar; o Inicio a poe a' parte
-    assert r["valor_centavos"] == em_aberto_dos_anos + rm(False) - v["sem_atualizacao_medicao"]
+    # de 2025 em diante: desde a adr 0023 o Fechamento tambem poe a' parte a medicao cuja nota o RM deixou de informar
+    # (`sem_atualizacao_centavos` do ano); pela face da nota, onde o Inicio conta pelo titulo
+    sem_atualizacao = sum(f["por_ano"][a]["sem_atualizacao_centavos"] for a in f["anos"])
+    assert sem_atualizacao == v["sem_atualizacao_medicao"]
+    assert r["valor_centavos"] == em_aberto_dos_anos + rm(False)
     # a' parte: o anterior do Fechamento, as cobrancas do RM antigas ou sem atualizacao e essa medicao
-    assert r["a_parte"]["valor_centavos"] == (f["em_aberto_anteriores"]["valor_centavos"] + rm(True)
-                                              + v["sem_atualizacao_medicao"])
+    assert r["a_parte"]["valor_centavos"] == (f["em_aberto_anteriores"]["valor_centavos"] + rm(True) + sem_atualizacao)
 
 
 def test_sem_rodada_recente_nenhuma_nota_fica_sem_atualizacao(cenario):

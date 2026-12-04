@@ -1,5 +1,5 @@
 import { pode } from "./permissoes";
-import type { AbaContratante, AbaDocumentos, AbaFechamento, Busca, PaginaDocumentos, Rota, VistaFavoritas, VistaTodas } from "./rota";
+import type { AbaContratante, AbaDocumentos, Busca, PaginaDocumentos, Rota, VistaFavoritas, VistaTodas } from "./rota";
 
 // Menu, entrada e caminho por perfil. Funcoes puras: a moldura (Moldura.tsx, Caminho.tsx) so' desenha o que sai daqui.
 //
@@ -16,13 +16,13 @@ import type { AbaContratante, AbaDocumentos, AbaFechamento, Busca, PaginaDocumen
 export type Perfil = "engenharia" | "diretoria" | "admin";
 
 /** As paginas do menu. */
-export type ItemMenu = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "fechamento" | "a-receber" | "avisos" | "siga"
+export type ItemMenu = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "financeiro" | "avisos" | "siga"
   | "licitacoes" | "licitacoes-favoritas" | "licitacoes-todas" | "licitacoes-resultados" | "licitacoes-fontes" | "certidoes" | "regularidade" | "garantias" | "ancoras-docusign" | "admin" | "conta";
 export type IdArea = "painel" | "medicoes" | "obras" | "financeiro" | "prazos" | "orgaos" | "licitacoes" | "documentos" | "sistema";
 
 export const ROTULO: Record<ItemMenu, string> = {
-  inicio: "Início", medicoes: "Medições", "resumo-medicoes": "Resumo das medições", obras: "Obras", fechamento: "Fechamento",
-  "a-receber": "Em aberto", avisos: "Avisos", siga: "SIGA", licitacoes: "Triagem", "licitacoes-favoritas": "Favoritas",
+  inicio: "Início", medicoes: "Medições", "resumo-medicoes": "Resumo das medições", obras: "Obras", financeiro: "Financeiro",
+  avisos: "Avisos", siga: "SIGA", licitacoes: "Triagem", "licitacoes-favoritas": "Favoritas",
   "licitacoes-todas": "Todas", "licitacoes-resultados": "Resultados", "licitacoes-fontes": "Fontes",
   certidoes: "Certidões", regularidade: "Regularidade mensal",
   garantias: "Garantias", "ancoras-docusign": "Âncoras DocuSign", admin: "Administração", conta: "Minha conta",
@@ -35,9 +35,11 @@ export const AREAS: readonly Area[] = [
   { id: "painel", rotulo: "Painel", paginas: ["inicio"] },
   { id: "medicoes", rotulo: "Medições", paginas: ["medicoes", "resumo-medicoes"] },
   { id: "obras", rotulo: "Obras", paginas: ["obras"] },
-  { id: "financeiro", rotulo: "Financeiro", paginas: ["fechamento", "a-receber"] },
+  // o Financeiro (docs/adr/0023): uma pagina so', com as abas Em aberto e Fechamento dentro dela
+  { id: "financeiro", rotulo: "Financeiro", paginas: ["financeiro"] },
   { id: "prazos", rotulo: "Prazos e avisos", paginas: ["avisos"] },
-  { id: "orgaos", rotulo: "Órgãos", paginas: ["siga"] },
+  // a area do SIGA no caminho e' "Operação", o grupo do menu da moldura (04/12/2026, telas aprovadas: "Operação › SIGA")
+  { id: "orgaos", rotulo: "Operação", paginas: ["siga"] },
   // Licitacoes (#908): depois de Orgaos e antes de Documentos; a Triagem e' a pagina padrao da area ("/licitacoes")
   { id: "licitacoes", rotulo: "Licitações", paginas: ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"] },
   { id: "documentos", rotulo: "Documentos", paginas: ["certidoes", "regularidade", "garantias"] },
@@ -55,19 +57,19 @@ export const AREAS: readonly Area[] = [
 // As Licitacoes (#908) tambem: a area e as duas paginas dela (Triagem e Favoritas) sao de quem tem `ver_licitacoes`.
 // Por decisao do dono de 24/11/2026 (#906), o servidor a da' so' ao administrador; a diretoria e a engenharia nao tem
 // a area.
-type Recorte = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "avisos" | "siga" | "licitacoes" | "documentos" | "fechamento"
+type Recorte = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "avisos" | "siga" | "licitacoes" | "documentos" | "financeiro"
   | "ancoras-docusign" | "admin";
 const DO_PERFIL: Record<Perfil, readonly Recorte[]> = {
-  engenharia: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "fechamento", "ancoras-docusign"],
-  diretoria: ["inicio", "resumo-medicoes", "avisos", "documentos", "obras", "fechamento"],
-  admin: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "fechamento", "ancoras-docusign", "admin"],
+  engenharia: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign"],
+  diretoria: ["inicio", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro"],
+  admin: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign", "admin"],
 };
 // De que recorte cada pagina depende. As paginas que nasceram com as areas herdam o de uma tela que o perfil ja' via:
-// Em aberto (ate' 19/11/2026, "A receber") e' de quem ve o Fechamento (o em aberto nota a nota morava no fim dele); Certidoes, Regularidade mensal e
+// o Financeiro (as abas Em aberto e Fechamento) e' de todos os perfis, como o Fechamento desde a #748; Certidoes, Regularidade mensal e
 // Garantias eram as tres abas de Documentos; a Minha conta sempre foi de todos (pelo avatar do topo).
 const RECORTE_DA_PAGINA: Record<ItemMenu, Recorte | null> = {
-  inicio: "inicio", medicoes: "medicoes", "resumo-medicoes": "resumo-medicoes", obras: "obras", fechamento: "fechamento",
-  "a-receber": "fechamento", avisos: "avisos", siga: "siga", licitacoes: "licitacoes", "licitacoes-favoritas": "licitacoes",
+  inicio: "inicio", medicoes: "medicoes", "resumo-medicoes": "resumo-medicoes", obras: "obras", financeiro: "financeiro",
+  avisos: "avisos", siga: "siga", licitacoes: "licitacoes", "licitacoes-favoritas": "licitacoes",
   "licitacoes-todas": "licitacoes", "licitacoes-resultados": "licitacoes", "licitacoes-fontes": "licitacoes",
   certidoes: "documentos", regularidade: "documentos",
   garantias: "documentos", "ancoras-docusign": "ancoras-docusign", admin: "admin", conta: null,
@@ -131,6 +133,7 @@ export function itemDe(r: Rota, perfil?: string): ItemMenu | null {
     case "documentos-empresa": return PAGINA_DOCUMENTOS[PAGINA_DA_ABA_DA_EMPRESA[r.aba ?? "certidoes"]];
     case "medicao": case "nova-medicao": return perfil !== undefined && !temPagina(perfil, "medicoes") ? "obras" : "medicoes";
     case "notas-envio": return "medicoes";
+    case "siga-processo": return "siga";
     default: return r.tela;
   }
 }
@@ -151,6 +154,7 @@ export function tituloDe(tela: Rota["tela"]): string {
     case "nova-medicao": return "Nova medição";
     case "notas-envio": return "Enviar a nota";
     case "contratante": return "Obras";
+    case "siga-processo": return "Processo";
     default: return ROTULO[tela];
   }
 }
@@ -185,26 +189,22 @@ const ABAS_DO_CONTRATANTE: Record<Exclude<AbaContratante, "obras">, string> = {
 const ABAS_DA_ADMINISTRACAO: Record<string, string> = {
   conferencia: "Conferência com o RM", usuarios: "Usuários", auditoria: "Auditoria", cadastro: "Cadastro", envios: "Envios",
 };
-// A aba de comparacao do Fechamento se chama pelos anos que o servidor manda ("2026 × 2025"): a pagina publica o nome
-// (`NomesDoCaminho.vista`) quando o dado chega; ate' la', e se a leitura falhar, o caminho diz "Comparação".
-const VISTAS_DO_FECHAMENTO: Record<Exclude<AbaFechamento, "meses">, string> = { comparacao: "Comparação", contratantes: "Por contratante" };
 // As vistas das Favoritas das Licitacoes (fatia 2 da #906); a lista e' a padrao
 export const VISTAS_DAS_FAVORITAS: Record<VistaFavoritas, string> = { lista: "Lista", quadro: "Quadro", calendario: "Calendário" };
 // As vistas de Todas (fatia 3 da #906); as novas sao a padrao
 export const VISTAS_DE_TODAS: Record<VistaTodas, string> = { novas: "Todas", "grande-vulto": "Grande vulto" };
 
 /** O nome da vista da rota, quando ela nao e' a padrao: e' o ultimo trecho do caminho e entra no titulo da aba do
- *  navegador ("Obras · QDOP"). `nomes.vista`: o nome que a pagina publicou, para a vista que se chama pelo dado. */
-export function vistaDe(r: Rota, nomes: NomesDoCaminho = {}): string | undefined {
+ *  navegador ("Obras · QDOP"). `_nomes.vista`: o nome que a pagina publica, para a vista que se chama pelo dado (hoje
+ *  nenhuma: a comparacao do Fechamento, que se chamava pelos anos, virou a vista "Comparar" do Financeiro). */
+export function vistaDe(r: Rota, _nomes: NomesDoCaminho = {}): string | undefined {
   switch (r.tela) {
     case "medicoes": return r.aba ? VISTAS_DE_MEDICOES[r.aba] : undefined;
     case "obras": return r.aba ? VISTAS_DE_OBRAS[r.aba] : undefined;
     case "obra": return ABAS_DA_OBRA[r.aba];
     case "contratante": return r.aba && r.aba !== "obras" ? ABAS_DO_CONTRATANTE[r.aba] : undefined;
     case "admin": return r.aba ? ABAS_DA_ADMINISTRACAO[r.aba] : undefined;
-    case "fechamento":
-      if (r.aba === "comparacao") return nomes.vista || VISTAS_DO_FECHAMENTO.comparacao;
-      return r.aba === "contratantes" ? VISTAS_DO_FECHAMENTO.contratantes : undefined;
+    case "financeiro": return r.aba === "fechamento" ? "Fechamento" : undefined;
     case "licitacoes-favoritas": return r.vista && r.vista !== "lista" ? VISTAS_DAS_FAVORITAS[r.vista] : undefined;
     case "licitacoes-todas": return r.vista === "grande-vulto" ? VISTAS_DE_TODAS["grande-vulto"] : undefined;
     default: return undefined;
@@ -215,10 +215,10 @@ export function vistaDe(r: Rota, nomes: NomesDoCaminho = {}): string | undefined
  *  - A area leva a' primeira pagina dela no menu do perfil; a area que e' a propria pagina (Obras; Medicoes na
  *    pagina Medicoes) aparece uma vez so'.
  *  - A medicao fica dentro da obra, que fica dentro do contratante: "Obras › SINFRA › MT-388 › Medições › 15ª Medição".
- *  - `busca` so' serve ao historico do SIGA: o processo aberto vai na busca (?processo=7), e o trecho "SIGA" volta
- *    para a categoria de onde se veio. */
+ *  - `busca` nao muda mais o caminho: servia ao historico do SIGA (?processo=7), que virou a pagina do processo
+ *    (04/12/2026). Fica na assinatura porque o Caminho ainda a passa. */
 export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: readonly string[]; nomes?: NomesDoCaminho; busca?: Busca } = {}): Trecho[] {
-  const { perfil = "admin", permissoes = [], nomes = {}, busca = {} } = opcoes;
+  const { perfil = "admin", permissoes = [], nomes = {} } = opcoes;
   if (r.tela === "raiz") return [];
   const vista = vistaDe(r, nomes);
   const fim: Trecho[] = vista ? [{ rotulo: vista, para: r }] : [];
@@ -252,19 +252,16 @@ export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: reado
   if (area.rotulo !== ROTULO[item]) {
     // A area leva a' primeira pagina dela no menu do perfil. Quando essa pagina e' a propria (Financeiro no
     // Fechamento; para a diretoria, Medicoes no Resumo das medicoes e Sistema na Minha conta), o trecho e' so' texto:
-    // o link levaria para onde ja' se esta', ou para onde o trecho da pagina, logo depois, ja' leva. A excecao e' o
-    // historico do SIGA com filtro: ali o trecho "SIGA" volta para a categoria, e a area leva ao SIGA inteiro.
+    // o link levaria para onde ja' se esta', ou para onde o trecho da pagina, logo depois, ja' leva.
     const primeira = area.paginas.find(i => temPagina(perfil, i, permissoes));
-    const filtroDoHistorico = r.tela === "siga" && /^\d+$/.test(busca.processo ?? "") && Object.keys(busca).some(k => k !== "processo");
-    const leva = primeira && (primeira !== item || filtroDoHistorico) ? rotaDoItem(primeira) : undefined;
+    const leva = primeira && primeira !== item ? rotaDoItem(primeira) : undefined;
     inicio.push({ rotulo: area.rotulo, para: leva, area: true });
   }
   if (r.tela === "notas-envio") return [...inicio, pagina, { rotulo: tituloDe("notas-envio"), para: r, titulo: true }];
   if (r.tela === "documentos-empresa") return [...inicio, pagina, { rotulo: nomes.empresa ?? "Empresa", para: r, titulo: true }];
-  if (r.tela === "siga" && /^\d+$/.test(busca.processo ?? "")) {
-    const { processo: _processo, ...resto } = busca;
-    return [...inicio, { ...pagina, busca: resto }, { rotulo: nomes.processo ?? "Processo", para: r, busca, titulo: true }];
-  }
+  // a pagina do processo (04/12/2026): "Operação › SIGA › <processo>"; o trecho SIGA volta para a lista
+  // (o endereco antigo `/siga?processo=N` redireciona para ela antes de chegar aqui)
+  if (r.tela === "siga-processo") return [...inicio, pagina, { rotulo: nomes.processo ?? "Processo", para: r, titulo: true }];
   return [...inicio, { ...pagina, titulo: true }, ...fim];
 }
 

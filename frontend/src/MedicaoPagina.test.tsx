@@ -489,6 +489,18 @@ describe("Página da medição: as etapas se atualizam entre si", () => {
       expect(container.querySelector("[data-medicao='5']")!.getAttribute("data-editar")).toBe(esperado);
     });
 
+  // o destino de "Vincular à medição" e de "Anexar PDF da nota" do Financeiro (revisao do codigo, 04/12/2026): o
+  // endereco /obras/<obra>/medicoes/<medicao>#passo-4 abre o passo Notas, e la' a administracao e a engenharia anexam
+  // o PDF da nota (o anexo e' o que vincula a nota a' medicao)
+  it.each(["admin", "engenharia"] as const)("o endereço #passo-4 do Financeiro abre as Notas, e %s anexa a nota ali", async (perfil) => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada" }] });
+    window.history.replaceState(null, "", "/obras/1/medicoes/5#passo-4");
+    const { container } = pagina(perfil);
+    expect(await screen.findByRole("heading", { name: "Notas", level: 2 })).toBeTruthy();
+    await waitFor(() => expect(container.querySelector("[data-medicao='5']")).not.toBeNull());
+    expect(container.querySelector("[data-medicao='5']")!.getAttribute("data-editar")).toBe("true");
+  });
+
   it("engenharia não anexa nota nem desfaz vínculo na medição recebida", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "recebida" }] });
     const { container } = pagina("engenharia");

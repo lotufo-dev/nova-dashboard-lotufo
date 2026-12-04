@@ -34,8 +34,8 @@ const obra = (extra: Partial<ObraResumo>): ObraResumo => ({
 
 const NOMES = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota", "Pagamento"];
 const parada = (dias: number | null, situacao: Parada["situacao"], extra: Partial<Parada> = {}): Parada => ({
-  desde: dias === null ? null : "2026-11-01", dias_uteis: dias, hoje: dias === 0, situacao, prazo_orgao_dias: null, esperada: null,
-  alem_do_prazo: false, revisao: null, ...extra });
+  desde: dias === null ? null : "2026-11-01", dias_uteis: dias, hoje: dias === 0, situacao,
+  revisao: null, ...extra });
 const valores = (pedido: number | null, aprovado: number | null): ComparadosDaLinha => {
   const ha = pedido !== null && aprovado !== null;
   return { pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null,
@@ -56,7 +56,7 @@ const BETA = linha(13, "Corredor Beta", SEIS, 5, { titulo: "30ª Medição + Rea
 const ZETA = linha(14, "Complexo Zeta", [2, 3, 4, 5, 6], 4, { contratante: "MTPAR", orgao_sub: null, titulo: "24ª Medição", com_quem: "faturamento",
   parada: parada(0, "feito"), ...valores(300000000, 300000100) });
 const GAMA = linha(15, "Bairros Gama", SEIS, 6, { com_quem: "orgao", titulo: "35ª Medição",
-  parada: parada(41, "critico", { prazo_orgao_dias: 45, esperada: "2026-11-09", alem_do_prazo: true }), ...valores(20900000, 20900000) });
+  parada: parada(41, "andamento"), ...valores(20900000, 20900000) });
 const DELTA = linha(16, "Rodovia Delta", SEIS, 2, { com_quem: "orgao", titulo: "29ª Medição", parada: parada(null, null), ...valores(85600000, null) });
 
 const passoQ = (numero: number, situacao: PassoDoQuadro["situacao"], extra: Partial<PassoDoQuadro> = {}): PassoDoQuadro =>
@@ -83,8 +83,8 @@ const FILA: FilaMedicoes = {
   hoje: "2026-11-18", mes: "2026-10",
   obras: [obra({ contrato_id: 1, obra: "Cinco Bairros", proxima: 35 }), obra({ contrato_id: 3, obra: "Complexo Gama", contratante: "MTPAR", proxima: 24 })],
   limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 },
-  numeros: { com: { lotufo: { quantidade: 2, criticas: 1, breves: 0, alem_do_prazo: 0 }, faturamento: { quantidade: 1, criticas: 0, breves: 0, alem_do_prazo: 0 },
-    orgao: { quantidade: 2, criticas: 1, breves: 0, alem_do_prazo: 1 } }, concluidas: 1, sem_medicao: 2,
+  numeros: { com: { lotufo: { quantidade: 2, criticas: 1, breves: 0 }, faturamento: { quantidade: 1, criticas: 0, breves: 0 },
+    orgao: { quantidade: 2, criticas: 1, breves: 0 } }, concluidas: 1, sem_medicao: 2,
     pedido_centavos: 2078500100, aprovado_centavos: 1987000100, aprovado_com_pedido_centavos: 1987000100, pedido_do_aprovado_centavos: 1992900100,
     abaixo_do_pedido_centavos: 6000100 },
   grupos: [{ com_quem: "lotufo", linhas: [ALFA, BETA] }, { com_quem: "faturamento", linhas: [ZETA] }, { com_quem: "orgao", linhas: [GAMA, DELTA] }],
@@ -160,7 +160,7 @@ describe("Medições: o quadro do mês e as peças da fila de trabalho (#805)", 
       .toBe("/obras/13/medicoes/130#passo-5");
   });
 
-  it("com o faturamento e com o órgão o botão é Abrir; o pagamento diz o prazo do órgão, e o aprovado acima do pedido sai escrito", () => {
+  it("com o faturamento e com o órgão o botão é Abrir; o pagamento diz só os dias úteis, e o aprovado acima do pedido sai escrito", () => {
     render(<GruposDaFila grupos={FILA.grupos} limites={FILA.limites} opera />);
     const faturamento = screen.getByRole("table", { name: "Com o faturamento" });
     const zeta = linhaDa(faturamento, "Complexo Zeta");
@@ -172,7 +172,7 @@ describe("Medições: o quadro do mês e as peças da fila de trabalho (#805)", 
     expect(abrir.getAttribute("href")).toBe("/obras/14/medicoes/140#passo-4");
     const orgao = screen.getByRole("table", { name: "Com o órgão" });
     const gama = within(linhaDa(orgao, "Bairros Gama")).getAllByRole("cell");
-    expect(texto(gama[1])).toBe("41 dias úteisprazo do órgão venceu em 09/11");
+    expect(texto(gama[1])).toBe("41 dias úteis");
     expect(texto(gama[3].querySelector(".diferenca"))).toBe("= igual ao pedido");
     // em análise: sem a data do evento não há dias, e sem aprovado não há diferença
     const delta = within(linhaDa(orgao, "Rodovia Delta")).getAllByRole("cell");

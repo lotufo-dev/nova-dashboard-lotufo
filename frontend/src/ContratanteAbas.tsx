@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
-import type { AReceberDoContratante, Leitura, MedicoesDoContratante, SigaDoContratante } from "./abasDoContratante";
-import { APartes, Numeros, Tabela, TRAVA, type Vista } from "./AReceber";
-import CaixaAviso from "./CaixaAviso";
+import type { Leitura, MedicoesDoContratante, SigaDoContratante } from "./abasDoContratante";
 import Falha from "./Falha";
 import { contar } from "./formato";
 import { IconeSiga } from "./icones";
@@ -10,16 +8,16 @@ import { Concluidas, GruposDaFila, SemMedicaoNoMes } from "./MedicoesFila";
 import { mesPorExtenso } from "./resumoMedicoes";
 import type { Ir } from "./rota";
 import { porCategoria } from "./siga";
-import { PainelDaCategoria } from "./SigaPagina";
+import { PainelDaCategoria } from "./SigaLegado";
 import { fmtMesExtenso } from "./tempo";
 import "./medicoes.css";
 import "./contratante.css";
 
-// As abas Medicoes, A receber e Processos no SIGA da pagina do contratante (#818). Cada uma desenha, com as pecas da
-// tela de onde o dado vem, o recorte que o servidor manda (`app/contratante.py`): a fila de trabalho (MedicoesFila), a
-// pagina Em aberto (AReceber) e a tela SIGA (SigaPagina). Nada se soma nem se conta aqui: a cota das Medicoes (#844)
+// As abas Medicoes e Processos no SIGA da pagina do contratante (#818). Cada uma desenha, com as pecas da tela de onde
+// o dado vem, o recorte que o servidor manda (`app/contratante.py`): a fila de trabalho (MedicoesFila) e a tela SIGA
+// (SigaPagina). O Em aberto do contratante e' o do Financeiro filtrado por ele (docs/adr/0023). Nada se soma nem se conta aqui: a cota das Medicoes (#844)
 // e a contagem dos processos sem obra (#845) chegam prontas do servidor. O invólucro de cada aba
-// leva a classe da pagina de origem (`medicoes`, `arc`, `siga`): as pecas medem a largura por ela, e no celular a
+// leva a classe da pagina de origem (`medicoes`, `siga`): as pecas medem a largura por ela, e no celular a
 // linha vira bloco como la'.
 
 /** A aba enquanto o dado nao chega, ou quando a leitura falhou; pronta, o conteudo. */
@@ -58,39 +56,6 @@ export function AbaMedicoes({ leitura, nome, opera }: { leitura: Leitura<Medicoe
   );
 }
 
-/** O em aberto do contratante, nota a nota: o mesmo grupo, o mesmo total e o mesmo "a' parte" da pagina Em aberto
- *  filtrada por ele, com as pecas dela. O cabecalho do grupo traz o prazo de pagamento do orgao e o subtotal. */
-export function AbaAReceber({ leitura, nome, ir }: { leitura: Leitura<AReceberDoContratante>; nome: string; ir: Ir }) {
-  return (
-    <ComLeitura leitura={leitura} lendo="Carregando o em aberto…" falha="Não foi possível carregar o em aberto">
-      {d => {
-        if (!d.total_a_receber_liberado) {
-          return <div className="arc ct-aba"><CaixaAviso nivel="atencao" className="arc-aviso">{TRAVA}</CaixaAviso></div>;
-        }
-        const g = d.contratante ?? null;
-        // a vista de um contratante, como a da pagina Em aberto filtrada por ele (`vistaDe` em AReceber.tsx)
-        const v: Vista | null = g && { ...g, grupos: g.quantidade > 0 ? [g] : [], soltas: g.notas_sem_medicao,
-          soltas_centavos: g.notas_sem_medicao_centavos };
-        return (
-          <div className="arc ct-aba">
-            {v && v.quantidade > 0 && <Numeros v={v} anos={d.anos} />}
-            {!v || v.grupos.length === 0 ? (
-              <section className="cartao" aria-label={`Em aberto de ${nome}`}>
-                <div className="vazio vazio--curto"><p className="vazio__titulo">Nenhuma nota em aberto de {nome}.</p></div>
-              </section>
-            ) : (
-              <section className="cartao arc-painel" aria-label={`Em aberto de ${nome}`}>
-                <Tabela grupos={v.grupos} recolhidos={false} ir={ir} />
-              </section>
-            )}
-            {v && <APartes v={v} anos={d.anos} comSemNota={v.grupos.some(x => x.linhas.some(l => l.tipo_aberto === "sem_nota"))} />}
-          </div>
-        );
-      }}
-    </ComLeitura>
-  );
-}
-
 /** Os processos vivos do contratante no SIGA: um painel por categoria, cada um do mais parado para o menos, com a
  *  borda da linha na cor do tempo no setor. A linha abre o historico na tela SIGA. Os processos sem obra ligada nao
  *  tem contratante e nao entram aqui (#845): a aba diz quantos ha', com o link para a tela SIGA, onde se ligam a'
@@ -111,7 +76,7 @@ export function AbaSiga({ leitura, nome, ir, agora }: { leitura: Leitura<SigaDoC
             )}
             {secoes.length === 0 ? (
               <section className="cartao sg__quadro"><div className="sg__vazio"><IconeSiga className="icone" /><p>Nenhum processo em andamento nas obras de {nome}.</p></div></section>
-            ) : secoes.map(s => <PainelDaCategoria key={s.categoria} secao={s} limites={d.limites} agora={quando} robo={d.robo} categoria={null} />)}
+            ) : secoes.map(s => <PainelDaCategoria key={s.categoria} secao={s} limites={d.limites} agora={quando} robo={d.robo} />)}
           </div>
         );
       }}
