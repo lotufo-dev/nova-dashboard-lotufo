@@ -51,8 +51,13 @@ def test_as_migracoes_tem_tabelas_arquivo_para_conferir():
     assert "arquivo_sugestoes" in _tabelas_arquivo()
 
 
+# A unica excecao decidida (docs/adr/0022, decisao 6 do dono em 03/12/2026): a Conferencia com o RM le a fila antiga,
+# so' leitura, ate' o dono arquiva-la de uma vez. Outro modulo continua barrado.
+LEITORES_DA_FILA_ANTIGA = {"conferencia_rm.py"}
+
+
 def test_nenhum_modulo_do_app_cita_tabela_arquivo():
-    achados = _citacoes(_tabelas_arquivo(), APP)
+    achados = [a for a in _citacoes(_tabelas_arquivo(), APP) if a.split(":", 1)[0] not in LEITORES_DA_FILA_ANTIGA]
     assert achados == [], "tabela arquivo_ nao se le (.claude/rules/banco.md):\n" + "\n".join(achados)
 
 

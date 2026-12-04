@@ -1314,6 +1314,9 @@ def test_valor_aditivo_e_valor_do_contrato_na_cota_com_arredondamento_unico(moto
     assert por_tipo["capa_instrumento_ausente"]["valor_centavos"] == 1
     assert por_tipo["capa_valor_contrato_divergente"]["mensagem"] == (
         "Valor do contrato: capa do SMO diz R$ 1,01, cadastro diz R$ 1,00")
+    # Administracao > Cadastro: o lado a lado da divergencia, para a tabela da capa
+    assert {k: por_tipo["capa_valor_contrato_divergente"][k] for k in ("campo", "formato", "na_capa", "no_cadastro")} == {
+        "campo": "Valor do contrato", "formato": "dinheiro", "na_capa": 101, "no_cadastro": 100}
     # o cadastro acima da capa: o que falta e' no SMO
     _bol_capa(c, u, mid, 10_000_01, "c", _capa(valor_contrato_centavos=199, valor_aditivo_centavos=199_99))
     [a] = _capa_avisos(c, "todos")
@@ -1339,6 +1342,8 @@ def test_acumulado_divergente_aparece_no_detalhe_e_no_inicio(motor):
     assert pi["mensagem"] == ("7ª Medição: Acumulado a preços iniciais até a 7ª medição: capa do SMO diz R$ 10.001,01, "
                               "soma das medições diz R$ 10.001,00")
     assert reaj["valor_centavos"] == -1
+    assert (pi["campo"], pi["formato"], pi["na_capa"], pi["no_cadastro"]) == (
+        "Acumulado a preços iniciais", "dinheiro", 10_001_01, 10_001_00)
     assert medicoes.detalhe(c, m7)["capa_divergencias"] == [
         "Acumulado a preços iniciais até a 7ª medição: capa do SMO diz R$ 10.001,01, soma das medições diz R$ 10.001,00",
         "Acumulado do reajustamento até a 7ª medição: capa do SMO diz R$ 300,00, soma das medições diz R$ 300,01"]
