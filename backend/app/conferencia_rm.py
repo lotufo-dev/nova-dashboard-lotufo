@@ -10,7 +10,7 @@ unica do tempo parado). Dois grupos sao desta tela:
   nota ativa das coligadas, inclusive a que nao e' cobranca ao orgao: continua na rota do RM para quem a usa.
 - Detectadas a conferir: a fila antiga da deteccao (`arquivo_sugestoes`, estado pendente), so' leitura, ate' o dono
   arquivar de uma vez (`arquivar_fila`, migracao 103). E' a unica leitura de tabela `arquivo_` no sistema
-  (docs/adr/0022): a tabela nao muda; arquivar grava a linha nova e o grupo some.
+  (docs/adr/0023): a tabela nao muda; arquivar grava a linha nova e o grupo some.
 """
 from __future__ import annotations
 
