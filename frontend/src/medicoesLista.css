@@ -88,4 +88,6 @@
 .med-mes .k-tabela__vazia .k-vazio, .med-m12__tabela .k-tabela__vazia .k-vazio { position: sticky; left: 0; box-sizing: border-box; width: min(100%, calc(100vw - 34px)); }
 @media (max-width: 639px) {
   .med-controles > .k-procura { width: auto; flex: 1 1 140px; }
+  /* no celular o menu Competência desce para a esquerda do cartão: a lista abre a partir da borda esquerda do gatilho */
+  .med-seletor-comp .k-lista-solta { right: auto; left: 0; }
 }
