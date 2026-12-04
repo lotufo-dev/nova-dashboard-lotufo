@@ -1,0 +1,79 @@
+/* Tela SIGA no kit (04/12/2026, prototipo aprovado siga/final-kit): so' o que kit.css ainda nao tem e a tela precisa.
+   Prefixo sg- (sem colidir com sg__ e sg-grupo de siga.css, da aba do contratante). So' variaveis do kit (--ta-*, --k-*),
+   cortes do kit (640, 768, 1024, 1280). */
+
+/* ------------------------------------------------------------------ cabecalho: a hora da leitura e o Solicitar leitura */
+.sg-leitura { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); font-variant-numeric: tabular-nums; }
+.sg-leitura--robo { color: var(--ta-cinza-700); }
+.sg-leitura--atrasada { color: var(--ta-ambar-700); font-weight: 500; }
+.sg-leitura--feita { align-items: flex-start; color: var(--ta-cinza-700); }
+.sg-leitura--feita > .k-icone { margin-top: 2px; color: var(--ta-verde-600); }
+.sg-leitura--feita .sg-ponto { display: none; }
+.sg-pedir { position: relative; display: inline-flex; flex-direction: column; align-items: flex-end; }
+.sg-pedir__erro { position: absolute; top: calc(100% + 4px); right: 0; width: max-content; max-width: 320px; margin: 0; font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-vermelho-700); text-align: right; }
+.sg-cab--erro { margin-bottom: 40px; }
+@media (min-width: 1280px) {
+  .sg-cab .k-cabeca-pagina__linha { flex-wrap: nowrap; }
+  .sg-cab .k-cabeca-pagina__textos { flex: 0 1 auto; }
+  .sg-cab .k-cabeca-pagina__acoes { flex: none; flex-wrap: nowrap; }
+}
+@media (max-width: 1023px) {
+  .sg-cab .k-cabeca-pagina__acoes .sg-leitura { flex: 1 0 100%; }
+  .sg-leitura--feita br { display: none; }
+  .sg-leitura--feita .sg-ponto { display: inline; }
+  .sg-pedir { align-items: stretch; }
+  .sg-pedir__erro { position: static; max-width: none; width: auto; margin-top: 4px; text-align: left; }
+  .sg-cab--erro { margin-bottom: var(--k-espaco-6); }
+}
+
+/* o aviso com mais de um paragrafo (as falhas da leitura automatica): o Aviso do kit tem um so' */
+.sg-aviso .k-aviso__texto + .k-aviso__texto { margin-top: var(--k-espaco-1); }
+
+/* ------------------------------------------------------------------ cartao Em andamento */
+@media (min-width: 768px) { .sg-procura { width: 320px; } }
+/* abaixo de 768 a busca divide a linha com o Filtrar (o kit deixa a busca com base de 200 px e o Filtrar desce) */
+@media (max-width: 767px) { .k-cartao__acoes--esticar > .sg-procura { flex: 1 1 0; min-width: 0; } }
+/* o aviso dos sem obra, ao lado do "Mostrando" (tom neutro, com o i e o Incluir) */
+.sg-fora { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-1) var(--k-espaco-2); }
+/* categorias no celular: degrade com seta na borda direita enquanto ha' chip escondido */
+.sg-chips-linha { position: relative; }
+.sg-chips-linha[data-mais]::after {
+  content: "›"; position: absolute; top: 0; right: 0; bottom: 0; width: 44px; display: flex; align-items: center; justify-content: flex-end; padding-right: var(--k-espaco-2);
+  pointer-events: none; background: linear-gradient(to right, transparent, var(--ta-branco) 60%); color: var(--ta-cinza-500); font-size: var(--ta-texto-20); font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ a tabela */
+.sg-th-dica { display: inline-flex; align-items: center; gap: var(--k-espaco-1); }
+.sg-tabela > tbody > tr > * { vertical-align: top; }
+.sg-tabela > tbody > .k-tabela__grupo > th { vertical-align: middle; }
+.sg-selos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--k-espaco-2); }
+.sg-selo-dica { gap: var(--k-espaco-1); cursor: help; }
+.sg-motivo { display: none; }
+.sg-grupo-selo { margin-left: var(--k-espaco-3); text-transform: none; vertical-align: middle; }
+/* linha destacada: o processo recem-acompanhado (ate' a primeira leitura) e o que andou na ultima leitura (ate' a proxima) */
+.sg-tabela > tbody > .sg-linha--destaque { --k-tabela-fundo: var(--ta-marca-50); }
+.sg-tabela > tbody > .sg-linha--destaque > :first-child { box-shadow: inset 3px 0 0 var(--ta-marca); }
+.sg-tabela .sg-seta { color: var(--ta-cinza-400); }
+.sg-tabela .k-tabela__linha--clicavel:hover .sg-seta { color: var(--ta-cinza-700); }
+.sg-espera { font-size: var(--ta-texto-14); line-height: 20px; }
+.sg-espera b { font-weight: 500; color: var(--ta-cinza-700); }
+/* coluna Movimentacao: o processo parado diz a frase inteira sempre em duas linhas ("Sem movimentação" / "há 12 dias
+   úteis"). A quebra e o ponto presos a' 1a linha no celular vem do kit; aqui so' a quebra fixa no computador. */
+.sg-mov::before { align-self: flex-start; margin-top: 6px; }
+.sg-mov__linha { display: block; white-space: nowrap; }
+/* "Sem movimentação" e "Movimentado hoje" alargam a 4a coluna; o recuo de 10 px nas colunas curtas devolve ao Processo a largura */
+@media (min-width: 768px) { .sg-tabela > * > tr > :not(:first-child):not(:last-child) { padding-left: 10px; padding-right: 10px; } }
+@media (max-width: 767px) {
+  .sg-tabela .sg-seta, .sg-tabela td.sg-no-setor { display: none !important; }
+  .sg-tabela td.sg-c-espera, .sg-tabela td.sg-c-situacao { grid-column: 1 / -1; }
+  .sg-motivo { display: block; margin-top: var(--k-espaco-1); }
+  .sg-grupo-selo { display: inline-flex; margin: 6px 0 0; }
+}
+
+/* ------------------------------------------------------------------ janela Acompanhar processo */
+.sg-campo-carregando { display: flex; align-items: center; gap: var(--k-espaco-2); min-height: var(--k-controle-altura); margin: 0; }
+.sg-combo__lista { width: 100%; }
+.sg-combo__opcoes { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+.sg-previa .k-aviso__texto strong { font-weight: 600; color: var(--ta-cinza-800); }
+/* Complemento com a palavra que ele completa ("Aditivo", "Indenizatório") no .k-campo__prefixo: o kit reserva 58 px, que so' cabem "R$" */
+.sg-compl .k-campo__controle:has(.k-campo__prefixo) .k-campo__entrada { padding-left: calc(var(--sg-prefixo, 7ch) + 32px); }
