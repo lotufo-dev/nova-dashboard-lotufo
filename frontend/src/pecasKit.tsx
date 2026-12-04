@@ -10,7 +10,7 @@ import type { Busca, Ir, Rota } from "./rota";
 
 // As pecas React do kit (03/12/2026, migracao das 14 telas aprovadas): o HTML do catalogo em componente, so' com as
 // classes k- de kit.css. Estado no atributo nativo, depois no ARIA, depois em data-estado, como o kit pede. As pecas
-// antigas (pecasTa.tsx, Janela.tsx, Selo.tsx, Falha.tsx, Contador.tsx) continuam nas telas que as usam: a tela refeita
+// antigas (Selo.tsx, Falha.tsx, Contador.tsx) continuam nas telas que as usam: a tela refeita
 // importa daqui. A tabela "Para... use..." esta' em docs/identidade-ta.md (secao Kit).
 
 const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(Boolean).join(" ");

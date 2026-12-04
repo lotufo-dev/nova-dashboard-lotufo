@@ -426,12 +426,12 @@ table { border-collapse: collapse; }
 
 /* Todo numero e valor passa por aqui: a mesma fonte do texto, algarismos de mesma
    largura, senao a coluna alinhada a direita "dança" a cada centavo. */
-.num, .col-num, .dinheiro, .entrada--num, .saldo__valor, .alerta__valor {
+.num, .col-num, .dinheiro, .entrada--num, .alerta__valor {
   font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1;
 }
 /* `.num` tambem marca frases com contagem ("19 obras · a nova medicao..."): ali fica a Sans com algarismos
    de mesma largura. A largura fixa vai so' no valor: celula numerica da tabela, campo numerico e os valores de KPI. */
-td.col-num, .dinheiro, .entrada--num, .saldo__valor, .alerta__valor {
+td.col-num, .dinheiro, .entrada--num, .alerta__valor {
   font-family: var(--fonte-numero); font-stretch: var(--largura-numero);
 }
 
@@ -467,17 +467,6 @@ td.col-num, .dinheiro, .entrada--num, .saldo__valor, .alerta__valor {
    - Diferenca.tsx: quanto um valor se afasta de outro que deveria ser igual (em reais e em percentual);
    - Andamento.tsx: a barra do ritmo contra o necessario, com o risco de tinta no necessario.
    As formas (seta, ponto, sinal de igual, barra) nao sao as dos glifos de situacao, de proposito. */
-/* a marca assenta na linha de base do rotulo (como uma letra), para o rotulo com marca alinhar com o rotulo sem ela
-   na mesma linha de cabecalho */
-.marca-etapa { display: inline-flex; align-items: baseline; gap: var(--espaco-pp); }
-.marca-etapa__cor { flex: none; width: var(--tamanho-chave); height: var(--tamanho-chave); border-radius: var(--raio-canto); }
-.marca-etapa__cor--em_analise { background: var(--etapa-analise); box-shadow: inset 0 0 0 var(--etapa-borda-largura) var(--etapa-analise-borda); }
-.marca-etapa__cor--boletim { background: var(--etapa-boletim); }
-.marca-etapa__cor--nota { background: var(--etapa-nota); }
-.marca-etapa__cor--protocolado { background: var(--etapa-protocolado); }
-.marca-etapa__cor--recebido { background: var(--etapa-recebido); }
-.marca-etapa__cor--atrasado { background: var(--etapa-atrasado); }
-.marca-etapa__cor--em_aberto { background: var(--etapa-em-aberto); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 
 /* a etiqueta da variacao e da diferenca: letra de apoio, forte, com algarismos de mesma largura. As duas partes (o
    numero e a referencia) nao quebram por dentro; em coluna estreita a segunda desce para a linha de baixo. */
@@ -488,35 +477,11 @@ td.col-num, .dinheiro, .entrada--num, .saldo__valor, .alerta__valor {
   font-size: var(--texto-mini); font-weight: var(--peso-forte); line-height: var(--entrelinha-titulo);
   font-variant-numeric: tabular-nums lining-nums; text-align: right;
 }
-.variacao__parte, .diferenca__parte { white-space: nowrap; }
-.variacao--bom, .diferenca--igual { background: var(--valor-bom-fundo); color: var(--valor-bom-texto); }
-.variacao--ruim, .diferenca--ruim { background: var(--valor-ruim-fundo); color: var(--valor-ruim-texto); }
-.variacao--estavel { background: var(--valor-estavel-fundo); color: var(--valor-estavel-texto); }
-.diferenca--leve { background: var(--valor-atencao-fundo); color: var(--valor-atencao-texto); }
+
+.diferenca--ruim { background: var(--valor-ruim-fundo); color: var(--valor-ruim-texto); }
 
 /* andamento: o trilho, a barra do ritmo no tom da palavra e o risco de tinta no necessario, que passa da barra */
 .andamento { display: grid; gap: var(--espaco-mini); min-width: var(--largura-min-andamento); }
-.andamento__trilho {
-  position: relative; display: block; height: var(--altura-barra-andamento); margin: var(--espaco-grade) 0;
-  background: var(--cor-papel-escuro); border-radius: var(--raio-canto);
-}
-.andamento__barra { position: absolute; top: 0; bottom: 0; left: 0; border-radius: var(--raio-canto); }
-.andamento__necessario {
-  position: absolute; top: calc(var(--espaco-grade) * -1); bottom: calc(var(--espaco-grade) * -1);
-  width: var(--espaco-traco); background: var(--cor-tinta);
-}
-.andamento__texto { margin: 0; font-size: var(--texto-mini); line-height: var(--entrelinha-titulo); color: var(--cor-texto-secundario); }
-.andamento__palavra { font-weight: var(--peso-forte); }
-.andamento--adiantada .andamento__barra { background: var(--valor-bom-ponto); }
-.andamento--adiantada .andamento__palavra { color: var(--valor-bom-texto); }
-/* o amarelo sozinho quase nao se ve sobre o trilho: a barra da atencao leva o contorno do tom escuro, como o glifo */
-.andamento--atencao .andamento__barra { background: var(--valor-atencao-ponto); box-shadow: inset 0 0 0 var(--borda-fina) var(--valor-atencao-texto); }
-.andamento--atencao .andamento__palavra { color: var(--valor-atencao-texto); }
-.andamento--devagar .andamento__barra { background: var(--valor-ruim-ponto); }
-.andamento--devagar .andamento__palavra { color: var(--valor-ruim-texto); }
-/* fora da regua (prazo no fim, prorrogacao pedida, sem medicao, #822): so' o motivo, em tinta e sem barra. E' a razao
-   de nao haver leitura, nao um aviso: nenhum tom de valor */
-.andamento--fora .andamento__palavra { color: var(--cor-tinta); }
 
 /* EM ABERTO A' PARTE (EmAbertoAParte.tsx, docs/adr/0006): o a receber que fica fora do total (competencia anterior ao
    ano inicial, nota sem atualizacao do RM). Uma linha por parte, rotulo a' esquerda e valor a' direita, na letra de
@@ -554,19 +519,6 @@ td, th { font-variant-numeric: tabular-nums; }
 .pular:focus-visible { top: 12px; }
 .principal:focus { outline: none; }
 
-/* Nome longo (orgao, evidencia) numa linha de tabela de 40px: corta com reticencias
-   e mantem o texto inteiro no `title`. Sem isso um orgao de 60 caracteres quebraria
-   em duas linhas e dobraria a altura da linha. */
-.truncar {
-  /* Teto que acompanha a tela (era 34ch fixo): a 1920 o nome da certidao era cortado com ~250px
-     livres na coluna. 18% da largura da janela: a 1366 da' os 34ch de antes; a 1920, ~47ch. */
-  display: inline-block; max-width: clamp(34ch, 18vw, 60ch);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  vertical-align: bottom;
-}
-/* Nome de obra em tabela DENSA (Medicoes em andamento, Obras, obras da Diretoria): mais estreito,
-   para a coluna que quebra (Motivo, Proximo passo) nao ser espremida a 1366. */
-.truncar--nome { max-width: clamp(20ch, 13vw, 40ch); }
 /* Numero, data e instrumento numa celula nao quebram no meio ("161/2022/00/00-" / "SINFRA"). */
 .tabela td.num { white-space: nowrap; }
 
@@ -620,28 +572,18 @@ td, th { font-variant-numeric: tabular-nums; }
 .menu[data-estado="largo"] { width: var(--largura-menu); }
 /* dentro do menu escuro o contorno de foco e' o laranja da marca, por dentro do item (o menu corta o que sai dele) */
 .menu :focus-visible { outline: var(--largura-foco) solid var(--cor-menu-foco); outline-offset: calc(-1 * var(--afastamento-foco)); }
-/* bloco de largura fixa: o corte da animacao descobre os rotulos sem refluxo */
-.menu__bloco { width: var(--largura-menu); min-height: 100%; display: flex; flex-direction: column; padding: var(--espaco-m) var(--espaco-p); }
+
 /* marca: o L (a haste herda a cor do texto do menu, o bloco e' o laranja; Simbolo.tsx) e o nome escrito */
 .menu__marca {
   display: flex; align-items: center; gap: var(--espaco-p); flex: none;
   min-height: var(--alvo-minimo); padding: 0 var(--espaco-pp); margin-bottom: var(--espaco-m);
   color: var(--cor-menu-texto);
 }
-/* as areas, uma embaixo da outra; o nome da area em letra pequena de titulo, apagado ate' a area ser a da pagina */
-.menu__areas { display: flex; flex-direction: column; gap: var(--espaco-p); margin-bottom: var(--espaco-p); }
-.menu__area-nome {
-  margin: 0 0 var(--espaco-mini); padding: 0 var(--espaco-p);
-  font-size: var(--texto-area-menu); line-height: var(--entrelinha); font-weight: var(--peso-forte);
-  text-transform: var(--caixa-titulo); letter-spacing: var(--espacamento-titulo); white-space: nowrap;
-  color: var(--cor-menu-texto-secundario);
-}
-.menu__area--acesa .menu__area-nome { color: var(--cor-menu-texto); }
-.menu__simbolo { width: var(--simbolo-marca-largura); height: var(--simbolo-marca-altura); flex: none; }
+
 .menu__nome { font-family: var(--fonte-marca); font-weight: var(--peso-marca); font-size: var(--texto-marca); line-height: var(--entrelinha-justa); }
-.menu__nome-apoio { font-family: var(--fonte-marca-apoio); font-weight: var(--peso-normal); }
+
 .menu__lista { display: flex; flex-direction: column; gap: var(--espaco-traco); margin: 0; padding: 0; list-style: none; }
-.menu__item, .menu__recolher {
+.menu__item {
   display: flex; align-items: center; gap: var(--espaco-p); flex: none;
   width: 100%; height: auto; min-height: var(--altura-item-menu); padding: var(--espaco-mini) var(--espaco-p);
   border: 0; border-radius: var(--raio-controle); background: none;
@@ -649,30 +591,20 @@ td, th { font-variant-numeric: tabular-nums; }
   font-size: var(--texto-menu); font-weight: var(--peso-medio); line-height: var(--entrelinha); text-align: left;
   transition: background .15s ease;
 }
-.menu__item:hover, .menu__recolher:hover:not(:disabled) { background: var(--cor-menu-realce); color: var(--cor-menu-texto); }
+.menu__item:hover { background: var(--cor-menu-realce); color: var(--cor-menu-texto); }
 .menu__item[aria-current="page"] { background: var(--cor-menu-realce); color: var(--cor-menu-texto); font-weight: var(--peso-forte); }
-.menu__item[aria-current="page"] .menu__icone { color: var(--cor-marca); }
-.menu__icone { width: var(--tamanho-icone-menu); height: var(--tamanho-icone-menu); stroke-width: 1.75; }
-.menu__recolher { margin-top: auto; position: sticky; bottom: 0; background: var(--cor-menu); }
-/* recolhido: o item e' o quadrado do icone, e a marca fica so' com o simbolo, centrado. O nome da area sai da vista
-   (continua sendo o nome da lista para o leitor de tela) e um fio separa uma area da outra. */
-.menu[data-estado="recolhido"] .menu__areas { width: calc(var(--largura-menu-recolhido) - 2 * var(--espaco-p)); gap: var(--espaco-pp); }
-.menu[data-estado="recolhido"] .menu__area-nome { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); }
-.menu[data-estado="recolhido"] .menu__area + .menu__area { border-top: var(--borda-area-menu); padding-top: var(--espaco-pp); }
-.menu[data-estado="recolhido"] .menu__lista,
-.menu[data-estado="recolhido"] .menu__recolher { width: calc(var(--largura-menu-recolhido) - 2 * var(--espaco-p)); }
-.menu[data-estado="recolhido"] .menu__item,
-.menu[data-estado="recolhido"] .menu__recolher { padding-left: calc((var(--largura-menu-recolhido) - 2 * var(--espaco-p) - var(--tamanho-icone-menu)) / 2); padding-right: 0; }
+
+.menu[data-estado="recolhido"] .menu__lista { width: calc(var(--largura-menu-recolhido) - 2 * var(--espaco-p)); }
+.menu[data-estado="recolhido"] .menu__item { padding-left: calc((var(--largura-menu-recolhido) - 2 * var(--espaco-p) - var(--tamanho-icone-menu)) / 2); padding-right: 0; }
 .menu[data-estado="recolhido"] .menu__marca { padding: 0 calc((var(--largura-menu-recolhido) - 2 * var(--espaco-p) - var(--simbolo-marca-largura)) / 2); }
-.menu__seta { transition: transform var(--menu-duracao) var(--menu-curva); }
-.menu[data-estado="recolhido"] .menu__seta { transform: rotate(180deg); }
+
 .menu__rotulo { white-space: nowrap; }
 /* recolhido: o nome sai da vista mas continua sendo o nome acessivel do link */
 .menu[data-estado="recolhido"] .menu__rotulo {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);
 }
 @media (prefers-reduced-motion: reduce) {
-  .menu, .menu__seta { transition: none; }
+  .menu { transition: none; }
 }
 
 /* TOPO (56px, ou mais quando o caminho quebra em linhas): o caminho da pagina, o lugar da busca e a conta, sobre o
@@ -714,38 +646,7 @@ td, th { font-variant-numeric: tabular-nums; }
   font-size: inherit; line-height: inherit; font-weight: inherit; letter-spacing: normal;
 }
 .conta { position: relative; flex: none; }
-.conta__botao {
-  height: auto; min-height: var(--alvo-minimo); padding: var(--espaco-mini) var(--espaco-pp); gap: var(--espaco-pp);
-  border: 0; background: none; color: inherit;
-  font-size: var(--texto-conta); font-weight: var(--peso-medio); white-space: nowrap;
-}
-.conta__botao:hover:not(:disabled), .conta__botao[aria-expanded="true"] { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
-/* avatar de iniciais: a unica forma redonda do sistema */
-.conta__avatar {
-  width: var(--tamanho-avatar); height: var(--tamanho-avatar); flex: none;
-  border-radius: var(--raio-avatar);
-  background: var(--cor-papel-escuro); color: var(--cor-tinta);
-  display: grid; place-items: center;
-  font-size: var(--texto-avatar); font-weight: var(--peso-forte);
-}
-.conta__nome { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.conta__seta { width: var(--tamanho-icone-conta); height: var(--tamanho-icone-conta); transform: rotate(90deg); }
-.conta__menu {
-  position: absolute; right: 0; top: calc(100% + var(--espaco-mini)); z-index: 45;
-  width: 220px; padding: var(--espaco-mini);
-  background: var(--cor-superficie);
-  border: var(--borda-painel); border-radius: var(--raio-canto);
-  box-shadow: var(--sombra-painel);
-}
-.conta__menu[hidden] { display: none; }
-.conta__item {
-  display: flex; align-items: center; width: 100%; height: var(--alvo-minimo); padding: 0 var(--espaco-p);
-  border: 0; border-radius: var(--raio-controle); background: none;
-  color: var(--cor-tinta); font-size: var(--texto-corpo); font-weight: var(--peso-normal); text-decoration: none; text-align: left;
-}
-.conta__item:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
-/* erro do proprio topo (falha ao encerrar a sessao): so' no desfecho raro em que o POST de logout falha */
-.conta__erro { margin: var(--espaco-mini) 0 0; padding: var(--espaco-pp); font-size: var(--texto-meta); }
+
 @media (max-width: 767px) {
   /* Rede de seguranca do celular: com o menu recolhido de 64px sobram ~311px, e telas ainda nao redesenhadas (Carteira,
      Documentos, a medicao) tem pecas mais largas que isso. O que passar rola DENTRO da area da tela, e a pagina
@@ -767,8 +668,7 @@ td, th { font-variant-numeric: tabular-nums; }
   .caminho__trecho:has(~ .caminho__trecho--titulo)::after { font-size: var(--texto-mini); }
   .caminho__trecho:not(:last-child)::after { padding-inline-start: var(--espaco-mini); }
   .caminho__trecho + .caminho__trecho--titulo::before { content: "\A"; white-space: pre; }
-  /* no celular fica o avatar; o nome esta' no rotulo acessivel do botao */
-  .conta__nome { display: none; }
+
   /* aviso de resposta do orgao (#654): mais perto da borda */
   .aviso-respostas { right: 8px; bottom: 8px; width: min(360px, calc(100vw - var(--largura-menu-recolhido) - 16px)); }
 }
@@ -776,42 +676,6 @@ td, th { font-variant-numeric: tabular-nums; }
 /* -------------------------------------------------------------- area central */
 
 .principal { min-width: 0; display: flex; flex-direction: column; }
-
-/* Cabecalho da pagina (prototipo): sem barra fixa, no fundo da pagina — titulo 24/600 e a descricao
-   em cinza frio embaixo. */
-.topbar {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-  width: 100%; max-width: var(--pagina-largura-max);
-  padding: 32px 32px 0;
-}
-/* Titulo longo (consorcio com o nome inteiro) corta com reticencias; o nome inteiro vai no `title` do h1. */
-.topbar__titulo {
-  margin: 0; font-size: var(--texto-valor); line-height: 32px; letter-spacing: -.01em;
-  max-width: 100%; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* A descricao, embaixo do titulo, quebra linha em vez de cortar. */
-.topbar__meta { color: var(--cor-texto-secundario); font-size: var(--texto-meta); line-height: 20px; max-width: 100%; }
-.topbar > .topbar__meta { max-width: 110ch; }
-.topbar > .selo, .topbar > .btn--voltar { flex: none; }
-/* Detalhe (obra): duas linhas na faixa fixa — de onde se veio e onde se esta' (breadcrumb) em cima, o
-   titulo com orgao e status embaixo. */
-.topbar--detalhe { align-items: stretch; gap: 8px; padding-top: 24px; }
-.topbar__trilha, .topbar__linha { display: flex; align-items: center; gap: 12px; min-width: 0; }
-/* na linha do titulo da obra a meta (orgao · instrumento) fica ao lado do titulo e cede com reticencias (F-50) */
-.topbar__linha { align-items: baseline; }
-.topbar__linha > .topbar__titulo { flex: 0 1 auto; }
-.topbar__trilha > .topbar__meta, .topbar__linha > .topbar__meta { flex: 0 3 auto; min-width: 12ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.topbar__trilha > .topbar__meta { font-size: var(--texto-meta); }
-/* B-13 (10/10/2026): na pagina da medicao, no celular, o titulo virava "Es…" espremido pela meta; abaixo de 600px
-   a meta (orgao, base dos valores) desce para baixo do titulo e o titulo quebra linha em vez de cortar */
-@media (max-width: 600px) {
-  .topbar__linha--quebra { flex-wrap: wrap; row-gap: 4px; }
-  .topbar__linha--quebra > .topbar__titulo { flex: 1 1 100%; white-space: normal; }
-  .topbar__linha--quebra > .topbar__meta { flex: 0 1 auto; white-space: normal; }
-}
-/* o numero de avisos da obra, depois da linha do resumo: link inteiro, nunca cortado */
-.topbar__linha > .selo, .topbar__trilha > .btn--voltar { flex: none; }
 
 .pagina {
   width: 100%; max-width: var(--pagina-largura-max);
@@ -831,7 +695,7 @@ td, th { font-variant-numeric: tabular-nums; }
   padding: var(--espaco-m) 20px var(--espaco-p);
 }
 .cartao__titulo { margin: 0; font-size: var(--texto-titulo-bloco); }
-.cartao__dica { font-size: var(--texto-meta); color: var(--cor-texto-secundario); }
+
 .cartao__acoes { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 /* faixa avulsa dentro do cartao (mensagem de erro acima da tabela) */
 .cartao__corpo { padding: 16px 20px; }
@@ -1089,19 +953,10 @@ td, th { font-variant-numeric: tabular-nums; }
 /* Medida de corpo: 78ch e' o mesmo teto do `.aviso`. Sem ele a
    nota de 12px do formulario de certidao corria ~170ch numa tela larga. */
 .campo__nota { font-size: var(--texto-mini); color: var(--cor-texto-secundario); max-width: 78ch; }
-.campo__erro { margin: 0; font-size: var(--texto-meta); font-weight: var(--peso-forte); color: var(--situacao-critico-texto); }
+
 .entrada--curta { width: 84px; max-width: 100%; }
 .entrada--media { width: 168px; max-width: 100%; }
 .entrada--num { text-align: right; font-variant-numeric: tabular-nums lining-nums; }
-/* textarea: `input, select, textarea` fixa 32px de altura para os controles de uma
-   linha — area de varias linhas precisa desfazer isso. Largura curta de proposito:
-   sao duas colunas ("AAAA-MM;valor"), nao um texto corrido. */
-.entrada--area {
-  height: auto; width: 100%; max-width: 480px;
-  padding: 8px 10px;
-  line-height: 1.55;
-  resize: vertical;
-}
 
 /* formulario de bloco (uma coluna) — o .form-inline nao serve para textarea */
 .editor { display: grid; gap: 10px; justify-items: start; }
@@ -1115,7 +970,6 @@ td, th { font-variant-numeric: tabular-nums; }
    com o `justify-items: start` do grid ele encolheria ate o conteudo, e a linha de
    campos sairia do cartao em vez de passar para a linha de baixo. */
 .editor > .form-inline { width: 100%; }
-.editor__acoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 
 /* resultado de uma acao em lote (quantas linhas entraram + quais nao entraram):
    um bloco so, para que o leitor de tela anuncie os dois desfechos juntos. */
@@ -1170,19 +1024,8 @@ span.aviso { display: inline-flex; }
    coluna: "Descartar" e "Anexar o assinado" viravam faixas de 1.500px com cara de campo de texto. */
 .pilha > button, .pilha > .btn, .campo > button, .campo > .btn { justify-self: start; }
 
-/* Espelho de NF (bloco 2): um cartao por espelho vigente dentro do cartao da obra; a
-   tabela de notas reaproveita `.tabela`, o e-mail e' um formulario em coluna unica. */
-.espelho__item + .espelho__item { border-top: 1px solid var(--cor-linha); }
 .espelho__cabeca { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-bottom: 10px; }
-.espelho__notas { margin-bottom: 10px; }
-/* F-44: o espelho tem ate' 10 colunas de dinheiro. A saida (1a coluna) nao espreme abaixo de 2 linhas,
-   as colunas de valor usam 8px de respiro e o Liquido fica ancorado a' direita (.col-fixa): quando a
-   tabela rola, o valor que fecha a linha continua a' vista. */
-.tabela.espelho__notas th:first-child, .tabela.espelho__notas td:first-child { min-width: 15rem; }
-.tabela.espelho__notas th.col-num:not(:last-child), .tabela.espelho__notas td.col-num:not(:last-child) { padding-left: 8px; padding-right: 8px; }
-.tabela.espelho__notas th.col-num:last-child, .tabela.espelho__notas td.col-num:last-child { padding-left: 8px; }
-.espelho__medicoes { margin: 10px 0; }
-.espelho__item .form-inline { margin-top: 10px; }
+
 /* botao de arquivo: o <label> e' o botao; o input fica fora da tela, mas focavel */
 .espelho__anexar { position: relative; overflow: hidden; cursor: pointer; }
 .espelho__arquivo { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
@@ -1211,13 +1054,6 @@ label.btn:has(input[type="file"]:focus-visible) { outline: 2px solid var(--cor-f
   padding: 16px 20px;
   border-bottom: 1px solid var(--cor-linha);
 }
-.saldo__parcela { display: grid; gap: 2px; }
-.saldo__valor { font-size: var(--texto-corpo); font-weight: 600; color: var(--cor-tinta); }
-.saldo__parcela--total .saldo__valor { font-size: var(--texto-valor); letter-spacing: -.02em; line-height: 1.2; }
-.saldo__op { color: var(--cor-texto-secundario); font-size: var(--texto-corpo); padding-bottom: 2px; }
-.saldo--negativo .saldo__parcela--total .saldo__valor { color: var(--situacao-critico-texto); }
-/* #262: o aditivo de reajuste fica fora da conta; separado por um filete, nao por um operador */
-.saldo__parcela--aparte { padding-left: 14px; border-left: 1px solid var(--cor-linha); }
 
 /* Faixa de totais de um periodo — irma do `.saldo`, sem a leitura de CONTA (o saldo
    mostra "vigente − medido = saldo"; aqui sao grandezas lado a lado, cada uma com
@@ -1281,8 +1117,7 @@ label.btn:has(input[type="file"]:focus-visible) { outline: 2px solid var(--cor-f
 .tabela.matriz th, .tabela.matriz td { padding-left: 8px; padding-right: 8px; }
 .tabela.matriz th:first-child, .tabela.matriz td:first-child { padding-left: 20px; }
 .tabela.matriz th:last-child, .tabela.matriz td:last-child { padding-right: 16px; }
-/* nome do arquivo escolhido dentro do botao: corta com reticencias em vez de alargar a linha (o inteiro no title) */
-.arquivo-nome { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+
 /* a cabeca da fila: o titulo e os filtros, sem cartao so' deles (os grupos sao os cartoes) */
 .faltam { display: grid; gap: 12px; }
 /* O que a lateral mostra ganha, na tela estreita, uma versao curta logo depois do que falta. */
@@ -1290,7 +1125,6 @@ label.btn:has(input[type="file"]:focus-visible) { outline: 2px solid var(--cor-f
       /* na lateral estreita, 3 criticos (o mapa diz "ate' 5"); o resto esta' em "Ver todos os avisos" */
   .alertas--lateral li:nth-child(n + 4) { display: none; }
     }
-@media (max-width: 1100px) {  }
 /* "Ver os N acontecimentos": o summary e' um controle, com a seta que diz se esta' aberto */
 .detalhes > summary { cursor: pointer; color: var(--cor-tinta); font-size: var(--texto-meta); width: fit-content; }
 .detalhes > summary:hover { color: var(--cor-menu-realce); text-decoration: underline; }
@@ -1328,8 +1162,8 @@ a.resumo__rotulo:hover { color: var(--cor-menu-realce); }
 /* ------------------------------------------------------- responsividade */
 
 @media (max-width: 900px) {
-  .topbar, .pagina { padding-left: 16px; padding-right: 16px; }
-  .topbar { padding-top: 24px; }
+  .pagina { padding-left: 16px; padding-right: 16px; }
+
   .resumo { flex-direction: column; gap: 14px; }
     /* selo em cima da mensagem: a coluna fixa de 152px comeria metade da largura */
   .alerta {
@@ -1377,34 +1211,19 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 
 /* Painel Notas (bloco 3): sob a linha da medicao, mesmo ritmo dos outros paineis. */
 .notas { display: grid; gap: 10px; }
-.notas__tabela { margin: 0; }
+
 /* B-04 (10/10/2026): a 1024 px a tabela de notas da etapa 3 media 886 px num contêiner de 854 px e cortava a coluna
    "Nota"; quem empurra sao as seis colunas de dinheiro (mono, sem quebra). Espaco lateral de 8 px em todas as
    celulas, inclusive a primeira e a ultima: a tabela cai para 854 px, sem rolagem */
 .tabela.tabela--densa thead th, .tabela.tabela--densa tbody td { padding-left: 8px; padding-right: 8px; }
-.notas__conferencia { display: inline-flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
-/* a divergencia da nota numa linha propria, colada na linha da nota (sem o fio entre as duas) */
-.notas__tabela tr.notas__linha--diverge > td { border-bottom: 0; }
-.notas__tabela tr.notas__diferenca > td { padding-top: 0; white-space: normal; }
-/* com os impostos a tabela tem oito colunas ou mais: colunas mais juntas, para o liquido caber na caixa a 1440 */
-.tabela.tabela--densa.notas__tabela--impostos :is(th, td):not(:first-child):not(:last-child) { padding-left: var(--espaco-mini); padding-right: var(--espaco-mini); }
-.tabela.tabela--densa.notas__tabela--impostos :is(th, td):first-child { padding-right: var(--espaco-mini); }
-.tabela.tabela--densa.notas__tabela--impostos :is(th, td):last-child { padding-left: var(--espaco-mini); }
-.tabela.tabela--densa.notas__tabela--impostos td { font-size: var(--texto-tabela); }
+
 .notas__ok { color: var(--situacao-feito-texto); font-size: var(--texto-mini); }
 /* divergencia e' CRITICO (D10): mesma cor do selo "Diverge do espelho" da aba Notas */
 .notas__diverge { color: var(--situacao-critico-texto); font-size: var(--texto-mini); }
-/* G3-11: na tabela das esperadas, so' a celula do campo que diverge; sublinhado alem da cor (nao so' cor) */
-.notas__celula--diverge { color: var(--situacao-critico-texto); font-weight: 600; text-decoration: underline wavy; text-underline-offset: 3px; }
-.notas__feito { color: var(--cor-texto-secundario); }
 
 /* coluna minmax(0, 1fr): a matriz, mais larga que a tela estreita, rola dentro do quadro dela (Rolagem) em vez de
    alargar a pagina inteira */
 .documentos { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.documentos__fila { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
-.documentos__item { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--cor-linha);
-  border-radius: var(--raio-controle); font-size: var(--texto-meta); }
-.documentos__arquivo { font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---- Envio de e-mail no desenho do Outlook (2026-09-25, pedido do dono) ----------------------------------
    A janela de nova mensagem guarda a disposicao do Outlook na web (botao Enviar, linhas Para/Cc/Cco, etiquetas),
@@ -1425,25 +1244,17 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-icone:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
 .ol-descartar { margin-left: auto; }
 .ol-confirmar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 12px 8px; }
-.ol-linha { display: flex; align-items: center; gap: 10px; padding: 4px 12px; }
-.ol-rotulo { min-width: 42px; background: var(--cor-superficie); border: 1px solid var(--cor-borda-controle); border-radius: var(--raio-controle); padding: 4px 10px;
-  font: inherit; color: var(--cor-tinta); cursor: pointer; }
-.ol-rotulo:hover { background: var(--cor-papel-sombreado); }
-.ol-campo { position: relative; flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
-  border-bottom: 1px solid var(--cor-linha); cursor: text; }
-.ol-campo:focus-within { border-bottom: 2px solid var(--cor-foco); }
+
 .ol-chip { display: inline-flex; align-items: center; gap: 4px; background: var(--cor-papel-sombreado); border: 1px solid var(--cor-linha);
   border-radius: var(--raio-controle); padding: 1px 4px 1px 6px; white-space: nowrap; }
 .ol-chip__icone { color: var(--cor-texto-secundario); font-size: var(--texto-mini); }
 .ol-chip button { border: 0; background: none; cursor: pointer; color: var(--cor-tinta); font-size: var(--texto-corpo); line-height: 1; padding: 0 2px; }
-.ol-entrada { flex: 1; min-width: 140px; border: 0; outline: 0; font: inherit; padding: 4px 0; background: transparent; }
+
 .ol-cco { border: 0; background: none; color: var(--cor-tinta); font: inherit; cursor: pointer; padding: 4px 6px; border-radius: var(--raio-controle); }
 .ol-cco:hover { background: var(--cor-papel-sombreado); }
-.ol-sugestoes { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; width: 300px; margin: 0; padding: 4px 0;
-  list-style: none; background: var(--cor-superficie); border-radius: var(--raio-controle); box-shadow: var(--sombra-painel); }
+
 .ol-sugestao { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; }
-.ol-sugestao--ativa { background: var(--cor-papel-sombreado); outline: 2px solid var(--cor-tinta); outline-offset: -2px; border-radius: var(--raio-controle); }
-.ol-sugestao__texto { display: grid; }
+
 .ol-sugestao__nome { color: var(--cor-tinta); }
 .ol-sugestao__email { color: var(--cor-texto-secundario); font-size: var(--texto-mini); }
 .ol-avatar { flex: none; width: 28px; height: 28px; border-radius: var(--raio-avatar); display: grid; place-items: center; font-size: var(--texto-mini);
@@ -1524,7 +1335,7 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-escolhidos__rotulo { color: var(--cor-texto-secundario); }
 .ol-modal__rodape { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; }
 @media (max-width: 640px) {
-  .ol-sugestoes { width: 100%; }
+
   .ol-topo { flex-wrap: wrap; }
 }
 .ol-pendencias { padding: var(--espaco-p) var(--espaco-m); border-bottom: var(--borda-situacao-breve); background: var(--situacao-breve-fundo); }
@@ -1540,18 +1351,9 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .confirmar-faltas__acoes { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .ol-corpo .ol-editor { height: auto; padding: 0; border-radius: 0; max-width: none; }
 .ol-janela input, .ol-janela textarea { box-shadow: none; }
-.ol-entrada { height: auto; padding: 4px 0; border-radius: 0; }
+
 .ol-assunto textarea { height: auto; border-radius: 0; padding: 8px 0; }
-.assinatura-alvo { border: 1px dashed var(--cor-borda-controle); border-radius: var(--raio-controle); padding: 14px; text-align: center; color: var(--cor-texto-secundario); cursor: pointer; }
-.assinatura-alvo:focus { outline: 2px solid var(--cor-tinta); outline-offset: 2px; }
-/* Ajuste fino das linhas Para/Cc/Cco contra o print do Outlook (2026-09-25): botao branco com borda e texto
-   semibold alinhado a primeira linha, etiqueta branca com borda fina, linha do campo cinza escura. */
-.ol-janela .ol-linha { align-items: flex-start; padding: 6px 12px; }
-.ol-janela .ol-rotulo { background: var(--cor-superficie); border: 1px solid var(--cor-borda-controle); border-radius: var(--raio-controle); min-width: 52px; height: 32px;
-  padding: 0 12px; font-weight: 600; color: var(--cor-tinta); box-shadow: none; }
-.ol-janela .ol-rotulo:hover { background: var(--cor-papel-sombreado); border-color: var(--cor-tinta); }
-.ol-janela .ol-campo { gap: 6px; min-height: 32px; padding: 2px 0 6px; border-bottom: 1px solid var(--cor-borda-controle); }
-.ol-janela .ol-campo:focus-within { border-bottom: 2px solid var(--cor-foco); padding-bottom: 5px; }
+
 .ol-janela .ol-chip { background: var(--cor-superficie); border: 1px solid var(--cor-linha); border-radius: var(--raio-controle); height: 26px; box-sizing: border-box;
   padding: 0 4px 0 6px; gap: 4px; color: var(--cor-tinta); font-size: var(--texto-meta); }
 .ol-janela .ol-chip:hover { background: var(--cor-papel-sombreado); }
@@ -1560,8 +1362,7 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
 .ol-janela .ol-chip button { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
   margin-left: 6px; border: 0; border-radius: var(--raio-controle); background: none; color: var(--cor-texto-secundario); padding: 0; }
 .ol-janela .ol-chip button:hover { background: var(--cor-papel-escuro); }
-.ol-janela .ol-entrada { height: 26px; min-width: 120px; }
-.ol-janela .ol-campo__direita { margin-left: auto; align-self: center; }
+
 .ol-janela .ol-cco { height: 26px; padding: 0 6px; color: var(--cor-tinta); }
 
 /* Lista de pendencias com o nivel no selo: o selo numa coluna, o texto ao lado, alinhados pela linha
@@ -1575,18 +1376,6 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
    contorna o selo, e o hover escurece o texto dele. */
 .link-selo { text-decoration: none; border-radius: var(--raio-selo); }
 .link-selo:hover .selo__texto { text-decoration: underline; }
-
-/* Documentos da obra (#661): o que falta para protocolar, uma linha por documento; o documento a esquerda e a
-   empresa (link para Documentos) a direita; no celular a empresa desce para a linha de baixo, sem cortar o nome */
-.docs-falta { list-style: none; margin: 0; padding: 4px 20px 8px; }
-.docs-falta li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; padding: 8px 0; font-size: var(--texto-meta); }
-.docs-falta li + li { border-top: 1px solid var(--cor-linha); }
-.docs-falta__item { font-weight: 600; }
-.docs-falta li > a { min-width: 0; overflow-wrap: anywhere; }
-/* No notebook a fila divide a largura com a lateral: as colunas de dado apertam para a Obra nao cair abaixo
-   de ~160px (round-02: a Obra ficava com ~110px e cortava ate' "Coxipó 3ª Etapa"). */
-@media (max-width: 1400px) {
-  }
 
 /* A receber (F-62): as obras do orgao aberto sao linhas-filha da tabela, nas mesmas colunas. O recuo de +20px
    (40px no total) mostra de quem sao, e o fundo do tom acima as agrupa sob a linha do orgao. `col-obra` na regra
@@ -1619,15 +1408,9 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
    (titulo a esquerda, "ha N dias" a direita); sem marcador de lista, recuo de 20px como o corpo do cartao */
 .lista-simples.faltam { list-style: none; padding: 0 20px 14px; }
 
-/* tela estreita: o par do valor volta ao fluxo normal e os atos ocupam a linha inteira */
-@media (max-width: 1100px) {
-    }
-
 /* F-36a: trecho de code que quebra de linha mantem a borda e o raio nas duas pontas */
 code { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 
-/* cabeca do cartao que ganha a data do ZIP: quebra linha em vez de espremer o titulo e a dica */
-.cartao__cabeca--quebra { flex-wrap: wrap; }
 /* rotulo e campo lado a lado (a data do ZIP na cabeca) */
 .campo--linha { display: flex; align-items: center; gap: 8px; }
 .campo--linha .campo__rotulo { white-space: nowrap; }
@@ -1643,13 +1426,9 @@ a.contagem:hover .dado__valor { color: var(--cor-menu-realce); text-decoration: 
 
 /* Sucesso generico (F-90): confirmacao de acao e "confere"; mesmo visual de notas__ok, sem o nome de Notas */
 .feito { color: var(--situacao-feito-texto); font-size: var(--texto-mini); }
-/* Lista de arquivos com icone de download: sem marcador para nao somar bullet e icone (G2-19) */
-.lista-simples--arquivos { list-style: none; padding-left: 0; }
+
 /* Icone do "diverge do espelho" (Critico): forma alem da cor, alinhado ao texto de 12px */
 .notas__diverge .icone { vertical-align: -3px; margin-right: 4px; }
-
-/* Carteira: tabela de poucas colunas com largura pelo conteudo (F-83) */
-.tabela--estreita { max-width: 760px; }
 
 /* Checklist de pecas e anexos (F-67): peca, situacao em Selo e acao a direita; o nome do arquivo fica sob a peca. */
 .checklist-pecas { width: 100%; border: 1px solid var(--cor-linha); }
@@ -1740,13 +1519,6 @@ a.contagem:hover .dado__valor { color: var(--cor-menu-realce); text-decoration: 
   }
 }
 
-/* F-81: "‹ Medicoes" (de onde se veio) e o breadcrumb (onde se esta') nao se leem mais como uma trilha so': o voltar vira botao pequeno com contorno */
-.topbar__trilha > .btn--voltar {
-  border: 1px solid var(--cor-borda-controle); background: var(--cor-superficie);
-  padding: 0 8px 0 5px;
-}
-.topbar__trilha > .btn--voltar:hover:not(:disabled) { border-color: var(--cor-texto-secundario); }
-
 /* F-93: o icone de seta do "onde se resolve" na lateral, no lugar do glifo */
 .alertas--lateral .campo__nota .icone { vertical-align: -3px; margin-right: 4px; }
 
@@ -1758,98 +1530,30 @@ a.contagem:hover .dado__valor { color: var(--cor-menu-realce); text-decoration: 
 .alerta__seta { position: absolute; right: 20px; top: 50%; transform: translateY(-50%); flex: none; color: var(--cor-texto-secundario); }
 a.alerta:hover .alerta__seta { color: var(--cor-tinta); }
 
-/* N07-02: abaixo de 1600px o selo de Status da lista de Obras pode quebrar ("Em / encerramento") se a tabela apertar;
-   a folga que a nota do prazo (sem quebra) tomou sai dessa coluna, que so' encolhe quando falta espaco. */
-@media (max-width: 1599px) {
-  }
-/* N07-06: a 1920 sobra largura; o cabecalho de data e o pedido ("CT-201-LT-2026, ha 23 dias") ficam em uma linha */
-@media (min-width: 1600px) {
-    }
-
-/* N08-02: o selo de criticos em Obras diz a palavra (DESIGN › Selo) onde cabe; abaixo de 1600px fica o numero, com
-   "N criticos" no title e no texto do leitor de tela (decisao pendente do dono: exceção ao "selo sempre com rotulo") */
-@media (max-width: 1599px) {  }
-
 /* Redesenho (09/10/2026): a Mono e' so' do valor. A nota embaixo da data ("vence em 44 dias", "o orgao prorroga
    junto") e' frase e volta para a Sans; a pilula de situacao nao quebra linha. */
 td.col-num .campo__nota { font-family: var(--fonte-texto); }
 .selo { white-space: nowrap; }
 
-/* ------------------------------------------------------------------- Pagina da obra (redesenho de 16/10/2026, #160)
-   Pagina unica (#646): o resumo da ficha no alto; abaixo, o cartao "Ritmo e prazo" (#655) e as secoes em abas; a
-   direita, os avisos e a execucao do contrato. Abaixo de 1280px a lateral desce para depois das abas
-   (display: contents desfaz as duas colunas; `order` ordena). */
-.topbar__titulo--grande { font-size: var(--texto-numero); line-height: 36px; }
-.topbar__linha--quebra { flex-wrap: wrap; }
-.topbar__linha--quebra > .selo { margin-left: auto; }
-.topbar__meta--obra { margin: 0; }
-
 /* pagina da obra: a disposicao das duas colunas mora em obra.css; aqui so' o que vale em qualquer largura */
 .obra-grade > * > * { min-width: 0; }
 @media (min-width: 1281px) { .obra-grade__lateral { position: sticky; top: 40px; } }
 
-/* Secoes em abas da pagina da obra: a faixa direto na pagina, sob a regua de secao; os paineis da aba (cada um um
-   cartao com a sombra da pagina) ficam embaixo, sem caixa em volta. O respiro e a letra da aba sao variaveis da
-   variante (`obra.css` as troca na pagina estreita), para a pagina nao reescrever a regra da aba */
-.abas--obra { --aba-respiro: var(--espaco-m); --aba-letra: var(--texto-corpo); padding: 0; overflow-x: auto; scrollbar-width: none; border-bottom: var(--regua-secao); }
-.abas--obra .aba { flex: none; white-space: nowrap; height: var(--alvo-minimo); padding: 0 var(--aba-respiro); font-size: var(--aba-letra); }
-.abas--obra .aba:first-child { padding-left: 0; }
-.painel-aba { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--espaco-entre-blocos); }
-.painel-aba > * { min-width: 0; }
-.painel-aba .cartao { box-shadow: none; }
-.painel-aba > .cartao, .painel-aba > .pilha > .cartao { box-shadow: var(--sombra-painel); }
-
-/* Execucao do contrato: duas linhas do tempo */
-.linhas-tempo { display: grid; }
 .lt { padding: var(--espaco-mini) 0 var(--espaco-p); }
 .lt + .lt { border-top: var(--borda-linha); padding-top: var(--espaco-p); }
-.lt__titulo { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 30px; font-size: var(--texto-titulo-sub); font-weight: 600; }
-.lt__titulo .selo { font-weight: 500; }
-.lt__trilho { position: relative; height: 8px; border-radius: var(--raio-selo); background: var(--cor-contador-neutro); }
-.lt__feito { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--raio-selo); background: var(--cor-menu); }
-.lt__hoje {
-  position: absolute; top: -26px; white-space: nowrap;
-  padding: 1px 8px; border-radius: var(--raio-selo); background: var(--cor-papel-sombreado); color: var(--cor-tinta);
-  font-size: var(--texto-mini); line-height: 16px; font-weight: 600;
-}
-.lt__hoje::after { content: ""; position: absolute; left: var(--p, 50%); top: 100%; width: 1px; height: 12px; background: var(--cor-tinta); }
-.lt__marca {
-  position: absolute; top: 50%; width: 14px; height: 14px; transform: translate(-50%, -50%);
-  border: 2px solid var(--cor-superficie); border-radius: var(--raio-selo); background: var(--cor-menu); box-shadow: 0 0 0 1px var(--cor-borda-controle);
-}
-.lt__datas { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: var(--texto-mini); color: var(--cor-texto-secundario); }
-.lt__nota { margin: 4px 0 0; font-size: var(--texto-mini); color: var(--cor-texto-secundario); text-align: right; }
-.lt__nota--esq { text-align: left; }
 
-/* Minha conta (#165, opcao A): uma coluna centralizada de cartoes */
-.coluna-conta { width: 100%; max-width: 720px; margin: 0 auto; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.coluna-conta .cartao__cabeca { border-bottom: 0; padding-bottom: 4px; flex-wrap: wrap; }
-.coluna-conta .cartao__corpo { padding-top: 8px; padding-bottom: 20px; }
-.coluna-conta .cartao__corpo > p { margin: 0 0 10px; }
-.coluna-conta .cartao__corpo > p:last-child { margin-bottom: 0; }
-.coluna-conta .aviso { margin: 0 0 12px; }
-.coluna-conta .detalhes { margin-top: 12px; }
 .form-senha { display: grid; gap: 14px; }
-.form-senha .campo__erro:empty { display: none; }
+
 .form-senha p { margin: 0; }
-.coluna-conta .botao-largo + .campo__nota { margin-top: 10px; }
+
 .senha { position: relative; }
 .senha input { width: 100%; height: 40px; padding-right: 44px; font-size: var(--texto-meta); box-sizing: border-box; }
 .senha input[aria-invalid="true"] { border-color: var(--situacao-critico-texto); }
 .olho { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; padding: 0; justify-content: center; border: 0; background: none; color: var(--cor-texto-secundario); }
 .olho:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); border: 0; }
-.botao-largo { width: 100%; justify-content: center; }
-.par-botoes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); margin-top: 16px; }
-.par-botoes > .btn { justify-content: center; }
-.feito-caixa { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px; border: var(--borda-situacao-feito); border-radius: var(--raio-controle); background: var(--situacao-feito-fundo); color: var(--situacao-feito-texto); font-size: var(--texto-meta); }
-.coluna-conta .cartao__corpo > .feito-caixa { margin-top: 12px; }
+
 .codigo { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid var(--cor-borda-controle); border-radius: var(--raio-controle); background: var(--cor-papel-sombreado); margin-bottom: 12px; }
-.codigo__valor { font-family: var(--fonte-numero); font-size: var(--texto-valor); letter-spacing: .12em; color: var(--cor-tinta); }
-.coluna-conta .assinatura-alvo { display: grid; place-items: center; gap: 8px; min-height: 120px; padding: 16px; background: var(--cor-papel-sombreado); border-radius: var(--raio-controle); cursor: default; }
-.coluna-conta .assinatura-alvo p { margin: 0; }
-.coluna-conta .assinatura-alvo.arrastando { border-color: var(--cor-tinta); background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
-.coluna-conta .assinatura-alvo img { max-width: 100%; max-height: 160px; border: 1px solid var(--cor-linha); border-radius: var(--raio-canto); background: var(--cor-superficie); }
-.assinatura-alvo__dica { font-size: var(--texto-mini); color: var(--cor-texto-secundario); }
+
 /* o caminho de PASTA escrito na Minha conta (`<code class="caminho">`): quebra em qualquer letra. So' no <code>: a
    classe `.caminho` sozinha e' o caminho da pagina, na barra do topo (#814), que quebra nos espacos. */
 code.caminho { word-break: break-all; }

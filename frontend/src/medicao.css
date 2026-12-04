@@ -51,7 +51,6 @@
 .medicao-total-curto { max-width: 420px; }
 .medicao-centro { text-align: center; }
 
-
 /* selos longos (célula Situação do Pagamento, "Esperando o registro do envio pela engenharia", "Enviado ao faturamento em
    21/11/2026 por Engenharia"): o selo quebra a linha em vez de alargar a tabela ou passar da tela de 390 px */
 .medicao-celula-selos .k-selo, .medicao-selos-quebram .k-selo { height: auto; min-height: 22px; white-space: normal; text-align: left; justify-content: flex-start; flex: 0 1 auto; max-width: 100%; margin: 2px 4px 2px 0; }
@@ -62,15 +61,6 @@
 
 /* o resumo-botão do recolhido não gira o clipe */
 .medicao-recolhe > summary.k-botao .k-icone { transform: none; }
-
-/* número que é frase: o valor quebra a linha na tela estreita em vez de cortar */
-.medicao-numero--quebra .k-numero__valor { white-space: normal; }
-
-/* abas dos passos que não cabem (390 px): a borda que tem mais abas some num degradê, para dizer que a fileira rola de lado.
-   O kit (.k-passos) rola, mas não mostra que há mais; pedido ao kit em pendências. A máscara só usa a opacidade da cor. */
-.medicao-passos--mais-dir { -webkit-mask-image: linear-gradient(to right, var(--ta-cinza-900) calc(100% - 40px), transparent); mask-image: linear-gradient(to right, var(--ta-cinza-900) calc(100% - 40px), transparent); }
-.medicao-passos--mais-esq { -webkit-mask-image: linear-gradient(to left, var(--ta-cinza-900) calc(100% - 40px), transparent); mask-image: linear-gradient(to left, var(--ta-cinza-900) calc(100% - 40px), transparent); }
-.medicao-passos--mais-esq.medicao-passos--mais-dir { -webkit-mask-image: linear-gradient(to right, transparent, var(--ta-cinza-900) 40px, var(--ta-cinza-900) calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, var(--ta-cinza-900) 40px, var(--ta-cinza-900) calc(100% - 40px), transparent); }
 
 /* passos a 1280 px ou mais (a 1440 a coluna de 8/12 tem 677 px): os 6 passos cabem inteiros, com o visto dos feitos, sem a
    fileira rolar. A partir de 768 px a aba e o vão ficam mais justos que o padrão do kit (8 px de recuo e 6 de vão). */
@@ -98,17 +88,6 @@
 /* tabela curta sem a caixa que rola (Notas vinculadas fora das esperadas): as células ficam sem fundo próprio, para não
    cobrir a borda arredondada do cartão; o ⋯ dela abre solto (app.js, position: fixed) */
 .medicao-tabela-solta > .k-tabela > tbody > tr, .medicao-tabela-solta > .k-tabela > tbody > tr > * { background: transparent; }
-
-/* "Já enviada ao órgão?": "Sim, enviada fora do sistema" não cabe em uma linha a 390 px; o texto quebra em vez de abreviar */
-@media (max-width: 639px) {
-  .medicao-segmentos-quebram.k-segmentos { display: flex; width: 100%; overflow: visible; }
-  .medicao-segmentos-quebram.k-segmentos .k-segmentos__opcao { flex: 1 1 0; min-width: 0; white-space: normal; text-align: center; height: auto; min-height: 44px; line-height: 18px; padding-block: 6px; }
-}
-
-/* a ficha do arquivo lido na janela do anexo (Anexar certidão): os dados lidos ou os campos da correção manual e os botões
-   Salvar · Corrigir (ou Desfazer correção) · Descartar ficam embaixo do nome do arquivo, na largura toda (como em Documentos) */
-.medicao-ficha { align-items: flex-start; }
-.medicao-ficha__corpo { display: grid; gap: var(--k-espaco-3); flex: 1 1 100%; min-width: 0; padding-top: var(--k-espaco-2); }
 
 /* Envio da nota: o campo de digitar o destinatario e o assunto sem caixa, dentro da linha, e a assinatura. O foco
    aparece na linha inteira (o fio de baixo fica azul). */

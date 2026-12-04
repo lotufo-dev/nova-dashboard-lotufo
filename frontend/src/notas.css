@@ -119,10 +119,7 @@
   min-height: 64px; padding: 12px; border: 1.5px dashed var(--cor-borda-controle); border-radius: var(--raio-canto); color: var(--cor-texto-secundario);
   transition: border-color .15s, background .15s; }
 .notas-v3 .nota-complementares__subtitulo { margin-top: 8px; }
-/* "Registrar envio feito fora do sistema": a fileira da data, do oficio e do processo (sem botao) alinha por cima, e o
-   erro da data (issue #11) fica na largura do campo, sem alargar a coluna nem tirar os outros dois da linha */
-.form-inline.porfora__linha, .janela .form-inline.porfora__linha { align-items: flex-start; }
-.porfora__linha > .campo > .aviso { width: 0; min-width: 100%; }
+
 /* a fileira alinha por cima e o botao desce a altura do rotulo (mais o vao do campo): a mensagem de erro embaixo de um
    campo (issue #11) cresce para baixo sem tirar o outro campo e o botao da linha das entradas. Abaixo de 640 px a
    fileira quebra (200 + 280 + o botao) e o botao vai sozinho para baixo, sem a descida */
@@ -150,20 +147,14 @@
 .notas-v3 .ol-janela .ol-enviar:hover:not(:disabled), .notas-v3 .ol-janela .ol-enviar:active:not(:disabled) { background: var(--cor-menu-realce); color: var(--cor-papel); }
 .notas-v3 .ol-janela .ol-enviar:disabled { background: var(--cor-borda-controle); color: var(--cor-papel); }
 .notas-v3 .ol-janela .ol-de { color: var(--cor-texto-secundario); font-size: var(--texto-meta); }
-.notas-v3 .ol-janela .ol-linha { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: start; padding: 0; }
-.notas-v3 .ol-janela .ol-rotulo { justify-self: start; height: auto; min-width: 0; margin-top: 10px; padding: 0; border: 0; background: none;
-  color: var(--cor-texto-secundario); font-weight: 400; box-shadow: none; }
-.notas-v3 .ol-janela .ol-rotulo:hover { background: none; color: var(--cor-tinta); text-decoration: underline; }
-.notas-v3 .ol-janela .ol-campo { gap: 6px; min-height: 40px; padding: 5px 6px; box-sizing: border-box; border: 1px solid var(--nota-campo);
-  border-radius: var(--raio-canto); background: var(--cor-superficie); }
-.notas-v3 .ol-janela .ol-campo:focus-within { border: 1px solid var(--cor-tinta); padding: 5px 6px; box-shadow: 0 0 0 1px var(--cor-tinta); }
+
 .notas-v3 .ol-janela .ol-chip { height: 28px; padding: 0 4px 0 10px; gap: 2px; border: 0; border-radius: var(--raio-selo);
   background: var(--nota-cinza); color: var(--cor-tinta); font-size: var(--texto-meta); }
 .notas-v3 .ol-janela .ol-chip:hover { background: var(--cor-papel-sombreado); }
 .notas-v3 .ol-janela .ol-chip__icone { display: none; }
 .notas-v3 .ol-janela .ol-chip__nome { line-height: 28px; }
 .notas-v3 .ol-janela .ol-chip button { margin-left: 2px; color: var(--cor-texto-secundario); border-radius: var(--raio-selo); }
-.notas-v3 .ol-janela .ol-entrada { font-size: var(--texto-meta); }
+
 .notas-v3 .ol-janela .ol-cco { color: var(--cor-texto-secundario); font-size: var(--texto-meta); }
 .notas-v3 .ol-janela .ol-assunto,
 .notas-v3 .ol-janela .ol-corpo,
@@ -177,8 +168,7 @@
 .notas-v3 .ol-janela .ol-corpo .ol-editor:focus { outline: 0; border-color: var(--cor-tinta); box-shadow: 0 0 0 1px var(--cor-tinta); }
 .notas-v3 .ol-janela + .campo__nota { margin: 0 0 0 76px; font-size: var(--texto-meta); }
 @media (max-width: 640px) {
-  .notas-v3 .ol-janela .ol-linha { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .notas-v3 .ol-janela .ol-rotulo { margin-top: 0; }
+
   .notas-v3 .ol-janela .ol-assunto, .notas-v3 .ol-janela .ol-corpo, .notas-v3 .ol-janela .ol-anexos,
   .notas-v3 .ol-janela + .campo__nota { margin-left: 0; }
   .notas-v3 .nota-secao { padding: 16px; gap: 12px; }
@@ -193,15 +183,7 @@
 
 /* ------------------------------------------- FRC do consorcio (etapa 3, 2026-10-09) */
 .notas-v3.frc { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--cor-linha); }
-.notas-v3 .frc__cabeca { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.notas-v3 .frc__titulo { margin: 0; font-size: var(--texto-titulo-sub); line-height: 22px; font-weight: 600; }
-.notas-v3 .frc__lista { gap: 10px; }
-.notas-v3 .frc__bloco { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding: 16px; border: 1px solid var(--cor-linha);
-  border-radius: var(--raio-canto); background: var(--cor-papel-sombreado); }
-.notas-v3 .frc__bloco > p { margin: 0; }
-.notas-v3 .frc__bloqueio { font-size: var(--texto-meta); }
-.notas-v3 .frc__gerar { align-items: flex-end; gap: 12px; }
-.notas-v3 .frc__gerar .entrada--curta { width: 96px; }
+
 /* etapa 4: a FRC assinada se arrasta no proprio item */
 .notas-v3 .nota-item--soltar { flex-direction: column; align-items: stretch; }
 .notas-v3 .nota-item--soltar .nota-complementares__soltar { min-height: 52px; }
