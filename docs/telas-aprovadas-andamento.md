@@ -16,7 +16,11 @@ mudar.
 - Os dados dos protótipos são inventados e não entram no repositório; a resposta simulada da prova das telas usa dado
   fictício próprio (`cadastro-exemplo/`), não o do protótipo.
 
-## Plano (estado: aguardando a aprovação do dono)
+## Plano (aprovado pelo dono em 04/12/2026)
+
+Palavras do dono: "Aprovo o plano e deixo você fazer tudo sozinho." Vale para subir os ramos, abrir os PRs e
+juntar cada um na `master` quando os quatro checks estiverem verdes e as revisões feitas, sem novo pedido. O deploy
+continua dependendo de pedido dele.
 
 Ordem pensada para que quem mexe na mesma peça não rode ao mesmo tempo, ou fique no mesmo agente.
 
