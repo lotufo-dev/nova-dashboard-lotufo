@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, EVENTO_SESSAO_VOLTOU } from "./api";
+import { EVENTO_CONTA_MICROSOFT } from "./contaMicrosoft";
 import { IconeKit } from "./iconesKit";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
@@ -26,6 +27,9 @@ export type ItemSino = {
 
 /** Le de novo a cada 5 minutos (a leitura das respostas do orgao tambem roda a cada 5; o sino rele depois de cada uma). */
 const INTERVALO_MS = 5 * 60_000;
+
+/** Abre o sino de fora dele (Minha conta, "Ver envios com falha"): a lista abre e e' lida de novo. */
+export const EVENTO_ABRIR_SINO = "sino-abrir";
 
 const ABAS: readonly AbaAdmin[] = ["conferencia", "usuarios", "auditoria", "cadastro", "envios"];
 
@@ -94,10 +98,16 @@ export default function Sino({ ir }: { ir: Ir }) {
     window.addEventListener(EVENTO_LEITURA_FEITA, ler);
     // o 401 da leitura abre a janela "Sessao expirada" (api.ts); quando a sessao volta, o sino le de novo na hora
     window.addEventListener(EVENTO_SESSAO_VOLTOU, ler);
+    // a conta Microsoft mudou em Minha conta (recusada, reconectada): os itens dela e dos envios que nao sairam mudam
+    window.addEventListener(EVENTO_CONTA_MICROSOFT, ler);
+    const abrir = () => { ler(); setAberto(true); };
+    window.addEventListener(EVENTO_ABRIR_SINO, abrir);
     return () => {
       window.clearInterval(id);
       window.removeEventListener(EVENTO_LEITURA_FEITA, ler);
       window.removeEventListener(EVENTO_SESSAO_VOLTOU, ler);
+      window.removeEventListener(EVENTO_CONTA_MICROSOFT, ler);
+      window.removeEventListener(EVENTO_ABRIR_SINO, abrir);
     };
   }, [ler]);
 

@@ -326,7 +326,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
             <img src={`/api/correio/assinatura?v=${versao}`} alt="Sua assinatura"
               onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
           )}
-          {assinatura === "nao" && <p>Sem assinatura: cadastre a sua em <Link para={{ tela: "conta" }}>Minha conta</Link>.</p>}
+          {assinatura === "nao" && <p>Sem assinatura: cadastre a sua em <Link para={{ tela: "conta" }} secao="assinatura">Minha conta</Link>.</p>}
         </div>
         {confirmarDescarte && (
           <div className="ta-env-descarte" role="group" aria-label="Confirmar o descarte">
@@ -406,7 +406,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
               onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
           )}
           {assinatura === "nao" && (
-            <p className="ol-sem-assinatura">Sem assinatura: cadastre a sua em <Link para={{ tela: "conta" }}>Minha conta</Link>.</p>
+            <p className="ol-sem-assinatura">Sem assinatura: cadastre a sua em <Link para={{ tela: "conta" }} secao="assinatura">Minha conta</Link>.</p>
           )}
         </div>
       </div>

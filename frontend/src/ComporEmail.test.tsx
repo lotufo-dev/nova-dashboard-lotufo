@@ -46,7 +46,8 @@ describe("ComporEmail", () => {
     fireEvent.error(img);
     const frase = await screen.findByText(/Sem assinatura/);
     expect(frase.textContent).toBe("Sem assinatura: cadastre a sua em Minha conta.");
-    expect(within(frase).getByRole("link", { name: "Minha conta" }).getAttribute("href")).toBe("/conta");
+    // a linha da assinatura em Minha conta (`#assinatura`)
+    expect(within(frase).getByRole("link", { name: "Minha conta" }).getAttribute("href")).toBe("/conta#assinatura");
   });
 
   it("destinatario vira etiqueta pela sugestao ou pelo e-mail digitado e sai no envio", async () => {

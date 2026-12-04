@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app import correio, graph, instalacao, respostas_orgao
+from app import cobranca_certidoes, correio, db, falhas_envio, graph, instalacao, respostas_orgao
 from app.api_auth import conexao
 from app.api_medicoes import ID, MAX_INT64
 from app.permissoes import exigir
@@ -22,19 +22,50 @@ _LOCK = threading.Lock()
 _NENHUM = {"estado": "nenhum", "user_code": None, "verification_uri": None}
 
 
-def _status(usuario_id: int) -> dict:
+def _status(usuario_id: int, conn=None) -> dict:
+    """O estado da conta para Minha conta e a moldura. `recusa`: a Microsoft recusou a conexao salva (data da primeira
+    recusa e os e-mails nao enviados desde entao); `remetente_cobranca`: a pessoa e' quem envia a cobranca automatica de
+    certidoes (decisao 3 do dono); `envio_desligado`: a instalacao nao envia e-mail (a frase neutra);
+    `redirecionado_para`: o redirecionamento de teste ligado (a faixa "Copia de teste"; "" se mal configurado)."""
     cfg = correio.configuracao()
     with _LOCK:
         login = dict(_LOGINS.get(usuario_id, _NENHUM))
+    proprio = conn is None
+    conn = conn or db.get_conn()
+    try:
+        sit = falhas_envio.situacao_da_conta(conn, usuario_id)
+        remetente = cobranca_certidoes.remetente(conn)
+    finally:
+        if proprio:
+            conn.close()
+    try:
+        redirecionado = correio.redirecionamento()
+    except graph.ErroGraph:                      # ligado e mal configurado: nada sai, mas a faixa aparece
+        redirecionado = ""
     return {"configurado": bool(cfg["client_id"] and cfg["tokens_dir"]) or bool(cfg["simulador"]),
-            "conectado": correio.conectado(usuario_id), "login": login,
-            "assinatura": correio.assinatura(usuario_id) is not None}
+            # com o simulador o envio sai sem conta (dev e prova): conta como conectada, como a conferencia diz
+            "conectado": correio.conectado(usuario_id) or bool(cfg["simulador"]), "login": login,
+            "assinatura": correio.assinatura(usuario_id) is not None,
+            "recusa": sit if sit["recusada_em"] else None,
+            "remetente_cobranca": bool(remetente and remetente["id"] == usuario_id),
+            "envio_desligado": not instalacao.ligada(),
+            "redirecionado_para": redirecionado}
 
 
 @router.get("/status")
-def status(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False))):
+def status(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+           conn: sqlite3.Connection = Depends(conexao)):
     # B-09 (10/10/2026): a diretoria abre /conta (e-mail e senha); so' ler o estado, as acoes seguem editar_cadastros
-    return _status(usuario["id"])
+    return _status(usuario["id"], conn)
+
+
+@router.post("/conferir")
+def conferir(usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
+    """Minha conta, ao abrir (decisao 1 do dono, 03/12/2026): pergunta a' Microsoft se a conexao salva ainda vale, com
+    teto de tempo (`correio.TETO_CONFERIR`). `conferencia`: ok | reconectar | sem_resposta | nao_conectada |
+    indisponivel; `conta`: o endereco que envia (so' com ok). A recusa fica gravada para o avatar, o sino e a Inicio."""
+    r = correio.conferir_conta(conn, {"id": usuario["id"], "email": usuario["email"]})
+    return {**_status(usuario["id"], conn), "conferencia": r["resultado"], "conta": r["conta"]}
 
 
 def _gravar(usuario_id: int, device_code: str, estado: dict) -> None:
@@ -57,6 +88,8 @@ def _acompanhar(usuario_id: int, cfg: dict, device_code: str, intervalo: int, ex
                                               "verification_uri": None})
             return
         if r != "pendente":
+            if r == "ok":                # a conexao nova desfaz a recusa da antiga (docs/adr/0029)
+                falhas_envio.limpar_recusa_sem_conexao(usuario_id)
             _gravar(usuario_id, device_code, {"estado": r, "user_code": None, "verification_uri": None})
             return
     _gravar(usuario_id, device_code, {"estado": "expirado", "user_code": None, "verification_uri": None})
@@ -107,16 +140,30 @@ def conectar(usuario: dict = Depends(exigir("editar_cadastros"))):
 def teste(usuario: dict = Depends(exigir("editar_cadastros")),
           conn: sqlite3.Connection = Depends(conexao)):
     c_usuario = {"id": usuario["id"], "email": usuario["email"]}
-    instalacao.exigir_envio()          # issue #417: a copia recusa antes de falar com o Microsoft 365
+    # Minha conta diz a causa (decisao do dono, 03/12/2026): `codigo` envio_desligado (a instalacao, nao a conta),
+    # reconectar (a Microsoft recusou a conexao salva; a recusa fica gravada) ou erro.
     try:
-        destino = correio.cliente(usuario["id"], usuario["email"]).remetente()
+        instalacao.exigir_envio()          # issue #417: a copia recusa antes de falar com o Microsoft 365
+    except instalacao.EnvioDesligado as e:
+        raise HTTPException(422, {"mensagem": str(e), "codigo": "envio_desligado"}) from None
+    try:
+        try:
+            destino = correio.cliente(usuario["id"], usuario["email"]).remetente()
+        except graph.TokenRecusado:        # antes do envio: a recusa vale para a conta como no envio
+            falhas_envio.marcar_recusa(conn, usuario["id"], correio.arquivo_token(usuario["id"]))
+            raise
         eid = correio.enviar_e_registrar(
             conn, c_usuario, "teste", [destino], [], "Dashboard Lotufo — teste de envio",
             "<p>Este e-mail confirma que a Dashboard Lotufo consegue enviar pela sua conta.</p>",
             [("teste.txt", "Anexo de teste da Dashboard Lotufo.\n".encode("utf-8"))])
     except graph.ErroGraph as e:
-        raise HTTPException(422, str(e)) from None
-    return {"envio_id": eid, "remetente": destino}
+        codigo = "reconectar" if isinstance(e, graph.TokenRecusado) else "erro"
+        raise HTTPException(422, {"mensagem": str(e), "codigo": codigo}) from None
+    try:
+        redirecionado = correio.redirecionamento()
+    except graph.ErroGraph:
+        redirecionado = None
+    return {"envio_id": eid, "remetente": destino, "redirecionado_para": redirecionado}
 
 
 @router.post("/respostas/ler")

@@ -71,7 +71,8 @@ def test_teste_envia_para_a_propria_pessoa_e_registra(client_admin, tmp_path, mo
 
 def test_teste_sem_conta_conectada_explica_o_que_fazer(client_admin):
     r = client_admin.post("/api/correio/teste")
-    assert r.status_code == 422 and "Minha conta" in r.json()["detail"]
+    assert r.status_code == 422 and "Minha conta" in r.json()["detail"]["mensagem"]
+    assert r.json()["detail"]["codigo"] == "erro"
 
 
 def test_diretoria_le_o_status_mas_nao_conecta(client):

@@ -346,7 +346,8 @@ def test_teste_de_envio_recusa_no_modo_copia_e_nada_sai(client_admin, monkeypatc
 
     monkeypatch.setattr(correio, "cliente", sem_graph)
     r = client_admin.post("/api/correio/teste")
-    assert r.status_code == 422 and r.json()["detail"] == "Envio desligado: instalação não autorizada."
+    assert r.status_code == 422 and r.json()["detail"] == {"mensagem": "Envio desligado: instalação não autorizada.",
+                                                     "codigo": "envio_desligado"}
     monkeypatch.setattr(correio, "cliente", cliente_real)
     assert not (tmp_path / "sim" / "enviados").exists()
     conn = db.get_conn()

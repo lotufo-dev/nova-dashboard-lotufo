@@ -218,10 +218,13 @@ export default function App() {
   // O SIGA e a pagina do processo (04/12/2026), de quem tem `ver_siga`; a diretoria le sem botao de escrita: o servidor
   // nega a ela toda rota que grava (#829).
   const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
+  // Minha conta (04/12/2026, prototipo aprovado): de todos os perfis, pelo menu do avatar, com o "Voltar para…" da origem
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
-    || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || rota.tela === "documentos" || siga) {
+    || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || rota.tela === "documentos"
+    || rota.tela === "conta" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
+        : rota.tela === "conta" ? <MinhaConta usuario={usuario} origem={origem} ir={ir} />
         : rota.tela === "obras" ? <ObrasLista busca={busca} siga={pode(usuario, "ver_siga")} ir={ir} />
         // a pagina da obra no kit (prototipo aprovado de 03/12/2026); `key` no id: trocar de obra REMONTA a pagina, para
         // o rascunho de um formulario da obra anterior nao sobreviver a' troca
@@ -274,7 +277,6 @@ export default function App() {
           {rota.tela === "ancoras-docusign" && usuario.perfil !== "diretoria" && <div className="pagina"><AncorasDocusign /></div>}
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
-          {rota.tela === "conta" && <div className="pagina"><MinhaConta usuario={usuario} /></div>}
       </div>
     </>,
   );

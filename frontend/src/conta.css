@@ -1,0 +1,91 @@
+/* Minha conta (prototipo aprovado com o kit, 03/12/2026): so' o que kit.css ainda nao tem e a tela precisa. Prefixo
+   conta-. Medidas em px; cor, letra, canto e tempo so' por var() do kit. */
+
+/* a coluna da pagina: as linhas de configuracao leem melhor estreitas */
+.conta-pagina { max-width: 880px; }
+.conta-faixa { margin-bottom: var(--k-espaco-4); }
+.conta-voltar .k-icone { width: 16px; height: 16px; }
+
+/* a frase de situacao do e-mail, no alto do cartao (glifo redondo no tom) */
+.conta-situacao { display: flex; align-items: center; gap: var(--k-espaco-3); padding: var(--k-espaco-4) var(--k-espaco-5); border-top: 1px solid var(--ta-cinza-100); }
+.conta-situacao__glifo { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--ta-raio-redondo); background: var(--ta-cinza-100); color: var(--ta-cinza-500); }
+.conta-situacao--bom .conta-situacao__glifo { background: var(--ta-verde-50); color: var(--ta-verde-600); }
+.conta-situacao--info .conta-situacao__glifo { background: var(--ta-ceu-50); color: var(--ta-ceu-700); }
+.conta-situacao--alerta .conta-situacao__glifo { background: var(--ta-ambar-50); color: var(--ta-ambar-600); }
+.conta-situacao--ruim .conta-situacao__glifo { background: var(--ta-vermelho-50); color: var(--ta-vermelho-600); }
+.conta-situacao__texto { margin: 0; min-width: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); overflow-wrap: anywhere; }
+
+/* a linha de configuracao (Security do /ai-settings): textos a' esquerda, ato a' direita, corpo embaixo */
+.conta-linha { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--k-espaco-3); padding: var(--k-espaco-5); border-top: 1px solid var(--ta-cinza-100); }
+.conta-linha__cabeca { display: flex; align-items: flex-start; gap: var(--k-espaco-3); min-width: 0; }
+.conta-linha__textos { flex: 1 1 auto; min-width: 0; }
+.conta-linha__acao { display: flex; flex-wrap: wrap; gap: var(--k-espaco-2); }
+.conta-linha__acao > .k-botao { flex: 1 1 auto; }
+.conta-linha__corpo { display: grid; gap: var(--k-espaco-3); min-width: 0; }
+.conta-linha__corpo[hidden] { display: none; }
+@media (min-width: 640px) {
+  .conta-situacao { padding: var(--k-espaco-5) var(--k-espaco-6); }
+  .conta-linha { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--k-espaco-6); padding: var(--k-espaco-5) var(--k-espaco-6); }
+  .conta-linha__acao { justify-content: flex-end; }
+  .conta-linha__acao > .k-botao { flex: none; }
+  .conta-linha__corpo { grid-column: 1 / -1; }
+}
+
+/* a linha curta com icone: por que o botao esta' desligado, a trava, a conta que nao e' a do login */
+.conta-motivo { display: flex; align-items: flex-start; gap: 6px; margin: var(--k-espaco-1) 0 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.conta-motivo > .k-icone { flex: none; margin-top: 2px; }
+.conta-motivo--alerta { color: var(--ta-ambar-700); }
+
+/* o codigo e o caminho, so' de leitura, com o Copiar ao lado */
+.conta-copiar { flex-wrap: nowrap; }
+.conta-codigo { flex: 0 1 220px; width: 220px; min-width: 0; font-size: var(--ta-texto-20); font-weight: 600; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; color: var(--ta-cinza-900); }
+.conta-caminho { flex: 1 1 240px; max-width: 440px; }
+.conta-espera { flex-wrap: nowrap; align-items: flex-start; }
+
+/* assinatura: a previa do e-mail, que tambem recebe a imagem solta */
+.conta-previa { position: relative; padding: var(--k-espaco-4) var(--k-espaco-5) var(--k-espaco-5); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco); }
+.conta-previa[data-estado~="arrastando"] { border-color: var(--ta-marca); background: var(--ta-marca-50); }
+.conta-previa__dica { position: absolute; top: var(--k-espaco-3); right: var(--k-espaco-4); }
+.conta-previa__saudacao { margin: 0 0 var(--k-espaco-3); }
+.conta-previa__rodape { padding-top: var(--k-espaco-3); border-top: 1px solid var(--ta-cinza-200); }
+.conta-previa__rodape img { display: block; max-width: min(600px, 100%); height: auto; }
+
+/* o que so' vale no computador (colar com Ctrl+V, a captura) e o que so' vale no toque */
+.conta-so-toque { display: none; }
+@media (hover: none) and (pointer: coarse), (max-width: 767px) {
+  .conta-so-mesa { display: none; }
+  .conta-so-toque { display: inline; }
+}
+
+/* o bloco que abre e fecha: "Onde encontrar a imagem" e "Detalhe do servidor" */
+.conta-onde > summary { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--ta-raio-6); color: var(--ta-cinza-700); font-weight: 500; cursor: pointer; list-style: none; }
+.conta-onde > summary::-webkit-details-marker { display: none; }
+.conta-onde > summary .k-icone { color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) ease; }
+.conta-onde[open] > summary .k-icone { transform: rotate(90deg); }
+.conta-onde__corpo { display: grid; gap: var(--k-espaco-3); margin-top: var(--k-espaco-3); padding: var(--k-espaco-4); border-radius: var(--ta-raio-12); background: var(--ta-cinza-50); }
+.conta-onde code, .conta-detalhe code { font-family: inherit; font-weight: 500; color: var(--ta-cinza-800); overflow-wrap: anywhere; }
+.conta-detalhe { margin-top: var(--k-espaco-1); font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); }
+.conta-detalhe > summary { width: max-content; cursor: pointer; }
+.conta-detalhe code { display: block; margin-top: var(--k-espaco-1); font-weight: 400; color: var(--ta-cinza-700); }
+
+/* Acesso ao sistema: quem e' (iniciais grandes, nome e os pares) */
+.conta-perfil { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-4) var(--k-espaco-5); padding: var(--k-espaco-5); border-top: 1px solid var(--ta-cinza-100); }
+.conta-perfil__iniciais { display: grid; place-items: center; flex: none; width: 64px; height: 64px; border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-redondo); background: var(--ta-marca-50); color: var(--ta-marca-forte); font-size: var(--ta-texto-20); line-height: 28px; font-weight: 600; }
+.conta-perfil__info { display: grid; gap: var(--k-espaco-3); flex: 1 1 240px; min-width: 0; }
+@media (min-width: 640px) { .conta-perfil { padding: var(--k-espaco-5) var(--k-espaco-6); } }
+
+/* a tabela dos acessos rola dentro do proprio cartao no celular, sem quebrar as datas */
+.conta-tabela { min-width: 600px; }
+.conta-tabela td { white-space: nowrap; }
+
+/* a janela da senha: os tres campos e o erro do servidor, um embaixo do outro */
+.conta-form-senha { display: grid; gap: var(--k-espaco-4); }
+
+@media (max-width: 639px) {
+  .conta-copiar { flex-wrap: wrap; }
+  .conta-codigo { flex: 1 1 100%; width: auto; max-width: none; }
+  .conta-copiar > .k-botao { flex: 1 1 auto; }
+  /* o botao do aviso quebra a linha em vez de vazar da borda (o kit nao limita a largura dele em .k-aviso__acoes) */
+  .conta-linha .k-aviso__acoes { min-width: 0; }
+  .conta-linha .k-aviso__acoes > .k-botao { max-width: 100%; height: auto; min-height: 36px; white-space: normal; text-align: left; }
+}

@@ -130,8 +130,9 @@ def eu(usuario: dict = Depends(usuario_atual)):
 
 @router.get("/acessos")
 def meus_acessos(usuario: dict = Depends(usuario_atual), conn: sqlite3.Connection = Depends(conexao)):
-    """#418: Minha conta mostra os ultimos acessos da propria pessoa (qualquer perfil); os de outra so' o admin ve."""
-    return seguranca.acessos(conn, usuario["id"])
+    """#418: Minha conta mostra os ultimos acessos da propria pessoa (qualquer perfil); os de outra so' o admin ve.
+    Decisao 7 do dono (03/12/2026): aqui so' o `local` (escritorio ou fora); o endereco completo fica na administracao."""
+    return [{k: v for k, v in a.items() if k != "origem"} for a in seguranca.acessos(conn, usuario["id"])]
 
 
 class SenhaIn(BaseModel):
@@ -144,6 +145,9 @@ def trocar_senha(dados: SenhaIn, request: Request, usuario: dict = Depends(exigi
     # A-05/B-10 (10/10/2026): qualquer perfil troca a propria senha; as outras sessoes caem, esta fica.
     try:
         auth.trocar_senha(conn, usuario["id"], dados.senha_atual, dados.senha_nova, request.cookies["sessao"])
+    except auth.ContaSuspensa as e:
+        # a tela decide pelo codigo, nunca pelo texto (decisao 6 do dono, 03/12/2026)
+        raise HTTPException(422, {"mensagem": str(e), "codigo": "conta_suspensa"}) from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"ok": True}

@@ -94,7 +94,8 @@ export type Rota =
 export type Busca = Record<string, string>;
 
 /** De onde se chegou a um detalhe (obra): o "← Medicoes" do topo volta para la', com os filtros. */
-export type Origem = { tela: Rota["tela"]; href: string };
+/** De onde se veio. `rotulo`: o titulo da pagina de origem, para o "Voltar para…" de Minha conta. */
+export type Origem = { tela: Rota["tela"]; href: string; rotulo?: string };
 type EstadoHistorico = { origem?: Origem };
 
 const ABAS: readonly AbaObra[] = ["medicoes", "prazos", "reajuste", "documentos", "contrato"];
@@ -338,7 +339,14 @@ export function ehDetalhe(r: Rota): boolean {
 
 /** A origem que um detalhe guarda: a tela de onde se veio; dentro do mesmo detalhe (trocar de aba), a
  *  que ele ja' tinha. Tela sem origem (raiz) ou navegacao pelo menu nao guardam nada. */
-export function origemPara(de: Rota, deHref: string, para: Rota, anterior: Origem | undefined): Origem | undefined {
+export function origemPara(de: Rota, deHref: string, para: Rota, anterior: Origem | undefined, deTitulo?: string): Origem | undefined {
+  // Minha conta (04/12/2026): chega-se dela de uma acao que envia e-mail (conectar a conta, cadastrar a assinatura) e o
+  // "Voltar para…" leva de volta, com o titulo da pagina; pelo menu do avatar (`menu`), nao ha' origem
+  if (para.tela === "conta") {
+    if (de.tela === "conta") return anterior;
+    if (de.tela === "raiz") return undefined;
+    return { tela: de.tela, href: deHref, ...(deTitulo ? { rotulo: deTitulo } : {}) };
+  }
   if (!ehDetalhe(para)) return undefined;
   if (ehDetalhe(de)) return anterior;
   if (de.tela === "raiz") return undefined;
@@ -424,8 +432,11 @@ export function ir(destino: Rota, opcoes: OpcoesIr = {}) {
   // Trocar de tela com formulario sujo pede confirmacao; filtro e secao da mesma tela nao.
   if (outroCaminho && !opcoes.forcar && !confirmarSaida()) return;
   const anterior = ((window.history.state ?? null) as EstadoHistorico | null)?.origem;
+  // para Minha conta, a origem guarda tambem a secao (o passo da medicao) e o titulo da pagina
+  const paraConta = destino.tela === "conta";
   const origem = opcoes.menu ? undefined
-    : origemPara(de, `${window.location.pathname}${window.location.search}`, destino, anterior);
+    : origemPara(de, `${window.location.pathname}${window.location.search}${paraConta ? window.location.hash : ""}`, destino, anterior,
+      paraConta ? document.title.replace(/ · grupolotufo$/, "") : undefined);
   window.history.pushState(origem ? { origem } : null, "", href);
   // Tela (ou aba) nova comeca do topo; com secao, quem rola e' o App (a secao so' existe depois dos dados).
   if (!opcoes.secao && outroCaminho) window.scrollTo({ top: 0, behavior: "instant" });

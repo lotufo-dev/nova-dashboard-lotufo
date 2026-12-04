@@ -68,6 +68,14 @@ const DESENHOS = {
   // Medicoes no kit (#925): a competencia e a janela de descartar da Nova medicao
   calendario: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>,
   lixo: <path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />,
+  // Minha conta (04/12/2026): os tracos do prototipo aprovado (a trava do servidor sem Microsoft 365, o botao do teste
+  // desligado, a imagem da assinatura, o "Voltar para…", o olho fechado da senha)
+  imagem: <path d="M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 6 M15.5 9.5h.01" />,
+  cadeado: <path d="M5 11h14v10H5z M8 11V7a4 4 0 018 0v4" />,
+  proibido: <path d="M12 22a10 10 0 100-20 10 10 0 000 20z M4.9 4.9l14.2 14.2" />,
+  voltar: <path d="M19 12H5 M11 18l-6-6 6-6" />,
+  "olho-fechado": <path d="M3 3l18 18 M10.6 5.1A10.7 10.7 0 0112 5c6.5 0 10 7 10 7a17 17 0 01-3.2 4.2 M6.6 6.6A17.5 17.5 0 002 12s3.5 7 10 7a9.8 9.8 0 005.4-1.6 M9.9 9.9a3 3 0 004.2 4.2" />,
+  xcirc: <path d="M12 22a10 10 0 100-20 10 10 0 000 20z M15 9l-6 6 M9 9l6 6" />,
   // os glifos do selo (vitrine do kit, bloco selos): bom, ruim (octogono), alerta (triangulo), info (meia-lua), acao (i-circ)
   "selo-bom": <path d="M5 12.5l4.5 4.5L19 7.5" />,
   "selo-ruim": <><path d="M8.5 3h7L21 8.5v7L15.5 21h-7L3 15.5v-7z" /><path d="M12 8v5M12 15.8v.2" /></>,
@@ -85,6 +93,21 @@ export function IconeKit({ nome, className }: { nome: NomeIconeKit; className?: 
 /** O girador do kit (.k-girador), no lugar do icone enquanto a acao roda. */
 export function Girador({ className }: { className?: string }) {
   return <svg className={`k-icone k-girador${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>;
+}
+
+/** O logo da Microsoft, nas cores da marca (nao e' traco: nao herda a cor do texto), dentro do .k-lista__icone, como no
+ *  cartao de servico do kit. Minha conta, linha "Conta Microsoft". Decorativo. */
+export function LogoMicrosoft() {
+  return (
+    <span className="k-lista__icone" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 16 16">
+        <g stroke="none">
+          <rect width="7.5" height="7.5" fill="#f25022" /><rect x="8.5" width="7.5" height="7.5" fill="#7fba00" />
+          <rect y="8.5" width="7.5" height="7.5" fill="#00a4ef" /><rect x="8.5" y="8.5" width="7.5" height="7.5" fill="#ffb900" />
+        </g>
+      </svg>
+    </span>
+  );
 }
 
 /** A marca da Lotufo (.k-marca), o desenho real, no menu e no Entrar (no painel escuro, com .k-marca--clara.k-marca--grande). */

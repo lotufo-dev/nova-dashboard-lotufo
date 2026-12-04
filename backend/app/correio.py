@@ -27,7 +27,7 @@ import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
-from app import arquivos, auditoria, db, graph, instalacao
+from app import arquivos, auditoria, db, falhas_envio, graph, instalacao
 
 log = logging.getLogger("app.correio")
 
@@ -114,11 +114,16 @@ def redirecionamento() -> str | None:
 def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list[str],
                     copia: list[str], assunto: str, mensagem_id: str | None,
                     anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
-                    redirecionado_para: str | None = None, conversa_id: str | None = None) -> int:
+                    redirecionado_para: str | None = None, conversa_id: str | None = None,
+                    falha_chave: str | None = None) -> int:
     """`conversa_id` (issue #644): a conversa do e-mail no Outlook de quem enviou; e' por ela, e so' por ela, que as
-    respostas sao lidas depois."""
+    respostas sao lidas depois. Na mesma transacao (docs/adr/0029): a conta que enviou nao esta' mais recusada pela
+    Microsoft, e a falha aberta do mesmo objeto (`falha_chave`) fecha."""
     cco = list(cco or [])
     with db.mutacao(conn):
+        conn.execute("DELETE FROM conta_microsoft_recusas WHERE usuario_id=?", (usuario_id,))
+        if falha_chave:
+            falhas_envio.resolver(conn, tipo, falha_chave)
         cur = conn.execute(
             "INSERT INTO envios (tipo, usuario_id, remetente, para, copia, cco, assunto, mensagem_id, conversa_id) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -174,7 +179,7 @@ def contas_do_usuario(conn, email_login: str) -> set[str]:
 
 
 def _http(metodo: str, url: str, corpo: bytes | None = None, headers: dict | None = None,
-          bearer: str | None = None) -> dict:
+          bearer: str | None = None, timeout: int = graph.TIMEOUT) -> dict:
     """Uma requisicao. O bearer so' vai ao host do Graph; a URL de upload ja' e' autenticada."""
     if bearer is not None and not url.startswith(graph.GRAPH + "/"):
         raise graph.ErroGraph("URL fora do Microsoft Graph recusada")
@@ -186,7 +191,7 @@ def _http(metodo: str, url: str, corpo: bytes | None = None, headers: dict | Non
     req = urllib.request.Request(url, data=corpo, headers=h, method=metodo)
     try:
         # Sem seguir redirect: o urllib repetiria o Authorization no destino do 3xx.
-        with graph._SEM_REDIRECT.open(req, timeout=graph.TIMEOUT) as r:
+        with graph._SEM_REDIRECT.open(req, timeout=timeout) as r:
             bruto = r.read()
     except urllib.error.HTTPError as e:
         raise graph.ErroGraph(f"Graph respondeu HTTP {e.code} ao enviar o e-mail", status=e.code) from None
@@ -229,8 +234,10 @@ def consulta_da_conversa(conversa_id: str | None) -> str:
 class ClienteCorreio:
     conversa_do_ultimo_envio: str | None = None
 
-    def __init__(self, token: graph.Token):
+    def __init__(self, token: graph.Token, timeout: int | None = None):
         self.token = token
+        # o teto de cada pedido ao Graph; None = o padrao (`graph.TIMEOUT`). A conferencia de Minha conta usa um curto.
+        self.timeout = timeout
 
     def mensagens_da_conversa(self, conversa_id: str) -> list[dict]:
         """As mensagens da conversa de um envio, menos os rascunhos. O que o Graph devolver com outra conversa e'
@@ -259,8 +266,9 @@ class ClienteCorreio:
 
     def _json(self, metodo: str, caminho: str, corpo: dict | None = None, headers: dict | None = None) -> dict:
         dados = None if corpo is None else json.dumps(corpo).encode("utf-8")
+        extra = {"timeout": self.timeout} if self.timeout else {}
         return _http(metodo, graph.GRAPH + caminho, dados, {"Content-Type": "application/json", **(headers or {})},
-                     bearer=self.token.acesso())
+                     bearer=self.token.acesso(), **extra)
 
     def remetente(self) -> str:
         eu = self._json("GET", "/me")
@@ -378,14 +386,77 @@ def cliente(usuario_id: int, email_usuario: str = ""):
     return ClienteCorreio(graph.Token(cfg["tenant"], cfg["client_id"], arquivo_token(usuario_id), ESCOPOS))
 
 
+def _falhou(conn, usuario: dict, tipo: str, assunto: str, falha: dict | None, erro: graph.ErroGraph) -> None:
+    """O Graph recusou antes de enviar (o e-mail com certeza nao saiu; docs/adr/0029). A recusa do token marca a conta
+    ("Precisa reconectar"); o objeto (`falha`) fica registrado quando a causa e' essa recusa ou quando quem chama pede
+    toda falha (`toda_falha`: o envio automatico, que ninguem ve na hora). Nada aqui encobre o erro original: falha
+    ao registrar so' vai ao log."""
+    recusado = isinstance(erro, graph.TokenRecusado)
+    try:
+        if recusado:
+            falhas_envio.marcar_recusa(conn, usuario["id"], arquivo_token(usuario["id"]))
+        if falha and (recusado or falha.get("toda_falha")):
+            falhas_envio.registrar(conn, usuario["id"], tipo, falha["chave"], assunto,
+                                   "reconectar" if recusado else "erro", str(erro), falha.get("contrato_id"),
+                                   falha.get("medicao_id"), falha.get("objeto_id"))
+    except Exception:
+        log.exception("falha de envio nao registrada (%s, %s)", tipo, (falha or {}).get("chave"))
+
+
+# Teto de cada pedido da conferencia ao abrir Minha conta (o token e o /me): sem resposta nesse tempo, "Nao conferida".
+TETO_CONFERIR = 6
+
+
+def conferir_conta(conn, usuario: dict) -> dict:
+    """Pergunta a' Microsoft, agora, se ela ainda aceita a conexao salva da pessoa (Minha conta, decisao 1 do dono em
+    03/12/2026). So' quando a pessoa abre Minha conta, nunca a cada abertura da moldura. `{resultado, conta}`:
+    `ok` (com a conta que envia), `reconectar` (a Microsoft recusou o token: a recusa fica gravada, com a data, para o
+    avatar, o sino e a Inicio), `sem_resposta` (sem resposta no teto ou erro do servidor: nada se afirma sobre a
+    conta), `nao_conectada` ou `indisponivel` (o servidor sem Microsoft 365). O simulador responde `ok` com o e-mail
+    de entrada. Nao le nem devolve token."""
+    cfg = configuracao()
+    if cfg["simulador"]:
+        return {"resultado": "ok", "conta": cliente(usuario["id"], usuario.get("email", "")).remetente()}
+    if not (cfg["client_id"] and cfg["tokens_dir"]):
+        return {"resultado": "indisponivel", "conta": None}
+    if not conectado(usuario["id"]):
+        return {"resultado": "nao_conectada", "conta": None}
+    token = graph.Token(cfg["tenant"], cfg["client_id"], arquivo_token(usuario["id"]), ESCOPOS, timeout=TETO_CONFERIR)
+    try:
+        conta = ClienteCorreio(token, timeout=TETO_CONFERIR).remetente()
+    except graph.TokenRecusado:
+        falhas_envio.marcar_recusa(conn, usuario["id"], arquivo_token(usuario["id"]))
+        return {"resultado": "reconectar", "conta": None}
+    except (graph.ErroGraph, ValueError):        # rede, servidor ou resposta que nao se le
+        return {"resultado": "sem_resposta", "conta": None}
+    falhas_envio.limpar_recusa(conn, usuario["id"])
+    return {"resultado": "ok", "conta": conta or None}
+
+
 def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
-                       corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str] | None = None) -> int:
+                       corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
+                       falha: dict | None = None) -> int:
     """Envia e SO' ENTAO registra: falha de envio nao deixa rastro de envio. Com assinatura cadastrada, ela vai
     no fim do corpo como imagem (anexo embutido, como o Outlook faz). Instalacao nao autorizada (issue #417): recusa
-    antes de tudo, inclusive no envio que nao passa pela reserva (teste de envio, cobranca de certidoes)."""
+    antes de tudo, inclusive no envio que nao passa pela reserva (teste de envio, cobranca de certidoes).
+
+    `falha` (docs/adr/0029): o objeto do envio, `{chave, contrato_id?, medicao_id?, objeto_id?, toda_falha?}`. Se o
+    Graph recusar antes de enviar, a falha fica em `envios_falhos` (o sino e Minha conta a mostram); se sair, a falha
+    aberta do mesmo objeto fecha na transacao do registro."""
     instalacao.exigir_envio()
     cco = list(cco or [])
     destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
+    try:
+        return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco, destino_teste,
+                                   (falha or {}).get("chave"))
+    except graph.ErroGraph as e:
+        _falhou(conn, usuario, tipo, assunto, falha, e)
+        raise
+
+
+def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
+                        corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str], destino_teste: str | None,
+                        falha_chave: str | None) -> int:
     c = cliente(usuario["id"], usuario.get("email", ""))
     remetente = c.remetente()
     # Quem envia nao vai em copia de si mesmo: compara com a conta do Outlook, nao com o login (09/10/2026).
@@ -416,7 +487,8 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
             time.sleep(1)
         try:
             return registrar_envio(conn, usuario["id"], tipo, remetente, para, copia, assunto, mensagem_id, anexos,
-                                   cco=cco, redirecionado_para=destino_teste, conversa_id=conversa_id)
+                                   cco=cco, redirecionado_para=destino_teste, conversa_id=conversa_id,
+                                   falha_chave=falha_chave)
         except Exception as e:
             erro = e
             if not db.eh_lock(e):

@@ -28,14 +28,14 @@ describe("navegação por perfil", () => {
       ["Obras", ["Obras"]],
       ["Licitações", ["Triagem", "Favoritas", "Todas", "Resultados", "Fontes"]],
       ["Documentos", ["Certidões", "Regularidade mensal", "Garantias"]],
-      ["Sistema", ["Âncoras DocuSign", "Minha conta"]],
+      ["Sistema", ["Âncoras DocuSign"]],
     ]);
-    // a página fica em uma área só; Medições, Financeiro, SIGA e Administração (refeitas, com o caminho no cabeçalho
+    // a página fica em uma área só; Medições, Financeiro, SIGA, Administração e Minha conta (refeitas, com o caminho no cabeçalho
     // delas) e os Avisos (a área "Prazos e avisos" não existe no menu da moldura) em nenhuma
     const todas = AREAS.flatMap(a => a.paginas);
     expect(new Set(todas).size).toBe(todas.length);
     expect((Object.keys(ROTULO) as ItemMenu[]).filter(i => !todas.includes(i)).sort())
-      .toEqual(["admin", "avisos", "financeiro", "medicoes", "siga"]);
+      .toEqual(["admin", "avisos", "conta", "financeiro", "medicoes", "siga"]);
   });
 
   it("cada perfil abre o recorte dele", () => {
@@ -188,7 +188,6 @@ describe("o caminho de cada rota (#814)", () => {
   it("página do menu: a área e a página; a área leva à primeira página dela", () => {
     expect(rotulos(de({ tela: "inicio" }))).toEqual(["Painel", "Início"]);
     expect(rotulos(de({ tela: "ancoras-docusign" }))).toEqual(["Sistema", "Âncoras DocuSign"]);
-    expect(rotulos(de({ tela: "conta" }))).toEqual(["Sistema", "Minha conta"]);
     expect(rotulos(de({ tela: "documentos" }))).toEqual(["Documentos", "Certidões"]);
     expect(rotulos(de({ tela: "documentos", pagina: "garantias" }))).toEqual(["Documentos", "Garantias"]);
     expect(enderecos(de({ tela: "documentos", pagina: "garantias" }))).toEqual(["/documentos", "/documentos/garantias"]);
@@ -205,16 +204,15 @@ describe("o caminho de cada rota (#814)", () => {
   });
 
   it("as páginas refeitas no kit trazem o caminho no cabeçalho delas: aqui saem só com o próprio nome", () => {
-    // Medições, Financeiro, SIGA, o processo, a Administração e a medição: nenhuma desenha o `Caminho`
+    // Medições, Financeiro, SIGA, o processo, a Administração, a medição e Minha conta: nenhuma desenha o `Caminho`
     const refeitas: Rota[] = [{ tela: "medicoes", aba: "mes" }, { tela: "financeiro", aba: "fechamento" }, { tela: "siga" },
-      { tela: "siga-processo", id: 21 }, { tela: "admin", aba: "usuarios" }, { tela: "medicao", obra: 7, id: 9 }, { tela: "nova-medicao", obra: 7 }];
+      { tela: "siga-processo", id: 21 }, { tela: "admin", aba: "usuarios" }, { tela: "medicao", obra: 7, id: 9 }, { tela: "nova-medicao", obra: 7 },
+      { tela: "conta" }];
     for (const r of refeitas) expect(rotulos(de(r)), caminhoDe(r)).toEqual([tituloDe(r.tela)]);
   });
 
   it("a área leva à primeira página que o perfil tem nela; quando essa página é a própria, a área é só texto", () => {
-    expect(enderecos(de({ tela: "conta" }, "admin"))).toEqual(["/ancoras-docusign", "/conta"]);
     // 19/11/2026: o trecho que levaria à própria página não é link
-    expect(enderecos(de({ tela: "conta" }, "diretoria"))).toEqual([null, "/conta"]);
     expect(enderecos(de({ tela: "inicio" }))).toEqual([null, "/inicio"]);
     expect(enderecos(de({ tela: "ancoras-docusign" }, "engenharia"))).toEqual([null, "/ancoras-docusign"]);
   });

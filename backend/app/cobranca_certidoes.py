@@ -71,10 +71,19 @@ def _config(conn) -> dict | None:
 
 
 def _usuario(conn, logins: list[str]) -> dict | None:
+    if not logins:
+        return None
     marcas = ",".join("?" * len(logins))
     r = conn.execute(f"SELECT id, email FROM usuarios WHERE ativo=1 AND lower(email) IN ({marcas}) ORDER BY id LIMIT 1",
-                     logins).fetchone()
+                     [str(x).lower() for x in logins]).fetchone()
     return {"id": r["id"], "email": r["email"]} if r else None
+
+
+def remetente(conn) -> dict | None:
+    """Quem envia a cobranca: o primeiro usuario ativo com um dos logins de `enviada_por` do cadastro. Minha conta usa
+    para a nota "Esta conta tambem envia a cobranca automatica de certidoes" (decisao 3 do dono, 03/12/2026)."""
+    config = _config(conn)
+    return _usuario(conn, (config or {}).get("enviada_por") or [])
 
 
 def _motivo(dia: datetime.date) -> str:
@@ -106,14 +115,17 @@ def _enviar(conn, motivo: str, assunto: str, corpo: str, itens: list[dict]) -> b
     if config is None:
         log.warning("cobranca de certidoes sem destinatario no cadastro (geral.yaml): %s", assunto)
         return False
-    usuario = _usuario(conn, config["enviada_por"])
+    usuario = remetente(conn)
     if usuario is None:
         log.warning("cobranca de certidoes sem usuario ativo com o login do cadastro: %s", assunto)
         return False
     if not _reservar(conn, motivo, itens):
         return False
     try:
-        correio.enviar_e_registrar(conn, usuario, "cobranca_certidoes", config["para"], [], assunto, corpo, [])
+        # a falha (qualquer uma: ninguem ve este envio na hora) fica registrada por dia, para o sino e Minha conta
+        # (docs/adr/0029); a rodada que sair depois fecha as que ficaram
+        correio.enviar_e_registrar(conn, usuario, "cobranca_certidoes", config["para"], [], assunto, corpo, [],
+                                   falha={"chave": motivo, "toda_falha": True})
     except correio.EnvioNaoRegistrado as e:
         # O e-mail saiu (ou pode ter saido) sem registro: a reserva fica, para o dia nao ganhar um segundo e-mail.
         log.error("cobranca de certidoes sem registro do envio, nao sera repetida hoje (%s): %s", assunto, e)

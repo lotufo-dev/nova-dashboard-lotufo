@@ -12,8 +12,10 @@ a cadeia da auditoria; o que falhar vira item `critico` do bloco.
 """
 import datetime
 import hashlib
+import ipaddress
 import json
 import logging
+import os
 import threading
 import time
 
@@ -90,6 +92,39 @@ def resumir_navegador(user_agent: str | None) -> str | None:
     return f"{nome} no {sistema}" if sistema else nome
 
 
+def redes_do_escritorio(conn) -> list:
+    """As faixas de endereco do escritorio (Minha conta, decisao 7 do dono em 03/12/2026): a variavel
+    `DASH_REDE_ESCRITORIO` (faixas separadas por virgula, ex.: "10.1.0.0/16, 10.2.0.0/16") e a chave `rede_escritorio`
+    do geral.yaml do cadastro privado. Nunca no repositorio: o `cadastro-exemplo/` traz uma faixa ficticia. Faixa que
+    nao se le e' ignorada (a coluna mostra "Fora do escritorio" para ela, nunca um erro)."""
+    textos = [t for t in (os.environ.get("DASH_REDE_ESCRITORIO") or "").split(",") if t.strip()]
+    r = conn.execute("SELECT valor FROM cadastro_geral WHERE chave='rede_escritorio'").fetchone()
+    if r:
+        try:
+            v = json.loads(r["valor"])
+        except ValueError:
+            v = []
+        textos += [str(x) for x in (v if isinstance(v, list) else [])]
+    redes = []
+    for t in textos:
+        try:
+            redes.append(ipaddress.ip_network(t.strip(), strict=False))
+        except ValueError:
+            log.warning("faixa de rede do escritorio ignorada: %r", t)
+    return redes
+
+
+def local_do_endereco(redes: list, origem: str | None) -> str | None:
+    """"escritorio" ou "fora" (a coluna Local de Minha conta); None sem origem registrada (o "—")."""
+    if not origem:
+        return None
+    try:
+        ip = ipaddress.ip_address(origem.strip())
+    except ValueError:
+        return "fora"
+    return "escritorio" if any(ip.version == r.version and ip in r for r in redes) else "fora"
+
+
 def acessos(conn, usuario_id: int, limite: int = ACESSOS_NA_TELA) -> list[dict]:
     """Os `limite` acessos mais recentes da pessoa, do mais novo ao mais antigo: os logins certos dela e as tentativas
     recusadas com o e-mail dela. A tentativa recusada nao tem usuario no evento (o login nao revela se a conta existe),
@@ -109,10 +144,14 @@ def acessos(conn, usuario_id: int, limite: int = ACESSOS_NA_TELA) -> list[dict]:
         f"(acao='auth.login_falha' AND json_extract(depois, '$.email')=? AND {depois_da_conta}) ORDER BY id DESC LIMIT ?",
         (usuario_id, u["email"], fronteira, limite)).fetchall()
     out = []
+    redes = redes_do_escritorio(conn)
     for r in linhas:
         d = json.loads(r["depois"]) if r["depois"] else {}
+        # `local` (decisao 7 do dono): Minha conta mostra so' Escritorio ou Fora do escritorio; o endereco completo
+        # (`origem`) continua para a administracao
         out.append({"data": tempo.iso_utc(r["criado_em"]), "sucesso": r["acao"] == "auth.login",
-                    "origem": d.get("origem"), "navegador": resumir_navegador(d.get("navegador"))})
+                    "origem": d.get("origem"), "navegador": resumir_navegador(d.get("navegador")),
+                    "local": local_do_endereco(redes, d.get("origem"))})
     return out
 
 

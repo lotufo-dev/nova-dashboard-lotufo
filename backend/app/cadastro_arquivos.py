@@ -6,6 +6,7 @@ acumulados (um cadastro com tres problemas mostra os tres) e levantados de uma v
 """
 import datetime
 import hashlib
+import ipaddress
 import json
 import math
 import re
@@ -1346,6 +1347,21 @@ def _geral(raiz: Path, erros: list[str]) -> dict | None:
             erros.append(f"geral.yaml: responsavel_tecnico.email: e-mail inválido: {email!r}")
         if nome and (not email or _EMAIL.match(email)):
             out["responsavel_tecnico"] = {"nome": nome, "email": email or None}
+    # Minha conta (decisao 7 do dono, 03/12/2026): as faixas de endereco do escritorio, para a coluna Local dos ultimos
+    # acessos ("Escritorio" ou "Fora do escritorio"). Opcional; o valor real so' no cadastro privado.
+    rede = g.get("rede_escritorio")
+    if rede is not None:
+        faixas = [str(x).strip() for x in rede] if isinstance(rede, list) else []
+        validas = []
+        for f in faixas:
+            try:
+                validas.append(str(ipaddress.ip_network(f, strict=False)))
+            except ValueError:
+                erros.append(f"geral.yaml: rede_escritorio: faixa inválida: {f!r}")
+        if not faixas:
+            erros.append("geral.yaml: rede_escritorio: use uma lista de faixas (ex.: 10.1.0.0/16)")
+        elif len(validas) == len(faixas):
+            out["rede_escritorio"] = validas
     return out
 
 

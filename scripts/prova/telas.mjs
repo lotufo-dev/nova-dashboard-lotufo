@@ -132,6 +132,10 @@ const docAba = (rotulo) => `#doc-painel section[aria-label="${rotulo}"]:not([ari
 const DOC_CERTIDOES = docAba("Certidões");
 const DOC_REGULARIDADE = docAba("Regularidade mensal");
 const DOC_GARANTIAS = docAba("Garantias");
+// Minha conta: a conta Microsoft simulada (o servidor de prova nao tem Microsoft 365)
+const CONTA_CONECTADA = { configurado: true, conectado: true, assinatura: true, login: { estado: "nenhum", user_code: null, verification_uri: null } };
+const CONTA_RECUSADA = { ...CONTA_CONECTADA, remetente_cobranca: true,
+  recusa: { recusada_em: "2026-11-28T06:00:00-04:00", nao_enviados: 37, cobrancas: 34 } };
 // issue #803: a obra com a execucao em dia e o necessario por mes; `noRitmo` poe o ritmo acima dele
 const comNecessario = noRitmo => [
   { caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoEmDia },
@@ -497,8 +501,25 @@ export const TELAS = [
   { rota: "admin", id: "admin-erro", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/admin\/monitoramento$/) },
 
-  // ---- Minha conta
-  { rota: "conta", id: "conta", caminho: "/conta", perfis: TODOS, espera: ".conta-eu" },
+  // ---- Minha conta no kit (04/12/2026, prototipo conta/final-kit; docs/adr/0029): os dois cartoes; a conta Microsoft
+  // conectada e conferida, recusada (Precisa reconectar, com o que nao saiu), nao conectada e aguardando o codigo
+  // (simuladas: o servidor de prova nao tem Microsoft 365); a janela da senha; os ultimos acessos
+  { rota: "conta", id: "conta", caminho: "/conta", perfis: TODOS, espera: '#conteudo section[aria-labelledby="t-acesso"] .conta-perfil' },
+  { rota: "conta", id: "conta-conectada", caminho: "/conta", perfis: OPERA, espera: "#conta-microsoft .k-selo--bom",
+    simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_CONECTADA },
+      { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_CONECTADA, conferencia: "ok", conta: "pessoa@exemplo.com.br" } }] },
+  { rota: "conta", id: "conta-reconectar", caminho: "/conta", perfis: OPERA, espera: "#conta-microsoft .k-selo--ruim",
+    simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_RECUSADA },
+      { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_RECUSADA, conferencia: "reconectar", conta: null } }] },
+  { rota: "conta", id: "conta-nao-conectada", caminho: "/conta", perfis: OPERA, espera: "#conta-microsoft .k-selo--alerta",
+    simular: [{ caminho: /^\/api\/correio\/status$/, corpo: { ...CONTA_CONECTADA, conectado: false, assinatura: false } }] },
+  { rota: "conta", id: "conta-codigo", caminho: "/conta", perfis: OPERA, espera: '#conta-microsoft [aria-label="Conectar por código"]',
+    simular: [{ caminho: /^\/api\/correio\/status$/, corpo: { ...CONTA_CONECTADA, conectado: false,
+      login: { estado: "aguardando", user_code: "ABCD-1234", verification_uri: "https://microsoft.com/devicelogin" } } }] },
+  { rota: "conta", id: "conta-senha", caminho: "/conta", perfis: TODOS, antes: "#btn-trocar-senha", espera: "dialog.k-janela[open] #form-senha",
+    passos: [{ clicar: "#btn-trocar-senha" }] },
+  { rota: "conta", id: "conta-acessos", caminho: "/conta", perfis: TODOS, antes: "#btn-acessos", espera: "#corpo-acessos:not([hidden]) :is(table, .k-vazio)",
+    passos: [{ clicar: "#btn-acessos" }] },
 
   // ---- Menu em areas, caminho no alto e as rotas das paginas novas (#814)
   // Financeiro (docs/adr/0023), aba Em aberto, do prototipo aprovado: a do cadastro de exemplo; com notas (o simulado
