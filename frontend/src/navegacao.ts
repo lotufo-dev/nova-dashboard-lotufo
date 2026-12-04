@@ -37,7 +37,8 @@ export const AREAS: readonly Area[] = [
   { id: "obras", rotulo: "Obras", paginas: ["obras"] },
   { id: "financeiro", rotulo: "Financeiro", paginas: ["fechamento", "a-receber"] },
   { id: "prazos", rotulo: "Prazos e avisos", paginas: ["avisos"] },
-  { id: "orgaos", rotulo: "Órgãos", paginas: ["siga"] },
+  // a area do SIGA no caminho e' "Operação", o grupo do menu da moldura (04/12/2026, telas aprovadas: "Operação › SIGA")
+  { id: "orgaos", rotulo: "Operação", paginas: ["siga"] },
   // Licitacoes (#908): depois de Orgaos e antes de Documentos; a Triagem e' a pagina padrao da area ("/licitacoes")
   { id: "licitacoes", rotulo: "Licitações", paginas: ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"] },
   { id: "documentos", rotulo: "Documentos", paginas: ["certidoes", "regularidade", "garantias"] },
@@ -131,6 +132,7 @@ export function itemDe(r: Rota, perfil?: string): ItemMenu | null {
     case "documentos-empresa": return PAGINA_DOCUMENTOS[PAGINA_DA_ABA_DA_EMPRESA[r.aba ?? "certidoes"]];
     case "medicao": case "nova-medicao": return perfil !== undefined && !temPagina(perfil, "medicoes") ? "obras" : "medicoes";
     case "notas-envio": return "medicoes";
+    case "siga-processo": return "siga";
     default: return r.tela;
   }
 }
@@ -151,6 +153,7 @@ export function tituloDe(tela: Rota["tela"]): string {
     case "nova-medicao": return "Nova medição";
     case "notas-envio": return "Enviar a nota";
     case "contratante": return "Obras";
+    case "siga-processo": return "Processo";
     default: return ROTULO[tela];
   }
 }
@@ -261,6 +264,8 @@ export function trechosDe(r: Rota, opcoes: { perfil?: string; permissoes?: reado
   }
   if (r.tela === "notas-envio") return [...inicio, pagina, { rotulo: tituloDe("notas-envio"), para: r, titulo: true }];
   if (r.tela === "documentos-empresa") return [...inicio, pagina, { rotulo: nomes.empresa ?? "Empresa", para: r, titulo: true }];
+  // a pagina do processo (04/12/2026): "Operação › SIGA › <processo>"; o trecho SIGA volta para a lista
+  if (r.tela === "siga-processo") return [...inicio, pagina, { rotulo: nomes.processo ?? "Processo", para: r, titulo: true }];
   if (r.tela === "siga" && /^\d+$/.test(busca.processo ?? "")) {
     const { processo: _processo, ...resto } = busca;
     return [...inicio, { ...pagina, busca: resto }, { rotulo: nomes.processo ?? "Processo", para: r, busca, titulo: true }];
