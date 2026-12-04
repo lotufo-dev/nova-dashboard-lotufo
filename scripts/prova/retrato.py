@@ -79,6 +79,7 @@ ROTAS = (
     "/api/espelhos/{espelho}",
     "/api/espelhos/{espelho}/envio",
     "/api/diretoria",
+    "/api/diretoria/qdop",              # 04/12/2026: o QDOP na janela da lista de Obras (o mesmo do .xlsx)
     "/api/fechamento",
     "/api/a-receber",
     "/api/resumo-medicoes",

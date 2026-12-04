@@ -25,7 +25,9 @@ def antes_da_057(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "MIGRATIONS_DIR", pasta)
     c = db.get_conn()
     db.migrate(c)
-    monkeypatch.setattr(db, "MIGRATIONS_DIR", original)
+    # dai' em diante a pasta tem so' ate' a 057: o teste confere a 057, sem as migracoes que vieram depois dela (a 106
+    # tambem acrescenta colunas em `pleitos`), como o da 042
+    shutil.copy(original / MIGRACAO, pasta / MIGRACAO)
     yield c
     c.close()
 

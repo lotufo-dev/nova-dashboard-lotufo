@@ -287,8 +287,9 @@ def test_nota_desconsiderada_some_das_rotas_sem_marca_e_aparece_so_na_auditoria(
                                             "/api/rm/reconciliacao")}
         assert all(v.status_code == 200 for v in rotas.values()), {r: v.status_code for r, v in rotas.items()}
         j = {r: v.json() for r, v in rotas.items()}
-        a_receber = sum(o["posicao"]["a_receber_centavos"] or 0 for o in j["/api/contratos"])
-        # 30/11/2026: o a receber saiu da Inicio; a conta segue na lista de Obras (o primeiro numero)
+        a_receber = sum(o["posicao"]["em_aberto_centavos"] or 0 for o in j["/api/contratos"])
+        # 04/12/2026: a lista de Obras mostra o Em aberto do Financeiro (docs/adr/0023), em que a nota sem medicao fica
+        # a' parte, fora da obra: o primeiro numero nao muda; a nota some do Fechamento e da reconciliacao
         numeros = (a_receber, j["/api/fechamento"]["notas_sem_medicao"]["em_aberto_centavos"],
                    sorted(n["numero"] for n in j["/api/rm/reconciliacao"]["nfs_sem_medicao"]),
                    j["/api/rm/reconciliacao"]["totais"]["nfs_sem_medicao"], j["/api/inicio"]["avisos"])
@@ -298,7 +299,7 @@ def test_nota_desconsiderada_some_das_rotas_sem_marca_e_aparece_so_na_auditoria(
     correcao_medicoes.executar(c, 1, [{"operacao": "desconsiderar_nf", "nf": 961, "motivo": "cancelada na prefeitura",
                                        "fonte": "comprovante da prefeitura"}], ensaio=False)
     depois, texto = retrato()
-    assert depois[0] == antes[0] - 930_001 and depois[1] == antes[1] - 1_000_001
+    assert depois[0] == antes[0] and depois[1] == antes[1] - 1_000_001
     assert depois[2] == ["962"] and depois[3] == antes[3] - 1 and depois[4] == antes[4]
     # nenhuma resposta traz a marca, o motivo ou a fonte (a coluna vem nula nas outras notas da reconciliacao)
     assert '"desconsiderada_em": "' not in texto and "desconsiderada_em" not in texto.replace('"desconsiderada_em": null', "")
@@ -353,19 +354,20 @@ def test_tipo_extra_do_cadastro_muda_o_a_receber_e_o_faturado_so_da_obra_que_o_d
 
     def retrato():
         soltas = client.get("/api/fechamento").json()["notas_sem_medicao"]
-        obras = {o["id"]: o["posicao"]["a_receber_centavos"] for o in client.get("/api/contratos").json()
+        obras = {o["id"]: o["posicao"]["em_aberto_centavos"] for o in client.get("/api/contratos").json()
                  if o["id"] in (propria, consorcio)}          # a Obra Encerrada do exemplo nao entra nesta conta
         cheio = {cid: client.get(f"/api/contratos/{cid}/cabecalho").json()["a_receber_centavos"] for cid in (propria, consorcio)}
-        # 30/11/2026: o a receber saiu da Inicio; o total e' o da lista de Obras
+        # 04/12/2026: a lista de Obras mostra o Em aberto do Financeiro (docs/adr/0023): a nota sem medicao fica a'
+        # parte, fora da obra, e so' o Fechamento (e o cabecalho, no valor cheio) a contam
         return {"total": sum(obras.values()),
                 "sem_medicao": {x["contrato_id"]: x["valor_centavos"] for x in soltas["em_aberto"]},
                 "sem_medicao_total": soltas["em_aberto_centavos"], "obras": obras, "cheio": cheio}
-    assert retrato() == {"total": 40_001, "sem_medicao": {propria: 40_001}, "sem_medicao_total": 40_001,
-                         "obras": {propria: 40_001, consorcio: 0}, "cheio": {propria: 40_001, consorcio: 0}}
+    assert retrato() == {"total": 0, "sem_medicao": {propria: 40_001}, "sem_medicao_total": 40_001,
+                         "obras": {propria: 0, consorcio: 0}, "cheio": {propria: 40_001, consorcio: 0}}
     rel = cadastro_aplicar.aplicar(c, 1, com_a_chave)
     assert rel["contratos"]["alterados"] == ["Obra Consórcio (tipos de cobrança extras do RM: nenhum → 2.2.03)"]
     c.close()
     # 310.001 x 50% = 155.000,5 -> 155.001 (a receber, na cota); 333.333 x 50% = 166.666,5 -> 166.667 (o bruto)
-    assert retrato() == {"total": 40_001 + 155_001, "sem_medicao": {propria: 40_001, consorcio: 166_667},
-                         "sem_medicao_total": 40_001 + 166_667, "obras": {propria: 40_001, consorcio: 155_001},
+    assert retrato() == {"total": 0, "sem_medicao": {propria: 40_001, consorcio: 166_667},
+                         "sem_medicao_total": 40_001 + 166_667, "obras": {propria: 0, consorcio: 0},
                          "cheio": {propria: 40_001, consorcio: 310_001}}
