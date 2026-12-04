@@ -45,17 +45,19 @@ it("em http (sem navigator.clipboard) copia pelo caminho antigo, dentro do cliqu
 it("sem cópia possível, o alerta diz o número para digitar e fica até a pessoa fechar", async () => {
   vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
   Object.defineProperty(document, "execCommand", { value: () => false, configurable: true });
-  emitir();
-  fireEvent.click(screen.getByRole("link", { name: /Emitir FGTS/ }));
-  const toast = await screen.findByRole("alert");
-  expect(toast.className).toBe("k-toast k-toast--alerta");
-  expect(toast.textContent).toContain("Não foi possível copiar o CNPJ");
-  expect(toast.textContent).toContain("Construtora Alfa Ltda · 31.200.101/0001-30. Digite o número no site do emissor.");
+  // o relogio falso desde antes do clique: o tempo da mensagem nasce nele (senao o teste passaria sem o `permanente`)
   vi.useFakeTimers();
   try {
+    emitir();
+    fireEvent.click(screen.getByRole("link", { name: /Emitir FGTS/ }));
+    await act(async () => {});      // a copia e' assincrona: a mensagem entra depois dela
+    const toast = screen.getByRole("alert");
+    expect(toast.className).toBe("k-toast k-toast--alerta");
+    expect(toast.textContent).toContain("Não foi possível copiar o CNPJ");
+    expect(toast.textContent).toContain("Construtora Alfa Ltda · 31.200.101/0001-30. Digite o número no site do emissor.");
     for (let i = 0; i < 30; i++) act(() => { vi.advanceTimersByTime(1000); });
     expect(screen.getByRole("alert")).toBe(toast);
+    fireEvent.click(screen.getByRole("button", { name: "Fechar a mensagem" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   } finally { vi.useRealTimers(); }
-  fireEvent.click(screen.getByRole("button", { name: "Fechar a mensagem" }));
-  expect(screen.queryByRole("alert")).toBeNull();
 });
