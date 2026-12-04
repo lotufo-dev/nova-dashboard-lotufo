@@ -1,13 +1,13 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
 import { api, mensagemDeErro } from "./api";
 import {
-  acoesPorArea, agruparSequencias, diaHora, objetoDaCorrecaoDeNota, rotaDoObjeto, rotuloAcao, rotuloObjeto,
+  acoesPorArea, agruparSequencias, diaHora, objetoDaCorrecaoDeNota, objetoDoAcesso, rotaDoObjeto, rotuloAcao, rotuloObjeto,
   type Evento, type PaginaAuditoria,
 } from "./administracao";
-import { FalhaDaAba, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
+import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, useLeitura } from "./adminPecas";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { Aviso, Selo } from "./pecasKit";
+import { Aviso, Falha, Selo } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 
 // Administracao > Auditoria (prototipo aprovado de 03/12/2026): do mais novo ao mais antigo, com os filtros no servidor
@@ -20,6 +20,8 @@ const DIA = /^\d{4}-\d{2}-\d{2}$/;
 function Objeto({ ev, ir }: { ev: Evento; ir: Ir }) {
   const nota = objetoDaCorrecaoDeNota(ev);
   if (nota) return <>{nota}</>;
+  const acesso = objetoDoAcesso(ev);
+  if (acesso) return <>{acesso}</>;
   const texto = rotuloObjeto(ev.entidade, ev.entidade_id);
   const para = rotaDoObjeto(ev);
   return para ? <Link className="k-link" para={para} ir={ir}>{texto}</Link> : <>{texto}</>;
@@ -44,8 +46,9 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   const mais = maisDe?.url === url ? maisDe : null;
   const abertas = abertasDe.url === url ? abertasDe.chaves : new Set<string>();
 
-  if (erro && !dados) return <FalhaDaAba nome="a auditoria" erro={erro} aoTentar={() => void recarregar()} tentando={lendo} />;
   const filtrou = Object.values(filtros).some(Boolean);
+  // com filtro, a falha fica dentro do cartao, sob os filtros, para a pessoa poder trocar ou limpar
+  if (erro && !dados && !filtrou) return <FalhaDaAba nome="a auditoria" erro={erro} aoTentar={() => void recarregar()} tentando={lendo} />;
   const eventos = dados ? [...dados.eventos, ...(mais?.eventos ?? [])] : [];
   const haMais = mais ? mais.haMais : !!dados?.ha_mais;
   const linhas = agruparSequencias(eventos);
@@ -70,7 +73,10 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
   });
 
   let corpo;
-  if (!dados) corpo = <LinhasEsqueleto linhas={5} colunas={4} />;
+  if (erro && !dados) {
+    corpo = <div className="k-cartao__corpo"><Falha variante="compacta" titulo="Não foi possível ler a auditoria com esses filtros."
+      aoTentar={() => void recarregar()} tentando={lendo}>{`O servidor respondeu: “${erro}”.`}</Falha></div>;
+  } else if (!dados) corpo = <LinhasEsqueleto linhas={5} colunas={4} />;
   else if (!eventos.length) {
     corpo = filtrou
       ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhum evento com esses filtros.</h3>
@@ -158,6 +164,7 @@ export default function AdminAuditoria({ busca, ir, contatoTecnico }: { busca: B
             {dados ? <span className="k-filtros__contagem"><strong>{dados.total.toLocaleString("pt-BR")}</strong> {dados.total === 1 ? "evento" : "eventos"}{filtrou ? " com esses filtros" : ""}</span>
               : <span className="k-esqueleto k-esqueleto--curto" aria-hidden="true" />}
           </div>
+          {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}
           {erroMais && <div className="k-cartao__linha"><Aviso tom="ruim" linha papel="alert">{erroMais}</Aviso></div>}
         </div>
         {corpo}

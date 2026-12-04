@@ -77,6 +77,7 @@ export type Servico = {
   erro_em?: string | null; erro_arquivos?: boolean;
   // Copia de seguranca por e-mail
   ultima_copia?: string | null; ultimo_envio?: string | null; presa?: ReservaPresa | null; dias?: number | null;
+  periodo_dias?: number;
   // E-mails automaticos
   linhas?: LinhaEmail[]; contas_conectadas?: number; usuarios_ativos?: number; redirecionamento?: boolean; alertas_erro?: string | null;
   // Seguranca
@@ -237,8 +238,8 @@ export type PaginaAuditoria = { cadeia_integra: boolean | null; ha_mais: boolean
 // A acao e o objeto do evento em portugues; o mapa cobre toda acao que backend/app grava (grep de
 // auditoria.registrar) e as que scripts gravaram no banco; a desconhecida cai no codigo legivel.
 const ROTULO_ACAO: Record<string, string> = {
-  "auth.login": "Entrada no sistema", "usuario.login": "Entrada no sistema",
-  "auth.login_falha": "Tentativa de entrada recusada", "auth.logout": "Saída do sistema",
+  "auth.login": "Entrada", "usuario.login": "Entrada",
+  "auth.login_falha": "Entrada recusada", "auth.logout": "Saída",
   "auth.lockout": "Conta bloqueada por tentativas",
   "seguranca.alerta": "Alerta de segurança", "seguranca.alerta_resolvido": "Alerta de segurança resolvido",
   "seguranca.alerta_envio_conferido": "E-mail de alerta de segurança conferido",
@@ -350,6 +351,20 @@ export function objetoDaCorrecaoDeNota(ev: Pick<Evento, "acao" | "depois">): str
                   texto(d.substituida_por) && `Substituída por: ${texto(d.substituida_por)}`,
                   texto(d.fonte) && `Fonte: ${texto(d.fonte)}`];
   return partes.filter(Boolean).join(". ") + ".";
+}
+
+/** A entrada (certa ou recusada) mostra no Objeto a origem e o navegador que o login grava (`api_auth.login`, desde o
+ *  #418): "Origem 10.0.0.12 · Edge 131". Null nos outros eventos e na entrada antiga, sem origem. */
+export function objetoDoAcesso(ev: Pick<Evento, "acao" | "depois">): string | null {
+  if (ev.acao !== "auth.login" && ev.acao !== "auth.login_falha") return null;
+  let d: Record<string, unknown>;
+  try {
+    d = JSON.parse(ev.depois ?? "") as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!d || typeof d !== "object" || typeof d.origem !== "string" || !d.origem) return null;
+  return [`Origem ${d.origem}`, typeof d.navegador === "string" && d.navegador ? d.navegador : null].filter(Boolean).join(" · ");
 }
 
 /** A tela do objeto de um evento, ou null quando ele nao tem tela (fica como texto). */

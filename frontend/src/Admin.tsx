@@ -64,7 +64,7 @@ export default function Admin({ aba, busca, ir, eu }: { aba: AbaAdmin; busca: Bu
   else if (aba === "auditoria") corpo = <AdminAuditoria busca={busca} ir={ir} contatoTecnico={contatoTecnico(mon.dados?.responsavel_tecnico)} />;
   else if (aba === "cadastro") corpo = <AdminCadastro p={cad.dados} erro={cad.erro} lendo={cad.lendo} recarregar={cad.recarregar} ir={ir} />;
   else if (aba === "envios") corpo = <AdminEnvios busca={busca} ir={ir} />;
-  else corpo = <AdminMonitoramento m={mon.dados} erro={mon.erro} lendo={mon.lendo} recarregar={mon.recarregar} ir={ir} />;
+  else corpo = <AdminMonitoramento m={mon.dados} erro={mon.erro} lendo={mon.lendo} recarregar={mon.recarregar} ir={ir} eu={eu} />;
 
   return (
     <div className="ad-pagina">

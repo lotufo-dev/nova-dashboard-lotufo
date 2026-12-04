@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import { api, mensagemDeErro } from "./api";
+import { api, ApiErro, comPontoFinal, mensagemDeErro } from "./api";
 import {
   campoDoErroDeUsuario, diaHora, PERFIS, SENHA_MINIMA, usuariosOrdenados, type ContaMicrosoft, type Usuario,
 } from "./administracao";
@@ -135,6 +135,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
   const [perfil, setPerfil] = useState(u.perfil);
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
+  // a senha ja' redefinida quando o desbloqueio (segundo pedido) falhou: o clique seguinte so' tenta o desbloqueio
+  const [senhaFeita, setSenhaFeita] = useState(false);
   const bloqueada = !!u.bloqueado_ate;
   async function gravar(fazer: () => Promise<void>, msg: string, texto?: string) {
     setGravando(true); setErro("");
@@ -148,12 +150,21 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
       return (
         <Janela titulo={`Redefinir senha de ${u.nome}`} largura="media" formulario aoFechar={aoFechar}
           pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Redefinir senha" textoGravando="Redefinindo…" gravando={gravando}
-            desligado={senha.length < SENHA_MINIMA}
+            desligado={!senhaFeita && senha.length < SENHA_MINIMA}
             onClick={() => void gravar(async () => {
-              await api(`/api/admin/usuarios/${u.id}/senha`, { method: "POST", body: JSON.stringify({ senha }) });
-              if (bloqueada && desbloquear) await api(`/api/admin/usuarios/${u.id}/desbloquear`, { method: "POST" });
+              if (!senhaFeita) {
+                await api(`/api/admin/usuarios/${u.id}/senha`, { method: "POST", body: JSON.stringify({ senha }) });
+                setSenhaFeita(true);
+              }
+              if (bloqueada && desbloquear) {
+                try {
+                  await api(`/api/admin/usuarios/${u.id}/desbloquear`, { method: "POST" });
+                } catch (e) {
+                  throw new ApiErro(e instanceof ApiErro ? e.status : 0, `A senha foi redefinida, mas o desbloqueio falhou: ${comPontoFinal(mensagemDeErro(e))} Tente desbloquear de novo.`);
+                }
+              }
             }, bloqueada && desbloquear ? `Senha de ${u.nome} redefinida e conta desbloqueada.` : `Senha de ${u.nome} redefinida.`)} />} />}>
-          <CampoSenha id={`${id}-senha-nova`} senha={senha} aoMudar={setSenha} erro={curta ? `A senha precisa ter pelo menos ${SENHA_MINIMA} caracteres.` : undefined} />
+          {!senhaFeita && <CampoSenha id={`${id}-senha-nova`} senha={senha} aoMudar={setSenha} erro={curta ? `A senha precisa ter pelo menos ${SENHA_MINIMA} caracteres.` : undefined} />}
           {bloqueada && (
             <label className="k-marcar"><input className="k-marcar__caixa" type="checkbox" checked={desbloquear} onChange={ev => setDesbloquear(ev.target.checked)} />
               <span className="k-marcar__texto">Desbloquear também<span className="k-marcar__ajuda">{`A conta está bloqueada até ${fmtHora(u.bloqueado_ate!)} por senhas erradas. Sem o desbloqueio, a senha nova só passa a valer depois desse horário.`}</span></span></label>

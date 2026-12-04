@@ -1,6 +1,6 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
 import { diaCurto, diaHora, filtrarEnvios, textoDaObra, type Envio, type FiltroEnvios, type RespostaEnvios } from "./administracao";
-import { FalhaDaAba, Fraco, LinhasEsqueleto, RodapeTabela, SeloP, Sub, Traco, useLeitura } from "./adminPecas";
+import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, SeloP, Sub, Traco, useLeitura } from "./adminPecas";
 import { fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -252,6 +252,7 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
               {" · "}<strong>{fora}</strong> {fora === 1 ? "envio externo registrado" : "envios externos registrados"}</span><span>{intervalo}</span></>
               : <span className="k-esqueleto k-esqueleto--medio" aria-hidden="true" />}
           </div>
+          {erro && dados && <div className="k-cartao__linha"><FalhaDaReleitura erro={erro} aoTentar={() => void recarregar()} tentando={lendo} /></div>}
         </div>
         {corpo}
       </section>

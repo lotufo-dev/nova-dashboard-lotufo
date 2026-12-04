@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { api, ApiErro, mensagemDeErro } from "./api";
-import { contatoTecnico as contato, diaHora, horasDesde, resumoMonitoramento, type FonteRadar, type Monitoramento, type Servico } from "./administracao";
+import { contatoTecnico as contato, diaHora, horasDesde, resumoMonitoramento, type FonteRadar, type Monitoramento, type ReservaPresa, type Servico } from "./administracao";
 import { Botao, IconeAd, LinkSeta, Nota, Pares, PeCartao, SeloP, Traco, useLeitura, type NomeIconeAd } from "./adminPecas";
 import { fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -188,7 +188,7 @@ function CartaoSiga({ s, ir, aoPedir, pedindo }: { s: Servico; ir: Ir; aoPedir: 
   }
   if (s.estado === "atrasado" || s.estado === "naoacionado") {
     return <Cartao s={s} corpo={<><Pares itens={[ultima]} />{proc}
-      <Aviso tom="ruim" linha>{s.estado === "naoacionado"
+      <Aviso tom={s.nivel === "falha" ? "ruim" : "alerta"} linha>{s.estado === "naoacionado"
         ? `A leitura automática não foi acionada${s.erro_disparo ? `: ${s.erro_disparo}` : "."}`
         : `Sem leitura automática do SIGA desde ${hoje(s.ultima_leitura)}. A leitura costuma ocorrer a cada hora e meia.`}</Aviso></>}
       pe={<PeCartao esquerda={pedir(true)} direita={abrir} />} />;
@@ -267,8 +267,9 @@ function CartaoCopia({ s, gerando, reenviando, aoGerar, aoReenviar, aoLiberar }:
     return <Cartao s={s} corpo={<p className="k-texto">A cópia cifrada enviada por e-mail ainda não foi configurada neste servidor.</p>}
       pe={<PeCartao esquerda={<Nota>Sem botão até a configuração.</Nota>} />} />;
   }
-  const reenviar = <button type="button" className="k-link k-link--icone ad-link-botao" aria-busy={reenviando || undefined}
-    onClick={() => { if (!reenviando) aoReenviar(); }}>{reenviando ? "Reenviando…" : "Reenviar por e-mail"}<IconeKit nome="direita" className="k-icone--16" /></button>;
+  // sem copia gerada nao ha' o que reenviar: o link so' aparece com a ultima copia
+  const reenviar = s.ultima_copia ? <button type="button" className="k-link k-link--icone ad-link-botao" aria-busy={reenviando || undefined}
+    onClick={() => { if (!reenviando) aoReenviar(); }}>{reenviando ? "Reenviando…" : "Reenviar por e-mail"}<IconeKit nome="direita" className="k-icone--16" /></button> : undefined;
   const gerar = (azul: boolean) => <Botao azul={azul} agindo={gerando} textoAgindo="Gerando…" onClick={aoGerar}>Gerar cópia de segurança por e-mail agora</Botao>;
   const atrasada = s.estado === "atrasada";
   const pares = <Pares itens={[["Última cópia", s.ultima_copia ? hoje(s.ultima_copia) : "nenhuma", atrasada ? "ruim" : undefined],
@@ -293,10 +294,12 @@ function CartaoCopia({ s, gerando, reenviando, aoGerar, aoReenviar, aoLiberar }:
 
 const TIPO_DO_EMAIL: Record<string, string> = { cobranca_certidoes: "certidao", alertas_seguranca: "alerta", copia_dono: "dono" };
 
-function CartaoEmails({ s, ir }: { s: Servico; ir: Ir }) {
+function CartaoEmails({ s, ir, eu }: { s: Servico; ir: Ir; eu?: number }) {
   const linhas = s.linhas ?? [];
   const falha = s.nivel === "falha";
   const naoConectada = linhas.some(l => l.situacao === "nao_conectada");
+  // "Conectar minha conta" so' para quem e' o remetente: a conta de outra pessoa ela mesma conecta em Minha conta
+  const minhaParaConectar = eu !== undefined && linhas.some(l => l.situacao === "nao_conectada" && l.remetente?.usuario_id === eu);
   return <Cartao s={s} corpo={<>
     {s.redirecionamento && <Aviso tom="ruim" linha>Redirecionamento de teste ativo: todo e-mail do sistema é enviado apenas para o endereço de teste.</Aviso>}
     {falha && <Aviso tom="ruim" linha>{naoConectada
@@ -317,7 +320,7 @@ function CartaoEmails({ s, ir }: { s: Servico; ir: Ir }) {
         </li>
       ))}
     </ul></>}
-    pe={<PeCartao esquerda={naoConectada
+    pe={<PeCartao esquerda={minhaParaConectar
       ? <Link className="k-botao k-botao--pequeno k-botao--cheio" para={{ tela: "conta" }} ir={ir}>Conectar minha conta</Link>
       : <Nota>Contas Microsoft conectadas: <strong>{s.contas_conectadas ?? 0} de {s.usuarios_ativos ?? 0}</strong> usuários ativos</Nota>}
       direita={<LinkSeta para={{ tela: "admin", aba: "usuarios" }} ir={ir}>Ver usuários</LinkSeta>} />} />;
@@ -361,7 +364,7 @@ function CartaoSeguranca({ s, ir, m }: { s: Servico; ir: Ir; m: Monitoramento })
           </li>
         ))}
       </ul>
-    ) : <p className="k-texto">Nenhum alerta de segurança nos últimos 30 dias.</p>}
+    ) : <p className="k-texto">{`Nenhum alerta de segurança nos últimos ${s.periodo_dias ?? 7} dias.`}</p>}
     {(s.alertas_fora ?? 0) > 0 && <Nota>{`E mais ${s.alertas_fora} ${s.alertas_fora === 1 ? "alerta" : "alertas"} na auditoria.`}</Nota>}
     {s.cadeia_integra === false && <Nota>{`Avise ${contatoTecnico(m)}.`}</Nota>}</>}
     pe={<PeCartao esquerda={<Nota>Sem botão: o alerta é encerrado automaticamente ou quando a conferência o resolve.</Nota>}
@@ -444,8 +447,7 @@ function JanelaFontes({ s, aoFechar }: { s: Servico; aoFechar: () => void }) {
   );
 }
 
-function JanelaLiberar({ s, aoFechar, aoLiberar }: { s: Servico; aoFechar: () => void; aoLiberar: () => void }) {
-  const p = s.presa!;
+function JanelaLiberar({ p, aoFechar, aoLiberar }: { p: ReservaPresa; aoFechar: () => void; aoLiberar: () => void }) {
   const [motivo, setMotivo] = useState("");
   const [conferi, setConferi] = useState(false);
   const [gravando, setGravando] = useState(false);
@@ -487,13 +489,16 @@ function JanelaLiberar({ s, aoFechar, aoLiberar }: { s: Servico; aoFechar: () =>
 /** A falha que a propria tela descobre na resposta (a rodada do RM que voltou "failed"): a frase vai inteira ao aviso. */
 class FalhaDaAcao extends Error {}
 
-export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir }: {
-  m: Monitoramento | null; erro: string; lendo: boolean; recarregar: () => Promise<void>; ir: Ir;
+export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu }: {
+  m: Monitoramento | null; erro: string; lendo: boolean; recarregar: () => Promise<void>; ir: Ir; eu?: number;
 }) {
   const mostrar = useMensagem();
   const [janela, setJanela] = useState<JanelaAberta>(null);
   const [agindo, setAgindo] = useState<"rm" | "siga" | "gerar" | "reenviar" | null>(null);
   const [falhaAcao, setFalhaAcao] = useState<{ chave: string; texto: string } | null>(null);
+  // a reserva do 409 do Reenviar (#482): a liberacao abre com a linha que o servidor mandou, mesmo antes de o cartao
+  // a mostrar na proxima leitura
+  const [presa409, setPresa409] = useState<ReservaPresa | null>(null);
 
   if (erro && !m) {
     return <div className="k-cartao"><Falha variante="corpo" titulo="Não foi possível conferir os serviços." aoTentar={() => void recarregar()} tentando={lendo}>
@@ -541,7 +546,22 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir }: {
               ...(r.completo === false ? { tom: "alerta" as const, permanente: true } : {}) });
   });
   const reenviar = () => agir("reenviar", "copia_email", async () => {
-    const r = await api<{ emails: number; partes?: number }>("/api/admin/copia-dono/reenviar", { method: "POST" });
+    let r: { emails: number; partes?: number; resultado_auditado?: boolean };
+    try {
+      r = await api<typeof r>("/api/admin/copia-dono/reenviar", { method: "POST" });
+    } catch (e) {
+      if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ENVIO_RESERVADO" && e.corpo?.tabela) {
+        setPresa409(e.corpo as ReservaPresa); setJanela("liberar");
+        return;
+      }
+      throw e;
+    }
+    // #482: o e-mail saiu, mas o resultado nao ficou na auditoria; reenviar mandaria a copia de novo
+    if (r.resultado_auditado === false) {
+      mostrar({ titulo: "Cópia reenviada por e-mail, mas o resultado não ficou na auditoria.",
+                texto: "O banco estava ocupado. Não envie de novo: confira os Enviados.", tom: "alerta", permanente: true });
+      return;
+    }
     mostrar({ titulo: "Cópia mais recente reenviada por e-mail.", texto: r.partes ? `${r.emails} de ${r.partes} partes enviadas.` : undefined });
   });
 
@@ -556,7 +576,7 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir }: {
       case "externa": return <CartaoExterna key="externa" s={s} m={m} />;
       case "copia_email": return <CartaoCopia key="copia" s={s} gerando={agindo === "gerar"} reenviando={agindo === "reenviar"}
         aoGerar={() => void gerar()} aoReenviar={() => void reenviar()} aoLiberar={() => setJanela("liberar")} />;
-      case "emails": return <CartaoEmails key="emails" s={s} ir={ir} />;
+      case "emails": return <CartaoEmails key="emails" s={s} ir={ir} eu={eu} />;
       case "seguranca": return <CartaoSeguranca key="seguranca" s={s} ir={ir} m={m} />;
     }
   };
@@ -572,9 +592,9 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir }: {
       ))}
       {janela === "rodadas" && <JanelaRodadas aoFechar={() => setJanela(null)} />}
       {janela === "fontes" && <JanelaFontes s={de("radar")} aoFechar={() => setJanela(null)} />}
-      {janela === "liberar" && de("copia_email").presa && (
-        <JanelaLiberar s={de("copia_email")} aoFechar={() => setJanela(null)}
-          aoLiberar={() => { setJanela(null); mostrar({ titulo: "Reserva removida. Nenhum e-mail foi enviado." }); void recarregar(); }} />
+      {janela === "liberar" && (presa409 ?? de("copia_email").presa) && (
+        <JanelaLiberar p={(presa409 ?? de("copia_email").presa)!} aoFechar={() => { setJanela(null); setPresa409(null); }}
+          aoLiberar={() => { setJanela(null); setPresa409(null); mostrar({ titulo: "Reserva removida. Nenhum e-mail foi enviado." }); void recarregar(); }} />
       )}
     </div>
   );

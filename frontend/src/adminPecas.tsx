@@ -3,7 +3,7 @@ import { api, mensagemDeErro } from "./api";
 import { textoDaObra } from "./administracao";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { Esqueleto, Falha, Pares as ParesKit, Selo, type TomSelo } from "./pecasKit";
+import { Aviso, Esqueleto, Falha, Pares as ParesKit, Selo, type TomSelo } from "./pecasKit";
 import type { Ir } from "./rota";
 
 // Pecas da Administracao que o kit nao tem pronto (o resto vem de pecasKit.tsx): os icones dos cartoes de servico, os
@@ -147,21 +147,33 @@ export function FalhaDaAba({ nome, erro, aoTentar, tentando }: { nome: string; e
 
 /* ---------------------------------------------------------------------------------------------- leitura */
 
-/** Le uma rota (GET) ao montar e quando `recarregar` e' chamado. `dados` fica com a ultima leitura boa enquanto a
- *  seguinte nao chega; `erro` e' a frase da falha da ultima tentativa. `url` null nao le. */
+/** Le uma rota (GET) ao montar e quando `recarregar` e' chamado. `dados` e `erro` valem para a `url` em que foram
+ *  lidos: no "Recarregar" da mesma url, `dados` fica com a ultima leitura boa enquanto a seguinte nao chega (e o
+ *  `erro` vem junto, para a tela avisar sem esconder o que ja' tinha); trocar a url (outro filtro) zera os dois, para a
+ *  tabela nao mostrar o filtro velho sob o seletor novo. `url` null nao le. */
 export function useLeitura<T>(url: string | null) {
-  const [dados, setDados] = useState<T | null>(null);
-  const [erro, setErro] = useState("");
+  const [lido, setLido] = useState<{ url: string | null; dados: T | null }>({ url, dados: null });
+  const [falha, setFalha] = useState<{ url: string | null; erro: string }>({ url, erro: "" });
   const [lendo, setLendo] = useState(url !== null);
   const seq = useRef(0);
   const ler = useCallback(() => {
     if (url === null) return Promise.resolve();
     const n = ++seq.current;
     setLendo(true);
-    return api<T>(url).then(d => { if (n === seq.current) { setDados(d); setErro(""); } })
-      .catch(e => { if (n === seq.current) setErro(mensagemDeErro(e)); })
+    return api<T>(url).then(d => { if (n === seq.current) { setLido({ url, dados: d }); setFalha({ url, erro: "" }); } })
+      .catch(e => { if (n === seq.current) setFalha({ url, erro: mensagemDeErro(e) }); })
       .finally(() => { if (n === seq.current) setLendo(false); });
   }, [url]);
   useEffect(() => { void ler(); }, [ler]);
-  return { dados, erro, lendo, recarregar: ler, setDados };
+  const dados = lido.url === url ? lido.dados : null;
+  const erro = falha.url === url ? falha.erro : "";
+  return { dados, erro, lendo: lendo || (url !== null && lido.url !== url && !erro), recarregar: ler };
+}
+
+/** O aviso da releitura que falhou quando a tela ja' tem o que mostrar (a leitura anterior da mesma url). */
+export function FalhaDaReleitura({ erro, aoTentar, tentando }: { erro: string; aoTentar: () => void; tentando?: boolean }) {
+  return (
+    <Aviso tom="ruim" linha papel="alert" acoes={<button type="button" className="k-link ad-link-botao" disabled={tentando}
+      onClick={aoTentar}>Tentar novamente</button>}>{`Não foi possível atualizar: ${erro}. A lista abaixo é a da leitura anterior.`}</Aviso>
+  );
 }

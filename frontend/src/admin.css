@@ -6,7 +6,8 @@
 .ad-link-botao { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; text-align: left; }
 .ad-link-botao:disabled { cursor: default; opacity: .6; }
 /* o texto so' para leitor de tela da contagem (k-so-leitor, absoluto) escapava da fileira que rola e alargava a
-   pagina a 390 px: a fileira vira o bloco que o contem e o recorta */
+   pagina a 390 px: a fileira vira o bloco que o contem e o recorta. PROVISORIO: o conserto vai para o kit (frente 0a,
+   .k-abas__lista em kit.css); quando chegar, apagar esta regra */
 .ad-pagina .k-abas__lista { position: relative; }
 
 /* ---------------------------------------------------------------- Saúde: cartão de serviço

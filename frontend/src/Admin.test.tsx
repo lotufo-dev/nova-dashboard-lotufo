@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Admin, { dicaDaAdministracao } from "./Admin";
+import { ApiErro } from "./api";
 import type { Conferencia, Envio, Monitoramento, PendenciasCadastro, Servico } from "./administracao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import type { AbaAdmin, Busca } from "./rota";
@@ -180,6 +181,122 @@ describe("Administração > Monitoramento", () => {
     expect(janela.textContent).toContain("ou, se a cópia saiu antes da troca de nome, “Dashboard Lotufo: cópia cifrada de 29/10/2026 (parte 2 de 3)”");
   });
 
+  // ---- a copia de seguranca por e-mail: o Reenviar (#482)
+  const COPIA_FEITA = { estado: "ok", nivel: "ok" as const, selo: "Em dia", tom: "bom" as const, ultima_copia: AGORA, ultimo_envio: AGORA };
+  const presa = (id: number, parte: number) => ({ mensagem: "Este envio está em andamento ou foi interrompido.", codigo: "ENVIO_RESERVADO",
+    reservado_em: AGORA, reservado_por_nome: "Administração", liberavel_a_partir_de: null, tabela: "copia_dono_envios", id, parte, partes: 3,
+    assunto: `Dashboard Lotufo: cópia de segurança por e-mail de 05/11/2026 (parte ${parte} de 3)` });
+
+  it("o 409 do Reenviar abre a liberação com a linha do erro; liberar não envia nada", async () => {
+    servir({
+      "/api/admin/monitoramento": monitoramento({ copia_email: COPIA_FEITA }),
+      "/api/admin/copia-dono/reenviar": () => { throw new ApiErro(409, "reservado", presa(5, 1)); },
+      "/api/envios/liberar": { ok: true },
+    });
+    abrir("monitoramento");
+    const alvo1 = await screen.findByRole("button", { name: /Reenviar por e-mail/ });
+    await act(async () => { fireEvent.click(alvo1); });
+    const janela = await screen.findByRole("dialog", { name: /Liberar envio/ });
+    expect(janela.textContent).toContain("A parte 1 de 3 da cópia está reservada");
+    fireEvent.change(within(janela).getByLabelText("Justificativa"), { target: { value: "conferi os Enviados e não saiu" } });
+    fireEvent.click(within(janela).getByRole("checkbox"));
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Liberar envio" })); });
+    expect(api).toHaveBeenCalledWith("/api/envios/liberar", expect.objectContaining({ method: "POST", body: JSON.stringify({
+      tabela: "copia_dono_envios", id: 5, justificativa: "conferi os Enviados e não saiu", conferi_enviados: true }) }));
+    expect(await screen.findByText("Reserva removida. Nenhum e-mail foi enviado.")).toBeTruthy();
+    expect(screen.queryByText(/envie de novo/)).toBeNull();
+  });
+
+  it("o Reenviar que saiu sem o resultado na auditoria avisa, em alerta e sem sumir, para não enviar de novo", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ copia_email: COPIA_FEITA }),
+             "/api/admin/copia-dono/reenviar": { emails: 1, partes: 1, completo: true, resultado_auditado: false } });
+    abrir("monitoramento");
+    const alvo2 = await screen.findByRole("button", { name: /Reenviar por e-mail/ });
+    await act(async () => { fireEvent.click(alvo2); });
+    const aviso = await screen.findByText("Cópia reenviada por e-mail, mas o resultado não ficou na auditoria.");
+    expect(document.body.textContent).toContain("Não envie de novo: confira os Enviados.");
+    expect(aviso.closest(".k-toast")?.className ?? "").toContain("k-toast--alerta");
+    expect(screen.queryByText("Cópia mais recente reenviada por e-mail.")).toBeNull();
+  });
+
+  it("a cópia gerada com envio parcial mostra a falha, não a confirmação", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ copia_email: COPIA_FEITA }),
+             "/api/admin/copia-dono": { emails: 1, partes: 3, completo: false } });
+    abrir("monitoramento");
+    const alvo3 = await screen.findByRole("button", { name: "Gerar cópia de segurança por e-mail agora" });
+    await act(async () => { fireEvent.click(alvo3); });
+    expect(await screen.findByText("Cópia gerada; o envio por e-mail não saiu inteiro.")).toBeTruthy();
+    expect(screen.getByText("1 de 3 partes enviadas.")).toBeTruthy();
+    expect(screen.queryByText(/gerada e enviada por e-mail/)).toBeNull();
+  });
+
+  it("sem cópia gerada não há Reenviar por e-mail", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ copia_email: { nivel: "atencao", estado: "atrasada", selo: "Atrasada", tom: "alerta",
+                                                                        ultima_copia: null, ultimo_envio: null, dias: null } }) });
+    abrir("monitoramento");
+    expect(await screen.findByRole("button", { name: "Gerar cópia de segurança por e-mail agora" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Reenviar por e-mail/ })).toBeNull();
+  });
+
+  it("Solicitar leitura do SIGA pede a leitura e diz que o cartão segue até ela chegar", async () => {
+    servir({ "/api/admin/monitoramento": monitoramento({ siga: { nivel: "falha", estado: "atrasado", selo: "Atrasado", tom: "ruim",
+                                                                 ultima_leitura: AGORA, processos: 28, pode_pedir: true } }),
+             "/api/siga/atualizar": { ok: true } });
+    abrir("monitoramento");
+    const alvo4 = await screen.findByRole("button", { name: "Solicitar leitura do SIGA" });
+    await act(async () => { fireEvent.click(alvo4); });
+    expect(api).toHaveBeenCalledWith("/api/siga/atualizar", expect.objectContaining({ method: "POST" }));
+    expect(await screen.findByText(/^Leitura do SIGA solicitada às/)).toBeTruthy();
+    expect(screen.getByText("O cartão continua como Atrasado, na faixa e no sino, até a leitura chegar.")).toBeTruthy();
+  });
+
+  it("a sentinela parada avisa desde quando, e o bloco diz o período certo dos alertas", async () => {
+    const antes = new Date(Date.now() - 20 * 60_000).toISOString();
+    servir({ "/api/admin/monitoramento": monitoramento({ seguranca: { nivel: "atencao", estado: "parada", selo: "Atenção", tom: "alerta",
+      alertas: [], periodo_dias: 7, cadeia_integra: true,
+      sentinela: { roda: true, verificada_em: antes, parada: true, intervalo_min: 5 } } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText(/^Sentinela sem verificação desde .*Ela verifica as entradas a cada 5 min; confira a tarefa no servidor\.$/)).toBeTruthy();
+    expect(screen.getByText("Nenhum alerta de segurança nos últimos 7 dias.")).toBeTruthy();
+  });
+
+  it("Ver rodadas abre as rodadas do RM; Ver todas as fontes abre as fontes do radar", async () => {
+    servir({
+      "/api/admin/monitoramento": monitoramento({
+        rm: { nivel: "ok", estado: "ok", selo: "Em dia", tom: "bom", ultima_boa_em: AGORA },
+        radar: { nivel: "falha", estado: "problema", selo: "Com problema", tom: "ruim", ultima_leitura: AGORA,
+                 fontes: [{ fonte: "pncp", nome: "PNCP", situacao: "lida", lidos: 40, hora: "06:00", problema: null, aguardando: null },
+                          { fonte: "mt", nome: "Portal do Estado", situacao: "problema", lidos: 0, hora: "06:02", problema: "a página não respondeu", aguardando: null }] } }),
+      "/api/rm/status": { rodadas: [{ id: 1, disparo: "agendado", estado: "success", iniciado_em: AGORA, terminado_em: AGORA, nfs: 12, baixas: 3,
+                                      alocacoes: 2, sugestoes: 1, recebimentos: 0, erro: null }] },
+    });
+    abrir("monitoramento");
+    fireEvent.click(await screen.findByRole("button", { name: /Ver rodadas/ }));
+    const rodadas = await screen.findByRole("dialog", { name: "Rodadas de sincronização com o RM" });
+    expect(await within(rodadas).findByRole("columnheader", { name: "Notas" })).toBeTruthy();
+    expect(within(rodadas).getByText("12")).toBeTruthy();
+    fireEvent.click(within(rodadas).getAllByRole("button", { name: "Fechar" }).at(-1)!);
+    fireEvent.click(screen.getByRole("button", { name: /Ver todas as fontes \(2\)/ }));
+    const fontes = screen.getByRole("dialog", { name: "Fontes do radar" });
+    expect(within(fontes).getByText("Portal do Estado")).toBeTruthy();
+    expect(within(fontes).getByText("a página não respondeu")).toBeTruthy();
+  });
+
+  it("e-mail sem conta conectada: Conectar minha conta só para quem é o remetente", async () => {
+    const linha = (uid: number) => ({ chave: "cobranca_certidoes", nome: "Cobrança de certidões", situacao: "nao_conectada", selo: "Não conectada",
+                                      tom: "ruim" as const, remetente: { usuario_id: uid, nome: "Engenharia" }, ultimo_envio: null });
+    const emails = (uid: number) => ({ nivel: "falha" as const, estado: "falha", selo: "Falha", tom: "ruim" as const, linhas: [linha(uid)],
+                                       contas_conectadas: 0, usuarios_ativos: 2, redirecionamento: false });
+    servir({ "/api/admin/monitoramento": monitoramento({ emails: emails(2) }) });
+    abrir("monitoramento");
+    expect(await screen.findByText(/Há e-mail automático sem conta conectada/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Conectar minha conta" })).toBeNull();
+    cleanup();
+    servir({ "/api/admin/monitoramento": monitoramento({ emails: emails(1) }) });
+    abrir("monitoramento");
+    expect(await screen.findByRole("link", { name: "Conectar minha conta" })).toBeTruthy();
+  });
+
   it("a leitura que falhou vira o cartão de erro, sem derrubar a aba", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ radar: { nivel: "erro", estado: "erro", selo: "Não conferido", tom: "neutro",
                                                                   erro: "tabela ausente" } }) });
@@ -199,7 +316,7 @@ describe("Administração > Conferência com o RM", () => {
     expect(notas.textContent).toContain("1");
     // a nota, com a obra e o valor
     const tabela = screen.getByRole("table");
-    expect(within(tabela).getByText("NF 501")).toBeTruthy();
+    expect(within(tabela).getByText("Nota 501")).toBeTruthy();
     expect(within(tabela).getByRole("link", { name: /082\/2025/ })).toBeTruthy();
     fireEvent.click(within(grupos).getByRole("button", { name: /Vínculos desfeitos/ }));
     expect(new URLSearchParams(window.location.search).get("grupo")).toBe("vinculos");
@@ -209,7 +326,16 @@ describe("Administração > Conferência com o RM", () => {
     servir({ "/api/admin/conferencia": conferencia({ rm: servico("rm", { ultima_boa_em: AGORA }) }) });
     abrir("conferencia");
     expect(await screen.findByText("Nenhuma diferença com o RM.")).toBeTruthy();
-    expect(screen.getByText(/Todos os grupos estão zerados\. Última sincronização:/)).toBeTruthy();
+    expect(screen.getByText("Todos os grupos estão zerados.")).toBeTruthy();
+    expect(screen.getAllByText(/Última sincronização:/)).toHaveLength(1);
+  });
+
+  it("com o RM não configurado, a Conferência diz isso uma vez", async () => {
+    servir({ "/api/admin/conferencia": conferencia({ rm: servico("rm", { nivel: "neutro", estado: "nao", selo: "Não configurado", tom: "neutro" }) }) });
+    abrir("conferencia");
+    expect(await screen.findByText("Nada a conferir.")).toBeTruthy();
+    expect(screen.getAllByText(/O RM não está configurado neste servidor/)).toHaveLength(1);
+    expect(screen.queryByText(/Nenhuma sincronização/)).toBeNull();
   });
 
   it("sem nenhuma sincronização, não afirma que não há diferença", async () => {
@@ -217,6 +343,7 @@ describe("Administração > Conferência com o RM", () => {
     abrir("conferencia");
     expect(await screen.findByText("Nada a conferir ainda.")).toBeTruthy();
     expect(screen.queryByText("Nenhuma diferença com o RM.")).toBeNull();
+    expect(screen.getAllByText(/Nenhuma sincronização com o RM ainda/)).toHaveLength(1);
     expect(document.body.textContent).not.toMatch(/sincronização: —/);
   });
 
@@ -248,7 +375,7 @@ describe("Administração > Conferência com o RM", () => {
     expect(await screen.findByText("Vinculada de novo")).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Carregar mais" })); });
     expect(api).toHaveBeenCalledWith("/api/rm/reconciliacao?desfeitas_apos=9&desfeitas_desde=2026-11-04");
-    await screen.findByText("NF 40");
+    await screen.findByText("Nota 40");
     expect(screen.getAllByText(/Vinculada de novo|Sem nota vinculada/)).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Carregar mais" })).toBeNull();
   });
@@ -279,9 +406,82 @@ describe("Administração > Usuários", () => {
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Desativar" })); });
     expect(api).toHaveBeenCalledWith("/api/admin/usuarios/2", expect.objectContaining({ method: "PUT", body: JSON.stringify({ ativo: false }) }));
   });
+
+  it("Novo usuário cria a conta com o perfil escolhido", async () => {
+    servir({ "/api/admin/usuarios": (_u: string, init?: RequestInit) => (init?.method === "POST" ? { id: 3 } : USUARIOS),
+             "/api/admin/contas-microsoft": [] });
+    abrir("usuarios");
+    fireEvent.click(await screen.findByRole("button", { name: "Novo usuário" }));
+    const janela = screen.getByRole("dialog", { name: "Novo usuário" });
+    fireEvent.change(within(janela).getByLabelText("Nome"), { target: { value: "Diretoria" } });
+    fireEvent.change(within(janela).getByLabelText("E-mail"), { target: { value: "diretoria@exemplo.com.br" } });
+    fireEvent.click(within(janela).getByRole("radio", { name: /Diretoria/ }));
+    fireEvent.change(within(janela).getByLabelText("Senha inicial"), { target: { value: "senha-forte-123" } });
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Criar usuário" })); });
+    expect(api).toHaveBeenCalledWith("/api/admin/usuarios", expect.objectContaining({ method: "POST", body: JSON.stringify({
+      nome: "Diretoria", email: "diretoria@exemplo.com.br", perfil: "diretoria", senha: "senha-forte-123" }) }));
+  });
+
+  it("Alterar perfil grava o perfil novo; Reativar volta a pessoa inativa", async () => {
+    const lista = [...USUARIOS, { id: 3, nome: "Diretoria", email: "d@exemplo.com.br", perfil: "diretoria", ativo: 0, ultimo_acesso: null }];
+    servir({ "/api/admin/usuarios": lista, "/api/admin/contas-microsoft": [], "/api/admin/usuarios/2": { ok: true }, "/api/admin/usuarios/3": { ok: true } });
+    abrir("usuarios");
+    fireEvent.click(within(await screen.findByRole("row", { name: /Engenharia/ })).getByRole("button", { name: "Ações de Engenharia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Alterar perfil" }));
+    const perfil = screen.getByRole("dialog", { name: "Alterar perfil de Engenharia" });
+    fireEvent.click(within(perfil).getByRole("radio", { name: /Diretoria/ }));
+    await act(async () => { fireEvent.click(within(perfil).getByRole("button", { name: "Salvar" })); });
+    expect(api).toHaveBeenCalledWith("/api/admin/usuarios/2", expect.objectContaining({ method: "PUT", body: JSON.stringify({ perfil: "diretoria" }) }));
+
+    fireEvent.click(within(await screen.findByRole("row", { name: /d@exemplo/ })).getByRole("button", { name: "Ações de Diretoria" }));
+    expect(screen.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["Últimos acessos", "Reativar"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Reativar" }));
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog", { name: "Reativar Diretoria?" })).getByRole("button", { name: "Reativar" })); });
+    expect(api).toHaveBeenCalledWith("/api/admin/usuarios/3", expect.objectContaining({ method: "PUT", body: JSON.stringify({ ativo: true }) }));
+  });
+
+  it("Redefinir senha com Desbloquear também: duas chamadas; se o desbloqueio falha, diz que a senha já foi e só tenta o desbloqueio", async () => {
+    const bloqueado = [USUARIOS[0], { ...USUARIOS[1], bloqueado_ate: new Date(Date.now() + 30 * 60_000).toISOString() }];
+    let falhar = true;
+    servir({ "/api/admin/usuarios": bloqueado, "/api/admin/contas-microsoft": [], "/api/admin/usuarios/2/senha": { ok: true },
+             "/api/admin/usuarios/2/desbloquear": () => { if (falhar) { falhar = false; throw new ApiErro(500, "banco ocupado"); } return { ok: true }; } });
+    abrir("usuarios");
+    fireEvent.click(within(await screen.findByRole("row", { name: /Engenharia/ })).getByRole("button", { name: "Ações de Engenharia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Redefinir senha" }));
+    const janela = screen.getByRole("dialog", { name: "Redefinir senha de Engenharia" });
+    expect((within(janela).getByRole("checkbox", { name: /Desbloquear também/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(within(janela).getByLabelText("Senha nova"), { target: { value: "senha-nova-123" } });
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Redefinir senha" })); });
+    expect(chamadas("/api/admin/usuarios/2/senha")).toHaveLength(1);
+    expect(chamadas("/api/admin/usuarios/2/desbloquear")).toHaveLength(1);
+    expect((await within(janela).findByRole("alert")).textContent).toBe(
+      "A senha foi redefinida, mas o desbloqueio falhou: banco ocupado. Tente desbloquear de novo.");
+    expect(within(janela).queryByLabelText("Senha nova")).toBeNull();
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Redefinir senha" })); });
+    expect(chamadas("/api/admin/usuarios/2/senha")).toHaveLength(1);
+    expect(chamadas("/api/admin/usuarios/2/desbloquear")).toHaveLength(2);
+    expect(await screen.findByText("Senha de Engenharia redefinida e conta desbloqueada.")).toBeTruthy();
+  });
 });
 
 describe("Administração > Auditoria", () => {
+  it("a entrada mostra a origem no Objeto; o filtro novo não mostra a lista velha e a falha dele fica sob os filtros", async () => {
+    const pagina = { cadeia_integra: true, ha_mais: false, total: 1, acoes: ["auth.login"], pessoas: [], tem_sistema: false,
+      eventos: [{ id: 9, usuario_id: 1, usuario_nome: "Administração", acao: "auth.login", entidade: null, entidade_id: null,
+                  depois: JSON.stringify({ origem: "10.0.0.5", navegador: "Edge 131", perfil: "admin" }), criado_em: AGORA }] };
+    servir({ "/api/admin/auditoria": (url: string) => {
+      if (url.includes("acao=")) throw new ApiErro(500, "banco ocupado");
+      return pagina;
+    } });
+    const { rerender } = abrir("auditoria");
+    const linha = (await screen.findByText("Origem 10.0.0.5 · Edge 131")).closest("tr")!;
+    expect(within(linha).getByText("Entrada")).toBeTruthy();
+    rerender(<ProvedorMensagens><Admin aba="auditoria" busca={{ acao: "auth.login" }} ir={ir} eu={1} /></ProvedorMensagens>);
+    expect(screen.queryByText("Origem 10.0.0.5 · Edge 131")).toBeNull();
+    expect(await screen.findByText("Não foi possível ler a auditoria com esses filtros.")).toBeTruthy();
+    expect(screen.getByLabelText("Ação")).toBeTruthy();
+  });
+
   const evento = (id: number, acao: string, criado_em: string, usuario_id: number | null = 1) =>
     ({ id, acao, entidade: null, criado_em, usuario_id, usuario_nome: usuario_id ? "Administração" : null });
   const pagina = (parte: object = {}) => ({ cadeia_integra: true, ha_mais: false, total: 5, acoes: ["auth.login", "cadastro.aplicar"],

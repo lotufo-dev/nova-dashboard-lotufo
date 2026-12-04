@@ -56,7 +56,8 @@ const COLUNAS: Record<GrupoConf, Coluna[]> = {
                { rotulo: "Detectada em" }],
 };
 
-const nf = (numero: string, serie: string | null) => `NF ${numero}${serie ? `-${serie}` : ""}`;
+// "Nota 4847", como no protótipo (a série, quando há, depois do hífen)
+const nf = (numero: string, serie: string | null) => `Nota ${numero}${serie ? `-${serie}` : ""}`;
 
 // As celulas de uma linha, na ordem de COLUNAS[g]; a chave vai no <td> que as recebe (o indice da coluna).
 /* eslint-disable react/jsx-key */
@@ -157,8 +158,10 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
   const obras = [...obrasMap.entries()].sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
 
   const rm = c.rm;
+  const semRm = rm.estado === "nao";
   const sinc = (
-    <>{rm.ultima_boa_em ? `Última sincronização: ${diaHora(rm.ultima_boa_em)}` : "Nenhuma sincronização com o RM ainda"}
+    <>{semRm ? "O RM não está configurado neste servidor"
+      : rm.ultima_boa_em ? `Última sincronização: ${diaHora(rm.ultima_boa_em)}` : "Nenhuma sincronização com o RM ainda"}
       {(rm.nivel === "falha") && <> <SeloP tom="ruim">{rm.selo}</SeloP> <Link className="k-link" para={{ tela: "admin" }} secao="rm" ir={ir}>Ver no Monitoramento</Link></>}</>
   );
   const escolher = (id: GrupoConf) => trocarBusca({ grupo: id });
@@ -224,9 +227,12 @@ export default function AdminConferencia({ c, erro, lendo, recarregar, busca, ir
   let corpo: ReactNode;
   if (zerada && anteriores.length === 0) {
     // sem nenhuma sincronizacao, "nenhuma diferenca" afirmaria o que ninguem conferiu
-    corpo = rm.ultima_boa_em
-      ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhuma diferença com o RM.</h3><p className="k-vazio__texto">Todos os grupos estão zerados. {sinc}.</p></div>
-      : <div className="k-vazio"><h3 className="k-titulo-bloco">Nada a conferir ainda.</h3><p className="k-vazio__texto">Nenhuma sincronização com o RM ainda: os grupos se enchem a partir da primeira.</p></div>;
+    // a cabeca do cartao ja' diz a sincronizacao (ou que o RM nao esta' configurado): o vazio nao repete
+    corpo = semRm
+      ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nada a conferir.</h3><p className="k-vazio__texto">A conferência começa quando o RM for configurado.</p></div>
+      : rm.ultima_boa_em
+        ? <div className="k-vazio"><h3 className="k-titulo-bloco">Nenhuma diferença com o RM.</h3><p className="k-vazio__texto">Todos os grupos estão zerados.</p></div>
+        : <div className="k-vazio"><h3 className="k-titulo-bloco">Nada a conferir ainda.</h3><p className="k-vazio__texto">Os grupos se enchem a partir da primeira sincronização.</p></div>;
   } else if (!linhas.length) {
     corpo = <div className="k-vazio"><h3 className="k-titulo-bloco">{obra !== null ? "Nenhuma linha neste grupo para esta obra." : "Nenhuma linha neste grupo."}</h3>
       {obra !== null && <><p className="k-vazio__texto">{obrasMap.get(obra) ?? ""}</p>
