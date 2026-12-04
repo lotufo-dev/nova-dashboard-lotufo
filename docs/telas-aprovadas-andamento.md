@@ -37,20 +37,24 @@ Vai antes porque o 401 único e as peças comuns mexem no que todas as outras us
 
 | Frente | O que muda | Servidor | Dinheiro, envio ou banco |
 |---|---|---|---|
-| 1. Medições, Medição e Nova medição | Lista em três vistas (Fila, Mês, 12 meses; saem o Quadro e o Resumo das medições, com redirecionamento); página da medição inteira no kit; Nova medição no kit | Rota única medição + envio por fora; `/api/medicoes/mes` em valor cheio; "Dar baixa" (colunas novas); Desfazer 15 s da planilha e do espelho; SIGA na linha do órgão; "Anexar PDF da nota" aos 7 dias úteis | Sim, os três (migração da baixa) |
+| 1a. Medições e Nova medição | Lista em três vistas (Fila, Mês, 12 meses; saem o Quadro e o Resumo das medições, com redirecionamento); Nova medição no kit | Rota única medição + envio por fora; `/api/medicoes/mes` em valor cheio; SIGA na linha do órgão; "Anexar PDF da nota" aos 7 dias úteis | Sim, dinheiro |
+| 1b. Medição (página) | Página da medição inteira no kit, passo a passo, com a janela do anexo dentro dela | "Dar baixa" (colunas novas); Desfazer 15 s da planilha e do espelho; `#boletim` abre o formulário | Sim, os três (migração da baixa) |
 | 2. SIGA e Processo | Lista nova; página do Processo em `/siga/processos/:id` (o `?processo=` redireciona) | Detalhe do processo, movimentações novas da última leitura, medições abertas com competência; filtros `?contratante=` e `?obra=` | Não |
 | 3. Financeiro | Uma página com abas Em aberto e Fechamento; todo "atraso" sai | "Em aberto" com uma conta só (função única, ADR nova); filtro por obra; nota a nota das anteriores a 2025; CSV | Sim, dinheiro |
 | 4. Administração | Abas Monitoramento, Conferência com o RM, Usuários, Auditoria, Cadastro e Envios (nova) | Situação de cada serviço numa função só (cartão, aba, sino, Início); `/api/admin/envios`; filtros da auditoria; arquivar a fila antiga | Sim, os três (duas migrações) |
-| 5. Documentos | Certidões, Regularidade e Garantias no kit; empresa vira filtro; certidões das consorciadas | ZIP de várias empresas; apólice e CNO; última cobrança | Não; segunda revisão pela validade da certidão |
 
-### Onda 2 (4 agentes, cerca de 2h30)
+### Onda 2 (5 agentes, cerca de 2h30)
 
 | Frente | O que muda | Servidor | Dinheiro, envio ou banco |
 |---|---|---|---|
 | 6. Obras e Obra | Lista numa tabela agrupada por contratante (saem as quatro vistas e a página do contratante, com redirecionamento); obra em três abas com a lateral | Carta "enviada fora do sistema"; "Registrar resposta" no pedido de prorrogação; "quem age" em cada aviso; Em aberto pela conta do Financeiro; sai "Publicar versão do cronograma" | Sim, os três (migração dos pleitos) |
 | 7. Licitações | Fontes sai (vai para a Administração); Triagem, Favoritas, Todas e Resultados no kit | Comando da análise sem gravar e gravação separada, com Desfazer; motivo livre do descarte; nome e link da ferramenta de análise por configuração | Banco (uma migração) |
 | 8. Minha conta | Cartões "E-mail pelo sistema" e "Acesso ao sistema"; senha em janela | Conferir a conta Microsoft ao abrir e guardar "precisa reconectar"; guardar os envios que falharam (alimenta o sino e a Início); coluna Local por configuração | Envio e banco |
+| 5. Documentos | Certidões, Regularidade e Garantias no kit; empresa vira filtro; certidões das consorciadas | ZIP de várias empresas; apólice e CNO; última cobrança | Não; segunda revisão pela validade da certidão |
 | 9. Acabamento da moldura | Foco do menu da conta e da gaveta; busca sem ruído por CNPJ; `Caminho` com as áreas novas | Nota da busca pelo índice | Não |
+
+Documentos foi da onda 1 para a 2 em 04/12, quando a Medições virou dois agentes (a lista e a página colidem pouco e a
+página sozinha é a maior frente); a janela do anexo, que era o que a Documentos dava às outras, já sai na onda 0.
 
 Depois da Administração (Licitações usa a janela das fontes que vai para lá; Minha conta divide `Acessos.tsx`).
 
@@ -96,13 +100,14 @@ página não está liberada para o seu perfil." também na Administração e nas
 
 | Frente | Onda | Ramo | PR | Estado |
 |---|---|---|---|---|
-| 0a Peças do kit e janela do anexo | 0 | | | não iniciada |
-| 0b Entrar | 0 | | | não iniciada |
-| 1 Medições, Medição, Nova medição | 1 | | | não iniciada |
+| 0a Peças do kit e janela do anexo | 0 | `claude/telas-kit-react` | | em andamento |
+| 0b Entrar | 0 | `claude/telas-entrar` | | em andamento |
+| 1a Medições e Nova medição | 1 | `claude/telas-medicoes` | | não iniciada |
+| 1b Medição (página) | 1 | `claude/telas-medicao` | | não iniciada |
 | 2 SIGA e Processo | 1 | | | não iniciada |
 | 3 Financeiro | 1 | | | não iniciada |
 | 4 Administração | 1 | | | não iniciada |
-| 5 Documentos | 1 | | | não iniciada |
+| 5 Documentos | 2 | | | não iniciada |
 | 6 Obras e Obra | 2 | | | não iniciada |
 | 7 Licitações | 2 | | | não iniciada |
 | 8 Minha conta | 2 | | | não iniciada |
