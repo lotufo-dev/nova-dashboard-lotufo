@@ -60,6 +60,7 @@ const SELO_FICHA: Record<EstadoFicha, [TomSelo, string]> = {
 };
 const PENDENTES: EstadoFicha[] = ["fila", "lendo", "confira", "digite", "gravando"];
 const MOTIVO_CORRIGIR = "Corrija o que a leitura errou e salve. A certidão fica marcada como informada manualmente.";
+const MOTIVO_CORRIGIR_DIGITADA = "Corrija os dados e salve. A certidão já salva com este PDF é substituída por esta.";
 const MOTIVO_CORRIGIR_FOLHA = "Escolha a empresa certa e salve. A troca fica registrada com o que foi lido.";
 
 type RespostaSalvar = { documento?: string; entidade?: string; tipo?: string; validade?: string; competencia?: string; leitura?: string };
@@ -289,6 +290,13 @@ const JanelaAnexo = forwardRef<AnexarRef, {
 
   const corrigir = (f: Ficha) => {
     const l = f.leitura, reg = f.regularidade;
+    if (!l && !reg && f.campos) {
+      // o mesmo PDF digitado antes (sem texto, ou digitado errado): os campos voltam como estavam e salvar e' correcao --
+      // o servidor revoga a certidao anterior deste PDF e audita (reconferencia de 04/12/2026)
+      atualizar(f.id, { estado: "digite", deLidos: true, motivo: MOTIVO_CORRIGIR_DIGITADA, erro: undefined, mensagem: undefined });
+      focarDepois(() => document.getElementById(`${id}-f${f.id}-validade`));
+      return;
+    }
     const campos: Campos = l
       ? { entidade_id: String(l.entidade_id), documento: l.tipo, emissao: l.emissao, validade: l.validade, natureza: l.natureza,
           competencia: "", numero: l.numero ?? "" }
@@ -358,7 +366,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   const botoesFicha = (f: Ficha, comSalvar = true) => (
     <div className="k-botao-lista">
       {comSalvar && <button type="button" className="k-botao k-botao--cheio k-botao--pequeno" onClick={() => void salvar(f)}>Salvar</button>}
-      {(f.estado === "confira" || (f.estado === "jacad" && (f.leitura || f.regularidade) && /use Corrigir/.test(f.mensagem ?? ""))) && (
+      {(f.estado === "confira" || (f.estado === "jacad" && (f.leitura || f.regularidade || f.campos) && /use Corrigir/.test(f.mensagem ?? ""))) && (
         <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-label={`Corrigir os dados lidos de ${f.arquivo.name}`}
           onClick={() => corrigir(f)}>
           <IconeKit nome="lapis" className="k-icone--16" />Corrigir

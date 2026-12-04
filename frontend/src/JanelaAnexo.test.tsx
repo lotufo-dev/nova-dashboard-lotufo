@@ -174,6 +174,32 @@ it("o mesmo PDF já vigente (409 'use Corrigir'): a ficha oferece Corrigir, que 
   expect(ultimoEnvio()[1].get("corrigido")).toBe("1");
 });
 
+it("o PDF sem texto digitado antes (409 'use Corrigir'): Corrigir volta aos campos digitados e manda corrigido=1", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
+    .mockRejectedValueOnce(new ApiErro(409, "Este PDF já está cadastrado como certidão vigente de Construtora Alfa Ltda (Municipal): para mudar os dados, use Corrigir"))
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2027-02-28" });
+  render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="municipal" />);
+  anexar(pdf("cnd.pdf"));
+  const c = await waitFor(() => { const f = ficha("cnd.pdf"); within(f).getByText("Digite os dados"); return f; });
+  fireEvent.change(within(c).getByLabelText("Emissão"), { target: { value: "2026-11-30" } });
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-02-28" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Já cadastrada");
+  expect(ultimoEnvio()[1].get("corrigido")).toBeNull();
+  fireEvent.click(within(c).getByRole("button", { name: /Corrigir/ }));
+  within(c).getByText("Corrija os dados e salve. A certidão já salva com este PDF é substituída por esta.");
+  const documento = within(c).getByLabelText("Documento") as HTMLSelectElement;
+  expect([documento.value, documento.disabled]).toEqual(["municipal", false]);       // o tipo errado se troca
+  expect((within(c).getByLabelText("Validade") as HTMLInputElement).value).toBe("2027-02-28");
+  expect(within(c).queryByRole("button", { name: "Desfazer correção" })).toBeNull();
+  fireEvent.change(documento, { target: { value: "trabalhista" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^Salva:/);
+  const fd = ultimoEnvio()[1];
+  expect([fd.get("tipo"), fd.get("corrigido")]).toEqual(["trabalhista", "1"]);
+});
+
 it("falha de rede na leitura: Recusado com Tentar novamente, que lê de novo; o que não é PDF é recusado na hora", async () => {
   vi.mocked(apiForm)
     .mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor."))
