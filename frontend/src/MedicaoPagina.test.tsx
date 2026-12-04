@@ -229,6 +229,14 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(screen.getByRole("dialog", { name: /^Cancelar .*23ª medição\?$/ })).toBeTruthy();
   });
 
+  it("a prevista da obra com o passo Planilha e carta começa pela Nova medição: o boletim não está em “Mais ações”", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista", passos: [1, 2, 3, 4, 5, 6] }] });
+    pagina();
+    await abrirMenu();
+    expect(itensDoMenu()).not.toContain("Registrar boletim");
+    expect(itensDoMenu()).toContain("Dar baixa");
+  });
+
   it("“Dar baixa” é do admin e só na prevista; abre a janela e, com a baixa, a faixa diz a data e sai do menu", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }] });
     pagina();

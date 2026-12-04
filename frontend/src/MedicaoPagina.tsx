@@ -388,7 +388,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const preso = (envios.envios ?? []).filter(e => e.protocolo_id !== null && !!e.envio_reservado_em);
   const comBoletim = (m.boletins ?? []).some(b => b.tem_arquivo);
   const boletimNaEtapa = passoBoletim || (podeEditar && m.estado === "planilha_enviada" && temPassosPlanilha && atual === 2);
-  const podeBoletim = podeEditar && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada";
+  // a prevista da obra com o passo 1 comeca pela Nova medicao ("Iniciar esta medicao"): o boletim nao se oferece antes dela
+  const podeBoletim = podeEditar && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada"
+    && !(temPassosPlanilha && m.estado === "prevista");
   const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
   // #925: o Pagamento e' so' leitura; o recebimento a' mao (so' do admin, docs/adr/0006) e' excecao e vem para ca'
   const recebiveis = admin && atual >= 6
