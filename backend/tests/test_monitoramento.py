@@ -264,6 +264,58 @@ def test_seguranca_cadeia_critico_alertas_e_sentinela_parada(client, monkeypatch
     assert [i["titulo"] for i in s["sino"]] == ["Alerta crítico de segurança", "Registro da auditoria adulterado"]
 
 
+def test_cadeia_quebrada_fica_no_sino_e_no_cartao_com_mais_de_20_criticos_mais_novos(client, monkeypatch):
+    """A cadeia, os criticos e a contagem saem da lista inteira de `seguranca.itens`; o corte em 20 (o `bloco`) e' so'
+    da lista exibida. Antes, 20 criticos mais novos tiravam a cadeia quebrada do cartao e do sino."""
+    cadeia = {"nivel": "critico", "mensagem": seguranca.CADEIA_QUEBRADA, "data": "2026-11-01T00:00:00+00:00"}
+    outros = [{"nivel": "critico", "mensagem": f"Cópia de dados {i}", "data": f"2026-12-02T{i % 24:02d}:00:00+00:00"}
+              for i in range(seguranca.ITENS_NA_TELA)]
+    monkeypatch.setattr(seguranca, "itens", lambda c, a=None: sorted(outros, key=lambda i: i["data"], reverse=True)
+                        + [cadeia])
+    s = _situacao()["seguranca"]
+    assert (s["nivel"], s["estado"], s["cadeia_integra"]) == ("falha", "cadeia", False)
+    assert "Registro da auditoria adulterado" in [i["titulo"] for i in s["sino"]]
+    assert s["selo"] == f"{seguranca.ITENS_NA_TELA + 1} alertas"
+    assert len(s["alertas"]) == seguranca.ITENS_NA_TELA and s["alertas_fora"] == 1
+
+
+def test_sentinela_sem_verificacao_conta_da_subida_do_servidor(client, monkeypatch):
+    """Logo depois do deploy, antes da primeira rodada da sentinela, o cartao nao fica em atencao: sem verificacao
+    gravada, os 15 minutos contam da subida do servidor."""
+    monkeypatch.setattr(sentinela, "ativo", lambda: True)
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(minutes=5))
+    s = _situacao()["seguranca"]
+    assert (s["nivel"], s["sentinela"]["parada"], s["sentinela"]["verificada_em"]) == ("ok", False, None)
+    monkeypatch.setattr(monitoramento, "SUBIDA", AGORA - datetime.timedelta(minutes=16))
+    s = _situacao()["seguranca"]
+    assert (s["nivel"], s["estado"], s["sentinela"]["parada"]) == ("atencao", "parada", True)
+
+
+@pytest.mark.parametrize("nome", ["103_fila_antiga_arquivada.sql", "104_sentinela_verificacao.sql"])
+def test_migracoes_103_e_104_reexecutadas_sobre_banco_com_dado(client, nome):
+    """Reaplicar a migracao (estado parcial, reexecucao) sobre um banco com a fila arquivada e a verificacao gravada
+    nao falha nem perde a linha."""
+    from app import conferencia_rm
+    uid = _usuario()
+    conn = db.get_conn()
+    try:
+        with db.mutacao(conn):
+            conn.execute("INSERT INTO arquivo_sugestoes (tipo, payload) VALUES ('medicao_detectada', '{}')")
+        conferencia_rm.arquivar_fila(conn, uid)
+        with db.mutacao(conn):
+            sentinela._gravar_verificacao(conn)
+        ler = lambda: ([tuple(r) for r in conn.execute("SELECT * FROM fila_antiga_arquivada")],  # noqa: E731
+                       [tuple(r) for r in conn.execute("SELECT * FROM sentinela_verificacao")])
+        antes = ler()
+        assert antes[0] and antes[1]
+        conn.executescript((db.MIGRATIONS_DIR / nome).read_text(encoding="utf-8"))
+        conn.commit()
+        db.migrate(conn)
+        assert ler() == antes
+    finally:
+        conn.close()
+
+
 def test_servico_que_nao_se_le_vira_erro_e_os_outros_seguem(client, monkeypatch):
     def quebra(*a, **k):
         raise OSError("sem disco")

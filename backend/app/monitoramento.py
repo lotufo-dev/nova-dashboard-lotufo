@@ -32,6 +32,9 @@ log = logging.getLogger("app.monitoramento")
 _UTC = datetime.timezone.utc
 RM_ATRASO = datetime.timedelta(hours=3)
 SENTINELA_PARADA = datetime.timedelta(minutes=15)
+# a subida do servidor (a importacao deste modulo): sem nenhuma verificacao gravada, os 15 minutos contam daqui, para o
+# cartao nao ficar em atencao logo depois do deploy, antes da primeira rodada da sentinela
+SUBIDA = tempo.agora_utc()
 OBJETO_MAX = 120
 NIVEIS = ("ok", "atencao", "falha", "neutro", "erro")
 
@@ -336,17 +339,20 @@ def agrupar_alertas(itens: list[dict]) -> list[dict]:
 
 
 def _seguranca(conn, agora: datetime.datetime) -> dict:
-    itens, fora = seguranca.bloco(conn, agora)
-    cadeia = next((i for i in itens if i["nivel"] == "critico" and i["mensagem"] == seguranca.CADEIA_QUEBRADA), None)
-    criticos = [i for i in itens if i["nivel"] == "critico" and i is not cadeia]
+    # a cadeia, os criticos e a contagem saem da lista inteira; o corte em ITENS_NA_TELA (o `bloco`) vale so' para a
+    # lista exibida, senao 20 criticos mais novos tirariam a cadeia quebrada do cartao e do sino
+    todos = seguranca.itens(conn, agora)
+    itens, fora = todos[:seguranca.ITENS_NA_TELA], max(0, len(todos) - seguranca.ITENS_NA_TELA)
+    cadeia = next((i for i in todos if i["nivel"] == "critico" and i["mensagem"] == seguranca.CADEIA_QUEBRADA), None)
+    criticos = [i for i in todos if i["nivel"] == "critico" and i is not cadeia]
     roda = sentinela.ativo()
     verificada = _instante(sentinela.ultima_verificacao(conn))
-    parada = roda and (verificada is None or agora - verificada > SENTINELA_PARADA)
+    parada = roda and agora - (verificada or SUBIDA) > SENTINELA_PARADA
     dados = {"alertas": agrupar_alertas([i for i in itens if i is not cadeia]), "alertas_fora": fora,
              "cadeia_integra": cadeia is None, "cadeia_em": cadeia["data"] if cadeia else None,
              "sentinela": {"roda": roda, "verificada_em": _iso(verificada), "parada": parada,
                            "intervalo_min": sentinela.INTERVALO_SEG // 60}}
-    n = len(dados["alertas"]) + (1 if cadeia else 0)
+    n = len(agrupar_alertas([i for i in todos if i is not cadeia])) + (1 if cadeia else 0)
     selo = f"{n} {'alerta' if n == 1 else 'alertas'}"
     detalhe = ", ".join(filter(None, (selo if n else "", "sentinela sem verificação" if parada else "")))
     itens_sino = []

@@ -58,7 +58,7 @@ def test_auditoria_filtra_no_servidor_por_acao_pessoa_e_dia(client_admin):
     # Administracao > Auditoria: os filtros contam na auditoria inteira (nao so' no que a tela ja' carregou)
     from app import auditoria
     conn = db.get_conn()
-    admin = conn.execute("SELECT id FROM usuarios WHERE email='admin@lotufo.com'").fetchone()[0]
+    admin = conn.execute("SELECT id FROM usuarios WHERE perfil='admin'").fetchone()[0]
     with db.mutacao(conn):
         auditoria.registrar(conn, None, "teste.sistema")
         auditoria.registrar(conn, admin, "teste.admin")
@@ -255,7 +255,7 @@ def test_pendencias_de_cadastro_trazem_a_capa_lado_a_lado_e_a_ultima_aplicacao(c
     cid = conn.execute("SELECT MAX(id) FROM contratos").fetchone()[0]
     conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia) VALUES (?, 14, 'execucao', '2026-10')", (cid,))
     mid = conn.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
-    uid = conn.execute("SELECT id FROM usuarios WHERE email='admin@lotufo.com'").fetchone()[0]
+    uid = conn.execute("SELECT id FROM usuarios WHERE perfil='admin'").fetchone()[0]
     conn.execute("INSERT INTO cadastro_aplicacoes (usuario_id, aplicado_em, resumo) VALUES (?, '2026-12-02 14:06:00', '{}')", (uid,))
     conn.commit(); conn.close()
     monkeypatch.setattr(capa_smo, "avisos", lambda conn, hoje: [

@@ -11,14 +11,16 @@ def test_criar_usuario_e_listar(client_admin):
 def test_lista_traz_o_ultimo_acesso_de_cada_pessoa(client_admin):
     # Administracao > Usuarios: a coluna Ultimo acesso e' o ultimo login certo (a falha nao conta); sem login, nulo
     from fastapi.testclient import TestClient
-    client_admin.post("/api/admin/usuarios", json={"nome": "Maria", "email": "maria@lotufo.com",
-                                                    "senha": "outra-senha-123", "perfil": "engenharia"})
+    for perfil in ("engenharia", "diretoria"):
+        client_admin.post("/api/admin/usuarios", json={"nome": perfil.title(), "email": f"{perfil}@exemplo.com.br",
+                                                        "senha": "outra-senha-123", "perfil": perfil})
     outro = TestClient(client_admin.app, client=("10.0.0.31", 50000))
-    assert outro.post("/api/auth/login", json={"email": "admin@lotufo.com", "senha": "senha-forte-123"}).status_code == 200
-    assert outro.post("/api/auth/login", json={"email": "admin@lotufo.com", "senha": "errada-123"}).status_code == 401
+    entrar = {"email": "engenharia@exemplo.com.br", "senha": "outra-senha-123"}
+    assert outro.post("/api/auth/login", json=entrar).status_code == 200
+    assert outro.post("/api/auth/login", json={**entrar, "senha": "errada-123"}).status_code == 401
     por_email = {u["email"]: u for u in client_admin.get("/api/admin/usuarios").json()}
-    assert por_email["maria@lotufo.com"]["ultimo_acesso"] is None
-    ultimo = por_email["admin@lotufo.com"]["ultimo_acesso"]
+    assert por_email["diretoria@exemplo.com.br"]["ultimo_acesso"] is None
+    ultimo = por_email["engenharia@exemplo.com.br"]["ultimo_acesso"]
     assert ultimo["origem"] == "10.0.0.31" and ultimo["data"].endswith("+00:00")
 
 
