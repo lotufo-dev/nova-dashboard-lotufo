@@ -38,7 +38,9 @@ Decidimos quatro coisas.
   desconectada, a resposta do órgão e, só para o admin, a saúde do servidor. Exige `editar_cadastros`; a diretoria não
   o chama.
 - **A busca do topo acha também notas** (pelo número exato, só a alocação viva) **e entidades** (pelo nome ou por 4
-  dígitos ou mais do CNPJ, só as ativas).
+  dígitos ou mais do CNPJ, só as ativas). De 4 a 7 dígitos sem pontuação, o pedaço casa só com o começo do CNPJ: o número
+  curto é também ano, nota e contrato ("2025"), e no meio do CNPJ só traria ruído. Com a pontuação do CNPJ ("0001-61")
+  ou com 8 dígitos ou mais, casa em qualquer ponto (acabamento da moldura, 04/12/2026).
 - **O menu segue o mapa aprovado em 02/12/2026** (`menuMoldura.ts`): oito itens sem subitens, com a Início no alto e os
   grupos Operação, Gestão e Sistema; Avisos e Âncoras DocuSign saíram do menu, e a Minha conta foi para o menu da conta. O `Caminho` ainda
   escreve as áreas antigas de `AREAS` (`navegacao.ts`), até cada tela ganhar o seu cabeçalho no kit.

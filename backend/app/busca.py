@@ -181,7 +181,7 @@ _COLIGADAS_COM_NOTA = (
     "WITH RECURSIVE c(coligada) AS (SELECT MIN(coligada) FROM notas_fiscais UNION ALL "
     "SELECT (SELECT MIN(coligada) FROM notas_fiscais WHERE coligada > c.coligada) FROM c WHERE c.coligada IS NOT NULL) "
     "SELECT coligada FROM c WHERE coligada IS NOT NULL")
-_PALAVRAS_DE_NOTA = {"nf","nfs", "nfse", "nfs-e", "nota", "notas", "fiscal", "fiscais", "n", "no", "n.", "numero"}
+_PALAVRAS_DE_NOTA = {"nf", "nfs", "nfse", "nfs-e", "nota", "notas", "fiscal", "fiscais", "n", "no", "n.", "numero"}
 
 
 def _notas(conn: sqlite3.Connection, palavras: list[str], obras: dict[int, dict]) -> dict:
