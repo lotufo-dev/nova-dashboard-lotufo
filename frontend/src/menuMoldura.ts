@@ -49,11 +49,8 @@ export const ITENS: Record<IdItem, Item> = {
     ],
   },
   financeiro: {
-    id: "financeiro", rotulo: "Financeiro", icone: "barras", para: { tela: "a-receber" }, paginas: ["a-receber", "fechamento"],
-    abas: [
-      { pagina: "a-receber", rotulo: "Em aberto", para: { tela: "a-receber" } },
-      { pagina: "fechamento", rotulo: "Fechamento", para: { tela: "fechamento" } },
-    ],
+    // refeito no kit (docs/adr/0022): as abas Em aberto e Fechamento sao da propria pagina, sem a fileira provisoria
+    id: "financeiro", rotulo: "Financeiro", icone: "barras", para: { tela: "financeiro" }, paginas: ["financeiro"],
   },
   licitacoes: {
     id: "licitacoes", rotulo: "Licitações", icone: "folha", para: { tela: "licitacoes" },

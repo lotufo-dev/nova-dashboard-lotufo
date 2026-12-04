@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { emAberto, fechamento } from "./financeiroTeste";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -392,8 +393,9 @@ describe("App: instalação não autorizada", () => {
 // A moldura do kit (03/12/2026) em toda rota logada. O comportamento do menu (recolher, gaveta, dica) e' de
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
-  const LEGADO = ["/siga", "/fechamento", "/avisos", "/conta", "/medicoes/quadro", "/documentos/garantias"];
-  const TA = ["/inicio", "/medicoes"];
+  const LEGADO = ["/siga", "/obras", "/avisos", "/conta", "/medicoes/quadro", "/documentos/garantias"];
+  // o Financeiro (docs/adr/0022) e' do kit, como o Inicio e a lista de Medicoes
+  const TA = ["/inicio", "/medicoes", "/financeiro", "/financeiro/fechamento"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
@@ -473,18 +475,13 @@ describe("App: as abas provisórias da área na página antiga (menuMoldura.abas
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("/fechamento mostra Em aberto e Fechamento, com Fechamento aceso; a outra aba leva à página dela", async () => {
+  it("o Financeiro (docs/adr/0022) não tem a fileira provisória: as abas Em aberto e Fechamento são da página", async () => {
     entrar();
     window.history.replaceState(null, "", "/fechamento");
     render(<App />);
-    await screen.findByRole("navigation", { name: "Vistas" });
-    expect(rotulosDasAbas()).toEqual(["Em aberto", "Fechamento"]);
-    expect(abaAcesa()).toEqual(["Fechamento"]);
-    expect(aceso()).toEqual(["Financeiro"]);
-    expect(abas().getByRole("link", { name: "Em aberto" }).getAttribute("href")).toBe("/a-receber");
-    await act(async () => { fireEvent.click(abas().getByRole("link", { name: "Em aberto" })); });
-    expect(window.location.pathname).toBe("/a-receber");
-    expect(abaAcesa()).toEqual(["Em aberto"]);
+    await screen.findByRole("tablist", { name: "Vistas do Financeiro" });
+    expect(window.location.pathname).toBe("/financeiro/fechamento");
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
     expect(aceso()).toEqual(["Financeiro"]);
   });
 
@@ -682,14 +679,9 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
     if (caminho.startsWith("/api/medicoes/fila")) return filaVazia("2026-11");
     if (caminho === "/api/health" || caminho.startsWith("/api/correio/respostas")) return [];
-    // #816: a página Em aberto sem nada em aberto, com a SINFRA na fileira (contrato ativo), com zero
-    if (caminho === "/api/a-receber") {
-      return { anos: ["2025", "2026"], total_a_receber_liberado: true, em_aberto_centavos: 0, por_ano: { 2025: 0, 2026: 0 },
-        quantidade: 0, alem_do_prazo: 0, notas_sem_medicao: [], notas_sem_medicao_centavos: 0, anteriores: { quantidade: 0, valor_centavos: 0 },
-        contratantes: [{ contratante: "SINFRA", chave: "sinfra", prazo_orgao_dias: null, quantidade: 0, em_aberto_centavos: 0,
-          por_ano: { 2025: 0, 2026: 0 }, alem_do_prazo: 0, linhas: [], notas_sem_medicao: [], notas_sem_medicao_centavos: 0,
-          anteriores: { quantidade: 0, valor_centavos: 0 } }] };
-    }
+    // o Financeiro (docs/adr/0022), com os dados inventados de financeiroTeste.ts
+    if (caminho === "/api/a-receber") return emAberto();
+    if (caminho === "/api/fechamento") return fechamento();
     // o que a página pedir além disso falha: ela mostra a falha de leitura dela, e a moldura continua de pé
     throw new Error("sem dado neste teste");
   });
@@ -702,29 +694,47 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
   const trechos = () => [...caminho().querySelectorAll("li")].map(li => li.textContent);
   const endereco = () => window.location.pathname + window.location.search;
 
-  it("/a-receber abre a página Em aberto, com o caminho, o título e o estado vazio; Financeiro fica aceso e a aba Em aberto também", async () => {
+  it("/a-receber abre o Financeiro na aba Em aberto: o endereço vira /financeiro, com o título e o item Financeiro aceso", async () => {
     entrar("diretoria");
     window.history.replaceState(null, "", "/a-receber");
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Em aberto" })).toBeTruthy();
-    expect(trechos()).toEqual(["Financeiro", "Em aberto"]);
-    expect(within(caminho()).getByRole("link", { name: "Financeiro" }).getAttribute("href")).toBe("/fechamento");
-    expect(await screen.findByText("Nenhuma nota em aberto.")).toBeTruthy();
-    expect(endereco()).toBe("/a-receber");                    // da #748 até aqui o endereço levava ao Fechamento
+    expect(await screen.findByRole("heading", { level: 1, name: "Financeiro" })).toBeTruthy();
+    await waitFor(() => expect(endereco()).toBe("/financeiro"));
+    expect(screen.getByRole("tab", { name: "Em aberto" }).getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByRole("region", { name: "Notas em aberto" })).toBeTruthy();
     expect(aceso()).toEqual(["Financeiro"]);
-    expect(abaAcesa()).toEqual(["Em aberto"]);
-    expect(document.title).toBe("Em aberto · grupolotufo");
+    expect(document.title).toBe("Financeiro · grupolotufo");
+    // a página do kit não tem o topo da página antiga
+    expect(document.querySelector(".moldura-legado__topo")).toBeNull();
   });
 
-  it("/a-receber?contratante= mostra só o contratante do endereço, pela chave da página dele em Obras (#816)", async () => {
-    entrar("admin");
-    window.history.replaceState(null, "", "/a-receber?contratante=sinfra");
+  it.each([
+    ["/a-receber?contratante=sinfra", "/financeiro?contratante=sinfra"],
+    ["/obras/contratante/sinfra/a-receber", "/financeiro?contratante=sinfra"],
+    ["/fechamento", "/financeiro/fechamento"],
+    ["/fechamento/meses?ano=2025", "/financeiro/fechamento?ano=2025"],
+    ["/fechamento/comparacao?ano=2025", "/financeiro/fechamento?ano=2025&vista=comparar"],
+    ["/fechamento/contratantes", "/financeiro/fechamento?vista=contratantes"],
+    ["/financeiro?aba=fechamento", "/financeiro/fechamento"],
+    ["/carteira/producao", "/financeiro/fechamento"],
+  ])("o endereço de antes %s abre o Financeiro em %s", async (de, para) => {
+    entrar("engenharia");
+    window.history.replaceState(null, "", de);
     render(<App />);
-    expect(await screen.findByText("Nenhuma nota em aberto de SINFRA.")).toBeTruthy();
-    expect(endereco()).toBe("/a-receber?contratante=sinfra");
-    await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Ver todos os contratantes" })); });
-    expect(endereco()).toBe("/a-receber");
-    expect(screen.getByText("Nenhuma nota em aberto.")).toBeTruthy();
+    await screen.findByRole("heading", { level: 1, name: "Financeiro" });
+    await waitFor(() => expect(endereco()).toBe(para));
+    await act(async () => {});
+    expect(endereco()).toBe(para);
+    expect(aceso()).toEqual(["Financeiro"]);
+  });
+
+  it("o Fechamento entra no título; a vista fica na busca", async () => {
+    entrar("diretoria");
+    window.history.replaceState(null, "", "/financeiro/fechamento?vista=comparar");
+    render(<App />);
+    await screen.findByRole("region", { name: "Números de 2026" });
+    expect(document.title).toBe("Financeiro · Fechamento · grupolotufo");
+    expect(screen.getByRole("tab", { name: "Fechamento" }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("Documentos tem três endereços, cada um com a aba acesa, o caminho e o título dele; o item Documentos fica aceso", async () => {
@@ -802,7 +812,7 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(aceso()).toEqual(["Obras"]);
   });
 
-  it.each([["medicoes", "Medições"], ["a-receber", "Em aberto"], ["siga", "Processos no SIGA"]])(
+  it.each([["medicoes", "Medições"], ["siga", "Processos no SIGA"]])(
     "a aba %s do contratante abre na página (#818): o endereço fica e a aba entra no caminho", async (aba, nome) => {
       entrar("engenharia");
       window.history.replaceState(null, "", `/obras/contratante/sinfra/${aba}`);
@@ -865,40 +875,9 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(document.title).toBe("Medições · grupolotufo");
   });
 
-  it("as abas do Fechamento entram no caminho e no título; a de comparação com os anos que a página diz", async () => {
-    // sem lançamento: só os anos importam aqui
-    const FECHAMENTO = { anos: ["2025", "2026"], meses: [], por_ano: {}, acumulado: { ate_mes: null }, em_aberto: [],
-      em_aberto_anteriores: { quantidade: 0, valor_centavos: 0 },
-      notas_sem_medicao: { em_aberto: [], em_aberto_centavos: 0, pagas: { quantidade: 0, valor_centavos: 0 } },
-      cobertura: {}, total_a_receber_liberado: true };
-    entrar("diretoria");
-    const resto = api.getMockImplementation()!;
-    api.mockImplementation(async (c: string) => (c === "/api/fechamento" ? FECHAMENTO : resto(c)));
-    window.history.replaceState(null, "", "/fechamento/comparacao");
-    render(<App />);
-    await waitFor(() => expect(trechos()).toEqual(["Financeiro", "Fechamento", "2026 × 2025"]));
-    expect(document.title).toBe("Fechamento · 2026 × 2025 · grupolotufo");
-    expect(within(topo()).getByRole("heading", { level: 1 }).textContent).toBe("Fechamento");
-    expect(within(caminho()).getByRole("link", { name: "Fechamento" }).getAttribute("href")).toBe("/fechamento");
-    // a aba provisória da área continua no Fechamento em qualquer vista dele
-    expect(aceso()).toEqual(["Financeiro"]);
-    expect(abaAcesa()).toEqual(["Fechamento"]);
-    // pela aba da página, a outra vista
-    await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Por contratante" })); });
-    expect(endereco()).toBe("/fechamento/contratantes");
-    await waitFor(() => expect(trechos()).toEqual(["Financeiro", "Fechamento", "Por contratante"]));
-    expect(document.title).toBe("Fechamento · Por contratante · grupolotufo");
-    // e pelo trecho da página, a vista padrão, que não entra no caminho
-    await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Fechamento" })); });
-    expect(endereco()).toBe("/fechamento");
-    await waitFor(() => expect(trechos()).toEqual(["Financeiro", "Fechamento"]));
-    expect(document.title).toBe("Fechamento · grupolotufo");
-  });
-
   it.each([
     ["/resumo-medicoes", ["Medições", "Resumo das medições"], ["Medições"]],
     ["/obras", ["Obras"], ["Obras"]],
-    ["/fechamento", ["Financeiro", "Fechamento"], ["Financeiro"]],
     ["/avisos", ["Prazos e avisos", "Avisos"], []],
     ["/siga", ["Órgãos", "SIGA"], ["SIGA"]],
     ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],

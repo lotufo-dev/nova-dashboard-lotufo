@@ -41,8 +41,10 @@ export type PaginaDocumentos = "certidoes" | "regularidade" | "garantias";
 // Abas da pagina do contratante (#805): "Obras" e' a padrao e nao entra na URL ("/obras/contratante/sinfra");
 // "/obras/contratante/sinfra/medicoes", ".../a-receber", ".../siga" e ".../avisos".
 export type AbaContratante = "obras" | "medicoes" | "a-receber" | "siga" | "avisos";
-// Abas do Fechamento (#815). "Mes a mes" e' a padrao e nao entra na URL.
-export type AbaFechamento = "meses" | "comparacao" | "contratantes";
+// As abas do Financeiro (04/12/2026, docs/adr/0022): o Em aberto e' a padrao e nao entra na URL ("/financeiro"); o
+// Fechamento e' "/financeiro/fechamento". A vista, o ano, o mes, a metrica, o contratante e a obra vao na busca
+// (?vista=comparar&ano=2026, ?contratante=sinfra, ?obra=7).
+export type AbaFinanceiro = "em-aberto" | "fechamento";
 // Vistas das Favoritas das Licitacoes (fatia 2 da #906). A lista e' a padrao e nao entra na URL.
 export type VistaFavoritas = "lista" | "quadro" | "calendario";
 // As duas vistas de Todas (fatia 3 da #906): as novas ("/licitacoes/todas", a padrao) e as de grande vulto
@@ -71,11 +73,10 @@ export type Rota =
   | { tela: "obras"; aba?: AbaObras }
   // a pagina de um contratante (#805): "/obras/contratante/sinfra". A chave vem do servidor (`contratante_chave`)
   | { tela: "contratante"; chave: string; aba?: AbaContratante }
-  // A receber (#805): o em aberto nota a nota, na area Financeiro. O contratante vai na busca (?contratante=SINFRA)
-  | { tela: "a-receber" }
-  // Fechamento (#815): tres abas. "Mes a mes" e' a padrao e nao entra na URL ("/fechamento");
-  // "/fechamento/comparacao" (os dois anos lado a lado) e "/fechamento/contratantes". O ano vai na busca (?ano=2025).
-  | { tela: "fechamento"; aba?: AbaFechamento }
+  // O Financeiro (docs/adr/0022): a aba Em aberto ("/financeiro") e a aba Fechamento ("/financeiro/fechamento"). Os
+  // enderecos de antes ("/a-receber", "/fechamento", "/fechamento/comparacao", "/fechamento/contratantes") abrem a aba
+  // certa, com a vista na busca (`buscaDoFinanceiroAntigo`), e o App troca a URL pela canonica.
+  | { tela: "financeiro"; aba?: AbaFinanceiro }
   | { tela: "notas-envio"; id: number }
   | { tela: "obra"; id: number; aba: AbaObra }
   | { tela: "medicao"; obra: number; id: number }
@@ -109,7 +110,7 @@ const ABA_ANTIGA: Record<string, AbaObra> = { ficha: "ficha", protocolo: "medico
 
 // Telas de um segmento so' ("/medicoes"), sem parametro, e os nomes antigos de cada uma.
 // Bloco 9: "/engenharia" e "/sugestoes" sairam; por nao estarem aqui, caem na raiz (entrada do perfil).
-const SIMPLES = ["inicio", "medicoes", "resumo-medicoes", "avisos", "siga", "licitacoes", "documentos", "obras", "fechamento", "ancoras-docusign", "admin", "conta"] as const;
+const SIMPLES = ["inicio", "medicoes", "resumo-medicoes", "avisos", "siga", "licitacoes", "documentos", "obras", "financeiro", "ancoras-docusign", "admin", "conta"] as const;
 type Simples = (typeof SIMPLES)[number];
 const SIMPLES_ANTIGAS: Record<string, Simples> = {
   certidoes: "documentos",   // bloco 4: Certidoes virou Documentos de protocolo
@@ -118,7 +119,7 @@ const SIMPLES_ANTIGAS: Record<string, Simples> = {
 // #748: a Carteira saiu. O Resumo e o QDOP foram para a lista de Obras; a Producao (faturado por mes) virou o
 // Fechamento; o Custo virou coluna na aba Medicoes de cada obra. "/painel" e "/diretoria" eram a Carteira antes.
 const CARTEIRA_ANTIGA: Record<string, Rota> = {
-  resumo: { tela: "obras" }, qdop: { tela: "obras", aba: "qdop" }, producao: { tela: "fechamento" },
+  resumo: { tela: "obras" }, qdop: { tela: "obras", aba: "qdop" }, producao: { tela: "financeiro", aba: "fechamento" },
   custo: { tela: "obras" },
 };
 
@@ -164,8 +165,15 @@ export function parseRota(pathname: string): Rota {
   if (partes.length === 0) return { tela: "raiz" };
   const [a, b, c] = partes;
   if (partes.length === 1 && ehSimples(a)) return { tela: a };
-  // A receber (#805) voltou a ser pagina, na area Financeiro: da #748 ate' aqui o endereco abria o Fechamento.
-  if (partes.length === 1 && a === "a-receber") return { tela: "a-receber" };
+  // O Financeiro (docs/adr/0022): "/financeiro/fechamento"; "/financeiro/em-aberto" abre a padrao. Os enderecos de antes
+  // abrem a aba que ficou no lugar: "/a-receber" o Em aberto, "/fechamento" (e as abas dele) o Fechamento.
+  if (a === "financeiro" && partes.length === 2 && (b === "fechamento" || b === "em-aberto")) {
+    return b === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : { tela: "financeiro" };
+  }
+  if (partes.length === 1 && a === "a-receber") return { tela: "financeiro" };
+  if (a === "fechamento" && (partes.length === 1 || (partes.length === 2 && ehVistaAntigaDoFechamento(b)))) {
+    return { tela: "financeiro", aba: "fechamento" };
+  }
   if (partes.length === 1 && Object.prototype.hasOwnProperty.call(SIMPLES_ANTIGAS, a)) return { tela: SIMPLES_ANTIGAS[a] };
   if (partes.length === 1 && (a === "carteira" || a === "painel" || a === "diretoria")) return CARTEIRA_ANTIGA.resumo;
   if (a === "carteira" && partes.length === 2 && Object.prototype.hasOwnProperty.call(CARTEIRA_ANTIGA, b)) return CARTEIRA_ANTIGA[b];
@@ -242,11 +250,34 @@ export function parseRota(pathname: string): Rota {
     if (ehAbaDocumentos(c)) return c === "certidoes" ? { tela: "documentos-empresa", id: Number(b) } : { tela: "documentos-empresa", id: Number(b), aba: c };
   }
   if (a === "admin" && partes.length === 2 && ehAbaAdmin(b)) return b === "saude" ? { tela: "admin" } : { tela: "admin", aba: b };
-  // As abas do Fechamento (#815): "/fechamento/comparacao" e "/fechamento/contratantes"; "Mes a mes" e' "/fechamento".
-  if (a === "fechamento" && partes.length === 2 && (b === "meses" || b === "comparacao" || b === "contratantes")) {
-    return b === "meses" ? { tela: "fechamento" } : { tela: "fechamento", aba: b };
-  }
   return { tela: "raiz" };
+}
+
+const VISTAS_ANTIGAS_DO_FECHAMENTO: Record<string, string> = { meses: "", comparacao: "comparar", contratantes: "contratantes" };
+
+function ehVistaAntigaDoFechamento(s: string): boolean {
+  return Object.prototype.hasOwnProperty.call(VISTAS_ANTIGAS_DO_FECHAMENTO, s);
+}
+
+/** A busca com que um endereco de antes abre o Financeiro: as abas do Fechamento viraram vistas
+ *  ("/fechamento/comparacao" e' `?vista=comparar`), e a aba Em aberto do contratante ("/obras/contratante/sinfra/a-receber")
+ *  e' o Em aberto filtrado por ele. Nulo quando o endereco ja' e' do Financeiro. */
+export function buscaDoFinanceiroAntigo(pathname: string, busca: Busca): Busca | null {
+  const partes = pathname.split("/").filter(p => p !== "");
+  if (partes[0] === "fechamento") {
+    const vista = VISTAS_ANTIGAS_DO_FECHAMENTO[partes[1] ?? "meses"] ?? "";
+    const { vista: _antiga, ...resto } = busca;
+    return vista ? { ...resto, vista } : resto;
+  }
+  if (partes[0] === "a-receber") return busca;
+  if (partes[0] === "obras" && partes[1] === "contratante" && partes[3] === "a-receber" && ehChave(partes[2])) {
+    return { contratante: partes[2] };
+  }
+  if (partes[0] === "financeiro" && partes.length === 1 && busca.aba === "fechamento") {
+    const { aba: _aba, ...resto } = busca;
+    return resto;
+  }
+  return null;
 }
 
 export function caminhoDe(r: Rota): string {
@@ -266,7 +297,7 @@ export function caminhoDe(r: Rota): string {
     case "documentos": return r.pagina && r.pagina !== "certidoes" ? `/documentos/${r.pagina}` : "/documentos";
     case "admin": return r.aba && r.aba !== "saude" ? `/admin/${r.aba}` : "/admin";
     case "notas-envio": return `/notas/envio/${r.id}`;
-    case "fechamento": return r.aba && r.aba !== "meses" ? `/fechamento/${r.aba}` : "/fechamento";
+    case "financeiro": return r.aba === "fechamento" ? "/financeiro/fechamento" : "/financeiro";
     case "licitacoes-favoritas": return r.vista && r.vista !== "lista" ? `/licitacoes/favoritas/${r.vista}` : "/licitacoes/favoritas";
     case "licitacoes-todas": return r.vista === "grande-vulto" ? "/licitacoes/grande-vulto" : "/licitacoes/todas";
     case "licitacoes-resultados": return "/licitacoes/resultados";

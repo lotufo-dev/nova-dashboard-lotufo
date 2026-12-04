@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
-import type { ContratanteAReceber } from "./AReceber";
 import type { Concluida, GrupoFila, Limites, SemMedicao } from "./filaMedicoes";
 import { pode } from "./permissoes";
 import type { AbaContratante } from "./rota";
@@ -8,10 +7,11 @@ import type { LimitesSiga, ProcessoSiga, Robo } from "./siga";
 
 // As abas da pagina do contratante (ContratantePagina.tsx, #805 e #818) e o dado de cada uma. O endereco de cada aba
 // esta' na rota ("/obras/contratante/<chave>/medicoes", #814); a aba que nao esta' em ABAS_PRONTAS o App leva de volta
-// a' pagina. Avisos ainda nao e' aba: a pagina leva aos Avisos filtrados pelo contratante.
+// a' pagina. Avisos ainda nao e' aba: a pagina leva aos Avisos filtrados pelo contratante. O Em aberto saiu da pagina
+// (docs/adr/0022): o endereco de antes (".../a-receber") abre o Em aberto do Financeiro filtrado pelo contratante.
 
 /** As abas que a pagina desenha, na ordem da faixa. */
-export const ABAS_PRONTAS: readonly AbaContratante[] = ["obras", "medicoes", "a-receber", "siga"];
+export const ABAS_PRONTAS: readonly AbaContratante[] = ["obras", "medicoes", "siga"];
 
 /** As abas de quem esta' na tela: Processos no SIGA so' para quem tem `ver_siga` (#829: os tres perfis, a diretoria
  *  so' para ler), pela lista que o servidor informa em /api/auth/eu; o servidor nega o dado a quem nao tem. */
@@ -27,10 +27,6 @@ export function abasDe(permissoes: readonly string[] = []): AbaContratante[] {
 export type MedicoesDoContratante = {
   hoje: string; mes: string; limites: Limites; grupos: GrupoFila[]; concluidas: Concluida[]; sem_medicao: SemMedicao[];
   quantidade: number;
-};
-/** GET /api/contratantes/<chave>/a-receber: o grupo dele na pagina Em aberto; sem o total liberado, so' a trava. */
-export type AReceberDoContratante = {
-  anos: string[]; total_a_receber_liberado: boolean; contratante?: ContratanteAReceber | null; quantidade?: number;
 };
 /** GET /api/contratantes/<chave>/siga: os processos vivos das obras dele, na leitura da tela SIGA. `sem_obra` (#845):
  *  quantos processos vivos da tela SIGA estao sem obra ligada (o total, de nenhum contratante). */

@@ -295,7 +295,7 @@ describe("menu da moldura", () => {
     expect(itemAceso({ tela: "resumo-medicoes" })).toBe("medicoes");
     expect(itemAceso({ tela: "notas-envio", id: 3 })).toBe("medicoes");
     expect(itemAceso({ tela: "documentos", pagina: "garantias" })).toBe("documentos");
-    expect(itemAceso({ tela: "fechamento" })).toBe("financeiro");
+    expect(itemAceso({ tela: "financeiro", aba: "fechamento" })).toBe("financeiro");
     expect(itemAceso({ tela: "licitacoes-fontes" })).toBe("licitacoes");
     expect(itemAceso({ tela: "admin" })).toBe("administracao");
     expect(itemAceso({ tela: "avisos" })).toBeNull();
@@ -307,7 +307,8 @@ describe("menu da moldura", () => {
     expect(abasDe({ tela: "medicoes", aba: "quadro" })).toMatchObject({ acesa: "medicoes-quadro" });
     expect(abasDe({ tela: "medicoes", aba: "quadro" })!.abas.map(a => a.rotulo)).toEqual(["Fila", "Quadro do mês", "Resumo das medições"]);
     expect(abasDe({ tela: "documentos" })).toMatchObject({ acesa: "certidoes" });
-    expect(abasDe({ tela: "fechamento" })!.abas.map(a => a.rotulo)).toEqual(["Em aberto", "Fechamento"]);
+    // o Financeiro (docs/adr/0022) tem as abas Em aberto e Fechamento dentro da pagina, no kit: sem a fileira provisoria
+    expect(abasDe({ tela: "financeiro" })).toBeNull();
     // a area de uma pagina so' e o objeto dentro da area nao tem abas
     expect(abasDe({ tela: "obras" })).toBeNull();
     expect(abasDe({ tela: "documentos-empresa", id: 2 })).toBeNull();

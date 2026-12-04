@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { abasDe, pronta, useLeitura, type AReceberDoContratante, type MedicoesDoContratante, type SigaDoContratante } from "./abasDoContratante";
+import { abasDe, pronta, useLeitura, type MedicoesDoContratante, type SigaDoContratante } from "./abasDoContratante";
 import Andamento from "./Andamento";
 import { api, mensagemDeErro } from "./api";
 import Contador from "./Contador";
-import { AbaAReceber, AbaMedicoes, AbaSiga } from "./ContratanteAbas";
+import { AbaMedicoes, AbaSiga } from "./ContratanteAbas";
 import Falha from "./Falha";
 import { contar } from "./formato";
 import { Link } from "./Link";
@@ -27,9 +27,10 @@ import NomeObra from "./NomeObra";
 // Logo abaixo do titulo, as abas, cada uma com endereco e com a quantidade de linhas ao lado do nome (#818). Obras, a
 // padrao: os mesmos numeros do bloco do contratante (das obras em andamento dele), com a participacao na carteira e o
 // prazo de pagamento do orgao, e uma linha por obra, com o andamento e a situacao com o motivo; tudo na COTA da
-// Lotufo, de `/api/contratos` e `/api/diretoria`; `?situacao=todas` traz as encerradas. Medicoes, A receber e
-// Processos no SIGA: ContratanteAbas.tsx, cada uma o recorte que o servidor manda de uma tela que ja' existe. A aba
-// do SIGA nao aparece para quem nao abre a tela SIGA (a diretoria), e a pagina nem pede o dado dela.
+// Lotufo, de `/api/contratos` e `/api/diretoria`; `?situacao=todas` traz as encerradas. Medicoes e Processos no SIGA:
+// ContratanteAbas.tsx, cada uma o recorte que o servidor manda de uma tela que ja' existe. A aba do SIGA nao aparece
+// para quem nao abre a tela SIGA (a diretoria), e a pagina nem pede o dado dela. O Em aberto e' um atalho para o
+// Financeiro filtrado pelo contratante (docs/adr/0022).
 
 const FORA = new Set(["encerrado", "rescindido"]);
 
@@ -76,13 +77,11 @@ export default function ContratantePagina({ chave, aba = "obras", perfil, permis
   const atual: AbaContratante = abas.includes(aba) ? aba : "obras";
   const doServidor = nome ? `/api/contratantes/${encodeURIComponent(chave)}` : null;
   const medicoes = useLeitura<MedicoesDoContratante>(doServidor && `${doServidor}/medicoes`);
-  const aReceber = useLeitura<AReceberDoContratante>(doServidor && `${doServidor}/a-receber`);
   const siga = useLeitura<SigaDoContratante>(doServidor && abas.includes("siga") ? `${doServidor}/siga` : null);
   // a quantidade e' o numero de linhas da aba: na de Obras, as da tabela; nas outras, a do servidor. Sem o dado (lendo,
   // falhou, ou a receber ainda nao liberado), a aba fica so' com o nome.
   const quantidade: Partial<Record<AbaContratante, number>> = {
-    obras: linhas.length, medicoes: pronta(medicoes)?.quantidade, "a-receber": pronta(aReceber)?.quantidade,
-    siga: pronta(siga)?.quantidade,
+    obras: linhas.length, medicoes: pronta(medicoes)?.quantidade, siga: pronta(siga)?.quantidade,
   };
   // o nome de cada aba e' o da vista no caminho do topo ("Obras › SINFRA › Medições"); a padrao, Obras
   const rotuloDa = (a: AbaContratante) => (a === "obras" ? "Obras" : vistaDe({ tela: "contratante", chave, aba: a }) ?? a);
@@ -115,8 +114,7 @@ export default function ContratantePagina({ chave, aba = "obras", perfil, permis
           <>
             {/* as abas logo abaixo do titulo, na mesma altura em todas: cada uma com endereco
                 ("/obras/contratante/sinfra/medicoes") e a quantidade de linhas dela. Na mesma faixa, a' direita, o que e'
-                do contratante noutra pagina: os Avisos, filtrados por ele (o a receber e o SIGA, que antes levavam ao
-                Fechamento e a' tela SIGA, sao abas desta pagina, #818) */}
+                do contratante noutra pagina: o Em aberto e os Avisos, filtrados por ele */}
             <div className="ct-faixa">
               <nav className="abas ct-abas" aria-label={`Seções de ${nome}`}>
                 {abas.map(a => {
@@ -130,12 +128,12 @@ export default function ContratantePagina({ chave, aba = "obras", perfil, permis
                 })}
               </nav>
               <nav className="obras-atalhos ct-atalhos" aria-label={`${nome} em outras páginas`}>
+                <Link para={{ tela: "financeiro" }} busca={{ contratante: chave }} ir={ir}>Em aberto</Link>
                 <Link para={{ tela: "avisos" }} busca={{ c: nome }} ir={ir}>Avisos</Link>
               </nav>
             </div>
 
             {atual === "medicoes" && <AbaMedicoes leitura={medicoes} nome={nome} opera={perfil !== "diretoria"} />}
-            {atual === "a-receber" && <AbaAReceber leitura={aReceber} nome={nome} ir={ir} />}
             {atual === "siga" && <AbaSiga leitura={siga} nome={nome} ir={ir} />}
 
             {/* a aba Obras: os numeros do contratante (das obras em andamento dele), o que pede atencao e a tabela */}

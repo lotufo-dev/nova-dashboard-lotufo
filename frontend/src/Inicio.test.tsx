@@ -80,7 +80,7 @@ describe("Início", () => {
     await abrir();
     const medido = cartao("Medido em outubro");
     const valor = within(medido).getByRole("link", { name: /^R\$.8\.412\.650,00$/ });
-    expect(valor.getAttribute("href")).toBe("/fechamento?mes=2026-10");
+    expect(valor.getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     expect(valor.className).toContain("ta-porta");
     const protocolado = cartao("Protocolado de outubro");
     expect(within(protocolado).getByRole("link", { name: /^R\$.6\.927\.300,00$/ }).getAttribute("href")).toBe("/resumo-medicoes?mes=2026-10");
@@ -132,7 +132,7 @@ describe("Início", () => {
     expect(botao.getAttribute("aria-haspopup")).toBe("menu");
     fireEvent.click(botao);
     const item = screen.getByRole("menuitem", { name: "Abrir no Fechamento" });
-    expect(item.getAttribute("href")).toBe("/fechamento?mes=2026-10");
+    expect(item.getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     fireEvent.keyDown(item, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(botao);
