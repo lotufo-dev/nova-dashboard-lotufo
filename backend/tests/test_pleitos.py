@@ -83,6 +83,27 @@ def test_carta_de_prazo_traz_historico_e_novo_fim(cenario):
     assert "de 20/10/2026 para 28/01/2027" in texto
 
 
+def test_carta_de_prazo_pede_a_vigencia_quando_a_nova_data_passa_dela(cenario):
+    """Decisao 5 do dono (03/12/2026): a nova data final chega ao fim da vigencia ou passa dele -> a carta pede tambem a
+    vigencia, mantida a folga de hoje (cenario: execucao ate' 20/10/2026, vigencia ate' 20/01/2027, folga de 92 dias)."""
+    c, ids = cenario
+    curto = pleitos.criar(c, ids["uid"], ids["contrato"], "prazo", "310", dias=30, justificativa="Interferências na via")
+    assert "prorrogação da vigência" not in pleitos.corpo_padrao(c, curto)      # 19/11/2026: a vigencia cobre
+    pleitos.descartar(c, ids["uid"], curto, "teste da vigência")
+    longo = pleitos.criar(c, ids["uid"], ids["contrato"], "prazo", "311", dias=92, justificativa="Interferências na via")
+    texto = pleitos.corpo_padrao(c, longo)
+    assert "o fim da execução passa de 20/10/2026 para 20/01/2027" in texto
+    assert ("Pedimos também a prorrogação da vigência, de 20/01/2027 para 22/04/2027, mantida a folga de 92 dias "
+            "entre o fim da execução e o da vigência.") in texto
+
+
+def test_pedido_de_vigencia_so_quando_alcanca_o_fim():
+    assert pleitos.pedido_de_vigencia("2027-01-19", "2027-01-20", 92) == ""
+    assert pleitos.pedido_de_vigencia(None, "2027-01-20", 92) == pleitos.pedido_de_vigencia("2027-01-20", None, 1) == ""
+    assert pleitos.pedido_de_vigencia("2027-01-20", "2027-01-20", 1).endswith("folga de 1 dia entre o fim da execução e o da vigência.")
+    assert "para 20/01/2027," in pleitos.pedido_de_vigencia("2027-01-20", "2027-01-20", None)
+
+
 def _curvas_s(c, pid):
     return [a for a in pleitos.detalhe(c, pid)["anexos"] if a["nome"] == "Curva S.xlsx"]
 

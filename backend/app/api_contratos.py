@@ -23,6 +23,14 @@ def _existe(conn: sqlite3.Connection, contrato_id: int) -> None:
         raise HTTPException(404, "Contrato não encontrado")
 
 
+def _espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
+    """A obra que devia medir na competencia: ativa, sem encerramento iniciado, nao paralisada e com a execucao ja'
+    comecada ate' o fim dela (sem inicio no cadastro, conta como comecada)."""
+    inicio = c.get("execucao_inicio")
+    return (c["estado"] == "ativo" and not c.get("encerramento_iniciado_em") and not prazo["paralisada_desde"]
+            and (not inicio or inicio[:7] <= competencia))
+
+
 @router.get("")
 def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
@@ -35,13 +43,10 @@ def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
         "SELECT c.id, c.orgao AS orgao_texto, o.familia, o.chave, o.nome FROM contratos c LEFT JOIN orgaos o ON o.id=c.orgao_id")}
     medido = paineis.medido_por_contrato(conn)       # uma consulta so', nao uma por obra
     # #645: a lista de Obras le `posicao`, na cota da Lotufo: vigente, medido e saldo pela conta do topo da pagina da
-    # obra (`paineis.posicao_na_cota`) e o a receber cobranca a cobranca, como a tela A receber; sem o total
-    # liberado, nulo (a tela mostra "—"). O a receber cheio saiu da lista (so' ela o lia).
-    # 17/11/2026 (docs/adr/0006): o a receber soma so' a competencia de 2025 em diante que o RM ainda informa; o que
-    # fica a' parte (anterior, ou nota sem atualizacao do RM) sai em `a_receber_anterior_centavos` e
-    # `a_receber_sem_atualizacao_centavos`, fora do total
-    par = diretoria.a_receber_na_cota_por_obra(conn)
-    a_receber, a_parte = par if par is not None else (None, None)
+    # obra (`paineis.posicao_na_cota`). Tela Obras aprovada em 03/12/2026 (docs/adr/0023): o Em aberto de cada obra e' o
+    # do Financeiro (`fechamento.em_aberto_por_obra`, a conta unica), nulo ate' o total a receber ser liberado
+    # (`diretoria._liberado`, a trava de quem mostra), quando a tela mostra "—". O "a receber" antigo saiu da lista.
+    em_aberto = fechamento.em_aberto_por_obra(conn) if diretoria._liberado(conn) else None
     # #805 (Obras por contratante), tudo na cota:
     # - `contratante_chave`: a chave estavel do contratante, para o endereco da pagina dele;
     # - `andamento`: o ritmo e o necessario por mes, pela conta do painel "Prazo" da pagina da obra
@@ -56,23 +61,26 @@ def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
         contratante, orgao_sub = medicoes.contratante(o["familia"], o["chave"], o["nome"], o["orgao_texto"])
         feito = medido.get(c["id"], 0)
         posicao = paineis.posicao_na_cota(c["valor_vigente_execucao_centavos"], feito, c["percentual_direito_bp"])
+        prazo = prazos.resumo(conn, c["id"], hoje)
         ritmo = prazos.ritmo_na_cota(conn, c["id"], hoje, c["percentual_direito_bp"], posicao["saldo_centavos"])
-        saida.append({**c, **nome_obra.campos(c), **prazos.resumo(conn, c["id"], hoje), "contratante": contratante,
+        saida.append({**c, **nome_obra.campos(c), **prazo, "contratante": contratante,
                       "orgao_sub": orgao_sub,
                       "contratante_chave": diretoria.chave_do_contratante(o["familia"], o["chave"]),
                       "medido_centavos": feito, "saldo_centavos": c["valor_vigente_execucao_centavos"] - feito,
                       "posicao": {**posicao,
-                                  "a_receber_centavos": None if a_receber is None else a_receber.get(c["id"], 0),
-                                  "a_receber_ano_inicial": diretoria.ANO_INICIAL,
-                                  **{k: None if a_parte is None else a_parte.get(c["id"], {}).get(k.removeprefix("a_receber_"), 0)
-                                     for k in ("a_receber_anterior_centavos", "a_receber_sem_atualizacao_centavos")}},
+                                  "em_aberto_centavos": None if em_aberto is None else em_aberto.get(c["id"], 0)},
                       "andamento": {"ritmo_centavos": ritmo["ritmo_centavos"], "necessario_centavos": ritmo["necessario_centavos"],
                                     "leitura": ritmo["leitura"]},
                       "medido_mes": {"competencia": do_mes["competencia"],
                                      "valor_centavos": do_mes["por_obra"].get(c["id"], 0),
                                      "referencia_competencia": do_mes["referencia_competencia"],
                                      "referencia_centavos": (do_mes["referencia_por_obra"].get(c["id"], 0)
-                                                             if do_mes["referencia_competencia"] else None)}})
+                                                             if do_mes["referencia_competencia"] else None),
+                                     # "N de M obras medidas" (tela Obras, decisao 1 de 03/12/2026): a obra tem medicao
+                                     # na competencia (`medida`) e devia ter (`esperada`: ativa, sem encerramento
+                                     # iniciado e nao paralisada); a variacao so' aparece quando todas mediram
+                                     "medida": c["id"] in do_mes["por_obra"],
+                                     "esperada": _espera_medicao(c, prazo, do_mes["competencia"])}})
     return saida
 
 
@@ -108,7 +116,20 @@ def cabecalho(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
     # A3: faturado e a receber da obra, em valor cheio, ao lado do valor vigente.
     # #805: o contratante e a chave da pagina dele, para o caminho "Obras > contratante > obra".
     return {**contratos.cabecalho(conn, contrato_id), **diretoria.da_obra(conn, contrato_id),
-            **diretoria.contratante_da_obra(conn, contrato_id)}
+            **diretoria.contratante_da_obra(conn, contrato_id), "em_aberto": em_aberto_da_obra(conn, contrato_id)}
+
+
+def em_aberto_da_obra(conn: sqlite3.Connection, contrato_id: int) -> dict | None:
+    """O Em aberto do alto da pagina da obra (docs/adr/0023, conta unica): a soma de `total` de
+    `fechamento.em_aberto(contrato_id=...)`, o MESMO numero que o Financeiro > Em aberto mostra com `?obra=`. `linhas` e'
+    quantas notas (ou medicoes protocoladas sem nota) o somam; `a_parte_centavos`, o que o Financeiro poe a' parte,
+    fora do total (anterior a 2025, sem atualizacao do RM e nota sem medicao). Sem o total liberado (`diretoria._liberado`), nulo."""
+    if not diretoria._liberado(conn):
+        return None
+    e = fechamento.em_aberto(conn, contrato_id)
+    return {"valor_centavos": sum(x["valor_centavos"] for x in e["total"]), "linhas": len(e["total"]),
+            "a_parte_centavos": sum(x["valor_centavos"] for k in ("anteriores", "sem_atualizacao", "notas_sem_medicao")
+                                    for x in e[k])}
 
 
 @router.get("/{contrato_id}/ficha")

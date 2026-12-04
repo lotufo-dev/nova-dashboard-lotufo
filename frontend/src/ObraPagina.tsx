@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { api, ApiErro, mensagemDeErro } from "./api";
+import { baseDosValores, brl, contar } from "./formato";
+import { Link } from "./Link";
+import type { Usuario } from "./Login";
+import ObraContrato from "./ObraContrato";
+import ObraLado from "./ObraLado";
+import ObraMedicoes from "./ObraMedicoes";
+import ObraPrazos from "./ObraPrazos";
+import type { Medicao } from "./Medicoes";
+import type { Cabecalho, Ficha, LinhaAndamentoObra } from "./obraDados";
+import { Abas, CabecaPagina, Carregando, Falha, Selo, type TomSelo, type TrechoCaminho } from "./pecasKit";
+import { pode } from "./permissoes";
+import type { AbaObra, Busca, Ir } from "./rota";
+import { fmtDataPura, hojeLocal } from "./tempo";
+import type { AndamentoDoServidor } from "./valores";
+import "./ta-obra.css";
+
+// A pagina da obra no kit (prototipo aprovado prototipos/obra/final-kit, 03/12/2026; docs/adr/0027): o caminho
+// "Obras › contratante", o titulo, o cartao do alto (os numeros e a faixa do prazo) e, embaixo, as tres abas (Medicoes,
+// Prazos e reajuste, Contrato) nas 8 colunas da esquerda e a lateral (Medicoes em andamento, Avisos, Documentos para
+// protocolar, Processos no SIGA) nas 4 da direita. No celular a lateral vem antes das abas: o que a obra pede agora
+// fica em cima. A aba vem do endereco: "/obras/7" e' Medicoes, "/obras/7/prazos" e "/obras/7/contrato".
+
+type AbaDaPagina = "medicoes" | "prazos" | "contrato";
+const NOME_DA_ABA: Record<AbaDaPagina, string> = { medicoes: "Medições", prazos: "Prazos e reajuste", contrato: "Contrato" };
+
+const data = (iso: string | null | undefined) => (iso ? fmtDataPura(iso.slice(0, 10)) : "—");
+const diasTexto = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia" : "dias"}`;
+
+/** "vencida há 63 dias", "vence hoje", "vence em 26 dias". */
+export function textoDoPrazo(dias: number): string {
+  return dias < 0 ? `vencida há ${diasTexto(-dias)}` : dias === 0 ? "vence hoje" : `vence em ${diasTexto(dias)}`;
+}
+export const TOM_DO_NIVEL: Record<string, TomSelo> = { critico: "ruim", atencao: "alerta" };
+
+/** O estado da obra que nao esta' em execucao normal, ao lado do titulo: paralisada, em encerramento, encerrada. */
+export function situacaoDaObra(c: Cabecalho): { tom: TomSelo; texto: string } | null {
+  const desde = (d: string | null | undefined) => (d ? ` desde ${data(d)}` : "");
+  if (c.status === "suspenso" || c.paralisada_desde) return { tom: "alerta", texto: `Paralisada${desde(c.paralisada_desde ?? c.status_desde)}` };
+  if (c.status === "em_encerramento") return { tom: "alerta", texto: `Em encerramento${desde(c.status_desde)}` };
+  if (c.status === "encerrado") return { tom: "neutro", texto: c.status_desde ? `Encerrada em ${data(c.status_desde)}` : "Encerrada" };
+  if (c.status === "rescindido") return { tom: "neutro", texto: c.status_desde ? `Rescindida em ${data(c.status_desde)}` : "Rescindida" };
+  return null;
+}
+
+const PALAVRA_ANDAMENTO = { adiantada: ["bom", "Adiantada"], atencao: ["alerta", "Próxima do ritmo"], devagar: ["ruim", "Abaixo do ritmo"] } as const;
+const ESCALA_ANDAMENTO = 1.5;   // a barra vai ate' 150% do necessario; a marca do necessario fica em 2/3
+
+/** O andamento (ritmo sobre o necessario) na barra do kit com a marca do necessario; fora da regua, o motivo. */
+export function PecaAndamento({ leitura, comRotulo = true }: { leitura: AndamentoDoServidor | null | undefined; comRotulo?: boolean }) {
+  if (!leitura) return null;
+  if (leitura.situacao === null || leitura.pct === null) {
+    if (leitura.motivo === "sem_medicao" && leitura.sem_medicao_desde) {
+      const c = leitura.sem_medicao_desde;
+      return <span className="k-texto">Sem medição desde {c.slice(5, 7)}/{c.slice(0, 4)}</span>;
+    }
+    return null;
+  }
+  const [tom, palavra] = PALAVRA_ANDAMENTO[leitura.situacao];
+  const largura = Math.min(100, leitura.pct / ESCALA_ANDAMENTO);
+  return (
+    <span className="k-pilha k-pilha--linha k-pilha--2 ob-andamento">
+      {comRotulo && <span className="k-texto k-texto-fraco">Andamento</span>}
+      <span className={`k-progresso k-progresso--${tom}`}>
+        <span className="k-progresso__trilho" aria-hidden="true">
+          <span className="k-progresso__barra" style={{ "--k-progresso": `${largura}%` } as CSSProperties} />
+          <span className="k-progresso__alvo" style={{ "--k-alvo": `${(100 / ESCALA_ANDAMENTO).toFixed(2)}%` } as CSSProperties} />
+        </span>
+        <span className="k-progresso__rotulo"><b>{palavra}</b> · {leitura.pct.toLocaleString("pt-BR")}% do necessário</span>
+      </span>
+    </span>
+  );
+}
+
+function ItemFaixa({ children }: { children: ReactNode }) {
+  return <span className="k-pilha k-pilha--linha k-pilha--2 k-texto k-texto-fraco">{children}</span>;
+}
+
+/** A faixa de uma linha do prazo, no pe' do cartao do alto: a execucao (com o selo so' quando pede acao), o pedido de
+ *  prorrogacao, a vigencia quando ela pede acao, e o andamento; o link leva ao cartao Prazo. */
+function Faixa({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null | undefined; contratoId: number; ir: Ir }) {
+  const parada = c.status === "suspenso" || !!c.paralisada_desde;
+  const fora = c.status === "encerrado" || c.status === "rescindido";
+  if (fora) return null;
+  const leitura = ficha?.ritmo.leitura ?? null;
+  const tomExec = TOM_DO_NIVEL[c.nivel_execucao ?? ""];
+  const pedida = !!leitura?.prorrogacao_pedida;
+  return (
+    <div className="k-cartao__pe">
+      <div className="k-pilha k-pilha--linha k-pilha--4">
+        <ItemFaixa>
+          Execução até <strong className="k-texto--forte k-num">{c.execucao_sem_prazo ? "—" : data(c.execucao_fim)}</strong>
+          {parada ? <Selo tom="neutro" pequeno>prazo suspenso</Selo>
+            : c.dias_execucao !== null && tomExec ? <Selo tom={tomExec} pequeno>{textoDoPrazo(c.dias_execucao)}</Selo>
+              : c.dias_execucao !== null && c.dias_execucao > 0 ? <span>· em {diasTexto(c.dias_execucao)}</span> : null}
+        </ItemFaixa>
+        {pedida && <ItemFaixa><Selo tom="alerta" pequeno>prorrogação solicitada</Selo></ItemFaixa>}
+        {c.vigencia_fim && TOM_DO_NIVEL[c.nivel_vigencia ?? ""] && c.dias_vigencia !== null && (
+          <ItemFaixa>
+            Vigência até <strong className="k-texto--forte k-num">{data(c.vigencia_fim)}</strong>
+            <Selo tom={TOM_DO_NIVEL[c.nivel_vigencia ?? ""]} pequeno>{textoDoPrazo(c.dias_vigencia)}</Selo>
+          </ItemFaixa>
+        )}
+        {!parada && !pedida && tomExec === undefined && <PecaAndamento leitura={leitura} />}
+      </div>
+      <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "prazos" }} secao="prazo" ir={ir}>Prazos e reajuste ›</Link>
+    </div>
+  );
+}
+
+/** O cartao do alto: a identificacao, a fileira de numeros (na cota da Lotufo, em consorcio) e a faixa do prazo. */
+function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null | undefined; contratoId: number; ir: Ir }) {
+  const t = ficha?.topo;
+  const cota = baseDosValores(c.percentual_lotufo_bp);
+  const ident = [c.contratante ?? c.orgao, c.orgao !== c.contratante ? c.orgao : null, `Contrato ${c.instrumento}`].filter(Boolean).join(" · ");
+  const carregando = ficha === undefined;
+  const pct = t && t.vigente_centavos > 0 ? Math.floor((t.medido_centavos / t.vigente_centavos) * 100) : null;
+  const ea = c.em_aberto;
+  const celulas: ReactNode[] = [];
+  const valor = (centavos: number | undefined, tom?: string) => carregando
+    ? <span className="k-esqueleto k-esqueleto--numero" aria-hidden="true" />
+    : <span className={`k-numero__valor k-moeda${tom ? ` k-numero__valor--${tom}` : ""}`}>{t ? brl(centavos ?? 0) : "—"}</span>;
+  celulas.push(
+    <div className="k-numero" key="vigente">
+      <span className="k-numero__rotulo">Valor vigente</span>{valor(t?.vigente_centavos)}
+      {t && ficha && !ficha.contrato.original_igual && (
+        <span className="k-numero__apoio">original {brl(ficha.contrato.original_centavos)} · aditivos + {brl(t.vigente_centavos - ficha.contrato.original_centavos)}</span>
+      )}
+    </div>,
+    <div className="k-numero" key="medido">
+      <span className="k-numero__rotulo">Medido</span>{valor(t?.medido_centavos)}
+      {pct !== null && (
+        <div className="k-progresso" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.max(0, Math.min(100, pct))} aria-label={`${pct}% executado`}>
+          <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${Math.max(0, Math.min(100, pct))}%` } as CSSProperties} /></span>
+          <span className="k-progresso__rotulo">{pct}% executado</span>
+        </div>
+      )}
+    </div>,
+    <div className="k-numero" key="saldo">
+      <span className="k-numero__rotulo">Saldo a executar</span>{valor(t?.saldo_centavos, t && t.saldo_centavos < 0 ? "ruim" : undefined)}
+      {t && t.saldo_centavos < 0 && <span className="k-numero__apoio"><Selo tom="ruim" pequeno>medido acima do vigente</Selo></span>}
+    </div>,
+  );
+  if (t && t.reajuste_centavos !== 0) {
+    celulas.push(<div className="k-numero" key="reajuste"><span className="k-numero__rotulo">Reajuste contratado</span>{valor(t.reajuste_centavos)}</div>);
+  }
+  // Em aberto e' a porta para o Financeiro desta obra, com o mesmo numero de la' (docs/adr/0023)
+  if (ea) {
+    celulas.push(
+      <Link className="k-numero k-numero--porta" key="aberto" para={{ tela: "financeiro" }} busca={{ obra: String(contratoId) }} ir={ir}>
+        <span className="k-numero__rotulo">Em aberto</span>
+        <span className="k-numero__valor k-moeda">{brl(ea.valor_centavos)}</span>
+        <span className="k-numero__apoio">
+          {ea.linhas ? contar(ea.linhas, "cobrança", "cobranças") : "nada em aberto"}
+          {ea.a_parte_centavos > 0 && ` · mais ${brl(ea.a_parte_centavos)} à parte`}
+        </span>
+        <span className="k-numero__apoio"><span className="k-link">Abrir no Financeiro ›</span></span>
+      </Link>,
+    );
+  } else if (ea === undefined || ea === null) {
+    celulas.push(<div className="k-numero k-numero--sem-dado" key="aberto"><span className="k-numero__rotulo">Em aberto</span><span className="k-numero__valor"><span className="k-vazio-valor">—</span></span></div>);
+  }
+  return (
+    <section className={`k-cartao k-cartao--sem-recuo k-numeros k-numeros--${celulas.length}`} aria-label="Resumo do contrato">
+      <div className="k-cartao__cabeca">
+        <p className="k-apoio">{ident}{cota && <> · <strong className="k-texto--forte">Consórcio, participação da Lotufo {cota.replace("cota ", "")}</strong></>}</p>
+      </div>
+      {ficha === null && <div className="k-cartao__corpo"><Falha variante="compacta">Não foi possível ler os números da obra.</Falha></div>}
+      <div className="k-numeros__grade">{celulas}</div>
+      <Faixa c={c} ficha={ficha} contratoId={contratoId} ir={ir} />
+    </section>
+  );
+}
+
+type Erro = { status: number; texto: string };
+
+export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir }: {
+  contratoId: number; usuario: Usuario; aba: AbaObra; busca: Busca; secao?: string; ir: Ir;
+}) {
+  const [c, setC] = useState<Cabecalho | null>(null);
+  const [erro, setErro] = useState<Erro | null>(null);
+  const [ficha, setFicha] = useState<Ficha | null | undefined>(undefined);
+  // o que um ato na pagina muda (medicao nova, resposta do orgao, documento anexado) relê os cartoes que dependem dele
+  const [versao, setVersao] = useState(0);
+  const [tentativa, setTentativa] = useState(0);
+  const mudou = useCallback(() => setVersao(v => v + 1), []);
+  const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
+  const atual: AbaDaPagina = aba === "prazos" || aba === "reajuste" ? "prazos" : aba === "contrato" ? "contrato" : "medicoes";
+
+  useEffect(() => {
+    let vivo = true;
+    setErro(null);
+    api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`)
+      .then(d => { if (vivo) setC(d); })
+      .catch(e => { if (vivo) setErro({ status: e instanceof ApiErro ? e.status : 0, texto: mensagemDeErro(e) }); });
+    return () => { vivo = false; };
+  }, [contratoId, versao, tentativa]);
+
+  useEffect(() => {
+    let vivo = true;
+    api<Ficha>(`/api/contratos/${contratoId}/ficha`)
+      .then(d => { if (vivo) setFicha(d); })
+      .catch(() => { if (vivo) setFicha(null); });
+    return () => { vivo = false; };
+  }, [contratoId, versao]);
+
+  // a lista de medicoes serve a aba Medicoes e a lateral (selo "aprovado abaixo do solicitado", competencia nao iniciada)
+  const [medicoes, setMedicoes] = useState<Medicao[] | null | undefined>(undefined);
+  useEffect(() => {
+    let vivo = true;
+    api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`)
+      .then(d => { if (vivo) setMedicoes(d); })
+      .catch(() => { if (vivo) setMedicoes(null); });
+    return () => { vivo = false; };
+  }, [contratoId, versao]);
+
+  // com quem esta' cada medicao aberta, ha' quantos dias e o ato da vez: a lateral e a tabela da aba Medicoes
+  const [andamento, setAndamento] = useState<LinhaAndamentoObra[] | null | undefined>(undefined);
+  useEffect(() => {
+    let vivo = true;
+    api<LinhaAndamentoObra[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`)
+      .then(d => { if (vivo) setAndamento(d); })
+      .catch(() => { if (vivo) setAndamento(null); });
+    return () => { vivo = false; };
+  }, [contratoId, versao]);
+
+  useEffect(() => {
+    document.title = `${c ? c.obra : "Obra"} · ${NOME_DA_ABA[atual]} · grupolotufo`;
+  }, [c, atual]);
+
+  const caminho: TrechoCaminho[] = [{ rotulo: "Obras", para: { tela: "obras" } }];
+  if (c) {
+    const nome = c.contratante ?? c.orgao;
+    caminho.push(c.contratante_chave ? { rotulo: nome, para: { tela: "obras" }, busca: { contratante: c.contratante_chave } } : { rotulo: nome });
+  }
+
+  if (erro && !c) {
+    if (erro.status === 404) {
+      return (
+        <div className="k-cartao"><div className="k-nao-encontrado" role="alert">
+          <h2 className="k-nao-encontrado__titulo">Obra não encontrada</h2>
+          <p className="k-nao-encontrado__texto">O endereço pode estar incorreto ou a obra foi removida do cadastro.</p>
+          <div className="k-nao-encontrado__acoes"><Link className="k-botao k-botao--cheio" para={{ tela: "obras" }} ir={ir}>Voltar para Obras</Link></div>
+        </div></div>
+      );
+    }
+    if (erro.status === 403) {
+      return (
+        <div className="k-cartao"><div className="k-sem-permissao" role="alert">
+          <h2 className="k-sem-permissao__titulo">Você não tem acesso a esta obra</h2>
+          <p className="k-sem-permissao__texto">Para acessá-la, solicite acesso à Administração.</p>
+          <div className="k-sem-permissao__acoes"><Link className="k-botao k-botao--contorno" para={{ tela: "obras" }} ir={ir}>Voltar para Obras</Link></div>
+        </div></div>
+      );
+    }
+    return (
+      <>
+        <CabecaPagina caminho={caminho} ir={ir} titulo="Obra" />
+        <div className="k-cartao">
+          <Falha variante="corpo" titulo="Não foi possível abrir a obra" aoTentar={() => setTentativa(n => n + 1)}>{erro.texto}</Falha>
+        </div>
+      </>
+    );
+  }
+  if (!c) {
+    return (
+      <div className="k-pilha k-pilha--6">
+        <CabecaPagina caminho={caminho} ir={ir} titulo="Obra" />
+        <div className="k-cartao"><Carregando rotulo="Carregando a obra…" linhas={4} /></div>
+      </div>
+    );
+  }
+
+  const situacao = situacaoDaObra(c);
+  const numero = c.obra_numero && c.obra.startsWith(`${c.obra_numero}`) ? c.obra_numero : null;
+  const nome = numero ? c.obra.slice(numero.length).replace(/^\s*·\s*/, "") : c.obra;
+  const hoje = hojeLocal();
+  return (
+    <div className="k-pilha k-pilha--6">
+      <CabecaPagina caminho={caminho} ir={ir}
+        titulo={<>{numero && <span className="k-cabeca-pagina__complemento">{numero} ·</span>}{numero ? " " : ""}{nome}</>}
+        acoes={situacao ? <Selo tom={situacao.tom}>{situacao.texto}</Selo> : undefined} />
+      <Resumo c={c} ficha={ficha} contratoId={contratoId} ir={ir} />
+      <div className="k-grade k-grade--principal ob-grade">
+        <ObraLado c={c} contratoId={contratoId} podeEditar={podeEditar} verSiga={pode(usuario, "ver_siga")} ficha={ficha}
+          medicoes={medicoes} andamento={andamento} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />
+        <div className="k-grade__principal k-pilha k-pilha--6">
+          <Abas rotulo="Abas da obra" atual={atual} ir={ir} abas={[
+            { chave: "medicoes", rotulo: "Medições", para: { tela: "obra", id: contratoId, aba: "ficha" } },
+            { chave: "prazos", rotulo: "Prazos e reajuste", para: { tela: "obra", id: contratoId, aba: "prazos" } },
+            { chave: "contrato", rotulo: "Contrato", para: { tela: "obra", id: contratoId, aba: "contrato" } },
+          ]} />
+          {atual === "medicoes" && <ObraMedicoes c={c} contratoId={contratoId} podeEditar={podeEditar} medicoes={medicoes} andamento={andamento} busca={busca} versao={versao} aoMudar={mudou} ir={ir} />}
+          {atual === "prazos" && <ObraPrazos c={c} ficha={ficha} contratoId={contratoId} podeEditar={podeEditar} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />}
+          {atual === "contrato" && <ObraContrato contratoId={contratoId} secao={secao} ir={ir} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+

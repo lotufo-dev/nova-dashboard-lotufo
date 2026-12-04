@@ -132,15 +132,26 @@ def _de_motor_medicao(conn, hoje: datetime.date) -> list[dict]:
     return avisos_medicao.avisos(conn, hoje)
 
 
-def _de_capa_smo(conn, hoje: datetime.date) -> list[dict]:
-    """Issue #286: a capa do SMO registrada no boletim contra o cadastro (prazos, valor aditivo, valor do contrato e
-    acumulado)."""
-    from app import capa_smo         # import tardio: `capa_smo` importa este modulo (formato do aviso)
-    return capa_smo.avisos(conn, hoje)
+# A capa do SMO contra o cadastro (issue #286, `capa_smo.avisos`) saiu da fila em 04/12/2026 (decisao geral do dono de
+# 03/12/2026, pedidos comuns): o aviso "capa do boletim diferente do cadastro" fica so' na pagina da medicao e em
+# Administracao > Cadastro (`capa_diferente`), e nao entra mais nos avisos da obra nem nos da Inicio.
+FONTES = [_de_documentos, _de_notas, _de_prazos, _de_reajuste, _de_garantias, _de_siga, _de_espelhos, _de_motor_medicao]
+
+# Quem age em cada aviso (decisao do dono de 03/12/2026: "a regra 'quem age em cada aviso' entra junto com a nova
+# Inicio"; a pagina da obra ja' separa "Acoes pendentes" de "Aguardando o orgao"). O que espera o orgao: o pleito de
+# reajuste e o pedido de prorrogacao enviados sem resposta, o pedido da medicao sem boletim e o processo parado no SIGA.
+# O resto pede um ato da Lotufo.
+QUEM_AGE = ("lotufo", "orgao")
+_ESPERA_O_ORGAO = frozenset({"reajuste_sem_resposta", "pedido_sem_boletim", "siga_parado"})
 
 
-FONTES = [_de_documentos, _de_notas, _de_prazos, _de_reajuste, _de_garantias, _de_siga, _de_espelhos, _de_motor_medicao,
-          _de_capa_smo]
+def quem_age(a: dict) -> str:
+    """'orgao' quando o aviso espera o orgao; 'lotufo' quando pede um ato nosso. A regra unica: a pagina da obra e a
+    Inicio leem o campo `quem_age` que `listar` acrescenta. A fonte que sabe mais que o tipo (o pedido de prorrogacao
+    em curso: sem resposta espera o orgao, deferido espera o aditivo no cadastro) ja' traz o campo, e ele vale."""
+    if a.get("quem_age") in QUEM_AGE:
+        return a["quem_age"]
+    return "orgao" if a.get("tipo") in _ESPERA_O_ORGAO else "lotufo"
 
 
 def listar(conn, hoje: datetime.date | None = None, publico: str = "operacao", natureza: str = "fato",
@@ -158,8 +169,25 @@ def listar(conn, hoje: datetime.date | None = None, publico: str = "operacao", n
     for a in todos:
         da_obra = nomes.get(a["contrato_id"])
         a["obra_numero"] = da_obra["obra_numero"] if da_obra and da_obra["obra"] == a["obra"] else None
+        a["quem_age"] = quem_age(a)
     # nivel; depois o mais atrasado primeiro (os piores no topo do nivel); sem data nem dias, no fim
     return sorted(todos, key=lambda a: (_ORDEM[a["nivel"]], _chave_atraso(a, hoje), a["obra"] or ""))
+
+
+# O farol da lista de Obras (decisao do dono de 03/12/2026, tela Obras, decisao 7): conta os avisos da diretoria (os
+# riscos do contrato) e tambem os avisos de operacao do proprio contrato: o prazo (execucao a 60 e a 30 dias do fim,
+# vigencia, endosso, instrumento, folga, conclusao, cronograma) e o reajuste. Os da medicao, das notas, das certidoes e
+# do SIGA ficam fora, salvo quando o publico deles inclui a diretoria.
+TIPOS_DO_CONTRATO = frozenset({
+    "execucao_vencendo", "vigencia_vencendo", "endosso_garantia", "instrumento_pendente", "folga_quebrada",
+    "conclusao_nao_comunicada", "execucao_sem_prazo", "obra_paralisada", "garantia_vencendo", "garantia_aquem_execucao",
+    "reajuste_pleito", "reajuste_apostilamento", "reajuste_reemitir", "reajuste_sem_resposta",
+    "reajuste_nota_antes_do_apostilamento", "reajuste_sem_apostilamento"})
+
+
+def no_farol(a: dict) -> bool:
+    """Se o aviso conta no farol da obra (`TIPOS_DO_CONTRATO`, ou o publico da diretoria)."""
+    return "diretoria" in a["publico"] or a["tipo"] in TIPOS_DO_CONTRATO
 
 
 _ABA_DA_PENDENCIA = {"reajuste": "reajuste", "garantia": "prazos", "execucao": "prazos"}    # a aba da obra onde o documento se confere

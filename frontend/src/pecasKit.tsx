@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Dica, type PosicaoDica } from "./pecasKitCampos";
-import type { Ir, Rota } from "./rota";
+import type { Busca, Ir, Rota } from "./rota";
 
 // As pecas React do kit (03/12/2026, migracao das 14 telas aprovadas): o HTML do catalogo em componente, so' com as
 // classes k- de kit.css. Estado no atributo nativo, depois no ARIA, depois em data-estado, como o kit pede. As pecas
@@ -231,7 +231,8 @@ export function Contador({ tom, ativo, rotulo, children }: {
 
 // ------------------------------------------------------------------------------------------ cabecalho da pagina e abas
 
-export type TrechoCaminho = { rotulo: string; para?: Rota };
+/** `busca`: os filtros do destino (o contratante da obra abre Obras filtrada: "/obras?contratante=sinfra"). */
+export type TrechoCaminho = { rotulo: string; para?: Rota; busca?: Busca };
 
 /** O cabecalho da pagina (.k-cabeca-pagina): o caminho (opcional; o ultimo trecho com link e' o "voltar", o unico que
  *  fica no celular; o trecho sem link e' texto, e o ultimo sem link e' a pagina atual), o
@@ -259,7 +260,7 @@ export function CabecaPagina({ titulo, complemento, apoio, caminho, ir, acoes, a
               return (
                 <li key={i} className={cx("k-caminho__trecho", volta && "k-caminho__trecho--volta")}>
                   {volta && <IconeKit nome="esquerda" className="k-icone--16 k-caminho__voltar" />}
-                  <Link className="k-caminho__link" para={t.para} ir={ir}>{t.rotulo}</Link>
+                  <Link className="k-caminho__link" para={t.para} busca={t.busca} ir={ir}>{t.rotulo}</Link>
                   {seta}
                 </li>
               );

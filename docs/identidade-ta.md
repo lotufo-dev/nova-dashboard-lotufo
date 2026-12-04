@@ -172,8 +172,14 @@ O que a próxima tela encontra pronto e o que falta (estado de 30/11/2026, depoi
 - **Gráficos são SVG próprio** (`GraficosTa.tsx`: barras, meio arco e área). O ApexCharts, que o TailAdmin usa, só é
   gratuito a partir da versão 5 para empresa com faturamento anual abaixo de 2 milhões de dólares; a regra do projeto
   é não ter esse custo.
-- **A moldura não tem caminho.** A tela de detalhe redesenhada (obra, contratante) traz o próprio cabeçalho com o
-  caminho; até lá, ela fica na ilha `.ta-legado` com o `Caminho` de hoje, que ainda escreve as áreas antigas de
-  `AREAS` (`navegacao.ts`).
+- **A moldura não tem caminho.** A tela de detalhe redesenhada traz o próprio cabeçalho com o caminho
+  (`CabecaPagina`); a que ainda não foi refeita fica na ilha `.ta-legado` com o `Caminho` de hoje, que ainda escreve
+  as áreas antigas de `AREAS` (`navegacao.ts`).
+- **Obras e a página da obra estão no kit** (protótipo aprovado de 03/12/2026): `ObrasLista.tsx` com as contas puras
+  em `obrasDados.ts` e a folha `ta-obras.css`; `ObraPagina.tsx` (lateral `ObraLado`, abas `ObraMedicoes`,
+  `ObraPrazos`, `ObraContrato`) com a folha `ta-obra.css`. A página do contratante deixou de existir: o endereço dela
+  abre a lista de Obras no chip do contratante (`?contratante=<chave>`). Medições e SIGA recortam pelo nome do
+  contratante, o Financeiro pela chave; o link do grupo manda cada um no que a tela lê. As regras das folhas de tela
+  levam o prefixo `.ta ` para ganhar das do kit, que carregam depois.
 - **O que espera o dono** está em `docs/backlog.md` (linhas de 30/11/2026 sobre Medições): o quadro do mês, o nome de
   exibição da obra, os dois sentidos de "Protocolado" e de "Aprovado" e a janela "Iniciar".

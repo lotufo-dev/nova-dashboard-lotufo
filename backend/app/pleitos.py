@@ -619,15 +619,29 @@ def _campos(conn, p: dict, c: dict, hoje: datetime.date) -> dict:
                        "data_oficio_anterior": _br(enviado),
                        "dias_sem_resposta": str((hoje - datetime.date.fromisoformat(enviado)).days) if enviado else ""}
     elif p["tipo"] == "prazo":
-        fim = prazos.situacao(conn, c["id"], hoje)["execucao_fim"]
+        s = prazos.situacao(conn, c["id"], hoje)
+        fim = s["execucao_fim"]
         novo = (datetime.date.fromisoformat(fim) + datetime.timedelta(days=p["dias"])).isoformat() if fim else None
         campos |= {"historico": prazos.historico_texto(conn, c["id"]), "justificativa": p["justificativa"] or "",
-                   "dias": str(p["dias"]), "fim_execucao": _br(fim), "novo_fim_execucao": _br(novo)}
+                   "dias": str(p["dias"]), "fim_execucao": _br(fim), "novo_fim_execucao": _br(novo),
+                   "pedido_vigencia": pedido_de_vigencia(novo, s["vigencia_fim"], s["folga"]["real"])}
     elif p["tipo"] == "conclusao":
         m = _medicao_final(conn, c["id"])
         campos |= {"medicao_final": medicoes.titulo(m) if m else "medição final",
                    "data_final": _br(m["final_em"]) if m and m.get("final_em") else ""}
     return campos
+
+
+def pedido_de_vigencia(novo_fim: str | None, vigencia_fim: str | None, folga: int | None) -> str:
+    """Decisao 5 do dono na tela Obra (03/12/2026): se a nova data final da execucao chega ao fim da vigencia ou passa
+    dele, a carta pede tambem a vigencia, mantida a folga de hoje entre os dois fins. O campo {pedido_vigencia} da
+    carta de prazo; vazio quando a vigencia cobre a nova data (ou falta uma das datas)."""
+    if not novo_fim or not vigencia_fim or novo_fim < vigencia_fim:
+        return ""
+    dias = max(folga or 0, 0)
+    nova = (datetime.date.fromisoformat(novo_fim) + datetime.timedelta(days=dias)).isoformat()
+    return (f"Pedimos também a prorrogação da vigência, de {_br(vigencia_fim)} para {_br(nova)}, mantida a folga de "
+            f"{dias} {'dia' if dias == 1 else 'dias'} entre o fim da execução e o da vigência.")
 
 
 def _texto(conn, p: dict, c: dict, chave: str) -> str:
@@ -756,6 +770,8 @@ def detalhe(conn, pleito_id: int, hoje: datetime.date | None = None) -> dict:
             "anexos": [{**x, "gerado": _gerada(x)} for x in _anexos_de(conn, pleito_id)],
             "exigidos": [{"tipo": t, "rotulo": ROTULO_ANEXO[t]} for t in _exigidos(conn, p)],
             "conferencia": json.loads(p["conferencia"] or "null"), "pendencias": pendencias(conn, p, hoje),
+            # docs/adr/0027: a resposta do orgao ao pedido de prorrogacao (indeferido encerra; deferido espera o aditivo)
+            "resposta_prorrogacao": prazos.resposta_da_prorrogacao(conn, p["id"]) if p["tipo"] == "prazo" else None,
             "nome_documento": nome_documento(conn, p) if p["montado_arquivo"] else None}
 
 
@@ -952,3 +968,68 @@ def descartar(conn, usuario_id: int, pleito_id: int, motivo: str) -> None:
             raise envio_reserva.reservado(conn, agora["envio_reservado_em"], agora["envio_reservado_por"])
         auditoria.registrar(conn, usuario_id, "pleito.descartar", "pleito", pleito_id,
                             {"situacao": p["situacao"]}, {"situacao": "descartado", "motivo": motivo.strip()})
+
+
+# --- envio fora do sistema (decisao 7 do dono na tela Obra, 03/12/2026; docs/adr/0027) ----------------------------
+
+MEIOS_ENVIO_EXTERNO = ("email", "protocolo", "siga_sei")
+ROTULO_MEIO = {"email": "e-mail", "protocolo": "protocolo no órgão", "siga_sei": "SIGA/SEI"}
+
+
+class JaEnviado(ValueError):
+    """O pleito ja' esta' enviado (pelo sistema ou registrado por fora): a API devolve 409."""
+
+
+def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, meio: str, protocolo: str | None,
+                            pdf: bytes | None = None, hoje: datetime.date | None = None) -> dict:
+    """A carta (prorrogacao, conclusao ou reajuste) que saiu fora do sistema: o pleito passa a 'enviado' com
+    `enviado_em` = a data informada, de onde o desfecho conta, como no envio pelo sistema. Grava o meio, o numero do
+    protocolo e o PDF opcional; nenhum e-mail sai (`envio_id` fica nulo). Recusa o pleito do cadastro, o descartado, o
+    ja' enviado (JaEnviado, 409) e o que tem e-mail saindo pelo sistema (a reserva do envio, 409)."""
+    hoje = hoje or tempo.hoje_local()
+    if meio not in MEIOS_ENVIO_EXTERNO:
+        raise ValueError("Meio de envio inválido: e-mail, protocolo no órgão ou SIGA/SEI")
+    try:
+        dia = datetime.date.fromisoformat(data) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", data or "") else None
+    except ValueError:
+        dia = None
+    if dia is None:
+        raise ValueError("Data do envio inválida: use AAAA-MM-DD")
+    if dia > hoje:
+        raise ValueError("Data do envio futura")
+    protocolo = (protocolo or "").strip() or None
+    if protocolo and len(protocolo) > 80:
+        raise ValueError("Nº do protocolo longo demais")
+    if pdf is not None and not pdf.startswith(b"%PDF"):
+        raise ValueError("O arquivo da carta não é um PDF")
+    p = _linha(conn, pleito_id)
+    if p["origem"] != "sistema":
+        raise ValueError("Pleito do cadastro já tem o envio registrado no cadastro")
+    if p["situacao"] == "enviado":
+        raise JaEnviado("Pleito já enviado")
+    if p["situacao"] == "descartado":
+        raise ValueError("Pleito descartado: não se registra o envio")
+    # `criado_em` e' gravado em UTC (datetime('now')); a data do envio e' a do calendario local
+    criado = tempo.para_local(datetime.datetime.fromisoformat(str(p["criado_em"]))).date().isoformat()
+    if dia.isoformat() < criado:
+        raise ValueError(f"Data do envio anterior à criação do ofício ({_br(criado)})")
+    rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf") if pdf is not None else (None, None)
+    with db.mutacao(conn):
+        # envio reservado = e-mail saindo pelo sistema agora: registrar por fora mandaria a carta duas vezes
+        if not conn.execute(
+                "UPDATE pleitos SET situacao='enviado', enviado_em=?, envio_externo_meio=?, envio_externo_protocolo=?, "
+                "envio_externo_arquivo=?, envio_externo_sha256=?, envio_externo_por=?, "
+                "envio_externo_registrado_em=datetime('now') "
+                "WHERE id=? AND situacao NOT IN ('enviado','descartado') AND envio_reservado_em IS NULL",
+                (dia.isoformat(), meio, protocolo, rel, sha, usuario_id, pleito_id)).rowcount:
+            agora = _linha(conn, pleito_id)
+            if agora["situacao"] == "enviado":
+                raise JaEnviado("Pleito já enviado")
+            if agora["situacao"] == "descartado":
+                raise ValueError("Pleito descartado: não se registra o envio")
+            raise envio_reserva.reservado(conn, agora["envio_reservado_em"], agora["envio_reservado_por"])
+        auditoria.registrar(conn, usuario_id, "pleito.envio_externo", "pleito", pleito_id,
+                            {"situacao": p["situacao"]},
+                            {"situacao": "enviado", "enviado_em": dia.isoformat(), "meio": meio,
+                             "protocolo": protocolo, "sha256": sha, "contrato_id": p["contrato_id"]})
+    return detalhe(conn, pleito_id)

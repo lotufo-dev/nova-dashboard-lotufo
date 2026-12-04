@@ -7,10 +7,8 @@ import DocumentosEmpresa from "./DocumentosEmpresa";
 import DocumentosGarantias from "./DocumentosGarantias";
 import DocumentosRegularidade from "./DocumentosRegularidade";
 import AbrirEnvio from "./AbrirEnvio";
-import { ABAS_PRONTAS } from "./abasDoContratante";
-import ContratantePagina from "./ContratantePagina";
-import ContratoPagina from "./ContratoPagina";
-import Contratos from "./Contratos";
+import ObraPagina from "./ObraPagina";
+import ObrasLista from "./ObrasLista";
 import Financeiro from "./Financeiro";
 import Inicio from "./Inicio";
 import Login, { Abrindo, type Usuario } from "./Login";
@@ -124,11 +122,15 @@ export default function App() {
       const destino: Rota = rota.tela === "contratante" ? { tela: "financeiro" }
         : rota.tela === "financeiro" && !rota.aba && busca.aba === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : rota;
       substituir(destino, { busca: nova });
-    } else if (rota.tela === "contratante" && rota.aba
-      && (!ABAS_PRONTAS.includes(rota.aba) || (rota.aba === "siga" && !pode(usuario, "ver_siga")))) {
-      // A aba do contratante que a pagina ainda nao desenha (ABAS_PRONTAS, abasDoContratante.ts) abre a pagina como ela e'
-      // hoje. E a aba do SIGA segue a tela SIGA: quem nao a ve cai na pagina do contratante.
-      substituir({ tela: "contratante", chave: rota.chave });
+    } else if (rota.tela === "contratante") {
+      // A lista de Obras no kit (prototipo aprovado de 03/12/2026) tomou o lugar da pagina do contratante: o endereco de
+      // antes, de qualquer aba, abre a lista no chip dele. O grupo do contratante leva a Medicoes, Em aberto e Processos
+      // com o recorte; daqui nao, porque Medicoes e SIGA recortam pelo nome, que so' a lista sabe.
+      substituir({ tela: "obras" }, { busca: { ...busca, contratante: rota.chave } });
+    } else if (rota.tela === "obras" && rota.aba) {
+      // as quatro vistas de antes ("/obras/todas", "/obras/andamento", "/obras/qdop") sao uma lista so': o Andamento vira
+      // a ordem por andamento; o filtro de prazo, o contratante (?c=, que a lista troca pela chave) e a busca seguem
+      substituir({ tela: "obras" }, { busca: rota.aba === "andamento" ? { ...busca, ordem: "andamento" } : busca });
     } else if (rota.tela === "medicoes" && rota.aba === "mes" && busca.aba === "12-meses") {
       // o Resumo das medicoes tinha a aba dos 12 meses ("/resumo-medicoes?aba=12-meses"): ela tem endereco proprio
       const { aba: _aba, mes: _mes, ...resto } = busca;
@@ -217,9 +219,14 @@ export default function App() {
   // nega a ela toda rota que grava (#829).
   const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
-    || rota.tela === "financeiro" || siga) {
+    || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
+        : rota.tela === "obras" ? <ObrasLista busca={busca} siga={pode(usuario, "ver_siga")} ir={ir} />
+        // a pagina da obra no kit (prototipo aprovado de 03/12/2026); `key` no id: trocar de obra REMONTA a pagina, para
+        // o rascunho de um formulario da obra anterior nao sobreviver a' troca
+        : rota.tela === "obra"
+          ? <ObraPagina key={rota.id} contratoId={rota.id} usuario={usuario} aba={rota.aba} busca={busca} secao={secao} ir={ir} />
         : rota.tela === "financeiro" ? <Financeiro aba={rota.aba ?? "em-aberto"} busca={busca} ir={ir} usuario={usuario} />
         : rota.tela === "siga" ? <SigaPagina busca={busca} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} />
         : rota.tela === "siga-processo"
@@ -265,19 +272,6 @@ export default function App() {
           {rota.tela === "ancoras-docusign" && usuario.perfil !== "diretoria" && <div className="pagina"><AncorasDocusign /></div>}
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
-          {rota.tela === "obras" && <Contratos ir={ir} busca={busca} aba={rota.aba} />}
-          {rota.tela === "obra" && (
-            // `key` no id: trocar de obra REMONTA a pagina em vez de reaproveitar a
-            // instancia. Sem isso, o painel aberto e os rascunhos de formulario da
-            // obra anterior sobreviviam a troca — e um cronograma digitado para a
-            // obra A podia ser publicado na B. A aba vem da URL: cada aba tem link; sem aba, a pagina abre na primeira (#646).
-            <ContratoPagina key={rota.id} contratoId={rota.id} usuario={usuario} aba={rota.aba} origem={origem} busca={busca} />
-          )}
-          {/* a pagina do contratante (#805), entre a lista de Obras e a obra; `key` na chave: outro contratante remonta */}
-          {rota.tela === "contratante" && (
-            <ContratantePagina key={rota.chave} chave={rota.chave} aba={rota.aba ?? "obras"} perfil={usuario.perfil}
-              permissoes={usuario.permissoes} busca={busca} ir={ir} />
-          )}
           {/* as tres paginas de Documentos (#814, #820), cada uma no proprio endereco */}
           {rota.tela === "documentos" && (rota.pagina ?? "certidoes") === "certidoes" && <DocumentosCertidoes usuario={usuario} />}
           {rota.tela === "documentos" && rota.pagina === "regularidade" && <DocumentosRegularidade usuario={usuario} />}

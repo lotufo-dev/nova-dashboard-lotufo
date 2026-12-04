@@ -1242,7 +1242,21 @@ def _bol_capa(c, u, mid, valor, sha, capa, data="2026-11-02"):
 
 
 def _capa_avisos(c, publico="operacao"):
-    return [a for a in avisos.listar(c, D(2026, 11, 8), publico=publico) if a["tipo"] in TIPOS_CAPA]
+    """Os avisos da capa (`capa_smo.avisos`, que a pagina da medicao e Administracao > Cadastro leem). Desde 04/12/2026
+    eles nao entram na fila (`avisos.listar`): ver `test_capa_do_boletim_fica_fora_da_fila`."""
+    from app import capa_smo
+    return [a for a in capa_smo.avisos(c, D(2026, 11, 8))
+            if a["tipo"] in TIPOS_CAPA and (publico == "todos" or publico in a["publico"])]
+
+
+def test_capa_do_boletim_fica_fora_da_fila(motor):
+    """Decisao geral do dono de 03/12/2026 (pedidos comuns): "capa do boletim diferente do cadastro" fica so' na pagina
+    da medicao e em Administracao > Cadastro; sai dos avisos da obra e da Inicio (`avisos.listar`)."""
+    c, u, cid = motor
+    mid = _med(c, cid, 7, "2026-10", "planilha_enviada", pedido=10_000_01, enviada_em="2026-10-30")
+    _bol_capa(c, u, mid, 10_000_01, "a", _capa(execucao_fim="2028-03-31", vigencia_fim="2028-06-30"))
+    assert len(_capa_avisos(c, "todos")) == 2
+    assert [a for a in avisos.listar(c, D(2026, 11, 8), publico="todos") if a["tipo"] in TIPOS_CAPA] == []
 
 
 def test_capa_igual_ao_cadastro_nao_avisa(motor):

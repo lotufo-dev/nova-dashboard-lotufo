@@ -84,7 +84,7 @@ const filaVazia = (mes: string) => ({ hoje: "2026-11-07", mes, obras: [], limite
 describe("App: os Avisos têm página própria (#805)", () => {
   const entrar = (perfil: string) => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
-    if (caminho === "/api/contratos") return [OBRA];
+    if (caminho === "/api/contratos") return [{ ...OBRA, contratante_chave: "sinfra" }];
     if (caminho === "/api/inicio") return { avisos: [AVISO] };
     return [];
   });
@@ -128,10 +128,8 @@ describe("App: os Avisos têm página própria (#805)", () => {
     window.history.replaceState(null, "", "/obras?c=SINFRA");
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: /^Obras/ })).toBeTruthy();
-    // O filtro de antes da #805 (?c=) abre a tabela de todas as obras, com o filtro, quando a lista chega
-    // (Contratos.tsx). O teste espera esse endereco final: conferir o endereco logo que o titulo aparece dependia de a
-    // lista ja' ter chegado ou nao, e o teste passava ou falhava conforme a maquina.
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/obras/todas?c=SINFRA"));
+    // O filtro de antes (?c=, o nome do contratante) vira a chave dele quando a lista chega (a lista de Obras no kit)
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/obras?contratante=sinfra"));
     expect(screen.getByRole("heading", { level: 1, name: /^Obras/ })).toBeTruthy();
     expect(aceso()).toEqual(["Obras"]);
   });
@@ -419,9 +417,9 @@ describe("App: instalação não autorizada", () => {
 // A moldura do kit (03/12/2026) em toda rota logada. O comportamento do menu (recolher, gaveta, dica) e' de
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
-  const LEGADO = ["/obras", "/avisos", "/conta", "/documentos/garantias"];
+  const LEGADO = ["/avisos", "/conta", "/documentos/garantias"];
   // as tres vistas de Medicoes (#925), o Financeiro (docs/adr/0023) e o SIGA sao do kit, como o Inicio
-  const TA = ["/inicio", "/medicoes", "/medicoes/mes", "/medicoes/12-meses", "/siga", "/financeiro", "/financeiro/fechamento"];
+  const TA = ["/inicio", "/obras", "/medicoes", "/medicoes/mes", "/medicoes/12-meses", "/siga", "/financeiro", "/financeiro/fechamento"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
@@ -888,63 +886,41 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(abaAcesa()).toEqual([titulo]);
   });
 
-  it("a página do contratante diz o nome ao caminho do topo quando a lista chega; a obra não ganha trilha na página", async () => {
+  // A lista de Obras no kit (protótipo aprovado de 03/12/2026) tomou o lugar da página do contratante: o endereço de
+  // antes, de qualquer aba, abre a lista no chip dele
+  it("a página do contratante de antes abre a lista de Obras no chip dele, com o caminho do kit", async () => {
     entrar("diretoria");
-    window.history.replaceState(null, "", "/obras/contratante/sinfra");
+    window.history.replaceState(null, "", "/obras/contratante/sinfra?situacao=todas");
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /SINFRA/ });
-    await waitFor(() => expect(trechos()).toEqual(["Obras", "SINFRA"]));
-    expect(within(caminho()).getByRole("link", { name: "Obras" }).getAttribute("href")).toBe("/obras");
-    expect(within(topo()).queryByRole("heading")).toBeNull();                            // o h1 é o da página
-    expect(screen.getAllByRole("navigation", { name: "Você está em" })).toHaveLength(1);  // uma trilha só, a do topo
+    await screen.findByRole("heading", { level: 1, name: "Obras" });
+    await waitFor(() => expect(endereco()).toBe("/obras?situacao=todas&contratante=sinfra"));
+    const nav = await screen.findByRole("navigation", { name: "Caminho" });
+    await waitFor(() => expect([...nav.querySelectorAll("li")].map(li => li.textContent)).toEqual(["Obras", "SINFRA"]));
+    expect(document.querySelector(".moldura-legado__topo")).toBeNull();
     expect(aceso()).toEqual(["Obras"]);
   });
 
-  it.each([["medicoes", "Medições"], ["siga", "Processos no SIGA"]])(
-    "a aba %s do contratante abre na página (#818): o endereço fica e a aba entra no caminho", async (aba, nome) => {
-      entrar("engenharia");
-      window.history.replaceState(null, "", `/obras/contratante/sinfra/${aba}`);
-      render(<App />);
-      await screen.findByRole("heading", { level: 1, name: /SINFRA/ });
-      await waitFor(() => expect(trechos()).toEqual(["Obras", "SINFRA", nome]));
-      await act(async () => {});
-      expect(endereco()).toBe(`/obras/contratante/sinfra/${aba}`);
-      const abasDoContratante = screen.getByRole("navigation", { name: "Seções de SINFRA" });
-      expect(within(abasDoContratante).getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.getAttribute("href")))
-        .toEqual([`/obras/contratante/sinfra/${aba}`]);
-    });
-
-  it("a aba Avisos do contratante já tem endereço; enquanto a página não a desenha, ele abre a página", async () => {
-    const aba = "avisos";
-    entrar("engenharia");
-    window.history.replaceState(null, "", `/obras/contratante/sinfra/${aba}?situacao=todas`);
+  it.each([
+    ["medicoes", "engenharia", "/obras?contratante=sinfra"],
+    ["siga", "engenharia", "/obras?contratante=sinfra"],
+    ["avisos", "engenharia", "/obras?contratante=sinfra"],
+    ["obras", "engenharia", "/obras?contratante=sinfra"],
+  ])("a aba %s do contratante de antes abre a lista de Obras no chip dele (%s)", async (aba, perfil, destino) => {
+    entrar(perfil);
+    window.history.replaceState(null, "", `/obras/contratante/sinfra/${aba}`);
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /SINFRA/ });
-    await waitFor(() => expect(endereco()).toBe("/obras/contratante/sinfra?situacao=todas"));
-    // e fica lá: a troca do endereço não briga com a do endereço canônico
+    await waitFor(() => expect(endereco()).toBe(destino));
     await act(async () => {});
-    expect(endereco()).toBe("/obras/contratante/sinfra?situacao=todas");
-    expect(trechos()).toEqual(["Obras", "SINFRA"]);
+    expect(endereco()).toBe(destino);
   });
 
-  it("a aba do SIGA do contratante segue a tela SIGA: quem não tem `ver_siga` cai na página do contratante (#829)", async () => {
+  it("a aba do SIGA do contratante segue a tela SIGA: quem não tem `ver_siga` cai na lista de Obras do contratante (#829)", async () => {
     entrar("diretoria", ["ver_paineis"]);
     window.history.replaceState(null, "", "/obras/contratante/sinfra/siga");
     render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /SINFRA/ });
-    await waitFor(() => expect(endereco()).toBe("/obras/contratante/sinfra"));
-    expect(api).not.toHaveBeenCalledWith("/api/siga");
-    // #818: nem o dado da aba (que o servidor nega a ela)
-    expect(api.mock.calls.some(c => String(c[0]).endsWith("/siga"))).toBe(false);
-  });
-
-  it("a diretoria abre a aba do SIGA do contratante (#829: só leitura)", async () => {
-    entrar("diretoria");
-    window.history.replaceState(null, "", "/obras/contratante/sinfra/siga");
-    render(<App />);
-    await screen.findByRole("heading", { level: 1, name: /SINFRA/ });
-    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/contratantes/sinfra/siga"));
-    expect(endereco()).toBe("/obras/contratante/sinfra/siga");
+    await screen.findByRole("heading", { level: 1, name: "Obras" });
+    await waitFor(() => expect(endereco()).toBe("/obras?contratante=sinfra"));
+    expect(api.mock.calls.some(c => String(c[0]).includes("/siga"))).toBe(false);
   });
 
   it("a vista entra no título da aba do navegador; a página do kit não tem o topo da página antiga", async () => {
@@ -961,7 +937,6 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
   });
 
   it.each([
-    ["/obras", ["Obras"], ["Obras"]],
     ["/avisos", ["Prazos e avisos", "Avisos"], []],
     ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],
     ["/conta", ["Sistema", "Minha conta"], []],
@@ -973,15 +948,10 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     await waitFor(() => expect(trechos()).toEqual(esperado));
     expect(screen.getAllByRole("navigation", { name: "Você está em" })).toHaveLength(1);
     expect(aceso()).toEqual(itemAceso);
-    // o trecho da página é o título (o h1); onde a página tem o dela (Obras) ele fica na letra dos outros trechos, sem a
-    // classe do título (19/11/2026)
+    // o trecho da página é o título (o h1)
     const titulo = topo().querySelector(".caminho__trecho--titulo");
-    if (url === "/obras") {
-      expect(titulo).toBeNull();
-    } else {
-      expect(titulo!.textContent).toBe(esperado[esperado.length - 1]);
-      expect(titulo!.querySelector("h1")).not.toBeNull();
-    }
+    expect(titulo!.textContent).toBe(esperado[esperado.length - 1]);
+    expect(titulo!.querySelector("h1")).not.toBeNull();
   });
 
   // a Administracao no kit (prototipo aprovado de 03/12/2026): o caminho e o h1 sao os da pagina (CabecaPagina), sem o

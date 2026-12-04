@@ -1,0 +1,124 @@
+/* A lista de Obras no kit (prototipo aprovado prototipos/obras/final-kit, 03/12/2026): so' o que kit.css ainda nao tem e
+   a tela precisa. Prefixo ob-. Cor, letra, canto e espaco so' pelas variaveis do kit. */
+/* ------------------------------------------------------------ cabeçalho da página */
+/* no celular, Exportar CSV e Exportar QDOP viram o ⋯ (Mais ações), na mesma linha do título */
+.ta .ob-acoes-estreitas { display: none; }
+@media (max-width: 767px) {
+  .ta .ob-acoes-largas { display: none; }
+  .ta .ob-acoes-estreitas { display: inline-flex; }
+  .ta .ob-cabeca .k-cabeca-pagina__linha { flex-wrap: nowrap; align-items: flex-start; }
+  .ta .ob-cabeca .k-cabeca-pagina__acoes { flex: none; flex-direction: row; }
+}
+
+/* ------------------------------------------------------------ seletor fora do padrão */
+/* Situação diferente de Em andamento, Farol, Termina em ou Ordenar ligados: o gatilho fica destacado (pedido dos testes) */
+.ta .ob-seletor--ativo, .ta .ob-seletor--ativo:hover:not(:disabled) { border-color: var(--ta-marca-claro); background: var(--ta-marca-50); }
+.ta .ob-seletor--ativo .k-seletor__valor, .ta .ob-seletor--ativo .k-seletor__seta { color: var(--ta-marca-forte); }
+.ta .ob-seletor--ativo .k-seletor__rotulo { color: var(--ta-cinza-700); }
+/* as listas dos seletores abrem para baixo, alinhadas à direita do gatilho, com a contagem antes do visto */
+.ta .ob-escopo .k-seletor, .ta .ob-lista .k-seletor { flex: none; }
+/* busca sempre à vista (decisão do dono 03/12, 15A): abaixo de 768 ela ocupa a primeira linha, com Filtros e Ordenar embaixo */
+@media (max-width: 767px) {
+  .ta .ob-lista .k-cartao__acoes { flex-wrap: wrap; width: 100%; }
+  .ta .ob-lista .k-cartao__acoes > .ob-busca { flex: 1 1 100%; min-width: 0; }
+  .ta .ob-lista .k-cartao__acoes > .k-seletor { flex: 1 1 100%; min-width: 0; }
+  .ta .ob-lista .k-cartao__acoes .k-seletor__gatilho { min-width: 0; }
+}
+
+/* ------------------------------------------------------------ faixa da carteira */
+/* Em aberto: o valor é o link para Financeiro › Em aberto, e o apoio guarda o botão "+ R$ … em encerradas"; a célula
+   inteira não pode ser cartão porta (seria link dentro de link) */
+.ta .ob-numero-link { color: inherit; text-decoration: none; border-radius: var(--ta-raio-6); }
+.ta .ob-numero-link:hover { color: var(--ta-marca); }
+.ta .ob-numero-link.k-vazio-valor { color: var(--ta-cinza-500); }
+.ta .ob-numero-porta .k-numero__rotulo .k-icone { color: var(--ta-cinza-400); }
+.ta .ob-numero-porta:hover .k-numero__rotulo .k-icone { color: var(--ta-marca); }
+
+/* ------------------------------------------------------------ reajustes: cartão que abre e fecha */
+.ta .ob-reajustes__botao { display: flex; align-items: center; gap: var(--k-espaco-3); width: 100%; min-height: var(--k-controle-altura); margin: 0;
+  padding: var(--k-espaco-3) var(--k-espaco-6); border: 0; border-radius: var(--ta-raio-16); background: none; font: inherit; color: var(--ta-cinza-800); text-align: left; cursor: pointer; }
+.ta .ob-reajustes__botao:hover { background: var(--ta-cinza-50); }
+.ta .ob-reajustes__botao:focus-visible { outline-offset: -2px; }
+.ta .ob-reajustes__botao[aria-expanded="true"] { border-radius: var(--ta-raio-16) var(--ta-raio-16) 0 0; border-bottom: 1px solid var(--ta-cinza-200); }
+.ta .ob-reajustes__total { display: inline-flex; align-items: baseline; gap: var(--k-espaco-2); margin-left: auto; white-space: nowrap; }
+@media (max-width: 639px) {
+  .ta .ob-reajustes__botao { flex-wrap: wrap; padding-inline: var(--k-espaco-4); }
+}
+
+/* ------------------------------------------------------------ tabela de obras */
+/* larguras das sete colunas: fixas e com rolagem no cartão abaixo de 1280; em porcentagem e sem rolagem a partir dele */
+.ta .ob-tabela { table-layout: fixed; min-width: 1024px; }
+.ta .ob-tabela col.ob-col-obra { width: 220px; } .ob-tabela col.ob-col-vig { width: 108px; } .ob-tabela col.ob-col-med { width: 132px; }
+.ta .ob-tabela col.ob-col-sal { width: 116px; } .ob-tabela col.ob-col-and { width: 168px; } .ob-tabela col.ob-col-ab { width: 108px; } .ob-tabela col.ob-col-sit { width: 216px; }
+.ta .ob-tabela > tbody > tr > * { vertical-align: top; }
+.ta .ob-tabela .k-tabela__num .k-progresso { margin-top: 6px; }
+.ta .ob-tabela .k-tabela__num .k-progresso__rotulo { font-size: var(--ta-texto-12); line-height: 16px; }
+.ta .ob-tabela .k-tabela__num .k-progresso__trilho { flex-basis: 40px; }
+/* na faixa, a barra e o "N% executado" cabem numa linha da célula */
+.ta .ob-faixa .k-progresso__trilho { flex-basis: 48px; }
+.ta .ob-faixa .k-progresso__rotulo { font-size: var(--ta-texto-12); line-height: 16px; }
+.ta .ob-tabela .ob-andamento { padding-top: 6px; }
+.ta .ob-tabela .ob-andamento .k-progresso__rotulo { flex-basis: 100%; margin-left: 0; font-size: var(--ta-texto-12); line-height: 16px; }
+@media (min-width: 1280px) {
+  /* a tabela cabe: o cabeçalho prende logo abaixo da barra do topo (77 px) ao rolar a página */
+  .ta .ob-lista > .k-cartao__rolagem { overflow: visible; contain: none; }
+  .ta .ob-tabela { min-width: 0; }
+  .ta .ob-tabela col.ob-col-obra { width: 24%; } .ob-tabela col.ob-col-vig { width: 9%; } .ob-tabela col.ob-col-med { width: 11%; }
+  .ta .ob-tabela col.ob-col-sal { width: 12%; } .ob-tabela col.ob-col-and { width: 14%; } .ob-tabela col.ob-col-ab { width: 10%; } .ob-tabela col.ob-col-sit { width: 20%; }
+  .ta .ob-tabela > .k-tabela__cabeca > tr > th { position: sticky; top: 77px; z-index: 4; }
+}
+/* nome da obra: o ícone discreto de "abre em outra aba" aparece no mouse e no foco */
+.ta .ob-nova-aba { margin-left: var(--k-espaco-1); vertical-align: -1px; opacity: 0; transition: opacity var(--k-duracao-curta) ease; }
+.ta .ob-obra:hover .ob-nova-aba, .ta .ob-obra:focus-visible .ob-nova-aba { opacity: 1; }
+/* o selo do farol também na coluna Obra, só abaixo de 768 (a coluna Situação fica fora da vista) */
+.ta .ob-farol-estreito { display: none; }
+.ta .ob-farol-estreito .k-tabela__sub { margin: 0; }
+/* aviso mais grave da Situação: duas linhas e o resto na dica; o +N ao lado */
+.ta .ob-aviso { display: flex; align-items: flex-start; gap: 6px; }
+.ta .ob-aviso__texto { margin: 0; color: var(--ta-cinza-700); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ta .ob-aviso .k-contador { text-decoration: none; }
+.ta .ob-aviso .k-contador:hover { background: var(--ta-marca-50); color: var(--ta-marca-forte); }
+/* links do grupo: o mesmo .k-link nos dois modos (com e sem contratante) e, na linha larga, numa linha só (teste 2) */
+.ta .ob-grupo__links { display: flex; flex-wrap: wrap; gap: var(--k-espaco-1) var(--k-espaco-3); margin-top: 2px; font-weight: 500; }
+.ta .ob-grupo__links .k-link { white-space: nowrap; }
+.ta .ob-grupo-largo .ob-grupo__links { flex-wrap: nowrap; }
+.ta .ob-grupo-largo .k-tabela__grupo-linha2 { white-space: nowrap; }
+/* linhas de ponta a ponta (grupo estreito, separadores do ranking, tabela vazia): a coluna presa não vale nelas,
+   e o conteúdo fica preso à esquerda na largura da tela enquanto a tabela rola */
+.ta .ob-tabela > tbody > .ob-linha-inteira > :first-child { position: static; width: auto; min-width: 0; max-width: none; border-right: 0; }
+.ta .ob-tabela > tbody > .k-tabela__grupo.ob-linha-inteira > th { padding: 0; }
+.ta .ob-tabela > tbody > .k-tabela__grupo.ob-linha-inteira .ob-presa { padding: 10px var(--k-espaco-6); }
+.ta .ob-tabela .ob-grupo-estreito { display: none; }
+@media (max-width: 1279px) {
+  .ta .ob-presa { position: sticky; left: 0; box-sizing: border-box; width: min(100%, calc(100vw - 34px)); max-width: 960px; }
+}
+@media (max-width: 767px) {
+  .ta .ob-tabela { min-width: 980px; }
+  .ta .ob-tabela col.ob-col-obra { width: 160px; }
+  /* abaixo de 768: o farol e o resumo do Andamento sob o nome (a coluna Andamento fica fora da vista; teste 1) */
+  .ta .ob-farol-estreito { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--k-espaco-2); margin: var(--k-espaco-1) 0 2px; }
+  .ta .ob-tabela .ob-grupo-largo { display: none; }
+  .ta .ob-tabela .ob-grupo-estreito { display: table-row; }
+  .ta .ob-tabela > tbody > .k-tabela__grupo.ob-linha-inteira .ob-presa { padding: 10px var(--k-espaco-4); }
+  .ta .ob-grupo-estreito__l1 { display: flex; align-items: center; gap: var(--k-espaco-2); }
+  .ta .ob-grupo-estreito__total { margin-left: auto; font-size: var(--ta-texto-14); }
+}
+
+/* ------------------------------------------------------------ janela do QDOP */
+/* duas colunas presas (Seq. e Obra); o kit prende só a primeira */
+.ta .ob-qdop__tabela > * > tr > * { white-space: nowrap; }
+.ta .ob-qdop__tabela .ob-fixa1 { position: sticky; left: 0; z-index: 1; width: 48px; min-width: 48px; }
+/* a coluna Obra cabe o nome curto inteiro, em até duas linhas, com o nome completo na dica (testes 1 e 2) */
+.ta .ob-qdop__tabela .ob-fixa2 { position: sticky; left: 48px; z-index: 1; width: 240px; min-width: 240px; max-width: 240px; white-space: normal;
+  border-right: 1px solid var(--ta-cinza-200); font-weight: 500; }
+.ta .ob-qdop__tabela > .k-tabela__cabeca > tr > :is(.ob-fixa1, .ta .ob-fixa2) { z-index: 3; }
+.ta .ob-qdop__rolagem { --k-rolagem-limite: max(320px, calc(100dvh - 420px)); }
+/* totais: tabela a partir de 768, três blocos de rótulo e valor abaixo (sem rolagem lateral a 390) */
+.ta .ob-qdop__pilha { display: none; }
+@media (max-width: 767px) {
+  .ta .ob-qdop__totais { display: none; }
+  .ta .ob-qdop__pilha { display: flex; }
+  .ta .ob-qdop__rolagem { --k-rolagem-limite: 70vh; }
+  .ta .ob-qdop__tabela .ob-fixa2 { width: 150px; min-width: 150px; max-width: 150px; }
+}
+
