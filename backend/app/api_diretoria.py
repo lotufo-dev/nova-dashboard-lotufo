@@ -26,8 +26,9 @@ def painel(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Conne
 def fechamento_mensal(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     """Issue #748: medido, aprovado, protocolado e recebido por mes de competencia de 2025 e 2026, na cota, com o em
     aberto nota a nota (`app/fechamento.py`). Issue #815: e os mesmos numeros de cada contratante no ano
-    (`por_contratante`), que somam o total do ano."""
-    return fechamento.fechamento(conn)
+    (`por_contratante`), que somam o total do ano. `baixas_rm`: quando as baixas do RM foram lidas, o mesmo do Em aberto
+    (o cabecalho do Financeiro mostra nas duas abas)."""
+    return {**fechamento.fechamento(conn), "baixas_rm": a_receber.baixas_do_rm(conn, tempo.agora_utc())}
 
 
 # o filtro por obra do Em aberto do Financeiro: o id do contrato

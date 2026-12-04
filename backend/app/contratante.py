@@ -1,4 +1,5 @@
-"""Pagina do contratante (issue #805), abas Medicoes, A receber e Processos no SIGA (issue #818). So' leitura.
+"""Pagina do contratante (issue #805), abas Medicoes e Processos no SIGA (issue #818). So' leitura. O Em aberto do
+contratante e' o do Financeiro filtrado por ele (docs/adr/0022: `GET /api/a-receber`, `?contratante=` na tela).
 
 Cada aba e' o RECORTE, pelas obras do contratante, de uma resposta que outra tela ja' mostra, lida pela mesma funcao:
 - Medicoes: a fila de trabalho (`fila_medicoes.fila`) na competencia em trabalho, o mes anterior ao de hoje (a mesma
@@ -8,9 +9,6 @@ Cada aba e' o RECORTE, pelas obras do contratante, de uma resposta que outra tel
   resto da pagina (issue #844, decisao do dono de 24/11/2026): a fila lida com `na_cota`, a mesma conta por medicao
   do "Medido no mes" da aba Obras (`fechamento.medido_na_cota`). O valor cheio fica na pagina da medicao e na tela
   Medicoes, que continua lendo a fila sem `na_cota`. Em obra sem consorcio a cota e' o valor cheio.
-- Em aberto: o grupo do contratante na pagina Em aberto (`a_receber.a_receber`), o mesmo objeto, sem tirar nem por.
-  O subtotal e' o da pagina Em aberto filtrada por ele (`?contratante=<chave>`), ao centavo. Com o total a receber
-  nao liberado, so' a trava, como la'.
 - Processos no SIGA: os processos vivos das obras do contratante, na leitura e na ordem da tela SIGA (`siga.painel`:
   do mais parado para o menos, #840 e #861). O encerrado continua so' na tela SIGA. Processo sem obra
   nao tem contratante e nao entra em aba nenhuma. Quem nao abre a tela SIGA (a diretoria) nao recebe esta aba: a rota
@@ -24,13 +22,12 @@ maiuscula, como la'. Chave que nenhuma obra tem e' `ContratanteDesconhecido` (a 
 outra leitura: a pagina so' pede as abas do contratante que a lista de Obras conhece.
 
 `quantidade`, em cada aba, e' o numero de linhas que ela mostra; a tela o escreve ao lado do nome da aba. Em
-Medicoes: as linhas da fila mais as concluidas no mes (a obra sem medicao nao e' medicao e nao conta). Na aba Em aberto: as
-linhas do em aberto do contratante, a mesma quantidade da fileira de escolhas da pagina Em aberto. No SIGA: os
+Medicoes: as linhas da fila mais as concluidas no mes (a obra sem medicao nao e' medicao e nao conta). No SIGA: os
 processos.
 """
 import datetime
 
-from app import a_receber, diretoria, fechamento, fila_medicoes, siga, tempo
+from app import diretoria, fechamento, fila_medicoes, siga, tempo
 
 
 CONTRATANTE_DESCONHECIDO = "Contratante não encontrado"
@@ -60,16 +57,6 @@ def medicoes(conn, chave: str, hoje: datetime.date | None = None) -> dict:
     return {"hoje": f["hoje"], "mes": f["mes"], "limites": f["limites"], "grupos": grupos, "concluidas": concluidas,
             "sem_medicao": [x for x in f["sem_medicao"] if x["contrato_id"] in ids],
             "quantidade": sum(len(g["linhas"]) for g in grupos) + len(concluidas)}
-
-
-def em_aberto(conn, chave: str, hoje: datetime.date | None = None) -> dict:
-    obras_do(conn, chave)
-    r = a_receber.a_receber(conn, hoje)
-    if not r["total_a_receber_liberado"]:
-        return {"anos": r["anos"], "total_a_receber_liberado": False}
-    alvo = chave.lower()
-    g = next((g for g in r["contratantes"] if g["chave"] is not None and g["chave"].lower() == alvo), None)
-    return {"anos": r["anos"], "total_a_receber_liberado": True, "contratante": g, "quantidade": g["quantidade"] if g else 0}
 
 
 def processos_no_siga(conn, chave: str, agora: datetime.datetime | None = None) -> dict:

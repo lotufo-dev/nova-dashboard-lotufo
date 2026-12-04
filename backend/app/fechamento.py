@@ -646,7 +646,8 @@ def _notas_sem_medicao(conn, sem: dict[int, str] | None = None) -> dict:
 
 def _cobertura(linhas: list[dict]) -> dict:
     """Por ano: o aprovado das medicoes com nota emitida (ou alem), quanto dele tem nota ligada e o percentual (uma
-    casa, meio para cima; nulo sem base)."""
+    casa, meio para cima; nulo sem base). `medicoes`: as que estao sem nota ligada, para o aviso do Financeiro levar a
+    cada uma."""
     out = {}
     for ano in ANOS:
         xs = [x for x in linhas if x["competencia"][:4] == ano and x["_base_cobertura"]]
@@ -655,7 +656,10 @@ def _cobertura(linhas: list[dict]) -> dict:
         pct = (Decimal(ligado) * 100 / Decimal(base)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) if base else None
         out[ano] = {"aprovado_centavos": base, "com_nota_centavos": ligado, "sem_nota_centavos": base - ligado,
                     "medicoes_sem_nota": sum(1 for x in xs if not x["_coberta"]),
-                    "percentual": float(pct) if pct is not None else None}
+                    "percentual": float(pct) if pct is not None else None,
+                    "medicoes": [{"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "medicao_id": x["medicao_id"],
+                                  "medicao_numero": x["numero"], "tipo": x["tipo"], "competencia": x["competencia"]}
+                                 for x in xs if not x["_coberta"]]}
     return out
 
 

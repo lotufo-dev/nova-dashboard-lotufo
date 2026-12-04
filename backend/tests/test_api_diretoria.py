@@ -45,7 +45,8 @@ def test_fechamento_so_leitura_e_401_sem_sessao(client, monkeypatch):
                                                       "em_aberto_anteriores", "notas_sem_medicao", "cobertura",
                                                       "notas_diferem", "pares_mistos", "total_a_receber_liberado",
                                                       "diferenca_critica_por_mil",       # #805: o limite da diferenca
-                                                      "por_contratante"}                 # #815: a aba Por contratante
+                                                      "por_contratante",                 # #815: a aba Por contratante
+                                                      "baixas_rm"}                       # o cabecalho do Financeiro
     assert r.json()["anos"] == ["2025", "2026"] and r.json()["meses"] == []
     assert r.json()["por_contratante"] == {"2025": [], "2026": []}
     assert r.json()["diferenca_critica_por_mil"] == 5

@@ -186,7 +186,7 @@ def test_sem_lancamento_a_pagina_vem_vazia_sem_zero_disfarcado(cenario):
     assert f["por_contratante"] == {"2025": [], "2026": []}
     assert f["notas_sem_medicao"] == {"em_aberto": [], "em_aberto_centavos": 0, "pagas": {"quantidade": 0, "valor_centavos": 0}}
     assert f["cobertura"]["2026"] == {"aprovado_centavos": 0, "com_nota_centavos": 0, "sem_nota_centavos": 0,
-                                      "medicoes_sem_nota": 0, "percentual": None}
+                                      "medicoes_sem_nota": 0, "percentual": None, "medicoes": []}
 
 
 def test_os_quatro_numeros_pela_competencia_da_medicao(cenario):
@@ -509,8 +509,11 @@ def test_cobertura_do_vinculo_por_ano(cenario):
     b = medir(c, p, 4, "2026-01", "protocolada", 100_000, aprovado=100_000, protocolo="2026-02-01")
     nota(c, 100_000, [b])
     f = fechamento.fechamento(c)
+    sem = f["cobertura"]["2025"].pop("medicoes")
     assert f["cobertura"]["2025"] == {"aprovado_centavos": 900_001, "com_nota_centavos": 600_000,
                                       "sem_nota_centavos": 300_001, "medicoes_sem_nota": 1, "percentual": 66.7}
+    # a medicao sem nota ligada vai na lista, para o aviso do Financeiro levar a ela
+    assert [(x["medicao_numero"], x["competencia"], x["contrato_id"]) for x in sem] == [(2, "2025-04", p)]
     assert f["cobertura"]["2026"]["sem_nota_centavos"] == 0 and f["cobertura"]["2026"]["percentual"] == 100.0
 
 
@@ -921,6 +924,7 @@ def test_consorcio_cobertura_do_vinculo_conta_a_nota_da_empresa(exemplo):
     nota(c, 50_001, [e], coligada=OUTRA)                                        # de outra consorciada: nao cobre
     f = fechamento.fechamento(c)
     # a base e' o aprovado na cota: 1.000.001 + 200.001 + 300.001 + 50.001
+    assert [x["medicao_id"] for x in f["cobertura"]["2026"].pop("medicoes")] == [e]
     assert f["cobertura"]["2026"] == {"aprovado_centavos": 1_550_004, "com_nota_centavos": 1_500_003,
                                       "sem_nota_centavos": 50_001, "medicoes_sem_nota": 1, "percentual": 96.8}
     assert _medicao(f, b)["protocolado_centavos"] == 0 and _medicao(f, b)["notas"] == []

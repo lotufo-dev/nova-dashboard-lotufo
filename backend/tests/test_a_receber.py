@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from app import a_receber, contratante, fechamento, feriados, fila_medicoes, financeiro_csv
+from app import a_receber, fechamento, feriados, fila_medicoes, financeiro_csv
 from tests.test_fechamento import (CONSORCIO, EMPRESA, PAGO, SEM_ENVIO_DA_NOTA, _emitir, _lancar_dois_anos,  # noqa: F401
                                    _propria, cenario, contratantes, exemplo, medir, nota)
 
@@ -496,7 +496,7 @@ def test_obra_sem_orgao_com_o_texto_de_uma_sigla_fica_no_grupo_dela_no_fim(contr
     assert (pares[("SINFRA", "sinfra")], pares[("SINFRA", None)]) == ((1, sinfra), (1, sem_orgao))
     assert r["contratantes"][-1]["chave"] is None
     assert sum(q for _, q in pares.values()) == r["em_aberto_centavos"] == 120_004
-    assert contratante.em_aberto(c, "sinfra", HOJE)["contratante"]["em_aberto_centavos"] == sinfra
+    assert next(g for g in r["contratantes"] if g["chave"] == "sinfra")["em_aberto_centavos"] == sinfra
 
 
 def test_dois_orgaos_de_mesmo_nome_ficam_em_dois_grupos(contratantes):

@@ -1,8 +1,8 @@
-"""As abas da pagina do contratante (issue #818): `GET /api/contratantes/{chave}/medicoes`, `.../a-receber` e
-`.../siga`, cada uma o recorte de uma tela que ja' existe (`app/contratante.py`). So' leitura, com sessao.
+"""As abas da pagina do contratante (issue #818): `GET /api/contratantes/{chave}/medicoes` e `.../siga`, cada uma o
+recorte de uma tela que ja' existe (`app/contratante.py`). So' leitura, com sessao. O Em aberto do contratante saiu
+daqui (docs/adr/0022): e' o Em aberto do Financeiro filtrado por ele (`GET /api/a-receber`, `?contratante=` na tela).
 
-Medicoes e A receber sao de quem ve os paineis (`ver_paineis`, os tres perfis), como a fila de Medicoes e a pagina A
-receber. Processos no SIGA e' de quem abre a tela SIGA (`ver_siga`, issue #829: os tres perfis, a diretoria so' para
+Medicoes e' de quem ve os paineis (`ver_paineis`, os tres perfis), como a fila de Medicoes. Processos no SIGA e' de quem abre a tela SIGA (`ver_siga`, issue #829: os tres perfis, a diretoria so' para
 ler); quem nao tem a permissao recebe 403. Chave que nenhuma obra tem: 404."""
 import sqlite3
 
@@ -31,13 +31,6 @@ def medicoes_do_contratante(chave: str = CHAVE, _=Depends(exigir("ver_paineis", 
                             conn: sqlite3.Connection = Depends(conexao)):
     """A fila de trabalho da competencia em trabalho, so' das obras do contratante."""
     return _recorte(contratante.medicoes, conn, chave)
-
-
-@router.get("/api/contratantes/{chave}/a-receber")
-def a_receber_do_contratante(chave: str = CHAVE, _=Depends(exigir("ver_paineis", com_csrf=False)),
-                             conn: sqlite3.Connection = Depends(conexao)):
-    """O grupo do contratante na pagina Em aberto; sem o total a receber liberado, so' a trava."""
-    return _recorte(contratante.em_aberto, conn, chave)
 
 
 @router.get("/api/contratantes/{chave}/siga")
