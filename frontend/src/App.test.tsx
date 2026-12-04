@@ -962,7 +962,7 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
 
   it.each([
     ["/obras", ["Obras"], ["Obras"]],
-    ["/avisos", ["Prazos e avisos", "Avisos"], []],
+    ["/avisos", ["Avisos"], []],
     ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],
     ["/conta", ["Sistema", "Minha conta"], []],
   ])("toda página antiga tem o caminho no alto: %s", async (url, esperado, itemAceso) => {
