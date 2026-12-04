@@ -1009,8 +1009,10 @@ def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, me
         raise JaEnviado("Pleito já enviado")
     if p["situacao"] == "descartado":
         raise ValueError("Pleito descartado: não se registra o envio")
-    if dia.isoformat() < str(p["criado_em"])[:10]:
-        raise ValueError(f"Data do envio anterior à criação do ofício ({_br(str(p['criado_em'])[:10])})")
+    # `criado_em` e' gravado em UTC (datetime('now')); a data do envio e' a do calendario local
+    criado = tempo.para_local(datetime.datetime.fromisoformat(str(p["criado_em"]))).date().isoformat()
+    if dia.isoformat() < criado:
+        raise ValueError(f"Data do envio anterior à criação do ofício ({_br(criado)})")
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf") if pdf is not None else (None, None)
     with db.mutacao(conn):
         # envio reservado = e-mail saindo pelo sistema agora: registrar por fora mandaria a carta duas vezes

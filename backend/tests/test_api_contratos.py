@@ -667,10 +667,12 @@ def test_listar_traz_o_medido_do_mes_fechado_igual_ao_do_fechamento(client_admin
     lista = {c["id"]: c for c in client_admin.get("/api/contratos").json()}
     assert lista[cid]["medido_mes"] == {
         "competencia": "2026-09", "valor_centavos": contratos.cota(90_000_03, 4900) + contratos.cota(7_000_01, 4900),
-        "referencia_competencia": "2026-08", "referencia_centavos": contratos.cota(50_000_01, 4900)}
+        "referencia_competencia": "2026-08", "referencia_centavos": contratos.cota(50_000_01, 4900),
+        "medida": True, "esperada": True}
     assert lista[cid]["medido_mes"]["valor_centavos"] == 44_100_01 + 3_430_00
     assert lista[parada]["medido_mes"] == {"competencia": "2026-09", "valor_centavos": 0,
-                                           "referencia_competencia": "2026-08", "referencia_centavos": 0}
+                                           "referencia_competencia": "2026-08", "referencia_centavos": 0,
+                                           "medida": False, "esperada": True}
     f = fechamento.fechamento(conn, hoje)
     conn.close()
     do_fechamento = {m["competencia"]: {o["contrato_id"]: o["medido_centavos"] for o in m["obras"]} for m in f["meses"]}
@@ -701,3 +703,15 @@ def test_listar_traz_a_chave_do_contratante_pelo_que_o_servidor_agrupa(client_ad
     for i in (a, c, d):
         cab = client_admin.get(f"/api/contratos/{i}/cabecalho").json()
         assert (cab["contratante"], cab["contratante_chave"]) == (lista[i]["contratante"], lista[i]["contratante_chave"])
+
+
+def test_n_de_m_obras_medidas_nao_espera_a_obra_que_ainda_nao_comecou(client_admin, monkeypatch):
+    """Tela Obras (decisao 1): a obra ativa cuja execucao comeca depois da competencia fechada nao devia ter medido nela."""
+    import datetime
+    from app import tempo
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 10, 15))
+    comecou = novo_contrato({**NOVO, "execucao_inicio": "2026-09-30"})
+    depois = novo_contrato({**NOVO, "numero_instrumento": "IC 084/2025", "execucao_inicio": "2026-10-01"})
+    lista = {c["id"]: c for c in client_admin.get("/api/contratos").json()}
+    assert lista[comecou]["medido_mes"]["esperada"] is True
+    assert lista[depois]["medido_mes"]["esperada"] is False

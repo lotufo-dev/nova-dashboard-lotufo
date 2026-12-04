@@ -23,9 +23,12 @@ def _existe(conn: sqlite3.Connection, contrato_id: int) -> None:
         raise HTTPException(404, "Contrato não encontrado")
 
 
-def _espera_medicao(c: dict, prazo: dict) -> bool:
-    """A obra que devia medir todo mes: ativa, sem encerramento iniciado e nao paralisada."""
-    return c["estado"] == "ativo" and not c.get("encerramento_iniciado_em") and not prazo["paralisada_desde"]
+def _espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
+    """A obra que devia medir na competencia: ativa, sem encerramento iniciado, nao paralisada e com a execucao ja'
+    comecada ate' o fim dela (sem inicio no cadastro, conta como comecada)."""
+    inicio = c.get("execucao_inicio")
+    return (c["estado"] == "ativo" and not c.get("encerramento_iniciado_em") and not prazo["paralisada_desde"]
+            and (not inicio or inicio[:7] <= competencia))
 
 
 @router.get("")
@@ -77,7 +80,7 @@ def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                                      # na competencia (`medida`) e devia ter (`esperada`: ativa, sem encerramento
                                      # iniciado e nao paralisada); a variacao so' aparece quando todas mediram
                                      "medida": c["id"] in do_mes["por_obra"],
-                                     "esperada": _espera_medicao(c, prazo)}})
+                                     "esperada": _espera_medicao(c, prazo, do_mes["competencia"])}})
     return saida
 
 
@@ -120,12 +123,12 @@ def em_aberto_da_obra(conn: sqlite3.Connection, contrato_id: int) -> dict | None
     """O Em aberto do alto da pagina da obra (docs/adr/0023, conta unica): a soma de `total` de
     `fechamento.em_aberto(contrato_id=...)`, o MESMO numero que o Financeiro > Em aberto mostra com `?obra=`. `linhas` e'
     quantas notas (ou medicoes protocoladas sem nota) o somam; `a_parte_centavos`, o que o Financeiro poe a' parte,
-    fora do total (anterior a 2025 e sem atualizacao do RM). Sem o total liberado (`diretoria._liberado`), nulo."""
+    fora do total (anterior a 2025, sem atualizacao do RM e nota sem medicao). Sem o total liberado (`diretoria._liberado`), nulo."""
     if not diretoria._liberado(conn):
         return None
     e = fechamento.em_aberto(conn, contrato_id)
     return {"valor_centavos": sum(x["valor_centavos"] for x in e["total"]), "linhas": len(e["total"]),
-            "a_parte_centavos": sum(x["valor_centavos"] for k in ("anteriores", "sem_atualizacao")
+            "a_parte_centavos": sum(x["valor_centavos"] for k in ("anteriores", "sem_atualizacao", "notas_sem_medicao")
                                     for x in e[k])}
 
 

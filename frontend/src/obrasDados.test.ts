@@ -118,6 +118,7 @@ describe("o CSV da tabela", () => {
     const linha = csv.split("\r\n")[1].split(";");
     expect(linha[0]).toBe("SINFRA");
     expect(csv).toContain("'=SOMA(A1)");
+    expect(csvDasObras([obra(2, { nome_curto: "linha\rquebrada" })], new Map())).toContain('"linha\rquebrada"');
     expect(csv).toContain(";1000000,00;250000,00;25;750000,00;Abaixo do ritmo · 30%;;Crítico;\"Prazo; vencendo\"");
   });
 

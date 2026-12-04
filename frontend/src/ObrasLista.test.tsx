@@ -67,6 +67,17 @@ describe("a lista de Obras no kit", () => {
     expect(faixa.getByRole("button", { name: /^1 de 2 obras abaixo do ritmo/ })).toBeTruthy();
   });
 
+  it("o Em aberto da faixa é o do contratante inteiro, com a encerrada, como o Financeiro do link", async () => {
+    const aberto = (n: number) => ({ vigente_centavos: 0, medido_centavos: 0, saldo_centavos: 0, em_aberto_centavos: n });
+    abrir("/obras?contratante=sinfra", { contratos: [obra(1, "SINFRA", { posicao: aberto(100_000_00) }),
+      obra(2, "SINFRA", { estado: "encerrado", posicao: aberto(50_000_00) })] });
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const faixa = within(screen.getByRole("region", { name: "Números da carteira, na participação da Lotufo" }));
+    const link = faixa.getByRole("link", { name: /^Em aberto/ });
+    expect(link.getAttribute("aria-label")).toMatch(/150\.000,00/);
+    expect(link.getAttribute("href")).toBe("/financeiro?contratante=sinfra");
+  });
+
   it("sem `ver_siga` o grupo não leva o link dos processos", async () => {
     abrir("/obras", { siga: false });
     await screen.findByRole("region", { name: "Tabela de obras" });

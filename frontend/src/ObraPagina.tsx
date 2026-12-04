@@ -152,7 +152,7 @@ function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | nul
         <span className="k-numero__rotulo">Em aberto</span>
         <span className="k-numero__valor k-moeda">{brl(ea.valor_centavos)}</span>
         <span className="k-numero__apoio">
-          {ea.linhas ? contar(ea.linhas, "medição cobrada", "medições cobradas") : "nada em aberto"}
+          {ea.linhas ? contar(ea.linhas, "cobrança", "cobranças") : "nada em aberto"}
           {ea.a_parte_centavos > 0 && ` · mais ${brl(ea.a_parte_centavos)} à parte`}
         </span>
         <span className="k-numero__apoio"><span className="k-link">Abrir no Financeiro ›</span></span>

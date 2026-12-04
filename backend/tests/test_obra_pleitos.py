@@ -72,6 +72,22 @@ def test_envio_externo_poe_o_pleito_em_enviado_com_a_data_informada(obra):
         c.close()
 
 
+def test_envio_externo_compara_a_data_com_a_criacao_no_dia_local(obra):
+    """O ofício criado às 21h locais (01h do dia seguinte em UTC, como `criado_em` grava) e enviado no mesmo dia
+    local é aceito; o envio no dia anterior a ele, não."""
+    cl, cid = obra
+    pid = _pleito(cid)
+    c = db.get_conn()
+    try:
+        c.execute("UPDATE pleitos SET criado_em=? WHERE id=?", (_dia(-1) + " 01:00:00", pid))
+        c.commit()
+    finally:
+        c.close()
+    assert cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-3), "meio": "email"}).status_code == 422
+    r = cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-2), "meio": "email"})
+    assert r.status_code == 200, r.text
+
+
 def test_envio_externo_sem_pdf_e_sem_protocolo(obra):
     cl, cid = obra
     pid = _pleito(cid, tipo="conclusao", numero="CT-002-EX-2026")
@@ -269,3 +285,15 @@ def test_em_aberto_do_cabecalho_e_o_do_financeiro_da_obra(obra, monkeypatch):
     assert cab["em_aberto"]["valor_centavos"] == fin["em_aberto_centavos"]
     monkeypatch.setattr(diretoria, "_liberado", lambda conn: False)
     assert cl.get(f"/api/contratos/{cid}/cabecalho").json()["em_aberto"] is None
+
+
+def test_em_aberto_do_cabecalho_poe_a_parte_o_mesmo_que_o_financeiro(obra, monkeypatch):
+    """O "à parte" do alto da obra soma as três listas que o Financeiro mostra fora do total."""
+    from app import diretoria, fechamento
+    cl, cid = obra
+    monkeypatch.setattr(diretoria, "_liberado", lambda conn: True)
+    v = lambda n: {"valor_centavos": n}  # noqa: E731
+    monkeypatch.setattr(fechamento, "em_aberto", lambda conn, contrato_id=None: {
+        "total": [v(100), v(200)], "anteriores": [v(1)], "sem_atualizacao": [v(20)], "notas_sem_medicao": [v(300)]})
+    ea = cl.get(f"/api/contratos/{cid}/cabecalho").json()["em_aberto"]
+    assert ea == {"valor_centavos": 300, "linhas": 2, "a_parte_centavos": 321}

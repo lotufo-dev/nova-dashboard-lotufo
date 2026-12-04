@@ -191,7 +191,7 @@ const celula = (v: string | number) => {
   if (typeof v === "number") return v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
   // texto que comeca por sinal de formula vira texto na planilha
   const t = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
-  return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
 
 /** O CSV da tabela como ela esta' (decisao 13), na cota, em reais com virgula e separado por ponto e virgula. */

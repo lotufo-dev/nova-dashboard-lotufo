@@ -274,6 +274,9 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const visiveis = escopo.filter(o => casa(o));
   const filtrando = !!(r.q || (r.farol && !semFarol) || r.termina);
   const nums = numerosDe(escopo);
+  // o Em aberto e' o do contratante inteiro, qualquer situacao (a encerrada ainda pode ter nota em aberto): o mesmo
+  // numero que o Financeiro mostra no link ao lado, que recorta so' pelo contratante
+  nums.emAberto = numerosDe(todas.filter(doContratante)).emAberto;
   const nomeCt = contratanteValido ? chaves.get(contratanteValido) ?? contratanteValido : null;
   const hoje = hojeLocal();
 
