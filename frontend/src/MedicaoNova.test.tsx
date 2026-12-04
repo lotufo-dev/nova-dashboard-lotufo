@@ -195,10 +195,10 @@ describe("Nova medição no kit (#925)", () => {
     preencher("12.846,50");
     fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     const msg = "O valor solicitado é inferior a 10% do solicitado na 12ª medição (R$ 1.284.650,40). Confira os centavos: os dígitos entram pela direita, e R$ 12.846,50 é o valor que será enviado ao órgão.";
-    expect(texto(document.getElementById("nm-valor-aviso"))).toBe(msg);
+    expect(texto(document.getElementById("nm-valor-m"))).toBe(msg);
     await registrar();
     expect(apiForm).not.toHaveBeenCalled();
-    expect(texto(document.getElementById("nm-valor-aviso"))).toBe(`${msg} Se o valor estiver correto, clique novamente em Registrar e abrir a medição.`);
+    expect(texto(document.getElementById("nm-valor-m"))).toBe(`${msg} Se o valor estiver correto, clique novamente em Registrar e abrir a medição.`);
     await registrar();
     expect(apiForm).toHaveBeenCalledTimes(1);
   });
@@ -208,7 +208,7 @@ describe("Nova medição no kit (#925)", () => {
     await abrir();
     await formularioPronto();
     preencher("9.237.695,82");
-    expect(texto(document.getElementById("nm-valor-aviso"))).toBe("O valor solicitado ultrapassa o saldo a executar em R$ 100.000,00. Não impede o registro.");
+    expect(texto(document.getElementById("nm-valor-m"))).toBe("O valor solicitado ultrapassa o saldo a executar em R$ 100.000,00. Não impede o registro.");
     const saldo = screen.getByRole("region", { name: "Saldo a executar" });
     const ultima = saldo.querySelector(".k-total__linha--resultado")!;
     expect(ultima.className).toContain("k-total__linha--negativo");

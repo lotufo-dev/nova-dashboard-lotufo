@@ -41,8 +41,7 @@ const DESENHOS = {
   relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   calendario: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>,
   seta: <path d="M5 12h14M13 6l6 6-6 6" />,
-  // a area de soltar arquivo e a janela de descartar (Nova medicao, #925)
-  subir: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 15v3.5A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V15" />,
+  // a janela de descartar (Nova medicao, #925)
   lixo: <path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />,
   // os glifos do selo (vitrine do kit, bloco selos): bom, ruim (octogono), alerta (triangulo), info (meia-lua), acao (i-circ)
   "selo-bom": <path d="M5 12.5l4.5 4.5L19 7.5" />,

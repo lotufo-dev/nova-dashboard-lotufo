@@ -9,7 +9,7 @@ import { Link } from "./Link";
 import { compLonga } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
-import { Aviso, CabecaPagina, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
+import { Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Soltar, Vazio, type TrechoCaminho } from "./pecasKit";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -46,14 +46,16 @@ const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const COMP = /^\d{4}-(0[1-9]|1[0-2])$/;
 const ord = (n: number | string) => `${n}ª`;
 /** O texto colado no "Nº do protocolo ou link do SIGA" que e' link (a mesma regra de `medicao_planilhas.e_link`). */
-export const eLink = (t: string) => { const s = t.trim().toLowerCase(); return s.includes("://") || s.startsWith("www."); };
+const eLink = (t: string) => { const s = t.trim().toLowerCase(); return s.includes("://") || s.startsWith("www."); };
 
 // ------------------------------------------------------------------------------------------------- pecas do campo
 
-const ICONE_MSG: Record<"erro" | "aviso" | "certo", NomeIconeKit> = { erro: "alerta", aviso: "selo-alerta", certo: "selo-bom" };
+// os mesmos icones do Campo do kit (pecasKitCampos), para o que ele nao cobre: o periodo (varias mensagens), os arquivos
+// e a resposta do envio
+const ICONE_MSG: Record<"erro" | "aviso", NomeIconeKit> = { erro: "erro", aviso: "alerta" };
 /** A mensagem embaixo do campo (.k-campo__mensagem); a cor vem do data-estado do .k-campo. */
-function Mensagem({ id, tipo = "erro", children }: { id?: string; tipo?: "erro" | "aviso" | "certo"; children: ReactNode }) {
-  return <p className="k-campo__mensagem" id={id}><IconeKit nome={ICONE_MSG[tipo]} className="k-icone--14" /><span>{children}</span></p>;
+function Mensagem({ id, tipo = "erro", children }: { id?: string; tipo?: "erro" | "aviso"; children: ReactNode }) {
+  return <p className="k-campo__mensagem" id={id} role={tipo === "erro" ? "alert" : undefined}><IconeKit nome={ICONE_MSG[tipo]} className="k-icone--14" />{children}</p>;
 }
 const Ajuda = ({ id, children }: { id?: string; children: ReactNode }) => <p className="k-campo__ajuda" id={id}>{children}</p>;
 const Traco = () => <span className="k-vazio-valor">—</span>;
@@ -63,14 +65,7 @@ const Moeda = ({ c }: { c: number }) => <span className="k-moeda">{brl(c)}</span
 function CampoArquivo({ id, rotulo, tipos, aceita, arquivo, aoEscolher, erro, desligado }: {
   id: string; rotulo: string; tipos: string; aceita: string; arquivo: File | null; aoEscolher: (f: File | null) => void; erro?: string; desligado?: boolean;
 }) {
-  const [sobre, setSobre] = useState(false);
   const entrada = useRef<HTMLInputElement>(null);
-  const escolher = (f: File | null | undefined) => { if (f) aoEscolher(f); };
-  const input = (
-    <input ref={entrada} type="file" className="k-so-leitor" id={id} accept={aceita} disabled={desligado}
-      aria-labelledby={`${id}-rotulo`} aria-describedby={erro ? `${id}-erro` : undefined} aria-invalid={erro ? true : undefined}
-      tabIndex={arquivo ? -1 : undefined} onChange={ev => { escolher(ev.currentTarget.files?.[0]); ev.currentTarget.value = ""; }} />
-  );
   const ext = arquivo ? (arquivo.name.split(".").pop() ?? "").toUpperCase() : "";
   return (
     <div className="k-campo" data-estado={erro ? "erro" : undefined}>
@@ -86,18 +81,13 @@ function CampoArquivo({ id, rotulo, tipos, aceita, arquivo, aoEscolher, erro, de
             <button type="button" className="k-link" disabled={desligado} onClick={() => entrada.current?.click()} aria-label={`Alterar: ${rotulo}`}>Alterar</button>
             <button type="button" className="k-link k-link--perigo" disabled={desligado} onClick={() => aoEscolher(null)} aria-label={`Remover: ${rotulo}`}>Remover</button>
           </span>
-          {input}
+          {/* o Alterar abre este; a area de soltar sai quando ha' arquivo */}
+          <input ref={entrada} type="file" className="k-so-leitor" id={id} accept={aceita} disabled={desligado} tabIndex={-1} aria-label={`Alterar: ${rotulo}`}
+            onChange={ev => { const f = ev.currentTarget.files?.[0]; ev.currentTarget.value = ""; if (f) aoEscolher(f); }} />
         </div>
       ) : (
-        <label className="k-soltar k-soltar--compacta" data-estado={sobre ? "arrastando" : undefined} aria-disabled={desligado || undefined}
-          onDragOver={ev => { ev.preventDefault(); if (!sobre) setSobre(true); }} onDragLeave={() => setSobre(false)}
-          onDrop={ev => { ev.preventDefault(); setSobre(false); if (!desligado) escolher(ev.dataTransfer.files?.[0]); }}>
-          {input}
-          <span className="k-soltar__icone"><IconeKit nome="subir" /></span>
-          <span className="k-soltar__pede k-soltar__texto">Arraste o arquivo aqui ou escolha</span>
-          <span className="k-soltar__solte k-soltar__texto">Solte para anexar</span>
-          <span className="k-soltar__tipos">{tipos}</span>
-        </label>
+        <Soltar id={id} rotulo={rotulo} variante="compacta" tipos={tipos} aceitar={aceita} erro={!!erro} desligado={desligado}
+          aoEscolher={a => { if (a[0]) aoEscolher(a[0]); }} />
       )}
       {erro && <Mensagem id={`${id}-erro`}>{erro}</Mensagem>}
     </div>
@@ -105,23 +95,16 @@ function CampoArquivo({ id, rotulo, tipos, aceita, arquivo, aoEscolher, erro, de
 }
 
 /** A competencia MM/AAAA (o valor e' "AAAA-MM"). */
-function CampoCompetenciaKit({ id, valor, aoMudar, erro, desligado, rotulo = "Competência", children }: {
-  id: string; valor: string; aoMudar: (v: string) => void; erro?: string; desligado?: boolean; rotulo?: string; children?: ReactNode;
+function CampoCompetenciaKit({ id, valor, aoMudar, erro, desligado, rotulo = "Competência" }: {
+  id: string; valor: string; aoMudar: (v: string) => void; erro?: string; desligado?: boolean; rotulo?: string;
 }) {
   const [texto, setTexto] = useState(competenciaParaTela(valor));
   useEffect(() => { if (competenciaDaTela(texto) !== valor) setTexto(competenciaParaTela(valor)); }, [valor]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="k-campo k-campo--competencia" data-estado={erro ? "erro" : undefined}>
-      <label className="k-campo__rotulo" htmlFor={id}>{rotulo}</label>
-      <div className="k-campo__controle">
-        <input className="k-campo__entrada" id={id} name="competencia" inputMode="numeric" placeholder="MM/AAAA…" maxLength={7} autoComplete="off" spellCheck={false} value={texto}
-          disabled={desligado} aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${id}-erro` : undefined}
-          onChange={ev => { const t = mascaraCompetencia(ev.target.value); setTexto(t); aoMudar(competenciaDaTela(t)); }} />
-        <IconeKit nome="calendario" className="k-campo__icone" />
-      </div>
-      {erro && <Mensagem id={`${id}-erro`}>{erro}</Mensagem>}
-      {children}
-    </div>
+    <Campo rotulo={rotulo} variante="competencia" icone="calendario" erro={erro}>
+      <input id={id} name="competencia" inputMode="numeric" placeholder="MM/AAAA…" maxLength={7} autoComplete="off" spellCheck={false} value={texto}
+        disabled={desligado} onChange={ev => { const t = mascaraCompetencia(ev.target.value); setTexto(t); aoMudar(competenciaDaTela(t)); }} />
+    </Campo>
   );
 }
 
@@ -177,27 +160,17 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado }: {
     <div className="k-form__secao">
       <h3 className="k-form__secao-titulo">Reajuste da mesma competência</h3>
       <div className="k-form__grade k-form__grade--2">
-        <div className="k-campo k-campo--reais">
-          <label className="k-campo__rotulo" htmlFor="nm-reajuste">Reajuste</label>
-          <div className="k-campo__controle">
-            <span className="k-campo__prefixo" aria-hidden="true">R$</span>
-            <CampoValor id="nm-reajuste" name="reajuste" value={valor.valor} comSinal className="k-campo__entrada"
-              onChange={v => aoMudar({ ...valor, valor: v })} />
-          </div>
-          {nota && <Ajuda>{nota.charAt(0).toUpperCase() + nota.slice(1)}{nota.endsWith(".") ? "" : "."}</Ajuda>}
-        </div>
+        <Campo rotulo="Reajuste" variante="reais" prefixo="R$"
+          ajuda={nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}${nota.endsWith(".") ? "" : "."}` : undefined}>
+          <CampoValor id="nm-reajuste" name="reajuste" value={valor.valor} comSinal onChange={v => aoMudar({ ...valor, valor: v })} />
+        </Campo>
         {sug.bases.length > 1 && (
-          <div className="k-campo k-campo--lista">
-            <label className="k-campo__rotulo" htmlFor="nm-data-base">Data-base</label>
-            <div className="k-campo__controle">
-              <select className="k-campo__entrada" id="nm-data-base" value={valor.dataBase} disabled={desligado}
-                onChange={ev => { const d = ev.target.value; aoMudar({ dataBase: d, valor: sugeridoDaBase(sug, d) }); }}>
-                {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
-              </select>
-              <IconeKit nome="baixo" className="k-campo__icone" />
-            </div>
-            <Ajuda>Alterar a data-base altera o valor sugerido.</Ajuda>
-          </div>
+          <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor sugerido.">
+            <select id="nm-data-base" value={valor.dataBase} disabled={desligado}
+              onChange={ev => { const d = ev.target.value; aoMudar({ dataBase: d, valor: sugeridoDaBase(sug, d) }); }}>
+              {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
+            </select>
+          </Campo>
         )}
       </div>
       <p className="k-form__nota">
@@ -564,40 +537,26 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
         </div></div>
         <div className="k-cartao__corpo">
           <div className={`k-form__grade ${s.comNumeroOrgao ? "k-form__grade--4" : "k-form__grade--3"}`}>
-            <div className="k-campo k-campo--lista">
-              <label className="k-campo__rotulo" htmlFor="nm-tipo">Tipo</label>
-              <div className="k-campo__controle">
-                <select className="k-campo__entrada" id="nm-tipo" value={s.tipo} disabled={desl}
-                  onChange={ev => { const t = ev.target.value as TipoPlanilha; muda({ tipo: t }); setTipoPedido(t); setTrocouTipo(true); }}>
-                  <option value="execucao">Execução</option><option value="projeto">Projeto</option>
-                </select>
-                <IconeKit nome="baixo" className="k-campo__icone" />
-              </div>
-            </div>
-            <div className="k-campo k-campo--numero" data-estado={erros.numero ? "erro" : existe ? "aviso" : undefined}>
-              <label className="k-campo__rotulo" htmlFor="nm-numero">Nº da medição</label>
-              <input className="k-campo__entrada" id="nm-numero" name="numero" inputMode="numeric" maxLength={3} autoComplete="off" spellCheck={false} value={s.numero} disabled={desl || lendo}
-                aria-invalid={erros.numero ? true : undefined} aria-describedby="nm-numero-msg" onChange={ev => muda({ numero: ev.target.value.replace(/\D/g, "") })} />
-              <div id="nm-numero-msg">
-                {erros.numero && <Mensagem>{erros.numero}</Mensagem>}
-                {!erros.numero && existe && (
-                  <Mensagem tipo="aviso">A {ord(s.numero)} medição já existe.{" "}
-                    <Link className="k-link k-link--icone" para={{ tela: "medicao", obra: contratoId, id: existe.medicao_id }} ir={ir} target="_blank" rel="noopener"
-                      title="Abre numa aba nova">Abrir a {ord(s.numero)} medição<IconeKit nome="externo" className="k-icone--14" /></Link>
-                  </Mensagem>
-                )}
-              </div>
-              {!s.comNumeroOrgao && (
-                <div className="k-campo__rodape"><button type="button" className="k-link" disabled={desl} onClick={() => muda({ comNumeroOrgao: true })}>Outro número no órgão</button></div>
-              )}
-            </div>
+            <Campo rotulo="Tipo" variante="lista">
+              <select id="nm-tipo" value={s.tipo} disabled={desl}
+                onChange={ev => { const t = ev.target.value as TipoPlanilha; muda({ tipo: t }); setTipoPedido(t); setTrocouTipo(true); }}>
+                <option value="execucao">Execução</option><option value="projeto">Projeto</option>
+              </select>
+            </Campo>
+            <Campo rotulo="Nº da medição" variante="numero" erro={erros.numero}
+              aviso={existe ? <>A {ord(s.numero)} medição já existe.{" "}
+                <Link className="k-link k-link--icone" para={{ tela: "medicao", obra: contratoId, id: existe.medicao_id }} ir={ir} target="_blank" rel="noopener"
+                  title="Abre numa aba nova">Abrir a {ord(s.numero)} medição<IconeKit nome="externo" className="k-icone--14" /></Link></> : undefined}
+              ajuda={s.comNumeroOrgao ? undefined
+                : <button type="button" className="k-link" disabled={desl} onClick={() => muda({ comNumeroOrgao: true })}>Outro número no órgão</button>}>
+              <input id="nm-numero" name="numero" inputMode="numeric" maxLength={3} autoComplete="off" spellCheck={false} value={s.numero} disabled={desl || lendo}
+                onChange={ev => muda({ numero: ev.target.value.replace(/\D/g, "") })} />
+            </Campo>
             {s.comNumeroOrgao && (
-              <div className="k-campo k-campo--numero">
-                <label className="k-campo__rotulo" htmlFor="nm-numero-orgao">Nº no órgão</label>
-                <input className="k-campo__entrada" id="nm-numero-orgao" name="numero_orgao" inputMode="numeric" maxLength={4} autoComplete="off" spellCheck={false} value={s.numeroOrgao} disabled={desl}
+              <Campo rotulo="Nº no órgão" variante="numero" ajuda={s.numeroOrgao && s.numeroOrgao !== s.numero ? "Nº que o órgão usa." : undefined}>
+                <input id="nm-numero-orgao" name="numero_orgao" inputMode="numeric" maxLength={4} autoComplete="off" spellCheck={false} value={s.numeroOrgao} disabled={desl}
                   onChange={ev => muda({ numeroOrgao: ev.target.value.replace(/\D/g, "") })} />
-                {s.numeroOrgao && s.numeroOrgao !== s.numero && <Ajuda>Nº que o órgão usa.</Ajuda>}
-              </div>
+              </Campo>
             )}
             <CampoCompetenciaKit id="nm-competencia" valor={s.competencia} erro={erros.competencia} desligado={desl || lendo}
               aoMudar={c => { const [ini, fim] = c ? mesCivil(c) : ["", ""]; muda(c ? { competencia: c, inicio: ini, fim } : { competencia: "" }); }} />
@@ -620,15 +579,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
               {erros.periodo && <Mensagem>{erros.periodo}</Mensagem>}
               {avisosPeriodo}
             </div>
-            <div className="k-campo k-campo--reais" data-estado={erros.valor ? "erro" : avisoValor ? "aviso" : undefined}>
-              <label className="k-campo__rotulo" htmlFor="nm-valor">Valor solicitado</label>
-              <div className="k-campo__controle">
-                <span className="k-campo__prefixo" aria-hidden="true">R$</span>
-                <CampoValor id="nm-valor" name="valor" value={s.valor} className="k-campo__entrada" onChange={v => muda({ valor: v })} />
-              </div>
-              {erros.valor && <Mensagem>{erros.valor}</Mensagem>}
-              {!erros.valor && avisoValor && <Mensagem tipo="aviso" id="nm-valor-aviso">{avisoValor}</Mensagem>}
-            </div>
+            <Campo rotulo="Valor solicitado" variante="reais" prefixo="R$" erro={erros.valor} aviso={avisoValor ?? undefined}>
+              <CampoValor id="nm-valor" name="valor" value={s.valor} onChange={v => muda({ valor: v })} />
+            </Campo>
           </div>
           {s.tipo === "execucao" && reajSug && reajSug.bases.length > 0 && (
             <SecaoReajuste sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl} />
@@ -672,47 +625,32 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
           {s.envio === "sim" && (
             <div className="k-form__secao">
               <div className="k-form__grade k-form__grade--2">
-                <div className="k-campo k-campo--data" data-estado={erros.eData ? "erro" : dataDoEnvio?.tipo === "aviso" ? "aviso" : undefined}>
-                  <label className="k-campo__rotulo" htmlFor="nm-edata">Data do envio</label>
-                  <div className="k-campo__controle">
-                    <input className="k-campo__entrada" id="nm-edata" type="date" max={hojeLocal()} value={s.eData} disabled={desl}
-                      aria-invalid={erros.eData ? true : undefined} onChange={ev => muda({ eData: ev.target.value })} />
-                  </div>
-                  {erros.eData ? <Mensagem>{erros.eData}</Mensagem> : dataDoEnvio?.tipo === "aviso" ? <Mensagem tipo="aviso">{dataDoEnvio.texto}</Mensagem>
-                    : dataDoEnvio ? <Ajuda>{dataDoEnvio.texto}</Ajuda> : null}
-                </div>
-                <div className="k-campo k-campo--lista" data-estado={erros.eMeio ? "erro" : undefined}>
-                  <label className="k-campo__rotulo" htmlFor="nm-meio">Meio</label>
-                  <div className="k-campo__controle">
-                    <select className="k-campo__entrada" id="nm-meio" value={s.eMeio} disabled={desl} aria-invalid={erros.eMeio ? true : undefined}
-                      onChange={ev => muda({ eMeio: ev.target.value as Meio, meioPeloLink: false })}>
-                      <option value="">Escolha…</option>
-                      {MEIOS.map(m => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                    <IconeKit nome="baixo" className="k-campo__icone" />
-                  </div>
-                  {erros.eMeio && <Mensagem>{erros.eMeio}</Mensagem>}
-                  {!erros.eMeio && s.meioPeloLink && s.eMeio === "SIGA" && <Ajuda>Escolhido pelo link do SIGA; altere se o envio foi feito por outro meio.</Ajuda>}
-                </div>
+                <Campo rotulo="Data do envio" variante="data" erro={erros.eData} aviso={dataDoEnvio?.tipo === "aviso" ? dataDoEnvio.texto : undefined}
+                  ajuda={dataDoEnvio?.tipo === "ajuda" ? dataDoEnvio.texto : undefined}>
+                  <input id="nm-edata" type="date" max={hojeLocal()} value={s.eData} disabled={desl} onChange={ev => muda({ eData: ev.target.value })} />
+                </Campo>
+                <Campo rotulo="Meio" variante="lista" erro={erros.eMeio}
+                  ajuda={s.meioPeloLink && s.eMeio === "SIGA" ? "Escolhido pelo link do SIGA; altere se o envio foi feito por outro meio." : undefined}>
+                  <select id="nm-meio" value={s.eMeio} disabled={desl} onChange={ev => muda({ eMeio: ev.target.value as Meio, meioPeloLink: false })}>
+                    <option value="">Escolha…</option>
+                    {MEIOS.map(m => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                </Campo>
                 {s.eMeio === "Outro" && (
-                  <div className="k-campo k-form__largo" data-estado={erros.eQual ? "erro" : undefined}>
-                    <label className="k-campo__rotulo" htmlFor="nm-qual">Qual?</label>
-                    <input className="k-campo__entrada" id="nm-qual" maxLength={200} autoComplete="off" value={s.eQual} disabled={desl}
-                      aria-invalid={erros.eQual ? true : undefined} onChange={ev => muda({ eQual: ev.target.value })} />
-                    {erros.eQual && <Mensagem>{erros.eQual}</Mensagem>}
-                  </div>
+                  <Campo rotulo="Qual?" className="k-form__largo" erro={erros.eQual}>
+                    <input id="nm-qual" maxLength={200} autoComplete="off" value={s.eQual} disabled={desl} onChange={ev => muda({ eQual: ev.target.value })} />
+                  </Campo>
                 )}
-                <div className="k-campo">
-                  <label className="k-campo__rotulo" htmlFor="nm-protocolo">Nº do protocolo ou link do SIGA <span className="k-campo__opcional">(opcional)</span></label>
-                  <input className="k-campo__entrada" id="nm-protocolo" name="numero_protocolo" maxLength={500} autoComplete="off" spellCheck={false} value={s.eProt} disabled={desl}
+                <Campo rotulo="Nº do protocolo ou link do SIGA" opcional
+                  ajuda={eLink(s.eProt) ? "Registrado como link do SIGA: o processo passa a ser acompanhado." : undefined}>
+                  <input id="nm-protocolo" name="numero_protocolo" maxLength={500} autoComplete="off" spellCheck={false} value={s.eProt} disabled={desl}
                     placeholder="Nº do protocolo ou link…"
                     onChange={ev => {
                       const v = ev.target.value;
                       // o link do SIGA colado escolhe o Meio SIGA, se o Meio ainda esta' vazio
                       muda(eLink(v) && !s.eMeio ? { eProt: v, eMeio: "SIGA", meioPeloLink: true } : { eProt: v });
                     }} />
-                  {eLink(s.eProt) && <Ajuda>Registrado como link do SIGA: o processo passa a ser acompanhado.</Ajuda>}
-                </div>
+                </Campo>
                 {s.eMeio === "E-mail" && (
                   <div className="k-campo">
                     <span className="k-campo__rotulo" id="nm-eml-rotulo">E-mail do envio (.eml) <span className="k-campo__opcional">(opcional)</span></span>
@@ -855,46 +793,30 @@ function LancamentoManual({ contratoId, cab, inicial, aoSujar, aoCancelar, aoTit
               </div></div>
               <div className="k-cartao__corpo">
                 <div className="k-form__grade k-form__grade--3">
-                  <div className="k-campo k-campo--lista">
-                    <label className="k-campo__rotulo" htmlFor="nm-m-tipo">Tipo</label>
-                    <div className="k-campo__controle">
-                      <select className="k-campo__entrada" id="nm-m-tipo" value={tipo} onChange={ev => setTipo(ev.target.value as TipoManual)}>
-                        <option value="execucao">Execução</option><option value="projeto">Projeto</option><option value="reajuste">Reajuste</option>
-                      </select>
-                      <IconeKit nome="baixo" className="k-campo__icone" />
-                    </div>
-                  </div>
-                  <div className="k-campo k-campo--numero" data-estado={erros.numero ? "erro" : undefined}>
-                    <label className="k-campo__rotulo" htmlFor="nm-m-numero">Nº</label>
-                    <input className="k-campo__entrada" id="nm-m-numero" name="numero" inputMode="numeric" maxLength={3} autoComplete="off" spellCheck={false} value={numero}
-                      aria-invalid={erros.numero ? true : undefined} onChange={ev => setNumero(ev.target.value.replace(/\D/g, ""))} />
-                    {erros.numero && <Mensagem>{erros.numero}</Mensagem>}
-                  </div>
+                  <Campo rotulo="Tipo" variante="lista">
+                    <select id="nm-m-tipo" value={tipo} onChange={ev => setTipo(ev.target.value as TipoManual)}>
+                      <option value="execucao">Execução</option><option value="projeto">Projeto</option><option value="reajuste">Reajuste</option>
+                    </select>
+                  </Campo>
+                  <Campo rotulo="Nº" variante="numero" erro={erros.numero}>
+                    <input id="nm-m-numero" name="numero" inputMode="numeric" maxLength={3} autoComplete="off" spellCheck={false} value={numero}
+                      onChange={ev => setNumero(ev.target.value.replace(/\D/g, ""))} />
+                  </Campo>
                   <CampoCompetenciaKit id="nm-m-competencia" valor={competencia} aoMudar={setCompetencia} erro={erros.competencia} />
                 </div>
                 {tipo === "reajuste" && (
                   <div className="k-form__grade k-form__grade--2">
                     {sug && sug.bases.length > 0 && (
-                      <div className="k-campo k-campo--lista">
-                        <label className="k-campo__rotulo" htmlFor="nm-data-base">Data-base</label>
-                        <div className="k-campo__controle">
-                          <select className="k-campo__entrada" id="nm-data-base" value={reaj.dataBase}
-                            onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: sugeridoDaBase(sug, d) }); }}>
-                            {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
-                          </select>
-                          <IconeKit nome="baixo" className="k-campo__icone" />
-                        </div>
-                      </div>
+                      <Campo rotulo="Data-base" variante="lista">
+                        <select id="nm-data-base" value={reaj.dataBase}
+                          onChange={ev => { const d = ev.target.value; setReaj({ dataBase: d, valor: sugeridoDaBase(sug, d) }); }}>
+                          {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
+                        </select>
+                      </Campo>
                     )}
-                    <div className="k-campo k-campo--reais" data-estado={erros.valor ? "erro" : undefined}>
-                      <label className="k-campo__rotulo" htmlFor="nm-reajuste">Valor</label>
-                      <div className="k-campo__controle">
-                        <span className="k-campo__prefixo" aria-hidden="true">R$</span>
-                        <CampoValor id="nm-reajuste" name="reajuste" value={reaj.valor} comSinal className="k-campo__entrada"
-                          onChange={v => setReaj({ ...reaj, valor: v })} />
-                      </div>
-                      {erros.valor ? <Mensagem>{erros.valor}</Mensagem> : <Ajuda>Aceita valor negativo, quando o índice cai.</Ajuda>}
-                    </div>
+                    <Campo rotulo="Valor" variante="reais" prefixo="R$" erro={erros.valor} ajuda={erros.valor ? undefined : "Aceita valor negativo, quando o índice cai."}>
+                      <CampoValor id="nm-reajuste" name="reajuste" value={reaj.valor} comSinal onChange={v => setReaj({ ...reaj, valor: v })} />
+                    </Campo>
                   </div>
                 )}
               </div>
