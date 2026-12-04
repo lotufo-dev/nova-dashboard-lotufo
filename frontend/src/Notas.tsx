@@ -1,20 +1,21 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { CaixaJustificativa } from "./CaixaAviso";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { brl } from "./formato";
 import { api, apiForm, mensagemDeErro } from "./api";
 import CampoValor from "./CampoValor";
-import { IconeAlerta, IconeEnviarNuvem } from "./icones";
 import { tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { fmtDataPura } from "./tempo";
-import Rolagem from "./Rolagem";
-import Selo from "./Selo";
-import Falha from "./Falha";
+import { useMensagem } from "./mensagemFlutuante";
+import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
+import { Arquivo, Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, MensagemCampo, Nota, Recusa, Rodape, Soltar,
+         Traco } from "./medicaoKit";
 
-// Notas da medicao (bloco 3, spec §3 passo 3 e §7.1): a pessoa arrasta os PDFs que o faturamento
-// devolveu; o sistema le a nota da Lotufo, confere contra a saida do espelho e fecha "nota emitida"
-// quando o conjunto esperado esta' completo. O RM confirma depois. Painel que abre SOB a linha da
-// medicao, no mesmo lugar dos outros paineis de Medicoes.tsx.
+// Notas da medicao (spec §3 passo 3 e §7.1), no passo Notas da pagina da medicao, no kit (prototipo aprovado em
+// 03/12/2026, final-kit/passos.js pNotas e janelas.js 'desfazer'): a tabela das notas esperadas (uma por saida do
+// espelho), com a nota fiscal, a conferencia com o espelho e a situacao no RM; a pessoa arrasta os PDFs que o
+// faturamento devolveu, o sistema le a nota da Lotufo, confere contra a saida do espelho e fecha "nota emitida" quando o
+// conjunto esperado esta' completo. O RM confirma depois. Uma instancia por medicao (no par, uma por metade).
 
 type Esperada = {
   chave: string; natureza: string; rotulo?: string | null; emissor: string; municipio: string; valor: number;
@@ -34,55 +35,72 @@ type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; num
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string };
 
-const SITUACAO: Record<string, string> = {
-  aguardando_rm: "aguardando o RM", confirmada: "confirmada pelo RM", divergente: "divergente do RM (valor)",
-  so_rm: "só no RM (PDF não anexado)",
+/** Quantas notas esperadas ja' chegaram, para o selo "n de N" do passo (no par, somado nas duas metades). */
+export type ContagemNotas = { feitas: number; total: number };
+
+// a situacao no RM (coluna "No RM"), como no prototipo
+const NO_RM: Record<string, [string, "neutro" | "bom" | "ruim" | "alerta"]> = {
+  aguardando_rm: ["aguardando o RM", "neutro"], confirmada: ["confirmada", "bom"], divergente: ["divergente do RM", "ruim"],
+  so_rm: ["somente no RM", "alerta"],
 };
 const CAMPO: Record<string, string> = {
-  valor: "valor", iss: "ISS", inss: "INSS", irrf: "IRRF", ibs: "IBS", cbs: "CBS", liquido: "líquido", municipio: "município", tomador: "tomador",
+  valor: "Valor", iss: "ISS", inss: "INSS", irrf: "IRRF", ibs: "IBS", cbs: "CBS", liquido: "Líquido", municipio: "Município", tomador: "Tomador",
 };
 
-function dataBR(iso: string | null): string {
-  return iso ? fmtDataPura(iso) : "sem data";
-}
-function mensagem(e: unknown): string {
-  return mensagemDeErro(e);
-}
+const numeroNota = (n: { numero: string }) => String(Number(n.numero) || n.numero);
+const dataBR = (iso: string | null) => (iso ? fmtDataPura(iso) : "sem data");
 function motivoLeitura(motivo: string | null): string {
-  if (motivo === "sem-texto") return "o PDF não tem texto (digitalizado)";
-  if (motivo === "leiaute-desconhecido") return "leiaute da nota ainda não reconhecido";
+  if (motivo === "sem-texto") return "o PDF não tem texto";
+  if (motivo === "leiaute-desconhecido") return "o leiaute da nota ainda não é reconhecido";
   if (motivo === "sem-numero") return "a nota está sem número (rascunho?)";
   if (motivo?.startsWith("campos-ausentes")) return "faltaram campos na leitura";
   return motivo ?? "não foi possível ler";
 }
 const emissorNome = (e: string) => e.charAt(0).toUpperCase() + e.slice(1);
-// mesmo rotulo da coluna "Saida" do espelho (Espelho.tsx usa `s.rotulo` que vem do servidor, com
-// reserva Medição/Reajuste/Projeto em espelho.py); as esperadas nao trazem o rotulo, entao o mapa
-// natureza -> rotulo e' replicado aqui, com acento, incluindo o tipo "execucao" da medicao.
-const NATUREZA: Record<string, string> = {
-  medicao: "Medição", execucao: "Execução", reajuste: "Reajuste", projeto: "Projeto",
-};
+// as esperadas nao trazem o rotulo da saida; o mapa natureza -> rotulo e' o mesmo do espelho (espelho.py)
+const NATUREZA: Record<string, string> = { medicao: "Medição", execucao: "Execução", reajuste: "Reajuste", projeto: "Projeto" };
 const naturezaNome = (n: string, rotulo?: string | null) => rotulo || NATUREZA[n] || emissorNome(n);
+// como a nota entrou: o PDF lido, o PDF digitado a mao (sem leitura) ou o vinculo feito pelo RM
+const comoEntrou = (n: NotaVinculada) => n.documento_id !== null ? (n.leitura ? "PDF anexado" : "digitada")
+  : n.origem_nota === "rm" ? "vinculada pelo RM" : "";
+const valorDe = (v: number | string | null) => (typeof v === "number" ? brl(v) : v ?? "não lido");
+const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
 
-export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo }: {
+type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number };
+type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string };
+type Acao = "manual" | "justificar" | "declarar" | "desfazer";
+
+export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
+  feito = false, aoContar }: {
   medicao: Medicao; podeEditar: boolean; aoMudar: () => void; aoFechar?: () => void;
   podeDesfazer?: boolean;   // issue #71: so' o admin desfaz o vinculo de uma nota com a medicao
-  rotulo?: string;   // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
+  rotulo?: string;          // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
+  comFrc?: boolean;         // obra de consorcio: a marca "é a fatura do consórcio (FRC)" ao lado da area de soltar
+  forte?: boolean;          // espelho sem nota ha' 7 dias uteis ou mais: a area de soltar chama a atencao
+  feito?: boolean;          // passo feito: a area de soltar so' volta quando ainda falta nota
+  aoContar?: (c: ContagemNotas) => void;
 }) {
+  const mensagem = useMensagem();
   const [dados, setDados] = useState<Dados | null>(null);
-  const [erro, setErro] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-  // Qual acao roda: so' o botao dela troca o rotulo; os demais apenas ficam desabilitados.
-  const [acao, setAcao] = useState<"manual" | "justificar" | "declarar" | "desfazer" | null>(null);
-  const [linhas, setLinhas] = useState<string[]>([]);
+  const [erroCarga, setErroCarga] = useState("");
+  const [tentando, setTentando] = useState(false);
+  const [lendo, setLendo] = useState<string[]>([]);          // os PDFs em leitura, um por vez
+  const [acao, setAcao] = useState<Acao | null>(null);
+  const [recusa, setRecusa] = useState<{ onde: Acao | "anexo"; texto: string } | null>(null);
+  const [linhas, setLinhas] = useState<Linha[]>([]);
   const [frc, setFrc] = useState(false);
   // Upload que voltou sem leitura: a pessoa digita numero, data e valor (spec §7.1).
-  const [manual, setManual] = useState<{ documento_id: number; nome: string; numero: string; emissao: string; valor: string } | null>(null);
-  const [justificar, setJustificar] = useState<{ nota_id: number; texto: string } | null>(null);
-  const [declarar, setDeclarar] = useState("");
-  const [desfazer, setDesfazer] = useState<{ alocacao_id: number; numero: string; motivo: string } | null>(null);
-  const [sobre, setSobre] = useState(false);   // um PDF arrastado sobre a area de soltar
+  const [manual, setManual] = useState<Manual | null>(null);
+  const [tentouManual, setTentouManual] = useState(false);
+  const [justificativas, setJustificativas] = useState<Record<number, string>>({});
+  const [faltaJustificativa, setFaltaJustificativa] = useState<number | null>(null);
+  const [declarar, setDeclarar] = useState<string | null>(null);
+  const [desfazer, setDesfazer] = useState<{ nota: NotaVinculada; motivo: string } | null>(null);
+  const [tentouJanela, setTentouJanela] = useState(false);
   const geracao = useRef(0);
+  const anexarLinha = useRef<HTMLInputElement>(null);
+  const ocupado = lendo.length > 0 || acao !== null;
+  const rotuloBloco = rotulo ?? tituloMedicao(medicao);
 
   const carregar = async () => {
     const g = geracao.current;
@@ -93,379 +111,430 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   useEffect(() => {
     geracao.current += 1;
     const g = geracao.current;
-    setDados(null); setErro(""); setLinhas([]); setManual(null); setJustificar(null); setDeclarar(""); setDesfazer(null);
-    carregar().catch(e => { if (g === geracao.current) setErro(mensagem(e)); });
+    setDados(null); setErroCarga(""); setLinhas([]); setManual(null); setDeclarar(null); setDesfazer(null); setRecusa(null);
+    carregar().catch(e => { if (g === geracao.current) setErroCarga(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [medicao.id]);
 
-  // Toda acao com sucesso recarrega o painel e avisa a lista (o estado da linha pode ter mudado).
-  const agir = async (qual: "manual" | "justificar" | "declarar" | "desfazer", fn: () => Promise<void>) => {
-    setErro(""); setOcupado(true); setAcao(qual);
+  // o selo "n de N" do passo mora em quem chama (no par, a soma das duas metades)
+  const feitas = dados ? dados.esperadas.filter(e => e.nota_id !== null).length : 0;
+  const total = dados ? dados.esperadas.length : 0;
+  useEffect(() => { if (dados) aoContar?.({ feitas, total }); }, [dados, feitas, total, aoContar]);
+
+  const tentar = () => {
+    setTentando(true);
+    carregar().then(() => setErroCarga("")).catch(e => setErroCarga(mensagemDeErro(e))).finally(() => setTentando(false));
+  };
+
+  // Toda acao com sucesso recarrega o bloco e avisa a pagina (o estado da medicao pode ter mudado); a recusa fica perto
+  // do botao da acao, sem perder o digitado.
+  const agir = async (qual: Acao, fn: () => Promise<void>) => {
+    setRecusa(null); setAcao(qual);
     try {
       await fn();
       await carregar();
       aoMudar();
-    } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); setAcao(null); }
+    } catch (e) { setRecusa({ onde: qual, texto: mensagemDeErro(e) }); } finally { setAcao(null); }
   };
 
-  const descrever = (nome: string, r: Anexado): string => {
-    if (r.repetido) return `${nome}: já estava anexado a esta medição.`;
+  const descrever = (nome: string, r: Anexado): Linha => {
+    if (r.repetido) return { icone: "info", titulo: "Arquivo já anexado a esta medição", apoio: nome };
     if (!r.leitura.ok) {
       return r.nota_id === null && r.leitura.motivo !== "fatura"
-        ? `${nome}: ${motivoLeitura(r.leitura.motivo)} — informe número, data e valor abaixo.`
-        : `${nome}: anexado como fatura do consórcio.`;
+        ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: informe número, data e valor`, apoio: "Informar número, data e valor", manual: r.documento_id }
+        : { icone: "info", titulo: "Anexado como fatura do consórcio", apoio: nome };
     }
-    if (r.nota_id === null) return `${nome}: nota ${r.leitura.numero} lida e guardada (emissor não é a Lotufo).`;
+    if (r.nota_id === null) return { icone: "info", titulo: `Nota ${r.leitura.numero} lida e guardada (o emissor não é a Lotufo)`, apoio: nome };
     const divergentes = r.conferencia.filter(d => d.grau === "divergente").map(d => CAMPO[d.campo] ?? d.campo);
     const arred = r.conferencia.filter(d => d.grau === "arredondamento").map(d => CAMPO[d.campo] ?? d.campo);
-    let texto = `${nome}: nota ${r.leitura.numero} lida e vinculada`;
-    if (divergentes.length) texto += ` — DIVERGE do espelho em ${divergentes.join(", ")}`;
-    else if (arred.length) texto += ` — confere (arredondamento de 1 centavo em ${arred.join(", ")})`;
-    else texto += " — confere com o espelho";
-    if (r.estado === "nota_emitida") texto += ". Notas completas: medição em Nota emitida.";
-    else texto += r.faltam > 0 ? `. Falta${r.faltam === 1 ? "" : "m"} ${r.faltam} nota${r.faltam === 1 ? "" : "s"}.` : ".";
-    return texto;
+    const titulo = `Nota ${r.leitura.numero} lida e vinculada; `
+      + (divergentes.length ? `diverge do espelho em ${divergentes.join(", ")}`
+        : arred.length ? `confere com o espelho (arredondamento de 1 centavo em ${arred.join(", ")})` : "confere com o espelho");
+    const resto = r.estado === "nota_emitida" ? "notas completas: medição em Nota emitida"
+      : r.faltam > 0 ? `falta${r.faltam === 1 ? "" : "m"} ${r.faltam} nota${r.faltam === 1 ? "" : "s"}` : "";
+    const apoio = [nome, divergentes.length ? "justifique na linha da nota" : "", resto].filter(Boolean).join(" · ");
+    return { icone: divergentes.length ? "erro" : "feito", titulo, apoio };
   };
 
-  // `comoFrc`: a marca "é a fatura do consórcio" vale para o botao e a area de soltar; o "Anexar" da linha de uma nota
-  // esperada sempre manda nota fiscal (code-review)
-  const anexar = async (input: HTMLInputElement, comoFrc = frc) => {
-    const arquivos = Array.from(input.files ?? []);
-    try { await anexarArquivos(arquivos, comoFrc); } finally { input.value = ""; }
-  };
-  // #514: os PDFs soltos na area de soltar entram pelo mesmo caminho do botao (so' PDF; o resto e' dito)
-  const soltar = (ev: React.DragEvent) => {
-    ev.preventDefault(); setSobre(false);
-    if (ocupado) { setLinhas(l => [...l, "Espere o anexo anterior terminar."]); return; }
-    const todos = Array.from(ev.dataTransfer.files ?? []);
-    const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
-    const recusados = todos.filter(f => !pdf(f)).map(f => `${f.name}: não é PDF, não foi anexado.`);
-    if (recusados.length > 0) setLinhas(l => [...l, ...recusados]);
-    void anexarArquivos(todos.filter(pdf), frc);
-  };
+  // `comoFrc`: a marca "é a fatura do consórcio" vale para a area de soltar; o "Anexar" da linha de uma nota esperada
+  // sempre manda nota fiscal (code-review)
   const anexarArquivos = async (arquivos: File[], comoFrc: boolean) => {
-    if (arquivos.length === 0) return;
-    setErro(""); setOcupado(true);
-    const novas: string[] = [];
+    const recusados: Linha[] = arquivos.filter(f => !pdf(f)).map(f => ({ icone: "erro", titulo: `${f.name}: não é PDF, não foi anexado.` }));
+    if (recusados.length > 0) setLinhas(l => [...l, ...recusados]);
+    const pdfs = arquivos.filter(pdf);
+    if (pdfs.length === 0 || ocupado) return;
+    setRecusa(null); setLendo(pdfs.map(f => f.name));
+    const novas: Linha[] = [];
+    let abriu = manual !== null;
     try {
-      // Um por vez, na ordem: cada resposta vira uma linha de feedback, e o primeiro que nao le
-      // abre o formulario de digitacao (o proximo so' entra depois de ele ser tratado).
-      for (const arquivo of arquivos) {
+      // Um por vez, na ordem: cada resposta vira uma linha do resultado, e o primeiro que nao le abre o formulario de
+      // digitacao (o proximo so' entra depois de ele ser tratado).
+      for (const arquivo of pdfs) {
         const fd = new FormData();
         fd.append("arquivo", arquivo);
         fd.append("tipo_doc", comoFrc ? "fatura" : "nfs");
         const r = await apiForm<Anexado>(`/api/medicoes/${medicao.id}/notas`, fd);
         novas.push(descrever(arquivo.name, r));
-        if (!r.repetido && !r.leitura.ok && r.nota_id === null && !comoFrc && manual === null) {
+        setLendo(l => l.slice(1));
+        if (!r.repetido && !r.leitura.ok && r.nota_id === null && !comoFrc && !abriu) {
+          abriu = true; setTentouManual(false);
           setManual({ documento_id: r.documento_id, nome: arquivo.name, numero: "", emissao: "", valor: "" });
         }
       }
       await carregar();
       aoMudar();
-    } catch (e) { setErro(mensagem(e)); } finally {
-      setLinhas(l => [...l, ...novas]); setOcupado(false);
+    } catch (e) { setRecusa({ onde: "anexo", texto: mensagemDeErro(e) }); } finally {
+      setLinhas(l => [...l, ...novas]); setLendo([]);
     }
   };
 
-  const enviarManual = async (ev: React.FormEvent) => {
-    ev.preventDefault();
+  const erroManual = (m: Manual) => ({
+    numero: !/^\d{1,9}$/.test(m.numero) ? "Informe o número da nota, só com algarismos." : undefined,
+    emissao: !m.emissao ? "Informe a data de emissão." : undefined,
+    valor: !m.valor ? "Informe o valor bruto." : undefined,
+  });
+  const enviarManual = async () => {
     if (!manual) return;
     const m = manual;
+    setTentouManual(true);
+    const erros = erroManual(m);
+    const valorCampo = document.getElementById(`nota-valor-${medicao.id}`) as HTMLInputElement | null;
+    const valorInvalido = !!valorCampo && !valorCampo.checkValidity();
+    const primeiro = erros.numero ? "numero" : erros.emissao ? "emissao" : erros.valor || valorInvalido ? "valor" : null;
+    if (primeiro) { document.getElementById(`nota-${primeiro}-${medicao.id}`)?.focus(); return; }
     await agir("manual", async () => {
       const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string }>(
         `/api/medicoes/${medicao.id}/notas/manual`,
         { method: "POST", body: JSON.stringify({ documento_id: m.documento_id, numero: Number(m.numero), emissao: m.emissao, valor: m.valor }) });
-      setLinhas(l => [...l, `${m.nome}: nota ${m.numero} registrada` + (r.estado === "nota_emitida" ? " — medição em Nota emitida." : ".")]);
+      setLinhas(l => [...l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x)), {
+        icone: "feito", titulo: `Nota ${Number(m.numero)} registrada manualmente e vinculada`
+          + (r.estado === "nota_emitida" ? "; medição em Nota emitida" : ""), apoio: `${m.nome} · ${dataBR(m.emissao)}` }]);
       setManual(null);
     });
   };
 
-  const enviarJustificativa = async (ev: React.FormEvent) => {
-    ev.preventDefault();
-    if (!justificar) return;
-    const j = justificar;
+  const salvarJustificativa = async (n: NotaVinculada) => {
+    const texto = (justificativas[n.nota_id] ?? "").trim();
+    if (!texto) { setFaltaJustificativa(n.nota_id); document.getElementById(`nota-just-${n.nota_id}`)?.focus(); return; }
+    setFaltaJustificativa(null);
     await agir("justificar", async () => {
-      await api(`/api/notas/${j.nota_id}/justificar`, { method: "POST", body: JSON.stringify({ justificativa: j.texto }) });
-      setJustificar(null);
+      await api(`/api/notas/${n.nota_id}/justificar`, { method: "POST", body: JSON.stringify({ justificativa: texto }) });
+      mensagem({ titulo: "Justificativa salva.", texto: `Nota ${numeroNota(n)}.` });
     });
   };
 
-  const enviarDesfazer = async (ev: React.FormEvent) => {
-    ev.preventDefault();
+  const enviarDesfazer = async () => {
     if (!desfazer) return;
+    setTentouJanela(true);
+    if (!desfazer.motivo.trim()) { document.getElementById(`nota-desfazer-${medicao.id}`)?.focus(); return; }
     const d = desfazer;
     await agir("desfazer", async () => {
-      await api(`/api/medicoes/${medicao.id}/notas/alocacoes/${d.alocacao_id}/desfazer`,
-        { method: "POST", body: JSON.stringify({ motivo: d.motivo }) });
-      setLinhas(l => [...l, `Vínculo da nota ${Number(d.numero) || d.numero} desfeito.`]);
+      await api(`/api/medicoes/${medicao.id}/notas/alocacoes/${d.nota.alocacao_id}/desfazer`,
+        { method: "POST", body: JSON.stringify({ motivo: d.motivo.trim() }) });
       setDesfazer(null);
+      mensagem({ titulo: "Vínculo desfeito.", texto: `A Nota ${numeroNota(d.nota)} volta para a Conferência com o RM.` });
     });
   };
 
-  // o PDF anexado na medicao seguiria no envio ao orgao: o servidor recusa, entao o botao nem aparece
-  const botaoDesfazer = (n: NotaVinculada) => podeDesfazer && n.documento_id === null && desfazer?.alocacao_id !== n.alocacao_id && (
-    <>{" "}<button type="button" className="btn btn--pequeno" disabled={ocupado}
-      aria-label={`Desfazer vínculo da nota ${Number(n.numero) || n.numero}`}
-      onClick={() => setDesfazer({ alocacao_id: n.alocacao_id, numero: n.numero, motivo: "" })}>Desfazer vínculo</button></>
-  );
-
-  const enviarDeclaracao = async (ev: React.FormEvent) => {
-    ev.preventDefault();
+  const enviarDeclaracao = async () => {
+    if (declarar === null) return;
+    setTentouJanela(true);
+    if (!declarar.trim()) { document.getElementById(`nota-declarar-${medicao.id}`)?.focus(); return; }
+    const texto = declarar.trim();
     await agir("declarar", async () => {
-      await api(`/api/medicoes/${medicao.id}/notas/completa`, { method: "POST", body: JSON.stringify({ justificativa: declarar }) });
-      setLinhas(l => [...l, "Notas declaradas completas: medição em Nota emitida."]);
-      setDeclarar("");
+      await api(`/api/medicoes/${medicao.id}/notas/completa`, { method: "POST", body: JSON.stringify({ justificativa: texto }) });
+      setDeclarar(null);
+      mensagem({ titulo: "Notas declaradas completas.", texto: "A medição passa a Nota emitida." });
     });
   };
 
   const porId = new Map((dados?.notas ?? []).map(n => [n.nota_id, n]));
   const soltas = (dados?.notas ?? []).filter(n => !(dados?.esperadas ?? []).some(e => e.nota_id === n.nota_id));
-  // IBS e CBS so' entram na tabela quando alguma saida os traz (como no espelho)
-  const temIbsCbs = (dados?.esperadas ?? []).some(e => e.ibs !== null || e.cbs !== null);
-  // #514: a tabela mostra empresa, municipio, valor e a nota; os impostos (o espelho os mostra) so' entram quando
-  // alguma nota diverge num deles, para a celula do campo que diverge aparecer destacada (G3-11)
-  const IMPOSTOS = ["inss", "iss", "irrf", "ibs", "cbs", "liquido"];
   const valorDoCampo = (e: Esperada, campo: string) => (e as unknown as Record<string, number | string | null>)[campo] ?? null;
-  const variasNaturezas = new Set((dados?.esperadas ?? []).map(e => e.natureza)).size > 1;
-  const mostraImpostos = (dados?.esperadas ?? []).some(e => {
-    const n = e.nota_id ? porId.get(e.nota_id) : undefined;
-    return (n?.conferencia ?? []).some(d => d.grau === "divergente" && IMPOSTOS.includes(d.campo)
-      && String(d.nota ?? "").toLowerCase() !== String(valorDoCampo(e, d.campo) ?? "").toLowerCase());
-  });
+  // A conferencia e' gravada quando a nota chega; se o espelho mudou de versao depois e hoje bate com a nota, a diferenca
+  // nao aparece (nada de "espelho R$ X · nota R$ X").
+  const divergencias = (n: NotaVinculada, e?: Esperada) => n.conferencia.filter(d => d.grau === "divergente"
+    && (!e || String(d.nota ?? "").toLowerCase() !== String(valorDoCampo(e, d.campo) ?? "").toLowerCase()));
 
-  // a nota se identifica pelo numero e pela data; a situacao no RM e' selo
-  const situacaoNota = (n: NotaVinculada) => (
-    <><span className="num">nº {Number(n.numero) || n.numero} · {dataBR(n.emissao)}</span>{" "}<Selo>{SITUACAO[n.confirmacao] ?? n.confirmacao}</Selo></>
+  const menuDaNota = (n: NotaVinculada) => (
+    // o PDF anexado na medicao seguiria no envio ao orgao: o servidor recusa, entao o menu nem aparece
+    podeDesfazer && n.documento_id === null ? (
+      <MaisAcoes soIcone esquerda rotulo={`Mais ações da Nota ${numeroNota(n)}`}
+        itens={[{ rotulo: "Desfazer vínculo", aoEscolher: () => { setTentouJanela(false); setRecusa(null); setDesfazer({ nota: n, motivo: "" }); } }]} />
+    ) : null
   );
 
-  // so' a divergencia aparece (o que confere ou arredonda 1 centavo nao pede nada)
-  const conferencia = (n: NotaVinculada) => {
-    const div = n.conferencia.filter(d => d.grau === "divergente");
-    if (div.length === 0) return null;
-    return (
-      <>{" "}<span className="notas__conferencia">
-        <span className="notas__diverge">
-          <IconeAlerta className="icone icone--p" />
-          diverge do espelho: {div.map(d => `${CAMPO[d.campo] ?? d.campo} (espelho ${typeof d.espelho === "number" ? brl(d.espelho) : d.espelho ?? "—"}, nota ${typeof d.nota === "number" ? brl(d.nota) : d.nota ?? "—"})`).join("; ")}
-          {n.justificativa ? ` · justificado: ${n.justificativa}` : ""}
-        </span>
-        {podeEditar && div.length > 0 && !n.justificativa && justificar?.nota_id !== n.nota_id && (
-          <button type="button" className="btn btn--pequeno" disabled={ocupado}
-            onClick={() => setJustificar({ nota_id: n.nota_id, texto: "" })}>Justificar</button>
-        )}
-      </span></>
-    );
-  };
+  const comEspelho = (n: NotaVinculada, div: Diferenca[]) => div.length === 0 ? <Selo pequeno tom="bom">confere</Selo>
+    : n.justificativa ? <Selo pequeno tom="neutro">justificada</Selo> : <Selo pequeno tom="ruim">diverge</Selo>;
+  const noRm = (n: NotaVinculada) => { const t = NO_RM[n.confirmacao]; return t ? <Selo pequeno tom={t[1]}>{t[0]}</Selo> : <Traco />; };
 
-  return (
-    <div className="notas" onKeyDown={ev => ev.key === "Escape" && aoFechar?.()}>
-      <p className="painel__titulo">
-        {/* o nome inteiro da medicao: "Reajuste da 23ª Medição" nao e' a 23ª de execucao */}
-        {rotulo ?? tituloMedicao(medicao)}
-        {/* #514: quantas notas esperadas ja' chegaram ("4 de 6") */}
-        {dados && dados.esperadas.length > 0 && (
-          <>{" "}<Selo situacao={dados.esperadas.some(e => e.nota_id === null) ? "breve" : "feito"}>
-            {`${dados.esperadas.filter(e => e.nota_id !== null).length} de ${dados.esperadas.length}`}</Selo></>
-        )}
-      </p>
+  // a linha de detalhe da divergencia (k-tabela__detalhe): o campo, o espelho e a nota; e a justificativa, ali mesmo
+  const detalhe = (n: NotaVinculada, div: Diferenca[], colunas: number) => (
+    <tr className="k-tabela__detalhe">
+      <td colSpan={colunas}>
+        <div className="k-pilha k-pilha--2">
+          {div.map(d => (
+            <p key={d.campo} className="k-texto"><strong>{CAMPO[d.campo] ?? d.campo}:</strong> espelho {valorDe(d.espelho)} · nota {valorDe(d.nota)}</p>
+          ))}
+          {n.justificativa ? (
+            <p className="k-texto"><Selo pequeno tom="neutro">justificada</Selo> “{n.justificativa}”</p>
+          ) : podeEditar ? (
+            <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
+              <div className="k-campo" data-estado={faltaJustificativa === n.nota_id ? "erro" : undefined}>
+                <label className="k-so-leitor" htmlFor={`nota-just-${n.nota_id}`}>Justificativa da divergência da Nota {numeroNota(n)}</label>
+                <input className="k-campo__entrada" id={`nota-just-${n.nota_id}`} name="justificativa" autoComplete="off" maxLength={1000}
+                  placeholder="Ex.: a prefeitura aplicou a alíquota nova do ISS…" value={justificativas[n.nota_id] ?? ""}
+                  aria-invalid={faltaJustificativa === n.nota_id || undefined}
+                  aria-describedby={faltaJustificativa === n.nota_id ? `nota-just-${n.nota_id}-erro` : undefined}
+                  onChange={ev => setJustificativas(j => ({ ...j, [n.nota_id]: ev.target.value }))} />
+                {faltaJustificativa === n.nota_id && <MensagemCampo id={`nota-just-${n.nota_id}-erro`}>Escreva a justificativa.</MensagemCampo>}
+              </div>
+              <Botao pequeno ocupado={acao === "justificar"} aria-disabled={ocupado && acao !== "justificar" ? true : undefined}
+                onClick={() => void salvarJustificativa(n)}>Salvar justificativa</Botao>
+            </div>
+          ) : null}
+          {recusa?.onde === "justificar" && !n.justificativa && <Recusa>{recusa.texto}</Recusa>}
+        </div>
+      </td>
+    </tr>
+  );
 
-      {erro && <Falha>{erro}</Falha>}
-      {!dados && !erro && <p className="campo__nota">Carregando…</p>}
-
-      {dados && dados.esperadas.length > 0 && (
-        <Rolagem rotulo="Notas esperadas da medição">
-          <table className={`tabela tabela--densa notas__tabela${mostraImpostos ? " notas__tabela--impostos" : ""}`} aria-label={rotulo ? `Notas esperadas: ${rotulo}` : undefined}>
-            <thead>
+  const COLUNAS = 6;
+  // com o ⋯ de alguma linha, a tabela vai solta (sem a caixa que rola, que cortaria o menu), como a das notas de fora
+  const comMenu = podeDesfazer && (dados?.esperadas ?? []).some(e => e.nota_id !== null && porId.get(e.nota_id)?.documento_id === null);
+  const tabela = dados && dados.esperadas.length > 0 && (
+    <div className={`k-cartao k-cartao--sem-recuo${comMenu ? " medicao-tabela-solta" : ""}`}>
+      {(() => {
+        const t = (
+          <table className="k-tabela k-tabela--compacta k-tabela--blocos" aria-label={rotulo ? `Notas esperadas: ${rotulo}` : "Notas esperadas da medição"}>
+            <thead className="k-tabela__cabeca">
               <tr>
-                <th scope="col">Empresa</th><th scope="col">Município</th><th scope="col" className="col-num num">Valor</th>
-                <th scope="col">Nota fiscal</th>
-                {mostraImpostos && <>
-                  <th scope="col" className="col-num num">INSS</th><th scope="col" className="col-num num">ISS</th><th scope="col" className="col-num num">IRRF</th>
-                  {temIbsCbs && <><th scope="col" className="col-num num">IBS</th><th scope="col" className="col-num num">CBS</th></>}
-                  <th scope="col" className="col-num num">Líquido</th>
-                </>}
+                <th scope="col">Nota esperada</th><th scope="col" className="k-tabela__num">Valor</th><th scope="col">Nota fiscal</th>
+                <th scope="col">Com o espelho</th><th scope="col">No RM</th>
+                <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ação</span></th>
               </tr>
             </thead>
             <tbody>
               {dados.esperadas.map(e => {
                 const n = e.nota_id ? porId.get(e.nota_id) : undefined;
-                // G3-11: so' a celula do campo que diverge fica destacada, com o valor lido na nota
-                const lidos = new Map((n?.conferencia ?? []).filter(d => d.grau === "divergente").map(d => [d.campo, d.nota]));
-                // A conferencia e' gravada quando a nota chega; se o espelho mudou de versao depois e hoje
-                // bate com a nota, a celula nao se destaca (nada de "R$ X no espelho; na nota R$ X").
-                const diverge = (campo: string, valor: number | string | null) => lidos.has(campo)
-                  && String(lidos.get(campo) ?? "").toLowerCase() !== String(valor ?? "").toLowerCase();
-                const celula = (campo: string, valor: number | null) => {
-                  if (!diverge(campo, valor)) return <td className="col-num dinheiro num">{brl(valor)}</td>;
-                  const lido = lidos.get(campo);
-                  const naNota = typeof lido === "number" ? brl(lido) : "não lido";
-                  return (
-                    <td className="col-num dinheiro num notas__celula--diverge" title={`Na nota: ${naNota}`}>
-                      {brl(valor)}<span className="sr-only"> no espelho; na nota {naNota}</span>
-                    </td>
-                  );
-                };
-                const empresa = variasNaturezas ? `${naturezaNome(e.natureza, e.rotulo)} · ${emissorNome(e.emissor)}` : emissorNome(e.emissor);
-                // a divergencia vai numa linha propria, na largura da tabela: dentro da celula da nota ela quebrava em
-                // cinco linhas e empurrava os impostos para fora da caixa
-                const diferenca = n ? conferencia(n) : null;
+                const div = n ? divergencias(n, e) : [];
+                const empresa = `${emissorNome(e.emissor)} · ${e.municipio}`;
                 return (
                   <Fragment key={e.chave}>
-                  <tr className={diferenca ? "notas__linha--diverge" : undefined}>
-                    <td>{empresa}</td>
-                    <td>{diverge("municipio", e.municipio)
-                      ? <span className="notas__celula--diverge" title={`Na nota: ${lidos.get("municipio") ?? "não lido"}`}>
-                          {e.municipio}<span className="sr-only"> no espelho; na nota {lidos.get("municipio") ?? "não lido"}</span>
-                        </span>
-                      : e.municipio}</td>
-                    {celula("valor", e.valor)}
-                    <td>{n ? <>{situacaoNota(n)}{botaoDesfazer(n)}</> : (
-                      <span className="notas__falta">
-                        <Selo situacao="breve">aguardando</Selo>
-                        {podeEditar && (
-                          <label className="btn btn--pequeno espelho__anexar">
-                            Anexar
-                            <input type="file" name="nota" accept="application/pdf" className="espelho__arquivo" disabled={ocupado}
-                              aria-label={`Anexar a nota de ${empresa} · ${e.municipio}`} onChange={ev => anexar(ev.currentTarget, false)} />
-                          </label>
-                        )}
-                      </span>
-                    )}</td>
-                    {mostraImpostos && <>
-                      {celula("inss", e.inss)}{celula("iss", e.iss)}{celula("irrf", e.irrf)}
-                      {temIbsCbs && <>{celula("ibs", e.ibs)}{celula("cbs", e.cbs)}</>}
-                      {celula("liquido", e.liquido)}
-                    </>}
-                  </tr>
-                  {diferenca && (
-                    <tr className="notas__diferenca">
-                      <td colSpan={4 + (mostraImpostos ? 4 + (temIbsCbs ? 2 : 0) : 0)}>{diferenca}</td>
+                    <tr className={`k-tabela__linha${div.length && !n?.justificativa ? " k-tabela__linha--ruim" : ""}`}>
+                      <th scope="row"><span className="k-tabela__titulo">{naturezaNome(e.natureza, e.rotulo)}</span><span className="k-tabela__sub">{empresa}</span></th>
+                      <td className="k-tabela__num" data-rotulo="Valor">{brl(e.valor)}</td>
+                      <td data-rotulo="Nota fiscal">{n ? (
+                        <><strong>nº {numeroNota(n)}</strong> · {dataBR(n.emissao)}{comoEntrou(n) && <span className="k-tabela__sub">{comoEntrou(n)}</span>}</>
+                      ) : (
+                        <>
+                          <Selo pequeno tom="alerta">aguardando</Selo>
+                          {podeEditar && <>{" "}
+                            <Botao pequeno aria-label={`Anexar a nota de ${empresa}`} aria-disabled={ocupado || undefined}
+                              onClick={() => anexarLinha.current?.click()}>Anexar</Botao></>}
+                        </>
+                      )}</td>
+                      <td data-rotulo="Com o espelho">{n ? comEspelho(n, div) : <Traco />}</td>
+                      <td data-rotulo="No RM">{n ? noRm(n) : <Selo pequeno tom="neutro">aguardando o RM</Selo>}</td>
+                      <td className="k-tabela__acao">{n && menuDaNota(n)}</td>
                     </tr>
-                  )}
+                    {n && div.length > 0 && detalhe(n, div, COLUNAS)}
                   </Fragment>
                 );
               })}
             </tbody>
           </table>
-        </Rolagem>
-      )}
+        );
+        return comMenu ? t : <div className="k-cartao__rolagem">{t}</div>;
+      })()}
+    </div>
+  );
 
-      {soltas.length > 0 && (
-        <ul className="lista-simples">
-          {soltas.map(n => (
-            <li key={n.nota_id}>
-              NF {situacaoNota(n)}{" "}<span className="num">{brl(n.valor_centavos)}</span>{conferencia(n)}{botaoDesfazer(n)}
-            </li>
-          ))}
-        </ul>
-      )}
+  // as notas que o RM vinculou a' medicao e que nao estao no espelho
+  const extras = soltas.length > 0 && (
+    <Bloco titulo="Notas vinculadas fora das esperadas">
+      <Nota>{`O RM vinculou ${soltas.length === 1 ? "esta nota" : "estas notas"} à medição, mas ${soltas.length === 1 ? "ela não está" : "elas não estão"} no espelho. `
+        + (podeDesfazer ? "Se não for desta medição, use ⋯ › Desfazer vínculo." : "Se não for desta medição, a administração desfaz o vínculo.")}</Nota>
+      <div className="k-cartao k-cartao--sem-recuo medicao-tabela-solta">
+        <table className="k-tabela k-tabela--compacta k-tabela--blocos" aria-label="Notas vinculadas fora das esperadas">
+          <tbody>
+            {soltas.map(n => {
+              const div = divergencias(n);
+              return (
+                <Fragment key={n.nota_id}>
+                  <tr className="k-tabela__linha">
+                    <th scope="row"><span className="k-tabela__titulo">Nota {numeroNota(n)} · {dataBR(n.emissao)}</span>{n.municipio && <span className="k-tabela__sub">{n.municipio}</span>}</th>
+                    <td className="k-tabela__num" data-rotulo="Valor">{brl(n.valor_centavos)}</td>
+                    <td data-rotulo="Vínculo">{comoEntrou(n) === "vinculada pelo RM" ? "vinculada pelo RM a esta medição" : comoEntrou(n)}</td>
+                    <td data-rotulo="No RM">{noRm(n)}</td>
+                    <td className="k-tabela__acao">{menuDaNota(n)}</td>
+                  </tr>
+                  {div.length > 0 && detalhe(n, div, 5)}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Bloco>
+  );
 
-      {justificar && (
-        <form className="form-inline" onSubmit={enviarJustificativa}>
-          <CaixaJustificativa>
-            <label className="campo__rotulo" htmlFor={`nota-justificativa-${medicao.id}`}>Justificativa da divergência</label>
-            <input id={`nota-justificativa-${medicao.id}`} name="justificativa" autoComplete="off" className="entrada--larga" required maxLength={1000} autoFocus
-              value={justificar.texto} onChange={ev => setJustificar({ ...justificar, texto: ev.target.value })} />
-          </CaixaJustificativa>
-          <button type="submit" className="btn btn--primario" disabled={ocupado}>{acao === "justificar" ? "Gravando…" : "Gravar justificativa"}</button>
-          <button type="button" className="btn" onClick={() => setJustificar(null)}>Voltar</button>
-        </form>
-      )}
-
-      {desfazer && (
-        <form className="form-inline" onSubmit={enviarDesfazer}>
-          <CaixaJustificativa>
-            <label className="campo__rotulo" htmlFor={`nota-desfazer-${medicao.id}`}>
-              Motivo para desfazer o vínculo da nota {Number(desfazer.numero) || desfazer.numero}
-            </label>
-            <input id={`nota-desfazer-${medicao.id}`} name="motivo" autoComplete="off" className="entrada--larga" required maxLength={1000} autoFocus
-              value={desfazer.motivo} onChange={ev => setDesfazer({ ...desfazer, motivo: ev.target.value })} />
-          </CaixaJustificativa>
-          <button type="submit" className="btn btn--primario" disabled={ocupado}>{acao === "desfazer" ? "Desfazendo…" : "Desfazer o vínculo"}</button>
-          <button type="button" className="btn" onClick={() => setDesfazer(null)}>Voltar</button>
-        </form>
-      )}
-
-      {/* regiao viva sempre montada: o resultado de cada nota anexada e' anunciado quando chega */}
-      <div role="status">{linhas.length > 0 && (
-        <ul className="lista-simples notas__feito">
-          {linhas.map((l, i) => <li key={i}>{l}</li>)}
-        </ul>
-      )}</div>
-
-      {podeEditar && !manual && (dados?.documentos_sem_nota ?? []).length > 0 && (
-        <ul className="lista-simples">
-          {(dados?.documentos_sem_nota ?? []).map(d => (
-            <li key={d.documento_id}>
-              <a className="link" href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`}>{d.nome}</a>
-              {" "}— PDF sem leitura{" "}
-              <button type="button" className="btn btn--pequeno" disabled={ocupado}
-                onClick={() => setManual({ documento_id: d.documento_id, nome: d.nome, numero: "", emissao: "", valor: "" })}>
-                Informar número, data e valor
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {podeEditar && manual && (
-        <form className="form-inline" onSubmit={enviarManual}>
-          <span className="campo__nota">{manual.nome}</span>
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor={`nota-numero-${medicao.id}`}>Número da nota</label>
-            <input id={`nota-numero-${medicao.id}`} name="numero" autoComplete="off" spellCheck={false} className="entrada--curta entrada--num num" required inputMode="numeric" pattern="[0-9]{1,9}"
-              value={manual.numero} onChange={ev => setManual({ ...manual, numero: ev.target.value })} />
-          </div>
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor={`nota-emissao-${medicao.id}`}>Emissão</label>
-            <input id={`nota-emissao-${medicao.id}`} name="emissao" autoComplete="off" type="date" className="entrada--media" required
-              value={manual.emissao} onChange={ev => setManual({ ...manual, emissao: ev.target.value })} />
-          </div>
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor={`nota-valor-${medicao.id}`}>Valor bruto (R$)</label>
-            <CampoValor id={`nota-valor-${medicao.id}`} name="valor" required
-              value={manual.valor} onChange={v => setManual({ ...manual, valor: v })} />
-          </div>
-          <button type="submit" className="btn btn--primario" disabled={ocupado}>{acao === "manual" ? "Registrando…" : "Registrar nota"}</button>
-          <button type="button" className="btn" onClick={() => setManual(null)}>Deixar só o arquivo</button>
-        </form>
-      )}
-
-      {podeEditar && (
-        <div className="pilha">
-          {/* #514: a area de soltar os PDFs das notas (clicar abre o seletor de arquivos) */}
-          <label className={`notas__soltar${sobre ? " notas__soltar--sobre" : ""}`}
-            onDragOver={ev => { ev.preventDefault(); if (!sobre) setSobre(true); }}
-            onDragLeave={() => setSobre(false)} onDrop={soltar}>
-            <IconeEnviarNuvem className="icone" />
-            <span>{ocupado ? "Anexando…" : "Solte aqui os PDFs das notas"}</span>
-            <input type="file" name="notas" accept="application/pdf" multiple className="espelho__arquivo" disabled={ocupado}
-              aria-label={rotulo ? `Anexar notas: ${rotulo}` : `Anexar notas à medição ${medicao.numero}`} onChange={ev => anexar(ev.currentTarget)} />
-          </label>
-          <label className="marcar">
-            <input type="checkbox" name="frc" checked={frc} onChange={ev => setFrc(ev.target.checked)} />
-            é a fatura do consórcio (FRC)
-          </label>
+  const formManual = (m: Manual) => {
+    const erros = tentouManual ? erroManual(m) : { numero: undefined, emissao: undefined, valor: undefined };
+    return (
+      <form className="k-form k-pilha k-pilha--3 medicao-lista__mais" noValidate aria-label={`Informar número, data e valor de ${m.nome}`}
+        onSubmit={ev => { ev.preventDefault(); void enviarManual(); }}>
+        <Grade n={3}>
+          <Campo rotulo="Número da nota" id={`nota-numero-${medicao.id}`} obrigatorio erro={erros.numero}>
+            <input id={`nota-numero-${medicao.id}`} name="numero" className="k-campo__entrada k-num" autoComplete="off" spellCheck={false}
+              inputMode="numeric" placeholder="Ex.: 2324…" value={m.numero} aria-invalid={erros.numero ? true : undefined}
+              onChange={ev => setManual({ ...m, numero: ev.target.value })} />
+          </Campo>
+          <Campo rotulo="Emissão" id={`nota-emissao-${medicao.id}`} obrigatorio erro={erros.emissao}>
+            <input id={`nota-emissao-${medicao.id}`} name="emissao" type="date" className="k-campo__entrada" autoComplete="off"
+              value={m.emissao} aria-invalid={erros.emissao ? true : undefined} onChange={ev => setManual({ ...m, emissao: ev.target.value })} />
+          </Campo>
+          <Campo rotulo="Valor bruto" id={`nota-valor-${medicao.id}`} obrigatorio erro={erros.valor}>
+            <CampoValor id={`nota-valor-${medicao.id}`} name="valor" className="k-campo__entrada k-num" placeholder="R$ 0,00…"
+              value={m.valor} onChange={v => setManual({ ...m, valor: v })} />
+          </Campo>
+        </Grade>
+        {recusa?.onde === "manual" && <Recusa>{recusa.texto}</Recusa>}
+        <div className="k-botao-lista">
+          <Botao type="submit" pequeno ocupado={acao === "manual"} aria-disabled={ocupado && acao !== "manual" ? true : undefined}>Registrar nota</Botao>
+          <BotaoLink onClick={() => { setManual(null); setLinhas(l => l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x))); }}>
+            Manter somente o arquivo</BotaoLink>
         </div>
-      )}
+      </form>
+    );
+  };
+  const manualNaLista = manual !== null && linhas.some(l => l.manual === manual.documento_id);
 
-      {podeEditar && dados && dados.pode_declarar && dados.faltam > 0 && dados.notas.length > 0 && (
-        <form className="form-inline" onSubmit={enviarDeclaracao}>
-          <CaixaJustificativa>
-            <label className="campo__rotulo" htmlFor={`nota-declarar-${medicao.id}`}>Declarar as notas completas — justificativa</label>
-            <input id={`nota-declarar-${medicao.id}`} name="declaracao" autoComplete="off" className="entrada--larga" required maxLength={1000}
-              value={declarar} onChange={ev => setDeclarar(ev.target.value)} />
-          </CaixaJustificativa>
-          <button type="submit" className="btn btn--pequeno" disabled={ocupado}>{acao === "declarar" ? "Gravando…" : "Declarar completas"}</button>
-        </form>
-      )}
-
-      {aoFechar && (
-        <div className="painel__rodape form-inline">
-          <button type="button" className="btn" onClick={aoFechar}>Fechar</button>
-        </div>
+  const itemLinha = (l: Linha, i: number, extra?: ReactNode) => (
+    <li key={i} className={`k-lista__item${extra ? " medicao-lista__item--quebra" : ""}`}>
+      <span className="k-lista__icone"><IconeKit nome={l.icone} /></span>
+      <span className="k-lista__textos"><span className="k-lista__titulo">{l.titulo}</span>{l.apoio && <span className="k-lista__apoio">{l.apoio}</span>}</span>
+      {extra}
+    </li>
+  );
+  // regiao viva sempre montada: o resultado de cada PDF e' anunciado quando chega
+  const resultados = (
+    <div role="status">
+      {(linhas.length > 0 || (podeEditar && manual && !manualNaLista)) && (
+        <ul className="k-lista k-lista--compacta">
+          {linhas.map((l, i) => itemLinha(l, i, podeEditar && manual && l.manual === manual.documento_id ? formManual(manual) : undefined))}
+          {podeEditar && manual && !manualNaLista && itemLinha({ icone: "erro", titulo: `${manual.nome}: PDF sem leitura`, apoio: "Informar número, data e valor" },
+            linhas.length, formManual(manual))}
+        </ul>
       )}
     </div>
   );
+
+  const semLeitura = podeEditar && !manual ? (dados?.documentos_sem_nota ?? []) : [];
+  const mostraSoltar = podeEditar && (!feito || (dados?.faltam ?? 0) > 0);
+  const podeDeclarar = podeEditar && !!dados && dados.pode_declarar && dados.faltam > 0 && dados.notas.length > 0;
+
+  return (
+    <section className="k-pilha k-pilha--4" aria-label={rotuloBloco}>
+      {rotulo && <CabecaBloco titulo={rotulo} />}
+      {!dados && !erroCarga && <Carregando rotulo="Carregando as notas…" />}
+      {erroCarga && <Falha aoTentar={tentar} tentando={tentando}>{erroCarga}</Falha>}
+      {dados && dados.esperadas.length === 0 && soltas.length === 0 && <Vazio>Nenhuma nota esperada.</Vazio>}
+      {tabela}
+      {extras}
+
+      {mostraSoltar && (
+        <Bloco>
+          {/* o "Anexar" de cada linha abre este seletor: um PDF, sempre como nota fiscal */}
+          <input ref={anexarLinha} type="file" hidden accept="application/pdf" aria-label={`Anexar a nota: ${rotuloBloco}`}
+            onChange={ev => { const a = Array.from(ev.currentTarget.files ?? []); ev.currentTarget.value = ""; void anexarArquivos(a.slice(0, 1), false); }} />
+          <p className="k-texto k-texto-fraco">O RM importa a nota automaticamente. Em caso de demora, solte o PDF aqui.</p>
+          {lendo.length > 0 ? (
+            <div className="k-pilha k-pilha--2">
+              {lendo.map((nome, i) => <Arquivo key={`${nome}-${i}`} nome={nome} detalhe={i === 0 ? "Lendo…" : "Na fila"} estado="enviando" />)}
+            </div>
+          ) : (
+            <Soltar texto="Arraste os PDFs das notas" forte={forte} varios aceitar=".pdf,application/pdf"
+              sub="Vários PDFs de uma vez; o sistema lê o número, vincula e confere com o espelho e o RM"
+              aoEscolher={a => void anexarArquivos(a, frc)} />
+          )}
+          {comFrc && (
+            <label className="k-marcar">
+              <input className="k-marcar__caixa" type="checkbox" name="frc" checked={frc} onChange={ev => setFrc(ev.target.checked)} />
+              <span className="k-marcar__texto">É a fatura do consórcio (FRC)</span>
+            </label>
+          )}
+          {recusa?.onde === "anexo" && <Recusa>{recusa.texto}</Recusa>}
+          {resultados}
+        </Bloco>
+      )}
+      {!mostraSoltar && resultados}
+
+      {semLeitura.length > 0 && (
+        <ul className="k-lista k-lista--compacta" aria-label="PDFs sem leitura">
+          {semLeitura.map(d => (
+            <li key={d.documento_id} className="k-lista__item">
+              <span className="k-lista__icone"><IconeKit nome="alerta" /></span>
+              <span className="k-lista__textos">
+                <span className="k-lista__titulo"><a className="k-link" href={`/api/medicoes/${medicao.id}/documentos/${d.documento_id}`}>{d.nome}</a></span>
+                <span className="k-lista__apoio">PDF sem leitura</span>
+              </span>
+              <span className="k-lista__acao">
+                <BotaoLink disabled={ocupado} onClick={() => { setTentouManual(false); setManual({ documento_id: d.documento_id, nome: d.nome, numero: "", emissao: "", valor: "" }); }}>
+                  Informar número, data e valor</BotaoLink>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {podeDeclarar && (
+        <p className="k-texto">
+          <BotaoLink disabled={ocupado} onClick={() => { setTentouJanela(false); setRecusa(null); setDeclarar(""); }}>Declarar as notas completas</BotaoLink>
+          {" "}<span className="k-texto k-texto--pequeno k-texto-fraco">· com justificativa, quando uma nota esperada não for emitida</span>
+        </p>
+      )}
+
+      {aoFechar && <Rodape><Botao onClick={aoFechar}>Fechar</Botao></Rodape>}
+
+      {desfazer && (
+        <Janela titulo="Desfazer vínculo" largura="media" formulario aoFechar={() => setDesfazer(null)}
+          texto={[`Nota ${numeroNota(desfazer.nota)}`, brl(desfazer.nota.valor_centavos), comoEntrou(desfazer.nota)].filter(Boolean).join(" · ")}
+          pe={<>
+            <Botao onClick={() => setDesfazer(null)}>Cancelar</Botao>
+            <Botao tom="cheio" ocupado={acao === "desfazer"} onClick={() => void enviarDesfazer()}>Desfazer vínculo</Botao>
+          </>}>
+          <div className="k-form k-pilha k-pilha--4">
+            <p className="k-texto">A nota deixa de faturar esta medição e volta para a Conferência com o RM.</p>
+            <Campo rotulo="Motivo" id={`nota-desfazer-${medicao.id}`} obrigatorio tipo="area"
+              erro={tentouJanela && !desfazer.motivo.trim() ? "Informe o motivo." : undefined}>
+              <textarea id={`nota-desfazer-${medicao.id}`} name="motivo" className="k-campo__entrada" maxLength={1000} value={desfazer.motivo}
+                onChange={ev => setDesfazer({ ...desfazer, motivo: ev.target.value })} />
+            </Campo>
+            {recusa?.onde === "desfazer" && <Recusa>{recusa.texto}</Recusa>}
+          </div>
+        </Janela>
+      )}
+
+      {declarar !== null && (
+        <Janela titulo="Declarar as notas completas" texto={rotuloBloco} largura="media" formulario aoFechar={() => setDeclarar(null)}
+          pe={<>
+            <Botao onClick={() => setDeclarar(null)}>Cancelar</Botao>
+            <Botao tom="cheio" ocupado={acao === "declarar"} onClick={() => void enviarDeclaracao()}>Declarar completas</Botao>
+          </>}>
+          <div className="k-form k-pilha k-pilha--4">
+            <p className="k-texto">{`Falta${dados?.faltam === 1 ? "" : "m"} ${dados?.faltam ?? 0} nota${dados?.faltam === 1 ? "" : "s"} esperada${dados?.faltam === 1 ? "" : "s"}. A medição passa a Nota emitida com as notas que já chegaram.`}</p>
+            <Campo rotulo="Justificativa" id={`nota-declarar-${medicao.id}`} obrigatorio tipo="area"
+              erro={tentouJanela && !declarar.trim() ? "Informe a justificativa." : undefined}>
+              <textarea id={`nota-declarar-${medicao.id}`} name="declaracao" className="k-campo__entrada" maxLength={1000} value={declarar}
+                placeholder="Ex.: a nota do reajuste não será emitida nesta competência…" onChange={ev => setDeclarar(ev.target.value)} />
+            </Campo>
+            {recusa?.onde === "declarar" && <Recusa>{recusa.texto}</Recusa>}
+          </div>
+        </Janela>
+      )}
+    </section>
+  );
 }
+
