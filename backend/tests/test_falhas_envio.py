@@ -116,6 +116,22 @@ def test_conferir_com_a_microsoft_recusando_grava_a_recusa_para_avatar_sino_e_in
     conn.close()
 
 
+def test_recusa_nova_depois_de_linha_velha_que_ficou_acende_de_novo(client, eng, tmp_path):
+    """A linha da recusa que ficou para tras (o token foi regravado depois dela e a limpeza falhou) nao esconde a
+    recusa nova: ela poe a data de agora (segunda revisao de 04/12/2026)."""
+    conn = db.get_conn()
+    token = tmp_path / "token.json"
+    token.write_text("{}", encoding="utf-8")
+    conn.execute("INSERT INTO conta_microsoft_recusas (usuario_id, recusada_em) VALUES (?, '2026-01-01 00:00:00')", (eng["id"],))
+    conn.commit()
+    assert falhas_envio.situacao(conn, eng["id"], token)["recusada_em"] is None     # o token novo desfez a velha
+    falhas_envio.marcar_recusa(conn, eng["id"], token)
+    os.utime(token, (0, 0))                     # nenhuma renovacao depois da recusa nova
+    assert falhas_envio.situacao(conn, eng["id"], token)["recusada_em"] is not None
+    assert conn.execute("SELECT recusada_em FROM conta_microsoft_recusas").fetchone()[0] != "2026-01-01 00:00:00"
+    conn.close()
+
+
 def test_conferir_sem_resposta_nao_afirma_nada_sobre_a_conta(client, eng, monkeypatch):
     def fora(url, campos, timeout=60):
         raise graph.ErroGraph("Login Microsoft inacessível (TimeoutError)")

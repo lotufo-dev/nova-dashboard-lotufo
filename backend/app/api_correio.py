@@ -150,7 +150,7 @@ def teste(usuario: dict = Depends(exigir("editar_cadastros")),
         try:
             destino = correio.cliente(usuario["id"], usuario["email"]).remetente()
         except graph.TokenRecusado:        # antes do envio: a recusa vale para a conta como no envio
-            falhas_envio.marcar_recusa(conn, usuario["id"])
+            falhas_envio.marcar_recusa(conn, usuario["id"], correio.arquivo_token(usuario["id"]))
             raise
         eid = correio.enviar_e_registrar(
             conn, c_usuario, "teste", [destino], [], "Dashboard Lotufo — teste de envio",

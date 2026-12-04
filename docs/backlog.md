@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-04 Minha conta, servidor: a falha de envio do protocolo usa a chave `protocolo:<ids do lote>`; se o mesmo protocolo sair depois em outro lote, a linha antiga de `envios_falhos` fica aberta (o sino a esconde pelo `objeto_id`, que é só o primeiro do lote).
 - 2026-12-04 página da medição no kit, servidor: no envio por fora do par, o link do SIGA salvo no "Processo no órgão" liga o processo só à execução (`notas_envio.registrar_numero_orgao`; `siga_processos` tem uma medição por linha) e o reajuste fica sem posição própria; o aviso de parado pode sumir quando a execução é recebida antes. Lacuna de aviso, não de valor.
 - 2026-12-04 página da medição no kit, servidor: o boletim da MT-PAR gerado no modelo do órgão ("Gerar o boletim preenchido" do protótipo) não existe; o passo só anexa o assinado e lê o PDF.
 - 2026-12-04 página da medição no kit, servidor: o meio "SIGA" do boletim não existe (`meio` aceita os valores de hoje); quem recebeu pelo SIGA grava "outro" com a observação.

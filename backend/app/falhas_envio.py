@@ -41,10 +41,16 @@ def _carimbo(texto: str | None) -> datetime.datetime | None:
 
 # --- recusa da conta ---------------------------------------------------------------------------------------
 
-def marcar_recusa(conn, usuario_id: int) -> None:
-    """A Microsoft recusou o token da pessoa agora. Fica a data da PRIMEIRA recusa (o "Interrompido em")."""
+def marcar_recusa(conn, usuario_id: int, arquivo_token=None) -> None:
+    """A Microsoft recusou o token da pessoa agora. Fica a data da PRIMEIRA recusa (o "Interrompido em"). A linha que
+    ficou para tras (o token foi regravado depois dela, e a limpeza falhou) ja' nao vale: a recusa nova poe a data de
+    agora, senao `_recusada_em` a esconderia e o avatar, o sino e Minha conta nao acenderiam."""
     with db.mutacao(conn):
-        conn.execute("INSERT OR IGNORE INTO conta_microsoft_recusas (usuario_id) VALUES (?)", (usuario_id,))
+        velha = conn.execute("SELECT 1 FROM conta_microsoft_recusas WHERE usuario_id=?", (usuario_id,)).fetchone()
+        if velha and arquivo_token is not None and _recusada_em(conn, usuario_id, arquivo_token) is None:
+            conn.execute("UPDATE conta_microsoft_recusas SET recusada_em=datetime('now') WHERE usuario_id=?", (usuario_id,))
+        else:
+            conn.execute("INSERT OR IGNORE INTO conta_microsoft_recusas (usuario_id) VALUES (?)", (usuario_id,))
 
 
 def limpar_recusa(conn, usuario_id: int) -> None:

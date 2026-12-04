@@ -394,7 +394,7 @@ def _falhou(conn, usuario: dict, tipo: str, assunto: str, falha: dict | None, er
     recusado = isinstance(erro, graph.TokenRecusado)
     try:
         if recusado:
-            falhas_envio.marcar_recusa(conn, usuario["id"])
+            falhas_envio.marcar_recusa(conn, usuario["id"], arquivo_token(usuario["id"]))
         if falha and (recusado or falha.get("toda_falha")):
             falhas_envio.registrar(conn, usuario["id"], tipo, falha["chave"], assunto,
                                    "reconectar" if recusado else "erro", str(erro), falha.get("contrato_id"),
@@ -425,7 +425,7 @@ def conferir_conta(conn, usuario: dict) -> dict:
     try:
         conta = ClienteCorreio(token, timeout=TETO_CONFERIR).remetente()
     except graph.TokenRecusado:
-        falhas_envio.marcar_recusa(conn, usuario["id"])
+        falhas_envio.marcar_recusa(conn, usuario["id"], arquivo_token(usuario["id"]))
         return {"resultado": "reconectar", "conta": None}
     except (graph.ErroGraph, ValueError):        # rede, servidor ou resposta que nao se le
         return {"resultado": "sem_resposta", "conta": None}
