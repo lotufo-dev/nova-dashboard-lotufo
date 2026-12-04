@@ -56,10 +56,10 @@ export function Girador({ className }: { className?: string }) {
   return <svg className={`k-icone k-girador${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>;
 }
 
-/** A marca da Lotufo (.k-marca), o desenho real, no menu e no Entrar. */
-export function Marca() {
+/** A marca da Lotufo (.k-marca), o desenho real, no menu e no Entrar (no painel escuro, com .k-marca--clara.k-marca--grande). */
+export function Marca({ className }: { className?: string }) {
   return (
-    <svg className="k-marca" viewBox="0 0 506 524" aria-hidden="true">
+    <svg className={`k-marca${className ? ` ${className}` : ""}`} viewBox="0 0 506 524" aria-hidden="true">
       <path className="k-marca__l" d="M72 13H130V325C130 400 190 472 330 477L478 481C490 481 492 488 484 494L462 507Q456 511 448 511H72C40 511 14 485 14 453V71C14 39 40 13 72 13Z" />
       <path className="k-marca__bloco" d="M258 13H432C465 13 492 40 492 73V351H345C297 351 258 312 258 264Z" />
     </svg>
