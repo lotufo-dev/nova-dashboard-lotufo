@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   casaComBusca, categoriaDaBusca, contagemPorTipo, detalheDoEvento, ehEntradaNoSetorAtual, filtrarMovimentacoes, naoLidoDe, nomeDoProcesso, periodoDe, porCategoria, situacaoDoAtraso,
   roboAtivo, setorPessoa, situacaoDoBotao, tempoNoSetor, textoSemMovimentacao, dataHoraCurta, tituloDoEvento, volumeDe, type Movimentacao, type ProcessoSiga, type Robo,
+  buscaDosFiltros, casaComTexto, codigoDoLink, diasUteis, filtrarLinhaDoTempo, filtrosDaBusca, filtrosDoPainel, fimNoSiga, jaAcompanhado, naoLidoPorExtenso,
+  naSituacao, passaNosFiltros, passoDaMedicao, previaDoNome, rotaDaMovimentacao, rotuloDoDia, seloDoProcesso, textoDoAviso, tituloDoProcesso, unidadesDe,
 } from "./siga";
 
 const p = (extra: Partial<ProcessoSiga>): ProcessoSiga => ({
@@ -179,5 +181,136 @@ describe("siga", () => {
     expect(roboAtivo(robo({ pedidos: [pedido(false)] }))).toBe(true);
     expect(roboAtivo(robo({ pedidos: [pedido(true)] }))).toBe(false);
     expect(roboAtivo(robo({ estado: "lendo", rodada }))).toBe(true);
+  });
+});
+
+describe("a lista do SIGA no kit (04/12/2026)", () => {
+  const vazio = { categoria: null, situacao: null, contratantes: [], obra: null, semObra: false };
+
+  it("os filtros vão e voltam pelo endereço; o que não é filtro fica de fora", () => {
+    const f = filtrosDaBusca({ categoria: "aditivos", situacao: "parados", contratante: "SINFRA;SEDUC", obra: "7", "sem-obra": "1" });
+    // com a obra escolhida, o "sem obra" nao vale
+    expect(f).toEqual({ categoria: "aditivos", situacao: "parados", contratantes: ["SINFRA", "SEDUC"], obra: 7, semObra: false });
+    expect(buscaDosFiltros(f)).toEqual({ categoria: "aditivos", situacao: "parados", contratante: "SINFRA;SEDUC", obra: "7" });
+    expect(filtrosDaBusca({ categoria: "x", situacao: "y", obra: "0" })).toEqual(vazio);
+    expect(filtrosDaBusca({ "sem-obra": "1" }).semObra).toBe(true);
+    expect(filtrosDoPainel(f)).toBe(3);
+  });
+
+  it("a busca acha cada palavra sem acento; a unidade inteira vale exata", () => {
+    const suef2 = p({ obra: "Obra Alfa", orgao_sub: "SUEF II", o_que_e: "7ª Medição", numero: "SINFRA-PRO-2026/00001" });
+    const suef3 = p({ obra: "Obra Beta", orgao_sub: "SUEF III", o_que_e: "Aditivo de prazo" });
+    const unidades = unidadesDe([suef2, suef3]);
+    expect(unidades).toEqual(["suef iii", "suef ii"]);
+    expect(casaComTexto(suef2, "suef ii", unidades)).toBe(true);
+    expect(casaComTexto(suef3, "suef ii", unidades)).toBe(false);
+    expect(casaComTexto(suef3, "SUEF III prazo", unidades)).toBe(true);
+    expect(casaComTexto(suef2, "7a medicao", unidades)).toBe(true);
+    expect(casaComTexto(suef2, "00001", unidades)).toBe(true);
+    expect(casaComTexto(suef2, "alfa beta", unidades)).toBe(false);
+  });
+
+  it("situação e filtros: parados é o crítico do servidor; a contagem de um número ignora o próprio filtro", () => {
+    const robo: Robo = { estado: "parado", rodada: null, pedidos: [], avisos: [{ tipo: "nao_lido", processo_id: 2, texto: "não lido às 11:00: erro" }] };
+    const critico = p({ id: 1, situacao_tempo: "critico", contrato_id: 7, contratante: "SINFRA", categoria: "medicoes" });
+    const naoLido = p({ id: 2, situacao_tempo: "andamento" });
+    expect(naSituacao(critico, "parados", robo)).toBe(true);
+    expect(naSituacao(naoLido, "nao-lidos", robo)).toBe(true);
+    expect(naSituacao(critico, "andaram-hoje", robo)).toBe(false);
+    const f = { ...vazio, situacao: "parados" as const, contratantes: ["SINFRA"] };
+    expect(passaNosFiltros(critico, f, "", [], robo)).toBe(true);
+    expect(passaNosFiltros(naoLido, f, "", [], robo)).toBe(false);
+    expect(passaNosFiltros(naoLido, { ...f, contratantes: [], semObra: true }, "", [], robo, "situacao")).toBe(true);
+    expect(passaNosFiltros(critico, { ...vazio, categoria: "aditivos" }, "", [], robo, "categoria")).toBe(true);
+  });
+
+  it("o aviso do robô no vocabulário da tela e o não lido por extenso", () => {
+    expect(textoDoAviso({ tipo: "falha", processo_id: null, texto: "A rodada das 10:00 falhou: o SIGA não respondeu" }))
+      .toBe("Falha na leitura das 10:00: o SIGA não respondeu");
+    expect(textoDoAviso({ tipo: "nao_terminou", processo_id: null, texto: "A rodada das 10:00 não terminou" })).toBe("A leitura das 10:00 não terminou");
+    expect(textoDoAviso({ tipo: "sem_inicio", processo_id: null, texto: "qualquer" })).toMatch(/^A leitura automática não foi iniciada/);
+    const robo: Robo = { estado: "parado", rodada: null, pedidos: [], avisos: [{ tipo: "nao_lido", processo_id: 2, texto: "não lido às 11:00: erro" }] };
+    expect(naoLidoPorExtenso(robo, 2)).toBe("Não lido às 11:00: erro");
+    expect(naoLidoPorExtenso(robo, 3)).toBeNull();
+    expect(diasUteis(1)).toBe("1 dia útil");
+    expect(diasUteis(12)).toBe("12 dias úteis");
+  });
+
+  it("o link colado: o código do ?n=, o número do processo ou os dígitos; o já acompanhado pelo código ou pelo número", () => {
+    expect(codigoDoLink("https://siga.exemplo.com.br/acompanhar?n=ABC123")).toBe("ABC123");
+    expect(codigoDoLink("sinfra-pro-2026/55120")).toBe("SINFRA-PRO-2026/55120");
+    expect(codigoDoLink("55120")).toBe("55120");
+    expect(codigoDoLink("lixo")).toBeNull();
+    const lista = [p({ id: 1, codigo: "ABC123" }), p({ id: 2, numero: "SINFRA-PRO-2026/55120" })];
+    expect(jaAcompanhado("abc123", lista)?.id).toBe(1);
+    expect(jaAcompanhado("SINFRA-PRO-2026/55120", lista)?.id).toBe(2);
+    expect(jaAcompanhado("SINFRA-PRO-2026/55121", lista)).toBeNull();
+    expect(jaAcompanhado(null, lista)).toBeNull();
+  });
+
+  it("a prévia do nome: obra · o que é; sem obra, só em Outros, o complemento", () => {
+    expect(previaDoNome("medicoes", "Obra Alfa", "9ª Medição", "")).toBe("Obra Alfa · 9ª Medição");
+    expect(previaDoNome("aditivos", "Obra Alfa", null, "de prazo")).toBe("Obra Alfa · Aditivo de prazo");
+    expect(previaDoNome("outros", null, null, "Licença de operação")).toBe("Licença de operação");
+    expect(previaDoNome("outros", "Obra Alfa", null, "")).toBe("Obra Alfa");
+    expect(previaDoNome("aditivos", null, null, "x")).toBeNull();
+    expect(previaDoNome("", "Obra Alfa", null, "")).toBeNull();
+  });
+});
+
+describe("a página do processo (04/12/2026)", () => {
+  it("o título não afirma medição que não foi vinculada", () => {
+    const base = { obra: "Obra Alfa", categoria: "medicoes" as const, medicao_id: null, protocolo_id: null, o_que_e: "Medição a vincular" };
+    expect(tituloDoProcesso(p(base))).toBe("Obra Alfa · Medição a vincular");
+    expect(tituloDoProcesso(p({ ...base, medicao_proposta: { id: 3, contrato_id: 7, titulo: "8ª Medição", obra: "Obra Alfa", estado: "prevista" } })))
+      .toBe("Obra Alfa · 8ª Medição (proposta)");
+    expect(tituloDoProcesso(p({ ...base, medicao_id: 3, o_que_e: "8ª Medição" }))).toBe("Obra Alfa · 8ª Medição");
+    expect(tituloDoProcesso(p({ complemento: "Licença", nome: "NOME DO SIGA" }))).toBe("Licença");
+    expect(tituloDoProcesso(p({}))).toBe("Processo sem nome");
+  });
+
+  it("o selo da faixa: o encerramento, o sobrestado, o andou hoje ou os dias sem movimentação na régua do servidor", () => {
+    const m: Movimentacao = { data: "2026-11-20T10:00:00-04:00", evento: "Recebimento", tipo: "recebimento", cad_lotacao: "", cad_pessoa: "", at_lotacao: "", at_pessoa: "" };
+    expect(seloDoProcesso(p({ encerrado: "arquivado" }))).toEqual({ texto: "Encerrado · arquivado", tom: "neutro", regua: false });
+    expect(seloDoProcesso(p({}))).toEqual({ texto: "Ainda sem movimentações", tom: "neutro", regua: false });
+    expect(seloDoProcesso(p({ movimentacoes: [m], situacao_tempo: "sobrestado" })).texto).toBe("Sobrestado");
+    expect(seloDoProcesso(p({ movimentacoes: [m], hoje: 1 }))).toEqual({ texto: "Movimentado hoje", tom: "bom", regua: true });
+    expect(seloDoProcesso(p({ movimentacoes: [m], dias_sem_movimentacao: 12, situacao_tempo: "critico" })))
+      .toEqual({ texto: "Sem movimentação há 12 dias úteis", tom: "ruim", regua: true });
+    expect(seloDoProcesso(p({ movimentacoes: [m], dias_sem_movimentacao: 6, situacao_tempo: "breve" })).tom).toBe("alerta");
+    expect(seloDoProcesso(p({ movimentacoes: [m], dias_sem_movimentacao: 0, situacao_tempo: "andamento" })).texto).toBe("Sem movimentação há menos de 1 dia útil");
+  });
+
+  it("a linha do tempo: de quem para quem, filtro por tipo e palavras em qualquer ordem, o dia por extenso", () => {
+    const m = (data: string, evento: string, tipo: Movimentacao["tipo"], extra: Partial<Movimentacao> = {}): Movimentacao =>
+      ({ data, evento, tipo, cad_lotacao: "COFIN/ORGAO", cad_pessoa: "Ana", at_lotacao: "", at_pessoa: "", ...extra });
+    const t = m("2026-11-16T15:00:00-04:00", "Transferência", "transferencia", { at_lotacao: "GABIN/ORGAO" });
+    const j = m("2026-11-14T09:00:00-04:00", "Juntada | documento DOC-1", "juntada");
+    expect(rotaDaMovimentacao(t)).toEqual({ de: "COFIN · Ana", para: "GABIN" });
+    expect(rotaDaMovimentacao(m("2026-11-16T15:00:00-04:00", "Recebimento", "recebimento", { cad_lotacao: "", cad_pessoa: "", at_lotacao: "GABIN/ORGAO" })))
+      .toEqual({ de: "GABIN", para: null });
+    expect(filtrarLinhaDoTempo([j, t], null, "")).toEqual([t, j]);
+    expect(filtrarLinhaDoTempo([j, t], "juntada", "")).toEqual([j]);
+    expect(filtrarLinhaDoTempo([j, t], null, "ana gabin")).toEqual([t]);
+    expect(filtrarLinhaDoTempo([j, t], null, "doc-1")).toEqual([j]);
+    expect(rotuloDoDia("2026-12-03", "2026-12-03")).toBe("Hoje");
+    expect(rotuloDoDia("2026-12-02", "2026-12-03")).toBe("Ontem");
+    expect(rotuloDoDia("2026-11-27", "2026-12-03")).toBe("27/11/2026 · sexta");
+  });
+
+  it("o fim no SIGA: o processo de destino da juntada ou o texto da última movimentação", () => {
+    const m = (data: string, evento: string): Movimentacao => ({ data, evento, tipo: "outras", cad_lotacao: "", cad_pessoa: "", at_lotacao: "", at_pessoa: "" });
+    expect(fimNoSiga([m("2026-11-01T10:00:00Z", "Recebimento"), m("2026-11-02T10:00:00Z", "Juntada | ao processo SINFRA-PRO-2026/04388")]))
+      .toBe("Juntado ao SINFRA-PRO-2026/04388. ");
+    expect(fimNoSiga([m("2026-11-02T10:00:00Z", "Arquivamento | processo arquivado")])).toBe("No SIGA: Processo arquivado. ");
+    expect(fimNoSiga([m("2026-11-02T10:00:00Z", "Arquivamento")])).toBe("");
+  });
+
+  it("o passo da medição no cartão Processo", () => {
+    const med = { id: 1, contrato_id: 7, titulo: "2ª Medição", competencia: null, passo: 2, passo_nome: "Análise do órgão", com_quem: null, acao: null, outros_processos: [] };
+    expect(passoDaMedicao({ ...med, estado: "planilha_enviada" })).toBe("Análise do órgão · aguardando o boletim");
+    expect(passoDaMedicao({ ...med, estado: "boletim_recebido" })).toBe("Análise do órgão · boletim registrado");
+    expect(passoDaMedicao({ ...med, estado: "recebida" })).toBe("Recebida");
+    expect(passoDaMedicao({ ...med, estado: "prevista", passo_nome: null })).toBe("—");
   });
 });
