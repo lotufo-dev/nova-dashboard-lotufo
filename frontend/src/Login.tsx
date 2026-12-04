@@ -1,72 +1,93 @@
-import { useEffect, useState } from "react";
-import { api, ApiErro, setCsrf } from "./api";
-import Simbolo from "./Simbolo";
-import "./login.css";
-import Falha from "./Falha";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FormularioEntrar } from "./entrarComum";
+import { Girador, Marca } from "./iconesKit";
+// A folha do kit (ta-tokens.css, ta-casca.css, kit.css) entra pela moldura (Moldura.tsx), que o App importa sempre: importa-la
+// aqui a traria antes das folhas das telas TA na ordem do pacote e mudaria a cascata delas. Aqui, so' o que e' do Entrar.
+import "./entrar.css";
+
+// A TELA ENTRAR, a unica fora da moldura (prototipo aprovado em 03/12/2026, prototipos/entrar/final-kit; decisoes em
+// docs/adr/0022): a peca .k-entrar do kit, em duas metades a partir de 1024 px, o formulario a' esquerda e, a' direita,
+// o painel escuro so' com a marca da Lotufo; abaixo de 1024 px, uma coluna, com a marca pequena acima do titulo. O
+// formulario (campos, linha de situacao, espera) e' o mesmo da janela "Sessao expirada" (entrarComum.tsx).
 
 // /api/auth/eu; `permissoes`: as do perfil, pela regra do servidor (#829, permissoes.ts)
 export interface Usuario { id: number; nome: string; perfil: string; email: string; permissoes?: readonly string[] }
 
-export default function Login({ aoEntrar }: { aoEntrar: (u: Usuario) => void }) {
-  const [email, setEmail] = useState("");
-  const [senha, setSenha] = useState("");
-  const [erro, setErro] = useState("");
-  const [enviando, setEnviando] = useState(false);
+/** O nome da marca no Entrar, como no prototipo aprovado (a moldura escreve "Lotufo"; ver docs/backlog.md). */
+export const NOME_DA_MARCA = "grupolotufo";
 
-  // O App so' titula as telas depois do login; sem isto a aba herdava "Início".
-  useEffect(() => { document.title = "Entrar · grupolotufo"; }, []);
+// Issue #417: fora do servidor oficial a dashboard sobe em modo copia (sem envio de e-mail e sem RM) e o /api/health diz
+// `instalacao: nao-autorizada`. A faixa vermelha do kit fica presa ao pe; aqui (Entrar e abertura) a pagina reserva a
+// altura dela, medida, para o botao Entrar nao ficar atras (na moldura, a .k-casca--com-faixa faz o mesmo).
+export function FaixaInstalacao({ aoMedir }: { aoMedir?: (altura: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !aoMedir) return;
+    const medir = () => aoMedir(el.offsetHeight);
+    medir();
+    if (typeof ResizeObserver !== "function") return;
+    const obs = new ResizeObserver(medir);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [aoMedir]);
+  return (
+    <div ref={ref} className="k-faixa-instalacao" role="status">
+      Instalação não autorizada da Dashboard Lotufo. Envio de e-mail e sincronização com o RM estão desligados.
+    </div>
+  );
+}
 
-  async function entrar(e: React.FormEvent) {
-    e.preventDefault();
-    setErro("");
-    setEnviando(true);
-    try {
-      const r = await api<{ nome: string; perfil: string; csrf: string }>(
-        "/api/auth/login", { method: "POST", body: JSON.stringify({ email, senha }) });
-      setCsrf(r.csrf);
-      const eu = await api<Usuario>("/api/auth/eu");
-      aoEntrar(eu);
-    } catch (falha) {
-      // credencial recusada (4xx) e servidor fora do ar pedem coisas diferentes de quem tenta entrar.
-      // 429 (#3, limite de login por origem): o computador estourou a cota; "senha errada" levaria a
-      // pedir desbloqueio, que nao resolve. Vale o texto do servidor, ja' em portugues.
-      setErro(falha instanceof ApiErro && falha.status === 429 ? falha.message
-        : falha instanceof ApiErro && falha.status >= 400 && falha.status < 500
-        ? "E-mail ou senha inválidos, ou usuário bloqueado. Confira os dois e tente de novo."
-        : "Não foi possível falar com o servidor. Tente de novo em instantes.");
-    } finally {
-      setEnviando(false);
-    }
-  }
+/** A raiz das telas fora da moldura (Entrar e abertura): a pagina do kit, com a folga da faixa quando ela existe. */
+function Raiz({ copia, children }: { copia: boolean; children: React.ReactNode }) {
+  const [faixa, setFaixa] = useState(0);
+  const estilo = copia && faixa ? ({ "--entrar-faixa-h": `${faixa}px` } as React.CSSProperties) : undefined;
+  return (
+    <div className={`k-pagina ta${copia ? " entrar--com-faixa" : ""}`} data-identidade="ta" style={estilo}>
+      {children}
+      {copia && <FaixaInstalacao aoMedir={setFaixa} />}
+    </div>
+  );
+}
+
+/** Abrindo: enquanto confere se ja' ha' sessao, a janela fica em branco; passado 1 s, o girador do kit no centro. */
+export function Abrindo({ copia = false }: { copia?: boolean }) {
+  const [girar, setGirar] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setGirar(true), 1_000);
+    return () => window.clearTimeout(id);
+  }, []);
+  return (
+    <Raiz copia={copia}>
+      <div className="entrar-abrindo" role="status" aria-label="Conferindo a sessão">
+        {girar && <Girador className="k-icone--24 k-girador--marca" />}
+      </div>
+    </Raiz>
+  );
+}
+
+export default function Login({ aoEntrar, copia = false }: { aoEntrar: (u: Usuario) => void; copia?: boolean }) {
+  // O App so' titula as telas depois do login; sem isto a aba herdava o titulo da tela de antes.
+  useEffect(() => { document.title = `Entrar · ${NOME_DA_MARCA}`; }, []);
 
   return (
-    <main className="entrar">
-      {/* o lado escuro e' da marca, parada: o L em vetor e o nome em dois pesos, as mesmas pecas do menu (#821) */}
-      <div className="entrar__marca">
-        <Simbolo className="entrar__simbolo" />
-        <span className="entrar__nome"><span className="entrar__nome-apoio">grupo</span>lotufo</span>
-      </div>
-      <div className="entrar__painel">
-        <div className="entrar__bloco">
-          <h1 className="entrar__titulo">Entrar</h1>
-          <form className="entrar__form" onSubmit={entrar}>
-            <label className="entrar__campo">
-              E-mail
-              <input type="email" name="email" autoComplete="username" spellCheck={false} required
-                     value={email} onChange={e => setEmail(e.target.value)} />
-            </label>
-            <label className="entrar__campo">
-              Senha
-              <input type="password" name="senha" autoComplete="current-password" required
-                     placeholder="••••••••"
-                     value={senha} onChange={e => setSenha(e.target.value)} />
-            </label>
-            {/* o papel de alerta fica no texto: a caixa acrescenta a palavra do nivel para o leitor de tela */}
-            {erro && <Falha>{erro}</Falha>}
-            <button type="submit" className="btn btn--primario entrar__botao" disabled={enviando}>{enviando ? "Entrando…" : "Entrar"}</button>
-          </form>
+    <Raiz copia={copia}>
+      <main className="k-entrar">
+        <div className="k-entrar__formulario">
+          <FormularioEntrar idBase="entrar" className="k-entrar__bloco" focoInicial="email" aoEntrar={aoEntrar}
+            antes={<>
+              <div className="k-entrar__marca-pequena" aria-hidden="true">
+                <Marca /><span className="k-menu__nome-marca">{NOME_DA_MARCA}</span>
+              </div>
+              <h1 className="k-titulo-pagina">Entrar</h1>
+            </>} />
         </div>
-      </div>
-    </main>
+        <div className="k-entrar__painel" aria-hidden="true">
+          <div className="k-entrar__marca">
+            <Marca className="k-marca--clara k-marca--grande" /><span className="k-menu__nome-marca">{NOME_DA_MARCA}</span>
+          </div>
+        </div>
+      </main>
+    </Raiz>
   );
 }

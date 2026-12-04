@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Admin from "./Admin";
-import { api, setCsrf } from "./api";
+import { api, definirPessoaDaSessao, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
 import AReceber from "./AReceber";
 import Caminho from "./Caminho";
 import DocumentosCertidoes from "./DocumentosCertidoes";
@@ -13,7 +13,7 @@ import ContratantePagina from "./ContratantePagina";
 import ContratoPagina from "./ContratoPagina";
 import Contratos from "./Contratos";
 import Inicio from "./Inicio";
-import Login, { type Usuario } from "./Login";
+import Login, { Abrindo, type Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
 import MedicoesLista from "./MedicoesLista";
 import MedicoesPagina from "./MedicoesPagina";
@@ -37,21 +37,15 @@ import { Link } from "./Link";
 import { abasDe } from "./menuMoldura";
 import Moldura from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
+import SessaoExpirada from "./SessaoExpirada";
 import { buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota } from "./rota";
 
 // A entrada por perfil e o caminho de cada rota moram em navegacao.ts; o menu, em menuMoldura.ts; a moldura (menu, topo,
 // sino, avatar), em Moldura.tsx. O App so' escolhe a tela. Todo perfil entra pelo Inicio (decisao do dono, 08/10/2026).
 
 // Issue #417: fora do servidor oficial a dashboard sobe em modo copia (sem envio de e-mail e sem RM) e o
-// /api/health diz `instalacao: nao-autorizada`. A faixa fica em toda tela, presa ao pe da janela: na moldura, a do kit
-// (Moldura.tsx); no login, que ainda nao foi refeito no kit, esta.
-function FaixaInstalacao() {
-  return (
-    <p className="faixa-instalacao" role="alert">
-      Instalação não autorizada da Dashboard Lotufo. Envio de e-mail e sincronização com o RM estão desligados.
-    </p>
-  );
-}
+// /api/health diz `instalacao: nao-autorizada`. A faixa vermelha do kit fica em toda tela, presa ao pe da janela: na
+// moldura (Moldura.tsx), no Entrar e na abertura (Login.tsx).
 
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -62,6 +56,26 @@ export default function App() {
   // tela onde o aviso vale; `de`: a tela recusada, que ainda e' a rota no instante do redirecionamento. Navegar para
   // qualquer outra o tira.
   const [aviso, setAviso] = useState<{ texto: string; na: string; de: string } | null>(null);
+  // A janela "Sessao expirada" (docs/adr/0022): um 401 de qualquer pedido (api.ts) a abre por cima da moldura, sem
+  // desmontar a pagina. Uma so': dois pedidos que voltam 401 juntos (a tela e o sino) caem no mesmo estado.
+  const [sessaoExpirada, setSessaoExpirada] = useState(false);
+  useEffect(() => {
+    // quem esta' logado nesta aba: o 403 de CSRF velho (api.ts) decide por ele entre ler o token novo e recarregar
+    definirPessoaDaSessao(usuario?.id ?? null);
+    if (!usuario) return;
+    return ouvirSessaoExpirada(() => setSessaoExpirada(true));
+  }, [usuario]);
+  const sessaoVoltou = useCallback(() => {
+    setSessaoExpirada(false);
+    window.dispatchEvent(new Event(EVENTO_SESSAO_VOLTOU));
+  }, []);
+  // "Entrar com outra conta": a tela Entrar inteira, vazia, no mesmo endereco (a pagina sai; o rascunho, se havia, a
+  // janela ja' perguntou). Depois de entrar, o endereco continua valendo, como no link aberto sem sessao.
+  const entrarComOutraConta = useCallback(() => {
+    setSessaoExpirada(false);
+    setCsrf(null);
+    setUsuario(null);
+  }, []);
 
   useEffect(() => {
     // O health e' aberto (sem login). Relido a cada 5 minutos: a leitura que falhou (servidor reiniciando) e o servidor
@@ -154,11 +168,11 @@ export default function App() {
   // A ancora (#emp-3) leva a secao quando a tela terminar de montar.
   useRolarAteSecao(usuario ? secao : "", caminhoDe(rota));
 
-  const faixa = copia ? <FaixaInstalacao /> : null;
-  if (carregando) return faixa;
+  // Abrindo: a pergunta "ha' sessao?" ainda no ar (em branco, o girador depois de 1 s)
+  if (carregando) return <Abrindo copia={copia} />;
   // Depois do login a URL que a pessoa abriu continua valendo (o efeito acima so'
   // troca "/" e o que ela nao pode ver): o link do e-mail leva a obra, nao a entrada.
-  if (!usuario) return <><Login aoEntrar={setUsuario} />{faixa}</>;
+  if (!usuario) return <Login aoEntrar={setUsuario} copia={copia} />;
 
   // A barra do topo escreve o caminho, e o trecho da pagina e' o titulo. Quem tem titulo proprio (o objeto, ou o "Bom
   // dia" do Inicio) fica com o h1 da pagina, e a barra nao repete um segundo h1.
@@ -167,7 +181,12 @@ export default function App() {
 
   const avisoAqui = aviso && aviso.na === rota.tela ? aviso.texto : null;
   const moldura = (pagina: React.ReactNode) => (
-    <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} aoFecharAviso={() => setAviso(null)}>{pagina}</Moldura>
+    <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} aoFecharAviso={() => setAviso(null)}
+      janela={sessaoExpirada
+        ? <SessaoExpirada usuario={usuario} aoEntrar={sessaoVoltou} aoEntrarComOutraConta={entrarComOutraConta} />
+        : null}>
+      {pagina}
+    </Moldura>
   );
 
   // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, a lista de Medicoes (issue #923) e a pagina da
