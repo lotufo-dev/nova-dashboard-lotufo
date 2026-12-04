@@ -206,7 +206,7 @@ def test_reaplicar_a_migracao_105_nao_mexe_na_medicao_gravada(client_admin):
     assert len(_sql("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='medicoes_baixa_sai_da_prevista'")) == 1
 
 
-def test_migracao_105_e_idempotente_e_nao_mexe_nas_linhas(tmp_path, monkeypatch):
+def test_migracao_105_em_banco_novo_roda_duas_vezes_sem_duplicar_coluna(tmp_path, monkeypatch):
     from app import db
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "m.db"))
     c = db.get_conn()

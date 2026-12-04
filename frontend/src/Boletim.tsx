@@ -564,12 +564,13 @@ const nomeMetade = (x: Medicao) => tituloMedicao(x).replace(/Medição/g, "medi�
  *  metade da pagina (a medicao e, no par, o reajuste, que tem o PDF proprio): o boletim anexado, com o aprovado, a data,
  *  a diferenca e o PDF, ou o formulario para soltar o boletim assinado (um aberto por vez). O passo nao trava: sem
  *  boletim a medicao segue. A recusa aparece dentro do cartao; gravado, a pagina rele (`aoMudar`). */
-export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, aoMudar }: {
+export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, aoFocar, aoMudar }: {
   ms: Medicao[]; podeEditar: boolean;
   /** o passo ja' foi feito (aberto depois): "Feito em" no alto */
   feito?: boolean; atual?: string | null; aoIrAtual?: () => void;
-  /** o endereco veio com #boletim: abre o formulario (o da metade sem boletim, senao o boletim novo) com o foco nele */
-  focar?: boolean;
+  /** o endereco veio com #boletim: abre o formulario (o da metade sem boletim, senao o boletim novo) com o foco nele;
+   *  `aoFocar` consome a ancora depois (voltar a' aba nao reabre o formulario) */
+  focar?: boolean; aoFocar?: () => void;
   /** depois de gravar: a pagina le de novo (a confirmacao ja' saiu na mensagem flutuante) */
   aoMudar: () => void;
 }) {
@@ -586,6 +587,8 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, a
   const aceite = useAgirLocal(() => { setAceitando(null); aoMudar(); });
   const datas = ms.map(x => boletimVigente(x)?.atestado_em).filter((d): d is string => !!d).sort();
   const faltaAlgum = ms.some(x => !boletimVigente(x));
+  // a caixa aberta (filha) ja' focou no efeito dela, que roda antes deste
+  useEffect(() => { if (focar) aoFocar?.(); }, [focar, aoFocar]);
 
   return (
     <>

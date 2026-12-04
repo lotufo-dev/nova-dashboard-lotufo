@@ -251,13 +251,14 @@ function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
  *  - `feito`: o passo ja' foi feito e esta' aberto depois ("Feito em", o boletim em leitura); sem a prop, vale o estado
  *    da medicao (depois de `planilha_enviada`).
  *  - `atual`/`aoIrAtual`: "Ir ao passo atual (…)" no Feito em.
- *  - `focarBoletim`: o endereco veio com #boletim (a frente do SIGA): rola ate' a caixa e foca o primeiro campo.
+ *  - `focarBoletim`: o endereco veio com #boletim (a frente do SIGA): rola ate' a caixa e foca o primeiro campo;
+ *    `aoFocar` consome a ancora (uma vez: voltar a' aba nao reabre nem rouba o foco).
  *  - `comSiga` (padrao true): a obra acompanha o processo pelo SIGA (o bloco "Localização do processo").
  *  - `aoMudar`: depois de gravar (boletim, aceite, processo): a pagina le de novo; a confirmacao ja' saiu na mensagem
  *    flutuante. `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga (gate Sol, PR #553). */
-export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, aoIrAtual, focarBoletim, comSiga = true, aoMudar, aoRevisar }: {
+export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar }: {
   m: Medicao; planilha: DetalhePlanilha | null; podeEditar: boolean;
-  feito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; comSiga?: boolean;
+  feito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
   aoMudar: () => void; aoRevisar?: () => void;
 }) {
   const [siga, setSiga] = useState<PainelSiga | null>(null);
@@ -288,7 +289,9 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
   }, [m.id]);
 
   const [caixa, setCaixa] = useState<"boletim" | "revisao">("boletim");
-  const [novo, setNovo] = useState(false);                // "Registrar boletim novo" no passo feito
+  // "Registrar boletim novo" no passo feito. #boletim com o boletim ja' recebido abre ja' com ele (o foco vai junto)
+  const [novo, setNovo] = useState(() => !!focarBoletim && (feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado))
+    && podeEditar && !EXCECOES.includes(m.estado));
   const [ancoras, setAncoras] = useState(false);
   const [aceitando, setAceitando] = useState(false);
   const boletim = useAgirLocal();
@@ -314,8 +317,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
   const janelaAceite = aceitando && (
     <JanelaAceiteDiferenca m={m} salvando={aceite.ocupado} agir={aceite.agir} erro={aceite.erro} aoFechar={() => setAceitando(false)} />
   );
-  // #boletim com o boletim ja' recebido (o passo feito): abre ja' o "Registrar boletim novo", com o foco nele
-  useEffect(() => { if (focarBoletim && ehFeito && edita) setNovo(true); }, [focarBoletim, ehFeito, edita]);
+  // #boletim: a caixa (filha) ja' focou no efeito dela, que roda antes deste; a ancora e' consumida (uma vez)
+  useEffect(() => { if (focarBoletim) aoFocar?.(); }, [focarBoletim, aoFocar]);
 
   if (ehFeito) {
     const b = boletimVigente(m);

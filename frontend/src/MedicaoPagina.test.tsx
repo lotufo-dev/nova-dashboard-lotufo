@@ -1249,6 +1249,13 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     const corpo = await painel("Análise do órgão");
     expect(within(corpo).getByRole("region", { name: "Boletim novo" })).toBeTruthy();
     await waitFor(() => expect(document.getElementById("form-boletim")!.contains(document.activeElement)).toBe(true));
+    // a ancora vale uma vez: voltar a' aba nao reabre o formulario
+    fireEvent.click(aba("Espelhos"));
+    await painel("Espelhos");
+    fireEvent.click(aba(/^Análise do órgão/));
+    const deNovo = await painel("Análise do órgão");
+    expect(within(deNovo).queryByRole("region", { name: "Boletim novo" })).toBeNull();
+    expect(within(deNovo).getByRole("button", { name: "Registrar boletim novo" })).toBeTruthy();
     cleanup();
     irPara("boletim");
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_enviada", com_envio_planilha: false }] });
@@ -1565,6 +1572,11 @@ describe("MT-PAR: o passo do boletim antes do espelho (issue #753)", () => {
     expect(within(corpo).queryByRole("button", { name: "Registrar boletim novo" })).toBeNull();
     await waitFor(() => expect(within(corpo).getByRole("region", { name: "Boletim" }).closest("form")!
       .contains(document.activeElement)).toBe(true));
+    // a ancora vale uma vez: voltar a' aba nao reabre o formulario da metade
+    fireEvent.click(aba("Espelhos"));
+    await painel("Espelhos");
+    fireEvent.click(aba(/^Análise do órgão/));
+    expect(within(await painel("Análise do órgão")).getByRole("button", { name: "Registrar boletim novo" })).toBeTruthy();
   });
 
   it("a medição que seguiu sem o boletim avisa, com o link para o passo; com o passo aberto, o aviso sai", async () => {

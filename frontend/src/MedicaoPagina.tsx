@@ -119,7 +119,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // gravado, mas a pagina nao releu: o aviso no alto pede para recarregar
   const [naoRecarregou, setNaoRecarregou] = useState(false);
   const [salvando, setSalvando] = useState(false);
-  const [painel, setPainel] = useState<Painel>(null);
+  const [painelPedido, setPainel] = useState<Painel>(null);
   const [alvoRecebimento, setAlvoRecebimento] = useState<Medicao | null>(null);
   // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
   const [vendo, setVendo] = useState<number | null>(null);
@@ -317,11 +317,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     && !(temPassosPlanilha && m.estado === "prevista");
   const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
   const boletimNoMenu = podeBoletim && !boletimNaEtapa && semPasso2;
-  // #boletim na obra sem o passo 2: abre a janela do boletim do Mais acoes (uma vez; fechada, a ancora nao a reabre)
-  useEffect(() => {
-    if (!focarBoletim || !boletimNoMenu) return;
-    setErro(""); setPainel("boletim"); setFocarBoletim(false);
-  }, [focarBoletim, boletimNoMenu]);
+  // #boletim na obra sem o passo 2: a janela do boletim do Mais acoes ja' aberta, enquanto a ancora nao foi consumida
+  // (fechar a consome: `fechar`). Os passos que mostram o boletim consomem pelo `consumirAncora`, depois do foco.
+  const painel: Painel = painelPedido ?? (focarBoletim && boletimNoMenu ? "boletim" : null);
+  const consumirAncora = () => setFocarBoletim(false);
 
   const titulo = m ? (doPar ? `${m.numero}ª medição e reajuste` : tituloMedicao(m).replace(/Medição/g, "medição")) : "Medição";
   useNomesDoCaminho({ obra: cab?.obra, medicao: m ? titulo : null,
@@ -407,7 +406,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // #208: o misto que ficou vigente para outra medicao (superado para esta) nao e' o espelho desta
   const espVigente = espelhos.find(e => e.situacao === "vigente" && e.medicoes.some(x => x.id === m.id && !x.superado));
   const abrir = (p: Painel) => { setErro(""); setPainel(p); };
-  const fechar = () => { setPainel(null); setAlvoRecebimento(null); setErro(""); };
+  const fechar = () => { setPainel(null); setAlvoRecebimento(null); setErro(""); setFocarBoletim(false); };
   const lib = par?.metades.find(x => x.medicao_id === m.id)?.liberacao;
   // a liberacao vem da auditoria, como as edicoes de valor (mesmo formato de data): entra na linha do tempo junto delas
   const base: MedicaoBase = m;
@@ -479,10 +478,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (n === 2) {
       if (passoBoletim) {
         return <>{planilhaMtpar}<PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar}
-          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoMudar={recarregar} /></>;
+          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} /></>;
       }
       return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} atual={nomeAtual}
-        aoIrAtual={irAtual} focarBoletim={focarBoletim} comSiga={processosSiga !== null} aoMudar={recarregar}
+        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
     if (n === 3) {
