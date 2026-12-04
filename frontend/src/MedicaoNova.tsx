@@ -877,7 +877,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   useEffect(() => { document.title = `${obra} · Nova medição · grupolotufo`; }, [obra]);
   useNomesDoCaminho({ obra: cab?.obra, medicao: "Nova medição", contratante: cab ? { nome: cab.contratante ?? cab.orgao, chave: cab.contratante_chave } : null });
 
-  const nomeObra = cab ? `${cab.obra_numero ? `${cab.obra_numero} · ` : ""}${cab.obra}` : "Obra";
+  const nomeObra = cab?.obra ?? "Obra";   // o nome inteiro, com o nº (docs/adr/0020)
   const caminho: TrechoCaminho[] = [
     { rotulo: "Obras", para: { tela: "obras" } },
     { rotulo: nomeObra, para: { tela: "obra", id: contratoId, aba: "medicoes" } },
@@ -890,11 +890,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
       <span className="k-selo k-selo--neutro" tabIndex={0}>Consórcio · valores integrais</span>
     </Dica>
   ) : null;
-  const cabeca = (
-    <div className="nm-cabeca">
-      <CabecaPagina titulo={titulo.titulo} complemento={titulo.complemento} caminho={caminho} ir={ir} acoes={consorcio} />
-    </div>
-  );
+  const cabeca = <CabecaPagina titulo={titulo.titulo} complemento={titulo.complemento} caminho={caminho} ir={ir} acoes={consorcio} />;
   const linkObra = <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }} ir={ir}>Abrir a obra {cab?.obra_numero ?? cab?.obra ?? ""}</Link>;
 
   let corpo: ReactNode;
@@ -931,7 +927,8 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   }
 
   return (
-    <div className="k-pilha k-pilha--6 nm-pagina">
+    // o cabecalho do kit ja' traz a margem de baixo (24 px): sem pilha aqui, para nao somar outra
+    <div className="nm-pagina">
       {cabeca}
       {corpo}
       {descartar && (

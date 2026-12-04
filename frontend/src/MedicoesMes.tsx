@@ -180,7 +180,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   let faixaHtml: ReactNode = null;
   if (!dados && !erro) {
     faixaHtml = (
-      <div className="k-faixa-etapas med-faixa" data-estado="carregando" aria-busy="true">
+      <div className="k-faixa-etapas med-etapas" data-estado="carregando" aria-busy="true">
         <div className="k-faixa-etapas__grade">
           {ETAPAS_MES.map(e => (
             <div key={e} className="k-faixa-etapas__etapa">
@@ -194,7 +194,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
     );
   } else if (faixa) {
     faixaHtml = (
-      <div className="k-faixa-etapas med-faixa" role="group" aria-label="Etapas da competência; escolha uma para filtrar a tabela"
+      <div className="k-faixa-etapas med-etapas" role="group" aria-label="Etapas da competência; escolha uma para filtrar a tabela"
         data-estado={trocando ? "relendo" : undefined} aria-busy={trocando || undefined}>
         <div className="k-faixa-etapas__grade">
           {faixa.etapas.map(x => (
@@ -292,7 +292,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   let corpo: ReactNode;
   if (!dados && erro) {
     corpo = (
-      <div className="k-cartao__corpo med-corpo">
+      <div className="k-cartao__corpo med-miolo">
         <Falha titulo={`Não foi possível ler ${compLonga(comp)}.`} aoTentar={tentar} tentando={lendo}>
           {erro} Nenhum número de outro mês é mostrado no lugar.
         </Falha>
@@ -320,7 +320,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
     );
   } else if (erro && !trocando && dados.competencia !== comp) {
     corpo = (
-      <div className="k-cartao__corpo med-corpo">
+      <div className="k-cartao__corpo med-miolo">
         <Falha titulo={`Não foi possível ler ${compLonga(comp)}.`} aoTentar={tentar} tentando={lendo}>
           {erro} Nenhum número de outro mês é mostrado no lugar.
         </Falha>
@@ -368,7 +368,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
                 <tbody key={g.contratante}>
                   <tr className="k-tabela__grupo">
                     <th scope="rowgroup" colSpan={6}>
-                      <span className="med-grupo">
+                      <span className="med-grupo-obra">
                         <span className="k-tabela__grupo-nome">{g.contratante} · {conta}</span>
                         {subtotal && <span className="k-tabela__grupo-nota">Subtotal</span>}
                       </span>

@@ -1,3 +1,4 @@
+import { partesDaObra } from "./listaObras";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -62,7 +63,7 @@ export function Aprovado({ l, nota }: {
   const dif = <SeloDiferenca abaixo={l.abaixo_do_pedido_centavos} acima={l.acima_do_pedido_centavos} base={l.pedido_do_aprovado_centavos} nota={nota} />;
   if (l.aprovado_centavos === null) return <Traco />;
   const tem = (l.abaixo_do_pedido_centavos ?? 0) > 0 || (l.acima_do_pedido_centavos ?? 0) > 0;
-  return tem ? <span className="med-valor"><Valor centavos={l.aprovado_centavos} />{dif}</span> : <Valor centavos={l.aprovado_centavos} />;
+  return tem ? <span className="med-aprovado"><Valor centavos={l.aprovado_centavos} />{dif}</span> : <Valor centavos={l.aprovado_centavos} />;
 }
 
 const CLASSE_DO_TOM: Record<string, string> = { alerta: " k-parada--alerta", ruim: " k-parada--ruim", bom: " k-parada--bom" };
@@ -204,13 +205,17 @@ export function PassosBarra({ nome, passo, total, tudoFeito, nomeDoPasso }: {
   );
 }
 
+/** O nome da obra com o nº em cinza (docs/adr/0020): `obra` ja' e' o nome inteiro ("082/2025 · Rodovia MT-388") e
+ *  `obra_numero` diz a parte dele que vai em cinza; sem ele, ou se ele nao abre o nome, o nome fica inteiro. */
+export function TextoDaObra({ obra, numero }: { obra: string; numero?: string | null }) {
+  const p = partesDaObra(obra, numero);
+  // o espaco depois do ponto fica fora do <span>: dentro dele, o nome acessivel do link sai "082/2025 ·Rodovia"
+  return p.numero === null ? <>{obra}</> : <><span className="k-tabela__numero">{p.numero} ·</span>{` ${p.nome}`}</>;
+}
+
 /** O nome da obra que abre a linha: o nº em cinza e o nome, como link. */
 export function NomeDaObra({ l, para, ir }: { l: { obra: string; obra_numero?: string | null }; para: Rota; ir: Ir }) {
-  return (
-    <Link className="k-tabela__titulo" para={para} ir={ir}>
-      {l.obra_numero && <span className="k-tabela__numero">{l.obra_numero} · </span>}{l.obra}
-    </Link>
-  );
+  return <Link className="k-tabela__titulo" para={para} ir={ir}><TextoDaObra obra={l.obra} numero={l.obra_numero} /></Link>;
 }
 
 export { casaBusca };

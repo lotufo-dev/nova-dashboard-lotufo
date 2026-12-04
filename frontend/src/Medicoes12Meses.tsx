@@ -67,7 +67,7 @@ export default function Medicoes12Meses({ busca, ir }: { busca: Busca; ir: Ir })
 
   if (!dados && erro) {
     return cartao(
-      <div className="k-cartao__corpo med-corpo">
+      <div className="k-cartao__corpo med-miolo">
         <Falha titulo="Não foi possível ler as medições." aoTentar={tentar} tentando={lendo}>{erro} As outras abas continuam disponíveis.</Falha>
       </div>,
     );
@@ -76,7 +76,7 @@ export default function Medicoes12Meses({ busca, ir }: { busca: Busca; ir: Ir })
     return cartao(
       <>
         <p className="k-so-leitor" role="status">Carregando as medições</p>
-        <div className="k-cartao__corpo med-corpo" aria-busy="true">
+        <div className="k-cartao__corpo med-miolo" aria-busy="true">
           {Array.from({ length: 6 }, (_, i) => (
             <div key={i} className="med-m12__esqueleto">{Array.from({ length: 13 }, (_, k) => <Esqueleto key={k} />)}</div>
           ))}

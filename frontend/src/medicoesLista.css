@@ -6,18 +6,18 @@
 .med-gatilho-texto { cursor: help; text-decoration: underline dotted var(--ta-cinza-300); text-underline-offset: 3px; }
 .med-gatilho-texto:focus-visible { outline-offset: 2px; }
 
-.med-topo { display: flex; flex-direction: column; }
+.med-abertura { display: flex; flex-direction: column; }
 .med-pagina { padding-bottom: var(--k-espaco-6); overflow-x: clip; }
 
 /* controles da cabeça do cartão (busca, Competência, Exportar CSV) lado a lado */
 .med-controles { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-3); }
 .med-controles > .k-procura { flex: 0 1 260px; width: 260px; min-width: 0; }
 .med-linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--k-espaco-3); }
-.med-corpo { padding: var(--k-espaco-5) var(--k-espaco-6) var(--k-espaco-6); }
+.med-miolo { padding: var(--k-espaco-5) var(--k-espaco-6) var(--k-espaco-6); }
 
 /* valor aprovado com a diferença embaixo */
-.med-valor { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.med-valor .k-selo { font-variant-numeric: tabular-nums; }
+.med-aprovado { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.med-aprovado .k-selo { font-variant-numeric: tabular-nums; }
 
 /* SIGA na coluna do ato: o setor como link e a situação pela regra do SIGA, alinhados à direita */
 .med-siga { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
@@ -35,13 +35,13 @@
 }
 @media (max-width: 767px) {
   .med-siga, .med-siga .k-parada { align-items: flex-start; text-align: left; }
-  .med-valor { align-items: flex-start; }
+  .med-aprovado { align-items: flex-start; }
 }
 
 /* Mês · cartão da competência */
 .med-comp__linha { flex-wrap: wrap; row-gap: var(--k-espaco-2); }
 .med-comp > .k-cartao__cabeca { padding: var(--k-espaco-5) var(--k-espaco-6) var(--k-espaco-4); }
-.med-faixa { border-top: 1px solid var(--ta-cinza-200); border-radius: 0 0 calc(var(--ta-raio-16) - 1px) calc(var(--ta-raio-16) - 1px); }
+.med-etapas { border-top: 1px solid var(--ta-cinza-200); border-radius: 0 0 calc(var(--ta-raio-16) - 1px) calc(var(--ta-raio-16) - 1px); }
 .med-comp__falha { padding-top: 0; }
 .med-faixa__dica { display: flex; align-items: stretch; }
 .med-faixa__dica > .k-faixa-etapas__etapa { flex: 1 1 auto; min-width: 0; text-align: left; }
@@ -65,7 +65,7 @@
 .med-feito { display: inline-flex; align-items: center; gap: 6px; color: var(--ta-cinza-700); white-space: nowrap; }
 .med-feito > .k-icone { color: var(--ta-verde-600); }
 .med-feito__sem-data { color: var(--ta-cinza-500); font-size: var(--ta-texto-12); font-style: italic; }
-.med-grupo { display: flex; align-items: center; justify-content: space-between; gap: var(--k-espaco-3); }
+.med-grupo-obra { display: flex; align-items: center; justify-content: space-between; gap: var(--k-espaco-3); }
 .med-nota { justify-content: flex-start; flex-wrap: nowrap; align-items: flex-start; gap: var(--k-espaco-2); padding: var(--k-espaco-4) var(--k-espaco-6); color: var(--ta-cinza-500); }
 .med-nota > .k-icone { flex: none; margin-top: 2px; }
 .med-nota .k-apoio { margin: 0; }
@@ -75,7 +75,7 @@
 .med-m12__trab { --k-tabela-fundo: var(--ta-cinza-50); background: var(--ta-cinza-50); }
 .med-m12__tabela .k-tabela__principal { min-width: 200px; }
 .med-m12__tabela > * > tr > :is(.med-m12__mes, .med-m12__cel) { padding-left: 2px; padding-right: 2px; }
-.med-m12__tabela .k-tabela__grupo-nome, .med-mes .med-grupo > .k-tabela__grupo-nome { position: sticky; left: var(--k-espaco-4); }
+.med-m12__tabela .k-tabela__grupo-nome, .med-mes .med-grupo-obra > .k-tabela__grupo-nome { position: sticky; left: var(--k-espaco-4); }
 .med-m12__tabela .k-tabela__principal .k-selo { margin-top: 4px; }
 .med-m12__selo { text-decoration: none; white-space: nowrap; }
 .med-m12__selo:hover { text-decoration: underline; }
@@ -92,3 +92,8 @@
 @media (max-width: 639px) {
   .med-controles > .k-procura { width: auto; flex: 1 1 140px; }
 }
+
+/* A caixa de marcar do kit (.k-marcar__caixa, no menu Competência) perde a altura para o `input[type="checkbox"]
+   { height: auto }` da fundação antiga (tokens.css), de mais especificidade; sem isto a caixa vira um traço. O conserto
+   de vez é no kit (pedido à frente 0a). */
+.med-pagina .k-marcar__caixa { height: 16px; }

@@ -12,7 +12,7 @@ import Medicoes12Meses from "./Medicoes12Meses";
 import MedicoesMes from "./MedicoesMes";
 import {
   Aprovado, BotaoAto, ChipsContratante, desde, Espera, NomeDaObra, Parada, PassosBarra, Procura, SemData, SigaBloco,
-  TextoComDica, Valor,
+  TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
 import { Abas, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Vazio } from "./pecasKit";
 import { trocarBusca, type AbaMedicoes, type Busca, type Ir, type Rota } from "./rota";
@@ -209,7 +209,7 @@ function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca
 
   if (!dados && erro) {
     return cartao(
-      <div className="k-cartao__corpo med-corpo">
+      <div className="k-cartao__corpo med-miolo">
         <Falha titulo="Não foi possível ler as medições." aoTentar={tentar} tentando={lendo}>{erro} Nada foi alterado.</Falha>
       </div>,
     );
@@ -344,7 +344,7 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
                 onClick={() => setEscolhida(o.contrato_id)}
                 onKeyDown={ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setEscolhida(o.contrato_id); } }}>
                 <span className="k-lista-solta__texto">
-                  <span>{o.obra_numero && <span className="k-tabela__numero">{o.obra_numero} · </span>}{o.obra}</span>
+                  <span><TextoDaObra obra={o.obra} numero={o.obra_numero} /></span>
                   <span className="k-lista-solta__apoio">{texto(situacaoDa(porObra.get(o.contrato_id) ?? []))}</span>
                 </span>
                 <span className="k-lista-solta__apoio">{o.contratante}</span>
@@ -380,7 +380,7 @@ export default function MedicoesLista({ usuario, aba = "fila", busca = {}, ir }:
   const aoContar = useCallback((n: number | null) => setNFila(n), []);
   return (
     <div className="k-pilha k-pilha--6 med-pagina">
-      <div className="med-topo">
+      <div className="med-abertura">
         <CabecaPagina titulo="Medições" apoio={APOIO[aba]}
           acoes={opera && (
             <button type="button" className="k-botao k-botao--contorno" onClick={() => setJanela(true)}>

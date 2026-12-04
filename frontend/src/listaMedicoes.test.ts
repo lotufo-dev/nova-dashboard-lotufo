@@ -7,7 +7,7 @@ import {
 const linha = (obra: string, extra: Partial<LinhaDaLista> = {}) =>
   ({ obra, contratante: "SINFRA", competencia: "2026-10", com_quem: "orgao", ...extra }) as LinhaDaLista;
 const LINHAS = [
-  linha("Sede Alfa", { com_quem: "lotufo", obra_numero: "041/2025" }),
+  linha("041/2025 · Sede Alfa", { com_quem: "lotufo", obra_numero: "041/2025" }),
   linha("Estações Beta", { competencia: "2026-09" }),
   linha("Hospital Gama", { contratante: "SES-MT", com_quem: "lotufo", competencia: "2026-08" }),
   linha("Obra sem órgão", { contratante: null, com_quem: "faturamento" }),
@@ -24,15 +24,15 @@ describe("listaMedicoes (#925)", () => {
     expect(semAcento("Estações")).toBe("estacoes");
     expect(nomes({ busca: " estacoes " })).toEqual(["Estações Beta"]);
     expect(nomes({ busca: "GAMA" })).toEqual(["Hospital Gama"]);
-    expect(nomes({ busca: "041/2025" })).toEqual(["Sede Alfa"]);
+    expect(nomes({ busca: "041/2025" })).toEqual(["041/2025 · Sede Alfa"]);
     expect(casaBusca({ obra: "Ponte" }, "")).toBe(true);
   });
 
   it("competência e contratante filtram juntos; o contratante é um só, e a contagem dos chips o ignora", () => {
-    expect(nomes({ competencias: ["2026-10"] })).toEqual(["Sede Alfa", "Obra sem órgão"]);
+    expect(nomes({ competencias: ["2026-10"] })).toEqual(["041/2025 · Sede Alfa", "Obra sem órgão"]);
     expect(nomes({ competencias: ["2026-09", "2026-08"] })).toEqual(["Estações Beta", "Hospital Gama"]);
     expect(nomes({ contratante: "SES-MT" })).toEqual(["Hospital Gama"]);
-    expect(nomes({ competencias: ["2026-10"], contratante: "SINFRA" })).toEqual(["Sede Alfa"]);
+    expect(nomes({ competencias: ["2026-10"], contratante: "SINFRA" })).toEqual(["041/2025 · Sede Alfa"]);
     expect(nomes({ contratante: "SES-MT" }, true)).toEqual(LINHAS.map(l => l.obra));
     const n = contagemPorContratante(LINHAS);
     expect([...n.entries()]).toEqual([["", 4], ["SINFRA", 2], ["SES-MT", 1]]);

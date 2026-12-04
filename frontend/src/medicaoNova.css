@@ -24,3 +24,8 @@
 
 /* A linha do efeito antes da fileira do fim: o ícone acompanha a primeira linha do texto. */
 .nm-efeito__icone { margin-top: -2px; color: var(--ta-cinza-500); }
+
+/* A bola da escolha (.k-escolha__bola) perde a altura para o `input[type="radio"] { height: auto }` da fundação antiga
+   (tokens.css), que tem mais especificidade e vale em toda a página; sem isto a bola vira um traço. O conserto de vez é
+   no kit (pedido à frente 0a). */
+.nm-pagina .k-escolha__bola { height: 16px; }

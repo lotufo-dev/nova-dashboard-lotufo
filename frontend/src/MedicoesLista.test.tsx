@@ -35,7 +35,7 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ped
 const SIGA: SigaDaLinha = { sem_processo: false, processo_id: 77, setor: "Gerência de Medição", link: null, dias_sem_movimentacao: 12,
   sobrestado: false, lido_em: "2026-12-01T09:00:00", situacao_tempo: null };
 const LOTUFO = [
-  linha(41, "Corredor Iota", 3, 22, 87139025, 86800410, { competencia: "2026-09", obra_numero: "041/2025" }),
+  linha(41, "041/2025 · Corredor Iota", 3, 22, 87139025, 86800410, { competencia: "2026-09", obra_numero: "041/2025" }),
   linha(21, "Hospital Delta", 3, 12, 47800000, 47156030, { contratante: "SES-MT" }),
   linha(4, "Maternidade Beta", 1, 6, 41238055, null, { contratante: "Pref. de Exemplo" }),
   linha(44, "Terminais Kapa", 5, null, 65512075, 65512075),
@@ -128,7 +128,7 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
   it("a linha: o nome com o nº em cinza, a medição, a competência e o contratante, o passo com o trilho, os dias e os valores", async () => {
     const tabela = await abrir();
     const cab = within(linhaDa(tabela, "041/2025 · Corredor Iota")).getByRole("rowheader");
-    expect(cab.querySelector(".k-tabela__numero")?.textContent).toBe("041/2025 · ");
+    expect(cab.querySelector(".k-tabela__numero")?.textContent).toBe("041/2025 ·");
     expect(texto(cab.querySelector(".k-tabela__sub"))).toBe("41ª medição · competência set/2026 · SINFRA");
     expect(within(cab).getByRole("link").getAttribute("href")).toBe("/obras/41/medicoes/410");
     const c = celulas(tabela, "041/2025 · Corredor Iota");

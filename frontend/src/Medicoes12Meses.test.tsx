@@ -19,7 +19,7 @@ const DOZE: DozeMeses = {
   hoje: "2026-12-02", em_trabalho: "2026-11", competencias: COMPS, limites: { dias_alerta: 10, dias_ruim: 20 },
   grupos: [
     { contratante: "SINFRA", obras: [
-      { contrato_id: 12, obra: "Rodovia Gama", obra_numero: "012/2024", encerrando: false, inicio: "2024-03-01",
+      { contrato_id: 12, obra: "012/2024 · Rodovia Gama", obra_numero: "012/2024", encerrando: false, inicio: "2024-03-01",
         celulas: [...Array.from({ length: 9 }, (_, i) => cel("recebida", "recebido", 100 + i)), { sem_medicao: true },
           cel("breve", "boletim", 110, { passo: "Espelhos", desde: "2026-11-13", dias_uteis: 12 }),
           cel("critico", "em_analise", 111, { passo: "Análise do órgão", desde: "2026-11-01", dias_uteis: 22 })] },
@@ -75,7 +75,7 @@ describe("Medições: os 12 meses no kit (#925)", () => {
     const breve = within(gama[10]).getByRole("link");
     expect(breve.className).toContain("k-selo--alerta");
     expect(breve.getAttribute("href")).toBe("/obras/12/medicoes/110");
-    expect(breve.getAttribute("aria-label")).toBe("Rodovia Gama · out/2026 · 110ª medição · Boletim (Espelhos) desde 13/11 · sem movimentação há 12 dias úteis · vence em breve");
+    expect(breve.getAttribute("aria-label")).toBe("012/2024 · Rodovia Gama · out/2026 · 110ª medição · Boletim (Espelhos) desde 13/11 · sem movimentação há 12 dias úteis · vence em breve");
     expect(within(gama[11]).getByRole("link").className).toContain("k-selo--ruim");
     const mu = within(linhaDa(tabela, "Ponte Mu")).getAllByRole("cell");
     expect(mu.slice(0, 8).map(c => texto(c))).toEqual(Array(8).fill("antes do contrato"));

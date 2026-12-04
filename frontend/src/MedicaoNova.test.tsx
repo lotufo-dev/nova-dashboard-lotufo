@@ -10,7 +10,7 @@ vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api"
 // Obra e valores inventados. As respostas imitam GET /cabecalho, /espelho, /planilhas/sugestao, /planilhas/avisos e
 // /reajuste/sugestao (`medicao_planilhas` e `reajuste`).
 const usuario = { id: 1, nome: "Admin Exemplo", email: "admin@exemplo.com.br", perfil: "admin" } as Usuario;
-const CAB = { obra: "Escola Alfa", obra_numero: "045/2025", orgao: "SINFRA", contratante: "SINFRA", contratante_chave: "sinfra",
+const CAB = { obra: "045/2025 · Escola Alfa", obra_numero: "045/2025", orgao: "SINFRA", contratante: "SINFRA", contratante_chave: "sinfra",
   percentual_lotufo_bp: 10000, execucao_fim: "2027-03-31", dias_execucao: 117, status: "ativo", sem_fluxo_medicao: false, passos_medicao: [1, 2, 3, 4, 5] };
 const ANTERIOR = { medicao_id: 55, numero: 12, competencia: "2026-10", periodo_inicio: "2026-10-01", periodo_fim: "2026-10-31", pedido_centavos: 128465040 };
 const SUG = { tipo: "execucao", numero: 13, numero_orgao: 13, competencia: "2026-11", periodo_inicio: "2026-11-01", periodo_fim: "2026-11-30",
@@ -79,7 +79,7 @@ describe("Nova medição no kit (#925)", () => {
     expect(texto(contrato)).toContain("01/10 a 31/10/2026 · solicitado R$ 1.284.650,40");
     expect(texto(contrato)).toContain("Prazo de execuçãoaté 31/03/2027");
     expect(within(contrato).queryByText(/Venceu há/)).toBeNull();
-    expect(document.title).toBe("Escola Alfa · Nova medição · grupolotufo");
+    expect(document.title).toBe("045/2025 · Escola Alfa · Nova medição · grupolotufo");
   });
 
   it("a resposta do envio é obrigatória; com “Não enviada”, grava a planilha e abre a medição", async () => {
