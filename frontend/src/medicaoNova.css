@@ -1,0 +1,26 @@
+/* Nova medição no kit (#925, prototipos/nova-medicao/final-kit/nova.css): só o que o kit não tem, com o prefixo nm-. */
+
+/* Coluna única abaixo de 1280 px na ordem aprovada: Planilha e carta, Saldo, Contrato, Já enviada ao órgão?, botões. As
+   duas colunas do .k-grade--principal viram "contents" e cada cartão recebe a ordem; a partir de 1280 px vale o 8 + 4 do kit. */
+.nm-grade { display: flex; flex-direction: column; gap: var(--k-espaco-4); }
+.nm-grade > .nm-col, .nm-grade > .nm-lado { display: contents; }
+.nm-o-alerta { order: 0; }
+.nm-o-planilha { order: 1; }
+.nm-o-saldo { order: 2; }
+.nm-o-contrato { order: 3; }
+.nm-o-envio { order: 4; }
+.nm-o-rodape { order: 5; }
+@media (min-width: 768px) { .nm-grade { gap: var(--k-espaco-6); } }
+@media (min-width: 1280px) {
+  .nm-grade { display: grid; align-items: start; }
+  .nm-grade > .nm-col, .nm-grade > .nm-lado { display: flex; }
+  /* a lateral (Saldo e Contrato) acompanha a rolagem do formulário, logo abaixo do topo */
+  .nm-lado { position: sticky; top: 96px; }
+}
+
+/* Esqueleto na medida do campo de 44 px (a .k-esqueleto do kit só tem barras de texto). */
+.nm-esqueleto { display: grid; gap: var(--k-espaco-4); }
+.nm-esq-campo { height: var(--k-controle-altura); margin: 0; border-radius: var(--ta-raio-10); }
+
+/* A linha do efeito antes da fileira do fim: o ícone acompanha a primeira linha do texto. */
+.nm-efeito__icone { margin-top: -2px; color: var(--ta-cinza-500); }
