@@ -160,14 +160,27 @@ export const medicaoComExcluidosNoRm = (medicoes, reg) => medicoes.map(m => (m.i
 } : m));
 
 // A Saude com a ultima rodada do RM recusando uma exclusao em massa.
-export const RM_EXCLUSAO_RECUSADA = {
-  configurado: true, ultima_sincronizacao: "2025-06-02T10:40:38-04:00", ultimo_erro: null, em_andamento: false,
-  rodadas: [{ id: 2, disparo: "agendada", estado: "success", iniciado_em: "2025-06-02T10:40:00-04:00",
-    terminado_em: "2025-06-02T10:40:38-04:00", nfs: 600, baixas: 900, alocacoes: 0, sugestoes: 0, recebimentos: 0, erro: null }],
-  custo_aviso: null,
+// O Monitoramento (GET /api/admin/monitoramento) com um servico trocado: a situacao vem pronta do servidor
+// (`monitoramento.situacao`), entao a prova troca o servico inteiro, como o servidor o mandaria.
+const trocarServico = (corpo, chave, troca) => ({ ...corpo, servicos: corpo.servicos.map(s => (s.chave === chave ? { ...s, ...troca } : s)) });
+
+export const monitoramentoComExclusaoRecusada = corpo => trocarServico(corpo, "rm", {
+  nivel: "atencao", estado: "exclusao", selo: "Exclusão recusada", tom: "alerta", atencao: "exclusão em massa recusada",
   exclusao_aviso: "Exclusão em massa recusada: 412 notas deixaram de vir do RM, inteiras ou em algum título (teto de 30). "
     + "Nada foi marcado como excluído. Ver docs/runbook.md, TOTVS RM.",
-};
+  ultima_rodada: { id: 2, disparo: "agendada", estado: "success", iniciado_em: new Date(Date.now() - 1200_000).toISOString(),
+                   terminado_em: new Date(Date.now() - 1160_000).toISOString(), erro: null },
+  lidas: { notas: 600, baixas: 900, ambiguas: 0, disparo: "agendada" },
+});
+
+export const monitoramentoComRadarComProblema = corpo => trocarServico(corpo, "radar", {
+  nivel: "falha", estado: "problema", selo: "Fonte com problema", tom: "ruim", atencao: null,
+  ultima_leitura: new Date(Date.now() - 3600_000).toISOString(), atrasada: false,
+  fontes: [{ fonte: "portal-estado", nome: "Portal de compras do Estado", situacao: "problema", lidos: 0, hora: null,
+             problema: "a página não respondeu depois de três tentativas", aguardando: null },
+           { fonte: "pncp", nome: "PNCP", situacao: "lida", lidos: 41, hora: new Date(Date.now() - 3600_000).toISOString(),
+             problema: null, aguardando: null }],
+});
 
 // ---- Segunda passada do acabamento (#717): o que a primeira deixou sem estado na prova.
 
@@ -656,12 +669,13 @@ export const painelDaCarteira = painel => {
 
 // A reconciliacao com o grupo "Títulos baixados no RM por valor menor" (docs/adr/0006): o banco da prova nao tem titulo
 // baixado com diferenca. Uma linha com medicao e outra de nota sem medicao, na primeira obra da prova.
-export const reconciliacaoComBaixados = (rec, reg) => ({ ...rec, baixados_com_diferenca: [
-  { titulo_id: 9301, nota_id: 9311, contrato_id: reg.obra, numero_instrumento: "001/2025/00/00-EXEMPLO", medicao_id: reg.medicao, numero: 1,
-    tipo: "execucao", competencia: "2025-04", numero_nf: "101", serie: "1", valor_original_centavos: 38000001,
+// A Conferencia com o RM com dois titulos baixados por valor menor: um da medicao da prova, outro de nota sem medicao.
+export const conferenciaComBaixadas = (conf, reg) => ({ ...conf, baixados_com_diferenca: [
+  { titulo_id: 9301, nota_id: 9311, contrato_id: reg.obra, obra: "Obra de exemplo", obra_numero: "001/2025", medicao_id: reg.medicao,
+    titulo: "Medição 1", competencia: "2025-04", numero_nf: "101", serie: "1", valor_original_centavos: 38000001,
     valor_baixado_centavos: 37800000, diferenca_centavos: 200001, data_baixa: "2025-07-10" },
-  { titulo_id: 9302, nota_id: 9312, contrato_id: reg.obra, numero_instrumento: "001/2025/00/00-EXEMPLO", medicao_id: null, numero: null,
-    tipo: null, competencia: null, numero_nf: "115", serie: null, valor_original_centavos: 50001, valor_baixado_centavos: 40000,
+  { titulo_id: 9302, nota_id: 9312, contrato_id: reg.obra, obra: "Obra de exemplo", obra_numero: "001/2025", medicao_id: null,
+    competencia: null, numero_nf: "115", serie: null, valor_original_centavos: 50001, valor_baixado_centavos: 40000,
     diferenca_centavos: 10001, data_baixa: null }] });
 
 // A obra paralisada e a obra em encerramento: o cabecalho muda o selo do estado e a aba Prazos mostra a paralisacao
