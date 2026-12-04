@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "./api";
 import Busca from "./Busca";
+import { ehMac } from "./buscaDados";
 import { Girador, IconeKit, Marca } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
@@ -174,9 +175,14 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, copia
   useEffect(() => { if (fileiraAberta) campoBusca.current?.focus(); }, [fileiraAberta]);
 
   // Ctrl K (Cmd K no Mac) e "/" (fora de campo de texto) levam a' busca, de qualquer tela
+  // quem tinha o foco antes do atalho: o Esc, com a lista fechada, devolve o foco a ele
+  const anterior = useRef<HTMLElement | null>(null);
   const irParaBusca = useCallback(() => {
-    if (telaLarga()) campoBusca.current?.focus();
-    else { setGaveta(false); setBuscaAberta(true); campoBusca.current?.focus(); }
+    const atual = document.activeElement;
+    if (atual instanceof HTMLElement && atual !== campoBusca.current && atual !== document.body) anterior.current = atual;
+    if (!telaLarga()) { setGaveta(false); setBuscaAberta(true); }
+    campoBusca.current?.focus();
+    campoBusca.current?.select();
   }, []);
   useEffect(() => {
     const tecla = (ev: KeyboardEvent) => {
@@ -184,7 +190,12 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, copia
       const digitando = !!alvo && (alvo.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(alvo.tagName));
       const modal = !!document.querySelector("dialog[open]");
       if (modal) return;
-      if (((ev.key === "k" || ev.key === "K") && (ev.ctrlKey || ev.metaKey)) || (ev.key === "/" && !digitando && !ev.ctrlKey && !ev.metaKey)) {
+      // No Mac o atalho e' so' o Cmd K: o Ctrl K fica com o campo de texto, onde apaga ate' o fim da linha. Com Shift ou
+      // Alt a tecla e' do navegador (Ctrl Shift K abre o console do Firefox).
+      const comando = ehMac() ? ev.metaKey && !ev.ctrlKey : ev.ctrlKey && !ev.metaKey;
+      const k = (ev.key === "k" || ev.key === "K") && comando && !ev.altKey && !ev.shiftKey;
+      const barra = ev.key === "/" && !digitando && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
+      if (k || barra) {
         ev.preventDefault();
         irParaBusca();
       }
@@ -220,11 +231,18 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, copia
 
   function fecharFileira() { setBuscaAberta(false); botaoLupa.current?.focus(); }
 
+  // Esc na busca do topo com a lista fechada: o foco volta para onde estava antes do atalho
+  function sairDaBusca() {
+    const volta = anterior.current;
+    anterior.current = null;
+    if (volta?.isConnected) volta.focus(); else campoBusca.current?.blur();
+  }
+
   const rotuloMenu = larga ? (recolhido ? "Abrir o menu" : "Recolher o menu") : gaveta ? "Fechar o menu" : "Abrir o menu";
 
   const busca = (
     <Busca variante={larga ? "topo" : "linha"} ir={ir} campoRef={campoBusca}
-      aoAbrir={larga ? undefined : () => setBuscaAberta(false)} aoEsc={larga ? undefined : fecharFileira} />
+      aoAbrir={larga ? undefined : () => setBuscaAberta(false)} aoEsc={larga ? sairDaBusca : fecharFileira} />
   );
 
   const classes = ["k-pagina", "k-casca", "ta"];

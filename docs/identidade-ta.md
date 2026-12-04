@@ -57,6 +57,12 @@ não os repete.
   sob `.ta` (`ta-casca.css`) vem antes do kit e não alcança botão, link e campo com classe `k-`; título, parágrafo e
   tabela continuam repostos também nas peças. A fundação antiga (`tokens.css`) também deixa de pintar botão e campo
   com classe `k-`. Motivo: o hover da reposição e o da fundação ganhavam do hover do kit.
+- **O foco dentro da ilha `.ta-legado` é o da fundação antiga.** A regra de foco da TA e a do kit deixam a ilha de fora
+  no próprio seletor (`:where(:not(.ta-legado *))`); `outline: revert` voltaria ao contorno do navegador. A linha do
+  `kit.css` com essa exclusão é a única diferença para o kit aprovado: ao atualizar o kit, mantê-la
+  (`pecasBase.test.tsx` cobra).
+- **A letra-base das telas refeitas antes do kit continua 16/1.5** (`ta-casca.css`): o `.k-pagina` (14/20) ganharia na
+  raiz. A tela refeita no kit, com raiz `k-`, fica com a base do kit.
 - **O que a moldura usa e o kit não desenha** fica em `moldura.css`, com prefixo `moldura-`.
 
 ## Moldura

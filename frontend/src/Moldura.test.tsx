@@ -186,6 +186,38 @@ describe("Moldura", () => {
     }
   });
 
+  it("no Mac o atalho e' so' o Cmd K (o Ctrl K apaga a linha no campo de texto); com Shift ou Alt a tecla e' do navegador", () => {
+    montar();
+    const area = document.createElement("textarea");
+    document.body.append(area);
+    const plataforma = Object.getOwnPropertyDescriptor(navigator, "platform");
+    try {
+      expect(apertar(area, { key: "k", ctrlKey: true, shiftKey: true })).toBe(false);     // Ctrl Shift K: console do Firefox
+      expect(apertar(area, { key: "k", ctrlKey: true, altKey: true })).toBe(false);
+      expect(apertar(area, { key: "k", metaKey: true })).toBe(false);                     // fora do Mac, a tecla do sistema
+      Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+      expect(apertar(area, { key: "k", ctrlKey: true })).toBe(false);
+      expect(apertar(area, { key: "k", metaKey: true, ctrlKey: true })).toBe(false);
+      expect(apertar(area, { key: "k", metaKey: true })).toBe(true);
+      expect(document.activeElement).toBe(screen.getByRole("combobox"));
+    } finally {
+      if (plataforma) Object.defineProperty(navigator, "platform", plataforma);
+      else delete (navigator as unknown as Record<string, unknown>).platform;
+      area.remove();
+    }
+  });
+
+  it("Esc na busca do topo, com a lista fechada, devolve o foco a quem o tinha antes do atalho", () => {
+    montar();
+    const campo = screen.getByRole("combobox");
+    const antes = screen.getByRole("button", { name: "antes" });
+    antes.focus();
+    fireEvent.keyDown(antes, { key: "/" });
+    expect(document.activeElement).toBe(campo);
+    fireEvent.keyDown(campo, { key: "Escape" });
+    expect(document.activeElement).toBe(antes);
+  });
+
   it("a diretoria nao tem sino; quem envia tem", async () => {
     montar("diretoria");
     expect(screen.queryByRole("button", { name: /notificações/i })).toBeNull();

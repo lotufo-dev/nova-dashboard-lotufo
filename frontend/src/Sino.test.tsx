@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import Sino, { quandoFoi, rotaDoDestino, type ItemSino } from "./Sino";
@@ -100,6 +100,17 @@ describe("Sino", () => {
     window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
     await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/sino")).toHaveLength(2));
     expect(screen.getByRole("button", { name: "Notificações, 1 item", hidden: true })).toBeTruthy();
+  });
+
+  it("duas leituras no ar: vale a ultima pedida, ainda que a primeira responda depois", async () => {
+    let soltarPrimeira!: (r: { itens: ItemSino[] }) => void;
+    api.mockImplementationOnce(() => new Promise(ok => { soltarPrimeira = ok; }));       // a leitura ao entrar, lenta
+    api.mockImplementation(() => Promise.resolve({ itens: [FALHA, RESPOSTA] }));         // a do fim da leitura das respostas
+    montar();
+    window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
+    await screen.findByRole("button", { name: "Notificações, 2 itens" });
+    await act(async () => { soltarPrimeira({ itens: [] }); });                           // o retrato velho chega por ultimo
+    expect(screen.getByRole("button", { name: "Notificações, 2 itens" })).toBeTruthy();
   });
 
   it("Esc fecha o painel e devolve o foco ao sino", async () => {

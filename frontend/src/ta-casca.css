@@ -11,6 +11,10 @@
   min-height: 100vh; background: var(--ta-cinza-50); color: var(--ta-cinza-800);
   font-family: var(--ta-fonte); font-size: var(--ta-texto-16); line-height: 1.5;
 }
+/* A letra-base das telas refeitas antes do kit (a Inicio, a lista de Medicoes, a pagina da medicao) continua a da TA: o
+   `.k-pagina` da moldura (14/20) vem depois e ganharia na raiz. Vale para o filho direto da coluna que nao e' peca do kit nem o topo da pagina antiga;
+   a tela refeita no kit (raiz com classe `k-`) fica com a base do kit. */
+.ta .k-conteudo > :where(:not([class^="k-"]):not([class*=" k-"]):not(.moldura-legado__topo)) { font-size: var(--ta-texto-16); line-height: 1.5; }
 .ta :where(button:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])) {
   display: inline-flex; align-items: center; gap: 0; height: auto; padding: 0; border: 0; border-radius: 0;
   background: transparent; color: inherit; font: inherit; line-height: inherit; transition: none; cursor: pointer;
@@ -35,7 +39,7 @@
 .ta :where(input:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])):hover, .ta :where(select:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])):hover, .ta :where(textarea:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])):hover,
 .ta :where(input:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])):focus-visible, .ta :where(select:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])):focus-visible, .ta :where(textarea:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])):focus-visible { border-color: var(--ta-cinza-200); }
 .ta :where(input:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"]))::placeholder, .ta :where(textarea:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"]))::placeholder { color: var(--ta-cinza-400); }
-.ta :focus-visible { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
+.ta :focus-visible:where(:not(.ta-legado *)) { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 /* A ILHA DA IDENTIDADE ANTIGA (`.ta-legado`, issue #925): o painel antigo que mora numa pagina da TA (o corpo de cada
    passo da pagina da medicao, enquanto nao e' redesenhado) fica fora da reposicao acima (o `:not(.ta-legado *)` de
    cada seletor) e volta a' letra e a' tinta da fundacao antiga. O `:where` mantem a forca da reposicao em uma classe,
@@ -44,7 +48,9 @@
   color: var(--cor-tinta); font-family: var(--fonte-texto); font-size: var(--texto-corpo); line-height: var(--entrelinha);
   caret-color: var(--cor-tinta);
 }
-.ta .ta-legado :focus-visible { outline: revert; outline-offset: revert; }
+/* O foco dentro da ilha e' o da fundacao antiga (tokens.css) e o de cada pagina: a regra de foco da TA, acima, e a do kit
+   (kit.css, `.k-pagina :focus-visible`) deixam a ilha de fora no proprio seletor. Um `revert` do contorno aqui voltaria ao
+   contorno do navegador, nao ao da fundacao, e apagaria o foco proprio das paginas (o editor de e-mail, o alerta). */
 
 /* icone de traco (iconesTa.tsx) */
 .ta .ta-i { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

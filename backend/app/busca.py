@@ -190,8 +190,8 @@ def _notas(conn: sqlite3.Connection, palavras: list[str], obras: dict[int, dict]
     vistas: set[int] = set()
     casadas = []
     for r in conn.execute(
-            "SELECT n.id, n.numero, n.numero_int, n.emissao, a.medicao_id, m.contrato_id, m.numero AS m_numero "
-            "FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL "
+            "SELECT n.id, n.numero, n.numero_int, n.emissao, a.medicao_id, m.contrato_id, m.numero AS m_numero, "
+            "m.tipo AS m_tipo FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL "
             "JOIN medicoes m ON m.id=a.medicao_id WHERE n.numero_int=? "
             "ORDER BY n.emissao IS NULL, n.emissao DESC, n.id DESC, m.tipo='reajuste', a.id", (numero,)):
         obra = obras.get(r["contrato_id"])
@@ -200,7 +200,7 @@ def _notas(conn: sqlite3.Connection, palavras: list[str], obras: dict[int, dict]
         vistas.add(r["id"])
         casadas.append({"id": r["id"], "numero": str(r["numero_int"]) if r["numero_int"] is not None else r["numero"],
                         "medicao_id": r["medicao_id"], "contrato_id": r["contrato_id"],
-                        "medicao": f"{r['m_numero']}ª medição", "obra": obra["nome"],
+                        "medicao": medicoes.titulo({"numero": r["m_numero"], "tipo": r["m_tipo"]}), "obra": obra["nome"],
                         "emissao": r["emissao"][:10] if r["emissao"] else None})
     return {"itens": casadas[:LIMITE], "total": len(casadas)}
 

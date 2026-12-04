@@ -96,7 +96,8 @@ export default function Busca({ variante, ir, aoAbrir, aoEsc, campoRef }: {
       setAtivo(a => (a + (ev.key === "ArrowDown" ? 1 : -1) + total) % total);
       return;
     }
-    if (ev.key === "Enter" && mostra && opcoes[ativo]) { ev.preventDefault(); abrir(opcoes[ativo]); }
+    // so' com a resposta da pergunta que esta' no campo: a lista antiga, ainda na tela enquanto a nova nao chega, nao se abre
+    if (ev.key === "Enter" && mostra && pronta && opcoes[ativo]) { ev.preventDefault(); abrir(opcoes[ativo]); }
   }
 
   // a opcao ativa fica a' vista quando a lista rola

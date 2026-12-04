@@ -146,6 +146,20 @@ describe("Busca", () => {
     expect(campo().getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("Enter nao abre a lista da pergunta anterior: so' a resposta da pergunta que esta' no campo", async () => {
+    api.mockResolvedValue(CHEIA);
+    const ir = montar();
+    await digitar("15");
+    await within(lista()).findAllByRole("option");
+    // a pessoa completa a pergunta e aperta Enter antes de a resposta nova chegar: a lista antiga segue na tela
+    api.mockImplementation(() => new Promise(() => {}));
+    fireEvent.change(campo(), { target: { value: "158" } });
+    expect(within(lista()).getAllByRole("option")).toHaveLength(6);
+    fireEvent.keyDown(campo(), { key: "Enter" });
+    expect(ir).not.toHaveBeenCalled();
+    expect((campo() as HTMLInputElement).value).toBe("158");
+  });
+
   it("clique no item abre a pagina dele", async () => {
     api.mockResolvedValue(CHEIA);
     const ir = montar();

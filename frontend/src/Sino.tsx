@@ -63,14 +63,23 @@ export default function Sino({ ir }: { ir: Ir }) {
   // as respostas dispensadas nesta sessao (medicao -> ultima resposta vista): a leitura que chega depois nao as traz de volta
   const vistas = useRef(new Map<number, number>());
 
+  // Duas leituras podem estar no ar (a do intervalo e a do fim da leitura das respostas): so' a ultima pedida vale, e
+  // nenhuma grava depois de a peca sair da tela.
+  const pedido = useRef(0);
+  const vivo = useRef(true);
+  useEffect(() => { vivo.current = true; return () => { vivo.current = false; }; }, []);
+
   const ler = useCallback(() => {
+    const meu = ++pedido.current;
+    const vale = () => vivo.current && meu === pedido.current;
     api<{ itens: ItemSino[] }>("/api/sino")
       .then(r => {
+        if (!vale()) return;
         setFalhou(false);
         setItens((r?.itens ?? []).filter(i => !(i.tipo === "resposta" && i.medicao_id !== undefined
           && (i.ate ?? 0) <= (vistas.current.get(i.medicao_id) ?? -1))));
       })
-      .catch(() => setFalhou(true));
+      .catch(() => { if (vale()) setFalhou(true); });
   }, []);
 
   useEffect(() => {

@@ -231,10 +231,19 @@ def test_envio_retido_so_depois_de_15_minutos(client, obra):
     [item] = _itens(eng)
     assert item == {"id": f"envio-retido:{pid}:2026-12-02T09:44:59-04:00", "tipo": "falha", "nivel": 1,
                     "titulo": "Envio da nota retido: confira os Enviados de Faturamento",
-                    "objeto": "15ª medição · MT-388", "quando": "2026-12-02T09:44:59-04:00",
+                    "objeto": "15ª Medição · MT-388", "quando": "2026-12-02T09:44:59-04:00",
                     "destino": {"tipo": "medicao", "contrato_id": obra["cid"], "medicao_id": obra["m15"],
                                 "passo": "envio"}}
     assert [i["nivel"] for i in _itens({**eng, "perfil": "admin"})] == [1]       # a administracao tambem envia
+
+
+def test_item_diz_o_tipo_da_medicao_reajuste_nao_se_confunde_com_a_execucao(client, obra):
+    """O envio so' do reajuste e a resposta ao reajuste dizem "Reajuste da 15ª Medição" (`medicoes.titulo`)."""
+    eng = _usuario("Engenheira da obra", "engenharia")
+    _protocolo(obra["cid"], [obra["r15"]], AGORA - datetime.timedelta(hours=1), eng["id"])
+    _resposta(eng["id"], obra["r15"], "2026-12-01T10:00:00Z", "m1")
+    assert [(i["tipo"], i["objeto"]) for i in _itens(eng)] == [
+        ("falha", "Reajuste da 15ª Medição · MT-388"), ("resposta", "Reajuste da 15ª Medição · MT-388")]
 
 
 # --- nivel 2: conta Microsoft ------------------------------------------------------------------------------
@@ -269,7 +278,7 @@ def test_resposta_nao_vista_uma_por_medicao_de_quem_enviou(client, obra):
     assert [i["medicao_id"] for i in itens] == [obra["m16"], obra["m15"]]       # a mais nova primeiro
     item = itens[1]
     assert item["titulo"].endswith(" respondeu") and item["titulo"] != " respondeu"
-    assert item["objeto"] == "15ª medição · MT-388"
+    assert item["objeto"] == "15ª Medição · MT-388"
     assert item["tipo"] == "resposta" and item["nivel"] == 3 and item["ate"] == ate
     assert item["destino"] == {"tipo": "medicao", "contrato_id": obra["cid"], "medicao_id": obra["m15"],
                                "passo": "analise"}

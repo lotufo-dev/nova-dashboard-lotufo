@@ -228,11 +228,14 @@ def test_nota_pelo_numero_com_a_medicao_e_a_obra(client, cenario):
         notas = _q(client, q)["notas"]
         assert notas["total"] == 1, q
         assert notas["itens"] == [{"id": nid, "numero": "4321", "medicao_id": cenario["m15"],
-                                   "contrato_id": cenario["mt"], "medicao": "15ª medição", "obra": "MT-388",
+                                   "contrato_id": cenario["mt"], "medicao": "15ª Medição", "obra": "MT-388",
                                    "emissao": "2026-10-20"}], q
     assert _q(client, "MT-388 4321")["notas"]["total"] == 1
     assert _q(client, "Coxipo 4321")["notas"]["total"] == 0      # as outras palavras filtram a obra
     assert _q(client, "432")["notas"]["total"] == 0              # o numero inteiro, nao um pedaco
+    # a nota ligada so' ao reajuste diz o tipo, como o grupo das medicoes (`medicoes.titulo`)
+    _nota("4400", cenario["r15"])
+    assert [n["medicao"] for n in _q(client, "4400")["notas"]["itens"]] == ["Reajuste da 15ª Medição"]
 
 
 def test_nota_partilhada_sai_uma_vez_com_a_execucao(client, cenario):

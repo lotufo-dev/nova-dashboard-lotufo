@@ -186,6 +186,12 @@ describe("Medições: uma fila sem mês, por quem age (#925)", () => {
     expect(window.location.pathname).toBe("/medicoes/quadro");
   });
 
+  it("a vista Resumo das medições leva à página do resumo, em endereço próprio", async () => {
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Resumo das medições" }));
+    expect(window.location.pathname).toBe("/resumo-medicoes");
+  });
+
   it("a busca por obra não diferencia acento e vale para as concluídas; sem resultado, uma linha curta", async () => {
     const tabela = await abrir();
     const campo = screen.getByRole("searchbox", { name: "Buscar obra" });

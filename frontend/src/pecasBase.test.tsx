@@ -136,12 +136,17 @@ describe("identidade TA", () => {
     // continuam repostos dentro das peças do kit, para a letra antiga (caixa alta, largura) não vazar nelas.
     const fora = (el: string, resto = "") => `.ta :where(${el}:not(.ta-legado *))${resto}`;
     const foraDoKit = (el: string, resto = "") => `.ta :where(${el}:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"]))${resto}`;
+    const FOCO_TA = ".ta :focus-visible:where(:not(.ta-legado *))";
     const repostos = [foraDoKit("button"), foraDoKit("button", ":hover:not(:disabled)"), foraDoKit("button", ":disabled"), foraDoKit("a"),
       foraDoKit("a", ":hover"), fora("h1"), fora("h2"), fora("h3"), fora("p"), fora("table"), fora("code"), foraDoKit("input"),
-      foraDoKit("input", ":hover"), foraDoKit("input", ":focus-visible"), ".ta :focus-visible"];
+      foraDoKit("input", ":hover"), foraDoKit("input", ":focus-visible"), FOCO_TA];
     for (const r of repostos) expect(seletores, r).toContain(r);
     // o foco da TA é o contorno azul da marca de ação
-    expect(blocosTa.find(b => b.seletor === ".ta :focus-visible")?.corpo).toMatch(/outline:\s*2px solid var\(--ta-marca\)/);
+    expect(blocosTa.find(b => b.seletor === FOCO_TA)?.corpo).toMatch(/outline:\s*2px solid var\(--ta-marca\)/);
+    // O foco da ilha antiga é o da fundação e o de cada página: a TA e o kit a deixam de fora no seletor, e ninguém usa
+    // `revert` (que voltaria ao contorno do navegador e apagaria o foco próprio das páginas antigas).
+    expect(ler("ta-casca.css")).not.toMatch(/outline:\s*revert/);
+    expect(ler("kit.css")).toContain(".k-pagina :focus-visible:where(:not(.ta-legado *)), .k-pagina [data-estado~=\"foco\"] {");
     // e cada elemento da lista é de fato pintado por tokens.css (a reposição não é sobra)
     for (const el of ["button", "a", "h1", "table", "code", "input", "p"])
       expect(regras, el).toMatch(new RegExp(`\\n${el}[,\\s{:]`));

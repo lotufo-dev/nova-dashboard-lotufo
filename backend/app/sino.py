@@ -16,7 +16,7 @@ A lista sai por nivel crescente e, no mesmo nivel, do mais novo ao mais antigo.
 """
 import datetime
 
-from app import (backup, correio, envio_reserva, instalacao, licitacoes, nome_obra, respostas_orgao, rm, seguranca,
+from app import (backup, correio, envio_reserva, instalacao, licitacoes, medicoes, nome_obra, respostas_orgao, rm, seguranca,
                  siga, tempo)
 from app.permissoes import tem
 
@@ -66,8 +66,10 @@ def _curto(texto: str) -> str:
     return texto if len(texto) <= OBJETO_MAX else texto[:OBJETO_MAX - 1].rstrip() + "…"
 
 
-def _medicao_e_obra(numero, obra: str | None) -> str:
-    return f"{numero}ª medição{nome_obra.SEPARADOR}{obra}" if obra else f"{numero}ª medição"
+def _medicao_e_obra(m, obra: str | None) -> str:
+    """"15ª Medição · MT-388"; o reajuste e a medicao de projeto dizem o tipo, como em toda tela (`medicoes.titulo`)."""
+    titulo = medicoes.titulo({"numero": m["numero"], "tipo": m["tipo"]})
+    return f"{titulo}{nome_obra.SEPARADOR}{obra}" if obra else titulo
 
 
 # --- nivel 0: administracao --------------------------------------------------------------------------------
@@ -161,7 +163,7 @@ def _envios_retidos(conn, agora: datetime.datetime) -> list[dict]:
             "SELECT p.id, p.contrato_id, p.envio_reservado_em, u.nome AS quem FROM protocolos p "
             "LEFT JOIN usuarios u ON u.id=p.envio_reservado_por WHERE p.envio_reservado_em IS NOT NULL AND p.envio_reservado_em <= ? AND p.etapa IN ('nota','unico') "
             "ORDER BY p.id", (limite.strftime("%Y-%m-%d %H:%M:%S"),)).fetchall():
-        m = conn.execute("SELECT m.id, m.numero FROM protocolo_medicoes pm JOIN medicoes m ON m.id=pm.medicao_id "
+        m = conn.execute("SELECT m.id, m.numero, m.tipo FROM protocolo_medicoes pm JOIN medicoes m ON m.id=pm.medicao_id "
                          "WHERE pm.protocolo_id=? ORDER BY m.tipo='reajuste', m.id LIMIT 1", (p["id"],)).fetchone()
         if m is None:
             continue
@@ -169,7 +171,7 @@ def _envios_retidos(conn, agora: datetime.datetime) -> list[dict]:
         quem = p["quem"] or "outro usuário"      # o mesmo nome da recusa de envio reservado (`envio_reserva`)
         out.append(_item(f"envio-retido:{p['id']}:{_iso(em)}", "falha", 1,
                          f"Envio da nota retido: confira os Enviados de {quem}",
-                         _medicao_e_obra(m["numero"], nome_obra.do_contrato(conn, p["contrato_id"])), em,
+                         _medicao_e_obra(m, nome_obra.do_contrato(conn, p["contrato_id"])), em,
                          {"tipo": "medicao", "contrato_id": p["contrato_id"], "medicao_id": m["id"],
                           "passo": "envio"}))
     return out
@@ -189,7 +191,7 @@ def _respostas(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
     for r in respostas_orgao.nao_vistas(conn, usuario["id"]):
         em = _instante(r["recebida_em"]) or agora
         out.append(_item(f"resposta:{r['medicao_id']}:{r['ate']}", "resposta", 3, f"{r['orgao']} respondeu",
-                         _medicao_e_obra(r["numero"], r["obra"]), em,
+                         _medicao_e_obra(r, r["obra"]), em,
                          {"tipo": "medicao", "contrato_id": r["contrato_id"], "medicao_id": r["medicao_id"],
                           "passo": "analise"}, medicao_id=r["medicao_id"], ate=r["ate"]))
     return out

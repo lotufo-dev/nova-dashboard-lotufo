@@ -228,7 +228,8 @@
    cortaria o contorno usa .k-foco-dentro no recipiente: o contorno passa para dentro. Os campos (formulários, filtros, busca)
    trocam o contorno pela borda azul-clara com --k-anel-foco; isso é da folha deles. O recipiente que recebe foco por código
    (tabindex="-1") e a <dialog> não ganham contorno (pedido do grupo janelas). */
-.k-pagina :focus-visible, .k-pagina [data-estado~="foco"] { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
+/* No app (fora do kit aprovado): a ilha da identidade antiga (.ta-legado, ta-casca.css) fica com o foco da fundacao. */
+.k-pagina :focus-visible:where(:not(.ta-legado *)), .k-pagina [data-estado~="foco"] { outline: 2px solid var(--ta-marca); outline-offset: 2px; }
 .k-pagina :focus:not(:focus-visible) { outline: none; }
 .k-pagina [tabindex="-1"]:focus-visible, .k-pagina dialog:focus-visible { outline: none; }
 .k-foco-dentro :focus-visible, .k-foco-dentro [data-estado~="foco"] { outline-offset: -2px; }
