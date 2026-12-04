@@ -82,7 +82,7 @@ describe("Busca", () => {
       "Consórcio Exemplo 1500.000.000/0001-00 · consórcio",
     ]);
     expect(opcoes.map(o => o.getAttribute("href"))).toEqual(
-      ["/obras/7", "/obras/7/medicoes/70", "/obras/8/medicoes/71", "/siga/processos/3", "/obras/7/medicoes/70#notas", "/documentos/2"]);
+      ["/obras/7", "/obras/7/medicoes/70", "/obras/8/medicoes/71", "/siga/processos/3", "/obras/7/medicoes/70#notas", "/documentos?empresa=2"]);
     // a contagem do grupo cortado diz quantos ha' ao todo; o realce marca a palavra achada
     expect(within(grupos[1]).getByText("2 de 12")).toBeTruthy();
     expect([...opcoes[1].querySelectorAll("mark")].map(m => m.textContent)).toEqual(["15"]);

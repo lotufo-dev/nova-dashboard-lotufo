@@ -366,7 +366,10 @@ describe("menu da moldura", () => {
     expect(abasDe({ tela: "medicoes", aba: "mes" })).toBeNull();
     expect(paraDoItem("medicoes", "diretoria")).toEqual({ tela: "medicoes", aba: "mes" });
     expect(paraDoItem("medicoes", "engenharia")).toEqual({ tela: "medicoes" });
-    expect(abasDe({ tela: "documentos" })).toMatchObject({ acesa: "certidoes" });
+    // Documentos (docs/adr/0030) tem as tres abas dentro da pagina, no kit: sem a fileira provisoria
+    expect(abasDe({ tela: "documentos" })).toBeNull();
+    expect(abasDe({ tela: "documentos", pagina: "garantias" })).toBeNull();
+    expect(abasDe({ tela: "licitacoes-fontes" })).toMatchObject({ acesa: "licitacoes-fontes" });
     // o Financeiro (docs/adr/0023) tem as abas Em aberto e Fechamento dentro da pagina, no kit: sem a fileira provisoria
     expect(abasDe({ tela: "financeiro" })).toBeNull();
     // a area de uma pagina so' e o objeto dentro da area nao tem abas

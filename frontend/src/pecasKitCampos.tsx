@@ -179,7 +179,11 @@ function useAbreFecha<G extends HTMLElement>() {
 
 // ------------------------------------------------------------------------------------------------------------ seletor
 
-export type OpcaoSeletor = { valor: string; texto: string; apoio?: ReactNode; contagem?: number; desligado?: boolean };
+/** `grupo`: o titulo do bloco (.k-lista-solta__titulo) que a opcao abre quando muda do anterior ("Consórcios");
+ *  `procura`: o que mais a busca acha alem do texto (o CNPJ so' com os digitos). */
+export type OpcaoSeletor = {
+  valor: string; texto: string; apoio?: ReactNode; contagem?: number; desligado?: boolean; grupo?: string; procura?: string;
+};
 
 /** O seletor (.k-seletor): o gatilho ("Farol: todos") e a lista solta que abre embaixo. Um valor (`valor` string,
  *  role="listbox": setas, Home/End, Enter escolhe e fecha) ou varios (`multiplo`, `valor` lista: caixas de marcar e o
@@ -198,7 +202,9 @@ export function Seletor({
   const [filtro, setFiltro] = useState("");
   const lista = useRef<HTMLDivElement>(null);
   const escolhidos = Array.isArray(valor) ? valor : valor ? [valor] : [];
-  const visiveis = filtro ? opcoes.filter(o => o.texto.toLowerCase().includes(filtro.toLowerCase())) : opcoes;
+  const digitos = filtro.replace(/\D/g, "");
+  const visiveis = filtro ? opcoes.filter(o => o.texto.toLowerCase().includes(filtro.toLowerCase())
+    || (!!digitos && !!o.procura && o.procura.includes(digitos))) : opcoes;
   const textoDoValor = multiplo
     ? escolhidos.length === 0 ? null : escolhidos.length === 1 ? opcoes.find(o => o.valor === escolhidos[0])?.texto : `${escolhidos.length} escolhidas`
     : opcoes.find(o => o.valor === escolhidos[0])?.texto;
@@ -242,7 +248,8 @@ export function Seletor({
         role={multiplo ? "group" : "listbox"} aria-label={rotulo} hidden={!aberto} onKeyDown={naLista}>
         {busca && <div className="k-seletor__busca"><Procura valor={filtro} aoMudar={setFiltro} rotulo={`Buscar em ${rotulo.toLowerCase()}`} menu /></div>}
         {visiveis.length === 0 && <p className="k-lista-solta__vazio">Nada com essa busca.</p>}
-        {visiveis.map(o => (multiplo ? (
+        {visiveis.map((o, i) => [o.grupo && o.grupo !== visiveis[i - 1]?.grupo
+          && <p key={`g-${o.grupo}`} className="k-lista-solta__titulo" aria-hidden="true">{o.grupo}</p>, multiplo ? (
           <label key={o.valor} className="k-lista-solta__item">
             <input className="k-marcar__caixa" type="checkbox" checked={escolhidos.includes(o.valor)} disabled={o.desligado} onChange={() => escolher(o.valor)} />
             <span className="k-lista-solta__texto">{o.texto}{o.apoio && <span className="k-lista-solta__apoio">{o.apoio}</span>}</span>
@@ -257,7 +264,7 @@ export function Seletor({
             {o.contagem !== undefined && <span className="k-contador">{o.contagem}</span>}
             <IconeKit nome="feito" className="k-lista-solta__visto" />
           </div>
-        )))}
+        )])}
         {multiplo && (
           <div className="k-seletor__pe">
             <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno"

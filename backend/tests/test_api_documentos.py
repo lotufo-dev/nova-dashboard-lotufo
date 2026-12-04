@@ -297,7 +297,7 @@ def test_anexar_distingue_certidao_de_regularidade_pelo_conteudo(client_admin, m
     assert (r["leitura"]["competencia"], r["leitura"]["entidade_id"]) == ("2026-08", 1)
     g = client_admin.post("/api/documentos/anexar", files=_arq("x.pdf"))
     assert g.status_code == 201, g.text
-    assert (g.json()["documento"], g.json()["competencia"]) == ("regularidade", "2026-08")
+    assert (g.json()["documento"], g.json()["competencia"], g.json()["entidade_id"]) == ("regularidade", "2026-08", 1)
     c = db.get_conn()
     assert c.execute("SELECT entidade_id, competencia FROM regularidades").fetchall()[0][:] == (1, "2026-08")
     c.close()

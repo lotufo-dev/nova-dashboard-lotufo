@@ -105,6 +105,22 @@ describe("Seletor", () => {
     expect(gatilho.textContent).toContain("Escolha");
   });
 
+  it("grupos com título e a busca que também acha pelo número (Documentos: nome ou CNPJ)", () => {
+    const empresas = [
+      { valor: "", texto: "Todas" },
+      { valor: "1", texto: "Construtora Alfa", grupo: "Própria", procura: "11222333000100" },
+      { valor: "2", texto: "Consórcio Beta", grupo: "Consórcios", procura: "44555666000199" },
+      { valor: "3", texto: "Gama Obras", grupo: "Consórcios", procura: "77888999000100" },
+    ];
+    render(<Seletor rotulo="Empresa" prefixo="Empresa:" opcoes={empresas} valor="" busca aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: /Empresa:/ }));
+    const lista = screen.getByRole("listbox", { name: "Empresa" });
+    expect([...lista.querySelectorAll(".k-lista-solta__titulo")].map(t => t.textContent)).toEqual(["Própria", "Consórcios"]);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "44.555" } });
+    expect(within(lista).getAllByRole("option").map(o => o.textContent)).toEqual(["Consórcio Beta"]);
+    expect([...lista.querySelectorAll(".k-lista-solta__titulo")].map(t => t.textContent)).toEqual(["Consórcios"]);
+  });
+
   it("o foco que sai para outro controle (Tab) fecha a lista sem puxar o foco de volta", () => {
     render(<><Seletor rotulo="Farol" opcoes={opcoes} valor="todos" aoMudar={() => {}} /><button type="button">Depois</button></>);
     const gatilho = screen.getByRole("button", { name: "Farol" });

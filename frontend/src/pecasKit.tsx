@@ -283,7 +283,7 @@ export function CabecaPagina({ titulo, complemento, apoio, caminho, ir, acoes, a
 export const idDaAba = (idBase: string, chave: string) => `${idBase}-aba-${chave}`;
 
 export type Aba<C extends string = string> = {
-  chave: C; rotulo: string; contagem?: number; tomContagem?: "ruim" | "alerta" | "info"; rotuloContagem?: string; para?: Rota;
+  chave: C; rotulo: ReactNode; contagem?: number; tomContagem?: "ruim" | "alerta" | "info"; rotuloContagem?: string; para?: Rota;
   /** o complemento cinza depois do rotulo (.k-abas__detalhe): "Mês · nov/26" */
   detalhe?: string;
 };
@@ -348,7 +348,7 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
  *  uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a porta que filtra (.k-numero--porta, botao com
  *  aria-pressed); `para` faz a porta que leva a outra tela (link). */
 export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true, carregando, aoClicar, ligado, para, ir }: {
-  rotulo: string; valor: ReactNode; apoio?: ReactNode; tom?: "bom" | "ruim" | "alerta"; tomApoio?: "bom" | "ruim" | "alerta";
+  rotulo: ReactNode; valor: ReactNode; apoio?: ReactNode; tom?: "bom" | "ruim" | "alerta"; tomApoio?: "bom" | "ruim" | "alerta";
   solto?: boolean; carregando?: boolean; aoClicar?: () => void; ligado?: boolean; para?: Rota; ir?: Ir;
 }) {
   const miolo = (

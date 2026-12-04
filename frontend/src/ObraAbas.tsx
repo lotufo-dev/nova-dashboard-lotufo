@@ -113,8 +113,8 @@ function QuadroExigidos({ contratoId, natureza }: { contratoId: number; natureza
             <li key={`${i.entidade_id}-${i.chave ?? i.tipo_id}`}>
               <span className="docs-falta__item">{oQueFalta(i)}</span>
               <Link className="link"
-                para={i.chave === "regularidade" ? { tela: "documentos-empresa", id: i.entidade_id, aba: "regularidade" }
-                  : { tela: "documentos-empresa", id: i.entidade_id }}>
+                para={i.chave === "regularidade" ? { tela: "documentos", pagina: "regularidade" } : { tela: "documentos" }}
+                busca={{ empresa: String(i.entidade_id) }}>
                 {i.entidade ?? "Abrir em Documentos"}
               </Link>
             </li>

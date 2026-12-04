@@ -1,7 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContratoObra, DocumentosObra } from "./ObraAbas";
-import { hrefDe } from "./rota";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -43,10 +42,9 @@ describe("Documentos da obra", () => {
     expect(linhas.map(l => l.textContent)).toEqual(
       ["CND FederalConstrutora Alfa", "CNDTConstrutora Beta", "Regularidade mensal de 10/2026Construtora Gama"]);
     const destino = (n: number) => within(linhas[n]).getByRole("link").getAttribute("href");
-    expect(destino(0)).toBe(hrefDe({ tela: "documentos-empresa", id: 1 }));
-    expect(destino(1)).toBe(hrefDe({ tela: "documentos-empresa", id: 2 }));
-    expect(destino(2)).toBe(hrefDe({ tela: "documentos-empresa", id: 3, aba: "regularidade" }));
-    expect(destino(0)).toBe("/documentos/1");
+    expect(destino(0)).toBe("/documentos?empresa=1");
+    expect(destino(1)).toBe("/documentos?empresa=2");
+    expect(destino(2)).toBe("/documentos/regularidade?empresa=3");
   });
 
   it("a lista completa de certidões por empresa não aparece: sem tabela, sem validade, sem emitir", async () => {

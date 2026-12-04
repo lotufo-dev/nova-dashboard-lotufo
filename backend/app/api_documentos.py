@@ -351,4 +351,5 @@ def anexar(arquivo: UploadFile = File(...),
     if f["entidade_id"] is None:
         raise HTTPException(422, "Folha do DP: empresa não identificada no cadastro")
     r = regularidade(arquivo, f["entidade_id"], f["competencia"], corrigido=False, usuario=usuario, conn=conn)
-    return {**r, "documento": "regularidade", "entidade": f["entidade"], "competencia": f["competencia"]}
+    return {**r, "documento": "regularidade", "entidade_id": f["entidade_id"], "entidade": f["entidade"],
+            "competencia": f["competencia"]}
