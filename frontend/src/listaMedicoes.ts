@@ -31,6 +31,8 @@ export type LinhaDaLista = ComparadosDaLinha & {
   passos: PassoDaLista[];
   parada: { dias_uteis: number | null; desde: string | null; tom: TomDaParada | null } | null;
   acao: AtoDaLista | null; nota_enviada_em: string | null; siga?: SigaDaLinha | null;
+  /** So' na nao iniciada: a competencia da ultima medicao da obra (nula: "sem medições"). */
+  ultima_competencia?: string | null;
 };
 export type GrupoDaLista = { com_quem: ComQuem; linhas: LinhaDaLista[] };
 export type ListaMedicoes = {
@@ -50,7 +52,8 @@ export const COLUNAS_MES: readonly ColunaMes[] = ["em_analise", "boletim", "nota
 export type SituacaoDaEtapa = "feito" | "sem_registro" | "atual" | "futuro";
 export type LinhaDoMes = ComparadosDaLinha & {
   contrato_id: number; obra: string; obra_numero?: string | null; contratante: string | null; encerrando: boolean;
-  inicio: string | null; medicao_id: number | null; medicao_ids: number[]; numero: number | null; medicao: string | null;
+  /** O contrato ativo (a obra encerrada com medicao na competencia aparece no Mes, mas nao na janela "Nova medição"). */
+  ativa: boolean; inicio: string | null; medicao_id: number | null; medicao_ids: number[]; numero: number | null; medicao: string | null;
   nao_iniciada: boolean; ultima_competencia: string | null; etapa: EtapaMes;
   etapas: Partial<Record<ColunaMes, { situacao: SituacaoDaEtapa; data: string | null }>>;
   passo: { numero: number; nome: string } | null; com_quem: ComQuem | null; acao: AtoDaLista | null;
@@ -120,6 +123,8 @@ export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
 
 /** "nov/2026". */
 export const compCurta = fmtMesAno;
+/** O apoio da obra nao iniciada na Fila e no Mes: "última em set/2026" ou, sem medicao nenhuma, "sem medições". */
+export const ultimaMedicao = (comp: string | null | undefined) => comp ? `última em ${fmtMesAno(comp)}` : "sem medições";
 /** "nov/26". */
 export const compAbrev = fmtMesCurto;
 /** "novembro de 2026". */

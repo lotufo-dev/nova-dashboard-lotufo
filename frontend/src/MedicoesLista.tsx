@@ -4,7 +4,7 @@ import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
   alternar, casaBusca, compAbrev, compCurta, competenciasDe, compSoma, contagemPorContratante, contratantesDe, filtrar,
-  filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, type LinhaDaLista, type LinhaDoMes,
+  filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
   type ListaMedicoes, type Mes,
 } from "./listaMedicoes";
 import type { Usuario } from "./Login";
@@ -46,6 +46,7 @@ export function useLeitura<T>(url: string | null) {
     if (url === null) return;
     let vivo = true;
     setLendo(true);
+    setErro("");      // a falha de outro endereco (a competencia anterior do Mes) nao fica na tela
     api<T>(url)
       .then(d => { if (vivo) { setDados(d); setErro(""); } })
       .catch(e => { if (vivo) setErro(mensagemDeErro(e)); })
@@ -86,7 +87,8 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
 function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; hoje: string; ir: Ir }) {
   const naoIniciada = l.medicao_id === null;
   const destino: Rota = naoIniciada ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id! };
-  const apoio = [l.medicao, `competência ${compCurta(l.competencia)}`, l.contratante].filter(Boolean).join(" · ");
+  const apoio = [l.medicao, `competência ${compCurta(l.competencia)}`, naoIniciada && ultimaMedicao(l.ultima_competencia),
+    l.contratante].filter(Boolean).join(" · ");
   const dias = l.parada?.dias_uteis;
   const passo = l.passo.posicao !== null ? l.passo.posicao - 1 : -1;
   return (
@@ -305,7 +307,7 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
   const { dados, erro, tentar, lendo } = useLeitura<Mes>("/api/medicoes/mes");
   const [q, setQ] = useState("");
   const [escolhida, setEscolhida] = useState<number | null>(null);
-  const linhas = dados ? dados.grupos.flatMap(g => g.linhas) : [];
+  const linhas = dados ? dados.grupos.flatMap(g => g.linhas).filter(l => l.ativa) : [];      // so' as obras ativas
   const porObra = new Map<number, LinhaDoMes[]>();
   for (const l of linhas) porObra.set(l.contrato_id, [...(porObra.get(l.contrato_id) ?? []), l]);
   const obras = [...porObra.values()].map(ls => ls[0]).filter(l => casaBusca(l, q))

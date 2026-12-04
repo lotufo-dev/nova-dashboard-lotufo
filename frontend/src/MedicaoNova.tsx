@@ -724,7 +724,7 @@ function diaSeguinte(iso: string): string {
 /** O periodo sugerido para a competencia, a regra de `medicao_planilhas.periodo_sugerido` (decisao B6, 03/12/2026):
  *  ate' o fim do mes; do dia seguinte ao fim da anterior quando esse dia cai no mes anterior a' competencia ou dentro
  *  dela (o periodo quebrado continua de onde parou); senao, do dia 1. Trocar a competencia na tela usa a mesma conta. */
-export function periodoSugerido(competencia: string, fimAnterior: string | null | undefined): [string, string] {
+function periodoSugerido(competencia: string, fimAnterior: string | null | undefined): [string, string] {
   const [inicio, fim] = mesCivil(competencia);
   if (!inicio || !fimAnterior || !DATA.test(fimAnterior.slice(0, 10))) return [inicio, fim];
   const seguinte = diaSeguinte(fimAnterior);

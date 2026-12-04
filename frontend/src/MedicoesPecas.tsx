@@ -109,11 +109,12 @@ export function BotaoAto({ para, busca, secao, ir, cheio = true, rotulo, desliga
 /** O SIGA na linha do orgao: o setor como link para o processo e a situacao pela regra do SIGA (vermelho a partir de 10
  *  dias uteis), com o dia da leitura; sem processo, "Responsável: órgão" e "sem processo no SIGA". */
 export function SigaBloco({ siga, hoje, ir, quebra }: { siga: SigaDaLinha | null | undefined; hoje: string; ir: Ir; quebra?: boolean }) {
+  // nulo: o perfil sem `ver_siga` (o servidor nao manda o SIGA); `sem_processo`: nenhum processo vivo ligado
   if (!siga || siga.sem_processo) {
     return (
       <div className="med-siga">
         <Espera relogio>Responsável: órgão</Espera>
-        <span className="k-parada__apoio">sem processo no SIGA</span>
+        {siga && <span className="k-parada__apoio">sem processo no SIGA</span>}
       </div>
     );
   }

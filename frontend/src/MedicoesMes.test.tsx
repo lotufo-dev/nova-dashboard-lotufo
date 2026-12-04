@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EtapaMes, LinhaDoMes, Mes, SigaDaLinha } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import MedicoesMes from "./MedicoesMes";
-import { ir, useRota } from "./rota";
+import { ir, trocarBusca, useRota } from "./rota";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -13,7 +13,7 @@ const usuario = { id: 1, nome: "Pessoa da Engenharia", email: "eng@exemplo.com.b
 const SIGA: SigaDaLinha = { sem_processo: false, processo_id: 77, setor: "Gerência de Medição", link: "https://siga.exemplo.com.br/p/77",
   dias_sem_movimentacao: 3, sobrestado: false, lido_em: null, situacao_tempo: null };
 const linha = (contrato_id: number, obra: string, contratante: string, etapa: EtapaMes, extra: Partial<LinhaDoMes> = {}): LinhaDoMes => ({
-  contrato_id, obra, obra_numero: null, contratante, encerrando: false, inicio: null, medicao_id: contrato_id * 10, medicao_ids: [contrato_id * 10],
+  contrato_id, obra, obra_numero: null, contratante, encerrando: false, ativa: true, inicio: null, medicao_id: contrato_id * 10, medicao_ids: [contrato_id * 10],
   numero: contrato_id, medicao: `${contrato_id}ª medição`, nao_iniciada: false, ultima_competencia: null, etapa, etapas: {}, passo: null,
   com_quem: null, acao: null, parada: null, boletim_em: null, protocolo: null, siga: null, valor_centavos: null, pedido_centavos: null,
   aprovado_centavos: null, aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null, abaixo_do_pedido_centavos: null,
@@ -183,5 +183,33 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     falhar = false;
     fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByRole("table", { name: "Obras da competência" })).toBeTruthy();
+  });
+
+  it("a falha de uma competência some quando o endereço muda para outra, antes da resposta nova", async () => {
+    let soltar: (m: Mes) => void = () => {};
+    api.mockImplementation(async (url: string) => {
+      if (url.endsWith("competencia=2026-10")) throw new Error("falhou");
+      return await new Promise<Mes>(r => { soltar = r; });
+    });
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    expect(texto((await screen.findByRole("alert")).querySelector(".k-falha__titulo"))).toBe("Não foi possível ler outubro de 2026.");
+    await act(async () => { trocarBusca({ competencia: "2026-09" }); });
+    expect(screen.queryByRole("alert")).toBeNull();                     // nao fica a falha de outubro na tela de setembro
+    await act(async () => { soltar(mes("2026-09")); });
+    expect(await screen.findByRole("table", { name: "Obras da competência" })).toBeTruthy();
+  });
+
+  it("o nome da obra com o nº em cinza (ADR 0020) e a não iniciada sem medição nenhuma diz \"sem medições\"", async () => {
+    const base = mes("2026-10");
+    const g = base.grupos[1];
+    api.mockImplementation(async () => ({ ...base, grupos: [base.grupos[0], { ...g, linhas: [
+      { ...GAMA, obra: "082/2025 · Rodovia Gama", obra_numero: "082/2025" }, MU,
+      { ...ALFA, contrato_id: 5, obra: "Ponte Nova", contratante: "SINFRA", ultima_competencia: null }] }] }));
+    const tabela = await abrir();
+    const titulo = [...tabela.querySelectorAll("a.k-tabela__titulo")].find(a => a.textContent === "082/2025 · Rodovia Gama")!;
+    expect(titulo.querySelector(".k-tabela__numero")?.textContent).toBe("082/2025 ·");
+    const nova = linhasDa(tabela).find(tr => tr.querySelector(".k-tabela__titulo")?.textContent === "Ponte Nova")!;
+    expect(texto(nova.querySelector("th .k-tabela__sub"))).toBe("sem medições");
   });
 });

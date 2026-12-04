@@ -104,6 +104,10 @@ export default function App() {
       // A aba do contratante que a pagina ainda nao desenha (ABAS_PRONTAS, abasDoContratante.ts) abre a pagina como ela e'
       // hoje. E a aba do SIGA segue a tela SIGA: quem nao a ve cai na pagina do contratante.
       substituir({ tela: "contratante", chave: rota.chave });
+    } else if (rota.tela === "medicoes" && rota.aba === "mes" && busca.aba === "12-meses") {
+      // o Resumo das medicoes tinha a aba dos 12 meses ("/resumo-medicoes?aba=12-meses"): ela tem endereco proprio
+      const { aba: _aba, mes: _mes, ...resto } = busca;
+      substituir({ tela: "medicoes", aba: "12-meses" }, { busca: resto });
     } else if (rota.tela === "medicoes" && rota.aba === "mes" && busca.mes !== undefined) {
       // o Quadro do mes e o Resumo das medicoes (#925) levavam a competencia em ?mes=: o Mes a le em ?competencia=
       const { mes, ...resto } = busca;

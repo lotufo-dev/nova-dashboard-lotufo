@@ -4,12 +4,12 @@ import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
   casaBusca, COLUNAS_MES, compCurta, compLonga, COMPETENCIA, compSoma, compTitulo, contagemPorContratante, ETAPA_NA_BUSCA,
-  etapaDaBusca, ETAPAS_MES, ROTULO_DA_ETAPA, ROTULO_DO_ATO, type ColunaMes, type EtapaMes, type LinhaDoMes, type Mes,
+  etapaDaBusca, ETAPAS_MES, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type ColunaMes, type EtapaMes, type LinhaDoMes, type Mes,
 } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
 import {
-  Aprovado, BotaoAto, ChipsContratante, desde, Espera, Parada, Procura, SemData, SigaBloco, TextoComDica, Valor,
+  Aprovado, BotaoAto, ChipsContratante, desde, Espera, Parada, Procura, SemData, SigaBloco, TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
 import { Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
@@ -117,11 +117,11 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
   return (
     <tr className={`k-tabela__linha${primeira ? "" : " k-tabela__linha--sub"}`}>
       <th scope="row" className="k-tabela__principal">
-        {primeira && <Link className="k-tabela__titulo" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}>{l.obra}</Link>}
+        {primeira && <Link className="k-tabela__titulo" para={{ tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir}><TextoDaObra obra={l.obra} numero={l.obra_numero} /></Link>}
         <span className="k-tabela__sub">
           {l.medicao && l.medicao_id !== null
             ? <Link className="k-link k-link--fraco" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{l.medicao}</Link>
-            : l.ultima_competencia ? `última em ${compCurta(l.ultima_competencia)}` : ""}
+            : l.nao_iniciada ? ultimaMedicao(l.ultima_competencia) : ""}
         </span>
       </th>
       {COLUNAS_MES.map((c, i) => {

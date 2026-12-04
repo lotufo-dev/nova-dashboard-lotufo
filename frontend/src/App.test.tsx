@@ -558,6 +558,14 @@ describe("App: Medições no kit, com três vistas, cada uma com o seu endereço
     expect(aceso()).toEqual(["Medições"]);
   });
 
+  it("o endereço antigo /resumo-medicoes?aba=12-meses abre os 12 meses", async () => {
+    window.history.replaceState(null, "", "/resumo-medicoes?aba=12-meses");
+    render(<App />);
+    await waitFor(() => expect(window.location.pathname).toBe("/medicoes/12-meses"));
+    expect(window.location.search).toBe("");
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/12-meses"));
+  });
+
   it("o ?mes= antigo vira ?competencia= no Mês, e a competência pedida vai ao servidor", async () => {
     window.history.replaceState(null, "", "/medicoes/mes?mes=2026-08");
     render(<App />);

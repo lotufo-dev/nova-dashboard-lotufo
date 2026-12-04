@@ -39,7 +39,7 @@ const LOTUFO = [
   linha(21, "Hospital Delta", 3, 12, 47800000, 47156030, { contratante: "SES-MT" }),
   linha(4, "Maternidade Beta", 1, 6, 41238055, null, { contratante: "Pref. de Exemplo" }),
   linha(44, "Terminais Kapa", 5, null, 65512075, 65512075),
-  linha(1, "Sede Alfa", 0, null, null, null, { competencia: "2026-11" }),
+  linha(1, "Sede Alfa", 0, null, null, null, { competencia: "2026-11", ultima_competencia: "2026-09" }),
 ];
 const LISTA: ListaMedicoes = {
   hoje: "2026-12-02", em_trabalho: "2026-11", obras: [],
@@ -60,7 +60,7 @@ const LISTA: ListaMedicoes = {
 
 // a competência atual da janela Nova medição (GET /api/medicoes/mes)
 const linhaMes = (contrato_id: number, obra: string, extra: Partial<LinhaDoMes>): LinhaDoMes => ({
-  contrato_id, obra, obra_numero: null, contratante: "SINFRA", encerrando: false, inicio: null, medicao_id: null, medicao_ids: [], numero: null,
+  contrato_id, obra, obra_numero: null, contratante: "SINFRA", encerrando: false, ativa: true, inicio: null, medicao_id: null, medicao_ids: [], numero: null,
   medicao: null, nao_iniciada: true, ultima_competencia: null, etapa: "a_enviar", etapas: {}, passo: null, com_quem: "lotufo", acao: null,
   parada: null, boletim_em: null, protocolo: null, siga: null, valor_centavos: null, pedido_centavos: null, aprovado_centavos: null,
   aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null, abaixo_do_pedido_centavos: null, acima_do_pedido_centavos: null, ...extra,
@@ -71,6 +71,9 @@ const MES: Mes = {
   limites: { dias_alerta: 10, dias_ruim: 20, dias_anexar_nota: 7 }, faixas: { todos: FAIXA, por_contratante: {} },
   grupos: [{ contratante: "SINFRA", obras: 2, linhas: [
     linhaMes(1, "Sede Alfa", {}),
+    // a obra encerrada com medicao na competencia aparece no Mes, mas nao na janela (so' as ativas)
+    linhaMes(30, "Ponte Encerrada", { ativa: false, nao_iniciada: false, medicao_id: 300, medicao_ids: [300], numero: 3, medicao: "3ª medição",
+      etapa: "protocolado" }),
     linhaMes(12, "Rodovia Gama", { nao_iniciada: false, medicao_id: 120, medicao_ids: [120], numero: 12, medicao: "12ª medição", etapa: "em_analise",
       passo: { numero: 2, nome: "Análise do órgão" }, com_quem: "orgao" }),
   ], pedido_centavos: null, aprovado_centavos: null, aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null,
@@ -150,6 +153,19 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(texto(celulas(tabela, "Sede Alfa")[1])).toBe("—");
   });
 
+  it("a não iniciada diz a última medição da obra, ou \"sem medições\"", async () => {
+    const tabela = await abrir();
+    const sub = () => texto(within(linhaDa(tabela, "Sede Alfa")).getByRole("rowheader").querySelector(".k-tabela__sub"));
+    expect(sub()).toBe("competência nov/2026 · última em set/2026 · SINFRA");
+    cleanup();
+    const semNenhuma = structuredClone(LISTA);
+    semNenhuma.grupos.flatMap(g => g.linhas).find(l => l.obra === "Sede Alfa")!.ultima_competencia = null;
+    api.mockImplementation(async () => semNenhuma);
+    const outra = await abrir();
+    expect(texto(within(linhaDa(outra, "Sede Alfa")).getByRole("rowheader").querySelector(".k-tabela__sub")))
+      .toBe("competência nov/2026 · sem medições · SINFRA");
+  });
+
   it("o ato: botão na linha da Lotufo, levando ao passo da medição; a não iniciada vai à Nova medição na competência dela", async () => {
     const tabela = await abrir();
     const delta = within(linhaDa(tabela, "Hospital Delta")).getByRole("link", { name: "Gerar espelho: 21ª medição de Hospital Delta" });
@@ -175,6 +191,15 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     expect(partesDa(gama)).toEqual(["sem movimentação há 12 dias úteis", "no SIGA · lido em 01/12"]);
     expect(gama.querySelector(".k-parada")?.className).toBe("k-parada k-parada--ruim");
     expect(texto(celulas(tabela, "Estações Lambda")[4])).toBe("Responsável: órgãosem processo no SIGA");
+  });
+
+  it("sem o SIGA na resposta (o perfil sem ver_siga), a linha do órgão não diz que não há processo", async () => {
+    const semSiga = structuredClone(LISTA);
+    for (const l of semSiga.grupos.flatMap(g => g.linhas)) if (l.com_quem === "orgao") l.siga = null;
+    api.mockImplementation(async () => semSiga);
+    const tabela = await abrir();
+    expect(texto(celulas(tabela, "Estações Lambda")[4])).toBe("Responsável: órgão");
+    expect(texto(celulas(tabela, "Rodovia Gama")[4])).toBe("Responsável: órgão");
   });
 
   it("quem só consulta lê \"Próximo: <ato>\", sem botão nem Nova medição", async () => {
