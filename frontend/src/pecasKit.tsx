@@ -309,6 +309,8 @@ export const idDaAba = (idBase: string, chave: string) => `${idBase}-aba-${chave
 
 export type Aba<C extends string = string> = {
   chave: C; rotulo: string; contagem?: number; tomContagem?: "ruim" | "alerta" | "info"; rotuloContagem?: string; para?: Rota;
+  /** o complemento cinza depois do rotulo (.k-abas__detalhe): "Mês · nov/26" */
+  detalhe?: string;
 };
 
 /** As abas do kit (.k-abas). Com `para` em cada aba, sao links (a pagina muda de endereco: aria-current="page"). Com
@@ -321,9 +323,10 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
   const proprio = useId();
   const id = idBase ?? proprio;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const contagem = (a: Aba<C>) => a.contagem !== undefined && (
-    <Contador tom={a.tomContagem} rotulo={a.rotuloContagem}>{a.contagem}</Contador>
-  );
+  const contagem = (a: Aba<C>) => <>
+    {a.detalhe && <span className="k-abas__detalhe"> · {a.detalhe}</span>}
+    {a.contagem !== undefined && <Contador tom={a.tomContagem} rotulo={a.rotuloContagem}>{a.contagem}</Contador>}
+  </>;
   if (aoEscolher) {
     const mover = (ev: KeyboardEvent<HTMLDivElement>) => {
       const i = abas.findIndex(a => a.chave === atual);

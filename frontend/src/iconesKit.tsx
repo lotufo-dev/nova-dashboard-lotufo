@@ -36,6 +36,11 @@ const DESENHOS = {
   mais: <path d="M12 11a1 1 0 100 2 1 1 0 000-2z M19 11a1 1 0 100 2 1 1 0 000-2z M5 11a1 1 0 100 2 1 1 0 000-2z" />,
   lapis: <path d="M4 20h4L19 9l-4-4L4 16z M14 6l4 4" />,
   repetir: <path d="M4 12a8 8 0 0113.7-5.6L20 9 M20 4v5h-5 M20 12a8 8 0 01-13.7 5.6L4 15 M4 20v-5h5" />,
+  // Medicoes no kit (#925): os tracos do prototipo aprovado (Nova medicao, responsavel, competencia, link com seta)
+  adicionar: <path d="M12 5v14M5 12h14" />,
+  relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  calendario: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>,
+  seta: <path d="M5 12h14M13 6l6 6-6 6" />,
   // os glifos do selo (vitrine do kit, bloco selos): bom, ruim (octogono), alerta (triangulo), info (meia-lua), acao (i-circ)
   "selo-bom": <path d="M5 12.5l4.5 4.5L19 7.5" />,
   "selo-ruim": <><path d="M8.5 3h7L21 8.5v7L15.5 21h-7L3 15.5v-7z" /><path d="M12 8v5M12 15.8v.2" /></>,
