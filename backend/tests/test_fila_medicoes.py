@@ -617,13 +617,16 @@ def test_linha_do_faturamento_parada_traz_o_ato_e_o_limite_vem_do_servidor(conn,
     assert linhas[ids["f2"]]["acao"] is None                          # enviado hoje: a vez e' so' do faturamento
 
 
-def test_medicao_com_baixa_sai_da_lista(conn, cenario):
+def test_baixa_so_vale_na_medicao_prevista(conn, cenario):
+    """A regra da frente 1b (`SQL_COM_BAIXA`): a baixa so' vale enquanto a medicao esta' prevista."""
     ids = cenario
     assert fila_medicoes.com_baixa(conn) == set()                     # sem as colunas da baixa, nenhuma
     conn.execute("ALTER TABLE medicoes ADD COLUMN baixa_em TEXT")
-    conn.execute("UPDATE medicoes SET baixa_em='2026-11-17 10:00:00' WHERE id IN (?, ?)", (ids["c2"], ids["h4"]))
+    prevista = _medicao(conn, ids["c"], 4, "prevista", "2026-11")
+    conn.execute("UPDATE medicoes SET baixa_em='2026-11-17 10:00:00' WHERE id IN (?, ?, ?)", (ids["c2"], ids["h4"], prevista))
     conn.commit()
-    assert fila_medicoes.com_baixa(conn) == {ids["c2"], ids["h4"]}
+    assert fila_medicoes.com_baixa(conn) == {prevista}
+    assert fila_medicoes.baixas_na(conn) == {(ids["c"], "2026-11")}
     r = fila_medicoes.lista(conn, HOJE)
-    assert ids["c2"] not in _da_lista(r) and ids["c3"] in _da_lista(r)
-    assert ids["h4"] not in [x["medicao_id"] for x in r["concluidas"]]
+    assert ids["c2"] in _da_lista(r) and ids["c3"] in _da_lista(r)
+    assert ids["h4"] in [x["medicao_id"] for x in r["concluidas"]]

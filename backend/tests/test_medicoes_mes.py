@@ -96,44 +96,39 @@ def test_competencia_anterior_e_futura(conn, cenario):
 
 
 def test_baixa_tem_a_mesma_regra_nas_tres_vistas(conn, cenario):
-    """A medicao com baixa nao aparece na Fila, no Mes nem nos 12 meses, mas conta como existente na competencia: a obra
-    que so' tinha ela nao ganha o "Iniciar medição" (antes, o Mes oferecia e a Fila nao). Na linha de medicao e
-    reajuste, sai so' a baixada; o reajuste sem baixa fica, com o nome e os valores dele."""
+    """A baixa (so' na medicao prevista, `fila_medicoes.SQL_COM_BAIXA`, a regra da frente 1b) nao aparece na Fila, no
+    Mes nem nos 12 meses, mas conta como existente na competencia: a obra que so' tinha ela nao ganha o "Iniciar
+    medição" e, nos 12 meses, a celula diz "baixada" (nao "A enviar")."""
     ids = cenario
     conn.execute(f"ALTER TABLE medicoes ADD COLUMN {fila_medicoes.COLUNA_BAIXA} TEXT")
-    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id IN (?, ?)",
-                 (ids["c3"], ids["a5"]))
+    d1 = _medicao(conn, ids["d"], 1, "prevista")
+    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id=?", (d1,))
     conn.commit()
+    assert fila_medicoes.com_baixa(conn) == {d1} and fila_medicoes.baixas_na(conn) == {(ids["d"], MES)}
     fila, mes = _da_lista(fila_medicoes.lista(conn, HOJE)), _linhas(medicoes_mes.mes(conn, HOJE))
     for vista in (fila, mes):
-        assert ids["c3"] not in vista and f"obra:{ids['c']}" not in vista      # nem a medicao, nem o "Iniciar"
-        assert ids["a5"] not in vista
-        r = vista[ids["a5r"]]                                                   # o reajuste sem baixa fica
-        assert (r["medicao"], r["medicao_ids"], r["pedido_centavos"], r["aprovado_centavos"]) == (
-            "Reajuste da 5ª medição", [ids["a5r"]], 3001, 3001)
+        assert d1 not in vista and f"obra:{ids['d']}" not in vista              # nem a medicao, nem o "Iniciar"
+        assert f"obra:{ids['x']}" in vista                                      # a outra nao iniciada continua
     m = medicoes_mes.doze_meses(conn, HOJE)
-    c = next(o for g in m["grupos"] for o in g["obras"] if o["contrato_id"] == ids["c"])
-    assert c["celulas"][-1] == {"baixada": True}                                # existe, mas nao aparece; nem "A enviar"
-    a = next(o for g in m["grupos"] for o in g["obras"] if o["contrato_id"] == ids["a"])
-    assert a["celulas"][-1]["medicao_id"] == ids["a5r"]
+    d = next(o for g in m["grupos"] for o in g["obras"] if o["contrato_id"] == ids["d"])
+    assert d["celulas"][-1] == {"baixada": True}
 
 
-def test_par_com_uma_baixada_conta_o_tempo_parado_so_da_que_sobrou(conn, cenario):
-    """Medicao e reajuste na mesma situacao viram uma linha com o marco mais antigo; com a execucao baixada, o marco e
-    os dias parados sao so' os do reajuste, na Fila e no Mes."""
+def test_baixa_em_medicao_que_ja_seguiu_nao_vale(conn, cenario):
+    """A baixa so' vale enquanto a medicao esta' prevista: a que seguiu depois (com `baixa_em` preenchido e outro
+    estado) volta a contar e continua na Fila, no Mes e nas concluidas."""
     ids = cenario
-    exe = _medicao(conn, ids["d"], 2, "planilha_enviada", pedido=1000, planilha_enviada_em="2026-10-01")
-    rea = _medicao(conn, ids["d"], 2, "planilha_enviada", tipo="reajuste", pedido=100, planilha_enviada_em="2026-11-16")
-    conn.commit()
-    assert _da_lista(fila_medicoes.lista(conn, HOJE))[exe]["parada"]["desde"] == "2026-10-01"
     conn.execute(f"ALTER TABLE medicoes ADD COLUMN {fila_medicoes.COLUNA_BAIXA} TEXT")
-    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id=?", (exe,))
+    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id IN (?, ?, ?)",
+                 (ids["c3"], ids["a5"], ids["h4"]))
     conn.commit()
-    fila, mes = _da_lista(fila_medicoes.lista(conn, HOJE)), _linhas(medicoes_mes.mes(conn, HOJE))
+    assert fila_medicoes.com_baixa(conn) == set() and fila_medicoes.baixas_na(conn) == set()
+    r = fila_medicoes.lista(conn, HOJE)
+    fila, mes = _da_lista(r), _linhas(medicoes_mes.mes(conn, HOJE))
     for vista in (fila, mes):
-        assert exe not in vista
-        assert (vista[rea]["parada"]["desde"], vista[rea]["parada"]["dias_uteis"]) == ("2026-11-16", 2)
-    assert fila_medicoes.paradas(conn, HOJE)[rea]["desde"] == "2026-11-16" and exe not in fila_medicoes.paradas(conn, HOJE)
+        assert ids["c3"] in vista and ids["a5"] in vista
+        assert vista[ids["a5"]]["medicao_ids"] == [ids["a5"], ids["a5r"]]      # o par continua junto
+    assert ids["h4"] in [x["medicao_id"] for x in r["concluidas"]]
 
 
 def test_obra_nao_iniciada_traz_a_ultima_competencia_na_fila_e_no_mes(conn, cenario):

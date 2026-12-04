@@ -92,6 +92,7 @@ class _Contexto:
         self.passos_de = medicoes.passos_das_medicoes(conn)
         self.paradas = fila_medicoes.paradas(conn, hoje, self.obras)
         self.baixadas = fila_medicoes.com_baixa(conn)
+        self.baixas_na = fila_medicoes.baixas_na(conn)
         self.inicio = _inicio_dos_contratos(conn)
         self.sem_fluxo = medicoes.sem_fluxo(conn)
 
@@ -103,8 +104,9 @@ class _Contexto:
         todas = [m for m in (dict(r) for r in self.conn.execute(
             resumo_medicoes._sql_das_partes() + f"AND m.competencia IN ({marcas})", (*_FORA, *competencias)))
                  if _etapa(m["estado"]) is not None]
+        # a baixada e' prevista (fora do SQL acima): conta pela obra e competencia dela
         return ([m for m in todas if m["id"] not in self.baixadas],
-                {m["contrato_id"] for m in todas if m["id"] in self.baixadas})
+                {cid for cid, comp in self.baixas_na if comp in competencias})
 
     def passo(self, m: dict) -> int:
         return medicoes.passo_do_estado(m["estado"], self.passos_de(m))

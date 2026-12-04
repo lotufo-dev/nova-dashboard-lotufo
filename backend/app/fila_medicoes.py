@@ -87,7 +87,8 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
   da linha): setor, link, dias uteis sem movimentacao (com o criterio do SIGA, nao o da lista), sobrestado e quando
   foi lido; sem processo vivo, `sem_processo`. A LINHA DO FATURAMENTO parada ha' `DIAS_ANEXAR_NOTA` dias uteis ou mais
   ganha o ato "anexar_nota" (antes disso, nenhum: a vez e' do faturamento).
-- A MEDICAO COM BAIXA (`com_baixa`) nao entra na lista nem nas concluidas; na linha com o reajuste, sai so' ela.
+- A MEDICAO COM BAIXA (`com_baixa`: so' a prevista, `SQL_COM_BAIXA`, a regra da frente 1b) nao entra na lista nem
+  nas concluidas, e a obra dela nao vira "nao iniciada" na competencia (`baixas_na`). A que seguiu depois volta a contar.
 """
 import datetime
 
@@ -301,17 +302,33 @@ DIAS_ANEXAR_NOTA = 7
 
 
 COLUNA_BAIXA = "baixa_em"      # a coluna da baixa em `medicoes` (com `baixa_por` e `baixa_motivo`), da frente 1b
+# A baixa so' vale enquanto a medicao esta' prevista: a que seguiu depois volta a contar. E' a definicao unica da
+# frente 1b (`medicoes.SQL_COM_BAIXA`); repetida aqui ate' a migracao 105 entrar.
+SQL_COM_BAIXA = f"estado='prevista' AND {COLUNA_BAIXA} IS NOT NULL"
+
+
+def _baixadas(conn) -> list[tuple[int, int, str | None]]:
+    """(id, obra, competencia) das medicoes com baixa. Enquanto a coluna nao existe (a migracao 105 da frente 1b),
+    nenhuma: a checagem por PRAGMA sai quando ela entrar."""
+    colunas = {r[1] for r in conn.execute("PRAGMA table_info(medicoes)")}
+    if COLUNA_BAIXA not in colunas:
+        return []
+    return [(r[0], r[1], r[2]) for r in conn.execute(
+        f"SELECT id, contrato_id, competencia FROM medicoes WHERE {SQL_COM_BAIXA}")]
 
 
 def com_baixa(conn) -> set[int]:
-    """As medicoes com baixa (a "Dar baixa" da pagina da medicao, so' da administracao: colunas `baixa_*` em
-    `medicoes`). REGRA UNICA das tres vistas (Fila, Mes e 12 meses): a medicao com baixa nao aparece, mas conta como
-    existente na competencia dela, entao a obra nao ganha o "Iniciar medicao" por causa dela; na linha de medicao e
-    reajuste, sai so' a baixada. Enquanto a migracao das colunas nao chega, nenhuma."""
-    colunas = {r[1] for r in conn.execute("PRAGMA table_info(medicoes)")}
-    if COLUNA_BAIXA not in colunas:
-        return set()
-    return {r[0] for r in conn.execute(f"SELECT id FROM medicoes WHERE {COLUNA_BAIXA} IS NOT NULL")}
+    """As medicoes com baixa (a "Dar baixa" da pagina da medicao, so' da administracao, na medicao PREVISTA:
+    `SQL_COM_BAIXA`). REGRA UNICA das tres vistas (Fila, Mes e 12 meses): a medicao com baixa nao aparece, mas conta
+    como existente na competencia dela, entao a obra nao ganha o "Iniciar medicao" por causa dela (`baixas_na`). A
+    medicao com `baixa_em` que ja' seguiu (nao esta' mais prevista) volta a contar e aparece normalmente.
+    Quando a migracao 105 da frente 1b entrar, isto passa a chamar `medicoes.ids_com_baixa`."""
+    return {i for i, _, _ in _baixadas(conn)}
+
+
+def baixas_na(conn) -> set[tuple[int, str]]:
+    """(obra, competencia) com medicao com baixa: a obra existe na competencia, sem linha e sem o "Iniciar medicao"."""
+    return {(cid, comp) for _, cid, comp in _baixadas(conn) if comp}
 
 
 def em_andamento_sem_baixa(conn, hoje: datetime.date, obras: dict[int, dict] | None = None) -> list[dict]:
@@ -442,8 +459,9 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
     # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar (a medicao com baixa conta como
     # existente: o `iniciar` do quadro nao a descarta)
     ultimas = ultimas_competencias(conn, em_trabalho)
+    com_baixa_na = baixas_na(conn)
     for x in base["quadro"]:
-        if not x["iniciar"]:
+        if not x["iniciar"] or (x["contrato_id"], em_trabalho) in com_baixa_na:
             continue
         tem = passos_de({"contrato_id": x["contrato_id"], "tipo": "execucao", "estado": "prevista", "planilha_enviada_em": None})
         do_passo, barra = _barra_da_lista(tem, PASSO_NAO_INICIADA)
