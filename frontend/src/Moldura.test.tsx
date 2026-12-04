@@ -136,6 +136,42 @@ describe("Moldura", () => {
     expect(raiz.hasAttribute("data-estado")).toBe(false);
   });
 
+  it("a gaveta prende o foco: Tab e Shift Tab dão a volta nela, a página atrás fica inerte, e o foco volta ao botão ao fechar", () => {
+    janela(false);
+    const { raiz } = montar();
+    const botao = screen.getByRole("button", { name: "Abrir o menu" });
+    const principal = raiz.querySelector(".k-casca__principal")!;
+    expect(principal.hasAttribute("inert")).toBe(false);
+    fireEvent.click(botao);
+    expect(principal.hasAttribute("inert")).toBe(true);
+    const lateral = raiz.querySelector(".k-casca__lateral")!;
+    const focaveis = [...lateral.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+    const [primeiro, ultimo] = [focaveis[0], focaveis[focaveis.length - 1]];
+    expect(primeiro.getAttribute("aria-label")).toBe("Lotufo, ir para a Início");
+    // do ultimo item, o Tab volta para a marca; da marca, o Shift Tab vai para o ultimo item
+    ultimo.focus();
+    expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(false);          // o navegador nao anda: a gaveta move
+    expect(document.activeElement).toBe(primeiro);
+    expect(fireEvent.keyDown(document, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(ultimo);
+    // no meio da gaveta o Tab segue o navegador
+    focaveis[1].focus();
+    expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(true);
+    // o foco que escapou (um clique na pagina) volta pela ponta da vez
+    screen.getByRole("button", { name: "antes" }).focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(primeiro);
+    // navegar pela gaveta a fecha, e o foco, que estava no item, volta ao botao do menu
+    fireEvent.click(menu().getByRole("link", { name: "Obras" }), { button: 0 });
+    expect(raiz.hasAttribute("data-estado")).toBe(false);
+    expect(principal.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(botao);
+    // o X tambem devolve o foco
+    fireEvent.click(botao);
+    fireEvent.click(lateral.querySelector(".k-menu__fechar")!);
+    expect(document.activeElement).toBe(botao);
+  });
+
   it("abaixo de 1280 px a busca abre na fileira sob a barra, com o foco no campo; Esc fecha e volta a' lupa", () => {
     janela(false);
     montar();

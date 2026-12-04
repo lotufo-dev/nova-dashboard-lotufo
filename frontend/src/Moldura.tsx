@@ -19,7 +19,7 @@ import "./moldura.css";
 // A MOLDURA de toda tela logada (kit e moldura aprovados pelo dono em 03/12/2026; decisoes em docs/identidade-ta.md,
 // secao "Moldura"), pelas pecas do kit (.k-casca, .k-menu, .k-topo, .k-busca, .k-sino, .k-avatar):
 // - menu lateral de 240 px a partir de 1280 px, recolhivel para 90 (so' icones, a dica com o nome), escolha guardada no
-//   navegador; abaixo de 1280 px, gaveta por cima da tela (no maximo 85% da largura), com o X, o veu e o Esc;
+//   navegador; abaixo de 1280 px, gaveta por cima da tela (no maximo 85% da largura), com o X, o veu e o Esc, e o foco preso nela;
 // - barra do topo: o botao do menu, a busca (na barra a partir de 1280 px; abaixo, na fileira que a lupa abre), o sino
 //   (nao na diretoria) e o avatar com Minha conta e Sair;
 // - o aviso azul no alto da pagina quando o endereco aberto nao era do perfil (o App redireciona para a Inicio);
@@ -177,13 +177,34 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
     return () => m.removeEventListener("change", mudou);
   }, []);
 
-  // gaveta aberta: o foco vai para o primeiro item e o Esc fecha, devolvendo o foco ao botao do menu
+  // Gaveta aberta: o foco vai para o primeiro item e fica preso nela (o Tab e o Shift Tab dao a volta entre a marca, o X
+  // e os itens; a pagina atras do veu fica inerte); o Esc fecha. Fechada de qualquer jeito (Esc, X, veu, navegar), o
+  // foco que estava nela volta ao botao do menu, em vez de cair no corpo da pagina.
   useEffect(() => {
     if (!gaveta) return;
-    lateral.current?.querySelector<HTMLElement>(".k-menu__item")?.focus();
-    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setGaveta(false); botaoMenu.current?.focus(); } };
+    const caixa = lateral.current, botao = botaoMenu.current;
+    caixa?.querySelector<HTMLElement>(".k-menu__item")?.focus();
+    const tecla = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") { setGaveta(false); return; }
+      if (ev.key !== "Tab" || !caixa) return;
+      const focaveis = [...caixa.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+      if (focaveis.length === 0) return;
+      const primeiro = focaveis[0], ultimo = focaveis[focaveis.length - 1];
+      const ativo = document.activeElement;
+      const fora = !(ativo instanceof Node) || !caixa.contains(ativo);
+      // do ultimo para o primeiro e do primeiro (no Shift Tab) para o ultimo; vindo de fora, entra pela ponta da vez
+      if (fora || (ev.shiftKey ? ativo === primeiro : ativo === ultimo)) {
+        ev.preventDefault();
+        (ev.shiftKey ? ultimo : primeiro).focus();
+      }
+    };
     document.addEventListener("keydown", tecla);
-    return () => document.removeEventListener("keydown", tecla);
+    return () => {
+      document.removeEventListener("keydown", tecla);
+      // depois do commit que fechou a gaveta: a barra ja' nao esta' inerte e o botao recebe o foco
+      const ativo = document.activeElement;
+      if (!telaLarga() && (!ativo || ativo === document.body || (caixa?.contains(ativo) ?? false))) botao?.focus();
+    };
   }, [gaveta]);
 
   // a fileira da busca abre com o foco no campo
@@ -242,7 +263,8 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
     } else setGaveta(g => !g);
   }
 
-  function fecharGaveta() { setGaveta(false); botaoMenu.current?.focus(); }
+  // o foco volta ao botao do menu pelo efeito da gaveta, quando ela fecha
+  function fecharGaveta() { setGaveta(false); }
 
   function fecharFileira() { setBuscaAberta(false); botaoLupa.current?.focus(); }
 
@@ -313,7 +335,8 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
       </aside>
       <button type="button" className="k-veu" aria-label="Fechar o menu" tabIndex={-1} hidden={!gaveta} onClick={fecharGaveta} />
 
-      <div className="k-casca__principal">
+      {/* com a gaveta aberta, a barra e a pagina atras do veu ficam inertes (nem Tab nem leitor de tela chegam a elas) */}
+      <div className="k-casca__principal" {...(gaveta ? { inert: "" } : {})}>
         <header className="k-topo k-casca__topo">
           <div className="k-topo__barra">
             <button ref={botaoMenu} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao" aria-label={rotuloMenu}
