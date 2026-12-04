@@ -122,14 +122,16 @@ const FORMATOS: { cmd: string; rotulo: string; marca: ReactNode }[] = [
   { cmd: "insertUnorderedList", rotulo: "Lista", marca: "•" }, { cmd: "insertOrderedList", rotulo: "Lista numerada", marca: "1." },
 ];
 
-/** Quem envia e a assinatura, lidos uma vez (o e-mail editavel e a confirmacao do envio usam). */
-export function useRemetente(): string | null {
+/** Quem envia e a assinatura, lidos uma vez (o e-mail editavel e a confirmacao do envio usam). `ligado` falso (quem so'
+ *  le, como a diretoria) nao pergunta: o servidor responde 403 a quem nao envia. */
+export function useRemetente(ligado = true): string | null {
   const [remetente, setRemetente] = useState<string | null>(null);
   useEffect(() => {
+    if (!ligado) return;
     let vivo = true;
     buscar<{ remetente: string | null }>("/api/correio/remetente").then(r => { if (vivo) setRemetente(r?.remetente ?? null); }).catch(() => {});
     return () => { vivo = false; };
-  }, []);
+  }, [ligado]);
   return remetente;
 }
 

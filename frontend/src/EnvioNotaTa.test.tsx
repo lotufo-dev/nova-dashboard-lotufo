@@ -325,6 +325,8 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText("Aguardando o registro do envio pela engenharia")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Enviar|Anexar|Juntar|Registrar/ })).toBeNull();
     expect(screen.queryByLabelText(/^Anexar/)).toBeNull();
+    // o remetente só é lido por quem envia: o servidor responde 403 à diretoria
+    expect(api.mock.calls.some(c => c[0] === "/api/correio/remetente")).toBe(false);
   });
 
   it("sem envio na lista, o passo diz por quê e não há anexos", () => {

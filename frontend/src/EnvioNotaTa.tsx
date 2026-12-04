@@ -233,7 +233,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [conferencia, setConferencia] = useState<Conferencia>(null);
   const [versaoCert, setVersaoCert] = useState(0);
   const [alvoCert, setAlvoCert] = useState<{ entidadeId: number; chave: string | null } | null>(null);
-  const remetente = useRemetente();
+  const remetente = useRemetente(podeEditar);
   const certidoes = useCertidoes(envio.contrato_id, naturezaDoEnvio(envio), versaoDocs + versaoCert);
   const anexar = useRef<AnexarRef>(null);
   const anexosLidos = useRef<string | null>(null);

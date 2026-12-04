@@ -396,6 +396,14 @@ describe("boletim da MT-PAR (issue #753)", () => {
     expect(screen.getByRole("button", { name: "Preparar PDF para assinatura" })).toBeTruthy();
   });
 
+  it("passo já passado com a metade sem boletim: sem \"Feito em\", o Anexar e o PDF para assinatura ficam", () => {
+    const execucao = { ...MT, estado: "espelho_gerado", boletins: [] } as Medicao;
+    render(<PassoBoletim ms={[execucao]} podeEditar feito atual="Espelhos" aoIrAtual={vi.fn()} aoMudar={vi.fn()} />);
+    expect(screen.queryByText(/Feito em/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Anexar o boletim assinado" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preparar PDF para assinatura" })).toBeTruthy();
+  });
+
   it("diferença não aceita no cartão anexado: o selo e o \"Aceitar a diferença\"", () => {
     const x = { ...MT, estado: "boletim_recebido", valor_atestado_centavos: 1230967, atestado_em: "2026-08-01",
       boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1230967, atestado_em: "2026-08-01" }] } as Medicao;

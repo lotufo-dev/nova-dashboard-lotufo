@@ -583,7 +583,8 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, aoMudar 
 
   return (
     <>
-      {feito ? <FeitoEm data={dia(datas.at(-1))} atual={atual} aoIrAtual={aoIrAtual} />
+      {/* na MT-PAR a medicao segue sem o boletim: o passo ja' passado com metade sem PDF nao diz "Feito em —" */}
+      {feito && !faltaAlgum ? <FeitoEm data={dia(datas.at(-1))} atual={atual} aoIrAtual={aoIrAtual} />
         : !podeEditar && faltaAlgum ? <EsperaLeitura texto="Aguardando o boletim assinado pelo fiscal" /> : null}
       {ms.map(x => {
         const b = boletimVigente(x);
@@ -614,7 +615,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, aoMudar 
           </CaixaForm>
         );
       })}
-      {podeEditar && !feito && (
+      {podeEditar && (!feito || faltaAlgum) && (
         <Rodape lado={<Nota>Para colher a assinatura do fiscal no DocuSign:</Nota>}>
           <BotaoLink onClick={() => setAncoras(true)}>Preparar PDF para assinatura</BotaoLink>
         </Rodape>
