@@ -285,7 +285,7 @@ export const TELAS = [
   // antes (/siga?processo=N), o que nao esta' entre os acompanhados e a falha de leitura. A diretoria le sem botao.
   ...paginaDoProcesso(),
 
-  // ---- Documentos no kit (04/12/2026, prototipo documentos/final-kit; docs/adr/0030): uma pagina com tres abas
+  // ---- Documentos no kit (04/12/2026, prototipo documentos/final-kit; docs/adr/0028): uma pagina com tres abas
   // (Certidoes, Regularidade mensal e Garantias, cada uma no proprio endereco), o filtro da empresa na busca
   // (?empresa=N, no lugar da pagina da empresa), a janela do "Anexar PDF" (JanelaAnexo), a janela do ZIP e os vazios
   { rota: "documentos", id: "documentos", caminho: "/documentos", perfis: TODOS, espera: DOC_CERTIDOES },

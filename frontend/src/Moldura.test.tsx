@@ -366,7 +366,7 @@ describe("menu da moldura", () => {
     expect(abasDe({ tela: "medicoes", aba: "mes" })).toBeNull();
     expect(paraDoItem("medicoes", "diretoria")).toEqual({ tela: "medicoes", aba: "mes" });
     expect(paraDoItem("medicoes", "engenharia")).toEqual({ tela: "medicoes" });
-    // Documentos (docs/adr/0030) tem as tres abas dentro da pagina, no kit: sem a fileira provisoria
+    // Documentos (docs/adr/0028) tem as tres abas dentro da pagina, no kit: sem a fileira provisoria
     expect(abasDe({ tela: "documentos" })).toBeNull();
     expect(abasDe({ tela: "documentos", pagina: "garantias" })).toBeNull();
     expect(abasDe({ tela: "licitacoes-fontes" })).toMatchObject({ acesa: "licitacoes-fontes" });

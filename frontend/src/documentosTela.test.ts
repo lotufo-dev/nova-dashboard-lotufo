@@ -6,7 +6,7 @@ import {
 } from "./documentosTela";
 import { EMPRESAS, PAINEL } from "./documentosTeste";
 
-// As regras de apresentacao da tela Documentos (docs/adr/0030), sobre o painel inventado de documentosTeste.ts.
+// As regras de apresentacao da tela Documentos (docs/adr/0028), sobre o painel inventado de documentosTeste.ts.
 
 const l = (extra: Partial<LinhaCertidao>): LinhaCertidao => ({
   tipo_id: 1, chave: "federal", tipo: "Federal", link_emissao: null, exigida: true, situacao: "ok", dias: 90, certidao: null, ...extra,

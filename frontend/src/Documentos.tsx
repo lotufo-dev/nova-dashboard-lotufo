@@ -18,7 +18,7 @@ import { pode } from "./permissoes";
 import type { Busca, Ir, PaginaDocumentos } from "./rota";
 import "./documentos.css";
 
-/* Documentos (prototipo aprovado de 03/12/2026, docs/adr/0030): uma pagina com tres abas (Certidoes, Regularidade
+/* Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): uma pagina com tres abas (Certidoes, Regularidade
  * mensal, Garantias). A empresa e' um filtro (?empresa=, o consorcio traz as consorciadas) no lugar da pagina da empresa
  * de antes; os numeros de Certidoes filtram a tabela (?situacao=). Quem grava anexa pelo botao, pela linha ou soltando
  * os PDFs na pagina (a janela do anexo e' a de todo o sistema); a diretoria so' consulta. */

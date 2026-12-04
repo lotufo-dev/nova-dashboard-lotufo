@@ -145,7 +145,7 @@ export default function App() {
       const { aba, ...resto } = busca;
       substituir(aba === "certidoes" ? { tela: "documentos" } : { tela: "documentos", pagina: aba }, { busca: resto });
     } else if (rota.tela === "documentos-empresa") {
-      // A pagina da empresa virou o filtro de Documentos (docs/adr/0030): "/documentos/3/garantia" abre Garantias com
+      // A pagina da empresa virou o filtro de Documentos (docs/adr/0028): "/documentos/3/garantia" abre Garantias com
       // ?empresa=3, e a pagina diz ao leitor de tela que o endereco antigo foi redirecionado.
       lembrarEnderecoAntigo(window.location.pathname);
       const pagina = rota.aba === "regularidade" ? "regularidade" : rota.aba === "garantia" ? "garantias" : undefined;
@@ -227,7 +227,7 @@ export default function App() {
         // o rascunho de um formulario da obra anterior nao sobreviver a' troca
         : rota.tela === "obra"
           ? <ObraPagina key={rota.id} contratoId={rota.id} usuario={usuario} aba={rota.aba} busca={busca} secao={secao} ir={ir} />
-        // Documentos (prototipo aprovado de 03/12/2026, docs/adr/0030): tres abas, a empresa como filtro
+        // Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): tres abas, a empresa como filtro
         : rota.tela === "documentos" ? <Documentos pagina={rota.pagina ?? "certidoes"} busca={busca} ir={ir} usuario={usuario} />
         : rota.tela === "financeiro" ? <Financeiro aba={rota.aba ?? "em-aberto"} busca={busca} ir={ir} usuario={usuario} />
         : rota.tela === "siga" ? <SigaPagina busca={busca} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} />

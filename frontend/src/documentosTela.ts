@@ -1,4 +1,4 @@
-// Regras de apresentacao da tela Documentos no kit (prototipo aprovado de 03/12/2026, docs/adr/0030): funcoes puras
+// Regras de apresentacao da tela Documentos no kit (prototipo aprovado de 03/12/2026, docs/adr/0028): funcoes puras
 // sobre /api/documentos. A situacao de cada certidao (em dia, vencendo, vencida, faltando, a renovar) e' do servidor;
 // aqui so' se filtra, conta, agrupa e escreve. Substitui matriz.ts, das paginas de antes.
 import { fmtDataPura } from "./tempo";
@@ -405,7 +405,7 @@ export function resultadoZip(conteudo: ConteudoZip[], data: string): {
 
 // -------------------------------------------------------------------------------------------- endereco de antes
 
-// "/documentos/3" e "/documentos/3/regularidade" viraram o filtro ?empresa= (docs/adr/0030). O App marca o endereco que
+// "/documentos/3" e "/documentos/3/regularidade" viraram o filtro ?empresa= (docs/adr/0028). O App marca o endereco que
 // redirecionou, e a pagina o diz ao leitor de tela uma vez.
 let enderecoAntigo: string | null = null;
 export function lembrarEnderecoAntigo(caminho: string) { enderecoAntigo = caminho; }

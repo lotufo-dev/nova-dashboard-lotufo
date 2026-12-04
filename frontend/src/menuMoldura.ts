@@ -36,7 +36,7 @@ export const ITENS: Record<IdItem, Item> = {
   obras: { id: "obras", rotulo: "Obras", icone: "predio", para: { tela: "obras" }, paginas: ["obras"] },
   siga: { id: "siga", rotulo: "SIGA", icone: "orgao", para: { tela: "siga" }, paginas: ["siga"] },
   documentos: {
-    // refeito no kit (docs/adr/0030): Certidoes, Regularidade mensal e Garantias sao abas da propria pagina
+    // refeito no kit (docs/adr/0028): Certidoes, Regularidade mensal e Garantias sao abas da propria pagina
     id: "documentos", rotulo: "Documentos", icone: "pasta", para: { tela: "documentos" }, paginas: ["certidoes", "regularidade", "garantias"],
   },
   financeiro: {

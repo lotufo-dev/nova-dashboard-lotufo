@@ -1,4 +1,4 @@
-/* Documentos (prototipo aprovado de 03/12/2026, docs/adr/0030): so' o que o kit (kit.css) nao tem e a tela precisa.
+/* Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): so' o que o kit (kit.css) nao tem e a tela precisa.
    Prefixo da tela: doc-. Cor, tamanho e espaco so' por variavel do kit. A janela do anexo tem o seu (janelaAnexo.css). */
 
 /* So' na tela larga / so' na estreita (Emitir e Ver PDF vao para o ⋯ abaixo de 768 px; o "mensal" da aba some). */

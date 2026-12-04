@@ -32,13 +32,13 @@ export type Aviso = {
 const ABAS_OBRA: readonly string[] = ["medicoes", "prazos", "reajuste", "documentos", "contrato"] satisfies AbaObra[];
 
 /** Para onde o aviso leva: as notas da medicao (aviso de nota, A2), o ciclo da data-base (aviso de reajuste,
- *  A10), a aba da obra, ou Documentos filtrado pela empresa (docs/adr/0030). */
+ *  A10), a aba da obra, ou Documentos filtrado pela empresa (docs/adr/0028). */
 export function destinoDoAviso(a: Aviso): { para: Rota; secao?: string; busca?: Busca } | null {
   const d = a.destino;
   if (!d) return null;
   // #330: a pagina do processo do aviso (04/12/2026); o do monitor sem leitura abre a lista do SIGA
   if (d.tela === "siga") return { para: d.processo ? { tela: "siga-processo", id: d.processo } : { tela: "siga" } };
-  // a empresa em Documentos: o filtro dela (docs/adr/0030); o aviso da regularidade do mes e o da garantia levam a' aba
+  // a empresa em Documentos: o filtro dela (docs/adr/0028); o aviso da regularidade do mes e o da garantia levam a' aba
   if (d.tela === "documentos") {
     const pagina = a.tipo === "regularidade_mes" ? "regularidade"
       : (a.tipo === "garantia_vencendo" || a.tipo === "garantia_aquem_execucao") ? "garantias" : undefined;

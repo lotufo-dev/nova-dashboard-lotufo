@@ -14,7 +14,7 @@ describe("destino do aviso", () => {
     const d1 = destinoDoAviso(prazo)!, d2 = destinoDoAviso(doc)!;
     expect(hrefDe(d1.para, undefined, d1.secao)).toBe("/obras/7/prazos");
     expect(hrefDe(d2.para, d2.busca, d2.secao)).toBe("/documentos?empresa=3");
-    // docs/adr/0030: o aviso da regularidade do mes cai na aba dela, com o filtro da empresa
+    // docs/adr/0028: o aviso da regularidade do mes cai na aba dela, com o filtro da empresa
     const reg: Aviso = { ...base, tipo: "regularidade_mes", contrato_id: null, destino: { tela: "documentos" }, entidade_id: 3 };
     const dr = destinoDoAviso(reg)!;
     expect(hrefDe(dr.para, dr.busca, dr.secao)).toBe("/documentos/regularidade?empresa=3");

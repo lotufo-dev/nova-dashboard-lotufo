@@ -418,7 +418,7 @@ describe("App: instalação não autorizada", () => {
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
   const LEGADO = ["/avisos", "/conta"];
-  // as tres vistas de Medicoes (#925), Obras, o Financeiro (docs/adr/0023), o SIGA e Documentos (docs/adr/0030) sao do kit, como o Inicio
+  // as tres vistas de Medicoes (#925), Obras, o Financeiro (docs/adr/0023), o SIGA e Documentos (docs/adr/0028) sao do kit, como o Inicio
   const TA = ["/inicio", "/obras", "/medicoes", "/medicoes/mes", "/medicoes/12-meses", "/siga", "/financeiro", "/financeiro/fechamento",
     "/documentos", "/documentos/garantias"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
@@ -824,7 +824,7 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(screen.getByRole("tab", { name: "Fechamento" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  // Documentos no kit (prototipo aprovado de 03/12/2026, docs/adr/0030): tres abas na propria pagina, a empresa como filtro
+  // Documentos no kit (prototipo aprovado de 03/12/2026, docs/adr/0028): tres abas na propria pagina, a empresa como filtro
   const abaDocumentos = () => within(screen.getByRole("tablist", { name: "Vistas de Documentos" })).getAllByRole("tab")
     .filter(t => t.getAttribute("aria-selected") === "true").map(t => t.textContent?.replace(/\d.*$/, ""));
 

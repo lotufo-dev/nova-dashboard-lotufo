@@ -7,7 +7,7 @@ import type { Usuario } from "./Login";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { caminhoDe, useRota } from "./rota";
 
-// A pagina Documentos (prototipo aprovado de 03/12/2026, docs/adr/0030): tres abas, a empresa como filtro (?empresa=),
+// A pagina Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): tres abas, a empresa como filtro (?empresa=),
 // os numeros que filtram as certidoes (?situacao=), o ZIP de varias empresas e as garantias. O roteador e' o de verdade;
 // o servidor e o download sao simulados; os dados sao inventados (documentosTeste.ts).
 
