@@ -102,7 +102,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     if (!arquivos.length) return;
     if (nova) setOrigem(nova);
     const fichas: Ficha[] = arquivos.map(arquivo => ({
-      id: ++seq.current, arquivo, url: urlDe(arquivo), estado: ehPdf(arquivo) ? "fila" : "recusado",
+      id: ++seq.current, arquivo, url: ehPdf(arquivo) ? urlDe(arquivo) : null, estado: ehPdf(arquivo) ? "fila" : "recusado",
       ...(ehPdf(arquivo) ? {} : { motivo: "Somente PDF." }),
     }));
     setFila(f => {
