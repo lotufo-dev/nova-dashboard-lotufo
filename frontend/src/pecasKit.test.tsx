@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  Abas, Aviso, CabecaPagina, Carregando, CartaoNumero, Chip, Dica, DicaIcone, Falha, Ficha, Fichas, Janela, LinhaGrupo, LinhaVazia,
-  MaisAcoes, Numeros, Selo, Tabela, Vazio,
+  Abas, Aviso, CabecaCartao, CabecaPagina, Carregando, CartaoNumero, Chip, Dica, DicaIcone, EVENTO_JANELA, Falha, Ficha, Fichas,
+  idDaAba, Janela, LinhaGrupo, LinhaVazia, MaisAcoes, Numeros, Pares, Parada, Prazo, Selo, Tabela, Vazio,
 } from "./pecasKit";
 
 afterEach(cleanup);
@@ -38,30 +38,84 @@ describe("Janela", () => {
     expect(document.activeElement).toBe(abrir);
   });
 
-  it("Esc fecha; o Tab dá a volta dentro da janela", () => {
+  it("Esc pede para fechar pelo cancel da <dialog> e o aoFechar decide", () => {
     render(<Abridor />);
     fireEvent.click(screen.getByRole("button", { name: "Abrir" }));
     const janela = screen.getByRole("dialog");
-    const fechar = within(janela).getByRole("button", { name: "Fechar" });
-    fechar.focus();
-    fireEvent.keyDown(fechar, { key: "Tab" });
-    expect(document.activeElement).toBe(screen.getByLabelText("Data"));
-    fireEvent.keyDown(screen.getByLabelText("Data"), { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(fechar);
-    fireEvent.keyDown(janela, { key: "Escape" });
+    fireEvent.keyDown(screen.getByLabelText("Data"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(janela.hasAttribute("open")).toBe(false);
   });
 
-  it("presa: sem X e o Esc não fecha; só o botão do pé tira", () => {
+  it("presa: sem X e o Esc não fecha; fechada por fora, reabre; só o botão do pé tira", () => {
     render(<Abridor presa />);
     fireEvent.click(screen.getByRole("button", { name: "Abrir" }));
-    const janela = screen.getByRole("dialog");
+    const janela = screen.getByRole("dialog") as HTMLDialogElement;
     expect(janela.className).toContain("k-janela--presa");
     expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
     fireEvent.keyDown(janela, { key: "Escape" });
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(janela.hasAttribute("open")).toBe(true);
+    janela.close();      // o segundo Esc do Chrome fecha sem cancel
+    expect(janela.hasAttribute("open")).toBe(true);
     fireEvent.click(within(janela).getByRole("button", { name: "Salvar" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("reaberta depois de um ciclo, a presa ainda reabre quando fechada por fora (o close do navegador chega atrasado)", async () => {
+    const original = HTMLDialogElement.prototype.close;
+    // como no navegador: o "close" sai depois, quando a <dialog> ja' saiu do DOM e o React nao o ve
+    const atrasado = vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      setTimeout(() => this.dispatchEvent(new Event("close")), 0);
+    });
+    render(<Abridor presa />);
+    const abrir = screen.getByRole("button", { name: "Abrir" });
+    fireEvent.click(abrir);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Salvar" }));
+    await new Promise(r => setTimeout(r, 5));
+    atrasado.mockRestore();
+    fireEvent.click(abrir);
+    const janela = screen.getByRole("dialog") as HTMLDialogElement;
+    original.call(janela);   // fechada por fora
+    expect(janela.hasAttribute("open")).toBe(true);
+  });
+
+  it("focoAoFechar: aberta sem foco (arrasto), ao fechar o foco vai para o alvo e não para o body", () => {
+    function Arrasto() {
+      const [aberta, setAberta] = useState(false);
+      const alvo = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button type="button" ref={alvo}>Anexar</button>
+          <span data-testid="soltar" onClick={() => setAberta(true)} />
+          <Janela titulo="Anexo" aberta={aberta} aoFechar={() => setAberta(false)} focoAoFechar={() => alvo.current}>
+            <input aria-label="Tipo" />
+          </Janela>
+        </>
+      );
+    }
+    render(<Arrasto />);
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.click(screen.getByTestId("soltar"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Fechar" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Anexar" }));
+  });
+
+  it("a Dica dentro da janela: o Esc esconde a dica e não fecha a janela", () => {
+    render(<Janela titulo="Com dica" aoFechar={vi.fn()}><Dica texto="desde 14/11"><button type="button">Parada</button></Dica></Janela>);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Parada" }), { key: "Escape" });
+    expect(screen.getByRole("dialog").hasAttribute("open")).toBe(true);
+    expect(screen.getByRole("button", { name: "Parada" }).parentElement!.getAttribute("data-estado")).toBe("escondido");
+  });
+
+  it("avisa a pilha das mensagens ao abrir e ao fechar (EVENTO_JANELA)", () => {
+    const ouvinte = vi.fn();
+    document.addEventListener(EVENTO_JANELA, ouvinte);
+    const { unmount } = render(<Janela titulo="T" aoFechar={() => {}}>x</Janela>);
+    expect(ouvinte).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(ouvinte).toHaveBeenCalledTimes(2);
+    document.removeEventListener(EVENTO_JANELA, ouvinte);
   });
 
   it("vai para a casca (fora da ilha legada), quando há casca", () => {
@@ -120,6 +174,28 @@ describe("Fichas", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
+  it("a última ficha leva o foco ao focoAoEsvaziar; sem ele, ao controle de filtro do cartão (não ao body)", async () => {
+    function Uma({ comAlvo }: { comAlvo: boolean }) {
+      const [tem, setTem] = useState(true);
+      const alvo = useRef<HTMLButtonElement>(null);
+      return (
+        <section>
+          <div className="k-chips"><button type="button" ref={alvo}>Vencidas</button></div>
+          <Fichas aoLimpar={() => setTem(false)} focoAoEsvaziar={comAlvo ? () => alvo.current : undefined}>
+            {tem && <Ficha rotulo="Obra" valor="BRT" aoRemover={() => setTem(false)} />}
+          </Fichas>
+        </section>
+      );
+    }
+    const { unmount } = render(<Uma comAlvo />);
+    fireEvent.click(screen.getByRole("button", { name: "Remover o filtro Obra BRT" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Vencidas" })));
+    unmount();
+    render(<Uma comAlvo={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Remover o filtro Obra BRT" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Vencidas" })));
+  });
+
   it("uma ficha só: sem Limpar filtros", () => {
     render(<Fichas aoLimpar={() => {}}><Ficha rotulo="Obra" valor="BRT" aoRemover={() => {}} /></Fichas>);
     expect(screen.queryByRole("button", { name: "Limpar filtros" })).toBeNull();
@@ -159,6 +235,13 @@ describe("Selo", () => {
     expect(screen.getByText("Em dia").className).toContain("k-selo--sem-fundo");
   });
 
+  it("o neutro com glifo pedido continua sem ícone; o selo-botão sem `ligado` diz aria-pressed=false", () => {
+    render(<><Selo glifo>Na fila</Selo><Selo tom="ruim" aoClicar={() => {}}>Vencidas</Selo></>);
+    expect(screen.getByText("Na fila").className).toBe("k-selo k-selo--neutro");
+    expect(screen.getByText("Na fila").querySelector("svg")).toBeNull();
+    expect(screen.getByRole("button", { name: "Vencidas" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
   it("o selo que filtra é botão com aria-pressed", () => {
     const filtrar = vi.fn();
     render(<Selo tom="ruim" aoClicar={filtrar} ligado={false}>3 críticas</Selo>);
@@ -194,6 +277,29 @@ describe("CabecaPagina e Abas", () => {
     expect(atual.textContent).toBe("Medições22 atrasadas");
     expect(within(atual).getByText("2 atrasadas").className).toBe("k-so-leitor");
     screen.getByRole("button", { name: "Nova medição" });
+  });
+
+  it("caminho de quatro trechos: o voltar é o último com link, o trecho sem link do meio é texto com seta", () => {
+    render(<CabecaPagina titulo="Medição 3" caminho={[
+      { rotulo: "Obras", para: { tela: "obras" } }, { rotulo: "BRT Cuiabá", para: { tela: "obras" } },
+      { rotulo: "Medições" }, { rotulo: "Medição 3" },
+    ]} />);
+    const trechos = within(screen.getByRole("navigation", { name: "Caminho" })).getAllByRole("listitem");
+    expect(trechos.map(t => t.className)).toEqual([
+      "k-caminho__trecho", "k-caminho__trecho k-caminho__trecho--volta", "k-caminho__trecho", "k-caminho__trecho",
+    ]);
+    expect(trechos.map(t => t.querySelectorAll(".k-caminho__seta").length)).toEqual([1, 1, 1, 0]);
+    expect(within(trechos[2]).queryByRole("link")).toBeNull();
+    expect(trechos[2].getAttribute("aria-current")).toBeNull();
+    expect(trechos[3].getAttribute("aria-current")).toBe("page");
+    expect(trechos[1].querySelector(".k-caminho__voltar")).toBeTruthy();
+  });
+
+  it("abas em tablist expõem o id da aba para o painel (idBase)", () => {
+    render(<Abas rotulo="Visão" atual="a" aoEscolher={() => {}} idBase="docs" idPainel="docs-painel"
+      abas={[{ chave: "a", rotulo: "Lista" }, { chave: "b", rotulo: "Mapa" }]} />);
+    expect(screen.getByRole("tab", { name: "Mapa" }).id).toBe(idDaAba("docs", "b"));
+    expect(idDaAba("docs", "b")).toBe("docs-aba-b");
   });
 
   it("abas de verdade: role=tab, aria-selected, setas e Home/End escolhem e movem o foco", () => {
@@ -245,6 +351,18 @@ describe("CartaoNumero e Numeros", () => {
   });
 });
 
+describe("CartaoNumero que leva a outra tela", () => {
+  it("com `para` é link (k-numero--porta), não botão", () => {
+    const ir = vi.fn();
+    render(<CartaoNumero rotulo="A receber" valor="3" para={{ tela: "obras" }} ir={ir} />);
+    const link = screen.getByRole("link", { name: /A receber/ });
+    expect(link.className).toBe("k-cartao k-numero k-numero--porta");
+    expect(screen.queryByRole("button")).toBeNull();
+    fireEvent.click(link);
+    expect(ir).toHaveBeenCalledWith({ tela: "obras" }, expect.anything());
+  });
+});
+
 describe("MaisAcoes", () => {
   it("abre com Enter, as setas andam pelos itens, Esc fecha e devolve o foco; item desligado não age", async () => {
     const editar = vi.fn(), cancelar = vi.fn(), arquivar = vi.fn();
@@ -262,7 +380,13 @@ describe("MaisAcoes", () => {
     expect(gatilho.getAttribute("aria-controls")).toBe(menu.id);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Editar" })));
     fireEvent.keyDown(menu, { key: "ArrowDown" });
-    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Cancelar medição" }));   // pula o desligado
+    // o desligado fica no caminho das setas (WAI-ARIA) e o motivo e' a descricao dele
+    const desligado = screen.getByRole("menuitem", { name: "Arquivar" });
+    expect(document.activeElement).toBe(desligado);
+    expect(desligado.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(desligado.getAttribute("aria-describedby")!)!.textContent).toBe("Tem medição aberta");
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Cancelar medição" }));
     screen.getByRole("separator");
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(menu.hidden).toBe(true);
@@ -273,6 +397,47 @@ describe("MaisAcoes", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Cancelar medição" }));
     expect(cancelar).toHaveBeenCalled();
     expect(screen.getByRole("menu", { hidden: true }).hidden).toBe(true);
+  });
+
+  it("todos desligados: abre com o foco no primeiro e o Esc fecha", async () => {
+    render(<MaisAcoes itens={[
+      { rotulo: "Editar", aoEscolher: () => {}, desligado: true, motivo: "Medição fechada" },
+      { rotulo: "Arquivar", aoEscolher: () => {}, desligado: true },
+    ]} />);
+    const gatilho = screen.getByRole("button", { name: "Mais ações" });
+    fireEvent.keyDown(gatilho, { key: "Enter" });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Editar" })));
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.getByRole("menu", { hidden: true }).hidden).toBe(true);
+    expect(document.activeElement).toBe(gatilho);
+  });
+
+  it("na tabela, a lista abre em position: fixed medida pelo gatilho (a rolagem não corta) e vira para cima no pé da tela", () => {
+    render(
+      <Tabela rotulo="Obras" colunas={[{ rotulo: "Obra" }, { rotulo: "Ações", soLeitor: true }]}>
+        <tbody><tr><td>BRT</td><td><MaisAcoes soIcone rotulo="Mais ações de BRT" itens={[{ rotulo: "Editar", aoEscolher: () => {} }]} /></td></tr></tbody>
+      </Tabela>,
+    );
+    const gatilho = screen.getByRole("button", { name: "Mais ações de BRT" });
+    const caixa = (top: number) => ({ top, bottom: top + 32, left: 900, right: 932, width: 32, height: 32, x: 900, y: top, toJSON() {} });
+    vi.spyOn(gatilho, "getBoundingClientRect").mockReturnValue(caixa(100) as DOMRect);
+    fireEvent.click(gatilho);
+    const menu = screen.getByRole("menu");
+    expect(menu.style.position).toBe("fixed");
+    expect(menu.style.top).toBe("140px");      // 100 + 32 + 8 de vao
+    expect(menu.style.right).toBe(`${(document.documentElement.clientWidth || window.innerWidth) - 932}px`);
+    fireEvent.click(gatilho);
+    vi.spyOn(gatilho, "getBoundingClientRect").mockReturnValue(caixa(window.innerHeight - 40) as DOMRect);
+    vi.spyOn(menu, "offsetHeight", "get").mockReturnValue(120);
+    fireEvent.click(gatilho);
+    expect(menu.style.top).toBe("auto");
+    expect(menu.style.bottom).toBe("48px");    // 40 de baixo + 8 de vao
+  });
+
+  it("dentro de uma Janela, a lista fica na posição do kit.css (sem fixed)", () => {
+    render(<Janela titulo="T" aoFechar={() => {}}><MaisAcoes itens={[{ rotulo: "Editar", aoEscolher: () => {} }]} /></Janela>);
+    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
+    expect(screen.getByRole("menu").style.position).toBe("");
   });
 
   it("o ⋯ só de ícone leva o rótulo como nome; sem item, nada", () => {
@@ -300,6 +465,19 @@ describe("Tabela, vazio, falha, espera e aviso", () => {
     expect(grupo.getAttribute("scope")).toBe("rowgroup");
     expect(grupo.getAttribute("colspan")).toBe("3");
     expect(screen.getByText("Nenhuma medição neste mês.").closest("td")!.getAttribute("colspan")).toBe("3");
+  });
+
+  it("a coluna só de leitor é a da ação (th.k-tabela__acao); carregando põe aria-busy; a cabeça vai no alto do cartão", () => {
+    render(
+      <Tabela rotulo="Obras" carregando cabeca={<CabecaCartao titulo="Obras" contagem={4} />}
+        colunas={[{ rotulo: "Obra" }, { rotulo: "Ações", soLeitor: true }, { rotulo: "Nota", soLeitor: true, acao: false }]}>
+        <tbody />
+      </Tabela>,
+    );
+    expect(screen.getByRole("columnheader", { name: "Ações" }).className).toBe("k-tabela__acao");
+    expect(screen.getByRole("columnheader", { name: "Nota" }).className).toBe("");
+    expect(screen.getByRole("table").getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByRole("region", { name: "Obras" }).firstElementChild!.className).toBe("k-cartao__cabeca");
   });
 
   it("vazio de filtro traz Limpar filtros", () => {
@@ -331,5 +509,45 @@ describe("Tabela, vazio, falha, espera e aviso", () => {
   it("aviso com tom e papel", () => {
     render(<Aviso tom="alerta" titulo="Backup atrasado" papel="status">Último há 3 dias.</Aviso>);
     expect(screen.getByRole("status").className).toBe("k-aviso k-aviso--alerta");
+  });
+});
+
+describe("CabecaCartao, Pares, Prazo e Parada", () => {
+  it("a cabeça do cartão: título com contador, apoio, ações que esticam e a linha de baixo", () => {
+    render(<CabecaCartao titulo="Certidões" id="cert-t" nivel={3} contagem={2} tomContagem="ruim" rotuloContagem="2 vencidas" apoio="Das 4 empresas"
+      acoes={<button type="button">Anexar</button>} esticar linha={<span>fichas</span>} />);
+    const titulo = screen.getByRole("heading", { level: 3, name: /Certidões/ });
+    expect(titulo.id).toBe("cert-t");
+    expect(titulo.className).toBe("k-titulo-cartao");
+    expect(screen.getByText("2 vencidas").className).toBe("k-so-leitor");
+    expect(screen.getByRole("button", { name: "Anexar" }).parentElement!.className).toBe("k-cartao__acoes k-cartao__acoes--esticar");
+    expect(screen.getByText("fichas").parentElement!.className).toBe("k-cartao__linha");
+  });
+
+  it("pares em <dl>: duas colunas, o largo ocupa a linha e o vazio vira —", () => {
+    const { container } = render(<Pares colunas={2} pares={[
+      { rotulo: "CNPJ", valor: "00.000.000/0001-00", num: true }, { rotulo: "Observação", valor: "", largo: true },
+    ]} />);
+    const dl = container.querySelector("dl")!;
+    expect(dl.className).toBe("k-pares k-pares--2");
+    expect(screen.getByText("00.000.000/0001-00").className).toBe("k-pares__valor k-num");
+    expect(screen.getByText("Observação").parentElement!.className).toBe("k-pares__par k-pares__par--largo");
+    expect(screen.getByText("—").className).toBe("k-vazio-valor");
+  });
+
+  it("prazo em selo (com glifo) ou em texto (só alerta e ruim com cor)", () => {
+    render(<><Prazo tom="ruim">Venceu há 3 dias</Prazo><Prazo texto tom="alerta">vence em 5 dias</Prazo><Prazo texto tom="bom">vence em 40 dias</Prazo></>);
+    expect(screen.getByText("Venceu há 3 dias").className).toBe("k-selo k-selo--ruim k-selo--pequeno k-selo--glifo k-prazo");
+    expect(screen.getByText("vence em 5 dias").className).toBe("k-prazo k-prazo--texto k-prazo--alerta");
+    expect(screen.getByText("vence em 40 dias").className).toBe("k-prazo k-prazo--texto");
+  });
+
+  it("parada: dias no tom, apoio; sem data é anel vazio; nada é —", () => {
+    render(<><Parada dias="12 dias" tom="ruim" apoio="prazo do órgão venceu em 01/08" apoioRuim /><Parada dias="?" semData tom="ruim" /><Parada nada apoio="x" /></>);
+    expect(screen.getByText("12 dias").parentElement!.className).toBe("k-parada k-parada--ruim");
+    expect(screen.getByText("prazo do órgão venceu em 01/08").className).toBe("k-parada__apoio k-parada__apoio--ruim");
+    expect(screen.getByText("?").parentElement!.className).toBe("k-parada k-parada--sem-data");
+    expect(screen.getByText("—").parentElement!.className).toBe("k-parada k-parada--nada");
+    expect(screen.queryByText("x")).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import {
-  Children, cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState,
-  type KeyboardEvent, type ReactElement, type ReactNode, type RefObject,
+  Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -25,26 +25,32 @@ function focaveis(raiz: HTMLElement): HTMLElement[] {
 
 export type LarguraJanela = "estreita" | "media" | "larga" | "tela-cheia";
 
+/** O aviso, no document, de que uma Janela abriu ou fechou (a pilha das mensagens flutuantes muda de lugar). */
+export const EVENTO_JANELA = "k-janela-mudou";
+
 /** A janela do kit (.k-janela) numa <dialog> aberta com showModal(): o navegador prende o foco e o Esc pede para fechar
  *  (o `aoFechar` decide). `presa` (.k-janela--presa): sem X e sem Esc, so' o botao do pe' tira. O foco vai para o
  *  `focoInicial` (ou a propria janela, com "janela": a lista longa que a pessoa le antes de agir), para o elemento com
  *  `data-foco-inicial` ou para o primeiro controle, e volta para quem abriu ao fechar.
  *  Nao fecha no clique fora (isso e' da gaveta). Vai por portal para a casca (.k-casca), fora da ilha .ta-legado, cujas
- *  regras de titulo e de botao vazariam para dentro dela. No jsdom (testes), que nao tem showModal, a peca abre com o
- *  atributo `open` e faz ela mesma o que o navegador faria: prende o Tab e trata o Esc. */
+ *  regras de titulo e de botao vazariam para dentro dela. `focoAoFechar`: para onde o foco volta quando ninguem tinha
+ *  o foco ao abrir (a janela aberta por arrasto). Ao abrir e ao fechar avisa a pilha das mensagens flutuantes
+ *  (EVENTO_JANELA), que sobe para a janela de cima para nao ficar atras do veu. */
 export function Janela({
   titulo, texto, aoFechar, aberta = true, presa, largura, formulario, perigo, simbolo, aoLadoDoTitulo, pe, focoInicial,
-  className, rotulo, children,
+  className, rotulo, focoAoFechar, children,
 }: {
   titulo: ReactNode; texto?: ReactNode; aoFechar: () => void; aberta?: boolean; presa?: boolean; largura?: LarguraJanela;
   formulario?: boolean; perigo?: boolean; simbolo?: NomeIconeKit; aoLadoDoTitulo?: ReactNode; pe?: ReactNode;
-  focoInicial?: RefObject<HTMLElement | null> | "janela"; className?: string; rotulo?: string; children?: ReactNode;
+  focoInicial?: RefObject<HTMLElement | null> | "janela"; className?: string; rotulo?: string;
+  focoAoFechar?: () => HTMLElement | null | undefined; children?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const quemAbriu = useRef<HTMLElement | null>(null);
   const fechandoPorNos = useRef(false);
-  const nativa = typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal === "function";
+  const focoAoFecharRef = useRef(focoAoFechar);
+  focoAoFecharRef.current = focoAoFechar;
 
   // a casca e' procurada depois de montar: na primeira pintura da pagina ela nasce junto com a janela
   const [destino, setDestino] = useState<HTMLElement | null>(null);
@@ -53,41 +59,36 @@ export function Janela({
   useLayoutEffect(() => {
     const d = ref.current;
     if (!d || !aberta) return;
-    quemAbriu.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (nativa) { if (!d.open) d.showModal(); } else d.setAttribute("open", "");
+    const ativo = document.activeElement;
+    quemAbriu.current = ativo instanceof HTMLElement && ativo !== document.body ? ativo : null;
+    // o "close" do fechamento anterior chega depois que a <dialog> saiu do DOM e o React nao o ve: a marca de "fomos
+    // nos" ficaria ligada e o proximo fechamento por fora (o Esc da presa) seria ignorado
+    fechandoPorNos.current = false;
+    if (!d.open) d.showModal();
+    document.dispatchEvent(new Event(EVENTO_JANELA));
     const lista = focaveis(d);
     const alvo = focoInicial === "janela" ? d : focoInicial?.current ?? d.querySelector<HTMLElement>("[data-foco-inicial]")
       ?? lista.find(el => !el.classList.contains("k-janela__fechar")) ?? lista[0] ?? d;
     alvo.focus();
     return () => {
       fechandoPorNos.current = true;
-      if (nativa) { if (d.open) d.close(); } else d.removeAttribute("open");
-      const volta = quemAbriu.current;
+      if (d.open) d.close();
+      document.dispatchEvent(new Event(EVENTO_JANELA));
+      const volta = quemAbriu.current?.isConnected ? quemAbriu.current : focoAoFecharRef.current?.();
       if (volta && volta.isConnected) volta.focus();
     };
-  }, [aberta, nativa, destino]);   // o foco inicial e' lido so' na abertura
-
-  const tecla = (ev: KeyboardEvent<HTMLDialogElement>) => {
-    if (nativa) return;
-    if (ev.key === "Escape") { ev.preventDefault(); if (!presa) aoFechar(); return; }
-    if (ev.key !== "Tab" || !ref.current) return;
-    const lista = focaveis(ref.current);
-    if (!lista.length) { ev.preventDefault(); return; }
-    const primeiro = lista[0], ultimo = lista[lista.length - 1];
-    if (ev.shiftKey && document.activeElement === primeiro) { ev.preventDefault(); ultimo.focus(); }
-    else if (!ev.shiftKey && document.activeElement === ultimo) { ev.preventDefault(); primeiro.focus(); }
-  };
+  }, [aberta, destino]);   // o foco inicial e' lido so' na abertura
 
   const classes = cx("k-janela", largura && `k-janela--${largura}`, formulario && "k-janela--formulario",
     perigo && "k-janela--perigo", presa && "k-janela--presa", className);
   const caixa = (
     <dialog ref={ref} className={classes} aria-modal="true" aria-labelledby={rotulo ? undefined : `${id}-t`} aria-label={rotulo}
-      aria-describedby={texto ? `${id}-d` : undefined} tabIndex={-1} onKeyDown={tecla}
+      aria-describedby={texto ? `${id}-d` : undefined} tabIndex={-1}
       onCancel={ev => { ev.preventDefault(); if (!presa) aoFechar(); }}
       onClose={() => {
         // fechada por fora (o segundo Esc do Chrome passa por cima do cancel): presa reabre; a outra avisa quem manda
         if (fechandoPorNos.current) { fechandoPorNos.current = false; return; }
-        if (presa && ref.current && nativa) ref.current.showModal(); else aoFechar();
+        if (presa && ref.current) { ref.current.showModal(); document.dispatchEvent(new Event(EVENTO_JANELA)); } else aoFechar();
       }}>
       <div className="k-janela__cabeca">
         {simbolo && <span className="k-janela__simbolo"><IconeKit nome={simbolo} /></span>}
@@ -131,7 +132,8 @@ export function Dica({ texto, posicao, alinhar, className, children }: {
   return (
     <span className={cx("k-dica", posicao && `k-dica--${posicao}`, alinhar && `k-dica--${alinhar}`, className)}
       data-estado={escondida ? "escondido" : undefined}
-      onKeyDown={ev => { if (ev.key === "Escape") setEscondida(true); }}
+      // o Esc que esconde a dica nao fecha tambem a Janela em volta (o "cancel" da <dialog> vem do keydown)
+      onKeyDown={ev => { if (ev.key === "Escape" && !escondida) { ev.preventDefault(); setEscondida(true); } }}
       onMouseLeave={() => setEscondida(false)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setEscondida(false); }}>
       {gatilho}
@@ -151,15 +153,25 @@ export function DicaIcone({ sobre, texto, posicao, alinhar }: { sobre: string; t
 
 // -------------------------------------------------------------------------------------------------- fichas e chips
 
+const FocoAoEsvaziar = createContext<(() => HTMLElement | null | undefined) | undefined>(undefined);
+
+/** Sem ficha nem `focoAoEsvaziar`, o foco vai para o controle de filtro do mesmo cartao (Filtrar, busca, chip). */
+function controleDeFiltro(fileira: Element | null): HTMLElement | null {
+  const bloco = fileira?.closest(".k-cartao, section, main");
+  return bloco?.querySelector<HTMLElement>(".k-filtros > button, .k-procura__campo, .k-chips button, .k-seletor__gatilho") ?? null;
+}
+
 /** A ficha de um filtro aplicado (.k-chip--ficha): rotulo, valor e o X "Remover o filtro <rotulo> <valor>". Ao remover,
- *  o foco passa para a proxima ficha (ou a anterior, ou o "Limpar filtros"), para nao cair no fim da pagina. */
+ *  o foco passa para a proxima ficha (ou a anterior, ou o "Limpar filtros"); a ultima leva o foco ao `focoAoEsvaziar`
+ *  das <Fichas> ou ao controle de filtro do cartao, para nao cair no fim da pagina. */
 export function Ficha({ rotulo, valor, aoRemover }: { rotulo: string; valor: string; aoRemover: () => void }) {
+  const focoAoEsvaziar = useContext(FocoAoEsvaziar);
   const remover = (ev: React.MouseEvent<HTMLButtonElement>) => {
     const fileira = ev.currentTarget.closest(".k-filtros__fichas");
     const botoes = fileira ? Array.from(fileira.querySelectorAll<HTMLElement>(".k-chip__tirar, .k-filtros__limpar")) : [];
     const i = botoes.indexOf(ev.currentTarget);
-    const proximo = botoes[i + 1] && !botoes[i + 1].classList.contains("k-filtros__limpar") ? botoes[i + 1]
-      : botoes[i - 1] ?? botoes[i + 1];
+    const proximo = (botoes[i + 1] && !botoes[i + 1].classList.contains("k-filtros__limpar") ? botoes[i + 1]
+      : botoes[i - 1] ?? botoes[i + 1]) ?? focoAoEsvaziar?.() ?? controleDeFiltro(fileira);
     aoRemover();
     if (proximo) setTimeout(() => { if (proximo.isConnected) proximo.focus(); }, 0);
   };
@@ -174,17 +186,27 @@ export function Ficha({ rotulo, valor, aoRemover }: { rotulo: string; valor: str
   );
 }
 
-/** A fileira das fichas (.k-filtros__fichas), com o "Limpar filtros" quando ha' mais de uma. Sem ficha, nada. */
-export function Fichas({ rotulo = "Filtros aplicados", aoLimpar, children }: { rotulo?: string; aoLimpar?: () => void; children: ReactNode }) {
+/** A fileira das fichas (.k-filtros__fichas), com o "Limpar filtros" quando ha' mais de uma. Sem ficha, nada.
+ *  `focoAoEsvaziar`: para onde o foco vai quando a ultima ficha sai (ou o "Limpar filtros" esvazia a fileira). */
+export function Fichas({ rotulo = "Filtros aplicados", aoLimpar, focoAoEsvaziar, children }: {
+  rotulo?: string; aoLimpar?: () => void; focoAoEsvaziar?: () => HTMLElement | null | undefined; children: ReactNode;
+}) {
   const n = Children.toArray(children).filter(isValidElement).length;
   if (!n) return null;
+  const limpar = (ev: React.MouseEvent<HTMLButtonElement>) => {
+    const alvo = focoAoEsvaziar?.() ?? controleDeFiltro(ev.currentTarget.closest(".k-filtros__fichas"));
+    aoLimpar?.();
+    if (alvo) setTimeout(() => { if (alvo.isConnected) alvo.focus(); }, 0);
+  };
   return (
-    <div className="k-filtros__fichas" role="group" aria-label={rotulo}>
-      {children}
-      {aoLimpar && n > 1 && (
-        <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno k-filtros__limpar" onClick={aoLimpar}>Limpar filtros</button>
-      )}
-    </div>
+    <FocoAoEsvaziar.Provider value={focoAoEsvaziar}>
+      <div className="k-filtros__fichas" role="group" aria-label={rotulo}>
+        {children}
+        {aoLimpar && n > 1 && (
+          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno k-filtros__limpar" onClick={limpar}>Limpar filtros</button>
+        )}
+      </div>
+    </FocoAoEsvaziar.Provider>
   );
 }
 
@@ -212,11 +234,12 @@ export function Selo({ tom = "neutro", pequeno, glifo, semFundo, aoClicar, ligad
   tom?: TomSelo; pequeno?: boolean; glifo?: boolean; semFundo?: boolean; aoClicar?: () => void; ligado?: boolean;
   className?: string; children: ReactNode;
 }) {
-  const comGlifo = tom === "acao" || (glifo ?? tom !== "neutro");
+  // o neutro nao tem glifo: a classe --glifo sem o icone so' abria o recuo
+  const comGlifo = tom === "acao" || (tom !== "neutro" && (glifo ?? true));
   const classes = cx("k-selo", `k-selo--${tom}`, pequeno && "k-selo--pequeno", comGlifo && "k-selo--glifo",
     semFundo && "k-selo--sem-fundo", aoClicar && "k-selo--botao", className);
-  const miolo = <>{comGlifo && tom !== "neutro" && <IconeKit nome={`selo-${tom}`} />}{children}</>;
-  if (aoClicar) return <button type="button" className={classes} aria-pressed={ligado} onClick={aoClicar}>{miolo}</button>;
+  const miolo = <>{comGlifo && <IconeKit nome={`selo-${tom}`} />}{children}</>;
+  if (aoClicar) return <button type="button" className={classes} aria-pressed={ligado ?? false} onClick={aoClicar}>{miolo}</button>;
   return <span className={classes}>{miolo}</span>;
 }
 
@@ -235,13 +258,17 @@ export function Contador({ tom, ativo, rotulo, children }: {
 
 export type TrechoCaminho = { rotulo: string; para?: Rota };
 
-/** O cabecalho da pagina (.k-cabeca-pagina): o caminho (opcional; o primeiro trecho com `volta` e' o "voltar"), o
+/** O cabecalho da pagina (.k-cabeca-pagina): o caminho (opcional; o ultimo trecho com link e' o "voltar", o unico que
+ *  fica no celular; o trecho sem link e' texto, e o ultimo sem link e' a pagina atual), o
  *  titulo com o complemento, a frase de apoio, as acoes a' direita e, embaixo, as abas. Substitui o Caminho e as abas
  *  provisorias nas telas refeitas. */
 export function CabecaPagina({ titulo, complemento, apoio, caminho, ir, acoes, abas }: {
   titulo: ReactNode; complemento?: ReactNode; apoio?: ReactNode; caminho?: TrechoCaminho[]; ir?: Ir; acoes?: ReactNode;
   abas?: ReactNode;
 }) {
+  // o "voltar" (--volta, o unico trecho no celular) e' o ULTIMO trecho com link: o pai da pagina, nao a raiz
+  let iVolta = -1;
+  caminho?.forEach((t, i) => { if (t.para) iVolta = i; });
   return (
     <div className="k-cabeca-pagina">
       {caminho && caminho.length > 0 && (
@@ -249,13 +276,16 @@ export function CabecaPagina({ titulo, complemento, apoio, caminho, ir, acoes, a
           <ol className="k-caminho__lista">
             {caminho.map((t, i) => {
               const ultimo = i === caminho.length - 1;
-              if (ultimo || !t.para) return <li key={i} className="k-caminho__trecho" aria-current={ultimo ? "page" : undefined}>{t.rotulo}</li>;
-              const volta = i === 0 && caminho.length > 1;
+              const seta = !ultimo && <IconeKit nome="direita" className="k-icone--16 k-caminho__seta" />;
+              if (!t.para) {
+                return <li key={i} className="k-caminho__trecho" aria-current={ultimo ? "page" : undefined}>{t.rotulo}{seta}</li>;
+              }
+              const volta = i === iVolta;
               return (
                 <li key={i} className={cx("k-caminho__trecho", volta && "k-caminho__trecho--volta")}>
                   {volta && <IconeKit nome="esquerda" className="k-icone--16 k-caminho__voltar" />}
                   <Link className="k-caminho__link" para={t.para} ir={ir}>{t.rotulo}</Link>
-                  <IconeKit nome="direita" className="k-icone--16 k-caminho__seta" />
+                  {seta}
                 </li>
               );
             })}
@@ -274,17 +304,22 @@ export function CabecaPagina({ titulo, complemento, apoio, caminho, ir, acoes, a
   );
 }
 
+/** O id da aba (role="tab") de <Abas idBase={…}>, para o aria-labelledby do painel. */
+export const idDaAba = (idBase: string, chave: string) => `${idBase}-aba-${chave}`;
+
 export type Aba<C extends string = string> = {
   chave: C; rotulo: string; contagem?: number; tomContagem?: "ruim" | "alerta" | "info"; rotuloContagem?: string; para?: Rota;
 };
 
 /** As abas do kit (.k-abas). Com `para` em cada aba, sao links (a pagina muda de endereco: aria-current="page"). Com
  *  `aoEscolher`, sao abas de verdade (role="tab", aria-selected, setas e Home/End movem e escolhem). `lado` vai a'
- *  direita da fileira (.k-abas__lado). */
-export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, idPainel, lado }: {
-  rotulo: string; abas: Aba<C>[]; atual: C; ir?: Ir; aoEscolher?: (c: C) => void; idPainel?: string; lado?: ReactNode;
+ *  direita da fileira (.k-abas__lado). Em tablist, a aba tem o id `idDaAba(idBase, chave)`: o painel o usa no
+ *  aria-labelledby (com `idPainel` no aria-controls da aba). */
+export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, idPainel, idBase, lado }: {
+  rotulo: string; abas: Aba<C>[]; atual: C; ir?: Ir; aoEscolher?: (c: C) => void; idPainel?: string; idBase?: string; lado?: ReactNode;
 }) {
-  const id = useId();
+  const proprio = useId();
+  const id = idBase ?? proprio;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const contagem = (a: Aba<C>) => a.contagem !== undefined && (
     <Contador tom={a.tomContagem} rotulo={a.rotuloContagem}>{a.contagem}</Contador>
@@ -303,7 +338,7 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
       <div className="k-abas">
         <div className="k-abas__lista" role="tablist" aria-label={rotulo} onKeyDown={mover}>
           {abas.map((a, i) => (
-            <button key={a.chave} ref={el => { refs.current[i] = el; }} type="button" role="tab" className="k-abas__aba" id={`${id}-${a.chave}`}
+            <button key={a.chave} ref={el => { refs.current[i] = el; }} type="button" role="tab" className="k-abas__aba" id={idDaAba(id, a.chave)}
               aria-selected={a.chave === atual} aria-controls={idPainel} tabIndex={a.chave === atual ? 0 : -1} onClick={() => aoEscolher(a.chave)}>
               {a.rotulo}{contagem(a)}
             </button>
@@ -332,10 +367,11 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
 // ------------------------------------------------------------------------------------------------- cartao de numero
 
 /** O cartao de numero (.k-numero): rotulo, valor e apoio. `carregando` desenha o esqueleto no lugar do valor. Dentro de
- *  uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a porta (.k-numero--porta, aria-pressed). */
-export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true, carregando, aoClicar, ligado }: {
+ *  uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a porta que filtra (.k-numero--porta, botao com
+ *  aria-pressed); `para` faz a porta que leva a outra tela (link). */
+export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true, carregando, aoClicar, ligado, para, ir }: {
   rotulo: string; valor: ReactNode; apoio?: ReactNode; tom?: "bom" | "ruim" | "alerta"; tomApoio?: "bom" | "ruim" | "alerta";
-  solto?: boolean; carregando?: boolean; aoClicar?: () => void; ligado?: boolean;
+  solto?: boolean; carregando?: boolean; aoClicar?: () => void; ligado?: boolean; para?: Rota; ir?: Ir;
 }) {
   const miolo = (
     <>
@@ -346,10 +382,13 @@ export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true
       {apoio && !carregando && <span className={cx("k-numero__apoio", tomApoio && `k-numero__apoio--${tomApoio}`)}>{apoio}</span>}
     </>
   );
-  const classes = cx(solto && "k-cartao", "k-numero", aoClicar && "k-numero--porta");
+  const classes = cx(solto && "k-cartao", "k-numero", (aoClicar || para) && "k-numero--porta");
   const estado = carregando ? "carregando" : undefined;
+  if (para) {
+    return <Link className={classes} para={para} ir={ir} aria-busy={carregando || undefined} data-estado={estado}>{miolo}</Link>;
+  }
   if (aoClicar) {
-    return <button type="button" className={classes} aria-pressed={ligado} aria-busy={carregando || undefined} data-estado={estado} onClick={aoClicar}>{miolo}</button>;
+    return <button type="button" className={classes} aria-pressed={ligado ?? false} aria-busy={carregando || undefined} data-estado={estado} onClick={aoClicar}>{miolo}</button>;
   }
   return <div className={classes} aria-busy={carregando || undefined} data-estado={estado}>{miolo}</div>;
 }
@@ -366,18 +405,25 @@ export function Numeros({ rotulo, children }: { rotulo: string; children: ReactN
 
 // ----------------------------------------------------------------------------------------------------- mais acoes
 
+const VAO_LISTA = 8;      // o vao entre o gatilho e a lista solta (kit.css: top: calc(100% + 8px))
+
 export type ItemMenu = { rotulo: string; aoEscolher: () => void; icone?: NomeIconeKit; perigo?: boolean; desligado?: boolean; motivo?: string; separadorAntes?: boolean };
 
 /** O menu das excecoes (.k-mais): o "Mais acoes ▾" do cabecalho ou o ⋯ da linha (`soIcone`, com `rotulo` como nome).
- *  Setas, Home/End e Esc no menu; Esc e o clique fora devolvem o foco ao gatilho. Some sem item. */
+ *  Setas, Home/End e Esc no menu; Esc e o clique fora devolvem o foco ao gatilho. Some sem item. O item desligado
+ *  continua no caminho das setas (WAI-ARIA) e o `motivo` e' a descricao dele. A lista abre em position: fixed, medida
+ *  pelo gatilho, para a rolagem da tabela (.k-cartao__rolagem) nao cortar; vira para cima quando nao cabe embaixo.
+ *  Dentro de uma .k-janela (container-type: o fixed ficaria preso a ela) fica a posicao do kit.css. */
 export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, cima }: {
   rotulo?: string; soIcone?: boolean; itens: ItemMenu[]; esquerda?: boolean; cima?: boolean;
 }) {
   const id = useId();
   const [aberto, setAberto] = useState(false);
+  const [posicao, setPosicao] = useState<CSSProperties | undefined>(undefined);
   const raiz = useRef<HTMLDivElement>(null);
   const gatilho = useRef<HTMLButtonElement>(null);
-  const itensDoMenu = () => Array.from(raiz.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? []);
+  const menu = useRef<HTMLUListElement>(null);
+  const itensDoMenu = () => Array.from(raiz.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
 
   useEffect(() => {
     if (!aberto) return;
@@ -385,6 +431,28 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
     document.addEventListener("mousedown", fora);
     return () => document.removeEventListener("mousedown", fora);
   }, [aberto]);
+
+  const posicionar = useCallback(() => {
+    const g = gatilho.current;
+    if (!g || g.closest(".k-janela")) { setPosicao(undefined); return; }
+    const r = g.getBoundingClientRect();
+    const alto = menu.current?.offsetHeight ?? 0;
+    const altura = window.innerHeight, largura = document.documentElement.clientWidth || window.innerWidth;
+    const paraCima = cima || (alto > 0 && r.bottom + VAO_LISTA + alto > altura && r.top - VAO_LISTA - alto >= 0);
+    setPosicao({
+      position: "fixed",
+      ...(paraCima ? { top: "auto", bottom: altura - r.top + VAO_LISTA } : { top: r.bottom + VAO_LISTA, bottom: "auto" }),
+      ...(esquerda ? { left: r.left, right: "auto" } : { right: largura - r.right, left: "auto" }),
+    });
+  }, [cima, esquerda]);
+
+  useLayoutEffect(() => {
+    if (!aberto) return;
+    posicionar();
+    window.addEventListener("resize", posicionar);
+    window.addEventListener("scroll", posicionar, true);
+    return () => { window.removeEventListener("resize", posicionar); window.removeEventListener("scroll", posicionar, true); };
+  }, [aberto, posicionar]);
 
   if (!itens.length) return null;
   const abrir = (onde: "primeiro" | "ultimo") => {
@@ -413,18 +481,19 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
         onClick={() => (aberto ? fechar() : abrir("primeiro"))} onKeyDown={noGatilho}>
         {soIcone ? <IconeKit nome="mais" /> : <>{rotulo}<IconeKit nome="baixo" className="k-botao__seta" /></>}
       </button>
-      <ul className={cx("k-lista-solta", esquerda && "k-lista-solta--esquerda", cima && "k-lista-solta--cima")} role="menu"
-        id={`${id}-menu`} aria-label={rotulo} hidden={!aberto} onKeyDown={noMenu}>
+      <ul ref={menu} className={cx("k-lista-solta", esquerda && "k-lista-solta--esquerda", cima && "k-lista-solta--cima")} role="menu"
+        id={`${id}-menu`} aria-label={rotulo} hidden={!aberto} onKeyDown={noMenu} style={aberto ? posicao : undefined}>
         {itens.map((it, i) => [
           it.separadorAntes && <li key={`s${i}`} className="k-lista-solta__separador" role="separator" />,
           <li key={i} role="none">
             <button type="button" role="menuitem" tabIndex={-1}
               className={cx("k-lista-solta__item", it.perigo && "k-lista-solta__item--perigo")}
               aria-disabled={it.desligado || undefined}
+              aria-labelledby={it.motivo ? `${id}-i${i}` : undefined} aria-describedby={it.motivo ? `${id}-m${i}` : undefined}
               onClick={() => { if (it.desligado) return; fechar(); it.aoEscolher(); }}>
               {it.icone && <IconeKit nome={it.icone} />}
               {it.motivo
-                ? <span className="k-lista-solta__texto">{it.rotulo}<span className="k-lista-solta__motivo">{it.motivo}</span></span>
+                ? <span className="k-lista-solta__texto"><span id={`${id}-i${i}`}>{it.rotulo}</span><span className="k-lista-solta__motivo" id={`${id}-m${i}`}>{it.motivo}</span></span>
                 : it.rotulo}
             </button>
           </li>,
@@ -436,18 +505,23 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
 
 // ------------------------------------------------------------------------------------------------------------ tabela
 
-export type ColunaTabela = { rotulo: string; num?: boolean; soLeitor?: boolean };
+/** `acao`: a coluna do ato e do ⋯ (th.k-tabela__acao); a coluna `soLeitor` e' a de acao, salvo `acao: false`. */
+export type ColunaTabela = { rotulo: string; num?: boolean; soLeitor?: boolean; acao?: boolean };
 
 /** A tabela do kit dentro do cartao de borda a borda: cartao, rolagem, <table class="k-tabela"> e o cabecalho. As
- *  linhas vem como filhos (<tbody>, com <LinhaGrupo> e <LinhaVazia> quando houver). */
-export function Tabela({ rotulo, colunas, blocos, children }: { rotulo: string; colunas: ColunaTabela[]; blocos?: boolean; children: ReactNode }) {
+ *  linhas vem como filhos (<tbody>, com <LinhaGrupo> e <LinhaVazia> quando houver). `carregando` poe aria-busy na
+ *  tabela (as celulas com <Esqueleto> sao da tela). `cabeca` vai no alto do cartao (<CabecaCartao>). */
+export function Tabela({ rotulo, colunas, blocos, carregando, cabeca, children }: {
+  rotulo: string; colunas: ColunaTabela[]; blocos?: boolean; carregando?: boolean; cabeca?: ReactNode; children: ReactNode;
+}) {
   return (
     <section className="k-cartao k-cartao--sem-recuo" aria-label={rotulo}>
+      {cabeca}
       <div className="k-cartao__rolagem">
-        <table className={cx("k-tabela", blocos && "k-tabela--blocos")}>
+        <table className={cx("k-tabela", blocos && "k-tabela--blocos")} aria-busy={carregando || undefined}>
           <thead className="k-tabela__cabeca">
             <tr>{colunas.map((c, i) => (
-              <th key={i} scope="col" className={cx(c.num && "k-tabela__num")}>
+              <th key={i} scope="col" className={cx(c.num && "k-tabela__num", (c.acao ?? c.soLeitor) && "k-tabela__acao") || undefined}>
                 {c.soLeitor ? <span className="k-so-leitor">{c.rotulo}</span> : c.rotulo}
               </th>
             ))}</tr>
@@ -563,3 +637,78 @@ export function Aviso({ tom, titulo, linha, acoes, papel, children }: {
     </div>
   );
 }
+
+// ------------------------------------------------------------------------------------------- cabeca do cartao, pares
+
+/** A cabeca do cartao (.k-cartao__cabeca): o titulo (.k-titulo-cartao) com o contador ao lado, a frase de apoio, as
+ *  acoes a' direita (`esticar`: abaixo de 640 px descem e esticam, como a busca da lista) e a `linha` de baixo, na
+ *  largura toda (fichas, chips). `id` vai no titulo, para o aria-labelledby do cartao. */
+export function CabecaCartao({ titulo, contagem, tomContagem, rotuloContagem, apoio, acoes, esticar, linha, nivel = 2, id }: {
+  titulo: ReactNode; contagem?: number; tomContagem?: "ruim" | "alerta" | "info"; rotuloContagem?: string; apoio?: ReactNode;
+  acoes?: ReactNode; esticar?: boolean; linha?: ReactNode; nivel?: 2 | 3; id?: string;
+}) {
+  const Titulo = nivel === 3 ? "h3" : "h2";
+  return (
+    <header className="k-cartao__cabeca">
+      <div className="k-cartao__titulos">
+        <div className="k-cartao__titulo-linha">
+          <Titulo className="k-titulo-cartao" id={id}>{titulo}</Titulo>
+          {contagem !== undefined && <Contador tom={tomContagem} rotulo={rotuloContagem}>{contagem}</Contador>}
+        </div>
+        {apoio && <p className="k-apoio">{apoio}</p>}
+      </div>
+      {acoes && <div className={cx("k-cartao__acoes", esticar && "k-cartao__acoes--esticar")}>{acoes}</div>}
+      {linha && <div className="k-cartao__linha">{linha}</div>}
+    </header>
+  );
+}
+
+export type Par = { rotulo: ReactNode; valor: ReactNode; num?: boolean; largo?: boolean };
+
+/** Rotulo e valor (.k-pares, <dl>): `colunas={2}` em duas colunas a partir de 640 px (o par `largo` ocupa a linha);
+ *  `linha`, rotulo a' esquerda e valor a' direita com fio. Valor vazio (null, undefined, "") vira o "—" do kit. */
+export function Pares({ pares, colunas, linha, className }: { pares: Par[]; colunas?: 2; linha?: boolean; className?: string }) {
+  return (
+    <dl className={cx("k-pares", colunas === 2 && "k-pares--2", linha && "k-pares--linha", className)}>
+      {pares.map((p, i) => (
+        <div key={i} className={cx("k-pares__par", p.largo && "k-pares__par--largo")}>
+          <dt className="k-pares__rotulo">{p.rotulo}</dt>
+          <dd className={cx("k-pares__valor", p.num && "k-num")}>
+            {p.valor === null || p.valor === undefined || p.valor === "" ? <span className="k-vazio-valor">—</span> : p.valor}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------- prazo, parada
+
+/** Quanto falta para uma data (.k-prazo): em selo (o padrao, com o glifo do tom; o neutro sem glifo) ou `texto`, em
+ *  texto corrido na linha de apoio (so' alerta e ruim tem cor). */
+export function Prazo({ tom = "neutro", texto, children }: { tom?: TomSelo; texto?: boolean; children: ReactNode }) {
+  if (texto) {
+    return <span className={cx("k-prazo", "k-prazo--texto", (tom === "alerta" || tom === "ruim") && `k-prazo--${tom}`)}>{children}</span>;
+  }
+  return <Selo tom={tom} pequeno className="k-prazo">{children}</Selo>;
+}
+
+/** Ha' quantos dias uteis a coisa esta' no mesmo passo (.k-parada): o ponto e os dias no tom da regua da tela, e a linha de
+ *  apoio ("desde 14/11"; `apoioRuim` para "prazo do orgao venceu em 01/08"). `semData`: nao se sabe desde quando (anel
+ *  vazio); `nada`: nao se aplica ("—"). */
+export function Parada({ dias, apoio, tom, apoioRuim, semData, nada }: {
+  dias?: ReactNode; apoio?: ReactNode; tom?: "alerta" | "ruim" | "bom"; apoioRuim?: boolean; semData?: boolean; nada?: boolean;
+}) {
+  return (
+    <span className={cx("k-parada", !nada && !semData && tom && `k-parada--${tom}`, semData && "k-parada--sem-data", nada && "k-parada--nada")}>
+      <span className="k-parada__dias">{nada ? "—" : dias}</span>
+      {apoio && !nada && <span className={cx("k-parada__apoio", apoioRuim && "k-parada__apoio--ruim")}>{apoio}</span>}
+    </span>
+  );
+}
+
+// as pecas de formulario e de filtro moram em pecasKitCampos.tsx; a tela importa tudo daqui
+export {
+  Campo, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
+  type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type Segmento,
+} from "./pecasKitCampos";
