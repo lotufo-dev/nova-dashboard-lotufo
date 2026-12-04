@@ -13,7 +13,7 @@ import JanelaAnexo, { type AnexarRef, type Salvo } from "./JanelaAnexo";
 import JanelaZip from "./JanelaZip";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
-import { Abas, CabecaPagina, CartaoNumero, Ficha, MaisAcoes, Numeros, Seletor, VeuSoltar, type ItemMenu } from "./pecasKit";
+import { Abas, CabecaPagina, CartaoNumero, Falha, Ficha, MaisAcoes, Numeros, Seletor, VeuSoltar, type ItemMenu } from "./pecasKit";
 import { pode } from "./permissoes";
 import type { Busca, Ir, PaginaDocumentos } from "./rota";
 import "./documentos.css";
@@ -184,14 +184,9 @@ const botaoZip = (aoClicar?: () => void) => (
 function ErroDeCarga({ pagina, aoTentar }: { pagina: PaginaDocumentos; aoTentar: () => void }) {
   return (
     <div className="k-pilha k-pilha--6">
-      <div className="k-aviso k-aviso--ruim" role="alert">
-        <IconeKit nome="erro" className="k-aviso__icone" />
-        <h3 className="k-aviso__titulo">Não foi possível carregar os documentos: o servidor não respondeu a tempo.</h3>
-        <p className="k-aviso__texto">Nada foi perdido. As certidões, a regularidade e as garantias aparecem quando a carga for concluída.</p>
-        <div className="k-aviso__acoes">
-          <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoTentar}><IconeKit nome="repetir" />Tentar novamente</button>
-        </div>
-      </div>
+      <Falha titulo="Não foi possível carregar os documentos: o servidor não respondeu a tempo." aoTentar={aoTentar}>
+        Nada foi perdido. As certidões, a regularidade e as garantias aparecem quando a carga for concluída.
+      </Falha>
       {pagina === "certidoes" && <section className="k-cartao k-cartao--sem-recuo" aria-label="Certidões"><CabecaDoc titulo="Certidões" acoes={botaoZip()} /></section>}
     </div>
   );
