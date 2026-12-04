@@ -1,4 +1,4 @@
-"""Lista de Medicoes, vistas Mes e 12 meses (issue #925; prototipo aprovado pelo dono em 03/12/2026; docs/adr/0022).
+"""Lista de Medicoes, vistas Mes e 12 meses (issue #925; prototipo aprovado pelo dono em 03/12/2026; docs/adr/0023).
 So' leitura. A vista Fila e' a de `fila_medicoes.lista`.
 
 MES (`mes`): cada obra ativa na COMPETENCIA, etapa por etapa, no VALOR CHEIO da medicao (o do boletim; o Resumo das

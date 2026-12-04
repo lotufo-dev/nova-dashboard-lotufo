@@ -168,7 +168,7 @@ export default function App() {
   );
 
   // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, Medicoes com as tres vistas (issue #925,
-  // docs/adr/0022), a pagina da medicao e a Nova medicao, direto na moldura. O corpo de cada passo da medicao que ainda e'
+  // docs/adr/0023), a pagina da medicao e a Nova medicao, direto na moldura. O corpo de cada passo da medicao que ainda e'
   // da identidade antiga mora na ilha dela.
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao") {
     return moldura(

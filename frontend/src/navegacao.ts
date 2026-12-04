@@ -49,7 +49,7 @@ export const AREAS: readonly Area[] = [
 // Decisao 3 do mapa: a diretoria sem Medicoes no menu (a rota continua abrindo). #748: o Fechamento para todos os perfis.
 // #749: o Resumo das medicoes (so' leitura: a etapa da medicao de cada obra na competencia) para todos os perfis; a
 // diretoria continua sem o item Medicoes, que e' a tela de quem opera.
-// #925 (docs/adr/0022): o Resumo saiu e a diretoria TROCOU o item dele pelo item Medicoes, que abre para ela no Mes
+// #925 (docs/adr/0023): o Resumo saiu e a diretoria TROCOU o item dele pelo item Medicoes, que abre para ela no Mes
 // (so' leitura: sem botao de ato, so' "Próximo: <ato>"). Nao e' ganho de acesso: o que o Resumo mostrava o Mes mostra.
 // O Inicio voltou (decisao do dono, 08/10/2026): e' a entrada de todos os perfis, no alto do menu.
 // O SIGA (#829, decisao do dono de 19/11/2026) nao e' recorte de perfil: e' a permissao `ver_siga` que o servidor

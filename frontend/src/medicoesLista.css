@@ -1,4 +1,4 @@
-/* MEDIÇÕES (#925, docs/adr/0022): o que o kit (kit.css) não tem e as três vistas e a janela Nova medição precisam. Tudo
+/* MEDIÇÕES (#925, docs/adr/0023): o que o kit (kit.css) não tem e as três vistas e a janela Nova medição precisam. Tudo
    com o prefixo med-, por cima do kit; cor, letra, canto e espaço só por var() do kit. Veio do protótipo aprovado
    (final-kit/medicoes.css), sem a moldura do protótipo. */
 

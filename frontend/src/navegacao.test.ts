@@ -102,7 +102,7 @@ describe("navegação por perfil", () => {
     // o menu de antes das áreas (09/10/2026), por perfil
     const ANTES: Record<string, string[]> = {
       engenharia: ["inicio", "medicoes", "resumo-medicoes", "obras", "avisos", "siga", "documentos", "fechamento", "ancoras-docusign"],
-      // #829 (decisão do dono de 19/11/2026): a diretoria ganhou o SIGA, só para ler. #925 (docs/adr/0022): a diretoria
+      // #829 (decisão do dono de 19/11/2026): a diretoria ganhou o SIGA, só para ler. #925 (docs/adr/0023): a diretoria
       // TROCOU o Resumo das medições pelo item Medições, que abre para ela no Mês (o que o Resumo mostrava, só para ler)
       diretoria: ["inicio", "resumo-medicoes", "obras", "avisos", "siga", "documentos", "fechamento"],
       // #908 (decisão do dono de 24/11/2026): o administrador GANHOU a área Licitações, pela permissão
