@@ -134,17 +134,21 @@ def _por_contratante(conn, competencia: str) -> list[dict]:
     return [{**x, "participacao_por_mil": parte} for x, parte in zip(linhas, partes)]
 
 
-def _obras(conn, partes: list[dict], hoje: datetime.date) -> dict:
+def _obras(conn, partes: list[dict], hoje: datetime.date, competencia: str | None = None) -> dict:
     """O arco: das obras ativas que podem protocolar (`avisos.ativos` cujo fluxo da medicao tem o passo "Envio da
     nota", a etapa protocolado do Resumo, `resumo_medicoes.etapas_do_fluxo`; fora tambem a sem passos de medicao),
     quantas ja' tem a medicao de execucao ou de projeto da competencia protocolada (`resumo_medicoes.ja_protocolada`, a
     mesma selecao do protocolado acumulado). A obra sem o passo nunca protocola por essa selecao e ficaria sempre no
     total sem poder entrar nas protocoladas (docs/backlog.md, 30/11/2026). O reajuste sozinho nao conta: nao e' a
-    medicao da obra. O percentual, em milesimos, meio para cima; nulo sem obra que possa protocolar."""
+    medicao da obra. O percentual, em milesimos, meio para cima; nulo sem obra que possa protocolar. A obra cuja
+    medicao prevista da `competencia` recebeu baixa (migracao 103, `medicoes.baixadas_na_competencia`) nao mediu nela e
+    sai do total."""
     from app import resumo_medicoes      # import tardio: `resumo_medicoes` importa este modulo (`CICLO`)
     # a obra sem passos no cadastro (`sem_fluxo`) cai nos passos da familia em `passos_da_obra`: sai pelo cadastro
     ativas = {c["id"] for c in avisos.ativos(conn)
               if "protocolado" in resumo_medicoes.etapas_do_fluxo(medicoes.passos_da_obra(conn, c["id"]))}         - medicoes.sem_fluxo(conn)
+    if competencia:
+        ativas -= medicoes.baixadas_na_competencia(conn, competencia)
     protocoladas = {p["contrato_id"] for p in partes
                     if p["tipo"] in ("execucao", "projeto") and resumo_medicoes.ja_protocolada(p, hoje, hoje)} & ativas
     n, total = len(protocoladas), len(ativas)
@@ -208,7 +212,7 @@ def _numeros(conn, hoje: datetime.date) -> dict:
                         "anterior": {"competencia": anterior, "ate": altura["ate"], "valor_centavos": referencia}
                         if referencia else None},
         "por_contratante": _por_contratante(conn, competencia),
-        "obras": _obras(conn, partes[competencia], hoje),
+        "obras": _obras(conn, partes[competencia], hoje, competencia),
         "etapas": {"em_analise_centavos": etapas["em_analise"], "boletim_centavos": etapas["boletim"],
                    "protocolado_centavos": protocolado[competencia]},
         "meses": [{"competencia": c, "medido_centavos": medido[c], "protocolado_centavos": protocolado[c]}

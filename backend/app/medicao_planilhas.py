@@ -400,8 +400,11 @@ def _versao_enviada(conn, medicao_id: int) -> int:
     """A maior versao ja' enviada, pelos eventos de envio da auditoria (append-only, como `notas_envio.liberacao`);
     0 sem evento. Quem chama trata `planilha_enviada` sem evento como a 1a enviada."""
     maior = 0
-    for (depois,) in conn.execute("SELECT depois FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND acao=?",
-                                  (str(medicao_id), ENVIO)):
+    desfeitos = envios_desfeitos(conn, [medicao_id])        # o envio por fora desfeito nao conta
+    for (aid, depois) in conn.execute("SELECT id, depois FROM audit_log WHERE entidade='medicao' AND entidade_id=? "
+                                      "AND acao=?", (str(medicao_id), ENVIO)):
+        if aid in desfeitos:
+            continue
         v = (_json_dict(depois) or {}).get("versao")
         if isinstance(v, int):
             maior = max(maior, v)
@@ -439,7 +442,46 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
                          "envio terminar (ou libere o envio preso) antes de registrar o envio por fora")
     if m["estado"] == "planilha_enviada" and m["planilha_enviada_em"] and data.isoformat() < m["planilha_enviada_em"]:
         raise ValueError(f"A data do envio da revisão é anterior ao primeiro envio ({_data_br(m['planilha_enviada_em'])})")
+    oficio_e_processo(conn, dict(m), dados, data)       # recusa o oficio sem numero e o link do SIGA invalido
     return dict(m), dict(vigente)
+
+
+TETO_NUMERO_PROTOCOLO = 100     # o nº do processo; o link do SIGA vai ate' `TETO_PROCESSO_OU_LINK`
+TETO_PROCESSO_OU_LINK = 300
+
+
+def _e_link(texto: str) -> bool:
+    return texto.lower().startswith(("http://", "https://"))
+
+
+def oficio_e_processo(conn, m: dict, dados: dict, data: datetime.date) -> dict:
+    """O oficio e o campo "Processo ou link do SIGA" do envio por fora (pagina da medicao, 04/12/2026), conferidos e
+    normalizados. O oficio segue o do envio pelo sistema (`planilha_envio._oficio`: `oficios.canonico` com a sigla da
+    entidade; sem ano digitado, o ano do envio). O campo do processo leva o nº do processo (vira o nº do SIGA da
+    planilha/carta, como antes) ou o link de acompanhamento do SIGA (https://...), que liga o processo do codigo a'
+    medicao pelo caminho do link colado no passo de analise (`siga.acompanhar_link_da_medicao`, issue #668).
+    -> {"numero_oficio", "numero_protocolo", "link_siga", "codigo_siga"} (None no que nao veio)."""
+    from app import oficios, siga       # import local: siga importa medicoes
+    out = {"numero_oficio": None, "numero_protocolo": None, "link_siga": None, "codigo_siga": None}
+    texto = (dados.get("numero_oficio") or "").strip()
+    if texto:
+        c = conn.execute("SELECT entidade_id FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()
+        sigla = "LT"
+        if c and c["entidade_id"]:
+            sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?", (c["entidade_id"],)).fetchone()[0]
+        out["numero_oficio"] = oficios.canonico(texto, sigla, data.year)
+    processo = (dados.get("numero_protocolo") or "").strip()
+    if len(processo) > TETO_PROCESSO_OU_LINK:
+        raise ValueError(f"Processo ou link do SIGA longo demais (até {TETO_PROCESSO_OU_LINK} caracteres)")
+    if processo and _e_link(processo):
+        out["codigo_siga"] = siga.extrair_codigo(processo)      # outro dominio ou sem codigo: siga.LINK_INVALIDO
+        out["link_siga"] = processo
+    elif processo:
+        if len(processo) > TETO_NUMERO_PROTOCOLO:
+            raise ValueError(f"Número do processo longo demais (até {TETO_NUMERO_PROTOCOLO} caracteres; "
+                             "o link do SIGA começa com https://)")
+        out["numero_protocolo"] = processo
+    return out
 
 
 def _linha_siga(conn, medicao_id: int):
@@ -492,12 +534,13 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
             raise ValueError(notas_envio.NAO_E_EML)
     data = datetime.date.fromisoformat(dados["enviado_em"]).isoformat()     # "20260803" grava "2026-08-03"
     meio = dados["meio"].strip()
-    protocolo_ = (dados.get("numero_protocolo") or "").strip() or None
     gravado: dict = {}
     try:
         with db.mutacao(conn):
             try:
                 m, vigente = conferir_envio_externo(conn, medicao_id, dados)     # de novo, sob o lock
+                campos = oficio_e_processo(conn, m, dados, datetime.date.fromisoformat(data))
+                protocolo_ = campos["numero_protocolo"]
                 rel = None
                 if eml:     # depois das conferencias: a recusa nao deixa arquivo solto (mesmo de notas_envio)
                     ja_existia = (arquivos.pasta("evidencias") / f"{arquivos.sha_de(eml[1])}.eml").exists()
@@ -506,7 +549,7 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     conn.execute("INSERT OR IGNORE INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, "
                                  "item_id, arquivo, sha256, tamanho) VALUES (?,'operacao','evidencia_orgao',?,?,?,?,?)",
                                  (medicao_id, (eml[0] or "envio.eml")[-200:], sha, rel, sha, len(eml[1])))
-                antes = None
+                antes, reajuste_id = None, None
                 if m["estado"] == "planilha_gerada":
                     antes = {k: m[k] for k in ("estado", "planilha_enviada_em", "planilha_envio_origem")}
                     # o pedido congela pelo estado, como no envio pelo sistema; `congelada` e' do protocolo da nota
@@ -518,15 +561,26 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     db.exigir_uma_linha(cur, "Estado da medição mudou concorrentemente; tente novamente")
                     m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
                     # issue #590: o pedido do reajuste que nasceu com esta planilha/carta congela junto
-                    congelar_reajuste_do_envio(conn, usuario_id, m, data, "externo")
+                    reajuste_id = congelar_reajuste_do_envio(conn, usuario_id, m, data, "externo")
+                # o nº do protocolo so' vira o nº do SIGA quando ainda nao ha' um: o da revisao fica so' no evento do
+                # envio (corrigir o nº gravado e' pela rota do nº do SIGA)
+                cria_siga = bool(protocolo_) and _linha_siga(conn, medicao_id) is None
+                # o que este registro mexe alem do evento, para o desfazer (`desfazer_envio_externo`) voltar so' isso
+                desfazer = {"siga_numero_criado": cria_siga, "reajuste_congelado_id": reajuste_id}
+                if campos["codigo_siga"]:
+                    desfazer["siga_processos_antes"] = _processos_do_link(conn, medicao_id, campos["codigo_siga"])
                 auditoria.registrar(conn, usuario_id, ENVIO, "medicao", medicao_id, antes, {
                     "estado": "planilha_enviada", "origem": "externo", "versao": vigente["versao"],
                     "planilha_id": vigente["id"], "enviado_em": data, "meio": meio,
-                    "numero_protocolo": protocolo_, "eml": rel})
-                # o nº do protocolo so' vira o nº do SIGA quando ainda nao ha' um: o da revisao fica so' no evento do
-                # envio (corrigir o nº gravado e' pela rota do nº do SIGA)
-                if protocolo_ and _linha_siga(conn, medicao_id) is None:
+                    "numero_protocolo": protocolo_, "eml": rel,
+                    # pagina da medicao (04/12/2026): o oficio e o link do SIGA do envio por fora
+                    "numero_oficio": campos["numero_oficio"], "link_siga": campos["link_siga"],
+                    "desfazer": desfazer})
+                if cria_siga:
                     _gravar_numero_siga(conn, usuario_id, m, protocolo_)
+                if campos["link_siga"]:
+                    from app import siga        # import local: siga importa medicoes
+                    siga.acompanhar_link_da_medicao(conn, usuario_id, medicao_id, campos["link_siga"])
             except BaseException:
                 if gravado.get("novo"):         # ainda sob o lock: o arquivo que ESTE registro criou sai
                     try:
@@ -540,6 +594,148 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
     return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"]}
+
+
+# --- desfazer o envio por fora (pagina da medicao, 04/12/2026; regras comuns em `desfazer`) -------------------------
+
+ENVIO_DESFEITO = "medicao.planilha_envio_desfeito"
+REAJUSTE_DESCONGELADO = "medicao.reajuste_descongelado"
+SIGA_NUMERO_DESFEITO = "medicao.numero_siga_desfeito"
+_COLUNAS_PROCESSO = ("codigo", "numero", "nome", "contrato_id", "protocolo_id", "medicao_id", "categoria",
+                     "medicao_vinculada_por", "medicao_vinculada_em")
+# o que guarda o processo do SIGA: com uma linha destas, o processo criado pelo link nao se apaga (so' perde o vinculo)
+_REFERENCIAS_PROCESSO = (("siga_leituras", "processo_id"), ("siga_movimentacoes", "processo_id"),
+                         ("siga_pedidos", "processo_id"), ("siga_encerramentos", "processo_id"),
+                         ("medicao_respostas_orgao", "siga_processo_id"))
+
+
+def _processos_do_link(conn, medicao_id: int, codigo: str) -> dict:
+    """O retrato dos processos do SIGA que o link pode mexer (`siga._ligar`: o ligado a' medicao, o do codigo e o que
+    so' tem o nº do SIGA da medicao), antes de ligar, e o maior id: o desfazer volta estas linhas e tira o vinculo do
+    processo que o link criou."""
+    from app import siga
+    linha = _linha_siga(conn, medicao_id)
+    numero = siga.sem_espacos(linha["numero_processo"]) if linha and linha["numero_processo"] else None
+    linhas = [dict(r) for r in conn.execute(
+        f"SELECT id, {', '.join(_COLUNAS_PROCESSO)} FROM siga_processos WHERE medicao_id=? OR codigo=? "
+        "OR (codigo IS NULL AND ? IS NOT NULL AND UPPER(numero)=UPPER(?))", (medicao_id, codigo, numero, numero))]
+    return {"codigo": codigo, "maior_id": conn.execute("SELECT COALESCE(MAX(id), 0) FROM siga_processos").fetchone()[0],
+            "linhas": linhas}
+
+
+def envios_desfeitos(conn, medicao_ids: list[int]) -> set[int]:
+    """Os ids dos eventos de envio (`ENVIO`) que o desfazer tirou: deixam de contar em toda leitura do envio."""
+    out: set[int] = set()
+    for i in range(0, len(medicao_ids), LOTE_AUDITORIA):
+        lote = [str(x) for x in medicao_ids[i:i + LOTE_AUDITORIA]]
+        out |= {int(r[0]) for r in conn.execute(
+            "SELECT json_extract(depois, '$.envio_auditoria_id') FROM audit_log WHERE entidade='medicao' AND acao=? "
+            f"AND entidade_id IN ({','.join('?' * len(lote))})", (ENVIO_DESFEITO, *lote)) if r[0] is not None}
+    return out
+
+
+def _acontecido_depois(conn, entidade_id: int, ev, permitidas: set[str]) -> bool:
+    """Algum evento da medicao depois do envio, fora os que o proprio registro gravou na mesma transacao? Estes
+    (`permitidas`, no maximo um de cada) sao os primeiros depois dele: a transacao (BEGIN IMMEDIATE) nao deixa outro
+    escritor entrar no meio. O segundo do mesmo tipo (o nº do SIGA corrigido depois, outro link) ja' e' "depois"."""
+    resta = set(permitidas)
+    for (acao,) in conn.execute("SELECT acao FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND id>? "
+                                "ORDER BY id", (str(entidade_id), ev["id"])):
+        if acao not in resta:
+            return True
+        resta.discard(acao)
+    return False
+
+
+def desfazer_envio_externo(conn, usuario: dict, medicao_id: int) -> None:
+    """Desfaz o ultimo envio por fora da planilha/carta (o "Desfazer" de 15 s da tela): so' de quem registrou ou do
+    administrador, ate' `desfazer.JANELA` depois e so' se nada aconteceu depois (sem boletim, revisao, outro envio,
+    nº do SIGA corrigido...). Na 1a enviada a medicao volta a `planilha_gerada` e o pedido congelado no envio e'
+    solto (o da medicao e o do reajuste que congelou junto); na revisao, so' o envio dela sai. O nº do SIGA criado pelo
+    registro sai; o processo que o link ligou perde o vinculo (o criado agora, sem leitura, sai). O evento do envio
+    fica na auditoria e um evento novo (`ENVIO_DESFEITO`) leva o antes completo e o id dele, que toda leitura do envio
+    deixa de contar. Recusas: `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao` (403), ValueError (422)."""
+    from app import desfazer
+    with db.mutacao(conn):
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        if m is None:
+            raise ValueError("Medição não encontrada")
+        ev = conn.execute("SELECT id, usuario_id, depois, criado_em FROM audit_log WHERE entidade='medicao' "
+                          "AND entidade_id=? AND acao=? ORDER BY id DESC LIMIT 1", (str(medicao_id), ENVIO)).fetchone()
+        d = (_json_dict(ev["depois"]) or {}) if ev else {}
+        if ev is None or d.get("origem") != "externo":
+            raise ValueError("Esta medição não tem envio por fora da planilha/carta a desfazer")
+        if ev["id"] in envios_desfeitos(conn, [medicao_id]):
+            raise desfazer.NaoDesfaz("Este envio por fora já foi desfeito")
+        desfazer.conferir(usuario, ev["usuario_id"], ev["criado_em"])
+        o_que = d.get("desfazer") or {}
+        antes_ev = conn.execute("SELECT antes FROM audit_log WHERE id=?", (ev["id"],)).fetchone()["antes"]
+        antes_ev = _json_dict(antes_ev) if antes_ev else None
+        permitidas = {NUMERO_SIGA} if o_que.get("siga_numero_criado") else set()
+        if d.get("link_siga"):
+            permitidas |= {"protocolo.siga"}
+        if m["estado"] != "planilha_enviada" or _acontecido_depois(conn, medicao_id, ev, permitidas):
+            raise desfazer.NaoDesfaz("Algo aconteceu na medição depois do envio: o registro não se desfaz mais "
+                                     "(corrija com um registro novo)")
+        reajuste_id = o_que.get("reajuste_congelado_id")
+        if reajuste_id is not None and _acontecido_depois(conn, reajuste_id, ev, set()):
+            raise desfazer.NaoDesfaz("O reajuste que congelou com o envio mudou depois: o registro não se desfaz mais")
+        feito: dict = {"envio_auditoria_id": ev["id"], "versao": d.get("versao")}
+        if antes_ev:        # a 1a enviada: a medicao volta ao estado de antes e o pedido fica solto
+            cur = conn.execute("UPDATE medicoes SET estado=?, planilha_enviada_em=?, planilha_envio_origem=? "
+                               "WHERE id=? AND estado='planilha_enviada'",
+                               (antes_ev["estado"], antes_ev.get("planilha_enviada_em"),
+                                antes_ev.get("planilha_envio_origem"), medicao_id))
+            db.exigir_uma_linha(cur, "A medição mudou enquanto o envio era desfeito: confira e tente de novo")
+            feito.update(estado=antes_ev["estado"], planilha_enviada_em=antes_ev.get("planilha_enviada_em"),
+                         planilha_envio_origem=antes_ev.get("planilha_envio_origem"))
+        if reajuste_id is not None:
+            r = conn.execute("SELECT planilha_enviada_em, planilha_envio_origem FROM medicoes WHERE id=?",
+                             (reajuste_id,)).fetchone()
+            cur = conn.execute("UPDATE medicoes SET planilha_enviada_em=NULL, planilha_envio_origem=NULL WHERE id=? "
+                               "AND estado='prevista' AND planilha_enviada_em=?", (reajuste_id, d.get("enviado_em")))
+            if cur.rowcount:
+                auditoria.registrar(conn, usuario["id"], REAJUSTE_DESCONGELADO, "medicao", reajuste_id, dict(r),
+                                    {"planilha_enviada_em": None, "planilha_envio_origem": None,
+                                     "medicao_execucao_id": medicao_id, "envio_auditoria_id": ev["id"]})
+                feito["reajuste_descongelado_id"] = reajuste_id
+        if o_que.get("siga_numero_criado"):
+            linha = _linha_siga(conn, medicao_id)
+            if linha is not None:
+                conn.execute("DELETE FROM medicao_protocolos WHERE id=? AND etapa='planilha'", (linha["id"],))
+                auditoria.registrar(conn, usuario["id"], SIGA_NUMERO_DESFEITO, "medicao", medicao_id,
+                                    {"numero_processo": linha["numero_processo"]},
+                                    {"numero_processo": None, "envio_auditoria_id": ev["id"]})
+                feito["numero_siga_desfeito"] = linha["numero_processo"]
+        if o_que.get("siga_processos_antes"):
+            feito["processos_siga"] = _voltar_processos(conn, o_que["siga_processos_antes"])
+        auditoria.registrar(conn, usuario["id"], ENVIO_DESFEITO, "medicao", medicao_id,
+                            {"envio": d, "envio_antes": antes_ev, "estado": m["estado"],
+                             "planilha_enviada_em": m["planilha_enviada_em"],
+                             "planilha_envio_origem": m["planilha_envio_origem"]}, feito)
+
+
+def _voltar_processos(conn, retrato: dict) -> list[dict]:
+    """Volta os processos do SIGA ao retrato de antes do link. O processo criado pelo link (id acima do maior de
+    antes) sai, se nada o guarda; senao fica, sem vinculo, em Outros. -> o que mudou, para a auditoria."""
+    mudou = []
+    # primeiro o criado pelo link (so' o do codigo do link: o que o robo criou no meio tempo nao e' deste registro)
+    for (pid,) in conn.execute("SELECT id FROM siga_processos WHERE id>? AND codigo=?",
+                               (retrato.get("maior_id") or 0, retrato.get("codigo"))).fetchall():
+        guardado = any(conn.execute(f"SELECT 1 FROM {t} WHERE {col}=? LIMIT 1", (pid,)).fetchone()
+                       for t, col in _REFERENCIAS_PROCESSO)
+        if guardado:
+            conn.execute("UPDATE siga_processos SET contrato_id=NULL, protocolo_id=NULL, medicao_id=NULL, "
+                         "categoria='outros' WHERE id=?", (pid,))
+            mudou.append({"id": pid, "sem_vinculo": True})
+        else:
+            conn.execute("DELETE FROM siga_processos WHERE id=?", (pid,))
+            mudou.append({"id": pid, "apagado": True})
+    for r in retrato.get("linhas") or []:
+        conn.execute(f"UPDATE siga_processos SET {', '.join(c + '=?' for c in _COLUNAS_PROCESSO)} WHERE id=?",
+                     (*(r[c] for c in _COLUNAS_PROCESSO), r["id"]))
+        mudou.append({"id": r["id"], "voltou": True})
+    return mudou
 
 
 def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:
@@ -567,13 +763,17 @@ def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) ->
 
 
 def eventos_envio(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:
-    """Linha do tempo: um evento por envio da planilha/carta, na data do envio (como a assinatura)."""
+    """Linha do tempo: um evento por envio da planilha/carta, na data do envio (como a assinatura). O envio por fora
+    desfeito (`desfazer_envio_externo`) nao aparece."""
+    desfeitos = envios_desfeitos(conn, medicao_ids)
     for i in range(0, len(medicao_ids), LOTE_AUDITORIA):
         lote = [str(x) for x in medicao_ids[i:i + LOTE_AUDITORIA]]
         for r in conn.execute(
-                "SELECT a.entidade_id, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                "SELECT a.id, a.entidade_id, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
                 f"WHERE a.entidade='medicao' AND a.acao=? AND a.entidade_id IN ({','.join('?' * len(lote))}) "
                 "ORDER BY a.id", (ENVIO, *lote)):
+            if r["id"] in desfeitos:
+                continue
             d = _json_dict(r["depois"]) or {}
             envio = None
             if d.get("enviado_em") is None and isinstance(d.get("envio_id"), int):
@@ -590,8 +790,10 @@ def eventos_envio(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> N
                 continue
             qual = "Planilha/carta" if versao == 1 else f"Versão {versao} da planilha/carta"
             como = "por fora" if d.get("origem") == "externo" else "pelo sistema"
-            detalhe = ", ".join(x for x in (d.get("meio"), d.get("numero_protocolo") and
-                                            f"protocolo {d['numero_protocolo']}",
+            detalhe = ", ".join(x for x in (d.get("meio"), d.get("origem") == "externo" and d.get("numero_oficio") and
+                                            f"ofício {d['numero_oficio']}",
+                                            d.get("numero_protocolo") and f"protocolo {d['numero_protocolo']}",
+                                            d.get("link_siga") and "link do SIGA",
                                             envio and f"assunto: {envio['assunto']}") if x)
             texto = f"{qual} enviada {como} em {_data_br(dia)}" + (f" ({detalhe})" if detalhe else "")
             out[int(r["entidade_id"])].append({"data": data, "texto": f"{texto} por {r['nome']}" if r["nome"]

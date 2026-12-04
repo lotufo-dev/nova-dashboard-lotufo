@@ -1327,8 +1327,12 @@ def _sem_nota(c, mid):
     c.commit()
 
 
-def _fora(cl, mid, confirmadas=None, observacao="Pelo Outlook, ao fiscal do contrato", eml=None):
-    data = {"medicao_ids": [str(mid)], "enviado_em": "2026-09-15", "observacao": observacao}
+def _fora(cl, mid, confirmadas=None, observacao="Pelo Outlook, ao fiscal do contrato", eml=None, **extra):
+    """`extra`: os outros campos do formulario (justificativa, numero_oficio, numero_processo); None nao vai."""
+    data = {"medicao_ids": [str(mid)], "enviado_em": "2026-09-15", "observacao": observacao,
+            **{k: v for k, v in extra.items() if v is not None}}
+    if observacao is None:
+        del data["observacao"]
     if confirmadas is not None:
         data["confirmadas"] = confirmadas
     return cl.post("/api/notas/envio-externo", data=data,
@@ -1365,8 +1369,8 @@ def test_registro_por_fora_com_documento_faltando_sem_confirmacao_e_recusado(api
 
 def test_registro_por_fora_confirmado_grava_a_lista_e_junta_observacao_e_lista(api, monkeypatch):
     """Issue #230: "Continuar com o registro" manda a lista (em qualquer ordem); a confirmacao vai na auditoria
-    (`protocolo.envio_confirmado`) e a ressalva e' "<observacao>; <lista>". Registro por fora nao ganha bloqueio novo:
-    a certidao vencida so' entra na lista."""
+    (`protocolo.envio_confirmado`) e a ressalva e' "<observacao>; <justificativa>; <lista>". Registro por fora nao
+    trava a certidao vencida: ela entra na lista e pede a justificativa (docs/adr/0002, 04/12/2026)."""
     cl, c, ids = api
     mid = ids["mtpar_exec"]
     _sem_nota(c, mid)
@@ -1378,16 +1382,18 @@ def test_registro_por_fora_confirmado_grava_a_lista_e_junta_observacao_e_lista(a
         recebidas.append(k.get("justificativa"))
         return original(*a, **k)
     monkeypatch.setattr(medicoes, "registrar_protocolo", espia)
-    r = _fora(cl, mid, confirmadas=list(reversed(lista)))
+    just = "Certidão renovada no portal, o órgão aceitou"
+    r = _fora(cl, mid, confirmadas=list(reversed(lista)), justificativa=just)
     assert r.status_code == 200, r.text
     assert c.execute("SELECT estado, envio_externo_obs FROM medicoes WHERE id=?", (mid,)).fetchone()[:] == \
         ("protocolada", "Pelo Outlook, ao fiscal do contrato")
     uid = c.execute("SELECT id FROM usuarios WHERE email='admin@lotufo.com'").fetchone()[0]
     assert _confirmacoes_fora(c) == [(uid, mid, lista)]
-    assert recebidas == ["Envio feito por fora: Pelo Outlook, ao fiscal do contrato; "
-                         + protocolo.CONFIRMADO_COM_FALTA + "; ".join(lista)]
+    assert recebidas == ["Envio feito por fora: Pelo Outlook, ao fiscal do contrato; justificativa da certidão "
+                         f"vencida: {just}; " + protocolo.CONFIRMADO_COM_FALTA + "; ".join(lista)]
     depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
     assert depois["confirmadas"] == lista and depois["observacao"] == "Pelo Outlook, ao fiscal do contrato"
+    assert depois["justificativa"] == just
 
 
 def test_ressalva_do_registro_confirmado_fica_gravada_mesmo_com_certidoes_em_dia(api):
@@ -1447,6 +1453,94 @@ def test_registro_por_fora_continua_exigindo_a_observacao_mesmo_confirmado(api):
     r = _fora(cl, mid, confirmadas=lista, observacao="  ")
     assert r.status_code == 422 and "observação" in r.json()["detail"]
     _sem_registro(c, mid)
+
+
+def test_registro_por_fora_com_certidao_vencida_passa_so_com_a_justificativa(api):
+    """docs/adr/0002 (04/12/2026): o envio ja' aconteceu fora do sistema; a certidao vencida nao trava o registro, mas
+    a confirmacao sozinha nao basta: sem justificativa (ou curta) e' 422 com a pendencia, com ela grava na auditoria."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    _validade(c, "federal", "2026-09-10")
+    lista = _fora(cl, mid).json()["detail"]["pendencias"]
+    assert any("federal vencida" in x for x in lista)
+    for just in (None, "   ", "curta"):
+        r = _fora(cl, mid, confirmadas=lista, justificativa=just)
+        assert r.status_code == 422, r.text
+        assert "Certidão vencida neste envio" in r.json()["detail"] and "federal vencida" in r.json()["detail"]
+        _sem_registro(c, mid)
+    just = "Certidão renovada no portal no mesmo dia"
+    r = _fora(cl, mid, confirmadas=lista, justificativa=f"  {just} ")
+    assert r.status_code == 200, r.text
+    assert c.execute("SELECT estado FROM medicoes WHERE id=?", (mid,)).fetchone()[0] == "protocolada"
+    depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
+    assert depois["justificativa"] == just and depois["confirmadas"] == lista
+    conf = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.envio_confirmado'").fetchone()[0])
+    assert conf["justificativa"] == just
+
+
+def test_registro_por_fora_sem_vencida_nao_pede_nem_grava_justificativa(api):
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    _sem_nota(c, mid)
+    lista = _fora(cl, mid).json()["detail"]["pendencias"]
+    r = _fora(cl, mid, confirmadas=lista, justificativa="Escrita sem certidão vencida")
+    assert r.status_code == 200, r.text
+    depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
+    assert "justificativa" not in depois
+
+
+def test_registro_por_fora_sem_observacao_nem_oficio_processo_ou_eml_e_recusado(api):
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    for obs in (None, "  "):
+        r = _fora(cl, mid, observacao=obs, numero_oficio="  ", numero_processo=" ")
+        assert r.status_code == 422 and r.json()["detail"] == notas_envio.SEM_OBSERVACAO
+    _sem_registro(c, mid)
+
+
+@pytest.mark.parametrize("campo", ["numero_oficio", "numero_processo", "eml"])
+def test_registro_por_fora_sem_observacao_passa_com_oficio_processo_ou_eml(api, campo):
+    """Pagina da medicao (04/12/2026): a observacao e' opcional quando o registro traz o oficio, o processo ou o .eml;
+    a coluna e a auditoria ficam sem observacao (NULL), e a ressalva so' com o "Envio feito por fora"."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    extra = {"eml": EML} if campo == "eml" else {campo: "360"}
+    r = _fora(cl, mid, observacao=None, **extra)
+    assert r.status_code == 200, r.text
+    assert c.execute("SELECT estado, envio_externo_obs FROM medicoes WHERE id=?", (mid,)).fetchone()[:] == \
+        ("protocolada", None)
+    depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
+    assert depois["observacao"] is None
+
+
+def test_registro_por_fora_grava_o_numero_do_processo(api):
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    r = _fora(cl, mid, numero_processo=" MTPARPRO202601234 ")
+    assert r.status_code == 200, r.text
+    assert [r[0] for r in c.execute("SELECT numero_processo FROM medicao_protocolos WHERE medicao_id=?", (mid,))] == \
+        ["MTPARPRO202601234"]
+    assert _numero(cl, mid) == "MTPARPRO202601234"
+    depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
+    assert depois["numero_processo"] == "MTPARPRO202601234" and "codigo_siga" not in depois
+    r = _fora(cl, ids["sinfra_exec"], numero_processo="9" * 101)
+    assert r.status_code == 422 and "longo demais" in r.json()["detail"]
+
+
+def test_registro_por_fora_com_o_link_do_siga_liga_o_processo_a_medicao(api, monkeypatch):
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", "https://siga.exemplo.com.br/acompanhar?n={codigo}")
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    r = _fora(cl, mid, observacao=None, numero_processo="https://outro.exemplo.com.br/acompanhar?n=ABC123")
+    assert r.status_code == 422, r.text                     # link de outro dominio: recusado, nada gravado
+    _sem_registro(c, mid)
+    r = _fora(cl, mid, observacao=None, numero_processo="https://siga.exemplo.com.br/acompanhar?n=ABC123")
+    assert r.status_code == 200, r.text
+    assert c.execute("SELECT medicao_id FROM siga_processos WHERE codigo='ABC123'").fetchone()[0] == mid
+    assert [r[0] for r in c.execute("SELECT numero_processo FROM medicao_protocolos WHERE medicao_id=?", (mid,))] == \
+        [None]
+    depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
+    assert depois["codigo_siga"] == "ABC123" and "numero_processo" not in depois
 
 
 def test_registro_por_fora_com_lista_diferente_da_confirmada_e_recusado(api):
@@ -1739,6 +1833,40 @@ def test_numero_do_orgao_vazio_nao_apaga_no_envio_por_fora(api):
     assert cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": "X-1"}).status_code == 200
     r = cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": ""})
     assert r.status_code == 422 and r.json()["detail"] == "Informe o número do protocolo no órgão"
+    assert _numero(cl, mid) == "X-1"
+
+
+SIGA_MODELO = "https://siga.exemplo.com.br/acompanhar?n={codigo}"
+
+
+def test_numero_do_orgao_aceita_o_link_do_siga_no_envio_por_fora(api, monkeypatch):
+    """Pagina da medicao (04/12/2026): o link liga o processo do SIGA a' medicao; o nº gravado fica como esta'."""
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", SIGA_MODELO)
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    assert _fora(cl, mid).status_code == 200
+    assert cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": "X-1"}).status_code == 200
+    link = "https://siga.exemplo.com.br/acompanhar?n=XYZ789"
+    r = cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": link})
+    assert r.status_code == 200, r.text
+    assert tuple(c.execute("SELECT medicao_id, numero FROM siga_processos WHERE codigo='XYZ789'").fetchone()) == \
+        (mid, "X-1")
+    assert _numero(cl, mid) == "X-1"
+    r = cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": "https://outro.exemplo.com.br/a?n=XYZ789"})
+    assert r.status_code == 422
+    r = cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": "9" * 101})
+    assert r.status_code == 422 and "longo demais" in r.json()["detail"]
+
+
+def test_numero_do_orgao_aceita_o_link_do_siga_no_envio_pelo_sistema(api, monkeypatch):
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", SIGA_MODELO)
+    cl, c, ids = api
+    pid = _enviar_sinfra(cl, ids)
+    mid = ids["sinfra_exec"]
+    assert cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": "X-1"}).status_code == 200
+    r = cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": "https://siga.exemplo.com.br/acompanhar?n=QWE456"})
+    assert r.status_code == 200, r.text
+    assert c.execute("SELECT protocolo_id FROM siga_processos WHERE codigo='QWE456'").fetchone()[0] == pid
     assert _numero(cl, mid) == "X-1"
 
 

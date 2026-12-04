@@ -273,6 +273,36 @@ def test_concluidas_e_obras_sem_medicao(conn, cenario):
     assert {o["obra"] for o in f["obras"]} >= {"Obra D", "Obra X"}
 
 
+def test_prevista_com_baixa_sai_da_fila_e_a_sem_baixa_continua(conn, cenario):
+    """Migracao 103: a obra so' com a prevista da competencia, com baixa, nao mediu no mes: sai do "sem medicao" da
+    fila e do quadro, da linha "nao iniciada" da lista e o "Iniciar" nao a abre. A prevista sem baixa continua; e a
+    baixa so' vale na prevista (a que seguiu volta a contar)."""
+    from app import medicoes
+    c, ids = conn, cenario
+    sinfra = c.execute("SELECT orgao_id FROM contratos WHERE id=?", (ids["a"],)).fetchone()[0]
+    com_baixa, sem_baixa = _obra(c, "Obra Baixa", sinfra), _obra(c, "Obra Prevista", sinfra)
+    p_baixa = _medicao(c, com_baixa, 1, "prevista")
+    p_sem = _medicao(c, sem_baixa, 1, "prevista")
+    c.commit()
+    uid = c.execute("SELECT id FROM usuarios").fetchone()[0]
+    medicoes.dar_baixa(c, uid, p_baixa, "Obra parada no mês")
+    f = fila_medicoes.fila(c, HOJE, MES)
+    assert [x["obra"] for x in f["sem_medicao"]] == ["Obra D", "Obra Prevista", "Obra X"]
+    assert "Obra Baixa" not in [x["obra"] for g in f["quadro"] for x in g["linhas"]]
+    obra = {o["contrato_id"]: o for o in f["obras"]}
+    assert (obra[com_baixa]["prevista_id"], obra[com_baixa]["execucao"]["prevista_id"], obra[com_baixa]["sem_no_mes"]) \
+        == (None, None, False)
+    assert (obra[sem_baixa]["prevista_id"], obra[sem_baixa]["sem_no_mes"]) == (p_sem, True)
+    # a lista (competencia em trabalho = outubro, o mes anterior ao de HOJE)
+    nao_iniciadas = [x["obra"] for g in fila_medicoes.lista(c, HOJE)["grupos"] for x in g["linhas"] if x["medicao_id"] is None]
+    assert "Obra Prevista" in nao_iniciadas and "Obra Baixa" not in nao_iniciadas
+    # a medicao que seguiu (planilha gerada) volta a contar como sempre: a baixa so' vale na prevista
+    assert com_baixa in medicoes.baixadas_na_competencia(c, MES)
+    c.execute("UPDATE medicoes SET estado='cancelada' WHERE id=?", (p_baixa,)); c.commit()
+    assert com_baixa not in medicoes.baixadas_na_competencia(c, MES)
+    assert "Obra Baixa" in [x["obra"] for x in fila_medicoes.fila(c, HOJE, MES)["sem_medicao"]]
+
+
 def test_grupo_vazio_nao_aparece(conn, cenario):
     conn.execute("DELETE FROM envio_medicoes")
     conn.execute("UPDATE medicoes SET estado='nota_emitida', nota_emitida_em='2026-11-17' WHERE id=?", (cenario["f2"],))

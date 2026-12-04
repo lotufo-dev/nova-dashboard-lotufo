@@ -602,9 +602,22 @@ def faltas_externo(conn, ms: list[dict], hoje: datetime.date | None = None) -> l
     # issue #278 (revisor, rodada 1 da PR #435): o reajuste sem termo que cubra a competencia, como no envio pelo
     # sistema (MT-PAR e Prefeitura); com ele, a observacao faz as vezes da justificativa (`_conferir_observacao`)
     # issue #562: a nota divergente do espelho tambem (a observacao faz as vezes do motivo)
+    # pagina da medicao (docs/adr/0002, 04/12/2026): a certidao vencida passa no registro por fora,
+    # mas so' com a justificativa escrita (`_conferir_justificativa_vencida`); `vencida` marca o item para isso
     return protocolo.faltas_de_apostilamento(protocolo.apostilamentos(conn, familia, ms)) + [
-        {"codigo": i["chave"].split(":")[0], "mensagem": f"{i['rotulo']}: {i['detalhe']}"} for i in itens
+        {"codigo": i["chave"].split(":")[0], "mensagem": f"{i['rotulo']}: {i['detalhe']}",
+         **({"vencida": True} if i["estado"] == "vencida" else {})} for i in itens
         if i["estado"] in ("falta", "vencida") or i.get("bloqueia")] + protocolo.notas_divergentes(conn, ms)
+
+
+def _conferir_justificativa_vencida(faltas: list[dict], justificativa: str | None) -> None:
+    """A certidao vencida no registro por fora (docs/adr/0002, 04/12/2026): o envio ja' aconteceu fora do sistema, entao
+    nao trava, mas exige a justificativa escrita (com pelo menos `protocolo.MIN_JUSTIFICATIVA` caracteres), que vai
+    na auditoria. O envio PELO sistema continua travado (`protocolo.Bloqueio`)."""
+    vencidas = [x["mensagem"] for x in faltas if x.get("vencida")]
+    if vencidas and len((justificativa or "").strip()) < protocolo.MIN_JUSTIFICATIVA:
+        raise ValueError(f"Certidão vencida neste envio ({'; '.join(vencidas)}): o registro por fora só passa com a "
+                         f"justificativa, com pelo menos {protocolo.MIN_JUSTIFICATIVA} caracteres")
 
 
 OBSERVACAO_SEM_APOSTILAMENTO = ("Sem apostilamento que cubra a competência do reajuste: a observação faz as vezes da "
@@ -628,15 +641,44 @@ def _conferir_observacao(faltas: list[dict], obs: str, motivo: str | None = None
         raise ValueError(MOTIVO_NOTA_DIVERGENTE)
 
 
-def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str, observacao: str,
+SEM_OBSERVACAO = ("Informe a observação (como e para quem a nota foi enviada), o nº do ofício, o processo ou link do "
+                  "SIGA, ou o .eml do envio")
+TETO_NUMERO_PROCESSO = 100      # o nº do processo; o link do SIGA vai ate' `TETO_PROCESSO_OU_LINK`
+TETO_PROCESSO_OU_LINK = 300
+
+
+def processo_ou_link(texto: str | None) -> tuple[str | None, str | None]:
+    """O campo "Processo ou link do SIGA" (pagina da medicao, 04/12/2026): (nº do processo, codigo do SIGA). O link de
+    acompanhamento (https://...) vira o codigo (`siga.extrair_codigo`: outro dominio ou sem codigo recusa); o resto e'
+    o nº do processo no orgao, ate' `TETO_NUMERO_PROCESSO`."""
+    from app import siga
+    texto = (texto or "").strip()
+    if not texto:
+        return None, None
+    if len(texto) > TETO_PROCESSO_OU_LINK:
+        raise ValueError(f"Processo ou link do SIGA longo demais (até {TETO_PROCESSO_OU_LINK} caracteres)")
+    if texto.lower().startswith(("http://", "https://")):
+        return None, siga.extrair_codigo(texto)
+    if len(texto) > TETO_NUMERO_PROCESSO:
+        raise ValueError(f"Número do processo longo demais (até {TETO_NUMERO_PROCESSO} caracteres; o link do SIGA "
+                         "começa com https://)")
+    return texto, None
+
+
+def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str, observacao: str | None,
                   eml: tuple[str, bytes] | None = None, irma_ids: list[int] | None = None,
                   confirmadas: list[str] | None = None, numero_oficio: str | None = None,
-                  motivo_divergencia: str | None = None) -> None:
+                  motivo_divergencia: str | None = None, numero_processo: str | None = None,
+                  justificativa: str | None = None) -> None:
     """`motivo_divergencia` (issue #562): obrigatorio quando alguma nota diverge do espelho; vai na auditoria.
     `irma_ids` (issue #172): a irma marcada no formulario, alem das medicoes do envio (`medicao_ids`).
     `confirmadas` (issue #230): o que falta, confirmado no aviso; sem ela ou diferente -> protocolo.ConfirmarPendencias.
     `numero_oficio` (issue #231): o oficio digitado vai para o protocolo da medicao; vazio, o do ultimo envio dela.
-    Conferida aqui e de novo sob o lock; a observacao continua obrigatoria."""
+    `numero_processo` (pagina da medicao, 04/12/2026): "Processo ou link do SIGA": o nº vai para o protocolo da medicao
+    (o mesmo de `registrar_numero_orgao`); o link liga o processo do SIGA a' primeira medicao do envio.
+    `justificativa` (docs/adr/0002, 04/12/2026): obrigatoria com certidao vencida (o registro por fora passa com ela);
+    vai na auditoria e na ressalva. A observacao ("Como e para quem a nota foi enviada") e' opcional quando ha'
+    oficio, processo ou .eml. Conferida aqui e de novo sob o lock."""
     irmas = set(irma_ids or [])
     ids = sorted(set(medicao_ids or []) | irmas)
     if not set(medicao_ids or []):
@@ -650,8 +692,10 @@ def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str
     if data > tempo.hoje_local():
         raise ValueError("A data do envio não pode ser futura")
     obs = (observacao or "").strip()
-    if not obs:
-        raise ValueError("Informe a observação (como e para quem a nota foi enviada)")
+    processo, codigo_siga = processo_ou_link(numero_processo)
+    if not obs and not (numero_oficio or "").strip() and not (numero_processo or "").strip() and not eml:
+        raise ValueError(SEM_OBSERVACAO)
+    just = (justificativa or "").strip() or None
     ms = _conferir_externo(conn, ids, irmas)
     oficio = _oficio_externo(conn, ms[0]["contrato_id"], numero_oficio, data)
     if eml:
@@ -662,10 +706,12 @@ def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str
     faltas = faltas_externo(conn, ms)
     protocolo._conferir_confirmacao(faltas, confirmadas, REGISTRO_EXTERNO)
     motivo = (motivo_divergencia or "").strip() or None
-    _conferir_observacao(faltas, obs, motivo)            # issues #278 e #562
+    _conferir_observacao(faltas, obs or just or "", motivo)     # issues #278 e #562
+    _conferir_justificativa_vencida(faltas, just)
     gravado: dict = {}
     try:
-        _registrar_externo(conn, usuario_id, ids, irmas, data, obs, eml, gravado, confirmadas, oficio, motivo)
+        _registrar_externo(conn, usuario_id, ids, irmas, data, obs, eml, gravado, confirmadas, oficio, motivo,
+                           processo=processo, codigo_siga=codigo_siga, justificativa=just)
     except BaseException:
         if gravado.get("novo"):
             _remover_eml_sem_registro(conn, gravado["rel"])
@@ -707,7 +753,9 @@ def _remover_eml_sem_registro(conn, rel: str) -> None:
 
 def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], data: datetime.date, obs: str,
                        eml: tuple[str, bytes] | None, gravado: dict, confirmadas: list[str] | None = None,
-                       oficio: str | None = None, motivo: str | None = None) -> None:
+                       oficio: str | None = None, motivo: str | None = None, processo: str | None = None,
+                       codigo_siga: str | None = None, justificativa: str | None = None) -> None:
+    from app import siga        # import local, como em `processo_ou_link`
     rel = sha = None
     with db.mutacao(conn):
         try:
@@ -716,26 +764,33 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
             # ressalva, que junta a observacao e a lista
             no_lock = faltas_externo(conn, ms)
             protocolo._conferir_confirmacao(no_lock, confirmadas, REGISTRO_EXTERNO)
-            _conferir_observacao(no_lock, obs, motivo)
+            _conferir_observacao(no_lock, obs or justificativa or "", motivo)
+            _conferir_justificativa_vencida(no_lock, justificativa)     # docs/adr/0002, 04/12/2026
             faltam = [x["mensagem"] for x in no_lock]
+            vencida = any(x.get("vencida") for x in no_lock)
+            justificativa = justificativa if vencida else None  # sem vencida agora, a justificativa nao se grava
             motivo = motivo if _diverge(no_lock) else None       # sem nota divergente agora, o motivo nao se grava
-            ressalva = f"Envio feito por fora: {obs}" + (f"; motivo da nota divergente: {motivo}" if motivo else "") + \
-                (f"; {protocolo.CONFIRMADO_COM_FALTA}{'; '.join(faltam)}" if faltam else "")
+            partes = [p for p in (obs, f"justificativa da certidão vencida: {justificativa}" if justificativa else "",
+                                  f"motivo da nota divergente: {motivo}" if motivo else "",
+                                  f"{protocolo.CONFIRMADO_COM_FALTA}{'; '.join(faltam)}" if faltam else "") if p]
+            ressalva = "Envio feito por fora" + (f": {'; '.join(partes)}" if partes else "")
             if eml:     # gate Sol S2 (PR #178): depois das conferencias, para a recusa nao deixar arquivo solto
                 # issue #180: anota se ESTE registro criou o arquivo; o que ja' existia (mesmo hash) nunca e' apagado
                 ja_existia = (arquivos.pasta("evidencias") / f"{arquivos.sha_de(eml[1])}.eml").exists()
                 rel, sha = arquivos.gravar_bytes("evidencias", eml[1], "eml")
                 gravado.update(rel=rel, novo=not ja_existia)
             # issue #589: a execucao antes do reajuste: o reajuste negativo absorvido e' protocolado por ela
-            for m in sorted(ms, key=lambda x: x["tipo"] == "reajuste"):
+            ordem = sorted(ms, key=lambda x: x["tipo"] == "reajuste")
+            for m in ordem:
                 medicoes.registrar_protocolo(conn, usuario_id, m["id"], data.isoformat(),
-                                             oficio or protocolo._oficio_da_medicao(conn, m["id"]), None, "manual",
+                                             oficio or protocolo._oficio_da_medicao(conn, m["id"]), processo, "manual",
                                              apesar_das_pendencias=True, justificativa=ressalva)
                 if faltam:      # quem confirmou e quando: o usuario e o carimbo da propria linha da auditoria
                     auditoria.registrar(conn, usuario_id, "protocolo.envio_confirmado", "medicao", m["id"], None,
-                                        {"pendencias": faltam, **({"motivo_divergencia": motivo} if motivo else {})})
+                                        {"pendencias": faltam, **({"motivo_divergencia": motivo} if motivo else {}),
+                                         **({"justificativa": justificativa} if justificativa else {})})
                 conn.execute("UPDATE medicoes SET envio_origem='externo', envio_externo_em=?, envio_externo_obs=? "
-                             "WHERE id=?", (data.isoformat(), obs, m["id"]))
+                             "WHERE id=?", (data.isoformat(), obs or None, m["id"]))
                 if rel:
                     conn.execute("INSERT OR IGNORE INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, item_id, "
                                  "arquivo, sha256, tamanho) VALUES (?,'operacao','evidencia_orgao',?,?,?,?,?)",
@@ -743,14 +798,20 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                 for etapa in ("nota", "unico"):
                     for p in _ativos(conn, etapa, m["id"]):
                         protocolo.descartar(conn, usuario_id, p["id"], "Envio registrado como feito por fora")
+            if codigo_siga:     # o link do SIGA: o processo liga a' primeira medicao do envio (como o protocolo por fora)
+                siga.registrar_link_medicao(conn, usuario_id, ordem[0]["id"], codigo_siga, None)
             auditoria.registrar(conn, usuario_id, "notas.envio_externo", "medicao", ids[0], None,
-                                {"medicoes": ids, "enviado_em": data.isoformat(), "observacao": obs, "eml": rel,
+                                {"medicoes": ids, "enviado_em": data.isoformat(), "observacao": obs or None, "eml": rel,
                                  **({"numero_oficio": oficio} if oficio else {}),       # issue #231
+                                 **({"numero_processo": processo} if processo else {}),
+                                 **({"codigo_siga": codigo_siga} if codigo_siga else {}),
+                                 **({"justificativa": justificativa} if justificativa else {}),  # docs/adr/0002
                                  **({"motivo_divergencia": motivo} if motivo else {}),  # issue #562
                                  # revisor adversarial da PR #237: o registro do protocolo da medicao so' grava a
                                  # justificativa com certidao pendente; a ressalva "<observacao>; <lista>" fica aqui
-                                 **({"confirmadas": faltam, "ressalva": f"{obs}; {protocolo.CONFIRMADO_COM_FALTA}"
-                                     + "; ".join(faltam)} if faltam else {})})
+                                 **({"confirmadas": faltam, "ressalva": "; ".join(p for p in (
+                                     obs, protocolo.CONFIRMADO_COM_FALTA + "; ".join(faltam)) if p)}
+                                    if faltam else {})})
         except BaseException:
             # gate Sol S1 (PR #199): ainda sob o lock de escrita, antes do ROLLBACK. O arquivo que ESTE registro criou
             # ninguem mais cita (so' este caminho grava .eml em evidencias, sempre sob o lock): sai sem consultar o
@@ -808,17 +869,29 @@ def aguardando_pagamento(conn) -> list[dict]:
 
 
 def registrar_numero_orgao(conn, usuario_id: int, medicao_id: int, numero: str) -> None:
-    """D10: nº do SIGA (MTPAR). Envio pelo sistema: no protocolo; feito por fora: no registro do protocolo."""
-    numero = (numero or "").strip()
-    if not numero:  # A-15 (10/10/2026): vazio apagava o numero gravado; nao ha' "apagar" na tela
+    """D10: nº do SIGA (MTPAR). Envio pelo sistema: no protocolo; feito por fora: no registro do protocolo.
+    Pagina da medicao (04/12/2026): aceita tambem o link de acompanhamento do SIGA (https://..., ate' 300), que liga o
+    processo do codigo ao protocolo enviado (`protocolo.registrar_numero_orgao`, issue #328) ou, no envio por fora, a'
+    medicao (`siga.registrar_link_medicao`); o nº gravado fica como esta'."""
+    from app import siga
+    texto = (numero or "").strip()
+    if not texto:  # A-15 (10/10/2026): vazio apagava o numero gravado; nao ha' "apagar" na tela
         raise ValueError(protocolo.NUMERO_ORGAO_VAZIO)
+    numero, codigo = processo_ou_link(texto)
     p = _protocolo_enviado(conn, medicao_id)
     if p:
-        protocolo.registrar_numero_orgao(conn, usuario_id, p["id"], numero, None)
+        if codigo:
+            protocolo.registrar_numero_orgao(conn, usuario_id, p["id"], "", None, link_siga=texto)
+        else:
+            protocolo.registrar_numero_orgao(conn, usuario_id, p["id"], numero, None)
         return
     mp = _ultimo_protocolo(conn, medicao_id)
     if mp is None:
         raise ValueError("Medição sem envio registrado")
+    if codigo:
+        with db.mutacao(conn):
+            siga.registrar_link_medicao(conn, usuario_id, medicao_id, codigo, mp["numero_processo"])
+        return
     with db.mutacao(conn):
         conn.execute("UPDATE medicao_protocolos SET numero_processo=? WHERE id=?", (numero, mp["id"]))
         auditoria.registrar(conn, usuario_id, "medicao.numero_orgao", "medicao", medicao_id,

@@ -950,3 +950,154 @@ def test_link_repetido_em_outra_resposta_nao_marca_de_novo_nem_troca_o_processo_
     assert ligado == ["ZyXw987654"]                             # o que a pessoa gravou continua valendo
     segunda, primeira = cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()
     assert primeira["siga_processo_id"] is not None and segunda["siga_processo_id"] is None
+
+
+# --- pagina da medicao (04/12/2026): oficio, "Processo ou link do SIGA" e o desfazer do envio por fora ------------
+
+def _fora(cl, mid, **extra):
+    return cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo",
+                   data={"enviado_em": "2026-08-03", "meio": "E-mail ao protocolo", **extra})
+
+
+def _desfazer(cl, mid):
+    return cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer")
+
+
+def _acoes(mid) -> list[str]:
+    c = db.get_conn()
+    try:
+        return [r[0] for r in c.execute("SELECT acao FROM audit_log WHERE entidade='medicao' AND entidade_id=? "
+                                        "ORDER BY id", (str(mid),))]
+    finally:
+        c.close()
+
+
+def test_envio_por_fora_grava_o_oficio_e_a_tela_le_na_lista_de_envios(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    r = _fora(cl, mid, numero_oficio="301", numero_protocolo="SINFRA-PRO-2026/00001")
+    assert r.status_code == 201, r.text
+    [e] = _medicao(cl, mid)["envio_planilha"]["envios"]
+    assert (e["origem"], e["numero_oficio"], e["numero_protocolo"], e["link_siga"]) == \
+        ("externo", "CT-301-LT-2026", "SINFRA-PRO-2026/00001", None)
+    assert e["registrado_em"].endswith("+00:00")
+    # o nº do processo continua virando o nº do SIGA da planilha/carta
+    assert _medicao(cl, mid)["planilha_siga"]["numero"] == "SINFRA-PRO-2026/00001"
+    ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao=? AND entidade_id=?",
+                           medicao_planilhas.ENVIO, str(mid))["depois"])
+    assert ev["numero_oficio"] == "CT-301-LT-2026"
+    assert "ofício CT-301-LT-2026" in " ".join(x["texto"] for x in _medicao(cl, mid)["edicoes_valor"])
+
+
+def test_envio_por_fora_com_o_link_do_siga_liga_o_processo_a_medicao(api, com_siga):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora(cl, mid, numero_protocolo="  " + LINK_SIGA + " ").status_code == 201
+    [e] = _medicao(cl, mid)["envio_planilha"]["envios"]
+    assert (e["numero_protocolo"], e["link_siga"]) == (None, LINK_SIGA)
+    assert _medicao(cl, mid)["planilha_siga"] is None            # o link nao e' o nº do SIGA
+    (p,) = _processos(cl)
+    assert (p["codigo"], p["medicao_id"], p["categoria"]) == ("AbCdEf1234", mid, "medicoes")
+
+
+def test_envio_por_fora_recusa_link_invalido_e_numero_longo(api, com_siga):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    r = _fora(cl, mid, numero_protocolo="https://outro.exemplo.com.br/acompanhar?n=AbCdEf1234")
+    assert r.status_code == 422 and "Link do SIGA inválido" in r.json()["detail"]
+    r = _fora(cl, mid, numero_protocolo="9" * 101)
+    assert r.status_code == 422 and "Número do processo longo demais" in r.json()["detail"]
+    r = _fora(cl, mid, numero_protocolo="https://siga.exemplo.com.br/acompanhar?n=" + "a" * 300)
+    assert r.status_code == 422
+    r = _fora(cl, mid, numero_oficio="sem número")
+    assert r.status_code == 422 and "número do ofício" in r.json()["detail"]
+    assert _medicao(cl, mid)["estado"] == "planilha_gerada"
+
+
+def test_desfazer_o_envio_por_fora_volta_a_planilha_gerada_e_solta_o_pedido(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid, reajuste_valor="500,00")
+    rid = _linha("SELECT id FROM medicoes WHERE contrato_id=? AND numero=1 AND tipo='reajuste'", cid)["id"]
+    assert _fora(cl, mid, numero_protocolo="SINFRA-PRO-2026/00001", numero_oficio="301").status_code == 201
+    assert _valor(cl, mid, "1,01").status_code == 422 and _valor(cl, rid, "700,00").status_code == 422
+    r = _desfazer(cl, mid)
+    assert r.status_code == 200 and r.json() == {"ok": True}, r.text
+    d = _medicao(cl, mid)
+    assert (d["estado"], d["planilha_enviada_em"], d["planilha_envio_origem"]) == ("planilha_gerada", None, None)
+    assert d["envio_planilha"]["envios"] == [] and d["planilha_siga"] is None
+    assert not any("enviada por fora" in x["texto"] for x in d["edicoes_valor"])
+    assert _medicao(cl, rid)["planilha_enviada_em"] is None
+    # o pedido solto: corrige de novo (a execucao pela revisao da planilha/carta; o reajuste a mao)
+    assert _valor(cl, rid, "700,00").status_code == 200
+    # nada se apaga da auditoria: o envio fica e o desfazer e' um evento novo, com o antes completo
+    acoes = _acoes(mid)
+    assert medicao_planilhas.ENVIO in acoes and acoes.count(medicao_planilhas.ENVIO_DESFEITO) == 1
+    ev = _linha("SELECT antes, depois FROM audit_log WHERE acao=?", medicao_planilhas.ENVIO_DESFEITO)
+    antes, depois = json.loads(ev["antes"]), json.loads(ev["depois"])
+    assert antes["estado"] == "planilha_enviada" and antes["envio"]["numero_oficio"] == "CT-301-LT-2026"
+    assert (depois["estado"], depois["reajuste_descongelado_id"], depois["numero_siga_desfeito"]) == \
+        ("planilha_gerada", rid, "SINFRA-PRO-2026/00001")
+    # o envio volta a ser registrado como se fosse o primeiro
+    assert _fora(cl, mid).status_code == 201 and _medicao(cl, mid)["estado"] == "planilha_enviada"
+
+
+def test_desfazer_o_envio_com_link_tira_o_processo_que_o_link_criou(api, com_siga):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora(cl, mid, numero_protocolo=LINK_SIGA).status_code == 201
+    assert len(_processos(cl)) == 1
+    assert _desfazer(cl, mid).status_code == 200
+    assert _processos(cl) == [] and _medicao(cl, mid)["estado"] == "planilha_gerada"
+
+
+def test_desfazer_duas_vezes_recusa(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora(cl, mid).status_code == 201
+    assert _desfazer(cl, mid).status_code == 200
+    r = _desfazer(cl, mid)
+    assert r.status_code == 409 and "já foi desfeito" in r.json()["detail"]
+    r = _desfazer(cl, _planilha(cl, cid, numero=2))
+    assert r.status_code == 422 and "não tem envio por fora" in r.json()["detail"]
+
+
+def test_desfazer_depois_de_60_segundos_recusa(api, monkeypatch):
+    import datetime
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora(cl, mid).status_code == 201
+    agora = tempo.agora_utc()
+    monkeypatch.setattr(tempo, "agora_utc", lambda: agora + datetime.timedelta(seconds=62))
+    r = _desfazer(cl, mid)
+    assert r.status_code == 409 and "prazo para desfazer passou" in r.json()["detail"]
+    assert _medicao(cl, mid)["estado"] == "planilha_enviada"
+
+
+def test_desfazer_so_quem_registrou_ou_o_administrador(api):
+    from app import auth
+    from tests.test_api_medicoes import _entrar
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    c = db.get_conn()
+    auth.criar_usuario(c, "Eng", "eng@lotufo.com", "senha-forte-123", "engenharia")
+    auth.criar_usuario(c, "Eng 2", "eng2@lotufo.com", "senha-forte-123", "engenharia")
+    c.close()
+    _entrar(cl, "eng@lotufo.com")
+    assert _fora(cl, mid).status_code == 201
+    _entrar(cl, "eng2@lotufo.com")
+    r = _desfazer(cl, mid)
+    assert r.status_code == 403 and "Só quem registrou" in r.json()["detail"]
+    assert _medicao(cl, mid)["estado"] == "planilha_enviada"
+    _entrar(cl, "admin@lotufo.com")                       # o administrador desfaz o de outra pessoa
+    assert _desfazer(cl, mid).status_code == 200
+
+
+def test_desfazer_recusa_quando_algo_aconteceu_depois_do_envio(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora(cl, mid, numero_protocolo="SINFRA-PRO-2026/00001").status_code == 201
+    # o nº do SIGA corrigido depois do envio e' um evento que depende dele
+    assert cl.post(f"/api/medicoes/{mid}/planilhas/numero-siga", json={"numero": "SINFRA-PRO-2026/00002"}).status_code == 200
+    r = _desfazer(cl, mid)
+    assert r.status_code == 409 and "Algo aconteceu" in r.json()["detail"]
+    assert _medicao(cl, mid)["estado"] == "planilha_enviada"

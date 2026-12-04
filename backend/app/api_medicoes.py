@@ -334,6 +334,25 @@ def estado(medicao_id: ID, dados: EstadoIn,
     return {"ok": True}
 
 
+class BaixaIn(BaseModel):
+    motivo: str = Field(max_length=1000)     # vai ao audit_log, append-only: teto como o do motivo do estado
+
+
+@router.post("/api/medicoes/{medicao_id}/baixa")
+def dar_baixa(medicao_id: ID, dados: BaixaIn, usuario: dict = Depends(exigir("editar_cadastros")),
+              conn: sqlite3.Connection = Depends(conexao)):
+    """"Dar baixa" na medicao prevista (decisao do dono no prototipo de 03/12/2026): so' a administracao, com motivo.
+    A prevista com baixa sai da Fila de Medicoes e da Inicio (`medicoes.dar_baixa`, migracao 103)."""
+    _medicao_existe(conn, medicao_id)
+    if not permissoes.tem(usuario["perfil"], "administrar"):
+        raise HTTPException(403, "Só o administrador dá baixa na medição prevista")
+    try:
+        medicoes.dar_baixa(conn, usuario["id"], medicao_id, dados.motivo)
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    return {"ok": True}
+
+
 class AssinaturaIn(BaseModel):
     data: datetime.date
     envelope: str | None = Field(default=None, max_length=200)
@@ -845,14 +864,19 @@ def confirmar_periodo(medicao_id: ID, usuario: dict = Depends(exigir("editar_cad
 def envio_externo_planilha(medicao_id: ID,
                            enviado_em: str = Form(..., max_length=10),
                            meio: str = Form(..., max_length=medicao_planilhas.TETO_MEIO),
-                           numero_protocolo: str | None = Form(None, max_length=100),
+                           # pagina da medicao (04/12/2026): o campo unico "Processo ou link do SIGA" (o link vai ate'
+                           # 300; o nº do processo continua ate' 100, conferido em `medicao_planilhas`) e o oficio
+                           numero_protocolo: str | None = Form(None, max_length=medicao_planilhas.TETO_PROCESSO_OU_LINK),
+                           numero_oficio: str | None = Form(None, max_length=40),
                            eml: UploadFile | None = File(None),
                            usuario: dict = Depends(exigir("editar_cadastros")),
                            conn: sqlite3.Connection = Depends(conexao)):
-    """"Registrar envio por fora" da planilha/carta (ou de uma revisao dela): data, meio, nº do protocolo e .eml."""
+    """"Registrar envio por fora" da planilha/carta (ou de uma revisao dela): data, meio, oficio, nº do processo ou
+    link do SIGA e .eml."""
     from app import notas_envio
     _medicao_existe(conn, medicao_id)
-    dados = {"enviado_em": enviado_em, "meio": meio, "numero_protocolo": numero_protocolo}
+    dados = {"enviado_em": enviado_em, "meio": meio, "numero_protocolo": numero_protocolo,
+             "numero_oficio": numero_oficio}
     try:
         medicao_planilhas.conferir_envio_externo(conn, medicao_id, dados)   # recusa antes de ler o .eml
     except ValueError as e:
@@ -862,6 +886,32 @@ def envio_externo_planilha(medicao_id: ID,
         return medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+
+
+def desfazer_http(conn: sqlite3.Connection, acao) -> dict:
+    """O desfazer do envio por fora (planilha/carta e espelho): 403 de outro usuario, 409 do que nao se desfaz mais
+    (prazo, algo depois, ja' desfeito), 422 do resto. Comum a `api_espelhos`."""
+    from app import desfazer
+    try:
+        acao()
+    except desfazer.SemPermissao as e:
+        conn.rollback()
+        raise HTTPException(403, str(e)) from None
+    except desfazer.NaoDesfaz as e:
+        conn.rollback()
+        raise HTTPException(409, str(e)) from None
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e) from None
+    return {"ok": True}
+
+
+@router.post("/api/medicoes/{medicao_id}/planilhas/envio-externo/desfazer")
+def desfazer_envio_externo_planilha(medicao_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                                    conn: sqlite3.Connection = Depends(conexao)):
+    """O "Desfazer" (15 s na tela) do envio por fora da planilha/carta: ate' 60 s, de quem registrou ou do
+    administrador, sem nada depois (`medicao_planilhas.desfazer_envio_externo`)."""
+    _medicao_existe(conn, medicao_id)
+    return desfazer_http(conn, lambda: medicao_planilhas.desfazer_envio_externo(conn, usuario, medicao_id))
 
 
 class NumeroSigaIn(BaseModel):
