@@ -133,6 +133,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [versaoFrc, setVersaoFrc] = useState(0);
   // #508: cada leitura da lista da obra rele tambem a planilha/carta da medicao (a conferencia da revisao)
   const [leituraLista, setLeituraLista] = useState(0);
+  // cada ato gravado rele a fila de origem: a medicao pode ter mudado de grupo (a posicao e as setas mudam junto)
+  const [atos, setAtos] = useState(0);
   const [pendencias, setPendencias] = useState<AvisoDoServidor[]>([]);
   // #925: os processos do SIGA, para o Resumo levar ao historico do processo desta medicao (quem nao ve o SIGA fica sem)
   const [processosSiga, setProcessosSiga] = useState<ProcessoSiga[] | null>(null);
@@ -220,7 +222,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       setLinhasFila(d.grupos.flatMap(g => g.linhas).filter(l => l.medicao_id !== null));
     }).catch(() => { if (vivo) setLinhasFila(null); });
     return () => { vivo = false; };
-  }, [medicaoId]);
+  }, [medicaoId, atos]);
 
   // #508: a pagina le a planilha/carta (o mesmo detalhe que o passo 1 le) enquanto a medicao esta' nos passos dela: o
   // passo 2 mostra o envio, a revisao registrada e nao enviada devolve a vez ao passo 1, e o espelho espera a
@@ -259,13 +261,16 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
   // onde se agiu (na janela aberta, ou no alto).
-  const recarregar = () => { void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); };
+  const recarregar = () => {
+    void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
+  };
   const agir: Agir = async (fn, mensagemFeito) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
     try {
       const resposta = await fn();
       gravou = true;
+      setAtos(n => n + 1);
       if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito });
       await carregar();
       await protocolos.carregar();
@@ -303,6 +308,20 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (atualAnterior.current !== null && atualAnterior.current !== atual) setVendo(null);
     atualAnterior.current = atual;
   }, [m, atual, atualFirme]);
+
+  // O boletim: mora no passo Analise do orgao; so' a obra sem esse passo (ou com ele fechado pela revisao pendente) o
+  // acha no Mais acoes, com o aceite da diferenca.
+  const boletimNaEtapa = passoBoletim || (podeEditar && m?.estado === "planilha_enviada" && temPassosPlanilha && atual === 2);
+  // a prevista da obra com o passo 1 comeca pela Nova medicao ("Iniciar esta medicao"): o boletim nao se oferece antes dela
+  const podeBoletim = !!m && podeEditar && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada"
+    && !(temPassosPlanilha && m.estado === "prevista");
+  const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
+  const boletimNoMenu = podeBoletim && !boletimNaEtapa && semPasso2;
+  // #boletim na obra sem o passo 2: abre a janela do boletim do Mais acoes (uma vez; fechada, a ancora nao a reabre)
+  useEffect(() => {
+    if (!focarBoletim || !boletimNoMenu) return;
+    setErro(""); setPainel("boletim"); setFocarBoletim(false);
+  }, [focarBoletim, boletimNoMenu]);
 
   const titulo = m ? (doPar ? `${m.numero}ª medição e reajuste` : tituloMedicao(m).replace(/Medição/g, "medição")) : "Medição";
   useNomesDoCaminho({ obra: cab?.obra, medicao: m ? titulo : null,
@@ -362,9 +381,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         {cabecalho("Medição")}
         <div className="k-cartao"><div className="k-nao-encontrado">
           <h2 className="k-nao-encontrado__titulo">Esta medição não existe ou não é desta obra</h2>
-          <p className="k-nao-encontrado__texto">O endereço aponta para uma medição que não pertence a {obraTexto}. Ela pode ter sido excluída ou o link pertence a outra obra.</p>
+          {/* sem o cabecalho (a leitura dele falhou ou nao voltou), a obra nao tem nome: "esta obra", nunca "Obra" */}
+          <p className="k-nao-encontrado__texto">O endereço aponta para uma medição que não pertence a {cab ? obraTexto : "esta obra"}. Ela pode ter sido excluída ou o link pertence a outra obra.</p>
           <div className="k-nao-encontrado__acoes">
-            <Link className="k-botao k-botao--contorno" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>Ver as medições de {cab?.obra_numero ?? obra}</Link>
+            <Link className="k-botao k-botao--contorno" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>{cab ? `Ver as medições de ${cab.obra_numero ?? obra}` : "Ver as medições da obra"}</Link>
           </div>
         </div></div>
       </div>
@@ -396,21 +416,15 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       + `Justificativa: “${lib.justificativa ?? ""}”` }] } : m;
   const eventos = eventosDaMedicao(comLiberacao, espelhos, protocolos.dados?.protocolos ?? []);
 
-  // Mais acoes: so' as excecoes (prototipo, itensMenu). O boletim mora no passo Analise do orgao; so' a obra sem esse
-  // passo (ou com ele fechado pela revisao pendente) o acha aqui, com o aceite da diferenca.
+  // Mais acoes: so' as excecoes (prototipo, itensMenu); o boletim, so' na obra sem o passo dele (`boletimNoMenu`)
   const preso = (envios.envios ?? []).filter(e => e.protocolo_id !== null && !!e.envio_reservado_em);
   const comBoletim = (m.boletins ?? []).some(b => b.tem_arquivo);
-  const boletimNaEtapa = passoBoletim || (podeEditar && m.estado === "planilha_enviada" && temPassosPlanilha && atual === 2);
-  // a prevista da obra com o passo 1 comeca pela Nova medicao ("Iniciar esta medicao"): o boletim nao se oferece antes dela
-  const podeBoletim = podeEditar && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada"
-    && !(temPassosPlanilha && m.estado === "prevista");
-  const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
   // #925: o Pagamento e' so' leitura; o recebimento a' mao (so' do admin, docs/adr/0006) e' excecao e vem para ca'
   const recebiveis = admin && atual >= 6
     ? grupo.filter(x => (PROXIMOS[x.estado] ?? []).includes("recebida") || x.recebe_sem_protocolo) : [];
   const itensMenu = itensMaisAcoes({
     m, grupo, podeEditar, admin, recebiveis,
-    boletim: podeBoletim && !boletimNaEtapa && semPasso2 ? (comBoletim ? "novo" : "primeiro") : null,
+    boletim: boletimNoMenu ? (comBoletim ? "novo" : "primeiro") : null,
     aceitarDiferenca: semPasso2 && precisaAceite(m),
     envioRetido: preso.length > 0,
   }, id => {
@@ -465,7 +479,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (n === 2) {
       if (passoBoletim) {
         return <>{planilhaMtpar}<PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar}
-          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} aoMudar={recarregar} /></>;
+          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoMudar={recarregar} /></>;
       }
       return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} atual={nomeAtual}
         aoIrAtual={irAtual} focarBoletim={focarBoletim} comSiga={processosSiga !== null} aoMudar={recarregar}

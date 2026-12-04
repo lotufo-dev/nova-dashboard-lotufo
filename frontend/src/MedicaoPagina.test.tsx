@@ -374,6 +374,25 @@ describe("Página da medição: a fila de origem", () => {
     expect(within(daMedicao).getByRole("link", { name: "Próxima: 082/2025 · Hospital · 3ª medição" })).toBeTruthy();
   });
 
+  it("depois de um ato a fila é lida de novo: a posição e as setas seguem a medição que mudou de grupo", async () => {
+    let lista: unknown = LISTA_MEDICOES;
+    const foraDeOrdem = { tipo: "medicao_fora_de_ordem", nivel: "atencao", publico: ["operacao"], contrato_id: 1, obra: "Hospital",
+      dias: null, valor_centavos: null, mensagem: "23ª Medição: o período se sobrepõe ao da 22ª medição, que vai até 05/09/2026",
+      destino: { tela: "contrato", id: 1, aba: "medicoes" }, data: null, sentido: null, medicao_id: 5 };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_gerada" }],
+      "/api/medicoes/5": detalhePlanilha("planilha_gerada"), "/api/inicio": { avisos: [foraDeOrdem] } });
+    trocar("/api/medicoes/lista", () => lista);
+    pagina();
+    await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 2 de 3" });
+    lista = { ...LISTA_MEDICOES, grupos: [
+      { com_quem: "lotufo", linhas: [linha(1, 5, "23ª medição e reajuste", [5, 6]), linha(1, 4, "22ª medição")] },
+      { com_quem: "orgao", linhas: [linha(2, 9, "3ª medição")] }] };
+    const caixa = (await screen.findByRole("link", { name: "Corrigir o período" })).closest(".k-aviso") as HTMLElement;
+    fireEvent.click(within(caixa).getByRole("button", { name: "Confirmar período" }));
+    const fila = await screen.findByRole("group", { name: "Fila de origem: Medições › Fila, 1 de 3" });
+    expect(within(fila).getByRole("link", { name: "Próxima: 082/2025 · Hospital · 22ª medição" })).toBeTruthy();
+  });
+
   it("fora da lista, ou com a leitura dela falhando, não há fila", async () => {
     responder({ "/api/medicoes/lista": { ...LISTA_MEDICOES, grupos: [LISTA_MEDICOES.grupos[0]] } });
     pagina();
@@ -1220,6 +1239,39 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     await waitFor(() => expect(document.getElementById("form-boletim")!.contains(document.activeElement)).toBe(true));
   });
 
+  it("#boletim com o boletim já recebido abre o “Boletim novo” com o foco; na obra sem o passo 2, a janela do Mais ações", async () => {
+    irPara("boletim");
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido", {
+      atestado_em: "2026-11-10", valor_atestado_centavos: 1234567,
+      boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1234567, atestado_em: "2026-11-10" }] }),
+      "/api/medicoes/5": detalhePlanilha("boletim_recebido") });
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    expect(within(corpo).getByRole("region", { name: "Boletim novo" })).toBeTruthy();
+    await waitFor(() => expect(document.getElementById("form-boletim")!.contains(document.activeElement)).toBe(true));
+    cleanup();
+    irPara("boletim");
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "planilha_enviada", com_envio_planilha: false }] });
+    pagina();
+    expect(await screen.findByRole("dialog", { name: "Registrar boletim" })).toBeTruthy();
+    // fechada, a ancora nao a reabre
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Registrar boletim" })).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrar boletim" })).toBeNull());
+  });
+
+  it("a medição que não existe nesta obra: com o cabeçalho, o nome da obra; sem ele, “esta obra” (nunca “Obra”)", async () => {
+    responder({ "/api/contratos/1/medicoes": [] });
+    pagina();
+    expect(await screen.findByText(/não pertence a Hospital\./)).toBeTruthy();
+    cleanup();
+    responder({ "/api/contratos/1/medicoes": [] });
+    trocar("/api/contratos/1/cabecalho", () => { throw new Error("falhou"); });
+    pagina();
+    expect(await screen.findByText(/não pertence a esta obra\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ver as medições da obra" }).getAttribute("href")).toBe("/obras/1/medicoes");
+    expect(screen.queryByText(/não pertence a Obra/)).toBeNull();
+  });
+
   it("a linha do tempo mostra Planilha/carta, Boletim (pedido, aprovado, diferença e o PDF) e Assinatura", async () => {
     responder({ "/api/contratos/1/medicoes": [COM_BOLETIM] });
     pagina();
@@ -1496,6 +1548,23 @@ describe("MT-PAR: o passo do boletim antes do espelho (issue #753)", () => {
     expect(corpo.textContent).toContain("123.456,79");
     expect(within(corpo).getByRole("link", { name: "Abrir o PDF" }).getAttribute("href")).toBe("/api/medicoes/5/boletins/9");
     expect(within(corpo).getByRole("button", { name: "Registrar boletim novo" })).toBeTruthy();
+  });
+
+  it("#boletim passa o foco ao formulário do passo do boletim; com o boletim já anexado, abre o boletim novo", async () => {
+    irPara("boletim");
+    responder({ "/api/contratos/1/medicoes": [MT] });
+    pagina();
+    const cartao = within(await painel("Análise do órgão")).getByRole("region", { name: "Boletim" });
+    await waitFor(() => expect(cartao.closest("form")!.contains(document.activeElement)).toBe(true));
+    cleanup();
+    irPara("boletim");
+    responder({ "/api/contratos/1/medicoes": [{ ...MT, estado: "boletim_recebido", valor_atestado_centavos: 12345679,
+      atestado_em: "2026-10-01", boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 12345679, atestado_em: "2026-10-01" }] }] });
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    expect(within(corpo).queryByRole("button", { name: "Registrar boletim novo" })).toBeNull();
+    await waitFor(() => expect(within(corpo).getByRole("region", { name: "Boletim" }).closest("form")!
+      .contains(document.activeElement)).toBe(true));
   });
 
   it("a medição que seguiu sem o boletim avisa, com o link para o passo; com o passo aberto, o aviso sai", async () => {

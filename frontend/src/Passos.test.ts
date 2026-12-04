@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frasePrazo, processoDa } from "./PassoAnalise";
+import { processoDa } from "./PassoAnalise";
 import { diaMes, passoDe, PASSOS, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import type { ProcessoSiga } from "./siga";
 
@@ -48,13 +48,6 @@ describe("textos do passo 2", () => {
     expect(diaMes("2026-11-05")).toBe("05/11");
     expect(diaMes("2026-11-06T02:30:00Z")).toBe("05/11");      // 22h30 do dia 5 em Cuiabá
     expect(diaMes(null)).toBeNull();
-  });
-
-  it("com o órgão há N dias úteis", () => {
-    expect(frasePrazo(0)).toBe("Com o órgão há menos de 1 dia útil");
-    expect(frasePrazo(1)).toBe("Com o órgão há 1 dia útil");
-    expect(frasePrazo(4)).toBe("Com o órgão há 4 dias úteis");
-    expect(frasePrazo(null)).toBe("Com o órgão");
   });
 
   it("o processo do SIGA: o ligado à medição (o do nº, se houver), senão o do nº", () => {

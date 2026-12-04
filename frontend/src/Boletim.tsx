@@ -564,16 +564,22 @@ const nomeMetade = (x: Medicao) => tituloMedicao(x).replace(/Medição/g, "medi�
  *  metade da pagina (a medicao e, no par, o reajuste, que tem o PDF proprio): o boletim anexado, com o aprovado, a data,
  *  a diferenca e o PDF, ou o formulario para soltar o boletim assinado (um aberto por vez). O passo nao trava: sem
  *  boletim a medicao segue. A recusa aparece dentro do cartao; gravado, a pagina rele (`aoMudar`). */
-export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, aoMudar }: {
+export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, focar, aoMudar }: {
   ms: Medicao[]; podeEditar: boolean;
   /** o passo ja' foi feito (aberto depois): "Feito em" no alto */
   feito?: boolean; atual?: string | null; aoIrAtual?: () => void;
+  /** o endereco veio com #boletim: abre o formulario (o da metade sem boletim, senao o boletim novo) com o foco nele */
+  focar?: boolean;
   /** depois de gravar: a pagina le de novo (a confirmacao ja' saiu na mensagem flutuante) */
   aoMudar: () => void;
 }) {
   const pode = (x: Medicao) => podeEditar && !EXCECOES.includes(x.estado);
   // o formulario ja' abre na primeira metade sem boletim; um de cada vez
-  const [aberta, setAberta] = useState<number | null>(() => (feito ? null : ms.find(x => pode(x) && !boletimVigente(x))?.id ?? null));
+  const [aberta, setAberta] = useState<number | null>(() => {
+    const semBoletim = ms.find(x => pode(x) && !boletimVigente(x))?.id ?? null;
+    if (focar) return semBoletim ?? ms.find(pode)?.id ?? null;
+    return feito ? null : semBoletim;
+  });
   const [ancoras, setAncoras] = useState(false);
   const [aceitando, setAceitando] = useState<Medicao | null>(null);
   const local = useAgirLocal();
@@ -593,7 +599,7 @@ export function PassoBoletim({ ms, podeEditar, feito, atual, aoIrAtual, aoMudar 
         if (aberta === x.id && pode(x)) {
           return (
             <CaixaBoletim key={x.id} m={x} agir={local.agir} salvando={local.ocupado} erro={local.erro} titulo={nome} h="h4" lado={selo}
-              aoCancelar={b ? () => setAberta(null) : undefined} aoConcluir={() => { setAberta(null); aoMudar(); }} />
+              focar={focar} aoCancelar={b ? () => setAberta(null) : undefined} aoConcluir={() => { setAberta(null); aoMudar(); }} />
           );
         }
         return (

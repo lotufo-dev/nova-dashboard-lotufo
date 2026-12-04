@@ -28,13 +28,6 @@ import { fmtDataPura, fmtHora } from "./tempo";
 // "Preparar PDF para assinatura" (as ancoras do DocuSign, em toda obra). Feito (aberto depois): "Feito em", o boletim
 // registrado, a diferenca e o processo em leitura. Diretoria: tudo em leitura, sem formulario.
 
-/** "Com o órgão há N dias úteis" (o servidor conta: o dia do envio entra, hoje nao). */
-export function frasePrazo(dias: number | null | undefined): string {
-  if (dias === null || dias === undefined) return "Com o órgão";
-  if (dias < 1) return "Com o órgão há menos de 1 dia útil";
-  return dias === 1 ? "Com o órgão há 1 dia útil" : `Com o órgão há ${dias} dias úteis`;
-}
-
 /** O processo do SIGA desta medicao: o ligado a ela (o do nº da planilha, se houver), senao o avulso (sem medicao)
  *  com o mesmo nº. O ligado a outra medicao nunca aparece aqui. */
 export function processoDa(processos: ProcessoSiga[], medicaoId: number, numero: string | null): ProcessoSiga | null {
@@ -321,6 +314,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
   const janelaAceite = aceitando && (
     <JanelaAceiteDiferenca m={m} salvando={aceite.ocupado} agir={aceite.agir} erro={aceite.erro} aoFechar={() => setAceitando(false)} />
   );
+  // #boletim com o boletim ja' recebido (o passo feito): abre ja' o "Registrar boletim novo", com o foco nele
+  useEffect(() => { if (focarBoletim && ehFeito && edita) setNovo(true); }, [focarBoletim, ehFeito, edita]);
 
   if (ehFeito) {
     const b = boletimVigente(m);
