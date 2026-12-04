@@ -1,47 +1,31 @@
-"""Pagina Em aberto (issue #816, etapa 5 da reestrutura #805; decisao do dono de 18/11/2026; ate' 19/11/2026 ela se
-chamava "A receber", e o endereco `/a-receber` e a rota `/api/a-receber` ficaram): o em aberto do Fechamento
-nota a nota, agrupado por contratante e, dentro dele, pela data do protocolo, a mais antiga primeiro. So' leitura.
+"""O Em aberto do Financeiro (a aba Em aberto da pagina Financeiro; issue #816, refeita no kit em 04/12/2026; o
+endereco `/api/a-receber` ficou do tempo em que a pagina se chamava "A receber"): o em aberto nota a nota, agrupado por
+contratante e, dentro dele, pela data do protocolo, a mais antiga primeiro. So' leitura.
 
-Pergunta da tela: "o que esta' protocolado e ainda nao entrou, e ha' quanto tempo". A conta NAO e' nova: as linhas sao
-as do em aberto do Fechamento (`fechamento._em_aberto_da_medicao`, sobre as mesmas linhas de medicao,
-`fechamento._linhas_das_medicoes`), entao o total desta pagina e' o em aberto do Fechamento de 2025 e 2026 somados, e o
-subtotal de cada contratante e' o `em_aberto_centavos` dele na aba "Por contratante" do Fechamento, somado nos anos.
-As tres partes de sempre: (a) nota protocolada nao paga (a paga em parte, pelo que falta nos titulos), (a') repasse
-sem baixa (o orgao ja' pagou o consorcio; quem deve e' o consorcio) e (b) medicao protocolada sem nota ligada. A nota de
-consorcio partilhada entre medicoes, a nota da empresa ao consorcio e a fatura do consorcio da mesma medicao ja' entram
-uma vez so' na linha da medicao, como no Fechamento.
+Pergunta da tela: "o que foi cobrado e ainda nao entrou, e ha' quanto tempo esta' parado". A conta NAO e' desta pagina:
+e' a de `fechamento.em_aberto` (docs/adr/0022, "Em aberto numa conta so'"), a mesma do Fechamento ao centavo. Daqui sai
+so' o arranjo da tela, pronto:
 
-Duas definicoes de dinheiro a receber, de proposito (docs/adr/0006): esta pagina e' a casa do "em aberto" do Fechamento,
-pelo valor bruto da nota e pela competencia; o "a receber" do Inicio e da lista de Obras (`diretoria.a_receber_na_cota`)
-soma tambem as cobrancas do RM que nenhuma medicao em aberto representa, pelo que falta nos titulos. Por isso a pagina
-se chama "Em aberto", o rotulo do Fechamento (decisao do dono de 19/11/2026: o nome do outro numero saiu da pagina, e
-com ele a frase que explicava a diferenca); o numero "a receber" da Inicio e de Obras nao muda de nome nem de conta.
-
-A' parte, fora do total, como no Fechamento: a nota de cobranca em aberto no RM sem medicao ligada
-(`fechamento._notas_sem_medicao`, sem competencia) e o em aberto de competencia anterior a 2025 (o "a receber antigo",
-`fechamento.ANOS`). Os dois descem ao contratante da obra, para o recorte por contratante; a lista inteira das notas
-sem medicao vai tambem no alto, na ordem do Fechamento (a emissao, a mais antiga primeiro). A nota sem medicao que
-esta' ligada a medicao ainda nao enviada ao orgao (prevista ou com a planilha/carta so' gerada: o vinculo existe, mas a
-medicao ainda nao mede, `medicoes.ESTADOS_NO_MEDIDO`) leva `ligada_a_medicao_nao_enviada` (decisao do dono de
-19/11/2026: rotulo proprio). E' so' a marca: a lista, o valor e o subtotal sao os do Fechamento.
-
-O que a tela mostra nasce aqui, pronto:
-- por contratante (`contratantes`): a chave da pagina dele em Obras (`fechamento._contratantes`, a mesma de
-  `/obras/contratante/<chave>`, que e' o valor de `?contratante=`), o prazo de pagamento do orgao (docs/adr/0007,
-  `diretoria.prazos_do_orgao`; nulo = sem previsao), quantas linhas, o subtotal, o subtotal de cada ano, quantas
-  linhas passaram da data esperada e o que fica a' parte. Entram os contratantes com alguma linha (no total ou a'
-  parte) e os de contrato ativo ou suspenso sem nada em aberto, com zero, para a opcao continuar na fileira do filtro.
-  O contratante e' o par (nome, chave), como na aba "Por contratante" do Fechamento (`diretoria.linha_do_contratante`,
-  issue #864). A ordem: o maior em aberto primeiro, empate pelo nome e depois pela chave;
-- por linha: o tempo parado (`parada`) desde o protocolo (sem protocolo, na obra sem o passo "Envio da nota", desde a
-  emissao da nota), pela regra do passo Pagamento da fila de Medicoes (`fila_medicoes._parada`): critico so' depois da
-  data esperada do recebimento (`diretoria.esperada`: o primeiro protocolo + o prazo do orgao, o mesmo "Atrasado" do
-  Inicio); antes dela, ou sem prazo do orgao, em andamento; o protocolo de hoje e' feito. `esperada` e' a data
-  prevista, so' quando o prazo do orgao e' conhecido. Conta do PRIMEIRO protocolo, o mesmo da data na linha e da data
-  esperada, com a data esperada de cada medicao, como a fila de Medicoes e o Resumo das medicoes (issue #914: a
-  mesma medicao, os mesmos dias e a mesma situacao nas telas). Na medicao reapresentada o `parada` leva a revisao
-  (`medicoes.revisoes_do_protocolo`), como na fila. No repasse sem baixa o orgao ja' pagou: nao ha' tempo parado com o
-  orgao, e a linha leva a data do recebimento (`orgao_pagou_em`, nula quando a medicao foi recebida sem data).
+- o total (`em_aberto_centavos`, `por_ano`, `quantidade`) e, por contratante (`contratantes`), o subtotal, o de cada ano,
+  as linhas e o que fica a' parte (`a_parte`). O contratante e' o par (nome, chave) de `fechamento._contratantes` (a
+  chave e' a da pagina dele em Obras e o valor de `?contratante=`). Entram os contratantes com alguma linha (no total
+  ou a' parte) e os de contrato ativo ou suspenso sem nada em aberto, com zero, para a opcao continuar na fileira do
+  filtro. A ordem: o grupo com chave antes do sem chave (o contrato sem orgao no cadastro vai no fim da lista); dentro
+  de cada um, o maior em aberto primeiro, empate pelo nome e depois pela chave.
+- por linha: o numero do processo (`processo`), o tempo parado (`parada`) desde o PRIMEIRO protocolo (sem protocolo, na
+  obra sem o passo "Envio da nota", desde a emissao da nota), pela regra do passo Pagamento da fila de Medicoes
+  (`fila_medicoes._parada`: nunca critico, a espera e' do orgao; decisao do dono de 03/12/2026, sem atraso nem prazo do
+  orgao em tela nenhuma), com a revisao da medicao reapresentada (`medicoes.revisoes_do_protocolo`). No repasse sem
+  baixa o orgao ja' pagou: a linha leva a data do recebimento (`orgao_pagou_em`) e nao tem tempo parado.
+- a' parte, fora do total (docs/adr/0006 e 0022): as notas de cobranca sem medicao ligada, uma a uma (a ligada a medicao
+  ainda nao enviada leva `ligada_a_medicao_nao_enviada`); as linhas de competencia anterior a 2025, uma a uma; e o que o
+  RM deixou de informar, somado, com o dia mais antigo e as linhas (`sem_atualizacao`, para o CSV). E o PAR SUGERIDO (`pares`): na obra com
+  exatamente uma nota sem medicao (que nao esteja ligada a medicao nao enviada) e exatamente uma medicao protocolada sem
+  nota, a sugestao de que as duas sao a mesma cobranca. E' so' sugestao: nada se liga sozinho (docs/adr/0005); quem
+  confere anexa o PDF da nota na medicao.
+- `obra`: com `contrato_id`, tudo recortado para uma obra (o filtro por obra da tela); o contratante continua o dela.
+- `baixas_rm`: quando a sincronizacao do RM terminou bem pela ultima vez (`lidas_em`, hora local) e se isso passou do
+  limite do sino (`sino.RM_ATRASO`): com as baixas atrasadas, o Em aberto pode incluir nota ja' paga.
 
 Com o total a receber ainda nao liberado no cadastro (`diretoria._liberado`, a trava do Fechamento, do Inicio e da
 lista de Obras), nada do em aberto sai do servidor: nem valor, nem linha, nem contagem (a contagem de notas em aberto
@@ -49,7 +33,7 @@ deixaria deduzir quais foram pagas). Quem ve o Fechamento ve esta pagina (`ver_p
 """
 import datetime
 
-from app import db, diretoria, fechamento, fila_medicoes, medicoes, tempo
+from app import db, diretoria, fechamento, fila_medicoes, medicoes, nome_obra, sino, tempo
 
 # o contrato ainda em execucao: o contratante dele fica na fileira do filtro mesmo sem nada em aberto
 ESTADOS_NA_FILEIRA = ("ativo", "suspenso")
@@ -57,31 +41,81 @@ ESTADOS_NA_FILEIRA = ("ativo", "suspenso")
 ESTADOS_NAO_ENVIADA = ("prevista", "planilha_gerada")
 
 
-def a_receber(conn, hoje: datetime.date | None = None) -> dict:
+class ObraDesconhecida(LookupError):
+    pass
+
+
+def a_receber(conn, hoje: datetime.date | None = None, contrato_id: int | None = None,
+              agora: datetime.datetime | None = None) -> dict:
     with db.leitura(conn):
-        return _a_receber(conn, hoje or tempo.hoje_local())
+        return _a_receber(conn, hoje or tempo.hoje_local(), contrato_id, agora or tempo.agora_utc())
 
 
 def _dia(iso: str | None) -> datetime.date | None:
     return datetime.date.fromisoformat(iso[:10]) if iso else None
 
 
+def baixas_do_rm(conn, agora: datetime.datetime) -> dict:
+    """Quando as baixas do RM foram lidas pela ultima vez (a ultima sincronizacao bem-sucedida, em hora local, ISO) e se
+    passou do limite do sino (`sino.RM_ATRASO`). Sem sincronizacao boa nenhuma: `lidas_em` nulo e nao atrasadas (o
+    servidor sem RM nao tem baixa nenhuma para estar atrasada)."""
+    boa = sino._instante(conn.execute("SELECT MAX(terminado_em) FROM rm_sincronizacoes WHERE estado='success'").fetchone()[0])
+    if boa is None:
+        return {"lidas_em": None, "atrasadas": False}
+    agora = agora if agora.tzinfo else agora.replace(tzinfo=datetime.timezone.utc)
+    return {"lidas_em": tempo.para_local(boa).replace(tzinfo=None).isoformat(timespec="minutes"),
+            "atrasadas": agora - boa > sino.RM_ATRASO}
+
+
+def processos(conn) -> dict[int, dict]:
+    """Medicao -> o numero que identifica a cobranca no orgao, para a linha do Em aberto: o processo do protocolo da nota
+    (o mais novo que tem numero), senao o processo da planilha/carta, senao o do SIGA ligado a' medicao, senao o oficio
+    do protocolo da nota. `tipo` e' "processo" ou "oficio". O protocolo desfeito (docs/adr/0006) nao conta."""
+    out: dict[int, dict] = {}
+
+    def por(sql: str, tipo: str) -> None:
+        for r in conn.execute(sql):
+            if r[0] not in out and (r[1] or "").strip():
+                out[r[0]] = {"tipo": tipo, "numero": r[1].strip()}
+
+    por("SELECT medicao_id, numero_processo FROM medicao_protocolos WHERE etapa='nota' AND desfeita_em IS NULL "
+        "ORDER BY data DESC, id DESC", "processo")
+    por("SELECT medicao_id, numero_processo FROM medicao_protocolos WHERE etapa='planilha' ORDER BY id DESC", "processo")
+    por("SELECT medicao_id, numero FROM siga_processos WHERE medicao_id IS NOT NULL ORDER BY id DESC", "processo")
+    por("SELECT medicao_id, numero_oficio FROM medicao_protocolos WHERE etapa='nota' AND desfeita_em IS NULL "
+        "ORDER BY data DESC, id DESC", "oficio")
+    return out
+
+
+def _a_parte_vazia() -> dict:
+    return {"notas_sem_medicao": [], "notas_sem_medicao_centavos": 0, "anteriores": [], "anteriores_centavos": 0,
+            "sem_atualizacao": None, "pares": []}
+
+
 def _grupo(nome: str, chave: str | None) -> dict:
-    return {"contratante": nome, "chave": chave, "prazo_orgao_dias": None, "quantidade": 0, "em_aberto_centavos": 0,
-            "por_ano": dict.fromkeys(fechamento.ANOS, 0), "alem_do_prazo": 0, "linhas": [],
-            "notas_sem_medicao": [], "notas_sem_medicao_centavos": 0, "anteriores": {"quantidade": 0, "valor_centavos": 0}}
+    return {"contratante": nome, "chave": chave, "quantidade": 0, "em_aberto_centavos": 0,
+            "por_ano": dict.fromkeys(fechamento.ANOS, 0), "linhas": [], "a_parte": _a_parte_vazia()}
 
 
-def _linha(e: dict, m: dict, hoje: datetime.date, prazos: dict[str, int], revisoes: dict[int, dict]) -> dict:
-    """Uma linha do em aberto (`fechamento._em_aberto_da_medicao`) com o tempo parado dela; `m` e' a medicao em
-    `diretoria._medicoes` (o primeiro protocolo, o recebimento e o orgao, de onde sai o prazo); `revisoes`, o de
-    `medicoes.revisoes_do_protocolo`."""
+def _somar_sem_atualizacao(a_parte: dict, e: dict) -> None:
+    s = a_parte["sem_atualizacao"] or {"desde": e["sem_atualizacao_desde"], "valor_centavos": 0, "quantidade": 0,
+                                       "linhas": []}
+    s["desde"] = min(s["desde"], e["sem_atualizacao_desde"])
+    s["valor_centavos"] += e["valor_centavos"]
+    s["quantidade"] += 1
+    s["linhas"].append(e)
+    a_parte["sem_atualizacao"] = s
+
+
+def _linha(e: dict, m: dict, hoje: datetime.date, revisoes: dict[int, dict], procs: dict[int, dict]) -> dict:
+    """Uma linha do em aberto (`fechamento.em_aberto`) com o processo e o tempo parado dela; `m` e' a medicao em
+    `diretoria._medicoes` (o recebimento)."""
+    base = {**e, "processo": procs.get(e["medicao_id"])}
     if e["tipo_aberto"] == "repasse":
-        return {**e, "parada": None, "orgao_pagou_em": (m["recebida_em"] or "")[:10] or None}
+        return {**base, "parada": None, "orgao_pagou_em": (m["recebida_em"] or "")[:10] or None}
     parada = fila_medicoes._parada(_dia(e["protocolo_em"] or e["emitida_em"]), hoje, fila_medicoes.PASSO_PAGAMENTO,
-                                   diretoria.esperada(m, prazos), prazos.get(diretoria._contratante(m)),
-                                   revisoes.get(m["id"]))
-    return {**e, "parada": parada, "orgao_pagou_em": None}
+                                   revisoes.get(e["medicao_id"]))
+    return {**base, "parada": parada, "orgao_pagou_em": None}
 
 
 def _ligadas_a_medicao_nao_enviada(conn, nota_ids: list[int]) -> set[int]:
@@ -96,71 +130,97 @@ def _ligadas_a_medicao_nao_enviada(conn, nota_ids: list[int]) -> set[int]:
         f"AND a.nota_id IN ({marcas}) AND m.estado IN ({estados})", (*nota_ids, *ESTADOS_NAO_ENVIADA))}
 
 
-def _a_receber(conn, hoje: datetime.date) -> dict:
+def pares_sugeridos(linhas: list[dict], soltas: list[dict]) -> list[dict]:
+    """O par nota sem medicao x medicao sem nota (so' sugestao, docs/adr/0005): na obra com exatamente uma nota sem
+    medicao que nao esteja ligada a medicao nao enviada (`soltas`) e exatamente uma linha de medicao protocolada sem
+    nota (`linhas`, as do total), as duas. Em qualquer outro caso nao ha' o que sugerir sem adivinhar."""
+    notas: dict[int, list[dict]] = {}
+    for n in soltas:
+        if not n.get("ligada_a_medicao_nao_enviada"):
+            notas.setdefault(n["contrato_id"], []).append(n)
+    sem_nota: dict[int, list[dict]] = {}
+    for e in linhas:
+        if e["tipo_aberto"] == "sem_nota":
+            sem_nota.setdefault(e["contrato_id"], []).append(e)
+    out = []
+    for cid, ns in notas.items():
+        es = sem_nota.get(cid, [])
+        if len(ns) == 1 and len(es) == 1:
+            n, e = ns[0], es[0]
+            out.append({"nota_id": n["nota_id"], "nota_numero": n["numero"], "contrato_id": cid, **nome_obra.repassar(e),
+                        "medicao_id": e["medicao_id"], "medicao_numero": e["medicao_numero"], "tipo": e["tipo"],
+                        "competencia": e["competencia"]})
+    return sorted(out, key=lambda p: (p["obra"], p["nota_numero"]))
+
+
+def _obra(conn, contrato_id: int) -> dict:
+    r = conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c WHERE c.id=?", (contrato_id,)).fetchone()
+    if r is None:
+        raise ObraDesconhecida(contrato_id)
+    return {"contrato_id": r["id"], **nome_obra.campos(r)}
+
+
+def _a_receber(conn, hoje: datetime.date, contrato_id: int | None, agora: datetime.datetime) -> dict:
     anos = list(fechamento.ANOS)
+    obra = _obra(conn, contrato_id) if contrato_id is not None else None
+    cabeca = {"anos": anos, "hoje": hoje.isoformat(), "baixas_rm": baixas_do_rm(conn, agora), "obra": obra}
     if not diretoria._liberado(conn):
-        return {"anos": anos, "total_a_receber_liberado": False}
+        return {**cabeca, "total_a_receber_liberado": False}
     contratante_de = fechamento._contratantes(conn)
-    das_medicoes = diretoria._medicoes(conn)
-    de = {m["id"]: m for m in das_medicoes}
-    prazos = diretoria.prazos_do_orgao(das_medicoes, hoje)
+    de = {m["id"]: m for m in diretoria._medicoes(conn)}
     revisoes = medicoes.revisoes_do_protocolo(conn)
+    procs = processos(conn)
+    partes = fechamento.em_aberto(conn, contrato_id)
     # issue #864: o grupo e' o par (nome, chave), a linha do contratante na aba "Por contratante" do Fechamento
-    # (`diretoria.linha_do_contratante`), nao o nome: o contrato sem orgao no cadastro cujo texto e' igual a' sigla de
-    # um contratante fica no grupo dele, sem chave, e o subtotal de cada grupo e' o da linha do mesmo par no Fechamento
     grupos: dict[tuple[str, str | None], dict] = {}
 
-    def grupo_de(contrato_id: int) -> dict:
-        nome, chave = contratante_de[contrato_id]
+    def grupo_de(cid: int) -> dict:
+        nome, chave = contratante_de[cid]
         return grupos.setdefault((nome, chave), _grupo(nome, chave))
 
-    for x in fechamento._linhas_das_medicoes(conn):
-        ano = x["competencia"][:4]
-        abertas = fechamento._em_aberto_da_medicao(x, x["_emitida_em"])
-        if not abertas:
-            continue
-        g = grupo_de(x["contrato_id"])
-        if ano < anos[0]:                    # o a receber antigo: a' parte, contado como no Fechamento
-            g["anteriores"]["quantidade"] += len(abertas)
-            g["anteriores"]["valor_centavos"] += sum(e["valor_centavos"] for e in abertas)
-            continue
-        if ano not in anos:                  # competencia que a pagina Fechamento nao conta: fora daqui tambem
-            continue
-        m = de[x["medicao_id"]]
-        if g["prazo_orgao_dias"] is None:
-            g["prazo_orgao_dias"] = prazos.get(diretoria._contratante(m))
-        for e in abertas:
-            linha = _linha(e, m, hoje, prazos, revisoes)
-            g["linhas"].append(linha)
-            g["quantidade"] += 1
-            g["em_aberto_centavos"] += e["valor_centavos"]
-            g["por_ano"][ano] += e["valor_centavos"]
-            g["alem_do_prazo"] += bool(linha["parada"] and linha["parada"]["alem_do_prazo"])
-    soltas = fechamento._notas_sem_medicao(conn)
-    previstas = _ligadas_a_medicao_nao_enviada(conn, [n["nota_id"] for n in soltas["em_aberto"]])
-    soltas["em_aberto"] = [{**n, "ligada_a_medicao_nao_enviada": n["nota_id"] in previstas} for n in soltas["em_aberto"]]
-    for n in soltas["em_aberto"]:
-        g = grupo_de(n["contrato_id"])
-        g["notas_sem_medicao"].append(n)
-        g["notas_sem_medicao_centavos"] += n["valor_centavos"]
-    for contrato_id, o in medicoes._obras_com_contratante(conn).items():
-        if o["estado"] in ESTADOS_NA_FILEIRA:
-            grupo_de(contrato_id)
-    for g in grupos.values():
-        g["linhas"].sort(key=fechamento.ordem_do_em_aberto)
-        # o contratante sem linha no total tambem tem prazo (o da pagina dele em Obras). O prazo e' pelo nome de
-        # `diretoria._contratante`, que chama de `SEM_ORGAO` o contrato sem orgao no cadastro: o grupo sem chave nao
-        # pega o prazo do contratante de verdade so' porque o texto do contrato e' igual a' sigla dele (issue #864)
-        if g["prazo_orgao_dias"] is None:
-            g["prazo_orgao_dias"] = prazos.get(g["contratante"] if g["chave"] is not None else diretoria.SEM_ORGAO)
-    lista = sorted(grupos.values(), key=lambda g: (-g["em_aberto_centavos"],
+    for e in partes["total"]:
+        g = grupo_de(e["contrato_id"])
+        g["linhas"].append(_linha(e, de[e["medicao_id"]], hoje, revisoes, procs))
+        g["quantidade"] += 1
+        g["em_aberto_centavos"] += e["valor_centavos"]
+        g["por_ano"][e["competencia"][:4]] += e["valor_centavos"]
+    for e in partes["anteriores"]:
+        ap = grupo_de(e["contrato_id"])["a_parte"]
+        ap["anteriores"].append({**e, "processo": procs.get(e["medicao_id"])})
+        ap["anteriores_centavos"] += e["valor_centavos"]
+    for e in partes["sem_atualizacao"]:
+        _somar_sem_atualizacao(grupo_de(e["contrato_id"])["a_parte"], e)
+    previstas = _ligadas_a_medicao_nao_enviada(conn, [n["nota_id"] for n in partes["notas_sem_medicao"]])
+    soltas = [{**n, "ligada_a_medicao_nao_enviada": n["nota_id"] in previstas} for n in partes["notas_sem_medicao"]]
+    for n in soltas:
+        ap = grupo_de(n["contrato_id"])["a_parte"]
+        ap["notas_sem_medicao"].append(n)
+        ap["notas_sem_medicao_centavos"] += n["valor_centavos"]
+    pares = pares_sugeridos(partes["total"], soltas)
+    for p in pares:
+        grupo_de(p["contrato_id"])["a_parte"]["pares"].append(p)
+    if contrato_id is None:
+        for cid, o in medicoes._obras_com_contratante(conn).items():
+            if o["estado"] in ESTADOS_NA_FILEIRA:
+                grupo_de(cid)
+    elif contrato_id in contratante_de:
+        grupo_de(contrato_id)
+    lista = sorted(grupos.values(), key=lambda g: (g["chave"] is None, -g["em_aberto_centavos"],
                                                    *diretoria.ordem_do_contratante((g["contratante"], g["chave"]))))
-    return {"anos": anos, "total_a_receber_liberado": True,
+    a_parte = _a_parte_vazia()
+    for g in lista:
+        ap = g["a_parte"]
+        for k in ("notas_sem_medicao", "anteriores", "pares"):
+            a_parte[k].extend(ap[k])
+        a_parte["notas_sem_medicao_centavos"] += ap["notas_sem_medicao_centavos"]
+        a_parte["anteriores_centavos"] += ap["anteriores_centavos"]
+        for e in (ap["sem_atualizacao"] or {}).get("linhas", []):
+            _somar_sem_atualizacao(a_parte, e)
+    a_parte["notas_sem_medicao"].sort(key=lambda e: (e["emissao"] or "9999", e["obra"], e["numero"]))
+    a_parte["anteriores"].sort(key=fechamento.ordem_do_em_aberto)
+    a_parte["pares"].sort(key=lambda p: (p["obra"], p["nota_numero"]))
+    return {**cabeca, "total_a_receber_liberado": True,
             "em_aberto_centavos": sum(g["em_aberto_centavos"] for g in lista),
             "por_ano": {a: sum(g["por_ano"][a] for g in lista) for a in anos},
             "quantidade": sum(g["quantidade"] for g in lista),
-            "alem_do_prazo": sum(g["alem_do_prazo"] for g in lista),
-            "notas_sem_medicao": soltas["em_aberto"], "notas_sem_medicao_centavos": soltas["em_aberto_centavos"],
-            "anteriores": {"quantidade": sum(g["anteriores"]["quantidade"] for g in lista),
-                           "valor_centavos": sum(g["anteriores"]["valor_centavos"] for g in lista)},
-            "contratantes": lista}
+            "a_parte": a_parte, "contratantes": lista}

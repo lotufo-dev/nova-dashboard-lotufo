@@ -4,7 +4,7 @@ import pathlib
 
 import openpyxl
 
-from app import auth, cadastro_aplicar, db
+from app import auth, cadastro_aplicar, db, financeiro_csv
 
 MODELO = pathlib.Path(__file__).parents[2] / "cadastro-exemplo" / "modelos" / "qdop" / "qdop-modelo.xlsx"
 
@@ -41,7 +41,7 @@ def test_fechamento_so_leitura_e_401_sem_sessao(client, monkeypatch):
     c.close()
     _login(client, "dir2@l.com")
     r = client.get("/api/fechamento")
-    assert r.status_code == 200 and set(r.json()) == {"anos", "meses", "por_ano", "acumulado", "em_aberto",
+    assert r.status_code == 200 and set(r.json()) == {"anos", "competencia_atual", "meses", "por_ano", "acumulado", "em_aberto",
                                                       "em_aberto_anteriores", "notas_sem_medicao", "cobertura",
                                                       "notas_diferem", "pares_mistos", "total_a_receber_liberado",
                                                       "diferenca_critica_por_mil",       # #805: o limite da diferenca
@@ -67,17 +67,32 @@ def test_a_receber_para_quem_ve_o_fechamento_e_so_a_trava_sem_o_total_liberado(c
     for perfil in ("diretoria", "engenharia", "admin"):
         _login(client, f"{perfil}@l.com")
         r = client.get("/api/a-receber")
-        assert r.status_code == 200 and r.json() == {"anos": ["2025", "2026"], "total_a_receber_liberado": False}, perfil
+        assert r.status_code == 200 and r.json()["total_a_receber_liberado"] is False, perfil
+        assert set(r.json()) == {"anos", "hoje", "baixas_rm", "obra", "total_a_receber_liberado"}
+        assert client.get("/api/a-receber.csv").status_code == 403
         assert client.get("/api/fechamento").json()["total_a_receber_liberado"] is False
     c = db.get_conn()
     cadastro_aplicar.aplicar(c, 1, {"orgaos": [], "entidades": [], "contratos": [], "avisos": [],
                                     "geral": {"qdop": {"modelo_caminho": str(MODELO)}, "diretoria": {"total_a_receber_liberado": True}}})
     c.close()
     r = client.get("/api/a-receber").json()
-    assert set(r) == {"anos", "total_a_receber_liberado", "em_aberto_centavos", "por_ano", "quantidade", "alem_do_prazo",
-                      "notas_sem_medicao", "notas_sem_medicao_centavos", "anteriores", "contratantes"}
+    assert set(r) == {"anos", "hoje", "baixas_rm", "obra", "total_a_receber_liberado", "em_aberto_centavos", "por_ano",
+                      "quantidade", "a_parte", "contratantes"}
     assert (r["em_aberto_centavos"], r["quantidade"], r["contratantes"]) == (0, 0, [])
+    assert r["baixas_rm"] == {"lidas_em": None, "atrasadas": False} and r["obra"] is None
     assert client.post("/api/a-receber").status_code == 405
+    # o filtro por obra: obra que nao existe e' 404; o id fora do formato, 422
+    assert client.get("/api/a-receber?obra=999999").status_code == 404
+    assert client.get("/api/a-receber?obra=abc").status_code == 422
+    # os dois CSV, so' o cabecalho sem dado nenhum; a chave do contratante no nome do arquivo
+    x = client.get("/api/a-receber.csv?contratante=orgao-x")
+    assert x.status_code == 200 and x.headers["content-type"].startswith("text/csv")
+    assert 'filename="em-aberto-orgao-x-' in x.headers["content-disposition"]
+    assert x.content.decode("utf-8-sig").splitlines() == [";".join(financeiro_csv.CABECALHO_EM_ABERTO)]
+    assert client.get("/api/a-receber.csv?contratante=%3Dx").status_code == 422
+    f = client.get("/api/fechamento.csv?ano=2025")
+    assert f.status_code == 200 and 'filename="fechamento-2025.csv"' in f.headers["content-disposition"]
+    assert client.get("/api/fechamento.csv?ano=2019").status_code == 422
     monkeypatch.setitem(permissoes.PERFIS, "admin", frozenset())
     assert client.get("/api/a-receber").status_code == 403
 

@@ -17,6 +17,7 @@ paths:
   - "backend/app/inicio.py"
   - "backend/app/fechamento.py"
   - "backend/app/a_receber.py"
+  - "backend/app/financeiro_csv.py"
   - "frontend/src/Medic*.tsx"
   - "frontend/src/Notas*.tsx"
   - "frontend/src/Espelho.tsx"

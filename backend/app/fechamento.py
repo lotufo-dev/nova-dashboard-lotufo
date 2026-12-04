@@ -134,8 +134,11 @@ COMPARAVEIS = ("aprovado_com_pedido_centavos", "pedido_do_aprovado_centavos", "a
 # Decisao do dono de 10/11/2026: "ate' R$ 0,05 e' arredondamento do orgao". O aprovado que difere do pedido por ate'
 # cinco centavos, no valor cheio da medicao (o valor em que o orgao arredonda), conta como igual ao pedido.
 TOLERANCIA_DO_PEDIDO_CENTAVOS = 5
-SOMAS = NUMEROS + PARTES_DO_ABERTO + COMPARAVEIS
-ESCONDIDOS = ("recebido_centavos", "em_aberto_centavos") + PARTES_DO_ABERTO                               # pela trava
+# docs/adr/0022: o que falta na nota que o RM deixou de informar (`diretoria.sem_atualizacao_do_rm`) fica fora do em
+# aberto, a' parte; soma aqui, para protocolado - recebido continuar fechando com em aberto + sem atualizacao
+SEM_ATUALIZACAO = "sem_atualizacao_centavos"
+SOMAS = NUMEROS + PARTES_DO_ABERTO + COMPARAVEIS + (SEM_ATUALIZACAO,)
+ESCONDIDOS = ("recebido_centavos", "em_aberto_centavos", SEM_ATUALIZACAO) + PARTES_DO_ABERTO               # pela trava
 PAR = ("execucao", "reajuste")                           # os tipos que a fatura unica do consorcio cobre juntos
 
 
@@ -552,7 +555,11 @@ def aprovado_contra_o_pedido(estado: str, pedido: int | None, aprovado: int | No
     return n
 
 
-def _linha_medicao(conn, m: dict, notas: list[dict]) -> dict:
+def _linha_medicao(conn, m: dict, notas: list[dict], sem: dict[int, str] | None = None) -> dict:
+    """A linha de UMA medicao. `sem` e' o de `diretoria.sem_atualizacao_do_rm` (nota -> o dia em que o RM a informou
+    pela ultima vez): o que falta na nota que o RM deixou de informar nao entra no em aberto (docs/adr/0022), e sim em
+    `sem_atualizacao_centavos`; a nota leva `sem_atualizacao_desde`."""
+    sem = sem or {}
     cota = lambda v: contratos.cota(v, m["pct"]) or 0
     valor = m["aprovado"] if m["aprovado"] is not None else m["pedido"]
     aprovado = _aprovado(m)
@@ -574,13 +581,18 @@ def _linha_medicao(conn, m: dict, notas: list[dict]) -> dict:
             recebido, aberto = _recebimento(m, x, v)
             # (a'): o orgao ja' pagou o consorcio (medicao recebida) e a nota da empresa segue sem baixa do repasse
             repasse = x["pela_baixa"] and m["estado"] == "recebida" and aberto > 0
+            desde = sem.get(x["nota_id"]) if aberto > 0 else None
             n["protocolado_centavos"] += v
             n["recebido_centavos"] += recebido
-            n["em_aberto_repasse_centavos" if repasse else "em_aberto_notas_centavos"] += aberto
-            n["em_aberto_centavos"] += aberto
+            if desde:                                       # adr 0022: o RM deixou de informar a nota, a' parte
+                n[SEM_ATUALIZACAO] += aberto
+            else:
+                n["em_aberto_repasse_centavos" if repasse else "em_aberto_notas_centavos"] += aberto
+                n["em_aberto_centavos"] += aberto
             saida.append({"nota_id": x["nota_id"], "numero": _numero_nota(x["numero"]), "valor_centavos": v,
                           "recebido_centavos": recebido, "em_aberto_centavos": aberto,
-                          "recebida": aberto == 0, "paga_em_parte": 0 < aberto < v, "aguarda_repasse": repasse})
+                          "recebida": aberto == 0, "paga_em_parte": 0 < aberto < v, "aguarda_repasse": repasse,
+                          "sem_atualizacao_desde": desde})
     sem_nota = _em_cobranca(m) and not ligadas
     if sem_nota and valor is not None:                       # (b): protocolada sem nota ligada, pelo valor da medicao
         n["sem_nota_centavos"] = n["medido_centavos"]
@@ -592,6 +604,8 @@ def _linha_medicao(conn, m: dict, notas: list[dict]) -> dict:
             "acima_do_pedido_centavos": acima,
             # so' para a linha do em aberto (`_fechamento`): de onde a espera conta na medicao sem protocolo
             "_emitida_em": ((m["nota_emitida_em"] or "")[:10] or None) if m["sem_protocolo"] else None,
+            # so' para a situacao da linha (`_situacao_da_medicao`): o estado da medicao nao sai na resposta
+            "_cobrada": _cobrada(m),
             "notas_fora_da_conta": saida_fora, "sem_nota": sem_nota,
             # cobertura do vinculo: o aprovado das medicoes que ja' deveriam ter nota, e se alguma que conta esta' ligada
             "_base_cobertura": n["aprovado_centavos"] if m["estado"] in ESTADOS_COM_NOTA else 0,
@@ -602,12 +616,14 @@ def _linha_medicao(conn, m: dict, notas: list[dict]) -> dict:
             "_conta_por": _conta_por(m, ligadas)}
 
 
-def _notas_sem_medicao(conn) -> dict:
+def _notas_sem_medicao(conn, sem: dict[int, str] | None = None) -> dict:
     """Notas de cobranca ativas sem vinculo com medicao enviada, na obra pelo centro de custo
     (`diretoria._notas_do_rm`), na cota. Em aberto no RM (`_no_rm`): uma linha por nota, com a data da emissao, de
     qualquer ano (e' cobranca que ainda nao entrou), pelo valor bruto; a paga em parte, pelo que falta nos titulos,
     limitado ao valor da nota, e marcada. Paga: so' contada, das emitidas em 2025 e 2026, pelo bruto. Nenhuma das
-    duas tem competencia, entao ficam fora dos meses e dos totais, e nao dependem do ano escolhido na tela."""
+    duas tem competencia, entao ficam fora dos meses e dos totais, e nao dependem do ano escolhido na tela. A nota que o
+    RM deixou de informar (`sem`, de `diretoria.sem_atualizacao_do_rm`) leva `sem_atualizacao_desde` (docs/adr/0022)."""
+    sem = sem or {}
     abertas, pagas = [], {"quantidade": 0, "valor_centavos": 0}
     for n, c, tem_medicao in diretoria._notas_do_rm(conn):
         if tem_medicao or n["situacao"] != "ativa":
@@ -623,7 +639,7 @@ def _notas_sem_medicao(conn) -> dict:
         numero = conn.execute("SELECT numero FROM notas_fiscais WHERE id=?", (n["id"],)).fetchone()[0]
         abertas.append({"nota_id": n["id"], "numero": _numero_nota(numero), "contrato_id": c["id"],
                         **nome_obra.repassar(c), "emissao": (n["emissao"] or "")[:10] or None, "valor_centavos": aberto,
-                        "paga_em_parte": no_rm == "parte" and aberto < v})
+                        "paga_em_parte": no_rm == "parte" and aberto < v, "sem_atualizacao_desde": sem.get(n["id"])})
     abertas.sort(key=lambda e: (e["emissao"] or "9999", e["obra"], e["numero"]))
     return {"em_aberto": abertas, "em_aberto_centavos": sum(e["valor_centavos"] for e in abertas), "pagas": pagas}
 
@@ -688,13 +704,14 @@ def _medido_do_ano_anterior(lista: list[dict], hoje: datetime.date) -> None:
                                              if encerrada and anterior and anterior["medido_centavos"] > 0 else None)
 
 
-def _linhas_das_medicoes(conn) -> list[dict]:
-    """A linha (`_linha_medicao`) de cada medicao que mede, com as notas dela: a base de toda soma desta pagina e da
-    pagina Em aberto (`a_receber.py`, issue #816), que le o em aberto daqui sem refazer a conta. As chaves que comecam
-    com `_` sao internas e saem antes da resposta (`_fechamento`)."""
+def _linhas_das_medicoes(conn, sem: dict[int, str] | None = None) -> list[dict]:
+    """A linha (`_linha_medicao`) de cada medicao que mede, com as notas dela: a base de toda soma desta pagina e do Em
+    aberto (`em_aberto`, docs/adr/0022), que le daqui sem refazer a conta. As chaves que comecam com `_` sao internas e
+    saem antes da resposta (`_fechamento`). `sem`: o de `diretoria.sem_atualizacao_do_rm`, lido uma vez por quem chama."""
     ms = _medicoes(conn)
     notas = _notas_por_medicao(conn, {m["id"] for m in ms})
-    return [_linha_medicao(conn, m, notas.get(m["id"], [])) for m in ms]
+    sem = diretoria.sem_atualizacao_do_rm(conn) if sem is None else sem
+    return [_linha_medicao(conn, m, notas.get(m["id"], []), sem) for m in ms]
 
 
 def _em_aberto_da_medicao(x: dict, emitida_em: str | None) -> list[dict]:
@@ -704,11 +721,13 @@ def _em_aberto_da_medicao(x: dict, emitida_em: str | None) -> list[dict]:
     sem o passo "Envio da nota", `emitida_em`). O em aberto do Fechamento (`_fechamento`, o do ano e o anterior a
     `ANOS`) e o da pagina Em aberto (issue #816) saem daqui."""
     abertas = [{"tipo_aberto": "repasse" if nt["aguarda_repasse"] else "nota", "nota_id": nt["nota_id"], "numero": nt["numero"],
-                "valor_centavos": nt["em_aberto_centavos"], "paga_em_parte": nt["paga_em_parte"]}
+                "valor_centavos": nt["em_aberto_centavos"], "nota_valor_centavos": nt["valor_centavos"],
+                "paga_em_parte": nt["paga_em_parte"], "sem_atualizacao_desde": nt["sem_atualizacao_desde"]}
                for nt in x["notas"] if not nt["recebida"]]
     if x["sem_nota_centavos"]:
         abertas.append({"tipo_aberto": "sem_nota", "nota_id": None, "numero": None,
-                        "valor_centavos": x["sem_nota_centavos"], "paga_em_parte": False})
+                        "valor_centavos": x["sem_nota_centavos"], "nota_valor_centavos": None, "paga_em_parte": False,
+                        "sem_atualizacao_desde": None})
     return [{**e, "contrato_id": x["contrato_id"], **nome_obra.repassar(x), "medicao_id": x["medicao_id"],
              "medicao_numero": x["numero"], "tipo": x["tipo"], "competencia": x["competencia"],
              "protocolo_em": x["protocolo_em"], "emitida_em": emitida_em} for e in abertas]
@@ -720,10 +739,111 @@ def ordem_do_em_aberto(e: dict) -> tuple:
     return (e["protocolo_em"] or e["emitida_em"] or "9999", e["obra"], e["competencia"], e["numero"] or "")
 
 
+def _parte_do_em_aberto(e: dict) -> str | None:
+    """Onde UMA linha do em aberto (`_em_aberto_da_medicao`) entra, a UNICA regra (docs/adr/0022, a do "a' parte" do
+    docs/adr/0006): "sem_atualizacao" quando o RM deixou de informar a nota (vale tambem para a anterior a 2025);
+    "anteriores" na competencia anterior a `ANOS`; "total" nas competencias de `ANOS`; None na competencia que a pagina
+    ainda nao conta (depois do ultimo ano)."""
+    if e["sem_atualizacao_desde"]:
+        return "sem_atualizacao"
+    ano = e["competencia"][:4]
+    if ano < ANOS[0]:
+        return "anteriores"
+    return "total" if ano in ANOS else None
+
+
+def _classificar_em_aberto(linhas: list[dict], soltas: list[dict]) -> dict:
+    """As linhas do em aberto de todas as medicoes (`linhas`, as de `_linhas_das_medicoes`) e as notas sem medicao em
+    aberto (`soltas`, as de `_notas_sem_medicao`) repartidas pela regra de `_parte_do_em_aberto`. A nota sem medicao vai
+    para "notas_sem_medicao", ou para "sem_atualizacao" quando o RM deixou de informa-la."""
+    out: dict[str, list[dict]] = {"total": [], "anteriores": [], "sem_atualizacao": [], "notas_sem_medicao": []}
+    for x in linhas:
+        for e in _em_aberto_da_medicao(x, x["_emitida_em"]):
+            parte = _parte_do_em_aberto(e)
+            if parte:
+                out[parte].append(e)
+    for n in soltas:
+        out["sem_atualizacao" if n["sem_atualizacao_desde"] else "notas_sem_medicao"].append(n)
+    for parte in ("total", "anteriores"):
+        out[parte].sort(key=ordem_do_em_aberto)
+    out["sem_atualizacao"].sort(key=lambda e: (e["sem_atualizacao_desde"], e["obra"], e.get("competencia") or "", e["numero"] or ""))
+    return out
+
+
+def em_aberto(conn, contrato_id: int | None = None) -> dict:
+    """O EM ABERTO, numa conta so' para todas as telas (docs/adr/0022; decisao do dono de 03/12/2026): o que foi cobrado e
+    nao entrou, pelo valor bruto da nota, na cota, no mes de competencia. As linhas sao as do Fechamento
+    (`_em_aberto_da_medicao`, sobre `_linhas_das_medicoes`), entao o em aberto de cada mes do Fechamento e' a soma das
+    linhas de `total` daquela competencia, ao centavo. Devolve:
+    - `total`: as linhas que somam o Em aberto (competencias de `ANOS`, nas tres partes: nota nao paga, repasse sem baixa,
+      medicao protocolada sem nota), na ordem do protocolo mais antigo;
+    - `anteriores`: as linhas de competencia anterior a 2025, a' parte;
+    - `sem_atualizacao`: as linhas (e as notas sem medicao) cuja nota o RM deixou de informar, cada uma com
+      `sem_atualizacao_desde`, a' parte;
+    - `notas_sem_medicao`: as notas de cobranca em aberto no RM sem medicao ligada, a' parte (sem competencia).
+    `contrato_id` recorta tudo para uma obra (o filtro da pagina Em aberto e o numero do alto da Obra). A trava do total a
+    receber (`diretoria._liberado`) e' de quem mostra: esta funcao nao a aplica. Quem soma o Em aberto de uma obra soma
+    `valor_centavos` de `total`."""
+    with db.leitura(conn):
+        sem = diretoria.sem_atualizacao_do_rm(conn)
+        linhas = _linhas_das_medicoes(conn, sem)
+        soltas = _notas_sem_medicao(conn, sem)["em_aberto"]
+        if contrato_id is not None:
+            linhas = [x for x in linhas if x["contrato_id"] == contrato_id]
+            soltas = [n for n in soltas if n["contrato_id"] == contrato_id]
+        return _classificar_em_aberto(linhas, soltas)
+
+
+def em_aberto_por_obra(conn) -> dict[int, int]:
+    """Obra -> o Em aberto dela (a soma de `total` de `em_aberto`), para a lista de Obras e a pagina da obra quando
+    forem refeitas (docs/adr/0022). Obra sem nada em aberto fica fora."""
+    out: dict[int, int] = {}
+    for e in em_aberto(conn)["total"]:
+        out[e["contrato_id"]] = out.get(e["contrato_id"], 0) + e["valor_centavos"]
+    return out
+
+
+def protocolado_das_competencias(conn, competencias, contratos_ids=None) -> dict[str, int]:
+    """O PROTOCOLADO de cada competencia pedida, na cota, numa conta so' para todas as telas (decisao do dono de
+    03/12/2026, docs/adr/0022): o valor bruto das notas das medicoes cobradas, no mes de competencia da medicao. E' o
+    `protocolado_centavos` que esta pagina mostra no mes (`_linha_medicao`). `contratos_ids` recorta as obras; sem ele,
+    todas. Competencia sem medicao vem com zero."""
+    soma = dict.fromkeys(competencias, 0)
+    with db.leitura(conn):
+        for x in _linhas_das_medicoes(conn):
+            if x["competencia"] in soma and (contratos_ids is None or x["contrato_id"] in contratos_ids):
+                soma[x["competencia"]] += x["protocolado_centavos"]
+    return soma
+
+
+# A situacao de uma medicao na linha do Fechamento (selo): antes do protocolo, "Aprovada, sem protocolo" ou "Em analise
+# no orgao" (nao dizem nada do recebido: saem tambem com a trava); depois, a do dinheiro, so' com o total liberado
+SITUACOES_ANTES_DO_PROTOCOLO = ("aprovada_sem_protocolo", "em_analise")
+
+
+def _situacao_da_medicao(x: dict) -> str:
+    """A situacao de UMA linha de medicao (`_linha_medicao`) para o selo da tela: ainda nao cobrada, "aprovada_sem_protocolo"
+    (tem aprovado) ou "em_analise"; cobrada, "sem_nota" (protocolada sem nota ligada), "aguarda_repasse", "paga_em_parte",
+    "em_aberto" (alguma nota sem baixa) ou "recebida"."""
+    if not x["_cobrada"]:
+        return "aprovada_sem_protocolo" if x["aprovado_centavos"] else "em_analise"
+    if x["sem_nota"]:
+        return "sem_nota"
+    abertas = [nt for nt in x["notas"] if not nt["recebida"]]
+    if any(nt["aguarda_repasse"] for nt in abertas):
+        return "aguarda_repasse"
+    if any(nt["paga_em_parte"] for nt in abertas):
+        return "paga_em_parte"
+    return "em_aberto" if abertas else "recebida"
+
+
 def _fechamento(conn, hoje: datetime.date) -> dict:
-    linhas = _linhas_das_medicoes(conn)
+    sem = diretoria.sem_atualizacao_do_rm(conn)
+    linhas = _linhas_das_medicoes(conn, sem)
     cobertura = _cobertura(linhas)
     mistos = _pares_mistos(linhas)
+    soltas = _notas_sem_medicao(conn, sem)
+    partes = _classificar_em_aberto(linhas, soltas["em_aberto"])
 
     meses: dict[str, dict] = {}
     # issue #815: a mesma linha de medicao soma tambem no contratante da obra dela, no ano da competencia
@@ -732,29 +852,29 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
     # contratante ("SINFRA") fica na linha dele, sem chave, e nao dentro da do contratante (revisao da #815; o par sai
     # de `diretoria.linha_do_contratante`, o mesmo da pagina Em aberto e do Inicio, issue #864)
     do_contratante: dict[str, dict[tuple[str, str | None], dict]] = {a: {} for a in ANOS}
-    anteriores = {"quantidade": 0, "valor_centavos": 0}
-    em_aberto, diferem = [], []
+    diferem = []
     for x in linhas:
-        x.pop("_base_cobertura"); x.pop("_coberta"); x.pop("_conta_por")
+        x.pop("_base_cobertura"); x.pop("_coberta"); x.pop("_conta_por"); x.pop("_emitida_em")
         difere = x.pop("_difere")
-        emitida_em = x.pop("_emitida_em")
         ano = x["competencia"][:4]
-        abertas = _em_aberto_da_medicao(x, emitida_em)
-        if ano < ANOS[0]:
-            anteriores["quantidade"] += len(abertas)
-            anteriores["valor_centavos"] += sum(e["valor_centavos"] for e in abertas)
-            continue
         if ano not in ANOS:
             continue
-        mes = meses.setdefault(x["competencia"], {"competencia": x["competencia"], **_zero(), "obras": {}})
+        x["situacao"] = _situacao_da_medicao(x)
+        x.pop("_cobrada")
+        mes = meses.setdefault(x["competencia"], {"competencia": x["competencia"], **_zero(), "obras": {},
+                                                  "sem_protocolo": 0, "aprovadas_sem_protocolo": 0})
         obra = mes["obras"].setdefault(x["contrato_id"], {"contrato_id": x["contrato_id"], **nome_obra.repassar(x),
-                                                          **_zero(), "medicoes": []})
+                                                          **_zero(), "medicoes": [], "sem_protocolo": 0})
         obra["medicoes"].append(x)
         _somar(obra, x)
         _somar(mes, x)
+        # o "N sem protocolo" do mes e da obra: a contagem das medicoes antes do protocolo (o selo do mes filtra)
+        if x["situacao"] in SITUACOES_ANTES_DO_PROTOCOLO:
+            mes["sem_protocolo"] += 1
+            obra["sem_protocolo"] += 1
+            mes["aprovadas_sem_protocolo"] += x["situacao"] == "aprovada_sem_protocolo"
         nome, chave = contratante_de[x["contrato_id"]]
         _somar(do_contratante[ano].setdefault((nome, chave), {"contratante": nome, "contratante_chave": chave, **_zero()}), x)
-        em_aberto += abertas
         if difere:
             diferem.append({"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "medicao_id": x["medicao_id"],
                             "medicao_numero": x["numero"], "tipo": x["tipo"], "competencia": x["competencia"], **difere})
@@ -769,20 +889,27 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
     for m in lista:
         _somar(por_ano[m["competencia"][:4]], m)
         por_ano[m["competencia"][:4]]["meses"] += 1
-    # comparacao: o acumulado de janeiro ate' o ultimo mes com lancamento do ano mais novo, nos dois anos
-    novo = [m["competencia"] for m in lista if m["competencia"][:4] == ANOS[-1]]
+    # a competencia atual e' a em trabalho (o mes anterior ao de hoje, como na lista de Medicoes); a comparacao dos dois
+    # anos acumula de janeiro ate' o ULTIMO MES ENCERRADO (decisao do dono de 03/12/2026): o ultimo mes com lancamento do
+    # ano mais novo, antes da competencia atual. A competencia atual continua na tabela, "parcial", sem variacao.
+    atual = diretoria._mes(hoje, -1)
+    novo = [m["competencia"] for m in lista if m["competencia"][:4] == ANOS[-1] and m["competencia"] < atual]
     ate = novo[-1][5:7] if novo else None
     acumulado = {a: _zero() for a in ANOS}
     if ate:
         for m in lista:
             if m["competencia"][5:7] <= ate:
                 _somar(acumulado[m["competencia"][:4]], m)
-    em_aberto.sort(key=ordem_do_em_aberto)
-    # o em aberto (a) + (a') + (b), linha a linha; o total e as tres partes de cada ano estao em `por_ano` (a tela
-    # mostra o painel do ano escolhido). (c) e o em aberto de antes de 2025 ficam a' parte, de qualquer ano.
-    saida = {"anos": list(ANOS), "meses": lista, "por_ano": por_ano, "acumulado": {"ate_mes": ate, **acumulado},
+    anteriores = partes["anteriores"]
+    # o em aberto (a) + (a') + (b), linha a linha (as de `em_aberto`, adr 0022); o total e as tres partes de cada ano
+    # estao em `por_ano`. A nota sem medicao, o anterior a 2025 e o sem atualizacao do RM ficam a' parte.
+    saida = {"anos": list(ANOS), "competencia_atual": atual, "meses": lista, "por_ano": por_ano,
+             "acumulado": {"ate_mes": ate, **acumulado},
              "por_contratante": {a: _linhas_por_contratante(do_contratante[a]) for a in ANOS},
-             "em_aberto": em_aberto, "em_aberto_anteriores": anteriores, "notas_sem_medicao": _notas_sem_medicao(conn),
+             "em_aberto": partes["total"],
+             "em_aberto_anteriores": {"quantidade": len(anteriores), "valor_centavos": sum(e["valor_centavos"] for e in anteriores)},
+             "notas_sem_medicao": {**soltas, "em_aberto": partes["notas_sem_medicao"],
+                                   "em_aberto_centavos": sum(n["valor_centavos"] for n in partes["notas_sem_medicao"])},
              "cobertura": cobertura, "notas_diferem": diferem, "pares_mistos": mistos,
              "diferenca_critica_por_mil": avisos_medicao.ABAIXO_DO_PEDIDO_POR_MIL,
              "total_a_receber_liberado": diretoria._liberado(conn)}
@@ -811,7 +938,10 @@ def _esconder_a_receber(f: dict) -> None:
                 md["sem_nota"] = False
                 for nt in md["notas"]:
                     nt["recebido_centavos"] = nt["em_aberto_centavos"] = nt["recebida"] = nt["paga_em_parte"] = None
-                    nt["aguarda_repasse"] = None
+                    nt["aguarda_repasse"] = nt["sem_atualizacao_desde"] = None
+                # com a trava, so' a situacao de antes do protocolo (nao diz nada do recebido)
+                if md["situacao"] not in SITUACOES_ANTES_DO_PROTOCOLO:
+                    md["situacao"] = None
     for a in f["anos"]:
         nulo(f["por_ano"][a])
         nulo(f["acumulado"][a])
