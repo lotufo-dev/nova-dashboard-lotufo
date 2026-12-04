@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 import { useRascunho } from "./rascunho";
 import SessaoExpirada from "./SessaoExpirada";
 
@@ -90,6 +91,28 @@ describe("SessaoExpirada: a janela presa do kit", () => {
     await waitFor(() => expect(aoEntrar).toHaveBeenCalled());
     expect(api.mock.calls.map(c => c[0])).toEqual(["/api/auth/login", "/api/auth/eu"]);
     expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ email: EU.email, senha: "senha-de-teste" });
+  });
+});
+
+describe("SessaoExpirada: a pilha de mensagens", () => {
+  it("sobe para a janela ao abrir e volta para a casca ao fechar (EVENTO_JANELA), senão o Desfazer ficaria atrás do véu", () => {
+    function Tela({ expirada }: { expirada: boolean }) {
+      return (
+        <ProvedorMensagens>
+          <div className="k-casca">
+            {expirada && <SessaoExpirada usuario={EU} aoEntrar={vi.fn()} aoEntrarComOutraConta={vi.fn()} />}
+          </div>
+        </ProvedorMensagens>
+      );
+    }
+    const { rerender } = render(<Tela expirada={false} />);
+    const pilha = document.querySelector(".k-toast-pilha")!;
+    expect(pilha.parentElement!.matches(".k-casca")).toBe(true);
+    rerender(<Tela expirada />);
+    expect(pilha.parentElement).toBe(document.querySelector("dialog.k-janela--presa"));
+    expect(document.querySelector(".k-toast-pilha")).toBe(pilha);            // o mesmo nó, movido
+    rerender(<Tela expirada={false} />);
+    expect(pilha.parentElement!.matches(".k-casca")).toBe(true);
   });
 });
 
