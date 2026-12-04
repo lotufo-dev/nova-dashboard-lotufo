@@ -442,7 +442,7 @@ describe("SigaPagina: Acompanhar processo", () => {
 
   it("Outros sem obra: o complemento é o nome e passa a ser obrigatório", async () => {
     await abrir({ "/api/siga/processos-avulsos": { id: 51 } });
-    fireEvent.change(link(), { target: { value: "SEMA-PRO-2026/12345" } });
+    fireEvent.change(link(), { target: { value: "SEMA12345" } });
     fireEvent.click(within(janela()).getByRole("radio", { name: "Outros" }));
     fireEvent.click(within(janela()).getByRole("button", { name: /Escolha a obra/ }));
     fireEvent.click(within(janela()).getByRole("option", { name: /Sem obra/ }));
@@ -452,7 +452,29 @@ describe("SigaPagina: Acompanhar processo", () => {
     fireEvent.click(acompanhar());
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/siga/processos-avulsos")).toBe(true));
     const envio = api.mock.calls.find(c => c[0] === "/api/siga/processos-avulsos")!;
-    expect(JSON.parse(envio[1].body)).toMatchObject({ link: "SEMA-PRO-2026/12345", categoria: "outros", contrato_id: null, complemento: "Licença de operação" });
+    expect(JSON.parse(envio[1].body)).toMatchObject({ link: "SEMA12345", categoria: "outros", contrato_id: null, complemento: "Licença de operação" });
+  });
+
+  it("o número do processo não basta: a janela pede o link e nem vai ao servidor; o número de um já acompanhado leva a ele", async () => {
+    await abrir({ "/api/siga/processos-avulsos": { id: 52 } });
+    expect(within(janela()).getByText("Aceita o link completo ou só o código, o que vem depois de n= no link.")).toBeTruthy();
+    fireEvent.change(link(), { target: { value: "SEMA-PRO-2026/12345" } });
+    fireEvent.click(within(janela()).getByRole("radio", { name: "Outros" }));
+    fireEvent.click(within(janela()).getByRole("button", { name: /Escolha a obra/ }));
+    fireEvent.click(within(janela()).getByRole("option", { name: /Obra Alfa/ }));
+    fireEvent.click(acompanhar());
+    expect(within(janela()).getByText("O número do processo não basta: cole o link enviado pelo órgão, que traz o código de acompanhamento")).toBeTruthy();
+    expect(api.mock.calls.some(c => c[0] === "/api/siga/processos-avulsos")).toBe(false);
+    // o numero de um processo que a lista ja' acompanha avisa e leva a ele
+    fireEvent.change(link(), { target: { value: "SEMA-PRO-2026/00004" } });
+    expect(within(janela()).getByText("Este processo do SIGA já está sendo acompanhado: Licença ambiental de instalação.")).toBeTruthy();
+    expect(acompanhar().disabled).toBe(true);
+  });
+
+  it("código novo com os dígitos finais de um processo acompanhado não é dado como já acompanhado", async () => {
+    await abrir();
+    fireEvent.change(link(), { target: { value: "https://siga.exemplo.com.br/acompanhar?n=NOVO202600001" } });
+    expect(within(janela()).queryByText(/já está sendo acompanhado/)).toBeNull();
   });
 
   it("o link de um processo já acompanhado avisa antes de gravar e leva a ele", async () => {
@@ -472,7 +494,7 @@ describe("SigaPagina: Acompanhar processo", () => {
     fireEvent.click(acompanhar());
     expect(within(janela()).getByText("Link do SIGA inválido: cole o link enviado pelo órgão")).toBeTruthy();
     expect(api.mock.calls.some(c => c[0] === "/api/siga/processos-avulsos")).toBe(false);
-    fireEvent.change(link(), { target: { value: "SEMA-PRO-2026/99999" } });
+    fireEvent.change(link(), { target: { value: "https://siga.exemplo.com.br/acompanhar?n=SEMA99999" } });
     fireEvent.click(acompanhar());
     expect(await within(janela()).findByText("Este processo já é acompanhado.")).toBeTruthy();
     fireEvent.click(within(janela()).getByRole("button", { name: "Abrir o processo" }));
@@ -481,7 +503,7 @@ describe("SigaPagina: Acompanhar processo", () => {
 
   it("obra sem medição em aberto: a janela diz e não deixa acompanhar", async () => {
     await abrir({ "/api/siga/obras/8/medicoes": [] });
-    fireEvent.change(link(), { target: { value: "SINFRA-PRO-2026/77777" } });
+    fireEvent.change(link(), { target: { value: "NOVO77777" } });
     fireEvent.click(within(janela()).getByRole("radio", { name: "Medições" }));
     fireEvent.click(within(janela()).getByRole("button", { name: /Escolha a obra/ }));
     fireEvent.click(within(janela()).getByRole("option", { name: /Obra Beta/ }));

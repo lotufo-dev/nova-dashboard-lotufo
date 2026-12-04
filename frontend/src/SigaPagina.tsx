@@ -6,7 +6,7 @@ import { nomeDaObra, type ObraLista } from "./listaObras";
 import { Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
-  buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
+  buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
   passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, situacaoDoBotao, tempoNoSetor, textoDoAviso, tituloDoEvento,
   unidadesDe, type Categoria, type FiltrosSiga, type MedicaoDaObraSiga, type PainelSiga, type ProcessoSiga, type Robo, type SituacaoFiltro,
 } from "./siga";
@@ -201,7 +201,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
   }, [categoria, obra]);
 
   // o link e' conferido assim que e' colado, antes de preencher o resto
-  const existente = jaAcompanhado(codigoDoLink(link), processos);
+  const existente = jaAcompanhado(link, processos);
   const obraEscolhida = typeof obra === "number" ? obras?.find(o => o.id === obra) ?? null : null;
   const medicoesDaObra = medicoes && medicoes.obra === obra ? medicoes.lista : null;
   const semMedicao = categoria === "medicoes" && medicoesDaObra !== null && medicoesDaObra.length === 0;
@@ -219,7 +219,12 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
 
   async function gravar() {
     setErroLink(""); setErroTopo(null);
-    if (!codigoDoLink(link)) { setErroLink("Link do SIGA inválido: cole o link enviado pelo órgão"); return; }
+    if (!codigoDoLink(link)) {
+      // o numero do processo nao basta: o robo le o processo pelo link (codigo `n=`)
+      setErroLink(ehNumeroDeProcesso(link) ? "O número do processo não basta: cole o link enviado pelo órgão, que traz o código de acompanhamento"
+        : "Link do SIGA inválido: cole o link enviado pelo órgão");
+      return;
+    }
     setGravando(true);
     try {
       const { id } = await api<{ id: number }>("/api/siga/processos-avulsos", { method: "POST", body: JSON.stringify({
@@ -275,7 +280,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
             onChange={ev => { setLink(ev.target.value); setErroLink(""); setErroTopo(null); }} />
           {erroLink
             ? <p className="k-campo__mensagem" id="sg-j-link-m"><Icone nome="erro" tam={14} />{erroLink}</p>
-            : <p className="k-campo__ajuda" id="sg-j-link-a">Aceita o link completo ou o número do processo, como SINFRA-PRO-2026/55120.</p>}
+            : <p className="k-campo__ajuda" id="sg-j-link-a">Aceita o link completo ou só o código, o que vem depois de n= no link.</p>}
         </div>
         <fieldset className="k-form__conjunto">
           <legend className="k-form__legenda">Categoria <span className="k-campo__obrigatorio">*</span></legend>

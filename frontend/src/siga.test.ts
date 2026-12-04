@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   casaComBusca, categoriaDaBusca, contagemPorTipo, detalheDoEvento, ehEntradaNoSetorAtual, filtrarMovimentacoes, naoLidoDe, nomeDoProcesso, periodoDe, porCategoria, situacaoDoAtraso,
   roboAtivo, setorPessoa, situacaoDoBotao, tempoNoSetor, textoSemMovimentacao, dataHoraCurta, tituloDoEvento, volumeDe, type Movimentacao, type ProcessoSiga, type Robo,
-  buscaDosFiltros, casaComTexto, codigoDoLink, diasUteis, filtrarLinhaDoTempo, filtrosDaBusca, filtrosDoPainel, fimNoSiga, jaAcompanhado, naoLidoPorExtenso,
+  buscaDosFiltros, casaComTexto, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrarLinhaDoTempo, filtrosDaBusca, filtrosDoPainel, fimNoSiga, jaAcompanhado, naoLidoPorExtenso,
   naSituacao, passaNosFiltros, passoDaMedicao, previaDoNome, rotaDaMovimentacao, rotuloDoDia, seloDoProcesso, textoDoAviso, tituloDoProcesso, unidadesDe,
 } from "./siga";
 
@@ -236,16 +236,35 @@ describe("a lista do SIGA no kit (04/12/2026)", () => {
     expect(diasUteis(12)).toBe("12 dias úteis");
   });
 
-  it("o link colado: o código do ?n=, o número do processo ou os dígitos; o já acompanhado pelo código ou pelo número", () => {
+  it("o link colado: só o código do ?n= ou o código solto, como o servidor; o número do processo não é código", () => {
     expect(codigoDoLink("https://siga.exemplo.com.br/acompanhar?n=ABC123")).toBe("ABC123");
-    expect(codigoDoLink("sinfra-pro-2026/55120")).toBe("SINFRA-PRO-2026/55120");
-    expect(codigoDoLink("55120")).toBe("55120");
+    expect(codigoDoLink("https://siga.exemplo.com.br/acompanhar?n=ABC123&x=1")).toBe("ABC123");
+    expect(codigoDoLink("  AbCdEf1234 ")).toBe("AbCdEf1234");
+    // o numero do processo e os digitos dele nao viram codigo falso (o robo le pelo link)
+    expect(codigoDoLink("sinfra-pro-2026/55120")).toBeNull();
+    expect(codigoDoLink("55120")).toBeNull();
+    expect(codigoDoLink("https://siga.exemplo.com.br/acompanhar?n=abc")).toBeNull();
+    expect(codigoDoLink("https://siga.exemplo.com.br/acompanhar?n=SINFRA-PRO-2026/55120")).toBeNull();
     expect(codigoDoLink("lixo")).toBeNull();
-    const lista = [p({ id: 1, codigo: "ABC123" }), p({ id: 2, numero: "SINFRA-PRO-2026/55120" })];
+    expect(ehNumeroDeProcesso("SEMA-PRO-2026/12345")).toBe(true);
+    expect(ehNumeroDeProcesso("SINFRA-PRO-2026/ 00009")).toBe(true);
+    expect(ehNumeroDeProcesso("AbCdEf1234")).toBe(false);
+  });
+
+  it("o já acompanhado: pelo código do link ou colado; pelos dígitos só quando o texto é o número do processo", () => {
+    const lista = [p({ id: 1, codigo: "ABC123", numero: "SINFRA-PRO-2026/00001" }), p({ id: 2, codigo: null, numero: "SINFRA-PRO-2026/55120" }),
+      p({ id: 3, codigo: "XYZ9990001", numero: "SEMA-PRO-2026/00120" })];
     expect(jaAcompanhado("abc123", lista)?.id).toBe(1);
+    expect(jaAcompanhado("https://siga.exemplo.com.br/acompanhar?n=ABC123", lista)?.id).toBe(1);
+    // codigo novo que termina com os digitos de um numero acompanhado nao trava o botao com o processo errado
+    expect(jaAcompanhado("https://siga.exemplo.com.br/acompanhar?n=NOVO2026055120", lista)).toBeNull();
+    expect(jaAcompanhado("NOVO00120", lista)).toBeNull();
     expect(jaAcompanhado("SINFRA-PRO-2026/55120", lista)?.id).toBe(2);
+    expect(jaAcompanhado("sinfra-pro-2026/ 55120", lista)?.id).toBe(2);
     expect(jaAcompanhado("SINFRA-PRO-2026/55121", lista)).toBeNull();
-    expect(jaAcompanhado(null, lista)).toBeNull();
+    // o mesmo numero em outro orgao nao e' o mesmo processo
+    expect(jaAcompanhado("SINFRA-PRO-2026/00120", lista)).toBeNull();
+    expect(jaAcompanhado("", lista)).toBeNull();
   });
 
   it("a prévia do nome: obra · o que é; sem obra, só em Outros, o complemento", () => {

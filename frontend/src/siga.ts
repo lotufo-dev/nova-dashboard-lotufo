@@ -376,27 +376,37 @@ export const ROTULO_ENCERRADO_KIT: Record<MotivoEncerrado, string> = {
   recebida: "Medição recebida", arquivado: "Arquivado", juntado: "Juntado a outro processo", manual: "Encerrado manualmente",
 };
 
-/** O codigo do processo no link do SIGA (?n=...), no numero colado ("SINFRA-PRO-2026/55120") ou so' nos digitos. */
-export function codigoDoLink(texto: string): string | null {
-  const s = texto.trim();
-  const m = /[?&]n=([A-Za-z0-9%\-/]+)/.exec(s);
-  if (m) {
-    try { return decodeURIComponent(m[1]); } catch { return m[1]; }
-  }
-  if (/^[A-Z]{2,8}-PRO-\d{4}\/\d{5}$/i.test(s)) return s.toUpperCase();
-  if (/^\d{5,}$/.test(s)) return s;
-  return null;
+// o codigo como o servidor aceita (`siga._CODIGO`): 6 a 20 letras e numeros
+const CODIGO = /^[A-Za-z0-9]{6,20}$/;
+
+/** O texto e' o numero do processo ("SINFRA-PRO-2026/55120"), e nao o link nem o codigo. */
+export function ehNumeroDeProcesso(texto: string): boolean {
+  return /^[A-Z]{2,12}-PRO-\d{4}\s*\/\s*\d{3,6}$/i.test(texto.trim());
 }
 
-/** O processo da lista que ja' tem esse codigo (pelo codigo do robo ou pelos ultimos digitos do numero), para avisar
- *  antes de gravar. O servidor confere de novo (409). */
-export function jaAcompanhado(codigo: string | null, processos: ProcessoSiga[]): ProcessoSiga | null {
-  if (!codigo) return null;
-  const exato = processos.find(p => p.codigo !== null && p.codigo.toUpperCase() === codigo.toUpperCase());
-  if (exato) return exato;
-  const digitos = codigo.replace(/\D/g, "");
-  if (digitos.length < 5) return null;
-  return processos.find(p => (p.numero ?? "").replace(/\D/g, "").endsWith(digitos.slice(-9))) ?? null;
+/** O codigo do processo como o servidor aceita (`siga.extrair_codigo`): o `n=` do link ou o codigo solto. O numero do
+ *  processo nao e' codigo: o robo le o processo pelo link, e nao ha' caminho para acompanhar so' pelo numero. */
+export function codigoDoLink(texto: string): string | null {
+  const s = texto.trim();
+  const m = /[?&]n=([^&#\s]*)/.exec(s);
+  if (m) {
+    let v = m[1];
+    try { v = decodeURIComponent(v); } catch { /* fica o texto cru, que o CODIGO recusa se tiver % */ }
+    return CODIGO.test(v) ? v : null;
+  }
+  return CODIGO.test(s) ? s : null;
+}
+
+/** O processo da lista que ja' tem esse link ou codigo, para avisar antes de gravar; o numero do processo colado
+ *  (que nao se grava) acha o processo pelos digitos do numero inteiro. O servidor confere de novo (409). */
+export function jaAcompanhado(texto: string, processos: ProcessoSiga[]): ProcessoSiga | null {
+  const codigo = codigoDoLink(texto);
+  if (codigo) return processos.find(p => p.codigo !== null && p.codigo.toUpperCase() === codigo.toUpperCase()) ?? null;
+  if (!ehNumeroDeProcesso(texto)) return null;
+  const digitos = (s: string) => s.replace(/\D/g, "");
+  const alvo = texto.trim().split(/-PRO-/i)[0].toUpperCase();
+  return processos.find(p => p.numero !== null && p.numero.toUpperCase().startsWith(`${alvo}-PRO-`)
+    && digitos(p.numero) === digitos(texto)) ?? null;
 }
 
 /* ------------------------------------------------------------ pagina do processo */

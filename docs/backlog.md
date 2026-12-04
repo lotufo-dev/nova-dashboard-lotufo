@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-04 Acompanhar processo (lista do SIGA): só pelo link ou pelo código `n=`; o número do processo sozinho não basta, porque o robô lê o processo pelo código do link e não procura pelo número no SIGA. Aceitar o número pede o robô achar o código a partir do número (`siga.extrair_codigo`, `SigaPagina.tsx`, janela Acompanhar).
 - 2026-12-04 página do processo do SIGA: a juntada mostra só o número do documento ("documento ORGAO-DIC-…"), porque o SIGA não informa o tipo do documento juntado na movimentação lida. Se a leitura passar a trazer o tipo, a linha da juntada ganha o tipo antes do número (`siga.ts`, `detalheDoEvento`).
 - 2026-12-04 página do processo do SIGA: o protótipo mostra "vínculo desfeito por X em data" no histórico do processo; o servidor não guarda quem desfez o vínculo nem quando (só o vínculo atual, em `vinculo`). Entra se o desfazer passar a deixar registro (`siga.py`, `api_siga.py`).
 - 2026-12-04 lista do SIGA no kit: a aba SIGA da página do contratante segue no desenho antigo (`SigaLegado.tsx` com `siga.css`), com a mesma leitura de `/api/siga`. Sai quando a página do contratante for redesenhada; aí `siga.css` e `SigaLegado.tsx` saem juntos.

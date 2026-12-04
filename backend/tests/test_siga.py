@@ -610,6 +610,16 @@ def test_acompanhar_avulso_normaliza_o_numero_e_le_o_codigo_do_link(conn, monkey
         siga.acompanhar_avulso(conn, None, "XyZ98765", None, "", None)
 
 
+def test_acompanhar_avulso_so_pelo_numero_do_processo_e_recusado(conn, monkeypatch):
+    # 04/12/2026: o robo le o processo pelo codigo do link (`n=`); nao ha' caminho para acompanhar so' pelo numero, e
+    # a tela aceita so' link ou codigo. O numero (com ou sem o orgao) nao vira codigo e nada se grava.
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", "https://siga.exemplo.com.br/acompanhar?n={codigo}")
+    for texto in ("SEMA-PRO-2026/12345", "sema-pro-2026/ 12345", "https://siga.exemplo.com.br/acompanhar?n=SEMA-PRO-2026/12345"):
+        with pytest.raises(ValueError, match=siga.LINK_INVALIDO):
+            siga.acompanhar_avulso(conn, None, texto, texto, "outros", None, complemento="Licença")
+    assert conn.execute("SELECT COUNT(*) FROM siga_processos").fetchone()[0] == 0
+
+
 def test_link_no_texto_acha_so_o_link_de_acompanhamento_do_siga(monkeypatch):
     # issue #667: o link e' procurado no corpo da resposta do orgao; so' vale o formato que extrair_codigo aceita
     link = "https://siga.exemplo.com.br/acompanhar?n=AbCdEf1234"
