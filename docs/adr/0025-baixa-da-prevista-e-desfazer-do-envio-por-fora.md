@@ -20,11 +20,16 @@ na Início para sempre, e cancelar não servia: "cancelada" é medição que exi
    depois). A página mostra a baixa nos pares do passo 1 e o motivo na dica do selo da faixa; a diretoria só lê.
 4. **A prevista com nota fiscal ligada não recebe baixa.** O vínculo ativo da nota (`nf_alocacoes` sem
    `desfeita_em`) já é dinheiro a receber; a baixa a tiraria da Início e da fila junto com a medição. O servidor
-   recusa com o porquê ("desfaça o vínculo da nota antes"); o vínculo desfeito não trava.
+   recusa com o porquê ("desfaça o vínculo da nota antes"); o vínculo desfeito não trava. Pelo mesmo motivo não
+   recebe baixa a prevista já enviada ao órgão (`planilha_enviada_em`, o reajuste com o pedido congelado pelo envio
+   da execução).
 5. **A baixa só vale enquanto a medição está prevista.** A medição que segue depois da baixa (alguém registra a
    planilha nela) volta a contar em tudo, e a leitura dela (`/api/medicoes/{id}` e a lista da obra) vem com
    `baixa_em`, `baixa_por` e `baixa_motivo` nulos; o registro do ato fica na auditoria. Toda leitura que esconde a
-   baixada usa `medicoes.SQL_COM_BAIXA` ou `medicoes.ids_com_baixa`, nunca `baixa_em IS NOT NULL` sozinho.
+   baixada usa `medicoes.SQL_COM_BAIXA` ou `medicoes.ids_com_baixa`, nunca `baixa_em IS NOT NULL` sozinho
+   (a sugestão da próxima medição também: a prevista baixada não é a próxima). Um gatilho da migração 105 limpa as
+   três colunas quando a medição sai da prevista, por qualquer caminho (a planilha, o espelho, a correção): se ela
+   voltar à prevista por um desfazer, a baixa antiga não reaparece.
 
 ### O que a baixa tira de cada soma
 
@@ -42,8 +47,17 @@ errado). A tela mostra a mensagem "Envio registrado." com **Desfazer por 15 s** 
 o resto do kit. O servidor aceita o desfazer até **60 s** depois do registro (`desfazer.JANELA`).
 
 Os 60 s não são um prazo que a pessoa vê: são folga para o clique dado no 15º segundo que chega atrasado (rede lenta,
-servidor ocupado, a aba que dormiu). Se o servidor cortasse em 15 s, o clique dado a tempo na tela poderia ser
-recusado. Ninguém desfaz depois de 15 s pela tela, porque o botão sai junto com a mensagem.
+servidor ocupado). Se o servidor cortasse em 15 s, o clique dado a tempo na tela poderia ser recusado.
+
+A contagem de 15 s para enquanto a aba está escondida ou o foco está dentro da mensagem, então ela sozinha não
+garante nada. Por isso a mensagem do registro leva também um prazo no relógio (`prazoAbsoluto`, 55 s depois do
+registro, 5 s antes dos 60 do servidor): nele o Desfazer sai, mesmo com a contagem parada, e quem volta à aba depois
+do prazo não clica para receber recusa. Pela tela, ninguém desfaz depois de 55 s.
+
+O desfazer da planilha/carta manda de volta o id do evento do envio que o registro devolveu
+(`envio_auditoria_id`): se outra pessoa registrou outro envio da mesma medição no meio, o servidor recusa (409) em vez
+de desfazer o envio dela. A evidência `.eml` que o registro gravou sai junto (a linha; o arquivo, só se nenhuma outra
+linha o cita).
 
 O desfazer só vale para quem registrou (ou o administrador) e só se nada aconteceu depois do registro (403 de outra
 pessoa; 409 do prazo vencido ou do que já seguiu). Ele é um evento novo na auditoria com o antes completo: nada se

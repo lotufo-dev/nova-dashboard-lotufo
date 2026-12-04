@@ -152,6 +152,60 @@ def test_a_prevista_com_baixa_fica_fora_do_medido_e_do_resumo(client_admin):
         conn.close()
 
 
+def test_baixa_recusa_a_prevista_ja_enviada_ao_orgao(client_admin):
+    # o reajuste prevista com o pedido congelado pelo envio da execucao (`planilha_enviada_em`) ja' saiu da casa
+    _, mid = _prevista(client_admin)
+    _sql("UPDATE medicoes SET planilha_enviada_em='2026-07-15', planilha_envio_origem='externo' WHERE id=?", (mid,))
+    r = client_admin.post(f"/api/medicoes/{mid}/baixa", json={"motivo": "Obra parada"})
+    assert r.status_code == 422 and "já foi enviada ao órgão em 15/07/2026" in r.json()["detail"], r.text
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["baixa_em"] is None
+
+
+def test_a_sugestao_da_proxima_medicao_pula_a_prevista_com_baixa(client_admin):
+    cid, quinta = _prevista(client_admin, numero=5, competencia="2026-07")
+    r = client_admin.post(f"/api/contratos/{cid}/medicoes", json={"numero": 6, "tipo": "execucao", "competencia": "2026-08"})
+    assert r.status_code == 201, r.text
+
+    def sugestao():
+        s = client_admin.get(f"/api/contratos/{cid}/planilhas/sugestao", params={"tipo": "execucao"}).json()
+        return s["numero"], s["competencia"]
+
+    assert sugestao() == (5, "2026-07")
+    assert client_admin.post(f"/api/medicoes/{quinta}/baixa", json={"motivo": "Obra parada"}).status_code == 200
+    assert sugestao() == (6, "2026-08")
+
+
+def test_a_medicao_que_sai_da_prevista_perde_a_baixa_e_nao_a_recupera_ao_voltar(client_admin):
+    # o gatilho da migracao 105 vale para todo caminho que muda o estado (aqui, o UPDATE cru, como a correcao faria)
+    _, mid = _prevista(client_admin)
+    assert client_admin.post(f"/api/medicoes/{mid}/baixa", json={"motivo": "Obra parada"}).status_code == 200
+    _sql("UPDATE medicoes SET estado='planilha_gerada' WHERE id=?", (mid,))
+    assert tuple(_sql("SELECT baixa_em, baixa_por, baixa_motivo FROM medicoes WHERE id=?", (mid,))[0]) == (None, None, None)
+    _sql("UPDATE medicoes SET estado='prevista' WHERE id=?", (mid,))
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["baixa_em"] is None
+    # o registro da baixa continua na auditoria; a prevista sem baixa pode receber uma nova
+    assert len(_sql("SELECT 1 FROM audit_log WHERE acao='medicao.baixa' AND entidade_id=?", (str(mid),))) == 1
+    assert client_admin.post(f"/api/medicoes/{mid}/baixa", json={"motivo": "Parou de novo"}).status_code == 200
+
+
+def test_reaplicar_a_migracao_105_nao_mexe_na_medicao_gravada(client_admin):
+    # a migracao roda de novo se o registro dela faltar (executescript nao e' transacional): as colunas ja' existem, o
+    # gatilho tambem, e a medicao com baixa fica como estava
+    from app import db
+    _, mid = _prevista(client_admin)
+    assert client_admin.post(f"/api/medicoes/{mid}/baixa", json={"motivo": "Obra parada"}).status_code == 200
+    antes = [tuple(x) for x in _sql("SELECT * FROM medicoes WHERE id=?", (mid,))]
+    _sql("DELETE FROM schema_migrations WHERE nome='105_baixa_medicao.sql'")
+    conn = db.get_conn()
+    try:
+        db.migrate(conn)
+    finally:
+        conn.close()
+    assert [tuple(x) for x in _sql("SELECT * FROM medicoes WHERE id=?", (mid,))] == antes
+    assert _sql("SELECT 1 FROM schema_migrations WHERE nome='105_baixa_medicao.sql'")
+    assert len(_sql("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='medicoes_baixa_sai_da_prevista'")) == 1
+
+
 def test_migracao_105_e_idempotente_e_nao_mexe_nas_linhas(tmp_path, monkeypatch):
     from app import db
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "m.db"))

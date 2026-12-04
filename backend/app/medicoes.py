@@ -1350,14 +1350,17 @@ SEM_BAIXA_COM_NOTA = ("tem nota fiscal ligada: a nota é dinheiro a receber e a 
 
 
 def ids_com_baixa(conn) -> set[int]:
-    """As medicoes com baixa, pela definicao unica (`SQL_COM_BAIXA`): toda leitura que esconde a baixada usa esta."""
+    """As medicoes com baixa, pela definicao unica (`SQL_COM_BAIXA`), para quem filtra em Python e nao no SQL. Fica
+    sem chamador neste ramo de proposito: e' o que a Fila de Medicoes da frente 1a (`fila_medicoes.com_baixa`) passa a
+    ler na juncao dos ramos (docs/backlog.md); as consultas daqui usam `SQL_COM_BAIXA` direto no WHERE."""
     return {r[0] for r in conn.execute(f"SELECT id FROM medicoes WHERE {SQL_COM_BAIXA}")}
 
 
 def dar_baixa(conn, usuario_id: int, medicao_id: int, motivo: str) -> None:
     """"Dar baixa" na medicao prevista (so' a administracao; a rota confere o perfil): grava quando, quem e o motivo, e
     o evento na auditoria. Recusa (ValueError) o motivo curto, a medicao fora de `prevista`, a que tem nota fiscal
-    ligada e a que ja' tem baixa."""
+    ligada, a que ja' foi enviada ao orgao (o reajuste prevista com o pedido congelado pelo envio da execucao) e a que
+    ja' tem baixa."""
     motivo = (motivo or "").strip()
     if len(motivo) < MOTIVO_BAIXA_MINIMO:
         raise ValueError(SEM_MOTIVO_BAIXA)
@@ -1372,6 +1375,11 @@ def dar_baixa(conn, usuario_id: int, medicao_id: int, motivo: str) -> None:
         if conn.execute("SELECT 1 FROM nf_alocacoes WHERE medicao_id=? AND desfeita_em IS NULL LIMIT 1",
                         (medicao_id,)).fetchone():
             raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} {SEM_BAIXA_COM_NOTA}")
+        # o envio ao orgao (`planilha_enviada_em`, que congela o pedido do reajuste prevista) ja' saiu da casa: a baixa
+        # diria que a obra nao mediu numa competencia cujo pedido o orgao recebeu
+        if m["planilha_enviada_em"]:
+            raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} já foi enviada ao órgão em "
+                             f"{_data_br(m['planilha_enviada_em'][:10])}: a baixa não vale para ela")
         if m["baixa_em"]:
             raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} já tem baixa desde "
                              f"{tempo.para_local(datetime.datetime.fromisoformat(m['baixa_em'])):%d/%m/%Y}")
@@ -1667,7 +1675,7 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
     teve_projeto: set[int] = set()
     # a prevista com baixa (migracao 105) nao se abre pelo "Iniciar": a obra nao mediu naquela competencia
     for r in conn.execute("SELECT contrato_id, id, numero, tipo, competencia FROM medicoes WHERE estado='prevista' "
-                          "AND baixa_em IS NULL AND tipo IN ('execucao','projeto') ORDER BY competencia, numero, id"):
+                          f"AND NOT ({SQL_COM_BAIXA}) AND tipo IN ('execucao','projeto') ORDER BY competencia, numero, id"):
         # a prevista de reajuste (lancada a mao) nao e' a da serie: abriria o reajuste no lugar da execucao
         chave = (r["contrato_id"], r["tipo"] == "projeto")
         if chave not in prevista_serie:   # a mais antiga da serie
@@ -1702,7 +1710,7 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
     prevista_de: dict[int, int] = {}
     prevista_dados: dict[int, dict] = {}   # a MESMA medicao de prevista_de: o rotulo e o link da aba nao divergem
     for r in conn.execute("SELECT contrato_id, id, numero, tipo, competencia FROM medicoes WHERE estado='prevista' "
-                          "AND baixa_em IS NULL AND tipo IN ('execucao','projeto') "
+                          f"AND NOT ({SQL_COM_BAIXA}) AND tipo IN ('execucao','projeto') "
                           "ORDER BY competencia, tipo='projeto', numero, id"):
         if r["contrato_id"] not in prevista_de:
             prevista_de[r["contrato_id"]] = r["id"]

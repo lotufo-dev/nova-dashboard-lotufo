@@ -566,6 +566,24 @@ def test_desfazer_o_envio_por_fora_do_espelho_volta_ao_espelho_gerado(client_adm
     assert client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-21"}).status_code == 200
 
 
+def test_dois_desfazer_do_envio_do_espelho_simultaneos_dao_um_200_e_um_409(client_admin, ambiente_api):
+    eid, _, _ = _fora_e_medicao(client_admin, ambiente_api)
+    largada, respostas = threading.Barrier(2), []
+
+    def dispara():
+        largada.wait()
+        respostas.append(client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer"))
+
+    ts = [threading.Thread(target=dispara) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (espelhos.ENVIO_EXTERNO_DESFEITO,)).fetchone()[0] == 1
+    finally:
+        c.close()
+
+
 def test_desfazer_o_envio_do_espelho_duas_vezes_ou_sem_registro_recusa(client_admin, ambiente_api):
     eid, _, _ = _fora_e_medicao(client_admin, ambiente_api)
     assert client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer").status_code == 200

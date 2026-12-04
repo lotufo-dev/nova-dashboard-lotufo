@@ -1092,6 +1092,83 @@ def test_desfazer_so_quem_registrou_ou_o_administrador(api):
     assert _desfazer(cl, mid).status_code == 200
 
 
+EML_FORA = (b"From: Engenharia <engenharia@exemplo.com.br>\r\nTo: protocolo@orgao-a.exemplo.com.br\r\n"
+            b"Date: Mon, 03 Aug 2026 10:00:00 -0400\r\nSubject: Planilha da 1a medicao\r\n\r\ncorpo")
+
+
+def _fora_com_eml(cl, mid, eml=EML_FORA):
+    return cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo",
+                   data={"enviado_em": "2026-08-03", "meio": "E-mail ao protocolo"},
+                   files={"eml": ("envio.eml", eml, "message/rfc822")})
+
+
+def _evidencias_de(mid) -> list[str]:
+    c = db.get_conn()
+    try:
+        return [r[0] for r in c.execute("SELECT arquivo FROM medicao_documentos WHERE medicao_id=? "
+                                        "AND tipo_doc='evidencia_orgao'", (mid,))]
+    finally:
+        c.close()
+
+
+def test_desfazer_o_envio_tira_a_evidencia_eml_que_o_registro_gravou(api):
+    from app import arquivos
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora_com_eml(cl, mid).status_code == 201
+    [rel] = _evidencias_de(mid)
+    assert arquivos.caminho_seguro(rel).exists()
+    assert _desfazer(cl, mid).status_code == 200
+    assert _evidencias_de(mid) == [] and not arquivos.caminho_seguro(rel).exists()
+    ev = _linha("SELECT depois FROM audit_log WHERE acao=?", medicao_planilhas.ENVIO_DESFEITO)
+    assert json.loads(ev["depois"])["eml_desfeito"] == rel
+
+
+def test_desfazer_o_envio_deixa_o_eml_que_outra_medicao_cita(api):
+    # o mesmo .eml (mesmo sha) ja' gravado por outra medicao: o desfazer tira so' a linha desta; o arquivo fica
+    from app import arquivos
+    cl, cid, _ = api
+    primeira, segunda = _planilha(cl, cid), _planilha(cl, cid, numero=2)
+    assert _fora_com_eml(cl, primeira).status_code == 201
+    [rel] = _evidencias_de(primeira)
+    assert _fora_com_eml(cl, segunda).status_code == 201
+    assert _desfazer(cl, segunda).status_code == 200
+    assert _evidencias_de(segunda) == [] and _evidencias_de(primeira) == [rel]
+    assert arquivos.caminho_seguro(rel).exists()
+
+
+def test_desfazer_recebe_o_id_do_envio_e_recusa_outro(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    r = _fora(cl, mid)
+    assert r.status_code == 201
+    envio = r.json()["envio_auditoria_id"]
+    assert _linha("SELECT acao FROM audit_log WHERE id=?", envio)["acao"] == medicao_planilhas.ENVIO
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={"envio_auditoria_id": envio + 999})
+    assert r.status_code == 409 and "Outro envio da planilha/carta" in r.json()["detail"]
+    assert _medicao(cl, mid)["estado"] == "planilha_enviada"
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer", json={"envio_auditoria_id": envio})
+    assert r.status_code == 200, r.text
+    assert _medicao(cl, mid)["estado"] == "planilha_gerada"
+
+
+def test_dois_desfazer_simultaneos_dao_um_200_e_um_409(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora(cl, mid).status_code == 201
+    largada, respostas = threading.Barrier(2), []
+
+    def dispara():
+        largada.wait()
+        respostas.append(_desfazer(cl, mid))
+
+    ts = [threading.Thread(target=dispara) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    assert _acoes(mid).count(medicao_planilhas.ENVIO_DESFEITO) == 1
+    assert _medicao(cl, mid)["estado"] == "planilha_gerada"
+
+
 def test_desfazer_recusa_quando_algo_aconteceu_depois_do_envio(api):
     cl, cid, _ = api
     mid = _planilha(cl, cid)

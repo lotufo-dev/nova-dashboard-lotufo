@@ -1870,6 +1870,41 @@ def test_numero_do_orgao_aceita_o_link_do_siga_no_envio_pelo_sistema(api, monkey
     assert _numero(cl, mid) == "X-1"
 
 
+def test_o_par_salva_o_mesmo_link_nas_duas_medicoes_no_envio_pelo_sistema(api, monkeypatch):
+    # a pagina da medicao salva o processo do par uma vez por medicao (PassoEnvio, CampoProcesso): o segundo POST,
+    # com o mesmo link do mesmo protocolo, volta 200 sem gravar outro evento
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", SIGA_MODELO)
+    cl, c, ids = api
+    pid = _enviar_sinfra(cl, ids)
+    link = "https://siga.exemplo.com.br/acompanhar?n=PAR111"
+    for mid in (ids["sinfra_exec"], ids["sinfra_reaj"]):
+        r = cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": link})
+        assert r.status_code == 200, r.text
+    assert [tuple(x) for x in c.execute("SELECT protocolo_id FROM siga_processos WHERE codigo='PAR111'")] == [(pid,)]
+    assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='protocolo.siga'").fetchone()[0] == 1
+    # a rota do protocolo continua recusando o mesmo link sem numero (issue #328)
+    r = cl.post(f"/api/protocolos/{pid}/numero-orgao", data={"numero": "", "link_siga": link})
+    assert r.status_code == 422
+
+
+def test_o_par_salva_o_mesmo_link_nas_duas_medicoes_no_envio_por_fora(api, monkeypatch):
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", SIGA_MODELO)
+    cl, c, ids = api
+    par = [ids["sinfra_exec"], ids["sinfra_reaj"]]
+    r = cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(x) for x in par], "enviado_em": "2026-09-15",
+                                                   "observacao": "Pelo Outlook, ao fiscal do contrato"})
+    assert r.status_code == 200, r.text
+    link = "https://siga.exemplo.com.br/acompanhar?n=PAR222"
+    for mid in par:
+        r = cl.post(f"/api/notas/{mid}/numero-orgao", json={"numero": link})
+        assert r.status_code == 200, r.text
+    assert [tuple(x) for x in c.execute("SELECT medicao_id FROM siga_processos WHERE codigo='PAR222'")] == [(par[0],)]
+    # a medicao de outra obra, com o mesmo link, continua recusada
+    assert _fora(cl, ids["mtpar_exec"]).status_code == 200
+    r = cl.post(f"/api/notas/{ids['mtpar_exec']}/numero-orgao", json={"numero": link})
+    assert r.status_code == 422 and "já está ligado a outra medição" in r.json()["detail"]
+
+
 def _enviar_sinfra(cl, ids):
     pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
         ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]

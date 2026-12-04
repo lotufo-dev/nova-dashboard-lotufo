@@ -115,9 +115,10 @@ def sugestao(conn, contrato_id: int, tipo: str | None = None) -> dict:
 
 
 def _sugestao(conn, contrato_id: int, tipo: str) -> dict:
+    # a prevista com baixa nao e' a proxima: a obra nao mediu naquela competencia (medicoes.SQL_COM_BAIXA)
     prevista = conn.execute(
         "SELECT numero, competencia FROM medicoes WHERE contrato_id=? AND tipo=? AND estado='prevista' "
-        "ORDER BY competencia, numero LIMIT 1", (contrato_id, tipo)).fetchone()
+        f"AND NOT ({medicoes.SQL_COM_BAIXA}) ORDER BY competencia, numero LIMIT 1", (contrato_id, tipo)).fetchone()
     ultima = conn.execute(
         "SELECT numero, competencia, numero_orgao FROM medicoes WHERE contrato_id=? AND tipo=? "
         f"AND estado NOT IN ({','.join('?' * len(FORA_DO_ACUMULADO))}) ORDER BY numero DESC LIMIT 1",
@@ -546,9 +547,10 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     ja_existia = (arquivos.pasta("evidencias") / f"{arquivos.sha_de(eml[1])}.eml").exists()
                     rel, sha = arquivos.gravar_bytes("evidencias", eml[1], "eml")
                     gravado.update(rel=rel, novo=not ja_existia)
-                    conn.execute("INSERT OR IGNORE INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, "
-                                 "item_id, arquivo, sha256, tamanho) VALUES (?,'operacao','evidencia_orgao',?,?,?,?,?)",
-                                 (medicao_id, (eml[0] or "envio.eml")[-200:], sha, rel, sha, len(eml[1])))
+                    cur = conn.execute("INSERT OR IGNORE INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, "
+                                       "item_id, arquivo, sha256, tamanho) VALUES (?,'operacao','evidencia_orgao',?,?,?,?,?)",
+                                       (medicao_id, (eml[0] or "envio.eml")[-200:], sha, rel, sha, len(eml[1])))
+                    gravado["linha_inserida"] = cur.rowcount == 1
                 antes, reajuste_id = None, None
                 if m["estado"] == "planilha_gerada":
                     antes = {k: m[k] for k in ("estado", "planilha_enviada_em", "planilha_envio_origem")}
@@ -567,6 +569,11 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                 cria_siga = bool(protocolo_) and _linha_siga(conn, medicao_id) is None
                 # o que este registro mexe alem do evento, para o desfazer (`desfazer_envio_externo`) voltar so' isso
                 desfazer = {"siga_numero_criado": cria_siga, "reajuste_congelado_id": reajuste_id}
+                # o .eml: a linha da evidencia e o arquivo saem no desfazer so' se foi ESTE registro que os criou (o
+                # INSERT OR IGNORE nao insere a evidencia repetida; o arquivo de mesmo sha ja' podia existir)
+                if rel:
+                    desfazer.update(eml_linha_inserida=bool(gravado.get("linha_inserida")),
+                                    eml_arquivo_novo=bool(gravado.get("novo")))
                 if campos["codigo_siga"]:
                     desfazer["siga_processos_antes"] = _processos_do_link(conn, medicao_id, campos["codigo_siga"])
                 auditoria.registrar(conn, usuario_id, ENVIO, "medicao", medicao_id, antes, {
@@ -576,6 +583,7 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     # pagina da medicao (04/12/2026): o oficio e o link do SIGA do envio por fora
                     "numero_oficio": campos["numero_oficio"], "link_siga": campos["link_siga"],
                     "desfazer": desfazer})
+                envio_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]     # o evento acima
                 if cria_siga:
                     _gravar_numero_siga(conn, usuario_id, m, protocolo_)
                 if campos["link_siga"]:
@@ -593,7 +601,9 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
         if gravado.get("novo"):                 # falha no proprio COMMIT
             notas_envio._remover_eml_sem_registro(conn, gravado["rel"])
         raise
-    return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"]}
+    # `envio_auditoria_id`: o evento deste envio, que o Desfazer da tela manda de volta (desfaz este, e nao outro)
+    return {"medicao_id": medicao_id, "estado": "planilha_enviada", "versao": vigente["versao"],
+            "envio_auditoria_id": envio_id}
 
 
 # --- desfazer o envio por fora (pagina da medicao, 04/12/2026; regras comuns em `desfazer`) -------------------------
@@ -647,15 +657,18 @@ def _acontecido_depois(conn, entidade_id: int, ev, permitidas: set[str]) -> bool
     return False
 
 
-def desfazer_envio_externo(conn, usuario: dict, medicao_id: int) -> None:
+def desfazer_envio_externo(conn, usuario: dict, medicao_id: int, envio_id: int | None = None) -> None:
     """Desfaz o ultimo envio por fora da planilha/carta (o "Desfazer" de 15 s da tela): so' de quem registrou ou do
     administrador, ate' `desfazer.JANELA` depois e so' se nada aconteceu depois (sem boletim, revisao, outro envio,
     nº do SIGA corrigido...). Na 1a enviada a medicao volta a `planilha_gerada` e o pedido congelado no envio e'
     solto (o da medicao e o do reajuste que congelou junto); na revisao, so' o envio dela sai. O nº do SIGA criado pelo
     registro sai; o processo que o link ligou perde o vinculo (o criado agora, sem leitura, sai). O evento do envio
     fica na auditoria e um evento novo (`ENVIO_DESFEITO`) leva o antes completo e o id dele, que toda leitura do envio
-    deixa de contar. Recusas: `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao` (403), ValueError (422)."""
-    from app import desfazer
+    deixa de contar. `envio_id` (o `envio_auditoria_id` do registro, que a tela devolve): desfaz esse envio e recusa se
+    outro envio entrou depois dele. A evidencia .eml que o registro inseriu sai; o arquivo, so' se nenhuma linha o cita.
+    Recusas: `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao` (403), ValueError (422)."""
+    from app import desfazer, notas_envio
+    eml_solto = None
     with db.mutacao(conn):
         m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
         if m is None:
@@ -665,6 +678,9 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int) -> None:
         d = (_json_dict(ev["depois"]) or {}) if ev else {}
         if ev is None or d.get("origem") != "externo":
             raise ValueError("Esta medição não tem envio por fora da planilha/carta a desfazer")
+        if envio_id is not None and ev["id"] != envio_id:
+            raise desfazer.NaoDesfaz("Outro envio da planilha/carta foi registrado depois deste: o registro não se "
+                                     "desfaz mais (corrija com um registro novo)")
         if ev["id"] in envios_desfeitos(conn, [medicao_id]):
             raise desfazer.NaoDesfaz("Este envio por fora já foi desfeito")
         desfazer.conferir(usuario, ev["usuario_id"], ev["criado_em"])
@@ -709,10 +725,19 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int) -> None:
                 feito["numero_siga_desfeito"] = linha["numero_processo"]
         if o_que.get("siga_processos_antes"):
             feito["processos_siga"] = _voltar_processos(conn, o_que["siga_processos_antes"])
+        if d.get("eml") and o_que.get("eml_linha_inserida"):
+            conn.execute("DELETE FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='evidencia_orgao' AND arquivo=?",
+                         (medicao_id, d["eml"]))
+            feito["eml_desfeito"] = d["eml"]
+            if o_que.get("eml_arquivo_novo"):
+                eml_solto = d["eml"]
         auditoria.registrar(conn, usuario["id"], ENVIO_DESFEITO, "medicao", medicao_id,
                             {"envio": d, "envio_antes": antes_ev, "estado": m["estado"],
                              "planilha_enviada_em": m["planilha_enviada_em"],
                              "planilha_envio_origem": m["planilha_envio_origem"]}, feito)
+    # depois do COMMIT: o arquivo que o registro criou sai, sob o lock, so' se nenhuma linha o cita
+    if eml_solto:
+        notas_envio._remover_eml_sem_registro(conn, eml_solto)
 
 
 def _voltar_processos(conn, retrato: dict) -> list[dict]:

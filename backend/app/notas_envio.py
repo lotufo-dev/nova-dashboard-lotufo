@@ -834,6 +834,20 @@ def _protocolo_enviado(conn, medicao_id: int):
         "ORDER BY p.id DESC LIMIT 1", (medicao_id,)).fetchone()
 
 
+def _mesmo_envio_externo(conn, medicao_id: int, outra_id: int) -> bool:
+    """As duas medicoes sao o par (mesma obra e nº) e o registro por fora vigente de cada uma e' o mesmo envio (mesmo
+    dia e oficio, como a pagina da medicao os junta numa linha so')."""
+    par = conn.execute("SELECT 1 FROM medicoes a JOIN medicoes b ON b.contrato_id=a.contrato_id AND b.numero=a.numero "
+                       "WHERE a.id=? AND b.id=?", (medicao_id, outra_id)).fetchone()
+    if par is None:
+        return False
+    def registro(mid):
+        return conn.execute("SELECT data, numero_oficio FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' "
+                            "AND desfeita_em IS NULL AND protocolo_id IS NULL ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
+    a, b = registro(medicao_id), registro(outra_id)
+    return a is not None and b is not None and tuple(a) == tuple(b)
+
+
 def _ultimo_protocolo(conn, medicao_id: int):
     return conn.execute("SELECT id, data, numero_processo FROM medicao_protocolos WHERE medicao_id=? "
                         "AND etapa='nota' AND desfeita_em IS NULL ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
@@ -881,6 +895,10 @@ def registrar_numero_orgao(conn, usuario_id: int, medicao_id: int, numero: str) 
     p = _protocolo_enviado(conn, medicao_id)
     if p:
         if codigo:
+            # o par (execucao e reajuste no mesmo protocolo) salva o link uma vez por medicao: o mesmo link do mesmo
+            # protocolo, de novo, ja' esta' gravado (a rota do protocolo continua recusando o repetido, issue #328)
+            if codigo == siga.codigo_do_protocolo(conn, p["id"]):
+                return
             protocolo.registrar_numero_orgao(conn, usuario_id, p["id"], "", None, link_siga=texto)
         else:
             protocolo.registrar_numero_orgao(conn, usuario_id, p["id"], numero, None)
@@ -890,6 +908,13 @@ def registrar_numero_orgao(conn, usuario_id: int, medicao_id: int, numero: str) 
         raise ValueError("Medição sem envio registrado")
     if codigo:
         with db.mutacao(conn):
+            # o par registrado por fora no mesmo envio (mesmo dia e oficio): o processo ja' ligado a' outra metade e'
+            # o deste envio, e o segundo Salvar nao muda nada
+            ligado = conn.execute("SELECT medicao_id, protocolo_id FROM siga_processos WHERE codigo=? ORDER BY id LIMIT 1",
+                                  (codigo,)).fetchone()
+            if ligado is not None and ligado["protocolo_id"] is None and ligado["medicao_id"] not in (None, medicao_id) \
+                    and _mesmo_envio_externo(conn, medicao_id, ligado["medicao_id"]):
+                return
             siga.registrar_link_medicao(conn, usuario_id, medicao_id, codigo, mp["numero_processo"])
         return
     with db.mutacao(conn):

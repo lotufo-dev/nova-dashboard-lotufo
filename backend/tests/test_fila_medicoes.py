@@ -274,7 +274,7 @@ def test_concluidas_e_obras_sem_medicao(conn, cenario):
 
 
 def test_prevista_com_baixa_sai_da_fila_e_a_sem_baixa_continua(conn, cenario):
-    """Migracao 103: a obra so' com a prevista da competencia, com baixa, nao mediu no mes: sai do "sem medicao" da
+    """Migracao 105: a obra so' com a prevista da competencia, com baixa, nao mediu no mes: sai do "sem medicao" da
     fila e do quadro, da linha "nao iniciada" da lista e o "Iniciar" nao a abre. A prevista sem baixa continua; e a
     baixa so' vale na prevista (a que seguiu volta a contar)."""
     from app import medicoes

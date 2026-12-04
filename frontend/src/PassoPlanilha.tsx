@@ -13,7 +13,7 @@ import {
   LinhaLista, Lista, Nota, Pares, Recolhe, Recusa, Soltar, Tirar, Traco, type Par,
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
-import { useMensagem } from "./mensagemFlutuante";
+import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
 import { dataDoEnvio, revisaoPendente, rotuloVersao, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
@@ -210,9 +210,11 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
     } catch (e) { setErroJanela(mensagemDeErro(e)); return false; } finally { setSalvando(false); }
   };
 
-  async function desfazer() {
+  // `envioId`: o evento do envio que o registro devolveu; o servidor desfaz esse, e nao um que outra pessoa registrou
+  async function desfazer(envioId?: number) {
     try {
-      await api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST" });
+      await api(`/api/medicoes/${m.id}/planilhas/envio-externo/desfazer`, { method: "POST",
+        ...(envioId ? { body: JSON.stringify({ envio_auditoria_id: envioId }) } : {}) });
     } catch (e) {
       const frase = mensagemDeErro(e);
       if (montado.current) setRecusa(frase); else avisos.current.aoFalharDesfazer?.(frase);
@@ -317,9 +319,9 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
-              aoRegistrar={() => {
+              aoRegistrar={envioId => {
                 setConfirmacao(""); setRecusa("");
-                mostrar({ titulo: "Envio registrado.", desfazer: () => { void desfazer(); } });
+                mostrar({ titulo: "Envio registrado.", desfazer: () => { void desfazer(envioId); }, prazoAbsoluto: prazoDoDesfazer() });
                 depois();
               }} />
           )}
@@ -356,7 +358,7 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
 function FormEnvioExterno({ d, vigente, pendente, podeEnviar, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar }: {
   d: DetalhePlanilha; vigente: Versao; pendente: boolean; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
-  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void; aoRegistrar: () => void;
+  aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void; aoRegistrar: (envioId?: number) => void;
 }) {
   const id = useId();
   const [data, setData] = useState(hojeLocal());
@@ -381,8 +383,10 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, podeRevisar, motiv
     if (processo.trim()) fd.append("numero_protocolo", processo.trim());
     if (eml) fd.append("eml", eml);
     setOcupado(true); setRecusa("");
+    let envioId: number | undefined;
     try {
-      await apiForm(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
+      const r = await apiForm<{ envio_auditoria_id?: number }>(`/api/medicoes/${d.id}/planilhas/envio-externo`, fd);
+      envioId = r?.envio_auditoria_id;
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       if (envioReservado(e)) aoReserva(e.corpo);
@@ -390,7 +394,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, podeRevisar, motiv
       return;
     }
     setOcupado(false);
-    aoRegistrar();
+    aoRegistrar(envioId);
   }
 
   return (

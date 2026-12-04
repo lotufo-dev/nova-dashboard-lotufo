@@ -905,13 +905,20 @@ def desfazer_http(conn: sqlite3.Connection, acao) -> dict:
     return {"ok": True}
 
 
+class DesfazerEnvioIn(BaseModel):
+    # o `envio_auditoria_id` que o registro devolveu: desfaz esse envio, e nao o ultimo que outra pessoa registrou
+    envio_auditoria_id: int | None = Field(None, ge=1)
+
+
 @router.post("/api/medicoes/{medicao_id}/planilhas/envio-externo/desfazer")
-def desfazer_envio_externo_planilha(medicao_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+def desfazer_envio_externo_planilha(medicao_id: ID, dados: DesfazerEnvioIn | None = None,
+                                    usuario: dict = Depends(exigir("editar_cadastros")),
                                     conn: sqlite3.Connection = Depends(conexao)):
     """O "Desfazer" (15 s na tela) do envio por fora da planilha/carta: ate' 60 s, de quem registrou ou do
     administrador, sem nada depois (`medicao_planilhas.desfazer_envio_externo`)."""
     _medicao_existe(conn, medicao_id)
-    return desfazer_http(conn, lambda: medicao_planilhas.desfazer_envio_externo(conn, usuario, medicao_id))
+    envio_id = dados.envio_auditoria_id if dados else None
+    return desfazer_http(conn, lambda: medicao_planilhas.desfazer_envio_externo(conn, usuario, medicao_id, envio_id))
 
 
 class NumeroSigaIn(BaseModel):

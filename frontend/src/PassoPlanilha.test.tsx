@@ -67,13 +67,18 @@ describe("Passo Planilha e carta: a vez", () => {
   it("registra o envio externo com data, meio, ofício e processo; a mensagem traz o Desfazer, que desfaz e relê", async () => {
     let atual = detalhe();
     const posts: string[] = [];
+    const corpos: unknown[] = [];
     servidor(() => atual);
     api.mockImplementation(async (url: string, opts?: RequestInit) => {
       if (url === "/api/medicoes/5") return atual;
-      if (opts?.method === "POST") { posts.push(url); atual = detalhe(); return { ok: true }; }
+      if (opts?.method === "POST") { posts.push(url); corpos.push(opts.body); atual = detalhe(); return { ok: true }; }
       return [];
     });
-    apiForm.mockImplementation(async () => { atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }); return { versao: 1 }; });
+    // o registro devolve o id do evento do envio, que o Desfazer manda de volta (desfaz este, e nao outro)
+    apiForm.mockImplementation(async () => {
+      atual = detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] });
+      return { versao: 1, envio_auditoria_id: 77 };
+    });
     const aoMudar = vi.fn();
     passo({ aoMudar });
     const form = await screen.findByRole("region", { name: "Registrar envio externo" });
@@ -93,6 +98,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
     fireEvent.click(within(toast).getByRole("button", { name: "Desfazer" }));
     await waitFor(() => expect(posts).toEqual(["/api/medicoes/5/planilhas/envio-externo/desfazer"]));
+    expect(corpos).toEqual([JSON.stringify({ envio_auditoria_id: 77 })]);
     expect(await screen.findByText("Registro do envio desfeito.")).toBeTruthy();
     expect(await screen.findByRole("region", { name: "Registrar envio externo" })).toBeTruthy();
     expect(aoMudar).toHaveBeenCalledTimes(2);

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { api } from "./api";
-import { textoParaHtml } from "./htmlEmail";
+import { limparHtml, textoParaHtml } from "./htmlEmail";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { Botao, MensagemCampo } from "./medicaoKit";
@@ -137,7 +137,8 @@ export function useRemetente(ligado = true): string | null {
 
 /** O e-mail em leitura (diretoria, passo da vez de outro): as fichas sem o X, o assunto e o corpo, sem barra. */
 export function EmailLido({ m }: { m: Pick<Mensagem, "para" | "copia" | "assunto" | "corpo"> & { cco?: string[] } }) {
-  const html = useMemo(() => ({ __html: TAG_DO_EDITOR.test(m.corpo) ? m.corpo : textoParaHtml(m.corpo) }), [m.corpo]);
+  // o HTML passa pela lista fechada aqui tambem: a leitura nao confia que o corpo gravado ja' veio limpo
+  const html = useMemo(() => ({ __html: TAG_DO_EDITOR.test(m.corpo) ? limparHtml(m.corpo) : textoParaHtml(m.corpo) }), [m.corpo]);
   return (
     <article className="k-cartao k-mensagem medicao-email" aria-label="E-mail ao órgão">
       <div className="medicao-email__campos">
@@ -146,7 +147,7 @@ export function EmailLido({ m }: { m: Pick<Mensagem, "para" | "copia" | "assunto
         {(m.cco ?? []).length > 0 && <Linha rotulo="Cco">{(m.cco ?? []).map(e => <Ficha key={e} texto={e} titulo={e} />)}</Linha>}
         <Linha rotulo="Assunto"><span className="k-texto k-texto--forte">{m.assunto}</span></Linha>
       </div>
-      {/* o corpo vem do servidor em texto (a previa) ou em HTML ja' limpo pela lista fechada dele */}
+      {/* o corpo vem do servidor em texto (a previa) ou em HTML, limpo de novo pela lista fechada (`limparHtml`) */}
       <div className="k-mensagem__corpo medicao-email__corpo" dangerouslySetInnerHTML={html} />
     </article>
   );

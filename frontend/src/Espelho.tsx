@@ -11,7 +11,7 @@ import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fm
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { IconeKit } from "./iconesKit";
 import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
-import { useMensagem } from "./mensagemFlutuante";
+import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Grade, LinhaLista, Lista, Nota,
          Recolhe, Recusa, Rodape, Traco } from "./medicaoKit";
 
@@ -278,7 +278,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     }
     setJanela(null);
     void carregar().catch(() => {});
-    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp); } });
+    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() });
     aoMudar();
     return null;
   };
