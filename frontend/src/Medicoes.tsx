@@ -101,6 +101,8 @@ export type Medicao = {
     diferenca_centavos: number } | null;
   // #286: a capa do SMO do boletim vigente divergente do cadastro (prazos, valores, acumulado), uma frase por item
   capa_divergencias?: string[];
+  /** a prevista que nao vai acontecer: a administracao deu baixa (sai da Fila e da Inicio), com o motivo e quem */
+  baixa_em?: string | null; baixa_motivo?: string | null; baixa_por_nome?: string | null;
 };
 
 // dinheiro mora em formato.ts (F-86: sinal de menos U+2212); continua exportado daqui para quem ja importa

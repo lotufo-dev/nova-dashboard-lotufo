@@ -27,7 +27,14 @@ export type Mensagem = {
   tom?: TomMensagem;
   /** Nao some sozinha: fica ate' a pessoa fechar no X. */
   permanente?: boolean;
+  /** Com Desfazer: o instante (ms, `Date.now()`) depois do qual o servidor nao desfaz mais. A mensagem sai nele mesmo
+   *  com a contagem parada (aba escondida, foco dentro): quem volta depois do prazo nao clica para receber recusa. */
+  prazoAbsoluto?: number;
 };
+
+/** O prazo absoluto do Desfazer de um registro: 5 s antes dos 60 s do servidor (`desfazer.JANELA`), para o clique no
+ *  limite nao chegar depois dele. */
+export const prazoDoDesfazer = () => Date.now() + 55_000;
 
 export const SEGUNDOS_MENSAGEM = 6;
 export const SEGUNDOS_DESFAZER = 15;
@@ -121,7 +128,7 @@ function useAbaEscondida(): boolean {
 }
 
 /** Uma mensagem (.k-toast). Usada pelo provedor; solta, serve a' vitrine e a quem tiver pilha propria. */
-export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, aoSair }: Mensagem & { aoSair: () => void }) {
+export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, aoSair }: Mensagem & { aoSair: () => void }) {
   const total = desfazer ? SEGUNDOS_DESFAZER : SEGUNDOS_MENSAGEM;
   const [resta, setResta] = useState(total);
   const [mouse, setMouse] = useState(false);
@@ -138,6 +145,14 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
     const t = setTimeout(() => setResta(r => r - 1), 1000);
     return () => clearTimeout(t);
   }, [resta, parada]);
+  // o prazo do servidor corre no relogio, nao na contagem: conferido ao voltar a' aba (o timer da aba escondida atrasa)
+  useEffect(() => {
+    if (!desfazer || prazoAbsoluto === undefined) return;
+    const falta = prazoAbsoluto - Date.now();
+    if (falta <= 0) { aoSairRef.current(); return; }
+    const t = setTimeout(() => aoSairRef.current(), falta);
+    return () => clearTimeout(t);
+  }, [desfazer, prazoAbsoluto, escondida]);
 
   return (
     <div className={tom === "sucesso" ? "k-toast" : `k-toast k-toast--${tom}`} role={tom === "alerta" ? "alert" : "status"}

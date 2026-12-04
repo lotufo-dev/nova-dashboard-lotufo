@@ -1,26 +1,24 @@
 import { useRascunho } from "./rascunho";
-import { useEffect, useRef, useState } from "react";
-import CaixaAviso, { CaixaJustificativa } from "./CaixaAviso";
+import { useEffect, useId, useRef, useState } from "react";
 import CampoCompetencia from "./CampoCompetencia";
 import CampoValor from "./CampoValor";
-import ErroCampo from "./ErroCampo";
-import ComporEmail, { type Mensagem } from "./ComporEmail";
 import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
-import { IconeAlerta, IconeBaixar, IconeMais } from "./icones";
 import { larDoEspelho, tituloMedicao } from "./medicao";
-import { brl } from "./Medicoes";
+import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
-import { fmtCompetencia as competenciaBR, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
-import Janela from "./Janela";
-import Rolagem from "./Rolagem";
-import Selo from "./Selo";
+import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
-import Falha from "./Falha";
+import { IconeKit } from "./iconesKit";
+import { Aviso, Carregando, Falha, Janela, Selo, Vazio } from "./pecasKit";
+import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Grade, LinhaLista, Lista, Nota,
+         Recolhe, Recusa, Rodape, Traco } from "./medicaoKit";
 
-// Espelho de NF (bloco 2, spec §3 passos 1-2): a medicao nasce aqui. A pessoa digita numero,
-// competencia e os valores da regra da obra; o sistema calcula uma linha por nota, gera os
-// .docx e manda o e-mail ao faturamento pela conta de quem clicou.
+// Espelho de NF (spec §3 passos 1-2), no passo Espelhos da pagina da medicao, no kit (prototipo aprovado em 03/12/2026,
+// final-kit/passos.js pEspelhos e janelas.js 'faturamento' e 'espelho-fora'). A pessoa confere os valores da regra da obra;
+// o sistema calcula uma linha por nota, gera os .docx e manda o e-mail ao faturamento pela conta de quem clicou, ou registra
+// o envio feito fora do sistema (com Desfazer de 15 s na mensagem flutuante).
 
 type Entrada = { chave: string; rotulo: string; natureza: string };
 type Regra = { situacao: "prova" | "ativa"; entradas: Entrada[]; saidas: number };
@@ -34,11 +32,14 @@ type Saida = {
 type Previa = { saidas: Saida[]; medicoes: { tipo: string; valor_centavos: number; existente: string | null; sem_boletim?: boolean }[];
   avisos: string[]; periodo: string;
   travados?: { tipo: string; valor_centavos: number; fonte: "boletim" | "atestado" | "pedido"; opcional: boolean; sem_boletim: boolean }[] };
-// de onde veio o valor travado: o aprovado do boletim, o atestado digitado (vale como aprovado) ou o pedido
-const ORIGEM_TRAVADO: Record<string, string> = { boletim: "aprovado do boletim", atestado: "aprovado", pedido: "pedido" };
+// de onde veio o valor travado: o aprovado do boletim, o atestado digitado (vale como aprovado) ou o solicitado
+const ORIGEM_TRAVADO: Record<string, string> = { boletim: "aprovado do boletim", atestado: "aprovado", pedido: "solicitado" };
 const MIN_JUSTIFICATIVA_SEM_BOLETIM = 10;    // espelhos.MIN_JUSTIFICATIVA_SEM_BOLETIM
+const TETO_OBSERVACAO_EXTERNO = 500;         // espelhos.TETO_OBSERVACAO_EXTERNO
 const ESTADOS_ESPELHO = ["espelho_gerado", "espelho_enviado"];
-type Arquivo = { documento_id: number; saida: string; nome: string; tamanho: number };
+// "Gerar novamente" so' ate' a emissao da nota (prototipo: "disponível até a emissão da nota")
+const ANTES_DA_NOTA = ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido", ...ESTADOS_ESPELHO];
+type ArquivoEspelho = { documento_id: number; saida: string; nome: string; tamanho: number };
 type Envio = { id: number; remetente: string; para: string[]; copia: string[]; assunto: string; enviado_em: string };
 // #798: o envio ao faturamento feito por fora, registrado na versao (o dia informado, sem hora)
 type EnvioExterno = { enviado_em: string; observacao: string | null; registrado_em: string; registrado_por_nome: string | null };
@@ -46,11 +47,12 @@ type EspelhoDetalhe = {
   id: number; numero: number; competencia: string; versao: number; situacao: "vigente" | "substituido";
   entradas: Record<string, number>; periodo_inicio: string | null; periodo_fim: string | null;
   criado_em: string; criado_por_nome: string | null; motivo: string | null; saidas: Saida[];
-  medicoes: { id: number; tipo: string; estado: string; superado?: boolean }[]; arquivos: Arquivo[]; envio: Envio | null;
+  medicoes: { id: number; tipo: string; estado: string; superado?: boolean }[]; arquivos: ArquivoEspelho[]; envio: Envio | null;
   envio_externo?: EnvioExterno | null;
 };
 type PreviaEnvio = { para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number }[]; total: number; limite: number; avisos: string[] };
+type Mensagem = { para: string[]; copia: string[]; cco: string[]; assunto: string; corpo: string };
 
 const TIPO: Record<string, string> = { execucao: "execução", reajuste: "reajuste", projeto: "projeto" };
 
@@ -66,74 +68,76 @@ function mesCivil(comp: string): [string, string] {
   const ultimo = new Date(Number(m[1]), Number(m[2]), 0).getDate();
   return [`${m[1]}-${m[2]}-01`, `${m[1]}-${m[2]}-${String(ultimo).padStart(2, "0")}`];
 }
-function mensagem(e: unknown): string {
-  return mensagemDeErro(e);
-}
-const col = (v: number | null) => (v === null ? "—" : brl(v));
+// a tabela do espelho vem em reais sem o "R$" (o cabecalho diz "Valor (R$)"), como no prototipo
+const reais = (c: number | null) => (c === null ? "—" : brl(c).replace(/R\$\s?/, ""));
+const empresa = (s: Saida) => s.emissor.charAt(0).toUpperCase() + s.emissor.slice(1);
+const temIbsCbs = (s: Saida[]) => s.some(x => x.ibs !== null || x.cbs !== null);
 
-type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Previa }
-  | { tipo: "envio"; espelho: EspelhoDetalhe; previa: PreviaEnvio };
-
-// Dois lugares (NAVEGACAO.md): na obra, o cartao "Nova medicao", que so' gera o espelho e aponta para a
-// medicao que nasceu dele (na obra do fluxo antigo, mostra `semRegra`, o formulario a mao); com `medicao`,
-// a secao Espelho da pagina da medicao, com os espelhos dela e o envio ao faturamento. O espelho que atende
-// execucao e reajuste mora na medicao de execucao; a de reajuste mostra um resumo com o link.
 /** O valor de referencia de cada medicao para o total do espelho (#514): o aprovado do boletim, senao o pedido. */
 export type Referencia = { valor: number; fonte: "aprovado" | "pedido" };
 
-export default function Espelho({ contratoId, podeEditar, aoMudar, aoSaberRegra, medicao, semRegra, aoGerar, abrirForm: abrirLogo, parte, inicial, referencias }: {
-  contratoId: number; podeEditar: boolean; aoMudar: () => void; aoSaberRegra?: (ativa: boolean) => void;
-  medicao?: { id: number; tipo: string }; semRegra?: React.ReactNode;
-  /** Nova medicao (2026-10-09): recebe a medicao que nasceu do espelho, para abrir a pagina dela. */
-  aoGerar?: (medicaoId: number) => void;
-  /** Abre ja' no formulario (a pagina Nova medicao nao tem outra coisa a mostrar). */
+export type PropsEspelho = {
+  contratoId: number; podeEditar: boolean; aoMudar: () => void;
+  medicao: { id: number; tipo: string };
+  /** Abre ja' no formulario (medicao prevista ou com boletim, sem espelho vigente). */
   abrirForm?: boolean;
-  /** Pagina da medicao (#152): `espelho` e' a etapa 1 (os valores, os arquivos, "Gerar de novo"; sem moldura) e
-   *  `faturamento` a etapa 2 (o que foi ao faturamento e o envio). Sem `parte`, o cartao inteiro de antes. */
-  parte?: "espelho" | "faturamento";
   /** Numero e competencia da medicao prevista, para o formulario abrir preenchido. */
   inicial?: { numero: number; competencia: string };
-  /** #514: por medicao, o valor com que o total do espelho se confere ("igual ao aprovado") na parte `espelho`. */
+  /** #514: por medicao, o valor com que o total do espelho se confere ("Igual ao aprovado"). */
   referencias?: Record<number, Referencia | null>;
-}) {
+  /** Antes do kit a pagina montava o espelho em duas partes; hoje o passo e' um so' (aceito para nao quebrar quem chama). */
+  parte?: "espelho" | "faturamento";
+  /** Passo feito (aberto depois da vez): o "Feito em …" no alto, com "Ir ao passo atual (…)". */
+  feito?: boolean; atual?: string | null; aoIrAtual?: () => void;
+  /** O orgao (e o contrato) no quadro "Tomador" do espelho. */
+  tomador?: { orgao: string; instrumento?: string | null; medicao?: string | null } | null;
+  /** O Desfazer do envio externo recusado depois de a pagina ter saido do passo (a medicao ja' foi para Notas): a frase
+   *  vai para quem chama mostrar onde a pessoa esta'. Com o passo aberto, a frase aparece nele. */
+  aoFalharDesfazer?: (frase: string) => void;
+};
+
+type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Previa };
+type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: PreviaEnvio } | { tipo: "fora"; espelho: EspelhoDetalhe } | null;
+
+export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abrirForm: abrirLogo, inicial, referencias,
+  feito, atual, aoIrAtual, tomador, aoFalharDesfazer }: PropsEspelho) {
+  const mensagem = useMensagem();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
   const [passo, setPasso] = useState<Passo>({ tipo: "lista" });
   const [form, setForm] = useState<{ numero: string; competencia: string; entradas: Record<string, string>; motivo: string;
     periodoInicio: string; periodoFim: string }>(
     { numero: "", competencia: "", entradas: {}, motivo: "", periodoInicio: "", periodoFim: "" });
-  const [erro, setErro] = useState("");
+  const [erroCarga, setErroCarga] = useState("");
+  const [tentando, setTentando] = useState(false);
+  // a recusa do servidor perto de onde se agiu: no formulario, na conferencia ou no passo (abrir o envio, anexar)
+  const [recusa, setRecusa] = useState("");
   // #284: "seguir sem boletim" da medicao que ja' existia antes do espelho
   const [justificativa, setJustificativa] = useState("");
   const [erroJustificativa, setErroJustificativa] = useState<string | undefined>(undefined);
-  const [reservado, setReservado] = useState<{ id: number; reserva: Reserva } | null>(null);   // envio preso (409)
-  // Versao ja' enviada: so' manda de novo com a confirmacao marcada (S8, 10/10/2026). `jaEnviado`: o 409
-  // ESPELHO_JA_ENVIADO de quem tinha a tela aberta quando outro acabou de enviar.
-  const [reenviar, setReenviar] = useState(false);
-  const [jaEnviado, setJaEnviado] = useState(false);
-  // #798: "Já enviei por fora" -- o espelho cujo envio por fora esta' sendo registrado (a janela aberta)
-  const [fora, setFora] = useState<EspelhoDetalhe | null>(null);
-  const [ocupado, setOcupado] = useState(false);
-  const [feito, setFeito] = useState("");
-  // o espelho que acabou de ser gerado na obra: a mensagem aponta para a medicao dele
-  const [gerado, setGerado] = useState<number | null>(null);
+  const [janela, setJanela] = useState<JanelaAberta>(null);
+  const [tentouForm, setTentouForm] = useState(false);   // o formulario tem noValidate: os erros aparecem depois do clique
+  const [ocupado, setOcupado] = useState<null | "conferir" | "gerar" | "envio" | "anexo">(null);
   const geracao = useRef(0);
+  const montado = useRef(true);
+  const evidencia = useRef<HTMLInputElement>(null);
+  const alvoEvidencia = useRef<EspelhoDetalhe | null>(null);
   const baseForm = useRef(JSON.stringify(form));   // o formulario como abriu: so' conta como rascunho o que mudou
-  useRascunho(passo.tipo !== "lista" && passo.tipo !== "envio" && JSON.stringify(form) !== baseForm.current);
+  useRascunho(passo.tipo !== "lista" && JSON.stringify(form) !== baseForm.current);
+  useEffect(() => { montado.current = true; return () => { montado.current = false; }; }, []);
 
   const carregar = async () => {
     const g = geracao.current;
     const r = await api<{ regra: Regra | null; espelhos: EspelhoDetalhe[] }>(`/api/contratos/${contratoId}/espelho`);
     if (g !== geracao.current) return;
-    setRegra(r.regra); setEspelhos(r.espelhos);
-    aoSaberRegra?.(r.regra?.situacao === "ativa");
+    setRegra(r.regra); setEspelhos(r.espelhos); setErroCarga("");
     return r;
   };
 
   useEffect(() => {
     geracao.current += 1;
     const g = geracao.current;
-    setRegra(undefined); setEspelhos([]); setPasso({ tipo: "lista" }); setErro(""); setFeito(""); setGerado(null);
+    setRegra(undefined); setEspelhos([]); setPasso({ tipo: "lista" }); setErroCarga(""); setRecusa(""); setJanela(null);
     carregar()
       .then(r => {
         // quem so' consulta nao ganha o formulario aberto: o servidor recusaria a geracao (gate Sol, PR #528)
@@ -147,55 +151,39 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoSaberRegra,
         }
         setPasso({ tipo: "form" });
       })
-      .catch(e => { if (g === geracao.current) setErro(mensagem(e)); });
+      .catch(e => { if (g === geracao.current) setErroCarga(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contratoId]);
 
-  const titulo = medicao ? "Espelho" : "Nova medição";
-  // a secao da medicao tem ancora (#espelho): quem chega pela fila no passo "enviar ao faturamento" cai nela
-  // e na obra (#nova-medicao), onde a fila manda quem precisa gerar o espelho de uma obra sem medicao aberta
-  const idSecao = medicao ? "espelho" : "nova-medicao";
-  if (regra === undefined && !erro) {
-    return medicao || parte ? <section className={parte ? "espelho-etapa" : "cartao"} id={idSecao}><div className="vazio"><p>Carregando o espelho…</p></div></section> : null;
-  }
-  if (!regra || regra.situacao !== "ativa") {
-    // `undefined` aqui e' a carga que falhou: sem saber a regra, a tela nao oferece a medicao manual (o servidor a
-    // recusa numa obra com regra ativa, issue #12, mas a tela nao deve oferece-la)
-    const falhou = regra === undefined;
-    if (parte) {
-      return (
-        <section className="espelho-etapa pilha" id={idSecao}>
-          {erro && <Falha>{erro}{falhou ? " Recarregue a página para tentar de novo." : ""}</Falha>}
-          {!falhou && (medicao ? <div className="vazio"><p>Nenhum espelho.</p></div> : semRegra)}
-        </section>
-      );
-    }
+  if (regra === undefined && !erroCarga) return <Carregando rotulo="Carregando o espelho…" />;
+  if (regra === undefined) {
+    // sem saber a regra, a tela nao oferece nada: o servidor decide
     return (
-      <section className="cartao" aria-labelledby="titulo-espelho" id={idSecao}>
-        <div className="cartao__cabeca">
-          <h2 className="cartao__titulo" id="titulo-espelho">{titulo}</h2>
-        </div>
-        {erro && <div className="cartao__corpo"><Falha>{erro}{falhou ? " Recarregue a página para tentar de novo." : ""}</Falha></div>}
-        {!falhou && (medicao ? <div className="vazio"><p>Nenhum espelho.</p></div> : semRegra)}
-      </section>
+      <Falha titulo="Não foi possível ler o espelho." tentando={tentando}
+        aoTentar={() => { setTentando(true); void carregar().catch(e => setErroCarga(mensagemDeErro(e))).finally(() => setTentando(false)); }}>
+        {erroCarga}
+      </Falha>
     );
   }
+  if (!regra || regra.situacao !== "ativa") return <Vazio>Nenhum espelho.</Vazio>;
+  const entradas = regra.entradas;
 
-  // "Gerar de novo" parte dos valores da versao vigente (centavos -> "1.234,56"): quem corrige um
+  // "Gerar novamente" parte dos valores da versao vigente (centavos -> "1.234,56"): quem corrige um
   // campo nao redigita os outros nem zera uma natureza sem querer.
   const brlPuro = (c: number) => brl(c).replace(/^R\$\s?/, "");
   const abrirForm = (base?: EspelhoDetalhe) => {
-    setErro(""); setFeito(""); setGerado(null);
+    setRecusa("");
     const [pi, pf] = base?.periodo_inicio && base.periodo_fim ? [base.periodo_inicio, base.periodo_fim]
-      : mesCivil(base ? base.competencia : "");
-    const novo = { numero: base ? String(base.numero) : "", competencia: base ? base.competencia : "",
-      entradas: Object.fromEntries(regra.entradas.map(e => {
+      : mesCivil(base ? base.competencia : inicial?.competencia ?? "");
+    const novo = { numero: base ? String(base.numero) : inicial ? String(inicial.numero) : "",
+      competencia: base ? base.competencia : inicial?.competencia ?? "",
+      entradas: Object.fromEntries(entradas.map(e => {
         const c = base?.entradas?.[e.chave];
         return [e.chave, c ? brlPuro(c) : ""];
       })), motivo: "", periodoInicio: pi, periodoFim: pf };
     baseForm.current = JSON.stringify(novo);
-    setForm(novo);
+    setForm(novo); setTentouForm(false);
     setPasso({ tipo: "form" });
   };
 
@@ -211,13 +199,20 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoSaberRegra,
     };
   };
 
-  const conferir = async (ev: React.FormEvent) => {
-    ev.preventDefault(); setErro(""); setJustificativa(""); setErroJustificativa(undefined); setOcupado(true);
+  const erroNumero = tentouForm && !/^\d{1,3}$/.test(form.numero.trim()) ? "Informe o nº da medição (até 3 algarismos)." : undefined;
+  const erroCompetencia = tentouForm && !/^\d{4}-\d{2}$/.test(paraCompetencia(form.competencia)) ? "Informe a competência (MM/AAAA)." : undefined;
+  const conferir = async () => {
+    setTentouForm(true);
+    // o que nao vai ao servidor: numero e competencia, e o valor colado em formato invalido (o CampoValor ja' diz o erro)
+    const invalido = !/^\d{1,3}$/.test(form.numero.trim()) ? "esp-numero" : !/^\d{4}-\d{2}$/.test(paraCompetencia(form.competencia)) ? "esp-competencia"
+      : entradas.map(en => `esp-${en.chave}`).find(id => (document.getElementById(id) as HTMLInputElement | null)?.checkValidity() === false);
+    if (invalido) { document.getElementById(invalido)?.focus(); return; }
+    setRecusa(""); setJustificativa(""); setErroJustificativa(undefined); setOcupado("conferir");
     try {
       const p = await api<Previa>(`/api/contratos/${contratoId}/espelho/previa`, {
         method: "POST", body: JSON.stringify(corpoEspelho()) });
       setPasso({ tipo: "previa", previa: p });
-    } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); }
+    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   };
 
   const gerar = async () => {
@@ -227,528 +222,581 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, aoSaberRegra,
       document.getElementById("esp-sem-boletim")?.focus();
       return;
     }
-    setErro(""); setErroJustificativa(undefined); setOcupado(true);
+    setRecusa(""); setErroJustificativa(undefined); setOcupado("gerar");
     try {
-      const r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, {
+      await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, {
         method: "POST", body: JSON.stringify({ ...corpoEspelho(),
           ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
-      const novos = await carregar();
-      const esp = novos?.espelhos.find(e => e.id === r.espelho_id);
-      const lar = esp ? larDoEspelho(esp) : undefined;
-      if (aoGerar && lar) { aoGerar(lar); return; }
+      baseForm.current = JSON.stringify(form);   // gravado: nada mais a perder
+      await carregar();
       setPasso({ tipo: "lista" });
-      setFeito(`Espelho nº ${form.numero} gerado. Confira os arquivos e envie ao faturamento`);
-      setGerado(r.espelho_id);
+      mensagem({ titulo: `Espelho nº ${form.numero} gerado.` });
       aoMudar();
-    } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); }
+    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   };
 
   const abrirEnvio = async (esp: EspelhoDetalhe) => {
-    setErro(""); setFeito(""); setReservado(null); setReenviar(false); setJaEnviado(false); setOcupado(true);
+    setRecusa(""); setOcupado("envio");
     try {
       const p = await api<PreviaEnvio>(`/api/espelhos/${esp.id}/envio`);
-      setPasso({ tipo: "envio", espelho: esp, previa: p });
-    } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); }
+      setJanela({ tipo: "faturamento", espelho: esp, previa: p });
+    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   };
 
-  const enviar = async (m: Mensagem) => {
-    if (passo.tipo !== "envio") return;
-    setErro(""); setReservado(null); setOcupado(true);
+  const enviado = (anexos: number) => {
+    setJanela(null);
+    void carregar().catch(() => {});
+    mensagem({ titulo: "E-mail enviado ao faturamento.", texto: anexos > 0 ? `Com ${anexos === 1 ? "1 arquivo" : `${anexos} arquivos`} .docx.` : undefined });
+    aoMudar();
+  };
+
+  // #798: o Desfazer da mensagem flutuante (15 s). A recusa (passou o prazo, outro ato depois) aparece no passo, nunca na
+  // mensagem; com a pagina ja' em Notas, vai para quem chama.
+  const desfazerFora = async (esp: EspelhoDetalhe) => {
     try {
-      await api(`/api/espelhos/${passo.espelho.id}/enviar`, { method: "POST",
-        body: JSON.stringify(reenviar ? { ...m, reenviar: true } : m) });
-      await carregar();
-      setPasso({ tipo: "lista" });
-      setFeito("Enviado ao faturamento. A medição passou a Espelho enviado.");
-      aoMudar();
+      await api(`/api/espelhos/${esp.id}/envio-externo/desfazer`, { method: "POST" });
     } catch (e) {
-      setErro(mensagem(e));
-      if (envioReservado(e)) setReservado({ id: passo.espelho.id, reserva: e.corpo });
-      if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ESPELHO_JA_ENVIADO") setJaEnviado(true);
-    } finally { setOcupado(false); }
+      const frase = mensagemDeErro(e);
+      if (montado.current) setRecusa(frase); else aoFalharDesfazer?.(frase);
+      return;
+    }
+    if (montado.current) { setRecusa(""); void carregar().catch(() => {}); }
+    mensagem({ titulo: "Registro do envio desfeito." });
+    aoMudar();
   };
 
   // #798: registra o envio feito por fora (nenhum e-mail sai). A recusa aparece na janela; no 409 (outra pessoa
-  // acabou de registrar ou de enviar) a lista e' lida de novo, para a tela de tras mostrar o que ja' vale.
+  // acabou de registrar ou de enviar) a lista e' lida de novo, para o passo atras da janela mostrar o que ja' vale.
   const registrarFora = async (esp: EspelhoDetalhe, enviadoEm: string, observacao: string): Promise<string | null> => {
-    setErro(""); setFeito("");
+    setRecusa("");
     try {
       await api(`/api/espelhos/${esp.id}/envio-externo`, { method: "POST",
         body: JSON.stringify({ enviado_em: enviadoEm, ...(observacao ? { observacao } : {}) }) });
     } catch (e) {
       if (e instanceof ApiErro && e.status === 409) { void carregar().catch(() => {}); aoMudar(); }
-      return mensagem(e);
+      return mensagemDeErro(e);
     }
-    setFora(null);
-    // a confirmacao diz o que aconteceu com a medicao da pagina (ou a casa do espelho): de espelho gerado ela vai a
-    // espelho enviado ou, com as notas ja' alocadas, direto a nota emitida; a que ja' estava adiante nao muda
-    const novos = await carregar().catch(() => undefined);
-    const alvo = medicao && esp.medicoes.some(x => x.id === medicao.id && !x.superado) ? medicao.id : larDoEspelho(esp);
-    const antes = esp.medicoes.find(x => x.id === alvo)?.estado;
-    const depois = novos?.espelhos.find(e => e.id === esp.id)?.medicoes.find(x => x.id === alvo)?.estado;
-    const passou = antes === "espelho_gerado" ? ({ espelho_enviado: "Espelho enviado", nota_emitida: "Nota emitida" } as Record<string, string>)[depois ?? ""] : undefined;
-    setFeito(passou ? `Envio por fora registrado. A medição passou a ${passou}` : "Envio por fora registrado");
+    setJanela(null);
+    void carregar().catch(() => {});
+    mensagem({ titulo: "Envio registrado.", desfazer: () => { void desfazerFora(esp); }, prazoAbsoluto: prazoDoDesfazer() });
     aoMudar();
     return null;
   };
 
   // Evidencia do orgao (spec §3 passo 1, opcional): o PDF que o orgao mandou vai para a medicao
   // da pagina; fora dela, para a casa do espelho (execucao viva). Nunca para uma medicao superada (#212).
-  const anexarEvidencia = async (esp: EspelhoDetalhe, input: HTMLInputElement) => {
+  const anexarEvidencia = async (input: HTMLInputElement) => {
     const arquivo = input.files?.[0];
-    if (!arquivo) return;
-    const alvo = medicao && esp.medicoes.some(m => m.id === medicao.id && !m.superado) ? medicao.id : larDoEspelho(esp);
+    const esp = alvoEvidencia.current;
+    if (!arquivo || !esp) return;
+    const alvo = esp.medicoes.some(m => m.id === medicao.id && !m.superado) ? medicao.id : larDoEspelho(esp);
     const med = esp.medicoes.find(m => m.id === alvo);
-    if (!med) { setFeito(""); setErro("Este espelho não tem medição em vigor para receber o anexo."); input.value = ""; return; }
-    setErro(""); setFeito(""); setOcupado(true);
+    if (!med) { setRecusa("Este espelho não tem medição em vigor para receber o anexo."); input.value = ""; return; }
+    setRecusa(""); setOcupado("anexo");
     try {
       const fd = new FormData();
       fd.append("arquivo", arquivo);
       const r = await apiForm<{ documento_id: number; repetido: boolean }>(`/api/medicoes/${med.id}/documentos`, fd);
-      // sem ponto final: a mensagem de `feito` ganha o ponto na hora de mostrar
-      setFeito(r.repetido ? `${arquivo.name} já estava anexado a esta medição`
-        : `${arquivo.name} anexado como evidência do órgão em: ${tituloMedicao({ numero: esp.numero, tipo: med.tipo })}`);
+      mensagem(r.repetido ? { titulo: "Arquivo já anexado.", texto: `${arquivo.name} já estava anexado a esta medição.` }
+        : { titulo: "Evidência do órgão anexada.", texto: `${arquivo.name} em: ${tituloMedicao({ numero: esp.numero, tipo: med.tipo })}.` });
       aoMudar();
-    } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); input.value = ""; }
+    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); input.value = ""; }
   };
+  const escolherEvidencia = (esp: EspelhoDetalhe) => { alvoEvidencia.current = esp; evidencia.current?.click(); };
 
   // #208: espelho com versao mais nova para esta medicao (superado) nao aparece nela
-  const daMedicao = medicao ? espelhos.filter(e => e.medicoes.some(x => x.id === medicao.id && !x.superado)) : espelhos;
-  // na medicao, o espelho mora na de execucao da competencia: as outras mostram o resumo com o link
-  const deOutra = medicao ? daMedicao.filter(e => e.situacao === "vigente" && larDoEspelho(e) !== medicao.id) : [];
+  const daMedicao = espelhos.filter(e => e.medicoes.some(x => x.id === medicao.id && !x.superado));
+  // na medicao, o espelho mora na de execucao da competencia: as outras mostram o link para ela
+  const deOutra = daMedicao.filter(e => e.situacao === "vigente" && larDoEspelho(e) !== medicao.id);
   const vigentes = daMedicao.filter(e => e.situacao === "vigente" && !deOutra.includes(e));
-  const substituidos = daMedicao.filter(e => e.situacao === "substituido" && (!medicao || larDoEspelho(e) === medicao.id));
-  const temIbsCbs = (s: Saida[]) => s.some(x => x.ibs !== null || x.cbs !== null);
+  const substituidos = daMedicao.filter(e => e.situacao === "substituido" && larDoEspelho(e) === medicao.id);
+  const principal = vigentes[0];
+  const dataEnvio = principal?.envio ? fmtData(principal.envio.enviado_em)
+    : principal?.envio_externo ? dataBR(principal.envio_externo.enviado_em) : null;
 
-  const tabelaNotas = (saidas: Saida[]) => (
-    <Rolagem rotulo="Notas do espelho">
-      <table className="tabela espelho__notas">
-        <thead>
-          <tr>
-            <th scope="col">Saída</th><th scope="col" className="col-num num">Valor</th><th scope="col" className="col-num num">Mão de obra</th><th scope="col" className="col-num num">Material</th>
-            <th scope="col" className="col-num num">INSS</th><th scope="col" className="col-num num">ISS</th><th scope="col" className="col-num num">IRRF</th>
-            {temIbsCbs(saidas) && <><th scope="col" className="col-num num">IBS</th><th scope="col" className="col-num num">CBS</th></>}
-            <th scope="col" className="col-num col-fixa num">Líquido</th>
-          </tr>
-        </thead>
-        <tbody>
-          {saidas.map(s => (
-            <tr key={s.chave}>
-              <td>{s.rotulo} · {s.emissor.charAt(0).toUpperCase() + s.emissor.slice(1)} · {s.municipio}</td>
-              <td className="col-num dinheiro num">{brl(s.valor)}</td><td className="col-num dinheiro num">{col(s.mo)}</td><td className="col-num dinheiro num">{col(s.material)}</td>
-              <td className="col-num dinheiro num">{col(s.inss)}</td><td className="col-num dinheiro num">{col(s.iss)}</td><td className="col-num dinheiro num">{col(s.irrf)}</td>
-              {temIbsCbs(saidas) && <><td className="col-num dinheiro num">{col(s.ibs)}</td><td className="col-num dinheiro num">{col(s.cbs)}</td></>}
-              <td className="col-num col-fixa dinheiro num">{brl(s.liquido)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Rolagem>
-  );
-
-  // #722: a conferencia como extrato -- uma coluna por nota (a saida) e uma linha por valor; as retencoes ficam
-  // recuadas sob o valor e o liquido fecha a conta no rodape. Com muitas notas, a tabela rola dentro da caixa.
-  const nomeSaida = (s: Saida) => `${s.rotulo} · ${s.emissor.charAt(0).toUpperCase() + s.emissor.slice(1)} · ${s.municipio}`;
-  const extratoNotas = (saidas: Saida[]) => {
-    const linhas: { rotulo: string; valor: (s: Saida) => string; classe?: string }[] = [
-      { rotulo: "Valor", valor: s => brl(s.valor), classe: "extrato__forte" },
-      { rotulo: "Mão de obra", valor: s => col(s.mo) },
-      { rotulo: "Material", valor: s => col(s.material) },
-      { rotulo: "INSS", valor: s => col(s.inss), classe: "extrato__retencao" },
-      { rotulo: "ISS", valor: s => col(s.iss), classe: "extrato__retencao" },
-      { rotulo: "IRRF", valor: s => col(s.irrf), classe: "extrato__retencao" },
-      ...(temIbsCbs(saidas) ? [{ rotulo: "IBS", valor: (s: Saida) => col(s.ibs), classe: "extrato__retencao" },
-        { rotulo: "CBS", valor: (s: Saida) => col(s.cbs), classe: "extrato__retencao" }] : []),
-    ];
-    return (
-      <Rolagem rotulo="Notas do espelho">
-        <table className="tabela espelho__notas extrato">
-          <thead>
-            <tr><th scope="col">Saída</th>{saidas.map(s => <th key={s.chave} scope="col" className="col-num">{nomeSaida(s)}</th>)}</tr>
-          </thead>
-          <tbody>
-            {linhas.map(l => (
-              <tr key={l.rotulo} className={l.classe}>
-                <th scope="row">{l.rotulo}</th>
-                {saidas.map(s => <td key={s.chave} className="col-num dinheiro num">{l.valor(s)}</td>)}
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr><th scope="row">Líquido</th>{saidas.map(s => <td key={s.chave} className="col-num dinheiro num">{brl(s.liquido)}</td>)}</tr>
-          </tfoot>
-        </table>
-      </Rolagem>
-    );
-  };
-
-  // #514, passo Espelhos: uma linha por nota (natureza e empresa, municipio, valor, o arquivo do espelho) e o total
-  // conferido com o aprovado das medicoes do espelho (o pedido, quando ainda nao ha' aprovado)
-  const soltos = (esp: EspelhoDetalhe) => esp.arquivos.filter(a => !esp.saidas.some(x => x.chave === a.saida));
-  const tabelaResumo = (esp: EspelhoDetalhe) => {
-    const total = esp.saidas.reduce((t, x) => t + x.valor, 0);
-    // o que se confere e' o valor das medicoes no espelho (as entradas, sempre cheias), nao a soma das notas: no
-    // consorcio que emite so' a cota as notas somam a cota e o aprovado e' cheio (code-review)
-    const doEspelho = Object.values(esp.entradas ?? {}).reduce((t, v) => t + (Number(v) || 0), 0);
-    const refs = esp.medicoes.map(x => referencias?.[x.id] ?? null);
-    const conferivel = refs.length > 0 && refs.every((r): r is Referencia => r !== null);
-    const referencia = conferivel ? refs.reduce((t, r) => t + (r?.valor ?? 0), 0) : null;
-    // tres casos (gate Sol, PR #555): tudo aprovado, tudo pedido, ou o misto (execucao aprovada + reajuste pedido)
-    const fontes = new Set(refs.map(r => r?.fonte));
-    const fonte = fontes.size > 1 ? "à referência (aprovado + pedido)" : fontes.has("aprovado") ? "ao aprovado" : "ao pedido";
-    const fonteDif = fontes.size > 1 ? "da referência (aprovado + pedido)" : fontes.has("aprovado") ? "do aprovado" : "do pedido";
-    const variasNaturezas = new Set(esp.saidas.map(x => x.natureza)).size > 1;
-    return (
-      <Rolagem rotulo="Espelhos">
-        <table className="tabela espelho__resumo" aria-label={`Espelhos da medição ${esp.numero}`}>
-          <thead>
-            <tr><th scope="col">Empresa</th><th scope="col">Município</th><th scope="col" className="col-num num">Valor</th><th scope="col">Espelho</th></tr>
-          </thead>
-          <tbody>
-            {esp.saidas.map(x => {
-              const arq = esp.arquivos.find(a => a.saida === x.chave);
-              const empresa = x.emissor.charAt(0).toUpperCase() + x.emissor.slice(1);
-              return (
-                <tr key={x.chave}>
-                  <td>{variasNaturezas ? `${x.rotulo} · ${empresa}` : empresa}</td>
-                  <td>{x.municipio}</td>
-                  <td className="col-num dinheiro num">{brl(x.valor)}</td>
-                  <td>{arq
-                    ? <a className="selo selo--feito espelho__gerado" href={`/api/espelhos/${esp.id}/arquivos/${arq.documento_id}`}
-                        aria-label={`Baixar o espelho ${arq.nome}`}><span className="glifo glifo--feito" aria-hidden="true" /><span className="selo__texto">gerado</span></a>
-                    : "—"}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-          <tfoot>
-            {/* consorcio que emite so' a cota: as notas somam a cota e a medicao e' cheia, entao sao duas linhas e a
-                conferencia fica na do valor da medicao (decisao do dono, #558) */}
-            {total !== doEspelho && (
-              <tr className="espelho__total">
-                <th scope="row" colSpan={2}>Total das notas</th>
-                <td className="col-num dinheiro num">{brl(total)}</td>
-                <td />
-              </tr>
-            )}
-            <tr className="espelho__total">
-              <th scope="row" colSpan={2}>{total !== doEspelho ? "Valor da medição" : "Total"}</th>
-              <td className="col-num dinheiro num">{brl(total !== doEspelho ? doEspelho : total)}</td>
-              <td>{referencia === null ? null : referencia === doEspelho
-                ? <span className="espelho__confere espelho__confere--ok">igual {fonte}</span>
-                : <span className="espelho__confere espelho__confere--diverge"><IconeAlerta className="icone icone--p" />diferente {fonteDif} ({brl(referencia)})</span>}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </Rolagem>
-    );
-  };
-
-  // a etapa da pagina da medicao (`parte`) vai sem moldura propria: a moldura e' a da etapa
-  const Raiz = parte ? "div" : "section";
-  const so = (p: "espelho" | "faturamento") => !parte || parte === p;   // este pedaco aparece nesta parte?
   return (
-    <Raiz className={parte ? "espelho-etapa pilha" : "cartao"} {...(parte ? {} : { "aria-labelledby": "titulo-espelho" })} id={idSecao}>
-      {!parte && (
-      <div className="cartao__cabeca">
-        <h2 className="cartao__titulo" id="titulo-espelho">{titulo}</h2>
-        {podeEditar && passo.tipo === "lista" && !medicao && (
-          <div className="cartao__acoes">
-            <button type="button" className="btn btn--primario" onClick={() => abrirForm()}>
-              <IconeMais className="icone icone--p" /> Gerar espelho
-            </button>
-          </div>
-        )}
-      </div>
-      )}
+    <>
+      {feito && dataEnvio && <FeitoEm data={dataEnvio} atual={atual} aoIrAtual={aoIrAtual} />}
+      {passo.tipo === "lista" && recusa && <Recusa>{recusa}</Recusa>}
 
-      {parte && !medicao && podeEditar && passo.tipo === "lista" && (
-        <div><button type="button" className="btn btn--primario" onClick={() => abrirForm()}><IconeMais className="icone icone--p" /> Gerar espelho</button></div>
-      )}
-      {erro && <div className="cartao__corpo"><Falha>{erro}</Falha></div>}
-      {passo.tipo === "envio" && reservado?.id === passo.espelho.id && (
-        <div className="cartao__corpo"><LiberarEnvio tabela="espelhos" id={reservado.id} reserva={reservado.reserva}
-          aoLiberar={() => { setErro(""); void carregar(); }} /></div>
-      )}
-      {/* regiao viva sempre montada; a confirmacao e' sucesso (.feito), nao atencao */}
-      <div className={feito && passo.tipo === "lista" ? "cartao__corpo" : "sr-only"} role="status">
-      {feito && passo.tipo === "lista" && (
-        <p className="feito">{feito}{(() => {
-          // na obra, a mensagem leva a medicao que nasceu do espelho (e onde ele mora e se envia)
-          const esp = !medicao && gerado ? espelhos.find(e => e.id === gerado) : undefined;
-          const lar = esp ? esp.medicoes.find(x => x.id === larDoEspelho(esp)) : undefined;
-          return esp && lar
-            ? <> na <Link para={{ tela: "medicao", obra: contratoId, id: lar.id }} secao="espelho">{tituloMedicao({ numero: esp.numero, tipo: lar.tipo })}</Link>.</>
-            : ".";
-        })()}</p>
-      )}
-      </div>
-
-      {passo.tipo === "form" && so("espelho") && (
-        <form className="cartao__corpo" onSubmit={conferir} aria-label="Gerar espelho">
-          <p className="painel__titulo">Gerar espelho</p>
-          <div className="form-inline">
-            <div className="campo">
-              <label className="campo__rotulo" htmlFor="esp-numero">Nº da medição</label>
-              <input id="esp-numero" name="numero" autoComplete="off" spellCheck={false} className="entrada--curta entrada--num num" required inputMode="numeric"
+      {passo.tipo === "form" && (
+        <CaixaForm titulo="Gerar espelho" aoEnviar={() => void conferir()}
+          pe={<>
+            {(vigentes.length > 0 || !abrirLogo) && <Botao onClick={() => { setRecusa(""); setPasso({ tipo: "lista" }); }}>Voltar para Espelhos</Botao>}
+            <Botao tom="cheio" type="submit" ocupado={ocupado === "conferir"}>Conferir antes de gerar</Botao>
+          </>}>
+          <Grade n={4}>
+            <Campo rotulo="Nº da medição" id="esp-numero" obrigatorio erro={erroNumero}>
+              <input id="esp-numero" name="numero" autoComplete="off" spellCheck={false} className="k-campo__entrada k-num" required inputMode="numeric"
                 pattern="[0-9]{1,3}" value={form.numero}
-                onChange={e => setForm({ ...form, numero: e.target.value })} />
-            </div>
-            <div className="campo">
-              <label className="campo__rotulo" htmlFor="esp-competencia">Competência</label>
-              <CampoCompetencia id="esp-competencia" name="competencia" className="entrada--media" value={form.competencia}
+                aria-invalid={erroNumero ? true : undefined} aria-describedby={erroNumero ? "esp-numero-erro" : undefined} onChange={e => setForm({ ...form, numero: e.target.value })} />
+            </Campo>
+            <Campo rotulo="Competência" id="esp-competencia" obrigatorio erro={erroCompetencia}>
+              <CampoCompetencia id="esp-competencia" name="competencia" className="k-campo__entrada" value={form.competencia}
                 onChange={v => {
                   // trocar a competencia volta o periodo ao mes inteiro dela: um periodo proprio da
                   // competencia anterior nao pode seguir calado para a nova
                   const [ni, nf] = mesCivil(v);
                   setForm({ ...form, competencia: v, periodoInicio: ni, periodoFim: nf });
                 }} />
-            </div>
-            <div className="campo">
-              <label className="campo__rotulo" htmlFor="esp-periodo-ini">Período: de</label>
-              <input id="esp-periodo-ini" name="periodo_inicio" autoComplete="off" type="date" className="entrada--media" value={form.periodoInicio}
+            </Campo>
+            <Campo rotulo="Período de" id="esp-periodo-ini">
+              <input id="esp-periodo-ini" name="periodo_inicio" autoComplete="off" type="date" className="k-campo__entrada" value={form.periodoInicio}
                 onChange={e => setForm({ ...form, periodoInicio: e.target.value })} />
-            </div>
-            <div className="campo">
-              <label className="campo__rotulo" htmlFor="esp-periodo-fim">até</label>
-              <input id="esp-periodo-fim" name="periodo_fim" autoComplete="off" type="date" className="entrada--media" value={form.periodoFim}
+            </Campo>
+            <Campo rotulo="até" id="esp-periodo-fim">
+              <input id="esp-periodo-fim" name="periodo_fim" autoComplete="off" type="date" className="k-campo__entrada" value={form.periodoFim}
                 onChange={e => setForm({ ...form, periodoFim: e.target.value })} />
-            </div>
-            {regra.entradas.map(en => (
-              <div className="campo" key={en.chave}>
-                <label className="campo__rotulo" htmlFor={`esp-${en.chave}`}>{en.rotulo}</label>
+            </Campo>
+            {entradas.map(en => (
+              <Campo key={en.chave} rotulo={en.rotulo} id={`esp-${en.chave}`}>
                 {/* issue #589: o reajuste negativo entra com o sinal (abate na nota da medicao) */}
-                <CampoValor id={`esp-${en.chave}`} name={en.chave} className="entrada--media num"
+                <CampoValor id={`esp-${en.chave}`} name={en.chave} className="k-campo__entrada k-num" placeholder="R$ 0,00…"
                   comSinal={en.natureza === "reajuste"} value={form.entradas[en.chave] ?? ""}
                   onChange={v => setForm({ ...form, entradas: { ...form.entradas, [en.chave]: v } })} />
-              </div>
+              </Campo>
             ))}
-          </div>
-          <div className="painel__rodape form-inline">
-            <button type="submit" className="btn btn--primario" disabled={ocupado}>{ocupado ? "Conferindo…" : "Conferir"}</button>
-            <button type="button" className="btn" onClick={() => setPasso({ tipo: "lista" })}>Voltar</button>
-          </div>
-        </form>
+          </Grade>
+          {recusa && <Recusa>{recusa}</Recusa>}
+        </CaixaForm>
       )}
 
-      {passo.tipo === "previa" && so("espelho") && (
-        <div className="cartao__corpo espelho-previa">
-          <p className="painel__titulo">Conferir antes de gerar</p>
-          <dl className="espelho-periodo">
-            <div><dt>Período no espelho</dt><dd className="num">{passo.previa.periodo}</dd></div>
-          </dl>
-          {extratoNotas(passo.previa.saidas)}
-          <dl className="espelho__medicoes">
-            {passo.previa.medicoes.map(m => {
-              // #284: o valor que veio da medicao (aprovado do boletim, senao pedido) nao se digita
-              const trav = passo.previa.travados?.find(t => t.tipo === m.tipo);
-              return (
-                <div key={m.tipo}>
-                  <dt><span>Medição {form.numero} de {TIPO[m.tipo] ?? m.tipo}{trav ? ` (${ORIGEM_TRAVADO[trav.fonte] ?? "pedido"})` : ""}</span>
-                    {m.existente && ESTADOS_ESPELHO.includes(m.existente) && <> <Selo situacao="breve">Versão nova</Selo></>}</dt>
-                  <dd className="num">{brl(m.valor_centavos)}</dd>
-                </div>
-              );
-            })}
-          </dl>
-          {passo.previa.avisos.map(a => <CaixaAviso nivel="atencao" key={a}>{a}</CaixaAviso>)}
-          {passo.previa.medicoes.some(m => m.sem_boletim) && (
-            <>
-              <CaixaAviso nivel="atencao">Sem o boletim do órgão: {passo.previa.medicoes.filter(m => m.sem_boletim)
-                .map(m => `Medição ${form.numero} de ${TIPO[m.tipo] ?? m.tipo}`).join(" e ")}.</CaixaAviso>
-              <CaixaJustificativa>
-                <label className="campo__rotulo" htmlFor="esp-sem-boletim">Justificativa para seguir sem boletim</label>
-                <input id="esp-sem-boletim" name="justificativa_sem_boletim" autoComplete="off" className="entrada--larga"
-                  maxLength={500} value={justificativa}
-                  {...(erroJustificativa ? { "aria-invalid": true as const, "aria-describedby": "esp-sem-boletim-erro" } : {})}
-                  onChange={e => { setJustificativa(e.target.value); setErroJustificativa(undefined); }} />
-                <ErroCampo id="esp-sem-boletim-erro" erro={erroJustificativa} />
-              </CaixaJustificativa>
-            </>
-          )}
-          {passo.previa.medicoes.some(m => m.existente && ESTADOS_ESPELHO.includes(m.existente)) && (
-            <div className="campo">
-              <label className="campo__rotulo" htmlFor="esp-motivo">Motivo da nova versão (opcional)</label>
-              <input id="esp-motivo" name="motivo" autoComplete="off" className="entrada--media" maxLength={500} value={form.motivo}
-                onChange={e => setForm({ ...form, motivo: e.target.value })} />
-            </div>
-          )}
-          <div className="painel__rodape form-inline">
-            <button type="button" className="btn btn--primario" disabled={ocupado} onClick={gerar}>{ocupado ? "Gerando…" : "Gerar"}</button>
-            <button type="button" className="btn" onClick={() => setPasso({ tipo: "form" })}>Voltar</button>
-          </div>
-        </div>
-      )}
-
-      {passo.tipo === "envio" && so("faturamento") && (
-        <div className="cartao__corpo">
-          <p className="painel__titulo">Enviar ao faturamento</p>
-          {passo.previa.avisos.map(a => <CaixaAviso nivel="atencao" key={a}>{a}</CaixaAviso>)}
-          {(passo.espelho.envio || passo.espelho.envio_externo || jaEnviado) && (
-            <label>
-              <input type="checkbox" checked={reenviar} onChange={ev => setReenviar(ev.target.checked)} />{" "}
-              Confirmo o reenvio desta versão (substitui o envio anterior)
-            </label>
-          )}
-          <ComporEmail key={passo.espelho.id} ocupado={ocupado} anexos={passo.previa.anexos}
-            inicial={{ para: passo.previa.para, copia: passo.previa.copia, cco: [], assunto: passo.previa.assunto, corpo: passo.previa.corpo }}
-            aoEnviar={enviar} aoDescartar={() => setPasso({ tipo: "lista" })} />
-        </div>
-      )}
-
-      {medicao && passo.tipo === "lista" && deOutra.map(esp => {
-        const lar = esp.medicoes.find(x => x.id === larDoEspelho(esp));
+      {passo.tipo === "previa" && (() => {
+        const p = passo.previa;
+        const semBoletim = p.medicoes.filter(m => m.sem_boletim);
+        const novaVersao = p.medicoes.some(m => m.existente && ESTADOS_ESPELHO.includes(m.existente));
+        const todosDoBoletim = (p.travados ?? []).length > 0 && (p.travados ?? []).every(t => t.fonte === "boletim");
+        const total = p.medicoes.reduce((t, m) => t + m.valor_centavos, 0);
         return (
-          <div className="cartao__corpo" key={esp.id}>
-            {lar && (
-              <p><Link para={{ tela: "medicao", obra: contratoId, id: lar.id }} secao="espelho">
-                Abrir o espelho na {tituloMedicao({ numero: esp.numero, tipo: lar.tipo })}
-              </Link></p>
+          <CaixaForm titulo="Conferir antes de gerar" sub={todosDoBoletim ? "Todos os valores vieram do boletim" : undefined}
+            pe={<>
+              <Botao onClick={() => { setRecusa(""); setPasso({ tipo: "form" }); }}>Voltar para o formulário</Botao>
+              <Botao tom="cheio" ocupado={ocupado === "gerar"} onClick={() => void gerar()}>{novaVersao ? "Gerar novamente" : "Gerar espelho"}</Botao>
+            </>}>
+            <dl className="k-total k-total--lista medicao-total-curto">
+              <div className="k-total__linha"><dt className="k-total__rotulo">Período no espelho</dt><dd className="k-total__valor">{p.periodo}</dd></div>
+              {p.medicoes.map(m => {
+                // #284: o valor que veio da medicao (aprovado do boletim, senao solicitado) nao se digita
+                const trav = p.travados?.find(t => t.tipo === m.tipo);
+                return (
+                  <div className="k-total__linha" key={m.tipo}>
+                    <dt className="k-total__rotulo">Medição {form.numero} de {TIPO[m.tipo] ?? m.tipo}{trav ? ` (${ORIGEM_TRAVADO[trav.fonte] ?? "solicitado"})` : ""}
+                      {m.existente && ESTADOS_ESPELHO.includes(m.existente) && <> <Selo pequeno tom="alerta">Versão nova</Selo></>}</dt>
+                    <dd className="k-total__valor">{brl(m.valor_centavos)}</dd>
+                  </div>
+                );
+              })}
+              {p.medicoes.length > 1 && (
+                <div className="k-total__linha k-total__linha--resultado"><dt className="k-total__rotulo">Total</dt><dd className="k-total__valor">{brl(total)}</dd></div>
+              )}
+            </dl>
+            <Extrato saidas={p.saidas} />
+            {p.avisos.map(a => <Aviso tom="alerta" key={a}>{a}</Aviso>)}
+            {semBoletim.length > 0 && (
+              <>
+                <Aviso tom="alerta">Sem o boletim do órgão: {semBoletim.map(m => `Medição ${form.numero} de ${TIPO[m.tipo] ?? m.tipo}`).join(" e ")}.</Aviso>
+                <Campo rotulo="Justificativa para seguir sem boletim" id="esp-sem-boletim" obrigatorio tipo="area" erro={erroJustificativa}
+                  ajuda={`${MIN_JUSTIFICATIVA_SEM_BOLETIM} caracteres ou mais`}>
+                  <textarea id="esp-sem-boletim" name="justificativa_sem_boletim" className="k-campo__entrada" maxLength={500} value={justificativa}
+                    placeholder="Motivo para gerar o espelho antes do boletim…"
+                    {...(erroJustificativa ? { "aria-invalid": true as const, "aria-describedby": "esp-sem-boletim-erro" } : {})}
+                    onChange={e => { setJustificativa(e.target.value); setErroJustificativa(undefined); }} />
+                </Campo>
+              </>
             )}
-          </div>
+            {novaVersao && (
+              <Campo rotulo="Motivo da nova versão (opcional)" id="esp-motivo">
+                <input id="esp-motivo" name="motivo" autoComplete="off" className="k-campo__entrada" maxLength={500} value={form.motivo}
+                  onChange={e => setForm({ ...form, motivo: e.target.value })} />
+              </Campo>
+            )}
+            {recusa && <Recusa>{recusa}</Recusa>}
+          </CaixaForm>
         );
+      })()}
+
+      {passo.tipo === "lista" && deOutra.map(esp => {
+        const lar = esp.medicoes.find(x => x.id === larDoEspelho(esp));
+        return lar ? (
+          <p className="k-texto" key={esp.id}>
+            <Link className="k-link" para={{ tela: "medicao", obra: contratoId, id: lar.id }} secao="espelho">
+              Abrir o espelho na {tituloMedicao({ numero: esp.numero, tipo: lar.tipo })}
+            </Link>
+          </p>
+        ) : null;
       })}
 
-      {medicao && passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && (
-        <div className="vazio"><p>Nenhum espelho.</p></div>
-      )}
+      {passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && (podeEditar
+        ? <Vazio acoes={<Botao tom="cheio" pequeno onClick={() => abrirForm()}>Gerar espelho</Botao>}>Nenhum espelho.</Vazio>
+        : <><EsperaLeitura texto="Aguardando o espelho da engenharia" /><Traco /></>)}
 
-      {medicao && passo.tipo === "lista" && vigentes.map(esp => {
+      {passo.tipo === "lista" && vigentes.map(esp => {
         // #212: com uma das medicoes ja' em espelho mais novo, este fica so' para leitura (o servidor recusa
         // o envio, e gerar de novo partiria dos valores antigos da superada)
         const superadas = esp.medicoes.filter(m => m.superado);
         const soLeitura = superadas.length > 0;
         // #798: enviado pelo sistema, enviado por fora (o dia informado) ou ainda nao enviado
-        const enviado = !!esp.envio || !!esp.envio_externo;
-        const seloEnvio = esp.envio ? <Selo situacao="feito">Enviado em {dataHoraBR(esp.envio.enviado_em)}</Selo>
-          : esp.envio_externo ? <Selo situacao="feito">Enviado por fora em {dataBR(esp.envio_externo.enviado_em)}</Selo>
-          : <Selo situacao="breve">Não enviado ao faturamento</Selo>;
+        const foiEnviado = !!esp.envio || !!esp.envio_externo;
+        const estado = (esp.medicoes.find(x => x.id === medicao.id) ?? esp.medicoes.find(x => x.id === larDoEspelho(esp)))?.estado;
+        const regeravel = podeEditar && !soLeitura && (!estado || ANTES_DA_NOTA.includes(estado));
+        const gerarNovamente = regeravel && <BotaoLink onClick={() => abrirForm(esp)}>Gerar novamente</BotaoLink>;
+        const anexar = podeEditar && (
+          <BotaoLink icone="clipe" disabled={ocupado === "anexo"} onClick={() => escolherEvidencia(esp)}>Anexar o que o órgão mandou (PDF)</BotaoLink>
+        );
+        const soltos = esp.arquivos.filter(a => !esp.saidas.some(x => x.chave === a.saida));
         return (
-        <article className={parte ? "pilha espelho__item" : "cartao__corpo espelho__item"} key={esp.id} aria-label={`Espelho nº ${esp.numero}`}>
-          {!parte && (
-          <div className="espelho__cabeca">
-            <strong>Nº {esp.numero} · {competenciaBR(esp.competencia)}</strong>
-            {/* o estado do envio e' SELO (nao texto de apoio): e' o que diz se falta um passo */}
-            {seloEnvio}
-          </div>
-          )}
-          {parte === "faturamento" && <p>{seloEnvio}</p>}
-          {parte === "espelho" && tabelaResumo(esp)}
-          {parte === "espelho" && (
-            <details className="detalhes">
-              <summary>Impostos e líquido de cada nota</summary>
-              {extratoNotas(esp.saidas)}
-            </details>
-          )}
-          {!parte && tabelaNotas(esp.saidas)}
-          {parte === "espelho" && (
-            <ul className="med-linhas med-linhas--caixa">
-              {regra.entradas.filter(en => esp.entradas?.[en.chave] !== undefined).map(en => (
-                <li key={en.chave}><span>{en.rotulo.replace(/\s*\(R\$\)\s*$/, "")}</span><span className="num">{brl(esp.entradas[en.chave])}</span></li>
-              ))}
-              {esp.periodo_inicio && esp.periodo_fim && (
-                <li><span>Período no espelho</span><span className="num">{dataBR(esp.periodo_inicio)} a {dataBR(esp.periodo_fim)}</span></li>
-              )}
-            </ul>
-          )}
-          {/* #514: na parte do espelho, o arquivo de cada nota ja' baixa pela linha dela; aqui so' o que nao e' de nota */}
-          {(parte !== "espelho" || soltos(esp).length > 0) && <div>
-            {parte && <p className="med-sub">Arquivos</p>}
-            <ul className="lista-simples lista-simples--arquivos">
-              {(parte === "espelho" ? soltos(esp) : esp.arquivos).map(a => (
-                <li key={a.documento_id}>
-                  <a href={`/api/espelhos/${esp.id}/arquivos/${a.documento_id}`}><IconeBaixar className="icone icone--p" /> {a.nome}</a>
-                </li>
-              ))}
-            </ul>
-          </div>}
-          {superadas.map(m => (
-            <p className="campo__nota" key={m.id}>
-              {/* sem artigo antes do titulo: "Reajuste da 10ª Medicao" e' masculino, as outras femininas */}
-              Este espelho fica só para leitura: já existe espelho mais novo para{" "}
-              <Link para={{ tela: "medicao", obra: contratoId, id: m.id }} secao="espelho">{tituloMedicao({ numero: esp.numero, tipo: m.tipo })}</Link>.
-            </p>
-          ))}
-          {podeEditar && (
-            <div className={parte ? "med-acoes" : "form-inline"}>
-              {/* primario so' enquanto nao foi enviado: "Enviar de novo" nao e' o proximo passo */}
-              {so("faturamento") && !soLeitura && (
-                <button type="button" className={`btn btn--pequeno${enviado ? "" : " btn--primario"}`} disabled={ocupado} onClick={() => abrirEnvio(esp)}>
-                  {enviado ? "Enviar de novo" : "Enviar ao faturamento"}
-                </button>
-              )}
-              {/* #798: o espelho que ja' foi ao faturamento por e-mail, fora do sistema, so' se registra */}
-              {so("faturamento") && !soLeitura && !enviado && (
-                <button type="button" className="botao-link" disabled={ocupado} onClick={() => { setErro(""); setFeito(""); setFora(esp); }}>Já enviei por fora</button>
-              )}
-              {so("espelho") && !soLeitura && <button type="button" className="btn btn--pequeno" onClick={() => abrirForm(esp)}>Gerar de novo</button>}
-              {so("espelho") && (
-                <label className="btn btn--pequeno espelho__anexar">
-                  Anexar o que o órgão mandou (PDF)
-                  <input type="file" name="evidencia" accept="application/pdf" className="espelho__arquivo" disabled={ocupado}
-                    aria-label={`Anexar evidência do órgão à medição ${esp.numero}`}
-                    onChange={ev => anexarEvidencia(esp, ev.currentTarget)} />
-                </label>
-              )}
-            </div>
-          )}
-        </article>
+          <article className="k-pilha k-pilha--3" key={esp.id} aria-label={`Espelho nº ${esp.numero}`}>
+            <CartaoEspelho esp={esp} referencias={referencias} tomador={tomador} />
+            {esp.envio_externo && (
+              <Nota>Registrado{esp.envio_externo.registrado_por_nome ? ` por ${esp.envio_externo.registrado_por_nome}` : ""}
+                {esp.envio_externo.observacao ? `: “${esp.envio_externo.observacao}”.` : "."}</Nota>
+            )}
+            {soltos.length > 0 && (
+              <Lista>
+                {soltos.map(a => (
+                  <LinhaLista key={a.documento_id} icone="documento" titulo={a.nome} apoio={fmtTamanho(a.tamanho)}
+                    acao={<a className="k-link k-link--icone" href={`/api/espelhos/${esp.id}/arquivos/${a.documento_id}`}
+                      aria-label={`Baixar ${a.nome}`}><IconeKit nome="baixar" />Baixar</a>} />
+                ))}
+              </Lista>
+            )}
+            {superadas.map(m => (
+              <Nota key={m.id}>
+                {/* sem artigo antes do titulo: "Reajuste da 10ª Medicao" e' masculino, as outras femininas */}
+                Este espelho fica só para leitura: já existe espelho mais novo para{" "}
+                <Link className="k-link" para={{ tela: "medicao", obra: contratoId, id: m.id }} secao="espelho">{tituloMedicao({ numero: esp.numero, tipo: m.tipo })}</Link>.
+              </Nota>
+            ))}
+            {/* nao enviado: os dois atos de envio lado a lado, do mesmo tamanho (o externo a' esquerda, com o lapis) */}
+            {podeEditar && !soLeitura && !foiEnviado && (
+              <Rodape lado={<>{gerarNovamente}{regeravel && <> <span className="k-texto k-texto--pequeno k-texto-fraco">disponível até a emissão da nota</span></>}
+                {anexar && <>{regeravel ? " · " : ""}{anexar}</>}</>}>
+                <Botao igual icone="lapis" disabled={ocupado !== null} onClick={() => { setRecusa(""); setJanela({ tipo: "fora", espelho: esp }); }}>Registrar envio externo</Botao>
+                <Botao tom="cheio" igual icone="correio" ocupado={ocupado === "envio"} onClick={() => void abrirEnvio(esp)}>Enviar ao faturamento</Botao>
+              </Rodape>
+            )}
+            {/* enviado (ou so' leitura): os atos que sobram, em link */}
+            {podeEditar && (soLeitura || foiEnviado) && (
+              <div className="k-botao-lista">
+                {!soLeitura && <BotaoLink disabled={ocupado !== null} onClick={() => void abrirEnvio(esp)}>Reenviar</BotaoLink>}
+                {gerarNovamente}
+                {anexar}
+              </div>
+            )}
+          </article>
         );
       })}
 
-      {medicao && passo.tipo === "lista" && so("espelho") && substituidos.length > 0 && (
-        <details className={parte ? "detalhes" : "detalhes cartao__corpo"}>
-          <summary>Versões anteriores</summary>
-          <ul className="lista-simples">
-            {substituidos.map(e => (
-              <li key={e.id}>Nº {e.numero} · {competenciaBR(e.competencia)} · versão {e.versao}{e.motivo ? ` · ${e.motivo}` : ""}</li>
-            ))}
-          </ul>
-        </details>
+      {passo.tipo === "lista" && substituidos.length > 0 && (
+        <Recolhe titulo={`Versões anteriores (${substituidos.length})`}>
+          <Lista>
+            {substituidos.map(e => {
+              const seguinte = daMedicao.find(o => o.numero === e.numero && o.versao === e.versao + 1);
+              const arquivo = e.arquivos[0];
+              return (
+                <LinhaLista key={e.id} icone="documento" titulo={`Versão ${e.versao} · gerada em ${dataHoraBR(e.criado_em)}`}
+                  apoio={seguinte?.motivo ? `Motivo da versão ${seguinte.versao}: ${seguinte.motivo}` : `Nº ${e.numero} · ${competenciaBR(e.competencia)}`}
+                  acao={arquivo ? <a className="k-link" href={`/api/espelhos/${e.id}/arquivos/${arquivo.documento_id}`}
+                    aria-label={`Baixar a versão ${e.versao} (.docx)`}>.docx</a> : undefined} />
+              );
+            })}
+          </Lista>
+        </Recolhe>
       )}
-      {fora && <EnvioPorFora key={fora.id} aoFechar={() => setFora(null)}
-        aoRegistrar={(data, obs) => registrarFora(fora, data, obs)} />}
-    </Raiz>
+
+      {podeEditar && <input ref={evidencia} type="file" name="evidencia" accept="application/pdf" hidden
+        aria-label={`Anexar evidência do órgão à medição ${principal?.numero ?? ""}`.trim()} onChange={ev => void anexarEvidencia(ev.currentTarget)} />}
+
+      {janela?.tipo === "fora" && (
+        <JanelaEnvioExterno key={janela.espelho.id} espelho={janela.espelho} aoFechar={() => setJanela(null)}
+          aoRegistrar={(data, obs) => registrarFora(janela.espelho, data, obs)} />
+      )}
+      {janela?.tipo === "faturamento" && (
+        <JanelaFaturamento key={janela.espelho.id} espelho={janela.espelho} previa={janela.previa} aoFechar={() => setJanela(null)}
+          aoEnviar={() => enviado(janela.previa.anexos.length)} aoLiberar={() => void carregar().catch(() => {})} />
+      )}
+    </>
   );
 }
 
-const TETO_OBSERVACAO_EXTERNO = 500;    // espelhos.TETO_OBSERVACAO_EXTERNO
+/** O espelho como pre-nota (Single Invoice do kit): a cabeca com a versao e o selo do envio, emitente e tomador, uma linha
+ *  por nota com os impostos e o .docx dela, e o pe' com o periodo e o total conferido com o aprovado (#514). */
+function CartaoEspelho({ esp, referencias, tomador }: { esp: EspelhoDetalhe; referencias?: Record<number, Referencia | null>;
+  tomador?: PropsEspelho["tomador"] }) {
+  const total = esp.saidas.reduce((t, x) => t + x.valor, 0);
+  // o que se confere e' o valor das medicoes no espelho (as entradas, sempre cheias), nao a soma das notas: no
+  // consorcio que emite so' a cota as notas somam a cota e o aprovado e' cheio (code-review)
+  const doEspelho = Object.values(esp.entradas ?? {}).reduce((t, v) => t + (Number(v) || 0), 0);
+  const refs = esp.medicoes.filter(x => !x.superado).map(x => referencias?.[x.id] ?? null);
+  const conferivel = refs.length > 0 && refs.every((r): r is Referencia => r !== null);
+  const referencia = conferivel ? refs.reduce((t, r) => t + (r?.valor ?? 0), 0) : null;
+  // tres casos (gate Sol, PR #555): tudo aprovado, tudo solicitado, ou o misto (execucao aprovada + reajuste solicitado)
+  const fontes = new Set(refs.map(r => r?.fonte));
+  const misto = fontes.size > 1, aprovado = !misto && fontes.has("aprovado");
+  const rotuloRef = misto ? "Referência (aprovado + solicitado)" : aprovado ? "Aprovado no boletim" : "Solicitado";
+  const igual = misto ? "Igual à referência" : aprovado ? "Igual ao aprovado" : "Igual ao solicitado";
+  const diferente = misto ? "Diferente da referência" : aprovado ? "Diferente do aprovado" : "Diferente do solicitado";
+  const cota = total !== doEspelho;     // consorcio que emite so' a cota: duas linhas, a conferencia na do valor da medicao
+  const ibs = temIbsCbs(esp.saidas);
+  const emitentes = [...new Set(esp.saidas.map(empresa))];
+  const seloEnvio = esp.envio ? <Selo pequeno tom="bom">Enviado ao faturamento em {fmtData(esp.envio.enviado_em)}</Selo>
+    : esp.envio_externo ? <Selo pequeno tom="bom">Entregue ao faturamento fora do sistema em {dataBR(esp.envio_externo.enviado_em)}</Selo>
+    : <Selo pequeno tom="alerta">Não enviado</Selo>;
+  const num = (rotulo: string, v: number | null, forte?: boolean) => (
+    <td className="k-tabela__num" data-rotulo={rotulo}>{forte ? <strong>{reais(v)}</strong> : reais(v)}</td>
+  );
+  return (
+    <section className="k-cartao k-cartao--sem-recuo" aria-label={`Espelho nº ${esp.numero}`}>
+      <header className="k-cartao__cabeca medicao-espelho__cabeca medicao-selos-quebram">
+        <p className="k-texto"><strong>Espelho nº {esp.numero}</strong> · versão {esp.versao} · gerado em {dataHoraBR(esp.criado_em)}
+          {esp.criado_por_nome ? ` por ${esp.criado_por_nome}` : ""}</p>
+        {seloEnvio}
+      </header>
+      {(emitentes.length > 0 || tomador) && (
+        <div className="medicao-espelho__partes">
+          <dl className={`k-pares${tomador ? " k-pares--2" : ""}`}>
+            <div className="k-pares__par"><dt className="k-pares__rotulo">Emitente</dt><dd className="k-pares__valor">{emitentes.join(", ")}</dd></div>
+            {tomador && (
+              <div className="k-pares__par"><dt className="k-pares__rotulo">Tomador</dt><dd className="k-pares__valor">{tomador.orgao}
+                {(tomador.instrumento || tomador.medicao) && <><br /><span className="k-texto k-texto--pequeno k-texto-fraco">
+                  {[tomador.instrumento ? `Contrato ${tomador.instrumento}` : null, tomador.medicao].filter(Boolean).join(" · ")}</span></>}</dd></div>
+            )}
+          </dl>
+        </div>
+      )}
+      <div className="k-cartao__rolagem">
+        <table className="k-tabela k-tabela--compacta k-tabela--blocos medicao-tabela--justa" aria-label={`Notas do espelho nº ${esp.numero}`}>
+          <thead className="k-tabela__cabeca">
+            <tr>
+              <th scope="col">Nota (natureza · empresa · município)</th>
+              <th scope="col" className="k-tabela__num">Valor (R$)</th><th scope="col" className="k-tabela__num">INSS</th>
+              <th scope="col" className="k-tabela__num">ISS</th><th scope="col" className="k-tabela__num">IRRF</th>
+              {ibs && <><th scope="col" className="k-tabela__num">IBS</th><th scope="col" className="k-tabela__num">CBS</th></>}
+              <th scope="col" className="k-tabela__num">Líquido</th>
+              <th scope="col" className="k-tabela__acao">.docx</th>
+            </tr>
+          </thead>
+          <tbody>
+            {esp.saidas.map(x => {
+              const arq = esp.arquivos.find(a => a.saida === x.chave);
+              return (
+                <tr className="k-tabela__linha" key={x.chave}>
+                  <th scope="row"><span className="k-tabela__titulo">{x.rotulo} · {empresa(x)}</span><span className="k-tabela__sub">{x.municipio}</span></th>
+                  {num("Valor", x.valor)}{num("INSS", x.inss)}{num("ISS", x.iss)}{num("IRRF", x.irrf)}
+                  {ibs && <>{num("IBS", x.ibs)}{num("CBS", x.cbs)}</>}
+                  {num("Líquido", x.liquido, true)}
+                  <td className="k-tabela__acao" data-rotulo=".docx">{arq
+                    ? <a className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" href={`/api/espelhos/${esp.id}/arquivos/${arq.documento_id}`}
+                        aria-label={`Baixar o espelho ${arq.nome}`} title="Baixar o espelho (.docx)"><IconeKit nome="baixar" /></a>
+                    : <Traco />}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <footer className="k-cartao__pe medicao-espelho__pe k-pilha k-pilha--linha k-pilha--separada">
+        <dl className="k-total k-total--lista">
+          <div className="k-total__linha"><dt className="k-total__rotulo">Período no espelho</dt>
+            <dd className="k-total__valor">{esp.periodo_inicio && esp.periodo_fim ? `${dataBR(esp.periodo_inicio)} a ${dataBR(esp.periodo_fim)}` : competenciaBR(esp.competencia)}</dd></div>
+        </dl>
+        <dl className="k-total k-total--lista" aria-label="Total do espelho">
+          <div className="k-total__linha"><dt className="k-total__rotulo">{cota ? "Total das notas" : "Total"}</dt><dd className="k-total__valor">{brl(total)}</dd></div>
+          {cota && <div className="k-total__linha"><dt className="k-total__rotulo">Valor da medição</dt><dd className="k-total__valor">{brl(doEspelho)}</dd></div>}
+          {referencia !== null && <>
+            <div className="k-total__linha"><dt className="k-total__rotulo">{rotuloRef}</dt><dd className="k-total__valor">{brl(referencia)}</dd></div>
+            <div className="k-total__linha k-total__linha--resultado"><dt className="k-total__rotulo"><span className="k-so-leitor">Conferência</span></dt>
+              <dd className="k-total__valor">{referencia === doEspelho ? <Selo pequeno tom="bom">{igual}</Selo> : <Selo pequeno tom="ruim">{diferente}</Selo>}</dd></div>
+          </>}
+        </dl>
+      </footer>
+    </section>
+  );
+}
 
-/** "Já enviei por fora" (#798): a data do envio ao faturamento e, se quiser, uma observacao. Nenhum e-mail sai. */
-function EnvioPorFora({ aoFechar, aoRegistrar }: {
-  aoFechar: () => void;
+/** #722: a conferencia como extrato -- uma coluna por nota (a saida) e uma linha por valor, o liquido fechando a conta. Com
+ *  muitas notas, a tabela rola dentro da caixa. */
+function Extrato({ saidas }: { saidas: Saida[] }) {
+  const linhas: { rotulo: string; valor: (s: Saida) => number | null; forte?: boolean }[] = [
+    { rotulo: "Valor", valor: s => s.valor, forte: true },
+    { rotulo: "Mão de obra", valor: s => s.mo }, { rotulo: "Material", valor: s => s.material },
+    { rotulo: "INSS", valor: s => s.inss }, { rotulo: "ISS", valor: s => s.iss }, { rotulo: "IRRF", valor: s => s.irrf },
+    ...(temIbsCbs(saidas) ? [{ rotulo: "IBS", valor: (s: Saida) => s.ibs }, { rotulo: "CBS", valor: (s: Saida) => s.cbs }] : []),
+    { rotulo: "Líquido", valor: s => s.liquido, forte: true },
+  ];
+  return (
+    <div className="k-cartao k-cartao--sem-recuo">
+      <div className="k-cartao__rolagem">
+        <table className="k-tabela k-tabela--compacta" aria-label="Notas do espelho">
+          <thead className="k-tabela__cabeca">
+            <tr><th scope="col"><span className="k-so-leitor">Campo</span></th>
+              {saidas.map(s => <th key={s.chave} scope="col" className="k-tabela__num">{s.rotulo} · {empresa(s)}<br /><span className="k-texto-fraco">{s.municipio}</span></th>)}</tr>
+          </thead>
+          <tbody>
+            {linhas.map(l => (
+              <tr className="k-tabela__linha" key={l.rotulo}>
+                <th scope="row">{l.forte ? <strong>{l.rotulo}</strong> : l.rotulo}</th>
+                {saidas.map(s => <td key={s.chave} className="k-tabela__num">{l.forte ? <strong>{brl(l.valor(s))}</strong> : brl(l.valor(s))}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** "Registrar envio externo do espelho" (#798): a data do envio ao faturamento e, se quiser, uma observacao. Nenhum e-mail sai. */
+function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
+  espelho: EspelhoDetalhe; aoFechar: () => void;
   /** devolve a recusa do servidor, ou null quando gravou (quem chama fecha a janela) */
   aoRegistrar: (enviadoEm: string, observacao: string) => Promise<string | null>;
 }) {
-  const [data, setData] = useState(hojeLocal());
+  const hoje = hojeLocal();
+  const [data, setData] = useState(hoje);
   const [obs, setObs] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
-  async function registrar(ev: React.FormEvent) {
-    ev.preventDefault();
+  const [tentou, setTentou] = useState(false);
+  const erroData = tentou && !data ? "Informe a data do envio." : tentou && data > hoje ? "Não aceita data futura." : undefined;
+  async function registrar() {
+    setTentou(true);
+    if (!data || data > hoje) { document.getElementById("esp-fora-data")?.focus(); return; }
     setOcupado(true); setErro("");
     const recusa = await aoRegistrar(data, obs.trim());
     if (recusa !== null) { setErro(recusa); setOcupado(false); }
   }
   return (
-    <Janela titulo="Registrar envio do espelho por fora" aoFechar={aoFechar}>
-      <form className="pilha" onSubmit={registrar}>
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor="esp-fora-data">Data do envio</label>
-          <input id="esp-fora-data" name="enviado_em" type="date" required autoFocus className="entrada--media" value={data}
-            max={hojeLocal()} onChange={e => setData(e.target.value)} />
-        </div>
-        <div className="campo">
-          <label className="campo__rotulo" htmlFor="esp-fora-obs">Observação (opcional)</label>
-          <textarea id="esp-fora-obs" name="observacao" rows={2} maxLength={TETO_OBSERVACAO_EXTERNO} value={obs}
-            onChange={e => setObs(e.target.value)} />
-        </div>
-        {erro && <Falha>{erro}</Falha>}
-        <div className="iniciar__rodape">
-          <button type="submit" className="btn btn--primario" disabled={ocupado || !data}>{ocupado ? "Gravando…" : "Registrar"}</button>
-          <button type="button" className="btn" onClick={aoFechar}>Cancelar</button>
-        </div>
-      </form>
+    <Janela titulo="Registrar envio externo do espelho" texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao}`} largura="media" formulario
+      aoFechar={aoFechar}
+      pe={<>
+        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao tom="cheio" ocupado={ocupado} onClick={() => void registrar()}>Registrar</Botao>
+      </>}>
+      <div className="k-form k-pilha k-pilha--4">
+        <Grade n={2}>
+          <Campo rotulo="Data do envio" id="esp-fora-data" obrigatorio erro={erroData} ajuda="Hoje; não aceita data futura">
+            <input id="esp-fora-data" name="enviado_em" type="date" required className="k-campo__entrada" value={data} max={hoje}
+              aria-invalid={erroData ? true : undefined} aria-describedby={erroData ? "esp-fora-data-erro" : undefined}
+              onChange={e => setData(e.target.value)} />
+          </Campo>
+          <div />
+          <Campo rotulo="Observação" id="esp-fora-obs" tipo="area" largo ajuda={`Opcional, até ${TETO_OBSERVACAO_EXTERNO} caracteres; aparece na Linha do tempo`}>
+            <textarea id="esp-fora-obs" name="observacao" className="k-campo__entrada" maxLength={TETO_OBSERVACAO_EXTERNO} value={obs}
+              placeholder="Ex.: entregue em mãos ao faturamento…" onChange={e => setObs(e.target.value)} />
+          </Campo>
+        </Grade>
+        {erro && <Recusa>{erro}</Recusa>}
+      </div>
     </Janela>
   );
 }
+
+const EMAIL = /^[^\s@;,]+@[^\s@;,]+\.[^\s@;,]{2,}$/;
+const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+
+/** "Enviar ao faturamento": o e-mail com os .docx do espelho, pela conta de quem clica (janela larga do kit). A versao ja'
+ *  enviada (pelo sistema ou por fora) so' vai de novo com a confirmacao marcada (S8, 10/10/2026); o 409 ESPELHO_JA_ENVIADO
+ *  de quem tinha a tela aberta quando outro acabou de enviar tambem mostra a confirmacao. O envio preso (409
+ *  ENVIO_RESERVADO) mostra a liberacao. */
+function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
+  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: () => void; aoLiberar: () => void;
+}) {
+  const base = useId();
+  const inicial = { para: previa.para.join(", "), copia: previa.copia.join(", "), cco: "", assunto: previa.assunto, corpo: previa.corpo };
+  const [m, setM] = useState(inicial);
+  const [remetente, setRemetente] = useState<string | null>(null);
+  const [reenviar, setReenviar] = useState(false);
+  const [jaEnviado, setJaEnviado] = useState(false);
+  const [reservado, setReservado] = useState<Reserva | null>(null);
+  const [erro, setErro] = useState("");
+  const [tentou, setTentou] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  useRascunho(JSON.stringify(m) !== JSON.stringify(inicial));   // e-mail editado e ainda nao enviado
+  useEffect(() => {
+    let vivo = true;
+    Promise.resolve().then(() => api<{ remetente: string | null }>("/api/correio/remetente"))
+      .then(r => { if (vivo) setRemetente(r?.remetente ?? null); }).catch(() => {});
+    return () => { vivo = false; };
+  }, []);
+  const para = enderecos(m.para), copia = enderecos(m.copia), cco = enderecos(m.cco);
+  const invalido = (l: string[]) => l.find(e => !EMAIL.test(e));
+  const erroPara = !tentou ? undefined : para.length === 0 ? "Informe ao menos um destinatário." : invalido(para) ? `Endereço inválido: ${invalido(para)}` : undefined;
+  const erroCopia = tentou && invalido(copia) ? `Endereço inválido: ${invalido(copia)}` : undefined;
+  const erroCco = tentou && invalido(cco) ? `Endereço inválido: ${invalido(cco)}` : undefined;
+  const erroAssunto = tentou && !m.assunto.trim() ? "Informe o assunto." : undefined;
+  const pedeReenvio = !!espelho.envio || !!espelho.envio_externo || jaEnviado;
+
+  async function enviar() {
+    setTentou(true);
+    const primeiro = (para.length === 0 || invalido(para)) ? "para" : invalido(copia) ? "copia" : invalido(cco) ? "cco" : !m.assunto.trim() ? "assunto" : null;
+    if (primeiro) { document.getElementById(`${base}-${primeiro}`)?.focus(); return; }
+    setErro(""); setReservado(null); setOcupado(true);
+    const msg: Mensagem = { para, copia, cco, assunto: m.assunto.trim(), corpo: m.corpo };
+    try {
+      await api(`/api/espelhos/${espelho.id}/enviar`, { method: "POST", body: JSON.stringify(reenviar ? { ...msg, reenviar: true } : msg) });
+    } catch (e) {
+      setErro(mensagemDeErro(e));
+      if (envioReservado(e)) setReservado(e.corpo);
+      if (e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ESPELHO_JA_ENVIADO") setJaEnviado(true);
+      setOcupado(false);
+      return;
+    }
+    setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair
+    aoEnviar();
+  }
+  const campo = (c: "para" | "copia" | "cco", rotulo: string, erroCampo?: string) => (
+    <Campo rotulo={rotulo} id={`${base}-${c}`} obrigatorio={c === "para"} erro={erroCampo}>
+      <input id={`${base}-${c}`} name={c} autoComplete="off" spellCheck={false} className="k-campo__entrada" value={m[c]}
+        placeholder={c === "para" ? "nome@exemplo.com.br" : undefined}
+        aria-invalid={erroCampo ? true : undefined} aria-describedby={erroCampo ? `${base}-${c}-erro` : undefined}
+        onChange={e => setM({ ...m, [c]: e.target.value })} />
+    </Campo>
+  );
+  return (
+    <Janela titulo="Enviar ao faturamento" largura="larga" formulario aoFechar={aoFechar}
+      texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao} · ${previa.anexos.length === 1 ? "1 arquivo" : `${previa.anexos.length} arquivos`} .docx`}
+      pe={<>
+        <Botao onClick={aoFechar}>Descartar</Botao>
+        <Botao tom="cheio" icone="correio" ocupado={ocupado} onClick={() => void enviar()}>Enviar</Botao>
+      </>}>
+      <div className="k-form k-pilha k-pilha--4">
+        <Aviso tom="info">O e-mail é enviado pela sua conta. A medição passa a Notas (responsável: faturamento).</Aviso>
+        {previa.avisos.map(a => <Aviso tom="alerta" key={a}>{a}</Aviso>)}
+        <Grade n={2}>
+          <Campo rotulo="De" id={`${base}-de`}>
+            <input id={`${base}-de`} className="k-campo__entrada" readOnly value={remetente ?? "sua conta Microsoft"} />
+          </Campo>
+          {campo("para", "Para", erroPara)}
+          {campo("copia", "Cc", erroCopia)}
+          {campo("cco", "Cco", erroCco)}
+          <Campo rotulo="Assunto" id={`${base}-assunto`} obrigatorio largo erro={erroAssunto}>
+            <input id={`${base}-assunto`} name="assunto" autoComplete="off" maxLength={300} className="k-campo__entrada" value={m.assunto}
+              aria-invalid={erroAssunto ? true : undefined} aria-describedby={erroAssunto ? `${base}-assunto-erro` : undefined}
+              onChange={e => setM({ ...m, assunto: e.target.value.replace(/[\r\n]+/g, " ") })} />
+          </Campo>
+        </Grade>
+        {previa.anexos.length > 0 && (
+          <div className="k-pilha k-pilha--2" aria-label="Anexos" role="group">
+            {previa.anexos.map(a => <Arquivo key={a.nome} tipo="doc" nome={a.nome} detalhe={fmtTamanho(a.tamanho)} />)}
+          </div>
+        )}
+        <Campo rotulo="Corpo" id={`${base}-corpo`} tipo="area">
+          <textarea id={`${base}-corpo`} name="corpo" className="k-campo__entrada" rows={6} value={m.corpo}
+            onChange={e => setM({ ...m, corpo: e.target.value })} />
+        </Campo>
+        {pedeReenvio && (
+          <label className="k-marcar">
+            <input className="k-marcar__caixa" type="checkbox" checked={reenviar} onChange={ev => setReenviar(ev.target.checked)} />
+            <span className="k-marcar__texto">Confirmo o reenvio desta versão</span>
+          </label>
+        )}
+        {erro && <Recusa>{erro}</Recusa>}
+        {/* a liberacao do envio preso continua a peca da identidade antiga (usada por outras telas), na ilha dela */}
+        {reservado && <div className="ta-legado"><LiberarEnvio tabela="espelhos" id={espelho.id} reserva={reservado}
+          aoLiberar={() => { setErro(""); aoLiberar(); }} /></div>}
+      </div>
+    </Janela>
+  );
+}
+

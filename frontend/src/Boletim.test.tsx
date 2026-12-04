@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AceiteDiferenca, FormBoletim, PassoBoletim } from "./Boletim";
+import { ApiErro } from "./api";
+import { CaixaBoletim, JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, useAgirLocal } from "./Boletim";
 import type { Medicao } from "./Medicoes";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { apiForm, api } = vi.hoisted(() => ({ apiForm: vi.fn(), api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), apiForm, api }));
@@ -11,62 +13,153 @@ const M = { id: 5, numero: 7, tipo: "execucao", competencia: "2026-07", estado: 
   valor_atestado_origem: null, atestado_em: null, nf_emitida_em: null, recebida_em: null, congelada: 0,
   protocolos: [] } as Medicao;
 const PDF = new File(["%PDF-1.4"], "boletim.pdf", { type: "application/pdf" });
+const LIDA = { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } };
 
-function abrir(leitura: unknown) {
-  apiForm.mockImplementation(async (url: string) => url.endsWith("/leitura") ? leitura : { id: 1 });
-  const agir = vi.fn(async (fn: () => Promise<unknown>) => { await fn(); return true; });
-  render(<FormBoletim m={M} salvando={false} agir={agir} aoFechar={() => {}} />);
-  fireEvent.drop(screen.getByTestId("soltar-boletim"), { dataTransfer: { files: [PDF] } });
-  return agir;
+/** A caixa do passo com o `agir` local de verdade (a recusa dentro da caixa; a confirmacao na mensagem flutuante). */
+function NoPasso({ m, aoConcluir }: { m: Medicao; aoConcluir: () => void }) {
+  const l = useAgirLocal();
+  return <CaixaBoletim m={m} agir={l.agir} salvando={l.ocupado} erro={l.erro} aoConcluir={aoConcluir} id="form-boletim" />;
+}
+function montar(m: Medicao = M) {
+  const aoConcluir = vi.fn();
+  const r = render(<ProvedorMensagens><NoPasso m={m} aoConcluir={aoConcluir} /></ProvedorMensagens>);
+  return { ...r, aoConcluir };
+}
+function soltarPdf(container: HTMLElement, arquivo = PDF) {
+  fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [arquivo] } });
+}
+function abrir(leitura: unknown, m: Medicao = M, resposta: unknown = { id: 1, par: null }) {
+  apiForm.mockImplementation(async (url: string) => (url.endsWith("/leitura") ? leitura : resposta));
+  const r = montar(m);
+  soltarPdf(r.container);
+  return r;
 }
 const campo = (rotulo: RegExp) => screen.getByLabelText(rotulo) as HTMLInputElement;
 const enviado = () => apiForm.mock.calls.find(c => c[0] === "/api/medicoes/5/boletim")?.[1] as FormData | undefined;
+const registrar = () => fireEvent.click(screen.getByRole("button", { name: "Registrar boletim" }));
+const total = (container: HTMLElement) => container.querySelector(".k-total")!.textContent ?? "";
 
-describe("FormBoletim (issue #290)", () => {
-  afterEach(() => { cleanup(); apiForm.mockReset(); });
+describe("percentual da diferença", () => {
+  it("uma casa; abaixo de 0,1%, duas", () => {
+    expect(percentual(34566, 1234567)).toBe("2,8%");
+    expect(percentual(3600, 19844010)).toBe("0,02%");
+  });
+});
 
-  it("arrastar a capa lida preenche nº, data e valor, marca os três como lidos e mostra a diferença", async () => {
-    abrir({ lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } });
+describe("Boletim no passo (issue #290, no kit)", () => {
+  afterEach(() => { cleanup(); apiForm.mockReset(); api.mockReset(); });
+
+  it("a capa lida preenche nº, data e valor, marca os três como lidos e pergunta pela diferença ao vivo", async () => {
+    const { container } = abrir(LIDA);
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
     expect(apiForm.mock.calls[0][0]).toBe("/api/medicoes/5/boletim/leitura");
     expect(campo(/Data do boletim/).value).toBe("2026-08-10");
     expect(campo(/Valor aprovado/).value).toBe("12.000,01");
     expect(screen.getAllByText("Lido da capa")).toHaveLength(3);
-    const quadro = screen.getByLabelText("Pedido e aprovado");
+    expect((screen.getByLabelText("Meio") as HTMLSelectElement).value).toBe("smo");
     // pedido 12.345,67, aprovado 12.000,01 (centavo impar): diferenca de -345,66 (sinal de menos U+2212)
-    expect(quadro.textContent).toContain("12.345,67");
-    expect(quadro.textContent).toContain("12.000,01");
-    expect(quadro.textContent).toContain("−R$ 345,66");
+    expect(total(container)).toContain("12.345,67");
+    expect(total(container)).toContain("12.000,01");
+    expect(total(container)).toContain("−R$ 345,66 (−2,8%)");
+    expect(screen.getByText(/O órgão aprovou R\$\s345,66 a menos \(2,8%\)\. A diferença é aceita\?/)).toBeTruthy();
+    expect(screen.getByText("Para registrar, responda se a diferença é aceita.")).toBeTruthy();
+    expect(screen.getByText(/PDF · 1\sKB · capa lida/)).toBeTruthy();
   });
 
-  it("PDF sem leitura deixa os três campos vazios para digitar e grava como manual", async () => {
-    const agir = abrir({ lido: false, fonte: null, avisos: [], campos: {} });
+  it("PDF sem leitura deixa os campos vazios; o clique diz o que falta em cada campo e nada é gravado", async () => {
+    const { aoConcluir } = abrir({ lido: false, fonte: null, avisos: [], campos: {} });
     await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Registrar boletim" })).toBeTruthy());
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     expect([campo(/Nº no órgão/).value, campo(/Data do boletim/).value, campo(/Valor aprovado/).value]).toEqual(["", "", ""]);
     expect(screen.queryByText("Lido da capa")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Registrar boletim" }));
+    registrar();
     expect(screen.getByText("Informe o nº do boletim no órgão.")).toBeTruthy();
-    expect(agir).not.toHaveBeenCalled();
+    expect(screen.getByText("Informe a data do boletim.")).toBeTruthy();
+    expect(screen.getByText("Informe o valor aprovado.")).toBeTruthy();
+    expect(screen.getByText("Falta preencher os campos marcados.")).toBeTruthy();
+    expect(document.activeElement).toBe(campo(/Nº no órgão/));
     fireEvent.change(campo(/Nº no órgão/), { target: { value: "SMO 14/2026" } });
     fireEvent.change(campo(/Data do boletim/), { target: { value: "2026-08-10" } });
     fireEvent.change(campo(/Valor aprovado/), { target: { value: "12.000,01" } });
-    fireEvent.click(screen.getByRole("button", { name: "Registrar boletim" }));
-    await waitFor(() => expect(enviado()).toBeTruthy());
+    // aprovado abaixo do pedido: a pergunta precisa de resposta
+    registrar();
+    expect(screen.getByText("Para registrar, responda se a diferença é aceita.").closest("[role=alert]")).not.toBeNull();
+    expect(enviado()).toBeUndefined();
+    fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
+    registrar();
+    await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
     expect(enviado()!.get("numero_orgao")).toBe("SMO 14/2026");
+    expect(api).not.toHaveBeenCalled();     // "Não aceitar agora": so' o boletim
+    expect(await screen.findByText("Boletim registrado. A diferença ficou \"não aceita\".")).toBeTruthy();
   });
 
-  it("mexer num campo lido tira a marca; voltar ao valor lido a devolve (gate Sol, rodada 1)", async () => {
-    abrir({ lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } });
+  it("data futura não passa", async () => {
+    abrir(LIDA);
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    fireEvent.change(campo(/Data do boletim/), { target: { value: "2999-01-01" } });
+    registrar();
+    expect(screen.getByText("A data do boletim não pode ser futura.")).toBeTruthy();
+    expect(enviado()).toBeUndefined();
+  });
+
+  it("Sim, aceitar: o motivo de 10+ caracteres é obrigatório; grava o boletim e depois a diferença", async () => {
+    api.mockResolvedValue({ id: 3 });
+    const { aoConcluir } = abrir(LIDA);
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    // mexer num campo lido tira a marca; voltar ao valor lido a devolve (gate Sol, rodada 1)
     fireEvent.change(campo(/Nº no órgão/), { target: { value: "8" } });
     expect(screen.getAllByText("Lido da capa")).toHaveLength(2);
     fireEvent.change(campo(/Nº no órgão/), { target: { value: "7" } });
     expect(screen.getAllByText("Lido da capa")).toHaveLength(3);
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e registrar o boletim" }));
-    await waitFor(() => expect(enviado()).toBeTruthy());
+    fireEvent.click(screen.getByLabelText("Sim, aceitar"));
+    fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: "curto" } });
+    registrar();
+    expect(screen.getByText("Escreva o motivo, com 10 caracteres ou mais.")).toBeTruthy();
+    expect(enviado()).toBeUndefined();
+    fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: "  glosa de itens não executados " } });
+    registrar();
+    await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
     // a origem e' do servidor (confere o PDF e os campos contra a leitura dele): a tela nao manda "lido"
-    expect([enviado()!.get("numero_orgao"), enviado()!.get("lido")]).toEqual(["7", null]);
+    expect([enviado()!.get("numero_orgao"), enviado()!.get("lido"), enviado()!.get("meio")]).toEqual(["7", null, "smo"]);
+    expect(api).toHaveBeenCalledWith("/api/medicoes/5/diferenca-aceita",
+      { method: "POST", body: JSON.stringify({ justificativa: "glosa de itens não executados" }) });
+    expect(await screen.findByText("Boletim registrado. Diferença aceita.")).toBeTruthy();
+  });
+
+  it("o aceite falhou depois do boletim gravado: a recusa diz isso e o botão aceita só a diferença", async () => {
+    api.mockRejectedValueOnce(new ApiErro(422, "Justificativa recusada"));
+    const { aoConcluir } = abrir(LIDA);
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    fireEvent.click(screen.getByLabelText("Sim, aceitar"));
+    fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: "glosa de itens não executados" } });
+    registrar();
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toContain("O boletim foi registrado, mas a diferença não foi aceita.");
+    expect(recusa.textContent).toContain("Justificativa recusada");
+    expect(aoConcluir).not.toHaveBeenCalled();
+    expect(campo(/Nº no órgão/).closest("fieldset")!.disabled).toBe(true);
+    api.mockResolvedValueOnce({ id: 3 });
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
+    await waitFor(() => expect(aoConcluir).toHaveBeenCalled());
+    expect(apiForm.mock.calls.filter(c => c[0] === "/api/medicoes/5/boletim")).toHaveLength(1);    // o boletim nao se repete
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it("recusa do servidor: aparece dentro da caixa, sem perder o digitado", async () => {
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/leitura")) return LIDA;
+      throw new ApiErro(422, "A data do boletim é futura");
+    });
+    const { container, aoConcluir } = montar();
+    soltarPdf(container);
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    fireEvent.click(screen.getByLabelText(/Não aceitar agora/));
+    registrar();
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("Não foi possível registrar o boletim. A data do boletim é futura Os dados informados foram mantidos.");
+    expect(container.querySelector("#form-boletim")!.contains(recusa)).toBe(true);
+    expect(campo(/Nº no órgão/).value).toBe("7");
+    expect(aoConcluir).not.toHaveBeenCalled();
   });
 
   it("valor negativo vindo da leitura não é proposto", async () => {
@@ -76,14 +169,23 @@ describe("FormBoletim (issue #290)", () => {
     expect(screen.getAllByText("Lido da capa")).toHaveLength(2);
   });
 
-  it("trocar o PDF tira o que veio da leitura anterior e mantém o que a pessoa digitou", async () => {
-    abrir({ lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } });
+  it("tirar o PDF tira o que veio da leitura e mantém o que a pessoa digitou", async () => {
+    const { container } = abrir(LIDA);
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
     fireEvent.change(campo(/Nº no órgão/), { target: { value: "SMO 7/2026" } });
-    apiForm.mockImplementation(async () => ({ lido: false, fonte: null, avisos: [], campos: {} }));
-    fireEvent.drop(screen.getByTestId("soltar-boletim"), { dataTransfer: { files: [PDF] } });
-    await waitFor(() => expect(campo(/Valor aprovado/).value).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: "Remover o PDF" }));
+    expect(campo(/Valor aprovado/).value).toBe("");
     expect([campo(/Nº no órgão/).value, campo(/Data do boletim/).value]).toEqual(["SMO 7/2026", ""]);
+    expect(container.querySelector("input[type=file]")).not.toBeNull();
+  });
+
+  it("a leitura que falha deixa o PDF anexado e os campos para digitar", async () => {
+    apiForm.mockImplementation(async () => { throw new ApiErro(422, "O arquivo não tem texto"); });
+    const { container } = montar();
+    soltarPdf(container);
+    expect(await screen.findByText(/Não foi possível ler o PDF: O arquivo não tem texto\. Digite os campos abaixo; o PDF fica anexado\./)).toBeTruthy();
+    expect(screen.getByText("boletim.pdf")).toBeTruthy();
+    expect(campo(/Nº no órgão/).disabled).toBe(false);
   });
 
   it("a capa não aprovada mostra o aviso do servidor e não preenche nada", async () => {
@@ -96,313 +198,226 @@ describe("FormBoletim (issue #290)", () => {
 
 describe("confirmação do boletim com o par (issue #625)", () => {
   afterEach(() => { cleanup(); apiForm.mockReset(); });
-  const LIDA = { lido: true, fonte: "texto", avisos: [], campos: { numero_orgao: "7", data: "2026-08-10", valor_centavos: 1200001 } };
+  const SEM_DIFERENCA = { ...LIDA, campos: { ...LIDA.campos, valor_centavos: 1234567 } };
 
-  async function registrar(m: Medicao, resposta: unknown) {
-    apiForm.mockImplementation(async (url: string) => url.endsWith("/leitura") ? LIDA : resposta);
-    let feito: string | undefined;
-    const agir = vi.fn(async (fn: () => Promise<unknown>, msg?: string | ((r: unknown) => string)) => {
-      const r = await fn(); feito = typeof msg === "function" ? msg(r) : msg; return true;
-    });
-    render(<FormBoletim m={m} salvando={false} agir={agir} aoFechar={() => {}} />);
-    fireEvent.drop(screen.getByTestId("soltar-boletim"), { dataTransfer: { files: [PDF] } });
+  async function confirmacao(m: Medicao, resposta: unknown) {
+    abrir(SEM_DIFERENCA, m, resposta);
     await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e registrar o boletim" }));
-    await waitFor(() => expect(agir).toHaveBeenCalled());
-    await waitFor(() => expect(feito).toBeDefined());
-    return feito;
+    registrar();
+    return (await screen.findByText(/^Boletim registrado/)).textContent;
   }
 
   it("registrado também no reajuste: nomeia o par e o valor", async () => {
-    expect(await registrar(M, { id: 1, par: { medicao_id: 6, tipo: "reajuste", numero: 7, aprovado_centavos: 8000001 } }))
+    expect(await confirmacao(M, { id: 1, par: { medicao_id: 6, tipo: "reajuste", numero: 7, aprovado_centavos: 8000001 } }))
       .toBe("Boletim registrado na 7ª medição e no reajuste (R$ 80.000,01).");
   });
 
   it("registrado no reajuste e também na medição", async () => {
-    expect(await registrar({ ...M, tipo: "reajuste" } as Medicao,
+    expect(await confirmacao({ ...M, tipo: "reajuste" } as Medicao,
       { id: 1, par: { medicao_id: 4, tipo: "execucao", numero: 7, aprovado_centavos: 120000005 } }))
       .toBe("Boletim registrado no reajuste e na medição (R$ 1.200.000,05).");
   });
 
   it("par de fora: o motivo numa linha", async () => {
-    expect(await registrar(M, { id: 1, par: { motivo: "Reajuste nº 7 sem boletim: registre o envio da planilha/carta antes do boletim do órgão" } }))
+    expect(await confirmacao(M, { id: 1, par: { motivo: "Reajuste nº 7 sem boletim: registre o envio da planilha/carta antes do boletim do órgão" } }))
       .toBe("Boletim registrado. Reajuste nº 7 sem boletim: registre o envio da planilha/carta antes do boletim do órgão.");
   });
 
-  it("sem par: a confirmação de sempre", async () => {
-    expect(await registrar(M, { id: 1, par: null })).toBe("Boletim registrado.");
+  it("sem par e sem diferença: a confirmação de sempre, sem pergunta", async () => {
+    expect(await confirmacao(M, { id: 1, par: null })).toBe("Boletim registrado.");
   });
 });
 
-describe("AceiteDiferenca (issue #288)", () => {
+describe("JanelaBoletim (Mais ações, obra sem o passo Análise)", () => {
+  afterEach(() => { cleanup(); apiForm.mockReset(); });
+
+  it("o mesmo formulário na janela, com o agir e o erro da página; gravado, fecha", async () => {
+    apiForm.mockImplementation(async (url: string) => (url.endsWith("/leitura") ? { ...LIDA, campos: { ...LIDA.campos, valor_centavos: 1234567 } } : { id: 1 }));
+    const agir = vi.fn(async (fn: () => Promise<unknown>) => { await fn(); return true; });
+    const aoFechar = vi.fn();
+    const { rerender } = render(<JanelaBoletim m={M} titulo="7ª medição" obra="001/2026 · Obra Alfa" salvando={false} agir={agir}
+      aoFechar={aoFechar} erro="" />);
+    const janela = screen.getByRole("dialog", { name: "Registrar boletim" });
+    expect(janela.textContent).toContain("001/2026 · Obra Alfa · 7ª medição");
+    fireEvent.change(janela.querySelector("input[type=file]")!, { target: { files: [PDF] } });
+    await waitFor(() => expect(campo(/Nº no órgão/).value).toBe("7"));
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar boletim" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
+    expect(enviado()!.get("valor")).toBe("12.345,67");
+    rerender(<JanelaBoletim m={M} titulo="7ª medição" obra="001/2026 · Obra Alfa" salvando={false} agir={agir}
+      aoFechar={aoFechar} erro="Medição cancelada: não recebe boletim" />);
+    expect(within(janela).getByRole("alert").textContent).toContain("Medição cancelada: não recebe boletim");
+  });
+});
+
+describe("JanelaAceiteDiferenca (issue #288)", () => {
   afterEach(() => { cleanup(); api.mockReset(); });
   const COM_BOLETIM = { ...M, estado: "boletim_recebido", valor_atestado_centavos: 1200001,
     boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1200001 }] } as Medicao;
-  const agirReal = () => vi.fn(async (fn: () => Promise<unknown>) => { await fn(); return true; });
 
-  it("aprovado abaixo do pedido: aceita com justificativa obrigatória", async () => {
+  it("o motivo de 10+ caracteres é obrigatório; aceita e fecha", async () => {
     api.mockResolvedValue({ id: 1 });
-    const agir = agirReal();
-    render(<AceiteDiferenca m={COM_BOLETIM} podeEditar salvando={false} agir={agir} />);
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
-    // #722: a justificativa obrigatoria fica na caixa propria (CaixaJustificativa)
-    expect(screen.getByLabelText("Justificativa").closest(".justificativa")).not.toBeNull();
-    fireEvent.change(screen.getByLabelText("Justificativa"), { target: { value: "curta" } });
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
-    expect(screen.getByText("Informe a justificativa (ao menos 10 caracteres).")).toBeTruthy();
+    const agir = vi.fn(async (fn: () => Promise<unknown>) => { await fn(); return true; });
+    const aoFechar = vi.fn();
+    render(<JanelaAceiteDiferenca m={COM_BOLETIM} salvando={false} agir={agir} aoFechar={aoFechar} erro="" />);
+    const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
+    expect(janela.querySelector(".k-total")!.textContent).toContain("−R$ 345,66 (−2,8%)");
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "curta" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
+    expect(within(janela).getByText("Escreva o motivo, com 10 caracteres ou mais.")).toBeTruthy();
     expect(agir).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Justificativa"), { target: { value: "  glosa de itens não executados " } });
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "  glosa de itens não executados " } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/5/diferenca-aceita");
     expect(JSON.parse(api.mock.calls[0][1].body)).toEqual({ justificativa: "glosa de itens não executados" });
   });
 
-  it("já aceita mostra o selo; diretoria não vê o botão; sem diferença abaixo, nada", () => {
-    const { container, rerender } = render(<AceiteDiferenca m={{ ...COM_BOLETIM, diferenca_aceita: { atesto_id: 9,
-      justificativa: "glosa", usuario: "Eng", criado_em: "2026-11-08 10:00:00", diferenca_centavos: -34566 } }}
-      podeEditar salvando={false} agir={agirReal()} />);
-    expect(screen.getByText("Diferença aceita")).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-    rerender(<AceiteDiferenca m={COM_BOLETIM} podeEditar={false} salvando={false} agir={agirReal()} />);
-    expect(container.textContent).toBe("");
-    rerender(<AceiteDiferenca m={{ ...COM_BOLETIM, valor_atestado_centavos: 1234567 }} podeEditar salvando={false} agir={agirReal()} />);
-    expect(container.textContent).toBe("");
-    rerender(<AceiteDiferenca m={{ ...COM_BOLETIM, boletins: [] }} podeEditar salvando={false} agir={agirReal()} />);
-    expect(container.textContent).toBe("");
-    rerender(<AceiteDiferenca m={{ ...COM_BOLETIM, estado: "cancelada" }} podeEditar salvando={false} agir={agirReal()} />);
-    expect(container.textContent).toBe("");
-  });
-
-  it("capa do SMO divergente do cadastro com o aprovado igual ao pedido também se aceita (issue #286)", () => {
-    const { container, rerender } = render(<AceiteDiferenca m={{ ...COM_BOLETIM, valor_atestado_centavos: 1234567,
+  it("a capa do SMO divergente do cadastro é aceita junto (issue #286)", () => {
+    render(<JanelaAceiteDiferenca m={{ ...COM_BOLETIM, valor_atestado_centavos: 1234567,
       capa_divergencias: ["Fim da execução: capa do SMO diz 31/03/2028, cadastro diz 31/12/2027"] }}
-      podeEditar salvando={false} agir={agirReal()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
-    // a janela lista o que a capa diverge, que o aceite leva junto
+      salvando={false} agir={vi.fn()} aoFechar={() => {}} erro="" />);
     expect(screen.getByRole("list", { name: "Divergências da capa do SMO aceitas junto" }).textContent)
       .toBe("Fim da execução: capa do SMO diz 31/03/2028, cadastro diz 31/12/2027");
-    rerender(<AceiteDiferenca m={{ ...COM_BOLETIM, valor_atestado_centavos: 1234567, capa_divergencias: [] }}
-      podeEditar salvando={false} agir={agirReal()} />);
-    expect(container.textContent).toBe("");
   });
 });
 
 describe("boletim da MT-PAR (issue #753)", () => {
   afterEach(() => { cleanup(); apiForm.mockReset(); });
   const MT = { ...M, estado: "prevista", boletim_modelo: "mtpar" } as Medicao;
+  const soltar = (leitura: unknown, m: Medicao = MT) => abrir(leitura, m);
 
-  function soltar(leitura: unknown, m: Medicao = MT) {
-    apiForm.mockImplementation(async (url: string) => url.endsWith("/leitura") ? leitura : { id: 1, par: null });
-    const agir = vi.fn(async (fn: () => Promise<unknown>) => { await fn(); return true; });
-    render(<FormBoletim m={m} salvando={false} agir={agir} aoFechar={() => {}} />);
-    fireEvent.drop(screen.getByTestId("soltar-boletim"), { dataTransfer: { files: [PDF] } });
-    return agir;
-  }
-
-  it("as duas leituras batem: nº, data e valor vêm lidos do boletim, sem o meio do SMO", async () => {
+  it("as duas leituras batem: nº, data e valor vêm lidos do boletim, sem o campo Meio", async () => {
     soltar({ modelo: "mtpar", lido: true, fonte: "texto", avisos: [], recusa: null,
-      campos: { numero_orgao: "7", data: "2026-08-01", valor_centavos: 12345679 },
-      leituras: [{ fonte: "Visto", valor_centavos: 12345679 }, { fonte: "Controle financeiro", valor_centavos: 12345679 }] });
-    await waitFor(() => expect(campo(/Valor aprovado/).value).toBe("123.456,79"));
-    expect(screen.getAllByText("Lido do boletim")).toHaveLength(3);
-    expect(screen.queryByText("Lido da capa")).toBeNull();
-    expect((screen.getByLabelText("Meio") as HTMLSelectElement).value).toBe("");
+      campos: { numero_orgao: "7", data: "2026-08-01", valor_centavos: 1234567 },
+      leituras: [{ fonte: "Visto", valor_centavos: 1234567 }, { fonte: "Controle financeiro", valor_centavos: 1234567 }] });
+    await waitFor(() => expect(campo(/Valor aprovado/).value).toBe("12.345,67"));
+    expect(screen.getAllByText("Lido da capa")).toHaveLength(3);
+    expect(screen.queryByLabelText("Meio")).toBeNull();
     // com o valor proposto, as duas leituras não se repetem na tela
-    expect(screen.queryByLabelText("Leituras do valor")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e registrar o boletim" }));
+    expect(screen.queryByRole("group", { name: "Leituras do valor" })).toBeNull();
+    registrar();
     await waitFor(() => expect(enviado()).toBeTruthy());
     expect([enviado()!.get("numero_orgao"), enviado()!.get("data"), enviado()!.get("valor"), enviado()!.get("meio")])
-      .toEqual(["7", "2026-08-01", "123.456,79", null]);
+      .toEqual(["7", "2026-08-01", "12.345,67", null]);
   });
 
   it("o valor não veio proposto: as duas leituras aparecem para conferir e a pessoa digita", async () => {
-    const agir = soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
+    soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
       avisos: ["O valor não saiu ao lado do rótulo no boletim: confira no PDF e digite o valor aprovado"],
       campos: { numero_orgao: "7", data: "2026-08-01" },
       leituras: [{ fonte: "Visto", valor_centavos: null }, { fonte: "Controle financeiro", valor_centavos: 12345679 }] });
-    const quadro = await screen.findByLabelText("Leituras do valor");
-    expect(quadro.textContent).toBe("Visto—Controle financeiroR$\u00a0123.456,79");
+    const quadro = await screen.findByRole("group", { name: "Leituras do valor" });
+    expect(quadro.textContent).toBe("Leitura do Visto—Leitura do Controle financeiroR$ 123.456,79");
     expect(screen.getByText(/O valor não saiu ao lado do rótulo/)).toBeTruthy();
     expect(campo(/Valor aprovado/).value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e registrar o boletim" }));
+    registrar();
     expect(screen.getByText("Informe o valor aprovado.")).toBeTruthy();
-    expect(agir).not.toHaveBeenCalled();
-    fireEvent.change(campo(/Valor aprovado/), { target: { value: "123.456,79" } });
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e registrar o boletim" }));
-    await waitFor(() => expect(enviado()!.get("valor")).toBe("123.456,79"));
-  });
-
-  it("leituras que não batem: as duas quantias na tela", async () => {
-    soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
-      avisos: ["As duas leituras do valor não batem: confira no PDF e digite o valor aprovado"],
-      campos: { numero_orgao: "7", data: "2026-08-01" },
-      leituras: [{ fonte: "Visto", valor_centavos: 12345679 }, { fonte: "Controle financeiro", valor_centavos: 12345678 }] });
-    const quadro = await screen.findByLabelText("Leituras do valor");
-    expect(quadro.textContent).toContain("123.456,79");
-    expect(quadro.textContent).toContain("123.456,78");
+    expect(enviado()).toBeUndefined();
   });
 
   it("leitura só do controle financeiro: \"Usar este valor\" preenche o campo, sem virar valor lido", async () => {
-    const agir = soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
-      avisos: ["O valor não saiu ao lado do rótulo no boletim: confira no PDF e digite o valor aprovado"],
+    soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null, avisos: [],
       campos: { numero_orgao: "7", data: "2026-08-01" },
       leituras: [{ fonte: "Visto", valor_centavos: null, pode_usar: false },
-        { fonte: "Controle financeiro", valor_centavos: 12345679, pode_usar: true }] });
-    const quadro = await screen.findByLabelText("Leituras do valor");
-    expect(campo(/Valor aprovado/).value).toBe("");
-    // um botão só, ao lado da leitura do controle financeiro
+        { fonte: "Controle financeiro", valor_centavos: 1234567, pode_usar: true }] });
+    const quadro = await screen.findByRole("group", { name: "Leituras do valor" });
     expect(screen.getAllByRole("button", { name: "Usar este valor" })).toHaveLength(1);
-    expect(quadro.textContent).toBe("Visto—Controle financeiroR$\u00a0123.456,79 Usar este valor");
+    expect(within(quadro).getByText("confiável")).toBeTruthy();
+    expect(within(quadro).getByText("igual ao solicitado")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Usar este valor" }));
-    expect(campo(/Valor aprovado/).value).toBe("123.456,79");
+    expect(campo(/Valor aprovado/).value).toBe("12.345,67");
     // o valor entrou como digitado: só o nº e a data levam o selo de lido, e nenhum aviso de valor diferente
-    expect(screen.getAllByText("Lido do boletim")).toHaveLength(2);
+    expect(screen.getAllByText("Lido da capa")).toHaveLength(2);
     expect(screen.queryByText(/o formulário diz/)).toBeNull();
-    // usado, o botão sai; a leitura continua na tela
     expect(screen.queryByRole("button", { name: "Usar este valor" })).toBeNull();
-    expect(screen.getByLabelText("Leituras do valor").textContent).toContain("123.456,79");
-    expect(agir).not.toHaveBeenCalled();                    // o clique não registra
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e registrar o boletim" }));
-    await waitFor(() => expect(enviado()!.get("valor")).toBe("123.456,79"));
+    expect(enviado()).toBeUndefined();                    // o clique não registra
+    registrar();
+    await waitFor(() => expect(enviado()!.get("valor")).toBe("12.345,67"));
   });
 
-  it("o valor que entrou por \"Usar este valor\" sai quando outro PDF é escolhido; o digitado fica", async () => {
-    const leitura = { modelo: "mtpar", lido: true, fonte: "texto", recusa: null, avisos: [],
-      campos: { numero_orgao: "7", data: "2026-08-01" },
-      leituras: [{ fonte: "Visto", valor_centavos: null, pode_usar: false },
-        { fonte: "Controle financeiro", valor_centavos: 12345679, pode_usar: true }] };
-    soltar(leitura);
-    fireEvent.click(await screen.findByRole("button", { name: "Usar este valor" }));
-    expect(campo(/Valor aprovado/).value).toBe("123.456,79");
-    apiForm.mockImplementation(async () => ({ modelo: "mtpar", lido: false, fonte: null, avisos: [], campos: {}, leituras: [],
-      recusa: "Este boletim é da 6ª medição, e esta é a 7ª: escolha o PDF da 7ª medição" }));
-    fireEvent.drop(screen.getByTestId("soltar-boletim"), { dataTransfer: { files: [PDF] } });
-    await screen.findByRole("alert");
-    expect(campo(/Valor aprovado/).value).toBe("");
-    // o valor que a pessoa digitou depois de usar a leitura é dela: fica
-    apiForm.mockImplementation(async () => leitura);
-    fireEvent.drop(screen.getByTestId("soltar-boletim"), { dataTransfer: { files: [PDF] } });
-    fireEvent.click(await screen.findByRole("button", { name: "Usar este valor" }));
-    fireEvent.change(campo(/Valor aprovado/), { target: { value: "123.456,80" } });
-    fireEvent.drop(screen.getByTestId("soltar-boletim"), { dataTransfer: { files: [PDF] } });
-    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(4));
-    expect(campo(/Valor aprovado/).value).toBe("123.456,80");
-  });
-
-  it("sem `pode_usar` não há botão: leituras que divergem e linha do quadro não lida", async () => {
+  it("sem `pode_usar` não há botão", async () => {
     soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
       avisos: ["As duas leituras do valor não batem: confira no PDF e digite o valor aprovado"],
       campos: { numero_orgao: "7", data: "2026-08-01" },
       leituras: [{ fonte: "Visto", valor_centavos: 12345679, pode_usar: false },
         { fonte: "Controle financeiro", valor_centavos: 12345678, pode_usar: false }] });
-    await screen.findByLabelText("Leituras do valor");
-    expect(screen.queryByRole("button", { name: "Usar este valor" })).toBeNull();
-    cleanup();
-    soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
-      avisos: ["A linha da medição não foi lida no controle financeiro: confira no PDF e digite o valor aprovado"],
-      campos: { numero_orgao: "7", data: "2026-08-01" },
-      leituras: [{ fonte: "Visto", valor_centavos: 12345679, pode_usar: false },
-        { fonte: "Controle financeiro", valor_centavos: null, pode_usar: false }] });
-    await screen.findByLabelText("Leituras do valor");
+    const quadro = await screen.findByRole("group", { name: "Leituras do valor" });
+    expect(quadro.textContent).toContain("123.456,79");
+    expect(quadro.textContent).toContain("123.456,78");
     expect(screen.queryByRole("button", { name: "Usar este valor" })).toBeNull();
   });
 
   it("valor digitado diferente da leitura: avisa com os dois valores e deixa registrar", async () => {
-    const agir = soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
-      avisos: ["O valor não saiu ao lado do rótulo no boletim: confira no PDF e digite o valor aprovado"],
-      campos: { numero_orgao: "7", data: "2026-08-01" },
-      leituras: [{ fonte: "Visto", valor_centavos: null, pode_usar: false },
-        { fonte: "Controle financeiro", valor_centavos: 12345679, pode_usar: true }] });
-    await screen.findByLabelText("Leituras do valor");
-    expect(screen.queryByText(/o formulário diz/)).toBeNull();          // campo vazio: nada a comparar
-    fireEvent.change(campo(/Valor aprovado/), { target: { value: "123.456,80" } });      // um centavo acima
-    expect(screen.getByText(/o formulário diz/).textContent)
-      .toBe("Atenção: Valor aprovado: o formulário diz R$\u00a0123.456,80, o boletim diz R$\u00a0123.456,79 no controle financeiro.");
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e registrar o boletim" }));
-    await waitFor(() => expect(enviado()!.get("valor")).toBe("123.456,80"));
-    expect(agir).toHaveBeenCalledTimes(1);
-    // digitado o valor lido, o aviso some
-    fireEvent.change(campo(/Valor aprovado/), { target: { value: "123.456,79" } });
-    expect(screen.queryByText(/o formulário diz/)).toBeNull();
-  });
-
-  it("valor proposto e trocado pela pessoa: o aviso diz o que as duas leituras trazem", async () => {
-    soltar({ modelo: "mtpar", lido: true, fonte: "texto", avisos: [], recusa: null,
-      campos: { numero_orgao: "7", data: "2026-08-01", valor_centavos: 12345679 },
-      leituras: [{ fonte: "Visto", valor_centavos: 12345679, pode_usar: false },
-        { fonte: "Controle financeiro", valor_centavos: 12345679, pode_usar: false }] });
-    await waitFor(() => expect(campo(/Valor aprovado/).value).toBe("123.456,79"));
-    expect(screen.queryByText(/o formulário diz/)).toBeNull();
-    fireEvent.change(campo(/Valor aprovado/), { target: { value: "100.000,01" } });
-    expect(screen.getByText(/o formulário diz/).textContent)
-      .toBe("Atenção: Valor aprovado: o formulário diz R$\u00a0100.000,01, o boletim diz R$\u00a0123.456,79 no Visto e no controle financeiro.");
-    expect(screen.queryByLabelText("Leituras do valor")).toBeNull();    // o quadro das leituras continua fora
-    expect(screen.queryByRole("button", { name: "Usar este valor" })).toBeNull();
-  });
-
-  it("leituras que divergem: o aviso diz a que não é a do campo", async () => {
-    soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null,
-      avisos: ["As duas leituras do valor não batem: confira no PDF e digite o valor aprovado"],
+    soltar({ modelo: "mtpar", lido: true, fonte: "texto", recusa: null, avisos: [],
       campos: { numero_orgao: "7", data: "2026-08-01" },
       leituras: [{ fonte: "Total do reajuste", valor_centavos: 1234567, pode_usar: false },
         { fonte: "Controle financeiro", valor_centavos: 1234566, pode_usar: false }] });
-    await screen.findByLabelText("Leituras do valor");
+    await screen.findByRole("group", { name: "Leituras do valor" });
+    expect(screen.queryByText(/o formulário diz/)).toBeNull();          // campo vazio: nada a comparar
     fireEvent.change(campo(/Valor aprovado/), { target: { value: "12.345,67" } });
     expect(screen.getByText(/o formulário diz/).textContent)
-      .toBe("Atenção: Valor aprovado: o formulário diz R$\u00a012.345,67, o boletim diz R$\u00a012.345,66 no controle financeiro.");
+      .toBe("Valor aprovado: o formulário diz R$ 12.345,67, o boletim diz R$ 12.345,66 no controle financeiro.");
     fireEvent.change(campo(/Valor aprovado/), { target: { value: "1,00" } });
     expect(screen.getByText(/o formulário diz/).textContent)
-      .toBe("Atenção: Valor aprovado: o formulário diz R$\u00a01,00, o boletim diz R$\u00a012.345,67 no total do reajuste e R$\u00a012.345,66 no controle financeiro.");
+      .toBe("Valor aprovado: o formulário diz R$ 1,00, o boletim diz R$ 12.345,67 no total do reajuste e R$ 12.345,66 no controle financeiro.");
   });
 
-  it("boletim de outra obra pelo contrato da capa: a recusa por extenso, sem leituras nem botão", async () => {
+  it("boletim de outra medição: \"PDF recusado.\" com a frase do servidor, e o PDF sai do formulário", async () => {
     soltar({ modelo: "mtpar", lido: false, fonte: null, avisos: [], campos: {}, leituras: [],
-      recusa: "Este boletim é de outra obra: traz o contrato 12/2023, e o desta obra é o 45/2025" });
-    expect((await screen.findByRole("alert")).textContent).toBe("Este boletim é de outra obra: traz o contrato 12/2023, e o desta obra é o 45/2025");
-    expect(screen.queryByText("boletim.pdf")).toBeNull();
-    expect(screen.queryByLabelText("Leituras do valor")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Usar este valor" })).toBeNull();
-  });
-
-  it("boletim de outra medição: a recusa do servidor por extenso, e o PDF sai do formulário", async () => {
-    const agir = soltar({ modelo: "mtpar", lido: false, fonte: null, avisos: [], campos: {}, leituras: [],
       recusa: "Este boletim é da 6ª medição, e esta é a 7ª: escolha o PDF da 7ª medição" });
-    expect((await screen.findByRole("alert")).textContent).toBe("Este boletim é da 6ª medição, e esta é a 7ª: escolha o PDF da 7ª medição");
+    expect((await screen.findByRole("alert")).textContent).toBe("PDF recusado. Este boletim é da 6ª medição, e esta é a 7ª: escolha o PDF da 7ª medição");
     expect(screen.queryByText("boletim.pdf")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Registrar boletim" }));
+    registrar();
     expect(screen.getByText("Arraste ou escolha o PDF do boletim.")).toBeTruthy();
-    expect(agir).not.toHaveBeenCalled();
+    expect(enviado()).toBeUndefined();
   });
 
-  it("o passo mostra um cartão por medição: o boletim anexado com o PDF, e o formulário na que falta", () => {
-    const execucao = { ...MT, estado: "boletim_recebido", valor_atestado_centavos: 12345679, atestado_em: "2026-08-01",
-      boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 12345679, atestado_em: "2026-08-01" }] } as Medicao;
+  it("o passo mostra um cartão por metade: o boletim anexado com o PDF, e o formulário na que falta", () => {
+    const execucao = { ...MT, estado: "boletim_recebido", valor_atestado_centavos: 12345679, valor_protocolado_centavos: 12345679,
+      atestado_em: "2026-08-01", boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 12345679, atestado_em: "2026-08-01" }] } as Medicao;
     const reajuste = { ...MT, id: 6, tipo: "reajuste", valor_protocolado_centavos: null, boletins: [] } as Medicao;
-    render(<PassoBoletim ms={[execucao, reajuste]} podeEditar salvando={false} agir={vi.fn()} />);
-    const daMedicao = screen.getByRole("region", { name: "Boletim · 7ª Medição" });
+    render(<PassoBoletim ms={[execucao, reajuste]} podeEditar aoMudar={vi.fn()} />);
+    const daMedicao = screen.getByRole("region", { name: "Boletim · 7ª medição" });
     expect(daMedicao.textContent).toContain("Anexado");
-    expect(screen.getByLabelText("Boletim anexado: 7ª Medição").textContent).toContain("123.456,79");
-    expect(screen.getByLabelText("Boletim anexado: 7ª Medição").textContent).toContain("01/08/2026");
-    expect(screen.getByRole("link", { name: "Abrir o PDF" }).getAttribute("href")).toBe("/api/medicoes/5/boletins/9");
+    expect(daMedicao.textContent).toContain("123.456,79");
+    expect(daMedicao.textContent).toContain("01/08/2026");
+    expect(within(daMedicao).getByRole("link", { name: "Abrir o PDF" }).getAttribute("href")).toBe("/api/medicoes/5/boletins/9");
     // o reajuste tem o PDF próprio: o formulário já abre nele, que é a que falta
-    const doReajuste = screen.getByRole("region", { name: "Boletim · Reajuste da 7ª Medição" });
+    const doReajuste = screen.getByRole("region", { name: "Boletim · Reajuste da 7ª medição" });
     expect(doReajuste.textContent).toContain("Não anexado");
-    expect(doReajuste.querySelector("form[aria-label='Registrar boletim']")).not.toBeNull();
-    // o título do formulário diz de quem é o boletim: no cartão do reajuste, do reajuste
-    expect(doReajuste.querySelector("form .painel__titulo")!.textContent).toBe("Registrar o boletim do reajuste da 7ª medição");
-    expect(daMedicao.querySelector("form")).toBeNull();
+    expect(doReajuste.closest("form")).not.toBeNull();
+    expect(daMedicao.closest("form")).toBeNull();
     // um formulário por vez: abrir o da medição (boletim novo) fecha o do reajuste
     fireEvent.click(screen.getByRole("button", { name: "Registrar boletim novo" }));
-    expect(daMedicao.querySelector("form[aria-label='Registrar boletim']")).not.toBeNull();
-    expect(daMedicao.querySelector("form .painel__titulo")!.textContent).toBe("Registrar o boletim da 7ª medição");
-    expect(doReajuste.querySelector("form")).toBeNull();
-    expect(screen.getByRole("button", { name: "Anexar o boletim" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Boletim · 7ª medição" }).closest("form")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Boletim · Reajuste da 7ª medição" }).closest("form")).toBeNull();
+    expect(screen.getByRole("button", { name: "Anexar o boletim assinado" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preparar PDF para assinatura" })).toBeTruthy();
+  });
+
+  it("passo já passado com a metade sem boletim: sem \"Feito em\", o Anexar e o PDF para assinatura ficam", () => {
+    const execucao = { ...MT, estado: "espelho_gerado", boletins: [] } as Medicao;
+    render(<PassoBoletim ms={[execucao]} podeEditar feito atual="Espelhos" aoIrAtual={vi.fn()} aoMudar={vi.fn()} />);
+    expect(screen.queryByText(/Feito em/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Anexar o boletim assinado" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preparar PDF para assinatura" })).toBeTruthy();
+  });
+
+  it("diferença não aceita no cartão anexado: o selo e o \"Aceitar a diferença\"", () => {
+    const x = { ...MT, estado: "boletim_recebido", valor_atestado_centavos: 1230967, atestado_em: "2026-08-01",
+      boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1230967, atestado_em: "2026-08-01" }] } as Medicao;
+    render(<PassoBoletim ms={[x]} podeEditar aoMudar={vi.fn()} />);
+    expect(screen.getByText("não aceita")).toBeTruthy();
+    expect(screen.getByText(/^−R\$\s36,00$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
+    expect(screen.getByRole("dialog", { name: "Aceitar a diferença" })).toBeTruthy();
   });
 
   it("quem só consulta vê a situação do boletim, sem formulário nem botão", () => {
-    render(<PassoBoletim ms={[{ ...MT, boletins: [] } as Medicao]} podeEditar={false} salvando={false} agir={vi.fn()} />);
-    expect(screen.getByRole("region", { name: "Boletim" }).textContent).toBe("BoletimNão anexado");
+    render(<PassoBoletim ms={[{ ...MT, boletins: [] } as Medicao]} podeEditar={false} aoMudar={vi.fn()} />);
+    expect(screen.getByText("Aguardando o boletim assinado pelo fiscal")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Boletim" }).textContent).toContain("Não anexado");
     expect(screen.queryByRole("button")).toBeNull();
   });
 });

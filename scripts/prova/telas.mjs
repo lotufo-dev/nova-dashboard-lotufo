@@ -75,7 +75,8 @@ const ACEITA = (estado, destino) => ({
 }[estado] ?? []).includes(destino);
 export const ATOS_DA_MEDICAO = {
   cancelar: m => ACEITA(m.estado, "cancelada"),
-  desistir: m => ACEITA(m.estado, "desistida"),
+  // com a nota ja' enviada ao orgao o "Mais acoes" nao oferece a desistencia (medicaoMaisAcoes.ts)
+  desistir: m => ACEITA(m.estado, "desistida") && !(m.protocolos ?? []).length,
   receber: m => ACEITA(m.estado, "recebida") || m.recebe_sem_protocolo === true,
   "protocolo-fora": m => ["protocolada", "nf_emitida"].includes(m.estado) && (m.passos ?? [5]).includes(5),
 };
@@ -93,7 +94,12 @@ const COM_FECHAMENTO = opcoes => [{ caminho: /^\/api\/fechamento$/, corpo: fecha
 // issue #925: a fila de Medicoes com os valores do prototipo aprovado (ver simulados.mjs)
 const comLista = [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo() }];
 const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo [role=menuitem]:has-text("${item}")` }];
-const passo = nome => [{ clicar: `nav.ta-medp__passos button:has-text("${nome}")` }];
+// a pagina da medicao no kit: as abas dos passos, a janela do kit, o e-mail do passo Envio da nota e a justificativa dele
+const PASSOS_MED = '[role=tablist][aria-label="Passos da medição"]';
+const JANELA_KIT = "dialog[open].k-janela";
+const ENVIO_MED = '#passo-5 h3:has-text("E-mail ao órgão")';
+const JUSTIFICATIVA_ENVIO = '#passo-5 [id$="-justificativa"]';
+const passo = nome => [{ clicar: `${PASSOS_MED} [role=tab]:has-text("${nome}")` }];
 // a medicao com a nota emitida e o envio ao orgao por fazer (ver simulados.mjs)
 const MEDICOES_DA_OBRA = /^\/api\/contratos\/\d+\/medicoes$/;
 const comNotaAEnviar = familia => [
@@ -389,71 +395,72 @@ export const TELAS = [
     simular: falha(/^\/api\/contratos\/\d+\/cabecalho$/) },
 
   // ---- Pagina da medicao: cada passo aberto, o menu "Mais acoes" e as janelas
-  { rota: "medicao", id: "medicao", caminho: MEDICAO, perfis: TODOS, espera: "nav.ta-medp__passos" },
-  { rota: "medicao", id: "medicao-planilha", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
+  { rota: "medicao", id: "medicao", caminho: MEDICAO, perfis: TODOS, espera: PASSOS_MED },
+  { rota: "medicao", id: "medicao-planilha", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Planilha e carta") },
-  { rota: "medicao", id: "medicao-analise", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
+  { rota: "medicao", id: "medicao-analise", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Análise do órgão") },
-  { rota: "medicao", id: "medicao-espelhos", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
+  { rota: "medicao", id: "medicao-espelhos", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Espelhos") },
-  { rota: "medicao", id: "medicao-notas", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
+  { rota: "medicao", id: "medicao-notas", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Notas") },
-  { rota: "medicao", id: "medicao-envio", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "nav.ta-medp__passos",
+  { rota: "medicao", id: "medicao-envio", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Envio da nota") },
-  { rota: "medicao", id: "medicao-mais-acoes", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#conteudo [role=menuitem]",
+  { rota: "medicao", id: "medicao-mais-acoes", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: "#conteudo [role=menuitem]",
     passos: [{ clicar: '#conteudo button:has-text("Mais ações")' }] },
-  { rota: "medicao", id: "medicao-cancelar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-cancelar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     medicaoQue: "cancelar", passos: maisAcoes("Cancelar a medição") },
-  { rota: "medicao", id: "medicao-desistencia", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-desistencia", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     medicaoQue: "desistir", passos: maisAcoes("Registrar desistência") },
-  { rota: "medicao", id: "medicao-final", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-final", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     passos: maisAcoes("Marcar como medição final") },
-  // #925: na obra com o passo Análise do órgão, o boletim mora no painel dele (fora do passo da vez, em "Atos do boletim")
-  { rota: "medicao", id: "medicao-boletim", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
-    passos: [...passo("Análise do órgão"), { clicar: '#conteudo [role=group][aria-label="Atos do boletim"] button:has-text("Registrar boletim")' }] },
-  { rota: "medicao", id: "medicao-atestado", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
+  // o boletim mora no passo Análise do órgão: o formulário no passo da vez, ou "Registrar boletim novo" no passo feito
+  { rota: "medicao", id: "medicao-boletim", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: "#passo-2 #form-boletim",
+    passos: [...passo("Análise do órgão"), { clicar: '#passo-2 button:has-text("Registrar boletim novo")' }] },
+  { rota: "medicao", id: "medicao-atestado", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     passos: maisAcoes("Corrigir o valor aprovado") },
-  { rota: "medicao", id: "medicao-protocolo-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
-    medicaoQue: "protocolo-fora", passos: [...passo("Envio da nota"), { clicar: '#conteudo button:has-text("Registrar protocolo feito fora")' }] },
-  // issue #925: o passo Envio da nota na identidade TA (o e-mail no cartao do passo, os anexos ao lado); a diretoria le
-  { rota: "medicao", id: "medicao-a-enviar", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env",
+  { rota: "medicao", id: "medicao-protocolo-fora", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
+    medicaoQue: "protocolo-fora", passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Registrar novo envio externo")' }] },
+  // o passo Envio da nota no kit (o e-mail no cartao do passo, os anexos ao lado); a diretoria le
+  { rota: "medicao", id: "medicao-a-enviar", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: ENVIO_MED,
     simular: comEnvioAberto(false), passos: passo("Envio da nota") },
-  { rota: "medicao", id: "medicao-envio-juntar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-juntar",
+  { rota: "medicao", id: "medicao-envio-juntar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: '#passo-5 button:has-text("Juntar neste e-mail")',
     simular: comOutraNota, passos: passo("Envio da nota") },
-  { rota: "medicao", id: "medicao-envio-anexar", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: ".ta-env-anexar",
-    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#conteudo button:has-text("Anexar documento ou link do OneDrive")' }] },
+  { rota: "medicao", id: "medicao-envio-anexar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: "#conteudo details[open]",
+    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#conteudo summary:has-text("Anexar documento ou link do OneDrive")' }] },
   // o espelho gerado e nao enviado, e o e-mail ao faturamento aberto (assunto comprido, anexo, aviso)
-  { rota: "medicao", id: "medicao-espelho-gerado", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-3 .espelho__item",
+  { rota: "medicao", id: "medicao-espelho-gerado", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: '#passo-3 .k-selo:has-text("Não enviado")',
     simular: comEspelhoGerado, passos: passo("Espelhos") },
-  { rota: "medicao", id: "medicao-espelho-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-3 .ol-janela",
+  { rota: "medicao", id: "medicao-espelho-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Enviar ao faturamento")' }] },
-  // issue #798: a janela "Já enviei por fora" do espelho, e o passo depois do registro (o envio por fora e a data)
-  { rota: "medicao", id: "medicao-espelho-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
-    simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Já enviei por fora")' }] },
-  { rota: "medicao", id: "medicao-espelho-enviado-fora", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos",
-    espera: '#passo-3 .selo:has-text("Enviado por fora em 21/05/2025")', simular: comEspelhoEnviadoPorFora, passos: passo("Espelhos") },
+  // issue #798: a janela "Registrar envio externo" do espelho, e o passo depois do registro (o envio por fora e a data)
+  { rota: "medicao", id: "medicao-espelho-fora", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
+    simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Registrar envio externo")' }] },
+  { rota: "medicao", id: "medicao-espelho-enviado-fora", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
+    espera: '#passo-3 .k-selo:has-text("fora do sistema em 21/05/2025")', simular: comEspelhoEnviadoPorFora, passos: passo("Espelhos") },
   // o e-mail ao orgao aberto no passo "Envio da nota"; com a nota divergente, a caixa de justificativa acima dele
-  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-just",
+  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JUSTIFICATIVA_ENVIO,
     simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("com justificativa")' }] },
-  { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-4 table",
+  { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: "#passo-4 table",
     simular: comEnvioAberto(true), passos: passo("Notas") },
-  { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-5 .ta-env-just",
+  { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JUSTIFICATIVA_ENVIO,
     simular: comEnvioAberto(true), passos: abrirEnvio },
-  { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
-    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#conteudo .ta-medp__faixa button:has-text("Já enviei por fora")' }] },
-  { rota: "medicao", id: "medicao-oficio", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: JANELA,
-    simular: comNotaAEnviar("mtpar"), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
-  { rota: "medicao", id: "medicao-recebimento", caminho: MEDICAO, perfis: SO_ADMIN, antes: "nav.ta-medp__passos", espera: JANELA,
+  { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
+    simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Registrar envio externo")' }] },
+  { rota: "medicao", id: "medicao-oficio", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: '#passo-5 button:has-text("Montar o e-mail")',
+    simular: comNotaAEnviar("mtpar"), passos: passo("Envio da nota") },
+  { rota: "medicao", id: "medicao-recebimento", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: JANELA_KIT,
     medicaoQue: "receber", passos: maisAcoes("Registrar recebimento") },
   // o passo do boletim da MT-PAR (#753): a pendencia na pagina, o formulario do boletim e o boletim anexado
-  { rota: "medicao", id: "medicao-mtpar-sem-boletim", caminho: MEDICAO, perfis: TODOS, espera: "nav.ta-medp__passos",
+  { rota: "medicao", id: "medicao-mtpar-sem-boletim", caminho: MEDICAO, perfis: TODOS, espera: PASSOS_MED,
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoDaMtpar() }] },
-  { rota: "medicao", id: "medicao-mtpar-boletim", caminho: MEDICAO, perfis: OPERA, antes: "nav.ta-medp__passos", espera: "#passo-2 .planilha__soltar",
-    simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoDaMtpar() }], passos: passo("Análise do órgão") },
-  { rota: "medicao", id: "medicao-mtpar-anexado", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-2 .orgao-faixa__dados",
+  { rota: "medicao", id: "medicao-mtpar-boletim", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: "#passo-2 .k-soltar",
+    simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoDaMtpar() }],
+    passos: [...passo("Análise do órgão"), { clicar: '#passo-2 button:has-text("Anexar o boletim assinado")' }] },
+  { rota: "medicao", id: "medicao-mtpar-anexado", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: '#passo-2 .k-selo:has-text("Anexado")',
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoDaMtpar(true) }], passos: passo("Análise do órgão") },
   // o que o RM deixou de devolver (#755): o titulo e a nota ditos como excluidos no passo Pagamento
-  { rota: "medicao", id: "medicao-excluidos-rm", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: "#passo-6 table",
+  { rota: "medicao", id: "medicao-excluidos-rm", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: "#passo-6 table",
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComExcluidosNoRm }], passos: passo("Pagamento") },
   { rota: "medicao", id: "medicao-erro", caminho: MEDICAO, perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/medicoes$/) },
@@ -463,7 +470,7 @@ export const TELAS = [
     espera: "#nm-edata", passos: [{ clicar: "label:has(#nm-envio-sim)" }] },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"
-  { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: "#passo-5 .ta-env",
+  { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: ENVIO_MED,
     simular: comEnvioAberto(false) },
   { rota: "notas-envio", id: "notas-envio-erro", caminho: "/notas/envio/1", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: [{ caminho: /^\/api\/notas\/envio\/\d+$/, status: 404, corpo: { detail: "Protocolo não encontrado" } }] },
@@ -550,7 +557,7 @@ export const TELAS = [
     passos: [{ clicar: ".k-topo__barra > button.k-topo__botao" }] },
   // o caminho com os cinco trechos e nomes compridos (o contratante por extenso, a obra de nome longo): a barra do
   // topo quebra em linhas em vez de cortar ou de alargar a pagina
-  { rota: "medicao", id: "caminho-longo", caminho: MEDICAO, perfis: TODOS, antes: "nav.ta-medp__passos", espera: ".ta-caminho li:nth-child(4)",
+  { rota: "medicao", id: "caminho-longo", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: ".k-caminho__lista li:nth-child(3)",
     simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   { rota: "obra", id: "caminho-longo-obra", caminho: "/obras/:obra/prazos", perfis: ["diretoria"], antes: OBRA_GRADE,
     espera: ".moldura-legado__topo .caminho li:nth-child(4)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
@@ -612,7 +619,7 @@ export const TELAS = [
   { rota: "siga", id: "siga-841-quadro", caminho: "/siga", perfis: TODOS, espera: ".sg-tabela tr[data-id]", simular: comSiga(SIGA_ENCERRAMENTO) },
   { rota: "siga", id: "siga-841-encerrados", caminho: "/siga", perfis: TODOS, antes: ".sg-tabela tr[data-id]", espera: "#sg-enc tr[data-id]",
     simular: comSiga(SIGA_ENCERRAMENTO), passos: [{ clicar: "button.k-tabela__grupo-botao" }] },
-  { rota: "medicao", id: "medicao-841-protocolo-novo", caminho: MEDICAO, perfis: TODOS, espera: "nav.ta-medp__passos",
+  { rota: "medicao", id: "medicao-841-protocolo-novo", caminho: MEDICAO, perfis: TODOS, espera: PASSOS_MED,
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComProtocoloNovo }] },
 
   // ---- Licitacoes (#908): a Triagem e as Favoritas, so' leitura, de quem tem `ver_licitacoes` (so' o

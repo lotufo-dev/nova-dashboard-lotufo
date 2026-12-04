@@ -1,0 +1,288 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal, JanelaLiberarEnvio,
+  JanelaRecebimento, JanelaSemAOutra,
+} from "./MedicaoJanelas";
+import type { Agir } from "./MedicaoAtos";
+import type { Medicao } from "./Medicoes";
+
+const { api, apiForm, baixarArquivoForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivoForm: vi.fn() }));
+vi.mock("./api", () => ({
+  api, apiForm, baixarArquivoForm,
+  mensagemDeErro: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+}));
+
+const base: Medicao = {
+  id: 9, numero: 3, tipo: "execucao", competencia: "2026-10", estado: "prevista",
+  valor_protocolado_centavos: null, valor_protocolado_origem: null, valor_atestado_centavos: null, valor_atestado_origem: null,
+  atestado_em: null, nf_emitida_em: null, recebida_em: null, congelada: 0, protocolos: [],
+};
+const OBRA = "001/2026 · Obra de Exemplo";
+
+function agirQueGrava(ok = true) {
+  return vi.fn<Agir>(async fn => { await fn(); return ok; });
+}
+const props = (agir: Agir, extra: Partial<{ erro: string; aoFechar: () => void; m: Medicao; titulo: string }> = {}) => ({
+  m: base, titulo: "3ª medição", obra: OBRA, salvando: false, agir, aoFechar: () => {}, erro: "", ...extra,
+});
+const corpoEnviado = (i = 0) => JSON.parse((api.mock.calls[i][1] as { body: string }).body);
+
+afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivoForm.mockReset(); });
+
+describe("JanelaDarBaixa", () => {
+  it("pede o motivo, grava pela rota da baixa e fecha", async () => {
+    api.mockResolvedValue({ ok: true });
+    const agir = agirQueGrava();
+    const aoFechar = vi.fn();
+    render(<JanelaDarBaixa {...props(agir, { aoFechar })} />);
+    const janela = screen.getByRole("dialog", { name: "Dar baixa na 3ª medição prevista" });
+    expect(within(janela).getByText(`${OBRA} · prevista para outubro de 2026`)).toBeTruthy();
+    expect(within(janela).getByText(/deixa a Fila de Medições e a Início/)).toBeTruthy();
+
+    fireEvent.click(within(janela).getByRole("button", { name: "Dar baixa" }));
+    expect(await within(janela).findByText("Informe o motivo.")).toBeTruthy();
+    expect(agir).not.toHaveBeenCalled();
+    const motivo = within(janela).getByLabelText(/^Motivo/);
+    expect(motivo.getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.change(motivo, { target: { value: "Sem serviço executado em outubro" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Dar baixa" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
+    expect(api).toHaveBeenCalledWith("/api/medicoes/9/baixa", expect.objectContaining({ method: "POST" }));
+    expect(corpoEnviado()).toEqual({ motivo: "Sem serviço executado em outubro" });
+    expect(agir.mock.calls[0][1]).toMatch(/^Baixa registrada/);
+  });
+
+  it("a recusa do servidor aparece dentro da janela, sem perder o digitado", async () => {
+    const agir = vi.fn<Agir>(async () => false);
+    const aoFechar = vi.fn();
+    const { rerender } = render(<JanelaDarBaixa {...props(agir, { aoFechar })} />);
+    const motivo = screen.getByLabelText(/^Motivo/) as HTMLTextAreaElement;
+    fireEvent.change(motivo, { target: { value: "Nada a medir" } });
+    fireEvent.click(screen.getByRole("button", { name: "Dar baixa" }));
+    await waitFor(() => expect(agir).toHaveBeenCalled());
+    rerender(<JanelaDarBaixa {...props(agir, { aoFechar, erro: "Só a administração dá baixa em medição." })} />);
+    const janela = screen.getByRole("dialog");
+    expect(within(janela).getByRole("alert").textContent).toContain("Só a administração dá baixa em medição.");
+    expect((screen.getByLabelText(/^Motivo/) as HTMLTextAreaElement).value).toBe("Nada a medir");
+    expect(aoFechar).not.toHaveBeenCalled();
+  });
+});
+
+describe("JanelaRecebimento", () => {
+  const recebivel: Medicao = { ...base, id: 21, tipo: "reajuste", estado: "protocolada" };
+
+  it("no par diz que é o reajuste e exige data e motivo de 10 caracteres", async () => {
+    api.mockResolvedValue({});
+    const agir = agirQueGrava();
+    render(<JanelaRecebimento {...props(agir, { m: recebivel })} doPar />);
+    const janela = screen.getByRole("dialog", { name: "Registrar recebimento do reajuste" });
+    expect(within(janela).getByText(/O registro marca o reajuste como recebido integralmente/)).toBeTruthy();
+    expect(janela.textContent).not.toMatch(/atraso|cobran/i);
+
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar recebimento" }));
+    expect(await within(janela).findByText("Informe a data em que o dinheiro entrou.")).toBeTruthy();
+    fireEvent.change(within(janela).getByLabelText(/^Data do recebimento/), { target: { value: "2026-11-30" } });
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "curto" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar recebimento" }));
+    expect(await within(janela).findByText("Escreva o motivo, com pelo menos 10 caracteres.")).toBeTruthy();
+    expect(agir).not.toHaveBeenCalled();
+
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "  crédito no extrato  " } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar recebimento" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(api.mock.calls[0][0]).toBe("/api/medicoes/21/estado");
+    expect(corpoEnviado()).toEqual({ estado: "recebida", motivo: "crédito no extrato", data: "2026-11-30" });
+  });
+
+  it("fora do par o título é só Registrar recebimento", () => {
+    render(<JanelaRecebimento {...props(agirQueGrava(), { m: { ...recebivel, tipo: "execucao" } })} />);
+    expect(screen.getByRole("dialog", { name: "Registrar recebimento" })).toBeTruthy();
+  });
+});
+
+describe("JanelaCorrigirValor", () => {
+  const medicao: Medicao = { ...base, id: 31, numero: 7, estado: "espelho_gerado", valor_protocolado_centavos: 1000000,
+    valor_protocolado_origem: "manual", valor_atestado_centavos: 900000 };
+  const reajuste: Medicao = { ...medicao, id: 32, tipo: "reajuste", estado: "nota_emitida", valor_protocolado_centavos: 50000,
+    valor_protocolado_origem: "aceito" };
+
+  it("no par pergunta de qual metade e grava o solicitado da escolhida", async () => {
+    api.mockResolvedValue({});
+    const agir = agirQueGrava();
+    // o espelho gerado trava o solicitado da medicao: so' o reajuste fica na lista, sem a pergunta
+    const { unmount } = render(<JanelaCorrigirValor {...props(agir, { m: medicao })} campo="protocolado" metades={[medicao, reajuste]} />);
+    expect(screen.queryByRole("group", { name: "De qual metade" })).toBeNull();
+    unmount();
+
+    const editavel = { ...medicao, estado: "protocolada", valor_protocolado_origem: "manual" };
+    render(<JanelaCorrigirValor {...props(agir, { m: editavel, titulo: "7ª medição e reajuste" })} campo="protocolado" metades={[editavel, reajuste]} />);
+    const janela = screen.getByRole("dialog", { name: "Corrigir o valor solicitado" });
+    const grupo = within(janela).getByRole("group", { name: "De qual metade" });
+    expect(within(grupo).getByRole("button", { name: "7ª medição" }).getAttribute("aria-pressed")).toBe("true");
+    expect((within(janela).getByLabelText(/^Valor solicitado/) as HTMLInputElement).value).toBe("10.000,00");
+    fireEvent.click(within(grupo).getByRole("button", { name: "Reajuste" }));
+    expect((within(janela).getByLabelText(/^Valor solicitado/) as HTMLInputElement).value).toBe("500,00");
+    fireEvent.click(within(janela).getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(api.mock.calls[0][0]).toBe("/api/medicoes/32/valor");
+    expect(corpoEnviado()).toEqual({ campo: "protocolado", valor: "500,00" });
+    expect(agir.mock.calls[0][1]).toBe("Valor solicitado corrigido.");
+  });
+
+  it("o aprovado leva a data da aprovação quando preenchida", async () => {
+    api.mockResolvedValue({});
+    render(<JanelaCorrigirValor {...props(agirQueGrava(), { m: medicao })} campo="atestado" />);
+    const janela = screen.getByRole("dialog", { name: "Corrigir o valor aprovado" });
+    expect(within(janela).getByText(/aprovado registrado sem o PDF do boletim/)).toBeTruthy();
+    fireEvent.change(within(janela).getByLabelText("Data da aprovação"), { target: { value: "2026-11-18" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Corrigir" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(corpoEnviado()).toEqual({ campo: "atestado", valor: "9.000,00", data: "2026-11-18" });
+  });
+});
+
+describe("JanelaCancelarOuDesistir", () => {
+  it("cancelar com a nota já enviada avisa que as notas do RM não são canceladas", async () => {
+    api.mockResolvedValue({});
+    const enviada: Medicao = { ...base, numero: 7, estado: "protocolada",
+      protocolos: [{ id: 1, data: "2026-11-26", numero_oficio: null, numero_processo: null, origem: "sistema" }],
+      notas: [{ numero: "2322" }, { numero: "2323" }] as unknown as Medicao["notas"] };
+    const agir = agirQueGrava();
+    render(<JanelaCancelarOuDesistir {...props(agir, { m: enviada })} estado="cancelada" />);
+    const janela = screen.getByRole("dialog", { name: "Cancelar a 7ª medição?" });
+    expect(janela.className).toContain("k-janela--perigo");
+    expect(janela.textContent).toContain("Notas 2322 e 2323, enviadas em 26/11/2026");
+    expect(janela.textContent).toContain("não cancela as notas no RM");
+    expect(document.activeElement).toBe(within(janela).getByRole("button", { name: "Voltar" }));
+    const ato = within(janela).getByRole("button", { name: "Cancelar a medição" });
+    expect(ato.className).toContain("k-botao--perigo");
+    fireEvent.click(ato);
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(corpoEnviado()).toEqual({ estado: "cancelada" });
+  });
+
+  it("a desistência do reajuste leva o motivo quando escrito", async () => {
+    api.mockResolvedValue({});
+    render(<JanelaCancelarOuDesistir {...props(agirQueGrava(), { m: { ...base, tipo: "reajuste", numero: 7 } })} estado="desistida" />);
+    const janela = screen.getByRole("dialog", { name: "Registrar desistência do reajuste da 7ª medição?" });
+    expect(janela.textContent).not.toContain("já foi enviada");
+    fireEvent.change(within(janela).getByLabelText("Motivo (opcional)"), { target: { value: "Competência sem cobrança" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar desistência" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(corpoEnviado()).toEqual({ estado: "desistida", motivo: "Competência sem cobrança" });
+  });
+});
+
+describe("JanelaFinal e JanelaDesmarcarFinal", () => {
+  it("marca a medição final", async () => {
+    api.mockResolvedValue({});
+    render(<JanelaFinal {...props(agirQueGrava())} />);
+    fireEvent.click(screen.getByRole("button", { name: "Marcar como medição final" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/9/final", expect.objectContaining({ method: "POST" })));
+  });
+
+  it("desmarcar exige o motivo", async () => {
+    api.mockResolvedValue({});
+    const agir = agirQueGrava();
+    render(<JanelaDesmarcarFinal {...props(agir)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Desmarcar" }));
+    expect(await screen.findByText("Escreva o motivo.")).toBeTruthy();
+    expect(agir).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/^Motivo/), { target: { value: "Aditivo de prazo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Desmarcar" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(api.mock.calls[0][0]).toBe("/api/medicoes/9/final/desmarcar");
+    expect(corpoEnviado()).toEqual({ motivo: "Aditivo de prazo" });
+  });
+});
+
+describe("JanelaSemAOutra", () => {
+  it("exige a justificativa de 10 caracteres e libera só a medição", async () => {
+    api.mockResolvedValue({});
+    const agir = agirQueGrava();
+    const pronta = { medicao_id: 41, tipo: "execucao", titulo: "7ª Medição", estado: "nota_emitida", faltam: 0, esperadas: [],
+      completa: true, espera: null, liberacao: null };
+    render(<JanelaSemAOutra titulo="7ª medição e reajuste" obra={OBRA} salvando={false} agir={agir} aoFechar={() => {}} erro="" pronta={pronta} />);
+    const janela = screen.getByRole("dialog", { name: "Enviar a medição sem o reajuste" });
+    const ato = within(janela).getByRole("button", { name: "Liberar o envio somente da medição" });
+    fireEvent.click(ato);
+    expect(await within(janela).findByText("Escreva a justificativa, com 10 caracteres ou mais.")).toBeTruthy();
+    fireEvent.change(within(janela).getByLabelText(/^Justificativa/), { target: { value: "O reajuste sai no mês que vem" } });
+    fireEvent.click(ato);
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(api.mock.calls[0][0]).toBe("/api/medicoes/41/envio-sem-a-outra");
+    expect(corpoEnviado()).toEqual({ justificativa: "O reajuste sai no mês que vem" });
+  });
+});
+
+describe("JanelaLiberarEnvio", () => {
+  it("mostra o horário da reserva e só libera com o motivo e a conferência dos Enviados", async () => {
+    api.mockResolvedValue({});
+    const agir = agirQueGrava();
+    const reserva = { mensagem: "", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-02T10:05:00-04:00", reservado_por_nome: null,
+      liberavel_a_partir_de: "2026-12-02T10:20:00-04:00" };
+    render(<JanelaLiberarEnvio titulo="7ª medição e reajuste" obra={OBRA} salvando={false} agir={agir} aoFechar={() => {}} erro=""
+      envios={[{ tabela: "protocolos", id: 77, reserva }]} />);
+    const janela = screen.getByRole("dialog", { name: "Liberar o envio retido" });
+    expect(janela.textContent).toContain("Iniciado às 10:05; pode ser liberado a partir das 10:20.");
+    fireEvent.change(within(janela).getByLabelText(/^Motivo da liberação/), { target: { value: "O Outlook travou no envio" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Liberar envio" }));
+    expect(await within(janela).findByText(/marque a declaração/)).toBeTruthy();
+    expect(agir).not.toHaveBeenCalled();
+    fireEvent.click(within(janela).getByRole("checkbox", { name: /Conferi a caixa de Enviados/ }));
+    fireEvent.click(within(janela).getByRole("button", { name: "Liberar envio" }));
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(api.mock.calls[0][0]).toBe("/api/envios/liberar");
+    expect(corpoEnviado()).toEqual({ tabela: "protocolos", id: 77, justificativa: "O Outlook travou no envio", conferi_enviados: true });
+  });
+});
+
+describe("JanelaAncoras", () => {
+  const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
+
+  it("lê cada PDF, diz páginas e âncoras e baixa o pacote com as marcações na numeração juntada", async () => {
+    apiForm.mockImplementation(async (_url: string, f: FormData) => {
+      const nome = (f.getAll("arquivos")[0] as File).name;
+      return nome === "a.pdf"
+        ? { paginas: [{ pagina: 1, motivo: "nome", papeis: ["fiscal"] }, { pagina: 2, motivo: null, papeis: [] }] }
+        : { paginas: [{ pagina: 1, motivo: null, papeis: [] }] };
+    });
+    baixarArquivoForm.mockResolvedValue(undefined);
+    render(<JanelaAncoras aoFechar={() => {}} />);
+    const janela = screen.getByRole("dialog", { name: "Preparar PDF para assinatura" });
+    expect(janela.className).toContain("k-janela--tela-cheia");
+    expect(within(janela).getByText(/Nada é salvo no sistema/)).toBeTruthy();
+
+    fireEvent.click(within(janela).getByRole("checkbox", { name: "Fiscal do órgão" }));
+    fireEvent.change(within(janela).getByLabelText("Nome como está impresso"), { target: { value: "Fulano de Tal" } });
+    const entrada = janela.querySelector<HTMLInputElement>('input[type="file"]')!;
+    fireEvent.change(entrada, { target: { files: [pdf("a.pdf"), pdf("b.pdf")] } });
+
+    expect(await within(janela).findByText("2 páginas · 1 âncora encontrada", {}, { timeout: 2000 })).toBeTruthy();
+    expect(await within(janela).findByText("1 página · 0 âncoras encontradas")).toBeTruthy();
+    const pedido = apiForm.mock.calls.at(-1)![1] as FormData;
+    expect(JSON.parse(pedido.get("papeis") as string)).toEqual({ fiscal: "Fulano de Tal" });
+
+    // a pagina 1 do segundo PDF e' a 3 do pacote
+    const ver = within(janela).getAllByRole("button", { name: "Ver as páginas com âncora" });
+    fireEvent.click(ver[1]);
+    fireEvent.click(within(janela).getByRole("checkbox", { name: "Pôr âncoras no rodapé da página 1" }));
+    fireEvent.click(within(janela).getByRole("checkbox", { name: /Mostrar âncoras/ }));
+    fireEvent.click(within(janela).getByRole("button", { name: "Baixar PDF com âncoras" }));
+    await waitFor(() => expect(baixarArquivoForm).toHaveBeenCalled());
+    const f = baixarArquivoForm.mock.calls[0][1] as FormData;
+    expect(f.getAll("arquivos").map(a => (a as File).name)).toEqual(["a.pdf", "b.pdf"]);
+    expect(JSON.parse(f.get("marcar") as string)).toEqual([3]);
+    expect(f.get("mostrar")).toBe("true");
+  });
+
+  it("o PDF que não se lê fica com o erro na linha dele", async () => {
+    apiForm.mockRejectedValue(new Error("O PDF está corrompido."));
+    render(<JanelaAncoras aoFechar={() => {}} />);
+    const entrada = document.querySelector<HTMLInputElement>('dialog input[type="file"]')!;
+    fireEvent.change(entrada, { target: { files: [pdf("ruim.pdf")] } });
+    expect(await screen.findByText("O PDF está corrompido.", {}, { timeout: 2000 })).toBeTruthy();
+  });
+});

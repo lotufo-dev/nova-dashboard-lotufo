@@ -807,14 +807,89 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
             "envio_externo_registrado_em=datetime('now') WHERE id=? AND situacao='vigente' AND envio_id IS NULL "
             "AND envio_externo_em IS NULL AND envio_reservado_em IS NULL", (data, obs, usuario_id, espelho_id))
         db.exigir_uma_linha(cur, "O espelho mudou enquanto o envio era registrado: confira e tente de novo")
+        estados = {}        # o estado de cada medicao antes, para o desfazer voltar so' as que este registro levou
         for m in d["medicoes"]:
+            estados[m["id"]] = conn.execute("SELECT estado FROM medicoes WHERE id=?", (m["id"],)).fetchone()[0]
             medicoes.marcar_espelho_enviado(conn, usuario_id, m["id"])
             # como no envio pelo sistema: as notas ja' alocadas (anexadas antes do registro) fecham a medicao
             notas.fechar_se_completa(conn, usuario_id, m["id"])
+        depois_de = {r[0]: r[1] for r in conn.execute(
+            f"SELECT id, estado FROM medicoes WHERE id IN ({','.join('?' * len(estados))})", list(estados))}
         auditoria.registrar(conn, usuario_id, ENVIO_EXTERNO, "espelho", espelho_id, {"envio_externo_em": None},
                             {"envio_externo_em": data, "observacao": obs, "versao": d["versao"],
-                             "medicoes": [m["id"] for m in d["medicoes"]]})
+                             "medicoes": [m["id"] for m in d["medicoes"]],
+                             # pagina da medicao (04/12/2026): o que o desfazer volta
+                             "estados_antes": {str(k): v for k, v in estados.items()},
+                             "estados_depois": {str(k): v for k, v in depois_de.items()}})
     return {"espelho_id": espelho_id, "enviado_em": data}
+
+
+ENVIO_EXTERNO_DESFEITO = "espelho.envio_externo_desfeito"
+
+
+def desfazer_envio_externo(conn, usuario: dict, espelho_id: int) -> None:
+    """O "Desfazer" (15 s na tela) do "Já enviei por fora" do espelho (pagina da medicao, 04/12/2026; regras comuns em
+    `desfazer`): ate' `desfazer.JANELA` depois do registro, de quem registrou ou do administrador, e so' se nada
+    aconteceu depois (envio pelo sistema, versao nova do espelho, nota anexada, outro evento das medicoes). Limpa o
+    registro por fora da versao (`envio_externo_*`, migracao 095) e as medicoes que ele levou de `espelho_gerado` a
+    `espelho_enviado` voltam. Se o registro ja' fechou a medicao em `nota_emitida` (notas alocadas antes), nao se
+    desfaz. O evento do registro fica; um evento novo leva o antes completo. Recusas: `desfazer.NaoDesfaz` (409),
+    `desfazer.SemPermissao` (403), ValueError (422)."""
+    from app import desfazer
+    with db.mutacao(conn):
+        e = conn.execute("SELECT * FROM espelhos WHERE id=?", (espelho_id,)).fetchone()
+        if e is None:
+            raise ValueError("espelho não encontrado")
+        ev = conn.execute("SELECT id, acao, depois FROM audit_log WHERE entidade='espelho' AND entidade_id=? "
+                          "AND acao IN (?, ?) ORDER BY id DESC LIMIT 1",
+                          (str(espelho_id), ENVIO_EXTERNO, ENVIO_EXTERNO_DESFEITO)).fetchone()
+        if ev is not None and ev["acao"] == ENVIO_EXTERNO_DESFEITO and not e["envio_externo_em"]:
+            raise desfazer.NaoDesfaz("O envio por fora deste espelho já foi desfeito")
+        if not e["envio_externo_em"] or ev is None:
+            raise ValueError("Esta versão do espelho não tem envio por fora a desfazer")
+        desfazer.conferir(usuario, e["envio_externo_por"], e["envio_externo_registrado_em"])
+        depois_ev = medicoes._json_dict(ev["depois"]) or {}
+        ids = [int(x) for x in depois_ev.get("medicoes") or []]
+        antes_est, depois_est = depois_ev.get("estados_antes") or {}, depois_ev.get("estados_depois") or {}
+        algo_depois = desfazer.NaoDesfaz("Algo aconteceu depois do registro (envio pelo sistema, versão nova, nota "
+                                         "anexada...): o envio por fora não se desfaz mais")
+        if e["envio_id"] is not None or e["envio_reservado_em"] or e["situacao"] != "vigente" or not depois_est:
+            raise algo_depois
+        if conn.execute("SELECT 1 FROM audit_log WHERE entidade='espelho' AND entidade_id=? AND id>? LIMIT 1",
+                        (str(espelho_id), ev["id"])).fetchone():
+            raise algo_depois
+        atuais = {r[0]: r[1] for r in conn.execute(
+            f"SELECT id, estado FROM medicoes WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
+        for mid in ids:
+            if atuais.get(mid) != depois_est.get(str(mid)) or conn.execute(
+                    "SELECT 1 FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND id>? LIMIT 1",
+                    (str(mid), ev["id"])).fetchone():
+                raise algo_depois
+            if depois_est.get(str(mid)) not in (antes_est.get(str(mid)), "espelho_enviado"):
+                m = conn.execute("SELECT numero, tipo FROM medicoes WHERE id=?", (mid,)).fetchone()
+                raise desfazer.NaoDesfaz(f"A {medicoes.titulo(dict(m))} passou a nota emitida com o registro (as notas "
+                                         "já estavam anexadas): o envio por fora não se desfaz mais")
+        cur = conn.execute("UPDATE espelhos SET envio_externo_em=NULL, envio_externo_observacao=NULL, "
+                           "envio_externo_por=NULL, envio_externo_registrado_em=NULL WHERE id=? "
+                           "AND envio_externo_em IS NOT NULL AND envio_id IS NULL", (espelho_id,))
+        db.exigir_uma_linha(cur, "O espelho mudou enquanto o envio era desfeito: confira e tente de novo")
+        voltaram = []
+        for mid in ids:
+            if antes_est.get(str(mid)) == "espelho_gerado" and depois_est.get(str(mid)) == "espelho_enviado":
+                cur = conn.execute("UPDATE medicoes SET estado='espelho_gerado' WHERE id=? AND estado='espelho_enviado'",
+                                   (mid,))
+                db.exigir_uma_linha(cur, "A medição mudou enquanto o envio era desfeito: confira e tente de novo")
+                auditoria.registrar(conn, usuario["id"], "medicao.estado", "medicao", mid,
+                                    {"estado": "espelho_enviado"},
+                                    {"estado": "espelho_gerado", "motivo": "Envio do espelho por fora desfeito"})
+                voltaram.append(mid)
+        auditoria.registrar(conn, usuario["id"], ENVIO_EXTERNO_DESFEITO, "espelho", espelho_id,
+                            {"envio_externo_em": e["envio_externo_em"],
+                             "envio_externo_observacao": e["envio_externo_observacao"],
+                             "envio_externo_por": e["envio_externo_por"],
+                             "envio_externo_registrado_em": e["envio_externo_registrado_em"],
+                             "estados": {str(k): v for k, v in atuais.items()}},
+                            {"envio_externo_em": None, "envio_auditoria_id": ev["id"], "medicoes_voltaram": voltaram})
 
 
 def eventos_envio_externo(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:

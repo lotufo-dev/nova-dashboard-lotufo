@@ -130,6 +130,24 @@ describe("mensagem flutuante", () => {
     escondida.mockRestore();
   });
 
+  it("o prazo absoluto do servidor tira o Desfazer mesmo com a contagem parada pela aba escondida", () => {
+    vi.setSystemTime(new Date("2026-12-04T10:00:00"));
+    const escondida = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const desfazer = vi.fn();
+    render(<ProvedorMensagens><Disparo mensagem={{ titulo: "Envio registrado.", desfazer, prazoAbsoluto: Date.now() + 55_000 }} /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Disparar" }));
+    passar(2);
+    escondida.mockReturnValue(true);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    // a contagem de 15 s para; o relógio, não: dois minutos depois a pessoa volta e o Desfazer já saiu
+    act(() => { vi.setSystemTime(new Date("2026-12-04T10:02:00")); });
+    escondida.mockReturnValue(false);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(screen.queryByRole("button", { name: "Desfazer" })).toBeNull();
+    expect(desfazer).not.toHaveBeenCalled();
+    escondida.mockRestore();
+  });
+
   it("o Desfazer para com o foco dentro da mensagem (o mouse não para)", () => {
     render(<ProvedorMensagens><Disparo mensagem={{ titulo: "Arquivada.", desfazer: () => {} }} /></ProvedorMensagens>);
     fireEvent.click(screen.getByRole("button", { name: "Disparar" }));

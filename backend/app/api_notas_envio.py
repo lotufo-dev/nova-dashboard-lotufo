@@ -37,7 +37,7 @@ class EnviarIn(BaseModel):
 
 
 class NumeroIn(BaseModel):
-    numero: str = Field(max_length=100)
+    numero: str = Field(max_length=300)     # o nº ate' 100; o link do SIGA (https://...) ate' 300 (04/12/2026)
 
 
 def _medicao_existe(conn, mid: int) -> None:
@@ -109,7 +109,8 @@ def enviar(pid: ID, dados: EnviarIn, usuario: dict = Depends(exigir("editar_cada
 
 @router.post("/api/notas/envio-externo")
 def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(..., max_length=10),
-                  observacao: str = Form(..., max_length=2000), eml: UploadFile | None = File(None),
+                  # pagina da medicao (04/12/2026): opcional com oficio, processo ou .eml (conferido em notas_envio)
+                  observacao: str | None = Form(default=None, max_length=2000), eml: UploadFile | None = File(None),
                   irma_ids: list[int] = Form(default=[]),       # issue #172: a irma marcada no formulario
                   # issue #230: o que falta, como a pessoa viu e confirmou no aviso "ATENÇÃO" (um campo por item)
                   confirmadas: list[str] = Form(default=[]),
@@ -117,6 +118,10 @@ def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(...
                   numero_oficio: str | None = Form(default=None, max_length=40),
                   # issue #562: o motivo do registro com a nota divergente do espelho
                   motivo_divergencia: str | None = Form(default=None, max_length=2000),
+                  # pagina da medicao (04/12/2026): "Processo ou link do SIGA" (o nº ate' 100; o link https ate' 300)
+                  numero_processo: str | None = Form(default=None, max_length=notas_envio.TETO_PROCESSO_OU_LINK),
+                  # docs/adr/0002 (04/12/2026): obrigatoria com certidao vencida, 10+ caracteres, vai na auditoria
+                  justificativa: str | None = Form(default=None, max_length=2000),
                   usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
     try:            # os mesmos limites do `Confirmadas` das rotas JSON (api_protocolos)
         TypeAdapter(Confirmadas).validate_python(confirmadas)
@@ -130,7 +135,8 @@ def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(...
         arquivo = (eml.filename, dados)
     try:
         notas_envio.envio_externo(conn, usuario["id"], medicao_ids, enviado_em, observacao, arquivo, irma_ids,
-                                  confirmadas or None, numero_oficio, motivo_divergencia)
+                                  confirmadas or None, numero_oficio, motivo_divergencia,
+                                  numero_processo=numero_processo, justificativa=justificativa)
     except protocolo.ConfirmarPendencias as e:
         raise HTTPException(422, detail=e.detalhe()) from None
     except ValueError as e:

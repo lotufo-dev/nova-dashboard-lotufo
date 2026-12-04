@@ -1,0 +1,119 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PassoNotas, type MetadeNotas } from "./PassoNotas";
+import { ProvedorMensagens } from "./mensagemFlutuante";
+
+const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+
+const execucao = { id: 1, numero: 27, tipo: "execucao", competencia: "2026-08", estado: "espelho_enviado" } as any;
+const reajuste = { ...execucao, id: 2, tipo: "reajuste" };
+const esperada = (chave: string, nota_id: number | null = null) => ({ chave, natureza: "medicao", emissor: "lotufo", municipio: "Cuiabá",
+  valor: 100000, iss: 1, inss: 1, irrf: 1, ibs: null, cbs: null, liquido: 99997, nota_id });
+const nota = (nota_id: number) => ({ alocacao_id: nota_id, nota_id, coligada: 1, numero: String(2280 + nota_id), serie: null,
+  emissao: "2026-09-14", valor_centavos: 100000, valor_pdf_centavos: 100000, origem_nota: "pdf", confirmacao: "aguardando_rm",
+  documento_id: 3, conferencia: [], justificativa: null, leitura: "cuiaba", municipio: "Cuiabá", regra: "pdf", recebido_centavos: 0 });
+const NOTAS: Record<string, unknown> = {
+  "/api/medicoes/1/notas": { esperadas: [esperada("a", 5), esperada("b")], notas: [nota(5)], faltam: 1, pode_declarar: true },
+  "/api/medicoes/2/notas": { esperadas: [esperada("c")], notas: [], faltam: 1, pode_declarar: true },
+};
+const SEM_CONSORCIO = { disponivel: false, consorcio: null, motivo: null };
+
+function servidor(frc: Record<string, unknown> = SEM_CONSORCIO) {
+  api.mockImplementation(async (url: string) => (url.endsWith("/frc") ? frc : NOTAS[url]));
+}
+const metade = (medicao: any, rotulo: string, editar = true, admin = false): MetadeNotas =>
+  ({ medicao, rotulo, podeEditar: editar, podeDesfazer: admin, podeEditarFrc: editar });
+const PAR = [metade(execucao, "Execução · 27ª Medição"), metade(reajuste, "Reajuste da 27ª Medição")];
+const passo = (props: Partial<Parameters<typeof PassoNotas>[0]> = {}) => render(
+  <ProvedorMensagens>
+    <PassoNotas metades={PAR} versaoNotas={0} versaoFrc={0} aoMudarNotas={() => {}} aoMudarFrc={() => {}} {...props} />
+  </ProvedorMensagens>);
+
+describe("PassoNotas", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("no par: “Notas fiscais” com o selo somado nas metades e uma tabela por metade, com o título dela", async () => {
+    servidor();
+    passo();
+    expect(screen.getByRole("heading", { level: 3, name: "Notas fiscais" })).toBeTruthy();
+    const selo = await screen.findByText("1 de 3");
+    expect(selo.className).toContain("k-selo--alerta");
+    for (const rotulo of ["Execução · 27ª Medição", "Reajuste da 27ª Medição"]) {
+      const bloco = screen.getByRole("region", { name: rotulo });
+      expect(within(bloco).getByRole("heading", { level: 4, name: rotulo })).toBeTruthy();
+      expect(await within(bloco).findByRole("table", { name: `Notas esperadas: ${rotulo}` })).toBeTruthy();
+    }
+    expect(screen.queryByText("Responsável: faturamento")).toBeNull();
+  });
+
+  it("todas as notas chegaram: o selo fica verde", async () => {
+    api.mockImplementation(async (url: string) => (url.endsWith("/frc") ? SEM_CONSORCIO
+      : { esperadas: [esperada("a", 5)], notas: [nota(5)], faltam: 0, pode_declarar: false }));
+    passo({ metades: [metade(execucao, "")].map(x => ({ ...x, rotulo: undefined })) });
+    expect((await screen.findByText("1 de 1")).className).toContain("k-selo--bom");
+  });
+
+  it("a diretoria só lê: “Responsável: faturamento”, as tabelas e nenhum botão", async () => {
+    servidor();
+    passo({ metades: PAR.map(x => ({ ...x, podeEditar: false, podeEditarFrc: false })) });
+    expect(screen.getByText("Responsável: faturamento")).toBeTruthy();
+    await screen.findByText("1 de 3");
+    expect(screen.getAllByRole("table")).toHaveLength(2);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(document.querySelector(".k-soltar")).toBeNull();
+  });
+
+  it("parado há 7 dias úteis ou mais, a área de soltar chama a atenção; com 6, não", async () => {
+    servidor();
+    const { unmount } = passo({ diasParado: 7 });
+    await screen.findByText("1 de 3");
+    await waitFor(() => expect(document.querySelectorAll('.k-soltar[data-estado="passar"]')).toHaveLength(2));
+    unmount();
+    passo({ diasParado: 6 });
+    await screen.findByText("1 de 3");
+    await waitFor(() => expect(document.querySelectorAll(".k-soltar")).toHaveLength(2));
+    expect(document.querySelector('.k-soltar[data-estado="passar"]')).toBeNull();
+  });
+
+  it("no passo feito: o “Feito em” com o atalho para o passo atual", async () => {
+    servidor();
+    const aoIrAtual = vi.fn();
+    passo({ feito: true, feitoEm: "24/11/2026", atual: "Envio da nota", aoIrAtual, diasParado: 12 });
+    expect(screen.getByText("Feito em 24/11/2026")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Envio da nota)" }));
+    expect(aoIrAtual).toHaveBeenCalledTimes(1);
+    await screen.findByText("1 de 3");
+    // feito nao chama atencao, mesmo parado
+    expect(document.querySelector('.k-soltar[data-estado="passar"]')).toBeNull();
+  });
+
+  it("em consórcio: “Valores integrais do consórcio”, a marca da FRC e a fatura da metade, sem segunda área de soltar", async () => {
+    servidor({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [],
+      bloqueio: null, sugerido: 1, assinada: false, frc: null });
+    passo({ metades: [metade(execucao, "Execução · 27ª Medição")] });
+    expect(await screen.findByText("Valores integrais do consórcio")).toBeTruthy();
+    expect(await screen.findByLabelText("É a fatura do consórcio (FRC)")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Fatura do consórcio" })).toBeTruthy();
+    expect(document.querySelectorAll(".k-soltar")).toHaveLength(1);
+  });
+
+  it("a nota anexada avisa a página pelas notas; a FRC gerada, pela FRC", async () => {
+    servidor({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [],
+      bloqueio: null, sugerido: 1, assinada: false, frc: null });
+    apiForm.mockResolvedValue({ documento_id: 9, repetido: false, nota_id: 4, conferencia: [], faltam: 0, estado: "nota_emitida",
+      leitura: { ok: true, motivo: null, leiaute: "cuiaba", numero: 2301 } });
+    const aoMudarNotas = vi.fn();
+    const aoMudarFrc = vi.fn();
+    passo({ metades: [metade(execucao, "Execução · 27ª Medição")], aoMudarNotas, aoMudarFrc });
+    await screen.findByLabelText("É a fatura do consórcio (FRC)");
+    fireEvent.drop(document.querySelector(".k-soltar")!, { dataTransfer: { files: [new File(["x"], "n.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect(aoMudarNotas).toHaveBeenCalledTimes(1));
+    api.mockImplementation(async (url: string, opts?: { method?: string }) => (opts?.method === "POST"
+      ? { disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, sugerido: 2, frc: { numero: 1, data_geracao: "2026-10-09",
+          gerada_em: "", gerada_por: null, bruto_centavos: 1, liquido_centavos: 1, desatualizada: false } }
+      : NOTAS[url]));
+    fireEvent.click(screen.getByRole("button", { name: "Gerar a FRC" }));
+    await waitFor(() => expect(aoMudarFrc).toHaveBeenCalledTimes(1));
+  });
+});

@@ -38,3 +38,8 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
   nenhuma segue com a escolha da pessoa. A escolha que troca a empresa lida fica na auditoria
   (`regularidade.correcao_manual`, com o lido e o gravado).
+- O registro do envio feito por fora com certidão vencida (04/12/2026, página da medição) segue com justificativa
+  escrita, de pelo menos 10 caracteres, que vai na auditoria (`notas.envio_externo` e `protocolo.envio_confirmado`) e
+  na ressalva do protocolo: o envio já aconteceu fora do sistema, então travar o registro não evita o erro, só apaga
+  o rastro dele. A confirmação da lista sozinha deixou de bastar para a vencida. A trava continua no envio PELO
+  sistema: lá o pacote com certidão vencida não sai.

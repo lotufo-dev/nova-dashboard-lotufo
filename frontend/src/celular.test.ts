@@ -40,13 +40,20 @@ describe("celular", () => {
     expect(blocoMedia(medicoesCss, 767)).toMatch(/\.med-siga, \.med-siga \.k-parada\s*\{[^}]*align-items:\s*flex-start/);
   });
 
-  it("Medição (#925): abaixo de 640 px o \"Mais ações\" da faixa ocupa a linha toda, e o lado desce para baixo do passo", () => {
-    // a pagina da medicao na identidade TA: a faixa do alto com o passo e o menu das excecoes; a grade 8 + 4 so' a
-    // partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
-    expect(medicaoPagina).toContain("<FaixaDaMedicao");
-    const css = ler("ta-medicao.css");
-    expect(blocoMedia(css, 639)).toMatch(/\.ta \.ta-medp__faixa-acoes\s*\{[^}]*width:\s*100%/);
-    expect(css).toMatch(/@media \(min-width: 1280px\)\s*\{[^@]*\.ta-medp__grade\s*\{[^}]*repeat\(12/);
+  it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
+    // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
+    // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
+    expect(medicaoPagina).toContain('aria-label="Situação da medição"');
+    expect(medicaoPagina).toContain("k-pilha k-pilha--linha k-pilha--separada");
+    expect(medicaoPagina).toContain("k-grade k-grade--principal");
+    const kit = ler("kit.css");
+    expect(kit).toMatch(/\.k-pilha--linha\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(kit).toMatch(/@media \(min-width: 1280px\)\s*\{[^@]*\.k-grade--principal[^{]*\{[^}]*repeat\(12, minmax\(0, 1fr\)\)/);
+    expect(kit).toMatch(/\.k-grade\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+    // as abas dos passos: abaixo de 768 px, 3 por linha; abaixo de 640 px, 2 (nada rola para o lado)
+    const css = ler("medicao.css");
+    expect(blocoMedia(css, 767)).toMatch(/\.medicao-pagina \.k-passos__lista\s*\{[^}]*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
+    expect(css).toMatch(/@media \(max-width: 639px\)\s*\{\s*\.medicao-pagina \.k-passos__lista\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
   });
 
   it("Topo (issue #13): a meta cede com reticências e o topo não alarga a página em 375 px", () => {

@@ -1,0 +1,126 @@
+/* Pagina da medicao refeita no kit (prototipo aprovado pelo dono em 03/12/2026, prototipos/medicao/final-kit): so' o que o
+   kit (kit.css) ainda nao tem, com o prefixo da tela (medicao-) e so' com as variaveis do kit. Copiado do medicao.css do
+   prototipo, sem a casca da foto e sem a trava de rolagem da janela (a Janela do kit e a moldura cuidam delas). */
+
+/* irmãos do mesmo peso lado a lado com a mesma largura ("Registrar envio por fora" e "Enviar ao faturamento");
+   abaixo de 640 px o rodapé do kit já põe um embaixo do outro, na largura toda */
+@media (min-width: 640px) { .medicao-botao--igual { min-width: 210px; } }
+
+/* recolhido (<details>): o resumo é um .k-link (ou .k-botao) com a seta que gira; o conteúdo abre 12 px abaixo */
+.medicao-recolhe > summary { list-style: none; cursor: pointer; }
+.medicao-recolhe > summary::-webkit-details-marker { display: none; }
+.medicao-recolhe > summary .k-icone { transition: transform var(--k-duracao-curta) ease; }
+.medicao-recolhe[open] > summary .k-icone { transform: rotate(90deg); }
+.medicao-recolhe > summary.k-link--icone { display: inline-flex; align-items: center; gap: var(--k-espaco-1); }
+.medicao-recolhe > summary + * { margin-top: var(--k-espaco-3); }
+
+/* campo com o botão ao lado (Processo ou link do SIGA + Gravar; justificativa + Gravar justificativa) */
+.medicao-campo-com-botao { align-items: flex-end; }
+.medicao-campo-com-botao > .k-campo { flex: 1 1 260px; }
+
+/* o Motivo da diferença aceita fica recuado sob a opção "Sim, aceitar" */
+.medicao-recuo { padding-left: 28px; }
+
+/* o editor do e-mail (Para, Cc, Cco, Assunto, barra de formatação, corpo editável e remetente) dentro da .k-mensagem */
+.medicao-email__campos { display: grid; min-width: 0; }
+.medicao-email__linha { display: flex; align-items: flex-start; gap: var(--k-espaco-3); min-width: 0; padding: var(--k-espaco-2) 0; border-bottom: 1px solid var(--ta-cinza-100); }
+.medicao-email__linha:first-child { padding-top: 0; }
+.medicao-email__rotulo { flex: none; width: 64px; padding-top: 6px; color: var(--ta-cinza-500); font-size: var(--ta-texto-14); line-height: 20px; }
+.medicao-email__valor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; min-height: 32px; overflow-wrap: anywhere; }
+.medicao-email__valor .k-chip__valor { white-space: normal; overflow-wrap: anywhere; }
+.medicao-email__barra { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: var(--k-espaco-2); border-bottom: 1px solid var(--ta-cinza-100); }
+.medicao-email__corpo { line-height: 22px; }
+.medicao-email__corpo p { margin: 0; }
+.medicao-email__de { padding-top: var(--k-espaco-3); border-top: 1px solid var(--ta-cinza-100); color: var(--ta-cinza-500); font-size: var(--ta-texto-12); line-height: 16px; }
+.medicao-email__pe { padding-top: var(--k-espaco-4); border-top: 1px solid var(--ta-cinza-100); }
+.medicao-email__pe > * { flex: 1 1 100%; }
+
+/* o espelho como pré-nota (Single Invoice): a cabeça em cinza-50, as partes (emitente e tomador) e o pé com dois totais */
+.medicao-espelho__cabeca { background: var(--ta-cinza-50); border-bottom: 1px solid var(--ta-cinza-200); border-radius: calc(var(--ta-raio-16) - 1px) calc(var(--ta-raio-16) - 1px) 0 0; }
+.medicao-espelho__partes { padding: var(--k-espaco-4) var(--k-espaco-5); border-bottom: 1px solid var(--ta-cinza-200); }
+.medicao-espelho__pe { align-items: flex-start; }
+.medicao-espelho__pe > .k-total { flex: 1 1 240px; max-width: 380px; }
+@media (min-width: 640px) { .medicao-espelho__partes { padding-inline: var(--k-espaco-6); } }
+
+/* a linha da lista que abre um formulário embaixo (PDF sem texto: informe número, data e valor) */
+.medicao-lista__item--quebra { flex-wrap: wrap; }
+.medicao-lista__mais { flex: 1 1 100%; padding-left: 48px; }
+@media (max-width: 639px) { .medicao-lista__mais { padding-left: 0; } }
+
+/* total curto (período e total do espelho na conferência) e o "ou" do anexo */
+.medicao-total-curto { max-width: 420px; }
+.medicao-centro { text-align: center; }
+
+
+/* selos longos (célula Situação do Pagamento, "Esperando o registro do envio pela engenharia", "Enviado ao faturamento em
+   21/11/2026 por Engenharia"): o selo quebra a linha em vez de alargar a tabela ou passar da tela de 390 px */
+.medicao-celula-selos .k-selo, .medicao-selos-quebram .k-selo { height: auto; min-height: 22px; white-space: normal; text-align: left; justify-content: flex-start; flex: 0 1 auto; max-width: 100%; margin: 2px 4px 2px 0; }
+
+/* tabela de consulta justa (espelho e Pagamento): o cabeçalho longo ("Valor da nota (R$)") quebra em duas linhas em vez de
+   alargar a coluna, para a tabela inteira caber na coluna de 8/12 a 1440 px sem rolar de lado */
+.medicao-tabela--justa > .k-tabela__cabeca > tr > th { white-space: normal; }
+
+/* o resumo-botão do recolhido não gira o clipe */
+.medicao-recolhe > summary.k-botao .k-icone { transform: none; }
+
+/* número que é frase: o valor quebra a linha na tela estreita em vez de cortar */
+.medicao-numero--quebra .k-numero__valor { white-space: normal; }
+
+/* abas dos passos que não cabem (390 px): a borda que tem mais abas some num degradê, para dizer que a fileira rola de lado.
+   O kit (.k-passos) rola, mas não mostra que há mais; pedido ao kit em pendências. A máscara só usa a opacidade da cor. */
+.medicao-passos--mais-dir { -webkit-mask-image: linear-gradient(to right, var(--ta-cinza-900) calc(100% - 40px), transparent); mask-image: linear-gradient(to right, var(--ta-cinza-900) calc(100% - 40px), transparent); }
+.medicao-passos--mais-esq { -webkit-mask-image: linear-gradient(to left, var(--ta-cinza-900) calc(100% - 40px), transparent); mask-image: linear-gradient(to left, var(--ta-cinza-900) calc(100% - 40px), transparent); }
+.medicao-passos--mais-esq.medicao-passos--mais-dir { -webkit-mask-image: linear-gradient(to right, transparent, var(--ta-cinza-900) 40px, var(--ta-cinza-900) calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, var(--ta-cinza-900) 40px, var(--ta-cinza-900) calc(100% - 40px), transparent); }
+
+/* passos a 1280 px ou mais (a 1440 a coluna de 8/12 tem 677 px): os 6 passos cabem inteiros, com o visto dos feitos, sem a
+   fileira rolar. A partir de 768 px a aba e o vão ficam mais justos que o padrão do kit (8 px de recuo e 6 de vão). */
+@media (min-width: 768px) {
+  .medicao-pagina .k-passos__aba { padding: 0 6px; gap: 4px; }
+  .medicao-pagina .k-passos__item--leitura { margin-left: 4px; padding-left: 4px; }
+}
+/* passos abaixo de 768 px: em vez de rolar de lado e cortar o passo vizinho no meio da palavra, a fileira vira grade
+   (3 colunas de 640 a 767 px, 2 abaixo de 640), cada passo inteiro numa célula com o fio cinza embaixo; o passo aberto
+   continua com o fio e o texto azuis do kit. O Pagamento perde o tracejado à esquerda (na grade ele não fecha a fileira). */
+@media (max-width: 767px) {
+  .medicao-pagina .k-passos { overflow: visible; box-shadow: none; }
+  .medicao-pagina .k-passos__lista { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 var(--k-espaco-2); }
+  .medicao-pagina .k-passos__item { min-width: 0; }
+  .medicao-pagina .k-passos__item--leitura { margin-left: 0; padding-left: 0; border-left: 0; }
+  .medicao-pagina .k-passos__aba { width: 100%; min-width: 0; justify-content: flex-start; padding: 0 var(--k-espaco-1); }
+  .medicao-pagina .k-passos__aba:not([aria-selected="true"]) { border-bottom-color: var(--ta-cinza-200); }
+  .medicao-pagina .k-passos__aba > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 639px) { .medicao-pagina .k-passos__lista { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* valores longos (e-mails do órgão) nos pares da confirmação do envio: quebram em vez de passar da caixa a 390 px */
+.medicao-quebra .k-pares__valor { overflow-wrap: anywhere; }
+
+/* tabela curta sem a caixa que rola (Notas vinculadas fora das esperadas): as células ficam sem fundo próprio, para não
+   cobrir a borda arredondada do cartão; o ⋯ dela abre solto (app.js, position: fixed) */
+.medicao-tabela-solta > .k-tabela > tbody > tr, .medicao-tabela-solta > .k-tabela > tbody > tr > * { background: transparent; }
+
+/* "Já enviada ao órgão?": "Sim, enviada fora do sistema" não cabe em uma linha a 390 px; o texto quebra em vez de abreviar */
+@media (max-width: 639px) {
+  .medicao-segmentos-quebram.k-segmentos { display: flex; width: 100%; overflow: visible; }
+  .medicao-segmentos-quebram.k-segmentos .k-segmentos__opcao { flex: 1 1 0; min-width: 0; white-space: normal; text-align: center; height: auto; min-height: 44px; line-height: 18px; padding-block: 6px; }
+}
+
+/* a ficha do arquivo lido na janela do anexo (Anexar certidão): os dados lidos ou os campos da correção manual e os botões
+   Salvar · Corrigir (ou Desfazer correção) · Descartar ficam embaixo do nome do arquivo, na largura toda (como em Documentos) */
+.medicao-ficha { align-items: flex-start; }
+.medicao-ficha__corpo { display: grid; gap: var(--k-espaco-3); flex: 1 1 100%; min-width: 0; padding-top: var(--k-espaco-2); }
+
+/* Envio da nota: o campo de digitar o destinatario e o assunto sem caixa, dentro da linha, e a assinatura. O foco
+   aparece na linha inteira (o fio de baixo fica azul). */
+
+.medicao-envio__digitar { position: relative; display: flex; flex: 1 1 140px; min-width: 120px; }
+.medicao-envio__entrada, .medicao-envio__assunto {
+  box-sizing: border-box; width: 100%; min-height: 32px; margin: 0; padding: 6px 0; border: 0; background: transparent;
+  color: var(--ta-cinza-800); font: inherit; font-size: var(--ta-texto-14); line-height: 20px; outline: none;
+}
+.medicao-envio__assunto { resize: none; overflow: hidden; field-sizing: content; font-weight: 500; }
+.medicao-email__linha:focus-within { border-bottom-color: var(--ta-marca); }
+.medicao-email__corpo[contenteditable="true"] { min-height: 120px; outline: none; }
+.medicao-email__corpo[contenteditable="true"]:focus-visible { box-shadow: inset 2px 0 0 var(--ta-marca); padding-left: var(--k-espaco-2); }
+.medicao-envio__assinatura img { display: block; max-width: 100%; height: auto; }
+.medicao-envio__digitar > .k-lista-solta { left: 0; right: auto; min-width: 260px; max-width: min(360px, 90vw); }
