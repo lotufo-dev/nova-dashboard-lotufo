@@ -502,7 +502,7 @@ def test_rota_da_lista(client_admin):
     r = client_admin.get("/api/medicoes/lista")
     assert r.status_code == 200, r.text
     assert set(r.json()) == {"hoje", "em_trabalho", "obras", "limites", "numeros", "grupos", "concluidas"}
-    assert r.json()["limites"] == {"dias_alerta": 10, "dias_ruim": 20}
+    assert r.json()["limites"] == {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7}
     assert r.json()["concluidas"] == []
 
 
@@ -574,3 +574,56 @@ def test_revisao_enviada_recomeca_a_conta_na_lista_e_na_pagina(conn, cenario, mo
     painel = api_medicoes._dias_uteis_no_orgao(m, api_medicoes._ultimo_envio_planilha(c, m))
     assert linha["parada"]["desde"] == "2026-11-16"
     assert linha["parada"]["dias_uteis"] == painel == 2
+
+
+# --- a linha do orgao com o SIGA, o "Anexar PDF da nota" e a baixa (#925, prototipo aprovado de 03/12/2026) -------------
+
+def test_linha_do_orgao_leva_o_processo_do_siga_ou_sem_processo(conn, cenario, monkeypatch):
+    ids = cenario
+    posicao = {"processo_id": 7, "setor": "GSPO", "link": None, "dias_uteis": 4, "dias_sem_movimentacao": 12, "ultima_em": None,
+               "sobrestado": True, "lido_em": "2026-11-18T12:00:00+00:00", "situacao_tempo": "sobrestado"}
+    pedidas = []
+
+    def posicao_das_medicoes(c, mids, hoje):
+        pedidas.append(sorted(mids))
+        return {ids["c3"]: posicao}
+    monkeypatch.setattr(fila_medicoes.siga, "posicao_das_medicoes", posicao_das_medicoes)
+    linhas = _da_lista(fila_medicoes.lista(conn, HOJE))
+    assert pedidas == [sorted([ids["c3"], ids["c2"]])]          # uma leitura so', das linhas do orgao
+    assert linhas[ids["c3"]]["siga"] == {"sem_processo": False, "processo_id": 7, "setor": "GSPO", "link": None,
+                                         "dias_sem_movimentacao": 12, "sobrestado": True,
+                                         "lido_em": "2026-11-18T12:00:00+00:00", "situacao_tempo": "sobrestado"}
+    assert linhas[ids["c2"]]["siga"] == {"sem_processo": True}
+    assert linhas[ids["a5"]]["siga"] is None and linhas[ids["f2"]]["siga"] is None
+
+
+@pytest.mark.parametrize("dias, ato", [(None, None), (0, None), (6, None), (7, "anexar_nota"), (30, "anexar_nota")])
+def test_faturamento_parado_ha_7_dias_uteis_ganha_anexar_a_nota(dias, ato):
+    assert fila_medicoes.acao_na_lista(4, "espelho_enviado", dias) == ato
+    # nos outros passos o ato e' o da fila, com ou sem dias
+    assert fila_medicoes.acao_na_lista(5, "nota_emitida", dias) == "enviar_nota"
+    assert fila_medicoes.acao_na_lista(2, "planilha_enviada", dias) is None
+
+
+def test_linha_do_faturamento_parada_traz_o_ato_e_o_limite_vem_do_servidor(conn, cenario):
+    ids = cenario
+    f9 = _medicao(conn, ids["d"], 3, "espelho_enviado", "2026-09", pedido=1000, aprovado=1000, planilha_enviada_em="2026-09-20")
+    _email_ao_faturamento(conn, 1, f9, "2026-11-05 14:00:00")        # 9 dias uteis ate' 18/11
+    conn.commit()
+    r = fila_medicoes.lista(conn, HOJE)
+    assert r["limites"] == {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7}
+    linhas = _da_lista(r)
+    assert (linhas[f9]["com_quem"], linhas[f9]["parada"]["dias_uteis"], linhas[f9]["acao"]) == ("faturamento", 9, "anexar_nota")
+    assert linhas[ids["f2"]]["acao"] is None                          # enviado hoje: a vez e' so' do faturamento
+
+
+def test_medicao_com_baixa_sai_da_lista(conn, cenario):
+    ids = cenario
+    assert fila_medicoes.com_baixa(conn) == set()                     # sem as colunas da baixa, nenhuma
+    conn.execute("ALTER TABLE medicoes ADD COLUMN baixa_em TEXT")
+    conn.execute("UPDATE medicoes SET baixa_em='2026-11-17 10:00:00' WHERE id IN (?, ?)", (ids["c2"], ids["h4"]))
+    conn.commit()
+    assert fila_medicoes.com_baixa(conn) == {ids["c2"], ids["h4"]}
+    r = fila_medicoes.lista(conn, HOJE)
+    assert ids["c2"] not in _da_lista(r) and ids["c3"] in _da_lista(r)
+    assert ids["h4"] not in [x["medicao_id"] for x in r["concluidas"]]
