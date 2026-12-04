@@ -23,8 +23,10 @@ export type AbaObra = "ficha" | "medicoes" | "prazos" | "reajuste" | "documentos
 // todas as obras), "/obras/andamento" e "/obras/qdop". Os enderecos de antes: "/obras/posicao" abre "Todas as obras"
 // e "/obras/resumo" (os totais por contratante que vieram da Carteira, #748) abre "Por contratante".
 export type AbaObras = "contratantes" | "todas" | "andamento" | "qdop";
-// Abas da Administracao (NAVEGACAO.md › Administracao). A Saude e' a padrao e nao entra na URL.
-export type AbaAdmin = "saude" | "reconciliacao" | "usuarios" | "auditoria" | "pendencias";
+// Abas da Administracao (prototipo aprovado de 03/12/2026). O Monitoramento e' a padrao e nao entra na URL ("/admin").
+// Os enderecos de antes ("/admin/saude", "/admin/reconciliacao", "/admin/pendencias") abrem a aba nova e o App troca a
+// URL pela canonica.
+export type AbaAdmin = "monitoramento" | "conferencia" | "usuarios" | "auditoria" | "cadastro" | "envios";
 // Resumo das medicoes (#749): "/resumo-medicoes", com a competencia na busca (?mes=2026-09).
 // Medicoes (#805, #925): duas vistas. A fila (sem mes) e' a padrao e nao entra na URL ("/medicoes"); "/medicoes/quadro"
 // e' o quadro do mes (#643), com a competencia na busca (?mes=2026-09). "/medicoes/anteriores", de antes da fila sem mes,
@@ -102,7 +104,8 @@ const ABAS_CONTRATANTE: readonly AbaContratante[] = ["obras", "medicoes", "a-rec
 const ABAS_OBRAS: readonly AbaObras[] = ["contratantes", "todas", "andamento", "qdop"];
 // As vistas de antes da #805: a Posicao era a tabela de todas as obras; o Resumo, os totais por contratante.
 const ABAS_OBRAS_ANTIGAS: Record<string, AbaObras> = { posicao: "todas", resumo: "contratantes" };
-const ABAS_ADMIN: readonly AbaAdmin[] = ["saude", "reconciliacao", "usuarios", "auditoria", "pendencias"];
+const ABAS_ADMIN: readonly AbaAdmin[] = ["monitoramento", "conferencia", "usuarios", "auditoria", "cadastro", "envios"];
+const ABAS_ADMIN_ANTIGAS: Record<string, AbaAdmin> = { saude: "monitoramento", reconciliacao: "conferencia", pendencias: "cadastro" };
 const ABAS_MEDICOES: readonly AbaMedicoes[] = ["fila", "quadro"];
 // Os enderecos de Medicoes de antes do quadro (#643): o link guardado em e-mail ou favorito abre a tela.
 const ABAS_MEDICOES_ANTIGAS: readonly string[] = ["anteriores", "iniciar", "em-andamento", "resumo", "sem-medicao", "planilha-gerada", "planilha-enviada", "boletim-recebido",
@@ -229,7 +232,7 @@ export function parseRota(pathname: string): Rota {
     }
     if (partes.length === 3 && ehAba(c)) return { tela: "obra", id, aba: c };
   }
-  // A Administracao tem abas; a padrao ("/admin/saude") vira a forma canonica ("/admin"), que o App poe na URL.
+  // A Administracao tem abas; a padrao ("/admin/monitoramento") vira a forma canonica ("/admin"), que o App poe na URL.
   // Notas (2026-10-09): a lista e as que aguardam pagamento viraram abas de Medicoes (09/10/2026); os links antigos
   // ("/notas", "/notas/aguardando", com os filtros) abrem a aba e o App troca a URL pela canonica. O envio de um
   // protocolo continua com caminho proprio.
@@ -253,7 +256,10 @@ export function parseRota(pathname: string): Rota {
     if (ehAbaDocumentos(c)) return c === "certidoes" ? { tela: "documentos-empresa", id: Number(b) } : { tela: "documentos-empresa", id: Number(b), aba: c };
   }
   if (a === "siga" && b === "processos" && partes.length === 3 && ehId(c)) return { tela: "siga-processo", id: Number(c) };
-  if (a === "admin" && partes.length === 2 && ehAbaAdmin(b)) return b === "saude" ? { tela: "admin" } : { tela: "admin", aba: b };
+  if (a === "admin" && partes.length === 2 && (ehAbaAdmin(b) || Object.prototype.hasOwnProperty.call(ABAS_ADMIN_ANTIGAS, b))) {
+    const aba = ehAbaAdmin(b) ? b : ABAS_ADMIN_ANTIGAS[b];
+    return aba === "monitoramento" ? { tela: "admin" } : { tela: "admin", aba };
+  }
   return { tela: "raiz" };
 }
 
@@ -302,7 +308,7 @@ export function caminhoDe(r: Rota): string {
     case "contratante": return `/obras/contratante/${encodeURIComponent(r.chave)}${r.aba && r.aba !== "obras" ? `/${r.aba}` : ""}`;
     // as Certidoes ficam no endereco que a tela Documentos sempre teve: os links que ja' existem continuam canonicos
     case "documentos": return r.pagina && r.pagina !== "certidoes" ? `/documentos/${r.pagina}` : "/documentos";
-    case "admin": return r.aba && r.aba !== "saude" ? `/admin/${r.aba}` : "/admin";
+    case "admin": return r.aba && r.aba !== "monitoramento" ? `/admin/${r.aba}` : "/admin";
     case "notas-envio": return `/notas/envio/${r.id}`;
     case "financeiro": return r.aba === "fechamento" ? "/financeiro/fechamento" : "/financeiro";
     case "siga-processo": return `/siga/processos/${r.id}`;

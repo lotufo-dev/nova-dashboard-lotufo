@@ -182,13 +182,37 @@ def pendencias_cadastro(conn, hoje: datetime.date | None = None) -> list[dict]:
     return sorted(out, key=lambda p: (p["obra"] or "", p["desde"] or "", p["falta"]))
 
 
+CAPA_PREFIXO = "capa_"       # os tipos dos avisos da capa do boletim (`capa_smo`)
+
+
+def capa_diferente(conn, hoje: datetime.date | None = None) -> list[dict]:
+    """Administracao > Cadastro, "Capa do boletim diferente do cadastro": os avisos da capa (`capa_smo.avisos`) em
+    lado a lado, uma linha por divergencia: [{contrato_id, obra, obra_numero, medicao_id, titulo, campo, formato,
+    na_capa, no_cadastro, diferenca_centavos}]. Por obra e medicao."""
+    from app import capa_smo   # import local: capa_smo importa este modulo
+    from app.medicoes import titulo
+    hoje = hoje or tempo.hoje_local()
+    nomes = {r["id"]: nome_obra.campos(r) for r in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c")}
+    out = []
+    for a in capa_smo.avisos(conn, hoje):
+        m = conn.execute("SELECT numero, tipo FROM medicoes WHERE id=?", (a["medicao_id"],)).fetchone()
+        out.append({"contrato_id": a["contrato_id"], **(nomes.get(a["contrato_id"]) or nome_obra.repassar({})),
+                    "medicao_id": a["medicao_id"], "titulo": titulo(dict(m)) if m else None, "campo": a["campo"],
+                    "formato": a["formato"], "na_capa": a["na_capa"], "no_cadastro": a["no_cadastro"],
+                    "diferenca_centavos": a["valor_centavos"]})
+    return sorted(out, key=lambda p: (p["obra"] or "", p["medicao_id"] or 0, p["campo"]))
+
+
 def sem_data(conn, hoje: datetime.date | None = None) -> list[dict]:
     """Issue #656: o aviso de fato SEM data nao entra na agenda da tela Avisos (que so' traz o que tem data); vira o
     grupo "Sem data" da lista de conferencia do admin: [{contrato_id, obra, aviso}], de todo publico. `aviso` e' a
-    mensagem sem o nome da obra no comeco (a obra tem coluna propria). Por obra; os sem obra primeiro."""
+    mensagem sem o nome da obra no comeco (a obra tem coluna propria). Por obra; os sem obra primeiro.
+    Administracao > Cadastro (prototipo de 03/12/2026): o aviso de documento de empresa (a certidao da consorciada,
+    com `entidade_id`) sai daqui, porque a tela Documentos ja' o mostra, e a capa do boletim diferente do cadastro tem
+    tabela propria (`capa`)."""
     out = []
     for a in listar(conn, hoje, publico="todos"):
-        if a["data"]:
+        if a["data"] or a.get("entidade_id") or a["tipo"].startswith(CAPA_PREFIXO):
             continue
         prefixo = f"{a['obra']}: " if a["obra"] else ""
         texto = a["mensagem"][len(prefixo):] if prefixo and a["mensagem"].startswith(prefixo) else a["mensagem"]

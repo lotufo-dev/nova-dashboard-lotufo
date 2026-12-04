@@ -15,7 +15,8 @@ describe("rota", () => {
       { tela: "obra", id: 12, aba: "reajuste" },
       { tela: "obra", id: 12, aba: "prazos" },
       { tela: "obra", id: 12, aba: "contrato" },
-      { tela: "admin", aba: "reconciliacao" }, { tela: "admin", aba: "usuarios" }, { tela: "admin", aba: "auditoria" }, { tela: "admin", aba: "pendencias" },
+      { tela: "admin", aba: "conferencia" }, { tela: "admin", aba: "usuarios" }, { tela: "admin", aba: "auditoria" }, { tela: "admin", aba: "cadastro" },
+      { tela: "admin", aba: "envios" },
       { tela: "notas-envio", id: 55 },
       { tela: "documentos-empresa", id: 3 }, { tela: "documentos-empresa", id: 3, aba: "regularidade" },
       { tela: "documentos-empresa", id: 3, aba: "garantia" },
@@ -104,6 +105,12 @@ describe("rota", () => {
     expect(parseRota("/obras/contratantes")).toEqual({ tela: "obras" });
     expect(caminhoDe({ tela: "obras", aba: "qdop" })).toBe("/obras/qdop");
     expect(parseRota("/admin/saude")).toEqual({ tela: "admin" });
+    // os enderecos de antes da Administracao no kit (03/12/2026) abrem a aba de hoje
+    expect(parseRota("/admin/monitoramento")).toEqual({ tela: "admin" });
+    expect(parseRota("/admin/reconciliacao")).toEqual({ tela: "admin", aba: "conferencia" });
+    expect(parseRota("/admin/pendencias")).toEqual({ tela: "admin", aba: "cadastro" });
+    expect(caminhoDe({ tela: "admin", aba: "monitoramento" })).toBe("/admin");
+    expect(caminhoDe({ tela: "admin", aba: "envios" })).toBe("/admin/envios");
     expect(hrefDe({ tela: "documentos" }, { pendentes: "1", vazio: "" }, "emp-3")).toBe("/documentos?pendentes=1#emp-3");
     expect(hrefDe({ tela: "avisos" }, { familia: "prazo", obra: "7" })).toBe("/avisos?familia=prazo&obra=7");
   });

@@ -44,9 +44,12 @@ def _bloqueio_local(valor: str | None) -> str | None:
 @router.get("")
 def listar(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
-    # colunas explicitas: senha_hash nunca sai daqui.
-    return [{**dict(r), "bloqueado_ate": _bloqueio_local(r["bloqueado_ate"])} for r in conn.execute(
-        "SELECT id, nome, email, perfil, ativo, criado_em, bloqueado_ate, tentativas_falhas FROM usuarios ORDER BY nome")]
+    """Colunas explicitas: senha_hash nunca sai daqui. `ultimo_acesso` (Administracao > Usuarios, prototipo de
+    03/12/2026): o ultimo login certo (`{data, origem}`, de `seguranca.ultimos_acessos`), nulo sem nenhum."""
+    ultimos = seguranca.ultimos_acessos(conn)
+    return [{**dict(r), "bloqueado_ate": _bloqueio_local(r["bloqueado_ate"]), "ultimo_acesso": ultimos.get(r["id"])}
+            for r in conn.execute("SELECT id, nome, email, perfil, ativo, criado_em, bloqueado_ate, tentativas_falhas "
+                                  "FROM usuarios ORDER BY nome")]
 
 
 @router.get("/{alvo_id}/acessos")

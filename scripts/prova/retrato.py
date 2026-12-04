@@ -99,7 +99,8 @@ ROTAS = (
     "/api/licitacoes/fontes",           # fatia 4 da #906: fontes, alertas e conferencia
     "/api/licitacoes/resultados",       # idem: o quadro de resultados
     "/api/admin/pendencias-cadastro",
-    "/api/admin/usuarios",
+    "/api/admin/usuarios",            # ultimo_acesso muda a cada login: compare com --ignorar ultimo_acesso
+    "/api/admin/envios",              # 04/12/2026: Administracao > Envios
 )
 
 # De onde saem os ids de cada marcador: (rota que lista, caminho ate' a lista dentro da resposta). Mais de uma
@@ -125,6 +126,10 @@ FORA = {
     "/api/admin/auditoria": _SESSAO,
     "/api/admin/saude": _SESSAO,
     "/api/admin/backup": _SESSAO,
+    "/api/admin/monitoramento": _SESSAO,
+    # Administracao > Conferencia com o RM (04/12/2026): os grupos de /api/rm/reconciliacao, que ja' esta' no retrato,
+    # com a situacao do RM e o tempo parado, que mudam a cada rodada e a cada dia
+    "/api/admin/conferencia": _SESSAO,
     "/api/admin/usuarios/{alvo_id}/acessos": _SESSAO,
     "/api/admin/contas-microsoft": _CORREIO,
     "/api/correio/status": _CORREIO,

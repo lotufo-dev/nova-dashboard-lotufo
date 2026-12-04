@@ -161,7 +161,7 @@ function Divergencias({ f, ano, ir, perfil }: { f: RespostaFechamento; ano: stri
           {semNota.medicoes && semNota.medicoes.length > 0 && <ListaDeMedicoes xs={semNota.medicoes} ir={ir} />}
           {perfil === "admin" && (
             <div className="k-aviso__acoes">
-              <Link className="k-link" para={{ tela: "admin", aba: "reconciliacao" }} busca={{ categoria: "medicoes" }} ir={ir}>Conferir</Link>
+              <Link className="k-link" para={{ tela: "admin", aba: "conferencia" }} busca={{ grupo: "semnota" }} ir={ir}>Conferir</Link>
             </div>
           )}
         </div>

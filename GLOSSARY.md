@@ -526,7 +526,7 @@ _Avoid_: operação
 O perfil de quem só lê.
 
 **Administrador**:
-O perfil que cuida de usuários, auditoria, pendências de cadastro e exceções registradas.
+O perfil que cuida de usuários, auditoria, pendências do cadastro e exceções registradas; o único que abre a Administração (Monitoramento, Conferência com o RM, Usuários, Auditoria, Cadastro e Envios).
 
 **Em aberto**:
 O que foi cobrado e ainda não entrou, pela competência da medição e pelo valor bruto da nota: a nota protocolada não

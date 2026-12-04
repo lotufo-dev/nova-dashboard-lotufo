@@ -367,8 +367,8 @@ def corpo_resumo(conn, agora: datetime.datetime) -> str:
         linhas.append(faltam)
     linhas.append(f"Commit em produção: {integridade.commit_atual() or 'não identificado'}")
     ultima = copia_dono.ultima_copia(backup.pasta_local())
-    linhas.append(f"Última cópia do dono: {tempo.para_local(ultima):%d/%m/%Y %H:%M}" if ultima is not None
-                  else "Última cópia do dono: nenhuma encontrada")
+    linhas.append(f"Última cópia de segurança por e-mail: {tempo.para_local(ultima):%d/%m/%Y %H:%M}" if ultima is not None
+                  else "Última cópia de segurança por e-mail: nenhuma encontrada")
     linhas.append(_sentinela(conn))
     total, linha, hash_ = _auditoria(conn)
     if linha is None:

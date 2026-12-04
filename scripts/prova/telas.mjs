@@ -33,12 +33,13 @@
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
-         medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, reconciliacaoComBaixados,
+         medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, obrasComAParte, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
-         prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro, RM_EXCLUSAO_RECUSADA,
+         prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro,
          SIGA_COM_NAO_LIDOS, SIGA_COM_PROCESSOS, SIGA_SO_MEDICOES } from "./simulados.mjs";
 import { fechamentoEmAbas } from "./simulados.mjs";   // o Fechamento do Financeiro (docs/adr/0023)
+import { monitoramentoComExclusaoRecusada, monitoramentoComRadarComProblema } from "./simulados.mjs";   // Administracao no kit
 
 import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mjs";
 import { cabecalhoDeNomeLongo } from "./simulados.mjs";
@@ -486,26 +487,33 @@ export const TELAS = [
   { rota: "notas-envio", id: "notas-envio-erro", caminho: "/notas/envio/1", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: [{ caminho: /^\/api\/notas\/envio\/\d+$/, status: 404, corpo: { detail: "Protocolo não encontrado" } }] },
 
-  // ---- Administracao: as cinco abas, os formularios de Usuarios, a auditoria vazia e a falha
-  { rota: "admin", id: "admin", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  { rota: "admin", id: "admin-reconciliacao", caminho: "/admin/reconciliacao", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  { rota: "admin", id: "admin-reconciliacao-baixados", caminho: "/admin/reconciliacao?categoria=baixados", perfis: SO_ADMIN,
-    espera: "#conteudo table",
-    simular: [{ caminho: /^\/api\/rm\/reconciliacao$/, ajustar: reconciliacaoComBaixados }] },
-  { rota: "admin", id: "admin-usuarios", caminho: "/admin/usuarios", perfis: SO_ADMIN, espera: "#conteudo h2" },
+  // ---- Administracao (prototipo aprovado de 03/12/2026): as seis abas, as janelas de Usuarios, a auditoria vazia, o
+  // endereco antigo que leva a' aba de hoje e a falha
+  { rota: "admin", id: "admin", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo .ad-serv h3" },
+  { rota: "admin", id: "admin-conferencia", caminho: "/admin/conferencia", perfis: SO_ADMIN, espera: "#conteudo .ad-inbox h2" },
+  { rota: "admin", id: "admin-conferencia-baixadas", caminho: "/admin/conferencia?grupo=baixadas", perfis: SO_ADMIN,
+    espera: "#conteudo .ad-inbox table",
+    simular: [{ caminho: /^\/api\/admin\/conferencia$/, ajustar: conferenciaComBaixadas }] },
+  { rota: "admin", id: "admin-reconciliacao-antiga", caminho: "/admin/reconciliacao", destino: "/admin/conferencia", perfis: SO_ADMIN,
+    espera: "#conteudo .ad-inbox h2" },
+  { rota: "admin", id: "admin-usuarios", caminho: "/admin/usuarios", perfis: SO_ADMIN, espera: "#conteudo table" },
   { rota: "admin", id: "admin-usuarios-redefinir", caminho: "/admin/usuarios", perfis: SO_ADMIN, antes: "#conteudo table",
-    espera: "#conteudo table form", passos: [{ clicar: '#conteudo table button:has-text("Redefinir senha")' }] },
+    espera: "dialog[open] input[type=password]", passos: [{ clicar: '#conteudo tbody tr:nth-child(2) button[aria-label^="Ações de"]' },
+                                          { clicar: '[role=menuitem]:has-text("Redefinir senha")' }] },
   { rota: "admin", id: "admin-usuarios-acessos", caminho: "/admin/usuarios", perfis: SO_ADMIN, antes: "#conteudo table",
-    espera: "#conteudo table", passos: [{ clicar: '#conteudo table button:has-text("Últimos acessos")' }] },
+    espera: "dialog[open]", passos: [{ clicar: '#conteudo tbody tr:nth-child(1) button[aria-label^="Ações de"]' },
+                                     { clicar: '[role=menuitem]:has-text("Últimos acessos")' }] },
   { rota: "admin", id: "admin-auditoria", caminho: "/admin/auditoria", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  { rota: "admin", id: "admin-auditoria-vazia", caminho: "/admin/auditoria", perfis: SO_ADMIN, espera: "#conteudo h2",
-    simular: [{ caminho: /^\/api\/admin\/auditoria$/, corpo: { cadeia_integra: true, ha_mais: false, eventos: [] } }] },
-  { rota: "admin", id: "admin-pendencias", caminho: "/admin/pendencias", perfis: SO_ADMIN, espera: "#conteudo h2" },
-  // a rodada do RM que recusou uma exclusao em massa (#755): atencao no cartao do RM e o aviso no das rodadas
-  { rota: "admin", id: "admin-exclusao-recusada", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo .aviso",
-    simular: [{ caminho: /^\/api\/rm\/status$/, corpo: RM_EXCLUSAO_RECUSADA }] },
+  { rota: "admin", id: "admin-auditoria-vazia", caminho: "/admin/auditoria", perfis: SO_ADMIN, espera: "#conteudo .k-vazio",
+    simular: [{ caminho: /^\/api\/admin\/auditoria$/, corpo: { cadeia_integra: true, ha_mais: false, total: 0, acoes: [], pessoas: [],
+                                                             tem_sistema: false, eventos: [] } }] },
+  { rota: "admin", id: "admin-cadastro", caminho: "/admin/cadastro", perfis: SO_ADMIN, espera: "#conteudo h2" },
+  { rota: "admin", id: "admin-envios", caminho: "/admin/envios", perfis: SO_ADMIN, espera: "#conteudo .ad-inbox h2" },
+  // a rodada do RM que recusou uma exclusao em massa (#755): atencao no cartao do RM, com o aviso
+  { rota: "admin", id: "admin-exclusao-recusada", caminho: "/admin", perfis: SO_ADMIN, espera: "#rm .k-aviso",
+    simular: [{ caminho: /^\/api\/admin\/monitoramento$/, ajustar: monitoramentoComExclusaoRecusada }] },
   { rota: "admin", id: "admin-erro", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
-    simular: falha(/^\/api\/admin\/backup$/) },
+    simular: falha(/^\/api\/admin\/monitoramento$/) },
 
   // ---- Minha conta
   { rota: "conta", id: "conta", caminho: "/conta", perfis: TODOS, espera: ".conta-eu" },
@@ -583,6 +591,11 @@ export const TELAS = [
   { rota: "inicio", id: "avatar-aberto", caminho: "/inicio", perfis: TODOS, antes: "#conteudo", espera: ".k-avatar .k-lista-solta:not([hidden])",
     passos: [{ clicar: ".k-avatar__botao" }] },
   { rota: "inicio", id: "sem-permissao", caminho: "/admin", destino: "/inicio", perfis: ["engenharia"], espera: "#conteudo .k-aviso--info" },
+  // a Administracao recusada nas abas Envios e Conferencia: a segunda linha diz onde ver aquilo (docs/adr/0026)
+  { rota: "inicio", id: "sem-permissao-envios", caminho: "/admin/envios", destino: "/inicio", perfis: ["engenharia", "diretoria"],
+    espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
+  { rota: "inicio", id: "sem-permissao-conferencia", caminho: "/admin/conferencia", destino: "/inicio", perfis: ["engenharia", "diretoria"],
+    espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
   // ---- As abas Medicoes e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
   // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
   // quatro contratantes (ver simulados.mjs); a aba sem linha e a falha. O Em aberto do contratante e' o do Financeiro
@@ -743,10 +756,9 @@ export const TELAS = [
     espera: ".lic .lic-funil", simular: comResultados() },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-atrasada", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: ".lic .lic-leitura .aviso", simular: comResultados({ atrasada: true }) },
-  // a Saude com o radar lido e uma fonte com problema (o cartao em critico, o tom que o servidor manda)
-  { rota: "admin", id: "admin-radar", caminho: "/admin", perfis: SO_ADMIN, espera: "#conteudo h2",
-    simular: [{ caminho: /^\/api\/admin\/saude$/, ajustar: corpo => ({ ...corpo,
-      radar: { lido_em: new Date(Date.now() - 3600_000).toISOString(), atrasada: false, fontes_com_problema: 1, situacao: "critico" } }) }] },
+  // o Monitoramento com o radar lido e uma fonte com problema (o cartao em falha, a situacao que o servidor manda)
+  { rota: "admin", id: "admin-radar", caminho: "/admin", perfis: SO_ADMIN, espera: "#radar .k-lista",
+    simular: [{ caminho: /^\/api\/admin\/monitoramento$/, ajustar: monitoramentoComRadarComProblema }] },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-erro", caminho: "/licitacoes/resultados", perfis: VE_LICITACOES,
     espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/licitacoes\/resultados$/) },
   { rota: "licitacoes-resultados", id: "licitacoes-resultados-sem-permissao", caminho: "/licitacoes/resultados", destino: "/inicio",

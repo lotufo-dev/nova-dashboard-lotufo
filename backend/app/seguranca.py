@@ -116,6 +116,18 @@ def acessos(conn, usuario_id: int, limite: int = ACESSOS_NA_TELA) -> list[dict]:
     return out
 
 
+def ultimos_acessos(conn) -> dict[int, dict]:
+    """O ultimo login certo de cada pessoa: `{usuario_id: {data, origem}}` (a coluna Ultimo acesso de Usuarios). Le so'
+    a auditoria, como `acessos`."""
+    out = {}
+    for r in conn.execute("SELECT a.usuario_id, a.depois, a.criado_em FROM audit_log a JOIN (SELECT usuario_id, "
+                          "MAX(id) AS id FROM audit_log WHERE acao='auth.login' AND usuario_id IS NOT NULL "
+                          "GROUP BY usuario_id) u ON u.id=a.id"):
+        d = json.loads(r["depois"]) if r["depois"] else {}
+        out[r["usuario_id"]] = {"data": tempo.iso_utc(r["criado_em"]), "origem": d.get("origem")}
+    return out
+
+
 def _carimbo(dt: datetime.datetime) -> str:
     """Instante -> o formato do `criado_em` do SQLite (UTC), para comparar como texto no banco."""
     return dt.astimezone(_UTC).strftime("%Y-%m-%d %H:%M:%S")

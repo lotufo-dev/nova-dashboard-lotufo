@@ -6,8 +6,9 @@ Depois de cada copia gerada (`copia_dono`, issue #419), o `.tar.age` vai como an
 partes numeradas (`.part01`, `.part02`...), um e-mail por parte, com o sha256 do arquivo inteiro em cada corpo.
 
 Cada e-mail e' uma linha de `copia_dono_envios` (migracao 066), reservada antes de sair (`envio_reserva`). A mesma
-copia sai uma vez so' sozinha (rodada 1); de novo, so' pelo "Reenviar cópia do dono" (rodadas 2, 3...). Sem
-cadastro, sem usuario ou sem conta conectada nada sai: fica no log e em `backup.ESTADO` (a Saude mostra).
+copia sai uma vez so' sozinha (rodada 1); de novo, so' pelo "Reenviar por e-mail" do Monitoramento (rodadas 2,
+3...). Sem cadastro, sem usuario ou sem conta conectada nada sai: fica no log e em `backup.ESTADO` (o Monitoramento
+mostra).
 """
 import datetime
 import hashlib
@@ -23,20 +24,23 @@ from app import auditoria, backup, cobranca_certidoes, copia_dono, correio, db, 
 log = logging.getLogger("app.copia_dono_envio")
 
 TABELA = "copia_dono_envios"
+# O tipo no registro de envios fica o codigo de sempre (os envios antigos sao do mesmo tipo); a tela o chama
+# "Cópia de segurança por e-mail" (decisao do dono de 03/12/2026), como o assunto abaixo.
 TIPO_ENVIO = "copia_dono"
+NOME = "Cópia de segurança por e-mail"
 # A parte e a assinatura de quem envia (ate' 1 MB, embutida no corpo) cabem juntas no teto do e-mail.
 TAMANHO_PARTE = correio.MAX_TOTAL - correio.ASSINATURA_MAX
-INSTRUCAO = "Abre só com a chave do dono; instruções no runbook, seção Cópia do dono."
-SEM_CADASTRO = "Configure o destinatário da cópia do dono no cadastro"
-SEM_REMETENTE = "Configure quem envia a cópia do dono no cadastro"
-SEM_USUARIO = "Nenhum usuário ativo é quem envia a cópia do dono: corrija o cadastro"
+INSTRUCAO = "Abre só com a chave do dono; instruções no runbook, seção Cópia de segurança por e-mail."
+SEM_CADASTRO = "Configure o destinatário da cópia de segurança por e-mail no cadastro"
+SEM_REMETENTE = "Configure quem envia a cópia de segurança por e-mail no cadastro"
+SEM_USUARIO = "Nenhum usuário ativo é quem envia a cópia de segurança por e-mail: corrija o cadastro"
 SERVICO_FORA = "o serviço de e-mail não respondeu; tente de novo mais tarde"
 SERVICO_RECUSOU = "o serviço de e-mail recusou o envio; tente de novo mais tarde"
 RECONECTAR = "a conta Microsoft de quem envia não foi aceita pelo serviço de e-mail: reconecte em Minha conta"
 SERVICO_FALHOU = "o envio pelo serviço de e-mail falhou; detalhes no log do servidor"
-COPIA_DANIFICADA = "o arquivo da cópia do dono está danificado: gere outra cópia; nada foi enviado"
+COPIA_DANIFICADA = "o arquivo da cópia de segurança por e-mail está danificado: gere outra cópia; nada foi enviado"
 SERVICO_NAO_CONFIGURADO = "o envio de e-mail não está configurado neste servidor"
-SEM_COPIA = "Nenhuma cópia do dono gerada ainda"
+SEM_COPIA = "Nenhuma cópia de segurança por e-mail gerada ainda"
 _CARIMBO = re.compile(r"dashboard-dono-(\d{8}-\d{6})\.tar\.age$")
 CABECALHO_AGE = b"age-encryption.org/v1\n"     # o que `pyrage.encrypt` grava no inicio de todo arquivo cifrado
 # o evento do resultado do "Reenviar" (issue #482): tentativas e pausa entre elas (banco ocupado depois do envio)
@@ -130,13 +134,18 @@ def _tamanho(n: int) -> str:
     return f"{n / 1024 / 1024:.1f}".replace(".", ",") + f" MB ({em_bytes})"
 
 
-def assunto(gerada: datetime.datetime, parte: int, partes: int) -> str:
-    base = f"Dashboard Lotufo: cópia cifrada de {gerada:%d/%m/%Y}"
+def assunto(gerada: datetime.datetime, parte: int, partes: int, nome: str | None = None) -> str:
+    base = f"Dashboard Lotufo: {(nome or NOME).lower()} de {gerada:%d/%m/%Y}"
     return base if partes == 1 else f"{base} (parte {parte} de {partes})"
 
 
+# o nome do assunto antes da troca para "Copia de seguranca por e-mail" (docs/adr/0026, decisao 5): a parte presa de
+# uma rodada de antes saiu com ele, e e' ele que esta' nos Enviados
+NOME_ANTIGO = "Cópia cifrada"
+
+
 def corpo(nome: str, gerada: datetime.datetime, tamanho: int, sha: str, parte: int, partes: int) -> str:
-    linhas = [f"Cópia cifrada da Dashboard Lotufo de {gerada:%d/%m/%Y} às {gerada:%H:%M}.",
+    linhas = [f"{NOME} da Dashboard Lotufo, cifrada, de {gerada:%d/%m/%Y} às {gerada:%H:%M}.",
               f"Arquivo: {nome}", f"Tamanho: {_tamanho(tamanho)}", f"sha256 do arquivo inteiro: {sha}"]
     if partes > 1:
         linhas.append(f"Parte {parte} de {partes}: junte as {partes} partes, em ordem, num arquivo só antes de "
@@ -217,7 +226,9 @@ def _detalhe_presa(conn, presa) -> dict:
     gerada = _carimbo(presa["arquivo"])             # o arquivo pode ja' ter sido apagado: so' o nome
     recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"])
     return recusa.detalhe() | {"tabela": TABELA, "id": presa["id"], "parte": presa["parte"], "partes": presa["partes"],
-                               "assunto": assunto(gerada, presa["parte"], presa["partes"]) if gerada else None}
+                               "assunto": assunto(gerada, presa["parte"], presa["partes"]) if gerada else None,
+                               "assunto_antigo": (assunto(gerada, presa["parte"], presa["partes"], NOME_ANTIGO)
+                                                  if gerada else None)}
 
 
 def _auditar_reenvio(conn, quem: dict, arquivo: Path, depois: dict) -> bool:
@@ -392,8 +403,9 @@ def enviar_nova(conn, arquivo: Path) -> dict:
 
 
 def reenviar(conn, pasta_backups: Path, usuario: dict) -> dict:
-    """Botao "Reenviar cópia do dono": a copia mais recente, de novo, inteira. Parte que nao sai levanta
-    (ParteNaoEnviada): a rota mostra o motivo, e o que volta aqui e' sempre o envio completo."""
+    """Botao "Reenviar por e-mail" (cartao Copia de seguranca por e-mail): a copia mais recente, de novo, inteira.
+    Parte que nao sai levanta (ParteNaoEnviada): a rota mostra o motivo, e o que volta aqui e' sempre o envio
+    completo."""
     copias = copia_dono.copias(pasta_backups)
     if not copias:
         raise EnvioNaoConfigurado(SEM_COPIA)

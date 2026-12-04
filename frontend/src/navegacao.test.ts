@@ -197,7 +197,10 @@ describe("navegação por perfil", () => {
     expect(vistaDe({ tela: "obras", aba: "contratantes" })).toBeUndefined();
     expect(vistaDe({ tela: "medicoes", aba: "quadro" })).toBe("Quadro do mês");
     expect(vistaDe({ tela: "admin", aba: "usuarios" })).toBe("Usuários");
-    expect(vistaDe({ tela: "admin", aba: "saude" })).toBeUndefined();
+    expect(vistaDe({ tela: "admin", aba: "monitoramento" })).toBeUndefined();
+    expect(vistaDe({ tela: "admin" })).toBeUndefined();
+    expect(vistaDe({ tela: "admin", aba: "conferencia" })).toBe("Conferência com o RM");
+    expect(vistaDe({ tela: "admin", aba: "envios" })).toBe("Envios");
     // as abas do Financeiro (docs/adr/0023): o Em aberto é a padrão; as vistas do Fechamento vão na busca, fora do caminho
     expect(vistaDe({ tela: "financeiro" })).toBeUndefined();
     expect(vistaDe({ tela: "financeiro", aba: "em-aberto" })).toBeUndefined();

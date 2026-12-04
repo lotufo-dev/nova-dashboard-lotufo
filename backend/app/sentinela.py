@@ -68,6 +68,18 @@ def situacao() -> dict:
     return {"roda": ativo(), "mensagem": None if ativo() else NAO_RODA}
 
 
+def _gravar_verificacao(conn) -> None:
+    """A hora desta rodada (migracao 104), dentro da transacao dela: o Monitoramento avisa quando a sentinela para."""
+    conn.execute("INSERT INTO sentinela_verificacao (id, verificado_em) VALUES (1, datetime('now')) "
+                 "ON CONFLICT(id) DO UPDATE SET verificado_em=excluded.verificado_em")
+
+
+def ultima_verificacao(conn) -> str | None:
+    """A hora (UTC, ISO) da ultima rodada que terminou e gravou; None se nenhuma gravou ainda."""
+    r = conn.execute("SELECT verificado_em FROM sentinela_verificacao WHERE id=1").fetchone()
+    return tempo.iso_utc(r[0]) if r else None
+
+
 def raiz() -> Path:
     """`<raiz>`: a pasta acima de `dados`, onde mora o banco."""
     return db.db_path().parent.parent
@@ -415,6 +427,7 @@ def rodada(conn) -> int:
                 auditoria.registrar(conn, None, ACAO, "sentinela", None, None, a)
             if ultimo is not None and ultimo != ponto:
                 _gravar_ponto(conn, ultimo)
+            _gravar_verificacao(conn)
             recentes = {hoje.isoformat(), (hoje - datetime.timedelta(days=1)).isoformat()}
             try:
                 _gravar_estado({"ultimo_registro": ultimo, "pendencias": {k: hoje.isoformat() for k in atuais},

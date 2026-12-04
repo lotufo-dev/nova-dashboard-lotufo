@@ -1,8 +1,9 @@
 import datetime
 import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
-from app import (alertas_seguranca, auditoria, avisos, backup, copia_dono, copia_dono_envio, correio, envio_reserva,
-                 graph, instalacao, licitacoes, seguranca, sentinela, siga, tempo)
+from app import (alertas_seguranca, auditoria, avisos, backup, conferencia_rm, copia_dono, copia_dono_envio, correio,
+                 envio_reserva, graph, instalacao, licitacoes, monitoramento, registro_envios, seguranca,
+                 sentinela, siga, tempo)
 from app.api_auth import conexao
 from app.permissoes import exigir
 
@@ -12,22 +13,52 @@ MAX_INT64 = 9223372036854775807
 @router.get("/auditoria")
 def listar_auditoria(limite: int = Query(default=100, ge=1, le=500),
                      antes_de: int | None = Query(default=None, ge=1, le=MAX_INT64),
+                     acao: str | None = Query(default=None, max_length=100),
+                     pessoa: str | None = Query(default=None, pattern=r"^(sistema|[1-9][0-9]{0,17})$"),
+                     de: datetime.date | None = Query(default=None),
+                     ate: datetime.date | None = Query(default=None),
                      usuario: dict = Depends(exigir("administrar", com_csrf=False)),
                      conn: sqlite3.Connection = Depends(conexao)):
     """Do mais recente ao mais antigo. `antes_de` e' o cursor: o id do ultimo evento da pagina anterior.
-    A cadeia e' verificada so' na primeira pagina (sem cursor); nas seguintes `cadeia_integra` vem nulo."""
-    # um a mais que o pedido so' para saber se ainda ha' anteriores
+    A cadeia e' verificada so' na primeira pagina (sem cursor); nas seguintes `cadeia_integra` vem nulo.
+
+    Filtros no servidor (Administracao > Auditoria, prototipo de 03/12/2026): `acao` exata, `pessoa` (o id do usuario,
+    ou "sistema" para o evento sem usuario), `de` e `ate` (dias de Cuiaba, inclusive). `total` conta os eventos com os
+    filtros; `acoes` e `pessoas` sao as opcoes dos filtros (o que existe na auditoria inteira), e `usuario_nome` o nome
+    de quem fez, para a coluna Quem."""
+    onde, params = ["a.id < ?"], [MAX_INT64 if antes_de is None else antes_de]
+    filtros, fparams = [], []
+    if acao:
+        filtros.append("a.acao = ?"); fparams.append(acao)
+    if pessoa == "sistema":
+        filtros.append("a.usuario_id IS NULL")
+    elif pessoa:
+        filtros.append("a.usuario_id = ?"); fparams.append(int(pessoa))
+    if de:
+        filtros.append("a.criado_em >= ?"); fparams.append(tempo.inicio_do_dia_utc(de.isoformat()))
+    if ate:
+        filtros.append("a.criado_em < ?")
+        fparams.append(tempo.inicio_do_dia_utc((ate + datetime.timedelta(days=1)).isoformat()))
+    # as clausulas sao frases fixas daqui; o que vem do cliente vai so' nos parametros
     linhas = conn.execute(
         # `contrato_id`: a obra do objeto, para a tela levar da medicao ou do protocolo ate' ela (o evento so' guarda o id
         # da medicao/protocolo); nulo quando o objeto nao e' dessas entidades ou ja' nao existe.
-        "SELECT a.*, CASE a.entidade "
+        "SELECT a.*, u.nome AS usuario_nome, CASE a.entidade "
         "  WHEN 'medicao' THEN (SELECT contrato_id FROM medicoes WHERE id = CAST(a.entidade_id AS INTEGER)) "
         "  WHEN 'protocolo' THEN (SELECT contrato_id FROM protocolos WHERE id = CAST(a.entidade_id AS INTEGER)) "
-        "END AS contrato_id FROM audit_log a WHERE a.id < ? ORDER BY a.id DESC LIMIT ?",
-        (MAX_INT64 if antes_de is None else antes_de, limite + 1)).fetchall()
+        f"END AS contrato_id FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id WHERE {' AND '.join(onde + filtros)} "
+        "ORDER BY a.id DESC LIMIT ?",
+        # um a mais que o pedido so' para saber se ainda ha' anteriores
+        (*params, *fparams, limite + 1)).fetchall()
+    total = conn.execute(f"SELECT COUNT(*) FROM audit_log a WHERE {' AND '.join(filtros) or '1'}", fparams).fetchone()[0]
+    acoes = [r[0] for r in conn.execute("SELECT DISTINCT acao FROM audit_log ORDER BY acao")]
+    pessoas = [{"id": r["id"], "nome": r["nome"]} for r in conn.execute(
+        "SELECT u.id, u.nome FROM usuarios u WHERE EXISTS (SELECT 1 FROM audit_log a WHERE a.usuario_id=u.id) "
+        "ORDER BY u.nome")]
+    sistema = conn.execute("SELECT 1 FROM audit_log WHERE usuario_id IS NULL LIMIT 1").fetchone() is not None
     return {"cadeia_integra": auditoria.verificar_cadeia(conn) if antes_de is None else None,
-            "ha_mais": len(linhas) > limite,
-            "eventos": [dict(l) for l in linhas[:limite]]}
+            "ha_mais": len(linhas) > limite, "total": total, "acoes": acoes, "pessoas": pessoas,
+            "tem_sistema": sistema, "eventos": [dict(l) for l in linhas[:limite]]}
 
 
 @router.get("/backup")
@@ -49,7 +80,7 @@ def saude_do_backup(usuario: dict = Depends(exigir("administrar", com_csrf=False
 
 @router.post("/copia-dono")
 def gerar_copia_dono(usuario: dict = Depends(exigir("administrar")), conn: sqlite3.Connection = Depends(conexao)):
-    """Botao "Gerar cópia do dono agora" (Administracao > Saude, issue #419). So' admin.
+    """Botao "Gerar cópia de segurança por e-mail agora" (Administracao > Monitoramento, issue #419). So' admin.
     Sem chave publica configurada nada e' gerado. A copia gerada sai por e-mail (issue #420); falha no envio nao
     desfaz a copia: fica no log e na Saude. `emails` = quantos sairam, de `partes` (nulo quando nada foi tentado);
     `completo` so' com todas as partes enviadas."""
@@ -58,15 +89,16 @@ def gerar_copia_dono(usuario: dict = Depends(exigir("administrar")), conn: sqlit
     except copia_dono.NaoConfigurada:
         raise HTTPException(409, copia_dono.NAO_CONFIGURADA)
     except Exception as e:
-        raise HTTPException(500, f"Não foi possível gerar a cópia do dono: {copia_dono._motivo(e)}")
+        raise HTTPException(500, f"Não foi possível gerar a cópia de segurança por e-mail: {copia_dono._motivo(e)}")
     return {"arquivo": destino.name, **copia_dono_envio.enviar_nova(conn, destino)}
 
 
 @router.post("/copia-dono/reenviar")
 def reenviar_copia_dono(usuario: dict = Depends(exigir("administrar")),
                         conn: sqlite3.Connection = Depends(conexao)):
-    """Botao "Reenviar cópia do dono" (issue #420): a copia mais recente sai de novo por e-mail. So' admin; o e-mail
-    sai da conta de `copia_dono.enviada_por` do cadastro, e quem clicou fica na auditoria."""
+    """Botao "Reenviar por e-mail" do cartao Copia de seguranca por e-mail (issue #420): a copia mais recente sai de
+    novo por e-mail. So' admin; o e-mail sai da conta de `copia_dono.enviada_por` do cadastro, e quem clicou fica na
+    auditoria."""
     try:
         return copia_dono_envio.reenviar(conn, backup.pasta_local(), {"id": usuario["id"], "email": usuario["email"]})
     except envio_reserva.EnvioEmAndamento as e:
@@ -97,6 +129,40 @@ def saude(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
             "alertas_seguranca": alertas_seguranca.situacao(conn)}
 
 
+@router.get("/monitoramento")
+def monitoramento_dos_servicos(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
+                               conn: sqlite3.Connection = Depends(conexao)):
+    """Administracao > Monitoramento: a situacao de cada servico (`monitoramento.situacao`, a regra unica do cartao, da
+    faixa, da aba e do sino) e o contato do responsavel tecnico do cadastro."""
+    return monitoramento.situacao(conn)
+
+
+@router.get("/conferencia")
+def conferencia_com_o_rm(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
+                         conn: sqlite3.Connection = Depends(conexao)):
+    """Administracao > Conferencia com o RM: os grupos numa leitura (`conferencia_rm.conferencia`)."""
+    return conferencia_rm.conferencia(conn)
+
+
+@router.post("/fila-antiga/arquivar")
+def arquivar_fila_antiga(usuario: dict = Depends(exigir("administrar")), conn: sqlite3.Connection = Depends(conexao)):
+    """"Arquivar a fila antiga" (decisao 6 do dono, 03/12/2026): grava quando, quem e quantas, com evento na
+    auditoria; a fila em si nao muda (`conferencia_rm.arquivar_fila`). Ja' arquivada ou vazia: 409."""
+    try:
+        return conferencia_rm.arquivar_fila(conn, usuario["id"])
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+
+
+@router.get("/envios")
+def listar_envios(periodo: str = Query(default="30", pattern="^(30|7|todo)$"),
+                  usuario: dict = Depends(exigir("administrar", com_csrf=False)),
+                  conn: sqlite3.Connection = Depends(conexao)):
+    """Administracao > Envios: tudo o que saiu em nome da empresa no periodo, pelo sistema ou registrado como envio
+    externo (`registro_envios.listar`). So' admin: traz destinatarios e contas."""
+    return registro_envios.listar(conn, periodo)
+
+
 @router.get("/pendencias-cadastro")
 def pendencias_cadastro(usuario: dict = Depends(exigir("administrar", com_csrf=False)),
                         conn: sqlite3.Connection = Depends(conexao)):
@@ -104,8 +170,20 @@ def pendencias_cadastro(usuario: dict = Depends(exigir("administrar", com_csrf=F
     apostilamento da competencia, garantia cujo ultimo registro venceu). So' admin: a equipe e a diretoria nao veem
     esses casos em lugar nenhum. `documentos`: `[{contrato_id, obra, falta, desde, aba}]` (`avisos.pendencias_cadastro`).
     `sem_data` (issue #656): o aviso de fato sem data, que nao entra na agenda da tela Avisos: `[{contrato_id, obra,
-    aviso}]` (`avisos.sem_data`)."""
-    return {"documentos": avisos.pendencias_cadastro(conn), "sem_data": avisos.sem_data(conn)}
+    aviso}]` (`avisos.sem_data`). Administracao > Cadastro (prototipo de 03/12/2026): `capa`, a capa do boletim
+    diferente do cadastro em lado a lado (`avisos.capa_diferente`), e `ultima_aplicacao`, a ultima vez que o cadastro
+    foi aplicado (`{aplicado_em, usuario_id, usuario}`, nula sem nenhuma)."""
+    hoje = tempo.hoje_local()
+    return {"documentos": avisos.pendencias_cadastro(conn, hoje), "sem_data": avisos.sem_data(conn, hoje),
+            "capa": avisos.capa_diferente(conn, hoje), "ultima_aplicacao": _ultima_aplicacao(conn)}
+
+
+def _ultima_aplicacao(conn) -> dict | None:
+    r = conn.execute("SELECT a.aplicado_em, a.usuario_id, u.nome FROM cadastro_aplicacoes a "
+                     "LEFT JOIN usuarios u ON u.id=a.usuario_id ORDER BY a.id DESC LIMIT 1").fetchone()
+    if r is None:
+        return None
+    return {"aplicado_em": tempo.iso_utc(r["aplicado_em"]), "usuario_id": r["usuario_id"], "usuario": r["nome"]}
 
 
 @router.get("/contas-microsoft")

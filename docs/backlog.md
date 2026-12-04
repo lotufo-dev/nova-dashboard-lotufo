@@ -106,6 +106,11 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 - 2026-11-25 #909, licitações, da revisão das telas: "Analisar o edital" só existe na Triagem; fechada a janela, o comando não volta pela tela, porque a linha já virou favorita e a lista das Favoritas não tem o botão. O servidor já devolve o comando para quem é favorita (`POST /api/licitacoes/{id}/analise`).
 - 2026-11-25 #909, peça `Janela`, em todas as telas: o botão "Cancelar" de dentro da janela desmonta o `<dialog>` sem `close()`, e o foco cai no começo da página em vez de voltar ao botão que abriu (pelo X e pelo Esc ele volta). Nas licitações, a linha que sai depois de uma decisão também leva o foco embora. Devolver o foco no cleanup de um efeito não serve: no modo estrito do dev o efeito desmonta e remonta ao abrir (`ComporEmail.tsx` guarda quem tinha o foco e o devolve nos comandos de fechar).
 - 2026-11-25 #909, licitações: o 403 de quem perdeu a permissão no meio da sessão diz "a ação é da engenharia ou da administração" (`api.ts`, texto geral), e as licitações são só do administrador.
+- 2026-12-04 Administração › Envios: a entrega do e-mail (entregue ou devolvido) não aparece; o sistema só sabe que a conta Microsoft aceitou o envio (`registro_envios.py`). Ler a devolução pede o Graph da caixa de quem enviou.
+- 2026-12-04 Administração › Monitoramento, cartão SIGA: "leitura do SIGA pedida e não chegou" não tem estado próprio; o pedido que o monitor não atendeu só aparece como atraso (`monitoramento._siga`).
+- 2026-12-04 Sino da administração: os itens que dependem de o servidor guardar a falha (protocolo recusado pela conta Microsoft, cobrança de certidões não enviada, "precisa reconectar") seguem fora; são da frente Minha conta (`docs/adr/0021`).
+- 2026-12-04 Administração › Conferência com o RM: o protótipo mostra a nota ambígua com selo e as medições candidatas; a sincronização não guarda as candidatas de cada nota, então "Notas sem medição" lista a nota sem o selo (`conferencia_rm.notas_sem_medicao`).
+- 2026-12-04 `/api/admin/saude` e `/api/admin/backup` ficaram sem uso pela tela desde a Administração no kit (`docs/adr/0026`): apagar as rotas e os testes delas, ou ligá-las a `monitoramento.situacao`.
 
 ## Cadastro (dono)
 
@@ -114,7 +119,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Decisões do dono em aberto
 
-- Nenhuma em 19/11/2026.
+- 2026-12-04 Sentinela: 15 minutos sem verificação põem o cartão Segurança em atenção (escolha da sessão do protótipo da Administração, `monitoramento.SENTINELA_PARADA`); falta a palavra do dono.
 
 ## Externo (dono)
 

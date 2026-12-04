@@ -312,6 +312,17 @@ describe("Financeiro: Fechamento", () => {
   const numeros = () => screen.getByRole("region", { name: /^Números de / });
   const valores = () => [...numeros().querySelectorAll(".k-numero")].map(n => texto(n.querySelector(".k-numero__valor")));
 
+  it("medições sem nota vinculada: Conferir leva o admin ao grupo da Conferência com o RM; os outros perfis não veem", async () => {
+    const fech = fechamento({ cobertura: { 2026: { aprovado_centavos: 55000000, com_nota_centavos: 50000000, sem_nota_centavos: 5000000,
+                                                   medicoes_sem_nota: 1, percentual: 91 } } });
+    abrir("/financeiro/fechamento", "admin", { fech });
+    expect((await screen.findByRole("link", { name: "Conferir" })).getAttribute("href")).toBe("/admin/conferencia?grupo=semnota");
+    cleanup();
+    abrir("/financeiro/fechamento", "engenharia", { fech });
+    await screen.findByText(/sem nota vinculada/);
+    expect(screen.queryByRole("link", { name: "Conferir" })).toBeNull();
+  });
+
   it("os cinco números do ano mais novo; Ver as notas leva ao Em aberto com o ano destacado", async () => {
     abrir("/financeiro/fechamento");
     await screen.findByRole("region", { name: "Números de 2026" });

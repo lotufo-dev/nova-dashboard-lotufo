@@ -187,7 +187,7 @@ const ABAS_DO_CONTRATANTE: Record<Exclude<AbaContratante, "obras">, string> = {
   medicoes: "Medições", "a-receber": "Em aberto", siga: "Processos no SIGA", avisos: "Avisos",
 };
 const ABAS_DA_ADMINISTRACAO: Record<string, string> = {
-  reconciliacao: "Reconciliação", usuarios: "Usuários", auditoria: "Auditoria", pendencias: "Pendências de cadastro",
+  conferencia: "Conferência com o RM", usuarios: "Usuários", auditoria: "Auditoria", cadastro: "Cadastro", envios: "Envios",
 };
 // As vistas das Favoritas das Licitacoes (fatia 2 da #906); a lista e' a padrao
 export const VISTAS_DAS_FAVORITAS: Record<VistaFavoritas, string> = { lista: "Lista", quadro: "Quadro", calendario: "Calendário" };
