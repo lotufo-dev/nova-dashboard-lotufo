@@ -555,7 +555,8 @@ export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { bu
 
   if (!dados) {
     if (erro) {
-      return <>{cabeca()}<div className="k-pilha">
+      // `aviso--falha`: a marca (sem estilo) que a prova usa para separar a falha de leitura do aviso de estado
+      return <>{cabeca()}<div className="k-pilha aviso--falha">
         <Aviso tom="ruim" titulo={`Não foi possível ler os processos do SIGA: ${erro}.`} papel="alert"
           acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={tentando || undefined}
             onClick={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }}>

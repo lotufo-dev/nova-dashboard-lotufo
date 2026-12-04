@@ -585,14 +585,15 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
     }
     return <>
       <Cabeca ir={ir} titulo="Processo" />
-      <div className="k-falha k-falha--corpo" role="alert">
+      {/* `aviso--falha`: a marca (sem estilo) que a prova usa para separar a falha de leitura do aviso de estado */}
+      <div className="aviso--falha"><div className="k-falha k-falha--corpo" role="alert">
         <IconeKit nome="selo-ruim" className="k-falha__icone" />
         <p className="k-falha__titulo">Não foi possível abrir o processo: {falha.texto}.</p>
         <p className="k-falha__texto">Os outros processos do SIGA não foram afetados.</p>
         <div className="k-falha__acao">
           <Botao rotulo="Tentar novamente" pequeno agindo={tentando} rotuloAgindo="Abrindo…" aoClicar={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }} />
         </div>
-      </div>
+      </div></div>
     </>;
   }
 
