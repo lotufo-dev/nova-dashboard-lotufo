@@ -342,6 +342,28 @@ def test_corrigido_com_texto_legivel_as_datas_tem_de_estar_no_pdf(client_admin, 
     assert r.status_code == 422 and r.json()["detail"] == frase
 
 
+def test_data_que_o_leitor_nao_achou_entra_digitada_com_a_auditoria(client_admin, monkeypatch):
+    """Reconferencia do servidor (04/12/2026): "Validade: 21/12/ 2026" (o extrator quebrou a data) faz a leitura
+    recusar com sem-validade; a data digitada nao e' conferida com o texto (o leitor nao a leu), como no OCR."""
+    import json
+    _texto(monkeypatch, _cndt_com_validade("21/12/ 2026"))
+    lida = client_admin.post("/api/documentos/certidoes/ler", files=_arq()).json()
+    assert (lida["ok"], lida["motivo"]) == (False, "sem-validade")
+    r = _corrigir(client_admin, validade="2026-12-22")      # nem esta' no texto: aceita, com a auditoria
+    assert r.status_code == 201, r.text
+    assert (r.json()["leitura"], r.json()["validade"], r.json()["corrigido"]) == ("manual", "2026-12-22", True)
+    [(antes, _depois)] = _auditoria_da_correcao(r.json()["id"])
+    assert json.loads(antes)["recusa"] == "sem-validade"
+
+
+def test_data_que_o_leitor_leu_e_a_pessoa_nao_trocou_nao_e_conferida(client_admin, monkeypatch):
+    # so' a natureza muda: a validade e a emissao lidas seguem sem procurar de novo no texto
+    _texto(monkeypatch, "trabalhista-alfa")
+    r = _corrigir(client_admin, validade="2026-12-21", natureza="positiva_efeito_negativa")
+    assert r.status_code == 201, r.text
+    assert (r.json()["leitura"], r.json()["natureza"]) == ("manual", "positiva_efeito_negativa")
+
+
 def test_digitacao_sem_corrigido_tambem_confere_o_texto_legivel(client_admin, monkeypatch):
     # sem o `corrigido=1`, a leitura implausivel cai na digitacao: a trava nao pode depender da bandeira
     _texto(monkeypatch, _cndt_com_validade("21/12/2028"))
@@ -379,6 +401,58 @@ def test_corrigido_do_mesmo_pdf_ja_salvo_revoga_o_anterior_na_mesma_transacao(cl
                          (str(primeira.json()["id"]),)).fetchone()[0] == 1
     finally:
         c.close()
+
+
+def _estados_e_revogadas(cid_nova):
+    import json
+    c = db.get_conn()
+    try:
+        estados = dict(c.execute("SELECT id, estado FROM certidoes").fetchall())
+        antes = c.execute("SELECT antes FROM audit_log WHERE acao='certidao.correcao_manual' AND entidade_id=?",
+                          (str(cid_nova),)).fetchone()
+        return estados, json.loads(antes[0]) if antes else None
+    finally:
+        c.close()
+
+
+def test_pdf_sem_texto_gravado_errado_se_corrige_e_revoga_o_anterior(client_admin, monkeypatch):
+    """Reconferencia (04/12/2026): a certidao sem texto digitada errada ficava presa (409 "use Corrigir" sem saida).
+    Com corrigido=1, o lido da auditoria e' a recusa e os ids revogados."""
+    _texto(monkeypatch, "")
+    errada = _manual(client_admin, "2026-09-01", "2026-10-01")
+    assert errada.status_code == 201
+    assert _manual(client_admin, "2026-09-01", "2026-10-02").status_code == 409
+    r = client_admin.post("/api/documentos/certidoes", files=_arq(), data={
+        "entidade_id": "1", "tipo": "municipal", "emissao": "2026-09-01", "validade": "2026-10-02",
+        "natureza": "negativa", "corrigido": "1"})
+    assert r.status_code == 201, r.text
+    estados, antes = _estados_e_revogadas(r.json()["id"])
+    assert estados == {errada.json()["id"]: "revogada", r.json()["id"]: "vigente"}
+    assert (antes["recusa"], antes["revogadas"]) == ("sem-texto", [errada.json()["id"]])
+
+
+def test_corrigido_revoga_o_mesmo_pdf_gravado_antes_em_outro_tipo(client_admin, monkeypatch):
+    # o PDF sem texto entrou como municipal; era a trabalhista: a correcao acha o mesmo PDF em qualquer tipo
+    _texto(monkeypatch, "")
+    errada = _manual(client_admin, "2026-09-01", "2026-10-01", tipo="municipal")
+    r = client_admin.post("/api/documentos/certidoes", files=_arq(), data={
+        "entidade_id": "1", "tipo": "trabalhista", "emissao": "2026-09-01", "validade": "2027-02-28",
+        "natureza": "negativa", "corrigido": "1"})
+    assert r.status_code == 201, r.text
+    estados, antes = _estados_e_revogadas(r.json()["id"])
+    assert estados == {errada.json()["id"]: "revogada", r.json()["id"]: "vigente"}
+    assert antes["revogadas"] == [errada.json()["id"]]
+
+
+def test_corrigir_so_a_natureza_da_certidao_ja_salva_revoga_antes_de_conferir_repetida(client_admin, monkeypatch):
+    _ocr(monkeypatch, "trabalhista-alfa")
+    salva = client_admin.post("/api/documentos/anexar", files=_arq("cndt.pdf"))
+    assert salva.status_code == 201
+    r = _corrigir(client_admin, validade="2026-12-21", natureza="positiva_efeito_negativa")
+    assert r.status_code == 201, r.text
+    estados, antes = _estados_e_revogadas(r.json()["id"])
+    assert estados == {salva.json()["id"]: "revogada", r.json()["id"]: "vigente"}
+    assert antes["revogadas"] == [salva.json()["id"]]
 
 
 def test_mesmo_pdf_digitado_de_novo_sem_corrigir_e_409(client_admin, monkeypatch):
@@ -534,6 +608,14 @@ def test_folha_que_so_traz_o_cnpj_tambem_confere_a_empresa(client_admin, monkeyp
     r = client_admin.post("/api/documentos/regularidades", files=_arq(), data={"entidade_id": "1"})
     assert r.status_code == 422 and "não de Lotufo" in r.json()["detail"]
     assert client_admin.post("/api/documentos/regularidades", files=_arq(), data={"entidade_id": "2"}).status_code == 201
+
+
+def test_folha_que_cita_a_prefeitura_de_cuiaba_nao_e_recusada_como_certidao(client_admin, monkeypatch):
+    # reconferencia: a secao de retencoes cita "PREFEITURA MUNICIPAL DE CUIABA", a assinatura da certidao municipal;
+    # com o cabecalho da folha (a competencia), e' folha
+    _texto(monkeypatch, _FOLHA + " Retenções: PREFEITURA MUNICIPAL DE CUIABÁ ISSQN")
+    r = client_admin.post("/api/documentos/regularidades", files=_arq(), data={"entidade_id": "1", "competencia": "2026-08"})
+    assert r.status_code == 201, r.text
 
 
 def test_regularidade_recusa_pdf_que_e_certidao(client_admin, monkeypatch):

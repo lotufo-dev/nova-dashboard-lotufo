@@ -18,14 +18,22 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   lido e o que foi corrigido (`certidao.correcao_manual`). Certidão positiva e CNPJ fora do cadastro continuam
   recusados: corrigir não passa por cima deles.
 - A trava confere a validade digitada, não só a lida (segunda revisão da frente 0a, 04/12/2026). Com texto legível
-  no PDF (lido pelo pypdf, não pelo OCR), o tipo e as datas digitados têm de bater com o PDF: o tipo é o da assinatura
-  do texto ("O PDF é a CNDT, não a CND Federal") e a emissão e a validade aparecem no texto, em dd/mm/aaaa ou por
-  extenso; a da falência é a calculada (30 dias úteis). Vale para a correção e para a digitação, porque a trava não
-  pode depender da bandeira `corrigido`. PDF lido por OCR, ou sem texto, aceita o digitado, com a auditoria. Corrigir
-  sem mudar nada grava como leitura automática, sem auditoria. Corrigir o mesmo PDF já vigente para a empresa e o tipo
-  revoga a anterior na mesma transação (`certidao.marcar_estado`), porque não há tela de revogar e a vigente seria a
-  de maior validade; sem `corrigido`, o mesmo PDF de novo é recusado.
-- A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate) e a
+  no PDF (lido pelo pypdf, não pelo OCR), o tipo digitado tem de ser o da assinatura do texto ("O PDF é a CNDT, não a
+  CND Federal"), na correção e na digitação, porque a trava não pode depender da bandeira `corrigido`. A data só
+  precisa aparecer no texto quando o leitor a leu e a pessoa a trocou; a procura normaliza o texto (espaço em volta de
+  `/ . -`, ponto e hífen como separador, "º" ou "o" depois do dia, ano com dois dígitos, por extenso). Data que o leitor
+  não achou (o extrator quebrou "21/12/ 2026", formato que o regex não conhece) entra como digitada, com a auditoria,
+  como no OCR, senão a certidão legítima ficaria sem saída. A validade da falência é a calculada (30 dias úteis). PDF
+  lido por OCR, ou sem texto, aceita o digitado, com a auditoria. Com texto legível, o tipo que o leitor leu errado se
+  conserta no regex do leitor, não na tela.
+- Corrigir sem mudar nada grava como leitura automática, sem auditoria. Corrigir revoga, na mesma transação e antes da
+  conferência de repetida (`certidao.marcar_estado`), as linhas vigentes do mesmo PDF em qualquer empresa e tipo (o PDF
+  sem texto digitado no tipo errado, a natureza ou o número trocados), porque não há tela de revogar e a vigente seria
+  a de maior validade; os ids revogados vão no lido da auditoria. A correção que não muda nada na linha vigente
+  continua repetida (409). Sem `corrigido`, o mesmo PDF de novo é recusado e a janela oferece Corrigir, também na ficha
+  digitada.
+- A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate e não há o cabeçalho da folha com a
+  competência: a folha cita a prefeitura nas retenções) e a
   empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
   nenhuma segue com a escolha da pessoa. A escolha que troca a empresa lida fica na auditoria
   (`regularidade.correcao_manual`, com o lido e o gravado).
