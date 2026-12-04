@@ -62,8 +62,10 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
              "acao": "iniciar_medicao" | "enviar_planilha" | "registrar_boletim" | "gerar_espelho" | "enviar_espelho"
                      | "anexar_nota" | "enviar_nota" | None,
              "siga": None | {"sem_processo": True} | {"sem_processo": False, "processo_id", "setor", "link",
-                     "dias_sem_movimentacao", "sobrestado", "lido_em", "situacao_tempo"},   # so' na linha do orgao
+                     "dias_sem_movimentacao", "sobrestado", "lido_em", "situacao_tempo"},   # so' na linha do orgao,
+                                                                            # e so' para quem tem `ver_siga`
              "nota_enviada_em": "AAAA-MM-DD" | None,
+             "ultima_competencia": "AAAA-MM" | None,   # so' na nao iniciada: a da ultima medicao da obra
              "pedido_centavos", "aprovado_centavos", "aprovado_com_pedido_centavos", "pedido_do_aprovado_centavos",
              "abaixo_do_pedido_centavos", "acima_do_pedido_centavos"}
 
@@ -85,7 +87,7 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
   da linha): setor, link, dias uteis sem movimentacao (com o criterio do SIGA, nao o da lista), sobrestado e quando
   foi lido; sem processo vivo, `sem_processo`. A LINHA DO FATURAMENTO parada ha' `DIAS_ANEXAR_NOTA` dias uteis ou mais
   ganha o ato "anexar_nota" (antes disso, nenhum: a vez e' do faturamento).
-- A MEDICAO COM BAIXA (`com_baixa`) nao entra na lista nem nas concluidas.
+- A MEDICAO COM BAIXA (`com_baixa`) nao entra na lista nem nas concluidas; na linha com o reajuste, sai so' ela.
 """
 import datetime
 
@@ -298,13 +300,26 @@ DIAS_ALERTA_NA_LISTA, DIAS_RUIM_NA_LISTA = 10, 20
 DIAS_ANEXAR_NOTA = 7
 
 
+COLUNA_BAIXA = "baixa_em"      # a coluna da baixa em `medicoes` (com `baixa_por` e `baixa_motivo`), da frente 1b
+
+
 def com_baixa(conn) -> set[int]:
     """As medicoes com baixa (a "Dar baixa" da pagina da medicao, so' da administracao: colunas `baixa_*` em
-    `medicoes`). Elas saem da Fila, do Mes e dos 12 meses. Enquanto a migracao das colunas nao chega, nenhuma."""
+    `medicoes`). REGRA UNICA das tres vistas (Fila, Mes e 12 meses): a medicao com baixa nao aparece, mas conta como
+    existente na competencia dela, entao a obra nao ganha o "Iniciar medicao" por causa dela; na linha de medicao e
+    reajuste, sai so' a baixada. Enquanto a migracao das colunas nao chega, nenhuma."""
     colunas = {r[1] for r in conn.execute("PRAGMA table_info(medicoes)")}
-    if "baixa_em" not in colunas:
+    if COLUNA_BAIXA not in colunas:
         return set()
-    return {r[0] for r in conn.execute("SELECT id FROM medicoes WHERE baixa_em IS NOT NULL")}
+    return {r[0] for r in conn.execute(f"SELECT id FROM medicoes WHERE {COLUNA_BAIXA} IS NOT NULL")}
+
+
+def ultimas_competencias(conn, antes: str) -> dict[int, str]:
+    """{obra: a competencia da ultima medicao (execucao ou projeto, enviada) antes de `antes`}: o "última em" da obra
+    nao iniciada na Fila e no Mes. A obra sem nenhuma fica de fora ("sem medições")."""
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT contrato_id, MAX(competencia) FROM medicoes WHERE tipo IN ('execucao','projeto') "
+        "AND estado NOT IN ('prevista','cancelada','desistida') AND competencia<? GROUP BY contrato_id", (antes,))}
 
 
 def acao_na_lista(passo: int, estado: str, dias: int | None) -> str | None:
@@ -360,9 +375,10 @@ def _na_fila(linha: dict) -> tuple:
             medicoes._chave_nome(linha["obra"]), linha["contrato_id"], linha["medicao_id"] or 0)
 
 
-def lista(conn, hoje: datetime.date | None = None) -> dict:
+def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dict:
     """A resposta da tela Medicoes na identidade TA (issue #925): toda medicao em aberto, agrupada por quem age, e as
-    concluidas no mes. O contrato e as regras estao no cabecalho."""
+    concluidas no mes. O contrato e as regras estao no cabecalho. Sem `com_siga` (o perfil sem `ver_siga`, a regra
+    unica do SIGA, #829), a linha do orgao sai com `siga` nulo, sem ler o SIGA."""
     hoje = hoje or tempo.hoje_local()
     em_trabalho = diretoria._mes(hoje, -1)
     base = medicoes.resumo(conn, hoje, em_trabalho, com_siga=False)      # a lista nao mostra o SIGA
@@ -397,23 +413,27 @@ def lista(conn, hoje: datetime.date | None = None) -> dict:
                 "parada": {"dias_uteis": parada["dias_uteis"], "desde": parada["desde"],
                            "tom": tom_na_lista(parada["dias_uteis"])} if parada else None,
                 "acao": acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None) if aberta else None,
-                "nota_enviada_em": max(dias).isoformat() if dias else None, **_comparar(ms)}
+                "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []
     for x in medicoes.linhas_em_andamento(conn, hoje, obras):
         n = x["passo"]["numero"]
         if not x["competencia"] or x["competencia"][:4] < diretoria.ANO_INICIAL or n >= PASSO_PAGAMENTO:
             continue
-        if baixadas.intersection(x["medicao_ids"]):
+        ms = [de[i] for i in x["medicao_ids"] if i not in baixadas]     # sai so' a baixada; a linha, se nao sobrar nada
+        if not ms:
             continue
-        ms = [de[i] for i in x["medicao_ids"]]
+        x = {**x, "medicao_ids": [m["id"] for m in ms]}
         abertas.append(linha(ms, n, _parada_da_linha(x, ms, hoje, prazos)))
     # a linha do orgao leva o processo do SIGA (setor, dias sem movimentacao, sobrestado, lido em) ou `sem_processo`
     do_orgao = [x for x in abertas if x["com_quem"] == "orgao"]
-    posicoes = siga.posicao_das_medicoes(conn, [i for x in do_orgao for i in x["medicao_ids"]], hoje) if do_orgao else {}
+    posicoes = (siga.posicao_das_medicoes(conn, [i for x in do_orgao for i in x["medicao_ids"]], hoje)
+                if do_orgao and com_siga else {})
     for x in abertas:
-        x["siga"] = siga_da_linha(posicoes, x["medicao_ids"]) if x["com_quem"] == "orgao" else None
-    # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar
+        x["siga"] = siga_da_linha(posicoes, x["medicao_ids"]) if x["com_quem"] == "orgao" and com_siga else None
+    # a obra ativa sem medicao na competencia em trabalho: com a Lotufo, para iniciar (a medicao com baixa conta como
+    # existente: o `iniciar` do quadro nao a descarta)
+    ultimas = ultimas_competencias(conn, em_trabalho)
     for x in base["quadro"]:
         if not x["iniciar"]:
             continue
@@ -422,7 +442,8 @@ def lista(conn, hoje: datetime.date | None = None) -> dict:
         abertas.append({"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"],
                         "medicao_id": None, "medicao_ids": [], "medicao": None, "competencia": em_trabalho,
                         "com_quem": "lotufo", "passo": do_passo, "passos": barra, "parada": None,
-                        "acao": "iniciar_medicao", "nota_enviada_em": None, "siga": None, **_comparar([])})
+                        "acao": "iniciar_medicao", "nota_enviada_em": None, "siga": None,
+                        "ultima_competencia": ultimas.get(x["contrato_id"]), **_comparar([])})
     grupos = [{"com_quem": quem, "linhas": sorted((x for x in abertas if x["com_quem"] == quem), key=_na_fila)}
               for quem in COM_QUEM]
 

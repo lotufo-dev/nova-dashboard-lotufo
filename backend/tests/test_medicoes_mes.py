@@ -6,8 +6,8 @@ import datetime
 
 import pytest
 
-from app import db, medicoes_mes
-from tests.test_fila_medicoes import HOJE, MES, _medicao, _obra, cenario, conn  # noqa: F401  (fixtures)
+from app import db, fila_medicoes, medicoes_mes
+from tests.test_fila_medicoes import HOJE, MES, _da_lista, _medicao, _obra, cenario, conn  # noqa: F401  (fixtures)
 
 
 def _linhas(r):
@@ -95,16 +95,71 @@ def test_competencia_anterior_e_futura(conn, cenario):
         medicoes_mes.mes(conn, HOJE, "2026-11")
 
 
-def test_medicao_com_baixa_sai_do_mes_e_dos_12_meses(conn, cenario):
+def test_baixa_tem_a_mesma_regra_nas_tres_vistas(conn, cenario):
+    """A medicao com baixa nao aparece na Fila, no Mes nem nos 12 meses, mas conta como existente na competencia: a obra
+    que so' tinha ela nao ganha o "Iniciar medição" (antes, o Mes oferecia e a Fila nao). Na linha de medicao e
+    reajuste, sai so' a baixada; o reajuste sem baixa fica, com o nome e os valores dele."""
     ids = cenario
-    conn.execute("ALTER TABLE medicoes ADD COLUMN baixa_em TEXT")
-    conn.execute("UPDATE medicoes SET baixa_em='2026-11-17 10:00:00' WHERE id=?", (ids["c3"],))
+    conn.execute(f"ALTER TABLE medicoes ADD COLUMN {fila_medicoes.COLUNA_BAIXA} TEXT")
+    conn.execute(f"UPDATE medicoes SET {fila_medicoes.COLUNA_BAIXA}='2026-11-17 10:00:00' WHERE id IN (?, ?)",
+                 (ids["c3"], ids["a5"]))
     conn.commit()
-    linhas = _linhas(medicoes_mes.mes(conn, HOJE))
-    assert ids["c3"] not in linhas and f"obra:{ids['c']}" in linhas      # a obra fica, sem a medicao
+    fila, mes = _da_lista(fila_medicoes.lista(conn, HOJE)), _linhas(medicoes_mes.mes(conn, HOJE))
+    for vista in (fila, mes):
+        assert ids["c3"] not in vista and f"obra:{ids['c']}" not in vista      # nem a medicao, nem o "Iniciar"
+        assert ids["a5"] not in vista
+        r = vista[ids["a5r"]]                                                   # o reajuste sem baixa fica
+        assert (r["medicao"], r["medicao_ids"], r["pedido_centavos"], r["aprovado_centavos"]) == (
+            "Reajuste da 5ª medição", [ids["a5r"]], 3001, 3001)
     m = medicoes_mes.doze_meses(conn, HOJE)
     c = next(o for g in m["grupos"] for o in g["obras"] if o["contrato_id"] == ids["c"])
-    assert c["celulas"][-1]["nao_iniciada"] is True
+    assert c["celulas"][-1] == {"sem_medicao": True}                            # nao vira "A enviar"
+    a = next(o for g in m["grupos"] for o in g["obras"] if o["contrato_id"] == ids["a"])
+    assert a["celulas"][-1]["medicao_id"] == ids["a5r"]
+
+
+def test_obra_nao_iniciada_traz_a_ultima_competencia_na_fila_e_no_mes(conn, cenario):
+    ids = cenario
+    fila, mes = _da_lista(fila_medicoes.lista(conn, HOJE)), _linhas(medicoes_mes.mes(conn, HOJE))
+    for vista in (fila, mes):
+        assert vista[f"obra:{ids['x']}"]["ultima_competencia"] == "2024-12"
+        assert vista[f"obra:{ids['d']}"]["ultima_competencia"] is None          # "sem medições"
+    assert fila[ids["c3"]]["ultima_competencia"] is None                        # so' na nao iniciada
+
+
+def test_linha_do_mes_diz_se_o_contrato_esta_ativo(conn, cenario):
+    """A janela "Nova medição" lista as obras do Mes so' com o contrato ativo; a encerrada com medicao na competencia
+    (a Obra Hist, em abril) aparece no Mes com `ativa` falso."""
+    assert all(x["ativa"] for x in _linhas(medicoes_mes.mes(conn, HOJE)).values())
+    abril = {x["obra"]: x["ativa"] for g in medicoes_mes.mes(conn, HOJE, "2026-04")["grupos"] for x in g["linhas"]}
+    assert abril["Obra Hist"] is False and abril["Obra D"] is True       # a D, nao iniciada em abril
+
+
+def test_sem_ver_siga_a_fila_e_o_mes_saem_sem_o_siga(conn, cenario, monkeypatch):
+    """O SIGA da linha do orgao segue a regra unica de quem le o SIGA (#829): sem `com_siga`, nulo e sem ler o SIGA."""
+    ids = cenario
+    pedidas = []
+    monkeypatch.setattr(fila_medicoes.siga, "posicao_das_medicoes", lambda c, mids, hoje: pedidas.append(mids) or {})
+    fila = _da_lista(fila_medicoes.lista(conn, HOJE, com_siga=False))
+    mes = _linhas(medicoes_mes.mes(conn, HOJE, com_siga=False))
+    assert fila[ids["c3"]]["com_quem"] == mes[ids["c3"]]["com_quem"] == "orgao"
+    assert fila[ids["c3"]]["siga"] is None and mes[ids["c3"]]["siga"] is None and pedidas == []
+    assert _da_lista(fila_medicoes.lista(conn, HOJE))[ids["c3"]]["siga"] == {"sem_processo": True}
+    assert _linhas(medicoes_mes.mes(conn, HOJE))[ids["c3"]]["siga"] == {"sem_processo": True}
+
+
+def test_rotas_da_fila_e_do_mes_cortam_o_siga_de_quem_nao_tem_ver_siga(client_admin, monkeypatch):
+    from app import api_inicio, permissoes
+    pedidos = []
+    monkeypatch.setattr(api_inicio.fila_medicoes, "lista", lambda conn, com_siga: pedidos.append(("lista", com_siga)) or {})
+    monkeypatch.setattr(api_inicio.medicoes_mes, "mes",
+                        lambda conn, competencia, com_siga: pedidos.append(("mes", com_siga)) or {})
+    assert client_admin.get("/api/medicoes/lista").status_code == 200
+    assert client_admin.get("/api/medicoes/mes").status_code == 200
+    monkeypatch.setitem(permissoes.PERFIS, "admin", permissoes.PERFIS["admin"] - {permissoes.VER_SIGA})
+    assert client_admin.get("/api/medicoes/lista").status_code == 200
+    assert client_admin.get("/api/medicoes/mes").status_code == 200
+    assert pedidos == [("lista", True), ("mes", True), ("lista", False), ("mes", False)]
 
 
 def test_doze_meses_sem_atraso_com_o_inicio_do_contrato(conn, cenario):

@@ -72,31 +72,32 @@ def fila(mes: str | None = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
 
 
 @router.get("/api/medicoes/lista")
-def lista(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+def lista(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     """Tela Medicoes na identidade TA (issue #925): toda medicao em aberto, de qualquer competencia, agrupada por quem
     age, e as concluidas no mes (`fila_medicoes.lista`, que guarda o contrato da resposta). So' leitura, igual para todo
-    perfil que ve os paineis. A rota `/api/medicoes/fila` continua para o quadro do mes e para a aba Medicoes da
-    pagina do contratante."""
-    return fila_medicoes.lista(conn)
+    perfil que ve os paineis, menos o SIGA da linha do orgao, so' para quem tem `ver_siga` (#829). A rota
+    `/api/medicoes/fila` continua para o quadro do mes e para a aba Medicoes da pagina do contratante."""
+    return fila_medicoes.lista(conn, com_siga=tem(usuario["perfil"], VER_SIGA))
 
 
 COMPETENCIA = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 
 
-def _mes(conn, competencia: str | None) -> dict:
+def _mes(conn, competencia: str | None, com_siga: bool = False) -> dict:
     try:
-        return medicoes_mes.mes(conn, competencia=competencia)
+        return medicoes_mes.mes(conn, competencia=competencia, com_siga=com_siga)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
 
 @router.get("/api/medicoes/mes")
 def mes(competencia: str | None = Query(None, pattern=COMPETENCIA),
-        _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+        usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     """A vista Mes da lista de Medicoes (issue #925): cada obra ativa na competencia, etapa por etapa, no valor cheio
     (`medicoes_mes.mes`, que guarda o contrato da resposta). Tambem a situacao de cada obra na competencia em trabalho
-    para a janela "Nova medição". So' leitura, igual para todo perfil que ve os paineis."""
-    return _mes(conn, competencia)
+    para a janela "Nova medição". So' leitura, igual para todo perfil que ve os paineis, menos o SIGA da linha do
+    orgao, so' para quem tem `ver_siga` (#829)."""
+    return _mes(conn, competencia, com_siga=tem(usuario["perfil"], VER_SIGA))
 
 
 @router.get("/api/medicoes/mes.csv")

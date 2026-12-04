@@ -14,11 +14,12 @@ resposta e' o contrato entre o servidor e a tela:
     faixa = {"etapas": [{"etapa", "linhas": n, "obras": n, "valor_centavos"}], "total_centavos", "obras": n,
              "obras_enviaram": n}
     linha = {"contrato_id", "obra", "obra_numero", "contratante", "encerrando": bool, "inicio": "AAAA-MM" | None,
+             "ativa": bool,                                   # o contrato ativo: a janela "Nova medição" lista so' estas
              "medicao_id", "medicao_ids", "numero", "medicao": "12ª medição" | None, "nao_iniciada": bool,
              "ultima_competencia": "AAAA-MM" | None,          # so' na nao iniciada: a da ultima medicao da obra
              "etapa": uma de ETAPAS, "etapas": {coluna: {"situacao", "data"}},   # so' as colunas que a obra tem
              "passo": {"numero", "nome"} | None, "com_quem", "acao", "parada": {"dias_uteis", "desde", "tom"} | None,
-             "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao"} | None, "siga",
+             "boletim_em", "protocolo": {"desde", "em_aberto_dias", "revisao"} | None, "siga",   # nulo sem `ver_siga`
              "valor_centavos", "pedido_centavos", "aprovado_centavos", <comparaveis de fila_medicoes._comparar>}
 
 - AS ETAPAS sao as do glossario, com "A enviar" antes do ciclo: a obra ativa sem medicao na competencia (a nao
@@ -38,7 +39,8 @@ resposta e' o contrato entre o servidor e a tela:
 - QUEM ENTRA: as obras com medicao na competencia (ativas ou nao) e a obra ativa, com fluxo de medicao, sem medicao
   nela e ja' em contrato (o inicio da execucao, senao o da vigencia, ate' a competencia), que e' a nao iniciada (com o
   ato "iniciar_medicao"). A obra com o contrato em ENCERRAMENTO sem medicao na competencia nao entra: vai para
-  `encerramento` (a nota da tela). A medicao com baixa (`fila_medicoes.com_baixa`) nao entra.
+  `encerramento` (a nota da tela). A medicao com baixa (`fila_medicoes.com_baixa`) nao entra, mas conta como
+  existente: a obra que so' tem ela na competencia nao vira nao iniciada (nem A enviar nos 12 meses).
 - `primeira` e' a competencia mais antiga que as setas alcancam: a da primeira medicao, nunca antes de
   `diretoria.ANO_INICIAL` (o que as telas da diretoria mostram).
 
@@ -92,12 +94,16 @@ class _Contexto:
         self.inicio = _inicio_dos_contratos(conn)
         self.sem_fluxo = medicoes.sem_fluxo(conn)
 
-    def medicoes_de(self, competencias) -> list[dict]:
+    def medicoes_de(self, competencias) -> tuple[list[dict], set[int]]:
+        """As medicoes das competencias, sem as com baixa, e as obras que tem medicao com baixa nelas: a baixada nao
+        aparece, mas conta como existente (a obra nao vira nao iniciada por causa dela; `fila_medicoes.com_baixa`)."""
         competencias = list(competencias)
         marcas = ",".join("?" * len(competencias))
-        return [m for m in (dict(r) for r in self.conn.execute(
+        todas = [m for m in (dict(r) for r in self.conn.execute(
             resumo_medicoes._sql_das_partes() + f"AND m.competencia IN ({marcas})", (*_FORA, *competencias)))
-                if m["id"] not in self.baixadas and _etapa(m["estado"]) is not None]
+                 if _etapa(m["estado"]) is not None]
+        return ([m for m in todas if m["id"] not in self.baixadas],
+                {m["contrato_id"] for m in todas if m["id"] in self.baixadas})
 
     def passo(self, m: dict) -> int:
         return medicoes.passo_do_estado(m["estado"], self.passos_de(m))
@@ -144,7 +150,8 @@ def _juntar(ms: list[dict], partes: dict[int, dict], paradas: dict[int, dict]) -
     return linhas
 
 
-def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: dict[int, dict]) -> dict:
+def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: dict[int, dict] | None) -> dict:
+    """Uma linha do Mes; `posicoes` nulo (o perfil sem `ver_siga`) deixa o `siga` da linha do orgao nulo."""
     o = ctx.obras.get(ms[0]["contrato_id"], {})
     etapa = partes[ms[0]["id"]]["etapa"]
     # as colunas: as da obra, com a data mais recente das medicoes da linha (a ultima a chegar na etapa)
@@ -173,6 +180,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
     valores = [v for v in valores if v is not None]
     return {"contrato_id": ms[0]["contrato_id"], **nome_obra.repassar(o), "contratante": o.get("contratante"),
             "encerrando": bool(o.get("encerramento_iniciado_em")), "inicio": ctx.inicio.get(ms[0]["contrato_id"]),
+            "ativa": o.get("estado") == "ativo",
             "medicao_id": ms[0]["id"], "medicao_ids": [x["id"] for x in ms], "numero": ms[0]["numero"],
             "medicao": _nome_da_linha(ms), "nao_iniciada": False, "ultima_competencia": None,
             "etapa": etapa, "etapas": etapas,
@@ -181,7 +189,8 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
             "parada": {"dias_uteis": dias, "desde": parada["desde"], "tom": fila_medicoes.tom_na_lista(dias)}
             if parada and etapa not in ("protocolado", "recebido") else None,
             "boletim_em": etapas.get("boletim", {}).get("data"), "protocolo": protocolo,
-            "siga": fila_medicoes.siga_da_linha(posicoes, [x["id"] for x in ms]) if com_quem == "orgao" else None,
+            "siga": fila_medicoes.siga_da_linha(posicoes, [x["id"] for x in ms])
+            if com_quem == "orgao" and posicoes is not None else None,
             "valor_centavos": sum(valores) if valores else None, "_ms": ms, **fila_medicoes._comparar(ms)}
 
 
@@ -189,15 +198,16 @@ def _nao_iniciada(ctx: _Contexto, o: dict, competencia: str, ultima: str | None)
     tem = ctx.passos_de({"contrato_id": o["id"], "tipo": "execucao", "estado": "prevista", "planilha_enviada_em": None})
     etapas = {e: {"situacao": "futuro", "data": None} for e in resumo_medicoes.etapas_do_fluxo(tem)}
     return {"contrato_id": o["id"], **nome_obra.repassar(o), "contratante": o["contratante"], "encerrando": False,
-            "inicio": ctx.inicio.get(o["id"]), "medicao_id": None, "medicao_ids": [], "numero": None, "medicao": None,
+            "inicio": ctx.inicio.get(o["id"]), "ativa": True, "medicao_id": None, "medicao_ids": [], "numero": None, "medicao": None,
             "nao_iniciada": True, "ultima_competencia": ultima, "etapa": "a_enviar", "etapas": etapas,
             "passo": None, "com_quem": "lotufo", "acao": "iniciar_medicao", "parada": None, "boletim_em": None,
             "protocolo": None, "siga": None, "valor_centavos": None, "_ms": [], **fila_medicoes._comparar([])}
 
 
-def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = True) -> tuple[list[dict], list[dict]]:
+def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = True,
+                           com_siga: bool = True) -> tuple[list[dict], list[dict]]:
     """As linhas da competencia (com as nao iniciadas) e as obras em encerramento que ficam fora dela."""
-    ms = ctx.medicoes_de([competencia])
+    ms, com_baixa = ctx.medicoes_de([competencia])
     partes = {m["id"]: {**resumo_medicoes._medicao(ctx.conn, m, ctx.passos_de), "etapa": _etapa(m["estado"])}
               for m in ms} if com_datas else {m["id"]: {"etapa": _etapa(m["estado"]), "etapas": []} for m in ms}
     por_obra: dict[int, list[dict]] = {}
@@ -206,17 +216,13 @@ def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = T
     # a linha do orgao leva o SIGA (uma leitura so', das medicoes no passo do orgao)
     do_orgao = [m["id"] for m in ms if fila_medicoes.PASSO_PLANILHA <= ctx.passo(m) < fila_medicoes.PASSO_PAGAMENTO
                 and fila_medicoes.com_quem(ctx.passo(m), m["estado"]) == "orgao"]
-    posicoes = siga.posicao_das_medicoes(ctx.conn, do_orgao, ctx.hoje) if do_orgao and com_datas else {}
-    linhas = [_linha(ctx, juntas, partes, posicoes)
+    posicoes = siga.posicao_das_medicoes(ctx.conn, do_orgao, ctx.hoje) if do_orgao and com_datas and com_siga else {}
+    linhas = [_linha(ctx, juntas, partes, posicoes if com_siga else None)
               for cid in por_obra for juntas in _juntar(por_obra[cid], partes, ctx.paradas)]
-    ultima = {}
-    for r in ctx.conn.execute("SELECT contrato_id, MAX(competencia) FROM medicoes WHERE tipo IN ('execucao','projeto') "
-                              "AND estado NOT IN ('prevista','cancelada','desistida') AND competencia<? "
-                              "GROUP BY contrato_id", (competencia,)):
-        ultima[r[0]] = r[1]
+    ultima = fila_medicoes.ultimas_competencias(ctx.conn, competencia)
     encerramento = []
     for o in sorted(ctx.obras.values(), key=lambda o: (medicoes._chave_nome(o["obra"]), o["id"])):
-        if o["id"] in por_obra:
+        if o["id"] in por_obra or o["id"] in com_baixa:
             continue
         if ctx.entra_como_nao_iniciada(o, competencia):
             linhas.append(_nao_iniciada(ctx, o, competencia, ultima.get(o["id"])))
@@ -248,16 +254,17 @@ def _primeira(conn) -> str:
     return max(menor or piso, piso)
 
 
-def mes(conn, hoje: datetime.date | None = None, competencia: str | None = None) -> dict:
+def mes(conn, hoje: datetime.date | None = None, competencia: str | None = None, com_siga: bool = True) -> dict:
     """A vista Mes da competencia (AAAA-MM; sem ela, a em trabalho: o mes anterior ao de hoje). A competencia depois da
-    em trabalho e' recusada (ValueError). Tudo de um retrato so' do banco (`db.leitura`)."""
+    em trabalho e' recusada (ValueError). Tudo de um retrato so' do banco (`db.leitura`). Sem `com_siga` (o perfil
+    sem `ver_siga`), a linha do orgao sai com `siga` nulo."""
     hoje = hoje or tempo.hoje_local()
     with db.leitura(conn):
         ctx = _Contexto(conn, hoje)
         competencia = competencia or ctx.em_trabalho
         if competencia > ctx.em_trabalho:
             raise ValueError("A competência ainda não começou a ser medida")
-        linhas, encerramento = _linhas_da_competencia(ctx, competencia)
+        linhas, encerramento = _linhas_da_competencia(ctx, competencia, com_siga=com_siga)
         rm = conn.execute("SELECT MAX(terminado_em) FROM rm_sincronizacoes WHERE estado='success'").fetchone()[0]
         primeira = _primeira(conn)
     por: dict[str, list[dict]] = {}
