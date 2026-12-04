@@ -16,7 +16,8 @@ Como a pergunta e' lida (sem acento e sem caixa: "Medição" = "medicao", "15ª"
   da frente); "nf", "nota" e "fiscal" somem da conta e as outras palavras filtram a obra ("MT-388 2260"). So' a nota
   ligada a uma medicao (alocacao viva) entra, uma linha por nota, com a medicao e a obra dela.
 - Entidades (a Lotufo, consorcios e consorciadas ativos): cada palavra aparece no nome ou no nome curto; a pergunta
-  que e' so' digitos e pontuacao de CNPJ, com ao menos `MIN_DIGITOS_CNPJ` digitos, acha pelo pedaco do CNPJ.
+  que e' so' digitos e pontuacao de CNPJ, com ao menos `MIN_DIGITOS_CNPJ` digitos, acha pelo pedaco do CNPJ (o numero
+  curto sem pontuacao, so' pelo comeco do CNPJ: `_entidades`).
 Cada grupo devolve no maximo LIMITE itens e o total que casou. Nada de valor em reais sai daqui.
 
 A medicao que nao anda (prevista, cancelada ou desistida) continua no resultado (a pagina dela abre, e quem procura
@@ -33,6 +34,7 @@ from app.permissoes import VER_SIGA, tem
 LIMITE = 8
 MAX_PERGUNTA = 100
 MIN_DIGITOS_CNPJ = 4
+DIGITOS_CNPJ_EM_QUALQUER_PONTO = 8     # a raiz inteira do CNPJ: daqui para cima o pedaco casa em qualquer ponto
 # os estados em que a medicao nao anda: saem escritos na linha do resultado
 ESTADOS_MARCADOS = ("prevista", "cancelada", "desistida")
 
@@ -173,6 +175,12 @@ def buscar(conn: sqlite3.Connection, pergunta: str, perfil: str) -> dict:
 
 
 _NUMERO_DA_NOTA = re.compile(r"^(?:n[o.]?)?(\d{1,12})$")       # "2260", "000002260", "n2260", "no2260" (o "nº" aberto)
+# As coligadas que tem nota, so' pelo indice (coligada, numero_int): a menor, depois a menor acima dela, e assim por
+# diante, um passo por coligada, sem ler as notas
+_COLIGADAS_COM_NOTA = (
+    "WITH RECURSIVE c(coligada) AS (SELECT MIN(coligada) FROM notas_fiscais UNION ALL "
+    "SELECT (SELECT MIN(coligada) FROM notas_fiscais WHERE coligada > c.coligada) FROM c WHERE c.coligada IS NOT NULL) "
+    "SELECT coligada FROM c WHERE coligada IS NOT NULL")
 _PALAVRAS_DE_NOTA = {"nf", "nfs", "nfse", "nfs-e", "nota", "notas", "fiscal", "fiscais", "n", "no", "n.", "numero"}
 
 
@@ -187,13 +195,19 @@ def _notas(conn: sqlite3.Connection, palavras: list[str], obras: dict[int, dict]
     if numero is None:
         return {"itens": [], "total": 0}
     da_obra = [p for i, p in enumerate(palavras) if i != i_numero and p not in _PALAVRAS_DE_NOTA]
+    # O numero da nota so' e' unico dentro da coligada do RM (a Lotufo e cada consorcio), e o indice e' (coligada,
+    # numero_int): a busca procura o numero em cada coligada que tem nota, pelo indice, em vez de ler a tabela inteira.
+    coligadas = [r[0] for r in conn.execute(_COLIGADAS_COM_NOTA)]
+    if not coligadas:
+        return {"itens": [], "total": 0}
     vistas: set[int] = set()
     casadas = []
     for r in conn.execute(
             "SELECT n.id, n.numero, n.numero_int, n.emissao, a.medicao_id, m.contrato_id, m.numero AS m_numero, "
             "m.tipo AS m_tipo FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL "
-            "JOIN medicoes m ON m.id=a.medicao_id WHERE n.numero_int=? "
-            "ORDER BY n.emissao IS NULL, n.emissao DESC, n.id DESC, m.tipo='reajuste', a.id", (numero,)):
+            f"JOIN medicoes m ON m.id=a.medicao_id WHERE n.coligada IN ({','.join('?' * len(coligadas))}) "
+            "AND n.numero_int=? ORDER BY n.emissao IS NULL, n.emissao DESC, n.id DESC, m.tipo='reajuste', a.id",
+            (*coligadas, numero)):
         obra = obras.get(r["contrato_id"])
         if r["id"] in vistas or obra is None or not _todas(da_obra, obra["_alvo"]):
             continue
@@ -211,12 +225,22 @@ def _cnpj(c: str) -> str:
 
 def _entidades(conn: sqlite3.Connection, pergunta: str, palavras: list[str]) -> dict:
     """As entidades ativas pelo nome (palavras soltas, como as obras) ou pelo pedaco do CNPJ (a pergunta so' de
-    digitos e da pontuacao do CNPJ, com ao menos `MIN_DIGITOS_CNPJ` digitos)."""
+    digitos e da pontuacao do CNPJ, com ao menos `MIN_DIGITOS_CNPJ` digitos).
+
+    Sem ruido (acabamento da moldura, 04/12/2026): o numero curto e sem pontuacao ("2025", "2322") e' tambem ano, nota,
+    medicao e contrato, e casava com qualquer CNPJ que o tivesse no meio. Ele casa so' com o comeco do CNPJ (a raiz,
+    como se digita um CNPJ); em qualquer ponto do CNPJ so' com a pontuacao dele ("0001-61", "444.777") ou com
+    `DIGITOS_CNPJ_EM_QUALQUER_PONTO` digitos ou mais, que ja' nao sao outro numero."""
     digitos = re.sub(r"[\s./-]", "", pergunta)
     pelo_cnpj = digitos.isdigit() and len(digitos) >= MIN_DIGITOS_CNPJ
+    em_qualquer_ponto = bool(re.search(r"[./-]", pergunta)) or len(digitos) >= DIGITOS_CNPJ_EM_QUALQUER_PONTO
+
+    def casa_cnpj(cnpj: str) -> bool:
+        return digitos in cnpj if em_qualquer_ponto else cnpj.startswith(digitos)
+
     casadas = []
     for e in conn.execute("SELECT id, nome, nome_curto, cnpj, papel FROM entidades WHERE ativo=1 ORDER BY nome, id"):
-        if digitos in e["cnpj"] if pelo_cnpj else _todas(palavras, normalizar(f"{e['nome']} {e['nome_curto'] or ''}")):
+        if casa_cnpj(e["cnpj"]) if pelo_cnpj else _todas(palavras, normalizar(f"{e['nome']} {e['nome_curto'] or ''}")):
             casadas.append({"id": e["id"], "nome": e["nome"], "cnpj": _cnpj(e["cnpj"]), "papel": e["papel"]})
     return {"itens": casadas[:LIMITE], "total": len(casadas)}
 

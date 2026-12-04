@@ -197,12 +197,12 @@ def test_ler_pergunta():
 # --- notas e entidades (03/12/2026) ---------------------------------------------------------------------------
 # Numero de nota, CNPJ e razao social inventados (CNPJ sintetico com DV valido); os valores, idem.
 
-def _nota(numero_texto, medicao_id=None, emissao="2026-10-20", desfeita=False):
+def _nota(numero_texto, medicao_id=None, emissao="2026-10-20", desfeita=False, coligada=1):
     conn = db.get_conn()
     with db.mutacao(conn):
         nid = conn.execute("INSERT INTO notas_fiscais (coligada, numero, numero_int, emissao, valor_centavos, situacao, "
-                           "origem) VALUES (1, ?, ?, ?, 123456, 'ativa', 'pdf')",
-                           (numero_texto, int(numero_texto), emissao)).lastrowid
+                           "origem) VALUES (?, ?, ?, ?, 123456, 'ativa', 'pdf')",
+                           (coligada, numero_texto, int(numero_texto), emissao)).lastrowid
         if medicao_id is not None:
             conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, desfeita_em) "
                          "VALUES (?, ?, 123456, 'manual', ?)", (medicao_id, nid, "2026-10-21 10:00:00" if desfeita else None))
@@ -258,6 +258,34 @@ def test_nota_sem_valor_em_reais_e_para_todo_perfil(client, cenario):
     assert "centavos" not in str(corpo) and "valor" not in str(corpo) and "123456" not in str(corpo)
 
 
+def test_nota_de_qualquer_coligada_pelo_indice(client, cenario):
+    """O numero repete entre coligadas do RM (a Lotufo e o consorcio): as duas notas saem. E a consulta vai pelo indice
+    (coligada, numero_int), sem ler a tabela das notas inteira (acabamento da moldura, 04/12/2026)."""
+    _entrar(client, "engenharia")
+    da_lotufo = _nota("6100", cenario["m15"], emissao="2026-10-20")
+    do_consorcio = _nota("6100", cenario["c15"], emissao="2026-10-22", coligada=7)
+    _nota("6101", cenario["m15"], coligada=9)                   # outra coligada, outro numero: fora
+    notas = _q(client, "6100")["notas"]
+    assert [n["id"] for n in notas["itens"]] == [do_consorcio, da_lotufo] and notas["total"] == 2
+
+    conn = db.get_conn()
+    consultas: list[str] = []
+    conn.set_trace_callback(consultas.append)
+    try:
+        busca._notas(conn, ["6100"], {o["id"]: o for o in busca._obras(conn)})
+        sql = next(s for s in consultas if "FROM notas_fiscais n" in s)
+        conn.set_trace_callback(None)
+        plano = " ".join(r["detail"] for r in conn.execute("EXPLAIN QUERY PLAN " + sql))
+    finally:
+        conn.close()
+    assert "idx_nf_coligada_numero" in plano and "SCAN n " not in f"{plano} ", plano
+
+
+def test_nota_sem_nenhuma_nota_no_banco(client, cenario):
+    _entrar(client, "engenharia")
+    assert _q(client, "6100")["notas"] == {"itens": [], "total": 0}
+
+
 def test_limite_das_notas_com_o_total(client, cenario):
     _entrar(client, "admin")
     for _ in range(busca.LIMITE + 2):
@@ -271,11 +299,24 @@ def test_entidade_pelo_nome_e_pelo_cnpj(client, cenario):
     eid = _entidade("Consórcio Alfa Beta", "11444777000161", nome_curto="Alfa Beta")
     _entidade("Construtora Gama Ltda", "12345678000195", papel="consorciada", ativo=0)     # inativa: fora
     item = {"id": eid, "nome": "Consórcio Alfa Beta", "cnpj": "11.444.777/0001-61", "papel": "consorcio"}
-    for q in ("consorcio alfa", "ALFA", "beta consórcio", "11444777000161", "11.444.777/0001-61", "4447", "0001-61"):
+    for q in ("consorcio alfa", "ALFA", "beta consórcio", "11444777000161", "11.444.777/0001-61", "1144", "11.44",
+              "0001-61", "444.777", "44777000"):
         assert _q(client, q)["entidades"] == {"itens": [item], "total": 1}, q
     assert _q(client, "gama")["entidades"]["total"] == 0
-    assert _q(client, "123")["entidades"]["total"] == 0          # CNPJ so' a partir de 4 digitos
+    assert _q(client, "114")["entidades"]["total"] == 0          # CNPJ so' a partir de 4 digitos
     assert _q(client, "12345678")["entidades"]["total"] == 0     # o da inativa
+
+
+def test_numero_curto_sem_pontuacao_so_pelo_comeco_do_cnpj(client, cenario):
+    """Sem ruido (acabamento da moldura, 04/12/2026): "3004" (nota, contrato), "0404" ou "0001" (a filial de quase todo
+    CNPJ) nao listam a entidade que tem o numero no meio do CNPJ; o comeco do CNPJ, a pontuacao ou a raiz inteira, sim.
+    CNPJ ficticio da lista de excecoes do vazamento (raiz 31.3xx)."""
+    _entrar(client, "engenharia")
+    eid = _entidade("Consórcio Rodovia Norte", "31300404000124")   # 31.300.404/0001-24: "3004" e "0404" no meio
+    for q in ("3004", "0404", "0001", "3004040"):
+        assert _q(client, q)["entidades"]["total"] == 0, q
+    for q in ("3130", "31.30", "31300404", "30040400", "300.404", "0404/0001", "0001-24"):
+        assert [e["id"] for e in _q(client, q)["entidades"]["itens"]] == [eid], q
 
 
 def test_entidade_para_todo_perfil(client, cenario):
