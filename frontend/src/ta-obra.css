@@ -11,72 +11,72 @@
 
 /* 2. Frase longa de atraso em selo ou prazo, numa célula ou linha estreita ("boletim além do prazo do órgão há 4 dias úteis"):
       quebra em vez de vazar (o kit fixa o selo e o prazo numa linha só). */
-.ob-selo--quebra { height: auto; white-space: normal; text-align: left; justify-content: flex-start; align-items: flex-start;
+.ta .ob-selo--quebra { height: auto; white-space: normal; text-align: left; justify-content: flex-start; align-items: flex-start;
   flex: 0 1 auto; min-width: 0; max-width: 100%; }
-.ob-selo--quebra .k-icone { margin-top: 2px; }
-.ob-quebra { white-space: normal; }
+.ta .ob-selo--quebra .k-icone { margin-top: 2px; }
+.ta .ob-quebra { white-space: normal; }
 
 /* 3. Tabela de Medições: o nome do passo quebra na coluna estreita e, abaixo de 768 px (blocos), o passo e a nota ocupam a
       largura do bloco. */
-.ob-med .k-passos-barra__nome { white-space: normal; }
+.ta .ob-med .k-passos-barra__nome { white-space: normal; }
 @media (max-width: 767px) {
-  .ob-med > tbody > .k-tabela__linha > .ob-c-largo { grid-column: 1 / -1; }
+  .ta .ob-med > tbody > .k-tabela__linha > .ob-c-largo { grid-column: 1 / -1; }
 }
 
 /* 4. "Responsável: órgão" no lugar do ato, com o link Abrir o processo embaixo (Medições em andamento). */
-.ob-espera { flex-direction: column; align-items: flex-end; gap: var(--k-espaco-1); }
+.ta .ob-espera { flex-direction: column; align-items: flex-end; gap: var(--k-espaco-1); }
 
 /* 5. Andamento na faixa do prazo: a barra com a marca do necessário fica curta, ao lado do rótulo. */
-.ob-andamento .k-progresso { width: auto; flex: 1 1 240px; max-width: 360px; }
+.ta .ob-andamento .k-progresso { width: auto; flex: 1 1 240px; max-width: 360px; }
 
 /* 6. Guia Hoje no último mês do gráfico: o rótulo vai para a esquerda da guia, para não sair do cartão. */
-.ob-hoje--fim .k-grafico__hoje-rotulo { left: auto; right: var(--k-espaco-1); }
+.ta .ob-hoje--fim .k-grafico__hoje-rotulo { left: auto; right: var(--k-espaco-1); }
 
 /* 7. Passo do ofício com anexo faltando: a bola em âmbar (o kit só tem o feito e o da vez). */
-.ob-passo--falta .k-passos-numerados__bola { border-color: var(--ta-ambar-500); background: var(--ta-ambar-50); color: var(--ta-ambar-700); }
+.ta .ob-passo--falta .k-passos-numerados__bola { border-color: var(--ta-ambar-500); background: var(--ta-ambar-50); color: var(--ta-ambar-700); }
 
 /* 8. Bloco que abre e fecha (Histórico do contrato, Ciclos anteriores): <details> com o resumo clicável. */
-.ob-recolhe { border-top: 1px solid var(--ta-cinza-100); padding-top: var(--k-espaco-3); }
-.ob-recolhe > summary { cursor: pointer; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-700); }
-.ob-recolhe[open] > summary { margin-bottom: var(--k-espaco-2); }
-.ob-recolhe ol { margin: 0; padding-left: var(--k-espaco-5); }
+.ta .ob-recolhe { border-top: 1px solid var(--ta-cinza-100); padding-top: var(--k-espaco-3); }
+.ta .ob-recolhe > summary { cursor: pointer; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; color: var(--ta-cinza-700); }
+.ta .ob-recolhe[open] > summary { margin-bottom: var(--k-espaco-2); }
+.ta .ob-recolhe ol { margin: 0; padding-left: var(--k-espaco-5); }
 
 /* 9. Cartão que o endereço pediu (#documentos, #instrumentos, #exigencias) e a folga das âncoras sob o topo preso. */
-.ob-realce { border-color: var(--ta-marca-claro); box-shadow: var(--k-anel-foco); }
-.ob-ancora { scroll-margin-top: 96px; }
+.ta .ob-realce { border-color: var(--ta-marca-claro); box-shadow: var(--k-anel-foco); }
+.ta .ob-ancora { scroll-margin-top: 96px; }
 
 /* 10. Tabela de Medições nas 8 colunas: a coluna do nome guarda 112 px (o k-tabela__principal pede 220 e faria a tabela rolar
        a 1440 px). */
 @media (min-width: 768px) {
-  .ob-med .ob-c-medicao { min-width: 112px; }
+  .ta .ob-med .ob-c-medicao { min-width: 112px; }
 }
 
 /* 11. Avisos na coluna estreita do lado: o ato desce para baixo da frase (o kit só faz isso abaixo de 640 px), para a frase
        não ficar espremida ao lado de "Continuar o pedido CT-002". */
-.ob-lista--ato-embaixo > .k-lista__item { flex-wrap: wrap; }
-.ob-lista--ato-embaixo .k-lista__acao { flex: 1 1 100%; justify-content: flex-start; margin-left: 0; }
+.ta .ob-lista--ato-embaixo > .k-lista__item { flex-wrap: wrap; }
+.ta .ob-lista--ato-embaixo .k-lista__acao { flex: 1 1 100%; justify-content: flex-start; margin-left: 0; }
 
 /* 12. Tabelas de comparar nas 8 colunas (competências do reajuste, com oito colunas, e a Tabela do Previsto × medido, com sete):
        recuo menor para a Situação caber inteira no cartão a 1440 px; a Situação não quebra. */
 @media (min-width: 1024px) {
-  .ob-reaj > * > tr > th, .ob-reaj > * > tr > td { padding-inline: var(--k-espaco-2); }
-  .ob-reaj > * > tr > :first-child { padding-left: var(--k-espaco-4); }
-  .ob-reaj > * > tr > :last-child { padding-right: var(--k-espaco-4); }
-  .ob-reaj .k-tabela__cabeca th { white-space: normal; }
-  .ob-reaj > tbody > tr > td:last-child { white-space: nowrap; }
-  .ob-reaj .ob-quebra { display: inline-block; max-width: 9em; text-align: right; }
+  .ta .ob-reaj > * > tr > th, .ta .ob-reaj > * > tr > td { padding-inline: var(--k-espaco-2); }
+  .ta .ob-reaj > * > tr > :first-child { padding-left: var(--k-espaco-4); }
+  .ta .ob-reaj > * > tr > :last-child { padding-right: var(--k-espaco-4); }
+  .ta .ob-reaj .k-tabela__cabeca th { white-space: normal; }
+  .ta .ob-reaj > tbody > tr > td:last-child { white-space: nowrap; }
+  .ta .ob-reaj .ob-quebra { display: inline-block; max-width: 9em; text-align: right; }
 }
 
 /* 13. Processos no SIGA no celular: o ícone de abrir no site fica à direita do título (o kit desce o ato abaixo de 640 px, e
        um ícone sozinho numa linha só gasta altura). */
 @media (max-width: 639px) {
-  .ob-lista--icone-fixo > .k-lista__item { flex-wrap: nowrap; align-items: flex-start; }
-  .ob-lista--icone-fixo .k-lista__acao { flex: none; margin-left: auto; }
+  .ta .ob-lista--icone-fixo > .k-lista__item { flex-wrap: nowrap; align-items: flex-start; }
+  .ta .ob-lista--icone-fixo .k-lista__acao { flex: none; margin-left: auto; }
 }
 
 /* 14. Janela do anexo: o arquivo lido abre embaixo os dados (pares) ou os campos da correção manual, como em Documentos
        (doc-ficha em prototipos/documentos/final-kit/docs.css). */
-.ob-ficha { align-items: flex-start; flex-wrap: wrap; }
-.ob-ficha--acao { border-color: var(--ta-marca-claro); }
-.ob-ficha__corpo { display: grid; gap: var(--k-espaco-3); flex: 1 1 100%; min-width: 0; padding-top: var(--k-espaco-2); }
-.ob-ficha .k-pares { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.ta .ob-ficha { align-items: flex-start; flex-wrap: wrap; }
+.ta .ob-ficha--acao { border-color: var(--ta-marca-claro); }
+.ta .ob-ficha__corpo { display: grid; gap: var(--k-espaco-3); flex: 1 1 100%; min-width: 0; padding-top: var(--k-espaco-2); }
+.ta .ob-ficha .k-pares { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }

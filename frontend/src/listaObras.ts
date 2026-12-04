@@ -37,11 +37,15 @@ export type ObraLista = {
 
 /** O medido de uma competencia fechada e a referencia da variacao (a competencia anterior); sem referencia que sirva
  *  (anterior ao primeiro ano que as telas contam), os dois campos dela vem nulos. */
-export type MedidoMes = { competencia: string; valor_centavos: number; referencia_competencia: string | null; referencia_centavos: number | null };
+export type MedidoMes = { competencia: string; valor_centavos: number; referencia_competencia: string | null; referencia_centavos: number | null;
+  /** "N de M obras medidas" (tela Obras no kit): a obra tem medicao na competencia; e devia ter (ativa, sem encerramento, nao paralisada). */
+  medida?: boolean; esperada?: boolean };
 
 // 17/11/2026 (docs/adr/0006): `a_receber_centavos` soma so' a competencia de `a_receber_ano_inicial` em diante que o RM ainda
 // informa; o anterior e a nota sem atualizacao do RM vem a' parte, fora do total (nulos ate' o total ser liberado)
-export type PosicaoObra = { vigente_centavos: number; medido_centavos: number; saldo_centavos: number; a_receber_centavos: number | null;
+export type PosicaoObra = { vigente_centavos: number; medido_centavos: number; saldo_centavos: number; a_receber_centavos?: number | null;
+  /** Tela Obras no kit (docs/adr/0023): o Em aberto do Financeiro, a conta unica; nulo ate' o total ser liberado. */
+  em_aberto_centavos?: number | null;
   a_receber_ano_inicial?: string; a_receber_anterior_centavos?: number | null; a_receber_sem_atualizacao_centavos?: number | null };
 
 /** `paralisadas`: os ids das obras paralisadas (`prazoDaObra`); a execucao delas nao vence (D16). */

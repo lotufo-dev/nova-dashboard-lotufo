@@ -113,6 +113,13 @@ def resumo_das_medicoes_csv(mes: str | None = Query(None, pattern=MES), contrata
     return _csv(f"resumo-das-medicoes-{r['mes']}.csv", resumo_medicoes.CABECALHO_CSV, linhas)
 
 
+@router.get("/api/diretoria/qdop")
+def qdop_linhas(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """As linhas do QDOP para a janela de conferencia da lista de Obras (tela aprovada em 03/12/2026): as mesmas do
+    arquivo (`qdop.linhas`, na cota, todas as obras menos as rescindidas, sem os filtros da tela), em centavos."""
+    return {"hoje": tempo.hoje_local().isoformat(), "linhas": qdop.linhas(conn)}
+
+
 @router.get("/api/diretoria/qdop.xlsx")
 def qdop_xlsx(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     try:

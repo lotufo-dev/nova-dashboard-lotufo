@@ -1,10 +1,11 @@
 """Rotas da diretoria e do QDOP (bloco 8)."""
 import io
+import json
 import pathlib
 
 import openpyxl
 
-from app import auth, cadastro_aplicar, db, financeiro_csv
+from app import auth, cadastro_aplicar, db, financeiro_csv, qdop
 
 MODELO = pathlib.Path(__file__).parents[2] / "cadastro-exemplo" / "modelos" / "qdop" / "qdop-modelo.xlsx"
 
@@ -39,6 +40,14 @@ def test_painel_e_qdop_para_a_diretoria_e_401_sem_sessao(client):
     x = client.get("/api/diretoria/qdop.xlsx")
     assert x.status_code == 200 and "QDOP" in x.headers["content-disposition"]
     assert openpyxl.load_workbook(io.BytesIO(x.content)).active["S1"].value == "FRM.EXEMPLO.001"
+    # a janela de conferencia da lista de Obras le as mesmas linhas do arquivo, em centavos
+    q = client.get("/api/diretoria/qdop")
+    assert q.status_code == 200 and set(q.json()) == {"hoje", "linhas"}
+    conn = db.get_conn()
+    try:
+        assert q.json()["linhas"] == json.loads(json.dumps(qdop.linhas(conn)))
+    finally:
+        conn.close()
 
 
 def test_fechamento_so_leitura_e_401_sem_sessao(client, monkeypatch):
