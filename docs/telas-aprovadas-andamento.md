@@ -100,13 +100,13 @@ página não está liberada para o seu perfil." também na Administração e nas
 
 | Frente | Onda | Ramo | PR | Estado |
 |---|---|---|---|---|
-| 0a Peças do kit e janela do anexo | 0 | `claude/telas-kit-react` | | em andamento |
-| 0b Entrar | 0 | `claude/telas-entrar` | | em andamento |
-| 1a Medições e Nova medição | 1 | `claude/telas-medicoes` | | não iniciada |
-| 1b Medição (página) | 1 | `claude/telas-medicao` | | não iniciada |
-| 2 SIGA e Processo | 1 | | | não iniciada |
-| 3 Financeiro | 1 | | | não iniciada |
-| 4 Administração | 1 | | | não iniciada |
+| 0a Peças do kit e janela do anexo | 0 | `claude/telas-kit-react` | 930 | na fila de merge |
+| 0b Entrar | 0 | `claude/telas-entrar` | 929 | na `master` |
+| 1a Medições e Nova medição | 1 | `claude/telas-medicoes` | | correções da revisão |
+| 1b Medição (página) | 1 | `claude/telas-medicao` | | prova e fotos |
+| 2 SIGA e Processo | 1 | `claude/telas-siga-processo` | | revisada; PR depois da 0a |
+| 3 Financeiro | 1 | `claude/telas-financeiro` | | revisada; PR depois da 0a |
+| 4 Administração | 1 | `claude/telas-administracao` | | correções da revisão |
 | 5 Documentos | 2 | | | não iniciada |
 | 6 Obras e Obra | 2 | | | não iniciada |
 | 7 Licitações | 2 | | | não iniciada |
