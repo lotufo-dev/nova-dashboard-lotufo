@@ -206,8 +206,8 @@ export default function Inicio({ ir }: { ir: Ir }) {
 
   const mes = fmtMesExtenso(p.competencia);
   const ordem = { para: { tela: "fechamento" } as Rota, busca: { mes: p.competencia } };
-  const resumo = { para: { tela: "resumo-medicoes" } as Rota, busca: { mes: p.competencia } };
-  const abrirNoResumo = <Link role="menuitem" className="ta-menu__item" para={resumo.para} busca={resumo.busca} ir={ir}>Abrir no Resumo das medições</Link>;
+  const resumo = { para: { tela: "medicoes", aba: "mes" } as Rota, busca: { competencia: p.competencia } };
+  const abrirNoResumo = <Link role="menuitem" className="ta-menu__item" para={resumo.para} busca={resumo.busca} ir={ir}>Abrir no Mês das medições</Link>;
   const abrirNoFechamento = <Link role="menuitem" className="ta-menu__item" para={ordem.para} busca={ordem.busca} ir={ir}>Abrir no Fechamento</Link>;
   const mais = (itens: React.ReactNode) => <Menu icone="mais" classe="ta-mais" rotulo="Mais opções">{itens}</Menu>;
   const o = p.obras, e = p.etapas;

@@ -68,6 +68,10 @@ const PAINEL_MINIMO = {
 const LISTA_VAZIA = { hoje: "2026-11-07", em_trabalho: "2026-10", obras: [], limites: { dias_alerta: 10, dias_ruim: 20 },
   numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 }, grupos: [], concluidas: [] };
 const SEM = { quantidade: 0, criticas: 0, breves: 0, alem_do_prazo: 0 };
+// o Mês de Medições sem obra na competência (GET /api/medicoes/mes, issue #925)
+const FAIXA_VAZIA = { etapas: [], total_centavos: 0, obras: 0, obras_enviaram: 0 };
+const mesVazio = (competencia = "2026-10") => ({ hoje: "2026-11-07", em_trabalho: "2026-10", competencia, primeira: "2025-01", rm_lido_em: null,
+  limites: { dias_alerta: 10, dias_ruim: 20, dias_anexar_nota: 7 }, faixas: { todos: FAIXA_VAZIA, por_contratante: {} }, grupos: [], encerramento: [] });
 // o quadro do mês sem medição (GET /api/medicoes/fila)
 const filaVazia = (mes: string) => ({ hoje: "2026-11-07", mes, obras: [], limites: { dias_atencao: 5, dias_critico: 10, diferenca_critica_por_mil: 5 },
   numeros: { com: { lotufo: SEM, faturamento: SEM, orgao: SEM }, concluidas: 0, sem_medicao: 0, pedido_centavos: null, aprovado_centavos: null,
@@ -392,8 +396,8 @@ describe("App: instalação não autorizada", () => {
 // A moldura do kit (03/12/2026) em toda rota logada. O comportamento do menu (recolher, gaveta, dica) e' de
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
-  const LEGADO = ["/siga", "/fechamento", "/avisos", "/conta", "/medicoes/quadro", "/documentos/garantias"];
-  const TA = ["/inicio", "/medicoes"];
+  const LEGADO = ["/siga", "/fechamento", "/avisos", "/conta", "/documentos/garantias"];
+  const TA = ["/inicio", "/medicoes", "/medicoes/mes", "/medicoes/12-meses"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
@@ -468,7 +472,7 @@ describe("App: as abas provisórias da área na página antiga (menuMoldura.abas
   const entrar = () => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu("engenharia");
     if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
-    if (caminho.startsWith("/api/medicoes/fila")) return filaVazia(caminho.split("mes=")[1] ?? "2026-11");
+    if (caminho.startsWith("/api/medicoes/mes")) return mesVazio();
     throw new Error("sem dado neste teste");
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
@@ -488,15 +492,16 @@ describe("App: as abas provisórias da área na página antiga (menuMoldura.abas
     expect(aceso()).toEqual(["Financeiro"]);
   });
 
-  it("/medicoes/quadro mostra Fila, Quadro do mês e Resumo das medições, com Quadro do mês aceso", async () => {
+  it("Medições é uma página só no kit: as três vistas são abas dela, e a moldura não põe abas provisórias (#925)", async () => {
     entrar();
-    window.history.replaceState(null, "", "/medicoes/quadro");
+    window.history.replaceState(null, "", "/medicoes/mes");
     render(<App />);
-    await screen.findByRole("navigation", { name: "Vistas" });
-    expect(rotulosDasAbas()).toEqual(["Fila", "Quadro do mês", "Resumo das medições"]);
-    expect(abaAcesa()).toEqual(["Quadro do mês"]);
+    const vistas = within(await screen.findByRole("navigation", { name: "Vistas de Medições" }));
+    // a aba Mês diz a competência que abre (a do endereço, ou a anterior ao mês corrente)
+    expect(vistas.getAllByRole("link").map(l => l.textContent?.replace(/ · .*/, " · mês"))).toEqual(["Fila", "Mês · mês", "12 meses"]);
+    expect(vistas.getAllByRole("link").filter(l => l.getAttribute("aria-current") === "page").map(l => l.textContent)).toEqual([expect.stringMatching(/^Mês · [a-z]{3}\/\d{2}$/)]);
     expect(aceso()).toEqual(["Medições"]);
-    expect(abas().getByRole("link", { name: "Resumo das medições" }).getAttribute("href")).toBe("/resumo-medicoes");
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
   });
 
   it("a área de uma página só (SIGA) não tem abas", async () => {
@@ -512,41 +517,69 @@ describe("App: as abas provisórias da área na página antiga (menuMoldura.abas
   });
 });
 
-describe("App: Medições abre na lista da identidade TA; o quadro do mês segue como página antiga na moldura (#643, #805, #923)", () => {
-  beforeEach(() => {
-    servir(caminho => {
-      if (caminho === "/api/auth/eu") return eu("engenharia");
-      if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
-      if (caminho.startsWith("/api/medicoes/fila")) return filaVazia(caminho.split("mes=")[1]);
-      return [];
-    });
+describe("App: Medições no kit, com três vistas, cada uma com o seu endereço (#643, #805, #923, #925)", () => {
+  const entrar = (perfil = "engenharia") => servir(caminho => {
+    if (caminho === "/api/auth/eu") return eu(perfil);
+    if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
+    if (caminho === "/api/medicoes/lista") return LISTA_VAZIA;
+    if (caminho.startsWith("/api/medicoes/mes")) return mesVazio(new URLSearchParams(caminho.split("?")[1] ?? "").get("competencia") ?? "2026-10");
+    if (caminho === "/api/medicoes/12-meses") return { hoje: "2026-11-07", em_trabalho: "2026-10", competencias: [], limites: { dias_alerta: 10, dias_ruim: 20 }, grupos: [] };
+    return [];
   });
+  beforeEach(() => entrar());
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+  const vistas = () => within(screen.getByRole("navigation", { name: "Vistas de Medições" }));
 
-  it("o endereço /medicoes/quadro abre o quadro do mês na ilha antiga, e a aba Fila volta à lista; /medicoes/anteriores abre a fila", async () => {
-    window.history.replaceState(null, "", "/medicoes/quadro");
+  it("as abas levam às três vistas, sem a ilha antiga; /medicoes/anteriores abre a Fila", async () => {
+    window.history.replaceState(null, "", "/medicoes");
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Quadro do mês" })).toBeTruthy();
-    expect(window.location.pathname).toBe("/medicoes/quadro");
-    expect(screen.getByRole("heading", { name: "Quadro do mês" }).closest(".ta-legado")).not.toBeNull();
-    expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link").map(l => l.textContent)).toEqual(["Fila", "Quadro do mês"]);
-    fireEvent.click(abas().getByRole("link", { name: "Fila" }));
-    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Medições em aberto" })).toBeTruthy();
+    expect(document.querySelector(".ta-legado")).toBeNull();
+    await act(async () => { fireEvent.click(vistas().getByRole("link", { name: /Mês/ })); });
+    expect(window.location.pathname).toBe("/medicoes/mes");
+    expect(await screen.findByText(/^Nenhuma obra ativa em /)).toBeTruthy();
+    await act(async () => { fireEvent.click(vistas().getByRole("link", { name: "12 meses" })); });
+    expect(window.location.pathname).toBe("/medicoes/12-meses");
+    expect(await screen.findByText("Nenhuma obra ativa nas últimas 12 competências.")).toBeTruthy();
+    await act(async () => { fireEvent.click(vistas().getByRole("link", { name: "Fila" })); });
     expect(window.location.pathname).toBe("/medicoes");
-    expect(document.querySelector('[data-identidade="ta"] .ta-med')).not.toBeNull();
-    expect(document.querySelector(".ta-med")!.closest(".ta-legado")).toBeNull();
-    expect(within(screen.getByRole("group", { name: "Vista" })).getByRole("button", { name: /Fila/ }).getAttribute("aria-pressed")).toBe("true");
     cleanup();
     window.history.replaceState(null, "", "/medicoes/anteriores");
     render(<App />);
-    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Medições em aberto" })).toBeTruthy();
     expect(window.location.pathname).toBe("/medicoes");
+  });
+
+  it.each(["/medicoes/quadro", "/resumo-medicoes"])("o endereço antigo %s abre o Mês", async (antigo) => {
+    window.history.replaceState(null, "", antigo);
+    render(<App />);
+    expect(await screen.findByText(/^Nenhuma obra ativa em /)).toBeTruthy();
+    expect(window.location.pathname).toBe("/medicoes/mes");
+    expect(aceso()).toEqual(["Medições"]);
+  });
+
+  it("o ?mes= antigo vira ?competencia= no Mês, e a competência pedida vai ao servidor", async () => {
+    window.history.replaceState(null, "", "/medicoes/mes?mes=2026-08");
+    render(<App />);
+    await waitFor(() => expect(window.location.search).toBe("?competencia=2026-08"));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/mes?competencia=2026-08"));
+  });
+
+  it("a diretoria tem Medições no menu, que abre no Mês, sem o botão Nova medição", async () => {
+    entrar("diretoria");
+    window.history.replaceState(null, "", "/inicio");
+    render(<App />);
+    const item = await waitFor(() => menu().getByRole("link", { name: "Medições" }));
+    expect(item.getAttribute("href")).toBe("/medicoes/mes");
+    await act(async () => { fireEvent.click(item); });
+    expect(await screen.findByText(/^Nenhuma obra ativa em /)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Nova medição" })).toBeNull();
   });
 
   it.each(["/medicoes/em-andamento", "/medicoes/iniciar", "/notas"])("o endereço antigo %s leva à lista, com Medições aceso", async (antigo) => {
     window.history.replaceState(null, "", antigo);
     render(<App />);
-    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Medições em aberto" })).toBeTruthy();
     expect(window.location.pathname).toBe("/medicoes");
     expect(aceso()).toEqual(["Medições"]);
     expect(menu().queryByRole("link", { name: /Iniciar medição/ })).toBeNull();
@@ -849,18 +882,15 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(endereco()).toBe("/obras/contratante/sinfra/siga");
   });
 
-  it("a vista entra no caminho como último trecho, e no título da aba do navegador", async () => {
+  it("a vista entra no título da aba do navegador; a página do kit não tem o topo da página antiga", async () => {
     entrar("engenharia");
-    window.history.replaceState(null, "", "/medicoes/quadro");
+    window.history.replaceState(null, "", "/medicoes/12-meses");
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Quadro do mês" })).toBeTruthy();
-    expect(trechos()).toEqual(["Medições", "Quadro do mês"]);
-    expect(within(topo()).getByRole("heading", { level: 1 }).textContent).toBe("Medições");
-    expect(document.title).toBe("Medições · Quadro do mês · grupolotufo");
-    // o trecho "Medições" leva à lista, que já é da TA (sem o caminho da página antiga)
-    await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Medições" })); });
+    await waitFor(() => expect(document.title).toBe("Medições · 12 meses · grupolotufo"));
+    // a aba Fila leva à vista padrão, que não entra no título
+    await act(async () => { fireEvent.click(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: "Fila" })); });
     expect(endereco()).toBe("/medicoes");
-    expect(await screen.findByRole("table", { name: "Em aberto" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Medições em aberto" })).toBeTruthy();
     expect(document.querySelector(".moldura-legado__topo")).toBeNull();
     expect(document.title).toBe("Medições · grupolotufo");
   });
@@ -896,7 +926,6 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
   });
 
   it.each([
-    ["/resumo-medicoes", ["Medições", "Resumo das medições"], ["Medições"]],
     ["/obras", ["Obras"], ["Obras"]],
     ["/fechamento", ["Financeiro", "Fechamento"], ["Financeiro"]],
     ["/avisos", ["Prazos e avisos", "Avisos"], []],

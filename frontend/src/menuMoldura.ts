@@ -16,7 +16,7 @@ import type { Rota } from "./rota";
 export type IdItem = "inicio" | "medicoes" | "obras" | "siga" | "documentos" | "financeiro" | "licitacoes" | "administracao";
 export type IconeItem = "grade" | "prancheta" | "predio" | "orgao" | "pasta" | "barras" | "folha" | "controles";
 
-export type Aba = { pagina: ItemMenu | "medicoes-quadro"; rotulo: string; para: Rota };
+export type Aba = { pagina: ItemMenu; rotulo: string; para: Rota };
 
 type Item = {
   id: IdItem; rotulo: string; icone: IconeItem;
@@ -31,12 +31,8 @@ type Item = {
 export const ITENS: Record<IdItem, Item> = {
   inicio: { id: "inicio", rotulo: "Início", icone: "grade", para: { tela: "inicio" }, paginas: ["inicio"] },
   medicoes: {
-    id: "medicoes", rotulo: "Medições", icone: "prancheta", para: { tela: "medicoes" }, paginas: ["medicoes", "resumo-medicoes"],
-    abas: [
-      { pagina: "medicoes", rotulo: "Fila", para: { tela: "medicoes" } },
-      { pagina: "medicoes-quadro", rotulo: "Quadro do mês", para: { tela: "medicoes", aba: "quadro" } },
-      { pagina: "resumo-medicoes", rotulo: "Resumo das medições", para: { tela: "resumo-medicoes" } },
-    ],
+    // as tres vistas (Fila, Mes, 12 meses) sao abas da propria pagina, no kit (#925): sem abas provisorias aqui
+    id: "medicoes", rotulo: "Medições", icone: "prancheta", para: { tela: "medicoes" }, paginas: ["medicoes"],
   },
   obras: { id: "obras", rotulo: "Obras", icone: "predio", para: { tela: "obras" }, paginas: ["obras"] },
   siga: { id: "siga", rotulo: "SIGA", icone: "orgao", para: { tela: "siga" }, paginas: ["siga"] },
@@ -92,6 +88,12 @@ export function temItem(q: Quem, id: IdItem): boolean {
   }
 }
 
+/** O endereco do item para o perfil: a diretoria abre Medicoes no Mes (#925; ela le, quem opera trabalha na Fila). */
+export function paraDoItem(id: IdItem, perfil: string): Rota {
+  if (id === "medicoes" && perfil === "diretoria") return { tela: "medicoes", aba: "mes" };
+  return ITENS[id].para;
+}
+
 /** Os grupos do menu do perfil, na ordem; grupo sem item nao aparece. */
 export function gruposDe(q: Quem): Grupo[] {
   return GRUPOS.map(g => ({ rotulo: g.rotulo, itens: g.itens.filter(i => temItem(q, i)) })).filter(g => g.itens.length > 0);
@@ -113,8 +115,7 @@ export function abasDe(r: Rota): { abas: readonly Aba[]; acesa: Aba["pagina"] } 
   const id = itemAceso(r);
   const item = id ? ITENS[id] : null;
   if (!item?.abas) return null;
-  const acesa: Aba["pagina"] | null = r.tela === "medicoes" ? (r.aba === "quadro" ? "medicoes-quadro" : "medicoes")
-    : r.tela === "documentos" ? (r.pagina ?? "certidoes")
+  const acesa: Aba["pagina"] | null = r.tela === "documentos" ? (r.pagina ?? "certidoes")
     : item.abas.some(a => a.pagina === r.tela) ? (r.tela as ItemMenu) : null;
   return acesa === null ? null : { abas: item.abas, acesa };
 }

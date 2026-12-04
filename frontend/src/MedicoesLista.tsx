@@ -1,277 +1,404 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, mensagemDeErro } from "./api";
-import Falha from "./Falha";
-import { brl } from "./formato";
-import { IconeFiltroTa, IconeTa } from "./iconesTa";
-import IniciarMedicao from "./IniciarMedicao";
-import Janela from "./Janela";
+import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { alternar, competenciasDe, contratantesDe, diasUteis, filtrar, filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DO_ATO,
-         type LinhaDaLista, type ListaMedicoes } from "./listaMedicoes";
+import {
+  alternar, casaBusca, compAbrev, compCurta, competenciasDe, compSoma, contagemPorContratante, contratantesDe, filtrar,
+  filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, type LinhaDaLista, type LinhaDoMes,
+  type ListaMedicoes, type Mes,
+} from "./listaMedicoes";
 import type { Usuario } from "./Login";
-import NomeObra from "./NomeObra";
-import { AbasTa, SeloTa } from "./pecasTa";
-import { mesPorExtenso, type ObraResumo } from "./resumoMedicoes";
-import { trocarBusca, type Busca, type Ir } from "./rota";
-import { fmtDiaNoAno, fmtMesAno } from "./tempo";
-import { percentualDaBase } from "./valores";
-import "./ta-medicoes.css";
+import Medicoes12Meses from "./Medicoes12Meses";
+import MedicoesMes from "./MedicoesMes";
+import {
+  Aprovado, BotaoAto, ChipsContratante, desde, Espera, NomeDaObra, Parada, PassosBarra, Procura, SemData, SigaBloco,
+  TextoComDica, Valor,
+} from "./MedicoesPecas";
+import { Abas, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Vazio } from "./pecasKit";
+import { trocarBusca, type AbaMedicoes, type Busca, type Ir, type Rota } from "./rota";
+import { fmtDiaNoAno, mesAtualLocal } from "./tempo";
+import "./medicoesLista.css";
 
-// Medições na identidade TA, uma fila sem mês (issue #925; aprovada pelo dono em 01/12/2026, no lugar das três
-// situações da #923): toda medição em aberto, de qualquer competência, agrupada por quem age (Lotufo, faturamento,
-// órgão), a mais parada primeiro. Botão só nas linhas da Lotufo, com o nome do ato; nas outras, "Aguardando". As
-// concluídas no mês (nota enviada) ficam numa linha recolhida no fim. A competência vira dado da linha; o mês fica no
-// quadro do mês ("/medicoes/quadro"), a outra vista. Tudo vem de GET /api/medicoes/lista (`fila_medicoes.lista`); a
-// tela só filtra e desenha. Os filtros (?competencia=, ?contratante=) ficam no endereço.
+// Medicoes no kit (issue #925, docs/adr/0022): tres vistas, cada uma no proprio endereco. A Fila ("/medicoes") e' toda
+// medicao em aberto, de qualquer competencia, agrupada pelo responsavel, a mais tempo sem movimentacao primeiro; o Mes
+// ("/medicoes/mes") e' cada obra ativa na competencia, etapa por etapa, no valor integral; os 12 meses
+// ("/medicoes/12-meses") e' a situacao de cada obra nas ultimas 12 competencias. O servidor manda tudo pronto
+// (`fila_medicoes.lista`, `medicoes_mes.mes`, `medicoes_mes.doze_meses`); a tela so' filtra e desenha. Os filtros
+// (?contratante=, ?busca=, ?competencia=, ?etapa=) ficam no endereco.
 
-const traco = <span className="ta-med__traco">—</span>;
+export const DICA_PASSO = "Passo indica o que falta fazer. No Mês e nos 12 meses aparece a etapa, que indica o que já aconteceu: Planilha e carta = A enviar; Análise do órgão = Em análise; Espelhos e Notas = Boletim; Envio da nota = Nota.";
+export const DICA_CRITERIO = "Sem movimentação: dias úteis desde o último evento da medição (quando o responsável é o órgão, desde o envio da planilha). Cinza abaixo de 10, âmbar de 10 a 19, vermelho a partir de 20. O \"sem movimentação há… no SIGA\" da coluna do órgão é outra contagem: dias úteis sem movimentação do processo no SIGA, com o critério do SIGA (vermelho a partir de 10).";
+
+const APOIO: Record<AbaMedicoes, string> = {
+  fila: "Toda medição em aberto, de qualquer competência. Primeiro, a que está há mais tempo sem movimentação.",
+  mes: "Cada obra ativa na competência, etapa por etapa.",
+  "12-meses": "A situação da medição de cada obra nas últimas 12 competências.",
+};
+
+/** A leitura de uma resposta do servidor: os dados, a falha e o "Tentar novamente". `manter` deixa os dados de antes na
+ *  tela enquanto a nova leitura nao chega (a troca de competencia do Mes). */
+export function useLeitura<T>(url: string | null) {
+  const [dados, setDados] = useState<T | null>(null);
+  const [erro, setErro] = useState("");
+  const [lendo, setLendo] = useState(false);
+  const [vez, setVez] = useState(0);
+  useEffect(() => {
+    if (url === null) return;
+    let vivo = true;
+    setLendo(true);
+    api<T>(url)
+      .then(d => { if (vivo) { setDados(d); setErro(""); } })
+      .catch(e => { if (vivo) setErro(mensagemDeErro(e)); })
+      .finally(() => { if (vivo) setLendo(false); });
+    return () => { vivo = false; };
+  }, [url, vez]);
+  const tentar = useCallback(() => { setErro(""); setVez(v => v + 1); }, []);
+  return { dados, erro, lendo, tentar };
+}
+
 const COLUNAS = 6;
 
-/** O nome do passo e a barra dos passos da medição (sem o Pagamento). A barra é desenho: quem ouve a tela recebe
- *  "Espelhos, passo 3 de 5". Na concluída, "Nota enviada" com o dia; na obra sem medição, "Não iniciada". */
-function Passo({ l, hoje }: { l: LinhaDaLista; hoje: string }) {
-  const concluida = l.passo.numero >= 6;
-  const dia = fmtDiaNoAno(l.nota_enviada_em, hoje);
-  const nome = concluida ? `Nota enviada${dia ? ` ${dia}` : ""}` : l.passo.nome ?? "Não iniciada";
-  const lido = concluida ? `, os ${l.passo.total} passos feitos`
-    : l.passo.posicao !== null ? `, passo ${l.passo.posicao} de ${l.passo.total}` : "";
-  return (
-    <>
-      {nome}{lido && <span className="sr-only">{lido}</span>}
-      <span className="ta-med__passos" aria-hidden="true">
-        {l.passos.map(p => <i key={p.numero} className={p.situacao === "futuro" ? undefined : `ta-med__passo--${p.situacao}`} />)}
-      </span>
-    </>
-  );
-}
-
-/** Há quantos dias úteis a medição está no passo, com o tom que o servidor leu (cinza, âmbar, vermelho). */
-function Parada({ l }: { l: LinhaDaLista }) {
-  const dias = l.parada?.dias_uteis;
-  if (dias === null || dias === undefined) return traco;
-  return <span className={`ta-med__dias ta-med__dias--${l.parada?.tom ?? "neutro"}`}>{diasUteis(dias)}</span>;
-}
-
-/** O selo da diferença entre o aprovado e o pedido: seta e percentual do pedido; a diferença em reais aparece na dica,
- *  com o mouse em cima ou com o foco do teclado, e é lida junto com o percentual. Sem base positiva (o reajuste
- *  negativo) não há percentual, e o selo escreve a diferença em reais. */
-function SeloDaDiferenca({ centavos, base, sobe }: { centavos: number; base: number | null; sobe: boolean }) {
-  const pct = percentualDaBase(centavos, base);
-  const reais = brl(centavos);
-  if (pct === null) {
-    return (
-      <SeloTa tom={sobe ? "bom" : "ruim"} pequeno seta={sobe ? "sobe" : "desce"} role="img"
-        aria-label={`${reais} ${sobe ? "acima" : "abaixo"} do pedido`}>{reais}</SeloTa>
-    );
-  }
-  return (
-    <SeloTa tom={sobe ? "bom" : "ruim"} pequeno seta={sobe ? "sobe" : "desce"} className="ta-selo--dica" tabIndex={0} role="img"
-      aria-label={`${pct.replace("< ", "menos de ")} ${sobe ? "acima" : "abaixo"} do pedido, diferença de ${reais}`}>
-      {pct}<span className="ta-selo__dica" aria-hidden="true">{sobe ? "+" : "−"} {reais}</span>
-    </SeloTa>
-  );
-}
-
-/** O aprovado e, colado nele, o selo da diferença contra o pedido. Quem diz se há diferença é o servidor (a conta do
- *  Fechamento: até R$ 0,05 é igual): vermelho para baixo quando o órgão aprovou menos, verde para cima quando mais. */
-function Aprovado({ l }: { l: LinhaDaLista }) {
-  if (l.aprovado_centavos === null) return traco;
-  const abaixo = l.abaixo_do_pedido_centavos ?? 0, acima = l.acima_do_pedido_centavos ?? 0;
-  return (
-    <span className="ta-med__valor">
-      {brl(l.aprovado_centavos)}
-      {abaixo > 0 && <SeloDaDiferenca centavos={abaixo} base={l.pedido_do_aprovado_centavos} sobe={false} />}
-      {acima > 0 && <SeloDaDiferenca centavos={acima} base={l.pedido_do_aprovado_centavos} sobe />}
-    </span>
-  );
-}
-
-/** A célula da ação. Na linha da Lotufo, o botão com o nome do ato: leva à página da medição, no passo da vez, ou abre
- *  o "Iniciar" na obra sem medição (só para quem opera). Na do faturamento e do órgão, "Aguardando", sem botão. A
- *  concluída não tem ação. */
-function Ato({ l, opera, podeIniciar, aoIniciar, ir }: { l: LinhaDaLista; opera: boolean; podeIniciar: boolean; aoIniciar: (contratoId: number) => void; ir: Ir }) {
+/** A acao da linha da Fila. Lotufo: o botao do ato (a diretoria le "Próximo: <ato>"). Faturamento: "Anexar PDF da
+ *  nota" a partir de 7 dias uteis sem movimentacao, senao "Responsável: faturamento". Orgao: o SIGA. */
+function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; hoje: string; ir: Ir }) {
   if (l.com_quem === null) return null;
-  if (l.com_quem !== "lotufo" || l.acao === null) {
-    return <span className="ta-med__espera"><IconeTa nome="relogio" />Aguardando</span>;
+  if (l.com_quem === "orgao") return <SigaBloco siga={l.siga} hoje={hoje} ir={ir} />;
+  if (l.com_quem === "faturamento") {
+    if (l.acao === "anexar_nota" && opera && l.medicao_id !== null) {
+      return (
+        <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao="passo-4" ir={ir} cheio={false}
+          rotulo={`Anexar PDF da nota: ${l.medicao ?? "medição"} de ${l.obra}`}>
+          <IconeKit nome="clipe" />Anexar PDF da nota
+        </BotaoAto>
+      );
+    }
+    return <Espera relogio>Responsável: faturamento</Espera>;
   }
-  if (!opera) return null;
+  if (l.acao === null) return <Espera relogio>Responsável: Lotufo</Espera>;
   const rotulo = ROTULO_DO_ATO[l.acao];
+  if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
   return l.medicao_id !== null
-    ? <Link className="ta-btn-cheio" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}
-        secao={`passo-${l.passo.numero}`} aria-label={nome}>{rotulo}</Link>
-    : <button type="button" className="ta-btn-cheio" disabled={!podeIniciar} aria-label={nome} onClick={() => aoIniciar(l.contrato_id)}>{rotulo}</button>;
+    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={`passo-${l.passo.numero}`} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia: l.competencia }} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
 }
 
-function Linha({ l, hoje, opera, aoIniciar, ir }: { l: LinhaDaLista; hoje: string; opera: boolean; aoIniciar: (contratoId: number) => void; ir: Ir }) {
-  // a linha é a medição: o nome leva à página dela; a obra sem medição leva à obra
-  const destino = l.medicao_id !== null ? { tela: "medicao" as const, obra: l.contrato_id, id: l.medicao_id } : { tela: "obra" as const, id: l.contrato_id, aba: "medicoes" as const };
+function LinhaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; hoje: string; ir: Ir }) {
+  const naoIniciada = l.medicao_id === null;
+  const destino: Rota = naoIniciada ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id! };
+  const apoio = [l.medicao, `competência ${compCurta(l.competencia)}`, l.contratante].filter(Boolean).join(" · ");
+  const dias = l.parada?.dias_uteis;
+  const passo = l.passo.posicao !== null ? l.passo.posicao - 1 : -1;
   return (
-    <tr>
-      <th scope="row">
-        <Link className="ta-med__obra" para={destino} ir={ir}><NomeObra obra={l.obra} numero={l.obra_numero} /></Link>
-        <span className="ta-med__apoio">{l.medicao ? `${l.medicao} · ` : ""}competência {fmtMesAno(l.competencia)}</span>
+    <tr className="k-tabela__linha">
+      <th scope="row" className="k-tabela__principal">
+        <NomeDaObra l={l} para={destino} ir={ir} />
+        <span className="k-tabela__sub">{apoio}</span>
       </th>
-      <td className="ta-med__curto" data-rotulo="Passo"><Passo l={l} hoje={hoje} /></td>
-      <td className="ta-med__curto" data-rotulo="Parada há"><Parada l={l} /></td>
-      <td className="ta-med__num" data-rotulo="Pedido">{l.pedido_centavos === null ? traco : brl(l.pedido_centavos)}</td>
-      <td className="ta-med__num" data-rotulo="Aprovado"><Aprovado l={l} /></td>
-      <td className="ta-med__c-acao"><Ato l={l} opera={opera} podeIniciar={opera} aoIniciar={aoIniciar} ir={ir} /></td>
+      <td data-rotulo="Passo"><PassosBarra nome={naoIniciada ? "Não iniciada" : l.passo.nome ?? "—"} passo={naoIniciada ? -1 : passo} total={l.passo.total || 5} /></td>
+      <td data-rotulo="Sem movimentação">
+        {naoIniciada ? <span className="k-vazio-valor" aria-label="sem valor">—</span>
+          : dias === null || dias === undefined ? <SemData />
+          : <Parada dias={dias} tom={l.parada?.tom} apoio={desde(l.parada?.desde, hoje)} />}
+      </td>
+      <td className="k-tabela__num" data-rotulo="Solicitado"><Valor centavos={l.pedido_centavos} /></td>
+      <td className="k-tabela__num" data-rotulo="Aprovado"><Aprovado l={l} /></td>
+      <td className="k-tabela__acao"><AtoDaFila l={l} opera={opera} hoje={hoje} ir={ir} /></td>
     </tr>
   );
 }
 
-/** O botão "Filtrar" e o painel dele: competência e contratante, em caixas de marcar. A quantidade de filtros ligados
- *  vai no botão. O Esc fecha e devolve o foco ao botão; o clique fora e o foco que sai pelo teclado fecham. O painel
- *  abre alinhado à direita do botão; quando assim ele sairia da tela pela esquerda, abre alinhado à esquerda. */
-function Filtro({ competencias, contratantes, opcoesDeCompetencia, opcoesDeContratante }:
-    { competencias: string[]; contratantes: string[]; opcoesDeCompetencia: string[]; opcoesDeContratante: string[] }) {
+function LinhaConcluida({ l, hoje, ir }: { l: LinhaDaLista; hoje: string; ir: Ir }) {
+  const dia = fmtDiaNoAno(l.nota_enviada_em, hoje);
+  return (
+    <tr className="k-tabela__linha k-tabela__linha--concluida">
+      <th scope="row" className="k-tabela__principal">
+        <NomeDaObra l={l} para={l.medicao_id !== null ? { tela: "medicao", obra: l.contrato_id, id: l.medicao_id } : { tela: "obra", id: l.contrato_id, aba: "medicoes" }} ir={ir} />
+        <span className="k-tabela__sub">{[l.medicao, `competência ${compCurta(l.competencia)}`, l.contratante].filter(Boolean).join(" · ")}</span>
+      </th>
+      <td data-rotulo="Passo"><PassosBarra nome={`Nota enviada${dia ? ` ${dia}` : ""}`} passo={5} total={l.passo.total || 5} tudoFeito /></td>
+      <td data-rotulo="Sem movimentação" />
+      <td className="k-tabela__num" data-rotulo="Solicitado"><Valor centavos={l.pedido_centavos} /></td>
+      <td className="k-tabela__num" data-rotulo="Aprovado"><Aprovado l={l} /></td>
+      <td className="k-tabela__acao" />
+    </tr>
+  );
+}
+
+/** O menu Competência da Fila: varias escolhas, com a quantidade de linhas de cada competencia. Esc e o clique fora
+ *  fecham; o Esc devolve o foco ao gatilho. */
+function SeletorCompetencia({ opcoes, marcadas, aoMudar }: { opcoes: [string, number][]; marcadas: string[]; aoMudar: (c: string[]) => void }) {
   const [aberto, setAberto] = useState(false);
-  const [lado, setLado] = useState<"direita" | "esquerda">("direita");
   const raiz = useRef<HTMLDivElement>(null);
-  const botao = useRef<HTMLButtonElement>(null);
-  const painel = useRef<HTMLDivElement>(null);
+  const gatilho = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const n = competencias.length + contratantes.length;
-  const alternarPainel = () => { setLado("direita"); setAberto(a => !a); };
-  useLayoutEffect(() => {
-    if (aberto && (painel.current?.getBoundingClientRect().left ?? 0) < 0) setLado("esquerda");
-  }, [aberto]);
   useEffect(() => {
     if (!aberto) return;
     const fora = (ev: MouseEvent) => { if (!raiz.current?.contains(ev.target as Node)) setAberto(false); };
-    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setAberto(false); botao.current?.focus(); } };
+    const tecla = (ev: KeyboardEvent) => { if (ev.key === "Escape") { setAberto(false); gatilho.current?.focus(); } };
     document.addEventListener("mousedown", fora);
     document.addEventListener("keydown", tecla);
     return () => { document.removeEventListener("mousedown", fora); document.removeEventListener("keydown", tecla); };
   }, [aberto]);
-  const grupo = (chave: "competencia" | "contratante", titulo: string, opcoes: readonly (readonly [string, string])[], marcados: string[]) => (
-    <div className="ta-filtro__grupo" role="group" aria-labelledby={`${id}-${chave}`}>
-      <p className="ta-filtro__titulo" id={`${id}-${chave}`}>{titulo}</p>
-      {opcoes.map(([valor, rotulo]) => (
-        <label key={valor} className="ta-opcao">
-          <input type="checkbox" checked={marcados.includes(valor)}
-            onChange={ev => trocarBusca({ [chave]: paraBusca(alternar(marcados, valor, ev.target.checked)) })} />
-          {rotulo}
-        </label>
-      ))}
-    </div>
-  );
   return (
-    <div className="ta-filtro" ref={raiz}
-      onBlur={ev => { if (ev.relatedTarget instanceof Node && !raiz.current?.contains(ev.relatedTarget)) setAberto(false); }}>
-      <button ref={botao} type="button" className="ta-btn-contorno ta-btn-contorno--campo" aria-expanded={aberto} aria-controls={`${id}-painel`}
-        aria-label={n > 0 ? `Filtrar, ${n === 1 ? "1 filtro ativo" : `${n} filtros ativos`}` : undefined} onClick={alternarPainel}>
-        <IconeFiltroTa /><span>Filtrar</span>{n > 0 && <span className="ta-conta">{n}</span>}
+    <div className="k-seletor med-seletor-comp" ref={raiz}>
+      <button ref={gatilho} type="button" className="k-seletor__gatilho" aria-haspopup="true" aria-expanded={aberto} aria-controls={`${id}-painel`}
+        onClick={() => setAberto(a => !a)}>
+        <IconeKit nome="calendario" className="k-seletor__icone" />
+        <span className="k-seletor__rotulo">Competência</span>
+        {marcadas.length > 0 && <span className="k-contador k-contador--ativo">{marcadas.length}</span>}
+        <IconeKit nome="baixo" className="k-seletor__seta" />
       </button>
-      <div ref={painel} className="ta-filtro__painel" id={`${id}-painel`} data-lado={lado} hidden={!aberto}>
-        {grupo("competencia", "Competência", opcoesDeCompetencia.map(c => [c, fmtMesAno(c)] as const), competencias)}
-        {opcoesDeContratante.length > 0 && grupo("contratante", "Contratante", opcoesDeContratante.map(c => [c, c] as const), contratantes)}
-        <button type="button" className="ta-filtro__limpar" onClick={() => trocarBusca({ competencia: null, contratante: null })}>Limpar filtros</button>
+      <div className="k-lista-solta" id={`${id}-painel`} role="group" aria-label="Competência" hidden={!aberto}>
+        <p className="k-lista-solta__titulo">Competência</p>
+        {opcoes.map(([c, n]) => (
+          <label key={c} className="k-lista-solta__item">
+            <input className="k-marcar__caixa" type="checkbox" checked={marcadas.includes(c)}
+              onChange={ev => aoMudar(alternar(marcadas, c, ev.target.checked).sort((a, b) => b.localeCompare(a)))} />
+            <span className="k-lista-solta__texto">{compCurta(c)}</span>
+            <span className="k-contador">{n}</span>
+          </label>
+        ))}
+        <div className="k-seletor__pe">
+          <button type="button" className="k-botao k-botao--texto-marca k-botao--pequeno" onClick={() => { aoMudar([]); setAberto(false); }}>Limpar</button>
+        </div>
       </div>
     </div>
   );
 }
 
-export default function MedicoesLista({ usuario, busca = {}, ir }: { usuario: Usuario; busca?: Busca; ir: Ir }) {
-  const [dados, setDados] = useState<ListaMedicoes | null>(null);
-  const [erro, setErro] = useState("");
-  const [texto, setTexto] = useState("");
+function CabecaDaTabela() {
+  return (
+    <thead className="k-tabela__cabeca">
+      <tr>
+        <th scope="col">Medição</th>
+        <th scope="col"><TextoComDica texto={DICA_PASSO} posicao="baixo" alinhar="inicio">Passo</TextoComDica></th>
+        <th scope="col"><TextoComDica texto={DICA_CRITERIO} posicao="baixo" alinhar="inicio">Sem movimentação</TextoComDica></th>
+        <th scope="col" className="k-tabela__num">Solicitado</th>
+        <th scope="col" className="k-tabela__num">Aprovado</th>
+        <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ação</span></th>
+      </tr>
+    </thead>
+  );
+}
+
+function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca; ir: Ir; aoContar: (n: number | null) => void }) {
+  const { dados, erro, tentar, lendo } = useLeitura<ListaMedicoes>("/api/medicoes/lista");
   const [verConcluidas, setVerConcluidas] = useState(false);
-  const [iniciando, setIniciando] = useState<ObraResumo | null>(null);
   const opera = usuario.perfil !== "diretoria";
-  const idConcluidas = useId();
+  const f = filtrosDaBusca(busca);
+  useEffect(() => { aoContar(dados ? dados.numeros.abertas : null); }, [dados, aoContar]);
 
-  useEffect(() => {
-    let vivo = true;
-    api<ListaMedicoes>("/api/medicoes/lista")
-      .then(d => { if (vivo) { setDados(d); setErro(""); } })
-      .catch(e => { if (vivo) setErro(mensagemDeErro(e)); });
-    return () => { vivo = false; };
-  }, []);
-
-  if (!dados) {
-    return (
-      <div className="ta-med">
-        <h1 className="sr-only">Medições</h1>
-        {erro ? <Falha>Não foi possível ler as medições: {erro} Recarregue a página para tentar de novo.</Falha> : <p className="ta-carregando" role="status">Carregando…</p>}
+  const abertas = dados ? dados.grupos.flatMap(g => g.linhas) : [];
+  const semContratante = filtrar(abertas, f, true);
+  const chips = (
+    <ChipsContratante contratantes={dados ? contratantesDe(dados) : []} contagem={contagemPorContratante(semContratante)}
+      atual={f.contratante} aoEscolher={c => trocarBusca({ contratante: c })} semContagem={!dados} />
+  );
+  const cabeca = (
+    <header className="k-cartao__cabeca">
+      <div className="k-cartao__titulos">{chips}</div>
+      <div className="k-cartao__acoes k-cartao__acoes--esticar med-controles">
+        <Procura valor={f.busca} aoMudar={v => trocarBusca({ busca: v })} />
+        <SeletorCompetencia opcoes={dados ? competenciasDe(dados, f.competencias) : []} marcadas={f.competencias}
+          aoMudar={c => trocarBusca({ competencia: paraBusca(c) })} />
       </div>
+    </header>
+  );
+  const cartao = (corpo: React.ReactNode) => <section className="k-cartao k-cartao--sem-recuo" aria-label="Fila de medições">{cabeca}{corpo}</section>;
+
+  if (!dados && erro) {
+    return cartao(
+      <div className="k-cartao__corpo med-corpo">
+        <Falha titulo="Não foi possível ler as medições." aoTentar={tentar} tentando={lendo}>{erro} Nada foi alterado.</Falha>
+      </div>,
+    );
+  }
+  if (!dados) {
+    return cartao(
+      <>
+        <p className="k-so-leitor" role="status">Carregando as medições</p>
+        <div className="k-cartao__rolagem">
+          <table className="k-tabela k-tabela--blocos med-fila" aria-busy="true">
+            <CabecaDaTabela />
+            <tbody>
+              {Array.from({ length: 5 }, (_, i) => (
+                <tr key={i} className="k-tabela__linha">
+                  <th scope="row" className="k-tabela__principal"><Esqueleto forma="longo" /><Esqueleto forma="rotulo" /></th>
+                  <td><Esqueleto /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto /></td><td><Esqueleto /></td><td className="k-tabela__acao" />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>,
     );
   }
 
-  const filtros = { ...filtrosDaBusca(busca), busca: texto };
-  const grupos = dados.grupos.map(g => ({ ...g, linhas: filtrar(g.linhas, filtros) })).filter(g => g.linhas.length > 0);
-  const concluidas = filtrar(dados.concluidas, filtros);
-  const aoIniciar = (contratoId: number) => setIniciando(dados.obras.find(o => o.contrato_id === contratoId) ?? null);
-  const linha = (l: LinhaDaLista) => <Linha key={l.medicao_id ?? `obra-${l.contrato_id}`} l={l} hoje={dados.hoje} opera={opera} aoIniciar={aoIniciar} ir={ir} />;
+  const grupos = dados.grupos.map(g => ({ ...g, linhas: filtrar(g.linhas, f) })).filter(g => g.linhas.length > 0);
+  const concluidas = filtrar(dados.concluidas, f);
+  const comFiltro = !!(f.contratante || f.busca || f.competencias.length);
+  const partes = [f.contratante, ...f.competencias.map(compCurta), f.busca && `“${f.busca}”`].filter(Boolean) as string[];
+  const limpar = () => trocarBusca({ contratante: null, busca: null, competencia: null });
+  return cartao(
+    <div className="k-cartao__rolagem">
+      <table aria-label="Medições em aberto" className="k-tabela k-tabela--blocos med-fila">
+        <CabecaDaTabela />
+        {grupos.map(g => (
+          <tbody key={g.com_quem}>
+            <tr className="k-tabela__grupo">
+              <th colSpan={COLUNAS} scope="rowgroup">
+                <span className="k-tabela__grupo-nome">{GRUPO_DE_QUEM[g.com_quem].rotulo}</span>
+                <span className="k-contador">{g.linhas.length}</span>
+                {GRUPO_DE_QUEM[g.com_quem].nota && <span className="k-tabela__grupo-nota">· {GRUPO_DE_QUEM[g.com_quem].nota}</span>}
+              </th>
+            </tr>
+            {g.linhas.map(l => <LinhaFila key={l.medicao_id ?? `obra-${l.contrato_id}`} l={l} opera={opera} hoje={dados.hoje} ir={ir} />)}
+          </tbody>
+        ))}
+        {grupos.length === 0 && (
+          <tbody>
+            <tr className="k-tabela__vazia">
+              <td colSpan={COLUNAS}>
+                {abertas.length > 0 && comFiltro
+                  ? <Vazio tipo="filtro" aoLimparFiltros={limpar}>Nenhuma medição com esses filtros: {partes.join(" · ")}.</Vazio>
+                  : <Vazio>Nenhuma medição em aberto.</Vazio>}
+              </td>
+            </tr>
+          </tbody>
+        )}
+        {concluidas.length > 0 && (
+          <tbody>
+            <tr className="k-tabela__grupo k-tabela__grupo--abre">
+              <th colSpan={COLUNAS} scope="rowgroup">
+                <button type="button" className="k-tabela__grupo-botao" aria-expanded={verConcluidas} onClick={() => setVerConcluidas(v => !v)}>
+                  <IconeKit nome="direita" className="k-icone--16 k-tabela__seta" />
+                  <span className="k-tabela__grupo-nome">Concluídas no mês</span>
+                  <span className="k-contador">{concluidas.length}</span>
+                  <span className="k-tabela__grupo-nota">· com a nota enviada ao órgão</span>
+                </button>
+              </th>
+            </tr>
+          </tbody>
+        )}
+        {concluidas.length > 0 && (
+          <tbody hidden={!verConcluidas}>
+            {verConcluidas && concluidas.map(l => <LinhaConcluida key={l.medicao_id ?? `c-${l.contrato_id}`} l={l} hoje={dados.hoje} ir={ir} />)}
+          </tbody>
+        )}
+      </table>
+    </div>,
+  );
+}
 
+// --------------------------------------------------------------------------------------------- janela Nova medicao
+
+/** A linha menos adiantada da obra na competencia (a que a janela descreve). */
+function situacaoDa(linhas: LinhaDoMes[]): LinhaDoMes | null {
+  const ordem = ["a_enviar", "em_analise", "boletim", "nota", "protocolado", "recebido"];
+  return [...linhas].sort((a, b) => ordem.indexOf(a.etapa) - ordem.indexOf(b.etapa))[0] ?? null;
+}
+
+/** "Escolha a obra": as obras ativas da competencia atual, com a situacao de cada uma nela. A obra que ja' tem medicao na
+ *  competencia ganha o aviso "já tem a Nª", com o link para ela; "Continuar" leva a' Nova medicao da obra. */
+function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
+  const { dados, erro, tentar, lendo } = useLeitura<Mes>("/api/medicoes/mes");
+  const [q, setQ] = useState("");
+  const [escolhida, setEscolhida] = useState<number | null>(null);
+  const linhas = dados ? dados.grupos.flatMap(g => g.linhas) : [];
+  const porObra = new Map<number, LinhaDoMes[]>();
+  for (const l of linhas) porObra.set(l.contrato_id, [...(porObra.get(l.contrato_id) ?? []), l]);
+  const obras = [...porObra.values()].map(ls => ls[0]).filter(l => casaBusca(l, q))
+    .sort((a, b) => a.obra.localeCompare(b.obra, "pt-BR"));
+  const fora = q.trim() && dados ? dados.encerramento.filter(o => casaBusca(o, q)) : [];
+  const comp = dados?.competencia ?? "";
+  const texto = (l: LinhaDoMes | null) => {
+    if (!l) return "";
+    if (l.nao_iniciada) return `${compAbrev(comp)} não iniciada`;
+    return `${compAbrev(comp)}: ${l.medicao} · ${ROTULO_DA_ETAPA[l.etapa]}${l.passo ? ` (${l.passo.nome})` : ""}`;
+  };
+  const sit = escolhida !== null ? situacaoDa(porObra.get(escolhida) ?? []) : null;
+  const continuar = () => { if (escolhida !== null) { aoFechar(); ir({ tela: "nova-medicao", obra: escolhida }); } };
   return (
-    <div className="ta-med">
-      <div className="ta-med__titulo">
-        <h1>Medições</h1>
-        <p className="ta-med__sub">Toda medição em aberto, de qualquer competência. A mais parada primeiro.</p>
-      </div>
-
-      <section className="ta-cartao ta-med__lista" aria-labelledby="ta-med-t-lista">
-        <div className="ta-med__cab">
-          <h2 id="ta-med-t-lista">Em aberto</h2>
-          <div className="ta-med__controles">
-            {/* a moldura do kit tirou os subitens do menu (03/12/2026): o Resumo das medicoes, pagina da mesma area, fica aqui */}
-            <AbasTa rotulo="Vista" grande valor="fila"
-              aoEscolher={v => { if (v === "quadro") ir({ tela: "medicoes", aba: "quadro" }); else if (v === "resumo") ir({ tela: "resumo-medicoes" }); }}
-              opcoes={[{ id: "fila", rotulo: "Fila", quantidade: dados.numeros.abertas }, { id: "quadro", rotulo: "Quadro do mês" },
-                { id: "resumo", rotulo: "Resumo das medições" }]} />
-            <label className="ta-procura">
-              <span className="ta-procura__lupa"><IconeTa nome="busca" /></span>
-              <input type="search" placeholder="Buscar obra…" aria-label="Buscar obra" value={texto} onChange={ev => setTexto(ev.target.value)} />
-            </label>
-            <Filtro competencias={filtros.competencias} contratantes={filtros.contratantes}
-              opcoesDeCompetencia={competenciasDe(dados, filtros.competencias)} opcoesDeContratante={contratantesDe(dados, filtros.contratantes)} />
-          </div>
-        </div>
-        <div className="ta-med__rolagem">
-          <table className="ta-tabela ta-med__tabela" aria-labelledby="ta-med-t-lista">
-            <thead>
-              <tr>
-                <th scope="col">Medição</th><th scope="col">Passo</th><th scope="col">Parada há</th>
-                <th scope="col">Pedido</th><th scope="col">Aprovado</th><th scope="col"><span className="sr-only">Ação</span></th>
-              </tr>
-            </thead>
-            {grupos.length === 0 && <tbody><tr><td className="ta-med__vazio" colSpan={COLUNAS}>Nenhuma medição em aberto.</td></tr></tbody>}
-            {grupos.map(g => (
-              <tbody key={g.com_quem} aria-label={GRUPO_DE_QUEM[g.com_quem].rotulo}>
-                <tr className="ta-med__grupo">
-                  <th scope="colgroup" colSpan={COLUNAS}>
-                    {GRUPO_DE_QUEM[g.com_quem].rotulo}<span className="ta-conta">{g.linhas.length}</span>
-                    <span className="ta-med__grupo-nota">{GRUPO_DE_QUEM[g.com_quem].nota}</span>
-                  </th>
-                </tr>
-                {g.linhas.map(linha)}
-              </tbody>
+    <Janela titulo="Nova medição" texto="Escolha a obra. Na página seguinte, nº, período e competência vêm da medição anterior."
+      largura="media" className="med-janela" aoFechar={aoFechar}
+      pe={<>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
+        <button type="button" className="k-botao k-botao--cheio" disabled={escolhida === null} onClick={continuar}>Continuar</button>
+      </>}>
+      <div className="k-campo">
+        <label className="k-campo__rotulo" htmlFor="med-janela-busca">Obra</label>
+        <label className="k-procura k-procura--largo">
+          <span className="k-procura__lupa"><IconeKit nome="lupa" /></span>
+          <input className="k-procura__campo" id="med-janela-busca" type="search" placeholder="Nome ou nº da obra…" value={q}
+            autoComplete="off" data-foco-inicial onChange={ev => setQ(ev.target.value)} />
+          {q && <button type="button" className="k-procura__limpar" aria-label="Limpar a busca" onClick={() => setQ("")}><IconeKit nome="x" className="k-icone--16" /></button>}
+        </label>
+        {erro && !dados && <Falha variante="compacta" aoTentar={tentar} tentando={lendo}>Não foi possível ler as obras: {erro}</Falha>}
+        {!dados && !erro && <p className="k-apoio" role="status">Carregando as obras…</p>}
+        {dados && (
+          <ul className="k-lista-solta k-lista-solta--largo med-janela__obras" role="listbox" aria-label="Obras ativas">
+            {obras.length === 0 && <li className="k-lista-solta__vazio">Nenhuma obra ativa com esse nome.</li>}
+            {obras.map(o => (
+              <li key={o.contrato_id} className="k-lista-solta__item" role="option" aria-selected={escolhida === o.contrato_id} tabIndex={0}
+                onClick={() => setEscolhida(o.contrato_id)}
+                onKeyDown={ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setEscolhida(o.contrato_id); } }}>
+                <span className="k-lista-solta__texto">
+                  <span>{o.obra_numero && <span className="k-tabela__numero">{o.obra_numero} · </span>}{o.obra}</span>
+                  <span className="k-lista-solta__apoio">{texto(situacaoDa(porObra.get(o.contrato_id) ?? []))}</span>
+                </span>
+                <span className="k-lista-solta__apoio">{o.contratante}</span>
+                <IconeKit nome="visto" className="k-lista-solta__visto" />
+              </li>
             ))}
-            {concluidas.length > 0 && (
-              <tbody>
-                <tr className="ta-med__concl">
-                  <td colSpan={COLUNAS}>
-                    <button type="button" aria-expanded={verConcluidas} aria-controls={idConcluidas} onClick={() => setVerConcluidas(v => !v)}>
-                      <IconeTa nome="seguinte" />Concluídas no mês · {concluidas.length.toLocaleString("pt-BR")}
-                      <span>com a nota enviada ao órgão</span>
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            )}
-            {concluidas.length > 0 && <tbody id={idConcluidas} hidden={!verConcluidas}>{verConcluidas && concluidas.map(linha)}</tbody>}
-          </table>
-        </div>
-      </section>
+          </ul>
+        )}
+        {fora.length > 0 && (
+          <p className="k-campo__ajuda">Fora da lista, por estar com o contrato em encerramento: {fora.map(o => o.obra).join(", ")}.</p>
+        )}
+      </div>
+      {sit && !sit.nao_iniciada && sit.medicao_id !== null && (
+        <Aviso tom="alerta" papel="status"
+          acoes={<Link className="k-link k-link--icone" para={{ tela: "medicao", obra: sit.contrato_id, id: sit.medicao_id }} ir={ir}>
+            Abrir a {sit.medicao}<IconeKit nome="seta" className="k-icone--16" /></Link>}>
+          <strong>{sit.obra} já tem a {sit.medicao} de {compCurta(comp)}</strong>, em {ROTULO_DA_ETAPA[sit.etapa]}
+          {sit.passo ? ` (${sit.passo.nome})` : ""}. Uma medição nova seria a seguinte a ela. Para alterar esta, abra a medição.
+        </Aviso>
+      )}
+    </Janela>
+  );
+}
 
-      {/* a janela "Iniciar" é a da identidade antiga: abre fora da raiz `.ta`, para a reposição dos elementos não a desmontar */}
-      {iniciando && createPortal(
-        <Janela titulo={`${iniciando.obra} · ${mesPorExtenso(dados.em_trabalho)}`} aoFechar={() => setIniciando(null)}>
-          <IniciarMedicao key={iniciando.contrato_id} obra={iniciando} mes={dados.em_trabalho} />
-        </Janela>, document.body)}
+// ------------------------------------------------------------------------------------------------------------ pagina
+
+export default function MedicoesLista({ usuario, aba = "fila", busca = {}, ir }: { usuario: Usuario; aba?: AbaMedicoes; busca?: Busca; ir: Ir }) {
+  const [nFila, setNFila] = useState<number | null>(null);
+  const [janela, setJanela] = useState(false);
+  const opera = usuario.perfil !== "diretoria";
+  const emTrabalho = compSoma(mesAtualLocal(), -1);
+  const compDoMes = aba === "mes" && /^\d{4}-\d{2}$/.test(busca.competencia ?? busca.mes ?? "") ? (busca.competencia ?? busca.mes)! : emTrabalho;
+  const aoContar = useCallback((n: number | null) => setNFila(n), []);
+  return (
+    <div className="k-pilha k-pilha--6 med-pagina">
+      <div className="med-topo">
+        <CabecaPagina titulo="Medições" apoio={APOIO[aba]}
+          acoes={opera && (
+            <button type="button" className="k-botao k-botao--contorno" onClick={() => setJanela(true)}>
+              <IconeKit nome="adicionar" />Nova medição
+            </button>
+          )}
+          abas={<Abas rotulo="Vistas de Medições" atual={aba} ir={ir} abas={[
+            { chave: "fila", rotulo: "Fila", contagem: aba === "fila" && nFila !== null ? nFila : undefined, para: { tela: "medicoes" } },
+            { chave: "mes", rotulo: "Mês", detalhe: compAbrev(compDoMes), para: { tela: "medicoes", aba: "mes" } },
+            { chave: "12-meses", rotulo: "12 meses", para: { tela: "medicoes", aba: "12-meses" } },
+          ]} />} />
+      </div>
+      <div className="k-pilha med-corpo-aba">
+        {aba === "fila" && <Fila usuario={usuario} busca={busca} ir={ir} aoContar={aoContar} />}
+        {aba === "mes" && <MedicoesMes usuario={usuario} busca={busca} ir={ir} />}
+        {aba === "12-meses" && <Medicoes12Meses busca={busca} ir={ir} />}
+      </div>
+      {janela && opera && <JanelaNovaMedicao aoFechar={() => setJanela(false)} ir={ir} />}
     </div>
   );
 }

@@ -16,11 +16,9 @@ import Inicio from "./Inicio";
 import Login, { type Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
 import MedicoesLista from "./MedicoesLista";
-import MedicoesPagina from "./MedicoesPagina";
 import MinhaConta from "./MinhaConta";
 import MedicaoNova from "./MedicaoNova";
 import Fechamento from "./Fechamento";
-import ResumoDasMedicoes from "./ResumoDasMedicoes";
 import { entradaDe, itemDe, ROTULO, tituloDe, vistaDe } from "./navegacao";
 import { useVistaPublicada } from "./nomesDoCaminho";
 import { pode } from "./permissoes";
@@ -106,6 +104,10 @@ export default function App() {
       // A aba do contratante que a pagina ainda nao desenha (ABAS_PRONTAS, abasDoContratante.ts) abre a pagina como ela e'
       // hoje. E a aba do SIGA segue a tela SIGA: quem nao a ve cai na pagina do contratante.
       substituir({ tela: "contratante", chave: rota.chave });
+    } else if (rota.tela === "medicoes" && rota.aba === "mes" && busca.mes !== undefined) {
+      // o Quadro do mes e o Resumo das medicoes (#925) levavam a competencia em ?mes=: o Mes a le em ?competencia=
+      const { mes, ...resto } = busca;
+      substituir(rota, { busca: busca.competencia || !mes ? resto : { ...resto, competencia: mes } });
     } else if (rota.tela === "obras" && busca.avisos === "1") {
       // os Avisos tem pagina propria (#805): o link de antes, de quando abriam dentro de Obras, leva para la'
       substituir({ tela: "avisos" }, { busca: buscaDosAvisos(busca) });
@@ -165,10 +167,10 @@ export default function App() {
     <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} aoFecharAviso={() => setAviso(null)}>{pagina}</Moldura>
   );
 
-  // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, a lista de Medicoes (issue #923) e a pagina da
-  // medicao (issue #925), direto na moldura. O corpo de cada passo da medicao que ainda e' da identidade antiga mora na
-  // ilha dela.
-  if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao") {
+  // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, Medicoes com as tres vistas (issue #925,
+  // docs/adr/0022), a pagina da medicao e a Nova medicao, direto na moldura. O corpo de cada passo da medicao que ainda e'
+  // da identidade antiga mora na ilha dela.
+  if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao") {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
         : rota.tela === "medicao"
@@ -176,7 +178,7 @@ export default function App() {
           ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
           : rota.tela === "nova-medicao"
             ? <MedicaoNova key={rota.obra} contratoId={rota.obra} usuario={usuario} origem={origem} busca={busca} />
-            : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />,
+            : <MedicoesLista usuario={usuario} aba={rota.aba ?? "fila"} busca={busca} ir={ir} />,
     );
   }
 
@@ -201,8 +203,6 @@ export default function App() {
         )}
       </div>
       <div className="ta-legado">
-          {/* de Medicoes so' o quadro do mes chega aqui: a lista esta' acima */}
-          {rota.tela === "medicoes" && <MedicoesPagina usuario={usuario} busca={busca} />}
           {/* a diretoria le o SIGA sem botao de escrita: o servidor nega a ela toda rota que grava (#829) */}
           {rota.tela === "siga" && pode(usuario, "ver_siga") && <SigaPagina busca={busca} podeEditar={pode(usuario, "editar_cadastros")} />}
           {/* Licitacoes (#908 e fatia 2 da #906), de quem tem `ver_licitacoes`: a Triagem e as tres vistas das Favoritas */}
@@ -218,7 +218,6 @@ export default function App() {
           {rota.tela === "fechamento" && <div className="pagina"><Fechamento ir={ir} /></div>}
           {/* A receber (#805): a pagina-casca; o contratante vem na busca (?contratante=) */}
           {rota.tela === "a-receber" && <div className="pagina"><AReceber busca={busca} ir={ir} /></div>}
-          {rota.tela === "resumo-medicoes" && <div className="pagina"><ResumoDasMedicoes ir={ir} busca={busca} /></div>}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
           {rota.tela === "obras" && <Contratos ir={ir} busca={busca} aba={rota.aba} />}
           {rota.tela === "obra" && (

@@ -1,29 +1,16 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComQuem } from "./filaMedicoes";
-import type { AtoDaLista, LinhaDaLista, ListaMedicoes, TomDaParada } from "./listaMedicoes";
+import type { AtoDaLista, LinhaDaLista, LinhaDoMes, ListaMedicoes, Mes, SigaDaLinha, TomDaParada } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import MedicoesLista from "./MedicoesLista";
-import type { ObraResumo, SerieObra } from "./resumoMedicoes";
-import { ir, useRota } from "./rota";
+import { ir, useRota, type AbaMedicoes } from "./rota";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
-// o formulário de iniciar é a Nova planilha/carta, que tem teste próprio; aqui importa que é ELE que abre, na obra e na competência
-vi.mock("./PlanilhaCarta", async (original) => ({
-  ...(await original<typeof import("./PlanilhaCarta")>()),
-  NovaPlanilhaCarta: ({ contratoId, inicial }: { contratoId: number; inicial?: { competencia?: string } }) => (
-    <div data-nova-planilha={contratoId} data-competencia={inicial?.competencia} />
-  ),
-}));
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
 
 // Obras, medições e valores inventados. A resposta é a de GET /api/medicoes/lista (`fila_medicoes.lista`).
 const usuario = { id: 1, nome: "Pessoa da Engenharia", email: "eng@exemplo.com.br", perfil: "admin" } as Usuario;
-const SERIE: SerieObra = { aberta_id: null, aberta_numero: null, aberta_passo: null, ultima: null, prevista_id: null, prevista_numero: null,
-  prevista_competencia: null };
-const obraDoIniciar: ObraResumo = { contrato_id: 1, obra: "Sede Alfa", contratante: "SINFRA", orgao_sub: null, aberta: false, prevista_id: null,
-  projeto: null, encerramento: false, ultima: null, ha_dias: null, prevista: null, proxima: 1, proxima_tipo: "execucao", sem_no_mes: true,
-  ultima_medicao: null, execucao: SERIE };
 
 const NOMES = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota"];
 const QUEM: (ComQuem | null)[] = ["lotufo", "lotufo", "orgao", "lotufo", "faturamento", "lotufo", null];
@@ -38,234 +25,273 @@ function linha(id: number, obra: string, passo: number, dias: number | null, ped
     medicao: passo === 0 ? null : `${id}ª medição`, competencia: "2026-10", com_quem: QUEM[passo],
     passo: { numero: passo, nome: passo >= 1 && passo <= 5 ? NOMES[passo - 1] : null, posicao: passo >= 1 && passo <= 5 ? passo : null, total: 5 },
     passos: NOMES.map((nome, i) => ({ numero: i + 1, nome, situacao: i + 1 < passo ? "feito" : i + 1 === passo ? "atual" : "futuro" })),
-    parada: passo === 0 || passo === 6 ? null : { dias_uteis: dias, desde: null, tom: tom(dias) },
-    acao: ATO[passo], nota_enviada_em: null,
+    parada: passo === 0 || passo === 6 ? null : { dias_uteis: dias, desde: dias === null ? null : "2026-11-20", tom: tom(dias) },
+    acao: ATO[passo], nota_enviada_em: null, siga: null,
     pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
     abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null,
     ...extra,
   };
 }
+const SIGA: SigaDaLinha = { sem_processo: false, processo_id: 77, setor: "Gerência de Medição", link: null, dias_sem_movimentacao: 12,
+  sobrestado: false, lido_em: "2026-12-01T09:00:00", situacao_tempo: null };
 const LOTUFO = [
-  linha(41, "Corredor Iota", 3, 22, 87139025, 86800410, { competencia: "2026-09", obra_numero: "041/2025", obra: "041/2025 · Corredor Iota" }),
+  linha(41, "Corredor Iota", 3, 22, 87139025, 86800410, { competencia: "2026-09", obra_numero: "041/2025" }),
   linha(21, "Hospital Delta", 3, 12, 47800000, 47156030, { contratante: "SES-MT" }),
   linha(4, "Maternidade Beta", 1, 6, 41238055, null, { contratante: "Pref. de Exemplo" }),
-  linha(44, "Terminais Kapa", 5, 1, 65512075, 65512075),
-  linha(1, "Sede Alfa", 0, null, null, null),
+  linha(44, "Terminais Kapa", 5, null, 65512075, 65512075),
+  linha(1, "Sede Alfa", 0, null, null, null, { competencia: "2026-11" }),
 ];
 const LISTA: ListaMedicoes = {
-  hoje: "2026-12-01", em_trabalho: "2026-11", obras: [obraDoIniciar],
-  limites: { dias_alerta: 10, dias_ruim: 20 },
-  numeros: { abertas: 8, com: { lotufo: 5, faturamento: 1, orgao: 2 }, concluidas: 2 },
+  hoje: "2026-12-02", em_trabalho: "2026-11", obras: [],
+  limites: { dias_alerta: 10, dias_ruim: 20, dias_anexar_nota: 7 },
+  numeros: { abertas: 9, com: { lotufo: 5, faturamento: 2, orgao: 2 }, concluidas: 2 },
   grupos: [
     { com_quem: "lotufo", linhas: LOTUFO },
-    { com_quem: "faturamento", linhas: [linha(6, "Estações Épsilon", 4, 3, 74200000, 74200000)] },
-    { com_quem: "orgao", linhas: [linha(12, "Rodovia Gama", 2, 48, 128465040, null, { competencia: "2026-08" }), linha(17, "Estações Lambda", 2, 4, 96321000, null)] },
+    { com_quem: "faturamento", linhas: [linha(6, "Estações Épsilon", 4, 9, 74200000, 74200000, { acao: "anexar_nota" }),
+      linha(7, "Ponte Mu", 4, 3, 10000000, 10000000)] },
+    { com_quem: "orgao", linhas: [linha(12, "Rodovia Gama", 2, 48, 128465040, null, { competencia: "2026-08", siga: SIGA }),
+      linha(17, "Estações Lambda", 2, 4, 96321000, null, { siga: { sem_processo: true } })] },
   ],
   concluidas: [
     linha(11, "Trincheira Zeta", 6, null, 88431020, 88431020, { nota_enviada_em: "2026-12-01" }),
-    linha(10, "Pavimentação Eta", 6, null, 55987015, 56211075, { nota_enviada_em: "2026-12-01", medicao: "10ª medição e reajuste", medicao_ids: [100, 101],
-      contratante: "MTPAR" }),
+    linha(10, "Pavimentação Eta", 6, null, 55987015, 56211075, { nota_enviada_em: "2026-12-01", contratante: "MTPAR" }),
   ],
+};
+
+// a competência atual da janela Nova medição (GET /api/medicoes/mes)
+const linhaMes = (contrato_id: number, obra: string, extra: Partial<LinhaDoMes>): LinhaDoMes => ({
+  contrato_id, obra, obra_numero: null, contratante: "SINFRA", encerrando: false, inicio: null, medicao_id: null, medicao_ids: [], numero: null,
+  medicao: null, nao_iniciada: true, ultima_competencia: null, etapa: "a_enviar", etapas: {}, passo: null, com_quem: "lotufo", acao: null,
+  parada: null, boletim_em: null, protocolo: null, siga: null, valor_centavos: null, pedido_centavos: null, aprovado_centavos: null,
+  aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null, abaixo_do_pedido_centavos: null, acima_do_pedido_centavos: null, ...extra,
+});
+const FAIXA = { etapas: [], total_centavos: 0, obras: 2, obras_enviaram: 1 };
+const MES: Mes = {
+  hoje: "2026-12-02", em_trabalho: "2026-11", competencia: "2026-11", primeira: "2025-01", rm_lido_em: null,
+  limites: { dias_alerta: 10, dias_ruim: 20, dias_anexar_nota: 7 }, faixas: { todos: FAIXA, por_contratante: {} },
+  grupos: [{ contratante: "SINFRA", obras: 2, linhas: [
+    linhaMes(1, "Sede Alfa", {}),
+    linhaMes(12, "Rodovia Gama", { nao_iniciada: false, medicao_id: 120, medicao_ids: [120], numero: 12, medicao: "12ª medição", etapa: "em_analise",
+      passo: { numero: 2, nome: "Análise do órgão" }, com_quem: "orgao" }),
+  ], pedido_centavos: null, aprovado_centavos: null, aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null,
+  abaixo_do_pedido_centavos: null }],
+  encerramento: [{ contrato_id: 90, obra: "Escola Ômega", contratante: "SINFRA" }],
 };
 
 function responder(lista: Partial<ListaMedicoes> = {}) {
   api.mockImplementation(async (url: string) => {
     if (url === "/api/medicoes/lista") return { ...LISTA, ...lista };
-    if (url.endsWith("/espelho")) return { regra: { situacao: "ativa" } };
+    if (url === "/api/medicoes/mes") return MES;
     throw new Error(`rota inesperada: ${url}`);
   });
 }
 
 /** A tela como o App a monta: os filtros vêm da busca do endereço. */
-function Tela({ perfil = "admin" as Usuario["perfil"] }) {
+function Tela({ perfil = "admin" as Usuario["perfil"], aba = "fila" as AbaMedicoes }) {
   const { busca } = useRota();
-  return <MedicoesLista usuario={{ ...usuario, perfil }} busca={busca} ir={ir} />;
+  return <MedicoesLista usuario={{ ...usuario, perfil }} aba={aba} busca={busca} ir={ir} />;
 }
 async function abrir(endereco = "/medicoes", perfil: Usuario["perfil"] = "admin") {
   window.history.replaceState(null, "", endereco);
   render(<Tela perfil={perfil} />);
-  return await screen.findByRole("table", { name: "Em aberto" });
+  return await screen.findByRole("table", { name: "Medições em aberto" });
 }
-const texto = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s/g, " ");
-const nomes = (tabela: HTMLElement) => within(tabela).queryAllByRole("rowheader").map(c => c.querySelector("a")?.textContent);
-const linhaDa = (tabela: HTMLElement, nome: string) => within(tabela).getByRole("link", { name: nome }).closest("tr") as HTMLElement;
+const texto = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+const nomes = (tabela: HTMLElement) => [...tabela.querySelectorAll("th[scope=row] a.k-tabela__titulo")].map(a => a.textContent);
+const linhaDa = (tabela: HTMLElement, nome: string) =>
+  [...tabela.querySelectorAll("th[scope=row] a.k-tabela__titulo")].find(a => a.textContent === nome)!.closest("tr") as HTMLElement;
+// as partes de um bloco de dias (.k-parada): os dias e o apoio
+const partesDa = (el: Element | null | undefined) => [texto(el?.querySelector(".k-parada__dias")), texto(el?.querySelector(".k-parada__apoio"))];
 const celulas = (tabela: HTMLElement, nome: string) => within(linhaDa(tabela, nome)).getAllByRole("cell");
 
-describe("Medições: uma fila sem mês, por quem age (#925)", () => {
-  beforeEach(() => {
-    window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
-    responder();
-  });
-  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+describe("Medições: a Fila no kit, por responsável (#925)", () => {
+  beforeEach(() => { responder(); });
+  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
-  it("abre sem mês: título, as vistas Fila e Quadro do mês, as seis colunas e os três grupos com a contagem", async () => {
+  it("abre com o título, as três vistas com a contagem na Fila, as colunas e os grupos por responsável", async () => {
     const tabela = await abrir();
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/lista");
     expect(texto(screen.getByRole("heading", { level: 1 }))).toBe("Medições");
-    expect(screen.queryByRole("button", { name: /Mês anterior/ })).toBeNull();
-    expect(document.querySelector(".ta-numero")).toBeNull();      // saem os três cartões
-    const vistas = within(screen.getByRole("group", { name: "Vista" })).getAllByRole("button");
-    expect(vistas.map(b => [texto(b), b.getAttribute("aria-pressed")])).toEqual([["Fila8", "true"], ["Quadro do mês", "false"], ["Resumo das medições", "false"]]);
-    expect(within(tabela.querySelector("thead")!).getAllByRole("columnheader").map(c => c.textContent)).toEqual(["Medição", "Passo", "Parada há", "Pedido", "Aprovado", "Ação"]);
-    const grupos = [...tabela.querySelectorAll("tr.ta-med__grupo th")].map(texto);
-    expect(grupos).toEqual(["Com a Lotufo5a próxima ação é nossa", "Com o faturamento1emissão das notas", "Com o órgão2análise e boletim"]);
-    // a ordem é a do servidor (a mais parada primeiro): a tela não ordena
+    const vistas = within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link");
+    expect(vistas.map(l => [l.textContent?.replace(/ · .*/, ""), l.getAttribute("href"), l.getAttribute("aria-current")]))
+      .toEqual([["Fila9", "/medicoes", "page"], ["Mês", "/medicoes/mes", null], ["12 meses", "/medicoes/12-meses", null]]);
+    expect(within(tabela.querySelector("thead")!).getAllByRole("columnheader").map(c => texto(c.querySelector(".med-gatilho-texto, .k-so-leitor") ?? c)))
+      .toEqual(["Medição", "Passo", "Sem movimentação", "Solicitado", "Aprovado", "Ação"]);
+    const grupos = [...tabela.querySelectorAll("tr.k-tabela__grupo th")].map(texto);
+    expect(grupos.slice(0, 3)).toEqual(["Responsável: Lotufo5", "Responsável: faturamento2· emissão das notas", "Responsável: órgão2· análise e boletim"]);
+    // a ordem é a do servidor (a mais tempo sem movimentação primeiro): a tela não ordena
     expect(nomes(tabela)).toEqual(["041/2025 · Corredor Iota", "Hospital Delta", "Maternidade Beta", "Terminais Kapa", "Sede Alfa",
-      "Estações Épsilon", "Rodovia Gama", "Estações Lambda"]);
-    expect(tabela.textContent).not.toMatch(/Situação|Protocolado|Pendente|Meses anteriores/);
+      "Estações Épsilon", "Ponte Mu", "Rodovia Gama", "Estações Lambda"]);
+    expect(tabela.textContent).not.toMatch(/atraso|régua|Registrar cobrança/i);
   });
 
-  it("a linha: o nome com o número em cinza, a medição e a competência, o passo com a barra, os dias, o pedido e o aprovado", async () => {
+  it("a linha: o nome com o nº em cinza, a medição, a competência e o contratante, o passo com o trilho, os dias e os valores", async () => {
     const tabela = await abrir();
-    const iota = linhaDa(tabela, "041/2025 · Corredor Iota");
-    const cab = within(iota).getByRole("rowheader");
-    expect(cab.querySelector(".nome-obra__numero")?.textContent).toBe("041/2025 ·");
-    expect(texto(cab.querySelector(".ta-med__apoio"))).toBe("41ª medição · competência set/2026");
-    // o nome leva à página da medição
+    const cab = within(linhaDa(tabela, "041/2025 · Corredor Iota")).getByRole("rowheader");
+    expect(cab.querySelector(".k-tabela__numero")?.textContent).toBe("041/2025 · ");
+    expect(texto(cab.querySelector(".k-tabela__sub"))).toBe("41ª medição · competência set/2026 · SINFRA");
     expect(within(cab).getByRole("link").getAttribute("href")).toBe("/obras/41/medicoes/410");
     const c = celulas(tabela, "041/2025 · Corredor Iota");
-    expect(c.map(texto)).toEqual(["Espelhos, passo 3 de 5", "22 dias úteis", "R$ 871.390,25", expect.stringContaining("R$ 868.004,10"), "Conferir espelhos"]);
-    expect([...c[0].querySelectorAll(".ta-med__passos i")].map(i => i.className)).toEqual(["ta-med__passo--feito", "ta-med__passo--feito", "ta-med__passo--atual", "", ""]);
-    expect(c[0].querySelector(".ta-med__passos")?.getAttribute("aria-hidden")).toBe("true");
+    expect(texto(c[0])).toBe("Espelhos");
+    expect(screen.getAllByRole("img", { name: "Espelhos, passo 3 de 5" })).toHaveLength(2);
+    expect(partesDa(c[1])).toEqual(["22 dias úteis", "desde 20/11"]);
+    expect(texto(c[2])).toBe("R$ 871.390,25");
+    // o aprovado com o selo da diferença contra o solicitado; os reais na dica
+    expect(texto(c[3])).toMatch(/^R\$ 868\.004,10↓ 0,4%R\$ 3\.386,15 abaixo do solicitado$/);
   });
 
-  it("o Parada há pinta pelo tom do servidor: cinza abaixo de 10, âmbar de 10 a 19, vermelho de 20 em diante", async () => {
+  it("o critério 10/20 pinta os dias pelo tom do servidor; o passo sem data diz \"sem data\"", async () => {
     const tabela = await abrir();
-    const dias = (nome: string) => celulas(tabela, nome)[1].querySelector(".ta-med__dias")?.className;
-    expect(dias("041/2025 · Corredor Iota")).toBe("ta-med__dias ta-med__dias--ruim");
-    expect(dias("Hospital Delta")).toBe("ta-med__dias ta-med__dias--alerta");
-    expect(dias("Maternidade Beta")).toBe("ta-med__dias ta-med__dias--neutro");
-    expect(texto(celulas(tabela, "Terminais Kapa")[1])).toBe("1 dia útil");
+    const parada = (nome: string) => celulas(tabela, nome)[1].querySelector(".k-parada")?.className;
+    expect(parada("041/2025 · Corredor Iota")).toBe("k-parada k-parada--ruim");
+    expect(parada("Hospital Delta")).toBe("k-parada k-parada--alerta");
+    expect(parada("Maternidade Beta")).toBe("k-parada");
+    expect(texto(celulas(tabela, "Terminais Kapa")[1].querySelector(".k-parada__dias"))).toBe("sem data");
     expect(texto(celulas(tabela, "Sede Alfa")[1])).toBe("—");
   });
 
-  it("botão só na linha da Lotufo, com o nome do ato, no passo da vez; faturamento e órgão aguardam, sem botão", async () => {
+  it("o ato: botão na linha da Lotufo, levando ao passo da medição; a não iniciada vai à Nova medição na competência dela", async () => {
     const tabela = await abrir();
-    const ato = (nome: string) => within(linhaDa(tabela, nome)).queryByRole("link", { name: /:/ });
-    expect([ato("Hospital Delta")?.textContent, ato("Hospital Delta")?.getAttribute("href")]).toEqual(["Conferir espelhos", "/obras/21/medicoes/210#passo-3"]);
-    expect(ato("Hospital Delta")?.getAttribute("aria-label")).toBe("Conferir espelhos: 21ª medição de Hospital Delta");
-    expect(ato("Maternidade Beta")?.textContent).toBe("Enviar ao órgão");
-    expect([ato("Terminais Kapa")?.textContent, ato("Terminais Kapa")?.className]).toEqual(["Enviar a nota", "ta-btn-cheio"]);
-    expect(within(linhaDa(tabela, "Sede Alfa")).getByRole("button").textContent).toBe("Iniciar medição");
-    for (const nome of ["Estações Épsilon", "Rodovia Gama", "Estações Lambda"]) {
-      expect(texto(celulas(tabela, nome)[4])).toBe("Aguardando");
-      expect(within(linhaDa(tabela, nome)).queryByRole("button")).toBeNull();
-      expect(ato(nome)).toBeNull();
-    }
+    const delta = within(linhaDa(tabela, "Hospital Delta")).getByRole("link", { name: "Gerar espelho: 21ª medição de Hospital Delta" });
+    expect([delta.textContent, delta.getAttribute("href")]).toEqual(["Gerar espelho", "/obras/21/medicoes/210#passo-3"]);
+    expect(within(linhaDa(tabela, "Maternidade Beta")).getByRole("link", { name: /^Enviar ao órgão:/ })).toBeTruthy();
+    const iniciar = within(linhaDa(tabela, "Sede Alfa")).getByRole("link", { name: "Iniciar medição: Sede Alfa" });
+    expect(iniciar.getAttribute("href")).toBe("/obras/1/medicoes/nova?competencia=2026-11");
+    expect(texto(celulas(tabela, "Sede Alfa")[0])).toBe("Não iniciada");
+    expect(within(linhaDa(tabela, "Sede Alfa")).getByRole("link", { name: "Sede Alfa" }).getAttribute("href")).toBe("/obras/1/medicoes");
   });
 
-  it("o aprovado leva o selo do percentual contra o pedido, com a diferença em reais na dica; iguais, sem selo", async () => {
+  it("o faturamento: \"Anexar PDF da nota\" quando o servidor manda (7 dias úteis ou mais); antes, só o responsável", async () => {
     const tabela = await abrir();
-    const selo = (nome: string) => celulas(tabela, nome)[3].querySelector(".ta-selo") as HTMLElement | null;
-    const menos = selo("Hospital Delta")!;
-    expect(menos.className).toBe("ta-selo ta-selo--p ta-selo--ruim ta-selo--seta ta-selo--dica");
-    expect((menos.getAttribute("aria-label") ?? "").replace(/\s/g, " ")).toBe("1,3% abaixo do pedido, diferença de R$ 6.439,70");
-    expect(selo("Estações Épsilon")).toBeNull();
-    expect(texto(celulas(tabela, "Rodovia Gama")[3])).toBe("—");
+    const anexar = within(linhaDa(tabela, "Estações Épsilon")).getByRole("link", { name: "Anexar PDF da nota: 6ª medição de Estações Épsilon" });
+    expect(anexar.getAttribute("href")).toBe("/obras/6/medicoes/60#passo-4");
+    expect(texto(celulas(tabela, "Ponte Mu")[4])).toBe("Responsável: faturamento");
   });
 
-  it("as concluídas no mês ficam numa linha recolhida no fim; abrir mostra a nota enviada com o dia e sem ação", async () => {
+  it("o órgão: o SIGA na linha, com o setor, os dias pelo critério do SIGA e a leitura; sem processo, diz que não há", async () => {
+    const tabela = await abrir();
+    const gama = celulas(tabela, "Rodovia Gama")[4];
+    expect(within(gama).getByRole("link", { name: /Gerência de Medição/ }).getAttribute("href")).toBe("/siga?processo=77");
+    expect(partesDa(gama)).toEqual(["sem movimentação há 12 dias úteis", "no SIGA · lido em 01/12"]);
+    expect(gama.querySelector(".k-parada")?.className).toBe("k-parada k-parada--ruim");
+    expect(texto(celulas(tabela, "Estações Lambda")[4])).toBe("Responsável: órgãosem processo no SIGA");
+  });
+
+  it("quem só consulta lê \"Próximo: <ato>\", sem botão nem Nova medição", async () => {
+    const tabela = await abrir("/medicoes", "diretoria");
+    expect(within(tabela).queryAllByRole("link", { name: /:/ })).toHaveLength(0);
+    expect(texto(celulas(tabela, "Hospital Delta")[4])).toBe("Próximo: Gerar espelho");
+    expect(texto(celulas(tabela, "Estações Épsilon")[4])).toBe("Responsável: faturamento");
+    expect(screen.queryByRole("button", { name: "Nova medição" })).toBeNull();
+  });
+
+  it("as concluídas no mês ficam recolhidas no fim; abrir mostra a nota enviada, sem ação", async () => {
     const tabela = await abrir();
     const botao = within(tabela).getByRole("button", { name: /Concluídas no mês/ });
-    expect(texto(botao)).toBe("Concluídas no mês · 2com a nota enviada ao órgão");
+    expect(texto(botao)).toBe("Concluídas no mês2· com a nota enviada ao órgão");
     expect(botao.getAttribute("aria-expanded")).toBe("false");
     expect(within(tabela).queryByRole("link", { name: "Trincheira Zeta" })).toBeNull();
     fireEvent.click(botao);
     expect(botao.getAttribute("aria-expanded")).toBe("true");
     const zeta = celulas(tabela, "Trincheira Zeta");
-    expect(zeta.map(texto)).toEqual(["Nota enviada 01/12, os 5 passos feitos", "—", "R$ 884.310,20", "R$ 884.310,20", ""]);
-    expect(zeta[0].querySelectorAll(".ta-med__passo--feito")).toHaveLength(5);
-    expect(texto(linhaDa(tabela, "Pavimentação Eta").querySelector(".ta-med__apoio"))).toBe("10ª medição e reajuste · competência out/2026");
+    expect(texto(zeta[0])).toBe("Nota enviada 01/12");
+    expect(texto(zeta[4])).toBe("");
     fireEvent.click(botao);
     expect(within(tabela).queryByRole("link", { name: "Trincheira Zeta" })).toBeNull();
   });
 
-  it("a vista Quadro do mês leva ao quadro, em endereço próprio", async () => {
-    await abrir();
-    fireEvent.click(screen.getByRole("button", { name: "Quadro do mês" }));
-    expect(window.location.pathname).toBe("/medicoes/quadro");
+  it("a busca (nome ou nº) e os chips do contratante filtram e vão para o endereço; sem resultado, o vazio por filtro limpa", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const tabela = await abrir();
+      fireEvent.change(screen.getByRole("searchbox", { name: "Buscar obra pelo nome ou nº" }), { target: { value: "estacoes" } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      expect(new URLSearchParams(window.location.search).get("busca")).toBe("estacoes");
+      expect(nomes(tabela)).toEqual(["Estações Épsilon", "Estações Lambda"]);
+      const chips = within(screen.getByRole("group", { name: "Contratante" }));
+      expect(chips.getAllByRole("button").map(texto)).toEqual(["Todos 2", "SINFRA 2"]);
+      fireEvent.click(chips.getByRole("button", { name: "SINFRA 2" }));
+      expect(new URLSearchParams(window.location.search).get("contratante")).toBe("SINFRA");
+      fireEvent.click(chips.getByRole("button", { name: "Todos 2" }));
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nada disso" } });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      expect(texto(within(tabela).getByRole("cell"))).toMatch(/^Nenhuma medição com esses filtros: “nada disso”\./);
+      fireEvent.click(within(tabela).getByRole("button", { name: "Limpar filtros" }));
+      expect(window.location.search).toBe("");
+      expect(nomes(tabela)).toHaveLength(9);
+    } finally { vi.useRealTimers(); }
   });
 
-  it("a vista Resumo das medições leva à página do resumo, em endereço próprio", async () => {
-    await abrir();
-    fireEvent.click(screen.getByRole("button", { name: "Resumo das medições" }));
-    expect(window.location.pathname).toBe("/resumo-medicoes");
-  });
-
-  it("a busca por obra não diferencia acento e vale para as concluídas; sem resultado, uma linha curta", async () => {
-    const tabela = await abrir();
-    const campo = screen.getByRole("searchbox", { name: "Buscar obra" });
-    fireEvent.change(campo, { target: { value: "estacoes" } });
-    expect(nomes(tabela)).toEqual(["Estações Épsilon", "Estações Lambda"]);
-    expect([...tabela.querySelectorAll("tr.ta-med__grupo th")].map(th => th.firstChild?.textContent)).toEqual(["Com o faturamento", "Com o órgão"]);
-    expect(within(tabela).queryByRole("button", { name: /Concluídas/ })).toBeNull();
-    fireEvent.change(campo, { target: { value: "nada disso" } });
-    expect(within(tabela).getByRole("cell", { name: "Nenhuma medição em aberto." }).getAttribute("colspan")).toBe("6");
-  });
-
-  it("o filtro: competência e contratante, no endereço, com a quantidade no botão; Esc fecha e devolve o foco", async () => {
-    const tabela = await abrir();
-    const botao = screen.getByRole("button", { name: "Filtrar" });
-    const painel = document.getElementById(botao.getAttribute("aria-controls")!) as HTMLElement;
-    fireEvent.click(botao);
-    const opcoes = (grupo: string) => within(within(painel).getByRole("group", { name: grupo })).getAllByRole("checkbox").map(c => c.closest("label")?.textContent);
-    expect(opcoes("Competência")).toEqual(["out/2026", "set/2026", "ago/2026"]);
-    expect(opcoes("Contratante")).toEqual(["MTPAR", "Pref. de Exemplo", "SES-MT", "SINFRA"]);
-    fireEvent.click(within(painel).getByRole("checkbox", { name: "set/2026" }));
-    fireEvent.click(within(painel).getByRole("checkbox", { name: "ago/2026" }));
+  it("o filtro de competência: várias, da mais recente, com a quantidade; o que veio no endereço vale ao abrir", async () => {
+    const tabela = await abrir("/medicoes?competencia=2026-09;2026-08");
     expect(nomes(tabela)).toEqual(["041/2025 · Corredor Iota", "Rodovia Gama"]);
-    expect(new URLSearchParams(window.location.search).get("competencia")).toBe("2026-09;2026-08");
-    fireEvent.click(within(painel).getByRole("checkbox", { name: "SINFRA" }));
-    const comConta = screen.getByRole("button", { name: "Filtrar, 3 filtros ativos" });
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(painel.hidden).toBe(true);
-    expect(document.activeElement).toBe(comConta);
-    fireEvent.click(comConta);
-    fireEvent.click(within(painel).getByRole("button", { name: "Limpar filtros" }));
+    const gatilho = screen.getByRole("button", { name: /Competência/ });
+    expect(texto(gatilho)).toBe("Competência2");
+    fireEvent.click(gatilho);
+    const painel = screen.getByRole("group", { name: "Competência" });
+    expect(within(painel).getAllByRole("checkbox").map(c => texto(c.closest("label")))).toEqual(["nov/20261", "out/20266", "set/20261", "ago/20261"]);
+    fireEvent.click(within(painel).getByRole("button", { name: "Limpar" }));
     expect(window.location.search).toBe("");
-    expect(nomes(tabela)).toHaveLength(8);
+    cleanup();
+    const sesmt = await abrir("/medicoes?contratante=SES-MT");
+    expect(nomes(sesmt)).toEqual(["Hospital Delta"]);
   });
 
-  it("o filtro que veio no endereço vale ao abrir", async () => {
-    const tabela = await abrir("/medicoes?contratante=SES-MT");
-    expect(nomes(tabela)).toEqual(["Hospital Delta"]);
-  });
-
-  it("o Iniciar medição abre a janela na competência em trabalho, fora da raiz da identidade nova", async () => {
-    const tabela = await abrir();
-    const alfa = linhaDa(tabela, "Sede Alfa");
-    expect(texto(within(alfa).getByRole("rowheader").querySelector(".ta-med__apoio"))).toBe("competência out/2026");
-    expect(within(alfa).getByRole("link", { name: "Sede Alfa" }).getAttribute("href")).toBe("/obras/1/medicoes");
-    expect(texto(celulas(tabela, "Sede Alfa")[0])).toBe("Não iniciada");
-    fireEvent.click(within(alfa).getByRole("button", { name: "Iniciar medição: Sede Alfa" }));
-    const janela = await screen.findByRole("dialog");
-    expect(within(janela).getByRole("heading", { name: "Sede Alfa · novembro de 2026" })).toBeTruthy();
-    const form = await waitFor(() => { const f = janela.querySelector("[data-nova-planilha='1']"); expect(f).not.toBeNull(); return f as HTMLElement; });
-    expect(form.dataset.competencia).toBe("2026-11");
-    expect(janela.closest(".ta-med")).toBeNull();
-  });
-
-  it("quem só consulta vê a mesma fila, sem botão de ato; o nome da linha continua levando à medição", async () => {
-    const tabela = await abrir("/medicoes", "diretoria");
-    expect(nomes(tabela)).toHaveLength(8);
-    expect(within(tabela).queryAllByRole("link", { name: /:/ })).toHaveLength(0);
-    expect(within(linhaDa(tabela, "Sede Alfa")).queryByRole("button")).toBeNull();
-    expect(texto(celulas(tabela, "Rodovia Gama")[4])).toBe("Aguardando");
-    expect(within(tabela).getByRole("link", { name: "Hospital Delta" }).getAttribute("href")).toBe("/obras/21/medicoes/210");
-  });
-
-  it("sem medição em aberto: uma linha curta, e a vista Fila com zero", async () => {
+  it("sem medição em aberto: o vazio, e a Fila com zero", async () => {
     responder({ grupos: [], concluidas: [], numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 } });
     const tabela = await abrir();
-    expect(within(tabela).getByRole("cell", { name: "Nenhuma medição em aberto." })).toBeTruthy();
-    expect(texto(screen.getByRole("button", { name: /Fila/ }))).toBe("Fila0");
+    expect(texto(within(tabela).getByRole("cell"))).toBe("Nenhuma medição em aberto.");
+    expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: /Fila/ }).textContent).toBe("Fila0");
   });
 
-  it("falha ao ler as medições: mensagem em português, sem a lista", async () => {
-    api.mockRejectedValue(new Error("falhou"));
+  it("enquanto lê, o esqueleto; a falha diz o que houve e o \"Tentar novamente\" lê de novo", async () => {
+    let falhar = true;
+    api.mockImplementation(async (url: string) => {
+      if (falhar) throw new Error("falhou");
+      return url === "/api/medicoes/lista" ? LISTA : MES;
+    });
     window.history.replaceState(null, "", "/medicoes");
     render(<Tela />);
-    expect(texto(await screen.findByRole("alert"))).toBe("Não foi possível ler as medições: Algo deu errado. Tente de novo. Recarregue a página para tentar de novo.");
-    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Carregando as medições");
+    const alerta = await screen.findByRole("alert");
+    expect(texto(alerta)).toMatch(/^Não foi possível ler as medições\./);
+    falhar = false;
+    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("table", { name: "Medições em aberto" })).toBeTruthy();
+  });
+});
+
+describe("Medições: a janela Nova medição (#925)", () => {
+  beforeEach(() => { responder(); });
+  afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("lista as obras ativas com a situação na competência; a que já tem medição avisa \"já tem a Nª\"; Continuar leva à Nova medição", async () => {
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = await screen.findByRole("dialog", { name: "Nova medição" });
+    const lista = await within(janela).findByRole("listbox", { name: "Obras ativas" });
+    expect(within(lista).getAllByRole("option").map(texto)).toEqual([
+      "Rodovia Gamanov/26: 12ª medição · Em análise (Análise do órgão)SINFRA", "Sede Alfanov/26 não iniciadaSINFRA"]);
+    const continuar = within(janela).getByRole("button", { name: "Continuar" }) as HTMLButtonElement;
+    expect(continuar.disabled).toBe(true);
+    fireEvent.click(within(lista).getByRole("option", { name: /Rodovia Gama/ }));
+    expect(texto(within(janela).getByRole("status"))).toMatch(/^Rodovia Gama já tem a 12ª medição de nov\/2026, em Em análise \(Análise do órgão\)\./);
+    expect(within(janela).getByRole("link", { name: /Abrir a 12ª medição/ }).getAttribute("href")).toBe("/obras/12/medicoes/120");
+    fireEvent.click(within(lista).getByRole("option", { name: /Sede Alfa/ }));
+    expect(within(janela).queryByRole("status")).toBeNull();
+    fireEvent.click(continuar);
+    expect(window.location.pathname).toBe("/obras/1/medicoes/nova");
+  });
+
+  it("a busca filtra as obras e diz a que ficou fora por estar em encerramento", async () => {
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = await screen.findByRole("dialog", { name: "Nova medição" });
+    await within(janela).findByRole("listbox");
+    fireEvent.change(within(janela).getByRole("searchbox"), { target: { value: "omega" } });
+    expect(within(janela).getByText("Nenhuma obra ativa com esse nome.")).toBeTruthy();
+    expect(within(janela).getByText("Fora da lista, por estar com o contrato em encerramento: Escola Ômega.")).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Cancelar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

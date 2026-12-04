@@ -1,0 +1,94 @@
+/* MEDIÇÕES (#925, docs/adr/0022): o que o kit (kit.css) não tem e as três vistas e a janela Nova medição precisam. Tudo
+   com o prefixo med-, por cima do kit; cor, letra, canto e espaço só por var() do kit. Veio do protótipo aprovado
+   (final-kit/medicoes.css), sem a moldura do protótipo. */
+
+/* gatilho de dica em texto: o sublinhado pontilhado que diz "tem explicação aqui" */
+.med-gatilho-texto { cursor: help; text-decoration: underline dotted var(--ta-cinza-300); text-underline-offset: 3px; }
+.med-gatilho-texto:focus-visible { outline-offset: 2px; }
+
+.med-topo { display: flex; flex-direction: column; }
+.med-pagina { padding-bottom: var(--k-espaco-6); overflow-x: clip; }
+
+/* controles da cabeça do cartão (busca, Competência, Exportar CSV) lado a lado */
+.med-controles { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-3); }
+.med-controles > .k-procura { flex: 0 1 260px; width: 260px; min-width: 0; }
+.med-linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--k-espaco-3); }
+.med-corpo { padding: var(--k-espaco-5) var(--k-espaco-6) var(--k-espaco-6); }
+
+/* valor aprovado com a diferença embaixo */
+.med-valor { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.med-valor .k-selo { font-variant-numeric: tabular-nums; }
+
+/* SIGA na coluna do ato: o setor como link e a situação pela regra do SIGA, alinhados à direita */
+.med-siga { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.med-siga__setor { font-weight: 600; }
+.med-siga .k-parada { align-items: flex-end; }
+.med-siga .k-parada__dias { font-size: var(--ta-texto-12); line-height: 16px; }
+.med-siga .k-parada__apoio { padding-left: 0; }
+
+/* o menu Competência da Fila */
+.med-seletor-comp { position: relative; }
+
+@media (min-width: 768px) {
+  .med-fila .k-tabela__principal { min-width: 300px; }
+  .med-fila .k-tabela__acao { text-align: right; }
+}
+@media (max-width: 767px) {
+  .med-siga, .med-siga .k-parada { align-items: flex-start; text-align: left; }
+  .med-valor { align-items: flex-start; }
+}
+
+/* Mês · cartão da competência */
+.med-comp__linha { flex-wrap: wrap; row-gap: var(--k-espaco-2); }
+.med-comp > .k-cartao__cabeca { padding: var(--k-espaco-5) var(--k-espaco-6) var(--k-espaco-4); }
+.med-faixa { border-top: 1px solid var(--ta-cinza-200); border-radius: 0 0 calc(var(--ta-raio-16) - 1px) calc(var(--ta-raio-16) - 1px); }
+.med-comp__falha { padding-top: 0; }
+.med-faixa__dica { display: flex; align-items: stretch; }
+.med-faixa__dica > .k-faixa-etapas__etapa { flex: 1 1 auto; min-width: 0; text-align: left; }
+.med-faixa__dica > .k-dica__texto { top: 8px; bottom: auto; left: 8px; right: 8px; width: auto; max-width: none; transform: none; }
+
+/* Mês · tabela da competência */
+.med-mes .k-tabela__principal { min-width: 150px; }
+.med-mes .k-tabela__acao { min-width: 128px; text-align: right; }
+.med-mes > * > tr > :not(:first-child):not(:last-child) { padding-left: var(--k-espaco-2); padding-right: var(--k-espaco-2); }
+@media (min-width: 1024px) and (max-width: 1439px) {
+  .med-mes > * > tr > :last-child { position: sticky; right: 0; z-index: 1; box-shadow: inset 1px 0 0 var(--ta-cinza-100); }
+}
+.med-mes .med-siga { max-width: 168px; }
+.med-mes .med-siga .k-parada__dias { text-align: right; }
+.med-mes .med-siga .k-parada__apoio { white-space: normal; text-align: right; }
+.med-etapa-cab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.med-vez { --k-tabela-fundo: var(--ta-cinza-50); background: var(--ta-cinza-50); }
+.med-vez__pilha { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.med-vez__linha { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* etapa já feita: o visto verde com a data */
+.med-feito { display: inline-flex; align-items: center; gap: 6px; color: var(--ta-cinza-700); white-space: nowrap; }
+.med-feito > .k-icone { color: var(--ta-verde-600); }
+.med-feito__sem-data { color: var(--ta-cinza-500); font-size: var(--ta-texto-12); font-style: italic; }
+.med-grupo { display: flex; align-items: center; justify-content: space-between; gap: var(--k-espaco-3); }
+.med-nota { justify-content: flex-start; flex-wrap: nowrap; align-items: flex-start; gap: var(--k-espaco-2); padding: var(--k-espaco-4) var(--k-espaco-6); color: var(--ta-cinza-500); }
+.med-nota > .k-icone { flex: none; margin-top: 2px; }
+.med-nota .k-apoio { margin: 0; }
+
+/* 12 meses: a coluna da competência atual em cinza e as células centradas */
+.med-m12__mes, .med-m12__cel { text-align: center; }
+.med-m12__trab { --k-tabela-fundo: var(--ta-cinza-50); background: var(--ta-cinza-50); }
+.med-m12__tabela .k-tabela__principal { min-width: 200px; }
+.med-m12__tabela > * > tr > :is(.med-m12__mes, .med-m12__cel) { padding-left: 2px; padding-right: 2px; }
+.med-m12__tabela .k-tabela__grupo-nome, .med-mes .med-grupo > .k-tabela__grupo-nome { position: sticky; left: var(--k-espaco-4); }
+.med-m12__tabela .k-tabela__principal .k-selo { margin-top: 4px; }
+.med-m12__selo { text-decoration: none; white-space: nowrap; }
+.med-m12__selo:hover { text-decoration: underline; }
+.med-m12__esqueleto { display: grid; grid-template-columns: 2fr repeat(12, 1fr); gap: var(--k-espaco-3); padding: var(--k-espaco-2) 0; }
+
+/* janela Nova medição: a lista de obras no fluxo, na largura da janela e sem sombra */
+.med-janela .k-campo { display: flex; flex-direction: column; gap: var(--k-espaco-2); }
+.med-janela__obras { position: static; max-width: none; min-width: 0; margin-top: 0; box-shadow: none; max-height: 320px; overflow-y: auto; }
+.med-janela__obras .k-lista-solta__item > .k-lista-solta__apoio { flex: none; }
+.med-janela .k-aviso { margin-top: var(--k-espaco-4); }
+
+/* o vazio dentro da tabela que rola de lado fica preso à esquerda, na largura do cartão */
+.med-mes .k-tabela__vazia .k-vazio, .med-m12__tabela .k-tabela__vazia .k-vazio { position: sticky; left: 0; box-sizing: border-box; width: min(100%, calc(100vw - 34px)); }
+@media (max-width: 639px) {
+  .med-controles > .k-procura { width: auto; flex: 1 1 140px; }
+}

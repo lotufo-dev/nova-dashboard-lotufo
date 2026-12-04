@@ -23,7 +23,7 @@ describe("navegação por perfil", () => {
   it("o menu tem as nove áreas, na ordem, cada uma com as páginas dela (#814; Licitações na #908); Custos espera a #804", () => {
     expect(AREAS.map(a => [a.rotulo, a.paginas.map(i => ROTULO[i])])).toEqual([
       ["Painel", ["Início"]],
-      ["Medições", ["Medições", "Resumo das medições"]],
+      ["Medições", ["Medições"]],
       ["Obras", ["Obras"]],
       ["Financeiro", ["Fechamento", "Em aberto"]],
       ["Prazos e avisos", ["Avisos"]],
@@ -36,28 +36,29 @@ describe("navegação por perfil", () => {
     const todas = AREAS.flatMap(a => a.paginas);
     expect([...todas].sort()).toEqual((Object.keys(ROTULO) as ItemMenu[]).sort());
     expect(new Set(todas).size).toBe(todas.length);
-    // só Obras é a área que é a própria página: aparece uma vez, sem o nome repetido
-    expect(AREAS.filter(areaEhAPagina).map(a => a.id)).toEqual(["obras"]);
+    // Medições (desde a #925, com as três vistas numa página só) e Obras são as áreas que são a própria página: aparecem
+    // uma vez, sem o nome repetido
+    expect(AREAS.filter(areaEhAPagina).map(a => a.id)).toEqual(["medicoes", "obras"]);
   });
 
   it("cada perfil vê o recorte dele; área sem página do perfil não aparece", () => {
     const menu = (perfil: string) => menuDe(perfil, PERMISSOES[perfil]).map(a => [a.rotulo, a.paginas]);
     expect(menu("admin")).toEqual([
-      ["Painel", ["inicio"]], ["Medições", ["medicoes", "resumo-medicoes"]], ["Obras", ["obras"]],
+      ["Painel", ["inicio"]], ["Medições", ["medicoes"]], ["Obras", ["obras"]],
       ["Financeiro", ["fechamento", "a-receber"]], ["Prazos e avisos", ["avisos"]], ["Órgãos", ["siga"]],
       ["Licitações", ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"]],
       ["Documentos", ["certidoes", "regularidade", "garantias"]], ["Sistema", ["ancoras-docusign", "admin", "conta"]],
     ]);
     // a engenharia não tem a área Licitações (#908): só o administrador
     expect(menu("engenharia")).toEqual([
-      ["Painel", ["inicio"]], ["Medições", ["medicoes", "resumo-medicoes"]], ["Obras", ["obras"]],
+      ["Painel", ["inicio"]], ["Medições", ["medicoes"]], ["Obras", ["obras"]],
       ["Financeiro", ["fechamento", "a-receber"]], ["Prazos e avisos", ["avisos"]], ["Órgãos", ["siga"]],
       ["Documentos", ["certidoes", "regularidade", "garantias"]], ["Sistema", ["ancoras-docusign", "conta"]],
     ]);
-    // decisão 3: a diretoria sem Medições (a tela de quem opera), sem Âncoras e sem Administração; com o SIGA, só para
-    // ler (#829, decisão do dono de 19/11/2026); sem as Licitações (#908), que são só do administrador
+    // a diretoria sem Âncoras e sem Administração; com o SIGA, só para ler (#829, decisão do dono de 19/11/2026); sem
+    // as Licitações (#908), que são só do administrador. Medições (#925): o item que abre no Mês, no lugar do Resumo
     expect(menu("diretoria")).toEqual([
-      ["Painel", ["inicio"]], ["Medições", ["resumo-medicoes"]], ["Obras", ["obras"]],
+      ["Painel", ["inicio"]], ["Medições", ["medicoes"]], ["Obras", ["obras"]],
       ["Financeiro", ["fechamento", "a-receber"]], ["Prazos e avisos", ["avisos"]], ["Órgãos", ["siga"]],
       ["Documentos", ["certidoes", "regularidade", "garantias"]], ["Sistema", ["conta"]],
     ]);
@@ -101,7 +102,8 @@ describe("navegação por perfil", () => {
     // o menu de antes das áreas (09/10/2026), por perfil
     const ANTES: Record<string, string[]> = {
       engenharia: ["inicio", "medicoes", "resumo-medicoes", "obras", "avisos", "siga", "documentos", "fechamento", "ancoras-docusign"],
-      // #829 (decisão do dono de 19/11/2026): a diretoria ganhou o SIGA, só para ler
+      // #829 (decisão do dono de 19/11/2026): a diretoria ganhou o SIGA, só para ler. #925 (docs/adr/0022): a diretoria
+      // TROCOU o Resumo das medições pelo item Medições, que abre para ela no Mês (o que o Resumo mostrava, só para ler)
       diretoria: ["inicio", "resumo-medicoes", "obras", "avisos", "siga", "documentos", "fechamento"],
       // #908 (decisão do dono de 24/11/2026): o administrador GANHOU a área Licitações, pela permissão
       // `ver_licitacoes`. É a única tela ganha desde as áreas; a diretoria e a engenharia não a têm, e continuam protegidas
@@ -110,24 +112,27 @@ describe("navegação por perfil", () => {
     // de onde vem cada página que nasceu com as áreas: Em aberto é de quem vê o Fechamento; as três de Documentos eram
     // as abas da tela Documentos; a Minha conta sempre foi de todos (pelo avatar do topo); as Favoritas são de quem vê
     // a Triagem (a mesma permissão)
+    // #925: o Resumo das medições saiu, e as três vistas de Medições (Fila, Mês, 12 meses) ficaram no lugar dele
     const VEM_DE: Partial<Record<ItemMenu, string | null>> = {
       "a-receber": "fechamento", certidoes: "documentos", regularidade: "documentos", garantias: "documentos", conta: null,
       "licitacoes-favoritas": "licitacoes", "licitacoes-todas": "licitacoes",
       "licitacoes-resultados": "licitacoes", "licitacoes-fontes": "licitacoes" };
+    // a troca da diretoria (#925): o item Medições no lugar do Resumo, não um ganho
+    const TROCA: Record<string, Partial<Record<string, string>>> = { diretoria: { medicoes: "resumo-medicoes" } };
     for (const perfil of ["engenharia", "diretoria", "admin"]) {
-      const exigidas = paginasDe(perfil, PERMISSOES[perfil]).map(i => (i in VEM_DE ? VEM_DE[i] : i)).filter(x => x !== null);
+      const exigidas = paginasDe(perfil, PERMISSOES[perfil]).map(i => (i in VEM_DE ? VEM_DE[i] : TROCA[perfil]?.[i] ?? i)).filter(x => x !== null);
       for (const tela of exigidas) expect(ANTES[perfil], `${perfil} não via ${tela}`).toContain(tela);
-      // e nada do que o perfil via sumiu
-      for (const tela of ANTES[perfil]) expect(exigidas, `${perfil} perdeu ${tela}`).toContain(tela);
+      // e nada do que o perfil via sumiu, fora o Resumo, que virou o Mês de Medições
+      for (const tela of ANTES[perfil].filter(t => t !== "resumo-medicoes" || perfil === "diretoria")) expect(exigidas, `${perfil} perdeu ${tela}`).toContain(tela);
     }
     // o que o servidor nega à diretoria (`editar_cadastros`, `administrar`) continua fora do menu dela
-    for (const i of ["ancoras-docusign", "admin", "medicoes"] as ItemMenu[]) expect(paginasDe("diretoria", PERMISSOES.diretoria)).not.toContain(i);
+    for (const i of ["ancoras-docusign", "admin"] as ItemMenu[]) expect(paginasDe("diretoria", PERMISSOES.diretoria)).not.toContain(i);
     expect(paginasDe("engenharia", PERMISSOES.engenharia)).not.toContain("admin");
   });
 
   it("cada página do menu tem o próprio endereço", () => {
     const enderecosDoMenu = paginasDe("admin", PERMISSOES.admin).map(i => caminhoDe(rotaDoItem(i)));
-    expect(enderecosDoMenu).toEqual(["/inicio", "/medicoes", "/resumo-medicoes", "/obras", "/fechamento", "/a-receber", "/avisos", "/siga",
+    expect(enderecosDoMenu).toEqual(["/inicio", "/medicoes", "/obras", "/fechamento", "/a-receber", "/avisos", "/siga",
       "/licitacoes", "/licitacoes/favoritas", "/licitacoes/todas", "/licitacoes/resultados", "/licitacoes/fontes",
       "/documentos", "/documentos/regularidade", "/documentos/garantias", "/ancoras-docusign", "/admin", "/conta"]);
     expect(new Set(enderecosDoMenu).size).toBe(enderecosDoMenu.length);
@@ -149,8 +154,8 @@ describe("navegação por perfil", () => {
     expect(itemDe({ tela: "medicao", obra: 7, id: 723 }, "engenharia")).toBe("medicoes");
     expect(itemDe({ tela: "nova-medicao", obra: 7 }, "admin")).toBe("medicoes");
     expect(itemDe({ tela: "notas-envio", id: 55 })).toBe("medicoes");
-    // a diretoria não tem Medições no menu: para ela a medição acende Obras, por onde ela chega
-    expect(itemDe({ tela: "medicao", obra: 7, id: 723 }, "diretoria")).toBe("obras");
+    // a diretoria também tem Medições no menu desde a #925: a medição acende Medições para ela
+    expect(itemDe({ tela: "medicao", obra: 7, id: 723 }, "diretoria")).toBe("medicoes");
     // a página do contratante fica dentro de Obras (#805), em qualquer aba
     expect(itemDe({ tela: "contratante", chave: "sinfra" })).toBe("obras");
     expect(itemDe({ tela: "contratante", chave: "sinfra", aba: "a-receber" })).toBe("obras");
@@ -162,7 +167,7 @@ describe("navegação por perfil", () => {
     expect(itemDe({ tela: "documentos-empresa", id: 3, aba: "regularidade" })).toBe("regularidade");
     expect(itemDe({ tela: "documentos-empresa", id: 3, aba: "garantia" })).toBe("garantias");
     expect(itemDe({ tela: "medicoes" })).toBe("medicoes");
-    expect(itemDe({ tela: "resumo-medicoes" })).toBe("resumo-medicoes");                            // #749
+    expect(itemDe({ tela: "medicoes", aba: "12-meses" })).toBe("medicoes");                        // #925
     // Licitações (#908): cada endereço acende a página dele
     expect(itemDe({ tela: "licitacoes" })).toBe("licitacoes");
     expect(itemDe({ tela: "licitacoes-favoritas" })).toBe("licitacoes-favoritas");
@@ -171,7 +176,7 @@ describe("navegação por perfil", () => {
 
   it("a área acesa é a da página acesa", () => {
     expect(areaDe({ tela: "inicio" })).toBe("painel");
-    expect(areaDe({ tela: "resumo-medicoes" })).toBe("medicoes");
+    expect(areaDe({ tela: "medicoes", aba: "mes" })).toBe("medicoes");
     expect(areaDe({ tela: "obra", id: 7, aba: "ficha" })).toBe("obras");
     expect(areaDe({ tela: "a-receber" })).toBe("financeiro");
     expect(areaDe({ tela: "avisos" })).toBe("prazos");
@@ -180,7 +185,7 @@ describe("navegação por perfil", () => {
     expect(areaDe({ tela: "licitacoes-favoritas" })).toBe("licitacoes");
     expect(areaDe({ tela: "documentos-empresa", id: 3, aba: "garantia" })).toBe("documentos");
     expect(areaDe({ tela: "conta" })).toBe("sistema");
-    expect(areaDe({ tela: "medicao", obra: 7, id: 1 }, "diretoria")).toBe("obras");
+    expect(areaDe({ tela: "medicao", obra: 7, id: 1 }, "diretoria")).toBe("medicoes");
     expect(areaDe({ tela: "raiz" })).toBeNull();
   });
 
@@ -195,7 +200,8 @@ describe("navegação por perfil", () => {
     expect(vistaDe({ tela: "obras", aba: "qdop" })).toBe("QDOP");
     expect(vistaDe({ tela: "obras" })).toBeUndefined();
     expect(vistaDe({ tela: "obras", aba: "contratantes" })).toBeUndefined();
-    expect(vistaDe({ tela: "medicoes", aba: "quadro" })).toBe("Quadro do mês");
+    expect(vistaDe({ tela: "medicoes", aba: "mes" })).toBe("Mês");
+    expect(vistaDe({ tela: "medicoes", aba: "12-meses" })).toBe("12 meses");
     expect(vistaDe({ tela: "admin", aba: "usuarios" })).toBe("Usuários");
     expect(vistaDe({ tela: "admin", aba: "saude" })).toBeUndefined();
     // as abas do Fechamento (#815): a de comparação se chama pelos anos que a página publica; sem eles, "Comparação"
@@ -217,7 +223,6 @@ describe("o caminho de cada rota (#814)", () => {
     expect(enderecos(de({ tela: "a-receber" }))).toEqual(["/fechamento", "/a-receber"]);
     expect(rotulos(de({ tela: "avisos" }))).toEqual(["Prazos e avisos", "Avisos"]);
     expect(rotulos(de({ tela: "siga" }))).toEqual(["Órgãos", "SIGA"]);
-    expect(rotulos(de({ tela: "resumo-medicoes" }))).toEqual(["Medições", "Resumo das medições"]);
     expect(rotulos(de({ tela: "ancoras-docusign" }))).toEqual(["Sistema", "Âncoras DocuSign"]);
     expect(rotulos(de({ tela: "conta" }))).toEqual(["Sistema", "Minha conta"]);
     expect(rotulos(de({ tela: "documentos" }))).toEqual(["Documentos", "Certidões"]);
@@ -228,10 +233,9 @@ describe("o caminho de cada rota (#814)", () => {
   });
 
   it("a área leva à primeira página que o perfil tem nela; quando essa página é a própria, a área é só texto", () => {
-    expect(enderecos(de({ tela: "resumo-medicoes" }, "engenharia"))).toEqual(["/medicoes", "/resumo-medicoes"]);
+    expect(enderecos(de({ tela: "medicoes", aba: "mes" }, "engenharia"))).toEqual(["/medicoes", "/medicoes/mes"]);
     expect(enderecos(de({ tela: "conta" }, "admin"))).toEqual(["/ancoras-docusign", "/conta"]);
     // 19/11/2026: o trecho que levaria à própria página não é link
-    expect(enderecos(de({ tela: "resumo-medicoes" }, "diretoria"))).toEqual([null, "/resumo-medicoes"]);
     expect(enderecos(de({ tela: "conta" }, "diretoria"))).toEqual([null, "/conta"]);
     expect(enderecos(de({ tela: "fechamento" }))).toEqual([null, "/fechamento"]);
     expect(enderecos(de({ tela: "inicio" }))).toEqual([null, "/inicio"]);
@@ -291,7 +295,7 @@ describe("o caminho de cada rota (#814)", () => {
     expect(rotulos(de({ tela: "obras" }))).toEqual(["Obras"]);
     expect(rotulos(de({ tela: "medicoes" }))).toEqual(["Medições"]);
     expect(rotulos(de({ tela: "medicoes", aba: "fila" }))).toEqual(["Medições"]);
-    expect(rotulos(de({ tela: "medicoes", aba: "quadro" }))).toEqual(["Medições", "Quadro do mês"]);
+    expect(rotulos(de({ tela: "medicoes", aba: "mes" }))).toEqual(["Medições", "Mês"]);
     expect(rotulos(de({ tela: "obras", aba: "todas" }))).toEqual(["Obras", "Todas as obras"]);
     expect(rotulos(de({ tela: "obras", aba: "andamento" }))).toEqual(["Obras", "Andamento"]);
     expect(enderecos(de({ tela: "obras", aba: "qdop" }))).toEqual(["/obras", "/obras/qdop"]);
@@ -385,7 +389,7 @@ describe("o caminho de cada rota (#814)", () => {
 
   it("toda rota tem caminho, com um título só, e o último trecho é o endereço dela", () => {
     const rotas: Rota[] = [
-      { tela: "inicio" }, { tela: "medicoes" }, { tela: "medicoes", aba: "quadro" }, { tela: "resumo-medicoes" }, { tela: "avisos" },
+      { tela: "inicio" }, { tela: "medicoes" }, { tela: "medicoes", aba: "mes" }, { tela: "medicoes", aba: "12-meses" }, { tela: "avisos" },
       { tela: "siga" }, { tela: "licitacoes" }, { tela: "licitacoes-favoritas" }, { tela: "licitacoes-todas" },
       { tela: "licitacoes-todas", vista: "grande-vulto" }, { tela: "licitacoes-resultados" }, { tela: "licitacoes-fontes" },
       { tela: "documentos" }, { tela: "documentos", pagina: "regularidade" }, { tela: "documentos-empresa", id: 3 },

@@ -4,7 +4,8 @@ import { buscaDosAvisos, caminhoDe, hrefDe, mesDaBusca, origemPara, parseRota, s
 describe("rota", () => {
   it("toda rota tem um caminho canônico e volta igual", () => {
     const rotas: Rota[] = [
-      { tela: "inicio" }, { tela: "medicoes" }, { tela: "resumo-medicoes" }, { tela: "fechamento" }, { tela: "obras" },
+      { tela: "inicio" }, { tela: "medicoes" }, { tela: "medicoes", aba: "mes" }, { tela: "medicoes", aba: "12-meses" },
+      { tela: "fechamento" }, { tela: "obras" },
       { tela: "obras", aba: "todas" }, { tela: "obras", aba: "andamento" }, { tela: "obras", aba: "qdop" },
       { tela: "contratante", chave: "sinfra" }, { tela: "contratante", chave: "pref-cuiaba" },
       { tela: "documentos" }, { tela: "admin" }, { tela: "conta" }, { tela: "avisos" }, { tela: "siga" },
@@ -107,14 +108,18 @@ describe("rota", () => {
     for (const c of ["/medicoes/x", "/medicoes/enviar-nota/1", "/medicoes/em-andamento/1", "/medicoes/quadro/1"]) expect(parseRota(c)).toEqual({ tela: "raiz" });
   });
 
-  it("as vistas de Medições têm endereço: o quadro do mês; a fila é a padrão e não entra na URL (#805); os meses anteriores voltam à fila (#925)", () => {
-    expect(parseRota("/medicoes/quadro")).toEqual({ tela: "medicoes", aba: "quadro" });
+  it("as três vistas de Medições têm endereço; o Quadro do mês e o Resumo das medições abrem o Mês (#925)", () => {
+    expect(parseRota("/medicoes/mes")).toEqual({ tela: "medicoes", aba: "mes" });
+    expect(parseRota("/medicoes/12-meses")).toEqual({ tela: "medicoes", aba: "12-meses" });
+    expect(caminhoDe({ tela: "medicoes", aba: "mes" })).toBe("/medicoes/mes");
+    expect(caminhoDe({ tela: "medicoes", aba: "12-meses" })).toBe("/medicoes/12-meses");
+    expect(parseRota("/medicoes/quadro")).toEqual({ tela: "medicoes", aba: "mes" });
+    expect(parseRota("/resumo-medicoes")).toEqual({ tela: "medicoes", aba: "mes" });
     expect(parseRota("/medicoes/anteriores")).toEqual({ tela: "medicoes" });
-    expect(caminhoDe({ tela: "medicoes", aba: "quadro" })).toBe("/medicoes/quadro");
     expect(parseRota("/medicoes/fila")).toEqual({ tela: "medicoes" });
     expect(caminhoDe({ tela: "medicoes", aba: "fila" })).toBe("/medicoes");
-    // a competência vai na busca, em qualquer vista
-    expect(hrefDe({ tela: "medicoes", aba: "quadro" }, { mes: "2026-09" })).toBe("/medicoes/quadro?mes=2026-09");
+    // a competência vai na busca
+    expect(hrefDe({ tela: "medicoes", aba: "mes" }, { competencia: "2026-09" })).toBe("/medicoes/mes?competencia=2026-09");
   });
 
   it("as abas antigas de Medições levam à fila", () => {
