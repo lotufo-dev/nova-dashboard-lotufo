@@ -619,15 +619,29 @@ def _campos(conn, p: dict, c: dict, hoje: datetime.date) -> dict:
                        "data_oficio_anterior": _br(enviado),
                        "dias_sem_resposta": str((hoje - datetime.date.fromisoformat(enviado)).days) if enviado else ""}
     elif p["tipo"] == "prazo":
-        fim = prazos.situacao(conn, c["id"], hoje)["execucao_fim"]
+        s = prazos.situacao(conn, c["id"], hoje)
+        fim = s["execucao_fim"]
         novo = (datetime.date.fromisoformat(fim) + datetime.timedelta(days=p["dias"])).isoformat() if fim else None
         campos |= {"historico": prazos.historico_texto(conn, c["id"]), "justificativa": p["justificativa"] or "",
-                   "dias": str(p["dias"]), "fim_execucao": _br(fim), "novo_fim_execucao": _br(novo)}
+                   "dias": str(p["dias"]), "fim_execucao": _br(fim), "novo_fim_execucao": _br(novo),
+                   "pedido_vigencia": pedido_de_vigencia(novo, s["vigencia_fim"], s["folga"]["real"])}
     elif p["tipo"] == "conclusao":
         m = _medicao_final(conn, c["id"])
         campos |= {"medicao_final": medicoes.titulo(m) if m else "medição final",
                    "data_final": _br(m["final_em"]) if m and m.get("final_em") else ""}
     return campos
+
+
+def pedido_de_vigencia(novo_fim: str | None, vigencia_fim: str | None, folga: int | None) -> str:
+    """Decisao 5 do dono na tela Obra (03/12/2026): se a nova data final da execucao chega ao fim da vigencia ou passa
+    dele, a carta pede tambem a vigencia, mantida a folga de hoje entre os dois fins. O campo {pedido_vigencia} da
+    carta de prazo; vazio quando a vigencia cobre a nova data (ou falta uma das datas)."""
+    if not novo_fim or not vigencia_fim or novo_fim < vigencia_fim:
+        return ""
+    dias = max(folga or 0, 0)
+    nova = (datetime.date.fromisoformat(novo_fim) + datetime.timedelta(days=dias)).isoformat()
+    return (f"Pedimos também a prorrogação da vigência, de {_br(vigencia_fim)} para {_br(nova)}, mantida a folga de "
+            f"{dias} {'dia' if dias == 1 else 'dias'} entre o fim da execução e o da vigência.")
 
 
 def _texto(conn, p: dict, c: dict, chave: str) -> str:
