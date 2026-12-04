@@ -116,7 +116,7 @@ _ARQUIVO = "devolve arquivo (PDF, planilha, zip), não JSON"
 _SESSAO = "muda a cada sessão ou a cada minuto (acesso, auditoria, saúde): só faria ruído na comparação"
 _CORREIO = "estado da caixa de e-mail de quem está logado; no servidor de prova é o simulador"
 _PARAMETRO = "só responde com os parâmetros que a tela manda (número, competência, período)"
-_RECORTE = "recorte por contratante de rota que já está no retrato (/api/medicoes/fila, /api/a-receber, /api/siga)"
+_RECORTE = "recorte por contratante de rota que já está no retrato (/api/medicoes/fila, /api/siga)"
 FORA = {
     "/api/health": _SESSAO,
     "/api/auth/eu": _SESSAO,
@@ -137,6 +137,8 @@ FORA = {
     "/api/sino": "junta a saúde do servidor e a conta de quem está logado; os fatos de origem já têm retrato",
     "/api/contratos/{contrato_id}/medicoes.csv": _ARQUIVO,
     "/api/resumo-medicoes.csv": _ARQUIVO,
+    "/api/a-receber.csv": _ARQUIVO,
+    "/api/fechamento.csv": _ARQUIVO,
     "/api/certidoes/{certidao_id}/arquivo": _ARQUIVO,
     "/api/diretoria/qdop.xlsx": _ARQUIVO,
     "/api/documentos/zip": _ARQUIVO,
@@ -153,7 +155,6 @@ FORA = {
     "/api/protocolos/{pid}/comprovante": _ARQUIVO,
     # as abas da pagina do contratante (#818): o recorte por contratante de rotas que ja' estao no retrato
     "/api/contratantes/{chave}/medicoes": _RECORTE,
-    "/api/contratantes/{chave}/a-receber": _RECORTE,
     "/api/contratantes/{chave}/siga": _RECORTE,
 }
 
