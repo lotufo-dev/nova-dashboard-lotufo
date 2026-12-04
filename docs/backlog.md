@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-03 moldura do kit (`docs/adr/0021`): sem deploy até as 14 telas aprovadas estarem no sistema (decisão do dono, "esperar as telas"). Próximo marco: Entrar e Início. Apagar esta linha no deploy que levar as telas.
 - 2026-12-03 moldura do kit (`docs/adr/0021`), estados do sino que esperam o servidor guardar a falha: "Protocolo não enviado: recusado pela conta Microsoft", "Cobrança de certidões: N e-mails não enviados" e a conta Microsoft que "precisa reconectar" (hoje o sino só sabe "desconectada"). Cada um entra em `sino.py` quando a falha tiver registro próprio.
 - 2026-12-03 moldura do kit, servidor: conferir a conta Microsoft ao abrir a moldura (hoje o ponto do avatar lê `/api/correio/status`, que diz só configurado e conectado) e ler as respostas do órgão a cada 15 minutos no servidor, em vez de a tela de quem envia disparar a leitura a cada 5.
 - 2026-12-03 moldura do kit, o `Caminho` das páginas antigas ainda escreve as áreas do menu antigo (`AREAS` em `navegacao.ts`: "Órgãos › SIGA", "Prazos e avisos › Avisos", "Sistema › Minha conta"), e o trecho "Financeiro" leva a `/fechamento` enquanto o item do menu leva a `/a-receber`. Some quando cada tela ganhar o cabeçalho no kit.

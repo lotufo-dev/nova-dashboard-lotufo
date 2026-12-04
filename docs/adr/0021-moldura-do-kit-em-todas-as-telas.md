@@ -40,6 +40,10 @@ Decidimos quatro coisas.
 - **O menu segue o mapa aprovado em 02/12/2026** (`menuMoldura.ts`): oito itens sem subitens, com a Início no alto e os
   grupos Operação, Gestão e Sistema; Avisos e Âncoras DocuSign saíram do menu, e a Minha conta foi para o menu da conta. O `Caminho` ainda
   escreve as áreas antigas de `AREAS` (`navegacao.ts`), até cada tela ganhar o seu cabeçalho no kit.
+- **A moldura não vai sozinha para a produção** (decisão do dono de 03/12/2026, "esperar as telas"): o deploy só
+  acontece quando as 14 telas aprovadas estiverem no sistema. Enquanto isso, o que está na `master` com a moldura não é
+  o que roda no `<servidor>`; um deploy por outro motivo levaria a moldura junto, então correção urgente da produção sai
+  de um ramo a partir do commit que está no ar, com `deploy.ps1 -Ref <ramo>` (`docs/runbook.md`).
 - **Ficaram para depois**, em `docs/backlog.md`: os estados do sino que dependem de o servidor guardar a falha
   (protocolo recusado pela conta Microsoft, cobrança de certidões não enviada, "precisa reconectar") e a leitura das
   respostas a cada 15 minutos no servidor.
