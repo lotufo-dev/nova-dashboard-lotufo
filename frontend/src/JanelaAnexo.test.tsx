@@ -113,10 +113,65 @@ it("digitação: falta de campo diz o que falta (alerta) sem enviar; 409 vira J�
   fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-02-28" } });
   expect(within(c).queryByRole("alert")).toBeNull();
   fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
-  await within(c).findByText("Já cadastrada");
+  await within(c).findByText("Já cadastrada · válida até 28/02/2027");       // o selo do protótipo
   within(c).getByText(/Certidão já cadastrada/);
   expect(within(c).queryByRole("button", { name: "Salvar" })).toBeNull();
-  expect(ultimoEnvio()[1].get("corrigido")).toBeNull();     // digitacao do que nao foi lido nao e' correcao
+  expect(within(c).queryByRole("button", { name: /Corrigir/ })).toBeNull();
+  // a digitacao abriu com o que a leitura achou (`lidos`): e' correcao, o lido e o digitado vao para a auditoria
+  expect(ultimoEnvio()[1].get("corrigido")).toBe("1");
+});
+
+it("digitação do PDF sem nada lido não é correção; sem texto, oferece a regularidade mensal", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "sem-texto", digitavel: true, mensagem: "PDF sem texto: digite os dados." })
+    .mockResolvedValueOnce({ id: 1, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "fgts", validade: "2027-02-28" });
+  render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="fgts" />);
+  anexar(pdf("crf.pdf"));
+  const c = await waitFor(() => { const f = ficha("crf.pdf"); within(f).getByText("Digite os dados"); return f; });
+  within(c).getByRole("option", { name: "Regularidade mensal" });
+  fireEvent.change(within(c).getByLabelText("Emissão"), { target: { value: "2026-11-30" } });
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2027-02-28" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/^Salva:/);
+  expect(ultimoEnvio()[1].get("corrigido")).toBeNull();
+});
+
+it("PDF com texto lido como certidão: a correção trava o tipo e não oferece a regularidade mensal", async () => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: LIDA });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: /Corrigir/ }));
+  const tipo = within(c).getByLabelText("Documento") as HTMLSelectElement;
+  expect(tipo.disabled).toBe(true);
+  within(c).getByText("O tipo vem do texto do PDF.");
+  expect(within(c).queryByRole("option", { name: "Regularidade mensal" })).toBeNull();
+});
+
+it("lida por OCR, a correção deixa trocar o tipo", async () => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, ocr: true } });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: /Corrigir/ }));
+  expect((within(c).getByLabelText("Documento") as HTMLSelectElement).disabled).toBe(false);
+});
+
+it("o mesmo PDF já vigente (409 'use Corrigir'): a ficha oferece Corrigir, que manda corrigido=1", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockRejectedValueOnce(new ApiErro(409, "Este PDF já está cadastrado como certidão vigente de Construtora Alfa Ltda (Trabalhista): para mudar os dados, use Corrigir"))
+    .mockResolvedValueOnce({ id: 9, leitura: "manual", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-20" });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Já cadastrada");
+  fireEvent.click(within(c).getByRole("button", { name: /Corrigir/ }));
+  fireEvent.change(within(c).getByLabelText("Validade"), { target: { value: "2026-12-20" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText(/informada manualmente/);
+  expect(ultimoEnvio()[1].get("corrigido")).toBe("1");
 });
 
 it("falha de rede na leitura: Recusado com Tentar novamente, que lê de novo; o que não é PDF é recusado na hora", async () => {
@@ -167,11 +222,97 @@ it("folha do DP sem empresa: digitação com a competência lida e a empresa da 
   expect((within(c).getByLabelText("Documento") as HTMLSelectElement).value).toBe("regularidade");
   expect((within(c).getByLabelText("Competência") as HTMLInputElement).value).toBe("2026-08");
   expect((within(c).getByLabelText("Empresa") as HTMLSelectElement).value).toBe("2");
+  const competencia = within(c).getByLabelText("Competência") as HTMLInputElement;
+  expect(competencia.max).toMatch(/^\d{4}-\d{2}$/);       // o mes corrente: folha de mes que nao acabou nao existe
+  const hoje = new Date();
+  expect(competencia.max).toBe(`${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}`);
   fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
   await within(c).findByText("Salva: Construtora Beta Ltda · regularidade mensal de 08/2026");
   const [rota, fd] = ultimoEnvio();
   expect(rota).toBe("/api/documentos/regularidades");
-  expect([fd.get("entidade_id"), fd.get("competencia")]).toEqual(["2", "2026-08"]);
+  // a empresa escolhida no lugar da leitura: o servidor confere com o cabecalho e audita
+  expect([fd.get("entidade_id"), fd.get("competencia"), fd.get("corrigido")]).toEqual(["2", "2026-08", "1"]);
+});
+
+it("folha que cita duas empresas: a escolha fica entre elas (a da página, se não citada, não vem marcada)", async () => {
+  const tres = [...EMPRESAS, { entidade_id: 3, entidade: "Construtora Gama Ltda", cnpj: "31200303000181" }] as EmpresaDoc[];
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: false, motivo: "regularidade-sem-empresa", digitavel: true, mensagem: "Folha do DP de 08/2026: empresa não identificada no cadastro.",
+    lidos: { documento: "regularidade", competencia: "2026-08", candidatas: [1, 2] } });
+  function Tres() { const ref = useRef<AnexarRef>(null); return <JanelaAnexo ref={ref} empresas={tres} empresaPadrao={tres[2]} aoGravar={vi.fn()} />; }
+  render(<Tres />);
+  anexar(pdf("folha.pdf"));
+  const c = await waitFor(() => { const f = ficha("folha.pdf"); within(f).getByText("Digite os dados"); return f; });
+  const empresa = within(c).getByLabelText("Empresa") as HTMLSelectElement;
+  expect(empresa.value).toBe("");
+  expect([...empresa.options].map(o => o.text)).toEqual(["Escolha a empresa", "Construtora Alfa Ltda", "Construtora Beta Ltda"]);
+  within(c).getByText("Só as empresas que a folha cita.");
+});
+
+it("Corrigir a folha reconhecida: o foco vai para a Empresa (não a Competência), a escolha fica entre as citadas e vai corrigido=1", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, documento: "regularidade",
+      leitura: { documento: "regularidade", competencia: "2026-08", entidade_id: 1, entidade: "Construtora Alfa Ltda", candidatas: [1, 2] } })
+    .mockResolvedValueOnce({ id: 4, corrigido: true });
+  render(<Teste />);
+  anexar(pdf("folha.pdf"));
+  const c = await waitFor(() => { const f = ficha("folha.pdf"); within(f).getByText("Confira"); return f; });
+  fireEvent.click(within(c).getByRole("button", { name: /Corrigir/ }));
+  const empresa = within(c).getByLabelText("Empresa") as HTMLSelectElement;
+  await waitFor(() => expect(document.activeElement).toBe(empresa));
+  within(c).getByText("Escolha a empresa certa e salve. A troca fica registrada com o que foi lido.");
+  fireEvent.change(empresa, { target: { value: "2" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Salva: Construtora Beta Ltda · regularidade mensal de 08/2026");
+  const [rota, fd] = ultimoEnvio();
+  expect(rota).toBe("/api/documentos/regularidades");
+  expect([fd.get("entidade_id"), fd.get("corrigido")]).toEqual(["2", "1"]);
+});
+
+it("Fechar esquece o pedido da abertura: o PDF que chega depois não herda empresa nem documento", async () => {
+  vi.mocked(apiForm).mockResolvedValue({ ok: true, leitura: LIDA });
+  function ComPedido() {
+    const ref = useRef<AnexarRef>(null);
+    return (
+      <>
+        <button type="button" onClick={() => ref.current?.escolher("fgts", 2)}>Anexar FGTS da Beta</button>
+        <button type="button" onClick={() => ref.current?.receber([pdf("solto.pdf")])}>Soltar</button>
+        <JanelaAnexo ref={ref} empresas={EMPRESAS} aoGravar={vi.fn()} />
+      </>
+    );
+  }
+  const clique = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+  render(<ComPedido />);
+  fireEvent.click(screen.getByRole("button", { name: "Anexar FGTS da Beta" }));
+  anexar(pdf("crf.pdf"));
+  within(janela()).getByText("FGTS (CRF) · Construtora Beta Ltda");
+  await within(ficha("crf.pdf")).findByText(/O PDF é Trabalhista, não FGTS/);
+  fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Soltar" }));
+  await within(ficha("solto.pdf")).findByText("Confira");
+  expect(within(janela()).queryByText("FGTS (CRF) · Construtora Beta Ltda")).toBeNull();
+  expect(within(ficha("solto.pdf")).queryByText(/não FGTS/)).toBeNull();
+  clique.mockRestore();
+});
+
+it("aberta por PDFs arrastados para a página (sem foco), ao fechar o foco vai para o `voltar` e não para o body", async () => {
+  vi.mocked(apiForm).mockResolvedValue({ ok: true, leitura: LIDA });
+  function Pagina() {
+    const ref = useRef<AnexarRef>(null);
+    const alvo = useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        <button type="button" ref={alvo}>escolher os arquivos</button>
+        <span data-testid="zona" onClick={() => ref.current?.receber([pdf("arrastado.pdf")], { voltar: alvo.current })} />
+        <JanelaAnexo ref={ref} empresas={EMPRESAS} aoGravar={vi.fn()} />
+      </>
+    );
+  }
+  render(<Pagina />);
+  (document.activeElement as HTMLElement | null)?.blur();
+  fireEvent.click(screen.getByTestId("zona"));
+  await within(ficha("arrastado.pdf")).findByText("Confira");
+  fireEvent.keyDown(janela(), { key: "Escape" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "escolher os arquivos" }));
 });
 
 it("Fechar guarda o que falta salvar e avisa; o Anexar PDF reabre a fila sem pedir arquivo", async () => {
@@ -223,4 +364,24 @@ it("Salvar as N lidas salva uma por vez e leva ao que pede digitação", async (
   within(ficha("a.pdf")).getByText("Salva");
   await waitFor(() => expect(document.activeElement).toBe(ficha("c.pdf")));
   expect(vi.mocked(apiForm).mock.calls.slice(3).map(c => c[0])).toEqual(["/api/documentos/anexar", "/api/documentos/anexar"]);
+});
+
+it("Salvar as N lidas: o botão fica desligado no lote e a ficha corrigida no meio não vai com o que foi lido", async () => {
+  let soltar!: (v: unknown) => void;
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: LIDA })
+    .mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, tipo: "fgts", tipo_nome: "FGTS" } })
+    .mockImplementationOnce(() => new Promise(r => { soltar = r; }));
+  render(<Teste />);
+  anexar(pdf("a.pdf"), pdf("b.pdf"));
+  await within(ficha("b.pdf")).findByText("Confira");
+  fireEvent.click(within(janela()).getByRole("button", { name: "Salvar as 2 lidas" }));
+  const lote = await within(janela()).findByRole("button", { name: /Salvando as lidas/ });
+  expect((lote as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(within(ficha("b.pdf")).getByRole("button", { name: /Corrigir/ }));    // no meio do lote
+  soltar({ id: 1, leitura: "automatica", entidade: "Construtora Alfa Ltda", tipo: "trabalhista", validade: "2026-12-21" });
+  await within(ficha("a.pdf")).findByText(/^Salva:/);
+  await waitFor(() => expect(within(janela()).queryByRole("button", { name: /Salvando as lidas/ })).toBeNull());
+  within(ficha("b.pdf")).getByText("Correção manual");
+  expect(vi.mocked(apiForm)).toHaveBeenCalledTimes(3);      // duas leituras e so' a gravacao de a.pdf
 });

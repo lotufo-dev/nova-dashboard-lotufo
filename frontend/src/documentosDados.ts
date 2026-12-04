@@ -11,10 +11,11 @@ export type Lida = {
 };
 // `lidos` (gate Sol S6, 10/10/2026): datas lidas fora do prazo normal; a digitacao abre ja' preenchida com elas.
 // A folha do DP lida pelo "Anexar PDF" unico (#513): a empresa vem do cabecalho, a competencia tambem.
-export type LidaRegularidade = { documento: "regularidade"; competencia: string; entidade_id: number; entidade: string };
+// `candidatas` (04/12/2026): as empresas do cadastro que o cabecalho da folha cita; a correcao so' escolhe entre elas.
+export type LidaRegularidade = { documento: "regularidade"; competencia: string; entidade_id: number; entidade: string; candidatas?: number[] };
 // A folha sem empresa reconhecida (janela do anexo, 03/12/2026) volta digitavel com a competencia lida do cabecalho.
 export type LidosCertidao = { entidade_id: number; tipo: string; emissao: string; validade: string; natureza: string };
-export type LidosRegularidade = { documento: "regularidade"; competencia: string };
+export type LidosRegularidade = { documento: "regularidade"; competencia: string; candidatas?: number[] };
 export type RespostaLer = { ok: true; leitura: Lida | LidaRegularidade } | { ok: false; motivo: string; mensagem: string; digitavel: boolean;
   lidos?: LidosCertidao | LidosRegularidade };
 

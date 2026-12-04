@@ -263,7 +263,7 @@ export default function DocumentosEmpresa({ usuario, id, aba = "certidoes", orig
 
                   {podeEditar && (
                     <>
-                      <ZonaAnexar aoReceber={arquivos => anexar.current?.receber(arquivos)} aoEscolher={() => anexar.current?.escolher()} />
+                      <ZonaAnexar aoReceber={(arquivos, voltar) => anexar.current?.receber(arquivos, { voltar })} aoEscolher={() => anexar.current?.escolher()} />
                       <JanelaAnexo ref={anexar} empresas={painel.empresas} empresaPadrao={e} aoGravar={carregar} anunciar={setAnuncio} />
                     </>
                   )}
@@ -393,18 +393,20 @@ export default function DocumentosEmpresa({ usuario, id, aba = "certidoes", orig
 }
 
 /** A area tracejada da pagina da empresa: arrastar os PDFs aqui (ou escolher) abre a janela do anexo ja' na empresa.
- *  O que nao e' PDF entra na janela como "Somente PDF." (a janela diz o motivo na ficha). */
-function ZonaAnexar({ aoReceber, aoEscolher }: { aoReceber: (arquivos: File[]) => void; aoEscolher: () => void }) {
+ *  O que nao e' PDF entra na janela como "Somente PDF." (a janela diz o motivo na ficha). O arrasto nao move o foco:
+ *  ao fechar, a janela devolve o foco ao "escolher os arquivos" (`voltar`), e nao ao fim da pagina. */
+function ZonaAnexar({ aoReceber, aoEscolher }: { aoReceber: (arquivos: File[], voltar: HTMLElement | null) => void; aoEscolher: () => void }) {
   const [sobre, setSobre] = useState(false);
+  const escolher = useRef<HTMLButtonElement>(null);
   return (
     <div className={`doc-zona${sobre ? " doc-zona--sobre" : ""}`}
       onDragEnter={ev => { ev.preventDefault(); setSobre(true); }}
       onDragOver={ev => { ev.preventDefault(); setSobre(true); }}
       onDragLeave={ev => { ev.preventDefault(); setSobre(false); }}
-      onDrop={ev => { ev.preventDefault(); setSobre(false); aoReceber(Array.from(ev.dataTransfer.files)); }}>
+      onDrop={ev => { ev.preventDefault(); setSobre(false); aoReceber(Array.from(ev.dataTransfer.files), escolher.current); }}>
       <IconeEnviarNuvem className="icone doc-zona__icone" />
       <p>Arraste os PDFs das certidões aqui ou{" "}
-        <button type="button" className="doc-zona__link" onClick={aoEscolher}>escolher os arquivos</button></p>
+        <button type="button" ref={escolher} className="doc-zona__link" onClick={aoEscolher}>escolher os arquivos</button></p>
     </div>
   );
 }
