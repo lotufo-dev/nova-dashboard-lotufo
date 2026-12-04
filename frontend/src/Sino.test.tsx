@@ -139,5 +139,9 @@ describe("quando e destino do sino", () => {
       .toEqual({ para: { tela: "medicao", obra: 7, id: 70 }, secao: "passo-2" });
     expect(rotaDoDestino({ tipo: "conta" })).toEqual({ para: { tela: "conta" } });
     expect(rotaDoDestino({ tipo: "admin", aba: "saude" })).toEqual({ para: { tela: "admin" } });
+    // o item do Monitoramento leva ao cartao do servico (a ancora); o das outras abas, a' aba
+    expect(rotaDoDestino({ tipo: "admin", aba: "monitoramento", secao: "copia-email" }))
+      .toEqual({ para: { tela: "admin" }, secao: "copia-email" });
+    expect(rotaDoDestino({ tipo: "admin", aba: "conferencia" })).toEqual({ para: { tela: "admin", aba: "conferencia" } });
   });
 });

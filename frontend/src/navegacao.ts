@@ -183,7 +183,7 @@ const ABAS_DO_CONTRATANTE: Record<Exclude<AbaContratante, "obras">, string> = {
   medicoes: "Medições", "a-receber": "Em aberto", siga: "Processos no SIGA", avisos: "Avisos",
 };
 const ABAS_DA_ADMINISTRACAO: Record<string, string> = {
-  reconciliacao: "Reconciliação", usuarios: "Usuários", auditoria: "Auditoria", pendencias: "Pendências de cadastro",
+  conferencia: "Conferência com o RM", usuarios: "Usuários", auditoria: "Auditoria", cadastro: "Cadastro", envios: "Envios",
 };
 // A aba de comparacao do Fechamento se chama pelos anos que o servidor manda ("2026 × 2025"): a pagina publica o nome
 // (`NomesDoCaminho.vista`) quando o dado chega; ate' la', e se a leitura falhar, o caminho diz "Comparação".

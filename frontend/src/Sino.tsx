@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api } from "./api";
 import { IconeKit } from "./iconesKit";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
-import { cliqueSimples, hrefDe, type Ir, type Rota } from "./rota";
+import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
 
 // O SINO do topo (moldura do kit, decisoes do dono de 03/12/2026, docs/identidade-ta.md, secao "Moldura"): o que falhou
 // ou chegou e pede olhar, cada item com o link para onde se resolve. O servidor junta os itens com o recorte do perfil e
@@ -15,7 +15,8 @@ import { cliqueSimples, hrefDe, type Ir, type Rota } from "./rota";
 type Destino =
   | { tipo: "medicao"; contrato_id: number; medicao_id: number; passo?: "envio" | "analise" | "notas" | "planilha" }
   | { tipo: "conta" }
-  | { tipo: "admin"; aba?: string };
+  // a aba e o cartao da Administracao onde o item se resolve (`sino.py`: Monitoramento, ancora do cartao do servico)
+  | { tipo: "admin"; aba?: string; secao?: string };
 
 export type ItemSino = {
   id: string; tipo: "falha" | "resposta"; nivel: number; titulo: string; objeto: string; quando: string; destino: Destino;
@@ -26,13 +27,18 @@ export type ItemSino = {
 /** Le de novo a cada 5 minutos (a leitura das respostas do orgao tambem roda a cada 5; o sino rele depois de cada uma). */
 const INTERVALO_MS = 5 * 60_000;
 
+const ABAS: readonly AbaAdmin[] = ["conferencia", "usuarios", "auditoria", "cadastro", "envios"];
+
 const PASSO: Record<string, string> = { planilha: "passo-1", analise: "passo-2", notas: "passo-4", envio: "passo-5" };
 
 export function rotaDoDestino(d: Destino): { para: Rota; secao?: string } {
   switch (d.tipo) {
     case "medicao": return { para: { tela: "medicao", obra: d.contrato_id, id: d.medicao_id }, secao: d.passo ? PASSO[d.passo] : undefined };
     case "conta": return { para: { tela: "conta" } };
-    case "admin": return { para: { tela: "admin" } };
+    case "admin": {
+      const aba = d.aba && d.aba !== "monitoramento" && (ABAS as readonly string[]).includes(d.aba) ? d.aba as AbaAdmin : undefined;
+      return { para: aba ? { tela: "admin", aba } : { tela: "admin" }, secao: d.secao || undefined };
+    }
   }
 }
 

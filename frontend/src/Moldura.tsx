@@ -131,10 +131,15 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
 
 /* ------------------------------------------------------------------ a moldura */
 
-export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, copia, children }: {
+/** O complemento do aviso de pagina recusada: a frase de onde ver aquilo e o link para la'. */
+export type DicaDoAviso = { texto: string; rotulo: string; para: Rota };
+
+export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica, copia, children }: {
   usuario: Usuario; rota: Rota; ir: Ir;
   /** o aviso azul no alto da pagina (o endereco aberto nao era do perfil) */
   aviso?: string | null; aoFecharAviso?: () => void;
+  /** junto do aviso, onde ver o que a pagina recusada mostrava (Administracao > Envios e Conferencia) */
+  dica?: DicaDoAviso | null;
   /** instalacao nao autorizada: a faixa vermelha no pe */
   copia?: boolean;
   children: React.ReactNode;
@@ -332,6 +337,12 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, copia
                 onClick={aoFecharAviso}>
                 <IconeKit nome="x" />
               </button>
+            </div>
+          )}
+          {aviso && dica && (
+            <div className="k-aviso k-aviso--info k-aviso--linha moldura-aviso-pagina">
+              <IconeKit nome="info" className="k-aviso__icone" />
+              <p className="k-aviso__texto">{dica.texto} <Link className="k-link" para={dica.para} ir={ir}>{dica.rotulo}</Link></p>
             </div>
           )}
           <ProvedorMensagens acimaDoRodape={copia}>{children}</ProvedorMensagens>

@@ -605,7 +605,9 @@ describe("App: o aviso azul do endereço fora do perfil", () => {
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
   it.each([
-    ["/admin", "engenharia", permissoesDe("engenharia"), RESTRITO],
+    // a Administracao, desde o prototipo aprovado de 03/12/2026 (docs/adr/0021), com a frase das outras paginas
+    ["/admin", "engenharia", permissoesDe("engenharia"), FORA],
+    ["/admin/usuarios", "diretoria", permissoesDe("diretoria"), FORA],
     ["/licitacoes", "engenharia", permissoesDe("engenharia"), RESTRITO],
     ["/siga", "engenharia", ["editar_cadastros", "ver_paineis"], FORA],
     ["/ancoras-docusign", "diretoria", permissoesDe("diretoria"), FORA],
@@ -620,6 +622,28 @@ describe("App: o aviso azul do endereço fora do perfil", () => {
     // no alto do main, antes da página
     expect(document.getElementById("conteudo")!.firstElementChild).toBe(avisoAzul());
     expect(aceso()).toEqual(["Início"]);
+  });
+
+  it("a Administração recusada diz onde ver o que a aba mostrava: Envios e Conferência levam às Medições ou à obra do link", async () => {
+    const dica = () => document.querySelector<HTMLElement>("main#conteudo > .k-aviso.k-aviso--info:not([role=status])");
+    entrar("engenharia");
+    window.history.replaceState(null, "", "/admin/envios");
+    render(<App />);
+    await waitFor(() => expect(dica()).not.toBeNull());
+    expect(dica()!.textContent).toContain("Os envios de uma medição aparecem na página dela");
+    expect(within(dica()!).getByRole("link", { name: "Abrir Medições" }).getAttribute("href")).toBe("/medicoes");
+    cleanup();
+    window.history.replaceState(null, "", "/admin/conferencia?obra=7");
+    render(<App />);
+    await waitFor(() => expect(dica()).not.toBeNull());
+    expect(dica()!.textContent).toContain("As notas do RM de uma medição ficam na página dela");
+    expect(within(dica()!).getByRole("link", { name: "Abrir a obra" }).getAttribute("href")).toBe("/obras/7/medicoes");
+    cleanup();
+    // as outras abas so' tem a frase
+    window.history.replaceState(null, "", "/admin/usuarios");
+    render(<App />);
+    await waitFor(() => expect(avisoAzul()).not.toBeNull());
+    expect(dica()).toBeNull();
   });
 
   it("o aviso fecha no X", async () => {
@@ -902,8 +926,6 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     ["/avisos", ["Prazos e avisos", "Avisos"], []],
     ["/siga", ["Órgãos", "SIGA"], ["SIGA"]],
     ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],
-    ["/admin", ["Sistema", "Administração"], ["Administração"]],
-    ["/admin/usuarios", ["Sistema", "Administração", "Usuários"], ["Administração"]],
     ["/conta", ["Sistema", "Minha conta"], []],
   ])("toda página antiga tem o caminho no alto: %s", async (url, esperado, itemAceso) => {
     entrar("admin");
@@ -919,9 +941,25 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     if (url === "/obras") {
       expect(titulo).toBeNull();
     } else {
-      expect(titulo!.textContent).toBe(esperado[esperado.length - 1] === "Usuários" ? "Administração" : esperado[esperado.length - 1]);
+      expect(titulo!.textContent).toBe(esperado[esperado.length - 1]);
       expect(titulo!.querySelector("h1")).not.toBeNull();
     }
+  });
+
+  // a Administracao no kit (prototipo aprovado de 03/12/2026): o caminho e o h1 sao os da pagina (CabecaPagina), sem o
+  // caminho antigo no alto
+  it.each([
+    ["/admin", ["Sistema", "Administração"]],
+    ["/admin/usuarios", ["Sistema", "Administração", "Usuários"]],
+  ])("a Administração tem o caminho do kit: %s", async (url, esperado) => {
+    entrar("admin");
+    window.history.replaceState(null, "", url);
+    render(<App />);
+    const nav = await screen.findByRole("navigation", { name: "Caminho" });
+    expect([...nav.querySelectorAll("li")].map(li => li.textContent)).toEqual(esperado);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Administração");
+    expect(screen.queryByRole("navigation", { name: "Você está em" })).toBeNull();
+    expect(aceso()).toEqual(["Administração"]);
   });
 
   it("a Minha conta abre pelo menu do avatar; fora do menu lateral, nenhum item acende", async () => {

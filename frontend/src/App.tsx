@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import Admin from "./Admin";
+import Admin, { dicaDaAdministracao } from "./Admin";
 import { api, setCsrf } from "./api";
 import AReceber from "./AReceber";
 import Caminho from "./Caminho";
@@ -34,7 +34,7 @@ import AncorasDocusign from "./AncorasDocusign";
 import AvisosPagina from "./AvisosPagina";
 import { Link } from "./Link";
 import { abasDe } from "./menuMoldura";
-import Moldura from "./Moldura";
+import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import { buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota } from "./rota";
 
@@ -60,7 +60,8 @@ export default function App() {
   // O endereco aberto nao era do perfil: a Inicio abre com o aviso azul no alto (moldura aprovada, 03/12/2026). `na`: a
   // tela onde o aviso vale; `de`: a tela recusada, que ainda e' a rota no instante do redirecionamento. Navegar para
   // qualquer outra o tira.
-  const [aviso, setAviso] = useState<{ texto: string; na: string; de: string } | null>(null);
+  // `dica`: onde ver o que a pagina recusada mostrava (Administracao > Envios e Conferencia, prototipo de 03/12/2026).
+  const [aviso, setAviso] = useState<{ texto: string; na: string; de: string; dica?: DicaDoAviso } | null>(null);
 
   useEffect(() => {
     // O health e' aberto (sem login). Relido a cada 5 minutos: a leitura que falhou (servidor reiniciando) e o servidor
@@ -91,14 +92,16 @@ export default function App() {
     const licitacoes = rota.tela === "licitacoes" || rota.tela === "licitacoes-favoritas" || rota.tela === "licitacoes-todas"
       || rota.tela === "licitacoes-resultados" || rota.tela === "licitacoes-fontes";
     // a Administracao e' do perfil admin; as Licitacoes (#908), hoje, tambem so' dele: "Acesso restrito a' Administracao."
-    // (vocabulario da moldura). As outras paginas fora do perfil: a frase da decisao 10 da revisao das telas.
+    // (vocabulario da moldura). As outras paginas fora do perfil, e a Administracao desde o prototipo aprovado de
+    // 03/12/2026 (docs/adr/0021): a frase da decisao 10 da revisao das telas.
     const restrita = (rota.tela === "admin" && usuario.perfil !== "admin") || (licitacoes && !pode(usuario, "ver_licitacoes"));
     const fora = (rota.tela === "siga" && !pode(usuario, "ver_siga"))
       || (rota.tela === "ancoras-docusign" && usuario.perfil === "diretoria");
     if (rota.tela === "raiz" || restrita || fora) {
       const entrada = entradaDe(usuario.perfil);
       if (restrita || fora) {
-        setAviso({ texto: restrita ? "Acesso restrito à Administração." : "Essa página não está liberada para o seu perfil.", na: entrada.tela, de: rota.tela });
+        setAviso({ texto: restrita && licitacoes ? "Acesso restrito à Administração." : "Essa página não está liberada para o seu perfil.",
+                   na: entrada.tela, de: rota.tela, dica: rota.tela === "admin" ? dicaDaAdministracao(rota.aba, busca) : undefined });
       }
       substituir(entrada);
     } else if (rota.tela === "contratante" && rota.aba
@@ -161,13 +164,18 @@ export default function App() {
     || (rota.tela === "siga" && /^\d+$/.test(busca.processo ?? ""));   // o historico do processo tem o h1 dele
 
   const avisoAqui = aviso && aviso.na === rota.tela ? aviso.texto : null;
+  const dicaAqui = aviso && aviso.na === rota.tela ? aviso.dica ?? null : null;
   const moldura = (pagina: React.ReactNode) => (
-    <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} aoFecharAviso={() => setAviso(null)}>{pagina}</Moldura>
+    <Moldura usuario={usuario} rota={rota} ir={ir} copia={copia} aviso={avisoAqui} dica={dicaAqui} aoFecharAviso={() => setAviso(null)}>{pagina}</Moldura>
   );
 
   // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, a lista de Medicoes (issue #923) e a pagina da
   // medicao (issue #925), direto na moldura. O corpo de cada passo da medicao que ainda e' da identidade antiga mora na
   // ilha dela.
+  // A Administracao (prototipo aprovado de 03/12/2026), so' do perfil admin, tambem direto na moldura.
+  if (rota.tela === "admin") {
+    return moldura(usuario.perfil === "admin" ? <Admin aba={rota.aba ?? "monitoramento"} busca={busca} ir={ir} eu={usuario.id} /> : null);
+  }
   if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao") {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
@@ -242,11 +250,6 @@ export default function App() {
             <DocumentosEmpresa key={rota.id} usuario={usuario} id={rota.id} aba={rota.aba ?? "certidoes"} origem={origem} />
           )}
           {rota.tela === "conta" && <div className="pagina"><MinhaConta usuario={usuario} /></div>}
-          {rota.tela === "admin" && usuario.perfil === "admin" && (
-            <div className="pagina">
-              <Admin aba={rota.aba ?? "saude"} busca={busca} eu={usuario.id} />
-            </div>
-          )}
       </div>
     </>,
   );
