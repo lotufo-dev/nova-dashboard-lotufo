@@ -1,15 +1,19 @@
 """Tela inicial e lista de medicoes em andamento (bloco 6; spec 2026-09-21 §10.1 e §10.2). So' leitura.
 
-Registrado ANTES do router de medicoes: `/api/medicoes/andamento`, `/api/medicoes/resumo`, `/api/medicoes/fila` e
-`/api/medicoes/lista` nao podem cair em
+Registrado ANTES do router de medicoes: `/api/medicoes/andamento`, `/api/medicoes/resumo`, `/api/medicoes/fila`,
+`/api/medicoes/lista`, `/api/medicoes/mes`, `/api/medicoes/mes.csv` e `/api/medicoes/12-meses` nao podem cair em
 `/api/medicoes/{medicao_id}`."""
 import sqlite3
 
-from fastapi import APIRouter, Depends, Query
+import re
 
-from app import avisos, fila_medicoes, inicio as pagina_inicio, medicoes, tempo
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app import avisos, fila_medicoes, inicio as pagina_inicio, medicoes, medicoes_mes, tempo
 from app.api_auth import conexao
 from app.api_medicoes import MAX_INT64
+from app.api_paineis import _csv, _texto_seguro
+from app.dinheiro import format_brl
 from app.permissoes import VER_SIGA, exigir, tem
 
 router = APIRouter()
@@ -74,3 +78,44 @@ def lista(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connec
     perfil que ve os paineis. A rota `/api/medicoes/fila` continua para o quadro do mes e para a aba Medicoes da
     pagina do contratante."""
     return fila_medicoes.lista(conn)
+
+
+COMPETENCIA = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
+
+
+def _mes(conn, competencia: str | None) -> dict:
+    try:
+        return medicoes_mes.mes(conn, competencia=competencia)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/api/medicoes/mes")
+def mes(competencia: str | None = Query(None, pattern=COMPETENCIA),
+        _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """A vista Mes da lista de Medicoes (issue #925): cada obra ativa na competencia, etapa por etapa, no valor cheio
+    (`medicoes_mes.mes`, que guarda o contrato da resposta). Tambem a situacao de cada obra na competencia em trabalho
+    para a janela "Nova medição". So' leitura, igual para todo perfil que ve os paineis."""
+    return _mes(conn, competencia)
+
+
+@router.get("/api/medicoes/mes.csv")
+def mes_csv(competencia: str | None = Query(None, pattern=COMPETENCIA),
+            contratante: str | None = Query(None, max_length=80),
+            etapa: str | None = Query(None, pattern="^(" + "|".join(medicoes_mes.ETAPAS) + ")$"),
+            busca: str | None = Query(None, max_length=80),
+            _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """O CSV da vista Mes no valor cheio, com o recorte da tabela (contratante, etapa e busca)."""
+    r = _mes(conn, competencia)
+    linhas = medicoes_mes.linhas_csv(medicoes_mes.recorte(r, contratante, etapa, busca), r["competencia"], format_brl)
+    linhas = [[*(_texto_seguro(v) for v in linha[:3]), *linha[3:]] for linha in linhas]
+    partes = [r["competencia"], *(re.sub(r"[^a-z0-9]+", "-", medicoes_mes._sem_acento(x)).strip("-")
+                                  for x in (contratante, etapa, busca) if x)]
+    return _csv("medicoes-" + "-".join(p for p in partes if p) + ".csv", medicoes_mes.CABECALHO_CSV, linhas)
+
+
+@router.get("/api/medicoes/12-meses")
+def doze_meses(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """A vista 12 meses da lista de Medicoes (issue #925): a situacao da medicao de cada obra ativa nas 12 ultimas
+    competencias, sem atraso e com o inicio do contrato (`medicoes_mes.doze_meses`)."""
+    return medicoes_mes.doze_meses(conn)
