@@ -12,6 +12,8 @@ import { EVENTO_JANELA } from "./pecasKit";
 // verde), info ou alerta. Qualquer tela dispara com useMensagem(); o provedor mora na Moldura.
 // Com uma Janela aberta, a pilha vai para dentro da janela de cima (fora dela, o veu da <dialog> a deixaria inerte) e
 // sobe para a camada de cima do navegador (popover="manual"), para nao ficar atras do veu nem presa na caixa da janela.
+// A pilha e' um no' so', movido entre a casca e a janela (as mensagens entram nele por portal): a regiao viva e as
+// mensagens sobrevivem ao abrir e fechar de janela, e o "Salvar e fechar" e' anunciado.
 
 export type TomMensagem = "sucesso" | "info" | "alerta";
 
@@ -66,37 +68,45 @@ export function ProvedorMensagens({ acimaDoRodape, children }: { acimaDoRodape?:
   const mostrar = useCallback<Mostrar>(m => { seq.current += 1; const nova = { ...m, id: seq.current }; setPilha(p => empilhar(p, nova)); }, []);
   const sair = useCallback((id: number) => setPilha(p => p.filter(m => m.id !== id)), []);
 
-  const [janela, setJanela] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    const ver = () => setJanela(janelaDeCima());
-    ver();
-    document.addEventListener(EVENTO_JANELA, ver);
-    return () => document.removeEventListener(EVENTO_JANELA, ver);
-  }, []);
-
-  const ref = useRef<HTMLDivElement>(null);
+  // UM no' de pilha, criado uma vez e so' movido: a regiao viva continua a mesma (o leitor de tela anuncia o que entra
+  // nela) e as mensagens nao remontam (o Desfazer nao recomeca a contagem) quando uma janela abre ou fecha
+  const [no] = useState(() => {
+    const d = document.createElement("div");
+    d.setAttribute("aria-live", "polite");
+    return d;
+  });
+  useLayoutEffect(() => { no.className = `k-toast-pilha${acimaDoRodape ? " k-toast-pilha--acima-do-rodape" : ""}`; }, [no, acimaDoRodape]);
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || typeof el.showPopover !== "function") return;
-    if (!janela) { if (el.hasAttribute("popover")) { try { el.hidePopover(); } catch { /* ja' escondida */ } el.removeAttribute("popover"); } return; }
-    // de novo a cada janela: o popover mostrado depois do showModal fica acima dele na camada de cima
-    el.setAttribute("popover", "manual");
-    try { el.hidePopover(); } catch { /* ainda nao mostrada */ }
-    el.showPopover();
-  }, [janela]);
+    const levar = () => {
+      const janela = janelaDeCima();
+      const destino = janela ?? document.querySelector<HTMLElement>(".k-casca") ?? document.body;
+      const comPopover = typeof no.showPopover === "function";
+      if (comPopover && no.hasAttribute("popover")) { try { no.hidePopover(); } catch { /* ja' escondida */ } }
+      if (no.parentElement !== destino) mover(no, destino);
+      if (!comPopover) return;
+      // de novo a cada janela: o popover mostrado depois do showModal fica acima dele na camada de cima
+      if (janela) { no.setAttribute("popover", "manual"); no.showPopover(); } else no.removeAttribute("popover");
+    };
+    levar();
+    document.addEventListener(EVENTO_JANELA, levar);
+    return () => { document.removeEventListener(EVENTO_JANELA, levar); no.remove(); };
+  }, [no]);
 
-  const caixa = (
-    // a pilha fica sempre no DOM: o leitor de tela so' anuncia o que entra numa regiao viva que ja' existia
-    <div ref={ref} className={`k-toast-pilha${acimaDoRodape ? " k-toast-pilha--acima-do-rodape" : ""}`} aria-live="polite">
-      {pilha.map(m => <MensagemFlutuante key={m.id} {...m} aoSair={() => sair(m.id)} />)}
-    </div>
-  );
   return (
     <Contexto.Provider value={mostrar}>
       {children}
-      {janela ? createPortal(caixa, janela) : caixa}
+      {createPortal(pilha.map(m => <MensagemFlutuante key={m.id} {...m} aoSair={() => sair(m.id)} />), no)}
     </Contexto.Provider>
   );
+}
+
+/** Leva a pilha para `destino`. Com `moveBefore` (Chrome 133+), sem tirar do documento: animacao e foco ficam. */
+function mover(no: HTMLElement, destino: HTMLElement) {
+  const moverAntes = (destino as HTMLElement & { moveBefore?: (n: Node, ref: Node | null) => void }).moveBefore;
+  if (no.isConnected && typeof moverAntes === "function") {
+    try { moverAntes.call(destino, no, null); return; } catch { /* outro documento ou outra raiz: appendChild */ }
+  }
+  destino.appendChild(no);
 }
 
 /** A aba esta' escondida (document.hidden): nada conta enquanto a pessoa nao ve. */
@@ -116,6 +126,7 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
   const [resta, setResta] = useState(total);
   const [mouse, setMouse] = useState(false);
   const [foco, setFoco] = useState(false);
+  const [entrou, setEntrou] = useState(false);     // a entrada ja' animou: movida com a pilha, nao anima de novo
   const escondida = useAbaEscondida();
   const aoSairRef = useRef(aoSair);
   aoSairRef.current = aoSair;
@@ -130,6 +141,7 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
 
   return (
     <div className={tom === "sucesso" ? "k-toast" : `k-toast k-toast--${tom}`} role={tom === "alerta" ? "alert" : "status"}
+      data-estado={entrou ? "entrou" : undefined} onAnimationEnd={() => setEntrou(true)}
       onMouseEnter={() => setMouse(true)} onMouseLeave={() => setMouse(false)}
       onFocus={() => setFoco(true)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setFoco(false); }}>

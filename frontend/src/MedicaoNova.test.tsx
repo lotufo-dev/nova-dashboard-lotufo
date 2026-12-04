@@ -32,7 +32,9 @@ describe("Medição que ainda não existe", () => {
     await waitFor(() => expect(container.querySelector("[data-nova-planilha='7']")).not.toBeNull());
     expect(screen.queryByRole("navigation", { name: "Passos da medição" })).toBeNull();
     expect(container.querySelector("[data-espelho]")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("13ª medição · nova, competência novembro de 2026");
+    // o resumo chega pelo aoResumo do formulario, num render depois do formulario aparecer: espera o titulo
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent)
+      .toBe("13ª medição · nova, competência novembro de 2026"));
     expect(screen.getByText("Preenchido a partir da 12ª medição. Confira e anexe a planilha.")).toBeTruthy();
     expect(container.querySelector("[data-nova-planilha]")!.getAttribute("data-botao")).toBe("Registrar e abrir a medição");
     const saldo = screen.getByRole("region", { name: "Saldo a executar" });

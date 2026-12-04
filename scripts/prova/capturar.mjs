@@ -198,7 +198,8 @@ async function estadoDaTela(pagina) {
     const falha = document.querySelector(".falha");
     return {
       caminho: location.pathname,
-      login: !!document.querySelector("form.entrar__form"),
+      // a tela Entrar (main.k-entrar); o formulario da janela "Sessao expirada" nao e' a tela de login
+      login: !!document.querySelector("main.k-entrar"),
       falha: falha ? limpo(falha) : null,
       // a falha de leitura ou de acao e' a peca Falha (.aviso--falha; no kit, .k-falha); o aviso critico de estado nao e' erro
       avisosDeErro: [...document.querySelectorAll(["#conteudo .aviso--falha [role=alert]", "dialog[open] .aviso--falha [role=alert]",
@@ -297,7 +298,7 @@ async function entrar(contexto, perfil, largura) {
     }
     await pagina.locator('input[name="email"]').fill(servidor.usuarios[perfil]);
     await pagina.locator('input[name="senha"]').fill(SENHA);
-    await pagina.locator('form.entrar__form button[type="submit"]').click();
+    await pagina.locator('form.k-entrar__bloco button[type="submit"]').click();
     await pagina.locator("#conteudo").waitFor({ state: "visible", timeout: ESPERA });
     entrou = true;
     // item do menu sem tela na lista reprova: e' o que mantem `telas.mjs` em dia quando o menu muda
@@ -336,14 +337,15 @@ async function abrirEstadosDoLogin(contexto, perfil, largura) {
         await pagina.route(u => s.caminho.test(u.pathname), (rota, pedido) => {
           if (pedido.method() !== (s.metodo ?? "GET")) return rota.fallback();
           if (s.pendurar) return undefined;      // sem resposta: o pedido fica aberto ate' a aba fechar
-          return rota.fulfill({ status: s.status ?? 200, contentType: "application/json", body: JSON.stringify(s.corpo ?? {}) });
+          return rota.fulfill({ status: s.status ?? 200, contentType: "application/json", headers: s.cabecalhos ?? {},
+            body: JSON.stringify(s.corpo ?? {}) });
         });
       }
       await pagina.goto(BASE + LOGIN.caminho, { waitUntil: "load" });
       await pagina.locator(LOGIN.espera).waitFor({ state: "visible", timeout: ESPERA });
       await pagina.locator('input[name="email"]').fill("ninguem@exemplo.com.br");
       await pagina.locator('input[name="senha"]').fill("senha-de-mentira");
-      await pagina.locator('form.entrar__form button[type="submit"]').click();
+      await pagina.locator('form.k-entrar__bloco button[type="submit"]').click();
       await pagina.locator(estado.espera).first().waitFor({ state: "visible", timeout: ESPERA });
       await pagina.evaluate(() => document.fonts.ready).catch(() => {});
       const [pagina_, janela] = await pagina.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);

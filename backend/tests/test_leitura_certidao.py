@@ -81,3 +81,28 @@ def test_data_no_texto_em_barras_e_por_extenso():
     assert lc.data_no_texto("emitida em 3 de março de 2026", "2026-03-03")
     assert lc.data_no_texto("emitida em 03 de março de 2026", "2026-03-03")
     assert not lc.data_no_texto("emitida em 13 de março de 2026", "2026-03-03")
+
+
+@pytest.mark.parametrize("trecho, iso", [
+    ("Validade: 21/12/ 2026", "2026-12-21"),           # o extrator quebra a data
+    ("emitida em 1º de dezembro de 2026", "2026-12-01"),
+    ("emitida em 1o de dezembro de 2026", "2026-12-01"),
+    ("válida até 20.12.2026", "2026-12-20"),
+    ("válida até 20-12-2026", "2026-12-20"),
+    ("válida até 20/12/26", "2026-12-20"),
+    ("válida até 20 / 12 / 2026", "2026-12-20"),
+    ("válida até 5/1/2027", "2027-01-05"),
+])
+def test_data_no_texto_nos_formatos_que_os_emissores_e_o_extrator_produzem(trecho, iso):
+    """Reconferencia do servidor (04/12/2026): a data que a pessoa troca e' procurada no texto normalizado."""
+    assert lc.data_no_texto(trecho, iso)
+
+
+@pytest.mark.parametrize("trecho, iso", [
+    ("válida até 20/12/2027", "2026-12-20"),
+    ("válida até 120/12/2026", "2026-12-20"),          # outro numero colado na frente
+    ("válida até 20/12/261", "2026-12-20"),
+    ("válida até 20/12/2026", "2026-12-02"),
+])
+def test_data_no_texto_nao_casa_data_vizinha(trecho, iso):
+    assert not lc.data_no_texto(trecho, iso)

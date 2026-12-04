@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { api, apiForm } from "./api";
+import { api, apiForm, ouvirSessaoExpirada } from "./api";
 import DocumentosCertidoes from "./DocumentosCertidoes";
 import DocumentosGarantias from "./DocumentosGarantias";
 import DocumentosRegularidade from "./DocumentosRegularidade";
@@ -279,7 +279,21 @@ test("o ZIP das vigentes fica na linha da empresa e diz o que ela respondeu", as
   fireEvent.click(screen.getByRole("button", { name: "Baixar ZIP" }));
   await screen.findByText(/Lotufo: nenhuma certidão vigente em 2026-09-23/);
   expect(buscar).toHaveBeenCalledTimes(1);
-  expect(buscar.mock.calls[0]).toEqual(["/api/documentos/zip?entidade_id=1&data=2026-09-23", { credentials: "same-origin" }]);
+  expect(buscar.mock.calls[0]).toEqual(["/api/documentos/zip?entidade_id=1&data=2026-09-23", { credentials: "include" }]);
+});
+
+test("o ZIP das vigentes com a sessão expirada abre a janela Sessão expirada (o 401 único de api.ts)", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "Sessão inválida ou expirada" }), { status: 401 })));
+  const aviso = vi.fn();
+  const desfazer = ouvirSessaoExpirada(aviso);
+  try {
+    render(<DocumentosCertidoes usuario={usuario} />);
+    await screen.findByRole("link", { name: "Lotufo" });
+    fireEvent.click(screen.getByRole("button", { name: "ZIP das certidões vigentes de Lotufo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Baixar ZIP" }));
+    await screen.findByText(/Lotufo: Sessão expirada: entre novamente para continuar\./);
+    expect(aviso).toHaveBeenCalledTimes(1);
+  } finally { desfazer(); }
 });
 
 test("competência pelo nome do arquivo do DP", () => {
