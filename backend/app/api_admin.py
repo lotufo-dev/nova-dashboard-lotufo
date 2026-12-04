@@ -80,7 +80,7 @@ def saude_do_backup(usuario: dict = Depends(exigir("administrar", com_csrf=False
 
 @router.post("/copia-dono")
 def gerar_copia_dono(usuario: dict = Depends(exigir("administrar")), conn: sqlite3.Connection = Depends(conexao)):
-    """Botao "Gerar cópia do dono agora" (Administracao > Saude, issue #419). So' admin.
+    """Botao "Gerar cópia de segurança por e-mail agora" (Administracao > Monitoramento, issue #419). So' admin.
     Sem chave publica configurada nada e' gerado. A copia gerada sai por e-mail (issue #420); falha no envio nao
     desfaz a copia: fica no log e na Saude. `emails` = quantos sairam, de `partes` (nulo quando nada foi tentado);
     `completo` so' com todas as partes enviadas."""
@@ -96,8 +96,9 @@ def gerar_copia_dono(usuario: dict = Depends(exigir("administrar")), conn: sqlit
 @router.post("/copia-dono/reenviar")
 def reenviar_copia_dono(usuario: dict = Depends(exigir("administrar")),
                         conn: sqlite3.Connection = Depends(conexao)):
-    """Botao "Reenviar cópia do dono" (issue #420): a copia mais recente sai de novo por e-mail. So' admin; o e-mail
-    sai da conta de `copia_dono.enviada_por` do cadastro, e quem clicou fica na auditoria."""
+    """Botao "Reenviar por e-mail" do cartao Copia de seguranca por e-mail (issue #420): a copia mais recente sai de
+    novo por e-mail. So' admin; o e-mail sai da conta de `copia_dono.enviada_por` do cadastro, e quem clicou fica na
+    auditoria."""
     try:
         return copia_dono_envio.reenviar(conn, backup.pasta_local(), {"id": usuario["id"], "email": usuario["email"]})
     except envio_reserva.EnvioEmAndamento as e:

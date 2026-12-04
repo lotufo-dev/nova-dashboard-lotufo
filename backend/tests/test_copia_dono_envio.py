@@ -76,7 +76,7 @@ def test_envia_o_arquivo_inteiro_como_anexo_da_conta_configurada(ambiente):
     assert m["assunto"] == "Dashboard Lotufo: cópia de segurança por e-mail de 05/11/2026"
     assert m["anexos"] == [{"nome": arq.name, "tamanho": 2500, "sha256": sha}]
     assert sha in m["corpo"] and "05/11/2026" in m["corpo"] and "2.500 bytes" in m["corpo"]
-    assert "Abre só com a chave do dono; instruções no runbook, seção Cópia do dono" in m["corpo"]
+    assert "Abre só com a chave do dono; instruções no runbook, seção Cópia de segurança por e-mail" in m["corpo"]
     assert conn.execute("SELECT tipo FROM envios").fetchall()[0][0] == "copia_dono"
     linha = conn.execute("SELECT * FROM copia_dono_envios").fetchone()
     assert (linha["arquivo"], linha["sha256"], linha["rodada"], linha["parte"], linha["partes"]) == \

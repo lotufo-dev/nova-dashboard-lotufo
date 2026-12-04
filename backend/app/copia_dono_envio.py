@@ -6,8 +6,9 @@ Depois de cada copia gerada (`copia_dono`, issue #419), o `.tar.age` vai como an
 partes numeradas (`.part01`, `.part02`...), um e-mail por parte, com o sha256 do arquivo inteiro em cada corpo.
 
 Cada e-mail e' uma linha de `copia_dono_envios` (migracao 066), reservada antes de sair (`envio_reserva`). A mesma
-copia sai uma vez so' sozinha (rodada 1); de novo, so' pelo "Reenviar cópia do dono" (rodadas 2, 3...). Sem
-cadastro, sem usuario ou sem conta conectada nada sai: fica no log e em `backup.ESTADO` (a Saude mostra).
+copia sai uma vez so' sozinha (rodada 1); de novo, so' pelo "Reenviar por e-mail" do Monitoramento (rodadas 2,
+3...). Sem cadastro, sem usuario ou sem conta conectada nada sai: fica no log e em `backup.ESTADO` (o Monitoramento
+mostra).
 """
 import datetime
 import hashlib
@@ -29,7 +30,7 @@ TIPO_ENVIO = "copia_dono"
 NOME = "Cópia de segurança por e-mail"
 # A parte e a assinatura de quem envia (ate' 1 MB, embutida no corpo) cabem juntas no teto do e-mail.
 TAMANHO_PARTE = correio.MAX_TOTAL - correio.ASSINATURA_MAX
-INSTRUCAO = "Abre só com a chave do dono; instruções no runbook, seção Cópia do dono."
+INSTRUCAO = "Abre só com a chave do dono; instruções no runbook, seção Cópia de segurança por e-mail."
 SEM_CADASTRO = "Configure o destinatário da cópia de segurança por e-mail no cadastro"
 SEM_REMETENTE = "Configure quem envia a cópia de segurança por e-mail no cadastro"
 SEM_USUARIO = "Nenhum usuário ativo é quem envia a cópia de segurança por e-mail: corrija o cadastro"
@@ -395,8 +396,9 @@ def enviar_nova(conn, arquivo: Path) -> dict:
 
 
 def reenviar(conn, pasta_backups: Path, usuario: dict) -> dict:
-    """Botao "Reenviar cópia do dono": a copia mais recente, de novo, inteira. Parte que nao sai levanta
-    (ParteNaoEnviada): a rota mostra o motivo, e o que volta aqui e' sempre o envio completo."""
+    """Botao "Reenviar por e-mail" (cartao Copia de seguranca por e-mail): a copia mais recente, de novo, inteira.
+    Parte que nao sai levanta (ParteNaoEnviada): a rota mostra o motivo, e o que volta aqui e' sempre o envio
+    completo."""
     copias = copia_dono.copias(pasta_backups)
     if not copias:
         raise EnvioNaoConfigurado(SEM_COPIA)
