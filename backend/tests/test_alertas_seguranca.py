@@ -132,7 +132,9 @@ def test_leitura_da_sentinela_gravada_em_duas_rodadas_tem_uma_identidade(ambient
     alertas_seguranca.rodada(conn, agora)
     with db.mutacao(conn):
         auditoria.registrar(conn, None, sentinela.ACAO, "sentinela", None, None, {**achado, "quantidade": 4})
-    [item] = seguranca.itens(conn, agora)
+    # o relogio de depois da segunda gravacao: `criado_em` tem segundos, e a gravacao que cai no segundo seguinte ao
+    # `agora` ficaria fora da janela (`criado_em <= agora`), e o teste falhava conforme o relogio
+    [item] = seguranca.itens(conn, tempo.agora_utc())
     assert item["mensagem"].endswith("7 arquivos") and item["identidade"]
     alertas_seguranca.rodada(conn, agora + datetime.timedelta(hours=2))
     assert len(_alertas(tmp)) == 1
