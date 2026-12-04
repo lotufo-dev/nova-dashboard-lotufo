@@ -103,6 +103,15 @@ describe("Seletor", () => {
     expect(gatilho.textContent).toContain("Escolha");
   });
 
+  it("o foco que sai para outro controle (Tab) fecha a lista sem puxar o foco de volta", () => {
+    render(<><Seletor rotulo="Farol" opcoes={opcoes} valor="todos" aoMudar={() => {}} /><button type="button">Depois</button></>);
+    const gatilho = screen.getByRole("button", { name: "Farol" });
+    fireEvent.click(gatilho);
+    const depois = screen.getByRole("button", { name: "Depois" });
+    fireEvent.blur(screen.getByRole("option", { name: "Todos" }), { relatedTarget: depois });
+    expect(gatilho.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("busca filtra a lista; o Esc fecha a lista e não a Janela em volta", () => {
     render(<Janela titulo="T" aoFechar={vi.fn()}><Seletor rotulo="Obra" opcoes={opcoes} valor="" busca aoMudar={() => {}} /></Janela>);
     fireEvent.click(screen.getByRole("button", { name: "Obra" }));
@@ -149,6 +158,18 @@ describe("Filtros", () => {
     fireEvent.keyDown(painel, { key: "Escape" });
     expect(painel.hidden).toBe(true);
     expect(document.activeElement).toBe(botao);
+    expect(botao.querySelector("svg")!.innerHTML).toContain("M3 6h18M6 12h12M10 18h4");     // o funil do catálogo
+  });
+
+  it("o painel fecha quando o foco sai dele (Tab), e o clique dentro de uma área sem foco não fecha", () => {
+    render(<><Filtros aoLimpar={() => {}} grupos={[{ titulo: "Órgão", marcados: [], aoMudar: () => {}, opcoes: [{ valor: "a", texto: "A" }] }]} />
+      <button type="button">Depois</button></>);
+    fireEvent.click(screen.getByRole("button", { name: /Filtrar/ }));
+    const painel = screen.getByRole("dialog", { name: "Filtros" });
+    fireEvent.blur(within(painel).getByRole("checkbox"), { relatedTarget: null });
+    expect(painel.hidden).toBe(false);
+    fireEvent.blur(within(painel).getByRole("checkbox"), { relatedTarget: screen.getByRole("button", { name: "Depois" }) });
+    expect(painel.hidden).toBe(true);
   });
 });
 
@@ -166,6 +187,15 @@ describe("Soltar e VeuSoltar", () => {
     expect(area.getAttribute("data-estado")).toBeNull();
     fireEvent.change(input, { target: { files: [arquivo] } });
     expect(escolher).toHaveBeenCalledTimes(2);
+  });
+
+  it("o pedido como no catálogo: sem título, um span só (__pede __texto); com título, título e texto", () => {
+    const { container, rerender } = render(<Soltar rotulo="Anexar" variante="compacta" aoEscolher={() => {}} />);
+    expect(container.querySelector(".k-soltar__pede")!.className).toBe("k-soltar__pede k-soltar__texto");
+    expect(container.querySelector(".k-soltar__solte")!.className).toBe("k-soltar__solte k-soltar__texto");
+    rerender(<Soltar rotulo="Anexar" titulo="Solte os PDFs aqui" aoEscolher={() => {}} />);
+    expect(container.querySelector(".k-soltar__pede > .k-soltar__titulo")!.textContent).toBe("Solte os PDFs aqui");
+    expect(container.querySelector(".k-soltar__solte")!.className).toBe("k-soltar__solte k-soltar__titulo");
   });
 
   it("desligada não recebe o que é solto", () => {

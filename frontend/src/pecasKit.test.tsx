@@ -443,10 +443,23 @@ describe("MaisAcoes", () => {
     expect(menu.style.bottom).toBe("48px");    // 40 de baixo + 8 de vao
   });
 
-  it("dentro de uma Janela, a lista fica na posição do kit.css (sem fixed)", () => {
-    render(<Janela titulo="T" aoFechar={() => {}}><MaisAcoes itens={[{ rotulo: "Editar", aoEscolher: () => {} }]} /></Janela>);
-    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
-    expect(screen.getByRole("menu").style.position).toBe("");
+  it("numa tabela dentro de uma Janela, a lista é medida pela caixa da janela (o fixed fica preso a ela)", () => {
+    render(<Janela titulo="T" aoFechar={() => {}}>
+      <Tabela rotulo="Itens" colunas={[{ rotulo: "Item" }, { rotulo: "Ações", soLeitor: true }]}>
+        <tbody><tr><td>A</td><td><MaisAcoes soIcone rotulo="Mais ações de A" itens={[{ rotulo: "Editar", aoEscolher: () => {} }]} /></td></tr></tbody>
+      </Tabela>
+    </Janela>);
+    const janela = screen.getByRole("dialog");
+    const caixa = (top: number, left: number, bottom: number, right: number) =>
+      ({ top, left, bottom, right, width: right - left, height: bottom - top, x: left, y: top, toJSON() {} }) as DOMRect;
+    vi.spyOn(janela, "getBoundingClientRect").mockReturnValue(caixa(100, 200, 700, 900));
+    const gatilho = screen.getByRole("button", { name: "Mais ações de A" });
+    vi.spyOn(gatilho, "getBoundingClientRect").mockReturnValue(caixa(300, 850, 332, 882));
+    fireEvent.click(gatilho);
+    const menu = screen.getByRole("menu");
+    expect(menu.style.position).toBe("fixed");
+    expect(menu.style.top).toBe("240px");     // 332 - 100 + 8
+    expect(menu.style.right).toBe("18px");    // 900 - 882
   });
 
   it("o ⋯ só de ícone leva o rótulo como nome; sem item, nada", () => {

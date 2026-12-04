@@ -413,7 +413,8 @@ export type ItemMenu = { rotulo: string; aoEscolher: () => void; icone?: NomeIco
  *  Setas, Home/End e Esc no menu; Esc e o clique fora devolvem o foco ao gatilho. Some sem item. O item desligado
  *  continua no caminho das setas (WAI-ARIA) e o `motivo` e' a descricao dele. A lista abre em position: fixed, medida
  *  pelo gatilho, para a rolagem da tabela (.k-cartao__rolagem) nao cortar; vira para cima quando nao cabe embaixo.
- *  Dentro de uma .k-janela (container-type: o fixed ficaria preso a ela) fica a posicao do kit.css. */
+ *  Dentro de uma .k-janela (container-type: o fixed fica preso a ela) a medida e' pela caixa da janela, e a tabela que
+ *  rola dentro da janela tambem nao corta. */
 export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, cima }: {
   rotulo?: string; soIcone?: boolean; itens: ItemMenu[]; esquerda?: boolean; cima?: boolean;
 }) {
@@ -434,15 +435,19 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
 
   const posicionar = useCallback(() => {
     const g = gatilho.current;
-    if (!g || g.closest(".k-janela")) { setPosicao(undefined); return; }
+    if (!g) { setPosicao(undefined); return; }
     const r = g.getBoundingClientRect();
     const alto = menu.current?.offsetHeight ?? 0;
-    const altura = window.innerHeight, largura = document.documentElement.clientWidth || window.innerWidth;
-    const paraCima = cima || (alto > 0 && r.bottom + VAO_LISTA + alto > altura && r.top - VAO_LISTA - alto >= 0);
+    // dentro de uma .k-janela (container-type), o fixed e' medido pela caixa da janela, nao pela tela; o corpo que rola
+    // nao corta, porque o bloco de referencia e' a janela
+    const janela = g.closest(".k-janela");
+    const tela = { top: 0, left: 0, bottom: window.innerHeight, right: document.documentElement.clientWidth || window.innerWidth };
+    const b = janela ? janela.getBoundingClientRect() : tela;
+    const paraCima = cima || (alto > 0 && r.bottom + VAO_LISTA + alto > b.bottom && r.top - VAO_LISTA - alto >= b.top);
     setPosicao({
       position: "fixed",
-      ...(paraCima ? { top: "auto", bottom: altura - r.top + VAO_LISTA } : { top: r.bottom + VAO_LISTA, bottom: "auto" }),
-      ...(esquerda ? { left: r.left, right: "auto" } : { right: largura - r.right, left: "auto" }),
+      ...(paraCima ? { top: "auto", bottom: b.bottom - r.top + VAO_LISTA } : { top: r.bottom - b.top + VAO_LISTA, bottom: "auto" }),
+      ...(esquerda ? { left: r.left - b.left, right: "auto" } : { right: b.right - r.right, left: "auto" }),
     });
   }, [cima, esquerda]);
 

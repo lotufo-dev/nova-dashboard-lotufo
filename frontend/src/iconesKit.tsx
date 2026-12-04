@@ -13,6 +13,7 @@ const DESENHOS = {
   menu: <path d="M4 6h16M4 12h10M4 18h16" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
   lupa: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
+  filtro: <path d="M3 6h18M6 12h12M10 18h4" />,      // o funil do botao Filtrar (#i-filtro do catalogo)
   sino: <><path d="M6 10a6 6 0 1 1 12 0c0 4.5 1.6 6 2 6.5H4c.4-.5 2-2 2-6.5Z" /><path d="M10 19.5a2.2 2.2 0 0 0 4 0" /></>,
   baixo: <path d="m6 9 6 6 6-6" />,
   conta: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></>,
