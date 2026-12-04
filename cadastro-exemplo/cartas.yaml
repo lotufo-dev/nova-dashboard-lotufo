@@ -122,7 +122,8 @@ planilha:
     Atenciosamente,
 # Pleitos (iguais para todas as famílias; `<campo>_<familia>` vence o comum). Campos próprios:
 # reajuste {data_base} {data_base_extenso} {indice} {mes_aniversario} {aniversario};
-# prazo {historico} {justificativa} {dias} {fim_execucao} {novo_fim_execucao};
+# prazo {historico} {justificativa} {dias} {fim_execucao} {novo_fim_execucao} {pedido_vigencia} (a frase que pede
+# também a vigência quando a nova data chega ao fim dela, mantida a folga; vazio quando a vigência cobre);
 # conclusao {medicao_final} {data_final}.
 pleito_reajuste:
   carta_assunto: 'Ref.: previsão de reajuste'
@@ -182,7 +183,7 @@ prazo:
 
     {justificativa}
 
-    Pedimos {dias} dias a mais: o fim da execução passa de {fim_execucao} para {novo_fim_execucao}.
+    Pedimos {dias} dias a mais: o fim da execução passa de {fim_execucao} para {novo_fim_execucao}. {pedido_vigencia}
 
     Cordialmente,
   email_assunto: '{oficio}: pedido de prazo, {obra}'

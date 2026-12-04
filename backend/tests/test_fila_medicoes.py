@@ -562,6 +562,21 @@ def test_andamento_da_obra_traz_com_quem_e_os_dias_da_mesma_leitura_da_lista(cli
     assert all("parada" not in x for x in client_admin.get("/api/medicoes/andamento").json())
 
 
+def test_andamento_da_obra_traz_o_ato_da_vez_da_fila(client_admin):
+    """Pagina da obra (04/12/2026): o cartao Medicoes em andamento poe o botao do ato de quem opera ("Gerar espelho"),
+    o mesmo `acao` da fila; com o orgao ou com o faturamento, nenhum."""
+    c = db.get_conn()
+    orgao = _orgao(c, "sinfra-suef2", "SINFRA - SUEF II", "sinfra")
+    cid = _obra(c, "Obra Ato", orgao)
+    m_lotufo = _medicao(c, cid, 3, "boletim_recebido", competencia="2026-10", pedido=1000)
+    m_orgao = _medicao(c, cid, 4, "planilha_enviada", competencia="2026-11", pedido=1000, planilha_enviada_em="2026-11-20")
+    c.commit()
+    c.close()
+    por = {x["id"]: x for x in client_admin.get(f"/api/medicoes/andamento?contrato_id={cid}").json()}
+    assert por[m_lotufo]["acao"] == fila_medicoes.acao(por[m_lotufo]["passo"]["numero"], "boletim_recebido") == "gerar_espelho"
+    assert por[m_orgao]["acao"] is None
+
+
 def test_rota_do_periodo_confirmado(client_admin):
     c = db.get_conn()
     orgao = _orgao(c, "sinfra-suef2", "SINFRA - SUEF II", "sinfra")

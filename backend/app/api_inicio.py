@@ -46,6 +46,8 @@ def andamento(contrato_id: int | None = Query(None, ge=1, le=MAX_INT64), estado:
         for x in linhas:
             x["com_quem"] = fila_medicoes.com_quem(x["passo"]["numero"], x["estado"])
             x["parada"] = paradas.get(x["id"])
+            # pagina da obra (04/12/2026): o ato da vez de quem opera ("Gerar espelho"), o mesmo da fila de Medicoes
+            x["acao"] = fila_medicoes.acao(x["passo"]["numero"], x["estado"])
     return linhas
 
 

@@ -122,12 +122,91 @@ def _pleito(conn, contrato_id: int, tipo: str) -> dict | None:
 
 def _pedido_em_curso(conn, contrato_id: int, insts: list[dict] | None = None) -> dict | None:
     """O pedido de prorrogacao enviado e ainda sem resposta: o ultimo pleito de prazo enviado, a menos que um
-    instrumento de prazo tenha sido assinado no dia do envio ou depois (qualquer um deles atende o pedido)."""
+    instrumento de prazo tenha sido assinado no dia do envio ou depois (qualquer um deles atende o pedido) ou que o
+    orgao o tenha indeferido (`prorrogacao_respostas`, docs/adr/0027). O deferido continua em curso, esperando o
+    termo aditivo no cadastro, e leva a resposta em `resposta`."""
     pedido = _pleito(conn, contrato_id, "prazo")
     insts = _instrumentos_prazo(conn, contrato_id) if insts is None else insts
     if pedido and any((a["data_assinatura"] or "") >= pedido["enviado_em"][:10] for a in insts):
         return None
+    if pedido:
+        resposta = resposta_da_prorrogacao(conn, pedido["id"])
+        if resposta and resposta["resultado"] == "indeferido":
+            return None
+        pedido["resposta"] = resposta
     return pedido
+
+
+# --- resposta do orgao ao pedido de prorrogacao (pedidos comuns de 03/12/2026; docs/adr/0027) ----------------------
+
+RESULTADOS_PRORROGACAO = ("indeferido", "deferido", "sem_efeito")
+_DATA_ISO = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+
+
+def _resposta(r) -> dict:
+    return {k: r[k] for k in ("id", "pleito_id", "resultado", "data", "documento", "texto", "corrige_resposta_id",
+                              "criado_em")}
+
+
+def resposta_da_prorrogacao(conn, pleito_id: int) -> dict | None:
+    """A resposta que vale para o pedido: a mais recente (a correcao e' resposta nova); anulada ('sem_efeito'),
+    nenhuma."""
+    r = conn.execute("SELECT * FROM prorrogacao_respostas WHERE pleito_id=? ORDER BY id DESC LIMIT 1",
+                     (pleito_id,)).fetchone()
+    return _resposta(r) if r and r["resultado"] != "sem_efeito" else None
+
+
+def registrar_resposta_prorrogacao(conn, usuario_id: int, pleito_id: int, resultado: str, data: str,
+                                   documento: str | None = None, texto: str | None = None,
+                                   hoje: datetime.date | None = None) -> int:
+    """Registra a resposta do orgao ao pedido de prorrogacao enviado mais recente da obra, com a auditoria.
+    'indeferido' encerra o pedido; 'deferido' o mantem esperando o termo aditivo; 'sem_efeito' anula a anterior.
+    Havendo resposta anterior no mesmo pedido, a nova a corrige (`corrige_resposta_id`)."""
+    from app import auditoria, db           # import tardio, como nas outras escritas deste modulo
+    hoje = hoje or tempo.hoje_local()
+    documento = (documento or "").strip() or None
+    texto = (texto or "").strip() or None
+    if resultado not in RESULTADOS_PRORROGACAO:
+        raise ValueError("Resposta inválida: indeferido, deferido ou registro sem efeito")
+    try:
+        dia = datetime.date.fromisoformat(data) if _DATA_ISO.match(data or "") else None
+    except ValueError:
+        dia = None
+    with db.mutacao(conn):
+        r = conn.execute("SELECT * FROM pleitos WHERE id=?", (pleito_id,)).fetchone()
+        if r is None:
+            raise ValueError("Pedido não encontrado")
+        p = dict(r)
+        if p["tipo"] != "prazo" or p["situacao"] != "enviado":
+            raise ValueError("Só se registra a resposta do órgão em pedido de prorrogação enviado")
+        ultimo = _pleito(conn, p["contrato_id"], "prazo")
+        if ultimo and ultimo["id"] != p["id"]:
+            raise ValueError(f"Registre a resposta no pedido mais recente ({ultimo['numero_oficio'] or 'ofício sem número'})")
+        insts = _instrumentos_prazo(conn, p["contrato_id"])
+        if any((a["data_assinatura"] or "") >= p["enviado_em"][:10] for a in insts):
+            raise ValueError("O pedido já foi atendido por um instrumento de prazo: não há resposta a registrar")
+        a = conn.execute("SELECT * FROM prorrogacao_respostas WHERE pleito_id=? ORDER BY id DESC LIMIT 1",
+                         (pleito_id,)).fetchone()
+        anterior = _resposta(a) if a else None
+        if resultado == "sem_efeito" and (anterior is None or anterior["resultado"] == "sem_efeito"):
+            raise ValueError("Não há resposta registrada neste pedido para deixar sem efeito")
+        if dia is None:
+            raise ValueError("Data inválida: use AAAA-MM-DD")
+        if dia.isoformat() < str(p["enviado_em"])[:10]:
+            raise ValueError(f"Data da resposta anterior ao envio do pedido ({_br(str(p['enviado_em'])[:10])})")
+        if dia > hoje:
+            raise ValueError("Data da resposta futura")
+        if documento and len(documento) > 300:
+            raise ValueError("Documento longo demais")
+        rid = conn.execute("INSERT INTO prorrogacao_respostas (pleito_id, resultado, data, documento, texto, "
+                           "corrige_resposta_id, usuario_id) VALUES (?,?,?,?,?,?,?)",
+                           (pleito_id, resultado, dia.isoformat(), documento, texto,
+                            anterior["id"] if anterior else None, usuario_id)).lastrowid
+        auditoria.registrar(conn, usuario_id, "prorrogacao.resposta", "pleito", pleito_id, anterior,
+                            {"resposta_id": rid, "resultado": resultado, "data": dia.isoformat(),
+                             "documento": documento, "texto": texto, "contrato_id": p["contrato_id"],
+                             "corrige_resposta_id": anterior["id"] if anterior else None})
+    return rid
 
 
 def situacao(conn, contrato_id: int, hoje: datetime.date | None = None) -> dict:
@@ -502,16 +581,21 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
             if s["pedido"]:
                 desde = (hoje - (_d(s["pedido"]["enviado_em"]) or hoje)).days
                 vencida = dias is not None and dias < 0
+                deferido = (s["pedido"].get("resposta") or {}).get("resultado") == "deferido"
                 msg = (f"prorrogação pedida em {_br(s['pedido']['enviado_em'])} "
-                       f"({s['pedido']['numero_oficio']}); instrumento pendente há {texto.dias(desde)}")
+                       f"({s['pedido']['numero_oficio']}); "
+                       + (f"deferida em {_br(s['pedido']['resposta']['data'])}, termo aditivo pendente no cadastro"
+                          if deferido else f"instrumento pendente há {texto.dias(desde)}"))
                 if vencida:
                     msg += f"; execução vencida há {texto.dias(-dias)}"
                 # #662: sem prazo de execucao conhecido o aviso conta desde o pedido, e nao ate' a execucao registrada
                 quando = {"dias": desde, "data": s["pedido"]["enviado_em"][:10], "sentido": "desde"} if sem_prazo \
                     else {"dias": dias, "data": s["execucao_fim"], "sentido": "prazo"}
-                out.append(_av.aviso("instrumento_pendente", "critico" if vencida else "atencao", msg, cid, nome,
-                                     publico=("operacao", "diretoria") if vencida else ("operacao",),
-                                     destino=destino, **quando))
+                # quem age (docs/adr/0027): sem resposta, o orgao; deferido, a Lotufo (o aditivo entra pelo cadastro)
+                out.append({**_av.aviso("instrumento_pendente", "critico" if vencida else "atencao", msg, cid, nome,
+                                        publico=("operacao", "diretoria") if vencida else ("operacao",),
+                                        destino=destino, **quando),
+                            "quem_age": "lotufo" if deferido else "orgao", "pleito_id": s["pedido"]["id"]})
             elif dias is not None and dias < 0:
                 out.append(_av.aviso("instrumento_pendente", "critico",
                                      f"execução vencida há {texto.dias(-dias)}, sem pedido de prorrogação",
