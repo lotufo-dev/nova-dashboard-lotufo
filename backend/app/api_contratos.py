@@ -108,7 +108,20 @@ def cabecalho(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
     # A3: faturado e a receber da obra, em valor cheio, ao lado do valor vigente.
     # #805: o contratante e a chave da pagina dele, para o caminho "Obras > contratante > obra".
     return {**contratos.cabecalho(conn, contrato_id), **diretoria.da_obra(conn, contrato_id),
-            **diretoria.contratante_da_obra(conn, contrato_id)}
+            **diretoria.contratante_da_obra(conn, contrato_id), "em_aberto": em_aberto_da_obra(conn, contrato_id)}
+
+
+def em_aberto_da_obra(conn: sqlite3.Connection, contrato_id: int) -> dict | None:
+    """O Em aberto do alto da pagina da obra (docs/adr/0023, conta unica): a soma de `total` de
+    `fechamento.em_aberto(contrato_id=...)`, o MESMO numero que o Financeiro > Em aberto mostra com `?obra=`. `linhas` e'
+    quantas notas (ou medicoes protocoladas sem nota) o somam; `a_parte_centavos`, o que o Financeiro poe a' parte,
+    fora do total (anterior a 2025 e sem atualizacao do RM). Sem o total liberado (`diretoria._liberado`), nulo."""
+    if not diretoria._liberado(conn):
+        return None
+    e = fechamento.em_aberto(conn, contrato_id)
+    return {"valor_centavos": sum(x["valor_centavos"] for x in e["total"]), "linhas": len(e["total"]),
+            "a_parte_centavos": sum(x["valor_centavos"] for k in ("anteriores", "sem_atualizacao")
+                                    for x in e[k])}
 
 
 @router.get("/{contrato_id}/ficha")

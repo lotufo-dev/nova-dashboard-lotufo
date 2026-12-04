@@ -7,12 +7,21 @@ def _sem_certidoes(sem_certidoes_exigidas):
     """Fase 3,5: estes testes nao sao sobre certidoes (ver conftest)."""
 
 
+def _versao(cid, itens):
+    """O cronograma vem so' do cadastro (a rota de publicar pela tela saiu): a versao entra direto no repositorio."""
+    from app import cronograma, db
+    conn = db.get_conn()
+    try:
+        cronograma.nova_versao(conn, 1, cid, itens, "manual")
+    finally:
+        conn.close()
+
+
 def _cenario(client_admin):
     cid = novo_contrato({
         "orgao": "SINFRA", "numero_instrumento": "IC 1/2026", "objeto": "Obra X",
         "valor_original": "1.000,00"})
-    client_admin.post(f"/api/contratos/{cid}/cronograma", json={
-        "itens": [{"competencia": "2026-07", "valor": "300,00"}]})
+    _versao(cid, [("2026-07", 300_00)])
     mid = client_admin.post(f"/api/contratos/{cid}/medicoes",
         json={"numero": 1, "tipo": "execucao", "competencia": "2026-07"}).json()["id"]
     client_admin.put(f"/api/medicoes/{mid}/valor", json={"campo": "protocolado", "valor": "250,00"})
@@ -66,8 +75,7 @@ def test_curva_traz_a_linha_anterior_e_as_marcas_dos_aditivos(client_admin):
     r0 = client_admin.get(f"/api/contratos/{cid}/curva").json()
     assert r0["anterior"] is None and r0["aditivos"] == []
     # versao manual nao e' repactuacao: continua sem linha anterior
-    client_admin.post(f"/api/contratos/{cid}/cronograma", json={
-        "itens": [{"competencia": "2026-07", "valor": "100,00"}, {"competencia": "2026-08", "valor": "100,00"}]})
+    _versao(cid, [("2026-07", 100_00), ("2026-08", 100_00)])
     assert client_admin.get(f"/api/contratos/{cid}/curva").json()["anterior"] is None
     conn = db.get_conn()
     conn.execute("INSERT INTO aditivos (contrato_id, tipo, status, data_assinatura, ordinal) "

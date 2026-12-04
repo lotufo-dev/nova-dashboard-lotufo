@@ -145,6 +145,47 @@ def registrar_resposta(pid: ID, dados: RespostaIn, usuario: dict = Depends(exigi
     return {"id": rid}
 
 
+class RespostaProrrogacaoIn(BaseModel):
+    resultado: Literal["indeferido", "deferido", "sem_efeito"]
+    data: str = Field(max_length=10)
+    documento: str | None = Field(default=None, max_length=300)
+    texto: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/api/pleitos/{pid}/resposta-prorrogacao", status_code=201)
+def registrar_resposta_prorrogacao(pid: ID, dados: RespostaProrrogacaoIn,
+                                   usuario: dict = Depends(exigir("editar_cadastros")),
+                                   conn: sqlite3.Connection = Depends(conexao)):
+    """docs/adr/0027: a resposta do orgao ao pedido de prorrogacao enviado (indeferido encerra o pedido; deferido o
+    mantem esperando o termo aditivo no cadastro)."""
+    _existe(conn, pid)
+    try:
+        rid = prazos.registrar_resposta_prorrogacao(conn, usuario["id"], pid, dados.resultado, dados.data,
+                                                    dados.documento, dados.texto)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {"id": rid}
+
+
+@router.post("/api/pleitos/{pid}/envio-externo")
+def registrar_envio_externo(pid: ID, data: str = Form(..., max_length=10), meio: str = Form(..., max_length=20),
+                            protocolo: str | None = Form(None, max_length=80), arquivo: UploadFile | None = File(None),
+                            usuario: dict = Depends(exigir("editar_cadastros")),
+                            conn: sqlite3.Connection = Depends(conexao)):
+    """Decisao 7 do dono na tela Obra (docs/adr/0027): a carta enviada fora do sistema (data, meio, nº do protocolo e
+    o PDF opcional). O pleito passa a enviado; nenhum e-mail sai. Ja' enviado ou com e-mail saindo: 409."""
+    _existe(conn, pid)
+    pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)) if arquivo else None
+    try:
+        return pleitos.registrar_envio_externo(conn, usuario["id"], pid, data, meio, protocolo, pdf or None)
+    except pleitos.JaEnviado as e:
+        raise HTTPException(409, str(e)) from None
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
 @router.get("/api/contratos/{contrato_id}/prazos")
 def prazos_da_obra(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
                    conn: sqlite3.Connection = Depends(conexao)):
