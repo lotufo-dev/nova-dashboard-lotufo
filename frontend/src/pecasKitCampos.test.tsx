@@ -135,6 +135,27 @@ describe("Segmentos", () => {
     fireEvent.click(screen.getByRole("button", { name: /Tabela/ }));
     expect(escolher).toHaveBeenCalledWith("tabela");
   });
+
+  it("opção desligada com motivo: aria-disabled e focável, o clique não escolhe, o motivo é a dica do foco", () => {
+    const escolher = vi.fn();
+    render(<Segmentos rotulo="Período" atual="ano" aoEscolher={escolher} opcoes={[
+      { chave: "ano", rotulo: "2026" },
+      { chave: "comparar", rotulo: "Comparar com 2025", desligado: true, motivo: "Sem dados de 2025" },
+      { chave: "mes", rotulo: "Mês", desligado: true },
+    ]} />);
+    const comparar = screen.getByRole("button", { name: "Comparar com 2025" });
+    expect([comparar.getAttribute("aria-disabled"), comparar.hasAttribute("disabled")]).toEqual(["true", false]);
+    comparar.focus();
+    expect(document.activeElement).toBe(comparar);                 // continua no Tab
+    expect(screen.getByRole("tooltip").textContent).toBe("Sem dados de 2025");
+    expect(comparar.getAttribute("aria-describedby")).toBe(screen.getByRole("tooltip").id);
+    expect(comparar.closest(".k-dica")).not.toBeNull();
+    fireEvent.click(comparar);
+    expect(escolher).not.toHaveBeenCalled();
+    // sem motivo, segue o disabled nativo, fora do Tab
+    const mes = screen.getByRole("button", { name: "Mês" });
+    expect([mes.hasAttribute("disabled"), mes.hasAttribute("aria-disabled")]).toEqual([true, false]);
+  });
 });
 
 describe("Filtros", () => {

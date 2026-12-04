@@ -266,23 +266,64 @@ export function Seletor({
   );
 }
 
+// --------------------------------------------------------------------------------------------------------------- dica
+
+export type PosicaoDica = "baixo" | "direita" | "esquerda";
+
+/** A dica do kit (.k-dica): o texto curto que completa o gatilho, com o mouse ou o foco; Esc esconde ate' o mouse sair
+ *  ou o foco ir embora. O gatilho (o filho) ganha .k-dica__gatilho e aria-describedby; o texto e' role="tooltip". Sem
+ *  botao nem link dentro do texto (isso e' balao). */
+export function Dica({ texto, posicao, alinhar, className, children }: {
+  texto: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim"; className?: string;
+  children: ReactElement<{ className?: string; "aria-describedby"?: string }>;
+}) {
+  const id = useId();
+  const [escondida, setEscondida] = useState(false);
+  const gatilho = cloneElement(children, {
+    className: cx(children.props.className, "k-dica__gatilho"),
+    "aria-describedby": cx(children.props["aria-describedby"], `${id}-dica`),
+  });
+  return (
+    <span className={cx("k-dica", posicao && `k-dica--${posicao}`, alinhar && `k-dica--${alinhar}`, className)}
+      data-estado={escondida ? "escondido" : undefined}
+      // o Esc que esconde a dica nao fecha tambem a Janela em volta (o "cancel" da <dialog> vem do keydown)
+      onKeyDown={ev => { if (ev.key === "Escape" && !escondida) { ev.preventDefault(); setEscondida(true); } }}
+      onMouseLeave={() => setEscondida(false)}
+      onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setEscondida(false); }}>
+      {gatilho}
+      <span className="k-dica__texto" role="tooltip" id={`${id}-dica`}>{texto}</span>
+    </span>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------- segmentos
 
-export type Segmento<C extends string = string> = { chave: C; rotulo: ReactNode; contagem?: number; desligado?: boolean };
+export type Segmento<C extends string = string> = {
+  chave: C; rotulo: ReactNode; contagem?: number; desligado?: boolean;
+  /** Por que a opcao esta' desligada ("Sem dados de 2025"): a opcao fica com aria-disabled, focavel, e o motivo numa
+   *  <Dica> que abre com o mouse e com o foco do teclado. */
+  motivo?: ReactNode;
+};
 
 /** Os segmentos (.k-segmentos): duas a quatro vistas do mesmo dado ("Gráfico | Tabela"), botoes com aria-pressed. Nao
- *  muda de pagina (isso e' <Abas>). `alto`: 44 px, ao lado de campo e botao de 44; `quebra`: quebra em linhas. */
+ *  muda de pagina (isso e' <Abas>). `alto`: 44 px, ao lado de campo e botao de 44; `quebra`: quebra em linhas. A opcao
+ *  desligada com `motivo` continua no Tab (aria-disabled, o clique nao escolhe) e explica o porque numa dica. */
 export function Segmentos<C extends string>({ rotulo, opcoes, atual, aoEscolher, alto, quebra }: {
   rotulo: string; opcoes: Segmento<C>[]; atual: C; aoEscolher: (c: C) => void; alto?: boolean; quebra?: boolean;
 }) {
   return (
     <div className={cx("k-segmentos", alto && "k-segmentos--alto", quebra && "k-segmentos--quebra")} role="group" aria-label={rotulo}>
-      {opcoes.map(o => (
-        <button key={o.chave} type="button" className="k-segmentos__opcao" aria-pressed={o.chave === atual} disabled={o.desligado}
-          onClick={() => aoEscolher(o.chave)}>
-          {o.rotulo}{o.contagem !== undefined && <span className={cx("k-contador", o.chave === atual && "k-contador--ativo")}>{o.contagem}</span>}
-        </button>
-      ))}
+      {opcoes.map(o => {
+        const comMotivo = !!o.desligado && o.motivo !== undefined;
+        const botao = (
+          <button key={o.chave} type="button" className="k-segmentos__opcao" aria-pressed={o.chave === atual}
+            disabled={o.desligado && !comMotivo} aria-disabled={comMotivo || undefined}
+            onClick={() => { if (!o.desligado) aoEscolher(o.chave); }}>
+            {o.rotulo}{o.contagem !== undefined && <span className={cx("k-contador", o.chave === atual && "k-contador--ativo")}>{o.contagem}</span>}
+          </button>
+        );
+        return comMotivo ? <Dica key={o.chave} texto={o.motivo}>{botao}</Dica> : botao;
+      })}
     </div>
   );
 }

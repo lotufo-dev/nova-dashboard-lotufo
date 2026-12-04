@@ -1,10 +1,11 @@
 import {
-  Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject,
+  Children, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
+import { Dica, type PosicaoDica } from "./pecasKitCampos";
 import type { Ir, Rota } from "./rota";
 
 // As pecas React do kit (03/12/2026, migracao das 14 telas aprovadas): o HTML do catalogo em componente, so' com as
@@ -114,33 +115,7 @@ export function Janela({
 
 // --------------------------------------------------------------------------------------------------------------- dica
 
-type PosicaoDica = "baixo" | "direita" | "esquerda";
-
-/** A dica do kit (.k-dica): o texto curto que completa o gatilho, com o mouse ou o foco; Esc esconde ate' o mouse sair
- *  ou o foco ir embora. O gatilho (o filho) ganha .k-dica__gatilho e aria-describedby; o texto e' role="tooltip". Sem
- *  botao nem link dentro do texto (isso e' balao). */
-export function Dica({ texto, posicao, alinhar, className, children }: {
-  texto: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim"; className?: string;
-  children: ReactElement<{ className?: string; "aria-describedby"?: string }>;
-}) {
-  const id = useId();
-  const [escondida, setEscondida] = useState(false);
-  const gatilho = cloneElement(children, {
-    className: cx(children.props.className, "k-dica__gatilho"),
-    "aria-describedby": cx(children.props["aria-describedby"], `${id}-dica`),
-  });
-  return (
-    <span className={cx("k-dica", posicao && `k-dica--${posicao}`, alinhar && `k-dica--${alinhar}`, className)}
-      data-estado={escondida ? "escondido" : undefined}
-      // o Esc que esconde a dica nao fecha tambem a Janela em volta (o "cancel" da <dialog> vem do keydown)
-      onKeyDown={ev => { if (ev.key === "Escape" && !escondida) { ev.preventDefault(); setEscondida(true); } }}
-      onMouseLeave={() => setEscondida(false)}
-      onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setEscondida(false); }}>
-      {gatilho}
-      <span className="k-dica__texto" role="tooltip" id={`${id}-dica`}>{texto}</span>
-    </span>
-  );
-}
+// a Dica mora em pecasKitCampos.tsx (os segmentos desligados a usam); reexportada no fim deste arquivo
 
 /** O ⓘ de 20 px ao lado de um rotulo, com a dica: o nome do botao e' "Sobre <assunto>". */
 export function DicaIcone({ sobre, texto, posicao, alinhar }: { sobre: string; texto: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim" }) {
@@ -714,6 +689,6 @@ export function Parada({ dias, apoio, tom, apoioRuim, semData, nada }: {
 
 // as pecas de formulario e de filtro moram em pecasKitCampos.tsx; a tela importa tudo daqui
 export {
-  Campo, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
-  type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type Segmento,
+  Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
+  type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type PosicaoDica, type Segmento,
 } from "./pecasKitCampos";
