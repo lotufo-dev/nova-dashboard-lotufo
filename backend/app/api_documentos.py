@@ -1,8 +1,11 @@
 """Rotas dos documentos de protocolo (bloco 4, spec 2026-09-21 §9 e §10.4).
 
 Gravar RELE o PDF no servidor: o que a tela mostrou e' conferencia, nao fonte (decisao 5 do plano).
-Os campos do formulario so' valem quando o leitor nao consegue (motivo em DIGITAVEIS). O PDF so' vai
-para o disco depois de decidido gravar: recusa nao deixa arquivo orfao na pasta de dados.
+Os campos do formulario valem quando o leitor nao consegue (motivo em DIGITAVEIS) ou quando a pessoa corrige o que
+ele leu (`corrigido=1`, decisao 7 do dono na tela Documentos, 03/12/2026): ai' o digitado prevalece, passa pelas
+mesmas conferencias da digitacao (CNPJ no texto do PDF, datas, natureza), grava com `leitura='manual'` e a auditoria
+guarda o lido e o corrigido. O PDF so' vai para o disco depois de decidido gravar: recusa nao deixa arquivo orfao na
+pasta de dados.
 """
 import datetime
 import sqlite3
@@ -60,6 +63,7 @@ def gravar(arquivo: UploadFile = File(...),
            validade: datetime.date | None = Form(default=None),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),
            numero: str | None = Form(default=None, max_length=100),
+           corrigido: bool = Form(default=False),
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     # Guarda barata ANTES dos bytes e do subprocesso (como no upload da fase 3): entidade que nao
@@ -73,13 +77,24 @@ def gravar(arquivo: UploadFile = File(...),
     # Em memoria (teto de 10 MB em blocos); a extracao em subprocesso prova que o PDF abre.
     pdf = b"".join(arquivos.blocos_validados(arquivo))
     texto, ocr = documentos.texto_para_leitura(pdf, _texto(pdf, 415))
+    lido = None             # o que o leitor propos, quando a pessoa corrige (vai para a auditoria)
     try:
         dados, leitura = documentos.ler(conn, texto), "automatica"
+        if corrigido:
+            lido = {**documentos.resumo_da_leitura(dados), "ocr": ocr}
     except leitura_certidao.Recusa as e:
+        # Corrigir nao passa por cima de recusa que nao e' de digitacao (positiva, CNPJ fora do cadastro): a certidao
+        # positiva nao vira negativa porque alguem trocou a natureza no formulario.
         if e.motivo not in leitura_certidao.DIGITAVEIS:
             raise HTTPException(422, str(e))
         if entidade_id is None or tipo is None or emissao is None:
             raise HTTPException(422, f"{e} Faltam empresa, tipo e emissão.")
+        dados = None
+        if corrigido:
+            lido = {**(e.lidos or {}), "recusa": e.motivo, "ocr": ocr}
+    if dados is None or corrigido:
+        if entidade_id is None or tipo is None or emissao is None:
+            raise HTTPException(422, "Faltam empresa, tipo e emissão.")
         try:
             dados = documentos.dados_manuais(conn, entidade_id, tipo, emissao.isoformat(),
                                              validade.isoformat() if validade else None, natureza, numero,
@@ -98,10 +113,11 @@ def gravar(arquivo: UploadFile = File(...),
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
     try:
         cid = documentos.gravar_certidao(conn, usuario["id"], dados, f"certidoes/{sha}.pdf", sha,
-                                         arquivo.filename, leitura, ocr=ocr)
+                                         arquivo.filename, leitura, ocr=ocr, lido=lido)
     except ValueError as v:
         raise HTTPException(409 if "já está cadastrada" in str(v) else 422, str(v))
-    return {"id": cid, "leitura": leitura, "ocr": ocr, **{k: v for k, v in dados.items() if k != "evidencia"}}
+    return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None,
+            **{k: v for k, v in dados.items() if k != "evidencia"}}
 
 
 @router.post("/api/documentos/regularidades", status_code=201)
@@ -212,7 +228,9 @@ def anexar_ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("
         r = ler(arquivo, usuario, conn)
         return {**r, "documento": "certidao"} if r.get("ok") else r
     if f["entidade_id"] is None:
-        return {"ok": False, "motivo": "regularidade-sem-empresa", "digitavel": False,
+        # Fila humana: a pessoa escolhe a empresa e grava pela rota da regularidade, que confere a competencia do PDF.
+        return {"ok": False, "motivo": "regularidade-sem-empresa", "digitavel": True,
+                "lidos": {"documento": "regularidade", "competencia": f["competencia"]},
                 "mensagem": f"Folha do DP de {f['competencia'][5:]}/{f['competencia'][:4]}: empresa não identificada no cadastro."}
     return {"ok": True, "documento": "regularidade", "leitura": {"documento": "regularidade", **f}}
 
@@ -225,11 +243,12 @@ def anexar(arquivo: UploadFile = File(...),
            validade: datetime.date | None = Form(default=None),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),
            numero: str | None = Form(default=None, max_length=100),
+           corrigido: bool = Form(default=False),
            usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):
     f = _folha(conn, arquivo)
     if f is None:
-        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, usuario, conn)
+        g = gravar(arquivo, entidade_id, tipo, emissao, validade, natureza, numero, corrigido, usuario, conn)
         return {**g, "documento": "certidao"}
     if f["entidade_id"] is None:
         raise HTTPException(422, "Folha do DP: empresa não identificada no cadastro")

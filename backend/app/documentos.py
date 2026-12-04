@@ -421,15 +421,30 @@ def ja_cadastrada(conn, dados: dict) -> bool:
                                                  dados["validade"])).fetchone() is not None
 
 
+_CAMPOS_DA_LEITURA = ("entidade_id", "tipo", "emissao", "validade", "natureza", "numero")
+
+
+def resumo_da_leitura(dados: dict) -> dict:
+    """Os campos que a pessoa pode corrigir, como o leitor (ou a digitacao) os deixou: o par lido x corrigido da
+    auditoria da correcao manual."""
+    return {k: dados.get(k) for k in _CAMPOS_DA_LEITURA}
+
+
 def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: str,
-                    nome_original: str | None, leitura: str, ocr: bool = False) -> int:
+                    nome_original: str | None, leitura: str, ocr: bool = False, lido: dict | None = None) -> int:
+    """Grava a certidao. `lido`: a pessoa corrigiu o que o leitor propos (decisao 7 do dono na tela Documentos,
+    03/12/2026); a auditoria ganha, na mesma transacao, o evento `certidao.correcao_manual` com o lido e o corrigido."""
     with db.mutacao(conn):      # BEGIN IMMEDIATE: a conferencia e o INSERT nao se intercalam com outro escritor
         if ja_cadastrada(conn, dados):
             raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})")
-        return certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
-                                   dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
-                                   natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
-                                   observacao=OBS_OCR if ocr else None)
+        cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
+                                  dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
+                                  natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
+                                  observacao=OBS_OCR if ocr else None)
+        if lido is not None:
+            auditoria.registrar(conn, usuario_id, "certidao.correcao_manual", "certidao", cid,
+                                lido, resumo_da_leitura(dados))
+        return cid
 
 
 # --- painel, avisos, ZIP ----------------------------------------------------------------------

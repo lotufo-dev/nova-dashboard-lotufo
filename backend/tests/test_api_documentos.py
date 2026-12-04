@@ -265,10 +265,114 @@ def test_anexar_distingue_certidao_de_regularidade_pelo_conteudo(client_admin, m
 def test_anexar_folha_de_empresa_desconhecida_cai_na_fila_humana_sem_gravar(client_admin, monkeypatch):
     _texto(monkeypatch, "EMPRESA QUE NAO EXISTE LTDA 4.001.00108/2026 Per:0 Chapa - Nome")
     r = client_admin.post("/api/documentos/anexar/ler", files=_arq()).json()
-    assert (r["ok"], r["motivo"], r["digitavel"]) == (False, "regularidade-sem-empresa", False)
+    # janela do anexo (03/12/2026): a fila humana pede a empresa, com a competencia lida do cabecalho
+    assert (r["ok"], r["motivo"], r["digitavel"]) == (False, "regularidade-sem-empresa", True)
+    assert r["lidos"] == {"documento": "regularidade", "competencia": "2026-08"}
     assert client_admin.post("/api/documentos/anexar", files=_arq()).status_code == 422
     c = db.get_conn()
     assert c.execute("SELECT COUNT(*) FROM regularidades").fetchone()[0] == 0
+    c.close()
+    # a pessoa escolhe a empresa: grava pela rota da regularidade, que confere a competencia impressa
+    errada = client_admin.post("/api/documentos/regularidades", files=_arq(),
+                               data={"entidade_id": "1", "competencia": "2026-07"})
+    assert errada.status_code == 422 and "08/2026" in errada.json()["detail"]
+    g = client_admin.post("/api/documentos/regularidades", files=_arq(), data={"entidade_id": "1", "competencia": "2026-08"})
+    assert g.status_code == 201, g.text
+
+
+# --- Corrigir o que a leitura errou (decisao 7 do dono na tela Documentos, 03/12/2026) -----------------------------
+
+def _corrigir(client_admin, rota="/api/documentos/anexar", **campos):
+    dados = {"entidade_id": "1", "tipo": "trabalhista", "emissao": "2026-06-24", "validade": "2026-12-20",
+             "natureza": "negativa", "corrigido": "1", **campos}
+    return client_admin.post(rota, files=_arq("cndt.pdf"), data=dados)
+
+
+def _auditoria_da_correcao(cid):
+    c = db.get_conn()
+    try:
+        return c.execute("SELECT antes, depois FROM audit_log WHERE acao='certidao.correcao_manual' AND entidade_id=?",
+                         (str(cid),)).fetchall()
+    finally:
+        c.close()
+
+
+def test_corrigido_o_digitado_prevalece_sobre_a_leitura_e_grava_manual(client_admin, monkeypatch):
+    import json
+    _texto(monkeypatch, "trabalhista-alfa")          # o leitor le validade 21/12/2026
+    r = _corrigir(client_admin)
+    assert r.status_code == 201, r.text
+    assert (r.json()["leitura"], r.json()["validade"], r.json()["corrigido"]) == ("manual", "2026-12-20", True)
+    c = db.get_conn()
+    assert c.execute("SELECT leitura, validade, observacao FROM certidoes WHERE id=?",
+                     (r.json()["id"],)).fetchone()[:] == ("manual", "2026-12-20", None)
+    c.close()
+    [(antes, depois)] = _auditoria_da_correcao(r.json()["id"])
+    antes, depois = json.loads(antes), json.loads(depois)
+    assert (antes["validade"], antes["entidade_id"], antes["tipo"], antes["ocr"]) == ("2026-12-21", 1, "trabalhista", False)
+    assert (depois["validade"], depois["entidade_id"], depois["natureza"]) == ("2026-12-20", 1, "negativa")
+
+
+def test_sem_corrigido_os_campos_continuam_ignorados_e_nao_ha_auditoria_de_correcao(client_admin, monkeypatch):
+    _texto(monkeypatch, "trabalhista-alfa")
+    r = _corrigir(client_admin, corrigido="0")
+    assert r.status_code == 201 and (r.json()["leitura"], r.json()["validade"], r.json()["corrigido"]) == (
+        "automatica", "2026-12-21", False)
+    assert _auditoria_da_correcao(r.json()["id"]) == []
+
+
+def test_corrigido_confere_o_cnpj_no_texto_do_pdf(client_admin, monkeypatch):
+    c = db.get_conn()
+    c.execute("INSERT INTO entidades (id, nome, cnpj, papel, nome_curto) VALUES "
+              "(2, 'Construtora Beta Ltda', '31200202000100', 'lotufo', 'Beta')")
+    c.commit(); c.close()
+    _texto(monkeypatch, "trabalhista-alfa")
+    r = _corrigir(client_admin, entidade_id="2")
+    assert r.status_code == 422 and "não aparece no documento" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("campos, trecho", [
+    ({"validade": "2026-06-20"}, "posterior à emissão"),
+    ({"emissao": "2026-09-30", "validade": "2026-12-30"}, "futura"),
+    ({"validade": "2028-12-21"}, "passa do máximo"),
+    ({"natureza": ""}, "negativa ou positiva"),
+    ({"emissao": ""}, "Faltam empresa, tipo e emissão"),
+])
+def test_corrigido_recusa_datas_e_natureza_invalidas_sem_gravar(client_admin, monkeypatch, campos, trecho):
+    _texto(monkeypatch, "trabalhista-alfa")
+    r = _corrigir(client_admin, **campos)
+    assert r.status_code == 422 and trecho in str(r.json()["detail"]), r.text
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM certidoes").fetchone()[0] == 0
+    c.close()
+
+
+def test_corrigido_nao_passa_por_cima_da_certidao_positiva(client_admin, monkeypatch):
+    _texto(monkeypatch, "estadual-beta-cpd")
+    r = _corrigir(client_admin, tipo="estadual", emissao="2026-06-24", validade="2026-08-22")
+    assert r.status_code == 422
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM certidoes").fetchone()[0] == 0
+    c.close()
+
+
+def test_corrigido_sobre_leitura_implausivel_guarda_o_lido_e_a_recusa(client_admin, monkeypatch):
+    import json
+    _texto(monkeypatch, _cndt_com_validade("21/12/2028"))
+    r = _corrigir(client_admin, rota="/api/documentos/certidoes", validade="2026-12-21")
+    assert r.status_code == 201 and r.json()["leitura"] == "manual", r.text
+    [(antes, _depois)] = _auditoria_da_correcao(r.json()["id"])
+    antes = json.loads(antes)
+    assert (antes["recusa"], antes["validade"]) == ("datas-implausiveis", "2028-12-21")
+
+
+def test_corrigido_repetida_e_409_sem_auditoria(client_admin, monkeypatch):
+    _texto(monkeypatch, "trabalhista-alfa")
+    assert _corrigir(client_admin).status_code == 201
+    r = _corrigir(client_admin)
+    assert r.status_code == 409
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='certidao.correcao_manual'").fetchone()[0] == 1
     c.close()
 
 
