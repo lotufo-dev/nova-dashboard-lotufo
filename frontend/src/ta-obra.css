@@ -80,3 +80,10 @@
 .ta .ob-ficha--acao { border-color: var(--ta-marca-claro); }
 .ta .ob-ficha__corpo { display: grid; gap: var(--k-espaco-3); flex: 1 1 100%; min-width: 0; padding-top: var(--k-espaco-2); }
 .ta .ob-ficha .k-pares { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+
+/* As pecas antigas da aba Prazos e reajuste (o cartao de cada data-base, em `.ta-legado`) no celular: o titulo longo e
+   o botao do cabecalho quebram em linhas em vez de passar da largura da tela */
+@media (max-width: 767px) {
+  .ta .ob-grade .ta-legado .cartao__cabeca { flex-wrap: wrap; }
+  .ta .ob-grade .ta-legado .cartao__titulo { min-width: 0; overflow-wrap: anywhere; }
+}

@@ -227,7 +227,7 @@ export const TELAS = [
     espera: ".ob-lista .ob-andamento", simular: comCarteira },
   // o QDOP abre numa janela: no computador pelo botao, no celular pelo menu "Exportar" (o segundo passo, no computador,
   // so' clica o titulo da janela ja' aberta)
-  { rota: "obras", id: "obras-qdop", caminho: "/obras", perfis: TODOS, antes: ".ob-lista", espera: "dialog[open].k-janela table",
+  { rota: "obras", id: "obras-qdop", caminho: "/obras", perfis: TODOS, antes: ".ob-lista", espera: "dialog[open].k-janela table:visible",
     passos: [{ clicar: '#conteudo .ob-acoes-largas button:has-text("Exportar QDOP"):visible, #conteudo .ob-acoes-estreitas button:visible' },
       { clicar: '[role=menuitem]:has-text("Exportar QDOP"):visible, dialog[open].k-janela h2' }] },
   // a pagina do contratante de antes abre a lista no chip dele
@@ -367,7 +367,7 @@ export const TELAS = [
     simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoCom("encerrado", { status_desde: null }) }] },
   // #803: a obra de exemplo tem a execucao vencida e mostra "—" no necessario; aqui, a execucao em dia com o ritmo
   // abaixo do necessario (selo critico com os dias) e com o ritmo acima dele (selo "No ritmo do prazo")
-  { rota: "obra", id: "obra-ritmo-abaixo", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".ob-andamento .k-progresso--ruim",
+  { rota: "obra", id: "obra-ritmo-abaixo", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".ob-andamento .k-progresso--alerta",
     simular: comNecessario(false) },
   { rota: "obra", id: "obra-no-ritmo", caminho: "/obras/:obra", perfis: ["diretoria"], espera: ".ob-andamento .k-progresso--bom",
     simular: comNecessario(true) },
@@ -546,7 +546,7 @@ export const TELAS = [
   { rota: "medicao", id: "caminho-longo", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: ".k-caminho__lista li:nth-child(3)",
     simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   { rota: "obra", id: "caminho-longo-obra", caminho: "/obras/:obra/prazos", perfis: ["diretoria"], antes: OBRA_GRADE,
-    espera: ".k-caminho__lista li:nth-child(3)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
+    espera: ".k-caminho__lista li:nth-child(2)", simular: [{ caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoDeNomeLongo }] },
   // ---- Busca unica do topo (#819). No computador o campo esta' na barra; no celular, o botao da lupa abre o campo por
   // cima dela: o primeiro passo clica o que estiver a' vista (a lupa ou o proprio campo). Os resultados abrem por cima
   // da pagina. A diretoria entra com o servidor de verdade: o recorte do perfil e' dele (desde a #829 ela tem `ver_siga`
