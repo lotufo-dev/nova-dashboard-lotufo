@@ -13,6 +13,7 @@ const DESENHOS = {
   menu: <path d="M4 6h16M4 12h10M4 18h16" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
   lupa: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
+  filtro: <path d="M3 6h18M6 12h12M10 18h4" />,      // o funil do botao Filtrar (#i-filtro do catalogo)
   sino: <><path d="M6 10a6 6 0 1 1 12 0c0 4.5 1.6 6 2 6.5H4c.4-.5 2-2 2-6.5Z" /><path d="M10 19.5a2.2 2.2 0 0 0 4 0" /></>,
   baixo: <path d="m6 9 6 6 6-6" />,
   conta: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></>,
@@ -55,10 +56,10 @@ export function Girador({ className }: { className?: string }) {
   return <svg className={`k-icone k-girador${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>;
 }
 
-/** A marca da Lotufo (.k-marca), o desenho real, no menu e no Entrar. */
-export function Marca() {
+/** A marca da Lotufo (.k-marca), o desenho real, no menu e no Entrar (no painel escuro, com .k-marca--clara.k-marca--grande). */
+export function Marca({ className }: { className?: string }) {
   return (
-    <svg className="k-marca" viewBox="0 0 506 524" aria-hidden="true">
+    <svg className={`k-marca${className ? ` ${className}` : ""}`} viewBox="0 0 506 524" aria-hidden="true">
       <path className="k-marca__l" d="M72 13H130V325C130 400 190 472 330 477L478 481C490 481 492 488 484 494L462 507Q456 511 448 511H72C40 511 14 485 14 453V71C14 39 40 13 72 13Z" />
       <path className="k-marca__bloco" d="M258 13H432C465 13 492 40 492 73V351H345C297 351 258 312 258 264Z" />
     </svg>

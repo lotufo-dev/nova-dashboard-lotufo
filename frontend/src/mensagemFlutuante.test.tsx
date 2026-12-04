@@ -168,6 +168,39 @@ describe("mensagem flutuante", () => {
     expect(pilha().getAttribute("aria-live")).toBe("polite");
   });
 
+  it("abrir e fechar a janela não remonta a pilha: o Desfazer segue contando e a região viva é o mesmo nó", () => {
+    function Tela() {
+      const [aberta, setAberta] = useState(false);
+      const mostrar = useMensagem();
+      return (
+        <>
+          <button type="button" onClick={() => mostrar({ titulo: "Arquivada.", desfazer: () => {} })}>Arquivar</button>
+          <button type="button" onClick={() => setAberta(true)}>Abrir</button>
+          <Janela titulo="Anexo" aberta={aberta} aoFechar={() => setAberta(false)}>
+            <button type="button" onClick={() => { mostrar({ titulo: "Salva." }); setAberta(false); }}>Salvar e fechar</button>
+          </Janela>
+        </>
+      );
+    }
+    render(<ProvedorMensagens><Tela /></ProvedorMensagens>);
+    const regiao = document.querySelector(".k-toast-pilha")!;
+    fireEvent.click(screen.getByRole("button", { name: "Arquivar" }));
+    const toast = screen.getByRole("status");
+    passar(4);
+    fireEvent.click(screen.getByRole("button", { name: "Abrir" }));
+    const janela = screen.getByRole("dialog");
+    expect(regiao.parentElement).toBe(janela);
+    expect(document.querySelectorAll(".k-toast-pilha")).toHaveLength(1);
+    expect(screen.getByRole("status")).toBe(toast);          // a mesma mensagem, nao remontada
+    passar(2);
+    expect(within(toast).getByRole("button", { name: "Desfazer" }).textContent).toBe("Desfazer (9 s)");
+    fireEvent.click(within(janela).getByRole("button", { name: "Salvar e fechar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.querySelector(".k-toast-pilha")).toBe(regiao);   // a regiao viva que ja' existia anuncia o "Salva."
+    expect(regiao.closest("dialog")).toBeNull();
+    expect([...regiao.querySelectorAll(".k-toast__titulo")].map(t => t.textContent)).toEqual(["Arquivada.", "Salva."]);
+  });
+
   it("dentro da janela, a pilha sobe para a camada de cima (popover manual mostrado depois do showModal)", () => {
     const proto = HTMLElement.prototype as unknown as { showPopover?: () => void; hidePopover?: () => void };
     const antes = { show: proto.showPopover, hide: proto.hidePopover };

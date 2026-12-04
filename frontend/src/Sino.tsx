@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, EVENTO_SESSAO_VOLTOU } from "./api";
 import { IconeKit } from "./iconesKit";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
@@ -92,7 +92,13 @@ export default function Sino({ ir }: { ir: Ir }) {
     ler();
     const id = window.setInterval(ler, INTERVALO_MS);
     window.addEventListener(EVENTO_LEITURA_FEITA, ler);
-    return () => { window.clearInterval(id); window.removeEventListener(EVENTO_LEITURA_FEITA, ler); };
+    // o 401 da leitura abre a janela "Sessao expirada" (api.ts); quando a sessao volta, o sino le de novo na hora
+    window.addEventListener(EVENTO_SESSAO_VOLTOU, ler);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener(EVENTO_LEITURA_FEITA, ler);
+      window.removeEventListener(EVENTO_SESSAO_VOLTOU, ler);
+    };
   }, [ler]);
 
   // Esc e clique fora fecham; o Esc devolve o foco ao sino

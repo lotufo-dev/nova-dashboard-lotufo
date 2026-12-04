@@ -7,6 +7,7 @@ import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso } from "./menuMoldura";
 import { ProvedorMensagens } from "./mensagemFlutuante";
+import { confirmarSaida, liberarSaida } from "./rascunho";
 import Sino from "./Sino";
 import type { Ir, Rota } from "./rota";
 import "./ta-tokens.css";
@@ -78,11 +79,17 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
 
   // A pagina recarrega so' DEPOIS de o servidor confirmar a saida: com a rede caida, quem clicou nao fica logado
   // achando que saiu.
+  // O rascunho e' perguntado ANTES do logout: depois dele, recusar a caixa do navegador deixaria a pessoa na tela, com o
+  // rascunho, mas ja' sem sessao.
   async function sair() {
     if (saindo) return;
+    if (!confirmarSaida()) return;
     setErro(false); setSaindo(true);
     try {
       await api("/api/auth/logout", { method: "POST" });
+      // o endereco volta para "/" antes de recarregar: quem entra depois cai na propria Inicio, e nao na tela de quem saiu
+      history.replaceState(null, "", "/");
+      liberarSaida();
       location.reload();
     } catch {
       setErro(true); setSaindo(false);
@@ -134,8 +141,10 @@ function Avatar({ usuario, ir }: { usuario: Usuario; ir: Ir }) {
 /** O complemento do aviso de pagina recusada: a frase de onde ver aquilo e o link para la'. */
 export type DicaDoAviso = { texto: string; rotulo: string; para: Rota };
 
-export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica, copia, children }: {
+export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica, copia, janela, children }: {
   usuario: Usuario; rota: Rota; ir: Ir;
+  /** a janela "Sessao expirada" (App.tsx), por cima da pagina sem desmonta-la */
+  janela?: React.ReactNode;
   /** o aviso azul no alto da pagina (o endereco aberto nao era do perfil) */
   aviso?: string | null; aoFecharAviso?: () => void;
   /** junto do aviso, onde ver o que a pagina recusada mostrava (Administracao > Envios e Conferencia) */
@@ -351,6 +360,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
       {copia && (
         <div className="k-faixa-instalacao" role="alert">Instalação não autorizada: envio de e-mail e sincronização com o RM desligados.</div>
       )}
+      {janela}
     </div>
   );
 }

@@ -17,8 +17,15 @@ export function confirmarSaida(): boolean {
   return !haRascunho() || window.confirm(AVISO_RASCUNHO);
 }
 
+// A saida ja' perguntada por `confirmarSaida` e que termina recarregando a pagina (Sair, na moldura): o recarregar nao
+// pergunta de novo pela caixa do navegador.
+let liberada = false;
+
+/** O recarregar que vem a seguir ja' foi confirmado: a caixa "sair do site?" do navegador nao aparece. */
+export function liberarSaida(): void { liberada = true; }
+
 function antesDeFechar(ev: BeforeUnloadEvent) {
-  if (!haRascunho()) return;
+  if (liberada || !haRascunho()) return;
   ev.preventDefault();
   ev.returnValue = "";
 }
