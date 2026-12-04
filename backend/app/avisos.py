@@ -174,6 +174,22 @@ def listar(conn, hoje: datetime.date | None = None, publico: str = "operacao", n
     return sorted(todos, key=lambda a: (_ORDEM[a["nivel"]], _chave_atraso(a, hoje), a["obra"] or ""))
 
 
+# O farol da lista de Obras (decisao do dono de 03/12/2026, tela Obras, decisao 7): conta os avisos da diretoria (os
+# riscos do contrato) e tambem os avisos de operacao do proprio contrato: o prazo (execucao a 60 e a 30 dias do fim,
+# vigencia, endosso, instrumento, folga, conclusao, cronograma) e o reajuste. Os da medicao, das notas, das certidoes e
+# do SIGA ficam fora, salvo quando o publico deles inclui a diretoria.
+TIPOS_DO_CONTRATO = frozenset({
+    "execucao_vencendo", "vigencia_vencendo", "endosso_garantia", "instrumento_pendente", "folga_quebrada",
+    "conclusao_nao_comunicada", "execucao_sem_prazo", "obra_paralisada", "garantia_vencendo", "garantia_aquem_execucao",
+    "reajuste_pleito", "reajuste_apostilamento", "reajuste_reemitir", "reajuste_sem_resposta",
+    "reajuste_nota_antes_do_apostilamento", "reajuste_sem_apostilamento"})
+
+
+def no_farol(a: dict) -> bool:
+    """Se o aviso conta no farol da obra (`TIPOS_DO_CONTRATO`, ou o publico da diretoria)."""
+    return "diretoria" in a["publico"] or a["tipo"] in TIPOS_DO_CONTRATO
+
+
 _ABA_DA_PENDENCIA = {"reajuste": "reajuste", "garantia": "prazos", "execucao": "prazos"}    # a aba da obra onde o documento se confere
 
 

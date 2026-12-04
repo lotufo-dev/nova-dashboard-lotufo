@@ -754,7 +754,8 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
     with _leitura_unica(conn):
         ms = _medicoes(conn)
         cache: dict = {}
-        avisos = _av.listar(conn, hoje, publico="diretoria")
+        # o farol conta os avisos da diretoria e os de operacao do contrato (decisao do dono de 03/12/2026, `no_farol`)
+        avisos = [a for a in _av.listar(conn, hoje, publico="todos") if _av.no_farol(a)]
         # 06/11/2026: o que o RM mostra e ainda nao tem medicao lancada entra no medido da diretoria (`complemento_rm`)
         compl = complemento_rm(conn)
         no_medido = _complemento_no_medido(conn, ms, compl, cache)
