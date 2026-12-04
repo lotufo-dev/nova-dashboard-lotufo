@@ -1347,6 +1347,18 @@ def _geral(raiz: Path, erros: list[str]) -> dict | None:
             erros.append(f"geral.yaml: responsavel_tecnico.email: e-mail inválido: {email!r}")
         if nome and (not email or _EMAIL.match(email)):
             out["responsavel_tecnico"] = {"nome": nome, "email": email or None}
+    # Licitacoes (decisao 14 do dono, 03/12/2026): o nome da ferramenta da sessao de analise do edital e o link para
+    # abri-la, na janela "Analisar o edital". Opcional: sem a chave, a janela usa o texto generico.
+    sa = g.get("sessao_analise")
+    if sa is not None:
+        nome = str(sa.get("nome") or "").strip() if isinstance(sa, dict) else ""
+        link = str(sa.get("link") or "").strip() if isinstance(sa, dict) else ""
+        if not nome:
+            erros.append("geral.yaml: sessao_analise.nome: obrigatório")
+        if link and not re.fullmatch(r"https://[^\s]{1,500}", link):
+            erros.append(f"geral.yaml: sessao_analise.link: use um endereço https: {link!r}")
+        elif nome:
+            out["sessao_analise"] = {"nome": nome[:80], "link": link or None}
     # Minha conta (decisao 7 do dono, 03/12/2026): as faixas de endereco do escritorio, para a coluna Local dos ultimos
     # acessos ("Escritorio" ou "Fora do escritorio"). Opcional; o valor real so' no cadastro privado.
     rede = g.get("rede_escritorio")

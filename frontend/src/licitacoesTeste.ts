@@ -24,9 +24,9 @@ export const mudanca = (data: string, rotulo: string, vista = false): MudancaDaF
 
 /** As etapas e os motivos de descarte como o servidor os manda (fatia 2 da #906), na ordem dele. */
 export const ETAPAS: EtapaDaFavorita[] = [
-  { etapa: "acompanhando", rotulo: "Acompanhando" }, { etapa: "em_analise", rotulo: "Em análise" },
-  { etapa: "proposta_enviada", rotulo: "Proposta enviada" }, { etapa: "vencida", rotulo: "Vencida" },
-  { etapa: "perdida", rotulo: "Perdida" }, { etapa: "desistida", rotulo: "Desistida" }, { etapa: "encerrada", rotulo: "Encerrada" }];
+  { etapa: "acompanhando", rotulo: "Acompanhando", final: false }, { etapa: "em_analise", rotulo: "Em análise", final: false },
+  { etapa: "proposta_enviada", rotulo: "Proposta enviada", final: false }, { etapa: "vencida", rotulo: "Ganha", final: false },
+  { etapa: "perdida", rotulo: "Perdida", final: true }, { etapa: "desistida", rotulo: "Desistida", final: true }, { etapa: "encerrada", rotulo: "Encerrada", final: true }];
 export const MOTIVOS: MotivoDeDescarte[] = [
   { motivo: "tipo de obra", rotulo: "Tipo de obra" }, { motivo: "local", rotulo: "Local" }, { motivo: "valor", rotulo: "Valor" },
   { motivo: "órgão", rotulo: "Órgão" }, { motivo: "outro", rotulo: "Outro" }];

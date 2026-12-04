@@ -65,7 +65,8 @@ export type LinhaLicitacao = {
  *  `pode_decidir`: depois do corte, e so' para quem decide; e' o que acende os botoes. */
 type Poder = { decisoes: "radar" | "dashboard"; pode_decidir: boolean };
 export type MotivoDeDescarte = { motivo: string; rotulo: string };
-export type EtapaDaFavorita = { etapa: string; rotulo: string };
+/** `final`: a etapa encerra a favorita (Perdida, Desistida, Encerrada): fora do Quadro, da Triagem e do calendario. */
+export type EtapaDaFavorita = { etapa: string; rotulo: string; final: boolean };
 
 export type RespostaTriagem = Poder & {
   leitura: LeituraDoRadar;
@@ -92,9 +93,14 @@ export type RespostaCalendario = Poder & {
   semanas: DiaDoCalendario[][];
 };
 
-/** O que POST /api/licitacoes/{id}/analise devolve: o comando para colar na sessao de analise e, sem link de edital, o
- *  aviso. */
-export type AnaliseDoEdital = { id: number; favoritou: boolean; comando: string; aviso: string | null };
+/** A ferramenta onde a administracao roda o comando (decisao 14 do dono): o nome e o link, do cadastro geral. */
+export type SessaoDeAnalise = { nome: string; link: string };
+/** O que GET /api/licitacoes/{id}/analise/comando devolve ao abrir a janela, sem gravar nada (decisao 1 do dono,
+ *  03/12/2026): o comando, o aviso quando o link do edital nao vai nele e a sessao de analise, quando cadastrada. */
+export type ComandoDaAnalise = { id: number; comando: string; aviso: string | null; sessao: SessaoDeAnalise | null };
+/** O que POST /api/licitacoes/{id}/analise devolve ("Copiar e pôr em análise"): o comando e o que valia antes, para o
+ *  Desfazer (`favoritou`: a analise criou a favorita; `etapa_antes`: a etapa que ela tinha). */
+export type AnaliseDoEdital = { id: number; favoritou: boolean; etapa_antes: string | null; favorita_id: number; comando: string; aviso: string | null };
 
 /** Le uma rota de Licitacoes ao abrir a pagina; `tentar` le de novo (depois da falha, ou depois de uma decisao) e
  *  termina quando a leitura chega. So' a resposta do ultimo pedido vale. */
@@ -126,6 +132,8 @@ export type FalhaDaDecisao = { id: number; nome: string; texto: string };
  *  resposta perdida na rede): a pagina le de novo, e a recusa continua dita. */
 export function useDecisoes(recarregar: () => Promise<void>) {
   const [ocupada, setOcupada] = useState(false);
+  /** a decisao em curso, para o botao dela mostrar o girador: a licitacao (ou o par) e a decisao */
+  const [acao, setAcao] = useState<{ id: number; decisao: string } | null>(null);
   const emCurso = useRef(false);
   const [falha, setFalha] = useState<FalhaDaDecisao | null>(null);
   const decidir = async <R = unknown>(
@@ -137,6 +145,7 @@ export function useDecisoes(recarregar: () => Promise<void>) {
     if (emCurso.current) return null;
     emCurso.current = true;
     setOcupada(true);
+    setAcao({ id: l.id, decisao });
     setFalha(null);
     try {
       const resposta = await api<R>(`/api/licitacoes/${colecao ? `${colecao}/` : ""}${l.id}/${decisao}`, { method: "POST", body: JSON.stringify(corpo) });
@@ -149,9 +158,12 @@ export function useDecisoes(recarregar: () => Promise<void>) {
     } finally {
       emCurso.current = false;
       setOcupada(false);
+      setAcao(null);
     }
   };
-  return { ocupada, falha, decidir, limparFalha: () => setFalha(null) };
+  /** a decisao `decisao` da licitacao `id` esta' em curso? */
+  const emCursoDe = (id: number, decisao: string) => acao !== null && acao.id === id && acao.decisao === decisao;
+  return { ocupada, falha, decidir, emCursoDe, limparFalha: () => setFalha(null) };
 }
 
 /** O que GET /api/licitacoes/resumo devolve para a linha da Inicio: os numeros da Triagem, pela mesma funcao do
@@ -168,7 +180,7 @@ export function nomeDaLicitacao(l: Pick<LinhaLicitacao, "orgao" | "sigla_orgao" 
  *  a copia antiga (selecionar e execCommand), feita no proprio campo. O campo esta' dentro da janela: com um <dialog>
  *  modal aberto, o que fica fora dele e' inerte, nao recebe foco nem selecao, e o execCommand responde que copiou sem
  *  ter copiado nada. Por isso so' devolve que copiou quando o campo ficou mesmo com o foco e o texto todo selecionado. */
-export async function copiarTexto(campo: HTMLInputElement): Promise<boolean> {
+export async function copiarTexto(campo: HTMLInputElement | HTMLTextAreaElement): Promise<boolean> {
   const texto = campo.value;
   try {
     if (navigator.clipboard) { await navigator.clipboard.writeText(texto); return true; }
@@ -225,7 +237,8 @@ export function fmtKm(km: number | null): string | null {
  *  outros filtros como estao). A conta e' do servidor. */
 export type OpcaoDoFiltro = { valor: string; rotulo: string; n: number };
 /** Um filtro de escolha, com as opcoes na ordem do servidor. `escolhido`: o valor do endereco, mesmo que nao ache nada. */
-export type FiltroDeTodas = { filtro: string; rotulo: string; escolhido: string | null; opcoes: OpcaoDoFiltro[] };
+/** Um filtro de escolha, com as opcoes na ordem do servidor. `escolhido`: os valores do endereco, mesmo os que nao acham nada. */
+export type FiltroDeTodas = { filtro: string; rotulo: string; escolhido: string[]; opcoes: OpcaoDoFiltro[] };
 /** O descarte em vigor de uma licitacao: o motivo, com o rotulo, e quando. */
 export type DescarteEmVigor = { motivo: string; rotulo: string; quando: string };
 export type LinhaDeTodas = LinhaLicitacao & { descarte: DescarteEmVigor | null };
@@ -239,7 +252,9 @@ export type RespostaTodas = Poder & {
 
 /** Os filtros de Todas que vivem na busca do endereco, alem da ordem. */
 export const FILTROS_DE_TODAS = ["q", "tipo", "modalidade", "orgao", "esfera", "valor", "km", "situacao", "decisao", "portal",
-  "sessao_de", "sessao_ate"] as const;
+  "sessao_de", "sessao_ate", "desde"] as const;
+/** Entre os valores de um filtro no endereco ("tipo=Rodovia|Ponte"): o painel Filtrar marca varias caixas. */
+export const SEPARADOR = "|";
 const ORDENS: readonly string[] = ["padrao", "prazo", "publicacao", "valor"];
 const DATA = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 /** Data que existe no calendario (31/02 nao) e que o servidor aceita (o ano 0 nao). */
@@ -253,8 +268,8 @@ export function pedidoDeTodas(vista: "novas" | "grande-vulto", busca: Record<str
   for (const f of FILTROS_DE_TODAS) {
     const v = (busca[f] ?? "").trim();
     if (!v) continue;
-    if (f === "sessao_de" || f === "sessao_ate") { if (dataValida(v)) q.set(f, v); continue; }
-    q.set(f, v.slice(0, f === "q" ? 200 : 120));
+    if (f === "sessao_de" || f === "sessao_ate" || f === "desde") { if (dataValida(v)) q.set(f, v); continue; }
+    q.set(f, v.slice(0, f === "q" ? 200 : 600));
   }
   if (ORDENS.includes(busca.ordem ?? "") && busca.ordem !== "padrao") q.set("ordem", busca.ordem);
   return `/api/licitacoes/todas?${q.toString()}`;
@@ -274,7 +289,9 @@ export type FonteDoRadar = {
   aguardando: string | null; situacao: Extract<Situacao, "feito" | "breve" | "critico">;
 };
 /** Um alerta do dia: a regra do radar e as licitacoes que ela pegou (as mesmas linhas das outras paginas). */
-export type AlertaDoDia = { regra: string; nome: string; linhas: LinhaLicitacao[] };
+/** `chaves`: todas as licitacoes que a regra pegou (o selo na linha da Triagem); `linhas`: so' as que nao estao nas
+ *  listas da Triagem (sem favorita, sem descarte, fora das recomendadas a decidir). */
+export type AlertaDoDia = { regra: string; nome: string; chaves: string[]; linhas: LinhaLicitacao[] };
 export type RespostaDeConferencia = "mesmo" | "outro";
 /** Um par que o radar achou parecido e nao conseguiu provar igual: os dois lados e o motivo da suspeita. */
 export type ParParaConferir = { id: number; par: string; motivo: string; a: LinhaLicitacao; b: LinhaLicitacao };
@@ -291,6 +308,8 @@ export type GrupoDeResultado = { grupo: string; participadas: number; vencidas: 
 /** Os descontos em centesimos de ponto percentual: 1234 e' 12,34%. */
 export type DescontoDeResultado = { licitacao: string; empresa: number; vencedor: number | null; vencemos: boolean };
 export type QuadroDeResultados = {
+  /** o periodo que o quadro cobre, quando o radar manda (decisao 10 do dono: os ultimos 12 meses) */
+  periodo?: { de: string; ate: string } | null;
   funil: { rotulo: string; n: number }[]; por_tipo: GrupoDeResultado[]; por_modalidade: GrupoDeResultado[];
   perdas: { licitacao: string; motivo: string; data: string | null }[]; descontos: DescontoDeResultado[];
 };

@@ -397,9 +397,10 @@ def test_analisar_o_edital(admin):
     mandar(admin, certame(CHAVE_B, "d" * 16, dossie=DOSSIE))
     ids = _ids()
     _cortar()
-    assert _decidir(admin, ids[CHAVE_A], "analise").json() == {
-        "id": ids[CHAVE_A], "favoritou": True, "comando": "/analisar-edital https://exemplo.com.br/editais/1",
-        "aviso": None}
+    r = _decidir(admin, ids[CHAVE_A], "analise").json()
+    (fav_a,) = _linhas("SELECT id FROM lic_favoritas WHERE chave=?", CHAVE_A)
+    assert r == {"id": ids[CHAVE_A], "favoritou": True, "etapa_antes": None, "favorita_id": fav_a["id"],
+                 "comando": "/analisar-edital https://exemplo.com.br/editais/1", "aviso": None}
     # ja' favorita, em outra etapa: volta para "Em analise"; sem link, o comando vem sem ele e com o aviso
     assert _decidir(admin, ids[CHAVE_C], "favorita").status_code == 200
     assert _decidir(admin, ids[CHAVE_C], "etapa", {"etapa": "acompanhando"}).status_code == 200
@@ -413,6 +414,111 @@ def test_analisar_o_edital(admin):
     assert _linhas("SELECT chave, etapa FROM lic_favoritas ORDER BY chave") == [
         {"chave": CHAVE_A, "etapa": "em_analise"}, {"chave": CHAVE_B, "etapa": None},
         {"chave": CHAVE_C, "etapa": "em_analise"}]
+
+
+def test_a_janela_da_analise_abre_sem_gravar_e_traz_a_sessao_do_cadastro(admin):
+    """Decisao 1 do dono (03/12/2026): abrir a janela nao favorita nem muda etapa; a ferramenta da sessao de analise
+    (decisao 14) vem do cadastro geral, e sem ela a janela usa o texto generico."""
+    ids = _ids()
+    _cortar()
+    r = admin.get(f"/api/licitacoes/{ids[CHAVE_A]}/analise/comando")
+    assert r.status_code == 200
+    assert r.json() == {"id": ids[CHAVE_A], "comando": "/analisar-edital https://exemplo.com.br/editais/1", "aviso": None,
+                        "sessao": None}
+    assert _linhas("SELECT 1 FROM lic_favoritas") == []
+    conn = db.get_conn()
+    conn.execute("INSERT INTO cadastro_geral (chave, valor) VALUES ('sessao_analise', ?)",
+                 ('{"nome": "Sessão de exemplo", "link": "https://exemplo.com.br/sessao"}',))
+    conn.commit()
+    conn.close()
+    r = admin.get(f"/api/licitacoes/{ids[CHAVE_C]}/analise/comando").json()
+    assert r["sessao"] == {"nome": "Sessão de exemplo", "link": "https://exemplo.com.br/sessao"}
+    assert r["comando"] == "/analisar-edital" and "não tem link de edital" in r["aviso"]
+    assert admin.get("/api/licitacoes/999999/analise/comando").status_code == 404
+
+
+def test_desfazer_a_analise_tira_a_favorita_que_ela_criou_ou_volta_a_etapa(admin):
+    ids = _ids()
+    _cortar()
+    r = _decidir(admin, ids[CHAVE_A], "analise").json()
+    assert (r["favoritou"], r["etapa_antes"]) == (True, None)
+    desfazer = {"favoritou": True, "etapa_antes": None, "favorita_id": r["favorita_id"]}
+    assert _decidir(admin, ids[CHAVE_A], "analise/desfazer", desfazer).status_code == 200
+    assert _linhas("SELECT chave FROM lic_favoritas WHERE removida_em IS NULL") == []
+    # ja' favorita em Proposta enviada: a analise poe em Em analise e o Desfazer devolve a etapa de antes
+    assert _decidir(admin, ids[CHAVE_C], "favorita").status_code == 200
+    assert _decidir(admin, ids[CHAVE_C], "etapa", {"etapa": "proposta_enviada"}).status_code == 200
+    r = _decidir(admin, ids[CHAVE_C], "analise").json()
+    assert (r["favoritou"], r["etapa_antes"]) == (False, "proposta_enviada")
+    desfazer = {"favoritou": False, "etapa_antes": "proposta_enviada", "favorita_id": r["favorita_id"]}
+    assert _decidir(admin, ids[CHAVE_C], "analise/desfazer", desfazer).status_code == 200
+    assert _linhas("SELECT etapa FROM lic_favoritas WHERE removida_em IS NULL") == [{"etapa": "proposta_enviada"}]
+    # de novo: ja' nao esta' em analise, nada a desfazer; etapa fora da lista e' 422
+    r = _decidir(admin, ids[CHAVE_C], "analise/desfazer", desfazer)
+    assert r.status_code == 409 and "já foi desfeita" in r.json()["detail"]
+    assert _decidir(admin, ids[CHAVE_C], "analise/desfazer", {**desfazer, "etapa_antes": "x"}).status_code == 422
+
+
+def test_o_desfazer_da_analise_nao_tira_favorita_que_a_analise_nao_criou(admin, monkeypatch):
+    """Segunda revisao (04/12/2026): o Desfazer so' tira a favorita que a analise criou e que nao mudou de etapa
+    depois; tirar outra favorita e' o "Remover dos favoritos", com a confirmacao dele."""
+    ids = _ids()
+    assert _decidir(admin, ids[CHAVE_A], "analise/desfazer", {"favoritou": True, "favorita_id": 1}).status_code == 409  # antes do corte
+    _cortar()
+    # ja' era favorita e ja' estava em analise: dizer `favoritou` nao a tira
+    assert _decidir(admin, ids[CHAVE_A], "favorita").status_code == 200
+    depois = lambda minutos: monkeypatch.setattr(tempo, "agora_utc", lambda: datetime.datetime(2026, 11, 24, 15, minutos, tzinfo=UTC))  # noqa: E731
+    depois(1)
+    assert _decidir(admin, ids[CHAVE_A], "etapa", {"etapa": "em_analise"}).status_code == 200
+    r = _decidir(admin, ids[CHAVE_A], "analise").json()
+    assert r["favoritou"] is False
+    falso = {"favoritou": True, "etapa_antes": None, "favorita_id": r["favorita_id"]}
+    resp = _decidir(admin, ids[CHAVE_A], "analise/desfazer", falso)
+    assert resp.status_code == 409 and "já foi desfeita" in resp.json()["detail"]
+    assert _decidir(admin, ids[CHAVE_A], "analise/desfazer", {**falso, "favorita_id": r["favorita_id"] + 99}).status_code == 409
+    # a analise criou, e depois a etapa mudou e voltou para Em analise: o Desfazer nao tira
+    r = _decidir(admin, ids[CHAVE_C], "analise").json()
+    depois(2)
+    assert _decidir(admin, ids[CHAVE_C], "etapa", {"etapa": "proposta_enviada"}).status_code == 200
+    assert _decidir(admin, ids[CHAVE_C], "etapa", {"etapa": "em_analise"}).status_code == 200
+    desfazer = {"favoritou": True, "etapa_antes": None, "favorita_id": r["favorita_id"]}
+    assert _decidir(admin, ids[CHAVE_C], "analise/desfazer", desfazer).status_code == 409
+    assert {x["chave"] for x in _linhas("SELECT chave FROM lic_favoritas WHERE removida_em IS NULL")} == {CHAVE_A, CHAVE_C}
+
+
+def test_a_descartada_nao_se_analisa(admin):
+    """Segunda revisao (04/12/2026): a analise da descartada desfaria o descarte, e o Desfazer nao o devolveria."""
+    ids = _ids()
+    _cortar()
+    assert _decidir(admin, ids[CHAVE_A], "descarte", {"motivo": "valor"}).status_code == 200
+    r = _decidir(admin, ids[CHAVE_A], "analise")
+    assert r.status_code == 409 and r.json()["detail"] == "Esta licitação foi descartada: desfaça o descarte antes de analisar"
+    assert _linhas("SELECT 1 FROM lic_favoritas") == []
+
+
+def test_etapa_encerrada_encerra_a_favorita_como_perdida_e_desistida(admin):
+    """Decisao 6 do dono (03/12/2026): a favorita em Encerrada sai do Quadro, da Triagem e do calendario."""
+    ids = _ids()
+    _cortar()
+    assert _decidir(admin, ids[CHAVE_A], "favorita").status_code == 200
+    assert {l["chave"]: l["encerrada"] for l in _favoritas(admin)} == {CHAVE_A: False}
+    assert _decidir(admin, ids[CHAVE_A], "etapa", {"etapa": "encerrada"}).status_code == 200
+    assert {l["chave"]: l["encerrada"] for l in _favoritas(admin)} == {CHAVE_A: True}
+
+
+def test_descarte_outro_guarda_o_texto_e_a_tela_escreve_outro_dois_pontos(admin):
+    """Decisao 2 do dono (03/12/2026): o "Outro" leva um texto curto opcional (ate' 120 caracteres)."""
+    ids = _ids()
+    _cortar()
+    r = _decidir(admin, ids[CHAVE_A], "descarte", {"motivo": "valor", "texto": "caro"})
+    assert r.status_code == 422 and r.json()["detail"] == "O texto do motivo vale só para o motivo Outro"
+    r = _decidir(admin, ids[CHAVE_A], "descarte", {"motivo": "outro", "texto": "x" * 121})
+    assert r.status_code == 422 and r.json()["detail"] == "O motivo escrito passa de 120 caracteres"
+    assert _decidir(admin, ids[CHAVE_A], "descarte", {"motivo": "outro", "texto": "  sem   equipe  "}).status_code == 200
+    assert _linhas("SELECT motivo, motivo_texto FROM lic_descartes") == [{"motivo": "outro", "motivo_texto": "sem equipe"}]
+    todas = admin.get("/api/licitacoes/todas?vista=novas").json()
+    linha = next(l for l in todas["linhas"] if l["chave"] == CHAVE_A)
+    assert linha["descarte"]["rotulo"] == "Outro: sem equipe"
 
 
 @pytest.mark.parametrize("link", [
@@ -429,7 +535,7 @@ def test_link_estranho_nao_entra_no_comando_da_analise(admin, link):
     _cortar()
     r = _decidir(admin, ids[CHAVE_B], "analise")
     assert r.status_code == 200, r.text
-    assert r.json() == {"id": ids[CHAVE_B], "favoritou": True, "comando": "/analisar-edital",
+    assert {k: v for k, v in r.json().items() if k != "favorita_id"} == {"id": ids[CHAVE_B], "favoritou": True, "etapa_antes": None, "comando": "/analisar-edital",
                         "aviso": "O link do edital tem caractere que não vai no comando: baixe o edital pelo link da "
                                  "licitação e passe o arquivo ao comando"}
 

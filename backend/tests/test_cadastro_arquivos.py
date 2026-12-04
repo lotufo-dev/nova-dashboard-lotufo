@@ -692,6 +692,21 @@ def test_rede_do_escritorio_no_geral(tmp_path):
         assert trecho in "\n".join(_erros(raiz))
 
 
+def test_sessao_de_analise_no_geral(tmp_path):
+    # Licitacoes, janela Analisar o edital (decisao 14 do dono, 03/12/2026): nome e link da ferramenta, opcionais
+    raiz = _escrever(tmp_path)
+    base = {"faturamento": {"para": ["f@exemplo.com.br"], "assunto": "{medicao} {obra}", "corpo": "x"}}
+    (raiz / "geral.yaml").write_text(yaml.safe_dump(base), "utf-8")
+    assert "sessao_analise" not in ca.preparar(raiz)["geral"]
+    sessao = {"nome": " Sessão de exemplo ", "link": "https://exemplo.com.br/sessao"}
+    (raiz / "geral.yaml").write_text(yaml.safe_dump({**base, "sessao_analise": sessao}), "utf-8")
+    assert ca.preparar(raiz)["geral"]["sessao_analise"] == {"nome": "Sessão de exemplo", "link": "https://exemplo.com.br/sessao"}
+    for invalido, trecho in (({"link": "https://x.com.br"}, "sessao_analise.nome"),
+                             ({"nome": "S", "link": "http://x.com.br"}, "use um endereço https")):
+        (raiz / "geral.yaml").write_text(yaml.safe_dump({**base, "sessao_analise": invalido}), "utf-8")
+        assert trecho in "\n".join(_erros(raiz))
+
+
 def test_alertas_seguranca_no_geral(tmp_path):
     # issue #424: quem recebe os alertas de seguranca e o resumo diario e o login de quem os envia
     raiz = _escrever(tmp_path)

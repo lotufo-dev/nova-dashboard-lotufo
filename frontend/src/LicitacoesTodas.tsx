@@ -1,213 +1,233 @@
-import { useEffect, useId, useState } from "react";
-import Falha from "./Falha";
-import { contar } from "./formato";
+import { useEffect, useState } from "react";
+import { comPontoFinal } from "./api";
+import { IconeKit } from "./iconesKit";
+import type { DaPagina } from "./Licitacoes";
 import {
-  fmtKm, nomeDaLicitacao, pedidoDeTodas, temFiltro, useDecisoes, useLicitacoes,
-  type FalhaDaDecisao, type FiltroDeTodas, type LinhaDeTodas, type RespostaTodas,
+  FILTROS_DE_TODAS, nomeDaLicitacao, pedidoDeTodas, SEPARADOR, temFiltro, useDecisoes, useLicitacoes,
+  type LinhaDeTodas, type RespostaTodas,
 } from "./licitacoes";
-import {
-  FalhaAoAtualizar, LeituraDoRadarLinha, Licitacao, Prazo, RecusaSemLinha, SemLeitura, Traco, Valor,
-} from "./LicitacoesPecas";
-import { Link } from "./Link";
-import { VISTAS_DE_TODAS } from "./navegacao";
-import Rolagem from "./Rolagem";
+import { BotaoDecisao, CelulaDaLicitacao, desfazerPor, Estrela, Forte, JanelaDaAnalise, Local, Recado, Sessao, Traco, Valor } from "./LicitacoesPecas";
+import { Carregando, Chip, Chips, Falha, Ficha, Fichas, Filtros, MaisAcoes, Procura, Selo, Seletor, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type VistaTodas } from "./rota";
-import Selo from "./Selo";
-import { fmtData } from "./tempo";
-import { Abas } from "./Topo";
+import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 
-// TODAS (fatia 3 da #906, docs/adr/0018): "/licitacoes/todas" e "/licitacoes/grande-vulto". Responde "existe a
-// licitacao que procuro?": a lista inteira das novas que o radar mostra hoje (ou a das obras de grande vulto, em
-// qualquer estado), com busca, filtros e ordem.
-//
-// A busca, os filtros e a ordem vao na busca do endereco: o link guarda o recorte. Quem filtra, conta e ordena e' o
-// servidor (GET /api/licitacoes/todas): a pagina so' manda o que esta' no endereco e desenha o que volta, inclusive
-// as opcoes de cada filtro com a quantidade de licitacoes que a lista teria escolhendo-a. O campo de busca espera a
-// pessoa parar de digitar (BUSCA_ESPERA) antes de trocar o endereco, para nao pedir a lista a cada letra.
-//
-// AS DECISOES, so' com `pode_decidir` (depois do corte, a quem decide), pelas rotas da Triagem: Favoritar a que nao e'
-// favorita nem esta' descartada ou encerrada, e Desfazer o descarte da descartada. E' a unica pagina que lista as
-// descartadas (o filtro "Decisão"). A coluna Decisao existe sempre, porque diz tambem o que ja' foi decidido; por isso
-// a tabela vira um bloco por licitacao ate' 900 px de pagina, como a Triagem com as decisoes.
-//
-// As vistas sao abas, cada uma no proprio endereco; o recorte nao passa de uma para a outra, porque as listas sao
-// outras (as opcoes de tipo, orgao e portal saem de cada uma).
+// TODAS (prototipo aprovado de 03/12/2026, docs/adr/0030): a lista inteira da leitura, para consultar. O recorte e' chip
+// (Mato Grosso, a lista principal do radar, ou Grande vulto, de qualquer estado: decisao 9 do dono); a busca, o Filtrar
+// (varios valores por filtro, separados por "|" no endereco), as datas da sessao e a ordem vao na busca do endereco, e o
+// servidor filtra, conta e ordena (GET /api/licitacoes/todas). 50 linhas por pagina.
 
+const POR_PAGINA = 50;
 const BUSCA_ESPERA = 300;
-const ORDEM_VALIDA: readonly string[] = ["padrao", "prazo", "publicacao", "valor"];
-const VISTAS: readonly VistaTodas[] = ["novas", "grande-vulto"];
 
-/** O que as linhas precisam para decidir; nulo quando a pagina e' so' de leitura. */
-type Decisoes = {
-  ocupada: boolean; falha: FalhaDaDecisao | null;
-  favoritar: (l: LinhaDeTodas) => void; desfazerDescarte: (l: LinhaDeTodas) => void;
-};
-
-/** O campo de busca: o texto fica na pagina enquanto se digita e vai para o endereco quando a pessoa para. Se o endereco
- *  muda por fora (Limpar os filtros, Voltar), o campo acompanha. */
-function CampoDeBusca({ valor }: { valor: string }) {
+/** O campo de busca: o texto vai para o endereco quando a pessoa para de digitar; o endereco que muda por fora (Limpar,
+ *  Voltar) volta para o campo. */
+function Busca({ valor }: { valor: string }) {
   const [texto, setTexto] = useState(valor);
-  // o endereco mudou por fora: o campo passa a ser o dele (o ajuste durante a renderizacao, sem efeito)
   const [doEndereco, setDoEndereco] = useState(valor);
   if (valor !== doEndereco) { setDoEndereco(valor); setTexto(valor); }
   useEffect(() => {
     if (texto === valor) return;
-    const t = window.setTimeout(() => trocarBusca({ q: texto.trim() ? texto : null }), BUSCA_ESPERA);
+    const t = window.setTimeout(() => trocarBusca({ q: texto.trim() ? texto.slice(0, 200) : null }), BUSCA_ESPERA);
     return () => window.clearTimeout(t);
   }, [texto, valor]);
-  return (
-    <div className="campo lic-filtro lic-filtro--busca">
-      <label className="campo__rotulo" htmlFor="lic-busca">Buscar</label>
-      <input id="lic-busca" type="search" autoComplete="off" placeholder="Órgão, edital, objeto ou município…" maxLength={200}
-        value={texto} onChange={ev => setTexto(ev.target.value)} />
-    </div>
-  );
+  return <span className="lc-procura"><Procura rotulo="Buscar" espera="Buscar órgão, edital, objeto ou município…" valor={texto} aoMudar={setTexto} /></span>;
 }
 
-/** Um filtro de escolha: "Todos" e as opcoes que o servidor manda, cada uma com a quantidade. O valor e' o do endereco,
- *  e nao o da resposta: entre a escolha e a leitura nova o controle nao volta para tras (pelo teclado, no Windows, a
- *  seta troca a opcao a cada toque). */
-function Escolha({ f, valor }: { f: FiltroDeTodas; valor: string }) {
-  const id = useId();
-  return (
-    <div className="campo lic-filtro">
-      <label className="campo__rotulo" htmlFor={id}>{f.rotulo}</label>
-      <select id={id} value={valor} onChange={ev => trocarBusca({ [f.filtro]: ev.target.value || null })}>
-        <option value="">Todos</option>
-        {/* o valor do endereco que a resposta ainda nao trouxe (a leitura nova esta' a caminho) */}
-        {valor && !f.opcoes.some(o => o.valor === valor) && <option value={valor}>{valor}</option>}
-        {f.opcoes.map(o => <option key={o.valor} value={o.valor}>{o.rotulo} ({o.n.toLocaleString("pt-BR")})</option>)}
-      </select>
-    </div>
-  );
-}
+const valores = (busca: Busca, f: string) => (busca[f] ?? "").split(SEPARADOR).filter(Boolean);
+const dataLonga = (d: string) => fmtDataPura(d);
 
-function Filtros({ dados, busca }: { dados: RespostaTodas; busca: Busca }) {
-  return (
-    <form className="lic-filtros" role="search" aria-label="Buscar e filtrar as licitações" onSubmit={ev => ev.preventDefault()}>
-      <CampoDeBusca valor={busca.q ?? ""} />
-      {dados.filtros.map(f => <Escolha key={f.filtro} f={f} valor={busca[f.filtro] ?? ""} />)}
-      <div className="campo lic-filtro">
-        <label className="campo__rotulo" htmlFor="lic-sessao-de">Sessão de</label>
-        <input id="lic-sessao-de" type="date" value={busca.sessao_de ?? ""} onChange={ev => trocarBusca({ sessao_de: ev.target.value || null })} />
-      </div>
-      <div className="campo lic-filtro">
-        <label className="campo__rotulo" htmlFor="lic-sessao-ate">Sessão até</label>
-        <input id="lic-sessao-ate" type="date" value={busca.sessao_ate ?? ""} onChange={ev => trocarBusca({ sessao_ate: ev.target.value || null })} />
-      </div>
-      <div className="campo lic-filtro">
-        <label className="campo__rotulo" htmlFor="lic-ordem">Ordem</label>
-        <select id="lic-ordem" value={ORDEM_VALIDA.includes(busca.ordem ?? "") ? busca.ordem : "padrao"} onChange={ev => trocarBusca({ ordem: ev.target.value === "padrao" ? null : ev.target.value })}>
-          {dados.ordens.map(o => <option key={o.ordem} value={o.ordem}>{o.rotulo}</option>)}
-        </select>
-      </div>
-    </form>
-  );
-}
-
-/** A decisao em vigor da linha e, a quem decide, o botao que cabe a ela. */
-function CelulaDaDecisao({ l, decisoes }: { l: LinhaDeTodas; decisoes: Decisoes | null }) {
-  const nome = nomeDaLicitacao(l);
-  return (
-    <td className="lic-c-decisao" data-rotulo="Decisão">
-      {l.favorita ? <><Selo>Favorita</Selo><span className="lic-sub">{l.favorita.etapa_rotulo}</span></>
-        : l.descarte ? <><Selo>Descartada</Selo><span className="lic-sub">{l.descarte.rotulo} · <span className="num">{fmtData(l.descarte.quando)}</span></span></>
-        : !decisoes || l.encerrada ? <Traco /> : null}
-      {decisoes && !l.favorita && (l.descarte || !l.encerrada) && (
-        <div className="lic-acoes">
-          {l.descarte
-            ? <button type="button" className="btn btn--pequeno" disabled={decisoes.ocupada}
-                aria-label={`Desfazer o descarte: ${nome}`} onClick={() => decisoes.desfazerDescarte(l)}>Desfazer o descarte</button>
-            : <button type="button" className="btn btn--pequeno btn--primario" disabled={decisoes.ocupada}
-                aria-label={`Favoritar: ${nome}`} onClick={() => decisoes.favoritar(l)}>Favoritar</button>}
-        </div>
-      )}
-      {decisoes?.falha?.id === l.id && <Falha className="lic-falha">{decisoes.falha.texto}</Falha>}
-    </td>
-  );
-}
-
-function Tabela({ linhas, decisoes, legenda }: { linhas: LinhaDeTodas[]; decisoes: Decisoes | null; legenda: string }) {
-  return (
-    <Rolagem rotulo={legenda}>
-      <table className="tabela lic-tabela lic-tabela--nota lic-tabela--decide">
-        <caption className="sr-only">{legenda}</caption>
-        <thead>
-          <tr>
-            <th scope="col" className="col-num">Nota</th><th scope="col">Licitação</th><th scope="col">Tipo de obra</th>
-            <th scope="col">Local</th><th scope="col" className="col-num">Valor</th><th scope="col">Sessão</th>
-            <th scope="col">Decisão</th>
-          </tr>
-        </thead>
-        <tbody>
-          {linhas.map(l => {
-            const km = fmtKm(l.km);
-            return (
-              <tr key={l.chave}>
-                <td className="col-num lic-c-nota" data-rotulo="Nota">
-                  {l.recomendada ? l.recomendada.nota.toLocaleString("pt-BR") : <Traco />}
-                </td>
-                <th scope="row" className="lic-c-licitacao"><Licitacao l={l} /></th>
-                <td data-rotulo="Tipo de obra">{l.tipo_obra || <Traco />}</td>
-                <td data-rotulo="Local">
-                  {l.cidade || km
-                    ? <>{l.cidade && <span className="lic-cidade">{l.cidade}{l.uf && `/${l.uf}`}</span>}{km && <span className="num lic-km">{km}</span>}</>
-                    : <Traco />}
-                </td>
-                <td className="col-num lic-c-valor" data-rotulo="Valor"><Valor l={l} /></td>
-                <td data-rotulo="Sessão">
-                  {l.data_sessao
-                    ? <span className="lic-prazo"><Prazo p={{ data: l.data_sessao, hora: l.hora_sessao, dias_uteis: l.dias_uteis, passado: l.encerrada, hoje: l.sessao_hoje, situacao: l.prazo }} /></span>
-                    : <Traco />}
-                </td>
-                <CelulaDaDecisao l={l} decisoes={decisoes} />
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </Rolagem>
-  );
-}
-
-export default function LicitacoesTodas({ vista, busca }: { vista: VistaTodas; busca: Busca }) {
+export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPagina; vista: VistaTodas; busca: Busca }) {
   const { dados, erro, tentar } = useLicitacoes<RespostaTodas>(pedidoDeTodas(vista, busca));
-  const { falha, ocupada, decidir } = useDecisoes(tentar);
-  const abas = (
-    <Abas rotulo="Vistas de Todas" atual={vista} itens={VISTAS.map(v => ({
-      id: v, rotulo: VISTAS_DE_TODAS[v], para: v === "novas" ? { tela: "licitacoes-todas" } : { tela: "licitacoes-todas", vista: v } }))} />
-  );
-  // os dados da outra vista nao servem enquanto a desta nao chega
-  if (!dados || dados.vista !== vista) return <SemLeitura erro={erro} tentar={() => void tentar()}>{abas}</SemLeitura>;
+  const decisoes = useDecisoes(tentar);
+  const [pag, setPag] = useState(1);
+  const [analise, setAnalise] = useState<LinhaDeTodas | null>(null);
+  const { aoLer, avisar } = pagina;
+  useEffect(() => { if (dados) aoLer(dados.leitura, dados.decisoes); }, [dados, aoLer]);
+  const chaveDaBusca = JSON.stringify([vista, ...FILTROS_DE_TODAS.map(f => busca[f] ?? ""), busca.ordem ?? ""]);
+  useEffect(() => { setPag(1); }, [chaveDaBusca]);
 
-  const decisoes: Decisoes | null = dados.pode_decidir ? {
-    ocupada, falha,
-    favoritar: l => void decidir(l, "favorita"),
-    desfazerDescarte: l => void decidir(l, "descarte/desfazer"),
-  } : null;
-  const filtrou = temFiltro(busca);
+  const recorte = (v: VistaTodas) => pagina.ir(v === "novas" ? { tela: "licitacoes-todas" } : { tela: "licitacoes-todas", vista: v },
+    { busca: busca.q ? { q: busca.q } : {} });
+  const limpar = () => {
+    const tudo: Record<string, null> = { ordem: null };
+    for (const f of FILTROS_DE_TODAS) if (f !== "q") tudo[f] = null;
+    trocarBusca(tudo);
+  };
+  const titulo = vista === "grande-vulto" ? "Grande vulto" : "Todas as licitações";
+
+  if (!dados || dados.vista !== vista) {
+    return erro
+      ? <Falha variante="corpo" titulo="Não foi possível ler as licitações." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      : <section className="k-cartao"><Carregando rotulo="Carregando as licitações…" /></section>;
+  }
+
+  const pode = dados.pode_decidir;
   const n = dados.linhas.length;
-  const legenda = vista === "novas" ? "Licitações novas" : "Licitações de grande vulto";
+  const filtrou = temFiltro(busca);
+  const conta = filtrou ? `${n.toLocaleString("pt-BR")} de ${dados.total.toLocaleString("pt-BR")} licitações` : `${dados.total.toLocaleString("pt-BR")} licitações`;
+  const grupos = dados.filtros.filter(f => f.opcoes.length > 0).map(f => ({
+    titulo: f.rotulo,
+    opcoes: f.opcoes.map(o => ({ valor: o.valor, texto: o.rotulo, contagem: o.n })),
+    marcados: valores(busca, f.filtro),
+    aoMudar: (m: string[]) => trocarBusca({ [f.filtro]: m.length ? m.join(SEPARADOR) : null }),
+  }));
+  const datas = (
+    <fieldset className="k-filtros__grupo">
+      <legend className="k-filtros__titulo">Sessão</legend>
+      <div className="k-form__grade k-form__grade--2">
+        <div className="k-campo"><label className="k-campo__rotulo" htmlFor="lc-sessao-de">de</label>
+          <input className="k-campo__entrada" id="lc-sessao-de" type="date" value={busca.sessao_de ?? ""} onChange={ev => trocarBusca({ sessao_de: ev.target.value || null })} /></div>
+        <div className="k-campo"><label className="k-campo__rotulo" htmlFor="lc-sessao-ate">até</label>
+          <input className="k-campo__entrada" id="lc-sessao-ate" type="date" value={busca.sessao_ate ?? ""} onChange={ev => trocarBusca({ sessao_ate: ev.target.value || null })} /></div>
+      </div>
+    </fieldset>
+  );
+  const fichas = [
+    ...(busca.desde ? [<Ficha key="desde" rotulo="Só as novas desde" valor={fmtDiaNoAno(busca.desde) ?? busca.desde} aoRemover={() => trocarBusca({ desde: null })} />] : []),
+    ...dados.filtros.flatMap(f => valores(busca, f.filtro).map(v => (
+      <Ficha key={`${f.filtro}-${v}`} rotulo={`${f.filtro === "tipo" ? "Tipo" : f.rotulo}:`} valor={f.opcoes.find(o => o.valor === v)?.rotulo ?? v}
+        aoRemover={() => trocarBusca({ [f.filtro]: valores(busca, f.filtro).filter(x => x !== v).join(SEPARADOR) || null })} />
+    ))),
+    ...(busca.sessao_de ? [<Ficha key="de" rotulo="Sessão de" valor={dataLonga(busca.sessao_de)} aoRemover={() => trocarBusca({ sessao_de: null })} />] : []),
+    ...(busca.sessao_ate ? [<Ficha key="ate" rotulo="Sessão até" valor={dataLonga(busca.sessao_ate)} aoRemover={() => trocarBusca({ sessao_ate: null })} />] : []),
+  ];
+
+  const favoritar = (l: LinhaDeTodas) => void decisoes.decidir(l, "favorita").then(r => {
+    if (r === null) return;
+    avisar({ texto: <><Forte l={l} /> agora é favorita.</>,
+      desfazer: desfazerPor(`/api/licitacoes/${l.id}/favorita/remover`, {}, tentar, avisar, <>Desfeito: <Forte l={l} /> voltou a ficar sem decisão.</>) });
+  });
+  const desfazerDescarte = (l: LinhaDeTodas) => void decisoes.decidir(l, "descarte/desfazer").then(r => {
+    if (r !== null) avisar({ texto: <>Descarte de <Forte l={l} /> desfeito.{l.recomendada && !l.encerrada ? " Ela voltou para a Triagem." : ""}</> });
+  });
+
+  const decisao = (l: LinhaDeTodas) => {
+    const nome = nomeDaLicitacao(l);
+    if (l.favorita) {
+      return <div><Selo tom="bom" pequeno glifo={false} className="lc-selo-favorita"><Estrela />Favorita</Selo><span className="k-tabela__sub">{l.favorita.etapa_rotulo}</span></div>;
+    }
+    if (l.descarte) {
+      return (
+        <div>
+          <Selo pequeno>Descartada</Selo>
+          <span className="k-tabela__sub">{l.descarte.rotulo} · <span className="k-num">{fmtDiaNoAno(l.descarte.quando.slice(0, 10)) ?? ""}</span></span>
+          {pode && (
+            <span className="k-tabela__acoes">
+              <BotaoDecisao classe="k-botao k-botao--texto-marca k-botao--pequeno" emCurso={decisoes.emCursoDe(l.id, "descarte/desfazer")} ocupada={decisoes.ocupada}
+                gerundio="Desfazendo…" rotulo="Desfazer o descarte" nome={nome} aoClicar={() => desfazerDescarte(l)} />
+            </span>
+          )}
+        </div>
+      );
+    }
+    if (l.encerrada) return <Traco />;
+    if (!pode) return <span className="k-texto-fraco">Sem decisão</span>;
+    return (
+      <span className="k-tabela__acoes">
+        <BotaoDecisao classe="k-botao k-botao--contorno k-botao--pequeno" emCurso={decisoes.emCursoDe(l.id, "favorita")} ocupada={decisoes.ocupada}
+          gerundio="Favoritando…" icone="estrela" rotulo="Favoritar" nome={nome} aoClicar={() => favoritar(l)} />
+        <MaisAcoes soIcone rotulo={`Mais ações de ${nome}`} itens={[{ rotulo: "Analisar o edital", aoEscolher: () => setAnalise(l) }]} />
+      </span>
+    );
+  };
+
+  const paginas = Math.max(1, Math.ceil(n / POR_PAGINA));
+  const atual = Math.min(pag, paginas);
+  const fatia = dados.linhas.slice((atual - 1) * POR_PAGINA, atual * POR_PAGINA);
+  const numeros = (() => {
+    if (paginas <= 7) return Array.from({ length: paginas }, (_, i) => i + 1);
+    const s = [...new Set([1, 2, paginas - 1, paginas, atual - 1, atual, atual + 1])].filter(x => x >= 1 && x <= paginas).sort((a, b) => a - b);
+    const r: (number | "…")[] = [];
+    s.forEach((x, i) => { if (i && x - s[i - 1] > 1) r.push("…"); r.push(x); });
+    return r;
+  })();
+
+  let corpo;
+  if (n === 0) {
+    corpo = dados.total === 0
+      ? <Vazio>{vista === "grande-vulto" ? "Nenhuma licitação de grande vulto nesta leitura." : "Nenhuma licitação nesta leitura."}</Vazio>
+      : <Vazio tipo="filtro" aoLimparFiltros={() => { limpar(); trocarBusca({ q: null }); }}>Nenhuma licitação com esses filtros.</Vazio>;
+  } else {
+    corpo = (
+      <>
+        <div className="k-cartao__rolagem">
+          <table className="k-tabela k-tabela--blocos">
+            <thead className="k-tabela__cabeca"><tr>
+              <th scope="col" className="k-tabela__num">Nota</th><th scope="col">Licitação</th><th scope="col">Tipo de obra</th><th scope="col">Local</th>
+              <th scope="col" className="k-tabela__num">Valor</th><th scope="col">Sessão</th><th scope="col" className="k-tabela__acao">Decisão</th>
+            </tr></thead>
+            <tbody>
+              {fatia.map(l => (
+                <tr key={l.chave} className="k-tabela__linha">
+                  <td className="k-tabela__num k-tabela__forte" data-rotulo="Nota">{l.recomendada ? l.recomendada.nota.toLocaleString("pt-BR") : <Traco />}</td>
+                  <th scope="row" className="k-tabela__principal">
+                    <CelulaDaLicitacao l={l} selos={[
+                      busca.desde && (l.primeira_vez ?? "") > busca.desde ? <Selo key="nova" tom="bom" pequeno glifo={false}>Nova</Selo> : null,
+                      l.encerrada ? <Selo key="enc" pequeno>Encerrada</Selo> : null]} />
+                  </th>
+                  <td data-rotulo="Tipo de obra">{l.tipo_obra || <Traco />}</td>
+                  <td data-rotulo="Local"><Local l={{ ...l, recomendada: null }} /></td>
+                  <td className="k-tabela__num" data-rotulo="Valor"><Valor l={l} /></td>
+                  <td data-rotulo="Sessão"><Sessao l={l} /></td>
+                  <td className="k-tabela__acao" data-rotulo="Decisão">{decisao(l)}{decisoes.falha?.id === l.id && <Recado>{decisoes.falha.texto}</Recado>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {paginas > 1 && (
+          <div className="k-cartao__pe">
+            <nav className="k-paginacao" aria-label="Páginas da lista">
+              <p className="k-paginacao__resumo">Mostrando {(atual - 1) * POR_PAGINA + 1}–{Math.min(atual * POR_PAGINA, n)} de {n.toLocaleString("pt-BR")}</p>
+              <ul className="k-paginacao__lista">
+                <li className="k-paginacao__item"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={atual === 1 || undefined}
+                  onClick={() => { if (atual > 1) setPag(atual - 1); }}><IconeKit nome="esquerda" />Anterior</button></li>
+                {numeros.map((p, i) => p === "…"
+                  ? <li key={`r${i}`} className="k-paginacao__item k-paginacao__item--numero"><span className="k-paginacao__reticencias">…</span></li>
+                  : <li key={p} className="k-paginacao__item k-paginacao__item--numero"><button type="button" className="k-paginacao__botao"
+                      aria-current={p === atual ? "page" : undefined} onClick={() => setPag(p)}>{p}</button></li>)}
+                <li className="k-paginacao__item"><span className="k-paginacao__de">Página {atual} de {paginas}</span></li>
+                <li className="k-paginacao__item"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-disabled={atual === paginas || undefined}
+                  onClick={() => { if (atual < paginas) setPag(atual + 1); }}>Próxima<IconeKit nome="direita" /></button></li>
+              </ul>
+            </nav>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
-    <div className="pagina lic">
-      {abas}
-      <LeituraDoRadarLinha leitura={dados.leitura} />
-      <Filtros dados={dados} busca={busca} />
-      <FalhaAoAtualizar erro={erro} tentar={() => void tentar()} />
-      <RecusaSemLinha falha={decisoes?.falha ?? null} linhas={dados.linhas} />
-      <section className="cartao lic-bloco" aria-label={legenda}>
-        <header className="cartao__cabeca lic-achadas">
-          <p className="lic-achadas__n" role="status">
-            {filtrou && n !== dados.total
-              ? <>{n.toLocaleString("pt-BR")} de {contar(dados.total, "licitação", "licitações")}</>
-              : contar(n, "licitação", "licitações")}
-          </p>
-          {filtrou && <Link className="lic-limpar" para={vista === "novas" ? { tela: "licitacoes-todas" } : { tela: "licitacoes-todas", vista }}>Limpar os filtros</Link>}
+    <>
+      {erro && <Falha titulo="Não foi possível atualizar as licitações." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>}
+      {decisoes.falha && !dados.linhas.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
+      <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="lc-t-todas">
+        <header className="k-cartao__cabeca">
+          <div className="k-cartao__titulos">
+            <div className="k-cartao__titulo-linha">
+              <h2 className="k-titulo-cartao" id="lc-t-todas">{titulo}</h2>
+              <span className="k-texto k-texto-fraco" role="status">{conta}</span>
+            </div>
+          </div>
+          <div className="k-cartao__acoes k-cartao__acoes--esticar">
+            <Chips rotulo="Recorte">
+              <Chip rotulo="Mato Grosso" ligado={vista === "novas"} aoAlternar={() => recorte("novas")} />
+              <Chip rotulo="Grande vulto" ligado={vista === "grande-vulto"} aoAlternar={() => recorte("grande-vulto")} />
+            </Chips>
+            <Busca valor={busca.q ?? ""} />
+            <Filtros grupos={grupos} aoLimpar={limpar} extra={datas} />
+            <Seletor rotulo="Ordenar" prefixo="Ordenar:" icone="filtro" valor={dados.ordem}
+              aoMudar={v => trocarBusca({ ordem: v === "padrao" ? null : String(v) })}
+              opcoes={dados.ordens.map(o => ({ valor: o.ordem, texto: o.rotulo }))} />
+          </div>
+          {fichas.length > 0 && <div className="k-cartao__linha"><Fichas aoLimpar={limpar}>{fichas}</Fichas></div>}
         </header>
-        {n === 0
-          ? <div className="vazio vazio--curto"><p>{dados.total === 0 ? "Nenhuma licitação." : "Nenhuma licitação com esses filtros."}</p></div>
-          : <Tabela linhas={dados.linhas} decisoes={decisoes} legenda={legenda} />}
+        {corpo}
       </section>
-    </div>
+      {analise && (
+        <JanelaDaAnalise l={analise} aoFechar={() => setAnalise(null)} aoGravar={tentar}
+          aoDesfazer={async () => { await tentar(); setAnalise(null); avisar({ texto: <>Desfeito: a análise de <Forte l={analise} /> não ficou registrada.</> }); }} />
+      )}
+    </>
   );
 }

@@ -46,13 +46,6 @@ export const ITENS: Record<IdItem, Item> = {
   licitacoes: {
     id: "licitacoes", rotulo: "Licitações", icone: "folha", para: { tela: "licitacoes" },
     paginas: ["licitacoes", "licitacoes-favoritas", "licitacoes-todas", "licitacoes-resultados", "licitacoes-fontes"],
-    abas: [
-      { pagina: "licitacoes", rotulo: "Triagem", para: { tela: "licitacoes" } },
-      { pagina: "licitacoes-favoritas", rotulo: "Favoritas", para: { tela: "licitacoes-favoritas" } },
-      { pagina: "licitacoes-todas", rotulo: "Todas", para: { tela: "licitacoes-todas" } },
-      { pagina: "licitacoes-resultados", rotulo: "Resultados", para: { tela: "licitacoes-resultados" } },
-      { pagina: "licitacoes-fontes", rotulo: "Fontes", para: { tela: "licitacoes-fontes" } },
-    ],
   },
   administracao: { id: "administracao", rotulo: "Administração", icone: "controles", para: { tela: "admin" }, paginas: ["admin"] },
 };

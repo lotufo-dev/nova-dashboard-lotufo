@@ -88,7 +88,7 @@ def test_banco_vazio(admin):
     f = _fontes(admin)
     assert (f["fontes"], f["alertas"], f["pares"], f["conferidos"], f["decisoes"], f["pode_decidir"]) == (
         [], [], [], [], "radar", False)
-    assert f["respostas"] == [{"resposta": "mesmo", "rotulo": "É o mesmo"}, {"resposta": "outro", "rotulo": "É outro"}]
+    assert f["respostas"] == [{"resposta": "mesmo", "rotulo": "Mesmo registro"}, {"resposta": "outro", "rotulo": "Registro diferente"}]
     assert admin.get("/api/licitacoes/resultados").json()["resultados"] is None
 
 
@@ -102,9 +102,9 @@ def test_o_fechamento_grava_fontes_alertas_pares_e_resultados(admin):
     assert [(x["nome"], x["situacao"]) for x in f["fontes"]] == [
         ("PNCP", "feito"), ("Diário de Exemplo", "critico"), ("Agregador", "breve")]
     assert f["fontes"][1]["problema"] == "a página não respondeu" and f["leitura"]["fontes_com_problema"] == 1
-    assert [(a["regra"], [l["chave"] for l in a["linhas"]]) for a in f["alertas"]] == [
-        ("orgao-interesse", [_chave(1), _chave(2)]), ("grande-vulto", [])]
-    assert f["alertas"][0]["linhas"][0]["orgao"] == "Prefeitura Municipal de Exemplo"     # a mesma linha das outras telas
+    # as quatro sao recomendadas a decidir: a regra vira selo na linha da Triagem (`chaves`), e o bloco nao as repete
+    assert [(a["regra"], a["chaves"], a["linhas"]) for a in f["alertas"]] == [
+        ("orgao-interesse", [_chave(1), _chave(2)], []), ("grande-vulto", [], [])]
     assert [(p["par"], p["a"]["chave"], p["b"]["chave"], p["motivo"]) for p in f["pares"]] == [
         ("p-1-3", _chave(1), _chave(3), "mesmo objeto e mesma data de sessão"), ("p-2-4", _chave(2), _chave(4), "mesmo edital em duas fontes")]
 
@@ -179,7 +179,7 @@ def test_antes_do_corte_as_conferencias_sao_espelho_do_radar(admin):
     assert [p["par"] for p in f["pares"]] == ["p-2-4"] and f["pode_decidir"] is False
     (c,) = f["conferidos"]
     assert (c["par"], c["resposta"], c["resposta_rotulo"], c["quem"], c["quando"]) == (
-        "p-1-3", "outro", "É outro", "analista", "2026-11-20T14:00:00+00:00")
+        "p-1-3", "outro", "Registro diferente", "analista", "2026-11-20T14:00:00+00:00")
     assert _conferir(admin, "p-2-4").status_code == 409                        # a tela nao grava antes do corte
     # o radar mudou a resposta: a antiga fica desfeita; deixou de mandar: desfeita
     conf[0]["resposta"] = "mesmo"
@@ -265,3 +265,33 @@ def test_no_espelho_a_conferencia_de_outros_certames_e_refeita(admin):
     assert [(r["chave_a"], r["desfeita_em"] is None) for r in _linhas("SELECT chave_a, desfeita_em FROM lic_conferencias ORDER BY id")] == [
         (_chave(1), False), (_chave(2), True)]
     assert _fechar(admin, lido_em=LIDO_3, decisoes={"favoritas": [], "conferencias": [{**conf, "b": _chave(1)}]}).status_code == 422
+
+
+def test_o_alerta_lista_so_o_que_nao_esta_nas_listas_da_triagem(client, com_token):
+    """Decisao 3 do dono (03/12/2026): a recomendada a decidir, a favorita e a descartada levam a regra como selo na
+    linha; o bloco "Alertas do dia" lista so' o que sobra sem decisao."""
+    mandar(client, _c(1), _c(2, recomendada=None), _c(3, recomendada=None), _c(4, recomendada=None))
+    eu = _entrar(client, "admin")
+    client.headers["X-CSRF-Token"] = eu["csrf"]
+    alerta = [{"regra": "orgao-interesse", "nome": "Órgãos de interesse", "chaves": [_chave(n) for n in range(1, 5)]}]
+    assert _fechar(client, alertas=alerta).status_code == 200
+    _cortar()
+    assert client.post(f"/api/licitacoes/{_id(3)}/favorita").status_code == 200
+    assert client.post(f"/api/licitacoes/{_id(4)}/descarte", json={"motivo": "local"}).status_code == 200
+    (a,) = _fontes(client)["alertas"]
+    assert a["chaves"] == [_chave(n) for n in range(1, 5)]
+    assert [l["chave"] for l in a["linhas"]] == [_chave(2)]
+    assert a["linhas"][0]["orgao"] == "Prefeitura Municipal de Exemplo"     # a mesma linha das outras telas
+
+
+def _id(n):
+    return _linhas("SELECT id FROM lic_certames WHERE chave=?", _chave(n))[0]["id"]
+
+
+def test_o_quadro_de_resultados_leva_o_periodo_quando_o_radar_manda(admin):
+    """Decisao 10 do dono (03/12/2026): Resultados escreve o periodo acima dos numeros, so' quando o radar o manda."""
+    com = {**RESULTADOS, "periodo": {"de": "2025-12-03", "ate": "2026-12-02"}}
+    assert _fechar(admin, resultados=com).status_code == 200
+    assert admin.get("/api/licitacoes/resultados").json()["resultados"]["periodo"] == {"de": "2025-12-03", "ate": "2026-12-02"}
+    assert _fechar(admin, lido_em=LIDO_2, resultados=RESULTADOS).status_code == 200
+    assert admin.get("/api/licitacoes/resultados").json()["resultados"]["periodo"] is None

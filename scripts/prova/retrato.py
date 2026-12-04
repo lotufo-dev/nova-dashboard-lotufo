@@ -151,6 +151,7 @@ FORA = {
     "/api/documentos/obras/{contrato_id}/apolice": _ARQUIVO,
     "/api/documentos/obras/{contrato_id}/cno": _ARQUIVO,
     "/api/documentos/zip/conteudo": "pede as empresas na busca (entidades=); a prévia da janela do ZIP",
+    "/api/licitacoes/{certame_id}/analise/comando": "o comando da janela Analisar o edital, por licitação; a prova abre a janela",
     "/api/fechamento.csv": _ARQUIVO,
     "/api/certidoes/{certidao_id}/arquivo": _ARQUIVO,
     "/api/diretoria/qdop.xlsx": _ARQUIVO,

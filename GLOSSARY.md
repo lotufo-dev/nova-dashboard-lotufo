@@ -306,16 +306,17 @@ _Avoid_: de interesse, vale olhar
 A recomendada que alguém tirou da fila, com o motivo.
 
 **Etapa da licitação**:
-Onde a favorita está: Acompanhando, Em análise, Proposta enviada, Vencida, Perdida, Desistida ou Encerrada.
-_Avoid_: status; ganhamos, perdemos
+Onde a favorita está: Acompanhando, Em análise, Proposta enviada, Ganha, Perdida, Desistida ou Encerrada. As três
+últimas encerram a favorita: ela sai do Quadro, da Triagem e do calendário e fica em Encerradas (`docs/adr/0030`).
+_Avoid_: status; Vencida; ganhamos, perdemos
 
 **Dossiê**:
 A pasta de análise da licitação, fora da dashboard. Quando existe, a etapa e os prazos da favorita vêm dele, pelo
 radar, e a tela não os muda.
 
 **Conferência**:
-A resposta "é o mesmo" ou "é outro" para um par de registros que o radar achou parecidos e não conseguiu provar
-iguais.
+A resposta "Mesmo registro" ou "Registro diferente" para um par de registros que o radar achou parecidos e não
+conseguiu provar iguais. Fica na Triagem, em "Possíveis duplicidades" (`docs/adr/0030`).
 _Avoid_: provável como nome da tela
 
 **Grande vulto**:

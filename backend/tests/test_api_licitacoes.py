@@ -69,10 +69,10 @@ def test_banco_vazio(client):
     assert favoritas["favoritas"] == []
     # as etapas do quadro e do controle de etapa, na ordem, com os rotulos: a tela nao tem a lista
     assert favoritas["etapas"] == [
-        {"etapa": "acompanhando", "rotulo": "Acompanhando"}, {"etapa": "em_analise", "rotulo": "Em análise"},
-        {"etapa": "proposta_enviada", "rotulo": "Proposta enviada"}, {"etapa": "vencida", "rotulo": "Vencida"},
-        {"etapa": "perdida", "rotulo": "Perdida"}, {"etapa": "desistida", "rotulo": "Desistida"},
-        {"etapa": "encerrada", "rotulo": "Encerrada"}]
+        {"etapa": "acompanhando", "rotulo": "Acompanhando", "final": False}, {"etapa": "em_analise", "rotulo": "Em análise", "final": False},
+        {"etapa": "proposta_enviada", "rotulo": "Proposta enviada", "final": False}, {"etapa": "vencida", "rotulo": "Ganha", "final": False},
+        {"etapa": "perdida", "rotulo": "Perdida", "final": True}, {"etapa": "desistida", "rotulo": "Desistida", "final": True},
+        {"etapa": "encerrada", "rotulo": "Encerrada", "final": True}]
     # o calendario sem favorita: o mes de hoje, sem prazo
     cal = client.get("/api/licitacoes/calendario").json()
     assert (cal["mes"], cal["mes_atual"], cal["prazos"], cal["pode_decidir"]) == ("2026-11", True, 0, False)
@@ -216,7 +216,7 @@ def test_favorita_com_dossie_tem_a_etapa_os_prazos_e_as_mudancas(client, com_tok
 
     # a Triagem mostra so' a que tem prazo chegando ou mudanca recente, e a mesma linha das Favoritas
     t = client.get("/api/licitacoes/triagem").json()
-    assert t["favoritas"] == [a] and t["recomendadas"] == [] and t["contagens"]["favoritas"] == 3
+    assert t["favoritas"] == [a] and t["recomendadas"] == [] and t["contagens"]["favoritas"] == 2   # a encerrada nao conta nas em aberto
 
 
 def test_favorita_longe_do_prazo_entra_na_triagem_so_com_mudanca_recente(client, com_token):
