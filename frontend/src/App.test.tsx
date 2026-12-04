@@ -28,7 +28,12 @@ const DA_MOLDURA: Record<string, unknown> = {
   "/api/correio/status": { configurado: true, conectado: true, login: { estado: "nenhum", user_code: null, verification_uri: null }, assinatura: false },
 };
 function servir(resto: (caminho: string) => unknown) {
-  api.mockImplementation(async (caminho: string) => (caminho in DA_MOLDURA ? DA_MOLDURA[caminho] : resto(caminho)));
+  api.mockImplementation(async (caminho: string) => {
+    if (caminho in DA_MOLDURA) return DA_MOLDURA[caminho];
+    const r = await resto(caminho);
+    // o "[]" de sobra dos testes, nas leituras da Inicio que esperam um objeto: a lista e os avisos vazios
+    return Array.isArray(r) && r.length === 0 && caminho in VAZIOS_DA_INICIO ? VAZIOS_DA_INICIO[caminho] : r;
+  });
 }
 
 // o menu da moldura: oito itens sem subitens; o item aceso vale para a area toda
@@ -65,6 +70,7 @@ const PAINEL_MINIMO = {
 // a lista de Medições sem nada em aberto (GET /api/medicoes/lista, issue #925)
 const LISTA_VAZIA = { hoje: "2026-11-07", em_trabalho: "2026-10", obras: [], limites: { dias_alerta: 10, dias_ruim: 20 },
   numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 }, grupos: [], concluidas: [] };
+const VAZIOS_DA_INICIO: Record<string, unknown> = { "/api/medicoes/lista": LISTA_VAZIA, "/api/inicio": { avisos: [] } };
 const SEM = { quantidade: 0, criticas: 0, breves: 0, alem_do_prazo: 0 };
 // o Mês de Medições sem obra na competência (GET /api/medicoes/mes, issue #925)
 const FAIXA_VAZIA = { etapas: [], total_centavos: 0, obras: 0, obras_enviaram: 0 };

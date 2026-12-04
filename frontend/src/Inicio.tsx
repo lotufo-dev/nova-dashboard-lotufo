@@ -1,21 +1,26 @@
-import { useEffect, useId, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { destinoDoAviso, type Aviso } from "./Alertas";
-import { api, mensagemDeErro } from "./api";
-import Falha from "./Falha";
-import { brl, fmtDias } from "./formato";
-import { GraficoArco, GraficoArea, GraficoBarras, milhoes, type SeriesVisiveis } from "./GraficosTa";
-import { IconeTa } from "./iconesTa";
+import { brl } from "./formato";
+import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { AbasTa, MenuTa as Menu, SeloTa } from "./pecasTa";
-import { useRota, trocarBusca, type Ir, type Rota } from "./rota";
+import { ROTULO_DO_ATO, compCurta, type LinhaDaLista, type ListaMedicoes } from "./listaMedicoes";
+import type { Usuario } from "./Login";
+import { useLeitura } from "./MedicoesLista";
+import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, Parada as ParadaMed } from "./MedicoesPecas";
+import { CabecaCartao, CartaoNumero, Carregando, Dica, Falha, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
+import { pode } from "./permissoes";
+import { trocarBusca, useRota, type Ir, type Rota } from "./rota";
 import { fmtDataPura, fmtMesExtenso } from "./tempo";
 import { variacao } from "./valores";
-import "./ta-inicio.css";
+import "./inicio.css";
 
-// A Início na identidade TA (docs/adr/0019), do protótipo aprovado (prototipos/inicio-tailadmin): seis blocos, todos da
-// competência em trabalho, vindos de GET /api/inicio/painel. As regras de cada número moram em `backend/app/inicio.py`; a
-// tela só desenha. Sem saudação, sem título visível e sem frase de apoio (`.claude/rules/texto-na-tela.md`). Cartão, selo,
-// abas, tabela, botão e menu são as peças comuns de `pecasTa.tsx` e `ta-pecas.css`, que entram antes da folha da tela.
+// INICIO no kit (prototipo aprovado de 03/12/2026, docs/adr/0031): a lista de trabalho do dia. Tres numeros da
+// competencia em trabalho no alto; "Acoes pendentes" (as medicoes com a Lotufo, as planilhas e cartas do mes e o que
+// ha' a conferir), "Aguardando terceiros" (o orgao e o faturamento) e os Vencimentos. Cada bloco le a rota da tela de
+// origem, para o numero ser o mesmo nas duas (`.claude/rules/paineis.md`): os numeros e os vencimentos de
+// GET /api/inicio/painel, as medicoes de GET /api/medicoes/lista (a Fila de Medicoes), os avisos de GET /api/inicio (a
+// regra de quem age, `avisos.quem_age`) e os processos sem medicao de GET /api/siga/a-conferir. O ato de cada linha
+// leva a' pagina onde ele se faz, ja' no passo.
 
 type Referencia = { competencia: string; valor_centavos: number } | null;
 type Tom = "critico" | "breve" | "neutro";
@@ -30,15 +35,33 @@ export type PainelInicio = {
   competencia: string;
   medido: { valor_centavos: number; anterior: Referencia };
   protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null };
-  por_contratante: { contratante: string; chave: string | null; valor_centavos: number; participacao_por_mil: number | null }[];
   obras: { protocoladas: number; ativas: number; percentual_por_mil: number | null };
-  etapas: { em_analise_centavos: number; boletim_centavos: number; protocolado_centavos: number };
-  meses: { competencia: string; medido_centavos: number; protocolado_centavos: number }[];
   vencimentos: {
     itens: VencimentoDoPainel[]; total: number; na_tela: number;
     grupos: { id: GrupoVencimento; rotulo: string; quantidade: number }[];
     limites: { critico_ate_dias: number; breve_ate_dias: number };
   };
+};
+type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null };
+type ProcessoAConferir = {
+  id: number; numero: string; nome: string | null; contrato_id: number | null; obra: string | null; o_que_e: string | null;
+  medicao_proposta: { id: number; titulo: string } | null; dias_sem_movimentacao: number | null;
+};
+
+const NA_TELA = 8;            // linhas de cada tabela antes de "Ver todas"
+const NA_SUBLISTA = 3;        // itens de cada sublista de Aguardando terceiros antes de "Ver todas"
+const PROXIMOS_DIAS = 30;     // a aba "Próximos 30 dias"; depois, "31 a 90 dias"
+const ATE_DIAS = 90;
+// os avisos que esperam o orgao e nao sao do SIGA: os pedidos sem resposta (o SIGA parado vem pelas medicoes e pelos
+// outros processos)
+const SO_DO_SIGA = new Set(["siga_parado", "siga_protocolo_novo", "siga_sem_leitura"]);
+// os avisos de ato da Lotufo que ja' tem lugar proprio nesta pagina (a planilha e os tipos dos Vencimentos,
+// `inicio.PROVIDENCIA`)
+const COM_LUGAR = new Set(["planilha_nao_enviada", "reajuste_pleito", "execucao_vencendo", "vigencia_vencendo", "endosso_garantia",
+  "garantia_vencendo", "garantia_aquem_execucao", "documentos_empresa"]);
+// o ato de cada vencimento, pelo grupo (o servidor manda a providencia; o botao diz o ato da pagina de destino)
+const ATO_DO_VENCIMENTO: Record<GrupoVencimento, string> = {
+  prazo: "Solicitar prorrogação", reajuste: "Enviar pleito", certidao: "Anexar", garantia: "Anexar apólice",
 };
 
 /** O mes da referencia por extenso; com o ano quando ele muda ("dezembro de 2025"). */
@@ -47,211 +70,438 @@ function mesDaReferencia(referencia: string, atual: string): string {
   return referencia.slice(0, 4) === atual.slice(0, 4) ? mes : `${mes} de ${referencia.slice(0, 4)}`;
 }
 
-const TOM_DO_SELO = { subiu: "bom", caiu: "ruim", estavel: "neutro" } as const;
-const VERBO = { subiu: "subiu", caiu: "caiu", estavel: "estável" } as const;
-
-/** O selo de variacao: seta e percentual (estavel e' neutro, sem seta). `complemento` fecha a frase lida ("na mesma altura"). */
-function SeloDeVariacao({ atual, referencia, atualMes, complemento = "" }:
-    { atual: number; referencia: Referencia; atualMes: string; complemento?: string }) {
+/** A variacao do numero: o selo (subiu, caiu, estavel) e a referencia ao lado ("sobre outubro até 02/11"). */
+function Variacao({ atual, referencia, competencia, ate }: { atual: number; referencia: Referencia; competencia: string; ate?: string }) {
   const v = referencia ? variacao(atual, referencia.valor_centavos) : null;
   if (!referencia || !v) return null;
-  const mes = mesDaReferencia(referencia.competencia, atualMes);
-  const frase = v.direcao === "estavel" ? `estável em relação a ${mes}${complemento}` : `${VERBO[v.direcao]} ${v.percentual} em relação a ${mes}${complemento}`;
+  const mes = mesDaReferencia(referencia.competencia, competencia);
+  const sobre = `sobre ${mes}${ate ? ` até ${fmtDataPura(ate).slice(0, 5)}` : ""}`;
+  const tom = v.direcao === "estavel" ? "neutro" : v.direcao === "subiu" ? "bom" : "ruim";
   return (
-    <SeloTa tom={TOM_DO_SELO[v.direcao]} seta={v.direcao === "estavel" ? undefined : v.direcao === "subiu" ? "sobe" : "desce"} role="img" aria-label={frase}>
-      {v.percentual}
-    </SeloTa>
+    <span className="k-numero__linha">
+      <span className="k-variacao k-variacao--pequena">
+        <Dica texto={`${mes}${ate ? ` até ${fmtDataPura(ate).slice(0, 5)}` : ""}: ${brl(referencia.valor_centavos)}`}>
+          <span className={`k-selo k-selo--pequeno k-selo--${tom}${tom === "neutro" ? "" : " k-selo--glifo"} k-variacao__selo`} tabIndex={0}>
+            {v.direcao === "estavel" ? "estável" : <><IconeKit nome={v.direcao === "subiu" ? "sobe" : "desce"} />
+              <span className="k-so-leitor">{v.direcao} </span>{v.percentual}</>}
+          </span>
+        </Dica>
+        <span className="k-variacao__ref">{sobre}</span>
+      </span>
+    </span>
   );
 }
 
-/** Um dos dois cartoes do alto: rotulo, valor (a porta para a pagina que o explica) e o selo de variacao. */
-function CartaoDeValor({ rotulo, icone, valor, porta, selo }:
-    { rotulo: string; icone: "medido" | "enviado"; valor: number; porta: { para: Rota; busca: Record<string, string> }; selo: React.ReactNode }) {
-  const id = useId();
-  return (
-    <section className="ta-cartao" aria-labelledby={id}>
-      <div className="ta-metrica__icone"><IconeTa nome={icone} /></div>
-      <div className="ta-metrica__linha">
-        <div>
-          <span className="ta-metrica__rotulo" id={id}>{rotulo}</span>
-          <p className="ta-metrica__valor">
-            {valor > 0 ? <Link className="ta-porta" para={porta.para} busca={porta.busca}>{brl(valor)}</Link> : "—"}
-          </p>
-        </div>
-        {valor > 0 && selo}
-      </div>
-    </section>
-  );
+/** "Ver todas (n)" e "Ver menos" de uma lista que mostra so' as primeiras. */
+function VerTodas({ total, na, aberto, aoAlternar }: { total: number; na: number; aberto: boolean; aoAlternar: () => void }) {
+  if (total <= na) return null;
+  return <button type="button" className="k-link" aria-expanded={aberto} onClick={aoAlternar}>{aberto ? "Ver menos" : `Ver todas (${total})`}</button>;
 }
 
-function CartaoDoMenu({ titulo, id, children, menu }: { titulo: string; id: string; children: React.ReactNode; menu: React.ReactNode }) {
-  return (
-    <section className="ta-cartao ta-cartao--grafico" aria-labelledby={id}>
-      <div className="ta-cab"><h2 id={id}>{titulo}</h2>{menu}</div>
-      {children}
-    </section>
-  );
+function useAberto() {
+  const [abertos, setAbertos] = useState<Record<string, boolean>>({});
+  return { aberto: (k: string) => !!abertos[k], alternar: (k: string) => setAbertos(a => ({ ...a, [k]: !a[k] })) };
 }
 
-const SERIES_DA_ABA: { id: "tudo" | "medido" | "protocolado"; rotulo: string }[] = [
-  { id: "tudo", rotulo: "Tudo" }, { id: "medido", rotulo: "Medido" }, { id: "protocolado", rotulo: "Protocolado" },
-];
+const diasUteis = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
 
-function Linhas({ meses }: { meses: PainelInicio["meses"] }) {
-  const [serie, setSerie] = useState<"tudo" | "medido" | "protocolado">("tudo");
-  const visiveis: SeriesVisiveis = { medido: serie !== "protocolado", protocolado: serie !== "medido" };
+function destinoDaLinha(l: LinhaDaLista): Rota {
+  return l.medicao_id === null ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id };
+}
+
+/** O ato da linha da Lotufo: o botao para a pagina onde ele se faz (a diretoria le "Próximo: <ato>"). */
+function Ato({ l, opera, ir }: { l: LinhaDaLista; opera: boolean; ir: Ir }) {
+  if (l.acao === null) return <Espera relogio>Responsável: Lotufo</Espera>;
+  const rotulo = ROTULO_DO_ATO[l.acao];
+  if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
+  const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
+  return l.medicao_id !== null
+    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={`passo-${l.passo.numero}`} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
+    : <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia: l.competencia }} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
+}
+
+function SemMovimentacao({ l, hoje }: { l: LinhaDaLista; hoje: string }) {
+  const dias = l.parada?.dias_uteis;
+  if (l.medicao_id === null) return <span className="k-vazio-valor" aria-label="sem valor">—</span>;
+  if (dias === null || dias === undefined) return <SemData />;
+  return <ParadaMed dias={dias} tom={l.parada?.tom} apoio={desde(l.parada?.desde, hoje)} />;
+}
+
+/** O cartao de uma tabela da Inicio, com o "Ver todas" no pe'. */
+function CartaoTabela({ id, titulo, contagem, critico, acoes, linha, colunas, linhas, chave, abertos, vazio, children }: {
+  id: string; titulo: string; contagem?: number; critico?: boolean; acoes?: ReactNode; linha?: ReactNode; colunas: string[];
+  linhas: number; chave: string; abertos: ReturnType<typeof useAberto>; vazio: string; children: ReactNode;
+}) {
   return (
-    <section className="ta-cartao ta-cartao--grafico ta-largo" aria-labelledby="ta-t-linhas">
-      <div className="ta-linha-cab">
-        <div><h2 id="ta-t-linhas">Medido e protocolado</h2><p className="ta-sub">Últimas 12 competências, em milhões de reais</p></div>
-        <div className="ta-linha-fim">
-          <div className="ta-legenda" aria-hidden="true">
-            <span><i className="ta-dica__ponto ta-dica__ponto--medido" />Medido</span>
-            <span><i className="ta-dica__ponto ta-dica__ponto--protocolado" />Protocolado</span>
+    <section className="k-cartao k-cartao--sem-recuo" aria-labelledby={id}>
+      <CabecaCartao id={id} titulo={titulo} contagem={contagem} tomContagem={critico ? "ruim" : undefined} acoes={acoes} linha={linha} />
+      {linhas === 0 ? <Vazio>{vazio}</Vazio> : (
+        <>
+          <div className="k-cartao__rolagem">
+            <table className="k-tabela k-tabela--blocos" aria-labelledby={id}>
+              <thead className="k-tabela__cabeca"><tr>
+                {colunas.map(c => <th key={c} scope="col">{c}</th>)}
+                <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ação</span></th>
+              </tr></thead>
+              <tbody>{children}</tbody>
+            </table>
           </div>
-          <AbasTa rotulo="Séries do gráfico" opcoes={SERIES_DA_ABA} valor={serie} aoEscolher={setSerie} />
-        </div>
-      </div>
-      <GraficoArea visiveis={visiveis}
-        meses={meses.map(m => ({ competencia: m.competencia, medidoCentavos: m.medido_centavos, protocoladoCentavos: m.protocolado_centavos }))} />
-    </section>
-  );
-}
-
-const TOM_DO_PRAZO = { critico: "ruim", breve: "alerta", neutro: "neutro" } as const;
-const prazoEscrito = (dias: number) => dias < 0 ? "Vencido" : dias === 0 ? "Hoje" : fmtDias(dias);
-
-/** O aviso que `destinoDoAviso` (a mesma regra da tela Avisos) precisa para dizer onde a linha abre. */
-function destinoDaLinha(v: VencimentoDoPainel) {
-  return destinoDoAviso({ tipo: v.tipo, nivel: "atencao", publico: [], contrato_id: v.contrato_id, obra: v.obra, dias: v.dias, valor_centavos: null,
-    mensagem: "", destino: v.destino, entidade_id: v.entidade_id ?? undefined, data_base_mes: v.data_base_mes });
-}
-
-function Vencimentos({ dados, ir }: { dados: PainelInicio["vencimentos"]; ir: Ir }) {
-  const { busca } = useRota();
-  const escolhido = dados.grupos.find(g => g.id === busca.vencimento);
-  const [aberta, setAberta] = useState(false);
-  const doFiltro = escolhido ? dados.itens.filter(i => i.grupo === escolhido.id) : dados.itens;
-  const cabem = doFiltro.length <= dados.na_tela;
-  const linhas = aberta ? doFiltro : doFiltro.slice(0, dados.na_tela);
-  const escolher = (id: string | null) => trocarBusca({ vencimento: id });
-  return (
-    <section className="ta-cartao ta-cartao--tabela ta-largo" aria-labelledby="ta-t-venc">
-      <div className="ta-tabela-cab">
-        <h2 id="ta-t-venc">Próximos vencimentos</h2>
-        <div className="ta-botoes">
-          <Menu icone="filtrar" classe="ta-btn-contorno ta-btn-contorno--icone" texto={escolhido ? `Filtrar: ${escolhido.rotulo}` : "Filtrar"}>
-            <button type="button" role="menuitemradio" aria-checked={!escolhido} className="ta-menu__item" onClick={() => escolher(null)}>Todos</button>
-            {dados.grupos.map(g => (
-              <button key={g.id} type="button" role="menuitemradio" aria-checked={escolhido?.id === g.id} className="ta-menu__item"
-                onClick={() => escolher(g.id)}>{g.rotulo}<span className="ta-menu__n">{g.quantidade}</span></button>
-            ))}
-          </Menu>
-          {!cabem && (
-            <button type="button" className="ta-btn-contorno" aria-expanded={aberta} onClick={() => setAberta(a => !a)}>
-              {aberta ? "Ver menos" : `Ver todos (${doFiltro.length.toLocaleString("pt-BR")})`}
-            </button>
+          {linhas > NA_TELA && (
+            <div className="k-cartao__pe"><VerTodas total={linhas} na={NA_TELA} aberto={abertos.aberto(chave)} aoAlternar={() => abertos.alternar(chave)} /></div>
           )}
-        </div>
-      </div>
-      {linhas.length === 0 ? <p className="ta-vazio">Nenhum vencimento.</p> : (
-        <table className="ta-tabela ta-venc">
-          <thead><tr><th>Providência</th><th>Obra</th><th>Contratante</th><th>Vencimento</th><th>Prazo</th></tr></thead>
-          <tbody>
-            {linhas.map(v => {
-              const destino = destinoDaLinha(v);
-              const obra = v.obra ?? v.empresa ?? "—";
-              return (
-                <tr key={`${v.tipo}-${v.contrato_id}-${v.entidade_id}-${v.data}-${v.detalhe}`}>
-                  <td className="ta-venc__oque-celula">
-                    {destino ? <Link className="ta-venc__oque" para={destino.para} busca={destino.busca} secao={destino.secao} ir={ir}>{v.providencia}</Link>
-                      : <span className="ta-venc__oque">{v.providencia}</span>}
-                    {v.detalhe && <span className="ta-venc__detalhe">{v.detalhe}</span>}
-                    <span className="ta-venc__detalhe ta-venc__so-celular">{[v.obra ?? v.empresa, v.contratante].filter(Boolean).join(" · ")}</span>
-                  </td>
-                  <td className="ta-venc__obra">{obra}</td>
-                  <td className="ta-venc__orgao">{v.contratante ?? "—"}</td>
-                  <td className="ta-venc__data">{fmtDataPura(v.data)}</td>
-                  <td className="ta-venc__prazo"><SeloTa tom={TOM_DO_PRAZO[v.situacao]} pequeno>{prazoEscrito(v.dias)}</SeloTa></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>)}
+        </>
+      )}
     </section>
   );
 }
 
-export default function Inicio({ ir }: { ir: Ir }) {
-  const [p, setP] = useState<PainelInicio | null>(null);
-  const [erro, setErro] = useState("");
+/* ------------------------------------------------------------------------------------------------ os blocos */
 
-  useEffect(() => {
-    let vivo = true;
-    api<PainelInicio>("/api/inicio/painel")
-      .then(d => { if (vivo) setP(d); })
-      .catch(e => { if (vivo) setErro(mensagemDeErro(e)); });
-    return () => { vivo = false; };
-  }, []);
+function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
+  const mes = fmtMesExtenso(p.competencia);
+  const o = p.obras;
+  const pct = o.ativas > 0 ? Math.round((o.protocoladas / o.ativas) * 100) : 0;
+  return (
+    <Numeros rotulo={`Números de ${mes}`}>
+      <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={brl(p.medido.valor_centavos)} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
+        apoio={<Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
+      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={brl(p.protocolado.valor_centavos)} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
+        apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
+      <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
+        valor={<>{o.protocoladas.toLocaleString("pt-BR")} <span className="k-numero__unidade">de {o.ativas.toLocaleString("pt-BR")} obras</span></>}
+        apoio={<>
+          <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Obras protocoladas" aria-valuenow={o.protocoladas}
+            aria-valuemin={0} aria-valuemax={o.ativas}>
+            <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
+          </span>
+          <span className="k-numero__apoio">na etapa Protocolado · de {o.ativas.toLocaleString("pt-BR")} obras ativas</span>
+        </>} />
+    </Numeros>
+  );
+}
 
-  const titulo = <h1 className="sr-only">Início</h1>;
-  if (!p) {
-    return (
-      <div className="ta-inicio ta-inicio--espera">
-        {titulo}
-        {erro ? <Falha>Não foi possível carregar o início: {erro}</Falha> : <p className="ta-carregando">Carregando…</p>}
-      </div>
-    );
+function Medicoes({ linhas, hoje, opera, ir, abertos }: { linhas: LinhaDaLista[]; hoje: string; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
+  const vis = abertos.aberto("medicoes") ? linhas : linhas.slice(0, NA_TELA);
+  return (
+    <CartaoTabela id="in-medicoes" titulo="Medições" contagem={linhas.length} critico={linhas.some(l => l.parada?.tom === "ruim")}
+      acoes={<Link className="k-link" para={{ tela: "medicoes" }} ir={ir}>Ver a fila inteira</Link>}
+      colunas={["Medição", "Passo", "Sem movimentação"]} linhas={linhas.length} chave="medicoes" abertos={abertos} vazio="Nenhuma medição a encaminhar.">
+      {vis.map(l => (
+        <tr key={`${l.contrato_id}-${l.medicao_id}`} className="k-tabela__linha">
+          <th scope="row" className="k-tabela__principal">
+            <NomeDaObra l={l} para={destinoDaLinha(l)} ir={ir} />
+            <span className="k-tabela__sub">{[l.medicao, `competência ${compCurta(l.competencia)}`, l.contratante].filter(Boolean).join(" · ")}</span>
+          </th>
+          <td data-rotulo="Passo"><PassosBarra nome={l.passo.nome ?? "—"} passo={l.passo.posicao !== null ? l.passo.posicao - 1 : -1} total={l.passo.total || 5} /></td>
+          <td data-rotulo="Sem movimentação"><SemMovimentacao l={l} hoje={hoje} /></td>
+          <td className="k-tabela__acao"><Ato l={l} opera={opera} ir={ir} /></td>
+        </tr>
+      ))}
+    </CartaoTabela>
+  );
+}
+
+/** Planilhas e cartas da competencia em trabalho: as obras ativas que ainda nao enviaram (a nao iniciada e a medicao
+ *  no passo da planilha), com "X de Y obras enviaram" pela mesma lista. */
+function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
+  const mes = fmtMesExtenso(lista.em_trabalho);
+  const doMes = lista.grupos.flatMap(g => g.linhas).filter(l => l.competencia === lista.em_trabalho);
+  const faltam = doMes.filter(l => l.medicao_id === null || l.acao === "enviar_planilha")
+    .sort((a, b) => Number(a.medicao_id === null) - Number(b.medicao_id === null) || (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1)
+      || a.obra.localeCompare(b.obra, "pt-BR"));
+  const total = lista.obras.length;
+  const enviaram = Math.max(0, total - faltam.length);
+  const vis = abertos.aberto("planilhas") ? faltam : faltam.slice(0, NA_TELA);
+  const pct = total > 0 ? Math.round((enviaram / total) * 100) : 0;
+  const conta = (
+    <div className="k-pilha k-pilha--2 in-planilhas-conta">
+      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram</span>
+      <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Planilhas enviadas" aria-valuenow={enviaram} aria-valuemin={0} aria-valuemax={total}>
+        <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
+      </span>
+    </div>
+  );
+  return (
+    <CartaoTabela id="in-planilhas" titulo={`Planilhas e cartas de ${mes}`} linha={conta} colunas={["Obra", "Situação", "Sem movimentação"]}
+      linhas={faltam.length} chave="planilhas" abertos={abertos} vazio="Todas as obras enviaram a planilha e a carta.">
+      {vis.map(l => {
+        const nao = l.medicao_id === null;
+        return (
+          <tr key={`${l.contrato_id}-${l.medicao_id}`} className="k-tabela__linha">
+            <th scope="row" className="k-tabela__principal">
+              <NomeDaObra l={l} para={destinoDaLinha(l)} ir={ir} />
+              <span className="k-tabela__sub">{[l.contratante, l.medicao].filter(Boolean).join(" · ")}</span>
+            </th>
+            <td data-rotulo="Situação"><Selo pequeno tom={nao ? "neutro" : "alerta"}>{nao ? "Não iniciada" : "Registrada, não enviada"}</Selo></td>
+            <td data-rotulo="Sem movimentação"><SemMovimentacao l={l} hoje={lista.hoje} /></td>
+            <td className="k-tabela__acao"><Ato l={l} opera={opera} ir={ir} /></td>
+          </tr>
+        );
+      })}
+    </CartaoTabela>
+  );
+}
+
+type ItemConferir = { chave: string; tipo: string; titulo: ReactNode; obra?: string | null; ato?: ReactNode };
+
+function AConferir({ itens, abertos }: { itens: ItemConferir[]; abertos: ReturnType<typeof useAberto> }) {
+  if (itens.length === 0) return null;
+  const vis = abertos.aberto("conferir") ? itens : itens.slice(0, NA_TELA);
+  return (
+    <section className="k-cartao" aria-labelledby="in-conferir">
+      <CabecaCartao id="in-conferir" titulo="A conferir" contagem={itens.length} />
+      <ul className="k-lista">
+        {vis.map(c => (
+          <li key={c.chave} className="k-lista__item">
+            <span className="k-lista__textos">
+              <span className="k-lista__apoio"><Selo pequeno>{c.tipo}</Selo></span>
+              <span className="k-lista__titulo">{c.titulo}</span>
+              {c.obra && <span className="k-lista__apoio">{c.obra}</span>}
+            </span>
+            {c.ato && <span className="k-lista__acao">{c.ato}</span>}
+          </li>
+        ))}
+      </ul>
+      <VerTodas total={itens.length} na={NA_TELA} aberto={abertos.aberto("conferir")} aoAlternar={() => abertos.alternar("conferir")} />
+    </section>
+  );
+}
+
+type ItemEspera = { chave: string; titulo: ReactNode; apoio?: ReactNode; extra?: ReactNode; ato?: ReactNode };
+
+function Sublista({ chave, titulo, itens, abertos }: { chave: string; titulo: string; itens: ItemEspera[]; abertos: ReturnType<typeof useAberto> }) {
+  if (itens.length === 0) return null;
+  const vis = abertos.aberto(chave) ? itens : itens.slice(0, NA_SUBLISTA);
+  return (
+    <div className="k-pilha k-pilha--2">
+      <h4 className="k-rotulo k-rotulo--versalete">{titulo} <span className="k-contador">{itens.length}</span></h4>
+      <ul className="k-lista">
+        {vis.map(x => (
+          <li key={x.chave} className="k-lista__item">
+            <span className="k-lista__textos">
+              <span className="k-lista__titulo">{x.titulo}</span>
+              {x.extra}
+              {x.apoio && <span className="k-lista__apoio">{x.apoio}</span>}
+            </span>
+            {x.ato && <span className="k-lista__acao">{x.ato}</span>}
+          </li>
+        ))}
+      </ul>
+      <div><VerTodas total={itens.length} na={NA_SUBLISTA} aberto={abertos.aberto(chave)} aoAlternar={() => abertos.alternar(chave)} /></div>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------------------------------------- vencimentos */
+
+type Fatia = "proximos" | "vencidos" | "depois";
+const FATIAS: Fatia[] = ["proximos", "vencidos", "depois"];
+const naFatia = (v: VencimentoDoPainel, f: Fatia) =>
+  f === "vencidos" ? v.dias < 0 : f === "proximos" ? v.dias >= 0 && v.dias <= PROXIMOS_DIAS : v.dias > PROXIMOS_DIAS && v.dias <= ATE_DIAS;
+
+function prazoDe(dias: number): { texto: string; tom: "ruim" | "alerta" | "neutro" } {
+  if (dias < 0) return { texto: `há ${-dias} ${dias === -1 ? "dia" : "dias"}`, tom: "ruim" };
+  if (dias === 0) return { texto: "Hoje", tom: "ruim" };
+  return { texto: `em ${dias} ${dias === 1 ? "dia" : "dias"}`, tom: dias <= 15 ? "ruim" : dias <= 45 ? "alerta" : "neutro" };
+}
+
+function Vencimentos({ p, opera, ir }: { p: PainelInicio; opera: boolean; ir: Ir }) {
+  const { busca } = useRota();
+  const [todos, setTodos] = useState(false);
+  const fatia: Fatia = FATIAS.includes(busca.aba as Fatia) ? busca.aba as Fatia : "proximos";
+  const v = p.vencimentos;
+  const assunto = v.grupos.some(g => g.id === busca.assunto) ? busca.assunto : "";
+  const contratantes = [...new Set(v.itens.map(i => i.contratante).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const contratante = contratantes.includes(busca.contratante ?? "") ? busca.contratante : "";
+  const passa = (i: VencimentoDoPainel) => (!assunto || i.grupo === assunto) && (!contratante || i.contratante === contratante);
+  const conta = (f: Fatia) => v.itens.filter(i => naFatia(i, f) && passa(i)).length;
+  const linhas = v.itens.filter(i => naFatia(i, fatia) && passa(i))
+    .sort((a, b) => (fatia === "vencidos" ? a.dias - b.dias : a.dias - b.dias));
+  const vis = todos ? linhas : linhas.slice(0, v.na_tela * 2);
+  const filtros = (
+    <div className="k-pilha k-pilha--linha k-pilha--2 in-filtros">
+      <Seletor rotulo="Assunto" prefixo="Assunto:" valor={assunto} espera="Todos" aoMudar={x => trocarBusca({ assunto: String(x) || null })}
+        opcoes={[{ valor: "", texto: "Todos" }, ...v.grupos.map(g => ({ valor: g.id, texto: g.rotulo, contagem: g.quantidade }))]} />
+      {contratantes.length > 1 && (
+        <Seletor rotulo="Contratante" prefixo="Contratante:" valor={contratante ?? ""} espera="Todos" aoMudar={x => trocarBusca({ contratante: String(x) || null })}
+          opcoes={[{ valor: "", texto: "Todos" }, ...contratantes.map(c => ({ valor: c, texto: c }))]} />
+      )}
+    </div>
+  );
+  return (
+    <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="in-vencimentos" id="vencimentos">
+      <CabecaCartao id="in-vencimentos" titulo="Vencimentos" acoes={filtros} linha={
+        <Segmentos rotulo="Vencimentos" quebra atual={fatia} aoEscolher={f => { setTodos(false); trocarBusca({ aba: f === "proximos" ? null : f }); }}
+          opcoes={[
+            { chave: "proximos", rotulo: `Próximos ${PROXIMOS_DIAS} dias`, contagem: conta("proximos") },
+            { chave: "vencidos", rotulo: "Vencidos", contagem: conta("vencidos") },
+            { chave: "depois", rotulo: `${PROXIMOS_DIAS + 1} a ${ATE_DIAS} dias`, contagem: conta("depois") },
+          ]} />
+      } />
+      {linhas.length === 0 ? <Vazio>{fatia === "vencidos" ? "Nenhum vencido." : "Nenhum vencimento no período."}</Vazio> : (
+        <>
+          <div className="k-cartao__rolagem">
+            <table className="k-tabela k-tabela--blocos" aria-labelledby="in-vencimentos">
+              <thead className="k-tabela__cabeca"><tr>
+                <th scope="col">Vencimento</th><th scope="col">Obra ou empresa</th><th scope="col">Data</th><th scope="col">Prazo</th>
+                <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ação</span></th>
+              </tr></thead>
+              <tbody>
+                {vis.map((i, n) => {
+                  const d = destinoDoAviso({ ...i, nivel: "atencao", publico: [], valor_centavos: null, mensagem: "" } as unknown as Aviso);
+                  const prazo = prazoDe(i.dias);
+                  const titulo = i.detalhe ?? i.providencia;
+                  return (
+                    <tr key={`${i.tipo}-${i.data}-${i.contrato_id ?? i.entidade_id}-${n}`} className="k-tabela__linha">
+                      <th scope="row" className="k-tabela__principal">
+                        <span className="k-tabela__titulo">{titulo}</span>
+                        {i.detalhe && <span className="k-tabela__sub">{i.providencia}</span>}
+                      </th>
+                      <td data-rotulo="Obra ou empresa">
+                        <span className="k-texto">{i.obra ?? i.empresa ?? "—"}</span>
+                        {i.contratante && <span className="k-tabela__sub">{i.contratante}</span>}
+                      </td>
+                      <td data-rotulo="Data" className="k-num">{fmtDataPura(i.data)}</td>
+                      <td data-rotulo="Prazo"><Selo pequeno tom={prazo.tom}>{prazo.texto}</Selo></td>
+                      <td className="k-tabela__acao">
+                        {d && (opera
+                          ? <BotaoAto para={d.para} secao={d.secao} busca={d.busca} ir={ir} cheio={false} rotulo={`${ATO_DO_VENCIMENTO[i.grupo]}: ${titulo}, ${i.obra ?? i.empresa ?? ""}`}>{ATO_DO_VENCIMENTO[i.grupo]}</BotaoAto>
+                          : <Link className="k-link" para={d.para} secao={d.secao} busca={d.busca} ir={ir}>Abrir</Link>)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {linhas.length > v.na_tela * 2 && (
+            <div className="k-cartao__pe"><VerTodas total={linhas.length} na={v.na_tela * 2} aberto={todos} aoAlternar={() => setTodos(!todos)} /></div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------------------------------------- a pagina */
+
+export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
+  const opera = usuario.perfil !== "diretoria";
+  const verSiga = pode(usuario, "ver_siga");
+  const painel = useLeitura<PainelInicio>("/api/inicio/painel");
+  const lista = useLeitura<ListaMedicoes>("/api/medicoes/lista");
+  const avisos = useLeitura<{ avisos: AvisoDaInicio[] }>("/api/inicio");
+  const processos = useLeitura<ProcessoAConferir[]>(verSiga && opera ? "/api/siga/a-conferir" : null);
+  const abertos = useAberto();
+
+  const titulo = <h1 className="k-so-leitor">Início</h1>;
+  const p = painel.dados, l = lista.dados;
+  if (!p && !painel.erro) {
+    return <div className="ta-inicio in-pagina k-pilha k-pilha--6">{titulo}<section className="k-cartao"><Carregando rotulo="Carregando o início…" /></section></div>;
   }
 
-  const mes = fmtMesExtenso(p.competencia);
-  const ordem = { para: { tela: "financeiro", aba: "fechamento" } as Rota, busca: { mes: p.competencia } };
-  const resumo = { para: { tela: "medicoes", aba: "mes" } as Rota, busca: { competencia: p.competencia } };
-  const abrirNoResumo = <Link role="menuitem" className="ta-menu__item" para={resumo.para} busca={resumo.busca} ir={ir}>Abrir no Mês das medições</Link>;
-  const abrirNoFechamento = <Link role="menuitem" className="ta-menu__item" para={ordem.para} busca={ordem.busca} ir={ir}>Abrir no Fechamento</Link>;
-  const mais = (itens: React.ReactNode) => <Menu icone="mais" classe="ta-mais" rotulo="Mais opções">{itens}</Menu>;
-  const o = p.obras, e = p.etapas;
+  const todas = l ? l.grupos.flatMap(g => g.linhas) : [];
+  const comLotufo = todas.filter(x => x.com_quem === "lotufo" && x.medicao_id !== null && x.acao !== "enviar_planilha");
+  const comOrgao = todas.filter(x => x.com_quem === "orgao");
+  const comFaturamento = todas.filter(x => x.com_quem === "faturamento" && x.acao === "anexar_nota");
+  const lidos = avisos.dados?.avisos ?? [];
+
+  // A conferir: os processos de Medicoes sem medicao ligada e os avisos de ato da Lotufo sem lugar proprio na pagina
+  const conferir: ItemConferir[] = [
+    ...(processos.dados ?? []).map(x => ({
+      chave: `siga-${x.id}`, tipo: "SIGA",
+      titulo: <>Processo <Link className="k-link" para={{ tela: "siga-processo", id: x.id }} ir={ir}>{x.numero}</Link>
+        {x.medicao_proposta ? <> · medição proposta: {x.medicao_proposta.titulo}{x.obra && ` de ${x.obra}`}</> : " · categoria Medições, sem medição vinculada"}</>,
+      ato: opera ? <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "siga-processo", id: x.id }} ir={ir}>
+        {x.medicao_proposta ? "Vincular à medição" : "Abrir o processo"}</Link> : undefined,
+    })),
+    ...lidos.filter(a => (a.quem_age ?? "lotufo") === "lotufo" && !COM_LUGAR.has(a.tipo) && !SO_DO_SIGA.has(a.tipo)).map((a, n) => {
+      const d = destinoDoAviso(a);
+      return {
+        chave: `aviso-${a.tipo}-${a.contrato_id}-${n}`, tipo: a.obra ? "Obra" : "Aviso", obra: a.obra,
+        titulo: d ? <Link className="k-link" para={d.para} secao={d.secao} busca={d.busca} ir={ir}>{a.mensagem}</Link> : a.mensagem,
+      };
+    }),
+  ];
+
+  // Aguardando o orgao: as medicoes em analise (o SIGA quando o perfil o ve), os pedidos sem resposta e os outros
+  // processos parados no SIGA
+  const emAnalise: ItemEspera[] = comOrgao
+    .sort((a, b) => (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1))
+    .map(x => ({
+      chave: `med-${x.contrato_id}-${x.medicao_id}`,
+      titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,
+      apoio: <>competência {compCurta(x.competencia)}{x.parada?.dias_uteis !== null && x.parada?.dias_uteis !== undefined && <> · enviada há {diasUteis(x.parada.dias_uteis)}</>}</>,
+      extra: verSiga && x.siga && !x.siga.sem_processo ? <SigaBloco siga={x.siga} hoje={l?.hoje ?? ""} ir={ir} /> : undefined,
+      ato: x.acao === "registrar_boletim" && x.medicao_id !== null
+        ? (opera ? <BotaoAto para={{ tela: "medicao", obra: x.contrato_id, id: x.medicao_id }} secao="passo-2" ir={ir} cheio={false}>Registrar boletim</BotaoAto>
+          : <Espera>Próximo: Registrar boletim</Espera>)
+        : undefined,
+    }));
+  const doOrgao = lidos.filter(a => a.quem_age === "orgao");
+  const itemDeAviso = (a: AvisoDaInicio, n: number): ItemEspera => {
+    const d = destinoDoAviso(a);
+    return {
+      chave: `${a.tipo}-${a.contrato_id}-${n}`,
+      titulo: d ? <Link className="k-link" para={d.para} secao={d.secao} busca={d.busca} ir={ir}>{a.mensagem}</Link> : a.mensagem,
+      apoio: a.obra ?? undefined,
+    };
+  };
+  const pedidos = doOrgao.filter(a => !SO_DO_SIGA.has(a.tipo)).map(itemDeAviso);
+  const outrosSiga = verSiga ? doOrgao.filter(a => a.tipo === "siga_parado" && !comOrgao.some(x => x.contrato_id === a.contrato_id)).map(itemDeAviso) : [];
+  const fat: ItemEspera[] = comFaturamento.map(x => ({
+    chave: `fat-${x.contrato_id}-${x.medicao_id}`,
+    titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,
+    apoio: <>competência {compCurta(x.competencia)}{x.parada?.dias_uteis != null && <> · espelho enviado há {diasUteis(x.parada.dias_uteis)}</>}</>,
+    ato: x.medicao_id !== null
+      ? (opera ? <BotaoAto para={{ tela: "medicao", obra: x.contrato_id, id: x.medicao_id }} secao="passo-4" ir={ir} cheio={false}>Anexar PDF da nota</BotaoAto>
+        : <Espera>Próximo: Anexar PDF da nota</Espera>)
+      : undefined,
+  }));
+  const totalOrgao = emAnalise.length + pedidos.length + outrosSiga.length;
+  const nAcoes = comLotufo.length + conferir.length + (l ? l.grupos.flatMap(g => g.linhas).filter(x => x.competencia === l.em_trabalho && (x.medicao_id === null || x.acao === "enviar_planilha")).length : 0);
 
   return (
-    <div className="ta-inicio">
+    <div className="ta-inicio in-pagina k-pilha k-pilha--6">
       {titulo}
-      <div className="ta-esq">
-        <div className="ta-metricas">
-          <CartaoDeValor rotulo={`Medido em ${mes}`} icone="medido" valor={p.medido.valor_centavos} porta={ordem}
-            selo={<SeloDeVariacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} atualMes={p.competencia} />} />
-          <CartaoDeValor rotulo={`Protocolado de ${mes}`} icone="enviado" valor={p.protocolado.valor_centavos} porta={resumo}
-            selo={<SeloDeVariacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} atualMes={p.competencia} complemento=" na mesma altura" />} />
-        </div>
-        <CartaoDoMenu titulo="Medido por contratante" id="ta-t-barras" menu={mais(abrirNoFechamento)}>
-          {p.por_contratante.length === 0 ? <p className="ta-vazio">Nenhum valor medido.</p>
-            : <GraficoBarras titulo={`Medido por contratante em ${mes}`}
-              barras={p.por_contratante.map(c => ({ rotulo: c.contratante, centavos: c.valor_centavos, porMil: c.participacao_por_mil }))} />}
-        </CartaoDoMenu>
+      {painel.erro && !p
+        ? <Falha titulo="Não foi possível ler os números." aoTentar={painel.tentar}>{painel.erro}</Falha>
+        : p && <NumerosDoMes p={p} ir={ir} />}
+      <div className="k-grade k-grade--7-5">
+        <section className="k-grade__principal k-pilha k-pilha--6" aria-labelledby="in-nossa">
+          <h2 className="k-titulo-cartao" id="in-nossa">Ações pendentes {l && <span className="k-contador">{nAcoes}</span>}</h2>
+          {lista.erro && !l ? <Falha titulo="Não foi possível ler as medições." aoTentar={lista.tentar}>{lista.erro}</Falha>
+            : !l ? <section className="k-cartao"><Carregando rotulo="Carregando as medições…" /></section>
+            : <>
+                <Medicoes linhas={comLotufo} hoje={l.hoje} opera={opera} ir={ir} abertos={abertos} />
+                <Planilhas lista={l} opera={opera} ir={ir} abertos={abertos} />
+              </>}
+          {avisos.erro && <Falha titulo="Não foi possível ler os avisos." aoTentar={avisos.tentar}>{avisos.erro}</Falha>}
+          <AConferir itens={conferir} abertos={abertos} />
+        </section>
+        <section className="k-grade__lado k-pilha k-pilha--6" aria-labelledby="in-esperando">
+          <h2 className="k-titulo-cartao" id="in-esperando">Aguardando terceiros {l && <span className="k-contador">{totalOrgao + fat.length}</span>}</h2>
+          {l && totalOrgao + fat.length === 0 && <section className="k-cartao"><Vazio>Nenhum item aguardando o órgão ou o faturamento.</Vazio></section>}
+          {totalOrgao > 0 && (
+            <section className="k-cartao" aria-labelledby="in-orgao">
+              <CabecaCartao id="in-orgao" titulo="Do órgão" contagem={totalOrgao} />
+              <div className="k-pilha k-pilha--6">
+                <Sublista chave="analise" titulo="Em análise no órgão" itens={emAnalise} abertos={abertos} />
+                <Sublista chave="pedidos" titulo="Pedidos sem resposta" itens={pedidos} abertos={abertos} />
+                <Sublista chave="outros" titulo="Outros processos sem movimentação" itens={outrosSiga} abertos={abertos} />
+              </div>
+            </section>
+          )}
+          {fat.length > 0 && (
+            <section className="k-cartao" aria-labelledby="in-faturamento">
+              <CabecaCartao id="in-faturamento" titulo="Do faturamento" contagem={fat.length}
+                apoio={`Espelhos enviados há ${l?.limites.dias_anexar_nota ?? 7} dias úteis ou mais, sem nota.`} />
+              <Sublista chave="faturamento" titulo="Espelhos sem nota" itens={fat} abertos={abertos} />
+            </section>
+          )}
+        </section>
       </div>
-
-      <section className="ta-alvo" aria-labelledby="ta-t-arco">
-        <div className="ta-alvo__cima">
-          <div className="ta-cab ta-cab--topo">
-            <div><h2 id="ta-t-arco">Medições protocoladas</h2><p className="ta-sub">Obras ativas com a medição de {mes} protocolada</p></div>
-            {mais(abrirNoResumo)}
-          </div>
-          {o.percentual_por_mil === null ? <p className="ta-vazio">Nenhuma obra ativa.</p> : (
-            <div className="ta-arco">
-              <GraficoArco porMil={o.percentual_por_mil} protocoladas={o.protocoladas} ativas={o.ativas} />
-              <span className="ta-arco__selo">{o.protocoladas.toLocaleString("pt-BR")} de {o.ativas.toLocaleString("pt-BR")} obras</span>
-            </div>)}
-        </div>
-        <dl className="ta-tres">
-          <div><dt>Em análise</dt><dd>{milhoes(e.em_analise_centavos, { rs: true })}</dd></div>
-          <span className="ta-tres__fio" />
-          <div><dt>Aguardando nota</dt><dd>{milhoes(e.boletim_centavos, { rs: true })}</dd></div>
-          <span className="ta-tres__fio" />
-          <div><dt>Protocolado</dt><dd>{milhoes(e.protocolado_centavos, { rs: true })}</dd></div>
-        </dl>
-      </section>
-
-      <Linhas meses={p.meses} />
-      <Vencimentos dados={p.vencimentos} ir={ir} />
+      {p && <Vencimentos p={p} opera={opera} ir={ir} />}
     </div>
   );
 }

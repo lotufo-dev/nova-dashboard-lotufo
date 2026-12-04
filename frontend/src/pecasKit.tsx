@@ -348,9 +348,9 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
 /** O cartao de numero (.k-numero): rotulo, valor e apoio. `carregando` desenha o esqueleto no lugar do valor. Dentro de
  *  uma fileira (<Numeros>) e' celula, sem .k-cartao. `aoClicar` faz a porta que filtra (.k-numero--porta, botao com
  *  aria-pressed); `para` faz a porta que leva a outra tela (link). */
-export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true, carregando, aoClicar, ligado, para, ir }: {
+export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true, carregando, aoClicar, ligado, para, busca, ir }: {
   rotulo: ReactNode; valor: ReactNode; apoio?: ReactNode; tom?: "bom" | "ruim" | "alerta"; tomApoio?: "bom" | "ruim" | "alerta";
-  solto?: boolean; carregando?: boolean; aoClicar?: () => void; ligado?: boolean; para?: Rota; ir?: Ir;
+  solto?: boolean; carregando?: boolean; aoClicar?: () => void; ligado?: boolean; para?: Rota; busca?: Record<string, string>; ir?: Ir;
 }) {
   const miolo = (
     <>
@@ -364,7 +364,7 @@ export function CartaoNumero({ rotulo, valor, apoio, tom, tomApoio, solto = true
   const classes = cx(solto && "k-cartao", "k-numero", (aoClicar || para) && "k-numero--porta");
   const estado = carregando ? "carregando" : undefined;
   if (para) {
-    return <Link className={classes} para={para} ir={ir} aria-busy={carregando || undefined} data-estado={estado}>{miolo}</Link>;
+    return <Link className={classes} para={para} busca={busca} ir={ir} aria-busy={carregando || undefined} data-estado={estado}>{miolo}</Link>;
   }
   if (aoClicar) {
     return <button type="button" className={classes} aria-pressed={ligado ?? false} aria-busy={carregando || undefined} data-estado={estado} onClick={aoClicar}>{miolo}</button>;

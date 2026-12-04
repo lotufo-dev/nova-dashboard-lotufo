@@ -163,22 +163,24 @@ const comSiga = corpo => [{ caminho: /^\/api\/siga$/, corpo }];
 
 export const TELAS = [
   // ---- Inicio
-  { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".ta-inicio .ta-grafico--area" },
+  // a Inicio no kit (prototipo aprovado de 03/12/2026, docs/adr/0031): os numeros, Acoes pendentes, Aguardando terceiros e
+  // os Vencimentos em tres abas. `comLista`: a Fila de Medicoes do prototipo, com linhas de cada um (a Lotufo, o orgao, o
+  // faturamento) e as nao iniciadas do mes
+  { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".in-pagina #in-vencimentos", simular: comLista },
   { rota: "inicio", id: "inicio-erro", caminho: "/inicio", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/inicio\/painel$/) },
-  // a Inicio na identidade TA (docs/adr/0019), com respostas inteiras no formato do contrato (ver simulados.mjs): os dois
-  // selos de variacao (o medido sobe, o protocolado cai), nada medido, seis vencimentos nos tres tons com um vencido, e
-  // sete contratantes (cinco barras e "Outros")
-  { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".ta-metrica__linha .ta-selo--ruim",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ prototipo: true }) }] },
-  { rota: "inicio", id: "inicio-vazio", caminho: "/inicio", perfis: ["diretoria"], espera: ".ta-cartao .ta-vazio",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vazio: true }) }] },
-  // oito linhas, seis na tela: "Ver todos" abre as outras duas na propria tabela
-  { rota: "inicio", id: "inicio-vencimentos", caminho: "/inicio", perfis: TODOS, antes: ".ta-venc tbody tr:nth-child(6)",
-    espera: ".ta-venc tbody tr:nth-child(8)", passos: [{ clicar: ".ta-botoes > button.ta-btn-contorno[aria-expanded=false]" }],
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vencimentosMais: 2 }) }] },
-  { rota: "inicio", id: "inicio-outros", caminho: "/inicio", perfis: TODOS, espera: ".ta-grafico--barras svg",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ barras: 7 }) }] },
+  // os selos de variacao (o medido sobe, o protocolado cai) com respostas inteiras no formato do contrato (simulados.mjs)
+  { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".k-numeros .k-variacao__selo.k-selo--ruim",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ prototipo: true }) }, ...comLista] },
+  // nada medido, nenhuma medicao aberta e nenhum vencimento: cada bloco diz que nao ha' nada
+  { rota: "inicio", id: "inicio-vazio", caminho: "/inicio", perfis: ["diretoria"], espera: ".in-pagina .k-vazio",
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vazio: true }) },
+      { caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo({ vazia: true }) }] },
+  // a aba Vencidos: o clique troca a tabela e o endereco guarda a aba
+  { rota: "inicio", id: "inicio-vencimentos", caminho: "/inicio", perfis: TODOS, antes: "#in-vencimentos",
+    espera: '[role=group][aria-label="Vencimentos"] button:nth-child(2)[aria-pressed=true]',
+    passos: [{ clicar: '[role=group][aria-label="Vencimentos"] button:nth-child(2)' }],
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vencimentosMais: 2 }) }, ...comLista] },
   // a ultima rede: uma resposta que a tela nao sabe desenhar derruba o desenho e aparece "A tela parou de responder"
   { rota: "inicio", id: "tela-parou", caminho: "/inicio", perfis: TODOS, espera: ".falha", parou: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: RESPOSTA_QUE_QUEBRA }] },

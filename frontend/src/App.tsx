@@ -234,7 +234,7 @@ export default function App() {
     || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || rota.tela === "documentos"
     || rota.tela === "conta" || siga) {
     return moldura(
-      rota.tela === "inicio" ? <Inicio ir={ir} />
+      rota.tela === "inicio" ? <Inicio ir={ir} usuario={usuario} />
         : rota.tela === "conta" ? <MinhaConta usuario={usuario} origem={origem} ir={ir} />
         : rota.tela === "obras" ? <ObrasLista busca={busca} siga={pode(usuario, "ver_siga")} ir={ir} />
         // a pagina da obra no kit (prototipo aprovado de 03/12/2026); `key` no id: trocar de obra REMONTA a pagina, para

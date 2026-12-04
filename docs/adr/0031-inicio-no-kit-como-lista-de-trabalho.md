@@ -1,0 +1,39 @@
+# Início no kit como lista de trabalho, montada das leituras das outras telas
+
+Em 03/12/2026 o dono aprovou o protótipo da Início no kit (`prototipos/inicio/final-kit`, treze decisões em
+`DECISOES-DO-DONO.md`). A Início da identidade TA (`docs/adr/0019`) era um painel de gráficos: medido e protocolado,
+o medido por contratante, o arco das obras protocoladas, 12 meses e os vencimentos. O protótipo a troca por uma lista
+de trabalho: três números no alto, "Ações pendentes", "Aguardando terceiros" e "Vencimentos".
+
+Decidimos cinco coisas.
+
+1. **A página lê as rotas das telas de origem, sem rota própria nova.** Os números e os vencimentos continuam de
+   `GET /api/inicio/painel`; as medições (com a Lotufo, com o órgão, com o faturamento e as não iniciadas do mês) de
+   `GET /api/medicoes/lista`, a Fila de Medições; os avisos de `GET /api/inicio`, com `quem_age`; os processos do SIGA
+   sem medição de `GET /api/siga/a-conferir`, só para quem tem `ver_siga` e opera. Cada número fica com uma definição
+   só (`.claude/rules/paineis.md`), e a falha de uma leitura mostra a falha no bloco dela sem derrubar os outros.
+2. **Nenhuma conta de dinheiro mudou.** O Medido abre o Fechamento do mês; o Protocolado e as obras protocoladas
+   abrem o Mês das medições, onde aparece o mesmo número (`resumo_medicoes._protocolado_ate`, na mesma altura). A
+   troca do Protocolado para `fechamento.protocolado_das_competencias` mexe no número e na referência da variação e
+   fica para uma mudança própria, com a segunda revisão (`docs/backlog.md`).
+3. **Cada ato leva à página onde ele se faz, já no passo.** As janelas do protótipo dentro da Início (registrar envio
+   externo com Desfazer, anexar o PDF da nota, emitir certidão, registrar a resposta do pedido de prorrogação) não
+   foram feitas aqui: o botão abre a medição no passo, a obra ou Documentos, onde o mesmo ato já existe. A diretoria lê
+   "Próximo: <ato>" no lugar do botão, como na Fila de Medições.
+4. **As partes saem das regras que já existem.** "Medições" é a linha da Fila com a Lotufo que já começou e não está
+   no passo da planilha. "Planilhas e cartas" são as linhas da competência em trabalho não iniciadas ou no passo da
+   planilha, com "X de Y obras enviaram" sobre as obras ativas (decisão 2). "Do faturamento" é a linha com o ato
+   `anexar_nota`, que a Fila acende depois de 7 dias úteis sem nota (decisão 5). "Pedidos sem resposta" e "Outros
+   processos sem movimentação" são os avisos com `quem_age = orgao` (decisão 8). "A conferir" junta os processos sem
+   medição e os avisos da Lotufo que não têm lugar próprio na página.
+5. **Os Vencimentos ganham três abas** (Próximos 30 dias, Vencidos, 31 a 90 dias) e os filtros Assunto e
+   Contratante, guardados no endereço (`?aba=`, `?assunto=`, `?contratante=`). O botão de cada linha diz o ato do
+   grupo (Solicitar prorrogação, Enviar pleito, Anexar, Anexar apólice) e vai ao destino do aviso.
+
+## Consequências
+
+- A folha `ta-inicio.css` saiu. Os gráficos da Início (`GraficosTa.tsx`) perdem o único leitor e saem na limpeza
+  final. O painel ainda manda `por_contratante`, `etapas` e `meses`, que a tela não lê; saem quando nenhuma outra tela os
+  pedir.
+- A Início abre quatro pedidos em vez de um. Cada um já existia e é lido pela tela de origem.
+- As janelas do protótipo que não foram feitas ficam registradas no `docs/backlog.md`.
