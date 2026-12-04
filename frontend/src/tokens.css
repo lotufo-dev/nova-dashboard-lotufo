@@ -587,7 +587,6 @@ td, th { font-variant-numeric: tabular-nums; }
   display: flex; flex-direction: column; gap: 8px;
   pointer-events: none;
 }
-.casca:has(.faixa-instalacao) .aviso-respostas { bottom: 76px; }
 .aviso-resposta {
   pointer-events: auto;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 8px; align-items: start;
@@ -770,9 +769,8 @@ td, th { font-variant-numeric: tabular-nums; }
   .caminho__trecho + .caminho__trecho--titulo::before { content: "\A"; white-space: pre; }
   /* no celular fica o avatar; o nome esta' no rotulo acessivel do botao */
   .conta__nome { display: none; }
-  /* aviso de resposta do orgao (#654): mais perto da borda, e acima da faixa da instalacao, que aqui quebra em linhas */
+  /* aviso de resposta do orgao (#654): mais perto da borda */
   .aviso-respostas { right: 8px; bottom: 8px; width: min(360px, calc(100vw - var(--largura-menu-recolhido) - 16px)); }
-  .casca:has(.faixa-instalacao) .aviso-respostas { bottom: 96px; }
 }
 
 /* -------------------------------------------------------------- area central */
