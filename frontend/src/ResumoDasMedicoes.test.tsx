@@ -19,14 +19,14 @@ const linha = (x: Partial<Linha> & Pick<Linha, "contrato_id" | "obra" | "medicao
 });
 type Parada = NonNullable<Linha["parada"]>;
 const parada = (desde: string | null, dias_uteis: number | null, situacao: Parada["situacao"], extra: Partial<Parada> = {}): Parada => ({
-  desde, dias_uteis, hoje: false, situacao, prazo_orgao_dias: null, esperada: null, alem_do_prazo: false, revisao: null, ...extra });
+  desde, dias_uteis, hoje: false, situacao, revisao: null, ...extra });
 const FUTURAS = [e("boletim", "futuro"), e("nota", "futuro"), e("protocolado", "futuro"), e("recebido", "futuro")];
 
 // protocolada ha' 4 dias uteis, dentro do prazo do orgao, com o aprovado 1,9% abaixo do pedido (acima do limite de
 // 0,5%: critico)
 const PROPRIA = linha({
   contrato_id: 7, obra: "Obra Própria", medicao_id: 71, titulo: "12ª Medição + Reajuste", medicao_ids: [71, 72], etapa: "protocolado",
-  valor_centavos: 10_100_001, parada: parada("2026-11-10", 4, "andamento", { prazo_orgao_dias: 30, esperada: "2026-12-10" }),
+  valor_centavos: 10_100_001, parada: parada("2026-11-10", 4, "andamento"),
   pedido_do_aprovado_centavos: 10_300_000, abaixo_do_pedido_centavos: 199_999, acima_do_pedido_centavos: 0,
   etapas: [e("em_analise", "feito", "2026-11-03"), e("boletim", "feito"), e("nota", "feito", "2026-11-09"),
     e("protocolado", "atual", "2026-11-10"), e("recebido", "futuro")],
@@ -125,7 +125,7 @@ describe("Resumo das medições em quadro por etapa (#749, #805)", () => {
     expect(screen.getByText(/Medido das medições de cada etapa, na cota da Lotufo\. Último lançamento em 14\/11\/2026 às 14:40; recebimentos lidos do RM em 16\/11\/2026 às 07:00\./)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Voltar à competência em trabalho/ })).toBeNull();
     expect(screen.getByRole("link", { name: /Exportar CSV/ }).getAttribute("href")).toBe("/api/resumo-medicoes.csv?mes=2026-10");
-    expect(screen.getByRole("link", { name: "Mês a mês no Fechamento" }).getAttribute("href")).toBe("/fechamento");
+    expect(screen.getByRole("link", { name: "Mês a mês no Fechamento" }).getAttribute("href")).toBe("/financeiro/fechamento");
     // as abas: o mes em trabalho, os meses anteriores, com a quantidade em aberto, e os ultimos 12 meses (a matriz que
     // veio da Inicio em 19/11/2026)
     const abas = within(screen.getByRole("navigation", { name: "Resumo das medições" })).getAllByRole("link");
@@ -243,7 +243,8 @@ describe("Resumo das medições em quadro por etapa (#749, #805)", () => {
     expect(texto(propria.querySelector(".rdm-cartao__valor"))).toBe("R$ 101.000,01");
     // o tempo parado e' o da fila de trabalho: a situacao que o servidor leu, o prazo do orgao e a data do evento
     expect(propria.querySelector(".selo")?.className).toBe("selo selo--andamento");
-    expect(texto(propria.querySelector(".rdm-cartao__tempo"))).toBe("há 4 dias úteisprazo do órgão: 10/12desde 10/11/26");
+    // sem prazo do orgao nem data esperada (decisao do dono de 03/12/2026)
+    expect(texto(propria.querySelector(".rdm-cartao__tempo"))).toBe("há 4 dias úteisdesde 10/11/26");
     // aprovado 1,9% abaixo do pedido: acima do limite de 0,5% que o servidor manda, critico
     expect(propria.querySelector(".diferenca")?.className).toBe("diferenca diferenca--ruim");
     expect(texto(propria.querySelector(".diferenca .sr-only"))).toBe("R$ 1.999,99 abaixo do pedido, 1,9%");
@@ -274,11 +275,11 @@ describe("Resumo das medições em quadro por etapa (#749, #805)", () => {
     vi.setSystemTime(new Date("2026-11-18T15:00:00Z"));
     const revisao = { primeiro_protocolo_em: "2026-09-30", reapresentacoes: 1, ultimo_envio_em: "2026-11-14" };
     const l = linha({ contrato_id: 7, obra: "Obra Própria", medicao_id: 71, titulo: "12ª Medição", etapa: "protocolado", etapas: [],
-      parada: parada("2026-09-30", 34, "critico", { prazo_orgao_dias: 45, esperada: "2026-11-14", alem_do_prazo: true, revisao }) });
+      parada: parada("2026-09-30", 34, "andamento", { revisao }) });
     const { container } = render(<ul><CartaoDaMedicao l={l} limitePorMil={5} ir={vi.fn()} /></ul>);
     const tempo = container.querySelector(".rdm-cartao__tempo");
     expect([...(tempo?.querySelectorAll(".tempo-parado__selos > .selo") ?? [])].map(s => s.className)).toEqual(
-      ["selo selo--critico", "selo selo--revisao"]);
+      ["selo selo--andamento", "selo selo--revisao"]);
     expect(texto(tempo?.querySelector(".tempo-parado__revisao") ?? null)).toBe("1º protocolo 30/09 · último envio 14/11");
     expect(tempo?.querySelector(".rdm-cartao__desde")).toBeNull();
     vi.useRealTimers();

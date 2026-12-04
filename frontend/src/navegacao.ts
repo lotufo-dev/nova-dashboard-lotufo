@@ -1,5 +1,5 @@
 import { pode } from "./permissoes";
-import type { AbaContratante, AbaDocumentos, AbaFechamento, Busca, PaginaDocumentos, Rota, VistaFavoritas, VistaTodas } from "./rota";
+import type { AbaContratante, AbaDocumentos, Busca, PaginaDocumentos, Rota, VistaFavoritas, VistaTodas } from "./rota";
 
 // Menu, entrada e caminho por perfil. Funcoes puras: a moldura (Moldura.tsx, Caminho.tsx) so' desenha o que sai daqui.
 //
@@ -16,13 +16,13 @@ import type { AbaContratante, AbaDocumentos, AbaFechamento, Busca, PaginaDocumen
 export type Perfil = "engenharia" | "diretoria" | "admin";
 
 /** As paginas do menu. */
-export type ItemMenu = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "fechamento" | "a-receber" | "avisos" | "siga"
+export type ItemMenu = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "financeiro" | "avisos" | "siga"
   | "licitacoes" | "licitacoes-favoritas" | "licitacoes-todas" | "licitacoes-resultados" | "licitacoes-fontes" | "certidoes" | "regularidade" | "garantias" | "ancoras-docusign" | "admin" | "conta";
 export type IdArea = "painel" | "medicoes" | "obras" | "financeiro" | "prazos" | "orgaos" | "licitacoes" | "documentos" | "sistema";
 
 export const ROTULO: Record<ItemMenu, string> = {
-  inicio: "Início", medicoes: "Medições", "resumo-medicoes": "Resumo das medições", obras: "Obras", fechamento: "Fechamento",
-  "a-receber": "Em aberto", avisos: "Avisos", siga: "SIGA", licitacoes: "Triagem", "licitacoes-favoritas": "Favoritas",
+  inicio: "Início", medicoes: "Medições", "resumo-medicoes": "Resumo das medições", obras: "Obras", financeiro: "Financeiro",
+  avisos: "Avisos", siga: "SIGA", licitacoes: "Triagem", "licitacoes-favoritas": "Favoritas",
   "licitacoes-todas": "Todas", "licitacoes-resultados": "Resultados", "licitacoes-fontes": "Fontes",
   certidoes: "Certidões", regularidade: "Regularidade mensal",
   garantias: "Garantias", "ancoras-docusign": "Âncoras DocuSign", admin: "Administração", conta: "Minha conta",
@@ -35,7 +35,8 @@ export const AREAS: readonly Area[] = [
   { id: "painel", rotulo: "Painel", paginas: ["inicio"] },
   { id: "medicoes", rotulo: "Medições", paginas: ["medicoes", "resumo-medicoes"] },
   { id: "obras", rotulo: "Obras", paginas: ["obras"] },
-  { id: "financeiro", rotulo: "Financeiro", paginas: ["fechamento", "a-receber"] },
+  // o Financeiro (docs/adr/0023): uma pagina so', com as abas Em aberto e Fechamento dentro dela
+  { id: "financeiro", rotulo: "Financeiro", paginas: ["financeiro"] },
   { id: "prazos", rotulo: "Prazos e avisos", paginas: ["avisos"] },
   // a area do SIGA no caminho e' "Operação", o grupo do menu da moldura (04/12/2026, telas aprovadas: "Operação › SIGA")
   { id: "orgaos", rotulo: "Operação", paginas: ["siga"] },
@@ -56,19 +57,19 @@ export const AREAS: readonly Area[] = [
 // As Licitacoes (#908) tambem: a area e as duas paginas dela (Triagem e Favoritas) sao de quem tem `ver_licitacoes`.
 // Por decisao do dono de 24/11/2026 (#906), o servidor a da' so' ao administrador; a diretoria e a engenharia nao tem
 // a area.
-type Recorte = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "avisos" | "siga" | "licitacoes" | "documentos" | "fechamento"
+type Recorte = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "avisos" | "siga" | "licitacoes" | "documentos" | "financeiro"
   | "ancoras-docusign" | "admin";
 const DO_PERFIL: Record<Perfil, readonly Recorte[]> = {
-  engenharia: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "fechamento", "ancoras-docusign"],
-  diretoria: ["inicio", "resumo-medicoes", "avisos", "documentos", "obras", "fechamento"],
-  admin: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "fechamento", "ancoras-docusign", "admin"],
+  engenharia: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign"],
+  diretoria: ["inicio", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro"],
+  admin: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign", "admin"],
 };
 // De que recorte cada pagina depende. As paginas que nasceram com as areas herdam o de uma tela que o perfil ja' via:
-// Em aberto (ate' 19/11/2026, "A receber") e' de quem ve o Fechamento (o em aberto nota a nota morava no fim dele); Certidoes, Regularidade mensal e
+// o Financeiro (as abas Em aberto e Fechamento) e' de todos os perfis, como o Fechamento desde a #748; Certidoes, Regularidade mensal e
 // Garantias eram as tres abas de Documentos; a Minha conta sempre foi de todos (pelo avatar do topo).
 const RECORTE_DA_PAGINA: Record<ItemMenu, Recorte | null> = {
-  inicio: "inicio", medicoes: "medicoes", "resumo-medicoes": "resumo-medicoes", obras: "obras", fechamento: "fechamento",
-  "a-receber": "fechamento", avisos: "avisos", siga: "siga", licitacoes: "licitacoes", "licitacoes-favoritas": "licitacoes",
+  inicio: "inicio", medicoes: "medicoes", "resumo-medicoes": "resumo-medicoes", obras: "obras", financeiro: "financeiro",
+  avisos: "avisos", siga: "siga", licitacoes: "licitacoes", "licitacoes-favoritas": "licitacoes",
   "licitacoes-todas": "licitacoes", "licitacoes-resultados": "licitacoes", "licitacoes-fontes": "licitacoes",
   certidoes: "documentos", regularidade: "documentos",
   garantias: "documentos", "ancoras-docusign": "ancoras-docusign", admin: "admin", conta: null,
@@ -188,26 +189,22 @@ const ABAS_DO_CONTRATANTE: Record<Exclude<AbaContratante, "obras">, string> = {
 const ABAS_DA_ADMINISTRACAO: Record<string, string> = {
   reconciliacao: "Reconciliação", usuarios: "Usuários", auditoria: "Auditoria", pendencias: "Pendências de cadastro",
 };
-// A aba de comparacao do Fechamento se chama pelos anos que o servidor manda ("2026 × 2025"): a pagina publica o nome
-// (`NomesDoCaminho.vista`) quando o dado chega; ate' la', e se a leitura falhar, o caminho diz "Comparação".
-const VISTAS_DO_FECHAMENTO: Record<Exclude<AbaFechamento, "meses">, string> = { comparacao: "Comparação", contratantes: "Por contratante" };
 // As vistas das Favoritas das Licitacoes (fatia 2 da #906); a lista e' a padrao
 export const VISTAS_DAS_FAVORITAS: Record<VistaFavoritas, string> = { lista: "Lista", quadro: "Quadro", calendario: "Calendário" };
 // As vistas de Todas (fatia 3 da #906); as novas sao a padrao
 export const VISTAS_DE_TODAS: Record<VistaTodas, string> = { novas: "Todas", "grande-vulto": "Grande vulto" };
 
 /** O nome da vista da rota, quando ela nao e' a padrao: e' o ultimo trecho do caminho e entra no titulo da aba do
- *  navegador ("Obras · QDOP"). `nomes.vista`: o nome que a pagina publicou, para a vista que se chama pelo dado. */
-export function vistaDe(r: Rota, nomes: NomesDoCaminho = {}): string | undefined {
+ *  navegador ("Obras · QDOP"). `_nomes.vista`: o nome que a pagina publica, para a vista que se chama pelo dado (hoje
+ *  nenhuma: a comparacao do Fechamento, que se chamava pelos anos, virou a vista "Comparar" do Financeiro). */
+export function vistaDe(r: Rota, _nomes: NomesDoCaminho = {}): string | undefined {
   switch (r.tela) {
     case "medicoes": return r.aba ? VISTAS_DE_MEDICOES[r.aba] : undefined;
     case "obras": return r.aba ? VISTAS_DE_OBRAS[r.aba] : undefined;
     case "obra": return ABAS_DA_OBRA[r.aba];
     case "contratante": return r.aba && r.aba !== "obras" ? ABAS_DO_CONTRATANTE[r.aba] : undefined;
     case "admin": return r.aba ? ABAS_DA_ADMINISTRACAO[r.aba] : undefined;
-    case "fechamento":
-      if (r.aba === "comparacao") return nomes.vista || VISTAS_DO_FECHAMENTO.comparacao;
-      return r.aba === "contratantes" ? VISTAS_DO_FECHAMENTO.contratantes : undefined;
+    case "financeiro": return r.aba === "fechamento" ? "Fechamento" : undefined;
     case "licitacoes-favoritas": return r.vista && r.vista !== "lista" ? VISTAS_DAS_FAVORITAS[r.vista] : undefined;
     case "licitacoes-todas": return r.vista === "grande-vulto" ? VISTAS_DE_TODAS["grande-vulto"] : undefined;
     default: return undefined;

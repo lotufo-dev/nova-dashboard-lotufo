@@ -37,6 +37,10 @@ const DESENHOS = {
   mais: <path d="M12 11a1 1 0 100 2 1 1 0 000-2z M19 11a1 1 0 100 2 1 1 0 000-2z M5 11a1 1 0 100 2 1 1 0 000-2z" />,
   lapis: <path d="M4 20h4L19 9l-4-4L4 16z M14 6l4 4" />,
   repetir: <path d="M4 12a8 8 0 0113.7-5.6L20 9 M20 4v5h-5 M20 12a8 8 0 01-13.7 5.6L4 15 M4 20v-5h5" />,
+  // o Financeiro (04/12/2026): a seta da variacao (sobe, desce) e a flecha do "Ver as notas"
+  sobe: <path d="M12 19V5M6 11l6-6 6 6" />,
+  desce: <path d="M12 5v14M6 13l6 6 6-6" />,
+  "flecha-direita": <path d="M5 12h14M13 6l6 6-6 6" />,
   // SIGA e Processo (04/12/2026): os tracos dos prototipos aprovados; os cinco tipos de movimentacao na linha do tempo
   relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5V12l3 2" /></>,
   funil: <path d="M4 6.5h16M7 12h10M10 17.5h4" />,

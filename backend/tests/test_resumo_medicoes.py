@@ -748,11 +748,11 @@ def _prazo_da_sinfra(c, ids):
 
 def test_parada_e_a_da_fila_de_trabalho_medicao_a_medicao(conn, cenario):
     """#805: o tempo parado do cartao e' o `parada` da fila de trabalho da tela Medicoes (`fila_medicoes`), a mesma
-    leitura: os dias uteis do evento da situacao, os limites do SIGA e, no Pagamento, o prazo do orgao. A mesma
-    medicao nao sai critica numa tela e em andamento na outra."""
+    leitura: os dias uteis do evento da situacao, os limites do SIGA e, no Pagamento, nunca critico (03/12/2026). A
+    mesma medicao nao sai critica numa tela e em andamento na outra."""
     c, ids = conn, cenario
     _prazo_da_sinfra(c, ids)
-    # protocolada em 01/10: a data esperada (31/10) ja' passou
+    # protocolada em 01/10: muitos dias, e mesmo assim sem alerta
     _medicao(c, ids["parada"], 9, "protocolada", 30_000, nota_emitida_em="2026-09-28", protocolo=("2026-10-01",))
     c.commit()
     r = resumo_medicoes.resumo(conn, HOJE, mes=MES)
@@ -761,30 +761,28 @@ def test_parada_e_a_da_fila_de_trabalho_medicao_a_medicao(conn, cenario):
                for i in x["medicao_ids"]}
     assert len(linhas) == 5 and all(x["parada"] == da_fila[x["medicao_id"]] for x in linhas)
     # #914: no Pagamento conta do PRIMEIRO protocolo (10/11, terca; hoje e' segunda, 16/11: 4 dias uteis), o mesmo da
-    # data da etapa e da data esperada (10/11 + 30 dias); a nota reapresentada em 13/11 leva a revisao
+    # data da etapa; a nota reapresentada em 13/11 leva a revisao
     p = _linha(r, "Obra Própria")
     assert p["parada"] == {"desde": "2026-11-10", "dias_uteis": 4, "hoje": False, "situacao": "andamento",
-                           "prazo_orgao_dias": 30, "esperada": "2026-12-10", "alem_do_prazo": False,
                            "revisao": {"primeiro_protocolo_em": "2026-11-10", "reapresentacoes": 1,
                                        "ultimo_envio_em": "2026-11-13"}}
     assert _etapas(p)[3] == ("protocolado", "atual", "2026-11-10")
     assert (p["recebida_em"], p["dias_da_nota_ao_recebimento"]) == (None, None)
-    # alem do prazo do orgao: critico, com a data esperada
+    # no Pagamento ha' 32 dias uteis: em andamento, a espera e' do orgao
     a = _linha(r, "Obra Parada")["parada"]
-    assert (a["desde"], a["situacao"], a["esperada"], a["alem_do_prazo"]) == ("2026-10-01", "critico", "2026-10-31", True)
+    assert (a["desde"], a["situacao"]) == ("2026-10-01", "andamento")
     # em analise desde 05/11: 7 dias uteis, pelos limites do SIGA (5 ou mais, vence em breve), sem prazo do orgao
     k = _linha(r, "Obra Consórcio")["parada"]
-    assert (k["desde"], k["dias_uteis"], k["situacao"], k["prazo_orgao_dias"]) == ("2026-11-05", 7, "breve", None)
-    # a nota emitida da obra sem o passo "Envio da nota" espera o pagamento: 5 dias uteis nao sao alerta, e sem
-    # protocolo nao ha' data esperada
+    assert (k["desde"], k["dias_uteis"], k["situacao"]) == ("2026-11-05", 7, "breve")
+    # a nota emitida da obra sem o passo "Envio da nota" espera o pagamento: 5 dias uteis nao sao alerta
     s = _linha(r, "Obra Sem Envio")["parada"]
-    assert (s["desde"], s["dias_uteis"], s["situacao"], s["esperada"]) == ("2026-11-08", 5, "andamento", None)
+    assert (s["desde"], s["dias_uteis"], s["situacao"]) == ("2026-11-08", 5, "andamento")
     # sem a data do evento, nada e' contado da competencia
     comp = _linha(r, "Obra da Companhia")["parada"]
     assert (comp["desde"], comp["dias_uteis"], comp["situacao"]) == (None, None, None)
-    # os meses anteriores levam a mesma leitura: a 5ª da Obra Parada, protocolada em 20/10, espera ate' 19/11
+    # os meses anteriores levam a mesma leitura: a 5ª da Obra Parada, protocolada em 20/10
     [x5] = [x for g in r["anteriores"] for x in g["linhas"] if x["medicao_id"] == ids["x5"]]
-    assert (x5["parada"]["situacao"], x5["parada"]["esperada"]) == ("andamento", "2026-11-19")
+    assert (x5["parada"]["situacao"], x5["parada"]["desde"]) == ("andamento", "2026-10-20")
 
 
 def test_recebida_nao_esta_parada_leva_a_data_e_os_dias_da_nota_ao_recebimento(conn, cenario):

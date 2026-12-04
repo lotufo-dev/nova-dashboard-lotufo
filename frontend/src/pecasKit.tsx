@@ -692,3 +692,26 @@ export {
   Campo, Dica, Escolha, Filtros, Marcar, Procura, Segmentos, Seletor, Soltar, VeuSoltar,
   type GrupoFiltro, type OpcaoEscolha, type OpcaoSeletor, type PosicaoDica, type Segmento,
 } from "./pecasKitCampos";
+
+// ------------------------------------------------------------------------------------------------------------ periodo
+
+/** O periodo do kit (.k-periodo): o valor no meio e os dois passos (anterior e proximo). O passo sem destino fica
+ *  desligado (disabled). */
+export function Periodo({ rotulo, valor, anterior, proximo }: {
+  rotulo: string; valor: ReactNode;
+  anterior: { rotulo: string; aoIr?: () => void }; proximo: { rotulo: string; aoIr?: () => void };
+}) {
+  const passo = (p: { rotulo: string; aoIr?: () => void }, icone: NomeIconeKit) => (
+    <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-periodo__passo" aria-label={p.rotulo}
+      disabled={!p.aoIr} onClick={p.aoIr}>
+      <IconeKit nome={icone} />
+    </button>
+  );
+  return (
+    <div className="k-periodo" role="group" aria-label={rotulo}>
+      {passo(anterior, "esquerda")}
+      <span className="k-periodo__valor">{valor}</span>
+      {passo(proximo, "direita")}
+    </div>
+  );
+}

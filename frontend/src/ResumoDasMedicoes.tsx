@@ -250,7 +250,7 @@ export default function ResumoDasMedicoes({ ir, busca = {} }: { ir: Ir; busca?: 
             )}
           </div>
           <div className="rdm-cab__acoes">
-            <Link className="link" para={{ tela: "fechamento" }} ir={ir}>Mês a mês no Fechamento</Link>
+            <Link className="link" para={{ tela: "financeiro", aba: "fechamento" }} ir={ir}>Mês a mês no Fechamento</Link>
           </div>
         </div>
       ) : <>
@@ -267,7 +267,7 @@ export default function ResumoDasMedicoes({ ir, busca = {} }: { ir: Ir; busca?: 
             </div>
           </div>
           <div className="rdm-cab__acoes">
-            <Link className="link" para={{ tela: "fechamento" }} ir={ir}>Mês a mês no Fechamento</Link>
+            <Link className="link" para={{ tela: "financeiro", aba: "fechamento" }} ir={ir}>Mês a mês no Fechamento</Link>
             <a className="btn btn--pequeno" href={`/api/resumo-medicoes.csv?${exportar}`}>
               <IconeBaixar className="icone icone--p" /> Exportar CSV
             </a>

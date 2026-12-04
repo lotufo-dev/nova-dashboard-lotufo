@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Abas, Aviso, CabecaCartao, CabecaPagina, Carregando, CartaoNumero, Chip, Dica, DicaIcone, EVENTO_JANELA, Falha, Ficha, Fichas,
-  idDaAba, Janela, LinhaGrupo, LinhaVazia, MaisAcoes, Numeros, Pares, Parada, Prazo, Selo, Tabela, Vazio,
+  idDaAba, Janela, LinhaGrupo, LinhaVazia, MaisAcoes, Numeros, Pares, Parada, Periodo, Prazo, Selo, Tabela, Vazio,
 } from "./pecasKit";
 
 afterEach(cleanup);
@@ -571,5 +571,18 @@ describe("CabecaCartao, Pares, Prazo e Parada", () => {
     expect(screen.getByText("?").parentElement!.className).toBe("k-parada k-parada--sem-data");
     expect(screen.getByText("—").parentElement!.className).toBe("k-parada k-parada--nada");
     expect(screen.queryByText("x")).toBeNull();
+  });
+});
+
+describe("Periodo", () => {
+  it("periodo: o valor entre os passos; o passo sem destino fica desligado", () => {
+    const anterior = vi.fn();
+    render(<Periodo rotulo="Ano" valor="2025" anterior={{ rotulo: "Ano anterior" }} proximo={{ rotulo: "Próximo ano", aoIr: anterior }} />);
+    const grupo = screen.getByRole("group", { name: "Ano" });
+    expect(grupo.className).toBe("k-periodo");
+    expect(within(grupo).getByText("2025").className).toBe("k-periodo__valor");
+    expect((within(grupo).getByRole("button", { name: "Ano anterior" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(grupo).getByRole("button", { name: "Próximo ano" }));
+    expect(anterior).toHaveBeenCalledTimes(1);
   });
 });
