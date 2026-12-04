@@ -674,7 +674,7 @@ def test_deploy_confere_a_saude_no_modo_da_tarefa():
     assert '-match "-SemTls\\b"' in funcao
     assert '. (Join-Path $PSScriptRoot "comum_tls.ps1")' in script
     assert '$certificado = Join-Path $Raiz "segredos\\tls\\cert.pem"' in script
-    assert script.count("Invoke-SaudeLocal -Url $urlSaude -Certificado $certificado") == 3   # Saudavel, AvisarSeCopia e CommitDoHealth (#443)
+    assert script.count("Invoke-SaudeLocal -Url $urlSaude -Certificado $certificado") == 4   # Saudavel, AvisarSeCopia, CommitDoHealth (#443) e EsperarPrimeiraResposta
     assert "Invoke-WebRequest" not in _codigo(script)
     # sem o certificado no modo HTTPS, aborta antes de pausar o watchdog e de qualquer checkout
     aborta = script.index("certificado do HTTPS nao encontrado")
@@ -1302,3 +1302,17 @@ def test_skill_deploy_confere_o_arquivo_da_instalacao_antes_de_qualquer_git_e_a_
     assert "nunca pelo stdin" in chamada1
     # gate Sol da PR #537: nada de nome fixo em C:\Temp para o script elevado
     assert "C:/Temp" not in chamada1 and "C:\\Temp" not in chamada1 and "<aleatorio>" in chamada1
+
+
+def test_deploy_espera_o_primeiro_200_antes_de_julgar_a_saude():
+    # Deploy de 04/12/2026: o servidor novo respondeu uns 5 s depois da unica leitura (15 s apos o /Run) e o rollback
+    # derrubou uma versao boa. A conferencia agora espera o primeiro 200 por ate' 60 s do inicio da tarefa.
+    codigo = _codigo(_ler("deploy.ps1"))
+    assert "$PrazoSaude = 60" in codigo
+    espera = codigo[codigo.index("function EsperarPrimeiraResposta"):codigo.index("function SaudavelENovo")]
+    assert "$script:reinicioEm.AddSeconds($PrazoSaude)" in espera
+    assert "while ($true)" in espera and "Start-Sleep -Seconds 3" in espera
+    assert "if ((Get-Date) -ge $prazo) { return }" in espera
+    saudavel = codigo[codigo.index("function SaudavelENovo"):codigo.index("function DiagnosticoPorta")]
+    # espera antes da conferencia de sempre (200, instalacao, processo novo), que continua decidindo
+    assert saudavel.index("EsperarPrimeiraResposta") < saudavel.index("Saudavel -ExigirInstalacao:$ExigirInstalacao")
