@@ -138,8 +138,9 @@ def test_processo_pelo_numero_e_pelo_assunto(client, cenario):
 def test_sem_resultado_volta_grupos_vazios(client, cenario):
     _entrar(client, "admin")
     vazio = {"itens": [], "total": 0}
-    assert _q(client, "xyzw") == {"obras": vazio, "medicoes": vazio, "processos": vazio}
-    assert _q(client, "   ") == {"obras": vazio, "medicoes": vazio, "processos": vazio}
+    todos_vazios = {"obras": vazio, "medicoes": vazio, "processos": vazio, "notas": vazio, "entidades": vazio}
+    assert _q(client, "xyzw") == todos_vazios
+    assert _q(client, "   ") == todos_vazios
 
 
 def test_limite_por_grupo_com_o_total(client):
@@ -191,3 +192,91 @@ def test_ler_pergunta():
     assert busca.ler_pergunta("Reajuste da 7ª medição") == {
         "palavras": ["reajuste", "da", "7a", "medicao"], "numero": 7, "tipo": "reajuste", "da_obra": []}
     assert busca.ler_pergunta("coxipo")["numero"] is None
+
+
+# --- notas e entidades (03/12/2026) ---------------------------------------------------------------------------
+# Numero de nota, CNPJ e razao social inventados (CNPJ sintetico com DV valido); os valores, idem.
+
+def _nota(numero_texto, medicao_id=None, emissao="2026-10-20", desfeita=False):
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        nid = conn.execute("INSERT INTO notas_fiscais (coligada, numero, numero_int, emissao, valor_centavos, situacao, "
+                           "origem) VALUES (1, ?, ?, ?, 123456, 'ativa', 'pdf')",
+                           (numero_texto, int(numero_texto), emissao)).lastrowid
+        if medicao_id is not None:
+            conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, desfeita_em) "
+                         "VALUES (?, ?, 123456, 'manual', ?)", (medicao_id, nid, "2026-10-21 10:00:00" if desfeita else None))
+    conn.close()
+    return nid
+
+
+def _entidade(nome, cnpj, papel="consorcio", ativo=1, nome_curto=None):
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        eid = conn.execute("INSERT INTO entidades (nome, cnpj, papel, ativo, nome_curto) VALUES (?,?,?,?,?)",
+                           (nome, cnpj, papel, ativo, nome_curto)).lastrowid
+    conn.close()
+    return eid
+
+
+def test_nota_pelo_numero_com_a_medicao_e_a_obra(client, cenario):
+    _entrar(client, "engenharia")
+    nid = _nota("000004321", cenario["m15"])
+    _nota("4321", cenario["c15"], desfeita=True)        # alocacao desfeita: fora
+    _nota("4321")                                       # sem alocacao: fora
+    for q in ("4321", "000004321", "NF 4321", "nota fiscal 4321", "nº 4321"):
+        notas = _q(client, q)["notas"]
+        assert notas["total"] == 1, q
+        assert notas["itens"] == [{"id": nid, "numero": "4321", "medicao_id": cenario["m15"],
+                                   "contrato_id": cenario["mt"], "medicao": "15ª medição", "obra": "MT-388",
+                                   "emissao": "2026-10-20"}], q
+    assert _q(client, "MT-388 4321")["notas"]["total"] == 1
+    assert _q(client, "Coxipo 4321")["notas"]["total"] == 0      # as outras palavras filtram a obra
+    assert _q(client, "432")["notas"]["total"] == 0              # o numero inteiro, nao um pedaco
+
+
+def test_nota_partilhada_sai_uma_vez_com_a_execucao(client, cenario):
+    _entrar(client, "admin")
+    conn = db.get_conn()
+    nid = _nota("5555", cenario["r15"])
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem) "
+                     "VALUES (?, ?, 1000, 'manual')", (cenario["m15"], nid))
+    conn.close()
+    notas = _q(client, "5555")["notas"]
+    assert notas["total"] == 1 and notas["itens"][0]["medicao_id"] == cenario["m15"]
+
+
+def test_nota_sem_valor_em_reais_e_para_todo_perfil(client, cenario):
+    _nota("7777", cenario["m15"])
+    _entrar(client, "diretoria")
+    corpo = _q(client, "7777")
+    assert corpo["notas"]["total"] == 1
+    assert "centavos" not in str(corpo) and "valor" not in str(corpo) and "123456" not in str(corpo)
+
+
+def test_limite_das_notas_com_o_total(client, cenario):
+    _entrar(client, "admin")
+    for _ in range(busca.LIMITE + 2):
+        _nota("8888", cenario["m15"])
+    notas = _q(client, "8888")["notas"]
+    assert len(notas["itens"]) == busca.LIMITE and notas["total"] == busca.LIMITE + 2
+
+
+def test_entidade_pelo_nome_e_pelo_cnpj(client, cenario):
+    _entrar(client, "engenharia")
+    eid = _entidade("Consórcio Alfa Beta", "11444777000161", nome_curto="Alfa Beta")
+    _entidade("Construtora Gama Ltda", "12345678000195", papel="consorciada", ativo=0)     # inativa: fora
+    item = {"id": eid, "nome": "Consórcio Alfa Beta", "cnpj": "11.444.777/0001-61", "papel": "consorcio"}
+    for q in ("consorcio alfa", "ALFA", "beta consórcio", "11444777000161", "11.444.777/0001-61", "4447", "0001-61"):
+        assert _q(client, q)["entidades"] == {"itens": [item], "total": 1}, q
+    assert _q(client, "gama")["entidades"]["total"] == 0
+    assert _q(client, "123")["entidades"]["total"] == 0          # CNPJ so' a partir de 4 digitos
+    assert _q(client, "12345678")["entidades"]["total"] == 0     # o da inativa
+
+
+def test_entidade_para_todo_perfil(client, cenario):
+    _entidade("Consórcio Delta", "11444777000161")
+    for perfil in ("diretoria", "engenharia", "admin"):
+        _entrar(client, perfil)
+        assert [e["nome"] for e in _q(client, "delta")["entidades"]["itens"]] == ["Consórcio Delta"], perfil
