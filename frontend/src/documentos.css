@@ -1,241 +1,63 @@
-/* Documentos (#161, #513; fundacao do redesenho na #767; tres paginas na #820): Certidoes, Regularidade mensal,
-   Garantias e a pagina da empresa. A moldura do
-   painel (.cartao), a tabela (.tabela), o botao (.btn), o selo, o glifo, o contador e a legenda sao pecas de base de
-   tokens.css. Cor, familia, tamanho, espaco e borda so' por variavel. */
+/* Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): so' o que o kit (kit.css) nao tem e a tela precisa.
+   Prefixo da tela: doc-. Cor, tamanho e espaco so' por variavel do kit. A janela do anexo tem o seu (janelaAnexo.css). */
 
-/* ---------------------------------------------------------------- alto da pagina: regua, contador e o Anexar */
-.doc-topo {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--espaco-p) var(--espaco-g);
-  border-top: var(--regua-grupo); padding-top: var(--regua-grupo-respiro);
-}
-.doc-topo__conta { margin: 0; }
-/* a legenda da pagina e o Anexar PDF na mesma linha do contador: a pagina cabe em uma tela e meia (#820) */
-.doc-topo__acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--espaco-p) var(--espaco-g); margin-left: auto; }
-.doc-corpo { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--espaco-entre-blocos); }
+/* So' na tela larga / so' na estreita (Emitir e Ver PDF vao para o ⋯ abaixo de 768 px; o "mensal" da aba some). */
+@media (max-width: 767px) { .doc-so-largo { display: none !important; } }
+@media (min-width: 768px) { .doc-so-estreito { display: none !important; } }
 
-/* ---------------------------------------------------------------- painel de linhas */
-.doc-bloco { min-width: 0; padding: var(--espaco-g) 0 var(--espaco-mini); }
-.doc-bloco__titulo { margin: 0 0 var(--espaco-pp); padding: 0 var(--espaco-g); font-size: var(--texto-titulo-sub); }
-.doc-linhas { list-style: none; margin: 0; padding: 0; }
-.doc-linha {
-  display: grid; grid-template-columns: minmax(calc(var(--espaco-xxg) * 2), 1fr) minmax(0, 4fr);
-  align-items: center; gap: var(--espaco-pp) var(--espaco-m); padding: var(--espaco-p) var(--espaco-g);
-}
-.doc-linha + .doc-linha, .doc-linhas > .doc-linha:first-child { border-top: var(--borda-linha); }
-.doc-linha__nome { display: grid; gap: var(--espaco-traco); min-width: 0; }
-.doc-linha__nome a, .doc-linha__obra { color: var(--cor-tinta); font-weight: var(--peso-forte); font-size: var(--texto-corpo); overflow-wrap: anywhere; }
-.doc-linha__nome a { text-decoration: none; }
-.doc-linha__nome a:hover { text-decoration: underline; text-underline-offset: var(--afastamento-sublinhado); }
-.doc-linha__nome > span:not(.doc-linha__obra) { font-size: var(--texto-meta); color: var(--cor-texto-secundario); }
-.doc-linha__zip {
-  justify-self: start; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--cor-tinta);
-  font-size: var(--texto-mini); text-decoration: underline; text-underline-offset: var(--afastamento-sublinhado);
-}
-.doc-linha__zip:hover:not(:disabled) { background: none; }
-.doc-linha__ultima { grid-column: 2; margin: 0; font-size: var(--texto-meta); color: var(--cor-texto-secundario); }
+/* Faixa de numeros: a palavra "filtrando" ao lado do rotulo do numero escolhido. */
+.k-numero__rotulo:has(.doc-filtrando) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px var(--k-espaco-2); }
+.doc-filtrando { color: var(--ta-marca-forte); font-weight: 500; }
+/* Cobranca que nao saiu: o valor-link no vermelho da situacao. */
+.doc-cobranca--falha .k-numero__valor .k-link { color: var(--ta-vermelho-700); }
 
-/* a celula de um documento: o fundo claro da situacao, o glifo dela e o valor */
-.doc-chips { display: grid; gap: var(--espaco-traco); grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.doc-chips--5 { grid-template-columns: repeat(auto-fit, minmax(calc(var(--alvo-minimo) * 2.2), 1fr)); }
-.doc-chip {
-  display: grid; gap: var(--espaco-traco); align-content: center; min-width: 0; padding: var(--espaco-pp);
-  border-radius: var(--raio-canto); background: var(--cor-papel-sombreado); color: var(--cor-tinta); text-decoration: none;
-}
-a.doc-chip:hover { outline: var(--borda-fina) solid currentColor; outline-offset: calc(var(--borda-fina) * -1); }
-a.doc-chip:focus-visible { outline: var(--largura-foco) solid var(--cor-foco); outline-offset: var(--afastamento-foco); }
-.doc-chip__rotulo { font-size: var(--texto-meta); color: var(--cor-tinta); }
-/* o glifo ao lado do valor e a data sempre na linha de baixo: as celulas da linha ficam da mesma altura */
-.doc-chip__valor { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--espaco-traco) var(--espaco-mini); min-width: 0; }
-.doc-chip__valor small { grid-column: 1 / -1; }
-/* na linha, o glifo fica na primeira linha do texto: o valor comprido (apolice de 22 digitos ou mais) quebra dentro
-   da propria caixa, ao lado do glifo. Correndo junto do texto (em bloco), o numero inteiro descia para a linha de
-   baixo antes de quebrar e o glifo ficava sozinho em cima */
-.doc-chip--linha .doc-chip__valor { display: flex; align-items: baseline; gap: 0 var(--espaco-mini); }
-.doc-chip--linha .doc-chip__valor .glifo { position: relative; top: var(--espaco-traco); }
-.doc-chip--linha .doc-chip__valor b { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.doc-chip--linha .doc-chip__valor small { flex: none; }
-.doc-chip__valor b {
-  font-family: var(--fonte-numero); font-stretch: var(--largura-numero); font-weight: var(--peso-numero);
-  font-variant-numeric: tabular-nums lining-nums; font-size: var(--texto-valor-menor); line-height: var(--entrelinha-numero); overflow-wrap: break-word;
-}
-.doc-chip__valor small { font-size: var(--texto-mini); color: var(--cor-texto-secundario); font-weight: var(--peso-normal); white-space: nowrap; }
-.doc-chip--feito { background: var(--situacao-feito-fundo); } .doc-chip--feito b { color: var(--situacao-feito-texto); }
-.doc-chip--andamento { background: var(--situacao-andamento-fundo); } .doc-chip--andamento b { color: var(--situacao-andamento-texto); }
-.doc-chip--breve { background: var(--situacao-breve-fundo); } .doc-chip--breve b { color: var(--situacao-breve-texto); }
-.doc-chip--critico { background: var(--situacao-critico-fundo); } .doc-chip--critico b { color: var(--situacao-critico-texto); }
-.doc-chip--neutro b { color: var(--cor-texto-terciario); }
-/* regularidade: o mes e o glifo da situacao dele */
-.doc-chip--icone { justify-items: center; text-align: center; padding: var(--espaco-pp) var(--espaco-mini); gap: var(--espaco-mini); }
-.doc-chip__icone { display: inline-flex; align-items: center; justify-content: center; min-height: var(--tamanho-icone); color: var(--cor-texto-terciario); }
-.doc-chip__icone .glifo { width: var(--tamanho-icone); height: var(--tamanho-icone); }
-/* na linha (Renovar agora, Garantias): sem fundo, o glifo e a palavra no tom da situacao, como numa tabela */
-.doc-chip--linha { padding: 0; background: none; }
-.doc-chip--linha .doc-chip__valor b { font-family: var(--fonte-texto); font-stretch: var(--largura-texto); font-size: var(--texto-meta); font-weight: var(--peso-forte); line-height: var(--entrelinha); }
-.doc-chip--linha .doc-chip__valor small { font-size: var(--texto-meta); color: var(--cor-tinta); }
+/* Linha de grupo com nome, papel, CNPJ com Copiar e o selo na ponta. */
+.doc-grupo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-1) var(--k-espaco-3); min-width: 0; }
+.doc-grupo .k-tabela__grupo-nome, .doc-grupo .k-tabela__grupo-nota { margin: 0; }
+.doc-grupo__cnpj { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-2); font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; color: var(--ta-cinza-500); }
+.doc-grupo__cnpj .k-num { color: var(--ta-cinza-700); }
+.doc-grupo__fim { margin-left: auto; }
 
-/* "Renovar agora" (#658): empresa, certidao, validade e as acoes, uma linha por certidao */
-.doc-linha--renovar { grid-template-columns: minmax(calc(var(--espaco-xxg) * 2), calc(var(--largura-menu) - var(--espaco-g))) minmax(calc(var(--espaco-xxg) + var(--espaco-pp)), 1fr) minmax(calc(var(--espaco-xxg) * 2), 1.5fr) auto; padding-top: var(--espaco-pp); padding-bottom: var(--espaco-pp); }
-.doc-renovar__certidao { font-size: var(--texto-meta); overflow-wrap: anywhere; }
-.doc-renovar__acoes { display: flex; flex-wrap: wrap; gap: var(--espaco-pp); justify-content: flex-end; }
+/* Linha da certidao: o emissor em cinza; a linha recem-salva em verde; texto de situacao boa. */
+.doc-emissor { font-weight: 400; color: var(--ta-cinza-500); }
+.doc-linha--gravada { --k-tabela-fundo: var(--ta-verde-50); }
+.doc-texto-bom { font-weight: 500; color: var(--k-verde-700); }
+.doc-sem-quebra { white-space: nowrap; }
+.doc-icone-bom { color: var(--ta-verde-600); }
+.doc-selo-antes { margin-right: 6px; }
 
-/* aba Garantias: um painel por orgao; os quatro dados (Apolice, Valida ate', Cobre a execucao, CNO) na mesma linha a
-   1024 px (#658) */
-.doc-chips--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.doc-chips--4 { column-gap: var(--espaco-m); }
-/* #820: com o volume real (vinte e tantas obras), a linha da obra e' justa como a do "Renovar agora", e a apolice de
-   24 digitos cabe numa linha so' a 1440 px */
-.doc-linha--obra { padding-top: var(--espaco-pp); padding-bottom: var(--espaco-pp); }
-@media (min-width: 721px) {
-  .doc-garantias .doc-chips--4 { grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr)); }
-}
-.doc-grupo { padding-top: var(--espaco-p); }
-.doc-grupo .doc-linhas > .doc-linha:first-child { border-top: 0; }
-.doc-linha--cabeca { align-items: end; padding-top: 0; padding-bottom: var(--espaco-pp); border-bottom: var(--regua-secao); }
-.doc-grupo__cabeca { display: flex; flex-wrap: wrap; align-items: center; gap: var(--espaco-pp); margin: 0; font-size: var(--texto-titulo-sub); }
-.doc-linha--cabeca .doc-chips span { font-size: var(--texto-meta); color: var(--cor-texto-secundario); }
-.doc-grupo__mais {
-  justify-self: start; height: auto; margin: 0 var(--espaco-g); padding: var(--espaco-pp) 0; border: 0; background: none; box-shadow: none;
-  color: var(--cor-tinta); font-size: var(--texto-meta); text-decoration: underline; text-underline-offset: var(--afastamento-sublinhado);
-}
-.doc-grupo__mais:hover:not(:disabled) { background: none; }
-.doc-nota { margin: 0; font-size: var(--texto-meta); color: var(--cor-texto-secundario); max-width: none; }
-.doc-nota + .doc-nota { margin-top: calc(var(--espaco-m) * -1); }
-
-@media (max-width: 720px) {
-  .doc-bloco__titulo { padding: 0 var(--espaco-p); }
-  .doc-linha { grid-template-columns: minmax(0, 1fr); padding-left: var(--espaco-p); padding-right: var(--espaco-p); }
-  .doc-linha__ultima { grid-column: 1; }
-  .doc-chips { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .doc-chips--5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .doc-chips--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--espaco-pp); }
-  .doc-linha--cabeca .doc-chips { display: none; }
-  /* sem o cabecalho das colunas, cada dado diz o proprio nome */
-  .doc-linha--obra .doc-chip--linha .sr-only {
-    position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; clip-path: none; white-space: normal;
-    font-size: var(--texto-mini); color: var(--cor-texto-secundario);
-  }
-  .doc-linha--renovar { grid-template-columns: minmax(0, 1fr); }
-  .doc-renovar__acoes { justify-content: flex-start; }
-  .doc-grupo__mais { margin: 0 var(--espaco-p); }
-  .doc-topo__acoes { width: 100%; justify-content: space-between; }
-  .doc-topo__acoes .legenda-cor { justify-content: flex-start; }
+/* Acoes da linha em posicoes fixas (Emitir | Anexar | Ver PDF), para as colunas alinharem de uma linha para a outra. */
+@media (min-width: 768px) {
+  .doc-acoes { display: inline-grid; grid-template-columns: max-content max-content minmax(100px, max-content); justify-content: end; gap: var(--k-espaco-2); }
+  .doc-acao-1 { grid-column: 1; } .doc-acao-2 { grid-column: 2; } .doc-acao-3 { grid-column: 3; }
 }
 
-/* ---------------------------------------------------------------- pecas comuns */
-.doc-em-dia { display: inline-flex; align-items: center; gap: var(--espaco-mini); white-space: nowrap; color: var(--cor-tinta); }
-.doc-pilula { max-width: 100%; height: auto; align-items: flex-start; }
-.doc-pilula .selo__texto { white-space: normal; overflow: visible; text-overflow: clip; }
-.doc-pilula .glifo { margin-top: var(--espaco-grade); }
-
-.doc-cnpj { display: flex; flex-wrap: wrap; align-items: center; gap: var(--espaco-mini) var(--espaco-pp); font-size: var(--texto-meta); color: var(--cor-texto-secundario); }
-.doc-cnpj .num { font-family: var(--fonte-numero); color: var(--cor-tinta); user-select: all; }
-.doc-cnpj button { height: var(--alvo-menor); padding: 0 var(--espaco-p); font-size: var(--texto-meta); }
-.doc-copia { font-size: var(--texto-mini); color: var(--situacao-feito-texto); }
-
-/* o sinal de cada certidao na linha da consorciada: o glifo da situacao e o nome curto */
-.doc-pontos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--espaco-pp) var(--espaco-mini); }
-.doc-pontos li { display: grid; justify-items: center; gap: var(--espaco-mini); font-size: var(--texto-mini); color: var(--cor-texto-secundario); text-align: center; }
-/* sem situacao (nao exigida, nao se aplica): um traco neutro no lugar do glifo */
-.doc-ponto { display: inline-block; width: var(--tamanho-glifo); height: var(--tamanho-glifo); flex: none; background: linear-gradient(var(--cor-texto-terciario), var(--cor-texto-terciario)) center / 100% var(--espaco-traco) no-repeat; }
-
-/* ---------------------------------------------------------------- janela do ZIP */
-.doc-janela { padding: 0; width: min(calc(var(--alvo-minimo) * 11), calc(100vw - var(--espaco-gg))); color: var(--cor-tinta); }
-.doc-janela::backdrop { background: var(--cor-veu); }
-.doc-janela__cabeca { padding: var(--espaco-m) var(--espaco-g) var(--espaco-pp); }
-.doc-janela__cabeca h2 { margin: 0; font-size: var(--texto-titulo-sub); }
-.doc-janela__corpo { padding: var(--espaco-pp) var(--espaco-g) var(--espaco-m); display: grid; gap: var(--espaco-m); }
-.doc-janela__corpo fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--espaco-pp); }
-.doc-janela__corpo legend { font-size: var(--texto-meta); font-weight: var(--peso-medio); color: var(--cor-tinta); margin-bottom: var(--espaco-mini); }
-.doc-janela__corpo label.doc-marca { display: flex; align-items: center; gap: var(--espaco-pp); font-size: var(--texto-meta); }
-.doc-janela__corpo input[type="checkbox"] { height: var(--espaco-m); width: var(--espaco-m); }
-.doc-janela__corpo p { margin: 0; }
-.doc-janela__rodape { display: flex; justify-content: flex-end; gap: var(--espaco-pp); padding: var(--espaco-p) var(--espaco-g); border-top: var(--regua-secao); }
-
-/* ---------------------------------------------------------------- area de arrastar e fila de leitura */
-.doc-zona {
-  display: grid; justify-items: center; gap: var(--espaco-mini); padding: var(--espaco-g) var(--espaco-m); text-align: center;
-  border: var(--borda-tracejada); border-radius: var(--raio-canto); background: var(--cor-superficie);
-  color: var(--cor-texto-secundario); font-size: var(--texto-meta);
+/* Regularidade: o motivo do "—" embaixo do traco, para os seis meses caberem; a matriz em 3 colunas no cartao do celular. */
+.doc-linha-reg .k-vazio-valor__nota { display: block; margin-left: 0; }
+@media (max-width: 767px) {
+  .k-tabela--blocos > tbody > .doc-linha-reg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.doc-zona p { margin: 0; max-width: none; }
-.doc-zona--sobre { background: var(--cor-papel-sombreado); border-color: var(--cor-tinta); }
-.doc-zona__icone { width: var(--espaco-g); height: var(--espaco-g); color: var(--cor-tinta); }
-.doc-zona__link {
-  height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--cor-tinta); font-size: inherit; font-weight: var(--peso-medio);
-  text-decoration: underline; text-underline-offset: var(--afastamento-sublinhado);
-}
-.doc-zona__link:hover:not(:disabled) { background: none; }
-/* fila de leitura do "Anexar PDF": cada PDF numa caixa com a borda de campo; o nome em destaque, a mensagem da
-   leitura na linha inteira e os botoes na altura dos campos ao lado */
-.doc-fila { margin: var(--espaco-m) 0 0; gap: var(--espaco-p); }
-.doc-fila .documentos__item { gap: var(--espaco-pp); border: var(--borda-campo); border-radius: var(--raio-canto); background: var(--cor-superficie); padding: var(--espaco-m); font-size: var(--texto-corpo); }
-.doc-fila .documentos__arquivo { font-weight: var(--peso-forte); }
-.doc-fila .campo__nota, .doc-fila .notas__ok, .doc-fila .notas__diverge { font-size: var(--texto-meta); }
-.doc-fila .doc-digitar__msg { flex-basis: 100%; max-width: none; color: var(--situacao-breve-texto); font-weight: var(--peso-medio); }
-.doc-fila .form-inline > .btn--pequeno { height: var(--alvo-minimo); padding: 0 var(--espaco-m); font-size: var(--texto-corpo); }
+@media (min-width: 768px) { .doc-col-obra { width: 30%; } }
 
-/* ---------------------------------------------------------------- pagina da empresa */
-.doc-cabeca { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--espaco-m) var(--espaco-g); width: 100%; }
-.doc-cabeca__id { display: grid; gap: var(--espaco-pp); min-width: 0; }
-.doc-cabeca__titulo { margin: 0; font-size: var(--texto-numero); line-height: var(--entrelinha-titulo); overflow-wrap: anywhere; }
-.doc-cabeca__linha { display: flex; flex-wrap: wrap; align-items: center; gap: var(--espaco-pp) var(--espaco-m); }
-.doc-cabeca__zip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--espaco-pp); }
-.doc-cabeca__zip input { width: calc(var(--alvo-minimo) * 4); }
+/* Janela do ZIP: a lista das empresas (sem rolagem interna: nenhuma marcada fica escondida) e a previa na cor da situacao. */
+.doc-zip-lista { display: flex; flex-direction: column; padding: 0 var(--k-espaco-1); }
+.doc-zip-lista > .k-marcar { flex: none; }
+.doc-zip-erro { display: flex; align-items: center; gap: 6px; }
+.doc-previa { display: flex; align-items: flex-start; gap: 6px; font-weight: 500; }
+.doc-previa .k-icone { margin-top: 1px; }
+.doc-previa--bom { color: var(--k-verde-700); }
+.doc-previa--alerta { color: var(--ta-ambar-700); }
+.doc-previa--ruim { color: var(--ta-vermelho-700); }
+.doc-resultado__lista { display: grid; gap: var(--k-espaco-2); margin: var(--k-espaco-2) 0 0; padding: 0; list-style: none; }
+.doc-resultado__item { display: flex; align-items: flex-start; gap: var(--k-espaco-2); font-weight: 400; }
+.doc-resultado__item .k-icone { margin-top: 2px; }
+.doc-resultado__item > span { color: var(--ta-cinza-700); }
 
-.doc-abas-cartao { padding: 0; }
-.doc-abas-cartao > .abas { position: relative; padding: 0 var(--espaco-m); overflow-x: auto; border-bottom: var(--regua-secao); }
-.doc-abas-cartao .aba { white-space: nowrap; gap: var(--espaco-pp); height: var(--alvo-minimo); }
-.doc-painel { padding: var(--espaco-m) 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--espaco-g); }
-.doc-painel > :not(.tabela-wrap) { margin-left: var(--espaco-g); margin-right: var(--espaco-g); }
-.doc-painel .tabela th:first-child, .doc-painel .tabela td:first-child,
-.doc-painel .tabela tbody th[scope="row"]:first-child { padding-left: var(--espaco-g); }
-.doc-painel .tabela th:last-child, .doc-painel .tabela td:last-child { padding-right: var(--espaco-g); }
-.doc-painel .tabela tbody tr:last-child > :is(td, th) { border-bottom: var(--borda-linha); }
-.doc-painel > .tabela-wrap:last-child .tabela tbody tr:last-child > :is(td, th) { border-bottom: 0; }
+/* O selo que e' link (Anexada abre o PDF) sem o sublinhado do <a>; o kit so' sublinha no passar. */
+.doc-abas a.k-selo { text-decoration: none; }
 
-.doc-acoes { display: flex; gap: var(--espaco-pp); }
-/* a 1024 px os tres botoes ficam na mesma linha: sem o icone (decorativo) e com a celula mais justa */
-@media (max-width: 1100px) {
-  .doc-acoes { gap: var(--espaco-mini); }
-  .doc-acoes .icone { display: none; }
-  .doc-painel .tabela :is(th, td) { padding-left: var(--espaco-pp); padding-right: var(--espaco-pp); }
-  /* os sinais das certidoes da consorciada descem para a linha de baixo, com a largura toda (os nomes nao se tocam) */
-  .doc-consorciadas > li { grid-template-columns: minmax(0, 1fr) auto; }
-  .doc-consorciadas .doc-pontos { grid-column: 1 / -1; }
-}
-@media (max-width: 720px) { .doc-acoes { flex-wrap: wrap; gap: var(--espaco-pp); } .doc-acoes .icone { display: inline; } }
-.tabela td.doc-sit .campo__nota { margin-top: var(--espaco-traco); }
-.tabela tbody td.doc-forte { color: var(--cor-tinta); font-weight: var(--peso-forte); }
-.tabela tbody td.doc-data { font-family: var(--fonte-numero); font-variant-numeric: tabular-nums lining-nums; color: var(--cor-tinta); white-space: nowrap; }
-
-/* consorciadas do consorcio, em linhas curtas sob a regua de secao */
-.doc-consorciadas-bloco { gap: 0; }
-.doc-secao-titulo { padding: 0 0 var(--regua-secao-respiro); border-bottom: var(--regua-secao); }
-.doc-consorciadas { list-style: none; margin: 0; padding: 0; }
-.doc-consorciadas > li { display: grid; grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1.6fr); align-items: center; gap: var(--espaco-pp) var(--espaco-m); padding: var(--espaco-p) 0; }
-.doc-consorciadas > li + li { border-top: var(--borda-linha); }
-
-/* regularidade: situacao, anexar e as anexadas, tres colunas separadas por fio */
-.doc-reg { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--alvo-minimo) * 6.5)), 1fr)); gap: var(--espaco-g) var(--espaco-gg); }
-.doc-reg__bloco { display: grid; gap: var(--espaco-p); align-content: start; min-width: 0; }
-.doc-reg__bloco h3 { margin: 0; padding-bottom: var(--regua-secao-respiro); border-bottom: var(--regua-secao); font-size: var(--texto-meta); }
-.doc-reg__bloco .tabela th:first-child, .doc-reg__bloco .tabela td:first-child { padding-left: 0; }
-.doc-reg__bloco .tabela th:last-child, .doc-reg__bloco .tabela td:last-child { padding-right: 0; }
-.doc-pares { display: grid; grid-template-columns: auto 1fr; gap: var(--espaco-pp) var(--espaco-m); margin: 0; font-size: var(--texto-meta); }
-.doc-pares dt { color: var(--cor-texto-secundario); }
-.doc-pares dd { margin: 0; color: var(--cor-tinta); }
-
-/* tabela que vira lista de pares no celular */
-@media (max-width: 720px) {
-  .tabela--empilha thead { display: none; }
-  .tabela--empilha, .tabela--empilha tbody { display: block; }
-  .tabela--empilha tr { display: grid; grid-template-columns: 1fr 1fr; gap: var(--espaco-pp) var(--espaco-p); padding: var(--espaco-p) var(--espaco-m); border-bottom: var(--borda-linha); }
-  .tabela--empilha tbody tr:last-child { border-bottom: 0; }
-  .tabela--empilha tbody td, .tabela--empilha tbody th { display: block; padding: 0 !important; border: 0 !important; text-align: left; }
-  .tabela--empilha [data-rotulo]::before { content: attr(data-rotulo); display: block; font-family: var(--fonte-texto); font-size: var(--texto-mini); color: var(--cor-texto-secundario); font-weight: var(--peso-normal); }
-  .tabela--empilha .col-largo { grid-column: 1 / -1; }
-  .doc-painel > :not(.tabela-wrap) { margin-left: var(--espaco-m); margin-right: var(--espaco-m); }
-  .doc-consorciadas > li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
-  .doc-consorciadas .doc-pontos { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-  .doc-cabeca__zip { width: 100%; }
+/* Abas a 390 px: abaixo de 420 px as abas ficam mais justas para as tres caberem com os contadores sem rolar. */
+@media (max-width: 419px) {
+  .doc-abas .k-abas__lista { gap: 0; }
+  .doc-abas .k-abas__lista .k-abas__aba { padding: 0 var(--k-espaco-2); }
 }

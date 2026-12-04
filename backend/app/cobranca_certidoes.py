@@ -143,6 +143,25 @@ def rodada(conn, agora_local: datetime.datetime) -> list[str]:
     return [assunto] if _enviar(conn, motivo, assunto, _corpo(itens), itens) else []
 
 
+def situacao(conn, agora_local: datetime.datetime, a_renovar: int) -> dict | None:
+    """O numero "Cobranca automatica" da tela Documentos (04/12/2026), so' leitura: a ultima cobranca que saiu (hora
+    local e quantas certidoes), para quem vai, e se a de hoje deveria ter saido e nao saiu (dia util, depois das 9h,
+    com certidao a renovar e sem a reserva do dia). None quando nunca houve cobranca nem destinatario no cadastro."""
+    config = _config(conn)
+    r = conn.execute("SELECT motivo, MIN(enviado_em) AS em, COUNT(*) AS n FROM cobranca_certidoes_envios "
+                     "WHERE motivo LIKE 'renovar %' GROUP BY motivo ORDER BY motivo DESC LIMIT 1").fetchone()
+    if config is None and r is None:
+        return None
+    hoje = agora_local.date()
+    ultima = tempo.para_local(datetime.datetime.fromisoformat(r["em"])).replace(tzinfo=None) if r else None
+    # sem destinatario no cadastro a cobranca nao sai por desenho: nao e' "deveria ter saido"
+    deveria = config is not None and feriados.dia_util(hoje) and agora_local.hour >= INICIO + 1 and a_renovar > 0
+    return {"ultima": ultima.isoformat(timespec="minutes") if ultima else None,
+            "certidoes": r["n"] if r else 0,
+            "para": list((config or {}).get("para") or []),
+            "nao_enviada_hoje": bool(deveria and not _ja_saiu(conn, _motivo(hoje)))}
+
+
 def agendar(intervalo_seg: int = INTERVALO_SEG) -> threading.Thread:
     def loop():
         while True:

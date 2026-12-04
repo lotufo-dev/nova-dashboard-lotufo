@@ -2,10 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import Admin, { dicaDaAdministracao } from "./Admin";
 import { api, definirPessoaDaSessao, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
 import Caminho from "./Caminho";
-import DocumentosCertidoes from "./DocumentosCertidoes";
-import DocumentosEmpresa from "./DocumentosEmpresa";
-import DocumentosGarantias from "./DocumentosGarantias";
-import DocumentosRegularidade from "./DocumentosRegularidade";
+import Documentos from "./Documentos";
+import { lembrarEnderecoAntigo } from "./documentosTela";
 import AbrirEnvio from "./AbrirEnvio";
 import ObraPagina from "./ObraPagina";
 import ObrasLista from "./ObrasLista";
@@ -146,10 +144,12 @@ export default function App() {
       // Documentos tem tres enderecos (#814): o de antes, com a aba na busca ("/documentos?aba=garantias"), abre a pagina
       const { aba, ...resto } = busca;
       substituir(aba === "certidoes" ? { tela: "documentos" } : { tela: "documentos", pagina: aba }, { busca: resto });
-    } else if (rota.tela === "documentos" && /^[1-9][0-9]{0,14}$/.test(busca.empresa ?? "")) {
-      // O link salvo da tela antiga ("/documentos?empresa=3#emp-3") abre a pagina da empresa. Mora aqui, e nao na
-      // pagina Certidoes: o efeito da pagina roda antes deste e o App devolvia o endereco para /documentos.
-      substituir({ tela: "documentos-empresa", id: Number(busca.empresa) }, { semBusca: true });
+    } else if (rota.tela === "documentos-empresa") {
+      // A pagina da empresa virou o filtro de Documentos (docs/adr/0028): "/documentos/3/garantia" abre Garantias com
+      // ?empresa=3, e a pagina diz ao leitor de tela que o endereco antigo foi redirecionado.
+      lembrarEnderecoAntigo(window.location.pathname);
+      const pagina = rota.aba === "regularidade" ? "regularidade" : rota.aba === "garantia" ? "garantias" : undefined;
+      substituir(pagina ? { tela: "documentos", pagina } : { tela: "documentos" }, { busca: { empresa: String(rota.id) } });
     } else if (rota.tela === "siga" && /^[1-9][0-9]{0,14}$/.test(busca.processo ?? "")) {
       // o historico do processo de antes ("/siga?processo=7", nos links da medicao e dos avisos) abre a pagina do
       // processo (04/12/2026)
@@ -166,7 +166,7 @@ export default function App() {
   useEffect(() => {
     // A obra e a medicao poem o proprio titulo ("MT-388 · Prazos"), quando o cabecalho delas chega.
     // O contratante tambem ("SINFRA · Obras"), quando a lista chega.
-    if (rota.tela === "obra" || rota.tela === "medicao" || rota.tela === "documentos-empresa" || rota.tela === "contratante") return;
+    if (rota.tela === "obra" || rota.tela === "medicao" || rota.tela === "contratante") return;
     // a vista entra no titulo ("Obras · QDOP", "Medições · Quadro do mês"), como a aba da obra ("MT-388 · Prazos"); as
     // tres paginas de Documentos dizem a pagina e a area ("Garantias · Documentos")
     const aba = vistaDe(rota, { vista: vistaPublicada });
@@ -219,7 +219,7 @@ export default function App() {
   // nega a ela toda rota que grava (#829).
   const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
-    || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || siga) {
+    || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || rota.tela === "documentos" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
         : rota.tela === "obras" ? <ObrasLista busca={busca} siga={pode(usuario, "ver_siga")} ir={ir} />
@@ -227,6 +227,8 @@ export default function App() {
         // o rascunho de um formulario da obra anterior nao sobreviver a' troca
         : rota.tela === "obra"
           ? <ObraPagina key={rota.id} contratoId={rota.id} usuario={usuario} aba={rota.aba} busca={busca} secao={secao} ir={ir} />
+        // Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): tres abas, a empresa como filtro
+        : rota.tela === "documentos" ? <Documentos pagina={rota.pagina ?? "certidoes"} busca={busca} ir={ir} usuario={usuario} />
         : rota.tela === "financeiro" ? <Financeiro aba={rota.aba ?? "em-aberto"} busca={busca} ir={ir} usuario={usuario} />
         : rota.tela === "siga" ? <SigaPagina busca={busca} ir={ir} podeEditar={pode(usuario, "editar_cadastros")} />
         : rota.tela === "siga-processo"
@@ -272,14 +274,6 @@ export default function App() {
           {rota.tela === "ancoras-docusign" && usuario.perfil !== "diretoria" && <div className="pagina"><AncorasDocusign /></div>}
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
-          {/* as tres paginas de Documentos (#814, #820), cada uma no proprio endereco */}
-          {rota.tela === "documentos" && (rota.pagina ?? "certidoes") === "certidoes" && <DocumentosCertidoes usuario={usuario} />}
-          {rota.tela === "documentos" && rota.pagina === "regularidade" && <DocumentosRegularidade usuario={usuario} />}
-          {rota.tela === "documentos" && rota.pagina === "garantias" && <DocumentosGarantias />}
-          {rota.tela === "documentos-empresa" && (
-            // `key` na empresa: trocar de empresa (pelo link de consorciada) remonta a pagina e o formulario da regularidade.
-            <DocumentosEmpresa key={rota.id} usuario={usuario} id={rota.id} aba={rota.aba ?? "certidoes"} origem={origem} />
-          )}
           {rota.tela === "conta" && <div className="pagina"><MinhaConta usuario={usuario} /></div>}
       </div>
     </>,

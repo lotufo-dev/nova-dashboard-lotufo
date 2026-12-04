@@ -13,11 +13,14 @@ describe("destino do aviso", () => {
     const doc: Aviso = { ...base, tipo: "documentos_empresa", contrato_id: 7, destino: { tela: "documentos" }, entidade_id: 3 };
     const d1 = destinoDoAviso(prazo)!, d2 = destinoDoAviso(doc)!;
     expect(hrefDe(d1.para, undefined, d1.secao)).toBe("/obras/7/prazos");
-    expect(hrefDe(d2.para, d2.busca, d2.secao)).toBe("/documentos/3");
-    // #161: o aviso da regularidade do mes cai direto na aba dela, na pagina da empresa
+    expect(hrefDe(d2.para, d2.busca, d2.secao)).toBe("/documentos?empresa=3");
+    // docs/adr/0028: o aviso da regularidade do mes cai na aba dela, com o filtro da empresa
     const reg: Aviso = { ...base, tipo: "regularidade_mes", contrato_id: null, destino: { tela: "documentos" }, entidade_id: 3 };
     const dr = destinoDoAviso(reg)!;
-    expect(hrefDe(dr.para, dr.busca, dr.secao)).toBe("/documentos/3/regularidade");
+    expect(hrefDe(dr.para, dr.busca, dr.secao)).toBe("/documentos/regularidade?empresa=3");
+    // o aviso de documento sem empresa abre Documentos sem filtro
+    const semEmpresa = destinoDoAviso({ ...doc, entidade_id: undefined })!;
+    expect(hrefDe(semEmpresa.para, semEmpresa.busca, semEmpresa.secao)).toBe("/documentos");
     // A2: o aviso de nota leva as notas da medicao dela
     const nota: Aviso = { ...base, tipo: "nota_divergente", contrato_id: 7, medicao_id: 723, destino: { tela: "contrato", id: 7, aba: "notas" } };
     const d3 = destinoDoAviso(nota)!;
@@ -65,11 +68,11 @@ describe("avisos da obra", () => {
 });
 
 describe("aviso de garantia (#161)", () => {
-  it("leva à aba Garantia por obra da empresa contratada", () => {
+  it("leva à aba Garantias, filtrada pela empresa contratada", () => {
     for (const tipo of ["garantia_vencendo", "garantia_aquem_execucao"]) {
       const a: Aviso = { ...base, tipo, contrato_id: 7, destino: { tela: "documentos" }, entidade_id: 2 };
       const d = destinoDoAviso(a)!;
-      expect(hrefDe(d.para, d.busca, d.secao)).toBe("/documentos/2/garantia");
+      expect(hrefDe(d.para, d.busca, d.secao)).toBe("/documentos/garantias?empresa=2");
     }
   });
 });

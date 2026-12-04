@@ -86,7 +86,7 @@ export function secoesDe(r: RespostaBusca): Secao[] {
   if (r.entidades) {
     secoes.push({ id: "entidades", rotulo: "Entidades", total: r.entidades.total,
       opcoes: r.entidades.itens.map(e => ({ chave: `e${e.id}`, principal: e.nome, detalhe: juntar(e.cnpj, PAPEL[e.papel] ?? e.papel),
-        para: { tela: "documentos-empresa", id: e.id } })) });
+        para: { tela: "documentos" }, busca: { empresa: String(e.id) } })) });
   }
   return secoes.filter(s => s.opcoes.length > 0);
 }

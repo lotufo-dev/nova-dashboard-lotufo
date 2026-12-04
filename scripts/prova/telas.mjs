@@ -127,6 +127,11 @@ const abrirEnvio = passo("Envio da nota");
 const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
   { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
 const OBRA_GRADE = ".ob-grade";
+// Documentos: a aba carregada (a tabela ou o vazio; o esqueleto da carga nao tem nenhum dos dois)
+const docAba = (rotulo) => `#doc-painel section[aria-label="${rotulo}"]:not([aria-busy]) :is(table, .k-vazio)`;
+const DOC_CERTIDOES = docAba("Certidões");
+const DOC_REGULARIDADE = docAba("Regularidade mensal");
+const DOC_GARANTIAS = docAba("Garantias");
 // issue #803: a obra com a execucao em dia e o necessario por mes; `noRitmo` poe o ritmo acima dele
 const comNecessario = noRitmo => [
   { caminho: /^\/api\/contratos\/\d+\/cabecalho$/, ajustar: cabecalhoEmDia },
@@ -280,36 +285,39 @@ export const TELAS = [
   // antes (/siga?processo=N), o que nao esta' entre os acompanhados e a falha de leitura. A diretoria le sem botao.
   ...paginaDoProcesso(),
 
-  // ---- Documentos: as tres paginas (#820: Certidoes, Regularidade mensal e Garantias, cada uma no proprio endereco e
-  // no proprio item do menu; antes eram abas de "/documentos"), a janela do "Anexar PDF" (JanelaAnexo), a janela do ZIP e a empresa
-  { rota: "documentos", id: "documentos", caminho: "/documentos", perfis: TODOS, espera: ".doc-certidoes .doc-corpo" },
+  // ---- Documentos no kit (04/12/2026, prototipo documentos/final-kit; docs/adr/0028): uma pagina com tres abas
+  // (Certidoes, Regularidade mensal e Garantias, cada uma no proprio endereco), o filtro da empresa na busca
+  // (?empresa=N, no lugar da pagina da empresa), a janela do "Anexar PDF" (JanelaAnexo), a janela do ZIP e os vazios
+  { rota: "documentos", id: "documentos", caminho: "/documentos", perfis: TODOS, espera: DOC_CERTIDOES },
   { rota: "documentos", id: "documentos-regularidade", caminho: "/documentos/regularidade", perfis: TODOS,
-    espera: ".doc-regularidade .doc-corpo" },
-  { rota: "documentos", id: "documentos-garantias", caminho: "/documentos/garantias", perfis: TODOS, espera: ".doc-garantias .doc-corpo" },
-  { rota: "documentos", id: "documentos-anexar", caminho: "/documentos", perfis: OPERA, antes: ".doc-certidoes .doc-corpo", espera: "dialog.anexo-janela[open] .anexo-ficha--acao .k-campo",
+    espera: DOC_REGULARIDADE },
+  { rota: "documentos", id: "documentos-garantias", caminho: "/documentos/garantias", perfis: TODOS, espera: DOC_GARANTIAS },
+  { rota: "documentos", id: "documentos-anexar", caminho: "/documentos", perfis: OPERA, antes: DOC_CERTIDOES, espera: "dialog.anexo-janela[open] .anexo-ficha--acao .k-campo",
     simular: [{ metodo: "POST", caminho: /^\/api\/documentos\/anexar\/ler$/, corpo: PDF_ILEGIVEL }],
     passos: [{ arquivo: ['input[aria-label="Escolher PDFs para anexar"]', "certidao-de-prova.pdf"] }] },
   // o "Anexar PDF" da Regularidade e' o mesmo das Certidoes (o servidor decide pelo conteudo)
   { rota: "documentos", id: "documentos-regularidade-anexar", caminho: "/documentos/regularidade", perfis: SO_ADMIN,
-    antes: ".doc-regularidade .doc-corpo", espera: "dialog.anexo-janela[open] .anexo-ficha--acao .k-campo",
+    antes: DOC_REGULARIDADE, espera: "dialog.anexo-janela[open] .anexo-ficha--acao .k-campo",
     simular: [{ metodo: "POST", caminho: /^\/api\/documentos\/anexar\/ler$/, corpo: PDF_ILEGIVEL }],
     passos: [{ arquivo: ['input[aria-label="Escolher PDFs para anexar"]', "certidao-de-prova.pdf"] }] },
-  { rota: "documentos", id: "documentos-zip", caminho: "/documentos", perfis: OPERA, antes: ".doc-certidoes .doc-corpo", espera: "dialog.doc-janela[open]",
-    passos: [{ clicar: ".doc-linha__zip" }] },
-  // as tres paginas sem nada: uma linha curta no lugar da lista
-  { rota: "documentos", id: "documentos-vazio", caminho: "/documentos", perfis: ["diretoria"], espera: ".doc-certidoes .doc-corpo .vazio",
+  { rota: "documentos", id: "documentos-zip", caminho: "/documentos", perfis: OPERA, antes: DOC_CERTIDOES, espera: "dialog.k-janela[open] .doc-zip-lista",
+    passos: [{ clicar: '#doc-painel section[aria-label="Certidões"] .k-cartao__acoes button:has-text("Baixar ZIP")' }] },
+  // as tres abas sem nada: uma linha curta no lugar da lista
+  { rota: "documentos", id: "documentos-vazio", caminho: "/documentos", perfis: ["diretoria"], espera: '#doc-painel section[aria-label="Certidões"] .k-vazio',
     simular: [{ caminho: /^\/api\/documentos$/, corpo: DOCUMENTOS_VAZIO }] },
   { rota: "documentos", id: "documentos-regularidade-vazio", caminho: "/documentos/regularidade", perfis: ["diretoria"],
-    espera: ".doc-regularidade .doc-corpo .vazio", simular: [{ caminho: /^\/api\/documentos$/, corpo: DOCUMENTOS_VAZIO }] },
+    espera: '#doc-painel section[aria-label="Regularidade mensal"] .k-vazio', simular: [{ caminho: /^\/api\/documentos$/, corpo: DOCUMENTOS_VAZIO }] },
   { rota: "documentos", id: "documentos-garantias-vazio", caminho: "/documentos/garantias", perfis: ["diretoria"],
-    espera: ".doc-garantias .doc-corpo .vazio", simular: [{ caminho: /^\/api\/documentos$/, corpo: DOCUMENTOS_VAZIO }] },
+    espera: '#doc-painel section[aria-label="Garantias"] .k-vazio', simular: [{ caminho: /^\/api\/documentos$/, corpo: DOCUMENTOS_VAZIO }] },
   { rota: "documentos", id: "documentos-erro", caminho: "/documentos", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/documentos$/) },
-  { rota: "documentos-empresa", id: "documentos-empresa", caminho: "/documentos/:empresa", perfis: TODOS, espera: ".doc-abas-cartao" },
-  { rota: "documentos-empresa", id: "documentos-empresa-regularidade", caminho: "/documentos/:empresa/regularidade", perfis: TODOS,
-    espera: ".doc-abas-cartao" },
-  { rota: "documentos-empresa", id: "documentos-empresa-garantia", caminho: "/documentos/:empresa/garantia", perfis: TODOS,
-    espera: ".doc-abas-cartao" },
+  // a pagina da empresa de antes abre Documentos no filtro dela (?empresa=N), na aba do endereco
+  { rota: "documentos-empresa", id: "documentos-empresa", caminho: "/documentos/:empresa", destino: "/documentos", perfis: TODOS,
+    espera: DOC_CERTIDOES },
+  { rota: "documentos-empresa", id: "documentos-empresa-regularidade", caminho: "/documentos/:empresa/regularidade", destino: "/documentos/regularidade",
+    perfis: TODOS, espera: DOC_REGULARIDADE },
+  { rota: "documentos-empresa", id: "documentos-empresa-garantia", caminho: "/documentos/:empresa/garantia", destino: "/documentos/garantias",
+    perfis: TODOS, espera: DOC_GARANTIAS },
 
   // ---- Financeiro (docs/adr/0023), aba Fechamento, do prototipo aprovado: cada estado pelo endereco, com o cadastro
   // de exemplo e com o simulado de dois anos e quatro contratantes (`fechamentoEmAbas`, ver simulados.mjs): os cinco
@@ -527,9 +535,9 @@ export const TELAS = [
     espera: "#fin-painel #fin-t-notas" },
   // os enderecos de antes de Documentos: a aba na busca e "/documentos/certidoes" abrem a pagina do assunto
   { rota: "documentos", id: "documentos-endereco-de-antes", caminho: "/documentos?aba=garantias", destino: "/documentos/garantias",
-    perfis: SO_ADMIN, espera: ".doc-garantias .doc-corpo" },
+    perfis: SO_ADMIN, espera: DOC_GARANTIAS },
   { rota: "documentos", id: "documentos-certidoes-por-extenso", caminho: "/documentos/certidoes", destino: "/documentos", perfis: SO_ADMIN,
-    espera: ".doc-certidoes .doc-corpo" },
+    espera: DOC_CERTIDOES },
   // a aba de antes do contratante (Avisos, Medicoes, SIGA) abre a lista de Obras no chip dele
   { rota: "contratante", id: "contratante-aba", caminho: "/obras/contratante/sinfra/medicoes", destino: "/obras",
     perfis: ["diretoria"], espera: ".ob-lista" },

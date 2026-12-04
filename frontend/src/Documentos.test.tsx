@@ -1,392 +1,313 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { api, apiForm, ouvirSessaoExpirada } from "./api";
-import DocumentosCertidoes from "./DocumentosCertidoes";
-import DocumentosGarantias from "./DocumentosGarantias";
-import DocumentosRegularidade from "./DocumentosRegularidade";
-import { competenciaDoNome } from "./documentosDados";
-import { chipCertidao, competenciasRegularidade } from "./matriz";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Documentos from "./Documentos";
+import { lembrarEnderecoAntigo, type ConteudoZip, type Painel } from "./documentosTela";
+import { PAINEL } from "./documentosTeste";
+import type { Usuario } from "./Login";
+import { ProvedorMensagens } from "./mensagemFlutuante";
+import { caminhoDe, useRota } from "./rota";
 
-vi.mock("./api", async (original) => ({
-  ...(await original<typeof import("./api")>()),
-  api: vi.fn(async (caminho: string) => {
-    if (caminho === "/api/documentos") return (await import("./documentosTeste")).PAINEL;
-    return {};
-  }),
-  apiForm: vi.fn(),
-}));
+// A pagina Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): tres abas, a empresa como filtro (?empresa=),
+// os numeros que filtram as certidoes (?situacao=), o ZIP de varias empresas e as garantias. O roteador e' o de verdade;
+// o servidor e o download sao simulados; os dados sao inventados (documentosTeste.ts).
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.mocked(apiForm).mockReset(); window.history.replaceState(null, "", "/"); });
+const { api, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, baixarArquivo }));
 
-const usuario = { id: 1, nome: "U", email: "u@lotufo.com", perfil: "engenharia" };
+const PERMISSOES: Record<string, string[]> = {
+  engenharia: ["editar_cadastros"], admin: ["editar_cadastros"], diretoria: [],
+};
+const usuario = (perfil: string): Usuario => ({ id: 1, nome: "Pessoa de Exemplo", email: "pessoa@exemplo.com.br", perfil, permissoes: PERMISSOES[perfil] });
 
-const linhaDe = (nome: string) => screen.getByRole("link", { name: nome }).closest("li")!;
+function Pagina({ perfil }: { perfil: string }) {
+  const { rota, busca, ir } = useRota();
+  if (rota.tela !== "documentos") return <p data-testid="fora">{caminhoDe(rota)}</p>;
+  return <Documentos pagina={rota.pagina ?? "certidoes"} busca={busca} ir={ir} usuario={usuario(perfil)} />;
+}
 
-// #820: as tres paginas sem a fileira de abas; cada uma traz no alto o contador do que pede acao, e o "Anexar PDF"
-// fica onde se anexa (Certidoes e Regularidade)
-test.each([
-  ["Certidões", () => <DocumentosCertidoes usuario={usuario} />, "2 a renovar", "contador--critico", true],
-  ["Regularidade mensal", () => <DocumentosRegularidade usuario={usuario} />, "1 faltando", "contador--critico", true],
-  ["Garantias", () => <DocumentosGarantias />, "1 a conferir", "contador--breve", false],
-])("página %s: sem abas, o contador no alto e o Anexar PDF só onde se anexa", async (_nome, pagina, conta, classe, anexa) => {
-  render(pagina());
-  const contador = await screen.findByText(conta);
-  expect(contador.closest(".contador")!.className).toContain(classe);
-  expect(contador.closest(".doc-topo")).toBeTruthy();
-  expect(screen.queryByRole("tab")).toBeNull();
-  expect(screen.queryByRole("tablist")).toBeNull();
-  expect(!!screen.queryByRole("button", { name: /Anexar PDF/ })).toBe(anexa);
-});
+const zip = (c: Partial<ConteudoZip> & { entidade_id: number; entidade: string }): ConteudoZip =>
+  ({ vao: [], faltam: [], total: 0, falha: null, ...c });
+const CONTEUDO: Record<number, ConteudoZip> = {
+  1: zip({ entidade_id: 1, entidade: "Construtora Alfa Ltda", vao: ["federal", "estadual", "trabalhista"], total: 5,
+    faltam: [{ chave: "municipal", motivo: "vencida", validade: "2026-11-30" }, { chave: "fgts", motivo: "valida_ate", validade: "2026-12-06" }] }),
+  2: zip({ entidade_id: 2, entidade: "Consórcio Via Leste", vao: ["fgts"], total: 2, faltam: [{ chave: "federal", motivo: "sem_registro", validade: null }] }),
+  3: zip({ entidade_id: 3, entidade: "Beta Construções Ltda", vao: ["municipal", "fgts"], total: 2 }),
+  4: zip({ entidade_id: 4, entidade: "Gama Pavimentação Ltda", falha: { motivo: "nenhuma_exigida" } }),
+};
 
-test("aba Certidões: uma linha por empresa, chips com os dias e a cor pela situação", async () => {
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  const l = within(linhaDe("Lotufo"));
-  l.getByText("própria");
-  // cinco chips (Federal, FGTS, CNDT, Estadual, Municipal); falência nao exigida fica fora
-  const chip = (rotulo: string) => l.getByText(rotulo, { selector: ".doc-chip__rotulo" }).closest(".doc-chip")!;
-  expect(chip("FGTS").textContent).toContain("4 d");
-  expect(chip("FGTS").textContent).toContain("27/09/2026");
-  expect(chip("FGTS").className).toContain("doc-chip--breve");
-  expect(chip("Federal").textContent).toContain("120 d");
-  expect(chip("Federal").className).toContain("doc-chip--feito");
-  expect(chip("Municipal").textContent).toContain("vencida");
-  expect(chip("Municipal").className).toContain("doc-chip--critico");
-  expect(chip("CNDT").className).toContain("doc-chip--neutro");     // nao cadastrada nesta empresa
-  // #767: a situacao tem forma alem da cor (o glifo dela); o que nao tem situacao fica sem glifo
-  expect(["FGTS", "Federal", "Municipal"].map(c => chip(c).querySelector(".glifo")?.className)).toEqual(
-    ["glifo glifo--breve", "glifo glifo--feito", "glifo glifo--critico"]);
-  expect(chip("CNDT").querySelector(".glifo")).toBeNull();
-  expect(l.queryByText("Falência")).toBeNull();
-  // o chip abre o PDF; a empresa abre a pagina dela
-  expect(chip("FGTS").getAttribute("href")).toBe("/api/certidoes/7/arquivo");
-  expect(screen.getByRole("link", { name: "Lotufo" }).getAttribute("href")).toBe("/documentos/1");
-});
-
-test("empresa sem certidão exigida sai da aba Certidões e continua no Anexar PDF e na aba Regularidade (#651)", async () => {
-  vi.mocked(apiForm).mockResolvedValueOnce({
-    ok: false, motivo: "datas-implausiveis", digitavel: true, mensagem: "Confira as datas no documento e digite",
-    lidos: { entidade_id: 1, tipo: "trabalhista", emissao: "2026-06-24", validade: "2028-12-21", natureza: "negativa" },
+function abrir(url: string, perfil = "engenharia", painel: Painel | Error = PAINEL) {
+  api.mockImplementation(async (c: string) => {
+    if (c === "/api/documentos") { if (painel instanceof Error) throw painel; return painel; }
+    if (c.startsWith("/api/documentos/zip/conteudo")) {
+      const ids = new URLSearchParams(c.split("?")[1]).get("entidades")!.split(",").map(Number);
+      return { data: "2026-12-02", empresas: ids.map(i => CONTEUDO[i]) };
+    }
+    throw new Error(`sem dado: ${c}`);
   });
-  const { rerender } = render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  expect([...screen.getByRole("list", { name: "Certidões por empresa" }).querySelectorAll(".doc-linha__nome a")].map(a => a.textContent))
-    .toEqual(["Beta Ltda", "Consórcio Alfa", "Lotufo"]);
-  fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [new File(["%PDF"], "cndt.pdf", { type: "application/pdf" })] } });
-  await screen.findByText(/Confira as datas/);
-  within(screen.getByLabelText("Empresa")).getByRole("option", { name: /Consórcio Sem Certidão/ });
-  rerender(<DocumentosRegularidade usuario={usuario} />);
-  await screen.findByText(/Não exigida: .*Consórcio Sem Certidão/);
+  window.history.replaceState(null, "", url);
+  return render(<ProvedorMensagens><Pagina perfil={perfil} /></ProvedorMensagens>);
+}
+
+const endereco = () => window.location.pathname + window.location.search;
+const texto = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+const certidoes = () => screen.getByRole("region", { name: "Certidões" });
+const numerosDe = () => screen.getByRole("region", { name: /^Números das certidões/ });
+const numero = (nome: RegExp) => within(numerosDe()).getByRole("button", { name: nome });
+const linhas = () => within(certidoes()).getAllByRole("row").filter(r => r.classList.contains("k-tabela__linha"));
+const titulos = () => linhas().map(r => texto(r.querySelector(".k-tabela__titulo")));
+const grupos = () => within(certidoes()).getAllByRole("row").filter(r => r.classList.contains("k-tabela__grupo"))
+  .map(r => texto(r.querySelector(".k-tabela__grupo-nome")));
+
+beforeEach(() => {
+  baixarArquivo.mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn().mockResolvedValue(undefined) } });
 });
+afterEach(() => { cleanup(); api.mockReset(); baixarArquivo.mockReset(); window.history.replaceState(null, "", "/"); });
 
-test("vence hoje e vence em até 7 dias são âmbar ou vermelho pelas regras da legenda", () => {
-  const l = (dias: number | null, situacao: "ok" | "vencida" | "faltando" = "ok") => ({
-    tipo_id: 1, chave: "fgts", tipo: "FGTS", link_emissao: null, exigida: true, situacao, dias,
-    certidao: { id: 1, emissao: "2026-08-01", validade: "2026-09-27", natureza: "negativa" } });
-  expect(chipCertidao(l(0), "x")).toMatchObject({ cor: "critico", valor: "hoje" });
-  expect(chipCertidao(l(7), "x")).toMatchObject({ cor: "breve", valor: "7 d" });
-  expect(chipCertidao(l(8), "x")).toMatchObject({ cor: "feito", valor: "8 d" });
-  expect(chipCertidao(l(null, "faltando"), "x")).toMatchObject({ cor: "critico", valor: "sem registro" });
-});
-
-test("aba Regularidade: só quem tem folha, seis meses com o estado de cada um", async () => {
-  render(<DocumentosRegularidade usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  expect(screen.queryByRole("link", { name: "Beta Ltda" })).toBeNull();
-  const l = within(linhaDe("Lotufo"));
-  // #651: antes do primeiro PDF da empresa (06/2026) o mes nao e' cobrado: "—", sem cor
-  const chips = l.getAllByRole("img");
-  expect(chips.map(i => i.getAttribute("aria-label") ?? i.textContent)).toEqual([
-    "03/2026: sem registro", "04/2026: sem registro", "05/2026: sem registro", "06/2026: anexada", "07/2026: faltando", "08/2026: sem registro",
-  ]);
-  // #699: so' a competencia esperada (07/2026) aparece "faltando"; a outra sem PDF fica "—"
-  expect(chips[5].textContent).toBe("—");
-  expect(chips[0].textContent).toBe("—");
-  expect(chips[0].closest(".doc-chip")!.className).toContain("doc-chip--neutro");
-  expect(chips[4].closest(".doc-chip")!.className).toContain("doc-chip--breve");
-  expect([chips[3], chips[4]].map(c => c.querySelector(".glifo")?.className)).toEqual(["glifo glifo--feito", "glifo glifo--breve"]);
-  l.getByText("última: junho, 08/07");
-  screen.getByText(/Não exigida: .*Beta Ltda/);
-  screen.getByText("Agosto esperada a partir de 10/09.");
-  expect(l.getAllByRole("img")[3].closest("a")!.getAttribute("href")).toBe("/api/documentos/regularidades/9/arquivo");
-});
-
-test("a competência esperada só vale a partir do dia 10 do mês seguinte (antes, aguardando o DP)", () => {
-  const meses = competenciasRegularidade("2026-11-07");
-  expect(meses.map(m => m.competencia)).toEqual(["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"]);
-  expect(meses.map(m => m.aguardando)).toEqual([false, false, false, false, false, true]);
-  expect(competenciasRegularidade("2026-11-10")[5].aguardando).toBe(false);
-  expect(competenciasRegularidade("2027-01-05")[5]).toEqual({ competencia: "2026-12", aguardando: true });
-});
-
-test("aba Garantias: por órgão, com a contagem, e os quatro chips por obra (sem ART)", async () => {
-  render(<DocumentosGarantias />);
-  await screen.findByText("Obra Alfa");
-  expect(screen.getAllByRole("heading", { level: 2 }).map(h => h.textContent)).toEqual([
-    "SINFRA 2 obras", "MTPAR 1 obra", "Prefeituras 1 obra",
-  ]);
-  const alfa = within(screen.getByText("Obra Alfa").closest("li")!);
-  alfa.getByText("AP-9"); alfa.getByText("05/10/2026"); alfa.getByText("sim"); alfa.getByText("registrado");
-  expect(alfa.queryByText("registrada")).toBeNull();
-  expect(screen.queryByText("ART")).toBeNull();
-  expect(screen.getAllByText("CNO", { selector: ".doc-linha--cabeca span" }).length).toBeGreaterThan(0);
-  const delta = within(screen.getByText("Obra Delta").closest("li")!);
-  expect(delta.getAllByText("sem registro")).toHaveLength(1);     // apólice
-  expect(delta.getByText("não, até 31/03/2027").closest(".doc-chip")!.className).toContain("doc-chip--breve");
-  // #651: o ultimo documento venceu: diz o que se sabe, sem vermelho
-  expect(delta.getByText("Último registro: 01/09/2026").closest(".doc-chip")!.className).toContain("doc-chip--neutro");
-  expect(within(screen.getByText("Obra Beta").closest("li")!).getAllByText("sem registro").length).toBe(4);   // sem garantia: tudo sem registro
-});
-
-test("contrato de contratante privado aparece no grupo Privados (#651)", async () => {
-  const { api } = await import("./api");
-  const base = (await import("./documentosTeste")).PAINEL;
-  vi.mocked(api).mockImplementationOnce(async () => ({ ...base,
-    contratos: base.contratos.map(o => ({ ...o, tipo_contratante: o.contrato_id === 7 ? "PRIVADO" : "PÚBLICO" })) }));
-  render(<DocumentosGarantias />);
-  await screen.findByText("Obra Gama");
-  expect(screen.getAllByRole("heading", { level: 2 }).map(h => h.textContent)).toEqual([
-    "SINFRA 2 obras", "MTPAR 1 obra", "Privados 1 obra",
-  ]);
-  within(screen.getByRole("region", { name: "Garantias de Privados" })).getByText("Obra Gama");
-});
-
-test("grupo grande mostra as primeiras obras e '+N obras'", async () => {
-  const mais = Array.from({ length: 11 }, (_, i) => ({ contrato_id: 100 + i, obra: `Obra X${i}`, entidade_id: 1, garantia: null,
-    orgao: "SES", art: null, cno: null, cobre_execucao: { cobre: null, ate: null } }));
-  const { api } = await import("./api");
-  vi.mocked(api).mockImplementationOnce(async () => ({ ...(await import("./documentosTeste")).PAINEL, contratos: mais }));
-  render(<DocumentosGarantias />);
-  await screen.findByText("Obra X0");
-  expect(screen.queryByText("Obra X8")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "+3 obras" }));
-  screen.getByText("Obra X10");
-});
-
-test("garantia sem fim de execução cadastrado: 'Cobre a execução' fica neutro, não vermelho", async () => {
-  const { api } = await import("./api");
-  const obra = { contrato_id: 200, obra: "Obra Sem Fim", entidade_id: 1, orgao: "SES", art: "A", cno: "1",
-    garantia: { apolice: "AP-1", vigencia_fim: "2027-12-31", dias: 400, origem: "contrato" as const, situacao: "ok" as const },
-    cobre_execucao: { cobre: null, ate: null } };
-  vi.mocked(api).mockImplementationOnce(async () => ({ ...(await import("./documentosTeste")).PAINEL, contratos: [obra] }));
-  render(<DocumentosGarantias />);
-  await screen.findByText("Obra Sem Fim");
-  const chip = within(screen.getByText("Obra Sem Fim").closest("li")!).getByText("—").closest(".doc-chip")!;
-  expect(chip.className).toContain("doc-chip--neutro");
-});
-
-test("a legenda muda com a aba", async () => {
-  render(<DocumentosGarantias />);
-  await screen.findByText("Obra Alfa");
-  screen.getByText("não cobre");
-  const legenda = within(screen.getByRole("list", { name: "Legenda das cores" }));
-  legenda.getByText("sem registro");
-  expect(legenda.queryByText(/vencida/)).toBeNull();
-  expect(screen.queryByText("aguardando o DP")).toBeNull();
-});
-
-test("a empresa abre como filha da página de onde se veio: Certidões na aba certidões, Regularidade na aba dela (#820)", async () => {
-  render(<DocumentosCertidoes usuario={usuario} />);
-  expect((await screen.findByRole("link", { name: "Lotufo" })).getAttribute("href")).toBe("/documentos/1");
-  cleanup();
-  render(<DocumentosRegularidade usuario={usuario} />);
-  expect((await screen.findByRole("link", { name: "Lotufo" })).getAttribute("href")).toBe("/documentos/1/regularidade");
-});
-
-test("diretoria na Regularidade: vê os meses, sem o Anexar PDF", async () => {
-  render(<DocumentosRegularidade usuario={{ ...usuario, perfil: "diretoria" }} />);
-  await screen.findByRole("list", { name: "Regularidade mensal por empresa" });
-  expect(screen.queryByRole("button", { name: /Anexar PDF/ })).toBeNull();
-  expect(screen.queryByLabelText(/Escolher PDFs/i)).toBeNull();
-});
-
-test("diretoria vê o ZIP, mas não o Anexar PDF", async () => {
-  render(<DocumentosCertidoes usuario={{ ...usuario, perfil: "diretoria" }} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  expect(screen.queryByRole("button", { name: /Anexar PDF/ })).toBeNull();
-  expect(screen.queryByLabelText(/Escolher PDFs/i)).toBeNull();
-  screen.getByRole("button", { name: "ZIP das certidões vigentes de Lotufo" });
-});
-
-const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
-
-test("Anexar PDF: datas lidas implausíveis abrem a digitação já preenchida (gate Sol S6)", async () => {
-  vi.mocked(apiForm).mockResolvedValueOnce({
-    ok: false, motivo: "datas-implausiveis", digitavel: true,
-    mensagem: "As datas lidas (emissão 24/06/2026, validade 21/12/2028) não batem com o prazo normal desta certidão: confira no documento e digite",
-    lidos: { entidade_id: 1, tipo: "trabalhista", emissao: "2026-06-24", validade: "2028-12-21", natureza: "negativa" },
+describe("Documentos: a página, as abas e os números", () => {
+  it("abre em Certidões com A renovar agora escolhido: a quebra, a cobrança, o protocolo previsto hoje e só as linhas a renovar", async () => {
+    abrir("/documentos");
+    expect(screen.getByRole("heading", { level: 1, name: "Documentos" })).toBeTruthy();
+    await screen.findByRole("region", { name: "Certidões" });
+    const abas = screen.getByRole("tablist", { name: "Vistas de Documentos" });
+    expect(within(abas).getAllByRole("tab").map(t => [texto(t), t.getAttribute("aria-selected")]))
+      .toEqual([["Certidões44 a renovar", "true"], ["Regularidade mensal11 sem a competência esperada", "false"],
+        ["Garantias33 com pendência", "false"]]);
+    expect(numero(/A renovar agora/).getAttribute("aria-pressed")).toBe("true");
+    expect(texto(numero(/A renovar agora/))).toContain("1 vencida · 1 sem registro · 2 até o protocolo");
+    expect(texto(numero(/A renovar agora/))).toContain("filtrando");
+    expect(texto(numero(/Vencem em 30 dias/))).toContain("1");
+    expect(texto(numero(/Em dia/))).toContain("4");
+    const cobranca = within(numerosDe()).getByText("Cobrança automática").closest(".k-numero")!;
+    expect(texto(cobranca)).toContain("Hoje às 08:00");
+    expect(texto(cobranca)).toContain("para faturamento@… +1 · 4 certidões");
+    expect(texto(within(certidoes()).getByRole("note")))
+      .toBe("Protocolo previsto hoje: 2 certidões a renovar de Construtora Alfa Ltda (Municipal, FGTS).");
+    expect(titulos()).toEqual(["Municipal (Cuiabá)", "FGTS (CRF)", "Federal (RFB/PGFN)", "Municipal (Cuiabá)"]);
+    expect(grupos()).toEqual(["Construtora Alfa Ltda", "Consórcio Via Leste", "Beta Construções Ltda"]);
+    expect(within(certidoes()).getByText("4 de 9")).toBeTruthy();
+    // o vocabulario da tela: nada de "régua", de "Registrar cobrança" nem de prazo do orgao
+    const tudo = document.body.textContent ?? "";
+    for (const proibido of ["régua", "Registrar cobrança", "Pagamento em atraso", "prazo do órgão venceu"]) expect(tudo).not.toContain(proibido);
   });
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [pdf("cndt.pdf")] } });
-  await screen.findByText(/não batem com o prazo normal/);
-  expect(vi.mocked(apiForm).mock.calls.at(-1)![0]).toBe("/api/documentos/anexar/ler");
-  expect((screen.getByLabelText("Empresa") as HTMLSelectElement).value).toBe("1");
-  expect((screen.getByLabelText("Documento") as HTMLSelectElement).value).toBe("trabalhista");
-  expect((screen.getByLabelText("Emissão") as HTMLInputElement).value).toBe("2026-06-24");
-  expect((screen.getByLabelText(/^Validade/) as HTMLInputElement).value).toBe("2028-12-21");
-});
 
-test("Anexar PDF: certidão lida abre a janela do anexo para conferir, e descarta", async () => {
-  vi.mocked(apiForm).mockResolvedValueOnce({
-    ok: true, leitura: { tipo: "fgts", tipo_nome: "FGTS", natureza: "negativa", entidade_id: 1, entidade: "Lotufo",
-      emissao: "2026-09-20", validade: "2026-10-19", numero: "123", validade_calculada: false },
+  it("o número escolhido filtra (?situacao=); o mesmo número de novo, ou Mostrar todas, mostra todas", async () => {
+    abrir("/documentos");
+    await screen.findByRole("region", { name: "Certidões" });
+    fireEvent.click(numero(/Em dia/));
+    expect(endereco()).toBe("/documentos?situacao=emdia");
+    expect(titulos()).toEqual(["Federal (RFB/PGFN)", "Trabalhista (CNDT)", "FGTS (CRF)", "FGTS (CRF)"]);
+    expect(numero(/Em dia/).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(numero(/Em dia/));
+    expect(endereco()).toBe("/documentos?situacao=todas");
+    // todas: as exigidas, o "não se aplica" e a nao exigida com PDF
+    expect(linhas()).toHaveLength(11);
+    expect(within(certidoes()).getByText("9 exigidas + 2 sem exigência")).toBeTruthy();
+    // o protocolo previsto hoje continua avisado com todas na tela
+    expect(within(certidoes()).getByRole("note")).toBeTruthy();
+    fireEvent.click(numero(/Vencem em 30 dias/));
+    expect(titulos()).toEqual(["Estadual (SEFAZ/PGE-MT)"]);
+    fireEvent.click(within(certidoes()).getByRole("button", { name: "Mostrar todas" }));
+    expect(endereco()).toBe("/documentos?situacao=todas");
   });
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [pdf("crf.pdf")] } });
-  await screen.findByText("19/10/2026");
-  const janela = screen.getByRole("dialog", { name: /Anexar PDF/ });
-  within(janela).getByRole("article", { name: "crf.pdf" });
-  within(janela).getByText("Confira");
-  fireEvent.click(within(janela).getByRole("button", { name: "Descartar" }));
-  expect(within(janela).queryByRole("article", { name: "crf.pdf" })).toBeNull();
-});
 
-test("Anexar PDF: a folha do DP aparece como regularidade e grava pelo endpoint único", async () => {
-  vi.mocked(apiForm)
-    .mockResolvedValueOnce({ ok: true, documento: "regularidade",
-      leitura: { documento: "regularidade", competencia: "2026-08", entidade_id: 1, entidade: "Lotufo" } } as never)
-    .mockResolvedValueOnce({ documento: "regularidade", entidade: "Lotufo", competencia: "2026-08" } as never);
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [pdf("folha.pdf")] } });
-  await screen.findByText(/regularidade mensal de 08\/2026/);
-  fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
-  expect((await screen.findAllByText("Salva: Lotufo · regularidade mensal de 08/2026")).length).toBeGreaterThan(0);
-  expect(vi.mocked(apiForm).mock.calls.at(-1)![0]).toBe("/api/documentos/anexar");
-});
-
-test("Anexar PDF: folha de empresa desconhecida cai na fila humana como recusada", async () => {
-  vi.mocked(apiForm).mockResolvedValueOnce({ ok: false, motivo: "regularidade-sem-empresa", digitavel: false,
-    mensagem: "Folha do DP de 08/2026: empresa não identificada no cadastro." });
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  fireEvent.change(screen.getByLabelText("Escolher PDFs para anexar"), { target: { files: [pdf("folha.pdf")] } });
-  expect((await screen.findAllByText(/empresa não identificada/)).length).toBeGreaterThan(0);
-  screen.getByRole("button", { name: "Descartar" });
-});
-
-test("o ZIP das vigentes fica na linha da empresa e diz o que ela respondeu", async () => {
-  const buscar = vi.fn(async () => new Response(JSON.stringify({ detail: "nenhuma certidão vigente em 2026-09-23" }), { status: 422 }));
-  vi.stubGlobal("fetch", buscar);
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  fireEvent.click(screen.getByRole("button", { name: "ZIP das certidões vigentes de Lotufo" }));
-  expect((screen.getByLabelText("Certidões vigentes em") as HTMLInputElement).value).toBe("2026-09-23");
-  fireEvent.click(screen.getByRole("button", { name: "Baixar ZIP" }));
-  await screen.findByText(/Lotufo: nenhuma certidão vigente em 2026-09-23/);
-  expect(buscar).toHaveBeenCalledTimes(1);
-  expect(buscar.mock.calls[0]).toEqual(["/api/documentos/zip?entidade_id=1&data=2026-09-23", { credentials: "include" }]);
-});
-
-test("o ZIP das vigentes com a sessão expirada abre a janela Sessão expirada (o 401 único de api.ts)", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "Sessão inválida ou expirada" }), { status: 401 })));
-  const aviso = vi.fn();
-  const desfazer = ouvirSessaoExpirada(aviso);
-  try {
-    render(<DocumentosCertidoes usuario={usuario} />);
-    await screen.findByRole("link", { name: "Lotufo" });
-    fireEvent.click(screen.getByRole("button", { name: "ZIP das certidões vigentes de Lotufo" }));
-    fireEvent.click(screen.getByRole("button", { name: "Baixar ZIP" }));
-    await screen.findByText(/Lotufo: Sessão expirada: entre novamente para continuar\./);
-    expect(aviso).toHaveBeenCalledTimes(1);
-  } finally { desfazer(); }
-});
-
-test("competência pelo nome do arquivo do DP", () => {
-  expect(competenciaDoNome("042026 - LOTUFO ENGENHARIA.pdf")).toBe("2026-04");
-  expect(competenciaDoNome("Documentos Lotufo.pdf")).toBe("");
-});
-
-// o link salvo da tela antiga (?empresa=N) e' trocado pelo App: o caso mora em App.test.tsx
-
-/* ---------------------------------------------------------------- Renovar agora (#658) */
-
-const bloco = () => within(screen.getByRole("region", { name: "Renovar agora" }));
-
-test("Renovar agora: uma linha por certidão, com a validade, Emitir e Anexar", async () => {
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  const linhas = bloco().getAllByRole("listitem");
-  expect(linhas.map(x => x.querySelector(".doc-renovar__certidao")!.textContent)).toEqual(["Municipal", "FGTS"]);
-  // a vencida em vermelho, a que vence antes do proximo protocolo em ambar
-  expect(linhas[0].querySelector(".doc-chip")!.className).toContain("doc-chip--critico");
-  expect(linhas[0].textContent).toContain("20/09/2026");
-  expect(linhas[1].querySelector(".doc-chip")!.className).toContain("doc-chip--breve");
-  expect(linhas[1].textContent).toContain("27/09/2026");
-  expect(linhas[1].querySelector(".doc-linha__nome")!.textContent).toBe("Lotufo");
-  expect(within(linhas[1]).getByRole("link", { name: /Emitir FGTS de Lotufo/ }).getAttribute("href")).toBe("https://emissao.exemplo.com.br/fgts");
-  // decisao D6 do dono (#767): aqui toda linha pede acao, entao o Emitir e' o botao de destaque
-  expect(within(linhas[1]).getByRole("link", { name: /Emitir FGTS de Lotufo/ }).className).toContain("btn--primario");
-  expect(linhas.map(x => x.querySelector(".doc-chip .glifo")?.className)).toEqual(["glifo glifo--critico", "glifo glifo--breve"]);
-  within(linhas[1]).getByRole("button", { name: "Anexar FGTS de Lotufo" });
-  // o bloco e' da pagina Certidoes
-  cleanup();
-  render(<DocumentosGarantias />);
-  await screen.findByText("Obra Alfa");
-  expect(screen.queryByRole("region", { name: "Renovar agora" })).toBeNull();
-});
-
-test("Renovar agora: diretoria vê as linhas, sem Emitir nem Anexar", async () => {
-  render(<DocumentosCertidoes usuario={{ ...usuario, perfil: "diretoria" }} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  expect(bloco().getAllByRole("listitem")).toHaveLength(2);
-  expect(bloco().queryByRole("link", { name: /Emitir/ })).toBeNull();
-  expect(bloco().queryByRole("button", { name: /Anexar/ })).toBeNull();
-});
-
-test("sem nada a renovar o bloco não aparece, o contador some e o chip que vence depois do protocolo não fica âmbar", async () => {
-  const { PAINEL } = await import("./documentosTeste");
-  const lotufo = PAINEL.empresas.find(x => x.entidade_id === 1)!;
-  vi.mocked(api).mockResolvedValueOnce({
-    ...PAINEL, renovar_agora: [],
-    empresas: [{ ...lotufo, certidoes: lotufo.certidoes.filter(x => x.chave === "fgts").map(x => ({ ...x, renovar: false, proximo_protocolo: null })) }],
+  it("a linha diz a situação, a leitura manual, o protocolo previsto, a positiva com efeito de negativa e a falta de emissão online", async () => {
+    abrir("/documentos?situacao=todas");
+    await screen.findByRole("region", { name: "Certidões" });
+    const fgts = linhas().find(r => texto(r).startsWith("FGTS (CRF)dados informados manualmente"))!;
+    expect(texto(fgts)).toContain("Vence em 4 dias");
+    expect(texto(fgts)).toContain("protocolo previsto hoje");
+    const estadual = linhas().find(r => texto(r).startsWith("Estadual"))!;
+    expect(texto(estadual)).toContain("positiva com efeito de negativa");
+    const beta = linhas().filter(r => texto(r).startsWith("Municipal"))[1];
+    expect(texto(beta)).toContain("Sem emissão online");
+    expect(texto(beta)).toContain("solicitar ao emissor");
+    expect(within(beta).queryByRole("link", { name: /^Emitir/ })).toBeNull();
+    const naoSeAplica = linhas().find(r => texto(r).includes("Não se aplica"))!;
+    expect(within(naoSeAplica).queryByRole("button")).toBeNull();
+    const gama = linhas().find(r => texto(r).includes("Não exigida"))!;
+    expect(gama.classList.contains("k-tabela__linha--concluida")).toBe(true);
+    expect(within(gama).getByRole("link", { name: /Ver o PDF de Falência/ }).getAttribute("href")).toBe("/api/certidoes/46/arquivo");
   });
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  expect(screen.queryByRole("region", { name: "Renovar agora" })).toBeNull();
-  expect(screen.queryByText(/a renovar/)).toBeNull();
-  const chip = within(linhaDe("Lotufo")).getByText("FGTS", { selector: ".doc-chip__rotulo" }).closest(".doc-chip")!;
-  expect(chip.textContent).toContain("4 d");
-  expect(chip.className).toContain("doc-chip--feito");
-  // diretoria, sem nada a renovar: no alto so' a legenda (sem contador nem Anexar)
-  cleanup();
-  vi.mocked(api).mockResolvedValueOnce({ ...PAINEL, renovar_agora: [], empresas: [] });
-  render(<DocumentosCertidoes usuario={{ ...usuario, perfil: "diretoria" }} />);
-  await screen.findByText("Nenhuma empresa.");
-  const alto = document.querySelector(".doc-topo")!;
-  expect(alto.querySelector(".contador")).toBeNull();
-  expect(alto.querySelector("button")).toBeNull();
-  within(alto as HTMLElement).getByRole("list", { name: "Legenda das cores" });
-  expect(screen.queryByRole("region", { name: "Certidões por empresa" })).toBeNull();
+
+  it("Emitir abre o site do emissor e copia o CNPJ; Copiar no grupo copia e diz Copiado", async () => {
+    abrir("/documentos");
+    await screen.findByRole("region", { name: "Certidões" });
+    const emitir = within(certidoes()).getByRole("link", { name: "Emitir FGTS (CRF) de Construtora Alfa Ltda (abre o site do emissor e copia o CNPJ)" });
+    expect(emitir.getAttribute("href")).toBe("https://emissao.exemplo.com.br/fgts");
+    expect(emitir.getAttribute("target")).toBe("_blank");
+    expect(emitir.classList.contains("k-botao--cheio")).toBe(true);
+    await act(async () => { fireEvent.click(emitir); });
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("11.222.333/0001-00");
+    expect(await screen.findByText("CNPJ copiado")).toBeTruthy();
+    await act(async () => { fireEvent.click(within(certidoes()).getByRole("button", { name: "Copiar o CNPJ de Consórcio Via Leste" })); });
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith("44.555.666/0001-99");
+    expect(within(certidoes()).getByRole("button", { name: "CNPJ copiado" })).toBeTruthy();
+  });
+
+  it("a cobrança que não saiu hoje fica em vermelho, com a última e as que não foram cobradas", async () => {
+    abrir("/documentos", "engenharia", { ...PAINEL, cobranca: { ultima: "2026-12-01T08:00", certidoes: 4, para: [], nao_enviada_hoje: true } });
+    await screen.findByRole("region", { name: "Certidões" });
+    const cobranca = within(numerosDe()).getByRole("status");
+    expect(cobranca.classList.contains("doc-cobranca--falha")).toBe(true);
+    expect(texto(cobranca)).toBe("Cobrança automáticaNão enviada hojeúltima em 01/12 às 08:00 · 4 a renovar não foram cobradas hoje");
+    expect(within(cobranca).queryByRole("link")).toBeNull();
+  });
 });
 
-test("a legenda das certidões fala do próximo protocolo, não dos 7 dias", async () => {
-  render(<DocumentosCertidoes usuario={usuario} />);
-  await screen.findByRole("link", { name: "Lotufo" });
-  const legenda = within(screen.getByRole("list", { name: "Legenda das cores" }));
-  legenda.getByText("vence antes do próximo protocolo");
-  expect(legenda.queryByText(/7 dias/)).toBeNull();
+describe("Documentos: a empresa como filtro", () => {
+  it("a empresa do protocolo previsto vira o filtro (?empresa=); o filtro tira a cobrança e mostra todas as linhas dela", async () => {
+    abrir("/documentos");
+    await screen.findByRole("region", { name: "Certidões" });
+    fireEvent.click(within(certidoes()).getByRole("button", { name: "Construtora Alfa Ltda" }));
+    expect(endereco()).toBe("/documentos?empresa=1");
+    expect(screen.getByRole("button", { name: "Remover o filtro Empresa: Construtora Alfa Ltda" })).toBeTruthy();
+    expect(numerosDe().getAttribute("aria-label")).toBe("Números das certidões de Construtora Alfa Ltda");
+    expect(within(numerosDe()).queryByText("Cobrança automática")).toBeNull();
+    expect(numero(/A renovar agora/).getAttribute("aria-pressed")).toBe("false");
+    expect(grupos()).toEqual(["Construtora Alfa Ltda"]);
+    expect(titulos()).toEqual(["Federal (RFB/PGFN)", "Estadual (SEFAZ/PGE-MT)", "Municipal (Cuiabá)", "FGTS (CRF)", "Trabalhista (CNDT)"]);
+    // o caminho diz a aba e a empresa
+    const caminho = screen.getByRole("navigation", { name: "Caminho" });
+    expect(within(caminho).getAllByRole("listitem").map(texto)).toEqual(["Documentos", "Certidões", "Construtora Alfa Ltda"]);
+    fireEvent.click(screen.getByRole("button", { name: "Remover o filtro Empresa: Construtora Alfa Ltda" }));
+    expect(endereco()).toBe("/documentos");
+  });
+
+  it("o consórcio traz as consorciadas; a consorciada diz de qual consórcio", async () => {
+    abrir("/documentos?empresa=2");
+    await screen.findByRole("region", { name: "Certidões" });
+    expect(grupos()).toEqual(["Construtora Alfa Ltda", "Consórcio Via Leste", "Beta Construções Ltda"]);
+    const beta = within(certidoes()).getAllByRole("row").find(r => texto(r).startsWith("Beta Construções Ltda"))!;
+    expect(texto(beta)).toContain("consorciada de Consórcio Via Leste");
+  });
+
+  it("o seletor lista as empresas por grupo e a busca acha pelo CNPJ", async () => {
+    abrir("/documentos");
+    await screen.findByRole("region", { name: "Certidões" });
+    fireEvent.click(screen.getByRole("button", { name: /Empresa:\s*Todas/ }));
+    const lista = screen.getByRole("listbox", { name: "Empresa" });
+    expect(texto(lista)).toContain("Consórcios");
+    expect(texto(lista)).toContain("+2 consorciadas");
+    fireEvent.change(within(lista).getByRole("searchbox"), { target: { value: "77888" } });
+    const opcoes = within(lista).getAllByRole("option");
+    expect(opcoes.map(texto)).toEqual(["Beta Construções Ltda"]);
+    fireEvent.click(opcoes[0]);
+    expect(endereco()).toBe("/documentos?empresa=3");
+  });
+
+  it("trocar de aba mantém só a empresa; a empresa que não existe diz que não foi encontrada", async () => {
+    abrir("/documentos?empresa=1&situacao=emdia");
+    await screen.findByRole("region", { name: "Certidões" });
+    fireEvent.click(screen.getByRole("tab", { name: /Regularidade/ }));
+    expect(endereco()).toBe("/documentos/regularidade?empresa=1");
+    cleanup();
+    abrir("/documentos?empresa=99");
+    expect(await screen.findByText("Empresa não encontrada ou sem documento exigido.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remover o filtro Empresa: #99" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ver todas as empresas" }));
+    expect(endereco()).toBe("/documentos");
+  });
+
+  it("o endereço antigo da página da empresa, já redirecionado pelo App, é dito ao leitor de tela uma vez", async () => {
+    lembrarEnderecoAntigo("/documentos/3/garantia");
+    abrir("/documentos/garantias?empresa=3");
+    expect(screen.getByText("Endereço antigo /documentos/3/garantia redirecionado.")).toBeTruthy();
+    cleanup();
+    abrir("/documentos/garantias?empresa=3");
+    expect(screen.queryByText(/Endereço antigo/)).toBeNull();
+  });
 });
 
-test("aba Garantias: os quatro chips em quatro colunas, no cabeçalho e nas linhas", async () => {
-  render(<DocumentosGarantias />);
-  await screen.findByText("Obra Alfa");
-  const grupo = screen.getByRole("region", { name: "Garantias de SINFRA" });
-  const grades = [...grupo.querySelectorAll(".doc-chips")];
-  expect(grades).toHaveLength(3);                                   // o cabecalho e as duas obras
-  for (const g of grades) { expect(g.className).toContain("doc-chips--4"); expect(g.children).toHaveLength(4); }
-  const css = readFileSync(join(process.cwd(), "src", "documentos.css"), "utf8");
-  expect(css).toContain(".doc-chips--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }");
+describe("Documentos: perfis", () => {
+  it("a diretoria só consulta: sem Anexar PDF, sem Emitir e sem Anexar na linha; Ver PDF continua", async () => {
+    abrir("/documentos?situacao=todas", "diretoria");
+    await screen.findByRole("region", { name: "Certidões" });
+    expect(screen.queryByRole("button", { name: /Anexar PDF/ })).toBeNull();
+    expect(within(certidoes()).queryByRole("link", { name: /^Emitir/ })).toBeNull();
+    expect(within(certidoes()).queryByRole("button", { name: /^Anexar/ })).toBeNull();
+    expect(within(certidoes()).queryByText("Sem emissão online")).toBeNull();
+    expect(within(certidoes()).getAllByRole("link", { name: /^Ver o PDF/ }).length).toBeGreaterThan(0);
+    expect(texto(within(numerosDe()).getByText("Cobrança automática").closest(".k-numero"))).toContain("Hoje às 08:00");
+    expect(within(numerosDe()).queryByRole("link")).toBeNull();
+  });
+
+  it("a engenharia anexa pelo alto e pela linha; o administrador abre os envios pela cobrança", async () => {
+    abrir("/documentos", "engenharia");
+    await screen.findByRole("region", { name: "Certidões" });
+    expect(screen.getByRole("button", { name: /Anexar PDF/ })).toBeTruthy();
+    expect(within(certidoes()).getByRole("button", { name: "Anexar FGTS (CRF) de Construtora Alfa Ltda" })).toBeTruthy();
+    expect(within(numerosDe()).queryByRole("link")).toBeNull();
+    cleanup();
+    abrir("/documentos", "admin");
+    await screen.findByRole("region", { name: "Certidões" });
+    fireEvent.click(within(numerosDe()).getByRole("link", { name: /Hoje às 08:00/ }));
+    expect(screen.getByTestId("fora").textContent).toBe("/admin/envios");
+  });
 });
 
-test("falha ao ler o painel: a página diz o que houve, sem o Carregando nem o corpo", async () => {
-  vi.mocked(api).mockRejectedValueOnce(new Error("O servidor não respondeu."));
-  render(<DocumentosGarantias />);
-  await screen.findByRole("alert");
-  expect(screen.queryByText("Carregando…")).toBeNull();
-  expect(document.querySelector(".doc-corpo")).toBeNull();
+describe("Documentos: o ZIP de várias empresas", () => {
+  it("vem com a empresa filtrada e as consorciadas marcadas, mostra a prévia de cada uma e baixa um ZIP só", async () => {
+    abrir("/documentos?empresa=2");
+    await screen.findByRole("region", { name: "Certidões" });
+    fireEvent.click(within(certidoes()).getByRole("button", { name: "Baixar ZIP" }));
+    const janela = screen.getByRole("dialog", { name: "ZIP das certidões vigentes" });
+    expect(texto(janela)).toContain("Empresas · 3 marcadas de 4");
+    expect(texto(janela)).toContain("Próximo protocolo de Consórcio Via Leste: 10/12.");
+    await waitFor(() => expect(texto(janela)).toContain("3 de 5 vigentes em 02/12 · faltam Municipal (vencida em 30/11), FGTS (válida somente até 06/12)"));
+    expect(texto(janela)).toContain("2 de 2 vigentes em 02/12: completo");
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Baixar ZIP" })); });
+    expect(baixarArquivo).toHaveBeenCalledWith("/api/documentos/zip?entidades=1,2,3&data=2026-12-02", "certidoes_2026-12-02.zip");
+    const resultado = within(janela).getByRole("status");
+    expect(texto(resultado)).toContain("ZIP baixado (certidoes_2026-12-02.zip), com 3 pastas. Confira antes de enviar ao órgão: 2 pastas incompletas.");
+    expect(within(resultado).getByRole("button", { name: "Anexar as que faltam" })).toBeTruthy();
+  });
+
+  it("a empresa sem certidão exigida fica sem pasta; marcar só ela não baixa nada", async () => {
+    abrir("/documentos?empresa=4");
+    await screen.findByRole("region", { name: "Certidões" });
+    fireEvent.click(within(certidoes()).getByRole("button", { name: "Baixar ZIP" }));
+    const janela = screen.getByRole("dialog", { name: "ZIP das certidões vigentes" });
+    await waitFor(() => expect(texto(janela)).toContain("nenhuma certidão exigida"));
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Baixar ZIP" })); });
+    expect(baixarArquivo).not.toHaveBeenCalled();
+    expect(texto(within(janela).getByRole("status"))).toContain("Nenhum ZIP gerado.");
+  });
+});
+
+describe("Documentos: Regularidade mensal e Garantias", () => {
+  it("a regularidade mostra os seis meses, a anexada abre o PDF e a esperada que falta conta na aba", async () => {
+    abrir("/documentos/regularidade");
+    const anexada = await screen.findByRole("link", { name: /Anexada: abrir o PDF de .*set/ });
+    const cartao = screen.getByRole("region", { name: "Regularidade mensal" });
+    expect(anexada.getAttribute("href"))
+      .toBe("/api/documentos/regularidades/92/arquivo");
+    expect(within(cartao).getByRole("button", { name: "Anexar regularidade de Construtora Alfa Ltda" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /Regularidade/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("as garantias com pendência abrem primeiro; Ver apólice e Ver comprovante abrem os arquivos do cadastro", async () => {
+    abrir("/documentos/garantias");
+    const apolice = await screen.findByRole("link", { name: "Ver a apólice AP-0001 de Obra Alfa em outra aba" });
+    const cartao = screen.getByRole("region", { name: "Garantias" });
+    expect(apolice.getAttribute("href"))
+      .toBe("/api/documentos/obras/5/apolice");
+    expect(within(cartao).getByRole("link", { name: "Ver o comprovante do CNO 90.000.00001/00 de Obra Alfa em outra aba" }).getAttribute("href"))
+      .toBe("/api/documentos/obras/5/cno");
+    expect(texto(cartao)).not.toContain("Obra Delta");
+    fireEvent.click(within(cartao).getByRole("button", { name: /Todas/ }));
+    expect(endereco()).toBe("/documentos/garantias?ver=todas");
+    expect(texto(screen.getByRole("region", { name: "Garantias" }))).toContain("Obra Delta");
+  });
+});
+
+describe("Documentos: carga", () => {
+  it("a falha de carga diz que nada foi perdido e tenta de novo", async () => {
+    abrir("/documentos", "engenharia", new Error("fora do ar"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText("Não foi possível carregar os documentos: o servidor não respondeu a tempo.")).toBeTruthy();
+    api.mockImplementation(async () => PAINEL);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" })); });
+    expect(await screen.findByRole("region", { name: /^Números das certidões/ })).toBeTruthy();
+  });
 });

@@ -53,6 +53,8 @@ const DESENHOS = {
   "flecha-direita": <path d="M5 12h14M13 6l6 6-6 6" />,
   // SIGA e Processo (04/12/2026): os tracos dos prototipos aprovados; os cinco tipos de movimentacao na linha do tempo
   relogio: <><circle cx="12" cy="12" r="9" /><path d="M12 7.5V12l3 2" /></>,
+  // o "nao se aplica" e o "Sem emissão online" de Documentos (prototipo aprovado de 03/12/2026)
+  ban: <><circle cx="12" cy="12" r="9.5" /><path d="M5.3 5.3l13.4 13.4" /></>,
   funil: <path d="M4 6.5h16M7 12h10M10 17.5h4" />,
   somar: <path d="M12 5v14M5 12h14" />,
   olho: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="3" /></>,

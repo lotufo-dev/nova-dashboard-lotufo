@@ -417,9 +417,10 @@ describe("App: instalação não autorizada", () => {
 // A moldura do kit (03/12/2026) em toda rota logada. O comportamento do menu (recolher, gaveta, dica) e' de
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
-  const LEGADO = ["/avisos", "/conta", "/documentos/garantias"];
-  // as tres vistas de Medicoes (#925), Obras, a pagina da medicao, o Financeiro (docs/adr/0023) e o SIGA sao do kit, como o Inicio
-  const TA = ["/inicio", "/obras", "/medicoes", "/medicoes/mes", "/medicoes/12-meses", "/obras/1/medicoes/5", "/siga", "/financeiro", "/financeiro/fechamento"];
+  const LEGADO = ["/avisos", "/conta"];
+  // as tres vistas de Medicoes (#925), Obras, a pagina da medicao, o Financeiro (docs/adr/0023), o SIGA e Documentos (docs/adr/0028) sao do kit, como o Inicio
+  const TA = ["/inicio", "/obras", "/medicoes", "/medicoes/mes", "/medicoes/12-meses", "/obras/1/medicoes/5", "/siga", "/financeiro",
+    "/financeiro/fechamento", "/documentos", "/documentos/garantias"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
@@ -823,51 +824,62 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(screen.getByRole("tab", { name: "Fechamento" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  it("Documentos tem três endereços, cada um com a aba acesa, o caminho e o título dele; o item Documentos fica aceso", async () => {
+  // Documentos no kit (prototipo aprovado de 03/12/2026, docs/adr/0028): tres abas na propria pagina, a empresa como filtro
+  const abaDocumentos = () => within(screen.getByRole("tablist", { name: "Vistas de Documentos" })).getAllByRole("tab")
+    .filter(t => t.getAttribute("aria-selected") === "true").map(t => t.textContent?.replace(/\d.*$/, ""));
+
+  it("Documentos tem três endereços, cada um com a aba acesa e o título dele; o item Documentos fica aceso", async () => {
     entrar("diretoria");
     window.history.replaceState(null, "", "/documentos/garantias");
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Garantias" })).toBeTruthy();
-    expect(trechos()).toEqual(["Documentos", "Garantias"]);
+    expect(await screen.findByRole("heading", { level: 1, name: "Documentos" })).toBeTruthy();
     expect(aceso()).toEqual(["Documentos"]);
-    expect(rotulosDasAbas()).toEqual(["Certidões", "Regularidade mensal", "Garantias"]);
-    expect(abaAcesa()).toEqual(["Garantias"]);
+    expect(abaDocumentos()).toEqual(["Garantias"]);
     expect(document.title).toBe("Garantias · Documentos · grupolotufo");
-    await screen.findAllByRole("region", { name: /^Garantias de / });
-    // pela aba, a Regularidade mensal: outro endereço, outra aba acesa, o mesmo item
-    await act(async () => { fireEvent.click(abas().getByRole("link", { name: "Regularidade mensal" })); });
+    // a pagina do kit nao tem o topo da pagina antiga nem as abas provisorias
+    expect(document.querySelector(".moldura-legado__topo")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
+    await screen.findByRole("link", { name: /Ver a apólice AP-0001/ });
+    // pela aba, a Regularidade mensal: outro endereco, outra aba acesa, o mesmo item
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /Regularidade/ })); });
     expect(endereco()).toBe("/documentos/regularidade");
-    expect(await screen.findByRole("list", { name: "Regularidade mensal por empresa" })).toBeTruthy();
-    expect(trechos()).toEqual(["Documentos", "Regularidade mensal"]);
-    expect(abaAcesa()).toEqual(["Regularidade mensal"]);
-    expect(aceso()).toEqual(["Documentos"]);
-    // e pelo trecho da área, de volta à primeira página dela
-    await act(async () => { fireEvent.click(within(caminho()).getByRole("link", { name: "Documentos" })); });
-    expect(endereco()).toBe("/documentos");
-    expect(await screen.findByRole("heading", { level: 1, name: "Certidões" })).toBeTruthy();
-    expect(abaAcesa()).toEqual(["Certidões"]);
-    // e pelo item do menu, a primeira página da área
-    await act(async () => { fireEvent.click(abas().getByRole("link", { name: "Garantias" })); });
+    expect(abaDocumentos()).toEqual(["Regularidade mensal"]);
+    expect(document.title).toBe("Regularidade mensal · Documentos · grupolotufo");
+    // e pelo item do menu, a primeira aba da area
     await act(async () => { fireEvent.click(menu().getByRole("link", { name: "Documentos" })); });
     expect(endereco()).toBe("/documentos");
+    expect(abaDocumentos()).toEqual(["Certidões"]);
   });
 
-  it("o link salvo da tela antiga /documentos?empresa=N abre a página da empresa (o App troca, ao lado do ?aba=)", async () => {
+  it("o link salvo /documentos?empresa=N fica no filtro da empresa; o número que não é de empresa é ignorado", async () => {
     entrar("engenharia");
     window.history.replaceState(null, "", "/documentos?empresa=3#emp-3");
     render(<App />);
-    await waitFor(() => expect(endereco()).toBe("/documentos/3"));
-    expect(window.location.hash).toBe("");
-    await waitFor(() => expect(trechos()).toEqual(["Documentos", "Certidões", "Beta Ltda"]));
-    // a página da empresa acende Documentos e não tem as abas da área (é de dentro de uma delas)
+    expect(await screen.findByRole("button", { name: "Remover o filtro Empresa: Beta Construções Ltda" })).toBeTruthy();
+    expect(endereco()).toBe("/documentos?empresa=3");
     expect(aceso()).toEqual(["Documentos"]);
-    expect(screen.queryByRole("navigation", { name: "Vistas" })).toBeNull();
-    // número que não é de empresa: fica a página Certidões
     cleanup();
     window.history.replaceState(null, "", "/documentos?empresa=abc");
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: "Certidões" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Documentos" })).toBeTruthy();
     expect(window.location.pathname).toBe("/documentos");
+    expect(screen.queryByRole("button", { name: /Remover o filtro Empresa/ })).toBeNull();
+  });
+
+  it.each([
+    ["/documentos/3", "/documentos?empresa=3", "Certidões"],
+    ["/documentos/3/certidoes", "/documentos?empresa=3", "Certidões"],
+    ["/documentos/3/regularidade", "/documentos/regularidade?empresa=3", "Regularidade mensal"],
+    ["/documentos/3/garantia", "/documentos/garantias?empresa=3", "Garantias"],
+  ])("a página da empresa de antes %s vira o filtro: %s", async (antigo, novo, aba) => {
+    entrar("engenharia");
+    window.history.replaceState(null, "", antigo);
+    render(<App />);
+    await waitFor(() => expect(endereco()).toBe(novo));
+    expect(await screen.findByRole("button", { name: "Remover o filtro Empresa: Beta Construções Ltda" })).toBeTruthy();
+    expect(abaDocumentos()).toEqual([aba]);
+    expect(aceso()).toEqual(["Documentos"]);
+    expect(screen.getByText(`Endereço antigo ${new URL(antigo, "http://x").pathname} redirecionado.`)).toBeTruthy();
   });
 
   it.each([
@@ -876,14 +888,14 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     ["/documentos?aba=certidoes", "/documentos", "Certidões"],
     ["/documentos/certidoes", "/documentos", "Certidões"],
     ["/certidoes", "/documentos", "Certidões"],
-  ])("o endereço de antes %s abre %s", async (antigo, novo, titulo) => {
+  ])("o endereço de antes %s abre %s", async (antigo, novo, aba) => {
     entrar("engenharia");
     window.history.replaceState(null, "", antigo);
     render(<App />);
-    expect(await screen.findByRole("heading", { level: 1, name: titulo })).toBeTruthy();
-    expect(endereco()).toBe(novo);
+    expect(await screen.findByRole("heading", { level: 1, name: "Documentos" })).toBeTruthy();
+    await waitFor(() => expect(endereco()).toBe(novo));
     expect(aceso()).toEqual(["Documentos"]);
-    expect(abaAcesa()).toEqual([titulo]);
+    expect(abaDocumentos()).toEqual([aba]);
   });
 
   // A lista de Obras no kit (protótipo aprovado de 03/12/2026) tomou o lugar da página do contratante: o endereço de

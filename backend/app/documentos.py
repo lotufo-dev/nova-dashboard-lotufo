@@ -182,14 +182,15 @@ def proximos_protocolos(conn: sqlite3.Connection, hoje: datetime.date | None = N
     return out
 
 
-def renovar_agora(conn: sqlite3.Connection, hoje: datetime.date | None = None) -> list[dict]:
+def renovar_agora(conn: sqlite3.Connection, hoje: datetime.date | None = None,
+                  previstos: dict[int, datetime.date | None] | None = None) -> list[dict]:
     """As certidoes a renovar para nao travar o proximo protocolo, uma linha por (empresa, certidao): a vencida, a que
     nunca foi anexada e a que vence ate' o dia do proximo protocolo previsto de alguma obra ativa que a exige. Para a
     obra sem protocolo anterior vale o limite de `LIMIAR_CURTA` dias. `proximo_protocolo` e' o primeiro protocolo
     previsto que a certidao trava (None quando so' o limite de dias a trouxe). Primeiro o que ja' trava (vencida,
     faltando), depois por validade. Nao muda `situacao` (avisos, checklist e Inicio leem de la')."""
     hoje = hoje or tempo.hoje_local()
-    previstos = proximos_protocolos(conn, hoje)
+    previstos = proximos_protocolos(conn, hoje) if previstos is None else previstos
     exigencias: dict[tuple[int, int], tuple[dict, list[datetime.date | None]]] = {}
     for cid, previsto in previstos.items():
         vistos = set()
@@ -566,6 +567,11 @@ def _regularidades_anexadas(conn, entidade_id: int, limite: int = 24) -> list[di
                                   "ORDER BY competencia DESC, id DESC LIMIT ?", (entidade_id, limite))]
 
 
+def _primeiro_previsto(previstos: dict[int, datetime.date | None], contratos_ids: list[int]) -> str | None:
+    datas = [previstos[c] for c in contratos_ids if previstos.get(c) is not None]
+    return min(datas).isoformat() if datas else None
+
+
 FAMILIAS = {"mtpar": "MTPAR", "sinfra": "SINFRA", "ses": "SES", "prefeitura": "Prefeituras"}
 
 
@@ -598,7 +604,8 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
         consorciadas.setdefault(r[0], []).append(r[1])
         consorcios.setdefault(r[1], []).append(r[0])
     # #658: o que renovar para nao travar o proximo protocolo; cada certidao leva a marca e a data que ela trava
-    renovar = renovar_agora(conn, hoje)
+    previstos = proximos_protocolos(conn, hoje)
+    renovar = renovar_agora(conn, hoje, previstos)
     a_renovar = {(x["entidade_id"], x["tipo_id"]): x for x in renovar}
     empresas = []
     for e in ents:
@@ -617,6 +624,9 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
                          "certidoes": linhas, "regularidade_exigida": e["id"] in regs,
                          "regularidade": situacao_regularidade(conn, e["id"], hoje) if tem_reg else None,
                          "obras": obras, "consorciadas": consorciadas.get(e["id"], []),
+                         # Documentos no kit (04/12/2026): o primeiro protocolo previsto entre as obras que exigem a
+                         # empresa, para o atalho "Usar dd/mm" da janela do ZIP
+                         "proximo_protocolo": _primeiro_previsto(previstos, obras_de.get(e["id"], [])),
                          "consorcios": consorcios.get(e["id"], []),
                          "regularidades_anexadas": _regularidades_anexadas(conn, e["id"]),
                          # #651: mes anterior ao primeiro PDF da empresa nao e' cobrado (a lista acima tem teto)
@@ -624,7 +634,8 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
                              "SELECT MIN(competencia) FROM regularidades WHERE entidade_id=?", (e["id"],)).fetchone()[0]})
     # Issue #65: garantia (com validade) por contrato ativo, junto das certidoes.
     obras = []
-    for r in conn.execute("SELECT c.id, c.entidade_id, c.orgao, c.cno, c.art, o.familia, o.regras FROM contratos c "
+    for r in conn.execute("SELECT c.id, c.entidade_id, c.orgao, c.cno, c.art, c.garantia_apolice, c.garantia_arquivo, "
+                          "c.cno_arquivo, o.familia, o.regras FROM contratos c "
                           "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado='ativo' "
                           f"ORDER BY {nome_obra.SQL_OBRA}, c.id"):
         g = garantias.garantia(conn, r["id"], hoje)
@@ -633,7 +644,11 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
                       # #651: o mesmo padrao do QDOP (sem a chave no cadastro, publico)
                       "tipo_contratante": json.loads(r["regras"] or "{}").get("tipo_contratante") or "PÚBLICO",
                       "garantia": g, "cobre_execucao": _cobre_execucao(conn, r["id"], g),
-                      "art": (r["art"] or "").strip() or None, "cno": (r["cno"] or "").strip() or None})
+                      "art": (r["art"] or "").strip() or None, "cno": (r["cno"] or "").strip() or None,
+                      # Documentos no kit (04/12/2026): a apolice do cadastro mesmo sem vigencia, e se ha' o PDF da
+                      # apolice e o do comprovante do CNO ("Ver apolice", "Ver comprovante")
+                      "apolice": (r["garantia_apolice"] or "").strip() or None,
+                      "apolice_arquivo": bool(r["garantia_arquivo"]), "cno_arquivo": bool(r["cno_arquivo"])})
     return {"hoje": hoje.isoformat(), "empresas": empresas, "contratos": obras, "renovar_agora": renovar}
 
 
@@ -710,6 +725,91 @@ def zip_vigentes(conn, entidade_id: int, na_data: str) -> tuple[str, bytes]:
     if n == 0:
         raise ValueError(f"{_nome(e)} não tem nenhuma certidão vigente em {_br(na_data)}")
     return f"Certidoes - {nome} - {na_data}.zip", buf.getvalue()
+
+
+# --- ZIP de varias empresas (Documentos no kit, 04/12/2026) -------------------------------------
+# Um ZIP so', com uma pasta por empresa. Em cada pasta, as exigidas da empresa entre as de TIPOS_ZIP vigentes na data
+# (a falencia nunca entra, D7). A que falta fica fora e o motivo vai para a tela, que confere antes de baixar (a mesma
+# conta da previa e do resultado). Arquivo que sumiu da pasta de dados deixa a empresa sem pasta, sem derrubar as
+# outras: a tela diz qual anexar de novo.
+
+def _slug(nome: str) -> str:
+    sem = "".join(c for c in unicodedata.normalize("NFD", nome) if unicodedata.category(c) != "Mn").lower()
+    return re.sub(r"[^a-z0-9]+", "-", sem).strip("-") or "empresa"
+
+
+def _motivo_fora(conn, entidade_id: int, tipo_id: int, na_data: str, hoje: str) -> dict:
+    """Por que a certidao exigida nao vale na data: vencida (ou valida so' ate' antes da data), emitida depois dela,
+    ou sem registro."""
+    ultima = certidoes.ultima_emissao(conn, entidade_id, tipo_id, na_data)
+    if ultima:
+        validade = ultima["validade"][:10]
+        return {"motivo": "vencida" if validade < hoje else "valida_ate", "validade": validade}
+    depois = conn.execute("SELECT 1 FROM certidoes WHERE entidade_id=? AND tipo_id=? AND estado='vigente' "
+                          "AND emissao > ? LIMIT 1", (entidade_id, tipo_id, na_data)).fetchone()
+    return {"motivo": "emitida_depois" if depois else "sem_registro", "validade": None}
+
+
+def conteudo_zip(conn, entidade_ids: list[int], na_data: str, hoje: datetime.date | None = None) -> list[dict]:
+    """O que cada empresa leva no ZIP na data, na ordem pedida: [{entidade_id, entidade, vao: [chave], faltam: [{chave,
+    motivo, validade}], total, falha}]. `falha` (a empresa fica sem pasta): None, {"motivo": "arquivo", "chave"} (o PDF
+    nao esta' na pasta de dados), "nenhuma_vigente" ou "nenhuma_exigida"."""
+    na_data = datetime.date.fromisoformat(na_data).isoformat()
+    hoje_iso = (hoje or tempo.hoje_local()).isoformat()
+    cert, _, _, _ = _exigidos_ativos(conn)
+    out = []
+    for eid in dict.fromkeys(entidade_ids):
+        e = entidades.detalhe(conn, eid)
+        if e is None:
+            raise ValueError(f"Entidade {eid} não encontrada")
+        exigidas = {t["chave"]: t for t in cert.get(eid, {}).values()}
+        vao, faltam, arquivos_vao, falha = [], [], [], None
+        for chave in TIPOS_ZIP:
+            t = exigidas.get(chave)
+            if t is None:
+                continue
+            v = certidoes.vigente(conn, eid, t["id"], na_data=na_data)
+            if v is None or not v["arquivo"].startswith("certidoes/"):
+                if v is None and certidoes.nao_se_aplica_vigora(conn, eid, t["id"]):
+                    continue                    # declarada "nao se aplica": nao e' exigida desta empresa
+                faltam.append({"chave": chave, **_motivo_fora(conn, eid, t["id"], na_data, hoje_iso)})
+                continue
+            caminho = arquivos.caminho_seguro(v["arquivo"])
+            if not caminho.is_file() and falha is None:
+                falha = {"motivo": "arquivo", "chave": chave}
+            vao.append(chave)
+            arquivos_vao.append((chave, caminho, v["validade"]))
+        total = len(vao) + len(faltam)
+        if falha is None and not vao:
+            falha = {"motivo": "nenhuma_exigida" if total == 0 else "nenhuma_vigente"}
+        out.append({"entidade_id": eid, "entidade": _nome(e), "vao": vao, "faltam": faltam, "total": total,
+                    "falha": falha, "_arquivos": arquivos_vao})
+    return out
+
+
+def _sem_interno(c: dict) -> dict:
+    return {k: v for k, v in c.items() if not k.startswith("_")}
+
+
+def previa_zip(conn, entidade_ids: list[int], na_data: str) -> list[dict]:
+    return [_sem_interno(c) for c in conteudo_zip(conn, entidade_ids, na_data)]
+
+
+def zip_empresas(conn, entidade_ids: list[int], na_data: str) -> tuple[str, bytes, list[dict]]:
+    """(nome do arquivo, bytes, conteudo) do ZIP com uma pasta por empresa. Nenhuma pasta: ValueError."""
+    conteudo = conteudo_zip(conn, entidade_ids, na_data)
+    com_pasta = [c for c in conteudo if c["falha"] is None]
+    if not com_pasta:
+        raise ValueError(f"Nenhuma das empresas marcadas tem certidão vigente em {_br(na_data)}")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for c in com_pasta:
+            pasta = re.sub(r'[\\/:*?"<>|]', "-", c["entidade"])
+            for chave, caminho, validade in c["_arquivos"]:
+                z.write(caminho, f"{pasta}/{pasta} - {chave.upper()} - {validade}.pdf")
+    nome = (f"{_slug(com_pasta[0]['entidade'])}_certidoes_{na_data}.zip" if len(com_pasta) == 1
+            else f"certidoes_{na_data}.zip")
+    return nome, buf.getvalue(), [_sem_interno(c) for c in conteudo]
 
 
 # --- carga inicial (decisao 13) ---------------------------------------------------------------
