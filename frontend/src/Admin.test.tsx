@@ -457,7 +457,8 @@ describe("Administração > Usuários", () => {
     expect((await within(janela).findByRole("alert")).textContent).toBe(
       "A senha foi redefinida, mas o desbloqueio falhou: banco ocupado. Tente desbloquear de novo.");
     expect(within(janela).queryByLabelText("Senha nova")).toBeNull();
-    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Redefinir senha" })); });
+    expect(within(janela).queryByRole("button", { name: "Redefinir senha" })).toBeNull();
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Desbloquear" })); });
     expect(chamadas("/api/admin/usuarios/2/senha")).toHaveLength(1);
     expect(chamadas("/api/admin/usuarios/2/desbloquear")).toHaveLength(2);
     expect(await screen.findByText("Senha de Engenharia redefinida e conta desbloqueada.")).toBeTruthy();
@@ -578,6 +579,26 @@ describe("Administração > Envios", () => {
     expect(externo.textContent).toContain("registrado por Engenharia");
     fireEvent.click(within(coluna).getByRole("button", { name: /Externo/ }));
     expect(new URLSearchParams(window.location.search).get("meio")).toBe("externo");
+  });
+
+  it("a falha logo depois de trocar o período fica sob os filtros; sem filtro, toma a aba", async () => {
+    servir({ "/api/admin/envios": (url: string) => {
+      if (url.includes("periodo=7")) throw new ApiErro(500, "banco ocupado");
+      return resposta;
+    } });
+    const { rerender } = abrir("envios");
+    await screen.findByText("123/2026", { exact: false });
+    rerender(<ProvedorMensagens><Admin aba="envios" busca={{ periodo: "7" }} ir={ir} eu={1} /></ProvedorMensagens>);
+    expect(await screen.findByText("Não foi possível ler os envios desse período.")).toBeTruthy();
+    expect(screen.queryByText("123/2026", { exact: false })).toBeNull();
+    expect((screen.getAllByLabelText("Período")[0] as HTMLSelectElement).value).toBe("7");
+    expect(screen.getAllByRole("button", { name: "Limpar filtros" }).length).toBeGreaterThan(0);
+    cleanup();
+    servir({ "/api/admin/envios": () => { throw new ApiErro(500, "banco ocupado"); } });
+    abrir("envios");
+    await screen.findByRole("alert");
+    expect(screen.queryByText("Não foi possível ler os envios desse período.")).toBeNull();
+    expect(screen.queryByLabelText("Período")).toBeNull();
   });
 
   it("o filtro do endereço vale; a linha abre os detalhes; a rodada de certidões abre as empresas", async () => {

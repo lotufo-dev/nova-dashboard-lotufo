@@ -149,7 +149,7 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
       const curta = senha.length > 0 && senha.length < SENHA_MINIMA;
       return (
         <Janela titulo={`Redefinir senha de ${u.nome}`} largura="media" formulario aoFechar={aoFechar}
-          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto="Redefinir senha" textoGravando="Redefinindo…" gravando={gravando}
+          pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar texto={senhaFeita ? "Desbloquear" : "Redefinir senha"} textoGravando={senhaFeita ? "Desbloqueando…" : "Redefinindo…"} gravando={gravando}
             desligado={!senhaFeita && senha.length < SENHA_MINIMA}
             onClick={() => void gravar(async () => {
               if (!senhaFeita) {

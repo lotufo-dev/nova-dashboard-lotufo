@@ -4,7 +4,7 @@ import { FalhaDaAba, FalhaDaReleitura, Fraco, LinhasEsqueleto, RodapeTabela, Sel
 import { fmtTamanho } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { Janela, Pares } from "./pecasKit";
+import { Falha, Janela, Pares } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 
 // Administracao > Envios (prototipo aprovado de 03/12/2026): tudo o que saiu em nome da empresa, pelo sistema ou
@@ -94,9 +94,11 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   const [aberto, setAberto] = useState<string | null>(null);
   const [painel, setPainel] = useState(false);
 
-  if (erro && !dados) return <FalhaDaAba nome="os envios" erro={erro} aoTentar={() => void recarregar()} tentando={lendo} />;
   const f: FiltroEnvios = { tipo: busca.tipo || undefined, meio: busca.meio === "sistema" || busca.meio === "externo" ? busca.meio : undefined,
                             conta: busca.conta || undefined, obra: /^\d+$/.test(busca.obra ?? "") ? busca.obra : undefined };
+  const filtrou = !!(f.tipo || f.meio || f.conta || f.obra);
+  // como na Auditoria: com filtro ou periodo trocado, a falha fica sob os filtros, para dar para trocar ou limpar
+  if (erro && !dados && !filtrou && periodo === "30") return <FalhaDaAba nome="os envios" erro={erro} aoTentar={() => void recarregar()} tentando={lendo} />;
   const base = dados?.envios ?? [];
   const l = filtrarEnvios(base, f);
   const nomeTipo = (t: string) => dados?.tipos.find(x => x.id === t)?.nome ?? t;
@@ -107,7 +109,6 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   const obrasMap = new Map<string, string>();
   for (const e of base) if (e.contrato_id) obrasMap.set(String(e.contrato_id), textoDaObra(e));
   const obras = [...obrasMap.entries()].sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
-  const filtrou = !!(f.tipo || f.meio || f.conta || f.obra);
   const mudar = (k: string, v: string) => { setMais(false); trocarBusca({ [k]: v || null }); };
   const limpar = () => { setMais(false); trocarBusca({ tipo: null, meio: null, conta: null, obra: null, periodo: null }); };
   const alternar = (k: string) => setAbertas(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
@@ -141,7 +142,10 @@ export default function AdminEnvios({ busca, ir }: { busca: Busca; ir: Ir }) {
   );
 
   let corpo: ReactNode;
-  if (!dados) corpo = <LinhasEsqueleto linhas={5} colunas={5} />;
+  if (erro && !dados) {
+    corpo = <div className="k-cartao__corpo"><Falha variante="compacta" titulo="Não foi possível ler os envios desse período."
+      aoTentar={() => void recarregar()} tentando={lendo}>{`O servidor respondeu: “${erro}”.`}</Falha></div>;
+  } else if (!dados) corpo = <LinhasEsqueleto linhas={5} colunas={5} />;
   else if (!l.length) {
     corpo = filtrou ? (
       <div className="k-vazio"><h3 className="k-titulo-bloco">{periodo === "todo" ? "Nenhum envio com esses filtros." : `Nenhum envio com esses filtros ${periodo === "7" ? "nos últimos 7 dias" : "nos últimos 30 dias"}.`}</h3>
