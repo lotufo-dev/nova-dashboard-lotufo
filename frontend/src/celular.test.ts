@@ -51,11 +51,7 @@ describe("celular", () => {
     expect(css).toMatch(/@media \(max-width: 639px\)\s*\{\s*\.medicao-pagina \.k-passos__lista\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
   });
 
-  it("Topo (issue #13): a meta cede com reticências e o topo não alarga a página em 375 px", () => {
-    expect(tokensCss).toMatch(/\.topbar__linha > \.topbar__meta\s*\{[^}]*min-width:\s*12ch;[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
-    expect(tokensCss).toMatch(/\.topbar__trilha, \.topbar__linha\s*\{[^}]*min-width:\s*0/);
-    expect(tokensCss).toMatch(/\.topbar__titulo\s*\{[^}]*min-width:\s*0[^}]*text-overflow:\s*ellipsis/);
-    expect(tokensCss).toMatch(/\.topbar\s*\{[^}]*width:\s*100%/);
+  it("Topo (issue #13, #814): o caminho das páginas antigas corre como texto e o topo não alarga a página em 375 px", () => {
     // a barra do topo leva o caminho da página (#814): ele corre como texto, o que não cabe desce para a linha de
     // baixo e a barra cresce em vez de alargar a página; o nome mais largo que a barra quebra por dentro
     expect(tokensCss).toMatch(/\.topo\s*\{[^}]*min-height:\s*var\(--altura-topo\)/);
@@ -71,6 +67,6 @@ describe("celular", () => {
     // no celular os trechos de antes vão numa linha pequena e o título desce para a de baixo
     expect(blocoMedia(tokensCss, 767)).toMatch(/\.caminho__trecho \+ \.caminho__trecho--titulo::before\s*\{[^}]*content:\s*"\\A"/);
     // no celular o respiro lateral encolhe para 16 px
-    expect(blocoMedia(tokensCss, 900)).toMatch(/\.topbar, \.pagina\s*\{[^}]*padding-left:\s*16px/);
+    expect(blocoMedia(tokensCss, 900)).toMatch(/\.pagina\s*\{[^}]*padding-left:\s*16px/);
   });
 });

@@ -22,10 +22,11 @@ describe("botão", () => {
     expect(regra(".btn--primario")).toMatch(/background:\s*var\(--cor-tinta\);\s*border-color:\s*var\(--cor-tinta\);\s*color:\s*var\(--cor-papel\)/);
     expect(regra(`button${KIT}, .btn`)).toMatch(/border:\s*var\(--borda-painel\)/);
     expect(regra(`button${KIT}, .btn`)).toMatch(/height:\s*var\(--alvo-minimo\)/);
-    // o laranja da marca so' no icone do item ativo do menu (o simbolo o usa no proprio SVG; o foco do menu tem a variavel dele)
+    // o laranja da marca nao pinta regra nenhuma das folhas antigas (o menu antigo, que o usava no item ativo, saiu
+    // com a moldura do kit)
     const comMarca = [...regras.matchAll(/([^{}]+)\{[^}]*var\(--cor-marca\)[^}]*\}/g)].map(m => m[1].trim());
-    expect(comMarca).toEqual(['.menu__item[aria-current="page"] .menu__icone']);
-    for (const f of ["index.css", "passos.css", "medicoes.css", "notas.css", "documentos.css"])
+    expect(comMarca).toEqual([]);
+    for (const f of ["index.css", "passos.css", "notas.css", "documentos.css"])
       expect(ler(f), f).not.toContain("--cor-marca");
   });
 

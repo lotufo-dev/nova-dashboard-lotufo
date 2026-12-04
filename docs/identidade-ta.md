@@ -5,6 +5,10 @@ toda rota logada abre na moldura do kit (`docs/adr/0021`), sob a raiz `.ta`. A p
 `.ta-legado` e segue `docs/identidade-visual.md`. Os valores estão no `:root` de `frontend/src/kit.css`, e este arquivo
 não os repete.
 
+Limpeza final de 04/12/2026, com as 14 telas aprovadas no kit: saíram `pecasTa.tsx`, `ta-pecas.css`, `MedicaoTa.tsx`,
+`ta-medicao.css`, `ta-inicio.css`, `GraficosTa.tsx`, `iconesTa.tsx` e `Janela.tsx`. O que este arquivo diz deles é
+histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-visual.md`).
+
 ## Raiz e folhas
 
 - A raiz é `.ta` com `data-identidade="ta"` (`Moldura.tsx`). Toda classe da TA leva o prefixo `ta-` e a regra vale

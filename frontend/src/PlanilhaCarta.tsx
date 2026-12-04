@@ -5,7 +5,7 @@ import CampoCompetencia from "./CampoCompetencia";
 import CampoReajuste, { type ValorReajuste } from "./CampoReajuste";
 import CampoValor from "./CampoValor";
 import ErroCampo from "./ErroCampo";
-import { brl, digitosParaBrl, fmtTamanho } from "./formato";
+import { brl, fmtTamanho } from "./formato";
 import { fmtData, fmtDataPura } from "./tempo";
 import "./planilhaCarta.css";
 import Falha from "./Falha";
@@ -340,94 +340,3 @@ export function revisaoPendente(d: DetalhePlanilha): boolean {
   return vigente > enviada;
 }
 
-/** Revisao da planilha/carta (Rev01, Rev02...): versao nova, com motivo obrigatorio. */
-export function Revisao({ medicao, vigente, ocupado, aoFechar, aoRegistrar }: {
-  medicao: DetalhePlanilha; vigente: Versao; ocupado: boolean; aoFechar: () => void; aoRegistrar: (fd: FormData) => Promise<void>;
-}) {
-  const [motivo, setMotivo] = useState("");
-  const [form, setForm] = useState<FormPedido>({ competencia: "", inicio: vigente.periodo_inicio, fim: vigente.periodo_fim,
-    valor: digitosParaBrl(String(vigente.valor_pedido_centavos)), oficio: null, planilha: null });
-  const [tentou, setTentou] = useState(false);
-  const proxima = rotuloVersao(vigente.versao + 1);
-  // os mesmos avisos de periodo da 1a versao, enquanto a pessoa muda o periodo da revisao
-  const avisos = useConferencia(medicao.contrato_id, medicao.tipo, String(medicao.numero), medicao.competencia, form.inicio)?.avisos ?? [];
-  const erroMotivo = tentou && !motivo.trim() ? "Informe o motivo da revisão." : undefined;
-  function registrar(ev: React.FormEvent) {
-    ev.preventDefault();
-    setTentou(true);
-    if (!motivo.trim() || !form.oficio || !form.planilha) {
-      if (!motivo.trim()) document.getElementById("rev-motivo")?.focus();
-      return;
-    }
-    const fd = new FormData();
-    fd.append("motivo", motivo.trim());
-    fd.append("periodo_inicio", form.inicio);
-    fd.append("periodo_fim", form.fim);
-    fd.append("valor", form.valor);
-    fd.append("oficio", form.oficio);
-    fd.append("planilha", form.planilha);
-    void aoRegistrar(fd);
-  }
-  return (
-    <form className="painel-inline pilha" onSubmit={registrar} aria-label={`Registrar revisão ${proxima}`}
-      onKeyDown={ev => ev.key === "Escape" && aoFechar()}>
-      <p className="painel__titulo">Revisão {proxima}</p>
-      <div className="campo">
-        <label className="campo__rotulo" htmlFor="rev-motivo">Motivo (obrigatório)</label>
-        <input id="rev-motivo" name="motivo" autoComplete="off" className="entrada--larga" maxLength={1000} autoFocus
-          aria-invalid={erroMotivo ? true : undefined} aria-describedby={erroMotivo ? "rev-motivo-erro" : undefined}
-          value={motivo} onChange={e => setMotivo(e.target.value)} />
-        <ErroCampo id="rev-motivo-erro" erro={erroMotivo} />
-      </div>
-      <CamposDoPedido prefixo="rev" form={form} setForm={setForm} comCompetencia={false} tentou={tentou} />
-      {avisos.length > 0 && <div role="status">{avisos.map(a => <CaixaAviso nivel="atencao" key={a}>{a}</CaixaAviso>)}</div>}
-      <div className="form-inline">
-        <button type="submit" className="btn btn--primario" disabled={ocupado}>{ocupado ? "Registrando…" : "Registrar revisão"}</button>
-        <button type="button" className="btn" onClick={aoFechar}>Voltar</button>
-      </div>
-    </form>
-  );
-}
-
-/** O nº do SIGA que o orgao devolve depois do envio (pelo sistema ou por fora). */
-export function NumeroSiga({ medicaoId, atual, podeEditar, aoGravar }: {
-  medicaoId: number; atual: string | null; podeEditar: boolean; aoGravar: () => void;
-}) {
-  const [numero, setNumero] = useState(atual ?? "");
-  const [editando, setEditando] = useState(false);
-  const [ocupado, setOcupado] = useState(false);
-  const [erro, setErro] = useState("");
-  const [feito, setFeito] = useState("");
-  useEffect(() => { setNumero(atual ?? ""); }, [atual]);
-  async function gravar(ev: React.FormEvent) {
-    ev.preventDefault();
-    setOcupado(true); setErro(""); setFeito("");
-    try {
-      await api(`/api/medicoes/${medicaoId}/planilhas/numero-siga`, { method: "POST", body: JSON.stringify({ numero: numero.trim() }) });
-      setFeito("Número gravado."); setEditando(false);
-      aoGravar();
-    } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
-  }
-  const aberto = podeEditar && (editando || !atual);
-  return (
-    <div className="pilha">
-      {!aberto && (
-        <p>Nº do SIGA <span className="num">{atual ?? "—"}</span>
-          {podeEditar && <> <button type="button" className="btn btn--pequeno" onClick={() => setEditando(true)}>Corrigir</button></>}</p>
-      )}
-      {aberto && (
-        <form className="form-inline" onSubmit={gravar} aria-label="Nº do SIGA">
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor={`siga-${medicaoId}`}>Nº do SIGA</label>
-            <input id={`siga-${medicaoId}`} name="numero_siga" autoComplete="off" spellCheck={false} className="entrada--media" required
-              maxLength={100} value={numero} onChange={e => setNumero(e.target.value)} />
-          </div>
-          <button type="submit" className="btn" disabled={ocupado || !numero.trim()}>{ocupado ? "Gravando…" : "Gravar"}</button>
-          {editando && <button type="button" className="btn" onClick={() => { setEditando(false); setNumero(atual ?? ""); }}>Voltar</button>}
-        </form>
-      )}
-      {erro && <Falha>{erro}</Falha>}
-      {feito && <p className="feito" role="status" aria-live="polite">{feito}</p>}
-    </div>
-  );
-}
