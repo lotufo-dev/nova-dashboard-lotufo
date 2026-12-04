@@ -20,6 +20,8 @@ function campos(codigo: string): string[] {
 // campo de código ou número: ofício, processo, valor, dias, número de nota/medição/protocolo, endereço (url)
 function ehCodigoOuNumero(tag: string): boolean {
   if (/type="(file|checkbox|radio|date|month|search|password|email)"/.test(tag)) return false;
+  // a senha com o olho (Minha conta): o tipo alterna entre "text" e "password", e o autoComplete e' o da senha
+  if (/type=\{[^}]*"password"\}/.test(tag)) return false;
   // o texto do exemplo ("até 5 dias") não conta: só o que o campo é
   const semExemplo = tag.replace(/placeholder=(?:"[^"]*"|\{[^}]*\})/g, "");
   return /inputMode="(numeric|decimal)"|type="(number|url)"|numero|oficio|processo|valor|dias|protocolo/i.test(semExemplo);

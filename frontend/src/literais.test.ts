@@ -18,6 +18,8 @@ export const EXCECOES: { arquivo: string; trecho: string; motivo: string }[] = [
   { arquivo: "EditorCorpo.tsx", trecho: 'background: "#FF0000"', motivo: "o A do botao de cor mostra o Vermelho da lista do usuario, como no cliente de e-mail" },
   { arquivo: "tokens.css", trecho: "background: #FFFF00", motivo: "o icone do botao de realce mostra o Amarelo da lista do usuario" },
   { arquivo: "tokens.css", trecho: "font-size: .92em", motivo: "code: tamanho relativo ao texto em volta" },
+  { arquivo: "iconesKit.tsx", trecho: 'fill="#f25022"', motivo: "o logo da Microsoft (Minha conta) nas cores da marca dela: imagem, nao estilo" },
+  { arquivo: "iconesKit.tsx", trecho: 'fill="#00a4ef"', motivo: "o logo da Microsoft (Minha conta) nas cores da marca dela: imagem, nao estilo" },
   { arquivo: "EditorCorpo.tsx", trecho: 'fontSize="5"', motivo: "numeral desenhado no icone de lista numerada, em unidades do viewBox de 16" },
 ];
 

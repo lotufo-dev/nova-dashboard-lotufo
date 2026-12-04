@@ -350,6 +350,8 @@ describe("App: instalação não autorizada", () => {
       return eu("admin");
     }
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
+    // Minha conta confere a conta Microsoft ao abrir (docs/adr/0029)
+    if (caminho === "/api/correio/conferir") return { ...DA_MOLDURA["/api/correio/status"] as object, conferencia: "ok", conta: "exemplo@exemplo.invalid" };
     return [];
   });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
@@ -417,9 +419,11 @@ describe("App: instalação não autorizada", () => {
 // A moldura do kit (03/12/2026) em toda rota logada. O comportamento do menu (recolher, gaveta, dica) e' de
 // Moldura.test.tsx; aqui, so' que o App a monta em cada rota e como a pagina antiga entra nela.
 describe("App: a moldura em toda rota logada", () => {
-  const LEGADO = ["/avisos", "/conta", "/documentos/garantias"];
-  // as tres vistas de Medicoes (#925), Obras, a pagina da medicao, o Financeiro (docs/adr/0023) e o SIGA sao do kit, como o Inicio
-  const TA = ["/inicio", "/obras", "/medicoes", "/medicoes/mes", "/medicoes/12-meses", "/obras/1/medicoes/5", "/siga", "/financeiro", "/financeiro/fechamento"];
+  const LEGADO = ["/avisos", "/documentos/garantias"];
+  // as tres vistas de Medicoes (#925), Obras, a pagina da medicao, o Financeiro (docs/adr/0023), o SIGA e Minha conta
+  // (docs/adr/0029) sao do kit, como o Inicio
+  const TA = ["/inicio", "/obras", "/medicoes", "/medicoes/mes", "/medicoes/12-meses", "/obras/1/medicoes/5", "/siga", "/financeiro",
+    "/financeiro/fechamento", "/conta"];
   const entrar = (perfil = "engenharia") => servir(caminho => {
     if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
@@ -939,7 +943,6 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
   it.each([
     ["/avisos", ["Avisos"], []],
     ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],
-    ["/conta", ["Sistema", "Minha conta"], []],
   ])("toda página antiga tem o caminho no alto: %s", async (url, esperado, itemAceso) => {
     entrar("admin");
     window.history.replaceState(null, "", url);
@@ -985,6 +988,9 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Minha conta" })).toBeTruthy();
     expect(aceso()).toEqual([]);
     expect(document.title).toBe("Minha conta · grupolotufo");
+    // no kit (docs/adr/0029): sem caminho no alto, nem o antigo nem o do cabecalho
+    expect(screen.queryByRole("navigation", { name: "Você está em" })).toBeNull();
+    expect(document.querySelector(".moldura-legado__topo")).toBeNull();
   });
 });
 

@@ -44,9 +44,9 @@ describe("Caminho", () => {
   });
 
   it("o trecho que levaria à própria página é texto, não link", () => {
-    // a diretoria não tem as Âncoras: a área Sistema levaria à própria Minha conta
-    render(<Caminho rota={{ tela: "conta" }} perfil="diretoria" ehH1 />);
-    expect(trechos()).toEqual(["Sistema", "Minha conta"]);
+    // a área Sistema começa nas Âncoras: nelas, levaria à própria página
+    render(<Caminho rota={{ tela: "ancoras-docusign" }} perfil="admin" ehH1 />);
+    expect(trechos()).toEqual(["Sistema", "Âncoras DocuSign"]);
     expect(within(caminho()).queryAllByRole("link")).toHaveLength(0);
   });
 
