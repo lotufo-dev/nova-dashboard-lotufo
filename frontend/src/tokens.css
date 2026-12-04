@@ -392,7 +392,7 @@ input:where(:not([class^="k-"], [class*=" k-"])), select:where(:not([class^="k-"
   transition: border-color .12s ease;
 }
 /* caixa de marcar e de opcao: o tamanho do proprio controle, sem a altura do campo de texto */
-input[type="checkbox"], input[type="radio"] { height: auto; padding: 0; accent-color: var(--cor-tinta); }
+input:where([type="checkbox"], [type="radio"]):where(:not([class^="k-"], [class*=" k-"])) { height: auto; padding: 0; accent-color: var(--cor-tinta); }
 /* textarea sai da altura fixa: com ela o `rows` era ignorado e a carta do protocolo aparecia com uma linha e meia. */
 textarea { height: auto; padding: var(--espaco-pp) var(--espaco-p); line-height: var(--entrelinha); resize: vertical; max-width: 78ch; }
 /* Medida da prosa na BASE (78ch), e nao classe a classe. O paragrafo que E' o estado vazio (`p.vazio`) fica de

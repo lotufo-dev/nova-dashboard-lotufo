@@ -5,6 +5,7 @@ import Selo from "./Selo";
 import Falha from "./Falha";
 import { IconeBaixar } from "./icones";
 import Rolagem from "./Rolagem";
+import { formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, URL_BASE, type Motivo, type PaginaAncora, type Papel } from "./ancoras";
 import "./ancorasDocusign.css";
 
 // Ferramenta "Âncoras para o DocuSign" (#626): a pessoa solta os PDFs do pacote, informa o nome de quem assina e baixa um
@@ -12,32 +13,7 @@ import "./ancorasDocusign.css";
 // signatário com a inserção automática pelo texto da âncora cai sozinho em todas as páginas. Nada é gravado: cada pedido
 // leva os PDFs de novo e devolve o resultado.
 
-const PAPEIS = [
-  { chave: "fiscal", rotulo: "Fiscal do órgão" },
-  { chave: "supervisor", rotulo: "Supervisor (supervisora)" },
-  { chave: "executora", rotulo: "Responsável técnico da executora" },
-  { chave: "superior", rotulo: "Superior imediato do fiscal" },
-] as const;
-type Papel = (typeof PAPEIS)[number]["chave"];
-const ROTULO_PAPEL: Record<Papel, string> = { fiscal: "Fiscal", supervisor: "Supervisor", executora: "Executora", superior: "Superior" };
-const RODAPE: Papel[] = ["fiscal", "supervisor", "executora"];
-
-type Motivo = "nome" | "diario" | "rodape";
-export type PaginaAncora = { pagina: number; motivo: Motivo | null; papeis: Papel[] };
-const ROTULO_MOTIVO: Record<Motivo, string> = { nome: "Nome impresso", diario: "Diário de Obra (rodapé)", rodape: "Rodapé (marcada por você)" };
-
-const URL_BASE = "/api/ancoras-docusign";
-
-function formulario(arquivos: File[], nomes: Record<Papel, string>, marcar: number[], desmarcar: number[], mostrar?: boolean): FormData {
-  const f = new FormData();
-  for (const a of arquivos) f.append("arquivos", a);
-  const preenchidos = Object.fromEntries(Object.entries(nomes).filter(([, n]) => n.trim() !== ""));
-  f.append("papeis", JSON.stringify(preenchidos));
-  f.append("marcar", JSON.stringify(marcar));
-  f.append("desmarcar", JSON.stringify(desmarcar));
-  if (mostrar !== undefined) f.append("mostrar", mostrar ? "true" : "false");
-  return f;
-}
+export type { PaginaAncora };
 
 export default function AncorasDocusign() {
   const [arquivos, setArquivos] = useState<File[]>([]);
