@@ -11,76 +11,168 @@ vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api"
 const M = { id: 5, numero: 7, tipo: "execucao", competencia: "2026-07", estado: "boletim_recebido",
   valor_protocolado_centavos: 1234567, valor_protocolado_origem: "manual", valor_atestado_centavos: 1200001,
   valor_atestado_origem: "manual", atestado_em: "2026-08-10", nf_emitida_em: null, recebida_em: null, congelada: 0,
-  protocolos: [], boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1200001, atestado_em: "2026-08-10" }] } as Medicao;
-const agir = vi.fn(async () => true);
-const abrir = (m: Medicao) => render(<PassoAnalise m={m} planilha={null} podeEditar salvando={false} agir={agir} aoMudarSiga={() => {}} />);
-const aprovacao = () => screen.getByLabelText("Aprovação");
+  protocolos: [], boletins: [{ id: 9, tem_arquivo: true, valor_centavos: 1200001, atestado_em: "2026-08-10", numero_orgao: "123/2026", meio: "smo" }] } as Medicao;
+const ENVIADA = { ...M, estado: "planilha_enviada", planilha_enviada_em: "2026-10-20", boletins: [], valor_atestado_centavos: null } as Medicao;
+const PLANILHA = { planilha_enviada_em: "2026-10-20", planilha_siga: { data: "2026-10-20", numero: "ORGAO-PRO-2026/00077" },
+  planilhas: [{ id: 1, versao: 1, periodo_inicio: "2026-07-01", periodo_fim: "2026-07-31", valor_pedido_centavos: 1234567,
+    acumulado_anterior_centavos: 0, motivo: null, criado_em: "2026-10-19", usuario: null }],
+  envio_planilha: { envios: [{ planilha_id: 1, versao: 1, numero_oficio: "301/2026", enviado_em: "2026-10-20", usuario: null, origem: "externo" }] },
+} as unknown as DetalhePlanilha;
+const SEM_NUMERO = { ...PLANILHA, planilha_siga: null } as unknown as DetalhePlanilha;
+const PROCESSO = { id: 3, codigo: "AbCdEf1234", link: "https://siga.exemplo.com.br/acompanhar?n=AbCdEf1234",
+  numero: "ORGAO-PRO-2026/00077", medicao_id: 5, setor: "COFIN", com_quem: "Fiscal do contrato", desde: "2026-10-22 09:00:00",
+  dias_uteis: 4, movimentacoes: [{ data: "2026-10-22 09:00:00", evento: "Encaminhado à fiscalização", tipo: "Tramitação" }],
+  ultima: { data: "2026-10-22 09:00:00", evento: "Encaminhado à fiscalização", tipo: "Tramitação" } };
 
-describe("Diferença do boletim no passo 2 (issue #288)", () => {
-  afterEach(() => cleanup());
+function ver(m: Medicao, planilha: DetalhePlanilha | null = PLANILHA, extra: Partial<Parameters<typeof PassoAnalise>[0]> = {}) {
+  const aoMudar = vi.fn();
+  const r = render(<PassoAnalise m={m} planilha={planilha} podeEditar aoMudar={aoMudar} {...extra} />);
+  return { ...r, aoMudar };
+}
+const respondeSiga = (processos: unknown[]) => api.mockImplementation(async (caminho: string) =>
+  caminho === "/api/siga" ? { processos, lido_em: "2026-12-01T18:10:00Z" } : []);
 
-  it("aprovado abaixo do pedido: a diferença aparece com o botão de aceitar", () => {
-    abrir(M);
-    expect(within(aprovacao()).getByText("Diferença")).toBeTruthy();
-    expect(aprovacao().textContent).toMatch(/−R\$\s345,66/);
-    expect(screen.getByRole("button", { name: "Aceitar a diferença" })).toBeTruthy();
+describe("passo feito: o boletim registrado e a diferença (issue #288)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); });
+
+  it("Feito em, o boletim (nº, data, valor, meio, PDF) e a diferença \"não aceita\" com o Aceitar", () => {
+    ver(M, PLANILHA, { atual: "Espelhos", aoIrAtual: vi.fn() });
+    expect(screen.getByText(/Feito em 10\/08\/2026/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ir ao passo atual (Espelhos)" })).toBeTruthy();
+    const linha = screen.getByText(/Boletim nº/);
+    expect(linha.textContent).toMatch(/Boletim nº 123\/2026 · 10\/08\/2026 · R\$\s12\.000,01 · SMO · Abrir o PDF/);
+    expect(within(linha).getByRole("link", { name: "Abrir o PDF" }).getAttribute("href")).toBe("/api/medicoes/5/boletins/9");
+    expect(screen.getByText("não aceita")).toBeTruthy();
+    expect(screen.getByText(/^−R\$\s345,66$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
+    const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
+    fireEvent.click(within(janela).getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // boletim novo: o formulario abre no passo, com Cancelar
+    fireEvent.click(screen.getByRole("button", { name: "Registrar boletim novo" }));
+    expect(screen.getByRole("region", { name: "Boletim novo" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByRole("region", { name: "Boletim novo" })).toBeNull();
   });
 
-  it("sem diferença abaixo do pedido, ou já aceita, a linha não aparece", () => {
-    const { unmount } = abrir({ ...M, valor_atestado_centavos: 1234567 });
-    expect(within(aprovacao()).queryByText("Diferença")).toBeNull();
-    unmount();
-    abrir({ ...M, diferenca_aceita: { atesto_id: 9, justificativa: "glosa de itens", usuario: "Eng",
+  it("diferença aceita: o selo e o motivo, sem o Aceitar; sem diferença, nada", () => {
+    const { unmount } = ver({ ...M, diferenca_aceita: { atesto_id: 9, justificativa: "glosa de itens", usuario: "Eng",
       criado_em: "2026-11-08 10:00:00", diferenca_centavos: -34566 } });
-    expect(within(aprovacao()).queryByText("Diferença")).toBeNull();
-    expect(screen.getByText("Diferença aceita")).toBeTruthy();
+    expect(screen.getByText("aceita")).toBeTruthy();
+    expect(screen.getByText("glosa de itens")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Aceitar a diferença" })).toBeNull();
+    unmount();
+    ver({ ...M, valor_atestado_centavos: 1234567 });
+    expect(screen.queryByText(/^Diferença/)).toBeNull();
+  });
+
+  it("aceitar pela janela do passo grava e pede a releitura", async () => {
+    api.mockImplementation(async (caminho: string) => (caminho.endsWith("/diferenca-aceita") ? { id: 1 } : { processos: [] }));
+    const { aoMudar } = ver(M);
+    fireEvent.click(screen.getByRole("button", { name: "Aceitar a diferença" }));
+    const janela = screen.getByRole("dialog", { name: "Aceitar a diferença" });
+    fireEvent.change(within(janela).getByLabelText(/^Motivo/), { target: { value: "glosa de itens não executados" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Aceitar a diferença" }));
+    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    expect(api).toHaveBeenCalledWith("/api/medicoes/5/diferenca-aceita",
+      { method: "POST", body: JSON.stringify({ justificativa: "glosa de itens não executados" }) });
   });
 });
 
-describe("Link de acompanhamento do SIGA no passo de análise (issue #668)", () => {
+describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
   afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); });
 
-  const ENVIADA = { ...M, estado: "planilha_enviada", planilha_enviada_em: "2026-10-20", boletins: [] } as Medicao;
-  const PLANILHA = { planilha_enviada_em: "2026-10-20", planilha_siga: { data: "2026-10-20", numero: "ORGAO-PRO-2026/00077" },
-    planilhas: [] } as unknown as DetalhePlanilha;
-  const SEM_NUMERO = { ...PLANILHA, planilha_siga: null } as unknown as DetalhePlanilha;
-  const PROCESSO = { id: 3, codigo: "AbCdEf1234", link: "https://siga.exemplo.com.br/acompanhar?n=AbCdEf1234",
-    numero: "ORGAO-PRO-2026/00077", medicao_id: 5, setor: "COFIN", com_quem: "Fulano", desde: "2026-10-22 09:00:00",
-    dias_uteis: 4, movimentacoes: [] };
-  const ver = (planilha: DetalhePlanilha, podeEditar = true) => render(
-    <PassoAnalise m={ENVIADA} planilha={planilha} podeEditar={podeEditar} salvando={false} agir={agir} aoMudarSiga={() => {}} />);
-  const acao = () => screen.findByRole("button", { name: "Colar o link de acompanhamento" });
-  async function colar(link: string) {
-    fireEvent.click(await acao());
-    fireEvent.change(screen.getByRole("textbox", { name: "Link de acompanhamento" }), { target: { value: link } });
-    fireEvent.click(screen.getByRole("button", { name: "Gravar" }));
-  }
-
-  it("com número do SIGA e sem processo, oferece colar o link; sem número, não", async () => {
-    const { unmount } = ver(PLANILHA);
-    expect(await acao()).toBeTruthy();
-    expect(screen.queryByRole("textbox", { name: "Link de acompanhamento" })).toBeNull();
-    unmount();
-    ver(SEM_NUMERO);
+  it("os fatos do envio e a caixa Boletim com os dois atos do pé", async () => {
+    ver(ENVIADA);
+    expect(screen.getByText("Enviada em").nextElementSibling!.textContent).toBe("20/10/2026");
+    expect(screen.getByText("Ofício", { selector: "dt" }).nextElementSibling!.textContent).toBe("301/2026");
+    expect(screen.getByText("Versão").nextElementSibling!.textContent).toBe("Original");
+    const caixa = screen.getByRole("region", { name: "Boletim" });
+    expect(caixa.id).toBe("form-boletim");
+    expect(within(caixa).getByText(/Arraste o PDF do boletim/)).toBeTruthy();
+    expect(within(caixa).getByRole("button", { name: "Registrar boletim" })).toBeTruthy();
+    fireEvent.click(within(caixa).getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    expect(screen.queryByRole("region", { name: "Boletim" })).toBeNull();
+    expect((within(revisao).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("12.345,67");
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    expect(within(revisao).getByText("Informe o motivo da revisão.")).toBeTruthy();
+    expect(within(revisao).getByText("Anexe o ofício assinado.")).toBeTruthy();
+    fireEvent.click(within(revisao).getByRole("button", { name: "Voltar ao boletim" }));
+    expect(screen.getByRole("region", { name: "Boletim" })).toBeTruthy();
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga"));
-    expect(screen.queryByRole("button", { name: "Colar o link de acompanhamento" })).toBeNull();
   });
 
-  it("colar um link válido grava na medição e o passo mostra o setor e desde quando", async () => {
+  it("sem a planilha lida, a revisão não se oferece", () => {
+    ver(ENVIADA, null);
+    expect(screen.queryByRole("button", { name: "Registrar solicitação de revisão" })).toBeNull();
+  });
+
+  it("o pé do passo abre o Preparar PDF para assinatura", () => {
+    ver(ENVIADA);
+    expect(screen.getByText("Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Preparar PDF para assinatura" }));
+    expect(screen.getByRole("dialog", { name: "Preparar PDF para assinatura" })).toBeTruthy();
+  });
+
+  it("#boletim: o foco vai para dentro da caixa do boletim", () => {
+    const { container } = ver(ENVIADA, PLANILHA, { focarBoletim: true });
+    expect(container.querySelector("#form-boletim")!.contains(document.activeElement)).toBe(true);
+  });
+
+  it("quem só consulta: a espera do órgão e os fatos, sem formulário nem botão", async () => {
+    render(<PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar={false} aoMudar={() => {}} />);
+    expect(screen.getByText("Responsável: órgão")).toBeTruthy();
+    expect(screen.getByText("Ofício")).toBeTruthy();
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga"));
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+});
+
+describe("Localização do processo (issues #508 e #668)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); });
+
+  const campoProcesso = () => screen.findByRole("textbox", { name: "Processo ou link do SIGA" });
+
+  it("o processo ligado: setor, pessoa, desde, última movimentação e os dois links", async () => {
+    respondeSiga([PROCESSO]);
+    ver(ENVIADA);
+    expect(await screen.findByText("COFIN")).toBeTruthy();
+    expect(screen.getByText("Pessoa no órgão").nextElementSibling!.textContent).toBe("Fiscal do contrato");
+    expect(screen.getByText("No setor desde").nextElementSibling!.textContent).toBe("22/10/2026 · 4 dias úteis");
+    expect(screen.getByText("Última movimentação").nextElementSibling!.textContent).toBe("22/10/2026: Encaminhado à fiscalização");
+    expect(screen.getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROCESSO.link);
+    expect(screen.getByRole("link", { name: "Ver as movimentações" })).toBeTruthy();
+    expect(screen.getByText(/Lido do SIGA às/)).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Processo ou link do SIGA" })).toBeNull();
+  });
+
+  it("sem processo ligado, o campo único já vem com o nº digitado; o link grava o acompanhamento", async () => {
     let gravado = false;
     api.mockImplementation(async (caminho: string) => {
       if (caminho === "/api/siga/medicoes/5/link") { gravado = true; return { id: 3 }; }
       return caminho === "/api/siga" ? { processos: gravado ? [PROCESSO] : [] } : [];
     });
-    ver(PLANILHA);
-    await colar(` ${PROCESSO.link} `);
+    const { aoMudar } = ver(ENVIADA);
+    const campo = await campoProcesso() as HTMLInputElement;
+    expect(campo.value).toBe("ORGAO-PRO-2026/00077");
+    expect(screen.getByText("Nenhum processo vinculado a esta medição")).toBeTruthy();
+    fireEvent.change(campo, { target: { value: ` ${PROCESSO.link} ` } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga/medicoes/5/link",
       { method: "POST", body: JSON.stringify({ link: PROCESSO.link }) }));
     expect(await screen.findByText("COFIN")).toBeTruthy();
-    expect(screen.getByText("Pessoa no órgão").nextElementSibling!.textContent).toBe("Fulano");
-    expect(screen.getByText("Desde").nextElementSibling!.textContent).toMatch(/^22\/10\/\d{4}$/);
-    expect(screen.getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROCESSO.link);
-    expect(screen.queryByRole("button", { name: "Colar o link de acompanhamento" })).toBeNull();
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it("o nº (sem link) vai para o nº do SIGA da planilha", async () => {
+    api.mockImplementation(async (caminho: string) => (caminho === "/api/siga" ? { processos: [] } : { ok: true }));
+    ver(ENVIADA, SEM_NUMERO);
+    fireEvent.change(await campoProcesso(), { target: { value: "0041872-33.2026" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/planilhas/numero-siga",
+      { method: "POST", body: JSON.stringify({ numero: "0041872-33.2026" }) }));
   });
 
   it("link recusado pelo servidor: o erro aparece no campo, que continua aberto", async () => {
@@ -88,27 +180,43 @@ describe("Link de acompanhamento do SIGA no passo de análise (issue #668)", () 
       if (caminho === "/api/siga/medicoes/5/link") throw new ApiErro(422, "Link do SIGA inválido: cole o link que o órgão mandou");
       return caminho === "/api/siga" ? { processos: [] } : [];
     });
-    ver(PLANILHA);
-    await colar("https://outro.exemplo.com.br/x");
-    const erro = await screen.findByRole("alert");
-    expect(erro.textContent).toBe("Link do SIGA inválido: cole o link que o órgão mandou");
-    const campo = screen.getByRole("textbox", { name: "Link de acompanhamento" });
+    ver(ENVIADA);
+    fireEvent.change(await campoProcesso(), { target: { value: "https://outro.exemplo.com.br/x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByText("Link do SIGA inválido: cole o link que o órgão mandou")).toBeTruthy();
+    const campo = screen.getByRole("textbox", { name: "Processo ou link do SIGA" });
     expect(campo.getAttribute("aria-invalid")).toBe("true");
-    expect(campo.getAttribute("aria-describedby")).toBe(erro.id);
+    expect(document.getElementById(campo.getAttribute("aria-describedby")!)!.textContent).toContain("Link do SIGA inválido");
   });
 
-  it("quem só consulta não vê a ação nem o campo", async () => {
-    ver(PLANILHA, false);
-    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga"));
-    expect(screen.queryByRole("button", { name: "Colar o link de acompanhamento" })).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "Link de acompanhamento" })).toBeNull();
+  it("vazio: o clique diz o que falta, sem gravar", async () => {
+    ver(ENVIADA, SEM_NUMERO);
+    await campoProcesso();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(screen.getByText("Informe o nº do processo ou o link do SIGA.")).toBeTruthy();
+    expect(api).not.toHaveBeenCalledWith("/api/medicoes/5/planilhas/numero-siga", expect.anything());
   });
 
-  it("com o processo já ligado à medição, a ação não aparece", async () => {
-    api.mockImplementation(async (caminho: string) => caminho === "/api/siga" ? { processos: [PROCESSO] } : []);
-    ver(PLANILHA);
+  it("quem só consulta não vê o campo; vê o nº digitado", async () => {
+    render(<PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar={false} aoMudar={() => {}} />);
+    expect(await screen.findByText("ORGAO-PRO-2026/00077")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Processo ou link do SIGA" })).toBeNull();
+  });
+
+  it("a leitura do SIGA falhou: Falha com Tentar novamente, que lê de novo", async () => {
+    api.mockImplementation(async (caminho: string) => { if (caminho === "/api/siga") throw new ApiErro(500, "erro"); return []; });
+    ver(ENVIADA);
+    expect(await screen.findByText("Não foi possível ler o SIGA agora.")).toBeTruthy();
+    respondeSiga([PROCESSO]);
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByText("COFIN")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Colar o link de acompanhamento" })).toBeNull();
+  });
+
+  it("obra sem SIGA: o bloco não aparece e o SIGA não é lido", async () => {
+    ver(ENVIADA, PLANILHA, { comSiga: false });
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/respostas-orgao"));
+    expect(api).not.toHaveBeenCalledWith("/api/siga");
+    expect(screen.queryByText("Localização do processo")).toBeNull();
   });
 });
 
@@ -116,23 +224,26 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
   afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); });
 
   const R = (id: number, recebida_em: string, trecho: string) => ({ id, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br",
-    remetente_nome: id === 1 ? "Fiscal do contrato" : null, recebida_em, assunto: "RES: medição", trecho, anexos: [] });
+    remetente_nome: id === 1 ? "Fiscal do contrato" : null, recebida_em, assunto: "RES: medição", trecho, anexos: [] as string[] });
 
-  it("lista remetente, data e trecho, na ordem que o servidor mandou (da mais nova para a mais antiga)", async () => {
+  it("lista remetente, data, trecho e anexos, na ordem que o servidor mandou", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
-      ? [R(2, "2026-11-11T13:00:00Z", "Segue o parecer."), R(1, "2026-11-10T14:00:00Z", "Recebido.")] : { processos: [] });
-    abrir({ ...M, estado: "planilha_enviada" });
-    const itens = within(await screen.findByRole("list", { name: "Respostas do órgão por e-mail" })).getAllByRole("listitem");
+      ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue o parecer."), anexos: ["BM-123-2026.pdf"] }, R(1, "2026-11-10T14:00:00Z", "Recebido.")]
+      : { processos: [] });
+    ver(ENVIADA);
+    const itens = within(await screen.findByRole("list", { name: "Respostas do órgão por e-mail" })).getAllByRole("listitem")
+      .filter(li => li.parentElement?.getAttribute("aria-label") === "Respostas do órgão por e-mail");
     expect(itens).toHaveLength(2);
     expect(itens[0].textContent).toContain("fiscal@orgao-a.exemplo.com.br");
     expect(itens[0].textContent).toContain("11/11");
     expect(itens[0].textContent).toContain("Segue o parecer.");
+    expect(itens[0].textContent).toContain("BM-123-2026.pdf");
     expect(itens[1].textContent).toContain("Fiscal do contrato");
     expect(itens[1].textContent).toContain("Recebido.");
   });
 
   it("sem resposta registrada a lista não aparece; chega uma leitura nova e a lista é relida", async () => {
-    abrir({ ...M, estado: "planilha_enviada" });
+    ver(ENVIADA);
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/respostas-orgao"));
     expect(screen.queryByRole("list", { name: "Respostas do órgão por e-mail" })).toBeNull();
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
@@ -142,31 +253,26 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
   });
 
   it("issue #667: a resposta que trouxe o protocolo do SIGA vem marcada e mostra o processo e a posição dele", async () => {
-    const PROC = { id: 3, codigo: "AbCdEf1234", link: "https://siga.exemplo.com.br/acompanhar?n=AbCdEf1234",
-      numero: "ORGAO-PRO-2026/00077", medicao_id: 5, setor: "COFIN", com_quem: "Fulano", desde: "2026-10-22 09:00:00",
-      dias_uteis: 4, movimentacoes: [] };
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
       ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue o protocolo."), siga_processo_id: 3 },
-         { ...R(1, "2026-11-10T14:00:00Z", "Recebido."), siga_processo_id: null }] : { processos: [PROC] });
-    abrir({ ...M, estado: "planilha_enviada" });
-    const itens = within(await screen.findByRole("list", { name: "Respostas do órgão por e-mail" })).getAllByRole("listitem");
+         { ...R(1, "2026-11-10T14:00:00Z", "Recebido."), siga_processo_id: null }] : { processos: [PROCESSO] });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    const itens = Array.from(lista.children) as HTMLElement[];
     expect(await within(itens[0]).findByText("Protocolo do SIGA")).toBeTruthy();
     expect(itens[0].textContent).toContain("ORGAO-PRO-2026/00077");
     expect(itens[0].textContent).toContain("COFIN");
-    expect(within(itens[0]).getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROC.link);
+    expect(within(itens[0]).getByRole("link", { name: /Abrir no SIGA/ }).getAttribute("href")).toBe(PROCESSO.link);
     expect(within(itens[1]).queryByText("Protocolo do SIGA")).toBeNull();
-    // o passo mostra a posicao do processo criado
-    expect(within(screen.getByRole("region", { name: "Onde está o processo" })).getByText("COFIN")).toBeTruthy();
   });
 
   it("issue #667: a leitura que registra a resposta com o protocolo relê a tela SIGA, e o processo criado aparece", async () => {
-    abrir({ ...M, estado: "planilha_enviada" });
+    ver(ENVIADA);
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga"));
     expect(screen.queryByText("COFIN")).toBeNull();
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
       ? [{ ...R(1, "2026-11-10T14:00:00Z", "Segue o protocolo."), siga_processo_id: 3 }]
-      : { processos: [{ id: 3, codigo: "AbCdEf1234", link: null, numero: null, medicao_id: 5, setor: "COFIN", com_quem: "",
-          desde: null, dias_uteis: null, movimentacoes: [] }] });
+      : { processos: [{ ...PROCESSO, link: null, numero: null, ultima: null, movimentacoes: [] }] });
     act(() => { window.dispatchEvent(new Event("respostas-orgao-lidas")); });
     expect(await screen.findByText("Protocolo do SIGA")).toBeTruthy();
     expect((await screen.findAllByText("COFIN")).length).toBeGreaterThan(0);

@@ -1,80 +1,103 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Aviso } from "./Alertas";
-import CaixaAviso from "./CaixaAviso";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
-import { baseDosValores } from "./formato";
-import Espelho, { type Referencia } from "./Espelho";
-import { CartaoPlanilha, type DetalhePlanilha, NovaPlanilhaCarta, revisaoPendente, type TipoPlanilha } from "./PlanilhaCarta";
-import { EtapaEnvio, useEnvios } from "./EtapaEnvio";
+import { baseDosValores, brl } from "./formato";
+import { type Referencia } from "./Espelho";
+import { PassoEspelhos } from "./PassoEspelhos";
+import { PassoNotas } from "./PassoNotas";
+import { PassoPlanilha } from "./PassoPlanilha";
+import { type DetalhePlanilha, revisaoPendente, rotuloVersao } from "./PlanilhaCarta";
+import { useEnvios } from "./EtapaEnvio";
 import EnvioNotaTa from "./EnvioNotaTa";
-import { usaEnvioTa } from "./envioAnexos";
-import RegistrarFora from "./RegistrarFora";
-import { diaMes, PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
+import { EnvioFeito } from "./PassoEnvio";
+import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
-import { FrcConsorcio } from "./Frc";
-import Janela from "./Janela";
-import LiberarEnvio from "./LiberarEnvio";
+import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
+import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal,
+         JanelaLiberarEnvio, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
+import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
-import type { ItemAcao } from "./MaisAcoes";
 import { DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
-         type EspelhoResumo, type MedicaoBase, type ParDaMedicao } from "./medicao";
-import { AceiteDiferenca, FormBoletim, PassoBoletim } from "./Boletim";
-import { FormAssinadosPorFora, FormEnviarAssinados, type SituacaoAssinados, type SoReajuste } from "./AssinadosEnvio";
-import { FormAssinatura, FormDesmarcarFinal, FormEstado, FormFinal, FormProtocoloManual, FormRecebimento, FormSemAOutra, FormValor, valorEditavel, type Agir } from "./MedicaoAtos";
-import type { Medicao } from "./Medicoes";
-import { Notas } from "./Notas";
-import { ProtocolosDaMedicao, useProtocolos } from "./Protocolo";
-import { AvisoTa, DeVolta, FaixaDaMedicao, LinhaDoTempoTa, MaisAcoesTa, ObraNoCaminho, PassosTa, ResumoTa, TituloDaMedicao,
-         type TrechoDoCaminho } from "./MedicaoTa";
-import { ROTULO_COM_QUEM, type ComQuem } from "./filaMedicoes";
-import { diasUteis } from "./listaMedicoes";
-import { ROTULO_ESTADO } from "./Medicoes";
+         type EspelhoResumo, type Evento, type MedicaoBase, type ParDaMedicao } from "./medicao";
+import type { Agir } from "./MedicaoAtos";
+import { ROTULO_ESTADO, type Medicao } from "./Medicoes";
+import { useProtocolos } from "./Protocolo";
+import type { ComQuem } from "./filaMedicoes";
+import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import type { PainelSiga, ProcessoSiga } from "./siga";
-import { ir, type Origem, type Rota, useRota } from "./rota";
+import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
-import Selo from "./Selo";
-import { fmtDataHora, fmtDataPura } from "./tempo";
+import { fmtData, fmtDataPura, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
-import "./etapas.css";
-import "./passos.css";
-import Falha from "./Falha";
-import ErroCampo from "./ErroCampo";
+import { useMensagem } from "./mensagemFlutuante";
+import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { Aviso, Dica, Esqueleto, Falha, MaisAcoes, Selo } from "./pecasKit";
+import { Bloco, Botao, Nota, Pares, Recusa } from "./medicaoKit";
 
-// Pagina da obra em medicao (issue #508, aprovada em 06/11/2026): "Nª Medição + Reajuste" numa pagina so', com o
-// cabecalho (obra, medicao, mes e o valor grande), a BARRA DE PASSOS -- Planilha e carta, Analise do orgao,
-// Espelhos, Notas, Envio da nota e Pagamento; a MT-PAR comeca em Analise do orgao, que nela e' o passo do boletim
-// (#753) -- e so' o passo da vez aberto (os feitos
-// abrem no lugar dele, com a faixa para voltar). Resumo e Linha do tempo ficam abaixo. Cada acao se faz num lugar
+// Pagina da medicao (issue #508; refeita no kit pelo prototipo aprovado pelo dono em 03/12/2026,
+// prototipos/medicao/final-kit): "Nª medição e reajuste" numa pagina so', com o cabecalho (caminho e titulo), a faixa da
+// situacao (o passo, com quem esta' e ha' quanto tempo, Solicitado e Aprovado, a fila de origem e Mais acoes), os avisos,
+// as abas dos passos -- Planilha e carta, Analise do orgao, Espelhos, Notas, Envio da nota e Pagamento; a MT-PAR comeca
+// em Analise do orgao, que nela e' o passo do boletim (#753) -- com o painel do passo aberto, e a coluna ao lado com o
+// Resumo e a Linha do tempo (no Envio da nota da vez, os anexos do e-mail no lugar do Resumo). Cada acao se faz num lugar
 // so', no passo onde acontece; as listas de Medicoes, o Inicio e a obra so' levam ate' aqui (#passo-N abre o passo;
-// as ancoras antigas #etapa-N continuam valendo).
-// #722 (montada pelo dono em 16/11/2026): a identificacao com o valor no alto e o Resumo em faixa logo abaixo; os
-// passos em abas ligadas ao painel do passo aberto; a Linha do tempo na coluna ao lado (embaixo na tela estreita).
+// #boletim abre a Analise com o formulario do boletim; as ancoras antigas #etapa-N continuam valendo).
 
 type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; instrumento: string; percentual_lotufo_bp: number;
   // #805: a sigla do contratante e a chave da pagina dele, para o caminho do topo
   contratante?: string | null; contratante_chave?: string | null };
 // #925: com quem esta' e o tempo parado, da mesma leitura da lista de Medicoes (so' na leitura de uma obra)
-type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem; parada?: { dias_uteis: number | null } | null };
-type Painel = "fora" | "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "assinatura" | "boletim" | "diferenca" | "sozinha" | "liberar" | "assinados" | "assinados_fora" | null;
+type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
+  parada?: { dias_uteis: number | null; desde?: string | null } | null };
+type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
+  | "diferenca" | "sozinha" | "liberar" | "baixa" | "ancoras" | null;
+// a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
+type Vizinha = { rota: Rota; nome: string };
+type Fila = { posicao: number; total: number; anterior: Vizinha | null; proxima: Vizinha | null };
 
 // Ancoras antigas (#notas, #espelho, #protocolo e as #etapa-N do trilho de cinco setas, que ficaram em endereco
 // guardado; desde a #653 nenhum link da dashboard usa as #etapa-N) abrem o passo onde a coisa mora hoje.
-const SECAO_PASSO: Record<string, number> = { espelho: 3, notas: 4, protocolo: 5, "planilha-carta": 1,
+const SECAO_PASSO: Record<string, number> = { espelho: 3, notas: 4, protocolo: 5, "planilha-carta": 1, boletim: 2,
   "etapa-1": 3, "etapa-2": 3, "etapa-3": 4, "etapa-4": 5, "etapa-5": 6 };
 
 // #712 (docs/adr/0008): a pendencia sem data da medicao que nenhum passo desta pagina mostra sozinho. Vem da fila de
 // avisos do servidor (a mesma da lateral da obra), que a agenda nao mostra por nao ter data. A nota maior que a
-// medicao tambem aparece no passo Envio da nota (antes do protocolo): la' a caixa daqui nao se repete. As notas pagas
-// que nao cobrem a medicao (depois da #714, docs/adr/0006) sao o par dela: a medicao nao vira recebida sozinha.
-// A recebida a' mao com notas que nao cobrem o valor dela (docs/adr/0006) avisa aqui: a nota que falta entra pelo PDF.
+// medicao tambem aparece no passo Envio da nota (antes do protocolo): la' o aviso daqui nao se repete.
 const SEM_DATA_DA_MEDICAO = ["nota_cancelada_rm", "nota_acima_da_medicao", "notas_pagas_nao_cobrem",
   "recebida_notas_nao_cobrem", "medicao_fora_de_ordem"];
+const ROTULO_PENDENCIA: Record<string, string> = { nota_cancelada_rm: "nota excluída no RM", nota_acima_da_medicao: "nota acima da medição",
+  notas_pagas_nao_cobrem: "notas pagas que não cobrem a medição", recebida_notas_nao_cobrem: "notas que não cobrem a medição recebida",
+  medicao_fora_de_ordem: "período fora de ordem" };
 
-// `origem` fica na assinatura (o App passa a de todas as paginas); na identidade TA o caminho no alto leva de volta.
+// o selo da faixa: a mesma leitura da lista de Medicoes (sem cor ate' 9 dias uteis, ambar de 10 a 19, vermelho de 20 em
+// diante); os limites vem do servidor junto com a lista, e estes valem enquanto ela nao chega
+const AGUARDANDO: Record<ComQuem, string> = { lotufo: "a Lotufo", faturamento: "o faturamento", orgao: "o órgão" };
+const LIMITES_PADRAO = { dias_alerta: 10, dias_ruim: 20 };
+// de onde o selo conta: o marco que pos a medicao com quem esta' (prototipo, app.js DESDE)
+function desdeDoSelo(quem: ComQuem, passo: number): string {
+  if (quem === "orgao") return passo === 6 ? "o envio da nota ao órgão" : "o envio da planilha ao órgão";
+  if (quem === "faturamento") return "o envio do espelho ao faturamento";
+  return ({ 1: "o fim da competência", 2: "a solicitação do boletim à fiscalização", 3: "o registro do boletim", 5: "a última nota" } as Record<number, string>)[passo]
+    ?? "o último passo feito";
+}
+const minuscula = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+const maiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const dia = (iso: string | null | undefined) => (!iso ? null : /^\d{4}-\d{2}-\d{2}$/.test(iso) ? fmtDataPura(iso) : fmtData(iso));
+const competenciaPorExtenso = (c: string) => `${fmtMesExtenso(c)} de ${c.slice(0, 4)}`;
+
+// o icone de cada evento da Linha do tempo, pelo que o evento diz
+const ICONE_DO_EVENTO: [RegExp, NomeIconeKit][] = [
+  [/recebida|pagamento/i, "dinheiro"], [/enviad|envio|protocol/i, "enviar"], [/espelho/i, "espelho"], [/nota/i, "nota"],
+  [/planilha/i, "planilha"], [/boletim|atestad|aprovad/i, "documento"], [/SIGA|processo/i, "arquivo"],
+];
+
+// `origem` fica na assinatura (o App passa a de todas as paginas); o caminho no alto leva de volta.
 export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     { contratoId: number; medicaoId: number; usuario: Usuario; origem: Origem | null }) {
   const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
+  const admin = usuario.perfil === "admin";
+  const mostrar = useMensagem();
   const { secao } = useRota();
   const [cab, setCab] = useState<Cabecalho | null>(null);
   const [medicoes, setMedicoes] = useState<Medicao[] | null>(null);
@@ -82,9 +105,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [espelhos, setEspelhos] = useState<EspelhoResumo[]>([]);
   // issue #289: a planilha/carta e' o 1o passo so' na obra que gera a medicao pelo espelho (regra ativa)
   const [regraAtiva, setRegraAtiva] = useState(false);
-  // revisao da planilha/carta registrada e nao enviada: o espelho espera o envio dela (PR #382, rodada extra)
-  // so' libera o espelho depois de o cartao confirmar que nao ha' revisao pendente (issue #384)
-  // a conferencia vale so' para a medicao e o estado em que o cartao a fez: trocar um dos dois a reinicia
+  // revisao da planilha/carta registrada e nao enviada: o espelho espera o envio dela (PR #382, issue #384); a
+  // conferencia vale so' para a medicao e o estado em que foi feita
   const [tentativa, setTentativa] = useState(0);
   const [revisaoDe, setRevisaoDe] = useState<{ chave: string; valor: "pendente" | "livre" | "falhou" } | null>(null);
   // #460 (gate Sol, PR #528): a planilha/carta so' gerada com o envio saindo pelo sistema (ou preso) nao mostra o espelho
@@ -92,31 +114,33 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // issue #188: a execucao e o reajuste da mesma competencia (as notas dos dois, a espera e a liberacao)
   const [par, setPar] = useState<ParDaMedicao | null>(null);
   const [erro, setErro] = useState("");
-  const [feito, setFeito] = useState("");
+  // gravado, mas a pagina nao releu: o aviso no alto pede para recarregar
+  const [naoRecarregou, setNaoRecarregou] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [painel, setPainel] = useState<Painel>(null);
   const [alvoRecebimento, setAlvoRecebimento] = useState<Medicao | null>(null);
-  // a etapa aberta no lugar da atual (clique na seta ou ancora); null = a da vez
+  // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
   const [vendo, setVendo] = useState<number | null>(null);
-  const [fora, setFora] = useState(false);          // #925: "Já enviei por fora", na faixa do alto do passo Envio da nota
-  // #508: no passo 2, "Gerar o espelho sem o boletim" abre o formulario do espelho embaixo da resposta do orgao
-  const [semBoletim, setSemBoletim] = useState(false);
+  const [focarBoletim, setFocarBoletim] = useState(false);
+  const [avisosAbertos, setAvisosAbertos] = useState(false);
+  const [tempoAberto, setTempoAberto] = useState(false);
   const protocolos = useProtocolos(contratoId);
   const geracao = useRef(0);
   // Notas e FRC leem o mesmo anexo: o que um anexa, o outro recarrega
   const [versaoNotas, setVersaoNotas] = useState(0);
   const [versaoFrc, setVersaoFrc] = useState(0);
-  // #508: cada leitura da lista da obra relê tambem a planilha/carta da medicao (a conferencia da revisao)
+  // #508: cada leitura da lista da obra rele tambem a planilha/carta da medicao (a conferencia da revisao)
   const [leituraLista, setLeituraLista] = useState(0);
-  const [pendencias, setPendencias] = useState<Aviso[]>([]);
+  const [pendencias, setPendencias] = useState<AvisoDoServidor[]>([]);
   // #925: os processos do SIGA, para o Resumo levar ao historico do processo desta medicao (quem nao ve o SIGA fica sem)
   const [processosSiga, setProcessosSiga] = useState<ProcessoSiga[] | null>(null);
+  const [fila, setFila] = useState<Fila | null>(null);
+  const [limites, setLimites] = useState(LIMITES_PADRAO);
   const leituraAvisos = useRef(0);
 
   const m = medicoes?.find(x => x.id === medicaoId) ?? null;
-  // a execucao e o reajuste do mesmo numero formam a pagina "Nª Medição + Reajuste"
+  // a execucao e o reajuste do mesmo numero formam a pagina "Nª medição e reajuste"
   // #557: so' a metade valida forma o par (como notas_envio.par()): a cancelada ou desistida fica de fora do grupo
-  // (total, pagamento, envio); desde a #925 ela se acha pela aba Medicoes da obra
   const valida = (x: Medicao) => !["cancelada", "desistida"].includes(x.estado);
   const execucao = !m || m.tipo === "projeto" ? null : m.tipo === "execucao" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "execucao" && valida(x)) ?? null;
   const reajuste = !m || m.tipo === "projeto" ? null : m.tipo === "reajuste" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "reajuste" && valida(x)) ?? null;
@@ -124,7 +148,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const grupo = doPar ? [execucao, reajuste] : m ? [m] : [];
   const envios = useEnvios(grupo.map(x => x.id));
 
-  // Tudo o que a pagina le alem dos cartoes que se leem sozinhos (espelho, notas, protocolos).
+  // Tudo o que a pagina le alem dos passos que se leem sozinhos (espelho, notas, protocolos).
   const carregar = useCallback(async () => {
     const g = geracao.current;
     const [lista, abertas, esp, duas] = await Promise.all([
@@ -139,7 +163,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     // #712: a fila de avisos chega a' parte: a demora ou a falha dela nao segura nem derruba a pagina. So' a leitura
     // mais nova vale: a resposta atrasada de uma recarga anterior nao traz de volta o aviso ja' resolvido
     const minha = ++leituraAvisos.current;
-    void api<{ avisos?: Aviso[] }>("/api/inicio").then(d => {
+    void api<{ avisos?: AvisoDoServidor[] }>("/api/inicio").then(d => {
       if (minha === leituraAvisos.current) setPendencias((d?.avisos ?? []).filter(a => !a.data && SEM_DATA_DA_MEDICAO.includes(a.tipo)));
     }).catch(() => {});
     setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
@@ -149,35 +173,55 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   useEffect(() => {
     geracao.current += 1;
     const g = geracao.current;
-    setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setFeito(""); setPainel(null); setVendo(null); setSemBoletim(false);
+    setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setNaoRecarregou(false); setPainel(null); setVendo(null);
     api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`).then(c => { if (g === geracao.current) setCab(c); }).catch(() => {});
     carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
   }, [contratoId, medicaoId, carregar]);
 
-  // A ancora (#passo-5, ou as antigas #etapa-4, #notas...) abre o passo na pagina.
+  // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina.
   useEffect(() => {
     const n = /^passo-([1-6])$/.exec(secao);
     const alvo = n ? Number(n[1]) : SECAO_PASSO[secao];
     if (alvo) setVendo(alvo);
+    setFocarBoletim(secao === "boletim");
   }, [secao]);
 
-  // #508: a pagina le a planilha/carta (o mesmo detalhe que o cartao le) enquanto a medicao esta' nos passos dela: o
-  // passo 2 mostra o envio e o SIGA, a revisao registrada e nao enviada devolve a vez ao passo 1, e o espelho espera a
-  // conferencia (#384) mesmo com o cartao fora da tela. O cartao, quando aberto, avisa tambem; a ultima leitura vale.
+  // A fila de origem (Medições › Fila): a posicao desta medicao na lista de Medicoes, com a anterior e a proxima. A falha
+  // da leitura so' tira as setas.
+  useEffect(() => {
+    let vivo = true;
+    api<ListaMedicoes>("/api/medicoes/lista").then(d => {
+      if (!vivo || !d?.grupos) return;
+      if (d.limites) setLimites(d.limites);
+      const linhas = d.grupos.flatMap(g => g.linhas).filter(l => l.medicao_id !== null);
+      const i = linhas.findIndex(l => l.medicao_ids.includes(medicaoId) || l.medicao_id === medicaoId);
+      if (i < 0) { setFila(null); return; }
+      const vizinha = (j: number): Vizinha | null => {
+        const l = linhas[j];
+        if (!l || l.medicao_id === null) return null;
+        return { rota: { tela: "medicao", obra: l.contrato_id, id: l.medicao_id },
+          nome: [l.obra_numero, l.obra, l.medicao].filter(Boolean).join(" · ") };
+      };
+      setFila({ posicao: i + 1, total: linhas.length, anterior: vizinha(i - 1), proxima: vizinha(i + 1) });
+    }).catch(() => { if (vivo) setFila(null); });
+    return () => { vivo = false; };
+  }, [medicaoId]);
+
+  // #508: a pagina le a planilha/carta (o mesmo detalhe que o passo 1 le) enquanto a medicao esta' nos passos dela: o
+  // passo 2 mostra o envio, a revisao registrada e nao enviada devolve a vez ao passo 1, e o espelho espera a
+  // conferencia (#384) mesmo com o passo 1 fora da tela. O passo 1, quando aberto, avisa tambem; a ultima leitura vale.
   const comPlanilha = !!m && (m.tipo === "execucao" || m.tipo === "projeto");
   const enviada = m?.estado === "planilha_enviada" || m?.estado === "boletim_recebido";
   const gerada = m?.estado === "planilha_gerada";
   const chaveRevisao = m ? `${m.id}:${m.estado}` : "";
   const [planilhaDe, setPlanilhaDe] = useState<{ chave: string; d: DetalhePlanilha } | null>(null);
   const lerPlanilha = comPlanilha && (enviada || gerada);
-  // relida a cada leitura da lista da obra (toda acao recarrega a pagina)
   useEffect(() => {
     if (!lerPlanilha) return;
     let vivo = true;
     const chave = chaveRevisao;
     api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`).then(d => {
-      // detalhe sem as versoes nao confere nada: a conferencia fica com o cartao
       if (!vivo || !Array.isArray(d?.planilhas) || !d.envio_planilha) return;
       setPlanilhaDe({ chave, d });
       setRevisaoDe({ chave, valor: revisaoPendente(d) ? "pendente" : "livre" });
@@ -191,99 +235,53 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     api<PainelSiga>("/api/siga").then(p => { if (vivo) setProcessosSiga(p?.processos ?? []); }).catch(() => {});
     return () => { vivo = false; };
   }, [medicaoId, leituraLista]);
-
-  // #627 (SINFRA): os documentos assinados vao ao orgao depois do boletim. No par, o ato e' da execucao (o PDF do
-  // reajuste vai no mesmo e-mail); com a execucao fora do ato (protocolada, sem boletim), o do reajuste (revisao da
-  // PR #635). O servidor diz se ha' o ato (familia, boletim, estado).
-  const candidatosAssinados = (doPar && execucao && reajuste ? [execucao, reajuste] : m ? [m] : [])
-    .filter(x => (x.boletins ?? []).some(b => b.tem_arquivo));
-  const chaveAssinados = podeEditar ? candidatosAssinados.map(x => x.id).join(",") : "";
-  // Issue #637: com a execucao e o reajuste disponiveis, a pessoa pode mandar so' o PDF do reajuste (`so`), pelo
-  // ato do reajuste (PDFs grandes nao cabem juntos num e-mail).
-  type AtoAssinados = { chave: string; id: number; s: SituacaoAssinados; so: SoReajuste | null };
-  const [assinadosDe, setAssinadosDe] = useState<AtoAssinados | null>(null);
-  useEffect(() => {
-    if (!chaveAssinados) return;
-    let vivo = true;
-    void (async () => {
-      let achado: AtoAssinados | null = null;
-      for (const id of chaveAssinados.split(",").map(Number)) {
-        const d = await api<{ envio_assinados?: SituacaoAssinados }>(`/api/medicoes/${id}`).catch(() => null);
-        if (!d?.envio_assinados) continue;
-        const s = d.envio_assinados;
-        const antes = achado as AtoAssinados | null;
-        if (antes?.s.disponivel) {       // o segundo candidato e' o reajuste do par
-          if (s.disponivel) achado = { ...antes, so: { medicaoId: id, s } };
-        } else if (!antes || s.disponivel) achado = { chave: chaveAssinados, id, s, so: null };
-      }
-      if (vivo && achado) setAssinadosDe(achado);
-    })();
-    return () => { vivo = false; };
-  }, [chaveAssinados, leituraLista]);
-  const doAto = chaveAssinados && assinadosDe?.chave === chaveAssinados ? assinadosDe : null;
-  const assinados = doAto?.s ?? null;
-  const alvoAssinados = doAto ? { id: doAto.id } : null;
-  const soReajuste = doAto?.so ?? undefined;
   const revisao = revisaoDe?.chave === chaveRevisao ? revisaoDe.valor : "conferindo";
 
   // Titulo da aba do navegador: a obra e a medicao.
-  
   useEffect(() => {
     document.title = `${cab?.obra ?? "Obra"} · ${m ? (doPar ? `${m.numero}ª Medição + Reajuste` : tituloMedicao(m)) : "Medição"} · grupolotufo`;
   }, [cab, m, doPar]);
 
-  // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de uma etapa muda o
-  // que falta nas outras. Devolve se a GRAVACAO foi aceita, como na tabela da obra.
+  // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o
+  // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
+  // onde se agiu (na janela aberta, ou no alto).
   const recarregar = () => { void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); };
   const agir: Agir = async (fn, mensagemFeito) => {
-    setErro(""); setFeito(""); setSalvando(true);
+    setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
     try {
       const resposta = await fn();
       gravou = true;
-      if (mensagemFeito) setFeito(typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito);
+      if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito });
       await carregar();
       await protocolos.carregar();
       await envios.carregar();
     } catch (e) {
-      setErro(gravou ? "Gravado, mas a página não recarregou — recarregue para ver o resultado."
-        : mensagemDeErro(e));
+      if (gravou) setNaoRecarregou(true); else setErro(mensagemDeErro(e));
     } finally { setSalvando(false); }
     return gravou;
   };
 
   const obra = cab?.obra ?? "Obra";
-  const titulo = m ? (doPar ? `${m.numero}ª Medição + Reajuste` : tituloMedicao(m)) : "Medição";
+  // o nome inteiro da obra ("082/2025 · Rodovia MT-388", app/nome_obra.py): o numero ja' vem nele
+  const obraTexto = obra;
   const linha = andamento.find(x => x.id === medicaoId);
   // issue #188: a metade pronta que espera a outra (orgao que junta); o passo da vez e' a espera
   const pronta = metadeQueEspera(par);
   const esperaAqui = pronta?.medicao_id === medicaoId ? pronta.espera : null;
   const aqui: Rota = { tela: "medicao", obra: contratoId, id: medicaoId };
-  // #359: o aprovado mudou depois do espelho (o servidor compara com o espelho vigente): uma linha por medicao da
-  // pagina, com o titulo dela no par, para a acao de uma nao esconder a da outra (rodada 2 da PR #474)
-  const desatualizadas = grupo.filter(x => x.espelho_desatualizado);
-  // #286: a capa do SMO divergente do cadastro. A mesma capa nos boletins da execucao e do reajuste (o par) diz a mesma
-  // frase: aparece uma vez so', sem o titulo (como no Inicio); a frase de uma medicao so' leva o titulo dela no par
-  const capaFrases = grupo.flatMap(x => (x.capa_divergencias ?? []).map(frase => ({ x, frase })));
-  const capaAvisos = capaFrases.filter((c, i) => capaFrases.findIndex(o => o.frase === c.frase) === i)
-    .map(c => grupo.length > 1 && capaFrases.filter(o => o.frase === c.frase).length === 1 ? `${tituloMedicao(c.x)}: ${c.frase}` : c.frase);
 
-  // #508: a obra tem os passos "Planilha e carta" e "Análise do órgão" quando a planilha/carta e' o 1o passo da
-  // medicao (execucao e projeto, regra de espelho ativa ou medicao que ja' nasceu dela) e vai ao orgao (nunca na MT-PAR)
-  // #660: os passos da medicao vem do servidor (`passos`: a familia do orgao e a chave `passos_medicao` do cadastro
-  // da obra); a conta daqui so' vale para a resposta sem o campo
+  // #508/#660: os passos da medicao vem do servidor (`passos`); a conta daqui so' vale para a resposta sem o campo
   const temPassosPlanilha = !!m && (m.passos ? m.passos.includes(1) : comPlanilha && m.com_envio_planilha !== false
     && (regraAtiva || DA_PLANILHA.includes(m.estado) || !!m.planilha_enviada_em));
   const passos = m?.passos ?? passosDa(temPassosPlanilha);
-  // #753: na MT-PAR o passo 2 e' o do boletim assinado pelo fiscal, sem planilha/carta enviada antes dele: a pessoa
-  // arrasta o PDF e o servidor le o valor aprovado. O passo nao trava (a medicao segue sem boletim, com a pendencia).
+  // #753: na MT-PAR o passo 2 e' o do boletim assinado pelo fiscal, sem planilha/carta enviada antes dele
   const passoBoletim = m?.boletim_modelo === "mtpar" && passos.includes(2) && !passos.includes(1);
-  // quando o passo da vez muda (enviou, a nota chegou), a pagina acompanha: o clique num passo so' vale ate' la'.
   // A revisao registrada e nao enviada devolve a vez ao passo 1 (e' la' que ela sai).
   const atual = !m ? 0 : temPassosPlanilha && m.estado === "planilha_enviada" && revisao === "pendente" ? 1
     : passoDoEstado(m.estado, passos);
   // enquanto a conferencia da revisao nao volta, o passo da vez ainda nao esta' firme: a chegada dela nao descarta o
-  // passo aberto pela ancora (#passo-2, #etapa-N do Inicio e do SIGA)
+  // passo aberto pela ancora
   const atualFirme = !(temPassosPlanilha && m?.estado === "planilha_enviada" && revisao === "conferindo");
   const atualAnterior = useRef<number | null>(null);
   useEffect(() => {
@@ -292,47 +290,90 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     atualAnterior.current = atual;
   }, [m, atual, atualFirme]);
 
-  // O caminho ("Obras › SINFRA › MT-388 › Medições › 15ª Medição") e' da barra do topo (#814): a pagina so' diz os
-  // nomes que ja' carregou. Aqui fica o "← origem", quando se chegou de uma tela que nao esta' no caminho (a fila de
-  // Medicoes, o Inicio, o SIGA).
+  const titulo = m ? (doPar ? `${m.numero}ª medição e reajuste` : tituloMedicao(m).replace(/Medição/g, "medição")) : "Medição";
   useNomesDoCaminho({ obra: cab?.obra, medicao: m ? titulo : null,
     contratante: cab ? { nome: cab.contratante ?? cab.orgao, chave: cab.contratante_chave } : null });
 
+  // o caminho do alto: Obras › contratante › obra (o "voltar" na tela estreita e' a obra)
+  const caminho = (
+    <nav className="k-caminho" aria-label="Caminho">
+      <ol className="k-caminho__lista">
+        <li className="k-caminho__trecho"><Link className="k-caminho__link" para={{ tela: "obras" }}>Obras</Link><IconeKit nome="direita" className="k-icone--16 k-caminho__seta" /></li>
+        {cab && (
+          <li className="k-caminho__trecho">
+            {cab.contratante_chave
+              ? <Link className="k-caminho__link" para={{ tela: "contratante", chave: cab.contratante_chave }}>{cab.contratante ?? cab.orgao}</Link>
+              : <span className="k-caminho__link">{cab.contratante ?? cab.orgao}</span>}
+            <IconeKit nome="direita" className="k-icone--16 k-caminho__seta" />
+          </li>
+        )}
+        <li className="k-caminho__trecho k-caminho__trecho--volta">
+          <IconeKit nome="esquerda" className="k-icone--16 k-caminho__voltar" />
+          <Link className="k-caminho__link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>{obraTexto}</Link>
+        </li>
+      </ol>
+    </nav>
+  );
+  const cabecalho = (texto: string, complemento?: string | null) => (
+    <div className="k-cabeca-pagina">
+      {caminho}
+      <div className="k-cabeca-pagina__linha"><div className="k-cabeca-pagina__textos">
+        <h1 className="k-titulo-pagina">{texto}{complemento && <> <span className="k-cabeca-pagina__complemento">· {complemento}</span></>}</h1>
+      </div></div>
+    </div>
+  );
+
   if (erro && !medicoes) {
     return (
-      <><div className="ta-legado"><div className="pagina">
-        <div className="form-inline">
-          <Falha>Não foi possível abrir a medição: {erro}</Falha>
-          <button type="button" className="btn" onClick={() => { setErro(""); void carregar().catch(e => setErro(mensagemDeErro(e))); }}>Tentar de novo</button>
-        </div>
-      </div></div></>
+      <div className="medicao-pagina">
+        {cabecalho("Medição")}
+        <section aria-label="Erro ao abrir">
+          <div className="k-falha k-falha--corpo" role="alert">
+            <IconeKit nome="semrede" className="k-falha__icone" />
+            <h2 className="k-falha__titulo">Não foi possível abrir a medição</h2>
+            <p className="k-falha__texto">{erro} Os dados não foram alterados.</p>
+            <div className="k-falha__acao">
+              <Botao tom="contorno" pequeno onClick={() => { setErro(""); void carregar().catch(e => setErro(mensagemDeErro(e))); }}>Tentar novamente</Botao>
+              <Link className="k-link" para={{ tela: "medicoes" }}>Voltar para Medições</Link>
+            </div>
+          </div>
+        </section>
+      </div>
     );
   }
-  if (!medicoes) {
-    return <div className="ta-legado"><div className="pagina"><section className="cartao"><div className="vazio"><p>Carregando a medição…</p></div></section></div></div>;
-  }
+  if (!medicoes) return <EsqueletoDaMedicao />;
   if (!m) {
     return (
-      <><div className="ta-legado"><div className="pagina">
-        <section className="cartao"><div className="vazio">
-          <p className="vazio__titulo">Esta medição não é desta obra</p>
-          <p><Link className="link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>Ver as medições de {obra}</Link></p>
-        </div></section>
-      </div></div></>
+      <div className="medicao-pagina">
+        {cabecalho("Medição")}
+        <div className="k-cartao"><div className="k-nao-encontrado">
+          <h2 className="k-nao-encontrado__titulo">Esta medição não existe ou não é desta obra</h2>
+          <p className="k-nao-encontrado__texto">O endereço aponta para uma medição que não pertence a {obraTexto}. Ela pode ter sido excluída ou o link pertence a outra obra.</p>
+          <div className="k-nao-encontrado__acoes">
+            <Link className="k-botao k-botao--contorno" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>Ver as medições de {cab?.obra_numero ?? obra}</Link>
+          </div>
+        </div></div>
+      </div>
     );
   }
 
   const sit = (n: number) => situacaoDoPasso(n, atual);
-  // passo fora da barra desta obra (ancora antiga, MT-PAR) abre o primeiro dela
-  // #925: o passo futuro nao abre (a ancora para ele cai no passo da vez); so' a metade pronta do par abre o Envio
-  const abrivel = (n: number) => sit(n) !== "futuro" || (n === 5 && !!pronta);
+  // a planilha/carta so' gerada sem o envio registrado espera o passo 1 dizer que nao ha' envio saindo
+  const geradaLivre = reservaDe?.chave === chaveRevisao && !reservaDe.reservado && revisao !== "falhou";
+  // so' as medicoes com planilha esperam a conferencia dela; as outras (reajuste) seguem direto pelo espelho
+  const espelhoEspera = comPlanilha && ((enviada && revisao !== "livre") || (gerada && !geradaLivre));
+  // passo fora da barra desta obra (ancora antiga, MT-PAR) abre o primeiro dela. O passo futuro nao abre (a ancora
+  // para ele cai no passo da vez); abrem a metade pronta do par no Envio e, para quem grava, os Espelhos antes do
+  // boletim (o espelho sem o boletim, a excecao com justificativa)
+  const abrivel = (n: number) => sit(n) !== "futuro" || (n === 5 && !!pronta)
+    || (n === 3 && atual === 2 && podeEditar && !espelhoEspera && !passoBoletim);
   const aberta = vendo !== null && passos.includes(vendo) && abrivel(vendo) ? vendo : passoInicial(atual, !!m.nota_emitida_em, passos);
   const metades = par?.metades.length === 2 ? par.metades : [];
   const medicaoDa = (id: number) => medicoes.find(x => x.id === id);
   // #208: o misto que ficou vigente para outra medicao (superado para esta) nao e' o espelho desta
   const espVigente = espelhos.find(e => e.situacao === "vigente" && e.medicoes.some(x => x.id === m.id && !x.superado));
-  const abrir = (p: Painel) => { setErro(""); setFeito(""); setPainel(p); };
-  const fechar = () => { setPainel(null); setAlvoRecebimento(null); };
+  const abrir = (p: Painel) => { setErro(""); setPainel(p); };
+  const fechar = () => { setPainel(null); setAlvoRecebimento(null); setErro(""); };
   const lib = par?.metades.find(x => x.medicao_id === m.id)?.liberacao;
   // a liberacao vem da auditoria, como as edicoes de valor (mesmo formato de data): entra na linha do tempo junto delas
   const base: MedicaoBase = m;
@@ -340,583 +381,513 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     texto: `Envio liberado sem ${m.tipo === "execucao" ? "o reajuste" : "a medição"}${lib.por ? ` por ${lib.por}` : ""}. `
       + `Justificativa: “${lib.justificativa ?? ""}”` }] } : m;
   const eventos = eventosDaMedicao(comLiberacao, espelhos, protocolos.dados?.protocolos ?? []);
-  const registrados = m.protocolos.filter(p => !p.protocolo_id);
 
-  // Mais acoes: so' o que nao e' de uma etapa
+  // Mais acoes: so' as excecoes (prototipo, itensMenu). O boletim mora no passo Analise do orgao; so' a obra sem esse
+  // passo (ou com ele fechado pela revisao pendente) o acha aqui, com o aceite da diferenca.
   const preso = (envios.envios ?? []).filter(e => e.protocolo_id !== null && !!e.envio_reservado_em);
-  // #290: o boletim do orgao (spec §2.1 passo 3) vem depois do envio da planilha/carta; na planilha enviada ele mora
-  // no passo 2 ("Aprovou a medição", #508), nos outros estados (prevista do fluxo antigo, glosa depois do espelho, a
-  // obra sem o passo 2) em Mais acoes. Com revisao registrada e nao enviada a vez volta ao passo 1 e o passo 2 nao
-  // abre: o boletim (o orgao pode aprovar a versao que recebeu) volta a Mais acoes (revisor, PR #553). A assinatura
-  // do DocuSign e' a do boletim: so' aparece depois dele.
   const comBoletim = (m.boletins ?? []).some(b => b.tem_arquivo);
-  // #753: na MT-PAR o boletim mora sempre no passo dele (tambem o boletim novo, depois do espelho)
   const boletimNaEtapa = passoBoletim || (podeEditar && m.estado === "planilha_enviada" && temPassosPlanilha && atual === 2);
   const podeBoletim = podeEditar && !EXCECOES.includes(m.estado) && m.estado !== "planilha_gerada";
-  // #286: tambem a capa do SMO divergente do cadastro, que se aceita pelo mesmo ato
-  const diferencaAAceitar = comBoletim && !EXCECOES.includes(m.estado) && !m.diferenca_aceita
-    && m.valor_atestado_centavos !== null && m.valor_protocolado_centavos !== null
-    && (m.valor_atestado_centavos < m.valor_protocolado_centavos || (m.capa_divergencias ?? []).length > 0);
-  // #925 (aprovado pelo dono em 01/12/2026): "Mais ações" fica so' com as excecoes. O boletim, a assinatura e os
-  // assinados moram no passo Analise do orgao (os dois ultimos depois do boletim); so' a obra sem esse passo os acha aqui.
-  // a revisao registrada e nao enviada devolve a vez ao passo 1: o passo 2 nao abre, e o boletim (o orgao pode aprovar
-  // a versao que recebeu) volta para ca' (revisor, PR #553)
   const semPasso2 = !passos.includes(2) || situacaoDoPasso(2, atual) === "futuro";
   // #925: o Pagamento e' so' leitura; o recebimento a' mao (so' do admin, docs/adr/0006) e' excecao e vem para ca'
-  // no par com uma metade ja' recebida a pagina pode estar no passo 7: a outra metade ainda se recebe aqui
-  const recebiveis = usuario.perfil === "admin" && atual >= 6
+  const recebiveis = admin && atual >= 6
     ? grupo.filter(x => (PROXIMOS[x.estado] ?? []).includes("recebida") || x.recebe_sem_protocolo) : [];
-  const atosDoBoletim: ItemAcao[] = [
-    ...(podeBoletim && !boletimNaEtapa ? [{ id: "boletim", rotulo: comBoletim ? "Registrar boletim novo" : "Registrar boletim" }] : []),
-    ...(!EXCECOES.includes(m.estado) && comBoletim ? [{ id: "assinatura", rotulo: "Registrar assinatura" }] : []),
-    ...(assinados?.disponivel ? [{ id: "assinados", rotulo: "Enviar documentos assinados" },
-      { id: "assinados_fora", rotulo: "Registrar envio dos assinados por fora" }] : []),
-  ];
-  const acoes: ItemAcao[] = !podeEditar ? [] : [
-    ...(m.valor_atestado_centavos !== null && valorEditavel(m, "atestado", podeEditar) ? [{ id: "atestado", rotulo: "Corrigir o valor aprovado" }] : []),
-    ...(semPasso2 ? atosDoBoletim : []),
-    // #288: sem o passo 2 (SES, prefeituras), o aceite da diferenca do boletim mora aqui
-    ...(semPasso2 && diferencaAAceitar ? [{ id: "diferenca", rotulo: "Aceitar a diferença" }] : []),
-    ...recebiveis.map(x => ({ id: `receber-${x.id}`, rotulo: `Registrar recebimento${grupo.length > 1 ? (x.tipo === "reajuste" ? " do reajuste" : " da medição") : ""}` })),
-    ...(m.final !== 1 && !EXCECOES.includes(m.estado) ? [{ id: "final", rotulo: "Marcar como medição final" }] : []),
-    ...(m.final === 1 ? [{ id: "desfinal", rotulo: "Desmarcar a medição final" }] : []),
-    ...(PROXIMOS[m.estado] ?? []).filter(e => e !== "recebida").sort((a, b) => (a === "desistida" ? -1 : b === "desistida" ? 1 : 0)).map((e, i) =>
-      ({ id: e, rotulo: e === "cancelada" ? "Cancelar a medição" : "Registrar desistência", perigo: e === "cancelada", separador: i === 0 })),
-    ...(preso.length > 0 ? [{ id: "liberar", rotulo: "Liberar envio preso", separador: true }] : []),
-  ];
-  const escolherAcao = (id: string) => {
+  const itensMenu = itensMaisAcoes({
+    m, grupo, podeEditar, admin, recebiveis,
+    boletim: podeBoletim && !boletimNaEtapa && semPasso2 ? (comBoletim ? "novo" : "primeiro") : null,
+    aceitarDiferenca: semPasso2 && precisaAceite(m),
+    envioRetido: preso.length > 0,
+  }, id => {
     const x = id.startsWith("receber-") ? grupo.find(g => g.id === Number(id.slice(8))) : null;
     if (x) { setAlvoRecebimento(x); abrir("recebimento"); return; }
     abrir(id as Painel);
-  };
+  });
 
   // ---------------------------------------------------------------- passos
-  // issue #289: a planilha/carta vem antes do espelho (execucao e projeto, na obra com regra de espelho ativa; o
-  // reajuste continua pelo espelho). A prevista abre o formulario dela; registrada, o cartao dela (#508: pacote do
-  // envio e e-mail ao orgao) e' o passo 1 -- na MT-PAR, sem os passos 1 e 2, fica no alto do passo 3. O espelho segue
-  // a planilha enviada (com ou sem o boletim da #284) ou so' gerada, sem o envio registrado (#460, decisao do dono de
-  // 07/11/2026: a operacao ainda envia ao orgao por fora; segue sem boletim, com justificativa).
-  // quem so' consulta continua vendo o espelho da prevista, so' para ler (sem formulario)
-  const novaPlanilha = podeEditar && regraAtiva && comPlanilha && m.estado === "prevista" && !espVigente;
-  // a so' gerada espera o cartao dizer que nao ha' envio saindo; a revisao dela nao conta (nunca foi enviada)
-  const geradaLivre = reservaDe?.chave === chaveRevisao && !reservaDe.reservado && revisao !== "falhou";
-  // so' as medicoes com cartao esperam a conferencia dele; as outras (reajuste) seguem direto pelo espelho
-  const espelhoEspera = comPlanilha && ((enviada && revisao !== "livre") || (gerada && !geradaLivre));
   // #514: o total do espelho se confere com o aprovado (o boletim) de cada medicao dele; sem aprovado, com o pedido
   const referencias: Record<number, Referencia | null> = Object.fromEntries(medicoes.map(x => [x.id,
     x.valor_atestado_centavos !== null ? { valor: x.valor_atestado_centavos, fonte: "aprovado" as const }
       : x.valor_protocolado_centavos !== null ? { valor: x.valor_protocolado_centavos, fonte: "pedido" as const } : null]));
-  const formEspelho = (
-    <Espelho contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar} medicao={{ id: m.id, tipo: m.tipo }} parte="espelho" referencias={referencias}
-      abrirForm={podeEditar && ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido"].includes(m.estado) && !espVigente} inicial={{ numero: m.numero, competencia: m.competencia }} />
+  const nomeAtual = atual >= 1 && atual <= 6 ? PASSOS[atual - 1] : null;
+  const irAtual = () => setVendo(null);
+  const feitoDe = (n: number) => sit(n) === "feito" && atual !== 0;
+  const falhaConferencia = comPlanilha && (enviada || gerada) && revisao === "falhou" && (
+    <Falha aoTentar={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Não foi possível conferir a planilha/carta.</Falha>
   );
-  const blocoPlanilha = (
-    <>
-      {novaPlanilha && (
-        <NovaPlanilhaCarta contratoId={contratoId} tipo={m.tipo as TipoPlanilha} tipoFixo inicial={{ numero: m.numero, competencia: m.competencia }}
-          aoRegistrar={() => { setFeito("Planilha/carta registrada."); recarregar(); }} />
-      )}
-      {comPlanilha && m.estado !== "prevista" && <CartaoPlanilha key={tentativa} medicaoId={m.id} estado={m.estado} podeEditar={podeEditar} aoMudar={recarregar}
-        aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
-        aoEnvioReservado={r => setReservaDe({ chave: chaveRevisao, reservado: r })} />}
-      {comPlanilha && (enviada || gerada) && revisao === "falhou" && (
-        <Falha>Não foi possível conferir a planilha/carta.
-          <button type="button" className="btn btn--pequeno" onClick={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Tentar de novo</button></Falha>
-      )}
-      {/* #753: na MT-PAR nao ha' envio da planilha/carta a registrar */}
-      {gerada && !espelhoEspera && !passoBoletim && <CaixaAviso nivel="atencao">Envio da planilha/carta não registrado.</CaixaAviso>}
-    </>
+  const passoPlanilha = (
+    <PassoPlanilha key={tentativa} m={m} contratoId={contratoId} titulo={titulo} obra={obraTexto} podeEditar={podeEditar} admin={admin}
+      atual={feitoDe(1) ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar}
+      aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
+      aoEnvioReservado={r => setReservaDe({ chave: chaveRevisao, reservado: r })}
+      aoFalharDesfazer={frase => setErro(frase)} />
   );
-  // passo 1: a planilha/carta; a so' gerada sem o envio registrado segue para o espelho daqui mesmo (#460)
-  const corpoPasso1 = (
-    <section className="med-passo" id="passo-1" aria-labelledby="passo-1-titulo">
-      <div className="med-quadro__cab"><h2 className="med-quadro__titulo" id="passo-1-titulo">Planilha e carta</h2></div>
-      {blocoPlanilha}
-      {(gerada || (m.estado === "prevista" && !novaPlanilha)) && !espelhoEspera && formEspelho}
-    </section>
+  // na MT-PAR a planilha/carta registrada (que nao vai ao orgao) aparece so' para ler, no alto do passo do boletim
+  const vigentePlanilha = planilha?.planilhas.at(-1) ?? null;
+  const planilhaMtpar = vigentePlanilha && (
+    <Bloco titulo="Planilha registrada">
+      <Pares itens={[["Versão", rotuloVersao(vigentePlanilha.versao)],
+        ["Período", periodoTexto(vigentePlanilha.periodo_inicio, vigentePlanilha.periodo_fim) ?? "—"]]} />
+    </Bloco>
   );
-  // passo 2: a analise do orgao; o espelho sem o boletim (#284) continua possivel, a pedido
-  // #753: na MT-PAR, a planilha/carta (que nao vai ao orgao) e o boletim de cada medicao da pagina; antes do boletim,
-  // o espelho so' a pedido, como nos outros orgaos
-  const corpoPasso2 = passoBoletim ? (
-    <section className="med-passo" id="passo-2" aria-labelledby="passo-2-titulo">
-      <div className="med-quadro__cab"><h2 className="med-quadro__titulo" id="passo-2-titulo">Análise do órgão</h2></div>
-      {blocoPlanilha}
-      <PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar} salvando={salvando} agir={agir} />
-      {podeEditar && ["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado) && !novaPlanilha && !espelhoEspera && !espVigente && (
-        semBoletim || comBoletim ? formEspelho
-          : <div><button type="button" className="botao-link" onClick={() => setSemBoletim(true)}>Gerar o espelho sem o boletim</button></div>
-      )}
-    </section>
-  ) : (
-    // #925: o painel na identidade TA (PassoAnalise); o que ainda e' da antiga fica na ilha dela
-    <section className="ta-medp__painel" id="passo-2" aria-labelledby="passo-2-titulo">
-      <h2 className="sr-only" id="passo-2-titulo">Análise do órgão</h2>
-      <PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} salvando={salvando} agir={agir}
-        aoMudarSiga={() => { setFeito("Número gravado."); recarregar(); }}
-        aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); }} />
-      {comPlanilha && enviada && revisao === "falhou" && (
-        <div className="ta-legado"><Falha>Não foi possível conferir a planilha/carta.
-          <button type="button" className="btn btn--pequeno" onClick={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Tentar de novo</button></Falha></div>
-      )}
-      {podeEditar && m.estado === "planilha_enviada" && !espelhoEspera && !espVigente && (
-        <div className="ta-legado">{semBoletim ? formEspelho
-          : <div><button type="button" className="botao-link" onClick={() => setSemBoletim(true)}>Gerar o espelho sem o boletim</button></div>}</div>
-      )}
-    </section>
+  const passoEspelhos = (
+    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar} medicao={{ id: m.id, tipo: m.tipo }}
+      referencias={referencias} inicial={{ numero: m.numero, competencia: m.competencia }}
+      abrirForm={podeEditar && ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido"].includes(m.estado) && !espVigente}
+      feito={feitoDe(3)} atual={nomeAtual} aoIrAtual={irAtual}
+      tomador={cab ? { orgao: cab.orgao, instrumento: cab.instrumento, medicao: titulo } : null}
+      aoFalharDesfazer={frase => setErro(frase)} />
   );
-  // passo 3: o espelho e o envio dele ao faturamento (as etapas 1 e 2 do trilho antigo, numa so')
-  const antesDoEspelho = ["prevista", ...DA_PLANILHA].includes(m.estado);
-  // #514: a tabela dos espelhos com o total conferido a' esquerda; "Enviar ao faturamento" a' direita
-  const corpoPasso3 = (
-    <section className="med-passo" id="passo-3" aria-labelledby="passo-3-titulo">
-      <div className="med-quadro__cab">
-        <h2 className="med-quadro__titulo" id="passo-3-titulo">Espelhos</h2>
-        {/* a data do espelho vigente (a versao mais nova desta medicao) */}
-        {!novaPlanilha && !espelhoEspera && (espVigente || m.espelho_em) && <Selo situacao="feito">Gerado em {fmtDataHora(espVigente?.criado_em ?? m.espelho_em!)}</Selo>}
-      </div>
-      {!temPassosPlanilha && !passoBoletim && blocoPlanilha}
-      {/* depois do boletim o cartao mora no passo 1: a falha da conferencia avisa aqui, onde o espelho esperaria */}
-      {temPassosPlanilha && comPlanilha && enviada && revisao === "falhou" && (
-        <Falha>Não foi possível conferir a planilha/carta.
-          <button type="button" className="btn btn--pequeno" onClick={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Tentar de novo</button></Falha>
-      )}
-      {!novaPlanilha && !espelhoEspera && (
-        <div className={antesDoEspelho ? undefined : "med-duas"}>
-          <section className="cartao med-painel" aria-labelledby="espelhos-titulo">
-            <h3 className="sr-only" id="espelhos-titulo">Espelhos</h3>
-            {formEspelho}
-          </section>
-          {!antesDoEspelho && (
-            <section className="cartao med-painel" aria-labelledby="faturamento-titulo">
-              <h3 className="med-painel__titulo" id="faturamento-titulo">Enviar ao faturamento</h3>
-              <Espelho contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar} medicao={{ id: m.id, tipo: m.tipo }} parte="faturamento" />
-            </section>
-          )}
-        </div>
-      )}
-    </section>
-  );
-  // docs/adr/0006 (decisao de 17/11/2026): na medicao recebida, quem administra ainda anexa o PDF da nota e desfaz
-  // o vinculo (o servidor recusa os outros perfis); cancelada e desistida continuam fechadas para todos
-  const notasAbertas = (mx: Medicao) => !FINAIS.includes(mx.estado) || (mx.estado === "recebida" && usuario.perfil === "admin");
-  // #514: a nota de cada espelho a' esquerda (soltar os PDFs) e, em consorcio, a "Fatura do consórcio" a' direita
-  const notasDe = (mx: Medicao, rotulo?: string) => (
-    <div className="med-duas">
-      <section className="cartao med-painel" aria-label={rotulo ? `Notas fiscais: ${rotulo}` : "Notas fiscais"}>
-        <h3 className="med-painel__titulo">Notas fiscais</h3>
-        <Notas medicao={mx} rotulo={rotulo} podeEditar={podeEditar && notasAbertas(mx)}
-          podeDesfazer={usuario.perfil === "admin" && notasAbertas(mx)}
-          aoMudar={() => { recarregar(); setVersaoFrc(v => v + 1); }} />
-      </section>
-      <FrcConsorcio medicaoId={mx.id} podeEditar={podeEditar && !FINAIS.includes(mx.estado)} versao={versaoFrc}
-        aoMudar={() => { recarregar(); setVersaoNotas(v => v + 1); }} />
-    </div>
-  );
-  const corpoPasso4 = (
-    <section className="med-passo" id="passo-4" aria-labelledby="passo-4-titulo">
-      <div className="med-quadro__cab"><h2 className="med-quadro__titulo" id="passo-4-titulo">Notas</h2></div>
-      <div id="notas">
-        {/* issue #188: a execucao e o reajuste da mesma competencia, um bloco para cada; a nota anexada num bloco vai
-            para a medicao daquele bloco, e a FRC e' da medicao do bloco */}
-        {metades.length > 0 ? (
-          <div className="notas-blocos">
-            {metades.map(x => {
-              const mx = medicaoDa(x.medicao_id);
-              return mx ? (
-                <section key={`${x.medicao_id}-${versaoNotas}`} className="notas-bloco" aria-label={rotuloDoBloco(mx)}>
-                  {notasDe(mx, rotuloDoBloco(mx))}
-                </section>
-              ) : null;
-            })}
-          </div>
-        ) : (
-          <div key={versaoNotas}>{notasDe(m)}</div>
-        )}
-      </div>
-    </section>
-  );
-  const corpoPasso5 = sit(5) === "feito" ? (
-    <section className="med-passo" id="passo-5" aria-labelledby="passo-5-titulo">
-      <div className="med-quadro__cab"><h2 className="med-quadro__titulo" id="passo-5-titulo">Envio da nota</h2></div>
-      <div className="cartao med-painel">
-      {/* o historico dos envios so' depois de enviada: o nº do protocolo no orgao se registra aqui, com o comprovante */}
-      <ProtocolosDaMedicao semCartao contratoId={contratoId} medicaoId={m.id} dados={protocolos.dados} erro={protocolos.erro}
-        carregar={protocolos.carregar} podeEditar={podeEditar} aoMudar={() => void carregar().catch(() => {})}
-        vazio={registrados.length > 0 ? "" : "Nenhum envio desta medição."}>
-        {registrados.map(p => (
-          <p key={`reg-${p.id}`}>
-            Enviada em <span className="num">{fmtDataPura(p.data)}</span>
-            {p.numero_oficio ? ` · ofício ${p.numero_oficio}` : ""}{p.numero_processo ? ` · processo ${p.numero_processo}` : ""}
-            {" "}<Selo>Fora do sistema</Selo>
-          </p>
-        ))}
-        {registrados.length > 0 && <NumeroDoOrgaoFora ms={grupo.filter(x => x.protocolos.some(p => !p.protocolo_id) && !FINAIS.includes(x.estado))} junta={!!par?.junta} podeEditar={podeEditar && !FINAIS.includes(m.estado)}
-          aoMudar={() => { setFeito("Número gravado."); recarregar(); }} />}
-        {/* outro protocolo feito fora (reprotocolo) numa medicao ja protocolada: confere as certidoes e pede a justificativa */}
-        {podeEditar && !FINAIS.includes(m.estado) && (
-          <div><button type="button" id="ato-fora" className="btn btn--pequeno" disabled={salvando} onClick={() => abrir("fora")}>Registrar protocolo feito fora</button></div>
-        )}
-      </ProtocolosDaMedicao>
-      </div>
-    </section>
-  ) : (
-    <section className="med-passo" id="passo-5" aria-labelledby="passo-5-titulo">
-      <div className="med-quadro__cab"><h2 className="med-quadro__titulo" id="passo-5-titulo">Envio da nota</h2></div>
-      <EtapaEnvio medicaoId={m.id} envios={envios.envios} erro={envios.erro} recarregarEnvios={envios.carregar} podeEditar={podeEditar}
-        versaoDocs={versaoNotas + versaoFrc} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
-        aoMudar={aviso => { setErro(""); setFeito(aviso ?? ""); recarregar(); }}
-        pronta={pronta} aoSemAOutra={() => abrir("sozinha")} />
-    </section>
-  );
-  // o valor grande do cabecalho: o da pagina (medicao + reajuste somados no par), cheio; o passo 6 mostra o mesmo
+  // docs/adr/0006: na medicao recebida, quem administra ainda anexa o PDF da nota e desfaz o vinculo
+  const notasAbertas = (mx: Medicao) => !FINAIS.includes(mx.estado) || (mx.estado === "recebida" && admin);
+  const comSiga = processosSiga !== null && (processosSiga.some(p => p.contrato_id === contratoId)
+    || !!(planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero));
   const valores = grupo.map(x => x.valor_protocolado_centavos).filter((v): v is number => v !== null);
   const valor = valores.length > 0 ? valores.reduce((a, b) => a + b, 0) : null;
-  const corpoPasso6 = (
-    <PassoPagamento grupo={grupo} junta={!!par?.junta} usuario={usuario}
-      protocolos={protocolos.dados?.protocolos ?? []} aqui={aqui} percentualBp={cab?.percentual_lotufo_bp ?? null} total={valor}
-      aoReceber={x => { setAlvoRecebimento(x); abrir("recebimento"); }} soLeitura />
-  );
 
-  const corpo = (n: number) => {
-    if (n === 5 && sit(5) === "futuro" && pronta) return corpoPasso5;   // a saida de emergencia mora na linha do envio
-    if (sit(n) === "futuro") return null;
-    return [corpoPasso1, corpoPasso2, corpoPasso3, corpoPasso4, corpoPasso5, corpoPasso6][n - 1];
+  const corpo = (n: number): ReactNode => {
+    if (n === 1) return passoPlanilha;
+    if (n === 2) {
+      if (passoBoletim) {
+        return <>{planilhaMtpar}<PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar}
+          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} aoMudar={recarregar} /></>;
+      }
+      return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} atual={nomeAtual}
+        aoIrAtual={irAtual} focarBoletim={focarBoletim} comSiga={processosSiga !== null} aoMudar={recarregar}
+        aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
+    }
+    if (n === 3) {
+      return <>
+        {/* a obra sem os passos 1 e 2 (e fora da MT-PAR) ve a planilha/carta no alto dos Espelhos */}
+        {comPlanilha && !temPassosPlanilha && !passoBoletim && m.estado !== "prevista" && passoPlanilha}
+        {temPassosPlanilha && falhaConferencia}
+        {espelhoEspera ? (revisao !== "falhou" && <Nota>O espelho espera o envio da planilha e carta ao órgão.</Nota>) : passoEspelhos}
+      </>;
+    }
+    if (n === 4) {
+      return (
+        <PassoNotas versaoNotas={versaoNotas} versaoFrc={versaoFrc}
+          metades={(metades.length ? metades.map(x => medicaoDa(x.medicao_id)).filter((x): x is Medicao => !!x) : [m]).map(mx => ({
+            medicao: mx, rotulo: metades.length ? rotuloDoBloco(mx) : undefined,
+            podeEditar: podeEditar && notasAbertas(mx), podeDesfazer: admin && notasAbertas(mx),
+            podeEditarFrc: podeEditar && !FINAIS.includes(mx.estado) }))}
+          aoMudarNotas={() => { recarregar(); setVersaoFrc(v => v + 1); }}
+          aoMudarFrc={() => { recarregar(); setVersaoNotas(v => v + 1); }}
+          feito={feitoDe(4)} feitoEm={dia(m.nota_emitida_em)} atual={nomeAtual} aoIrAtual={irAtual}
+          diasParado={atual === 4 ? linha?.parada?.dias_uteis : null} />
+      );
+    }
+    if (n === 5 && sit(5) === "feito") {
+      return <EnvioFeito m={m} grupo={grupo} junta={!!par?.junta} contratoId={contratoId} protocolos={protocolos.dados?.protocolos ?? null}
+        podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
+    }
+    if (n === 6) {
+      return <PassoPagamento grupo={grupo} protocolos={protocolos.dados?.protocolos ?? []} percentualBp={cab?.percentual_lotufo_bp ?? null} total={valor} />;
+    }
+    return null;
   };
-  // a data de cada passo feito, na barra
+
+  // a data de cada passo feito (o nome lido da aba)
   const ultimoBoletim = (m.boletins ?? []).filter(b => b.atestado_em).at(-1);
   const datas: Record<number, string | null> = {
-    1: diaMes(m.planilha_ultimo_envio_em ?? m.planilha_enviada_em), 2: diaMes(ultimoBoletim?.atestado_em ?? m.atestado_em),
-    // #798: sem e-mail do sistema, o dia do envio por fora registrado na versao vigente (a mesma definicao de
-    // `medicoes._datas_dos_passos`, que o Resumo das medicoes usa)
-    3: diaMes(espVigente?.envio?.enviado_em ?? espVigente?.envio_externo?.enviado_em), 4: diaMes(m.nota_emitida_em),
+    1: dia(m.planilha_ultimo_envio_em ?? m.planilha_enviada_em), 2: dia(ultimoBoletim?.atestado_em ?? m.atestado_em),
+    // #798: sem e-mail do sistema, o dia do envio por fora registrado na versao vigente
+    3: dia(espVigente?.envio?.enviado_em ?? espVigente?.envio_externo?.enviado_em), 4: dia(m.nota_emitida_em),
     // #914: o dia do PRIMEIRO protocolo, o mesmo do quadro do mes e do Resumo das medicoes
-    5: diaMes(m.protocolos.map(p => p.data).sort().at(0)), 6: diaMes(m.recebida_em),
+    5: dia(m.protocolos.map(p => p.data).sort().at(0)), 6: dia(m.recebida_em),
   };
-  // #712: a caixa da nota maior que a medicao so' sai do alto quando o passo Envio da nota esta' aberto com a
-  // `ConferenciaNotas` (EtapaEnvio) e os envios CARREGADOS trazem o aviso daquela medicao: a obra sem orgao, a falha da
-  // leitura e a metade do par fora de "a enviar" nao tiram a medicao dos envios sem tirar o aviso da pagina junto
+  // #925: o Envio da nota da vez abre com o e-mail no corpo e os anexos no lugar do Resumo
   const envioAberto = aberta === 5 && sit(5) !== "feito" && (sit(5) !== "futuro" || !!pronta);
-  // #925: o envio sem carta abre no desenho novo (EnvioNotaTa), com os anexos no lugar do Resumo e da Linha do tempo
-  const envioTa = envioAberto && usaEnvioTa(envios.envios);
-  const registraveis = (envios.envios ?? []).filter(e => e.situacao !== "bloqueado" && e.situacao !== "esperando");
-  const envioMostraAcima = (medicaoId: number | null | undefined) => envioAberto
-    && (envios.envios ?? []).some(e => (e.acima_da_medicao ?? []).some(x => x.medicao_id === medicaoId));
-  // #514: todo passo aberto tem estrutura propria; so' o futuro (sem corpo) fica no cartao "Libera depois do passo N"
-  const proprio = sit(aberta) !== "futuro" || (aberta === 5 && !!pronta);
+  const envioMostraAcima = (id: number | null | undefined) => envioAberto
+    && (envios.envios ?? []).some(e => (e.acima_da_medicao ?? []).some(x => x.medicao_id === id));
 
-  // #925: a faixa do alto (o passo, com quem e ha' quanto tempo, a posicao e o proximo passo); os dias e o "com quem"
-  // vem do servidor, da mesma leitura da lista de Medicoes
-  const comQuem = linha?.com_quem ? ROTULO_COM_QUEM[linha.com_quem] : null;
-  const diasParada = linha?.parada?.dias_uteis;
-  const seloFaixa = comQuem && atual >= 1 && atual <= 6
-    ? `${comQuem}${diasParada === null || diasParada === undefined ? "" : diasParada === 0 ? " desde hoje" : ` há ${diasUteis(diasParada)}`}` : null;
+  // ---------------------------------------------------------------- faixa
+  const quem = linha?.com_quem ?? null;
+  const diasParada = linha?.parada?.dias_uteis ?? null;
   const passosDaConta = passos.filter(n => n < 6);
   const proximoN = passosDaConta[passosDaConta.indexOf(atual) + 1];
-  const nomeFaixa = atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : atual > 6 ? "Recebida" : PASSOS[atual - 1];
-  const minuscula = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
-  const detalheFaixa = atual === 0 ? null
-    : atual > 6 ? (datas[6] ? `Recebida em ${datas[6]}` : null)
-    : atual === 6 ? (datas[5] ? `Nota enviada em ${datas[5]}` : null)
-    : `Passo ${passosDaConta.indexOf(atual) + 1} de ${passosDaConta.length}`
-      + (esperaAqui ? ` · ${esperaAqui.texto}` : proximoN ? ` · próximo: ${minuscula(PASSOS[proximoN - 1])}` : "");
-  const tituloTa = (doPar ? `${m.numero}ª Medição e reajuste` : tituloMedicao(m)).replace(/Medição/g, "medição");
-  const caminho: TrechoDoCaminho[] = [
-    { rotulo: "Obras", para: { tela: "obras" } },
-    ...(cab ? [{ rotulo: cab.contratante ?? cab.orgao, para: cab.contratante_chave ? { tela: "contratante" as const, chave: cab.contratante_chave } : undefined }] : []),
-    { rotulo: <ObraNoCaminho obra={obra} numero={cab?.obra_numero} />, para: { tela: "obra", id: contratoId, aba: "medicoes" }, nome: obra },
-    { rotulo: tituloTa },
-  ];
-  // o Resumo: o periodo da planilha/carta vigente (a revisao corrige o da medicao), o pedido e o aprovado da pagina
-  // (somados no par) e o processo do SIGA, que leva ao historico dele
-  const vigentePlanilha = planilha?.planilhas.at(-1) ?? null;
-  const periodo = { inicio: vigentePlanilha?.periodo_inicio ?? m.periodo_inicio ?? null, fim: vigentePlanilha?.periodo_fim ?? m.periodo_fim ?? null };
+  const encerrada = EXCECOES.includes(m.estado);
+  const nomeFaixa = encerrada ? (ROTULO_ESTADO[m.estado] ?? m.estado) : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
+  const desdeTxt = quem && diasParada !== null && diasParada > 0 && linha?.parada?.desde && !m.baixa_em
+    ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual)})` : null;
+  let fimFaixa: string | null;
+  if (m.baixa_em) fimFaixa = `Baixa registrada em ${dia(m.baixa_em)}${m.baixa_por_nome ? ` por ${m.baixa_por_nome}` : ""} · fora da Fila de Medições e da Início`;
+  else if (encerrada) fimFaixa = null;
+  else if (atual > 6) fimFaixa = datas[6] ? `Recebida em ${datas[6]}` : null;
+  else if (atual === 6) fimFaixa = datas[5] ? `Nota enviada em ${datas[5]}` : null;
+  else if (atual >= 1) {
+    const pos = `Passo ${passosDaConta.indexOf(atual) + 1} de ${passosDaConta.length}`
+      + (esperaAqui ? ` · ${esperaAqui.texto}` : ` · próximo: ${minuscula(proximoN ? PASSOS[proximoN - 1] : "Pagamento")}`);
+    fimFaixa = desdeTxt ? `${desdeTxt} · ${pos}` : pos;
+  } else fimFaixa = null;
+  let seloFaixa: ReactNode = null;
+  if (m.baixa_em) {
+    seloFaixa = (
+      <Dica texto={`Motivo: ${m.baixa_motivo ?? "—"}`} posicao="baixo">
+        <span className="k-selo k-selo--neutro" tabIndex={0}>Baixa em {dia(m.baixa_em)}</span>
+      </Dica>
+    );
+  } else if (encerrada) {
+    seloFaixa = <span className="k-selo k-selo--neutro">{ROTULO_ESTADO[m.estado]}</span>;
+  } else if (quem && atual >= 1 && atual <= 6) {
+    const tom = atual === 6 || diasParada === null ? "neutro" : diasParada >= limites.dias_ruim ? "ruim" : diasParada >= limites.dias_alerta ? "alerta" : "neutro";
+    const texto = `Aguardando ${AGUARDANDO[quem]}`
+      + (diasParada === null ? "" : diasParada === 0 ? " desde hoje" : ` há ${diasUteis(diasParada)}`);
+    const leitor = tom === "ruim" ? `, atrasada: ${limites.dias_ruim} dias úteis ou mais` : tom === "alerta" ? `, atenção: de ${limites.dias_alerta} a ${limites.dias_ruim - 1} dias úteis` : "";
+    const criterio = atual === 6 ? "No Pagamento, o selo fica sem cor."
+      : `Mesmo critério da lista de Medições: até ${limites.dias_alerta - 1} dias úteis sem cor, de ${limites.dias_alerta} a ${limites.dias_ruim - 1} âmbar (atenção), ${limites.dias_ruim} ou mais vermelho (atrasada).`;
+    seloFaixa = (
+      <Dica texto={`Conta em dias úteis desde ${desdeDoSelo(quem, atual)}. ${criterio}`} posicao="baixo">
+        <span className={`k-selo k-selo--${tom}${tom !== "neutro" ? " k-selo--glifo" : ""}`} tabIndex={0}>
+          {tom !== "neutro" && <IconeKit nome={`selo-${tom}`} />}{texto}{leitor && <span className="k-so-leitor">{leitor}</span>}
+        </span>
+      </Dica>
+    );
+  }
+  // Solicitado e Aprovado da pagina (somados no par; a dica diz quanto e' de cada metade) e a diferenca entre eles
   const aprovados = grupo.map(x => x.valor_atestado_centavos).filter((v): v is number => v !== null);
-  const aprovadoDaPagina = aprovados.length > 0 ? aprovados.reduce((x, y) => x + y, 0) : null;
-  const numeroSiga = planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero ?? null;
-  const proc = processosSiga ? processoDa(processosSiga, m.id, numeroSiga) : null;
-  const processo = proc ? { id: proc.id, numero: proc.numero ?? proc.codigo ?? `Processo ${proc.id}` } : numeroSiga ? { id: null, numero: numeroSiga } : null;
-  const editarPedido = valorEditavel(m, "protocolado", podeEditar) ? (
-    // no par o pedido do Resumo e' a soma: o botao diz de qual metade e' o valor que ele edita
-    <button type="button" disabled={salvando} onClick={() => abrir("protocolado")}>
-      {`${m.valor_protocolado_centavos === null ? "Definir" : "Editar"}${doPar ? (m.tipo === "reajuste" ? " o do reajuste" : " o da medição") : ""}`}</button>
-  ) : null;
-  // os atos do boletim no passo Analise do orgao: o boletim (fora do passo da vez), a assinatura e os assinados
-  const atosNoPasso2 = podeEditar && !semPasso2 && atosDoBoletim.length > 0 ? (
-    <div className="ta-bloco" role="group" aria-label="Atos do boletim">
-      <div className="ta-bloco__cab"><h3>{comBoletim ? "Depois do boletim" : "Boletim"}</h3></div>
-      <div className="ta-botoes">
-        {atosDoBoletim.map(a => (
-          <button key={a.id} type="button" className="ta-medp__btn ta-medp__btn--contorno ta-medp__btn--peq" disabled={salvando}
-            onClick={() => abrir(a.id as Painel)}>{a.rotulo}</button>
-        ))}
-      </div>
-    </div>
-  ) : null;
-  const verPasso = (n: number) => (p: Rota, o?: Parameters<typeof ir>[1]) => { setVendo(n); ir(p, o); };
-  const barraDePassos = (
-    <PassosTa passos={passos} atual={atual} vendo={aberta} datas={datas} espera={!!esperaAqui}
-      abre={pronta && sit(5) === "futuro" ? 5 : null} aoIr={n => setVendo(n === atual && atual !== 0 ? null : n)} />
+  const aprovado = aprovados.length === grupo.length && aprovados.length > 0 ? aprovados.reduce((x, y) => x + y, 0) : null;
+  const notaEnviada = grupo.some(x => x.protocolos.length > 0);
+  const aceita = grupo.find(x => x.diferenca_aceita)?.diferenca_aceita ?? null;
+  const diferenca = valor !== null && aprovado !== null && aprovado !== valor ? aprovado - valor : null;
+  const difRuim = diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
+  const seloDif = diferenca === null ? null : aceita ? <Selo pequeno>aceita</Selo>
+    : comBoletim && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;
+  const dicaPar = (campo: "valor_protocolado_centavos" | "valor_atestado_centavos") => doPar && execucao && reajuste
+    && execucao[campo] !== null && reajuste[campo] !== null ? `medição ${brl(execucao[campo]!)} · reajuste ${brl(reajuste[campo]!)}` : null;
+  const moeda = (v: number | null, dica: string | null) => v === null ? <span className="k-vazio-valor">—</span>
+    : dica ? <Dica texto={dica} posicao="baixo"><span className="k-moeda" tabIndex={0}>{brl(v)}</span></Dica> : <span className="k-moeda">{brl(v)}</span>;
+  const setaFila = (v: Vizinha | null, lado: "esquerda" | "direita", rot: string) => (
+    <Dica texto={v ? `${rot}: ${v.nome}` : `${lado === "direita" ? "Última" : "Primeira"} da fila`} posicao="baixo" alinhar="fim">
+      {v ? (
+        <Link className="k-botao k-botao--contorno k-botao--pequeno k-botao--icone k-anterior-proxima__seta" para={v.rota} aria-label={`${rot}: ${v.nome}`}>
+          <IconeKit nome={lado} />
+        </Link>
+      ) : (
+        <button type="button" className="k-botao k-botao--contorno k-botao--pequeno k-botao--icone k-anterior-proxima__seta" aria-disabled="true" aria-label={`${rot}: não há`}>
+          <IconeKit nome={lado} />
+        </button>
+      )}
+    </Dica>
   );
-
-  return (
-    <>
-      <div className="ta-medp">
-        <TituloDaMedicao titulo={tituloTa} competencia={m.competencia} caminho={caminho} />
-        <FaixaDaMedicao passo={nomeFaixa} selo={seloFaixa} detalhe={detalheFaixa}>
-          {envioTa && podeEditar && registraveis.length > 0 && (
-            <button type="button" className="ta-btn-contorno ta-btn-contorno--campo" onClick={() => setFora(true)}>Já enviei por fora</button>
-          )}
-          {acoes.length > 0 && <MaisAcoesTa itens={acoes} desabilitado={salvando} aoEscolher={escolherAcao} />}
-        </FaixaDaMedicao>
-
-        {/* com uma janela aberta, o erro aparece dentro dela, perto de onde se agiu */}
-        <div className="ta-legado">
-          {erro && painel === null && <Falha>{erro}</Falha>}
-          {/* regiao viva sempre montada: o leitor de tela so' anuncia o texto que CHEGA numa regiao ja' existente */}
-          <p className={feito ? "notas__ok" : "sr-only"} role="status">{feito}</p>
+  const faixa = (
+    <section className="k-cartao" aria-label="Situação da medição">
+      <div className="k-pilha k-pilha--linha k-pilha--separada k-pilha--6">
+        <div className="k-pilha k-pilha--1">
+          <span className="k-etapa k-etapa--faixa"><span className="k-etapa__passo">{nomeFaixa}</span>{seloFaixa}</span>
+          {fimFaixa && <p className="k-apoio">{fimFaixa}</p>}
         </div>
-
-        {(() => {
-          const avisosDaPagina: React.ReactNode[] = [];
-          for (const x of desatualizadas) {
-            const nota = x.espelho_desatualizado === "nota_emitida";
-            const frase = x.espelho_desatualizado === "nao_conferido" ? "não foi possível conferir o valor do espelho antigo"
-              : nota ? "o aprovado mudou depois do espelho e a nota já foi emitida" : "o aprovado mudou depois do espelho";
-            const comeco = grupo.length > 1 ? `${tituloMedicao(x)}: ${frase}, ` : `${frase.charAt(0).toUpperCase()}${frase.slice(1)}: `;
-            avisosDaPagina.push(
-              <AvisoTa key={`desat-${x.id}`}>
-                {/* abre o passo tambem quando a ancora ja' e' a dele (o efeito da secao so' roda quando ela muda) */}
-                {comeco}<Link para={aqui} secao={nota ? "notas" : "espelho"} ir={verPasso(nota ? 4 : 3)}>{nota ? "ver as notas" : "gere o espelho de novo"}</Link>
-              </AvisoTa>);
-          }
-          // #286: a capa do SMO do boletim vigente diverge do cadastro; some com o cadastro corrigido ou a diferenca aceita
-          capaAvisos.forEach(frase => avisosDaPagina.push(<AvisoTa key={`capa-${frase}`}>{frase}</AvisoTa>));
-          // #712: a nota cancelada no RM, a nota maior que a medicao e o periodo fora de ordem; #925: o aviso traz o ato
-          pendencias.filter(a => grupo.some(x => x.id === a.medicao_id)
-            && !(a.tipo === "nota_acima_da_medicao" && envioMostraAcima(a.medicao_id))).forEach((a, i) => {
-            const x = grupo.find(g => g.id === a.medicao_id)!;
-            const titulo = `${tituloMedicao(x)}: `;
-            const msg = (a.mensagem.startsWith(titulo) ? a.mensagem.slice(titulo.length) : a.mensagem).replace(/^nota (\S+)/, "NF $1");
-            const chave = `pendencia-${a.tipo}-${a.medicao_id}-${i}`;
-            const nivel = a.nivel === "critico" ? "critico" : "atencao";
-            if (a.tipo === "medicao_fora_de_ordem") {
-              const alvo = passos.includes(1) ? 1 : 3;
-              const texto = grupo.length > 1 ? `${titulo}${msg}.` : `${msg.charAt(0).toUpperCase()}${msg.slice(1)}.`;
-              avisosDaPagina.push(
-                <AvisoTa key={chave} titulo="Período fora de ordem" nivel={nivel} acoes={podeEditar ? <>
-                  <Link className="ta-medp__btn ta-medp__btn--contorno ta-medp__btn--peq" para={aqui} secao={`passo-${alvo}`} ir={verPasso(alvo)}>Corrigir o período</Link>
-                  <button type="button" className="ta-medp__btn ta-medp__btn--texto ta-medp__btn--peq" disabled={salvando}
-                    onClick={() => void agir(() => api(`/api/medicoes/${x.id}/periodo-confirmado`, { method: "POST" }), "Período confirmado.")}>Está certo assim</button>
-                </> : undefined}>{texto}</AvisoTa>);
-              return;
-            }
-            const comeco = grupo.length > 1 ? `${titulo}${msg}, ` : `${msg.charAt(0).toUpperCase()}${msg.slice(1)}: `;
-            avisosDaPagina.push(
-              <AvisoTa key={chave} nivel={nivel}>
-                {comeco}<Link para={aqui} secao="passo-4" ir={verPasso(4)}>ver as notas</Link>
-              </AvisoTa>);
-          });
-          // #753: a medicao da MT-PAR que seguiu sem o boletim; com o passo dele aberto, o proprio passo diz
-          if (aberta !== 2) {
-            grupo.filter(x => x.boletim_pendente).forEach(x => avisosDaPagina.push(
-              <AvisoTa key={`boletim-${x.id}`}>
-                {grupo.length > 1 ? `${tituloMedicao(x)}: boletim não anexado, ` : "Boletim não anexado: "}
-                <Link para={aqui} secao="passo-2" ir={verPasso(2)}>{podeEditar ? "anexe o boletim" : "ver o passo"}</Link>
-              </AvisoTa>));
-          }
-          // #841: o processo do SIGA desta medicao foi arquivado ou juntado: falta o protocolo novo, que se cola no passo
-          // de analise (antes do protocolo) ou no do protocolo
-          grupo.filter(x => x.siga_protocolo_novo).forEach(x => {
-            const alvo = atual <= 2 && passos.includes(2) ? 2 : 5;
-            avisosDaPagina.push(
-              <AvisoTa key={`siga-novo-${x.id}`}>
-                {grupo.length > 1 ? `${tituloMedicao(x)}: processo do SIGA arquivado ou juntado, ` : "Processo do SIGA arquivado ou juntado: "}
-                <Link para={aqui} secao={`passo-${alvo}`} ir={verPasso(alvo)}>{podeEditar ? "cole o link do protocolo novo" : "ver o passo"}</Link>
-              </AvisoTa>);
-          });
-          return avisosDaPagina.length > 0 ? <div className="ta-medp__avisos">{avisosDaPagina}</div> : null;
-        })()}
-
-        {envioTa && envios.envios ? (
-          <EnvioNotaTa envio={envios.envios[0]} outras={envios.outros} podeEditar={podeEditar} versaoDocs={versaoNotas + versaoFrc}
-            recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
-            aoMudar={aviso => { setErro(""); setFeito(aviso ?? ""); recarregar(); }}
-            pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => verPasso(4)(aqui, { secao: "passo-4" })}>
-            {(email, anexos) => (
-              <div className="ta-medp__grade">
-                <section className="ta-cartao ta-medp__passo" aria-label="Passo da medição">
-                  {barraDePassos}
-                  <div className="ta-medp__corpo" id="passo-5">
-                    <DeVolta vendo={aberta} atual={atual} aoVoltar={() => setVendo(null)} />
-                    {email}
-                  </div>
-                </section>
-                <div className="ta-medp__lado">{anexos}</div>
+        <dl className="k-total">
+          <div className="k-total__linha">
+            <dt className="k-total__rotulo">Solicitado</dt><dd className="k-total__valor">{moeda(valor, dicaPar("valor_protocolado_centavos"))}</dd>
+            {doPar && <dd className="k-total__nota">medição + reajuste</dd>}
+          </div>
+          <div className="k-total__linha">
+            <dt className="k-total__rotulo">Aprovado</dt><dd className="k-total__valor">{moeda(aprovado, dicaPar("valor_atestado_centavos"))}</dd>
+            {diferenca !== null && valor !== null && (
+              <dd className={`k-total__diferenca${difRuim ? " k-total__diferenca--ruim" : ""}`}>
+                ({brl(diferenca)} · {percentual(diferenca, valor)}){seloDif && <> {seloDif}</>}
+              </dd>
+            )}
+          </div>
+        </dl>
+        {(fila || itensMenu.length > 0) && (
+          <div className="k-pilha k-pilha--linha k-pilha--3">
+            {fila && (
+              <div className="k-anterior-proxima" role="group" aria-label={`Fila de origem: Medições › Fila, ${fila.posicao} de ${fila.total}`}>
+                <span className="k-anterior-proxima__posicao">{fila.posicao} de {fila.total} · Fila</span>
+                <span className="k-anterior-proxima__setas">{setaFila(fila.anterior, "esquerda", "Anterior")}{setaFila(fila.proxima, "direita", "Próxima")}</span>
               </div>
             )}
-          </EnvioNotaTa>
-        ) : (
-        <div className="ta-medp__grade">
-          <section className="ta-cartao ta-medp__passo" aria-label="Passo da medição">
-            {barraDePassos}
-            <div className="ta-medp__corpo">
-              <DeVolta vendo={aberta} atual={atual} aoVoltar={() => setVendo(null)} />
-              {/* o painel do passo aberto; o que ainda e' da identidade antiga fica na ilha dela */}
-              {proprio && (aberta === 2 && !passoBoletim
-                ? <div key={aberta} className="ta-medp__corpo">{corpo(aberta)}</div>
-                : <div key={aberta} className="ta-legado">{corpo(aberta)}</div>)}
-              {aberta === 2 && atosNoPasso2}
-            </div>
-          </section>
-          <div className="ta-medp__lado">
-            <ResumoTa periodo={periodo} pedido={valor} aprovado={aprovadoDaPagina} processo={processo} editarPedido={editarPedido}
-              base={cab ? baseDosValores(cab.percentual_lotufo_bp) : null} />
-            <LinhaDoTempoTa eventos={eventos} />
+            {itensMenu.length > 0 && !salvando && <MaisAcoes itens={itensMenu} />}
           </div>
-        </div>
         )}
       </div>
+    </section>
+  );
 
-      {/* as janelas dos atos sao da identidade antiga: moram na ilha dela (o <dialog> fica dentro da raiz `.ta`) */}
-      <div className="ta-legado">
-      {fora && envioTa && (
-        <RegistrarFora envios={registraveis} medicaoId={m.id} aoRecarregar={() => recarregar()} aoFechar={() => setFora(false)}
-          aoFeito={aviso => { setFora(false); setErro(""); setFeito(aviso); recarregar(); }} />
+  // ---------------------------------------------------------------- avisos (os criticos primeiro; tres a' vista)
+  type AvisoPagina = { chave: string; tom: "ruim" | "alerta"; nome: string; texto: ReactNode; acoes?: ReactNode };
+  const avisos: AvisoPagina[] = [];
+  const botaoPasso = (n: number, texto: string, cheio = false) => (
+    <Link className={`k-botao k-botao--pequeno ${cheio ? "k-botao--cheio" : "k-botao--contorno"}`} para={aqui} secao={`passo-${n}`}
+      ir={(p, o) => { setVendo(n); void p; void o; }}>{texto}</Link>
+  );
+  if (preso.length > 0 && podeEditar) {
+    const hora = preso[0].envio_reservado_em?.slice(11, 16);
+    avisos.push({ chave: "preso", tom: "ruim", nome: "envio retido",
+      texto: `O envio do e-mail ao órgão foi iniciado${hora ? ` às ${hora}` : ""} e não foi concluído.`,
+      acoes: <Botao tom="contorno" pequeno onClick={() => abrir("liberar")}>Liberar o envio</Botao> });
+  }
+  pendencias.filter(a => grupo.some(x => x.id === a.medicao_id)
+    && !(a.tipo === "nota_acima_da_medicao" && envioMostraAcima(a.medicao_id))).forEach((a, i) => {
+    const x = grupo.find(g => g.id === a.medicao_id)!;
+    const prefixo = `${tituloMedicao(x)}: `;
+    const msg = (a.mensagem.startsWith(prefixo) ? a.mensagem.slice(prefixo.length) : a.mensagem).replace(/^nota (\S+)/, "Nota $1");
+    const frase = grupo.length > 1 ? `${prefixo}${msg}.` : `${maiuscula(msg)}.`;
+    const chave = `pendencia-${a.tipo}-${a.medicao_id}-${i}`;
+    if (a.tipo === "medicao_fora_de_ordem") {
+      const alvo = passos.includes(1) ? 1 : 3;
+      avisos.push({ chave, tom: a.nivel === "critico" ? "ruim" : "alerta", nome: ROTULO_PENDENCIA[a.tipo], texto: frase,
+        acoes: podeEditar ? <>{botaoPasso(alvo, "Corrigir o período")}
+          <Botao tom="contorno" pequeno disabled={salvando}
+            onClick={() => void agir(() => api(`/api/medicoes/${x.id}/periodo-confirmado`, { method: "POST" }), "Período confirmado.")}>Confirmar período</Botao></> : undefined });
+      return;
+    }
+    avisos.push({ chave, tom: a.nivel === "critico" ? "ruim" : "alerta", nome: ROTULO_PENDENCIA[a.tipo] ?? "pendência", texto: frase,
+      acoes: botaoPasso(4, a.tipo === "nota_acima_da_medicao" ? "Ver as notas" : "Anexar o PDF da nota nova") });
+  });
+  // #359: o aprovado mudou depois do espelho (o servidor compara com o espelho vigente)
+  for (const x of grupo.filter(g => g.espelho_desatualizado)) {
+    const nota = x.espelho_desatualizado === "nota_emitida";
+    const frase = x.espelho_desatualizado === "nao_conferido" ? "não foi possível conferir o valor do espelho antigo"
+      : nota ? "o aprovado mudou depois do espelho e a nota já foi emitida" : "o aprovado mudou depois do espelho";
+    avisos.push({ chave: `desat-${x.id}`, tom: "alerta", nome: "espelho desatualizado",
+      texto: grupo.length > 1 ? `${tituloMedicao(x)}: ${frase}.` : `${maiuscula(frase)}.`,
+      acoes: botaoPasso(nota ? 4 : 3, nota ? "Ver as notas" : "Gerar o espelho de novo") });
+  }
+  // #286: a capa do SMO do boletim vigente diverge do cadastro; a mesma frase no par aparece uma vez so'
+  const capaFrases = grupo.flatMap(x => (x.capa_divergencias ?? []).map(frase => ({ x, frase })));
+  capaFrases.filter((c, i) => capaFrases.findIndex(o => o.frase === c.frase) === i).forEach(c => {
+    const so = grupo.length > 1 && capaFrases.filter(o => o.frase === c.frase).length === 1;
+    avisos.push({ chave: `capa-${c.frase}`, tom: "alerta", nome: "capa do boletim diferente do cadastro",
+      texto: so ? `${tituloMedicao(c.x)}: ${c.frase}` : c.frase });
+  });
+  // #753: a medicao da MT-PAR que seguiu sem o boletim; com o passo dele aberto, o proprio passo diz
+  if (aberta !== 2) {
+    grupo.filter(x => x.boletim_pendente).forEach(x => avisos.push({ chave: `boletim-${x.id}`, tom: "alerta", nome: "boletim faltando",
+      texto: grupo.length > 1 ? `Boletim do ${minuscula(tituloMedicao(x))} não anexado.` : "Boletim não anexado.",
+      acoes: botaoPasso(2, podeEditar ? "Anexar o boletim" : "Ver o passo") }));
+  }
+  // #841: o processo do SIGA desta medicao foi arquivado ou juntado (o servidor so' acende sem outro processo em
+  // andamento e antes do recebimento): o link do protocolo novo se cola na Analise (antes da nota) ou no Envio
+  grupo.filter(x => x.siga_protocolo_novo).forEach(x => {
+    const alvo = atual <= 2 && passos.includes(2) ? 2 : 5;
+    avisos.push({ chave: `siga-novo-${x.id}`, tom: "alerta", nome: "processo do SIGA arquivado",
+      texto: grupo.length > 1 ? `${tituloMedicao(x)}: o processo do SIGA foi arquivado ou juntado.` : "O processo do SIGA foi arquivado ou juntado.",
+      acoes: botaoPasso(alvo, podeEditar ? "Informar o protocolo novo" : "Ver o passo") });
+  });
+  avisos.sort((a, b) => (a.tom === "ruim" ? 0 : 1) - (b.tom === "ruim" ? 0 : 1));
+  const avisosVistos = avisosAbertos ? avisos : avisos.slice(0, 3);
+  const resto = avisos.slice(avisosVistos.length);
+  const juntar = (l: string[]) => (l.length > 1 ? `${l.slice(0, -1).join(", ")} e ${l[l.length - 1]}` : l[0]);
+  const criticos = resto.filter(a => a.tom === "ruim"), atencao = resto.filter(a => a.tom !== "ruim");
+  const quais = [criticos.length ? `${criticos.length} ${criticos.length > 1 ? "críticos" : "crítico"}: ${juntar(criticos.map(a => a.nome))}` : "",
+    atencao.length ? `${atencao.length} de atenção: ${juntar(atencao.map(a => a.nome))}` : ""].filter(Boolean).join("; ");
+  const blocoAvisos = avisos.length > 0 && (
+    <section className="k-pilha k-pilha--3" aria-label="Avisos da medição">
+      {avisosVistos.map(a => <Aviso key={a.chave} tom={a.tom} linha={!a.acoes} papel={a.tom === "ruim" ? "alert" : "status"} acoes={a.acoes}>{a.texto}</Aviso>)}
+      {resto.length > 0 && (
+        <p className="k-texto k-texto--pequeno">
+          <button type="button" className="k-link" onClick={() => setAvisosAbertos(true)}>Ver todos ({avisos.length})</button>{" "}
+          <span className="k-texto-fraco">· mais {quais}</span>
+        </p>
       )}
+    </section>
+  );
+
+  // ---------------------------------------------------------------- abas, Resumo e Linha do tempo
+  const abas = (
+    <div className="k-passos">
+      <ol className="k-passos__lista" role="tablist" aria-label="Passos da medição">
+        {passos.map((n, i) => {
+          const s = sit(n);
+          const fechado = !abrivel(n);
+          const feito = s === "feito" && (atual !== 0 || !!datas[n]);
+          const espera = !!esperaAqui && s === "atual";
+          const nome = PASSOS[n - 1];
+          const aba = (
+            <button type="button" role="tab" className="k-passos__aba" aria-selected={n === aberta} aria-controls="corpo-passo"
+              aria-disabled={fechado || undefined} aria-current={s === "atual" && !espera ? "step" : undefined}
+              aria-label={feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : espera ? `${nome}: aguardando a outra metade` : undefined}
+              onClick={() => { if (!fechado) setVendo(n === atual && atual !== 0 ? null : n); }}>
+              {feito ? <IconeKit nome="visto" className="k-passos__visto" />
+                : espera ? <IconeKit nome="alerta" className="k-passos__espera" />
+                : s === "atual" ? <span className="k-passos__marca" aria-hidden="true" /> : null}
+              <span>{nome}</span>
+            </button>
+          );
+          const anterior = PASSOS[(passos[i - 1] ?? n) - 1];
+          return (
+            <li key={n} className={`k-passos__item${n === 6 ? " k-passos__item--leitura" : ""}`} role="presentation">
+              {fechado ? <Dica texto={`Disponível após ${anterior}`} posicao="baixo">{aba}</Dica> : aba}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+  const numeroSiga = planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero ?? null;
+  const proc = processosSiga ? processoDa(processosSiga, m.id, numeroSiga) : null;
+  const periodo = periodoTexto(vigentePlanilha?.periodo_inicio ?? m.periodo_inicio ?? null, vigentePlanilha?.periodo_fim ?? m.periodo_fim ?? null);
+  const baseValores = cab ? baseDosValores(cab.percentual_lotufo_bp) : null;
+  const resumo = (
+    <section className="k-cartao" aria-labelledby="t-resumo">
+      <header className="k-cartao__cabeca"><div className="k-cartao__titulos">
+        <div className="k-cartao__titulo-linha"><h2 className="k-titulo-cartao" id="t-resumo">Resumo</h2></div>
+        {baseValores && <p className="k-apoio">Valores integrais do consórcio</p>}
+      </div></header>
+      <div className="k-cartao__corpo">
+        <dl className="k-pares k-pares--linha">
+          <div className="k-pares__par"><dt className="k-pares__rotulo">Período</dt><dd className="k-pares__valor">{periodo ?? <span className="k-vazio-valor">—</span>}</dd></div>
+          {diferenca !== null && valor !== null && (
+            <div className="k-pares__par"><dt className="k-pares__rotulo">Diferença</dt><dd className="k-pares__valor">
+              <span className={`k-num${difRuim ? " k-num--negativo" : ""}`}>{brl(diferenca)} · {percentual(diferenca, valor)}</span>
+              {aceita ? <> <Dica texto={`Motivo: ${aceita.justificativa}`} alinhar="fim"><span className="k-selo k-selo--neutro k-selo--pequeno" tabIndex={0}>aceita</span></Dica></>
+                : seloDif && <> {seloDif}</>}
+            </dd></div>
+          )}
+          {processosSiga !== null && (comSiga || proc) && (
+            <div className="k-pares__par"><dt className="k-pares__rotulo">Processo no SIGA</dt><dd className="k-pares__valor">
+              {proc ? <>
+                <Link className="k-link" para={{ tela: "siga" }} busca={{ processo: String(proc.id) }}>{proc.numero ?? proc.codigo ?? `Processo ${proc.id}`}</Link><br />
+                <span className="k-texto k-texto--pequeno k-texto-fraco">{proc.setor}{proc.encerrado ? " · encerrado" : proc.dias_uteis !== null ? ` · no setor atual há ${diasUteis(proc.dias_uteis)}` : ""}</span>
+              </> : numeroSiga ?? <span className="k-vazio-valor">—</span>}
+            </dd></div>
+          )}
+          {m.final === 1 && <div className="k-pares__par"><dt className="k-pares__rotulo">Medição final</dt><dd className="k-pares__valor"><Selo tom="info" pequeno>Medição final</Selo></dd></div>}
+        </dl>
+      </div>
+    </section>
+  );
+  const linhaDoTempo = <LinhaDoTempo eventos={eventos} aberto={tempoAberto} aoAbrir={() => setTempoAberto(true)} />;
+  const topo = naoRecarregou ? (
+    <Aviso tom="alerta" titulo="Salvo, mas a página não foi recarregada." acoes={<Botao tom="contorno" pequeno onClick={() => { setNaoRecarregou(false); recarregar(); }}>Recarregar a página</Botao>}>
+      Recarregue para ver o resultado.
+    </Aviso>
+  ) : erro && painel === null ? <Recusa>{erro}</Recusa> : null;
+  const grade = (corpoDoPasso: ReactNode, lado: ReactNode) => (
+    <div className="k-grade k-grade--principal">
+      <section className="k-cartao k-grade__principal" aria-label="Passos">
+        {abas}
+        <div key={aberta} className="k-passos__painel k-pilha k-pilha--6" id="corpo-passo" role="tabpanel" aria-label={PASSOS[aberta - 1]}>
+          <div id={`passo-${aberta}`} className="k-pilha k-pilha--6">{corpoDoPasso}</div>
+        </div>
+      </section>
+      <aside className="k-grade__lado k-pilha k-pilha--6">{lado}{linhaDoTempo}</aside>
+    </div>
+  );
+
+  return (
+    <div className="medicao-pagina">
+      {cabecalho(titulo, m.competencia ? `competência ${competenciaPorExtenso(m.competencia)}` : null)}
+      <div className="k-pilha k-pilha--6">
+        {faixa}
+        {topo}
+        {blocoAvisos}
+        {envioAberto ? (
+          <EnvioNotaTa envios={envios.envios} erro={envios.erro} medicaoId={m.id} outras={envios.outros} podeEditar={podeEditar}
+            versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
+            aoMudar={aviso => { setErro(""); if (aviso) mostrar({ titulo: aviso }); recarregar(); }}
+            pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
+            {(email, anexos) => grade(email, anexos ?? resumo)}
+          </EnvioNotaTa>
+        ) : grade(corpo(aberta), resumo)}
+      </div>
+
+      {/* as janelas dos atos (Mais acoes): a Janela do kit vai por portal para a casca */}
       {(painel === "protocolado" || painel === "atestado") && (
-        <Janela titulo={painel === "protocolado" ? "Editar o valor" : "Editar o atestado"} aoFechar={fechar}>
-          <FormValor m={m} campo={painel} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
+        <JanelaCorrigirValor m={m} campo={painel} metades={doPar ? grupo : undefined} titulo={titulo} obra={obraTexto}
+          salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
       )}
       {(painel === "cancelada" || painel === "desistida") && (
-        <Janela titulo={painel === "cancelada" ? "Cancelar a medição" : "Registrar desistência"} aoFechar={fechar}>
-          <FormEstado m={m} estado={painel} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
+        <JanelaCancelarOuDesistir m={m} estado={painel} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
       )}
-      {/* F-92: medicao final (e desfazer) por formulario, no lugar de confirm/prompt do navegador */}
-      {painel === "fora" && (
-        <Janela titulo="Registrar protocolo feito fora do sistema" aoFechar={fechar}>
-          <FormProtocoloManual contratoId={contratoId} m={m} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
-      )}
-      {painel === "final" && (
-        <Janela titulo="Marcar como medição final" aoFechar={fechar}>
-          <FormFinal m={m} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
-      )}
-      {painel === "boletim" && (
-        <Janela titulo="Registrar boletim" aoFechar={fechar}>
-          <FormBoletim m={m} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
-      )}
-      {painel === "assinatura" && (
-        <Janela titulo="Registrar assinatura" aoFechar={fechar}>
-          <FormAssinatura m={m} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
-      )}
-      {painel === "assinados" && assinados && alvoAssinados && (
-        <Janela titulo="Enviar documentos assinados" aoFechar={fechar}>
-          <FormEnviarAssinados medicaoId={alvoAssinados.id} s={assinados} salvando={salvando} agir={agir} aoFechar={fechar}
-            erro={erro} aoLiberar={recarregar} soReajuste={soReajuste} />
-        </Janela>
-      )}
-      {painel === "assinados_fora" && assinados && alvoAssinados && (
-        <Janela titulo="Registrar envio dos assinados por fora" aoFechar={fechar}>
-          <FormAssinadosPorFora medicaoId={alvoAssinados.id} s={assinados} salvando={salvando} agir={agir} aoFechar={fechar}
-            erro={erro} aoLiberar={recarregar} soReajuste={soReajuste} />
-        </Janela>
-      )}
-      {painel === "diferenca" && (
-        <Janela titulo="Aceitar a diferença" aoFechar={fechar}>
-          <AceiteDiferenca m={m} podeEditar={podeEditar} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
-      )}
-      {painel === "desfinal" && (
-        <Janela titulo="Desmarcar a medição final" aoFechar={fechar}>
-          <FormDesmarcarFinal m={m} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
-      )}
+      {painel === "final" && <JanelaFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
+      {painel === "desfinal" && <JanelaDesmarcarFinal m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
+      {painel === "baixa" && <JanelaDarBaixa m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
+      {painel === "boletim" && <JanelaBoletim m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
+      {painel === "diferenca" && <JanelaAceiteDiferenca m={m} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />}
       {painel === "recebimento" && alvoRecebimento && (
-        <Janela titulo="Registrar recebimento" aoFechar={fechar}>
-          <FormRecebimento m={alvoRecebimento} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
+        <JanelaRecebimento m={alvoRecebimento} doPar={doPar} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
       )}
       {painel === "sozinha" && pronta && (
-        <Janela titulo={pronta.tipo === "execucao" ? "Enviar a medição sem o reajuste" : "Enviar o reajuste sem a medição"} aoFechar={fechar}>
-          <FormSemAOutra pronta={pronta} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
-        </Janela>
+        <JanelaSemAOutra pronta={pronta} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
       )}
-      {painel === "liberar" && (
-        <Janela titulo="Liberar envio preso" aoFechar={fechar}>
-          {preso.map(e => (
-            <div key={e.chave} className="pilha">
-              {preso.length > 1 && <p className="med-sub">{e.descricao}</p>}
-              <LiberarEnvio tabela="protocolos" id={e.protocolo_id!} aoLiberar={recarregar} />
-            </div>
-          ))}
-        </Janela>
+      {painel === "liberar" && preso.length > 0 && (
+        <JanelaLiberarEnvio titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro}
+          envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, descricao: preso.length > 1 ? e.descricao : undefined }))} />
       )}
-      </div>
-    </>
-  );
-}
-
-
-/** O nº do protocolo no orgao de um envio registrado fora do sistema: so' se digita aqui, na etapa 4. Onde o orgao
- *  junta medicao e reajuste (SINFRA, Pref. VG) o registro cobriu as duas e o numero e' um so'; onde separa (MTPAR,
- *  SES) cada medicao tem o SIGA dela, um campo por envio registrado por fora. */
-function NumeroDoOrgaoFora({ ms, junta, podeEditar, aoMudar }: { ms: Medicao[]; junta: boolean; podeEditar: boolean; aoMudar: () => void }) {
-  // sem medicao que ainda aceite o numero (as do grupo ja' recebidas ou canceladas), nao ha' campo: com `junta` a
-  // lista vazia virava uma unidade vazia e a pagina caia ao abrir o passo
-  if (ms.length === 0) return null;
-  const unidades = junta ? [ms] : ms.map(x => [x]);
-  return (
-    <div className="pilha">
-      {unidades.map(u => <CampoNumeroOrgao key={u.map(x => x.id).join("-")} ms={u} rotulo={unidades.length > 1 ? ` · ${tituloMedicao(u[0])}` : ""}
-        podeEditar={podeEditar} aoMudar={aoMudar} />)}
+      {painel === "ancoras" && <JanelaAncoras aoFechar={fechar} />}
     </div>
   );
 }
 
-function CampoNumeroOrgao({ ms, rotulo, podeEditar, aoMudar }: { ms: Medicao[]; rotulo: string; podeEditar: boolean; aoMudar: () => void }) {
-  const atual = ms[0].protocolos.filter(p => !p.protocolo_id).at(-1)?.numero_processo ?? "";
-  const [numero, setNumero] = useState(atual);
-  const [erro, setErro] = useState("");
-  const [ocupado, setOcupado] = useState(false);
-  const id = `numero-orgao-fora-${ms[0].id}`;
-  // O botao nao fica apagado esperando o numero (issue #11): o clique diz o que falta, junto do campo.
-  const [tentou, setTentou] = useState(false);
-  const erroNumero = tentou && !numero.trim() ? "Informe o número do protocolo no órgão." : undefined;
-  async function salvar(ev: React.FormEvent) {
-    ev.preventDefault();
-    setTentou(true);
-    if (!numero.trim()) { document.getElementById(id)?.focus(); return; }
-    setOcupado(true); setErro("");
-    const gravadas: string[] = [];
-    try {
-      for (const x of ms) {
-        await api(`/api/notas/${x.id}/numero-orgao`, { method: "POST", body: JSON.stringify({ numero: numero.trim() }) });
-        gravadas.push(tituloMedicao(x));
-      }
-      aoMudar();
-    } catch (e) {
-      setErro(gravadas.length > 0 ? `${mensagemDeErro(e)} O número já ficou na ${gravadas.join(" e na ")}; salve de novo para a outra.` : mensagemDeErro(e));
-      if (gravadas.length > 0) aoMudar();   // a pagina le de novo e mostra o que ja' foi gravado
-    } finally { setOcupado(false); }
-  }
+/** "01/10 a 31/10/2026": o ano so' no fim quando os dois estao no mesmo ano. */
+function periodoTexto(inicio: string | null, fim: string | null): string | null {
+  const ini = inicio ? fmtDataPura(inicio.slice(0, 10)) : null, f = fim ? fmtDataPura(fim.slice(0, 10)) : null;
+  if (!ini || !f) return null;
+  return `${ini.slice(6) === f.slice(6) ? ini.slice(0, 5) : ini} a ${f}`;
+}
+
+/** A Linha do tempo (.k-linha-tempo), do mais recente para o mais antigo: seis a' vista e "Ver todos (N)". */
+function LinhaDoTempo({ eventos, aberto, aoAbrir }: { eventos: Evento[]; aberto: boolean; aoAbrir: () => void }) {
+  const lista = [...eventos].reverse();
+  const vistos = aberto ? lista : lista.slice(0, 6);
   return (
-    <form className="form-inline" onSubmit={salvar}>
-      <div className="campo">
-        <label className="campo__rotulo" htmlFor={id}>Nº do protocolo no órgão{rotulo}</label>
-        <input id={id} name="numero_orgao" autoComplete="off" spellCheck={false} className="entrada--media" maxLength={100}
-          value={numero} disabled={!podeEditar}
-          {...(erroNumero ? { "aria-invalid": true as const, "aria-describedby": `${id}-erro` } : {})}
-          onChange={ev => setNumero(ev.target.value)} />
-        <ErroCampo id={`${id}-erro`} erro={erroNumero} />
+    <section className="k-cartao" aria-labelledby="t-tempo">
+      <header className="k-cartao__cabeca"><div className="k-cartao__titulos">
+        <div className="k-cartao__titulo-linha"><h2 className="k-titulo-cartao" id="t-tempo">Linha do tempo</h2></div>
+      </div></header>
+      <div className="k-cartao__corpo">
+        {lista.length === 0 ? <p className="k-linha-tempo__vazio">—</p> : <>
+          <ol className="k-linha-tempo">
+            {vistos.map((e, i) => {
+              const icone = ICONE_DO_EVENTO.find(([re]) => re.test(e.texto))?.[1] ?? "feito";
+              return (
+                <li key={i} className="k-linha-tempo__item">
+                  <span className="k-linha-tempo__marca"><span className="k-linha-tempo__bola"><span className="k-linha-tempo__miolo"><IconeKit nome={icone} /></span></span><span className="k-linha-tempo__fio" /></span>
+                  <div className="k-linha-tempo__texto">
+                    <div className="k-linha-tempo__linha">
+                      <p className="k-linha-tempo__evento">{e.texto}</p>
+                      <time className="k-linha-tempo__quando" dateTime={e.data}>{dia(e.data)?.slice(0, 10)}</time>
+                    </div>
+                    {e.href && <p className="k-linha-tempo__detalhe"><a className="k-link" href={e.href} target="_blank" rel="noopener noreferrer">Ver o boletim</a></p>}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+          {lista.length > 6 && !aberto && (
+            <div className="k-linha-tempo__pe"><button type="button" className="k-link" onClick={aoAbrir}>Ver todos ({lista.length})</button></div>
+          )}
+        </>}
       </div>
-      {podeEditar && <button type="submit" className="btn btn--pequeno" disabled={ocupado}>{ocupado ? "Salvando…" : "Salvar"}</button>}
-      {erro && <span className="notas__diverge">{erro}</span>}
-    </form>
+    </section>
+  );
+}
+
+/** A pagina em esqueleto enquanto a medicao nao chega (prototipo, esqueleto()). */
+function EsqueletoDaMedicao() {
+  return (
+    <div className="medicao-pagina" aria-busy="true">
+      <p className="k-so-leitor" role="status">Carregando a medição…</p>
+      <div className="k-cabeca-pagina">
+        <nav className="k-caminho" aria-label="Caminho"><ol className="k-caminho__lista">
+          <li className="k-caminho__trecho"><Link className="k-caminho__link" para={{ tela: "obras" }}>Obras</Link><IconeKit nome="direita" className="k-icone--16 k-caminho__seta" /></li>
+        </ol></nav>
+        <Esqueleto forma="titulo" />
+      </div>
+      <div className="k-pilha k-pilha--6">
+        <section className="k-cartao"><div className="k-pilha k-pilha--linha k-pilha--separada k-pilha--6">
+          <div className="k-pilha k-pilha--1"><Esqueleto forma="titulo" /><Esqueleto forma="rotulo" /></div>
+          <div className="k-pilha k-pilha--1"><Esqueleto forma="numero" /><Esqueleto forma="numero" /></div>
+          <div className="k-pilha k-pilha--linha k-pilha--3"><Esqueleto forma="selo" /><Esqueleto forma="botao" /></div>
+        </div></section>
+        <div className="k-grade k-grade--principal">
+          <section className="k-cartao k-grade__principal"><div className="k-pilha k-pilha--4">
+            <div className="k-pilha k-pilha--linha k-pilha--4">{[1, 2, 3, 4, 5].map(i => <Esqueleto key={i} forma="selo" />)}</div>
+            <Esqueleto forma="medio" /><Esqueleto forma="icone" /><Esqueleto forma="longo" /><Esqueleto forma="longo" /><Esqueleto forma="botao" />
+          </div></section>
+          <aside className="k-grade__lado k-pilha k-pilha--6">
+            <section className="k-cartao"><Esqueleto forma="titulo" /><Esqueleto forma="longo" /><Esqueleto forma="medio" /><Esqueleto forma="medio" /></section>
+            <section className="k-cartao"><Esqueleto forma="titulo" />
+              <ul className="k-esqueleto-lista">{[1, 2, 3].map(i => (
+                <li key={i} className="k-esqueleto-lista__item"><Esqueleto forma="redondo" /><span className="k-esqueleto-lista__textos"><Esqueleto forma="medio" /><Esqueleto forma="curto" /></span></li>
+              ))}</ul>
+            </section>
+          </aside>
+        </div>
+      </div>
+    </div>
   );
 }
