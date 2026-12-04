@@ -15,7 +15,8 @@ Decidimos três coisas.
    camada nova são as variáveis `--ta-*` (`frontend/src/ta-tokens.css`) e folhas com classes `ta-*`. Motivo: o
    Tailwind zeraria botão, tabela, título e link de todas as telas antigas, e utilitário com cor escrita passaria por
    fora do `literais.test.ts`.
-3. **A casca nova só na rota Início.** `CascaNova` (menu de 290 px, ou 90 recolhido, a partir de 1280 px; gaveta abaixo
+3. **A casca nova só na rota Início** (superado em 03/12/2026 pelo `docs/adr/0021`: a moldura do kit vale em todas as
+   telas). `CascaNova` (menu de 290 px, ou 90 recolhido, a partir de 1280 px; gaveta abaixo
    disso) usa o mesmo menu por perfil e a mesma conta da casca antiga. A casca antiga atende as demais rotas sem mudança.
 
 ## Opções consideradas

@@ -6,9 +6,9 @@ paths:
 
 # Frontend (React 18 + Vite + TypeScript strict)
 
-As regras de aparência abaixo valem para a identidade antiga; a tela sob a raiz `.ta` (hoje, a Início, a lista de
-Medições e a página da medição) segue `docs/identidade-ta.md` e `docs/adr/0019`. O painel antigo que mora numa página
-da TA fica na ilha `.ta-legado` (`ta-casca.css`), onde estas regras continuam valendo.
+Toda rota logada abre na moldura do kit (`Moldura.tsx`, `docs/adr/0021`), sob a raiz `.ta`, que segue
+`docs/identidade-ta.md`. As regras de aparência abaixo valem para a identidade antiga: a página ainda não redesenhada
+e o painel antigo dentro de uma tela da TA ficam na ilha `.ta-legado` (`ta-casca.css`), onde elas continuam valendo.
 
 O porquê de cada regra visual está em `docs/identidade-visual.md`. A referência são a Início e a página da medição,
 montadas pelo dono: onde outra tela divergir delas, valem elas.
@@ -59,7 +59,7 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
 | lista de valores | `.tabela` dentro de `.tabela-wrap`; valor em `.col-num` |
 | escolha entre opções (filtro, ano) | `.escolha` dentro de `.escolhas`; a quantidade em `.escolha__n` |
 | vistas de uma página, cada uma com endereço (abas) | `.aba` dentro de `nav.abas`, como link, com `aria-current="page"` |
-| dizer onde a página está (o caminho no alto) | nada na página: a casca desenha o `Caminho` na barra do topo. A página que carrega um objeto só diz o nome dele com `useNomesDoCaminho` (`nomesDoCaminho.ts`); o caminho de uma rota nova entra em `trechosDe` (`navegacao.ts`) |
+| dizer onde a página está (o caminho no alto) | nada na página: a moldura desenha o `Caminho` acima da página antiga (`.moldura-legado__topo`). A página que carrega um objeto só diz o nome dele com `useNomesDoCaminho` (`nomesDoCaminho.ts`); o caminho de uma rota nova entra em `trechosDe` (`navegacao.ts`) |
 | voltar para a tela de onde se veio | `VoltarOrigem` (`Topo.tsx`), só quando ela não é um trecho do caminho (`temOrigem`) |
 | botão | `button`/`.btn` (40 px); `.btn--primario` para a ação principal; `.btn--pequeno` (32 px) em linha de tabela; `.btn--destrutivo` para apagar |
 
@@ -74,7 +74,7 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   obra, "Em dia" só aparece na obra sem aviso e sem andamento Devagar. A obra devagar e sem aviso leva o motivo do
   andamento na Situação, na etiqueta da família (sem selo e sem glifo), pela mesma régua da coluna
   (`listaObras.andamentoDaObra`). Aviso do farol ganha do andamento.
-- **A casca desenha o caminho; a página não desenha trilha própria.** Motivo: antes, a obra, a medição, o
+- **A moldura desenha o caminho; a página não desenha trilha própria.** Motivo: antes, a obra, a medição, o
   contratante, a empresa e o histórico do SIGA desenhavam cada uma a sua, com três marcações diferentes.
 
 ## Comportamento
@@ -97,15 +97,16 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
 - **Link para página que ainda não tem rota vai pelo endereço escrito**, navegando pelo roteador (`irHref`), e a peça
   que cria a rota não precisa voltar à tela que aponta para ela.
 - **Página nova entra em quatro lugares, e só neles:** o tipo `Rota`, `parseRota` e `caminhoDe` (`rota.tsx`); a área
-  dela em `AREAS` e o recorte em `RECORTE_DA_PAGINA` (`navegacao.ts`), se for item do menu; a linha em `App.tsx`; e a
+  dela em `AREAS` e o recorte em `RECORTE_DA_PAGINA` (`navegacao.ts`) e o item ou a aba em `menuMoldura.ts`, se for do
+  menu; a linha em `App.tsx`; e a
   tela em `scripts/prova/telas.mjs`. Página nova no menu herda o recorte de uma tela que o perfil já via, ou a issue
   diz que o perfil ganhou a tela. Motivo: o teste "nenhum perfil ganhou tela com as áreas" (`navegacao.test.ts`) só
   protege se o recorte de cada página nova for declarado.
 - **Largura.** A 1024 px a página não rola de lado; tabela larga rola dentro da própria caixa. Celular (390 px) é
   requisito nas telas de leitura da diretoria: Início, Obras, página da obra, Fechamento e Resumo das medições; nelas
   a tabela vira um bloco por linha. As telas de operação são de computador, mas a 390 px nada se sobrepõe.
-  A barra do topo cresce quando o caminho não cabe numa linha; nada nela é cortado com reticências. Peça nova no
-  topo não pode tirar a largura do caminho a 390 px: desce para a linha de baixo ou vira botão.
+  O caminho quebra em mais linhas quando não cabe; nada nele é cortado com reticências. Abaixo de 1280 px a busca do
+  topo vira a lupa, que abre a linha da busca embaixo da barra.
 - **Acessibilidade mínima:** foco visível, teclado, `aria-live` em confirmação, tabela `sr-only` para gráfico. O
   glifo é decorativo: a palavra ao lado (ou um texto `sr-only`) diz a situação.
 - Teste ao lado do componente (`X.test.tsx`, vitest + jsdom).
