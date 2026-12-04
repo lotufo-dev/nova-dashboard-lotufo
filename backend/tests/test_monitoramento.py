@@ -163,6 +163,27 @@ def test_siga_nao_acionado_e_falha(client, monkeypatch):
     assert s["sino"][0]["objeto"] == "A leitura automática não foi acionada"
 
 
+def test_siga_nao_acionado_antes_do_atraso_fica_em_atencao_sem_sino(client, monkeypatch):
+    """A regra comum: o SIGA so' entra no sino com o atraso (4 h sem leitura em dia util). Antes, o pedido que nao foi
+    acionado deixa o cartao em atencao, sem item no sino."""
+    monkeypatch.setenv("DASH_SIGA_TAREFA", "RoboSiga")
+    monkeypatch.setattr(siga, "saude", lambda conn: {"ultima_leitura": "2026-12-02T13:10:00+00:00", "atrasado": False,
+                                                     "processos": 28})
+    uid = _usuario()
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO siga_pedidos (processo_id, usuario_id, pedido_em, disparado_em, erro_disparo) "
+                     "VALUES (NULL, ?, ?, ?, 'o serviço não respondeu')", (uid, _carimbo(AGORA), _carimbo(AGORA)))
+    conn.close()
+    s = _situacao()["siga"]
+    assert (s["nivel"], s["estado"], s["selo"], s["atencao"]) == ("atencao", "naoacionado", "Atenção",
+                                                                  "leitura pedida não acionada")
+    assert not s.get("sino")
+    conn = db.get_conn()
+    assert not [x for _, x in monitoramento.itens_do_sino(conn, AGORA) if x["titulo"].startswith("SIGA")]
+    conn.close()
+
+
 def test_radar_sem_leitura_neutro_e_fonte_com_problema_falha(client, monkeypatch):
     assert _situacao()["radar"]["nivel"] == "neutro"
     conn = db.get_conn()
@@ -353,3 +374,12 @@ def test_rota_do_monitoramento_so_para_a_administracao(client):
     r = client.get("/api/admin/monitoramento")
     assert r.status_code == 200, r.text
     assert len(r.json()["servicos"]) == 8
+
+
+def test_rotas_novas_da_administracao_recusam_a_diretoria(client):
+    """Monitoramento, Conferencia, Envios e o arquivar da fila antiga sao so' do admin: a diretoria recebe 403."""
+    _usuario("Diretoria", "diretoria")
+    _entrar(client, "diretoria")
+    for rota in ("/api/admin/monitoramento", "/api/admin/conferencia", "/api/admin/envios"):
+        assert client.get(rota).status_code == 403, rota
+    assert client.post("/api/admin/fila-antiga/arquivar").status_code == 403

@@ -156,7 +156,12 @@ def _siga(conn, agora: datetime.datetime) -> dict:
                   "A leitura automática não foi acionada" if pedido and pedido["erro_disparo"]
                   else f"Sem leitura automática há {h} h", lido)
     if pedido is not None and pedido["erro_disparo"]:
-        return _servico("siga", "falha", "naoacionado", "Atrasado", "ruim", atraso_horas=h, sino=sino_, **dados)
+        # a regra comum do SIGA: falha e sino so' com o atraso (4 h sem leitura em dia util, `siga.saude`); antes disso,
+        # o pedido que nao foi acionado deixa o cartao em atencao, sem item no sino
+        if s["atrasado"]:
+            return _servico("siga", "falha", "naoacionado", "Atrasado", "ruim", atraso_horas=h, sino=sino_, **dados)
+        return _servico("siga", "atencao", "naoacionado", "Atenção", "alerta", atraso_horas=h,
+                        atencao="leitura pedida não acionada", **dados)
     if pedido is not None:
         # o pedido nao resolve o atraso: o robo continua em falha ate' chegar uma leitura nova
         if s["atrasado"]:
@@ -349,6 +354,7 @@ def _seguranca(conn, agora: datetime.datetime) -> dict:
     verificada = _instante(sentinela.ultima_verificacao(conn))
     parada = roda and agora - (verificada or SUBIDA) > SENTINELA_PARADA
     dados = {"alertas": agrupar_alertas([i for i in itens if i is not cadeia]), "alertas_fora": fora,
+             "periodo_dias": seguranca.DURACAO_ITEM.days,       # quanto tempo um alerta fica no bloco
              "cadeia_integra": cadeia is None, "cadeia_em": cadeia["data"] if cadeia else None,
              "sentinela": {"roda": roda, "verificada_em": _iso(verificada), "parada": parada,
                            "intervalo_min": sentinela.INTERVALO_SEG // 60}}

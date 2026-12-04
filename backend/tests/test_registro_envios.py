@@ -101,10 +101,10 @@ def test_envios_externos_de_nota_planilha_e_espelho(conn, base):
     with db.mutacao(conn):
         auditoria.registrar(conn, base["uid"], "notas.envio_externo", "medicao", base["mid"], None,
                             {"medicoes": [base["mid"]], "enviado_em": "2026-11-28", "observacao": "Pelo SIGA",
-                             "eml": "x.eml", "numero_oficio": "188/2026"})
+                             "eml": "x.eml", "numero_oficio": "002/2025"})
         auditoria.registrar(conn, base["uid"], medicao_planilhas.ENVIO, "medicao", base["mid"], None,
                             {"origem": "externo", "versao": 1, "enviado_em": "2026-11-26", "meio": "SIGA",
-                             "numero_protocolo": "0011873/2026"})
+                             "numero_protocolo": "003/2022"})
         auditoria.registrar(conn, base["uid"], medicao_planilhas.ENVIO, "medicao", base["mid"], None,
                             {"origem": "sistema", "versao": 2})                # o do sistema ja' esta' em `envios`
         esp = conn.execute("INSERT INTO espelhos (contrato_id, numero, competencia, versao, situacao, entradas, saidas, "
@@ -117,10 +117,10 @@ def test_envios_externos_de_nota_planilha_e_espelho(conn, base):
     assert set(por_tipo) == {"nota", "planilha", "espelho"}
     n = por_tipo["nota"]
     assert (n["meio"], n["quando"], n["so_dia"], n["numero_protocolo"], n["observacao"], n["arquivo"]) == (
-        "externo", "2026-11-28", True, "188/2026", "Pelo SIGA", True)
+        "externo", "2026-11-28", True, "002/2025", "Pelo SIGA", True)
     assert n["obra_numero"] == "082/2025" and n["medicoes"][0]["titulo"] == "14ª Medição" and n["conta"] == "Engenharia"
     p = por_tipo["planilha"]
-    assert (p["meio_externo"], p["numero_protocolo"], p["versao"]) == ("SIGA", "0011873/2026", 1)
+    assert (p["meio_externo"], p["numero_protocolo"], p["versao"]) == ("SIGA", "003/2022", 1)
     assert por_tipo["espelho"]["observacao"] == "Entregue em mãos" and por_tipo["espelho"]["contrato_id"] == base["cid"]
     # do mais novo ao mais antigo pela data informada
     assert [e["tipo"] for e in registro_envios.listar(conn)["envios"]] == ["nota", "planilha", "espelho"]

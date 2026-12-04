@@ -165,7 +165,7 @@ export const medicaoComExcluidosNoRm = (medicoes, reg) => medicoes.map(m => (m.i
 const trocarServico = (corpo, chave, troca) => ({ ...corpo, servicos: corpo.servicos.map(s => (s.chave === chave ? { ...s, ...troca } : s)) });
 
 export const monitoramentoComExclusaoRecusada = corpo => trocarServico(corpo, "rm", {
-  nivel: "atencao", estado: "exclusao", selo: "Exclusão recusada", tom: "alerta", atencao: "exclusão em massa recusada",
+  nivel: "atencao", estado: "exclusao", selo: "Atenção", tom: "alerta", atencao: "exclusão em massa recusada",
   exclusao_aviso: "Exclusão em massa recusada: 412 notas deixaram de vir do RM, inteiras ou em algum título (teto de 30). "
     + "Nada foi marcado como excluído. Ver docs/runbook.md, TOTVS RM.",
   ultima_rodada: { id: 2, disparo: "agendada", estado: "success", iniciado_em: new Date(Date.now() - 1200_000).toISOString(),
@@ -174,7 +174,7 @@ export const monitoramentoComExclusaoRecusada = corpo => trocarServico(corpo, "r
 });
 
 export const monitoramentoComRadarComProblema = corpo => trocarServico(corpo, "radar", {
-  nivel: "falha", estado: "problema", selo: "Fonte com problema", tom: "ruim", atencao: null,
+  nivel: "falha", estado: "problema", selo: "Com problema", tom: "ruim", atencao: null,
   ultima_leitura: new Date(Date.now() - 3600_000).toISOString(), atrasada: false,
   fontes: [{ fonte: "portal-estado", nome: "Portal de compras do Estado", situacao: "problema", lidos: 0, hora: null,
              problema: "a página não respondeu depois de três tentativas", aguardando: null },

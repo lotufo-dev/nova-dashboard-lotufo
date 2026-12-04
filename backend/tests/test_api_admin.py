@@ -259,8 +259,8 @@ def test_pendencias_de_cadastro_trazem_a_capa_lado_a_lado_e_a_ultima_aplicacao(c
     conn.execute("INSERT INTO cadastro_aplicacoes (usuario_id, aplicado_em, resumo) VALUES (?, '2026-12-02 14:06:00', '{}')", (uid,))
     conn.commit(); conn.close()
     monkeypatch.setattr(capa_smo, "avisos", lambda conn, hoje: [
-        {"contrato_id": cid, "medicao_id": mid, "valor_centavos": 340000_00, "campo": "Valor do contrato",
-         "formato": "dinheiro", "na_capa": 18742330_15, "no_cadastro": 18402330_15},
+        {"contrato_id": cid, "medicao_id": mid, "valor_centavos": 100000_00, "campo": "Valor do contrato",
+         "formato": "dinheiro", "na_capa": 10100000_00, "no_cadastro": 10000000_00},
         {"contrato_id": cid, "medicao_id": mid, "valor_centavos": None, "campo": "Fim da vigência", "formato": "data",
          "na_capa": "2027-02-28", "no_cadastro": "2026-12-28"}])
     r = client_admin.get("/api/admin/pendencias-cadastro").json()
@@ -268,7 +268,7 @@ def test_pendencias_de_cadastro_trazem_a_capa_lado_a_lado_e_a_ultima_aplicacao(c
     assert [(c["campo"], c["titulo"], c["obra_numero"], c["na_capa"], c["no_cadastro"], c["diferenca_centavos"])
             for c in r["capa"]] == [
         ("Fim da vigência", "14ª Medição", "001/2026", "2027-02-28", "2026-12-28", None),
-        ("Valor do contrato", "14ª Medição", "001/2026", 18742330_15, 18402330_15, 340000_00)]
+        ("Valor do contrato", "14ª Medição", "001/2026", 10100000_00, 10000000_00, 100000_00)]
 
 
 def test_seguranca_negada_a_engenharia_e_diretoria(client_admin):

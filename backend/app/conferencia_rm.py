@@ -111,8 +111,9 @@ def arquivar_fila(conn, usuario_id: int) -> dict:
 
 
 def conferencia(conn, hoje: datetime.date | None = None) -> dict:
-    """Tudo o que a aba mostra, numa leitura. `desfeitas_desde`: o primeiro dia dos ultimos `DIAS_DESFEITAS` (a tela
-    pede os anteriores pela rota do RM, `desfeitas_apos`, sem o `desde`)."""
+    """Tudo o que a aba mostra, numa leitura. `desfeitas_desde`: o primeiro dia dos ultimos `DIAS_DESFEITAS`; o
+    "Carregar mais" do grupo pede a pagina seguinte pela rota do RM (`/api/rm/reconciliacao`, `desfeitas_apos` com o
+    id da ultima linha e o mesmo `desfeitas_desde`), sem sair da janela de dias."""
     hoje = hoje or tempo.hoje_local()
     desde = (hoje - datetime.timedelta(days=DIAS_DESFEITAS)).isoformat()
     obras = _obras(conn)
