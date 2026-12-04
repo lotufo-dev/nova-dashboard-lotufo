@@ -469,7 +469,7 @@ def _resumo(conn, hoje: datetime.date | None, mes: str | None, contratante: str 
             if da_vez is not None:
                 ultima[m["contrato_id"]] = {"medicao_id": m["id"], "titulo": medicoes.titulo(m),
                                             "competencia": m["competencia"], "etapa": da_vez}
-    # a obra cuja prevista do mes recebeu baixa (migracao 103) nao mediu nele: nao fica "sem medicao no mes"
+    # a obra cuja prevista do mes recebeu baixa (migracao 105) nao mediu nele: nao fica "sem medicao no mes"
     com_medicao = {p["contrato_id"] for p in do_mes} | medicoes.baixadas_na_competencia(conn, mes)
     sem_fluxo = medicoes.sem_fluxo(conn)
     sem_medicao = [{"contrato_id": o["id"], **nome_obra.repassar(o), "contratante": o["contratante"],

@@ -1,4 +1,4 @@
-"""Baixa da medicao prevista (migracao 103; decisao do dono no prototipo de 03/12/2026): so' a administracao, com
+"""Baixa da medicao prevista (migracao 105; decisao do dono no prototipo de 03/12/2026): so' a administracao, com
 motivo, so' na prevista e uma vez. Obra e valores ficticios."""
 import json
 
@@ -98,7 +98,7 @@ def test_baixa_e_so_do_administrador(client_admin):
     assert client_admin.get(f"/api/medicoes/{mid}").json()["baixa_em"] is None
 
 
-def test_migracao_103_e_idempotente_e_nao_mexe_nas_linhas(tmp_path, monkeypatch):
+def test_migracao_105_e_idempotente_e_nao_mexe_nas_linhas(tmp_path, monkeypatch):
     from app import db
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "m.db"))
     c = db.get_conn()

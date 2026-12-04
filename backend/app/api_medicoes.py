@@ -342,7 +342,7 @@ class BaixaIn(BaseModel):
 def dar_baixa(medicao_id: ID, dados: BaixaIn, usuario: dict = Depends(exigir("editar_cadastros")),
               conn: sqlite3.Connection = Depends(conexao)):
     """"Dar baixa" na medicao prevista (decisao do dono no prototipo de 03/12/2026): so' a administracao, com motivo.
-    A prevista com baixa sai da Fila de Medicoes e da Inicio (`medicoes.dar_baixa`, migracao 103)."""
+    A prevista com baixa sai da Fila de Medicoes e da Inicio (`medicoes.dar_baixa`, migracao 105)."""
     _medicao_existe(conn, medicao_id)
     if not permissoes.tem(usuario["perfil"], "administrar"):
         raise HTTPException(403, "Só o administrador dá baixa na medição prevista")

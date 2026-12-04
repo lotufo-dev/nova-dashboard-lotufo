@@ -141,7 +141,7 @@ def _obras(conn, partes: list[dict], hoje: datetime.date, competencia: str | Non
     mesma selecao do protocolado acumulado). A obra sem o passo nunca protocola por essa selecao e ficaria sempre no
     total sem poder entrar nas protocoladas (docs/backlog.md, 30/11/2026). O reajuste sozinho nao conta: nao e' a
     medicao da obra. O percentual, em milesimos, meio para cima; nulo sem obra que possa protocolar. A obra cuja
-    medicao prevista da `competencia` recebeu baixa (migracao 103, `medicoes.baixadas_na_competencia`) nao mediu nela e
+    medicao prevista da `competencia` recebeu baixa (migracao 105, `medicoes.baixadas_na_competencia`) nao mediu nela e
     sai do total."""
     from app import resumo_medicoes      # import tardio: `resumo_medicoes` importa este modulo (`CICLO`)
     # a obra sem passos no cadastro (`sem_fluxo`) cai nos passos da familia em `passos_da_obra`: sai pelo cadastro

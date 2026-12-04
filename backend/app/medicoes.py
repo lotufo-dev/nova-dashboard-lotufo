@@ -192,7 +192,7 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     from app import espelhos
     d["espelho_desatualizado"] = next((x["situacao"] for x in espelhos.desatualizadas(conn, medicao_id=medicao_id)),
                                       None)
-    # a baixa da prevista (migracao 103): quem deu, pelo nome; `baixa_em` e `baixa_motivo` ja' vem da linha
+    # a baixa da prevista (migracao 105): quem deu, pelo nome; `baixa_em` e `baixa_motivo` ja' vem da linha
     d["baixa_por_nome"] = None
     if d.get("baixa_por") is not None:
         u = conn.execute("SELECT nome FROM usuarios WHERE id=?", (d["baixa_por"],)).fetchone()
@@ -1333,7 +1333,7 @@ def _registrar_volta_a_gerado(conn, usuario_id: int, ja) -> None:
                             {"estado": "espelho_gerado", "motivo": "versão nova do espelho"})
 
 
-# --- baixa da medicao prevista (migracao 103; decisao do dono no prototipo de 03/12/2026) -----------------------------
+# --- baixa da medicao prevista (migracao 105; decisao do dono no prototipo de 03/12/2026) -----------------------------
 
 BAIXA = "medicao.baixa"
 MOTIVO_BAIXA_MINIMO = 3
@@ -1649,7 +1649,7 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
     # a de Projeto so' existe na obra que ja' teve uma medicao de Projeto.
     prevista_serie: dict[tuple[int, bool], dict] = {}
     teve_projeto: set[int] = set()
-    # a prevista com baixa (migracao 103) nao se abre pelo "Iniciar": a obra nao mediu naquela competencia
+    # a prevista com baixa (migracao 105) nao se abre pelo "Iniciar": a obra nao mediu naquela competencia
     for r in conn.execute("SELECT contrato_id, id, numero, tipo, competencia FROM medicoes WHERE estado='prevista' "
                           "AND baixa_em IS NULL AND tipo IN ('execucao','projeto') ORDER BY competencia, numero, id"):
         # a prevista de reajuste (lancada a mao) nao e' a da serie: abriria o reajuste no lugar da execucao
@@ -1711,7 +1711,7 @@ def resumo(conn, hoje: datetime.date | None = None, mes: str | None = None, com_
     com_medicao_no_mes = {(r[0], r[1]) for r in conn.execute(
         "SELECT DISTINCT contrato_id, tipo FROM medicoes WHERE competencia=? AND tipo IN ('execucao','projeto') "
         "AND estado NOT IN ('prevista','cancelada','desistida')", (mes,))}
-    # a obra cuja prevista do mes recebeu baixa (migracao 103) nao mediu nele: nao fica "sem medicao no mes"
+    # a obra cuja prevista do mes recebeu baixa (migracao 105) nao mediu nele: nao fica "sem medicao no mes"
     baixadas = baixadas_na_competencia(conn, mes)
     maior = {(r[0], r[1]): r[2] for r in conn.execute(
         "SELECT contrato_id, tipo, MAX(numero) FROM medicoes WHERE tipo IN ('execucao','projeto') GROUP BY contrato_id, tipo")}
@@ -1891,7 +1891,7 @@ def _quadro_do_mes(conn, mes: str, obras: dict[int, dict], sem_fluxo_medicao: se
         # A-21: a obra em encerramento nao e' ativa; sem medicao na competencia ela nao tem o que mostrar nem iniciar
         if o["id"] in sem_fluxo_medicao or (not ms and (o["estado"] != "ativo" or o["encerramento_iniciado_em"])):
             continue
-        # a prevista do mes com baixa (migracao 103): a obra nao mediu nele, nada a mostrar nem a iniciar
+        # a prevista do mes com baixa (migracao 105): a obra nao mediu nele, nada a mostrar nem a iniciar
         if not ms and o["id"] in baixadas:
             continue
         # por medicao: (medicao, passos que ela tem, passo da vez, dia de cada passo)

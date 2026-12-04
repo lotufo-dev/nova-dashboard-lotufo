@@ -1,4 +1,4 @@
--- 103 (pagina da medicao, decisao do dono no prototipo de 03/12/2026): "Dar baixa" na medicao prevista, so' pela
+-- 105 (pagina da medicao, decisao do dono no prototipo de 03/12/2026): "Dar baixa" na medicao prevista, so' pela
 -- administracao. A prevista que nao vai acontecer (a obra nao mediu naquela competencia) sai da Fila de Medicoes e da
 -- Inicio, e a linha fica: quando (`baixa_em`, UTC do banco), quem (`baixa_por`) e o motivo (`baixa_motivo`). O evento
 -- `medicao.baixa` da auditoria guarda o antes e o depois.
