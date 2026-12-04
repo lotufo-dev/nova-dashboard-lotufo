@@ -483,7 +483,7 @@ export const TELAS = [
     espera: "#conteudo .ad-inbox h2" },
   { rota: "admin", id: "admin-usuarios", caminho: "/admin/usuarios", perfis: SO_ADMIN, espera: "#conteudo table" },
   { rota: "admin", id: "admin-usuarios-redefinir", caminho: "/admin/usuarios", perfis: SO_ADMIN, antes: "#conteudo table",
-    espera: "dialog[open] form", passos: [{ clicar: '#conteudo tbody tr:nth-child(2) button[aria-label^="Ações de"]' },
+    espera: "dialog[open] input[type=password]", passos: [{ clicar: '#conteudo tbody tr:nth-child(2) button[aria-label^="Ações de"]' },
                                           { clicar: '[role=menuitem]:has-text("Redefinir senha")' }] },
   { rota: "admin", id: "admin-usuarios-acessos", caminho: "/admin/usuarios", perfis: SO_ADMIN, antes: "#conteudo table",
     espera: "dialog[open]", passos: [{ clicar: '#conteudo tbody tr:nth-child(1) button[aria-label^="Ações de"]' },
@@ -564,6 +564,11 @@ export const TELAS = [
   { rota: "inicio", id: "avatar-aberto", caminho: "/inicio", perfis: TODOS, antes: "#conteudo", espera: ".k-avatar .k-lista-solta:not([hidden])",
     passos: [{ clicar: ".k-avatar__botao" }] },
   { rota: "inicio", id: "sem-permissao", caminho: "/admin", destino: "/inicio", perfis: ["engenharia"], espera: "#conteudo .k-aviso--info" },
+  // a Administracao recusada nas abas Envios e Conferencia: a segunda linha diz onde ver aquilo (docs/adr/0023)
+  { rota: "inicio", id: "sem-permissao-envios", caminho: "/admin/envios", destino: "/inicio", perfis: ["engenharia", "diretoria"],
+    espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
+  { rota: "inicio", id: "sem-permissao-conferencia", caminho: "/admin/conferencia", destino: "/inicio", perfis: ["engenharia", "diretoria"],
+    espera: "#conteudo > .k-aviso--info:not([role=status]) a" },
   // ---- As abas Medicoes, A receber e Processos no SIGA da pagina do contratante (#818). Cada uma com o servidor de
   // verdade (o cadastro de exemplo: um contratante so', quase nada em cada aba) e com o recorte simulado da carteira de
   // quatro contratantes (ver simulados.mjs); a trava do a receber, o contratante so' com o que fica a' parte, a aba sem
