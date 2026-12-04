@@ -90,8 +90,6 @@ const comCarteira = [
 // o Financeiro (docs/adr/0023): o Em aberto e o Fechamento com o volume que o cadastro de exemplo nao tem
 const COM_EM_ABERTO = opcoes => [{ caminho: /^\/api\/a-receber$/, corpo: aReceberComNotas(opcoes) }];
 const COM_FECHAMENTO = opcoes => [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas(opcoes) }];
-// issue #805: o mes de Medicoes com medicao em cada grupo da fila (ver simulados.mjs)
-const comFila = [{ caminho: /^\/api\/medicoes\/fila$/, ajustar: filaSimulada }];
 // issue #925: a fila de Medicoes com os valores do prototipo aprovado (ver simulados.mjs)
 const comLista = [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo() }];
 const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo [role=menuitem]:has-text("${item}")` }];
@@ -149,8 +147,6 @@ const comAvisosEmVolume = tela => [
 
 // issue #805: o SIGA com processos, que o cadastro de exemplo nao tem (ver simulados.mjs)
 const comSiga = corpo => [{ caminho: /^\/api\/siga$/, corpo }];
-// issue #805: o mes do Resumo das medicoes com medicao em cada etapa (ver simulados.mjs)
-const comResumo = opcoes => [{ caminho: /^\/api\/resumo-medicoes$/, ajustar: resumoEmQuadro(opcoes) }];
 
 export const TELAS = [
   // ---- Inicio
@@ -181,53 +177,35 @@ export const TELAS = [
   { rota: "inicio", id: "sessao-expirada", caminho: "/inicio", perfis: ["diretoria"], espera: "dialog.k-janela--presa[open] input[name=senha]", erro: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, status: 401, corpo: { detail: "Sessão inválida ou expirada" } }] },
 
-  // ---- Medicoes na identidade TA, uma fila sem mes (#925): com o cadastro de exemplo e com a resposta do prototipo
-  // aprovado em 01/12/2026 (`-prototipo`; ver simulados.mjs), em que a tela real e' medida contra ele. O filtro aberto,
-  // as concluidas no mes abertas, a fila vazia, a janela de iniciar (o "Iniciar medicao" da obra sem medicao) e a falha.
-  // A diretoria tem Medicoes no menu (moldura do kit, 03/12/2026) e le a tela sem botao de ato.
-  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela tbody tr" },
-  { rota: "medicoes", id: "medicoes-prototipo", caminho: "/medicoes", perfis: TODOS, espera: ".ta-med__tabela .ta-selo--seta", simular: comLista },
-  { rota: "medicoes", id: "medicoes-concluidas", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__concl button",
-    espera: ".ta-med__concl button[aria-expanded=true]", simular: comLista, passos: [{ clicar: ".ta-med__concl button" }] },
-  { rota: "medicoes", id: "medicoes-filtro", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".ta-med__tabela .ta-selo--seta",
-    espera: ".ta-filtro__painel:not([hidden]) .ta-opcao", simular: comLista, passos: [{ clicar: ".ta-filtro > button" }] },
-  { rota: "medicoes", id: "medicoes-vazia", caminho: "/medicoes", perfis: SO_ADMIN, espera: ".ta-med__vazio",
+  // ---- Medicoes no kit (#925, docs/adr/0024): tres vistas na mesma pagina. A Fila (/medicoes) com o cadastro de exemplo
+  // e com a resposta do prototipo aprovado (`-prototipo`; ver simulados.mjs); as concluidas abertas, o filtro de
+  // competencia aberto, a fila vazia, a janela "Nova medição" e a falha. O Mes (/medicoes/mes) e os 12 meses
+  // (/medicoes/12-meses), com o cadastro de exemplo, vazios e com falha. A diretoria le as tres vistas sem botao de ato.
+  { rota: "medicoes", id: "medicoes", caminho: "/medicoes", perfis: TODOS, espera: "table[aria-label='Medições em aberto'] tbody tr" },
+  { rota: "medicoes", id: "medicoes-prototipo", caminho: "/medicoes", perfis: TODOS, espera: "table[aria-label='Medições em aberto'] .k-tabela__grupo",
+    simular: comLista },
+  { rota: "medicoes", id: "medicoes-concluidas", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".k-tabela__grupo-botao",
+    espera: ".k-tabela__grupo-botao[aria-expanded=true]", simular: comLista, passos: [{ clicar: ".k-tabela__grupo-botao" }] },
+  { rota: "medicoes", id: "medicoes-filtro", caminho: "/medicoes", perfis: SO_ADMIN, antes: ".med-seletor-comp .k-seletor__gatilho",
+    espera: ".med-seletor-comp .k-lista-solta:not([hidden])", simular: comLista, passos: [{ clicar: ".med-seletor-comp .k-seletor__gatilho" }] },
+  { rota: "medicoes", id: "medicoes-vazia", caminho: "/medicoes", perfis: SO_ADMIN, espera: "table[aria-label='Medições em aberto'] .k-vazio",
     simular: [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo({ vazia: true }) }] },
-  { rota: "medicoes", id: "medicoes-iniciar", caminho: "/medicoes", perfis: OPERA, antes: ".ta-med__tabela button.ta-btn-cheio", espera: JANELA,
-    simular: comLista, passos: [{ clicar: ".ta-med__tabela button.ta-btn-cheio" }] },
+  { rota: "medicoes", id: "medicoes-nova", caminho: "/medicoes", perfis: OPERA, antes: ".med-abertura .k-botao--contorno", espera: "dialog[open].med-janela .med-janela__obras",
+    passos: [{ clicar: ".med-abertura .k-botao--contorno" }] },
   { rota: "medicoes", id: "medicoes-erro", caminho: "/medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/medicoes\/lista$/) },
-  // ---- o quadro do mes (#643), que segue na casca antiga e espera a decisao do dono (docs/backlog.md): o cadastro de
-  // exemplo e o mes simulado, com medicao em cada passo (`filaSimulada`)
-  { rota: "medicoes", id: "medicoes-quadro", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".medicoes__painel" },
-  { rota: "medicoes", id: "medicoes-quadro-cheio", caminho: "/medicoes/quadro", perfis: TODOS, espera: ".quadro__tabela .quadro__grupo",
-    simular: comFila },
-  // ---- Resumo das medicoes em quadro por etapa (#805): o cadastro de exemplo, e o mes simulado (ver simulados.mjs)
-  // com medicao em cada etapa, as diferencas para o pedido, as obras sem medicao e os meses anteriores, nas duas
-  // vistas, na aba dos meses anteriores, com o filtro por contratante (etapas vazias) e no mes sem medicao
-  { rota: "resumo-medicoes", id: "resumo-medicoes", caminho: "/resumo-medicoes", perfis: TODOS, espera: ".rdm-abas" },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-quadro", caminho: "/resumo-medicoes", perfis: TODOS, espera: ".rdm-quadro .rdm-cartao .diferenca",
-    simular: comResumo() },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-tabela", caminho: "/resumo-medicoes?vista=tabela", perfis: ["diretoria"],
-    espera: ".rdm-tabela--etapas .rdm-grupo", simular: comResumo() },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-anteriores", caminho: "/resumo-medicoes?aba=anteriores", perfis: ["diretoria"],
-    espera: ".rdm-tabela--etapas .rdm-grupo", simular: comResumo() },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-contratante", caminho: "/resumo-medicoes?contratante=MTPAR", perfis: ["diretoria"],
-    espera: ".rdm-quadro .rdm-coluna__vazia", simular: comResumo({ contratante: "MTPAR" }) },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-vazio", caminho: "/resumo-medicoes", perfis: ["diretoria"], espera: ".rdm-vazio",
-    simular: comResumo({ vazio: true }) },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-erro", caminho: "/resumo-medicoes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]",
-    erro: true, simular: falha(/^\/api\/resumo-medicoes$/) },
-  // peca "inicio" (19/11/2026, #805): a matriz obra por competencia, que saiu da Inicio, na aba "Últimos 12 meses":
-  // com o cadastro de exemplo (os tres perfis, que viam a matriz na Inicio), com o volume da carteira, sem obra ativa
-  // e com a leitura da matriz falhando
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses", caminho: "/resumo-medicoes?aba=12-meses", perfis: TODOS, espera: ".rdm-matriz" },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses-cheia", caminho: "/resumo-medicoes?aba=12-meses", perfis: ["diretoria"],
-    espera: ".rdm-matriz .rdm-matriz__celula--atrasado", simular: [{ caminho: /^\/api\/resumo-medicoes\/matriz$/, ajustar: matrizEmVolume }] },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses-vazia", caminho: "/resumo-medicoes?aba=12-meses", perfis: ["diretoria"],
-    espera: ".rdm-matriz .rdm-vazio", simular: [{ caminho: /^\/api\/resumo-medicoes\/matriz$/, ajustar: matrizVazia }] },
-  { rota: "resumo-medicoes", id: "resumo-medicoes-12-meses-erro", caminho: "/resumo-medicoes?aba=12-meses", perfis: SO_ADMIN,
-    espera: "#conteudo [role=alert]", erro: true, simular: falha(/^\/api\/resumo-medicoes\/matriz$/) },
+  { rota: "medicoes", id: "medicoes-mes", caminho: "/medicoes/mes", perfis: TODOS, espera: ".med-comp .k-periodo" },
+  { rota: "medicoes", id: "medicoes-mes-vazio", caminho: "/medicoes/mes", perfis: ["diretoria"], espera: "#conteudo .k-vazio",
+    simular: [{ caminho: /^\/api\/medicoes\/mes$/, ajustar: r => ({ ...r, grupos: [], encerramento: [] }) }] },
+  { rota: "medicoes", id: "medicoes-mes-erro", caminho: "/medicoes/mes", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+    simular: falha(/^\/api\/medicoes\/mes$/) },
+  // o endereco antigo do Resumo das medicoes abre o Mes
+  { rota: "medicoes", id: "medicoes-resumo-antigo", caminho: "/resumo-medicoes", destino: "/medicoes/mes", perfis: ["diretoria"], espera: ".med-comp .k-periodo" },
+  { rota: "medicoes", id: "medicoes-12-meses", caminho: "/medicoes/12-meses", perfis: TODOS, espera: ".med-m12 .k-legenda" },
+  { rota: "medicoes", id: "medicoes-12-meses-vazio", caminho: "/medicoes/12-meses", perfis: ["diretoria"], espera: ".med-m12 .k-vazio",
+    simular: [{ caminho: /^\/api\/medicoes\/12-meses$/, ajustar: r => ({ ...r, grupos: [] }) }] },
+  { rota: "medicoes", id: "medicoes-12-meses-erro", caminho: "/medicoes/12-meses", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
+    simular: falha(/^\/api\/medicoes\/12-meses$/) },
 
   // ---- Obras em niveis (#805): "Por contratante" (a entrada), "Todas as obras", "Andamento" e o QDOP; a pagina de
   // um contratante; a lista vazia e a falha. As telas `-carteira` trocam o cadastro de exemplo (um orgao, duas obras)
@@ -479,7 +457,10 @@ export const TELAS = [
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComExcluidosNoRm }], passos: passo("Pagamento") },
   { rota: "medicao", id: "medicao-erro", caminho: MEDICAO, perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/medicoes$/) },
-  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".ta-medp__grade" },
+  // a Nova medicao no kit (#925): o formulario, e o "Sim, enviada fora do sistema" aberto, com data, meio e protocolo
+  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".nm-grade" },
+  { rota: "nova-medicao", id: "nova-medicao-envio", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, antes: "#nm-envio-sim",
+    espera: "#nm-edata", passos: [{ clicar: "label:has(#nm-envio-sim)" }] },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"
   { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: "#passo-5 .ta-env",

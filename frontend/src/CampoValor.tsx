@@ -69,9 +69,11 @@ function editarComSinal(antes: string, depois: string, tipo: string | undefined,
 }
 
 export default function CampoValor({ id, name, value, onChange, className = "entrada--media entrada--num num",
-  placeholder = "Ex.: 50.000,00…", required, autoFocus, comSinal = false }: {
+  placeholder = "Ex.: 50.000,00…", required, autoFocus, comSinal = false, "aria-describedby": descrito, "aria-invalid": invalido }: {
   id: string; name: string; value: string; onChange: (valor: string) => void;
   className?: string; placeholder?: string; required?: boolean; autoFocus?: boolean; comSinal?: boolean;
+  // o Campo do kit (pecasKitCampos) liga a mensagem e a ajuda dele ao controle por estes dois
+  "aria-describedby"?: string; "aria-invalid"?: boolean | "true" | "false";
 }) {
   const ref = useRef<HTMLInputElement>(null);
   const tudoSelecionado = useRef(false);   // o campo inteiro estava selecionado quando a composicao comecou
@@ -95,7 +97,7 @@ export default function CampoValor({ id, name, value, onChange, className = "ent
     <>
       <input ref={ref} id={id} name={name} autoComplete="off" spellCheck={false} className={className} inputMode={comSinal ? "text" : "numeric"}
         placeholder={placeholder} required={required} autoFocus={autoFocus} value={value}
-        aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${id}-erro` : undefined}
+        aria-invalid={erro ? true : invalido} aria-describedby={[erro ? `${id}-erro` : "", descrito ?? ""].filter(Boolean).join(" ") || undefined}
         onChange={ev => {
           const nativo = ev.nativeEvent as Partial<InputEvent>;
           if (nativo.isComposing) return;   // composicao (IME): so' no fim dela

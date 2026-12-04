@@ -27,12 +27,13 @@ export type AbaObras = "contratantes" | "todas" | "andamento" | "qdop";
 // Os enderecos de antes ("/admin/saude", "/admin/reconciliacao", "/admin/pendencias") abrem a aba nova e o App troca a
 // URL pela canonica.
 export type AbaAdmin = "monitoramento" | "conferencia" | "usuarios" | "auditoria" | "cadastro" | "envios";
-// Resumo das medicoes (#749): "/resumo-medicoes", com a competencia na busca (?mes=2026-09).
-// Medicoes (#805, #925): duas vistas. A fila (sem mes) e' a padrao e nao entra na URL ("/medicoes"); "/medicoes/quadro"
-// e' o quadro do mes (#643), com a competencia na busca (?mes=2026-09). "/medicoes/anteriores", de antes da fila sem mes,
-// abre a fila. Os enderecos de antes ("/medicoes/iniciar", "/medicoes/em-andamento", as oito abas antigas e as telas
-// Notas "/notas", "/notas/aguardando") abrem a fila.
-export type AbaMedicoes = "fila" | "quadro";
+// Medicoes (#925, docs/adr/0024): tres vistas, cada uma no proprio endereco. A Fila e' a padrao e nao entra na URL
+// ("/medicoes"); "/medicoes/mes" (a competencia na busca, ?competencia=2026-10) e "/medicoes/12-meses". O Quadro do mes
+// ("/medicoes/quadro") e o Resumo das medicoes ("/resumo-medicoes", ?mes=) sairam: os dois enderecos abrem o Mes (o App
+// troca o ?mes= por ?competencia=). "/medicoes/anteriores", de antes da fila sem mes, e os enderecos de antes
+// ("/medicoes/iniciar", "/medicoes/em-andamento", as oito abas antigas e as telas Notas "/notas", "/notas/aguardando")
+// abrem a Fila.
+export type AbaMedicoes = "fila" | "mes" | "12-meses";
 
 // Abas da pagina da empresa em Documentos (#161). As Certidoes sao a padrao e nao entram na URL.
 export type AbaDocumentos = "certidoes" | "regularidade" | "garantia";
@@ -57,7 +58,6 @@ export type Rota =
   | { tela: "raiz" }
   | { tela: "inicio" }
   | { tela: "medicoes"; aba?: AbaMedicoes }
-  | { tela: "resumo-medicoes" }
   | { tela: "avisos" }
   | { tela: "siga" }
   // a pagina de um processo do SIGA (04/12/2026, tela aprovada): "/siga/processos/7". O endereco de antes
@@ -106,7 +106,7 @@ const ABAS_OBRAS: readonly AbaObras[] = ["contratantes", "todas", "andamento", "
 const ABAS_OBRAS_ANTIGAS: Record<string, AbaObras> = { posicao: "todas", resumo: "contratantes" };
 const ABAS_ADMIN: readonly AbaAdmin[] = ["monitoramento", "conferencia", "usuarios", "auditoria", "cadastro", "envios"];
 const ABAS_ADMIN_ANTIGAS: Record<string, AbaAdmin> = { saude: "monitoramento", reconciliacao: "conferencia", pendencias: "cadastro" };
-const ABAS_MEDICOES: readonly AbaMedicoes[] = ["fila", "quadro"];
+const ABAS_MEDICOES: readonly AbaMedicoes[] = ["fila", "mes", "12-meses"];
 // Os enderecos de Medicoes de antes do quadro (#643): o link guardado em e-mail ou favorito abre a tela.
 const ABAS_MEDICOES_ANTIGAS: readonly string[] = ["anteriores", "iniciar", "em-andamento", "resumo", "sem-medicao", "planilha-gerada", "planilha-enviada", "boletim-recebido",
   "faturamento", "aguardando-nota", "enviar-nota", "aguardando-pagamento"];
@@ -116,7 +116,7 @@ const ABA_ANTIGA: Record<string, AbaObra> = { ficha: "ficha", protocolo: "medico
 
 // Telas de um segmento so' ("/medicoes"), sem parametro, e os nomes antigos de cada uma.
 // Bloco 9: "/engenharia" e "/sugestoes" sairam; por nao estarem aqui, caem na raiz (entrada do perfil).
-const SIMPLES = ["inicio", "medicoes", "resumo-medicoes", "avisos", "siga", "licitacoes", "documentos", "obras", "financeiro", "ancoras-docusign", "admin", "conta"] as const;
+const SIMPLES = ["inicio", "medicoes", "avisos", "siga", "licitacoes", "documentos", "obras", "financeiro", "ancoras-docusign", "admin", "conta"] as const;
 type Simples = (typeof SIMPLES)[number];
 const SIMPLES_ANTIGAS: Record<string, Simples> = {
   certidoes: "documentos",   // bloco 4: Certidoes virou Documentos de protocolo
@@ -181,6 +181,8 @@ export function parseRota(pathname: string): Rota {
     return { tela: "financeiro", aba: "fechamento" };
   }
   if (partes.length === 1 && Object.prototype.hasOwnProperty.call(SIMPLES_ANTIGAS, a)) return { tela: SIMPLES_ANTIGAS[a] };
+  // o Resumo das medicoes saiu (#925): o Mes mostra a mesma competencia, etapa por etapa
+  if (partes.length === 1 && a === "resumo-medicoes") return { tela: "medicoes", aba: "mes" };
   if (partes.length === 1 && (a === "carteira" || a === "painel" || a === "diretoria")) return CARTEIRA_ANTIGA.resumo;
   if (a === "carteira" && partes.length === 2 && Object.prototype.hasOwnProperty.call(CARTEIRA_ANTIGA, b)) return CARTEIRA_ANTIGA[b];
   // Licitacoes (#908): "/licitacoes/favoritas"; a Triagem e' "/licitacoes" ("/licitacoes/triagem" tambem a abre, e o
@@ -239,11 +241,12 @@ export function parseRota(pathname: string): Rota {
   if (a === "notas" && partes.length === 1) return { tela: "medicoes" };
   if (a === "notas" && partes.length === 2 && b === "aguardando") return { tela: "medicoes" };
   if (a === "notas" && partes.length === 3 && b === "envio" && ehId(c)) return { tela: "notas-envio", id: Number(c) };
-  // As vistas de Medicoes (#805, #925): "/medicoes/quadro"; a fila e' "/medicoes", e "/medicoes/anteriores", que a fila
-  // sem mes engoliu, volta para ela.
+  // As vistas de Medicoes (#925): "/medicoes/mes" e "/medicoes/12-meses"; a Fila e' "/medicoes". O Quadro do mes saiu
+  // e abre o Mes; "/medicoes/anteriores", que a fila sem mes engoliu, volta para a Fila.
   if (a === "medicoes" && partes.length === 2 && (ABAS_MEDICOES as readonly string[]).includes(b)) {
     return b === "fila" ? { tela: "medicoes" } : { tela: "medicoes", aba: b as AbaMedicoes };
   }
+  if (a === "medicoes" && partes.length === 2 && b === "quadro") return { tela: "medicoes", aba: "mes" };
   if (a === "medicoes" && partes.length === 2 && ABAS_MEDICOES_ANTIGAS.includes(b)) return { tela: "medicoes" };
   // As tres paginas de Documentos (#805): "/documentos" (Certidoes), "/documentos/regularidade", "/documentos/garantias".
   // "/documentos/certidoes" tambem abre as Certidoes, e o App troca a URL pela canonica.

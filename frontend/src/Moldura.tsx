@@ -5,7 +5,7 @@ import { ehMac } from "./buscaDados";
 import { Girador, IconeKit, Marca } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
-import { gruposDe, ITENS, itemAceso } from "./menuMoldura";
+import { gruposDe, ITENS, itemAceso, paraDoItem } from "./menuMoldura";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { confirmarSaida, liberarSaida } from "./rascunho";
 import Sino from "./Sino";
@@ -296,7 +296,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
                       const item = ITENS[i];
                       return (
                         <li key={i} className="k-dica k-dica--direita">
-                          <Link className="k-menu__item k-dica__gatilho" para={item.para} menu ir={ir} aria-current={aceso === i ? "page" : undefined}>
+                          <Link className="k-menu__item k-dica__gatilho" para={paraDoItem(i, usuario.perfil)} menu ir={ir} aria-current={aceso === i ? "page" : undefined}>
                             <IconeKit nome={item.icone} className="k-icone--24" />
                             <span className="k-menu__rotulo">{item.rotulo}</span>
                           </Link>

@@ -83,7 +83,7 @@ describe("Início", () => {
     expect(valor.getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     expect(valor.className).toContain("ta-porta");
     const protocolado = cartao("Protocolado de outubro");
-    expect(within(protocolado).getByRole("link", { name: /^R\$.6\.927\.300,00$/ }).getAttribute("href")).toBe("/resumo-medicoes?mes=2026-10");
+    expect(within(protocolado).getByRole("link", { name: /^R\$.6\.927\.300,00$/ }).getAttribute("href")).toBe("/medicoes/mes?competencia=2026-10");
   });
 
   it("o selo diz a direção e o percentual, e o aria-label diz com quem se compara", async () => {
@@ -138,10 +138,10 @@ describe("Início", () => {
     expect(document.activeElement).toBe(botao);
   });
 
-  it("o clique fora fecha o menu do arco, que leva ao Resumo das medições", async () => {
+  it("o clique fora fecha o menu do arco, que leva ao Mês das medições", async () => {
     await abrir();
     fireEvent.click(within(cartao("Medições protocoladas")).getByRole("button", { name: "Mais opções" }));
-    expect(screen.getByRole("menuitem", { name: "Abrir no Resumo das medições" }).getAttribute("href")).toBe("/resumo-medicoes?mes=2026-10");
+    expect(screen.getByRole("menuitem", { name: "Abrir no Mês das medições" }).getAttribute("href")).toBe("/medicoes/mes?competencia=2026-10");
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("menu")).toBeNull();
   });

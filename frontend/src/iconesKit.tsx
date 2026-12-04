@@ -53,6 +53,9 @@ const DESENHOS = {
   juntada: <path d="m20 11.5-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15 7.2" />,
   marcacao: <><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z" /><circle cx="7.5" cy="7.5" r="1.2" /></>,
   outras: <circle cx="12" cy="12" r="3" />,
+  // Medicoes no kit (#925): a competencia e a janela de descartar da Nova medicao
+  calendario: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>,
+  lixo: <path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />,
   // os glifos do selo (vitrine do kit, bloco selos): bom, ruim (octogono), alerta (triangulo), info (meia-lua), acao (i-circ)
   "selo-bom": <path d="M5 12.5l4.5 4.5L19 7.5" />,
   "selo-ruim": <><path d="M8.5 3h7L21 8.5v7L15.5 21h-7L3 15.5v-7z" /><path d="M12 8v5M12 15.8v.2" /></>,

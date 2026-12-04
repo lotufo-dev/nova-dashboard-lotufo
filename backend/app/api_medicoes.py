@@ -449,10 +449,13 @@ def _centavos(valor: str, com_sinal: bool = False) -> int:
 
 @router.get("/api/contratos/{contrato_id}/planilhas/sugestao")
 def sugestao_planilha(contrato_id: ID, tipo: Literal["execucao", "projeto"] | None = Query(None),
+                      competencia: str | None = Query(None, pattern=COMPETENCIA),
                       usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                       conn: sqlite3.Connection = Depends(conexao)):
+    """`competencia` (#925, "Iniciar medição" da fila): a competencia escolhida no lugar da sugerida; o periodo
+    sugerido segue ela."""
     _contrato_existe(conn, contrato_id)
-    return medicao_planilhas.sugestao(conn, contrato_id, tipo)
+    return medicao_planilhas.sugestao(conn, contrato_id, tipo, competencia)
 
 
 @router.get("/api/contratos/{contrato_id}/reajuste/sugestao")
@@ -481,17 +484,22 @@ def sugestao_reajuste(contrato_id: ID, competencia: str = Query(..., pattern=COM
 def avisos_planilha(contrato_id: ID, numero: int = Query(..., ge=1, le=999),
                     competencia: str = Query(..., pattern=COMPETENCIA),
                     periodo_inicio: datetime.date = Query(...),
+                    periodo_fim: datetime.date | None = Query(None),
                     tipo: Literal["execucao", "projeto"] = Query("execucao"),
                     usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                     conn: sqlite3.Connection = Depends(conexao)):
     """Issue #289: os avisos de periodo (sobreposto, pulando dias, competencia anterior) enquanto a pessoa preenche a
     planilha/carta, pela mesma regra que o registro devolve, e o acumulado anterior e o saldo DESTE nº (a sugestao
-    so' os da do nº que ela sugere). So' le."""
+    so' os da do nº que ela sugere). #925: tambem o periodo depois de hoje e depois do prazo de execucao, o nº que ja'
+    existe, a prevista de outra competencia, a situacao da obra e a medicao anterior
+    (`medicao_planilhas.avisos_da_tela`). So' le, de um retrato so'."""
     _contrato_existe(conn, contrato_id)
-    acumulado = medicao_planilhas.acumulado_anterior(conn, contrato_id, tipo, numero)
-    return {"avisos": medicao_planilhas.avisos(conn, contrato_id, tipo, numero, competencia,
-                                               periodo_inicio.isoformat()),
-            **medicao_planilhas._saldo(conn, contrato_id, tipo, acumulado, None)}
+    with db.leitura(conn):
+        acumulado = medicao_planilhas.acumulado_anterior(conn, contrato_id, tipo, numero)
+        return {**medicao_planilhas.avisos_da_tela(conn, contrato_id, tipo, numero, competencia,
+                                                   periodo_inicio.isoformat(),
+                                                   periodo_fim.isoformat() if periodo_fim else None),
+                **medicao_planilhas._saldo(conn, contrato_id, tipo, acumulado, None)}
 
 
 @router.post("/api/contratos/{contrato_id}/planilhas", status_code=201)
@@ -506,12 +514,30 @@ def registrar_planilha(contrato_id: ID,
                        reajuste_valor: str | None = Form(None, max_length=40),
                        reajuste_data_base: str | None = Form(None, pattern=COMPETENCIA),
                        oficio: UploadFile = File(...), planilha: UploadFile = File(...),
+                       enviada: Literal["nao", "sim"] | None = Form(None),
+                       enviado_em: str | None = Form(None, max_length=10),
+                       meio: str | None = Form(None, max_length=medicao_planilhas.TETO_MEIO),
+                       numero_protocolo: str | None = Form(None, max_length=500),
+                       eml: UploadFile | None = File(None),
                        usuario: dict = Depends(exigir("editar_cadastros")),
                        conn: sqlite3.Connection = Depends(conexao)):
     """"Nova planilha/carta" na obra: a medicao entra em `planilha_gerada` com a versao 1; os avisos de periodo
     voltam junto com a gravacao (nao a impedem). Issue #276: com `reajuste_valor`, nasce tambem a medicao de reajuste
-    de mesmo nº e competencia, em `prevista` (`medicao_planilhas._conferir_reajuste`)."""
+    de mesmo nº e competencia, em `prevista` (`medicao_planilhas._conferir_reajuste`).
+    #925 (Nova medicao): com `enviada="sim"`, o envio por fora (data, meio, nº do protocolo ou link do SIGA, .eml)
+    grava na MESMA transacao (`medicao_planilhas.registrar_com_envio`): tudo ou nada, porque o pedido congela no
+    envio."""
+    from app import notas_envio
     _contrato_existe(conn, contrato_id)
+    envio = None
+    if enviada == "sim":
+        envio = {"enviado_em": enviado_em, "meio": meio, "numero_protocolo": numero_protocolo}
+        try:
+            medicao_planilhas.conferir_envio_da_nova(envio)     # recusa antes de gravar os anexos
+        except ValueError as e:
+            raise _erro_do_cliente(conn, e)
+    arquivo_eml = (eml.filename, eml.file.read(notas_envio.TETO_EML + 1)) if envio and eml is not None and eml.filename \
+        else None
     try:
         dados = {"numero": numero, "tipo": tipo, "competencia": competencia, "numero_orgao": numero_orgao,
                  "periodo_inicio": periodo_inicio.isoformat(), "periodo_fim": periodo_fim.isoformat(),
@@ -524,8 +550,8 @@ def registrar_planilha(contrato_id: ID,
         raise _erro_do_cliente(conn, e)
     validados = _anexos_validados(oficio, planilha)
     try:
-        r = _gravar_e_registrar(conn, validados, lambda anexos: medicao_planilhas.registrar(
-            conn, usuario["id"], contrato_id, dados, anexos))
+        r = _gravar_e_registrar(conn, validados, lambda anexos: medicao_planilhas.registrar_com_envio(
+            conn, usuario["id"], contrato_id, dados, anexos, envio, arquivo_eml))
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return _ler_grupos(conn, usuario["id"], r, validados)
@@ -859,7 +885,8 @@ def envio_externo_planilha(medicao_id: ID,
         raise _erro_do_cliente(conn, e)
     arquivo = (eml.filename, eml.file.read(notas_envio.TETO_EML + 1)) if eml is not None and eml.filename else None
     try:
-        return medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
+        r = medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
+        return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
 

@@ -16,12 +16,12 @@ import type { AbaContratante, AbaDocumentos, Busca, PaginaDocumentos, Rota, Vist
 export type Perfil = "engenharia" | "diretoria" | "admin";
 
 /** As paginas do menu. */
-export type ItemMenu = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "financeiro" | "avisos" | "siga"
+export type ItemMenu = "inicio" | "medicoes" | "obras" | "financeiro" | "avisos" | "siga"
   | "licitacoes" | "licitacoes-favoritas" | "licitacoes-todas" | "licitacoes-resultados" | "licitacoes-fontes" | "certidoes" | "regularidade" | "garantias" | "ancoras-docusign" | "admin" | "conta";
 export type IdArea = "painel" | "medicoes" | "obras" | "financeiro" | "prazos" | "orgaos" | "licitacoes" | "documentos" | "sistema";
 
 export const ROTULO: Record<ItemMenu, string> = {
-  inicio: "Início", medicoes: "Medições", "resumo-medicoes": "Resumo das medições", obras: "Obras", financeiro: "Financeiro",
+  inicio: "Início", medicoes: "Medições", obras: "Obras", financeiro: "Financeiro",
   avisos: "Avisos", siga: "SIGA", licitacoes: "Triagem", "licitacoes-favoritas": "Favoritas",
   "licitacoes-todas": "Todas", "licitacoes-resultados": "Resultados", "licitacoes-fontes": "Fontes",
   certidoes: "Certidões", regularidade: "Regularidade mensal",
@@ -33,7 +33,7 @@ export type Area = { id: IdArea; rotulo: string; paginas: readonly ItemMenu[] };
 /** As areas, na ordem do menu, cada uma com as paginas dela. */
 export const AREAS: readonly Area[] = [
   { id: "painel", rotulo: "Painel", paginas: ["inicio"] },
-  { id: "medicoes", rotulo: "Medições", paginas: ["medicoes", "resumo-medicoes"] },
+  { id: "medicoes", rotulo: "Medições", paginas: ["medicoes"] },
   { id: "obras", rotulo: "Obras", paginas: ["obras"] },
   // o Financeiro (docs/adr/0023): uma pagina so', com as abas Em aberto e Fechamento dentro dela
   { id: "financeiro", rotulo: "Financeiro", paginas: ["financeiro"] },
@@ -51,24 +51,26 @@ export const AREAS: readonly Area[] = [
 // Decisao 3 do mapa: a diretoria sem Medicoes no menu (a rota continua abrindo). #748: o Fechamento para todos os perfis.
 // #749: o Resumo das medicoes (so' leitura: a etapa da medicao de cada obra na competencia) para todos os perfis; a
 // diretoria continua sem o item Medicoes, que e' a tela de quem opera.
+// #925 (docs/adr/0024): o Resumo saiu e a diretoria TROCOU o item dele pelo item Medicoes, que abre para ela no Mes
+// (so' leitura: sem botao de ato, so' "Próximo: <ato>"). Nao e' ganho de acesso: o que o Resumo mostrava o Mes mostra.
 // O Inicio voltou (decisao do dono, 08/10/2026): e' a entrada de todos os perfis, no alto do menu.
 // O SIGA (#829, decisao do dono de 19/11/2026) nao e' recorte de perfil: e' a permissao `ver_siga` que o servidor
 // informa em /api/auth/eu (permissoes.ts), a mesma que decide a rota da tela, a busca e a aba do contratante.
 // As Licitacoes (#908) tambem: a area e as duas paginas dela (Triagem e Favoritas) sao de quem tem `ver_licitacoes`.
 // Por decisao do dono de 24/11/2026 (#906), o servidor a da' so' ao administrador; a diretoria e a engenharia nao tem
 // a area.
-type Recorte = "inicio" | "medicoes" | "resumo-medicoes" | "obras" | "avisos" | "siga" | "licitacoes" | "documentos" | "financeiro"
+type Recorte = "inicio" | "medicoes" | "obras" | "avisos" | "siga" | "licitacoes" | "documentos" | "financeiro"
   | "ancoras-docusign" | "admin";
 const DO_PERFIL: Record<Perfil, readonly Recorte[]> = {
-  engenharia: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign"],
-  diretoria: ["inicio", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro"],
-  admin: ["inicio", "medicoes", "resumo-medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign", "admin"],
+  engenharia: ["inicio", "medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign"],
+  diretoria: ["inicio", "medicoes", "avisos", "documentos", "obras", "financeiro"],
+  admin: ["inicio", "medicoes", "avisos", "documentos", "obras", "financeiro", "ancoras-docusign", "admin"],
 };
 // De que recorte cada pagina depende. As paginas que nasceram com as areas herdam o de uma tela que o perfil ja' via:
 // o Financeiro (as abas Em aberto e Fechamento) e' de todos os perfis, como o Fechamento desde a #748; Certidoes, Regularidade mensal e
 // Garantias eram as tres abas de Documentos; a Minha conta sempre foi de todos (pelo avatar do topo).
 const RECORTE_DA_PAGINA: Record<ItemMenu, Recorte | null> = {
-  inicio: "inicio", medicoes: "medicoes", "resumo-medicoes": "resumo-medicoes", obras: "obras", financeiro: "financeiro",
+  inicio: "inicio", medicoes: "medicoes", obras: "obras", financeiro: "financeiro",
   avisos: "avisos", siga: "siga", licitacoes: "licitacoes", "licitacoes-favoritas": "licitacoes",
   "licitacoes-todas": "licitacoes", "licitacoes-resultados": "licitacoes", "licitacoes-fontes": "licitacoes",
   certidoes: "documentos", regularidade: "documentos",
@@ -180,7 +182,7 @@ export type NomesDoCaminho = {
 
 // As vistas (abas) que entram no caminho como ultimo trecho. A vista padrao de cada pagina nao entra, como nao entra na
 // URL. Os nomes sao os das abas de cada pagina.
-const VISTAS_DE_MEDICOES: Record<string, string> = { quadro: "Quadro do mês" };
+const VISTAS_DE_MEDICOES: Record<string, string> = { mes: "Mês", "12-meses": "12 meses" };
 const VISTAS_DE_OBRAS: Record<string, string> = { todas: "Todas as obras", andamento: "Andamento", qdop: "QDOP" };
 const ABAS_DA_OBRA: Record<string, string> = { medicoes: "Medições", prazos: "Prazos", reajuste: "Reajuste", documentos: "Documentos", contrato: "Contrato" };
 const ABAS_DO_CONTRATANTE: Record<Exclude<AbaContratante, "obras">, string> = {

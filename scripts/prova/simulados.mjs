@@ -1471,6 +1471,24 @@ const CONCLUIDAS_DO_PROTOTIPO = [
   ["074/2021", "Complexo Viário Parque Fi", "6ª medição", "SINFRA", 6, null, 22761055, 22761055, "04"],
 ];
 const tomNaLista = d => d === null ? null : d >= 20 ? "ruim" : d >= 10 ? "alerta" : "neutro";
+// O dia util `n` dias uteis antes de `hoje` (AAAA-MM-DD), sem sabado nem domingo: o `desde` da parada.
+const diaUtilAntes = (hoje, n) => {
+  const d = new Date(`${hoje}T12:00:00Z`);
+  for (let falta = n; falta > 0;) { d.setUTCDate(d.getUTCDate() - 1); if (d.getUTCDay() % 6) falta--; }
+  return d.toISOString().slice(0, 10);
+};
+// O SIGA das linhas do orgao, como no prototipo: a UNJUR sobrestada, a SUPE parada e lida em 28/11 (seis dias antes de
+// 04/12), a GCONT movimentada hoje e o Complexo Capa sem processo.
+const SIGA_DO_PROTOTIPO = {
+  "014/2023|18ª medição": () => ({ setor: "UNJUR", dias_sem_movimentacao: 23, sobrestado: true, lido_em: null, processo_id: 8812 }),
+  "082/2025|12ª medição": hoje => ({ setor: "SUPE", dias_sem_movimentacao: 11, sobrestado: false, processo_id: 9120,
+    lido_em: `${dataEm(Date.parse(`${hoje}T00:00:00Z`), -6)}T09:00:00-04:00` }),
+  "176/2025|17ª medição e reajuste": () => ({ setor: "GCONT", dias_sem_movimentacao: 0, sobrestado: false, lido_em: null, processo_id: 12204 }),
+};
+const sigaNaLista = (numero, medicao, hoje) => {
+  const s = SIGA_DO_PROTOTIPO[`${numero}|${medicao}`];
+  return s ? { sem_processo: false, link: null, situacao_tempo: null, ...s(hoje) } : { sem_processo: true };
+};
 function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, aprovado, dia, antes = 0], i, resposta, base) {
   const ha = pedido !== null && aprovado !== null;
   const noPasso = passo >= 1 && passo <= 5;
@@ -1481,7 +1499,10 @@ function linhaDaLista([numero, nome, medicao, contratante, passo, dias, pedido, 
     medicao, competencia: mesAntes(resposta.em_trabalho, antes), com_quem: QUEM_DO_PASSO[passo] ?? null,
     passo: { numero: passo, nome: noPasso ? PASSOS_DA_LISTA[passo - 1] : null, posicao: noPasso ? passo : null, total: 5 },
     passos: PASSOS_DA_LISTA.map((n, p) => ({ numero: p + 1, nome: n, situacao: p + 1 < passo ? "feito" : p + 1 === passo ? "atual" : "futuro" })),
-    parada: noPasso ? { dias_uteis: dias, desde: null, tom: tomNaLista(dias) } : null, acao: ATO_DO_PASSO[passo] ?? null,
+    parada: noPasso ? { dias_uteis: dias, desde: dias === null ? null : diaUtilAntes(resposta.hoje, dias), tom: tomNaLista(dias) } : null,
+    // o faturamento parado ha' 7 dias uteis ou mais ganha o "Anexar PDF da nota" (`limites.dias_anexar_nota`)
+    acao: passo === 4 ? (dias >= 7 ? "anexar_nota" : null) : ATO_DO_PASSO[passo] ?? null,
+    siga: QUEM_DO_PASSO[passo] === "orgao" ? sigaNaLista(numero, medicao, resposta.hoje) : null,
     nota_enviada_em: dia ? `${resposta.hoje.slice(0, 7)}-${dia}` : null,
     pedido_centavos: pedido, aprovado_centavos: aprovado, aprovado_com_pedido_centavos: ha ? aprovado : null, pedido_do_aprovado_centavos: ha ? pedido : null,
     abaixo_do_pedido_centavos: ha ? Math.max(0, pedido - aprovado) : null, acima_do_pedido_centavos: ha ? Math.max(0, aprovado - pedido) : null };

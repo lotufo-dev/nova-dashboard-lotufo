@@ -46,6 +46,8 @@ def test_sobrestado_sem_destaque_de_atraso_fora_dos_parados_e_do_aviso(conn):
     # na posicao da medicao a leitura e' a mesma, e o sobrestado vai depois do parado
     posicao = siga.posicao_das_medicoes(conn, [31], agora.date())[31]
     assert posicao["situacao_tempo"] == "sobrestado"
+    # a linha do orgao na lista de Medicoes le o sobrestado e quando o robo leu (UTC com o fuso)
+    assert posicao["sobrestado"] is True and posicao["lido_em"].endswith("+00:00")
     assert siga.mais_parado([{**posicao, "processo_id": 1},
                              {**posicao, "processo_id": 2, "situacao_tempo": "breve", "dias_sem_movimentacao": 5}]
                             )["processo_id"] == 2

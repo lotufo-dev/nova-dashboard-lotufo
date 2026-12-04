@@ -16,10 +16,8 @@ import Inicio from "./Inicio";
 import Login, { Abrindo, type Usuario } from "./Login";
 import MedicaoPagina from "./MedicaoPagina";
 import MedicoesLista from "./MedicoesLista";
-import MedicoesPagina from "./MedicoesPagina";
 import MinhaConta from "./MinhaConta";
 import MedicaoNova from "./MedicaoNova";
-import ResumoDasMedicoes from "./ResumoDasMedicoes";
 import { entradaDe, itemDe, ROTULO, tituloDe, vistaDe } from "./navegacao";
 import { useVistaPublicada } from "./nomesDoCaminho";
 import { pode } from "./permissoes";
@@ -131,6 +129,14 @@ export default function App() {
       // A aba do contratante que a pagina ainda nao desenha (ABAS_PRONTAS, abasDoContratante.ts) abre a pagina como ela e'
       // hoje. E a aba do SIGA segue a tela SIGA: quem nao a ve cai na pagina do contratante.
       substituir({ tela: "contratante", chave: rota.chave });
+    } else if (rota.tela === "medicoes" && rota.aba === "mes" && busca.aba === "12-meses") {
+      // o Resumo das medicoes tinha a aba dos 12 meses ("/resumo-medicoes?aba=12-meses"): ela tem endereco proprio
+      const { aba: _aba, mes: _mes, ...resto } = busca;
+      substituir({ tela: "medicoes", aba: "12-meses" }, { busca: resto });
+    } else if (rota.tela === "medicoes" && rota.aba === "mes" && busca.mes !== undefined) {
+      // o Quadro do mes e o Resumo das medicoes (#925) levavam a competencia em ?mes=: o Mes a le em ?competencia=
+      const { mes, ...resto } = busca;
+      substituir(rota, { busca: busca.competencia || !mes ? resto : { ...resto, competencia: mes } });
     } else if (rota.tela === "obras" && busca.avisos === "1") {
       // os Avisos tem pagina propria (#805): o link de antes, de quando abriam dentro de Obras, leva para la'
       substituir({ tela: "avisos" }, { busca: buscaDosAvisos(busca) });
@@ -200,9 +206,9 @@ export default function App() {
     </Moldura>
   );
 
-  // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, a lista de Medicoes (issue #923), a pagina da
-  // medicao (issue #925) e o Financeiro (docs/adr/0023, no kit), direto na moldura. O corpo de cada passo da medicao que
-  // ainda e' da identidade antiga mora na ilha dela.
+  // As telas ja' refeitas na identidade TA (docs/adr/0019): o Inicio, Medicoes com as tres vistas (issue #925,
+  // docs/adr/0024), a pagina da medicao, a Nova medicao e o Financeiro (docs/adr/0023, no kit), direto na moldura. O
+  // corpo de cada passo da medicao que ainda e' da identidade antiga mora na ilha dela.
   // A Administracao (prototipo aprovado de 03/12/2026), so' do perfil admin, tambem direto na moldura.
   if (rota.tela === "admin") {
     return moldura(usuario.perfil === "admin" ? <Admin aba={rota.aba ?? "monitoramento"} busca={busca} ir={ir} eu={usuario.id} /> : null);
@@ -210,7 +216,7 @@ export default function App() {
   // O SIGA e a pagina do processo (04/12/2026), de quem tem `ver_siga`; a diretoria le sem botao de escrita: o servidor
   // nega a ela toda rota que grava (#829).
   const siga = (rota.tela === "siga" || rota.tela === "siga-processo") && pode(usuario, "ver_siga");
-  if (rota.tela === "inicio" || (rota.tela === "medicoes" && rota.aba !== "quadro") || rota.tela === "medicao" || rota.tela === "nova-medicao"
+  if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
     || rota.tela === "financeiro" || siga) {
     return moldura(
       rota.tela === "inicio" ? <Inicio ir={ir} />
@@ -223,7 +229,7 @@ export default function App() {
           ? <MedicaoPagina key={`${rota.obra}-${rota.id}`} contratoId={rota.obra} medicaoId={rota.id} usuario={usuario} origem={origem} />
           : rota.tela === "nova-medicao"
             ? <MedicaoNova key={rota.obra} contratoId={rota.obra} usuario={usuario} origem={origem} busca={busca} />
-            : <MedicoesLista usuario={usuario} busca={busca} ir={ir} />,
+            : <MedicoesLista usuario={usuario} aba={rota.aba ?? "fila"} busca={busca} ir={ir} />,
     );
   }
 
@@ -248,8 +254,6 @@ export default function App() {
         )}
       </div>
       <div className="ta-legado">
-          {/* de Medicoes so' o quadro do mes chega aqui: a lista esta' acima */}
-          {rota.tela === "medicoes" && <MedicoesPagina usuario={usuario} busca={busca} />}
           {/* Licitacoes (#908 e fatia 2 da #906), de quem tem `ver_licitacoes`: a Triagem e as tres vistas das Favoritas */}
           {rota.tela === "licitacoes" && pode(usuario, "ver_licitacoes") && <LicitacoesTriagem />}
           {rota.tela === "licitacoes-favoritas" && pode(usuario, "ver_licitacoes") && <LicitacoesFavoritas vista={rota.vista} busca={busca} />}
@@ -260,7 +264,6 @@ export default function App() {
           {rota.tela === "licitacoes-fontes" && pode(usuario, "ver_licitacoes") && <LicitacoesFontes />}
           {rota.tela === "ancoras-docusign" && usuario.perfil !== "diretoria" && <div className="pagina"><AncorasDocusign /></div>}
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
-          {rota.tela === "resumo-medicoes" && <div className="pagina"><ResumoDasMedicoes ir={ir} busca={busca} /></div>}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
           {rota.tela === "obras" && <Contratos ir={ir} busca={busca} aba={rota.aba} />}
           {rota.tela === "obra" && (
