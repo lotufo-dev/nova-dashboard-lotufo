@@ -30,6 +30,12 @@ class ErroGraph(Exception):
         self.status = status
 
 
+class TokenRecusado(ErroGraph):
+    """A Microsoft recusou o refresh token salvo (`invalid_grant`: revogado, expirado por 90 dias sem uso, senha trocada
+    com revogacao). So' a conexao nova resolve: a tela diz "Precisa reconectar" (Minha conta, decisao 1 do dono em
+    03/12/2026). As outras falhas do token (rede, servidor) continuam `ErroGraph`: nada se afirma sobre a conta."""
+
+
 class _SemRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -103,8 +109,10 @@ def gravar_token(arquivo: Path, refresh_token: str) -> None:
 class Token:
     """Token de acesso a partir do refresh token em arquivo; renova quando vence."""
 
-    def __init__(self, tenant: str, client_id: str, arquivo: Path, escopos: str):
+    def __init__(self, tenant: str, client_id: str, arquivo: Path, escopos: str, timeout: int = TIMEOUT):
         self.tenant, self.client_id, self.arquivo, self.escopos = tenant, client_id, arquivo, escopos
+        # o teto de espera de cada pedido a' Microsoft: a conferencia ao abrir Minha conta usa um curto
+        self.timeout = timeout
         self._acesso: str | None = None
         self._vence_em = 0.0
 
@@ -119,10 +127,12 @@ class Token:
             raise ErroGraph("Arquivo do token Microsoft vazio: refaça o login")
         r = _post_form(f"{LOGIN}/{self.tenant}/oauth2/v2.0/token", {
             "grant_type": "refresh_token", "client_id": self.client_id,
-            "refresh_token": refresh, "scope": self.escopos})
+            "refresh_token": refresh, "scope": self.escopos}, timeout=self.timeout)
         if "access_token" not in r:
             # invalid_grant = refresh token revogado/expirado (90 dias sem uso, troca de
             # senha com revogacao...). A saida e' refazer o login; nada aqui e' segredo.
+            if r.get("error") == "invalid_grant":
+                raise TokenRecusado("Token Microsoft recusado (invalid_grant): conecte de novo em Minha conta")
             raise ErroGraph(f"Token Microsoft recusado ({r.get('error', 'sem access_token')}): "
                             "conecte de novo em Minha conta")
         self._acesso = r["access_token"]

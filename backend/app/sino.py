@@ -8,16 +8,19 @@ Quem ve o que (o recorte e' daqui, a rota so' exige `editar_cadastros`; a direto
 - nivel 0, falhas do servidor: so' quem tem `administrar`, com destino ao cartao do servico em Administracao >
   Monitoramento; o item, o texto e o tempo de cada um sao os de `monitoramento.situacao`;
 - nivel 1, envio da nota retido (reserva com mais de `envio_reserva.IDADE_MINIMA_LIBERACAO` minutos): quem envia;
-- nivel 2, a conta Microsoft da propria pessoa desconectada (so' quem envia e-mail);
+- nivel 2, o envio que nao saiu (`falhas_envio`, docs/adr/0029): o protocolo recusado pela conta Microsoft (quem
+  envia) e a cobranca de certidoes nao enviada (so' a administracao); e a conta Microsoft da propria pessoa,
+  desconectada ou recusada pela Microsoft ("precisa reconectar"), so' para quem envia e-mail;
 - nivel 3, resposta do orgao nao vista: a de quem enviou (a mesma lista do aviso flutuante).
 
 `quando` e' o momento do fato: a ultima copia, sincronizacao ou leitura boa (o "desde" do titulo), o erro, a reserva,
-a resposta. A conta desconectada nao tem registro de quando o token sumiu: vale a hora do pedido.
+a resposta. A conta desconectada nao tem registro de quando o token sumiu: vale a hora do pedido; a recusada vale a
+data da primeira recusa.
 A lista sai por nivel crescente e, no mesmo nivel, do mais novo ao mais antigo.
 """
 import datetime
 
-from app import correio, envio_reserva, medicoes, monitoramento, nome_obra, respostas_orgao, tempo
+from app import correio, envio_reserva, falhas_envio, medicoes, monitoramento, nome_obra, respostas_orgao, tempo
 from app.permissoes import tem
 
 _UTC = datetime.timezone.utc
@@ -112,13 +115,56 @@ def _envios_retidos(conn, agora: datetime.datetime) -> list[dict]:
     return out
 
 
-def _conta(usuario: dict, agora: datetime.datetime) -> list[dict]:
-    """A conta Microsoft da pessoa desconectada, com o correio configurado (com o simulador ninguem conecta)."""
+def _conta(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
+    """A conta Microsoft da pessoa desconectada, com o correio configurado (com o simulador ninguem conecta), ou
+    recusada pela Microsoft (a recusa guardada em `falhas_envio`, a mesma leitura do avatar e de Minha conta)."""
     cfg = correio.configuracao()
-    if cfg["simulador"] or not (cfg["client_id"] and cfg["tokens_dir"]) or correio.conectado(usuario["id"]):
+    if cfg["simulador"] or not (cfg["client_id"] and cfg["tokens_dir"]):
         return []
-    return [_item("conta", "falha", 2, "Conta Microsoft desconectada", "Envio de e-mails pelo sistema suspenso", agora,
-                  {"tipo": "conta"})]
+    if not correio.conectado(usuario["id"]):
+        return [_item("conta", "falha", 2, "Conta Microsoft desconectada", "Envio de e-mails pelo sistema suspenso", agora,
+                      {"tipo": "conta"})]
+    sit = falhas_envio.situacao_da_conta(conn, usuario["id"])
+    em = _instante(sit["recusada_em"])
+    if em is None:
+        return []
+    return [_item(f"conta-recusada:{_iso(em)}", "falha", 2, "Conta Microsoft: precisa reconectar",
+                  "A Microsoft não aceita mais a conexão salva.", em, {"tipo": "conta"})]
+
+
+def _protocolos_nao_enviados(conn) -> list[dict]:
+    """O protocolo que nao saiu porque a Microsoft recusou a conta de quem enviou (`falhas_envio`), enquanto ele nao
+    sai (o envio que sai fecha a falha) e nao e' enviado por fora nem descartado. Para quem envia, como o envio retido."""
+    out = []
+    for f in falhas_envio.abertas(conn, "protocolo"):
+        if f["motivo"] != "reconectar" or f["medicao_id"] is None:
+            continue
+        p = conn.execute("SELECT situacao FROM protocolos WHERE id=?", (f["objeto_id"],)).fetchone()
+        if p is not None and p["situacao"] in ("enviado", "descartado"):
+            continue
+        m = conn.execute("SELECT id, numero, tipo, contrato_id FROM medicoes WHERE id=?", (f["medicao_id"],)).fetchone()
+        if m is None:
+            continue
+        em = _instante(f["ultima_em"]) or tempo.agora_utc()
+        out.append(_item(f"protocolo-nao-enviado:{f['id']}", "falha", 2, "Protocolo não enviado: recusado pela conta Microsoft",
+                         _medicao_e_obra(m, nome_obra.do_contrato(conn, m["contrato_id"])), em,
+                         {"tipo": "medicao", "contrato_id": m["contrato_id"], "medicao_id": m["id"], "passo": "envio"}))
+    return out
+
+
+def _cobrancas_nao_enviadas(conn) -> list[dict]:
+    """A cobranca automatica de certidoes que nao saiu (uma por dia), ate' uma rodada sair: so' a administracao, com o
+    destino em Administracao > Envios."""
+    falhas = falhas_envio.abertas(conn, falhas_envio.COBRANCA)
+    if not falhas:
+        return []
+    n = len(falhas)
+    em = _instante(falhas[0]["ultima_em"]) or tempo.agora_utc()
+    conta = falhas[0]["conta"]
+    return [_item(f"cobranca-nao-enviada:{falhas[-1]['id']}:{n}", "falha", 2,
+                  f"Cobrança de certidões: {n} {'e-mail não enviado' if n == 1 else 'e-mails não enviados'}",
+                  f"Cobrança automática pela conta de {conta}" if conta else "Cobrança automática de certidões", em,
+                  {"tipo": "admin", "aba": "envios"})]
 
 
 def _respostas(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
@@ -138,9 +184,10 @@ def itens(conn, usuario: dict, agora: datetime.datetime | None = None) -> list[d
     perfil = usuario["perfil"]
     out: list[dict] = []
     if tem(perfil, "administrar"):
-        out += _servicos(conn, agora)
+        out += _servicos(conn, agora) + _cobrancas_nao_enviadas(conn)
     if tem(perfil, "editar_cadastros"):
-        out += _envios_retidos(conn, agora) + _conta(usuario, agora) + _respostas(conn, usuario, agora)
+        out += (_envios_retidos(conn, agora) + _protocolos_nao_enviados(conn) + _conta(conn, usuario, agora)
+                + _respostas(conn, usuario, agora))
     out.sort(key=lambda i: i["_quando"], reverse=True)
     out.sort(key=lambda i: i["nivel"])
     for i in out:
