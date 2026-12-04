@@ -120,7 +120,7 @@ def test_cada_filtro_recorta_e_conta_com_os_outros_aplicados(admin):
     # o filtro escolhido conta com os outros: o tipo continua mostrando quantas teria cada tipo
     assert _opcoes(r, "tipo") == {"Edificação": 1, "Rodovia": 2}
     assert _opcoes(r, "esfera") == {"Estadual": 1, "Municipal": 1}
-    assert next(f for f in r["filtros"] if f["filtro"] == "tipo")["escolhido"] == "Rodovia"
+    assert next(f for f in r["filtros"] if f["filtro"] == "tipo")["escolhido"] == ["Rodovia"]
 
     r = _todas(admin, tipo="Rodovia", esfera="Estadual")
     assert _chaves(r) == [_chave(1)]
@@ -241,3 +241,18 @@ def test_vencida_e_proposta_enviada_nao_encerram(admin):
              favoritas=[{"chave": _chave(1), "desde": "2026-11-13", "etapa": "vencida"},
                         {"chave": _chave(2), "desde": "2026-11-13", "etapa": "proposta_enviada"}])
     assert sorted(l["chave"] for l in _triagem(admin)["favoritas"]) == [_chave(1), _chave(2)]
+
+
+def test_filtro_com_varios_valores_e_as_novas_desde_um_dia(admin):
+    """O painel Filtrar marca varias caixas: os valores vao no endereco separados por "|", e a linha passa com qualquer
+    um deles. `desde`: so' as que o radar viu pela primeira vez depois do dia (o numero "Novas desde" da Triagem)."""
+    _receber(admin, _c(1, tipo_obra="Rodovia", primeira_vez="2026-11-20"), _c(2, tipo_obra="Ponte", primeira_vez="2026-11-23"),
+             _c(3, tipo_obra="Edificação", primeira_vez="2026-11-24"))
+    r = _todas(admin, tipo="Rodovia|Ponte")
+    assert sorted(_chaves(r)) == [_chave(1), _chave(2)]
+    assert next(f for f in r["filtros"] if f["filtro"] == "tipo")["escolhido"] == ["Ponte", "Rodovia"]
+    assert sorted(_chaves(_todas(admin, desde="2026-11-22"))) == [_chave(2), _chave(3)]
+    assert _chaves(_todas(admin, desde="2026-11-22", tipo="Ponte|Rodovia")) == [_chave(2)]
+    # o valor que nao existe entra nas opcoes com zero, um por um
+    r = _todas(admin, tipo="Rodovia|Leilão")
+    assert _opcoes(r, "tipo")["Leilão"] == 0 and _chaves(r) == [_chave(1)]

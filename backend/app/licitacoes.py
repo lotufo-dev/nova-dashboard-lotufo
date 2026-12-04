@@ -395,7 +395,7 @@ def favoritas(conn) -> dict:
     tela, na ordem, com os rotulos."""
     with db.leitura(conn):
         return {"leitura": leitura(conn), "decisoes": _lado_das_decisoes(conn),
-                "etapas": [{"etapa": e, "rotulo": r} for e, r in ETAPAS],
+                "etapas": [{"etapa": e, "rotulo": r, "final": e in ETAPAS_FINAIS} for e, r in ETAPAS],
                 "favoritas": _linhas_das_favoritas(conn, tempo.hoje_local())}
 
 
@@ -527,6 +527,7 @@ FAIXAS_KM = (("ate-100", "Até 100 km", 100), ("100-300", "De 100 a 300 km", 300
              ("acima-600", "Acima de 600 km", None), ("sem-km", "Sem distância", None))
 SITUACOES = (("em-aberto", "Em aberto"), ("encerrada", "Encerrada"))
 DECISOES = (("favorita", "Favorita"), ("descartada", "Descartada"), ("sem-decisao", "Sem decisão"))
+SEPARADOR = "|"                                                         # entre os valores de um filtro, no endereco
 _BUSCAVEL = ("orgao", "unidade", "sigla_orgao", "edital", "processo", "objeto", "objeto_completo", "municipio", "cidade")
 
 
@@ -614,20 +615,25 @@ def todas(conn, vista: str, filtros: dict, ordem: str = "padrao") -> dict:
 
         palavras = _sem_acento(filtros.get("q") or "").split()
         de, ate = filtros.get("sessao_de"), filtros.get("sessao_ate")
+        desde = filtros.get("desde")
 
         def passa_fixos(l: dict) -> bool:
             """A busca e as datas da sessao, que nao tem opcoes para contar."""
             if any(p not in l["_busca"] for p in palavras):
                 return False
+            if desde and (l["primeira_vez"] or "") <= desde.isoformat():
+                return False
             if (de or ate) and l["data_sessao"] is None:
                 return False
             return not ((de and l["data_sessao"] < de.isoformat()) or (ate and l["data_sessao"] > ate.isoformat()))
 
-        escolhidos = {nome: filtros.get(nome) or "" for nome, *_ in _FILTROS}
+        # cada filtro aceita mais de um valor, separados por "|" (o painel Filtrar do kit marca varias caixas): a linha
+        # passa com qualquer um deles
+        escolhidos = {nome: {v for v in (filtros.get(nome) or "").split(SEPARADOR) if v} for nome, *_ in _FILTROS}
         com_busca = [l for l in linhas if passa_fixos(l)]           # a busca e as datas valem para toda contagem
 
         def passa(l: dict, menos: str | None = None) -> bool:
-            return all(not v or nome == menos or valor(l) == v for (nome, _, valor, _), v in zip(_FILTROS, escolhidos.values()))
+            return all(not v or nome == menos or valor(l) in v for (nome, _, valor, _), v in zip(_FILTROS, escolhidos.values()))
 
         opcoes_dos_filtros = []
         for nome, rotulo, valor, fixas in _FILTROS:
@@ -637,9 +643,9 @@ def todas(conn, vista: str, filtros: dict, ordem: str = "padrao") -> dict:
                     contagem[valor(l)] = contagem.get(valor(l), 0) + 1
             opcoes = fixas if fixas is not None else [(v, v) for v in sorted({valor(l) for l in linhas} - {""})]
             escolhido = escolhidos[nome]
-            if escolhido and escolhido not in {v for v, _ in opcoes}:
-                opcoes = [*opcoes, (escolhido, escolhido)]          # o valor do endereco que nao existe: com zero
-            opcoes_dos_filtros.append({"filtro": nome, "rotulo": rotulo, "escolhido": escolhido or None,
+            existentes = {v for v, _ in opcoes}
+            opcoes = [*opcoes, *((v, v) for v in sorted(escolhido - existentes))]  # o valor do endereco que nao existe: com zero
+            opcoes_dos_filtros.append({"filtro": nome, "rotulo": rotulo, "escolhido": sorted(escolhido),
                                        "opcoes": [{"valor": v, "rotulo": r, "n": contagem.get(v, 0)} for v, r in opcoes]})
 
         achadas = [l for l in com_busca if passa(l)]
@@ -653,7 +659,7 @@ def todas(conn, vista: str, filtros: dict, ordem: str = "padrao") -> dict:
 
 # --- Fontes, Resultados e a Saude (fatia 4 da #906) ---------------------------------------------------------------
 
-RESPOSTAS = (("mesmo", "É o mesmo"), ("outro", "É outro"))
+RESPOSTAS = (("mesmo", "Mesmo registro"), ("outro", "Registro diferente"))   # os botoes da tela no kit (03/12/2026)
 ROTULO_RESPOSTA = dict(RESPOSTAS)
 
 
@@ -686,6 +692,12 @@ def fontes(conn) -> dict:
             "LEFT JOIN usuarios u ON u.id=c.criada_por WHERE p.fora_desde IS NULL ORDER BY p.id").fetchall()
         linhas = _linhas_por_chave(conn, hoje, [k for a in alertas for k in a["chaves"]]
                                    + [k for p in pares for k in (p["chave_a"], p["chave_b"])])
+        descartadas = {r["chave"] for r in conn.execute("SELECT chave FROM lic_descartes WHERE desfeito_em IS NULL")}
+
+        def sobra(l: dict) -> bool:
+            """O alerta lista so' o que nao esta' nas listas da Triagem: sem favorita, sem descarte e fora das
+            recomendadas a decidir (decisao 3 do dono, 03/12/2026: nelas, a regra vira selo na linha)."""
+            return l["favorita"] is None and l["chave"] not in descartadas and not (l["recomendada"] and not l["encerrada"])
         pendentes, conferidos = [], []
         for p in pares:
             a, b = linhas.get(p["chave_a"]), linhas.get(p["chave_b"])
@@ -699,8 +711,9 @@ def fontes(conn) -> dict:
                                    "quem": p["nome"] or p["autor_radar"], "quando": tempo.iso_utc(p["criada_em"])})
         return {"leitura": leitura(conn), "decisoes": _lado_das_decisoes(conn),
                 "fontes": [{**f, "situacao": _situacao_da_fonte(f)} for f in lidas],
-                "alertas": [{"regra": a["regra"], "nome": a["nome"],
-                             "linhas": [linhas[k] for k in a["chaves"] if k in linhas]} for a in alertas],
+                "alertas": [{"regra": a["regra"], "nome": a["nome"], "chaves": [k for k in a["chaves"] if k in linhas],
+                             "linhas": [linhas[k] for k in a["chaves"] if k in linhas and sobra(linhas[k])]}
+                            for a in alertas],
                 "respostas": [{"resposta": c, "rotulo": r} for c, r in RESPOSTAS],
                 "pares": pendentes, "conferidos": conferidos}
 
