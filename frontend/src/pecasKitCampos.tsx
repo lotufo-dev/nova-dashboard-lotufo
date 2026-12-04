@@ -1,6 +1,6 @@
 import {
   cloneElement, isValidElement, useEffect, useId, useLayoutEffect, useRef, useState,
-  type DragEvent, type KeyboardEvent, type ReactElement, type ReactNode,
+  type DragEvent, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode,
 } from "react";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 
@@ -103,22 +103,26 @@ export function Marcar({ texto, ajuda, marcado, aoMudar, misto, invalido, deslig
 export type OpcaoEscolha = { valor: string; texto: ReactNode; ajuda?: ReactNode; desligado?: boolean };
 
 /** A escolha unica (.k-escolha num .k-form__conjunto): 2 a 5 opcoes a' vista, com a legenda. `cartao`: cada opcao em
- *  cartao, com a frase da consequencia na `ajuda`. `erro`: nenhuma escolhida (aria-invalid nas bolas e a mensagem). */
-export function Escolha({ legenda, nome, opcoes, valor, aoMudar, cartao, erro }: {
+ *  cartao, com a frase da consequencia na `ajuda`. `arranjo` (o .k-form__opcoes do catalogo): "fileira" (quebra),
+ *  "coluna", ou "cartoes" (os cartoes dois a dois lado a lado quando cabe; implica `cartao`). Sem `arranjo`, uma por
+ *  linha. `erro`: nenhuma escolhida (aria-invalid nas bolas e a mensagem). */
+export function Escolha({ legenda, nome, opcoes, valor, aoMudar, cartao, arranjo, erro }: {
   legenda: ReactNode; nome: string; opcoes: OpcaoEscolha[]; valor: string | null; aoMudar: (valor: string) => void;
-  cartao?: boolean; erro?: ReactNode;
+  cartao?: boolean; arranjo?: "fileira" | "coluna" | "cartoes"; erro?: ReactNode;
 }) {
   const id = useId();
+  const emCartao = cartao || arranjo === "cartoes";
+  const lista = opcoes.map(o => (
+    <label key={o.valor} className={cx("k-escolha", emCartao && "k-escolha--cartao")}>
+      <input className="k-escolha__bola" type="radio" name={nome} value={o.valor} checked={valor === o.valor} disabled={o.desligado}
+        aria-invalid={erro ? true : undefined} onChange={() => aoMudar(o.valor)} />
+      <span className="k-escolha__texto">{o.texto}{o.ajuda && <span className="k-escolha__ajuda">{o.ajuda}</span>}</span>
+    </label>
+  ));
   return (
     <fieldset className="k-form__conjunto" data-estado={erro ? "erro" : undefined} aria-describedby={erro ? `${id}-m` : undefined}>
       <legend className="k-form__legenda">{legenda}</legend>
-      {opcoes.map(o => (
-        <label key={o.valor} className={cx("k-escolha", cartao && "k-escolha--cartao")}>
-          <input className="k-escolha__bola" type="radio" name={nome} value={o.valor} checked={valor === o.valor} disabled={o.desligado}
-            aria-invalid={erro ? true : undefined} onChange={() => aoMudar(o.valor)} />
-          <span className="k-escolha__texto">{o.texto}{o.ajuda && <span className="k-escolha__ajuda">{o.ajuda}</span>}</span>
-        </label>
-      ))}
+      {arranjo ? <div className={cx("k-form__opcoes", arranjo !== "fileira" && `k-form__opcoes--${arranjo}`)}>{lista}</div> : lista}
       {erro && <p className="k-campo__mensagem" id={`${id}-m`} role="alert"><IconeKit nome="erro" className="k-icone--14" />{erro}</p>}
     </fieldset>
   );
@@ -165,7 +169,12 @@ function useAbreFecha<G extends HTMLElement>() {
     // o Esc fecha a lista e nao a Janela em volta (o "cancel" da <dialog> vem do keydown)
     if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); fechar(); }
   };
-  return { aberto, setAberto, raiz, gatilho, fechar, noEsc };
+  // o foco que sai para outro controle (Tab) fecha sem puxar o foco de volta; o clique fora e' do mousedown
+  const noFoco = (ev: FocusEvent) => {
+    const para = ev.relatedTarget as Node | null;
+    if (aberto && para && !raiz.current?.contains(para)) setAberto(false);
+  };
+  return { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco };
 }
 
 // ------------------------------------------------------------------------------------------------------------ seletor
@@ -185,7 +194,7 @@ export function Seletor({
 }) {
   const proprio = useId();
   const base = id ?? proprio;
-  const { aberto, setAberto, raiz, gatilho, fechar, noEsc } = useAbreFecha<HTMLButtonElement>();
+  const { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco } = useAbreFecha<HTMLButtonElement>();
   const [filtro, setFiltro] = useState("");
   const lista = useRef<HTMLDivElement>(null);
   const escolhidos = Array.isArray(valor) ? valor : valor ? [valor] : [];
@@ -218,7 +227,7 @@ export function Seletor({
     if (alvo >= 0) { ev.preventDefault(); l[alvo]?.focus(); }
   };
   return (
-    <div className={cx("k-seletor", bloco && "k-seletor--bloco")} ref={raiz}>
+    <div className={cx("k-seletor", bloco && "k-seletor--bloco")} ref={raiz} onBlur={noFoco}>
       <button ref={gatilho} type="button" className="k-seletor__gatilho" id={`${base}-g`} disabled={desligado}
         aria-haspopup={multiplo ? "true" : "listbox"} aria-expanded={aberto} aria-controls={`${base}-l`}
         aria-label={prefixo ? undefined : rotulo} aria-invalid={invalido || undefined}
@@ -261,23 +270,64 @@ export function Seletor({
   );
 }
 
+// --------------------------------------------------------------------------------------------------------------- dica
+
+export type PosicaoDica = "baixo" | "direita" | "esquerda";
+
+/** A dica do kit (.k-dica): o texto curto que completa o gatilho, com o mouse ou o foco; Esc esconde ate' o mouse sair
+ *  ou o foco ir embora. O gatilho (o filho) ganha .k-dica__gatilho e aria-describedby; o texto e' role="tooltip". Sem
+ *  botao nem link dentro do texto (isso e' balao). */
+export function Dica({ texto, posicao, alinhar, className, children }: {
+  texto: ReactNode; posicao?: PosicaoDica; alinhar?: "inicio" | "fim"; className?: string;
+  children: ReactElement<{ className?: string; "aria-describedby"?: string }>;
+}) {
+  const id = useId();
+  const [escondida, setEscondida] = useState(false);
+  const gatilho = cloneElement(children, {
+    className: cx(children.props.className, "k-dica__gatilho"),
+    "aria-describedby": cx(children.props["aria-describedby"], `${id}-dica`),
+  });
+  return (
+    <span className={cx("k-dica", posicao && `k-dica--${posicao}`, alinhar && `k-dica--${alinhar}`, className)}
+      data-estado={escondida ? "escondido" : undefined}
+      // o Esc que esconde a dica nao fecha tambem a Janela em volta (o "cancel" da <dialog> vem do keydown)
+      onKeyDown={ev => { if (ev.key === "Escape" && !escondida) { ev.preventDefault(); setEscondida(true); } }}
+      onMouseLeave={() => setEscondida(false)}
+      onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setEscondida(false); }}>
+      {gatilho}
+      <span className="k-dica__texto" role="tooltip" id={`${id}-dica`}>{texto}</span>
+    </span>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------- segmentos
 
-export type Segmento<C extends string = string> = { chave: C; rotulo: ReactNode; contagem?: number; desligado?: boolean };
+export type Segmento<C extends string = string> = {
+  chave: C; rotulo: ReactNode; contagem?: number; desligado?: boolean;
+  /** Por que a opcao esta' desligada ("Sem dados de 2025"): a opcao fica com aria-disabled, focavel, e o motivo numa
+   *  <Dica> que abre com o mouse e com o foco do teclado. */
+  motivo?: ReactNode;
+};
 
 /** Os segmentos (.k-segmentos): duas a quatro vistas do mesmo dado ("Gráfico | Tabela"), botoes com aria-pressed. Nao
- *  muda de pagina (isso e' <Abas>). `alto`: 44 px, ao lado de campo e botao de 44; `quebra`: quebra em linhas. */
+ *  muda de pagina (isso e' <Abas>). `alto`: 44 px, ao lado de campo e botao de 44; `quebra`: quebra em linhas. A opcao
+ *  desligada com `motivo` continua no Tab (aria-disabled, o clique nao escolhe) e explica o porque numa dica. */
 export function Segmentos<C extends string>({ rotulo, opcoes, atual, aoEscolher, alto, quebra }: {
   rotulo: string; opcoes: Segmento<C>[]; atual: C; aoEscolher: (c: C) => void; alto?: boolean; quebra?: boolean;
 }) {
   return (
     <div className={cx("k-segmentos", alto && "k-segmentos--alto", quebra && "k-segmentos--quebra")} role="group" aria-label={rotulo}>
-      {opcoes.map(o => (
-        <button key={o.chave} type="button" className="k-segmentos__opcao" aria-pressed={o.chave === atual} disabled={o.desligado}
-          onClick={() => aoEscolher(o.chave)}>
-          {o.rotulo}{o.contagem !== undefined && <span className={cx("k-contador", o.chave === atual && "k-contador--ativo")}>{o.contagem}</span>}
-        </button>
-      ))}
+      {opcoes.map(o => {
+        const comMotivo = !!o.desligado && o.motivo !== undefined;
+        const botao = (
+          <button key={o.chave} type="button" className="k-segmentos__opcao" aria-pressed={o.chave === atual}
+            disabled={o.desligado && !comMotivo} aria-disabled={comMotivo || undefined}
+            onClick={() => { if (!o.desligado) aoEscolher(o.chave); }}>
+            {o.rotulo}{o.contagem !== undefined && <span className={cx("k-contador", o.chave === atual && "k-contador--ativo")}>{o.contagem}</span>}
+          </button>
+        );
+        return comMotivo ? <Dica key={o.chave} texto={o.motivo}>{botao}</Dica> : botao;
+      })}
     </div>
   );
 }
@@ -296,7 +346,7 @@ export function Filtros({ grupos, aoLimpar, esquerda, rotulo = "Filtros", extra 
   grupos: GrupoFiltro[]; aoLimpar: () => void; esquerda?: boolean; rotulo?: string; extra?: ReactNode;
 }) {
   const id = useId();
-  const { aberto, setAberto, raiz, gatilho, fechar, noEsc } = useAbreFecha<HTMLButtonElement>();
+  const { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco } = useAbreFecha<HTMLButtonElement>();
   const painel = useRef<HTMLDivElement>(null);
   const ligados = grupos.reduce((n, g) => n + g.marcados.length, 0);
   useLayoutEffect(() => {
@@ -304,10 +354,10 @@ export function Filtros({ grupos, aoLimpar, esquerda, rotulo = "Filtros", extra 
     if (aberto) (painel.current?.querySelector<HTMLElement>("input:not([disabled])") ?? painel.current?.querySelector<HTMLElement>(".k-filtros__pe button:not([disabled])"))?.focus();
   }, [aberto]);
   return (
-    <div className="k-filtros" ref={raiz}>
+    <div className="k-filtros" ref={raiz} onBlur={noFoco}>
       <button ref={gatilho} type="button" className="k-botao k-botao--contorno" aria-haspopup="dialog" aria-expanded={aberto}
         aria-controls={`${id}-p`} onClick={() => (aberto ? fechar() : setAberto(true))}>
-        <IconeKit nome="controles" />Filtrar
+        <IconeKit nome="filtro" />Filtrar
         {ligados > 0 && <> <span className="k-contador k-contador--ativo"><span aria-hidden="true">{ligados}</span><span className="k-so-leitor">{ligados === 1 ? "1 filtro ligado" : `${ligados} filtros ligados`}</span></span></>}
       </button>
       <div ref={painel} className={cx("k-filtros__painel", esquerda && "k-filtros__painel--esquerda")} id={`${id}-p`} role="dialog"
@@ -375,11 +425,11 @@ export function Soltar({
         </span>
       ) : (
         <>
-          <span className="k-soltar__pede">
-            {titulo && <span className="k-soltar__titulo">{titulo}</span>}
-            <span className="k-soltar__texto">{texto}</span>
-          </span>
-          <span className="k-soltar__solte k-soltar__texto">{solte}</span>
+          {/* como no catalogo: com titulo, o pedido tem titulo e texto; sem, e' um span so' (__pede __texto) */}
+          {titulo
+            ? <span className="k-soltar__pede"><span className="k-soltar__titulo">{titulo}</span><span className="k-soltar__texto">{texto}</span></span>
+            : <span className="k-soltar__pede k-soltar__texto">{texto}</span>}
+          <span className={cx("k-soltar__solte", titulo ? "k-soltar__titulo" : "k-soltar__texto")}>{solte}</span>
           {tipos && <span className="k-soltar__tipos">{tipos}</span>}
         </>
       )}

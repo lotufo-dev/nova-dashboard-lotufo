@@ -53,7 +53,14 @@ describe("Janela", () => {
     const janela = screen.getByRole("dialog") as HTMLDialogElement;
     expect(janela.className).toContain("k-janela--presa");
     expect(within(janela).queryByRole("button", { name: "Fechar" })).toBeNull();
+    // o onCancel segura o Esc: o cancel sai cancelado e a <dialog> nem chega a fechar (nao e' o onClose que reabre)
+    const cancelado = vi.fn();
+    janela.addEventListener("cancel", ev => cancelado(ev.defaultPrevented));
+    const fechou = vi.spyOn(janela, "close");
     fireEvent.keyDown(janela, { key: "Escape" });
+    expect(cancelado).toHaveBeenCalledWith(true);
+    expect(fechou).not.toHaveBeenCalled();
+    fechou.mockRestore();
     expect(janela.hasAttribute("open")).toBe(true);
     janela.close();      // o segundo Esc do Chrome fecha sem cancel
     expect(janela.hasAttribute("open")).toBe(true);
@@ -102,8 +109,10 @@ describe("Janela", () => {
   });
 
   it("a Dica dentro da janela: o Esc esconde a dica e não fecha a janela", () => {
-    render(<Janela titulo="Com dica" aoFechar={vi.fn()}><Dica texto="desde 14/11"><button type="button">Parada</button></Dica></Janela>);
+    const aoFechar = vi.fn();
+    render(<Janela titulo="Com dica" aoFechar={aoFechar}><Dica texto="desde 14/11"><button type="button">Parada</button></Dica></Janela>);
     fireEvent.keyDown(screen.getByRole("button", { name: "Parada" }), { key: "Escape" });
+    expect(aoFechar).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog").hasAttribute("open")).toBe(true);
     expect(screen.getByRole("button", { name: "Parada" }).parentElement!.getAttribute("data-estado")).toBe("escondido");
   });
@@ -434,10 +443,23 @@ describe("MaisAcoes", () => {
     expect(menu.style.bottom).toBe("48px");    // 40 de baixo + 8 de vao
   });
 
-  it("dentro de uma Janela, a lista fica na posição do kit.css (sem fixed)", () => {
-    render(<Janela titulo="T" aoFechar={() => {}}><MaisAcoes itens={[{ rotulo: "Editar", aoEscolher: () => {} }]} /></Janela>);
-    fireEvent.click(screen.getByRole("button", { name: "Mais ações" }));
-    expect(screen.getByRole("menu").style.position).toBe("");
+  it("numa tabela dentro de uma Janela, a lista é medida pela caixa da janela (o fixed fica preso a ela)", () => {
+    render(<Janela titulo="T" aoFechar={() => {}}>
+      <Tabela rotulo="Itens" colunas={[{ rotulo: "Item" }, { rotulo: "Ações", soLeitor: true }]}>
+        <tbody><tr><td>A</td><td><MaisAcoes soIcone rotulo="Mais ações de A" itens={[{ rotulo: "Editar", aoEscolher: () => {} }]} /></td></tr></tbody>
+      </Tabela>
+    </Janela>);
+    const janela = screen.getByRole("dialog");
+    const caixa = (top: number, left: number, bottom: number, right: number) =>
+      ({ top, left, bottom, right, width: right - left, height: bottom - top, x: left, y: top, toJSON() {} }) as DOMRect;
+    vi.spyOn(janela, "getBoundingClientRect").mockReturnValue(caixa(100, 200, 700, 900));
+    const gatilho = screen.getByRole("button", { name: "Mais ações de A" });
+    vi.spyOn(gatilho, "getBoundingClientRect").mockReturnValue(caixa(300, 850, 332, 882));
+    fireEvent.click(gatilho);
+    const menu = screen.getByRole("menu");
+    expect(menu.style.position).toBe("fixed");
+    expect(menu.style.top).toBe("240px");     // 332 - 100 + 8
+    expect(menu.style.right).toBe("18px");    // 900 - 882
   });
 
   it("o ⋯ só de ícone leva o rótulo como nome; sem item, nada", () => {

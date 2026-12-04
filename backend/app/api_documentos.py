@@ -81,9 +81,10 @@ def gravar(arquivo: UploadFile = File(...),
     legivel = not ocr and not leitura_certidao.sem_texto(texto)
     lido = None             # o que o leitor propos, quando a pessoa corrige (vai para a auditoria)
     da_leitura = None       # a leitura automatica que deu certo, para saber se a correcao mudou alguma coisa
+    do_leitor: dict = {}    # as datas que o leitor achou (leitura que deu certo ou `lidos` da recusa digitavel)
     try:
         dados, leitura = documentos.ler(conn, texto), "automatica"
-        da_leitura = dados
+        da_leitura = do_leitor = dados
         if corrigido:
             lido = {**documentos.resumo_da_leitura(dados), "ocr": ocr}
     except leitura_certidao.Recusa as e:
@@ -94,6 +95,7 @@ def gravar(arquivo: UploadFile = File(...),
         if entidade_id is None or tipo is None or emissao is None:
             raise HTTPException(422, f"{e} Faltam empresa, tipo e emissão.")
         dados = None
+        do_leitor = e.lidos or {}
         if corrigido:
             lido = {**(e.lidos or {}), "recusa": e.motivo, "ocr": ocr}
     if dados is None or corrigido:
@@ -112,19 +114,26 @@ def gravar(arquivo: UploadFile = File(...),
                                      f"({manuais['emissao']})")
         if legivel:
             try:
-                documentos.conferir_com_o_texto(conn, texto, manuais)
+                # a data so' e' conferida com o texto quando o leitor a leu e a pessoa a trocou (ADR 0002)
+                documentos.conferir_com_o_texto(conn, texto, manuais, do_leitor)
             except ValueError as v:
                 raise HTTPException(422, str(v))
-        if da_leitura is not None and documentos.resumo_da_leitura(manuais) == documentos.resumo_da_leitura(da_leitura):
-            lido = None         # Corrigir sem mudar nada: continua a leitura automatica, sem auditoria de correcao
+        if (da_leitura is not None and documentos.resumo_da_leitura(manuais) == documentos.resumo_da_leitura(da_leitura)
+                and not documentos.mesmo_pdf_diferente(conn, manuais, arquivos.sha_de(pdf))):
+            # Corrigir sem mudar nada: continua a leitura automatica, sem auditoria de correcao. Com uma linha vigente
+            # deste PDF diferente (alguem corrigiu errado), voltar ao lido e' correcao: revoga e audita
+            lido = None
         else:
             dados, leitura, ocr = manuais, "manual", False
     # Tudo o que recusa vem ANTES de o PDF ir para o disco (gate Sol, achado 7); a conferencia de
-    # repetida se refaz dentro da transacao em `gravar_certidao`.
-    if documentos.ja_cadastrada(conn, dados):
+    # repetida se refaz dentro da transacao em `gravar_certidao`. Na correcao, as linhas do mesmo PDF (de qualquer
+    # empresa e tipo) vao ser revogadas: nao contam como repetida (corrigir so' a natureza ou o numero).
+    sha_pdf = arquivos.sha_de(pdf)
+    revogaveis = documentos.mesmo_pdf_vigente(conn, dados, sha_pdf, qualquer=True) if lido is not None else []
+    if documentos.ja_cadastrada(conn, dados, exceto=revogaveis):
         validade = datetime.date.fromisoformat(dados["validade"]).strftime("%d/%m/%Y")
         raise HTTPException(409, f"Esta certidão já está cadastrada (válida até {validade})")
-    if lido is None and documentos.mesmo_pdf_vigente(conn, dados, arquivos.sha_de(pdf)):
+    if lido is None and documentos.mesmo_pdf_vigente(conn, dados, sha_pdf):
         raise HTTPException(409, f"Este PDF já está cadastrado como certidão vigente de {dados['entidade']} "
                                  f"({dados['tipo_nome']}): para mudar os dados, use Corrigir")
     _, sha = arquivos.gravar_bytes("certidoes", pdf, "pdf")
