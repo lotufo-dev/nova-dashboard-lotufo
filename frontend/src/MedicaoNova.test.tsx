@@ -287,6 +287,10 @@ describe("Nova medição no kit (#925)", () => {
     fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "02/2025" } });
     await registrar();
     expect(enviado().get("reajuste_data_base")).toBe("2025-02");
+    // trocar o nº refaz a sugestao: a data-base pela metade nao fica no campo
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "02/202" } });
+    fireEvent.change(screen.getByLabelText("Nº da medição"), { target: { value: "14" } });
+    await waitFor(() => expect((screen.getByLabelText("Data-base") as HTMLInputElement).value).toBe(""));
   });
 
   it("#951: sem data-base no cadastro, o pedido que a prevista do nº já tem vem no campo, com a origem", async () => {

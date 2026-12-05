@@ -612,7 +612,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
             </Campo>
           </div>
           {comReajuste && reajSug && (
-            <SecaoReajuste sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
+            // a chave nova (tipo, nº, competencia) monta a secao de novo: a data-base digitada pela metade nao fica
+            <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
               erroDataBase={erros.reajusteDataBase} />
           )}
           <div className="k-form__secao">

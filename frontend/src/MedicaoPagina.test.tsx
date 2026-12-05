@@ -191,6 +191,12 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     await screen.findByRole("heading", { name: /e reajuste · competência/, level: 1 });
     expect([...screen.getByRole("region", { name: "Resumo" }).querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período"]);
     cleanup();
+    // com execucao de mesmo nº e competencia, o reajuste e' o par dela: o Resumo do projeto nao o mostra
+    responder({ "/api/contratos/1/medicoes": [PROJ, { ...MEDICAO, id: 8 }, REAJ] });
+    pagina();
+    await screen.findByRole("heading", { name: /· competência/, level: 1 });
+    expect([...screen.getByRole("region", { name: "Resumo" }).querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período"]);
+    cleanup();
     // o reajuste de mesmo nº e OUTRA competencia nao forma o par com a execucao (o servidor exige a competencia)
     responder({ "/api/contratos/1/medicoes": [MEDICAO, { ...REAJ, competencia: "2026-11" }] });
     pagina();

@@ -152,9 +152,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const reajuste = !m || m.tipo === "projeto" ? null : m.tipo === "reajuste" ? m
     : medicoes?.find(x => x.numero === m.numero && x.competencia === m.competencia && x.tipo === "reajuste" && valida(x)) ?? null;
   const doPar = !!execucao && !!reajuste && valida(execucao) && valida(reajuste);
-  // #951 (P01): o projeto nao forma o par da pagina, mas o reajuste que nasceu com ele aparece no Resumo
-  const reajusteDoProjeto = m?.tipo === "projeto"
-    ? medicoes?.find(x => x.numero === m.numero && x.tipo === "reajuste" && x.competencia === m.competencia && valida(x)) ?? null : null;
+  // #951 (P01): o projeto nao forma o par da pagina, mas o reajuste que nasceu com ele aparece no Resumo; com execucao
+  // de mesmo nº e competencia, o reajuste e' o par dela (`medicao_planilhas.execucao_do_mesmo_numero`) e nao aparece aqui
+  const mesmoNumero = (x: Medicao, tipo: string) => !!m && x.numero === m.numero && x.competencia === m.competencia && x.tipo === tipo && valida(x);
+  const reajusteDoProjeto = m?.tipo === "projeto" && !medicoes?.some(x => mesmoNumero(x, "execucao"))
+    ? medicoes?.find(x => mesmoNumero(x, "reajuste")) ?? null : null;
   const grupo = doPar ? [execucao, reajuste] : m ? [m] : [];
   const envios = useEnvios(grupo.map(x => x.id));
   // A linha da fila: primeiro a desta medicao; sem ela, a da outra metade (no par cuja medicao ja' saiu da fila, a
