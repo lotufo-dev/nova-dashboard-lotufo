@@ -1,0 +1,86 @@
+"""A leitura da planilha anexada a abertura da medicao (#952): a rota so' le e devolve o lido, a origem e a
+confirmacao, ou o motivo de ficar vazio. Planilhas sinteticas da suite do leitor."""
+from app import api_medicoes
+from tests.test_api_planilha_envio import api  # noqa: F401 (fixture)
+from tests.test_leitor_planilha import c, controle, reajuste, resumo, xlsx
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _ler(cl, cid, arquivos, numero=12, **data):
+    return cl.post(f"/api/contratos/{cid}/planilhas/leitura", data={"numero": numero, **data},
+                   files=[("planilha", (nome, dados, XLSX)) for nome, dados in arquivos])
+
+
+def test_le_medicao_e_reajuste(api):
+    cl, cid, _ = api
+    r = _ler(cl, cid, [("12a Medição - Obra.xlsx", xlsx([resumo(), controle(), reajuste()]))])
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["medicao"]["valor_centavos"] == c(100000.0)
+    assert j["medicao"]["origem"] == "Resumo!E10" and j["medicao"]["confirmou"] == "Contr.Financ.!H6"
+    assert j["medicao"]["arquivo"] == "12a Medição - Obra.xlsx"
+    assert j["reajuste"]["valor_centavos"] == c(5000.0)
+
+
+def test_nao_grava_nada(api):
+    from app import db
+    cl, cid, _ = api
+    conn = db.get_conn()
+    antes = conn.execute("SELECT COUNT(*) FROM medicoes").fetchone()[0]
+    _ler(cl, cid, [("m.xlsx", xlsx([resumo(), controle(), reajuste()]))])
+    assert conn.execute("SELECT COUNT(*) FROM medicoes").fetchone()[0] == antes
+    conn.close()
+
+
+def test_medicao_errada_fica_vazia_com_motivo(api):
+    cl, cid, _ = api
+    j = _ler(cl, cid, [("12a Med. Obra.xlsx", xlsx([resumo(), controle(), reajuste()]))], numero=13).json()
+    assert j["medicao"]["valor_centavos"] is None
+    assert j["medicao"]["motivo"] == "o nome do arquivo diz 12ª medição, e a medição lançada é a 13ª"
+
+
+def test_arquivo_so_de_reajuste_conferido_pelo_valor_digitado(api):
+    cl, cid, _ = api
+    arq = [("reajuste.xlsx", xlsx([reajuste()]))]
+    assert _ler(cl, cid, arq).json()["reajuste"]["valor_centavos"] is None
+    assert _ler(cl, cid, arq, medicao_valor="100.000,00").json()["reajuste"]["valor_centavos"] == c(5000.0)
+
+
+def test_dois_arquivos_juntos(api):
+    cl, cid, _ = api
+    j = _ler(cl, cid, [("medicao.xlsx", xlsx([resumo(), controle(com_reajuste=False)])),
+                       ("reajuste.xlsx", xlsx([reajuste()]))]).json()
+    assert j["medicao"]["valor_centavos"] == c(100000.0)
+    assert j["reajuste"]["valor_centavos"] == c(5000.0)
+    assert j["reajuste"]["arquivo"] == "reajuste.xlsx"
+
+
+def test_pdf_nao_e_lido(api):
+    cl, cid, _ = api
+    r = cl.post(f"/api/contratos/{cid}/planilhas/leitura", data={"numero": 1},
+                files=[("planilha", ("planilha.pdf", b"%PDF-1.4", "application/pdf"))])
+    assert r.status_code == 200
+    assert r.json()["medicao"]["motivo"] == "nenhuma planilha .xlsx anexada"
+
+
+def test_grande_demais_nao_e_lido(api, monkeypatch):
+    cl, cid, _ = api
+    monkeypatch.setattr(api_medicoes, "TETO_PLANILHA", 1024 * 1024)
+    j = _ler(cl, cid, [("grande.xlsx", b"x" * (1024 * 1024 + 1))]).json()
+    assert j["medicao"]["motivo"] == "grande.xlsx: maior que 1 MB, não lido"
+
+
+def test_valores_invalidos(api):
+    cl, cid, _ = api
+    arq = [("m.xlsx", xlsx([resumo(), controle()]))]
+    assert _ler(cl, cid, arq, numero=0).status_code == 422
+    assert _ler(cl, cid, arq, medicao_valor="12.34").status_code == 422
+    assert _ler(cl, cid, arq * 3).status_code == 422
+    assert _ler(cl, 999999, arq).status_code == 404
+
+
+def test_exige_permissao_de_edicao(client):
+    r = client.post("/api/contratos/1/planilhas/leitura", data={"numero": 1},
+                    files=[("planilha", ("m.xlsx", b"x", XLSX))])
+    assert r.status_code in (401, 403)

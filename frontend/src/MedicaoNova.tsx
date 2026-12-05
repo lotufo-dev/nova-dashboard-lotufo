@@ -111,6 +111,57 @@ function CampoCompetenciaKit({ id, valor, aoMudar, aoDigitar, erro, desligado, r
   );
 }
 
+// ------------------------------------------------------------------------------------------ leitura da planilha
+
+/** Um valor lido da planilha (#952, `leitor_planilha`): o valor com a celula de origem e a que confirmou, ou o motivo
+ *  de ficar vazio. */
+type Lido = { valor_centavos: number | null; arquivo: string | null; origem: string | null; confirmou: string | null; motivo: string | null; avisos: string[] };
+type Leitura = { chave: string; medicao: Lido; reajuste: Lido };
+const EXT_LIDA = /\.(xlsx|xlsm)$/i;
+
+/** A leitura da planilha anexada, em segundo plano (o registro nunca espera por ela). A chave e' o arquivo e o nº:
+ *  trocar um dos dois le de novo. `medicaoValor` (o digitado) so' confere o reajuste de um arquivo so' de reajuste. */
+function useLeitura(contratoId: number, planilha: File | null, numero: string, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
+  const [leitura, setLeitura] = useState<Leitura | null>(null);
+  const [lendo, setLendo] = useState(false);
+  const chave = planilha && /^\d{1,3}$/.test(numero) && Number(numero) >= 1 ? `${planilha.name}|${planilha.size}|${planilha.lastModified}|${numero}` : "";
+  const valor = useRef(medicaoValor);
+  useEffect(() => { valor.current = medicaoValor; });
+  useEffect(() => {
+    setLeitura(null);
+    if (!chave || !planilha || !EXT_LIDA.test(planilha.name)) { setLendo(false); return; }
+    let vivo = true;
+    setLendo(true);
+    const t = setTimeout(() => {
+      const fd = new FormData();
+      fd.append("numero", numero);
+      if (valor.current) fd.append("medicao_valor", valor.current);
+      fd.append("planilha", planilha);
+      apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
+        .then(r => { if (vivo) setLeitura({ ...r, chave }); })
+        .catch(() => {                                         // sem a leitura, a pessoa digita
+          if (!vivo) return;
+          const falha: Lido = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "a leitura falhou no servidor", avisos: [] };
+          setLeitura({ chave, medicao: falha, reajuste: falha });
+        })
+        .finally(() => { if (vivo) setLendo(false); });
+    }, 300);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [contratoId, chave]);    // eslint-disable-line react-hooks/exhaustive-deps
+  return { leitura: leitura && leitura.chave === chave ? leitura : null, lendo };
+}
+
+/** O que a tela diz embaixo do campo: de onde veio o valor que esta' no campo, a planilha que diz outro, ou por que
+ *  a planilha nao foi lida. */
+function notaDoLido(l: Lido | undefined, noCampo: number | null): { tipo: "ajuda" | "aviso"; texto: string } | null {
+  if (!l) return null;
+  if (l.valor_centavos === null) return { tipo: "aviso", texto: `Planilha não lida: ${l.motivo ?? "sem motivo informado"}.` };
+  const de = `${l.origem}, conferido com ${l.confirmou}`;
+  const avisos = l.avisos.length ? ` ${l.avisos.map(a => `${a.charAt(0).toUpperCase()}${a.slice(1)}.`).join(" ")}` : "";
+  if (noCampo === l.valor_centavos) return { tipo: "ajuda", texto: `Lido de ${de} (${l.arquivo}).${avisos}` };
+  return { tipo: "aviso", texto: `A planilha diz ${brl(l.valor_centavos)}, lido de ${de}.${avisos}` };
+}
+
 // ---------------------------------------------------------------------------------------------- reajuste junto
 
 // incompleta: a data-base digitada pela metade (#951), recusada no Registrar em vez de sumir
@@ -166,21 +217,23 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
   return sug;
 }
 
-function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroDataBase }: {
+function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroDataBase, lido }: {
   sug: SugestaoReajuste; valor: Reajuste; aoMudar: (r: Reajuste) => void; numero: string; desligado?: boolean; erroDataBase?: string;
+  lido?: Lido;
 }) {
   const base = sug.bases.find(b => b.data_base_mes === valor.dataBase);
   const prevista = sug.bases.length === 0 && sug.pedido_da_prevista && valor.valor !== ""
     && valor.valor === centavosParaCampo(sug.pedido_da_prevista.valor_centavos) ? "pedido já registrado na prevista" : null;
   const origem = base?.origem_texto && valor.valor !== "" && valor.valor === sugeridoDaBase(sug, valor.dataBase) ? base.origem_texto : null;
-  const nota = base?.aviso ?? origem ?? prevista;
   const centavos = valorComSinal(valor.valor);
+  const daPlanilha = notaDoLido(lido, centavos);
+  const nota = daPlanilha?.tipo === "ajuda" ? null : base?.aviso ?? origem ?? prevista;
   return (
     <div className="k-form__secao">
       <h3 className="k-form__secao-titulo">Reajuste da mesma competência</h3>
       <div className="k-form__grade k-form__grade--2">
-        <Campo rotulo="Reajuste" variante="reais" prefixo="R$"
-          ajuda={nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}${nota.endsWith(".") ? "" : "."}` : undefined}>
+        <Campo rotulo="Reajuste" variante="reais" prefixo="R$" aviso={daPlanilha?.tipo === "aviso" ? daPlanilha.texto : undefined}
+          ajuda={daPlanilha?.tipo === "ajuda" ? daPlanilha.texto : nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}${nota.endsWith(".") ? "" : "."}` : undefined}>
           <CampoValor id="nm-reajuste" name="reajuste" value={valor.valor} comSinal onChange={v => aoMudar({ ...valor, valor: v })} />
         </Campo>
         {sug.bases.length === 0 && (
@@ -412,6 +465,35 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
   const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
   const comEnvio = envioNaObra && s.envio === "sim";
 
+  // #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou (o digitado sempre vale)
+  const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, s.planilha, s.numero, s.valor);
+  const preenchido = useRef<{ valor: string; reajuste: string }>({ valor: "", reajuste: "" });
+  // sem planilha lida (o arquivo saiu, virou PDF, ou a leitura nova nao preencheu), o valor que o leitor pos sai do
+  // campo: o campo nao fica com o valor de um arquivo que ja' nao vale; o digitado pela pessoa fica
+  const semLeitura = !s.planilha || !EXT_LIDA.test(s.planilha.name);
+  useEffect(() => {
+    if (!leitura && !semLeitura) return;            // lendo: espera a leitura nova
+    const p: Partial<Estado> = {};
+    const v = leitura?.medicao.valor_centavos ?? null;
+    if (s.valor === "" || s.valor === preenchido.current.valor) {
+      const t = v !== null && v > 0 ? digitosParaBrl(String(v)) : "";
+      preenchido.current.valor = t;
+      if (t !== s.valor) p.valor = t;
+    }
+    const rj = leitura?.reajuste.valor_centavos ?? null;
+    const sugerido = reajSug ? sugeridoDaBase(reajSug, s.reajuste.dataBase) : "";
+    const atual = s.reajuste.valor;
+    if (comReajuste && (atual === "" || atual === sugerido || atual === preenchido.current.reajuste)) {
+      // zero nao preenche: "0,00" registraria uma medicao de reajuste de R$ 0
+      const doLeitor = preenchido.current.reajuste !== "" && atual === preenchido.current.reajuste;
+      const t = rj !== null && rj > 0 ? centavosParaCampo(rj) : doLeitor ? sugerido : atual;
+      preenchido.current.reajuste = rj !== null && rj > 0 ? t : "";
+      if (t !== atual) p.reajuste = { ...s.reajuste, valor: t };
+    }
+    if (Object.keys(p).length) muda(p);
+  }, [leitura, semLeitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
+  const notaValor = notaDoLido(leitura?.medicao, pedido);
+
   // o titulo da pagina: "12ª medição e reajuste · nova, competência novembro de 2026"
   useEffect(() => {
     if (lendo || !nOk || !COMP.test(s.competencia)) { aoTitulo({ titulo: "Nova medição", complemento: null }); return; }
@@ -607,14 +689,17 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
               {erros.periodo && <Mensagem>{erros.periodo}</Mensagem>}
               {avisosPeriodo}
             </div>
-            <Campo rotulo="Valor solicitado" variante="reais" prefixo="R$" erro={erros.valor} aviso={avisoValor ?? undefined}>
+            <Campo rotulo="Valor solicitado" variante="reais" prefixo="R$" erro={erros.valor}
+              aviso={avisoValor && notaValor?.tipo === "aviso" ? <>{notaValor.texto} {avisoValor}</>
+                : avisoValor ?? (notaValor?.tipo === "aviso" ? notaValor.texto : undefined)}
+              ajuda={lendoPlanilha ? "Lendo a planilha…" : notaValor?.tipo === "ajuda" ? notaValor.texto : undefined}>
               <CampoValor id="nm-valor" name="valor" value={s.valor} onChange={v => muda({ valor: v })} />
             </Campo>
           </div>
           {comReajuste && reajSug && (
             // a chave nova (tipo, nº, competencia) monta a secao de novo: a data-base digitada pela metade nao fica
             <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
-              erroDataBase={erros.reajusteDataBase} />
+              erroDataBase={erros.reajusteDataBase} lido={leitura?.reajuste} />
           )}
           <div className="k-form__secao">
             <h3 className="k-form__secao-titulo">Arquivos</h3>

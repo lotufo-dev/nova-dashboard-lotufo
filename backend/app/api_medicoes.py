@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, 
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import (arquivos, assinados_envio, comparacao_planilhas, correio, db, espelhos, feriados, medicao_grupos, medicao_planilhas, medicoes, permissoes,
+from app import (arquivos, assinados_envio, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, medicao_grupos, medicao_planilhas,
+                 medicoes, permissoes,
                  planilha_envio, reajuste, siga, tempo)
 from app.api_auth import conexao
 from app.dinheiro import parse_brl, parse_brl_com_sinal
@@ -525,6 +526,58 @@ def avisos_planilha(contrato_id: ID, numero: int = Query(..., ge=1, le=999),
                                                    periodo_inicio.isoformat(),
                                                    periodo_fim.isoformat() if periodo_fim else None),
                 **medicao_planilhas._saldo(conn, contrato_id, tipo, acumulado, None)}
+
+
+MAX_ARQUIVOS_LEITURA = 2                # a medicao e, se vier separado, o reajuste
+
+
+def _bytes_ate(arquivo: UploadFile, teto: int) -> bytes | None:
+    """O conteudo do upload, ou None se passa do teto (lido em blocos: nao consome o resto)."""
+    partes, total = [], 0
+    while bloco := arquivo.file.read(64 * 1024):
+        total += len(bloco)
+        if total > teto:
+            return None
+        partes.append(bloco)
+    return b"".join(partes)
+
+
+@router.post("/api/contratos/{contrato_id}/planilhas/leitura")
+def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
+                 medicao_valor: str | None = Form(None, max_length=40),
+                 planilha: list[UploadFile] = File(...),
+                 usuario: dict = Depends(exigir("editar_cadastros")),
+                 conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #952: o valor da medicao N e o do reajuste lidos da(s) planilha(s) anexada(s) a abertura, com a celula
+    de origem e a que confirmou, ou o motivo de ficarem vazios (`leitor_planilha`). So' le: nada se grava, e a tela
+    so' preenche o campo que a pessoa nao digitou. `medicao_valor` (o valor ja' digitado ou lancado) so' confere o
+    reajuste de um arquivo so' de reajuste."""
+    _contrato_existe(conn, contrato_id)
+    if len(planilha) > MAX_ARQUIVOS_LEITURA:
+        raise HTTPException(422, f"Envie no máximo {MAX_ARQUIVOS_LEITURA} planilhas")
+    medicao_centavos = None
+    if medicao_valor:
+        try:
+            medicao_centavos = _centavos(medicao_valor)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+    lidos, grandes = [], []
+    for a in planilha:
+        nome = a.filename or "planilha.xlsx"
+        dados = _bytes_ate(a, TETO_PLANILHA)
+        if dados is None:
+            grandes.append(nome)
+        else:
+            lidos.append((nome, dados))
+    r = leitor_planilha.ler_arquivos(lidos, numero, medicao_centavos)
+    for k in ("medicao", "reajuste"):
+        for nome in grandes:
+            aviso = f"{nome}: maior que {TETO_PLANILHA // (1024 * 1024)} MB, não lido"
+            if r[k]["valor_centavos"] is None and r[k]["motivo"] == "nenhuma planilha .xlsx anexada":
+                r[k]["motivo"] = aviso
+            else:
+                r[k]["avisos"].append(aviso)
+    return r
 
 
 @router.post("/api/contratos/{contrato_id}/planilhas", status_code=201)

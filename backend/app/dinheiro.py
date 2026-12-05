@@ -59,6 +59,14 @@ def format_brl(centavos: int) -> str:
     return f"{sinal}R$ {milhares},{dec:02d}"
 
 
+def centavos_da_planilha(valor: float) -> int:
+    """O numero guardado numa celula do Excel como a planilha o mostra com duas casas (issue #952): 15 digitos
+    significativos (o que o Excel guarda) e meio para cima. 3804109,522830004 -> 380410952; 100000,005 -> 10000001.
+    So' para numero finito (quem chama recusa infinito e NaN)."""
+    d = Decimal(format(valor, ".15g")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return int(d * 100)
+
+
 METODOS = ("trunc2", "round2")
 
 
