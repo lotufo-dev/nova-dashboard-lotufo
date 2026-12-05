@@ -14,7 +14,11 @@ export type BaseSugerida = {
   data_base_mes: string; aplica_a: string; ciclo: number | null;
   valor_centavos: number | null; origem: string | null; origem_texto: string | null; aviso?: string | null;
 };
-export type SugestaoReajuste = { competencia: string; bases: BaseSugerida[]; data_base_mes: string | null };
+export type SugestaoReajuste = { competencia: string; bases: BaseSugerida[]; data_base_mes: string | null;
+  /** #951: o contrato tem reajuste e nenhuma data-base no cadastro (a data-base e' digitada) */
+  data_base_digitavel?: boolean;
+  /** #951: sem data-base no cadastro, o pedido e a data-base que a prevista desse nº ja' tem */
+  pedido_da_prevista?: { valor_centavos: number; data_base_mes: string | null } | null };
 export type ValorReajuste = { valor: string; dataBase: string };
 
 function rotuloBase(b: BaseSugerida): string {

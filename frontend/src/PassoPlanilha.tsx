@@ -481,7 +481,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
     inicio: !inicio ? "Informe o início do período." : undefined,
     fim: !fim ? "Informe o fim do período." : undefined,
     valor: !valor ? "Informe o valor solicitado." : undefined,
-    oficio: !oficio ? "Anexe o ofício assinado." : undefined,
+    oficio: !oficio ? "Anexe a carta de ofício assinada." : undefined,
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
   const erro = (k: keyof typeof falta) => (tentou ? falta[k] : undefined);
@@ -539,9 +539,9 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
         <Campo rotulo="Valor solicitado" id={`${id}-valor`} obrigatorio erro={erro("valor")}>
           <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
         </Campo>
-        <CampoRotulo rotulo="Ofício assinado (PDF)" obrigatorio largo erro={erro("oficio")}>
+        <CampoRotulo rotulo="Carta de Ofício assinada (PDF)" obrigatorio largo erro={erro("oficio")}>
           {arquivo(oficio, () => setOficio(null),
-            <Soltar linha texto="Arraste o ofício" aceitar="application/pdf,.pdf" erro={!!erro("oficio")} desligado={ocupado} aoEscolher={a => setOficio(a[0] ?? null)} />)}
+            <Soltar linha texto="Arraste a carta" aceitar="application/pdf,.pdf" erro={!!erro("oficio")} desligado={ocupado} aoEscolher={a => setOficio(a[0] ?? null)} />)}
         </CampoRotulo>
         <CampoRotulo rotulo="Planilha (xlsx ou PDF)" obrigatorio largo erro={erro("planilha")}>
           {arquivo(planilha, () => setPlanilha(null),

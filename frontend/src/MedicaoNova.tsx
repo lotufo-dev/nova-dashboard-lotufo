@@ -95,8 +95,10 @@ function CampoArquivo({ id, rotulo, tipos, aceita, arquivo, aoEscolher, erro, de
 }
 
 /** A competencia MM/AAAA (o valor e' "AAAA-MM"). */
-function CampoCompetenciaKit({ id, valor, aoMudar, erro, desligado, rotulo = "Competência" }: {
+function CampoCompetenciaKit({ id, valor, aoMudar, aoDigitar, erro, desligado, rotulo = "Competência" }: {
   id: string; valor: string; aoMudar: (v: string) => void; erro?: string; desligado?: boolean; rotulo?: string;
+  /** o texto como digitado ("02/202" inclusive), no lugar de `aoMudar` */
+  aoDigitar?: (texto: string) => void;
 }) {
   const [digitado, setTexto] = useState(competenciaParaTela(valor));
   // o valor que mudou por fora (a sugestao, a troca do tipo) vale na mesma pintura; o digitado pela metade fica
@@ -104,25 +106,31 @@ function CampoCompetenciaKit({ id, valor, aoMudar, erro, desligado, rotulo = "Co
   return (
     <Campo rotulo={rotulo} variante="competencia" icone="calendario" erro={erro}>
       <input id={id} name="competencia" inputMode="numeric" placeholder="MM/AAAA…" maxLength={7} autoComplete="off" spellCheck={false} value={texto}
-        disabled={desligado} onChange={ev => { const t = mascaraCompetencia(ev.target.value); setTexto(t); aoMudar(competenciaDaTela(t)); }} />
+        disabled={desligado} onChange={ev => { const t = mascaraCompetencia(ev.target.value); setTexto(t); if (aoDigitar) aoDigitar(t); else aoMudar(competenciaDaTela(t)); }} />
     </Campo>
   );
 }
 
 // ---------------------------------------------------------------------------------------------- reajuste junto
 
-type Reajuste = { valor: string; dataBase: string };
+// incompleta: a data-base digitada pela metade (#951), recusada no Registrar em vez de sumir
+type Reajuste = { valor: string; dataBase: string; incompleta?: boolean };
+/** Centavos com sinal -> o texto do campo ("1.234,56" ou "-1.234,56"). */
+function centavosParaCampo(c: number): string {
+  const t = digitosParaBrl(String(Math.abs(c)));
+  return c < 0 ? `-${t}` : t;
+}
 function sugeridoDaBase(s: SugestaoReajuste, dataBase: string): string {
   const b = s.bases.find(x => x.data_base_mes === dataBase);
-  if (b?.valor_centavos == null) return "";
-  const t = digitosParaBrl(String(Math.abs(b.valor_centavos)));
-  return b.valor_centavos < 0 ? `-${t}` : t;
+  return b?.valor_centavos == null ? "" : centavosParaCampo(b.valor_centavos);
 }
 const rotuloBase = (b: BaseSugerida) => (b.aplica_a ? `${fmtCompetencia(b.data_base_mes)} · ${b.aplica_a}` : fmtCompetencia(b.data_base_mes));
 
-/** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece. Trocar a
+/** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece, fora o
+ *  contrato com reajuste e sem data-base no cadastro (#951, `data_base_digitavel`: a data-base e' digitada). Trocar a
  *  chave volta o campo a' sugestao nova; o digitado para uma competencia nao vai para outra. */
-function useReajuste(contratoId: number, competencia: string, numero: string, ativo: boolean, valor: Reajuste, aoMudar: (r: Reajuste) => void) {
+function useReajuste(contratoId: number, competencia: string, numero: string, ativo: boolean, valor: Reajuste, aoMudar: (r: Reajuste) => void,
+  tipo = "") {
   const [sug, setSug] = useState<SugestaoReajuste | null>(null);
   const atual = useRef({ valor, aoMudar });
   useEffect(() => { atual.current = { valor, aoMudar }; });
@@ -133,29 +141,39 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
     zerar();
     if (!ativo || !COMP.test(competencia)) return () => { vivo = false; };
     const num = /^\d{1,3}$/.test(numero) ? `&numero=${numero}` : "";
+    const doTipo = tipo ? `&tipo=${tipo}` : "";
     const t = setTimeout(() => {
-      api<SugestaoReajuste>(`/api/contratos/${contratoId}/reajuste/sugestao?competencia=${competencia}${num}`)
+      api<SugestaoReajuste>(`/api/contratos/${contratoId}/reajuste/sugestao?competencia=${competencia}${num}${doTipo}`)
         .then(r => {
           if (!vivo) return;
           const s = { ...r, bases: r.bases ?? [] };
           setSug(s);
-          if (s.bases.length === 0) { zerar(); return; }
+          if (s.bases.length === 0) {
+            // #951: sem data-base no cadastro, o pedido que a prevista desse nº ja' tem vem no campo (nada vai sem a
+            // pessoa ver)
+            const p = s.data_base_digitavel ? s.pedido_da_prevista : null;
+            if (p) atual.current.aoMudar({ valor: centavosParaCampo(p.valor_centavos), dataBase: p.data_base_mes ?? "" });
+            else zerar();
+            return;
+          }
           const dataBase = s.data_base_mes ?? s.bases[0].data_base_mes;
           atual.current.aoMudar({ dataBase, valor: sugeridoDaBase(s, dataBase) });
         })
         .catch(() => { if (vivo) { setSug(null); zerar(); } });
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
-  }, [contratoId, competencia, numero, ativo]);
+  }, [contratoId, competencia, numero, ativo, tipo]);
   return sug;
 }
 
-function SecaoReajuste({ sug, valor, aoMudar, numero, desligado }: {
-  sug: SugestaoReajuste; valor: Reajuste; aoMudar: (r: Reajuste) => void; numero: string; desligado?: boolean;
+function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroDataBase }: {
+  sug: SugestaoReajuste; valor: Reajuste; aoMudar: (r: Reajuste) => void; numero: string; desligado?: boolean; erroDataBase?: string;
 }) {
   const base = sug.bases.find(b => b.data_base_mes === valor.dataBase);
+  const prevista = sug.bases.length === 0 && sug.pedido_da_prevista && valor.valor !== ""
+    && valor.valor === centavosParaCampo(sug.pedido_da_prevista.valor_centavos) ? "pedido já registrado na prevista" : null;
   const origem = base?.origem_texto && valor.valor !== "" && valor.valor === sugeridoDaBase(sug, valor.dataBase) ? base.origem_texto : null;
-  const nota = base?.aviso ?? origem;
+  const nota = base?.aviso ?? origem ?? prevista;
   const centavos = valorComSinal(valor.valor);
   return (
     <div className="k-form__secao">
@@ -165,6 +183,10 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado }: {
           ajuda={nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}${nota.endsWith(".") ? "" : "."}` : undefined}>
           <CampoValor id="nm-reajuste" name="reajuste" value={valor.valor} comSinal onChange={v => aoMudar({ ...valor, valor: v })} />
         </Campo>
+        {sug.bases.length === 0 && (
+          <CampoCompetenciaKit id="nm-data-base" rotulo="Data-base" valor={valor.dataBase} desligado={desligado} erro={erroDataBase}
+            aoMudar={d => aoMudar({ ...valor, dataBase: d })} aoDigitar={t => aoMudar({ ...valor, dataBase: competenciaDaTela(t), incompleta: t !== "" && !competenciaDaTela(t) })} />
+        )}
         {sug.bases.length > 1 && (
           <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor sugerido.">
             <select id="nm-data-base" value={valor.dataBase} disabled={desligado}
@@ -296,8 +318,8 @@ function AvisoDaObra({ obra }: { obra: Conferencia["obra"] | undefined }) {
 
 // ------------------------------------------------------------------------------------------------ formulario
 
-type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "oficio" | "planilha" | "envio" | "eData" | "eMeio" | "eQual", string>>;
-const ORDEM: [keyof Erros, string][] = [["numero", "nm-numero"], ["competencia", "nm-competencia"], ["periodo", "nm-inicio"], ["valor", "nm-valor"],
+type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteDataBase" | "oficio" | "planilha" | "envio" | "eData" | "eMeio" | "eQual", string>>;
+const ORDEM: [keyof Erros, string][] = [["numero", "nm-numero"], ["competencia", "nm-competencia"], ["periodo", "nm-inicio"], ["valor", "nm-valor"], ["reajusteDataBase", "nm-data-base"],
   ["oficio", "nm-oficio"], ["planilha", "nm-planilha"], ["envio", "nm-envio-nao"], ["eData", "nm-edata"], ["eMeio", "nm-meio"], ["eQual", "nm-qual"]];
 
 /** A data do cabecalho Date de um .eml, no dia de Cuiaba; sem ela, nula. */
@@ -376,7 +398,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     return () => { vivo = false; clearTimeout(t); };
   }, [contratoId, s.tipo, s.numero, s.competencia, s.inicio, s.fim]);
 
-  const reajSug = useReajuste(contratoId, s.competencia, s.numero, s.tipo === "execucao" && !!sug, s.reajuste, r => muda({ reajuste: r }));
+  // #951 (P01): o reajuste da mesma competencia acompanha a planilha/carta de execucao e a de projeto
+  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }), s.tipo);
+  const comReajuste = !!reajSug && (reajSug.bases.length > 0 || !!reajSug.data_base_digitavel);
   const lendo = !sug || sug.tipo !== s.tipo;
   const confDoNumero = conf && conf.chave === chave ? conf : null;
   const nOk = /^\d{1,3}$/.test(s.numero) && Number(s.numero) >= 1;
@@ -385,7 +409,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
   const acumulado = confDoNumero ? confDoNumero.acumulado_anterior_centavos : doSugerido ? sug!.acumulado_anterior_centavos : null;
   const saldo = confDoNumero ? confDoNumero.saldo_centavos : doSugerido ? sug!.saldo_centavos : null;
   const pedido = centavosDoTexto(s.valor);
-  const reajuste = s.tipo === "execucao" && reajSug && reajSug.bases.length ? valorComSinal(s.reajuste.valor) : null;
+  const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
   const comEnvio = envioNaObra && s.envio === "sim";
 
   // o titulo da pagina: "12ª medição e reajuste · nova, competência novembro de 2026"
@@ -434,7 +458,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
     if (!pedido) e.valor = "Informe o valor solicitado.";
-    if (!s.oficio) e.oficio = "Anexe o ofício assinado.";
+    if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
+    if (!s.oficio) e.oficio = "Anexe a carta de ofício assinada.";
     if (!s.planilha) e.planilha = "Anexe a planilha.";
     if (envioNaObra) {
       if (!s.envio) e.envio = "Informe se a planilha já foi enviada ao órgão.";
@@ -586,14 +611,16 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
               <CampoValor id="nm-valor" name="valor" value={s.valor} onChange={v => muda({ valor: v })} />
             </Campo>
           </div>
-          {s.tipo === "execucao" && reajSug && reajSug.bases.length > 0 && (
-            <SecaoReajuste sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl} />
+          {comReajuste && reajSug && (
+            // a chave nova (tipo, nº, competencia) monta a secao de novo: a data-base digitada pela metade nao fica
+            <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
+              erroDataBase={erros.reajusteDataBase} />
           )}
           <div className="k-form__secao">
             <h3 className="k-form__secao-titulo">Arquivos</h3>
             <p className="k-form__secao-apoio">Os dois são obrigatórios</p>
             <div className="k-form__grade k-form__grade--2">
-              <CampoArquivo id="nm-oficio" rotulo="Ofício assinado (PDF)" tipos="PDF, até 20 MB" aceita="application/pdf,.pdf" arquivo={s.oficio}
+              <CampoArquivo id="nm-oficio" rotulo="Carta de Ofício assinada (PDF)" tipos="PDF, até 20 MB" aceita="application/pdf,.pdf" arquivo={s.oficio}
                 aoEscolher={f => muda({ oficio: f })} erro={erros.oficio} desligado={desl} />
               <CampoArquivo id="nm-planilha" rotulo="Planilha (.xlsx ou PDF)" tipos=".xlsx ou PDF, até 20 MB" aceita=".xlsx,.pdf,application/pdf" arquivo={s.planilha}
                 aoEscolher={f => muda({ planilha: f })} erro={erros.planilha} desligado={desl} />

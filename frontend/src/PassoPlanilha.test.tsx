@@ -219,7 +219,7 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: "curto" } });
     fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
     expect(await within(form).findByText("Escreva o motivo da revisão, com 10 caracteres ou mais.")).toBeTruthy();
-    expect(within(form).getByText("Anexe o ofício assinado.")).toBeTruthy();
+    expect(within(form).getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
     expect(apiForm).not.toHaveBeenCalled();
     fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
     const [entradaOficio, entradaPlanilha] = form.querySelectorAll<HTMLInputElement>("input[type=file]");

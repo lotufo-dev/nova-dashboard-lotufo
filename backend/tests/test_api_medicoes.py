@@ -2492,7 +2492,7 @@ def test_sugestao_do_reajuste_pela_rota(client_admin):
     _datas_base(cid, ("2024-06", ""))
     r = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params={"competencia": "2026-07"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"competencia": "2026-07", "data_base_mes": "2024-06", "bases": [
+    assert r.json() == {"competencia": "2026-07", "data_base_mes": "2024-06", "data_base_digitavel": False, "bases": [
         {"data_base_mes": "2024-06", "aplica_a": "", "ciclo": 2026, "valor_centavos": 4_321_09, "origem": "manual",
          "origem_texto": "previsto", "aviso": None, "tem_previsao": True, "ciclos_em_conflito": [],
          "ja_pedido_em": []}]}
@@ -2567,6 +2567,32 @@ def test_planilha_com_reajuste_pela_rota(client_admin):
     d = client_admin.get(f"/api/medicoes/{r.json()['reajuste_medicao_id']}").json()
     assert (d["tipo"], d["numero"], d["estado"], d["valor_protocolado_centavos"], d["data_base_mes"], d["ciclo"]) == (
         "reajuste", 1, "prevista", 4_321_09, "2024-04", 2026)
+
+
+def test_planilha_de_projeto_com_reajuste_pela_rota(client_admin):
+    """Issue #951 (P01): a Nova medicao de projeto grava o reajuste e a data-base; sem data-base no cadastro, a
+    sugestao diz que ela e' digitada, e a digitada vale."""
+    cid = _contrato(client_admin)
+    q = {"competencia": "2026-11", "numero": 4}
+    s = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params=q).json()
+    assert (s["bases"], s["data_base_digitavel"]) == ([], True)
+    r = _nova_planilha(client_admin, cid, numero=4, competencia="2026-11", inicio="2026-11-01", fim="2026-11-30",
+                       tipo="projeto", reajuste_valor="321,47", reajuste_data_base="2025-02")
+    assert r.status_code == 201, r.text
+    assert client_admin.get(f"/api/medicoes/{r.json()['medicao_id']}").json()["tipo"] == "projeto"
+    d = client_admin.get(f"/api/medicoes/{r.json()['reajuste_medicao_id']}").json()
+    assert (d["tipo"], d["numero"], d["valor_protocolado_centavos"], d["data_base_mes"], d["ciclo"]) == (
+        "reajuste", 4, 321_47, "2025-02", 2026)
+    # a prevista desse nº ainda recebe o reajuste, e a sugestao mostra o pedido que ela ja' tem; congelado no envio
+    # da planilha/carta, nada se digita
+    s = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params={**q, "tipo": "projeto"}).json()
+    assert (s["bases"], s["data_base_digitavel"], s["pedido_da_prevista"]) == (
+        [], True, {"valor_centavos": 321_47, "data_base_mes": "2025-02"})
+    r = client_admin.post(f"/api/medicoes/{r.json()['medicao_id']}/planilhas/envio-externo",
+                          data={"enviado_em": "2026-12-03", "meio": "SIGA"})
+    assert r.status_code in (200, 201), r.text
+    s = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params={**q, "tipo": "projeto"}).json()
+    assert (s["bases"], s["data_base_digitavel"]) == ([], False)
 
 
 # --- issue #286: a capa do SMO lida no registro do boletim, para a conferencia contra o cadastro ------------------

@@ -65,10 +65,10 @@ describe("Nova planilha/carta", () => {
     await screen.findByLabelText("Nº da medição");
     fireEvent.change(screen.getByLabelText("Valor pedido"), { target: { value: "12.345,67" } });
     fireEvent.click(screen.getByRole("button", { name: "Registrar planilha/carta" }));
-    expect(await screen.findByText("Anexe o ofício assinado.")).toBeTruthy();
+    expect(await screen.findByText("Anexe a carta de ofício assinada.")).toBeTruthy();
     expect(screen.getByText("Anexe a planilha.")).toBeTruthy();
     expect(apiForm).not.toHaveBeenCalled();
-    anexar("Ofício assinado (PDF)", pdf("oficio.pdf"));
+    anexar("Carta de Ofício assinada (PDF)", pdf("oficio.pdf"));
     anexar("Planilha (.xlsx ou PDF)", new File(["PK"], "planilha.xlsx"));
     // #925: o nº no órgão fica sob demanda
     fireEvent.click(screen.getByRole("button", { name: "Outro número no órgão" }));
@@ -105,7 +105,7 @@ describe("Nova planilha/carta", () => {
     expect(api).toHaveBeenCalledWith("/api/contratos/9/reajuste/sugestao?competencia=2026-08&numero=4");
     expect(screen.queryByLabelText("Data-base")).toBeNull();      // uma base so': nada a escolher
     fireEvent.change(screen.getByLabelText("Valor pedido"), { target: { value: "12.345,67" } });
-    anexar("Ofício assinado (PDF)", pdf("oficio.pdf"));
+    anexar("Carta de Ofício assinada (PDF)", pdf("oficio.pdf"));
     anexar("Planilha (.xlsx ou PDF)", new File(["PK"], "planilha.xlsx"));
     fireEvent.click(screen.getByRole("button", { name: "Registrar planilha/carta" }));
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
@@ -121,7 +121,7 @@ describe("Nova planilha/carta", () => {
     await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("-10,01"));
     expect(screen.getByText("apostilado no termo 002/2026")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Valor pedido"), { target: { value: "12.345,67" } });
-    anexar("Ofício assinado (PDF)", pdf("oficio.pdf"));
+    anexar("Carta de Ofício assinada (PDF)", pdf("oficio.pdf"));
     anexar("Planilha (.xlsx ou PDF)", new File(["PK"], "planilha.xlsx"));
     fireEvent.click(screen.getByRole("button", { name: "Registrar planilha/carta" }));
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
@@ -207,7 +207,7 @@ describe("Nova planilha/carta", () => {
     fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "092026" } });
     await waitFor(() => expect(screen.queryByLabelText("Reajuste")).toBeNull());
     fireEvent.change(screen.getByLabelText("Valor pedido"), { target: { value: "1,00" } });
-    anexar("Ofício assinado (PDF)", pdf("oficio.pdf"));
+    anexar("Carta de Ofício assinada (PDF)", pdf("oficio.pdf"));
     anexar("Planilha (.xlsx ou PDF)", new File(["PK"], "planilha.xlsx"));
     fireEvent.click(screen.getByRole("button", { name: "Registrar planilha/carta" }));
     await waitFor(() => expect(apiForm).toHaveBeenCalled());
@@ -254,7 +254,7 @@ describe("Nova planilha/carta", () => {
     expect(screen.getByText("Acumulado anterior").closest("dl")!.textContent).toContain("R$\u00a035.693,13");
     // registrar vai com o tipo do campo
     fireEvent.change(screen.getByLabelText("Valor pedido"), { target: { value: "1,01" } });
-    anexar("Ofício assinado (PDF)", pdf("oficio.pdf"));
+    anexar("Carta de Ofício assinada (PDF)", pdf("oficio.pdf"));
     anexar("Planilha (.xlsx ou PDF)", new File(["PK"], "planilha.xlsx"));
     fireEvent.click(screen.getByRole("button", { name: "Registrar planilha/carta" }));
     await waitFor(() => expect(apiForm).toHaveBeenCalled());

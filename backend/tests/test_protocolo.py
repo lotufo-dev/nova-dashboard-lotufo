@@ -217,7 +217,7 @@ def test_peca_exigida_no_oficio_nao_e_pendencia_na_etapa_da_medicao(cenario):
     # a tela recebe a marca efetiva; o anexo da peca marcada e' recusado (gate Sol, PR #473)
     assert {x["tipo"]: x["no_oficio"] for x in protocolo.listar(c, ids["sinfra"])["pecas"]} == \
         {"boletim": True, "planilha": False}
-    with pytest.raises(ValueError, match="^Esta peça vai no ofício assinado$"):
+    with pytest.raises(ValueError, match="^Esta peça vai na carta de ofício assinada$"):
         protocolo.adicionar_peca(c, ids["uid"], pid, "boletim", "boletim.pdf", _pdf("BOLETIM 23"), "pdf")
     assert protocolo.detalhe(c, pid)["pecas"] == []
     # a lista do contrato (vazia aqui) substitui a marca do orgao: o boletim volta a cobrar

@@ -597,7 +597,7 @@ def test_peca_no_oficio_nao_aceita_anexo_e_a_sem_marca_continua_anexavel(api):
     _reaplicar(pecas=PECAS_NO_OFICIO)
     mid = _planilha(cl, cid)
     r = _peca(cl, mid, "boletim")
-    assert r.status_code == 422 and r.json()["detail"] == "Esta peça vai no ofício assinado"
+    assert r.status_code == 422 and r.json()["detail"] == "Esta peça vai na carta de ofício assinada"
     assert _linha("SELECT COUNT(*) AS n FROM medicao_planilha_pecas WHERE medicao_id=?", mid) == {"n": 0}
     assert _peca(cl, mid, "fotos").status_code == 200
 
@@ -651,7 +651,7 @@ def test_excecao_do_contrato_substitui_as_pecas_no_oficio_do_orgao(api):
     # so' o que o contrato diz vai no oficio: a memoria exigida volta a cobrar, como no orgao sem a marca
     assert _no_oficio(cl, mid) == {"boletim": False, "fotos": True}
     assert _pendencias(cl, mid)[1] == ["Falta a peça que o órgão exige: Memória de cálculo da medição"]
-    assert _peca(cl, mid, "fotos").json()["detail"] == "Esta peça vai no ofício assinado"
+    assert _peca(cl, mid, "fotos").json()["detail"] == "Esta peça vai na carta de ofício assinada"
     assert _peca(cl, mid, "boletim").status_code == 200
     # lista vazia desliga todas
     _reaplicar(pecas=PECAS_NO_OFICIO, pecas_no_oficio=[])

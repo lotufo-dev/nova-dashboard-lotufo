@@ -57,6 +57,7 @@ export type Medicao = {
   valor_atestado_centavos: number | null; valor_atestado_origem: string | null;
   atestado_em: string | null; nf_emitida_em: string | null; recebida_em: string | null;
   nota_emitida_em?: string | null;
+  data_base_mes?: string | null;      // a da medicao de reajuste (#276)
   espelho_em?: string | null; espelho_origem?: string | null;
   congelada: number; protocolos: Protocolo[]; notas?: Nota[];
   notas_excluidas_rm?: NotaExcluidaRm[];
