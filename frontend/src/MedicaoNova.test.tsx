@@ -565,3 +565,25 @@ describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão
     expect(valor()).toBe("5.000,00");
   });
 });
+
+describe("Leitura da planilha que falha (#952)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  it("a falha da leitura tira o valor lido antes e diz que não leu", async () => {
+    responder();
+    let falhar = false;
+    apiForm.mockImplementation(async () => {
+      if (falhar) throw new Error("rede");
+      return { medicao: { valor_centavos: 10000000, arquivo: "a.xlsx", origem: "Resumo!E10", confirmou: "Contr.Financ.!H6", motivo: null, avisos: [] },
+        reajuste: { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "sem aba de reajuste", avisos: [] } };
+    });
+    await abrir();
+    await formularioPronto();
+    const xlsx = (n: string) => new File(["PK"], n, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v1.xlsx")] } });
+    await waitFor(() => expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("100.000,00"));
+    falhar = true;
+    fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
+    await waitFor(() => expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe(""));
+    expect(screen.getByText("Planilha não lida: a leitura falhou no servidor.")).toBeTruthy();
+  });
+});

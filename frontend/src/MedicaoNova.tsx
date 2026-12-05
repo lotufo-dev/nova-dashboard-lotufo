@@ -139,7 +139,11 @@ function useLeitura(contratoId: number, planilha: File | null, numero: string, m
       fd.append("planilha", planilha);
       apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
         .then(r => { if (vivo) setLeitura({ ...r, chave }); })
-        .catch(() => { if (vivo) setLeitura(null); })            // sem a leitura, a pessoa digita
+        .catch(() => {                                         // sem a leitura, a pessoa digita
+          if (!vivo) return;
+          const falha: Lido = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "a leitura falhou no servidor", avisos: [] };
+          setLeitura({ chave, medicao: falha, reajuste: falha });
+        })
         .finally(() => { if (vivo) setLendo(false); });
     }, 300);
     return () => { vivo = false; clearTimeout(t); };
