@@ -493,7 +493,7 @@ def sugestao_reajuste(contrato_id: ID, competencia: str = Query(..., pattern=COM
         try:
             r = medicao_planilhas.reajuste_do_numero(conn, contrato_id, numero, competencia)
         except ValueError:
-            return {**s, "bases": [], "data_base_mes": None}
+            return {**s, "bases": [], "data_base_mes": None, "data_base_digitavel": False}
         if r is not None and any(b["data_base_mes"] == r["data_base_mes"] for b in s["bases"]):
             s["data_base_mes"] = r["data_base_mes"]
         return s

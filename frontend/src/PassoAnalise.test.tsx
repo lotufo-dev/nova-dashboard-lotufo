@@ -97,7 +97,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     expect((within(revisao).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("12.345,67");
     fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
     expect(within(revisao).getByText("Informe o motivo da revisão.")).toBeTruthy();
-    expect(within(revisao).getByText("Anexe o ofício assinado.")).toBeTruthy();
+    expect(within(revisao).getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
     fireEvent.click(within(revisao).getByRole("button", { name: "Voltar ao boletim" }));
     expect(screen.getByRole("region", { name: "Boletim" })).toBeTruthy();
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga"));

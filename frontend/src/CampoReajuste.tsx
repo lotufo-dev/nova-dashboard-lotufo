@@ -14,7 +14,7 @@ export type BaseSugerida = {
   data_base_mes: string; aplica_a: string; ciclo: number | null;
   valor_centavos: number | null; origem: string | null; origem_texto: string | null; aviso?: string | null;
 };
-export type SugestaoReajuste = { competencia: string; bases: BaseSugerida[]; data_base_mes: string | null };
+export type SugestaoReajuste = { competencia: string; bases: BaseSugerida[]; data_base_mes: string | null; data_base_digitavel?: boolean };
 export type ValorReajuste = { valor: string; dataBase: string };
 
 function rotuloBase(b: BaseSugerida): string {

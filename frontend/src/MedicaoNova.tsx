@@ -120,7 +120,8 @@ function sugeridoDaBase(s: SugestaoReajuste, dataBase: string): string {
 }
 const rotuloBase = (b: BaseSugerida) => (b.aplica_a ? `${fmtCompetencia(b.data_base_mes)} · ${b.aplica_a}` : fmtCompetencia(b.data_base_mes));
 
-/** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece. Trocar a
+/** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece, fora o
+ *  contrato com reajuste e sem data-base no cadastro (#951, `data_base_digitavel`: a data-base e' digitada). Trocar a
  *  chave volta o campo a' sugestao nova; o digitado para uma competencia nao vai para outra. */
 function useReajuste(contratoId: number, competencia: string, numero: string, ativo: boolean, valor: Reajuste, aoMudar: (r: Reajuste) => void) {
   const [sug, setSug] = useState<SugestaoReajuste | null>(null);
@@ -165,6 +166,10 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado }: {
           ajuda={nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}${nota.endsWith(".") ? "" : "."}` : undefined}>
           <CampoValor id="nm-reajuste" name="reajuste" value={valor.valor} comSinal onChange={v => aoMudar({ ...valor, valor: v })} />
         </Campo>
+        {sug.bases.length === 0 && (
+          <CampoCompetenciaKit id="nm-data-base" rotulo="Data-base" valor={valor.dataBase} desligado={desligado}
+            aoMudar={d => aoMudar({ ...valor, dataBase: d })} />
+        )}
         {sug.bases.length > 1 && (
           <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor sugerido.">
             <select id="nm-data-base" value={valor.dataBase} disabled={desligado}
@@ -376,7 +381,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     return () => { vivo = false; clearTimeout(t); };
   }, [contratoId, s.tipo, s.numero, s.competencia, s.inicio, s.fim]);
 
-  const reajSug = useReajuste(contratoId, s.competencia, s.numero, s.tipo === "execucao" && !!sug, s.reajuste, r => muda({ reajuste: r }));
+  // #951 (P01): o reajuste da mesma competencia acompanha a planilha/carta de execucao e a de projeto
+  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }));
+  const comReajuste = !!reajSug && (reajSug.bases.length > 0 || !!reajSug.data_base_digitavel);
   const lendo = !sug || sug.tipo !== s.tipo;
   const confDoNumero = conf && conf.chave === chave ? conf : null;
   const nOk = /^\d{1,3}$/.test(s.numero) && Number(s.numero) >= 1;
@@ -385,7 +392,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
   const acumulado = confDoNumero ? confDoNumero.acumulado_anterior_centavos : doSugerido ? sug!.acumulado_anterior_centavos : null;
   const saldo = confDoNumero ? confDoNumero.saldo_centavos : doSugerido ? sug!.saldo_centavos : null;
   const pedido = centavosDoTexto(s.valor);
-  const reajuste = s.tipo === "execucao" && reajSug && reajSug.bases.length ? valorComSinal(s.reajuste.valor) : null;
+  const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
   const comEnvio = envioNaObra && s.envio === "sim";
 
   // o titulo da pagina: "12ª medição e reajuste · nova, competência novembro de 2026"
@@ -434,7 +441,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
     if (!pedido) e.valor = "Informe o valor solicitado.";
-    if (!s.oficio) e.oficio = "Anexe o ofício assinado.";
+    if (!s.oficio) e.oficio = "Anexe a carta de ofício assinada.";
     if (!s.planilha) e.planilha = "Anexe a planilha.";
     if (envioNaObra) {
       if (!s.envio) e.envio = "Informe se a planilha já foi enviada ao órgão.";
@@ -586,14 +593,14 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
               <CampoValor id="nm-valor" name="valor" value={s.valor} onChange={v => muda({ valor: v })} />
             </Campo>
           </div>
-          {s.tipo === "execucao" && reajSug && reajSug.bases.length > 0 && (
+          {comReajuste && reajSug && (
             <SecaoReajuste sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl} />
           )}
           <div className="k-form__secao">
             <h3 className="k-form__secao-titulo">Arquivos</h3>
             <p className="k-form__secao-apoio">Os dois são obrigatórios</p>
             <div className="k-form__grade k-form__grade--2">
-              <CampoArquivo id="nm-oficio" rotulo="Ofício assinado (PDF)" tipos="PDF, até 20 MB" aceita="application/pdf,.pdf" arquivo={s.oficio}
+              <CampoArquivo id="nm-oficio" rotulo="Carta de Ofício assinada (PDF)" tipos="PDF, até 20 MB" aceita="application/pdf,.pdf" arquivo={s.oficio}
                 aoEscolher={f => muda({ oficio: f })} erro={erros.oficio} desligado={desl} />
               <CampoArquivo id="nm-planilha" rotulo="Planilha (.xlsx ou PDF)" tipos=".xlsx ou PDF, até 20 MB" aceita=".xlsx,.pdf,application/pdf" arquivo={s.planilha}
                 aoEscolher={f => muda({ planilha: f })} erro={erros.planilha} desligado={desl} />

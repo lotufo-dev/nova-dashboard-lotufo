@@ -29,7 +29,7 @@ import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import type { PainelSiga, ProcessoSiga } from "./siga";
 import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
-import { fmtData, fmtDataPura, fmtMesExtenso } from "./tempo";
+import { fmtCompetencia, fmtData, fmtDataPura, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -149,6 +149,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const execucao = !m || m.tipo === "projeto" ? null : m.tipo === "execucao" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "execucao" && valida(x)) ?? null;
   const reajuste = !m || m.tipo === "projeto" ? null : m.tipo === "reajuste" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "reajuste" && valida(x)) ?? null;
   const doPar = !!execucao && !!reajuste && valida(execucao) && valida(reajuste);
+  // #951 (P01): o projeto nao forma o par da pagina, mas o reajuste que nasceu com ele aparece no Resumo
+  const reajusteDoProjeto = m?.tipo === "projeto"
+    ? medicoes?.find(x => x.numero === m.numero && x.tipo === "reajuste" && x.competencia === m.competencia && valida(x)) ?? null : null;
   const grupo = doPar ? [execucao, reajuste] : m ? [m] : [];
   const envios = useEnvios(grupo.map(x => x.id));
   // A linha da fila: primeiro a desta medicao; sem ela, a da outra metade (no par cuja medicao ja' saiu da fila, a
@@ -774,6 +777,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
                 <Link className="k-link" para={{ tela: "siga" }} busca={{ processo: String(proc.id) }}>{proc.numero ?? proc.codigo ?? `Processo ${proc.id}`}</Link><br />
                 <span className="k-texto k-texto--pequeno k-texto-fraco">{proc.setor}{proc.encerrado ? " · encerrado" : proc.dias_uteis !== null ? ` · no setor atual há ${diasUteis(proc.dias_uteis)}` : ""}</span>
               </> : numeroSiga ?? <span className="k-vazio-valor">—</span>}
+            </dd></div>
+          )}
+          {reajusteDoProjeto && (
+            <div className="k-pares__par"><dt className="k-pares__rotulo">Reajuste</dt><dd className="k-pares__valor">
+              <Link className="k-link" para={{ tela: "medicao", obra: contratoId, id: reajusteDoProjeto.id }}>
+                {reajusteDoProjeto.valor_protocolado_centavos !== null ? brl(reajusteDoProjeto.valor_protocolado_centavos) : `${reajusteDoProjeto.numero}ª de reajuste`}
+              </Link>
+              {reajusteDoProjeto.data_base_mes ? ` · data-base ${fmtCompetencia(reajusteDoProjeto.data_base_mes)}` : ""}
             </dd></div>
           )}
           {m.final === 1 && <div className="k-pares__par"><dt className="k-pares__rotulo">Medição final</dt><dd className="k-pares__valor"><Selo tom="info" pequeno>Medição final</Selo></dd></div>}

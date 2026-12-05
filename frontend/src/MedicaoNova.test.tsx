@@ -115,15 +115,15 @@ describe("Nova medição no kit (#925)", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     expect(screen.getByText("Informe o valor solicitado.")).toBeTruthy();
-    expect(screen.getByText("Anexe o ofício assinado.")).toBeTruthy();
+    expect(screen.getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
     expect(screen.getByText("Anexe a planilha.")).toBeTruthy();
     expect(document.activeElement?.id).toBe("nm-valor");
     fireEvent.change(document.getElementById("nm-oficio")!, { target: { files: [pdf("oficio.pdf")] } });
     expect(screen.getByText("oficio.pdf")).toBeTruthy();
-    expect(screen.queryByText("Anexe o ofício assinado.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Remover: Ofício assinado (PDF)" }));
+    expect(screen.queryByText("Anexe a carta de ofício assinada.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remover: Carta de Ofício assinada (PDF)" }));
     expect(screen.queryByText("oficio.pdf")).toBeNull();
-    expect(screen.getByText("Anexe o ofício assinado.")).toBeTruthy();
+    expect(screen.getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
   });
 
   it("“Sim”: data obrigatória e não futura, meio com “Qual?”, o link do SIGA escolhe o meio, e a linha do efeito", async () => {
@@ -252,6 +252,34 @@ describe("Nova medição no kit (#925)", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     expect([enviado().get("reajuste_valor"), enviado().get("reajuste_data_base")]).toEqual(["23.456,78", "2025-03"]);
+  });
+
+  it("reajuste no Tipo Projeto (#951): o campo aparece e, sem data-base no cadastro, a data-base é digitada", async () => {
+    responder({ sug: { ...SUG, tipo: "projeto" }, reajuste: { competencia: "2026-11", data_base_mes: null, bases: [], data_base_digitavel: true } });
+    await abrir();
+    await formularioPronto();
+    expect((screen.getByLabelText("Tipo") as HTMLSelectElement).value).toBe("projeto");
+    expect(await screen.findByRole("heading", { name: "Reajuste da mesma competência" })).toBeTruthy();
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Reajuste"), { target: { value: "321,47" } });
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "02/2025" } });
+    await waitFor(() => expect(texto(screen.getByRole("heading", { level: 1 }))).toMatch(/^13ª medição de Projeto e reajuste ?· nova/));
+    expect(texto(document.querySelector(".nm-efeito"))).toBe("Registra também a 13ª medição de reajuste, de R$ 321,47.");
+    preencher();
+    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
+    await registrar();
+    expect([enviado().get("tipo"), enviado().get("reajuste_valor"), enviado().get("reajuste_data_base")]).toEqual(["projeto", "321,47", "2025-02"]);
+  });
+
+  it("sem reajuste no contrato, nem a execução nem o projeto mostram o campo", async () => {
+    for (const tipo of ["execucao", "projeto"]) {
+      responder({ sug: { ...SUG, tipo } });
+      await abrir();
+      await formularioPronto();
+      await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("/reajuste/sugestao"))).toBe(true));
+      expect(screen.queryByRole("heading", { name: "Reajuste da mesma competência" })).toBeNull();
+      cleanup(); api.mockReset();
+    }
   });
 
   it("os avisos do servidor: obra suspensa, prevista em outra competência, nº que já existe e o período", async () => {

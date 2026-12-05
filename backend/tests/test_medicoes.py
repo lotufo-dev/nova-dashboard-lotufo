@@ -1183,12 +1183,66 @@ def test_prevista_de_reajuste_com_pedido_do_espelho_recusa_em_minuscula(conn, co
                                                                      reajuste_centavos=1), ANEXOS)
 
 
-def test_reajuste_so_acompanha_a_planilha_de_execucao(conn, contrato_id):
+def test_reajuste_acompanha_a_planilha_de_projeto_e_congela_no_envio(conn, contrato_id):
+    """Issue #951 (P01): a planilha/carta de projeto tambem faz nascer a medicao de reajuste de mesmo nº e
+    competencia, com o pedido (centavo impar), a data-base e o ciclo; o envio dela congela o pedido do reajuste."""
     from app import medicao_planilhas
     _base(conn, contrato_id)
-    with pytest.raises(ValueError, match="só a planilha/carta de execução"):
-        medicao_planilhas.registrar(conn, 1, contrato_id, {**_planilha(1, "2026-07", "2026-07-01", "2026-07-31", 1),
-                                                           "tipo": "projeto", "reajuste_centavos": 1}, ANEXOS)
+    r = medicao_planilhas.registrar(conn, 1, contrato_id, {**_planilha(4, "2026-11", "2026-11-01", "2026-11-30",
+                                                                       250_00, reajuste_centavos=3_210_47),
+                                                           "tipo": "projeto"}, ANEXOS)
+    assert medicoes.detalhe(conn, r["medicao_id"])["tipo"] == "projeto"
+    rid = r["reajuste_medicao_id"]
+    m = medicoes.detalhe(conn, rid)
+    assert (m["tipo"], m["numero"], m["competencia"], m["estado"], m["valor_protocolado_centavos"],
+            m["data_base_mes"], m["ciclo"]) == ("reajuste", 4, "2026-11", "prevista", 3_210_47, "2024-06", 2026)
+    medicao_planilhas.registrar_envio_externo(conn, 1, r["medicao_id"], {"enviado_em": "2026-12-03", "meio": "SIGA"})
+    with pytest.raises(ValueError, match="congelou no envio da planilha/carta"):
+        medicoes.definir_valor(conn, 1, rid, "protocolado", 1, "manual")
+
+
+def test_data_base_digitada_no_contrato_sem_data_base_no_cadastro(conn, contrato_id):
+    """Issue #951 (P01): contrato com reajuste e sem data-base no cadastro aceita a data-base digitada, com o ciclo do
+    aniversario dela; sem a digitada, o reajuste nasce sem data-base, como antes. Data-base depois da competencia ou
+    antes do 1o aniversario e' recusada sem gravar nada."""
+    from app import medicao_planilhas, reajuste
+    s = reajuste.sugestao_da_medicao(conn, contrato_id, "2026-11")
+    assert (s["bases"], s["data_base_digitavel"]) == ([], True)
+    projeto = {"tipo": "projeto"}
+    for base, erro in (("2026-12", "^Data-base 12/2026 é posterior à competência 11/2026$"),
+                       ("2026-03", "^Competência 11/2026 é anterior ao primeiro reajuste da data-base 03/2026$")):
+        with pytest.raises(ValueError, match=erro):
+            medicao_planilhas.registrar(conn, 1, contrato_id, {
+                **_planilha(4, "2026-11", "2026-11-01", "2026-11-30", 1_00, reajuste_centavos=3_01,
+                            reajuste_data_base=base), **projeto}, ANEXOS)
+    assert conn.execute("SELECT COUNT(*) FROM medicoes").fetchone()[0] == 0
+    r = medicao_planilhas.registrar(conn, 1, contrato_id, {
+        **_planilha(4, "2026-11", "2026-11-01", "2026-11-30", 1_00, reajuste_centavos=3_01,
+                    reajuste_data_base="2025-02"), **projeto}, ANEXOS)
+    m = medicoes.detalhe(conn, r["reajuste_medicao_id"])
+    assert (m["valor_protocolado_centavos"], m["data_base_mes"], m["ciclo"]) == (3_01, "2025-02", 2026)
+    r = medicao_planilhas.registrar(conn, 1, contrato_id, {
+        **_planilha(5, "2026-12", "2026-12-01", "2026-12-31", 1_00, reajuste_centavos=5_01), **projeto}, ANEXOS)
+    m = medicoes.detalhe(conn, r["reajuste_medicao_id"])
+    assert (m["valor_protocolado_centavos"], m["data_base_mes"], m["ciclo"]) == (5_01, None, None)
+
+
+def test_data_base_digitada_recusa_o_reajuste_ja_pedido_e_o_contrato_sem_reajuste(conn, contrato_id):
+    """Issue #951: a data-base digitada nao deixa o reajuste da competencia contar duas vezes; com a data-base do
+    cadastro, nada se digita; no contrato marcado sem reajuste, a data-base digitada e' recusada."""
+    from app import reajuste
+    medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 3, "tipo": "reajuste", "competencia": "2026-11",
+                             "valor_centavos": 7_00})
+    with pytest.raises(ValueError, match="^O reajuste de 11/2026 já está na medição 3 de reajuste"):
+        reajuste.base_e_ciclo_da_medicao(conn, contrato_id, "2026-11", "2025-02", 4)
+    _base(conn, contrato_id)
+    assert reajuste.sugestao_da_medicao(conn, contrato_id, "2026-11")["data_base_digitavel"] is False
+    conn.execute("DELETE FROM contrato_datas_base WHERE contrato_id=?", (contrato_id,))
+    conn.execute("UPDATE contratos SET sem_reajuste=1 WHERE id=?", (contrato_id,))
+    conn.commit()
+    assert reajuste.sugestao_da_medicao(conn, contrato_id, "2026-11")["data_base_digitavel"] is False
+    with pytest.raises(ValueError, match="^Este contrato não tem reajuste no cadastro$"):
+        reajuste.base_e_ciclo_da_medicao(conn, contrato_id, "2026-11", "2025-02", 4)
 
 
 def test_execucao_e_projeto_continuam_recusando_valor_negativo(conn, contrato_id):

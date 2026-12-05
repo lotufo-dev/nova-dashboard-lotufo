@@ -871,10 +871,12 @@ def sugestao_da_medicao(conn, contrato_id: int, competencia: str, numero: int | 
     deflacionario) vira sugestao com o sinal (issue #589, migracao 078): a medicao de reajuste guarda pedido negativo.
 
     `data_base_mes` e' a base ja' escolhida: a unica do contrato ou, com duas, a unica que tem previsao na
-    competencia; senao nula (a pessoa escolhe). Contrato sem reajuste ou sem data-base: nenhuma base."""
+    competencia; senao nula (a pessoa escolhe). Contrato sem reajuste ou sem data-base: nenhuma base.
+    `data_base_digitavel` (issue #951, P01): o contrato tem reajuste mas nenhuma data-base no cadastro; a pessoa
+    digita a data-base (`base_e_ciclo_da_medicao`)."""
     c = conn.execute("SELECT sem_reajuste FROM contratos WHERE id=?", (contrato_id,)).fetchone()
     if c is None or c["sem_reajuste"]:
-        return {"competencia": competencia, "bases": [], "data_base_mes": None}
+        return {"competencia": competencia, "bases": [], "data_base_mes": None, "data_base_digitavel": False}
     termos = {r["id"]: r["numero"] for r in conn.execute(
         "SELECT id, numero FROM instrumentos WHERE contrato_id=? AND tipo='apostilamento_reajuste'", (contrato_id,))}
     vigentes = [p for p in previsoes_vigentes(conn, contrato_id) if p["competencia"] == competencia]
@@ -927,7 +929,7 @@ def sugestao_da_medicao(conn, contrato_id: int, competencia: str, numero: int | 
     com_previsao = [x for x in bases if x["tem_previsao"]]
     escolhida = bases[0] if len(bases) == 1 else com_previsao[0] if len(com_previsao) == 1 else None
     return {"competencia": competencia, "bases": bases,
-            "data_base_mes": escolhida["data_base_mes"] if escolhida else None}
+            "data_base_mes": escolhida["data_base_mes"] if escolhida else None, "data_base_digitavel": not linhas}
 
 
 def _ja_esta_em(competencia: str, numero: int) -> str:
@@ -941,12 +943,27 @@ def base_e_ciclo_da_medicao(conn, contrato_id: int, competencia: str, escolhida:
     (`ESCOLHA_A_DATA_BASE`). Contrato sem data-base (ou sem reajuste): nada a gravar. O ciclo segue a base, pela
     mesma leitura da sugestao; ciclo em aberto (previsoes da mesma forca em dois ciclos) e' recusado. Outra medicao
     de reajuste ativa da competencia e base (fora a do `numero`) recusa, com ou sem valor: vazia, o pedido entraria
-    depois pela edicao de valor e contaria duas vezes (revisor, rodada 2 da PR #580)."""
-    bases = sugestao_da_medicao(conn, contrato_id, competencia, numero)["bases"]
+    depois pela edicao de valor e contaria duas vezes (revisor, rodada 2 da PR #580).
+
+    Issue #951 (P01): contrato com reajuste e sem data-base no cadastro aceita a data-base digitada, com o ciclo do
+    aniversario dela; sem a digitada, nada a gravar (como antes)."""
+    s = sugestao_da_medicao(conn, contrato_id, competencia, numero)
+    bases = s["bases"]
     if not bases:
-        if escolhida:
-            raise ValueError("Este contrato não tem data-base de reajuste no cadastro")
-        return None, None
+        if not escolhida:
+            return None, None
+        if not s["data_base_digitavel"]:
+            raise ValueError("Este contrato não tem reajuste no cadastro")
+        if escolhida > competencia:
+            raise ValueError(f"Data-base {_mes(escolhida)} é posterior à competência {_mes(competencia)}")
+        ciclo = _ciclo_da_competencia(escolhida, competencia)
+        if ciclo is None:
+            raise ValueError(f"Competência {_mes(competencia)} é anterior ao primeiro reajuste da "
+                             f"data-base {_mes(escolhida)}")
+        outras = _outras_medicoes(conn, contrato_id, competencia, numero)
+        if outras:
+            raise ValueError(_ja_esta_em(competencia, outras[0]["numero"]))
+        return escolhida, ciclo
     if escolhida is None and len(bases) == 1:
         escolhida = bases[0]["data_base_mes"]
     if escolhida is None:

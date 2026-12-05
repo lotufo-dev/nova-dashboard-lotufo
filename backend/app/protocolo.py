@@ -389,7 +389,7 @@ def _config_pecas(regras: dict, natureza: str | None = None) -> list[dict]:
 
 
 FAMILIAS_NO_OFICIO = ("sinfra",)       # so' a SINFRA manda as pecas dentro do oficio da planilha/carta (#462)
-PECA_NO_OFICIO = "Esta peça vai no ofício assinado"
+PECA_NO_OFICIO = "Esta peça vai na carta de ofício assinada"
 
 
 def tipos_no_oficio(familia: str, regras: dict, c: dict) -> set[str]:

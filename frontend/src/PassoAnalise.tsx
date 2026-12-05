@@ -187,7 +187,7 @@ function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
   const [tentou, setTentou] = useState(false);
   const erros = {
     motivo: !motivo.trim() ? "Informe o motivo da revisão." : undefined,
-    oficio: !oficio ? "Anexe o ofício assinado." : undefined,
+    oficio: !oficio ? "Anexe a carta de ofício assinada." : undefined,
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
   const mostra = (k: keyof typeof erros) => (tentou ? erros[k] : undefined);
@@ -238,7 +238,7 @@ function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
             <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
           </Campo>
           <div />
-          {anexo("Ofício assinado (PDF)", "oficio", oficio, setOficio, "Arraste o ofício", ".pdf,application/pdf")}
+          {anexo("Carta de Ofício assinada (PDF)", "oficio", oficio, setOficio, "Arraste a carta", ".pdf,application/pdf")}
           {anexo("Planilha (xlsx)", "planilha", planilha, setPlanilha, "Arraste a planilha", ".xlsx,.pdf,application/pdf")}
         </Grade>
       </fieldset>

@@ -270,17 +270,18 @@ def reajuste_do_numero(conn, contrato_id: int, numero: int, competencia: str):
 
 
 def _conferir_reajuste(conn, contrato_id: int, dados: dict):
-    """Issue #276 (decisao do dono, 08/11/2026): com o campo "Reajuste" preenchido, a planilha/carta de execucao faz
-    nascer a medicao de reajuste de mesmo nº e competencia, em `prevista`, com o pedido, a data-base e o ciclo. Ja'
-    existindo a prevista de reajuste desse nº (`reajuste_do_numero`), ela recebe os valores; sem data-base escolhida,
-    vale a que ela ja' tem. Devolve (data-base, ciclo, medicao de reajuste existente ou None); sem o campo, None."""
+    """Issue #276 (decisao do dono, 08/11/2026): com o campo "Reajuste" preenchido, a planilha/carta faz nascer a
+    medicao de reajuste de mesmo nº e competencia, em `prevista`, com o pedido, a data-base e o ciclo. Issue #951
+    (P01, 05/12/2026): vale para a de execucao e para a de projeto. Ja' existindo a prevista de reajuste desse nº
+    (`reajuste_do_numero`), ela recebe os valores; sem data-base escolhida, vale a que ela ja' tem. Devolve
+    (data-base, ciclo, medicao de reajuste existente ou None); sem o campo, None."""
     if dados.get("reajuste_centavos") is None:
         if dados.get("reajuste_data_base"):
             raise ValueError("Informe o valor do reajuste ou deixe a data-base em branco")
         return None
     numero, competencia = dados["numero"], dados["competencia"]
-    if dados["tipo"] != "execucao":
-        raise ValueError("O reajuste acompanha só a planilha/carta de execução")
+    if dados["tipo"] not in TIPOS:
+        raise ValueError("O reajuste acompanha só a planilha/carta de execução ou de projeto")
     r = reajuste_do_numero(conn, contrato_id, numero, competencia)
     escolhida = dados.get("reajuste_data_base") or (r["data_base_mes"] if r is not None else None)
     base, ciclo = reajuste.base_e_ciclo_da_medicao(conn, contrato_id, competencia, escolhida, numero)
@@ -434,11 +435,11 @@ REAJUSTE_CONGELADO = "medicao.reajuste_congelado"
 
 def congelar_reajuste_do_envio(conn, usuario_id: int, m: dict, data: str, origem: str) -> int | None:
     """Issue #590 (spec 2026-10-20 §2.2, "como na execucao"): dentro da transacao do 1o envio da planilha/carta de
-    execucao (pelo sistema ou por fora), a medicao de reajuste de mesmo nº e competencia, em `prevista` e com pedido,
-    tem o pedido congelado. Congela como a execucao, pelo marcador do envio (`planilha_enviada_em`, que
+    execucao ou de projeto (#951; pelo sistema ou por fora), a medicao de reajuste de mesmo nº e competencia, em
+    `prevista` e com pedido, tem o pedido congelado. Congela como a execucao, pelo marcador do envio (`planilha_enviada_em`, que
     `medicoes.definir_valor` recusa), nao por `congelada` (do protocolo da nota; tambem congela o valor original do
     contrato). A de reajuste continua `prevista` ate' o espelho a promover. Sem pedido, nada muda. Devolve o id dela."""
-    if m["tipo"] != "execucao":
+    if m["tipo"] not in TIPOS:
         return None
     r = conn.execute(
         "SELECT id, valor_protocolado_centavos FROM medicoes WHERE contrato_id=? AND numero=? AND tipo='reajuste' "

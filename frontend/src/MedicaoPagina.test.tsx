@@ -172,6 +172,26 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(screen.getByRole("region", { name: "Linha do tempo" })).toBeTruthy();
   });
 
+  it("#951: o projeto não forma o par, mas o Resumo mostra o reajuste de mesmo nº e competência, com a data-base", async () => {
+    const PROJ = { ...MEDICAO, tipo: "projeto" };
+    const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: 32147, data_base_mes: "2025-02" };
+    const OUTRA = { ...REAJ, id: 7, numero: 24 };
+    responder({ "/api/contratos/1/medicoes": [PROJ, REAJ, OUTRA] });
+    pagina();
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent).not.toContain("e reajuste");
+    const resumo = screen.getByRole("region", { name: "Resumo" });
+    expect([...resumo.querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período", "Reajuste"]);
+    const link = within(resumo).getByRole("link", { name: /321,47/ });
+    expect(link.getAttribute("href")).toBe("/obras/1/medicoes/6");
+    expect(link.closest("dd")!.textContent).toMatch(/· data-base 02\/2025$/);
+    cleanup();
+    // a execucao mostra o par como antes, sem a linha
+    responder({ "/api/contratos/1/medicoes": [MEDICAO, REAJ] });
+    pagina();
+    await screen.findByRole("heading", { name: /e reajuste · competência/, level: 1 });
+    expect([...screen.getByRole("region", { name: "Resumo" }).querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período"]);
+  });
+
   it("#925: as janelas dos atos são as do kit; no par, corrigir o solicitado pergunta de qual metade", async () => {
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: 50000 };
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }, REAJ] });
