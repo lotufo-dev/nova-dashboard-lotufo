@@ -108,8 +108,8 @@ function CamposDoPedido({ prefixo, form, setForm, comCompetencia, tentou }: {
         </div>
       </div>
       <div className="planilha__arquivos">
-        <CampoArquivo id={`${prefixo}-oficio`} rotulo="Ofício assinado (PDF)" aceita="application/pdf,.pdf" arquivo={form.oficio}
-          aoEscolher={f => setForm({ ...form, oficio: f })} erro={tentou && !form.oficio ? "Anexe o ofício assinado." : undefined} />
+        <CampoArquivo id={`${prefixo}-oficio`} rotulo="Carta de Ofício assinada (PDF)" aceita="application/pdf,.pdf" arquivo={form.oficio}
+          aoEscolher={f => setForm({ ...form, oficio: f })} erro={tentou && !form.oficio ? "Anexe a carta de ofício assinada." : undefined} />
         <CampoArquivo id={`${prefixo}-planilha`} rotulo="Planilha (.xlsx ou PDF)" aceita=".xlsx,.pdf,application/pdf" arquivo={form.planilha}
           aoEscolher={f => setForm({ ...form, planilha: f })} erro={tentou && !form.planilha ? "Anexe a planilha." : undefined} />
       </div>

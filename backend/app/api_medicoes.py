@@ -480,22 +480,28 @@ def sugestao_planilha(contrato_id: ID, tipo: Literal["execucao", "projeto"] | No
 @router.get("/api/contratos/{contrato_id}/reajuste/sugestao")
 def sugestao_reajuste(contrato_id: ID, competencia: str = Query(..., pattern=COMPETENCIA),
                       numero: int | None = Query(None, ge=1, le=999),
+                      tipo: Literal["execucao", "projeto"] = Query("execucao"),
                       usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
                       conn: sqlite3.Connection = Depends(conexao)):
     """Issue #276: o valor sugerido da medicao de reajuste da competencia, por data-base, com a origem e o ciclo.
     `numero` (o da planilha/carta): se a medicao de reajuste desse nº ja' existe e nao recebe o reajuste, nenhuma
-    base (o campo nao aparece e nada vai sem a pessoa ver); a prevista desse nº traz a data-base que ja' tem. So' le."""
+    base (o campo nao aparece e nada vai sem a pessoa ver); a prevista desse nº traz a data-base que ja' tem. So' le.
+    Issue #951: `tipo` e' o da planilha/carta (o projeto com execucao de mesmo nº e competencia nao recebe o
+    reajuste); sem data-base no cadastro, `pedido_da_prevista` traz o pedido e a data-base que a prevista ja' tem."""
     _contrato_existe(conn, contrato_id)
     with db.leitura(conn):
         s = reajuste.sugestao_da_medicao(conn, contrato_id, competencia, numero)
         if numero is None:
             return s
         try:
-            r = medicao_planilhas.reajuste_do_numero(conn, contrato_id, numero, competencia)
+            r = medicao_planilhas.reajuste_do_numero(conn, contrato_id, numero, competencia, tipo)
         except ValueError:
-            return {**s, "bases": [], "data_base_mes": None}
+            return {**s, "bases": [], "data_base_mes": None, "data_base_digitavel": False}
         if r is not None and any(b["data_base_mes"] == r["data_base_mes"] for b in s["bases"]):
             s["data_base_mes"] = r["data_base_mes"]
+        if r is not None and s["data_base_digitavel"] and r["valor_protocolado_centavos"] is not None:
+            s["pedido_da_prevista"] = {"valor_centavos": r["valor_protocolado_centavos"],
+                                       "data_base_mes": r["data_base_mes"]}
         return s
 
 

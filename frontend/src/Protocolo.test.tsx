@@ -243,7 +243,7 @@ describe("Protocolo", () => {
     expect(screen.queryByText(/Obrigatório; informe o número/)).toBeNull();
   });
 
-  it("na etapa da medição, a peça que vai no ofício assinado mostra o selo e não tem Anexar (issue #462)", async () => {
+  it("na etapa da medição, a peça que vai na carta de ofício assinada mostra o selo e não tem Anexar (issue #462)", async () => {
     const pecas = [{ tipo: "boletim", rotulo: "Memória de cálculo", exigida: true, solto: false, no_oficio: true },
       { tipo: "croqui", rotulo: "Croqui de localização", exigida: true, solto: false, no_oficio: false }];
     const medicao = { ...PROT, etapa: "medicao", etapa_rotulo: "Medição assinada", situacao: "rascunho", assinado_arquivo: null };
@@ -251,7 +251,7 @@ describe("Protocolo", () => {
       carregar={async () => {}} podeEditar aoMudar={() => {}} />);
     const tabela = await screen.findByRole("table", { name: "Peças técnicas de Medição assinada" });
     const memoria = within(tabela).getByRole("rowheader", { name: "Memória de cálculo" }).closest("tr")!;
-    expect(within(memoria).getByText("No ofício assinado")).toBeTruthy();
+    expect(within(memoria).getByText("Na carta de ofício assinada")).toBeTruthy();
     expect(within(memoria).queryByLabelText("Anexar Memória de cálculo")).toBeNull();
     const croqui = within(tabela).getByRole("rowheader", { name: "Croqui de localização" }).closest("tr")!;
     expect(within(croqui).getByText("Falta")).toBeTruthy();
@@ -261,7 +261,7 @@ describe("Protocolo", () => {
     render(<ProtocolosDaMedicao contratoId={1} medicaoId={5} dados={{ ...LISTA, pecas, protocolos: [{ ...medicao, etapa: "unico", etapa_rotulo: "Protocolo" }] }}
       carregar={async () => {}} podeEditar aoMudar={() => {}} />);
     const unico = await screen.findByRole("table", { name: "Peças técnicas de Protocolo" });
-    expect(within(unico).queryByText("No ofício assinado")).toBeNull();
+    expect(within(unico).queryByText("Na carta de ofício assinada")).toBeNull();
     expect(within(unico).getByLabelText("Anexar Memória de cálculo")).toBeTruthy();
   });
 
