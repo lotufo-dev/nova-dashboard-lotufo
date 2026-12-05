@@ -445,3 +445,83 @@ describe("Nova medição: lançamento manual, na obra sem a planilha e carta", (
     expect(JSON.parse(post[1].body)).toEqual({ numero: 13, tipo: "reajuste", competencia: "2026-11", valor: "-1.234,56", data_base_mes: "2025-03" });
   });
 });
+
+// #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou, e diz de onde leu ou por que nao leu
+describe("Leitura da planilha na Nova medição (#952)", () => {
+  const xlsx = (nome = "13a Medição - Escola Alfa.xlsx") => new File(["PK"], nome, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const LIDO = { valor_centavos: 123456789, arquivo: "13a Medição - Escola Alfa.xlsx", origem: "Resumo!E10", confirmou: "Contr.Financ.!H6", motivo: null, avisos: [] };
+  const REAJ = { valor_centavos: 2500001, arquivo: "13a Medição - Escola Alfa.xlsx", origem: "Reajuste!J20", confirmou: "Contr.Financ.!J6", motivo: null, avisos: [] };
+  const VAZIO = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "só a aba Resumo diz o valor (Resumo!E10 = R$ 1.234.567,89); falta outra aba para conferir", avisos: [] };
+  const COM_BASE = { competencia: "2026-11", data_base_mes: "2025-03",
+    bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: 1, valor_centavos: 2345678, origem: "indice", origem_texto: "calculado pelo índice da data-base", aviso: null }] };
+  const leituraChamada = () => apiForm.mock.calls.find(([u]) => String(u).endsWith("/planilhas/leitura"));
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  function comLeitura(medicao: object, reajuste: object = VAZIO) {
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/planilhas/leitura")) return { medicao, reajuste };
+      return { medicao_id: 99, versao: 1, estado: "planilha", avisos: [] };
+    });
+  }
+  const anexar = (f: File) => fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [f] } });
+
+  it("preenche o valor e o reajuste vazios e diz de onde leu", async () => {
+    responder({ reajuste: COM_BASE });
+    comLeitura(LIDO, REAJ);
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    anexar(xlsx());
+    await waitFor(() => expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.234.567,89"));
+    const fd = leituraChamada()![1] as FormData;
+    expect(fd.get("numero")).toBe("13");
+    expect(screen.getByText("Lido de Resumo!E10, conferido com Contr.Financ.!H6 (13a Medição - Escola Alfa.xlsx).")).toBeTruthy();
+    // o reajuste sugerido pelo indice cede ao da planilha (o pedido)
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("25.000,01");
+    expect(screen.getByText("Lido de Reajuste!J20, conferido com Contr.Financ.!J6 (13a Medição - Escola Alfa.xlsx).")).toBeTruthy();
+  });
+
+  it("o valor digitado vale sobre o lido, e a planilha que diz outro só avisa", async () => {
+    responder();
+    comLeitura(LIDO);
+    await abrir();
+    await formularioPronto();
+    fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.000,00" } });
+    anexar(xlsx());
+    await waitFor(() => expect(screen.getByText("A planilha diz R$ 1.234.567,89, lido de Resumo!E10, conferido com Contr.Financ.!H6.", { exact: false })).toBeTruthy());
+    expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.000,00");
+    expect((leituraChamada()![1] as FormData).get("medicao_valor")).toBe("1.000,00");
+  });
+
+  it("planilha não lida: o campo fica vazio e o motivo aparece", async () => {
+    responder();
+    comLeitura(VAZIO);
+    await abrir();
+    await formularioPronto();
+    anexar(xlsx());
+    await waitFor(() => expect(screen.getByText(`Planilha não lida: ${VAZIO.motivo}.`)).toBeTruthy());
+    expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("");
+  });
+
+  it("PDF não é lido", async () => {
+    responder();
+    comLeitura(LIDO);
+    await abrir();
+    await formularioPronto();
+    anexar(pdf("planilha.pdf"));
+    await new Promise(r => setTimeout(r, 400));
+    expect(leituraChamada()).toBeUndefined();
+  });
+
+  it("trocar o nº lê de novo", async () => {
+    responder();
+    comLeitura(LIDO);
+    await abrir();
+    await formularioPronto();
+    anexar(xlsx());
+    await waitFor(() => expect(leituraChamada()).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Nº da medição"), { target: { value: "14" } });
+    await waitFor(() => expect(apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura")).length).toBe(2));
+    expect((apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura"))[1][1] as FormData).get("numero")).toBe("14");
+  });
+});
