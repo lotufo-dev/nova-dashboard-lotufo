@@ -851,8 +851,11 @@ def ler_reajuste(pasta: Pasta, N: int, medicao_centavos: int | None = None,
             lm = leitura_medicao if leitura_medicao is not None else ler_medicao(pasta, N, nome_arquivo)
             medicao_centavos = lm.valor
         if medicao_centavos is not None:
-            conf = next((a for a in achados_medicao(pasta, N)
-                         if a.tipo == "B" and a.aba in abas_fonte and a.valor == medicao_centavos), None)
+            # a base (VALOR REVISIVEL, VALOR DAS MEDICOES) ou o quadro P.I dentro da propria aba de reajuste (onde ele
+            # e' a coluna sobre a qual o reajuste e' calculado); uma base da aba que diz outro valor desfaz a conferencia
+            na_aba = [a for a in achados_medicao(pasta, N) if a.tipo in ("B", "Q") and a.aba in abas_fonte]
+            if not any(a.tipo == "B" and a.valor != medicao_centavos for a in na_aba):
+                conf = next((a for a in na_aba if a.valor == medicao_centavos), None)
     if conf is None:
         L.motivo = (f"só a aba de reajuste diz o valor ({orig.onde} = {_brl(v)}); falta o quadro de controle ou a base "
                     f"igual ao valor da medição para conferir")
