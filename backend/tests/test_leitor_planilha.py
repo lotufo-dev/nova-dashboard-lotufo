@@ -388,3 +388,39 @@ def test_numero_fora_do_teto_nao_e_valor():
     lm, _ = _ler(dict(abas=[r, controle(v=1e15, com_reajuste=False)], N=12, manual=False, par=None, externo=None,
                       nome_arquivo=None))
     assert lm.valor is None
+
+
+# ---------------------------------------------------------------- achados da segunda revisao
+def test_numero_gigante_nao_quebra():
+    r = resumo()
+    r[1]["E10"] = F("SUM(E7:E9)", 1e30)
+    out = lp.ler_arquivos([("12a medicao.xlsx", xlsx([r, controle(), reajuste()]))], 12)
+    assert out["medicao"]["valor_centavos"] is None
+
+
+def test_coluna_vizinha_com_cabecalho_proprio_nao_e_o_periodo():
+    """"NESTA MEDIÇÃO" sem mescla sobre a quantidade; a vizinha, "ACUMULADO", tem o R$ embaixo: nao e' o periodo."""
+    def aba(nome, form):
+        return [nome, {"A1": "RESUMO DA 12ª MEDIÇÃO", "B5": "DESCRIÇÃO", "C5": "NESTA MEDIÇÃO", "D5": "ACUMULADO",
+                       "C6": "QUANT.", "D6": "R$", "B7": "x", "C7": 3.0, "D7": 500000.0,
+                       "B10": "TOTAL GERAL", "C10": F("SUM(C7:C9)", 3.0), "D10": F(form, 500000.0)}]
+    out = lp.ler_arquivos([("x.xlsx", xlsx([aba("Resumo", "SUM(D7:D9)"), aba("Planilha", "SUM(D7:D8)")]))], 12)
+    assert out["medicao"]["valor_centavos"] is None
+
+
+def test_reajuste_nao_se_confirma_pelo_quadro_na_propria_aba():
+    """Confirmacao (b) e' a BASE da aba de reajuste; o quadro P.I na mesma aba nao confirma (base de 77.777,00)."""
+    cc = {"A1": "REAJUSTAMENTO DA 12ª MEDIÇÃO", "H5": "VALOR REVISIVEL (R$)", "J5": "VALOR DO REAJUSTE (R$)",
+          "H7": 77777.0, "J7": 5000.0, "B20": "TOTAL GERAL", "H20": F("SUM(H7:H19)", 77777.0),
+          "J20": F("SUM(J7:J19)", 5000.0), "M30": "MEDIÇÕES P.I", "M31": "PERIODO", "L32": "12ª medição", "M32": 100000.0}
+    out = lp.ler_arquivos([("reaj.xlsx", xlsx([["Reajuste", cc]]))], 12, medicao_centavos=c(100000.0))
+    assert out["reajuste"]["valor_centavos"] is None
+
+
+def test_rotulos_demais_param_cedo():
+    cc = {"A1": "RESUMO DA 12ª MEDIÇÃO"}
+    for i in range(lp.MAX_ROTULOS + 1):
+        cc[f"B{i + 2}"] = "NESTA MEDIÇÃO"
+        cc[f"C{i + 2}"] = "TOTAL GERAL"
+    out = lp.ler_arquivos([("x.xlsx", xlsx([["Resumo", cc]]))], 12)
+    assert out["medicao"]["motivo"] == lp.ROTULOS_DEMAIS

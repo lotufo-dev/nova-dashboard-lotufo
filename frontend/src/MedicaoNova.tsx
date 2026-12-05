@@ -464,25 +464,30 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
   // #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou (o digitado sempre vale)
   const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, s.planilha, s.numero, s.valor);
   const preenchido = useRef<{ valor: string; reajuste: string }>({ valor: "", reajuste: "" });
+  // sem planilha lida (o arquivo saiu, virou PDF, ou a leitura nova nao preencheu), o valor que o leitor pos sai do
+  // campo: o campo nao fica com o valor de um arquivo que ja' nao vale; o digitado pela pessoa fica
+  const semLeitura = !s.planilha || !EXT_LIDA.test(s.planilha.name);
   useEffect(() => {
-    if (!leitura) return;
+    if (!leitura && !semLeitura) return;            // lendo: espera a leitura nova
     const p: Partial<Estado> = {};
-    const v = leitura.medicao.valor_centavos;
-    if (v !== null && v > 0 && (s.valor === "" || s.valor === preenchido.current.valor)) {
-      p.valor = digitosParaBrl(String(v));
-      preenchido.current.valor = p.valor;
+    const v = leitura?.medicao.valor_centavos ?? null;
+    if (s.valor === "" || s.valor === preenchido.current.valor) {
+      const t = v !== null && v > 0 ? digitosParaBrl(String(v)) : "";
+      preenchido.current.valor = t;
+      if (t !== s.valor) p.valor = t;
     }
-    const rj = leitura.reajuste.valor_centavos;
+    const rj = leitura?.reajuste.valor_centavos ?? null;
     const sugerido = reajSug ? sugeridoDaBase(reajSug, s.reajuste.dataBase) : "";
     const atual = s.reajuste.valor;
-    if (rj !== null && comReajuste && (atual === "" || atual === sugerido || atual === preenchido.current.reajuste)) {
-      const t = centavosParaCampo(rj);
-      preenchido.current.reajuste = t;
+    if (comReajuste && (atual === "" || atual === sugerido || atual === preenchido.current.reajuste)) {
+      // zero nao preenche: "0,00" registraria uma medicao de reajuste de R$ 0
+      const doLeitor = preenchido.current.reajuste !== "" && atual === preenchido.current.reajuste;
+      const t = rj !== null && rj > 0 ? centavosParaCampo(rj) : doLeitor ? sugerido : atual;
+      preenchido.current.reajuste = rj !== null && rj > 0 ? t : "";
       if (t !== atual) p.reajuste = { ...s.reajuste, valor: t };
     }
-    if (p.valor !== undefined && p.valor === s.valor) delete p.valor;
     if (Object.keys(p).length) muda(p);
-  }, [leitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leitura, semLeitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
   const notaValor = notaDoLido(leitura?.medicao, pedido);
 
   // o titulo da pagina: "12ª medição e reajuste · nova, competência novembro de 2026"

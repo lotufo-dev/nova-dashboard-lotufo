@@ -36,7 +36,10 @@ NS_PKG = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
 MAX_COLUNAS = 400
 MAX_LINHAS = 20_000
-MAX_CELULAS = 3_000_000                 # somadas as abas visiveis; a maior planilha real (~35 MB) fica bem abaixo
+MAX_CELULAS = 1_500_000                 # somadas as abas visiveis; a maior real tem ~510 mil (~215 bytes cada)
+MAX_MESCLADAS = 50_000
+MAX_ROTULOS = 500                       # celulas que casam um mesmo grupo de rotulo numa aba (os lacos cruzam pares)
+ROTULOS_DEMAIS = "a planilha repete rótulos de total demais para ler"
 MAX_BYTES_WORKBOOK = 30_000_000         # inteiro: o calcPr (calculo manual) vem depois dos nomes definidos
 MAX_BYTES_ESTILOS = 30_000_000          # a real chega a 11 MB
 MAX_BYTES_ABA = 150_000_000             # cada aba lida; a maior aba visivel real tem ~56 MB descompactada
@@ -254,6 +257,8 @@ def _ler_aba(z, caminho, aba: Aba, textos, pct, celulas: list, gasto: list) -> N
                 ra, rb = _rc(a), _rc(b)
                 if ra and rb:
                     aba.mescladas.append((ra[0], ra[1], rb[0], rb[1]))
+                    if len(aba.mescladas) > MAX_MESCLADAS:
+                        raise PlanilhaRecusada(GRANDE_DEMAIS)
             continue
         if el.tag != f"{NS}row":
             continue
@@ -436,6 +441,7 @@ class _Ix:
         self.larg = {(r1, c1): c2 - c1 + 1 for (r1, c1, r2, c2) in aba.mescladas}
         self.alt = {(r1, c1): r2 - r1 + 1 for (r1, c1, r2, c2) in aba.mescladas}
         self._rot: dict[str, list] = {}
+        self._linhas: dict[int, list[int]] | None = None
 
     def casa(self, grupo_ou_id: str, texto: str) -> str | None:
         for i in GRUPOS.get(grupo_ou_id, [grupo_ou_id]):
@@ -450,8 +456,19 @@ class _Ix:
                 i = self.casa(grupo_ou_id, t)
                 if i:
                     out.append((rc, i))
+                    if len(out) > MAX_ROTULOS:
+                        raise PlanilhaRecusada(ROTULOS_DEMAIS)
             self._rot[grupo_ou_id] = out
         return self._rot[grupo_ou_id]
+
+    def colunas_da_linha(self, r: int) -> list[int]:
+        if self._linhas is None:
+            self._linhas = {}
+            for (rr, cc) in self.aba.cel:
+                self._linhas.setdefault(rr, []).append(cc)
+            for cols in self._linhas.values():
+                cols.sort()
+        return self._linhas.get(r, [])
 
     def num(self, r: int, c: int):
         """(centavos, celula) do numero em (r, c); (None, celula) se erro; None se nao ha' numero (vazio, texto,
@@ -463,10 +480,9 @@ class _Ix:
             return (None, x)
         if isinstance(x.v, bool) or not isinstance(x.v, float) or x.pct:
             return None
-        v = dinheiro.centavos_da_planilha(x.v)
-        if abs(v) > dinheiro.TETO_CENTAVOS:
-            return None
-        return (v, x)
+        if abs(x.v) * 100 > dinheiro.TETO_CENTAVOS:       # antes de converter: o Decimal estoura perto de 1e26
+            return (None, Cel(v=x.v, f=x.f, erro="valor fora do limite", tem_f=x.tem_f))   # trava como um #REF!
+        return (dinheiro.centavos_da_planilha(x.v), x)
 
 
 def _achado(tipo, ix: _Ix, r, c, n, vocab, por_n=False) -> Achado:
@@ -498,6 +514,8 @@ def _cabecalhos_periodo(ix: _Ix) -> list:
         alt = ix.alt.get((r, c), 1)
         col, sub = c, False
         for cc in range(c, c + max(larg, 2)):
+            if cc >= c + larg and (r, cc) in ix.txt:
+                break               # a vizinha nao mesclada com cabecalho proprio ("ACUMULADO") e' outra coluna
             if ix.txt.get((r + alt, cc)) == "R$":
                 col, sub = cc, True
                 break
@@ -517,7 +535,6 @@ def achados_medicao(pasta: Pasta, N: int) -> list[Achado]:
     out: list[Achado] = []
     ixs = _indices(pasta, N)
     for ix in ixs:
-        aba = ix.aba
         cabs = _cabecalhos_periodo(ix)
         # T: linha de total geral x coluna do periodo ("t" quando a coluna nao se diz de dinheiro)
         for (lr, lc), idl in ix.rotulos("linha_total"):
@@ -530,7 +547,7 @@ def achados_medicao(pasta: Pasta, N: int) -> list[Achado]:
         # R: rotulo do total do periodo -> primeiro numero a direita, parando no primeiro texto
         for (r, c), idr in ix.rotulos("rot_periodo"):
             alvo = None
-            for cc in sorted(cc for (rr, cc) in aba.cel if rr == r and cc > c):
+            for cc in (cc for cc in ix.colunas_da_linha(r) if cc > c):
                 if (r, cc) in ix.txt:
                     break
                 n = ix.num(r, cc)
@@ -835,7 +852,7 @@ def ler_reajuste(pasta: Pasta, N: int, medicao_centavos: int | None = None,
             medicao_centavos = lm.valor
         if medicao_centavos is not None:
             conf = next((a for a in achados_medicao(pasta, N)
-                         if a.tipo in ("B", "Q") and a.aba in abas_fonte and a.valor == medicao_centavos), None)
+                         if a.tipo == "B" and a.aba in abas_fonte and a.valor == medicao_centavos), None)
     if conf is None:
         L.motivo = (f"só a aba de reajuste diz o valor ({orig.onde} = {_brl(v)}); falta o quadro de controle ou a base "
                     f"igual ao valor da medição para conferir")
@@ -901,7 +918,10 @@ def ler_arquivos(arquivos: list[tuple[str, bytes]], N: int, medicao_centavos: in
         vazio = {"valor_centavos": None, "arquivo": None, "origem": None, "confirmou": None, "motivo": motivo,
                  "avisos": []}
         return {"medicao": dict(vazio), "reajuste": dict(vazio)}
-    med, rj = ler_conjunto(pastas, N, medicao_centavos, nomes)
+    try:
+        med, rj = ler_conjunto(pastas, N, medicao_centavos, nomes)
+    except PlanilhaRecusada as e:
+        med = rj = Leitura(motivo=str(e))
     saida = {"medicao": _json(med), "reajuste": _json(rj)}
     if recusas:
         for k in ("medicao", "reajuste"):

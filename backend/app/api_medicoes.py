@@ -528,7 +528,7 @@ def avisos_planilha(contrato_id: ID, numero: int = Query(..., ge=1, le=999),
                 **medicao_planilhas._saldo(conn, contrato_id, tipo, acumulado, None)}
 
 
-MAX_ARQUIVOS_LEITURA = 4
+MAX_ARQUIVOS_LEITURA = 2                # a medicao e, se vier separado, o reajuste
 
 
 def _bytes_ate(arquivo: UploadFile, teto: int) -> bytes | None:

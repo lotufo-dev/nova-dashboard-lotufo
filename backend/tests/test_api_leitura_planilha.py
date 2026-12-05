@@ -76,7 +76,7 @@ def test_valores_invalidos(api):
     arq = [("m.xlsx", xlsx([resumo(), controle()]))]
     assert _ler(cl, cid, arq, numero=0).status_code == 422
     assert _ler(cl, cid, arq, medicao_valor="12.34").status_code == 422
-    assert _ler(cl, cid, arq * 5).status_code == 422
+    assert _ler(cl, cid, arq * 3).status_code == 422
     assert _ler(cl, 999999, arq).status_code == 404
 
 

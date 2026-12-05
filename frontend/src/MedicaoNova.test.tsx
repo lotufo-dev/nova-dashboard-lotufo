@@ -525,3 +525,43 @@ describe("Leitura da planilha na Nova medição (#952)", () => {
     expect((apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura"))[1][1] as FormData).get("numero")).toBe("14");
   });
 });
+
+describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão)", () => {
+  const xlsx = (nome: string) => new File(["PK"], nome, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const lido = (v: number | null) => ({ valor_centavos: v, arquivo: v === null ? null : "a.xlsx", origem: v === null ? null : "Resumo!E10",
+    confirmou: v === null ? null : "Contr.Financ.!H6", motivo: v === null ? "falta outra aba para conferir" : null, avisos: [] });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  const anexar = (f: File) => fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [f] } });
+  const valor = () => (screen.getByLabelText("Valor solicitado") as HTMLInputElement).value;
+
+  it("a leitura nova vazia tira do campo o valor que o leitor tinha posto", async () => {
+    responder();
+    let resposta = lido(10000000);
+    apiForm.mockImplementation(async () => ({ medicao: resposta, reajuste: lido(null) }));
+    await abrir();
+    await formularioPronto();
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect(valor()).toBe("100.000,00"));
+    resposta = lido(null);
+    fireEvent.click(screen.getByRole("button", { name: "Alterar: Planilha (.xlsx ou PDF)" }));
+    fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
+    await waitFor(() => expect(valor()).toBe(""));
+    expect(screen.getByText("Planilha não lida: falta outra aba para conferir.")).toBeTruthy();
+  });
+
+  it("remover a planilha tira o valor lido, mas não o digitado", async () => {
+    responder();
+    apiForm.mockImplementation(async () => ({ medicao: lido(10000000), reajuste: lido(null) }));
+    await abrir();
+    await formularioPronto();
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect(valor()).toBe("100.000,00"));
+    fireEvent.click(screen.getByRole("button", { name: "Remover: Planilha (.xlsx ou PDF)" }));
+    await waitFor(() => expect(valor()).toBe(""));
+    fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "5.000,00" } });
+    anexar(xlsx("v1.xlsx"));
+    await waitFor(() => expect(apiForm.mock.calls.length).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: "Remover: Planilha (.xlsx ou PDF)" }));
+    expect(valor()).toBe("5.000,00");
+  });
+});
