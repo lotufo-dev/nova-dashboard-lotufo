@@ -146,8 +146,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // a execucao e o reajuste do mesmo numero formam a pagina "Nª medição e reajuste"
   // #557: so' a metade valida forma o par (como notas_envio.par()): a cancelada ou desistida fica de fora do grupo
   const valida = (x: Medicao) => !["cancelada", "desistida"].includes(x.estado);
-  const execucao = !m || m.tipo === "projeto" ? null : m.tipo === "execucao" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "execucao" && valida(x)) ?? null;
-  const reajuste = !m || m.tipo === "projeto" ? null : m.tipo === "reajuste" ? m : medicoes?.find(x => x.numero === m.numero && x.tipo === "reajuste" && valida(x)) ?? null;
+  // #951 (segunda revisao): a outra metade e' a de mesmo nº E competencia, como no servidor (`_par_do_boletim`)
+  const execucao = !m || m.tipo === "projeto" ? null : m.tipo === "execucao" ? m
+    : medicoes?.find(x => x.numero === m.numero && x.competencia === m.competencia && x.tipo === "execucao" && valida(x)) ?? null;
+  const reajuste = !m || m.tipo === "projeto" ? null : m.tipo === "reajuste" ? m
+    : medicoes?.find(x => x.numero === m.numero && x.competencia === m.competencia && x.tipo === "reajuste" && valida(x)) ?? null;
   const doPar = !!execucao && !!reajuste && valida(execucao) && valida(reajuste);
   // #951 (P01): o projeto nao forma o par da pagina, mas o reajuste que nasceu com ele aparece no Resumo
   const reajusteDoProjeto = m?.tipo === "projeto"

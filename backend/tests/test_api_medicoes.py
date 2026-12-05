@@ -2583,11 +2583,15 @@ def test_planilha_de_projeto_com_reajuste_pela_rota(client_admin):
     d = client_admin.get(f"/api/medicoes/{r.json()['reajuste_medicao_id']}").json()
     assert (d["tipo"], d["numero"], d["valor_protocolado_centavos"], d["data_base_mes"], d["ciclo"]) == (
         "reajuste", 4, 321_47, "2025-02", 2026)
-    # a prevista desse nº ainda recebe o reajuste; a que saiu de prevista, nao: nada se digita
-    s = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params=q).json()
-    assert (s["bases"], s["data_base_digitavel"]) == ([], True)
-    _no_estado(r.json()["reajuste_medicao_id"], "planilha_enviada")
-    s = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params=q).json()
+    # a prevista desse nº ainda recebe o reajuste, e a sugestao mostra o pedido que ela ja' tem; congelado no envio
+    # da planilha/carta, nada se digita
+    s = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params={**q, "tipo": "projeto"}).json()
+    assert (s["bases"], s["data_base_digitavel"], s["pedido_da_prevista"]) == (
+        [], True, {"valor_centavos": 321_47, "data_base_mes": "2025-02"})
+    r = client_admin.post(f"/api/medicoes/{r.json()['medicao_id']}/planilhas/envio-externo",
+                          data={"enviado_em": "2026-12-03", "meio": "SIGA"})
+    assert r.status_code in (200, 201), r.text
+    s = client_admin.get(f"/api/contratos/{cid}/reajuste/sugestao", params={**q, "tipo": "projeto"}).json()
     assert (s["bases"], s["data_base_digitavel"]) == ([], False)
 
 

@@ -251,21 +251,35 @@ def conferir_registro(conn, contrato_id: int, dados: dict):
     return ja, _conferir_reajuste(conn, contrato_id, dados)
 
 
-def reajuste_do_numero(conn, contrato_id: int, numero: int, competencia: str):
+def execucao_do_mesmo_numero(conn, contrato_id: int, numero: int, competencia: str):
+    """Issue #951: a medicao de execucao ativa (fora cancelada e desistida) de mesmo nº e competencia, ou None. Com
+    ela, o reajuste desse nº e' o par dela (`medicoes._par_do_boletim`, `notas_envio`): o projeto de mesmo nº nao o
+    grava nem o congela."""
+    return conn.execute("SELECT id FROM medicoes WHERE contrato_id=? AND numero=? AND tipo='execucao' AND competencia=? "
+                        "AND estado NOT IN ('cancelada','desistida')", (contrato_id, numero, competencia)).fetchone()
+
+
+def reajuste_do_numero(conn, contrato_id: int, numero: int, competencia: str, tipo: str = "execucao"):
     """Issue #276: a medicao de reajuste de mesmo nº que a planilha/carta completaria. Devolve a prevista da mesma
     competencia (sem pedido do espelho) ou None quando nao existe; a que nao recebe o reajuste (outro estado, outra
-    competencia, pedido do espelho) e' recusada (ValueError, com o motivo)."""
+    competencia, pedido do espelho, pedido congelado no envio de uma planilha/carta) e' recusada (ValueError, com o
+    motivo). Issue #951: na planilha/carta de projeto, a execucao de mesmo nº e competencia tambem recusa."""
+    nome = nome_medicao(numero, "reajuste")
+    minusculo = f"{nome[0].lower()}{nome[1:]}"
+    if tipo == "projeto" and execucao_do_mesmo_numero(conn, contrato_id, numero, competencia) is not None:
+        raise ValueError(f"A {minusculo} acompanha a medição {numero} de execução: deixe o reajuste em branco")
     r = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo='reajuste'",
                      (contrato_id, numero)).fetchone()
     if r is None:
         return None
-    nome = nome_medicao(numero, "reajuste")
     if r["estado"] != "prevista":
         raise ValueError(f"{nome} já existe neste contrato e está {rotulo_estado(r['estado'])}")
     if r["competencia"] != competencia:
         raise ValueError(f"{nome} já existe neste contrato com a competência {_mes_br(r['competencia'])}")
     if r["valor_protocolado_origem"] == "espelho":
-        raise ValueError(f"O pedido da {nome[0].lower()}{nome[1:]} vem do espelho: deixe o reajuste em branco")
+        raise ValueError(f"O pedido da {minusculo} vem do espelho: deixe o reajuste em branco")
+    if r["planilha_enviada_em"]:
+        raise ValueError(f"O pedido da {minusculo} congelou no envio da planilha/carta: deixe o reajuste em branco")
     return r
 
 
@@ -282,7 +296,7 @@ def _conferir_reajuste(conn, contrato_id: int, dados: dict):
     numero, competencia = dados["numero"], dados["competencia"]
     if dados["tipo"] not in TIPOS:
         raise ValueError("O reajuste acompanha só a planilha/carta de execução ou de projeto")
-    r = reajuste_do_numero(conn, contrato_id, numero, competencia)
+    r = reajuste_do_numero(conn, contrato_id, numero, competencia, dados["tipo"])
     escolhida = dados.get("reajuste_data_base") or (r["data_base_mes"] if r is not None else None)
     base, ciclo = reajuste.base_e_ciclo_da_medicao(conn, contrato_id, competencia, escolhida, numero)
     return base, ciclo, r
@@ -436,11 +450,13 @@ REAJUSTE_CONGELADO = "medicao.reajuste_congelado"
 def congelar_reajuste_do_envio(conn, usuario_id: int, m: dict, data: str, origem: str) -> int | None:
     """Issue #590 (spec 2026-10-20 §2.2, "como na execucao"): dentro da transacao do 1o envio da planilha/carta de
     execucao ou de projeto (#951; pelo sistema ou por fora), a medicao de reajuste de mesmo nº e competencia, em
-    `prevista` e com pedido, tem o pedido congelado. Congela como a execucao, pelo marcador do envio (`planilha_enviada_em`, que
+    `prevista` e com pedido, tem o pedido congelado (no projeto, so' sem execucao de mesmo nº e competencia). Congela como a execucao, pelo marcador do envio (`planilha_enviada_em`, que
     `medicoes.definir_valor` recusa), nao por `congelada` (do protocolo da nota; tambem congela o valor original do
     contrato). A de reajuste continua `prevista` ate' o espelho a promover. Sem pedido, nada muda. Devolve o id dela."""
     if m["tipo"] not in TIPOS:
         return None
+    if m["tipo"] == "projeto" and execucao_do_mesmo_numero(conn, m["contrato_id"], m["numero"], m["competencia"]):
+        return None      # #951: o reajuste desse nº e' o par da execucao; congela no envio dela
     r = conn.execute(
         "SELECT id, valor_protocolado_centavos FROM medicoes WHERE contrato_id=? AND numero=? AND tipo='reajuste' "
         "AND competencia=? AND estado='prevista' AND valor_protocolado_centavos IS NOT NULL "

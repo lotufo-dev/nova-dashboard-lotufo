@@ -271,6 +271,34 @@ describe("Nova medição no kit (#925)", () => {
     expect([enviado().get("tipo"), enviado().get("reajuste_valor"), enviado().get("reajuste_data_base")]).toEqual(["projeto", "321,47", "2025-02"]);
   });
 
+  it("#951: a sugestão vai com o Tipo; a data-base pela metade é recusada em vez de sumir", async () => {
+    responder({ sug: { ...SUG, tipo: "projeto" }, reajuste: { competencia: "2026-11", data_base_mes: null, bases: [], data_base_digitavel: true } });
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("/reajuste/sugestao") && String(u).includes("tipo=projeto"))).toBe(true));
+    fireEvent.change(await screen.findByLabelText("Reajuste"), { target: { value: "321,47" } });
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "02/202" } });
+    preencher();
+    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
+    await registrar();
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(screen.getByText("Data-base no formato MM/AAAA, ex.: 04/2025")).toBeTruthy();
+    expect(document.activeElement?.id).toBe("nm-data-base");
+    fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "02/2025" } });
+    await registrar();
+    expect(enviado().get("reajuste_data_base")).toBe("2025-02");
+  });
+
+  it("#951: sem data-base no cadastro, o pedido que a prevista do nº já tem vem no campo, com a origem", async () => {
+    responder({ sug: { ...SUG, tipo: "projeto" }, reajuste: { competencia: "2026-11", data_base_mes: null, bases: [], data_base_digitavel: true,
+      pedido_da_prevista: { valor_centavos: 32147, data_base_mes: "2025-02" } } });
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("321,47"));
+    expect((screen.getByLabelText("Data-base") as HTMLInputElement).value).toBe("02/2025");
+    expect(screen.getByText("Pedido já registrado na prevista.")).toBeTruthy();
+  });
+
   it("sem reajuste no contrato, nem a execução nem o projeto mostram o campo", async () => {
     for (const tipo of ["execucao", "projeto"]) {
       responder({ sug: { ...SUG, tipo } });

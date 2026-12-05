@@ -1203,8 +1203,7 @@ def test_reajuste_acompanha_a_planilha_de_projeto_e_congela_no_envio(conn, contr
 
 def test_data_base_digitada_no_contrato_sem_data_base_no_cadastro(conn, contrato_id):
     """Issue #951 (P01): contrato com reajuste e sem data-base no cadastro aceita a data-base digitada, com o ciclo do
-    aniversario dela; sem a digitada, o reajuste nasce sem data-base, como antes. Data-base depois da competencia ou
-    antes do 1o aniversario e' recusada sem gravar nada."""
+    aniversario dela; sem a digitada, o reajuste nasce sem data-base, como antes. Data-base depois da competencia ou antes do 1o aniversario e' recusada sem gravar nada."""
     from app import medicao_planilhas, reajuste
     s = reajuste.sugestao_da_medicao(conn, contrato_id, "2026-11")
     assert (s["bases"], s["data_base_digitavel"]) == ([], True)
@@ -1225,6 +1224,46 @@ def test_data_base_digitada_no_contrato_sem_data_base_no_cadastro(conn, contrato
         **_planilha(5, "2026-12", "2026-12-01", "2026-12-31", 1_00, reajuste_centavos=5_01), **projeto}, ANEXOS)
     m = medicoes.detalhe(conn, r["reajuste_medicao_id"])
     assert (m["valor_protocolado_centavos"], m["data_base_mes"], m["ciclo"]) == (5_01, None, None)
+
+
+def test_projeto_de_mesmo_numero_que_a_execucao_nao_grava_nem_congela_o_reajuste_dela(conn, contrato_id):
+    """Issue #951 (segunda revisao): com execucao e projeto de mesmo nº e competencia, o reajuste desse nº e' o par da
+    execucao. O projeto com reajuste e' recusado sem gravar nada; o projeto sem reajuste grava, e o envio dele nao
+    congela o pedido do reajuste da execucao."""
+    from app import medicao_planilhas
+    _base(conn, contrato_id)
+    e = medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(4, "2026-11", "2026-11-01", "2026-11-30", 10_00,
+                                                                     reajuste_centavos=10_01), ANEXOS)
+    rid = e["reajuste_medicao_id"]
+    with pytest.raises(ValueError, match="^A medição 4 de reajuste acompanha a medição 4 de execução: deixe o "
+                                         "reajuste em branco$"):
+        medicao_planilhas.registrar(conn, 1, contrato_id, {**_planilha(4, "2026-11", "2026-11-01", "2026-11-30", 1_00,
+                                                                       reajuste_centavos=99_99), "tipo": "projeto"},
+                                    ANEXOS)
+    assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE tipo='projeto'").fetchone()[0] == 0
+    p = medicao_planilhas.registrar(conn, 1, contrato_id, {**_planilha(4, "2026-11", "2026-11-01", "2026-11-30", 1_00),
+                                                           "tipo": "projeto"}, ANEXOS)
+    medicao_planilhas.registrar_envio_externo(conn, 1, p["medicao_id"], {"enviado_em": "2026-12-03", "meio": "SIGA"})
+    m = medicoes.detalhe(conn, rid)
+    assert (m["valor_protocolado_centavos"], m["planilha_enviada_em"]) == (10_01, None)
+    medicoes.definir_valor(conn, 1, rid, "protocolado", 12_01, "manual")
+    assert medicoes.detalhe(conn, rid)["valor_protocolado_centavos"] == 12_01
+
+
+def test_pedido_de_reajuste_congelado_nao_e_regravado_por_outra_planilha(conn, contrato_id):
+    """Issue #951 (segunda revisao): o projeto enviado congela o pedido do reajuste que nasceu com ele; a planilha/carta
+    de execucao de mesmo nº e competencia registrada depois nao regrava esse pedido."""
+    from app import medicao_planilhas
+    _base(conn, contrato_id)
+    p = medicao_planilhas.registrar(conn, 1, contrato_id, {**_planilha(4, "2026-11", "2026-11-01", "2026-11-30", 1_00,
+                                                                       reajuste_centavos=3_210_47), "tipo": "projeto"},
+                                    ANEXOS)
+    medicao_planilhas.registrar_envio_externo(conn, 1, p["medicao_id"], {"enviado_em": "2026-12-03", "meio": "SIGA"})
+    with pytest.raises(ValueError, match="^O pedido da medição 4 de reajuste congelou no envio da planilha/carta: "
+                                         "deixe o reajuste em branco$"):
+        medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(4, "2026-11", "2026-11-01", "2026-11-30", 10_00,
+                                                                     reajuste_centavos=99_99), ANEXOS)
+    assert medicoes.detalhe(conn, p["reajuste_medicao_id"])["valor_protocolado_centavos"] == 3_210_47
 
 
 def test_data_base_digitada_recusa_o_reajuste_ja_pedido_e_o_contrato_sem_reajuste(conn, contrato_id):

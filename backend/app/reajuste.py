@@ -857,6 +857,13 @@ def _outras_medicoes(conn, contrato_id: int, competencia: str, numero: int | Non
                         "AND numero IS NOT ? ORDER BY numero", (contrato_id, competencia, numero)).fetchall()
 
 
+def data_base_digitavel(conn, contrato_id: int) -> bool:
+    """Issue #951 (P01): o contrato tem reajuste e nenhuma data-base no cadastro; a data-base do reajuste e' digitada."""
+    c = conn.execute("SELECT sem_reajuste FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    return c is not None and not c["sem_reajuste"] and conn.execute(
+        "SELECT 1 FROM contrato_datas_base WHERE contrato_id=? LIMIT 1", (contrato_id,)).fetchone() is None
+
+
 def sugestao_da_medicao(conn, contrato_id: int, competencia: str, numero: int | None = None) -> dict:
     """Issue #276 (spec 2026-10-20 §2.2, D7): para a medicao de reajuste da competencia, cada data-base do contrato
     com o ciclo, o valor sugerido e a origem dita na tela. O sistema nao calcula: a sugestao e' a previsao vigente da

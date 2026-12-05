@@ -175,8 +175,8 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
   it("#951: o projeto não forma o par, mas o Resumo mostra o reajuste de mesmo nº e competência, com a data-base", async () => {
     const PROJ = { ...MEDICAO, tipo: "projeto" };
     const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: 32147, data_base_mes: "2025-02" };
-    const OUTRA = { ...REAJ, id: 7, numero: 24 };
-    responder({ "/api/contratos/1/medicoes": [PROJ, REAJ, OUTRA] });
+    const OUTRA = { ...REAJ, id: 7, competencia: "2026-08" };      // mesmo nº, outra competencia: nao e' a deste projeto
+    responder({ "/api/contratos/1/medicoes": [PROJ, OUTRA, REAJ] });
     pagina();
     expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent).not.toContain("e reajuste");
     const resumo = screen.getByRole("region", { name: "Resumo" });
@@ -190,6 +190,11 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     pagina();
     await screen.findByRole("heading", { name: /e reajuste · competência/, level: 1 });
     expect([...screen.getByRole("region", { name: "Resumo" }).querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período"]);
+    cleanup();
+    // o reajuste de mesmo nº e OUTRA competencia nao forma o par com a execucao (o servidor exige a competencia)
+    responder({ "/api/contratos/1/medicoes": [MEDICAO, { ...REAJ, competencia: "2026-11" }] });
+    pagina();
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent).not.toContain("e reajuste");
   });
 
   it("#925: as janelas dos atos são as do kit; no par, corrigir o solicitado pergunta de qual metade", async () => {
