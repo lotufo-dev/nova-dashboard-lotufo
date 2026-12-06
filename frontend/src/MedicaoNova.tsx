@@ -292,8 +292,10 @@ function CartaoSaldo({ tipo, numero, acumulado, saldo, pedido, reajuste, carrega
   );
 }
 
-function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando }: {
+function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando, idTitulo = "nm-t-contrato" }: {
   contratoId: number; cab: Cabecalho | null; anterior: Anterior | null; projeto: boolean; bases: BaseSugerida[]; carregando: boolean;
+  /** o espelho direto, montado ao lado do formulario da planilha, tem o seu */
+  idTitulo?: string;
 }) {
   if (!cab) {
     return (
@@ -309,8 +311,8 @@ function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando 
     return [ini && fim ? `${ini} a ${fim}` : null, a.pedido_centavos !== null ? `solicitado ${brl(a.pedido_centavos)}` : null].filter(Boolean).join(" · ");
   };
   return (
-    <section className="k-cartao nm-o-contrato" aria-labelledby="nm-t-contrato">
-      <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><h2 className="k-titulo-cartao" id="nm-t-contrato">Contrato</h2></div></div>
+    <section className="k-cartao nm-o-contrato" aria-labelledby={idTitulo}>
+      <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><h2 className="k-titulo-cartao" id={idTitulo}>Contrato</h2></div></div>
       <dl className="k-pares">
         <div className="k-pares__par">
           <dt className="k-pares__rotulo">Medição anterior</dt>
@@ -404,6 +406,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const [recusa, setRecusa] = useState<string | null>(null);
   const [conferido, setConferido] = useState<number | null>(null);
   const [confirmando, setConfirmando] = useState(false);
+  // a outra porta comeca sem os erros e a recusa desta (o preenchido fica)
+  const [portaDosErros, setPortaDosErros] = useState(porta);
+  if (portaDosErros !== porta) { setPortaDosErros(porta); setTentou(false); setRecusa(null); }
   const topo = useRef<HTMLDivElement>(null);
   const muda = (p: Partial<Estado>) => setS(x => ({ ...x, ...p }));
   const envioNaObra = (cab.passos_medicao ?? [1]).includes(1);
@@ -767,7 +772,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
             <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
               erroDataBase={erros.reajusteDataBase} lido={leitura?.reajuste} />
           )}
-          <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel}
+          <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel && !confirmando}
             aoAnexar={(chave, f) => (chave === "oficio" ? muda({ oficio: f }) : chave === "planilha" ? muda({ planilha: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />
           {comEnvio && envio}
         </div>
@@ -901,8 +906,8 @@ const TIPO_MEDICAO: Record<string, string> = { execucao: "execução", reajuste:
 
 /** O escape (#952, decisao 7): a medicao nova pelo espelho, sem planilha nem carta. "Conferir espelho" mostra a previa
  *  do servidor (`/espelho/previa`); "Gerar espelho e abrir a medicao" grava (`/espelho`), que cria a medicao do nº
- *  novo em Espelho gerado. O motivo, opcional, vai para o historico. A medicao que ja' passou do espelho nao se gera
- *  por aqui: o servidor recusa e a tela diz onde fazer. */
+ *  novo em Espelho gerado. O motivo, opcional, vai para o historico. A medicao que ja' existe (fora a prevista do
+ *  cronograma) nao se gera por aqui: o espelho dela, ou a versao nova, e' feito na pagina dela. */
 function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoTrocar, aoSujar, aoCancelar, aoTitulo }: {
   contratoId: number; cab: Cabecalho; entradas: Entrada[]; inicial: { numero?: number; competencia?: string }; visivel?: boolean;
   aoTrocar: () => void; aoSujar: (texto: string | null) => void; aoCancelar: () => void;
@@ -941,8 +946,8 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
     aoTitulo(nOk && COMP.test(f.competencia) ? { titulo: `${ord(f.numero)} medição`, complemento: `· nova, competência ${compLonga(f.competencia)}` }
       : { titulo: "Nova medição", complemento: null });
   }, [visivel, nOk, f.numero, f.competencia, aoTitulo]);
-  const digitados = Object.values(f.valores).filter(v => v.trim()).length;
-  useEffect(() => { aoSujar(digitados ? "Os valores digitados não serão guardados." : null); }, [digitados, aoSujar]);
+  const digitados = Object.values(f.valores).filter(v => v.trim()).length + (f.motivo.trim() ? 1 : 0);
+  useEffect(() => { aoSujar(digitados ? "O que foi digitado no espelho não será guardado." : null); }, [digitados, aoSujar]);
 
   const erros = tentou ? {
     numero: !nOk ? "Informe o nº da medição (de 1 a 999)." : undefined,
@@ -980,18 +985,22 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
       return;
     }
     setOcupado("gerar"); setRecusa(null);
+    let r: { espelho_id: number };
     try {
-      const r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST",
+      r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST",
         body: JSON.stringify({ ...corpo(), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
-      const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`);
-      const destino = esp.medicoes.find(m => m.tipo !== "reajuste") ?? esp.medicoes[0];
-      aoSujar(null);
-      if (destino) ir({ tela: "medicao", obra: contratoId, id: destino.id }, { forcar: true });
-      else ir({ tela: "obra", id: contratoId, aba: "medicoes" }, { forcar: true });
-    } catch (e) { setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null); }
+    } catch (e) { setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null); return; }
+    // gravado: daqui em diante nada se repete (gerar de novo faria a versao 2); sem ler qual medicao, abre a obra
+    aoSujar(null);
+    const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`).catch(() => null);
+    const destino = esp?.medicoes.find(m => m.tipo !== "reajuste") ?? esp?.medicoes[0];
+    if (destino) ir({ tela: "medicao", obra: contratoId, id: destino.id }, { forcar: true });
+    else ir({ tela: "obra", id: contratoId, aba: "medicoes" }, { forcar: true });
   }
 
   const total = previa ? previa.medicoes.reduce((t, m) => t + m.valor_centavos, 0) : 0;
+  // a medicao que ja' existe (a prevista do cronograma e' a mesma medicao nova): o espelho vai na pagina dela
+  const jaExiste = previa?.medicoes.filter(m => m.existente && m.existente !== "prevista") ?? [];
   return (
     <div className="k-grade k-grade--principal nm-grade">
       <form className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Emitir espelho direto" onSubmit={ev => { ev.preventDefault(); void conferir(); }}>
@@ -1057,18 +1066,26 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
         </div>
       </form>
       <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Contrato">
-        <CartaoContrato contratoId={contratoId} cab={cab} anterior={anterior} projeto={false} bases={[]} carregando={lendo} />
+        <CartaoContrato contratoId={contratoId} cab={cab} anterior={anterior} projeto={false} bases={[]} carregando={lendo} idTitulo="nm-e-t-contrato" />
       </aside>
       {previa && (
         <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" aoFechar={() => { if (!ocupado) setPrevia(null); }}
           pe={<>
             <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
-            <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={ocupado === "gerar" || undefined}
-              aria-disabled={ocupado === "gerar" || undefined} onClick={() => { if (!ocupado) void gerar(); }}>
-              {ocupado === "gerar" ? "Gerando…" : "Gerar espelho e abrir a medição"}
-            </button>
+            {jaExiste.length === 0 && (
+              <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={ocupado === "gerar" || undefined}
+                aria-disabled={ocupado === "gerar" || undefined} onClick={() => { if (!ocupado) void gerar(); }}>
+                {ocupado === "gerar" ? "Gerando…" : "Gerar espelho e abrir a medição"}
+              </button>
+            )}
           </>}>
           <div className="k-pilha k-pilha--4">
+            {jaExiste.length > 0 && (
+              <Aviso tom="ruim" papel="alert" titulo={`${jaExiste.map(m => `A medição ${f.numero} de ${TIPO_MEDICAO[m.tipo] ?? m.tipo}`).join(" e ")} já existe.`}>
+                O espelho dela é gerado na página da medição.{" "}
+                <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }} ir={ir}>Abrir as medições da obra</Link>
+              </Aviso>
+            )}
             <dl className="k-total k-total--lista">
               <div className="k-total__linha"><dt className="k-total__rotulo">Período no espelho</dt><dd className="k-total__valor">{previa.periodo}</dd></div>
               {previa.medicoes.map(m => (
@@ -1324,7 +1341,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
         )}
         {espelhoAberto && (
           <div hidden={porta !== "espelho"}>
-            <EspelhoDireto contratoId={contratoId} cab={cab} entradas={entradas} inicial={inicial} visivel={porta === "espelho"} aoTrocar={() => escolher(null)}
+            <EspelhoDireto contratoId={contratoId} cab={cab} entradas={entradas} inicial={tipo === "projeto" ? { competencia: inicial.competencia } : inicial} visivel={porta === "espelho"} aoTrocar={() => escolher(null)}
               aoSujar={setSujoEspelho} aoCancelar={cancelar} aoTitulo={setTitulo} />
           </div>
         )}

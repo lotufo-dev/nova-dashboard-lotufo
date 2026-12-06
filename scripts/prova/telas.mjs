@@ -471,7 +471,7 @@ export const TELAS = [
   { rota: "nova-medicao", id: "nova-medicao-envio", caminho: "/obras/:obra/medicoes/nova?porta=externo", perfis: OPERA, espera: "#nm-edata" },
   { rota: "nova-medicao", id: "nova-medicao-espelho", caminho: "/obras/:obra/medicoes/nova?porta=espelho", perfis: OPERA, espera: "#nm-e-numero" },
   { rota: "nova-medicao", id: "nova-medicao-confirmar", caminho: "/obras/:obra/medicoes/nova?porta=protocolar", perfis: SO_ADMIN, antes: ".nm-docs",
-    espera: "dialog[open].k-janela", passos: [{ preencher: ["#nm-valor", "1.000,00"] }, { arquivo: ["#nm-oficio", "oficio.pdf"] },
+    espera: "dialog[open].k-janela", passos: [{ preencher: ["#nm-valor", "600.000,00"] }, { arquivo: ["#nm-oficio", "oficio.pdf"] },
       { arquivo: ["#nm-planilha", "planilha.pdf"] }, { clicar: 'button:has-text("Registrar e abrir a medição")' }] },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"

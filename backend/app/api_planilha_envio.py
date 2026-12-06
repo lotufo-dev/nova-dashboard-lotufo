@@ -12,7 +12,6 @@ from app.api_medicoes import ID, _medicao_existe, peca_validada
 from app.permissoes import exigir
 
 router = APIRouter()
-TETO_PLANILHA = 25 * 1024 * 1024
 
 
 class PreviaIn(BaseModel):

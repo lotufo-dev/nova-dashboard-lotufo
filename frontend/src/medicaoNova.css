@@ -26,11 +26,12 @@
 
 /* A escolha da porta (#952): um cartão-botão por porta; a do espelho direto, de escape, com o ícone âmbar. */
 .nm-portas { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--k-espaco-4); }
-.nm-porta { display: flex; flex-direction: column; align-items: flex-start; gap: var(--k-espaco-2); min-height: 150px; padding: var(--k-espaco-5);
+/* .nm-portas na frente: a .ta zera o botão sem classe k- (ta-casca.css) com o mesmo peso de uma classe */
+.nm-portas > .nm-porta { display: flex; flex-direction: column; align-items: flex-start; gap: var(--k-espaco-2); min-height: 150px; padding: var(--k-espaco-5);
   border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco); color: var(--ta-cinza-700);
   font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; text-align: left; cursor: pointer; }
-.nm-porta:hover { border-color: var(--ta-marca); }
-.nm-porta:focus-visible { border-color: var(--ta-marca); outline: none; box-shadow: var(--k-anel-foco); }
+.nm-portas > .nm-porta:hover { border-color: var(--ta-marca); }
+.nm-portas > .nm-porta:focus-visible { border-color: var(--ta-marca); outline: none; box-shadow: var(--k-anel-foco); }
 .nm-porta__icone { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--ta-raio-10); background: var(--ta-marca-50); color: var(--ta-marca); }
 .nm-porta--escape .nm-porta__icone { background: var(--ta-ambar-50); color: var(--ta-ambar-700); }
 .nm-porta__titulo { color: var(--ta-cinza-800); font-size: var(--ta-texto-16); line-height: 24px; font-weight: 600; }
@@ -48,8 +49,8 @@
 .nm-doc__nome { color: var(--ta-cinza-700); }
 .nm-doc__erro { color: var(--ta-vermelho-700); }
 .nm-doc__erro .k-icone { margin-right: var(--k-espaco-1); vertical-align: -2px; }
-.nm-doc__remover, .nm-doc__remover:hover:not(:disabled) { border-color: var(--ta-vermelho-200); color: var(--ta-vermelho-700); }
-.nm-doc__remover:hover:not(:disabled) { background: var(--ta-vermelho-50); }
+.nm-doc .k-botao.nm-doc__remover, .nm-doc .k-botao.nm-doc__remover:hover:not(:disabled) { border-color: var(--ta-vermelho-200); color: var(--ta-vermelho-700); }
+.nm-doc .k-botao.nm-doc__remover:hover:not(:disabled) { background: var(--ta-vermelho-50); }
 /* o arquivo sobre a linha: borda de 2 px e fundo azul do kit, por dentro (a altura não muda) */
 .nm-doc[data-estado~="sobre"] > th, .nm-doc[data-estado~="sobre"] > td { background: var(--ta-marca-50); }
 .nm-doc[data-estado~="sobre"] { outline: 2px solid var(--ta-marca); outline-offset: -2px; }

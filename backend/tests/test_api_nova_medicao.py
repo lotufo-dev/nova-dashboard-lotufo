@@ -298,6 +298,20 @@ def test_documento_recusado_nao_cria_a_medicao_nem_grava_arquivo(api, tmp_path):
     assert _medicoes(cid) == 0
 
 
+def test_documentos_que_passam_do_teto_somados_sao_recusados_sem_criar_a_medicao(api, monkeypatch):
+    # a soma e' conferida arquivo a arquivo (segunda revisao da #952): 20 arquivos de 40 MB nao ficam na memoria
+    from app import api_medicoes
+    cl, cid, _ = api
+    _regra_ativa(cid)
+    monkeypatch.setattr(api_medicoes, "TETO_DOCUMENTOS_NA_ABERTURA", 30)
+    um = b"%PDF-1.4 " + b"x" * 11                                    # 20 bytes: um passa, dois juntos nao
+    r = _nova_com_documentos(cl, cid, [_doc("a.pdf", um), _doc("b.pdf", um)], ["fotos", "boletim"])
+    assert r.status_code == 413 and "passam de" in r.json()["detail"], r.text
+    assert _medicoes(cid) == 0
+    r = _nova_com_documentos(cl, cid, [_doc("a.pdf", um)], ["fotos"])
+    assert r.status_code == 201, r.text
+
+
 def test_recusa_do_envio_desfaz_os_documentos_junto(api):
     cl, cid, _ = api
     _regra_ativa(cid)

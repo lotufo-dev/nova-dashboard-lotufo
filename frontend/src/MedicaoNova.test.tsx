@@ -745,4 +745,48 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     expect(JSON.parse(gerado[1].body).motivo).toBe("Órgão pediu o espelho antes da planilha");
     await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/88"));
   });
+
+  it("espelho direto: a medição que já existe não se gera daqui; gravado o espelho, a falha da leitura seguinte abre a obra", async () => {
+    const ENTRADAS = [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }];
+    const previa = (existente: string | null) => ({ saidas: [], medicoes: [{ tipo: "execucao", valor_centavos: 100, existente }], avisos: [], periodo: "11/2026" });
+    let existente: string | null = "espelho_gerado";
+    responder();
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, op?: { method?: string }) => {
+      if (url.endsWith("/espelho") && !op?.method) return { regra: { situacao: "ativa", entradas: ENTRADAS }, espelhos: [] };
+      if (url.endsWith("/espelho/previa")) return previa(existente);
+      if (url.endsWith("/espelho") && op?.method === "POST") return { espelho_id: 6 };
+      if (url.endsWith("/api/espelhos/6")) throw new ApiErro(500, "Falha no servidor");
+      return normal(url);
+    });
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1,00" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    let janela = screen.getByRole("dialog");
+    expect(texto(within(janela).getByRole("alert"))).toContain("A medição 13 de execução já existe.");
+    expect(within(janela).queryByRole("button", { name: "Gerar espelho e abrir a medição" })).toBeNull();
+    fireEvent.click(within(janela).getByRole("button", { name: "Voltar" }));
+
+    existente = "prevista";                                       // a prevista do cronograma e' a mesma medicao nova
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    janela = screen.getByRole("dialog");
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
+    await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes"));
+    expect(api.mock.calls.filter(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")).toHaveLength(1);
+  });
+
+  it("trocar de porta leva o preenchido, mas não os erros nem a recusa da outra porta", async () => {
+    responder();
+    apiForm.mockRejectedValue(new ApiErro(409, "A 13ª medição já existe nesta obra"));
+    const { rerender } = render(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "protocolar" }} />);
+    await formularioPronto();
+    preencher();
+    await registrar();
+    expect(await screen.findByText(/O servidor recusou o registro/)).toBeTruthy();
+    rerender(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "externo" }} />);
+    expect(screen.queryByText(/O servidor recusou o registro/)).toBeNull();
+    expect(screen.queryByText("Informe a data do envio.")).toBeNull();
+    expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,00");
+  });
 });

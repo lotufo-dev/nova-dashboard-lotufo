@@ -408,6 +408,8 @@ def desmarcar_final(medicao_id: ID, dados: DesmarcarFinalIn, usuario: dict = Dep
 # mesmo teto da planilha editavel do protocolo (api_protocolos.TETO_PLANILHA; importar daria ciclo: ele importa
 # este modulo)
 TETO_PLANILHA = 25 * 1024 * 1024
+# os documentos complementares da abertura (#952), somados: o pacote vai no e-mail ao protocolo
+TETO_DOCUMENTOS_NA_ABERTURA = pdfs.TETO_BYTES_PACOTE
 
 
 def _pdf_validado(arquivo: UploadFile, teto_bytes: int = arquivos.TETO_BYTES) -> bytes:
@@ -643,7 +645,14 @@ def registrar_planilha(contrato_id: ID,
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     validados = _anexos_validados(oficio, planilha)
-    complementares = [(t, *peca_validada(d)) for t, d in zip(documentos_tipos, documentos, strict=True)]
+    complementares, soma = [], 0
+    for t, d in zip(documentos_tipos, documentos, strict=True):
+        nome, conteudo, ext = peca_validada(d)
+        soma += len(conteudo)
+        if soma > TETO_DOCUMENTOS_NA_ABERTURA:   # a soma, arquivo a arquivo: a requisicao nao segura 20 arquivos de 40 MB
+            raise HTTPException(413, f"Os documentos complementares passam de {TETO_DOCUMENTOS_NA_ABERTURA // (1024 * 1024)} MB "
+                                     "juntos: anexe o restante depois, na página da medição")
+        complementares.append((t, nome, conteudo, ext))
     try:
         gravados = []
         for t, nome, conteudo, ext in complementares:    # depois de validar todos: a recusa nao deixa arquivo
