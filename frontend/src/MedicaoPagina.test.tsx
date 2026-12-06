@@ -1653,4 +1653,22 @@ describe("Página da medição: a fileira dos passos só rola quando não cabe",
   it("sem caber, rola de lado", () => {
     expect(faixaCom(400, 620).getAttribute("data-estado")).toBe("rola");
   });
+
+  it("um passo que alarga depois de montado (visto de feito, fonte) liga a rolagem no desenho seguinte", () => {
+    let borda = 620;
+    const rect = (right: number) => ({ left: 0, right, top: 0, bottom: 48, width: right, height: 48, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+      return this.classList.contains("k-passos") ? 677 : 0;
+    });
+    const caixa = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return rect(this.tagName === "LI" ? borda : 677);
+    });
+    const passos = (feito: boolean) => <FaixaDosPassos><ol><li>Planilha e carta</li><li>{feito ? "✓ " : ""}Pagamento</li></ol></FaixaDosPassos>;
+    const { container, rerender } = render(passos(false));
+    expect(container.querySelector(".k-passos")!.getAttribute("data-estado")).toBeNull();
+    borda = 700;
+    rerender(passos(true));
+    clientWidth.mockRestore(); caixa.mockRestore();
+    expect(container.querySelector(".k-passos")!.getAttribute("data-estado")).toBe("rola");
+  });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
 import { semRSOrfao } from "./avisos";
@@ -946,24 +946,27 @@ function EsqueletoDaMedicao() {
 export function FaixaDosPassos({ children }: { children: ReactNode }) {
   const faixa = useRef<HTMLDivElement>(null);
   const [rola, setRola] = useState(false);
-  useEffect(() => {
+  const medir = useCallback(() => {
     const el = faixa.current;
     const lista = el?.firstElementChild as HTMLElement | null;
-    if (!el || !lista) return;
-    const medir = () => {
-      const ultimo = lista.lastElementChild as HTMLElement | null;
-      const largura = ultimo ? ultimo.getBoundingClientRect().right - lista.getBoundingClientRect().left : 0;
-      const r = largura > el.clientWidth + 1;
-      setRola(a => (a === r ? a : r));
-    };
-    medir();
+    const ultimo = lista?.lastElementChild as HTMLElement | null;
+    if (!el || !lista || !ultimo) return;
+    const r = ultimo.getBoundingClientRect().right - lista.getBoundingClientRect().left > el.clientWidth + 1;
+    setRola(a => (a === r ? a : r));
+  }, []);
+  // a cada desenho (passo que vira feito ganha o visto, o seguinte a marca): antes da pintura, sem piscar vazando
+  useLayoutEffect(medir);
+  // a fileira e cada passo mudando de largura sem novo desenho (janela, fonte que chega depois)
+  useEffect(() => {
+    const el = faixa.current;
     window.addEventListener("resize", medir);
-    // jsdom (testes) nao tem ResizeObserver: la' a medicao unica basta
-    if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", medir);
+    void document.fonts?.ready.then(medir);
+    // jsdom (testes) nao tem ResizeObserver: la' a medicao a cada desenho basta
+    if (!el || typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", medir);
     const observador = new ResizeObserver(medir);
     observador.observe(el);
-    observador.observe(lista);
+    for (const item of Array.from(el.querySelectorAll("li"))) observador.observe(item);
     return () => { observador.disconnect(); window.removeEventListener("resize", medir); };
-  }, []);
+  }, [medir]);
   return <div ref={faixa} className="k-passos" data-estado={rola ? "rola" : undefined}>{children}</div>;
 }
