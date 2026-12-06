@@ -161,7 +161,8 @@ def _previa(cl, mid):
 
 def _corpo(pv: dict, **extra) -> dict:
     return {**{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
-            "anexos_previa": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]], **extra}
+            "anexos_previa": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]],
+            "pendencias_previa": [p["mensagem"] for p in pv["pendencias"]], **extra}
 
 
 def _linhas(sql, *args):
@@ -790,13 +791,12 @@ def test_pendencias_que_mudaram_depois_da_previa_recusam_o_envio(api, monkeypatc
     pv = _previa(cl, mid).json()
     assert "carta_conferindo" in [p["codigo"] for p in pv["pendencias"]]
     conferencia_cartas.rodar(cid, rodadas[0])
-    corpo = _corpo(pv, justificativa="a conferência ainda roda, envio assim",
-                   pendencias_previa=[p["mensagem"] for p in pv["pendencias"]])
+    corpo = _corpo(pv, justificativa="a conferência ainda roda, envio assim")
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo)
     assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
     assert "pendências mudaram" in r.json()["detail"]["mensagem"]
     pv = _previa(cl, mid).json()
-    corpo = _corpo(pv, justificativa="a diretoria assina e reenvia", pendencias_previa=[p["mensagem"] for p in pv["pendencias"]])
+    corpo = _corpo(pv, justificativa="a diretoria assina e reenvia")
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo).status_code == 200
 
 
@@ -834,6 +834,29 @@ def test_tentar_de_novo_so_na_carta_vigente_e_com_quem_pediu(api, monkeypatch):
     ev = _linhas("SELECT usuario_id FROM audit_log WHERE acao='medicao.carta_conferida' AND entidade_id=? ORDER BY id",
                  mid)[-1]
     assert ev["usuario_id"] == outro
+
+
+def test_tentar_de_novo_depois_do_envio_e_recusado(api, monkeypatch):
+    """A versao enviada nao muda mais: nem a conferencia da carta dela roda de novo."""
+    cl, aplicar = api
+    mid, cid, montado = _montada(cl, aplicar)
+    _na_conferencia(monkeypatch, leitura_pdf.TextoInadequado("fila"))
+    _anexar_assinada(cl, mid, _assinar(montado))
+    pv = _previa(cl, mid).json()
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, justificativa="conferência fica para depois")
+                   ).status_code == 200
+    r = cl.post(f"/api/medicoes/{mid}/cartas/{cid}/conferir", json={})
+    assert r.status_code == 409 and "já foi enviada" in r.json()["detail"]
+    assert _linhas("SELECT id FROM audit_log WHERE acao='medicao.carta_conferir_de_novo'") == []
+
+
+def test_thread_que_quebra_nao_derruba_nada(monkeypatch, caplog):
+    """Revisao da parte C, achado 8: nem a falha fora da leitura (banco travado, por exemplo) escapa da thread."""
+    def quebra(carta_id, rodada):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(conferencia_cartas, "_rodar", quebra)
+    conferencia_cartas.rodar(1, "x")
+    assert "conferencia da carta 1" in caplog.text
 
 
 def test_rodada_descartada_desiste_da_vaga(api, monkeypatch):
@@ -888,8 +911,11 @@ def test_dois_envios_simultaneos_com_a_carta_montada_mandam_um_email_so(api, mon
     from tests.test_envio_reserva import CorreioFalso
     cl, aplicar = api
     mid = _medicao(cl, aplicar(carta_medicao=_carta()))
-    assert _montar(cl, mid).status_code == 200
+    cid = _montar(cl, mid).json()["carta_id"]
+    real = leitura_pdf.com_limite
+    _na_conferencia(monkeypatch, leitura_pdf.TextoInadequado("fila"))      # a conferencia nao terminou
     assert cl.post(f"/api/medicoes/{mid}/cartas/medicao/assinada", files={"arquivo": _pdf("assinada")}).status_code == 200
+    monkeypatch.setattr(leitura_pdf, "com_limite", real)
     pv = _previa(cl, mid).json()
     corpo = _corpo(pv, justificativa="memória vai no próximo envio")
     respostas = []
@@ -899,6 +925,7 @@ def test_dois_envios_simultaneos_com_a_carta_montada_mandam_um_email_so(api, mon
             respostas.append(cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo))
             respostas.append(_montar(cl, mid))
             respostas.append(cl.post(f"/api/medicoes/{mid}/cartas/medicao/assinada", files={"arquivo": _pdf("outra")}))
+            respostas.append(cl.post(f"/api/medicoes/{mid}/cartas/{cid}/conferir", json={}))
         t = threading.Thread(target=outro)
         t.start(); t.join()
 
@@ -906,5 +933,6 @@ def test_dois_envios_simultaneos_com_a_carta_montada_mandam_um_email_so(api, mon
     monkeypatch.setattr(correio, "cliente", falso)
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo)
     assert r.status_code == 200, r.text
-    assert [x.status_code for x in respostas] == [409, 409, 409]
+    assert [x.status_code for x in respostas] == [409, 409, 409, 409]
+    assert isinstance(respostas[3].json()["detail"], dict)        # o detalhe da reserva, nao "ja' terminou"
     assert len(falso.enviados) == 1

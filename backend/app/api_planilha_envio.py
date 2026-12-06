@@ -38,8 +38,9 @@ class EnvioIn(BaseModel):
     # dela, o envio recusa
     anexos_previa: list[AnexoConferido] = Field(max_length=60)
     # #953 (parte C): as pendencias que a pessoa viu e justificou na previa (as mensagens). A conferencia do assinado
-    # termina sozinha e muda a lista: diferente da de agora, o envio recusa como os anexos (a tela reabre a previa)
-    pendencias_previa: list[str] | None = Field(default=None, max_length=60)
+    # termina sozinha e muda a lista: diferente da de agora, o envio recusa como os anexos (a tela reabre a previa).
+    # Obrigatorio, como `anexos_previa`: a aba aberta antes do deploy recebe 422 e recarrega
+    pendencias_previa: list[str] = Field(max_length=60)
 
 
 @router.get("/api/medicoes/{mid}/respostas-orgao")

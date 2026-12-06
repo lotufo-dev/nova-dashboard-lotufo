@@ -139,8 +139,8 @@ def conferir_pdfs(montado_pdf: bytes, assinado_pdf: bytes) -> dict:
 # pagina com k ancoras no montado tem de ter, no assinado, pelo menos k imagens a mais que no montado. Contar (e nao
 # casar posicao) segue valendo quando o DocuSign envolve a pagina num Form com outra matriz. O ganho que TODA pagina
 # teve (um logotipo no carimbo, por exemplo) e' descontado: a linha de base e' o menor ganho das paginas sem ancora.
-TETO_PAGINAS_CARTA = 650
-ILEGIVEL = "O PDF assinado não pôde ser lido para a conferência: anexe o arquivo que o DocuSign entregou"        # o montado vai ate' `ancoras_docusign.TETO_PAGINAS` (600); o assinado traz o certificado
+TETO_PAGINAS_CARTA = 650        # o montado vai ate' `ancoras_docusign.TETO_PAGINAS` (600); o assinado traz o certificado
+ILEGIVEL = "O PDF assinado não pôde ser lido para a conferência: anexe o arquivo que o DocuSign entregou"
 
 
 def _paginas_pdfium(pdf: bytes, ancora: str) -> list[tuple[int, int]]:
@@ -175,6 +175,8 @@ def conferir_carta(opcoes: dict) -> dict:
     try:        # o assinado vem de fora: o que nao se le e' resultado da conferencia, nao falha dela
         assinado = leitura_pdf.textos_por_pagina(opcoes["assinado"], TETO_PAGINAS_CARTA)
         a = _paginas_pdfium(opcoes["assinado"], opcoes["ancora"]) if opcoes.get("montado") is not None else []
+    except MemoryError:             # do servidor, nao do arquivo: "nao terminou", e a pessoa tenta de novo
+        raise
     except Exception:
         return {"ok": False, "avisos": [{"codigo": "ilegivel", "mensagem": ILEGIVEL}]}
     if opcoes.get("montado") is None:

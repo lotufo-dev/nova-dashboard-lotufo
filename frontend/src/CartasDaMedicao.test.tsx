@@ -246,6 +246,23 @@ describe("Cartas da medição (#953)", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("useCartas: sessão vencida ou sem permissão para a releitura na hora", async () => {
+    vi.useFakeTimers();
+    try {
+      const rodando = { ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "conferindo" } } })] };
+      api.mockResolvedValueOnce(rodando).mockRejectedValue(new ApiErro(401, "Sessão expirada"));
+      function Sonda() {
+        const [e] = useCartas(5, 1);
+        return <span>{e?.cartas[0].montada?.conferencia?.situacao ?? "sem bloco"}</span>;
+      }
+      render(<Sonda />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      expect(api).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("conferindo")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("quem só consulta vê as cartas e baixa, sem botão", () => {
     montar({ ...ESTADO, cartas: [...ESTADO.cartas, carta("medicao_reajuste", "Carta da medição e do reajuste",
       { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] }, false);

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -32,6 +32,8 @@ export const usaCartas = (e: EstadoCartas | null): e is EstadoCartas =>
   !!e && Array.isArray(e.cartas) && e.com_envio && !e.carta_da_versao;
 
 const RELER_MS = 3000;
+// Releituras seguidas que falham antes de desistir (~6 min, o prazo da conferencia no servidor); 401 e 403 param na hora.
+const FALHAS_MAX = 120;
 
 /** Alguma carta com a conferencia do assinado rodando no servidor. */
 const conferindo = (e: EstadoCartas | null) =>
@@ -43,6 +45,7 @@ export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | n
   const [e, setE] = useState<EstadoCartas | null>(null);
   const [n, setN] = useState(0);
   const atual = useRef<EstadoCartas | null>(null);
+  const falhas = useRef(0);
   useEffect(() => { atual.current = e; }, [e]);
   useEffect(() => {
     let vivo = true;
@@ -50,12 +53,21 @@ export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | n
     // a proxima releitura sai depois da resposta: servidor lento nao acumula pedidos
     const seguir = (x: EstadoCartas | null) => { if (conferindo(x)) espera = setTimeout(() => setN(k => k + 1), RELER_MS); };
     api<EstadoCartas>(`/api/medicoes/${medicaoId}/cartas`)
-      .then(x => { if (!vivo) return; const novo = x && Array.isArray(x.cartas) ? x : null; setE(novo); seguir(novo); })
-      .catch(() => {
+      .then(x => {
         if (!vivo) return;
-        // a releitura que falha (servidor reiniciando) guarda o que a tela mostrava e segue tentando
+        falhas.current = 0;
+        const novo = x && Array.isArray(x.cartas) ? x : null;
+        setE(novo); seguir(novo);
+      })
+      .catch(erro => {
+        if (!vivo) return;
+        // a releitura que falha (servidor reiniciando) guarda o que a tela mostrava e segue tentando, ate' o teto;
+        // sessao vencida ou sem permissao nao se resolve tentando de novo
         const antes = atual.current?.medicao_id === medicaoId ? atual.current : null;
-        setE(antes); seguir(antes);
+        setE(antes);
+        falhas.current += 1;
+        const negado = erro instanceof ApiErro && (erro.status === 401 || erro.status === 403);
+        if (!negado && falhas.current < FALHAS_MAX) seguir(antes);
       });
     return () => { vivo = false; if (espera) clearTimeout(espera); };
   }, [medicaoId, versao, n]);

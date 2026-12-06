@@ -201,6 +201,32 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(corpo.pendencias_previa).toEqual(["Falta a peça que o órgão exige: Memória de cálculo"]);
   });
 
+  it("pendências que mudaram depois da prévia (#953, parte C): a prévia volta com a lista nova e a justificativa em branco", async () => {
+    const antes = { ...PREVIA, pendencias: [{ codigo: "carta_conferindo", mensagem: "Carta da medição: a conferência da assinatura ainda está rodando" }] };
+    const depois = { ...PREVIA, pendencias: [{ codigo: "carta_conferencia", mensagem: "Carta da medição: Nenhuma página tem o carimbo do DocuSign" }] };
+    let previas = 0;
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return detalhe();
+      if (url === "/api/medicoes/5/envio-planilha/previa") return previas++ === 0 ? antes : depois;
+      if (url === "/api/medicoes/5/envio-planilha") {
+        throw new ApiErro(422, "As pendências mudaram depois da prévia: confira a prévia de novo antes de enviar",
+          { codigo: "ANEXOS_MUDARAM", mensagem: "As pendências mudaram depois da prévia: confira a prévia de novo antes de enviar" });
+      }
+      return [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog");
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    expect(await within(janela).findByText(/ainda está rodando/)).toBeTruthy();
+    fireEvent.change(within(janela).getByLabelText(/Justificativa/), { target: { value: "a conferência ainda roda, envio assim" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await within(janela).findByText(/Nenhuma página tem o carimbo/)).toBeTruthy();
+    expect(within(janela).getByText(/As pendências mudaram depois da prévia/)).toBeTruthy();
+    expect((within(janela).getByLabelText(/Justificativa/) as HTMLTextAreaElement).value).toBe("");
+  });
+
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {
     const motivo = "Na SES-MT não há envio da planilha/carta: a medição vai com a nota";
     servidor(() => detalhe({}, { disponivel: false, motivo }));

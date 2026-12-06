@@ -65,7 +65,8 @@ def _peca(cl, mid, tipo="boletim"):
 
 def _corpo(pv: dict, **extra) -> dict:
     return {"numero_oficio": "337", **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
-            "anexos_previa": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]], **extra}
+            "anexos_previa": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]],
+            "pendencias_previa": [p["mensagem"] for p in pv["pendencias"]], **extra}
 
 
 def _pronta(cl, cid, **kw):
@@ -256,7 +257,7 @@ def test_mtpar_nao_oferece_o_envio_da_planilha(api, monkeypatch):
     assert r.status_code == 422 and "MT-PAR" in r.json()["detail"]
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json={
         "numero_oficio": "337", "para": ["protocolo@orgao-b.exemplo.com.br"], "copia": [], "assunto": "x",
-        "corpo": "x", "anexos_previa": []})
+        "corpo": "x", "anexos_previa": [], "pendencias_previa": []})
     assert "MT-PAR" in r.json()["detail"]
     assert r.status_code == 422 and falso.enviados == []
     assert _linha("SELECT estado FROM medicoes WHERE id=?", mid) == {"estado": "planilha_gerada"}
@@ -291,7 +292,7 @@ def test_ses_e_prefeitura_nao_oferecem_o_envio_da_planilha(api, monkeypatch, fam
     assert r.status_code == 422 and r.json()["detail"] == motivo
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json={
         "numero_oficio": "337", "para": ["protocolo@orgao-c.exemplo.com.br"], "copia": [], "assunto": "x",
-        "corpo": "x", "anexos_previa": []})
+        "corpo": "x", "anexos_previa": [], "pendencias_previa": []})
     assert r.status_code == 422 and r.json()["detail"] == motivo and falso.enviados == []
     r = _peca(cl, mid)
     assert r.status_code == 422 and r.json()["detail"] == motivo
@@ -395,6 +396,9 @@ def test_envio_sem_a_conferencia_da_previa_e_recusado(api, monkeypatch):
     monkeypatch.setattr(correio, "cliente", falso)
     corpo = _corpo(pv)
     del corpo["anexos_previa"]
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo).status_code == 422
+    corpo = _corpo(pv)              # #953 (parte C): sem as pendencias vistas na previa, tambem nao sai
+    del corpo["pendencias_previa"]
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo).status_code == 422
     assert falso.enviados == []
 
