@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Usuario } from "./Login";
-import MedicaoPagina from "./MedicaoPagina";
+import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
 // painel aberto e a coluna com o Resumo e a Linha do tempo. Os passos tem teste proprio (PassoAnalise, PassoNotas,
@@ -1626,5 +1626,31 @@ describe("MT-PAR: o passo do boletim antes do espelho (issue #753)", () => {
     expect(screen.queryByText(/Boletim não anexado/)).toBeNull();
     await abrirMenu();
     expect(itensDoMenu()).toContain("Registrar boletim");
+  });
+});
+
+// 06/12/2026: a fileira dos passos era sempre caixa de rolagem; por causa da dica do Pagamento (abre por baixo) ela rolava
+// tambem para cima, e a roda do mouse escondia os nomes. Agora so' rola (de lado) quando os passos nao cabem.
+describe("Página da medição: a fileira dos passos só rola quando não cabe", () => {
+  afterEach(cleanup);
+  function faixaCom(larguraDaFaixa: number, bordaDoUltimo: number) {
+    const rect = (right: number) => ({ left: 0, right, top: 0, bottom: 48, width: right, height: 48, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+      return this.classList.contains("k-passos") ? larguraDaFaixa : 0;
+    });
+    const caixa = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return rect(this.tagName === "LI" ? bordaDoUltimo : larguraDaFaixa);
+    });
+    const { container } = render(<FaixaDosPassos><ol><li>Planilha e carta</li><li>Pagamento</li></ol></FaixaDosPassos>);
+    clientWidth.mockRestore(); caixa.mockRestore();
+    return container.querySelector(".k-passos")!;
+  }
+
+  it("cabendo, a fileira não é caixa de rolagem", () => {
+    expect(faixaCom(677, 620).getAttribute("data-estado")).toBeNull();
+  });
+
+  it("sem caber, rola de lado", () => {
+    expect(faixaCom(400, 620).getAttribute("data-estado")).toBe("rola");
   });
 });

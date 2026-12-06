@@ -727,7 +727,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
 
   // ---------------------------------------------------------------- abas, Resumo e Linha do tempo
   const abas = (
-    <div className="k-passos">
+    <FaixaDosPassos>
       <ol className="k-passos__lista" role="tablist" aria-label="Passos da medição">
         {passos.map((n, i) => {
           const s = sit(n);
@@ -754,7 +754,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           );
         })}
       </ol>
-    </div>
+    </FaixaDosPassos>
   );
   const numeroSiga = planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero ?? null;
   const proc = processosSiga ? processoDa(processosSiga, m.id, numeroSiga) : null;
@@ -937,4 +937,33 @@ function EsqueletoDaMedicao() {
       </div>
     </div>
   );
+}
+
+/** A fileira dos passos (.k-passos): so' rola de lado quando os passos nao cabem (data-estado="rola"). Cabendo, nao e'
+ *  caixa de rolagem: antes ela era sempre (overflow-x: auto), o navegador a deixava rolar tambem na vertical por causa da
+ *  dica do passo fechado, que abre por baixo, e a roda do mouse ou a busca da pagina subiam os nomes para fora da vista
+ *  (06/12/2026). A conta usa a borda do ultimo passo, nao o scrollWidth, que contaria a dica. */
+export function FaixaDosPassos({ children }: { children: ReactNode }) {
+  const faixa = useRef<HTMLDivElement>(null);
+  const [rola, setRola] = useState(false);
+  useEffect(() => {
+    const el = faixa.current;
+    const lista = el?.firstElementChild as HTMLElement | null;
+    if (!el || !lista) return;
+    const medir = () => {
+      const ultimo = lista.lastElementChild as HTMLElement | null;
+      const largura = ultimo ? ultimo.getBoundingClientRect().right - lista.getBoundingClientRect().left : 0;
+      const r = largura > el.clientWidth + 1;
+      setRola(a => (a === r ? a : r));
+    };
+    medir();
+    window.addEventListener("resize", medir);
+    // jsdom (testes) nao tem ResizeObserver: la' a medicao unica basta
+    if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", medir);
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    observador.observe(lista);
+    return () => { observador.disconnect(); window.removeEventListener("resize", medir); };
+  }, []);
+  return <div ref={faixa} className="k-passos" data-estado={rola ? "rola" : undefined}>{children}</div>;
 }
