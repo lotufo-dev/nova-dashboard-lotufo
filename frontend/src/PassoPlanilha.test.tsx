@@ -304,6 +304,26 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
   });
 
+  it("obra com a carta montada pelo sistema: a revisão vai sem a carta assinada e a confirmação manda montar (#954, parte D)", async () => {
+    let atual = detalhe({}, { carta_montada: true });
+    servidor(() => atual);
+    apiForm.mockImplementation(async () => { atual = detalhe({ planilhas: [V1, V2] }, { carta_montada: true }); return { versao: 2 }; });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
+    expect(within(form).queryByText("Carta de Ofício assinada (PDF)")).toBeNull();
+    fireEvent.change(within(form).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
+    const entradas = form.querySelectorAll<HTMLInputElement>("input[type=file]");
+    expect(entradas).toHaveLength(1);
+    fireEvent.change(entradas[0], { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar revisão" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalled());
+    const [, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(fd.get("oficio")).toBeNull();
+    expect((fd.get("planilha") as File).name).toBe("planilha-rev01.xlsx");
+    expect(await screen.findByText("Revisão registrada: Versão 2 da 4ª medição. Falta montar a carta e registrar o envio da Versão 2 ao órgão.")).toBeTruthy();
+  });
+
   it("revisão registrada e não enviada é a vez: “… · Versão 2”, sem Registrar revisão, com Versões e Comparar versões; avisa a página", async () => {
     const lido = (v: number) => ({ valor_centavos: v, motivo: null });
     const comparacao = { comparavel: true, estrutura_mudou: false,

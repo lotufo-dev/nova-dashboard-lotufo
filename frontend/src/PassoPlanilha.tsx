@@ -338,7 +338,7 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
           <FormRevisao d={d} vigente={vigente} aoFechar={() => setPainel(null)}
             aoRegistrar={proxima => {
               setPainel(null); setRecusa("");
-              setConfirmacao(`Revisão registrada: ${proxima} da ${d.numero}ª medição. Falta registrar o envio da ${proxima} ao órgão.`);
+              setConfirmacao(`Revisão registrada: ${proxima} da ${d.numero}ª medição. Falta ${s.carta_montada ? "montar a carta e " : ""}registrar o envio da ${proxima} ao órgão.`);
               depois();
             }} />
         </>
@@ -513,7 +513,9 @@ function useAvisosDoPeriodo(d: DetalhePlanilha, inicio: string): string[] {
 }
 
 /** "Registrar revisão" (a versão seguinte): motivo (10 caracteres ou mais), periodo, valor solicitado, oficio assinado e a
- *  planilha. A mesma chamada do Revisao da identidade antiga: POST /api/medicoes/{id}/planilhas (Form). */
+ *  planilha. A mesma chamada do Revisao da identidade antiga: POST /api/medicoes/{id}/planilhas (Form).
+ *  #954 (parte D): na obra com o texto da carta cadastrado (`carta_montada`), sem o oficio assinado: a carta da revisao
+ *  e' montada no bloco "Cartas", como a da abertura. */
 function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
   d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRegistrar: (proxima: string) => void;
 }) {
@@ -529,12 +531,13 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
   const [recusa, setRecusa] = useState("");
   const avisos = useAvisosDoPeriodo(d, inicio);
   const proxima = rotuloVersao(vigente.versao + 1);
+  const montada = !!d.envio_planilha.carta_montada;
   const falta = {
     motivo: tamanho(motivo) < MIN_MOTIVO ? `Escreva o motivo da revisão, com ${MIN_MOTIVO} caracteres ou mais.` : undefined,
     inicio: !inicio ? "Informe o início do período." : undefined,
     fim: !fim ? "Informe o fim do período." : undefined,
     valor: !valor ? "Informe o valor solicitado." : undefined,
-    oficio: !oficio ? "Anexe a carta de ofício assinada." : undefined,
+    oficio: !oficio && !montada ? "Anexe a carta de ofício assinada." : undefined,
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
   const erro = (k: keyof typeof falta) => (tentou ? falta[k] : undefined);
@@ -551,7 +554,7 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
     fd.append("periodo_inicio", inicio);
     fd.append("periodo_fim", fim);
     fd.append("valor", valor);
-    fd.append("oficio", oficio!);
+    if (oficio && !montada) fd.append("oficio", oficio);
     fd.append("planilha", planilha!);
     setOcupado(true); setRecusa("");
     try {
@@ -592,10 +595,12 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
         <Campo rotulo="Valor solicitado" id={`${id}-valor`} obrigatorio erro={erro("valor")}>
           <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
         </Campo>
-        <CampoRotulo rotulo="Carta de Ofício assinada (PDF)" obrigatorio largo erro={erro("oficio")}>
-          {arquivo(oficio, () => setOficio(null),
-            <Soltar linha texto="Arraste a carta" aceitar="application/pdf,.pdf" erro={!!erro("oficio")} desligado={ocupado} aoEscolher={a => setOficio(a[0] ?? null)} />)}
-        </CampoRotulo>
+        {!montada && (
+          <CampoRotulo rotulo="Carta de Ofício assinada (PDF)" obrigatorio largo erro={erro("oficio")}>
+            {arquivo(oficio, () => setOficio(null),
+              <Soltar linha texto="Arraste a carta" aceitar="application/pdf,.pdf" erro={!!erro("oficio")} desligado={ocupado} aoEscolher={a => setOficio(a[0] ?? null)} />)}
+          </CampoRotulo>
+        )}
         <CampoRotulo rotulo="Planilha (xlsx ou PDF)" obrigatorio largo erro={erro("planilha")}>
           {arquivo(planilha, () => setPlanilha(null),
             <Soltar linha texto="Arraste a planilha" aceitar=".xlsx,.pdf,application/pdf" erro={!!erro("planilha")} desligado={ocupado} aoEscolher={a => setPlanilha(a[0] ?? null)} />)}

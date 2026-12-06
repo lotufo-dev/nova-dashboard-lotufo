@@ -232,9 +232,11 @@ function Respostas({ respostas, siga, medicaoId, aoUsar }: {
 
 /** "Solicitação de revisão" (a versão seguinte): a versao nova da planilha/carta, com motivo, periodo, valor solicitado,
  *  oficio assinado e planilha. A mesma chamada de antes (POST /api/medicoes/{id}/planilhas); gravada, a medicao volta a'
- *  Planilha e carta para o envio da revisao (a pagina rele). A recusa fica dentro da caixa, sem perder o digitado. */
-function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
-  medicaoId: number; vigente: Versao; aoVoltar: () => void; aoRegistrada: () => void;
+ *  Planilha e carta para o envio da revisao (a pagina rele). A recusa fica dentro da caixa, sem perder o digitado.
+ *  `cartaMontada` (#954, parte D): a obra tem o texto da carta cadastrado; a carta da revisao e' montada na Planilha e
+ *  carta, e a caixa nao pede a assinada. */
+function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada }: {
+  medicaoId: number; vigente: Versao; cartaMontada: boolean; aoVoltar: () => void; aoRegistrada: () => void;
 }) {
   const p = useId();
   const { agir, erro, ocupado } = useAgirLocal();
@@ -247,20 +249,20 @@ function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
   const [tentou, setTentou] = useState(false);
   const erros = {
     motivo: !motivo.trim() ? "Informe o motivo da revisão." : undefined,
-    oficio: !oficio ? "Anexe a carta de ofício assinada." : undefined,
+    oficio: !oficio && !cartaMontada ? "Anexe a carta de ofício assinada." : undefined,
     planilha: !planilha ? "Anexe a planilha." : undefined,
   };
   const mostra = (k: keyof typeof erros) => (tentou ? erros[k] : undefined);
   async function registrar() {
     setTentou(true);
     if (erros.motivo) { document.getElementById(`${p}-motivo`)?.focus(); return; }
-    if (!oficio || !planilha) return;
+    if (erros.oficio || !planilha) return;
     const fd = new FormData();
     fd.append("motivo", motivo.trim());
     fd.append("periodo_inicio", inicio);
     fd.append("periodo_fim", fim);
     fd.append("valor", valor);
-    fd.append("oficio", oficio);
+    if (oficio && !cartaMontada) fd.append("oficio", oficio);
     fd.append("planilha", planilha);
     const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/planilhas`, fd), `${rotuloVersao(vigente.versao + 1)} registrada.`);
     if (ok) aoRegistrada();
@@ -298,7 +300,7 @@ function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
             <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
           </Campo>
           <div />
-          {anexo("Carta de Ofício assinada (PDF)", "oficio", oficio, setOficio, "Arraste a carta", ".pdf,application/pdf")}
+          {!cartaMontada && anexo("Carta de Ofício assinada (PDF)", "oficio", oficio, setOficio, "Arraste a carta", ".pdf,application/pdf")}
           {anexo("Planilha (xlsx)", "planilha", planilha, setPlanilha, "Arraste a planilha", ".xlsx,.pdf,application/pdf")}
         </Grade>
       </fieldset>
@@ -418,7 +420,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
       <Pares itens={fatos} />
       {processo}
       {caixa === "revisao" && vigente ? (
-        <CaixaRevisao medicaoId={m.id} vigente={vigente} aoVoltar={() => setCaixa("boletim")}
+        <CaixaRevisao medicaoId={m.id} vigente={vigente} cartaMontada={!!planilha?.envio_planilha.carta_montada}
+          aoVoltar={() => setCaixa("boletim")}
           aoRegistrada={() => { setCaixa("boletim"); aoRevisar?.(); aoMudar(); }} />
       ) : edita ? (
         <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} id="form-boletim" focar={focarBoletim}

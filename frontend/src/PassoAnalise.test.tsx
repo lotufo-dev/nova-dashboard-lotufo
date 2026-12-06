@@ -5,8 +5,9 @@ import { ApiErro } from "./api";
 import PassoAnalise from "./PassoAnalise";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
 
-const { api } = vi.hoisted(() => ({ api: vi.fn(async (_caminho: string, _opts?: RequestInit): Promise<unknown> => ({ processos: [] })) }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(async (_caminho: string, _opts?: RequestInit): Promise<unknown> => ({ processos: [] })),
+  apiForm: vi.fn(async (_caminho: string, _fd: FormData): Promise<unknown> => ({ versao: 2 })) }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
 
 const M = { id: 5, numero: 7, tipo: "execucao", competencia: "2026-07", estado: "boletim_recebido",
   valor_protocolado_centavos: 1234567, valor_protocolado_origem: "manual", valor_atestado_centavos: 1200001,
@@ -101,6 +102,26 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     fireEvent.click(within(revisao).getByRole("button", { name: "Voltar ao boletim" }));
     expect(screen.getByRole("region", { name: "Boletim" })).toBeTruthy();
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga"));
+  });
+
+  it("obra com a carta montada pelo sistema: a revisão não pede a carta assinada (#954, parte D)", async () => {
+    const montada = { ...PLANILHA, envio_planilha: { ...PLANILHA.envio_planilha, carta_montada: true } } as DetalhePlanilha;
+    const aoRevisar = vi.fn();
+    ver(ENVIADA, montada, { aoRevisar });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar solicitação de revisão" }));
+    const revisao = screen.getByRole("region", { name: "Solicitação de revisão" });
+    expect(within(revisao).queryByText("Carta de Ofício assinada (PDF)")).toBeNull();
+    fireEvent.change(within(revisao).getByLabelText(/Motivo/), { target: { value: "Fiscal pediu a retirada do item 3.2" } });
+    const [entrada] = revisao.querySelectorAll<HTMLInputElement>("input[type=file]");
+    fireEvent.change(entrada, { target: { files: [new File(["PK"], "planilha-rev01.xlsx")] } });
+    fireEvent.click(within(revisao).getByRole("button", { name: "Registrar revisão" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalled());
+    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/medicoes/5/planilhas");
+    expect(fd.get("oficio")).toBeNull();
+    expect((fd.get("planilha") as File).name).toBe("planilha-rev01.xlsx");
+    await waitFor(() => expect(aoRevisar).toHaveBeenCalled());
+    apiForm.mockClear();
   });
 
   it("sem a planilha lida, a revisão não se oferece", () => {
