@@ -95,7 +95,48 @@ def enviar(mid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
     except (ValueError, graph.ErroGraph) as e:
         conn.rollback()
         raise HTTPException(422, str(e)) from None
-    return {"envio_id": eid, **planilha_envio.situacao(conn, mid)}
+    # #954: a revisao respondida na conversa diz se ficou nela (None no primeiro envio)
+    return {"envio_id": eid, "na_conversa": planilha_envio.na_conversa(conn, eid), **planilha_envio.situacao(conn, mid)}
+
+
+class ComplementoIn(BaseModel):
+    para: list[str] = Field(max_length=30)
+    copia: list[str] = Field(max_length=30)
+    cco: list[str] = Field(default_factory=list, max_length=30)
+    assunto: str = Field(min_length=1, max_length=300)
+    corpo: str = Field(max_length=20000)
+    anexos_previa: list[AnexoConferido] = Field(max_length=60)
+
+
+@router.post("/api/medicoes/{mid}/envio-planilha/complemento/previa")
+def previa_complemento(mid: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                       conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #954 (P14): o e-mail dos documentos novos, em resposta na conversa da medicao."""
+    _medicao_existe(conn, mid)
+    try:
+        return planilha_envio.previa_complemento(conn, mid, remetente=usuario.get("email"))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/api/medicoes/{mid}/envio-planilha/complemento")
+def enviar_complemento(mid: ID, dados: ComplementoIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                       conn: sqlite3.Connection = Depends(conexao)):
+    _medicao_existe(conn, mid)
+    try:
+        r = planilha_envio.enviar_complemento(
+            conn, {"id": usuario["id"], "email": usuario["email"]}, mid, _emails(dados.para), _emails(dados.copia),
+            dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa], cco=_emails(dados.cco))
+    except envio_reserva.EnvioEmAndamento as e:
+        conn.rollback()
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except planilha_envio.AnexosMudaram as e:
+        conn.rollback()
+        raise HTTPException(422, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
+    except (ValueError, graph.ErroGraph) as e:
+        conn.rollback()
+        raise HTTPException(422, str(e)) from None
+    return {**r, **planilha_envio.situacao(conn, mid)}
 
 
 @router.post("/api/medicoes/{mid}/envio-planilha/pecas")

@@ -23,6 +23,8 @@ log = logging.getLogger("app.envio_reserva")
 TABELAS = {"protocolos": "protocolo", "espelhos": "espelho", "pleitos": "pleito",
            # issue #282: uma linha por versao da planilha/carta enviada (migracao 053)
            "medicao_planilha_envios": "medicao_planilha_envio",
+           # issue #954: um e-mail por complemento da planilha/carta, em resposta na mesma conversa (migracao 112)
+           "medicao_complemento_envios": "medicao_complemento_envio",
            # issue #627: uma linha por envio dos documentos assinados ao orgao (migracao 080)
            "medicao_assinados_envios": "medicao_assinados_envio",
            # issue #420: uma linha por e-mail da copia cifrada do dono (migracao 066)
@@ -45,6 +47,9 @@ _CONDICAO = {
                                "AND p2.versao > p.versao) AND EXISTS (SELECT 1 FROM medicoes m "
                                "WHERE m.id=medicao_planilha_envios.medicao_id "
                                "AND m.estado IN ('planilha_gerada','planilha_enviada'))",
+    # Issue #954: o complemento so' sai com a planilha/carta enviada e antes do boletim
+    "medicao_complemento_envios": "EXISTS (SELECT 1 FROM medicoes m WHERE m.id=medicao_complemento_envios.medicao_id "
+                                  "AND m.estado='planilha_enviada')",
 }
 
 
@@ -141,6 +146,11 @@ def _recusa_condicao(conn, tabela: str, id_: int) -> str:
             return "esta versão da planilha/carta foi revista: envie a versão vigente"
         from app import medicoes   # import local, como o de protocolo em liberar_manual
         return f"a medição está {medicoes.rotulo_estado(r['estado'])}: a planilha/carta não pode mais ser enviada"
+    if tabela == "medicao_complemento_envios":
+        from app import medicoes
+        r = conn.execute("SELECT m.estado FROM medicao_complemento_envios e JOIN medicoes m ON m.id=e.medicao_id "
+                         "WHERE e.id=?", (id_,)).fetchone()
+        return f"a medição está {medicoes.rotulo_estado(r['estado'])}: o complemento não pode mais ser enviado"
     situacao = conn.execute(f"SELECT situacao FROM {tabela} WHERE id=?", (id_,)).fetchone()[0]
     if situacao != "vigente":
         return "esta versão do espelho foi substituída; envie a versão vigente"
@@ -198,7 +208,7 @@ def liberar_manual(conn, usuario_id: int, tabela: str, id_: int, justificativa: 
                              "(pode ainda estar saindo)")
         liberar(conn, t, id_)
         entidade, objeto, extra = TABELAS[t], id_, {}
-        if t in ("medicao_planilha_envios", "medicao_assinados_envios"):   # a auditoria aponta a medicao (com link)
+        if t in ("medicao_planilha_envios", "medicao_assinados_envios", "medicao_complemento_envios"):   # a auditoria aponta a medicao (com link)
             entidade, objeto = "medicao", conn.execute(f"SELECT medicao_id FROM {t} WHERE id=?", (id_,)).fetchone()[0]
             extra = {"tabela": t, "reserva_id": id_}
         auditoria.registrar(conn, usuario_id, "envio.liberar", entidade, objeto,

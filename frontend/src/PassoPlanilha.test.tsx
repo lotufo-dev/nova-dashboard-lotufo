@@ -477,6 +477,94 @@ describe("Passo Planilha e carta: feito", () => {
   });
 });
 
+describe("Passo Planilha e carta: complemento na mesma conversa (#954)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  const enviadaPeloSistema = (complemento: { disponivel: boolean; documentos: string[] }) => detalhe(
+    { ...ENVIADA, planilha_envio_origem: "sistema" }, { disponivel: false, complemento,
+      conversa: { assunto: PREVIA.assunto, enviado_em: "2026-09-03 13:00:00" },
+      envios: [{ planilha_id: 31, versao: 1, numero_oficio: "CT-301-LT-2026", enviado_em: "2026-09-03 13:00:00", usuario: "Engenharia", origem: "sistema" }],
+      pecas: [{ id: 8, tipo: "laudo", nome: "laudo.pdf", tamanho: 2_000, criado_em: "2026-09-04 09:00:00" } as never],
+      pecas_do_orgao: [{ tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }] });
+  const PREVIA_COMPLEMENTO = { ...PREVIA, assunto: `RE: ${PREVIA.assunto}`, corpo: "Segue o documento complementar.",
+    anexos: [{ nome: "laudo.pdf", tamanho: 2_000, sha256: "c".repeat(64) }], total: 2_000,
+    resposta: { assunto: PREVIA.assunto, enviado_em: "2026-09-03 13:00:00" } };
+
+  it("o documento novo depois do envio: Enviar complemento abre a janela em resposta ao e-mail e o envio sai", async () => {
+    let atual = enviadaPeloSistema({ disponivel: true, documentos: ["laudo.pdf"] });
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return atual;
+      if (url === "/api/medicoes/5/envio-planilha/complemento/previa") return PREVIA_COMPLEMENTO;
+      if (url === "/api/medicoes/5/envio-planilha/complemento" && opts?.method === "POST") {
+        atual = enviadaPeloSistema({ disponivel: false, documentos: [] });
+        return { envio_id: 2, na_conversa: true };
+      }
+      return [];
+    });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    expect(await screen.findByText("laudo.pdf")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar complemento" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar complemento ao órgão" });
+    // sem nº do oficio a digitar: o e-mail se monta sozinho, como resposta
+    expect(within(janela).queryByLabelText(/Nº do ofício/)).toBeNull();
+    expect(((await within(janela).findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe(`RE: ${PREVIA.assunto}`);
+    expect(within(janela).getByText(`${PREVIA.assunto} · 03/09/2026`)).toBeTruthy();
+    expect(within(within(janela).getByRole("list", { name: "Anexos" })).getByText("laudo.pdf")).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar complemento" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha/complemento")).toBe(true));
+    const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha/complemento")![1].body);
+    expect(corpo.anexos_previa).toEqual(PREVIA_COMPLEMENTO.anexos);
+    expect(corpo).not.toHaveProperty("numero_oficio");
+    expect(await screen.findByText("Complemento enviado ao órgão.")).toBeTruthy();
+    expect(screen.getByText("Na mesma conversa do envio anterior.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Enviar complemento" })).toBeNull());
+  });
+
+  it("fora da conversa (não está na caixa de quem envia): a mensagem diz que saiu como e-mail novo", async () => {
+    api.mockImplementation(async (url: string, opts?: RequestInit) => {
+      if (url === "/api/medicoes/5") return enviadaPeloSistema({ disponivel: true, documentos: ["laudo.pdf"] });
+      if (url === "/api/medicoes/5/envio-planilha/complemento/previa") return PREVIA_COMPLEMENTO;
+      if (url === "/api/medicoes/5/envio-planilha/complemento" && opts?.method === "POST") return { envio_id: 2, na_conversa: false };
+      return [];
+    });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar complemento" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar complemento ao órgão" });
+    await within(janela).findByLabelText("Assunto");
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar complemento" }));
+    expect(await screen.findByText("Saiu como e-mail novo, fora da conversa do envio anterior.")).toBeTruthy();
+  });
+
+  it("sem documento novo, ou para quem só consulta, não há Enviar complemento", async () => {
+    servidor(() => enviadaPeloSistema({ disponivel: false, documentos: [] }));
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    expect(await screen.findByText(/laudo\.pdf · /)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enviar complemento" })).toBeNull();
+    cleanup();
+    servidor(() => enviadaPeloSistema({ disponivel: true, documentos: ["laudo.pdf"] }));
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, podeEditar: false });
+    expect(await screen.findByText(/laudo\.pdf/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enviar complemento" })).toBeNull();
+  });
+
+  it("a revisão responde na conversa: a janela de envio mostra Em resposta a", async () => {
+    servidor(() => detalhe({ ...ENVIADA, planilha_envio_origem: "sistema", planilhas: [V1, V2] }, {
+      conversa: { assunto: PREVIA.assunto, enviado_em: "2026-09-03 13:00:00" } }),
+    { "/api/medicoes/5/envio-planilha/previa": { ...PREVIA, versao: 2, assunto: `RE: ${PREVIA.assunto}`,
+      resposta: { assunto: PREVIA.assunto, enviado_em: "2026-09-03 13:00:00" } },
+      "/api/medicoes/5/envio-planilha": { envio_id: 3, na_conversa: false } });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
+    fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "318" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
+    expect(await within(janela).findByText(`${PREVIA.assunto} · 03/09/2026`)).toBeTruthy();
+    expect(within(janela).getByText("Em resposta a")).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    expect(await screen.findByText("Ofício CT-301-LT-2026. Saiu como e-mail novo, fora da conversa do envio anterior.")).toBeTruthy();
+  });
+});
+
 describe("Passo Planilha e carta: prevista", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
   const mes = mesAtualLocal();
