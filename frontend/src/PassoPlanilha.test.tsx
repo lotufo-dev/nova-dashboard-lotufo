@@ -334,6 +334,27 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha/previa")![1].body).toBe(JSON.stringify({ numero_oficio: "301" }));
   });
 
+  it("#953: as cartas do sistema chegam depois de a janela de envio abrir: o e-mail se monta sozinho", async () => {
+    const cartas = { medicao_id: 5, cadastrado: true, aviso: null, com_reajuste: false, carta_da_versao: false, com_envio: true, pronta: null, arquivos: [],
+      cartas: [{ papel: "medicao", rotulo: "Carta da medição", data: "2026-12-06", destinatario: [], ac: [], referencia: "",
+        assunto: "", vocativo: "", corpo: "", numero_oficio: "CT-301-LT-2026", na_carta: null, montada: null, faltam: [] }] };
+    let soltar: (v: unknown) => void = () => {};
+    const chegam = new Promise(r => { soltar = r; });
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/medicoes/5") return detalhe({ planilhas: [{ ...V1, arquivo: null } as typeof V1] });
+      if (url === "/api/medicoes/5/cartas") return chegam;
+      if (url === "/api/medicoes/5/envio-planilha/previa") return PREVIA;
+      return [];
+    });
+    passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a planilha ao órgão" });
+    expect(within(janela).getByLabelText(/Nº do ofício/)).toBeTruthy();
+    soltar(cartas);
+    expect(((await within(janela).findByLabelText("Assunto")) as HTMLTextAreaElement).value).toBe(PREVIA.assunto);
+    expect(within(janela).queryByLabelText(/Nº do ofício/)).toBeNull();
+  });
+
   it("#953 (Q10): com a carta montada, o que vai no ofício se anexa no passo; a peça que é a planilha impressa, não", async () => {
     const pecas_do_orgao = [
       { tipo: "boletim", rotulo: "Memória de cálculo", exigida: true, no_oficio: true, na_planilha: true },

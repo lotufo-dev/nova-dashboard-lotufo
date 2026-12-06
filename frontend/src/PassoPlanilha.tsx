@@ -822,8 +822,9 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
   const erroJust = tentouJust && faltaJust ? `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.` : undefined;
   const oficioMudou = !daCarta && !!previa && oficio.trim() !== oficioDaPrevia;
 
-  // com as cartas do passo, o e-mail se monta ao abrir (nao ha' numero a digitar)
-  useEffect(() => { if (daCarta) void montar(); }, []);      // eslint-disable-line react-hooks/exhaustive-deps
+  // com as cartas do passo, o e-mail se monta ao abrir (nao ha' numero a digitar); tambem se as cartas chegam depois
+  // de a janela abrir (rede lenta), quando o campo do numero some
+  useEffect(() => { if (daCarta) void montar(); }, [daCarta]);      // eslint-disable-line react-hooks/exhaustive-deps
 
   async function montar() {
     setTentouOficio(true);
