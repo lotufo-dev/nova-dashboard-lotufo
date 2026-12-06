@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import arquivos, cartas_medicao, envio_reserva, pdfs
+from app import arquivos, cartas_medicao, conferencia_cartas, envio_reserva, pdfs
 from app.api_auth import conexao
 from app.api_medicoes import ID, TETO_PLANILHA, _medicao_existe
 from app.permissoes import exigir
@@ -147,7 +147,7 @@ def assinada(mid: ID, papel: Papel, arquivo: UploadFile = File(...), usuario: di
     _medicao_existe(conn, mid)
     pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE))
     arquivos.conferir_bytes_parseaveis(pdf, pacote=True)
-    _gravando(lambda: cartas_medicao.receber_assinado(conn, usuario["id"], mid, papel, pdf))
+    conferencia_cartas.disparar(*_gravando(lambda: cartas_medicao.receber_assinado(conn, usuario["id"], mid, papel, pdf)))
     return cartas_medicao.estado(conn, mid)
 
 
@@ -158,7 +158,23 @@ def pronta(mid: ID, arquivo: UploadFile = File(...), usuario: dict = Depends(exi
     _medicao_existe(conn, mid)
     pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE))
     arquivos.conferir_bytes_parseaveis(pdf, pacote=True)
-    _gravando(lambda: cartas_medicao.anexar_pronta(conn, usuario["id"], mid, pdf))
+    conferencia_cartas.disparar(*_gravando(lambda: cartas_medicao.anexar_pronta(conn, usuario["id"], mid, pdf)))
+    return cartas_medicao.estado(conn, mid)
+
+
+@router.post("/api/medicoes/{mid}/cartas/{carta_id}/conferir")
+def conferir(mid: ID, carta_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+             conn: sqlite3.Connection = Depends(conexao)):
+    """"Tentar novamente" (Q6): so' quando a conferencia do assinado nao terminou. A que terminou nao roda de novo:
+    para conferir outro arquivo, troca-se o anexo (409)."""
+    _medicao_existe(conn, mid)
+    try:
+        rodada = conferencia_cartas.tentar_de_novo(conn, usuario["id"], mid, carta_id)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+    conferencia_cartas.disparar(carta_id, rodada)
     return cartas_medicao.estado(conn, mid)
 
 

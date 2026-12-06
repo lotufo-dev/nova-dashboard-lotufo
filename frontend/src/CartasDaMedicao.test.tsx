@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { CartasDaMedicao, usaCartas, type CartaDoPasso, type CartaMontada, type EstadoCartas } from "./CartasDaMedicao";
+import { CartasDaMedicao, useCartas, usaCartas, type CartaDoPasso, type CartaMontada, type EstadoCartas } from "./CartasDaMedicao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 
 const { api, apiForm, baixarArquivoJson } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivoJson: vi.fn() }));
@@ -11,6 +11,7 @@ vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api"
 // GET /api/medicoes/{id}/cartas (`cartas_medicao.estado`).
 const MONTADA: CartaMontada = { id: 41, origem: "montada", numero_oficio: "CT-404-LT-2026", na_carta: "CT/404/LT/2026", data: "2026-12-06", paginas: 12,
   montada_em: "2026-12-06T13:00:00Z", assinada: false, assinada_em: null, desatualizada: false };
+const ASSINADA: CartaMontada = { ...MONTADA, assinada: true, assinada_em: "2026-12-06T14:00:00Z" };
 const carta = (papel: string, rotulo: string, extra: Partial<CartaDoPasso> = {}): CartaDoPasso => ({ papel, rotulo, data: "2026-12-06",
   destinatario: ["À Secretaria de Exemplo"], ac: ["Sr. Fiscal Exemplo"], referencia: "Contrato 045/2025", assunto: `${rotulo} da 13ª medição`,
   vocativo: "Prezados,", corpo: "Encaminhamos a 13ª medição.", numero_oficio: null, na_carta: null, montada: null, faltam: [], ...extra });
@@ -60,10 +61,11 @@ describe("Cartas da medição (#953)", () => {
   });
 
   it("as situações: assinada baixa o assinado; desatualizada pede montar de novo", () => {
-    montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...MONTADA, assinada: true, assinada_em: "2026-12-06T14:00:00Z" } }),
+    montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "terminou", ok: true, avisos: [] } } }),
       carta("reajuste", "Carta do reajuste", { montada: { ...MONTADA, id: 42, desatualizada: true } })] });
     const linhas = within(screen.getByRole("table", { name: "Cartas da medição" })).getAllByRole("row").slice(1);
-    expect(linhas.map(l => texto(l.querySelectorAll("td")[1]))).toEqual(["Assinada", "Desatualizada"]);
+    expect(linhas.map(l => texto(l.querySelectorAll("td")[1]))).toEqual(["Assinatura conferida", "Desatualizada"]);
+    expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
     expect(within(linhas[0]).getByRole("link", { name: "Baixar carta da medição assinada" }).getAttribute("href")).toBe("/api/medicoes/5/cartas/41/assinado");
   });
 
@@ -161,8 +163,70 @@ describe("Cartas da medição (#953)", () => {
     expect(apiForm.mock.calls[0][0]).toBe("/api/medicoes/5/cartas/pronta");
   });
 
+  it("conferência do assinado (parte C): rodando, com divergência e sem terminar; só a que não terminou tenta de novo", async () => {
+    api.mockResolvedValue(ESTADO);
+    const aviso = { codigo: "ancora_sem_assinatura", mensagem: "Página(s) 2 sem a assinatura na âncora da diretoria." };
+    const aoMudar = montar({ ...ESTADO, cartas: [
+      carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "terminou", ok: false, avisos: [aviso] } } }),
+      carta("reajuste", "Carta do reajuste", { montada: { ...ASSINADA, id: 42, conferencia: { situacao: "nao_terminou", motivo: "O PDF demorou mais de 300 s para ser lido" } } }),
+      carta("medicao_reajuste", "Carta da medição e do reajuste", { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "conferindo" } } })] });
+    const linhas = within(screen.getByRole("table", { name: "Cartas da medição" })).getAllByRole("row").slice(1);
+    expect(linhas.map(l => texto(l.querySelectorAll("td")[1]))).toEqual([
+      "Assinatura com divergência", "Conferência não terminou", "Conferindo assinatura"]);
+    expect(screen.getByText("Carta da medição: Página(s) 2 sem a assinatura na âncora da diretoria.")).toBeTruthy();
+    expect(screen.getByText("Carta do reajuste: O PDF demorou mais de 300 s para ser lido")).toBeTruthy();
+    expect(within(linhas[0]).queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+    expect(within(linhas[2]).queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+    await act(async () => { fireEvent.click(within(linhas[1]).getByRole("button", { name: "Conferir de novo carta do reajuste" })); });
+    expect(api).toHaveBeenCalledWith("/api/medicoes/5/cartas/42/conferir", { method: "POST", body: "{}" });
+    expect(aoMudar).toHaveBeenCalledWith(ESTADO);
+  });
+
+  it("a conferência de carta desatualizada não aparece: o aviso é montar de novo", () => {
+    montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, desatualizada: true,
+      conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] });
+    expect(screen.queryByText(/não terminou/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+  });
+
+  it("carta pronta (Q14): o resultado da conferência ao lado e Tentar novamente quando não terminou", async () => {
+    api.mockResolvedValue(ESTADO);
+    const pronta: CartaMontada = { ...ASSINADA, id: 50, origem: "pronta", conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } };
+    montar({ ...ESTADO, cadastrado: false, aviso: "Texto da carta não cadastrado para esta obra", cartas: [], arquivos: [], pronta });
+    expect(screen.getByText("Carta assinada: A conferência não terminou")).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir de novo carta assinada" })); });
+    expect(api).toHaveBeenCalledWith("/api/medicoes/5/cartas/50/conferir", { method: "POST", body: "{}" });
+    cleanup();
+    montar({ ...ESTADO, cadastrado: false, cartas: [], arquivos: [], pronta: { ...pronta, conferencia: { situacao: "terminou", ok: true, avisos: [] } } });
+    expect(screen.getByText("Assinatura conferida")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+  });
+
+  it("useCartas lê de novo a cada 3 s enquanto a conferência roda, e para quando termina", async () => {
+    vi.useFakeTimers();
+    try {
+      const rodando = { ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "conferindo" } } })] };
+      const pronto = { ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "terminou", ok: true, avisos: [] } } })] };
+      api.mockResolvedValueOnce(rodando).mockResolvedValueOnce(rodando).mockResolvedValue(pronto);
+      function Sonda() {
+        const [e] = useCartas(5, 1);
+        return <span>{e?.cartas[0].montada?.conferencia?.situacao ?? "—"}</span>;
+      }
+      render(<Sonda />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText("conferindo")).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(api).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(screen.getByText("terminou")).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      expect(api).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("quem só consulta vê as cartas e baixa, sem botão", () => {
-    montar(ESTADO, false);
+    montar({ ...ESTADO, cartas: [...ESTADO.cartas, carta("medicao_reajuste", "Carta da medição e do reajuste",
+      { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] }, false);
     expect(screen.getByRole("table", { name: "Cartas da medição" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Baixar carta da medição" })).toBeTruthy();
     expect(screen.queryAllByRole("button")).toHaveLength(0);

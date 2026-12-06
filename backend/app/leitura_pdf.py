@@ -597,6 +597,9 @@ def _trabalho(pdf: bytes, modo: str, envia, opcoes=None) -> None:
         elif modo == "ancoras":          # issue #626: ancoras do DocuSign; `opcoes` = o pedido (ver ancoras_docusign)
             from app import ancoras_docusign
             valor = ancoras_docusign.processar(opcoes)
+        elif modo == "conferir_carta":   # issue #953, parte C: o assinado da carta da medicao; `opcoes` = o pedido
+            from app import assinatura
+            valor = assinatura.conferir_carta(opcoes)
         elif modo == "dormir":
             time.sleep(60)
             valor = None

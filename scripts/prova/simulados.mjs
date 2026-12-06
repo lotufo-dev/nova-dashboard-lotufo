@@ -1546,7 +1546,10 @@ export const cartasDaProva = reg => ({ medicao_id: reg.medicao, cadastrado: true
   carta_da_versao: false, com_envio: true, pronta: null,
   cartas: [cartaDaProva("medicao", "Carta da medição", { numero_oficio: "CT-404-LT-2025", na_carta: "CT/404/LT/2025",
     montada: { id: 9401, origem: "montada", numero_oficio: "CT-404-LT-2025", na_carta: "CT/404/LT/2025", data: "2025-05-02",
-      paginas: 12, montada_em: "2025-05-02T13:00:00Z", assinada: false, assinada_em: null, desatualizada: false },
+      paginas: 12, montada_em: "2025-05-02T13:00:00Z", assinada: true, assinada_em: "2025-05-02T15:00:00Z", desatualizada: false,
+      // #953 (parte C): a conferencia do assinado terminou com uma ancora sem a assinatura
+      conferencia: { situacao: "terminou", ok: false,
+        avisos: [{ codigo: "ancora_sem_assinatura", mensagem: "Página(s) 7 sem a assinatura na âncora da diretoria." }] } },
     faltam: [{ rotulo: "Croqui de localização", exigido: false }] }),
   cartaDaProva("reajuste", "Carta do reajuste", { numero_oficio: "CT-405-LT-2025", na_carta: "CT/405/LT/2025" })],
   arquivos: [{ tipo: "planilha_pdf", rotulo: "PDF da planilha", ext: "pdf",

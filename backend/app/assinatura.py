@@ -130,3 +130,63 @@ def paginas_com(paginas: list[str], frase: str) -> list[str]:
 
 def conferir_pdfs(montado_pdf: bytes, assinado_pdf: bytes) -> dict:
     return conferir(textos(montado_pdf), textos(assinado_pdf))
+
+
+# --- carta da medicao (issue #953, parte C) -------------------------------------------------------------------
+# O DocuSign poe a assinatura como IMAGEM, sem texto (conferido em 47 cartas reais assinadas de 10 a 12/2026: nenhuma
+# traz "DocuSigned by"); o original vai para dentro de um Form, com as imagens dele intactas. A ancora da diretoria
+# (`ancoras_docusign`) e' texto invisivel que fica no assinado. Por isso a conferencia de cada ancora conta imagens: a
+# pagina com k ancoras no montado tem de ter, no assinado, pelo menos k imagens a mais que no montado. Contar (e nao
+# casar posicao) segue valendo quando o DocuSign envolve a pagina num Form com outra matriz.
+TETO_PAGINAS_CARTA = 650        # o montado vai ate' `ancoras_docusign.TETO_PAGINAS` (600); o assinado traz o certificado
+
+
+def _paginas_pdfium(pdf: bytes, ancora: str) -> list[tuple[int, int]]:
+    """(ancoras, imagens) de cada pagina, pelo pdfium: ele le o texto invisivel e as imagens dentro de Form."""
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+    doc = pdfium.PdfDocument(pdf)
+    try:
+        out = []
+        for i in range(len(doc)):
+            pagina = doc[i]
+            try:
+                tp = pagina.get_textpage()
+                try:
+                    texto = tp.get_text_range()
+                finally:
+                    tp.close()
+                imagens = sum(1 for _ in pagina.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]))
+            finally:
+                pagina.close()
+            out.append((texto.count(ancora), imagens))
+        return out
+    finally:
+        doc.close()
+
+
+def conferir_carta(opcoes: dict) -> dict:
+    """Roda no subprocesso de `leitura_pdf.com_limite` (os PDFs vem de fora). `opcoes`: `assinado` (bytes), `montado`
+    (bytes ou None) e `ancora` (o texto da ancora). Com o montado, a conferencia do pacote (`conferir`) e a de cada
+    ancora; sem ele (carta pronta da obra sem texto, Q14), so' se passou pelo DocuSign."""
+    from app import leitura_pdf
+    assinado = leitura_pdf.textos_por_pagina(opcoes["assinado"], TETO_PAGINAS_CARTA)
+    if opcoes.get("montado") is None:
+        ids = {m.group(1).upper() for t in assinado for m in [_ENVELOPE.search(t or "")] if m}
+        avisos = [] if ids else [{"codigo": "nao_assinado",
+                                  "mensagem": "Nenhuma página tem o carimbo do DocuSign: a carta parece não assinada."}]
+        return {"ok": not avisos, "avisos": avisos, "envelope": next(iter(ids)) if len(ids) == 1 else None,
+                "paginas_assinado": len(assinado)}
+    montado = leitura_pdf.textos_por_pagina(opcoes["montado"], TETO_PAGINAS_CARTA)
+    r = conferir(montado, assinado)
+    m = _paginas_pdfium(opcoes["montado"], opcoes["ancora"])
+    a = _paginas_pdfium(opcoes["assinado"], opcoes["ancora"])
+    faltam = [i + 1 for i in range(min(len(m), len(a))) if m[i][0] and a[i][1] - m[i][1] < m[i][0]]
+    faltam += [i + 1 for i in range(len(a), len(m)) if m[i][0]]
+    if faltam and not any(x["codigo"] == "nao_assinado" for x in r["avisos"]):
+        r["avisos"].append({"codigo": "ancora_sem_assinatura",
+                            "mensagem": f"Página(s) {_lista(faltam)} sem a assinatura na âncora da diretoria."})
+    r["ok"] = not r["avisos"]
+    r["ancoras"] = sum(x[0] for x in m)
+    r["ancoras_sem_assinatura"] = sum(m[i - 1][0] for i in faltam)
+    return r
