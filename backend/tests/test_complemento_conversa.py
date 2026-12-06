@@ -37,6 +37,9 @@ def test_revisao_enviada_pelo_sistema_sai_na_conversa_do_primeiro_envio(api, tmp
     _revisar(cl, mid, "11.000,00")
     pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
     assert pv["resposta"]["assunto"].startswith("CT-337-LT-2026")
+    # decisao do dono (06/12): o assunto anterior com "RE:", para o orgao ver na mesma conversa
+    assert pv["assunto"] == "RE: " + pv["resposta"]["assunto"]
+    assert any(" - Rev01" in a["nome"] for a in pv["anexos"])
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338"))
     assert r.status_code == 200, r.text
     primeiro, segundo = _enviados(tmp_path)
@@ -286,3 +289,23 @@ def test_complemento_nao_responde_na_conversa_de_um_envio_de_teste(api):
     # e o boletim que so' foi ao endereco de teste continua sem ter ido ao orgao
     assert _peca(cl, mid).status_code == 200
     assert _medicao(cl, mid)["envio_planilha"]["complemento"]["documentos"] != []
+
+
+def test_assunto_de_resposta_leva_um_re_so():
+    from app import planilha_envio
+    assert planilha_envio.assunto_de_resposta("Protocolo 337") == "RE: Protocolo 337"
+    assert planilha_envio.assunto_de_resposta("RE: RES: Fwd: Protocolo 337") == "RE: Protocolo 337"
+    assert planilha_envio.assunto_de_resposta("re:Protocolo RE: 337") == "RE: Protocolo RE: 337"
+
+
+def test_revisao_depois_do_complemento_nao_repete_o_re(api):
+    """O ultimo e-mail da medicao e' o complemento ("RE: ..."): a revisao responde nele com um "RE:" so'."""
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 200
+    _revisar(cl, mid, "11.000,00")
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    assert pv["resposta"]["assunto"].startswith("RE: CT-337-LT-2026")
+    assert pv["assunto"] == pv["resposta"]["assunto"] and not pv["assunto"].startswith("RE: RE:")
