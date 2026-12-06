@@ -43,6 +43,7 @@ import { monitoramentoComExclusaoRecusada, monitoramentoComRadarComProblema } fr
 
 import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mjs";
 import { cabecalhoDeNomeLongo } from "./simulados.mjs";
+import { cartasDaProva, detalheComPlanilhaGerada, medicaoComPlanilhaGerada } from "./simulados.mjs";   // #953, parte B
 import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
@@ -126,6 +127,13 @@ const comEnvioAberto = divergente => [
 const abrirEnvio = passo("Envio da nota");
 const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
   { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
+// #953 (parte B): a planilha registrada e as cartas montadas pelo sistema (ver simulados.mjs)
+const comCartasMontadas = [
+  { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComPlanilhaGerada },
+  { caminho: /^\/api\/medicoes\/\d+$/, ajustar: detalheComPlanilhaGerada },
+  { caminho: /^\/api\/medicoes\/\d+\/cartas$/, corpo: cartasDaProva },
+  { caminho: /^\/api\/medicoes\/\d+\/cartas\/numero$/, corpo: { numero_oficio: "CT-405-LT-2025", na_carta: "CT/405/LT/2025", usos: [] } },
+];
 const OBRA_GRADE = ".ob-grade";
 // Documentos: a aba carregada (a tabela ou o vazio; o esqueleto da carga nao tem nenhum dos dois)
 const docAba = (rotulo) => `#doc-painel section[aria-label="${rotulo}"]:not([aria-busy]) :is(table, .k-vazio)`;
@@ -398,6 +406,11 @@ export const TELAS = [
   { rota: "medicao", id: "medicao", caminho: MEDICAO, perfis: TODOS, espera: PASSOS_MED },
   { rota: "medicao", id: "medicao-planilha", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Planilha e carta") },
+  // #953 (parte B): o bloco Cartas no passo da vez (planilha registrada, nada enviado) e a janela "Montar PDF"
+  { rota: "medicao", id: "medicao-planilha-cartas", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
+    espera: 'table[aria-label="Cartas da medição"]', simular: comCartasMontadas, passos: passo("Planilha e carta") },
+  { rota: "medicao", id: "medicao-planilha-montar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
+    simular: comCartasMontadas, passos: [...passo("Planilha e carta"), { clicar: '#conteudo button:has-text("Montar PDF")' }] },
   { rota: "medicao", id: "medicao-analise", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
     passos: passo("Análise do órgão") },
   { rota: "medicao", id: "medicao-espelhos", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
