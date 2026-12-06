@@ -133,12 +133,15 @@ describe("Cartas da medição (#953)", () => {
     expect(await screen.findByText("Carta CT/405/LT/2026.")).toBeTruthy();
   });
 
-  it("Montar de novo a carta assinada avisa que a assinatura deixa de valer; Baixar prévia baixa só a carta", async () => {
+  it("Montar de novo a carta assinada: a data de hoje, o aviso de que a assinatura deixa de valer; Baixar prévia baixa só a carta", async () => {
     api.mockResolvedValue({ numero_oficio: "CT-404-LT-2026", na_carta: "CT/404/LT/2026", usos: [] });
     baixarArquivoJson.mockResolvedValue(undefined);
-    montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { numero_oficio: "CT-404-LT-2026", montada: { ...MONTADA, assinada: true } })] });
+    // Q13: a carta montada em 01/12 e remontada hoje sai com a data de hoje (a sugerida), nao a da montagem anterior
+    montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { numero_oficio: "CT-404-LT-2026",
+      montada: { ...MONTADA, data: "2026-12-01", assinada: true } })] });
     fireEvent.click(screen.getByRole("button", { name: "Montar de novo" }));
     const janela = screen.getByRole("dialog");
+    expect((within(janela).getByLabelText("Data") as HTMLInputElement).value).toBe("2026-12-06");
     expect(within(janela).getByText("A carta assinada deixa de valer: o PDF novo precisa ser assinado de novo.")).toBeTruthy();
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Baixar prévia" })); });
     expect(baixarArquivoJson.mock.calls[0][0]).toBe("/api/medicoes/5/cartas/medicao/previa");

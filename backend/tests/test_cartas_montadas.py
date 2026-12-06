@@ -301,6 +301,48 @@ def test_carta_do_reajuste_herda_o_ac_editado_e_o_ac_vale_para_as_proximas(api):
     assert carta["ac"] == ["A/C: fiscal novo", "Engenheiro Fiscal"] and carta["corpo"] != "Texto só desta carta."
 
 
+def test_carta_do_reajuste_herda_destinatario_e_ac_da_carta_da_medicao(api):
+    """Q11: montada a carta da medicao com o destinatario e o A/C editados, a do reajuste da mesma medicao vem com eles."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta("carta_separada")), reajuste_valor="1.000,01", arquivos={
+        "planilha_pdf": _pdf(f"planilha {DIRETORIA}", "planilha.pdf"), "reajuste_xlsx": _xlsx(),
+        "reajuste_pdf": _pdf(f"reajuste {DIRETORIA}", "reajuste.pdf")})
+    assert _montar(cl, mid, destinatario=["À Secretaria Nova"], ac=["A/C: fiscal novo"]).status_code == 200
+    reajuste = _estado(cl, mid)["cartas"][1]
+    assert reajuste["papel"] == "reajuste"
+    assert reajuste["destinatario"] == ["À Secretaria Nova"] and reajuste["ac"] == ["A/C: fiscal novo"]
+
+
+def test_ac_de_medicao_cancelada_nao_vale_para_as_proximas(api):
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta())
+    mid = _medicao(cl, cid)
+    padrao = _estado(cl, mid)["cartas"][0]["ac"]
+    assert _montar(cl, mid, ac=["A/C: fiscal da medição cancelada"]).status_code == 200
+    r = cl.post(f"/api/medicoes/{mid}/estado", json={"estado": "cancelada", "motivo": "aberta por engano"})
+    assert r.status_code == 200, r.text
+    (carta,) = _estado(cl, _medicao(cl, cid, numero=5))["cartas"]
+    assert carta["ac"] == padrao
+
+
+def test_medidor_do_pacote_conta_as_cartas_montadas_e_a_planilha_de_reajuste(api):
+    """O medidor do passo soma o que vai no e-mail: as duas cartas montadas e a planilha de reajuste da versao."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta("carta_separada")), reajuste_valor="1.000,01", arquivos={
+        "planilha_pdf": _pdf(f"planilha {DIRETORIA}", "planilha.pdf"), "reajuste_xlsx": _xlsx("x" * 500),
+        "reajuste_pdf": _pdf(f"reajuste {DIRETORIA}", "reajuste.pdf")})
+    assert cl.get(f"/api/medicoes/{mid}").json()["pacote_planilha"]["carta"] is None     # nada montado ainda
+    medicao = _montar(cl, mid)
+    reajuste = _montar(cl, mid, "reajuste", "405")
+    tamanhos = [len(cl.get(f"/api/medicoes/{mid}/cartas/{r.json()['carta_id']}/montado").content)
+                for r in (medicao, reajuste)]
+    p = cl.get(f"/api/medicoes/{mid}").json()["pacote_planilha"]
+    assert p["carta"] == sum(tamanhos)
+    planilha = 4 + 1 + 64        # o .xlsx da abertura (`_abrir`)
+    assert p["planilha"] == planilha + len(_xlsx("x" * 500)[1])
+    assert p["total"] == p["carta"] + p["planilha"] + p["pecas"]
+
+
 def test_numero_de_carta_montada_avisa_na_outra_medicao(api):
     cl, aplicar = api
     cid = aplicar(carta_medicao=_carta())
@@ -418,6 +460,50 @@ def test_versao_com_carta_assinada_segue_como_antes(api):
     assert not pv["oficio_da_carta"] and pv["numero_oficio"] == "CT-337-LT-2026"
     assert "carta_sem_assinatura" not in [p["codigo"] for p in pv["pendencias"]]
     assert _estado(cl, mid)["carta_da_versao"]
+
+
+def test_carta_da_versao_ja_enviada_nao_muda(api):
+    """Enviada a versao (por fora ou pelo sistema), a carta dela e os arquivos nao mudam mais pela API: so' na revisao."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    assert _montar(cl, mid).status_code == 200
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "SIGA"})
+    assert r.status_code == 201, r.text
+    r = _montar(cl, mid)
+    assert r.status_code == 422 and "já foi enviada" in r.json()["detail"]
+    r = cl.post(f"/api/medicoes/{mid}/cartas/medicao/assinada", files={"arquivo": _pdf("assinada")})
+    assert r.status_code in (409, 422) and "já foi enviada" in r.json()["detail"]
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"},
+                files={"arquivo": _pdf(f"outra {DIRETORIA}", "outra.pdf")})
+    assert r.status_code in (409, 422) and "já foi enviada" in r.json()["detail"]
+
+
+def test_revisao_nao_leva_a_planilha_de_reajuste_da_versao_anterior(api):
+    """Revisao da medicao com reajuste: a planilha de reajuste anexada na versao 1 nao vai no e-mail da versao 2
+    (pendencia, sem travar); anexada de novo, vai."""
+    from tests.test_api_planilha_envio import _arquivos_planilha
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta("sem_carta")), reajuste_valor="1.000,01", arquivos={
+        "planilha_pdf": _pdf(f"planilha {DIRETORIA}", "planilha.pdf"), "reajuste_xlsx": _xlsx("versao 1")})
+    assert _montar(cl, mid).status_code == 200
+    pv = _previa(cl, mid)
+    assert pv.status_code == 200, pv.text
+    assert any(a["nome"].startswith("Planilha de reajuste - ") for a in pv.json()["anexos"])
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "SIGA"})
+    assert r.status_code == 201, r.text
+    r = cl.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha("revisao"),
+                data={"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "12.000,00",
+                      "motivo": "fiscal devolveu"})
+    assert r.status_code == 201, r.text
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    assert pv["versao"] == 2
+    assert not any(a["nome"].startswith("Planilha de reajuste - ") for a in pv["anexos"])
+    assert "reajuste_desatualizado" in [p["codigo"] for p in pv["pendencias"]]
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "reajuste_xlsx"}, files={"arquivo": _xlsx("versao 2")})
+    assert r.status_code == 200, r.text
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    assert any(a["nome"].startswith("Planilha de reajuste - ") for a in pv["anexos"])
+    assert "reajuste_desatualizado" not in [p["codigo"] for p in pv["pendencias"]]
 
 
 # --- cadastro ------------------------------------------------------------------------------------------------

@@ -346,7 +346,7 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
 
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
-          cartas={usaCartas(cartas) ? cartas : null}
+          cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
           aoReserva={r => { setReserva(r); void carregar(); }}
           aoAnexosMudaram={() => void carregar()}
           aoEnviado={oficio => {

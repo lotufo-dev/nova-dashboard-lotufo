@@ -161,11 +161,17 @@ def _pacote_planilha(conn: sqlite3.Connection, d: dict) -> dict | None:
     o nº) continua na previa, que trava o envio acima do limite."""
     if not d["planilhas"]:
         return None
-    v = conn.execute("SELECT arquivo, arquivo_planilha FROM medicao_planilhas WHERE id=?",
-                     (d["planilhas"][-1]["id"],)).fetchone()
+    v = dict(conn.execute("SELECT * FROM medicao_planilhas WHERE id=?", (d["planilhas"][-1]["id"],)).fetchone())
     s = d["envio_planilha"]
     no_oficio = {p["tipo"] for p in s["pecas_do_orgao"] if p["no_oficio"]}
-    carta, planilha = _tamanho(v["arquivo"]), _tamanho(v["arquivo_planilha"])
+    # #953: a carta (ou as duas, montadas no passo) e a planilha de reajuste da versao, como vao no e-mail
+    m = planilha_envio._medicao(conn, d["id"])
+    cartas = [_tamanho(k["arquivo"]) for k in cartas_medicao.do_envio(conn, m, v)["cartas"]]
+    carta = sum(x or 0 for x in cartas) if any(x is not None for x in cartas) else None
+    planilha = _tamanho(v["arquivo_planilha"])
+    reajuste = planilha_envio._reajuste_da_versao(conn, m, v)
+    if reajuste and planilha is not None:
+        planilha += _tamanho(reajuste["arquivo"]) or 0
     pecas = sum(p["tamanho"] or 0 for p in s["pecas"] if p["tipo"] not in no_oficio)
     return {"carta": carta, "planilha": planilha, "pecas": pecas,
             "total": (carta or 0) + (planilha or 0) + pecas, "limite": correio.MAX_TOTAL}

@@ -235,8 +235,10 @@ def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tu
     _, regras, o = pleitos._orgao(conn, c) if c.get("orgao_id") else (None, {}, {"nome": c.get("orgao") or ""})
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
     # Q11: o "A/C" mudado numa carta vale para os proximos envios do contrato: vem da ultima carta montada dele
+    # (a de medicao cancelada ou desistida nao conta: o A/C dela nao chegou a valer)
     ultima = conn.execute("SELECT mc.texto FROM medicao_cartas mc JOIN medicoes m ON m.id=mc.medicao_id "
-                          "WHERE m.contrato_id=? AND mc.origem='montada' ORDER BY mc.id DESC LIMIT 1",
+                          "WHERE m.contrato_id=? AND mc.origem='montada' "
+                          "AND m.estado NOT IN ('cancelada', 'desistida') ORDER BY mc.id DESC LIMIT 1",
                           (c["id"],)).fetchone()
     ac = json.loads(ultima["texto"]).get("ac") if ultima else cadastro.get("ac")
     if ac is None:
@@ -405,6 +407,8 @@ def _editavel(conn, medicao_id: int) -> tuple[dict, dict, dict]:
     v = planilha_envio._vigente(conn, medicao_id)
     if v is None:
         raise ValueError(f"{medicoes.titulo(m)} não tem planilha registrada")
+    if v["versao"] <= planilha_envio._ultima_enviada(conn, m):     # o que saiu nao muda: muda a revisao
+        raise ValueError(f"A versão {v['versao']} já foi enviada: registre a revisão para mudar a carta ou os arquivos")
     return m, c, v
 
 
@@ -681,11 +685,14 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
                                     "desatualizado": v is not None and arqs[t]["planilha_id"] != v["id"]})
                        if t in arqs else None}
                       for t in arquivos_pedidos(conn, m, c)]
-    cartas, primeiro = [], None
+    cartas, primeiro, anterior = [], None, None
     for sug in s["cartas"]:
         a = _atual(conn, medicao_id, sug["papel"])
         a = a if a and a["origem"] == "montada" else None
         texto = json.loads(a["texto"]) if a else {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
+        if a is None and anterior:      # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
+            texto.update({k: anterior[k] for k in ("destinatario", "ac")})
+        anterior = anterior or (texto if a else None)
         numero = a["numero_oficio"] if a else (seguinte(primeiro) if primeiro else None)
         desat = bool(a and v and _desatualizada(conn, m, c, v, a))
         cartas.append({"papel": sug["papel"], "rotulo": sug["rotulo"], "data": hoje.isoformat(), **texto,

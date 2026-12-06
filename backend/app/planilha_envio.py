@@ -24,6 +24,7 @@ from app.protocolo import AnexosMudaram     # a mesma recusa (com `codigo`) do e
 # issue #462: a mesma regra cobra (ou nao) a peca na etapa `medicao` do protocolo
 from app.protocolo import PECA_NO_OFICIO, tipos_no_oficio
 
+REAJUSTE_DESATUALIZADO = "A planilha de reajuste anexada é de outra versão: não vai no e-mail da versão {versao}"
 PECA_NA_PLANILHA = "Este documento é a planilha impressa: vai no PDF da planilha"
 CAMPOS_DA_PECA = ("tipo", "rotulo", "exigida", "no_oficio", "na_planilha")
 
@@ -383,6 +384,21 @@ def _zip(nome: str, dados: bytes) -> bytes:
     return buf.getvalue()
 
 
+def _reajuste_anexado(conn, m: dict) -> dict | None:
+    """A planilha de reajuste anexada (#953, Q9), so' na medicao que tem o reajuste de mesmo nº."""
+    r = cartas_medicao.arquivos_da_planilha(conn, m["id"]).get("reajuste_xlsx")
+    if r and m["tipo"] in cartas_medicao.COM_CARTA and cartas_medicao.reajuste_da_medicao(conn, m):
+        return r
+    return None
+
+
+def _reajuste_da_versao(conn, m: dict, v: dict) -> dict | None:
+    """A planilha de reajuste que vai no e-mail: so' a anexada para a versao que sai. A de uma versao anterior nao vai
+    na revisao (a tela a mostra desatualizada e a previa avisa)."""
+    r = _reajuste_anexado(conn, m)
+    return r if r and r["planilha_id"] == v["id"] else None
+
+
 def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
             cartas: dict) -> list[tuple[str, bytes, str]]:
     """(nome, bytes, origem): a carta (ou as duas cartas, #953: a de medicao e a do reajuste, cada uma com o seu
@@ -395,8 +411,8 @@ def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
     out.append((f"Planilha - {base}.zip",
                 _zip(f"Planilha - {base}.{ext}", arquivos.caminho_seguro(v["arquivo_planilha"]).read_bytes()),
                 "planilha"))
-    reajuste = cartas_medicao.arquivos_da_planilha(conn, m["id"]).get("reajuste_xlsx")
-    if reajuste and m["tipo"] in cartas_medicao.COM_CARTA and cartas_medicao.reajuste_da_medicao(conn, m):
+    reajuste = _reajuste_da_versao(conn, m, v)
+    if reajuste:
         out.append((f"Planilha de reajuste - {base}.zip",
                     _zip(f"Planilha de reajuste - {base}.xlsx", arquivos.caminho_seguro(reajuste["arquivo"]).read_bytes()),
                     "planilha"))
@@ -459,6 +475,8 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     pend = cartas["pendencias"] + [{"codigo": "peca", "mensagem": f"Falta a peça que o órgão exige: {x['rotulo']}"}
                                    for x in _config_pecas(regras, m["tipo"], no_oficio)
                                    if x["exigida"] and not x["no_oficio"] and x["tipo"] not in presentes]
+    if _reajuste_anexado(conn, m) and not _reajuste_da_versao(conn, m, v):
+        pend.append({"codigo": "reajuste_desatualizado", "mensagem": REAJUSTE_DESATUALIZADO.format(versao=v["versao"])})
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})

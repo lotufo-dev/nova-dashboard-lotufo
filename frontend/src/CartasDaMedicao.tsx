@@ -170,7 +170,7 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
 }) {
   const id = useId();
   const [numero, setNumero] = useState(carta.numero_oficio ?? "");
-  const [data, setData] = useState(carta.montada?.data ?? carta.data);
+  const [data, setData] = useState(carta.data);       // Q13: a data da carta e' o dia da montagem, tambem ao montar de novo
   const [destinatario, setDestinatario] = useState(carta.destinatario.join("\n"));
   const [ac, setAc] = useState(carta.ac.join("\n"));
   const [referencia, setReferencia] = useState(carta.referencia);
