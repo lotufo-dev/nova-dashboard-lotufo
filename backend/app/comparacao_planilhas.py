@@ -17,10 +17,13 @@ abertura (`leitor_planilha`, o mesmo que preenche a medicao nova); o que ele nao
 o motivo, e a tela diz "não lido". O item a item continua so' no desenho conhecido (o modelo da SINFRA, acima). Fora
 dele, quando o tamanho das abas visiveis muda entre as versoes, a mensagem e' ESTRUTURA_MUDOU.
 """
+import logging
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app import arquivos, leitor_planilha
 from app import leitura_planilha_medicao as leitura
+
+log = logging.getLogger("app.comparacao_planilhas")
 
 MENSAGEM = "Não reconheci a planilha desta versão para comparar; abra os dois arquivos"
 UMA_VERSAO = "Esta medição tem uma versão só da planilha/carta"
@@ -123,6 +126,9 @@ def _ler_versao(arquivo: str | None) -> dict:
     return leitura.ler(_bytes_da_versao(arquivo))
 
 
+FALHOU_LEITOR = "a planilha não pôde ser lida"
+
+
 def _nao_lido(motivo: str) -> dict:
     return {"valor_centavos": None, "motivo": motivo}
 
@@ -137,12 +143,18 @@ def totais(dados: bytes | None, recusa: str | None, numero: int) -> tuple[dict, 
         pasta = leitor_planilha.abrir(dados)
     except leitura.PlanilhaRecusada as e:
         return _nao_lido(str(e)), _nao_lido(str(e)), None
+    except Exception:       # o leitor nunca derruba a comparacao (o item a item do modelo SINFRA continua)
+        log.exception("leitor dos totais da comparacao")
+        return _nao_lido(FALHOU_LEITOR), _nao_lido(FALHOU_LEITOR), None
     tamanho = tuple((a.nome, max((r for r, _ in a.cel), default=0), max((c for _, c in a.cel), default=0))
                     for a in pasta.abas if a.visivel)
     try:
         med, rj = leitor_planilha.ler_conjunto([pasta], numero)
     except leitura.PlanilhaRecusada as e:
         return _nao_lido(str(e)), _nao_lido(str(e)), tamanho
+    except Exception:
+        log.exception("leitor dos totais da comparacao")
+        return _nao_lido(FALHOU_LEITOR), _nao_lido(FALHOU_LEITOR), tamanho
     return ({"valor_centavos": med.valor, "motivo": med.motivo or None},
             {"valor_centavos": rj.valor, "motivo": rj.motivo or None}, tamanho)
 

@@ -84,11 +84,13 @@ def usar_planilha_da_resposta(mid: ID, anexo_id: ID, dados: UsarComoVersaoIn,
     que a pessoa informa. A que o leitor leu ja' virou versao sozinha na leitura da resposta."""
     _medicao_existe(conn, mid)
     try:
-        return medicao_planilhas.usar_recebida(conn, usuario["id"], mid, anexo_id, _centavos(dados.valor))
+        r = medicao_planilhas.usar_recebida(conn, usuario["id"], mid, anexo_id, _centavos(dados.valor))
     except LookupError as e:
         raise HTTPException(404, str(e)) from None
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+    medicao_planilhas.ler_grupos_da_recebida(conn, usuario["id"], r)     # depois do registro, como a revisao
+    return r
 
 
 @router.post("/api/medicoes/{mid}/envio-planilha/previa")

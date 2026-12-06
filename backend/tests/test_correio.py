@@ -580,17 +580,26 @@ def test_leitura_pelo_graph_baixa_so_a_planilha_xlsx_ate_o_teto(monkeypatch):
             return {"@odata.type": "#microsoft.graph.fileAttachment", "contentBytes": base64.b64encode(planilha).decode()}
         if url.endswith("/attachments/a4"):
             return {"@odata.type": "#microsoft.graph.itemAttachment"}
+        if url.endswith("/attachments/a5"):     # o Graph recusa um anexo: os outros seguem (segunda revisao)
+            raise graph.ErroGraph("Graph respondeu HTTP 404", status=404)
+        if url.endswith("/attachments/a6"):
+            return {"@odata.type": "#microsoft.graph.fileAttachment", "contentBytes": "nao e' base64!"}
         return {"value": [{"id": "a1", "name": "Planilha Rev01.xlsx", "isInline": False, "size": 20},
                           {"id": "a2", "name": "parecer.pdf", "isInline": False, "size": 10},
                           {"id": "a3", "name": "enorme.XLSX", "isInline": False, "size": 5000},
-                          {"id": "a4", "name": "encaminhado.xlsx", "isInline": False, "size": 10}]}
+                          {"id": "a4", "name": "encaminhado.xlsx", "isInline": False, "size": 10},
+                          {"id": "a5", "name": "sumiu.xlsx", "isInline": False, "size": 10},
+                          {"id": "a6", "name": "quebrada.xlsx", "isInline": False, "size": 10}]}
 
     monkeypatch.setattr(correio, "_http", falso_http)
     c = correio.ClienteCorreio(_TokenFixo())
     msg = {"_graph_id": "g1", "_tem_anexos": True}
-    assert c.anexos_da_mensagem(msg) == ["Planilha Rev01.xlsx", "parecer.pdf", "enorme.XLSX", "encaminhado.xlsx"]
-    assert c.planilhas_da_mensagem(msg, 1000) == [("Planilha Rev01.xlsx", planilha), ("enorme.XLSX", None)]
-    assert chamadas[1:] == ["/me/messages/g1/attachments/a1", "/me/messages/g1/attachments/a4"]
+    assert c.anexos_da_mensagem(msg) == ["Planilha Rev01.xlsx", "parecer.pdf", "enorme.XLSX", "encaminhado.xlsx",
+                                         "sumiu.xlsx", "quebrada.xlsx"]
+    assert c.planilhas_da_mensagem(msg, 1000) == [
+        ("Planilha Rev01.xlsx", planilha, None), ("enorme.XLSX", None, correio.PLANILHA_GRANDE),
+        ("sumiu.xlsx", None, correio.PLANILHA_FALHOU), ("quebrada.xlsx", None, correio.PLANILHA_FALHOU)]
+    assert chamadas[1:] == [f"/me/messages/g1/attachments/{a}" for a in ("a1", "a4", "a5", "a6")]
 
 
 def test_envio_pelo_graph_guarda_a_conversa_do_rascunho(monkeypatch):

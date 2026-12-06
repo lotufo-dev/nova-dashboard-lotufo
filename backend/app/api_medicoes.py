@@ -465,15 +465,7 @@ def _ler_grupos(conn: sqlite3.Connection, usuario_id: int, r: dict, validados: l
     r["leitura_planilha"] = None
     if ext != "xlsx":
         return r
-    try:
-        r["leitura_planilha"] = medicao_grupos.ler_anexo(conn, usuario_id, r["medicao_id"], r["versao"], dados)
-    except Exception as erro:
-        log.exception("leitura por grupo da planilha da medicao %s", r["medicao_id"])
-        try:
-            r["leitura_planilha"] = medicao_grupos.registrar_falha(conn, usuario_id, r["medicao_id"], r["versao"],
-                                                                   dados)
-        except Exception:
-            raise erro from None
+    r["leitura_planilha"] = medicao_grupos.ler_versao(conn, usuario_id, r["medicao_id"], r["versao"], dados)
     return r
 
 

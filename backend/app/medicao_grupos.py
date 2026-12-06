@@ -12,12 +12,15 @@ aqui so' se grava e se consulta.
 """
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 
 from app import arquivos, auditoria, contratos, db
 from app import leitura_planilha_medicao as leitura
 from app.medicoes import nome_medicao
+
+log = logging.getLogger("app.medicao_grupos")
 
 ACAO = "medicao.grupos"
 PREFIXO_AVISO = "Planilha não lida: "
@@ -205,6 +208,20 @@ def registrar_falha(conn, usuario_id: int | None, medicao_id: int, versao: int, 
         _gravar(conn, usuario_id, medicao_id, arquivos.sha_de(dados), "anexo", v["id"], v["arquivo_planilha"],
                 "falhou", FALHA, None, cad_sha, None, ref)
     return {"situacao": "falhou", "aviso": PREFIXO_AVISO + FALHA}
+
+
+def ler_versao(conn, usuario_id: int | None, medicao_id: int, versao: int, dados: bytes) -> dict | None:
+    """`ler_anexo` que nunca perde o rastro (#490; #954 para a versao recebida na resposta do orgao): o erro
+    inesperado fica gravado como falha, que a carga `medicoes planilhas` le de novo; se nem a falha grava, o erro
+    sobe. Chamar depois de a versao estar gravada (fora da transacao dela)."""
+    try:
+        return ler_anexo(conn, usuario_id, medicao_id, versao, dados)
+    except Exception as erro:
+        log.exception("leitura por grupo da planilha da medicao %s", medicao_id)
+        try:
+            return registrar_falha(conn, usuario_id, medicao_id, versao, dados)
+        except Exception:
+            raise erro from None
 
 
 def _filtro_vigente(conn, medicao_id: int) -> tuple[str, tuple] | None:

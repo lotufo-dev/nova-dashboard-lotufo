@@ -282,7 +282,7 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
 describe("Planilha na resposta do órgão (issue #954)", () => {
   afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); });
 
-  const PL = { tamanho: 20_000, valor_lido_centavos: null, motivo: null, recusa: null };
+  const PL = { tamanho: 20_000, valor_lido_centavos: null, motivo: null, recusa: null, baixada: true };
   const resposta = (planilhas: unknown[]) => [{ id: 1, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br", remetente_nome: null,
     recebida_em: "2026-11-10T14:00:00Z", assunto: "RES: medição", trecho: "Segue a planilha corrigida.",
     anexos: ["Planilha revisada.xlsx", "Outra.xlsx", "parecer.pdf"], planilhas }];
@@ -326,6 +326,17 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
     ver(ENVIADA, PLANILHA, { podeEditar: false });
     const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
     expect(within(lista).getByText("É a mesma planilha da versão 1")).toBeTruthy();
+    expect(within(lista).queryByRole("button", { name: "Usar como versão" })).toBeNull();
+  });
+
+  it("a que não foi baixada (grande demais) fica só com o nome e o motivo, sem Baixar e sem botão", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
+      { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, baixada: false, tamanho: 0,
+        motivo: "maior que 25 MB: não foi baixada", recusa: "A planilha não foi baixada do e-mail" }]) : { processos: [] });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    expect(within(lista).getByText("maior que 25 MB: não foi baixada")).toBeTruthy();
+    expect(within(lista).queryByRole("link", { name: "Baixar" })).toBeNull();
     expect(within(lista).queryByRole("button", { name: "Usar como versão" })).toBeNull();
   });
 });

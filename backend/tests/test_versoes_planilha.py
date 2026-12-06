@@ -185,6 +185,104 @@ def test_versao_recebida_conta_como_enviada_sem_tocar_na_revisao_seguinte(api, t
         conn.close()
 
 
+# --- segunda revisao independente ---------------------------------------------------------------------------------
+
+def test_revisao_ainda_nao_enviada_segura_a_planilha_da_resposta(api, tmp_path):
+    """A revisao registrada (versao 2) e ainda nao enviada vai ao orgao antes: a planilha da resposta nao vira a
+    versao 3 por cima dela (contaria como enviada, e a 2 nunca sairia)."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _revisar(cl, mid, "11.000,00")
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida())
+    [nova] = _ler(cl)
+    recusa = "A versão 2 da planilha/carta ainda não foi enviada: a planilha da resposta só vira versão depois do envio dela"
+    assert (nova["planilhas"][0]["versao"], nova["planilhas"][0]["recusa"]) == (None, recusa)
+    assert [v["versao"] for v in _medicao(cl, mid)["planilhas"]] == [1, 2]
+    assert _ultima_enviada(mid) == 1                                # a revisao continua pendente
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{nova['planilhas'][0]['id']}/usar",
+                json={"valor": "1,00"})
+    assert r.status_code == 422 and r.json()["detail"] == recusa
+
+
+def test_versao_recebida_e_lida_por_grupo_como_a_revisao(api, tmp_path, monkeypatch):
+    """A versao recebida (sozinha ou pelo botao) passa pela leitura por grupo depois do registro, como a revisao
+    pela tela: sem ela, a medicao sairia do medido por grupo."""
+    from app import medicao_grupos
+    lidas = []
+    monkeypatch.setattr(medicao_grupos, "ler_versao",
+                        lambda conn, uid, mid, versao, dados: lidas.append((uid, mid, versao, dados)))
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    lidas.clear()                                   # a da versao 1, registrada pela tela
+    dados = _planilha_lida()
+    _resposta_com_planilha(tmp_path, conversa, dados)
+    _ler(cl)
+    assert lidas == [(None, mid, 2, dados)]
+    # pelo botao: a planilha que o leitor nao leu, numa resposta seguinte
+    outra = xlsx([resumo(N=1, v=11_000.00)])
+    _resposta_com_planilha(tmp_path, conversa, outra, nome="Outra.xlsx")
+    (tmp_path / "sim" / "respostas" / conversa / "001.json").rename(
+        tmp_path / "sim" / "respostas" / conversa / "002.json")
+    [nova] = _ler(cl)
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{nova['planilhas'][0]['id']}/usar",
+                json={"valor": "11.000,00"})
+    assert r.status_code == 201, r.text
+    assert lidas[1][1:] == (mid, 3, outra) and lidas[1][0] is not None
+
+
+def test_planilha_que_nao_se_baixa_fica_com_o_motivo_e_a_resposta_entra(api, tmp_path, monkeypatch):
+    """Anexo grande demais ou recusado pelo Graph: a resposta entra (trecho, aviso, SIGA) e a planilha fica so' com o
+    nome e o motivo, sem baixar e sem botao."""
+    from app import correio, respostas_orgao
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    monkeypatch.setattr(respostas_orgao, "TETO_PLANILHA", 10)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida())
+    [nova] = _ler(cl)
+    [p] = nova["planilhas"]
+    assert (p["baixada"], p["versao"], p["motivo"], p["recusa"]) == \
+        (False, None, correio.PLANILHA_GRANDE, "A planilha não foi baixada do e-mail")
+    assert cl.get(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{p['id']}").status_code == 404
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{p['id']}/usar", json={"valor": "1,00"})
+    assert r.status_code == 422
+    assert len(_medicao(cl, mid)["planilhas"]) == 1
+
+
+def test_planilha_mandada_por_colega_da_empresa_nao_vira_versao_sozinha(api, tmp_path):
+    """Quem responde do mesmo dominio de quem enviou nao e' o orgao: a planilha fica com o botao."""
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    dominio = _linha("SELECT remetente FROM envios WHERE id=?", eid)["remetente"].rpartition("@")[2]
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida(), de=f"engenheira@{dominio}")
+    [nova] = _ler(cl)
+    assert (nova["planilhas"][0]["versao"], nova["planilhas"][0]["recusa"]) == (None, None)
+    assert len(_medicao(cl, mid)["planilhas"]) == 1
+
+
+def test_versao_recebida_nao_se_registra_como_enviada_por_fora(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida())
+    _ler(cl)
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-11-11", "meio": "Balcão"})
+    assert r.status_code == 422
+    assert "veio do órgão na resposta do e-mail" in r.json()["detail"]
+
+
+def test_comparacao_sobrevive_ao_leitor_que_falha(api, monkeypatch):
+    from app import comparacao_planilhas, leitor_planilha
+    cl, cid, _ = api
+    mid = _versoes(cl, cid, _planilha_lida(), _planilha_lida(v=12_000.01))
+
+    def quebra(*a, **k):
+        raise RuntimeError("defeito")
+
+    monkeypatch.setattr(leitor_planilha, "ler_conjunto", quebra)
+    r = cl.get(f"/api/medicoes/{mid}/planilhas/comparacao", params={"de": 1, "para": 2})
+    assert r.status_code == 200, r.text
+    assert r.json()["de"]["medicao"] == {"valor_centavos": None, "motivo": comparacao_planilhas.FALHOU_LEITOR}
+
+
 # --- comparacao entre duas versoes quaisquer (P35) ----------------------------------------------------------------
 
 def _versoes(cl, cid, *planilhas):

@@ -16,6 +16,8 @@ export type RespostaOrgao = {
 export type PlanilhaDaResposta = {
   id: number; nome: string; tamanho: number; versao: number | null; valor_lido_centavos: number | null;
   motivo: string | null; recusa: string | null;
+  /** false: grande demais ou recusada pelo e-mail; fica so' com o nome e o motivo */
+  baixada: boolean;
 };
 
 /** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */

@@ -49,6 +49,9 @@ BLOCO = 3_276_800                      # multiplo de 320 KiB, como o Graph pede
 # em ~33%, entao o teto sobre os bytes crus e' 25 MB.
 MAX_TOTAL = 25 * 1024 * 1024
 _UPLOAD_HOSTS = ("https://outlook.office.com/", "https://outlook.office365.com/")
+# #954: por que a planilha .xlsx da resposta do orgao nao foi baixada (vai para a tela como motivo)
+PLANILHA_GRANDE = f"maior que {MAX_TOTAL // (1024 * 1024)} MB: não foi baixada"
+PLANILHA_FALHOU = "o anexo não pôde ser baixado do e-mail"
 
 
 def configuracao() -> dict:
@@ -271,27 +274,35 @@ class ClienteCorreio:
         mensagem["_anexos_graph"] = [a for a in r.get("value") or [] if a.get("name") and not a.get("isInline")]
         return [a["name"] for a in mensagem["_anexos_graph"]]
 
-    def planilhas_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None]]:
+    def planilhas_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None, str | None]]:
         """Issue #954: o conteudo das planilhas .xlsx anexadas a uma mensagem da conversa (depois de
-        `anexos_da_mensagem`, que listou os anexos). So' .xlsx: PDF, imagem e o resto continuam so' com o nome. A que
-        passa de `teto_bytes` volta com conteudo None (o nome fica; nada se baixa)."""
-        out: list[tuple[str, bytes | None]] = []
+        `anexos_da_mensagem`, que listou os anexos). So' .xlsx: PDF, imagem e o resto continuam so' com o nome. Cada
+        uma volta como (nome, conteudo, None), ou (nome, None, motivo) quando nao se baixa: `PLANILHA_GRANDE` (passa
+        de `teto_bytes`; nada se baixa) ou `PLANILHA_FALHOU` (o Graph recusou ou devolveu conteudo invalido). A falha
+        de um anexo nao impede a resposta de entrar (segunda revisao da #954)."""
+        out: list[tuple[str, bytes | None, str | None]] = []
         mid = urllib.parse.quote(mensagem.get("_graph_id") or "", safe="")
         for a in mensagem.get("_anexos_graph") or []:
             nome = a["name"]
             if not nome.lower().endswith(".xlsx") or not a.get("id"):
                 continue
             if int(a.get("size") or 0) > teto_bytes:
-                out.append((nome, None))
+                out.append((nome, None, PLANILHA_GRANDE))
                 continue
-            r = self._json("GET", f"/me/messages/{mid}/attachments/{urllib.parse.quote(a['id'], safe='')}")
+            try:
+                r = self._json("GET", f"/me/messages/{mid}/attachments/{urllib.parse.quote(a['id'], safe='')}")
+            except (graph.ErroGraph, ValueError, OSError) as e:
+                log.info("anexo %s da mensagem nao foi baixado: %s", nome, e)
+                out.append((nome, None, PLANILHA_FALHOU))
+                continue
             if r.get("@odata.type") != "#microsoft.graph.fileAttachment" or not r.get("contentBytes"):
                 continue        # item anexado (outro e-mail) ou referencia a arquivo na nuvem: nao e' a planilha
             try:
                 dados = base64.b64decode(r["contentBytes"], validate=True)
             except ValueError:
+                out.append((nome, None, PLANILHA_FALHOU))
                 continue
-            out.append((nome, dados if len(dados) <= teto_bytes else None))
+            out.append((nome, dados, None) if len(dados) <= teto_bytes else (nome, None, PLANILHA_GRANDE))
         return out
 
     def _json(self, metodo: str, caminho: str, corpo: dict | None = None, headers: dict | None = None) -> dict:
@@ -438,16 +449,16 @@ class CorreioSimulado:
     def anexos_da_mensagem(self, mensagem: dict) -> list[str]:
         return list(mensagem.get("_anexos") or [])
 
-    def planilhas_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None]]:
+    def planilhas_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None, str | None]]:
         """O conteudo do .xlsx anexado e' o arquivo de mesmo nome na pasta da conversa simulada, quando existe."""
-        out: list[tuple[str, bytes | None]] = []
+        out: list[tuple[str, bytes | None, str | None]] = []
         pasta = self._respostas / str(mensagem.get("_conversa") or "")
         for nome in mensagem.get("_anexos") or []:
             if not nome.lower().endswith(".xlsx") or "/" in nome or "\\" in nome or nome.startswith("."):
                 continue
             arq = pasta / nome
             if arq.is_file():
-                out.append((nome, arq.read_bytes() if arq.stat().st_size <= teto_bytes else None))
+                out.append((nome, arq.read_bytes(), None) if arq.stat().st_size <= teto_bytes else (nome, None, PLANILHA_GRANDE))
         return out
 
     def remetente(self) -> str:

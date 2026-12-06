@@ -168,6 +168,7 @@ function JanelaUsarVersao({ medicaoId, planilha, aoFechar, aoUsada }: {
 function PlanilhaRecebida({ medicaoId, planilha, podeUsar, aoUsar }: {
   medicaoId: number; planilha: PlanilhaDaResposta; podeUsar: boolean; aoUsar: (p: PlanilhaDaResposta) => void;
 }) {
+  if (!planilha.baixada) return <Arquivo tipo="xls" nome={planilha.nome} detalhe={planilha.motivo ?? undefined} />;
   const baixar = <a className="k-link" href={`/api/medicoes/${medicaoId}/respostas-orgao/planilhas/${planilha.id}`}>Baixar</a>;
   const acoes = planilha.versao !== null
     ? <>{baixar}<Selo tom="info" pequeno>{rotuloVersao(planilha.versao)}</Selo></>

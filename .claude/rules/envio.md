@@ -36,7 +36,9 @@ paths:
   listada nem pesquisada. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
-  com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão).
+  com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
+  cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
+  de quem enviou. A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
 - **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
   caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do

@@ -8,11 +8,14 @@ enviada, e a revisao so' acrescenta a versao. So' total e periodo (D3): a planil
 Modulo proprio, ao lado de `medicoes.py`: o boletim, a assinatura e a lista em andamento (issues irmas) mexem la'.
 """
 import datetime
+import logging
 import re
 from urllib.parse import urlsplit
 
 from app import arquivos, auditoria, contratos, db, espelho, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
+
+log = logging.getLogger("app.medicao_planilhas")
 
 # o reajuste nao entra pela planilha/carta: nasce pelo campo "Reajuste" do formulario da execucao, em prevista,
 # com data-base e ciclo (decisao do dono na #276, 08/11/2026)
@@ -470,10 +473,21 @@ def recusa_da_recebida(conn, medicao_id: int, anexo: dict) -> str | None:
     if anexo["planilha_id"] is not None:
         v = conn.execute("SELECT versao FROM medicao_planilhas WHERE id=?", (anexo["planilha_id"],)).fetchone()
         return f"Esta planilha já é a versão {v['versao']}"
-    m = conn.execute("SELECT numero, tipo, estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    if anexo["arquivo"] is None:
+        return "A planilha não foi baixada do e-mail"
+    m = conn.execute("SELECT id, numero, tipo, estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
     if m["estado"] != ESTADO_DA_RECEBIDA:
         return (f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: a planilha só vira versão "
                 "depois do envio e antes do boletim do órgão")
+    # a revisao registrada e ainda nao enviada vai ao orgao antes: a recebida por cima dela contaria como enviada e
+    # a revisao nunca sairia (segunda revisao da #954). O envio em andamento (reserva) tambem segura
+    from app import planilha_envio
+    vigente = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=?", (medicao_id,)).fetchone()[0]
+    if vigente and vigente > planilha_envio._ultima_enviada(conn, dict(m)):
+        return (f"A versão {vigente} da planilha/carta ainda não foi enviada: a planilha da resposta só vira versão "
+                "depois do envio dela")
+    if planilha_envio._reserva(conn, medicao_id) is not None:
+        return "Há um envio da planilha/carta em andamento: a planilha da resposta só vira versão depois dele"
     igual = conn.execute("SELECT versao FROM medicao_planilhas WHERE medicao_id=? AND sha256_planilha=? "
                          "ORDER BY versao LIMIT 1", (medicao_id, anexo["sha256"])).fetchone()
     if igual:
@@ -526,6 +540,22 @@ def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
                              "recebida": {"resposta_id": a["resposta_id"], "anexo_id": anexo_id, "nome": a["nome"],
                                           "valor_lido_centavos": a["valor_lido_centavos"]}})
     return {"medicao_id": medicao_id, "versao": versao, "planilha_id": pid}
+
+
+def ler_grupos_da_recebida(conn, usuario_id: int | None, r: dict) -> dict | None:
+    """A leitura por grupo da versao recebida (`usar_recebida` -> `r`), como a da revisao registrada pela tela
+    (`api_medicoes._ler_grupos`): sem ela, a medicao sairia do medido por grupo (o filtro vigente so' ve a leitura
+    da versao vigente). Depois do registro, fora da transacao dele. Nunca derruba quem chama: o erro fica no log
+    (a carga `medicoes planilhas` le de novo a versao sem leitura)."""
+    from app import medicao_grupos
+    try:
+        rel = conn.execute("SELECT arquivo_planilha FROM medicao_planilhas WHERE id=?",
+                           (r["planilha_id"],)).fetchone()[0]
+        dados = arquivos.caminho_seguro(rel).read_bytes()
+        return medicao_grupos.ler_versao(conn, usuario_id, r["medicao_id"], r["versao"], dados)
+    except Exception:
+        log.exception("leitura por grupo da versao recebida %s da medicao %s", r["versao"], r["medicao_id"])
+        return None
 
 
 def anexo(conn, medicao_id: int, planilha_id: int, peca: str) -> dict | None:
@@ -614,6 +644,9 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if m["estado"] not in ESTADOS_ENVIO:
         raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                          "a planilha/carta só se envia antes do boletim do órgão")
+    if m["estado"] == "planilha_enviada" and vigente["versao"] == versao_recebida(conn, medicao_id):
+        raise ValueError(f"A versão {vigente['versao']} da planilha/carta veio do órgão na resposta do e-mail: "
+                         "para enviar de novo, registre uma revisão")
     if m["estado"] == "planilha_enviada" and vigente["versao"] <= max(_versao_enviada(conn, medicao_id), 1):
         raise ValueError(f"A versão {vigente['versao']} da planilha/carta já foi enviada: para enviar de novo, "
                          "registre uma revisão")
