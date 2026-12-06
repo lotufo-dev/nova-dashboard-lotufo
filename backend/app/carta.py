@@ -301,7 +301,14 @@ def gerar(c: Carta) -> bytes:
     pdf.set_x(pdf.l_margin + 25)
     pdf.linha(c.vocativo)
     pdf.ln(2)
-    _corpo(pdf, c.corpo)
+    blocos = re.split(r"\n\s*\n", (c.corpo or "").strip())
+    # o fecho ("Atenciosamente,"): o ultimo paragrafo de uma linha curta, que acompanha a assinatura
+    fecho = blocos.pop() if len(blocos) > 1 and "\n" not in blocos[-1] and len(blocos[-1]) <= 80 else None
+    _corpo(pdf, "\n\n".join(blocos))
+    if pdf.get_y() + (ALTURA + 3 if fecho else 0) + 12 + ALTURA * (1 + len(c.assinatura)) > pdf.page_break_trigger:
+        pdf.add_page()                   # o fecho, a linha da assinatura e os nomes nao se separam entre paginas
+    if fecho:
+        _corpo(pdf, fecho)
     pdf.ln(12)
     pdf.set_font(pdf.fonte, "", 11)
     pdf.cell(0, ALTURA, "_" * 38, new_x="LMARGIN", new_y="NEXT")     # linha para a assinatura do DocuSign

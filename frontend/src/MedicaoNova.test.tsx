@@ -44,9 +44,9 @@ async function formularioPronto() {
   await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
   await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("/planilhas/avisos"))).toBe(true));
 }
-function preencher(valor = "1.300.000,00") {
+function preencher(valor = "1.300.000,00", { semCarta = false } = {}) {
   fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: valor } });
-  fireEvent.change(document.getElementById("nm-oficio")!, { target: { files: [pdf("oficio.pdf")] } });
+  if (!semCarta) fireEvent.change(document.getElementById("nm-oficio")!, { target: { files: [pdf("oficio.pdf")] } });
   fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [pdf("planilha.pdf")] } });
 }
 /** O Registrar e, se a janela de confirmacao abriu (o formulario passou), o Confirmar. */
@@ -194,16 +194,37 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("Nenhum arquivo escolhido")).toBeTruthy();
   });
 
-  it("obra cujo fluxo não tem o envio pela tela (MT-PAR): a porta Registrar planilha e carta, e o registro não manda o envio", async () => {
+  it("obra cujo fluxo não tem o envio pela tela (MT-PAR): a porta Registrar planilha, e o registro não manda o envio", async () => {
     responder({ cab: { ...CAB, passos_medicao: [2, 3, 4, 5] } });
     await abrir({ busca: { porta: "registrar" } });
     await formularioPronto();
-    expect(screen.getByRole("heading", { name: "Registrar planilha e carta" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Registrar planilha" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Envio feito por fora" })).toBeNull();
     preencher();
     await registrar();
     expect(apiForm).toHaveBeenCalledTimes(1);
     expect(enviado().has("enviada")).toBe(false);
+  });
+
+  it("Registrar planilha (#953, Q8): a carta é opcional; sem ela o registro vai só com a planilha", async () => {
+    responder({ cab: { ...CAB, passos_medicao: [2, 3, 4, 5] } });
+    await abrir({ busca: { porta: "registrar" } });
+    await formularioPronto();
+    preencher("1.300.000,00", { semCarta: true });
+    await registrar();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(enviado().has("oficio")).toBe(false);
+    expect(enviado().has("planilha")).toBe(true);
+  });
+
+  it("Protocolar medição: sem a carta, o registro não sai", async () => {
+    responder();
+    await abrir();
+    await formularioPronto();
+    preencher("1.300.000,00", { semCarta: true });
+    await registrar();
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(screen.getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
   });
 
   it("valor abaixo de 10% do anterior: o primeiro clique pede a conferência e não grava; o segundo grava", async () => {
@@ -636,12 +657,12 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     expect(screen.getByRole("heading", { name: "Envio feito por fora" })).toBeTruthy();
   });
 
-  it("obra sem o passo (MT-PAR): Registrar planilha e carta e o espelho direto; a porta que a obra não tem abre a escolha", async () => {
+  it("obra sem o passo (MT-PAR): Registrar planilha e o espelho direto; a porta que a obra não tem abre a escolha", async () => {
     responder({ cab: { ...CAB, passos_medicao: [2, 3, 4, 5] } });
     render(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "externo" }} />);
     const escolha = await screen.findByRole("region", { name: "Como esta medição começa?" });
     expect(within(escolha).getAllByRole("button").map(b => texto(b.querySelector(".nm-porta__titulo")))).toEqual(
-      ["Registrar planilha e carta", "Emitir espelho direto"]);
+      ["Registrar planilha", "Emitir espelho direto"]);
     expect(screen.queryByRole("form")).toBeNull();
   });
 
@@ -667,7 +688,7 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     expect((fd.getAll("documentos") as File[]).map(f => f.name)).toEqual(["cronograma.pdf"]);
   });
 
-  it("a porta Registrar planilha e carta não mostra documentos complementares", async () => {
+  it("a porta Registrar planilha não mostra documentos complementares", async () => {
     responder({ cab: { ...CAB, passos_medicao: [2, 3, 4, 5] }, sug: { ...SUG, documentos: DOCS } });
     await abrir({ busca: { porta: "registrar" } });
     await formularioPronto();

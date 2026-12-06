@@ -73,6 +73,7 @@ ROTAS = (
     "/api/medicoes/{medicao}/frc",
     "/api/medicoes/{medicao}/planilhas/comparacao",
     "/api/medicoes/{medicao}/respostas-orgao",
+    "/api/medicoes/{medicao}/cartas",
     "/api/protocolos/{protocolo}",
     "/api/notas/envio/{protocolo}",
     "/api/pleitos/{pleito}",

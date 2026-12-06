@@ -417,3 +417,13 @@ def test_rodape_sem_logo_sai_no_pe_e_sem_repetir_no_cabecalho_de_texto(tmp_path,
     assert "11.111.111-1" in texto and "Tel.: (00) 1111-1111" in texto
     assert all(y > 272 for x, y in _posicoes_mm(pdf) if x == pytest.approx(25 + 1, abs=0.01) and y > 250)
     assert _CINZA_DO_L not in _conteudo(pdf)
+
+
+def test_linha_da_assinatura_e_nomes_ficam_na_mesma_pagina():
+    """Issue #953: o corpo que termina no pe' da pagina leva a linha da assinatura junto com os nomes para a pagina
+    seguinte com o fecho, em vez de deixar o nome sozinho no alto da segunda (a ancora do DocuSign fica sobre a linha)."""
+    for linhas in range(18, 40):
+        corpo = "\n\n".join(f"Paragrafo {i} da carta de exemplo." for i in range(linhas)) + "\n\nAtenciosamente,"
+        paginas = [p.extract_text() or "" for p in pypdf.PdfReader(io.BytesIO(carta.gerar(_carta(corpo=corpo)))).pages]
+        (com_linha,) = [p for p in paginas if "_" * 20 in p]
+        assert all(x in com_linha for x in ("Atenciosamente,", "Fernando Exemplo Neto", "Diretor")), linhas

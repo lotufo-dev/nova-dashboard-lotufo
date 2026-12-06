@@ -1203,3 +1203,19 @@ def test_desfazer_recusa_quando_algo_aconteceu_depois_do_envio(api):
     r = _desfazer(cl, mid)
     assert r.status_code == 409 and "Algo aconteceu" in r.json()["detail"]
     assert _medicao(cl, mid)["estado"] == "planilha_enviada"
+
+
+def test_versao_sem_carta_nao_envia(api):
+    """#953 (Q8): a obra de familia com envio que tirou o passo "Planilha e carta" registra a planilha sem carta; o
+    envio pela API recusa em vez de quebrar com a versao sem arquivo."""
+    cl, cid, _ = api
+    c = db.get_conn()
+    cadastro_aplicar.aplicar(c, 1, _cadastro(passos_medicao=["espelhos", "notas", "pagamento"]))
+    c.commit(); c.close()
+    arquivos = _arquivos_planilha("sem carta")
+    r = cl.post(f"/api/contratos/{cid}/planilhas", files={"planilha": arquivos["planilha"]},
+                data={"numero": 1, "competencia": "2026-07", "periodo_inicio": "2026-07-01",
+                      "periodo_fim": "2026-07-31", "valor": "12.345,67"})
+    assert r.status_code == 201, r.text
+    r = cl.post(f"/api/medicoes/{r.json()['medicao_id']}/envio-planilha/previa", json={"numero_oficio": "337"})
+    assert r.status_code == 422 and "não tem a carta assinada" in r.json()["detail"]

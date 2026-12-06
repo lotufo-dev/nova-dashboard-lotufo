@@ -91,9 +91,25 @@ def _recusa(conn, m: dict) -> str | None:
     v = _vigente(conn, m["id"])
     if v is None:
         return f"{nome} não tem planilha/carta registrada"
+    if v["arquivo"] is None:     # issue #953: a obra que registra a planilha sem carta (Q8) nao envia sem ela
+        return f"A versão {v['versao']} não tem a carta assinada: registre uma revisão com a carta"
     if v["versao"] <= _ultima_enviada(conn, m):
         return f"A versão {v['versao']} da planilha/carta já foi enviada: para enviar de novo, registre uma revisão"
     return None
+
+
+def carta_opcional(conn, contrato_id: int) -> bool:
+    """Issue #953 (Q8, decisao do dono de 06/12/2026): na obra cuja medicao nao tem o passo "Planilha e carta" (MT-PAR,
+    SES, prefeituras, ou o passo tirado em `passos_medicao`) a carta e' a da nota e so' existe depois dela: o registro
+    da planilha nao a pede. A mesma regra que mostra na tela o cartao "Registrar planilha" (`passos_medicao` da obra)."""
+    r = conn.execute("SELECT o.familia FROM contratos c LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.id=?",
+                     (contrato_id,)).fetchone()
+    if r is None:
+        return False
+    if r["familia"] in FAMILIAS_SEM_ENVIO:
+        return True
+    lista = medicoes.passos_do_cadastro(conn).get(contrato_id)
+    return bool(lista) and 1 not in lista
 
 
 def envios(conn, medicao_id: int) -> list[dict]:

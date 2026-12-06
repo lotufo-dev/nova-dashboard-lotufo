@@ -53,6 +53,32 @@ copia_extras: []
 passos_medicao: [planilha, analise, espelhos, notas, envio_nota, pagamento]
 # Opcional (issue #462): substitui, só neste contrato, as peças que o órgão marca `no_oficio`; [] desliga todas.
 # pecas_no_oficio: [cronograma]
+# Opcional (issue #953): o texto fixo da carta de medição deste contrato. Sem a chave, a carta vem pronta e assinada.
+# `reajuste` diz como o reajuste vai: junto (uma carta só, texto medicao_reajuste), carta_separada (duas cartas no
+# mesmo e-mail, texto reajuste), email_separado (duas cartas, cada uma no seu e-mail) ou sem_carta. `destinatario`,
+# `ac`, `referencia`, `vocativo` e `assinatura` são opcionais: sem eles valem o destinatário do órgão, o fiscal vigente,
+# "Ref.: Contrato n.º {instrumento} – {objeto}", o vocativo pelo tratamento do fiscal e a assinatura da família do
+# órgão em cartas.yaml (o consórcio precisa da sua). Campos que o texto pode usar entre
+# chaves: {numero} (4ª), {numero_2} (04ª), {numero_extenso} (quarta), {periodo}, {competencia}, {instrumento}, {obra},
+# {objeto}, {municipio}, {razao_social} e {cnpj}. Número e data mudam a cada carta e vêm da tela.
+carta_medicao:
+  reajuste: carta_separada
+  destinatario: [Secretaria de Exemplo, Superintendência de Obras de Exemplo]
+  ac: ['A/C: Fiscal de Exemplo', Engenheiro Fiscal]
+  vocativo: Prezado Senhor,
+  textos:
+    medicao:
+      assunto: 'Assunto: {numero} medição contratual – período {periodo}'
+      corpo: |
+        Vimos, por meio desta, encaminhar para análise e aprovação os serviços relativos à {numero_2} medição contratual, período {periodo}.
+
+        Atenciosamente,
+    reajuste:
+      assunto: 'Assunto: reajuste da {numero} medição contratual'
+      corpo: |
+        Vimos, por meio desta, encaminhar para análise e aprovação o reajustamento da {numero_2} medição contratual, período {periodo}.
+
+        Atenciosamente,
 # Opcional (issue #489): custo por obra. Grupos na ordem da planilha do órgão; tarefas = prefixos do código da tarefa
 # do Solum, itens_planilha = prefixos dos itens da planilha; códigos sempre entre aspas (sem aspas, 001.03 vira número).
 # nao_e_custo ausente = ['2.02', '2.01.22']; sem_tarefa só aceita proporcional (rateio pelo custo apontado no mês).

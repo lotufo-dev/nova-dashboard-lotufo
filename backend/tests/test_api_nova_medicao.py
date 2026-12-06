@@ -327,3 +327,24 @@ def test_recusa_do_envio_desfaz_os_documentos_junto(api):
     assert r.status_code == 422, r.text
     assert _medicoes(cid) == 0
     assert _todas("SELECT COUNT(*) AS n FROM medicao_planilha_pecas") == [{"n": 0}]
+
+
+def _sem_carta(cl, cid):
+    arquivos = _arquivos_planilha("sem carta")
+    return cl.post(f"/api/contratos/{cid}/planilhas", files={"planilha": arquivos["planilha"]},
+                   data={"numero": 1, "competencia": "2026-07", "periodo_inicio": "2026-07-01",
+                         "periodo_fim": "2026-07-31", "valor": "12.345,67"})
+
+
+def test_registro_sem_carta_so_onde_a_planilha_nao_vai_ao_orgao(api):
+    """#953 (Q8): na MT-PAR a carta e' a da nota e so' existe depois: a planilha se registra sem ela. Na obra com o
+    passo "Planilha e carta" a carta continua obrigatoria, e a recusa nao cria a medicao."""
+    cl, sinfra, mtpar = api
+    r = _sem_carta(cl, sinfra)
+    assert r.status_code == 422 and "carta de ofício assinada" in r.json()["detail"] and _medicoes(sinfra) == 0
+    r = _sem_carta(cl, mtpar)
+    assert r.status_code == 201, r.text
+    v = _linha("SELECT arquivo, sha256, arquivo_planilha FROM medicao_planilhas WHERE medicao_id=?", r.json()["medicao_id"])
+    assert v["arquivo"] is None and v["sha256"] is None and v["arquivo_planilha"]
+    # quem tem a carta na hora ainda a anexa
+    assert _nova(cl, mtpar, numero=2).status_code == 201
