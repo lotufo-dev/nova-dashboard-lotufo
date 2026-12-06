@@ -418,15 +418,16 @@ def _pdf_validado(arquivo: UploadFile, teto_bytes: int = arquivos.TETO_BYTES) ->
     return dados
 
 
-def _anexos_validados(oficio: UploadFile, planilha: UploadFile) -> list[tuple[bytes, str]]:
+def _anexos_validados(oficio: UploadFile | None, planilha: UploadFile) -> list[tuple[bytes, str] | None]:
     """Oficio assinado (PDF, com as guardas de app/arquivos.py) e planilha (.xlsx; .pdf onde a planilha/carta e'
     o proprio boletim da Lotufo, Prefeitura e SES). Os DOIS sao validados antes de gravar qualquer um: recusa da
-    planilha nao deixa o oficio orfao na pasta (gate Sol, rodada 1)."""
+    planilha nao deixa o oficio orfao na pasta (gate Sol, rodada 1). Sem o oficio (#953, Q8: so' onde a carta e' a da
+    nota, `carta_opcional`), o primeiro item e' None."""
     if (planilha.filename or "").lower().endswith(".pdf"):
         da_planilha = (_pdf_validado(planilha, TETO_PLANILHA), "pdf")   # gate Sol S5: o teto da planilha, nao 10 MB
     else:
         da_planilha = (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx")
-    return [(_pdf_validado(oficio), "pdf"), da_planilha]
+    return [(_pdf_validado(oficio), "pdf") if oficio is not None else None, da_planilha]
 
 
 def peca_validada(arquivo: UploadFile) -> tuple[str, bytes, str]:
@@ -445,7 +446,7 @@ def _gravar_e_registrar(conn: sqlite3.Connection, validados: list[tuple[bytes, s
     IMMEDIATE, e no clique duplo com o mesmo PDF a requisicao que falha apagaria o arquivo de que a outra acabou
     de depender. O arquivo sem versao e' inofensivo: tem o nome do proprio hash e e' reaproveitado no proximo
     envio do mesmo conteudo."""
-    (arq, sha), (arq_p, sha_p) = (arquivos.gravar_bytes("planilhas", dados, ext) for dados, ext in validados)
+    (arq, sha), (arq_p, sha_p) = ((arquivos.gravar_bytes("planilhas", *x) if x else (None, None)) for x in validados)
     return registrar({"arquivo": arq, "sha256": sha, "arquivo_planilha": arq_p, "sha256_planilha": sha_p})
 
 
@@ -602,7 +603,7 @@ def registrar_planilha(contrato_id: ID,
                        numero_orgao: int | None = Form(None, ge=1, le=9999),
                        reajuste_valor: str | None = Form(None, max_length=40),
                        reajuste_data_base: str | None = Form(None, pattern=COMPETENCIA),
-                       oficio: UploadFile = File(...), planilha: UploadFile = File(...),
+                       oficio: UploadFile | None = File(None), planilha: UploadFile = File(...),
                        enviada: Literal["nao", "sim"] | None = Form(None),
                        enviado_em: str | None = Form(None, max_length=10),
                        meio: str | None = Form(None, max_length=medicao_planilhas.TETO_MEIO),
@@ -638,6 +639,12 @@ def registrar_planilha(contrato_id: ID,
                                        else None),
                  "reajuste_data_base": reajuste_data_base}
         medicao_planilhas.conferir_registro(conn, contrato_id, dados)   # recusa antes de gravar os anexos
+        if oficio is not None and not oficio.filename:
+            oficio = None
+        # #953 (Q8): onde a planilha/carta nao vai ao orgao (MT-PAR, SES, prefeituras) a carta e' a da nota e so'
+        # existe depois: o registro dispensa; nas outras obras ela continua obrigatoria
+        if oficio is None and not planilha_envio.carta_opcional(conn, contrato_id):
+            raise ValueError("Anexe a carta de ofício assinada")
         documentos = [d for d in documentos if d.filename]
         if len(documentos) != len(documentos_tipos):
             raise ValueError("Cada documento complementar precisa do tipo")

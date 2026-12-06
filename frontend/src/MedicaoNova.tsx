@@ -21,7 +21,7 @@ import "./medicaoNova.css";
 // a medicao que ainda nao existe. Na obra com regra de espelho ativa, a primeira tela e' a escolha da porta (#952,
 // decisao do dono em 05/12/2026, `?porta=`): "Protocolar medicao", "Registrar envio externo" (o envio por fora grava
 // junto, na mesma transacao: `medicao_planilhas.registrar_com_envio`) e o escape "Emitir espelho direto"; sem o passo
-// Planilha e carta (MT-PAR, SES, prefeituras), "Registrar planilha e carta" e o espelho direto. O formulario vem
+// Planilha e carta (MT-PAR, SES, prefeituras), "Registrar planilha" (a carta e' opcional, #953) e o espelho direto. O formulario vem
 // preenchido pela medicao anterior (`/planilhas/sugestao`), com os documentos complementares do cadastro, e o Saldo e o
 // Contrato ficam ao lado. Os avisos (`/planilhas/avisos`) nao impedem o registro; as recusas sao do servidor. A obra
 // sem a regra lanca a medicao a mao (prevista), na mesma pagina. A diretoria nao registra.
@@ -46,7 +46,8 @@ const PORTAS: Record<Porta, { titulo: string; texto: string; icone: NomeIconeKit
   protocolar: { titulo: "Protocolar medição", icone: "enviar",
     texto: "Carta, planilha e documentos complementares. Cria a medição em Planilha e carta; o e-mail ao protocolo sai pelo sistema." },
   externo: { titulo: "Registrar envio externo", icone: "visto", texto: "A planilha já foi ao órgão por fora. Cria a medição em Análise do órgão." },
-  registrar: { titulo: "Registrar planilha e carta", icone: "planilha", texto: "Carta e planilha da medição. Cria a medição no primeiro passo desta obra." },
+  // #953 (Q8): onde a planilha nao vai ao orgao a carta e' a da nota e so' existe depois: aqui ela e' opcional
+  registrar: { titulo: "Registrar planilha", icone: "planilha", texto: "Planilha da medição; a carta, se já tiver. Cria a medição no primeiro passo desta obra." },
   espelho: { titulo: "Emitir espelho direto", icone: "espelho", escape: true, texto: "Sem planilha nem carta. Cria a medição pelo espelho, com o valor digitado." },
 };
 /** O que o servidor confere enquanto a pessoa preenche (`medicao_planilhas.avisos_da_tela` e o saldo deste nº). */
@@ -463,6 +464,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const pedido = centavosDoTexto(s.valor);
   const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
   const comEnvio = envioNaObra && porta === "externo";
+  const cartaOpcional = porta === "registrar";
   // os documentos complementares do cadastro: so' nas portas com o passo Planilha e carta
   const complementares = porta !== "registrar" ? sug?.documentos ?? [] : [];
   const anexados = complementares.filter(d => !d.no_oficio && s.docs[d.tipo]);
@@ -545,7 +547,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
     if (!pedido) e.valor = "Informe o valor solicitado.";
     if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
-    if (!s.oficio) e.oficio = "Anexe a carta de ofício assinada.";
+    if (!s.oficio && !cartaOpcional) e.oficio = "Anexe a carta de ofício assinada.";
     if (!s.planilha) e.planilha = "Anexe a planilha.";
     if (comEnvio) {
       if (!s.eData) e.eData = "Informe a data do envio.";
@@ -586,7 +588,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       fd.append("reajuste_valor", s.reajuste.valor);
       if (s.reajuste.dataBase) fd.append("reajuste_data_base", s.reajuste.dataBase);
     }
-    fd.append("oficio", s.oficio!);
+    if (s.oficio) fd.append("oficio", s.oficio);
     fd.append("planilha", s.planilha!);
     for (const d of anexados) { fd.append("documentos", s.docs[d.tipo]!); fd.append("documentos_tipos", d.tipo); }
     if (envioNaObra) {
@@ -700,7 +702,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   );
 
   const grupos: GrupoDocumentos[] = [
-    { titulo: "Arquivos", apoio: "Os dois são obrigatórios", linhas: [CARTA, PLANILHA] },
+    cartaOpcional ? { titulo: "Arquivos", apoio: "A planilha é obrigatória", linhas: [PLANILHA, CARTA] }
+      : { titulo: "Arquivos", apoio: "Os dois são obrigatórios", linhas: [CARTA, PLANILHA] },
     ...(complementares.length ? [{ titulo: "Documentos complementares", linhas: complementares.map(d => ({
       chave: d.tipo, id: `nm-doc-${d.tipo}`, rotulo: d.rotulo, exts: EXTS_COMPLEMENTAR, exigida: d.exigida, noOficio: d.no_oficio })) }] : []),
   ];
@@ -814,7 +817,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       {confirmando && (
         <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} registrando={registrando}
           envio={comEnvio ? `Enviada em ${fmtDataPura(s.eData)}${meioFrase}.` : null}
-          vai={[[CARTA.rotulo, s.oficio!.name], [PLANILHA.rotulo, s.planilha!.name], ...anexados.map(d => [d.rotulo, s.docs[d.tipo]!.name] as [string, string])]}
+          vai={[...(s.oficio ? [[CARTA.rotulo, s.oficio.name] as [string, string]] : []), [PLANILHA.rotulo, s.planilha!.name], ...anexados.map(d => [d.rotulo, s.docs[d.tipo]!.name] as [string, string])]}
           falta={complementares.filter(d => !d.no_oficio && !s.docs[d.tipo])}
           aoVoltar={() => setConfirmando(false)} aoConfirmar={() => void gravar()} />
       )}

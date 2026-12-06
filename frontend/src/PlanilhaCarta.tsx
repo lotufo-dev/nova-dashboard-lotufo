@@ -303,7 +303,9 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
 // ---------------------------------------------------------------------------------------- cartao da medicao
 
 export type Versao = { id: number; versao: number; periodo_inicio: string; periodo_fim: string; valor_pedido_centavos: number;
-  acumulado_anterior_centavos: number; motivo: string | null; criado_em: string; usuario: string | null };
+  acumulado_anterior_centavos: number; motivo: string | null; criado_em: string; usuario: string | null;
+  /** o conteudo da carta assinada da versao; null na obra sem o passo da planilha, onde a carta vai com a nota (#953) */
+  sha256?: string | null };
 type Peca = { id: number; tipo: string; nome: string; tamanho: number };
 /** Um envio da planilha/carta: pelo sistema (`enviado_em` instante UTC) ou por fora (a data informada, sem hora). */
 export type EnvioPlanilha = { planilha_id: number | null; versao: number; numero_oficio: string | null; enviado_em: string;

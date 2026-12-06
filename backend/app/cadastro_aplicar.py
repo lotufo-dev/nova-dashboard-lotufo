@@ -216,7 +216,7 @@ _CAMPOS_CONTRATO = ("nome_curto", "orgao", "orgao_id", "entidade_id", "objeto", 
                     "copia_extras",
                     "estado", "documentos", "objeto_completo", "cno_arquivo", "folga_vigencia_dias",
                     "centros_custo_anteriores_rm", "objeto_carta", "garantia_apolice", "garantia_vigencia_fim",
-                    "garantia_arquivo", "indice_reajuste", "pecas_no_oficio", "passos_medicao",
+                    "garantia_arquivo", "indice_reajuste", "pecas_no_oficio", "passos_medicao", "carta_medicao",
                     "tipos_cobranca_extras_rm", "centro_custo_empresa_rm", "numero_curto", "nome_exibicao")
 _CAMPOS_FISCAL = ("cargo", "tratamento", "portaria")
 
@@ -348,6 +348,8 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
             "pecas_no_oficio": None if c.get("pecas_no_oficio") is None else _json(c["pecas_no_oficio"]),
             # issue #660: como acima; '[]' e' a obra sem fluxo de medicao, NULL segue a familia do orgao
             "passos_medicao": None if c.get("passos_medicao") is None else _json(c["passos_medicao"]),
+            # issue #953: o texto da carta de medicao do contrato; sem a chave, NULL (a carta vem pronta)
+            "carta_medicao": None if c.get("carta_medicao") is None else _json(c["carta_medicao"]),
             # docs/adr/0015: tipos de movimento do RM que so' nesta obra tambem sao cobranca ao orgao; sem nenhum, NULL
             "tipos_cobranca_extras_rm": _json(c["tipos_cobranca_extras_rm"])
             if c.get("tipos_cobranca_extras_rm") else None,

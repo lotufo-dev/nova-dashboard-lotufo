@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from app import cobranca_orgao, dinheiro, entidades, espelho, espelho_docx, reajuste, tempo
+from app import cartas_medicao, cobranca_orgao, dinheiro, entidades, espelho, espelho_docx, reajuste, tempo
 from app.leitura_planilha_medicao import titulo_comparavel
 from app.medicoes import CHAVES_PASSO
 
@@ -901,6 +901,8 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         else:
             c["pecas_no_oficio"] = list(pno)
     c["passos_medicao"] = _passos_medicao(bruto.get("passos_medicao"), falha)
+    # Issue #953: o texto fixo da carta de medicao deste contrato (sem a chave, a carta vem pronta e assinada).
+    c["carta_medicao"] = cartas_medicao.normalizar(bruto.get("carta_medicao"), falha)
     c["tipos_cobranca_extras_rm"] = _tipos_cobranca_extras(bruto.get("tipos_cobranca_extras_rm"), falha)
     # docs/adr/0005: o centro de custo que a propria empresa usa, no RM dela, para este contrato de consorcio. Que a
     # entidade e' consorcio e que o centro nao se repete entre contratos, `preparar` confere (`_centros_da_empresa`).

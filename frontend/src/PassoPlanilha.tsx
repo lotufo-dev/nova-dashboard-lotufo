@@ -568,8 +568,10 @@ function ConteudoDoEnvio({ d, vigente, oficio }: { d: DetalhePlanilha; vigente: 
   return (
     <Bloco titulo="Conteúdo do envio ao órgão">
       <div className="k-pilha k-pilha--2">
-        <Arquivo tipo="pdf" nome={carta} detalhe={pacote?.carta != null ? `PDF · ${fmtTamanho(pacote.carta)}` : "PDF"}
-          acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/oficio`, `Baixar ${carta}`)} />
+        {vigente.sha256 !== null && (
+          <Arquivo tipo="pdf" nome={carta} detalhe={pacote?.carta != null ? `PDF · ${fmtTamanho(pacote.carta)}` : "PDF"}
+            acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/oficio`, `Baixar ${carta}`)} />
+        )}
         <Arquivo tipo="xls" nome={planilha} detalhe={pacote?.planilha != null ? fmtTamanho(pacote.planilha) : undefined}
           acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/planilha`, `Baixar ${planilha}`)} />
       </div>
@@ -694,7 +696,7 @@ function Versoes({ d, versoes }: { d: DetalhePlanilha; versoes: Versao[] }) {
                 <td className="k-tabela__num">{brl(v.valor_pedido_centavos)}</td>
                 <td>{v.motivo || <Traco />}</td>
                 <td>
-                  <a className="k-link" href={`/api/medicoes/${d.id}/planilhas/${v.id}/oficio`}>Ofício</a>{" · "}
+                  {v.sha256 !== null && <><a className="k-link" href={`/api/medicoes/${d.id}/planilhas/${v.id}/oficio`}>Ofício</a>{" · "}</>}
                   <a className="k-link" href={`/api/medicoes/${d.id}/planilhas/${v.id}/planilha`}>Planilha</a>
                 </td>
               </tr>

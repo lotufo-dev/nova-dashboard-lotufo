@@ -28,6 +28,22 @@ vigencia_fim: '2027-02-28'
 status: ativo
 status_desde: null
 sem_reajuste: false
+# Issue #953: a carta de medição do consórcio leva a medição e o reajuste juntos (ver obra-propria.yaml).
+carta_medicao:
+  reajuste: junto
+  textos:
+    medicao:
+      assunto: 'Assunto: {numero} Medição Contratual'
+      corpo: |
+        O {razao_social} encaminha a {numero} medição contratual, período {periodo}, para análise e aprovação.
+
+        Atenciosamente,
+    medicao_reajuste:
+      assunto: 'Assunto: {numero} Medição Contratual e Reajuste'
+      corpo: |
+        O {razao_social} encaminha a {numero} medição contratual e o seu reajustamento, período {periodo}, para análise e aprovação.
+
+        Atenciosamente,
 datas_base:
 - mes: 2025-01
   indice: FGV/DNIT de exemplo
