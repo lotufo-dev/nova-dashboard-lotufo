@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
+import { api, apiForm, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
@@ -32,7 +32,7 @@ import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from ".
 const ESTADOS_COM_ACAO = ["planilha_gerada", "planilha_enviada"];
 const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (planilha_envio.MIN_JUSTIFICATIVA)
 const MIN_MOTIVO = 10;               // motivo da revisao (prototipo: "10 caracteres ou mais")
-const MEIOS = ["SIGA", "E-mail", "Balcão do órgão", "Outro"];
+const MEIOS = ["SIGA", "E-mail", "Portal", "Balcão do órgão", "Outro"];
 
 /** O envio com o que o servidor manda a mais no externo (planilha_envio.envios). */
 type EnvioDet = EnvioPlanilha & { meio?: string | null; numero_protocolo?: string | null; link_siga?: string | null };
@@ -248,7 +248,8 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
   const editavel = podeEditar && ESTADOS_COM_ACAO.includes(d.estado);
   // depois do envio, so' a revisao ainda nao enviada sai (pelo sistema ou por fora)
   const podeEnviar = editavel && s.disponivel;
-  const podeFora = editavel && (gerada || s.disponivel);
+  // #954: no orgao pelo portal a revisao tambem se registra por fora (o pacote vai pelo portal)
+  const podeFora = editavel && (gerada || s.disponivel || (!!s.pacote && pendente));
   const ultimoOficio = envios.filter(e => e.numero_oficio).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
@@ -323,8 +324,8 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
           <Pares itens={[["Versão", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Solicitado", brl(vigente.valor_pedido_centavos)],
             ["Registrada em", registradaEm]]} />
           {podeFora && (
-            <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar}
-              podeRevisar={editavel && !pendente} motivo={gerada && !s.disponivel ? s.motivo : null}
+            <FormEnvioExterno d={d} vigente={vigente} pendente={pendente} podeEnviar={podeEnviar} pacote={editavel && !!s.pacote} pendencias={s.pendencias_pacote ?? []}
+              podeRevisar={editavel && !pendente} motivo={(gerada || pendente) && !s.disponivel ? s.motivo : null}
               aoRevisar={() => { setConfirmacao(""); setPainel("revisao"); }}
               aoSistema={() => { setConfirmacao(""); setPainel("sistema"); }}
               aoReserva={r => setReserva(r)}
@@ -367,13 +368,15 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
 
 /** "Registrar envio externo": data (hoje; sem data futura), meio, oficio, processo ou link do SIGA e o .eml. No pe',
  *  "Registrar revisão" (link, sem revisao pendente), o registro (cheio) e "Enviar ao órgão" (contorno, a janela). */
-function FormEnvioExterno({ d, vigente, pendente, podeEnviar, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar }: {
+function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias, podeRevisar, motivo, aoRevisar, aoSistema, aoReserva, aoRegistrar }: {
   d: DetalhePlanilha; vigente: Versao; pendente: boolean; podeEnviar: boolean; podeRevisar: boolean; motivo: string | null;
+  /** #954: o orgao recebe pelo portal: "Baixar pacote" no lugar de "Enviar ao órgão", e o meio comeca em "Portal" */
+  pacote: boolean; pendencias: { mensagem: string }[];
   aoRevisar: () => void; aoSistema: () => void; aoReserva: (r: Reserva) => void; aoRegistrar: (envioId?: number) => void;
 }) {
   const id = useId();
   const [data, setData] = useState(hojeLocal());
-  const [meio, setMeio] = useState(MEIOS[0]);
+  const [meio, setMeio] = useState(pacote ? "Portal" : MEIOS[0]);
   const [oficio, setOficio] = useState("");
   const [processo, setProcesso] = useState("");
   const [eml, setEml] = useState<File | null>(null);
@@ -383,6 +386,16 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, podeRevisar, motiv
   const rev = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
   const faltaData = !data ? "Informe a data do envio." : data > hojeLocal() ? "Não aceita data futura." : undefined;
   const erroData = tentou ? faltaData : undefined;
+
+  const [baixando, setBaixando] = useState(false);
+  // por fetch, nao por link: a recusa (nº do ofício que nao se le, medicao que mudou) aparece aqui, nao como download
+  async function baixarPacote() {
+    setBaixando(true); setRecusa("");
+    const q = oficio.trim() ? `?${new URLSearchParams({ numero_oficio: oficio.trim() })}` : "";
+    try { await baixarArquivo(`/api/medicoes/${d.id}/envio-planilha/pacote${q}`, "pacote.zip"); }
+    catch (e) { setRecusa(mensagemDeErro(e)); }
+    finally { setBaixando(false); }
+  }
 
   async function registrar() {
     setTentou(true);
@@ -416,6 +429,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, podeRevisar, motiv
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
           <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado}>{`Registrar envio externo${pendente ? rev : ""}`}</Botao>
           {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>Enviar ao órgão</Botao>}
+          {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={baixando} onClick={() => void baixarPacote()}>Baixar pacote</Botao>}
         </>
       )}>
       <Grade n={4}>
@@ -442,6 +456,9 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, podeRevisar, motiv
             : <Soltar linha texto="Arraste o .eml do envio" aceitar=".eml,message/rfc822" desligado={ocupado} aoEscolher={a => setEml(a[0] ?? null)} />}
         </CampoRotulo>
       </Grade>
+      {pacote && pendencias.length > 0 && (
+        <Aviso tom="alerta" titulo="Falta no pacote">{pendencias.map(x => x.mensagem).join(" · ")}</Aviso>
+      )}
       {motivo && <Nota>{motivo}</Nota>}
       {recusa && <Recusa>{recusa}</Recusa>}
     </CaixaForm>

@@ -165,6 +165,7 @@ FORA = {
     "/api/medicoes/{medicao_id}/planilhas/{planilha_id}/{peca}": _ARQUIVO,
     "/api/medicoes/{mid}/assinados/{assinatura_id}": _ARQUIVO,
     "/api/medicoes/{mid}/cartas/{carta_id}/{qual}": _ARQUIVO,
+    "/api/medicoes/{mid}/envio-planilha/pacote": _ARQUIVO,
     "/api/medicoes/{mid}/cartas/numero": _PARAMETRO,
     "/api/medicoes/{mid}/planilha-arquivos/{arquivo_id}": _ARQUIVO,
     "/api/pleitos/{pid}/documento": _ARQUIVO,

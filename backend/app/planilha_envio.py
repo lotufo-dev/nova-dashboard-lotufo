@@ -16,6 +16,7 @@ envio). O texto do e-mail e' do cadastro (`cartas.yaml`, chave `planilha`).
 import datetime
 import hashlib
 import io
+import re
 import zipfile
 
 from app import (arquivos, auditoria, carta, cartas_medicao, correio, db, envio_reserva, espelhos, medicoes, oficios,
@@ -37,6 +38,12 @@ SEM_ENVIO = {"mtpar": "Na MT-PAR não há envio da planilha/carta: o ofício vai
              "ses": "Na SES-MT não há envio da planilha/carta: a medição vai com a nota",
              "prefeitura": "Nas prefeituras não há envio da planilha/carta: a medição vai ao fiscal da obra"}
 FAMILIAS_SEM_ENVIO = tuple(SEM_ENVIO)
+# issue #954 (P10, P25): o canal do orgao fica no cadastro (`orgaos.yaml`, chave `canal`). Por e-mail, o sistema envia;
+# pelo portal, monta o pacote (cartas, planilha e documentos) para baixar, e o envio se registra por fora, com o nº do
+# protocolo opcional. Sem a chave, e-mail (o que valia antes).
+CANAIS = ("email", "portal")
+NO_PORTAL = "Este órgão recebe pelo portal: baixe o pacote e registre o envio"
+SEM_PACOTE = "Este órgão recebe por e-mail: o pacote é só do envio pelo portal"
 MIN_JUSTIFICATIVA = 10
 EXTENSOES_PECA = ("pdf", "xlsx")
 ROTULO_NATUREZA = {"execucao": "Medição", "projeto": "Projeto", "reajuste": "Reajuste"}
@@ -79,14 +86,21 @@ def _ultima_enviada(conn, m: dict) -> int:
     return max(r, 1) if m["estado"] == "planilha_enviada" else r
 
 
-def _recusa(conn, m: dict) -> str | None:
-    """Por que esta medicao nao envia a planilha/carta agora (None: envia). A ordem e' a do que a tela explica."""
+def canal(regras: dict) -> str:
+    return "portal" if regras.get("canal") == "portal" else "email"
+
+
+def _recusa(conn, m: dict, pacote: bool = False) -> str | None:
+    """Por que esta medicao nao envia a planilha/carta agora (None: envia). A ordem e' a do que a tela explica.
+    `pacote` (#954): a mesma pergunta para o pacote do portal, que se baixa de novo depois do envio registrado."""
     try:
-        _, familia, _ = _contexto(conn, m)
+        _, familia, regras = _contexto(conn, m)
     except ValueError as e:
         return str(e)
     if familia in FAMILIAS_SEM_ENVIO:
         return SEM_ENVIO[familia]
+    if (canal(regras) == "portal") != pacote:
+        return SEM_PACOTE if pacote else NO_PORTAL
     nome = medicoes.nome_medicao(m["numero"], m["tipo"])
     if m["estado"] not in ESTADOS_ENVIO:
         if m["estado"] == "prevista":
@@ -96,7 +110,7 @@ def _recusa(conn, m: dict) -> str | None:
     v = _vigente(conn, m["id"])
     if v is None:
         return f"{nome} não tem planilha/carta registrada"
-    if v["versao"] <= _ultima_enviada(conn, m):
+    if not pacote and v["versao"] <= _ultima_enviada(conn, m):
         return f"A versão {v['versao']} da planilha/carta já foi enviada: para enviar de novo, registre uma revisão"
     # issue #953: a carta vem da montagem no passo (contrato com texto), da carta pronta anexada no passo ou da versao;
     # sem nenhuma, o e-mail nao sai
@@ -155,6 +169,7 @@ def situacao(conn, medicao_id: int) -> dict:
     """O que a tela precisa para oferecer (ou nao) o botao "Enviar para protocolo"."""
     m = _medicao(conn, medicao_id)
     motivo = _recusa(conn, m)
+    no_portal = motivo == NO_PORTAL
     try:
         c, familia, regras = _contexto(conn, m)
         # sem envio da planilha/carta, nao ha' peca a anexar (#463): o painel "Peças do órgão" nao aparece
@@ -162,7 +177,13 @@ def situacao(conn, medicao_id: int) -> dict:
                    else _config_pecas(regras, m["tipo"], tipos_no_oficio(familia, regras, c)))
     except ValueError:
         pedidas = []
-    return {"disponivel": motivo is None, "motivo": motivo, "envios": envios(conn, medicao_id),
+    # #954: no orgao pelo portal, o botao e' "Baixar pacote" (sem frase: o botao no lugar do envio basta); o que impede
+    # o pacote (a carta que falta) aparece como o motivo, e o que falta nele, como pendencia (nao impede)
+    sem_pacote = _recusa(conn, m, pacote=True)
+    return {"disponivel": motivo is None, "motivo": sem_pacote if no_portal else motivo,
+            "pacote": sem_pacote is None,
+            "pendencias_pacote": _pendencias(conn, m)["lista"] if no_portal and sem_pacote is None else [],
+            "envios": envios(conn, medicao_id),
             "reserva": _reserva(conn, medicao_id), "pecas": pecas(conn, medicao_id),
             "pecas_do_orgao": [{k: x[k] for k in CAMPOS_DA_PECA} for x in _ordem(pedidas)],
             # #953: onde o sistema monta a carta, o que vai no oficio se anexa em PDF e entra no PDF montado
@@ -400,22 +421,25 @@ def _reajuste_da_versao(conn, m: dict, v: dict) -> dict | None:
 
 
 def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
-            cartas: dict) -> list[tuple[str, bytes, str]]:
+            cartas: dict, zipar: bool = True) -> list[tuple[str, bytes, str]]:
     """(nome, bytes, origem): a carta (ou as duas cartas, #953: a de medicao e a do reajuste, cada uma com o seu
     numero), a planilha zipada, a planilha de reajuste zipada (#953, Q9) e as pecas anexadas, nessa ordem (sem as que
-    vao dentro do PDF da carta, `no_oficio`). `cartas` e' `cartas_medicao.do_envio`."""
+    vao dentro do PDF da carta, `no_oficio`). `cartas` e' `cartas_medicao.do_envio`. Sem `zipar` (o pacote do portal,
+    #954, que ja' e' um zip), as planilhas vao como estao."""
     base = _base(c, m, v["versao"])
     ext = v["arquivo_planilha"].rsplit(".", 1)[-1]
+
+    def planilha(rotulo: str, extensao: str, rel: str) -> tuple[str, bytes, str]:
+        dados = arquivos.caminho_seguro(rel).read_bytes()
+        nome = f"{rotulo} - {base}.{extensao}"
+        return (f"{rotulo} - {base}.zip", _zip(nome, dados), "planilha") if zipar else (nome, dados, "planilha")
+
     out = [(f"{k['numero_oficio'] or oficio} - {base}{' - Reajuste' if k['papel'] == 'reajuste' else ''}.pdf",
             arquivos.caminho_seguro(k["arquivo"]).read_bytes(), "oficio") for k in cartas["cartas"]]
-    out.append((f"Planilha - {base}.zip",
-                _zip(f"Planilha - {base}.{ext}", arquivos.caminho_seguro(v["arquivo_planilha"]).read_bytes()),
-                "planilha"))
+    out.append(planilha("Planilha", ext, v["arquivo_planilha"]))
     reajuste = _reajuste_da_versao(conn, m, v)
     if reajuste:
-        out.append((f"Planilha de reajuste - {base}.zip",
-                    _zip(f"Planilha de reajuste - {base}.xlsx", arquivos.caminho_seguro(reajuste["arquivo"]).read_bytes()),
-                    "planilha"))
+        out.append(planilha("Planilha de reajuste", "xlsx", reajuste["arquivo"]))
     out += [(p["nome"], arquivos.caminho_seguro(p["arquivo"]).read_bytes(), "pecas")
             for p in _pecas_com_arquivo(conn, m["id"], no_oficio)]
     return out
@@ -448,6 +472,22 @@ def _campos(c: dict, m: dict, v: dict, oficio: str, lista_anexos: str) -> dict:
             "lista_anexos": lista_anexos}
 
 
+def _pendencias(conn, m: dict, contexto: tuple | None = None, v: dict | None = None, cartas: dict | None = None) -> dict:
+    """O que falta no que vai ao orgao, sem impedir: a carta (sem assinatura, desatualizada), a peca exigida e a
+    planilha de reajuste de outra versao. A mesma lista na previa do e-mail e ao lado do pacote do portal (#954)."""
+    c, familia, regras = contexto or _contexto(conn, m)
+    v = v or _vigente(conn, m["id"])
+    cartas = cartas or cartas_medicao.do_envio(conn, m, v)
+    no_oficio = tipos_no_oficio(familia, regras, c)
+    presentes = {p["tipo"] for p in pecas(conn, m["id"])} - no_oficio
+    pend = cartas["pendencias"] + [{"codigo": "peca", "mensagem": f"Falta a peça que o órgão exige: {x['rotulo']}"}
+                                   for x in _config_pecas(regras, m["tipo"], no_oficio)
+                                   if x["exigida"] and not x["no_oficio"] and x["tipo"] not in presentes]
+    if _reajuste_anexado(conn, m) and not _reajuste_da_versao(conn, m, v):
+        pend.append({"codigo": "reajuste_desatualizado", "mensagem": REAJUSTE_DESATUALIZADO.format(versao=v["versao"])})
+    return {"lista": pend}
+
+
 def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = None,
            hoje: datetime.date | None = None) -> dict:
     """Destinatarios, assunto, corpo e anexos sugeridos (a pessoa confere e pode editar o texto antes de enviar)."""
@@ -472,11 +512,7 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     total = sum(len(b) for _, b, _ in anexos)
-    pend = cartas["pendencias"] + [{"codigo": "peca", "mensagem": f"Falta a peça que o órgão exige: {x['rotulo']}"}
-                                   for x in _config_pecas(regras, m["tipo"], no_oficio)
-                                   if x["exigida"] and not x["no_oficio"] and x["tipo"] not in presentes]
-    if _reajuste_anexado(conn, m) and not _reajuste_da_versao(conn, m, v):
-        pend.append({"codigo": "reajuste_desatualizado", "mensagem": REAJUSTE_DESATUALIZADO.format(versao=v["versao"])})
+    pend = _pendencias(conn, m, (c, familia, regras), v, cartas)["lista"]
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
@@ -487,6 +523,48 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
             "anexos": [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest(), "origem": o}
                        for n, b, o in anexos], "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend}
+
+
+_PROIBIDOS_NO_NOME = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
+
+
+def _nome_no_zip(nome: str) -> str:
+    """O nome do documento como entrada do zip, sem caminho e sem o que o Windows (onde a equipe abre) recusa: o nome
+    do documento complementar vem de quem anexou (#954, segunda revisao)."""
+    final = _PROIBIDOS_NO_NOME.sub("_", nome.replace("\\", "/").rsplit("/", 1)[-1]).strip().lstrip(".").strip()
+    return final or "documento"
+
+
+def pacote(conn, medicao_id: int, numero_oficio: str = "", hoje: datetime.date | None = None) -> tuple[str, bytes]:
+    """Issue #954 (P10): o pacote do orgao que recebe pelo portal, um zip com o que iria no e-mail (as cartas, a
+    planilha, a planilha de reajuste e os documentos complementares), com os mesmos nomes. Nao grava nada: o envio se
+    registra por fora ("Registrar envio externo"), com o nº do protocolo opcional. Baixa-se de novo a qualquer momento
+    antes do boletim; o que falta nao impede (a pessoa ve na tela)."""
+    hoje = hoje or tempo.hoje_local()
+    m = _medicao(conn, medicao_id)
+    motivo = _recusa(conn, m, pacote=True)
+    if motivo:
+        raise ValueError(motivo)
+    c, familia, regras = _contexto(conn, m)
+    v = _vigente(conn, medicao_id)
+    cartas = cartas_medicao.do_envio(conn, m, v)
+    da_carta = next((k["numero_oficio"] for k in cartas["cartas"] if k["numero_oficio"]), None)
+    oficio = da_carta or (_oficio(conn, c, numero_oficio, hoje) if (numero_oficio or "").strip() else "Carta")
+    anexos = _anexos(conn, c, m, v, oficio, tipos_no_oficio(familia, regras, c), cartas, zipar=False)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        usados: set[str] = set()
+        for bruto, dados, _ in anexos:
+            nome = _nome_no_zip(bruto)
+            final, n = nome, 2
+            while final.lower() in usados:      # dois documentos de mesmo nome nao se sobrescrevem no zip
+                raiz, _, ext = nome.rpartition(".")
+                final, n = f"{raiz} ({n}).{ext}" if raiz else f"{nome} ({n})", n + 1
+            usados.add(final.lower())
+            info = zipfile.ZipInfo(final, date_time=_DATA_ZIP)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, dados)
+    return f"Pacote - {_base(c, m, v['versao'])}.zip", buf.getvalue()
 
 
 def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
@@ -536,6 +614,8 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
         # a familia do orgao tambem e' relida (gate Sol, #463): cadastro aplicado desde a previa nao manda o e-mail
         if familia in FAMILIAS_SEM_ENVIO:
             raise ValueError(SEM_ENVIO[familia])
+        if canal(regras) == "portal":             # #954: o orgao passou a receber pelo portal desde a previa
+            raise ValueError(NO_PORTAL)
         v = conn.execute("SELECT * FROM medicao_planilhas WHERE id=?", (pv["planilha_id"],)).fetchone()
         # a marca do cadastro e' lida de novo: mudou desde a previa, os anexos mudam e a conferencia recusa
         rotulados = _anexos(conn, c, m, dict(v), pv["numero_oficio"], tipos_no_oficio(familia, regras, c),

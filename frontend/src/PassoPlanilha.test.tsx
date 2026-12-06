@@ -8,8 +8,8 @@ import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
 import { hojeLocal, mesAtualLocal } from "./tempo";
 
-const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
+const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm, baixarArquivo }));
 
 // o passo mora dentro da Moldura, que traz o provedor da mensagem flutuante
 const montar = (el: ReactElement) => render(<ProvedorMensagens>{el}</ProvedorMensagens>);
@@ -53,7 +53,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.getByText(/12\.345,67/)).toBeTruthy();
     expect(screen.getByText(/01\/09\/2026 por Engenharia/)).toBeTruthy();
     expect((within(form).getByLabelText(/Data do envio/) as HTMLInputElement).value).toBe(hojeLocal());
-    expect([...(within(form).getByLabelText(/Meio/) as HTMLSelectElement).options].map(o => o.value)).toEqual(["SIGA", "E-mail", "Balcão do órgão", "Outro"]);
+    expect([...(within(form).getByLabelText(/Meio/) as HTMLSelectElement).options].map(o => o.value)).toEqual(["SIGA", "E-mail", "Portal", "Balcão do órgão", "Outro"]);
     expect(within(form).getByRole("button", { name: "Registrar revisão" })).toBeTruthy();
     expect(within(form).getByRole("button", { name: "Enviar ao órgão" })).toBeTruthy();
     expect(screen.getByText("Carta assinada")).toBeTruthy();
@@ -139,6 +139,40 @@ describe("Passo Planilha e carta: a vez", () => {
     rerender(<ProvedorMensagens><p>Análise do órgão</p></ProvedorMensagens>);
     fireEvent.click(within(screen.getByText("Envio registrado.").closest(".k-toast") as HTMLElement).getByRole("button", { name: "Desfazer" }));
     await waitFor(() => expect(aoFalharDesfazer).toHaveBeenCalledWith(MSG));
+  });
+
+  it("órgão pelo portal: Baixar pacote no lugar de Enviar ao órgão, com o nº do ofício digitado, e o meio Portal", async () => {
+    servidor(() => detalhe({}, { disponivel: false, motivo: null, pacote: true }));
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    expect(within(form).queryByRole("button", { name: "Enviar ao órgão" })).toBeNull();
+    expect((within(form).getByLabelText(/Meio/) as HTMLSelectElement).value).toBe("Portal");
+    fireEvent.change(within(form).getByLabelText(/Nº do ofício/), { target: { value: "301/2026" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Baixar pacote" }));
+    await waitFor(() => expect(baixarArquivo).toHaveBeenCalledWith("/api/medicoes/5/envio-planilha/pacote?numero_oficio=301%2F2026", "pacote.zip"));
+  });
+
+  it("pacote do portal: o que falta aparece ao lado, e a recusa do download aparece no formulário", async () => {
+    servidor(() => detalhe({}, { disponivel: false, motivo: null, pacote: true,
+      pendencias_pacote: [{ codigo: "peca", mensagem: "Falta a peça que o órgão exige: Registro fotográfico" }] }));
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(422, "Informe o número do ofício (ex.: 301)"));
+    passo();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo" });
+    expect(within(form).getByText("Falta a peça que o órgão exige: Registro fotográfico")).toBeTruthy();
+    fireEvent.click(within(form).getByRole("button", { name: "Baixar pacote" }));
+    expect(await within(form).findByText(/Informe o número do ofício/)).toBeTruthy();
+  });
+
+  it("portal com revisão pendente: o registro por fora aparece; quem só consulta não vê o Baixar pacote", async () => {
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { disponivel: false, motivo: null, pacote: true, envios: [externo(1)] }));
+    passo();
+    const form = await screen.findByRole("region", { name: /Registrar envio externo/ });
+    expect(within(form).getByRole("button", { name: "Baixar pacote" })).toBeTruthy();
+    cleanup();
+    servidor(() => detalhe({}, { disponivel: false, motivo: null, pacote: true }));
+    passo({ podeEditar: false });
+    await screen.findByText("Original");
+    expect(screen.queryByRole("button", { name: "Baixar pacote" })).toBeNull();
   });
 
   it("Enviar ao órgão abre a janela: o ofício monta o e-mail pela prévia, com os anexos e o medidor, e o envio sai", async () => {

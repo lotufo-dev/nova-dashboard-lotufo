@@ -323,6 +323,10 @@ type SituacaoEnvio = {
   pecas: Peca[]; pecas_do_orgao: { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean; na_planilha?: boolean }[];
   /** #953: o sistema monta a carta; o que vai no oficio (fora o que e' a propria planilha impressa) se anexa em PDF */
   carta_montada?: boolean;
+  /** #954: o orgao recebe pelo portal; o botao e' "Baixar pacote" no lugar de "Enviar ao órgão" */
+  pacote?: boolean;
+  /** #954: o que falta no pacote do portal (nao impede: a pessoa ve e baixa assim mesmo) */
+  pendencias_pacote?: { codigo: string; mensagem: string }[];
 };
 export type DetalhePlanilha = {
   id: number; contrato_id: number; numero: number; tipo: string; competencia: string; estado: string; planilha_enviada_em: string | null;
