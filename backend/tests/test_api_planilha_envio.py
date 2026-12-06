@@ -202,7 +202,8 @@ def test_pedido_congela_no_envio_e_so_muda_por_revisao(api):
     # a revisao vai ao orgao como revisao, e o pedido congelado continua o da 1a versao enviada
     assert d["envio_planilha"]["disponivel"] is True
     pv2 = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "340"}).json()
-    assert pv2["versao"] == 2 and pv2["assunto"].endswith("Obra SINFRA - Rev01")
+    # #954 (decisao do dono, 06/12): o assunto e' o do envio anterior com "RE:"; o "Rev01" vai no nome do anexo
+    assert pv2["versao"] == 2 and pv2["assunto"] == "RE: " + pv["assunto"]
     assert pv2["anexos"][0]["nome"] == "CT-340-LT-2026 - Obra SINFRA - 01ª Medição (07.2026) - Rev01.pdf"
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv2, numero_oficio="340")).status_code == 200
     d = cl.get(f"/api/medicoes/{mid}").json()

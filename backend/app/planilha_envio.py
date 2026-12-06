@@ -36,6 +36,19 @@ TABELA_COMPLEMENTO = "medicao_complemento_envios"
 TIPO_COMPLEMENTO = "planilha_complemento"
 COMPLEMENTO = "medicao.planilha_complemento"
 ASSUNTO_COMPLEMENTO = "RE: {assunto_anterior}"
+_PREFIXO_RESPOSTA = re.compile(r"^\s*(?:(?:re|res|enc|fw|fwd)\s*:\s*)+", re.IGNORECASE)
+
+
+def sem_prefixo_de_resposta(assunto: str) -> str:
+    """"RE: RES: Protocolo 337" -> "Protocolo 337": a resposta leva um "RE:" so', como o Outlook."""
+    return _PREFIXO_RESPOSTA.sub("", assunto or "").strip()
+
+
+def assunto_de_resposta(assunto: str) -> str:
+    """O assunto da revisao e do complemento (decisao do dono, 06/12/2026, #954): o do e-mail anterior com "RE:", para
+    o Outlook e o Gmail do orgao manterem a mesma conversa (assunto trocado abre conversa nova). O "Rev02" e o oficio
+    novo vao nos nomes dos anexos e no texto."""
+    return f"RE: {sem_prefixo_de_resposta(assunto)}"
 CORPO_COMPLEMENTO = "{saudacao}\n\nEncaminho, em complemento, {lista_anexos}.\n\nAtenciosamente,"
 ESTADOS_ENVIO = ("planilha_gerada", "planilha_enviada")
 # a recusa diz o orgao de verdade (#463): a MT-PAR manda o oficio com a nota, a SES manda a medicao com a nota e nas
@@ -591,7 +604,7 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
                      "ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
     campos = {**_campos(c, m, v, (r and r["numero_oficio"]) or "", _lista_anexos(regras, m, anexos,
                                                                               {p["tipo"] for p in novas})),
-              "assunto_anterior": conversa["assunto"]}
+              "assunto_anterior": sem_prefixo_de_resposta(conversa["assunto"])}
     t = carta.config(conn).get("planilha") or {}
     textos = {k: t.get(f"complemento_{k}_{familia}") or t.get(f"complemento_{k}") or padrao
               for k, padrao in (("assunto", ASSUNTO_COMPLEMENTO), ("corpo", CORPO_COMPLEMENTO))}
@@ -722,15 +735,20 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
+    # #954: com e-mail anterior do sistema (a revisao), o assunto e' o dele com "RE:", para ficar na mesma conversa
+    conversa = _conversa(conn, medicao_id)
+    assunto = (assunto_de_resposta(conversa["assunto"]) if conversa
+               else carta.preencher(textos["email_assunto"], campos).strip())
     return {"medicao_id": medicao_id, "planilha_id": v["id"], "versao": v["versao"], "numero_oficio": oficio,
             "oficio_da_carta": da_carta is not None,
-            "para": para, "copia": copia, "assunto": carta.preencher(textos["email_assunto"], campos).strip(),
+            "para": para, "copia": copia, "assunto": assunto,
             "corpo": carta.preencher(textos["email_corpo"], campos).strip(),
             "anexos": [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest(), "origem": o}
                        for n, b, o in anexos], "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend,
             # #954: a revisao sai como resposta no ultimo e-mail da medicao
-            "resposta": _conversa_publica(conn, medicao_id)}
+            "resposta": ({"assunto": conversa["assunto"], "enviado_em": tempo.iso_utc(conversa["enviado_em"])}
+                         if conversa else None)}
 
 
 _PROIBIDOS_NO_NOME = re.compile(r'[\x00-\x1f/\\:*?"<>|]')

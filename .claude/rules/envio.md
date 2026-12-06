@@ -40,6 +40,8 @@ paths:
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do
   tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa. O complemento leva
   só os documentos que nenhum e-mail da medição levou, e não sai se a última versão foi enviada por fora.
+  O assunto da revisão e do complemento é o do e-mail anterior com um "RE:" só (decisão do dono, 06/12/2026): assunto
+  trocado faz o Outlook e o Gmail do órgão abrirem conversa nova. O "RevNN" e o ofício novo vão nos anexos e no texto.
 - **Dev.** Ligue o simulador (`DASH_GRAPH_SIMULADOR=dados/correio-simulado`). Com `DASH_DEV=1` e sem simulador,
   todo envio é recusado (`instalacao.exigir_envio`, issue #707): no envio feito por pessoa, antes da reserva; nos
   jobs de alerta de segurança e de cobrança de certidões, a marca própria do job é gravada, a recusa vem em
