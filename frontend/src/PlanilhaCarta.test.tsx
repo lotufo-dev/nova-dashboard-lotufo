@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { centavosDoTexto, dataDoEnvio, NovaPlanilhaCarta, revisaoPendente, rotuloVersao, type DetalhePlanilha } from "./PlanilhaCarta";
+import { centavosDoTexto, dataDoEnvio, fatoDaVersao, NovaPlanilhaCarta, revisaoPendente, rotuloVersao, type DetalhePlanilha } from "./PlanilhaCarta";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
@@ -354,7 +354,7 @@ describe("Ajudantes da planilha/carta", () => {
   it("centavos inteiros, r\u00f3tulo da vers\u00e3o e dia do envio", () => {
     expect(centavosDoTexto("12.345,67")).toBe(1234567);
     expect(centavosDoTexto("")).toBeNull();
-    expect([rotuloVersao(1), rotuloVersao(2), rotuloVersao(11)]).toEqual(["Original", "Rev01", "Rev10"]);
+    expect([rotuloVersao(1), rotuloVersao(2), rotuloVersao(11)]).toEqual(["Versão 1", "Versão 2", "Versão 11"]);
     // gate Sol (PR #382): o envio pelo sistema as 21h30 em Cuiaba (01h30 UTC do dia seguinte) e' do dia 03
     const base = { planilha_id: 1, versao: 1, numero_oficio: null, usuario: null };
     expect(dataDoEnvio({ ...base, enviado_em: "2026-09-04 01:30:00", origem: "sistema" })).toBe("03/09/2026");
@@ -370,6 +370,18 @@ describe("Ajudantes da planilha/carta", () => {
     expect(revisaoPendente(detalhe(rev, { envios: [] }))).toBe(true);
     expect(revisaoPendente(detalhe(rev, { envios: [env(1, "sistema"), env(2, "externo")] }))).toBe(false);
     expect(revisaoPendente(detalhe({ estado: "planilha_enviada", planilha_enviada_em: "2026-09-02" }, { envios: [] }))).toBe(false);
+    // #954: a versao recebida na resposta do orgao ja' esta' com ele; a registrada depois dela volta a ser pendente
+    const recebida = { ...V1, id: 32, versao: 2, fato: "recebida" as const };
+    expect(revisaoPendente(detalhe({ ...rev, planilhas: [V1, recebida] }, { envios: [env(1, "sistema")] }))).toBe(false);
+    expect(revisaoPendente(detalhe({ ...rev, planilhas: [V1, recebida, { ...V1, id: 33, versao: 3 }] },
+      { envios: [env(1, "sistema")] }))).toBe(true);
+  });
+
+  it("o fato de cada versão com o dia em Cuiabá (#954)", () => {
+    expect(fatoDaVersao({ ...V1, fato: "enviada", fato_em: "2026-09-04T01:30:00+00:00" })).toBe("Enviada pelo sistema em 03/09/2026");
+    expect(fatoDaVersao({ ...V1, fato: "recebida", fato_em: "2026-11-10T14:00:00Z" })).toBe("Recebida na resposta do e-mail em 10/11/2026");
+    expect(fatoDaVersao({ ...V1, fato: "anexada", fato_em: "2026-09-01T12:00:00+00:00" })).toBe("Anexada à mão em 01/09/2026");
+    expect(fatoDaVersao(V1)).toBeNull();
   });
 });
 

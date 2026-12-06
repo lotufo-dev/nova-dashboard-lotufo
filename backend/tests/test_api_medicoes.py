@@ -2706,9 +2706,15 @@ def test_comparacao_devolve_so_os_itens_que_mudaram_e_nao_grava_nada(client_admi
     assert r.status_code == 200, r.text
     corpo = r.json()
     v1, v2 = client_admin.get(f"/api/medicoes/{mid}").json()["planilhas"]
-    assert corpo["comparavel"] is True
-    assert corpo["de"] == {"versao": 1, "planilha_id": v1["id"], "total_centavos": TOTAL_BASE}
-    assert corpo["para"] == {"versao": 2, "planilha_id": v2["id"], "total_centavos": TOTAL_BASE - 20000_01 - 375_14}
+    assert corpo["comparavel"] is True and corpo["estrutura_mudou"] is False
+    # #954: os totais do leitor da abertura vem sempre; a planilha so' com a aba Resumo nao tem a 2a aba que confere
+    nao_lido = {"valor_centavos": None, "motivo": "só a aba Resumo diz o valor (Resumo!I12 = R$ 26.800,56); falta "
+                                                 "outra aba para conferir"}
+    assert {k: corpo["de"][k] for k in ("versao", "planilha_id", "total_centavos")} == \
+        {"versao": 1, "planilha_id": v1["id"], "total_centavos": TOTAL_BASE}
+    assert {k: corpo["para"][k] for k in ("versao", "planilha_id", "total_centavos")} == \
+        {"versao": 2, "planilha_id": v2["id"], "total_centavos": TOTAL_BASE - 20000_01 - 375_14}
+    assert corpo["de"]["medicao"] == nao_lido and corpo["de"]["reajuste"]["valor_centavos"] is None
     assert corpo["diferenca_centavos"] == -20000_01 - 375_14
     assert corpo["itens"] == [
         {"codigo": "1234567", "discriminacao": "Serviço fictício A", "unidade": "m³", "situacao": "alterado",
@@ -2739,8 +2745,7 @@ def test_comparacao_nao_reconhecida_devolve_comparavel_falso(client_admin):
     import tests.test_comparacao_planilhas as tc
     boa = xlsx(BASE)
     msg = "Não reconheci a planilha desta versão para comparar; abra os dois arquivos"
-    ruins = [xlsx(BASE, aba="Boletim"),                                   # sem a aba Resumo
-             xlsx(BASE, total=TOTAL_BASE / 100 + 0.01)]                   # soma que nao fecha
+    ruins = [xlsx(BASE, total=TOTAL_BASE / 100 + 0.01)]                   # soma que nao fecha
     tc.CAB_ITEM = [c if c != "UNID." else "OUTRA" for c in CAB_ITEM]     # cabecalho diferente
     try:
         ruins.append(xlsx(BASE))
@@ -2751,9 +2756,14 @@ def test_comparacao_nao_reconhecida_devolve_comparavel_falso(client_admin):
         r = _comparar(client_admin, mid)
         assert r.status_code == 200, r.text
         corpo = r.json()
-        assert corpo["comparavel"] is False and corpo["mensagem"] == msg
-        assert set(corpo) == {"comparavel", "mensagem", "de", "para"}
-        assert set(corpo["de"]) == {"versao", "planilha_id"} and corpo["para"]["versao"] == 2
+        assert corpo["comparavel"] is False and corpo["mensagem"] == msg and corpo["estrutura_mudou"] is False
+        assert set(corpo) == {"comparavel", "estrutura_mudou", "mensagem", "de", "para"}
+        assert set(corpo["de"]) == {"versao", "planilha_id", "medicao", "reajuste"} and corpo["para"]["versao"] == 2
+    # #954: sem a aba Resumo (o modelo nao e' o conhecido) e com as abas de outro nome ou tamanho: compare no Excel
+    _, mid = _versoes(client_admin, boa, xlsx(BASE, aba="Boletim"))
+    corpo = _comparar(client_admin, mid).json()
+    assert (corpo["comparavel"], corpo["estrutura_mudou"], corpo["mensagem"]) == \
+        (False, True, "A estrutura mudou; compare no Excel")
 
 
 def test_comparacao_planilha_em_pdf_nao_e_comparavel(client_admin):

@@ -16,7 +16,7 @@ import {
 import type { Medicao } from "./Medicoes";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
-import { dataDoEnvio, revisaoPendente, rotuloVersao, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
+import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 
 // Passo 1 da pagina da medicao, "Planilha e carta", no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js:
@@ -24,7 +24,7 @@ import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from ".
 // os pares da versao, o formulario "Registrar envio externo" aberto (data, meio, oficio, processo ou link do SIGA e o
 // .eml), "Enviar ao órgão" (a janela de tela cheia do envio pelo sistema: oficio, e-mail montado pela previa do servidor,
 // anexos com o medidor e as pendencias com justificativa) e "Registrar revisão". Embaixo, o conteudo do envio e os
-// documentos que o orgao exige. A revisao registrada e nao enviada volta a ser a vez ("… · Rev01"). Feito, o passo mostra
+// documentos que o orgao exige. A revisao registrada e nao enviada volta a ser a vez ("… · Versão 2"). Feito, o passo mostra
 // os envios. A prevista mostra so' "Iniciar esta medição" (e "Dar baixa" na antiga, para a administracao). As chamadas e as
 // regras sao as do CartaoPlanilha (identidade antiga): `medicao_planilhas` e `planilha_envio` no servidor; a tela so'
 // mostra o que ele devolve. O registro do envio externo tem "Desfazer" de 15 s na mensagem flutuante.
@@ -512,7 +512,7 @@ function useAvisosDoPeriodo(d: DetalhePlanilha, inicio: string): string[] {
   return valido && lido.inicio === inicio ? lido.avisos : [];
 }
 
-/** "Registrar revisão" (Rev01, Rev02...): motivo (10 caracteres ou mais), periodo, valor solicitado, oficio assinado e a
+/** "Registrar revisão" (a versão seguinte): motivo (10 caracteres ou mais), periodo, valor solicitado, oficio assinado e a
  *  planilha. A mesma chamada do Revisao da identidade antiga: POST /api/medicoes/{id}/planilhas (Form). */
 function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
   d: DetalhePlanilha; vigente: Versao; aoFechar: () => void; aoRegistrar: (proxima: string) => void;
@@ -742,25 +742,27 @@ function TabelaEnvios({ envios }: { envios: EnvioDet[] }) {
   );
 }
 
-/** A tabela "Versões" (da mais nova para a original) e o recolhido "Ver as alterações…" quando o servidor compara. */
+/** A tabela "Versões" (da mais nova para a 1a), cada uma com o fato que o sistema sabe dela (#954, P31), e a
+ *  comparacao entre duas versoes quaisquer (P35). */
 function Versoes({ d, versoes }: { d: DetalhePlanilha; versoes: Versao[] }) {
-  const ultima = versoes[versoes.length - 1];
   return (
     <Bloco titulo="Versões">
       <div className="k-cartao k-cartao--sem-recuo"><div className="k-cartao__rolagem">
         <table className="k-tabela k-tabela--compacta" aria-label="Versões da planilha e carta">
           <thead className="k-tabela__cabeca"><tr>
-            <th scope="col">Versão</th><th scope="col">Período</th><th scope="col" className="k-tabela__num">Solicitado</th>
-            <th scope="col">Motivo</th><th scope="col">Ofício e planilha</th>
+            <th scope="col">Versão</th><th scope="col">Origem</th><th scope="col">Período</th>
+            <th scope="col" className="k-tabela__num">Total</th><th scope="col">Motivo</th><th scope="col">Ofício e planilha</th>
           </tr></thead>
           <tbody>
             {[...versoes].reverse().map(v => (
               <tr key={v.id} className="k-tabela__linha">
                 <th scope="row"><span className="k-tabela__titulo">{rotuloVersao(v.versao)}</span></th>
+                <td>{fatoDaVersao(v) ?? <Traco />}</td>
                 <td>{periodo(v)}</td>
                 <td className="k-tabela__num">{brl(v.valor_pedido_centavos)}</td>
                 <td>{v.motivo || <Traco />}</td>
                 <td>
+                  {/* sem a carta: a obra sem o passo da planilha (#953) e a versao recebida do orgao (#954) */}
                   {v.sha256 !== null && <><a className="k-link" href={`/api/medicoes/${d.id}/planilhas/${v.id}/oficio`}>Ofício</a>{" · "}</>}
                   <a className="k-link" href={`/api/medicoes/${d.id}/planilhas/${v.id}/planilha`}>Planilha</a>
                 </td>
@@ -769,7 +771,7 @@ function Versoes({ d, versoes }: { d: DetalhePlanilha; versoes: Versao[] }) {
           </tbody>
         </table>
       </div></div>
-      <Alteracoes medicaoId={d.id} ultimaId={ultima.id} />
+      <Comparar medicaoId={d.id} versoes={versoes} />
     </Bloco>
   );
 }
@@ -777,62 +779,114 @@ function Versoes({ d, versoes }: { d: DetalhePlanilha; versoes: Versao[] }) {
 type ItemMudou = { codigo: string; discriminacao: string; unidade: string | null; situacao: "alterado" | "incluido" | "retirado";
   quantidade_de: string | null; quantidade_para: string | null; valor_de_centavos: number | null; valor_para_centavos: number | null;
   diferenca_centavos: number };
-type PonteVersao = { versao: number; planilha_id: number; total_centavos?: number };
-/** Resposta de `GET /api/medicoes/{id}/planilhas/comparacao` (issue #610); a tela so' mostra, nao calcula. */
+/** Um total lido pelo leitor da abertura; `valor_centavos` null = nao lido, com o motivo. */
+type TotalLido = { valor_centavos: number | null; motivo: string | null };
+type PonteVersao = { versao: number; planilha_id: number; total_centavos?: number; medicao?: TotalLido; reajuste?: TotalLido };
+/** Resposta de `GET /api/medicoes/{id}/planilhas/comparacao` (#610 e #954); a tela so' mostra, nao calcula. */
 type Comparacao =
-  | { comparavel: true; de: PonteVersao; para: PonteVersao; diferenca_centavos: number; itens: ItemMudou[] }
-  | { comparavel: false; mensagem: string; de: PonteVersao; para: PonteVersao };
+  | { comparavel: true; estrutura_mudou?: boolean; de: PonteVersao; para: PonteVersao; diferenca_centavos: number; itens: ItemMudou[] }
+  | { comparavel: false; estrutura_mudou?: boolean; mensagem: string; de: PonteVersao; para: PonteVersao };
 const ROTULO_SITUACAO: Record<string, string> = { incluido: "Incluído", retirado: "Retirado" };
 const valorComSinal = (c: number) => (c < 0 ? <span className="k-num k-num--negativo">{brl(c)}</span> : brl(c));
 
-/** "Ver as alterações da Original para a Rev01", recolhido. Qualquer falha da comparacao (403, 404) esconde o recolhido. */
-function Alteracoes({ medicaoId, ultimaId }: { medicaoId: number; ultimaId: number }) {
-  // a comparacao guarda de qual versao ela e': com uma revisao nova, a antiga sai antes da leitura nova chegar
-  const [lida, setLida] = useState<{ ultimaId: number; c: Comparacao | null } | null>(null);
+/** O total lido, ou "Não lido" com o motivo no title (o leitor diz por que ficou vazio). */
+function Lido({ t }: { t?: TotalLido }) {
+  if (t?.valor_centavos != null) return <>{brl(t.valor_centavos)}</>;
+  return <span title={t?.motivo ?? undefined}>Não lido</span>;
+}
+
+/** "Comparar versões", recolhido: duas versoes quaisquer (a penultima e a ultima de partida); os totais de medicao e
+ *  de reajuste do leitor sempre; item a item so' no modelo conhecido; "a estrutura mudou" quando as abas mudam de
+ *  tamanho. Qualquer falha da comparacao (403, 404) esconde o resultado. */
+function Comparar({ medicaoId, versoes }: { medicaoId: number; versoes: Versao[] }) {
+  const id = useId();
+  const numeros = versoes.map(v => v.versao);
+  const ultima = numeros[numeros.length - 1];
+  const [de, setDe] = useState(numeros[numeros.length - 2]);
+  const [para, setPara] = useState(ultima);
+  // com uma versao nova, a comparacao volta a' penultima e a' ultima
+  const [ultimaVista, setUltimaVista] = useState(ultima);
+  if (ultimaVista !== ultima) { setUltimaVista(ultima); setDe(numeros[numeros.length - 2]); setPara(ultima); }
+  const chave = `${de}-${para}`;
+  const [lida, setLida] = useState<{ chave: string; c: Comparacao | null } | null>(null);
   useEffect(() => {
+    if (de === para) return;
     let vivo = true;
-    api<Comparacao>(`/api/medicoes/${medicaoId}/planilhas/comparacao`)
-      .then(x => { if (vivo) setLida({ ultimaId, c: x && typeof x.comparavel === "boolean" ? x : null }); })
-      .catch(() => { if (vivo) setLida({ ultimaId, c: null }); });
+    api<Comparacao>(`/api/medicoes/${medicaoId}/planilhas/comparacao?de=${de}&para=${para}`)
+      .then(x => { if (vivo) setLida({ chave, c: x && typeof x.comparavel === "boolean" ? x : null }); })
+      .catch(() => { if (vivo) setLida({ chave, c: null }); });
     return () => { vivo = false; };
-  }, [medicaoId, ultimaId]);
-  const c = lida?.ultimaId === ultimaId ? lida.c : null;
-  if (!c) return null;
-  const de = rotuloVersao(c.de.versao), para = rotuloVersao(c.para.versao);
+  }, [medicaoId, de, para, chave]);
+  const c = lida?.chave === chave ? lida.c : null;
+  const escolha = (rotulo: string, valor: number, mudar: (n: number) => void, sufixo: string) => (
+    <Campo rotulo={rotulo} id={`${id}-${sufixo}`} tipo="lista">
+      <select id={`${id}-${sufixo}`} className="k-campo__entrada" value={valor} onChange={ev => mudar(Number(ev.target.value))}>
+        {numeros.map(n => <option key={n} value={n}>{rotuloVersao(n)}</option>)}
+      </select>
+    </Campo>
+  );
+  const rde = rotuloVersao(de), rpara = rotuloVersao(para);
+  const diferenca = (a?: TotalLido, b?: TotalLido) => (a?.valor_centavos != null && b?.valor_centavos != null
+    ? valorComSinal(b.valor_centavos - a.valor_centavos) : <Traco />);
   return (
-    <Recolhe titulo={`Ver as alterações da ${de} para a ${para}`}>
-      {!c.comparavel && (
-        <Aviso tom="alerta" acoes={<>
-          <a className="k-link" href={`/api/medicoes/${medicaoId}/planilhas/${c.de.planilha_id}/planilha`}>Planilha da {de}</a>
-          <a className="k-link" href={`/api/medicoes/${medicaoId}/planilhas/${c.para.planilha_id}/planilha`}>Planilha da {para}</a>
-        </>}>{c.mensagem}</Aviso>
-      )}
-      {c.comparavel && c.itens.length === 0 && <Nota>A planilha da {para} tem os mesmos itens e valores da {de}</Nota>}
-      {c.comparavel && c.itens.length > 0 && (
-        <div className="k-cartao k-cartao--sem-recuo"><div className="k-cartao__rolagem">
-          <table className="k-tabela k-tabela--compacta" aria-label={`Alterações da ${de} para a ${para}`}>
-            <thead className="k-tabela__cabeca"><tr>
-              <th scope="col">Item</th><th scope="col">Unidade</th><th scope="col" className="k-tabela__num">Quantidade de → para</th>
-              <th scope="col" className="k-tabela__num">Valor de → para</th><th scope="col" className="k-tabela__num">Diferença</th>
-            </tr></thead>
-            <tbody>
-              {c.itens.map((i, n) => (
-                <tr key={`${i.codigo}-${n}`} className="k-tabela__linha">
-                  <td>{i.codigo} {i.discriminacao}{ROTULO_SITUACAO[i.situacao] && <> <Selo pequeno>{ROTULO_SITUACAO[i.situacao]}</Selo></>}</td>
-                  <td>{i.unidade || <Traco />}</td>
-                  <td className="k-tabela__num">{fmtQuantidade(i.quantidade_de)} → {fmtQuantidade(i.quantidade_para)}</td>
-                  <td className="k-tabela__num">{brl(i.valor_de_centavos)} → {brl(i.valor_para_centavos)}</td>
-                  <td className="k-tabela__num">{valorComSinal(i.diferenca_centavos)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot className="k-tabela__pe">
-              <tr><th scope="row" colSpan={4}>Total da {de}</th><td className="k-tabela__num">{brl(c.de.total_centavos ?? null)}</td></tr>
-              <tr><th scope="row" colSpan={4}>Total da {para}</th><td className="k-tabela__num">{brl(c.para.total_centavos ?? null)}</td></tr>
-              <tr><th scope="row" colSpan={4}>Diferença</th><td className="k-tabela__num">{valorComSinal(c.diferenca_centavos)}</td></tr>
-            </tfoot>
-          </table>
-        </div></div>
+    <Recolhe titulo="Comparar versões">
+      <Grade n={2}>
+        {escolha("De", de, setDe, "de")}
+        {escolha("Para", para, setPara, "para")}
+      </Grade>
+      {de === para && <Nota>Escolha duas versões diferentes</Nota>}
+      {de !== para && c && (
+        <>
+          <div className="k-cartao k-cartao--sem-recuo"><div className="k-cartao__rolagem">
+            <table className="k-tabela k-tabela--compacta" aria-label={`Totais da ${rde.toLowerCase()} e da ${rpara.toLowerCase()}`}>
+              <thead className="k-tabela__cabeca"><tr>
+                <th scope="col">Total</th><th scope="col" className="k-tabela__num">{rde}</th>
+                <th scope="col" className="k-tabela__num">{rpara}</th><th scope="col" className="k-tabela__num">Diferença</th>
+              </tr></thead>
+              <tbody>
+                <tr className="k-tabela__linha"><th scope="row">Medição</th>
+                  <td className="k-tabela__num"><Lido t={c.de.medicao} /></td><td className="k-tabela__num"><Lido t={c.para.medicao} /></td>
+                  <td className="k-tabela__num">{diferenca(c.de.medicao, c.para.medicao)}</td></tr>
+                <tr className="k-tabela__linha"><th scope="row">Reajuste</th>
+                  <td className="k-tabela__num"><Lido t={c.de.reajuste} /></td><td className="k-tabela__num"><Lido t={c.para.reajuste} /></td>
+                  <td className="k-tabela__num">{diferenca(c.de.reajuste, c.para.reajuste)}</td></tr>
+              </tbody>
+            </table>
+          </div></div>
+          {!c.comparavel && (
+            <Aviso tom="alerta" acoes={<>
+              <a className="k-link" href={`/api/medicoes/${medicaoId}/planilhas/${c.de.planilha_id}/planilha`}>Planilha da {rde.toLowerCase()}</a>
+              <a className="k-link" href={`/api/medicoes/${medicaoId}/planilhas/${c.para.planilha_id}/planilha`}>Planilha da {rpara.toLowerCase()}</a>
+            </>}>{c.mensagem}</Aviso>
+          )}
+          {c.comparavel && c.itens.length === 0 && <Nota>A planilha da {rpara.toLowerCase()} tem os mesmos itens e valores da {rde.toLowerCase()}</Nota>}
+          {c.comparavel && c.itens.length > 0 && (
+            <div className="k-cartao k-cartao--sem-recuo"><div className="k-cartao__rolagem">
+              <table className="k-tabela k-tabela--compacta" aria-label={`Alterações da ${rde.toLowerCase()} para a ${rpara.toLowerCase()}`}>
+                <thead className="k-tabela__cabeca"><tr>
+                  <th scope="col">Item</th><th scope="col">Unidade</th><th scope="col" className="k-tabela__num">Quantidade de → para</th>
+                  <th scope="col" className="k-tabela__num">Valor de → para</th><th scope="col" className="k-tabela__num">Diferença</th>
+                </tr></thead>
+                <tbody>
+                  {c.itens.map((i, n) => (
+                    <tr key={`${i.codigo}-${n}`} className="k-tabela__linha">
+                      <td>{i.codigo} {i.discriminacao}{ROTULO_SITUACAO[i.situacao] && <> <Selo pequeno>{ROTULO_SITUACAO[i.situacao]}</Selo></>}</td>
+                      <td>{i.unidade || <Traco />}</td>
+                      <td className="k-tabela__num">{fmtQuantidade(i.quantidade_de)} → {fmtQuantidade(i.quantidade_para)}</td>
+                      <td className="k-tabela__num">{brl(i.valor_de_centavos)} → {brl(i.valor_para_centavos)}</td>
+                      <td className="k-tabela__num">{valorComSinal(i.diferenca_centavos)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="k-tabela__pe">
+                  <tr><th scope="row" colSpan={4}>Soma dos itens da {rde.toLowerCase()}</th><td className="k-tabela__num">{brl(c.de.total_centavos ?? null)}</td></tr>
+                  <tr><th scope="row" colSpan={4}>Soma dos itens da {rpara.toLowerCase()}</th><td className="k-tabela__num">{brl(c.para.total_centavos ?? null)}</td></tr>
+                  <tr><th scope="row" colSpan={4}>Diferença</th><td className="k-tabela__num">{valorComSinal(c.diferenca_centavos)}</td></tr>
+                </tfoot>
+              </table>
+            </div></div>
+          )}
+        </>
       )}
     </Recolhe>
   );

@@ -48,7 +48,7 @@ describe("Passo Planilha e carta: a vez", () => {
     servidor(() => detalhe({ pacote_planilha: { carta: 220 * 1024, planilha: 1_150_000, pecas: 0, total: 0, limite: 1 } }));
     passo();
     const form = await screen.findByRole("region", { name: "Registrar envio externo" });
-    expect(screen.getByText("Original")).toBeTruthy();
+    expect(screen.getByText("Versão 1")).toBeTruthy();
     expect(screen.getByText("01/08/2026 a 31/08/2026")).toBeTruthy();
     expect(screen.getByText(/12\.345,67/)).toBeTruthy();
     expect(screen.getByText(/01\/09\/2026 por Engenharia/)).toBeTruthy();
@@ -58,7 +58,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(form).getByRole("button", { name: "Enviar ao órgão" })).toBeTruthy();
     expect(screen.getByText("Carta assinada")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Baixar Carta assinada" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/31/oficio");
-    expect(screen.getByRole("link", { name: "Baixar Planilha da 4ª medição · original" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/31/planilha");
+    expect(screen.getByRole("link", { name: "Baixar Planilha da 4ª medição · versão 1" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/31/planilha");
     expect(screen.getByText("PDF · 220 KB")).toBeTruthy();
     expect(screen.queryByText(/não registrado/)).toBeNull();
     expect(document.querySelector("[class^='ta-'], [class*=' ta-'], [class^='med-'], [class*=' med-'], .btn, .cartao, .campo, .tabela")).toBeNull();
@@ -171,7 +171,7 @@ describe("Passo Planilha e carta: a vez", () => {
     cleanup();
     servidor(() => detalhe({}, { disponivel: false, motivo: null, pacote: true }));
     passo({ podeEditar: false });
-    await screen.findByText("Original");
+    await screen.findByText("Versão 1");
     expect(screen.queryByRole("button", { name: "Baixar pacote" })).toBeNull();
   });
 
@@ -278,7 +278,7 @@ describe("Passo Planilha e carta: a vez", () => {
     const aoMudar = vi.fn();
     passo({ aoMudar });
     fireEvent.click(await screen.findByRole("button", { name: "Registrar revisão" }));
-    const form = screen.getByRole("region", { name: "Registrar revisão Rev01" });
+    const form = screen.getByRole("region", { name: "Registrar revisão Versão 2" });
     expect(screen.getByText("Versão vigente")).toBeTruthy();
     expect((within(form).getByLabelText(/Valor solicitado/) as HTMLInputElement).value).toBe("12.345,67");
     expect(await within(form).findByText("O período se sobrepõe ao da 3ª medição")).toBeTruthy();
@@ -299,26 +299,34 @@ describe("Passo Planilha e carta: a vez", () => {
     expect([fd.get("motivo"), fd.get("periodo_inicio"), fd.get("periodo_fim"), fd.get("valor")])
       .toEqual(["Fiscal pediu a retirada do item 3.2", "2026-08-01", "2026-08-31", "12.345,67"]);
     expect((fd.get("oficio") as File).name).toBe("oficio-rev01.pdf");
-    expect(await screen.findByText("Revisão registrada: Rev01 da 4ª medição. Falta registrar o envio da Rev01 ao órgão.")).toBeTruthy();
+    expect(await screen.findByText("Revisão registrada: Versão 2 da 4ª medição. Falta registrar o envio da Versão 2 ao órgão.")).toBeTruthy();
     expect(aoMudar).toHaveBeenCalled();
     expect(await screen.findByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
   });
 
-  it("revisão registrada e não enviada é a vez: “… · Rev01”, sem Registrar revisão, com Versões e Ver as alterações; avisa a página", async () => {
-    const comparacao = { comparavel: true, de: { versao: 1, planilha_id: 31, total_centavos: 12_345_67 }, para: { versao: 2, planilha_id: 32, total_centavos: 12_000_00 },
+  it("revisão registrada e não enviada é a vez: “… · Versão 2”, sem Registrar revisão, com Versões e Comparar versões; avisa a página", async () => {
+    const lido = (v: number) => ({ valor_centavos: v, motivo: null });
+    const comparacao = { comparavel: true, estrutura_mudou: false,
+      de: { versao: 1, planilha_id: 31, total_centavos: 12_345_67, medicao: lido(12_345_67), reajuste: { valor_centavos: null, motivo: "sem a aba de reajuste" } },
+      para: { versao: 2, planilha_id: 32, total_centavos: 12_000_00, medicao: lido(12_000_00), reajuste: lido(617_29) },
       diferenca_centavos: -345_67, itens: [{ codigo: "3.2", discriminacao: "Fresagem", unidade: "m²", situacao: "alterado", quantidade_de: "4380",
         quantidade_para: "4200", valor_de_centavos: 182_646_00, valor_para_centavos: 175_140_00, diferenca_centavos: -7_506_00 }] };
-    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { envios: [externo(1)] }), { "/api/medicoes/5/planilhas/comparacao": comparacao });
+    servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { envios: [externo(1)] }), { "/api/medicoes/5/planilhas/comparacao?de=1&para=2": comparacao });
     const aoRevisaoPendente = vi.fn();
     passo({ aoRevisaoPendente });
-    const form = await screen.findByRole("region", { name: "Registrar envio externo · Rev01" });
-    expect(within(form).getByRole("button", { name: "Registrar envio externo · Rev01" })).toBeTruthy();
+    const form = await screen.findByRole("region", { name: "Registrar envio externo · Versão 2" });
+    expect(within(form).getByRole("button", { name: "Registrar envio externo · Versão 2" })).toBeTruthy();
     expect(within(form).queryByRole("button", { name: "Registrar revisão" })).toBeNull();
     expect(screen.getByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
     expect(screen.getByText("Fiscal pediu a retirada do item 3.2")).toBeTruthy();
-    const resumo = await screen.findByText("Ver as alterações da Original para a Rev01");
+    const resumo = await screen.findByText("Comparar versões");
     expect(resumo.closest("details")).toBeTruthy();
-    expect(screen.getByRole("table", { name: "Alterações da Original para a Rev01" }).textContent).toContain("−R$ 7.506,00");
+    expect((await screen.findByRole("table", { name: "Alterações da versão 1 para a versão 2" })).textContent).toContain("−R$ 7.506,00");
+    // os totais do leitor sempre: o que ele nao leu aparece como "Não lido", sem diferenca
+    const totais = within(screen.getByRole("table", { name: "Totais da versão 1 e da versão 2" })).getAllByRole("row");
+    expect(totais[1].textContent).toBe("MediçãoR$ 12.345,67R$ 12.000,00−R$ 345,67");
+    expect(totais[2].textContent).toBe("ReajusteNão lidoR$ 617,29—");
+    expect(within(totais[2]).getByText("Não lido").getAttribute("title")).toBe("sem a aba de reajuste");
     await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(true));
   });
 
@@ -465,7 +473,7 @@ describe("Passo Planilha e carta: feito", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Análise do órgão)" }));
     expect(aoIrAtual).toHaveBeenCalled();
     const linhas = within(screen.getByRole("table", { name: "Envios da planilha e carta" })).getAllByRole("row");
-    expect(within(linhas[1]).getByRole("rowheader").textContent).toBe("Rev01");
+    expect(within(linhas[1]).getByRole("rowheader").textContent).toBe("Versão 2");
     expect(within(linhas[1]).getByText("CT-318-LT-2026")).toBeTruthy();
     expect(within(linhas[1]).getByRole("link", { name: "Abrir no SIGA" }).getAttribute("href")).toBe("https://siga.exemplo.gov.br/p/1");
     expect(within(linhas[1]).getByText("Fora do sistema")).toBeTruthy();
@@ -602,3 +610,44 @@ describe("Passo Planilha e carta: prevista", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 });
+
+describe("Versões em sequência e comparação (issue #954)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  it("cada versão com o fato e a data; duas versões quaisquer; a estrutura mudou manda ao Excel", async () => {
+    const V3 = { ...V1, id: 33, versao: 3, valor_pedido_centavos: 11_999_99, motivo: "Recebida na resposta do órgão de 10/11/2026 (p.xlsx)",
+      sha256: null, fato: "recebida" as const, fato_em: "2026-11-10T14:00:00Z" };
+    const planilhas = [{ ...V1, fato: "enviada" as const, fato_em: "2026-09-02T13:00:00+00:00" },
+      { ...V2, fato: "anexada" as const, fato_em: "2026-09-05T13:00:00+00:00" }, V3];
+    const lado = (versao: number, medicao: number | null) => ({ versao, planilha_id: 30 + versao,
+      medicao: { valor_centavos: medicao, motivo: medicao === null ? "nenhum total da medição reconhecido em aba visível" : null },
+      reajuste: { valor_centavos: null, motivo: "sem reajuste" } });
+    servidor(() => detalhe({ ...ENVIADA, planilhas }, { envios: [externo(1), externo(2)] }), {
+      "/api/medicoes/5/planilhas/comparacao?de=2&para=3": { comparavel: false, estrutura_mudou: true,
+        mensagem: "A estrutura mudou; compare no Excel", de: lado(2, 12_000_00), para: lado(3, null) },
+      "/api/medicoes/5/planilhas/comparacao?de=1&para=3": { comparavel: false, estrutura_mudou: false,
+        mensagem: "Não reconheci a planilha desta versão para comparar; abra os dois arquivos", de: lado(1, 12_345_67), para: lado(3, 11_999_99) },
+    });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    const tabela = await screen.findByRole("table", { name: "Versões da planilha e carta" });
+    const linhas = within(tabela).getAllByRole("row");
+    expect(within(linhas[1]).getByRole("rowheader").textContent).toBe("Versão 3");
+    expect(linhas[1].textContent).toContain("Recebida na resposta do e-mail em 10/11/2026");
+    expect(within(linhas[1]).queryByRole("link", { name: "Ofício" })).toBeNull();
+    expect(linhas[2].textContent).toContain("Anexada à mão em 05/09/2026");
+    expect(linhas[3].textContent).toContain("Enviada pelo sistema em 02/09/2026");
+    // a versao recebida nao e' revisao a enviar: o passo fica feito
+    expect(screen.queryByRole("region", { name: "Registrar envio externo · Versão 3" })).toBeNull();
+    expect(await screen.findByText("A estrutura mudou; compare no Excel")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Planilha da versão 3" }).getAttribute("href")).toBe("/api/medicoes/5/planilhas/33/planilha");
+    let totais = within(screen.getByRole("table", { name: "Totais da versão 2 e da versão 3" })).getAllByRole("row");
+    expect(totais[1].textContent).toBe("MediçãoR$ 12.000,00Não lido—");
+    fireEvent.change(screen.getByLabelText("De"), { target: { value: "1" } });
+    expect(await screen.findByText("Não reconheci a planilha desta versão para comparar; abra os dois arquivos")).toBeTruthy();
+    totais = within(screen.getByRole("table", { name: "Totais da versão 1 e da versão 3" })).getAllByRole("row");
+    expect(totais[1].textContent).toBe("MediçãoR$ 12.345,67R$ 11.999,99−R$ 345,68");
+    fireEvent.change(screen.getByLabelText("Para"), { target: { value: "1" } });
+    expect(screen.getByText("Escolha duas versões diferentes")).toBeTruthy();
+  });
+});
+

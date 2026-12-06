@@ -33,8 +33,10 @@ paths:
   (`docs/adr/0002`). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.
 - **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou e com essa
   pessoa logada. Uma consulta só lista mensagem, a da conversa gravada no envio; a caixa de entrada nunca é
-  listada nem pesquisada. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro e os anexos
-  ficam fora.
+  listada nem pesquisada. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
+  Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
+  planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
+  com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão).
 - **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
   caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do

@@ -86,7 +86,7 @@ describe("passo da vez: fatos, boletim, revisão e assinatura", () => {
     ver(ENVIADA);
     expect(screen.getByText("Enviada em").nextElementSibling!.textContent).toBe("20/10/2026");
     expect(screen.getByText("Ofício", { selector: "dt" }).nextElementSibling!.textContent).toBe("301/2026");
-    expect(screen.getByText("Versão").nextElementSibling!.textContent).toBe("Original");
+    expect(screen.getByText("Versão").nextElementSibling!.textContent).toBe("Versão 1");
     const caixa = screen.getByRole("region", { name: "Boletim" });
     expect(caixa.id).toBe("form-boletim");
     expect(within(caixa).getByText(/Arraste o PDF do boletim/)).toBeTruthy();
@@ -276,5 +276,56 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
     act(() => { window.dispatchEvent(new Event("respostas-orgao-lidas")); });
     expect(await screen.findByText("Protocolo do SIGA")).toBeTruthy();
     expect((await screen.findAllByText("COFIN")).length).toBeGreaterThan(0);
+  });
+});
+
+describe("Planilha na resposta do órgão (issue #954)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); });
+
+  const PL = { tamanho: 20_000, valor_lido_centavos: null, motivo: null, recusa: null };
+  const resposta = (planilhas: unknown[]) => [{ id: 1, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br", remetente_nome: null,
+    recebida_em: "2026-11-10T14:00:00Z", assunto: "RES: medição", trecho: "Segue a planilha corrigida.",
+    anexos: ["Planilha revisada.xlsx", "Outra.xlsx", "parecer.pdf"], planilhas }];
+
+  it("a lida virou versão; a não lida tem Usar como versão, que grava o total e relê", async () => {
+    let usada = false;
+    api.mockImplementation(async (caminho: string, opts?: RequestInit) => {
+      if (caminho === "/api/medicoes/5/respostas-orgao") return resposta([
+        { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: 2, valor_lido_centavos: 1_234_567 },
+        { ...PL, id: 8, nome: "Outra.xlsx", versao: usada ? 3 : null, motivo: "nenhum total da medição reconhecido em aba visível" }]);
+      if (caminho === "/api/medicoes/5/respostas-orgao/planilhas/8/usar") {
+        expect(JSON.parse(String(opts?.body))).toEqual({ valor: "12.000,01" });
+        usada = true;
+        return { versao: 3 };
+      }
+      return { processos: [] };
+    });
+    const { aoMudar } = ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    expect(within(lista).getByText("parecer.pdf")).toBeTruthy();
+    expect(within(lista).getAllByText("Planilha revisada.xlsx")).toHaveLength(1);    // uma vez so', com o arquivo guardado
+    expect(within(lista).getByText("Versão 2")).toBeTruthy();
+    expect(within(lista).getByText("Não lido: nenhum total da medição reconhecido em aba visível")).toBeTruthy();
+    const baixar = within(lista).getAllByRole("link", { name: "Baixar" }).map(a => a.getAttribute("href"));
+    expect(baixar).toEqual(["/api/medicoes/5/respostas-orgao/planilhas/7", "/api/medicoes/5/respostas-orgao/planilhas/8"]);
+    fireEvent.click(within(lista).getByRole("button", { name: "Usar como versão" }));
+    const janela = await screen.findByRole("dialog", { name: "Usar como versão" });
+    fireEvent.click(within(janela).getAllByRole("button", { name: "Usar como versão" }).at(-1)!);
+    expect(await within(janela).findByText("Informe o total da medição nesta planilha.")).toBeTruthy();
+    fireEvent.change(within(janela).getByLabelText(/Total da medição nesta planilha/), { target: { value: "12.000,01" } });
+    fireEvent.click(within(janela).getAllByRole("button", { name: "Usar como versão" }).at(-1)!);
+    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    expect(await within(lista).findByText("Versão 3")).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Usar como versão" })).toBeNull();
+  });
+
+  it("a recusa do servidor (igual a uma versão) aparece no lugar do botão; quem só consulta não vê o botão", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
+      { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, recusa: "É a mesma planilha da versão 1" },
+      { ...PL, id: 8, nome: "Outra.xlsx", versao: null }]) : { processos: [] });
+    ver(ENVIADA, PLANILHA, { podeEditar: false });
+    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    expect(within(lista).getByText("É a mesma planilha da versão 1")).toBeTruthy();
+    expect(within(lista).queryByRole("button", { name: "Usar como versão" })).toBeNull();
   });
 });

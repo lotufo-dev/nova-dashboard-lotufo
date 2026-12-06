@@ -7,7 +7,9 @@ banco. `Mail.ReadWrite` e' o que o Graph exige para criar o rascunho e subir ane
 Leitura (issue #644, regra decidida em 10/11/2026): o sistema le SO' a conversa que ele mesmo enviou. A unica
 consulta que lista mensagem e' a de `consulta_da_conversa`, filtrada pelo identificador da conversa gravado no
 envio (`envios.conversa_id`), com o token de quem enviou. Nenhuma funcao deste modulo lista a caixa de entrada,
-busca por texto ou le mensagem de outra conversa; quem decide quais conversas ler e' `respostas_orgao.py`.
+busca por texto ou le mensagem de outra conversa; quem decide quais conversas ler e' `respostas_orgao.py`. Dos
+anexos dessas mensagens, so' o conteudo da planilha .xlsx e' baixado (`planilhas_da_mensagem`, #954): ela pode virar a
+proxima versao da planilha da medicao.
 """
 import base64
 import datetime
@@ -260,12 +262,37 @@ class ClienteCorreio:
 
     def anexos_da_mensagem(self, mensagem: dict) -> list[str]:
         """So' os NOMES dos anexos de uma mensagem que `mensagens_da_conversa` devolveu (o conteudo nao e' pedido);
-        imagem embutida no corpo (assinatura) nao conta."""
+        imagem embutida no corpo (assinatura) nao conta. A lista fica na mensagem para `planilhas_da_mensagem`."""
+        mensagem["_anexos_graph"] = []
         if not mensagem.get("_tem_anexos"):
             return []
         r = self._json("GET", f"/me/messages/{urllib.parse.quote(mensagem['_graph_id'], safe='')}/attachments?"
-                       + urllib.parse.urlencode({"$select": "name,isInline"}))
-        return [a["name"] for a in r.get("value") or [] if a.get("name") and not a.get("isInline")]
+                       + urllib.parse.urlencode({"$select": "id,name,isInline,size"}))
+        mensagem["_anexos_graph"] = [a for a in r.get("value") or [] if a.get("name") and not a.get("isInline")]
+        return [a["name"] for a in mensagem["_anexos_graph"]]
+
+    def planilhas_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None]]:
+        """Issue #954: o conteudo das planilhas .xlsx anexadas a uma mensagem da conversa (depois de
+        `anexos_da_mensagem`, que listou os anexos). So' .xlsx: PDF, imagem e o resto continuam so' com o nome. A que
+        passa de `teto_bytes` volta com conteudo None (o nome fica; nada se baixa)."""
+        out: list[tuple[str, bytes | None]] = []
+        mid = urllib.parse.quote(mensagem.get("_graph_id") or "", safe="")
+        for a in mensagem.get("_anexos_graph") or []:
+            nome = a["name"]
+            if not nome.lower().endswith(".xlsx") or not a.get("id"):
+                continue
+            if int(a.get("size") or 0) > teto_bytes:
+                out.append((nome, None))
+                continue
+            r = self._json("GET", f"/me/messages/{mid}/attachments/{urllib.parse.quote(a['id'], safe='')}")
+            if r.get("@odata.type") != "#microsoft.graph.fileAttachment" or not r.get("contentBytes"):
+                continue        # item anexado (outro e-mail) ou referencia a arquivo na nuvem: nao e' a planilha
+            try:
+                dados = base64.b64decode(r["contentBytes"], validate=True)
+            except ValueError:
+                continue
+            out.append((nome, dados if len(dados) <= teto_bytes else None))
+        return out
 
     def _json(self, metodo: str, caminho: str, corpo: dict | None = None, headers: dict | None = None) -> dict:
         dados = None if corpo is None else json.dumps(corpo).encode("utf-8")
@@ -382,7 +409,8 @@ def _com_citacao(corpo_html: str, citado: dict | None) -> str:
 class CorreioSimulado:
     """`DASH_GRAPH_SIMULADOR=<pasta>`: grava o que seria enviado, para dev e testes de API. Cada envio ganha uma
     conversa (`conversa` no arquivo gravado); a resposta simulada e' um `.json` em `<pasta>/respostas/<conversa>/`
-    com `de`, `nome`, `recebida_em`, `assunto`, `texto` e `anexos` (nomes), lido em ordem alfabetica."""
+    com `de`, `nome`, `recebida_em`, `assunto`, `texto` e `anexos` (nomes), lido em ordem alfabetica. O .xlsx anexado
+    com o mesmo nome na pasta da conversa e' o conteudo do anexo (#954)."""
     conversa_do_ultimo_envio: str | None = None
 
     def __init__(self, pasta: Path, remetente: str):
@@ -403,12 +431,24 @@ class CorreioSimulado:
             out.append({"id": str(d.get("id") or f"<{conversa_id}-{arq.stem}@simulado>"),
                         "de": str(d.get("de") or "").lower(), "nome": d.get("nome") or None,
                         "recebida_em": str(d.get("recebida_em") or ""), "assunto": str(d.get("assunto") or ""),
-                        "texto": str(d.get("texto") or ""),
+                        "texto": str(d.get("texto") or ""), "_conversa": conversa_id,
                         "_anexos": [str(n) for n in d.get("anexos") or []]})
         return out
 
     def anexos_da_mensagem(self, mensagem: dict) -> list[str]:
         return list(mensagem.get("_anexos") or [])
+
+    def planilhas_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None]]:
+        """O conteudo do .xlsx anexado e' o arquivo de mesmo nome na pasta da conversa simulada, quando existe."""
+        out: list[tuple[str, bytes | None]] = []
+        pasta = self._respostas / str(mensagem.get("_conversa") or "")
+        for nome in mensagem.get("_anexos") or []:
+            if not nome.lower().endswith(".xlsx") or "/" in nome or "\\" in nome or nome.startswith("."):
+                continue
+            arq = pasta / nome
+            if arq.is_file():
+                out.append((nome, arq.read_bytes() if arq.stat().st_size <= teto_bytes else None))
+        return out
 
     def remetente(self) -> str:
         return self._remetente

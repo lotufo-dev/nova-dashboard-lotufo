@@ -1,0 +1,226 @@
+"""Issue #954 (parte C, P31 e P35; decisao do dono em 06/12/2026): as versoes da planilha numa sequencia so', cada uma
+com o fato que o sistema sabe dela; a planilha .xlsx anexada a' resposta do orgao vira a proxima versao sozinha quando
+o leitor acha o total, ou fica na resposta com "Usar como versão"; e a comparacao entre duas versoes quaisquer traz os
+totais do leitor sempre."""
+import json
+import threading
+
+from app import db, medicao_planilhas, planilha_envio
+from tests.test_api_planilha_envio import _enviada, _linha, _medicao, _resposta_simulada, _revisar, api  # noqa: F401
+from tests.test_leitor_planilha import c, controle, reajuste, resumo, xlsx
+
+V, RJ = 12_345.67, 617.29          # o total da medicao 1 e o do reajuste na planilha devolvida (centavo impar)
+
+
+def _planilha_lida(v=V, rj=RJ) -> bytes:
+    """Planilha da 1a medicao que o leitor le: o total em duas abas e o reajuste conferido pelo quadro de controle."""
+    return xlsx([resumo(N=1, v=v), controle(N=1, v=v, rj=rj), reajuste(N=1, base=v, rj=rj)])
+
+
+def _resposta_com_planilha(tmp_path, conversa, dados: bytes, nome="Planilha revisada.xlsx", **campos):
+    _resposta_simulada(tmp_path, conversa, anexos=[nome, "parecer.pdf"], **campos)
+    (tmp_path / "sim" / "respostas" / conversa / nome).write_bytes(dados)
+
+
+def _ler(cl) -> list[dict]:
+    r = cl.post("/api/correio/respostas/ler")
+    assert r.status_code == 200, r.text
+    return r.json()["novas"]
+
+
+def _ultima_enviada(mid) -> int:
+    conn = db.get_conn()
+    try:
+        return planilha_envio._ultima_enviada(conn, dict(conn.execute("SELECT * FROM medicoes WHERE id=?",
+                                                                      (mid,)).fetchone()))
+    finally:
+        conn.close()
+
+
+def test_versoes_numa_sequencia_so_com_o_fato_e_a_data(api):
+    cl, cid, _ = api
+    mid, eid, _ = _enviada(cl, cid)
+    _revisar(cl, mid, "11.000,00")
+    v1, v2 = _medicao(cl, mid)["planilhas"]
+    enviado_em = _linha("SELECT enviado_em FROM envios WHERE id=?", eid)["enviado_em"]
+    assert (v1["versao"], v1["fato"], v1["fato_em"]) == (1, "enviada", enviado_em.replace(" ", "T") + "+00:00")
+    assert (v2["versao"], v2["fato"]) == (2, "anexada")
+    assert v2["fato_em"].endswith("+00:00")
+
+
+def test_planilha_lida_na_resposta_vira_a_proxima_versao_sozinha(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    dados = _planilha_lida()
+    _resposta_com_planilha(tmp_path, conversa, dados, recebida_em="2026-11-10T02:30:00Z")   # 09/11 em Cuiaba
+    [nova] = _ler(cl)
+    assert [(p["nome"], p["versao"], p["valor_lido_centavos"]) for p in nova["planilhas"]] == \
+        [("Planilha revisada.xlsx", 2, c(V))]
+    assert nova["anexos"] == ["Planilha revisada.xlsx", "parecer.pdf"]      # o PDF continua so' com o nome
+    d = _medicao(cl, mid)
+    v2 = d["planilhas"][-1]
+    assert (v2["versao"], v2["fato"], v2["fato_em"], v2["valor_pedido_centavos"], v2["origem"], v2["usuario"]) == \
+        (2, "recebida", "2026-11-10T02:30:00Z", c(V), "detectado", None)
+    assert v2["motivo"] == "Recebida na resposta do órgão de 09/11/2026 (Planilha revisada.xlsx)"
+    assert v2["sha256"] is None                                             # o orgao mandou so' a planilha
+    assert _linha("SELECT sha256_planilha FROM medicao_planilhas WHERE id=?", v2["id"])["sha256_planilha"] == \
+        _linha("SELECT sha256 FROM medicao_resposta_planilhas")["sha256"]
+    # o pedido congelado nao muda; a versao recebida ja' esta' com o orgao: nao vira revisao a enviar
+    assert d["valor_protocolado_centavos"] == 12_345_67
+    assert _ultima_enviada(mid) == 2
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).status_code == 422
+    assert any(e["texto"] == "Versão 2 da planilha/carta recebida na resposta do órgão" for e in d["edicoes_valor"])
+    ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao='medicao.planilha' ORDER BY id DESC")["depois"])
+    assert ev["versao"] == 2 and ev["recebida"]["nome"] == "Planilha revisada.xlsx"
+    # a mesma resposta lida de novo nao cria outra versao
+    assert _ler(cl) == []
+    assert len(_medicao(cl, mid)["planilhas"]) == 2
+    # a planilha guardada se baixa pela medicao dona dela
+    aid = nova["planilhas"][0]["id"]
+    r = cl.get(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{aid}")
+    assert r.status_code == 200 and r.content == dados
+    assert cl.get(f"/api/medicoes/{mid + 999}/respostas-orgao/planilhas/{aid}").status_code == 404
+
+
+def test_planilha_nao_lida_fica_na_resposta_e_vira_versao_pelo_botao(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    sem_conferir = xlsx([resumo(N=1)])                  # so' uma aba diz o total: o leitor nao preenche
+    _resposta_com_planilha(tmp_path, conversa, sem_conferir)
+    [nova] = _ler(cl)
+    [p] = nova["planilhas"]
+    assert (p["versao"], p["valor_lido_centavos"], p["recusa"]) == (None, None, None)
+    assert "falta outra aba para conferir" in p["motivo"]
+    assert len(_medicao(cl, mid)["planilhas"]) == 1
+    assert cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()[0]["planilhas"] == [p]
+    url = f"/api/medicoes/{mid}/respostas-orgao/planilhas/{p['id']}/usar"
+    assert cl.post(url, json={"valor": "-1,00"}).status_code == 422
+    # dois cliques ao mesmo tempo: uma versao so'
+    barreira, respostas = threading.Barrier(2), []
+
+    def clicar():
+        barreira.wait()
+        respostas.append(cl.post(url, json={"valor": "12.000,01"}))
+
+    ts = [threading.Thread(target=clicar) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [201, 422]
+    assert next(r for r in respostas if r.status_code == 422).json()["detail"] == "Esta planilha já é a versão 2"
+    v2 = _medicao(cl, mid)["planilhas"][-1]
+    assert (v2["versao"], v2["fato"], v2["valor_pedido_centavos"], v2["origem"], v2["usuario"] is not None) == \
+        (2, "recebida", 12_000_01, "aceito", True)
+    assert cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()[0]["planilhas"][0]["versao"] == 2
+
+
+def test_orgao_que_devolve_a_mesma_planilha_nao_cria_versao(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    v1 = _medicao(cl, mid)["planilhas"][0]
+    enviada = _linha("SELECT arquivo_planilha FROM medicao_planilhas WHERE id=?", v1["id"])["arquivo_planilha"]
+    from app import arquivos
+    _resposta_com_planilha(tmp_path, conversa, arquivos.caminho_seguro(enviada).read_bytes())
+    [nova] = _ler(cl)
+    assert nova["planilhas"][0]["recusa"] == "É a mesma planilha da versão 1"
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/planilhas/{nova['planilhas'][0]['id']}/usar",
+                json={"valor": "1,00"})
+    assert r.status_code == 422 and r.json()["detail"] == "É a mesma planilha da versão 1"
+
+
+def test_duas_planilhas_lidas_na_mesma_resposta_esperam_a_escolha(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    pasta = tmp_path / "sim" / "respostas" / conversa
+    _resposta_simulada(tmp_path, conversa, anexos=["a.xlsx", "b.xlsx"])
+    (pasta / "a.xlsx").write_bytes(_planilha_lida())
+    (pasta / "b.xlsx").write_bytes(_planilha_lida(v=12_000.00))
+    [nova] = _ler(cl)
+    assert [(p["versao"], p["recusa"]) for p in nova["planilhas"]] == [(None, None), (None, None)]
+    assert len(_medicao(cl, mid)["planilhas"]) == 1
+
+
+def test_planilha_da_resposta_depois_do_boletim_fica_so_guardada(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    conn = db.get_conn()
+    try:
+        with db.mutacao(conn):      # o boletim chegou: a medicao saiu de planilha_enviada
+            conn.execute("UPDATE medicoes SET estado='boletim_recebido' WHERE id=?", (mid,))
+    finally:
+        conn.close()
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida())
+    [nova] = _ler(cl)
+    assert nova["planilhas"][0]["versao"] is None
+    assert "a planilha só vira versão depois do envio e antes do boletim" in nova["planilhas"][0]["recusa"]
+    assert len(_medicao(cl, mid)["planilhas"]) == 1
+
+
+def test_complemento_continua_depois_da_versao_recebida(api, tmp_path):
+    """A versao recebida veio pela propria conversa do sistema: o complemento segue nela (nao e' "enviada por fora")."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida())
+    _ler(cl)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "fotos"},
+                files={"arquivo": ("fotos.pdf", b"%PDF-1.4 fotos novas", "application/pdf")})
+    assert r.status_code == 200, r.text
+    assert _medicao(cl, mid)["envio_planilha"]["complemento"] == {"disponivel": True, "documentos": ["fotos.pdf"]}
+
+
+def test_versao_recebida_conta_como_enviada_sem_tocar_na_revisao_seguinte(api, tmp_path):
+    """Depois da versao recebida, a revisao registrada a' mao e' a 3 e sai como revisao."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida())
+    _ler(cl)
+    _revisar(cl, mid, "11.000,00")
+    assert [v["versao"] for v in _medicao(cl, mid)["planilhas"]] == [1, 2, 3]
+    assert _ultima_enviada(mid) == 2
+    conn = db.get_conn()
+    try:
+        assert medicao_planilhas.versao_recebida(conn, mid) == 2
+    finally:
+        conn.close()
+
+
+# --- comparacao entre duas versoes quaisquer (P35) ----------------------------------------------------------------
+
+def _versoes(cl, cid, *planilhas):
+    from tests.test_api_medicoes import _arquivos_planilha
+    from tests.test_api_medicoes import XLSX as TIPO
+    mid = None
+    for n, dados in enumerate(planilhas):
+        files = {**_arquivos_planilha(f"oficio versao {n}"), "planilha": ("planilha.xlsx", dados, TIPO)}
+        base = {"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "12.345,67"}
+        if mid is None:
+            r = cl.post(f"/api/contratos/{cid}/planilhas", files=files,
+                        data={**base, "numero": 1, "competencia": "2026-07"})
+            mid = r.json()["medicao_id"]
+        else:
+            r = cl.post(f"/api/medicoes/{mid}/planilhas", files=files, data={**base, "motivo": f"versao {n + 1}"})
+        assert r.status_code == 201, r.text
+    return mid
+
+
+def test_comparacao_traz_os_totais_lidos_e_o_nao_lido(api):
+    cl, cid, _ = api
+    mid = _versoes(cl, cid, _planilha_lida(), _planilha_lida(v=12_000.01, rj=600.01), xlsx([resumo(N=1)]))
+    r = cl.get(f"/api/medicoes/{mid}/planilhas/comparacao", params={"de": 1, "para": 2})
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert (corpo["de"]["medicao"], corpo["de"]["reajuste"]["valor_centavos"]) == \
+        ({"valor_centavos": c(V), "motivo": None}, c(RJ))
+    assert (corpo["para"]["medicao"]["valor_centavos"], corpo["para"]["reajuste"]["valor_centavos"]) == \
+        (12_000_01, 600_01)
+    # fora do modelo da SINFRA, com as abas do mesmo tamanho: sem item a item, com a mensagem de sempre
+    assert (corpo["comparavel"], corpo["estrutura_mudou"]) == (False, False)
+    # a versao 3 tem uma aba so': a estrutura mudou, e o total que o leitor nao conferiu volta sem valor, com o motivo
+    corpo = cl.get(f"/api/medicoes/{mid}/planilhas/comparacao", params={"de": 1, "para": 3}).json()
+    assert (corpo["comparavel"], corpo["estrutura_mudou"], corpo["mensagem"]) == \
+        (False, True, "A estrutura mudou; compare no Excel")
+    assert corpo["para"]["medicao"]["valor_centavos"] is None
+    assert "falta outra aba para conferir" in corpo["para"]["medicao"]["motivo"]
+    # a versao recebida compara como qualquer outra (a 3 com a 1, fora de ordem)
+    assert cl.get(f"/api/medicoes/{mid}/planilhas/comparacao", params={"de": 3, "para": 1}).status_code == 200

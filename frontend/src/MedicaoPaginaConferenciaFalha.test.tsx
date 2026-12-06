@@ -112,9 +112,9 @@ describe("Página da medição: falhas na conferência da revisão (passos reais
     expect(espelhosAbre()).toBe(false);
     expect(container.querySelector("[data-espelho]")).toBeNull();
     expect(screen.queryByText(FALHA)).toBeNull();
-    // o passo 1 abre sozinho com a Rev01 a registrar
-    const form = await screen.findByRole("region", { name: "Registrar envio externo · Rev01" });
-    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo · Rev01" }));
+    // o passo 1 abre sozinho com a versao 2 a registrar
+    const form = await screen.findByRole("region", { name: "Registrar envio externo · Versão 2" });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar envio externo · Versão 2" }));
     await waitFor(() => expect(daVez()).toContain("Análise do órgão"));
     await waitFor(() => expect(espelhosAbre()).toBe(true));
   });

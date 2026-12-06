@@ -102,6 +102,8 @@ def _ultima_enviada(conn, m: dict) -> int:
                      "WHERE e.medicao_id=? AND e.envio_id IS NOT NULL", (m["id"],)).fetchone()[0] or 0
     # os envios por fora tambem contam, por versao (gate Sol, PR #382): a Rev01 registrada por fora nao sai de novo
     r = max(r, medicao_planilhas._versao_enviada(conn, m["id"]))
+    # #954: a versao recebida na resposta do orgao ja' esta' com ele: nao se envia de volta
+    r = max(r, medicao_planilhas.versao_recebida(conn, m["id"]))
     return max(r, 1) if m["estado"] == "planilha_enviada" else r
 
 
@@ -579,7 +581,9 @@ def _recusa_complemento(conn, m: dict) -> str | None:
     # conversa do sistema e' a de uma versao antiga
     pelo_sistema = conn.execute(f"SELECT MAX(p.versao) FROM {TABELA} e JOIN medicao_planilhas p ON p.id=e.planilha_id "
                                 "WHERE e.medicao_id=? AND e.envio_id IS NOT NULL", (m["id"],)).fetchone()[0] or 0
-    if pelo_sistema < _ultima_enviada(conn, m):
+    from app import medicao_planilhas
+    # a versao recebida na resposta do orgao (#954) veio pela propria conversa do sistema: nao conta aqui
+    if pelo_sistema < medicao_planilhas._versao_enviada(conn, m["id"]):
         return "A última versão foi enviada por fora do sistema: os documentos novos vão pelo mesmo caminho"
     if not _pecas_nao_enviadas(conn, m):
         return "Nenhum documento novo para enviar"

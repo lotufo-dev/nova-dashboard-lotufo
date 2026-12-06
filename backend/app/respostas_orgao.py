@@ -7,13 +7,15 @@ chama (ao entrar e a cada 5 minutos): nao ha' job, nao ha' conta de servico e na
 Como o Graph e' consultado mora em `correio.py` (`consulta_da_conversa`).
 
 Cada mensagem da conversa que nao e' de quem enviou vira uma linha em `medicao_respostas_orgao`: remetente, data e
-hora, assunto, trecho inicial (ate' 500 caracteres) e nomes dos anexos. O corpo inteiro e os anexos nao sao gravados.
+hora, assunto, trecho inicial (ate' 500 caracteres) e nomes dos anexos. O corpo inteiro nao e' gravado; dos anexos,
+so' a planilha .xlsx (#954, decisao do dono em 06/12/2026): ela vai para `medicao_resposta_planilhas` e, quando o
+leitor (`leitor_planilha`) acha nela o total da medicao, vira a proxima versao sozinha (`medicao_planilhas.usar_recebida`).
 """
 import json
 import logging
 
 from app import nome_obra
-from app import auditoria, correio, db, graph, siga
+from app import arquivos, auditoria, correio, db, graph, leitor_planilha, medicao_planilhas, siga
 
 log = logging.getLogger("app.respostas_orgao")
 
@@ -32,11 +34,73 @@ def _linha(r) -> dict:
     return d
 
 
+TETO_PLANILHA = 25 * 1024 * 1024       # o mesmo da planilha anexada a' mao (api_medicoes.TETO_PLANILHA)
+GRANDE = f"maior que {TETO_PLANILHA // (1024 * 1024)} MB, não lida"
+
+
+def _planilhas(conn, medicao_id: int) -> dict[int, list[dict]]:
+    """As planilhas .xlsx guardadas das respostas da medicao, por resposta: a versao que viraram, ou por que nao
+    viraram (`motivo` do leitor) e se ainda podem virar (`recusa` None)."""
+    por_resposta: dict[int, list[dict]] = {}
+    for r in conn.execute("SELECT rp.*, p.versao FROM medicao_resposta_planilhas rp LEFT JOIN medicao_planilhas p "
+                          "ON p.id=rp.planilha_id WHERE rp.medicao_id=? ORDER BY rp.id", (medicao_id,)):
+        a = dict(r)
+        recusa = None if a["versao"] else medicao_planilhas.recusa_da_recebida(conn, medicao_id, a)
+        por_resposta.setdefault(a["resposta_id"], []).append({
+            "id": a["id"], "nome": a["nome"], "tamanho": a["tamanho"], "versao": a["versao"],
+            "valor_lido_centavos": a["valor_lido_centavos"], "motivo": a["motivo"], "recusa": recusa})
+    return por_resposta
+
+
 def da_medicao(conn, medicao_id: int) -> list[dict]:
-    """As respostas registradas da medicao, da mais nova para a mais antiga."""
-    return [_linha(r) for r in conn.execute(
+    """As respostas registradas da medicao, da mais nova para a mais antiga, com as planilhas .xlsx guardadas (#954)."""
+    planilhas = _planilhas(conn, medicao_id)
+    return [{**_linha(r), "planilhas": planilhas.get(r["id"], [])} for r in conn.execute(
         f"SELECT {_CAMPOS} FROM medicao_respostas_orgao WHERE medicao_id=? ORDER BY recebida_em DESC, id DESC",
         (medicao_id,))]
+
+
+def planilha(conn, medicao_id: int, anexo_id: int) -> dict | None:
+    """A planilha guardada de uma resposta, so' se for da medicao pedida (para baixar: o caminho nunca sai)."""
+    r = conn.execute("SELECT nome, arquivo FROM medicao_resposta_planilhas WHERE id=? AND medicao_id=?",
+                     (anexo_id, medicao_id)).fetchone()
+    return dict(r) if r else None
+
+
+def _ler_planilhas(c, msg: dict, numero: int) -> list[dict]:
+    """Baixa as .xlsx da mensagem (fora da transacao) e le o total da medicao `numero` em cada uma. Grava o arquivo
+    pelo hash; a linha so' entra junto com a resposta. A grande demais nao e' baixada nem guardada."""
+    saida, vistos = [], set()
+    for nome, dados in c.planilhas_da_mensagem(msg, TETO_PLANILHA):
+        if dados is None:
+            log.info("planilha %s da resposta nao lida: %s", nome, GRANDE)
+            continue
+        rel, sha = arquivos.gravar_bytes("planilhas", dados, "xlsx")
+        if sha in vistos:
+            continue
+        vistos.add(sha)
+        try:
+            lido = leitor_planilha.ler_arquivos([(nome, dados)], numero)["medicao"]
+            valor, motivo = lido["valor_centavos"], lido["motivo"]
+        except Exception as e:      # o leitor nunca derruba a leitura das respostas: fica sem valor, com o motivo
+            log.exception("leitor da planilha %s da resposta", nome)
+            valor, motivo = None, f"a planilha não pôde ser lida ({e.__class__.__name__})"
+        saida.append({"nome": nome[:200], "arquivo": rel, "sha256": sha, "tamanho": len(dados),
+                      "valor_lido_centavos": valor, "motivo": None if valor is not None else (motivo or "")[:500]})
+    return saida
+
+
+def _versao_sozinha(conn, medicao_id: int, ids: list[int]) -> None:
+    """A planilha lida vira a proxima versao sozinha (#954). Duas planilhas lidas na mesma resposta: nenhuma vira (a
+    pessoa escolhe pelo botao). A recusa (fora do estado, igual a uma versao) so' fica registrada no log."""
+    lidas = [i for i in ids if conn.execute("SELECT valor_lido_centavos FROM medicao_resposta_planilhas WHERE id=?",
+                                            (i,)).fetchone()[0] is not None]
+    if len(lidas) != 1:
+        return
+    try:
+        medicao_planilhas.usar_recebida(conn, None, medicao_id, lidas[0])
+    except (ValueError, LookupError) as e:
+        log.info("planilha %s da resposta nao virou versao da medicao %s: %s", lidas[0], medicao_id, e)
 
 
 def nao_vistas(conn, usuario_id: int) -> list[dict]:
@@ -75,7 +139,7 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
     marcas = ",".join("?" * len(ESTADOS_FECHADOS))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT envio_id, conversa_id, remetente, medicao_id FROM ("
+        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero FROM ("
         "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id FROM medicao_planilha_envios pe "
         "JOIN envios e ON e.id=pe.envio_id UNION ALL "
         "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id FROM medicao_complemento_envios ce "
@@ -149,6 +213,7 @@ def ler(conn, usuario: dict) -> list[dict]:
                 continue
             try:
                 anexos = c.anexos_da_mensagem(msg)
+                planilhas = _ler_planilhas(c, msg, envio["numero"])
             except (graph.ErroGraph, ValueError) as e:      # fica para a proxima leitura, com os nomes
                 log.info("anexos da resposta do envio %s nao foram lidos: %s", envio["envio_id"], e)
                 continue
@@ -167,6 +232,11 @@ def ler(conn, usuario: dict) -> list[dict]:
                                            "recebida_em": msg["recebida_em"], "assunto": msg["assunto"][:300],
                                            "anexos": anexos})
                 rid = cur.lastrowid
+                ids = [conn.execute(
+                    "INSERT INTO medicao_resposta_planilhas (resposta_id, medicao_id, nome, arquivo, sha256, tamanho, "
+                    "valor_lido_centavos, motivo) VALUES (?,?,?,?,?,?,?,?)",
+                    (rid, envio["medicao_id"], p["nome"], p["arquivo"], p["sha256"], p["tamanho"],
+                     p["valor_lido_centavos"], p["motivo"])).lastrowid for p in planilhas]
                 # issue #667: o link e' procurado no corpo INTEIRO (pode vir depois do trecho), que nao e' gravado.
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
                 pid = _protocolo_siga(conn, envio["medicao_id"], msg["texto"])
@@ -174,6 +244,8 @@ def ler(conn, usuario: dict) -> list[dict]:
                         "SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=? AND siga_processo_id=?",
                         (envio["medicao_id"], pid)).fetchone():
                     conn.execute("UPDATE medicao_respostas_orgao SET siga_processo_id=? WHERE id=?", (pid, rid))
-            novas.append(_linha(conn.execute(f"SELECT {_CAMPOS} FROM medicao_respostas_orgao WHERE id=?",
-                                             (rid,)).fetchone()))
+                _versao_sozinha(conn, envio["medicao_id"], ids)
+            novas.append({**_linha(conn.execute(f"SELECT {_CAMPOS} FROM medicao_respostas_orgao WHERE id=?",
+                                                (rid,)).fetchone()),
+                          "planilhas": _planilhas(conn, envio["medicao_id"]).get(rid, [])})
     return novas

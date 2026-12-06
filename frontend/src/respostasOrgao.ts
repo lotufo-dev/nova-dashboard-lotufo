@@ -9,6 +9,13 @@ export type RespostaOrgao = {
   assunto: string; trecho: string; anexos: string[];
   // #667: o processo do SIGA que esta resposta trouxe (o link de acompanhamento estava no corpo); null = resposta comum
   siga_processo_id?: number | null;
+  /** #954: as planilhas .xlsx anexadas, guardadas: a versao que viraram, ou o motivo do leitor e a recusa do botao */
+  planilhas?: PlanilhaDaResposta[];
+};
+
+export type PlanilhaDaResposta = {
+  id: number; nome: string; tamanho: number; versao: number | null; valor_lido_centavos: number | null;
+  motivo: string | null; recusa: string | null;
 };
 
 /** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */

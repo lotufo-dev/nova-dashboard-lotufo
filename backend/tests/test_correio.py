@@ -561,7 +561,36 @@ def test_leitura_pelo_graph_so_chama_a_consulta_da_conversa_e_descarta_o_que_vie
     assert c.anexos_da_mensagem(msgs[0]) == ["parecer.pdf"]
     assert chamadas == [
         ("GET", graph.GRAPH + correio.consulta_da_conversa("conv-1"), "token-de-quem-enviou"),
-        ("GET", graph.GRAPH + "/me/messages/g1/attachments?%24select=name%2CisInline", "token-de-quem-enviou")]
+        ("GET", graph.GRAPH + "/me/messages/g1/attachments?%24select=id%2Cname%2CisInline%2Csize",
+         "token-de-quem-enviou")]
+    # sem .xlsx anexado, nenhum conteudo e' pedido (#954)
+    assert c.planilhas_da_mensagem(msgs[0], 1000) == [] and len(chamadas) == 2
+
+
+def test_leitura_pelo_graph_baixa_so_a_planilha_xlsx_ate_o_teto(monkeypatch):
+    """#954: das mensagens da conversa, so' o conteudo da .xlsx e' pedido; a acima do teto volta sem conteudo e
+    nao e' baixada; o item anexado (outro e-mail) nao e' planilha."""
+    import base64
+    chamadas = []
+    planilha = b"PK\x03\x04 planilha"
+
+    def falso_http(metodo, url, corpo=None, headers=None, bearer=None):
+        chamadas.append(url.removeprefix(graph.GRAPH))
+        if url.endswith("/attachments/a1"):
+            return {"@odata.type": "#microsoft.graph.fileAttachment", "contentBytes": base64.b64encode(planilha).decode()}
+        if url.endswith("/attachments/a4"):
+            return {"@odata.type": "#microsoft.graph.itemAttachment"}
+        return {"value": [{"id": "a1", "name": "Planilha Rev01.xlsx", "isInline": False, "size": 20},
+                          {"id": "a2", "name": "parecer.pdf", "isInline": False, "size": 10},
+                          {"id": "a3", "name": "enorme.XLSX", "isInline": False, "size": 5000},
+                          {"id": "a4", "name": "encaminhado.xlsx", "isInline": False, "size": 10}]}
+
+    monkeypatch.setattr(correio, "_http", falso_http)
+    c = correio.ClienteCorreio(_TokenFixo())
+    msg = {"_graph_id": "g1", "_tem_anexos": True}
+    assert c.anexos_da_mensagem(msg) == ["Planilha Rev01.xlsx", "parecer.pdf", "enorme.XLSX", "encaminhado.xlsx"]
+    assert c.planilhas_da_mensagem(msg, 1000) == [("Planilha Rev01.xlsx", planilha), ("enorme.XLSX", None)]
+    assert chamadas[1:] == ["/me/messages/g1/attachments/a1", "/me/messages/g1/attachments/a4"]
 
 
 def test_envio_pelo_graph_guarda_a_conversa_do_rascunho(monkeypatch):
