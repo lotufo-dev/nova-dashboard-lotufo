@@ -126,6 +126,9 @@ def _pecas_no_oficio_do_contrato(tipos: list[str], chave: str, o: dict, onde: st
 
 def _protocolo_do_orgao(o: dict, onde: str, erros: list[str]) -> None:
     """Bloco 5: chaves do protocolo no orgao (ficam em `orgaos.regras`)."""
+    # issue #954: como o orgao recebe a planilha/carta (por e-mail, o sistema envia; pelo portal, monta o pacote)
+    if "canal" in o and o["canal"] not in ("email", "portal"):
+        erros.append(f"{onde}: canal: use email ou portal")
     if o.get("carta_destinatario") is not None and not _textos(o["carta_destinatario"]):
         erros.append(f"{onde}: carta_destinatario: use uma lista de linhas de texto")
     for i, p in enumerate(o.get("pecas") or []):

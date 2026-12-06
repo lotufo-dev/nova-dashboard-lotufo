@@ -6,6 +6,7 @@
   nome_qdop: 'SECRETARIA DE EXEMPLO'
   tipo_contratante: PÚBLICO
   protocolo_para: [protocolo@exemplo.gov.br]
+  canal: email                # email: o sistema envia a planilha/carta; portal: monta o pacote para baixar (#954)
   protocolo_copia: [engenharia@exemplo.com.br, faturamento@exemplo.com.br]
   pede_devolutiva: false
   separa_reajuste: false

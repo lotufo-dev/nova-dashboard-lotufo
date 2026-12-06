@@ -424,6 +424,13 @@ def test_na_planilha_da_peca_do_orgao_e_booleano(tmp_path):
     ruim = {**ORGAO, "pecas": [{**ORGAO_PECAS["pecas"][0], "na_planilha": "sim"}]}
     assert "orgaos.yaml[0]: pecas[0].na_planilha: use true ou false" in _erros(_escrever(tmp_path / "b", orgaos=[ruim]))
 
+def test_canal_do_orgao_e_email_ou_portal(tmp_path):
+    """Issue #954 (P10): como o orgao recebe a planilha/carta."""
+    cad = ca.preparar(_escrever(tmp_path / "a", orgaos=[{**ORGAO, "canal": "portal"}]))
+    assert cad["orgaos"][0]["regras"]["canal"] == "portal"
+    assert "orgaos.yaml[0]: canal: use email ou portal" in _erros(_escrever(tmp_path / "b", orgaos=[{**ORGAO, "canal": "fax"}]))
+
+
 def test_pecas_no_oficio_do_contrato(tmp_path):
     cad = ca.preparar(_escrever(tmp_path / "a", orgaos=[ORGAO_PECAS],
                                 contratos=[{**CONTRATO, "pecas_no_oficio": ["cronograma"]}]))

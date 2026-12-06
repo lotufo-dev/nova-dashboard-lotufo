@@ -1,8 +1,9 @@
 """Envio da planilha/carta ao protocolo do orgao (issue #282; spec 2026-10-20 §2.1, passo 2). Tudo o que recusa
 vem do servico (`planilha_envio`); aqui so' validacao de entrada e HTTP, no molde de `api_pleitos`."""
 import sqlite3
+import urllib.parse
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from app import envio_reserva, graph, planilha_envio, respostas_orgao
@@ -60,6 +61,20 @@ def previa(mid: ID, dados: PreviaIn, usuario: dict = Depends(exigir("editar_cada
         return planilha_envio.previa(conn, mid, dados.numero_oficio, remetente=usuario.get("email"))
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
+
+
+@router.get("/api/medicoes/{mid}/envio-planilha/pacote")
+def pacote(mid: ID, numero_oficio: str = Query("", max_length=40),
+           usuario: dict = Depends(exigir("editar_cadastros", com_csrf=False)),
+           conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #954: o pacote do orgao que recebe pelo portal (zip com as cartas, a planilha e os documentos). So' le."""
+    _medicao_existe(conn, mid)
+    try:
+        nome, dados = planilha_envio.pacote(conn, mid, numero_oficio)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return Response(dados, media_type="application/zip", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{urllib.parse.quote(nome)}", "Cache-Control": "no-store"})
 
 
 @router.post("/api/medicoes/{mid}/envio-planilha")
