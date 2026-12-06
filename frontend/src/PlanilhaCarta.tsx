@@ -40,9 +40,10 @@ export function mesCivil(comp: string): [string, string] {
   return [`${comp}-01`, `${comp}-${String(ultimo).padStart(2, "0")}`];
 }
 
-/** "Original" na 1a versao; Rev01, Rev02... nas seguintes (o mesmo sufixo que o servidor poe no nome do arquivo). */
+/** #954 (P31): uma sequencia so', "Versão 1", "Versão 2"..., sem dizer de quem e' a revisao. O nome dos anexos do
+ *  e-mail continua com " - RevNN" (o servidor o poe). */
 export function rotuloVersao(versao: number): string {
-  return versao <= 1 ? "Original" : `Rev${String(versao - 1).padStart(2, "0")}`;
+  return `Versão ${versao}`;
 }
 
 /** Arquivo arrastado ou escolhido: uma area de soltar com o botao de escolher. */
@@ -304,8 +305,21 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
 
 export type Versao = { id: number; versao: number; periodo_inicio: string; periodo_fim: string; valor_pedido_centavos: number;
   acumulado_anterior_centavos: number; motivo: string | null; criado_em: string; usuario: string | null;
-  /** o conteudo da carta assinada da versao; null na obra sem o passo da planilha, onde a carta vai com a nota (#953) */
-  sha256?: string | null };
+  /** o conteudo da carta assinada da versao; null na obra sem o passo da planilha, onde a carta vai com a nota (#953);
+   *  null tambem na versao recebida na resposta do orgao, que veio so' com a planilha (#954) */
+  sha256?: string | null;
+  /** #954: o que o sistema sabe da versao e quando (instante ISO) */
+  fato?: "enviada" | "recebida" | "anexada"; fato_em?: string };
+
+const FATO: Record<NonNullable<Versao["fato"]>, string> = {
+  enviada: "Enviada pelo sistema", recebida: "Recebida na resposta do e-mail", anexada: "Anexada à mão",
+};
+
+/** "Enviada pelo sistema em 03/12/2026" (o dia em Cuiaba); sem o fato (servidor antigo), nada. */
+export function fatoDaVersao(v: Versao): string | null {
+  if (!v.fato) return null;
+  return v.fato_em ? `${FATO[v.fato]} em ${fmtData(v.fato_em)}` : FATO[v.fato];
+}
 type Peca = { id: number; tipo: string; nome: string; tamanho: number };
 /** Um envio da planilha/carta: pelo sistema (`enviado_em` instante UTC) ou por fora (a data informada, sem hora). */
 export type EnvioPlanilha = { planilha_id: number | null; versao: number; numero_oficio: string | null; enviado_em: string;
@@ -343,11 +357,13 @@ export type DetalhePlanilha = {
 };
 
 /** Revisao registrada e ainda nao enviada: em `planilha_enviada`, a vigente acima da ultima enviada (pelo sistema ou
- *  por fora; sem envio listado, a 1a conta como enviada, como em planilha_envio._ultima_enviada). */
+ *  por fora; sem envio listado, a 1a conta como enviada, como em planilha_envio._ultima_enviada). A versao recebida na
+ *  resposta do orgao (#954) ja' esta' com ele: conta como enviada. */
 export function revisaoPendente(d: DetalhePlanilha): boolean {
   if (d.estado !== "planilha_enviada" || d.planilhas.length === 0) return false;
   const vigente = Math.max(...d.planilhas.map(v => v.versao));
-  const enviada = Math.max(1, ...d.envio_planilha.envios.map(e => e.versao));
+  const enviada = Math.max(1, ...d.envio_planilha.envios.map(e => e.versao),
+    ...d.planilhas.filter(v => v.fato === "recebida").map(v => v.versao));
   return vigente > enviada;
 }
 

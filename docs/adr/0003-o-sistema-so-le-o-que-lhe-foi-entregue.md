@@ -10,3 +10,8 @@ enviou e o RM; nunca vasculha caixa de entrada, pasta ou SharePoint à procura d
 
 - A leitura de e-mail é só a da conversa gravada no envio, com a conta de quem enviou e com essa pessoa logada.
 - O RM é a única fonte automática, e só confirma o que a pessoa já fez.
+- Da resposta do órgão na conversa enviada, só a planilha .xlsx anexada é baixada (decisão do dono em 06/12/2026,
+  #954): é a planilha revisada da medição que o órgão devolve. Quando o leitor da planilha acha nela o total da
+  medição, ela vira a próxima versão sozinha ("recebida na resposta do e-mail"); quando não acha, fica guardada na
+  resposta e a pessoa decide se ela vira versão. O resto dos anexos continua só com o nome, e a busca não muda: a
+  mesma consulta única da conversa.

@@ -4,12 +4,13 @@ import sqlite3
 import urllib.parse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import envio_reserva, graph, planilha_envio, respostas_orgao
+from app import arquivos, envio_reserva, graph, medicao_planilhas, planilha_envio, respostas_orgao
 from app.api_auth import conexao
 from app.api_espelhos import _emails
-from app.api_medicoes import ID, _medicao_existe, peca_validada
+from app.api_medicoes import ID, _centavos, _erro_do_cliente, _medicao_existe, peca_validada
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -51,6 +52,45 @@ def respostas_do_orgao(mid: ID, usuario: dict = Depends(exigir("ver_paineis", co
     e-mail e' `POST /api/correio/respostas/ler`, de quem enviou."""
     _medicao_existe(conn, mid)
     return respostas_orgao.da_medicao(conn, mid)
+
+
+@router.get("/api/medicoes/{mid}/respostas-orgao/planilhas/{anexo_id}")
+def baixar_planilha_da_resposta(mid: ID, anexo_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+                                conn: sqlite3.Connection = Depends(conexao)):
+    """#954: a planilha .xlsx guardada de uma resposta do orgao, pela medicao dona dela."""
+    a = respostas_orgao.planilha(conn, mid, anexo_id)
+    if a is None:
+        raise HTTPException(404, "Arquivo não encontrado")
+    try:
+        caminho = arquivos.caminho_seguro(a["arquivo"])
+    except ValueError:
+        raise HTTPException(404, "Arquivo não encontrado") from None
+    if not caminho.is_file():
+        raise HTTPException(404, "Arquivo não encontrado")
+    return FileResponse(caminho, media_type=arquivos.MIME_XLSX, filename=a["nome"],
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
+class UsarComoVersaoIn(BaseModel):
+    # o total da medicao nesta planilha, que a pessoa conferiu (o leitor nao o achou)
+    valor: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/api/medicoes/{mid}/respostas-orgao/planilhas/{anexo_id}/usar", status_code=201)
+def usar_planilha_da_resposta(mid: ID, anexo_id: ID, dados: UsarComoVersaoIn,
+                              usuario: dict = Depends(exigir("editar_cadastros")),
+                              conn: sqlite3.Connection = Depends(conexao)):
+    """#954: "Usar como versão" na planilha da resposta que o leitor nao leu: ela vira a proxima versao, com o total
+    que a pessoa informa. A que o leitor leu ja' virou versao sozinha na leitura da resposta."""
+    _medicao_existe(conn, mid)
+    try:
+        r = medicao_planilhas.usar_recebida(conn, usuario["id"], mid, anexo_id, _centavos(dados.valor))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    medicao_planilhas.ler_grupos_da_recebida(conn, usuario["id"], r)     # depois do registro, como a revisao
+    return r
 
 
 @router.post("/api/medicoes/{mid}/envio-planilha/previa")

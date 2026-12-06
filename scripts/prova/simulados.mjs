@@ -1537,6 +1537,38 @@ export const detalheComPlanilhaGerada = (d, reg) => (d.id !== reg.medicao ? d : 
     pecas_do_orgao: [{ tipo: "boletim", rotulo: "Memória de cálculo da medição", exigida: true, no_oficio: true, na_planilha: true },
       { tipo: "croqui", rotulo: "Croqui de localização", exigida: false, no_oficio: true }] },
 });
+// #954 (parte C): a medicao enviada pelo sistema com a resposta do orgao que trouxe duas planilhas .xlsx: a que o
+// leitor leu virou a versao 2 sozinha; a outra ficou com "Usar como versão". Numeros, nomes e e-mails inventados.
+export const medicaoComPlanilhaEnviada = (medicoes, reg) => medicoes.map(m => (m.id === reg.medicao
+  ? { ...m, estado: "planilha_enviada", protocolos: [], congelada: 0 } : m));
+export const detalheComVersaoRecebida = (d, reg) => {
+  if (d.id !== reg.medicao) return d;
+  const v = (id, versao, extra) => ({ id, versao, periodo_inicio: "2025-04-01", periodo_fim: "2025-04-30",
+    valor_pedido_centavos: 41234567, acumulado_anterior_centavos: 0, motivo: null, criado_em: "2025-05-02 12:00:00",
+    usuario: "Engenharia", sha256: "a".repeat(64), ...extra });
+  return { ...d, estado: "planilha_enviada", planilha_enviada_em: "2025-05-02", planilha_envio_origem: "sistema",
+    planilhas: [v(9401, 1, { fato: "enviada", fato_em: "2025-05-02T13:00:00+00:00" }),
+      v(9402, 2, { valor_pedido_centavos: 41000001, sha256: null, usuario: null, fato: "recebida",
+        fato_em: "2025-05-09T14:00:00Z", motivo: "Recebida na resposta do órgão de 09/05/2025 (Planilha corrigida.xlsx)" })],
+    envio_planilha: { ...(d.envio_planilha ?? {}), disponivel: false, motivo: null, reserva: null, pecas: [], pecas_do_orgao: [],
+      envios: [{ planilha_id: 9401, versao: 1, numero_oficio: "CT-405-LT-2025", enviado_em: "2025-05-02 13:00:00",
+        usuario: "Engenharia", origem: "sistema" }] } };
+};
+export const respostaComPlanilhas = reg => [{ id: 9501, medicao_id: reg.medicao, remetente: "fiscal@orgao-a.exemplo.com.br",
+  remetente_nome: "Fiscal do contrato", recebida_em: "2025-05-09T14:00:00Z", assunto: "RES: 1ª medição",
+  trecho: "Segue a planilha corrigida.", anexos: ["Planilha corrigida.xlsx", "Planilha antiga.xlsx", "parecer.pdf"],
+  siga_processo_id: null, planilhas: [
+    { id: 9601, nome: "Planilha corrigida.xlsx", tamanho: 1_150_000, versao: 2, valor_lido_centavos: 41000001, motivo: null, recusa: null, baixada: true },
+    { id: 9602, nome: "Planilha antiga.xlsx", tamanho: 980_000, versao: null, valor_lido_centavos: null,
+      motivo: "nenhum total da medição reconhecido em aba visível", recusa: null, baixada: true }] }];
+// a comparacao das duas versoes: os totais lidos (o reajuste da versao recebida, nao lido) e a estrutura que mudou
+export const comparacaoDaVersaoRecebida = {
+  comparavel: false, estrutura_mudou: true, mensagem: "A estrutura mudou; compare no Excel",
+  de: { versao: 1, planilha_id: 9401, medicao: { valor_centavos: 41234567, motivo: null },
+    reajuste: { valor_centavos: 2061728, motivo: null } },
+  para: { versao: 2, planilha_id: 9402, medicao: { valor_centavos: 41000001, motivo: null },
+    reajuste: { valor_centavos: null, motivo: "nenhum total do reajuste reconhecido em aba visível" } },
+};
 const cartaDaProva = (papel, rotulo, extra = {}) => ({ papel, rotulo, data: new Date().toISOString().slice(0, 10),
   destinatario: ["À Secretaria de Exemplo", "Cidade de Exemplo/MT"], ac: ["A/C: Fiscal de Exemplo", "Engenheiro Fiscal"],
   referencia: "Contrato 001/2025 – Rodovia Obra Própria", assunto: `${rotulo} da 1ª medição`, vocativo: "Prezado Senhor,",

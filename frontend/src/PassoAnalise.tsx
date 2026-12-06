@@ -14,10 +14,10 @@ import {
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
-import { Contador, Falha, Selo } from "./pecasKit";
+import { Contador, Falha, Janela, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
 import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
-import { EVENTO_RESPOSTAS_LIDAS, type RespostaOrgao } from "./respostasOrgao";
+import { EVENTO_RESPOSTAS_LIDAS, type PlanilhaDaResposta, type RespostaOrgao } from "./respostasOrgao";
 import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
 
@@ -128,10 +128,65 @@ function BlocoProcesso({ medicaoId, siga, falhou, tentando, numero, podeLigar, a
   );
 }
 
+/** "Usar como versão" (#954): a planilha da resposta que o leitor nao leu vira a proxima versao, com o total da
+ *  medicao que a pessoa confere (o servidor recusa o que nao pode: depois do boletim, a mesma planilha de uma versao). */
+function JanelaUsarVersao({ medicaoId, planilha, aoFechar, aoUsada }: {
+  medicaoId: number; planilha: PlanilhaDaResposta; aoFechar: () => void; aoUsada: () => void;
+}) {
+  const p = useId();
+  const { agir, erro, ocupado } = useAgirLocal();
+  const [valor, setValor] = useState("");
+  const [tentou, setTentou] = useState(false);
+  const falta = !valor ? "Informe o total da medição nesta planilha." : undefined;
+  async function usar() {
+    setTentou(true);
+    if (falta) { document.getElementById(`${p}-valor`)?.focus(); return; }
+    const ok = await agir(() => api<{ versao: number }>(
+      `/api/medicoes/${medicaoId}/respostas-orgao/planilhas/${planilha.id}/usar`,
+      { method: "POST", body: JSON.stringify({ valor }) }), r => `${rotuloVersao((r as { versao: number }).versao)} registrada.`);
+    if (ok) aoUsada();
+  }
+  return (
+    <Janela titulo="Usar como versão" largura="media" formulario aoFechar={aoFechar} texto={planilha.nome}
+      pe={<>
+        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={ocupado}>Usar como versão</Botao>
+      </>}>
+      <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Usar como versão"
+        onSubmit={ev => { ev.preventDefault(); void usar(); }}>
+        {planilha.motivo && <Nota>{`Não lido: ${planilha.motivo}`}</Nota>}
+        <Campo rotulo="Total da medição nesta planilha" id={`${p}-valor`} obrigatorio erro={tentou ? falta : undefined}>
+          <CampoValor id={`${p}-valor`} name="valor" className="k-campo__entrada k-num" required value={valor} onChange={setValor} />
+        </Campo>
+        {erro && <Recusa>{erro}</Recusa>}
+      </form>
+    </Janela>
+  );
+}
+
+/** A planilha .xlsx guardada de uma resposta (#954): baixar, e a versao que ela virou, ou "Usar como versão". */
+function PlanilhaRecebida({ medicaoId, planilha, podeUsar, aoUsar }: {
+  medicaoId: number; planilha: PlanilhaDaResposta; podeUsar: boolean; aoUsar: (p: PlanilhaDaResposta) => void;
+}) {
+  if (!planilha.baixada) return <Arquivo tipo="xls" nome={planilha.nome} detalhe={planilha.motivo ?? undefined} />;
+  const baixar = <a className="k-link" href={`/api/medicoes/${medicaoId}/respostas-orgao/planilhas/${planilha.id}`}>Baixar</a>;
+  const acoes = planilha.versao !== null
+    ? <>{baixar}<Selo tom="info" pequeno>{rotuloVersao(planilha.versao)}</Selo></>
+    : podeUsar && planilha.recusa === null
+      ? <>{baixar}<Botao pequeno onClick={() => aoUsar(planilha)}>Usar como versão</Botao></>
+      : baixar;
+  const detalhe = planilha.versao === null ? planilha.recusa ?? (planilha.motivo ? `Não lido: ${planilha.motivo}` : undefined) : undefined;
+  return <Arquivo tipo="xls" nome={planilha.nome} detalhe={detalhe} acoes={acoes} />;
+}
+
 /** As respostas do orgao lidas da conversa do e-mail enviado (#644), no desenho da mensagem do kit; a que trouxe o
- *  link de acompanhamento (#667) leva o selo "Protocolo do SIGA" e o processo dela. Os anexos so' tem o nome (o
- *  servidor nao guarda o arquivo). */
-function Respostas({ respostas, siga }: { respostas: RespostaOrgao[]; siga: PainelSiga | null }) {
+ *  link de acompanhamento (#667) leva o selo "Protocolo do SIGA" e o processo dela. Dos anexos, so' a planilha .xlsx
+ *  fica guardada (#954); o resto tem so' o nome. */
+function Respostas({ respostas, siga, medicaoId, aoUsar }: {
+  respostas: RespostaOrgao[]; siga: PainelSiga | null; medicaoId: number;
+  /** quem edita: "Usar como versão" na planilha que o leitor nao leu */
+  aoUsar?: (p: PlanilhaDaResposta) => void;
+}) {
   if (respostas.length === 0) return null;
   return (
     <Bloco titulo="Respostas do órgão por e-mail" lado={<Contador tom="info">{respostas.length}</Contador>}>
@@ -148,7 +203,12 @@ function Respostas({ respostas, siga }: { respostas: RespostaOrgao[]; siga: Pain
                 <div className="k-mensagem__corpo"><p className="k-texto">{r.trecho}</p></div>
                 {r.anexos.length > 0 && (
                   <ul className="k-mensagem__anexos">
-                    {r.anexos.map(a => <li key={a}><Arquivo tipo="pdf" nome={a} /></li>)}
+                    {r.anexos.filter(a => !(r.planilhas ?? []).some(p => p.nome === a)).map(a => <li key={a}><Arquivo tipo="pdf" nome={a} /></li>)}
+                    {(r.planilhas ?? []).map(p => (
+                      <li key={`planilha-${p.id}`}>
+                        <PlanilhaRecebida medicaoId={medicaoId} planilha={p} podeUsar={!!aoUsar} aoUsar={x => aoUsar?.(x)} />
+                      </li>
+                    ))}
                   </ul>
                 )}
                 {r.siga_processo_id ? (
@@ -170,7 +230,7 @@ function Respostas({ respostas, siga }: { respostas: RespostaOrgao[]; siga: Pain
   );
 }
 
-/** "Solicitação de revisão" (Rev01, Rev02...): a versao nova da planilha/carta, com motivo, periodo, valor solicitado,
+/** "Solicitação de revisão" (a versão seguinte): a versao nova da planilha/carta, com motivo, periodo, valor solicitado,
  *  oficio assinado e planilha. A mesma chamada de antes (POST /api/medicoes/{id}/planilhas); gravada, a medicao volta a'
  *  Planilha e carta para o envio da revisao (a pagina rele). A recusa fica dentro da caixa, sem perder o digitado. */
 function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
@@ -202,7 +262,7 @@ function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
     fd.append("valor", valor);
     fd.append("oficio", oficio);
     fd.append("planilha", planilha);
-    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/planilhas`, fd), `Revisão ${rotuloVersao(vigente.versao + 1)} registrada.`);
+    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/planilhas`, fd), `${rotuloVersao(vigente.versao + 1)} registrada.`);
     if (ok) aoRegistrada();
   }
   const anexo = (rotulo: string, k: "oficio" | "planilha", arquivo: File | null, set: (f: File | null) => void, texto: string, aceitar: string) => (
@@ -214,7 +274,7 @@ function CaixaRevisao({ medicaoId, vigente, aoVoltar, aoRegistrada }: {
   );
   return (
     <CaixaForm titulo="Solicitação de revisão" id="form-revisao" aoEnviar={() => void registrar()}
-      sub={`Salva a revisão, a medição volta à Planilha e carta para o registro do envio da ${rotuloVersao(vigente.versao + 1)}`}
+      sub={`Salva a revisão, a medição volta à Planilha e carta para o registro do envio da ${rotuloVersao(vigente.versao + 1).toLowerCase()}`}
       pe={<>
         <Botao onClick={aoVoltar} disabled={ocupado}>Voltar ao boletim</Botao>
         <Botao tom="cheio" type="submit" ocupado={ocupado}>{ocupado ? "Registrando…" : "Registrar revisão"}</Botao>
@@ -277,6 +337,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
   }, [m.id, numero, relido, comSiga]);
   // #644: as respostas do orgao lidas da conversa do e-mail enviado; relidas quando uma leitura registra resposta nova
   const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
+  const [usando, setUsando] = useState<PlanilhaDaResposta | null>(null);       // #954: "Usar como versão"
+  const [relidas, setRelidas] = useState(0);
   useEffect(() => {
     let vivo = true;
     const ler = () => api<RespostaOrgao[]>(`/api/medicoes/${m.id}/respostas-orgao`)
@@ -286,7 +348,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
     ler();
     window.addEventListener(EVENTO_RESPOSTAS_LIDAS, reler);
     return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler); };
-  }, [m.id]);
+  }, [m.id, relidas]);
 
   const [caixa, setCaixa] = useState<"boletim" | "revisao">("boletim");
   // "Registrar boletim novo" no passo feito. #boletim com o boletim ja' recebido abre ja' com ele (o foco vai junto)
@@ -346,7 +408,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
         {esperando && <EsperaLeitura texto="Responsável: órgão" />}
         <Pares itens={fatos} />
         {processo}
-        <Respostas respostas={respostas} siga={siga} />
+        <Respostas respostas={respostas} siga={siga} medicaoId={m.id} />
       </>
     );
   }
@@ -365,7 +427,9 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
           aoRevisao={esperando && planilha && vigente ? () => setCaixa("revisao") : undefined}
           aoConcluir={aoMudar} />
       ) : null}
-      <Respostas respostas={respostas} siga={siga} />
+      <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoUsar={setUsando} />
+      {usando && <JanelaUsarVersao medicaoId={m.id} planilha={usando} aoFechar={() => setUsando(null)}
+        aoUsada={() => { setUsando(null); setRelidas(n => n + 1); aoMudar(); }} />}
       <Rodape lado={<Nota>Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.</Nota>}>
         <BotaoLink onClick={() => setAncoras(true)}>Preparar PDF para assinatura</BotaoLink>
       </Rodape>

@@ -8,11 +8,14 @@ enviada, e a revisao so' acrescenta a versao. So' total e periodo (D3): a planil
 Modulo proprio, ao lado de `medicoes.py`: o boletim, a assinatura e a lista em andamento (issues irmas) mexem la'.
 """
 import datetime
+import logging
 import re
 from urllib.parse import urlsplit
 
 from app import arquivos, auditoria, contratos, db, espelho, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
+
+log = logging.getLogger("app.medicao_planilhas")
 
 # o reajuste nao entra pela planilha/carta: nasce pelo campo "Reajuste" do formulario da execucao, em prevista,
 # com data-base e ciclo (decisao do dono na #276, 08/11/2026)
@@ -419,13 +422,140 @@ def revisar(conn, usuario_id: int, medicao_id: int, dados: dict, anexos: dict) -
     return {"medicao_id": medicao_id, "versao": versao, "estado": m["estado"], "avisos": avisos_, **saldo}
 
 
+FATO_RECEBIDA, FATO_ENVIADA, FATO_ANEXADA = "recebida", "enviada", "anexada"
+
+
+def _fato(r) -> tuple[str, str]:
+    """(fato, quando) de uma versao (#954, P31): o que o sistema sabe dela, sem dizer de quem e' a revisao. Recebida na
+    resposta do e-mail (o instante da resposta), enviada pelo sistema (o 1o envio dela) ou anexada a' mao (o registro;
+    o envio por fora tambem e' anexada a' mao). Instantes em ISO com o fuso."""
+    if r["recebida_em"]:
+        return FATO_RECEBIDA, r["recebida_em"]
+    if r["enviada_em"]:
+        return FATO_ENVIADA, tempo.iso_utc(r["enviada_em"])
+    return FATO_ANEXADA, tempo.iso_utc(r["criado_em"])
+
+
 def versoes(conn, medicao_id: int) -> list[dict]:
-    """Todas as versoes da planilha/carta, da 1a a vigente (a tela mostra todas, spec §2.1 Revisoes)."""
-    return [dict(r) for r in conn.execute(
-        "SELECT p.id, p.versao, p.periodo_inicio, p.periodo_fim, p.valor_pedido_centavos, "
-        "p.acumulado_anterior_centavos, p.sha256, p.sha256_planilha, p.origem, p.motivo, p.criado_em, "
-        "u.nome AS usuario FROM medicao_planilhas p LEFT JOIN usuarios u ON u.id=p.usuario_id "
-        "WHERE p.medicao_id=? ORDER BY p.versao", (medicao_id,))]
+    """Todas as versoes da planilha/carta, da 1a a vigente (a tela mostra todas, spec §2.1 Revisoes), cada uma com o
+    fato que o sistema sabe dela (`fato`, `fato_em`, #954)."""
+    saida = []
+    for r in conn.execute(
+            "SELECT p.id, p.versao, p.periodo_inicio, p.periodo_fim, p.valor_pedido_centavos, "
+            "p.acumulado_anterior_centavos, p.sha256, p.sha256_planilha, p.origem, p.motivo, p.criado_em, "
+            "u.nome AS usuario, (SELECT r.recebida_em FROM medicao_resposta_planilhas rp "
+            "JOIN medicao_respostas_orgao r ON r.id=rp.resposta_id WHERE rp.planilha_id=p.id) AS recebida_em, "
+            "(SELECT MIN(v.enviado_em) FROM medicao_planilha_envios e JOIN envios v ON v.id=e.envio_id "
+            "WHERE e.planilha_id=p.id AND v.enviado_em IS NOT NULL) AS enviada_em "
+            "FROM medicao_planilhas p LEFT JOIN usuarios u ON u.id=p.usuario_id "
+            "WHERE p.medicao_id=? ORDER BY p.versao", (medicao_id,)):
+        d = dict(r)
+        d["fato"], d["fato_em"] = _fato(r)
+        del d["recebida_em"], d["enviada_em"]
+        saida.append(d)
+    return saida
+
+
+def versao_recebida(conn, medicao_id: int) -> int:
+    """A maior versao recebida na resposta do orgao (#954); 0 sem nenhuma. O orgao ja' a tem: ela nao se envia de
+    volta (conta como enviada em `planilha_envio._ultima_enviada`)."""
+    return conn.execute("SELECT MAX(p.versao) FROM medicao_resposta_planilhas rp JOIN medicao_planilhas p "
+                        "ON p.id=rp.planilha_id WHERE rp.medicao_id=?", (medicao_id,)).fetchone()[0] or 0
+
+
+ESTADO_DA_RECEBIDA = "planilha_enviada"
+
+
+def recusa_da_recebida(conn, medicao_id: int, anexo: dict) -> str | None:
+    """Por que a planilha recebida na resposta do orgao nao vira versao (None: vira). So' depois do envio e antes do
+    boletim (como a revisao enviada), uma vez so', e nunca a mesma planilha de uma versao ja' registrada (o orgao que
+    devolve o arquivo que recebeu nao cria versao)."""
+    if anexo["planilha_id"] is not None:
+        v = conn.execute("SELECT versao FROM medicao_planilhas WHERE id=?", (anexo["planilha_id"],)).fetchone()
+        return f"Esta planilha já é a versão {v['versao']}"
+    if anexo["arquivo"] is None:
+        return "A planilha não foi baixada do e-mail"
+    m = conn.execute("SELECT id, numero, tipo, estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    if m["estado"] != ESTADO_DA_RECEBIDA:
+        return (f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: a planilha só vira versão "
+                "depois do envio e antes do boletim do órgão")
+    # a revisao registrada e ainda nao enviada vai ao orgao antes: a recebida por cima dela contaria como enviada e
+    # a revisao nunca sairia (segunda revisao da #954). O envio em andamento (reserva) tambem segura
+    from app import planilha_envio
+    vigente = conn.execute("SELECT MAX(versao) FROM medicao_planilhas WHERE medicao_id=?", (medicao_id,)).fetchone()[0]
+    if vigente and vigente > planilha_envio._ultima_enviada(conn, dict(m)):
+        return (f"A versão {vigente} da planilha/carta ainda não foi enviada: a planilha da resposta só vira versão "
+                "depois do envio dela")
+    if planilha_envio._reserva(conn, medicao_id) is not None:
+        return "Há um envio da planilha/carta em andamento: a planilha da resposta só vira versão depois dele"
+    igual = conn.execute("SELECT versao FROM medicao_planilhas WHERE medicao_id=? AND sha256_planilha=? "
+                         "ORDER BY versao LIMIT 1", (medicao_id, anexo["sha256"])).fetchone()
+    if igual:
+        return f"É a mesma planilha da versão {igual['versao']}"
+    return None
+
+
+def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
+                  valor_centavos: int | None = None) -> dict:
+    """A planilha .xlsx da resposta do orgao vira a proxima versao (#954, decisao do dono em 06/12/2026). Sozinha
+    (`usuario_id` None, origem 'detectado') quando o leitor achou o total da medicao no arquivo: o total lido e' o da
+    versao. Pela tela ("Usar como versao", origem 'aceito') quando nao achou: o total e' o que a pessoa conferiu
+    (`valor_centavos`). Periodo e acumulado sao os da versao anterior; a versao nao tem oficio (o orgao mandou so' a
+    planilha). ValueError com o motivo da recusa (`recusa_da_recebida`)."""
+    with db.mutacao(conn):
+        a = conn.execute("SELECT rp.*, r.recebida_em FROM medicao_resposta_planilhas rp JOIN medicao_respostas_orgao r "
+                         "ON r.id=rp.resposta_id WHERE rp.id=? AND rp.medicao_id=?", (anexo_id, medicao_id)).fetchone()
+        if a is None:
+            raise LookupError("Planilha da resposta não encontrada nesta medição")
+        a = dict(a)
+        if recusa := recusa_da_recebida(conn, medicao_id, a):
+            raise ValueError(recusa)
+        valor = valor_centavos if valor_centavos is not None else a["valor_lido_centavos"]
+        if valor is None:
+            raise ValueError("Informe o total da medição nesta planilha")
+        if valor < 0:
+            raise ValueError("O total da medição não pode ser negativo")
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        anterior = conn.execute("SELECT versao, periodo_inicio, periodo_fim FROM medicao_planilhas WHERE medicao_id=? "
+                                "ORDER BY versao DESC LIMIT 1", (medicao_id,)).fetchone()
+        versao = anterior["versao"] + 1
+        dia = tempo.para_local(datetime.datetime.fromisoformat(a["recebida_em"].replace("Z", "+00:00"))).date()
+        motivo = f"Recebida na resposta do órgão de {dia.strftime('%d/%m/%Y')} ({a['nome']})"[:1000]
+        dados = {"periodo_inicio": anterior["periodo_inicio"], "periodo_fim": anterior["periodo_fim"],
+                 "valor_centavos": valor}
+        acumulado = acumulado_anterior(conn, m["contrato_id"], m["tipo"], m["numero"])
+        cur = conn.execute(
+            "INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
+            "acumulado_anterior_centavos, arquivo, sha256, arquivo_planilha, sha256_planilha, origem, usuario_id, "
+            "motivo) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?)",
+            (medicao_id, versao, dados["periodo_inicio"], dados["periodo_fim"], valor, acumulado, a["arquivo"],
+             a["sha256"], "detectado" if usuario_id is None else "aceito", usuario_id, motivo))
+        pid = cur.lastrowid
+        db.exigir_uma_linha(conn.execute(
+            "UPDATE medicao_resposta_planilhas SET planilha_id=? WHERE id=? AND planilha_id IS NULL", (pid, anexo_id)),
+            "A planilha da resposta virou versão concorrentemente; atualize a tela")
+        anexos = {"sha256": None, "sha256_planilha": a["sha256"]}
+        auditoria.registrar(conn, usuario_id, "medicao.planilha", "medicao", medicao_id, None,
+                            {"motivo": motivo, **_evento(dados, versao, pid, acumulado, anexos, []),
+                             "recebida": {"resposta_id": a["resposta_id"], "anexo_id": anexo_id, "nome": a["nome"],
+                                          "valor_lido_centavos": a["valor_lido_centavos"]}})
+    return {"medicao_id": medicao_id, "versao": versao, "planilha_id": pid}
+
+
+def ler_grupos_da_recebida(conn, usuario_id: int | None, r: dict) -> dict | None:
+    """A leitura por grupo da versao recebida (`usar_recebida` -> `r`), como a da revisao registrada pela tela
+    (`api_medicoes._ler_grupos`): sem ela, a medicao sairia do medido por grupo (o filtro vigente so' ve a leitura
+    da versao vigente). Depois do registro, fora da transacao dele. Nunca derruba quem chama: o erro fica no log
+    (a carga `medicoes planilhas` le de novo a versao sem leitura)."""
+    from app import medicao_grupos
+    try:
+        rel = conn.execute("SELECT arquivo_planilha FROM medicao_planilhas WHERE id=?",
+                           (r["planilha_id"],)).fetchone()[0]
+        dados = arquivos.caminho_seguro(rel).read_bytes()
+        return medicao_grupos.ler_versao(conn, usuario_id, r["medicao_id"], r["versao"], dados)
+    except Exception:
+        log.exception("leitura por grupo da versao recebida %s da medicao %s", r["versao"], r["medicao_id"])
+        return None
 
 
 def anexo(conn, medicao_id: int, planilha_id: int, peca: str) -> dict | None:
@@ -514,6 +644,9 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
     if m["estado"] not in ESTADOS_ENVIO:
         raise ValueError(f"{nome_medicao(m['numero'], m['tipo'])} está {rotulo_estado(m['estado'])}: "
                          "a planilha/carta só se envia antes do boletim do órgão")
+    if m["estado"] == "planilha_enviada" and vigente["versao"] == versao_recebida(conn, medicao_id):
+        raise ValueError(f"A versão {vigente['versao']} da planilha/carta veio do órgão na resposta do e-mail: "
+                         "para enviar de novo, registre uma revisão")
     if m["estado"] == "planilha_enviada" and vigente["versao"] <= max(_versao_enviada(conn, medicao_id), 1):
         raise ValueError(f"A versão {vigente['versao']} da planilha/carta já foi enviada: para enviar de novo, "
                          "registre uma revisão")
@@ -919,6 +1052,10 @@ def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, an
     return {**r, "estado": "planilha_enviada"}
 
 
+def dia_local(criado_em: str) -> str:
+    return tempo.para_local(datetime.datetime.fromisoformat(criado_em)).date().isoformat()
+
+
 def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:
     """Linha do tempo (#568): um evento por versao da planilha/carta gerada (a 1a e as revisoes), na hora do registro."""
     for i in range(0, len(medicao_ids), LOTE_AUDITORIA):
@@ -933,6 +1070,11 @@ def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) ->
             if not isinstance(versao, int):
                 versao = 1
             texto = "Planilha/carta gerada" if versao == 1 else f"Versão {versao} da planilha/carta gerada"
+            if isinstance(d.get("recebida"), dict):     # #954: a planilha da resposta do orgao, sem "pelo sistema"
+                texto = f"Versão {versao} da planilha/carta recebida na resposta do órgão"
+                out[int(r["entidade_id"])].append({"data": dia_local(r["criado_em"]), "texto": texto + (
+                    f" (usada como versão por {r['nome']})" if r["nome"] else "")})
+                continue
             if d.get("motivo"):
                 texto += f" (motivo: {d['motivo']})"
             # so' o dia (de Cuiaba), como os outros marcos do envio: com hora, o "enviada por fora" do mesmo dia
