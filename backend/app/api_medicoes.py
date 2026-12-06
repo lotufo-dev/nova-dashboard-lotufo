@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app import (arquivos, assinados_envio, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, medicao_grupos, medicao_planilhas,
-                 medicoes, permissoes,
+                 medicoes, pdfs, permissoes,
                  planilha_envio, reajuste, siga, tempo)
 from app.api_auth import conexao
 from app.dinheiro import parse_brl, parse_brl_com_sinal
@@ -408,6 +408,8 @@ def desmarcar_final(medicao_id: ID, dados: DesmarcarFinalIn, usuario: dict = Dep
 # mesmo teto da planilha editavel do protocolo (api_protocolos.TETO_PLANILHA; importar daria ciclo: ele importa
 # este modulo)
 TETO_PLANILHA = 25 * 1024 * 1024
+# os documentos complementares da abertura (#952), somados: o pacote vai no e-mail ao protocolo
+TETO_DOCUMENTOS_NA_ABERTURA = pdfs.TETO_BYTES_PACOTE
 
 
 def _pdf_validado(arquivo: UploadFile, teto_bytes: int = arquivos.TETO_BYTES) -> bytes:
@@ -425,6 +427,15 @@ def _anexos_validados(oficio: UploadFile, planilha: UploadFile) -> list[tuple[by
     else:
         da_planilha = (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx")
     return [(_pdf_validado(oficio), "pdf"), da_planilha]
+
+
+def peca_validada(arquivo: UploadFile) -> tuple[str, bytes, str]:
+    """Um documento complementar (peca do orgao): (nome, bytes, ext). A planilha .xlsx vai ao teto da planilha; o
+    resto e' PDF, ao teto do pacote. A mesma guarda no anexo da pagina da medicao e no da Nova medicao (#952)."""
+    nome = (arquivo.filename or "peca")[-200:]
+    if nome.lower().endswith(".xlsx"):
+        return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
+    return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
 
 
 def _gravar_e_registrar(conn: sqlite3.Connection, validados: list[tuple[bytes, str]], registrar):
@@ -597,6 +608,8 @@ def registrar_planilha(contrato_id: ID,
                        meio: str | None = Form(None, max_length=medicao_planilhas.TETO_MEIO),
                        numero_protocolo: str | None = Form(None, max_length=500),
                        eml: UploadFile | None = File(None),
+                       documentos: list[UploadFile] = File([]),
+                       documentos_tipos: list[str] = Form([]),
                        usuario: dict = Depends(exigir("editar_cadastros")),
                        conn: sqlite3.Connection = Depends(conexao)):
     """"Nova planilha/carta" na obra: a medicao entra em `planilha_gerada` com a versao 1; os avisos de periodo
@@ -604,7 +617,8 @@ def registrar_planilha(contrato_id: ID,
     de mesmo nº e competencia, em `prevista` (`medicao_planilhas._conferir_reajuste`).
     #925 (Nova medicao): com `enviada="sim"`, o envio por fora (data, meio, nº do protocolo ou link do SIGA, .eml)
     grava na MESMA transacao (`medicao_planilhas.registrar_com_envio`): tudo ou nada, porque o pedido congela no
-    envio."""
+    envio. #952: `documentos` (os arquivos) e `documentos_tipos` (o tipo de cada um, na mesma ordem) sao os documentos
+    complementares anexados na abertura; entram na mesma transacao."""
     from app import notas_envio
     _contrato_existe(conn, contrato_id)
     envio = None
@@ -624,12 +638,29 @@ def registrar_planilha(contrato_id: ID,
                                        else None),
                  "reajuste_data_base": reajuste_data_base}
         medicao_planilhas.conferir_registro(conn, contrato_id, dados)   # recusa antes de gravar os anexos
+        documentos = [d for d in documentos if d.filename]
+        if len(documentos) != len(documentos_tipos):
+            raise ValueError("Cada documento complementar precisa do tipo")
+        planilha_envio.conferir_documentos_da_abertura(conn, contrato_id, tipo, documentos_tipos)
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     validados = _anexos_validados(oficio, planilha)
+    complementares, soma = [], 0
+    for t, d in zip(documentos_tipos, documentos, strict=True):
+        nome, conteudo, ext = peca_validada(d)
+        soma += len(conteudo)
+        if soma > TETO_DOCUMENTOS_NA_ABERTURA:   # a soma, arquivo a arquivo: a requisicao nao segura 20 arquivos de 40 MB
+            raise HTTPException(413, f"Os documentos complementares passam de {TETO_DOCUMENTOS_NA_ABERTURA // (1024 * 1024)} MB "
+                                     "juntos: anexe o restante depois, na página da medição")
+        complementares.append((t, nome, conteudo, ext))
     try:
+        gravados = []
+        for t, nome, conteudo, ext in complementares:    # depois de validar todos: a recusa nao deixa arquivo
+            rel, sha = arquivos.gravar_bytes("planilhas", conteudo, ext)
+            gravados.append({"tipo": t, "nome": nome, "arquivo": rel, "sha256": sha, "tamanho": len(conteudo),
+                             "ext": ext})
         r = _gravar_e_registrar(conn, validados, lambda anexos: medicao_planilhas.registrar_com_envio(
-            conn, usuario["id"], contrato_id, dados, anexos, envio, arquivo_eml))
+            conn, usuario["id"], contrato_id, dados, anexos, envio, arquivo_eml, gravados))
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return _ler_grupos(conn, usuario["id"], r, validados)

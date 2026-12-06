@@ -35,7 +35,8 @@ const texto = (el: Element | null | undefined) => (el?.textContent ?? "").replac
 const pdf = (nome: string) => new File(["%PDF-1.4"], nome, { type: "application/pdf" });
 
 async function abrir(p: { perfil?: string; busca?: Record<string, string> } = {}) {
-  const r = render(<MedicaoNova contratoId={7} usuario={{ ...usuario, perfil: p.perfil ?? "admin" } as Usuario} origem={null} busca={p.busca} />);
+  // sem busca, a porta Protocolar (#952): os testes do formulario partem dela
+  const r = render(<MedicaoNova contratoId={7} usuario={{ ...usuario, perfil: p.perfil ?? "admin" } as Usuario} origem={null} busca={p.busca ?? { porta: "protocolar" }} />);
   return r;
 }
 /** Espera a sugestao chegar (o nº preenchido) e a conferencia do servidor (o saldo da 13ª). */
@@ -48,7 +49,12 @@ function preencher(valor = "1.300.000,00") {
   fireEvent.change(document.getElementById("nm-oficio")!, { target: { files: [pdf("oficio.pdf")] } });
   fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [pdf("planilha.pdf")] } });
 }
-const registrar = async () => { await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); }); };
+/** O Registrar e, se a janela de confirmacao abriu (o formulario passou), o Confirmar. */
+const registrar = async () => {
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+  const confirmar = screen.queryByRole("button", { name: "Confirmar" });
+  if (confirmar) await act(async () => { fireEvent.click(confirmar); });
+};
 const enviado = () => apiForm.mock.calls[0][1] as FormData;
 
 describe("Nova medição no kit (#925)", () => {
@@ -83,20 +89,23 @@ describe("Nova medição no kit (#925)", () => {
     expect(document.title).toBe("045/2025 · Escola Alfa · Nova medição · grupolotufo");
   });
 
-  it("a resposta do envio é obrigatória; com “Não enviada”, grava a planilha e abre a medição", async () => {
+  it("Protocolar: a janela de confirmação diz o que vai; Voltar não grava; Confirmar grava a planilha e abre a medição", async () => {
     responder();
     await abrir();
     await formularioPronto();
-    const nao = screen.getByRole("radio", { name: /Não enviada/ }) as HTMLInputElement;
-    const sim = screen.getByRole("radio", { name: /Sim, enviada fora do sistema/ }) as HTMLInputElement;
-    expect([nao.checked, sim.checked]).toEqual([false, false]);
-    expect(texto(nao.closest("label"))).toBe("Não enviadaCriada em Planilha e carta; o envio é registrado na página da medição.");
-    expect(texto(sim.closest("label"))).toBe("Sim, enviada fora do sistemaCriada em Análise do órgão; responsável: órgão.");
+    expect(screen.getByRole("heading", { name: "Protocolar medição" })).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Envio feito por fora" })).toBeNull();
     preencher();
-    await registrar();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    const janela = screen.getByRole("dialog");
+    expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Registrar a 13ª medição?");
+    expect([...janela.querySelectorAll("dt")].map(texto)).toEqual(["Valor solicitado", "Carta de Ofício assinada (PDF)", "Planilha (.xlsx ou PDF)"]);
+    expect([...janela.querySelectorAll("dd")].map(texto)).toEqual(["R$ 1.300.000,00", "oficio.pdf", "planilha.pdf"]);
+    expect(within(janela).queryByRole("heading", { name: "Falta" })).toBeNull();
+    fireEvent.click(within(janela).getByRole("button", { name: "Voltar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(apiForm).not.toHaveBeenCalled();
-    expect(screen.getByText("Informe se a planilha já foi enviada ao órgão.")).toBeTruthy();
-    fireEvent.click(nao);
     await registrar();
     expect(apiForm).toHaveBeenCalledTimes(1);
     expect(apiForm.mock.calls[0][0]).toBe("/api/contratos/7/planilhas");
@@ -108,11 +117,10 @@ describe("Nova medição no kit (#925)", () => {
     expect(window.location.pathname).toBe("/obras/7/medicoes/99");
   });
 
-  it("os arquivos são obrigatórios e, escolhidos, aparecem com Alterar e Remover", async () => {
+  it("os arquivos são obrigatórios e, escolhidos, aparecem com Trocar e Remover", async () => {
     responder();
     await abrir();
     await formularioPronto();
-    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     expect(screen.getByText("Informe o valor solicitado.")).toBeTruthy();
     expect(screen.getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
@@ -121,17 +129,20 @@ describe("Nova medição no kit (#925)", () => {
     fireEvent.change(document.getElementById("nm-oficio")!, { target: { files: [pdf("oficio.pdf")] } });
     expect(screen.getByText("oficio.pdf")).toBeTruthy();
     expect(screen.queryByText("Anexe a carta de ofício assinada.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Trocar: Carta de Ofício assinada (PDF)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Anexar: Planilha (.xlsx ou PDF)" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remover: Carta de Ofício assinada (PDF)" }));
     expect(screen.queryByText("oficio.pdf")).toBeNull();
     expect(screen.getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
   });
 
-  it("“Sim”: data obrigatória e não futura, meio com “Qual?”, o link do SIGA escolhe o meio, e a linha do efeito", async () => {
+  it("envio externo: data obrigatória e não futura, meio com “Qual?”, o link do SIGA escolhe o meio, e a linha do efeito", async () => {
     responder();
-    await abrir();
+    await abrir({ busca: { porta: "externo" } });
     await formularioPronto();
+    expect(screen.getByRole("heading", { name: "Registrar envio externo" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Envio feito por fora" })).toBeTruthy();
     preencher();
-    fireEvent.click(screen.getByRole("radio", { name: /Sim, enviada fora do sistema/ }));
     const data = screen.getByLabelText("Data do envio") as HTMLInputElement;
     expect(data.value).toBe("");
     await registrar();
@@ -160,16 +171,19 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("Informe o meio utilizado.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Qual?"), { target: { value: "Malote" } });
     expect(texto(document.querySelector(".nm-efeito"))).toContain("por outro meio (“Malote”)");
-    await registrar();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    const janela = screen.getByRole("dialog");
+    expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Registrar a 13ª medição e o envio externo?");
+    expect(texto(janela)).toContain("Enviada em 01/12/2026, por outro meio (“Malote”).");
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" })); });
     const fd = enviado();
     expect([fd.get("enviada"), fd.get("enviado_em"), fd.get("meio"), fd.get("numero_protocolo")]).toEqual(["sim", "2026-12-01", "Malote", "https://siga.exemplo.gov.br/processo/123"]);
   });
 
   it("meio E-mail: o .eml é opcional, preenche a data vazia pelo cabeçalho Date e pode ser removido", async () => {
     responder();
-    await abrir();
+    await abrir({ busca: { porta: "externo" } });
     await formularioPronto();
-    fireEvent.click(screen.getByRole("radio", { name: /Sim, enviada fora do sistema/ }));
     fireEvent.change(screen.getByLabelText("Meio"), { target: { value: "E-mail" } });
     const eml = new File(["From: obra@exemplo.com.br\r\nDate: Tue, 01 Dec 2026 10:15:00 -0400\r\nSubject: Medição\r\n\r\nSegue."], "envio.eml", { type: "message/rfc822" });
     await act(async () => { fireEvent.change(document.getElementById("nm-eml")!, { target: { files: [eml] } }); });
@@ -180,11 +194,12 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByText("Nenhum arquivo escolhido")).toBeTruthy();
   });
 
-  it("obra cujo fluxo não tem o envio pela tela (MT-PAR): sem o cartão “Já enviada ao órgão?”, e o registro não o pede", async () => {
+  it("obra cujo fluxo não tem o envio pela tela (MT-PAR): a porta Registrar planilha e carta, e o registro não manda o envio", async () => {
     responder({ cab: { ...CAB, passos_medicao: [2, 3, 4, 5] } });
-    await abrir();
+    await abrir({ busca: { porta: "registrar" } });
     await formularioPronto();
-    expect(screen.queryByRole("heading", { name: "Já enviada ao órgão?" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Registrar planilha e carta" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Envio feito por fora" })).toBeNull();
     preencher();
     await registrar();
     expect(apiForm).toHaveBeenCalledTimes(1);
@@ -196,7 +211,6 @@ describe("Nova medição no kit (#925)", () => {
     await abrir();
     await formularioPronto();
     preencher("12.846,50");
-    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     const msg = "O valor solicitado é inferior a 10% do solicitado na 12ª medição (R$ 1.284.650,40). Confira os centavos: os dígitos entram pela direita, e R$ 12.846,50 é o valor que será enviado ao órgão.";
     expect(texto(document.getElementById("nm-valor-m"))).toBe(msg);
     await registrar();
@@ -216,7 +230,6 @@ describe("Nova medição no kit (#925)", () => {
     const ultima = saldo.querySelector(".k-total__linha--resultado")!;
     expect(ultima.className).toContain("k-total__linha--negativo");
     expect(texto(ultima)).toBe("Saldo após esta medição−R$ 100.000,00ultrapassa o saldo em R$ 100.000,00");
-    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     expect(apiForm).toHaveBeenCalledTimes(1);
   });
@@ -227,7 +240,6 @@ describe("Nova medição no kit (#925)", () => {
     await abrir();
     await formularioPronto();
     preencher();
-    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     const alerta = await screen.findByRole("alert");
     expect(texto(alerta)).toBe("O servidor recusou o registroA 13ª medição já existe nesta obra. Os dados preenchidos e os arquivos foram mantidos.");
@@ -249,7 +261,6 @@ describe("Nova medição no kit (#925)", () => {
       "O reajuste registrado em conjunto, de R$ 23.456,78, fica fora desta conta: ele não abate o saldo da execução.");
     expect(texto(screen.getByRole("region", { name: "Contrato" }))).toContain("Data-base03/2025");
     preencher();
-    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     expect([enviado().get("reajuste_valor"), enviado().get("reajuste_data_base")]).toEqual(["23.456,78", "2025-03"]);
   });
@@ -266,7 +277,6 @@ describe("Nova medição no kit (#925)", () => {
     await waitFor(() => expect(texto(screen.getByRole("heading", { level: 1 }))).toMatch(/^13ª medição de Projeto e reajuste ?· nova/));
     expect(texto(document.querySelector(".nm-efeito"))).toBe("Registra também a 13ª medição de reajuste, de R$ 321,47.");
     preencher();
-    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     expect([enviado().get("tipo"), enviado().get("reajuste_valor"), enviado().get("reajuste_data_base")]).toEqual(["projeto", "321,47", "2025-02"]);
   });
@@ -279,7 +289,6 @@ describe("Nova medição no kit (#925)", () => {
     fireEvent.change(await screen.findByLabelText("Reajuste"), { target: { value: "321,47" } });
     fireEvent.change(screen.getByLabelText("Data-base"), { target: { value: "02/202" } });
     preencher();
-    fireEvent.click(screen.getByRole("radio", { name: /Não enviada/ }));
     await registrar();
     expect(apiForm).not.toHaveBeenCalled();
     expect(screen.getByText("Data-base no formato MM/AAAA, ex.: 04/2025")).toBeTruthy();
@@ -543,7 +552,7 @@ describe("Leitura da planilha: trocar ou tirar o arquivo (#952, segunda revisão
     anexar(xlsx("v1.xlsx"));
     await waitFor(() => expect(valor()).toBe("100.000,00"));
     resposta = lido(null);
-    fireEvent.click(screen.getByRole("button", { name: "Alterar: Planilha (.xlsx ou PDF)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Trocar: Planilha (.xlsx ou PDF)" }));
     fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
     await waitFor(() => expect(valor()).toBe(""));
     expect(screen.getByText("Planilha não lida: falta outra aba para conferir.")).toBeTruthy();
@@ -585,5 +594,199 @@ describe("Leitura da planilha que falha (#952)", () => {
     fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [xlsx("v2.xlsx")] } });
     await waitFor(() => expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe(""));
     expect(screen.getByText("Planilha não lida: a leitura falhou no servidor.")).toBeTruthy();
+  });
+});
+
+// #952 (decisoes do dono em 05/12/2026): a escolha da porta, os documentos complementares na abertura, o arrasto e o
+// espelho direto
+describe("Nova medição: portas e documentos na abertura (#952)", () => {
+  const DOCS = [
+    { tipo: "cronograma", rotulo: "Cronograma físico-financeiro", exigida: false, no_oficio: false },
+    { tipo: "fotos", rotulo: "Registro fotográfico", exigida: true, no_oficio: false },
+    { tipo: "memoria", rotulo: "Memória de cálculo", exigida: true, no_oficio: true },
+  ];
+  const usuarioAdmin = { ...usuario, perfil: "admin" } as Usuario;
+  const comArquivos = (types: string[] = ["Files"], files: File[] = []) => ({ dataTransfer: { types, files, dropEffect: "" } });
+  beforeEach(() => { window.history.replaceState(null, "", "/obras/7/medicoes/nova"); apiForm.mockResolvedValue({ medicao_id: 99, versao: 1, estado: "planilha", avisos: [] }); });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("obra com o passo Planilha e carta: as três portas; a escolhida vai no endereço e “Trocar” volta, sem perder o preenchido", async () => {
+    responder();
+    const { rerender } = render(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{}} />);
+    const escolha = await screen.findByRole("region", { name: "Como esta medição começa?" });
+    expect(within(escolha).getAllByRole("button").map(b => texto(b.querySelector(".nm-porta__titulo")))).toEqual(
+      ["Protocolar medição", "Registrar envio externo", "Emitir espelho direto"]);
+    expect(texto(screen.getByRole("heading", { level: 1 }))).toBe("Nova medição");
+    fireEvent.click(within(escolha).getByRole("button", { name: /Protocolar medição/ }));
+    expect(window.location.search).toBe("?porta=protocolar");
+
+    rerender(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "protocolar" }} />);
+    await formularioPronto();
+    expect(screen.queryByRole("region", { name: "Como esta medição começa?" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.300.000,00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Trocar" }));
+    expect(window.location.search).toBe("");
+
+    rerender(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{}} />);
+    expect(screen.getByRole("region", { name: "Como esta medição começa?" })).toBeTruthy();
+    expect(texto(screen.getByRole("heading", { level: 1 }))).toBe("Nova medição");
+    rerender(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "externo" }} />);
+    expect(screen.getByRole("heading", { name: "Registrar envio externo" })).toBeTruthy();
+    expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,00");
+    expect(screen.getByRole("heading", { name: "Envio feito por fora" })).toBeTruthy();
+  });
+
+  it("obra sem o passo (MT-PAR): Registrar planilha e carta e o espelho direto; a porta que a obra não tem abre a escolha", async () => {
+    responder({ cab: { ...CAB, passos_medicao: [2, 3, 4, 5] } });
+    render(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "externo" }} />);
+    const escolha = await screen.findByRole("region", { name: "Como esta medição começa?" });
+    expect(within(escolha).getAllByRole("button").map(b => texto(b.querySelector(".nm-porta__titulo")))).toEqual(
+      ["Registrar planilha e carta", "Emitir espelho direto"]);
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+
+  it("documentos complementares: o exigido e o que vai no ofício, por último e sem campo; sobem na mesma gravação e a janela diz o que falta", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS } });
+    await abrir();
+    await formularioPronto();
+    const tabela = screen.getByRole("table", { name: "Documentos complementares" });
+    const linhas = within(tabela).getAllByRole("row");
+    expect(linhas.map(l => texto(l.querySelector("th")))).toEqual(["Cronograma físico-financeiro", "Registro fotográfico Exigida", "Memória de cálculo Vai no ofício"]);
+    expect(within(linhas[2]).queryByRole("button")).toBeNull();
+    fireEvent.change(document.getElementById("nm-doc-cronograma")!, { target: { files: [pdf("cronograma.pdf")] } });
+    expect(within(linhas[0]).getByText("cronograma.pdf")).toBeTruthy();
+    preencher();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    const janela = screen.getByRole("dialog");
+    expect([...janela.querySelectorAll("dt")].map(texto)).toContain("Cronograma físico-financeiro");
+    expect(within(janela).getByRole("heading", { name: "Falta" })).toBeTruthy();
+    expect([...janela.querySelectorAll(".nm-confirma__falta li")].map(texto)).toEqual(["Registro fotográficoExigida"]);
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" })); });
+    const fd = enviado();
+    expect(fd.getAll("documentos_tipos")).toEqual(["cronograma"]);
+    expect((fd.getAll("documentos") as File[]).map(f => f.name)).toEqual(["cronograma.pdf"]);
+  });
+
+  it("a porta Registrar planilha e carta não mostra documentos complementares", async () => {
+    responder({ cab: { ...CAB, passos_medicao: [2, 3, 4, 5] }, sug: { ...SUG, documentos: DOCS } });
+    await abrir({ busca: { porta: "registrar" } });
+    await formularioPronto();
+    expect(screen.queryByRole("table", { name: "Documentos complementares" })).toBeNull();
+  });
+
+  it("arrastar o arquivo do computador: a linha fica azul, a pílula diz onde entra, e soltar anexa; formato recusado e fora da linha não anexam", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS } });
+    await abrir();
+    await formularioPronto();
+    const linhaCarta = document.querySelector<HTMLElement>('[data-nm-alvo="oficio"]')!;
+    const linhaFotos = document.querySelector<HTMLElement>('[data-nm-alvo="fotos"]')!;
+    const linhaMemoria = document.querySelector<HTMLElement>("[data-nm-oficio]")!;
+
+    fireEvent.dragEnter(document.body, comArquivos());
+    fireEvent.dragOver(document.body, comArquivos());
+    expect(texto(document.querySelector(".nm-solta__pilula"))).toBe("Solte sobre um documento");
+    fireEvent.dragOver(linhaFotos, comArquivos());
+    expect(linhaFotos.dataset.estado).toBe("sobre");
+    expect(texto(document.querySelector(".nm-solta__pilula"))).toBe("Solte o arquivo para anexar emRegistro fotográfico");
+    fireEvent.dragOver(linhaMemoria, comArquivos());
+    expect(linhaFotos.dataset.estado).toBeUndefined();
+    expect(texto(document.querySelector(".nm-solta__pilula"))).toBe("Este documento vai no ofício");
+
+    fireEvent.dragOver(linhaFotos, comArquivos());
+    fireEvent.drop(linhaFotos, comArquivos(["Files"], [pdf("fotos.pdf")]));
+    expect(document.querySelector(".nm-solta")).toBeNull();
+    expect(within(linhaFotos).getByText("fotos.pdf")).toBeTruthy();
+    expect(screen.getByText("Anexado: fotos.pdf em Registro fotográfico.")).toBeTruthy();
+
+    const docx = new File(["x"], "carta.docx");
+    fireEvent.dragEnter(document.body, comArquivos());
+    fireEvent.drop(linhaCarta, comArquivos(["Files"], [docx]));
+    expect(within(linhaCarta).getByText("Formato não aceito: .docx. Use PDF.")).toBeTruthy();
+
+    // fora de uma linha: o navegador nao abre o arquivo e nada e' anexado
+    fireEvent.dragEnter(document.body, comArquivos());
+    const fora = fireEvent.drop(document.body, comArquivos(["Files"], [pdf("solto.pdf")]));
+    expect(fora).toBe(false);                                   // preventDefault: o navegador nao abre o arquivo
+    expect(screen.queryByText("solto.pdf")).toBeNull();
+
+    fireEvent.click(within(linhaFotos).getByRole("button", { name: "Remover: Registro fotográfico" }));
+    expect(within(linhaFotos).queryByText("fotos.pdf")).toBeNull();
+    expect(within(linhaFotos).getByRole("button", { name: "Anexar: Registro fotográfico" })).toBeTruthy();
+  });
+
+  it("emitir espelho direto: confere a prévia do servidor, gera com o motivo opcional e abre a medição criada", async () => {
+    const ENTRADAS = [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }, { chave: "reaj", rotulo: "Reajuste", natureza: "reajuste" }];
+    const PREVIA = { saidas: [{ chave: "nf", natureza: "execucao", rotulo: "Nota de execução", emissor: "lotufo", municipio: "Cuiabá", valor: 130000000,
+      mo: null, material: null, inss: null, iss: null, irrf: null, ibs: null, cbs: null, liquido: 130000000 }],
+      medicoes: [{ tipo: "execucao", valor_centavos: 130000000, existente: null }], avisos: [], periodo: "01/11/2026 a 30/11/2026" };
+    responder();
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, op?: { method?: string; body?: string }) => {
+      if (url.endsWith("/espelho") && !op?.method) return { regra: { situacao: "ativa", entradas: ENTRADAS }, espelhos: [] };
+      if (url.endsWith("/espelho/previa")) return PREVIA;
+      if (url.endsWith("/espelho") && op?.method === "POST") return { espelho_id: 5 };
+      if (url.endsWith("/api/espelhos/5")) return { medicoes: [{ id: 88, tipo: "execucao" }] };
+      return normal(url);
+    });
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    expect(screen.getByRole("heading", { name: "Emitir espelho direto" })).toBeTruthy();
+    expect(screen.queryByText("Anexe a carta de ofício assinada.")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1.300.000,00" } });
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Órgão pediu o espelho antes da planilha" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    const previa = api.mock.calls.find(([u]) => String(u).endsWith("/espelho/previa"))!;
+    expect(JSON.parse(previa[1].body)).toEqual({ numero: 13, competencia: "2026-11", entradas: { exec: "1.300.000,00" }, motivo: "Órgão pediu o espelho antes da planilha" });
+    const janela = screen.getByRole("dialog");
+    expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Espelho da 13ª medição");
+    expect(texto(janela)).toContain("Medição 13 de execução");
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
+    const gerado = api.mock.calls.find(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")!;
+    expect(JSON.parse(gerado[1].body).motivo).toBe("Órgão pediu o espelho antes da planilha");
+    await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes/88"));
+  });
+
+  it("espelho direto: a medição que já existe não se gera daqui; gravado o espelho, a falha da leitura seguinte abre a obra", async () => {
+    const ENTRADAS = [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }];
+    const previa = (existente: string | null) => ({ saidas: [], medicoes: [{ tipo: "execucao", valor_centavos: 100, existente }], avisos: [], periodo: "11/2026" });
+    let existente: string | null = "espelho_gerado";
+    responder();
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, op?: { method?: string }) => {
+      if (url.endsWith("/espelho") && !op?.method) return { regra: { situacao: "ativa", entradas: ENTRADAS }, espelhos: [] };
+      if (url.endsWith("/espelho/previa")) return previa(existente);
+      if (url.endsWith("/espelho") && op?.method === "POST") return { espelho_id: 6 };
+      if (url.endsWith("/api/espelhos/6")) throw new ApiErro(500, "Falha no servidor");
+      return normal(url);
+    });
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    fireEvent.change(screen.getByLabelText("Execução"), { target: { value: "1,00" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    let janela = screen.getByRole("dialog");
+    expect(texto(within(janela).getByRole("alert"))).toContain("A medição 13 de execução já existe.");
+    expect(within(janela).queryByRole("button", { name: "Gerar espelho e abrir a medição" })).toBeNull();
+    fireEvent.click(within(janela).getByRole("button", { name: "Voltar" }));
+
+    existente = "prevista";                                       // a prevista do cronograma e' a mesma medicao nova
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir espelho" })); });
+    janela = screen.getByRole("dialog");
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Gerar espelho e abrir a medição" })); });
+    await waitFor(() => expect(window.location.pathname).toBe("/obras/7/medicoes"));
+    expect(api.mock.calls.filter(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")).toHaveLength(1);
+  });
+
+  it("trocar de porta leva o preenchido, mas não os erros nem a recusa da outra porta", async () => {
+    responder();
+    apiForm.mockRejectedValue(new ApiErro(409, "A 13ª medição já existe nesta obra"));
+    const { rerender } = render(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "protocolar" }} />);
+    await formularioPronto();
+    preencher();
+    await registrar();
+    expect(await screen.findByText(/O servidor recusou o registro/)).toBeTruthy();
+    rerender(<MedicaoNova contratoId={7} usuario={usuarioAdmin} origem={null} busca={{ porta: "externo" }} />);
+    expect(screen.queryByText(/O servidor recusou o registro/)).toBeNull();
+    expect(screen.queryByText("Informe a data do envio.")).toBeNull();
+    expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,00");
   });
 });

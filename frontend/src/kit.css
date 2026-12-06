@@ -175,6 +175,7 @@
   --k-duracao-giro: 1s;                    /* uma volta do girador (k-girar; Spinner 1 do TailAdmin) */
   --k-duracao-giro-lento: 2.4s;            /* o girador com prefers-reduced-motion (B9) */
   --k-duracao-pulso: 2s;                   /* o pulso do esqueleto (k-pulsar; animate-pulse do Tailwind) */
+  --k-duracao-balanco: 1.2s;               /* a nuvem do arrasto sobe e desce (Nova medição, #952) */
   --k-curva-pulso: cubic-bezier(0.4, 0, 0.6, 1);   /* a curva do animate-pulse */
   --k-espera-esqueleto: 300ms;             /* o esqueleto só aparece se a leitura passar disto (regra da casca) */
 

@@ -165,12 +165,15 @@ def tipo_da_ultima(conn, contrato_id: int) -> str:
 def sugestao(conn, contrato_id: int, tipo: str | None = None, competencia: str | None = None) -> dict:
     """Nº (ultimo + 1; o do orgao tambem, onde ja' difere, D6), competencia (a da 1a prevista, senao o mes
     seguinte ao da ultima, senao o mes corrente), periodo (`periodo_sugerido`: do dia seguinte ao fim da anterior),
-    a medicao anterior (`anterior_da_tela`), acumulado e saldo.
+    a medicao anterior (`anterior_da_tela`), acumulado, saldo e os documentos complementares da abertura (#952).
     Sem tipo, o da ultima medicao da obra (issue #567: a obra so' de projeto sugere a proxima de projeto). Tudo de
     um retrato so' (db.leitura): uma medicao gravada no meio nao mistura o nº de depois com a competencia de antes.
     `competencia` (#925): a escolhida pela pessoa no lugar da sugerida (o nº continua o sugerido)."""
+    from app import planilha_envio      # import local: planilha_envio importa este modulo
     with db.leitura(conn):
-        return _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia)
+        s = _sugestao(conn, contrato_id, tipo_da_ultima(conn, contrato_id) if tipo is None else tipo, competencia)
+        # #952: os documentos complementares que a abertura oferece para este tipo
+        return {**s, "documentos": planilha_envio.documentos_da_abertura(conn, contrato_id, s["tipo"])}
 
 
 def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -> dict:
@@ -873,18 +876,23 @@ def conferir_envio_da_nova(dados: dict) -> None:
 
 
 def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, anexos: dict,
-                        envio: dict | None = None, eml: tuple[str, bytes] | None = None) -> dict:
+                        envio: dict | None = None, eml: tuple[str, bytes] | None = None,
+                        documentos: list[dict] | None = None) -> dict:
     """A Nova medicao numa transacao so' (#925): a 1a versao da planilha/carta (`registrar`) e, com `envio` ("Sim,
     enviada fora do sistema"), o envio por fora (`registrar_envio_externo`: o pedido congela, e o do reajuste que nasce
     junto tambem) e o link do SIGA, se colado (`siga.acompanhar_link_da_medicao`). TUDO OU NADA: a recusa de qualquer
     parte desfaz a medicao, para nao ficar uma medicao criada sem o envio que a pessoa informou. O `db.mutacao` e'
     reentrante: as tres partes rodam dentro da mesma transacao. A obra que nao envia a planilha/carta ao orgao (sem o
-    passo "Planilha e carta", a MT-PAR) recusa o envio."""
-    from app import notas_envio, siga  # import local: os dois importam medicoes
+    passo "Planilha e carta", a MT-PAR) recusa o envio.
+    #952: os documentos complementares anexados na abertura (`documentos`, ja' gravados no disco) entram na mesma
+    transacao, e o historico grava o que faltou."""
+    from app import notas_envio, planilha_envio, siga  # import local: os tres importam medicoes
     gravado: dict = {}
     try:
         with db.mutacao(conn):
             r = registrar(conn, usuario_id, contrato_id, dados, anexos)
+            planilha_envio.gravar_documentos_da_abertura(conn, usuario_id, r["medicao_id"], contrato_id, dados["tipo"],
+                                                         documentos or [])
             if envio is None:
                 return r
             m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (r["medicao_id"],)).fetchone())

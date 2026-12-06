@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, mensagemDeErro } from "./api";
 import CampoValor from "./CampoValor";
+import { Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
 import { competenciaDaTela, competenciaParaTela, mascaraCompetencia } from "./CampoCompetencia";
 import type { BaseSugerida, SugestaoReajuste } from "./CampoReajuste";
 import { brl, digitosParaBrl, fmtTamanho } from "./formato";
@@ -9,18 +10,21 @@ import { Link } from "./Link";
 import { compLonga } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
-import { Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Soltar, Vazio, type TrechoCaminho } from "./pecasKit";
+import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
+import { Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
-import { ir, medicaoDaBusca, parseRota, type Busca, type Origem, type Rota } from "./rota";
+import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
 import "./medicaoNova.css";
 
 // A Nova medicao no kit (#925, prototipo final aprovado pelo dono em 03/12/2026, prototipos/nova-medicao/final-kit):
-// a medicao que ainda nao existe. Na obra que gera a medicao pela planilha e carta (regra de espelho ativa), o cartao
-// "Planilha e carta" vem preenchido pela medicao anterior (`/planilhas/sugestao`), o "Já enviada ao órgão?" pede a
-// resposta (com "Sim", o envio por fora grava junto, na mesma transacao: `medicao_planilhas.registrar_com_envio`) e o
-// Saldo e o Contrato ficam ao lado. Os avisos (`/planilhas/avisos`) nao impedem o registro; as recusas sao do
-// servidor. A obra sem a regra lanca a medicao a mao (prevista), na mesma pagina. A diretoria nao registra.
+// a medicao que ainda nao existe. Na obra com regra de espelho ativa, a primeira tela e' a escolha da porta (#952,
+// decisao do dono em 05/12/2026, `?porta=`): "Protocolar medicao", "Registrar envio externo" (o envio por fora grava
+// junto, na mesma transacao: `medicao_planilhas.registrar_com_envio`) e o escape "Emitir espelho direto"; sem o passo
+// Planilha e carta (MT-PAR, SES, prefeituras), "Registrar planilha e carta" e o espelho direto. O formulario vem
+// preenchido pela medicao anterior (`/planilhas/sugestao`), com os documentos complementares do cadastro, e o Saldo e o
+// Contrato ficam ao lado. Os avisos (`/planilhas/avisos`) nao impedem o registro; as recusas sao do servidor. A obra
+// sem a regra lanca a medicao a mao (prevista), na mesma pagina. A diretoria nao registra.
 
 type Cabecalho = {
   obra: string; obra_numero?: string | null; orgao: string; contratante?: string | null; contratante_chave?: string | null;
@@ -28,9 +32,22 @@ type Cabecalho = {
   sem_fluxo_medicao?: boolean; passos_medicao?: number[];
 };
 type Anterior = { medicao_id: number; numero: number; competencia: string; periodo_inicio: string | null; periodo_fim: string | null; pedido_centavos: number | null };
+/** Um documento complementar do cadastro do orgao (`planilha_envio.documentos_da_abertura`), na ordem: o que vai no
+ *  oficio por ultimo. */
+type DocumentoDoCadastro = { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean };
 type Sugestao = {
   tipo: TipoPlanilha; numero: number; numero_orgao: number | null; competencia: string; periodo_inicio: string; periodo_fim: string;
-  anterior: Anterior | null; acumulado_anterior_centavos: number; saldo_centavos: number | null;
+  anterior: Anterior | null; acumulado_anterior_centavos: number; saldo_centavos: number | null; documentos?: DocumentoDoCadastro[];
+};
+/** Por onde a medicao comeca (#952). */
+export type Porta = "protocolar" | "externo" | "registrar" | "espelho";
+type PortaPlanilha = Exclude<Porta, "espelho">;
+const PORTAS: Record<Porta, { titulo: string; texto: string; icone: NomeIconeKit; escape?: boolean }> = {
+  protocolar: { titulo: "Protocolar medição", icone: "enviar",
+    texto: "Carta, planilha e documentos complementares. Cria a medição em Planilha e carta; o e-mail ao protocolo sai pelo sistema." },
+  externo: { titulo: "Registrar envio externo", icone: "visto", texto: "A planilha já foi ao órgão por fora. Cria a medição em Análise do órgão." },
+  registrar: { titulo: "Registrar planilha e carta", icone: "planilha", texto: "Carta e planilha da medição. Cria a medição no primeiro passo desta obra." },
+  espelho: { titulo: "Emitir espelho direto", icone: "espelho", escape: true, texto: "Sem planilha nem carta. Cria a medição pelo espelho, com o valor digitado." },
 };
 /** O que o servidor confere enquanto a pessoa preenche (`medicao_planilhas.avisos_da_tela` e o saldo deste nº). */
 type Conferencia = {
@@ -60,39 +77,6 @@ function Mensagem({ id, tipo = "erro", children }: { id?: string; tipo?: "erro" 
 const Ajuda = ({ id, children }: { id?: string; children: ReactNode }) => <p className="k-campo__ajuda" id={id}>{children}</p>;
 const Traco = () => <span className="k-vazio-valor">—</span>;
 const Moeda = ({ c }: { c: number }) => <span className="k-moeda">{brl(c)}</span>;
-
-/** O arquivo obrigatorio: a area de soltar compacta e, escolhido, o arquivo com Alterar e Remover. */
-function CampoArquivo({ id, rotulo, tipos, aceita, arquivo, aoEscolher, erro, desligado }: {
-  id: string; rotulo: string; tipos: string; aceita: string; arquivo: File | null; aoEscolher: (f: File | null) => void; erro?: string; desligado?: boolean;
-}) {
-  const entrada = useRef<HTMLInputElement>(null);
-  const ext = arquivo ? (arquivo.name.split(".").pop() ?? "").toUpperCase() : "";
-  return (
-    <div className="k-campo" data-estado={erro ? "erro" : undefined}>
-      <span className="k-campo__rotulo" id={`${id}-rotulo`}>{rotulo}</span>
-      {arquivo ? (
-        <div className="k-anexo-arquivo">
-          <span className="k-anexo-arquivo__icone"><IconeKit nome="arquivo" /></span>
-          <span className="k-anexo-arquivo__texto">
-            <span className="k-anexo-arquivo__nome">{arquivo.name}</span>
-            <span className="k-anexo-arquivo__detalhe">{ext} · {fmtTamanho(arquivo.size)}</span>
-          </span>
-          <span className="k-anexo-arquivo__acoes">
-            <button type="button" className="k-link" disabled={desligado} onClick={() => entrada.current?.click()} aria-label={`Alterar: ${rotulo}`}>Alterar</button>
-            <button type="button" className="k-link k-link--perigo" disabled={desligado} onClick={() => aoEscolher(null)} aria-label={`Remover: ${rotulo}`}>Remover</button>
-          </span>
-          {/* o Alterar abre este; a area de soltar sai quando ha' arquivo */}
-          <input ref={entrada} type="file" className="k-so-leitor" id={id} accept={aceita} disabled={desligado} tabIndex={-1} aria-label={`Alterar: ${rotulo}`}
-            onChange={ev => { const f = ev.currentTarget.files?.[0]; ev.currentTarget.value = ""; if (f) aoEscolher(f); }} />
-        </div>
-      ) : (
-        <Soltar id={id} rotulo={rotulo} variante="compacta" tipos={tipos} aceitar={aceita} erro={!!erro} desligado={desligado}
-          aoEscolher={a => { if (a[0]) aoEscolher(a[0]); }} />
-      )}
-      {erro && <Mensagem id={`${id}-erro`}>{erro}</Mensagem>}
-    </div>
-  );
-}
 
 /** A competencia MM/AAAA (o valor e' "AAAA-MM"). */
 function CampoCompetenciaKit({ id, valor, aoMudar, aoDigitar, erro, desligado, rotulo = "Competência" }: {
@@ -308,8 +292,10 @@ function CartaoSaldo({ tipo, numero, acumulado, saldo, pedido, reajuste, carrega
   );
 }
 
-function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando }: {
+function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando, idTitulo = "nm-t-contrato" }: {
   contratoId: number; cab: Cabecalho | null; anterior: Anterior | null; projeto: boolean; bases: BaseSugerida[]; carregando: boolean;
+  /** o espelho direto, montado ao lado do formulario da planilha, tem o seu */
+  idTitulo?: string;
 }) {
   if (!cab) {
     return (
@@ -325,8 +311,8 @@ function CartaoContrato({ contratoId, cab, anterior, projeto, bases, carregando 
     return [ini && fim ? `${ini} a ${fim}` : null, a.pedido_centavos !== null ? `solicitado ${brl(a.pedido_centavos)}` : null].filter(Boolean).join(" · ");
   };
   return (
-    <section className="k-cartao nm-o-contrato" aria-labelledby="nm-t-contrato">
-      <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><h2 className="k-titulo-cartao" id="nm-t-contrato">Contrato</h2></div></div>
+    <section className="k-cartao nm-o-contrato" aria-labelledby={idTitulo}>
+      <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><h2 className="k-titulo-cartao" id={idTitulo}>Contrato</h2></div></div>
       <dl className="k-pares">
         <div className="k-pares__par">
           <dt className="k-pares__rotulo">Medição anterior</dt>
@@ -371,9 +357,13 @@ function AvisoDaObra({ obra }: { obra: Conferencia["obra"] | undefined }) {
 
 // ------------------------------------------------------------------------------------------------ formulario
 
-type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteDataBase" | "oficio" | "planilha" | "envio" | "eData" | "eMeio" | "eQual", string>>;
+type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteDataBase" | "oficio" | "planilha" | "eData" | "eMeio" | "eQual", string>>;
 const ORDEM: [keyof Erros, string][] = [["numero", "nm-numero"], ["competencia", "nm-competencia"], ["periodo", "nm-inicio"], ["valor", "nm-valor"], ["reajusteDataBase", "nm-data-base"],
-  ["oficio", "nm-oficio"], ["planilha", "nm-planilha"], ["envio", "nm-envio-nao"], ["eData", "nm-edata"], ["eMeio", "nm-meio"], ["eQual", "nm-qual"]];
+  ["oficio", "nm-oficio-anexar"], ["planilha", "nm-planilha-anexar"], ["eData", "nm-edata"], ["eMeio", "nm-meio"], ["eQual", "nm-qual"]];
+// a Carta e a Planilha sao linhas da mesma lista dos documentos complementares (arrastar ou clicar)
+const CARTA = { chave: "oficio", id: "nm-oficio", rotulo: "Carta de Ofício assinada (PDF)", exts: ["pdf"] };
+const PLANILHA = { chave: "planilha", id: "nm-planilha", rotulo: "Planilha (.xlsx ou PDF)", exts: ["xlsx", "pdf"] };
+const EXTS_COMPLEMENTAR = ["pdf", "xlsx"];   // `api_medicoes.peca_validada`
 
 /** A data do cabecalho Date de um .eml, no dia de Cuiaba; sem ela, nula. */
 async function dataDoEml(f: File): Promise<string | null> {
@@ -390,11 +380,16 @@ async function dataDoEml(f: File): Promise<string | null> {
 type Estado = {
   tipo: TipoPlanilha; numero: string; numeroOrgao: string; comNumeroOrgao: boolean; competencia: string; inicio: string; fim: string;
   valor: string; reajuste: Reajuste; oficio: File | null; planilha: File | null;
-  envio: "" | "nao" | "sim"; eData: string; eDataDoEml: string; eMeio: Meio; eQual: string; eProt: string; eEml: File | null; meioPeloLink: boolean;
+  /** os documentos complementares anexados, pelo tipo do cadastro */
+  docs: Record<string, File | null>;
+  eData: string; eDataDoEml: string; eMeio: Meio; eQual: string; eProt: string; eEml: File | null; meioPeloLink: boolean;
 };
 
-function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, aoCancelar, aoTitulo }: {
+function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visivel = true, aoTrocar, aoSujar, aoCancelar, aoTitulo }: {
   contratoId: number; cab: Cabecalho; inicial: { numero?: number; competencia?: string }; tipoInicial?: TipoPlanilha;
+  porta: PortaPlanilha;
+  /** escondido enquanto a pessoa volta a' escolha: o preenchido fica para a porta que ela escolher de novo */
+  visivel?: boolean; aoTrocar: () => void;
   aoSujar: (texto: string | null) => void; aoCancelar: () => void; aoTitulo: (t: { titulo: string; complemento: string | null }) => void;
 }) {
   const [tipoPedido, setTipoPedido] = useState<TipoPlanilha | null>(tipoInicial ?? null);
@@ -403,13 +398,17 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
   const [erroSug, setErroSug] = useState("");
   const [vez, setVez] = useState(0);
   const [s, setS] = useState<Estado>({ tipo: tipoInicial ?? "execucao", numero: "", numeroOrgao: "", comNumeroOrgao: false, competencia: "", inicio: "",
-    fim: "", valor: "", reajuste: { valor: "", dataBase: "" }, oficio: null, planilha: null, envio: "", eData: "", eDataDoEml: "", eMeio: "",
+    fim: "", valor: "", reajuste: { valor: "", dataBase: "" }, oficio: null, planilha: null, docs: {}, eData: "", eDataDoEml: "", eMeio: "",
     eQual: "", eProt: "", eEml: null, meioPeloLink: false });
   const [conf, setConf] = useState<Conferencia | null>(null);
   const [tentou, setTentou] = useState(false);
   const [registrando, setRegistrando] = useState(false);
   const [recusa, setRecusa] = useState<string | null>(null);
   const [conferido, setConferido] = useState<number | null>(null);
+  const [confirmando, setConfirmando] = useState(false);
+  // a outra porta comeca sem os erros e a recusa desta (o preenchido fica)
+  const [portaDosErros, setPortaDosErros] = useState(porta);
+  if (portaDosErros !== porta) { setPortaDosErros(porta); setTentou(false); setRecusa(null); }
   const topo = useRef<HTMLDivElement>(null);
   const muda = (p: Partial<Estado>) => setS(x => ({ ...x, ...p }));
   const envioNaObra = (cab.passos_medicao ?? [1]).includes(1);
@@ -463,7 +462,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
   const saldo = confDoNumero ? confDoNumero.saldo_centavos : doSugerido ? sug!.saldo_centavos : null;
   const pedido = centavosDoTexto(s.valor);
   const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
-  const comEnvio = envioNaObra && s.envio === "sim";
+  const comEnvio = envioNaObra && porta === "externo";
+  // os documentos complementares do cadastro: so' nas portas com o passo Planilha e carta
+  const complementares = porta !== "registrar" ? sug?.documentos ?? [] : [];
+  const anexados = complementares.filter(d => !d.no_oficio && s.docs[d.tipo]);
 
   // #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou (o digitado sempre vale)
   const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, s.planilha, s.numero, s.valor);
@@ -496,10 +498,11 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
 
   // o titulo da pagina: "12ª medição e reajuste · nova, competência novembro de 2026"
   useEffect(() => {
+    if (!visivel) return;
     if (lendo || !nOk || !COMP.test(s.competencia)) { aoTitulo({ titulo: "Nova medição", complemento: null }); return; }
     const r = reajuste ? " e reajuste" : "";
     aoTitulo({ titulo: `${ord(s.numero)} medição${s.tipo === "projeto" ? " de Projeto" : ""}${r}`, complemento: `· nova, competência ${compLonga(s.competencia)}` });
-  }, [lendo, nOk, s.numero, s.tipo, s.competencia, reajuste, aoTitulo]);
+  }, [visivel, lendo, nOk, s.numero, s.tipo, s.competencia, reajuste, aoTitulo]);
 
   // o que se perde ao sair (a janela de descartar cita so' o que foi preenchido)
   const sujo = (() => {
@@ -509,7 +512,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     if (s.oficio && s.planilha) itens.push(["o ofício e a planilha anexados", "m", 2]);
     else if (s.oficio) itens.push(["o ofício anexado", "m", 1]);
     else if (s.planilha) itens.push(["a planilha anexada", "f", 1]);
-    if (s.envio === "sim") itens.push(["a resposta do envio", "f", 1]);
+    if (anexados.length) itens.push([anexados.length === 1 ? "o documento complementar anexado" : "os documentos complementares anexados", "m", anexados.length]);
+    if (comEnvio && (s.eData || s.eMeio || s.eProt.trim() || s.eEml)) itens.push(["os dados do envio", "m", 2]);
     if (s.tipo !== sug.tipo || s.numero !== String(inicialNumero ?? sug.numero) || s.competencia !== sug.competencia || s.inicio !== sug.periodo_inicio || s.fim !== sug.periodo_fim) {
       itens.push(["as mudanças na sugestão", "f", 2]);
     }
@@ -543,22 +547,20 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
     if (!s.oficio) e.oficio = "Anexe a carta de ofício assinada.";
     if (!s.planilha) e.planilha = "Anexe a planilha.";
-    if (envioNaObra) {
-      if (!s.envio) e.envio = "Informe se a planilha já foi enviada ao órgão.";
-      if (s.envio === "sim") {
-        if (!s.eData) e.eData = "Informe a data do envio.";
-        else if (!DATA.test(s.eData)) e.eData = "Data no formato dd/mm/aaaa.";
-        else if (s.eData > hojeLocal()) e.eData = "A data do envio não pode ser futura.";
-        if (!s.eMeio) e.eMeio = "Informe o meio do envio.";
-        if (s.eMeio === "Outro" && !s.eQual.trim()) e.eQual = "Informe o meio utilizado.";
-      }
+    if (comEnvio) {
+      if (!s.eData) e.eData = "Informe a data do envio.";
+      else if (!DATA.test(s.eData)) e.eData = "Data no formato dd/mm/aaaa.";
+      else if (s.eData > hojeLocal()) e.eData = "A data do envio não pode ser futura.";
+      if (!s.eMeio) e.eMeio = "Informe o meio do envio.";
+      if (s.eMeio === "Outro" && !s.eQual.trim()) e.eQual = "Informe o meio utilizado.";
     }
     return e;
   }
   // depois da primeira tentativa, o erro acompanha a digitacao (e some quando o campo fica certo)
   const erros: Erros = tentou ? validar() : {};
 
-  async function registrar() {
+  // o Registrar confere o formulario e abre a janela de confirmacao (o que vai e o que falta); o Confirmar grava
+  function registrar() {
     setTentou(true);
     const e = validar();
     const primeiro = ORDEM.find(([k]) => e[k]);
@@ -566,6 +568,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     if (lendo) return;
     // o primeiro clique com o valor muito baixo nao grava: volta ao campo e pede a conferencia
     if (baixo && conferido !== pedido) { setConferido(pedido); document.getElementById("nm-valor")?.focus(); return; }
+    setConfirmando(true);
+  }
+
+  async function gravar() {
     setRegistrando(true); setRecusa(null);
     const fd = new FormData();
     fd.append("numero", s.numero);
@@ -582,9 +588,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     }
     fd.append("oficio", s.oficio!);
     fd.append("planilha", s.planilha!);
+    for (const d of anexados) { fd.append("documentos", s.docs[d.tipo]!); fd.append("documentos_tipos", d.tipo); }
     if (envioNaObra) {
-      fd.append("enviada", s.envio);
-      if (s.envio === "sim") {
+      fd.append("enviada", comEnvio ? "sim" : "nao");
+      if (comEnvio) {
         fd.append("enviado_em", s.eData);
         fd.append("meio", s.eMeio === "Outro" ? s.eQual.trim() : s.eMeio);
         if (s.eProt.trim()) fd.append("numero_protocolo", s.eProt.trim());
@@ -598,6 +605,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
     } catch (err) {
       setRecusa(mensagemDeErro(err));
       setRegistrando(false);
+      setConfirmando(false);
       requestAnimationFrame(() => topo.current?.scrollIntoView?.({ block: "start" }));
     }
   }
@@ -638,13 +646,76 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
       a medição é criada em <b>Análise do órgão</b>.</>;
   const desl = registrando;
 
+  const envio = (
+    <div className="k-form__secao">
+      <h3 className="k-form__secao-titulo">Envio feito por fora</h3>
+      <div className="k-form__grade k-form__grade--2">
+        <Campo rotulo="Data do envio" variante="data" erro={erros.eData} aviso={dataDoEnvio?.tipo === "aviso" ? dataDoEnvio.texto : undefined}
+          ajuda={dataDoEnvio?.tipo === "ajuda" ? dataDoEnvio.texto : undefined}>
+          <input id="nm-edata" type="date" max={hojeLocal()} value={s.eData} disabled={desl} onChange={ev => muda({ eData: ev.target.value })} />
+        </Campo>
+        <Campo rotulo="Meio" variante="lista" erro={erros.eMeio}
+          ajuda={s.meioPeloLink && s.eMeio === "SIGA" ? "Escolhido pelo link do SIGA; altere se o envio foi feito por outro meio." : undefined}>
+          <select id="nm-meio" value={s.eMeio} disabled={desl} onChange={ev => muda({ eMeio: ev.target.value as Meio, meioPeloLink: false })}>
+            <option value="">Escolha…</option>
+            {MEIOS.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </Campo>
+        {s.eMeio === "Outro" && (
+          <Campo rotulo="Qual?" className="k-form__largo" erro={erros.eQual}>
+            <input id="nm-qual" maxLength={200} autoComplete="off" value={s.eQual} disabled={desl} onChange={ev => muda({ eQual: ev.target.value })} />
+          </Campo>
+        )}
+        <Campo rotulo="Nº do protocolo ou link do SIGA" opcional
+          ajuda={eLink(s.eProt) ? "Registrado como link do SIGA: o processo passa a ser acompanhado." : undefined}>
+          <input id="nm-protocolo" name="numero_protocolo" maxLength={500} autoComplete="off" spellCheck={false} value={s.eProt} disabled={desl}
+            placeholder="Nº do protocolo ou link…"
+            onChange={ev => {
+              const v = ev.target.value;
+              // o link do SIGA colado escolhe o Meio SIGA, se o Meio ainda esta' vazio
+              muda(eLink(v) && !s.eMeio ? { eProt: v, eMeio: "SIGA", meioPeloLink: true } : { eProt: v });
+            }} />
+        </Campo>
+        {s.eMeio === "E-mail" && (
+          <div className="k-campo">
+            <span className="k-campo__rotulo" id="nm-eml-rotulo">E-mail do envio (.eml) <span className="k-campo__opcional">(opcional)</span></span>
+            <label className="k-anexo" data-estado={s.eEml ? "preenchido" : undefined}>
+              <input className="k-so-leitor" type="file" id="nm-eml" accept=".eml,message/rfc822" aria-labelledby="nm-eml-rotulo" disabled={desl}
+                onChange={async ev => {
+                  const f = ev.currentTarget.files?.[0] ?? null;
+                  ev.currentTarget.value = "";
+                  if (!f) return;
+                  muda({ eEml: f });
+                  // a data do e-mail preenche a Data do envio vazia
+                  if (!s.eData) { const d = await dataDoEml(f); if (d) muda({ eData: d, eDataDoEml: d }); }
+                }} />
+              <span className="k-anexo__botao">Escolher arquivo</span>
+              <span className="k-anexo__nome">{s.eEml ? `${s.eEml.name} · ${fmtTamanho(s.eEml.size)}` : "Nenhum arquivo escolhido"}</span>
+            </label>
+            {s.eEml && <div className="k-campo__rodape"><button type="button" className="k-link k-link--perigo" disabled={desl} onClick={() => muda({ eEml: null })}>Remover</button></div>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const grupos: GrupoDocumentos[] = [
+    { titulo: "Arquivos", apoio: "Os dois são obrigatórios", linhas: [CARTA, PLANILHA] },
+    ...(complementares.length ? [{ titulo: "Documentos complementares", linhas: complementares.map(d => ({
+      chave: d.tipo, id: `nm-doc-${d.tipo}`, rotulo: d.rotulo, exts: EXTS_COMPLEMENTAR, exigida: d.exigida, noOficio: d.no_oficio })) }] : []),
+  ];
+  const anexos: Record<string, File | null> = { ...s.docs, oficio: s.oficio, planilha: s.planilha };
+
   const planilha = (
     <div className="k-form nm-o-planilha">
       <section className="k-cartao k-cartao--dividido" aria-labelledby="nm-t-planilha">
-        <div className="k-cartao__cabeca"><div className="k-cartao__titulos">
-          <h2 className="k-titulo-bloco" id="nm-t-planilha">Planilha e carta</h2>
-          {lendo && <p className="k-apoio" role="status">Lendo a sugestão…</p>}
-        </div></div>
+        <div className="k-cartao__cabeca">
+          <div className="k-cartao__titulos">
+            <h2 className="k-titulo-bloco" id="nm-t-planilha">{PORTAS[porta].titulo}</h2>
+            {lendo && <p className="k-apoio" role="status">Lendo a sugestão…</p>}
+          </div>
+          <div className="k-cartao__acoes"><button type="button" className="k-link" disabled={desl} onClick={aoTrocar}>Trocar</button></div>
+        </div>
         <div className="k-cartao__corpo">
           <div className={`k-form__grade ${s.comNumeroOrgao ? "k-form__grade--4" : "k-form__grade--3"}`}>
             <Campo rotulo="Tipo" variante="lista">
@@ -701,93 +772,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
             <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
               erroDataBase={erros.reajusteDataBase} lido={leitura?.reajuste} />
           )}
-          <div className="k-form__secao">
-            <h3 className="k-form__secao-titulo">Arquivos</h3>
-            <p className="k-form__secao-apoio">Os dois são obrigatórios</p>
-            <div className="k-form__grade k-form__grade--2">
-              <CampoArquivo id="nm-oficio" rotulo="Carta de Ofício assinada (PDF)" tipos="PDF, até 20 MB" aceita="application/pdf,.pdf" arquivo={s.oficio}
-                aoEscolher={f => muda({ oficio: f })} erro={erros.oficio} desligado={desl} />
-              <CampoArquivo id="nm-planilha" rotulo="Planilha (.xlsx ou PDF)" tipos=".xlsx ou PDF, até 20 MB" aceita=".xlsx,.pdf,application/pdf" arquivo={s.planilha}
-                aoEscolher={f => muda({ planilha: f })} erro={erros.planilha} desligado={desl} />
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-
-  const envio = envioNaObra && (
-    <div className="k-form nm-o-envio">
-      <section className="k-cartao k-cartao--dividido" aria-labelledby="nm-t-envio">
-        <div className="k-cartao__cabeca"><div className="k-cartao__titulos">
-          <h2 className="k-titulo-bloco" id="nm-t-envio">Já enviada ao órgão?</h2><p className="k-apoio">Resposta obrigatória</p>
-        </div></div>
-        <div className="k-cartao__corpo">
-          <fieldset className="k-form__conjunto" data-estado={erros.envio ? "erro" : undefined} aria-describedby={erros.envio ? "nm-envio-erro" : undefined}>
-            <legend className="k-so-leitor">Já enviada ao órgão?</legend>
-            <div className="k-form__opcoes k-form__opcoes--cartoes">
-              {([["nao", "Não enviada", "Criada em Planilha e carta; o envio é registrado na página da medição."],
-                ["sim", "Sim, enviada fora do sistema", "Criada em Análise do órgão; responsável: órgão."]] as const).map(([v, t, d]) => (
-                <label key={v} className="k-escolha k-escolha--cartao">
-                  <input className="k-escolha__bola" type="radio" name="nm-envio" id={`nm-envio-${v}`} value={v} checked={s.envio === v} disabled={desl}
-                    aria-invalid={erros.envio ? true : undefined} onChange={() => muda({ envio: v })} />
-                  <span className="k-escolha__texto">{t}<span className="k-escolha__ajuda">{d}</span></span>
-                </label>
-              ))}
-            </div>
-            {erros.envio && <Mensagem id="nm-envio-erro">{erros.envio}</Mensagem>}
-          </fieldset>
-          {s.envio === "sim" && (
-            <div className="k-form__secao">
-              <div className="k-form__grade k-form__grade--2">
-                <Campo rotulo="Data do envio" variante="data" erro={erros.eData} aviso={dataDoEnvio?.tipo === "aviso" ? dataDoEnvio.texto : undefined}
-                  ajuda={dataDoEnvio?.tipo === "ajuda" ? dataDoEnvio.texto : undefined}>
-                  <input id="nm-edata" type="date" max={hojeLocal()} value={s.eData} disabled={desl} onChange={ev => muda({ eData: ev.target.value })} />
-                </Campo>
-                <Campo rotulo="Meio" variante="lista" erro={erros.eMeio}
-                  ajuda={s.meioPeloLink && s.eMeio === "SIGA" ? "Escolhido pelo link do SIGA; altere se o envio foi feito por outro meio." : undefined}>
-                  <select id="nm-meio" value={s.eMeio} disabled={desl} onChange={ev => muda({ eMeio: ev.target.value as Meio, meioPeloLink: false })}>
-                    <option value="">Escolha…</option>
-                    {MEIOS.map(m => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </Campo>
-                {s.eMeio === "Outro" && (
-                  <Campo rotulo="Qual?" className="k-form__largo" erro={erros.eQual}>
-                    <input id="nm-qual" maxLength={200} autoComplete="off" value={s.eQual} disabled={desl} onChange={ev => muda({ eQual: ev.target.value })} />
-                  </Campo>
-                )}
-                <Campo rotulo="Nº do protocolo ou link do SIGA" opcional
-                  ajuda={eLink(s.eProt) ? "Registrado como link do SIGA: o processo passa a ser acompanhado." : undefined}>
-                  <input id="nm-protocolo" name="numero_protocolo" maxLength={500} autoComplete="off" spellCheck={false} value={s.eProt} disabled={desl}
-                    placeholder="Nº do protocolo ou link…"
-                    onChange={ev => {
-                      const v = ev.target.value;
-                      // o link do SIGA colado escolhe o Meio SIGA, se o Meio ainda esta' vazio
-                      muda(eLink(v) && !s.eMeio ? { eProt: v, eMeio: "SIGA", meioPeloLink: true } : { eProt: v });
-                    }} />
-                </Campo>
-                {s.eMeio === "E-mail" && (
-                  <div className="k-campo">
-                    <span className="k-campo__rotulo" id="nm-eml-rotulo">E-mail do envio (.eml) <span className="k-campo__opcional">(opcional)</span></span>
-                    <label className="k-anexo" data-estado={s.eEml ? "preenchido" : undefined}>
-                      <input className="k-so-leitor" type="file" id="nm-eml" accept=".eml,message/rfc822" aria-labelledby="nm-eml-rotulo" disabled={desl}
-                        onChange={async ev => {
-                          const f = ev.currentTarget.files?.[0] ?? null;
-                          ev.currentTarget.value = "";
-                          if (!f) return;
-                          muda({ eEml: f });
-                          // a data do e-mail preenche a Data do envio vazia
-                          if (!s.eData) { const d = await dataDoEml(f); if (d) muda({ eData: d, eDataDoEml: d }); }
-                        }} />
-                      <span className="k-anexo__botao">Escolher arquivo</span>
-                      <span className="k-anexo__nome">{s.eEml ? `${s.eEml.name} · ${fmtTamanho(s.eEml.size)}` : "Nenhum arquivo escolhido"}</span>
-                    </label>
-                    {s.eEml && <div className="k-campo__rodape"><button type="button" className="k-link k-link--perigo" disabled={desl} onClick={() => muda({ eEml: null })}>Remover</button></div>}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel && !confirmando}
+            aoAnexar={(chave, f) => (chave === "oficio" ? muda({ oficio: f }) : chave === "planilha" ? muda({ planilha: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />
+          {comEnvio && envio}
         </div>
       </section>
     </div>
@@ -810,7 +797,6 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
           )}
           <fieldset className="k-form__trava" disabled={registrando}>
             {planilha}
-            {envio}
           </fieldset>
           {efeito && <p className="k-texto nm-o-rodape nm-efeito"><IconeKit nome="info" className="k-icone--16 nm-efeito__icone" /> {efeito}</p>}
           <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
@@ -825,7 +811,54 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, aoSujar, ao
           <CartaoContrato contratoId={contratoId} cab={cab} anterior={anterior} projeto={s.tipo === "projeto"} bases={reajSug?.bases ?? []} carregando={lendo} />
         </aside>
       </div>
+      {confirmando && (
+        <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} registrando={registrando}
+          envio={comEnvio ? `Enviada em ${fmtDataPura(s.eData)}${meioFrase}.` : null}
+          vai={[[CARTA.rotulo, s.oficio!.name], [PLANILHA.rotulo, s.planilha!.name], ...anexados.map(d => [d.rotulo, s.docs[d.tipo]!.name] as [string, string])]}
+          falta={complementares.filter(d => !d.no_oficio && !s.docs[d.tipo])}
+          aoVoltar={() => setConfirmando(false)} aoConfirmar={() => void gravar()} />
+      )}
     </div>
+  );
+}
+
+/** A confirmacao do Registrar (#952, sem motivo): os valores, o que vai e o que falta; "Confirmar" grava. */
+function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, vai, falta, registrando, aoVoltar, aoConfirmar }: {
+  numero: string; tipo: TipoPlanilha; pedido: number | null; reajuste: number | null; envio: string | null;
+  vai: [string, string][]; falta: DocumentoDoCadastro[]; registrando: boolean; aoVoltar: () => void; aoConfirmar: () => void;
+}) {
+  const nome = `${ord(numero)} medição${tipo === "projeto" ? " de Projeto" : ""}`;
+  return (
+    <Janela titulo={envio ? `Registrar a ${nome} e o envio externo?` : `Registrar a ${nome}?`} largura="media" aoFechar={() => { if (!registrando) aoVoltar(); }}
+      pe={<>
+        <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoVoltar}>Voltar</button>
+        <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={registrando || undefined} aria-disabled={registrando || undefined}
+          onClick={() => { if (!registrando) aoConfirmar(); }}>{registrando ? "Registrando…" : "Confirmar"}</button>
+      </>}>
+      <div className="k-pilha k-pilha--4">
+        {envio && <p className="k-texto">{envio}</p>}
+        <dl className="k-total k-total--lista">
+          <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
+          {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
+        </dl>
+        <section aria-labelledby="nm-t-vai">
+          <h3 className="k-form__secao-titulo" id="nm-t-vai">Vai</h3>
+          <dl className="k-total k-total--lista">
+            {vai.map(([rotulo, arquivo]) => (
+              <div className="k-total__linha" key={rotulo}><dt className="k-total__rotulo">{rotulo}</dt><dd className="k-total__valor nm-confirma__nome" title={arquivo}>{arquivo}</dd></div>
+            ))}
+          </dl>
+        </section>
+        {falta.length > 0 && (
+          <section aria-labelledby="nm-t-falta">
+            <h3 className="k-form__secao-titulo" id="nm-t-falta">Falta</h3>
+            <ul className="nm-confirma__falta">
+              {falta.map(d => <li key={d.tipo} className="k-texto">{d.rotulo}{d.exigida && <span className="k-selo k-selo--alerta k-selo--pequeno">Exigida</span>}</li>)}
+            </ul>
+          </section>
+        )}
+      </div>
+    </Janela>
   );
 }
 /** "AAAA-MM-DD" do dia seguinte (sem fuso: conta no calendario). */
@@ -845,6 +878,239 @@ function periodoSugerido(competencia: string, fimAnterior: string | null | undef
   const [a, m] = competencia.split("-").map(Number);
   const mesAntes = new Date(Date.UTC(a, m - 2, 1)).toISOString().slice(0, 10);
   return [mesAntes <= seguinte && seguinte <= fim ? seguinte : inicio, fim];
+}
+
+// ------------------------------------------------------------------------------------------- escolha da porta
+
+/** A primeira tela da Nova medicao na obra com regra de espelho (#952): por onde a medicao comeca. */
+function EscolhaDaPorta({ portas, aoEscolher }: { portas: Porta[]; aoEscolher: (p: Porta) => void }) {
+  return (
+    <section className="k-cartao" aria-labelledby="nm-t-escolha">
+      <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><h2 className="k-titulo-bloco" id="nm-t-escolha">Como esta medição começa?</h2></div></div>
+      <div className="nm-portas">
+        {portas.map(p => (
+          <button key={p} type="button" className={`nm-porta${PORTAS[p].escape ? " nm-porta--escape" : ""}`} onClick={() => aoEscolher(p)}>
+            <span className="nm-porta__icone"><IconeKit nome={PORTAS[p].icone} /></span>
+            <span className="nm-porta__titulo">{PORTAS[p].titulo}</span>
+            <span>{PORTAS[p].texto}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ espelho direto
+
+const TIPO_MEDICAO: Record<string, string> = { execucao: "execução", reajuste: "reajuste", projeto: "projeto" };
+
+/** O escape (#952, decisao 7): a medicao nova pelo espelho, sem planilha nem carta. "Conferir espelho" mostra a previa
+ *  do servidor (`/espelho/previa`); "Gerar espelho e abrir a medicao" grava (`/espelho`), que cria a medicao do nº
+ *  novo em Espelho gerado. O motivo, opcional, vai para o historico. A medicao que ja' existe (fora a prevista do
+ *  cronograma) nao se gera por aqui: o espelho dela, ou a versao nova, e' feito na pagina dela. */
+function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoTrocar, aoSujar, aoCancelar, aoTitulo }: {
+  contratoId: number; cab: Cabecalho; entradas: Entrada[]; inicial: { numero?: number; competencia?: string }; visivel?: boolean;
+  aoTrocar: () => void; aoSujar: (texto: string | null) => void; aoCancelar: () => void;
+  aoTitulo: (t: { titulo: string; complemento: string | null }) => void;
+}) {
+  const [f, setF] = useState({ numero: "", competencia: "", inicio: "", fim: "", valores: {} as Record<string, string>, motivo: "" });
+  const [anterior, setAnterior] = useState<Anterior | null>(null);
+  const [lendo, setLendo] = useState(true);
+  const [tentou, setTentou] = useState(false);
+  const [ocupado, setOcupado] = useState<null | "conferir" | "gerar">(null);
+  const [recusa, setRecusa] = useState<string | null>(null);
+  const [previa, setPrevia] = useState<Previa | null>(null);
+  const [justificativa, setJustificativa] = useState("");
+  const [erroJustificativa, setErroJustificativa] = useState<string | undefined>(undefined);
+  const muda = (p: Partial<typeof f>) => setF(x => ({ ...x, ...p }));
+
+  useEffect(() => {
+    let vivo = true;
+    const q = new URLSearchParams({ tipo: "execucao" });
+    if (inicial.competencia) q.set("competencia", inicial.competencia);
+    api<Sugestao>(`/api/contratos/${contratoId}/planilhas/sugestao?${q}`)
+      .then(r => {
+        if (!vivo) return;
+        setAnterior(r.anterior);
+        setF(x => ({ ...x, numero: x.numero || String(inicial.numero ?? r.numero), competencia: x.competencia || r.competencia,
+          inicio: x.inicio || r.periodo_inicio, fim: x.fim || r.periodo_fim }));
+      })
+      .catch(() => { /* sem sugestao, a pessoa digita */ })
+      .finally(() => { if (vivo) setLendo(false); });
+    return () => { vivo = false; };
+  }, [contratoId, inicial.numero, inicial.competencia]);
+
+  const nOk = /^\d{1,3}$/.test(f.numero) && Number(f.numero) >= 1;
+  useEffect(() => {
+    if (!visivel) return;
+    aoTitulo(nOk && COMP.test(f.competencia) ? { titulo: `${ord(f.numero)} medição`, complemento: `· nova, competência ${compLonga(f.competencia)}` }
+      : { titulo: "Nova medição", complemento: null });
+  }, [visivel, nOk, f.numero, f.competencia, aoTitulo]);
+  const digitados = Object.values(f.valores).filter(v => v.trim()).length + (f.motivo.trim() ? 1 : 0);
+  useEffect(() => { aoSujar(digitados ? "O que foi digitado no espelho não será guardado." : null); }, [digitados, aoSujar]);
+
+  const erros = tentou ? {
+    numero: !nOk ? "Informe o nº da medição (de 1 a 999)." : undefined,
+    competencia: !COMP.test(f.competencia) ? "Competência no formato MM/AAAA, ex.: 11/2026" : undefined,
+    periodo: !DATA.test(f.inicio) || !DATA.test(f.fim) ? "Informe o início e o fim do período." : f.inicio > f.fim ? "O início do período é depois do fim." : undefined,
+  } : {};
+
+  const corpo = () => {
+    const [mi, mf] = mesCivil(f.competencia);
+    const proprio = f.inicio !== mi || f.fim !== mf;   // so' vai o periodo que nao e' o mes inteiro
+    return {
+      numero: Number(f.numero), competencia: f.competencia, entradas: f.valores,
+      ...(f.motivo.trim() ? { motivo: f.motivo.trim() } : {}),
+      ...(proprio ? { periodo_inicio: f.inicio, periodo_fim: f.fim } : {}),
+    };
+  };
+
+  async function conferir() {
+    setTentou(true);
+    const invalido = !nOk ? "nm-e-numero" : !COMP.test(f.competencia) ? "nm-e-competencia"
+      : !DATA.test(f.inicio) || !DATA.test(f.fim) || f.inicio > f.fim ? "nm-e-inicio"
+      : entradas.map(en => `nm-e-${en.chave}`).find(id => (document.getElementById(id) as HTMLInputElement | null)?.checkValidity() === false);
+    if (invalido) { document.getElementById(invalido)?.focus(); return; }
+    setRecusa(null); setJustificativa(""); setErroJustificativa(undefined); setOcupado("conferir");
+    try {
+      setPrevia(await api<Previa>(`/api/contratos/${contratoId}/espelho/previa`, { method: "POST", body: JSON.stringify(corpo()) }));
+    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
+  }
+
+  const semBoletim = previa?.medicoes.some(m => m.sem_boletim) ?? false;
+  async function gerar() {
+    if (semBoletim && justificativa.trim().length < MIN_JUSTIFICATIVA_SEM_BOLETIM) {
+      setErroJustificativa(`Informe a justificativa (ao menos ${MIN_JUSTIFICATIVA_SEM_BOLETIM} caracteres).`);
+      document.getElementById("nm-e-sem-boletim")?.focus();
+      return;
+    }
+    setOcupado("gerar"); setRecusa(null);
+    let r: { espelho_id: number };
+    try {
+      r = await api<{ espelho_id: number }>(`/api/contratos/${contratoId}/espelho`, { method: "POST",
+        body: JSON.stringify({ ...corpo(), ...(semBoletim ? { justificativa_sem_boletim: justificativa.trim() } : {}) }) });
+    } catch (e) { setRecusa(mensagemDeErro(e)); setPrevia(null); setOcupado(null); return; }
+    // gravado: daqui em diante nada se repete (gerar de novo faria a versao 2); sem ler qual medicao, abre a obra
+    aoSujar(null);
+    const esp = await api<{ medicoes: { id: number; tipo: string }[] }>(`/api/espelhos/${r.espelho_id}`).catch(() => null);
+    const destino = esp?.medicoes.find(m => m.tipo !== "reajuste") ?? esp?.medicoes[0];
+    if (destino) ir({ tela: "medicao", obra: contratoId, id: destino.id }, { forcar: true });
+    else ir({ tela: "obra", id: contratoId, aba: "medicoes" }, { forcar: true });
+  }
+
+  const total = previa ? previa.medicoes.reduce((t, m) => t + m.valor_centavos, 0) : 0;
+  // a medicao que ja' existe (a prevista do cronograma e' a mesma medicao nova): o espelho vai na pagina dela
+  const jaExiste = previa?.medicoes.filter(m => m.existente && m.existente !== "prevista") ?? [];
+  return (
+    <div className="k-grade k-grade--principal nm-grade">
+      <form className="k-grade__principal k-pilha k-pilha--6 nm-col" noValidate aria-label="Emitir espelho direto" onSubmit={ev => { ev.preventDefault(); void conferir(); }}>
+        {recusa && <div className="nm-o-alerta"><Aviso tom="ruim" papel="alert" titulo="O servidor recusou o espelho">{recusa.replace(/\.?$/, ".")} Os dados preenchidos foram mantidos.</Aviso></div>}
+        <fieldset className="k-form__trava" disabled={!!ocupado}>
+          <div className="k-form nm-o-planilha">
+            <section className="k-cartao k-cartao--dividido" aria-labelledby="nm-t-espelho">
+              <div className="k-cartao__cabeca">
+                <div className="k-cartao__titulos">
+                  <h2 className="k-titulo-bloco" id="nm-t-espelho">{PORTAS.espelho.titulo}</h2>
+                  {lendo && <p className="k-apoio" role="status">Lendo a sugestão…</p>}
+                </div>
+                <div className="k-cartao__acoes"><button type="button" className="k-link" onClick={aoTrocar}>Trocar</button></div>
+              </div>
+              <div className="k-cartao__corpo">
+                <div className="k-form__grade k-form__grade--3">
+                  <Campo rotulo="Nº da medição" variante="numero" erro={erros.numero}>
+                    <input id="nm-e-numero" name="numero" inputMode="numeric" maxLength={3} autoComplete="off" spellCheck={false} value={f.numero}
+                      onChange={ev => muda({ numero: ev.target.value.replace(/\D/g, "") })} />
+                  </Campo>
+                  <CampoCompetenciaKit id="nm-e-competencia" valor={f.competencia} erro={erros.competencia}
+                    aoMudar={c => { const [ini, fim] = c ? periodoSugerido(c, anterior?.periodo_fim) : ["", ""]; muda(c ? { competencia: c, inicio: ini, fim } : { competencia: "" }); }} />
+                  <div className="k-campo k-campo--data" data-estado={erros.periodo ? "erro" : undefined}>
+                    <span className="k-campo__rotulo" id="nm-e-r-periodo">Período</span>
+                    <div className="k-campo__intervalo" role="group" aria-labelledby="nm-e-r-periodo">
+                      <div className="k-campo__controle">
+                        <input className="k-campo__entrada" id="nm-e-inicio" type="date" aria-label="Início do período" value={f.inicio}
+                          aria-invalid={erros.periodo ? true : undefined} onChange={ev => muda({ inicio: ev.target.value })} />
+                      </div>
+                      <span className="k-campo__ate">a</span>
+                      <div className="k-campo__controle">
+                        <input className="k-campo__entrada" id="nm-e-fim" type="date" aria-label="Fim do período" value={f.fim}
+                          aria-invalid={erros.periodo ? true : undefined} onChange={ev => muda({ fim: ev.target.value })} />
+                      </div>
+                    </div>
+                    {erros.periodo && <Mensagem>{erros.periodo}</Mensagem>}
+                  </div>
+                </div>
+                <div className="k-form__secao">
+                  <h3 className="k-form__secao-titulo">Valores do espelho</h3>
+                  <div className="k-form__grade k-form__grade--2">
+                    {entradas.map(en => (
+                      <Campo key={en.chave} rotulo={en.rotulo} variante="reais" prefixo="R$">
+                        <CampoValor id={`nm-e-${en.chave}`} name={en.chave} comSinal={en.natureza === "reajuste"} value={f.valores[en.chave] ?? ""}
+                          onChange={v => muda({ valores: { ...f.valores, [en.chave]: v } })} />
+                      </Campo>
+                    ))}
+                  </div>
+                </div>
+                <Campo rotulo="Motivo" opcional>
+                  <input id="nm-e-motivo" name="motivo" maxLength={500} autoComplete="off" value={f.motivo} placeholder="Uma linha…"
+                    onChange={ev => muda({ motivo: ev.target.value })} />
+                </Campo>
+              </div>
+            </section>
+          </div>
+        </fieldset>
+        <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
+          <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={aoCancelar}>Cancelar</button>
+          <button type="submit" className="k-botao k-botao--cheio" disabled={lendo} aria-busy={ocupado === "conferir" || undefined}>
+            {ocupado === "conferir" ? "Conferindo…" : "Conferir espelho"}
+          </button>
+        </div>
+      </form>
+      <aside className="k-grade__lado k-pilha k-pilha--6 nm-lado" aria-label="Contrato">
+        <CartaoContrato contratoId={contratoId} cab={cab} anterior={anterior} projeto={false} bases={[]} carregando={lendo} idTitulo="nm-e-t-contrato" />
+      </aside>
+      {previa && (
+        <Janela titulo={`Espelho da ${ord(f.numero)} medição`} largura="larga" aoFechar={() => { if (!ocupado) setPrevia(null); }}
+          pe={<>
+            <button type="button" className="k-botao k-botao--contorno" disabled={!!ocupado} onClick={() => setPrevia(null)}>Voltar</button>
+            {jaExiste.length === 0 && (
+              <button type="button" className="k-botao k-botao--cheio" data-foco-inicial aria-busy={ocupado === "gerar" || undefined}
+                aria-disabled={ocupado === "gerar" || undefined} onClick={() => { if (!ocupado) void gerar(); }}>
+                {ocupado === "gerar" ? "Gerando…" : "Gerar espelho e abrir a medição"}
+              </button>
+            )}
+          </>}>
+          <div className="k-pilha k-pilha--4">
+            {jaExiste.length > 0 && (
+              <Aviso tom="ruim" papel="alert" titulo={`${jaExiste.map(m => `A medição ${f.numero} de ${TIPO_MEDICAO[m.tipo] ?? m.tipo}`).join(" e ")} já existe.`}>
+                O espelho dela é gerado na página da medição.{" "}
+                <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }} ir={ir}>Abrir as medições da obra</Link>
+              </Aviso>
+            )}
+            <dl className="k-total k-total--lista">
+              <div className="k-total__linha"><dt className="k-total__rotulo">Período no espelho</dt><dd className="k-total__valor">{previa.periodo}</dd></div>
+              {previa.medicoes.map(m => (
+                <div className="k-total__linha" key={m.tipo}>
+                  <dt className="k-total__rotulo">Medição {f.numero} de {TIPO_MEDICAO[m.tipo] ?? m.tipo}</dt><dd className="k-total__valor">{brl(m.valor_centavos)}</dd>
+                </div>
+              ))}
+              {previa.medicoes.length > 1 && (
+                <div className="k-total__linha k-total__linha--resultado"><dt className="k-total__rotulo">Total</dt><dd className="k-total__valor">{brl(total)}</dd></div>
+              )}
+            </dl>
+            <Extrato saidas={previa.saidas} />
+            {previa.avisos.map(a => <Aviso tom="alerta" key={a}>{a}</Aviso>)}
+            {semBoletim && (
+              <Campo rotulo="Justificativa para seguir sem boletim" variante="area" erro={erroJustificativa} ajuda={`${MIN_JUSTIFICATIVA_SEM_BOLETIM} caracteres ou mais`}>
+                <textarea id="nm-e-sem-boletim" name="justificativa_sem_boletim" maxLength={500} value={justificativa}
+                  onChange={ev => { setJustificativa(ev.target.value); setErroJustificativa(undefined); }} />
+              </Campo>
+            )}
+            <p className="k-texto">Motivo: {f.motivo.trim() || "—"}</p>
+          </div>
+        </Janela>
+      )}
+    </div>
+  );
 }
 
 // ------------------------------------------------------------------------------------------- lancamento manual
@@ -977,7 +1243,8 @@ function destinoDaSaida(contratoId: number, origem: Origem | null): { rota: Rota
 }
 
 // A busca da URL: a Fila e a janela Nova medicao mandam a competencia (?competencia=2026-11); a janela Iniciar processo
-// (#151) manda tambem o nº e a serie (?numero=25&competencia=2026-10&tipo=projeto). Valor fora do padrao e' ignorado.
+// (#151) manda tambem o nº e a serie (?numero=25&competencia=2026-10&tipo=projeto); a porta escolhida vai em ?porta=
+// (#952). Valor fora do padrao e' ignorado (a porta que a obra nao tem abre a escolha).
 export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }: {
   contratoId: number; usuario: Usuario; origem: Origem | null; busca?: Busca;
 }) {
@@ -985,21 +1252,34 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   const podeEditar = usuario.perfil === "engenharia" || usuario.perfil === "admin";
   const [cab, setCab] = useState<Cabecalho | null>(null);
   const [regraAtiva, setRegraAtiva] = useState<boolean | null>(null);
+  const [entradas, setEntradas] = useState<Entrada[]>([]);
   const [erro, setErro] = useState("");
   const [vez, setVez] = useState(0);
   const [titulo, setTitulo] = useState<{ titulo: string; complemento: string | null }>({ titulo: "Nova medição", complemento: null });
-  const [sujo, setSujo] = useState<string | null>(null);
+  const [sujoPlanilha, setSujoPlanilha] = useState<string | null>(null);
+  const [sujoEspelho, setSujoEspelho] = useState<string | null>(null);
+  const sujo = [sujoPlanilha, sujoEspelho].filter(Boolean).join(" ") || null;
   const [descartar, setDescartar] = useState(false);
   useEffect(() => {
     let vivo = true;
     setErro("");
     Promise.all([
       api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`),
-      api<{ regra: { situacao: string } | null }>(`/api/contratos/${contratoId}/espelho`),
-    ]).then(([c, e]) => { if (vivo) { setCab(c); setRegraAtiva(e.regra?.situacao === "ativa"); } })
+      api<{ regra: { situacao: string; entradas?: Entrada[] } | null }>(`/api/contratos/${contratoId}/espelho`),
+    ]).then(([c, e]) => { if (vivo) { setCab(c); setRegraAtiva(e.regra?.situacao === "ativa"); setEntradas(e.regra?.entradas ?? []); } })
       .catch(e => { if (vivo) setErro(mensagemDeErro(e)); });
     return () => { vivo = false; };
   }, [contratoId, vez]);
+  // as portas da obra (#952): com o passo Planilha e carta, as tres; sem ele, registrar e o espelho; sem regra, nenhuma
+  const passo1 = (cab?.passos_medicao ?? [1]).includes(1);
+  const portas: Porta[] = regraAtiva ? (passo1 ? ["protocolar", "externo", "espelho"] : ["registrar", "espelho"]) : [];
+  const porta = portas.find(p => p === busca.porta) ?? null;
+  // o formulario aberto uma vez fica montado (escondido na escolha): o preenchido nao se perde ao trocar de porta
+  const [portaPlanilha, setPortaPlanilha] = useState<PortaPlanilha | null>(null);
+  const [espelhoAberto, setEspelhoAberto] = useState(false);
+  if (porta && porta !== "espelho" && porta !== portaPlanilha) setPortaPlanilha(porta);
+  if (porta === "espelho" && !espelhoAberto) setEspelhoAberto(true);
+  const escolher = (p: Porta | null) => { trocarBusca({ porta: p }); window.scrollTo({ top: 0 }); };
   const obra = cab?.obra ?? "Obra";
   useEffect(() => { document.title = `${obra} · Nova medição · grupolotufo`; }, [obra]);
   useNomesDoCaminho({ obra: cab?.obra, medicao: "Nova medição", contratante: cab ? { nome: cab.contratante ?? cab.orgao, chave: cab.contratante_chave } : null });
@@ -1017,7 +1297,9 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
       <span className="k-selo k-selo--neutro" tabIndex={0}>Consórcio · valores integrais</span>
     </Dica>
   ) : null;
-  const cabeca = <CabecaPagina titulo={titulo.titulo} complemento={titulo.complemento} caminho={caminho} ir={ir} acoes={consorcio} />;
+  const naEscolha = !!regraAtiva && !porta;
+  const cabeca = <CabecaPagina titulo={naEscolha ? "Nova medição" : titulo.titulo} complemento={naEscolha ? null : titulo.complemento} caminho={caminho} ir={ir}
+    acoes={consorcio} />;
   const linkObra = <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }} ir={ir}>Abrir a obra {cab?.obra_numero ?? cab?.obra ?? ""}</Link>;
 
   let corpo: ReactNode;
@@ -1046,11 +1328,28 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   } else if (cab.sem_fluxo_medicao) {
     corpo = <div className="k-cartao"><Vazio acoes={linkObra}>Esta obra não tem fluxo de medição.</Vazio></div>;
   } else if (regraAtiva) {
-    corpo = <FormularioPlanilha contratoId={contratoId} cab={cab} tipoInicial={tipo || (numero || competencia ? "execucao" : undefined)}
-      inicial={{ numero: numero ? Number(numero) : undefined, competencia: competencia || undefined }} aoSujar={setSujo} aoCancelar={cancelar} aoTitulo={setTitulo} />;
+    const inicial = { numero: numero ? Number(numero) : undefined, competencia: competencia || undefined };
+    corpo = (
+      <>
+        {!porta && <EscolhaDaPorta portas={portas} aoEscolher={escolher} />}
+        {portaPlanilha && (
+          <div hidden={porta !== portaPlanilha}>
+            <FormularioPlanilha contratoId={contratoId} cab={cab} tipoInicial={tipo || (numero || competencia ? "execucao" : undefined)} inicial={inicial}
+              porta={portaPlanilha} visivel={porta === portaPlanilha} aoTrocar={() => escolher(null)}
+              aoSujar={setSujoPlanilha} aoCancelar={cancelar} aoTitulo={setTitulo} />
+          </div>
+        )}
+        {espelhoAberto && (
+          <div hidden={porta !== "espelho"}>
+            <EspelhoDireto contratoId={contratoId} cab={cab} entradas={entradas} inicial={tipo === "projeto" ? { competencia: inicial.competencia } : inicial} visivel={porta === "espelho"} aoTrocar={() => escolher(null)}
+              aoSujar={setSujoEspelho} aoCancelar={cancelar} aoTitulo={setTitulo} />
+          </div>
+        )}
+      </>
+    );
   } else {
     corpo = <LancamentoManual contratoId={contratoId} cab={cab} inicial={{ numero: numero || undefined, competencia: competencia || undefined, tipo: tipo || undefined }}
-      aoSujar={setSujo} aoCancelar={cancelar} aoTitulo={setTitulo} />;
+      aoSujar={setSujoPlanilha} aoCancelar={cancelar} aoTitulo={setTitulo} />;
   }
 
   return (
@@ -1063,7 +1362,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
           aoFechar={() => setDescartar(false)}
           pe={<>
             <button type="button" className="k-botao k-botao--contorno" data-foco-inicial onClick={() => setDescartar(false)}>Continuar preenchendo</button>
-            <button type="button" className="k-botao k-botao--perigo" onClick={() => { setDescartar(false); setSujo(null); sair(); }}>Descartar</button>
+            <button type="button" className="k-botao k-botao--perigo" onClick={() => { setDescartar(false); setSujoPlanilha(null); setSujoEspelho(null); sair(); }}>Descartar</button>
           </>} />
       )}
     </div>

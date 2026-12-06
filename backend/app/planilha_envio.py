@@ -143,7 +143,7 @@ def situacao(conn, medicao_id: int) -> dict:
         pedidas = []
     return {"disponivel": motivo is None, "motivo": motivo, "envios": envios(conn, medicao_id),
             "reserva": _reserva(conn, medicao_id), "pecas": pecas(conn, medicao_id),
-            "pecas_do_orgao": [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in pedidas]}
+            "pecas_do_orgao": [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in _ordem(pedidas)]}
 
 
 # --- pecas do orgao --------------------------------------------------------------------------------
@@ -153,6 +153,78 @@ def _config_pecas(regras: dict, natureza: str, no_oficio: set[str] = frozenset()
     (issue #462): a peca vai dentro do PDF assinado do oficio, nao cobra nem se anexa."""
     out = [{"exigida": False, **x, "no_oficio": x["tipo"] in no_oficio} for x in (regras.get("pecas") or [])]
     return [x for x in out if x["tipo"] != "planilha" and (not x.get("naturezas") or natureza in x["naturezas"])]
+
+
+def _ordem(pedidas: list[dict]) -> list[dict]:
+    """A lista do cadastro, com o que vai dentro do oficio sempre no fim (decisao do dono de 05/12/2026, #952)."""
+    return sorted(pedidas, key=lambda x: x["no_oficio"])
+
+
+# --- documentos complementares na abertura da medicao (#952) ------------------------------------------
+
+MAX_DOCUMENTOS_NA_ABERTURA = 20
+
+
+def documentos_da_abertura(conn, contrato_id: int, natureza: str) -> list[dict]:
+    """Os documentos complementares (as pecas do orgao) que a Nova medicao oferece: os da natureza, sem a planilha, o
+    que vai no oficio por ultimo. So' na obra com o passo "Planilha e carta" (a familia que recebe a planilha/carta,
+    com a regra de espelho ativa e sem o passo tirado no cadastro); nas outras, nenhum."""
+    if 1 not in medicoes.passos_da_obra(conn, contrato_id):
+        return []
+    c = conn.execute("SELECT * FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    if c is None or not c["orgao_id"]:
+        return []
+    c = dict(c)
+    familia, regras, _ = pleitos._orgao(conn, c)
+    if familia in FAMILIAS_SEM_ENVIO:
+        return []
+    pedidas = _config_pecas(regras, natureza, tipos_no_oficio(familia, regras, c))
+    return [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in _ordem(pedidas)]
+
+
+def conferir_documentos_da_abertura(conn, contrato_id: int, natureza: str, tipos: list[str]) -> list[dict]:
+    """Recusa antes de gravar qualquer arquivo: documento que o orgao nao pede, o que vai no oficio, dois arquivos
+    para o mesmo documento. Devolve a lista oferecida (para o registro do que faltou)."""
+    pedidos = documentos_da_abertura(conn, contrato_id, natureza)
+    if not tipos:
+        return pedidos
+    if len(tipos) > MAX_DOCUMENTOS_NA_ABERTURA:
+        raise ValueError(f"No máximo {MAX_DOCUMENTOS_NA_ABERTURA} documentos complementares por medição")
+    if not pedidos:
+        raise ValueError("Esta obra não recebe documentos complementares na abertura da medição")
+    if len(tipos) != len(set(tipos)):
+        raise ValueError("Um arquivo por documento complementar")
+    por_tipo = {x["tipo"]: x for x in pedidos}
+    for t in tipos:
+        if t not in por_tipo:
+            anexaveis = [x["rotulo"] for x in pedidos if not x["no_oficio"]]
+            raise ValueError("O órgão não pede este documento nesta medição" +
+                             (f": use {', '.join(anexaveis)}" if anexaveis else ""))
+        if por_tipo[t]["no_oficio"]:
+            raise ValueError(PECA_NO_OFICIO)
+    return pedidos
+
+
+def gravar_documentos_da_abertura(conn, usuario_id: int, medicao_id: int, contrato_id: int, natureza: str,
+                                  documentos: list[dict]) -> None:
+    """Dentro da transacao do registro da Nova medicao (`medicao_planilhas.registrar_com_envio`): os documentos ja'
+    gravados no disco (tipo, nome, arquivo, sha256, tamanho, ext) viram pecas da medicao, e o historico grava o que
+    foi e o que faltou (nenhum envio pede motivo, issue #950). Sem documentos oferecidos, nada."""
+    pedidos = conferir_documentos_da_abertura(conn, contrato_id, natureza, [d["tipo"] for d in documentos])
+    if not pedidos:
+        return
+    for d in documentos:
+        peca_id = conn.execute(
+            "INSERT INTO medicao_planilha_pecas (medicao_id, tipo, nome, arquivo, sha256, tamanho, ext, usuario_id) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (medicao_id, d["tipo"], d["nome"], d["arquivo"], d["sha256"], d["tamanho"], d["ext"], usuario_id)).lastrowid
+        auditoria.registrar(conn, usuario_id, "medicao.planilha_peca", "medicao", medicao_id, None,
+                            {"peca_id": peca_id, "tipo": d["tipo"], "nome": d["nome"], "sha256": d["sha256"]})
+    anexados = {d["tipo"] for d in documentos}
+    auditoria.registrar(conn, usuario_id, "medicao.documentos_abertura", "medicao", medicao_id, None,
+                        {"anexados": sorted(anexados),
+                         "faltando": [{"tipo": x["tipo"], "rotulo": x["rotulo"], "exigida": bool(x["exigida"])}
+                                      for x in pedidos if not x["no_oficio"] and x["tipo"] not in anexados]})
 
 
 def pecas(conn, medicao_id: int) -> list[dict]:

@@ -26,7 +26,7 @@ function montar(busca: Record<string, string>, regra: string | null = "ativa") {
     return { avisos: [], numero_existente: null, prevista_de_outra_competencia: null, obra: { situacao: null, desde: null }, anterior: null,
       acumulado_anterior_centavos: 0, saldo_centavos: 100000 };
   });
-  return render(<MedicaoNova contratoId={4} usuario={usuario} origem={null} busca={busca} />);
+  return render(<MedicaoNova contratoId={4} usuario={usuario} origem={null} busca={{ porta: "protocolar", ...busca }} />);
 }
 const sugestoes = () => api.mock.calls.map(([u]) => String(u)).filter(u => u.includes("/planilhas/sugestao"));
 const valor = (rotulo: string) => (screen.getByLabelText(rotulo) as HTMLInputElement).value;
