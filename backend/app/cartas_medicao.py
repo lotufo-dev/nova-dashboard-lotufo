@@ -222,9 +222,29 @@ def numeros(conn, medicao_id: int, digitado: str, quantas: int, hoje: datetime.d
     _, c = _contexto(conn, medicao_id)
     canon, out = oficios.canonico(digitado, _sigla(conn, c), hoje.year), []
     for _ in range(quantas):
-        out.append({"numero_oficio": canon, "na_carta": oficios.na_carta(canon),
-                    "usos": oficios.usos(conn, canon, ignorar=("medicao", medicao_id))})
+        out.append({"numero_oficio": canon, "na_carta": oficios.na_carta(canon), "usos": _usos(conn, canon, medicao_id)})
         canon = seguinte(canon)
+    return out
+
+
+JA_ENVIADA = "carta desta medição já enviada"
+
+
+def _usos(conn, canon: str, medicao_id: int) -> list[str]:
+    """Os outros documentos com o numero (aviso, nao trava): os de fora desta medicao e, na revisao (#954, parte D), a
+    carta desta mesma medicao que ja' foi ao orgao (o numero dela nao se repete na revisao): o do envio pelo sistema e,
+    de cada papel, a ultima montada ate' a ultima versao enviada (a remontada antes do envio nao saiu)."""
+    from app import planilha_envio
+    out = oficios.usos(conn, canon, ignorar=("medicao", medicao_id))
+    m, _ = _contexto(conn, medicao_id)
+    ultima = planilha_envio._ultima_enviada(conn, m)
+    if ultima and conn.execute(
+            "SELECT 1 FROM medicao_planilha_envios WHERE medicao_id=? AND numero_oficio=? AND envio_id IS NOT NULL "
+            "UNION SELECT 1 FROM medicao_cartas WHERE medicao_id=? AND numero_oficio=? AND id IN ("
+            "SELECT MAX(x.id) FROM medicao_cartas x JOIN medicao_planilhas p ON p.id=x.planilha_id "
+            "WHERE x.medicao_id=? AND x.origem='montada' AND p.versao<=? GROUP BY x.papel)",
+            (medicao_id, canon, medicao_id, canon, medicao_id, ultima)).fetchone():
+        out.append(JA_ENVIADA)
     return out
 
 
@@ -451,6 +471,28 @@ def _atual(conn, medicao_id: int, papel: str) -> dict | None:
     return dict(r) if r else None
 
 
+def _ja_saiu(conn, m: dict, v: dict, a: dict) -> bool:
+    """A carta `a` e' de uma versao anterior a `v` que ja' foi ao orgao (ou que veio dele): nao e' a carta da revisao
+    (#954, parte D). Ela levou o numero e a planilha daquela versao; ir de novo no e-mail da revisao repetiria o
+    oficio. A revisao monta a sua. A carta de uma versao anterior que nao saiu segue valendo, desatualizada (Q7). A
+    versao `v` ja' enviada fica com a carta com que saiu, mesmo a de uma versao anterior (Q7): o pacote do portal e a
+    tela seguem mostrando-a."""
+    from app import planilha_envio
+    if a["planilha_id"] == v["id"]:
+        return False
+    ultima = planilha_envio._ultima_enviada(conn, m)
+    if v["versao"] <= ultima:
+        return False
+    r = conn.execute("SELECT versao FROM medicao_planilhas WHERE id=?", (a["planilha_id"],)).fetchone()
+    return r is not None and r["versao"] <= ultima
+
+
+def _montada_da_vez(conn, m: dict, v: dict, papel: str) -> dict | None:
+    """A carta montada que vale para a versao `v`: a ultima do papel, se for montada e nao de uma versao ja' enviada."""
+    a = _atual(conn, m["id"], papel)
+    return a if a and a["origem"] == "montada" and not _ja_saiu(conn, m, v, a) else None
+
+
 def carta_da_medicao(conn, medicao_id: int, carta_id: int) -> dict | None:
     r = conn.execute("SELECT * FROM medicao_cartas WHERE id=? AND medicao_id=?", (carta_id, medicao_id)).fetchone()
     return dict(r) if r else None
@@ -561,21 +603,21 @@ def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje
             "paginas": len(r["paginas"]), "paginas_com_ancora": len(ancoradas) + paginas_carta,
             "faltam": [x["rotulo"] for x in faltam]})
     return {"carta_id": cid, "numero_oficio": canon, "paginas": len(r["paginas"]), "faltam": faltam,
-            "usos": oficios.usos(conn, canon, ignorar=("medicao", medicao_id))}
+            "usos": _usos(conn, canon, medicao_id)}
 
 
 def receber_assinado(conn, usuario_id: int, medicao_id: int, papel: str, pdf: bytes) -> tuple[int, str]:
     """O PDF montado de volta do DocuSign. Trocar o assinado e' anexar de novo. Grava a marca de uma conferencia nova
     (parte C): devolve (carta_id, rodada), e quem chama a dispara depois do commit (`conferencia_cartas.disparar`)."""
-    _editavel(conn, medicao_id)
-    a = _atual(conn, medicao_id, papel)
-    if a is None or a["origem"] != "montada":
+    m, _, v = _editavel(conn, medicao_id)
+    a = _montada_da_vez(conn, m, v, papel)
+    if a is None:
         raise ValueError("Monte a carta antes de anexar a assinada")
     rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
     with db.mutacao(conn):
-        _editavel(conn, medicao_id)
-        agora = _atual(conn, medicao_id, papel)
-        if agora["id"] != a["id"]:
+        m, _, v = _editavel(conn, medicao_id)
+        agora = _montada_da_vez(conn, m, v, papel)      # de novo sob o lock: a versao pode ter saido no meio
+        if agora is None or agora["id"] != a["id"]:
             raise ValueError(CARTA_REMONTADA)
         marca, rodada = conferencia_cartas.marca(usuario_id)
         conn.execute("UPDATE medicao_cartas SET assinado_arquivo=?, assinado_sha256=?, assinado_em=datetime('now'), "
@@ -618,7 +660,7 @@ def conferir_de_novo(conn, usuario_id: int, medicao_id: int, carta_id: int) -> s
         if a is None:
             raise LookupError("Carta assinada não encontrada")
         if a["origem"] == "montada":
-            vigente = _atual(conn, medicao_id, a["papel"])
+            vigente = _montada_da_vez(conn, _contexto(conn, medicao_id)[0], v, a["papel"])
         else:
             vigente = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND origem='pronta' AND planilha_id=? "
                                    "ORDER BY id DESC LIMIT 1", (medicao_id, v["id"])).fetchone()
@@ -631,7 +673,8 @@ def conferir_de_novo(conn, usuario_id: int, medicao_id: int, carta_id: int) -> s
 
 def _montadas(conn, m: dict, v: dict) -> bool:
     """A medicao segue o caminho das cartas montadas: contrato com texto e, se a versao trouxe a carta assinada (a
-    revisao ainda a pede, Q15; a abertura de antes da parte B tambem), alguma carta montada sobre esta versao."""
+    abertura de antes da parte B e a revisao registrada antes da parte D da #954), alguma carta montada sobre esta
+    versao. A versao sem carta (a revisao de agora, a recebida na resposta do orgao) e' sempre deste caminho."""
     if m["tipo"] not in COM_CARTA:
         return False
     c = conn.execute("SELECT carta_medicao FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()
@@ -661,9 +704,9 @@ def do_envio(conn, m: dict, v: dict) -> dict:
     c = dict(conn.execute("SELECT * FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone())
     cartas, pend = [], []
     for papel in papeis(do_contrato(c), reajuste_da_medicao(conn, m) is not None):
-        a = _atual(conn, m["id"], papel)
+        a = _montada_da_vez(conn, m, v, papel)
         rotulo = ROTULO[papel]
-        if a is None or a["origem"] != "montada":
+        if a is None:
             return {"cartas": [], "pendencias": [], "recusa": f"Monte a {rotulo[0].lower()}{rotulo[1:]}"}
         cartas.append({"papel": papel, "rotulo": rotulo, "numero_oficio": a["numero_oficio"],
                        "arquivo": a["assinado_arquivo"] or a["montado_arquivo"],
@@ -712,12 +755,15 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
                       for t in arquivos_pedidos(conn, m, c)]
     cartas, primeiro, anterior = [], None, None
     for sug in s["cartas"]:
-        a = _atual(conn, medicao_id, sug["papel"])
-        a = a if a and a["origem"] == "montada" else None
-        texto = json.loads(a["texto"]) if a else {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
-        if a is None and anterior:      # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
+        ultima = _atual(conn, medicao_id, sug["papel"])
+        ultima = ultima if ultima and ultima["origem"] == "montada" else None
+        # #954 (parte D): a carta de uma versao ja' enviada nao e' a da revisao (sem numero nem situacao), mas o texto
+        # conferido dela e' o ponto de partida da carta da revisao
+        a = ultima if ultima and not (v and _ja_saiu(conn, m, v, ultima)) else None
+        texto = json.loads(ultima["texto"]) if ultima else {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
+        if ultima is None and anterior:     # Q11: a carta do reajuste herda o destinatario e o A/C da carta da medicao
             texto.update({k: anterior[k] for k in ("destinatario", "ac")})
-        anterior = anterior or (texto if a else None)
+        anterior = anterior or (texto if ultima else None)
         numero = a["numero_oficio"] if a else (seguinte(primeiro) if primeiro else None)
         desat = bool(a and v and _desatualizada(conn, m, c, v, a))
         cartas.append({"papel": sug["papel"], "rotulo": sug["rotulo"], "data": hoje.isoformat(), **texto,

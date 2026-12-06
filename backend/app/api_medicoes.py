@@ -691,15 +691,25 @@ def revisar_planilha(medicao_id: ID,
                      periodo_inicio: datetime.date = Form(...),
                      periodo_fim: datetime.date = Form(...),
                      valor: str = Form(..., max_length=40),
-                     oficio: UploadFile = File(...), planilha: UploadFile = File(...),
+                     oficio: UploadFile | None = File(None), planilha: UploadFile = File(...),
                      usuario: dict = Depends(exigir("editar_cadastros")),
                      conn: sqlite3.Connection = Depends(conexao)):
-    """Revisao da planilha/carta (Rev01, Rev02...): versao nova, com motivo obrigatorio."""
+    """Revisao da planilha/carta (Rev01, Rev02...): versao nova, com motivo obrigatorio.
+    #954 (parte D): na obra com o texto da carta cadastrado, a revisao nao traz a carta assinada: a carta dela e'
+    montada no passo "Planilha e carta", como a da abertura, e sai com a revisao. Nas outras, a carta assinada segue
+    obrigatoria (Q15 da #953)."""
     _medicao_existe(conn, medicao_id)
+    if oficio is not None and not oficio.filename:
+        oficio = None
     try:
         dados = {"motivo": motivo, "periodo_inicio": periodo_inicio.isoformat(),
                  "periodo_fim": periodo_fim.isoformat(), "valor_centavos": _centavos(valor)}
-        medicao_planilhas.conferir_revisao(conn, medicao_id, dados)   # recusa antes de gravar os anexos
+        m = medicao_planilhas.conferir_revisao(conn, medicao_id, dados)   # recusa antes de gravar os anexos
+        montada = planilha_envio._tem_carta_montada(conn, dict(m))
+        if montada and oficio is not None:
+            raise ValueError("Esta obra tem o texto da carta cadastrado: a carta da revisão é montada no sistema")
+        if not montada and oficio is None:
+            raise ValueError("Anexe a carta de ofício assinada")
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     validados = _anexos_validados(oficio, planilha)

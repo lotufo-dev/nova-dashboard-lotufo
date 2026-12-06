@@ -138,6 +138,16 @@ def _montar(cl, mid, papel="medicao", numero="404", **extra):
     return cl.post(f"/api/medicoes/{mid}/cartas/{papel}/montar", json=_texto(carta, numero, **extra))
 
 
+def _revisar(cl, mid, valor="12.000,00", oficio=None, texto="revisao"):
+    """A revisao (Rev01...) como a parte D da #954 a faz: sem a carta assinada, que e' montada no passo."""
+    files = {"planilha": ("planilha.xlsx", b"PK\x03\x04" + texto.encode() + b"\x00" * 64, XLSX)}
+    if oficio:
+        files["oficio"] = oficio
+    return cl.post(f"/api/medicoes/{mid}/planilhas", files=files,
+                   data={"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": valor,
+                         "motivo": "fiscal devolveu"})
+
+
 def _paginas(pdf: bytes) -> list[str]:
     """O texto de cada pagina como o DocuSign o le (o pdfium tambem le o texto invisivel das ancoras)."""
     doc = pdfium.PdfDocument(pdf)
@@ -516,11 +526,11 @@ def test_carta_pronta_so_na_obra_sem_texto(api):
     assert r.status_code == 422 and "monte a carta no sistema" in r.json()["detail"]
 
 
-# --- legado e revisao (Q15) ---------------------------------------------------------------------------------
+# --- legado e revisao --------------------------------------------------------------------------------------
 
 def test_versao_com_carta_assinada_segue_como_antes(api):
-    """A medicao aberta com a carta assinada (antes da parte B, ou ja' enviada por fora) e a revisao, que ainda pede a
-    carta (Q15): o e-mail leva a carta da versao e o numero digitado."""
+    """A medicao aberta com a carta assinada (antes da parte B, ou ja' enviada por fora) e a revisao registrada com
+    ela antes da parte D da #954: o e-mail leva a carta da versao e o numero digitado."""
     cl, aplicar = api
     mid = _medicao(cl, aplicar(carta_medicao=_carta()), arquivos={"oficio": _pdf("oficio assinado")})
     pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
@@ -548,7 +558,6 @@ def test_carta_da_versao_ja_enviada_nao_muda(api):
 def test_revisao_nao_leva_a_planilha_de_reajuste_da_versao_anterior(api):
     """Revisao da medicao com reajuste: a planilha de reajuste anexada na versao 1 nao vai no e-mail da versao 2
     (pendencia, sem travar); anexada de novo, vai."""
-    from tests.test_api_planilha_envio import _arquivos_planilha
     cl, aplicar = api
     mid = _medicao(cl, aplicar(carta_medicao=_carta("sem_carta")), reajuste_valor="1.000,01", arquivos={
         "planilha_pdf": _pdf(f"planilha {DIRETORIA}", "planilha.pdf"), "reajuste_xlsx": _xlsx("versao 1")})
@@ -558,17 +567,16 @@ def test_revisao_nao_leva_a_planilha_de_reajuste_da_versao_anterior(api):
     assert any(a["nome"].startswith("Planilha de reajuste - ") for a in pv.json()["anexos"])
     r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "SIGA"})
     assert r.status_code == 201, r.text
-    r = cl.post(f"/api/medicoes/{mid}/planilhas", files=_arquivos_planilha("revisao"),
-                data={"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "12.000,00",
-                      "motivo": "fiscal devolveu"})
+    r = _revisar(cl, mid)
     assert r.status_code == 201, r.text
-    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    assert _montar(cl, mid, numero="338").status_code == 200       # #954 (parte D): a carta da revisao e' montada
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={}).json()
     assert pv["versao"] == 2
     assert not any(a["nome"].startswith("Planilha de reajuste - ") for a in pv["anexos"])
     assert "reajuste_desatualizado" in [p["codigo"] for p in pv["pendencias"]]
     r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "reajuste_xlsx"}, files={"arquivo": _xlsx("versao 2")})
     assert r.status_code == 200, r.text
-    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={}).json()
     assert any(a["nome"].startswith("Planilha de reajuste - ") for a in pv["anexos"])
     assert "reajuste_desatualizado" not in [p["codigo"] for p in pv["pendencias"]]
 
