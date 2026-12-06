@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
 import CampoValor from "./CampoValor";
+import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -36,7 +37,7 @@ const MEIOS = ["SIGA", "E-mail", "Balcão do órgão", "Outro"];
 /** O envio com o que o servidor manda a mais no externo (planilha_envio.envios). */
 type EnvioDet = EnvioPlanilha & { meio?: string | null; numero_protocolo?: string | null; link_siga?: string | null };
 type PecaDet = { id: number; tipo: string; nome: string; tamanho: number; criado_em?: string | null };
-type Previa = { numero_oficio: string; versao: number; para: string[]; copia: string[]; assunto: string; corpo: string;
+type Previa = { numero_oficio: string; oficio_da_carta?: boolean; versao: number; para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number; sha256: string }[]; total: number; limite: number;
   pendencias: { codigo: string; mensagem: string }[] };
 
@@ -161,6 +162,8 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [erroJanela, setErroJanela] = useState("");
+  // #953 (parte B): as cartas que o sistema escreve; lidas de novo com a medicao
+  const [cartas, setCartas, relerCartas] = useCartas(m.id, `${m.estado}-${tentativa}`);
 
   // o mais novo de cada aviso da pagina, sem refazer a leitura quando a pagina troca a funcao
   const avisos = useRef({ aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer });
@@ -194,6 +197,7 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
   /** Depois de um ato aceito: le o passo de novo e avisa a pagina. */
   function depois() {
     void carregar();
+    relerCartas();
     avisos.current.aoMudar();
   }
 
@@ -248,6 +252,10 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
   const ultimoOficio = envios.filter(e => e.numero_oficio).at(-1)?.numero_oficio ?? null;
 
   const conteudo = <ConteudoDoEnvio d={d} vigente={vigente} oficio={ultimoOficio} />;
+  const blocoCartas = (editar: boolean) => usaCartas(cartas) && (
+    <CartasDaMedicao e={cartas} editavel={editar}
+      aoMudar={(x?: EstadoCartas) => { if (x) setCartas(x); depois(); }} />
+  );
   const tabelaVersoes = versoes.length > 1 && <Versoes d={d} versoes={versoes} />;
   const topo = (
     <>
@@ -282,6 +290,7 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
       <>
         <EsperaLeitura texto="Aguardando o registro do envio pela engenharia" />
         <Pares itens={[["Versão", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Enviada em", <Traco key="t" />]]} />
+        {blocoCartas(false)}
         {conteudo}
         {tabelaVersoes}
       </>
@@ -330,12 +339,14 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
           )}
         </>
       )}
+      {blocoCartas(editavel && (podeEnviar || gerada))}
       {conteudo}
       <DocumentosDoOrgao d={d} editavel={editavel && (podeEnviar || gerada)} aoMudar={depois} />
       {tabelaVersoes}
 
       {painel === "sistema" && (
         <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} aoFechar={() => setPainel(null)}
+          cartas={usaCartas(cartas) ? cartas : null}
           aoReserva={r => { setReserva(r); void carregar(); }}
           aoAnexosMudaram={() => void carregar()}
           aoEnviado={oficio => {
@@ -781,8 +792,10 @@ const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "
  *  servidor: POST /api/medicoes/{id}/envio-planilha/previa), o e-mail editavel, os anexos com o medidor e as pendencias,
  *  que pedem justificativa. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
  *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. */
-function JanelaEnvioSistema({ m, d, vigente, titulo, obra, aoFechar, aoEnviado, aoReserva, aoAnexosMudaram }: {
+function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoEnviado, aoReserva, aoAnexosMudaram }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
+  /** #953: com as cartas montadas no passo, o nº e' o da carta: a janela nao o pede e monta o e-mail ao abrir */
+  cartas?: EstadoCartas | null;
   aoEnviado: (oficio: string) => void; aoReserva: (r: Reserva) => void; aoAnexosMudaram: () => void;
 }) {
   const id = useId();
@@ -799,12 +812,16 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, aoFechar, aoEnviado, 
   const enviarDoEmail = useRef<(() => void) | null>(null);
 
   const ver = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
-  const faltaOficio = !oficio.trim() ? "Informe o nº do ofício." : undefined;
+  const daCarta = !!cartas;
+  const faltaOficio = !daCarta && !oficio.trim() ? "Informe o nº do ofício." : undefined;
   const erroOficio = tentouOficio ? faltaOficio : undefined;
   const precisaJust = (previa?.pendencias.length ?? 0) > 0;
   const faltaJust = precisaJust && tamanho(justificativa) < MIN_JUSTIFICATIVA;
   const erroJust = tentouJust && faltaJust ? `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.` : undefined;
-  const oficioMudou = !!previa && oficio.trim() !== oficioDaPrevia;
+  const oficioMudou = !daCarta && !!previa && oficio.trim() !== oficioDaPrevia;
+
+  // com as cartas do passo, o e-mail se monta ao abrir (nao ha' numero a digitar)
+  useEffect(() => { if (daCarta) void montar(); }, []);      // eslint-disable-line react-hooks/exhaustive-deps
 
   async function montar() {
     setTentouOficio(true);
@@ -870,7 +887,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, aoFechar, aoEnviado, 
       )}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha">
-          <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
+          {!daCarta && <form className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao" noValidate aria-label="Montar o e-mail"
             onSubmit={ev => { ev.preventDefault(); void montar(); }}>
             <Campo rotulo="Nº do ofício" id={`${id}-oficio`} obrigatorio erro={erroOficio}
               ajuda={oficioMudou ? "Monte o e-mail de novo com este número." : "A carta é emitida com este número."}>
@@ -878,7 +895,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, aoFechar, aoEnviado, 
                 autoFocus placeholder="Ex.: 301/2026…" value={oficio} {...invalido(erroOficio, `${id}-oficio`)} onChange={ev => setOficio(ev.target.value)} />
             </Campo>
             {(!previa || oficioMudou) && <Botao type="submit" ocupado={montando}>Montar o e-mail</Botao>}
-          </form>
+          </form>}
+          {daCarta && previa && <Pares itens={[["Nº do ofício", previa.numero_oficio]]} />}
           {montando && !previa && <Carregando rotulo="Montando o e-mail…" linhas={4} />}
           {previa && (
             <EmailEnvio key={`${previa.versao}-${previa.numero_oficio}-${previa.anexos.map(a => a.sha256).join(".")}`} ocupado={enviando}
@@ -921,7 +939,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, aoFechar, aoEnviado, 
             </>
           ) : (
             <Lista>
-              <LinhaLista icone="documento" titulo={`Carta assinada${ver}`} apoio={d.pacote_planilha?.carta != null ? fmtTamanho(d.pacote_planilha.carta) : undefined} />
+              {daCarta ? cartas!.cartas.map(c => <LinhaLista key={c.papel} icone="documento" titulo={c.rotulo} apoio={c.montada?.na_carta ?? undefined} />)
+                : <LinhaLista icone="documento" titulo={`Carta assinada${ver}`} apoio={d.pacote_planilha?.carta != null ? fmtTamanho(d.pacote_planilha.carta) : undefined} />}
               <LinhaLista icone="planilha" titulo={`Planilha da ${d.numero}ª medição${ver}`} apoio={d.pacote_planilha?.planilha != null ? fmtTamanho(d.pacote_planilha.planilha) : undefined} />
             </Lista>
           )}

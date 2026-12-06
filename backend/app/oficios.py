@@ -53,4 +53,15 @@ def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
             continue
         from app import medicoes     # import local: medicoes e' pesado e este modulo e' lido cedo
         out.append(f"carta da {medicoes.titulo(dict(r))} ({nome_obra.exibicao(r)})")
+    for r in conn.execute(          # issue #953 (parte B): a carta montada e ainda nao enviada tambem reserva o numero
+            f"SELECT DISTINCT m.id, m.numero, m.tipo, {nome_obra.COLUNAS} FROM medicao_cartas mc "
+            "JOIN medicoes m ON m.id=mc.medicao_id JOIN contratos c ON c.id=m.contrato_id "
+            "WHERE mc.numero_oficio=? AND mc.origem='montada' AND mc.id = (SELECT MAX(x.id) FROM medicao_cartas x "
+            "WHERE x.medicao_id=mc.medicao_id AND x.papel=mc.papel) "
+            "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_envios e WHERE e.medicao_id=m.id AND e.numero_oficio=?) "
+            "ORDER BY m.id", (canon, canon)):
+        if ignorar == ("medicao", r["id"]):
+            continue
+        from app import medicoes
+        out.append(f"carta montada da {medicoes.titulo(dict(r))} ({nome_obra.exibicao(r)})")
     return out

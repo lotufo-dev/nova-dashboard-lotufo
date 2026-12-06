@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, 
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import (arquivos, assinados_envio, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, medicao_grupos, medicao_planilhas,
+from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, medicao_grupos, medicao_planilhas,
                  medicoes, pdfs, permissoes,
                  planilha_envio, reajuste, siga, tempo)
 from app.api_auth import conexao
@@ -611,6 +611,9 @@ def registrar_planilha(contrato_id: ID,
                        eml: UploadFile | None = File(None),
                        documentos: list[UploadFile] = File([]),
                        documentos_tipos: list[str] = Form([]),
+                       planilha_pdf: UploadFile | None = File(None),
+                       reajuste_xlsx: UploadFile | None = File(None),
+                       reajuste_pdf: UploadFile | None = File(None),
                        usuario: dict = Depends(exigir("editar_cadastros")),
                        conn: sqlite3.Connection = Depends(conexao)):
     """"Nova planilha/carta" na obra: a medicao entra em `planilha_gerada` com a versao 1; os avisos de periodo
@@ -619,8 +622,12 @@ def registrar_planilha(contrato_id: ID,
     #925 (Nova medicao): com `enviada="sim"`, o envio por fora (data, meio, nº do protocolo ou link do SIGA, .eml)
     grava na MESMA transacao (`medicao_planilhas.registrar_com_envio`): tudo ou nada, porque o pedido congela no
     envio. #952: `documentos` (os arquivos) e `documentos_tipos` (o tipo de cada um, na mesma ordem) sao os documentos
-    complementares anexados na abertura; entram na mesma transacao."""
+    complementares anexados na abertura; entram na mesma transacao.
+    #953 (parte B): a carta assinada so' e' pedida quando a planilha/carta ja' foi enviada por fora; a que o sistema
+    envia e' montada e assinada no passo "Planilha e carta". `planilha_pdf`, `reajuste_xlsx` e `reajuste_pdf` (todos
+    opcionais) sao os arquivos da planilha que entram nas cartas (Q5, Q9)."""
     from app import notas_envio
+    from app.api_cartas_medicao import arquivo_validado     # import local: ele importa este modulo
     _contrato_existe(conn, contrato_id)
     envio = None
     if enviada == "sim":
@@ -642,8 +649,9 @@ def registrar_planilha(contrato_id: ID,
         if oficio is not None and not oficio.filename:
             oficio = None
         # #953 (Q8): onde a planilha/carta nao vai ao orgao (MT-PAR, SES, prefeituras) a carta e' a da nota e so'
-        # existe depois: o registro dispensa; nas outras obras ela continua obrigatoria
-        if oficio is None and not planilha_envio.carta_opcional(conn, contrato_id):
+        # existe depois: o registro dispensa. Nas outras, so' a planilha/carta ja' enviada por fora traz a carta; a
+        # que vai pelo sistema e' montada e assinada no passo (parte B)
+        if oficio is None and envio is not None and not planilha_envio.carta_opcional(conn, contrato_id):
             raise ValueError("Anexe a carta de ofício assinada")
         documentos = [d for d in documentos if d.filename]
         if len(documentos) != len(documentos_tipos):
@@ -652,6 +660,8 @@ def registrar_planilha(contrato_id: ID,
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     validados = _anexos_validados(oficio, planilha)
+    da_planilha = [(t, *arquivo_validado(t, a)) for t, a in (("planilha_pdf", planilha_pdf),
+                   ("reajuste_xlsx", reajuste_xlsx), ("reajuste_pdf", reajuste_pdf)) if a is not None and a.filename]
     complementares, soma = [], 0
     for t, d in zip(documentos_tipos, documentos, strict=True):
         nome, conteudo, ext = peca_validada(d)
@@ -666,8 +676,12 @@ def registrar_planilha(contrato_id: ID,
             rel, sha = arquivos.gravar_bytes("planilhas", conteudo, ext)
             gravados.append({"tipo": t, "nome": nome, "arquivo": rel, "sha256": sha, "tamanho": len(conteudo),
                              "ext": ext})
+        dos_arquivos = []
+        for t, nome, conteudo in da_planilha:
+            rel, sha = arquivos.gravar_bytes("planilhas", conteudo, cartas_medicao.ARQUIVOS[t][1])
+            dos_arquivos.append({"tipo": t, "nome": nome, "arquivo": rel, "sha256": sha, "tamanho": len(conteudo)})
         r = _gravar_e_registrar(conn, validados, lambda anexos: medicao_planilhas.registrar_com_envio(
-            conn, usuario["id"], contrato_id, dados, anexos, envio, arquivo_eml, gravados))
+            conn, usuario["id"], contrato_id, dados, anexos, envio, arquivo_eml, gravados, dos_arquivos))
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return _ler_grupos(conn, usuario["id"], r, validados)

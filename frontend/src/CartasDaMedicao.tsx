@@ -1,0 +1,275 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { api, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
+import { fmtTamanho } from "./formato";
+import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
+import { useMensagem } from "./mensagemFlutuante";
+import { Aviso, Janela, Selo } from "./pecasKit";
+import { fmtData, fmtDataPura } from "./tempo";
+
+// Issue #953, parte B: o bloco "Cartas" do passo "Planilha e carta". O sistema escreve a carta com o texto do contrato
+// (cadastro `carta_medicao`); a pessoa confere o texto e o numero, monta o PDF (carta, PDF da planilha e o que vai no
+// oficio, com as ancoras do DocuSign), baixa, assina e anexa o assinado. Na obra sem texto cadastrado, anexa a carta
+// pronta. O servidor diz tudo (GET /api/medicoes/{id}/cartas); a tela so' mostra e chama.
+
+export type CartaMontada = { id: number; origem: "montada" | "pronta"; numero_oficio: string | null; na_carta: string | null;
+  data: string | null; paginas: number | null; montada_em: string | null; assinada: boolean; assinada_em: string | null;
+  desatualizada: boolean };
+export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; referencia: string;
+  assunto: string; vocativo: string; corpo: string; numero_oficio: string | null; na_carta: string | null;
+  montada: CartaMontada | null; faltam: { rotulo: string; exigido: boolean }[] };
+type ArquivoDaPlanilha = { tipo: string; rotulo: string; ext: string;
+  atual: { id: number; nome: string; tamanho: number; usuario: string | null; criado_em: string; desatualizado: boolean } | null };
+export type EstadoCartas = { medicao_id: number; cadastrado: boolean; aviso: string | null; com_reajuste: boolean;
+  cartas: CartaDoPasso[]; arquivos: ArquivoDaPlanilha[]; pronta: CartaMontada | null; carta_da_versao: boolean; com_envio: boolean };
+type Numero = { numero_oficio: string; na_carta: string; usos: string[] };
+
+/** A medicao segue o caminho das cartas deste bloco (sem a carta assinada na versao). */
+export const usaCartas = (e: EstadoCartas | null): e is EstadoCartas =>
+  !!e && Array.isArray(e.cartas) && e.com_envio && !e.carta_da_versao;
+
+/** O estado das cartas, lido de novo a cada `versao` (a pagina sobe o numero depois de cada gravacao). */
+export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | null, (e: EstadoCartas) => void, () => void] {
+  const [e, setE] = useState<EstadoCartas | null>(null);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let vivo = true;
+    api<EstadoCartas>(`/api/medicoes/${medicaoId}/cartas`)
+      .then(x => { if (vivo) setE(x && Array.isArray(x.cartas) ? x : null); })
+      .catch(() => { if (vivo) setE(null); });
+    return () => { vivo = false; };
+  }, [medicaoId, versao, n]);
+  return [e, setE, () => setN(x => x + 1)];
+}
+
+function situacao(c: CartaMontada | null) {
+  if (!c) return <Selo>Não montada</Selo>;
+  if (c.desatualizada) return <Selo tom="ruim">Desatualizada</Selo>;
+  if (c.assinada) return <Selo tom="bom">Assinada</Selo>;
+  return <Selo tom="alerta">Sem assinatura</Selo>;
+}
+
+const baixar = (href: string, rotulo: string) => <a className="k-link" href={href} aria-label={rotulo}>Baixar</a>;
+
+export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; editavel: boolean; aoMudar: (x?: EstadoCartas) => void }) {
+  const mostrar = useMensagem();
+  const entrada = useRef<HTMLInputElement>(null);
+  const alvo = useRef<{ url: string; campos: Record<string, string>; feito: string } | null>(null);
+  const [aceita, setAceita] = useState("application/pdf,.pdf");
+  const [ocupado, setOcupado] = useState(false);
+  const [recusa, setRecusa] = useState("");
+  const [aberta, setAberta] = useState<CartaDoPasso | null>(null);
+  const mid = e.medicao_id;
+
+  async function agir(fn: () => Promise<unknown>, feito: string) {
+    setOcupado(true); setRecusa("");
+    try {
+      const r = await fn();
+      mostrar({ titulo: feito });
+      aoMudar(r && typeof r === "object" && Array.isArray((r as EstadoCartas).cartas) ? r as EstadoCartas : undefined);
+    } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setOcupado(false); }
+  }
+  function escolher(url: string, feito: string, campos: Record<string, string> = {}, ext = "pdf") {
+    alvo.current = { url, campos, feito };
+    setAceita(ext === "xlsx" ? ".xlsx" : "application/pdf,.pdf");
+    setTimeout(() => entrada.current?.click());
+  }
+  function anexar(arquivo: File | undefined) {
+    const a = alvo.current;
+    if (!arquivo || !a) return;
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(a.campos)) fd.append(k, v);
+    fd.append("arquivo", arquivo);
+    void agir(() => apiForm(a.url, fd), a.feito);
+  }
+
+  const semTexto = !e.cadastrado;
+  return (
+    <Bloco titulo="Cartas">
+      {semTexto && e.aviso && <Aviso tom="alerta">{e.aviso}</Aviso>}
+      {semTexto ? (
+        <Lista>
+          <LinhaLista icone={e.pronta ? "feito" : "erro"} titulo="Carta assinada"
+            apoio={e.pronta ? (e.pronta.desatualizada ? <Selo tom="ruim" pequeno>Desatualizada</Selo> : `anexada em ${fmtData(e.pronta.assinada_em ?? "")}`)
+              : <Selo tom="alerta" pequeno>faltando</Selo>}
+            acao={<span className="k-botao-lista">
+              {e.pronta && baixar(`/api/medicoes/${mid}/cartas/${e.pronta.id}/assinado`, "Baixar a carta assinada")}
+              {editavel && <Botao pequeno disabled={ocupado} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
+                {e.pronta ? "Trocar" : "Anexar"}</Botao>}
+            </span>} />
+        </Lista>
+      ) : (
+        <>
+          <div className="k-cartao k-cartao--sem-recuo"><div className="k-cartao__rolagem">
+            <table className="k-tabela k-tabela--compacta k-tabela--blocos" aria-label="Cartas da medição">
+              <thead className="k-tabela__cabeca"><tr>
+                <th scope="col">Carta</th><th scope="col">Nº</th><th scope="col">Situação</th><th scope="col"><span className="k-so-leitor">Ações</span></th>
+              </tr></thead>
+              <tbody>
+                {e.cartas.map(c => {
+                  const m = c.montada;
+                  return (
+                    <tr key={c.papel} className="k-tabela__linha">
+                      <th scope="row"><span className="k-tabela__titulo">{c.rotulo}</span></th>
+                      <td data-rotulo="Nº">{m?.na_carta ?? "—"}</td>
+                      <td data-rotulo="Situação">{situacao(m)}</td>
+                      <td><span className="k-botao-lista">
+                        {m && baixar(`/api/medicoes/${mid}/cartas/${m.id}/${m.assinada ? "assinado" : "montado"}`,
+                          `Baixar ${c.rotulo.toLowerCase()}${m.assinada ? " assinada" : ""}`)}
+                        {editavel && <Botao pequeno disabled={ocupado} onClick={() => { setRecusa(""); setAberta(c); }}>
+                          {m ? "Montar de novo" : "Montar PDF"}</Botao>}
+                        {editavel && m && (
+                          <Botao pequeno disabled={ocupado} aria-label={`Anexar ${c.rotulo.toLowerCase()} assinada`}
+                            onClick={() => escolher(`/api/medicoes/${mid}/cartas/${c.papel}/assinada`, "Carta assinada anexada.")}>
+                            Anexar assinada</Botao>
+                        )}
+                      </span></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div></div>
+          {e.cartas.flatMap(c => c.faltam.filter(f => f.exigido).map(f => (
+            <Aviso key={`${c.papel}-${f.rotulo}`} tom="alerta" linha>{`${c.rotulo} sem ${f.rotulo.charAt(0).toLowerCase()}${f.rotulo.slice(1)}`}</Aviso>
+          )))}
+          {e.arquivos.length > 0 && (
+            <Lista>
+              {e.arquivos.map(a => {
+                const x = a.atual;
+                return (
+                  <LinhaLista key={a.tipo} icone={x ? "feito" : "arquivo"} titulo={a.rotulo}
+                    apoio={x ? <>{`${x.nome} · ${fmtTamanho(x.tamanho)}`}{x.desatualizado && <> <Selo tom="alerta" pequeno>versão anterior</Selo></>}</> : "—"}
+                    acao={<span className="k-botao-lista">
+                      {x && baixar(`/api/medicoes/${mid}/planilha-arquivos/${x.id}`, `Baixar ${a.rotulo}`)}
+                      {editavel && <Botao pequeno disabled={ocupado} aria-label={`${x ? "Trocar" : "Anexar"} ${a.rotulo}`}
+                        onClick={() => escolher(`/api/medicoes/${mid}/planilha-arquivos`, "Arquivo anexado.", { tipo: a.tipo }, a.ext)}>
+                        {x ? "Trocar" : "Anexar"}</Botao>}
+                      {editavel && x && <Tirar rotulo={`Remover ${a.rotulo}`} desligado={ocupado}
+                        aoTirar={() => void agir(() => api(`/api/medicoes/${mid}/planilha-arquivos/${x.id}/remover`, { method: "POST", body: "{}" }), "Arquivo removido.")} />}
+                    </span>} />
+                );
+              })}
+            </Lista>
+          )}
+        </>
+      )}
+      {editavel && <input ref={entrada} type="file" hidden accept={aceita} onChange={ev => { anexar(ev.target.files?.[0]); ev.target.value = ""; }} />}
+      {recusa && <Recusa>{recusa}</Recusa>}
+      {aberta && <JanelaCarta mid={mid} carta={aberta} aoFechar={() => setAberta(null)}
+        aoMontar={(r, numero) => { setAberta(null); mostrar({ titulo: "PDF montado.", texto: `Carta ${numero}.` }); aoMudar(r); }} />}
+    </Bloco>
+  );
+}
+
+const linhas = (t: string) => t.split("\n").map(x => x.trim()).filter(Boolean);
+
+/** "Montar PDF": o texto da carta para conferir e editar, o numero (com o aviso do numero ja' usado, que nao trava) e a
+ *  data (a de hoje; a pessoa troca). "Baixar prévia" baixa o PDF so' da carta; "Montar PDF" grava a montagem. */
+function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
+  mid: number; carta: CartaDoPasso; aoFechar: () => void; aoMontar: (r: EstadoCartas, numero: string) => void;
+}) {
+  const id = useId();
+  const [numero, setNumero] = useState(carta.numero_oficio ?? "");
+  const [data, setData] = useState(carta.montada?.data ?? carta.data);
+  const [destinatario, setDestinatario] = useState(carta.destinatario.join("\n"));
+  const [ac, setAc] = useState(carta.ac.join("\n"));
+  const [referencia, setReferencia] = useState(carta.referencia);
+  const [assunto, setAssunto] = useState(carta.assunto);
+  const [vocativo, setVocativo] = useState(carta.vocativo);
+  const [corpo, setCorpo] = useState(carta.corpo);
+  const [conferido, setConferido] = useState<Numero | null>(null);
+  const [tentou, setTentou] = useState(false);
+  const [ocupado, setOcupado] = useState<"" | "previa" | "montar">("");
+  const [recusa, setRecusa] = useState("");
+
+  const faltaNumero = !numero.trim() ? "Informe o nº da carta." : undefined;
+  const erroNumero = tentou ? faltaNumero : undefined;
+
+  useEffect(() => {
+    const n = numero.trim();
+    if (!n) { setConferido(null); return; }
+    let vivo = true;
+    const t = setTimeout(() => {
+      api<Numero>(`/api/medicoes/${mid}/cartas/numero?numero=${encodeURIComponent(n)}${data ? `&data=${data}` : ""}`)
+        .then(x => { if (vivo) setConferido(x && typeof x.na_carta === "string" ? x : null); })
+        .catch(() => { if (vivo) setConferido(null); });
+    }, 300);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [mid, numero, data]);
+
+  const corpoDoPedido = () => JSON.stringify({ numero_oficio: numero.trim(), data: data || null, destinatario: linhas(destinatario),
+    ac: linhas(ac), referencia, assunto, vocativo, corpo });
+
+  async function previa() {
+    setTentou(true);
+    if (faltaNumero) { document.getElementById(`${id}-numero`)?.focus(); return; }
+    setOcupado("previa"); setRecusa("");
+    try {
+      await baixarArquivoJson(`/api/medicoes/${mid}/cartas/${carta.papel}/previa`, corpoDoPedido(), "carta-previa.pdf");
+    } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setOcupado(""); }
+  }
+
+  async function montar() {
+    setTentou(true);
+    if (faltaNumero) { document.getElementById(`${id}-numero`)?.focus(); return; }
+    setOcupado("montar"); setRecusa("");
+    try {
+      const r = await api<EstadoCartas & { numero_oficio: string }>(`/api/medicoes/${mid}/cartas/${carta.papel}/montar`,
+        { method: "POST", body: corpoDoPedido() });
+      aoMontar(r, conferido?.na_carta ?? r.numero_oficio);
+    } catch (x) { setRecusa(mensagemDeErro(x)); } finally { setOcupado(""); }
+  }
+
+  return (
+    <Janela titulo={`Montar ${carta.rotulo.toLowerCase()}`} largura="larga" formulario aoFechar={aoFechar}
+      pe={<>
+        <Botao disabled={!!ocupado} onClick={aoFechar}>Descartar</Botao>
+        <Botao ocupado={ocupado === "previa"} disabled={!!ocupado} onClick={() => void previa()}>Baixar prévia</Botao>
+        <Botao tom="cheio" ocupado={ocupado === "montar"} disabled={!!ocupado} onClick={() => void montar()}>Montar PDF</Botao>
+      </>}>
+      <div className="k-pilha">
+        {carta.montada?.assinada && <Aviso tom="alerta">A carta assinada deixa de valer: o PDF novo precisa ser assinado de novo.</Aviso>}
+        <Grade n={2}>
+          <Campo rotulo="Nº da carta" id={`${id}-numero`} obrigatorio erro={erroNumero} ajuda={conferido ? conferido.na_carta : undefined}>
+            <input id={`${id}-numero`} className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40} autoFocus
+              placeholder="Ex.: 404" value={numero} onChange={ev => setNumero(ev.target.value)} />
+          </Campo>
+          <Campo rotulo="Data" id={`${id}-data`}>
+            <input id={`${id}-data`} type="date" className="k-campo__entrada" value={data} onChange={ev => setData(ev.target.value)} />
+          </Campo>
+        </Grade>
+        {conferido && conferido.usos.length > 0 && (
+          <Aviso tom="alerta" titulo={`Nº ${conferido.na_carta} já usado`}>{conferido.usos.join("; ")}</Aviso>
+        )}
+        <Grade n={2}>
+          <Campo rotulo="Destinatário" id={`${id}-dest`} tipo="area" obrigatorio>
+            <textarea id={`${id}-dest`} className="k-campo__entrada" rows={3} value={destinatario} onChange={ev => setDestinatario(ev.target.value)} />
+          </Campo>
+          <Campo rotulo="A/C" id={`${id}-ac`} tipo="area">
+            <textarea id={`${id}-ac`} className="k-campo__entrada" rows={3} value={ac} onChange={ev => setAc(ev.target.value)} />
+          </Campo>
+        </Grade>
+        <Campo rotulo="Referência" id={`${id}-ref`} obrigatorio largo>
+          <input id={`${id}-ref`} className="k-campo__entrada" maxLength={300} value={referencia} onChange={ev => setReferencia(ev.target.value)} />
+        </Campo>
+        <Campo rotulo="Assunto" id={`${id}-assunto`} obrigatorio largo>
+          <input id={`${id}-assunto`} className="k-campo__entrada" maxLength={300} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+        </Campo>
+        <Campo rotulo="Vocativo" id={`${id}-voc`} obrigatorio largo>
+          <input id={`${id}-voc`} className="k-campo__entrada" maxLength={300} value={vocativo} onChange={ev => setVocativo(ev.target.value)} />
+        </Campo>
+        <Campo rotulo="Texto" id={`${id}-corpo`} tipo="area" obrigatorio largo>
+          <textarea id={`${id}-corpo`} className="k-campo__entrada" rows={12} maxLength={20000} value={corpo} onChange={ev => setCorpo(ev.target.value)} />
+        </Campo>
+        {carta.faltam.length > 0 && (
+          <Aviso tom="alerta" titulo="Fora do PDF">{carta.faltam.map(f => f.rotulo).join("; ")}</Aviso>
+        )}
+        {carta.montada && (
+          <Arquivo tipo="pdf" nome={`${carta.rotulo} ${carta.montada.na_carta ?? ""}`.trim()}
+            detalhe={`montada em ${carta.montada.montada_em ? fmtData(carta.montada.montada_em) : "—"}${carta.montada.data ? ` · data ${fmtDataPura(carta.montada.data)}` : ""}`} />
+        )}
+        {recusa && <Recusa>{recusa}</Recusa>}
+      </div>
+    </Janela>
+  );
+}

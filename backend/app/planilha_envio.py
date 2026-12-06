@@ -18,7 +18,8 @@ import hashlib
 import io
 import zipfile
 
-from app import arquivos, auditoria, carta, correio, db, envio_reserva, espelhos, medicoes, oficios, pleitos, tempo, texto
+from app import (arquivos, auditoria, carta, cartas_medicao, correio, db, envio_reserva, espelhos, medicoes, oficios,
+                 pleitos, tempo, texto)
 from app.protocolo import AnexosMudaram     # a mesma recusa (com `codigo`) do envio da nota e do protocolo
 # issue #462: a mesma regra cobra (ou nao) a peca na etapa `medicao` do protocolo
 from app.protocolo import PECA_NO_OFICIO, tipos_no_oficio
@@ -91,11 +92,11 @@ def _recusa(conn, m: dict) -> str | None:
     v = _vigente(conn, m["id"])
     if v is None:
         return f"{nome} não tem planilha/carta registrada"
-    if v["arquivo"] is None:     # issue #953: a obra que registra a planilha sem carta (Q8) nao envia sem ela
-        return f"A versão {v['versao']} não tem a carta assinada: registre uma revisão com a carta"
     if v["versao"] <= _ultima_enviada(conn, m):
         return f"A versão {v['versao']} da planilha/carta já foi enviada: para enviar de novo, registre uma revisão"
-    return None
+    # issue #953: a carta vem da montagem no passo (contrato com texto), da carta pronta anexada no passo ou da versao;
+    # sem nenhuma, o e-mail nao sai
+    return cartas_medicao.do_envio(conn, m, v)["recusa"]
 
 
 def carta_opcional(conn, contrato_id: int) -> bool:
@@ -159,7 +160,14 @@ def situacao(conn, medicao_id: int) -> dict:
         pedidas = []
     return {"disponivel": motivo is None, "motivo": motivo, "envios": envios(conn, medicao_id),
             "reserva": _reserva(conn, medicao_id), "pecas": pecas(conn, medicao_id),
-            "pecas_do_orgao": [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in _ordem(pedidas)]}
+            "pecas_do_orgao": [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in _ordem(pedidas)],
+            # #953: onde o sistema monta a carta, o que vai no oficio se anexa em PDF e entra no PDF montado
+            "carta_montada": _tem_carta_montada(conn, m)}
+
+
+def _tem_carta_montada(conn, m: dict) -> bool:
+    r = conn.execute("SELECT carta_medicao FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()
+    return bool(r) and m["tipo"] in cartas_medicao.COM_CARTA and carta_montada(dict(r))
 
 
 # --- pecas do orgao --------------------------------------------------------------------------------
@@ -198,9 +206,26 @@ def documentos_da_abertura(conn, contrato_id: int, natureza: str) -> list[dict]:
     return [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in _ordem(pedidas)]
 
 
+def _contrato(conn, contrato_id: int) -> dict:
+    return dict(conn.execute("SELECT * FROM contratos WHERE id=?", (contrato_id,)).fetchone())
+
+
+def carta_montada(c: dict) -> bool:
+    """Issue #953 (Q10): na obra com o texto da carta cadastrado, o sistema monta o PDF da carta e poe nele os
+    documentos "vai no oficio"; a pessoa os anexa em PDF como os outros. Nas outras, eles ja' vem na carta assinada."""
+    return cartas_medicao.do_contrato(c) is not None
+
+
+def _no_oficio_recusado(c: dict, ext: str) -> str | None:
+    if not carta_montada(c):
+        return PECA_NO_OFICIO
+    return None if ext == "pdf" else "O documento que vai na carta de ofício é um PDF"
+
+
 def conferir_documentos_da_abertura(conn, contrato_id: int, natureza: str, tipos: list[str]) -> list[dict]:
-    """Recusa antes de gravar qualquer arquivo: documento que o orgao nao pede, o que vai no oficio, dois arquivos
-    para o mesmo documento. Devolve a lista oferecida (para o registro do que faltou)."""
+    """Recusa antes de gravar qualquer arquivo: documento que o orgao nao pede, o que vai no oficio (fora da obra em
+    que o sistema monta a carta), dois arquivos para o mesmo documento. Devolve a lista oferecida (para o registro do
+    que faltou)."""
     pedidos = documentos_da_abertura(conn, contrato_id, natureza)
     if not tipos:
         return pedidos
@@ -216,7 +241,7 @@ def conferir_documentos_da_abertura(conn, contrato_id: int, natureza: str, tipos
             anexaveis = [x["rotulo"] for x in pedidos if not x["no_oficio"]]
             raise ValueError("O órgão não pede este documento nesta medição" +
                              (f": use {', '.join(anexaveis)}" if anexaveis else ""))
-        if por_tipo[t]["no_oficio"]:
+        if por_tipo[t]["no_oficio"] and not carta_montada(_contrato(conn, contrato_id)):
             raise ValueError(PECA_NO_OFICIO)
     return pedidos
 
@@ -229,7 +254,10 @@ def gravar_documentos_da_abertura(conn, usuario_id: int, medicao_id: int, contra
     pedidos = conferir_documentos_da_abertura(conn, contrato_id, natureza, [d["tipo"] for d in documentos])
     if not pedidos:
         return
+    no_oficio = {x["tipo"] for x in pedidos if x["no_oficio"]}
     for d in documentos:
+        if d["tipo"] in no_oficio and (motivo := _no_oficio_recusado(_contrato(conn, contrato_id), d["ext"])):
+            raise ValueError(motivo)
         peca_id = conn.execute(
             "INSERT INTO medicao_planilha_pecas (medicao_id, tipo, nome, arquivo, sha256, tamanho, ext, usuario_id) "
             "VALUES (?,?,?,?,?,?,?,?)",
@@ -240,7 +268,8 @@ def gravar_documentos_da_abertura(conn, usuario_id: int, medicao_id: int, contra
     auditoria.registrar(conn, usuario_id, "medicao.documentos_abertura", "medicao", medicao_id, None,
                         {"anexados": sorted(anexados),
                          "faltando": [{"tipo": x["tipo"], "rotulo": x["rotulo"], "exigida": bool(x["exigida"])}
-                                      for x in pedidos if not x["no_oficio"] and x["tipo"] not in anexados]})
+                                      for x in pedidos if x["tipo"] not in anexados
+                                      and (not x["no_oficio"] or carta_montada(_contrato(conn, contrato_id)))]})
 
 
 def pecas(conn, medicao_id: int) -> list[dict]:
@@ -285,8 +314,8 @@ def adicionar_peca(conn, usuario_id: int, medicao_id: int, tipo: str, nome: str,
         anexaveis = [r for t, r in pedidas.items() if t not in no_oficio]
         raise ValueError("O órgão não pede esta peça nesta medição" +
                          (f": use {', '.join(anexaveis)}" if anexaveis else ""))
-    if tipo in no_oficio:
-        raise ValueError(PECA_NO_OFICIO)
+    if tipo in no_oficio and (motivo := _no_oficio_recusado(c, ext)):
+        raise ValueError(motivo)
     rel, sha = arquivos.gravar_bytes("planilhas", dados, ext)
     with db.mutacao(conn):
         _editavel(conn, _medicao(conn, medicao_id))       # de novo sob o lock: o estado pode ter mudado no meio
@@ -340,14 +369,23 @@ def _zip(nome: str, dados: bytes) -> bytes:
     return buf.getvalue()
 
 
-def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str]) -> list[tuple[str, bytes, str]]:
-    """(nome, bytes, origem): o oficio assinado, a planilha zipada e as pecas anexadas, nessa ordem (sem as que vao
-    no oficio assinado, `no_oficio`)."""
+def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
+            cartas: dict) -> list[tuple[str, bytes, str]]:
+    """(nome, bytes, origem): a carta (ou as duas cartas, #953: a de medicao e a do reajuste, cada uma com o seu
+    numero), a planilha zipada, a planilha de reajuste zipada (#953, Q9) e as pecas anexadas, nessa ordem (sem as que
+    vao dentro do PDF da carta, `no_oficio`). `cartas` e' `cartas_medicao.do_envio`."""
     base = _base(c, m, v["versao"])
     ext = v["arquivo_planilha"].rsplit(".", 1)[-1]
-    out = [(f"{oficio} - {base}.pdf", arquivos.caminho_seguro(v["arquivo"]).read_bytes(), "oficio"),
-           (f"Planilha - {base}.zip",
-            _zip(f"Planilha - {base}.{ext}", arquivos.caminho_seguro(v["arquivo_planilha"]).read_bytes()), "planilha")]
+    out = [(f"{k['numero_oficio'] or oficio} - {base}{' - Reajuste' if k['papel'] == 'reajuste' else ''}.pdf",
+            arquivos.caminho_seguro(k["arquivo"]).read_bytes(), "oficio") for k in cartas["cartas"]]
+    out.append((f"Planilha - {base}.zip",
+                _zip(f"Planilha - {base}.{ext}", arquivos.caminho_seguro(v["arquivo_planilha"]).read_bytes()),
+                "planilha"))
+    reajuste = cartas_medicao.arquivos_da_planilha(conn, m["id"]).get("reajuste_xlsx")
+    if reajuste and m["tipo"] in cartas_medicao.COM_CARTA and cartas_medicao.reajuste_da_medicao(conn, m):
+        out.append((f"Planilha de reajuste - {base}.zip",
+                    _zip(f"Planilha de reajuste - {base}.xlsx", arquivos.caminho_seguro(reajuste["arquivo"]).read_bytes()),
+                    "planilha"))
     out += [(p["nome"], arquivos.caminho_seguro(p["arquivo"]).read_bytes(), "pecas")
             for p in _pecas_com_arquivo(conn, m["id"], no_oficio)]
     return out
@@ -355,7 +393,9 @@ def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str]) -
 
 def _lista_anexos(regras: dict, m: dict, anexos: list[tuple[str, bytes, str]], tipos: set[str]) -> str:
     """"ofício, planilha editável e memória de cálculo da medição": so' o que vai (regra do envio ao orgao)."""
-    itens = [{"oficio": "ofício", "planilha": "planilha editável"}[o] for _, _, o in anexos if o != "pecas"]
+    quantos = {o: sum(1 for _, _, x in anexos if x == o) for o in ("oficio", "planilha")}
+    itens = [(um if quantos[o] == 1 else varios) for o, um, varios in (
+        ("oficio", "ofício", "ofícios"), ("planilha", "planilha editável", "planilhas editáveis")) if quantos[o]]
     itens += [x["rotulo"][:1].lower() + x["rotulo"][1:] for x in _config_pecas(regras, m["tipo"]) if x["tipo"] in tipos]
     return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + " e " + itens[-1]
 
@@ -389,9 +429,12 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     c, familia, regras = _contexto(conn, m)
     textos = _textos(conn, familia)
     v = _vigente(conn, medicao_id)
-    oficio = _oficio(conn, c, numero_oficio, hoje)
+    cartas = cartas_medicao.do_envio(conn, m, v)
+    # #953: com as cartas montadas no passo, o numero e' o da (primeira) carta; sem elas, o digitado aqui
+    da_carta = next((k["numero_oficio"] for k in cartas["cartas"] if k["numero_oficio"]), None)
+    oficio = da_carta or _oficio(conn, c, numero_oficio, hoje)
     no_oficio = tipos_no_oficio(familia, regras, c)
-    anexos = _anexos(conn, c, m, v, oficio, no_oficio)
+    anexos = _anexos(conn, c, m, v, oficio, no_oficio, cartas)
     presentes = {p["tipo"] for p in pecas(conn, medicao_id)} - no_oficio     # so' o que vai (lista do corpo)
     campos = _campos(c, m, v, oficio, _lista_anexos(regras, m, anexos, presentes))
     para, copia = pleitos._destinatarios(conn, regras, c, hoje)     # protocolo do orgao, fiscal e as copias
@@ -399,13 +442,14 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
     total = sum(len(b) for _, b, _ in anexos)
-    pend = [{"codigo": "peca", "mensagem": f"Falta a peça que o órgão exige: {x['rotulo']}"}
-            for x in _config_pecas(regras, m["tipo"], no_oficio)
-            if x["exigida"] and not x["no_oficio"] and x["tipo"] not in presentes]
+    pend = cartas["pendencias"] + [{"codigo": "peca", "mensagem": f"Falta a peça que o órgão exige: {x['rotulo']}"}
+                                   for x in _config_pecas(regras, m["tipo"], no_oficio)
+                                   if x["exigida"] and not x["no_oficio"] and x["tipo"] not in presentes]
     if total > correio.MAX_TOTAL:
         pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
                                                       f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
     return {"medicao_id": medicao_id, "planilha_id": v["id"], "versao": v["versao"], "numero_oficio": oficio,
+            "oficio_da_carta": da_carta is not None,
             "para": para, "copia": copia, "assunto": carta.preencher(textos["email_assunto"], campos).strip(),
             "corpo": carta.preencher(textos["email_corpo"], campos).strip(),
             "anexos": [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest(), "origem": o}
@@ -459,7 +503,8 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
             raise ValueError(SEM_ENVIO[familia])
         v = conn.execute("SELECT * FROM medicao_planilhas WHERE id=?", (pv["planilha_id"],)).fetchone()
         # a marca do cadastro e' lida de novo: mudou desde a previa, os anexos mudam e a conferencia recusa
-        rotulados = _anexos(conn, c, m, dict(v), pv["numero_oficio"], tipos_no_oficio(familia, regras, c))
+        rotulados = _anexos(conn, c, m, dict(v), pv["numero_oficio"], tipos_no_oficio(familia, regras, c),
+                            cartas_medicao.do_envio(conn, m, dict(v)))
         _conferir_anexos([{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest()}
                           for n, b, _ in rotulados], pv["anexos"])
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],

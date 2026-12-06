@@ -17,14 +17,16 @@ periodo. O resto vem do cadastro, e a pessoa confere e pode editar antes do PDF.
 (o das cartas de pleito): muda por contrato o texto, nao a posicao dos blocos.
 
 Aqui ficam a regra do cadastro (`normalizar`, usada por `cadastro_arquivos`), a decisao de quais cartas a medicao tem,
-a carta sugerida e o PDF dela. Guardar a carta, montar o PDF com a planilha e as ancoras e receber o assinado sao da
-segunda parte da #953.
+a carta sugerida e o PDF dela (parte A), e, na parte B, os arquivos da planilha que entram na carta (o PDF exportado
+do Excel e a planilha de reajuste), o PDF montado com as ancoras do DocuSign (tabela `medicao_cartas`, migracao 111),
+o assinado, a carta pronta do contrato sem texto e as cartas que vao no e-mail (`do_envio`, lido por
+`planilha_envio`). A conferencia do assinado e' a parte C.
 """
 import datetime
 import json
 import string
 
-from app import carta, medicao_planilhas, medicoes, oficios, tempo
+from app import arquivos, auditoria, carta, db, medicao_planilhas, medicoes, oficios, tempo
 
 MODOS = ("junto", "carta_separada", "email_separado", "sem_carta")
 PAPEIS = ("medicao", "reajuste", "medicao_reajuste")
@@ -228,11 +230,15 @@ def numeros(conn, medicao_id: int, digitado: str, quantas: int, hoje: datetime.d
 
 def _destinatario_e_ac(conn, c: dict, cadastro: dict, hoje: datetime.date) -> tuple[list[str], list[str], str]:
     """Destinatario, "A/C" e vocativo: o do cadastro do contrato; sem ele, o do orgao e o fiscal vigente (como na carta
-    de pleito)."""
+    de pleito). O "A/C" da ultima carta montada do contrato vence os dois (Q11)."""
     from app import pleitos
     _, regras, o = pleitos._orgao(conn, c) if c.get("orgao_id") else (None, {}, {"nome": c.get("orgao") or ""})
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
-    ac = cadastro.get("ac")
+    # Q11: o "A/C" mudado numa carta vale para os proximos envios do contrato: vem da ultima carta montada dele
+    ultima = conn.execute("SELECT mc.texto FROM medicao_cartas mc JOIN medicoes m ON m.id=mc.medicao_id "
+                          "WHERE m.contrato_id=? AND mc.origem='montada' ORDER BY mc.id DESC LIMIT 1",
+                          (c["id"],)).fetchone()
+    ac = json.loads(ultima["texto"]).get("ac") if ultima else cadastro.get("ac")
     if ac is None:
         ac = []
         if f and (f["nome"] or f["email"]):
@@ -270,7 +276,7 @@ def sugeridas(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
             "com_reajuste": com_reajuste, "cartas": cartas}
 
 
-# --- o PDF ---------------------------------------------------------------------------------------------
+# --- o PDF da carta ------------------------------------------------------------------------------------
 
 def _local(conn, c: dict, campos: dict) -> tuple[str, list[str]]:
     """A cidade da data e as linhas da assinatura: as da familia do orgao em `cartas.yaml`, como na carta de pleito.
@@ -285,11 +291,9 @@ def _local(conn, c: dict, campos: dict) -> tuple[str, list[str]]:
             proprio or fam.get("assinatura") or cfg.get("signatario") or [])
 
 
-def gerar(conn, medicao_id: int, papel: str, dados: dict, hoje: datetime.date | None = None) -> bytes:
-    """O PDF de uma carta com o que a pessoa conferiu: `numero_oficio` (digitado), `data` (ISO; sem ela, hoje),
-    `destinatario`, `ac`, `referencia`, `assunto`, `vocativo` e `corpo`. O papel tem de ser um dos da medicao."""
-    hoje = hoje or tempo.hoje_local()
-    m, c = _contexto(conn, medicao_id)
+def _pdf_carta(conn, m: dict, c: dict, papel: str, dados: dict, hoje: datetime.date,
+               ancora: str | None = None) -> tuple[bytes, str, datetime.date]:
+    """(PDF da carta, numero canonico, data). Recusa a carta que a medicao nao tem."""
     cadastro = do_contrato(c)
     if cadastro is None:
         raise ValueError(SEM_TEXTO)
@@ -298,8 +302,409 @@ def gerar(conn, medicao_id: int, papel: str, dados: dict, hoje: datetime.date | 
     data = datetime.date.fromisoformat(dados["data"]) if dados.get("data") else hoje
     canon = oficios.canonico(dados.get("numero_oficio") or "", _sigla(conn, c), data.year)
     local, assinatura = _local(conn, c, _campos(conn, c, m))
-    return carta.gerar(carta.Carta(
+    pdf = carta.gerar(carta.Carta(
         numero=oficios.na_carta(canon), local_data=f"{local}, {carta.data_extenso(data)}.",
         destinatario=dados["destinatario"], ac=dados.get("ac") or [], referencia=dados["referencia"],
         assunto=dados["assunto"], vocativo=dados["vocativo"], corpo=dados["corpo"], assinatura=assinatura,
-        emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}))
+        emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}, ancora=ancora))
+    return pdf, canon, data
+
+
+def gerar(conn, medicao_id: int, papel: str, dados: dict, hoje: datetime.date | None = None) -> bytes:
+    """O PDF de uma carta com o que a pessoa conferiu: `numero_oficio` (digitado), `data` (ISO; sem ela, hoje),
+    `destinatario`, `ac`, `referencia`, `assunto`, `vocativo` e `corpo`. O papel tem de ser um dos da medicao. So' a
+    carta, sem a planilha nem as ancoras: e' a previa, que nao grava nada."""
+    m, c = _contexto(conn, medicao_id)
+    return _pdf_carta(conn, m, c, papel, dados, hoje or tempo.hoje_local())[0]
+
+
+# --- parte B: os arquivos da planilha que entram nas cartas ------------------------------------------------
+#
+# Issue #953 (Q5, Q9, Q10): a pessoa exporta o PDF da planilha no Excel, com as abas que vao, e o anexa (na abertura
+# ou no passo); a planilha de reajuste em arquivo separado tambem entra (vai no e-mail, zipada como a da medicao). O
+# PDF montado de cada carta junta a carta, o PDF da planilha e os documentos marcados "vai no oficio" (#462).
+
+ARQUIVOS = {"planilha_pdf": ("PDF da planilha", "pdf"), "reajuste_xlsx": ("Planilha de reajuste", "xlsx"),
+            "reajuste_pdf": ("PDF da planilha de reajuste", "pdf")}
+MONTE_DE_NOVO = "A planilha foi revisada enquanto a carta era montada: monte a carta de novo"
+CARTA_REMONTADA = "A carta foi montada de novo enquanto o assinado subia: baixe a carta nova e assine de novo"
+SEM_ASSINATURA = "{rotulo} sem assinatura conferida"
+DESATUALIZADA = ("{rotulo} montada antes da última mudança da planilha ou dos documentos que vão nela: monte e assine "
+                 "de novo")
+
+
+def arquivos_da_planilha(conn, medicao_id: int) -> dict[str, dict]:
+    """O arquivo vigente de cada tipo (o ultimo anexado e nao trocado)."""
+    return {r["tipo"]: dict(r) for r in conn.execute(
+        "SELECT a.id, a.tipo, a.planilha_id, a.nome, a.arquivo, a.sha256, a.tamanho, a.criado_em, u.nome AS usuario "
+        "FROM medicao_planilha_arquivos a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+        "WHERE a.medicao_id=? AND a.removido_em IS NULL ORDER BY a.id", (medicao_id,))}
+
+
+def arquivos_pedidos(conn, m: dict, c: dict) -> list[str]:
+    """Os arquivos que a medicao oferece anexar: o PDF da planilha onde a carta e' montada pelo sistema; a planilha de
+    reajuste (e o PDF dela, se uma carta a leva) quando a medicao tem o reajuste de mesmo nº."""
+    if m["tipo"] not in COM_CARTA:
+        return []
+    cadastro, com_reajuste = do_contrato(c), reajuste_da_medicao(conn, m) is not None
+    out = ["planilha_pdf"] if cadastro is not None else []
+    if com_reajuste:
+        out.append("reajuste_xlsx")
+        if cadastro is not None and any(p in ("reajuste", "medicao_reajuste") for p in papeis(cadastro, True)):
+            out.append("reajuste_pdf")
+    return out
+
+
+def inserir_arquivo(conn, usuario_id: int, medicao_id: int, planilha_id: int, tipo: str, nome: str, rel: str,
+                    sha: str, tamanho: int) -> int:
+    """Dentro de uma transacao: o arquivo novo do tipo; o anterior ganha `removido_em` (nada se apaga)."""
+    antes = conn.execute("SELECT id, nome, sha256 FROM medicao_planilha_arquivos WHERE medicao_id=? AND tipo=? "
+                         "AND removido_em IS NULL", (medicao_id, tipo)).fetchone()
+    conn.execute("UPDATE medicao_planilha_arquivos SET removido_em=datetime('now') WHERE medicao_id=? AND tipo=? "
+                 "AND removido_em IS NULL", (medicao_id, tipo))
+    aid = conn.execute(
+        "INSERT INTO medicao_planilha_arquivos (medicao_id, tipo, planilha_id, nome, arquivo, sha256, tamanho, "
+        "usuario_id) VALUES (?,?,?,?,?,?,?,?)",
+        (medicao_id, tipo, planilha_id, nome, rel, sha, tamanho, usuario_id)).lastrowid
+    auditoria.registrar(conn, usuario_id, "medicao.planilha_arquivo", "medicao", medicao_id,
+                        dict(antes) if antes else None,
+                        {"arquivo_id": aid, "tipo": tipo, "nome": nome, "sha256": sha, "planilha_id": planilha_id})
+    return aid
+
+
+def na_abertura(conn, contrato_id: int) -> dict:
+    """O que a Nova medicao oferece anexar para as cartas: o PDF da planilha onde o sistema monta a carta e, com o
+    reajuste preenchido, a planilha de reajuste e (se uma carta leva o reajuste) o PDF dela."""
+    r = conn.execute("SELECT carta_medicao FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    cadastro = do_contrato(dict(r)) if r else None
+    return {"carta_montada": cadastro is not None,
+            "reajuste_na_carta": cadastro is not None and any(p in ("reajuste", "medicao_reajuste")
+                                                               for p in papeis(cadastro, True))}
+
+
+def gravar_arquivos_da_abertura(conn, usuario_id: int, medicao_id: int, lista: list[dict]) -> None:
+    """Dentro da transacao da Nova medicao (`medicao_planilhas.registrar_com_envio`): os arquivos da planilha anexados
+    na abertura (ja' gravados no disco), na versao 1. O que a medicao nao recebe e' recusado e desfaz o registro."""
+    m, c = _contexto(conn, medicao_id)
+    pedidos = arquivos_pedidos(conn, m, c)
+    v = conn.execute("SELECT id FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
+                     (medicao_id,)).fetchone()
+    for a in lista:
+        if a["tipo"] not in pedidos:
+            raise ValueError(f"{medicoes.titulo(m)} não recebe {ARQUIVOS[a['tipo']][0].lower()}")
+        inserir_arquivo(conn, usuario_id, medicao_id, v["id"], a["tipo"], a["nome"], a["arquivo"], a["sha256"],
+                        a["tamanho"])
+
+
+def _editavel(conn, medicao_id: int) -> tuple[dict, dict, dict]:
+    """(medicao, contrato, versao vigente): o que muda a carta so' muda enquanto a planilha/carta pode ser enviada
+    (familia com envio, antes do boletim, sem e-mail saindo) e com a planilha registrada."""
+    from app import planilha_envio
+    m = planilha_envio._medicao(conn, medicao_id)
+    c, _, _ = planilha_envio._editavel(conn, m)
+    v = planilha_envio._vigente(conn, medicao_id)
+    if v is None:
+        raise ValueError(f"{medicoes.titulo(m)} não tem planilha registrada")
+    return m, c, v
+
+
+def anexar_arquivo(conn, usuario_id: int, medicao_id: int, tipo: str, nome: str, dados: bytes) -> int:
+    if tipo not in ARQUIVOS:
+        raise ValueError("Arquivo desconhecido: use o PDF da planilha, a planilha de reajuste ou o PDF dela")
+    m, c, _ = _editavel(conn, medicao_id)
+    if tipo not in arquivos_pedidos(conn, m, c):
+        raise ValueError(f"{medicoes.titulo(m)} não recebe {ARQUIVOS[tipo][0].lower()}")
+    rel, sha = arquivos.gravar_bytes("planilhas", dados, ARQUIVOS[tipo][1])
+    with db.mutacao(conn):
+        _, _, v = _editavel(conn, medicao_id)       # de novo sob o lock: o estado pode ter mudado no meio
+        return inserir_arquivo(conn, usuario_id, medicao_id, v["id"], tipo, nome, rel, sha, len(dados))
+
+
+def remover_arquivo(conn, usuario_id: int, medicao_id: int, arquivo_id: int) -> None:
+    with db.mutacao(conn):
+        _editavel(conn, medicao_id)
+        a = conn.execute("SELECT tipo, nome, sha256 FROM medicao_planilha_arquivos WHERE id=? AND medicao_id=? "
+                         "AND removido_em IS NULL", (arquivo_id, medicao_id)).fetchone()
+        if a is None:
+            raise ValueError("Arquivo não encontrado")
+        conn.execute("UPDATE medicao_planilha_arquivos SET removido_em=datetime('now') WHERE id=?", (arquivo_id,))
+        auditoria.registrar(conn, usuario_id, "medicao.planilha_arquivo", "medicao", medicao_id, dict(a),
+                            {"arquivo_id": arquivo_id, "removido": True})
+
+
+def arquivo(conn, medicao_id: int, arquivo_id: int) -> dict | None:
+    """Um arquivo da planilha (vigente ou trocado), so' pela medicao dona dele."""
+    r = conn.execute("SELECT * FROM medicao_planilha_arquivos WHERE id=? AND medicao_id=?",
+                     (arquivo_id, medicao_id)).fetchone()
+    return dict(r) if r else None
+
+
+# --- parte B: o PDF montado, o assinado e a carta pronta ------------------------------------------------------
+
+def _atual(conn, medicao_id: int, papel: str) -> dict | None:
+    r = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND papel=? ORDER BY id DESC LIMIT 1",
+                     (medicao_id, papel)).fetchone()
+    return dict(r) if r else None
+
+
+def carta_da_medicao(conn, medicao_id: int, carta_id: int) -> dict | None:
+    r = conn.execute("SELECT * FROM medicao_cartas WHERE id=? AND medicao_id=?", (carta_id, medicao_id)).fetchone()
+    return dict(r) if r else None
+
+
+def _partes(conn, m: dict, c: dict, papel: str) -> tuple[list[dict], list[dict]]:
+    """(partes, faltam) do PDF montado depois da carta: o PDF da planilha, o da planilha de reajuste (na carta que
+    leva o reajuste) e os documentos "vai no oficio" (#462), na ordem do cadastro do orgao. A carta so' do reajuste
+    leva so' a planilha de reajuste (Q10). `faltam`: {rotulo, exigido} do que ficou de fora."""
+    from app import pleitos, planilha_envio
+    from app.protocolo import tipos_no_oficio
+    arqs = arquivos_da_planilha(conn, m["id"])
+    partes, faltam = [], []
+    leva_medicao, leva_reajuste = papel in ("medicao", "medicao_reajuste"), papel in ("reajuste", "medicao_reajuste")
+
+    def parte(tipo: str, obrigatorio: bool) -> None:
+        if tipo in arqs:
+            partes.append({"rotulo": ARQUIVOS[tipo][0], "arquivo": arqs[tipo]["arquivo"], "sha256": arqs[tipo]["sha256"]})
+        elif obrigatorio:
+            faltam.append({"rotulo": ARQUIVOS[tipo][0], "exigido": True})
+    if leva_medicao:
+        parte("planilha_pdf", True)
+    if leva_reajuste:
+        parte("reajuste_pdf", papel == "reajuste")     # na carta junta, o reajuste pode estar na planilha da medicao
+    if leva_medicao and c.get("orgao_id"):
+        familia, regras, _ = pleitos._orgao(conn, c)
+        no_oficio = tipos_no_oficio(familia, regras, c)
+        pecas = [dict(r) for r in conn.execute(
+            "SELECT tipo, arquivo, sha256 FROM medicao_planilha_pecas WHERE medicao_id=? AND removida_em IS NULL "
+            "AND ext='pdf' ORDER BY id", (m["id"],))]
+        for x in planilha_envio._config_pecas(regras, m["tipo"], no_oficio):
+            if not x["no_oficio"]:
+                continue
+            docs = [p for p in pecas if p["tipo"] == x["tipo"]]
+            partes += [{"rotulo": x["rotulo"], "arquivo": p["arquivo"], "sha256": p["sha256"]} for p in docs]
+            if not docs:
+                faltam.append({"rotulo": x["rotulo"], "exigido": bool(x["exigida"])})
+    return partes, faltam
+
+
+def _base(planilha_id: int, partes: list[dict]) -> str:
+    """O que entrou no PDF montado alem da carta: a versao da planilha e o conteudo de cada parte, na ordem."""
+    return arquivos.sha_de(json.dumps([planilha_id, [p["sha256"] for p in partes]]).encode())
+
+
+def _desatualizada(conn, m: dict, c: dict, v: dict, a: dict) -> bool:
+    """A carta montada deixou de bater com o que entra nela (Q7): a planilha foi revisada, o PDF dela foi trocado ou um
+    documento "vai no oficio" entrou ou saiu. O assinado dela deixa de valer."""
+    if a["origem"] != "montada":
+        return a["planilha_id"] != v["id"]
+    return a["planilha_id"] != v["id"] or a["base_sha256"] != _base(v["id"], _partes(conn, m, c, a["papel"])[0])
+
+
+TETO_TEXTO = {"referencia": TETO_LINHA, "assunto": TETO_LINHA, "vocativo": TETO_LINHA, "corpo": TETO_CORPO}
+
+
+def _texto_conferido(dados: dict) -> dict:
+    """O texto que a pessoa conferiu, limpo; recusa o que falta (a rota ja' limita tamanhos)."""
+    destinatario = [x.strip() for x in dados.get("destinatario") or [] if x.strip()]
+    if not destinatario:
+        raise ValueError("Informe o destinatário da carta")
+    texto = {"destinatario": destinatario, "ac": [x.strip() for x in dados.get("ac") or [] if x.strip()]}
+    for k in TETO_TEXTO:
+        v = (dados.get(k) or "").strip()
+        if not v:
+            raise ValueError(f"Informe {'o' if k != 'referencia' else 'a'} {k} da carta")
+        texto[k] = v
+    return texto
+
+
+def montar(conn, usuario_id: int, medicao_id: int, papel: str, dados: dict, hoje: datetime.date | None = None) -> dict:
+    """"Montar PDF" (Q-fluxo de 06/12/2026): a carta com o texto conferido e a ancora da diretoria na linha da
+    assinatura, o PDF da planilha com a ancora em cada pagina que traz o nome impresso da diretoria (`diretoria` de
+    `cartas.yaml`) e os documentos "vai no oficio". Cada montagem e' uma linha nova: a anterior e o assinado dela ficam
+    no historico, e a carta vigente passa a ser esta, sem assinado."""
+    from app import ancoras_docusign, leitura_pdf, pdfs
+    hoje = hoje or tempo.hoje_local()
+    m, c, v = _editavel(conn, medicao_id)
+    texto = _texto_conferido(dados)
+    pdf_carta, canon, data = _pdf_carta(conn, m, c, papel, {**dados, **texto}, hoje,
+                                        ancora=ancoras_docusign.PAPEIS["diretoria"][1])
+    partes, faltam = _partes(conn, m, c, papel)
+    nome = (carta.config(conn).get("diretoria") or "").strip()
+    paginas_carta = pdfs.paginas(pdf_carta)
+    conteudos = [pdf_carta] + [arquivos.caminho_seguro(p["arquivo"]).read_bytes() for p in partes]
+    try:
+        r = ancoras_docusign.com_limite(conteudos, {"diretoria": nome} if nome else {},
+                                        desmarcar=range(1, paginas_carta + 1), diario=False)
+    except leitura_pdf.TextoInadequado as e:
+        raise ValueError(str(e)) from None
+    except ValueError:
+        raise ValueError(f"Um dos PDFs que entram na carta não abre: {leitura_pdf.PDF_CORROMPIDO}") from None
+    pdf = r["pdf"]
+    rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
+    ancoradas = [p["pagina"] for p in r["paginas"] if p["papeis"]]
+    with db.mutacao(conn):
+        _, _, agora = _editavel(conn, medicao_id)
+        if agora["id"] != v["id"]:
+            raise ValueError(MONTE_DE_NOVO)
+        cid = conn.execute(
+            "INSERT INTO medicao_cartas (medicao_id, papel, origem, planilha_id, numero_oficio, data, texto, "
+            "base_sha256, montado_arquivo, montado_sha256, montado_paginas, usuario_id) "
+            "VALUES (?,?,'montada',?,?,?,?,?,?,?,?,?)",
+            (medicao_id, papel, v["id"], canon, data.isoformat(), json.dumps(texto, ensure_ascii=False),
+             _base(v["id"], partes), rel, sha, len(r["paginas"]), usuario_id)).lastrowid
+        auditoria.registrar(conn, usuario_id, "medicao.carta_montada", "medicao", medicao_id, None, {
+            "carta_id": cid, "papel": papel, "numero_oficio": canon, "data": data.isoformat(), "sha256": sha,
+            "paginas": len(r["paginas"]), "paginas_com_ancora": len(ancoradas) + paginas_carta,
+            "faltam": [x["rotulo"] for x in faltam]})
+    return {"carta_id": cid, "numero_oficio": canon, "paginas": len(r["paginas"]), "faltam": faltam,
+            "usos": oficios.usos(conn, canon, ignorar=("medicao", medicao_id))}
+
+
+def receber_assinado(conn, usuario_id: int, medicao_id: int, papel: str, pdf: bytes) -> int:
+    """O PDF montado de volta do DocuSign. Trocar o assinado e' anexar de novo. A conferencia pagina a pagina e' da
+    parte C (#953); ate' la' a linha fica sem `conferencia`."""
+    _editavel(conn, medicao_id)
+    a = _atual(conn, medicao_id, papel)
+    if a is None or a["origem"] != "montada":
+        raise ValueError("Monte a carta antes de anexar a assinada")
+    rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
+    with db.mutacao(conn):
+        _editavel(conn, medicao_id)
+        agora = _atual(conn, medicao_id, papel)
+        if agora["id"] != a["id"]:
+            raise ValueError(CARTA_REMONTADA)
+        conn.execute("UPDATE medicao_cartas SET assinado_arquivo=?, assinado_sha256=?, assinado_em=datetime('now'), "
+                     "assinado_por=?, conferencia=NULL WHERE id=?", (rel, sha, usuario_id, a["id"]))
+        auditoria.registrar(conn, usuario_id, "medicao.carta_assinada", "medicao", medicao_id,
+                            {"sha256": agora["assinado_sha256"]} if agora["assinado_sha256"] else None,
+                            {"carta_id": a["id"], "papel": papel, "sha256": sha})
+    return a["id"]
+
+
+def anexar_pronta(conn, usuario_id: int, medicao_id: int, pdf: bytes) -> int:
+    """Q14: no contrato sem texto cadastrado, a carta pronta e assinada se anexa no passo (a abertura deixou de
+    pedi-la). Vale para a versao vigente da planilha."""
+    m, c, _ = _editavel(conn, medicao_id)
+    if do_contrato(c) is not None:
+        raise ValueError("Esta obra tem o texto da carta cadastrado: monte a carta no sistema")
+    if m["tipo"] not in COM_CARTA:
+        raise ValueError(f"{medicoes.titulo(m)} não tem carta própria")
+    rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
+    with db.mutacao(conn):
+        _, _, v = _editavel(conn, medicao_id)
+        cid = conn.execute(
+            "INSERT INTO medicao_cartas (medicao_id, papel, origem, planilha_id, assinado_arquivo, assinado_sha256, "
+            "assinado_em, assinado_por, usuario_id) VALUES (?,'medicao','pronta',?,?,?,datetime('now'),?,?)",
+            (medicao_id, v["id"], rel, sha, usuario_id, usuario_id)).lastrowid
+        auditoria.registrar(conn, usuario_id, "medicao.carta_pronta", "medicao", medicao_id, None,
+                            {"carta_id": cid, "sha256": sha, "planilha_id": v["id"]})
+    return cid
+
+
+# --- parte B: o que vai no e-mail ---------------------------------------------------------------------------
+
+def _montadas(conn, m: dict, v: dict) -> bool:
+    """A medicao segue o caminho das cartas montadas: contrato com texto e, se a versao trouxe a carta assinada (a
+    revisao ainda a pede, Q15; a abertura de antes da parte B tambem), alguma carta montada sobre esta versao."""
+    if m["tipo"] not in COM_CARTA:
+        return False
+    c = conn.execute("SELECT carta_medicao FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()
+    if not c or not c["carta_medicao"]:
+        return False
+    return v["arquivo"] is None or conn.execute(
+        "SELECT 1 FROM medicao_cartas WHERE medicao_id=? AND planilha_id=? AND origem='montada' LIMIT 1",
+        (m["id"], v["id"])).fetchone() is not None
+
+
+def do_envio(conn, m: dict, v: dict) -> dict:
+    """As cartas que vao no e-mail da planilha/carta: `cartas` [{papel, rotulo, numero_oficio (None: digitado no
+    envio), arquivo, sha256}], `pendencias` (pedem justificativa, nao travam: Q7) e `recusa` (sem carta nenhuma, o
+    e-mail nao sai)."""
+    if not _montadas(conn, m, v):
+        if v["arquivo"]:
+            return {"cartas": [{"papel": "medicao", "rotulo": ROTULO["medicao"], "numero_oficio": None,
+                                "arquivo": v["arquivo"], "sha256": v["sha256"]}], "pendencias": [], "recusa": None}
+        pronta = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND origem='pronta' AND planilha_id=? "
+                              "ORDER BY id DESC LIMIT 1", (m["id"], v["id"])).fetchone()
+        if pronta is None:
+            return {"cartas": [], "pendencias": [], "recusa": f"A versão {v['versao']} não tem a carta assinada: "
+                                                              "anexe a carta assinada"}
+        return {"cartas": [{"papel": "medicao", "rotulo": ROTULO["medicao"], "numero_oficio": None,
+                            "arquivo": pronta["assinado_arquivo"], "sha256": pronta["assinado_sha256"]}],
+                "pendencias": [], "recusa": None}
+    c = dict(conn.execute("SELECT * FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone())
+    cartas, pend = [], []
+    for papel in papeis(do_contrato(c), reajuste_da_medicao(conn, m) is not None):
+        a = _atual(conn, m["id"], papel)
+        rotulo = ROTULO[papel]
+        if a is None or a["origem"] != "montada":
+            return {"cartas": [], "pendencias": [], "recusa": f"Monte a {rotulo[0].lower()}{rotulo[1:]}"}
+        cartas.append({"papel": papel, "rotulo": rotulo, "numero_oficio": a["numero_oficio"],
+                       "arquivo": a["assinado_arquivo"] or a["montado_arquivo"],
+                       "sha256": a["assinado_sha256"] or a["montado_sha256"]})
+        if _desatualizada(conn, m, c, v, a):
+            pend.append({"codigo": "carta_desatualizada", "mensagem": DESATUALIZADA.format(rotulo=rotulo)})
+        if not a["assinado_arquivo"]:
+            pend.append({"codigo": "carta_sem_assinatura", "mensagem": SEM_ASSINATURA.format(rotulo=rotulo)})
+        for x in _partes(conn, m, c, papel)[1]:
+            if x["exigido"]:
+                pend.append({"codigo": "carta_falta", "mensagem": f"{rotulo} sem {x['rotulo'][0].lower()}{x['rotulo'][1:]}"})
+    return {"cartas": cartas, "pendencias": pend, "recusa": None}
+
+
+# --- parte B: o que a tela mostra -----------------------------------------------------------------------------
+
+def _resumo(a: dict | None, desatualizada: bool) -> dict | None:
+    if a is None:
+        return None
+    return {"id": a["id"], "origem": a["origem"], "numero_oficio": a["numero_oficio"],
+            "na_carta": oficios.na_carta(a["numero_oficio"]) if a["numero_oficio"] else None, "data": a["data"],
+            "paginas": a["montado_paginas"], "montada_em": tempo.iso_utc(a["criado_em"]),
+            "assinada": bool(a["assinado_arquivo"]),
+            "assinada_em": tempo.iso_utc(a["assinado_em"]) if a["assinado_em"] else None,
+            "desatualizada": desatualizada}
+
+
+def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
+    """O bloco "Cartas" do passo: cada carta com o texto a conferir (o da ultima montagem desta medicao; sem ela, o
+    sugerido pelo cadastro), o numero (o da montagem, ou o seguinte ao da primeira carta), a situacao e o que falta no
+    PDF; os arquivos da planilha; e, no contrato sem texto, a carta pronta anexada."""
+    from app import planilha_envio
+    hoje = hoje or tempo.hoje_local()
+    m, c = _contexto(conn, medicao_id)
+    v = planilha_envio._vigente(conn, medicao_id)
+    s = sugeridas(conn, medicao_id, hoje)
+    arqs = arquivos_da_planilha(conn, medicao_id)
+    lista_arquivos = [{"tipo": t, "rotulo": ARQUIVOS[t][0], "ext": ARQUIVOS[t][1],
+                       "atual": ({k: arqs[t][k] for k in ("id", "nome", "tamanho", "usuario")}
+                                 | {"criado_em": tempo.iso_utc(arqs[t]["criado_em"]),
+                                    "desatualizado": v is not None and arqs[t]["planilha_id"] != v["id"]})
+                       if t in arqs else None}
+                      for t in arquivos_pedidos(conn, m, c)]
+    cartas, primeiro = [], None
+    for sug in s["cartas"]:
+        a = _atual(conn, medicao_id, sug["papel"])
+        a = a if a and a["origem"] == "montada" else None
+        texto = json.loads(a["texto"]) if a else {k: sug[k] for k in TETO_TEXTO | {"destinatario": 0, "ac": 0}}
+        numero = a["numero_oficio"] if a else (seguinte(primeiro) if primeiro else None)
+        desat = bool(a and v and _desatualizada(conn, m, c, v, a))
+        cartas.append({"papel": sug["papel"], "rotulo": sug["rotulo"], "data": hoje.isoformat(), **texto,
+                       "numero_oficio": numero, "na_carta": oficios.na_carta(numero) if numero else None,
+                       "montada": _resumo(a, desat), "faltam": _partes(conn, m, c, sug["papel"])[1]})
+        primeiro = primeiro or numero
+    pronta = None
+    if not s["cadastrado"] and v is not None and m["tipo"] in COM_CARTA:
+        r = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND origem='pronta' ORDER BY id DESC LIMIT 1",
+                         (medicao_id,)).fetchone()
+        pronta = _resumo(dict(r), dict(r)["planilha_id"] != v["id"]) if r else None
+    return {**{k: s[k] for k in ("medicao_id", "cadastrado", "aviso", "reajuste")},
+            "com_reajuste": s.get("com_reajuste", False), "cartas": cartas, "arquivos": lista_arquivos,
+            "pronta": pronta, "carta_da_versao": bool(v and v["arquivo"]),
+            # o passo "Planilha e carta" existe (a carta vai ao orgao): fora dele a tela nao mostra o bloco
+            "com_envio": 1 in medicoes.passos_das_medicoes(conn)(m)}
+
+
+def numero(conn, medicao_id: int, digitado: str, data: datetime.date | None = None) -> dict:
+    """O numero digitado como sai na carta e onde mais ele ja' foi usado (aviso, nao trava). O ano e' o da data da
+    carta."""
+    return numeros(conn, medicao_id, digitado, 1, data)[0]

@@ -547,7 +547,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
     if (!pedido) e.valor = "Informe o valor solicitado.";
     if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
-    if (!s.oficio && !cartaOpcional) e.oficio = "Anexe a carta de ofício assinada.";
+    if (!s.oficio && !cartaOpcional && comEnvio) e.oficio = "Anexe a carta de ofício assinada.";   // #953 parte B
     if (!s.planilha) e.planilha = "Anexe a planilha.";
     if (comEnvio) {
       if (!s.eData) e.eData = "Informe a data do envio.";

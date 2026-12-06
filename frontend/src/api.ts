@@ -205,6 +205,13 @@ export async function baixarArquivoForm(caminho: string, dados: FormData, nomePa
   await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers }), nomePadrao);
 }
 
+/** Igual a `baixarArquivo`, mas o arquivo nasce de um POST com corpo JSON (a previa da carta da medicao, #953). */
+export async function baixarArquivoJson(caminho: string, corpo: string, nomePadrao: string): Promise<void> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (csrf) headers["X-CSRF-Token"] = csrf;
+  await salvarResposta(caminho, "POST", await pedir(caminho, { method: "POST", credentials: "include", body: corpo, headers }), nomePadrao);
+}
+
 async function salvarResposta(caminho: string, metodo: string, resposta: Resposta, nomePadrao: string): Promise<void> {
   const { r } = resposta;
   if (!r.ok) throw await erroDaResposta(caminho, resposta, metodo);

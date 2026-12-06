@@ -11,6 +11,9 @@
 # o rodapé), `rodape: true` (rodapé com razão social, endereço, CNPJ, IE e contato, sem o "L": papel dos consórcios)
 # e `logo_largura_mm` (largura do logo no topo; padrão 58, de 10 a 150; a altura fica em no máximo 50 mm).
 signatario: [CONSTRUTORA EXEMPLO LTDA, Responsável de Exemplo]
+# `diretoria` (issue #953): o nome como sai impresso na planilha da medição. O PDF montado da carta põe a âncora
+# invisível do DocuSign na linha da assinatura da carta e em cada página da planilha onde esse nome aparece.
+diretoria: Responsável de Exemplo
 emitentes:
   lotufo:
     razao_social: CONSTRUTORA EXEMPLO LTDA
