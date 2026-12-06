@@ -73,11 +73,15 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
     """Os envios cuja conversa a pessoa logada pode ler: os DELA, da planilha/carta, com conversa gravada, de medicao
     que nao foi recebida, cancelada nem desistida."""
     marcas = ",".join("?" * len(ESTADOS_FECHADOS))
+    # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id FROM medicao_planilha_envios pe "
-        "JOIN envios e ON e.id=pe.envio_id JOIN medicoes m ON m.id=pe.medicao_id "
-        "WHERE e.usuario_id=? AND e.conversa_id IS NOT NULL AND e.conversa_id<>'' "
-        f"AND m.estado NOT IN ({marcas}) ORDER BY e.id", (usuario_id, *ESTADOS_FECHADOS))]
+        "SELECT envio_id, conversa_id, remetente, medicao_id FROM ("
+        "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id FROM medicao_planilha_envios pe "
+        "JOIN envios e ON e.id=pe.envio_id UNION ALL "
+        "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id FROM medicao_complemento_envios ce "
+        "JOIN envios e ON e.id=ce.envio_id) x JOIN medicoes m ON m.id=x.medicao_id "
+        "WHERE x.usuario_id=? AND x.conversa_id IS NOT NULL AND x.conversa_id<>'' "
+        f"AND m.estado NOT IN ({marcas}) ORDER BY x.envio_id", (usuario_id, *ESTADOS_FECHADOS))]
 
 
 def _pode_ler(usuario_id: int) -> bool:
@@ -120,7 +124,12 @@ def ler(conn, usuario: dict) -> list[dict]:
         return []
     proprias = {(usuario.get("email") or "").lower()} | correio.contas_do_usuario(conn, usuario.get("email") or "")
     novas = []
+    lidas: set[str] = set()
     for envio in envios:
+        # #954: a revisao e o complemento saem na mesma conversa; ela e' lida uma vez so', pelo primeiro envio
+        if envio["conversa_id"] in lidas:
+            continue
+        lidas.add(envio["conversa_id"])
         try:
             mensagens = c.mensagens_da_conversa(envio["conversa_id"])
         except (graph.ErroGraph, ValueError) as e:
@@ -128,10 +137,13 @@ def ler(conn, usuario: dict) -> list[dict]:
             if isinstance(e, graph.ErroGraph) and e.status is None:
                 break       # sem resposta do Graph (rede, token): nao insiste nas outras conversas; a tela chama de novo
             continue
+        # #954: quem mandou a revisao ou o complemento na mesma conversa (outra pessoa da empresa) nao e' o orgao
+        do_sistema = {(r[0] or "").lower() for r in conn.execute(
+            "SELECT DISTINCT remetente FROM envios WHERE conversa_id=?", (envio["conversa_id"],))}
         for msg in mensagens:
             de = msg["de"]
             if (not msg["id"] or not de or not msg["recebida_em"] or de in proprias
-                    or de == (envio["remetente"] or "").lower()):
+                    or de == (envio["remetente"] or "").lower() or de in do_sistema):
                 continue
             if conn.execute("SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone():
                 continue

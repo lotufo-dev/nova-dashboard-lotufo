@@ -35,6 +35,11 @@ paths:
   pessoa logada. Uma consulta só lista mensagem, a da conversa gravada no envio; a caixa de entrada nunca é
   listada nem pesquisada. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro e os anexos
   ficam fora.
+- **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
+  caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
+  Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do
+  tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa. O complemento leva
+  só os documentos que nenhum e-mail da medição levou, e não sai se a última versão foi enviada por fora.
 - **Dev.** Ligue o simulador (`DASH_GRAPH_SIMULADOR=dados/correio-simulado`). Com `DASH_DEV=1` e sem simulador,
   todo envio é recusado (`instalacao.exigir_envio`, issue #707): no envio feito por pessoa, antes da reserva; nos
   jobs de alerta de segurança e de cobrança de certidões, a marca própria do job é gravada, a recusa vem em

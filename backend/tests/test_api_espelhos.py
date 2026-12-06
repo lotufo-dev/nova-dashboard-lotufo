@@ -303,7 +303,7 @@ def test_corpo_formatado_sai_sanitizado_e_com_a_assinatura_no_fim(client_admin, 
     r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "corpo": PERIGOSO})
     assert r.status_code == 200, r.text
     enviado = corpo_enviado(tmp_path / "sim")
-    assert enviado.startswith(LIMPO) and f"cid:{correio.ASSINATURA_CID}" in enviado.removeprefix(LIMPO)
+    assert enviado.startswith(LIMPO) and f"cid:{correio.ASSINATURA_CID}-" in enviado.removeprefix(LIMPO)
     assert "script" not in enviado and "onclick" not in enviado and "position" not in enviado
 
 

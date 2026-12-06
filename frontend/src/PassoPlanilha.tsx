@@ -39,7 +39,9 @@ type EnvioDet = EnvioPlanilha & { meio?: string | null; numero_protocolo?: strin
 type PecaDet = { id: number; tipo: string; nome: string; tamanho: number; criado_em?: string | null };
 type Previa = { numero_oficio: string; oficio_da_carta?: boolean; versao: number; para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number; sha256: string }[]; total: number; limite: number;
-  pendencias: { codigo: string; mensagem: string }[] };
+  pendencias: { codigo: string; mensagem: string }[];
+  /** #954: o e-mail anterior da medicao, a que este responde na mesma conversa */
+  resposta?: { assunto: string; enviado_em: string } | null };
 
 const tamanho = (t: string) => [...t.trim()].length;
 const periodo = (v: { periodo_inicio: string; periodo_fim: string }) => `${fmtDataPura(v.periodo_inicio)} a ${fmtDataPura(v.periodo_fim)}`;
@@ -148,7 +150,7 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 // ------------------------------------------------------------------------------------------------------- registrada
 
-type Painel = null | "revisao" | "sistema" | "liberar";
+type Painel = null | "revisao" | "sistema" | "liberar" | "complemento";
 
 function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer }: PropsPassoPlanilha) {
   const mostrar = useMensagem();
@@ -273,6 +275,11 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
       <>
         {topo}
         <FeitoEm data={data} atual={atual} aoIrAtual={aoIrAtual} />
+        {s.reserva && editavel && (
+          <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>Liberar o envio</Botao>}>
+            {`Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
+          </Aviso>
+        )}
         <Bloco titulo="Envios">
           {envios.length === 0 ? <p className="k-texto"><Traco /></p> : <TabelaEnvios envios={envios} />}
           {podeEditar && d.estado === "planilha_enviada" && (
@@ -281,6 +288,22 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
         </Bloco>
         {tabelaVersoes}
         {conteudo}
+        {/* #954: o documento anexado depois do envio sai como complemento, em resposta na mesma conversa */}
+        <DocumentosDoOrgao d={d} editavel={editavel && d.estado === "planilha_enviada" && !s.pacote} aoMudar={depois}
+          aoComplemento={editavel && s.complemento?.disponivel ? () => { setConfirmacao(""); setPainel("complemento"); } : undefined} />
+        {painel === "complemento" && (
+          <JanelaEnvioSistema m={m} d={d} vigente={vigente} titulo={titulo} obra={obra} complemento aoFechar={() => setPainel(null)}
+            aoReserva={r => { setReserva(r); void carregar(); }} aoAnexosMudaram={() => void carregar()}
+            aoEnviado={(_, naConversa) => {
+              setPainel(null); setRecusa("");
+              mostrar({ titulo: "Complemento enviado ao órgão.", texto: naConversa === false ? "Saiu como e-mail novo, fora da conversa do envio anterior." : "Na mesma conversa do envio anterior." });
+              depois();
+            }} />
+        )}
+        {s.reserva && painel === "liberar" && (
+          <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
+            envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva }]} />
+        )}
       </>
     );
   }
@@ -350,15 +373,17 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
           cartas={usaCartas(cartas) && cartas.cadastrado ? cartas : null}
           aoReserva={r => { setReserva(r); void carregar(); }}
           aoAnexosMudaram={() => void carregar()}
-          aoEnviado={oficio => {
+          aoEnviado={(oficio, naConversa) => {
             setPainel(null); setConfirmacao(""); setRecusa("");
-            mostrar({ titulo: "Planilha enviada ao órgão.", texto: `Ofício ${oficio}.` });
+            // #954: a revisao responde na conversa do envio anterior; fora dela, a pessoa sabe
+            const onde = naConversa === true ? " Na mesma conversa do envio anterior." : naConversa === false ? " Saiu como e-mail novo, fora da conversa do envio anterior." : "";
+            mostrar({ titulo: "Planilha enviada ao órgão.", texto: `Ofício ${oficio}.${onde}` });
             depois();
           }} />
       )}
       {painel === "liberar" && s.reserva && (
         <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
-          envios={[{ tabela: "medicao_planilha_envios", id: s.reserva.id, reserva }]} />
+          envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva }]} />
       )}
     </>
   );
@@ -609,7 +634,11 @@ function ConteudoDoEnvio({ d, vigente, oficio }: { d: DetalhePlanilha; vigente: 
 
 /** "Documentos que o órgão exige": o selo "N de M" (as exigidas prontas; a opcional nao conta), os anexados (com o X
  *  enquanto se edita), o que vai no oficio assinado e os que faltam, com Anexar. Mesmas chamadas do Checklist antigo. */
-function DocumentosDoOrgao({ d, editavel, aoMudar }: { d: DetalhePlanilha; editavel: boolean; aoMudar: () => void }) {
+function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
+  d: DetalhePlanilha; editavel: boolean; aoMudar: () => void;
+  /** #954: ha' documento novo depois do envio: "Enviar complemento" abre a janela */
+  aoComplemento?: () => void;
+}) {
   const mostrar = useMensagem();
   const entrada = useRef<HTMLInputElement>(null);
   const tipoAlvo = useRef("");
@@ -665,6 +694,12 @@ function DocumentosDoOrgao({ d, editavel, aoMudar }: { d: DetalhePlanilha; edita
         })}
       </Lista>
       {editavel && <input ref={entrada} type="file" hidden accept=".xlsx,application/pdf" onChange={ev => { anexar(ev.target.files?.[0]); ev.target.value = ""; }} />}
+      {aoComplemento && (
+        <div className="k-botao-lista">
+          <Botao icone="correio" disabled={ocupado} onClick={aoComplemento}>Enviar complemento</Botao>
+          <span className="k-texto k-texto--apoio">{(s.complemento?.documentos ?? []).join(", ")}</span>
+        </div>
+      )}
       {recusa && <Recusa>{recusa}</Recusa>}
     </Bloco>
   );
@@ -811,11 +846,13 @@ const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "
  *  servidor: POST /api/medicoes/{id}/envio-planilha/previa), o e-mail editavel, os anexos com o medidor e as pendencias,
  *  que pedem justificativa. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
  *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. */
-function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoEnviado, aoReserva, aoAnexosMudaram }: {
+function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoAnexosMudaram }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
   /** #953: com as cartas montadas no passo, o nº e' o da carta: a janela nao o pede e monta o e-mail ao abrir */
   cartas?: EstadoCartas | null;
-  aoEnviado: (oficio: string) => void; aoReserva: (r: Reserva) => void; aoAnexosMudaram: () => void;
+  /** #954: o complemento (os documentos novos, em resposta na conversa): sem nº do oficio nem justificativa */
+  complemento?: boolean;
+  aoEnviado: (oficio: string, naConversa?: boolean) => void; aoReserva: (r: Reserva) => void; aoAnexosMudaram: () => void;
 }) {
   const id = useId();
   const remetente = useRemetente();
@@ -831,7 +868,10 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
   const enviarDoEmail = useRef<(() => void) | null>(null);
 
   const ver = vigente.versao > 1 ? ` · ${rotuloVersao(vigente.versao)}` : "";
-  const daCarta = !!cartas;
+  const daCarta = !!cartas || !!complemento;
+  const base = `/api/medicoes/${d.id}/envio-planilha${complemento ? "/complemento" : ""}`;
+  const pedirPrevia = (numero: string) => api<Previa>(`${base}/previa`, { method: "POST",
+    body: JSON.stringify(complemento ? {} : { numero_oficio: numero }) });
   const faltaOficio = !daCarta && !oficio.trim() ? "Informe o nº do ofício." : undefined;
   const erroOficio = tentouOficio ? faltaOficio : undefined;
   const precisaJust = (previa?.pendencias.length ?? 0) > 0;
@@ -849,7 +889,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
     setMontando(true); setRecusa("");
     try {
       const numero = oficio.trim();
-      const pv = await api<Previa>(`/api/medicoes/${d.id}/envio-planilha/previa`, { method: "POST", body: JSON.stringify({ numero_oficio: numero }) });
+      const pv = await pedirPrevia(numero);
       setPrevia(pv); setOficioDaPrevia(numero); setJustificativa(""); setTentouJust(false);
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setMontando(false); }
   }
@@ -859,13 +899,15 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
     setTentouJust(true);
     if (faltaJust) { document.getElementById(`${id}-just`)?.focus(); return; }
     setEnviando(true); setRecusa("");
+    let naConversa: boolean | undefined;
     try {
-      await api(`/api/medicoes/${d.id}/envio-planilha`, { method: "POST", body: JSON.stringify({
-        numero_oficio: previa.numero_oficio, para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo,
-        justificativa: justificativa.trim() || null,
-        anexos_previa: previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })),
+      const anexos_previa = previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
+      const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa };
+      const r = await api<{ na_conversa?: boolean }>(base, { method: "POST", body: JSON.stringify(complemento ? comum : {
+        ...comum, numero_oficio: previa.numero_oficio, justificativa: justificativa.trim() || null,
         // #953 (parte C): as pendencias justificadas; a conferencia da carta que terminou depois muda a lista e o envio recusa
         pendencias_previa: previa.pendencias.map(p => p.mensagem) }) });
+      naConversa = r?.na_conversa;
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       setEnviando(false);
@@ -874,8 +916,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         aoAnexosMudaram();
         try {
-          const nova = await api<Previa>(`/api/medicoes/${d.id}/envio-planilha/previa`, { method: "POST",
-            body: JSON.stringify({ numero_oficio: previa.numero_oficio }) });
+          const nova = await pedirPrevia(previa.numero_oficio);
           // #953 (parte C): a justificativa foi escrita para as pendencias de antes; mudaram, ela e' escrita de novo
           const lista = (p: Previa) => p.pendencias.map(x => x.mensagem).sort().join("\n");
           if (lista(nova) !== lista(previa)) { setJustificativa(""); setTentouJust(false); }
@@ -885,7 +926,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
       return;
     }
     setEnviando(false);
-    aoEnviado(previa.numero_oficio);
+    aoEnviado(previa.numero_oficio, naConversa);
   }
 
   function clicarEnviar() {
@@ -904,11 +945,11 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
   const texto = `${obra} · ${titulo}${ver} · competência ${competenciaExtenso(d.competencia)} · enviado pela sua conta${remetente ? ` (${remetente})` : ""}`;
 
   return (
-    <Janela titulo="Enviar a planilha ao órgão" texto={texto} largura="tela-cheia" formulario aoFechar={aoFechar}
+    <Janela titulo={complemento ? "Enviar complemento ao órgão" : "Enviar a planilha ao órgão"} texto={texto} largura="tela-cheia" formulario aoFechar={aoFechar}
       pe={(
         <>
           <Botao disabled={enviando} onClick={aoFechar}>Descartar</Botao>
-          <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
+          <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={clicarEnviar}>{enviando ? "Enviando…" : complemento ? "Enviar complemento" : `Enviar ${artigo(m)} ${nome(m)} ao órgão`}</Botao>
         </>
       )}>
       <div className="k-grade k-grade--principal">
@@ -922,7 +963,13 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
             </Campo>
             {(!previa || oficioMudou) && <Botao type="submit" ocupado={montando}>Montar o e-mail</Botao>}
           </form>}
-          {daCarta && previa && <Pares itens={[["Nº do ofício", previa.numero_oficio]]} />}
+          {daCarta && previa && (
+            <Pares itens={[
+              ...(complemento ? [] : [["Nº do ofício", previa.numero_oficio] as Par]),
+              ...(previa.resposta ? [["Em resposta a", `${previa.resposta.assunto} · ${fmtData(previa.resposta.enviado_em)}`] as Par] : []),
+            ]} />
+          )}
+          {!daCarta && previa?.resposta && <Pares itens={[["Em resposta a", `${previa.resposta.assunto} · ${fmtData(previa.resposta.enviado_em)}`]]} />}
           {montando && !previa && <Carregando rotulo="Montando o e-mail…" linhas={4} />}
           {previa && (
             <EmailEnvio key={`${previa.versao}-${previa.numero_oficio}-${previa.anexos.map(a => a.sha256).join(".")}`} ocupado={enviando}
@@ -964,8 +1011,12 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
               )}
             </>
           ) : (
-            <Lista>
-              {daCarta ? cartas!.cartas.map(c => <LinhaLista key={c.papel} icone="documento" titulo={c.rotulo} apoio={c.montada?.na_carta ?? undefined} />)
+            complemento ? (
+              <Lista>
+                {(d.envio_planilha.complemento?.documentos ?? []).map(n => <LinhaLista key={n} icone={iconeDoAnexo(n)} titulo={n} />)}
+              </Lista>
+            ) : <Lista>
+              {cartas ? cartas.cartas.map(c => <LinhaLista key={c.papel} icone="documento" titulo={c.rotulo} apoio={c.montada?.na_carta ?? undefined} />)
                 : <LinhaLista icone="documento" titulo={`Carta assinada${ver}`} apoio={d.pacote_planilha?.carta != null ? fmtTamanho(d.pacote_planilha.carta) : undefined} />}
               <LinhaLista icone="planilha" titulo={`Planilha da ${d.numero}ª medição${ver}`} apoio={d.pacote_planilha?.planilha != null ? fmtTamanho(d.pacote_planilha.planilha) : undefined} />
             </Lista>

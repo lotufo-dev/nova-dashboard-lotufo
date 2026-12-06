@@ -273,7 +273,8 @@ def test_cco_e_assinatura_vao_no_email_e_no_registro(conn, tmp_path, monkeypatch
                                      "<p>Bom dia.</p>", [("a.txt", b"oi")], cco=["oculto@l.com"])
     gravado = json.loads(sorted((tmp_path / "sim" / "enviados").glob("*.json"))[0].read_text("utf-8"))
     assert gravado["cco"] == ["oculto@l.com"]
-    assert f'cid:{correio.ASSINATURA_CID}' in gravado["corpo"] and gravado["inline"][0]["cid"] == correio.ASSINATURA_CID
+    cid = gravado["inline"][0]["cid"]
+    assert cid.startswith(f"{correio.ASSINATURA_CID}-") and f'cid:{cid}"' in gravado["corpo"]
     assert json.loads(conn.execute("SELECT cco FROM envios WHERE id=?", (eid,)).fetchone()[0]) == ["oculto@l.com"]
     with pytest.raises(ValueError):
         correio.gravar_assinatura(conn, 1, b"GIF89a nao e' png")
@@ -590,3 +591,122 @@ def test_simulador_le_so_a_pasta_da_conversa_pedida(tmp_path):
     assert [m["de"] for m in msgs] == ["fiscal@orgao-a.exemplo.com.br"]
     assert sim.anexos_da_mensagem(msgs[0]) == ["parecer.pdf"]
     assert sim.mensagens_da_conversa("../enviados") == [] and sim.mensagens_da_conversa("sem-resposta") == []
+
+
+# --- issue #954 (P14): resposta na mesma conversa -------------------------------------------------------------
+
+class _FalsoComConversa(_Falso):
+    """O Graph falso com uma conversa na caixa: duas mensagens, a mais recente e' a resposta do orgao."""
+    def __init__(self, mensagens=None, **kw):
+        super().__init__(**kw)
+        self.corpos = []
+        self.mensagens = [] if mensagens is None else mensagens
+        self.citado = {"contentType": "html", "content": "<div>citado</div>"}
+        self.conversa_depois = "CONV-1"          # a conversa em que o rascunho ficou depois do PATCH
+
+    def __call__(self, metodo, url, corpo=None, headers=None, bearer=None):
+        r = super().__call__(metodo, url, corpo, headers, bearer)
+        self.corpos.append(json.loads(corpo) if corpo and (headers or {}).get("Content-Type") == "application/json" else None)
+        if "/me/messages?" in url:
+            return {"value": self.mensagens}
+        if url.endswith("/createReplyAll"):
+            return {"id": "RESPOSTA", "conversationId": "CONV-1", "body": self.citado}
+        if metodo == "PATCH":
+            return {"id": "RESPOSTA", "conversationId": self.conversa_depois, "internetMessageId": "<resp@outlook>"}
+        return r
+
+
+def _msg(graph_id, quando):
+    return {"id": graph_id, "internetMessageId": f"<{graph_id}@x>", "conversationId": "CONV-1", "isDraft": False,
+            "from": {"emailAddress": {"address": "protocolo@orgao.exemplo.com.br"}}, "receivedDateTime": quando,
+            "subject": "s", "body": {"content": ""}, "hasAttachments": False}
+
+
+@pytest.fixture
+def conversa(conn, monkeypatch):
+    graph.gravar_token(correio.arquivo_token(1), "refresh")
+    monkeypatch.setattr(graph.Token, "acesso", lambda self: "TOKEN")
+    falso = _FalsoComConversa([_msg("ORIGINAL", "2026-08-01T10:00:00Z"), _msg("DO-ORGAO", "2026-08-03T09:00:00Z")])
+    monkeypatch.setattr(correio, "_http", falso)
+    return falso
+
+
+def test_responder_vai_na_mensagem_mais_recente_da_conversa_com_o_historico_citado(conn, conversa):
+    c = correio.cliente(1)
+    mid = c.responder("CONV-1", ["protocolo@orgao.exemplo.com.br"], ["eng@lotufo.com"], "Complemento", "<p>segue</p>",
+                      [("fotos.pdf", b"%PDF")])
+    assert mid == "<resp@outlook>" and c.respondeu is True and c.conversa_do_ultimo_envio == "CONV-1"
+    caminhos = [(m, u.split("?")[0]) for m, u, *_ in conversa.chamadas]
+    assert caminhos == [("GET", "/me/messages"), ("POST", "/me/messages/DO-ORGAO/createReplyAll"),
+                        ("PATCH", "/me/messages/RESPOSTA"), ("POST", "/me/messages/RESPOSTA/attachments"),
+                        ("POST", "/me/messages/RESPOSTA/send")]
+    # a consulta e' a unica da leitura: so' a conversa gravada
+    assert "conversationId+eq+%27CONV-1%27" in conversa.chamadas[0][1]
+    patch = conversa.corpos[2]
+    assert patch["body"]["content"] == "<p>segue</p><div>citado</div>"
+    assert patch["subject"] == "Complemento"
+    assert [x["emailAddress"]["address"] for x in patch["toRecipients"]] == ["protocolo@orgao.exemplo.com.br"]
+    assert [x["emailAddress"]["address"] for x in patch["ccRecipients"]] == ["eng@lotufo.com"]
+
+
+def test_sem_a_conversa_na_caixa_sai_como_e_mail_novo(conn, conversa):
+    conversa.mensagens = []
+    c = correio.cliente(1)
+    mid = c.responder("CONV-1", ["a@l.com"], [], "Complemento", "<p/>", [])
+    assert mid == "<abc@outlook>" and c.respondeu is False
+    assert [(m, u.split("?")[0]) for m, u, *_ in conversa.chamadas] == [
+        ("GET", "/me/messages"), ("POST", "/me/messages"), ("POST", "/me/messages/RASCUNHO/send")]
+
+
+@pytest.mark.parametrize("ilegivel", [False, True])
+def test_falha_ao_preencher_a_resposta_apaga_o_rascunho_e_nada_sai(conn, conversa, ilegivel):
+    conversa.falhar_em, conversa.status, conversa.ilegivel = "/me/messages/RESPOSTA", 400, ilegivel
+    with pytest.raises((graph.ErroGraph, ValueError)):
+        correio.cliente(1).responder("CONV-1", ["a@l.com"], [], "x", "<p/>", [])
+    assert not any(u.endswith("/send") for _, u, *_ in conversa.chamadas)
+    assert ("DELETE", "/me/messages/RESPOSTA") in [(m, u) for m, u, *_ in conversa.chamadas]
+
+
+def test_o_exchange_abriu_conversa_nova_nao_conta_como_resposta_na_conversa(conn, conversa):
+    conversa.conversa_depois = "CONV-NOVA"
+    c = correio.cliente(1)
+    c.responder("CONV-1", ["a@l.com"], [], "Assunto trocado", "<p/>", [])
+    assert c.respondeu is False and c.conversa_do_ultimo_envio == "CONV-NOVA"
+
+
+def test_resposta_recusada_pelo_graph_sai_como_e_mail_novo(conn, conversa):
+    conversa.falhar_em, conversa.status = "/createReplyAll", 400
+    c = correio.cliente(1)
+    mid = c.responder("CONV-1", ["a@l.com"], [], "x", "<p/>", [])
+    assert mid == "<abc@outlook>" and c.respondeu is False
+    assert [(m, u.split("?")[0]) for m, u, *_ in conversa.chamadas][-2:] == [
+        ("POST", "/me/messages"), ("POST", "/me/messages/RASCUNHO/send")]
+
+
+@pytest.mark.parametrize("status", [503, 429])
+def test_resposta_sem_resposta_do_graph_nao_vira_e_mail_novo(conn, conversa, status):
+    conversa.falhar_em, conversa.status = "/createReplyAll", status
+    with pytest.raises(graph.ErroGraph):
+        correio.cliente(1).responder("CONV-1", ["a@l.com"], [], "x", "<p/>", [])
+    assert not any(u.endswith("/send") for _, u, *_ in conversa.chamadas)
+
+
+@pytest.mark.parametrize("citado, esperado", [
+    ({"contentType": "html", "content": '<html><head></head><body dir="ltr"><div>antes</div></body></html>'},
+     '<html><head></head><body dir="ltr"><p>novo</p><div>antes</div></body></html>'),
+    ({"contentType": "text", "content": "linha 1\nlinha <2>"}, "<p>novo</p><p>linha 1<br>linha &lt;2&gt;</p>"),
+])
+def test_o_texto_novo_entra_acima_do_historico_dentro_do_corpo(conn, conversa, citado, esperado):
+    conversa.citado = citado
+    correio.cliente(1).responder("CONV-1", ["a@l.com"], [], "x", "<p>novo</p>", [])
+    assert conversa.corpos[2]["body"]["content"] == esperado
+
+
+def test_enviar_e_registrar_na_conversa_audita_se_saiu_nela(conn, conversa):
+    eid = correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [("a.txt", b"oi")],
+                                     conversa="CONV-1")
+    e = conn.execute("SELECT conversa_id, mensagem_id FROM envios WHERE id=?", (eid,)).fetchone()
+    assert (e["conversa_id"], e["mensagem_id"]) == ("CONV-1", "<resp@outlook>")
+    depois = json.loads(conn.execute("SELECT depois FROM audit_log WHERE acao='correio.envio' AND entidade_id=?",
+                                     (str(eid),)).fetchone()["depois"])
+    assert depois["na_conversa"] is True

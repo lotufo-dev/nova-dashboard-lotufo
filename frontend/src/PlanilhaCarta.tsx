@@ -319,7 +319,7 @@ export function dataDoEnvio(e: EnvioPlanilha): string {
 type SituacaoEnvio = {
   disponivel: boolean; motivo: string | null;
   envios: EnvioPlanilha[];
-  reserva: { id: number; envio_reservado_em: string | null; reservado_por: string | null } | null;
+  reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null } | null;
   pecas: Peca[]; pecas_do_orgao: { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean; na_planilha?: boolean }[];
   /** #953: o sistema monta a carta; o que vai no oficio (fora o que e' a propria planilha impressa) se anexa em PDF */
   carta_montada?: boolean;
@@ -327,6 +327,9 @@ type SituacaoEnvio = {
   pacote?: boolean;
   /** #954: o que falta no pacote do portal (nao impede: a pessoa ve e baixa assim mesmo) */
   pendencias_pacote?: { codigo: string; mensagem: string }[];
+  /** #954: o ultimo e-mail da medicao (a revisao e o complemento respondem nele) e os documentos novos depois do envio */
+  conversa?: { assunto: string; enviado_em: string } | null;
+  complemento?: { disponivel: boolean; documentos: string[] };
 };
 export type DetalhePlanilha = {
   id: number; contrato_id: number; numero: number; tipo: string; competencia: string; estado: string; planilha_enviada_em: string | null;

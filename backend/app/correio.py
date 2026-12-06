@@ -115,7 +115,7 @@ def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list
                     copia: list[str], assunto: str, mensagem_id: str | None,
                     anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
                     redirecionado_para: str | None = None, conversa_id: str | None = None,
-                    falha_chave: str | None = None) -> int:
+                    falha_chave: str | None = None, na_conversa: bool | None = None) -> int:
     """`conversa_id` (issue #644): a conversa do e-mail no Outlook de quem enviou; e' por ela, e so' por ela, que as
     respostas sao lidas depois. Na mesma transacao (docs/adr/0029): a conta que enviou nao esta' mais recusada pela
     Microsoft, e a falha aberta do mesmo objeto (`falha_chave`) fecha."""
@@ -139,6 +139,8 @@ def registrar_envio(conn, usuario_id: int, tipo: str, remetente: str, para: list
         auditoria.registrar(conn, usuario_id, "correio.envio", "envio", eid, None,
                             {"tipo": tipo, "remetente": remetente, "para": para, "copia": copia, "cco": cco,
                              "assunto": assunto, "mensagem_id": mensagem_id, "anexos": resumo,
+                             # #954: pedido como resposta na conversa anterior; False = saiu como e-mail novo
+                             **({"na_conversa": na_conversa} if na_conversa is not None else {}),
                              # teste em producao: o e-mail NAO foi aos destinatarios acima, foi so' para este endereco
                              **({"redirecionado_para": redirecionado_para} if redirecionado_para else {})})
     return eid
@@ -233,6 +235,7 @@ def consulta_da_conversa(conversa_id: str | None) -> str:
 
 class ClienteCorreio:
     conversa_do_ultimo_envio: str | None = None
+    respondeu: bool = False         # #954: o ultimo envio saiu como resposta na conversa pedida
 
     def __init__(self, token: graph.Token, timeout: int | None = None):
         self.token = token
@@ -279,6 +282,43 @@ class ClienteCorreio:
         rascunho = self._json("POST", "/me/messages", {
             "subject": assunto, "body": {"contentType": "HTML", "content": corpo_html},
             "toRecipients": _enderecos(para), "ccRecipients": _enderecos(copia), "bccRecipients": _enderecos(cco)})
+        self.respondeu = False
+        return self._anexar_e_enviar(rascunho, para, assunto, anexos, inline)
+
+    def responder(self, conversa_id, para, copia, assunto, corpo_html, anexos, cco=(), inline=()) -> str | None:
+        """Issue #954 (P14): o e-mail sai como resposta na conversa `conversa_id`, a do envio anterior da medicao, pela
+        caixa de quem clica. A conversa e' achada pela mesma consulta unica da leitura (`consulta_da_conversa`); a
+        resposta vai a' mensagem mais recente dela, com o historico citado abaixo do texto. Destinatarios, assunto e
+        texto sao os da janela, nao os da mensagem respondida. Sem a conversa na caixa de quem clica (outra pessoa
+        enviou e esta nao estava em copia), sai como e-mail novo: `respondeu` diz qual foi."""
+        _conferir_tamanho([*anexos, *((n, d) for n, d, _ in inline)])
+        mensagens = self.mensagens_da_conversa(conversa_id)
+        if not mensagens:
+            return self.enviar(para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
+        alvo = max(mensagens, key=lambda x: x["recebida_em"])
+        try:
+            rascunho = self._json("POST", f"/me/messages/{urllib.parse.quote(alvo['_graph_id'], safe='')}/createReplyAll", {})
+        except graph.ErroGraph as e:
+            # recusa (4xx) de responder a' mensagem (aviso de nao entrega, item que nao aceita resposta): nada saiu
+            # e nenhum rascunho ficou; o e-mail sai novo, como sem a conversa. Sem resposta ou 5xx, a falha sobe.
+            # 429 (limite de requisicoes) e' falha passageira: a pessoa repete, e a resposta sai na conversa
+            if e.status is None or not 400 <= e.status < 500 or e.status == 429:
+                raise
+            log.warning("resposta na conversa recusada (%s): sai como e-mail novo", e)
+            return self.enviar(para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
+        mid = rascunho["id"]
+        try:
+            rascunho = self._json("PATCH", f"/me/messages/{mid}", {
+                "subject": assunto, "body": {"contentType": "HTML", "content": _com_citacao(corpo_html, rascunho.get("body"))},
+                "toRecipients": _enderecos(para), "ccRecipients": _enderecos(copia), "bccRecipients": _enderecos(cco)})
+        except (graph.ErroGraph, ValueError):
+            self._apagar_rascunho(mid)
+            raise
+        # o Exchange pode abrir conversa nova (assunto trocado): so' conta como resposta na conversa a que ficou nela
+        self.respondeu = (rascunho.get("conversationId") or conversa_id) == conversa_id
+        return self._anexar_e_enviar({**rascunho, "id": mid}, para, assunto, anexos, inline)
+
+    def _anexar_e_enviar(self, rascunho: dict, para, assunto, anexos, inline) -> str | None:
         mid = rascunho["id"]
         self.conversa_do_ultimo_envio = rascunho.get("conversationId") or None
         try:
@@ -326,6 +366,19 @@ class ClienteCorreio:
             log.warning("rascunho %s ficou na caixa apos falha de envio", mid)
 
 
+_BODY = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
+
+
+def _com_citacao(corpo_html: str, citado: dict | None) -> str:
+    """O texto novo acima do historico que o createReplyAll devolve: dentro do <body> dele quando e' um documento
+    HTML; texto puro e' escapado com as quebras de linha."""
+    conteudo = (citado or {}).get("content") or ""
+    if (citado or {}).get("contentType", "").lower() != "html":
+        return corpo_html + "<p>" + html.escape(conteudo).replace("\n", "<br>") + "</p>" if conteudo else corpo_html
+    m = _BODY.search(conteudo)
+    return conteudo[:m.end()] + corpo_html + conteudo[m.end():] if m else corpo_html + conteudo
+
+
 class CorreioSimulado:
     """`DASH_GRAPH_SIMULADOR=<pasta>`: grava o que seria enviado, para dev e testes de API. Cada envio ganha uma
     conversa (`conversa` no arquivo gravado); a resposta simulada e' um `.json` em `<pasta>/respostas/<conversa>/`
@@ -360,15 +413,29 @@ class CorreioSimulado:
     def remetente(self) -> str:
         return self._remetente
 
-    def enviar(self, para, copia, assunto, corpo_html, anexos, cco=(), inline=()) -> str:
+    respondeu: bool = False
+
+    def responder(self, conversa_id, para, copia, assunto, corpo_html, anexos, cco=(), inline=()) -> str:
+        """Responde na conversa do envio simulado anterior (#954), se ela existe na pasta; senao, e-mail novo."""
+        conversa_id = (conversa_id or "").strip()
+        existe = _CONVERSA_SIMULADA.fullmatch(conversa_id) and any(
+            json.loads(a.read_text(encoding="utf-8")).get("conversa") == conversa_id
+            for a in self.pasta.glob("*.json")) if self.pasta.is_dir() else False
+        mid = self.enviar(para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline,
+                          _conversa=conversa_id if existe else None)
+        self.respondeu = bool(existe)
+        return mid
+
+    def enviar(self, para, copia, assunto, corpo_html, anexos, cco=(), inline=(), _conversa=None) -> str:
         _conferir_tamanho([*anexos, *((n, d) for n, d, _ in inline)])
+        self.respondeu = False
         self.pasta.mkdir(parents=True, exist_ok=True)
         # Nome unico (10/10/2026, N-02): contar os .json da pasta dava o MESMO nome a envios simultaneos, um
         # sobrescrevia o outro e o simulador subestimava os envios. Ordem alfabetica = ordem de envio.
         n = f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{secrets.token_hex(2)}"
-        self.conversa_do_ultimo_envio = f"conversa-{n}"
+        self.conversa_do_ultimo_envio = _conversa or f"conversa-{n}"
         (self.pasta / f"{n}.json").write_text(json.dumps({
-            "conversa": self.conversa_do_ultimo_envio, "remetente": self._remetente, "para": para, "copia": copia, "cco": list(cco), "assunto": assunto,
+            "conversa": self.conversa_do_ultimo_envio, "resposta": bool(_conversa), "remetente": self._remetente, "para": para, "copia": copia, "cco": list(cco), "assunto": assunto,
             "corpo": corpo_html, "inline": [{"nome": nome, "cid": cid, "tamanho": len(d)} for nome, d, cid in inline],
             "anexos": [{"nome": nome, "tamanho": len(d), "sha256": hashlib.sha256(d).hexdigest()}
                        for nome, d in anexos]}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -435,20 +502,23 @@ def conferir_conta(conn, usuario: dict) -> dict:
 
 def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
                        corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str] | None = None,
-                       falha: dict | None = None) -> int:
+                       falha: dict | None = None, conversa: str | None = None) -> int:
     """Envia e SO' ENTAO registra: falha de envio nao deixa rastro de envio. Com assinatura cadastrada, ela vai
     no fim do corpo como imagem (anexo embutido, como o Outlook faz). Instalacao nao autorizada (issue #417): recusa
     antes de tudo, inclusive no envio que nao passa pela reserva (teste de envio, cobranca de certidoes).
 
     `falha` (docs/adr/0029): o objeto do envio, `{chave, contrato_id?, medicao_id?, objeto_id?, toda_falha?}`. Se o
     Graph recusar antes de enviar, a falha fica em `envios_falhos` (o sino e Minha conta a mostram); se sair, a falha
-    aberta do mesmo objeto fecha na transacao do registro."""
+    aberta do mesmo objeto fecha na transacao do registro.
+
+    `conversa` (issue #954, P14): o e-mail sai como resposta nessa conversa (`ClienteCorreio.responder`); o registro
+    guarda, na auditoria, se saiu na conversa ou como e-mail novo (`na_conversa`)."""
     instalacao.exigir_envio()
     cco = list(cco or [])
     destino_teste = redirecionamento()      # antes de tudo: mal configurado, nada sai
     try:
         return _enviar_e_registrar(conn, usuario, tipo, para, copia, assunto, corpo_html, anexos, cco, destino_teste,
-                                   (falha or {}).get("chave"))
+                                   (falha or {}).get("chave"), conversa)
     except graph.ErroGraph as e:
         _falhou(conn, usuario, tipo, assunto, falha, e)
         raise
@@ -456,7 +526,7 @@ def enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: l
 
 def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: list[str], assunto: str,
                         corpo_html: str, anexos: list[tuple[str, bytes]], cco: list[str], destino_teste: str | None,
-                        falha_chave: str | None) -> int:
+                        falha_chave: str | None, conversa: str | None = None) -> int:
     c = cliente(usuario["id"], usuario.get("email", ""))
     remetente = c.remetente()
     # Quem envia nao vai em copia de si mesmo: compara com a conta do Outlook, nao com o login (09/10/2026).
@@ -466,9 +536,11 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
     a = assinatura(usuario["id"])
     if a is not None:
         dados, tipo_img = a
-        corpo_html += (f'<p>&nbsp;</p><p><img src="cid:{ASSINATURA_CID}" alt="Assinatura" '
+        # cid unico por envio (#954): a resposta cita o e-mail anterior, que ja' traz a assinatura de quem o enviou
+        cid = f"{ASSINATURA_CID}-{secrets.token_hex(4)}"
+        corpo_html += (f'<p>&nbsp;</p><p><img src="cid:{cid}" alt="Assinatura" '
                        f'style="max-width:600px"></p>')
-        inline.append((f"assinatura.{'png' if tipo_img == 'image/png' else 'jpg'}", dados, ASSINATURA_CID))
+        inline.append((f"assinatura.{'png' if tipo_img == 'image/png' else 'jpg'}", dados, cid))
     if destino_teste:
         # Redirecionamento de teste: vai SO' para o endereco de teste. O registro guarda os destinatarios de verdade
         # (sao eles que o proximo envio propoe) e a auditoria diz para onde o e-mail foi de fato.
@@ -476,10 +548,18 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
         quem = "; ".join(filter(None, (lista("para", para), lista("cópia", copia), lista("cco", cco))))
         aviso = ('<p style="border:1px solid #B45309;background:#FFFBEB;padding:8px 12px">'
                  f"<strong>TESTE da Dashboard Lotufo: este e-mail foi redirecionado.</strong> Iria {quem or 'sem destinatário'}.</p>")
-        mensagem_id = c.enviar([destino_teste], [], f"[TESTE] {assunto}", aviso + corpo_html, anexos, cco=[], inline=inline)
+        if conversa:
+            mensagem_id = c.responder(conversa, [destino_teste], [], f"[TESTE] {assunto}", aviso + corpo_html, anexos,
+                                      cco=[], inline=inline)
+        else:
+            mensagem_id = c.enviar([destino_teste], [], f"[TESTE] {assunto}", aviso + corpo_html, anexos, cco=[],
+                                   inline=inline)
+    elif conversa:
+        mensagem_id = c.responder(conversa, para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
     else:
         mensagem_id = c.enviar(para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
     conversa_id = getattr(c, "conversa_do_ultimo_envio", None)     # issue #644: por onde as respostas sao lidas
+    na_conversa = bool(conversa) and bool(getattr(c, "respondeu", False))
     # O e-mail SAIU: daqui para baixo nenhuma falha pode virar "tente de novo" (A-03, 10/10/2026). Banco travado
     # alem do busy_timeout ganha mais duas chances; o que ainda falhar vira EnvioNaoRegistrado.
     for tentativa in range(3):
@@ -488,7 +568,7 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
         try:
             return registrar_envio(conn, usuario["id"], tipo, remetente, para, copia, assunto, mensagem_id, anexos,
                                    cco=cco, redirecionado_para=destino_teste, conversa_id=conversa_id,
-                                   falha_chave=falha_chave)
+                                   falha_chave=falha_chave, na_conversa=na_conversa if conversa else None)
         except Exception as e:
             erro = e
             if not db.eh_lock(e):

@@ -31,6 +31,12 @@ CAMPOS_DA_PECA = ("tipo", "rotulo", "exigida", "no_oficio", "na_planilha")
 
 TABELA = "medicao_planilha_envios"
 TIPO_ENVIO = "planilha"
+# issue #954 (P14): o complemento (documentos anexados depois do envio) sai num e-mail proprio, em resposta na conversa
+TABELA_COMPLEMENTO = "medicao_complemento_envios"
+TIPO_COMPLEMENTO = "planilha_complemento"
+COMPLEMENTO = "medicao.planilha_complemento"
+ASSUNTO_COMPLEMENTO = "RE: {assunto_anterior}"
+CORPO_COMPLEMENTO = "{saudacao}\n\nEncaminho, em complemento, {lista_anexos}.\n\nAtenciosamente,"
 ESTADOS_ENVIO = ("planilha_gerada", "planilha_enviada")
 # a recusa diz o orgao de verdade (#463): a MT-PAR manda o oficio com a nota, a SES manda a medicao com a nota e nas
 # prefeituras a medicao vai ao fiscal da obra
@@ -159,10 +165,13 @@ def envios(conn, medicao_id: int) -> list[dict]:
 def _reserva(conn, medicao_id: int) -> dict | None:
     """Envio reservado e nao concluido (em andamento, ou preso depois de uma falha): a tela precisa do id para
     oferecer a liberacao (`POST /api/envios/liberar`), como no protocolo e no pleito."""
-    r = conn.execute(f"SELECT e.id, e.envio_reservado_em, u.nome AS reservado_por FROM {TABELA} e "
-                     "LEFT JOIN usuarios u ON u.id=e.envio_reservado_por WHERE e.medicao_id=? AND e.envio_id IS NULL "
-                     "AND e.envio_reservado_em IS NOT NULL ORDER BY e.id DESC LIMIT 1", (medicao_id,)).fetchone()
-    return {"tabela": TABELA, **dict(r)} if r else None
+    for tabela in (TABELA, TABELA_COMPLEMENTO):     # #954: o complemento preso tambem se libera pela mesma tela
+        r = conn.execute(f"SELECT e.id, e.envio_reservado_em, u.nome AS reservado_por FROM {tabela} e "
+                         "LEFT JOIN usuarios u ON u.id=e.envio_reservado_por WHERE e.medicao_id=? AND e.envio_id IS NULL "
+                         "AND e.envio_reservado_em IS NOT NULL ORDER BY e.id DESC LIMIT 1", (medicao_id,)).fetchone()
+        if r:
+            return {"tabela": tabela, **dict(r)}
+    return None
 
 
 def situacao(conn, medicao_id: int) -> dict:
@@ -187,7 +196,11 @@ def situacao(conn, medicao_id: int) -> dict:
             "reserva": _reserva(conn, medicao_id), "pecas": pecas(conn, medicao_id),
             "pecas_do_orgao": [{k: x[k] for k in CAMPOS_DA_PECA} for x in _ordem(pedidas)],
             # #953: onde o sistema monta a carta, o que vai no oficio se anexa em PDF e entra no PDF montado
-            "carta_montada": _tem_carta_montada(conn, m)}
+            "carta_montada": _tem_carta_montada(conn, m),
+            # #954: o e-mail anterior da medicao, a que a revisao e o complemento respondem, e o complemento pendente
+            "conversa": _conversa_publica(conn, medicao_id),
+            "complemento": {"disponivel": _recusa_complemento(conn, m) is None,
+                            "documentos": [p["nome"] for p in _pecas_nao_enviadas(conn, m)]}}
 
 
 def _tem_carta_montada(conn, m: dict) -> bool:
@@ -331,11 +344,13 @@ def _editavel(conn, m: dict) -> tuple[dict, str, dict]:
     if m["estado"] not in ESTADOS_ENVIO:
         raise ValueError(f"{medicoes.nome_medicao(m['numero'], m['tipo'])} está "
                          f"{medicoes.rotulo_estado(m['estado'])}: as peças da planilha/carta não mudam mais")
-    # com o e-mail saindo (ou preso), as pecas nao mudam: o que vai e' o que foi lido sob a reserva (gate Sol S5)
-    r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {TABELA} WHERE medicao_id=? "
-                     "AND envio_id IS NULL AND envio_reservado_em IS NOT NULL LIMIT 1", (m["id"],)).fetchone()
-    if r is not None:
-        raise envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+    # com o e-mail saindo (ou preso), as pecas nao mudam: o que vai e' o que foi lido sob a reserva (gate Sol S5);
+    # vale tambem para o complemento (#954)
+    for tabela in (TABELA, TABELA_COMPLEMENTO):
+        r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {tabela} WHERE medicao_id=? "
+                         "AND envio_id IS NULL AND envio_reservado_em IS NOT NULL LIMIT 1", (m["id"],)).fetchone()
+        if r is not None:
+            raise envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
     return c, familia, regras
 
 
@@ -451,6 +466,8 @@ def _lista_anexos(regras: dict, m: dict, anexos: list[tuple[str, bytes, str]], t
     itens = [(um if quantos[o] == 1 else varios) for o, um, varios in (
         ("oficio", "ofício", "ofícios"), ("planilha", "planilha editável", "planilhas editáveis")) if quantos[o]]
     itens += [x["rotulo"][:1].lower() + x["rotulo"][1:] for x in _config_pecas(regras, m["tipo"]) if x["tipo"] in tipos]
+    if not itens:           # a peca cujo tipo saiu do cadastro (o complemento so' leva pecas)
+        return "documentos complementares"
     return itens[0] if len(itens) == 1 else ", ".join(itens[:-1]) + " e " + itens[-1]
 
 
@@ -488,6 +505,195 @@ def _pendencias(conn, m: dict, contexto: tuple | None = None, v: dict | None = N
     return {"lista": pend}
 
 
+# --- a mesma conversa (#954, P14) -----------------------------------------------------------------------------
+
+# o envio de teste redirecionado (`envios` v) nao foi ao orgao: nem a conversa nem os anexos dele contam
+_NAO_REDIRECIONADO = ("NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.acao='correio.envio' AND a.entidade='envio' "
+                      "AND a.entidade_id=CAST(v.id AS TEXT) AND json_extract(a.depois, '$.redirecionado_para') IS NOT NULL)")
+
+
+def _conversa(conn, medicao_id: int) -> dict | None:
+    """O ultimo e-mail da medicao que o sistema mandou ao orgao (a planilha/carta, a revisao ou o complemento) com a
+    conversa gravada: a revisao e o complemento saem como resposta nele."""
+    r = conn.execute("SELECT v.id, v.conversa_id, v.assunto, v.enviado_em FROM envios v "
+                     "JOIN envio_medicoes em ON em.envio_id=v.id WHERE em.medicao_id=? AND v.tipo IN (?,?) "
+                     "AND v.conversa_id IS NOT NULL AND v.conversa_id<>'' "
+                     # o envio de teste redirecionado nao foi ao orgao: responder nele citaria o "[TESTE]"
+                     f"AND {_NAO_REDIRECIONADO} ORDER BY v.id DESC LIMIT 1",
+                     (medicao_id, TIPO_ENVIO, TIPO_COMPLEMENTO)).fetchone()
+    return dict(r) if r else None
+
+
+def _conversa_publica(conn, medicao_id: int) -> dict | None:
+    c = _conversa(conn, medicao_id)
+    return {"assunto": c["assunto"], "enviado_em": tempo.iso_utc(c["enviado_em"])} if c else None
+
+
+def _pecas_nao_enviadas(conn, m: dict) -> list[dict]:
+    """Os documentos complementares anexados que nenhum e-mail da medicao levou ainda (pelo conteudo: o mesmo arquivo
+    anexado de novo nao conta como novo). Sem os que vao dentro do oficio."""
+    try:
+        c, familia, regras = _contexto(conn, m)
+    except ValueError:
+        return []
+    enviados = {r[0] for r in conn.execute(
+        "SELECT a.sha256 FROM envio_anexos a JOIN envio_medicoes em ON em.envio_id=a.envio_id "
+        f"JOIN envios v ON v.id=a.envio_id WHERE em.medicao_id=? AND v.tipo IN (?,?) AND {_NAO_REDIRECIONADO}",
+        (m["id"], TIPO_ENVIO, TIPO_COMPLEMENTO))}
+    return [p for p in _pecas_com_arquivo(conn, m["id"], tipos_no_oficio(familia, regras, c))
+            if p["sha256"] not in enviados]
+
+
+def _recusa_complemento(conn, m: dict) -> str | None:
+    """Por que o complemento nao sai agora (None: sai). So' depois da planilha/carta enviada pelo sistema (antes, os
+    documentos vao com ela), sem revisao pendente (a revisao leva os documentos novos) e com documento novo."""
+    try:
+        _, familia, regras = _contexto(conn, m)
+    except ValueError as e:
+        return str(e)
+    if familia in FAMILIAS_SEM_ENVIO:
+        return SEM_ENVIO[familia]
+    if canal(regras) == "portal":
+        return NO_PORTAL
+    if m["estado"] != "planilha_enviada":
+        return "O complemento sai depois do envio da planilha/carta: antes, os documentos vão com ela"
+    v = _vigente(conn, m["id"])
+    if v is not None and v["versao"] > _ultima_enviada(conn, m):
+        return f"A versão {v['versao']} ainda não foi enviada: os documentos novos vão com ela"
+    if _conversa(conn, m["id"]) is None:
+        return "A planilha/carta não foi enviada pelo sistema: não há e-mail para responder"
+    # a ultima versao saiu por fora: os documentos anexados desde o envio do sistema podem ter ido com ela, e a
+    # conversa do sistema e' a de uma versao antiga
+    pelo_sistema = conn.execute(f"SELECT MAX(p.versao) FROM {TABELA} e JOIN medicao_planilhas p ON p.id=e.planilha_id "
+                                "WHERE e.medicao_id=? AND e.envio_id IS NOT NULL", (m["id"],)).fetchone()[0] or 0
+    if pelo_sistema < _ultima_enviada(conn, m):
+        return "A última versão foi enviada por fora do sistema: os documentos novos vão pelo mesmo caminho"
+    if not _pecas_nao_enviadas(conn, m):
+        return "Nenhum documento novo para enviar"
+    return None
+
+
+def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje: datetime.date | None = None) -> dict:
+    """O e-mail do complemento: os documentos novos, em resposta ao ultimo e-mail da medicao, para os mesmos
+    destinatarios do envio ao protocolo. Os textos podem vir do cadastro (`cartas.yaml`, `planilha`,
+    `complemento_assunto` e `complemento_corpo`); sem eles, "RE:" e o assunto anterior."""
+    hoje = hoje or tempo.hoje_local()
+    m = _medicao(conn, medicao_id)
+    motivo = _recusa_complemento(conn, m)
+    if motivo:
+        raise ValueError(motivo)
+    c, familia, regras = _contexto(conn, m)
+    conversa = _conversa(conn, medicao_id)
+    v = _vigente(conn, medicao_id)
+    novas = _pecas_nao_enviadas(conn, m)
+    anexos = [(p["nome"], arquivos.caminho_seguro(p["arquivo"]).read_bytes(), "pecas") for p in novas]
+    r = conn.execute(f"SELECT numero_oficio FROM {TABELA} WHERE medicao_id=? AND envio_id IS NOT NULL "
+                     "ORDER BY id DESC LIMIT 1", (medicao_id,)).fetchone()
+    campos = {**_campos(c, m, v, (r and r["numero_oficio"]) or "", _lista_anexos(regras, m, anexos,
+                                                                              {p["tipo"] for p in novas})),
+              "assunto_anterior": conversa["assunto"]}
+    t = carta.config(conn).get("planilha") or {}
+    textos = {k: t.get(f"complemento_{k}_{familia}") or t.get(f"complemento_{k}") or padrao
+              for k, padrao in (("assunto", ASSUNTO_COMPLEMENTO), ("corpo", CORPO_COMPLEMENTO))}
+    para, copia = pleitos._destinatarios(conn, regras, c, hoje)
+    if remetente:
+        fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
+        copia = [x for x in copia if x.lower() not in fora]
+    total = sum(len(b) for _, b, _ in anexos)
+    pend = []
+    if total > correio.MAX_TOTAL:
+        pend.append({"codigo": "tamanho", "mensagem": f"Anexos somam {total // (1024 * 1024)} MB, acima do limite "
+                                                      f"do e-mail ({correio.MAX_TOTAL // (1024 * 1024)} MB)"})
+    return {"medicao_id": medicao_id, "versao": v["versao"] if v else None, "numero_oficio": campos["oficio"],
+            "para": para, "copia": copia, "assunto": carta.preencher(textos["assunto"], campos).strip(),
+            "corpo": carta.preencher(textos["corpo"], campos).strip(),
+            "anexos": [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest(), "origem": o}
+                       for n, b, o in anexos], "total": total, "limite": correio.MAX_TOTAL, "pendencias": pend,
+            "resposta": _conversa_publica(conn, medicao_id)}
+
+
+def enviar_complemento(conn, usuario: dict, medicao_id: int, para: list[str], copia: list[str], assunto: str,
+                       corpo: str, anexos_previa: list[dict], cco: list[str] | None = None,
+                       hoje: datetime.date | None = None) -> dict:
+    """Envia o complemento em resposta na conversa da medicao. Reserva antes do e-mail (uma linha em aberto por
+    medicao: dois cliques disputam a mesma); o que vai e' relido sob a reserva e conferido com a previa.
+    -> {envio_id, na_conversa}."""
+    hoje = hoje or tempo.hoje_local()
+    pv = previa_complemento(conn, medicao_id, hoje=hoje)
+    para = [x.strip() for x in para if x.strip()]
+    if not para:
+        raise ValueError("Informe ao menos um destinatário")
+    if pv["total"] > correio.MAX_TOTAL:
+        raise ValueError("Anexos acima do limite do e-mail")
+    _conferir_anexos(anexos_previa, pv["anexos"])
+    with db.mutacao(conn):
+        conn.execute(f"INSERT OR IGNORE INTO {TABELA_COMPLEMENTO} (medicao_id) VALUES (?)", (medicao_id,))
+        linha = conn.execute(f"SELECT id FROM {TABELA_COMPLEMENTO} WHERE medicao_id=? AND envio_id IS NULL",
+                             (medicao_id,)).fetchone()
+        envio_reserva.reservar(conn, TABELA_COMPLEMENTO, linha["id"], usuario["id"], None)
+    rid = linha["id"]
+    try:
+        m = _medicao(conn, medicao_id)
+        motivo = _recusa_complemento(conn, m)       # relido sob a reserva: o cadastro ou a medicao mudou no meio
+        if motivo:
+            raise ValueError(motivo)
+        novas = _pecas_nao_enviadas(conn, m)
+        anexos = [(p["nome"], arquivos.caminho_seguro(p["arquivo"]).read_bytes()) for p in novas]
+        _conferir_anexos([{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest()} for n, b in anexos],
+                         pv["anexos"])
+        conversa = _conversa(conn, medicao_id)
+        envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_COMPLEMENTO, para,
+                                              [x.strip() for x in copia if x.strip()], assunto, pleitos._html(corpo),
+                                              anexos, cco=cco, conversa=conversa["conversa_id"])
+    except correio.EnvioNaoRegistrado:
+        raise
+    except Exception:
+        envio_reserva.liberar_com_retentativa(conn, TABELA_COMPLEMENTO, rid)
+        raise
+    with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        envio_reserva.liberar(conn, TABELA_COMPLEMENTO, rid)
+        conn.execute(f"UPDATE {TABELA_COMPLEMENTO} SET envio_id=? WHERE id=?", (envio_id, rid))
+        conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, medicao_id))
+        na_conversa = _na_conversa(conn, envio_id)
+        auditoria.registrar(conn, usuario["id"], COMPLEMENTO, "medicao", medicao_id, None,
+                            {"envio_id": envio_id, "documentos": [p["nome"] for p in novas],
+                             "na_conversa": na_conversa})
+    return {"envio_id": envio_id, "na_conversa": na_conversa}
+
+
+def na_conversa(conn, envio_id: int) -> bool | None:
+    """Se o e-mail saiu como resposta na conversa (a auditoria do correio guarda); None quando nao havia conversa a
+    responder (o primeiro envio)."""
+    r = conn.execute("SELECT depois FROM audit_log WHERE acao='correio.envio' AND entidade='envio' AND entidade_id=? "
+                     "ORDER BY id DESC LIMIT 1", (str(envio_id),)).fetchone()
+    v = (medicoes._json_dict(r["depois"]) or {}).get("na_conversa") if r else None
+    return None if v is None else bool(v)
+
+
+def _na_conversa(conn, envio_id: int) -> bool:
+    return bool(na_conversa(conn, envio_id))
+
+
+def eventos_complemento(conn, medicao_ids: list[int], out: dict) -> None:
+    """Linha do tempo: um evento por complemento enviado, na hora do e-mail."""
+    for i in range(0, len(medicao_ids), 500):
+        lote = [str(x) for x in medicao_ids[i:i + 500]]
+        for r in conn.execute(
+                "SELECT a.entidade_id, a.depois, u.nome FROM audit_log a LEFT JOIN usuarios u ON u.id=a.usuario_id "
+                f"WHERE a.entidade='medicao' AND a.acao=? AND a.entidade_id IN ({','.join('?' * len(lote))}) "
+                "ORDER BY a.id", (COMPLEMENTO, *lote)):
+            d = medicoes._json_dict(r["depois"]) or {}
+            e = conn.execute("SELECT enviado_em FROM envios WHERE id=?", (d.get("envio_id"),)).fetchone()
+            if e is None:
+                continue
+            dia = tempo.para_local(datetime.datetime.fromisoformat(e["enviado_em"])).date()
+            docs = ", ".join(d.get("documentos") or [])
+            onde = "na mesma conversa" if d.get("na_conversa") else "em e-mail novo"
+            texto = f"Complemento enviado {onde} em {dia:%d/%m/%Y}" + (f" ({docs})" if docs else "")
+            out[int(r["entidade_id"])].append({"data": tempo.iso_utc(e["enviado_em"]),
+                                               "texto": f"{texto} por {r['nome']}" if r["nome"] else texto})
+
+
 def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = None,
            hoje: datetime.date | None = None) -> dict:
     """Destinatarios, assunto, corpo e anexos sugeridos (a pessoa confere e pode editar o texto antes de enviar)."""
@@ -522,7 +728,9 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
             "corpo": carta.preencher(textos["email_corpo"], campos).strip(),
             "anexos": [{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest(), "origem": o}
                        for n, b, o in anexos], "total": total,
-            "limite": correio.MAX_TOTAL, "pendencias": pend}
+            "limite": correio.MAX_TOTAL, "pendencias": pend,
+            # #954: a revisao sai como resposta no ultimo e-mail da medicao
+            "resposta": _conversa_publica(conn, medicao_id)}
 
 
 _PROIBIDOS_NO_NOME = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
@@ -622,9 +830,11 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
                             cartas_medicao.do_envio(conn, m, dict(v)))
         _conferir_anexos([{"nome": n, "tamanho": len(b), "sha256": hashlib.sha256(b).hexdigest()}
                           for n, b, _ in rotulados], pv["anexos"])
+        # #954 (P14): a revisao sai como resposta no ultimo e-mail da medicao (a 1a versao abre a conversa)
+        conversa = _conversa(conn, medicao_id)
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
                                               assunto, pleitos._html(corpo), [(n, b) for n, b, _ in rotulados],
-                                              cco=cco)
+                                              cco=cco, conversa=conversa["conversa_id"] if conversa else None)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
@@ -650,6 +860,8 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
             (hoje.isoformat(), v["valor_pedido_centavos"], v["periodo_inicio"], v["periodo_fim"], medicao_id)).rowcount
         depois = {"envio_id": envio_id, "versao": v["versao"], "planilha_id": v["id"],
                   "numero_oficio": pv["numero_oficio"], "pendencias": pv["pendencias"], "justificativa": justificativa}
+        if conversa:
+            depois["na_conversa"] = _na_conversa(conn, envio_id)
         if primeira:
             depois |= {"estado": "planilha_enviada", "planilha_enviada_em": hoje.isoformat(),
                        "planilha_envio_origem": "sistema",

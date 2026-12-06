@@ -29,6 +29,11 @@ class CorreioFalso:
     def remetente(self):
         return "maria@l.com"
 
+    def responder(self, conversa_id, para, copia, assunto, corpo_html, anexos, cco=(), inline=()):
+        # #954: a resposta na conversa, para o falso, e' um envio como outro (conta igual)
+        self.conversa_do_ultimo_envio, self.respondeu = conversa_id, True
+        return self.enviar(para, copia, assunto, corpo_html, anexos, cco, inline)
+
     def enviar(self, para, copia, assunto, corpo_html, anexos, cco=(), inline=()):
         if self.falha:
             raise self.falha

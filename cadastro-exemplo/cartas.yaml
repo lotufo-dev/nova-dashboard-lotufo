@@ -123,6 +123,15 @@ planilha:
     Segue arquivo de exemplo para protocolo, com as versões editáveis para a supervisora e a fiscalização.
 
     Atenciosamente,
+  # issue #954: o complemento (documentos anexados depois do envio), em resposta na mesma conversa. Campos da planilha
+  # e mais {assunto_anterior}; sem estas chaves, "RE: {assunto_anterior}" e um texto curto.
+  complemento_assunto: 'RE: {assunto_anterior}'
+  complemento_corpo: |
+    {saudacao}
+
+    Encaminho, em complemento, {lista_anexos}.
+
+    Atenciosamente,
 # Pleitos (iguais para todas as famílias; `<campo>_<familia>` vence o comum). Campos próprios:
 # reajuste {data_base} {data_base_extenso} {indice} {mes_aniversario} {aniversario};
 # prazo {historico} {justificativa} {dias} {fim_execucao} {novo_fim_execucao} {pedido_vigencia} (a frase que pede

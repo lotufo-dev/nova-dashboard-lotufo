@@ -1,0 +1,288 @@
+"""Issue #954 (P14): a planilha revisada e o documento complementar saem como resposta na mesma conversa de e-mail
+da medicao, e nao num e-mail novo. O complemento e' um envio proprio, com reserva, e entra na linha do tempo."""
+import json
+import sqlite3
+import threading
+
+import pytest
+
+from app import correio, db, envio_reserva, tempo
+from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _resposta_simulada,
+                                           _revisar, _usuario, api)  # noqa: F401 (fixture)
+from tests.test_envio_reserva import CorreioFalso
+
+
+def _enviados(tmp_path) -> list[dict]:
+    return [json.loads(a.read_text(encoding="utf-8")) for a in sorted((tmp_path / "sim" / "enviados").glob("*.json"))]
+
+
+def _complemento(cl, mid):
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
+    assert pv.status_code == 200, pv.text
+    pv = pv.json()
+    corpo = {k: pv[k] for k in ("para", "copia", "assunto", "corpo")}
+    corpo["anexos_previa"] = [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]]
+    return pv, corpo
+
+
+def _foto(cl, mid, conteudo=b"%PDF-1.4 fotos novas"):
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "fotos"},
+                files={"arquivo": ("fotos.pdf", conteudo, "application/pdf")})
+    assert r.status_code == 200, r.text
+
+
+def test_revisao_enviada_pelo_sistema_sai_na_conversa_do_primeiro_envio(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _revisar(cl, mid, "11.000,00")
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    assert pv["resposta"]["assunto"].startswith("CT-337-LT-2026")
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338"))
+    assert r.status_code == 200, r.text
+    primeiro, segundo = _enviados(tmp_path)
+    assert (primeiro["resposta"], segundo["resposta"]) == (False, True)
+    assert segundo["conversa"] == conversa
+    assert _linha("SELECT conversa_id FROM envios WHERE id=?", r.json()["envio_id"]) == {"conversa_id": conversa}
+    ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao='medicao.planilha_envio' ORDER BY id DESC")["depois"])
+    assert ev["na_conversa"] is True
+
+
+def test_revisao_da_planilha_enviada_por_fora_abre_conversa_nova(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _peca(cl, mid).status_code == 200
+    assert _fora(cl, mid).status_code == 201
+    _revisar(cl, mid, "11.000,00")
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    assert pv["resposta"] is None
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338")).status_code == 200
+    [unico] = _enviados(tmp_path)
+    assert unico["resposta"] is False
+
+
+def test_complemento_leva_so_o_documento_novo_em_resposta_na_conversa(api, tmp_path):
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    s = _medicao(cl, mid)["envio_planilha"]
+    assert s["complemento"] == {"disponivel": False, "documentos": []}
+    assert s["conversa"]["assunto"].startswith("CT-337-LT-2026")
+    _foto(cl, mid)
+    s = _medicao(cl, mid)["envio_planilha"]
+    assert s["complemento"] == {"disponivel": True, "documentos": ["fotos.pdf"]}
+    pv, corpo = _complemento(cl, mid)
+    assert [a["nome"] for a in pv["anexos"]] == ["fotos.pdf"]
+    assert pv["assunto"] == "RE: " + s["conversa"]["assunto"]
+    assert "registro fotográfico" in pv["corpo"]
+    assert pv["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@exemplo.gov.br"]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200, r.text
+    assert r.json()["na_conversa"] is True
+    ultimo = _enviados(tmp_path)[-1]
+    assert (ultimo["resposta"], ultimo["conversa"]) == (True, conversa)
+    assert [a["nome"] for a in ultimo["anexos"]] == ["fotos.pdf"]
+    # enviado, o documento deixa de ser novo; o complemento entra na linha do tempo
+    d = _medicao(cl, mid)
+    assert d["envio_planilha"]["complemento"] == {"disponivel": False, "documentos": []}
+    assert any(e["texto"].startswith("Complemento enviado na mesma conversa em ") and "(fotos.pdf)" in e["texto"]
+               for e in d["edicoes_valor"])
+    assert _linha("SELECT 1 AS ok FROM envio_medicoes WHERE envio_id=? AND medicao_id=?",
+                  r.json()["envio_id"], mid) == {"ok": 1}
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
+    assert r.status_code == 422 and r.json()["detail"] == "Nenhum documento novo para enviar"
+
+
+def test_o_mesmo_arquivo_anexado_de_novo_nao_e_documento_novo(api):
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    assert _peca(cl, mid).status_code == 200            # o mesmo boletim que ja' foi com a planilha
+    assert _medicao(cl, mid)["envio_planilha"]["complemento"]["disponivel"] is False
+
+
+def test_complemento_antes_do_envio_da_planilha_ou_com_revisao_pendente_recusa(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _foto(cl, mid)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
+    assert r.status_code == 422 and "depois do envio da planilha/carta" in r.json()["detail"]
+    mid2, _, _ = _enviada(cl, cid, numero=2)
+    _foto(cl, mid2)
+    _revisar(cl, mid2, "11.000,00")
+    r = cl.post(f"/api/medicoes/{mid2}/envio-planilha/complemento/previa")
+    assert r.status_code == 422 and r.json()["detail"] == "A versão 2 ainda não foi enviada: os documentos novos vão com ela"
+
+
+def test_complemento_da_planilha_enviada_por_fora_recusa(api):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    assert _fora(cl, mid).status_code == 201
+    _foto(cl, mid)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
+    assert r.status_code == 422 and "não foi enviada pelo sistema" in r.json()["detail"]
+
+
+def test_complemento_depois_de_revisao_enviada_por_fora_recusa(api):
+    """v1 pelo sistema, v2 registrada por fora: o documento anexado no meio pode ter ido com a v2."""
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _revisar(cl, mid, "11.000,00")
+    r = _fora(cl, mid, numero_oficio="338/2026", enviado_em=tempo.hoje_local().isoformat())
+    assert r.status_code == 201, r.text
+    assert _medicao(cl, mid)["envio_planilha"]["complemento"]["disponivel"] is False
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
+    assert r.status_code == 422 and "enviada por fora do sistema" in r.json()["detail"]
+
+
+def test_revisao_fora_da_conversa_diz_e_mail_novo_na_resposta_e_na_linha_do_tempo(api, monkeypatch):
+    """A conversa nao esta' na caixa de quem envia (ou o Exchange abriu outra): a revisao sai como e-mail novo, e a
+    tela e o historico dizem isso."""
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _revisar(cl, mid, "11.000,00")
+    monkeypatch.setattr(correio.CorreioSimulado, "responder",
+                        lambda self, conversa_id, *a, **kw: self.enviar(*a, **kw))
+    pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, numero_oficio="338"))
+    assert r.status_code == 200, r.text
+    assert r.json()["na_conversa"] is False
+    textos = [e["texto"] for e in _medicao(cl, mid)["edicoes_valor"]]
+    assert any(t.startswith("Versão 2 da planilha/carta enviada pelo sistema") and "em e-mail novo" in t for t in textos)
+    assert not any(t.startswith("Planilha/carta enviada") and "conversa" in t for t in textos)
+
+
+def test_dois_complementos_simultaneos_mandam_um_email_so(api, monkeypatch):
+    """1x200 e 1x409: o segundo POST chega com o e-mail do primeiro ainda saindo."""
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    respostas = []
+
+    def segundo_clique():
+        t = threading.Thread(target=lambda: respostas.append(
+            cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)))
+        t.start(); t.join()
+
+    falso = CorreioFalso(no_meio=segundo_clique)
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 200, r.text
+    assert [x.status_code for x in respostas] == [409]
+    assert respostas[0].json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+    assert len(falso.enviados) == 1
+    depois = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert depois.status_code == 422 and depois.json()["detail"] == "Nenhum documento novo para enviar"
+    assert len(falso.enviados) == 1
+
+
+def test_complemento_que_falha_antes_do_email_destrava_e_nao_registra(api, monkeypatch):
+    from app import graph
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=graph.ErroGraph("Graph fora")))
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 422
+    assert _linha("SELECT envio_reservado_em, envio_id FROM medicao_complemento_envios WHERE medicao_id=?", mid) == \
+        {"envio_reservado_em": None, "envio_id": None}
+    assert _medicao(cl, mid)["envio_planilha"]["complemento"]["disponivel"] is True
+
+
+def test_documento_trocado_depois_da_previa_recusa_o_complemento(api):
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    _foto(cl, mid, b"%PDF-1.4 outras fotos")
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
+
+
+def test_complemento_de_outra_pessoa_na_conversa_nao_vira_resposta_do_orgao(api, tmp_path):
+    cl, cid, _ = api
+    mid, eid, conversa = _enviada(cl, cid)
+    c = __import__("app.db", fromlist=["db"]).get_conn()
+    c.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto, conversa_id) "
+              "VALUES ('planilha_complemento', 1, 'engenharia@lotufo.com', '[]', '[]', 'RE: x', ?)", (conversa,))
+    c.commit(); c.close()
+    _resposta_simulada(tmp_path, conversa, nome="001", de="engenharia@lotufo.com", texto="segue complemento")
+    _resposta_simulada(tmp_path, conversa, nome="002")
+    novas = cl.post("/api/correio/respostas/ler").json()["novas"]
+    assert [x["remetente"] for x in novas] == ["fiscal@orgao-a.exemplo.com.br"]
+
+
+def test_complemento_que_sai_e_nao_se_registra_segura_a_reserva(api, monkeypatch):
+    """O e-mail saiu e o banco nao gravou: a reserva fica (o proximo clique mandaria outro e-mail)."""
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+
+    def nao_grava(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+
+    original = correio.registrar_envio
+    monkeypatch.setattr(correio, "registrar_envio", nao_grava)
+    monkeypatch.setattr(correio.time, "sleep", lambda s: None)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code >= 500 or r.status_code == 409
+    linha = _linha("SELECT envio_reservado_em, envio_id FROM medicao_complemento_envios WHERE medicao_id=?", mid)
+    assert linha["envio_reservado_em"] is not None and linha["envio_id"] is None
+    monkeypatch.setattr(correio, "registrar_envio", original)
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+
+
+def test_complemento_preso_trava_as_pecas_e_se_libera_pela_rota_de_envios(api):
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_complemento_envios (medicao_id, envio_reservado_em, envio_reservado_por) "
+              "VALUES (?,datetime('now','-30 minutes'),?)", (mid, _usuario()["id"]))
+    c.commit(); c.close()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo)
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+    # com o complemento saindo (ou preso), as pecas nao mudam
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "fotos"},
+                files={"arquivo": ("outra.pdf", b"%PDF-1.4 outra", "application/pdf")})
+    assert r.status_code == 409
+    reserva = _medicao(cl, mid)["envio_planilha"]["reserva"]
+    assert reserva["tabela"] == "medicao_complemento_envios"
+    r = cl.post("/api/envios/liberar", json={"tabela": "medicao_complemento_envios", "id": reserva["id"],
+                                             "justificativa": "conferi os Enviados e não saiu", "conferi_enviados": True})
+    assert r.status_code == 200, r.text
+    assert _linha("SELECT entidade, entidade_id FROM audit_log WHERE acao='envio.liberar' ORDER BY id DESC LIMIT 1") \
+        == {"entidade": "medicao", "entidade_id": str(mid)}
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 200
+
+
+def test_reserva_do_complemento_recusa_a_medicao_que_saiu_de_planilha_enviada(api):
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_complemento_envios (medicao_id) VALUES (?)", (mid,))
+    rid = c.execute("SELECT id FROM medicao_complemento_envios WHERE medicao_id=?", (mid,)).fetchone()[0]
+    c.execute("UPDATE medicoes SET estado='boletim_recebido' WHERE id=?", (mid,))
+    c.commit()
+    try:
+        with pytest.raises(ValueError):
+            envio_reserva.reservar(c, "medicao_complemento_envios", rid, _usuario()["id"])
+    finally:
+        c.close()
+
+
+def test_complemento_nao_responde_na_conversa_de_um_envio_de_teste(api):
+    """O envio redirecionado (teste em producao) nao foi ao orgao: a conversa dele nao conta."""
+    cl, cid, _ = api
+    mid, eid, _ = _enviada(cl, cid)
+    c = db.get_conn()
+    c.execute("UPDATE audit_log SET depois=json_set(depois, '$.redirecionado_para', 'teste@lotufo.com') "
+              "WHERE acao='correio.envio' AND entidade='envio' AND entidade_id=?", (str(eid),))
+    c.commit(); c.close()
+    assert _medicao(cl, mid)["envio_planilha"]["conversa"] is None
+    # e o boletim que so' foi ao endereco de teste continua sem ter ido ao orgao
+    assert _peca(cl, mid).status_code == 200
+    assert _medicao(cl, mid)["envio_planilha"]["complemento"]["documentos"] != []

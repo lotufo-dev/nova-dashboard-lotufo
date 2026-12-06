@@ -975,6 +975,9 @@ def eventos_envio(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> N
                                             f"ofício {d['numero_oficio']}",
                                             d.get("numero_protocolo") and f"protocolo {d['numero_protocolo']}",
                                             d.get("link_siga") and "link do SIGA",
+                                            # #954: a revisao respondida na conversa do envio anterior, ou nao
+                                            "na_conversa" in d and ("na mesma conversa" if d["na_conversa"]
+                                                                    else "em e-mail novo"),
                                             envio and f"assunto: {envio['assunto']}") if x)
             texto = f"{qual} enviada {como} em {_data_br(dia)}" + (f" ({detalhe})" if detalhe else "")
             out[int(r["entidade_id"])].append({"data": data, "texto": f"{texto} por {r['nome']}" if r["nome"]
