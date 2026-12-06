@@ -115,9 +115,12 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     const tabela = await abrir();
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/lista");
     expect(texto(screen.getByRole("heading", { level: 1 }))).toBe("Medições");
-    const vistas = within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link");
-    expect(vistas.map(l => [l.textContent?.replace(/ · .*/, ""), l.getAttribute("href"), l.getAttribute("aria-current")]))
-      .toEqual([["Fila9", "/medicoes", "page"], ["Mês", "/medicoes/mes", null], ["12 meses", "/medicoes/12-meses", null]]);
+    // a contagem da Fila chega numa renderização depois da tabela: espera por ela, senão a CI lenta lê "Fila" sem o número
+    await waitFor(() => {
+      const vistas = within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link");
+      expect(vistas.map(l => [l.textContent?.replace(/ · .*/, ""), l.getAttribute("href"), l.getAttribute("aria-current")]))
+        .toEqual([["Fila9", "/medicoes", "page"], ["Mês", "/medicoes/mes", null], ["12 meses", "/medicoes/12-meses", null]]);
+    });
     expect(within(tabela.querySelector("thead")!).getAllByRole("columnheader").map(c => texto(c.querySelector(".med-gatilho-texto, .k-so-leitor") ?? c)))
       .toEqual(["Medição", "Passo", "Sem movimentação", "Solicitado", "Aprovado", "Ação"]);
     const grupos = [...tabela.querySelectorAll("tr.k-tabela__grupo th")].map(texto);
@@ -266,7 +269,7 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     responder({ grupos: [], concluidas: [], numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 } });
     const tabela = await abrir();
     expect(texto(within(tabela).getByRole("cell"))).toBe("Nenhuma medição em aberto.");
-    expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: /Fila/ }).textContent).toBe("Fila0");
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: /Fila/ }).textContent).toBe("Fila0"));
   });
 
   it("enquanto lê, o esqueleto; a falha diz o que houve e o \"Tentar novamente\" lê de novo", async () => {
