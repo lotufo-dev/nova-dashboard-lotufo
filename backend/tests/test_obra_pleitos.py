@@ -5,10 +5,10 @@ import sqlite3
 
 import pytest
 
-from app import avisos, db, prazos
+from app import avisos, db, prazos, tempo
 from tests.conftest import novo_contrato
 
-HOJE = datetime.date.today()
+HOJE = tempo.hoje_local()  # o dia de Cuiaba, o mesmo que o servidor usa; o today() do runner e' UTC
 
 
 def _dia(n: int) -> str:
