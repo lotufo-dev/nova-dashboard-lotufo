@@ -397,10 +397,14 @@ def revisar(conn, usuario_id: int, medicao_id: int, dados: dict, anexos: dict) -
         vigente = conn.execute(
             "SELECT versao, valor_pedido_centavos, periodo_inicio, periodo_fim, sha256, sha256_planilha "
             "FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1", (medicao_id,)).fetchone()
-        # dois cliques em "revisar" nao viram duas versoes iguais (revisor e gate Sol, rodada 1)
+        # dois cliques em "revisar" nao viram duas versoes iguais (revisor e gate Sol, rodada 1). #954 (parte D): sem
+        # o oficio (a carta e' montada no passo), a revisao igual a' versao ja' enviada ou recebida vale: ela troca a
+        # carta (a da versao enviada nao muda mais) ou devolve ao orgao, com a carta, a planilha que ele mandou
+        from app import planilha_envio
         if (vigente["valor_pedido_centavos"], vigente["periodo_inicio"], vigente["periodo_fim"], vigente["sha256"],
                 vigente["sha256_planilha"]) == (dados["valor_centavos"], dados["periodo_inicio"], dados["periodo_fim"],
-                                                 anexos["sha256"], anexos["sha256_planilha"]):
+                                                 anexos["sha256"], anexos["sha256_planilha"]) and not (
+                anexos["sha256"] is None and vigente["versao"] <= planilha_envio._ultima_enviada(conn, dict(m))):
             raise ValueError(f"Esta revisão é igual à versão {vigente['versao']} já registrada")
         versao = vigente["versao"] + 1
         avisos_ = avisos(conn, m["contrato_id"], m["tipo"], m["numero"], m["competencia"], dados["periodo_inicio"])

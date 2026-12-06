@@ -5,6 +5,7 @@ import json
 import threading
 
 from app import correio, db
+from tests.test_api_medicoes import XLSX
 from tests.test_api_planilha_envio import _linha
 from tests.test_cartas_montadas import (_corpo, _estado, _medicao, _montar, _pdf, _previa, _revisar, _texto,
                                         api)  # noqa: F401 (fixture)
@@ -84,11 +85,73 @@ def test_numero_da_carta_ja_enviada_avisa_na_revisao(api):
     assert _revisar(cl, mid).status_code == 201
     r = cl.get(f"/api/medicoes/{mid}/cartas/numero", params={"numero": "404"})
     assert r.status_code == 200, r.text
-    assert r.json()["usos"] == ["carta da versão 1 desta medição, já enviada"]
+    assert r.json()["usos"] == ["carta desta medição já enviada"]
     r = _montar(cl, mid, numero="404")
-    assert r.status_code == 200 and r.json()["usos"] == ["carta da versão 1 desta medição, já enviada"]
+    assert r.status_code == 200 and r.json()["usos"] == ["carta desta medição já enviada"]
     # o numero novo nao avisa
     assert cl.get(f"/api/medicoes/{mid}/cartas/numero", params={"numero": "406"}).json()["usos"] == []
+
+
+def test_numero_remontado_antes_do_envio_nao_avisa_como_enviado(api):
+    """A carta remontada com outro numero antes do envio: so' o numero que saiu avisa na revisao."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    assert _montar(cl, mid, numero="404").status_code == 200
+    assert _montar(cl, mid, numero="410").status_code == 200
+    assert _enviar(cl, mid)["numero_oficio"] == "CT-410-LT-2026"
+    assert _revisar(cl, mid).status_code == 201
+    numero = lambda n: cl.get(f"/api/medicoes/{mid}/cartas/numero", params={"numero": n}).json()["usos"]  # noqa: E731
+    assert numero("404") == [] and numero("410") == ["carta desta medição já enviada"]
+
+
+def test_revisao_igual_a_versao_enviada_vale_para_trocar_a_carta(api):
+    """Sem o oficio, a revisao com a mesma planilha, periodo e valor da versao enviada troca so' a carta; o clique
+    duplo nela continua recusado."""
+    cl, aplicar = api
+    mid, _ = _enviada_pelo_sistema(cl, aplicar)
+    planilha = ("planilha.xlsx", b"PK\x03\x04" + b"4" + b"\x00" * 64, XLSX)       # a mesma da abertura
+    dados = {"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "12.345,67", "motivo": "destinatário errado"}
+    r = cl.post(f"/api/medicoes/{mid}/planilhas", files={"planilha": planilha}, data=dados)
+    assert r.status_code == 201 and r.json()["versao"] == 2, r.text
+    r = cl.post(f"/api/medicoes/{mid}/planilhas", files={"planilha": planilha}, data=dados)
+    assert r.status_code == 422 and "igual à versão 2" in r.json()["detail"]
+
+
+def test_versao_enviada_com_a_carta_da_anterior_fica_com_ela(api):
+    """Q7: a versao 2 que saiu com a carta montada na versao 1 (desatualizada, com justificativa) fica com essa carta
+    na tela, no medidor e no pacote; a revisao seguinte monta a sua."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    m = _montar(cl, mid).json()
+    assert _revisar(cl, mid).status_code == 201
+    assert _enviar(cl, mid)["versao"] == 2
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["montada"]["id"] == m["carta_id"] and carta["numero_oficio"] == "CT-404-LT-2026"
+    assert cl.get(f"/api/medicoes/{mid}").json()["pacote_planilha"]["carta"]
+    assert _revisar(cl, mid, valor="11.000,00", texto="rev02").status_code == 201
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["montada"] is None
+
+
+def test_pacote_do_portal_da_versao_enviada_com_a_carta_da_anterior(client_admin, tmp_path, monkeypatch):
+    from app import cadastro_aplicar
+    from tests import test_cartas_montadas as T
+    monkeypatch.setenv("DASH_GRAPH_SIMULADOR", str(tmp_path / "sim"))
+    cad = T._cadastro(T.PECAS, carta_medicao=_carta())
+    cad["geral"]["cartas"] = {**T.CARTAS, "diretoria": T.DIRETORIA}
+    cad["orgaos"][0]["regras"]["canal"] = "portal"
+    c = db.get_conn()
+    cadastro_aplicar.aplicar(c, 1, cad)
+    cid = c.execute("SELECT id FROM contratos WHERE nome_curto='Obra SINFRA'").fetchone()["id"]
+    c.commit(); c.close()
+    cl = client_admin
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200
+    assert _revisar(cl, mid).status_code == 201
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "Portal"})
+    assert r.status_code == 201, r.text
+    r = cl.get(f"/api/medicoes/{mid}/envio-planilha/pacote")
+    assert r.status_code == 200, r.text
 
 
 def test_assinada_da_carta_ja_enviada_nao_entra_na_revisao(api):

@@ -227,20 +227,24 @@ def numeros(conn, medicao_id: int, digitado: str, quantas: int, hoje: datetime.d
     return out
 
 
+JA_ENVIADA = "carta desta medição já enviada"
+
+
 def _usos(conn, canon: str, medicao_id: int) -> list[str]:
     """Os outros documentos com o numero (aviso, nao trava): os de fora desta medicao e, na revisao (#954, parte D), a
-    carta desta mesma medicao que ja' foi ao orgao numa versao anterior (o numero dela nao se repete na revisao)."""
+    carta desta mesma medicao que ja' foi ao orgao (o numero dela nao se repete na revisao): o do envio pelo sistema e,
+    de cada papel, a ultima montada ate' a ultima versao enviada (a remontada antes do envio nao saiu)."""
+    from app import planilha_envio
     out = oficios.usos(conn, canon, ignorar=("medicao", medicao_id))
-    versoes = sorted({r[0] for r in conn.execute(
-        "SELECT p.versao FROM medicao_planilha_envios e JOIN medicao_planilhas p ON p.id=e.planilha_id "
-        "WHERE e.medicao_id=? AND e.numero_oficio=? AND e.envio_id IS NOT NULL "
-        "UNION SELECT p.versao FROM medicao_cartas mc JOIN medicao_planilhas p ON p.id=mc.planilha_id "
-        "WHERE mc.medicao_id=? AND mc.numero_oficio=? AND mc.origem='montada'", (medicao_id, canon, medicao_id, canon))})
-    if versoes:
-        m, _ = _contexto(conn, medicao_id)
-        from app import planilha_envio
-        ultima = planilha_envio._ultima_enviada(conn, m)
-        out += [f"carta da versão {n} desta medição, já enviada" for n in versoes if n <= ultima]
+    m, _ = _contexto(conn, medicao_id)
+    ultima = planilha_envio._ultima_enviada(conn, m)
+    if ultima and conn.execute(
+            "SELECT 1 FROM medicao_planilha_envios WHERE medicao_id=? AND numero_oficio=? AND envio_id IS NOT NULL "
+            "UNION SELECT 1 FROM medicao_cartas WHERE medicao_id=? AND numero_oficio=? AND id IN ("
+            "SELECT MAX(x.id) FROM medicao_cartas x JOIN medicao_planilhas p ON p.id=x.planilha_id "
+            "WHERE x.medicao_id=? AND x.origem='montada' AND p.versao<=? GROUP BY x.papel)",
+            (medicao_id, canon, medicao_id, canon, medicao_id, ultima)).fetchone():
+        out.append(JA_ENVIADA)
     return out
 
 
@@ -470,12 +474,17 @@ def _atual(conn, medicao_id: int, papel: str) -> dict | None:
 def _ja_saiu(conn, m: dict, v: dict, a: dict) -> bool:
     """A carta `a` e' de uma versao anterior a `v` que ja' foi ao orgao (ou que veio dele): nao e' a carta da revisao
     (#954, parte D). Ela levou o numero e a planilha daquela versao; ir de novo no e-mail da revisao repetiria o
-    oficio. A revisao monta a sua. A carta de uma versao anterior que nao saiu segue valendo, desatualizada (Q7)."""
+    oficio. A revisao monta a sua. A carta de uma versao anterior que nao saiu segue valendo, desatualizada (Q7). A
+    versao `v` ja' enviada fica com a carta com que saiu, mesmo a de uma versao anterior (Q7): o pacote do portal e a
+    tela seguem mostrando-a."""
     from app import planilha_envio
     if a["planilha_id"] == v["id"]:
         return False
+    ultima = planilha_envio._ultima_enviada(conn, m)
+    if v["versao"] <= ultima:
+        return False
     r = conn.execute("SELECT versao FROM medicao_planilhas WHERE id=?", (a["planilha_id"],)).fetchone()
-    return r is not None and r["versao"] <= planilha_envio._ultima_enviada(conn, m)
+    return r is not None and r["versao"] <= ultima
 
 
 def _montada_da_vez(conn, m: dict, v: dict, papel: str) -> dict | None:
@@ -606,9 +615,9 @@ def receber_assinado(conn, usuario_id: int, medicao_id: int, papel: str, pdf: by
         raise ValueError("Monte a carta antes de anexar a assinada")
     rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
     with db.mutacao(conn):
-        _editavel(conn, medicao_id)
-        agora = _atual(conn, medicao_id, papel)
-        if agora["id"] != a["id"]:
+        m, _, v = _editavel(conn, medicao_id)
+        agora = _montada_da_vez(conn, m, v, papel)      # de novo sob o lock: a versao pode ter saido no meio
+        if agora is None or agora["id"] != a["id"]:
             raise ValueError(CARTA_REMONTADA)
         marca, rodada = conferencia_cartas.marca(usuario_id)
         conn.execute("UPDATE medicao_cartas SET assinado_arquivo=?, assinado_sha256=?, assinado_em=datetime('now'), "
