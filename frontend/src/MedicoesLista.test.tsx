@@ -99,6 +99,7 @@ async function abrir(endereco = "/medicoes", perfil: Usuario["perfil"] = "admin"
   render(<Tela perfil={perfil} />);
   return await screen.findByRole("table", { name: "Medições em aberto" });
 }
+const linkDaFila = () => within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: /Fila/ });
 const texto = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 const nomes = (tabela: HTMLElement) => [...tabela.querySelectorAll("th[scope=row] a.k-tabela__titulo")].map(a => a.textContent);
 const linhaDa = (tabela: HTMLElement, nome: string) =>
@@ -115,6 +116,8 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     const tabela = await abrir();
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/lista");
     expect(texto(screen.getByRole("heading", { level: 1 }))).toBe("Medições");
+    // a contagem sobe da Fila para as vistas num segundo render (o useEffect de aoContar): esperar por ela
+    await waitFor(() => expect(linkDaFila().textContent).toBe("Fila9"));
     const vistas = within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getAllByRole("link");
     expect(vistas.map(l => [l.textContent?.replace(/ · .*/, ""), l.getAttribute("href"), l.getAttribute("aria-current")]))
       .toEqual([["Fila9", "/medicoes", "page"], ["Mês", "/medicoes/mes", null], ["12 meses", "/medicoes/12-meses", null]]);
@@ -266,7 +269,7 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     responder({ grupos: [], concluidas: [], numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 } });
     const tabela = await abrir();
     expect(texto(within(tabela).getByRole("cell"))).toBe("Nenhuma medição em aberto.");
-    expect(within(screen.getByRole("navigation", { name: "Vistas de Medições" })).getByRole("link", { name: /Fila/ }).textContent).toBe("Fila0");
+    await waitFor(() => expect(linkDaFila().textContent).toBe("Fila0"));
   });
 
   it("enquanto lê, o esqueleto; a falha diz o que houve e o \"Tentar novamente\" lê de novo", async () => {
