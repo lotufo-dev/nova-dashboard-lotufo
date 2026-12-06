@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, baixarArquivoJson, mensagemDeErro } from "./api";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -10,10 +10,14 @@ import { fmtData, fmtDataPura } from "./tempo";
 // (cadastro `carta_medicao`); a pessoa confere o texto e o numero, monta o PDF (carta, PDF da planilha e o que vai no
 // oficio, com as ancoras do DocuSign), baixa, assina e anexa o assinado. Na obra sem texto cadastrado, anexa a carta
 // pronta. O servidor diz tudo (GET /api/medicoes/{id}/cartas); a tela so' mostra e chama.
+// Parte C: o servidor confere o assinado sozinho, em segundo plano, ao anexar. Enquanto roda, a tela le de novo a cada
+// `RELER_MS` (e segue tentando se a releitura falhar); terminou, mostra o resultado sem botao; nao terminou, "Tentar novamente" (Q6 da rodada de 06/12/2026).
 
+export type Conferencia = { situacao: "conferindo" } | { situacao: "nao_terminou"; motivo: string }
+  | { situacao: "terminou"; ok: boolean; avisos: { codigo: string; mensagem: string }[] };
 export type CartaMontada = { id: number; origem: "montada" | "pronta"; numero_oficio: string | null; na_carta: string | null;
   data: string | null; paginas: number | null; montada_em: string | null; assinada: boolean; assinada_em: string | null;
-  desatualizada: boolean };
+  desatualizada: boolean; conferencia?: Conferencia | null };
 export type CartaDoPasso = { papel: string; rotulo: string; data: string; destinatario: string[]; ac: string[]; referencia: string;
   assunto: string; vocativo: string; corpo: string; numero_oficio: string | null; na_carta: string | null;
   montada: CartaMontada | null; faltam: { rotulo: string; exigido: boolean }[] };
@@ -27,16 +31,45 @@ type Numero = { numero_oficio: string; na_carta: string; usos: string[] };
 export const usaCartas = (e: EstadoCartas | null): e is EstadoCartas =>
   !!e && Array.isArray(e.cartas) && e.com_envio && !e.carta_da_versao;
 
-/** O estado das cartas, lido de novo a cada `versao` (a pagina sobe o numero depois de cada gravacao). */
+const RELER_MS = 3000;
+// Releituras seguidas que falham antes de desistir (~6 min, o prazo da conferencia no servidor); 401 e 403 param na hora.
+const FALHAS_MAX = 120;
+
+/** Alguma carta com a conferencia do assinado rodando no servidor. */
+const conferindo = (e: EstadoCartas | null) =>
+  !!e && [e.pronta, ...e.cartas.map(c => c.montada)].some(c => c?.conferencia?.situacao === "conferindo");
+
+/** O estado das cartas, lido de novo a cada `versao` (a pagina sobe o numero depois de cada gravacao) e, enquanto uma
+ * conferencia roda, a cada `RELER_MS`. */
 export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | null, (e: EstadoCartas) => void, () => void] {
   const [e, setE] = useState<EstadoCartas | null>(null);
   const [n, setN] = useState(0);
+  const atual = useRef<EstadoCartas | null>(null);
+  const falhas = useRef(0);
+  useEffect(() => { atual.current = e; }, [e]);
   useEffect(() => {
     let vivo = true;
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    // a proxima releitura sai depois da resposta: servidor lento nao acumula pedidos
+    const seguir = (x: EstadoCartas | null) => { if (conferindo(x)) espera = setTimeout(() => setN(k => k + 1), RELER_MS); };
     api<EstadoCartas>(`/api/medicoes/${medicaoId}/cartas`)
-      .then(x => { if (vivo) setE(x && Array.isArray(x.cartas) ? x : null); })
-      .catch(() => { if (vivo) setE(null); });
-    return () => { vivo = false; };
+      .then(x => {
+        if (!vivo) return;
+        falhas.current = 0;
+        const novo = x && Array.isArray(x.cartas) ? x : null;
+        setE(novo); seguir(novo);
+      })
+      .catch(erro => {
+        if (!vivo) return;
+        // a releitura que falha (servidor reiniciando) guarda o que a tela mostrava e segue tentando, ate' o teto;
+        // sessao vencida ou sem permissao nao se resolve tentando de novo
+        const antes = atual.current?.medicao_id === medicaoId ? atual.current : null;
+        setE(antes);
+        falhas.current += 1;
+        const negado = erro instanceof ApiErro && (erro.status === 401 || erro.status === 403);
+        if (!negado && falhas.current < FALHAS_MAX) seguir(antes);
+      });
+    return () => { vivo = false; if (espera) clearTimeout(espera); };
   }, [medicaoId, versao, n]);
   return [e, setE, () => setN(x => x + 1)];
 }
@@ -44,9 +77,26 @@ export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | n
 function situacao(c: CartaMontada | null) {
   if (!c) return <Selo>Não montada</Selo>;
   if (c.desatualizada) return <Selo tom="ruim">Desatualizada</Selo>;
-  if (c.assinada) return <Selo tom="bom">Assinada</Selo>;
-  return <Selo tom="alerta">Sem assinatura</Selo>;
+  if (!c.assinada) return <Selo tom="alerta">Sem assinatura</Selo>;
+  return seloDaConferencia(c.conferencia);
 }
+
+function seloDaConferencia(f: Conferencia | null | undefined, pequeno = false) {
+  if (!f || f.situacao === "nao_terminou") return <Selo tom="alerta" pequeno={pequeno}>Não conferida</Selo>;
+  if (f.situacao === "conferindo") return <Selo tom="info" pequeno={pequeno}>Conferindo</Selo>;
+  return f.ok ? <Selo tom="bom" pequeno={pequeno}>Conferida</Selo>
+    : <Selo tom="ruim" pequeno={pequeno}>Divergente</Selo>;
+}
+
+/** O que a conferencia apontou, uma linha por aviso (a que nao terminou ja' diz isso no selo, com o botao). */
+function avisosDaConferencia(rotulo: string, c: CartaMontada | null) {
+  const f = c?.assinada && !c.desatualizada ? c.conferencia : null;
+  if (f?.situacao !== "terminou") return [];
+  return f.avisos.map(a => <Aviso key={`${rotulo}-${a.codigo}`} tom="ruim" linha>{`${rotulo}: ${a.mensagem}`}</Aviso>);
+}
+
+const naoTerminou = (c: CartaMontada | null) =>
+  !!c?.assinada && (!c.conferencia || c.conferencia.situacao === "nao_terminou");
 
 const baixar = (href: string, rotulo: string) => <a className="k-link" href={href} aria-label={rotulo}>Baixar</a>;
 
@@ -82,6 +132,12 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     void agir(() => apiForm(a.url, fd), a.feito);
   }
 
+  const tentar = (c: CartaMontada, rotulo: string) => (
+    <Botao pequeno disabled={ocupado} aria-label={`Conferir de novo ${rotulo.toLowerCase()}`}
+      onClick={() => void agir(() => api(`/api/medicoes/${mid}/cartas/${c.id}/conferir`, { method: "POST", body: "{}" }),
+        "Conferência iniciada.")}>Tentar novamente</Botao>
+  );
+
   const semTexto = !e.cadastrado;
   return (
     <Bloco titulo="Cartas">
@@ -89,15 +145,19 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
       {semTexto ? (
         <Lista>
           <LinhaLista icone={e.pronta ? "feito" : "erro"} titulo="Carta assinada"
-            apoio={e.pronta ? (e.pronta.desatualizada ? <Selo tom="ruim" pequeno>Desatualizada</Selo> : `anexada em ${fmtData(e.pronta.assinada_em ?? "")}`)
+            apoio={e.pronta ? (e.pronta.desatualizada ? <Selo tom="ruim" pequeno>Desatualizada</Selo>
+              : <>{`anexada em ${fmtData(e.pronta.assinada_em ?? "")}`} {seloDaConferencia(e.pronta.conferencia, true)}</>)
               : <Selo tom="alerta" pequeno>faltando</Selo>}
             acao={<span className="k-botao-lista">
               {e.pronta && baixar(`/api/medicoes/${mid}/cartas/${e.pronta.id}/assinado`, "Baixar a carta assinada")}
+              {editavel && e.pronta && !e.pronta.desatualizada && naoTerminou(e.pronta) && tentar(e.pronta, "Carta assinada")}
               {editavel && <Botao pequeno disabled={ocupado} onClick={() => escolher(`/api/medicoes/${mid}/cartas/pronta`, "Carta anexada.")}>
                 {e.pronta ? "Trocar" : "Anexar"}</Botao>}
             </span>} />
         </Lista>
-      ) : (
+      ) : null}
+      {semTexto && avisosDaConferencia("Carta assinada", e.pronta)}
+      {semTexto ? null : (
         <>
           <div className="k-cartao k-cartao--sem-recuo"><div className="k-cartao__rolagem">
             <table className="k-tabela k-tabela--compacta k-tabela--blocos" aria-label="Cartas da medição">
@@ -117,6 +177,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
                           `Baixar ${c.rotulo.toLowerCase()}${m.assinada ? " assinada" : ""}`)}
                         {editavel && <Botao pequeno disabled={ocupado} onClick={() => { setRecusa(""); setAberta(c); }}>
                           {m ? "Montar de novo" : "Montar PDF"}</Botao>}
+                        {editavel && m && !m.desatualizada && naoTerminou(m) && tentar(m, c.rotulo)}
                         {editavel && m && (
                           <Botao pequeno disabled={ocupado} aria-label={`Anexar ${c.rotulo.toLowerCase()} assinada`}
                             onClick={() => escolher(`/api/medicoes/${mid}/cartas/${c.papel}/assinada`, "Carta assinada anexada.")}>
@@ -129,6 +190,7 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
               </tbody>
             </table>
           </div></div>
+          {e.cartas.flatMap(c => avisosDaConferencia(c.rotulo, c.montada))}
           {e.cartas.flatMap(c => c.faltam.filter(f => f.exigido).map(f => (
             <Aviso key={`${c.papel}-${f.rotulo}`} tom="alerta" linha>{`${c.rotulo} sem ${f.rotulo.charAt(0).toLowerCase()}${f.rotulo.slice(1)}`}</Aviso>
           )))}

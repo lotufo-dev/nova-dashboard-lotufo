@@ -502,7 +502,7 @@ def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
 
 def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[str], copia: list[str], assunto: str,
            corpo: str, anexos_previa: list[dict], justificativa: str | None = None, cco: list[str] | None = None,
-           hoje: datetime.date | None = None) -> int:
+           hoje: datetime.date | None = None, pendencias_previa: list[str] | None = None) -> int:
     """`anexos_previa` (nome, tamanho e sha256) e' obrigatorio, como no envio da nota (gate Sol S1, PR #141): o e-mail leva
     o que a pessoa conferiu na previa, e nada sai sem essa conferencia."""
     hoje = hoje or tempo.hoje_local()
@@ -514,6 +514,9 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
     if pv["total"] > correio.MAX_TOTAL:
         raise ValueError("Anexos acima do limite do e-mail")
     _conferir_anexos(anexos_previa, pv["anexos"])
+    if pendencias_previa is not None and sorted(pendencias_previa) != sorted(p["mensagem"] for p in pv["pendencias"]):
+        # #953 (parte C): a conferencia do assinado terminou depois da previa; a justificativa foi escrita para outra lista
+        raise AnexosMudaram("As pendências mudaram depois da prévia: confira a prévia de novo antes de enviar")
     justificativa = (justificativa or "").strip() or None
     if pv["pendencias"] and len(justificativa or "") < MIN_JUSTIFICATIVA:
         raise ValueError(f"{texto.contar(len(pv['pendencias']), 'pendência', 'pendências')} na prévia: informe a justificativa "

@@ -846,7 +846,9 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
       await api(`/api/medicoes/${d.id}/envio-planilha`, { method: "POST", body: JSON.stringify({
         numero_oficio: previa.numero_oficio, para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo,
         justificativa: justificativa.trim() || null,
-        anexos_previa: previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })) }) });
+        anexos_previa: previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })),
+        // #953 (parte C): as pendencias justificadas; a conferencia da carta que terminou depois muda a lista e o envio recusa
+        pendencias_previa: previa.pendencias.map(p => p.mensagem) }) });
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       setEnviando(false);
@@ -855,8 +857,12 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         aoAnexosMudaram();
         try {
-          setPrevia(await api<Previa>(`/api/medicoes/${d.id}/envio-planilha/previa`, { method: "POST",
-            body: JSON.stringify({ numero_oficio: previa.numero_oficio }) }));
+          const nova = await api<Previa>(`/api/medicoes/${d.id}/envio-planilha/previa`, { method: "POST",
+            body: JSON.stringify({ numero_oficio: previa.numero_oficio }) });
+          // #953 (parte C): a justificativa foi escrita para as pendencias de antes; mudaram, ela e' escrita de novo
+          const lista = (p: Previa) => p.pendencias.map(x => x.mensagem).sort().join("\n");
+          if (lista(nova) !== lista(previa)) { setJustificativa(""); setTentouJust(false); }
+          setPrevia(nova);
         } catch { setPrevia(null); }
       }
       return;
