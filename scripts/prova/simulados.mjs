@@ -1561,6 +1561,14 @@ export const respostaComPlanilhas = reg => [{ id: 9501, medicao_id: reg.medicao,
     { id: 9601, nome: "Planilha corrigida.xlsx", tamanho: 1_150_000, versao: 2, valor_lido_centavos: 41000001, motivo: null, recusa: null, baixada: true },
     { id: 9602, nome: "Planilha antiga.xlsx", tamanho: 980_000, versao: null, valor_lido_centavos: null,
       motivo: "nenhum total da medição reconhecido em aba visível", recusa: null, baixada: true }] }];
+// a comparacao das duas versoes: os totais lidos (o reajuste da versao recebida, nao lido) e a estrutura que mudou
+export const comparacaoDaVersaoRecebida = {
+  comparavel: false, estrutura_mudou: true, mensagem: "A estrutura mudou; compare no Excel",
+  de: { versao: 1, planilha_id: 9401, medicao: { valor_centavos: 41234567, motivo: null },
+    reajuste: { valor_centavos: 2061728, motivo: null } },
+  para: { versao: 2, planilha_id: 9402, medicao: { valor_centavos: 41000001, motivo: null },
+    reajuste: { valor_centavos: null, motivo: "nenhum total do reajuste reconhecido em aba visível" } },
+};
 const cartaDaProva = (papel, rotulo, extra = {}) => ({ papel, rotulo, data: new Date().toISOString().slice(0, 10),
   destinatario: ["À Secretaria de Exemplo", "Cidade de Exemplo/MT"], ac: ["A/C: Fiscal de Exemplo", "Engenheiro Fiscal"],
   referencia: "Contrato 001/2025 – Rodovia Obra Própria", assunto: `${rotulo} da 1ª medição`, vocativo: "Prezado Senhor,",

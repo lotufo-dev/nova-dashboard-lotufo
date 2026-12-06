@@ -34,7 +34,7 @@
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
-         medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
+         medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
          prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro,
          SIGA_COM_NAO_LIDOS, SIGA_COM_PROCESSOS, SIGA_SO_MEDICOES } from "./simulados.mjs";
@@ -139,6 +139,7 @@ const comVersaoRecebida = [
   { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComPlanilhaEnviada },
   { caminho: /^\/api\/medicoes\/\d+$/, ajustar: detalheComVersaoRecebida },
   { caminho: /^\/api\/medicoes\/\d+\/respostas-orgao$/, corpo: respostaComPlanilhas },
+  { caminho: /^\/api\/medicoes\/\d+\/planilhas\/comparacao$/, corpo: comparacaoDaVersaoRecebida },
 ];
 const OBRA_GRADE = ".ob-grade";
 // Documentos: a aba carregada (a tabela ou o vazio; o esqueleto da carga nao tem nenhum dos dois)
@@ -422,6 +423,9 @@ export const TELAS = [
   // #954 (parte C): as versoes com o fato e a planilha na resposta do orgao, com a janela "Usar como versão"
   { rota: "medicao", id: "medicao-planilha-versoes", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: 'table[aria-label="Versões da planilha e carta"]', simular: comVersaoRecebida, passos: passo("Planilha e carta") },
+  { rota: "medicao", id: "medicao-comparar-versoes", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
+    espera: 'table[aria-label="Totais da versão 1 e da versão 2"]', simular: comVersaoRecebida,
+    passos: [...passo("Planilha e carta"), { clicar: 'summary:has-text("Comparar versões")' }] },
   { rota: "medicao", id: "medicao-analise-resposta", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: '#passo-2 ol[aria-label="Respostas do órgão por e-mail"]', simular: comVersaoRecebida, passos: passo("Análise do órgão") },
   { rota: "medicao", id: "medicao-usar-versao", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
