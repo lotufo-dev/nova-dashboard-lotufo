@@ -64,7 +64,7 @@ describe("Cartas da medição (#953)", () => {
     montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "terminou", ok: true, avisos: [] } } }),
       carta("reajuste", "Carta do reajuste", { montada: { ...MONTADA, id: 42, desatualizada: true } })] });
     const linhas = within(screen.getByRole("table", { name: "Cartas da medição" })).getAllByRole("row").slice(1);
-    expect(linhas.map(l => texto(l.querySelectorAll("td")[1]))).toEqual(["Assinatura conferida", "Desatualizada"]);
+    expect(linhas.map(l => texto(l.querySelectorAll("td")[1]))).toEqual(["Conferida", "Desatualizada"]);
     expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
     expect(within(linhas[0]).getByRole("link", { name: "Baixar carta da medição assinada" }).getAttribute("href")).toBe("/api/medicoes/5/cartas/41/assinado");
   });
@@ -172,9 +172,9 @@ describe("Cartas da medição (#953)", () => {
       carta("medicao_reajuste", "Carta da medição e do reajuste", { montada: { ...ASSINADA, id: 43, conferencia: { situacao: "conferindo" } } })] });
     const linhas = within(screen.getByRole("table", { name: "Cartas da medição" })).getAllByRole("row").slice(1);
     expect(linhas.map(l => texto(l.querySelectorAll("td")[1]))).toEqual([
-      "Assinatura com divergência", "Conferência não terminou", "Conferindo assinatura"]);
+      "Divergente", "Não conferida", "Conferindo"]);
     expect(screen.getByText("Carta da medição: Página(s) 2 sem a assinatura na âncora da diretoria.")).toBeTruthy();
-    expect(screen.getByText("Carta do reajuste: O PDF demorou mais de 300 s para ser lido")).toBeTruthy();
+    expect(screen.queryByText(/O PDF demorou/)).toBeNull();        // o selo e o botao ja' dizem que nao terminou
     expect(within(linhas[0]).queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
     expect(within(linhas[2]).queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
     await act(async () => { fireEvent.click(within(linhas[1]).getByRole("button", { name: "Conferir de novo carta do reajuste" })); });
@@ -193,12 +193,12 @@ describe("Cartas da medição (#953)", () => {
     api.mockResolvedValue(ESTADO);
     const pronta: CartaMontada = { ...ASSINADA, id: 50, origem: "pronta", conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } };
     montar({ ...ESTADO, cadastrado: false, aviso: "Texto da carta não cadastrado para esta obra", cartas: [], arquivos: [], pronta });
-    expect(screen.getByText("Carta assinada: A conferência não terminou")).toBeTruthy();
+    expect(screen.getByText("Não conferida")).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Conferir de novo carta assinada" })); });
     expect(api).toHaveBeenCalledWith("/api/medicoes/5/cartas/50/conferir", { method: "POST", body: "{}" });
     cleanup();
     montar({ ...ESTADO, cadastrado: false, cartas: [], arquivos: [], pronta: { ...pronta, conferencia: { situacao: "terminou", ok: true, avisos: [] } } });
-    expect(screen.getByText("Assinatura conferida")).toBeTruthy();
+    expect(screen.getByText("Conferida")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
   });
 
@@ -219,6 +219,28 @@ describe("Cartas da medição (#953)", () => {
       expect(api).toHaveBeenCalledTimes(2);
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
       expect(screen.getByText("terminou")).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      expect(api).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("useCartas: a releitura que falha (servidor reiniciando) guarda o bloco e segue tentando", async () => {
+    vi.useFakeTimers();
+    try {
+      const rodando = { ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "conferindo" } } })] };
+      const parou = { ...ESTADO, cartas: [carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "nao_terminou", motivo: "A conferência não terminou" } } })] };
+      api.mockResolvedValueOnce(rodando).mockRejectedValueOnce(new Error("rede")).mockResolvedValue(parou);
+      function Sonda() {
+        const [e] = useCartas(5, 1);
+        return <span>{e?.cartas[0].montada?.conferencia?.situacao ?? "sem bloco"}</span>;
+      }
+      render(<Sonda />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(api).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("conferindo")).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(screen.getByText("nao_terminou")).toBeTruthy();
       await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
       expect(api).toHaveBeenCalledTimes(3);
     } finally { vi.useRealTimers(); }

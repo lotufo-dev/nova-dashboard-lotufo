@@ -577,7 +577,7 @@ def receber_assinado(conn, usuario_id: int, medicao_id: int, papel: str, pdf: by
         agora = _atual(conn, medicao_id, papel)
         if agora["id"] != a["id"]:
             raise ValueError(CARTA_REMONTADA)
-        marca, rodada = conferencia_cartas.marca()
+        marca, rodada = conferencia_cartas.marca(usuario_id)
         conn.execute("UPDATE medicao_cartas SET assinado_arquivo=?, assinado_sha256=?, assinado_em=datetime('now'), "
                      "assinado_por=?, conferencia=? WHERE id=?", (rel, sha, usuario_id, marca, a["id"]))
         auditoria.registrar(conn, usuario_id, "medicao.carta_assinada", "medicao", medicao_id,
@@ -598,7 +598,7 @@ def anexar_pronta(conn, usuario_id: int, medicao_id: int, pdf: bytes) -> tuple[i
     rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
     with db.mutacao(conn):
         _, _, v = _editavel(conn, medicao_id)
-        marca, rodada = conferencia_cartas.marca()
+        marca, rodada = conferencia_cartas.marca(usuario_id)
         cid = conn.execute(
             "INSERT INTO medicao_cartas (medicao_id, papel, origem, planilha_id, assinado_arquivo, assinado_sha256, "
             "assinado_em, assinado_por, conferencia, usuario_id) "
@@ -607,6 +607,24 @@ def anexar_pronta(conn, usuario_id: int, medicao_id: int, pdf: bytes) -> tuple[i
         auditoria.registrar(conn, usuario_id, "medicao.carta_pronta", "medicao", medicao_id, None,
                             {"carta_id": cid, "sha256": sha, "planilha_id": v["id"]})
     return cid, rodada
+
+
+def conferir_de_novo(conn, usuario_id: int, medicao_id: int, carta_id: int) -> str:
+    """"Tentar novamente" (parte C): so' na carta vigente (a montada atual do papel, ou a pronta mais nova da versao
+    vigente) de medicao que ainda se edita. Devolve a rodada a disparar."""
+    with db.mutacao(conn):
+        _, _, v = _editavel(conn, medicao_id)
+        a = carta_da_medicao(conn, medicao_id, carta_id)
+        if a is None:
+            raise LookupError("Carta assinada não encontrada")
+        if a["origem"] == "montada":
+            vigente = _atual(conn, medicao_id, a["papel"])
+        else:
+            vigente = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND origem='pronta' AND planilha_id=? "
+                                   "ORDER BY id DESC LIMIT 1", (medicao_id, v["id"])).fetchone()
+        if vigente is None or vigente["id"] != carta_id:
+            raise ValueError("Esta carta não é mais a vigente: confira a carta de agora")
+        return conferencia_cartas.tentar_de_novo(conn, usuario_id, medicao_id, carta_id)
 
 
 # --- parte B: o que vai no e-mail ---------------------------------------------------------------------------
@@ -650,11 +668,12 @@ def do_envio(conn, m: dict, v: dict) -> dict:
         cartas.append({"papel": papel, "rotulo": rotulo, "numero_oficio": a["numero_oficio"],
                        "arquivo": a["assinado_arquivo"] or a["montado_arquivo"],
                        "sha256": a["assinado_sha256"] or a["montado_sha256"]})
-        if _desatualizada(conn, m, c, v, a):
+        desat = _desatualizada(conn, m, c, v, a)
+        if desat:
             pend.append({"codigo": "carta_desatualizada", "mensagem": DESATUALIZADA.format(rotulo=rotulo)})
         if not a["assinado_arquivo"]:
             pend.append({"codigo": "carta_sem_assinatura", "mensagem": SEM_ASSINATURA.format(rotulo=rotulo)})
-        pend += conferencia_cartas.pendencias(dict(a), rotulo)
+        pend += conferencia_cartas.pendencias(dict(a), rotulo, desat)
         for x in _partes(conn, m, c, papel)[1]:
             if x["exigido"]:
                 pend.append({"codigo": "carta_falta", "mensagem": f"{rotulo} sem {x['rotulo'][0].lower()}{x['rotulo'][1:]}"})

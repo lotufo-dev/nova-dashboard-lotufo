@@ -37,6 +37,9 @@ class EnvioIn(BaseModel):
     # os anexos que a pessoa conferiu na previa (nome, tamanho e sha256): obrigatorio, como no envio da nota; mudou depois
     # dela, o envio recusa
     anexos_previa: list[AnexoConferido] = Field(max_length=60)
+    # #953 (parte C): as pendencias que a pessoa viu e justificou na previa (as mensagens). A conferencia do assinado
+    # termina sozinha e muda a lista: diferente da de agora, o envio recusa como os anexos (a tela reabre a previa)
+    pendencias_previa: list[str] | None = Field(default=None, max_length=60)
 
 
 @router.get("/api/medicoes/{mid}/respostas-orgao")
@@ -66,7 +69,7 @@ def enviar(mid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
         eid = planilha_envio.enviar(
             conn, {"id": usuario["id"], "email": usuario["email"]}, mid, dados.numero_oficio, _emails(dados.para),
             _emails(dados.copia), dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa],
-            dados.justificativa, cco=_emails(dados.cco))
+            dados.justificativa, cco=_emails(dados.cco), pendencias_previa=dados.pendencias_previa)
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None

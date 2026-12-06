@@ -11,7 +11,7 @@ import { fmtData, fmtDataPura } from "./tempo";
 // oficio, com as ancoras do DocuSign), baixa, assina e anexa o assinado. Na obra sem texto cadastrado, anexa a carta
 // pronta. O servidor diz tudo (GET /api/medicoes/{id}/cartas); a tela so' mostra e chama.
 // Parte C: o servidor confere o assinado sozinho, em segundo plano, ao anexar. Enquanto roda, a tela le de novo a cada
-// `RELER_MS`; terminou, mostra o resultado sem botao; nao terminou, "Tentar novamente" (Q6 da rodada de 06/12/2026).
+// `RELER_MS` (e segue tentando se a releitura falhar); terminou, mostra o resultado sem botao; nao terminou, "Tentar novamente" (Q6 da rodada de 06/12/2026).
 
 export type Conferencia = { situacao: "conferindo" } | { situacao: "nao_terminou"; motivo: string }
   | { situacao: "terminou"; ok: boolean; avisos: { codigo: string; mensagem: string }[] };
@@ -42,19 +42,23 @@ const conferindo = (e: EstadoCartas | null) =>
 export function useCartas(medicaoId: number, versao: unknown): [EstadoCartas | null, (e: EstadoCartas) => void, () => void] {
   const [e, setE] = useState<EstadoCartas | null>(null);
   const [n, setN] = useState(0);
+  const atual = useRef<EstadoCartas | null>(null);
+  useEffect(() => { atual.current = e; }, [e]);
   useEffect(() => {
     let vivo = true;
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    // a proxima releitura sai depois da resposta: servidor lento nao acumula pedidos
+    const seguir = (x: EstadoCartas | null) => { if (conferindo(x)) espera = setTimeout(() => setN(k => k + 1), RELER_MS); };
     api<EstadoCartas>(`/api/medicoes/${medicaoId}/cartas`)
-      .then(x => { if (vivo) setE(x && Array.isArray(x.cartas) ? x : null); })
-      .catch(() => { if (vivo) setE(null); });
-    return () => { vivo = false; };
+      .then(x => { if (!vivo) return; const novo = x && Array.isArray(x.cartas) ? x : null; setE(novo); seguir(novo); })
+      .catch(() => {
+        if (!vivo) return;
+        // a releitura que falha (servidor reiniciando) guarda o que a tela mostrava e segue tentando
+        const antes = atual.current?.medicao_id === medicaoId ? atual.current : null;
+        setE(antes); seguir(antes);
+      });
+    return () => { vivo = false; if (espera) clearTimeout(espera); };
   }, [medicaoId, versao, n]);
-  const rodando = conferindo(e);
-  useEffect(() => {
-    if (!rodando) return;
-    const t = setTimeout(() => setN(x => x + 1), RELER_MS);
-    return () => clearTimeout(t);
-  }, [rodando, n]);
   return [e, setE, () => setN(x => x + 1)];
 }
 
@@ -66,20 +70,17 @@ function situacao(c: CartaMontada | null) {
 }
 
 function seloDaConferencia(f: Conferencia | null | undefined, pequeno = false) {
-  if (!f || f.situacao === "nao_terminou") return <Selo tom="alerta" pequeno={pequeno}>Conferência não terminou</Selo>;
-  if (f.situacao === "conferindo") return <Selo tom="info" pequeno={pequeno}>Conferindo assinatura</Selo>;
-  return f.ok ? <Selo tom="bom" pequeno={pequeno}>Assinatura conferida</Selo>
-    : <Selo tom="ruim" pequeno={pequeno}>Assinatura com divergência</Selo>;
+  if (!f || f.situacao === "nao_terminou") return <Selo tom="alerta" pequeno={pequeno}>Não conferida</Selo>;
+  if (f.situacao === "conferindo") return <Selo tom="info" pequeno={pequeno}>Conferindo</Selo>;
+  return f.ok ? <Selo tom="bom" pequeno={pequeno}>Conferida</Selo>
+    : <Selo tom="ruim" pequeno={pequeno}>Divergente</Selo>;
 }
 
-/** O que a conferencia apontou, uma linha por aviso; a que nao terminou diz por que. */
+/** O que a conferencia apontou, uma linha por aviso (a que nao terminou ja' diz isso no selo, com o botao). */
 function avisosDaConferencia(rotulo: string, c: CartaMontada | null) {
   const f = c?.assinada && !c.desatualizada ? c.conferencia : null;
-  if (f?.situacao === "terminou") {
-    return f.avisos.map(a => <Aviso key={`${rotulo}-${a.codigo}`} tom="ruim" linha>{`${rotulo}: ${a.mensagem}`}</Aviso>);
-  }
-  if (f?.situacao === "nao_terminou") return [<Aviso key={`${rotulo}-nao`} tom="alerta" linha>{`${rotulo}: ${f.motivo}`}</Aviso>];
-  return [];
+  if (f?.situacao !== "terminou") return [];
+  return f.avisos.map(a => <Aviso key={`${rotulo}-${a.codigo}`} tom="ruim" linha>{`${rotulo}: ${a.mensagem}`}</Aviso>);
 }
 
 const naoTerminou = (c: CartaMontada | null) =>

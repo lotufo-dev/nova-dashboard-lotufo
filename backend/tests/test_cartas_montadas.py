@@ -33,13 +33,31 @@ def _conferencia_na_hora(monkeypatch):
     monkeypatch.setattr(conferencia_cartas, "_em_segundo_plano", conferencia_cartas.rodar)
 
 
-def _assinar(pdf: bytes, envelope: str | None = ENVELOPE, sem_assinatura=(), certificado=True) -> bytes:
+def _em_form(pdf: bytes) -> bytes:
+    """Cada pagina original dentro de um Form XObject, como o DocuSign devolve (conferido nas cartas reais)."""
+    origem, destino = pdfium.PdfDocument(pdf), pdfium.PdfDocument.new()
+    try:
+        for i in range(len(origem)):
+            larg, alt = origem[i].get_size()
+            pagina = destino.new_page(larg, alt)
+            pagina.insert_obj(origem.page_as_xobject(i, destino).as_pageobject())
+            pagina.gen_content()
+        saida = io.BytesIO()
+        destino.save(saida)
+        return saida.getvalue()
+    finally:
+        destino.close(); origem.close()
+
+
+def _assinar(pdf: bytes, envelope: str | None = ENVELOPE, sem_assinatura=(), certificado=True, em_form=False,
+             logo_em_todas=False) -> bytes:
     """O PDF como o DocuSign o devolve (conferido nas cartas reais): o carimbo "Docusign Envelope ID" em todas as
-    paginas, a assinatura como imagem em cada ancora (menos nas paginas de `sem_assinatura`) e o certificado no fim."""
+    paginas, a assinatura como imagem em cada ancora (menos nas paginas de `sem_assinatura`) e o certificado no fim.
+    `em_form`: o original dentro de um Form; `logo_em_todas`: uma imagem a mais em toda pagina (um logotipo)."""
     png = io.BytesIO()
     Image.new("RGB", (40, 12), (20, 20, 120)).save(png, format="PNG")
-    leitor = pypdf.PdfReader(io.BytesIO(pdf))
     ancoras = [t.count(ANCORA) for t in _paginas(pdf)]
+    leitor = pypdf.PdfReader(io.BytesIO(_em_form(pdf) if em_form else pdf))
     camada = FPDF(unit="pt")
     camada.set_auto_page_break(False)
     camada.set_font("Helvetica", size=8)
@@ -48,6 +66,8 @@ def _assinar(pdf: bytes, envelope: str | None = ENVELOPE, sem_assinatura=(), cer
         camada.add_page(format=(larg, alt))
         if envelope:
             camada.text(20, 14, f"Docusign Envelope ID: {envelope}")
+        if logo_em_todas:
+            camada.image(io.BytesIO(png.getvalue()), x=larg - 60, y=10, w=40, h=12)
         if i + 1 not in sem_assinatura:
             for k in range(ancoras[i]):
                 camada.image(io.BytesIO(png.getvalue()), x=60 + 50 * k, y=alt / 2, w=40, h=12)
@@ -658,7 +678,7 @@ def test_conferencia_que_nao_terminou_tenta_de_novo(api, monkeypatch):
     real = leitura_pdf.com_limite
     _na_conferencia(monkeypatch, leitura_pdf.TextoInadequado("O PDF demorou mais de 300 s para ser lido"))
     m = _anexar_assinada(cl, mid, _assinar(montado))
-    assert m["conferencia"] == {"situacao": "nao_terminou", "motivo": "O PDF demorou mais de 300 s para ser lido"}
+    assert m["conferencia"] == {"situacao": "nao_terminou", "motivo": "A conferência não terminou"}
     assert "carta_sem_conferencia" in _codigos(cl, mid)
     monkeypatch.setattr(leitura_pdf, "com_limite", real)
     r = cl.post(f"/api/medicoes/{mid}/cartas/{cid}/conferir", json={})
@@ -726,9 +746,116 @@ def test_conferir_carta_sem_assinado_e_de_outra_medicao(api):
 def test_rodada_que_quebra_nao_fica_presa(api, monkeypatch):
     cl, aplicar = api
     mid, _, montado = _montada(cl, aplicar)
-    _na_conferencia(monkeypatch, RuntimeError("falha inesperada"))
+    _na_conferencia(monkeypatch, ValueError("PDF inválido (KeyError): 'ancora'"))   # erro do filho, nosso
     m = _anexar_assinada(cl, mid, _assinar(montado))
     assert m["conferencia"] == {"situacao": "nao_terminou", "motivo": "A conferência não terminou"}
+
+
+def test_assinado_do_docusign_com_o_original_dentro_de_form(api):
+    cl, aplicar = api
+    mid, _, montado = _montada(cl, aplicar)
+    assert _anexar_assinada(cl, mid, _assinar(montado, em_form=True))["conferencia"]["ok"] is True
+    m = _anexar_assinada(cl, mid, _assinar(montado, em_form=True, sem_assinatura={2}))
+    assert [a["codigo"] for a in m["conferencia"]["avisos"]] == ["ancora_sem_assinatura"]
+
+
+def test_imagem_que_o_carimbo_poe_em_toda_pagina_nao_conta_como_assinatura(api):
+    """Revisao da parte C, achado 4: um logotipo em toda pagina nao passa a pagina sem assinatura."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()), arquivos={"planilha_pdf": _pdf("folha sem nome impresso")})
+    m = _montar(cl, mid).json()
+    montado = cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content
+    assert [t.count(ANCORA) for t in _paginas(montado)] == [1, 0]
+    c = _anexar_assinada(cl, mid, _assinar(montado, sem_assinatura={1}, logo_em_todas=True))["conferencia"]
+    assert [a["mensagem"] for a in c["avisos"]] == ["Página(s) 1 sem a assinatura na âncora da diretoria."]
+    assert _anexar_assinada(cl, mid, _assinar(montado, logo_em_todas=True))["conferencia"]["ok"] is True
+
+
+def test_conferir_carta_sem_ancora_lida_e_assinado_ilegivel():
+    from app import assinatura
+    sem_ancora = _pdf_com_texto("carta montada sem a ancora")
+    r = assinatura.conferir_carta({"montado": sem_ancora, "assinado": _assinar(sem_ancora), "ancora": ANCORA})
+    assert [a["codigo"] for a in r["avisos"]] == ["ancora_nao_lida"]
+    r = assinatura.conferir_carta({"montado": sem_ancora, "assinado": b"%PDF-1.4 sem nada", "ancora": ANCORA})
+    assert r == {"ok": False, "avisos": [{"codigo": "ilegivel", "mensagem": assinatura.ILEGIVEL}]}
+
+
+def test_pendencias_que_mudaram_depois_da_previa_recusam_o_envio(api, monkeypatch):
+    """Revisao da parte C, achado 1: a conferencia terminou com a janela aberta; a justificativa era para outra lista."""
+    cl, aplicar = api
+    mid, cid, montado = _montada(cl, aplicar)
+    rodadas = []
+    monkeypatch.setattr(conferencia_cartas, "_em_segundo_plano", lambda carta_id, rodada: rodadas.append(rodada))
+    _anexar_assinada(cl, mid, montado)                       # o montado, sem passar pelo DocuSign
+    pv = _previa(cl, mid).json()
+    assert "carta_conferindo" in [p["codigo"] for p in pv["pendencias"]]
+    conferencia_cartas.rodar(cid, rodadas[0])
+    corpo = _corpo(pv, justificativa="a conferência ainda roda, envio assim",
+                   pendencias_previa=[p["mensagem"] for p in pv["pendencias"]])
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo)
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
+    assert "pendências mudaram" in r.json()["detail"]["mensagem"]
+    pv = _previa(cl, mid).json()
+    corpo = _corpo(pv, justificativa="a diretoria assina e reenvia", pendencias_previa=[p["mensagem"] for p in pv["pendencias"]])
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo).status_code == 200
+
+
+def test_carta_desatualizada_nao_traz_a_conferencia_do_assinado_velho(api):
+    cl, aplicar = api
+    mid, _, montado = _montada(cl, aplicar)
+    _anexar_assinada(cl, mid, montado)
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"},
+                files={"arquivo": _pdf(f"{DIRETORIA} nova", "planilha2.pdf")})
+    assert r.status_code == 200, r.text
+    codigos = _codigos(cl, mid)
+    assert "carta_desatualizada" in codigos and "carta_conferencia" not in codigos
+
+
+def test_tentar_de_novo_so_na_carta_vigente_e_com_quem_pediu(api, monkeypatch):
+    """Revisao da parte C, achados 5 e 7."""
+    from app import auth, cartas_medicao
+    cl, aplicar = api
+    mid, cid, montado = _montada(cl, aplicar)
+    real = leitura_pdf.com_limite
+    _na_conferencia(monkeypatch, leitura_pdf.TextoInadequado("fila"))
+    _anexar_assinada(cl, mid, _assinar(montado))
+    nova = _montar(cl, mid).json()["carta_id"]                 # montar de novo: a assinada vai para o historico
+    r = cl.post(f"/api/medicoes/{mid}/cartas/{cid}/conferir", json={})
+    assert r.status_code == 409 and "não é mais a vigente" in r.json()["detail"]
+    _anexar_assinada(cl, mid, _assinar(cl.get(f"/api/medicoes/{mid}/cartas/{nova}/montado").content))
+    monkeypatch.setattr(leitura_pdf, "com_limite", real)
+    c = db.get_conn()
+    try:
+        outro = auth.criar_usuario(c, "Engenharia", "eng@lotufo.com", "senha-forte-123", "engenharia")
+        rodada = cartas_medicao.conferir_de_novo(c, outro, mid, nova)
+    finally:
+        c.close()
+    conferencia_cartas.rodar(nova, rodada)
+    ev = _linhas("SELECT usuario_id FROM audit_log WHERE acao='medicao.carta_conferida' AND entidade_id=? ORDER BY id",
+                 mid)[-1]
+    assert ev["usuario_id"] == outro
+
+
+def test_rodada_descartada_desiste_da_vaga(api, monkeypatch):
+    """Revisao da parte C, achado 6: trocar o anexo enquanto a rodada velha espera a vaga a solta para a nova."""
+    import threading
+    cl, aplicar = api
+    mid, cid, montado = _montada(cl, aplicar)
+    rodadas = []
+    monkeypatch.setattr(conferencia_cartas, "_em_segundo_plano", lambda carta_id, rodada: rodadas.append(rodada))
+    monkeypatch.setattr(conferencia_cartas, "ESPERA_VAGA_S", 0.05)
+    _anexar_assinada(cl, mid, montado)
+    assert conferencia_cartas._VAGA.acquire(timeout=5)
+    try:
+        velha = threading.Thread(target=conferencia_cartas.rodar, args=(cid, rodadas[0]))
+        velha.start()
+        _anexar_assinada(cl, mid, _assinar(montado))
+        velha.join(5)
+        assert not velha.is_alive()
+    finally:
+        conferencia_cartas._VAGA.release()
+    conferencia_cartas.rodar(cid, rodadas[1])
+    assert _estado(cl, mid)["cartas"][0]["montada"]["conferencia"]["ok"] is True
 
 
 def test_thread_da_conferencia_grava_sozinha(api, monkeypatch):

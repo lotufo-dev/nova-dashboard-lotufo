@@ -137,8 +137,10 @@ def conferir_pdfs(montado_pdf: bytes, assinado_pdf: bytes) -> dict:
 # traz "DocuSigned by"); o original vai para dentro de um Form, com as imagens dele intactas. A ancora da diretoria
 # (`ancoras_docusign`) e' texto invisivel que fica no assinado. Por isso a conferencia de cada ancora conta imagens: a
 # pagina com k ancoras no montado tem de ter, no assinado, pelo menos k imagens a mais que no montado. Contar (e nao
-# casar posicao) segue valendo quando o DocuSign envolve a pagina num Form com outra matriz.
-TETO_PAGINAS_CARTA = 650        # o montado vai ate' `ancoras_docusign.TETO_PAGINAS` (600); o assinado traz o certificado
+# casar posicao) segue valendo quando o DocuSign envolve a pagina num Form com outra matriz. O ganho que TODA pagina
+# teve (um logotipo no carimbo, por exemplo) e' descontado: a linha de base e' o menor ganho das paginas sem ancora.
+TETO_PAGINAS_CARTA = 650
+ILEGIVEL = "O PDF assinado não pôde ser lido para a conferência: anexe o arquivo que o DocuSign entregou"        # o montado vai ate' `ancoras_docusign.TETO_PAGINAS` (600); o assinado traz o certificado
 
 
 def _paginas_pdfium(pdf: bytes, ancora: str) -> list[tuple[int, int]]:
@@ -170,7 +172,11 @@ def conferir_carta(opcoes: dict) -> dict:
     (bytes ou None) e `ancora` (o texto da ancora). Com o montado, a conferencia do pacote (`conferir`) e a de cada
     ancora; sem ele (carta pronta da obra sem texto, Q14), so' se passou pelo DocuSign."""
     from app import leitura_pdf
-    assinado = leitura_pdf.textos_por_pagina(opcoes["assinado"], TETO_PAGINAS_CARTA)
+    try:        # o assinado vem de fora: o que nao se le e' resultado da conferencia, nao falha dela
+        assinado = leitura_pdf.textos_por_pagina(opcoes["assinado"], TETO_PAGINAS_CARTA)
+        a = _paginas_pdfium(opcoes["assinado"], opcoes["ancora"]) if opcoes.get("montado") is not None else []
+    except Exception:
+        return {"ok": False, "avisos": [{"codigo": "ilegivel", "mensagem": ILEGIVEL}]}
     if opcoes.get("montado") is None:
         ids = {m.group(1).upper() for t in assinado for m in [_ENVELOPE.search(t or "")] if m}
         avisos = [] if ids else [{"codigo": "nao_assinado",
@@ -180,10 +186,16 @@ def conferir_carta(opcoes: dict) -> dict:
     montado = leitura_pdf.textos_por_pagina(opcoes["montado"], TETO_PAGINAS_CARTA)
     r = conferir(montado, assinado)
     m = _paginas_pdfium(opcoes["montado"], opcoes["ancora"])
-    a = _paginas_pdfium(opcoes["assinado"], opcoes["ancora"])
-    faltam = [i + 1 for i in range(min(len(m), len(a))) if m[i][0] and a[i][1] - m[i][1] < m[i][0]]
-    faltam += [i + 1 for i in range(len(a), len(m)) if m[i][0]]
-    if faltam and not any(x["codigo"] == "nao_assinado" for x in r["avisos"]):
+    comum = min(len(m), len(a))
+    ganho = [a[i][1] - m[i][1] for i in range(comum)]
+    base = max(0, min((ganho[i] for i in range(comum) if not m[i][0]), default=0))
+    faltam = [i + 1 for i in range(comum) if m[i][0] and ganho[i] - base < m[i][0]]
+    faltam += [i + 1 for i in range(comum, len(m)) if m[i][0]]
+    nao_assinado = any(x["codigo"] == "nao_assinado" for x in r["avisos"])
+    if not any(x[0] for x in m):      # toda carta montada tem ao menos a ancora da carta: sem ela, nada foi conferido
+        r["avisos"].append({"codigo": "ancora_nao_lida", "mensagem": "A âncora da diretoria não foi lida no PDF "
+                                                                     "montado: confira a assinatura no arquivo"})
+    elif faltam and not nao_assinado:
         r["avisos"].append({"codigo": "ancora_sem_assinatura",
                             "mensagem": f"Página(s) {_lista(faltam)} sem a assinatura na âncora da diretoria."})
     r["ok"] = not r["avisos"]

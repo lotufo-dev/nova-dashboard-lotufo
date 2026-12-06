@@ -11,10 +11,13 @@ O que se confere (`assinatura.conferir_carta`, no subprocesso com limite de `lei
 - carta pronta (Q14): so' se passou pelo DocuSign.
 
 A coluna `medicao_cartas.conferencia` (migracao 111) guarda o JSON da rodada: `{"situacao": "conferindo", "rodada",
-"processo", "inicio"}` enquanto roda, e `{"situacao": "terminou", "ok", "avisos", ...}` ou `{"situacao":
+"processo", "inicio", "usuario"}` enquanto roda, e `{"situacao": "terminou", "ok", "avisos", ...}` ou `{"situacao":
 "nao_terminou", "motivo"}` no fim. A rodada so' grava se a linha ainda e' a dela (mesma `rodada` e mesmo assinado):
-trocar o anexo ou tentar de novo no meio descarta o resultado velho. A rodada de outro processo (o servidor
-reiniciou) ou mais velha que o prazo aparece como "nao terminou".
+trocar o anexo ou tentar de novo no meio descarta o resultado velho, e a rodada descartada que ainda espera a vaga
+desiste dela. A rodada de outro processo (o servidor reiniciou) ou mais velha que o prazo aparece como "nao terminou".
+
+O que e' do arquivo (PDF que nao abre, paginas demais) termina com aviso: tentar de novo daria o mesmo. O que e' do
+servidor (fila, prazo, memoria, erro inesperado) nao termina, e a pessoa tenta de novo.
 """
 import datetime
 import json
@@ -34,8 +37,10 @@ PROCESSO = uuid.uuid4().hex
 TEMPO_S = 300.0
 # Depois disto a rodada "conferindo" e' dada como perdida, mesmo no mesmo processo (thread que morreu sem gravar).
 FOLGA_S = 60.0
-# Vaga propria: a conferencia de ate' 5 min nao segura as vagas de `leitura_pdf` (certidao, pacote, boletim).
+# Vaga propria: a conferencia de ate' 5 min nao segura as vagas de `leitura_pdf` (certidao, pacote, boletim). Quem
+# espera por ela confere a cada `ESPERA_VAGA_S` se a rodada ainda vale.
 _VAGA = threading.BoundedSemaphore(1)
+ESPERA_VAGA_S = 2.0
 
 NAO_TERMINOU = "A conferência não terminou"
 JA_CONFERINDO = "A conferência desta carta já está rodando"
@@ -46,10 +51,11 @@ def _agora() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def marca() -> tuple[str, str]:
-    """O JSON de uma rodada nova e o id dela; quem grava o assinado o poe na mesma escrita."""
+def marca(usuario_id: int) -> tuple[str, str]:
+    """O JSON de uma rodada nova e o id dela; quem grava o assinado (ou pede "Tentar novamente") o poe na mesma
+    escrita. `usuario` e' quem a auditoria do resultado registra."""
     rodada = uuid.uuid4().hex
-    return json.dumps({"situacao": "conferindo", "rodada": rodada, "processo": PROCESSO,
+    return json.dumps({"situacao": "conferindo", "rodada": rodada, "processo": PROCESSO, "usuario": usuario_id,
                        "inicio": _agora().isoformat(timespec="seconds")}), rodada
 
 
@@ -68,10 +74,11 @@ def ler(conferencia: str | None) -> dict | None:
     return {"situacao": "terminou", "ok": bool(c.get("ok")), "avisos": c.get("avisos") or []}
 
 
-def pendencias(a: dict, rotulo: str) -> list[dict]:
+def pendencias(a: dict, rotulo: str, desatualizada: bool = False) -> list[dict]:
     """O que a conferencia do assinado `a` (linha de `medicao_cartas`) deixa para a janela de confirmacao: nada quando
-    terminou sem aviso. Nao trava (Q7): vira pendencia com justificativa."""
-    if not a.get("assinado_arquivo"):
+    terminou sem aviso. Nao trava (Q7): vira pendencia com justificativa. A carta desatualizada ja' pede montar e
+    assinar de novo: a conferencia do assinado velho nao entra."""
+    if not a.get("assinado_arquivo") or desatualizada:
         return []
     c = ler(a.get("conferencia"))
     if c is None or c["situacao"] == "nao_terminou":
@@ -86,39 +93,66 @@ def _ancora() -> str:
     return ancoras_docusign.PAPEIS["diretoria"][1]
 
 
-def _conferir(a: dict) -> dict:
-    """Le os PDFs do disco e confere no subprocesso. O resultado a gravar."""
+def _da_rodada(conn, carta_id: int, rodada: str) -> dict | None:
+    """A linha, se a conferencia gravada nela ainda e' a desta rodada."""
+    linha = conn.execute("SELECT * FROM medicao_cartas WHERE id=?", (carta_id,)).fetchone()
+    if linha is None or json.loads(linha["conferencia"] or "{}").get("rodada") != rodada:
+        return None
+    return dict(linha)
+
+
+def _conferir(conn, a: dict, rodada: str) -> dict | None:
+    """Le os PDFs do disco e confere no subprocesso. O resultado a gravar; None se a rodada foi descartada enquanto
+    esperava a vaga (o anexo foi trocado ou a pessoa tentou de novo)."""
     try:
         assinado = arquivos.caminho_seguro(a["assinado_arquivo"]).read_bytes()
         montado = arquivos.caminho_seguro(a["montado_arquivo"]).read_bytes() if a["origem"] == "montada" else None
     except OSError:
         log.exception("conferencia da carta %s: arquivo fora do disco", a["id"])
-        return {"situacao": "nao_terminou", "motivo": "Um dos PDFs da carta não está no servidor"}
+        return {"situacao": "nao_terminou", "motivo": NAO_TERMINOU}
+    ate = time.monotonic() + TEMPO_S
+    while not _VAGA.acquire(timeout=ESPERA_VAGA_S):
+        if _da_rodada(conn, a["id"], rodada) is None:
+            return None
+        if time.monotonic() >= ate:
+            return {"situacao": "nao_terminou", "motivo": NAO_TERMINOU}
     try:
+        if _da_rodada(conn, a["id"], rodada) is None:
+            return None
         r = leitura_pdf.com_limite(b"", "conferir_carta", TEMPO_S, {
             "assinado": assinado, "montado": montado, "ancora": _ancora()},
-            ate=time.monotonic() + TEMPO_S, vagas=_VAGA)
-    except leitura_pdf.TextoInadequado as e:      # prazo, fila cheia ou paginas demais: nao terminou
-        return {"situacao": "nao_terminou", "motivo": str(e)}
-    except ValueError as e:                         # o assinado nao abre: terminou, e e' o que ela diz
-        return {"situacao": "terminou", "ok": False,
-                "avisos": [{"codigo": "nao_abre", "mensagem": f"O PDF assinado não pôde ser lido ({e})"}]}
+            ate=ate, vagas=threading.BoundedSemaphore(1))      # a vaga da conferencia ja' e' desta rodada
+    except leitura_pdf.TextoInadequado:     # do servidor (prazo, memoria): o que e' do arquivo volta como aviso
+        log.warning("conferencia da carta %s nao terminou", a["id"], exc_info=True)
+        return {"situacao": "nao_terminou", "motivo": NAO_TERMINOU}
+    finally:
+        _VAGA.release()
     return {"situacao": "terminou", **r}
 
 
 def rodar(carta_id: int, rodada: str) -> None:
-    """Corpo da rodada (na thread). Grava o resultado se a linha ainda e' desta rodada."""
+    """Corpo da rodada (na thread). Grava o resultado se a linha ainda e' desta rodada. Nenhuma excecao sai daqui:
+    a que escapa deixa a marca, que vira "nao terminou" pelo prazo."""
+    try:
+        _rodar(carta_id, rodada)
+    except Exception:
+        log.exception("conferencia da carta %s", carta_id)
+
+
+def _rodar(carta_id: int, rodada: str) -> None:
     conn = db.get_conn()
     try:
-        linha = conn.execute("SELECT * FROM medicao_cartas WHERE id=?", (carta_id,)).fetchone()
-        if linha is None or json.loads(linha["conferencia"] or "{}").get("rodada") != rodada:
+        a = _da_rodada(conn, carta_id, rodada)
+        if a is None:
             return
-        a = dict(linha)
         try:
-            resultado = _conferir(a)
-        except Exception:                             # nada aqui derruba o servidor nem deixa a rodada presa
+            resultado = _conferir(conn, a, rodada)
+        except Exception:                 # erro do filho (ValueError) ou nosso: nao terminou, e a pessoa tenta de novo
             log.exception("conferencia da carta %s", carta_id)
             resultado = {"situacao": "nao_terminou", "motivo": NAO_TERMINOU}
+        if resultado is None:
+            return
+        quem = json.loads(a["conferencia"]).get("usuario") or a["assinado_por"]
         with db.mutacao(conn):
             agora = conn.execute("SELECT conferencia, assinado_sha256 FROM medicao_cartas WHERE id=?",
                                  (carta_id,)).fetchone()
@@ -127,7 +161,7 @@ def rodar(carta_id: int, rodada: str) -> None:
                 return
             conn.execute("UPDATE medicao_cartas SET conferencia=? WHERE id=?",
                          (json.dumps({**resultado, "rodada": rodada}, ensure_ascii=False), carta_id))
-            auditoria.registrar(conn, a["assinado_por"], "medicao.carta_conferida", "medicao", a["medicao_id"], None, {
+            auditoria.registrar(conn, quem, "medicao.carta_conferida", "medicao", a["medicao_id"], None, {
                 "carta_id": carta_id, "sha256": a["assinado_sha256"], "situacao": resultado["situacao"],
                 "ok": resultado.get("ok"), "avisos": [x["codigo"] for x in resultado.get("avisos", [])],
                 "motivo": resultado.get("motivo")})
@@ -149,7 +183,8 @@ def disparar(carta_id: int, rodada: str) -> None:
 
 
 def tentar_de_novo(conn, usuario_id: int, medicao_id: int, carta_id: int) -> str:
-    """"Tentar novamente": so' quando a conferencia nao terminou. Grava a marca nova e devolve a rodada a disparar."""
+    """"Tentar novamente": so' quando a conferencia nao terminou. Grava a marca nova e devolve a rodada a disparar.
+    Quem chama (`cartas_medicao.conferir_de_novo`) ja' conferiu que a carta e' a vigente e a medicao, editavel."""
     with db.mutacao(conn):
         r = conn.execute("SELECT * FROM medicao_cartas WHERE id=? AND medicao_id=?", (carta_id, medicao_id)).fetchone()
         if r is None or not r["assinado_arquivo"]:
@@ -159,7 +194,7 @@ def tentar_de_novo(conn, usuario_id: int, medicao_id: int, carta_id: int) -> str
             raise ValueError(JA_CONFERINDO)
         if situacao == "terminou":
             raise ValueError(JA_TERMINOU)
-        valor, rodada = marca()
+        valor, rodada = marca(usuario_id)
         conn.execute("UPDATE medicao_cartas SET conferencia=? WHERE id=?", (valor, carta_id))
         auditoria.registrar(conn, usuario_id, "medicao.carta_conferir_de_novo", "medicao", medicao_id, None,
                             {"carta_id": carta_id, "sha256": r["assinado_sha256"]})

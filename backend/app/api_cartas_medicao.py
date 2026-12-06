@@ -165,13 +165,15 @@ def pronta(mid: ID, arquivo: UploadFile = File(...), usuario: dict = Depends(exi
 @router.post("/api/medicoes/{mid}/cartas/{carta_id}/conferir")
 def conferir(mid: ID, carta_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
              conn: sqlite3.Connection = Depends(conexao)):
-    """"Tentar novamente" (Q6): so' quando a conferencia do assinado nao terminou. A que terminou nao roda de novo:
-    para conferir outro arquivo, troca-se o anexo (409)."""
+    """"Tentar novamente" (Q6): so' quando a conferencia do assinado nao terminou, na carta vigente de medicao que se
+    edita. A que terminou nao roda de novo: para conferir outro arquivo, troca-se o anexo (409)."""
     _medicao_existe(conn, mid)
     try:
-        rodada = conferencia_cartas.tentar_de_novo(conn, usuario["id"], mid, carta_id)
+        rodada = cartas_medicao.conferir_de_novo(conn, usuario["id"], mid, carta_id)
     except LookupError as e:
         raise HTTPException(404, str(e)) from None
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:
         raise HTTPException(409, str(e)) from None
     conferencia_cartas.disparar(carta_id, rodada)

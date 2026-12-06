@@ -174,6 +174,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(corpo.numero_oficio).toBe("CT-301-LT-2026");
     expect(corpo.para).toEqual(["protocolo@exemplo.com.br"]);
     expect(corpo.anexos_previa).toEqual(PREVIA.anexos);
+    expect(corpo.pendencias_previa).toEqual([]);          // #953 (parte C): o que a pessoa viu na previa
     expect(corpo.justificativa).toBeNull();
     expect(await screen.findByText("Planilha enviada ao órgão.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -193,6 +194,11 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
     expect(await within(janela).findByText("Escreva a justificativa, com 10 caracteres ou mais.")).toBeTruthy();
     expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(false);
+    fireEvent.change(within(janela).getByLabelText(/Justificativa/), { target: { value: "a memória vai no próximo envio" } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(true));
+    const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha")![1].body);
+    expect(corpo.pendencias_previa).toEqual(["Falta a peça que o órgão exige: Memória de cálculo"]);
   });
 
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {

@@ -846,7 +846,9 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, aoFechar, aoE
       await api(`/api/medicoes/${d.id}/envio-planilha`, { method: "POST", body: JSON.stringify({
         numero_oficio: previa.numero_oficio, para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo,
         justificativa: justificativa.trim() || null,
-        anexos_previa: previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })) }) });
+        anexos_previa: previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })),
+        // #953 (parte C): as pendencias justificadas; a conferencia da carta que terminou depois muda a lista e o envio recusa
+        pendencias_previa: previa.pendencias.map(p => p.mensagem) }) });
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       setEnviando(false);
