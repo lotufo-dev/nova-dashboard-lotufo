@@ -38,13 +38,16 @@ type DocumentoDoCadastro = { tipo: string; rotulo: string; exigida: boolean; no_
 type Sugestao = {
   tipo: TipoPlanilha; numero: number; numero_orgao: number | null; competencia: string; periodo_inicio: string; periodo_fim: string;
   anterior: Anterior | null; acumulado_anterior_centavos: number; saldo_centavos: number | null; documentos?: DocumentoDoCadastro[];
+  /** #953 (`cartas_medicao.na_abertura`): o contrato tem o texto da carta cadastrado (o sistema monta o PDF) e uma das
+   *  cartas leva o reajuste (pede o PDF da planilha de reajuste) */
+  carta_montada?: boolean; reajuste_na_carta?: boolean;
 };
 /** Por onde a medicao comeca (#952). */
 export type Porta = "protocolar" | "externo" | "registrar" | "espelho";
 type PortaPlanilha = Exclude<Porta, "espelho">;
 const PORTAS: Record<Porta, { titulo: string; texto: string; icone: NomeIconeKit; escape?: boolean }> = {
   protocolar: { titulo: "Protocolar medição", icone: "enviar",
-    texto: "Carta, planilha e documentos complementares. Cria a medição em Planilha e carta; o e-mail ao protocolo sai pelo sistema." },
+    texto: "Planilha e documentos complementares. Cria a medição em Planilha e carta, onde a carta é assinada e o e-mail ao protocolo sai pelo sistema." },
   externo: { titulo: "Registrar envio externo", icone: "visto", texto: "A planilha já foi ao órgão por fora. Cria a medição em Análise do órgão." },
   // #953 (Q8): onde a planilha nao vai ao orgao a carta e' a da nota e so' existe depois: aqui ela e' opcional
   registrar: { titulo: "Registrar planilha", icone: "planilha", texto: "Planilha da medição; a carta, se já tiver. Cria a medição no primeiro passo desta obra." },
@@ -104,24 +107,27 @@ type Lido = { valor_centavos: number | null; arquivo: string | null; origem: str
 type Leitura = { chave: string; medicao: Lido; reajuste: Lido };
 const EXT_LIDA = /\.(xlsx|xlsm)$/i;
 
-/** A leitura da planilha anexada, em segundo plano (o registro nunca espera por ela). A chave e' o arquivo e o nº:
- *  trocar um dos dois le de novo. `medicaoValor` (o digitado) so' confere o reajuste de um arquivo so' de reajuste. */
-function useLeitura(contratoId: number, planilha: File | null, numero: string, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
+/** A leitura das planilhas anexadas (a da medicao e, #953 Q9, a de reajuste em arquivo separado), em segundo plano (o
+ *  registro nunca espera por ela). A chave sao os arquivos e o nº: trocar um deles le de novo. `medicaoValor` (o
+ *  digitado) so' confere o reajuste de um arquivo so' de reajuste. */
+function useLeitura(contratoId: number, arquivos: File[], numero: string, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
   const [leitura, setLeitura] = useState<Leitura | null>(null);
   const [lendo, setLendo] = useState(false);
-  const chave = planilha && /^\d{1,3}$/.test(numero) && Number(numero) >= 1 ? `${planilha.name}|${planilha.size}|${planilha.lastModified}|${numero}` : "";
+  const lidas = arquivos.filter(f => EXT_LIDA.test(f.name));
+  const chave = lidas.length && /^\d{1,3}$/.test(numero) && Number(numero) >= 1
+    ? `${lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`).join("/")}|${numero}` : "";
   const valor = useRef(medicaoValor);
   useEffect(() => { valor.current = medicaoValor; });
   useEffect(() => {
     setLeitura(null);
-    if (!chave || !planilha || !EXT_LIDA.test(planilha.name)) { setLendo(false); return; }
+    if (!chave) { setLendo(false); return; }
     let vivo = true;
     setLendo(true);
     const t = setTimeout(() => {
       const fd = new FormData();
       fd.append("numero", numero);
       if (valor.current) fd.append("medicao_valor", valor.current);
-      fd.append("planilha", planilha);
+      for (const f of lidas) fd.append("planilha", f);
       apiForm<Omit<Leitura, "chave">>(`/api/contratos/${contratoId}/planilhas/leitura`, fd)
         .then(r => { if (vivo) setLeitura({ ...r, chave }); })
         .catch(() => {                                         // sem a leitura, a pessoa digita
@@ -202,8 +208,8 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
   return sug;
 }
 
-function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroDataBase, lido }: {
-  sug: SugestaoReajuste; valor: Reajuste; aoMudar: (r: Reajuste) => void; numero: string; desligado?: boolean; erroDataBase?: string;
+function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erroDataBase, lido }: {
+  sug: SugestaoReajuste; valor: Reajuste; aoMudar: (r: Reajuste) => void; numero: string; desligado?: boolean; erroValor?: string; erroDataBase?: string;
   lido?: Lido;
 }) {
   const base = sug.bases.find(b => b.data_base_mes === valor.dataBase);
@@ -217,7 +223,7 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroDataBase, l
     <div className="k-form__secao">
       <h3 className="k-form__secao-titulo">Reajuste da mesma competência</h3>
       <div className="k-form__grade k-form__grade--2">
-        <Campo rotulo="Reajuste" variante="reais" prefixo="R$" aviso={daPlanilha?.tipo === "aviso" ? daPlanilha.texto : undefined}
+        <Campo rotulo="Reajuste" variante="reais" prefixo="R$" erro={erroValor} aviso={daPlanilha?.tipo === "aviso" ? daPlanilha.texto : undefined}
           ajuda={daPlanilha?.tipo === "ajuda" ? daPlanilha.texto : nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}${nota.endsWith(".") ? "" : "."}` : undefined}>
           <CampoValor id="nm-reajuste" name="reajuste" value={valor.valor} comSinal onChange={v => aoMudar({ ...valor, valor: v })} />
         </Campo>
@@ -358,13 +364,21 @@ function AvisoDaObra({ obra }: { obra: Conferencia["obra"] | undefined }) {
 
 // ------------------------------------------------------------------------------------------------ formulario
 
-type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteDataBase" | "oficio" | "planilha" | "eData" | "eMeio" | "eQual", string>>;
-const ORDEM: [keyof Erros, string][] = [["numero", "nm-numero"], ["competencia", "nm-competencia"], ["periodo", "nm-inicio"], ["valor", "nm-valor"], ["reajusteDataBase", "nm-data-base"],
+type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteValor" | "reajusteDataBase" | "oficio" | "planilha" | "eData" | "eMeio" | "eQual", string>>;
+const ORDEM: [keyof Erros, string][] = [["numero", "nm-numero"], ["competencia", "nm-competencia"], ["periodo", "nm-inicio"], ["valor", "nm-valor"],
+  ["reajusteValor", "nm-reajuste"], ["reajusteDataBase", "nm-data-base"],
   ["oficio", "nm-oficio-anexar"], ["planilha", "nm-planilha-anexar"], ["eData", "nm-edata"], ["eMeio", "nm-meio"], ["eQual", "nm-qual"]];
 // a Carta e a Planilha sao linhas da mesma lista dos documentos complementares (arrastar ou clicar)
 const CARTA = { chave: "oficio", id: "nm-oficio", rotulo: "Carta de Ofício assinada (PDF)", exts: ["pdf"] };
 const PLANILHA = { chave: "planilha", id: "nm-planilha", rotulo: "Planilha (.xlsx ou PDF)", exts: ["xlsx", "pdf"] };
 const EXTS_COMPLEMENTAR = ["pdf", "xlsx"];   // `api_medicoes.peca_validada`
+// #953 (Q5, Q9): os arquivos da planilha que entram nas cartas (`cartas_medicao.ARQUIVOS`), opcionais na abertura
+const PLANILHA_PDF = { chave: "planilha_pdf", id: "nm-planilha-pdf", rotulo: "PDF da planilha", exts: ["pdf"] };
+const REAJUSTE_XLSX = { chave: "reajuste_xlsx", id: "nm-reajuste-xlsx", rotulo: "Planilha de reajuste (.xlsx)", exts: ["xlsx"] };
+const REAJUSTE_PDF = { chave: "reajuste_pdf", id: "nm-reajuste-pdf", rotulo: "PDF da planilha de reajuste", exts: ["pdf"] };
+/** A chave da linha -> o campo do estado (os documentos complementares ficam em `docs`). */
+const CAMPO_DO_ARQUIVO = { oficio: "oficio", planilha: "planilha", planilha_pdf: "planilhaPdf", reajuste_xlsx: "reajusteXlsx", reajuste_pdf: "reajustePdf" } as const;
+const ehArquivo = (chave: string): chave is keyof typeof CAMPO_DO_ARQUIVO => Object.hasOwn(CAMPO_DO_ARQUIVO, chave);
 
 /** A data do cabecalho Date de um .eml, no dia de Cuiaba; sem ela, nula. */
 async function dataDoEml(f: File): Promise<string | null> {
@@ -381,6 +395,8 @@ async function dataDoEml(f: File): Promise<string | null> {
 type Estado = {
   tipo: TipoPlanilha; numero: string; numeroOrgao: string; comNumeroOrgao: boolean; competencia: string; inicio: string; fim: string;
   valor: string; reajuste: Reajuste; oficio: File | null; planilha: File | null;
+  /** #953: o PDF exportado do Excel, a planilha de reajuste em arquivo separado e o PDF dela */
+  planilhaPdf: File | null; reajusteXlsx: File | null; reajustePdf: File | null;
   /** os documentos complementares anexados, pelo tipo do cadastro */
   docs: Record<string, File | null>;
   eData: string; eDataDoEml: string; eMeio: Meio; eQual: string; eProt: string; eEml: File | null; meioPeloLink: boolean;
@@ -399,7 +415,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const [erroSug, setErroSug] = useState("");
   const [vez, setVez] = useState(0);
   const [s, setS] = useState<Estado>({ tipo: tipoInicial ?? "execucao", numero: "", numeroOrgao: "", comNumeroOrgao: false, competencia: "", inicio: "",
-    fim: "", valor: "", reajuste: { valor: "", dataBase: "" }, oficio: null, planilha: null, docs: {}, eData: "", eDataDoEml: "", eMeio: "",
+    fim: "", valor: "", reajuste: { valor: "", dataBase: "" }, oficio: null, planilha: null, planilhaPdf: null, reajusteXlsx: null, reajustePdf: null, docs: {}, eData: "", eDataDoEml: "", eMeio: "",
     eQual: "", eProt: "", eEml: null, meioPeloLink: false });
   const [conf, setConf] = useState<Conferencia | null>(null);
   const [tentou, setTentou] = useState(false);
@@ -465,16 +481,32 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
   const comEnvio = envioNaObra && porta === "externo";
   const cartaOpcional = porta === "registrar";
-  // os documentos complementares do cadastro: so' nas portas com o passo Planilha e carta
+  // #953 (Q4): no Protocolar a carta nao se anexa: o sistema a monta (ou, sem texto cadastrado, ela se anexa) no passo
+  const comCarta = porta !== "protocolar";
+  const oficio = comCarta ? s.oficio : null;
+  // #953 (Q5, Q9, Q10): os arquivos que entram nas cartas montadas pelo sistema, so' no Protocolar
+  const montada = porta === "protocolar" && !!sug?.carta_montada;
+  const linhaReajuste = porta === "protocolar" && comReajuste;
+  const linhaReajustePdf = linhaReajuste && montada && !!sug?.reajuste_na_carta;
+  const medicaoDeReajuste = reajuste !== null && !!s.reajuste.valor;
+  const daPlanilha: { linha: typeof PLANILHA_PDF; arquivo: File }[] = [
+    ...(montada && s.planilhaPdf ? [{ linha: PLANILHA_PDF, arquivo: s.planilhaPdf }] : []),
+    ...(linhaReajuste && medicaoDeReajuste && s.reajusteXlsx ? [{ linha: REAJUSTE_XLSX, arquivo: s.reajusteXlsx }] : []),
+    ...(linhaReajustePdf && medicaoDeReajuste && s.reajustePdf ? [{ linha: REAJUSTE_PDF, arquivo: s.reajustePdf }] : []),
+  ];
+  // os documentos complementares do cadastro: so' nas portas com o passo Planilha e carta; o que vai no oficio se
+  // anexa onde o sistema monta a carta (Q10)
   const complementares = porta !== "registrar" ? sug?.documentos ?? [] : [];
-  const anexados = complementares.filter(d => !d.no_oficio && s.docs[d.tipo]);
+  const anexaveis = complementares.filter(d => !d.no_oficio || montada);
+  const anexados = anexaveis.filter(d => s.docs[d.tipo]);
 
   // #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou (o digitado sempre vale)
-  const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, s.planilha, s.numero, s.valor);
+  const paraLer = [s.planilha, linhaReajuste ? s.reajusteXlsx : null].filter((f): f is File => !!f);
+  const { leitura, lendo: lendoPlanilha } = useLeitura(contratoId, paraLer, s.numero, s.valor);
   const preenchido = useRef<{ valor: string; reajuste: string }>({ valor: "", reajuste: "" });
   // sem planilha lida (o arquivo saiu, virou PDF, ou a leitura nova nao preencheu), o valor que o leitor pos sai do
   // campo: o campo nao fica com o valor de um arquivo que ja' nao vale; o digitado pela pessoa fica
-  const semLeitura = !s.planilha || !EXT_LIDA.test(s.planilha.name);
+  const semLeitura = !paraLer.some(f => EXT_LIDA.test(f.name));
   useEffect(() => {
     if (!leitura && !semLeitura) return;            // lendo: espera a leitura nova
     const p: Partial<Estado> = {};
@@ -511,9 +543,12 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (!sug) return null;
     const itens: [string, "m" | "f", number][] = [];
     if (pedido) itens.push([`o valor digitado (${brl(pedido)})`, "m", 1]);
-    if (s.oficio && s.planilha) itens.push(["o ofício e a planilha anexados", "m", 2]);
-    else if (s.oficio) itens.push(["o ofício anexado", "m", 1]);
+    if (oficio && s.planilha) itens.push(["o ofício e a planilha anexados", "m", 2]);
+    else if (oficio) itens.push(["o ofício anexado", "m", 1]);
     else if (s.planilha) itens.push(["a planilha anexada", "f", 1]);
+    if (montada && s.planilhaPdf) itens.push(["o PDF da planilha anexado", "m", 1]);
+    if (linhaReajuste && s.reajusteXlsx) itens.push(["a planilha de reajuste anexada", "f", 1]);
+    if (linhaReajustePdf && s.reajustePdf) itens.push(["o PDF da planilha de reajuste anexado", "m", 1]);
     if (anexados.length) itens.push([anexados.length === 1 ? "o documento complementar anexado" : "os documentos complementares anexados", "m", anexados.length]);
     if (comEnvio && (s.eData || s.eMeio || s.eProt.trim() || s.eEml)) itens.push(["os dados do envio", "m", 2]);
     if (s.tipo !== sug.tipo || s.numero !== String(inicialNumero ?? sug.numero) || s.competencia !== sug.competencia || s.inicio !== sug.periodo_inicio || s.fim !== sug.periodo_fim) {
@@ -546,6 +581,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
     else if (s.inicio > s.fim) e.periodo = "O início do período é depois do fim.";
     if (!pedido) e.valor = "Informe o valor solicitado.";
+    // #953 (Q9): a planilha de reajuste vai com a medicao de reajuste; sem o valor, nao ha' com o que ir
+    if (linhaReajuste && !medicaoDeReajuste && (s.reajusteXlsx || (linhaReajustePdf && s.reajustePdf))) {
+      e.reajusteValor = "Informe o reajuste: a planilha de reajuste anexada vai com ele.";
+    }
     if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
     if (!s.oficio && !cartaOpcional && comEnvio) e.oficio = "Anexe a carta de ofício assinada.";   // #953 parte B
     if (!s.planilha) e.planilha = "Anexe a planilha.";
@@ -588,8 +627,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       fd.append("reajuste_valor", s.reajuste.valor);
       if (s.reajuste.dataBase) fd.append("reajuste_data_base", s.reajuste.dataBase);
     }
-    if (s.oficio) fd.append("oficio", s.oficio);
+    if (oficio) fd.append("oficio", oficio);
     fd.append("planilha", s.planilha!);
+    for (const { linha, arquivo } of daPlanilha) fd.append(linha.chave, arquivo);
     for (const d of anexados) { fd.append("documentos", s.docs[d.tipo]!); fd.append("documentos_tipos", d.tipo); }
     if (envioNaObra) {
       fd.append("enviada", comEnvio ? "sim" : "nao");
@@ -703,11 +743,17 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
 
   const grupos: GrupoDocumentos[] = [
     cartaOpcional ? { titulo: "Arquivos", apoio: "A planilha é obrigatória", linhas: [PLANILHA, CARTA] }
-      : { titulo: "Arquivos", apoio: "Os dois são obrigatórios", linhas: [CARTA, PLANILHA] },
-    ...(complementares.length ? [{ titulo: "Documentos complementares", linhas: complementares.map(d => ({
-      chave: d.tipo, id: `nm-doc-${d.tipo}`, rotulo: d.rotulo, exts: EXTS_COMPLEMENTAR, exigida: d.exigida, noOficio: d.no_oficio })) }] : []),
+      : comCarta ? { titulo: "Arquivos", apoio: "Os dois são obrigatórios", linhas: [CARTA, PLANILHA] }
+        : { titulo: "Arquivos", apoio: "A planilha é obrigatória", linhas: [PLANILHA, ...(montada ? [PLANILHA_PDF] : []),
+          ...(linhaReajuste ? [REAJUSTE_XLSX] : []), ...(linhaReajustePdf ? [REAJUSTE_PDF] : [])] },
+    ...(complementares.length ? [{ titulo: "Documentos complementares", linhas: complementares.map(d => {
+      const naCarta = d.no_oficio && montada;
+      return { chave: d.tipo, id: `nm-doc-${d.tipo}`, rotulo: d.rotulo, exts: naCarta ? ["pdf"] : EXTS_COMPLEMENTAR, exigida: d.exigida, noOficio: d.no_oficio,
+        anexavel: naCarta };
+    }) }] : []),
   ];
-  const anexos: Record<string, File | null> = { ...s.docs, oficio: s.oficio, planilha: s.planilha };
+  const anexos: Record<string, File | null> = { ...s.docs, oficio: s.oficio, planilha: s.planilha, planilha_pdf: s.planilhaPdf, reajuste_xlsx: s.reajusteXlsx,
+    reajuste_pdf: s.reajustePdf };
 
   const planilha = (
     <div className="k-form nm-o-planilha">
@@ -773,10 +819,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           {comReajuste && reajSug && (
             // a chave nova (tipo, nº, competencia) monta a secao de novo: a data-base digitada pela metade nao fica
             <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
-              erroDataBase={erros.reajusteDataBase} lido={leitura?.reajuste} />
+              erroValor={erros.reajusteValor} erroDataBase={erros.reajusteDataBase} lido={leitura?.reajuste} />
           )}
           <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel && !confirmando}
-            aoAnexar={(chave, f) => (chave === "oficio" ? muda({ oficio: f }) : chave === "planilha" ? muda({ planilha: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />
+            aoAnexar={(chave, f) => (ehArquivo(chave) ? muda({ [CAMPO_DO_ARQUIVO[chave]]: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />
           {comEnvio && envio}
         </div>
       </section>
@@ -817,8 +863,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       {confirmando && (
         <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} registrando={registrando}
           envio={comEnvio ? `Enviada em ${fmtDataPura(s.eData)}${meioFrase}.` : null}
-          vai={[...(s.oficio ? [[CARTA.rotulo, s.oficio.name] as [string, string]] : []), [PLANILHA.rotulo, s.planilha!.name], ...anexados.map(d => [d.rotulo, s.docs[d.tipo]!.name] as [string, string])]}
-          falta={complementares.filter(d => !d.no_oficio && !s.docs[d.tipo])}
+          vai={[...(oficio ? [[CARTA.rotulo, oficio.name] as [string, string]] : []), [PLANILHA.rotulo, s.planilha!.name],
+            ...daPlanilha.map(({ linha, arquivo }) => [linha.rotulo, arquivo.name] as [string, string]), ...anexados.map(d => [d.rotulo, s.docs[d.tipo]!.name] as [string, string])]}
+          falta={anexaveis.filter(d => !s.docs[d.tipo])}
           aoVoltar={() => setConfirmando(false)} aoConfirmar={() => void gravar()} />
       )}
     </div>

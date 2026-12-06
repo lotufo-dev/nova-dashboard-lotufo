@@ -290,7 +290,8 @@ describe("Passo Planilha e carta: a vez", () => {
   });
 
   it("a leitura falha: avisa a página com null e oferece Tentar novamente", async () => {
-    api.mockRejectedValueOnce(new Error("falhou"));
+    // so' a leitura da medicao falha (#953: as cartas sao lidas ao lado, na mesma montagem)
+    servidor(() => { throw new Error("falhou"); });
     const aoRevisaoPendente = vi.fn();
     passo({ aoRevisaoPendente });
     await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(null));
@@ -298,6 +299,21 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByRole("region", { name: "Registrar envio externo" })).toBeTruthy();
     await waitFor(() => expect(aoRevisaoPendente).toHaveBeenCalledWith(false));
+  });
+
+  it("#953: com as cartas do sistema, o bloco Cartas aparece no passo; sem envio pelo sistema, não", async () => {
+    const cartas = { medicao_id: 5, cadastrado: true, aviso: null, com_reajuste: false, carta_da_versao: false, com_envio: true, pronta: null, arquivos: [],
+      cartas: [{ papel: "medicao", rotulo: "Carta da medição", data: "2026-12-06", destinatario: ["Secretaria de Exemplo"], ac: [], referencia: "",
+        assunto: "", vocativo: "", corpo: "", numero_oficio: null, na_carta: null, montada: null, faltam: [] }] };
+    servidor(() => detalhe({ planilhas: [{ ...V1, arquivo: null } as typeof V1] }), { "/api/medicoes/5/cartas": cartas });
+    passo();
+    const tabela = await screen.findByRole("table", { name: "Cartas da medição" });
+    expect(within(tabela).getByRole("button", { name: "Montar PDF" })).toBeTruthy();
+    cleanup();
+    servidor(() => detalhe(), { "/api/medicoes/5/cartas": { ...cartas, com_envio: false } });
+    passo();
+    await screen.findByRole("region", { name: "Registrar envio externo" });
+    expect(screen.queryByRole("table", { name: "Cartas da medição" })).toBeNull();
   });
 
   it("diretoria: aguardando a engenharia, os pares e o conteúdo, sem formulário nem botão", async () => {

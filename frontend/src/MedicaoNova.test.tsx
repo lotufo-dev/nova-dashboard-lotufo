@@ -46,7 +46,9 @@ async function formularioPronto() {
 }
 function preencher(valor = "1.300.000,00", { semCarta = false } = {}) {
   fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: valor } });
-  if (!semCarta) fireEvent.change(document.getElementById("nm-oficio")!, { target: { files: [pdf("oficio.pdf")] } });
+  // #953 (Q4): a porta Protocolar nao tem a linha da carta
+  const carta = document.getElementById("nm-oficio");
+  if (!semCarta && carta) fireEvent.change(carta, { target: { files: [pdf("oficio.pdf")] } });
   fireEvent.change(document.getElementById("nm-planilha")!, { target: { files: [pdf("planilha.pdf")] } });
 }
 /** O Registrar e, se a janela de confirmacao abriu (o formulario passou), o Confirmar. */
@@ -72,7 +74,7 @@ describe("Nova medição no kit (#925)", () => {
     expect((screen.getByLabelText("Competência") as HTMLInputElement).value).toBe("11/2026");
     expect((screen.getByLabelText("Início do período") as HTMLInputElement).value).toBe("2026-11-01");
     expect(screen.getByRole("button", { name: "Outro número no órgão" })).toBeTruthy();
-    expect(screen.getByText("Os dois são obrigatórios")).toBeTruthy();
+    expect(screen.getByText("A planilha é obrigatória")).toBeTruthy();
 
     const saldo = screen.getByRole("region", { name: "Saldo a executar" });
     expect(texto(saldo.querySelector(".k-apoio"))).toBe("pela 13ª medição");
@@ -100,8 +102,8 @@ describe("Nova medição no kit (#925)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
     const janela = screen.getByRole("dialog");
     expect(texto(within(janela).getByRole("heading", { level: 2 }))).toBe("Registrar a 13ª medição?");
-    expect([...janela.querySelectorAll("dt")].map(texto)).toEqual(["Valor solicitado", "Carta de Ofício assinada (PDF)", "Planilha (.xlsx ou PDF)"]);
-    expect([...janela.querySelectorAll("dd")].map(texto)).toEqual(["R$ 1.300.000,00", "oficio.pdf", "planilha.pdf"]);
+    expect([...janela.querySelectorAll("dt")].map(texto)).toEqual(["Valor solicitado", "Planilha (.xlsx ou PDF)"]);
+    expect([...janela.querySelectorAll("dd")].map(texto)).toEqual(["R$ 1.300.000,00", "planilha.pdf"]);
     expect(within(janela).queryByRole("heading", { name: "Falta" })).toBeNull();
     fireEvent.click(within(janela).getByRole("button", { name: "Voltar" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -113,13 +115,13 @@ describe("Nova medição no kit (#925)", () => {
     expect(Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string"))).toEqual({
       numero: "13", tipo: "execucao", competencia: "2026-11", periodo_inicio: "2026-11-01", periodo_fim: "2026-11-30", valor: "1.300.000,00",
       numero_orgao: "13", enviada: "nao" });
-    expect((fd.get("oficio") as File).name).toBe("oficio.pdf");
+    expect(fd.has("oficio")).toBe(false);
     expect(window.location.pathname).toBe("/obras/7/medicoes/99");
   });
 
-  it("os arquivos são obrigatórios e, escolhidos, aparecem com Trocar e Remover", async () => {
+  it("envio externo: os arquivos são obrigatórios e, escolhidos, aparecem com Trocar e Remover", async () => {
     responder();
-    await abrir();
+    await abrir({ busca: { porta: "externo" } });
     await formularioPronto();
     await registrar();
     expect(screen.getByText("Informe o valor solicitado.")).toBeTruthy();
@@ -217,14 +219,28 @@ describe("Nova medição no kit (#925)", () => {
     expect(enviado().has("planilha")).toBe(true);
   });
 
-  it("Protocolar medição: sem a carta, o registro não sai", async () => {
+  it("Protocolar medição (#953, Q4): a carta não se anexa na abertura; o registro vai só com a planilha", async () => {
     responder();
     await abrir();
     await formularioPronto();
-    preencher("1.300.000,00", { semCarta: true });
+    expect(document.getElementById("nm-oficio")).toBeNull();
+    expect(screen.queryByText(/Carta de Ofício/)).toBeNull();
+    preencher("1.300.000,00");
     await registrar();
-    expect(apiForm).not.toHaveBeenCalled();
-    expect(screen.getByText("Anexe a carta de ofício assinada.")).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(enviado().has("oficio")).toBe(false);
+    expect(screen.queryByText("Anexe a carta de ofício assinada.")).toBeNull();
+  });
+
+  it("a carta anexada no envio externo não vai quando a pessoa troca para Protocolar", async () => {
+    responder();
+    const { rerender } = render(<MedicaoNova contratoId={7} usuario={usuario} origem={null} busca={{ porta: "externo" }} />);
+    await formularioPronto();
+    preencher();
+    rerender(<MedicaoNova contratoId={7} usuario={usuario} origem={null} busca={{ porta: "protocolar" }} />);
+    await registrar();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(enviado().has("oficio")).toBe(false);
   });
 
   it("valor abaixo de 10% do anterior: o primeiro clique pede a conferência e não grava; o segundo grava", async () => {
@@ -264,7 +280,7 @@ describe("Nova medição no kit (#925)", () => {
     await registrar();
     const alerta = await screen.findByRole("alert");
     expect(texto(alerta)).toBe("O servidor recusou o registroA 13ª medição já existe nesta obra. Os dados preenchidos e os arquivos foram mantidos.");
-    expect(screen.getByText("oficio.pdf")).toBeTruthy();
+    expect(screen.getByText("planilha.pdf")).toBeTruthy();
     expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,00");
     expect(screen.getByRole("button", { name: "Registrar e abrir a medição" })).toBeTruthy();
   });
@@ -699,7 +715,7 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     responder({ sug: { ...SUG, documentos: DOCS } });
     await abrir();
     await formularioPronto();
-    const linhaCarta = document.querySelector<HTMLElement>('[data-nm-alvo="oficio"]')!;
+    const linhaPlanilha = document.querySelector<HTMLElement>('[data-nm-alvo="planilha"]')!;
     const linhaFotos = document.querySelector<HTMLElement>('[data-nm-alvo="fotos"]')!;
     const linhaMemoria = document.querySelector<HTMLElement>("[data-nm-oficio]")!;
 
@@ -719,10 +735,10 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     expect(within(linhaFotos).getByText("fotos.pdf")).toBeTruthy();
     expect(screen.getByText("Anexado: fotos.pdf em Registro fotográfico.")).toBeTruthy();
 
-    const docx = new File(["x"], "carta.docx");
+    const docx = new File(["x"], "planilha.docx");
     fireEvent.dragEnter(document.body, comArquivos());
-    fireEvent.drop(linhaCarta, comArquivos(["Files"], [docx]));
-    expect(within(linhaCarta).getByText("Formato não aceito: .docx. Use PDF.")).toBeTruthy();
+    fireEvent.drop(linhaPlanilha, comArquivos(["Files"], [docx]));
+    expect(within(linhaPlanilha).getByText("Formato não aceito: .docx. Use .xlsx ou PDF.")).toBeTruthy();
 
     // fora de uma linha: o navegador nao abre o arquivo e nada e' anexado
     fireEvent.dragEnter(document.body, comArquivos());
@@ -809,5 +825,121 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     expect(screen.queryByText(/O servidor recusou o registro/)).toBeNull();
     expect(screen.queryByText("Informe a data do envio.")).toBeNull();
     expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.300.000,00");
+  });
+});
+
+// #953 (parte B; decisoes do dono em 06/12/2026, Q4, Q5, Q9, Q10): sem a carta na abertura do Protocolar; o PDF da
+// planilha, a planilha de reajuste e o PDF dela, opcionais; o que vai no oficio se anexa em PDF onde o sistema monta a carta
+describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () => {
+  const DOCS = [
+    { tipo: "fotos", rotulo: "Registro fotográfico", exigida: true, no_oficio: false },
+    { tipo: "memoria", rotulo: "Memória de cálculo", exigida: true, no_oficio: true },
+  ];
+  const COM_BASE = { competencia: "2026-11", data_base_mes: "2025-03",
+    bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: 1, valor_centavos: 2345678, origem: "indice", origem_texto: "calculado pelo índice da data-base", aviso: null }] };
+  const NAO_LIDO = { valor_centavos: null, arquivo: null, origem: null, confirmou: null, motivo: "sem valor", avisos: [] };
+  const xlsx = (nome: string) => new File(["PK"], nome, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const linhasDe = (nome: string) => within(screen.getByRole("table", { name: nome })).getAllByRole("row").map(l => texto(l.querySelector("th")));
+  const anexar = (id: string, f: File) => fireEvent.change(document.getElementById(id)!, { target: { files: [f] } });
+  const gravado = () => apiForm.mock.calls.find(([u]) => String(u).endsWith("/planilhas"))![1] as FormData;
+  const leituras = () => apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura"));
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/obras/7/medicoes/nova");
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/planilhas/leitura")) return { medicao: NAO_LIDO, reajuste: NAO_LIDO };
+      return { medicao_id: 99, versao: 1, estado: "planilha", avisos: [] };
+    });
+  });
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("carta montada, sem reajuste: o PDF da planilha é opcional e vai junto; o que vai no ofício ganha campo, só PDF, e a janela diz o que falta", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: false } });
+    await abrir();
+    await formularioPronto();
+    expect(linhasDe("Arquivos")).toEqual(["Planilha (.xlsx ou PDF)", "PDF da planilha"]);
+    expect(linhasDe("Documentos complementares")).toEqual(["Registro fotográfico Exigida", "Memória de cálculo Exigida Vai no ofício"]);
+    expect(screen.getByRole("button", { name: "Anexar: Memória de cálculo" })).toBeTruthy();
+    anexar("nm-doc-memoria", xlsx("memoria.xlsx"));
+    expect(texto(document.getElementById("nm-doc-memoria-erro"))).toBe("Formato não aceito: .xlsx. Use PDF.");
+    anexar("nm-doc-memoria", pdf("memoria.pdf"));
+    anexar("nm-planilha-pdf", pdf("planilha exportada.pdf"));
+    preencher();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    const janela = screen.getByRole("dialog");
+    expect([...janela.querySelectorAll(".k-total--lista")[1].querySelectorAll("dt")].map(texto)).toEqual(
+      ["Planilha (.xlsx ou PDF)", "PDF da planilha", "Memória de cálculo"]);
+    expect([...janela.querySelectorAll(".nm-confirma__falta li")].map(texto)).toEqual(["Registro fotográficoExigida"]);
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" })); });
+    const fd = gravado();
+    expect((fd.get("planilha_pdf") as File).name).toBe("planilha exportada.pdf");
+    expect(fd.has("reajuste_xlsx")).toBe(false);
+    expect(fd.getAll("documentos_tipos")).toEqual(["memoria"]);
+  });
+
+  it("o que vai no ofício que falta aparece na janela", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true } });
+    await abrir();
+    await formularioPronto();
+    preencher();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect([...screen.getByRole("dialog").querySelectorAll(".nm-confirma__falta li")].map(texto)).toEqual(["Registro fotográficoExigida", "Memória de cálculoExigida"]);
+  });
+
+  it("com reajuste numa carta: a planilha de reajuste é lida junto com a da medição, e ela e o PDF dela vão no registro", async () => {
+    responder({ sug: { ...SUG, carta_montada: true, reajuste_na_carta: true }, reajuste: COM_BASE });
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/planilhas/leitura")) {
+        return { medicao: NAO_LIDO, reajuste: { valor_centavos: 2500001, arquivo: "reajuste.xlsx", origem: "Reajuste!J20", confirmou: "Reajuste!J30", motivo: null, avisos: [] } };
+      }
+      return { medicao_id: 99, versao: 1, estado: "planilha", avisos: [] };
+    });
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    expect(linhasDe("Arquivos")).toEqual(["Planilha (.xlsx ou PDF)", "PDF da planilha", "Planilha de reajuste (.xlsx)", "PDF da planilha de reajuste"]);
+    anexar("nm-planilha", xlsx("medicao.xlsx"));
+    anexar("nm-reajuste-xlsx", xlsx("reajuste.xlsx"));
+    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("25.000,01"));
+    const ultima = leituras().at(-1)![1] as FormData;
+    expect((ultima.getAll("planilha") as File[]).map(f => f.name)).toEqual(["medicao.xlsx", "reajuste.xlsx"]);
+    anexar("nm-reajuste-pdf", pdf("reajuste.pdf"));
+    fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.300.000,00" } });
+    await registrar();
+    const fd = gravado();
+    expect(fd.get("reajuste_valor")).toBe("25.000,01");
+    expect([(fd.get("reajuste_xlsx") as File).name, (fd.get("reajuste_pdf") as File).name]).toEqual(["reajuste.xlsx", "reajuste.pdf"]);
+    expect(fd.has("planilha_pdf")).toBe(false);
+  });
+
+  it("a planilha de reajuste anexada sem o valor do reajuste: o registro não sai e o campo diz por quê", async () => {
+    responder({ sug: { ...SUG, carta_montada: true, reajuste_na_carta: true }, reajuste: COM_BASE });
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    anexar("nm-reajuste-xlsx", xlsx("reajuste.xlsx"));
+    fireEvent.change(screen.getByLabelText("Reajuste"), { target: { value: "" } });
+    preencher();
+    await registrar();
+    expect(apiForm.mock.calls.some(([u]) => String(u).endsWith("/planilhas"))).toBe(false);
+    expect(screen.getByText("Informe o reajuste: a planilha de reajuste anexada vai com ele.")).toBeTruthy();
+    expect(document.activeElement?.id).toBe("nm-reajuste");
+  });
+
+  it("contrato sem texto da carta: só a planilha de reajuste, sem os PDFs; o que vai no ofício fica sem campo", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS, carta_montada: false, reajuste_na_carta: false }, reajuste: COM_BASE });
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect(screen.getByLabelText("Reajuste")).toBeTruthy());
+    expect(linhasDe("Arquivos")).toEqual(["Planilha (.xlsx ou PDF)", "Planilha de reajuste (.xlsx)"]);
+    expect(screen.queryByRole("button", { name: "Anexar: Memória de cálculo" })).toBeNull();
+  });
+
+  it("envio externo: a carta assinada e a planilha, sem os arquivos das cartas montadas", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: true }, reajuste: COM_BASE });
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    await waitFor(() => expect(screen.getByLabelText("Reajuste")).toBeTruthy());
+    expect(linhasDe("Arquivos")).toEqual(["Carta de Ofício assinada (PDF)", "Planilha (.xlsx ou PDF)"]);
+    expect(screen.queryByRole("button", { name: "Anexar: Memória de cálculo" })).toBeNull();
   });
 });

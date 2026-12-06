@@ -231,8 +231,8 @@ function JanelaCarta({ mid, carta, aoFechar, aoMontar }: {
         {carta.montada?.assinada && <Aviso tom="alerta">A carta assinada deixa de valer: o PDF novo precisa ser assinado de novo.</Aviso>}
         <Grade n={2}>
           <Campo rotulo="Nº da carta" id={`${id}-numero`} obrigatorio erro={erroNumero} ajuda={conferido ? conferido.na_carta : undefined}>
-            <input id={`${id}-numero`} className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40} autoFocus
-              placeholder="Ex.: 404" value={numero} onChange={ev => setNumero(ev.target.value)} />
+            <input id={`${id}-numero`} name="numero_oficio" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={40} autoFocus
+              placeholder="Ex.: 404…" value={numero} onChange={ev => setNumero(ev.target.value)} />
           </Campo>
           <Campo rotulo="Data" id={`${id}-data`}>
             <input id={`${id}-data`} type="date" className="k-campo__entrada" value={data} onChange={ev => setData(ev.target.value)} />

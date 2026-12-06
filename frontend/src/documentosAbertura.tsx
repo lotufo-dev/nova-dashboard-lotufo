@@ -14,6 +14,8 @@ export type LinhaDocumento = {
   exigida?: boolean;
   /** vai dentro do oficio: sem campo, a linha so' diz isso */
   noOficio?: boolean;
+  /** #953 (Q10): vai no oficio, mas o sistema monta o PDF da carta e o poe dentro: a linha tem campo, como as outras */
+  anexavel?: boolean;
   /** o id do campo de arquivo; o botao "Anexar" leva `${id}-anexar` */
   id: string;
 };
@@ -24,6 +26,7 @@ const rotuloExt = (e: string) => (e === "pdf" ? "PDF" : `.${e}`);
 const aceitaDe = (exts: string[]) => exts.map(e => (e === "pdf" ? ".pdf,application/pdf" : `.${e}`)).join(",");
 const temArquivo = (ev: DragEvent) => Array.from(ev.dataTransfer?.types ?? []).includes("Files");
 const OFICIO = "#oficio";
+const semCampo = (l: LinhaDocumento) => !!l.noOficio && !l.anexavel;
 
 /** O que diz por que o arquivo nao entrou; nulo quando entra. */
 function recusaDoArquivo(linha: LinhaDocumento, arquivos: File[]): string | null {
@@ -53,7 +56,7 @@ export function DocumentosDaAbertura({ grupos, anexos, aoAnexar, erros = {}, des
 
   function anexar(chave: string, arquivos: File[]) {
     const linha = atual.current.linhas.find(l => l.chave === chave);
-    if (!linha || linha.noOficio || !arquivos.length) return;
+    if (!linha || semCampo(linha) || !arquivos.length) return;
     const recusa = recusaDoArquivo(linha, arquivos);
     setRecusas(r => { const n = { ...r }; if (recusa) n[chave] = recusa; else delete n[chave]; return n; });
     if (recusa) { setAnuncio(recusa); return; }
@@ -106,7 +109,7 @@ export function DocumentosDaAbertura({ grupos, anexos, aoAnexar, erros = {}, des
     };
   }, [ativo]);
 
-  const linhaSobre = linhas.find(l => l.chave === sobre && !l.noOficio);
+  const linhaSobre = linhas.find(l => l.chave === sobre && !semCampo(l));
   const frase = linhaSobre ? "Solte o arquivo para anexar em" : sobre === OFICIO ? "Este documento vai no ofício" : "Solte sobre um documento";
 
   return (
@@ -151,10 +154,11 @@ function Linha({ linha, arquivo, erro, sobre, desligado, aoEscolher, aoRemover }
 }) {
   const entrada = useRef<HTMLInputElement>(null);
   const selos = <>
-    {linha.exigida && !linha.noOficio && <span className="k-selo k-selo--alerta k-selo--pequeno">Exigida</span>}
+    {linha.exigida && !semCampo(linha) && <span className="k-selo k-selo--alerta k-selo--pequeno">Exigida</span>}
+    {linha.exigida && linha.anexavel && " "}
     {linha.noOficio && <span className="k-selo k-selo--info k-selo--pequeno">Vai no ofício</span>}
   </>;
-  if (linha.noOficio) {
+  if (semCampo(linha)) {
     return (
       <tr className="nm-doc" data-nm-oficio="">
         <th scope="row" className="nm-doc__rotulo">{linha.rotulo} {selos}</th>
