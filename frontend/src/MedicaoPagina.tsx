@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
 import { semRSOrfao } from "./avisos";
@@ -727,7 +727,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
 
   // ---------------------------------------------------------------- abas, Resumo e Linha do tempo
   const abas = (
-    <div className="k-passos">
+    <FaixaDosPassos>
       <ol className="k-passos__lista" role="tablist" aria-label="Passos da medição">
         {passos.map((n, i) => {
           const s = sit(n);
@@ -754,7 +754,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           );
         })}
       </ol>
-    </div>
+    </FaixaDosPassos>
   );
   const numeroSiga = planilha?.planilha_siga?.numero ?? m.planilha_siga?.numero ?? null;
   const proc = processosSiga ? processoDa(processosSiga, m.id, numeroSiga) : null;
@@ -937,4 +937,36 @@ function EsqueletoDaMedicao() {
       </div>
     </div>
   );
+}
+
+/** A fileira dos passos (.k-passos): so' rola de lado quando os passos nao cabem (data-estado="rola"). Cabendo, nao e'
+ *  caixa de rolagem: antes ela era sempre (overflow-x: auto), o navegador a deixava rolar tambem na vertical por causa da
+ *  dica do passo fechado, que abre por baixo, e a roda do mouse ou a busca da pagina subiam os nomes para fora da vista
+ *  (06/12/2026). A conta usa a borda do ultimo passo, nao o scrollWidth, que contaria a dica. */
+export function FaixaDosPassos({ children }: { children: ReactNode }) {
+  const faixa = useRef<HTMLDivElement>(null);
+  const [rola, setRola] = useState(false);
+  const medir = useCallback(() => {
+    const el = faixa.current;
+    const lista = el?.firstElementChild as HTMLElement | null;
+    const ultimo = lista?.lastElementChild as HTMLElement | null;
+    if (!el || !lista || !ultimo) return;
+    const r = ultimo.getBoundingClientRect().right - lista.getBoundingClientRect().left > el.clientWidth + 1;
+    setRola(a => (a === r ? a : r));
+  }, []);
+  // a cada desenho (passo que vira feito ganha o visto, o seguinte a marca): antes da pintura, sem piscar vazando
+  useLayoutEffect(medir);
+  // a fileira e cada passo mudando de largura sem novo desenho (janela, fonte que chega depois)
+  useEffect(() => {
+    const el = faixa.current;
+    window.addEventListener("resize", medir);
+    void document.fonts?.ready.then(medir);
+    // jsdom (testes) nao tem ResizeObserver: la' a medicao a cada desenho basta
+    if (!el || typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", medir);
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    for (const item of Array.from(el.querySelectorAll("li"))) observador.observe(item);
+    return () => { observador.disconnect(); window.removeEventListener("resize", medir); };
+  }, [medir]);
+  return <div ref={faixa} className="k-passos" data-estado={rola ? "rola" : undefined}>{children}</div>;
 }

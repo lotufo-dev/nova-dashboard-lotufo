@@ -1026,8 +1026,10 @@
 /* ------------------------------------------------------------------ passos do ciclo da medição
    .k-passos: as abas dos passos na página da medição (TailAdmin /tabs "Line Variant with Icon"; .ta-medp__passos): 48 px,
      0 8 px de lado e 2 px entre abas, para seis abas com ícone caberem no cartão de 8 colunas a 1440 px. Só os passos que a
-     obra tem, na mesma ordem; depois de um fio tracejado, o Pagamento, só leitura. Na tela estreita rola de lado, com a aba
-     da vez trazida à vista.
+     obra tem, na mesma ordem; depois de um fio tracejado, o Pagamento, só leitura. Só rola de lado quando os passos não
+     cabem ([data-estado~="rola"], medido pela tela); cabendo, não rola nada, e a .k-dica do passo fechado abre por baixo
+     sem criar rolagem vertical (06/12/2026: a fileira rolava para cima com a roda do mouse e escondia os nomes). Rolando,
+     só de lado, e a dica não abre (a fileira cortaria o texto; o motivo segue no aria-describedby).
    .k-passos__lista: a fileira (<ol> com __item, ou role="tablist" direto nos botões); __item--leitura / __aba--leitura: o
      fio tracejado antes do Pagamento.
    .k-passos__aba: o passo. Feito: o __visto (verde) e "feito em…" no aria-label. Da vez: a __marca (ponto azul com aro) e
@@ -1035,7 +1037,9 @@
      aria-disabled="true" dentro de uma .k-dica "Libera depois de…", quando a tela quiser explicar), cinza, marca cinza.
      Só leitura: o olho __leitura. A aba ABERTA leva aria-selected="true" (azul e sublinhado), seja qual for a etapa.
    .k-passos__painel: o corpo do passo aberto. */
-.k-passos { min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; box-shadow: inset 0 -1px 0 var(--ta-cinza-200); }
+.k-passos { min-width: 0; box-shadow: inset 0 -1px 0 var(--ta-cinza-200); }
+.k-passos[data-estado~="rola"] { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.k-passos[data-estado~="rola"] .k-dica__texto { display: none; }
 .k-passos__lista { display: flex; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .k-passos__item { display: flex; flex: none; }
 .k-passos__item--leitura { margin-left: 6px; padding-left: 6px; border-left: 1px dashed var(--ta-cinza-300); }
