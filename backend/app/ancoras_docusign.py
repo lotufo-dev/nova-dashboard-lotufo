@@ -33,6 +33,8 @@ PAPEIS: dict[str, tuple[str, str]] = {
     "supervisor": ("Supervisor (supervisora)", "#ass-supervisor#"),
     "executora": ("Responsável técnico da executora", "#ass-executora#"),
     "superior": ("Superior imediato do fiscal", "#ass-superior#"),
+    # issue #953: a carta da medicao ao orgao e' assinada so' pela diretoria (carta e paginas da planilha com o nome)
+    "diretoria": ("Diretoria", "#ass-diretoria#"),
 }
 # Papeis do rodape (Diario e paginas marcadas) e o x absoluto de cada um, em pt da borda esquerda da pagina como ela
 # e' vista (onde a pessoa assinou a mao no pacote real). O superior imediato nao assina o rodape.
@@ -173,8 +175,9 @@ def _rodape(pg: Pagina) -> list[tuple[str, float, float]]:
     return [(papel, max(0.0, min(x, pg.largura - 60.0)), BASELINE_RODAPE_PT) for papel, x in RODAPE.items()]
 
 
-def ler_paginas(pdf: bytes, papeis: dict[str, str]) -> list[Pagina]:
-    """Le o texto posicionado de cada pagina e decide as ancoras automaticas (nome e Diario). `papeis`: papel -> nome."""
+def ler_paginas(pdf: bytes, papeis: dict[str, str], com_diario: bool = True) -> list[Pagina]:
+    """Le o texto posicionado de cada pagina e decide as ancoras automaticas (nome e Diario). `papeis`: papel -> nome.
+    Sem `com_diario` (a carta da medicao, #953), a pagina de Diario de Obra so' recebe a ancora do nome, como as outras."""
     nomes = {papel: _palavras(nome) for papel, nome in papeis.items() if _palavras(nome)}
     doc = pdfium.PdfDocument(pdf)
     leitor = pypdf.PdfReader(io.BytesIO(pdf))
@@ -203,7 +206,7 @@ def ler_paginas(pdf: bytes, papeis: dict[str, str]) -> list[Pagina]:
                 pagina.close()
             linhas = _linhas(chars) if chars else []
             diario = any(normalizar(" ".join(p["texto"] for p in lin)) == normalizar(TITULO_DIARIO)
-                         and max(p["topo"] for p in lin) >= FRACAO_ALTO * pg.altura for lin in linhas)
+                         and max(p["topo"] for p in lin) >= FRACAO_ALTO * pg.altura for lin in linhas) and com_diario
             if diario:
                 pg.motivo = "diario"
                 pg.ancoras = _rodape(pg)
@@ -274,7 +277,7 @@ def processar(opcoes: dict) -> dict:
     juntado, n = leitura_pdf._juntar(opcoes["partes"])
     if n > TETO_PAGINAS:
         raise leitura_pdf.TextoInadequado(ACHADO_DEMAIS.format(n=n, teto=TETO_PAGINAS))
-    paginas = ler_paginas(juntado, opcoes["papeis"])
+    paginas = ler_paginas(juntado, opcoes["papeis"], opcoes.get("diario", True))
     aplicar_marcacoes(paginas, set(opcoes["marcar"]), set(opcoes["desmarcar"]))
     pdf = carimbar(juntado, paginas, opcoes["mostrar"]) if opcoes["gerar"] else None
     return {"pdf": pdf, "paginas": [{"pagina": pg.numero, "motivo": pg.motivo, "papeis": pg.papeis()}
@@ -282,10 +285,10 @@ def processar(opcoes: dict) -> dict:
 
 
 def com_limite(partes: list[bytes], papeis: dict[str, str], marcar=(), desmarcar=(), mostrar=False,
-               gerar=True) -> dict:
+               gerar=True, diario=True) -> dict:
     """`processar` no subprocesso com limite de tempo e a guarda de streams de `leitura_pdf` (PDF vem de fora)."""
     if sum(len(p) for p in partes) > pdfs.TETO_BYTES_PACOTE:
         raise leitura_pdf.TextoInadequado(SOMA_DEMAIS.format(mb=pdfs.TETO_BYTES_PACOTE // (1024 * 1024)))
     return leitura_pdf.com_limite(b"", "ancoras", TEMPO_LIMITE_S, {
         "partes": list(partes), "papeis": papeis, "marcar": sorted(marcar), "desmarcar": sorted(desmarcar),
-        "mostrar": mostrar, "gerar": gerar}, vagas=_VAGA)
+        "mostrar": mostrar, "gerar": gerar, "diario": diario}, vagas=_VAGA)

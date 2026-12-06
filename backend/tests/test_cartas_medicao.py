@@ -124,7 +124,8 @@ def test_contrato_sem_texto_cadastrado_avisa_e_nao_tem_carta(api):
     mid = _medicao(cl, aplicar())
     r = cl.get(f"/api/medicoes/{mid}/cartas").json()
     assert r == {"medicao_id": mid, "cadastrado": False, "aviso": "Texto da carta não cadastrado para esta obra",
-                 "reajuste": None, "cartas": []}
+                 "reajuste": None, "com_reajuste": False, "cartas": [], "arquivos": [], "pronta": None,
+                 "carta_da_versao": True, "com_envio": True}
     assert cl.get(f"/api/medicoes/{mid}/cartas?numero=404").json()["cartas"] == []
 
 
@@ -173,7 +174,7 @@ def test_destinatario_ac_e_vocativo_do_cadastro_do_contrato(api):
     (c,) = cl.get(f"/api/medicoes/{mid}/cartas").json()["cartas"]
     assert c["destinatario"] == ["Secretaria de Exemplo", "Setor de Obras"]
     assert c["ac"] == ["A/C: fiscal do contrato", "Engenheira Fiscal"] and c["vocativo"] == "Prezada Senhora,"
-    assert c["referencia"] == "Ref.: IC 082/2025, obra Obra SINFRA" and "numero_oficio" not in c
+    assert c["referencia"] == "Ref.: IC 082/2025, obra Obra SINFRA" and c["numero_oficio"] is None
 
 
 def test_numero_ja_usado_avisa_sem_travar(api):

@@ -112,6 +112,7 @@ class Carta:
     assinatura: list[str]
     emitente: dict = field(default_factory=dict)   # razao_social, cnpj, endereco, ie, contato, logo, fundo, rodape,
                                                    # logo_largura_mm
+    ancora: str | None = None      # issue #953: texto invisivel do DocuSign sobre a linha da assinatura ("#ass-diretoria#")
 
 
 CINZA = (204, 204, 204)
@@ -284,6 +285,20 @@ def _corpo(pdf: _Doc, corpo: str) -> None:
         pdf.ln(3)
 
 
+# A ancora segue a medida da pagina "Ancoras DocuSign" (`ancoras_docusign`, issue #626): Helvetica 5 pt, 4 pt antes do
+# inicio da linha e com o topo 11 pt acima do topo dela, onde o DocuSign poe a assinatura sobre a linha.
+_PT = 25.4 / 72
+
+
+def _ancora(pdf: "_Doc", texto: str) -> None:
+    from fpdf.enums import TextMode
+    topo = pdf.get_y() + 1.0 - 11 * _PT                 # o traco da linha comeca ~1 mm abaixo do topo da celula
+    pdf.set_font("Helvetica", "", 5)
+    pdf.text_mode = TextMode.INVISIBLE
+    pdf.text(max(pdf.l_margin - 4 * _PT, 0), topo + 5 * 0.718 * _PT, texto)
+    pdf.text_mode = TextMode.FILL
+
+
 def gerar(c: Carta) -> bytes:
     pdf = _Doc(c.emitente)
     pdf.add_page()
@@ -310,6 +325,8 @@ def gerar(c: Carta) -> bytes:
     if fecho:
         _corpo(pdf, fecho)
     pdf.ln(12)
+    if c.ancora:
+        _ancora(pdf, c.ancora)
     pdf.set_font(pdf.fonte, "", 11)
     pdf.cell(0, ALTURA, "_" * 38, new_x="LMARGIN", new_y="NEXT")     # linha para a assinatura do DocuSign
     for l in c.assinatura:

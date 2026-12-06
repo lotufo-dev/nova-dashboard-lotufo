@@ -135,7 +135,9 @@ def _protocolo_do_orgao(o: dict, onde: str, erros: list[str]) -> None:
         if not str(p.get("rotulo") or "").strip():
             erros.append(f"{onde}: pecas[{i}].rotulo: obrigatório")
         # no_oficio (issue #462): a peca vai dentro do PDF assinado do oficio da planilha/carta, nao cobra nem se anexa
-        for campo in ("exigida", "solto", "no_oficio"):
+        # na_planilha (issue #953): a peca e' a propria planilha impressa (a memoria de calculo da SINFRA); onde o
+        # sistema monta a carta, o PDF da planilha a leva, e ela nao se anexa nem falta
+        for campo in ("exigida", "solto", "no_oficio", "na_planilha"):
             if campo in p and not isinstance(p[campo], bool):
                 erros.append(f"{onde}: pecas[{i}].{campo}: use true ou false")
         if p.get("no_oficio") is True:
@@ -1465,6 +1467,12 @@ def _cartas(raiz: Path, ents: set[str], erros: list[str]) -> dict | None:
         return None
     if g.get("signatario") is not None and not _textos(g["signatario"]):
         erros.append("cartas.yaml: signatario: use uma lista de linhas de texto")
+    # issue #953 (parte B): o nome da diretoria como sai impresso na planilha; o PDF montado da carta da medicao poe a
+    # ancora do DocuSign em cada pagina onde ele aparece
+    diretoria = g.get("diretoria")
+    if diretoria is not None and (not isinstance(diretoria, str) or not diretoria.strip() or len(diretoria) > 200):
+        erros.append("cartas.yaml: diretoria: use o nome da diretoria como sai impresso na planilha (até 200 caracteres)")
+        diretoria = None
     emitentes = {}
     for chave, e in (g.get("emitentes") or {}).items():
         if chave not in ents:
@@ -1496,11 +1504,12 @@ def _cartas(raiz: Path, ents: set[str], erros: list[str]) -> dict | None:
             erros.append(f"cartas.yaml: familias.{fam}: cada campo é um texto ou uma lista de linhas")
             continue
         familias[fam] = textos
-    extras = {k: v for k, v in g.items() if k not in ("signatario", "emitentes", "familias")}
+    extras = {k: v for k, v in g.items() if k not in ("signatario", "emitentes", "familias", "diretoria")}
     for k, v in extras.items():                  # bloco 7: pleito_reajuste, prazo, conclusao
         if not isinstance(v, dict) or any(not (isinstance(x, str) or _textos(x)) for x in v.values()):
             erros.append(f"cartas.yaml: {k}: cada campo é um texto ou uma lista de linhas")
-    return {"signatario": list(g.get("signatario") or []), "emitentes": emitentes, "familias": familias, **extras}
+    return {"signatario": list(g.get("signatario") or []), "diretoria": diretoria.strip() if diretoria else None,
+            "emitentes": emitentes, "familias": familias, **extras}
 
 
 def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str],

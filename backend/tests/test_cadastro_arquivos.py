@@ -415,6 +415,15 @@ def test_no_oficio_da_peca_do_orgao_e_booleano(tmp_path):
     assert any(e.startswith("orgaos.yaml[0]: pecas[0].no_oficio: a planilha editável") for e in erros)
 
 
+
+def test_na_planilha_da_peca_do_orgao_e_booleano(tmp_path):
+    """Issue #953: a peca que e' a propria planilha impressa (a memoria de calculo da SINFRA)."""
+    marcada = {**ORGAO, "pecas": [{**ORGAO_PECAS["pecas"][0], "na_planilha": True}]}
+    cad = ca.preparar(_escrever(tmp_path / "a", orgaos=[marcada]))
+    assert cad["orgaos"][0]["regras"]["pecas"][0]["na_planilha"] is True
+    ruim = {**ORGAO, "pecas": [{**ORGAO_PECAS["pecas"][0], "na_planilha": "sim"}]}
+    assert "orgaos.yaml[0]: pecas[0].na_planilha: use true ou false" in _erros(_escrever(tmp_path / "b", orgaos=[ruim]))
+
 def test_pecas_no_oficio_do_contrato(tmp_path):
     cad = ca.preparar(_escrever(tmp_path / "a", orgaos=[ORGAO_PECAS],
                                 contratos=[{**CONTRATO, "pecas_no_oficio": ["cronograma"]}]))

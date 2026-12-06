@@ -7,6 +7,8 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-06 Cartas montadas (#953, parte B): na revisão (Rev01 em diante, que ainda pede a carta assinada, Q15) não há onde anexar a planilha de reajuste da versão nova; a da versão anterior não vai no e-mail e a prévia pede justificativa. Entra com a revisão de carta montada (peça 4, #954).
+- 2026-12-06 Cartas montadas (#953): "Montar de novo" traz o número da montagem anterior já completo (`CT-404-LT-2026`); se a remontagem cair no ano seguinte, a data muda e o ano do número não. A pessoa vê o número na ajuda do campo e pode editar.
 - 2026-12-04 Início no kit (`docs/adr/0031`): as janelas do protótipo dentro da Início (registrar envio externo da planilha, do espelho e da nota com Desfazer de 15 s, anexar o PDF da nota com "Corrigir", emitir certidão com o CNPJ copiado, registrar a resposta do pedido de prorrogação com Deferido e Indeferido) não foram feitas; o botão leva à página onde o ato existe. A resposta do pedido de prorrogação não tem rota no servidor.
 - 2026-12-04 Início no kit: o Protocolado do mês ainda sai de `resumo_medicoes._protocolado_ate` (o medido das medições protocoladas), não de `fechamento.protocolado_das_competencias` (o bruto das notas), como pede `.claude/rules/paineis.md`. Trocar muda o número e a referência da variação "na mesma altura", que o Fechamento não tem; mudança de dinheiro com segunda revisão.
 - 2026-12-04 Início no kit: a dica do "X de Y obras enviaram" que explica as obras sem o passo Planilha e carta (decisão 2 do dono) não foi feita; a conta usa as obras ativas da Fila e as linhas que faltam.

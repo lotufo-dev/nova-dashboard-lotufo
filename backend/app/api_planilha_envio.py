@@ -15,7 +15,8 @@ router = APIRouter()
 
 
 class PreviaIn(BaseModel):
-    numero_oficio: str = Field(min_length=1, max_length=40)
+    # #953: com as cartas montadas no passo o numero vem delas, e o campo pode ir vazio
+    numero_oficio: str = Field("", max_length=40)
 
 
 class AnexoConferido(BaseModel):
@@ -25,7 +26,8 @@ class AnexoConferido(BaseModel):
 
 
 class EnvioIn(BaseModel):
-    numero_oficio: str = Field(min_length=1, max_length=40)
+    # #953: com as cartas montadas no passo, o numero e' o da carta e vem vazio; sem elas, `_oficio` o exige
+    numero_oficio: str = Field("", max_length=40)
     para: list[str] = Field(max_length=30)
     copia: list[str] = Field(max_length=30)
     cco: list[str] = Field(default_factory=list, max_length=30)

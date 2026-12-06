@@ -1522,3 +1522,34 @@ export const listaDoPrototipo = ({ vazia = false } = {}) => resposta => {
   return { ...resposta, grupos: grupos.filter(g => g.linhas.length), concluidas,
     numeros: { abertas: abertas.length, com: Object.fromEntries(grupos.map(g => [g.com_quem, g.linhas.length])), concluidas: concluidas.length } };
 };
+
+// #953 (parte B): a medicao com a planilha registrada e ainda nao enviada, numa obra com as cartas montadas pelo
+// sistema: o bloco "Cartas" do passo Planilha e carta (a carta da medicao montada, a do reajuste por montar) e os
+// arquivos da planilha. Numeros e nomes inventados.
+export const medicaoComPlanilhaGerada = (medicoes, reg) => medicoes.map(m => (m.id === reg.medicao
+  ? { ...m, estado: "planilha_gerada", protocolos: [], congelada: 0 } : m));
+export const detalheComPlanilhaGerada = (d, reg) => (d.id !== reg.medicao ? d : {
+  ...d, estado: "planilha_gerada", planilha_enviada_em: null, planilha_envio_origem: null, planilha_siga: null,
+  planilhas: [{ id: 9301, versao: 1, periodo_inicio: "2025-04-01", periodo_fim: "2025-04-30", valor_pedido_centavos: 41234567,
+    acumulado_anterior_centavos: 0, motivo: null, criado_em: "2025-05-02 12:00:00", usuario: "Engenharia", arquivo: null, sha256: null }],
+  pacote_planilha: { carta: 180 * 1024, planilha: 1_150_000, pecas: 0, total: 180 * 1024 + 1_150_000, limite: 25 * 1024 * 1024 },
+  envio_planilha: { disponivel: true, motivo: null, envios: [], reserva: null, pecas: [], carta_montada: true,
+    pecas_do_orgao: [{ tipo: "boletim", rotulo: "Memória de cálculo da medição", exigida: true, no_oficio: true, na_planilha: true },
+      { tipo: "croqui", rotulo: "Croqui de localização", exigida: false, no_oficio: true }] },
+});
+const cartaDaProva = (papel, rotulo, extra = {}) => ({ papel, rotulo, data: new Date().toISOString().slice(0, 10),
+  destinatario: ["À Secretaria de Exemplo", "Cidade de Exemplo/MT"], ac: ["A/C: Fiscal de Exemplo", "Engenheiro Fiscal"],
+  referencia: "Contrato 001/2025 – Rodovia Obra Própria", assunto: `${rotulo} da 1ª medição`, vocativo: "Prezado Senhor,",
+  corpo: "Encaminhamos a 1ª medição do contrato em epígrafe, referente ao período de 01/04/2025 a 30/04/2025.",
+  numero_oficio: null, na_carta: null, montada: null, faltam: [], ...extra });
+export const cartasDaProva = reg => ({ medicao_id: reg.medicao, cadastrado: true, aviso: null, com_reajuste: true,
+  carta_da_versao: false, com_envio: true, pronta: null,
+  cartas: [cartaDaProva("medicao", "Carta da medição", { numero_oficio: "CT-404-LT-2025", na_carta: "CT/404/LT/2025",
+    montada: { id: 9401, origem: "montada", numero_oficio: "CT-404-LT-2025", na_carta: "CT/404/LT/2025", data: "2025-05-02",
+      paginas: 12, montada_em: "2025-05-02T13:00:00Z", assinada: false, assinada_em: null, desatualizada: false },
+    faltam: [{ rotulo: "Croqui de localização", exigido: false }] }),
+  cartaDaProva("reajuste", "Carta do reajuste", { numero_oficio: "CT-405-LT-2025", na_carta: "CT/405/LT/2025" })],
+  arquivos: [{ tipo: "planilha_pdf", rotulo: "PDF da planilha", ext: "pdf",
+    atual: { id: 9501, nome: "planilha-1a-medicao.pdf", tamanho: 2_048_000, usuario: "Engenharia", criado_em: "2025-05-02T12:00:00Z", desatualizado: false } },
+  { tipo: "reajuste_xlsx", rotulo: "Planilha de reajuste", ext: "xlsx", atual: null },
+  { tipo: "reajuste_pdf", rotulo: "PDF da planilha de reajuste", ext: "pdf", atual: null }] });

@@ -427,3 +427,18 @@ def test_linha_da_assinatura_e_nomes_ficam_na_mesma_pagina():
         paginas = [p.extract_text() or "" for p in pypdf.PdfReader(io.BytesIO(carta.gerar(_carta(corpo=corpo)))).pages]
         (com_linha,) = [p for p in paginas if "_" * 20 in p]
         assert all(x in com_linha for x in ("Atenciosamente,", "Fernando Exemplo Neto", "Diretor")), linhas
+
+
+def test_ancora_sai_invisivel_na_pagina_da_linha_da_assinatura():
+    """Issue #953: a carta da medicao montada pelo sistema leva a ancora do DocuSign logo antes da linha da
+    assinatura, na mesma pagina; sem `ancora`, nada."""
+    import pypdfium2 as pdfium
+    pdf = carta.gerar(_carta(ancora="#ass-diretoria#", corpo="Texto.\n\n" * 40 + "Atenciosamente,"))
+    doc = pdfium.PdfDocument(pdf)
+    try:
+        textos = [doc[i].get_textpage().get_text_range() for i in range(len(doc))]
+    finally:
+        doc.close()
+    (pagina,) = [t for t in textos if "#ass-diretoria#" in t]
+    assert "____" in pagina and pagina.index("#ass-diretoria#") < pagina.index("____")
+    assert "#ass-" not in _texto(carta.gerar(_carta()))

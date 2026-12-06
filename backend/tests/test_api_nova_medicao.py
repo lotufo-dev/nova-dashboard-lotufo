@@ -224,7 +224,8 @@ def test_sugestao_traz_os_documentos_so_na_obra_com_o_passo_da_planilha_e_o_do_o
     _regra_ativa(cid)
     docs = cl.get(f"/api/contratos/{cid}/planilhas/sugestao?tipo=execucao").json()["documentos"]
     assert [d["tipo"] for d in docs] == ["boletim", "fotos"]
-    assert docs[0] == {"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "no_oficio": False}
+    assert docs[0] == {"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "no_oficio": False,
+                       "na_planilha": False}
     # o que vai no oficio, primeiro no cadastro, vai para o fim (decisao do dono de 05/12/2026)
     from app import cadastro_aplicar, db
     from tests.test_api_planilha_envio import _cadastro
@@ -329,19 +330,23 @@ def test_recusa_do_envio_desfaz_os_documentos_junto(api):
     assert _todas("SELECT COUNT(*) AS n FROM medicao_planilha_pecas") == [{"n": 0}]
 
 
-def _sem_carta(cl, cid):
+def _sem_carta(cl, cid, numero=1, **extra):
     arquivos = _arquivos_planilha("sem carta")
     return cl.post(f"/api/contratos/{cid}/planilhas", files={"planilha": arquivos["planilha"]},
-                   data={"numero": 1, "competencia": "2026-07", "periodo_inicio": "2026-07-01",
-                         "periodo_fim": "2026-07-31", "valor": "12.345,67"})
+                   data={"numero": numero, "competencia": "2026-07", "periodo_inicio": "2026-07-01",
+                         "periodo_fim": "2026-07-31", "valor": "12.345,67", **extra})
 
 
 def test_registro_sem_carta_so_onde_a_planilha_nao_vai_ao_orgao(api):
     """#953 (Q8): na MT-PAR a carta e' a da nota e so' existe depois: a planilha se registra sem ela. Na obra com o
-    passo "Planilha e carta" a carta continua obrigatoria, e a recusa nao cria a medicao."""
+    passo "Planilha e carta", a planilha ja' enviada por fora traz a carta; a recusa nao cria a medicao. A que vai
+    pelo sistema se registra sem ela (parte B): a carta e' montada e assinada no passo."""
     cl, sinfra, mtpar = api
-    r = _sem_carta(cl, sinfra)
+    r = _sem_carta(cl, sinfra, enviada="sim", enviado_em="2026-08-03", meio="E-mail")
     assert r.status_code == 422 and "carta de ofício assinada" in r.json()["detail"] and _medicoes(sinfra) == 0
+    r = _sem_carta(cl, sinfra)
+    assert r.status_code == 201, r.text
+    assert _linha("SELECT arquivo FROM medicao_planilhas WHERE medicao_id=?", r.json()["medicao_id"])["arquivo"] is None
     r = _sem_carta(cl, mtpar)
     assert r.status_code == 201, r.text
     v = _linha("SELECT arquivo, sha256, arquivo_planilha FROM medicao_planilhas WHERE medicao_id=?", r.json()["medicao_id"])
