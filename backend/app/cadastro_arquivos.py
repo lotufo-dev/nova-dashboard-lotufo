@@ -135,7 +135,9 @@ def _protocolo_do_orgao(o: dict, onde: str, erros: list[str]) -> None:
         if not str(p.get("rotulo") or "").strip():
             erros.append(f"{onde}: pecas[{i}].rotulo: obrigatório")
         # no_oficio (issue #462): a peca vai dentro do PDF assinado do oficio da planilha/carta, nao cobra nem se anexa
-        for campo in ("exigida", "solto", "no_oficio"):
+        # na_planilha (issue #953): a peca e' a propria planilha impressa (a memoria de calculo da SINFRA); onde o
+        # sistema monta a carta, o PDF da planilha a leva, e ela nao se anexa nem falta
+        for campo in ("exigida", "solto", "no_oficio", "na_planilha"):
             if campo in p and not isinstance(p[campo], bool):
                 erros.append(f"{onde}: pecas[{i}].{campo}: use true ou false")
         if p.get("no_oficio") is True:

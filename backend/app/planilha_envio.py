@@ -24,6 +24,9 @@ from app.protocolo import AnexosMudaram     # a mesma recusa (com `codigo`) do e
 # issue #462: a mesma regra cobra (ou nao) a peca na etapa `medicao` do protocolo
 from app.protocolo import PECA_NO_OFICIO, tipos_no_oficio
 
+PECA_NA_PLANILHA = "Este documento é a planilha impressa: vai no PDF da planilha"
+CAMPOS_DA_PECA = ("tipo", "rotulo", "exigida", "no_oficio", "na_planilha")
+
 TABELA = "medicao_planilha_envios"
 TIPO_ENVIO = "planilha"
 ESTADOS_ENVIO = ("planilha_gerada", "planilha_enviada")
@@ -160,7 +163,7 @@ def situacao(conn, medicao_id: int) -> dict:
         pedidas = []
     return {"disponivel": motivo is None, "motivo": motivo, "envios": envios(conn, medicao_id),
             "reserva": _reserva(conn, medicao_id), "pecas": pecas(conn, medicao_id),
-            "pecas_do_orgao": [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in _ordem(pedidas)],
+            "pecas_do_orgao": [{k: x[k] for k in CAMPOS_DA_PECA} for x in _ordem(pedidas)],
             # #953: onde o sistema monta a carta, o que vai no oficio se anexa em PDF e entra no PDF montado
             "carta_montada": _tem_carta_montada(conn, m)}
 
@@ -175,7 +178,9 @@ def _tem_carta_montada(conn, m: dict) -> bool:
 def _config_pecas(regras: dict, natureza: str, no_oficio: set[str] = frozenset()) -> list[dict]:
     """As pecas do orgao para esta natureza, sem a `planilha` (a planilha editavel ja' e' a da versao). `no_oficio`
     (issue #462): a peca vai dentro do PDF assinado do oficio, nao cobra nem se anexa."""
-    out = [{"exigida": False, **x, "no_oficio": x["tipo"] in no_oficio} for x in (regras.get("pecas") or [])]
+    # na_planilha (#953): a peca e' a propria planilha impressa; onde o sistema monta a carta, o PDF da planilha a leva
+    out = [{"exigida": False, **x, "no_oficio": x["tipo"] in no_oficio, "na_planilha": x.get("na_planilha") is True}
+           for x in (regras.get("pecas") or [])]
     return [x for x in out if x["tipo"] != "planilha" and (not x.get("naturezas") or natureza in x["naturezas"])]
 
 
@@ -203,7 +208,7 @@ def documentos_da_abertura(conn, contrato_id: int, natureza: str) -> list[dict]:
     if familia in FAMILIAS_SEM_ENVIO:
         return []
     pedidas = _config_pecas(regras, natureza, tipos_no_oficio(familia, regras, c))
-    return [{k: x[k] for k in ("tipo", "rotulo", "exigida", "no_oficio")} for x in _ordem(pedidas)]
+    return [{k: x[k] for k in CAMPOS_DA_PECA} for x in _ordem(pedidas)]
 
 
 def _contrato(conn, contrato_id: int) -> dict:
@@ -216,9 +221,17 @@ def carta_montada(c: dict) -> bool:
     return cartas_medicao.do_contrato(c) is not None
 
 
-def _no_oficio_recusado(c: dict, ext: str) -> str | None:
+def anexavel_no_oficio(c: dict, peca: dict) -> bool:
+    """A peca "vai no oficio" que a pessoa anexa: so' onde o sistema monta a carta, e nao a que e' a propria planilha
+    impressa (#953, decisao do dono de 06/12/2026: a memoria de calculo da SINFRA sai no PDF da planilha)."""
+    return carta_montada(c) and not peca["na_planilha"]
+
+
+def _no_oficio_recusado(c: dict, peca: dict, ext: str) -> str | None:
     if not carta_montada(c):
         return PECA_NO_OFICIO
+    if peca["na_planilha"]:
+        return PECA_NA_PLANILHA
     return None if ext == "pdf" else "O documento que vai na carta de ofício é um PDF"
 
 
@@ -241,8 +254,8 @@ def conferir_documentos_da_abertura(conn, contrato_id: int, natureza: str, tipos
             anexaveis = [x["rotulo"] for x in pedidos if not x["no_oficio"]]
             raise ValueError("O órgão não pede este documento nesta medição" +
                              (f": use {', '.join(anexaveis)}" if anexaveis else ""))
-        if por_tipo[t]["no_oficio"] and not carta_montada(_contrato(conn, contrato_id)):
-            raise ValueError(PECA_NO_OFICIO)
+        if por_tipo[t]["no_oficio"] and not anexavel_no_oficio(c := _contrato(conn, contrato_id), por_tipo[t]):
+            raise ValueError(_no_oficio_recusado(c, por_tipo[t], "pdf"))
     return pedidos
 
 
@@ -254,9 +267,10 @@ def gravar_documentos_da_abertura(conn, usuario_id: int, medicao_id: int, contra
     pedidos = conferir_documentos_da_abertura(conn, contrato_id, natureza, [d["tipo"] for d in documentos])
     if not pedidos:
         return
-    no_oficio = {x["tipo"] for x in pedidos if x["no_oficio"]}
+    c = _contrato(conn, contrato_id)
+    no_oficio = {x["tipo"]: x for x in pedidos if x["no_oficio"]}
     for d in documentos:
-        if d["tipo"] in no_oficio and (motivo := _no_oficio_recusado(_contrato(conn, contrato_id), d["ext"])):
+        if d["tipo"] in no_oficio and (motivo := _no_oficio_recusado(c, no_oficio[d["tipo"]], d["ext"])):
             raise ValueError(motivo)
         peca_id = conn.execute(
             "INSERT INTO medicao_planilha_pecas (medicao_id, tipo, nome, arquivo, sha256, tamanho, ext, usuario_id) "
@@ -269,7 +283,7 @@ def gravar_documentos_da_abertura(conn, usuario_id: int, medicao_id: int, contra
                         {"anexados": sorted(anexados),
                          "faltando": [{"tipo": x["tipo"], "rotulo": x["rotulo"], "exigida": bool(x["exigida"])}
                                       for x in pedidos if x["tipo"] not in anexados
-                                      and (not x["no_oficio"] or carta_montada(_contrato(conn, contrato_id)))]})
+                                      and (not x["no_oficio"] or anexavel_no_oficio(c, x))]})
 
 
 def pecas(conn, medicao_id: int) -> list[dict]:
@@ -309,12 +323,12 @@ def adicionar_peca(conn, usuario_id: int, medicao_id: int, tipo: str, nome: str,
     m = _medicao(conn, medicao_id)
     c, familia, regras = _editavel(conn, m)
     no_oficio = tipos_no_oficio(familia, regras, c)
-    pedidas = {x["tipo"]: x["rotulo"] for x in _config_pecas(regras, m["tipo"], no_oficio)}
+    pedidas = {x["tipo"]: x for x in _config_pecas(regras, m["tipo"], no_oficio)}
     if tipo not in pedidas:
-        anexaveis = [r for t, r in pedidas.items() if t not in no_oficio]
+        anexaveis = [x["rotulo"] for t, x in pedidas.items() if t not in no_oficio]
         raise ValueError("O órgão não pede esta peça nesta medição" +
                          (f": use {', '.join(anexaveis)}" if anexaveis else ""))
-    if tipo in no_oficio and (motivo := _no_oficio_recusado(c, ext)):
+    if tipo in no_oficio and (motivo := _no_oficio_recusado(c, pedidas[tipo], ext)):
         raise ValueError(motivo)
     rel, sha = arquivos.gravar_bytes("planilhas", dados, ext)
     with db.mutacao(conn):

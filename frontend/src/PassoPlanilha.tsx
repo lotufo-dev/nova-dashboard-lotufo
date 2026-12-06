@@ -603,8 +603,10 @@ function DocumentosDoOrgao({ d, editavel, aoMudar }: { d: DetalhePlanilha; edita
   const itens = s.pecas_do_orgao.map(p => {
     const arquivos = pecas.filter(x => x.tipo === p.tipo);
     // a peca que vai no oficio assinado nao se anexa (o servidor recusa); a anexada antes da marca nao vai no e-mail,
-    // mas ainda se remove
-    const situacao = p.no_oficio ? "no_oficio" : arquivos.length > 0 ? "anexada" : p.exigida ? "falta" : "opcional";
+    // mas ainda se remove. #953 (Q10): onde o sistema monta a carta, ela se anexa em PDF e entra no PDF montado; a que
+    // e' a propria planilha impressa (`na_planilha`) vem no PDF da planilha
+    const fixa = p.no_oficio && (!s.carta_montada || p.na_planilha);
+    const situacao = fixa ? "no_oficio" : arquivos.length > 0 ? "anexada" : p.exigida ? "falta" : "opcional";
     return { ...p, arquivos, situacao };
   });
   if (itens.length === 0 || (!editavel && !itens.some(i => i.arquivos.length > 0 || i.situacao === "no_oficio"))) return null;
@@ -632,7 +634,7 @@ function DocumentosDoOrgao({ d, editavel, aoMudar }: { d: DetalhePlanilha; edita
       <Lista>
         {itens.map(i => {
           let icone: NomeIconeKit = "feito", apoio: ReactNode, acao: ReactNode = null;
-          if (i.situacao === "no_oficio") apoio = "incluída no ofício";
+          if (i.situacao === "no_oficio") apoio = i.na_planilha && s.carta_montada ? "incluída no PDF da planilha" : "incluída no ofício";
           else if (i.situacao === "anexada") {
             apoio = i.arquivos.map(a => `${a.nome} · ${fmtTamanho(a.tamanho)}${a.criado_em ? ` · anexado em ${fmtData(a.criado_em)}` : ""}`).join("; ");
           } else if (i.situacao === "falta") { icone = "erro"; apoio = <Selo tom="alerta" pequeno>faltando</Selo>; acao = botaoAnexar(i.tipo, i.rotulo); }

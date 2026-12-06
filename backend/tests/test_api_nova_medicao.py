@@ -224,7 +224,8 @@ def test_sugestao_traz_os_documentos_so_na_obra_com_o_passo_da_planilha_e_o_do_o
     _regra_ativa(cid)
     docs = cl.get(f"/api/contratos/{cid}/planilhas/sugestao?tipo=execucao").json()["documentos"]
     assert [d["tipo"] for d in docs] == ["boletim", "fotos"]
-    assert docs[0] == {"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "no_oficio": False}
+    assert docs[0] == {"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "no_oficio": False,
+                       "na_planilha": False}
     # o que vai no oficio, primeiro no cadastro, vai para o fim (decisao do dono de 05/12/2026)
     from app import cadastro_aplicar, db
     from tests.test_api_planilha_envio import _cadastro

@@ -34,7 +34,9 @@ type Cabecalho = {
 type Anterior = { medicao_id: number; numero: number; competencia: string; periodo_inicio: string | null; periodo_fim: string | null; pedido_centavos: number | null };
 /** Um documento complementar do cadastro do orgao (`planilha_envio.documentos_da_abertura`), na ordem: o que vai no
  *  oficio por ultimo. */
-type DocumentoDoCadastro = { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean };
+type DocumentoDoCadastro = { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean;
+  /** #953: a peca e' a propria planilha impressa (o PDF da planilha a leva): nao se anexa nem falta */
+  na_planilha?: boolean };
 type Sugestao = {
   tipo: TipoPlanilha; numero: number; numero_orgao: number | null; competencia: string; periodo_inicio: string; periodo_fim: string;
   anterior: Anterior | null; acumulado_anterior_centavos: number; saldo_centavos: number | null; documentos?: DocumentoDoCadastro[];
@@ -497,7 +499,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   // os documentos complementares do cadastro: so' nas portas com o passo Planilha e carta; o que vai no oficio se
   // anexa onde o sistema monta a carta (Q10)
   const complementares = porta !== "registrar" ? sug?.documentos ?? [] : [];
-  const anexaveis = complementares.filter(d => !d.no_oficio || montada);
+  const naCarta = (d: DocumentoDoCadastro) => d.no_oficio && montada && !d.na_planilha;
+  const anexaveis = complementares.filter(d => !d.no_oficio || naCarta(d));
   const anexados = anexaveis.filter(d => s.docs[d.tipo]);
 
   // #952: a planilha anexada preenche o valor e o reajuste que a pessoa nao digitou (o digitado sempre vale)
@@ -746,11 +749,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       : comCarta ? { titulo: "Arquivos", apoio: "Os dois são obrigatórios", linhas: [CARTA, PLANILHA] }
         : { titulo: "Arquivos", apoio: "A planilha é obrigatória", linhas: [PLANILHA, ...(montada ? [PLANILHA_PDF] : []),
           ...(linhaReajuste ? [REAJUSTE_XLSX] : []), ...(linhaReajustePdf ? [REAJUSTE_PDF] : [])] },
-    ...(complementares.length ? [{ titulo: "Documentos complementares", linhas: complementares.map(d => {
-      const naCarta = d.no_oficio && montada;
-      return { chave: d.tipo, id: `nm-doc-${d.tipo}`, rotulo: d.rotulo, exts: naCarta ? ["pdf"] : EXTS_COMPLEMENTAR, exigida: d.exigida, noOficio: d.no_oficio,
-        anexavel: naCarta };
-    }) }] : []),
+    ...(complementares.length ? [{ titulo: "Documentos complementares", linhas: complementares.map(d => ({
+      chave: d.tipo, id: `nm-doc-${d.tipo}`, rotulo: d.rotulo, exts: naCarta(d) ? ["pdf"] : EXTS_COMPLEMENTAR, exigida: d.exigida, noOficio: d.no_oficio,
+      anexavel: naCarta(d) })) }] : []),
   ];
   const anexos: Record<string, File | null> = { ...s.docs, oficio: s.oficio, planilha: s.planilha, planilha_pdf: s.planilhaPdf, reajuste_xlsx: s.reajusteXlsx,
     reajuste_pdf: s.reajustePdf };

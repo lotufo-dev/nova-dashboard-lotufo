@@ -876,6 +876,18 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect(fd.getAll("documentos_tipos")).toEqual(["memoria"]);
   });
 
+  it("a peça que é a própria planilha impressa (na_planilha) fica sem campo e não falta, mesmo com a carta montada", async () => {
+    const docs = [DOCS[0], { ...DOCS[1], na_planilha: true }, { tipo: "croqui", rotulo: "Croqui de localização", exigida: false, no_oficio: true }];
+    responder({ sug: { ...SUG, documentos: docs, carta_montada: true } });
+    await abrir();
+    await formularioPronto();
+    expect(screen.queryByRole("button", { name: "Anexar: Memória de cálculo" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Anexar: Croqui de localização" })).toBeTruthy();
+    preencher();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect([...screen.getByRole("dialog").querySelectorAll(".nm-confirma__falta li")].map(texto)).toEqual(["Registro fotográficoExigida", "Croqui de localização"]);
+  });
+
   it("o que vai no ofício que falta aparece na janela", async () => {
     responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true } });
     await abrir();

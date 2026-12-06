@@ -316,6 +316,26 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.queryByRole("table", { name: "Cartas da medição" })).toBeNull();
   });
 
+  it("#953 (Q10): com a carta montada, o que vai no ofício se anexa no passo; a peça que é a planilha impressa, não", async () => {
+    const pecas_do_orgao = [
+      { tipo: "boletim", rotulo: "Memória de cálculo", exigida: true, no_oficio: true, na_planilha: true },
+      { tipo: "croqui", rotulo: "Croqui de localização", exigida: true, no_oficio: true },
+      { tipo: "fotos", rotulo: "Registro fotográfico", exigida: false, no_oficio: false }];
+    servidor(() => detalhe({}, { pecas_do_orgao, carta_montada: true }));
+    passo();
+    const bloco = (await screen.findByText("Documentos que o órgão exige")).closest(".k-pilha--3") as HTMLElement;
+    expect(within(bloco).getByText("incluída no PDF da planilha")).toBeTruthy();
+    expect(within(bloco).queryByRole("button", { name: "Anexar Memória de cálculo" })).toBeNull();
+    expect(within(bloco).getByRole("button", { name: "Anexar Croqui de localização" })).toBeTruthy();
+    expect(within(bloco).getByText("1 de 2")).toBeTruthy();
+    cleanup();
+    servidor(() => detalhe({}, { pecas_do_orgao }));           // sem a carta montada: as duas vao na carta assinada
+    passo();
+    const antes = (await screen.findByText("Documentos que o órgão exige")).closest(".k-pilha--3") as HTMLElement;
+    expect(within(antes).getAllByText("incluída no ofício")).toHaveLength(2);
+    expect(within(antes).queryByRole("button", { name: "Anexar Croqui de localização" })).toBeNull();
+  });
+
   it("diretoria: aguardando a engenharia, os pares e o conteúdo, sem formulário nem botão", async () => {
     servidor(() => detalhe());
     passo({ podeEditar: false });

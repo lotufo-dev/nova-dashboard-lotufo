@@ -478,7 +478,7 @@ def _partes(conn, m: dict, c: dict, papel: str) -> tuple[list[dict], list[dict]]
             "SELECT tipo, arquivo, sha256 FROM medicao_planilha_pecas WHERE medicao_id=? AND removida_em IS NULL "
             "AND ext='pdf' ORDER BY id", (m["id"],))]
         for x in planilha_envio._config_pecas(regras, m["tipo"], no_oficio):
-            if not x["no_oficio"]:
+            if not x["no_oficio"] or x["na_planilha"]:      # na_planilha: o PDF da planilha ja' a traz
                 continue
             docs = [p for p in pecas if p["tipo"] == x["tipo"]]
             partes += [{"rotulo": x["rotulo"], "arquivo": p["arquivo"], "sha256": p["sha256"]} for p in docs]

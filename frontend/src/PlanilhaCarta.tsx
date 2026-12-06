@@ -320,7 +320,9 @@ type SituacaoEnvio = {
   disponivel: boolean; motivo: string | null;
   envios: EnvioPlanilha[];
   reserva: { id: number; envio_reservado_em: string | null; reservado_por: string | null } | null;
-  pecas: Peca[]; pecas_do_orgao: { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean }[];
+  pecas: Peca[]; pecas_do_orgao: { tipo: string; rotulo: string; exigida: boolean; no_oficio: boolean; na_planilha?: boolean }[];
+  /** #953: o sistema monta a carta; o que vai no oficio (fora o que e' a propria planilha impressa) se anexa em PDF */
+  carta_montada?: boolean;
 };
 export type DetalhePlanilha = {
   id: number; contrato_id: number; numero: number; tipo: string; competencia: string; estado: string; planilha_enviada_em: string | null;

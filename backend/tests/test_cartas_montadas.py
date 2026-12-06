@@ -8,6 +8,7 @@ import pytest
 from app import cadastro_aplicar, db, planilha_envio
 from tests.conftest import _pdf_com_texto
 from tests.test_api_medicoes import XLSX
+from tests.test_api_nova_medicao import _auditoria
 from tests.test_api_planilha_envio import PECAS, _cadastro
 from tests.test_cartas_medicao import _carta
 from tests.test_protocolo import CARTAS
@@ -353,6 +354,33 @@ def test_sem_texto_cadastrado_o_documento_vai_no_oficio_continua_fora(api):
     r = _abrir(cl, cid, arquivos={"oficio": _pdf("oficio"), "documentos": _pdf("memoria", "memoria.pdf")},
                documentos_tipos="boletim")
     assert r.status_code == 422 and r.json()["detail"] == "Esta peça vai na carta de ofício assinada"
+
+
+def test_documento_que_e_a_planilha_impressa_nao_se_anexa_nem_falta(api):
+    """Decisao do dono de 06/12/2026: a memoria de calculo da SINFRA e' a propria planilha impressa (`na_planilha`).
+    Onde o sistema monta a carta, o PDF da planilha a leva: nao se anexa (nem na abertura nem no passo), nao falta na
+    carta, nao entra no historico do que faltou e nao vira pendencia do e-mail."""
+    cl, aplicar = api
+    cid = aplicar([{**PECAS[0], "no_oficio": True, "na_planilha": True}, *PECAS[1:]], carta_medicao=_carta())
+    _regra_ativa(cid)
+    r = _abrir(cl, cid, arquivos={"planilha_pdf": _pdf(DIRETORIA), "documentos": _pdf("memoria", "memoria.pdf")},
+               documentos_tipos="boletim")
+    assert r.status_code == 422 and r.json()["detail"] == planilha_envio.PECA_NA_PLANILHA
+    sug = cl.get(f"/api/contratos/{cid}/planilhas/sugestao").json()
+    assert next(d for d in sug["documentos"] if d["tipo"] == "boletim")["na_planilha"] is True
+    mid = _medicao(cl, cid)
+    assert _estado(cl, mid)["cartas"][0]["faltam"] == []
+    (faltou,) = _auditoria(mid, "medicao.documentos_abertura")
+    assert "boletim" not in [x["tipo"] for x in faltou["faltando"]]
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "boletim"},
+                files={"arquivo": _pdf("memoria de calculo", "memoria.pdf")})
+    assert r.status_code == 422 and r.json()["detail"] == planilha_envio.PECA_NA_PLANILHA
+    s = cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]
+    assert s["carta_montada"] is True
+    assert next(p for p in s["pecas_do_orgao"] if p["tipo"] == "boletim")["na_planilha"] is True
+    _montar(cl, mid)
+    pv = _previa(cl, mid).json()
+    assert not any("Memória" in p["mensagem"] for p in pv["pendencias"])
 
 
 # --- obra sem texto cadastrado (Q14) ---------------------------------------------------------------------------
