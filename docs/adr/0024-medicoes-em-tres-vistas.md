@@ -34,9 +34,17 @@ Decidimos quatro coisas.
 
 ## Consequências
 
-- **A Nova medição sai da página da medição e vai para o kit** (`MedicaoNova.tsx`): o formulário da planilha e carta
-  pergunta "Já enviada ao órgão?" e, com "Sim", grava o envio feito por fora junto, na mesma gravação
-  (`medicao_planilhas.registrar_com_envio`). A obra sem a planilha e carta lança a medição prevista na mesma página.
+- **A Nova medição sai da página da medição e vai para o kit** (`MedicaoNova.tsx`). A obra sem a planilha e carta lança a
+  medição prevista na mesma página.
+- **Revisão de 05/12/2026 (#952): a escolha da porta no lugar do "Já enviada ao órgão?".** Na obra com regra de espelho,
+  a Nova medição abre perguntando por onde a medição começa, e a porta vai no endereço (`?porta=`): "Protocolar
+  medição", "Registrar envio externo" (o envio feito por fora grava junto, na mesma gravação,
+  `medicao_planilhas.registrar_com_envio`) e o escape "Emitir espelho direto" (a medição nova pelo espelho, sem
+  planilha nem carta, com motivo opcional no histórico). Sem o passo Planilha e carta (MT-PAR, SES, prefeituras), as
+  portas são "Registrar planilha e carta" e o espelho direto. Nas portas Protocolar e Envio externo, os documentos
+  complementares do cadastro do órgão sobem na mesma gravação (tudo ou nada; o histórico grava o que faltou, sem
+  travar), arrastados do computador para a linha do documento ou escolhidos em "Anexar". O Registrar abre uma janela
+  de confirmação com o que vai e o que falta, sem pedir motivo. O "Já enviada ao órgão?" saiu: a resposta era a porta.
 - **A contagem da Fila só aparece na aba Fila**: as outras vistas não leem a fila.
 - **O critério de 10 e 20 dias** vale para a Fila, o Mês e os 12 meses; a aba Medições da página do contratante segue
   com o dela até ser redesenhada (`docs/backlog.md`).

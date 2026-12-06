@@ -464,10 +464,15 @@ export const TELAS = [
     simular: [{ caminho: MEDICOES_DA_OBRA, ajustar: medicaoComExcluidosNoRm }], passos: passo("Pagamento") },
   { rota: "medicao", id: "medicao-erro", caminho: MEDICAO, perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/medicoes$/) },
-  // a Nova medicao no kit (#925): o formulario, e o "Sim, enviada fora do sistema" aberto, com data, meio e protocolo
-  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".nm-grade" },
-  { rota: "nova-medicao", id: "nova-medicao-envio", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, antes: "#nm-envio-sim",
-    espera: "#nm-edata", passos: [{ clicar: "label:has(#nm-envio-sim)" }] },
+  // a Nova medicao no kit (#925): a escolha da porta (#952), o formulario de cada porta (o envio externo com data, meio e
+  // protocolo; o espelho direto) e a janela de confirmacao do Registrar, com os dois arquivos anexados
+  { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".nm-portas" },
+  { rota: "nova-medicao", id: "nova-medicao-protocolar", caminho: "/obras/:obra/medicoes/nova?porta=protocolar", perfis: OPERA, espera: ".nm-docs" },
+  { rota: "nova-medicao", id: "nova-medicao-envio", caminho: "/obras/:obra/medicoes/nova?porta=externo", perfis: OPERA, espera: "#nm-edata" },
+  { rota: "nova-medicao", id: "nova-medicao-espelho", caminho: "/obras/:obra/medicoes/nova?porta=espelho", perfis: OPERA, espera: "#nm-e-numero" },
+  { rota: "nova-medicao", id: "nova-medicao-confirmar", caminho: "/obras/:obra/medicoes/nova?porta=protocolar", perfis: SO_ADMIN, antes: ".nm-docs",
+    espera: "dialog[open].k-janela", passos: [{ preencher: ["#nm-valor", "1.000,00"] }, { arquivo: ["#nm-oficio", "oficio.pdf"] },
+      { arquivo: ["#nm-planilha", "planilha.pdf"] }, { clicar: 'button:has-text("Registrar e abrir a medição")' }] },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"
   { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: ENVIO_MED,

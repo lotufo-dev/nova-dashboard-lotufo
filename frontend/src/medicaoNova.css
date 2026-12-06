@@ -1,6 +1,6 @@
 /* Nova medição no kit (#925, prototipos/nova-medicao/final-kit/nova.css): só o que o kit não tem, com o prefixo nm-. */
 
-/* Coluna única abaixo de 1280 px na ordem aprovada: Planilha e carta, Saldo, Contrato, Já enviada ao órgão?, botões. As
+/* Coluna única abaixo de 1280 px na ordem aprovada: o formulário da porta, Saldo, Contrato, botões. As
    duas colunas do .k-grade--principal viram "contents" e cada cartão recebe a ordem; a partir de 1280 px vale o 8 + 4 do kit. */
 .nm-grade { display: flex; flex-direction: column; gap: var(--k-espaco-4); }
 .nm-grade > .nm-col, .nm-grade > .nm-lado { display: contents; }
@@ -8,7 +8,6 @@
 .nm-o-planilha { order: 1; }
 .nm-o-saldo { order: 2; }
 .nm-o-contrato { order: 3; }
-.nm-o-envio { order: 4; }
 .nm-o-rodape { order: 5; }
 @media (min-width: 768px) { .nm-grade { gap: var(--k-espaco-6); } }
 @media (min-width: 1280px) {
@@ -24,3 +23,51 @@
 
 /* A linha do efeito antes da fileira do fim: o ícone acompanha a primeira linha do texto. */
 .nm-efeito__icone { margin-top: -2px; color: var(--ta-cinza-500); }
+
+/* A escolha da porta (#952): um cartão-botão por porta; a do espelho direto, de escape, com o ícone âmbar. */
+.nm-portas { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--k-espaco-4); }
+.nm-porta { display: flex; flex-direction: column; align-items: flex-start; gap: var(--k-espaco-2); min-height: 150px; padding: var(--k-espaco-5);
+  border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco); color: var(--ta-cinza-700);
+  font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; text-align: left; cursor: pointer; }
+.nm-porta:hover { border-color: var(--ta-marca); }
+.nm-porta:focus-visible { border-color: var(--ta-marca); outline: none; box-shadow: var(--k-anel-foco); }
+.nm-porta__icone { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--ta-raio-10); background: var(--ta-marca-50); color: var(--ta-marca); }
+.nm-porta--escape .nm-porta__icone { background: var(--ta-ambar-50); color: var(--ta-ambar-700); }
+.nm-porta__titulo { color: var(--ta-cinza-800); font-size: var(--ta-texto-16); line-height: 24px; font-weight: 600; }
+
+/* Os documentos (#952, components.md): linha de 60 px com ou sem arquivo; o nome, "Remover" e "Trocar" na mesma linha. */
+.nm-docs__tabela { width: 100%; border-collapse: collapse; table-layout: auto; }
+.nm-doc > th, .nm-doc > td { height: 60px; padding: 0 var(--k-espaco-3); border-bottom: 1px solid var(--ta-cinza-100); vertical-align: middle; }
+.nm-doc:last-child > th, .nm-doc:last-child > td { border-bottom: 0; }
+.nm-doc__rotulo { width: 1%; white-space: nowrap; color: var(--ta-cinza-800); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; text-align: left; }
+.nm-doc__rotulo .k-selo { margin-left: var(--k-espaco-2); }
+.nm-doc__acoes { max-width: 0; }
+.nm-doc__arquivo { display: flex; align-items: center; justify-content: flex-end; gap: var(--k-espaco-3); min-width: 0; }
+.nm-doc__arquivo > .k-botao { flex: none; }
+.nm-doc__nome, .nm-doc__erro { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ta-texto-14); line-height: 20px; }
+.nm-doc__nome { color: var(--ta-cinza-700); }
+.nm-doc__erro { color: var(--ta-vermelho-700); }
+.nm-doc__erro .k-icone { margin-right: var(--k-espaco-1); vertical-align: -2px; }
+.nm-doc__remover, .nm-doc__remover:hover:not(:disabled) { border-color: var(--ta-vermelho-200); color: var(--ta-vermelho-700); }
+.nm-doc__remover:hover:not(:disabled) { background: var(--ta-vermelho-50); }
+/* o arquivo sobre a linha: borda de 2 px e fundo azul do kit, por dentro (a altura não muda) */
+.nm-doc[data-estado~="sobre"] > th, .nm-doc[data-estado~="sobre"] > td { background: var(--ta-marca-50); }
+.nm-doc[data-estado~="sobre"] { outline: 2px solid var(--ta-marca); outline-offset: -2px; }
+@media (max-width: 600px) { .nm-doc__rotulo { white-space: normal; } }
+
+/* A pílula do arrasto, embaixo e no centro, com a nuvem metade sobre a borda de cima (o efeito do Google Drive). */
+.nm-solta { position: fixed; left: 50%; bottom: var(--k-espaco-6); z-index: var(--k-camada-gaveta); display: flex; flex-direction: column; align-items: center;
+  transform: translateX(-50%); pointer-events: none; animation: nm-solta-entra var(--k-duracao-curta) ease-out; }
+.nm-solta__nuvem { position: relative; width: 56px; height: 40px; margin-bottom: -14px; color: var(--ta-marca); fill: var(--ta-marca-50);
+  animation: nm-solta-balanca var(--k-duracao-balanco) ease-in-out infinite alternate; }
+.nm-solta__pilula { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 280px; max-width: calc(100vw - 32px); padding: var(--k-espaco-3) 28px;
+  border-radius: var(--ta-raio-pilula); background: var(--ta-marca); color: var(--ta-branco); box-shadow: var(--ta-sombra-lg);
+  font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; text-align: center; }
+.nm-solta__alvo { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+@keyframes nm-solta-entra { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translateX(-50%); } }
+@keyframes nm-solta-balanca { from { transform: translateY(0); } to { transform: translateY(-6px); } }
+
+/* A janela de confirmação: o que vai e o que falta. */
+.nm-confirma__nome { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ta-cinza-500); }
+.nm-confirma__falta { display: grid; gap: var(--k-espaco-2); margin: 0; padding: 0; list-style: none; }
+.nm-confirma__falta .k-selo { margin-left: var(--k-espaco-2); }

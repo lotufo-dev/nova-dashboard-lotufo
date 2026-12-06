@@ -178,3 +178,138 @@ def test_avisos_da_tela(api):
     # o nº que ja' existe volta com o estado, para a tela avisar antes da recusa
     d = cl.get(url, params={"numero": 1, "competencia": "2026-07", "periodo_inicio": "2026-07-01"}).json()
     assert d["numero_existente"]["estado"] == "planilha_gerada" and d["numero_existente"]["rotulo"]
+
+
+# --- #952: documentos complementares na abertura ---------------------------------------------------------------
+
+def _regra_ativa(cid):
+    from app import db
+    c = db.get_conn()
+    c.execute("INSERT INTO espelho_regras (contrato_id, situacao, regra, modelos, sha256) VALUES (?,'ativa','{}','{}','x')",
+              (cid,))
+    c.commit(); c.close()
+
+
+def _doc(nome, conteudo=b"%PDF-1.4 documento"):
+    return ("documentos", (nome, conteudo, "application/pdf"))
+
+
+def _nova_com_documentos(cl, cid, documentos, tipos, numero=1, **extra):
+    arquivos = list(_arquivos_planilha(f"oficio {numero}").items()) + documentos
+    return cl.post(f"/api/contratos/{cid}/planilhas", files=arquivos,
+                   data={"numero": numero, "competencia": "2026-07", "periodo_inicio": "2026-07-01",
+                         "periodo_fim": "2026-07-31", "valor": "12.345,67", "documentos_tipos": tipos, **extra})
+
+
+def _auditoria(mid, acao):
+    import json
+    return [json.loads(r["depois"]) for r in _todas(
+        "SELECT depois FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND acao=? ORDER BY id", str(mid), acao)]
+
+
+def _todas(sql, *args):
+    from app import db
+    c = db.get_conn()
+    try:
+        return [dict(r) for r in c.execute(sql, args)]
+    finally:
+        c.close()
+
+
+def test_sugestao_traz_os_documentos_so_na_obra_com_o_passo_da_planilha_e_o_do_oficio_no_fim(api, monkeypatch):
+    from tests.test_api_planilha_envio import PECAS
+    cl, cid, cid_mtpar = api
+    # sem a regra de espelho ativa a obra nao tem o passo "Planilha e carta": nenhum documento
+    assert cl.get(f"/api/contratos/{cid}/planilhas/sugestao?tipo=execucao").json()["documentos"] == []
+    _regra_ativa(cid)
+    docs = cl.get(f"/api/contratos/{cid}/planilhas/sugestao?tipo=execucao").json()["documentos"]
+    assert [d["tipo"] for d in docs] == ["boletim", "fotos"]
+    assert docs[0] == {"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "no_oficio": False}
+    # o que vai no oficio, primeiro no cadastro, vai para o fim (decisao do dono de 05/12/2026)
+    from app import cadastro_aplicar, db
+    from tests.test_api_planilha_envio import _cadastro
+    c = db.get_conn()
+    cadastro_aplicar.aplicar(c, 1, _cadastro(pecas=[{**PECAS[0], "no_oficio": True}, *PECAS[1:]]))
+    c.commit(); c.close()
+    docs = cl.get(f"/api/contratos/{cid}/planilhas/sugestao?tipo=execucao").json()["documentos"]
+    assert [(d["tipo"], d["no_oficio"]) for d in docs] == [("fotos", False), ("boletim", True)]
+    # a MT-PAR nao recebe a planilha/carta: nenhum documento, mesmo com a regra ativa
+    _regra_ativa(cid_mtpar)
+    assert cl.get(f"/api/contratos/{cid_mtpar}/planilhas/sugestao?tipo=execucao").json()["documentos"] == []
+
+
+def test_documentos_entram_na_mesma_gravacao_e_o_historico_grava_o_que_faltou(api):
+    cl, cid, _ = api
+    _regra_ativa(cid)
+    r = _nova_com_documentos(cl, cid, [_doc("fotos.pdf")], ["fotos"])
+    assert r.status_code == 201, r.text
+    mid = r.json()["medicao_id"]
+    s = cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]
+    assert [(p["tipo"], p["nome"], p["ext"]) for p in s["pecas"]] == [("fotos", "fotos.pdf", "pdf")]
+    (abertura,) = _auditoria(mid, "medicao.documentos_abertura")
+    assert abertura == {"anexados": ["fotos"],
+                        "faltando": [{"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True}]}
+
+
+def test_documentos_com_o_envio_externo_e_sem_documento_algum(api):
+    cl, cid, _ = api
+    _regra_ativa(cid)
+    r = _nova_com_documentos(cl, cid, [_doc("memoria.pdf"), _doc("fotos.pdf")], ["boletim", "fotos"], enviada="sim",
+                             enviado_em="2026-08-03", meio="E-mail")
+    assert r.status_code == 201, r.text
+    mid = r.json()["medicao_id"]
+    assert r.json()["estado"] == "planilha_enviada"
+    assert sorted(p["tipo"] for p in cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["pecas"]) == ["boletim", "fotos"]
+    assert _auditoria(mid, "medicao.documentos_abertura") == [{"anexados": ["boletim", "fotos"], "faltando": []}]
+    # sem documento nenhum, o registro grava e o historico diz que faltaram os dois
+    r = _nova(cl, cid, numero=2)
+    assert r.status_code == 201, r.text
+    (abertura,) = _auditoria(r.json()["medicao_id"], "medicao.documentos_abertura")
+    assert [f["tipo"] for f in abertura["faltando"]] == ["boletim", "fotos"]
+
+
+def test_documento_recusado_nao_cria_a_medicao_nem_grava_arquivo(api, tmp_path):
+    from tests.test_api_planilha_envio import PECAS
+    cl, cid, cid_mtpar = api
+    _regra_ativa(cid)
+    casos = [([_doc("x.pdf")], ["planilha"], "não pede este documento"),
+             ([_doc("x.pdf")], ["reajuste-qualquer"], "não pede este documento"),
+             ([_doc("a.pdf"), _doc("b.pdf")], ["fotos", "fotos"], "Um arquivo por documento"),
+             ([_doc("a.pdf")], [], "precisa do tipo"),
+             ([_doc("a.docx", b"PK\x03\x04 nada")], ["fotos"], ""),          # nao e' PDF: a guarda do arquivo recusa
+             ([_doc("a.pdf", b"nao sou pdf")], ["fotos"], "")]
+    for docs, tipos, trecho in casos:
+        r = _nova_com_documentos(cl, cid, docs, tipos)
+        assert r.status_code in (415, 422) and trecho in r.text, (tipos, r.text)
+    assert _medicoes(cid) == 0
+    # a MT-PAR nao recebe documento na abertura
+    _regra_ativa(cid_mtpar)
+    r = _nova_com_documentos(cl, cid_mtpar, [_doc("fotos.pdf")], ["fotos"])
+    assert r.status_code == 422 and "não recebe documentos complementares" in r.json()["detail"]
+    assert _medicoes(cid_mtpar) == 0
+    # o que vai no oficio nao se anexa
+    from app import cadastro_aplicar, db
+    from tests.test_api_planilha_envio import _cadastro
+    c = db.get_conn()
+    cadastro_aplicar.aplicar(c, 1, _cadastro(pecas=[{**PECAS[0], "no_oficio": True}, *PECAS[1:]]))
+    c.commit(); c.close()
+    r = _nova_com_documentos(cl, cid, [_doc("memoria.pdf")], ["boletim"])
+    assert r.status_code == 422, r.text
+    assert _medicoes(cid) == 0
+
+
+def test_recusa_do_envio_desfaz_os_documentos_junto(api):
+    cl, cid, _ = api
+    _regra_ativa(cid)
+    amanha = (tempo.hoje_local() + datetime.timedelta(days=1)).isoformat()
+    r = _nova_com_documentos(cl, cid, [_doc("fotos.pdf")], ["fotos"], enviada="sim", enviado_em=amanha, meio="E-mail")
+    assert r.status_code == 422
+    r = cl.post(f"/api/contratos/{cid}/planilhas",
+                files=list(_arquivos_planilha("oficio 1").items()) + [_doc("fotos.pdf"),
+                                                                       ("eml", ("envio.eml", b"nada", "message/rfc822"))],
+                data={"numero": 1, "competencia": "2026-07", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31",
+                      "valor": "12.345,67", "documentos_tipos": ["fotos"], "enviada": "sim", "enviado_em": "2026-08-03",
+                      "meio": "E-mail"})
+    assert r.status_code == 422, r.text
+    assert _medicoes(cid) == 0
+    assert _todas("SELECT COUNT(*) AS n FROM medicao_planilha_pecas") == [{"n": 0}]

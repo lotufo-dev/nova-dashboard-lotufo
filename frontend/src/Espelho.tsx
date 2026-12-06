@@ -20,21 +20,21 @@ import { Arquivo, Botao, BotaoLink, CaixaForm, Campo, EsperaLeitura, FeitoEm, Gr
 // o sistema calcula uma linha por nota, gera os .docx e manda o e-mail ao faturamento pela conta de quem clicou, ou registra
 // o envio feito fora do sistema (com Desfazer de 15 s na mensagem flutuante).
 
-type Entrada = { chave: string; rotulo: string; natureza: string };
+export type Entrada = { chave: string; rotulo: string; natureza: string };
 type Regra = { situacao: "prova" | "ativa"; entradas: Entrada[]; saidas: number };
-type Saida = {
+export type Saida = {
   chave: string; natureza: string; rotulo: string; emissor: string; municipio: string;
   valor: number; mo: number | null; material: number | null; inss: number | null; iss: number | null;
   irrf: number | null; ibs: number | null; cbs: number | null; liquido: number; nome_arquivo?: string;
 };
 // #284: `sem_boletim` = a medicao ja' existia antes do espelho e nao tem o boletim do orgao (so' segue com
 // justificativa); `travados` = o valor que veio da medicao (aprovado do boletim, senao pedido)
-type Previa = { saidas: Saida[]; medicoes: { tipo: string; valor_centavos: number; existente: string | null; sem_boletim?: boolean }[];
+export type Previa = { saidas: Saida[]; medicoes: { tipo: string; valor_centavos: number; existente: string | null; sem_boletim?: boolean }[];
   avisos: string[]; periodo: string;
   travados?: { tipo: string; valor_centavos: number; fonte: "boletim" | "atestado" | "pedido"; opcional: boolean; sem_boletim: boolean }[] };
 // de onde veio o valor travado: o aprovado do boletim, o atestado digitado (vale como aprovado) ou o solicitado
 const ORIGEM_TRAVADO: Record<string, string> = { boletim: "aprovado do boletim", atestado: "aprovado", pedido: "solicitado" };
-const MIN_JUSTIFICATIVA_SEM_BOLETIM = 10;    // espelhos.MIN_JUSTIFICATIVA_SEM_BOLETIM
+export const MIN_JUSTIFICATIVA_SEM_BOLETIM = 10;    // espelhos.MIN_JUSTIFICATIVA_SEM_BOLETIM
 const TETO_OBSERVACAO_EXTERNO = 500;         // espelhos.TETO_OBSERVACAO_EXTERNO
 const ESTADOS_ESPELHO = ["espelho_gerado", "espelho_enviado"];
 // "Gerar novamente" so' ate' a emissao da nota (prototipo: "disponível até a emissão da nota")
@@ -616,7 +616,7 @@ function CartaoEspelho({ esp, referencias, tomador }: { esp: EspelhoDetalhe; ref
 
 /** #722: a conferencia como extrato -- uma coluna por nota (a saida) e uma linha por valor, o liquido fechando a conta. Com
  *  muitas notas, a tabela rola dentro da caixa. */
-function Extrato({ saidas }: { saidas: Saida[] }) {
+export function Extrato({ saidas }: { saidas: Saida[] }) {
   const linhas: { rotulo: string; valor: (s: Saida) => number | null; forte?: boolean }[] = [
     { rotulo: "Valor", valor: s => s.valor, forte: true },
     { rotulo: "Mão de obra", valor: s => s.mo }, { rotulo: "Material", valor: s => s.material },

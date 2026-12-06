@@ -5,10 +5,10 @@ import sqlite3
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app import arquivos, envio_reserva, graph, pdfs, planilha_envio, respostas_orgao
+from app import envio_reserva, graph, planilha_envio, respostas_orgao
 from app.api_auth import conexao
 from app.api_espelhos import _emails
-from app.api_medicoes import ID, _medicao_existe
+from app.api_medicoes import ID, _medicao_existe, peca_validada
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -82,11 +82,7 @@ def enviar(mid: ID, dados: EnvioIn, usuario: dict = Depends(exigir("editar_cadas
 def peca(mid: ID, tipo: str = Form(..., max_length=40), arquivo: UploadFile = File(...),
          usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
     _medicao_existe(conn, mid)
-    nome = (arquivo.filename or "peca")[-200:]
-    if nome.lower().endswith(".xlsx"):
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx"
-    else:
-        dados, ext = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)), "pdf"
+    nome, dados, ext = peca_validada(arquivo)
     try:
         planilha_envio.adicionar_peca(conn, usuario["id"], mid, tipo, nome, dados, ext)
     except envio_reserva.EnvioEmAndamento as e:     # e-mail saindo (ou preso): as pecas nao mudam
