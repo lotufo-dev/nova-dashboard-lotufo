@@ -706,14 +706,27 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
 
 
 def zip_vigentes(conn, entidade_id: int, na_data: str) -> tuple[str, bytes]:
+    ids = [v["id"] for chave in TIPOS_ZIP
+           if (v := certidoes.vigente(conn, entidade_id, tipo_por_chave(conn, chave)["id"], na_data=na_data))]
+    return zip_certidoes(conn, entidade_id, ids, na_data, vazio=f"não tem nenhuma certidão vigente em {_br(na_data)}")
+
+
+def zip_certidoes(conn, entidade_id: int, certidao_ids: list[int], na_data: str,
+                  vazio: str = "não tem nenhuma certidão escolhida") -> tuple[str, bytes]:
+    """O ZIP das certidoes da empresa, na ordem de TIPOS_ZIP (a falencia nunca entra, D7). `certidao_ids`: as que vao,
+    vigentes ou nao (issue #956: a escolha do envio da nota pode levar a vencida, com alerta na confirmacao)."""
     e = entidades.detalhe(conn, entidade_id)
     if e is None:
         raise ValueError(f"Entidade {entidade_id} não encontrada")
     nome = re.sub(r'[\\/:*?"<>|]', "-", _nome(e))
+    linhas = {r["chave"]: dict(r) for r in conn.execute(
+        f"SELECT c.*, t.chave FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+        f"WHERE c.entidade_id=? AND c.id IN ({','.join('?' * len(certidao_ids))})",
+        [entidade_id, *certidao_ids])} if certidao_ids else {}
     buf, n = io.BytesIO(), 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for chave in TIPOS_ZIP:
-            v = certidoes.vigente(conn, entidade_id, tipo_por_chave(conn, chave)["id"], na_data=na_data)
+            v = linhas.get(chave)
             if v is None or not v["arquivo"].startswith("certidoes/"):
                 continue
             caminho = arquivos.caminho_seguro(v["arquivo"])
@@ -723,7 +736,7 @@ def zip_vigentes(conn, entidade_id: int, na_data: str) -> tuple[str, bytes]:
             z.write(caminho, f"{nome} - {chave.upper()} - {v['validade']}.pdf")
             n += 1
     if n == 0:
-        raise ValueError(f"{_nome(e)} não tem nenhuma certidão vigente em {_br(na_data)}")
+        raise ValueError(f"{_nome(e)} {vazio}")
     return f"Certidoes - {nome} - {na_data}.zip", buf.getvalue()
 
 
