@@ -173,8 +173,11 @@ def _notas_sem_pdf(conn, m: dict) -> list[dict]:
     return [{**base, "numero": _sem_zeros(n["numero"]), "valor_centavos": n["valor_alocado_centavos"]} for n in ligadas] \
         or [{**base, "numero": None, "valor_centavos": None}]
 
-def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date) -> tuple[list[dict], list[dict], list[str]]:
-    """(itens, notas, avisos curtos). Estados: ok | aviso (<15 dias) | falta | vencida (vai com alerta, issue #956)."""
+def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
+           oferecidas: list[dict] | None = None) -> tuple[list[dict], list[dict], list[str]]:
+    """(itens, notas, avisos curtos). Estados: ok | aviso (<15 dias) | falta | vencida (vai com alerta, issue #956).
+    `oferecidas` (segunda revisao da PR #984, achado 12): a escolha das certidoes do envio aberto; com ela, a certidao
+    segue o que vai (a vencida desmarcada vira "fora do envio", nao "vencida")."""
     e = protocolo._etapa(familia, _etapa(familia))
     # issue #873: a mesma lista do envio (protocolo._docs_nota), para o passo contar so' a nota que vai ao orgao
     docs = protocolo._docs_nota(conn, [m["id"] for m in ms])
@@ -241,13 +244,22 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date) -> 
     natureza = "execucao" if any(m["tipo"] != "reajuste" for m in ms) else "reajuste"
     ex = documentos.exigidos(conn, c["id"], natureza)
     varias = len(ex["entidades"]) > 1
+    escolha = {x["chave"]: x for x in oferecidas} if oferecidas else None
     for eid in ex["entidades"] if ex["tipos"] else []:
         ent = dict(conn.execute("SELECT * FROM entidades WHERE id=?", (eid,)).fetchone())
         nome = ent["nome_curto"] or ent["nome"]
         estado, msgs = "ok", []
         for t in ex["tipos"]:
-            s = documentos.situacao(conn, eid, t, hoje)
             rot = documentos.ROTULO.get(t["chave"], t["nome"])
+            x = escolha.get(f"{eid}:{t['chave']}") if escolha is not None else None
+            if x is not None and not x["marcada"]:
+                est, msg = "falta", f"{rot} {'sem certidão' if x['certidao_id'] is None else 'fora do envio'}"
+                msgs.append(msg)
+                estado = max(estado, est, key=_PIOR.get)
+                continue
+            s = documentos.situacao(conn, eid, t, hoje) if x is None else {
+                "situacao": x["situacao"], "certidao": {"validade": x["validade"]},
+                "dias": (datetime.date.fromisoformat(x["validade"]) - hoje).days}
             if s["situacao"] == "vencida":
                 est, msg = "vencida", f"{rot} vencida em {_br(s['certidao']['validade'], '%d/%m')}"
             elif s["situacao"] == "faltando":
@@ -316,7 +328,9 @@ def _irmas(conn, c: dict, familia: str, o: dict, ms: list[dict], hoje: datetime.
 
 def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: int | None,
            hoje: datetime.date) -> dict:
-    itens, nfs, curtos = _itens(conn, c, familia, ms, hoje)
+    # achado 12 da segunda revisao da PR #984: com o envio aberto, as certidoes seguem a escolha dele
+    oferecidas = protocolo.certidoes_oferecidas(conn, protocolo._linha(conn, protocolo_id), hoje) if protocolo_id else None
+    itens, nfs, curtos = _itens(conn, c, familia, ms, hoje, oferecidas)
     estados = {i["estado"] for i in itens}
     esperas = [x for m in ms if (x := espera(conn, m, c))]
     # issue #188: a espera vem antes do resto, porque e' ela que segura o envio
@@ -474,9 +488,11 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
     pv = protocolo.previa_envio(conn, [protocolo_id], remetente=remetente, hoje=hoje)
     mudou = protocolo.apostilamento_mudou(conn, p)          # issue #278
     # issue #873: as notas que vao ao orgao mudaram depois da montagem; issue #956: as certidoes escolhidas tambem
+    # achado 2 da segunda revisao da PR #984: a certidao renovada depois da montagem pede montar de novo, sem bloquear
+    renovadas = protocolo.certidoes_renovadas(conn, p, hoje)
     remontar = (mudou is not None or protocolo.texto_nao_guardado(conn, p) is not None
                 or protocolo.notas_do_pacote_mudaram(conn, p) is not None
-                or protocolo.certidoes_do_pacote_mudaram(conn, p, hoje) is not None)
+                or protocolo.certidoes_do_pacote_mudaram(conn, p, hoje) is not None or bool(renovadas))
     carta = None
     if e.carta:
         try:
@@ -495,6 +511,9 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
             # manda a lista confirmada e a escolha das certidoes (`certidoes`, as chaves; `certidoes_oferecidas`, a lista
             # da escolha, com a emissao e a validade de cada uma)
             "bloqueio": pv["bloqueio"], "pendencias": [x["mensagem"] for x in pv["pendencias"]],
+            # achado 9: o codigo de cada pendencia, para a janela separar o que falta do que so' avisa
+            "pendencias_itens": [{"codigo": x["codigo"], "mensagem": x["mensagem"]} for x in pv["pendencias"]],
+            "renovadas": renovadas,
             "vencidas": [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == protocolo.CERTIDAO_VENCIDA],
             "certidoes": pv["certidoes"], "certidoes_oferecidas": protocolo.certidoes_oferecidas(conn, p, hoje),
             # issue #278: reajuste sem apostilamento que cubra a competencia: o envio pede justificativa escrita;

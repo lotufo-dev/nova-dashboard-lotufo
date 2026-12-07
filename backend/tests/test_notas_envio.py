@@ -506,6 +506,167 @@ def test_escolha_das_certidoes_com_o_envio_reservado_e_recusada(api):
     assert c.execute("SELECT certidoes_selecao FROM protocolos WHERE id=?", (pid,)).fetchone()[0] is None
 
 
+# --- segunda revisao da PR #984 (issue #956) ------------------------------------------------------------
+
+def _registrar_certidao(c, uid, chave, emissao, validade, texto):
+    rel, sha = arquivos.gravar_bytes("certidoes", _pdf(texto), "pdf")
+    return certidoes.registrar(c, uid, 1, documentos.tipo_por_chave(c, chave)["id"], emissao, validade, rel, sha,
+                               "upload", natureza="negativa", leitura="automatica")
+
+
+def test_escolha_gravada_marca_a_exigida_anexada_depois(svc):
+    """Achado 3: a escolha guarda o que a pessoa mudou (a exigida desmarcada), nao a lista inteira. A exigida que nao
+    tinha certidao e foi anexada depois entra marcada; a desmarcada continua fora. Igual ao padrao, grava vazio."""
+    c, ids = svc
+    c.execute("DELETE FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='municipal')")
+    c.commit()
+    pid = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"], ids["sinfra_reaj"]], None)
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    estadual = next(x["chave"] for x in d["certidoes_oferecidas"] if x["tipo"] == "estadual")
+    protocolo.escolher_certidoes(c, ids["uid"], pid, [k for k in d["certidoes"] if k != estadual], hoje=HOJE)
+    _registrar_certidao(c, ids["uid"], "municipal", "2026-09-10", "2026-10-10", "CERTIDAO MUNICIPAL NOVA")
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    por_tipo = {x["tipo"]: x for x in d["certidoes_oferecidas"]}
+    assert por_tipo["municipal"]["certidao_id"] is not None and por_tipo["municipal"]["marcada"] is True
+    assert por_tipo["estadual"]["marcada"] is False
+    assert d["pendencias"] == [f"Lotufo: {por_tipo['estadual']['rotulo']} fora do envio"]
+    # marcada de novo, a escolha volta a' padrao: nada gravado
+    protocolo.escolher_certidoes(c, ids["uid"], pid, d["certidoes"] + [estadual], hoje=HOJE)
+    assert c.execute("SELECT certidoes_selecao FROM protocolos WHERE id=?", (pid,)).fetchone()[0] is None
+
+
+def test_vencida_que_vai_e_a_de_maior_validade_nao_a_ultima_arquivada(svc):
+    """Achado 4: sem a vigente, vai a vencida mais recente (validade, emissao), nao a antiga arquivada depois."""
+    c, ids = svc
+    _validade(c, "federal", "2026-09-10")
+    recente = c.execute("SELECT id FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')"
+                        ).fetchone()[0]
+    _registrar_certidao(c, ids["uid"], "federal", "2025-09-01", "2026-03-01", "CERTIDAO FEDERAL ANTIGA")
+    pid = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"], ids["sinfra_reaj"]], None)
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["certidao_id"], fed["validade"]) == (recente, "2026-09-10")
+    assert d["vencidas"] == [f"Lotufo: {fed['rotulo']} vencida em 10/09/2026"]
+
+
+def test_pacote_montado_mostra_o_que_levou_e_a_renovada_pede_montar_sem_bloquear(svc):
+    """Achado 2: MTPAR montado com a federal de entao; ela vence e a renovada e' anexada. A escolha mostra a que o pacote
+    levou (vencida, em alerta); o passo pede montar de novo sem bloquear o envio; montado de novo, vai a renovada."""
+    c, ids = svc
+    _validade(c, "federal", "2026-09-20")
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    antiga = json.loads(protocolo._linha(c, pid)["montado_certidoes"])
+    federal = next(x for x in antiga if x["chave"].endswith(":federal"))
+    assert federal["emissao"]                       # o retrato guarda a emissao
+    depois = D(2026, 9, 25)
+    nova = _registrar_certidao(c, ids["uid"], "federal", "2026-09-24", "2027-03-14", "CERTIDAO FEDERAL RENOVADA")
+    d = notas_envio.detalhe_envio(c, pid, hoje=depois)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["certidao_id"], fed["validade"], fed["situacao"], fed["renovada"]) == (
+        federal["certidao_id"], "2026-09-20", "vencida", True)
+    assert d["vencidas"] == [f"Lotufo: {fed['rotulo']} vencida em 20/09/2026"]
+    assert (d["bloqueio"], d["remontar"], d["remontar_liberado"]) == (None, True, True)
+    assert d["renovadas"] == [f"Lotufo: {fed['rotulo']}"]
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=depois)
+    d = notas_envio.detalhe_envio(c, pid, hoje=depois)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["certidao_id"], d["vencidas"], d["renovadas"], d["remontar"]) == (nova, [], [], False)
+
+
+def test_pdf_da_escolhida_fora_da_pasta_abre_a_previa_e_recusa_o_envio(api):
+    """Achado 5: a previa abre (o ZIP sai sem ela, a escolha fica visivel) e o bloqueio diz qual anexar de novo;
+    desmarcada, o envio segue."""
+    cl, c, ids = api
+    rel = c.execute("SELECT arquivo FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')"
+                    ).fetchone()[0]
+    arquivos.caminho_seguro(rel).unlink()
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    r = cl.get(f"/api/notas/envio/{pid}")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["marcada"], fed["sem_arquivo"]) == (True, True)
+    assert d["bloqueio"] == f"Certidão sem o PDF na pasta de dados: Lotufo: {fed['rotulo']}. Anexe de novo ou desmarque"
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"] or None))
+    assert r.status_code == 409, r.text
+    assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+    assert cl.post(f"/api/notas/envio/{pid}/certidoes", json={"certidoes": [k for k in d["certidoes"] if k != fed["chave"]]}
+                   ).status_code == 200
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert d["bloqueio"] is None
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"]))
+    assert r.status_code == 200, r.text
+
+
+def test_pacote_de_antes_da_115_volta_a_escolha_padrao_sem_bloqueio(svc):
+    """Achado 6: o pacote sem o retrato (montado antes da migracao 115) nao trava depois de desmarcar e marcar de novo."""
+    c, ids = svc
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    c.execute("UPDATE protocolos SET montado_certidoes=NULL WHERE id=?", (pid,))
+    c.commit()
+    antes = notas_envio.detalhe_envio(c, pid, hoje=HOJE)["certidoes"]
+    protocolo.escolher_certidoes(c, ids["uid"], pid, antes[1:], hoje=HOJE)
+    assert notas_envio.detalhe_envio(c, pid, hoje=HOJE)["bloqueio"] == protocolo.CERTIDOES_MUDARAM
+    protocolo.escolher_certidoes(c, ids["uid"], pid, antes, hoje=HOJE)
+    assert notas_envio.detalhe_envio(c, pid, hoje=HOJE)["bloqueio"] is None
+    # e a escolha gravada (no formato que guarda so' a diferenca) igual a' padrao tambem nao trava
+    c.execute("UPDATE protocolos SET certidoes_selecao=? WHERE id=?", (json.dumps({"fora": [], "dentro": []}), pid))
+    c.commit()
+    assert notas_envio.detalhe_envio(c, pid, hoje=HOJE)["bloqueio"] is None
+
+
+def test_pacote_sem_certidao_nenhuma_nao_fala_de_certidoes(svc):
+    """Achado 10: a lista dos anexos do e-mail so' diz "certidões" quando o pacote leva alguma."""
+    c, ids = svc
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    p = protocolo._linha(c, pid)
+    assert "certidões" in protocolo.lista_anexos(c, [p], [("x.pdf", b"", "pacote")])
+    protocolo.escolher_certidoes(c, ids["uid"], pid, [], hoje=HOJE)
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    p = protocolo._linha(c, pid)
+    assert json.loads(p["montado_certidoes"]) == []
+    assert "certidões" not in protocolo.lista_anexos(c, [p], [("x.pdf", b"", "pacote")])
+
+
+def test_recusa_da_escolha_diz_a_certidao_pelo_nome(api):
+    """Achado 11: a recusa diz a empresa e o rotulo, nunca a chave interna."""
+    cl, c, ids = api
+    c.execute("DELETE FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')"); c.commit()
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    federal = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    r = cl.post(f"/api/notas/envio/{pid}/certidoes", json={"certidoes": [federal["chave"], "999:federal"]})
+    assert r.status_code == 422
+    assert r.json()["detail"] == (f"Certidão que não está disponível para este envio: Lotufo: {federal['rotulo']}; "
+                                  "1 certidão de fora deste envio. Abra o envio de novo")
+
+
+def test_selo_da_vencida_segue_a_escolha_do_envio_aberto(api):
+    """Achado 12: com o envio aberto, a vencida desmarcada nao e' mais "vencida" na lista de Notas a enviar: vira o
+    que falta ("fora do envio")."""
+    cl, c, ids = api
+    _validade(c, "federal", "2026-09-10")
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    item = next(i for i in d["envio"]["itens"] if i["chave"].startswith("certidoes:"))
+    assert item["estado"] == "vencida"
+    federal = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert cl.post(f"/api/notas/envio/{pid}/certidoes", json={"certidoes": [k for k in d["certidoes"] if k != federal["chave"]]}
+                   ).status_code == 200
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    item = next(i for i in d["envio"]["itens"] if i["chave"].startswith("certidoes:"))
+    assert item["estado"] == "falta" and "fora do envio" in item["detalhe"]
+    assert d["vencidas"] == []
+    # e cada pendencia vai com o codigo (achado 9)
+    assert {x["codigo"] for x in d["pendencias_itens"]} == {protocolo.CERTIDAO_FALTA}
+
+
 def test_arquivo_do_envio_que_sumiu_do_disco_vira_erro_tratado(api):
     """O arquivo de um anexo (a nota) nao esta' mais na pasta de dados: a previa nao monta. Antes era 500
     (FileNotFoundError); agora e' um erro tratado, com a frase que a tela mostra."""
@@ -1096,7 +1257,7 @@ def test_sinfra_medicao_sem_o_reajuste_irmao_vira_pendencia(svc):
     pid = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [ids["sinfra_exec"]])
     pend = notas_envio.detalhe_envio(c, pid, hoje=HOJE)["pendencias"]
     assert [p for p in pend if p.startswith(IRMA)] == [
-        IRMA + ": junte as duas notas neste e-mail ou envie sem ela, com justificativa"]
+        IRMA + ": junte as duas notas neste e-mail ou envie sem ela"]
     assert "irma_fora" in [p["codigo"] for p in protocolo.previa_envio(c, [pid], hoje=HOJE)["pendencias"]]
     # VG tambem junta (D9); a MTPAR nao junta: cada nota no seu e-mail, sem pendencia
     p_vg = notas_envio.iniciar(c, ids["uid"], ids["vg"], [ids["vg_exec"]], "254")
@@ -1113,7 +1274,7 @@ def test_reajuste_irmao_em_outro_envio_separado_tambem_cobra(svc):
     assert notas_envio.detalhe_envio(c, pid, hoje=HOJE)["pendencias"] == [
         "Reajuste da 23ª Medição (mesma competência) está em outro envio separado: na SINFRA e na Pref. VG medição "
         "e reajuste vão no mesmo e-mail — junte as duas notas neste e-mail (o outro rascunho é "
-        "descartado) ou envie sem ela, com justificativa"]
+        "descartado) ou envie sem ela"]
     assert [p.split(" (")[0] for p in notas_envio.detalhe_envio(c, p_reaj, hoje=HOJE)["pendencias"]] == ["23ª Medição"]
     # os dois protocolos no MESMO e-mail: a irma vai junto, nao ha' o que cobrar
     assert "irma_fora" not in [p["codigo"] for p in protocolo.previa_envio(c, [pid, p_reaj], hoje=HOJE)["pendencias"]]

@@ -29,6 +29,7 @@ type Checklist = { itens: { entidade_id: number; entidade: string | null; tipo: 
 
 const JUSTIFICATIVA_CURTA = `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
 const SEM_COMO = "Informe como e para quem a nota foi enviada, ou preencha o ofício, o processo ou anexe o e-mail enviado.";
+const SEM_APOSTILAMENTO = `Reajuste sem apostilamento: escreva como e para quem a nota foi enviada, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`;
 const ehLink = (t: string) => /^https?:\/\//i.test(t.trim());
 const invalido = (erro: string | undefined, id: string) =>
   erro ? { "aria-invalid": true as const, "aria-describedby": `${id}-erro` } : {};
@@ -77,6 +78,8 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   const [irmasFora, setIrmasFora] = useState<number[]>([]);
   // a lista do que falta como o servidor a devolveu (422 CONFIRMAR_PENDENCIAS), por envio
   const [doServidor, setDoServidor] = useState<Record<string, string[]>>({});
+  // e o codigo de cada linha: o reajuste sem apostilamento pede a observacao escrita (notas_envio._conferir_observacao)
+  const [codigos, setCodigos] = useState<Record<string, string[]>>({});
 
   // o que sai neste envio: no envio da nota, os envios (chave); no reprotocolo, as medicoes (id)
   const medicoesRepro = (reprotocolo?.medicoes ?? []).filter(m => !FINAIS.includes(m.estado));
@@ -129,13 +132,16 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   // #562: com nota divergente do espelho, o motivo vai num campo proprio no envio da nota
   const diverge = modoNota && escolhidos.some(e => divergente(e.divergencias)
     || (e.irmas ?? []).some(i => !irmasFora.includes(i.medicao_id) && divergente(i.divergencias)));
+  // segunda revisao da PR #984 (achado 7): sem a justificativa no envio da nota, a observacao faz as vezes dela
+  const semApostilamento = modoNota && escolhidos.some(e => (codigos[e.chave] ?? []).includes("sem_apostilamento"));
   const um = marcados.length === 1;
   const rotuloProcesso = comSiga ? "Processo ou link do SIGA" : "Nº do processo no órgão";
 
   // O botao nao fica apagado esperando o formulario valer (issue #11): o clique diz o que falta, junto do campo.
   const faltas = {
     data: !data ? "Informe a data do envio." : data > hojeLocal() ? "A data do envio não pode ser futura." : undefined,
-    obs: modoNota && !obs.trim() && !(um && oficio.trim()) && !(um && processo.trim()) && !eml ? SEM_COMO : undefined,
+    obs: semApostilamento && obs.trim().length < MIN_JUSTIFICATIVA ? SEM_APOSTILAMENTO
+      : modoNota && !obs.trim() && !(um && oficio.trim()) && !(um && processo.trim()) && !eml ? SEM_COMO : undefined,
     motivo: diverge && motivo.trim().length < MIN_JUSTIFICATIVA ? `Escreva o motivo, com ${MIN_JUSTIFICATIVA} caracteres ou mais.` : undefined,
     apesar: comPendencia && !apesar ? "Marque para registrar o envio com as pendências." : undefined,
     justificativa: !modoNota && comPendencia && justificativa.trim().length < MIN_JUSTIFICATIVA ? JUSTIFICATIVA_CURTA : undefined,
@@ -190,6 +196,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
             const agora: string[] = x.corpo.pendencias ?? [];
             const confirmouLista = lista !== undefined && apesar;
             setDoServidor(d => ({ ...d, [e.chave]: agora }));
+            setCodigos(d => ({ ...d, [e.chave]: ((x.corpo.itens ?? []) as { codigo: string }[]).map(i => i.codigo) }));
             if (confirmouLista) setApesar(false);
             if (feitos.length > 0) { setMarcados(m => m.filter(c => !feitos.includes(c))); setParcial(true); }
             setErro(`${confirmouLista ? "O que falta mudou: confira as pendências e registre novamente."
@@ -277,7 +284,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
             </CampoRotulo>
           )}
           {modoNota && (
-            <Campo rotulo="Como e para quem a nota foi enviada" id={ids.obs} largo tipo="area" erro={erroDe("obs")}
+            <Campo rotulo="Como e para quem a nota foi enviada" id={ids.obs} largo tipo="area" erro={erroDe("obs")} obrigatorio={semApostilamento}
               ajuda="Obrigatório sem ofício, processo ou e-mail anexado; opcional quando houver um deles.">
               <textarea id={ids.obs} name="observacao" className="k-campo__entrada" maxLength={2000} value={obs}
                 placeholder="Ex.: protocolada no balcão do órgão, com as certidões impressas…" {...invalido(erroDe("obs"), ids.obs)}
@@ -305,7 +312,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
                   <Marcar key={i.medicao_id} marcado={!irmasFora.includes(i.medicao_id)}
                     aoMudar={sim => {
                       setIrmasFora(sim ? irmasFora.filter(x => x !== i.medicao_id) : [...irmasFora, i.medicao_id]);
-                      setDoServidor({});     // outra composicao: a lista do servidor era a das medicoes de antes
+                      setDoServidor({}); setCodigos({});     // outra composicao: a lista do servidor era a das medicoes de antes
                     }}>
                     Incluir também {i.tipo === "reajuste" ? "o" : "a"} {i.titulo}
                   </Marcar>

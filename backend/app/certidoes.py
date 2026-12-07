@@ -292,7 +292,7 @@ def nao_se_aplica_vigora(conn: sqlite3.Connection, entidade_id: int, tipo_id: in
 
 
 def ultima_emissao(conn: sqlite3.Connection, entidade_id: int, tipo_id: int,
-                   na_data: str | None = None) -> dict | None:
+                   na_data: str | None = None, por_validade: bool = False) -> dict | None:
     """A ultima emissao do par que JA VENCEU -- ou None (nunca houve nenhuma).
 
     Existe para a matriz distinguir duas coisas que o semaforo pinta igual: "venceu em
@@ -305,13 +305,15 @@ def ultima_emissao(conn: sqlite3.Connection, entidade_id: int, tipo_id: int,
     filtro, uma emissao com data futura (registrada antes de comecar a valer) apareceria
     como "vencida em" uma data que ainda nem chegou.
     `ORDER BY id DESC`: append-only, entao o maior id e' a ultima que alguem arquivou.
+    `por_validade` (issue #956): a vencida que vai no envio da nota e' a mais recente (a de maior validade, como em
+    `vigente`), nao a ultima arquivada: a antiga achada na pasta e anexada depois nao a desbanca.
     """
     na_data = _data(na_data, "Data de referência") if na_data is not None \
         else tempo.hoje_local().isoformat()
     r = conn.execute(
         "SELECT * FROM certidoes WHERE entidade_id=? AND tipo_id=? AND estado='vigente' "
-        "AND validade < ? ORDER BY id DESC LIMIT 1",
-        (entidade_id, tipo_id, na_data)).fetchone()
+        "AND validade < ? ORDER BY " + ("validade DESC, emissao DESC, id DESC" if por_validade else "id DESC") +
+        " LIMIT 1", (entidade_id, tipo_id, na_data)).fetchone()
     return dict(r) if r else None
 
 

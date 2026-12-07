@@ -44,7 +44,25 @@ type Det = {
   /** issue #956: as pendencias da certidao que vai vencida (a janela as mostra em alerta), a escolha das certidoes que
    *  a previa mostra (vai no envio, que recusa se ela mudou) e a lista da escolha */
   vencidas?: string[]; certidoes?: string[]; certidoes_oferecidas?: CertidaoOferecida[];
+  /** segunda revisao da PR #984: o codigo de cada pendencia (a janela separa o que falta do que avisa) e as certidoes
+   *  renovadas depois da montagem do pacote (montar de novo as leva) */
+  pendencias_itens?: Pendencia[]; renovadas?: string[];
 };
+type Pendencia = { codigo: string; mensagem: string };
+
+// A janela de confirmacao separa as pendencias pelo codigo do servidor (protocolo.pendencias): a vencida em alerta, os
+// avisos da carta assinada, o que so' pede atencao e, no resto, o que falta.
+const ATENCAO = ["oficio_repetido", "limite", "tamanho", "ja_protocolada", "nota_divergente"];
+function gruposDaConfirmacao(itens: Pendencia[]): { titulo: string; tom: "alerta" | "ruim"; itens: string[] }[] {
+  const de = (f: (p: Pendencia) => boolean) => itens.filter(f).map(p => p.mensagem);
+  return [
+    { titulo: "Falta", tom: "alerta" as const,
+      itens: de(p => p.codigo !== "certidao_vencida" && p.codigo !== "conferencia" && !ATENCAO.includes(p.codigo)) },
+    { titulo: "Vai vencida", tom: "ruim" as const, itens: de(p => p.codigo === "certidao_vencida") },
+    { titulo: "Carta assinada", tom: "alerta" as const, itens: de(p => p.codigo === "conferencia") },
+    { titulo: "Atenção", tom: "alerta" as const, itens: de(p => ATENCAO.includes(p.codigo)) },
+  ].filter(g => g.itens.length > 0);
+}
 type Conferencia = { ok: boolean; avisos: { codigo: string; mensagem: string }[] } | null;
 
 // a mesma conferencia do EnviarNota (issue #100): os anexos sem depender da ordem
@@ -285,7 +303,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const empresas = useEmpresas(podeEditar && comCertidao, versaoCert);
   const pendencias = (det?.pendencias ?? []).map(p => (typeof p === "string" ? p : p.mensagem));
   const vencidas = det?.vencidas ?? [];
-  const faltas = pendencias.filter(p => !vencidas.includes(p));
+  // sem o codigo (servidor de antes), a vencida pela lista dela e o resto como falta
+  const itensPendencia: Pendencia[] = det?.pendencias_itens
+    ?? pendencias.map(p => ({ codigo: vencidas.includes(p) ? "certidao_vencida" : "falta", mensagem: p }));
   const exige = !!det?.exige_justificativa;
   const bloqueado = !!det?.bloqueio || envio.situacao === "bloqueado";
   const esperando = envio.situacao === "esperando";
@@ -328,7 +348,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
         const agora: string[] = x.corpo.pendencias ?? [];
         setConfirmar(null);
-        setDet(d => d && { ...d, pendencias: agora, vencidas: (d.vencidas ?? []).filter(v => agora.includes(v)) });
+        setDet(d => d && { ...d, pendencias: agora, vencidas: (d.vencidas ?? []).filter(v => agora.includes(v)),
+          pendencias_itens: x.corpo.itens ?? undefined });
         void recarregarEnvios().then(carregar);
         setAviso(agora.length > 0 ? "O que falta mudou: confira a lista e envie novamente." : "");
         return;
@@ -522,6 +543,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     if (bloqueado) return <Rodape lado={descartar}>{btFora}{btEnviar("Envio bloqueado")}</Rodape>;
     if (comCarta && !assinado) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Libera depois de anexar o assinado.")}</Rodape>;
     if (preso) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Há um envio retido")}</Rodape>;
+    // a escolha das certidoes por confirmar: o e-mail ainda e' o da escolha gravada
+    if (escolhaPendente) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Confirme ou desfaça a mudança das certidões")}</Rodape>;
     // issue #956: com o que falta ou a certidao vencida, o botao segue; a janela de confirmacao lista os dois
     return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", enviar)}</Rodape></>;
   };
@@ -551,7 +574,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         {oferecidas.map(x => (
           <label key={x.chave} className="k-marcar">
             <input className="k-marcar__caixa" type="checkbox" checked={escolhidas.includes(x.chave)}
-              disabled={ocupado || preso || x.certidao_id === null} onChange={ev => marcarCertidao(x.chave, ev.target.checked)} />
+              disabled={preso || x.certidao_id === null} aria-disabled={ocupado || undefined}
+              onChange={ev => { if (!ocupado) marcarCertidao(x.chave, ev.target.checked); }} />
             <span className="k-marcar__texto">
               <span>{x.rotulo}{variasEmpresas && <span className="k-texto-fraco">{` · ${x.entidade}`}</span>}</span>
               <span className="k-marcar__ajuda">{ajudaDaCertidao(x)}</span>
@@ -621,6 +645,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
             Anexar a certidão nova</Botao> : undefined}>
           <strong>Certidão vencida:</strong> {vencida.texto}{vencida.apoio ? ` ${vencida.apoio}` : ""}.
         </Aviso>
+      )}
+      {/* a certidao renovada depois da montagem: o pacote leva a de antes ate' montar de novo */}
+      {(det?.renovadas ?? []).length > 0 && (
+        <Aviso tom="alerta" linha papel="status"><strong>Certidão renovada depois da montagem:</strong> {det!.renovadas!.join("; ")}. Monte a carta de novo para levá-la.</Aviso>
       )}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa do Enviar por reserva (409) */}
@@ -705,9 +733,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
             ]} />
           </div>
           {/* issue #956: o que falta e o que vai vencido, sem motivo; o servidor grava a lista com o envio */}
-          {faltas.length > 0 && <AvisoLista tom="alerta" titulo="Falta" itens={faltas} />}
-          {vencidas.length > 0 && <AvisoLista tom="ruim" titulo="Vai vencida" itens={vencidas} />}
-          {conferencia && !conferencia.ok && <AvisoLista tom="alerta" titulo="Carta assinada" itens={conferencia.avisos.map(a => a.mensagem)} />}
+          {gruposDaConfirmacao(itensPendencia).map(g => <AvisoLista key={g.titulo} tom={g.tom} titulo={g.titulo} itens={g.itens} />)}
           <p className="k-texto">Depois de enviado, o e-mail não pode ser cancelado.</p>
           {erroJanela && <MensagemErro>{erroJanela}</MensagemErro>}
         </Janela>

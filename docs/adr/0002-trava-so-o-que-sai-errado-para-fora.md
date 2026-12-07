@@ -60,10 +60,13 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
 - **Escolha das certidões do envio** (P19): antes de montar o e-mail, o passo de envio mostra as certidões oferecidas
   (as exigidas do contrato e as outras anexadas das empresas do envio), cada uma com a emissão e a validade. Vêm
   marcadas as exigidas que existem; a pessoa desmarca qualquer uma, sem motivo, e marca outra disponível. A escolha
-  fica no protocolo (`certidoes_selecao`, migração 115) e vale no pacote, no ZIP solto, na prévia e no envio. A
-  exigida desmarcada, ou sem certidão nenhuma, entra no que falta. A escolha mudada depois da montagem pede montar de
-  novo (o pacote guarda o que levou, `montado_certidoes`); a mudada depois da prévia faz o envio recusar, como os
-  anexos (#100), para a pessoa conferir de novo.
+  fica no protocolo (`certidoes_selecao`, migração 115), guardada como o que a pessoa mudou do padrão: a exigida
+  anexada depois entra marcada. Vale no pacote, no ZIP solto, na prévia e no envio. A exigida desmarcada, ou sem
+  certidão nenhuma, entra no que falta. Sem a vigente, vai a vencida de validade mais recente. A escolha mudada depois
+  da montagem pede montar de novo (o pacote guarda o que levou, `montado_certidoes`, e a escolha mostra isso); a
+  certidão renovada depois da montagem pede montar de novo sem travar; a mudada depois da prévia faz o envio recusar,
+  como os anexos (#100), para a pessoa conferir de novo. A marcada sem o PDF na pasta de dados abre a prévia e trava
+  o envio, com o nome dela, até anexar de novo ou desmarcar.
 - A auditoria do envio grava a escolha (`protocolo.certidoes`), o que faltou e o que foi vencido
   (`protocolo.envio_confirmado`, com `vencidas`) e as certidões que foram, com a validade (`protocolo.enviar`).
 - O registro do envio feito por fora também deixa de pedir justificativa pela certidão vencida: passa com a

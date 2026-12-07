@@ -118,6 +118,25 @@ describe("Registrar envio externo da nota", () => {
     expect(enviado(1).getAll("confirmadas")).toEqual(FALTA);
   });
 
+  it("reajuste sem apostilamento (422 com o código): a observação vira obrigatória, com 10 caracteres ou mais, mesmo com o ofício", async () => {
+    const SEM = "Reajuste: sem apostilamento que cubra a competência";
+    apiForm.mockRejectedValueOnce(new ApiErro(422, "ATENÇÃO", { codigo: "CONFIRMAR_PENDENCIAS", mensagem: "ATENÇÃO", pendencias: [SEM],
+      itens: [{ codigo: "sem_apostilamento", mensagem: SEM }] })).mockResolvedValueOnce({ ok: true });
+    const { aoFeito } = montar();
+    escrever("Nº do ofício", "361/2026");
+    registrar();
+    expect(await screen.findByText(SEM)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+    escrever(/^Como e para quem a nota foi enviada/, "Outlook");
+    registrar();
+    expect(screen.getByText("Reajuste sem apostilamento: escreva como e para quem a nota foi enviada, com 10 caracteres ou mais.")).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    escrever(/^Como e para quem a nota foi enviada/, "Pelo Outlook, ao protocolo do órgão");
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalled());
+    expect(enviado(1).get("observacao")).toBe("Pelo Outlook, ao protocolo do órgão");
+  });
+
   it("certidão vencida: o registro externo passa com a marcação, sem justificativa (issue #956)", async () => {
     apiForm.mockResolvedValue({ ok: true });
     const { aoFeito } = montar({ envios: [envio({ situacao: "pendente", itens: [{ chave: "certidoes:alfa", rotulo: "CND Federal", detalhe: "venceu em 20/11/2026", estado: "vencida" }] })],

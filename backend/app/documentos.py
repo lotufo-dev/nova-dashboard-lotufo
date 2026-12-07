@@ -136,14 +136,17 @@ def _exigidos_ativos(conn) -> tuple[dict[int, dict[int, dict]], dict[int, int], 
 
 # --- situacao ---------------------------------------------------------------------------------
 
-def situacao(conn: sqlite3.Connection, entidade_id: int, tipo: dict, hoje: datetime.date) -> dict:
+def situacao(conn: sqlite3.Connection, entidade_id: int, tipo: dict, hoje: datetime.date,
+             vencida_mais_recente: bool = False) -> dict:
+    """`vencida_mais_recente` (issue #956): sem a vigente, a vencida de maior validade (a que vai no envio da nota), e
+    nao a ultima arquivada (`certidoes.ultima_emissao`)."""
     v = certidoes.vigente(conn, entidade_id, tipo["id"], na_data=hoje.isoformat())
     if v:
         dias = (_d(v["validade"]) - hoje).days
         return {"situacao": "vencendo" if dias <= limiar(v) else "ok", "dias": dias, "certidao": v}
     if certidoes.nao_se_aplica_vigora(conn, entidade_id, tipo["id"]):
         return {"situacao": "nao_se_aplica", "dias": None, "certidao": None}
-    ultima = certidoes.ultima_emissao(conn, entidade_id, tipo["id"], hoje.isoformat())
+    ultima = certidoes.ultima_emissao(conn, entidade_id, tipo["id"], hoje.isoformat(), por_validade=vencida_mais_recente)
     return {"situacao": "vencida" if ultima else "faltando", "dias": None, "certidao": ultima}
 
 

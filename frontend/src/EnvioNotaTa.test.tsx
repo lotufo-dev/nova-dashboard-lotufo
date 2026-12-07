@@ -126,6 +126,78 @@ describe("Envio da nota no kit", () => {
       confirmadas: ["Alfa: CRF FGTS sem certidão", "Alfa: CND Federal fora do envio"] });
   });
 
+  // segunda revisao da PR #984
+  const OFERECIDAS_2 = [
+    { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok",
+      certidao_id: 11, emissao: "2026-09-01", validade: "2026-12-31", marcada: true },
+    { chave: "1:estadual", entidade_id: 1, entidade: "Alfa", tipo: "estadual", rotulo: "CND Estadual", exigida: false, situacao: "ok",
+      certidao_id: 12, emissao: "2026-10-02", validade: "2027-01-30", marcada: false },
+  ];
+
+  it("com o e-mail editado, a mudança das certidões por confirmar desliga o Enviar e diz por quê; Manter volta ao gravado", async () => {
+    responder(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 }));
+    montar({ envios: [PRONTO] });
+    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /CND Federal/ }));
+    expect(screen.getByRole("button", { name: "Mudar as certidões" })).toBeTruthy();
+    expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/7/certidoes")).toBe(false);
+    const enviar = screen.getByRole("button", { name: "Enviar a nota" });
+    expect(enviar.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("Confirme ou desfaça a mudança das certidões")).toBeTruthy();
+    fireEvent.click(enviar);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Manter" }));
+    expect((screen.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    expect(confirmacao()).toBeTruthy();
+  });
+
+  it("enquanto grava a escolha, a caixa não perde o foco nem o estado: o clique fica ignorado até a resposta", async () => {
+    let soltar: (v: unknown) => void = () => {};
+    const postes: string[] = [];
+    responder(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 }), (caminho, opts) => {
+      if (caminho === "/api/notas/envio/7/certidoes") { postes.push(String(opts!.body)); return new Promise(r => { soltar = r; }); }
+      return undefined;
+    });
+    montar({ envios: [PRONTO] });
+    const federal = await screen.findByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
+    federal.focus();
+    fireEvent.click(federal);
+    await waitFor(() => expect(postes).toHaveLength(1));
+    const estadual = screen.getByRole("checkbox", { name: /CND Estadual/ }) as HTMLInputElement;
+    expect([federal.disabled, federal.getAttribute("aria-disabled")]).toEqual([false, "true"]);
+    expect(document.activeElement).toBe(federal);
+    fireEvent.click(estadual);
+    expect(postes).toHaveLength(1);
+    soltar({ ok: true });
+    await waitFor(() => expect(federal.getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("a confirmação separa pelo código do servidor: falta, vencida, carta assinada e atenção, cada linha uma vez", async () => {
+    const ITENS = [
+      { codigo: "certidao", mensagem: FALTA },
+      { codigo: "certidao_vencida", mensagem: "Alfa: CND Federal vencida em 20/11/2026" },
+      { codigo: "conferencia", mensagem: "A carta assinada tem 2 páginas; a montada, 3" },
+      { codigo: "oficio_repetido", mensagem: "Ofício 361/2026 já usado em outro envio" },
+    ];
+    responder(det({ pendencias: ITENS.map(x => x.mensagem), pendencias_itens: ITENS, vencidas: [] }));
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    const janela = within(confirmacao());
+    expect(within(janela.getByRole("group", { name: "Falta" })).getAllByRole("listitem").map(x => x.textContent)).toEqual([FALTA]);
+    expect(within(janela.getByRole("group", { name: "Vai vencida" })).getByText(ITENS[1].mensagem)).toBeTruthy();
+    expect(within(janela.getByRole("group", { name: "Carta assinada" })).getByText(ITENS[2].mensagem)).toBeTruthy();
+    expect(within(janela.getByRole("group", { name: "Atenção" })).getByText(ITENS[3].mensagem)).toBeTruthy();
+    for (const x of ITENS) expect(janela.getAllByText(x.mensagem)).toHaveLength(1);
+  });
+
+  it("certidão renovada depois da montagem: o alerta diz qual e pede montar de novo, sem travar o envio", async () => {
+    responder(det({ pendencias: [], renovadas: ["Alfa: CND Federal"], remontar: true, remontar_liberado: true }));
+    montar({ envios: [PRONTO] });
+    expect(await screen.findByText(/Alfa: CND Federal\. Monte a carta de novo para levá-la\./)).toBeTruthy();
+    expect(screen.queryByText(/Envio bloqueado/)).toBeNull();
+  });
+
   it("sem nada faltando: Enviar a nota pede a confirmação; Voltar para o e-mail não envia", async () => {
     responder(det({ pendencias: [] }));
     const { aoMudar } = montar({ envios: [PRONTO] });
