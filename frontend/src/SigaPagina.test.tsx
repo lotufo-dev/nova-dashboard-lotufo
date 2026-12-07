@@ -205,7 +205,7 @@ describe("SigaPagina: a tabela", () => {
 
   it("Detalhes em toda linha abre a página do processo", async () => {
     await mostrar(painel(TODOS));
-    const detalhes = within(linhaDe(2)).getByRole("link", { name: "Detalhes" });
+    const detalhes = within(linhaDe(2)).getByRole("link", { name: "Detalhes de Obra Beta · 2ª Medição" });
     expect(detalhes.getAttribute("href")).toBe("/siga/processos/2");
     fireEvent.click(detalhes);
     expect(ir).toHaveBeenCalledWith({ tela: "siga-processo", id: 2 }, expect.anything());

@@ -464,7 +464,7 @@ function LinhaCert({ e, l, hoje, nova, grava, aoAnexar }: {
       </td>
       <td data-rotulo="Situação">{natureza ?? traco}</td>
       <td className="k-tabela__acao">
-        <span className="k-tabela__acoes doc-acoes">
+        {(vista && (podeEmitir || podeAnexar) || itens.length > 0) && <span className="k-tabela__acoes doc-acoes">
           {vista && podeEmitir && <BotaoEmitir link={link!} empresa={e.entidade} cnpj={e.cnpj} certidao={nomeCompleto} cheio />}
           {vista && podeAnexar && (
             <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-label={`Anexar ${nomeCompleto} de ${e.entidade}`} onClick={aoAnexar}>
@@ -472,7 +472,7 @@ function LinhaCert({ e, l, hoje, nova, grava, aoAnexar }: {
             </button>
           )}
           {itens.length > 0 && <MaisAcoes soIcone rotulo={`Mais ações de ${nomeCompleto}`} itens={itens} />}
-        </span>
+        </span>}
       </td>
     </tr>
   );

@@ -136,7 +136,8 @@ function Linha({ p, robo, podeEditar, ir, destaque }: {
       )}
       <td data-rotulo="Protocolado em" className="k-tabela__curta k-num">{p.protocolado_em ? fmtData(p.protocolado_em) : traco}</td>
       <td className="k-tabela__acao sg-detalhes">
-        <Link className="k-botao k-botao--pequeno k-botao--contorno" para={{ tela: "siga-processo", id: p.id }} ir={ir}>Detalhes</Link>
+        <Link className="k-botao k-botao--pequeno k-botao--contorno" para={{ tela: "siga-processo", id: p.id }} ir={ir}
+          aria-label={`Detalhes de ${p.obra ? `${p.obra} · ${p.o_que_e}` : p.nome || p.complemento || p.codigo || "processo"}`}>Detalhes</Link>
       </td>
     </tr>
   );
@@ -573,7 +574,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
         <div className="k-cartao__rolagem"><table className="k-tabela k-tabela--blocos sg-tabela" aria-label="Em andamento" aria-busy="true">
           <tbody>{[0, 1, 2, 3, 4].map(i => (
             <tr key={i} className="k-tabela__linha"><th scope="row" className="k-tabela__principal"><Esqueleto forma="longo" /><Esqueleto forma="rotulo" /></th>
-              <td><Esqueleto forma="medio" /></td><td><Esqueleto forma="curto" /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto forma="medio" /></td><td className="k-tabela__acao" /></tr>
+              <td><Esqueleto forma="medio" /></td><td><Esqueleto forma="curto" /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto forma="curto" /></td><td className="k-tabela__acao" /></tr>
           ))}</tbody>
         </table></div>
       </section>

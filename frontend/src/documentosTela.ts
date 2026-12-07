@@ -177,7 +177,8 @@ export function vencimentoDaLinha(l: LinhaCertidao, hoje: string): { tom: "ruim"
     const n = l.certidao ? Math.round((utc(hoje) - utc(l.certidao.validade.slice(0, 10))) / MS_DIA) : 0;
     return { tom: "ruim", texto: n > 0 ? `Vencida há ${n} ${n > 1 ? "dias" : "dia"}` : "Vencida" };
   }
-  const n = l.dias ?? 0;
+  if (l.dias === null) return { tom: null, texto: "—" };
+  const n = l.dias;
   if (n <= 0) return { tom: "ruim", texto: "Vence hoje" };
   const texto = n === 1 ? "Vence amanhã" : `Vence em ${n} dias`;
   return { tom: n <= DIAS_AVISO_VENCIMENTO ? "alerta" : null, texto };
