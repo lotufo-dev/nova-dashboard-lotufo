@@ -38,6 +38,26 @@ def _pdf_upload(dados, nome="assinado.pdf"):
     return {"arquivo": (nome, dados, "application/pdf")}
 
 
+def test_tentar_novamente_pela_api_so_na_conferencia_que_nao_terminou(api, monkeypatch):
+    """Issue #956 (P20): a conferencia do assinado roda em segundo plano; "Tentar novamente" so' na que nao terminou."""
+    from app import conferencia_cartas
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={}).status_code == 200
+    pac = cl.get(f"/api/protocolos/{pid}/pacote").content
+    rodadas = []
+    monkeypatch.setattr(conferencia_cartas, "_em_segundo_plano", lambda *a: rodadas.append(a))
+    d = cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(_assinar(pac))).json()
+    assert d["conferencia"] == {"situacao": "conferindo"} and len(rodadas) == 1
+    r = cl.post(f"/api/protocolos/{pid}/conferir", json={})
+    assert r.status_code == 409 and "já está rodando" in r.json()["detail"]
+    conferencia_cartas.rodar(*rodadas[0])
+    assert cl.get(f"/api/protocolos/{pid}").json()["conferencia"]["ok"] is True
+    r = cl.post(f"/api/protocolos/{pid}/conferir", json={})
+    assert r.status_code == 409 and "já terminou" in r.json()["detail"]
+
+
 def test_fluxo_completo_pela_api(api):
     cl, cid, mid = api
     r = cl.post(f"/api/contratos/{cid}/protocolos", json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"})
@@ -856,3 +876,33 @@ def test_obra_sem_destinatario_e_fiscal_sem_email_a_api_recusa_com_mensagem_clar
     assert r.status_code in (400, 422) and "Informe ao menos um destinatário" in r.text, r.text
     assert falso.enviados == []
     assert _estado(pid) == ({"situacao": "assinado", "envio_id": None, "envio_reservado_em": None}, 0)
+
+
+def test_dois_tentar_novamente_simultaneos_rodam_uma_conferencia(api, monkeypatch):
+    """Regra do envio: dois POST simultaneos resultam em 1x200 e 1x409 (a segunda ve' a rodada da primeira)."""
+    from app import conferencia_cartas
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    cl.post(f"/api/protocolos/{pid}/montar", json={})
+    pac = cl.get(f"/api/protocolos/{pid}/pacote").content
+    rodadas = []
+    monkeypatch.setattr(conferencia_cartas, "_em_segundo_plano", lambda *a: rodadas.append(a))
+    cl.post(f"/api/protocolos/{pid}/assinado", files=_pdf_upload(_assinar(pac)))
+    c = db.get_conn()       # a rodada do anexo parou no meio (servidor reiniciou): a conferencia nao terminou
+    c.execute("UPDATE protocolos SET conferencia=? WHERE id=?",
+              ('{"situacao": "nao_terminou", "motivo": "parou"}', pid))
+    c.commit(); c.close()
+    largada, respostas = threading.Barrier(2, timeout=10), []
+
+    def tentar():
+        largada.wait()
+        respostas.append(cl.post(f"/api/protocolos/{pid}/conferir", json={}))
+
+    ts = [threading.Thread(target=tentar) for _ in range(2)]
+    for x in ts:
+        x.start()
+    for x in ts:
+        x.join()
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    assert len(rodadas) == 2        # a do anexo e uma so' do Tentar novamente

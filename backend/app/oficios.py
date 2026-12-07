@@ -29,12 +29,32 @@ def na_carta(canon: str) -> str:
     return canon.replace("-", "/")
 
 
+def seguinte(canon: str) -> str:
+    """O numero logo depois de `canon` ("CT-404-LT-2026" -> "CT-405-LT-2026"): a segunda carta do mesmo envio (a carta
+    de reajuste da medicao, issue #953; a carta da segunda NF na MTPAR, issue #956). O contador e' da empresa: a pessoa
+    confere."""
+    partes = canon.split("-")
+    partes[1] = f"{int(partes[1]) + 1:03d}"
+    return "-".join(partes)
+
+
+def em_sequencia(canon: str, quantas: int) -> list[str]:
+    """`quantas` numeros seguidos a partir de `canon` (o primeiro e' ele)."""
+    out = [canon]
+    while len(out) < quantas:
+        out.append(seguinte(out[-1]))
+    return out
+
+
 def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
-    """Outros documentos com o mesmo numero de oficio (aviso, nao trava)."""
+    """Outros documentos com o mesmo numero de oficio (aviso, nao trava). Issue #956: no protocolo conta tambem o numero
+    das outras cartas do pacote montado (`montado_oficios`, a carta da segunda NF na MTPAR)."""
     out = []
     for r in conn.execute(
             f"SELECT p.id, {nome_obra.COLUNAS} FROM protocolos p JOIN contratos c ON c.id=p.contrato_id "
-            "WHERE p.numero_oficio=? AND p.situacao<>'descartado' ORDER BY p.id", (canon,)):
+            "WHERE (p.numero_oficio=? OR EXISTS (SELECT 1 FROM json_each(COALESCE(p.montado_oficios, '[]')) j "
+            "WHERE json_extract(j.value, '$.numero_oficio')=?)) AND p.situacao<>'descartado' ORDER BY p.id",
+            (canon, canon)):
         if ignorar == ("protocolo", r["id"]):
             continue
         out.append(f"protocolo {r['id']} ({nome_obra.exibicao(r)})")

@@ -110,6 +110,14 @@ def banco_modelo(request, monkeypatch, _banco_modelo):
 
 
 @pytest.fixture(autouse=True)
+def conferencia_do_assinado_na_hora(monkeypatch):
+    """Issue #956: a conferencia do assinado (carta da medicao e pacote do envio da nota) roda numa thread do servidor;
+    nos testes, na hora, para o teste ler o resultado logo depois de anexar. Quem testa a thread troca de novo."""
+    from app import conferencia_cartas
+    monkeypatch.setattr(conferencia_cartas, "_em_segundo_plano", conferencia_cartas.rodar)
+
+
+@pytest.fixture(autouse=True)
 def sem_ocr(monkeypatch):
     """OCR desligado por padrao: o resultado de um teste nao pode depender do Tesseract instalado na
     maquina. Quem testa o OCR religa (`leitura_pdf.configuracao_ocr` real ou texto simulado)."""

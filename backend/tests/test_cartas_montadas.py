@@ -363,6 +363,20 @@ def test_carta_separada_monta_duas_e_o_email_leva_as_duas_e_a_planilha_de_reajus
     assert [p["codigo"] for p in pv["pendencias"]].count("carta_sem_assinatura") == 2
 
 
+def test_email_separado_nao_junta_as_cartas_no_envio_da_planilha(api):
+    """Issue #956: medicao e reajuste em e-mails separados (email_separado) nao saem juntos num e-mail so' do envio
+    da planilha/carta; o cadastro ja' recusa o jeito fora da MT-PAR, SES e prefeituras, e o envio recusa de novo."""
+    from app import cartas_medicao
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta("email_separado"))
+    mid = _medicao(cl, cid, reajuste_valor="1.000,01", arquivos={
+        "planilha_pdf": _pdf(f"planilha {DIRETORIA}", "planilha.pdf"), "reajuste_xlsx": _xlsx(),
+        "reajuste_pdf": _pdf(f"reajuste {DIRETORIA}", "reajuste.pdf")})
+    r = _previa(cl, mid)
+    assert r.status_code == 422 and r.json()["detail"] == cartas_medicao.EMAIL_SEPARADO
+    assert set(cartas_medicao.FAMILIAS_EMAIL_SEPARADO) == set(planilha_envio.FAMILIAS_SEM_ENVIO)
+
+
 def test_carta_do_reajuste_herda_o_ac_editado_e_o_ac_vale_para_as_proximas(api):
     """Q11: o A/C trocado vale para as proximas cartas do contrato; a edicao do corpo, so' para aquela carta."""
     cl, aplicar = api

@@ -1261,6 +1261,14 @@ def preparar(raiz: Path) -> dict:
         if c is not None:
             contratos.append(c)
             o = por_chave_orgao.get(c["orgao"])
+            # issue #956: medicao e reajuste em e-mails separados so' existem onde a carta e' a da nota (MT-PAR, SES,
+            # prefeituras): ali o envio da nota ja' manda um e-mail por medicao. O envio da planilha/carta junta as
+            # cartas num e-mail so', entao o orgao que recebe a planilha nao aceita o jeito
+            if ((c.get("carta_medicao") or {}).get("reajuste") == "email_separado" and o is not None
+                    and o["familia"] not in cartas_medicao.FAMILIAS_EMAIL_SEPARADO):
+                erros.append(f"contratos/{arquivo.name}: carta_medicao.reajuste: email_separado só vale onde a carta é "
+                             "a da nota (MT-PAR, SES e prefeituras); neste órgão a planilha/carta vai num e-mail só: "
+                             "use carta_separada")
             if c["pecas_no_oficio"] and o is not None:
                 _pecas_no_oficio_do_contrato(c["pecas_no_oficio"], c["orgao"], o,
                                              f"contratos/{arquivo.name}: pecas_no_oficio", erros)

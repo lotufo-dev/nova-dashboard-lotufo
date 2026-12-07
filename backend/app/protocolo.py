@@ -18,7 +18,7 @@ from html import escape
 from app import nome_obra
 from app import (arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
                  documentos, envio_reserva, espelhos, frc, leitura_pdf, medicoes, oficios, pdfs, tempo)
-from app import html_email, reajuste, siga
+from app import ancoras_docusign, conferencia_cartas, html_email, reajuste, siga
 
 TIPOS_PECA = cadastro_arquivos.TIPOS_PECA
 ROTULO_NATUREZA = {"execucao": "Medição", "projeto": "Projeto", "reajuste": "Reajuste"}
@@ -433,11 +433,12 @@ def _valor_da_nota(m: dict) -> int:
     return v or 0
 
 
-def _lista(conn, p: dict, familia: str, regras: dict, ms: list[dict]) -> str:
-    """Itens da carta: notas (numero e valor), certidoes, pecas. SES numera; as outras usam i., ii."""
+def _lista(conn, p: dict, familia: str, regras: dict, ms: list[dict], docs: list[dict] | None = None) -> str:
+    """Itens da carta: notas (numero e valor), certidoes, pecas. SES numera; as outras usam i., ii. `docs` (issue #956,
+    a carta por NF da MTPAR): as notas desta carta; sem ele, as do envio."""
     e = _etapa(familia, p["etapa"])
     itens = []
-    docs = _docs_nota(conn, [m["id"] for m in ms])
+    docs = _docs_nota(conn, [m["id"] for m in ms]) if docs is None else docs
     if familia == "ses":
         total = sum(_valor_da_nota(m) for m in ms)
         itens.append(f"Nota Fiscal – R$ {_brl(total)}")
@@ -554,15 +555,18 @@ def _familia_cita_o_termo(textos: dict, p: dict) -> bool:
     return any(MARCADOR_APOSTILAMENTO in (_texto(textos, k, p) or "") for k in ("carta_corpo", "carta_assunto"))
 
 
-def _campos(conn, p: dict, c: dict, familia: str, regras: dict, ms: list[dict], frase: str | None = None) -> dict:
+def _campos(conn, p: dict, c: dict, familia: str, regras: dict, ms: list[dict], frase: str | None = None,
+            oficio: str | None = None, docs: list[dict] | None = None) -> dict:
     """`frase`: a do termo de apostilamento, ja' lida por quem monta ou monta a previa; None mantem o marcador
-    {apostilamento} no texto (o texto padrao da carta, que a tela mostra e edita)."""
+    {apostilamento} no texto (o texto padrao da carta, que a tela mostra e edita). `oficio` e `docs` (issue #956): o
+    numero e as notas de uma das cartas por NF da MTPAR; sem eles, os do protocolo."""
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
     m0 = ms[0]
+    oficio = oficio or p["numero_oficio"]
     return {"apostilamento": MARCADOR_APOSTILAMENTO if frase is None else frase,            # issue #278
             "razao_social": em.get("razao_social", ""), "cnpj": em.get("cnpj", ""),
-            "oficio": p["numero_oficio"] or "",
-            "oficio_barra": oficios.na_carta(p["numero_oficio"]) if p["numero_oficio"] else "", "medicao": " e ".join(titulo(m) for m in ms),
+            "oficio": oficio or "",
+            "oficio_barra": oficios.na_carta(oficio) if oficio else "", "medicao": " e ".join(titulo(m) for m in ms),
             # "à 23ª Medição" / "ao Reajuste da 23ª Medição" (a carta real diz "relativos a ...")
             "a_medicao": " e ".join(("ao " if m["tipo"] == "reajuste" else "à ") + titulo(m) for m in ms),
             "municipio": c.get("municipio") or "Cuiabá",
@@ -570,7 +574,7 @@ def _campos(conn, p: dict, c: dict, familia: str, regras: dict, ms: list[dict], 
             "periodo": _periodo(conn, m0), "competencia": f"{m0['competencia'][5:7]}/{m0['competencia'][:4]}",
             "obra": _obra(c), "instrumento": c.get("numero_instrumento") or "",
             "objeto": carta.objeto_na_frase(carta.objeto_do_contrato(c)),
-            "lista": _lista(conn, p, familia, regras, ms), "saudacao": espelhos.saudacao()}
+            "lista": _lista(conn, p, familia, regras, ms, docs), "saudacao": espelhos.saudacao()}
 
 
 def _texto(textos: dict, chave: str, p: dict) -> str:
@@ -590,12 +594,14 @@ def corpo_padrao(conn, protocolo_id: int) -> str:
         conn, p, c, familia, regras, _medicoes(conn, protocolo_id))).strip()
 
 
-def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "") -> carta.Carta:
-    """`corpo` ja' renderizado; `frase`, a do termo, entra tambem no assunto."""
+def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", oficio: str | None = None,
+           docs: list[dict] | None = None, ancora: str | None = None) -> carta.Carta:
+    """`corpo` ja' renderizado; `frase`, a do termo, entra tambem no assunto. `oficio` e `docs`: os de uma carta por NF
+    (issue #956); `ancora`: o texto invisivel do DocuSign na linha da assinatura (o pacote montado leva)."""
     c = _contrato(conn, p["contrato_id"])
     familia, regras, o = _orgao(conn, c)
     cfg = carta.config(conn)
-    campos = _campos(conn, p, c, familia, regras, _medicoes(conn, p["id"]), frase)
+    campos = _campos(conn, p, c, familia, regras, _medicoes(conn, p["id"]), frase, oficio, docs)
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
     ac = []
     if f:
@@ -613,11 +619,51 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "") -> c
         ref += f" – {objeto}"
     textos = cfg["familias"][familia]
     local = carta.preencher(textos.get("local") or "Cuiabá/MT", campos)
-    return carta.Carta(numero=oficios.na_carta(p["numero_oficio"]), local_data=f"{local}, {carta.data_extenso(hoje)}.",
+    return carta.Carta(numero=oficios.na_carta(oficio or p["numero_oficio"]),
+                       local_data=f"{local}, {carta.data_extenso(hoje)}.",
                        destinatario=regras.get("carta_destinatario") or [o["nome"]], ac=ac, referencia=ref,
                        assunto=carta.preencher(_texto(textos, "carta_assunto", p), campos),
                        vocativo=vocativo, corpo=corpo, assinatura=textos.get("assinatura") or cfg.get("signatario") or [],
-                       emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {})
+                       emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {},
+                       ancora=ancora)
+
+
+# --- cartas do pacote (issue #956, P20 e P39) -------------------------------------------------------
+#
+# A carta do envio da nota sai com a ancora da diretoria na linha da assinatura, como a carta da medicao (#953), e o
+# assinado volta e e' conferido em segundo plano (`conferencia_cartas`, alvo PROTOCOLO). Na MTPAR a carta e' a da nota
+# e e' uma por NF (P39): com duas notas ou mais, o pacote leva carta 1 + NF 1, carta 2 + NF 2 e as certidoes no fim, no
+# mesmo e-mail; cada carta tem o seu numero, em sequencia a partir do digitado (docs/adr/0033). Com uma NF (ou
+# nenhuma), a carta unica de sempre.
+FAMILIAS_CARTA_POR_NF = ("mtpar",)
+ANCORA_DA_CARTA = ancoras_docusign.PAPEIS["diretoria"][1]
+TEXTO_SEM_A_LISTA = ("O texto da carta foi editado sem a lista das notas: com mais de uma nota, cada carta leva só a "
+                     "sua. Volte ao texto padrão (ou deixe a lista como o sistema a escreve) e monte de novo")
+
+
+def _nfs(docs: list[dict]) -> list[dict]:
+    return [d for d in docs if d["tipo_doc"] in ("nfs", "nf")]
+
+
+def por_nf(familia: str, docs: list[dict]) -> bool:
+    """P39: a carta por NF (MTPAR) com mais de uma nota."""
+    return familia in FAMILIAS_CARTA_POR_NF and len(_nfs(docs)) > 1
+
+
+def oficios_previstos(conn, p: dict) -> list[dict]:
+    """As cartas do pacote, [{numero_oficio, nf}] em ordem: as que o pacote montado levou ou, sem ele (ou montado antes
+    da migracao 116), as que sairiam agora."""
+    if p.get("montado_oficios") and p["situacao"] in ("montado", "assinado", "enviado"):
+        return json.loads(p["montado_oficios"])
+    familia, _, e, _ = _contexto(conn, p)
+    if not e.carta or not p["numero_oficio"]:
+        return []
+    docs = _docs_nota(conn, [m["id"] for m in _medicoes(conn, p["id"])]) if "notas" in e.partes else []
+    if not por_nf(familia, docs):
+        return [{"numero_oficio": p["numero_oficio"], "nf": None}]
+    nfs = _nfs(docs)
+    return [{"numero_oficio": n, "nf": d["numero_nf"] or d["nome"]}
+            for n, d in zip(oficios.em_sequencia(p["numero_oficio"], len(nfs)), nfs)]
 
 
 # --- montar ----------------------------------------------------------------------------------------
@@ -1005,10 +1051,28 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     editado = None if base.strip() == padrao.strip() else base
     frase = frase_do_apostilamento(aps)
     cita = MARCADOR_APOSTILAMENTO in base or MARCADOR_APOSTILAMENTO in (_texto(textos, "carta_assunto", p) or "")
-    a_assinar = _carta(conn, p, _renderizar(base, frase), hoje, frase)
-    if sem_dado := campos_sem_dado(a_assinar.corpo, a_assinar.assunto):
-        raise ValueError(f"A carta tem campo sem dado: {', '.join(sem_dado)}. Corrija o texto da carta (ou o do "
-                         "cadastro das cartas) antes de montar")
+    # issue #956 (P20, P39): cada carta sai com a ancora da diretoria; na MTPAR com mais de uma NF, uma carta por NF,
+    # cada uma com a sua nota na lista e o seu numero, em sequencia
+    docs_do_envio = _docs_nota(conn, [m["id"] for m in ms]) if "notas" in e.partes else []
+    cartas_nf: list[tuple[str, dict, carta.Carta]] = []
+    if por_nf(familia, docs_do_envio):
+        toda = _lista(conn, p, familia, regras, ms, docs_do_envio)
+        if toda not in base:
+            raise ValueError(TEXTO_SEM_A_LISTA)
+        nfs = _nfs(docs_do_envio)
+        for numero, d in zip(oficios.em_sequencia(p["numero_oficio"], len(nfs)), nfs):
+            corpo_nf = base.replace(toda, _lista(conn, p, familia, regras, ms, [d]))
+            cartas_nf.append((numero, d, _carta(conn, p, _renderizar(corpo_nf, frase), hoje, frase, numero, [d],
+                                                ancora=ANCORA_DA_CARTA)))
+        a_assinar = cartas_nf[0][2]
+    else:
+        a_assinar = _carta(conn, p, _renderizar(base, frase), hoje, frase, ancora=ANCORA_DA_CARTA)
+    for ct in [x[2] for x in cartas_nf] or [a_assinar]:
+        if sem_dado := campos_sem_dado(ct.corpo, ct.assunto):
+            raise ValueError(f"A carta tem campo sem dado: {', '.join(sem_dado)}. Corrija o texto da carta (ou o do "
+                             "cadastro das cartas) antes de montar")
+    montado_oficios = ([{"numero_oficio": n, "nf": d["numero_nf"] or d["nome"]} for n, d, _ in cartas_nf]
+                       or [{"numero_oficio": p["numero_oficio"], "nf": None}])
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
     partes: list[bytes] = []
     if e.capa:
@@ -1021,11 +1085,17 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     certidoes_no_pacote: list[dict] | None = None
     for parte in e.partes:
         if parte == "carta":
-            partes.append(carta.gerar(a_assinar))
+            if cartas_nf:          # P39: carta 1 + NF 1, carta 2 + NF 2...
+                for _, d, ct in cartas_nf:
+                    partes += [carta.gerar(ct), _bytes(d["arquivo"])]
+            else:
+                partes.append(carta.gerar(a_assinar))
         elif parte == "notas":
-            docs = _docs_nota(conn, [m["id"] for m in ms])
+            docs = docs_do_envio
             frcs_no_pacote = sorted(d["id"] for d in docs if d["tipo_doc"] == "fatura")   # issue #169 (041)
             notas_no_pacote = sorted(d["id"] for d in docs if d["tipo_doc"] != "fatura")  # issue #873 (096)
+            ja_foram = {d["id"] for _, d, _ in cartas_nf}
+            docs = [d for d in docs if d["id"] not in ja_foram]          # a NF ja' foi atras da carta dela
             if docs and e.divisorias:
                 partes.append(carta.pagina_titulo(["NOTA FISCAL"], em))
             partes += [_bytes(d["arquivo"]) for d in docs]
@@ -1054,8 +1124,8 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         _editavel(_linha(conn, protocolo_id), conn)
         conn.execute("UPDATE protocolos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
                      "montado_em=datetime('now'), assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, "
-                     "situacao='montado', montado_frcs=?, montado_notas=?, montado_apostilamentos=?, montado_certidoes=? "
-                     "WHERE id=?",
+                     "situacao='montado', montado_frcs=?, montado_notas=?, montado_apostilamentos=?, montado_certidoes=?, "
+                     "montado_oficios=? WHERE id=?",
                      (editado, rel, sha, n, None if frcs_no_pacote is None else json.dumps(frcs_no_pacote),
                       None if notas_no_pacote is None else json.dumps(notas_no_pacote),
                       # o mapa do que foi de fato renderizado: so' o texto que usa a frase compara depois
@@ -1063,9 +1133,11 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
                       json.dumps({"cita": cita, "apostilamentos": aps if cita else [],
                                   "timbre": carta.textos_do_timbre(em)})
                       if familia in FAMILIAS_OFICIO_REAJUSTE else None,
-                      None if certidoes_no_pacote is None else json.dumps(certidoes_no_pacote), protocolo_id))
+                      None if certidoes_no_pacote is None else json.dumps(certidoes_no_pacote),
+                      json.dumps(montado_oficios, ensure_ascii=False), protocolo_id))
         auditoria.registrar(conn, usuario_id, "protocolo.montar", "protocolo", protocolo_id, None,
                             {"sha256": sha, "paginas": n, "tamanho": len(pdf), "corpo": base,       # issue #448
+                             "oficios": [x["numero_oficio"] for x in montado_oficios],               # issue #956
                              **({"certidoes": [x["chave"] for x in certidoes_no_pacote]}
                                 if certidoes_no_pacote is not None else {})})
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_arquivo(conn, p)}
@@ -1168,12 +1240,14 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
         elif not p["assinado_arquivo"]:
             out.append({"codigo": "nao_assinado", "mensagem": "Pacote ainda não assinado"})
         else:
-            for a in (json.loads(p["conferencia"] or "{}").get("avisos") or []):
-                out.append({"codigo": "conferencia", "mensagem": a["mensagem"]})
-        repetido = oficios.usos(conn, p["numero_oficio"], ignorar=("protocolo", p["id"])) if p["numero_oficio"] else []
-        if repetido:
-            out.append({"codigo": "oficio_repetido",
-                        "mensagem": f"Ofício {p['numero_oficio']} já usado em {', '.join(repetido)}"})
+            # issue #956 (P20): a conferencia do assinado roda em segundo plano; o envio nao espera por ela, e a janela
+            # de confirmacao lista o que ela apontou (a carta sem assinatura detectada), ou que ainda nao terminou
+            out += conferencia_cartas.pendencias(p, None, codigo_aviso="conferencia")
+        for numero in [x["numero_oficio"] for x in oficios_previstos(conn, p)] or [p["numero_oficio"]]:
+            repetido = oficios.usos(conn, numero, ignorar=("protocolo", p["id"])) if numero else []
+            if repetido:
+                out.append({"codigo": "oficio_repetido",
+                            "mensagem": f"Ofício {numero} já usado em {', '.join(repetido)}"})
     limite = regras.get("limite_mb_por_documento")
     rel = p["assinado_arquivo"] or p["montado_arquivo"]
     if limite and rel and arquivos.caminho_seguro(rel).stat().st_size > limite * 1024 * 1024:
@@ -1351,7 +1425,10 @@ def detalhe(conn, protocolo_id: int, hoje: datetime.date | None = None) -> dict:
                          "WHERE e.id=?", (p["envio_id"],)).fetchone() if p["envio_id"] else None
     return {**p, "familia": familia, "etapa_rotulo": e.rotulo, "tem_carta": e.carta,
             "medicoes": [{**m, "titulo": titulo(m)} for m in _medicoes(conn, protocolo_id)],
-            "pecas": _pecas(conn, protocolo_id), "conferencia": json.loads(p["conferencia"] or "null"),
+            "pecas": _pecas(conn, protocolo_id),
+            # issue #956: a conferencia do assinado como a tela a le (conferindo | terminou | nao_terminou)
+            "conferencia": conferencia_cartas.ler(p["conferencia"]) if p["assinado_arquivo"] else None,
+            "oficios": oficios_previstos(conn, p) if e.carta else [],
             "pendencias": pendencias(conn, p, hoje),
             "nome_arquivo": nome_arquivo(conn, p) if p["montado_arquivo"] else None,
             "enviado_em": envio["enviado_em"] if envio else None, "enviado_por": envio["nome"] if envio else None,
@@ -1484,6 +1561,10 @@ def _recusar_termo_fora_do_assinado(conn, p: dict, montado: list[str], assinado:
 
 
 def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> dict:
+    """O pacote montado de volta do DocuSign. Recusa na hora so' o que nao pode sair (a FRC e o termo de
+    apostilamento de outra montagem, o pacote de notas de antes). A conferencia do assinado (paginas, carimbo e a
+    assinatura em cada ancora da diretoria) roda em segundo plano depois do commit (issue #956, P20): o envio nao
+    espera por ela, e a janela de confirmacao lista o que ela apontou. Trocar o assinado e' anexar de novo."""
     p = _linha(conn, protocolo_id)
     _editavel(p, conn)
     if not p["montado_arquivo"]:
@@ -1492,9 +1573,9 @@ def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> di
     _recusar_frc_fora_do_assinado(conn, p, assinado)         # antes de ler o montado: a recusa barata primeiro
     if velho := notas_do_pacote_mudaram(conn, p):            # issue #873: assinar o pacote de antes nao resolve
         raise ValueError(velho)
-    montado = assinatura.textos(_bytes(p["montado_arquivo"]))
-    _recusar_termo_fora_do_assinado(conn, p, montado, assinado)     # o lock confere o mesmo montado (sha256)
-    conf = assinatura.conferir(montado, assinado)
+    if _contexto(conn, p)[0] in FAMILIAS_OFICIO_REAJUSTE:    # so' o oficio que cita o termo le o montado aqui
+        montado = assinatura.textos(_bytes(p["montado_arquivo"]))
+        _recusar_termo_fora_do_assinado(conn, p, montado, assinado)     # o lock confere o mesmo montado (sha256)
     rel, sha = arquivos.gravar_bytes("protocolos", pdf, "pdf")
     with db.mutacao(conn):
         # rodada 5 da PR #179: de novo sob o lock; a FRC gerada de novo ou o pacote montado de novo no meio recusa
@@ -1506,10 +1587,24 @@ def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> di
         _recusar_frc_fora_do_assinado(conn, agora, assinado)
         if velho := notas_do_pacote_mudaram(conn, agora):
             raise ValueError(velho)
+        marca, rodada = conferencia_cartas.marca(usuario_id)
         conn.execute("UPDATE protocolos SET assinado_arquivo=?, assinado_sha256=?, assinado_em=datetime('now'), "
-                     "conferencia=?, situacao='assinado' WHERE id=?", (rel, sha, json.dumps(conf), protocolo_id))
-        auditoria.registrar(conn, usuario_id, "protocolo.assinado", "protocolo", protocolo_id, None,
-                            {"sha256": sha, "conferencia": conf})
+                     "conferencia=?, situacao='assinado' WHERE id=?", (rel, sha, marca, protocolo_id))
+        auditoria.registrar(conn, usuario_id, "protocolo.assinado", "protocolo", protocolo_id,
+                            {"sha256": agora["assinado_sha256"]} if agora["assinado_sha256"] else None,
+                            {"sha256": sha})
+    conferencia_cartas.disparar(protocolo_id, rodada, conferencia_cartas.PROTOCOLO)
+    return detalhe(conn, protocolo_id)
+
+
+def conferir_de_novo(conn, usuario_id: int, protocolo_id: int) -> dict:
+    """"Tentar novamente" (issue #956, P20): so' quando a conferencia do assinado nao terminou, no protocolo que ainda
+    se edita. A que terminou nao roda de novo: para conferir outro arquivo, troca-se o assinado."""
+    with db.mutacao(conn):
+        p = _linha(conn, protocolo_id)
+        _editavel(p, conn)
+        rodada = conferencia_cartas.tentar_de_novo(conn, usuario_id, None, protocolo_id, conferencia_cartas.PROTOCOLO)
+    conferencia_cartas.disparar(protocolo_id, rodada, conferencia_cartas.PROTOCOLO)
     return detalhe(conn, protocolo_id)
 
 
@@ -1571,7 +1666,8 @@ def lista_anexos(conn, ps: list[dict], anexos: list[tuple[str, bytes, str]]) -> 
         if ("notas" in e.partes and "pacote" in origens) or "nota" in origens or "frc" in origens else []
     n_nf = sum(d["tipo_doc"] != "fatura" for d in docs)
     n_frc = sum(d["tipo_doc"] == "fatura" for d in docs)
-    itens = ["ofício"] if "pacote" in origens else []
+    cartas = sum(len(oficios_previstos(conn, p)) for p in ps) if "pacote" in origens else 0
+    itens = ["ofícios" if cartas > 1 else "ofício"] if "pacote" in origens else []     # issue #956: carta por NF
     if n_nf:
         itens.append("nota fiscal" if n_nf == 1 else "notas fiscais")
     if n_frc:
@@ -1663,6 +1759,10 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
     textos = carta.config(conn)["familias"][familia]
     todas = [m for x in ps for m in _medicoes(conn, x["id"])]
     campos = _campos(conn, ps[0], c, familia, regras, todas, frase_do_apostilamento(apostilamentos(conn, familia, todas)))
+    # issue #956 (P39): as cartas por NF vao no mesmo e-mail; o assunto e o texto citam todos os numeros
+    numeros = [x["numero_oficio"] for p in ps for x in oficios_previstos(conn, p)]
+    if len(numeros) > 1:
+        campos.update(oficio=_e_lista(numeros), oficio_barra=_e_lista([oficios.na_carta(n) for n in numeros]))
     k_assunto, k_corpo = ("nota_email_assunto", "nota_email_corpo") if e.chave == "nota" else \
         ("email_assunto", "email_corpo")
     para, copia = _destinatarios(conn, regras, e, c, hoje)

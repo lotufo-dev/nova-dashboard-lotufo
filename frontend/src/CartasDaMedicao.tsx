@@ -81,7 +81,7 @@ function situacao(c: CartaMontada | null) {
   return seloDaConferencia(c.conferencia);
 }
 
-function seloDaConferencia(f: Conferencia | null | undefined, pequeno = false) {
+export function seloDaConferencia(f: Conferencia | null | undefined, pequeno = false) {
   if (!f || f.situacao === "nao_terminou") return <Selo tom="alerta" pequeno={pequeno}>Não conferida</Selo>;
   if (f.situacao === "conferindo") return <Selo tom="info" pequeno={pequeno}>Conferindo</Selo>;
   return f.ok ? <Selo tom="bom" pequeno={pequeno}>Conferida</Selo>

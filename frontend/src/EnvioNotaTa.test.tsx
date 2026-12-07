@@ -389,7 +389,7 @@ describe("Envio da nota no kit", () => {
 
   it("com carta, Enviar só libera depois do assinado; a carta assinada volta pela área de soltar", async () => {
     responder(det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "362/2026", paginas: ["Carta"] } }));
-    apiForm.mockResolvedValue({ conferencia: { ok: true, avisos: [] } });
+    apiForm.mockResolvedValue({ conferencia: { situacao: "conferindo" } });
     montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
     const enviar = await screen.findByRole("button", { name: "Enviar a nota" });
     expect(enviar.getAttribute("aria-disabled")).toBe("true");
@@ -398,6 +398,57 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("link", { name: "Baixar para assinar" }).getAttribute("href")).toBe("/api/protocolos/7/pacote");
     expect(screen.getByText(/Arraste a carta assinada/)).toBeTruthy();
+  });
+
+  it("carta assinada (issue #956, parte B): o selo da conferência em segundo plano, relida até terminar; Divergente diz o porquê", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const carta = (conferencia: unknown) => det({ pendencias: [], situacao_protocolo: "assinado",
+        carta: { oficio: "362/2026", paginas: ["Carta"], conferencia } });
+      let vez = 0;
+      const AVISO = "Página(s) 1 sem a assinatura na âncora da diretoria.";
+      responder(null, caminho => caminho === "/api/notas/envio/7"
+        ? (vez++ === 0 ? carta({ situacao: "conferindo" })
+          : carta({ situacao: "terminou", ok: false, avisos: [{ codigo: "ancora_sem_assinatura", mensagem: AVISO }] }))
+        : undefined);
+      montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+      expect(await screen.findByText("Conferindo")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByText("Divergente")).toBeTruthy();
+      expect(screen.getByText(AVISO)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a conferência que não terminou: Não conferida e Tentar novamente, que pede outra rodada ao servidor", async () => {
+    responder(det({ pendencias: [], situacao_protocolo: "assinado",
+      carta: { oficio: "362/2026", paginas: ["Carta"], conferencia: { situacao: "nao_terminou", motivo: "parou" } } }));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    expect(await screen.findByText("Não conferida")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Conferir de novo a carta assinada" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/protocolos/7/conferir"
+      && (c[1] as RequestInit).method === "POST")).toBe(true));
+  });
+
+  it("MTPAR com duas notas: os dois ofícios, uma carta por NF, no mesmo e-mail", async () => {
+    responder(det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "301/2026 e 302/2026", paginas: [],
+      cartas: [{ numero_oficio: "CT-301-LT-2026", na_carta: "CT/301/LT/2026", nf: "9100" },
+        { numero_oficio: "CT-302-LT-2026", na_carta: "CT/302/LT/2026", nf: "9101" }] } }));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    expect(await screen.findByText("Ofícios")).toBeTruthy();
+    expect(screen.getByText("301/2026 e 302/2026")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ofício CT-301-LT-2026 e CT-302-LT-2026.pdf" })).toBeTruthy();
+  });
+
+  it("na confirmação, a conferência que roda ou não terminou fica em Carta assinada, não em Falta", async () => {
+    const ITENS = [{ codigo: "carta_conferindo", mensagem: "A conferência da assinatura ainda está rodando" }];
+    responder(det({ pendencias: ITENS.map(x => x.mensagem), pendencias_itens: ITENS, vencidas: [] }));
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    const janela = within(confirmacao());
+    expect(janela.queryByRole("group", { name: "Falta" })).toBeNull();
+    expect(within(janela.getByRole("group", { name: "Carta assinada" })).getByText(ITENS[0].mensagem)).toBeTruthy();
   });
 
   it("a abertura que falha diz o motivo e oferece tentar novamente", async () => {

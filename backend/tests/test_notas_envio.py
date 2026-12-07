@@ -2897,17 +2897,18 @@ def test_assinado_do_pacote_anterior_e_recusado_depois_de_montar_de_novo(conn, u
         protocolo.receber_assinado(conn, usuario["id"], pid, b"digitalizado")
     p = protocolo._linha(conn, pid)
     assert (p["situacao"], p["assinado_arquivo"]) == ("montado", None)
-    # o pacote montado de novo entre a conferencia e a gravacao: a conferencia sob o lock recusa
-    conferir = protocolo.assinatura.conferir
+    # o pacote montado de novo entre a conferencia e a gravacao: a conferencia sob o lock recusa (issue #956: a
+    # conferencia das paginas roda depois, em segundo plano; o "meio" e' a gravacao do arquivo, antes do lock)
+    gravar = protocolo.arquivos.gravar_bytes
 
     def no_meio(*a):
         conn.execute("UPDATE protocolos SET montado_sha256='outro' WHERE id=?", (pid,))
         conn.commit()
-        return conferir(*a)
-    monkeypatch.setattr(protocolo.assinatura, "conferir", no_meio)
+        return gravar(*a)
+    monkeypatch.setattr(protocolo.arquivos, "gravar_bytes", no_meio)
     with pytest.raises(ValueError, match="O pacote foi montado de novo enquanto o assinado era conferido"):
         protocolo.receber_assinado(conn, usuario["id"], pid, pacote_v2)
-    monkeypatch.setattr(protocolo.assinatura, "conferir", conferir)
+    monkeypatch.setattr(protocolo.arquivos, "gravar_bytes", gravar)
     conn.execute("UPDATE protocolos SET montado_sha256=? WHERE id=?", (p["montado_sha256"], pid))
     conn.commit()
     d = protocolo.receber_assinado(conn, usuario["id"], pid, pacote_v2)

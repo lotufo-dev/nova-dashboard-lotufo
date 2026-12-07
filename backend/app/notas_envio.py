@@ -12,7 +12,8 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 
 from app import nome_obra
-from app import arquivos, auditoria, db, documentos, frc, medicoes, notas, oficios, protocolo, tempo, texto
+from app import (arquivos, auditoria, conferencia_cartas, db, documentos, frc, medicoes, notas, oficios, protocolo, tempo,
+                 texto)
 
 log = logging.getLogger(__name__)
 
@@ -457,16 +458,23 @@ def iniciar(conn, usuario_id: int, contrato_id: int, medicao_ids: list[int], num
 
 
 def _paginas(conn, p: dict, familia: str, regras: dict, hoje: datetime.date) -> list[str]:
-    """O que vai dentro do PDF unico, na ordem de `montar` (MTPAR: oficio, NF, municipal, trabalhista...)."""
+    """O que vai dentro do PDF unico, na ordem de `montar` (MTPAR: oficio, NF, municipal, trabalhista...). Issue #956
+    (P39): na MTPAR com mais de uma NF, cada carta vem seguida da sua nota."""
     e = protocolo._etapa(familia, p["etapa"])
     ms = protocolo._medicoes(conn, p["id"])
     out = ["Capa"] if e.capa else []
+    cartas = protocolo.oficios_previstos(conn, p)
+    por_nf = len(cartas) > 1
     for parte in e.partes:
         if parte == "carta":
-            out.append(f"Ofício {oficios.na_carta(p['numero_oficio'])}" if p["numero_oficio"] else "Ofício")
+            if por_nf:
+                out += [x for c in cartas for x in (f"Ofício {oficios.na_carta(c['numero_oficio'])}", f"NF {c['nf']}")]
+            else:
+                out.append(f"Ofício {oficios.na_carta(p['numero_oficio'])}" if p["numero_oficio"] else "Ofício")
         elif parte == "notas":
             out += [("FRC " if d["tipo_doc"] == "fatura" else "NF ") + (d["numero_nf"] or d["nome"])
-                    for d in protocolo._docs_nota(conn, [m["id"] for m in ms])]
+                    for d in protocolo._docs_nota(conn, [m["id"] for m in ms])
+                    if not (por_nf and d["tipo_doc"] != "fatura")]
         elif parte == "certidoes":      # issue #956: as escolhidas (no pacote montado, as que ele levou)
             out += [f"Certidão {documentos.ROTULO.get(x['chave'].split(':')[1], x['rotulo'])} – {x['entidade']}"
                     for x in protocolo.certidoes_que_vao(conn, p, hoje)]
@@ -504,7 +512,14 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
             corpo = p["corpo_carta"] or protocolo.corpo_padrao(conn, protocolo_id)
         except ValueError:
             corpo = None
-        carta = {"oficio": oficios.na_carta(p["numero_oficio"]) if p["numero_oficio"] else None,
+        cartas = protocolo.oficios_previstos(conn, p)
+        carta = {"oficio": protocolo._e_lista([oficios.na_carta(x["numero_oficio"]) for x in cartas]) if cartas
+                 else oficios.na_carta(p["numero_oficio"]) if p["numero_oficio"] else None,
+                 # issue #956 (P20, P39): cada carta do pacote (uma por NF na MTPAR) e a conferencia do assinado, que roda
+                 # em segundo plano e fica gravada (a tela mostra o selo e a janela lista o que ela apontou)
+                 "cartas": [{"numero_oficio": x["numero_oficio"], "na_carta": oficios.na_carta(x["numero_oficio"]),
+                             "nf": x["nf"]} for x in cartas],
+                 "conferencia": conferencia_cartas.ler(p["conferencia"]) if p["assinado_arquivo"] else None,
                  "corpo": protocolo.para_tela(corpo),                                           # issue #448
                  "paginas": _paginas(conn, p, familia, regras, hoje), "montado": bool(p["montado_arquivo"]),
                  "assinado": bool(p["assinado_arquivo"]),
