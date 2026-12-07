@@ -136,14 +136,17 @@ def _exigidos_ativos(conn) -> tuple[dict[int, dict[int, dict]], dict[int, int], 
 
 # --- situacao ---------------------------------------------------------------------------------
 
-def situacao(conn: sqlite3.Connection, entidade_id: int, tipo: dict, hoje: datetime.date) -> dict:
+def situacao(conn: sqlite3.Connection, entidade_id: int, tipo: dict, hoje: datetime.date,
+             vencida_mais_recente: bool = False) -> dict:
+    """`vencida_mais_recente` (issue #956): sem a vigente, a vencida de maior validade (a que vai no envio da nota), e
+    nao a ultima arquivada (`certidoes.ultima_emissao`)."""
     v = certidoes.vigente(conn, entidade_id, tipo["id"], na_data=hoje.isoformat())
     if v:
         dias = (_d(v["validade"]) - hoje).days
         return {"situacao": "vencendo" if dias <= limiar(v) else "ok", "dias": dias, "certidao": v}
     if certidoes.nao_se_aplica_vigora(conn, entidade_id, tipo["id"]):
         return {"situacao": "nao_se_aplica", "dias": None, "certidao": None}
-    ultima = certidoes.ultima_emissao(conn, entidade_id, tipo["id"], hoje.isoformat())
+    ultima = certidoes.ultima_emissao(conn, entidade_id, tipo["id"], hoje.isoformat(), por_validade=vencida_mais_recente)
     return {"situacao": "vencida" if ultima else "faltando", "dias": None, "certidao": ultima}
 
 
@@ -706,14 +709,27 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
 
 
 def zip_vigentes(conn, entidade_id: int, na_data: str) -> tuple[str, bytes]:
+    ids = [v["id"] for chave in TIPOS_ZIP
+           if (v := certidoes.vigente(conn, entidade_id, tipo_por_chave(conn, chave)["id"], na_data=na_data))]
+    return zip_certidoes(conn, entidade_id, ids, na_data, vazio=f"não tem nenhuma certidão vigente em {_br(na_data)}")
+
+
+def zip_certidoes(conn, entidade_id: int, certidao_ids: list[int], na_data: str,
+                  vazio: str = "não tem nenhuma certidão escolhida") -> tuple[str, bytes]:
+    """O ZIP das certidoes da empresa, na ordem de TIPOS_ZIP (a falencia nunca entra, D7). `certidao_ids`: as que vao,
+    vigentes ou nao (issue #956: a escolha do envio da nota pode levar a vencida, com alerta na confirmacao)."""
     e = entidades.detalhe(conn, entidade_id)
     if e is None:
         raise ValueError(f"Entidade {entidade_id} não encontrada")
     nome = re.sub(r'[\\/:*?"<>|]', "-", _nome(e))
+    linhas = {r["chave"]: dict(r) for r in conn.execute(
+        f"SELECT c.*, t.chave FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+        f"WHERE c.entidade_id=? AND c.id IN ({','.join('?' * len(certidao_ids))})",
+        [entidade_id, *certidao_ids])} if certidao_ids else {}
     buf, n = io.BytesIO(), 0
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for chave in TIPOS_ZIP:
-            v = certidoes.vigente(conn, entidade_id, tipo_por_chave(conn, chave)["id"], na_data=na_data)
+            v = linhas.get(chave)
             if v is None or not v["arquivo"].startswith("certidoes/"):
                 continue
             caminho = arquivos.caminho_seguro(v["arquivo"])
@@ -723,7 +739,7 @@ def zip_vigentes(conn, entidade_id: int, na_data: str) -> tuple[str, bytes]:
             z.write(caminho, f"{nome} - {chave.upper()} - {v['validade']}.pdf")
             n += 1
     if n == 0:
-        raise ValueError(f"{_nome(e)} não tem nenhuma certidão vigente em {_br(na_data)}")
+        raise ValueError(f"{_nome(e)} {vazio}")
     return f"Certidoes - {nome} - {na_data}.zip", buf.getvalue()
 
 

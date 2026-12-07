@@ -55,8 +55,8 @@ def pronto_para_protocolar(conn: sqlite3.Connection, contrato_id: int, natureza:
                           "chave": t.get("chave"), "jurisdicao": t["jurisdicao"], "situacao": sit,
                           "validade": s["certidao"]["validade"] if vale else None, "dias": s["dias"],
                           "certidao_id": s["certidao"]["id"] if vale else None,
-                          # o `pendente` cobre dois casos que a tela mostra diferente: a certidao vencida (trava o
-                          # envio, docs/adr/0002) e a que nunca foi cadastrada (falta, nao trava)
+                          # o `pendente` cobre dois casos que a tela mostra diferente: a certidao vencida (vai com
+                          # alerta, docs/adr/0002, emenda de 07/12/2026) e a que nunca foi cadastrada (falta)
                           "nunca_cadastrada": s["situacao"] == "faltando",
                           "link_emissao": t.get("link_emissao")})
     if ex["regularidade"]:

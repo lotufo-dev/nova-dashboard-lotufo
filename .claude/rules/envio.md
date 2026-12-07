@@ -29,8 +29,10 @@ paths:
   fica como "envio incerto" e não se repete sozinha. Reenviar exige intenção explícita.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio
   registrado; o histórico fica.
-- **O que vai ao órgão.** O corpo é montado pela lista real de anexos. Certidão vencida trava o pacote
-  (`docs/adr/0002`). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.
+- **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
+  (`certidoes_selecao`); a vencida vai com alerta e não trava, e nenhum envio pede motivo: a janela de confirmação
+  lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de
+  07/12/2026). Link de arquivo grande só dos hosts de `DASH_SHAREPOINT_HOSTS`.
 - **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou e com essa
   pessoa logada. Uma consulta só lista mensagem, a da conversa gravada no envio; a caixa de entrada nunca é
   listada nem pesquisada. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.

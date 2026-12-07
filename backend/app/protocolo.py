@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from html import escape
 
 from app import nome_obra
-from app import (arquivos, assinatura, auditoria, carta, cadastro_arquivos, certidoes, checklist, correio, db,
+from app import (arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
                  documentos, envio_reserva, espelhos, frc, leitura_pdf, medicoes, oficios, pdfs, tempo)
 from app import html_email, reajuste, siga
 
@@ -43,13 +43,21 @@ JUSTIFICATIVA_SEM_APOSTILAMENTO = ("Sem apostilamento que cubra a competência d
 NOTA_DIVERGENTE = "nota_divergente"
 JUSTIFICATIVA_NOTA_DIVERGENTE = ("A nota diverge do espelho: escreva o motivo do envio, com pelo menos "
                                  f"{MIN_JUSTIFICATIVA} caracteres")
-# Issue #925 (decisao do dono de 01/12/2026, inverte a #213 no envio da nota): documento faltando trava o "Enviar"; a
-# saida e' "Enviar sem ela, com justificativa". O servidor exige a justificativa escrita, alem da confirmacao da lista,
-# e a grava na auditoria na transacao da reserva, antes do e-mail. Vale so' onde quem chama pede (`justificar_faltas`):
-# o envio da nota (notas_envio.enviar); o protocolo da planilha/carta segue a #213.
+# Issue #956 (P19 e regra geral da issue #950; docs/adr/0002, emenda de 07/12/2026): nenhum envio pede motivo. A
+# janela de confirmacao lista o que vai, o que falta e a certidao que vai vencida; "Confirmar" envia, e a auditoria
+# grava a lista sozinha. Substitui o "Enviar sem ela, com justificativa" da issue #925 no envio da nota.
 ETAPAS_DA_NOTA = ("nota", "unico")       # o envio da nota ao orgao (notas_envio._etapa)
-JUSTIFICATIVA_FALTA = ("Falta documento neste envio: escreva a justificativa do envio sem ele, com pelo menos "
-                       f"{MIN_JUSTIFICATIVA} caracteres")
+# Issue #956: as certidoes do envio da nota sao escolhidas pela pessoa (`certidoes_selecao`, migracao 115). A exigida
+# que nao vai e' pendencia `certidao` (falta); a escolhida vencida vai, e e' pendencia `certidao_vencida` (alerta).
+CERTIDAO_FALTA = "certidao"
+CERTIDAO_VENCIDA = "certidao_vencida"
+CERTIDOES_MUDARAM = ("As certidões escolhidas mudaram depois que o pacote foi montado: monte o pacote de novo (e "
+                     "assine de novo, se já tinha assinado)")
+# terceira rodada da revisao da PR #984: a marcada que o pacote nao leva (a exigida anexada depois da montagem, ou a
+# marcada depois): a pessoa nao mexeu no que o pacote levou, entao o texto diz as duas saidas
+CERTIDAO_FORA_DO_PACOTE = ("Há certidão marcada que não está no pacote montado: monte o pacote de novo para levá-la "
+                           "(e assine de novo, se já tinha assinado) ou desmarque-a")
+SELECAO_MUDOU = "As certidões escolhidas mudaram depois da prévia: confira o e-mail de novo antes de enviar"
 APOSTILAMENTO_MUDOU = ("O apostilamento do reajuste mudou depois da montagem: monte o pacote de novo (e assine de novo, "
                        "se já tinha assinado)")
 # Rodada 2 da PR #435: a frase do termo nunca fica no texto editavel. O texto da carta (o padrao, o gravado e o editado)
@@ -143,7 +151,8 @@ def junta_naturezas(regras: dict, o: dict, e: Etapa) -> bool:
 
 
 class Bloqueio(ValueError):
-    """D8: o que impede o envio sem justificativa possivel (certidao vencida)."""
+    """O que impede o envio sem saida pela confirmacao (FRC assinada que nao vale, pacote a montar de novo). A certidao
+    vencida deixou de bloquear em 07/12/2026 (issue #956, docs/adr/0002)."""
 
 
 class ConfirmarPendencias(ValueError):
@@ -622,17 +631,342 @@ def nome_arquivo(conn, p: dict) -> str:
     return f"{doc} - {_obra(c)} - {m['numero']:02d}ª {ROTULO_NATUREZA[p['natureza']]} ({comp}).pdf"
 
 
-def _certidoes_pdf(conn, p: dict, regras: dict, hoje: datetime.date) -> list[bytes]:
-    ex = documentos.exigidos(conn, p["contrato_id"], p["natureza"])
-    ordem = regras.get("ordem_certidoes") or sorted(t["chave"] for t in ex["tipos"])
-    tipos = sorted(ex["tipos"], key=lambda t: ordem.index(t["chave"]) if t["chave"] in ordem else 99)
+# --- certidoes do envio (issue #956, P19) -----------------------------------------------------------
+
+def _com_certidoes(e: Etapa) -> bool:
+    return "certidoes" in e.partes or "certidoes_zip" in e.soltos
+
+
+def _pdf_na_pasta(rel: str | None) -> bool:
+    """O PDF da certidao esta' na pasta de dados (a previa abre sem ele; o envio e a montagem recusam)."""
+    try:
+        return bool(rel) and arquivos.caminho_seguro(rel).is_file()
+    except ValueError:
+        return False
+
+
+def _situacao_da_validade(validade: str, emissao: str | None, hoje: datetime.date) -> str:
+    """A situacao da certidao que o pacote levou, pela validade dela (a mesma regua de `documentos.situacao`)."""
+    if validade < hoje.isoformat():
+        return "vencida"
+    dias = (datetime.date.fromisoformat(validade) - hoje).days
+    lim = documentos.limiar({"validade": validade, "emissao": emissao}) if emissao else documentos.LIMIAR_LONGA
+    return "vencendo" if dias <= lim else "ok"
+
+
+def _escolha_guardada(p: dict) -> dict | None:
+    """A escolha gravada no protocolo: {"fora": exigidas desmarcadas, "dentro": nao exigidas marcadas}, ou None (o
+    padrao: as exigidas que existem). Guardar o que a pessoa mudou, e nao a lista inteira, faz a exigida anexada depois
+    entrar marcada (segunda revisao da PR #984, achado 3). Lista (o formato da primeira versao): a escolha exata."""
+    if p.get("certidoes_selecao") is None:
+        return None
+    v = json.loads(p["certidoes_selecao"])
+    if isinstance(v, list):
+        return {"exata": set(v)}
+    return {"fora": set(v.get("fora") or []), "dentro": set(v.get("dentro") or [])}
+
+
+def _marcada(guardada: dict | None, chave: str, exigida: bool) -> bool:
+    if guardada is None:
+        return exigida
+    if "exata" in guardada:
+        return chave in guardada["exata"]
+    return chave not in guardada["fora"] if exigida else chave in guardada["dentro"]
+
+
+def _oferecidas_hoje(conn, p: dict, hoje: datetime.date) -> list[dict]:
+    """A lista da escolha pelo que existe hoje (a montagem, a escolha e o ZIP solto usam esta). Por empresa do envio,
+    as exigidas e as outras que tem certidao anexada (no ZIP solto, so' as de `documentos.TIPOS_ZIP`: a falencia nao
+    entra, D7), na ordem do cadastro do orgao. Cada uma com a certidao que iria (a vigente; sem ela, a vencida de maior
+    validade), a emissao, a validade, a situacao (`ok`, `vencendo`, `vencida`, `faltando`), se e' exigida, se esta'
+    marcada e se o PDF sumiu da pasta (`sem_arquivo`). A exigida sem certidao nenhuma vem sem `certidao_id` e nunca
+    marcada; a nao exigida sem certidao, e a que "nao se aplica", ficam fora."""
+    _, regras, e, c = _contexto(conn, p)
+    if not _com_certidoes(e):
+        return []
+    ex = documentos.exigidos(conn, c["id"], p["natureza"])
+    permitidas = documentos.TIPOS_ZIP if "certidoes_zip" in e.soltos else documentos.TIPOS
+    tipos = {t["chave"]: t for t in ex["tipos"] if t.get("chave") in permitidas}
+    exigidas = set(tipos)
+    for k in permitidas:
+        if k not in tipos:
+            r = conn.execute("SELECT * FROM certidao_tipos WHERE chave=?", (k,)).fetchone()
+            if r is not None:
+                tipos[k] = dict(r)
+    ordem = list(regras.get("ordem_certidoes") or sorted(exigidas))
+    chaves = sorted(tipos, key=lambda k: (k not in exigidas, ordem.index(k) if k in ordem else len(ordem),
+                                          permitidas.index(k)))
+    guardada = _escolha_guardada(p)
     out = []
     for eid in ex["entidades"]:
-        for t in tipos:
-            v = certidoes.vigente(conn, eid, t["id"], hoje.isoformat())
-            if v and v.get("arquivo"):
-                out.append(_bytes(v["arquivo"]))
+        ent = conn.execute("SELECT nome, nome_curto FROM entidades WHERE id=?", (eid,)).fetchone()
+        for k in chaves:
+            s = documentos.situacao(conn, eid, tipos[k], hoje, vencida_mais_recente=True)
+            cert = s["certidao"] if s["situacao"] in ("ok", "vencendo", "vencida") and s["certidao"] else None
+            if cert is None and not (k in exigidas and s["situacao"] == "faltando"):
+                continue
+            chave = f"{eid}:{k}"
+            out.append({"chave": chave, "entidade_id": eid, "entidade": ent["nome_curto"] or ent["nome"], "tipo": k,
+                        "rotulo": tipos[k]["nome"], "exigida": k in exigidas, "situacao": s["situacao"],
+                        "certidao_id": cert["id"] if cert else None, "emissao": cert["emissao"] if cert else None,
+                        "validade": cert["validade"] if cert else None,
+                        "sem_arquivo": cert is not None and not _pdf_na_pasta(cert.get("arquivo")),
+                        "marcada": cert is not None and _marcada(guardada, chave, k in exigidas)})
     return out
+
+
+def _levou(conn, p: dict, e: Etapa, hoje: datetime.date, oferecidas: list[dict] | None = None) -> list[dict] | None:
+    """O que o pacote montado levou (`montado_certidoes`); None sem pacote com certidoes. O pacote montado antes da 115
+    (sem o retrato) levou as exigidas que existiam na montagem: o retrato se refaz pelo cadastro (`_retrato_antigo`)."""
+    if not _pacote_com_certidoes(e, p):
+        return None
+    if p.get("montado_certidoes") is None:
+        return _retrato_antigo(conn, p, _oferecidas_hoje(conn, p, hoje) if oferecidas is None else oferecidas)
+    return json.loads(p["montado_certidoes"])
+
+
+def _retrato_antigo(conn, p: dict, oferecidas: list[dict]) -> list[dict] | None:
+    """Terceira rodada da revisao da PR #984 (achado B): o pacote montado antes da migracao 115 nao guardou o que levou.
+    Antes da #956 ele levava, de cada exigida, a certidao registrada ate' a montagem (a de maior validade; a revogada
+    depois da montagem tambem, porque valia entao). Refeito aqui, ele diz qual foi vencida e qual foi renovada depois
+    (`certidoes_renovadas`), sem travar o envio. Sem a data da montagem, None (o envio segue como antes)."""
+    montado_em = p.get("montado_em")
+    if not montado_em:
+        return None
+    # `montado_em` e' UTC com hora; `estado_em` e' a data local da revogacao, sem hora (quarta rodada, achado 2)
+    dia_local = tempo.para_local(datetime.datetime.fromisoformat(montado_em)).date().isoformat()
+    out = []
+    for x in oferecidas:
+        if not x["exigida"]:
+            continue
+        for r in conn.execute(
+                "SELECT c.id, c.emissao, c.validade, c.estado, c.estado_em FROM certidoes c "
+                "JOIN certidao_tipos t ON t.id=c.tipo_id "
+                "WHERE c.entidade_id=? AND t.chave=? AND c.criado_em<=? "
+                "AND c.estado IN ('vigente', 'revogada') "
+                "ORDER BY c.validade DESC, c.emissao DESC, c.id DESC",
+                (x["entidade_id"], x["tipo"], montado_em)):
+            levada = _revogada_depois(conn, r, montado_em, dia_local) if r["estado"] == "revogada" else True
+            if levada is False:
+                continue
+            out.append({"chave": x["chave"], "certidao_id": r["id"], "entidade": x["entidade"], "rotulo": x["rotulo"],
+                        "emissao": r["emissao"], "validade": r["validade"],
+                        **({"duvidosa": True} if levada is None else {})})
+            break
+    return out
+
+
+def _revogada_depois(conn, r, montado_em: str, dia_local: str) -> bool | None:
+    """Quinta rodada da revisao da PR #984 (achado 2): a certidao revogada foi revogada depois da montagem (o pacote a
+    levou)? A hora vem da auditoria (`certidao.marcar_estado`, UTC, como `montado_em`). Sem ela, so' a data local:
+    revogada noutro dia decide; no mesmo dia da montagem, None (duvidosa: a linha avisa e pede montar de novo, sem
+    travar)."""
+    a = conn.execute("SELECT MAX(criado_em) FROM audit_log WHERE acao='certidao.marcar_estado' AND entidade='certidao' "
+                     "AND entidade_id=?", (str(r["id"]),)).fetchone()[0]
+    if a is not None:
+        return a > montado_em
+    if r["estado_em"] is None:      # revogada antes da migracao 008, sem data: some de toda data (certidoes.vigente)
+        return False
+    if r["estado_em"] != dia_local:
+        return r["estado_em"] > dia_local
+    return None
+
+
+def certidoes_oferecidas(conn, p: dict, hoje: datetime.date) -> list[dict]:
+    """A lista da escolha que a tela mostra (issue #956, P19). Com o pacote montado, a certidao que ele levou toma o
+    lugar da de hoje (a emissao, a validade e a situacao dela): a tela mostra o que vai. `renovada`: hoje iria outra
+    (a certidao foi renovada depois da montagem; montar de novo a leva)."""
+    out = _oferecidas_hoje(conn, p, hoje)
+    levou = _levou(conn, p, _contexto(conn, p)[2], hoje, out)
+    if levou is None:
+        return out
+    por_chave = {x["chave"]: x for x in levou}
+    for x in out:
+        if (l := por_chave.get(x["chave"])) is not None:
+            hoje_id = x["certidao_id"]
+            if hoje_id is None:
+                # achado A da terceira rodada: a que o pacote levou nao existe mais hoje (revogada). A linha nao vira a
+                # do pacote (a caixa marcaria uma certidao que a escolha recusa): fica sem caixa, "revogada: monte de
+                # novo"
+                x["revogada"] = True
+                continue
+            x.update(certidao_id=l["certidao_id"], emissao=l.get("emissao"), validade=l["validade"],
+                     situacao=_situacao_da_validade(l["validade"], l.get("emissao"), hoje), sem_arquivo=False,
+                     renovada=hoje_id != l["certidao_id"])
+    # a nao exigida que o pacote levou e que hoje nao existe mais: a linha some da lista de hoje; volta, revogada
+    tem = {x["chave"] for x in out}
+    for l in levou:
+        if l["chave"] not in tem:
+            eid, tipo = l["chave"].split(":", 1)
+            out.append({"chave": l["chave"], "entidade_id": int(eid), "entidade": l["entidade"], "tipo": tipo,
+                        "rotulo": l["rotulo"], "exigida": False, "situacao": "faltando", "certidao_id": None,
+                        "emissao": None, "validade": None, "sem_arquivo": False, "marcada": False, "revogada": True})
+    return out
+
+
+def marcadas(conn, p: dict, hoje: datetime.date, oferecidas: list[dict] | None = None) -> list[str]:
+    """As chaves das certidoes escolhidas agora, em ordem (a conferencia da previa e do pacote montado)."""
+    return sorted(x["chave"] for x in (_oferecidas_hoje(conn, p, hoje) if oferecidas is None else oferecidas)
+                  if x["marcada"])
+
+
+def _padrao(oferecidas: list[dict]) -> list[str]:
+    """A escolha padrao: as exigidas que existem."""
+    return sorted(x["chave"] for x in oferecidas if x["exigida"] and x["certidao_id"] is not None)
+
+
+def _nome_da_certidao(x: dict) -> str:
+    return f"{x['entidade']}: {x['rotulo']}"
+
+
+def escolher_certidoes(conn, usuario_id: int, protocolo_id: int, chaves: list[str],
+                       hoje: datetime.date | None = None) -> None:
+    """Grava a escolha das certidoes do envio. Cada chave tem de ser de uma certidao oferecida e existente. Sem motivo:
+    desmarcar a exigida vira pendencia (o que falta), listada na janela de confirmacao do envio. Grava so' o que difere
+    do padrao (a exigida desmarcada e a nao exigida marcada); igual ao padrao, grava vazio (`NULL`)."""
+    hoje = hoje or tempo.hoje_local()
+    with db.mutacao(conn):           # confere e grava sob o lock: a reserva do envio le' a escolha depois dela
+        p = _linha(conn, protocolo_id)
+        _editavel(p, conn)
+        oferecidas = _oferecidas_hoje(conn, p, hoje)
+        if not oferecidas:
+            raise ValueError("Este envio não leva certidões")
+        por_chave = {x["chave"]: x for x in oferecidas}
+        disponiveis = {k for k, x in por_chave.items() if x["certidao_id"] is not None}
+        pedidas = sorted(set(chaves))
+        if fora := [x for x in pedidas if x not in disponiveis]:
+            nomes = [_nome_da_certidao(por_chave[k]) for k in fora if k in por_chave]
+            outras = len(fora) - len(nomes)
+            if outras:
+                nomes.append("1 certidão de fora deste envio" if outras == 1 else f"{outras} certidões de fora deste envio")
+            raise ValueError(f"Certidão que não está disponível para este envio: {'; '.join(nomes)}. Abra o envio de novo")
+        antes = marcadas(conn, p, hoje, oferecidas)
+        if pedidas == antes:
+            return
+        desmarcadas = sorted(k for k in disponiveis if por_chave[k]["exigida"] and k not in pedidas)
+        a_mais = [k for k in pedidas if not por_chave[k]["exigida"]]
+        valor = json.dumps({"fora": desmarcadas, "dentro": a_mais}) if desmarcadas or a_mais else None
+        conn.execute("UPDATE protocolos SET certidoes_selecao=? WHERE id=?", (valor, protocolo_id))
+        auditoria.registrar(conn, usuario_id, "protocolo.certidoes", "protocolo", protocolo_id, {"certidoes": antes},
+                            {"certidoes": pedidas})
+
+
+def _pacote_com_certidoes(e: Etapa, p: dict) -> bool:
+    return e.carta and "certidoes" in e.partes and bool(p.get("montado_arquivo"))
+
+
+_RETRATO = ("chave", "certidao_id", "entidade", "rotulo", "emissao", "validade")
+
+
+def certidoes_que_vao(conn, p: dict, hoje: datetime.date, oferecidas: list[dict] | None = None) -> list[dict]:
+    """As certidoes que vao no e-mail, com a validade: dentro do pacote montado, as que ele levou (`montado_certidoes`);
+    no ZIP solto, ou antes da montagem, as escolhidas agora. `vencida`: a validade ja' passou hoje."""
+    levou = _levou(conn, p, _contexto(conn, p)[2], hoje, oferecidas)
+    if levou is not None:
+        vao = levou
+    else:
+        vao = [{k: x[k] for k in _RETRATO}
+               for x in (_oferecidas_hoje(conn, p, hoje) if oferecidas is None else oferecidas) if x["marcada"]]
+    return [{**x, "vencida": x["validade"] < hoje.isoformat()} for x in vao]
+
+
+def pendencias_certidoes(conn, p: dict, hoje: datetime.date) -> list[dict]:
+    """A exigida que nao vai (desmarcada ou sem certidao) e a escolhida que vai vencida, uma linha cada."""
+    oferecidas = _oferecidas_hoje(conn, p, hoje)
+    out = [{"codigo": CERTIDAO_FALTA, "mensagem": f"{_nome_da_certidao(x)} "
+                                                  f"{'sem certidão' if x['certidao_id'] is None else 'fora do envio'}"}
+           for x in oferecidas if x["exigida"] and not x["marcada"]]
+    out += [{"codigo": CERTIDAO_VENCIDA, "mensagem": f"{x['entidade']}: {x['rotulo']} vencida em "
+                                                     f"{datetime.date.fromisoformat(x['validade']):%d/%m/%Y}"}
+            for x in certidoes_que_vao(conn, p, hoje, oferecidas) if x["vencida"]]
+    # quarta rodada (achado 3): no pacote de antes da 115, a exigida anexada depois da montagem nao vai no e-mail
+    out += [{"codigo": CERTIDAO_FALTA, "mensagem": f"{_nome_da_certidao(x)} anexada depois da montagem: não vai no pacote"}
+            for x in certidoes_anexadas_depois(conn, p, hoje, oferecidas)]
+    return out
+
+
+def _pacote_aberto(p: dict) -> bool:
+    return bool(p.get("montado_arquivo")) and p["situacao"] not in ("enviado", "descartado")
+
+
+def certidoes_anexadas_depois(conn, p: dict, hoje: datetime.date, oferecidas: list[dict] | None = None) -> list[dict]:
+    """Quarta rodada da revisao da PR #984 (achado 3): no pacote montado antes da 115, a exigida que faltava na montagem
+    e foi anexada depois (o retrato refeito nao a tem). Nao trava: o passo pede montar de novo para leva-la, e a janela
+    de confirmacao diz que ela nao vai. No pacote com o retrato, a mesma situacao trava (`CERTIDAO_FORA_DO_PACOTE`)."""
+    if not _pacote_aberto(p) or p.get("montado_certidoes") is not None:
+        return []
+    oferecidas = _oferecidas_hoje(conn, p, hoje) if oferecidas is None else oferecidas
+    levou = _levou(conn, p, _contexto(conn, p)[2], hoje, oferecidas)
+    if levou is None:
+        return []
+    ja = {x["chave"] for x in levou}
+    return [x for x in oferecidas if x["marcada"] and x["exigida"] and x["chave"] not in ja]
+
+
+def certidoes_do_pacote_mudaram(conn, p: dict, hoje: datetime.date | None = None) -> str | None:
+    """Issue #956: o pacote montado leva dentro as certidoes escolhidas na montagem. Escolha mudada depois pede montar de
+    novo. O pacote de antes da migracao 115 (sem o retrato) levou as exigidas vigentes: pede so' quando a escolha de
+    agora difere da padrao."""
+    if not p.get("montado_arquivo") or p["situacao"] in ("enviado", "descartado"):
+        return None
+    if not _pacote_com_certidoes(_contexto(conn, p)[2], p):
+        return None
+    oferecidas = _oferecidas_hoje(conn, p, hoje or tempo.hoje_local())
+    agora = marcadas(conn, p, hoje or tempo.hoje_local(), oferecidas)
+    if p.get("montado_certidoes") is None:
+        retrato = _retrato_antigo(conn, p, oferecidas)
+        if retrato is None:          # sem a data da montagem: a escolha padrao e' o que ele levou
+            return None if agora == _padrao(oferecidas) else CERTIDOES_MUDARAM
+        # quinta rodada (achado 1): compara com o que o retrato refeito diz que o pacote levou, como no pacote novo.
+        # A revogada depois da montagem (quarta rodada) ou desmarcada pede montar de novo; a duvidosa (revogada no dia
+        # da montagem, sem a hora) so' avisa. A exigida anexada depois nao trava (`certidoes_anexadas_depois`), e
+        # desmarca-la libera; a nao exigida marcada (o pacote antigo nunca a levou) pede montar de novo ou desmarcar.
+        por = {x["chave"]: x for x in oferecidas}
+        if any(not x.get("duvidosa") and not por.get(x["chave"], {}).get("marcada") for x in retrato):
+            return CERTIDOES_MUDARAM
+        levou = {x["chave"] for x in retrato}
+        if any(k not in levou and not por[k]["exigida"] for k in agora):
+            return CERTIDAO_FORA_DO_PACOTE
+        return None
+    levou = {x["chave"] for x in json.loads(p["montado_certidoes"])}
+    if levou == set(agora):
+        return None
+    # so' entrou certidao (nada do que o pacote levou saiu): montar de novo ou desmarcar a que entrou
+    return CERTIDAO_FORA_DO_PACOTE if levou < set(agora) else CERTIDOES_MUDARAM
+
+
+def certidoes_renovadas(conn, p: dict, hoje: datetime.date) -> list[str]:
+    """Segunda revisao da PR #984 (achado 2): as certidoes que o pacote montado levou e que hoje iriam por outra (a
+    renovada anexada depois da montagem). Nao bloqueia: o passo oferece montar de novo."""
+    if not p.get("montado_arquivo") or p["situacao"] in ("enviado", "descartado"):
+        return []
+    oferecidas = _oferecidas_hoje(conn, p, hoje)
+    levou = _levou(conn, p, _contexto(conn, p)[2], hoje, oferecidas)
+    if levou is None:
+        return []
+    hoje_por = {x["chave"]: x for x in oferecidas}
+    # a exigida anexada depois da montagem do pacote antigo tem aviso proprio (`certidoes_anexadas_depois`)
+    return [_nome_da_certidao(x) for x in levou
+            if (h := hoje_por.get(x["chave"])) and h["certidao_id"] not in (None, x["certidao_id"])]
+
+
+def certidoes_sem_arquivo(conn, p: dict, hoje: datetime.date) -> str | None:
+    """Achado 5 da segunda revisao: a certidao escolhida cujo PDF sumiu da pasta. A previa abre (o ZIP sai sem ela) e o
+    envio e a montagem recusam, com o nome dela; o pacote ja' montado leva o PDF dentro e nao conta."""
+    sem = [_nome_da_certidao(x) for x in certidoes_oferecidas(conn, p, hoje) if x["marcada"] and x["sem_arquivo"]]
+    return (f"Certidão sem o PDF na pasta de dados: {'; '.join(sem)}. Anexe de novo ou desmarque"
+            if sem else None)
+
+
+def _certidoes_pdf(conn, p: dict, hoje: datetime.date) -> tuple[list[bytes], list[dict]]:
+    """Os PDFs das certidoes escolhidas, na ordem da lista, e o retrato do que foi (`montado_certidoes`)."""
+    vao = [x for x in _oferecidas_hoje(conn, p, hoje) if x["marcada"]]
+    if sem := [_nome_da_certidao(x) for x in vao if x["sem_arquivo"]]:
+        raise ValueError(f"Certidão sem o PDF na pasta de dados: {'; '.join(sem)}. Anexe de novo ou desmarque")
+    arquivos_de = {r["id"]: r["arquivo"] for r in conn.execute(
+        f"SELECT id, arquivo FROM certidoes WHERE id IN ({','.join('?' * len(vao))})",
+        [x["certidao_id"] for x in vao])} if vao else {}
+    return [_bytes(arquivos_de[x["certidao_id"]]) for x in vao], [{k: x[k] for k in _RETRATO} for x in vao]
 
 
 def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
@@ -648,10 +982,8 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     e = _etapa(familia, p["etapa"])
     if not e.carta:
         raise ValueError("Esta etapa não tem pacote para assinar: os arquivos vão soltos no e-mail")
-    # Revisor e gate Sol (rodada 2 da PR #435): certidao vencida fica fora do pacote; montado assim, depois da
-    # renovacao nada mais o barraria. So' onde as certidoes vao dentro do PDF (no zip solto, o envio le as de agora).
-    if "certidoes" in e.partes and (vencidas := certidoes_vencidas(conn, p, hoje)):
-        raise ValueError("Certidão vencida — renove antes de montar: " + "; ".join(vencidas))
+    # Issue #956 (docs/adr/0002, 07/12/2026): a certidao vencida escolhida entra no pacote; o envio a lista em alerta,
+    # pelo que o pacote levou (`montado_certidoes`)
     # Corpo vazio nao e' carta: vale o texto ja' gravado ou, na falta dele, o padrao da familia.
     # Issue #278: o texto (padrao, gravado ou editado) guarda o marcador {apostilamento}, nunca a frase do termo; so' o
     # editado fica gravado (o padrao se refaz com os dados de agora). O texto usado vai na auditoria da montagem, e o
@@ -686,6 +1018,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     config_pecas = _config_pecas(regras)
     frcs_no_pacote: list[int] | None = None
     notas_no_pacote: list[int] | None = None
+    certidoes_no_pacote: list[dict] | None = None
     for parte in e.partes:
         if parte == "carta":
             partes.append(carta.gerar(a_assinar))
@@ -697,7 +1030,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
                 partes.append(carta.pagina_titulo(["NOTA FISCAL"], em))
             partes += [_bytes(d["arquivo"]) for d in docs]
         elif parte == "certidoes":
-            certs = _certidoes_pdf(conn, p, regras, hoje)
+            certs, certidoes_no_pacote = _certidoes_pdf(conn, p, hoje)         # issue #956 (115)
             if certs and e.divisorias:
                 partes.append(carta.pagina_titulo(["CERTIDÕES"], em))
             partes += certs
@@ -721,16 +1054,20 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         _editavel(_linha(conn, protocolo_id), conn)
         conn.execute("UPDATE protocolos SET corpo_carta=?, montado_arquivo=?, montado_sha256=?, montado_paginas=?, "
                      "montado_em=datetime('now'), assinado_arquivo=NULL, assinado_sha256=NULL, conferencia=NULL, "
-                     "situacao='montado', montado_frcs=?, montado_notas=?, montado_apostilamentos=? WHERE id=?",
+                     "situacao='montado', montado_frcs=?, montado_notas=?, montado_apostilamentos=?, montado_certidoes=? "
+                     "WHERE id=?",
                      (editado, rel, sha, n, None if frcs_no_pacote is None else json.dumps(frcs_no_pacote),
                       None if notas_no_pacote is None else json.dumps(notas_no_pacote),
                       # o mapa do que foi de fato renderizado: so' o texto que usa a frase compara depois
                       # issue #519: com o timbre desta montagem, que a conferencia do assinado tira das paginas
                       json.dumps({"cita": cita, "apostilamentos": aps if cita else [],
                                   "timbre": carta.textos_do_timbre(em)})
-                      if familia in FAMILIAS_OFICIO_REAJUSTE else None, protocolo_id))
+                      if familia in FAMILIAS_OFICIO_REAJUSTE else None,
+                      None if certidoes_no_pacote is None else json.dumps(certidoes_no_pacote), protocolo_id))
         auditoria.registrar(conn, usuario_id, "protocolo.montar", "protocolo", protocolo_id, None,
-                            {"sha256": sha, "paginas": n, "tamanho": len(pdf), "corpo": base})   # issue #448
+                            {"sha256": sha, "paginas": n, "tamanho": len(pdf), "corpo": base,       # issue #448
+                             **({"certidoes": [x["chave"] for x in certidoes_no_pacote]}
+                                if certidoes_no_pacote is not None else {})})
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_arquivo(conn, p)}
 
 
@@ -791,23 +1128,26 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
         if p["situacao"] != "enviado":
             out += notas_divergentes(conn, ms)
         # A-18 (testes de quebra 10/10/2026): onde medicao e reajuste vao juntos (D9: SINFRA, Pref. VG), a irma com
-        # nota emitida que ficou fora do e-mail vira pendencia (justifica para enviar). Nao junta sozinho.
+        # nota emitida que ficou fora do e-mail vira pendencia (confirmada no envio). Nao junta sozinho.
         # Depois do envio (issue #6) a cobranca acabou: o detalhe do protocolo enviado nao a repete.
         if p["situacao"] != "enviado" and junta_naturezas(regras, o, e):
             for irma in _irmas_fora(conn, p, ms):
                 if irma["separado"]:
                     msg = (f"{titulo(irma)} (mesma competência) está em outro envio separado: na SINFRA e na Pref. VG "
                            "medição e reajuste vão no mesmo e-mail — junte as duas notas neste e-mail "
-                           "(o outro rascunho é descartado) ou envie sem ela, com justificativa")
+                           "(o outro rascunho é descartado) ou envie sem ela")
                 else:
                     msg = (f"{titulo(irma)} (mesma competência) está com nota emitida e não vai neste e-mail: junte "
-                           "as duas notas neste e-mail ou envie sem ela, com justificativa")
+                           "as duas notas neste e-mail ou envie sem ela")
                 out.append({"codigo": "irma_fora", "medicao_id": irma["id"], "mensagem": msg})
-    if "certidoes" in e.partes or "certidoes_zip" in e.soltos or "regularidade" in e.soltos:
+    if _com_certidoes(e) or "regularidade" in e.soltos:
         ck = checklist.pronto_para_protocolar(conn, c["id"], p["natureza"])
         for i in ck["itens"]:
-            if i["situacao"] == "pendente":
+            # issue #956: as certidoes do envio vem da escolha (`pendencias_certidoes`); aqui fica a regularidade
+            if i["situacao"] == "pendente" and (i["chave"] == "regularidade" or not _com_certidoes(e)):
                 out.append({"codigo": "certidao", "mensagem": f"{i['entidade']}: {i['tipo']} sem validade hoje"})
+        if _com_certidoes(e):
+            out += pendencias_certidoes(conn, p, hoje)
     presentes = {x["tipo"] for x in _pecas(conn, p["id"])}
     # Na nota (sem carta) as pecas soltas sao opcionais (relatorios assinados): nao cobram as do orgao.
     usa_pecas = "pecas" in e.partes or "planilha" in e.soltos or ("pecas_soltas" in e.soltos and e.carta)
@@ -867,23 +1207,6 @@ def faltas_consorcio(conn, c: dict, ms: list[dict]) -> list[str]:
         tem = {r[0] for r in conn.execute("SELECT consorciada FROM medicao_documentos WHERE medicao_id=? "
                                           "AND tipo_doc IN ('nfs','nf') AND arquivo IS NOT NULL", (m["id"],))}
         out += [f"{titulo(m)}: nota da {nome} não anexada" for nome in consorciadas if nome not in tem]
-    return out
-
-
-def certidoes_vencidas(conn, p: dict, hoje: datetime.date) -> list[str]:
-    """D8: certidao exigida vencida de qualquer empresa do envio ("Lotufo: municipal vencida em 05/10/2026")."""
-    _, _, e, c = _contexto(conn, p)
-    if not ("certidoes" in e.partes or "certidoes_zip" in e.soltos):
-        return []
-    ex = documentos.exigidos(conn, c["id"], p["natureza"])
-    out = []
-    for eid in ex["entidades"]:
-        ent = conn.execute("SELECT nome, nome_curto FROM entidades WHERE id=?", (eid,)).fetchone()
-        for t in ex["tipos"]:
-            s = documentos.situacao(conn, eid, t, hoje)
-            if s["situacao"] == "vencida":
-                out.append(f"{ent['nome_curto'] or ent['nome']}: {documentos.ROTULO.get(t['chave'], t['nome'])} "
-                           f"vencida em {datetime.date.fromisoformat(s['certidao']['validade']):%d/%m/%Y}")
     return out
 
 
@@ -966,11 +1289,14 @@ def apostilamento_mudou(conn, p: dict) -> str | None:
 
 
 def motivos_bloqueio(conn, p: dict, hoje: datetime.date) -> list[str]:
-    vencidas = certidoes_vencidas(conn, p, hoje)
-    motivos = (["Certidão vencida — renove antes de enviar: " + "; ".join(vencidas)] if vencidas else []) + \
-        frc_recusadas(conn, p)
+    # issue #956 (docs/adr/0002, 07/12/2026): a certidao vencida saiu daqui; vai com alerta na confirmacao
+    motivos = frc_recusadas(conn, p)
     if notas_mudaram := notas_do_pacote_mudaram(conn, p):
         motivos.append(notas_mudaram)
+    if certidoes_mudaram := certidoes_do_pacote_mudaram(conn, p, hoje):
+        motivos.append(certidoes_mudaram)
+    if sem_arquivo := certidoes_sem_arquivo(conn, p, hoje):
+        motivos.append(sem_arquivo)
     if mudou := apostilamento_mudou(conn, p):
         motivos.append(mudou)
     if sem_texto := texto_nao_guardado(conn, p):
@@ -1005,7 +1331,9 @@ def texto_nao_guardado(conn, p: dict) -> str | None:
 
 # Issue #448: os motivos que montar o pacote de novo resolve (a FRC vigente, o termo de agora e o texto guardado)
 # Issue #873: e as notas de agora
-MOTIVOS_DE_MONTAR_DE_NOVO = (*PACOTE_SEM_A_FRC_VIGENTE, PACOTE_NOTAS_MUDARAM, APOSTILAMENTO_MUDOU, TEXTO_NAO_GUARDADO)
+# Issue #956: e as certidoes escolhidas de agora
+MOTIVOS_DE_MONTAR_DE_NOVO = (*PACOTE_SEM_A_FRC_VIGENTE, PACOTE_NOTAS_MUDARAM, APOSTILAMENTO_MUDOU, TEXTO_NAO_GUARDADO,
+                             CERTIDOES_MUDARAM, CERTIDAO_FORA_DO_PACOTE)
 
 
 def bloqueio(conn, p: dict, hoje: datetime.date) -> str | None:
@@ -1210,12 +1538,13 @@ def _anexos_rotulados(conn, p: dict, hoje: datetime.date) -> list[tuple[str, byt
             docs = _docs_nota(conn, [m["id"] for m in _medicoes(conn, p["id"])])
             out += [(d["nome"], _bytes(d["arquivo"]), "frc" if d["tipo_doc"] == "fatura" else "nota") for d in docs]
         elif solto == "certidoes_zip":
-            ex = ex or documentos.exigidos(conn, p["contrato_id"], p["natureza"])
-            for eid in ex["entidades"]:
-                try:
-                    out.append((*documentos.zip_vigentes(conn, eid, hoje.isoformat()), "certidoes"))
-                except ValueError:
-                    pass            # empresa sem nenhuma vigente: ja' e' pendencia 'certidao'
+            # issue #956: so' as escolhidas, um ZIP por empresa; a vencida escolhida vai (alerta na confirmacao). A de PDF
+            # fora da pasta nao entra: a previa abre, e o envio recusa (`certidoes_sem_arquivo`, no bloqueio)
+            vao = [x for x in _oferecidas_hoje(conn, p, hoje) if x["marcada"] and not x["sem_arquivo"]]
+            for eid in dict.fromkeys(x["entidade_id"] for x in vao):
+                out.append((*documentos.zip_certidoes(conn, eid, [x["certidao_id"] for x in vao
+                                                                  if x["entidade_id"] == eid], hoje.isoformat()),
+                            "certidoes"))
         elif solto == "cno" and c.get("cno_arquivo"):
             out.append((f"CNO - {_obra(c)}.pdf", _bytes(c["cno_arquivo"]), "cno"))
         elif solto == "regularidade":
@@ -1247,7 +1576,9 @@ def lista_anexos(conn, ps: list[dict], anexos: list[tuple[str, bytes, str]]) -> 
         itens.append("nota fiscal" if n_nf == 1 else "notas fiscais")
     if n_frc:
         itens.append("fatura de recebimento de consórcio" if n_frc == 1 else "faturas de recebimento de consórcio")
-    if "certidoes" in origens or ("certidoes" in e.partes and "pacote" in origens):
+    # issue #956: o pacote sem nenhuma certidao escolhida nao fala delas
+    if "certidoes" in origens or ("certidoes" in e.partes and "pacote" in origens
+                                  and any(certidoes_que_vao(conn, p, tempo.hoje_local()) for p in ps)):
         itens.append("certidões" if n_frc else "certidões de regularidade")
     if "regularidade" in origens:
         itens.append("regularidade mensal")
@@ -1309,13 +1640,13 @@ def exige_justificativa(pend: list[dict]) -> bool:
     return any(x["codigo"] in (SEM_APOSTILAMENTO, NOTA_DIVERGENTE) for x in pend)
 
 
-def _conferir_justificativa(pend: list[dict], justificativa: str | None, faltas: bool = False) -> None:
-    """Issue #278/#562: o motivo escrito do reajuste sem apostilamento e da nota divergente. `faltas` (issue #925): todo
-    item faltando pede a justificativa (o envio da nota)."""
-    if not (exige_justificativa(pend) or (faltas and pend)) or len((justificativa or "").strip()) >= MIN_JUSTIFICATIVA:
+def _conferir_justificativa(pend: list[dict], justificativa: str | None) -> None:
+    """Issue #278/#562: o motivo escrito do reajuste sem apostilamento e da nota divergente. O que falta e a certidao
+    vencida nao pedem motivo (issue #956): a confirmacao da lista basta."""
+    if not exige_justificativa(pend) or len((justificativa or "").strip()) >= MIN_JUSTIFICATIVA:
         return
     raise ValueError(JUSTIFICATIVA_NOTA_DIVERGENTE if any(x["codigo"] == NOTA_DIVERGENTE for x in pend)
-                     else JUSTIFICATIVA_SEM_APOSTILAMENTO if exige_justificativa(pend) else JUSTIFICATIVA_FALTA)
+                     else JUSTIFICATIVA_SEM_APOSTILAMENTO)
 
 
 def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
@@ -1358,8 +1689,8 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
             "corpo": corpo, "links": por_link,
             "anexos": [{"nome": n, "tamanho": len(b), "origem": o} for n, b, o in anexos], "total": total,
             "limite": correio.MAX_TOTAL, "pendencias": pend, "exige_justificativa": exige_justificativa(pend),
-            # issue #925: no envio da nota, o que falta pede a justificativa escrita (protocolo.enviar confere)
-            "justifica_faltas": any(x["etapa"] in ETAPAS_DA_NOTA for x in ps),
+            # issue #956: as certidoes escolhidas de cada protocolo, que o envio confere (`certidoes_previa`)
+            "certidoes": sorted(k for x in ps for k in marcadas(conn, x, hoje)),
             "bloqueio": " · ".join(dict.fromkeys(bloqueios)) or None}
 
 
@@ -1393,18 +1724,17 @@ def _conferir_anexos(conferidos: list[dict], atuais: list[dict]) -> None:
 def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia: list[str], assunto: str,
            corpo: str, justificativa: str | None = None, hoje: datetime.date | None = None,
            cco: list[str] | None = None, anexos_previa: list[dict] | None = None,
-           confirmadas: list[str] | None = None, justificar_faltas: bool = False) -> int:
+           confirmadas: list[str] | None = None, certidoes_previa: list[str] | None = None) -> int:
     """`confirmadas` (issue #213): as pendencias que a pessoa viu e confirmou. Com pendencia na previa, o envio so' sai
     com elas iguais as de agora, conferidas de novo sob o lock da reserva; a confirmacao (quem, quando, a lista) entra
-    na auditoria na mesma transacao da reserva, antes do e-mail. Sem `justificar_faltas` a justificativa escrita e'
-    opcional e, quando vem, fica gravada como antes. Com ela (issue #925, o envio da nota), toda pendencia exige a
-    justificativa de pelo menos MIN_JUSTIFICATIVA caracteres, gravada junto da confirmacao."""
+    na auditoria na mesma transacao da reserva, antes do e-mail. A justificativa escrita so' e' exigida no reajuste sem
+    apostilamento e na nota divergente; o que falta e a certidao vencida passam com a confirmacao (issue #956).
+    `certidoes_previa` (issue #956): as certidoes escolhidas que a previa mostrou; outra escolha agora recusa
+    (AnexosMudaram), antes da reserva e de novo depois dela. None nao confere (a rota antiga de protocolos)."""
     hoje = hoje or tempo.hoje_local()
     ps = [_linha(conn, i) for i in protocolo_ids]
     pv = previa_envio(conn, protocolo_ids, hoje=hoje)
     _, _, e, _ = _contexto(conn, ps[0])
-    # issue #925 (segunda revisao): a regra e' do protocolo da nota, nao de quem chama; a rota de protocolos tambem a segue
-    justificar_faltas = justificar_faltas or any(x["etapa"] in ETAPAS_DA_NOTA for x in ps)
     # Tudo o que recusa vem ANTES do e-mail (que nao se desfaz).
     for x in ps:
         if x["situacao"] in ("enviado", "descartado"):
@@ -1430,9 +1760,11 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
     # (na medicao ou no protocolo) recusa o envio em vez de sair sem ser visto.
     if anexos_previa is not None:
         _conferir_anexos(anexos_previa, pv["anexos"])
+    if certidoes_previa is not None and sorted(certidoes_previa) != pv["certidoes"]:
+        raise AnexosMudaram(SELECAO_MUDOU)
     justificativa = (justificativa or "").strip() or None
     _conferir_confirmacao(pv["pendencias"], confirmadas)
-    _conferir_justificativa(pv["pendencias"], justificativa, justificar_faltas)      # issues #278 e #925
+    _conferir_justificativa(pv["pendencias"], justificativa)      # issues #278 e #562
     # Reserva atomica antes do e-mail (A-02, 10/10/2026): dois cliques simultaneos nao mandam dois e-mails.
     # Todos os protocolos do e-mail numa transacao so': se um ja' esta' em envio, nenhum fica reservado.
     with db.mutacao(conn):
@@ -1448,11 +1780,12 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         # A lista lida aqui e' a que vale: e' ela que vai na auditoria e na ressalva (revisor adversarial da PR #227)
         no_lock = _pendencias_envio(conn, [_linha(conn, x["id"]) for x in ps], hoje)
         _conferir_confirmacao(no_lock, confirmadas)
-        _conferir_justificativa(no_lock, justificativa, justificar_faltas)
+        _conferir_justificativa(no_lock, justificativa)
         for x in ps:            # issue #278: o pacote cita o termo de apostilamento de agora (de novo, sob o lock)
             if mudou := apostilamento_mudou(conn, _linha(conn, x["id"])):
                 raise Bloqueio(mudou)
         faltam = [q["mensagem"] for q in no_lock]
+        vencidas = [q["mensagem"] for q in no_lock if q["codigo"] == CERTIDAO_VENCIDA]
         for x in ps:
             # issue #448 (gate Sol, rodada 2): descartado (ou enviado) por outra aba antes do lock nao sai
             if (sit := _linha(conn, x["id"])["situacao"]) in ("enviado", "descartado"):
@@ -1460,11 +1793,10 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
             envio_reserva.reservar(conn, "protocolos", x["id"], usuario["id"], x["envio_id"])
             if faltam:      # quem confirmou e quando: o usuario e o carimbo da propria linha da auditoria
                 # issue #562: o motivo escrito (nota divergente, reajuste sem termo) entra junto, antes do e-mail;
-                # issue #925: no envio da nota, a justificativa do envio sem o que falta tambem
+                # issue #956: a certidao que vai vencida tambem a parte (`vencidas`), sem motivo pedido
                 auditoria.registrar(conn, usuario["id"], "protocolo.envio_confirmado", "protocolo", x["id"], None,
-                                    {"pendencias": faltam, **({"justificativa": justificativa}
-                                                              if justificar_faltas or exige_justificativa(no_lock)
-                                                              else {})})
+                                    {"pendencias": faltam, **({"vencidas": vencidas} if vencidas else {}),
+                                     **({"justificativa": justificativa} if justificativa else {})})
     try:
         # Revisor adversarial na rodada 3 da PR #179: a FRC assinada pode ter mudado entre a previa e a reserva (FRC
         # gerada de novo, outra assinada anexada). Os anexos sao lidos primeiro e a FRC conferida DEPOIS da leitura:
@@ -1478,8 +1810,14 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         # issue #873 (segunda revisao, rodada 2): nota trocada ou anexada entre a previa e a reserva; o anexo e' o
         # PDF do pacote, que nao muda, entao a conferencia dos anexos nao a veria
         agora += [m for x in agora_ps if (m := notas_do_pacote_mudaram(conn, x))]
+        # issue #956: a escolha das certidoes mudou entre a previa e a reserva (o pacote montado nao muda com ela)
+        agora += [m for x in agora_ps if (m := certidoes_do_pacote_mudaram(conn, x, hoje))]
         if agora:
             raise Bloqueio(" · ".join(dict.fromkeys(agora)))
+        if certidoes_previa is not None and sorted(k for x in agora_ps for k in marcadas(conn, x, hoje)) != pv["certidoes"]:
+            raise AnexosMudaram(SELECAO_MUDOU)
+        # issue #956: as certidoes que vao (a escolha, com o id e a validade), para a auditoria do envio
+        vao = {x["id"]: certidoes_que_vao(conn, x, hoje) for x in agora_ps}
         _conferir_anexos([{"nome": n, "tamanho": len(b)} for n, b, _ in rotulados], pv["anexos"])
         anexos = [(n, b) for n, b, _ in rotulados]
         # issue #448: lido antes do e-mail, do retrato de onde saiu o PDF (o mesmo montado_sha256)
@@ -1535,6 +1873,8 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
                         nao_marcadas.append({"medicao_id": m["id"], "motivo": str(erro)})
             auditoria.registrar(conn, usuario["id"], "protocolo.enviar", "protocolo", x["id"], None,
                                 {"envio_id": envio_id, "pendencias": pv["pendencias"], "justificativa": justificativa,
+                                 **({"certidoes": [{k: c[k] for k in ("chave", "certidao_id", "validade", "vencida")}
+                                                   for c in vao[x["id"]]]} if vao.get(x["id"]) else {}),
                                  **({"confirmadas": faltam} if faltam else {}),
                                  **({"nao_marcadas": nao_marcadas} if nao_marcadas else {})})
     return envio_id

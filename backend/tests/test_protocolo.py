@@ -17,6 +17,7 @@ from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db
 pytestmark = pytest.mark.pdf
 
 D = datetime.date
+HOJE = D(2026, 9, 16)             # o dia de `tempo.hoje_local` no cenario
 CARTAS = yaml.safe_load((pathlib.Path(__file__).parents[2] / "cadastro-exemplo" / "cartas.yaml").read_text(encoding="utf-8"))
 CINCO = ["federal", "fgts", "trabalhista", "estadual", "municipal"]
 
@@ -338,25 +339,50 @@ def test_enviar_com_pendencia_exige_a_confirmacao_da_lista_e_nada_muda_antes(cen
     assert json.loads(depois)["justificativa"] == "assinado fisicamente pelo diretor"
     conf = c.execute("SELECT usuario_id, entidade_id, depois FROM audit_log "
                      "WHERE acao='protocolo.envio_confirmado'").fetchone()
-    # issue #925: o protocolo da nota grava a justificativa junto da confirmacao, antes do e-mail
+    # a justificativa que vem (opcional desde a issue #956) fica junto da confirmacao, antes do e-mail
     assert (conf["usuario_id"], conf["entidade_id"], json.loads(conf["depois"])) == (
         ids["uid"], str(pid), {"pendencias": faltam, "justificativa": "assinado fisicamente pelo diretor"})
 
 
 def test_bloqueio_recusa_o_protocolo_mesmo_confirmado(cenario):
-    """Issue #213: certidao vencida continua bloqueio, nao aviso; a confirmacao nao a contorna."""
+    """Issue #213: bloqueio nao vira aviso; a confirmacao nao o contorna. Issue #956: a escolha das certidoes mudada
+    depois da montagem e' bloqueio (o pacote leva as de antes): monta de novo. Voltar a' escolha de antes solta."""
     c, ids = cenario
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
     protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
-    # vence depois da montagem (#278, rodada 2 da PR #435: com ela vencida, o pacote nem monta)
-    c.execute("UPDATE certidoes SET validade='2026-09-10' WHERE tipo_id=?", (documentos.tipo_por_chave(c, "federal")["id"],))
-    c.commit()
-    pv = protocolo.previa_envio(c, [pid])
-    assert pv["bloqueio"]
+    antes = protocolo.marcadas(c, protocolo._linha(c, pid), HOJE)
+    federal = next(k for k in antes if k.endswith(":federal"))
+    protocolo.escolher_certidoes(c, ids["uid"], pid, [k for k in antes if k != federal], hoje=HOJE)
+    pv = protocolo.previa_envio(c, [pid], hoje=HOJE)
+    assert pv["bloqueio"] == protocolo.CERTIDOES_MUDARAM
     with pytest.raises(protocolo.Bloqueio):
-        protocolo.enviar(c, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"],
+        protocolo.enviar(c, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"], hoje=HOJE,
                          confirmadas=[x["mensagem"] for x in pv["pendencias"]])
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+    protocolo.escolher_certidoes(c, ids["uid"], pid, antes, hoje=HOJE)
+    assert protocolo.previa_envio(c, [pid], hoje=HOJE)["bloqueio"] is None
+    assert protocolo.detalhe(c, pid)["situacao"] == "assinado"
+
+
+def test_certidao_que_vence_depois_da_montagem_vai_com_alerta_pelo_que_o_pacote_levou(cenario):
+    """Issue #956 (docs/adr/0002, emenda de 07/12/2026): a certidao do pacote que venceu depois da montagem nao
+    bloqueia; a pendencia `certidao_vencida` diz qual vai vencida, pela validade que o pacote levou, e a confirmacao
+    envia sem motivo."""
+    c, ids = cenario
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
+    levou = json.loads(protocolo._linha(c, pid)["montado_certidoes"])
+    federal = next(x for x in levou if x["chave"].endswith(":federal"))
+    depois = datetime.date.fromisoformat(federal["validade"]) + datetime.timedelta(days=1)
+    pv = protocolo.previa_envio(c, [pid], hoje=depois)
+    assert pv["bloqueio"] is None
+    vencidas = [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == protocolo.CERTIDAO_VENCIDA]
+    assert len(vencidas) == len([x for x in levou if x["validade"] == federal["validade"]])
+    assert f"{federal['entidade']}: {federal['rotulo']} vencida em {D.fromisoformat(federal['validade']):%d/%m/%Y}" in vencidas
+    protocolo.enviar(c, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"], hoje=depois,
+                     confirmadas=[x["mensagem"] for x in pv["pendencias"]], certidoes_previa=pv["certidoes"])
+    conf = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.envio_confirmado'").fetchone()[0])
+    assert conf["vencidas"] == vencidas and "justificativa" not in conf
 
 
 # --- issue #278: o oficio de reajuste da MT-PAR e da Prefeitura cita o apostilamento que cobre a competencia -------
@@ -800,15 +826,25 @@ def test_mapa_do_pacote_so_compara_quando_o_texto_cita_o_termo(cenario):
     assert protocolo.previa_envio(c, [p_exec])["bloqueio"] is None
 
 
-def test_montar_recusa_certidao_vencida_que_iria_no_pacote(cenario):
-    # revisor (rodada 2 da PR #435): montado sem a certidao vencida, o pacote sairia sem ela depois da renovacao
+def test_montar_leva_a_certidao_vencida_escolhida_e_guarda_o_que_levou(cenario):
+    """Issue #956: a certidao vencida escolhida entra no pacote (antes a montagem recusava); o retrato do que entrou
+    (`montado_certidoes`) e' de onde o envio tira o alerta. Desmarcada, fica fora e vira o que falta."""
     c, ids = cenario
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
     c.execute("UPDATE certidoes SET validade='2026-09-10' WHERE tipo_id=?", (documentos.tipo_por_chave(c, "municipal")["id"],))
     c.commit()
-    with pytest.raises(ValueError, match="Certidão vencida — renove antes de montar"):
-        protocolo.montar(c, ids["uid"], pid)
-    assert protocolo.detalhe(c, pid)["situacao"] == "rascunho"
+    hoje = datetime.date(2026, 9, 16)
+    com = protocolo.montar(c, ids["uid"], pid, hoje=hoje)
+    levou = json.loads(protocolo._linha(c, pid)["montado_certidoes"])
+    municipal = next(x["chave"] for x in levou if x["chave"].endswith(":municipal"))
+    pend = protocolo.pendencias(c, protocolo._linha(c, pid), hoje)
+    assert [x["codigo"] for x in pend if x["codigo"].startswith("certidao")] == [protocolo.CERTIDAO_VENCIDA]
+    protocolo.escolher_certidoes(c, ids["uid"], pid, [x["chave"] for x in levou if x["chave"] != municipal], hoje=hoje)
+    sem = protocolo.montar(c, ids["uid"], pid, hoje=hoje)
+    assert sem["paginas"] < com["paginas"]
+    assert municipal not in [x["chave"] for x in json.loads(protocolo._linha(c, pid)["montado_certidoes"])]
+    pend = protocolo.pendencias(c, protocolo._linha(c, pid), hoje)
+    assert [x["mensagem"].endswith("fora do envio") for x in pend if x["codigo"].startswith("certidao")] == [True]
 
 
 def test_termo_mudando_entre_a_reserva_e_o_envio_nao_sai(cenario, monkeypatch):
@@ -924,12 +960,9 @@ def test_sinfra_medicao_nao_protocola_e_nota_protocola_com_o_oficio_da_medicao(c
     assert any(n.startswith("Certidoes - Lotufo") for n in nomes) and "Regularidade mensal - Lotufo - 07-2026.pdf" in nomes
     # D5: a nota nao leva mais a ficha do CNO; A-18 (10/10/2026): o reajuste irmao ficou fora do e-mail
     assert [x["codigo"] for x in pv2["pendencias"]] == ["irma_fora"]
-    assert pv2["justifica_faltas"] is True        # issue #925: a nota com o que falta pede a justificativa
-    with pytest.raises(ValueError, match="escreva a justificativa"):
-        protocolo.enviar(c, ids["usuario"], [p2], pv2["para"], pv2["copia"], pv2["assunto"], pv2["corpo"],
-                         confirmadas=[x["mensagem"] for x in pv2["pendencias"]])
+    # issue #956: a nota com o que falta sai com a confirmacao da lista, sem justificativa
     protocolo.enviar(c, ids["usuario"], [p2], pv2["para"], pv2["copia"], pv2["assunto"], pv2["corpo"],
-                     confirmadas=[x["mensagem"] for x in pv2["pendencias"]], justificativa="O reajuste vai depois")
+                     confirmadas=[x["mensagem"] for x in pv2["pendencias"]])
     mp = c.execute("SELECT numero_oficio, protocolo_id FROM medicao_protocolos WHERE medicao_id=?",
                    (ids["sinfra_exec"],)).fetchone()
     assert (mp["numero_oficio"], mp["protocolo_id"]) == ("CT-310-LT-2026", p2)

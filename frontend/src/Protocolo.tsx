@@ -50,9 +50,7 @@ export type Lista = { familia: string; etapas: Etapa[]; pecas: PecaCfg[]; medico
 type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[];
   /** issue #278: reajuste sem apostilamento que cubra a competencia: o envio pede justificativa escrita */
-  exige_justificativa?: boolean;
-  /** issue #925: protocolo da nota; o que falta tambem pede a justificativa escrita */
-  justifica_faltas?: boolean };
+  exige_justificativa?: boolean };
 
 const SITUACAO: Record<string, string> = {
   rascunho: "rascunho", montado: "pacote montado", assinado: "assinado", enviado: "enviado", descartado: "descartado",
@@ -373,9 +371,8 @@ function EnvioProtocolos({ marcados, protocolos, podeEditar, aoEnviado, nivel = 
   }
 
   // issue #278: sem apostilamento que cubra a competencia do reajuste, o Enviar confere a justificativa antes do aviso.
-  // Issue #925: no protocolo da nota, o que falta tambem pede a justificativa (o servidor a exige)
-  const faltaNaNota = !!previa?.justifica_faltas && (previa?.pendencias ?? []).length > 0;
-  const exige = !!previa?.exige_justificativa || faltaNaNota;
+  // Issue #956: o que falta no protocolo da nota so' pede a confirmacao (o aviso), sem justificativa
+  const exige = !!previa?.exige_justificativa;
   const erroJustificativa = exige && tentouJustificativa ? erroDaJustificativa(justificativa) : undefined;
   function validarJustificativa(): boolean {
     if (!exige) return true;
@@ -407,9 +404,8 @@ function EnvioProtocolos({ marcados, protocolos, podeEditar, aoEnviado, nivel = 
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
         const itens: Pendencia[] = e.corpo.itens ?? [];
         // issue #278: a lista nova pode trazer o reajuste sem apostilamento; sem a justificativa, o campo pede antes
-        const exigeAgora = pedeJustificativa(itens) || (!!previa?.justifica_faltas && itens.length > 0);
         setPrevia(p => p && { ...p, pendencias: itens, exige_justificativa: pedeJustificativa(itens) });
-        if (exigeAgora && erroDaJustificativa(justificativa)) { setTentouJustificativa(true); return; }
+        if (pedeJustificativa(itens) && erroDaJustificativa(justificativa)) { setTentouJustificativa(true); return; }
         setConfirmar({ m, itens: itens.map(x => x.mensagem), mudou: confirmadas.length > 0 });
       } else setErro(mensagem(e));
     } finally { setOcupado(false); }
@@ -447,8 +443,7 @@ function EnvioProtocolos({ marcados, protocolos, podeEditar, aoEnviado, nivel = 
                     </div>
                   )}
                   {exige && <JustificativaEnvio id={idJustificativa} valor={justificativa} aoMudar={setJustificativa}
-                    erro={erroJustificativa} notaDivergente={previa.pendencias.some(x => x.codigo === "nota_divergente")}
-                    semApostilamento={!!previa.exige_justificativa} />}
+                    erro={erroJustificativa} notaDivergente={previa.pendencias.some(x => x.codigo === "nota_divergente")} />}
                 </>
               )}
               validarAntes={validarJustificativa}
