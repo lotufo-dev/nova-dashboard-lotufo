@@ -495,7 +495,9 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
     remontar = (mudou is not None or protocolo.texto_nao_guardado(conn, p) is not None
                 or protocolo.notas_do_pacote_mudaram(conn, p) is not None
                 or protocolo.certidoes_do_pacote_mudaram(conn, p, hoje) is not None or bool(renovadas)
-                or bool(anexadas))
+                or bool(anexadas)
+                # quinta rodada: a revogada que o pacote levou (a duvidosa do pacote antigo nao trava, mas pede montar)
+                or any(x.get("revogada") for x in protocolo.certidoes_oferecidas(conn, p, hoje)))
     carta = None
     if e.carta:
         try:

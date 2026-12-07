@@ -791,10 +791,12 @@ def test_pacote_de_antes_da_115_com_a_levada_revogada_pede_montar_de_novo(svc):
     assert (d["bloqueio"], d["remontar"], d["remontar_liberado"]) == (protocolo.CERTIDOES_MUDARAM, True, True)
 
 
-@pytest.mark.parametrize("estado_em", ["2026-09-16", "2026-09-17"])
-def test_pacote_de_antes_da_115_montado_a_noite_compara_pela_data_local(svc, estado_em):
-    """Achado 2 da quarta rodada: montado as 21h de Cuiaba (01h UTC do dia seguinte). A revogada no mesmo dia local da
-    montagem, ou no dia seguinte, conta como levada pelo pacote: a linha pede montar de novo."""
+@pytest.mark.parametrize(("estado_em", "trava"), [("2026-09-16", False), ("2026-09-17", True)])
+def test_pacote_de_antes_da_115_montado_a_noite_compara_pela_data_local(svc, estado_em, trava):
+    """Achado 2 da quarta e da quinta rodada: montado as 21h de Cuiaba (01h UTC do dia seguinte), sem a hora da
+    revogacao na auditoria. Revogada no dia local seguinte: o pacote a levou, e a linha pede montar de novo, travando.
+    Revogada no mesmo dia local da montagem: nao da' para saber se antes ou depois; a linha avisa e pede montar de
+    novo, sem travar."""
     c, ids = svc
     pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
     protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
@@ -803,7 +805,52 @@ def test_pacote_de_antes_da_115_montado_a_noite_compara_pela_data_local(svc, est
     d = notas_envio.detalhe_envio(c, pid, hoje=D(2026, 9, 18))
     fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
     assert fed.get("revogada") is True
-    assert d["bloqueio"] == protocolo.CERTIDOES_MUDARAM
+    assert (d["bloqueio"], d["remontar"], d["remontar_liberado"]) == (
+        protocolo.CERTIDOES_MUDARAM if trava else None, True, True)
+
+
+@pytest.mark.parametrize(("montagem", "levou"), [("-1 minute", True), ("+1 minute", False)])
+def test_pacote_de_antes_da_115_compara_a_hora_da_revogacao_pela_auditoria(svc, montagem, levou):
+    """Achado 2 da quinta rodada: a revogacao feita no mesmo dia da montagem tem a hora na auditoria
+    (`certidao.marcar_estado`, UTC como `montado_em`). Revogada antes da montagem: o pacote foi sem ela (falta, sem
+    pedir montar de novo). Depois: o pacote a levou, e a linha pede montar de novo, travando."""
+    c, ids = svc
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    federal = c.execute("SELECT id FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')"
+                        ).fetchone()[0]
+    certidoes.marcar_estado(c, ids["uid"], federal, "revogada", "revogada pelo emissor")
+    c.execute("UPDATE protocolos SET montado_certidoes=NULL, montado_em=datetime('now', ?) WHERE id=?", (montagem, pid))
+    c.execute("UPDATE certidoes SET criado_em=datetime('now', '-1 hour')")
+    c.commit()
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (bool(fed.get("revogada")), d["bloqueio"], d["remontar"]) == (
+        (True, protocolo.CERTIDOES_MUDARAM, True) if levou else (False, None, False))
+    nome = f"Lotufo: {fed['rotulo']}"
+    assert (f"{nome} sem certidão" in d["pendencias"]) is True
+
+
+def test_pacote_de_antes_da_115_desmarcar_a_anexada_depois_libera_o_envio(svc):
+    """Achado 1 da quinta rodada: no pacote antigo, a escolha de agora se compara com o que o retrato refeito diz que
+    ele levou. Desmarcar a exigida anexada depois da montagem volta ao que o pacote leva: nada trava nem pede montar."""
+    c, ids = svc
+    c.execute("DELETE FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='municipal')")
+    c.commit()
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    _pacote_antigo(c, pid)
+    _depois_da_montagem(c, _registrar_certidao(c, ids["uid"], "municipal", "2026-09-10", "2026-10-10", "CERTIDAO MUNICIPAL NOVA"))
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    mun = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "municipal")
+    protocolo.escolher_certidoes(c, ids["uid"], pid, [k for k in d["certidoes"] if k != mun["chave"]], hoje=HOJE)
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    assert (d["bloqueio"], d["remontar"], d["anexadas"]) == (None, False, [])
+    assert f"Lotufo: {mun['rotulo']} fora do envio" in d["pendencias"]
+    # desmarcar uma que o pacote levou continua pedindo montar de novo
+    fed = next(x["chave"] for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    protocolo.escolher_certidoes(c, ids["uid"], pid, [k for k in d["certidoes"] if k != fed], hoje=HOJE)
+    assert notas_envio.detalhe_envio(c, pid, hoje=HOJE)["bloqueio"] == protocolo.CERTIDOES_MUDARAM
 
 
 def test_arquivo_do_envio_que_sumiu_do_disco_vira_erro_tratado(api):

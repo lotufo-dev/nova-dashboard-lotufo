@@ -65,8 +65,9 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
   certidão nenhuma, entra no que falta. Sem a vigente, vai a vencida de validade mais recente. A escolha mudada depois
   da montagem pede montar de novo (o pacote guarda o que levou, `montado_certidoes`, e a escolha mostra isso); a
   certidão renovada depois da montagem pede montar de novo sem travar (no pacote montado antes da migração 115, que
-  não guardou o que levou, o retrato se refaz pelo cadastro, pela data local da montagem: a exigida anexada depois
-  tem aviso próprio e entra na confirmação como a que não vai, sem travar); a revogada depois da montagem, nos dois
+  não guardou o que levou, o retrato se refaz pelo cadastro e a escolha se compara com ele; a revogação se data pela
+  hora da auditoria ou, sem ela, pela data local, e a do mesmo dia da montagem só avisa; a exigida anexada depois tem
+  aviso próprio e entra na confirmação como a que não vai, sem travar, e desmarcá-la libera); a revogada depois da montagem, nos dois
   pacotes, fica sem caixa, "revogada: monte de novo", e pede montar de novo; a marcada que o pacote não leva pede
   montar de novo ou desmarcá-la; a mudada depois da prévia faz o envio recusar,
   como os anexos (#100), para a pessoa conferir de novo. A marcada sem o PDF na pasta de dados abre a prévia e trava
