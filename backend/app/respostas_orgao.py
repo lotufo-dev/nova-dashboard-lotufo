@@ -179,30 +179,33 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
 
 
 def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int) -> int:
-    """Marca como vistas PELA PESSOA as respostas da medicao (ate' a de numero `ate`, inclusive as do e-mail que levou
-    esta medicao junto com outra); devolve quantas marcou. A resposta continua na pagina da medicao e continua
+    """Marca como vistas PELA PESSOA as respostas gravadas na medicao (ate' a de numero `ate`), as mesmas que o aviso
+    dela no sino junta (`nao_vistas` agrupa por `r.medicao_id`); devolve quantas marcou. A resposta do e-mail que levou
+    esta medicao junto com outra, gravada na outra, segue com o aviso da outra. A resposta continua na pagina da medicao e continua
     avisando as outras pessoas que ainda nao a viram."""
     with db.mutacao(conn):
         return conn.execute(
             "INSERT OR IGNORE INTO medicao_respostas_vistas (resposta_id, usuario_id) "
-            f"SELECT r.id, ? FROM medicao_respostas_orgao r WHERE {_DA_MEDICAO} AND r.id<=?",
-            (usuario_id, medicao_id, medicao_id, ate)).rowcount
+            "SELECT r.id, ? FROM medicao_respostas_orgao r WHERE r.medicao_id=? AND r.id<=?",
+            (usuario_id, medicao_id, ate)).rowcount
 
 
 def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
     """Os envios cuja conversa a pessoa pode ler: os DELA, com conversa gravada, de medicao que nao foi recebida,
     cancelada nem desistida: planilha/carta, complemento e, desde a #957 (P11), nota e espelho. O e-mail da nota ou
-    do espelho que levou mais de uma medicao vem uma vez so', com a medicao aberta de menor id."""
+    do espelho que levou mais de uma medicao vem uma vez so', com a medicao aberta de menor id. `da_analise`: a conversa
+    da planilha (a carta e o complemento), a unica em que a resposta liga o processo do SIGA da analise e traz a
+    planilha que vira versao sozinha; na da nota o link e' o do pagamento, e o espelho e' do faturamento."""
     marcas = ",".join("?" * len(ESTADOS_FECHADOS))
     tipos = ",".join("?" * len(TIPOS_DA_MEDICAO))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero FROM ("
-        "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id FROM medicao_planilha_envios pe "
-        "JOIN envios e ON e.id=pe.envio_id UNION ALL "
-        "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id FROM medicao_complemento_envios ce "
+        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, x.da_analise FROM ("
+        "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id, 1 AS da_analise "
+        "FROM medicao_planilha_envios pe JOIN envios e ON e.id=pe.envio_id UNION ALL "
+        "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id, 1 FROM medicao_complemento_envios ce "
         "JOIN envios e ON e.id=ce.envio_id UNION ALL "
-        "SELECT e.id, e.conversa_id, e.remetente, MIN(em.medicao_id), e.usuario_id FROM envio_medicoes em "
+        "SELECT e.id, e.conversa_id, e.remetente, MIN(em.medicao_id), e.usuario_id, 0 FROM envio_medicoes em "
         "JOIN envios e ON e.id=em.envio_id JOIN medicoes mm ON mm.id=em.medicao_id "
         f"WHERE e.tipo IN ({tipos}) AND mm.estado NOT IN ({marcas}) GROUP BY e.id) x "
         "JOIN medicoes m ON m.id=x.medicao_id "
@@ -281,7 +284,9 @@ def ler(conn, usuario: dict) -> list[dict]:
             except (graph.ErroGraph, ValueError) as e:      # fica para a proxima leitura, com os nomes
                 log.info("anexos da resposta do envio %s nao foram lidos: %s", envio["envio_id"], e)
                 continue
-            planilhas = _ler_planilhas(c, msg, envio["numero"])
+            # a planilha que vira versao so' vem da conversa da analise: na da nota e do espelho fica so' o nome do
+            # anexo (a planilha ja' foi aprovada, e a resposta de um e-mail com varias medicoes nao e' de uma so')
+            planilhas = _ler_planilhas(c, msg, envio["numero"]) if envio["da_analise"] else []
             trecho = " ".join(msg["texto"].split())[:TRECHO_MAX]
             with db.mutacao(conn):
                 cur = conn.execute(
@@ -304,13 +309,14 @@ def ler(conn, usuario: dict) -> list[dict]:
                      p["valor_lido_centavos"], p["motivo"])).lastrowid for p in planilhas]
                 # issue #667: o link e' procurado no corpo INTEIRO (pode vir depois do trecho), que nao e' gravado.
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
-                pid = _protocolo_siga(conn, envio["medicao_id"], msg["texto"])
+                # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
+                pid = _protocolo_siga(conn, envio["medicao_id"], msg["texto"]) if envio["da_analise"] else None
                 if pid is not None and not conn.execute(
                         "SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=? AND siga_processo_id=?",
                         (envio["medicao_id"], pid)).fetchone():
                     conn.execute("UPDATE medicao_respostas_orgao SET siga_processo_id=? WHERE id=?", (pid, rid))
                 versao = _versao_sozinha(conn, envio["medicao_id"], ids,
-                                         _dominio(de) != _dominio(envio["remetente"]))
+                                         _dominio(de) != _dominio(envio["remetente"])) if envio["da_analise"] else None
             if versao is not None:      # a leitura por grupo, como a da revisao pela tela: depois do registro
                 medicao_planilhas.ler_grupos_da_recebida(conn, None, versao)
             novas.append({**_linha(conn.execute(f"SELECT {_CAMPOS} FROM medicao_respostas_orgao WHERE id=?",
