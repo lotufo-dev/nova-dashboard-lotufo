@@ -577,6 +577,15 @@ def test_email_separado_so_onde_a_carta_e_a_da_nota(tmp_path):
     mtpar = {**ORGAO, "chave": "mtpar-exemplo", "nome": "MT-PAR Exemplo", "familia": "mtpar"}
     cad = ca.preparar(_escrever(tmp_path / "b", orgaos=[mtpar], contratos=[{**contrato, "orgao": "mtpar-exemplo"}]))
     assert cad["contratos"][0]["carta_medicao"]["reajuste"] == "email_separado"
+    # a prefeitura que junta medicao e reajuste no mesmo e-mail (Pref. VG, ou `junta_naturezas` no orgao) recusa
+    vg = {**ORGAO, "chave": "pref-vg", "nome": "Prefeitura VG", "familia": "prefeitura"}
+    erros = _erros(_escrever(tmp_path / "c", orgaos=[vg], contratos=[{**contrato, "orgao": "pref-vg"}]))
+    assert any("email_separado só vale onde a carta é a da nota" in e for e in erros)
+    junta = {**ORGAO, "chave": "pref-x", "nome": "Prefeitura X", "familia": "prefeitura", "junta_naturezas": True}
+    erros = _erros(_escrever(tmp_path / "d", orgaos=[junta], contratos=[{**contrato, "orgao": "pref-x"}]))
+    assert any("email_separado só vale onde a carta é a da nota" in e for e in erros)
+    cuiaba = {**ORGAO, "chave": "pref-cuiaba", "nome": "Prefeitura Cuiabá", "familia": "prefeitura"}
+    ca.preparar(_escrever(tmp_path / "e", orgaos=[cuiaba], contratos=[{**contrato, "orgao": "pref-cuiaba"}]))
 
 
 def test_cartas_ausente_passa_e_familia_ou_timbre_invalidos_sao_erro(tmp_path):

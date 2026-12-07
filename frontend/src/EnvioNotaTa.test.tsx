@@ -413,11 +413,33 @@ describe("Envio da nota no kit", () => {
         : undefined);
       montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
       expect(await screen.findByText("Conferindo")).toBeTruthy();
-      expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Tentar novamente/ })).toBeNull();
       await vi.advanceTimersByTimeAsync(3100);
       expect(await screen.findByText("Divergente")).toBeTruthy();
       expect(screen.getByText(AVISO)).toBeTruthy();
-      expect(screen.queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Tentar novamente/ })).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("a releitura da conferência que falha mostra a falha e segue tentando, sem ficar presa em Conferindo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const carta = (conferencia: unknown) => det({ pendencias: [], situacao_protocolo: "assinado",
+        carta: { oficio: "362/2026", paginas: ["Carta"], conferencia } });
+      let vez = 0;
+      responder(null, caminho => {
+        if (caminho !== "/api/notas/envio/7") return undefined;
+        vez += 1;
+        if (vez === 1) return carta({ situacao: "conferindo" });
+        if (vez === 2) return new ApiErro(502, "Servidor reiniciando");
+        return carta({ situacao: "terminou", ok: true, avisos: [] });
+      });
+      montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+      expect(await screen.findByText("Conferindo")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByText("Servidor reiniciando")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(await screen.findByText("Conferida")).toBeTruthy();
     } finally { vi.useRealTimers(); }
   });
 
@@ -426,7 +448,7 @@ describe("Envio da nota no kit", () => {
       carta: { oficio: "362/2026", paginas: ["Carta"], conferencia: { situacao: "nao_terminou", motivo: "parou" } } }));
     montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
     expect(await screen.findByText("Não conferida")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Conferir de novo a carta assinada" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente a conferência da carta assinada" }));
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/protocolos/7/conferir"
       && (c[1] as RequestInit).method === "POST")).toBe(true));
   });

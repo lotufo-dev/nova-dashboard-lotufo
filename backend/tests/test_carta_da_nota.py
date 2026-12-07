@@ -188,6 +188,122 @@ def test_texto_editado_sem_a_lista_com_duas_nfs_e_recusado(cenario):
         protocolo.montar(c, ids["uid"], pid, corpo="Texto editado sem a lista das notas.")
 
 
+# --- segunda revisao da PR 985 ----------------------------------------------------------------------
+
+def _mesma_nf_de_novo(c, mid, numero):
+    """A mesma NF anexada outra vez, com outros bytes (baixada de novo do portal, com outra data de impressao)."""
+    rel, sha = _gravar("notas", _pdf(f"NFS-e {numero} (impressa de novo)"))
+    c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256, "
+              "tamanho) VALUES (?,?,?,?,?,?,?,?,?)",
+              (mid, "operacao", "nfs", f"NFS-e {numero} (1).pdf", numero, f"pdf:{sha}", rel, sha, 10))
+    c.commit()
+
+
+def test_pacote_montado_antes_da_116_com_duas_nfs_continua_com_a_carta_unica(cenario, monkeypatch):
+    """O pacote montado antes do deploy (carta unica, `montado_oficios` nulo) nao passa a citar uma segunda carta que
+    nao esta' no PDF: assunto, paginas, texto do e-mail e aviso de numero usado ficam com a carta unica."""
+    c, ids = cenario
+    mid = ids["mtpar_exec"]
+    primeira = _nf_de(c, mid)
+    _segunda_nf(c, mid)
+    outro = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [mid], "301")
+    with monkeypatch.context() as m:
+        m.setattr(protocolo, "por_nf", lambda familia, docs: False)          # a montagem de antes: carta unica
+        t = _textos(protocolo.montar(c, ids["uid"], pid)["arquivo"])
+    c.execute("UPDATE protocolos SET montado_oficios=NULL WHERE id=?", (pid,))      # o que a 116 deixa no legado
+    c.commit()
+    assert not any("CT/302/LT/2026" in x for x in t)
+    p = protocolo._linha(c, pid)
+    assert protocolo.oficios_previstos(c, p) == [{"numero_oficio": "CT-301-LT-2026", "nf": None}]
+    pv = protocolo.previa_envio(c, [pid], remetente="maria@l.com")
+    assert pv["assunto"] == "Protocolo CT/301/LT/2026: 23ª Medição, ref. 09/2026, Obra MTPAR"
+    assert protocolo.lista_anexos(c, [p], [("pacote.pdf", b"", "pacote")]).startswith("ofício,")
+    assert pv["anexos"][0]["nome"].startswith("CT-301-LT-2026 - ")
+    det = notas_envio.detalhe_envio(c, pid)
+    assert det["carta"]["oficio"] == "CT/301/LT/2026"
+    assert det["carta"]["paginas"][:3] == ["Ofício CT/301/LT/2026", f"NF {primeira}", "NF 9101"]
+    assert _pendencias(c, pid, ("oficio_repetido",)) == []
+    assert not any(f"protocolo {pid}" in x["mensagem"] for x in _pendencias(c, outro, ("oficio_repetido",)))
+
+
+def test_a_mesma_nf_em_dois_pdfs_e_uma_carta_so(cenario):
+    """Uma carta por nota, nao por PDF: os dois PDFs da mesma NF vao atras da carta dela e gastam um numero so'."""
+    c, ids = cenario
+    mid = ids["mtpar_exec"]
+    primeira = _nf_de(c, mid)
+    _segunda_nf(c, mid)
+    _mesma_nf_de_novo(c, mid, primeira)
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [mid], "301")
+    t = _textos(protocolo.montar(c, ids["uid"], pid)["arquivo"])
+    assert json.loads(protocolo._linha(c, pid)["montado_oficios"]) == [
+        {"numero_oficio": "CT-301-LT-2026", "nf": primeira}, {"numero_oficio": OFICIO_2, "nf": "9101"}]
+    assert "CT/301/LT/2026" in t[0] and f"NFS-e {primeira}" in t[1] and "impressa de novo" in t[2]
+    assert "CT/302/LT/2026" in t[3] and "NFS-e 9101" in t[4] and not any("CT/303" in x for x in t)
+    assert notas_envio.detalhe_envio(c, pid)["carta"]["paginas"][:5] == [
+        "Ofício CT/301/LT/2026", f"NF {primeira}", f"NF {primeira}", "Ofício CT/302/LT/2026", "NF 9101"]
+    # com uma nota so' (dois PDFs dela), a carta unica de sempre
+    pid_reaj = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "310")
+    reaj = _nf_de(c, ids["mtpar_reaj"])
+    _mesma_nf_de_novo(c, ids["mtpar_reaj"], reaj)
+    protocolo.montar(c, ids["uid"], pid_reaj)
+    assert json.loads(protocolo._linha(c, pid_reaj)["montado_oficios"]) == [
+        {"numero_oficio": "CT-310-LT-2026", "nf": None}]
+
+
+def test_as_cartas_seguem_a_ordem_do_numero_da_nf(cenario):
+    c, ids = cenario
+    mid = ids["mtpar_exec"]
+    primeira = _nf_de(c, mid)
+    _segunda_nf(c, mid, "9200")
+    _segunda_nf(c, mid, "9150")                    # anexada depois, numero menor
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [mid], "301")
+    t = _textos(protocolo.montar(c, ids["uid"], pid)["arquivo"])
+    assert [x["nf"] for x in json.loads(protocolo._linha(c, pid)["montado_oficios"])] == [primeira, "9150", "9200"]
+    assert "NF nº 9150" in t[2] and "NFS-e 9150" in t[3] and "NF nº 9200" in t[4] and "NFS-e 9200" in t[5]
+
+
+def test_o_numero_do_oficio_no_texto_e_o_de_cada_carta(cenario, monkeypatch):
+    """{oficio_barra} (ou {oficio}) no corpo: a carta 2 cita o seu numero, nao o da carta 1."""
+    import copy
+
+    from app import carta
+    c, ids = cenario
+    _segunda_nf(c, ids["mtpar_exec"])
+    cfg = copy.deepcopy(carta.config(c))
+    cfg["familias"]["mtpar"]["carta_corpo"] = "Pela carta {oficio_barra} ({oficio}) encaminhamos:\n\n{lista}\n\nAtenciosamente,"
+    monkeypatch.setattr(carta, "config", lambda conn: cfg)
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    t = _textos(protocolo.montar(c, ids["uid"], pid)["arquivo"])
+    assert "Pela carta CT/301/LT/2026 (CT-301-LT-2026)" in t[0]
+    assert "Pela carta CT/302/LT/2026 (CT-302-LT-2026)" in t[2] and "CT/301/LT/2026" not in t[2]
+
+
+def test_numero_da_carta_de_pacote_que_voltou_a_rascunho_nao_conta_como_usado(cenario):
+    from app import oficios
+    c, ids = cenario
+    mid = ids["mtpar_exec"]
+    _segunda_nf(c, mid)
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [mid], "301")
+    protocolo.montar(c, ids["uid"], pid)
+    assert oficios.usos(c, OFICIO_2) == [f"protocolo {pid} (Obra MTPAR)"]        # o pacote montado leva o 302
+    c.execute("UPDATE medicao_documentos SET arquivo=NULL WHERE medicao_id=? AND numero_nf='9101'", (mid,))
+    c.execute("UPDATE protocolos SET situacao='rascunho' WHERE id=?", (pid,))
+    c.commit()
+    assert [x["numero_oficio"] for x in protocolo.oficios_previstos(c, protocolo._linha(c, pid))] == ["CT-301-LT-2026"]
+    assert oficios.usos(c, OFICIO_2) == []
+
+
+def test_nome_do_pacote_com_duas_cartas_cita_os_dois_numeros(cenario):
+    c, ids = cenario
+    _segunda_nf(c, ids["mtpar_exec"])
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    assert protocolo.montar(c, ids["uid"], pid)["nome"].startswith("CT-301-LT-2026 e CT-302-LT-2026 - ")
+    pv = protocolo.previa_envio(c, [pid], remetente="maria@l.com")
+    assert pv["anexos"][0]["nome"].startswith("CT-301-LT-2026 e CT-302-LT-2026 - ")
+    assert protocolo.lista_anexos(c, [protocolo._linha(c, pid)], [("pacote.pdf", b"", "pacote")]).startswith("ofícios,")
+
+
 # --- medicao e reajuste em cartas e e-mails separados ----------------------------------------------
 
 def test_mtpar_medicao_e_reajuste_saem_em_cartas_e_emails_separados(cenario):

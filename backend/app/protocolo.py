@@ -641,29 +641,43 @@ TEXTO_SEM_A_LISTA = ("O texto da carta foi editado sem a lista das notas: com ma
                      "sua. Volte ao texto padrão (ou deixe a lista como o sistema a escreve) e monte de novo")
 
 
-def _nfs(docs: list[dict]) -> list[dict]:
-    return [d for d in docs if d["tipo_doc"] in ("nfs", "nf")]
+def chave_nf(d: dict) -> str:
+    """A nota de um PDF de nota: o numero (o nome do arquivo, sem numero lido)."""
+    return d["numero_nf"] or d["nome"]
+
+
+def grupos_nf(docs: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Segunda revisao da PR 985: as notas do envio, uma vez cada (a mesma NFS-e anexada duas vezes, com outra data de
+    impressao, e' uma nota so', com os dois PDFs), em ordem de numero (nao na ordem do anexo)."""
+    grupos: dict[str, list[dict]] = {}
+    for d in docs:
+        if d["tipo_doc"] in ("nfs", "nf"):
+            grupos.setdefault(chave_nf(d), []).append(d)
+    ordem = lambda k: (0, int(k), "") if k.isdigit() else (1, 0, k)                 # noqa: E731
+    return sorted(grupos.items(), key=lambda g: ordem(g[0]))
 
 
 def por_nf(familia: str, docs: list[dict]) -> bool:
     """P39: a carta por NF (MTPAR) com mais de uma nota."""
-    return familia in FAMILIAS_CARTA_POR_NF and len(_nfs(docs)) > 1
+    return familia in FAMILIAS_CARTA_POR_NF and len(grupos_nf(docs)) > 1
 
 
 def oficios_previstos(conn, p: dict) -> list[dict]:
-    """As cartas do pacote, [{numero_oficio, nf}] em ordem: as que o pacote montado levou ou, sem ele (ou montado antes
-    da migracao 116), as que sairiam agora."""
-    if p.get("montado_oficios") and p["situacao"] in ("montado", "assinado", "enviado"):
-        return json.loads(p["montado_oficios"])
+    """As cartas do pacote, [{numero_oficio, nf}] em ordem: as que o pacote montado levou ou, sem ele, as que sairiam
+    agora. O pacote montado antes da migracao 116 (`montado_oficios` nulo) levou a carta unica."""
+    if p["situacao"] in ("montado", "assinado", "enviado"):
+        if p.get("montado_oficios"):
+            return json.loads(p["montado_oficios"])
+        return [{"numero_oficio": p["numero_oficio"], "nf": None}] if p["numero_oficio"] else []
     familia, _, e, _ = _contexto(conn, p)
     if not e.carta or not p["numero_oficio"]:
         return []
     docs = _docs_nota(conn, [m["id"] for m in _medicoes(conn, p["id"])]) if "notas" in e.partes else []
     if not por_nf(familia, docs):
         return [{"numero_oficio": p["numero_oficio"], "nf": None}]
-    nfs = _nfs(docs)
-    return [{"numero_oficio": n, "nf": d["numero_nf"] or d["nome"]}
-            for n, d in zip(oficios.em_sequencia(p["numero_oficio"], len(nfs)), nfs)]
+    grupos = grupos_nf(docs)
+    return [{"numero_oficio": n, "nf": chave}
+            for n, (chave, _) in zip(oficios.em_sequencia(p["numero_oficio"], len(grupos)), grupos)]
 
 
 # --- montar ----------------------------------------------------------------------------------------
@@ -673,6 +687,8 @@ def nome_arquivo(conn, p: dict) -> str:
     c = _contrato(conn, p["contrato_id"])
     m = _medicoes(conn, p["id"])[0]
     doc = p["numero_oficio"] or ("NOTA" if p["etapa"] == "nota" else "PROTOCOLO")
+    if p["numero_oficio"] and len(numeros := [x["numero_oficio"] for x in oficios_previstos(conn, p)]) > 1:
+        doc = " e ".join(numeros)                   # issue #956 (P39): as cartas por NF da MTPAR, no mesmo PDF
     comp = f"{m['competencia'][5:7]}.{m['competencia'][:4]}"
     return f"{doc} - {_obra(c)} - {m['numero']:02d}ª {ROTULO_NATUREZA[p['natureza']]} ({comp}).pdf"
 
@@ -1054,24 +1070,28 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     # issue #956 (P20, P39): cada carta sai com a ancora da diretoria; na MTPAR com mais de uma NF, uma carta por NF,
     # cada uma com a sua nota na lista e o seu numero, em sequencia
     docs_do_envio = _docs_nota(conn, [m["id"] for m in ms]) if "notas" in e.partes else []
-    cartas_nf: list[tuple[str, dict, carta.Carta]] = []
+    # (segunda revisao da PR 985) uma carta por nota, nao por PDF: os PDFs da mesma NF vao juntos atras da carta dela;
+    # o numero do protocolo no texto ({oficio}, {oficio_barra}, ou escrito na edicao) vira o de cada carta
+    cartas_nf: list[tuple[str, str, list[dict], carta.Carta]] = []
     if por_nf(familia, docs_do_envio):
         toda = _lista(conn, p, familia, regras, ms, docs_do_envio)
         if toda not in base:
             raise ValueError(TEXTO_SEM_A_LISTA)
-        nfs = _nfs(docs_do_envio)
-        for numero, d in zip(oficios.em_sequencia(p["numero_oficio"], len(nfs)), nfs):
-            corpo_nf = base.replace(toda, _lista(conn, p, familia, regras, ms, [d]))
-            cartas_nf.append((numero, d, _carta(conn, p, _renderizar(corpo_nf, frase), hoje, frase, numero, [d],
-                                                ancora=ANCORA_DA_CARTA)))
-        a_assinar = cartas_nf[0][2]
+        grupos = grupos_nf(docs_do_envio)
+        primeiro = p["numero_oficio"]
+        for numero, (chave, ds) in zip(oficios.em_sequencia(primeiro, len(grupos)), grupos):
+            corpo_nf = (base.replace(toda, _lista(conn, p, familia, regras, ms, ds))
+                        .replace(oficios.na_carta(primeiro), oficios.na_carta(numero)).replace(primeiro, numero))
+            cartas_nf.append((numero, chave, ds, _carta(conn, p, _renderizar(corpo_nf, frase), hoje, frase, numero, ds,
+                                                        ancora=ANCORA_DA_CARTA)))
+        a_assinar = cartas_nf[0][3]
     else:
         a_assinar = _carta(conn, p, _renderizar(base, frase), hoje, frase, ancora=ANCORA_DA_CARTA)
-    for ct in [x[2] for x in cartas_nf] or [a_assinar]:
+    for ct in [x[3] for x in cartas_nf] or [a_assinar]:
         if sem_dado := campos_sem_dado(ct.corpo, ct.assunto):
             raise ValueError(f"A carta tem campo sem dado: {', '.join(sem_dado)}. Corrija o texto da carta (ou o do "
                              "cadastro das cartas) antes de montar")
-    montado_oficios = ([{"numero_oficio": n, "nf": d["numero_nf"] or d["nome"]} for n, d, _ in cartas_nf]
+    montado_oficios = ([{"numero_oficio": n, "nf": chave} for n, chave, _, _ in cartas_nf]
                        or [{"numero_oficio": p["numero_oficio"], "nf": None}])
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
     partes: list[bytes] = []
@@ -1086,15 +1106,15 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     for parte in e.partes:
         if parte == "carta":
             if cartas_nf:          # P39: carta 1 + NF 1, carta 2 + NF 2...
-                for _, d, ct in cartas_nf:
-                    partes += [carta.gerar(ct), _bytes(d["arquivo"])]
+                for _, _, ds, ct in cartas_nf:
+                    partes += [carta.gerar(ct), *(_bytes(d["arquivo"]) for d in ds)]
             else:
                 partes.append(carta.gerar(a_assinar))
         elif parte == "notas":
             docs = docs_do_envio
             frcs_no_pacote = sorted(d["id"] for d in docs if d["tipo_doc"] == "fatura")   # issue #169 (041)
             notas_no_pacote = sorted(d["id"] for d in docs if d["tipo_doc"] != "fatura")  # issue #873 (096)
-            ja_foram = {d["id"] for _, d, _ in cartas_nf}
+            ja_foram = {d["id"] for _, _, ds, _ in cartas_nf for d in ds}
             docs = [d for d in docs if d["id"] not in ja_foram]          # a NF ja' foi atras da carta dela
             if docs and e.divisorias:
                 partes.append(carta.pagina_titulo(["NOTA FISCAL"], em))
@@ -1664,7 +1684,7 @@ def lista_anexos(conn, ps: list[dict], anexos: list[tuple[str, bytes, str]]) -> 
     origens = [o for _, _, o in anexos]
     docs = _docs_nota(conn, [m["id"] for p in ps for m in _medicoes(conn, p["id"])]) \
         if ("notas" in e.partes and "pacote" in origens) or "nota" in origens or "frc" in origens else []
-    n_nf = sum(d["tipo_doc"] != "fatura" for d in docs)
+    n_nf = len({chave_nf(d) for d in docs if d["tipo_doc"] != "fatura"})      # a NF, nao o PDF
     n_frc = sum(d["tipo_doc"] == "fatura" for d in docs)
     cartas = sum(len(oficios_previstos(conn, p)) for p in ps) if "pacote" in origens else 0
     itens = ["ofícios" if cartas > 1 else "ofício"] if "pacote" in origens else []     # issue #956: carta por NF

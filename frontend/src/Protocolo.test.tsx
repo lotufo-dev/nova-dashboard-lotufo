@@ -12,8 +12,8 @@ const MEDICAO = { id: 5, numero: 23, tipo: "execucao", titulo: "23ª Medição",
 const PROT = { id: 9, etapa: "unico", etapa_rotulo: "Protocolo", tem_carta: true, natureza: "execucao",
   numero_oficio: "CT-301-LT-2026", situacao: "assinado", corpo_carta: "Texto", montado_paginas: 7,
   nome_arquivo: "CT-301-LT-2026 - Obra - 23ª Medição (09.2026).pdf", assinado_arquivo: "protocolos/x.pdf",
-  conferencia: { ok: false, avisos: [{ codigo: "nao_assinado", mensagem: "Nenhuma página tem o carimbo do DocuSign: o PDF parece não assinado." }],
-    envelope: null, paginas_montado: 7, paginas_assinado: 7, certificado: 0 },
+  conferencia: { situacao: "terminou" as const, ok: false,
+    avisos: [{ codigo: "nao_assinado", mensagem: "Nenhuma página tem o carimbo do DocuSign: o PDF parece não assinado." }] },
   medicoes: [MEDICAO], pecas: [], pendencias: [{ codigo: "conferencia", mensagem: "Nenhuma página tem o carimbo" }],
   envio_id: null, numero_orgao: null, justificativa: null, criado_em: "2026-09-16" };
 const LISTA = { familia: "mtpar", etapas: [{ chave: "unico", rotulo: "Protocolo", carta: true }], pecas: [],
@@ -51,6 +51,14 @@ describe("Protocolo", () => {
   });
 
   // issue #213: o que falta não pede mais justificativa escrita; o Enviar abre o aviso "ATENÇÃO" com a lista
+  it("a conferência que ainda roda (issue #956, parte B) não tem avisos: a tela não quebra nem mostra divergência", async () => {
+    render(<ProtocolosDaMedicao contratoId={1} medicaoId={5}
+      dados={{ ...LISTA, protocolos: [{ ...PROT, conferencia: { situacao: "conferindo" as const } }] }}
+      carregar={async () => {}} podeEditar aoMudar={() => {}} />);
+    expect(await screen.findByText(/CT-301-LT-2026/)).toBeTruthy();
+    expect(screen.queryByText(/parece não assinado/)).toBeNull();
+  });
+
   it("na medição, mostra o aviso da conferência e só envia depois de confirmar o que falta", async () => {
     render(<ProtocolosDaMedicao contratoId={1} medicaoId={5} dados={{ ...LISTA, protocolos: [PROT] }}
       carregar={async () => {}} podeEditar aoMudar={() => {}} />);

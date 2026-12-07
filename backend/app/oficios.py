@@ -48,12 +48,14 @@ def em_sequencia(canon: str, quantas: int) -> list[str]:
 
 def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
     """Outros documentos com o mesmo numero de oficio (aviso, nao trava). Issue #956: no protocolo conta tambem o numero
-    das outras cartas do pacote montado (`montado_oficios`, a carta da segunda NF na MTPAR)."""
+    das outras cartas do pacote montado (`montado_oficios`, a carta da segunda NF na MTPAR), so' enquanto o pacote
+    vale (montado, assinado ou enviado): o que voltou a rascunho monta de novo, com as notas de entao."""
     out = []
     for r in conn.execute(
             f"SELECT p.id, {nome_obra.COLUNAS} FROM protocolos p JOIN contratos c ON c.id=p.contrato_id "
-            "WHERE (p.numero_oficio=? OR EXISTS (SELECT 1 FROM json_each(COALESCE(p.montado_oficios, '[]')) j "
-            "WHERE json_extract(j.value, '$.numero_oficio')=?)) AND p.situacao<>'descartado' ORDER BY p.id",
+            "WHERE (p.numero_oficio=? OR (p.situacao IN ('montado','assinado','enviado') AND EXISTS (SELECT 1 "
+            "FROM json_each(COALESCE(p.montado_oficios, '[]')) j WHERE json_extract(j.value, '$.numero_oficio')=?))) "
+            "AND p.situacao<>'descartado' ORDER BY p.id",
             (canon, canon)):
         if ignorar == ("protocolo", r["id"]):
             continue

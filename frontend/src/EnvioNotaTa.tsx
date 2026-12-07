@@ -61,6 +61,8 @@ type Pendencia = { codigo: string; mensagem: string };
 const ATENCAO = ["oficio_repetido", "limite", "tamanho", "ja_protocolada", "nota_divergente"];
 const DA_CARTA = ["conferencia", "carta_conferindo", "carta_sem_conferencia"];
 const RELER_MS = 3000;
+// releituras seguidas que falham antes de parar (~6 min, o prazo da conferencia no servidor)
+const FALHAS_MAX = 120;
 function gruposDaConfirmacao(itens: Pendencia[]): { titulo: string; tom: "alerta" | "ruim"; itens: string[] }[] {
   const de = (f: (p: Pendencia) => boolean) => itens.filter(f).map(p => p.mensagem);
   return [
@@ -285,24 +287,35 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       .catch(x => { setErroAcao(mensagem(x)); setFalhouAbrir(true); }).finally(() => setOcupado(false));
   }, [abre, comOficio, tentativa, envio.chave, envio.contrato_id, envio.medicao_ids, recarregarEnvios]);
 
-  const carregar = useCallback(async () => {
-    if (pid === null) { setDet(null); return; }
+  // devolve se leu (a releitura da conferencia segue tentando quando a leitura falha)
+  const carregar = useCallback(async (): Promise<boolean> => {
+    if (pid === null) { setDet(null); return true; }
     try {
       const novo = await api<Det>(`/api/notas/envio/${pid}`);
       const assinatura = assinaturaAnexos(novo.previa.anexos);
       if (anexosLidos.current !== null && anexosLidos.current !== assinatura) setAviso("Os anexos foram alterados e o e-mail foi montado novamente: confira antes de enviar.");
       anexosLidos.current = assinatura;
       setDet(novo); setErroDet("");
-    } catch (x) { setErroDet(mensagem(x)); }
+      return true;
+    } catch (x) { setErroDet(mensagem(x)); return false; }
   }, [pid]);
   useEffect(() => { void carregar(); }, [carregar, versaoDocs]);
-  // issue #956 (parte B): a conferencia do assinado roda no servidor; enquanto roda, a tela le de novo a cada RELER_MS
+  // issue #956 (parte B): a conferencia do assinado roda no servidor; enquanto roda, a tela le de novo a cada RELER_MS.
+  // A leitura que falha (servidor reiniciando) mostra a falha e segue tentando, ate' FALHAS_MAX seguidas
   const conferindo = det?.carta?.conferencia?.situacao === "conferindo";
+  const [releitura, setReleitura] = useState(0);
+  const falhas = useRef(0);
   useEffect(() => {
-    if (!conferindo) return;
-    const espera = setTimeout(() => void carregar(), RELER_MS);
-    return () => clearTimeout(espera);
-  }, [conferindo, det, carregar]);
+    if (!conferindo || falhas.current >= FALHAS_MAX) return;
+    let vivo = true;
+    const espera = setTimeout(() => {
+      void carregar().then(leu => {
+        falhas.current = leu ? 0 : falhas.current + 1;
+        if (vivo) setReleitura(k => k + 1);
+      });
+    }, RELER_MS);
+    return () => { vivo = false; clearTimeout(espera); };
+  }, [conferindo, det, releitura, carregar]);
 
   async function agir(f: () => Promise<void>) {
     setOcupado(true); setErroAcao(""); setReserva(null);
@@ -534,7 +547,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         })}
         {podeEditar && pid !== null && (
           <div className="k-cartao__pe">
-            <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={carregar} />
+            <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={async () => { await carregar(); }} />
           </div>
         )}
       </div>
@@ -624,7 +637,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       <Pares itens={[[cartasNf.length > 1 ? "Ofícios" : "Ofício", det.carta?.oficio ?? "—"],
         ["Carta", montado ? <a key="carta" className="k-link" href={`/api/protocolos/${pid}/pacote`}>{arquivoCarta}</a> : "a montar"],
         ...(assinado ? [["Assinada", <span key="conf" className="k-botao-lista">{seloDaConferencia(conf, true)}
-          {podeEditar && naoConferida && <Botao pequeno disabled={ocupado} aria-label="Conferir de novo a carta assinada"
+          {podeEditar && naoConferida && <Botao pequeno disabled={ocupado} aria-label="Tentar novamente a conferência da carta assinada"
             onClick={() => void conferirDeNovo()}>Tentar novamente</Botao>}</span>] as Par] : [])]} />
       {podeEditar && (
         <div className="k-botao-lista">

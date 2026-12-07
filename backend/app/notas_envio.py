@@ -468,7 +468,11 @@ def _paginas(conn, p: dict, familia: str, regras: dict, hoje: datetime.date) -> 
     for parte in e.partes:
         if parte == "carta":
             if por_nf:
-                out += [x for c in cartas for x in (f"Ofício {oficios.na_carta(c['numero_oficio'])}", f"NF {c['nf']}")]
+                docs = protocolo._docs_nota(conn, [m["id"] for m in ms])
+                for c in cartas:
+                    out.append(f"Ofício {oficios.na_carta(c['numero_oficio'])}")
+                    out += [f"NF {c['nf']}"] * max(1, sum(protocolo.chave_nf(d) == c["nf"] for d in docs
+                                                          if d["tipo_doc"] != "fatura"))
             else:
                 out.append(f"Ofício {oficios.na_carta(p['numero_oficio'])}" if p["numero_oficio"] else "Ofício")
         elif parte == "notas":

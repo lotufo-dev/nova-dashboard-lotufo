@@ -35,8 +35,9 @@ MODOS = ("junto", "carta_separada", "email_separado", "sem_carta")
 # Issue #956: onde a carta e' a da nota e o envio da nota ja' separa medicao e reajuste (as familias sem envio da
 # planilha/carta, `planilha_envio.FAMILIAS_SEM_ENVIO`)
 FAMILIAS_EMAIL_SEPARADO = ("mtpar", "ses", "prefeitura")
-EMAIL_SEPARADO = ("O cadastro desta obra manda o reajuste num e-mail separado (email_separado), e o envio da "
-                  "planilha/carta leva as cartas num e-mail só: corrija o cadastro (carta_separada) antes de enviar")
+EMAIL_SEPARADO = ("O cadastro desta obra manda o reajuste num e-mail separado, mas neste órgão a planilha e as "
+                  "cartas vão num e-mail só: o cadastro da obra precisa pôr a carta do reajuste no mesmo e-mail antes "
+                  "do envio")
 PAPEIS = ("medicao", "reajuste", "medicao_reajuste")
 ROTULO = {"medicao": "Carta da medição", "reajuste": "Carta do reajuste",
           "medicao_reajuste": "Carta da medição e do reajuste"}
