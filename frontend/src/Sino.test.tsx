@@ -30,7 +30,34 @@ function montar() {
 const painel = () => document.getElementById("painel-sino") as HTMLElement;
 
 describe("Sino", () => {
-  afterEach(() => { cleanup(); api.mockReset(); });
+  afterEach(() => { cleanup(); api.mockReset(); localStorage.clear(); });
+
+  it("pulsa enquanto ha' item que a pessoa nao viu no painel; abrir apaga o pulso ate' chegar item novo (#957)", async () => {
+    servidor([FALHA]);
+    montar();
+    const botao = await screen.findByRole("button", { name: "Notificações, 1 item" });
+    expect(screen.queryByTestId("sino-pulso")).not.toBeNull();
+    fireEvent.click(botao);
+    await waitFor(() => expect(screen.queryByTestId("sino-pulso")).toBeNull());
+    cleanup();
+    // de volta: o mesmo item ja' foi visto; um item novo acende o pulso de novo
+    servidor([FALHA]);
+    montar();
+    await screen.findByRole("button", { name: "Notificações, 1 item" });
+    expect(screen.queryByTestId("sino-pulso")).toBeNull();
+    cleanup();
+    servidor([FALHA, RESPOSTA]);
+    montar();
+    await screen.findByRole("button", { name: "Notificações, 2 itens" });
+    expect(screen.queryByTestId("sino-pulso")).not.toBeNull();
+  });
+
+  it("sem item, sem pulso", async () => {
+    servidor([]);
+    montar();
+    await screen.findByRole("button", { name: "Sem notificações" });
+    expect(screen.queryByTestId("sino-pulso")).toBeNull();
+  });
 
   it("conta os itens na bolinha, vermelha quando ha' falha", async () => {
     servidor([FALHA, RESPOSTA]);

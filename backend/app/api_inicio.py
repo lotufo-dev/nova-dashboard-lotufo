@@ -35,6 +35,14 @@ def painel(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Conne
     return pagina_inicio.painel(conn)
 
 
+@router.post("/api/inicio/janela-do-dia")
+def janela_do_dia(usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
+    """#957 (P18): o acesso de agora conta, e no primeiro acesso do dia vem o que entrou em "Ações pendentes" desde o
+    acesso anterior (`janela_do_dia.abrir`). So' quem opera: a diretoria nao tem Acoes pendentes."""
+    from app import janela_do_dia as janela
+    return janela.abrir(conn, usuario["id"])
+
+
 @router.get("/api/medicoes/andamento")
 def andamento(contrato_id: int | None = Query(None, ge=1, le=MAX_INT64), estado: str | None = Query(None, max_length=30),
               _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
