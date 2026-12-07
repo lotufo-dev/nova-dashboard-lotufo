@@ -807,10 +807,12 @@ pastas vão pela cópia dos arquivos do backup (issues #55 e #441). O caminho gr
    fórmulas da planilha-motor, nunca inferidos.
 3. `cd backend && .venv\Scripts\python -m app.cli cadastro validar`: acusa controle faltando no modelo,
    emissor desconhecido, nomes de arquivo repetidos.
-4. Acrescentar em `backend/tests/test_espelho_cadastro_real.py` o gabarito da obra: as linhas do espelho
-   real mais recente (valor, MO, material, INSS, ISS, IRRF), copiadas do `.docx` enviado ao faturamento (thread
-   "Emissão NF" na caixa) ou do último modelo preenchido. Suíte verde ao centavo; 1 centavo de diferença
-   é política de arredondamento errada, nunca se ajusta o gabarito.
+4. Acrescentar o gabarito da obra em `gabaritos-espelho.yaml`, no cadastro privado (o repositório público não leva
+   valor real; `docs/adr/0032`). O gabarito dos tributos é a NFS-e emitida e conferida na produção (`notas`, com a BC
+   impressa no DANFSe); o espelho real mais recente, copiado do `.docx` enviado ao faturamento (thread "Emissão NF"
+   na caixa), é o gabarito do rateio (`espelhos`). `backend/tests/test_espelho_cadastro_real.py` lê o arquivo com
+   `DASH_CADASTRO_DIR` apontando para o cadastro real. Nota nova num município ou emissor ainda sem prova entra também
+   em `emissores-nfse.yaml` (`provada_por`). ISS ou BC 1 centavo fora é regra errada, nunca se ajusta o gabarito.
 5. Gerar o `.docx` no scratchpad com a regra real e abrir no Word contra o espelho real.
 6. Trocar para `situacao: ativa`, commit, merge pela PR (conferência fechada e CI verde), `deploy.ps1 -SemFrontend`,
    `cadastro aplicar --ensaio` (espera `espelho: 1 alterados`) e `aplicar` em produção.
