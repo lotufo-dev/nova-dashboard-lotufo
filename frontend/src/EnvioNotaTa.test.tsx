@@ -198,6 +198,18 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByText(/Envio bloqueado/)).toBeNull();
   });
 
+  it("pacote antigo com a exigida anexada depois da montagem: aviso próprio e, na confirmação, a linha de que ela não vai", async () => {
+    const LINHA = "Alfa: CND Municipal anexada depois da montagem: não vai no pacote";
+    responder(det({ pendencias: [LINHA], pendencias_itens: [{ codigo: "certidao", mensagem: LINHA }], anexadas: ["Alfa: CND Municipal"],
+      remontar: true, remontar_liberado: true }));
+    montar({ envios: [PRONTO] });
+    expect(await screen.findByText(/Alfa: CND Municipal\. Monte a carta de novo para levá-la\./)).toBeTruthy();
+    expect(screen.getByText("Certidão anexada depois da montagem:")).toBeTruthy();
+    expect(screen.queryByText("Certidão renovada depois da montagem:")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    expect(within(within(confirmacao()).getByRole("group", { name: "Falta" })).getByText(LINHA)).toBeTruthy();
+  });
+
   it("a certidão do pacote revogada depois da montagem: a linha diz revogada e a caixa fica desligada", async () => {
     responder(det({ pendencias: [], envio: PRONTO, certidoes: [], certidoes_oferecidas: [
       { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "faltando",

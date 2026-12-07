@@ -743,7 +743,8 @@ def test_pacote_de_antes_da_115_com_a_renovada_avisa_e_lista_a_vencida_sem_trava
 
 
 def test_pacote_de_antes_da_115_sem_a_exigida_que_chegou_depois_avisa_sem_travar(svc):
-    """Achado B: a exigida que faltava na montagem do pacote antigo e foi anexada depois conta como renovada."""
+    """Achado B e achado 3 da quarta rodada: a exigida que faltava na montagem do pacote antigo e foi anexada depois tem
+    aviso proprio ("anexada depois da montagem"), pede montar de novo sem travar, e a confirmacao diz que ela nao vai."""
     c, ids = svc
     c.execute("DELETE FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='municipal')")
     c.commit()
@@ -752,9 +753,57 @@ def test_pacote_de_antes_da_115_sem_a_exigida_que_chegou_depois_avisa_sem_travar
     _pacote_antigo(c, pid)
     _depois_da_montagem(c, _registrar_certidao(c, ids["uid"], "municipal", "2026-09-10", "2026-10-10", "CERTIDAO MUNICIPAL NOVA"))
     d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
-    mun = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "municipal")
-    assert d["renovadas"] == [f"Lotufo: {mun['rotulo']}"]
+    nome = f"Lotufo: {next(x for x in d['certidoes_oferecidas'] if x['tipo'] == 'municipal')['rotulo']}"
+    assert (d["renovadas"], d["anexadas"]) == ([], [nome])
     assert (d["bloqueio"], d["remontar"]) == (None, True)
+    assert {"codigo": protocolo.CERTIDAO_FALTA, "mensagem": f"{nome} anexada depois da montagem: não vai no pacote"} in (
+        d["pendencias_itens"])
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    assert (d["anexadas"], d["remontar"]) == ([], False)
+    assert not any("anexada depois" in x for x in d["pendencias"])
+
+
+def _pacote_antigo_em(c, pid, montado_em):
+    """O pacote de antes da 115 montado em `montado_em` (UTC), com as certidoes registradas antes dele."""
+    c.execute("UPDATE protocolos SET montado_certidoes=NULL, montado_em=? WHERE id=?", (montado_em, pid))
+    c.execute("UPDATE certidoes SET criado_em='2026-09-01 12:00:00'")
+    c.commit()
+
+
+def _revogar_federal(c, estado_em):
+    c.execute("UPDATE certidoes SET estado='revogada', estado_em=? "
+              "WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')", (estado_em,))
+    c.commit()
+
+
+def test_pacote_de_antes_da_115_com_a_levada_revogada_pede_montar_de_novo(svc):
+    """Achado 1 da quarta rodada: a federal que o pacote antigo levou e' revogada dias depois. Como no pacote com o
+    retrato, a linha diz "revogada" e o passo pede montar de novo (o PDF assinado levaria a revogada)."""
+    c, ids = svc
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    _pacote_antigo_em(c, pid, "2026-09-15 15:00:00")
+    _revogar_federal(c, "2026-09-20")
+    d = notas_envio.detalhe_envio(c, pid, hoje=D(2026, 9, 21))
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["certidao_id"], fed.get("revogada")) == (None, True)
+    assert (d["bloqueio"], d["remontar"], d["remontar_liberado"]) == (protocolo.CERTIDOES_MUDARAM, True, True)
+
+
+@pytest.mark.parametrize("estado_em", ["2026-09-16", "2026-09-17"])
+def test_pacote_de_antes_da_115_montado_a_noite_compara_pela_data_local(svc, estado_em):
+    """Achado 2 da quarta rodada: montado as 21h de Cuiaba (01h UTC do dia seguinte). A revogada no mesmo dia local da
+    montagem, ou no dia seguinte, conta como levada pelo pacote: a linha pede montar de novo."""
+    c, ids = svc
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    _pacote_antigo_em(c, pid, "2026-09-17 01:00:00")
+    _revogar_federal(c, estado_em)
+    d = notas_envio.detalhe_envio(c, pid, hoje=D(2026, 9, 18))
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert fed.get("revogada") is True
+    assert d["bloqueio"] == protocolo.CERTIDOES_MUDARAM
 
 
 def test_arquivo_do_envio_que_sumiu_do_disco_vira_erro_tratado(api):

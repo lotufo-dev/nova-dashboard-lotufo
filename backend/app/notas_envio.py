@@ -490,9 +490,12 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
     # issue #873: as notas que vao ao orgao mudaram depois da montagem; issue #956: as certidoes escolhidas tambem
     # achado 2 da segunda revisao da PR #984: a certidao renovada depois da montagem pede montar de novo, sem bloquear
     renovadas = protocolo.certidoes_renovadas(conn, p, hoje)
+    # quarta rodada: no pacote de antes da 115, a exigida anexada depois da montagem tambem pede montar de novo
+    anexadas = [protocolo._nome_da_certidao(x) for x in protocolo.certidoes_anexadas_depois(conn, p, hoje)]
     remontar = (mudou is not None or protocolo.texto_nao_guardado(conn, p) is not None
                 or protocolo.notas_do_pacote_mudaram(conn, p) is not None
-                or protocolo.certidoes_do_pacote_mudaram(conn, p, hoje) is not None or bool(renovadas))
+                or protocolo.certidoes_do_pacote_mudaram(conn, p, hoje) is not None or bool(renovadas)
+                or bool(anexadas))
     carta = None
     if e.carta:
         try:
@@ -513,7 +516,7 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
             "bloqueio": pv["bloqueio"], "pendencias": [x["mensagem"] for x in pv["pendencias"]],
             # achado 9: o codigo de cada pendencia, para a janela separar o que falta do que so' avisa
             "pendencias_itens": [{"codigo": x["codigo"], "mensagem": x["mensagem"]} for x in pv["pendencias"]],
-            "renovadas": renovadas,
+            "renovadas": renovadas, "anexadas": anexadas,
             "vencidas": [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == protocolo.CERTIDAO_VENCIDA],
             "certidoes": pv["certidoes"], "certidoes_oferecidas": protocolo.certidoes_oferecidas(conn, p, hoje),
             # issue #278: reajuste sem apostilamento que cubra a competencia: o envio pede justificativa escrita;

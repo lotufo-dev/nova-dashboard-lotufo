@@ -45,8 +45,9 @@ type Det = {
    *  a previa mostra (vai no envio, que recusa se ela mudou) e a lista da escolha */
   vencidas?: string[]; certidoes?: string[]; certidoes_oferecidas?: CertidaoOferecida[];
   /** segunda revisao da PR #984: o codigo de cada pendencia (a janela separa o que falta do que avisa) e as certidoes
-   *  renovadas depois da montagem do pacote (montar de novo as leva) */
-  pendencias_itens?: Pendencia[]; renovadas?: string[];
+   *  renovadas depois da montagem do pacote (montar de novo as leva); `anexadas`: no pacote montado antes da migracao
+   *  115, a exigida anexada depois da montagem (nao vai no pacote; montar de novo a leva) */
+  pendencias_itens?: Pendencia[]; renovadas?: string[]; anexadas?: string[];
 };
 type Pendencia = { codigo: string; mensagem: string };
 
@@ -649,6 +650,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       {/* a certidao renovada depois da montagem: o pacote leva a de antes ate' montar de novo */}
       {(det?.renovadas ?? []).length > 0 && (
         <Aviso tom="alerta" linha papel="status"><strong>Certidão renovada depois da montagem:</strong> {det!.renovadas!.join("; ")}. Monte a carta de novo para levá-la.</Aviso>
+      )}
+      {(det?.anexadas ?? []).length > 0 && (
+        <Aviso tom="alerta" linha papel="status"><strong>Certidão anexada depois da montagem:</strong> {det!.anexadas!.join("; ")}. Monte a carta de novo para levá-la.</Aviso>
       )}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa do Enviar por reserva (409) */}
