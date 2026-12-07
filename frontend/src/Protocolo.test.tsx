@@ -147,27 +147,24 @@ describe("Protocolo", () => {
     expect(corpo).toMatchObject({ justificativa: "o órgão pediu a nota antes do termo", confirmadas: [AVISO] });
   });
 
-  // issue #925: o protocolo da nota com documento faltando pede a justificativa escrita, que vai com a lista confirmada
-  it("protocolo da nota com o que falta: o Enviar pede a justificativa do envio sem o que falta", async () => {
+  // issue #956: o protocolo da nota com documento faltando sai com a confirmacao da lista, sem justificativa
+  it("protocolo da nota com o que falta: o Enviar só pede a confirmação, sem justificativa", async () => {
     const FALTA = "Construtora Alfa: Regularidade mensal sem validade hoje";
     render(<ProtocolosDaMedicao contratoId={1} medicaoId={5} dados={{ ...LISTA, protocolos: [{ ...PROT, pendencias: [{ codigo: "certidao", mensagem: FALTA }] }] }}
       carregar={async () => {}} podeEditar aoMudar={() => {}} />);
     fireEvent.click(await screen.findByLabelText(/Incluir neste e-mail/));
     api.mockResolvedValueOnce({ para: ["protocolo@exemplo.com.br"], copia: [], assunto: "A", corpo: "Bom dia.", anexos: [],
-      total: 0, limite: 26214400, pendencias: [{ codigo: "certidao", mensagem: FALTA }], exige_justificativa: false, justifica_faltas: true });
+      total: 0, limite: 26214400, pendencias: [{ codigo: "certidao", mensagem: FALTA }], exige_justificativa: false });
     fireEvent.click(screen.getByRole("button", { name: /Prévia do e-mail/ }));
     const enviar = await screen.findByRole("button", { name: "Enviar" });
-    const campo = screen.getByLabelText(/Justificativa do envio sem o que falta/);
-    fireEvent.click(enviar);
-    expect(screen.getByText(/Escreva a justificativa/)).toBeTruthy();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    fireEvent.change(campo, { target: { value: "A regularidade chega amanhã" } });
+    expect(screen.queryByLabelText(/Justificativa/)).toBeNull();
     api.mockResolvedValue({});
     fireEvent.click(enviar);
     fireEvent.click(within(screen.getByRole("alertdialog", { name: "ATENÇÃO" })).getByRole("button", { name: "Continuar com o envio" }));
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/protocolos/envio")).toBe(true));
-    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/envio")![1].body))
-      .toMatchObject({ justificativa: "A regularidade chega amanhã", confirmadas: [FALTA] });
+    const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/envio")![1].body);
+    expect(corpo).toMatchObject({ confirmadas: [FALTA] });
+    expect(corpo).not.toHaveProperty("justificativa");
   });
 
   // issue #10: o e-mail leva exatamente os protocolos vistos na prévia

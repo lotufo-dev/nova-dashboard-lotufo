@@ -264,7 +264,16 @@ export const detalheDoEnvio = (divergente = false) => reg => ({
       { nome: "Relatório de medição assinado.zip", origem: "pecas", tamanho: 1992294 }],
     links: [],
   },
-  bloqueio: null, pendencias: ["Construtora Alfa: Regularidade mensal sem validade hoje"], exige_justificativa: divergente, extras: [],
+  bloqueio: null, pendencias: ["Construtora Alfa: Regularidade mensal sem validade hoje", "Construtora Alfa: CND Municipal vencida em 10/05/2025"],
+  vencidas: ["Construtora Alfa: CND Municipal vencida em 10/05/2025"], exige_justificativa: divergente, extras: [],
+  // issue #956: a escolha das certidoes do envio (a Municipal vencida vai com alerta; a Estadual, nao exigida, fora)
+  certidoes: ["1:federal", "1:fgts", "1:municipal", "1:trabalhista"],
+  certidoes_oferecidas: [
+    ["federal", "CND Federal", true, "ok", "2025-04-02", "2025-09-29"], ["fgts", "CRF FGTS", true, "ok", "2025-05-02", "2025-05-31"],
+    ["trabalhista", "CNDT", true, "vencendo", "2025-01-20", "2025-05-28"], ["municipal", "CND Municipal", true, "vencida", "2025-02-10", "2025-05-10"],
+    ["estadual", "CND Estadual", false, "ok", "2025-04-15", "2025-07-14"],
+  ].map(([tipo, rotulo, exigida, situacao, emissao, validade], i) => ({ chave: `1:${tipo}`, entidade_id: 1, entidade: "Construtora Alfa", tipo,
+    rotulo, exigida, situacao, certidao_id: 9400 + i, emissao, validade, marcada: exigida })),
 });
 
 // A medicao com a nota emitida que diverge do espelho no ISS: o passo "Notas" destaca a celula e diz a diferenca, e o

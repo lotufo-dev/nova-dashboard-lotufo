@@ -37,12 +37,6 @@ export function useEnvios(ids: number[]) {
   return { envios, outros, erro, carregar };
 }
 
-/** O envio esta' bloqueado POR certidao vencida: a causa se le no proprio envio (item `vencida`, o estado com que o
- *  servidor trava o pacote, notas_envio._envio). Certidao que so' falta no checklist nao trava, e o bloqueio pode ter
- *  outra causa (FRC assinada recusada, pacote a montar de novo): ai' a tela nao fala em certidao. */
-export const travadoPorCertidao = (envios: Envio[]) =>
-  envios.some(e => e.situacao === "bloqueado" && e.itens.some(i => i.estado === "vencida"));
-
 /** O passo Envio da nota com os anexos embaixo do e-mail (a mesma peca do kit; a pagina que tem a coluna ao lado usa
  *  EnvioNotaTa direto, com os anexos no lugar do Resumo). */
 export function EtapaEnvio({ medicaoId, envios, erro, recarregarEnvios, podeEditar, versaoDocs, aoAnexarItem, aoMudar, pronta, aoSemAOutra,

@@ -7,9 +7,9 @@ import type { Envio } from "./NotasAEnviar";
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
 
-// O passo 5 da medicao no kit (prototipo aprovado em 03/12/2026): o e-mail montado no corpo e os anexos ao lado. Com
-// documento faltando o envio trava e diz o que falta; a saida e' "Enviar sem ela, com justificativa". "Enviar a nota"
-// abre antes a confirmacao, que e' quem envia. Certidao vencida trava o envio pelo sistema; o registro externo segue.
+// O passo 5 da medicao no kit (prototipo aprovado em 03/12/2026): o e-mail montado no corpo e os anexos ao lado.
+// Issue #956: acima do e-mail, a escolha das certidoes; nenhum envio pede motivo pelo que falta nem pela certidao vencida.
+// "Enviar a nota" abre a confirmacao, que lista o que vai, o que falta e o que vai vencido, e e' quem envia.
 const ENVIO: Envio = {
   chave: "c1:m10", contrato_id: 1, obra: "Obra Própria", orgao: "SINFRA", familia: "sinfra", grupo: "SINFRA", a_pedido: false,
   medicao_ids: [10], descricao: "12ª medição", valor_centavos: 118465040, emitida_em: "2026-11-20", dias: 2, situacao: "pendente",
@@ -26,7 +26,6 @@ const det = (extra: Record<string, unknown> = {}) => ({
     anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, origem: "nota" }], links: [] },
   bloqueio: null, pendencias: [FALTA], exige_justificativa: false, extras: [], ...extra,
 });
-const JUST = "A regularidade chega amanhã; o fiscal pediu hoje";
 const EMPRESA = { entidade_id: 1, entidade: "Construtora Alfa Ltda", cnpj: "00000000000100", papel: "contratada", regularidade_exigida: true,
   regularidade: null, certidoes: [{ tipo_id: 1, chave: "cnd_federal", tipo: "CND Federal", link_emissao: "https://emissor.exemplo.com.br/cnd",
     exigida: true, situacao: "vencida", dias: -5, certidao: null }] };
@@ -60,45 +59,71 @@ function montar(props: Props = {}) {
 describe("Envio da nota no kit", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); vi.restoreAllMocks(); });
 
-  it("com documento faltando o envio fica travado e diz o que falta; sem justificativa nada sai", async () => {
-    responder(det());
-    montar();
-    const travado = await screen.findByRole("button", { name: "Falta a regularidade de novembro" }) as HTMLButtonElement;
-    expect(travado.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Enviar sem ela, com justificativa" }));
-    expect(screen.getByText("Itens ausentes neste envio:")).toBeTruthy();
-    expect(screen.getByText(FALTA)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Enviar com justificativa" }));
-    expect(screen.getByText("Escreva a justificativa, com 10 caracteres ou mais.")).toBeTruthy();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(enviados()).toHaveLength(0);
-  });
-
-  it("com a justificativa, a confirmação diz para quem vai e quantos anexos; enviar leva o texto e a lista confirmada", async () => {
+  it("com documento faltando o Enviar segue: a confirmação lista o que vai e o que falta; enviar leva a lista, sem motivo", async () => {
     responder(det());
     const { aoMudar } = montar();
-    fireEvent.click(await screen.findByRole("button", { name: "Enviar sem ela, com justificativa" }));
-    fireEvent.change(screen.getByLabelText(/^Justificativa/), { target: { value: JUST } });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar com justificativa" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+    expect(screen.queryByLabelText(/^Justificativa/)).toBeNull();
     const janela = within(confirmacao());
     expect(janela.getByText("protocolo@exemplo.com.br")).toBeTruthy();
     expect(janela.getByText("fiscal@exemplo.com.br")).toBeTruthy();
     expect(janela.getByText("1 arquivo")).toBeTruthy();
+    expect(janela.getByText("NFS 2318.pdf")).toBeTruthy();
+    expect(within(janela.getByRole("group", { name: "Falta" })).getByText(FALTA)).toBeTruthy();
+    expect(janela.queryByRole("group", { name: "Vai vencida" })).toBeNull();
     expect(janela.getByText("Depois de enviado, o e-mail não pode ser cancelado.")).toBeTruthy();
     expect(enviados()).toHaveLength(0);
     fireEvent.click(janela.getByRole("button", { name: "Enviar a nota" }));
     await waitFor(() => expect(aoMudar).toHaveBeenCalledWith(expect.stringMatching(/^Nota enviada às \d\d:\d\d\.$/)));
-    expect(JSON.parse(enviados()[0][1].body)).toMatchObject({ justificativa: JUST, confirmadas: [FALTA],
-      anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000 }] });
+    const corpo = JSON.parse(enviados()[0][1].body);
+    expect(corpo).toMatchObject({ confirmadas: [FALTA], anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000 }] });
+    expect(corpo).not.toHaveProperty("justificativa");
   });
 
-  it("Voltar para o e-mail sem justificativa fecha a justificativa e o envio volta a ficar travado", async () => {
-    responder(det());
-    montar();
-    fireEvent.click(await screen.findByRole("button", { name: "Enviar sem ela, com justificativa" }));
-    fireEvent.click(screen.getByRole("button", { name: "Voltar para o e-mail sem justificativa" }));
+  it("a escolha das certidões: marcadas as exigidas, emissão e validade de cada uma; desmarcar grava sem motivo e o envio leva a escolha", async () => {
+    const OFERECIDAS = [
+      { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok",
+        certidao_id: 11, emissao: "2026-09-01", validade: "2026-12-31", marcada: true },
+      { chave: "1:fgts", entidade_id: 1, entidade: "Alfa", tipo: "fgts", rotulo: "CRF FGTS", exigida: true, situacao: "faltando",
+        certidao_id: null, emissao: null, validade: null, marcada: false },
+      { chave: "1:estadual", entidade_id: 1, entidade: "Alfa", tipo: "estadual", rotulo: "CND Estadual", exigida: false, situacao: "ok",
+        certidao_id: 12, emissao: "2026-10-02", validade: "2027-01-30", marcada: false },
+    ];
+    let escolha = ["1:federal"];
+    responder(det({ pendencias: [], envio: PRONTO }), (caminho, opts) => {
+      if (caminho === "/api/notas/envio/7/certidoes") { escolha = JSON.parse(String(opts!.body)).certidoes; return { ok: true }; }
+      if (caminho === "/api/notas/envio/7") {
+        return det({ envio: PRONTO, certidoes: escolha, certidoes_oferecidas: OFERECIDAS.map(x => ({ ...x, marcada: escolha.includes(x.chave) })),
+          pendencias: escolha.includes("1:federal") ? ["Alfa: CRF FGTS sem certidão"] : ["Alfa: CRF FGTS sem certidão", "Alfa: CND Federal fora do envio"] });
+      }
+      return undefined;
+    });
+    const { aoMudar } = montar({ envios: [PRONTO] });
+    const grupo = within(await screen.findByRole("group", { name: "Certidões do envio" }));
+    const federal = grupo.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
+    expect(federal.checked).toBe(true);
+    expect(grupo.getByText("Exigida · emissão 01/09/2026 · validade 31/12/2026")).toBeTruthy();
+    const fgts = grupo.getByRole("checkbox", { name: /CRF FGTS/ }) as HTMLInputElement;
+    expect([fgts.checked, fgts.disabled]).toEqual([false, true]);
+    expect(grupo.getByText("Exigida · sem certidão")).toBeTruthy();
+    expect((grupo.getByRole("checkbox", { name: /CND Estadual/ }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(federal);
+    await waitFor(() => expect(escolha).toEqual([]));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement).checked).toBe(false));
+    // a desmarcada vira o que falta no painel dos anexos, sem campo de motivo
+    expect(within(screen.getByTestId("anexos")).getByText("fora do envio")).toBeTruthy();
     expect(screen.queryByLabelText(/^Justificativa/)).toBeNull();
-    expect((screen.getByRole("button", { name: "Falta a regularidade de novembro" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/Os anexos foram alterados/)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /CND Estadual/ }));
+    await waitFor(() => expect(escolha).toEqual(["1:estadual"]));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: /CND Estadual/ }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    const janela = within(confirmacao());
+    expect(within(janela.getByRole("group", { name: "Falta" })).getByText("Alfa: CND Federal fora do envio")).toBeTruthy();
+    fireEvent.click(janela.getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    expect(JSON.parse(enviados()[0][1].body)).toMatchObject({ certidoes: ["1:estadual"],
+      confirmadas: ["Alfa: CRF FGTS sem certidão", "Alfa: CND Federal fora do envio"] });
   });
 
   it("sem nada faltando: Enviar a nota pede a confirmação; Voltar para o e-mail não envia", async () => {
@@ -127,51 +152,66 @@ describe("Envio da nota no kit", () => {
   });
 
   it("o que falta mudou no servidor: a lista nova toma o lugar e nada é dado como enviado", async () => {
-    const NOVA = [FALTA, "Alfa: CND Federal sem validade hoje"];
-    responder(det(), caminho => caminho === "/api/notas/envio/7/enviar" && enviados().length === 1
-      ? new ApiErro(422, "mudou", { codigo: "CONFIRMAR_PENDENCIAS", pendencias: NOVA }) : undefined);
+    const NOVA = [FALTA, "Alfa: CND Federal fora do envio"];
+    responder(det(), caminho => {
+      if (caminho === "/api/notas/envio/7/enviar" && enviados().length === 1) {
+        return new ApiErro(422, "mudou", { codigo: "CONFIRMAR_PENDENCIAS", pendencias: NOVA });
+      }
+      if (caminho === "/api/notas/envio/7" && enviados().length > 0) return det({ pendencias: NOVA });
+      return undefined;
+    });
     const { aoMudar } = montar();
-    fireEvent.click(await screen.findByRole("button", { name: "Enviar sem ela, com justificativa" }));
-    fireEvent.change(screen.getByLabelText(/^Justificativa/), { target: { value: JUST } });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar com justificativa" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
-    expect(await screen.findByText("Alfa: CND Federal sem validade hoje")).toBeTruthy();
-    expect(screen.getByText("O que falta mudou: confira a lista e envie novamente.")).toBeTruthy();
+    expect(await screen.findByText("O que falta mudou: confira a lista e envie novamente.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Enviar com justificativa" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    expect(within(within(confirmacao()).getByRole("group", { name: "Falta" })).getByText("Alfa: CND Federal fora do envio")).toBeTruthy();
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     expect(JSON.parse(enviados()[1][1].body).confirmadas).toEqual(NOVA);
   });
 
-  it("a lista do que falta que volta vazia fecha a justificativa e libera o envio", async () => {
+  it("a lista do que falta que volta vazia: o envio segue, sem aviso", async () => {
     responder(det(), caminho => caminho === "/api/notas/envio/7/enviar" && enviados().length === 1
       ? new ApiErro(422, "mudou", { codigo: "CONFIRMAR_PENDENCIAS", pendencias: [] }) : undefined);
     montar();
-    fireEvent.click(await screen.findByRole("button", { name: "Enviar sem ela, com justificativa" }));
-    fireEvent.change(screen.getByLabelText(/^Justificativa/), { target: { value: JUST } });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar com justificativa" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
     fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
-    expect(await screen.findByRole("button", { name: "Enviar a nota" })).toBeTruthy();
-    expect(screen.queryByLabelText(/^Justificativa/)).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Enviar a nota" })).toBeTruthy();
+    expect(screen.queryByText(/O que falta mudou/)).toBeNull();
   });
 
-  it("certidão vencida trava o envio pelo sistema: diz qual venceu, Anexar abre a janela do anexo e o registro externo segue", async () => {
-    const vencida: Envio = { ...ENVIO, situacao: "bloqueado", itens: [{ chave: "certidoes:alfa", rotulo: "Certidões Alfa (5)", estado: "vencida", entidade_id: 1 }] };
-    responder(det({ bloqueio: "Certidão vencida", envio: vencida, pendencias: [] }), undefined,
-      [{ entidade_id: 1, entidade: "Construtora Alfa Ltda", tipo: "CND Federal", chave: "cnd_federal", situacao: "pendente", validade: "2026-11-20", dias: -5 }]);
+  it("certidão vencida não trava (issue #956): o alerta diz qual venceu, Anexar abre a janela do anexo e a confirmação a lista em alerta", async () => {
+    const VENC = "Alfa: CND Federal vencida em 20/11/2026";
+    const comVencida: Envio = { ...ENVIO, situacao: "pendente", itens: [{ chave: "certidoes:alfa", rotulo: "Certidões Alfa (5)", estado: "vencida", entidade_id: 1 }] };
+    responder(det({ envio: comVencida, pendencias: [VENC], vencidas: [VENC], certidoes: ["1:cnd_federal"],
+      certidoes_oferecidas: [{ chave: "1:cnd_federal", entidade_id: 1, entidade: "Construtora Alfa Ltda", tipo: "cnd_federal", rotulo: "CND Federal",
+        exigida: true, situacao: "vencida", certidao_id: 11, emissao: "2026-05-20", validade: "2026-11-20", marcada: true }] }));
     const escolha = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
-    montar({ envios: [vencida] });
+    const { aoMudar } = montar({ envios: [comVencida] });
     expect(await screen.findByText(/CND Federal venceu em 20\/11\/2026/)).toBeTruthy();
-    expect((await screen.findByRole("button", { name: "Envio bloqueado: certidão vencida" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/Envio bloqueado/)).toBeNull();
     expect(screen.getByRole("button", { name: "Registrar envio externo" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /com justificativa/ })).toBeNull();
     // Emitir: o site do emissor numa aba nova, com o CNPJ copiado no mesmo clique
     const emitir = await within(screen.getByTestId("anexos")).findByRole("link", { name: /^Emitir CND Federal de Construtora Alfa Ltda/ });
     expect(emitir.getAttribute("href")).toBe("https://emissor.exemplo.com.br/cnd");
     fireEvent.click(screen.getByRole("button", { name: "Anexar a certidão nova" }));
     expect(escolha).toHaveBeenCalled();
+    escolha.mockRestore();
+    const enviar = screen.getByRole("button", { name: "Enviar a nota" }) as HTMLButtonElement;
+    expect(enviar.disabled).toBe(false);
+    fireEvent.click(enviar);
+    const janela = within(confirmacao());
+    expect(within(janela.getByRole("group", { name: "Vai vencida" })).getByText(VENC)).toBeTruthy();
+    expect(janela.queryByRole("group", { name: "Falta" })).toBeNull();
+    fireEvent.click(janela.getByRole("button", { name: "Enviar a nota" }));
+    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    const corpo = JSON.parse(enviados()[0][1].body);
+    expect(corpo).toMatchObject({ confirmadas: [VENC], certidoes: ["1:cnd_federal"] });
+    expect(corpo).not.toHaveProperty("justificativa");
   });
 
   it("a lista dos anexos fica ao lado, com a contagem e o Anexar na linha do que falta", async () => {

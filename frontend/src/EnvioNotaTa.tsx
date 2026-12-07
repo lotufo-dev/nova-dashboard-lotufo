@@ -2,8 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { api, apiForm, ApiErro } from "./api";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { BotaoEmitir } from "./emitirCertidao";
-import { contagem, fraseDaFalta, gruposDeAnexos, nomeDaNota, type AcaoAnexo, type AnexoPrevia, type Extra, type GrupoAnexos,
-         type LinhaAnexo, type LinkPrevia } from "./envioAnexos";
+import { contagem, gruposDeAnexos, nomeDaNota, type AcaoAnexo, type AnexoPrevia, type CertidaoOferecida, type Extra,
+         type GrupoAnexos, type LinhaAnexo, type LinkPrevia } from "./envioAnexos";
 import { brl } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
@@ -17,17 +17,18 @@ import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLi
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
-import { fmtHora } from "./tempo";
+import { fmtDataPura, fmtHora } from "./tempo";
 
 // Envio da nota, o passo 5 da pagina da medicao no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js: pEnvio,
 // emailMontado e anexosEmail; janelas.js: confirmar-envio). O passo abre o e-mail ao orgao ja' montado: o envio comeca
 // sozinho na primeira visita de quem edita (POST /api/notas/envio/iniciar com `manter`, que devolve o protocolo que ja'
 // existe); onde o orgao pede carta (MTPAR, SES, prefeituras) o no do oficio vem antes, e a carta se monta, se assina e
 // volta assinada antes do Enviar. Ao lado, no lugar do Resumo, a lista unica dos anexos do e-mail. Dois e-mails (a
-// medicao e o reajuste em oficios separados) abrem um de cada vez, pelo seletor. Com documento faltando o botao trava e
-// diz o que falta; a saida e' "Enviar sem ela, com justificativa", que o servidor exige e grava. Certidao vencida trava
-// o envio pelo sistema (docs/adr/0002); o registro do envio externo segue, com justificativa (RegistrarFora). "Enviar a
-// nota" pede antes a confirmacao (para quem vai, quantos anexos). Diretoria: o e-mail e os anexos em leitura.
+// medicao e o reajuste em oficios separados) abrem um de cada vez, pelo seletor. Issue #956 (P19, docs/adr/0002, emenda
+// de 07/12/2026): acima do e-mail, a escolha das certidoes do envio (vem marcada a exigida que existe; desmarcar nao
+// pede motivo). Nenhum envio pede motivo pelo que falta nem pela certidao vencida: "Enviar a nota" abre a confirmacao,
+// que lista o que vai, o que falta e, em alerta, o que vai vencido; o servidor grava a lista. So' o reajuste sem
+// apostilamento e a nota divergente (#278, #562) pedem o texto. Diretoria: o e-mail e os anexos em leitura.
 
 type Det = {
   envio: Envio | null; situacao_protocolo: string;
@@ -40,6 +41,9 @@ type Det = {
   carta?: { oficio: string | null; paginas: string[] } | null;
   /** issue #278: o termo de apostilamento mudou depois da montagem; `remontar_liberado` = e' o unico motivo do bloqueio */
   remontar?: boolean; remontar_liberado?: boolean;
+  /** issue #956: as pendencias da certidao que vai vencida (a janela as mostra em alerta), a escolha das certidoes que
+   *  a previa mostra (vai no envio, que recusa se ela mudou) e a lista da escolha */
+  vencidas?: string[]; certidoes?: string[]; certidoes_oferecidas?: CertidaoOferecida[];
 };
 type Conferencia = { ok: boolean; avisos: { codigo: string; mensagem: string }[] } | null;
 
@@ -60,10 +64,12 @@ export function notasDoEnvio(e: Envio): string {
 }
 const resumoDoEnvio = (e: Envio) => [e.descricao, notasDoEnvio(e), brl(e.valor_centavos)].filter(Boolean).join(" · ");
 
-/** O selo do envio no seletor dos dois e-mails: pronto, o que falta, a trava ou a espera. */
+/** O selo do envio no seletor dos dois e-mails: pronto, o que falta, a certidao vencida (vai com alerta), a trava ou a
+ *  espera. */
 function seloDoEnvio(e: Envio): [TomSelo, string] {
-  if (e.situacao === "bloqueado") return ["ruim", e.itens.some(i => i.estado === "vencida") ? "Certidão vencida" : "Bloqueado"];
+  if (e.situacao === "bloqueado") return ["ruim", "Bloqueado"];
   if (e.situacao === "esperando") return ["info", "Aguardando"];
+  if (e.itens.some(i => i.estado === "vencida")) return ["ruim", "Certidão vencida"];
   const faltam = e.itens.filter(i => i.estado === "falta").length;
   return faltam > 0 ? ["alerta", `Falta ${faltam}`] : ["bom", "Pronto"];
 }
@@ -220,8 +226,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [aviso, setAviso] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [reserva, setReserva] = useState<Reserva | null>(null);
-  const [justificando, setJustificando] = useState(false);
   const [justificativa, setJustificativa] = useState("");
+  const [escolhaPendente, setEscolhaPendente] = useState<string[] | null>(null);
   const [tentou, setTentou] = useState(false);
   const [emailMexido, setEmailMexido] = useState(false);
   const [remover, setRemover] = useState<string | null>(null);
@@ -273,14 +279,14 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   }
   const depoisDeAnexar = async () => { await recarregarEnvios(); await carregar(); aoAnexarItem(); };
 
-  const grupos: GrupoAnexos[] = gruposDeAnexos(envio, certidoes, det?.previa ?? null, det?.extras ?? []);
+  const grupos: GrupoAnexos[] = gruposDeAnexos(envio, certidoes, det?.previa ?? null, det?.extras ?? [], det?.certidoes_oferecidas ?? null);
   const linhas = grupos.flatMap(g => g.linhas);
   const comCertidao = linhas.some(l => l.certidao || l.acao?.tipo === "certidao");
   const empresas = useEmpresas(podeEditar && comCertidao, versaoCert);
   const pendencias = (det?.pendencias ?? []).map(p => (typeof p === "string" ? p : p.mensagem));
+  const vencidas = det?.vencidas ?? [];
+  const faltas = pendencias.filter(p => !vencidas.includes(p));
   const exige = !!det?.exige_justificativa;
-  const pedeTexto = pendencias.length > 0 || exige;
-  const falta = fraseDaFalta(grupos, pendencias.length);
   const bloqueado = !!det?.bloqueio || envio.situacao === "bloqueado";
   const esperando = envio.situacao === "esperando";
   const preso = !!envio.envio_reservado_em && !reserva;
@@ -288,16 +294,17 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const comCarta = !!det?.carta;
   const assinado = det?.situacao_protocolo === "assinado";
   const montado = det?.situacao_protocolo === "montado" || assinado;
-  const mostraJust = pedeTexto && (justificando || exige) && !bloqueado;
+  const mostraJust = exige && !bloqueado;
   const idJust = `${base}-justificativa`;
   const erroJust = tentou && justificativa.trim().length < MIN_JUSTIFICATIVA ? JUSTIFICATIVA_CURTA : undefined;
   const anexosVistos = (det?.previa.anexos ?? []).map(a => ({ nome: a.nome, tamanho: a.tamanho }));
   const vencida = linhas.find(l => l.estado === "vencida" && l.certidao);
 
-  // "Enviar a nota": a justificativa (quando pedida) antes; depois a janela de confirmacao, que e' quem envia
+  // "Enviar a nota": a justificativa (so' a do reajuste sem apostilamento e da nota divergente) antes; depois a janela de
+  // confirmacao, que e' quem envia
   function pedirEnvio(m: Mensagem) {
     if (pid === null) return;
-    if (pedeTexto) {
+    if (exige) {
       setTentou(true);
       if (justificativa.trim().length < MIN_JUSTIFICATIVA) { document.getElementById(idJust)?.focus(); return; }
     }
@@ -312,18 +319,17 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     try {
       await api(`/api/notas/envio/${pid}/enviar`, { method: "POST", body: JSON.stringify({
         para: m.para, copia: m.copia, cco: m.cco, assunto: m.assunto, corpo: m.corpo,
-        ...(pedeTexto ? { justificativa: justificativa.trim() } : {}),
-        confirmadas: pendencias.length > 0 ? pendencias : null, anexos: anexosVistos }) });
+        ...(exige ? { justificativa: justificativa.trim() } : {}),
+        confirmadas: pendencias.length > 0 ? pendencias : null, certidoes: det?.certidoes ?? null, anexos: anexosVistos }) });
     } catch (x) {
       setOcupado(false);
       // o que falta mudou desde a leitura: a lista de agora toma o lugar e o envio espera o novo clique, com o texto
-      // escrito e o e-mail como estao
+      // escrito e o e-mail como estao (a vencida da lista de agora, pela leitura de novo)
       if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
         const agora: string[] = x.corpo.pendencias ?? [];
         setConfirmar(null);
-        setDet(d => d && { ...d, pendencias: agora });
-        setJustificando(agora.length > 0);
-        void recarregarEnvios();
+        setDet(d => d && { ...d, pendencias: agora, vencidas: (d.vencidas ?? []).filter(v => agora.includes(v)) });
+        void recarregarEnvios().then(carregar);
         setAviso(agora.length > 0 ? "O que falta mudou: confira a lista e envie novamente." : "");
         return;
       }
@@ -337,6 +343,23 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     setOcupado(false);
     setConfirmar(null);
     aoMudar(`Nota enviada às ${fmtHora(new Date().toISOString())}.`);
+  }
+
+  // issue #956: a escolha das certidoes. Gravada, o ZIP e o e-mail se montam de novo (sem o aviso de anexos alterados:
+  // foi a pessoa quem mudou); com o e-mail editado, pede a confirmacao antes, como o "Remover do e-mail"
+  const oferecidas = det?.certidoes_oferecidas ?? [];
+  const escolhidas = escolhaPendente ?? det?.certidoes ?? [];
+  const gravarEscolha = (chaves: string[]) => agir(async () => {
+    if (pid === null) return;
+    await api(`/api/notas/envio/${pid}/certidoes`, { method: "POST", body: JSON.stringify({ certidoes: chaves }) });
+    setEscolhaPendente(null);
+    anexosLidos.current = null;
+    await carregar();
+  });
+  function marcarCertidao(chave: string, sim: boolean) {
+    const nova = sim ? [...new Set([...escolhidas, chave])].sort() : escolhidas.filter(k => k !== chave);
+    if (emailMexido) setEscolhaPendente(nova);
+    else void gravarEscolha(nova);
   }
 
   const juntar = (o: Envio) => agir(async () => {
@@ -495,31 +518,15 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       aria-describedby={!enviar && pendencias.length > 0 ? `${base}-falta` : undefined}>{texto}</Botao>;
   };
   const saiPara = <p className="k-form__nota">Confira a prévia acima. O envio é feito pela sua conta, depois da confirmação.</p>;
-  const justificar = () => { setJustificando(true); setTimeout(() => document.getElementById(idJust)?.focus(), 0); };
   const pe = (enviar: () => void, descartar: ReactNode) => {
-    if (bloqueado) return <Rodape lado={descartar}>{btFora}{btEnviar(vencida ? "Envio bloqueado: certidão vencida" : "Envio bloqueado")}</Rodape>;
+    if (bloqueado) return <Rodape lado={descartar}>{btFora}{btEnviar("Envio bloqueado")}</Rodape>;
     if (comCarta && !assinado) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Libera depois de anexar o assinado.")}</Rodape>;
     if (preso) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Há um envio retido")}</Rodape>;
-    if (pendencias.length > 0 && !justificando && !exige) {
-      return (
-        <Rodape lado={<>{descartar}<BotaoLink disabled={ocupado} onClick={justificar}>{falta.saida}</BotaoLink></>}>
-          {btFora}{btEnviar(falta.botao)}
-        </Rodape>
-      );
-    }
-    return (
-      <>
-        {saiPara}
-        <Rodape lado={<>{descartar}{justificando && !exige && (
-          <BotaoLink disabled={ocupado} onClick={() => { setJustificando(false); setTentou(false); }}>Voltar para o e-mail sem justificativa</BotaoLink>)}</>}>
-          {btFora}{btEnviar(pendencias.length > 0 ? "Enviar com justificativa" : "Enviar a nota", enviar)}
-        </Rodape>
-      </>
-    );
+    // issue #956: com o que falta ou a certidao vencida, o botao segue; a janela de confirmacao lista os dois
+    return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", enviar)}</Rodape></>;
   };
 
-  // a justificativa: o que vai faltar no e-mail e o texto, gravado com o envio. O reajuste sem apostilamento e a nota
-  // divergente (#278, #562) pedem o texto desde a abertura
+  // a justificativa do reajuste sem apostilamento e da nota divergente (#278, #562), gravada com o envio
   const campoJust = (rotulo: string, placeholder: string) => (
     <Campo rotulo={rotulo} id={idJust} obrigatorio ajuda={AJUDA_JUSTIFICATIVA} erro={erroJust}>
       <textarea id={idJust} name="justificativa" className="k-campo__entrada" rows={3} maxLength={2000} value={justificativa}
@@ -527,19 +534,40 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         onChange={ev => setJustificativa(ev.target.value)} />
     </Campo>
   );
-  const depois = mostraJust && (pendencias.length > 0 ? (
-    <div className="k-aviso k-aviso--alerta">
-      <IconeKit nome="alerta" className="k-aviso__icone" />
-      <p className="k-aviso__titulo">Itens ausentes neste envio:</p>
-      <div className="k-aviso__texto k-pilha k-pilha--3">
-        <ul className="k-lista k-lista--compacta k-lista--sem-fio">
-          {pendencias.map((p, i) => <li key={i} className="k-lista__item"><span className="k-lista__textos"><span className="k-lista__titulo">{p}</span></span></li>)}
-        </ul>
-        {campoJust(divergente ? "Motivo do envio com a nota divergente" : "Justificativa", "Motivo do envio sem o que falta…")}
+  const depois = mostraJust && campoJust(divergente ? "Motivo do envio com a nota divergente" : "Justificativa",
+    divergente ? "Motivo do envio com a nota diferente do espelho…" : "Motivo do envio…");
+
+  // issue #956 (P19): a escolha das certidoes do envio, com a emissao e a validade de cada uma. A exigida sem certidao
+  // fica desligada; desmarcar a exigida vira o que falta, sem motivo
+  const variasEmpresas = new Set(oferecidas.map(x => x.entidade_id)).size > 1;
+  const idEscolha = `${base}-certidoes`;
+  const escolha = podeEditar && pid !== null && oferecidas.length > 0 && (
+    <div className="k-pilha k-pilha--1" role="group" aria-labelledby={idEscolha}>
+      <div className="k-cartao__titulo-linha">
+        <h4 className="k-titulo-bloco k-titulo-bloco--pequeno" id={idEscolha}>Certidões do envio</h4>
+        <Selo tom="neutro" pequeno>{`${escolhidas.length} de ${oferecidas.filter(x => x.certidao_id !== null).length}`}</Selo>
       </div>
+      <div className="k-pilha k-pilha--1">
+        {oferecidas.map(x => (
+          <label key={x.chave} className="k-marcar">
+            <input className="k-marcar__caixa" type="checkbox" checked={escolhidas.includes(x.chave)}
+              disabled={ocupado || preso || x.certidao_id === null} onChange={ev => marcarCertidao(x.chave, ev.target.checked)} />
+            <span className="k-marcar__texto">
+              <span>{x.rotulo}{variasEmpresas && <span className="k-texto-fraco">{` · ${x.entidade}`}</span>}</span>
+              <span className="k-marcar__ajuda">{ajudaDaCertidao(x)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {escolhaPendente && (
+        <span className="k-botao-lista" role="group" aria-label="Mudar as certidões do envio">
+          <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
+          <Botao tom="perigo" pequeno ocupado={ocupado} onClick={() => void gravarEscolha(escolhaPendente)}>Mudar as certidões</Botao>
+          <Botao tom="texto" pequeno onClick={() => setEscolhaPendente(null)}>Manter</Botao>
+        </span>
+      )}
     </div>
-  ) : campoJust(divergente ? "Motivo do envio com a nota divergente" : "Justificativa",
-    divergente ? "Motivo do envio com a nota diferente do espelho…" : "Motivo do envio…"));
+  );
 
   // a carta (MTPAR, SES, prefeituras): o oficio, montar, baixar para assinar e devolver assinada
   const carta = comCarta && det && pid !== null && (
@@ -583,15 +611,17 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           <strong>{`Aguardando as notas d${envio.espera?.tipo === "execucao" ? "a medição" : "o reajuste"}.`}</strong>{envio.espera?.texto ? ` ${envio.espera.texto}` : ""}
         </Aviso>
       )}
-      {bloqueado && (vencida ? (
-        <Aviso tom="ruim" linha papel="alert"
+      {bloqueado && (
+        <Aviso tom="ruim" linha papel="alert"><strong>Envio bloqueado.</strong> {(det?.bloqueio ?? r.motivo).replace(/^Envio bloqueado:?\s*/i, "")}</Aviso>
+      )}
+      {/* issue #956: a certidao vencida nao trava; o alerta fica, com o Anexar da nova */}
+      {vencida && (
+        <Aviso tom="ruim" linha papel="status"
           acoes={podeEditar && vencida.certidao ? <Botao pequeno disabled={ocupado} onClick={() => abrirCertidao(vencida.certidao!.entidadeId, vencida.certidao!.chave)}>
             Anexar a certidão nova</Botao> : undefined}>
           <strong>Certidão vencida:</strong> {vencida.texto}{vencida.apoio ? ` ${vencida.apoio}` : ""}.
         </Aviso>
-      ) : (
-        <Aviso tom="ruim" linha papel="alert"><strong>Envio bloqueado.</strong> {(det?.bloqueio ?? r.motivo).replace(/^Envio bloqueado:?\s*/i, "")}</Aviso>
-      ))}
+      )}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa do Enviar por reserva (409) */}
       {reserva && pid !== null && (
@@ -632,7 +662,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   } else if (det && !esperando) {
     corpo = (
       <>
-        {cab}{topo}{carta}
+        {cab}{topo}{escolha}{carta}
         <EmailEnvio key={`${pid}-${det.situacao_protocolo}-${(det.extras ?? []).map(x => x.id).join(".")}-${(det.previa.links ?? []).map(x => x.id).join(".")}-${assinaturaAnexos(anexosVistos)}`}
           ocupado={ocupado} inicial={{ para: det.previa.para, copia: det.previa.copia, cco: [], assunto: det.previa.assunto, corpo: det.previa.corpo }}
           aoMexer={setEmailMexido} aoEnviar={pedirEnvio} depois={depois} pe={pe} />
@@ -670,9 +700,14 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
               ["Para", confirmar.para.join(", ")],
               ...(confirmar.copia.length > 0 ? [["Com cópia para", confirmar.copia.join(", ")] as [string, string]] : []),
               ...(confirmar.cco.length > 0 ? [["Cópia oculta", confirmar.cco.join(", ")] as [string, string]] : []),
-              ["Anexos", `${n} ${n === 1 ? "arquivo" : "arquivos"}${k > 0 ? ` · ${k} ${k === 1 ? "link" : "links"} do OneDrive no corpo` : ""}`],
+              ["Anexos", <>{`${n} ${n === 1 ? "arquivo" : "arquivos"}${k > 0 ? ` · ${k} ${k === 1 ? "link" : "links"} do OneDrive no corpo` : ""}`}
+                <ListaCurta itens={(det?.previa.anexos ?? []).map(a => a.nome)} /></>],
             ]} />
           </div>
+          {/* issue #956: o que falta e o que vai vencido, sem motivo; o servidor grava a lista com o envio */}
+          {faltas.length > 0 && <AvisoLista tom="alerta" titulo="Falta" itens={faltas} />}
+          {vencidas.length > 0 && <AvisoLista tom="ruim" titulo="Vai vencida" itens={vencidas} />}
+          {conferencia && !conferencia.ok && <AvisoLista tom="alerta" titulo="Carta assinada" itens={conferencia.avisos.map(a => a.mensagem)} />}
           <p className="k-texto">Depois de enviado, o e-mail não pode ser cancelado.</p>
           {erroJanela && <MensagemErro>{erroJanela}</MensagemErro>}
         </Janela>
@@ -700,6 +735,40 @@ function apoioDaLinha(l: LinhaAnexo): ReactNode {
   }
   if (l.estado === "falta" && !l.apoio && l.acao?.tipo === "regularidade") return <Selo tom="alerta" pequeno>não anexada</Selo>;
   return l.apoio ?? undefined;
+}
+
+/** A ajuda de uma certidao da escolha: exigida, emissao e validade (a vencida no tom do prazo). */
+function ajudaDaCertidao(x: CertidaoOferecida): ReactNode {
+  if (x.certidao_id === null) return "Exigida · sem certidão";
+  const data = (d: string) => fmtDataPura(d.slice(0, 10));
+  const partes = [x.exigida ? "Exigida" : null, x.emissao ? `emissão ${data(x.emissao)}` : null].filter(Boolean).join(" · ");
+  const validade = x.validade
+    ? x.situacao === "vencida" ? <span className="k-prazo k-prazo--texto k-prazo--ruim">{`venceu em ${data(x.validade)}`}</span>
+      : x.situacao === "vencendo" ? <span className="k-prazo k-prazo--texto k-prazo--alerta">{`vence ${data(x.validade)}`}</span>
+        : `validade ${data(x.validade)}`
+    : null;
+  return <>{partes}{partes && validade ? " · " : ""}{validade}</>;
+}
+
+/** Uma lista curta, sem fio (os anexos e as pendencias da janela de confirmacao). */
+function ListaCurta({ itens }: { itens: string[] }) {
+  if (itens.length === 0) return null;
+  return (
+    <ul className="k-lista k-lista--compacta k-lista--sem-fio">
+      {itens.map((p, i) => <li key={i} className="k-lista__item"><span className="k-lista__textos"><span className="k-lista__titulo">{p}</span></span></li>)}
+    </ul>
+  );
+}
+
+/** O aviso com a lista (o que falta, o que vai vencido) dentro da janela de confirmacao. */
+function AvisoLista({ tom, titulo, itens }: { tom: "alerta" | "ruim"; titulo: string; itens: string[] }) {
+  return (
+    <div className={`k-aviso k-aviso--${tom}`} role="group" aria-label={titulo}>
+      <IconeKit nome={tom === "ruim" ? "selo-ruim" : "alerta"} className="k-aviso__icone" />
+      <p className="k-aviso__titulo">{titulo}</p>
+      <div className="k-aviso__texto"><ListaCurta itens={itens} /></div>
+    </div>
+  );
 }
 
 /** A recusa do servidor dentro da janela de confirmacao, sem fechar. */

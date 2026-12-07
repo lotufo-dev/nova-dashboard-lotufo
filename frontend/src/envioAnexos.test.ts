@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { contagem, fraseDaFalta, gruposDeAnexos } from "./envioAnexos";
+import { contagem, gruposDeAnexos, type CertidaoOferecida } from "./envioAnexos";
 import type { Envio, ItemCertidao } from "./NotasAEnviar";
 
-// Issue #925: a lista unica dos anexos do e-mail da nota e a frase do botao travado.
+// Issue #925: a lista unica dos anexos do e-mail da nota. Issue #956: as certidoes pela escolha do envio.
 const envio = (extra: Partial<Envio> = {}): Envio => ({
   chave: "c1:m10-m11", contrato_id: 1, obra: "Obra Própria", orgao: "Secretaria de Exemplo", familia: "sinfra", grupo: "SINFRA",
   a_pedido: false, medicao_ids: [10, 11], descricao: "12ª medição e reajuste", valor_centavos: 141288010, emitida_em: "2026-11-20",
@@ -47,7 +47,6 @@ describe("gruposDeAnexos", () => {
       sem_pdf: [{ numero: "2318", natureza: "execucao", medicao_id: 10, valor_centavos: 100 }] }] });
     const [notas] = gruposDeAnexos(e, null, null);
     expect(notas.linhas).toEqual([expect.objectContaining({ texto: "Nota 2318", apoio: "falta o PDF", estado: "falta", acao: { tipo: "notas" } })]);
-    expect(fraseDaFalta([notas], 1)).toEqual({ botao: "Falta o PDF da Nota 2318", saida: "Enviar sem ele, com justificativa" });
   });
 
   it("a FRC recusada trava (não é só falta) e a regularidade em dia diz o mês do arquivo", () => {
@@ -59,20 +58,31 @@ describe("gruposDeAnexos", () => {
   });
 });
 
-describe("fraseDaFalta", () => {
-  it("um documento: diz qual e a saída concorda com ele", () => {
-    expect(fraseDaFalta(gruposDeAnexos(envio(), null, null), 1))
-      .toEqual({ botao: "Falta a regularidade de novembro", saida: "Enviar sem ela, com justificativa" });
+describe("certidões pela escolha do envio (issue #956)", () => {
+  const of = (extra: Partial<CertidaoOferecida>): CertidaoOferecida => ({ chave: "1:federal", entidade_id: 1, entidade: "Alfa",
+    tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok", certidao_id: 11, emissao: "2026-09-01",
+    validade: "2027-01-14", marcada: true, ...extra });
+  it("a marcada vai com a validade, a vencida em alerta com o Anexar, a exigida desmarcada falta e a não exigida desmarcada fica fora", () => {
+    const oferecidas = [
+      of({}),
+      of({ chave: "1:municipal", tipo: "municipal", rotulo: "CND Municipal", situacao: "vencida", validade: "2026-11-20" }),
+      of({ chave: "1:fgts", tipo: "fgts", rotulo: "CRF FGTS", marcada: false }),
+      of({ chave: "1:trabalhista", tipo: "trabalhista", rotulo: "CNDT", certidao_id: null, emissao: null, validade: null, marcada: false }),
+      of({ chave: "1:falencia", tipo: "falencia", rotulo: "Falência", exigida: false, marcada: false }),
+    ];
+    // o checklist do contrato perde para a escolha, quando ela existe
+    const certs = gruposDeAnexos(envio(), CERTIDOES, null, [], oferecidas).find(g => g.titulo === "Certidões")!;
+    expect(certs.linhas.map(l => [l.texto, l.apoio, l.estado, l.acao ?? null])).toEqual([
+      ["CND Federal", "vale até 14/01/2027", "ok", null],
+      ["CND Municipal", "venceu em 20/11/2026", "vencida", { tipo: "certidao", entidadeId: 1, chave: "municipal" }],
+      ["CRF FGTS", "fora do envio", "falta", null],
+      ["CNDT", "não cadastrada", "falta", { tipo: "certidao", entidadeId: 1, chave: "trabalhista" }],
+    ]);
+    expect(certs.linhas[0].certidao).toEqual({ entidadeId: 1, chave: "federal", entidade: "Alfa", tipo: "CND Federal" });
   });
-  it("mais de um: a contagem", () => {
-    expect(fraseDaFalta(gruposDeAnexos(envio(), CERTIDOES, null), 2)).toEqual({ botao: "Faltam 2 documentos", saida: "Enviar sem eles, com justificativa" });
-  });
-  it("o servidor conta mais do que a lista mostra: a frase não diz menos do que falta (segunda revisão)", () => {
-    expect(fraseDaFalta(gruposDeAnexos(envio(), null, null), 2)).toEqual({ botao: "Faltam 2 itens", saida: "Enviar sem eles, com justificativa" });
-  });
-  it("sem documento faltando, a pendência do servidor (a outra metade fora do e-mail, p. ex.)", () => {
-    const e = envio({ itens: [] });
-    expect(fraseDaFalta(gruposDeAnexos(e, null, null), 1)).toEqual({ botao: "1 pendência no envio", saida: "Enviar com justificativa" });
+  it("sem a escolha (lista vazia), o checklist do contrato", () => {
+    const certs = gruposDeAnexos(envio(), CERTIDOES, null, [], []).find(g => g.titulo === "Certidões")!;
+    expect(certs.linhas.map(l => l.texto)).toEqual(["CND Federal", "CND Municipal", "FGTS"]);
   });
 });
 
