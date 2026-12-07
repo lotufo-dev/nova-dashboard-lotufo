@@ -1,0 +1,165 @@
+"""Respostas lidas pelo servidor e nas conversas da nota e do espelho (issue #957, P11 e P26)."""
+from pathlib import Path
+
+from app import correio, db, graph, respostas_orgao
+from tests.test_api_planilha_envio import _enviada, _entrar, _linha, _planilha, _resposta_simulada, api  # noqa: F401
+
+
+def _envio_da_medicao(tipo: str, conversa: str, *medicoes: int, usuario_id: int = 1) -> int:
+    c = db.get_conn()
+    try:
+        eid = c.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto, conversa_id) "
+                        "VALUES (?,?,'admin@lotufo.com','[]','[]','Envio',?)", (tipo, usuario_id, conversa)).lastrowid
+        for m in medicoes:
+            c.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (eid, m))
+        c.commit()
+        return eid
+    finally:
+        c.close()
+
+
+def _rodada() -> int:
+    c = db.get_conn()
+    try:
+        return respostas_orgao.rodada(c)
+    finally:
+        c.close()
+
+
+def _engenheira(criado_em="2026-01-01 00:00:00") -> int:
+    from app import auth
+    c = db.get_conn()
+    try:
+        uid = auth.criar_usuario(c, "Engenheira da obra", "engenheira@lotufo.com", "senha-forte-123", "engenharia")
+        c.execute("UPDATE usuarios SET criado_em=?", (criado_em,))
+        c.commit()
+        return uid
+    finally:
+        c.close()
+
+
+def test_servidor_le_a_conversa_de_quem_enviou_sem_ninguem_logado(api, tmp_path):
+    cl, cid, _ = api
+    _engenheira()
+    mid, eid, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa)
+    assert _rodada() == 1
+    assert _rodada() == 0                                   # a mesma mensagem nao entra duas vezes
+    r = _linha("SELECT medicao_id, envio_id, lida_por FROM medicao_respostas_orgao")
+    assert r == {"medicao_id": mid, "envio_id": eid, "lida_por": 1}     # lida com a conta de quem enviou
+    _entrar(cl, "engenheira@lotufo.com")                    # quem nao enviou recebe o aviso
+    assert [x["medicao_id"] for x in cl.get("/api/correio/respostas/nao-vistas").json()] == [mid]
+
+
+def test_servidor_le_a_conversa_de_outra_pessoa_com_a_conta_dela(api, tmp_path):
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, eid, conversa = _enviada(cl, cid)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET usuario_id=? WHERE id=?", (uid, eid)); c.commit(); c.close()
+    _resposta_simulada(tmp_path, conversa)
+    assert cl.post("/api/correio/respostas/ler").json() == {"novas": []}      # a tela do admin nao le a conversa dela
+    assert _rodada() == 1
+    assert _linha("SELECT lida_por FROM medicao_respostas_orgao")["lida_por"] == uid
+
+
+def test_resposta_na_conversa_da_nota_que_levou_duas_medicoes_aparece_nas_duas(api, tmp_path):
+    cl, cid, _ = api
+    m1, m2 = _planilha(cl, cid, numero=1), _planilha(cl, cid, numero=2)
+    eid = _envio_da_medicao("protocolo", "conversa-nota-1", m2, m1)
+    _resposta_simulada(tmp_path, "conversa-nota-1", assunto="RES: nota fiscal", texto="Protocolado.")
+    assert _rodada() == 1
+    r = _linha("SELECT medicao_id, envio_id FROM medicao_respostas_orgao")
+    assert r == {"medicao_id": min(m1, m2), "envio_id": eid}          # uma linha so', na medicao de menor id
+    for m in (m1, m2):
+        assert [x["assunto"] for x in cl.get(f"/api/medicoes/{m}/respostas-orgao").json()] == ["RES: nota fiscal"]
+    (aviso,) = cl.get("/api/correio/respostas/nao-vistas").json()
+    assert (aviso["medicao_id"], aviso["orgao"]) == (min(m1, m2), "SINFRA")
+    # marcar pela outra medicao do mesmo e-mail tambem vale
+    ate = _linha("SELECT id FROM medicao_respostas_orgao")["id"]
+    assert cl.post(f"/api/correio/respostas/vistas/{max(m1, m2)}", json={"ate": ate}).json() == {"marcadas": 1}
+    assert cl.get("/api/correio/respostas/nao-vistas").json() == []
+
+
+def test_resposta_na_conversa_do_espelho_e_do_faturamento(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid)
+    _resposta_simulada(tmp_path, "conversa-espelho-1", de="faturamento@lotufo.com", nome="Faturamento",
+                       texto="Nota emitida.")
+    assert _rodada() == 1
+    (aviso,) = cl.get("/api/correio/respostas/nao-vistas").json()
+    assert (aviso["medicao_id"], aviso["orgao"]) == (mid, "Faturamento")
+
+
+def test_envio_de_outro_tipo_ou_de_medicao_fechada_nao_e_lido(api, tmp_path):
+    cl, cid, _ = api
+    aberta, fechada = _planilha(cl, cid, numero=1), _planilha(cl, cid, numero=2)
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado='recebida' WHERE id=?", (fechada,)); c.commit(); c.close()
+    _envio_da_medicao("cobranca_certidoes", "conversa-cobranca", aberta)
+    _envio_da_medicao("protocolo", "conversa-fechada", fechada)
+    for conversa in ("conversa-cobranca", "conversa-fechada"):
+        _resposta_simulada(tmp_path, conversa)
+    assert _rodada() == 0
+    assert _linha("SELECT COUNT(*) AS n FROM medicao_respostas_orgao")["n"] == 0
+
+
+def test_microsoft_recusa_a_conta_na_leitura_grava_a_recusa(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    _enviada(cl, cid)
+
+    def recusado(self, conversa_id):
+        raise graph.TokenRecusado("invalid_grant")
+    monkeypatch.setattr(correio.CorreioSimulado, "mensagens_da_conversa", recusado)
+    assert _rodada() == 0
+    assert _linha("SELECT usuario_id FROM conta_microsoft_recusas") == {"usuario_id": 1}
+
+
+def test_conta_recusada_ou_sem_conexao_fica_fora_da_rodada(api, monkeypatch):
+    cl, cid, _ = api
+    _enviada(cl, cid)
+    c = db.get_conn()
+    try:
+        assert [u["id"] for u in respostas_orgao.quem_le(c)] == [1]
+        monkeypatch.setattr(respostas_orgao.falhas_envio, "situacao_da_conta",
+                            lambda conn, uid: {"recusada_em": "2026-12-07T10:00:00-04:00"})
+        assert respostas_orgao.quem_le(c) == []
+        monkeypatch.undo()
+        monkeypatch.setattr(respostas_orgao, "_pode_ler", lambda uid: False)
+        assert respostas_orgao.quem_le(c) == []
+        c.execute("UPDATE usuarios SET ativo=0")
+        monkeypatch.undo()
+        assert respostas_orgao.quem_le(c) == []
+    finally:
+        c.close()
+
+
+def test_falha_de_uma_pessoa_nao_impede_a_rodada(api, monkeypatch):
+    cl, cid, _ = api
+    _enviada(cl, cid)
+    monkeypatch.setattr(respostas_orgao, "ler", lambda conn, u: (_ for _ in ()).throw(RuntimeError("quebrou")))
+    assert _rodada() == 0
+
+
+def test_migracao_117_respostas_antigas_vistas_por_todos_menos_a_que_quem_enviou_nao_viu(api, tmp_path):
+    cl, cid, _ = api
+    uid = _engenheira()
+    m1, _, c1 = _enviada(cl, cid)
+    m2, _, c2 = _enviada(cl, cid, numero=2)
+    _resposta_simulada(tmp_path, c1)
+    _resposta_simulada(tmp_path, c2)
+    cl.post("/api/correio/respostas/ler")
+    c = db.get_conn()
+    try:
+        c.execute("DELETE FROM medicao_respostas_vistas")
+        c.execute("UPDATE medicao_respostas_orgao SET vista_em=datetime('now') WHERE medicao_id=?", (m1,))
+        sql = (Path(db.MIGRATIONS_DIR) / "117_respostas_vistas_por_pessoa.sql").read_text(encoding="utf-8")
+        c.executescript(sql)
+        c.executescript(sql)        # idempotente
+        vistas = {(r["medicao_id"], r["usuario_id"]) for r in c.execute(
+            "SELECT r.medicao_id, v.usuario_id FROM medicao_respostas_vistas v "
+            "JOIN medicao_respostas_orgao r ON r.id=v.resposta_id")}
+    finally:
+        c.close()
+    assert vistas == {(m1, 1), (m1, uid), (m2, uid)}        # a m2, nao vista por quem enviou, continua avisando

@@ -1,10 +1,18 @@
 """Respostas do orgao lidas da conversa da planilha/carta enviada (issue #644, regra decidida em 10/11/2026).
 
 O sistema le SO' a conversa que ele mesmo enviou. Aqui se decide QUAIS conversas: as dos envios da planilha/carta
-(`medicao_planilha_envios`) feitos pela propria pessoa logada, com a conversa gravada (`envios.conversa_id`), de
-medicoes ainda abertas. A leitura usa a conta Microsoft dela (`correio.cliente`) e so' acontece quando a tela dela
-chama (ao entrar e a cada 5 minutos): nao ha' job, nao ha' conta de servico e nada e' lido para quem nao envia.
-Como o Graph e' consultado mora em `correio.py` (`consulta_da_conversa`).
+(`medicao_planilha_envios`), do complemento (`medicao_complemento_envios`) e, desde a #957 (P11), da nota (envio
+`protocolo`) e do espelho (`espelho`), ligados a' medicao por `envio_medicoes`; com a conversa gravada
+(`envios.conversa_id`), de medicao ainda aberta. Cada conversa e' lida com a conta Microsoft de QUEM ENVIOU
+(`correio.cliente`), nunca com conta de servico. Desde a #957 (P26, decisao do dono de 05/12/2026) o servidor le
+sozinho, a cada `INTERVALO_SEG` (`rodada`, `agendar`), as conversas de todas as pessoas com conta conectada; a tela
+continua chamando a leitura da propria pessoa ao entrar (`ler`). Como o Graph e' consultado mora em `correio.py`
+(`consulta_da_conversa`).
+
+A resposta avisa todos que operam medicoes, nao so' quem enviou: o visto e' de cada pessoa
+(`medicao_respostas_vistas`, migracao 117). O e-mail que levou mais de uma medicao (nota ou espelho de Projeto e
+Execucao) tem a resposta numa linha so', gravada na medicao de menor id, e ela aparece em todas as medicoes dele
+(`envio_medicoes`).
 
 Cada mensagem da conversa que nao e' de quem enviou vira uma linha em `medicao_respostas_orgao`: remetente, data e
 hora, assunto, trecho inicial (ate' 500 caracteres) e nomes dos anexos. O corpo inteiro nao e' gravado; dos anexos,
@@ -13,13 +21,17 @@ leitor (`leitor_planilha`) acha nela o total da medicao, vira a proxima versao s
 """
 import json
 import logging
+import threading
+import time
 
 from app import nome_obra
-from app import arquivos, auditoria, correio, db, graph, leitor_planilha, medicao_planilhas, siga
+from app import arquivos, auditoria, correio, db, falhas_envio, graph, leitor_planilha, medicao_planilhas, siga
 
 log = logging.getLogger("app.respostas_orgao")
 
 TRECHO_MAX = 500
+INTERVALO_SEG = 600         # P26: o servidor le as conversas a cada 10 minutos
+TIPOS_DA_MEDICAO = ("protocolo", "espelho")     # P11: envios ligados a' medicao por `envio_medicoes`
 ESTADOS_FECHADOS = ("recebida", "cancelada", "desistida")
 _CAMPOS = ("id, medicao_id, envio_id, remetente, remetente_nome, recebida_em, assunto, trecho, anexos, criado_em, "
            "siga_processo_id")
@@ -37,14 +49,18 @@ def _linha(r) -> dict:
 TETO_PLANILHA = correio.MAX_TOTAL      # o mesmo da planilha anexada a' mao (api_medicoes.TETO_PLANILHA)
 
 
-def _planilhas(conn, medicao_id: int) -> dict[int, list[dict]]:
-    """As planilhas .xlsx guardadas das respostas da medicao, por resposta: a versao que viraram, ou por que nao
-    viraram (`motivo` do leitor) e se ainda podem virar (`recusa` None)."""
+def _planilhas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
+    """As planilhas .xlsx guardadas das respostas, por resposta: a versao que viraram, ou por que nao viraram
+    (`motivo` do leitor) e se ainda podem virar (`recusa` None). A recusa e' a da medicao em que a planilha foi
+    guardada (a da resposta)."""
     por_resposta: dict[int, list[dict]] = {}
+    if not resposta_ids:
+        return por_resposta
+    marcas = ",".join("?" * len(resposta_ids))
     for r in conn.execute("SELECT rp.*, p.versao FROM medicao_resposta_planilhas rp LEFT JOIN medicao_planilhas p "
-                          "ON p.id=rp.planilha_id WHERE rp.medicao_id=? ORDER BY rp.id", (medicao_id,)):
+                          f"ON p.id=rp.planilha_id WHERE rp.resposta_id IN ({marcas}) ORDER BY rp.id", resposta_ids):
         a = dict(r)
-        recusa = None if a["versao"] else medicao_planilhas.recusa_da_recebida(conn, medicao_id, a)
+        recusa = None if a["versao"] else medicao_planilhas.recusa_da_recebida(conn, a["medicao_id"], a)
         por_resposta.setdefault(a["resposta_id"], []).append({
             "id": a["id"], "nome": a["nome"], "tamanho": a["tamanho"], "versao": a["versao"],
             "baixada": a["arquivo"] is not None,
@@ -52,18 +68,25 @@ def _planilhas(conn, medicao_id: int) -> dict[int, list[dict]]:
     return por_resposta
 
 
+# As respostas que aparecem numa medicao: as gravadas nela e as dos e-mails que a levaram junto com outra (#957)
+_DA_MEDICAO = ("(r.medicao_id=? OR r.envio_id IN (SELECT envio_id FROM envio_medicoes WHERE medicao_id=?))")
+
+
 def da_medicao(conn, medicao_id: int) -> list[dict]:
-    """As respostas registradas da medicao, da mais nova para a mais antiga, com as planilhas .xlsx guardadas (#954)."""
-    planilhas = _planilhas(conn, medicao_id)
-    return [{**_linha(r), "planilhas": planilhas.get(r["id"], [])} for r in conn.execute(
-        f"SELECT {_CAMPOS} FROM medicao_respostas_orgao WHERE medicao_id=? ORDER BY recebida_em DESC, id DESC",
-        (medicao_id,))]
+    """As respostas da medicao, da mais nova para a mais antiga, com as planilhas .xlsx guardadas (#954). Entram as do
+    e-mail que levou esta medicao junto com outra (#957)."""
+    linhas = [_linha(r) for r in conn.execute(
+        f"SELECT {', '.join('r.' + c.strip() for c in _CAMPOS.split(','))} FROM medicao_respostas_orgao r "
+        f"WHERE {_DA_MEDICAO} ORDER BY r.recebida_em DESC, r.id DESC", (medicao_id, medicao_id))]
+    planilhas = _planilhas(conn, [x["id"] for x in linhas])
+    return [{**x, "planilhas": planilhas.get(x["id"], [])} for x in linhas]
 
 
 def planilha(conn, medicao_id: int, anexo_id: int) -> dict | None:
     """A planilha guardada de uma resposta, so' se for da medicao pedida (para baixar: o caminho nunca sai)."""
-    r = conn.execute("SELECT nome, arquivo FROM medicao_resposta_planilhas WHERE id=? AND medicao_id=? "
-                     "AND arquivo IS NOT NULL", (anexo_id, medicao_id)).fetchone()
+    r = conn.execute("SELECT rp.nome, rp.arquivo FROM medicao_resposta_planilhas rp JOIN medicao_respostas_orgao r "
+                     f"ON r.id=rp.resposta_id WHERE rp.id=? AND {_DA_MEDICAO} AND rp.arquivo IS NOT NULL",
+                     (anexo_id, medicao_id, medicao_id)).fetchone()
     return dict(r) if r else None
 
 
@@ -119,48 +142,62 @@ def _dominio(email: str) -> str:
 
 
 def nao_vistas(conn, usuario_id: int) -> list[dict]:
-    """Issue #654: as respostas que quem ENVIOU ainda nao viu, uma linha por medicao (duas respostas da mesma medicao
-    sao um aviso so'), da resposta mais nova para a mais antiga. `ate` e' a ultima resposta da linha: a tela devolve
-    esse numero ao marcar, e a resposta que chegar depois continua avisando. Envio de outra pessoa nao entra."""
+    """As respostas que a pessoa ainda nao viu, de qualquer envio (#957, P26: a resposta avisa todos que operam
+    medicoes), uma linha por medicao (duas respostas da mesma medicao sao um aviso so'), da resposta mais nova para a
+    mais antiga. `ate` e' a ultima resposta da linha: a tela devolve esse numero ao marcar, e a resposta que chegar
+    depois continua avisando. Resposta registrada antes do cadastro da pessoa nao avisa (migracao 117)."""
     from app import medicoes
     saida = []
     for r in conn.execute(
             f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
-            "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em "
+            "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em, "
+            "MIN(e.tipo='espelho') AS so_faturamento "
             "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id JOIN medicoes m ON m.id=r.medicao_id "
             "JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
-            "WHERE e.usuario_id=? AND r.vista_em IS NULL GROUP BY r.medicao_id "
+            "JOIN usuarios u ON u.id=? "
+            "WHERE r.criado_em >= u.criado_em AND NOT EXISTS (SELECT 1 FROM medicao_respostas_vistas v "
+            "WHERE v.resposta_id=r.id AND v.usuario_id=u.id) GROUP BY r.medicao_id "
             "ORDER BY MAX(r.recebida_em) DESC, MAX(r.id) DESC", (usuario_id,)):
         orgao, _ = medicoes.contratante(r["familia"], r["chave"], r["nome"], r["orgao_texto"])
-        saida.append({"medicao_id": r["medicao_id"], "contrato_id": r["contrato_id"], "orgao": orgao,
+        # o espelho vai ao faturamento (#957, P11): quem responde ali e' ele, nao o orgao
+        saida.append({"medicao_id": r["medicao_id"], "contrato_id": r["contrato_id"],
+                      "orgao": "Faturamento" if r["so_faturamento"] else orgao,
                       **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
                       "ate": r["ate"], "recebida_em": r["recebida_em"]})
     return saida
 
 
 def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int) -> int:
-    """Marca como vistas as respostas da medicao (ate' a de numero `ate`) dos envios da PROPRIA pessoa; devolve
-    quantas marcou. A resposta continua na pagina da medicao; so' o aviso flutuante deixa de aparecer."""
+    """Marca como vistas PELA PESSOA as respostas da medicao (ate' a de numero `ate`, inclusive as do e-mail que levou
+    esta medicao junto com outra); devolve quantas marcou. A resposta continua na pagina da medicao e continua
+    avisando as outras pessoas que ainda nao a viram."""
     with db.mutacao(conn):
         return conn.execute(
-            "UPDATE medicao_respostas_orgao SET vista_em=datetime('now') WHERE medicao_id=? AND id<=? "
-            "AND vista_em IS NULL AND envio_id IN (SELECT id FROM envios WHERE usuario_id=?)",
-            (medicao_id, ate, usuario_id)).rowcount
+            "INSERT OR IGNORE INTO medicao_respostas_vistas (resposta_id, usuario_id) "
+            f"SELECT r.id, ? FROM medicao_respostas_orgao r WHERE {_DA_MEDICAO} AND r.id<=?",
+            (usuario_id, medicao_id, medicao_id, ate)).rowcount
 
 
 def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
-    """Os envios cuja conversa a pessoa logada pode ler: os DELA, da planilha/carta, com conversa gravada, de medicao
-    que nao foi recebida, cancelada nem desistida."""
+    """Os envios cuja conversa a pessoa pode ler: os DELA, com conversa gravada, de medicao que nao foi recebida,
+    cancelada nem desistida: planilha/carta, complemento e, desde a #957 (P11), nota e espelho. O e-mail da nota ou
+    do espelho que levou mais de uma medicao vem uma vez so', com a medicao aberta de menor id."""
     marcas = ",".join("?" * len(ESTADOS_FECHADOS))
+    tipos = ",".join("?" * len(TIPOS_DA_MEDICAO))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
         "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero FROM ("
         "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id FROM medicao_planilha_envios pe "
         "JOIN envios e ON e.id=pe.envio_id UNION ALL "
         "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id FROM medicao_complemento_envios ce "
-        "JOIN envios e ON e.id=ce.envio_id) x JOIN medicoes m ON m.id=x.medicao_id "
+        "JOIN envios e ON e.id=ce.envio_id UNION ALL "
+        "SELECT e.id, e.conversa_id, e.remetente, MIN(em.medicao_id), e.usuario_id FROM envio_medicoes em "
+        "JOIN envios e ON e.id=em.envio_id JOIN medicoes mm ON mm.id=em.medicao_id "
+        f"WHERE e.tipo IN ({tipos}) AND mm.estado NOT IN ({marcas}) GROUP BY e.id) x "
+        "JOIN medicoes m ON m.id=x.medicao_id "
         "WHERE x.usuario_id=? AND x.conversa_id IS NOT NULL AND x.conversa_id<>'' "
-        f"AND m.estado NOT IN ({marcas}) ORDER BY x.envio_id", (usuario_id, *ESTADOS_FECHADOS))]
+        f"AND m.estado NOT IN ({marcas}) ORDER BY x.envio_id",
+        (*TIPOS_DA_MEDICAO, *ESTADOS_FECHADOS, usuario_id, *ESTADOS_FECHADOS))]
 
 
 def _pode_ler(usuario_id: int) -> bool:
@@ -213,6 +250,8 @@ def ler(conn, usuario: dict) -> list[dict]:
             mensagens = c.mensagens_da_conversa(envio["conversa_id"])
         except (graph.ErroGraph, ValueError) as e:
             log.info("conversa do envio %s nao foi lida: %s", envio["envio_id"], e)
+            if isinstance(e, graph.TokenRecusado):      # P26: "precisa reconectar" no sino e no avatar (ADR 0029)
+                _marcar_recusa(conn, usuario["id"])
             if isinstance(e, graph.ErroGraph) and e.status is None:
                 break       # sem resposta do Graph (rede, token): nao insiste nas outras conversas; a tela chama de novo
             continue
@@ -265,5 +304,64 @@ def ler(conn, usuario: dict) -> list[dict]:
                 medicao_planilhas.ler_grupos_da_recebida(conn, None, versao)
             novas.append({**_linha(conn.execute(f"SELECT {_CAMPOS} FROM medicao_respostas_orgao WHERE id=?",
                                                 (rid,)).fetchone()),
-                          "planilhas": _planilhas(conn, envio["medicao_id"]).get(rid, [])})
+                          "planilhas": _planilhas(conn, [rid]).get(rid, [])})
     return novas
+
+
+def _marcar_recusa(conn, usuario_id: int) -> None:
+    try:
+        try:
+            arquivo = correio.arquivo_token(usuario_id)
+        except RuntimeError:        # sem pasta de contas (o simulador): a recusa vale sem conferir o arquivo
+            arquivo = None
+        falhas_envio.marcar_recusa(conn, usuario_id, arquivo)
+    except Exception:
+        log.exception("recusa da conta Microsoft nao registrada na leitura (usuario %s)", usuario_id)
+
+
+def quem_le(conn) -> list[dict]:
+    """As pessoas cujas conversas o servidor le na rodada: ativas, com envio a ler e com a conta Microsoft conectada
+    (ou o simulador). A conta que a Microsoft recusou fica de fora ate' a pessoa reconectar: insistir a cada 10
+    minutos so' repetiria a recusa; o sino dela ja' diz "precisa reconectar"."""
+    out = []
+    for u in conn.execute("SELECT id, email FROM usuarios WHERE ativo=1 ORDER BY id"):
+        if not _pode_ler(u["id"]) or not conversas_a_ler(conn, u["id"]):
+            continue
+        if falhas_envio.situacao_da_conta(conn, u["id"])["recusada_em"]:
+            continue
+        out.append({"id": u["id"], "email": u["email"]})
+    return out
+
+
+def rodada(conn) -> int:
+    """Uma leitura do servidor (P26): as conversas de cada pessoa de `quem_le`, com a conta dela. Devolve quantas
+    respostas novas entraram. A falha de uma pessoa nao impede a das outras."""
+    novas = 0
+    for u in quem_le(conn):
+        try:
+            novas += len(ler(conn, u))
+        except Exception:
+            log.exception("leitura das respostas do usuario %s falhou", u["id"])
+    return novas
+
+
+def agendar(intervalo_seg: int = INTERVALO_SEG) -> threading.Thread:
+    """O servidor le as respostas sozinho, a cada `intervalo_seg` (P26). Sobe so' fora da copia e com os jobs ligados
+    (`main.py`)."""
+    def loop():
+        while True:
+            try:
+                conn = db.get_conn()
+                try:
+                    n = rodada(conn)
+                    if n:
+                        log.info("leitura das respostas do orgao: %s nova(s)", n)
+                finally:
+                    conn.close()
+            except Exception:
+                log.exception("rodada da leitura das respostas do orgao falhou")
+            time.sleep(intervalo_seg)
+
+    t = threading.Thread(target=loop, name="respostas-orgao", daemon=True)
+    t.start()
+    return t

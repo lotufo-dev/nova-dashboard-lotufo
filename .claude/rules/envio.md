@@ -39,9 +39,11 @@ paths:
   mais de uma NF, uma carta por nota (não por PDF), em ordem de número, números em sequência, no mesmo e-mail:
   carta 1 + NF 1, carta 2 + NF 2, certidões no fim. `email_separado` só vale onde a carta é a da nota e o órgão não
   junta medição e reajuste.
-- **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou e com essa
-  pessoa logada. Uma consulta só lista mensagem, a da conversa gravada no envio; a caixa de entrada nunca é
-  listada nem pesquisada. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
+- **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou: a planilha/carta,
+  o complemento, a nota e o espelho. O servidor lê a cada 10 minutos sem a pessoa logada (#957); a conta recusada
+  pela Microsoft grava a recusa e sai da leitura até reconectar. Uma consulta só lista mensagem, a da conversa gravada
+  no envio; a caixa de entrada nunca é listada nem pesquisada. A resposta avisa todos que operam medições, e o visto
+  é de cada pessoa. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
