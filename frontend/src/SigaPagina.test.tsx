@@ -71,7 +71,7 @@ const ir = vi.fn();
 // a pagina com o endereco de verdade: os filtros vao para ?categoria= etc. e voltam pela busca, como no App
 function ComRota({ podeEditar = true }: { podeEditar?: boolean }) {
   const { busca } = useRota();
-  return <SigaPagina busca={busca} ir={ir} podeEditar={podeEditar} agora={AGORA} />;
+  return <SigaPagina busca={busca} ir={ir} podeEditar={podeEditar} />;
 }
 let respostas: Record<string, unknown> = {};
 function servir(dados: PainelSiga | (() => PainelSiga), mais: Record<string, unknown> = {}) {
@@ -165,31 +165,50 @@ describe("SigaPagina: a tabela", () => {
     const grupos = screen.getAllByRole("rowgroup").filter(g => g.getAttribute("aria-label"));
     expect(grupos.map(g => g.getAttribute("aria-label"))).toEqual(["Medições", "Aditivos", "Outros"]);
     expect(nomes(grupos[0])).toEqual(["Obra Beta · 2ª Medição", "Obra Alfa · 7ª Medição", "Obra Alfa · Medição a vincular"]);
-    expect(within(grupos[0]).getByText("1 sem movimentação há 10+ dias úteis")).toBeTruthy();
+    // #983: o grupo nao repete o parado; a linha leva o fio
+    expect(grupos[0].querySelector(".k-tabela__grupo")?.textContent).toBe("Medições3");
     expect(grupos[0].querySelector(".k-tabela__grupo .k-contador")?.textContent).toBe("3");
   });
 
-  it("a linha: obra · o que é, contratante · unidade · nº · protocolado; sem obra, o nome e 'Sem obra vinculada'", async () => {
-    await mostrar(painel(TODOS));
-    expect(linhaDe(1).querySelector("th .k-tabela__sub")?.textContent).toBe("SINFRA · SUEF II · SINFRA-PRO-2026/00001 · protocolado em 02/11/2026");
-    expect(linhaDe(4).querySelector("th a")?.textContent).toBe("Licença ambiental de instalação (SEMA-PRO-2026/00004)");
-    expect(linhaDe(4).querySelector("th .k-tabela__sub")?.textContent).toBe("Sem obra vinculada");
-  });
-
-  it("Setor com quem ou na caixa de entrada; No setor há com o desde; Movimentação na leitura do servidor", async () => {
+  it("#983: o nome sem o nº do contrato e sem a linha de apoio; o nº do processo e o protocolo em colunas", async () => {
     await mostrar(painel(TODOS));
     const celula = (id: number, rotulo: string) => linhaDe(id).querySelector(`td[data-rotulo="${rotulo}"]`)!;
-    expect(celula(1, "Setor").textContent).toBe("COFINcom Fulano");
-    expect(celula(2, "Setor").textContent).toBe("GABINna caixa de entrada");
-    expect(celula(2, "No setor há").textContent).toBe("12 dias úteisdesde 17/11");
-    expect(celula(1, "No setor há").textContent).toBe("3 h");
-    expect(celula(1, "Movimentação").textContent).toBe("Movimentado hojena última leitura");
-    expect(celula(2, "Movimentação").textContent).toBe("Sem movimentação há 12 dias úteis");
-    expect(celula(2, "Movimentação").querySelector(".k-parada--ruim")).not.toBeNull();
-    expect(celula(3, "Movimentação").querySelector(".k-parada--alerta")).not.toBeNull();
-    expect(celula(4, "Movimentação").querySelector(".k-parada--ruim, .k-parada--alerta")).toBeNull();
-    // a ultima movimentacao sem o texto depois de " |"
-    expect(celula(1, "Última movimentação").textContent).toBe("03/12 às 09:30Recebimento");
+    expect(linhaDe(1).querySelector("th a")?.textContent).toBe("Obra Alfa · 7ª Medição");
+    expect(linhaDe(1).querySelector("th .k-tabela__sub")).toBeNull();
+    expect(linhaDe(4).querySelector("th a")?.textContent).toBe("Licença ambiental de instalação");
+    expect(celula(1, "Nº do processo").textContent).toBe("SINFRA-PRO-2026/00001");
+    expect(celula(3, "Nº do processo").textContent).toBe("—");
+    expect(celula(1, "Protocolado em").textContent).toBe("02/11/2026");
+    expect(celula(2, "Protocolado em").textContent).toBe("—");
+    const cab = [...document.querySelectorAll(".sg-tabela thead th")].map(th => th.textContent?.replace(/Dias úteis desde.*$/, ""));
+    expect(cab).toEqual(["Processo", "Nº do processo", "Setor", "Responsável", "Parado há", "Protocolado em", "Detalhes"]);
+  });
+
+  it("Responsável: quem recebeu no setor ou 'na caixa de entrada'; Parado há junta os dias e a última movimentação", async () => {
+    await mostrar(painel(TODOS));
+    const celula = (id: number, rotulo: string) => linhaDe(id).querySelector(`td[data-rotulo="${rotulo}"]`)!;
+    expect(celula(1, "Setor").textContent).toBe("COFIN");
+    expect(celula(1, "Responsável").textContent).toBe("Fulano");
+    expect(celula(2, "Responsável").textContent).toBe("na caixa de entrada");
+    // hoje: a hora; antes: o dia; o evento sem o texto depois de " |"
+    expect(celula(1, "Parado há").textContent).toBe("Movimentado hojeRecebimento · 09:30");
+    expect(celula(2, "Parado há").textContent).toBe("12 dias úteisRecebimento · 25/11");
+    expect(celula(2, "Parado há").querySelector(".k-parada--ruim")).not.toBeNull();
+    expect(celula(3, "Parado há").querySelector(".k-parada--alerta")).not.toBeNull();
+    expect(celula(4, "Parado há").querySelector(".k-parada--ruim, .k-parada--alerta")).toBeNull();
+    // o fio na borda so' a partir do limite
+    expect(linhaDe(2).classList.contains("k-tabela__linha--ruim")).toBe(true);
+    expect(linhaDe(3).classList.contains("k-tabela__linha--alerta")).toBe(true);
+    expect(linhaDe(1).className).not.toMatch(/linha--(ruim|alerta)/);
+    expect(linhaDe(4).className).not.toMatch(/linha--(ruim|alerta)/);
+  });
+
+  it("Detalhes em toda linha abre a página do processo", async () => {
+    await mostrar(painel(TODOS));
+    const detalhes = within(linhaDe(2)).getByRole("link", { name: "Detalhes de Obra Beta · 2ª Medição" });
+    expect(detalhes.getAttribute("href")).toBe("/siga/processos/2");
+    fireEvent.click(detalhes);
+    expect(ir).toHaveBeenCalledWith({ tela: "siga-processo", id: 2 }, expect.anything());
   });
 
   it("clicar na linha abre a página do processo; o link do nome também", async () => {
@@ -232,7 +251,7 @@ describe("SigaPagina: busca, categorias e filtros", () => {
     fireEvent.change(campo, { target: { value: "suef ii" } });
     expect(nomes()).toEqual(["Obra Alfa · 7ª Medição", "Obra Alfa · Medição a vincular"]);
     fireEvent.change(campo, { target: { value: "00004" } });
-    expect(nomes()).toEqual(["Licença ambiental de instalação (SEMA-PRO-2026/00004)"]);
+    expect(nomes()).toEqual(["Licença ambiental de instalação"]);
     fireEvent.change(campo, { target: { value: "nada assim" } });
     expect(screen.getByText("Nenhum processo com esses filtros.")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Limpar filtros" })[0]);
@@ -264,7 +283,7 @@ describe("SigaPagina: busca, categorias e filtros", () => {
     expect(screen.getByText("1 processo sem obra vinculada (de qualquer contratante) não está incluído")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Incluir" }));
     expect(new URLSearchParams(window.location.search).get("sem-obra")).toBe("1");
-    await waitFor(() => expect(nomes()).toEqual(["Obra Gama · Aditivo de prazo", "Licença ambiental de instalação (SEMA-PRO-2026/00004)"]));
+    await waitFor(() => expect(nomes()).toEqual(["Obra Gama · Aditivo de prazo", "Licença ambiental de instalação"]));
     // o botao Filtrar conta os filtros ligados
     expect(screen.getByRole("button", { name: /^Filtrar/ }).textContent).toBe("Filtrar2");
   });

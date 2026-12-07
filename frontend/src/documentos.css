@@ -1,9 +1,8 @@
 /* Documentos (prototipo aprovado de 03/12/2026, docs/adr/0028): so' o que o kit (kit.css) nao tem e a tela precisa.
    Prefixo da tela: doc-. Cor, tamanho e espaco so' por variavel do kit. A janela do anexo tem o seu (janelaAnexo.css). */
 
-/* So' na tela larga / so' na estreita (Emitir e Ver PDF vao para o ⋯ abaixo de 768 px; o "mensal" da aba some). */
+/* So' na tela larga: o "mensal" da aba e o apoio dos numeros somem abaixo de 768 px. */
 @media (max-width: 767px) { .doc-so-largo { display: none !important; } }
-@media (min-width: 768px) { .doc-so-estreito { display: none !important; } }
 
 /* Faixa de numeros: a palavra "filtrando" ao lado do rotulo do numero escolhido. */
 .k-numero__rotulo:has(.doc-filtrando) { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px var(--k-espaco-2); }
@@ -16,7 +15,6 @@
 .doc-grupo .k-tabela__grupo-nome, .doc-grupo .k-tabela__grupo-nota { margin: 0; }
 .doc-grupo__cnpj { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-2); font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; color: var(--ta-cinza-500); }
 .doc-grupo__cnpj .k-num { color: var(--ta-cinza-700); }
-.doc-grupo__fim { margin-left: auto; }
 
 /* Linha da certidao: o emissor em cinza; a linha recem-salva em verde; texto de situacao boa. */
 .doc-emissor { font-weight: 400; color: var(--ta-cinza-500); }
@@ -26,11 +24,12 @@
 .doc-icone-bom { color: var(--ta-verde-600); }
 .doc-selo-antes { margin-right: 6px; }
 
-/* Acoes da linha em posicoes fixas (Emitir | Anexar | Ver PDF), para as colunas alinharem de uma linha para a outra. */
-@media (min-width: 768px) {
-  .doc-acoes { display: inline-grid; grid-template-columns: max-content max-content minmax(100px, max-content); justify-content: end; gap: var(--k-espaco-2); }
-  .doc-acao-1 { grid-column: 1; } .doc-acao-2 { grid-column: 2; } .doc-acao-3 { grid-column: 3; }
-}
+/* #983: Vencimento na cor fixa (amarelo com 7 dias ou menos, vermelho vencida); sem cor, a tinta da tabela.
+   Acoes: Emitir | Anexar a' vista so' na linha colorida; o "…" sempre na ponta, para as colunas alinharem. */
+.doc-vencimento { font-variant-numeric: tabular-nums; }
+.doc-vencimento--alerta { font-weight: 500; color: var(--ta-ambar-700); }
+.doc-vencimento--ruim { font-weight: 500; color: var(--ta-vermelho-700); }
+.doc-acoes { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--k-espaco-2); }
 
 /* Regularidade: o motivo do "—" embaixo do traco, para os seis meses caberem; a matriz em 3 colunas no cartao do celular. */
 .doc-linha-reg .k-vazio-valor__nota { display: block; margin-left: 0; }

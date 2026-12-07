@@ -7,7 +7,7 @@ import { Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esquel
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
-  passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, situacaoDoBotao, tempoNoSetor, textoDoAviso, tituloDoEvento,
+  passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, situacaoDoBotao, textoDoAviso, tituloDoEvento,
   unidadesDe, type Categoria, type FiltrosSiga, type MedicaoDaObraSiga, type PainelSiga, type ProcessoSiga, type Robo, type SituacaoFiltro,
 } from "./siga";
 import { fmtData, fmtHora, fmtMesAno, hojeLocal, diaLocal } from "./tempo";
@@ -23,7 +23,7 @@ import "./ta-siga.css";
 const RELER_A_CADA_MS = 60 * 60_000;   // o robo le de hora em hora (#657)
 const RELER_COM_ROBO_MS = 5_000;       // pedido na fila ou leitura em andamento (#343): a tela acompanha o robo
 const ENCERRADOS_POR_VEZ = 20;
-const COLUNAS = 6;
+const COLUNAS = 7;
 
 
 const traco = <span className="k-vazio-valor">—</span>;
@@ -49,36 +49,39 @@ function SeloDica({ tom, rotulo, texto, icone }: { tom: "alerta" | "neutro"; rot
 }
 
 function NomeNaLinha({ p }: { p: ProcessoSiga }) {
-  if (p.obra) return <>{p.obra_numero && <span className="k-tabela__numero">{p.obra_numero} · </span>}{p.obra} · {p.o_que_e}</>;
-  return <>{p.nome || p.complemento || p.codigo} {p.numero && <span className="k-tabela__numero">({p.numero})</span>}</>;
+  if (p.obra) return <>{p.obra} · {p.o_que_e}</>;
+  return <>{p.nome || p.complemento || p.codigo}</>;
 }
 
-/** A segunda linha: contratante, unidade, o numero do processo no orgao (o que se cita ao cobrar) e o protocolo. */
-function ApoioDoProcesso({ p }: { p: ProcessoSiga }) {
-  const partes: ReactNode[] = p.contrato_id !== null ? [p.contratante, p.orgao_sub].filter(Boolean) : ["Sem obra vinculada"];
-  if (p.contrato_id !== null && p.numero) partes.push(<span className="k-num">{p.numero}</span>);
-  if (p.protocolado_em) partes.push(`protocolado em ${fmtData(p.protocolado_em)}`);
-  return <span className="k-tabela__sub">{partes.map((x, i) => <span key={i}>{i > 0 && " · "}{x}</span>)}</span>;
+/** "Recebimento · 09:30" (hoje) ou "Recebimento · 25/11": a ultima movimentacao embaixo do Parado ha'. */
+function ultimaEmUmaLinha(p: ProcessoSiga): string | undefined {
+  if (!p.ultima) return undefined;
+  const quando = ehHoje(p.ultima.data) ? fmtHora(p.ultima.data) : dataHora(p.ultima.data).split(" às ")[0];
+  return `${tituloDoEvento(p.ultima.evento)} · ${quando}`;
 }
 
-/** A coluna Movimentacao (a Parada do kit, no tom da regua do servidor): parado, a frase inteira em duas linhas. O
- *  sobrestado fica a' mao: a Parada `nada` so' escreve "—", e aqui o texto diz por que nao conta. */
-function Movimentacao({ p }: { p: ProcessoSiga }) {
+/** A coluna Parado ha' (#983: junta o tempo sem movimentacao e a ultima movimentacao). A cor so' a partir do limite,
+ *  pela regua do servidor; o sobrestado fica a' mao, porque a Parada `nada` so' escreve "—". */
+function ParadoHa({ p }: { p: ProcessoSiga }) {
   if (p.situacao_tempo === "sobrestado") return <span className="k-parada k-parada--nada"><span className="k-parada__dias">Sobrestado</span></span>;
-  if (p.hoje > 0) return <Parada tom="bom" dias="Movimentado hoje" apoio={p.andou_na_ultima_leitura ? "na última leitura" : undefined} />;
+  const apoio = ultimaEmUmaLinha(p);
+  if (p.hoje > 0) return <Parada tom="bom" dias="Movimentado hoje" apoio={apoio} />;
   const dias = p.dias_sem_movimentacao;
   if (dias === null) return traco;
-  const tom = p.situacao_tempo === "critico" ? "ruim" : p.situacao_tempo === "breve" ? "alerta" : undefined;
-  return (
-    <Parada tom={tom} dias={<span className="sg-mov">
-      <span className="sg-mov__linha">Sem movimentação</span>{" "}
-      <span className="sg-mov__linha">{dias === 0 ? "há menos de 1 dia útil" : `há ${diasUteis(dias)}`}</span>
-    </span>} />
-  );
+  return <Parada tom={tomDoTempo(p)} dias={dias === 0 ? "menos de 1 dia útil" : diasUteis(dias)} apoio={apoio} />;
 }
 
-function Linha({ p, agora, robo, podeEditar, ir, destaque }: {
-  p: ProcessoSiga; agora: Date; robo: Robo; podeEditar: boolean; ir: Ir; destaque: boolean;
+/** O nº do processo pode quebrar depois da barra ("SINFRA-PRO-2026/" "00001"): a 1024 px a coluna cabe sem rolar. */
+function NumeroQuebravel({ n }: { n: string }) {
+  // a parte antes da barra nao quebra nos hifens (e o texto copiado continua o numero exato)
+  const i = n.lastIndexOf("/");
+  return i < 0 ? <>{n}</> : <><span className="sg-sem-quebra">{n.slice(0, i + 1)}</span><wbr />{n.slice(i + 1)}</>;
+}
+
+const tomDoTempo = (p: ProcessoSiga) => p.situacao_tempo === "critico" ? "ruim" as const : p.situacao_tempo === "breve" ? "alerta" as const : undefined;
+
+function Linha({ p, robo, podeEditar, ir, destaque }: {
+  p: ProcessoSiga; robo: Robo; podeEditar: boolean; ir: Ir; destaque: boolean;
 }) {
   const naoLido = p.encerrado ? null : naoLidoPorExtenso(robo, p.id);
   const proposta = podeEditar && !p.encerrado && p.medicao_proposta && p.medicao_id === null && p.protocolo_id === null ? p.medicao_proposta : null;
@@ -88,14 +91,15 @@ function Linha({ p, agora, robo, podeEditar, ir, destaque }: {
   const esperando = p.lido_em == null && p.movimentacoes.length === 0;
   const pedido = situacaoDoBotao(robo, p.id);
   const marcada = destaque || (!p.encerrado && p.andou_na_ultima_leitura);
+  // #983: o fio na borda so' na linha que passou do limite (a mesma regua do Parado ha')
+  const tom = p.encerrado || esperando || p.hoje > 0 ? undefined : tomDoTempo(p);
   return (
-    <tr className={`k-tabela__linha k-tabela__linha--clicavel${p.encerrado ? " k-tabela__linha--concluida" : ""}${marcada ? " sg-linha--destaque" : ""}`}
+    <tr className={`k-tabela__linha k-tabela__linha--clicavel${p.encerrado ? " k-tabela__linha--concluida" : ""}${tom ? ` k-tabela__linha--${tom === "ruim" ? "ruim" : "alerta"}` : ""}${marcada ? " sg-linha--destaque" : ""}`}
       data-id={p.id} data-andou={p.andou_na_ultima_leitura ? "" : undefined}
       // os links e a dica dentro da linha agem sozinhos
       onClick={ev => { if (!(ev.target as HTMLElement).closest("a, button, .k-dica")) abrir(); }}>
       <th scope="row" className="k-tabela__principal">
         <Link className="k-tabela__titulo k-tabela__alvo" para={{ tela: "siga-processo", id: p.id }} ir={ir}><NomeNaLinha p={p} /></Link>
-        <ApoioDoProcesso p={p} />
         {selos && (
           <span className="k-tabela__acima sg-selos">
             {naoLido && <SeloDica tom="alerta" rotulo="Não lido" texto={naoLido} icone />}
@@ -105,6 +109,7 @@ function Linha({ p, agora, robo, podeEditar, ir, destaque }: {
         )}
         {naoLido && <span className="k-tabela__sub sg-motivo"><span className="k-prazo k-prazo--texto k-prazo--alerta">{naoLido}</span></span>}
       </th>
+      <td data-rotulo="Nº do processo" className="k-num sg-numero">{p.numero ? <NumeroQuebravel n={p.numero} /> : traco}</td>
       {p.encerrado ? (
         <>
           <td data-rotulo="Setor"><span className="k-tabela__forte">{p.setor || "—"}</span></td>
@@ -114,7 +119,7 @@ function Linha({ p, agora, robo, podeEditar, ir, destaque }: {
           </td>
         </>
       ) : esperando ? (
-        <td colSpan={4} className="sg-c-espera">
+        <td colSpan={3} className="sg-c-espera">
           <span className="k-tabela__espera sg-espera">
             {pedido === "lendo" ? <Girador className="k-icone--16" /> : <Icone nome="relogio" tam={16} />}
             <span><b>Aguardando a primeira leitura</b>{pedido && ` · ${pedido === "lendo" ? "leitura em andamento" : "na fila"}`}</span>
@@ -122,22 +127,18 @@ function Linha({ p, agora, robo, podeEditar, ir, destaque }: {
         </td>
       ) : (
         <>
-          <td data-rotulo="Setor" className="k-tabela__curta">
-            {p.setor ? <><span className="k-tabela__forte">{p.setor}</span>
-              {p.com_quem ? <span className="k-tabela__sub">com {p.com_quem}</span> : p.caixa_entrada && <span className="k-tabela__sub">na caixa de entrada</span>}</> : traco}
+          <td data-rotulo="Setor" className="k-tabela__curta">{p.setor ? <span className="k-tabela__forte">{p.setor}</span> : traco}</td>
+          <td data-rotulo="Responsável" className="k-tabela__curta">
+            {p.com_quem || (p.caixa_entrada ? <span className="k-tabela__sub sg-caixa">na caixa de entrada</span> : traco)}
           </td>
-          <td data-rotulo="No setor há" className="k-tabela__curta k-num sg-no-setor">
-            {p.desde === null ? traco : <>{tempoNoSetor(p, agora)}{!ehHoje(p.desde) && <span className="k-tabela__sub">desde {fmtData(p.desde).slice(0, 5)}</span>}</>}
-          </td>
-          <td data-rotulo="Movimentação" className="k-tabela__curta"><Movimentacao p={p} /></td>
+          <td data-rotulo="Parado há" className="k-tabela__curta"><ParadoHa p={p} /></td>
         </>
       )}
-      {!esperando || p.encerrado ? (
-        <td data-rotulo="Última movimentação" className="k-tabela__curta">
-          {p.ultima ? <><span className="k-num">{dataHora(p.ultima.data)}</span><span className="k-tabela__sub">{tituloDoEvento(p.ultima.evento)}</span></> : traco}
-        </td>
-      ) : null}
-      <td className="k-tabela__acao sg-seta" aria-hidden="true"><IconeKit nome="direita" className="k-tabela__seta" /></td>
+      <td data-rotulo="Protocolado em" className="k-tabela__curta k-num">{p.protocolado_em ? fmtData(p.protocolado_em) : traco}</td>
+      <td className="k-tabela__acao sg-detalhes">
+        <Link className="k-botao k-botao--pequeno k-botao--contorno" para={{ tela: "siga-processo", id: p.id }} ir={ir}
+          aria-label={`Detalhes de ${p.obra ? `${p.obra} · ${p.o_que_e}` : p.nome || p.complemento || p.codigo || "processo"}`}>Detalhes</Link>
+      </td>
     </tr>
   );
 }
@@ -146,12 +147,10 @@ function CabecaDaTabela({ limites }: { limites: PainelSiga["limites"] }) {
   return (
     <thead className="k-tabela__cabeca">
       <tr>
-        <th scope="col">Processo</th><th scope="col">Setor</th>
-        <th scope="col"><span className="sg-th-dica">No setor há<DicaIcone sobre="No setor há" posicao="baixo"
-          texto="Desde que o processo chegou ao setor atual. Pode ser maior que o tempo sem movimentação quando houve juntada ou outra movimentação sem mudança de setor." /></span></th>
-        <th scope="col"><span className="sg-th-dica">Movimentação<DicaIcone sobre="Movimentação" posicao="baixo"
+        <th scope="col">Processo</th><th scope="col">Nº do processo</th><th scope="col">Setor</th><th scope="col">Responsável</th>
+        <th scope="col"><span className="sg-th-dica">Parado há<DicaIcone sobre="Parado há" posicao="baixo"
           texto={`Dias úteis desde a última movimentação. É o número considerado no indicador “Sem movimentação há ${limites.dias_critico}+ dias úteis”. Âmbar a partir de ${limites.dias_atencao} dias úteis; vermelho a partir de ${limites.dias_critico}.`} /></span></th>
-        <th scope="col">Última movimentação</th><th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Abrir</span></th>
+        <th scope="col">Protocolado em</th><th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Detalhes</span></th>
       </tr>
     </thead>
   );
@@ -469,7 +468,7 @@ function PainelFiltrar({ processos, filtros, visiveis, mudar, limpar }: {
 
 // `podeEditar`: os botoes que gravam (Acompanhar processo); o App passa `editar_cadastros` (#829). O Solicitar leitura
 // segue o `pode_atualizar` do servidor (robo configurado e quem pode pedir).
-export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { busca: Busca; ir: Ir; podeEditar?: boolean; agora?: Date }) {
+export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Busca; ir: Ir; podeEditar?: boolean }) {
   const [dados, setDados] = useState<PainelSiga | null>(null);
   const [erro, setErro] = useState("");
   const [tentando, setTentando] = useState(false);
@@ -575,7 +574,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { bu
         <div className="k-cartao__rolagem"><table className="k-tabela k-tabela--blocos sg-tabela" aria-label="Em andamento" aria-busy="true">
           <tbody>{[0, 1, 2, 3, 4].map(i => (
             <tr key={i} className="k-tabela__linha"><th scope="row" className="k-tabela__principal"><Esqueleto forma="longo" /><Esqueleto forma="rotulo" /></th>
-              <td><Esqueleto forma="medio" /></td><td><Esqueleto forma="curto" /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto forma="medio" /></td><td className="k-tabela__acao" /></tr>
+              <td><Esqueleto forma="medio" /></td><td><Esqueleto forma="curto" /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto forma="medio" /></td><td><Esqueleto forma="curto" /></td><td className="k-tabela__acao" /></tr>
           ))}</tbody>
         </table></div>
       </section>
@@ -584,7 +583,6 @@ export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { bu
 
   const robo = dados.robo;
   const limites = dados.limites;
-  const agoraDe = agora ?? new Date();
   const vivos = processos.filter(p => p.encerrado === null);
   const encerrados = processos.filter(p => p.encerrado !== null);
 
@@ -735,19 +733,17 @@ export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { bu
     corpo = CATEGORIAS.map(c => {
       const grupo = visiveis.filter(p => p.categoria === c.categoria);
       if (!grupo.length) return null;
-      const parados = filtros.situacao === "parados" ? 0 : grupo.filter(p => naSituacao(p, "parados", robo)).length;
       return (
         <tbody key={c.categoria} aria-label={c.rotulo}>
           <tr className="k-tabela__grupo"><th scope="rowgroup" colSpan={COLUNAS}>
             <span className="k-tabela__grupo-nome">{c.rotulo}</span><span className="k-contador">{grupo.length}</span>
-            {parados > 0 && <span className="k-selo k-selo--pequeno k-selo--ruim sg-grupo-selo">{parados} sem movimentação há {limites.dias_critico}+ dias úteis</span>}
           </th></tr>
-          {grupo.map(p => <Linha key={p.id} p={p} agora={agoraDe} robo={robo} podeEditar={podeEditar} ir={ir} destaque={destaque === p.id} />)}
+          {grupo.map(p => <Linha key={p.id} p={p} robo={robo} podeEditar={podeEditar} ir={ir} destaque={destaque === p.id} />)}
         </tbody>
       );
     });
   } else {
-    corpo = <tbody>{visiveis.map(p => <Linha key={p.id} p={p} agora={agoraDe} robo={robo} podeEditar={podeEditar} ir={ir} destaque={destaque === p.id} />)}</tbody>;
+    corpo = <tbody>{visiveis.map(p => <Linha key={p.id} p={p} robo={robo} podeEditar={podeEditar} ir={ir} destaque={destaque === p.id} />)}</tbody>;
   }
   const encMostrados = encVis.slice(0, encMostrar);
 
@@ -815,7 +811,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true, agora }: { bu
                 </tbody>
               )}
               {encVis.length > 0 && encAberto && (
-                <tbody id="sg-enc">{encMostrados.map(p => <Linha key={p.id} p={p} agora={agoraDe} robo={robo} podeEditar={podeEditar} ir={ir} destaque={false} />)}</tbody>
+                <tbody id="sg-enc">{encMostrados.map(p => <Linha key={p.id} p={p} robo={robo} podeEditar={podeEditar} ir={ir} destaque={false} />)}</tbody>
               )}
             </table>
           </div>
