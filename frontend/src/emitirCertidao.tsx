@@ -23,8 +23,8 @@ export function useCopiarAoEmitir() {
 
 /** O botao Emitir: link para o site do emissor (aba nova) que copia o CNPJ no mesmo clique. `cheio` quando a linha e'
  *  da fila "A renovar agora"; senao, texto em marca. */
-export function BotaoEmitir({ link, empresa, cnpj, certidao, cheio, className }: {
-  link: string; empresa: string; cnpj: string; certidao: string; cheio?: boolean; className?: string;
+export function BotaoEmitir({ link, empresa, cnpj, certidao, cheio, className, rotulo = "Emitir" }: {
+  link: string; empresa: string; cnpj: string; certidao: string; cheio?: boolean; className?: string; rotulo?: string;
 }) {
   const copiar = useCopiarAoEmitir();
   return (
@@ -32,7 +32,7 @@ export function BotaoEmitir({ link, empresa, cnpj, certidao, cheio, className }:
       href={link} target="_blank" rel="noopener noreferrer"
       aria-label={`Emitir ${certidao} de ${empresa} (abre o site do emissor e copia o CNPJ)`}
       onClick={() => { void copiar(empresa, cnpj); }}>
-      <IconeKit nome="externo" className="k-icone--16" />Emitir
+      <IconeKit nome="externo" className="k-icone--16" />{rotulo}
     </a>
   );
 }

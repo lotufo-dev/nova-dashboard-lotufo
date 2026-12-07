@@ -164,29 +164,42 @@ export function situacaoEfetiva(busca: string | undefined, temEmpresa: boolean, 
   return !temEmpresa && n.renovar > 0 ? "renovar" : null;
 }
 
-/** O selo do grupo da empresa: "N a renovar", "N vencem em 30 dias" ou "Em dia", seja qual for o numero escolhido. */
-export function seloDoGrupo(e: EmpresaDoc): { tom: TomDoc; icone: IconeDoc; texto: string } {
-  let nr = 0, n30 = 0, grave = false;
-  for (const l of e.certidoes) {
-    if (!visivel(l)) continue;
-    const s = situacaoLinha(l);
-    if (s.cat === "renovar") { nr += 1; if (s.grave) grave = true; }
-    if (s.cat === "30dias") n30 += 1;
+/** #983 (dono, 07/12/2026): a cor do vencimento e' fixa para todas as certidoes, pelo prazo da mais curta (FGTS, 29
+ *  dias): amarelo com 7 dias ou menos; vermelho vencida, vence hoje ou sem registro; o resto sem cor. A cor nao segue
+ *  o "a renovar" (protocolo): a certidao que trava o protocolo aparece na faixa do alto e no numero A renovar agora. */
+export const DIAS_AVISO_VENCIMENTO = 7;
+
+export function vencimentoDaLinha(l: LinhaCertidao, hoje: string): { tom: "ruim" | "alerta" | null; texto: string } {
+  if (l.situacao === "nao_se_aplica") return { tom: null, texto: "Não se aplica" };
+  if (!l.exigida) return { tom: null, texto: "Não exigida" };
+  if (l.situacao === "faltando") return { tom: "ruim", texto: "Sem registro" };
+  if (l.situacao === "vencida") {
+    const n = l.certidao ? Math.round((utc(hoje) - utc(l.certidao.validade.slice(0, 10))) / MS_DIA) : 0;
+    return { tom: "ruim", texto: n > 0 ? `Vencida há ${n} ${n > 1 ? "dias" : "dia"}` : "Vencida" };
   }
-  if (nr) return { tom: grave ? "ruim" : "alerta", icone: grave ? "erro" : "relogio", texto: `${nr} a renovar` };
-  if (n30) return { tom: "alerta", icone: "relogio", texto: `${n30} ${n30 > 1 ? "vencem" : "vence"} em 30 dias` };
-  return { tom: "bom", icone: "visto", texto: "Em dia" };
+  const n = l.dias ?? 0;
+  if (n <= 0) return { tom: "ruim", texto: "Vence hoje" };
+  const texto = n === 1 ? "Vence amanhã" : `Vence em ${n} dias`;
+  return { tom: n <= DIAS_AVISO_VENCIMENTO ? "alerta" : null, texto };
+}
+
+/** A coluna Situação (#983): o efeito da certidao. */
+export function naturezaDe(c: CertidaoDoc | null): string | null {
+  if (!c?.natureza) return null;
+  return c.natureza === "positiva_efeito_negativa" ? "Positiva com efeito de negativa"
+    : c.natureza === "negativa" ? "Negativa" : c.natureza === "positiva" ? "Positiva" : null;
 }
 
 export const chaveLinha = (entidadeId: number, chave: string) => `${entidadeId}-${chave}`;
 
 /** O protocolo previsto hoje (ou, se nao houver, amanhã) com certidao a renovar: as empresas e os tipos. */
-export function protocoloProximo(empresas: EmpresaDoc[], hoje: string): { quando: "hoje" | "amanhã"; lista: { e: EmpresaDoc; tipos: string[] }[] } | null {
+export function protocoloProximo(empresas: EmpresaDoc[], hoje: string):
+  { quando: "hoje" | "amanhã"; lista: { e: EmpresaDoc; tipos: string[]; linhas: LinhaCertidao[] }[] } | null {
   for (const [alvo, quando] of [[hoje, "hoje"], [somarDias(hoje, 1), "amanhã"]] as const) {
-    const lista = empresas.map(e => ({
-      e, tipos: certidoesOrdenadas(e).filter(l => visivel(l) && situacaoLinha(l).cat === "renovar" && l.proximo_protocolo === alvo)
-        .map(l => NOME_CURTO[l.chave] ?? l.tipo),
-    })).filter(x => x.tipos.length);
+    const lista = empresas.map(e => {
+      const linhas = certidoesOrdenadas(e).filter(l => visivel(l) && situacaoLinha(l).cat === "renovar" && l.proximo_protocolo === alvo);
+      return { e, linhas, tipos: linhas.map(l => NOME_CURTO[l.chave] ?? l.tipo) };
+    }).filter(x => x.tipos.length);
     if (lista.length) return { quando, lista };
   }
   return null;

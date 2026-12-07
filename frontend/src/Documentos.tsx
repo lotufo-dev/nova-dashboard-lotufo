@@ -3,8 +3,8 @@ import { api } from "./api";
 import { copiarTexto, cnpjBR } from "./documentosDados";
 import { AbaGarantias, AbaRegularidade, CabecaDoc, SeloDoc, VazioDoc, type VerGarantias } from "./DocumentosOutras";
 import {
-  certidoesOrdenadas, chaveLinha, ddmm, EMISSOR, empresasDoFiltro, NOME_CURTO, numeros, papelDe, pendenciasDeGarantias, protocoloProximo, quebraRenovar,
-  regularidadesFaltando, seloDoGrupo, situacaoEfetiva, situacaoLinha, textoCobranca, tomarEnderecoAntigo, visivel,
+  certidoesOrdenadas, chaveLinha, EMISSOR, empresasDoFiltro, naturezaDe, NOME_CURTO, numeros, papelDe, pendenciasDeGarantias, protocoloProximo,
+  quebraRenovar, regularidadesFaltando, situacaoEfetiva, situacaoLinha, textoCobranca, tomarEnderecoAntigo, vencimentoDaLinha, visivel,
   type Categoria, type EmpresaDoc, type LinhaCertidao, type NumerosCertidoes, type Painel,
 } from "./documentosTela";
 import { BotaoEmitir, useCopiarAoEmitir } from "./emitirCertidao";
@@ -275,7 +275,6 @@ function AbaCertidoes({ painel, empresas, empresa, n, situacao, recentes, grava,
   let emTela = porEmpresa.reduce((a, x) => a + x.linhas.length, 0);
   const grupos = porEmpresa.map(({ e, linhas }) => {
     if (!linhas.length) return null;
-    const selo = seloDoGrupo(e);
     const c = copia?.id === e.entidade_id ? copia : null;
     return (
       <tbody key={e.entidade_id}>
@@ -295,7 +294,6 @@ function AbaCertidoes({ painel, empresas, empresa, n, situacao, recentes, grava,
                   </span>
                 )}
               </span>
-              <span className="doc-grupo__fim"><SeloDoc tom={selo.tom} icone={selo.icone}>{selo.texto}</SeloDoc></span>
             </div>
           </th>
         </tr>
@@ -316,6 +314,9 @@ function AbaCertidoes({ painel, empresas, empresa, n, situacao, recentes, grava,
   let destaque: ReactNode = null;
   if (pp) {
     const nCert = pp.lista.reduce((a, x) => a + x.tipos.length, 0);
+    // #983: uma certidao so' na faixa: Emitir e Anexar ali mesmo
+    const so = nCert === 1 && grava ? { e: pp.lista[0].e, l: pp.lista[0].linhas[0] } : null;
+    const nomeSo = so ? (NOME_CURTO[so.l.chave] ?? so.l.tipo) : "";
     destaque = (
       <div className={`k-aviso k-aviso--${pp.quando === "hoje" ? "ruim" : "alerta"} k-aviso--linha`} role="note">
         <IconeKit nome={pp.quando === "hoje" ? "erro" : "relogio"} className="k-aviso__icone" />
@@ -329,6 +330,14 @@ function AbaCertidoes({ painel, empresas, empresa, n, situacao, recentes, grava,
             </span>
           ))}.
         </p>
+        {so && (
+          <span className="k-aviso__acoes">
+            {so.l.link_emissao && <BotaoEmitir link={so.l.link_emissao} empresa={so.e.entidade} cnpj={so.e.cnpj} certidao={nomeSo} cheio
+              rotulo={`Emitir ${nomeSo}`} />}
+            <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-label={`Anexar ${nomeSo} de ${so.e.entidade}`}
+              onClick={() => aoAnexar(so.l.chave, so.e.entidade_id)}><IconeKit nome="clipe" className="k-icone--16" />Anexar</button>
+          </span>
+        )}
       </div>
     );
   }
@@ -355,7 +364,7 @@ function AbaCertidoes({ painel, empresas, empresa, n, situacao, recentes, grava,
         <table className="k-tabela k-tabela--blocos doc-tabela-cert">
           <thead className="k-tabela__cabeca">
             <tr>
-              <th scope="col">Certidão</th><th scope="col">Emissão</th><th scope="col">Válida até</th><th scope="col">Situação</th>
+              <th scope="col">Certidão</th><th scope="col">Validade</th><th scope="col">Vencimento</th><th scope="col">Situação</th>
               <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ações</span></th>
             </tr>
           </thead>
@@ -413,56 +422,57 @@ function FaixaNumeros({ n, ef, empresa, painel, admin, ir, aoSituacao }: {
   );
 }
 
+/** A linha da certidao (#983): Validade (com a emissao embaixo), Vencimento na cor fixa, Situacao (o efeito) e as
+ *  acoes. Amarela ou vermelha: Emitir e Anexar a' vista; o resto vai para o "…" (Ver PDF sempre). */
 function LinhaCert({ e, l, hoje, nova, grava, aoAnexar }: {
   e: EmpresaDoc; l: LinhaCertidao; hoje: string; nova: boolean; grava: boolean; aoAnexar: () => void;
 }) {
   const copiarAoEmitir = useCopiarAoEmitir();
   const s = situacaoLinha(l);
+  const v = vencimentoDaLinha(l, hoje);
   const nome = NOME_CURTO[l.chave] ?? l.tipo;
   const emissor = EMISSOR[l.chave];
   const nomeCompleto = emissor ? `${nome} (${emissor})` : nome;
   const aRenovar = s.cat === "renovar", em30 = s.cat === "30dias";
+  const vista = v.tom !== null;
   const link = l.link_emissao;
   const semOnline = !link && (aRenovar || em30) && grava;
   const pdf = l.certidao ? `/api/certidoes/${l.certidao.id}/arquivo` : null;
   const podeEmitir = grava && !!link && s.cat !== null;
+  const podeAnexar = grava && s.cat !== null;
+  const natureza = naturezaDe(l.certidao);
   const itens: ItemMenu[] = [];
-  if (podeEmitir) itens.push({ rotulo: "Emitir no site do emissor", icone: "externo", aoEscolher: () => { window.open(link!, "_blank", "noopener"); void copiarAoEmitir(e.entidade, e.cnpj); } });
+  if (podeEmitir && !vista) itens.push({ rotulo: "Emitir no site do emissor", icone: "externo", aoEscolher: () => { window.open(link!, "_blank", "noopener"); void copiarAoEmitir(e.entidade, e.cnpj); } });
+  if (podeAnexar && !vista) itens.push({ rotulo: "Anexar", icone: "clipe", aoEscolher: aoAnexar });
   if (pdf) itens.push({ rotulo: "Ver PDF", icone: "arquivo", aoEscolher: () => { window.open(pdf, "_blank", "noopener"); } });
-  const temAcao = podeEmitir || semOnline || (grava && (aRenovar || em30)) || !!pdf;
+  const traco = <span className="k-vazio-valor">—</span>;
   return (
-    <tr className={`k-tabela__linha${s.cat === null && s.texto === "Não exigida" ? " k-tabela__linha--concluida" : ""}${nova ? " doc-linha--gravada" : ""}`}>
+    <tr className={`k-tabela__linha${s.cat === null && s.texto === "Não exigida" ? " k-tabela__linha--concluida" : ""}${v.tom ? ` k-tabela__linha--${v.tom}` : ""}${nova ? " doc-linha--gravada" : ""}`}>
       <th scope="row" className="k-tabela__principal">
         <span className="k-tabela__titulo">{nome}{emissor && <> <span className="doc-emissor">({emissor})</span></>}</span>
         {l.certidao?.leitura === "manual" && <span className="k-tabela__sub" title="A leitura do PDF foi corrigida ou não leu todos os dados">dados informados manualmente</span>}
       </th>
-      <td data-rotulo="Emissão" className="k-num">{l.certidao ? ddmmaaaa(l.certidao.emissao) : <span className="k-vazio-valor">—</span>}</td>
-      <td data-rotulo="Válida até"><span className="k-num">{l.certidao ? ddmmaaaa(l.certidao.validade) : <span className="k-vazio-valor">—</span>}</span></td>
-      <td data-rotulo="Situação">
-        {nova && <SeloDoc tom="bom" className="doc-selo-antes">Salva agora</SeloDoc>}
-        <SeloDoc tom={s.tom} icone={s.icone}>{s.texto}</SeloDoc>
-        {aRenovar && l.proximo_protocolo && <span className="k-tabela__sub">protocolo previsto {l.proximo_protocolo === hoje ? "hoje" : ddmm(l.proximo_protocolo)}</span>}
-        {nova && !aRenovar && <span className="k-tabela__sub doc-texto-bom">fora da cobrança de amanhã</span>}
-        {l.certidao?.natureza === "positiva_efeito_negativa" && <span className="k-tabela__sub">positiva com efeito de negativa</span>}
-        {semOnline && <span className="k-tabela__sub k-texto--forte"><span className="doc-so-estreito">sem emissão online: </span>solicitar ao emissor</span>}
+      <td data-rotulo="Validade">
+        {l.certidao ? <><span className="k-num">{ddmmaaaa(l.certidao.validade)}</span>
+          <span className="k-tabela__sub k-num">emitida {ddmmaaaa(l.certidao.emissao).slice(0, 5)}</span></> : traco}
       </td>
+      <td data-rotulo="Vencimento">
+        {nova && <SeloDoc tom="bom" className="doc-selo-antes">Salva agora</SeloDoc>}
+        <span className={`doc-vencimento${v.tom ? ` doc-vencimento--${v.tom}` : ""}`}>{v.texto}</span>
+        {nova && !aRenovar && <span className="k-tabela__sub doc-texto-bom">fora da cobrança de amanhã</span>}
+        {semOnline && <span className="k-tabela__sub k-texto--forte">sem emissão online: solicitar ao emissor</span>}
+      </td>
+      <td data-rotulo="Situação">{natureza ?? traco}</td>
       <td className="k-tabela__acao">
-        {temAcao && (
-          <span className="k-tabela__acoes doc-acoes">
-            {semOnline && <SeloDoc tom="neutro" icone="ban" className="doc-so-largo doc-acao-1">Sem emissão online</SeloDoc>}
-            {podeEmitir && <BotaoEmitir link={link!} empresa={e.entidade} cnpj={e.cnpj} certidao={nomeCompleto} cheio={aRenovar} className="doc-so-largo doc-acao-1" />}
-            {grava && (aRenovar || em30) && (
-              <button type="button" className="k-botao k-botao--contorno k-botao--pequeno doc-acao-2" aria-label={`Anexar ${nomeCompleto} de ${e.entidade}`} onClick={aoAnexar}>
-                <IconeKit nome="clipe" className="k-icone--16" />Anexar
-              </button>
-            )}
-            {pdf && (
-              <a className="k-botao k-botao--texto k-botao--pequeno doc-so-largo doc-acao-3" href={pdf} target="_blank" rel="noopener noreferrer"
-                aria-label={`Ver o PDF de ${nomeCompleto} de ${e.entidade}`}><IconeKit nome="arquivo" className="k-icone--16" />Ver PDF</a>
-            )}
-            {itens.length > 0 && <span className="doc-so-estreito doc-acao-4"><MaisAcoes soIcone rotulo={`Mais ações de ${nomeCompleto}`} itens={itens} /></span>}
-          </span>
-        )}
+        <span className="k-tabela__acoes doc-acoes">
+          {vista && podeEmitir && <BotaoEmitir link={link!} empresa={e.entidade} cnpj={e.cnpj} certidao={nomeCompleto} cheio />}
+          {vista && podeAnexar && (
+            <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-label={`Anexar ${nomeCompleto} de ${e.entidade}`} onClick={aoAnexar}>
+              <IconeKit nome="clipe" className="k-icone--16" />Anexar
+            </button>
+          )}
+          {itens.length > 0 && <MaisAcoes soIcone rotulo={`Mais ações de ${nomeCompleto}`} itens={itens} />}
+        </span>
       </td>
     </tr>
   );
