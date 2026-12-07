@@ -8,7 +8,11 @@ enviou e o RM; nunca vasculha caixa de entrada, pasta ou SharePoint à procura d
 
 ## Consequências
 
-- A leitura de e-mail é só a da conversa gravada no envio, com a conta de quem enviou e com essa pessoa logada.
+- A leitura de e-mail é só a da conversa gravada no envio, com a conta de quem enviou. Emenda de 07/12/2026
+  (#957, P26, decisão do dono de 05/12): o servidor lê sozinho, a cada 10 minutos, as conversas de quem tem a conta
+  conectada, sem a pessoa logada, e a resposta avisa todos que operam medições. Continua sem conta de serviço, sem
+  listar a caixa de entrada e sem ler conversa que o sistema não enviou. Entram também as conversas da nota e do
+  espelho (P11). A conta que a Microsoft recusa fica fora da leitura até a pessoa reconectar.
 - O RM é a única fonte automática, e só confirma o que a pessoa já fez.
 - Da resposta do órgão na conversa enviada, só a planilha .xlsx anexada é baixada (decisão do dono em 06/12/2026,
   #954): é a planilha revisada da medição que o órgão devolve. Quando o leitor da planilha acha nela o total da

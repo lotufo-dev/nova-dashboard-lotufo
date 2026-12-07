@@ -245,6 +245,10 @@ def create_app() -> FastAPI:
             # Cobranca de certidoes por e-mail (plano 2026-10-09): um e-mail por dia util, so' o "Renovar agora" (#665).
             from app import cobranca_certidoes
             cobranca_certidoes.agendar()
+            # #957 (P26): o servidor le sozinho, a cada 10 minutos, as conversas que o sistema enviou, com a conta de
+            # quem enviou. Fora da copia: a copia de teste nao le a caixa de ninguem.
+            from app import respostas_orgao
+            respostas_orgao.agendar()
             # Issue #424: alertas de seguranca por e-mail ao dono, na hora, e o resumo diario das 07:00
             from app import alertas_seguranca
             alertas_seguranca.agendar()

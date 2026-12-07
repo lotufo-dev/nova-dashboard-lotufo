@@ -11,7 +11,8 @@ Quem ve o que (o recorte e' daqui, a rota so' exige `editar_cadastros`; a direto
 - nivel 2, o envio que nao saiu (`falhas_envio`, docs/adr/0029): o protocolo recusado pela conta Microsoft (quem
   envia) e a cobranca de certidoes nao enviada (so' a administracao); e a conta Microsoft da propria pessoa,
   desconectada ou recusada pela Microsoft ("precisa reconectar"), so' para quem envia e-mail;
-- nivel 3, resposta do orgao nao vista: a de quem enviou (a mesma lista do aviso flutuante).
+- nivel 3, resposta do orgao (ou do faturamento, na conversa do espelho) que a pessoa nao viu: de qualquer envio,
+  para todos que operam medicoes (#957; a mesma lista do aviso flutuante).
 
 `quando` e' o momento do fato: a ultima copia, sincronizacao ou leitura boa (o "desde" do titulo), o erro, a reserva,
 a resposta. A conta desconectada nao tem registro de quando o token sumiu: vale a hora do pedido; a recusada vale a

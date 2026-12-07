@@ -846,22 +846,40 @@ def test_resposta_fica_nao_vista_para_quem_enviou_ate_ela_marcar(api, tmp_path):
     assert len(cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()) == 2      # a pagina da medicao continua mostrando
 
 
-def test_outra_pessoa_nao_ve_o_aviso_nem_marca_o_de_quem_enviou(api, tmp_path):
+def test_resposta_avisa_todos_que_operam_e_o_visto_e_de_cada_um(api, tmp_path):
+    """#957 (P26): a resposta aparece para todos que operam medicoes, nao so' para quem enviou; cada um marca a sua."""
+    from app import auth
+    cl, cid, _ = api
+    c = db.get_conn()
+    auth.criar_usuario(c, "Engenheira da obra", "engenheira@lotufo.com", "senha-forte-123", "engenharia")
+    c.execute("UPDATE usuarios SET criado_em='2026-01-01 00:00:00'")
+    c.commit(); c.close()
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa)
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
+    ate = _linha("SELECT MAX(id) AS n FROM medicao_respostas_orgao")["n"]
+    _entrar(cl, "engenheira@lotufo.com")
+    assert [x["medicao_id"] for x in cl.get("/api/correio/respostas/nao-vistas").json()] == [mid]
+    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": ate}).json() == {"marcadas": 1}
+    assert cl.get("/api/correio/respostas/nao-vistas").json() == []
+    assert len(cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()) == 1      # a resposta continua na medicao
+    _entrar(cl, "admin@lotufo.com")       # quem enviou ainda nao viu: o visto da outra pessoa nao vale para ela
+    assert [x["medicao_id"] for x in cl.get("/api/correio/respostas/nao-vistas").json()] == [mid]
+
+
+def test_pessoa_cadastrada_depois_da_resposta_nao_recebe_o_aviso(api, tmp_path):
     from app import auth
     cl, cid, _ = api
     mid, _, conversa = _enviada(cl, cid)
     _resposta_simulada(tmp_path, conversa)
     assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
-    ate = _linha("SELECT MAX(id) AS n FROM medicao_respostas_orgao")["n"]
     c = db.get_conn()
     auth.criar_usuario(c, "Engenheira da obra", "engenheira@lotufo.com", "senha-forte-123", "engenharia")
-    c.close()
+    c.execute("UPDATE usuarios SET criado_em=datetime('now', '+1 minute') WHERE email='engenheira@lotufo.com'")
+    c.commit(); c.close()
     _entrar(cl, "engenheira@lotufo.com")
     assert cl.get("/api/correio/respostas/nao-vistas").json() == []
-    assert cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": ate}).json() == {"marcadas": 0}
     assert len(cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()) == 1      # ela ve a resposta na pagina da medicao
-    _entrar(cl, "admin@lotufo.com")
-    assert [x["medicao_id"] for x in cl.get("/api/correio/respostas/nao-vistas").json()] == [mid]
 
 
 def test_nao_vistas_da_mais_nova_para_a_mais_antiga_entre_medicoes(api, tmp_path):

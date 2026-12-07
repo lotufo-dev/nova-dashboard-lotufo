@@ -269,7 +269,7 @@ def test_conta_microsoft_desconectada(client, monkeypatch, tmp_path):
 
 # --- nivel 3: resposta do orgao ----------------------------------------------------------------------------
 
-def test_resposta_nao_vista_uma_por_medicao_de_quem_enviou(client, obra):
+def test_resposta_nao_vista_uma_por_medicao_para_quem_opera(client, obra):
     eng = _usuario("Engenheira da obra", "engenharia")
     outra = _usuario("Controladoria", "engenharia")
     _resposta(eng["id"], obra["m15"], "2026-11-30T09:00:00Z", "m1")
@@ -284,7 +284,8 @@ def test_resposta_nao_vista_uma_por_medicao_de_quem_enviou(client, obra):
     assert item["destino"] == {"tipo": "medicao", "contrato_id": obra["cid"], "medicao_id": obra["m15"],
                                "passo": "analise"}
     assert item["quando"] == "2026-11-30T06:00:00-04:00"
-    assert _itens(outra) == []                       # envio de outra pessoa nao avisa
+    # #957 (P26): a resposta avisa todos que operam medicoes, nao so' quem enviou
+    assert [i["medicao_id"] for i in _itens(outra)] == [obra["m16"], obra["m15"]]
 
 
 def test_resposta_marcada_como_vista_sai_do_sino(client, obra):

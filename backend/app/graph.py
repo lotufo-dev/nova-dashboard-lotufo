@@ -6,12 +6,17 @@ de cada pessoa (Minha conta), o token com renovacao e a guarda que nunca segue r
 envio em si mora em `correio.py`.
 """
 import json
+import logging
 import os
+import threading
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com"
@@ -99,11 +104,27 @@ def concluir_device_code(tenant: str, client_id: str, device_code: str, arquivo:
     return "ok"
 
 
+_TRAVAS_TOKEN: dict[str, threading.Lock] = {}
+_TRAVA_DAS_TRAVAS = threading.Lock()
+
+
+def _trava_do_token(arquivo: Path) -> threading.Lock:
+    with _TRAVA_DAS_TRAVAS:
+        return _TRAVAS_TOKEN.setdefault(str(arquivo.resolve()), threading.Lock())
+
+
 def gravar_token(arquivo: Path, refresh_token: str) -> None:
+    """Grava o refresh token por troca atomica. Desde a #957 o servidor le as respostas a cada 10 minutos, junto com a
+    tela e os envios: duas renovacoes ao mesmo tempo nao podem misturar o arquivo. Por isso a trava por arquivo e o
+    temporario de nome unico (o de nome fixo era sobrescrito ou sumia no meio da troca da outra)."""
     arquivo.parent.mkdir(parents=True, exist_ok=True)
-    tmp = arquivo.with_suffix(arquivo.suffix + ".tmp")
-    tmp.write_text(refresh_token.strip() + "\n", encoding="utf-8")
-    os.replace(tmp, arquivo)
+    with _trava_do_token(arquivo):
+        tmp = arquivo.with_name(f"{arquivo.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(refresh_token.strip() + "\n", encoding="utf-8")
+            os.replace(tmp, arquivo)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 class Token:
@@ -138,5 +159,10 @@ class Token:
         self._acesso = r["access_token"]
         self._vence_em = time.time() + int(r.get("expires_in", 3600))
         if r.get("refresh_token"):
-            gravar_token(self.arquivo, r["refresh_token"])
+            try:
+                gravar_token(self.arquivo, r["refresh_token"])
+            except OSError as e:
+                # o acesso de agora ja' vale e o refresh antigo continua valido: a gravacao fica para a proxima
+                # renovacao (no Windows, o arquivo aberto por outra leitura ou pelo antivirus recusa a troca)
+                log.warning("refresh token Microsoft nao regravado (%s): %s", self.arquivo.name, e)
         return self._acesso

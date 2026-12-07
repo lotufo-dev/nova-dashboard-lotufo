@@ -27,6 +27,45 @@ def test_token_e_um_arquivo_por_usuario(conn, tmp_path):
     assert correio.conectado(1) is True and correio.conectado(2) is False
 
 
+
+def test_renovacoes_ao_mesmo_tempo_nao_misturam_o_token(tmp_path):
+    """Segunda revisao da #957: o servidor le a cada 10 minutos junto com a tela e os envios. Muitas gravacoes ao mesmo
+    tempo deixam um token inteiro (um dos gravados) e nenhum temporario para tras."""
+    import threading
+    arquivo = tmp_path / "tokens" / "usuario-1.txt"
+    tokens = [f"refresh-{i}-" + "x" * 2000 for i in range(16)]
+    erros = []
+
+    def grava(t):
+        try:
+            graph.gravar_token(arquivo, t)
+        except Exception as e:      # noqa: BLE001 - o teste conta qualquer falha
+            erros.append(e)
+    fios = [threading.Thread(target=grava, args=(t,)) for t in tokens]
+    for f in fios:
+        f.start()
+    for f in fios:
+        f.join()
+    assert erros == []
+    assert arquivo.read_text(encoding="utf-8").strip() in tokens
+    assert [x.name for x in arquivo.parent.iterdir()] == ["usuario-1.txt"]
+
+
+def test_token_renovado_que_nao_se_regrava_nao_derruba_a_leitura(tmp_path, monkeypatch):
+    """No Windows a troca do arquivo aberto por outra leitura falha: o acesso de agora vale, e o refresh antigo fica."""
+    arquivo = tmp_path / "usuario-1.txt"
+    graph.gravar_token(arquivo, "refresh-antigo")
+    monkeypatch.setattr(graph, "_post_form", lambda url, campos, timeout=60: {
+        "access_token": "acesso", "expires_in": 3600, "refresh_token": "refresh-novo"})
+
+    def recusa(*a, **k):
+        raise PermissionError("arquivo em uso")
+    monkeypatch.setattr(graph.os, "replace", recusa)
+    assert graph.Token("t", "c", arquivo, "escopo").acesso() == "acesso"
+    assert arquivo.read_text(encoding="utf-8").strip() == "refresh-antigo"
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["usuario-1.txt"]
+
+
 def test_escopos_de_envio_nao_pedem_leitura_de_caixa_alheia():
     assert "Mail.Send" in correio.ESCOPOS and "Mail.ReadWrite" in correio.ESCOPOS
     assert "Mail.Read.Shared" not in correio.ESCOPOS and "Sites.Read.All" not in correio.ESCOPOS

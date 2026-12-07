@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import { api } from "./api";
 
-// Issue #644: a resposta do orgao chega pela conversa do e-mail que a dashboard enviou. O servidor le so' as conversas
-// dos envios de quem esta' logado, com a conta Microsoft dela; a tela dispara a leitura ao entrar e a cada 5 minutos.
+// Issue #644: a resposta do orgao chega pela conversa do e-mail que a dashboard enviou. Desde a #957 o servidor le
+// sozinho, a cada 10 minutos, as conversas de todos (cada uma com a conta de quem enviou); a tela ainda dispara a
+// leitura das conversas da propria pessoa ao entrar e a cada 5 minutos, e cada leitura rele o aviso das nao vistas,
+// que mostra a resposta de qualquer envio.
 
 export type RespostaOrgao = {
   id: number; medicao_id: number; remetente: string; remetente_nome: string | null; recebida_em: string;
