@@ -174,7 +174,8 @@ def conferir_carta(opcoes: dict) -> dict:
     from app import leitura_pdf
     try:        # o assinado vem de fora: o que nao se le e' resultado da conferencia, nao falha dela
         assinado = leitura_pdf.textos_por_pagina(opcoes["assinado"], TETO_PAGINAS_CARTA)
-        a = _paginas_pdfium(opcoes["assinado"], opcoes["ancora"]) if opcoes.get("montado") is not None else []
+        a = _paginas_pdfium(opcoes["assinado"], opcoes["ancora"]) \
+            if opcoes.get("montado") is not None and opcoes.get("ancora") else []
     except MemoryError:             # do servidor, nao do arquivo: "nao terminou", e a pessoa tenta de novo
         raise
     except Exception:
@@ -187,6 +188,8 @@ def conferir_carta(opcoes: dict) -> dict:
                 "paginas_assinado": len(assinado)}
     montado = leitura_pdf.textos_por_pagina(opcoes["montado"], TETO_PAGINAS_CARTA)
     r = conferir(montado, assinado)
+    if not opcoes.get("ancora"):      # issue #956: o pacote do envio da nota montado antes da ancora, como antes
+        return r
     m = _paginas_pdfium(opcoes["montado"], opcoes["ancora"])
     comum = min(len(m), len(a))
     ganho = [a[i][1] - m[i][1] for i in range(comum)]

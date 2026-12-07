@@ -229,6 +229,22 @@ def assinado(pid: ID, arquivo: UploadFile = File(...), usuario: dict = Depends(e
     return _detalhe(conn, pid)
 
 
+@router.post("/api/protocolos/{pid}/conferir")
+def conferir(pid: ID, usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
+    """"Tentar novamente" (issue #956, P20): so' quando a conferencia do assinado nao terminou. A que terminou nao roda
+    de novo: para conferir outro arquivo, troca-se o assinado (409)."""
+    _existe(conn, pid)
+    try:
+        protocolo.conferir_de_novo(conn, usuario["id"], pid)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+    return _detalhe(conn, pid)
+
+
 @router.post("/api/protocolos/envio/previa")
 def previa(dados: PreviaIn, usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, ApiErro } from "./api";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
+import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
 import { BotaoEmitir } from "./emitirCertidao";
 import { contagem, gruposDeAnexos, nomeDaNota, type AcaoAnexo, type AnexoPrevia, type CertidaoOferecida, type Extra,
          type GrupoAnexos, type LinhaAnexo, type LinkPrevia } from "./envioAnexos";
@@ -13,7 +14,7 @@ import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
 import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, Nota, Pares, Rodape,
-         Soltar } from "./medicaoKit";
+         Soltar, type Par } from "./medicaoKit";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
@@ -37,8 +38,11 @@ type Det = {
   /** issue #278/#562: reajuste sem apostilamento ou nota divergente; o campo da justificativa diz o motivo */
   exige_justificativa?: boolean;
   extras: Extra[];
-  /** o envio com carta (MTPAR, SES, prefeituras): o oficio e as paginas montadas */
-  carta?: { oficio: string | null; paginas: string[] } | null;
+  /** o envio com carta (MTPAR, SES, prefeituras): o oficio e as paginas montadas. Issue #956 (parte B): `cartas`, uma
+   *  por NF na MTPAR com mais de uma nota (numeros em sequencia, `oficio` os junta); `conferencia`, a do assinado, que
+   *  o servidor roda em segundo plano (null antes de anexar) */
+  carta?: { oficio: string | null; paginas: string[]; cartas?: { numero_oficio: string; na_carta: string; nf: string | null }[];
+    conferencia?: Conferencia | null } | null;
   /** issue #278: o termo de apostilamento mudou depois da montagem; `remontar_liberado` = e' o unico motivo do bloqueio */
   remontar?: boolean; remontar_liberado?: boolean;
   /** issue #956: as pendencias da certidao que vai vencida (a janela as mostra em alerta), a escolha das certidoes que
@@ -52,19 +56,23 @@ type Det = {
 type Pendencia = { codigo: string; mensagem: string };
 
 // A janela de confirmacao separa as pendencias pelo codigo do servidor (protocolo.pendencias): a vencida em alerta, os
-// avisos da carta assinada, o que so' pede atencao e, no resto, o que falta.
+// avisos da carta assinada (o que a conferencia apontou, a que ainda roda e a que nao terminou: nada disso trava), o que
+// so' pede atencao e, no resto, o que falta.
 const ATENCAO = ["oficio_repetido", "limite", "tamanho", "ja_protocolada", "nota_divergente"];
+const DA_CARTA = ["conferencia", "carta_conferindo", "carta_sem_conferencia"];
+const RELER_MS = 3000;
+// releituras seguidas que falham antes de parar (~6 min, o prazo da conferencia no servidor)
+const FALHAS_MAX = 120;
 function gruposDaConfirmacao(itens: Pendencia[]): { titulo: string; tom: "alerta" | "ruim"; itens: string[] }[] {
   const de = (f: (p: Pendencia) => boolean) => itens.filter(f).map(p => p.mensagem);
   return [
     { titulo: "Falta", tom: "alerta" as const,
-      itens: de(p => p.codigo !== "certidao_vencida" && p.codigo !== "conferencia" && !ATENCAO.includes(p.codigo)) },
+      itens: de(p => p.codigo !== "certidao_vencida" && !DA_CARTA.includes(p.codigo) && !ATENCAO.includes(p.codigo)) },
     { titulo: "Vai vencida", tom: "ruim" as const, itens: de(p => p.codigo === "certidao_vencida") },
-    { titulo: "Carta assinada", tom: "alerta" as const, itens: de(p => p.codigo === "conferencia") },
+    { titulo: "Carta assinada", tom: "alerta" as const, itens: de(p => DA_CARTA.includes(p.codigo)) },
     { titulo: "Atenção", tom: "alerta" as const, itens: de(p => ATENCAO.includes(p.codigo)) },
   ].filter(g => g.itens.length > 0);
 }
-type Conferencia = { ok: boolean; avisos: { codigo: string; mensagem: string }[] } | null;
 
 // a mesma conferencia do EnviarNota (issue #100): os anexos sem depender da ordem
 function assinaturaAnexos(anexos: { nome: string; tamanho: number }[]): string {
@@ -255,7 +263,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [fora, setFora] = useState(false);
   const [oficio, setOficio] = useState("");
   const [tentouOficio, setTentouOficio] = useState(false);
-  const [conferencia, setConferencia] = useState<Conferencia>(null);
   const [versaoCert, setVersaoCert] = useState(0);
   const [alvoCert, setAlvoCert] = useState<{ entidadeId: number; chave: string | null } | null>(null);
   const remetente = useRemetente(podeEditar);
@@ -280,17 +287,35 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       .catch(x => { setErroAcao(mensagem(x)); setFalhouAbrir(true); }).finally(() => setOcupado(false));
   }, [abre, comOficio, tentativa, envio.chave, envio.contrato_id, envio.medicao_ids, recarregarEnvios]);
 
-  const carregar = useCallback(async () => {
-    if (pid === null) { setDet(null); return; }
+  // devolve se leu (a releitura da conferencia segue tentando quando a leitura falha)
+  const carregar = useCallback(async (): Promise<boolean> => {
+    if (pid === null) { setDet(null); return true; }
     try {
       const novo = await api<Det>(`/api/notas/envio/${pid}`);
       const assinatura = assinaturaAnexos(novo.previa.anexos);
       if (anexosLidos.current !== null && anexosLidos.current !== assinatura) setAviso("Os anexos foram alterados e o e-mail foi montado novamente: confira antes de enviar.");
       anexosLidos.current = assinatura;
       setDet(novo); setErroDet("");
-    } catch (x) { setErroDet(mensagem(x)); }
+      return true;
+    } catch (x) { setErroDet(mensagem(x)); return false; }
   }, [pid]);
   useEffect(() => { void carregar(); }, [carregar, versaoDocs]);
+  // issue #956 (parte B): a conferencia do assinado roda no servidor; enquanto roda, a tela le de novo a cada RELER_MS.
+  // A leitura que falha (servidor reiniciando) mostra a falha e segue tentando, ate' FALHAS_MAX seguidas
+  const conferindo = det?.carta?.conferencia?.situacao === "conferindo";
+  const [releitura, setReleitura] = useState(0);
+  const falhas = useRef(0);
+  useEffect(() => {
+    if (!conferindo || falhas.current >= FALHAS_MAX) return;
+    let vivo = true;
+    const espera = setTimeout(() => {
+      void carregar().then(leu => {
+        falhas.current = leu ? 0 : falhas.current + 1;
+        if (vivo) setReleitura(k => k + 1);
+      });
+    }, RELER_MS);
+    return () => { vivo = false; clearTimeout(espera); };
+  }, [conferindo, det, releitura, carregar]);
 
   async function agir(f: () => Promise<void>) {
     setOcupado(true); setErroAcao(""); setReserva(null);
@@ -426,11 +451,17 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     const fd = new FormData();
     fd.append("arquivo", f);
     void agir(async () => {
-      const r = await apiForm<{ conferencia: Conferencia }>(`/api/protocolos/${pid}/assinado`, fd);
-      setConferencia(r?.conferencia ?? null);
+      await apiForm(`/api/protocolos/${pid}/assinado`, fd);
       await carregar();
     });
   }
+
+  // a conferencia que nao terminou (o servidor reiniciou, o PDF demorou): "Tentar novamente" roda outra
+  const conferirDeNovo = () => agir(async () => {
+    if (pid === null) return;
+    await api(`/api/protocolos/${pid}/conferir`, { method: "POST", body: "{}" });
+    await carregar();
+  });
 
   const montar = () => agir(async () => {
     if (pid === null) return;
@@ -516,7 +547,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         })}
         {podeEditar && pid !== null && (
           <div className="k-cartao__pe">
-            <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={carregar} />
+            <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={async () => { await carregar(); }} />
           </div>
         )}
       </div>
@@ -594,11 +625,20 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     </div>
   );
 
-  // a carta (MTPAR, SES, prefeituras): o oficio, montar, baixar para assinar e devolver assinada
+  // a carta (MTPAR, SES, prefeituras): o oficio, montar, baixar para assinar e devolver assinada. Issue #956 (parte B):
+  // o selo da conferencia do assinado e "Tentar novamente" so' na que nao terminou; na MTPAR com mais de uma nota, os
+  // numeros das cartas (uma por NF) vao juntos
+  const conf = det?.carta?.conferencia ?? null;
+  const naoConferida = assinado && (!conf || conf.situacao === "nao_terminou");
+  const cartasNf = det?.carta?.cartas ?? [];
+  const arquivoCarta = `Ofício ${(cartasNf.length > 1 ? cartasNf.map(c => c.numero_oficio).join(" e ") : det?.carta?.oficio ?? "").replace(/\//g, "-")}.pdf`;
   const carta = comCarta && det && pid !== null && (
     <div className="k-pilha k-pilha--3">
-      <Pares itens={[["Ofício", det.carta?.oficio ?? "—"],
-        ["Carta", montado ? <a key="carta" className="k-link" href={`/api/protocolos/${pid}/pacote`}>{`Ofício ${(det.carta?.oficio ?? "").replace(/\//g, "-")}.pdf`}</a> : "a montar"]]} />
+      <Pares itens={[[cartasNf.length > 1 ? "Ofícios" : "Ofício", det.carta?.oficio ?? "—"],
+        ["Carta", montado ? <a key="carta" className="k-link" href={`/api/protocolos/${pid}/pacote`}>{arquivoCarta}</a> : "a montar"],
+        ...(assinado ? [["Assinada", <span key="conf" className="k-botao-lista">{seloDaConferencia(conf, true)}
+          {podeEditar && naoConferida && <Botao pequeno disabled={ocupado} aria-label="Tentar novamente a conferência da carta assinada"
+            onClick={() => void conferirDeNovo()}>Tentar novamente</Botao>}</span>] as Par] : [])]} />
       {podeEditar && (
         <div className="k-botao-lista">
           {(det.situacao_protocolo === "rascunho" || det.remontar) && (
@@ -612,8 +652,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         <Soltar texto={assinado ? "Arraste a carta assinada para trocar" : "Arraste a carta assinada"} linha aceitar=".pdf,application/pdf"
           aoEscolher={anexarAssinado} desligado={ocupado} />
       )}
-      {conferencia && !conferencia.ok && (
-        <Aviso tom="alerta" titulo="Confira a carta assinada">{conferencia.avisos.map(a => a.mensagem).join(" ")}</Aviso>
+      {conf?.situacao === "terminou" && !conf.ok && (
+        <Aviso tom="alerta" titulo="Confira a carta assinada">{conf.avisos.map(a => a.mensagem).join(" ")}</Aviso>
       )}
     </div>
   );

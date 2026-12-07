@@ -18,6 +18,7 @@ import type { Situacao } from "./situacao";
 import Pendencias from "./Pendencias";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import Falha from "./Falha";
+import type { Conferencia } from "./CartasDaMedicao";
 import ErroCampo from "./ErroCampo";
 
 // Protocolo de medicao feito pelo sistema (bloco 5; spec §3 passos 4 a 7). A tela desenha o que o
@@ -30,8 +31,6 @@ type Medicao = { id: number; numero: number; tipo: string; titulo: string; estad
   competencia: string; valor_protocolado_centavos: number | null };
 type Peca = { id: number; tipo: string; nome: string; tamanho: number; ext: string };
 type Pendencia = { codigo: string; mensagem: string; protocolo_id?: number | null };
-type Conferencia = { ok: boolean; avisos: { codigo: string; mensagem: string }[]; envelope: string | null;
-  paginas_montado: number; paginas_assinado: number; certificado: number };
 export type ProtocoloDet = {
   id: number; etapa: string; etapa_rotulo: string; tem_carta: boolean; natureza: string;
   numero_oficio: string | null; situacao: string; corpo_carta: string | null; corpo_padrao?: string | null;
@@ -169,8 +168,9 @@ function Cartao({ p, pecasCfg, podeEditar, aoMudar, marcado, aoMarcar }: {
           </div>
         )}
         {/* so' a divergencia do assinado aparece; conferido, o selo "assinado" do cabecalho basta */}
-        {p.conferencia && !p.conferencia.ok && (
-          <ul className="lista-simples">{p.conferencia.avisos.map(a => <li key={a.codigo} className="notas__diverge">{a.mensagem}</li>)}</ul>
+        {/* issue #956 (parte B): a conferencia roda em segundo plano; so' a que terminou tem avisos */}
+        {p.conferencia?.situacao === "terminou" && !p.conferencia.ok && (
+          <ul className="lista-simples">{(p.conferencia.avisos ?? []).map(a => <li key={a.codigo} className="notas__diverge">{a.mensagem}</li>)}</ul>
         )}
 
         {p.pendencias.length > 0 && p.situacao !== "enviado" && (

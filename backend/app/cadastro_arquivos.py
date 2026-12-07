@@ -696,6 +696,16 @@ def _garantia(bruto: dict, raiz: Path, c: dict, falha) -> None:
     c["garantia_caminho"] = _arquivo_do_cadastro(raiz, gar.get("arquivo"), "garantia.arquivo", falha)
 
 
+def _junta_naturezas(o: dict) -> bool:
+    """O orgao manda a medicao e o reajuste no mesmo e-mail do envio da nota (a regra de `protocolo.junta_naturezas`)."""
+    from app import protocolo                       # protocolo le o banco; aqui so' a regra, sem ciclo na carga
+    try:
+        e = protocolo._etapa(o["familia"], "nota" if o["familia"] == "sinfra" else "unico")
+    except (KeyError, ValueError):                  # familia invalida: o erro ja' sai na validacao do orgao
+        return False
+    return protocolo.junta_naturezas(o["regras"], {"chave": o["chave"]}, e)
+
+
 def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
               erros: list[str], avisos: list[str]) -> dict | None:
     onde = f"contratos/{arquivo.name}"
@@ -1254,13 +1264,22 @@ def preparar(raiz: Path) -> dict:
 
     chaves_orgao = {o["chave"] for o in orgaos}
     chaves_ent = {e["chave"] for e in ents}
-    por_chave_orgao = {o["chave"]: {"familia": o["familia"], "pecas": o["regras"].get("pecas") or []} for o in orgaos}
+    por_chave_orgao = {o["chave"]: {"familia": o["familia"], "pecas": o["regras"].get("pecas") or [],
+                                    "junta": _junta_naturezas(o)} for o in orgaos}
     contratos = []
     for arquivo in sorted((raiz / "contratos").glob("*.yaml")):
         c = _contrato(_ler(arquivo), arquivo, raiz, chaves_orgao, chaves_ent, erros, avisos)
         if c is not None:
             contratos.append(c)
             o = por_chave_orgao.get(c["orgao"])
+            # issue #956: medicao e reajuste em e-mails separados so' existem onde a carta e' a da nota (MT-PAR, SES,
+            # prefeituras) e o envio da nota manda um e-mail por medicao. O envio da planilha/carta junta as cartas num
+            # e-mail so', e a prefeitura que junta medicao e reajuste (Pref. VG, `junta_naturezas`) tambem
+            if ((c.get("carta_medicao") or {}).get("reajuste") == "email_separado" and o is not None
+                    and (o["familia"] not in cartas_medicao.FAMILIAS_EMAIL_SEPARADO or o["junta"])):
+                erros.append(f"contratos/{arquivo.name}: carta_medicao.reajuste: email_separado só vale onde a carta é "
+                             "a da nota e a medição e o reajuste vão em e-mails separados (MT-PAR, SES e prefeituras "
+                             "que não juntam); neste órgão vão num e-mail só: use carta_separada")
             if c["pecas_no_oficio"] and o is not None:
                 _pecas_no_oficio_do_contrato(c["pecas_no_oficio"], c["orgao"], o,
                                              f"contratos/{arquivo.name}: pecas_no_oficio", erros)

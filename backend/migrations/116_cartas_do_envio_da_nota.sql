@@ -1,0 +1,11 @@
+-- 116: as cartas do pacote do envio da nota (issue #956, parte B; P20 e P39 da issue #950). So' acrescenta.
+--
+-- A carta das notas (o oficio do envio da nota: MTPAR, SES e prefeituras) passa pelo caminho da carta da medicao: a
+-- ancora da diretoria na linha da assinatura, o assinado de volta do DocuSign e a conferencia em segundo plano, gravada
+-- em `protocolos.conferencia` (o mesmo JSON de `medicao_cartas.conferencia`, migracao 111).
+-- Na MTPAR a carta e' uma por NF (P39): com duas notas, o pacote leva carta 1 + NF 1, carta 2 + NF 2 e as certidoes no
+-- fim, e cada carta tem o seu numero, em sequencia a partir do digitado (`numero_oficio`).
+-- `montado_oficios`: as cartas que o pacote montado levou, na ordem (JSON, uma entrada por carta, com o numero
+-- canonico e o numero da NF que ela leva, ou nulo na carta unica). Serve ao aviso de numero ja' usado, ao assunto do
+-- e-mail e a' conferencia do assinado, que so' confere a ancora no pacote que a tem. NULL: montado antes desta migracao.
+ALTER TABLE protocolos ADD COLUMN montado_oficios TEXT;

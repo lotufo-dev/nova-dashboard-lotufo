@@ -12,6 +12,7 @@ from fpdf import FPDF
 
 from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db, documentos, envio_reserva, graph,
                  leitura_pdf, protocolo, tempo)
+from app import assinatura as assinatura_pdf
 
 # Gera PDF com a fonte da producao (Arial no Windows): a CI roda este modulo nos dois jobs (marcador pdf).
 pytestmark = pytest.mark.pdf
@@ -254,17 +255,26 @@ def test_pendencias_de_certidao_e_nota(cenario):
 # --- parte 2: assinado, previa, envio --------------------------------------------------------------
 
 ASSINATURAS = {"DocuSigned by:": "4C6B1A2D3E4F4A5B...", "Assinado por:": "E1F2A3B4C5D64E7F..."}
+ANCORA = "#ass-diretoria#"
 
 
 def _assinar(pdf_montado: bytes, guid="7E965481-0A1B-4C2D-8E9F-0123456789AB", assinatura: str | None = None,
-             no_comeco: bool = True) -> bytes:
-    """Assinado de mentira: as mesmas paginas, cada uma com o carimbo do DocuSign como texto a mais. Com `assinatura`
-    (um rotulo de `ASSINATURAS`), a pagina 2 traz tambem o bloco de texto que a assinatura do DocuSign poe ("DocuSigned
-    by:", o nome e o codigo), no comeco do conteudo da pagina (`no_comeco`) ou no fim (issue #519)."""
+             no_comeco: bool = True, sem_assinatura=()) -> bytes:
+    """Assinado de mentira: as mesmas paginas, cada uma com o carimbo do DocuSign como texto a mais e, em cada ancora
+    da diretoria (issue #956), a assinatura como imagem, menos nas paginas de `sem_assinatura` (1, 2...). Com
+    `assinatura` (um rotulo de `ASSINATURAS`), a pagina 2 traz tambem o bloco de texto que a assinatura do DocuSign poe
+    ("DocuSigned by:", o nome e o codigo), no comeco do conteudo da pagina (`no_comeco`) ou no fim (issue #519)."""
+    from PIL import Image
+    png = io.BytesIO()
+    Image.new("RGB", (40, 12), (20, 20, 120)).save(png, format="PNG")
+    ancoras = [a for a, _ in assinatura_pdf._paginas_pdfium(pdf_montado, ANCORA)]
     r, w = pypdf.PdfReader(io.BytesIO(pdf_montado)), pypdf.PdfWriter()
     for i, pagina in enumerate(r.pages):
         f = FPDF(format="A4"); f.add_page(); f.set_font("Helvetica", size=6)
         f.text(5, 5, f"Docusign Envelope ID: {guid}")
+        if i + 1 not in sem_assinatura:
+            for k in range(ancoras[i]):
+                f.image(io.BytesIO(png.getvalue()), x=20 + 15 * k, y=150, w=12, h=4)
         carimbo = pypdf.PdfReader(io.BytesIO(bytes(f.output()))).pages[0]
         if assinatura and i == 1:
             b = FPDF(format="A4"); b.add_page(); b.set_font("Helvetica", size=8)

@@ -8,7 +8,10 @@ cadastro e por a medicao ter ou nao o reajuste de mesmo nº (decisao do dono de 
 O jeito de o reajuste ir (`reajuste` do cadastro):
 - `junto`: uma carta so', com o texto `medicao_reajuste`;
 - `carta_separada`: duas cartas, de numeros seguidos, no mesmo e-mail;
-- `email_separado`: duas cartas, cada uma no seu e-mail (o envio em dois e-mails e' da peca 6, #956);
+- `email_separado`: medicao e reajuste em e-mails separados, no mesmo dia (MT-PAR, decisao do dono de 06/12/2026). So'
+  vale onde a carta e' a da nota (MT-PAR, SES e prefeituras, `FAMILIAS_EMAIL_SEPARADO`): ali nao ha' envio da
+  planilha/carta, e o envio da nota ja' manda um e-mail (e uma carta) por medicao (#956, peca 6). O cadastro recusa o
+  jeito no orgao que recebe a planilha, e `do_envio` nao junta num e-mail o que ele manda separar;
 - `sem_carta`: o reajuste nao tem carta; sai so' a de medicao.
 A medicao sem reajuste leva sempre so' a carta de medicao.
 
@@ -29,6 +32,12 @@ import string
 from app import arquivos, auditoria, carta, conferencia_cartas, db, medicao_planilhas, medicoes, oficios, tempo
 
 MODOS = ("junto", "carta_separada", "email_separado", "sem_carta")
+# Issue #956: onde a carta e' a da nota e o envio da nota ja' separa medicao e reajuste (as familias sem envio da
+# planilha/carta, `planilha_envio.FAMILIAS_SEM_ENVIO`)
+FAMILIAS_EMAIL_SEPARADO = ("mtpar", "ses", "prefeitura")
+EMAIL_SEPARADO = ("O cadastro desta obra manda o reajuste num e-mail separado, mas neste órgão a planilha e as "
+                  "cartas vão num e-mail só: o cadastro da obra precisa pôr a carta do reajuste no mesmo e-mail antes "
+                  "do envio")
 PAPEIS = ("medicao", "reajuste", "medicao_reajuste")
 ROTULO = {"medicao": "Carta da medição", "reajuste": "Carta do reajuste",
           "medicao_reajuste": "Carta da medição e do reajuste"}
@@ -207,12 +216,7 @@ def _sigla(conn, c: dict) -> str | None:
     return conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?", (c["entidade_id"],)).fetchone()["sigla_oficio"]
 
 
-def seguinte(canon: str) -> str:
-    """O numero logo depois de `canon` ("CT-404-LT-2026" -> "CT-405-LT-2026"): a sugestao para a segunda carta do
-    mesmo envio. O contador e' da empresa: e' sugestao, a pessoa confere."""
-    partes = canon.split("-")
-    partes[1] = f"{int(partes[1]) + 1:03d}"
-    return "-".join(partes)
+seguinte = oficios.seguinte       # a sugestao para a segunda carta do mesmo envio
 
 
 def numeros(conn, medicao_id: int, digitado: str, quantas: int, hoje: datetime.date | None = None) -> list[dict]:
@@ -702,8 +706,14 @@ def do_envio(conn, m: dict, v: dict) -> dict:
                             "arquivo": pronta["assinado_arquivo"], "sha256": pronta["assinado_sha256"]}],
                 "pendencias": conferencia_cartas.pendencias(dict(pronta), ROTULO["medicao"]), "recusa": None}
     c = dict(conn.execute("SELECT * FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone())
+    cadastro = do_contrato(c)
+    vao = papeis(cadastro, reajuste_da_medicao(conn, m) is not None)
+    # issue #956: o e-mail da planilha/carta nao junta o que o cadastro manda separar (o cadastro ja' recusa o jeito no
+    # orgao que recebe a planilha; aqui fica a trava do que foi aplicado antes)
+    if cadastro["reajuste"] == "email_separado" and len(vao) > 1:
+        return {"cartas": [], "pendencias": [], "recusa": EMAIL_SEPARADO}
     cartas, pend = [], []
-    for papel in papeis(do_contrato(c), reajuste_da_medicao(conn, m) is not None):
+    for papel in vao:
         a = _montada_da_vez(conn, m, v, papel)
         rotulo = ROTULO[papel]
         if a is None:

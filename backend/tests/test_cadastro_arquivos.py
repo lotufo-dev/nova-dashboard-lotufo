@@ -565,6 +565,29 @@ def test_cadastro_de_exemplo_poe_a_memoria_no_oficio(tmp_path):
 
 # --- bloco 5: cartas, pecas do orgao, CNO e dados do fiscal ---------------------------------------
 
+def test_email_separado_so_onde_a_carta_e_a_da_nota(tmp_path):
+    """Issue #956: o reajuste em e-mail separado so' vale na MT-PAR, SES e prefeituras (o envio da nota ja' manda um
+    e-mail por medicao); no orgao que recebe a planilha/carta, o envio junta as cartas e o cadastro recusa."""
+    carta = {"reajuste": "email_separado", "textos": {
+        "medicao": {"assunto": "Assunto: {numero} medição", "corpo": "Vimos encaminhar a {numero} medição."},
+        "reajuste": {"assunto": "Assunto: reajuste", "corpo": "Vimos encaminhar o reajuste."}}}
+    contrato = {**CONTRATO, "carta_medicao": carta}
+    erros = _erros(_escrever(tmp_path / "a", contratos=[contrato]))
+    assert any("email_separado só vale onde a carta é a da nota" in e for e in erros)
+    mtpar = {**ORGAO, "chave": "mtpar-exemplo", "nome": "MT-PAR Exemplo", "familia": "mtpar"}
+    cad = ca.preparar(_escrever(tmp_path / "b", orgaos=[mtpar], contratos=[{**contrato, "orgao": "mtpar-exemplo"}]))
+    assert cad["contratos"][0]["carta_medicao"]["reajuste"] == "email_separado"
+    # a prefeitura que junta medicao e reajuste no mesmo e-mail (Pref. VG, ou `junta_naturezas` no orgao) recusa
+    vg = {**ORGAO, "chave": "pref-vg", "nome": "Prefeitura VG", "familia": "prefeitura"}
+    erros = _erros(_escrever(tmp_path / "c", orgaos=[vg], contratos=[{**contrato, "orgao": "pref-vg"}]))
+    assert any("email_separado só vale onde a carta é a da nota" in e for e in erros)
+    junta = {**ORGAO, "chave": "pref-x", "nome": "Prefeitura X", "familia": "prefeitura", "junta_naturezas": True}
+    erros = _erros(_escrever(tmp_path / "d", orgaos=[junta], contratos=[{**contrato, "orgao": "pref-x"}]))
+    assert any("email_separado só vale onde a carta é a da nota" in e for e in erros)
+    cuiaba = {**ORGAO, "chave": "pref-cuiaba", "nome": "Prefeitura Cuiabá", "familia": "prefeitura"}
+    ca.preparar(_escrever(tmp_path / "e", orgaos=[cuiaba], contratos=[{**contrato, "orgao": "pref-cuiaba"}]))
+
+
 def test_cartas_ausente_passa_e_familia_ou_timbre_invalidos_sao_erro(tmp_path):
     raiz = _escrever(tmp_path)
     assert "cartas" not in (ca.preparar(raiz)["geral"] or {})

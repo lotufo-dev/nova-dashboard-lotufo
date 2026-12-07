@@ -55,7 +55,8 @@ passos_medicao: [planilha, analise, espelhos, notas, envio_nota, pagamento]
 # pecas_no_oficio: [cronograma]
 # Opcional (issue #953): o texto fixo da carta de medição deste contrato. Sem a chave, a carta vem pronta e assinada.
 # `reajuste` diz como o reajuste vai: junto (uma carta só, texto medicao_reajuste), carta_separada (duas cartas no
-# mesmo e-mail, texto reajuste), email_separado (duas cartas, cada uma no seu e-mail) ou sem_carta. `destinatario`,
+# mesmo e-mail, texto reajuste), email_separado (medição e reajuste em e-mails separados: só no órgão em que a carta
+# é a da nota, MT-PAR, SES e prefeituras, onde o envio da nota já manda um e-mail por medição) ou sem_carta. `destinatario`,
 # `ac`, `referencia`, `vocativo` e `assinatura` são opcionais: sem eles valem o destinatário do órgão, o fiscal vigente,
 # "Ref.: Contrato n.º {instrumento} – {objeto}", o vocativo pelo tratamento do fiscal e a assinatura da família do
 # órgão em cartas.yaml (o consórcio precisa da sua). Campos que o texto pode usar entre
