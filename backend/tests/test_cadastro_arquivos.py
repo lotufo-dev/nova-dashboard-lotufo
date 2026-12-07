@@ -221,11 +221,26 @@ def test_emissor_nfse_sem_prova_ou_de_outro_municipio_nao_muda_a_saida(tmp_path)
         assert e["regra"] == sem["regra"] and e["sha256"] == sem["sha256"]
 
 
+def test_emissor_nfse_casa_o_municipio_sem_acento_nem_maiuscula(tmp_path):
+    # "CUIABA" no cadastro de emissores e "Cuiabá" na regra da obra sao o mesmo municipio: a conta nao se perde calada
+    cad = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path)), EMISSORES.replace("Cuiabá", " CUIABA ")))
+    assert cad["espelho"][0]["regra"]["saidas"][0]["retencoes"]["iss"]["conta_emissor"] == "abnt"
+    assert cad["avisos"] == []
+
+
 def test_emissor_nfse_provado_que_nao_acerta_saida_e_aviso(tmp_path):
-    # "Cuiaba" sem acento nao casa com a saida "Cuiabá": a linha provada nao vale em lugar nenhum, e o cadastro avisa
-    cad = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path)), EMISSORES.replace("Cuiabá", "Cuiaba")))
-    assert any("Cuiaba" in a and "nenhuma saída" in a for a in cad["avisos"])
+    # municipio sem saida de espelho da empresa: a linha provada nao vale em lugar nenhum, e o cadastro avisa
+    cad = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path)), EMISSORES.replace("Cuiabá", "Sinop")))
+    assert any("Sinop" in a and "nenhuma saída" in a for a in cad["avisos"])
     assert "nfse" not in cad["espelho"][0]["regra"]["saidas"][0]
+
+
+def test_emissor_nfse_com_material_que_nao_completa_a_mao_de_obra_e_erro(tmp_path):
+    # mao de obra 40% e material 50%: a deducao do emissor (60%? 50%?) nao tem resposta na regra
+    regra = REGRA_MT402.replace("material: {modo: diferenca}",
+                                "material: {modo: produto, percentual: '50', arredondamento: trunc}")
+    erros = "\n".join(_erros(_com_emissores(_com_espelho(_escrever(tmp_path), regra=regra), EMISSORES)))
+    assert "somando 100%" in erros
 
 
 def test_regra_da_obra_com_conta_do_emissor_e_erro(tmp_path):
@@ -240,7 +255,9 @@ def test_regra_da_obra_com_conta_do_emissor_e_erro(tmp_path):
     (EMISSORES.replace("empresa: lotufo", "empresa: [lotufo]"), "empresa não cadastrada"),
     (EMISSORES.replace("emissor: nacional", "emissor: estadual"), "emissor 'estadual'"),
     (EMISSORES.replace("{iss: abnt}", "{cofins: abnt}"), "tributo desconhecido"),
-    (EMISSORES.replace("{iss: abnt}", "{iss: meio}"), "use abnt, round, trunc"),
+    (EMISSORES.replace("{iss: abnt}", "{iss: abnt, inss: abnt}"), "tributo desconhecido (use iss)"),
+    (EMISSORES.replace("{iss: abnt}", "{iss: round}"), "use abnt"),
+    (EMISSORES + "  - {empresa: lotufo, municipio: cuiaba, emissor: nacional, provada_por: 1}\n", "repetido"),
     (EMISSORES.replace("nacional: {iss: abnt}", "- nacional"), "emissores: esperado um mapa"),
     (EMISSORES.replace("quem_emite:\n  - ", "quem_emite: "), "quem_emite: esperada uma lista"),
     (EMISSORES.replace("provada_por: 3", "provada_por: -1"), "provada_por"),

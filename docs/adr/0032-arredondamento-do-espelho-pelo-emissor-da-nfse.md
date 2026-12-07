@@ -16,19 +16,23 @@ Decidimos assim.
    (a parte do valor fora da base, 60% de material ou 40% de mão de obra quando o ISS incide sobre o material) é o
    valor da nota vezes o percentual, arredondado no centavo; a base de cálculo é o valor menos a dedução; o tributo é
    a base vezes a alíquota, arredondado no centavo (`espelho.base_do_emissor`, `dinheiro.percentual_de`).
-   `conta_emissor` no tributo diz o arredondamento das duas contas: `abnt` (NBR 5891, o meio centavo exato vai ao
-   par), `round` ou `trunc`. Sem ele, a conta continua imitando a planilha, ponto flutuante do Excel incluído.
+   `conta_emissor` no tributo diz o arredondamento das duas contas; o único provado é `abnt` (NBR 5891, o meio
+   centavo exato vai ao par), e outro modo só entra com a prova de outro emissor. Sem ele, a conta continua imitando
+   a planilha, ponto flutuante do Excel incluído.
 2. **Quem liga a conta é o cadastro, por empresa e município.** `emissores-nfse.yaml`, na raiz do cadastro, diz como
    cada emissor arredonda cada tributo que calcula e por qual emissor cada empresa emite em cada município, com
    `provada_por`: quantas notas conferidas, com a regra de hoje, provaram. Na carga do cadastro, a saída do espelho
    daquela empresa e daquele município recebe `conta_emissor` e a marca `nfse` (emissor e prova), que entram no sha256
    da regra. A obra fica com o rateio, os percentuais, a base e o arredondamento do que o emissor não calcula. A regra
    da obra não pode declarar `conta_emissor` (é erro no cadastro), para a conta não entrar sem prova. A linha com
-   `provada_por: 0` é "sem prova": fica registrada e não muda o espelho. Linha provada que não acerta nenhuma saída
-   (município escrito diferente) é aviso do cadastro.
+   `provada_por: 0` é "sem prova": fica registrada e não muda o espelho. O município casa sem acento nem maiúscula;
+   linha provada que não acerta nenhuma saída é aviso do cadastro. O arquivo só aceita o ISS (o único tributo que o
+   emissor calcula), e a conta do emissor numa saída com material por percentual que não completa a mão de obra é
+   erro, porque a dedução ficaria sem resposta.
 3. **Só o ISS do emissor nacional foi provado.** Nas 27 NFS-e lidas e conferidas na produção até 06/12/2026, de 10
-   obras, em quatro municípios, a dedução e a base impressas batem com o item 1; o ISS bate ao centavo em 26 (a 27ª
-   foi emitida com a base de Várzea Grande de antes de 06/11/2026, e a dedução e a base dela batem com aquela base).
+   obras, em quatro municípios, a dedução, a base e o ISS impressos batem ao centavo com o item 1 em 26; a 27ª foi
+   emitida com a base de Várzea Grande de antes de 06/11/2026 e fica fora da conta (no levantamento, a dedução e a
+   base dela bateram com aquela base; o teste não confere).
    O meio centavo ao par está provado por uma nota em que a base vezes 5% termina em meio centavo exato e o DANFSe
    imprime o centavo par; meio centavo para cima daria um centavo a mais. A conta da planilha acertava 10 das 26. O
    INSS e o IRRF não são calculados pelo emissor, são digitados na emissão, e variam até dentro da mesma obra no mesmo

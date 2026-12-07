@@ -1515,13 +1515,20 @@ def _cartas(raiz: Path, ents: set[str], erros: list[str]) -> dict | None:
             "emitentes": emitentes, "familias": familias, **extras}
 
 
-TRIBUTOS_DO_EMISSOR = ("inss", "iss", "irrf")
+# so' o ISS e' calculado pelo emissor; INSS e IRRF sao digitados na emissao e nao tem prova (docs/adr/0032)
+TRIBUTOS_DO_EMISSOR = ("iss",)
+
+
+def chave_municipio(nome: str) -> str:
+    """Municipio comparavel: sem acento, sem diferenca de maiuscula nem de espaco ("Cuiaba" casa com "Cuiabá")."""
+    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", nome) if not unicodedata.combining(c))
+    return " ".join(sem_acento.casefold().split())
 
 
 def _emissores_nfse(raiz: Path, ents: set[str], erros: list[str]) -> dict[tuple[str, str], dict]:
     """emissores-nfse.yaml (issue #958, P22): como cada emissor de NFS-e calcula o tributo e por qual emissor cada
-    empresa emite em cada municipio. Opcional na raiz. Devolve {(empresa, municipio): {emissor, provada_por,
-    tributos}} so' das linhas provadas (`provada_por` >= 1): a linha "sem prova" (0) fica registrada e nao muda o
+    empresa emite em cada municipio. Opcional na raiz. Devolve {(empresa, chave_municipio): {emissor, provada_por,
+    tributos, municipio}} so' das linhas provadas (`provada_por` >= 1): a linha "sem prova" (0) fica registrada e nao muda o
     espelho, porque a regra so' entra onde as notas reais conferidas acertaram 100%."""
     arq = raiz / "emissores-nfse.yaml"
     if not arq.is_file():
@@ -1576,29 +1583,41 @@ def _emissores_nfse(raiz: Path, ents: set[str], erros: list[str]) -> dict[tuple[
         if isinstance(prova, bool) or not isinstance(prova, int) or prova < 0:
             erros.append(f"{aqui}: provada_por: número de notas conferidas (0 = sem prova)")
             continue
-        if (empresa, municipio) in vistos:
+        if (empresa, chave_municipio(municipio)) in vistos:
             erros.append(f"{aqui}: {empresa} em {municipio} repetido")
             continue
-        vistos.add((empresa, municipio))
+        vistos.add((empresa, chave_municipio(municipio)))
         if prova:
-            out[(empresa, municipio)] = {"emissor": emissor, "provada_por": prova, "tributos": emissores[emissor]}
+            out[(empresa, chave_municipio(municipio))] = {"emissor": emissor, "provada_por": prova,
+                                                          "tributos": emissores[emissor], "municipio": municipio}
     return out
 
 
-def _aplicar_emissor_nfse(regra: dict, politica: dict[tuple[str, str], dict]) -> set[tuple[str, str]]:
+def _aplicar_emissor_nfse(regra: dict, politica: dict[tuple[str, str], dict], onde: str,
+                          erros: list[str]) -> set[tuple[str, str]]:
     """O tributo que o emissor da NFS-e calcula sai como ele calcula (issue #958): `conta_emissor` com o
     arredondamento do emissor passa por cima do arredondamento da obra, que fica com o rateio, os percentuais e a base.
     A saida leva `nfse` (emissor e quantas notas provaram); os dois entram no sha256 da regra. Devolve as (empresa,
-    municipio) que acertaram alguma saida."""
+    municipio) que acertaram alguma saida. O municipio casa sem acento nem maiuscula (`chave_municipio`).
+    Material por percentual que nao completa a mao de obra deixa a deducao do emissor sem resposta: erro."""
     usados = set()
     for s in regra["saidas"]:
-        p = politica.get((s["emissor"], s["municipio"]))
+        chave = (s["emissor"], chave_municipio(s["municipio"]))
+        p = politica.get(chave)
         if p is None:
             continue
-        usados.add((s["emissor"], s["municipio"]))
+        usados.add(chave)
+        ret = s["retencoes"]
         for t, modo in p["tributos"].items():
-            if s["retencoes"].get(t) is not None:
-                s["retencoes"][t]["conta_emissor"] = modo
+            if ret.get(t) is None:
+                continue
+            m = ret["material"] if ret["mao_de_obra"] else None
+            if (ret[t]["base"] != "total" and m and m["modo"] != "diferenca"
+                    and Decimal(ret["mao_de_obra"]["percentual"]) + Decimal(m["percentual"]) != 100):
+                erros.append(f"{onde}: saidas.{s['chave']}: a conta do emissor da NFS-e ({t}) pede mão de obra e "
+                             "material somando 100%")
+                continue
+            ret[t]["conta_emissor"] = modo
         s["nfse"] = {"emissor": p["emissor"], "provada_por": p["provada_por"]}
     return usados
 
@@ -1621,7 +1640,7 @@ def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str
         except espelho.RegraInvalida as e:
             erros.extend(f"{onde}: {x}" for x in e.erros)
             continue
-        emissores_usados |= _aplicar_emissor_nfse(regra, emissores_nfse or {})
+        emissores_usados |= _aplicar_emissor_nfse(regra, emissores_nfse or {}, onde, erros)
         nome = regra["contrato"]
         if nome not in por_nome:
             erros.append(f"{onde}: contrato: {nome!r} não existe em contratos/")
@@ -1661,7 +1680,8 @@ def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str
         out.append({"contrato": nome, "slug": slug(nome), "situacao": regra["situacao"], "regra": regra,
                     "sha256": hashlib.sha256(canonico.encode("utf-8")).hexdigest(), "modelos": modelos})
     # linha provada que nao acerta saida nenhuma: nome do municipio escrito diferente, ou empresa sem obra ali
-    for empresa, municipio in sorted(set(emissores_nfse or {}) - emissores_usados):
+    for empresa, chave in sorted(set(emissores_nfse or {}) - emissores_usados):
+        municipio = (emissores_nfse or {})[(empresa, chave)]["municipio"]
         avisos.append(f"emissores-nfse.yaml: {empresa} em {municipio} não acerta nenhuma saída de espelho "
                       "(confira como o município está escrito nas regras das obras)")
     return out

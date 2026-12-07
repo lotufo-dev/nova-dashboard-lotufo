@@ -329,7 +329,9 @@ def _parte_da_base(ret: dict, base: str) -> Decimal:
     return Decimal(100) - mo if m["modo"] == "diferenca" else Decimal(m["percentual"])
 
 
-ARREDONDAMENTOS_DO_EMISSOR = {"abnt": "abnt2", "round": "round2", "trunc": "trunc2"}
+# so' o que as notas provaram: o emissor nacional arredonda a deducao e o ISS pela NBR 5891 (meio ao par). Outro
+# modo entra com a prova de outro emissor (docs/adr/0032)
+ARREDONDAMENTOS_DO_EMISSOR = {"abnt": "abnt2"}
 
 
 def base_do_emissor(valor_centavos: int, ret: dict, cfg: dict) -> int:

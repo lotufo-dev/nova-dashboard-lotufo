@@ -2,7 +2,7 @@
 # Exemplo: a linha está "sem prova" (provada_por: 0), então não muda o espelho da Obra Própria. Com provada_por >= 1
 # (quantas notas reais conferidas acertaram a conta), o ISS das saídas da empresa naquele município passa a ser
 # calculado como o emissor faz: dedução arredondada, base = valor - dedução, ISS = base × alíquota arredondado.
-# Arredondamento: abnt (meio centavo exato vai ao par), round ou trunc.
+# Arredondamento: abnt (meio centavo exato vai ao par), o único provado. Só o ISS: INSS e IRRF são digitados na emissão.
 emissores:
   nacional:
     iss: abnt

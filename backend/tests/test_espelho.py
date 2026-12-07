@@ -425,10 +425,8 @@ def _iss(valor, **kw):
 
 
 def test_conta_do_emissor_deducao_base_e_iss_meio_centavo_ao_par():
-    # 1.000,25: deducao 60% = 600,15; base 400,10; ISS 20,005 -> 20,00 (meio ao par), 20,01 (meio para cima)
+    # 1.000,25: deducao 60% = 600,15; base 400,10; ISS 20,005 -> 20,00 (meio ao par; meio para cima daria 20,01)
     assert _iss(brl("1.000,25")) == 2000
-    assert _iss(brl("1.000,25"), modo="round") == 2001
-    assert _iss(brl("1.000,25"), modo="trunc") == 2000
     # 1.000,75: deducao 600,45; base 400,30; ISS 20,015 -> 20,02 (o par de cima)
     assert _iss(brl("1.000,75")) == 2002
 
@@ -460,6 +458,23 @@ def test_conta_do_emissor_so_no_iss_e_entra_no_liquido():
     s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,25")})[0]
     assert (s["mo"], s["inss"], s["irrf"]) == (40010, 4401, 1200)       # o resto segue a regra da obra (corte)
     assert s["liquido"] == s["valor"] - s["inss"] - s["iss"] - s["irrf"]
+
+
+def test_conta_do_emissor_sobre_a_nota_com_reajuste_negativo_abatido():
+    # issue #589: o reajuste negativo abate na nota de medicao; o ISS do emissor sai do valor ja' abatido
+    # (1.100,25 - 100,00 = 1.000,25: base 400,10, ISS 20,00), nao da medicao cheia
+    saidas = [{"chave": n, "natureza": n, "valor": n, "emissor": "lotufo", "municipio": "Rondonópolis",
+               "modelo": f"{n}.docx"} for n in ("medicao", "reajuste")]
+    r = espelho.normalizar({
+        "contrato": "Obra Própria", "situacao": "ativa",
+        "entradas": [{"chave": "medicao", "rotulo": "Valor da medição", "natureza": "medicao"},
+                     {"chave": "reajuste", "rotulo": "Valor do reajuste", "natureza": "reajuste"}],
+        "parcelas": [], "retencoes": BASE, "saidas": saidas})
+    for s in r["saidas"]:
+        s["retencoes"]["iss"]["conta_emissor"] = "abnt"
+    s = espelho.calcular(r, {"medicao": brl("1.100,25"), "reajuste": -brl("100,00")})
+    assert [x["chave"] for x in s] == ["medicao"]
+    assert (s[0]["valor"], s[0]["iss"], s[0]["reajuste_abatido"]) == (100025, 2000, -10000)
 
 
 def test_regra_da_obra_nao_declara_conta_do_emissor():
