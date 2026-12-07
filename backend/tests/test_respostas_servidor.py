@@ -2,7 +2,8 @@
 from pathlib import Path
 
 from app import correio, db, graph, respostas_orgao
-from tests.test_api_planilha_envio import _enviada, _entrar, _linha, _planilha, _resposta_simulada, api  # noqa: F401
+from tests.test_api_planilha_envio import (  # noqa: F401
+    LINK_SIGA, _enviada, _entrar, _linha, _planilha, _resposta_simulada, api, com_siga)
 
 
 def _envio_da_medicao(tipo: str, conversa: str, *medicoes: int, usuario_id: int = 1) -> int:
@@ -75,9 +76,10 @@ def test_resposta_na_conversa_da_nota_que_levou_duas_medicoes_aparece_nas_duas(a
         assert [x["assunto"] for x in cl.get(f"/api/medicoes/{m}/respostas-orgao").json()] == ["RES: nota fiscal"]
     (aviso,) = cl.get("/api/correio/respostas/nao-vistas").json()
     assert (aviso["medicao_id"], aviso["orgao"]) == (min(m1, m2), "SINFRA")
-    # marcar pela outra medicao do mesmo e-mail tambem vale
+    # o aviso e' o da medicao em que a resposta foi gravada: marcar pela outra nao o apaga (segunda revisao da #957)
     ate = _linha("SELECT id FROM medicao_respostas_orgao")["id"]
-    assert cl.post(f"/api/correio/respostas/vistas/{max(m1, m2)}", json={"ate": ate}).json() == {"marcadas": 1}
+    assert cl.post(f"/api/correio/respostas/vistas/{max(m1, m2)}", json={"ate": ate}).json() == {"marcadas": 0}
+    assert cl.post(f"/api/correio/respostas/vistas/{min(m1, m2)}", json={"ate": ate}).json() == {"marcadas": 1}
     assert cl.get("/api/correio/respostas/nao-vistas").json() == []
 
 
@@ -163,3 +165,22 @@ def test_migracao_117_respostas_antigas_vistas_por_todos_menos_a_que_quem_enviou
     finally:
         c.close()
     assert vistas == {(m1, 1), (m1, uid), (m2, uid)}        # a m2, nao vista por quem enviou, continua avisando
+
+
+def test_link_do_siga_e_planilha_na_conversa_da_nota_ou_do_espelho_nao_viram_processo_nem_versao(api, tmp_path, com_siga):
+    """Segunda revisao da #957: na conversa da nota o link e' o do processo do pagamento, e o espelho e' do
+    faturamento. So' a conversa da planilha liga o processo da analise e traz a planilha que vira versao."""
+    cl, cid, _ = api
+    m1, m2 = _planilha(cl, cid, numero=1), _planilha(cl, cid, numero=2)
+    _envio_da_medicao("protocolo", "conversa-nota-siga", m1)
+    _envio_da_medicao("espelho", "conversa-espelho-siga", m2)
+    for conversa in ("conversa-nota-siga", "conversa-espelho-siga"):
+        _resposta_simulada(tmp_path, conversa, texto=f"Protocolada. Acompanhe: {LINK_SIGA}", anexos=["planilha.xlsx"])
+        (tmp_path / "sim" / "respostas" / conversa / "planilha.xlsx").write_bytes(b"PK nao importa")
+    assert _rodada() == 2
+    assert _linha("SELECT COUNT(*) AS n FROM siga_processos")["n"] == 0
+    assert _linha("SELECT COUNT(*) AS n FROM medicao_resposta_planilhas")["n"] == 0
+    assert _linha("SELECT COUNT(*) AS n FROM medicao_respostas_orgao WHERE siga_processo_id IS NOT NULL")["n"] == 0
+    # o nome do anexo fica na resposta
+    (x,) = cl.get(f"/api/medicoes/{m1}/respostas-orgao").json()
+    assert x["anexos"] == ["planilha.xlsx"] and x["planilhas"] == []
