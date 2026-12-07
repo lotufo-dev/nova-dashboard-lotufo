@@ -9,7 +9,7 @@ import { diasUteis } from "./listaMedicoes";
 import { EXCECOES } from "./medicao";
 import { JanelaAncoras } from "./MedicaoJanelas";
 import {
-  Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, Nota, Pares, Recusa, Rodape,
+  Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, NaoFeito, Nota, Pares, Recusa, Rodape,
   Soltar, Tirar, Traco, type Par,
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
@@ -386,13 +386,16 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
 
   if (ehFeito) {
     const b = boletimVigente(m);
+    // #955 (P32): passou da Analise sem boletim nem aprovado registrado (espelho direto): "não feito pelo sistema",
+    // aberto para o boletim depois
+    const naoFeito = !b && !m.atestado_em && m.valor_atestado_centavos === null;
     return (
       <>
-        <FeitoEm data={dia(b?.atestado_em ?? m.atestado_em)} atual={atual} aoIrAtual={aoIrAtual} />
+        {naoFeito ? <NaoFeito atual={atual} aoIrAtual={aoIrAtual} /> : <FeitoEm data={dia(b?.atestado_em ?? m.atestado_em)} atual={atual} aoIrAtual={aoIrAtual} />}
         <Bloco titulo="Boletim">
           <LinhaBoletim m={m} />
           <LinhaDiferenca m={m} aoAceitar={edita && precisaAceite(m) ? () => setAceitando(true) : undefined} />
-          {edita && !novo && <div><BotaoLink onClick={() => setNovo(true)}>Registrar boletim novo</BotaoLink></div>}
+          {edita && !novo && <div><BotaoLink onClick={() => setNovo(true)}>{naoFeito ? "Registrar boletim" : "Registrar boletim novo"}</BotaoLink></div>}
         </Bloco>
         {edita && novo && (
           <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} titulo="Boletim novo" id="form-boletim"

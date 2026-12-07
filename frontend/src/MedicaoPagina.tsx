@@ -732,13 +732,17 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         {passos.map((n, i) => {
           const s = sit(n);
           const fechado = !abrivel(n);
-          const feito = s === "feito" && (atual !== 0 || !!datas[n]);
+          // #955 (P32): a medicao que passou da Planilha e carta ou da Analise sem elas (espelho direto): sem o visto,
+          // "não feito pelo sistema"; o passo segue abrindo, para o anexo opcional depois
+          const naoFeito = s === "feito" && atual !== 0 && !datas[n] && (n === 1 || n === 2);
+          const feito = s === "feito" && (atual !== 0 || !!datas[n]) && !naoFeito;
           const espera = !!esperaAqui && s === "atual";
           const nome = PASSOS[n - 1];
           const aba = (
             <button type="button" role="tab" className="k-passos__aba" aria-selected={n === aberta} aria-controls="corpo-passo"
               aria-disabled={fechado || undefined} aria-current={s === "atual" && !espera ? "step" : undefined}
-              aria-label={feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : espera ? `${nome}: aguardando a outra metade` : undefined}
+              aria-label={feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : naoFeito ? `${nome}, não feito pelo sistema`
+                : espera ? `${nome}: aguardando a outra metade` : undefined}
               onClick={() => { if (!fechado) setVendo(n === atual && atual !== 0 ? null : n); }}>
               {feito ? <IconeKit nome="visto" className="k-passos__visto" />
                 : espera ? <IconeKit nome="alerta" className="k-passos__espera" />

@@ -166,6 +166,11 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     p = conn.execute("SELECT data, numero_processo FROM medicao_protocolos WHERE medicao_id=? AND etapa='planilha'",
                      (medicao_id,)).fetchone()
     d["planilha_siga"] = {"data": p["data"], "numero": p["numero_processo"]} if p else None
+    from app import anexos_fora     # import local: anexos_fora importa este modulo
+    # #955 (P32): a carta e a planilha anexadas depois, no passo "Planilha e carta" nao feito pelo sistema
+    d["anexos_fora"] = anexos_fora.da_medicao(conn, medicao_id)
+    d["pode_anexar_fora"] = d["estado"] not in (*anexos_fora.ESTADOS_ANTES, "cancelada", "desistida") \
+        and anexos_fora.sem_planilha(conn, d)
     # NFs do RM alocadas a esta medicao, com o recebido de cada uma (fase 5). Import local:
     # sincronizacao_rm importa este modulo.
     from app import sincronizacao_rm

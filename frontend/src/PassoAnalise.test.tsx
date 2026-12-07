@@ -36,6 +36,15 @@ const respondeSiga = (processos: unknown[]) => api.mockImplementation(async (cam
 describe("passo feito: o boletim registrado e a diferença (issue #288)", () => {
   afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); });
 
+  it("passou da Análise sem boletim (espelho direto, #955): Não feito pelo sistema e Registrar boletim", () => {
+    const ESCAPE = { ...M, estado: "espelho_gerado", boletins: [], atestado_em: null, valor_atestado_centavos: null } as Medicao;
+    ver(ESCAPE, null, { atual: "Espelhos", aoIrAtual: vi.fn() });
+    expect(screen.getByText("Não feito pelo sistema")).toBeTruthy();
+    expect(screen.queryByText(/Feito em/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Registrar boletim" }));
+    expect(screen.getByRole("region", { name: "Boletim novo" })).toBeTruthy();
+  });
+
   it("Feito em, o boletim (nº, data, valor, meio, PDF) e a diferença \"não aceita\" com o Aceitar", () => {
     ver(M, PLANILHA, { atual: "Espelhos", aoIrAtual: vi.fn() });
     expect(screen.getByText(/Feito em 10\/08\/2026/)).toBeTruthy();

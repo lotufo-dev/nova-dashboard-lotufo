@@ -629,3 +629,23 @@ def test_desfazer_o_envio_do_espelho_recusa_depois_do_envio_pelo_sistema(client_
     assert client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True}).status_code == 200
     r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
     assert r.status_code == 409 and "Algo aconteceu" in r.json()["detail"]
+
+
+def test_api_anexo_fora_na_medicao_do_escape(client_admin, ambiente_api):
+    """#955 (P32): a carta anexada depois na medicao criada pelo espelho direto; baixa pelo mesmo endereco."""
+    cid = ambiente_api
+    r = client_admin.post(f"/api/contratos/{cid}/espelho",
+                          json={"numero": 40, "competencia": "2026-01", "entradas": {"medicao": "1.000,01"}})
+    assert r.status_code == 201, r.text
+    mid = client_admin.get(f"/api/espelhos/{r.json()['espelho_id']}").json()["medicoes"][0]["id"]
+    assert client_admin.get(f"/api/medicoes/{mid}").json()["pode_anexar_fora"] is True
+    pdf = _pdf_com_texto("Carta")
+    r = client_admin.post(f"/api/medicoes/{mid}/anexos-fora", data={"tipo": "carta"},
+                          files={"arquivo": ("carta.pdf", pdf, "application/pdf")})
+    assert r.status_code == 201, r.text
+    [a] = r.json()["anexos_fora"]
+    assert (a["tipo"], a["nome"]) == ("carta", "carta.pdf")
+    assert client_admin.get(f"/api/medicoes/{mid}/anexos-fora/{a['id']}").content == pdf
+    r = client_admin.post(f"/api/medicoes/{mid}/anexos-fora", data={"tipo": "oficio"},
+                          files={"arquivo": ("x.pdf", pdf, "application/pdf")})
+    assert r.status_code == 422 and "carta ou a planilha" in r.json()["detail"]
