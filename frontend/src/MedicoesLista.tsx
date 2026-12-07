@@ -1,3 +1,4 @@
+import { secaoDoAto } from "./filaMedicoes";
 import { useCallback, useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
 import { IconeKit } from "./iconesKit";
@@ -81,7 +82,7 @@ function AtoDaFila({ l, opera, hoje, ir }: { l: LinhaDaLista; opera: boolean; ho
   if (!opera) return <Espera>Próximo: {rotulo}</Espera>;
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
   return l.medicao_id !== null
-    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={`passo-${l.passo.numero}`} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
+    ? <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={secaoDoAto(l.acao, l.passo.numero)} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>
     : <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia: l.competencia }} ir={ir} rotulo={nome}>{rotulo}</BotaoAto>;
 }
 

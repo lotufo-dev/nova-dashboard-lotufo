@@ -1388,6 +1388,7 @@ def _medicoes_do_processo(conn, p: dict, outros_vivos: dict[int, list[dict]]) ->
     else:
         return []
     passos_de = medicoes.passos_das_medicoes(conn)
+    com_pedido = fila_medicoes.pedidos(conn)        # #957: pedido do orgao em aberto, com a Lotufo
     out = []
     for m in map(dict, linhas):
         passo = medicoes.passo_do_estado(m["estado"], passos_de(m))
@@ -1395,8 +1396,8 @@ def _medicoes_do_processo(conn, p: dict, outros_vivos: dict[int, list[dict]]) ->
         out.append({"id": m["id"], "contrato_id": m["contrato_id"], "titulo": medicoes.titulo(m), "estado": m["estado"],
                     "competencia": m["competencia"], "passo": passo,
                     "passo_nome": medicoes.PASSOS[passo - 1] if em_passo else None,
-                    "com_quem": fila_medicoes.com_quem(passo, m["estado"]) if em_passo else None,
-                    "acao": fila_medicoes.acao(passo, m["estado"]) if em_passo else None,
+                    "com_quem": fila_medicoes.com_quem(passo, m["estado"], m["id"] in com_pedido) if em_passo else None,
+                    "acao": fila_medicoes.acao(passo, m["estado"], m["id"] in com_pedido) if em_passo else None,
                     # outro processo vivo na mesma medicao: o arquivado ou juntado nao pede o protocolo novo
                     "outros_processos": [o for o in outros_vivos.get(m["id"], []) if o["id"] != p["id"]]})
     return out

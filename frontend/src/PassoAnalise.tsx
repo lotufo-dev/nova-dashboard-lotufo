@@ -17,7 +17,10 @@ import { useMensagem } from "./mensagemFlutuante";
 import { Contador, Falha, Janela, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
 import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
-import { EVENTO_RESPOSTAS_LIDAS, type PlanilhaDaResposta, type RespostaOrgao } from "./respostasOrgao";
+import {
+  CLASSIFICACOES, EVENTO_RESPOSTAS_LIDAS, ORIGEM_DA_RESPOSTA, ROTULO_CLASSIFICACAO, type Classificacao, type PlanilhaDaResposta,
+  type RespostaOrgao,
+} from "./respostasOrgao";
 import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
 
@@ -179,54 +182,164 @@ function PlanilhaRecebida({ medicaoId, planilha, podeUsar, aoUsar }: {
   return <Arquivo tipo="xls" nome={planilha.nome} detalhe={detalhe} acoes={acoes} />;
 }
 
-/** As respostas do orgao lidas da conversa do e-mail enviado (#644), no desenho da mensagem do kit; a que trouxe o
- *  link de acompanhamento (#667) leva o selo "Protocolo do SIGA" e o processo dela. Dos anexos, so' a planilha .xlsx
- *  fica guardada (#954); o resto tem so' o nome. */
-function Respostas({ respostas, siga, medicaoId, aoUsar }: {
+/** A classificacao da resposta (#957, P13): o selo da escolha (o pedido aberto em alerta) e "Trocar"; sem escolha, os
+ *  seis botoes, um clique. "Outros" abre a janela do texto e do documento. */
+function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
+  r: RespostaOrgao; medicaoId: number; aoMudar?: () => void; aoOutros?: (r: RespostaOrgao) => void;
+}) {
+  const [trocando, setTrocando] = useState(false);
+  const { agir, erro, ocupado } = useAgirLocal();
+  const escolhida = r.classificacao ?? null;
+  const pode = !!aoMudar && !!aoOutros;
+  async function escolher(c: Classificacao) {
+    if (c === "outros") { aoOutros?.(r); setTrocando(false); return; }
+    const fd = new FormData();
+    fd.append("classificacao", c);
+    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/respostas-orgao/${r.id}/classificacao`, fd),
+      `Resposta classificada: ${ROTULO_CLASSIFICACAO[c]}.`);
+    if (ok) { setTrocando(false); aoMudar?.(); }
+  }
+  if (escolhida && !trocando) {
+    return (
+      <div className="k-mensagem__pe">
+        <Selo tom={r.pedido_aberto ? "alerta" : escolhida === "aprovou" ? "bom" : "neutro"} pequeno>{ROTULO_CLASSIFICACAO[escolhida]}</Selo>
+        {r.classificada_por && <span className="k-texto k-texto--pequeno">{r.classificada_por}{r.classificada_em ? ` · ${diaMes(r.classificada_em)}` : ""}</span>}
+        {pode && <BotaoLink onClick={() => setTrocando(true)}>Trocar</BotaoLink>}
+      </div>
+    );
+  }
+  if (!pode) return null;
+  return (
+    <div className="k-pilha k-pilha--2">
+      <div className="k-mensagem__pe" role="group" aria-label="Classificar a resposta">
+        {CLASSIFICACOES.map(([c, rotulo]) => (
+          <Botao key={c} pequeno aria-disabled={ocupado || undefined}
+            aria-pressed={escolhida === c || undefined} onClick={() => void escolher(c)}>{rotulo}</Botao>
+        ))}
+        {trocando && <BotaoLink onClick={() => setTrocando(false)}>Cancelar</BotaoLink>}
+      </div>
+      {erro && <Recusa>{erro}</Recusa>}
+    </div>
+  );
+}
+
+/** "Outros" (#957, P13): o que o orgao disse, em texto livre, e/ou o documento de resposta (PDF ou .xlsx). */
+function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
+  medicaoId: number; resposta: RespostaOrgao; aoFechar: () => void; aoSalvo: () => void;
+}) {
+  const p = useId();
+  const { agir, erro, ocupado } = useAgirLocal();
+  const [texto, setTexto] = useState(resposta.classificacao === "outros" ? resposta.classificacao_texto ?? "" : "");
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [tentou, setTentou] = useState(false);
+  const falta = !texto.trim() && !arquivo ? "Escreva o que o órgão disse ou anexe o documento." : undefined;
+  async function salvar() {
+    setTentou(true);
+    if (falta) { document.getElementById(`${p}-texto`)?.focus(); return; }
+    const fd = new FormData();
+    fd.append("classificacao", "outros");
+    if (texto.trim()) fd.append("texto", texto.trim());
+    if (arquivo) fd.append("arquivo", arquivo);
+    const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/respostas-orgao/${resposta.id}/classificacao`, fd),
+      "Resposta classificada: Outros.");
+    if (ok) aoSalvo();
+  }
+  return (
+    <Janela titulo="Outros" largura="media" formulario aoFechar={aoFechar} texto={resposta.assunto || resposta.remetente}
+      pe={<>
+        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao tom="cheio" type="submit" form={`${p}-form`} ocupado={ocupado}>Salvar</Botao>
+      </>}>
+      <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Outros"
+        onSubmit={ev => { ev.preventDefault(); void salvar(); }}>
+        <Campo rotulo="O que o órgão disse" id={`${p}-texto`} erro={tentou ? falta : undefined}>
+          <textarea id={`${p}-texto`} name="texto" className="k-campo__entrada" rows={4} maxLength={2000}
+            value={texto} onChange={ev => setTexto(ev.target.value)} />
+        </Campo>
+        {arquivo
+          ? <Arquivo tipo={arquivo.name.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={arquivo.name} detalhe={fmtTamanho(arquivo.size)}
+              acoes={<Tirar rotulo={`Tirar ${arquivo.name}`} aoTirar={() => setArquivo(null)} />} />
+          : <Soltar texto="Arraste o documento" sub="PDF ou .xlsx" aceitar=".pdf,.xlsx" aoEscolher={a => setArquivo(a[0] ?? null)} />}
+        {erro && <Recusa>{erro}</Recusa>}
+      </form>
+    </Janela>
+  );
+}
+
+/** As respostas por e-mail lidas das conversas que o sistema enviou (#644): a da planilha/carta e, desde a #957, as da
+ *  nota e do espelho, no desenho da mensagem do kit; a que trouxe o link de acompanhamento (#667) leva o selo
+ *  "Protocolo do SIGA" e o processo dela. Dos anexos, so' a planilha .xlsx fica guardada (#954); o resto tem so' o
+ *  nome. Quem opera classifica cada uma com um clique (#957). */
+function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
   respostas: RespostaOrgao[]; siga: PainelSiga | null; medicaoId: number;
   /** quem edita: "Usar como versão" na planilha que o leitor nao leu */
   aoUsar?: (p: PlanilhaDaResposta) => void;
+  /** quem edita: a classificacao gravada (a lista e' relida) */
+  aoClassificada?: () => void;
 }) {
+  const [outros, setOutros] = useState<RespostaOrgao | null>(null);
   if (respostas.length === 0) return null;
   return (
-    <Bloco titulo="Respostas do órgão por e-mail" lado={<Contador tom="info">{respostas.length}</Contador>}>
-      <ol className="k-pilha k-pilha--3" aria-label="Respostas do órgão por e-mail">
-        {respostas.map(r => {
-          const protocolo = r.siga_processo_id ? siga?.processos?.find(p => p.id === r.siga_processo_id) ?? null : null;
-          return (
-            <li key={r.id}>
-              <article className="k-cartao k-mensagem">
-                <div className="k-mensagem__cabeca">
-                  <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}</span>
-                  <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
-                </div>
-                <div className="k-mensagem__corpo"><p className="k-texto">{r.trecho}</p></div>
-                {r.anexos.length > 0 && (
-                  <ul className="k-mensagem__anexos">
-                    {r.anexos.filter(a => !(r.planilhas ?? []).some(p => p.nome === a)).map(a => <li key={a}><Arquivo tipo="pdf" nome={a} /></li>)}
-                    {(r.planilhas ?? []).map(p => (
-                      <li key={`planilha-${p.id}`}>
-                        <PlanilhaRecebida medicaoId={medicaoId} planilha={p} podeUsar={!!aoUsar} aoUsar={x => aoUsar?.(x)} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {r.siga_processo_id ? (
-                  <div className="k-mensagem__pe medicao-selos-quebram">
-                    <Selo tom="info">Protocolo do SIGA</Selo>
-                    {protocolo && <span className="k-texto k-texto--pequeno">
-                      {[`Processo ${protocolo.numero ?? protocolo.codigo ?? ""}`.trim(), protocolo.setor].filter(Boolean).join(" · ")}</span>}
-                    {protocolo?.link && (
-                      <a className="k-link k-link--icone" href={protocolo.link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir no SIGA</a>
-                    )}
+    <div id="respostas">
+      <Bloco titulo="Respostas por e-mail" lado={<Contador tom="info">{respostas.length}</Contador>}>
+        <ol className="k-pilha k-pilha--3" aria-label="Respostas por e-mail">
+          {respostas.map(r => {
+            const protocolo = r.siga_processo_id ? siga?.processos?.find(p => p.id === r.siga_processo_id) ?? null : null;
+            const origem = r.envio_tipo ? ORIGEM_DA_RESPOSTA[r.envio_tipo] : undefined;
+            return (
+              <li key={r.id}>
+                <article className="k-cartao k-mensagem">
+                  <div className="k-mensagem__cabeca">
+                    <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}
+                      {origem && <span className="k-mensagem__endereco">{origem}</span>}</span>
+                    <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
                   </div>
-                ) : null}
-              </article>
-            </li>
-          );
-        })}
-      </ol>
-    </Bloco>
+                  <div className="k-mensagem__corpo"><p className="k-texto">{r.trecho}</p></div>
+                  {r.anexos.length > 0 && (
+                    <ul className="k-mensagem__anexos">
+                      {r.anexos.filter(a => !(r.planilhas ?? []).some(p => p.nome === a)).map(a => <li key={a}><Arquivo tipo="pdf" nome={a} /></li>)}
+                      {(r.planilhas ?? []).map(p => (
+                        <li key={`planilha-${p.id}`}>
+                          <PlanilhaRecebida medicaoId={medicaoId} planilha={p} podeUsar={!!aoUsar} aoUsar={x => aoUsar?.(x)} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {r.siga_processo_id ? (
+                    <div className="k-mensagem__pe medicao-selos-quebram">
+                      <Selo tom="info">Protocolo do SIGA</Selo>
+                      {protocolo && <span className="k-texto k-texto--pequeno">
+                        {[`Processo ${protocolo.numero ?? protocolo.codigo ?? ""}`.trim(), protocolo.setor].filter(Boolean).join(" · ")}</span>}
+                      {protocolo?.link && (
+                        <a className="k-link k-link--icone" href={protocolo.link} target="_blank" rel="noreferrer"><IconeKit nome="externo" />Abrir no SIGA</a>
+                      )}
+                    </div>
+                  ) : null}
+                  <Classificar r={r} medicaoId={medicaoId} aoMudar={aoClassificada} aoOutros={aoClassificada ? setOutros : undefined} />
+                  {r.classificacao === "outros" && (r.classificacao_texto || (r.arquivos ?? []).length > 0) && (
+                    <div className="k-pilha k-pilha--2">
+                      {r.classificacao_texto && <p className="k-texto">{r.classificacao_texto}</p>}
+                      {(r.arquivos ?? []).length > 0 && (
+                        <ul className="k-mensagem__anexos">
+                          {(r.arquivos ?? []).map(a => (
+                            <li key={`arquivo-${a.id}`}>
+                              <Arquivo tipo={a.nome.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={a.nome} detalhe={fmtTamanho(a.tamanho)}
+                                acoes={<a className="k-link" href={`/api/medicoes/${medicaoId}/respostas-orgao/arquivos/${a.id}`}>Baixar</a>} />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </article>
+              </li>
+            );
+          })}
+        </ol>
+      </Bloco>
+      {outros && aoClassificada && <JanelaOutros medicaoId={medicaoId} resposta={outros} aoFechar={() => setOutros(null)}
+        aoSalvo={() => { setOutros(null); aoClassificada(); }} />}
+    </div>
   );
 }
 
@@ -354,6 +467,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
     return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, reler); };
   }, [m.id, relidas]);
 
+  // #957: classificada a resposta, a lista e a pagina (com quem esta') sao relidas
+  const classificada = () => { setRelidas(n => n + 1); aoMudar(); };
   const [caixa, setCaixa] = useState<"boletim" | "revisao">("boletim");
   // "Registrar boletim novo" no passo feito. #boletim com o boletim ja' recebido abre ja' com ele (o foco vai junto)
   const [novo, setNovo] = useState(() => !!focarBoletim && (feito ?? !["prevista", "planilha_gerada", "planilha_enviada"].includes(m.estado))
@@ -403,6 +518,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
             focar aoCancelar={() => setNovo(false)} aoConcluir={() => { setNovo(false); aoMudar(); }} />
         )}
         {processo}
+        {/* #957: as respostas da nota e do espelho chegam depois da Analise */}
+        <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoClassificada={edita ? classificada : undefined} />
         {janelaAceite}
       </>
     );
@@ -434,7 +551,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
           aoRevisao={esperando && planilha && vigente ? () => setCaixa("revisao") : undefined}
           aoConcluir={aoMudar} />
       ) : null}
-      <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoUsar={setUsando} />
+      <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoUsar={setUsando} aoClassificada={classificada} />
       {usando && <JanelaUsarVersao medicaoId={m.id} planilha={usando} aoFechar={() => setUsando(null)}
         aoUsada={() => { setUsando(null); setRelidas(n => n + 1); aoMudar(); }} />}
       <Rodape lado={<Nota>Para o fiscal assinar no DocuSign, a Lotufo prepara o PDF com as âncoras.</Nota>}>

@@ -34,7 +34,7 @@ INTERVALO_SEG = 600         # P26: o servidor le as conversas a cada 10 minutos
 TIPOS_DA_MEDICAO = ("protocolo", "espelho")     # P11: envios ligados a' medicao por `envio_medicoes`
 ESTADOS_FECHADOS = ("recebida", "cancelada", "desistida")
 _CAMPOS = ("id, medicao_id, envio_id, remetente, remetente_nome, recebida_em, assunto, trecho, anexos, criado_em, "
-           "siga_processo_id")
+           "siga_processo_id, classificacao, classificacao_texto, classificada_em")
 
 
 def _linha(r) -> dict:
@@ -76,10 +76,21 @@ def da_medicao(conn, medicao_id: int) -> list[dict]:
     """As respostas da medicao, da mais nova para a mais antiga, com as planilhas .xlsx guardadas (#954). Entram as do
     e-mail que levou esta medicao junto com outra (#957)."""
     linhas = [_linha(r) for r in conn.execute(
-        f"SELECT {', '.join('r.' + c.strip() for c in _CAMPOS.split(','))} FROM medicao_respostas_orgao r "
+        f"SELECT {', '.join('r.' + c.strip() for c in _CAMPOS.split(','))}, e.tipo AS envio_tipo, "
+        "u.nome AS classificada_por FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
+        "LEFT JOIN usuarios u ON u.id=r.classificada_por "
         f"WHERE {_DA_MEDICAO} ORDER BY r.recebida_em DESC, r.id DESC", (medicao_id, medicao_id))]
-    planilhas = _planilhas(conn, [x["id"] for x in linhas])
-    return [{**x, "planilhas": planilhas.get(x["id"], [])} for x in linhas]
+    ids = [x["id"] for x in linhas]
+    planilhas = _planilhas(conn, ids)
+    anexados: dict[int, list[dict]] = {}
+    if ids:
+        for a in conn.execute("SELECT id, resposta_id, nome, tamanho FROM medicao_resposta_arquivos "
+                              f"WHERE resposta_id IN ({','.join('?' * len(ids))}) ORDER BY id", ids):
+            anexados.setdefault(a["resposta_id"], []).append({"id": a["id"], "nome": a["nome"],
+                                                              "tamanho": a["tamanho"]})
+    abertos = {r["resposta_id"] for r in _pedidos_em_aberto(conn) if r["medicao_id"] == medicao_id}
+    return [{**x, "planilhas": planilhas.get(x["id"], []), "arquivos": anexados.get(x["id"], []),
+             "pedido_aberto": x["id"] in abertos} for x in linhas]
 
 
 def planilha(conn, medicao_id: int, anexo_id: int) -> dict | None:
@@ -365,3 +376,96 @@ def agendar(intervalo_seg: int = INTERVALO_SEG) -> threading.Thread:
     t = threading.Thread(target=loop, name="respostas-orgao", daemon=True)
     t.start()
     return t
+
+
+# --- classificacao da resposta (#957, P13) ------------------------------------------------------------------------
+
+# A escolha de quem opera, com um clique: o sistema nao adivinha o sentido da resposta (decisao do dono de 05/12/2026)
+CLASSIFICACOES = {"pediu_documento": "Pediu documento", "pediu_revisao": "Pediu revisão", "aprovou": "Aprovou",
+                  "informou_protocolo": "Informou protocolo", "nada_a_fazer": "Nada a fazer", "outros": "Outros"}
+PEDIDOS = ("pediu_documento", "pediu_revisao")
+TEXTO_MAX = 2000
+
+# Os envios do sistema que levaram a medicao: planilha/carta, complemento, nota e espelho
+_ENVIOS_DA_MEDICAO = ("SELECT envio_id, medicao_id FROM medicao_planilha_envios UNION "
+                      "SELECT envio_id, medicao_id FROM medicao_complemento_envios UNION "
+                      "SELECT envio_id, medicao_id FROM envio_medicoes")
+
+
+def _medicoes_da_resposta(conn, resposta_id: int) -> list[int]:
+    """A medicao da resposta e as outras do e-mail que a levou junto (nota ou espelho de mais de uma medicao)."""
+    return [r[0] for r in conn.execute(
+        "SELECT medicao_id FROM medicao_respostas_orgao WHERE id=? UNION "
+        "SELECT em.medicao_id FROM envio_medicoes em JOIN medicao_respostas_orgao r ON r.envio_id=em.envio_id "
+        "WHERE r.id=? ORDER BY 1", (resposta_id, resposta_id))]
+
+
+def pedidos_abertos(conn) -> dict[int, dict]:
+    """As medicoes com pedido do orgao em aberto, cada uma com o pedido mais recente: {medicao_id: {resposta_id,
+    classificacao, recebida_em}}. O pedido (documento ou revisao) fica aberto ate' o proximo envio do sistema
+    naquela medicao depois da resposta (revisao, complemento, nota ou espelho) ou ate' a troca da classificacao. A
+    fila poe a medicao com pedido aberto "com a Lotufo" (`fila_medicoes.com_quem`)."""
+    abertos: dict[int, dict] = {}
+    for r in _pedidos_em_aberto(conn):
+        abertos[r["medicao_id"]] = {"resposta_id": r["resposta_id"], "classificacao": r["classificacao"],
+                                    "recebida_em": r["recebida_em"]}
+    return abertos
+
+
+def _pedidos_em_aberto(conn) -> list:
+    """(medicao_id, resposta_id, classificacao, recebida_em) de cada pedido aberto, do mais antigo ao mais novo."""
+    marcas = ",".join("?" * len(PEDIDOS))
+    return conn.execute(
+            "SELECT x.medicao_id, r.id AS resposta_id, r.classificacao, r.recebida_em FROM medicao_respostas_orgao r "
+            "JOIN (SELECT id AS resposta_id, medicao_id FROM medicao_respostas_orgao UNION "
+            "SELECT r2.id, em.medicao_id FROM medicao_respostas_orgao r2 JOIN envio_medicoes em "
+            "ON em.envio_id=r2.envio_id) x ON x.resposta_id=r.id "
+            f"WHERE r.classificacao IN ({marcas}) AND NOT EXISTS ("
+            f"SELECT 1 FROM ({_ENVIOS_DA_MEDICAO}) d JOIN envios e ON e.id=d.envio_id "
+            "WHERE d.medicao_id=x.medicao_id AND e.enviado_em > datetime(r.recebida_em)) "
+            "ORDER BY r.recebida_em, r.id", PEDIDOS).fetchall()
+
+
+def arquivo_da_resposta(conn, medicao_id: int, arquivo_id: int) -> dict | None:
+    """O arquivo que a pessoa anexou ao classificar como "Outros", so' se a resposta aparece na medicao pedida."""
+    r = conn.execute("SELECT a.nome, a.arquivo FROM medicao_resposta_arquivos a JOIN medicao_respostas_orgao r "
+                     f"ON r.id=a.resposta_id WHERE a.id=? AND {_DA_MEDICAO}",
+                     (arquivo_id, medicao_id, medicao_id)).fetchone()
+    return dict(r) if r else None
+
+
+def classificar(conn, usuario_id: int, medicao_id: int, resposta_id: int, classificacao: str, texto: str | None,
+                arquivo: tuple[str, bytes, str] | None) -> dict:
+    """Grava a classificacao da resposta (a ultima vale; cada troca fica na auditoria). "Outros" pede texto ou
+    arquivo e guarda os dois; nas outras escolhas texto e arquivo sao recusados (o clique e' a classificacao).
+    LookupError: a resposta nao aparece nesta medicao. ValueError: escolha ou texto invalido."""
+    if classificacao not in CLASSIFICACOES:
+        raise ValueError("classificação desconhecida")
+    texto = (texto or "").strip() or None
+    if texto and len(texto) > TEXTO_MAX:
+        raise ValueError(f"o texto passa de {TEXTO_MAX} caracteres")
+    if classificacao == "outros":
+        if not texto and arquivo is None:
+            raise ValueError("em Outros, escreva o que o órgão disse ou anexe o documento")
+    elif texto or arquivo is not None:
+        raise ValueError("texto e arquivo só em Outros")
+    gravado = arquivos.gravar_bytes("respostas", arquivo[1], arquivo[2]) if arquivo is not None else None
+    with db.mutacao(conn):
+        antes = conn.execute(f"SELECT r.id, r.classificacao, r.classificacao_texto FROM medicao_respostas_orgao r "
+                             f"WHERE r.id=? AND {_DA_MEDICAO}", (resposta_id, medicao_id, medicao_id)).fetchone()
+        if antes is None:
+            raise LookupError("Resposta não encontrada nesta medição")
+        conn.execute("UPDATE medicao_respostas_orgao SET classificacao=?, classificacao_texto=?, classificada_por=?, "
+                     "classificada_em=datetime('now') WHERE id=?", (classificacao, texto, usuario_id, resposta_id))
+        arquivo_id = None
+        if gravado is not None:
+            arquivo_id = conn.execute(
+                "INSERT INTO medicao_resposta_arquivos (resposta_id, nome, arquivo, sha256, tamanho, usuario_id) "
+                "VALUES (?,?,?,?,?,?)", (resposta_id, arquivo[0][:200], gravado[0], gravado[1], len(arquivo[1]),
+                                          usuario_id)).lastrowid
+        auditoria.registrar(conn, usuario_id, "medicao.resposta_classificada", "medicao", medicao_id,
+                            {"classificacao": antes["classificacao"], "texto": antes["classificacao_texto"]},
+                            {"resposta_id": resposta_id, "classificacao": classificacao, "texto": texto,
+                             **({"arquivo": {"id": arquivo_id, "nome": arquivo[0][:200], "sha256": gravado[1]}}
+                                if gravado else {})})
+    return next(x for x in da_medicao(conn, medicao_id) if x["id"] == resposta_id)

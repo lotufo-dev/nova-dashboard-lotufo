@@ -72,8 +72,17 @@ describe("listaMedicoes (#925)", () => {
     expect(ROTULO_DO_ATO).toEqual({
       iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
       gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", enviar_nota: "Enviar a nota",
-      anexar_nota: "Anexar PDF da nota",
+      anexar_nota: "Anexar PDF da nota", atender_pedido: "Atender pedido",
     });
     expect([diasUteis(0), diasUteis(1), diasUteis(12)]).toEqual(["hoje", "1 dia útil", "12 dias úteis"]);
+  });
+});
+
+describe("Atender pedido (#957)", () => {
+  it("o pedido do órgão leva às respostas; os outros atos, ao passo da vez", async () => {
+    const { secaoDoAto } = await import("./filaMedicoes");
+    expect(secaoDoAto("atender_pedido", 6)).toBe("respostas");
+    expect(secaoDoAto("gerar_espelho", 3)).toBe("passo-3");
+    expect(secaoDoAto(null, 2)).toBe("passo-2");
   });
 });

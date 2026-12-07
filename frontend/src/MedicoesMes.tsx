@@ -1,3 +1,4 @@
+import { secaoDoAto } from "./filaMedicoes";
 import { useEffect, useState, type ReactNode } from "react";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
@@ -84,7 +85,7 @@ function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; ho
  *  outras, como na Fila. */
 function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes; opera: boolean; competencia: string; hoje: string; ir: Ir; trocando: boolean }) {
   if (l.etapa === "recebido") return null;
-  if (l.etapa === "protocolado") {
+  if (l.etapa === "protocolado" && l.acao !== "atender_pedido") {      // #957: o pedido do orgao no Pagamento pede ato
     const n = l.protocolo?.em_aberto_dias;
     const texto = n === null || n === undefined ? "" : n <= 0 ? "em aberto desde hoje" : `em aberto há ${n} ${n === 1 ? "dia" : "dias"}`;
     return <div className="med-siga"><Espera>Aguardando pagamento</Espera>{texto && <span className="k-parada__apoio">{texto}</span>}</div>;
@@ -106,7 +107,7 @@ function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes
   const nome = `${rotulo}: ${l.medicao ? `${l.medicao} de ` : ""}${l.obra}`;
   return l.medicao_id === null
     ? <BotaoAto para={{ tela: "nova-medicao", obra: l.contrato_id }} busca={{ competencia }} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>
-    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={l.passo ? `passo-${l.passo.numero}` : undefined} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>;
+    : <BotaoAto para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} secao={l.passo ? secaoDoAto(l.acao, l.passo.numero) : undefined} ir={ir} rotulo={nome} desligado={trocando}>{rotulo}</BotaoAto>;
 }
 
 function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
