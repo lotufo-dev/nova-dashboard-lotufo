@@ -7,6 +7,8 @@ import sqlite3
 from app import arquivos, auditoria, db, medicoes
 
 TIPOS = {"carta": "Carta", "planilha": "Planilha"}
+# a carta e' PDF; a planilha, a .xlsx ou o PDF dela (revisao da #955: o rotulo confere com o arquivo)
+EXTENSOES = {"carta": ("pdf",), "planilha": ("xlsx", "pdf")}
 # o passo 1 so' esta' "não feito" depois dele: antes, a planilha/carta se registra pelo caminho de sempre
 ESTADOS_ANTES = ("prevista", "planilha_gerada", "planilha_enviada")
 
@@ -15,6 +17,25 @@ def sem_planilha(conn, m) -> bool:
     """O passo "Planilha e carta" nao foi feito pelo sistema: nenhuma versao registrada e nenhum envio."""
     return not m["planilha_enviada_em"] and conn.execute(
         "SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1", (m["id"],)).fetchone() is None
+
+
+def nasceu_no_espelho(conn, medicao_id: int) -> bool:
+    """A medicao foi criada pelo espelho (`medicoes.criar_para_espelho`, a que "Emitir espelho direto" usa): o evento
+    de criacao ja' em `espelho_gerado`. A medicao da planilha/carta, a prevista e a da carga do historico nao entram."""
+    return conn.execute(
+        "SELECT 1 FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND acao='medicao.criar' "
+        "AND json_extract(depois, '$.estado')='espelho_gerado' LIMIT 1", (str(medicao_id),)).fetchone() is not None
+
+
+def passos_nao_feitos(conn, m) -> list[int]:
+    """#955 (P32): os passos (1 = Planilha e carta, 2 = Analise do orgao) que a medicao do espelho direto passou sem
+    eles serem feitos pelo sistema. A UNICA leitura disso: a aba e o corpo do passo usam esta lista."""
+    if m["estado"] in (*ESTADOS_ANTES, "cancelada", "desistida") or not nasceu_no_espelho(conn, m["id"]):
+        return []
+    out = [1] if sem_planilha(conn, m) else []
+    sem_boletim = m["valor_atestado_centavos"] is None and not m["atestado_em"] and conn.execute(
+        "SELECT 1 FROM medicao_atestos WHERE medicao_id=? LIMIT 1", (m["id"],)).fetchone() is None
+    return out + ([2] if sem_boletim else [])
 
 
 def conferir(conn, medicao_id: int, tipo: str) -> dict:
@@ -29,14 +50,16 @@ def conferir(conn, medicao_id: int, tipo: str) -> dict:
         raise ValueError(f"{nome} está {medicoes.rotulo_estado(m['estado'])}")
     if m["estado"] in ESTADOS_ANTES:
         raise ValueError(f"{nome} ainda está no passo Planilha e carta: registre a planilha e carta por ele")
-    if not sem_planilha(conn, m):
-        raise ValueError(f"{nome} tem a planilha e carta registrada pelo sistema")
+    if 1 not in passos_nao_feitos(conn, m):
+        raise ValueError(f"{nome} não tem o passo Planilha e carta em aberto para anexo")
     return dict(m)
 
 
 def anexar(conn: sqlite3.Connection, usuario_id: int, medicao_id: int, tipo: str, nome: str, dados: bytes,
            ext: str) -> int:
     conferir(conn, medicao_id, tipo)
+    if ext not in EXTENSOES[tipo]:
+        raise ValueError("A carta é um PDF" if tipo == "carta" else "A planilha é uma .xlsx ou um PDF")
     rel, sha = arquivos.gravar_bytes("anexos", dados, ext)
     with db.mutacao(conn):
         conferir(conn, medicao_id, tipo)        # de novo sob o lock: o estado pode ter mudado no meio

@@ -244,7 +244,7 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
   if (!vigente) {
     if (d.planilha_enviada_em) return <FeitoEm data={fmtDataPura(d.planilha_enviada_em)} atual={atual} aoIrAtual={aoIrAtual} />;
     // #955 (P32): o passo que a medicao passou sem ele (espelho direto): "não feito pelo sistema", aberto para anexo
-    if (d.pode_anexar_fora || (d.anexos_fora ?? []).length > 0) {
+    if ((d.passos_nao_feitos ?? []).includes(1) || (d.anexos_fora ?? []).length > 0) {
       return <PlanilhaNaoFeita d={d} podeEditar={podeEditar && !!d.pode_anexar_fora} atual={atual} aoIrAtual={aoIrAtual} aoMudar={depois} />;
     }
     return <Traco />;

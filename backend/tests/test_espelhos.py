@@ -1487,7 +1487,10 @@ def test_escape_deixa_a_planilha_e_carta_aberta_para_anexo_sem_mexer_no_valor(am
     eid = espelhos.gerar(conn, u, cid, 40, "2026-01", {"medicao": 1_000_01})
     mid = espelhos.detalhe(conn, eid)["medicoes"][0]["id"]
     d = medicoes.detalhe(conn, mid)
-    assert (d["estado"], d["anexos_fora"], d["pode_anexar_fora"]) == ("espelho_gerado", [], True)
+    assert (d["estado"], d["anexos_fora"], d["pode_anexar_fora"], d["passos_nao_feitos"]) == (
+        "espelho_gerado", [], True, [1, 2])
+    with pytest.raises(ValueError, match="carta é um PDF"):
+        anexos_fora.anexar(conn, u["id"], mid, "carta", "c.xlsx", b"PK", "xlsx")
     with pytest.raises(ValueError, match="carta ou a planilha"):
         anexos_fora.anexar(conn, u["id"], mid, "oficio", "x.pdf", b"%PDF-1", "pdf")
     a1 = anexos_fora.anexar(conn, u["id"], mid, "carta", "carta.pdf", b"%PDF-1 carta", "pdf")
@@ -1517,6 +1520,19 @@ def test_anexo_fora_recusa_antes_do_passo_e_na_medicao_com_planilha(ambiente):
     # a medicao com planilha/carta enviada (registrada por fora) e boletim: o passo foi feito
     conn.execute("UPDATE medicoes SET planilha_enviada_em='2026-01-20' WHERE id=?", (antes,)); conn.commit()
     _boletim(conn, u, antes, 1_000_01)
-    with pytest.raises(ValueError, match="tem a planilha e carta registrada"):
+    with pytest.raises(ValueError, match="não tem o passo Planilha e carta em aberto"):
         anexos_fora.anexar(conn, u["id"], antes, "carta", "c.pdf", b"%PDF-1", "pdf")
     assert medicoes.detalhe(conn, antes)["pode_anexar_fora"] is False
+    # a medicao que nao nasceu do espelho (historico, carga) nao ganha "não feito", mesmo sem planilha nem boletim
+    velha = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                         "VALUES (?, 42, 'execucao', '2025-01', 'recebida', 100)", (cid,)).lastrowid
+    conn.commit()
+    assert medicoes.detalhe(conn, velha)["passos_nao_feitos"] == []
+
+
+def test_escape_com_boletim_depois_deixa_so_a_planilha_nao_feita(ambiente):
+    conn, u, cid = ambiente
+    eid = espelhos.gerar(conn, u, cid, 43, "2026-01", {"medicao": 1_000_01})
+    mid = espelhos.detalhe(conn, eid)["medicoes"][0]["id"]
+    _boletim(conn, u, mid, 1_000_01)
+    assert medicoes.detalhe(conn, mid)["passos_nao_feitos"] == [1]

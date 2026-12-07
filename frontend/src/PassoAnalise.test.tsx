@@ -38,7 +38,7 @@ describe("passo feito: o boletim registrado e a diferença (issue #288)", () => 
 
   it("passou da Análise sem boletim (espelho direto, #955): Não feito pelo sistema e Registrar boletim", () => {
     const ESCAPE = { ...M, estado: "espelho_gerado", boletins: [], atestado_em: null, valor_atestado_centavos: null } as Medicao;
-    ver(ESCAPE, null, { atual: "Espelhos", aoIrAtual: vi.fn() });
+    ver(ESCAPE, null, { naoFeito: true, atual: "Espelhos", aoIrAtual: vi.fn() });
     expect(screen.getByText("Não feito pelo sistema")).toBeTruthy();
     expect(screen.queryByText(/Feito em/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Registrar boletim" }));

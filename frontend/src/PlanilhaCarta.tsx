@@ -356,6 +356,8 @@ export type DetalhePlanilha = {
   dias_uteis_no_orgao?: number | null;
   /** #955 (P32): a carta e a planilha anexadas depois, no passo nao feito pelo sistema (so' documento) */
   anexos_fora?: AnexoFora[]; pode_anexar_fora?: boolean;
+  /** #955 (P32): os passos (1, 2) que a medicao do espelho direto passou sem eles; a aba e o corpo leem daqui */
+  passos_nao_feitos?: number[];
 };
 export type AnexoFora = { id: number; tipo: "carta" | "planilha"; nome: string; tamanho: number; criado_em: string; usuario: string | null };
 

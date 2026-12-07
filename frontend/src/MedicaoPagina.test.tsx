@@ -1061,7 +1061,7 @@ describe("Página da medição: a planilha/carta", () => {
 
   it("#955: a medição do espelho direto mostra Planilha e carta e Análise do órgão sem o visto, como não feitos pelo sistema", async () => {
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado" }],
-      "/api/medicoes/5": { ...detalhePlanilha("espelho_gerado"), planilha_enviada_em: null, planilhas: [] } });
+      "/api/medicoes/5": { ...detalhePlanilha("espelho_gerado"), planilha_enviada_em: null, planilhas: [], passos_nao_feitos: [1, 2] } });
     pagina();
     await painel("Espelhos");
     expect(aba("Planilha e carta, não feito pelo sistema")).toBeTruthy();

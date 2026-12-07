@@ -254,6 +254,19 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     return () => { vivo = false; };
   }, [lerPlanilha, chaveRevisao, medicaoId, leituraLista, tentativa]);
   const planilha = planilhaDe?.chave === chaveRevisao ? planilhaDe.d : null;
+  // #955 (P32): os passos que a medicao do espelho direto passou sem eles (a leitura do servidor, a mesma do corpo do
+  // passo). Fora dos estados da planilha/carta o detalhe nao e' lido acima: le aqui
+  const [naoFeitosDe, setNaoFeitosDe] = useState<{ chave: string; passos: number[] } | null>(null);
+  useEffect(() => {
+    if (!comPlanilha || lerPlanilha) return;
+    let vivo = true;
+    const chave = chaveRevisao;
+    api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`).then(d => {
+      if (vivo) setNaoFeitosDe({ chave, passos: d?.passos_nao_feitos ?? [] });
+    }).catch(() => {});
+    return () => { vivo = false; };
+  }, [comPlanilha, lerPlanilha, chaveRevisao, medicaoId, leituraLista, tentativa]);
+  const passosNaoFeitos = (lerPlanilha ? planilha?.passos_nao_feitos : naoFeitosDe?.chave === chaveRevisao ? naoFeitosDe.passos : null) ?? [];
   useEffect(() => {
     let vivo = true;
     api<PainelSiga>("/api/siga").then(p => { if (vivo) setProcessosSiga(p?.processos ?? []); }).catch(() => {});
@@ -488,7 +501,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         return <>{planilhaMtpar}<PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar}
           feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} /></>;
       }
-      return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} atual={nomeAtual}
+      return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
         aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
@@ -734,7 +747,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           const fechado = !abrivel(n);
           // #955 (P32): a medicao que passou da Planilha e carta ou da Analise sem elas (espelho direto): sem o visto,
           // "não feito pelo sistema"; o passo segue abrindo, para o anexo opcional depois
-          const naoFeito = s === "feito" && atual !== 0 && !datas[n] && (n === 1 || n === 2);
+          const naoFeito = s === "feito" && passosNaoFeitos.includes(n);
           const feito = s === "feito" && (atual !== 0 || !!datas[n]) && !naoFeito;
           const espera = !!esperaAqui && s === "atual";
           const nome = PASSOS[n - 1];
