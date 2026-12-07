@@ -471,8 +471,8 @@ def entradas_pela_medicao(regra: dict, entradas: dict[str, int], travados: dict[
         campos = [e for e in regra["entradas"] if TIPO_POR_NATUREZA[e["natureza"]] == tipo]
         if not campos:
             continue
-        soma = sum(int(saida.get(e["chave"]) or 0) for e in campos)
-        if soma or tipo in opcionais:
+        # digitado = algum campo com valor (a divisao +X e -X soma zero e continua digitada: revisao da #955)
+        if any(int(saida.get(e["chave"]) or 0) for e in campos) or tipo in opcionais:
             continue
         if len(campos) == 1:
             saida[campos[0]["chave"]] = valor

@@ -393,7 +393,8 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
                              "motivo": motivo,
                              "arquivos": resumo,
                              # #955 (P16): o valor usado diferente do aprovado (senao do pedido), sem trava
-                             **({"diferencas": difere} if difere else {}),
+                             **({"diferencas": {t: {"centavos": d, "fonte": travados[t][1]}
+                                                for t, d in difere.items()}} if difere else {}),
                              **({"sem_boletim": {"justificativa": justificativa_sem_boletim.strip(),
                                                  "medicoes": [m["id"] for m in sem_boletim]}} if sem_boletim else {})})
         for m in sem_boletim:
@@ -510,9 +511,25 @@ def valor_no_espelho(conn, espelho_id: int, medicao_id: int) -> dict:
     return {"valor_centavos": None, "origem": None, "sem_valor": porque}
 
 
+def _diferencas_do_aprovado(conn, espelho_ids: set[int]) -> dict[tuple[int, str], int]:
+    """#955 (P16): {(espelho, tipo): valor no espelho menos o aprovado} das medicoes em que o espelho saiu, por escolha
+    de quem gerou, com valor diferente do APROVADO (boletim ou atestado) daquela hora; vem da auditoria de `gerar`. A
+    diferenca contra o pedido nao entra: sem aprovado na hora, o boletim que chega depois se compara com o espelho."""
+    out: dict[tuple[int, str], int] = {}
+    ids = sorted(espelho_ids)
+    for i in range(0, len(ids), 500):
+        lote = ids[i:i + 500]
+        for r in conn.execute("SELECT entidade_id, depois FROM audit_log WHERE acao='espelho.gerar' AND entidade='espelho' "
+                              f"AND entidade_id IN ({','.join('?' * len(lote))})", [str(x) for x in lote]):
+            for tipo, d in (json.loads(r["depois"] or "{}").get("diferencas") or {}).items():
+                if isinstance(d, dict) and d.get("fonte") in ("boletim", "atestado"):
+                    out[(int(r["entidade_id"]), tipo)] = int(d["centavos"])
+    return out
+
+
 def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
     """Medicoes com espelho gerado, enviado ou nota emitida cujo aprovado vigente difere do valor delas no espelho
-    vigente mais novo (`situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
+    vigente mais novo, menos a diferenca escolhida contra o aprovado ao gerar (#955; `situacao` APROVADO_MUDOU, ou NOTA_EMITIDA na nota emitida, onde o espelho nao se gera mais).
 
     O valor do espelho vem de `espelho_medicoes.valor_centavos` (065); o negativo do reajuste, de
     `valor_com_sinal_centavos` (078, issue #589). No espelho de antes da coluna: das entradas
@@ -543,6 +560,7 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
         "JOIN espelho_medicoes em ON em.espelho_id=e.id AND em.medicao_id=m.id ORDER BY m.id",
         (*ESTADOS_DO_AVISO, medicao_id, medicao_id)).fetchall()
     regras: dict[int, tuple | None] = {}
+    escolhidos = _diferencas_do_aprovado(conn, {r["espelho_id"] for r in linhas})
     out = []
     for r in linhas:
         valor = r["valor_centavos"]
@@ -553,9 +571,14 @@ def desatualizadas(conn, medicao_id: int | None = None) -> list[dict]:
             if valor is None:
                 # o que o espelho travou ao ser gerado (#284): o aprovado de entao, senao o pedido
                 valor = r["aprovado_no_espelho"] if r["aprovado_no_espelho"] is not None else r["pedido"]
+        # #955 (P16): o espelho que saiu com valor diferente do aprovado (a diferenca so' aparece) compara o aprovado
+        # de hoje com o aprovado de quando foi gerado: o aviso e' do aprovado que MUDOU depois do espelho
+        referencia = valor
+        if valor is not None and (r["espelho_id"], r["tipo"]) in escolhidos:
+            referencia = valor - escolhidos[(r["espelho_id"], r["tipo"])]
         if valor is None:
             situacao = NOTA_EMITIDA if r["estado"] == "nota_emitida" else NAO_CONFERIDO
-        elif r["aprovado"] != valor:
+        elif r["aprovado"] != referencia:
             situacao = NOTA_EMITIDA if r["estado"] == "nota_emitida" else APROVADO_MUDOU
         else:
             continue

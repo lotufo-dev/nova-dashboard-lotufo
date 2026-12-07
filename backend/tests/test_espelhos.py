@@ -650,7 +650,11 @@ def test_digitado_diferente_do_aprovado_grava_e_mostra_a_diferenca(ambiente):
         "espelho_gerado", 12_345_67, 12_000_01)
     a = conn.execute("SELECT depois FROM audit_log WHERE acao='espelho.gerar' AND entidade_id=?",
                      (str(eid),)).fetchone()
-    assert json.loads(a["depois"])["diferencas"] == {"execucao": 345_66}
+    assert json.loads(a["depois"])["diferencas"] == {"execucao": {"centavos": 345_66, "fonte": "boletim"}}
+    # revisao independente: a escolha de outro valor nao e' "o aprovado mudou depois do espelho"
+    assert espelhos.desatualizadas(conn, mid) == []
+    _boletim(conn, u, mid, 11_999_99, "2026-02-12", sha="b")     # glosa depois do espelho: o aviso vem
+    assert [d["situacao"] for d in espelhos.desatualizadas(conn, mid)] == [espelhos.APROVADO_MUDOU]
 
 
 def test_glosa_vira_evento_novo_e_o_espelho_usa_o_ultimo(ambiente):
