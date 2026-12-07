@@ -71,6 +71,13 @@ function ParadoHa({ p }: { p: ProcessoSiga }) {
   return <Parada tom={tomDoTempo(p)} dias={dias === 0 ? "menos de 1 dia útil" : diasUteis(dias)} apoio={apoio} />;
 }
 
+/** O nº do processo pode quebrar depois da barra ("SINFRA-PRO-2026/" "00001"): a 1024 px a coluna cabe sem rolar. */
+function NumeroQuebravel({ n }: { n: string }) {
+  // a parte antes da barra nao quebra nos hifens (e o texto copiado continua o numero exato)
+  const i = n.lastIndexOf("/");
+  return i < 0 ? <>{n}</> : <><span className="sg-sem-quebra">{n.slice(0, i + 1)}</span><wbr />{n.slice(i + 1)}</>;
+}
+
 const tomDoTempo = (p: ProcessoSiga) => p.situacao_tempo === "critico" ? "ruim" as const : p.situacao_tempo === "breve" ? "alerta" as const : undefined;
 
 function Linha({ p, robo, podeEditar, ir, destaque }: {
@@ -102,7 +109,7 @@ function Linha({ p, robo, podeEditar, ir, destaque }: {
         )}
         {naoLido && <span className="k-tabela__sub sg-motivo"><span className="k-prazo k-prazo--texto k-prazo--alerta">{naoLido}</span></span>}
       </th>
-      <td data-rotulo="Nº do processo" className="k-tabela__curta k-num">{p.numero || traco}</td>
+      <td data-rotulo="Nº do processo" className="k-num sg-numero">{p.numero ? <NumeroQuebravel n={p.numero} /> : traco}</td>
       {p.encerrado ? (
         <>
           <td data-rotulo="Setor"><span className="k-tabela__forte">{p.setor || "—"}</span></td>

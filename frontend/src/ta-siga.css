@@ -56,6 +56,8 @@
 .sg-espera b { font-weight: 500; color: var(--ta-cinza-700); }
 /* #983: o recuo de 10 px nas colunas curtas devolve ao Processo a largura */
 .sg-caixa { margin: 0; }
+.sg-tabela .k-parada__dias { white-space: nowrap; }
+.sg-sem-quebra { white-space: nowrap; }
 @media (min-width: 768px) { .sg-tabela > * > tr > :not(:first-child):not(:last-child) { padding-left: 10px; padding-right: 10px; } }
 @media (max-width: 767px) {
   .sg-tabela td.sg-detalhes { grid-column: 1 / -1; }
