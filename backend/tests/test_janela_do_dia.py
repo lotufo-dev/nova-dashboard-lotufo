@@ -3,6 +3,7 @@ import datetime
 
 from app import auditoria, db, janela_do_dia, tempo
 from tests.test_api_planilha_envio import _enviada, _entrar, _linha, _planilha, _resposta_simulada, api  # noqa: F401
+from tests.test_api_medicoes import _registrar_boletim
 from tests.test_respostas_servidor import _envio_da_medicao, _rodada
 
 UTC = datetime.timezone.utc
@@ -36,13 +37,19 @@ def test_primeiro_acesso_do_dia_mostra_o_que_entrou_desde_o_anterior(api, tmp_pa
     mid, _, conversa = _enviada(cl, cid)
     _resposta_simulada(tmp_path, conversa)
     assert _rodada() == 1
-    aprovada, emitida = _planilha(cl, cid, numero=2), _planilha(cl, cid, numero=3)
-    _estado(aprovada, "boletim_recebido")
+    # a aprovada pelo caminho real: o boletim registrado (auditoria `medicao.valor_atestado`, segunda revisao)
+    aprovada, _, _ = _enviada(cl, cid, numero=2)
+    assert _registrar_boletim(cl, aprovada).status_code == 201
+    emitida = _planilha(cl, cid, numero=3)
     _estado(emitida, "nota_emitida")
     _estado(emitida, "espelho_gerado")          # passagem que nao entra na janela
     c = db.get_conn()
-    c.execute("INSERT INTO siga_processos (codigo, medicao_id) VALUES ('AbCdEf1234', ?)", (mid,))
-    c.commit(); c.close()
+    # o processo do SIGA que o robo criou antes e foi ligado a' medicao depois do acesso anterior
+    with db.mutacao(c):
+        c.execute("INSERT INTO siga_processos (codigo, criado_em) VALUES ('AbCdEf1234', '2026-01-01 00:00:00')")
+        auditoria.registrar(c, 1, "siga.vinculo_medicao", "siga_processo", 1, None,
+                            {"categoria": "medicoes", "contrato_id": cid, "medicao_id": mid})
+    c.close()
     r = cl.post("/api/inicio/janela-do-dia").json()
     assert r["mostrar"] is True and r["desde"]
     assert sorted((x["tipo"], x["medicao_id"]) for x in r["itens"]) == sorted(
@@ -90,3 +97,15 @@ def test_diretoria_nao_tem_janela(api):
     c.close()
     _entrar(cl, "diretoria@lotufo.com")
     assert cl.post("/api/inicio/janela-do-dia").status_code == 403
+
+
+def test_glosa_no_boletim_ja_recebido_nao_e_medicao_aprovada(api):
+    cl, cid, _ = api
+    _acesso_anterior(1.5)
+    mid = _planilha(cl, cid)
+    c = db.get_conn()
+    with db.mutacao(c):
+        auditoria.registrar(c, 1, "medicao.valor_atestado", "medicao", mid, {"estado": "boletim_recebido"},
+                            {"estado": "boletim_recebido", "valor_atestado_centavos": 100})
+    c.close()
+    assert cl.post("/api/inicio/janela-do-dia").json()["itens"] == []

@@ -385,7 +385,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
                 </button>
               )}
               {usuario.perfil !== "diretoria" && <Sino ir={ir} />}
-              {usuario.perfil !== "diretoria" && <JanelaDoDia ir={ir} />}
+              {usuario.perfil !== "diretoria" && <JanelaDoDia ir={ir} usuarioId={usuario.id} />}
               <Avatar usuario={usuario} ir={ir} />
             </div>
           </div>

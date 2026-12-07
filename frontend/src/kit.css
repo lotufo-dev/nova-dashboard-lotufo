@@ -177,6 +177,8 @@
   --k-duracao-pulso: 2s;                   /* o pulso do esqueleto (k-pulsar; animate-pulse do Tailwind) */
   --k-duracao-balanco: 1.2s;               /* a nuvem do arrasto sobe e desce (Nova medição, #952) */
   --k-curva-pulso: cubic-bezier(0.4, 0, 0.6, 1);   /* a curva do animate-pulse */
+  --k-duracao-pulso-sino: 1.5s;            /* o pulso do sino com notificação não vista (#957; animate-ping do Tailwind) */
+  --k-curva-pulso-sino: cubic-bezier(0, 0, 0.2, 1);  /* a curva do animate-ping */
   --k-espera-esqueleto: 300ms;             /* o esqueleto só aparece se a leitura passar disto (regra da casca) */
 
   /* área de toque (conferência): a área que recebe o clique nas peças desenhadas com menos de 40 px (o X do chip, o ⓘ, a
@@ -608,6 +610,8 @@
   .k-pagina *, .k-pagina *::before, .k-pagina *::after { transition: none !important; scroll-behavior: auto !important; }
   .k-pagina *:not(.k-girador), .k-pagina *::before, .k-pagina *::after { animation: none !important; }
   .k-girador { animation-duration: var(--k-duracao-giro-lento); }
+  /* o pulso parado ficaria escondido atras da bolinha (mesmo tamanho): vira um anel fixo em volta dela */
+  .k-sino__pulso { animation: none; transform: scale(1.4); opacity: 0.45; }
 }
 
 /* ------------------------------------------------------------------ só para quem ouve a tela
@@ -797,9 +801,9 @@
 .k-sino__numero--info { background: var(--ta-ceu-500); }
 /* #957 (P17, decisao do dono de 05/12/2026): o pulso do sino do TailAdmin original, enquanto houver item que a pessoa ainda
    nao viu no painel; a unica excecao ao laranja so' no logo (docs/adr/0019). Fica atras da bolinha, no mesmo canto; com
-   menos movimento (base.css) ele para e fica so' o anel. */
+   menos movimento ele para e fica um anel fixo em volta dela (bloco prefers-reduced-motion acima). */
 .k-sino__pulso { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: var(--ta-raio-pilula);
-  background: var(--ta-logo); pointer-events: none; animation: k-sino-pulso 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; }
+  background: var(--ta-logo); pointer-events: none; animation: k-sino-pulso var(--k-duracao-pulso-sino) var(--k-curva-pulso-sino) infinite; }
 @keyframes k-sino-pulso { 75%, 100% { transform: scale(2); opacity: 0; } }
 .k-sino__fechar { flex: none; }
 .k-sino__lista { flex: 1 1 auto; min-height: 0; margin: 0; padding: var(--k-espaco-1) 0 0; overflow-y: auto; list-style: none; }

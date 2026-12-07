@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, EVENTO_SESSAO_VOLTOU } from "./api";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Janela } from "./pecasKit";
 import { cliqueSimples, hrefDe, type Ir, type Rota } from "./rota";
@@ -20,35 +20,59 @@ type Resposta = { mostrar: boolean; desde: string | null; itens: Novidade[] };
 
 /** Onde cada novidade se resolve na pagina da medicao. */
 const SECAO: Record<TipoNovidade, string | undefined> = {
-  resposta: "respostas", nota_emitida: "passo-5", aprovada: "passo-4", protocolo: undefined,
+  resposta: "respostas", nota_emitida: "passo-5", aprovada: "passo-3", protocolo: undefined,
 };
 const ICONE: Record<TipoNovidade, NomeIconeKit> = {
   resposta: "balao", nota_emitida: "nota", protocolo: "documento", aprovada: "feito",
 };
 
-/** Um pedido por carga da pagina: o servidor conta o acesso a cada pedido, e a montagem dupla (StrictMode, remontagem da
- *  moldura) nao pode gastar o "primeiro acesso do dia" num pedido cujo resultado ninguem ve. */
-let pedido: Promise<Resposta> | null = null;
-export function esquecerPedidoDoDia() { pedido = null; }
+/** Um pedido por pessoa e por dia: o servidor conta o acesso a cada pedido, e a montagem dupla (StrictMode, remontagem
+ *  da moldura) nao pode gastar o "primeiro acesso do dia" num pedido cujo resultado ninguem ve. A troca de conta e a
+ *  aba que fica aberta de um dia para o outro pedem de novo (a chave muda). */
+const pedidos = new Map<string, Promise<Resposta>>();
+export function esquecerPedidoDoDia() { pedidos.clear(); }
+const dois = (n: number) => String(n).padStart(2, "0");
+function chave(usuarioId: number, agora = new Date()): string {
+  return `${usuarioId}:${agora.getFullYear()}-${dois(agora.getMonth() + 1)}-${dois(agora.getDate())}`;
+}
 
-export default function JanelaDoDia({ ir }: { ir: Ir }) {
+export default function JanelaDoDia({ ir, usuarioId }: { ir: Ir; usuarioId: number }) {
   const [dados, setDados] = useState<Resposta | null>(null);
   const [aberta, setAberta] = useState(false);
 
   useEffect(() => {
     let vivo = true;
-    // sem leitura, nada se mostra: a janela e' um resumo, o sino e as filas continuam com tudo
-    pedido ??= api<Resposta>("/api/inicio/janela-do-dia", { method: "POST" });
-    pedido
-      .then(r => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setAberta(true); } })
-      .catch(() => {});
-    return () => { vivo = false; };
-  }, []);
+    const pedir = () => {
+      const k = chave(usuarioId);
+      if (pedidos.has(k)) return;
+      // sem leitura, nada se mostra: a janela e' um resumo, o sino e as filas continuam com tudo
+      const p = api<Resposta>("/api/inicio/janela-do-dia", { method: "POST" });
+      pedidos.set(k, p);
+      p.then(r => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setAberta(true); } })
+        .catch(() => { pedidos.delete(k); });     // sem resposta (sessao expirada, rede): a proxima volta pede de novo
+    };
+    const aoVoltar = () => { if (document.visibilityState !== "hidden") pedir(); };
+    // a primeira montagem desta pessoa hoje, ou o pedido que ja' saiu (montagem dupla): o resultado e' o mesmo
+    const k = chave(usuarioId);
+    const ja = pedidos.get(k);
+    if (ja) ja.then(r => { if (vivo && r.mostrar && r.itens.length) { setDados(r); setAberta(true); } }).catch(() => {});
+    else pedir();
+    document.addEventListener("visibilitychange", aoVoltar);
+    window.addEventListener("focus", aoVoltar);
+    window.addEventListener(EVENTO_SESSAO_VOLTOU, aoVoltar);
+    return () => {
+      vivo = false;
+      document.removeEventListener("visibilitychange", aoVoltar);
+      window.removeEventListener("focus", aoVoltar);
+      window.removeEventListener(EVENTO_SESSAO_VOLTOU, aoVoltar);
+    };
+  }, [usuarioId]);
 
   if (!dados || !aberta) return null;
   const fechar = () => setAberta(false);
   return (
     <Janela titulo="Desde o seu último acesso" aoFechar={fechar} largura="media" focoInicial="janela"
+      focoAoFechar={() => document.getElementById("conteudo")}
       texto={dados.desde ? `Último acesso ${quandoFoi(dados.desde)}` : undefined}
       pe={<button type="button" className="k-botao k-botao--primario" onClick={fechar}>Entendi</button>}>
       <ul className="k-lista" aria-label="O que entrou em Ações pendentes">
@@ -60,6 +84,7 @@ export default function JanelaDoDia({ ir }: { ir: Ir }) {
               <span className="k-lista__icone"><IconeKit nome={ICONE[n.tipo]} /></span>
               <span className="k-lista__textos">
                 <a className="k-lista__titulo" href={hrefDe(para, undefined, secao)}
+                  aria-label={`${n.titulo}: ${n.obra}, ${n.medicao}`}
                   onClick={ev => { if (cliqueSimples(ev)) { ev.preventDefault(); fechar(); ir(para, secao ? { secao } : undefined); } }}>
                   {n.titulo}
                 </a>

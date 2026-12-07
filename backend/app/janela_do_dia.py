@@ -6,10 +6,12 @@ pendentes" desde o acesso anterior, sem lista nova: os mesmos fatos que levam a 
 - ORGAO RESPONDEU: a resposta por e-mail registrada (`medicao_respostas_orgao`) desde o acesso anterior, de medicao
   ainda aberta; na conversa do espelho, quem respondeu foi o faturamento;
 - NOTA EMITIDA: a medicao que passou a `nota_emitida` (a vez de enviar a nota);
-- PROTOCOLO RECEBIDO: o processo do SIGA ligado a' medicao criado desde entao (o numero que o orgao deu);
+- PROTOCOLO RECEBIDO: o processo do SIGA ligado a' medicao desde entao, criado ja' ligado ou ligado depois (o
+  numero que o orgao deu);
 - MEDICAO APROVADA: a medicao que passou a `boletim_recebido` (o boletim do orgao, a vez do espelho).
 
-As passagens de estado vem da auditoria (`medicao.estado`, o mesmo registro da linha do tempo da medicao). Nada aqui
+As passagens de estado vem da auditoria (`medicao.estado` e o boletim, `medicao.valor_atestado`: os registros da linha
+do tempo da medicao). Nada aqui
 decide regra nova: so' junta os fatos com data. A medicao cancelada, desistida ou recebida depois do fato nao entra.
 O acesso e' contado em `janela_do_dia` (migracao 119): a primeira vez da pessoa so' grava o instante.
 """
@@ -23,6 +25,16 @@ TIPOS = {"resposta": "Órgão respondeu", "nota_emitida": "Nota emitida", "proto
          "aprovada": "Medição aprovada"}
 _DO_ESTADO = {"nota_emitida": "nota_emitida", "boletim_recebido": "aprovada"}
 MAX_ITENS = 50
+_ACOES_DE_ESTADO = ("medicao.estado", "medicao.valor_atestado")
+_ACOES_DO_SIGA = ("siga.vinculo", "protocolo.siga", "siga.vinculo_medicao")
+
+
+def _estado(texto: str | None) -> str | None:
+    try:
+        dados = json.loads(texto or "{}")
+    except ValueError:
+        return None
+    return dados.get("estado") if isinstance(dados, dict) else None
 
 
 def _sql(dt: datetime.datetime) -> str:
@@ -46,17 +58,23 @@ def novidades(conn, desde: datetime.datetime) -> list[dict]:
     for r in conn.execute("SELECT r.medicao_id, r.criado_em, e.tipo AS envio_tipo FROM medicao_respostas_orgao r "
                           "JOIN envios e ON e.id=r.envio_id WHERE r.criado_em > ?", (d,)):
         fatos.append(("resposta", r["medicao_id"], r["criado_em"], "Faturamento" if r["envio_tipo"] == "espelho" else None))
-    for r in conn.execute("SELECT entidade_id, depois, criado_em FROM audit_log WHERE acao='medicao.estado' "
-                          "AND entidade='medicao' AND criado_em > ?", (d,)):
-        try:
-            estado = (json.loads(r["depois"] or "{}") or {}).get("estado")
-        except ValueError:
-            continue
-        if estado in _DO_ESTADO:
+    # a passagem de estado: a troca direta (`medicao.estado`) e o boletim registrado (`medicao.valor_atestado`, que leva
+    # a boletim_recebido); so' conta quando o estado mudou (a glosa num estado posterior nao e' "aprovada")
+    for r in conn.execute("SELECT entidade_id, antes, depois, criado_em FROM audit_log WHERE acao IN "
+                          f"({','.join('?' * len(_ACOES_DE_ESTADO))}) AND entidade='medicao' AND criado_em > ?",
+                          (*_ACOES_DE_ESTADO, d)):
+        estado, anterior = _estado(r["depois"]), _estado(r["antes"])
+        if estado in _DO_ESTADO and estado != anterior:
             fatos.append((_DO_ESTADO[estado], int(r["entidade_id"]), r["criado_em"], None))
+    # o processo do SIGA: criado ja' ligado a' medicao, ou ligado depois (robo, link colado, ligacao manual)
     for r in conn.execute("SELECT medicao_id, criado_em FROM siga_processos WHERE medicao_id IS NOT NULL "
                           "AND criado_em > ?", (d,)):
         fatos.append(("protocolo", r["medicao_id"], r["criado_em"], None))
+    for r in conn.execute("SELECT json_extract(depois, '$.medicao_id') AS medicao_id, criado_em FROM audit_log "
+                          f"WHERE acao IN ({','.join('?' * len(_ACOES_DO_SIGA))}) AND criado_em > ? "
+                          "AND json_valid(depois) AND json_extract(depois, '$.medicao_id') IS NOT NULL",
+                          (*_ACOES_DO_SIGA, d)):
+        fatos.append(("protocolo", int(r["medicao_id"]), r["criado_em"], None))
 
     ultimo: dict[tuple[str, int], tuple[str, str | None]] = {}
     for tipo, mid, quando, quem in fatos:

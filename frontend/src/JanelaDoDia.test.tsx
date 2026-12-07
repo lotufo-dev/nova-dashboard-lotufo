@@ -16,7 +16,7 @@ const ITENS: Novidade[] = [
 function montar(resposta: unknown) {
   api.mockResolvedValue(resposta);
   const ir = vi.fn();
-  render(<JanelaDoDia ir={ir} />);
+  render(<JanelaDoDia ir={ir} usuarioId={1} />);
   return ir;
 }
 
@@ -30,7 +30,7 @@ describe("JanelaDoDia", () => {
     const lista = within(janela).getByRole("list", { name: "O que entrou em Ações pendentes" });
     expect(within(lista).getAllByRole("listitem")).toHaveLength(2);
     expect(within(lista).getByText("Obra Beta · 9ª Medição", { exact: false })).toBeTruthy();
-    const link = within(lista).getByRole("link", { name: "Órgão respondeu" });
+    const link = within(lista).getByRole("link", { name: "Órgão respondeu: Obra Beta, 9ª Medição" });
     expect(link.getAttribute("href")).toBe("/obras/8/medicoes/71#respostas");
     fireEvent.click(link);
     expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 8, id: 71 }, { secao: "respostas" });
@@ -47,9 +47,37 @@ describe("JanelaDoDia", () => {
     montar({ mostrar: true, desde: ONTEM, itens: ITENS });
     await screen.findByRole("dialog");
     cleanup();
-    render(<JanelaDoDia ir={vi.fn()} />);
+    render(<JanelaDoDia ir={vi.fn()} usuarioId={1} />);
     await screen.findByRole("dialog");
     expect(api).toHaveBeenCalledTimes(1);
+  });
+
+  it("a medicao aprovada abre a aba dos espelhos", async () => {
+    montar({ mostrar: true, desde: ONTEM, itens: [{ ...ITENS[0], tipo: "aprovada", titulo: "Medição aprovada" }] });
+    const janela = await screen.findByRole("dialog");
+    expect(within(janela).getByRole("link", { name: "Medição aprovada: Obra Beta, 9ª Medição" }).getAttribute("href"))
+      .toBe("/obras/8/medicoes/71#passo-3");
+  });
+
+  it("outra pessoa na mesma carga (Entrar com outra conta) pede o proprio acesso", async () => {
+    montar({ mostrar: false, desde: ONTEM, itens: [] });
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    cleanup();
+    api.mockResolvedValue({ mostrar: true, desde: ONTEM, itens: ITENS });
+    render(<JanelaDoDia ir={vi.fn()} usuarioId={2} />);
+    await screen.findByRole("dialog");
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  it("sem resposta (sessao expirada): ao voltar a' aba, pede de novo", async () => {
+    api.mockRejectedValueOnce(new Error("401"));
+    api.mockResolvedValue({ mostrar: true, desde: ONTEM, itens: ITENS });
+    render(<JanelaDoDia ir={vi.fn()} usuarioId={1} />);
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    window.dispatchEvent(new Event("focus"));
+    await screen.findByRole("dialog");
+    expect(api).toHaveBeenCalledTimes(2);
   });
 
   it("'Entendi' fecha", async () => {
