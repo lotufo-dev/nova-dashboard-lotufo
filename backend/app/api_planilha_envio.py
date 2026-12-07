@@ -71,6 +71,41 @@ def baixar_planilha_da_resposta(mid: ID, anexo_id: ID, usuario: dict = Depends(e
                         headers={"X-Content-Type-Options": "nosniff"})
 
 
+@router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao")
+def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_length=40),
+                         texto: str | None = Form(None, max_length=respostas_orgao.TEXTO_MAX + 100),
+                         arquivo: UploadFile | None = File(None),
+                         usuario: dict = Depends(exigir("editar_cadastros")),
+                         conn: sqlite3.Connection = Depends(conexao)):
+    """#957 (P13): a classificacao da resposta, com um clique. "Outros" leva texto e/ou um documento (PDF ou .xlsx);
+    o pedido (documento ou revisao) poe a medicao com a Lotufo na fila ate' o proximo envio."""
+    _medicao_existe(conn, mid)
+    anexo = peca_validada(arquivo) if arquivo is not None and arquivo.filename else None
+    try:
+        return respostas_orgao.classificar(conn, usuario["id"], mid, rid, classificacao, texto, anexo)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.get("/api/medicoes/{mid}/respostas-orgao/arquivos/{arquivo_id}")
+def baixar_arquivo_da_resposta(mid: ID, arquivo_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+                               conn: sqlite3.Connection = Depends(conexao)):
+    """#957: o documento anexado ao classificar a resposta como "Outros"."""
+    a = respostas_orgao.arquivo_da_resposta(conn, mid, arquivo_id)
+    if a is None:
+        raise HTTPException(404, "Arquivo não encontrado")
+    try:
+        caminho = arquivos.caminho_seguro(a["arquivo"])
+    except ValueError:
+        raise HTTPException(404, "Arquivo não encontrado") from None
+    if not caminho.is_file():
+        raise HTTPException(404, "Arquivo não encontrado")
+    mime = arquivos.MIME_XLSX if a["arquivo"].endswith(".xlsx") else arquivos.MIME
+    return FileResponse(caminho, media_type=mime, filename=a["nome"], headers={"X-Content-Type-Options": "nosniff"})
+
+
 class UsarComoVersaoIn(BaseModel):
     # o total da medicao nesta planilha, que a pessoa conferiu (o leitor nao o achou)
     valor: str = Field(min_length=1, max_length=40)

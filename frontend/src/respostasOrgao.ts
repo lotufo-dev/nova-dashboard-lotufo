@@ -13,7 +13,25 @@ export type RespostaOrgao = {
   siga_processo_id?: number | null;
   /** #954: as planilhas .xlsx anexadas, guardadas: a versao que viraram, ou o motivo do leitor e a recusa do botao */
   planilhas?: PlanilhaDaResposta[];
+  /** #957: o e-mail do sistema de que veio a resposta ("planilha", "planilha_complemento", "protocolo", "espelho") */
+  envio_tipo?: string;
+  /** #957 (P13): a classificacao de quem opera (nula: nao classificada); "outros" leva texto e/ou arquivos */
+  classificacao?: Classificacao | null; classificacao_texto?: string | null;
+  classificada_por?: string | null; classificada_em?: string | null;
+  arquivos?: { id: number; nome: string; tamanho: number }[];
+  /** o pedido (documento ou revisao) ainda sem envio depois dele: a medicao esta' com a Lotufo */
+  pedido_aberto?: boolean;
 };
+
+export type Classificacao = "pediu_documento" | "pediu_revisao" | "aprovou" | "informou_protocolo" | "nada_a_fazer" | "outros";
+/** As escolhas do clique, na ordem da tela (decisao do dono de 05/12/2026, P13). */
+export const CLASSIFICACOES: [Classificacao, string][] = [
+  ["pediu_documento", "Pediu documento"], ["pediu_revisao", "Pediu revisão"], ["aprovou", "Aprovou"],
+  ["informou_protocolo", "Informou protocolo"], ["nada_a_fazer", "Nada a fazer"], ["outros", "Outros"],
+];
+export const ROTULO_CLASSIFICACAO = Object.fromEntries(CLASSIFICACOES) as Record<Classificacao, string>;
+/** De que e-mail do sistema veio a resposta, quando nao foi o da planilha/carta. */
+export const ORIGEM_DA_RESPOSTA: Record<string, string> = { protocolo: "E-mail da nota", espelho: "E-mail do espelho" };
 
 export type PlanilhaDaResposta = {
   id: number; nome: string; tamanho: number; versao: number | null; valor_lido_centavos: number | null;

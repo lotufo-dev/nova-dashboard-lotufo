@@ -437,8 +437,14 @@ _Avoid_: pendente, enviada e aprovada como situações da lista (saíram com a #
 **Com quem está**:
 Quem tem de agir na medição, pelo passo da vez: a Lotufo (planilha e carta, espelhos, envio da nota), o faturamento
 (emissão da nota) ou o órgão (análise e pagamento). Na MT-PAR, o passo do boletim fica com a Lotufo enquanto nada foi
-ao órgão.
+ao órgão. Com pedido do órgão em aberto, a medição fica com a Lotufo em qualquer passo.
+
 _Avoid_: responsável (é uma pessoa; aqui é a Lotufo, o faturamento ou o órgão)
+
+**Pedido do órgão**:
+A resposta por e-mail classificada como "pediu documento" ou "pediu revisão". Fica aberto até o próximo envio do
+sistema ao órgão naquela medição (o espelho, que vai ao faturamento, não conta) ou até a classificação mudar. Enquanto
+aberto, a parada conta do dia do pedido.
 
 **Parada há**:
 Os dias úteis desde o evento que abriu o passo da vez da medição (o envio, o boletim, o espelho, a nota, o

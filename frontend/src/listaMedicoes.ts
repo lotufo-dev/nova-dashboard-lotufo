@@ -117,7 +117,7 @@ export const GRUPO_DE_QUEM: Record<ComQuem, { rotulo: string; nota: string }> = 
 export const ROTULO_DO_ATO: Record<AtoDaLista, string> = {
   iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
   gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", enviar_nota: "Enviar a nota",
-  anexar_nota: "Anexar PDF da nota",
+  anexar_nota: "Anexar PDF da nota", atender_pedido: "Atender pedido",
 };
 
 // --------------------------------------------------------------------------------------------------- competencia

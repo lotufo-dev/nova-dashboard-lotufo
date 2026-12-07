@@ -261,8 +261,8 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
       ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue o parecer."), anexos: ["BM-123-2026.pdf"] }, R(1, "2026-11-10T14:00:00Z", "Recebido.")]
       : { processos: [] });
     ver(ENVIADA);
-    const itens = within(await screen.findByRole("list", { name: "Respostas do órgão por e-mail" })).getAllByRole("listitem")
-      .filter(li => li.parentElement?.getAttribute("aria-label") === "Respostas do órgão por e-mail");
+    const itens = within(await screen.findByRole("list", { name: "Respostas por e-mail" })).getAllByRole("listitem")
+      .filter(li => li.parentElement?.getAttribute("aria-label") === "Respostas por e-mail");
     expect(itens).toHaveLength(2);
     expect(itens[0].textContent).toContain("fiscal@orgao-a.exemplo.com.br");
     expect(itens[0].textContent).toContain("11/11");
@@ -275,7 +275,7 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
   it("sem resposta registrada a lista não aparece; chega uma leitura nova e a lista é relida", async () => {
     ver(ENVIADA);
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/respostas-orgao"));
-    expect(screen.queryByRole("list", { name: "Respostas do órgão por e-mail" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Respostas por e-mail" })).toBeNull();
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
       ? [R(1, "2026-11-10T14:00:00Z", "Recebido.")] : { processos: [] });
     act(() => { window.dispatchEvent(new Event("respostas-orgao-lidas")); });
@@ -287,7 +287,7 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
       ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue o protocolo."), siga_processo_id: 3 },
          { ...R(1, "2026-11-10T14:00:00Z", "Recebido."), siga_processo_id: null }] : { processos: [PROCESSO] });
     ver(ENVIADA);
-    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
     const itens = Array.from(lista.children) as HTMLElement[];
     expect(await within(itens[0]).findByText("Protocolo do SIGA")).toBeTruthy();
     expect(itens[0].textContent).toContain("ORGAO-PRO-2026/00077");
@@ -331,7 +331,7 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
       return { processos: [] };
     });
     const { aoMudar } = ver(ENVIADA);
-    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
     expect(within(lista).getByText("parecer.pdf")).toBeTruthy();
     expect(within(lista).getAllByText("Planilha revisada.xlsx")).toHaveLength(1);    // uma vez so', com o arquivo guardado
     expect(within(lista).getByText("Versão 2")).toBeTruthy();
@@ -354,7 +354,7 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
       { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, recusa: "É a mesma planilha da versão 1" },
       { ...PL, id: 8, nome: "Outra.xlsx", versao: null }]) : { processos: [] });
     ver(ENVIADA, PLANILHA, { podeEditar: false });
-    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
     expect(within(lista).getByText("É a mesma planilha da versão 1")).toBeTruthy();
     expect(within(lista).queryByRole("button", { name: "Usar como versão" })).toBeNull();
   });
@@ -364,9 +364,73 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
       { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, baixada: false, tamanho: 0,
         motivo: "maior que 25 MB: não foi baixada", recusa: "A planilha não foi baixada do e-mail" }]) : { processos: [] });
     ver(ENVIADA);
-    const lista = await screen.findByRole("list", { name: "Respostas do órgão por e-mail" });
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
     expect(within(lista).getByText("maior que 25 MB: não foi baixada")).toBeTruthy();
     expect(within(lista).queryByRole("link", { name: "Baixar" })).toBeNull();
     expect(within(lista).queryByRole("button", { name: "Usar como versão" })).toBeNull();
+  });
+});
+
+describe("Classificar a resposta com um clique (issue #957, P13)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); api.mockImplementation(async () => ({ processos: [] })); apiForm.mockReset(); });
+
+  const R = { id: 4, medicao_id: 5, remetente: "fiscal@orgao-a.exemplo.com.br", remetente_nome: "Fiscal do contrato",
+    recebida_em: "2026-11-10T14:00:00Z", assunto: "RES: medição", trecho: "Falta a certidão.", anexos: [] as string[],
+    envio_tipo: "planilha", classificacao: null, arquivos: [], pedido_aberto: false };
+  const responde = (r: unknown) => api.mockImplementation(async (caminho: string) =>
+    caminho === "/api/medicoes/5/respostas-orgao" ? [r] : { processos: [] });
+
+  it("seis escolhas; o clique grava, relê a lista e a página", async () => {
+    responde(R);
+    apiForm.mockImplementation(async () => ({}));
+    const { aoMudar } = ver(ENVIADA);
+    const grupo = await screen.findByRole("group", { name: "Classificar a resposta" });
+    expect(within(grupo).getAllByRole("button").map(b => b.textContent)).toEqual(
+      ["Pediu documento", "Pediu revisão", "Aprovou", "Informou protocolo", "Nada a fazer", "Outros"]);
+    responde({ ...R, classificacao: "pediu_documento", pedido_aberto: true, classificada_por: "Engenheira da obra",
+      classificada_em: "2026-11-10 15:00:00" });
+    fireEvent.click(within(grupo).getByRole("button", { name: "Pediu documento" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalled());
+    const [caminho, fd] = apiForm.mock.calls[0];
+    expect(caminho).toBe("/api/medicoes/5/respostas-orgao/4/classificacao");
+    expect(fd.get("classificacao")).toBe("pediu_documento");
+    expect(await screen.findByText("Pediu documento")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull();
+    expect(aoMudar).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Trocar" }));
+    expect(screen.getByRole("group", { name: "Classificar a resposta" })).toBeTruthy();
+  });
+
+  it("Outros abre a janela; sem texto nem arquivo não grava; com texto grava", async () => {
+    responde(R);
+    apiForm.mockImplementation(async () => ({}));
+    ver(ENVIADA);
+    fireEvent.click(await screen.findByRole("button", { name: "Outros" }));
+    const janela = screen.getByRole("dialog", { name: "Outros" });
+    fireEvent.click(within(janela).getByRole("button", { name: "Salvar" }));
+    expect(await within(janela).findByText("Escreva o que o órgão disse ou anexe o documento.")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+    fireEvent.change(within(janela).getByRole("textbox", { name: "O que o órgão disse" }), { target: { value: "Pediu reunião na obra." } });
+    fireEvent.click(within(janela).getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalled());
+    const fd = apiForm.mock.calls[0][1];
+    expect([fd.get("classificacao"), fd.get("texto")]).toEqual(["outros", "Pediu reunião na obra."]);
+  });
+
+  it("a classificada em Outros mostra o texto e o documento; quem só consulta não vê os botões", async () => {
+    responde({ ...R, envio_tipo: "protocolo", classificacao: "outros", classificacao_texto: "Pediu reunião.",
+      arquivos: [{ id: 8, nome: "ata.pdf", tamanho: 2048 }] });
+    render(<PassoAnalise m={ENVIADA} planilha={PLANILHA} podeEditar={false} aoMudar={vi.fn()} />);
+    expect(await screen.findByText("Pediu reunião.")).toBeTruthy();
+    expect(screen.getByText("E-mail da nota")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar" }).getAttribute("href")).toBe("/api/medicoes/5/respostas-orgao/arquivos/8");
+    expect(screen.queryByRole("button", { name: "Trocar" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Classificar a resposta" })).toBeNull();
+  });
+
+  it("no passo feito as respostas continuam, com a classificação para quem opera", async () => {
+    responde(R);
+    ver(M, PLANILHA, { atual: "Espelhos", aoIrAtual: vi.fn() });
+    expect(await screen.findByRole("group", { name: "Classificar a resposta" })).toBeTruthy();
   });
 });

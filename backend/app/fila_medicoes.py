@@ -14,7 +14,10 @@ passos de cada medicao, os de `medicoes.passos_das_medicoes`. Este modulo so' ac
 COM QUEM ESTA' (`com_quem`): sai do passo da vez. Planilha e carta (1), Espelhos (3) e Envio da nota (5) sao da
 Lotufo; Notas (4), a emissao, e' do faturamento; Análise do órgão (2) e Pagamento (6) sao do orgao. Uma excecao, que
 vem do estado: no passo 2 sem a planilha/carta enviada (a MT-PAR, issue #753, em que a empresa preenche o boletim e
-colhe a assinatura do fiscal) nada foi ao orgao ainda, e a medicao esta' com a Lotufo.
+colhe a assinatura do fiscal) nada foi ao orgao ainda, e a medicao esta' com a Lotufo. Outra, que vem da resposta
+do orgao (#957, P13): a medicao com pedido em aberto (a resposta classificada "pediu documento" ou "pediu revisao",
+sem envio do sistema naquela medicao depois dela; `respostas_orgao.pedidos_abertos`) esta' com a Lotufo em qualquer
+passo, com o ato "atender_pedido"; no Pagamento ela volta a' lista enquanto o pedido estiver aberto.
 
 PARADA HA' (`_parada`): conta do dia do EVENTO que abriu a situacao da medicao (o `marco` de `linhas_em_andamento`:
 a planilha gerada, o envio da planilha/carta, o boletim, o espelho vigente, o e-mail ao faturamento, a emissao da
@@ -104,15 +107,41 @@ _ACAO_DO_PASSO = {1: "enviar_planilha", 2: "registrar_boletim", 5: "enviar_nota"
 _COMPARAVEIS = (*fechamento.COMPARAVEIS, "acima_do_pedido_centavos")
 
 
-def com_quem(passo: int, estado: str) -> str:
-    """Quem tem de agir na medicao que esta' no `passo` (numero de `medicoes.PASSOS`) com o `estado`; ver o cabecalho."""
+def com_quem(passo: int, estado: str, pedido: bool = False) -> str:
+    """Quem tem de agir na medicao que esta' no `passo` (numero de `medicoes.PASSOS`) com o `estado`; ver o cabecalho.
+    `pedido` (#957, P13): a medicao tem pedido do orgao em aberto (`pedidos`), e a vez e' da Lotufo em qualquer
+    passo."""
+    if pedido:
+        return "lotufo"
     if passo == PASSO_ANALISE and estado != "planilha_enviada":
         return "lotufo"
     return _DO_PASSO[passo]
 
 
-def acao(passo: int, estado: str) -> str | None:
-    """A chave do proximo ato de quem opera (a tela escreve o rotulo do botao); None quando a vez e' de outro."""
+def pedidos(conn) -> dict[int, datetime.date]:
+    """As medicoes com pedido do orgao em aberto (`respostas_orgao.pedidos_abertos`), cada uma com o dia (Cuiaba) em que
+    o pedido chegou: a leitura unica que toda tela usa para "com quem esta'" e para o tempo parado do pedido."""
+    from app import respostas_orgao     # import local: respostas_orgao ja' importa modulos que importam este
+    return {mid: _dia_do_pedido(p["recebida_em"]) for mid, p in respostas_orgao.pedidos_abertos(conn).items()}
+
+
+def _dia_do_pedido(recebida_em: str) -> datetime.date:
+    return tempo.para_local(datetime.datetime.fromisoformat(recebida_em.replace("Z", "+00:00"))).date()
+
+
+def parada_do_pedido(ids, com_pedido: dict[int, datetime.date], hoje: datetime.date) -> dict | None:
+    """#957 (segunda revisao): com pedido do orgao em aberto, o tempo parado conta do dia em que o pedido chegou (o
+    evento que pos a medicao com a Lotufo), e nao do envio do passo; e, mesmo no Pagamento, pode ficar critico: a
+    espera e' da Lotufo. None quando nenhuma medicao da linha tem pedido."""
+    dias = [com_pedido[i] for i in ids if i in com_pedido]
+    return _parada(min(dias), hoje, PASSO_PLANILHA) if dias else None
+
+
+def acao(passo: int, estado: str, pedido: bool = False) -> str | None:
+    """A chave do proximo ato de quem opera (a tela escreve o rotulo do botao); None quando a vez e' de outro. Com
+    pedido do orgao em aberto, "atender_pedido" (#957)."""
+    if pedido:
+        return "atender_pedido"
     if com_quem(passo, estado) != "lotufo":
         return None
     if passo == PASSO_ESPELHOS:
@@ -200,20 +229,22 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
     todas = diretoria._medicoes(conn)
     de = {m["id"]: m for m in todas}
     passos_de = medicoes.passos_das_medicoes(conn)
+    com_pedido = pedidos(conn)
 
     def linha(x: dict) -> dict:
         ms = [de[i] for i in x["medicao_ids"]]
         # a medicao da vez na linha de medicao + reajuste: a menos adiantada, como o passo de `linhas_em_andamento`
         m = min(ms, key=lambda m: medicoes.passo_do_estado(m["estado"], passos_de(m)))
         tem, n = passos_de(m), x["passo"]["numero"]
+        pedido = any(i in com_pedido for i in x["medicao_ids"])
         return {"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"],
                 "orgao_sub": x["orgao_sub"], "medicao_id": x["medicao_id"], "medicao_ids": x["medicao_ids"],
-                "titulo": x["titulo"], "competencia": x["competencia"], "com_quem": com_quem(n, m["estado"]),
+                "titulo": x["titulo"], "competencia": x["competencia"], "com_quem": com_quem(n, m["estado"], pedido),
                 "passo": {**x["passo"], "posicao": tem.index(n) + 1 if n in tem else None, "total": len(tem)},
                 "passos": [{"numero": p, "nome": medicoes.PASSOS[p - 1],
                             "situacao": "feito" if p < n else "atual" if p == n else "futuro"} for p in tem],
-                "parada": _parada_da_linha(x, hoje),
-                **_comparar(ms, na_cota), "acao": acao(n, m["estado"])}
+                "parada": parada_do_pedido(x["medicao_ids"], com_pedido, hoje) or _parada_da_linha(x, hoje),
+                **_comparar(ms, na_cota), "acao": acao(n, m["estado"], pedido)}
 
     abertas = [linha(x) for x in medicoes.linhas_em_andamento(conn, hoje) if x["competencia"]]
     do_mes = sorted((x for x in abertas if x["competencia"] == mes), key=_mais_parada)
@@ -316,9 +347,11 @@ def ultimas_competencias(conn, antes: str) -> dict[int, str]:
         "AND estado NOT IN ('prevista','cancelada','desistida') AND competencia<? GROUP BY contrato_id", (antes,))}
 
 
-def acao_na_lista(passo: int, estado: str, dias: int | None) -> str | None:
+def acao_na_lista(passo: int, estado: str, dias: int | None, pedido: bool = False) -> str | None:
     """O ato da linha da lista: o de `acao`; com o faturamento parado ha' `DIAS_ANEXAR_NOTA` dias uteis ou mais,
     "anexar_nota" (quem opera anexa o PDF da nota que o faturamento ja' emitiu fora do sistema)."""
+    if pedido:
+        return acao(passo, estado, pedido)
     if com_quem(passo, estado) == "faturamento":
         return "anexar_nota" if dias is not None and dias >= DIAS_ANEXAR_NOTA else None
     return acao(passo, estado)
@@ -389,28 +422,34 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
     def passo_de(m: dict) -> int:
         return medicoes.passo_do_estado(m["estado"], passos_de(m))
 
+    com_pedido = pedidos(conn)
+
     def linha(ms: list[dict], passo: int, parada: dict | None) -> dict:
         # a medicao da vez na linha de medicao + reajuste: a menos adiantada, como na fila. Com a nota enviada tanto faz
         # qual foi recebida (a baixa nao muda a linha): vale a primeira, a de execucao
         m = min(ms, key=lambda m: min(passo_de(m), PASSO_PAGAMENTO))
-        aberta = passo < PASSO_PAGAMENTO
+        pedido = any(x["id"] in com_pedido for x in ms)
+        aberta = passo < PASSO_PAGAMENTO or pedido     # #957: o pedido do orgao no Pagamento volta a' fila
+        parada = parada_do_pedido([x["id"] for x in ms], com_pedido, hoje) or parada
         dias = [] if aberta else [d for d in map(enviada_em, ms) if d]
         do_passo, barra = _barra_da_lista(passos_de(m), passo)
         return {"contrato_id": m["contrato_id"], **nome_obra.repassar(m),
                 "contratante": obras.get(m["contrato_id"], {}).get("contratante"),
                 "medicao_id": ms[0]["id"], "medicao_ids": [x["id"] for x in ms],
                 "medicao": _nome_na_lista(ms), "competencia": m["competencia"],
-                "com_quem": com_quem(passo, m["estado"]) if aberta else None,
+                "com_quem": com_quem(passo, m["estado"], pedido) if aberta else None,
                 "passo": do_passo, "passos": barra,
                 "parada": {"dias_uteis": parada["dias_uteis"], "desde": parada["desde"],
                            "tom": tom_na_lista(parada["dias_uteis"])} if parada else None,
-                "acao": acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None) if aberta else None,
+                "acao": acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None, pedido) if aberta else None,
                 "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []
     for x in medicoes.linhas_em_andamento(conn, hoje, obras):
         n = x["passo"]["numero"]
-        if not x["competencia"] or x["competencia"][:4] < diretoria.ANO_INICIAL or n >= PASSO_PAGAMENTO:
+        if not x["competencia"] or x["competencia"][:4] < diretoria.ANO_INICIAL:
+            continue
+        if n >= PASSO_PAGAMENTO and not any(i in com_pedido for i in x["medicao_ids"]):
             continue
         ms = [de[i] for i in x["medicao_ids"]]
         abertas.append(linha(ms, n, _parada_da_linha(x, hoje)))
@@ -445,7 +484,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                     key=lambda m: (medicoes._ORDEM_TIPO.index(m["tipo"]), m["id"])):
         com_nota.setdefault((m["contrato_id"], m["numero"], m["tipo"] == "projeto"), []).append(m)
     concluidas = [x for x in (linha(ms, PASSO_PAGAMENTO, None) for ms in com_nota.values())
-                  if (x["nota_enviada_em"] or "")[:7] == mes_de_hoje]
+                  if (x["nota_enviada_em"] or "")[:7] == mes_de_hoje and x["com_quem"] is None]   # com pedido: na fila
     concluidas.sort(key=lambda x: (-datetime.date.fromisoformat(x["nota_enviada_em"]).toordinal(),
                                    medicoes._chave_nome(x["obra"]), x["contrato_id"], x["medicao_id"]))
 
