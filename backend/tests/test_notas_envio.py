@@ -667,6 +667,96 @@ def test_selo_da_vencida_segue_a_escolha_do_envio_aberto(api):
     assert {x["codigo"] for x in d["pendencias_itens"]} == {protocolo.CERTIDAO_FALTA}
 
 
+# --- terceira rodada da revisao da PR #984 ------------------------------------------------------------------------
+
+def test_revogada_depois_da_montagem_fica_sem_caixa_e_pede_montar_de_novo(svc):
+    """Achado A: a federal que o pacote levou e' revogada. A linha nao vira a do pacote (a caixa marcaria uma certidao que
+    a escolha recusa): fica sem certidao, `revogada`, e o passo pede montar de novo; montado de novo, a linha volta ao
+    normal."""
+    c, ids = svc
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    federal = c.execute("SELECT id FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')"
+                        ).fetchone()[0]
+    certidoes.marcar_estado(c, ids["uid"], federal, "revogada", "revogada pelo emissor")
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["certidao_id"], fed["marcada"], fed.get("revogada")) == (None, False, True)
+    assert (d["bloqueio"], d["remontar"], d["remontar_liberado"]) == (protocolo.CERTIDOES_MUDARAM, True, True)
+    # a escolha que a tela manda (sem a revogada) passa; a revogada, a tela nao deixa marcar
+    protocolo.escolher_certidoes(c, ids["uid"], pid, d["certidoes"], hoje=HOJE)
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["certidao_id"], fed.get("revogada"), d["bloqueio"]) == (None, None, None)
+
+
+def test_exigida_anexada_depois_da_montagem_diz_montar_de_novo_ou_desmarcar(svc):
+    """Texto da terceira rodada: a pessoa nao mexeu na escolha; o bloqueio diz as duas saidas, e desmarcar resolve."""
+    c, ids = svc
+    c.execute("DELETE FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='municipal')")
+    c.commit()
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    _registrar_certidao(c, ids["uid"], "municipal", "2026-09-10", "2026-10-10", "CERTIDAO MUNICIPAL NOVA")
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    assert (d["bloqueio"], d["remontar_liberado"]) == (protocolo.CERTIDAO_FORA_DO_PACOTE, True)
+    assert "desmarque" in protocolo.CERTIDAO_FORA_DO_PACOTE
+    mun = next(x["chave"] for x in d["certidoes_oferecidas"] if x["tipo"] == "municipal")
+    protocolo.escolher_certidoes(c, ids["uid"], pid, [k for k in d["certidoes"] if k != mun], hoje=HOJE)
+    assert notas_envio.detalhe_envio(c, pid, hoje=HOJE)["bloqueio"] is None
+
+
+def _pacote_antigo(c, pid):
+    """O pacote montado antes da migracao 115: sem o retrato do que levou."""
+    c.execute("UPDATE protocolos SET montado_certidoes=NULL WHERE id=?", (pid,))
+    c.commit()
+
+
+def _depois_da_montagem(c, certidao_id):
+    c.execute("UPDATE certidoes SET criado_em=datetime('now', '+1 minute') WHERE id=?", (certidao_id,))
+    c.commit()
+
+
+def test_pacote_de_antes_da_115_com_a_renovada_avisa_e_lista_a_vencida_sem_travar(svc):
+    """Achado B: o rascunho montado antes da 115 (os que estao na producao no dia do deploy). A federal de entao vence e
+    a renovada e' anexada depois: o retrato se refaz pelo cadastro, a renovada acende o aviso e o "Montar novamente", a
+    levada vai em "Vai vencida", e nada trava."""
+    c, ids = svc
+    _validade(c, "federal", "2026-09-20")
+    antiga = c.execute("SELECT id FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='federal')"
+                       ).fetchone()[0]
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    _pacote_antigo(c, pid)
+    _depois_da_montagem(c, _registrar_certidao(c, ids["uid"], "federal", "2026-09-24", "2027-03-14", "CERTIDAO FEDERAL RENOVADA"))
+    depois = D(2026, 9, 25)
+    d = notas_envio.detalhe_envio(c, pid, hoje=depois)
+    fed = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "federal")
+    assert (fed["certidao_id"], fed["situacao"], fed["renovada"]) == (antiga, "vencida", True)
+    assert d["renovadas"] == [f"Lotufo: {fed['rotulo']}"]
+    assert (d["bloqueio"], d["remontar"]) == (None, True)
+    assert d["vencidas"] == [f"Lotufo: {fed['rotulo']} vencida em 20/09/2026"]
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=depois)
+    d = notas_envio.detalhe_envio(c, pid, hoje=depois)
+    assert (d["renovadas"], d["vencidas"], d["remontar"]) == ([], [], False)
+
+
+def test_pacote_de_antes_da_115_sem_a_exigida_que_chegou_depois_avisa_sem_travar(svc):
+    """Achado B: a exigida que faltava na montagem do pacote antigo e foi anexada depois conta como renovada."""
+    c, ids = svc
+    c.execute("DELETE FROM certidoes WHERE tipo_id=(SELECT id FROM certidao_tipos WHERE chave='municipal')")
+    c.commit()
+    pid = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_exec"]], "361")
+    protocolo.montar(c, ids["uid"], pid, refazer_texto=True, hoje=HOJE)
+    _pacote_antigo(c, pid)
+    _depois_da_montagem(c, _registrar_certidao(c, ids["uid"], "municipal", "2026-09-10", "2026-10-10", "CERTIDAO MUNICIPAL NOVA"))
+    d = notas_envio.detalhe_envio(c, pid, hoje=HOJE)
+    mun = next(x for x in d["certidoes_oferecidas"] if x["tipo"] == "municipal")
+    assert d["renovadas"] == [f"Lotufo: {mun['rotulo']}"]
+    assert (d["bloqueio"], d["remontar"]) == (None, True)
+
+
 def test_arquivo_do_envio_que_sumiu_do_disco_vira_erro_tratado(api):
     """O arquivo de um anexo (a nota) nao esta' mais na pasta de dados: a previa nao monta. Antes era 500
     (FileNotFoundError); agora e' um erro tratado, com a frase que a tela mostra."""

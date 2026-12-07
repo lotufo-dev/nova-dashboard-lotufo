@@ -575,7 +575,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           <label key={x.chave} className="k-marcar">
             <input className="k-marcar__caixa" type="checkbox" checked={escolhidas.includes(x.chave)}
               disabled={preso || x.certidao_id === null} aria-disabled={ocupado || undefined}
-              onChange={ev => { if (!ocupado) marcarCertidao(x.chave, ev.target.checked); }} />
+              onChange={ev => { if (!ocupado && !preso && x.certidao_id !== null) marcarCertidao(x.chave, ev.target.checked); }} />
             <span className="k-marcar__texto">
               <span>{x.rotulo}{variasEmpresas && <span className="k-texto-fraco">{` · ${x.entidade}`}</span>}</span>
               <span className="k-marcar__ajuda">{ajudaDaCertidao(x)}</span>
@@ -765,6 +765,8 @@ function apoioDaLinha(l: LinhaAnexo): ReactNode {
 
 /** A ajuda de uma certidao da escolha: exigida, emissao e validade (a vencida no tom do prazo). */
 function ajudaDaCertidao(x: CertidaoOferecida): ReactNode {
+  // a que o pacote montado levou e que hoje nao existe mais: a caixa fica desligada, e montar de novo resolve
+  if (x.revogada) return <>{x.exigida ? "Exigida · " : ""}<span className="k-prazo k-prazo--texto k-prazo--ruim">revogada: monte de novo</span></>;
   if (x.certidao_id === null) return "Exigida · sem certidão";
   const data = (d: string) => fmtDataPura(d.slice(0, 10));
   const partes = [x.exigida ? "Exigida" : null, x.emissao ? `emissão ${data(x.emissao)}` : null].filter(Boolean).join(" · ");

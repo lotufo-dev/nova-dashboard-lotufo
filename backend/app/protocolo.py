@@ -53,6 +53,10 @@ CERTIDAO_FALTA = "certidao"
 CERTIDAO_VENCIDA = "certidao_vencida"
 CERTIDOES_MUDARAM = ("As certidões escolhidas mudaram depois que o pacote foi montado: monte o pacote de novo (e "
                      "assine de novo, se já tinha assinado)")
+# terceira rodada da revisao da PR #984: a marcada que o pacote nao leva (a exigida anexada depois da montagem, ou a
+# marcada depois): a pessoa nao mexeu no que o pacote levou, entao o texto diz as duas saidas
+CERTIDAO_FORA_DO_PACOTE = ("Há certidão marcada que não está no pacote montado: monte o pacote de novo para levá-la "
+                           "(e assine de novo, se já tinha assinado) ou desmarque-a")
 SELECAO_MUDOU = "As certidões escolhidas mudaram depois da prévia: confira o e-mail de novo antes de enviar"
 APOSTILAMENTO_MUDOU = ("O apostilamento do reajuste mudou depois da montagem: monte o pacote de novo (e assine de novo, "
                        "se já tinha assinado)")
@@ -711,11 +715,38 @@ def _oferecidas_hoje(conn, p: dict, hoje: datetime.date) -> list[dict]:
     return out
 
 
-def _levou(p: dict, e: Etapa) -> list[dict] | None:
-    """O que o pacote montado levou (`montado_certidoes`); None sem pacote com certidoes ou montado antes da 115."""
-    if not _pacote_com_certidoes(e, p) or p.get("montado_certidoes") is None:
+def _levou(conn, p: dict, e: Etapa, hoje: datetime.date, oferecidas: list[dict] | None = None) -> list[dict] | None:
+    """O que o pacote montado levou (`montado_certidoes`); None sem pacote com certidoes. O pacote montado antes da 115
+    (sem o retrato) levou as exigidas que existiam na montagem: o retrato se refaz pelo cadastro (`_retrato_antigo`)."""
+    if not _pacote_com_certidoes(e, p):
         return None
+    if p.get("montado_certidoes") is None:
+        return _retrato_antigo(conn, p, _oferecidas_hoje(conn, p, hoje) if oferecidas is None else oferecidas)
     return json.loads(p["montado_certidoes"])
+
+
+def _retrato_antigo(conn, p: dict, oferecidas: list[dict]) -> list[dict] | None:
+    """Terceira rodada da revisao da PR #984 (achado B): o pacote montado antes da migracao 115 nao guardou o que levou.
+    Antes da #956 ele levava, de cada exigida, a certidao registrada ate' a montagem (a de maior validade; a revogada
+    depois da montagem tambem, porque valia entao). Refeito aqui, ele diz qual foi vencida e qual foi renovada depois
+    (`certidoes_renovadas`), sem travar o envio. Sem a data da montagem, None (o envio segue como antes)."""
+    montado_em = p.get("montado_em")
+    if not montado_em:
+        return None
+    out = []
+    for x in oferecidas:
+        if not x["exigida"]:
+            continue
+        r = conn.execute(
+            "SELECT c.id, c.emissao, c.validade FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id "
+            "WHERE c.entidade_id=? AND t.chave=? AND c.criado_em<=? "
+            "AND (c.estado='vigente' OR (c.estado='revogada' AND c.estado_em>substr(?,1,10))) "
+            "ORDER BY c.validade DESC, c.emissao DESC, c.id DESC LIMIT 1",
+            (x["entidade_id"], x["tipo"], montado_em, montado_em)).fetchone()
+        if r is not None:
+            out.append({"chave": x["chave"], "certidao_id": r["id"], "entidade": x["entidade"], "rotulo": x["rotulo"],
+                        "emissao": r["emissao"], "validade": r["validade"]})
+    return out
 
 
 def certidoes_oferecidas(conn, p: dict, hoje: datetime.date) -> list[dict]:
@@ -723,16 +754,30 @@ def certidoes_oferecidas(conn, p: dict, hoje: datetime.date) -> list[dict]:
     lugar da de hoje (a emissao, a validade e a situacao dela): a tela mostra o que vai. `renovada`: hoje iria outra
     (a certidao foi renovada depois da montagem; montar de novo a leva)."""
     out = _oferecidas_hoje(conn, p, hoje)
-    levou = _levou(p, _contexto(conn, p)[2])
+    levou = _levou(conn, p, _contexto(conn, p)[2], hoje, out)
     if levou is None:
         return out
     por_chave = {x["chave"]: x for x in levou}
     for x in out:
         if (l := por_chave.get(x["chave"])) is not None:
             hoje_id = x["certidao_id"]
+            if hoje_id is None:
+                # achado A da terceira rodada: a que o pacote levou nao existe mais hoje (revogada). A linha nao vira a
+                # do pacote (a caixa marcaria uma certidao que a escolha recusa): fica sem caixa, "revogada: monte de
+                # novo"
+                x["revogada"] = True
+                continue
             x.update(certidao_id=l["certidao_id"], emissao=l.get("emissao"), validade=l["validade"],
                      situacao=_situacao_da_validade(l["validade"], l.get("emissao"), hoje), sem_arquivo=False,
-                     renovada=hoje_id is not None and hoje_id != l["certidao_id"])
+                     renovada=hoje_id != l["certidao_id"])
+    # a nao exigida que o pacote levou e que hoje nao existe mais: a linha some da lista de hoje; volta, revogada
+    tem = {x["chave"] for x in out}
+    for l in levou:
+        if l["chave"] not in tem:
+            eid, tipo = l["chave"].split(":", 1)
+            out.append({"chave": l["chave"], "entidade_id": int(eid), "entidade": l["entidade"], "tipo": tipo,
+                        "rotulo": l["rotulo"], "exigida": False, "situacao": "faltando", "certidao_id": None,
+                        "emissao": None, "validade": None, "sem_arquivo": False, "marcada": False, "revogada": True})
     return out
 
 
@@ -793,7 +838,7 @@ _RETRATO = ("chave", "certidao_id", "entidade", "rotulo", "emissao", "validade")
 def certidoes_que_vao(conn, p: dict, hoje: datetime.date, oferecidas: list[dict] | None = None) -> list[dict]:
     """As certidoes que vao no e-mail, com a validade: dentro do pacote montado, as que ele levou (`montado_certidoes`);
     no ZIP solto, ou antes da montagem, as escolhidas agora. `vencida`: a validade ja' passou hoje."""
-    levou = _levou(p, _contexto(conn, p)[2])
+    levou = _levou(conn, p, _contexto(conn, p)[2], hoje, oferecidas)
     if levou is not None:
         vao = levou
     else:
@@ -826,8 +871,11 @@ def certidoes_do_pacote_mudaram(conn, p: dict, hoje: datetime.date | None = None
     agora = marcadas(conn, p, hoje or tempo.hoje_local(), oferecidas)
     if p.get("montado_certidoes") is None:
         return None if agora == _padrao(oferecidas) else CERTIDOES_MUDARAM
-    levou = sorted(x["chave"] for x in json.loads(p["montado_certidoes"]))
-    return None if levou == agora else CERTIDOES_MUDARAM
+    levou = {x["chave"] for x in json.loads(p["montado_certidoes"])}
+    if levou == set(agora):
+        return None
+    # so' entrou certidao (nada do que o pacote levou saiu): montar de novo ou desmarcar a que entrou
+    return CERTIDAO_FORA_DO_PACOTE if levou < set(agora) else CERTIDOES_MUDARAM
 
 
 def certidoes_renovadas(conn, p: dict, hoje: datetime.date) -> list[str]:
@@ -835,12 +883,20 @@ def certidoes_renovadas(conn, p: dict, hoje: datetime.date) -> list[str]:
     renovada anexada depois da montagem). Nao bloqueia: o passo oferece montar de novo."""
     if not p.get("montado_arquivo") or p["situacao"] in ("enviado", "descartado"):
         return []
-    levou = _levou(p, _contexto(conn, p)[2])
-    if not levou:
+    oferecidas = _oferecidas_hoje(conn, p, hoje)
+    levou = _levou(conn, p, _contexto(conn, p)[2], hoje, oferecidas)
+    if levou is None:
         return []
-    hoje_por = {x["chave"]: x for x in _oferecidas_hoje(conn, p, hoje)}
-    return [_nome_da_certidao(x) for x in levou
-            if (h := hoje_por.get(x["chave"])) and h["certidao_id"] not in (None, x["certidao_id"])]
+    hoje_por = {x["chave"]: x for x in oferecidas}
+    out = [_nome_da_certidao(x) for x in levou
+           if (h := hoje_por.get(x["chave"])) and h["certidao_id"] not in (None, x["certidao_id"])]
+    if p.get("montado_certidoes") is None:
+        # achado B: no pacote de antes da 115, a exigida que faltava na montagem e foi anexada depois tambem conta (o
+        # retrato refeito nao a tem); a escolha de la' nao trava, so' o aviso e o "Montar novamente"
+        ja = {x["chave"] for x in levou}
+        out += [_nome_da_certidao(x) for x in oferecidas
+                if x["marcada"] and x["exigida"] and x["chave"] not in ja]
+    return out
 
 
 def certidoes_sem_arquivo(conn, p: dict, hoje: datetime.date) -> str | None:
@@ -1226,7 +1282,7 @@ def texto_nao_guardado(conn, p: dict) -> str | None:
 # Issue #873: e as notas de agora
 # Issue #956: e as certidoes escolhidas de agora
 MOTIVOS_DE_MONTAR_DE_NOVO = (*PACOTE_SEM_A_FRC_VIGENTE, PACOTE_NOTAS_MUDARAM, APOSTILAMENTO_MUDOU, TEXTO_NAO_GUARDADO,
-                             CERTIDOES_MUDARAM)
+                             CERTIDOES_MUDARAM, CERTIDAO_FORA_DO_PACOTE)
 
 
 def bloqueio(conn, p: dict, hoje: datetime.date) -> str | None:

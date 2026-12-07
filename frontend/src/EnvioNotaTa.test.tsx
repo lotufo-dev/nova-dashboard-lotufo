@@ -198,6 +198,19 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByText(/Envio bloqueado/)).toBeNull();
   });
 
+  it("a certidão do pacote revogada depois da montagem: a linha diz revogada e a caixa fica desligada", async () => {
+    responder(det({ pendencias: [], envio: PRONTO, certidoes: [], certidoes_oferecidas: [
+      { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "faltando",
+        certidao_id: null, emissao: null, validade: null, marcada: false, revogada: true }] }));
+    montar({ envios: [PRONTO] });
+    const grupo = within(await screen.findByRole("group", { name: "Certidões do envio" }));
+    const federal = grupo.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
+    expect([federal.checked, federal.disabled]).toEqual([false, true]);
+    expect(grupo.getByText("revogada: monte de novo")).toBeTruthy();
+    fireEvent.click(federal);
+    expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/7/certidoes")).toBe(false);
+  });
+
   it("sem nada faltando: Enviar a nota pede a confirmação; Voltar para o e-mail não envia", async () => {
     responder(det({ pendencias: [] }));
     const { aoMudar } = montar({ envios: [PRONTO] });

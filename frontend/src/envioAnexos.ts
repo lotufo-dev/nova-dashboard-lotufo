@@ -39,7 +39,9 @@ export type Extra = { id: number; nome: string; tamanho: number };
 /** Issue #956 (P19): uma certidão da escolha do envio (protocolo.certidoes_oferecidas). `chave` = "entidade:tipo"; a
  *  exigida sem certidão vem sem `certidao_id` e nunca marcada. */
 export type CertidaoOferecida = { chave: string; entidade_id: number; entidade: string; tipo: string; rotulo: string; exigida: boolean;
-  situacao: string; certidao_id: number | null; emissao: string | null; validade: string | null; marcada: boolean };
+  situacao: string; certidao_id: number | null; emissao: string | null; validade: string | null; marcada: boolean;
+  /** a que o pacote montado levou e que hoje nao existe mais (revogada): sem caixa, pede montar de novo */
+  revogada?: boolean };
 
 const tipoDe = (chave: string) => chave.split(":")[0];
 const natureza = (n: { natureza: string }) => (n.natureza === "reajuste" ? "reajuste" : "medição");
