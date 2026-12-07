@@ -329,6 +329,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // (fechar a consome: `fechar`). Os passos que mostram o boletim consomem pelo `consumirAncora`, depois do foco.
   const painel: Painel = painelPedido ?? (focarBoletim && boletimNoMenu ? "boletim" : null);
   const consumirAncora = () => setFocarBoletim(false);
+  // o passo so' recebe (e consome) a ancora com o passo da vez firme: com a revisao registrada e nao enviada, a
+  // conferencia ainda "conferindo" mostra a Analise do orgao, e a ancora gasta ali nao abriria a janela do Mais acoes
+  // quando a vez voltasse a' Planilha e carta
+  const focarAncora = focarBoletim && atualFirme;
 
   const titulo = m ? (doPar ? `${m.numero}ª medição e reajuste` : tituloMedicao(m).replace(/Medição/g, "medição")) : "Medição";
   useNomesDoCaminho({ obra: cab?.obra, medicao: m ? titulo : null,
@@ -486,10 +490,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (n === 2) {
       if (passoBoletim) {
         return <>{planilhaMtpar}<PassoBoletim key={grupo.map(x => x.id).join("-")} ms={grupo} podeEditar={podeEditar}
-          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} /></>;
+          feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarAncora} aoFocar={consumirAncora} aoMudar={recarregar} /></>;
       }
       return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} atual={nomeAtual}
-        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar}
+        aoIrAtual={irAtual} focarBoletim={focarAncora} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
     if (n === 3) {

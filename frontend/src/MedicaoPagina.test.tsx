@@ -1293,6 +1293,18 @@ describe("Página da medição: o boletim do órgão (issue #290)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrar boletim" })).toBeNull());
   });
 
+  it("#boletim com a revisão registrada e não enviada: a vez volta à Planilha e carta e a janela do boletim do Mais ações abre", async () => {
+    irPara("boletim");
+    const pendente = detalhePlanilha("planilha_enviada", { planilhas: [V1, { ...V1, id: 32, versao: 2, motivo: "Rev01" }],
+      envio_planilha: { ...detalhePlanilha("planilha_enviada").envio_planilha,
+        envios: [{ planilha_id: 31, versao: 1, numero_oficio: null, enviado_em: "2026-11-05", usuario: "Operação", origem: "externo" }] } });
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"),
+      "/api/medicoes/5": pendente });
+    pagina();
+    expect(await screen.findByRole("dialog", { name: "Registrar boletim" })).toBeTruthy();
+    expect(daVez()).toBe("Planilha e carta");
+  });
+
   it("a medição que não existe nesta obra: com o cabeçalho, o nome da obra; sem ele, “esta obra” (nunca “Obra”)", async () => {
     responder({ "/api/contratos/1/medicoes": [] });
     pagina();

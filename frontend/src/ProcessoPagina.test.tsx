@@ -121,12 +121,11 @@ describe("ProcessoPagina: cabeçalho e faixa", () => {
     cleanup();
     await mostrar(detalhe(processo({ medicoes: [medicao({ estado: "planilha_enviada", passo: 2, passo_nome: "Análise do órgão", com_quem: "orgao", acao: "registrar_boletim" })] })));
     const boletim = within(faixa()).getByRole("link", { name: "Registrar boletim desta medição" });
-    expect(boletim.getAttribute("href")).toBe("/obras/8/medicoes/32#passo-2");
+    expect(boletim.getAttribute("href")).toBe("/obras/8/medicoes/32#boletim");
     expect(boletim.classList.contains("k-botao--cheio")).toBe(true);
-    // a dica diz o que o destino faz: abre o passo, sem prometer o formulario ja' aberto
+    // a dica diz o que o destino faz: a ancora #boletim da pagina da medicao abre o formulario do boletim
     expect(within(faixa()).getAllByRole("tooltip", { hidden: true }).map(t => t.textContent))
-      .toContain("A 2ª Medição está em Análise do órgão, aguardando o boletim. Abre a medição nesse passo, onde o boletim é registrado.");
-    expect(faixa().textContent).not.toContain("formulário pronto");
+      .toContain("A 2ª Medição está em Análise do órgão, aguardando o boletim. Abre a medição com o formulário do boletim.");
     expect(within(faixa()).getByRole("link", { name: "Abrir no SIGA" }).classList.contains("k-botao--cheio")).toBe(false);
   });
 

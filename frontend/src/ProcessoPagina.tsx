@@ -669,10 +669,10 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
         </div>
         <div className="k-cartao__acoes">
           {podeBoletim && medicao && (
-            // o destino e' o passo Analise do orgao (#passo-2), onde o boletim se registra; o formulario ja' aberto
-            // espera a ancora #boletim da pagina da medicao (frente 1b)
-            <Dica posicao="baixo" texto={`A ${medicao.titulo} está em Análise do órgão, aguardando o boletim. Abre a medição nesse passo, onde o boletim é registrado.`}>
-              <Link className={`k-botao ${azul === "boletim" ? "k-botao--cheio" : "k-botao--contorno"}`} para={{ tela: "medicao", obra: medicao.contrato_id, id: medicao.id }} secao="passo-2" ir={ir}>
+            // o destino e' a ancora #boletim da pagina da medicao: abre o formulario do boletim no passo Analise do
+            // orgao, com o foco nele
+            <Dica posicao="baixo" texto={`A ${medicao.titulo} está em Análise do órgão, aguardando o boletim. Abre a medição com o formulário do boletim.`}>
+              <Link className={`k-botao ${azul === "boletim" ? "k-botao--cheio" : "k-botao--contorno"}`} para={{ tela: "medicao", obra: medicao.contrato_id, id: medicao.id }} secao="boletim" ir={ir}>
                 <IconeKit nome="boletim" />Registrar boletim desta medição</Link>
             </Dica>
           )}
