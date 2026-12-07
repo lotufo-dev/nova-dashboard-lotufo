@@ -105,10 +105,6 @@ export function situacaoDaLinha(p: { situacao_tempo: LeituraDoTempo | null }): S
   return p.situacao_tempo === "sobrestado" ? null : p.situacao_tempo;
 }
 
-const instante = (iso: string | null, vazio: number): number => {
-  const t = iso === null ? NaN : Date.parse(iso);
-  return Number.isNaN(t) ? vazio : t;
-};
 
 /** As secoes da tabela principal (#663): uma por categoria, na ordem fixa; a categoria sem processo nao aparece.
  *  Dentro de cada uma, a ordem em que o servidor mandou, do mais parado ao menos (`siga._mais_parado`, #861): a
@@ -134,19 +130,6 @@ export function naoLidoDe(robo: Robo, processoId: number): string | null {
 export const ROTULO_ENCERRADO: Record<MotivoEncerrado, string> = {
   recebida: "Medição recebida", arquivado: "Arquivado", juntado: "Juntado a outro processo", manual: "Encerrado",
 };
-
-/** "N dias uteis" a partir de um dia util; antes disso, minutos ou horas; passado um dia corrido sem dia util
- *  completo (fim de semana, feriado), "menos de 1 dia util". */
-export function tempoNoSetor(p: Pick<ProcessoSiga, "desde" | "dias_uteis">, agora: Date): string {
-  if (p.desde === null || p.dias_uteis === null) return "—";
-  if (p.dias_uteis >= 1) return p.dias_uteis === 1 ? "1 dia útil" : `${p.dias_uteis} dias úteis`;
-  const desde = instante(p.desde, NaN);
-  if (Number.isNaN(desde)) return "—";
-  const minutos = Math.max(1, Math.floor((agora.getTime() - desde) / 60_000));
-  if (minutos < 60) return `${minutos} min`;
-  if (minutos < 24 * 60) return `${Math.floor(minutos / 60)} h`;
-  return "menos de 1 dia útil";
-}
 
 /** "Dias sem movimentação" (#840): "andou hoje", "N dias úteis" ou, com a ultima movimentacao num fim de semana ou
  *  feriado depois do ultimo dia util, "menos de 1 dia útil". Sem movimentacao, "—". O numero vem do servidor. */

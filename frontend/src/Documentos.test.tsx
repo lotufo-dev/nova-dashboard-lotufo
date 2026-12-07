@@ -111,23 +111,38 @@ describe("Documentos: a página, as abas e os números", () => {
     expect(endereco()).toBe("/documentos?situacao=todas");
   });
 
-  it("a linha diz a situação, a leitura manual, o protocolo previsto, a positiva com efeito de negativa e a falta de emissão online", async () => {
+  it("#983: Validade, Vencimento na cor fixa e Situação; Emitir e Anexar à vista só na linha colorida", async () => {
     abrir("/documentos?situacao=todas");
     await screen.findByRole("region", { name: "Certidões" });
+    const cab = within(certidoes()).getAllByRole("columnheader").map(th => texto(th));
+    expect(cab).toEqual(["Certidão", "Validade", "Vencimento", "Situação", "Ações"]);
+    // FGTS com 4 dias: amarelo, Emitir e Anexar a' vista; o protocolo nao aparece na linha
     const fgts = linhas().find(r => texto(r).startsWith("FGTS (CRF)dados informados manualmente"))!;
-    expect(texto(fgts)).toContain("Vence em 4 dias");
-    expect(texto(fgts)).toContain("protocolo previsto hoje");
+    expect(texto(fgts.querySelector('td[data-rotulo="Vencimento"]'))).toBe("Vence em 4 dias");
+    expect(fgts.querySelector(".doc-vencimento--alerta")).not.toBeNull();
+    expect(fgts.classList.contains("k-tabela__linha--alerta")).toBe(true);
+    expect(texto(fgts)).not.toContain("protocolo previsto");
+    expect(within(fgts).getByRole("link", { name: /^Emitir FGTS/ })).toBeTruthy();
+    expect(within(fgts).getByRole("button", { name: /^Anexar FGTS/ })).toBeTruthy();
+    // Estadual com 20 dias: sem cor, so' o "…"; a Situacao diz o efeito
     const estadual = linhas().find(r => texto(r).startsWith("Estadual"))!;
-    expect(texto(estadual)).toContain("positiva com efeito de negativa");
+    expect(estadual.querySelector(".doc-vencimento--alerta, .doc-vencimento--ruim")).toBeNull();
+    expect(estadual.className).not.toMatch(/linha--(alerta|ruim)/);
+    expect(texto(estadual.querySelector('td[data-rotulo="Situação"]'))).toBe("Positiva com efeito de negativa");
+    expect(texto(estadual.querySelector('td[data-rotulo="Validade"]'))).toMatch(/^\d\d\/\d\d\/\d{4}emitida \d\d\/\d\d$/);
+    expect(within(estadual).queryByRole("link", { name: /^Emitir/ })).toBeNull();
+    fireEvent.click(within(estadual).getByRole("button", { name: /^Mais ações de Estadual/ }));
+    expect(within(estadual).getAllByRole("menuitem").map(m => texto(m))).toEqual(["Emitir no site do emissor", "Anexar", "Ver PDF"]);
+    // sem emissao online: o aviso fica, sem Emitir
     const beta = linhas().filter(r => texto(r).startsWith("Municipal"))[1];
-    expect(texto(beta)).toContain("Sem emissão online");
     expect(texto(beta)).toContain("solicitar ao emissor");
     expect(within(beta).queryByRole("link", { name: /^Emitir/ })).toBeNull();
     const naoSeAplica = linhas().find(r => texto(r).includes("Não se aplica"))!;
     expect(within(naoSeAplica).queryByRole("button")).toBeNull();
     const gama = linhas().find(r => texto(r).includes("Não exigida"))!;
     expect(gama.classList.contains("k-tabela__linha--concluida")).toBe(true);
-    expect(within(gama).getByRole("link", { name: /Ver o PDF de Falência/ }).getAttribute("href")).toBe("/api/certidoes/46/arquivo");
+    // o grupo nao repete "N a renovar"
+    expect(within(certidoes()).queryByText(/^\d+ a renovar$/)).toBeNull();
   });
 
   it("Emitir abre o site do emissor e copia o CNPJ; Copiar no grupo copia e diz Copiado", async () => {
@@ -227,7 +242,10 @@ describe("Documentos: perfis", () => {
     expect(within(certidoes()).queryByRole("link", { name: /^Emitir/ })).toBeNull();
     expect(within(certidoes()).queryByRole("button", { name: /^Anexar/ })).toBeNull();
     expect(within(certidoes()).queryByText("Sem emissão online")).toBeNull();
-    expect(within(certidoes()).getAllByRole("link", { name: /^Ver o PDF/ }).length).toBeGreaterThan(0);
+    // Ver PDF continua, no "…"
+    const comPdf = linhas().find(r => texto(r).startsWith("Estadual"))!;
+    fireEvent.click(within(comPdf).getByRole("button", { name: /^Mais ações de/ }));
+    expect(within(comPdf).getAllByRole("menuitem").map(m => texto(m))).toEqual(["Ver PDF"]);
     expect(texto(within(numerosDe()).getByText("Cobrança automática").closest(".k-numero"))).toContain("Hoje às 08:00");
     expect(within(numerosDe()).queryByRole("link")).toBeNull();
   });

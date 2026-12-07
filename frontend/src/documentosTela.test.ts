@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   celulasRegularidade, empresasDoFiltro, numeros, obrasDoFiltro, papelDe, previaZip, protocoloProximo, quebraRenovar,
-  regularidadesFaltando, resultadoZip, seloDoGrupo, situacaoEfetiva, situacaoGarantia, situacaoLinha, textoCobranca,
+  naturezaDe, regularidadesFaltando, resultadoZip, situacaoEfetiva, situacaoGarantia, situacaoLinha, textoCobranca, vencimentoDaLinha,
   type ConteudoZip, type LinhaCertidao, type ObraDoc,
 } from "./documentosTela";
 import { EMPRESAS, PAINEL } from "./documentosTeste";
@@ -25,13 +25,34 @@ describe("certidões", () => {
     expect(situacaoLinha(l({ exigida: false }))).toMatchObject({ cat: null, texto: "Não exigida" });
   });
 
-  it("os números, a quebra do A renovar agora e o selo de cada grupo", () => {
+  it("#983: a cor do vencimento é fixa (7 dias), igual para todo tipo, e não segue o protocolo", () => {
+    const hoje = "2026-12-07";
+    const cert = (validade: string) => ({ id: 1, emissao: "2026-11-07", validade, natureza: "negativa" });
+    expect(vencimentoDaLinha(l({ situacao: "vencida", dias: null, certidao: cert("2026-12-04") }), hoje)).toEqual({ tom: "ruim", texto: "Vencida há 3 dias" });
+    expect(vencimentoDaLinha(l({ situacao: "vencida", dias: null, certidao: cert("2026-12-06") }), hoje)).toEqual({ tom: "ruim", texto: "Vencida há 1 dia" });
+    expect(vencimentoDaLinha(l({ situacao: "faltando", dias: null }), hoje)).toEqual({ tom: "ruim", texto: "Sem registro" });
+    expect(vencimentoDaLinha(l({ situacao: "vencendo", dias: 0 }), hoje)).toEqual({ tom: "ruim", texto: "Vence hoje" });
+    expect(vencimentoDaLinha(l({ situacao: "vencendo", dias: 1 }), hoje)).toEqual({ tom: "alerta", texto: "Vence amanhã" });
+    expect(vencimentoDaLinha(l({ chave: "fgts", situacao: "vencendo", dias: 7 }), hoje)).toEqual({ tom: "alerta", texto: "Vence em 7 dias" });
+    // municipal com 18 dias e federal com 14: sem cor, mesmo a renovar antes do protocolo
+    expect(vencimentoDaLinha(l({ chave: "municipal", situacao: "vencendo", dias: 18, renovar: true }), hoje)).toEqual({ tom: null, texto: "Vence em 18 dias" });
+    expect(vencimentoDaLinha(l({ situacao: "vencendo", dias: 14 }), hoje)).toEqual({ tom: null, texto: "Vence em 14 dias" });
+    expect(vencimentoDaLinha(l({ situacao: "nao_se_aplica" }), hoje)).toEqual({ tom: null, texto: "Não se aplica" });
+    expect(vencimentoDaLinha(l({ exigida: false }), hoje)).toEqual({ tom: null, texto: "Não exigida" });
+  });
+
+  it("#983: a Situação é o efeito da certidão", () => {
+    const c = (natureza: string | null) => ({ id: 1, emissao: "2026-11-07", validade: "2026-12-07", natureza });
+    expect(naturezaDe(c("negativa"))).toBe("Negativa");
+    expect(naturezaDe(c("positiva_efeito_negativa"))).toBe("Positiva com efeito de negativa");
+    expect(naturezaDe(c(null))).toBeNull();
+    expect(naturezaDe(null)).toBeNull();
+  });
+
+  it("os números e a quebra do A renovar agora", () => {
     const n = numeros(EMPRESAS);
     expect([n.renovar, n["30dias"], n.emdia, n.exigidas, n.linhas, n.grave]).toEqual([4, 1, 4, 9, 11, true]);
     expect(quebraRenovar(n)).toBe("1 vencida · 1 sem registro · 2 até o protocolo");
-    expect(seloDoGrupo(empresa(1))).toEqual({ tom: "ruim", icone: "erro", texto: "2 a renovar" });
-    expect(seloDoGrupo(empresa(3))).toEqual({ tom: "alerta", icone: "relogio", texto: "1 a renovar" });
-    expect(seloDoGrupo(empresa(4))).toEqual({ tom: "bom", icone: "visto", texto: "Em dia" });
   });
 
   it("o número escolhido: o da busca; sem busca, A renovar agora quando há o que renovar e nenhuma empresa no filtro", () => {
