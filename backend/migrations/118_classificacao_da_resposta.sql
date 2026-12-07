@@ -10,6 +10,9 @@ ALTER TABLE medicao_respostas_orgao ADD COLUMN classificacao TEXT CHECK (classif
 ALTER TABLE medicao_respostas_orgao ADD COLUMN classificacao_texto TEXT;
 ALTER TABLE medicao_respostas_orgao ADD COLUMN classificada_por INTEGER REFERENCES usuarios(id);
 ALTER TABLE medicao_respostas_orgao ADD COLUMN classificada_em TEXT;
+-- o documento do "Outros" vigente: trocar a classificacao e voltar a "Outros" nao traz de volta o de antes (ele fica
+-- gravado em medicao_resposta_arquivos e na auditoria)
+ALTER TABLE medicao_respostas_orgao ADD COLUMN classificacao_arquivo_id INTEGER;
 
 CREATE TABLE IF NOT EXISTS medicao_resposta_arquivos (
     id INTEGER PRIMARY KEY,

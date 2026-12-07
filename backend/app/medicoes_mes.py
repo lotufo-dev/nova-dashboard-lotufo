@@ -169,9 +169,13 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
     m = min(ms, key=ctx.passo)
     n = ctx.passo(m)
     pedido = any(x["id"] in ctx.pedidos for x in ms)
-    aberta = fila_medicoes.PASSO_PLANILHA <= n < fila_medicoes.PASSO_PAGAMENTO or pedido
+    # #957: o pedido do orgao reabre a medicao ate' o Pagamento (a recebida nao tem passo da vez)
+    aberta = (fila_medicoes.PASSO_PLANILHA <= n < fila_medicoes.PASSO_PAGAMENTO
+              or (pedido and fila_medicoes.PASSO_PLANILHA <= n <= fila_medicoes.PASSO_PAGAMENTO))
     das_paradas = [ctx.paradas[x["id"]] for x in ms if x["id"] in ctx.paradas]
     parada = max(das_paradas, key=lambda p: p["dias_uteis"] if p["dias_uteis"] is not None else -1, default=None)
+    # com pedido aberto, o tempo parado conta do dia do pedido (a mesma leitura da Fila)
+    parada = fila_medicoes.parada_do_pedido([x["id"] for x in ms], ctx.pedidos, ctx.hoje) or parada
     dias = parada["dias_uteis"] if parada else None
     com_quem = fila_medicoes.com_quem(n, m["estado"], pedido) if aberta else None
     protocolo = None
@@ -192,7 +196,7 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
             "passo": {"numero": n, "nome": medicoes.PASSOS[n - 1]} if aberta else None,
             "com_quem": com_quem, "acao": fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido) if aberta else None,
             "parada": {"dias_uteis": dias, "desde": parada["desde"], "tom": fila_medicoes.tom_na_lista(dias)}
-            if parada and etapa not in ("protocolado", "recebido") else None,
+            if parada and (pedido and aberta or etapa not in ("protocolado", "recebido")) else None,
             "boletim_em": etapas.get("boletim", {}).get("data"), "protocolo": protocolo,
             "siga": fila_medicoes.siga_da_linha(posicoes, [x["id"] for x in ms])
             if com_quem == "orgao" and posicoes is not None else None,
