@@ -268,11 +268,13 @@ def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict
            periodo: tuple[str, str] | None = None) -> dict:
     """A previa nao recusa a falta do boletim: mostra (`sem_boletim` em cada medicao) para a tela pedir a
     justificativa; quem recusa e' `gerar`. `travados` e `entradas` dizem o valor que veio da medicao (#284)."""
-    _, _, saidas, por_tipo, entradas, existentes, (travados, opcionais) = _calcular(conn, contrato_id, numero,
+    r, _, saidas, por_tipo, entradas, existentes, (travados, opcionais) = _calcular(conn, contrato_id, numero,
                                                                                    competencia, entradas)
     _espelhos_anteriores(conn, contrato_id, numero, list(por_tipo))
     sem_todos = {m["tipo"] for m in _sem_boletim(conn, existentes, set(existentes))}
     sem = sem_todos & set(por_tipo)
+    # #955 (P16): o digitado diferente do aprovado (senao do pedido) nao recusa; a diferenca aparece
+    difere = espelho.diferencas(r["regra"], entradas, travados)
     avisos, meds = [], []
     for tipo, valor in por_tipo.items():
         ex = existentes.get(tipo)
@@ -300,7 +302,8 @@ def previa(conn, contrato_id: int, numero: int, competencia: str, entradas: dict
             # todos os valores que vem das medicoes deste numero, tambem os da medicao que ficou fora (`opcional`:
             # so' entra digitada; `sem_boletim`: entra com a justificativa)
             "travados": [{"tipo": t, "valor_centavos": v, "fonte": f, "opcional": t in opcionais,
-                          "sem_boletim": t in sem_todos} for t, (v, f) in sorted(travados.items())]}
+                          "sem_boletim": t in sem_todos, "diferenca_centavos": difere.get(t)}
+                         for t, (v, f) in sorted(travados.items())]}
 
 
 def _conferir_boletim(conn, numero: int, existentes: dict[str, dict], tipos, justificativa: str | None) -> list[dict]:
@@ -327,6 +330,7 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
     r, c, saidas, por_tipo, entradas, existentes, (travados, _) = _calcular(conn, contrato_id, numero, competencia,
                                                                            entradas, regra0)
     retrato = _retrato(existentes, vigentes0, por_tipo, travados)
+    difere = espelho.diferencas(r["regra"], entradas, travados)
     _recusar_planilha_sendo_enviada(conn, numero, existentes, por_tipo)   # o e-mail ao orgao saindo explica mais
     _conferir_planilhas(conn, numero, existentes, por_tipo, competencia)               # #289: antes do boletim
     _conferir_boletim(conn, numero, existentes, por_tipo, justificativa_sem_boletim)   # recusa antes de montar
@@ -388,6 +392,8 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
                              "substitui": anteriores[0] if anteriores else None, "substituidos": anteriores,
                              "motivo": motivo,
                              "arquivos": resumo,
+                             # #955 (P16): o valor usado diferente do aprovado (senao do pedido), sem trava
+                             **({"diferencas": difere} if difere else {}),
                              **({"sem_boletim": {"justificativa": justificativa_sem_boletim.strip(),
                                                  "medicoes": [m["id"] for m in sem_boletim]}} if sem_boletim else {})})
         for m in sem_boletim:

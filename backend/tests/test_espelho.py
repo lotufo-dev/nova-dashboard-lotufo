@@ -307,49 +307,46 @@ def test_campo_unico_vem_preenchido_com_o_aprovado():
     assert espelho.valor_por_natureza(regra_simples(), saida) == {"execucao": 1_234_567, "reajuste": 50_00}
 
 
-def test_campo_unico_digitado_igual_passa_e_diferente_recusa_com_os_dois_valores():
-    assert espelho.entradas_pela_medicao(regra_simples(), {"medicao": 1_234_567},
-                                         {"execucao": (1_234_567, "boletim")})["medicao"] == 1_234_567
-    with pytest.raises(ValueError) as e:
-        espelho.entradas_pela_medicao(regra_simples(), {"medicao": 1_000_000}, {"execucao": (1_234_567, "boletim")})
-    assert "R$ 12.345,67" in str(e.value) and "R$ 10.000,00" in str(e.value) and "aprovado" in str(e.value)
+def test_campo_unico_digitado_diferente_nao_recusa_e_a_diferenca_aparece():
+    # #955 (P16): o valor do orgao e' a autoridade; o digitado diferente grava e a diferenca so' aparece
+    trav = {"execucao": (1_234_567, "boletim")}
+    assert espelho.entradas_pela_medicao(regra_simples(), {"medicao": 1_234_567}, trav)["medicao"] == 1_234_567
+    assert espelho.diferencas(regra_simples(), {"medicao": 1_234_567}, trav) == {}
+    saida = espelho.entradas_pela_medicao(regra_simples(), {"medicao": 1_000_001}, trav)
+    assert saida["medicao"] == 1_000_001
+    assert espelho.diferencas(regra_simples(), saida, trav) == {"execucao": -234_566}   # centavo impar
 
 
-def test_atestado_digitado_sem_boletim_vale_como_aprovado_e_a_mensagem_nao_cita_o_boletim():
-    # decisao do dono de 03/11/2026: o atestado digitado (sem PDF) vale como aprovado no espelho
-    with pytest.raises(ValueError) as e:
-        espelho.entradas_pela_medicao(regra_simples(), {"medicao": 1}, {"execucao": (2, "atestado")})
-    assert "o aprovado (R$ 0,02)" in str(e.value) and "boletim" not in str(e.value)
+def test_atestado_e_pedido_tambem_nao_recusam():
+    for fonte in ("atestado", "pedido"):
+        trav = {"execucao": (2, fonte)}
+        assert espelho.entradas_pela_medicao(regra_simples(), {"medicao": 1}, trav) == {"medicao": 1}
+        assert espelho.entradas_pela_medicao(regra_simples(), {}, trav) == {"medicao": 2}
+        assert espelho.diferencas(regra_simples(), {"medicao": 3}, trav) == {"execucao": 1}
 
 
-def test_sem_aprovado_vale_o_pedido():
-    with pytest.raises(ValueError, match="pedido"):
-        espelho.entradas_pela_medicao(regra_simples(), {"medicao": 1}, {"execucao": (2, "pedido")})
-    assert espelho.entradas_pela_medicao(regra_simples(), {}, {"execucao": (2, "pedido")}) == {"medicao": 2}
-
-
-def test_mais_de_um_campo_a_divisao_e_digitada_e_tem_de_somar_o_aprovado():
+def test_mais_de_um_campo_a_divisao_e_digitada_e_a_soma_diferente_so_aparece():
     # rateio com residuo: 1.000,01 dividido em 500,00 + 500,01
     r = _regra_duas_fontes()
-    ok = espelho.entradas_pela_medicao(r, {"fonte-a": 500_00, "fonte-b": 500_01}, {"execucao": (1_000_01, "boletim")})
-    assert ok == {"fonte-a": 500_00, "fonte-b": 500_01}
-    with pytest.raises(ValueError) as e:
-        espelho.entradas_pela_medicao(r, {"fonte-a": 500_00, "fonte-b": 500_00}, {"execucao": (1_000_01, "boletim")})
-    assert "R$ 1.000,00" in str(e.value) and "R$ 1.000,01" in str(e.value)
-    with pytest.raises(ValueError, match="R\\$ 1.000,01"):     # nada digitado: a soma zero tambem nao bate
-        espelho.entradas_pela_medicao(r, {}, {"execucao": (1_000_01, "boletim")})
+    trav = {"execucao": (1_000_01, "boletim")}
+    ok = espelho.entradas_pela_medicao(r, {"fonte-a": 500_00, "fonte-b": 500_01}, trav)
+    assert ok == {"fonte-a": 500_00, "fonte-b": 500_01} and espelho.diferencas(r, ok, trav) == {}
+    menos = espelho.entradas_pela_medicao(r, {"fonte-a": 500_00, "fonte-b": 500_00}, trav)
+    assert espelho.diferencas(r, menos, trav) == {"execucao": -1}
+    with pytest.raises(ValueError, match="Divida.*R\\$ 1.000,01"):     # nada digitado: falta a divisao
+        espelho.entradas_pela_medicao(r, {}, trav)
 
 
-def test_tipo_opcional_sem_nada_digitado_fica_fora_e_digitado_tem_de_bater():
-    # a medicao ainda sem boletim nao entra sozinha no espelho: so' quando a pessoa a poe (e com o valor travado)
+def test_tipo_opcional_sem_nada_digitado_fica_fora_e_digitado_diferente_so_aparece():
+    # a medicao ainda sem boletim nao entra sozinha no espelho: so' quando a pessoa a poe
     r = _regra_duas_fontes()
     trav = {"execucao": (1_000_01, "pedido"), "reajuste": (300_01, "pedido")}
     saida = espelho.entradas_pela_medicao(r, {"fonte-a": 500_00, "fonte-b": 500_01}, trav, {"reajuste"})
     assert saida == {"fonte-a": 500_00, "fonte-b": 500_01}
     assert espelho.valor_por_natureza(r, saida) == {"execucao": 1_000_01}
-    assert espelho.entradas_pela_medicao(r, {"fonte-a": 1_000_01, "reajuste": 300_01}, trav, {"reajuste"})["reajuste"] == 300_01
-    with pytest.raises(ValueError, match="R\\$ 300,01"):
-        espelho.entradas_pela_medicao(r, {"fonte-a": 1_000_01, "reajuste": 300_00}, trav, {"reajuste"})
+    assert espelho.diferencas(r, saida, trav) == {}      # o reajuste ficou fora: nao ha' diferenca
+    outro = espelho.entradas_pela_medicao(r, {"fonte-a": 1_000_01, "reajuste": 300_00}, trav, {"reajuste"})
+    assert outro["reajuste"] == 300_00 and espelho.diferencas(r, outro, trav) == {"reajuste": -1}
 
 
 def test_tipo_sem_valor_ou_que_a_regra_nao_gera_fica_como_esta():

@@ -615,7 +615,7 @@ def test_espelho_da_medicao_com_boletim_usa_o_aprovado_e_nao_sobrescreve_o_pedid
     assert p["medicoes"] == [{"tipo": "execucao", "valor_centavos": 12_000_01, "existente": "boletim_recebido",
                               "sem_boletim": False}]
     assert p["travados"] == [{"tipo": "execucao", "valor_centavos": 12_000_01, "fonte": "boletim",
-                              "opcional": False, "sem_boletim": False}]
+                              "opcional": False, "sem_boletim": False, "diferenca_centavos": None}]
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {})
     m = medicoes.detalhe(conn, mid)
     assert (m["estado"], m["valor_protocolado_centavos"], m["valor_protocolado_origem"], m["valor_atestado_centavos"]) == (
@@ -631,17 +631,26 @@ def test_atestado_digitado_sem_boletim_trava_o_valor_com_a_fonte_atestado(ambien
     medicoes.definir_valor(conn, u["id"], mid, "atestado", 12_000_01, "manual", "2026-02-10")
     p = espelhos.previa(conn, cid, 23, "2026-01", {"medicao": 12_000_01})
     assert p["travados"] == [{"tipo": "execucao", "valor_centavos": 12_000_01, "fonte": "atestado", "opcional": True,
-                              "sem_boletim": True}]
+                              "sem_boletim": True, "diferenca_centavos": None}]
     assert p["medicoes"][0]["sem_boletim"] is True
 
 
-def test_digitado_diferente_do_aprovado_recusa_com_os_dois_valores(ambiente):
+def test_digitado_diferente_do_aprovado_grava_e_mostra_a_diferenca(ambiente):
+    # #955 (P16): sem trava e sem justificativa; o aprovado e o pedido da medicao ficam, a diferenca aparece
     conn, u, cid = ambiente
     mid = _antes_do_espelho(conn, cid, 23, "planilha_enviada", pedido=12_345_67)
     _boletim(conn, u, mid, 12_000_01)
-    with pytest.raises(ValueError, match=r"R\$ 12\.000,01.*R\$ 12\.345,67"):
-        espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 12_345_67})
-    assert medicoes.detalhe(conn, mid)["estado"] == "boletim_recebido"
+    p = espelhos.previa(conn, cid, 23, "2026-01", {"medicao": 12_345_67})
+    assert p["travados"][0]["diferenca_centavos"] == 345_66
+    assert espelhos.previa(conn, cid, 23, "2026-01", {})["travados"][0]["diferenca_centavos"] is None
+    eid = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 12_345_67})
+    assert espelhos.detalhe(conn, eid)["entradas"] == {"medicao": 12_345_67}
+    m = medicoes.detalhe(conn, mid)
+    assert (m["estado"], m["valor_protocolado_centavos"], m["valor_atestado_centavos"]) == (
+        "espelho_gerado", 12_345_67, 12_000_01)
+    a = conn.execute("SELECT depois FROM audit_log WHERE acao='espelho.gerar' AND entidade_id=?",
+                     (str(eid),)).fetchone()
+    assert json.loads(a["depois"])["diferencas"] == {"execucao": 345_66}
 
 
 def test_glosa_vira_evento_novo_e_o_espelho_usa_o_ultimo(ambiente):
@@ -652,12 +661,10 @@ def test_glosa_vira_evento_novo_e_o_espelho_usa_o_ultimo(ambiente):
     e1 = espelhos.gerar(conn, u, cid, 23, "2026-01", {})
     assert espelhos.detalhe(conn, e1)["entradas"] == {"medicao": 11_999_99}
     # glosa depois do espelho: gerar de novo (sem justificativa nenhuma) usa o aprovado novo; o pedido fica. A
-    # medicao que ja' tem espelho so' entra digitada (nada digitado = fora), e digitada tem de ser o aprovado
+    # medicao que ja' tem espelho so' entra digitada (nada digitado = fora)
     _boletim(conn, u, mid, 11_500_03, "2026-02-15", sha="c")
     with pytest.raises(ValueError, match="nenhuma nota"):
         espelhos.gerar(conn, u, cid, 23, "2026-01", {}, motivo="glosa do órgão")
-    with pytest.raises(ValueError, match=r"R\$ 11\.500,03"):
-        espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 11_999_99}, motivo="glosa do órgão")
     e2 = espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 11_500_03}, motivo="glosa do órgão")
     assert espelhos.detalhe(conn, e2)["entradas"] == {"medicao": 11_500_03}
     m = medicoes.detalhe(conn, mid)
@@ -676,13 +683,11 @@ def test_planilha_enviada_sem_boletim_exige_justificativa_e_usa_o_pedido(ambient
     p = espelhos.previa(conn, cid, 23, "2026-01", pedido)      # a previa mostra, nao recusa
     assert p["medicoes"][0]["sem_boletim"] is True
     assert p["travados"] == [{"tipo": "execucao", "valor_centavos": 12_345_67, "fonte": "pedido", "opcional": True,
-                              "sem_boletim": True}]
+                              "sem_boletim": True, "diferenca_centavos": None}]
     with pytest.raises(ValueError, match="seguir sem boletim"):
         espelhos.gerar(conn, u, cid, 23, "2026-01", pedido)
     with pytest.raises(ValueError, match="justificativa"):
         espelhos.gerar(conn, u, cid, 23, "2026-01", pedido, justificativa_sem_boletim="curta")
-    with pytest.raises(ValueError, match="R\\$ 12.345,67"):     # digitado, tem de ser o pedido
-        espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 1}, justificativa_sem_boletim=JUSTIFICATIVA)
     assert medicoes.detalhe(conn, mid)["estado"] == "planilha_enviada"
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", pedido, justificativa_sem_boletim=JUSTIFICATIVA)
     assert espelhos.detalhe(conn, eid)["entradas"] == {"medicao": 12_345_67}
@@ -895,13 +900,13 @@ def test_planilha_gerada_segue_sem_boletim_com_justificativa_em_toda_familia(amb
     p = espelhos.previa(conn, cid, 23, "2026-01", pedido)
     assert p["medicoes"][0]["sem_boletim"] is True
     assert p["travados"] == [{"tipo": "execucao", "valor_centavos": 12_000_01, "fonte": "pedido", "opcional": True,
-                              "sem_boletim": True}]
+                              "sem_boletim": True, "diferenca_centavos": None}]
     with pytest.raises(ValueError, match="seguir sem boletim"):
         espelhos.gerar(conn, u, cid, 23, "2026-01", pedido)
     with pytest.raises(ValueError, match="justificativa"):
         espelhos.gerar(conn, u, cid, 23, "2026-01", pedido, justificativa_sem_boletim="curta")
-    with pytest.raises(ValueError, match=r"R\$ 12\.000,01"):        # a v1 nao vale mais: o pedido e' o da ultima
-        espelhos.gerar(conn, u, cid, 23, "2026-01", {"medicao": 12_345_67}, justificativa_sem_boletim=JUSTIFICATIVA)
+    # a v1 nao vale mais: o pedido e' o da ultima (#955: o digitado diferente so' mostra a diferenca)
+    assert espelhos.previa(conn, cid, 23, "2026-01", {"medicao": 12_345_67})["travados"][0]["diferenca_centavos"] == 345_66
     assert medicoes.detalhe(conn, mid)["estado"] == "planilha_gerada"
     eid = espelhos.gerar(conn, u, cid, 23, "2026-01", pedido, justificativa_sem_boletim=JUSTIFICATIVA)
     assert espelhos.detalhe(conn, eid)["entradas"] == {"medicao": 12_000_01}

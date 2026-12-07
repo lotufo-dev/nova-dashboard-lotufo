@@ -1,5 +1,5 @@
 import { useRascunho } from "./rascunho";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import CampoCompetencia from "./CampoCompetencia";
 import CampoValor from "./CampoValor";
 import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
@@ -31,7 +31,9 @@ export type Saida = {
 // justificativa); `travados` = o valor que veio da medicao (aprovado do boletim, senao pedido)
 export type Previa = { saidas: Saida[]; medicoes: { tipo: string; valor_centavos: number; existente: string | null; sem_boletim?: boolean }[];
   avisos: string[]; periodo: string;
-  travados?: { tipo: string; valor_centavos: number; fonte: "boletim" | "atestado" | "pedido"; opcional: boolean; sem_boletim: boolean }[] };
+  travados?: { tipo: string; valor_centavos: number; fonte: "boletim" | "atestado" | "pedido"; opcional: boolean; sem_boletim: boolean;
+    /** #955 (P16): o valor no espelho menos o travado, quando a pessoa digitou outro (nao trava); null = igual ou fora */
+    diferenca_centavos?: number | null }[] };
 // de onde veio o valor travado: o aprovado do boletim, o atestado digitado (vale como aprovado) ou o solicitado
 const ORIGEM_TRAVADO: Record<string, string> = { boletim: "aprovado do boletim", atestado: "aprovado", pedido: "solicitado" };
 export const MIN_JUSTIFICATIVA_SEM_BOLETIM = 10;    // espelhos.MIN_JUSTIFICATIVA_SEM_BOLETIM
@@ -365,7 +367,8 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         const p = passo.previa;
         const semBoletim = p.medicoes.filter(m => m.sem_boletim);
         const novaVersao = p.medicoes.some(m => m.existente && ESTADOS_ESPELHO.includes(m.existente));
-        const todosDoBoletim = (p.travados ?? []).length > 0 && (p.travados ?? []).every(t => t.fonte === "boletim");
+        const todosDoBoletim = (p.travados ?? []).length > 0
+          && (p.travados ?? []).every(t => t.fonte === "boletim" && (t.diferenca_centavos ?? null) === null);
         const total = p.medicoes.reduce((t, m) => t + m.valor_centavos, 0);
         return (
           <CaixaForm titulo="Conferir antes de gerar" sub={todosDoBoletim ? "Todos os valores vieram do boletim" : undefined}
@@ -376,14 +379,25 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
             <dl className="k-total k-total--lista medicao-total-curto">
               <div className="k-total__linha"><dt className="k-total__rotulo">Período no espelho</dt><dd className="k-total__valor">{p.periodo}</dd></div>
               {p.medicoes.map(m => {
-                // #284: o valor que veio da medicao (aprovado do boletim, senao solicitado) nao se digita
+                // #284: o valor parte da medicao (aprovado do boletim, senao solicitado); #955 (P16): o digitado diferente
+                // nao trava, a diferenca aparece ao lado
                 const trav = p.travados?.find(t => t.tipo === m.tipo);
+                const dif = trav?.diferenca_centavos ?? null;
+                const origem = trav ? ORIGEM_TRAVADO[trav.fonte] ?? "solicitado" : "";
                 return (
-                  <div className="k-total__linha" key={m.tipo}>
-                    <dt className="k-total__rotulo">Medição {form.numero} de {TIPO[m.tipo] ?? m.tipo}{trav ? ` (${ORIGEM_TRAVADO[trav.fonte] ?? "solicitado"})` : ""}
-                      {m.existente && ESTADOS_ESPELHO.includes(m.existente) && <> <Selo pequeno tom="alerta">Versão nova</Selo></>}</dt>
-                    <dd className="k-total__valor">{brl(m.valor_centavos)}</dd>
-                  </div>
+                  <Fragment key={m.tipo}>
+                    <div className="k-total__linha">
+                      <dt className="k-total__rotulo">Medição {form.numero} de {TIPO[m.tipo] ?? m.tipo}{trav && dif === null ? ` (${origem})` : ""}
+                        {m.existente && ESTADOS_ESPELHO.includes(m.existente) && <> <Selo pequeno tom="alerta">Versão nova</Selo></>}</dt>
+                      <dd className="k-total__valor">{brl(m.valor_centavos)}</dd>
+                    </div>
+                    {trav && dif !== null && (
+                      <div className={`k-total__linha${dif < 0 ? " k-total__linha--negativo" : ""}`}>
+                        <dt className="k-total__rotulo">Diferença para o {origem} ({brl(trav.valor_centavos)})</dt>
+                        <dd className="k-total__valor">{dif > 0 ? "+" : ""}{brl(dif)}</dd>
+                      </div>
+                    )}
+                  </Fragment>
                 );
               })}
               {p.medicoes.length > 1 && (

@@ -370,12 +370,12 @@ def test_api_planilha_gerada_segue_sem_boletim_com_o_pedido_da_ultima_versao(cli
     assert p.status_code == 200, p.text
     assert p.json()["medicoes"][0]["sem_boletim"] is True
     assert p.json()["travados"] == [{"tipo": "execucao", "valor_centavos": 700_000_01, "fonte": "pedido",
-                                     "opcional": True, "sem_boletim": True}]
+                                     "opcional": True, "sem_boletim": True, "diferenca_centavos": None}]
     r = client_admin.post(f"/api/contratos/{cid}/espelho", json=corpo)
     assert r.status_code == 422 and "seguir sem boletim" in r.json()["detail"], r.text
-    r = client_admin.post(f"/api/contratos/{cid}/espelho", json={**corpo, "entradas": {"medicao": "719.190,72"},
-                                                                 "justificativa_sem_boletim": "enviada ao órgão por fora"})
-    assert r.status_code == 422 and "700.000,01" in r.json()["detail"], r.text     # o pedido da v1 nao vale mais
+    # o pedido da v1 nao vale mais (#955: o digitado diferente so' mostra a diferenca contra o da ultima)
+    p = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "entradas": {"medicao": "719.190,72"}})
+    assert p.json()["travados"][0]["diferenca_centavos"] == 19_190_71, p.text
     r = client_admin.post(f"/api/contratos/{cid}/espelho",
                           json={**corpo, "justificativa_sem_boletim": "enviada ao órgão por fora"})
     assert r.status_code == 201, r.text
@@ -392,9 +392,9 @@ def test_api_espelho_usa_o_aprovado_do_boletim(client_admin, ambiente_api):
                                                                              "application/pdf")},
                           data={"valor": "12.000,01", "data": "2026-02-10", "numero_orgao": "SMO 23"})
     assert b.status_code == 201, b.text
-    corpo = {"numero": 23, "competencia": "2026-01", "entradas": {"medicao": "12.345,67"}}   # o pedido: recusa
-    r = client_admin.post(f"/api/contratos/{cid}/espelho", json=corpo)
-    assert r.status_code == 422 and "R$ 12.000,01" in r.json()["detail"]
+    corpo = {"numero": 23, "competencia": "2026-01", "entradas": {"medicao": "12.345,67"}}   # o pedido: so' a diferenca
+    p = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json=corpo)
+    assert p.json()["travados"][0]["diferenca_centavos"] == 345_66, p.text
     r = client_admin.post(f"/api/contratos/{cid}/espelho", json={**corpo, "entradas": {}})
     assert r.status_code == 201, r.text
     d = client_admin.get(f"/api/espelhos/{r.json()['espelho_id']}").json()
