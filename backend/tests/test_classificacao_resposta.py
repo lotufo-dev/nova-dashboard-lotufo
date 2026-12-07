@@ -91,7 +91,10 @@ def test_pedido_aberto_poe_a_medicao_com_a_lotufo_ate_o_proximo_envio(api, tmp_p
     # o proximo envio do sistema naquela medicao, depois da resposta, tambem fecha
     _classificar(cl, mid, rid, "pediu_revisao")
     assert _com_quem(cl, mid) == [("lotufo", "atender_pedido")]
-    _envio_da_medicao("espelho", "conversa-depois", mid)
+    # o espelho vai ao faturamento, dentro da empresa: nao atende o pedido do orgao (segunda revisao)
+    _envio_da_medicao("espelho", "conversa-espelho-depois", mid)
+    assert _com_quem(cl, mid) == [("lotufo", "atender_pedido")]
+    _envio_da_medicao("protocolo", "conversa-depois", mid)
     assert _com_quem(cl, mid) == [("orgao", None)]
     assert respostas_orgao.pedidos_abertos(db.get_conn()) == {}
 
@@ -122,3 +125,65 @@ def test_pedido_na_nota_de_duas_medicoes_vale_para_as_duas_e_volta_a_fila_no_pag
     assert set(fila_medicoes.pedidos(db.get_conn())) == {m1, m2}
     assert _com_quem(cl, m1) == [("lotufo", "atender_pedido")]
     assert _com_quem(cl, m2) == [("lotufo", "atender_pedido")]
+
+
+def test_parada_conta_do_dia_do_pedido_e_a_fila_antiga_da_o_mesmo_ato(api, tmp_path):
+    """Segunda revisao da #957: com pedido aberto, "parada ha'" conta do dia do pedido (nao do envio do passo), na lista,
+    na vista do mes e na fila antiga (aba Medicoes do contratante), que tambem da' o ato "atender_pedido"."""
+    import datetime
+    cl, cid, _ = api
+    mid, rid = _respondida(cl, cid, tmp_path)
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET competencia='2026-11' WHERE id=?", (mid,)); c.commit(); c.close()
+    _classificar(cl, mid, rid, "pediu_documento")
+    hoje = datetime.date(2026, 11, 12)
+    c = db.get_conn()
+    dia = fila_medicoes.pedidos(c)[mid]
+    assert dia == datetime.date(2026, 11, 10)
+    (x,) = [x for g in fila_medicoes.lista(c, hoje, com_siga=False)["grupos"] for x in g["linhas"]
+            if mid in x["medicao_ids"]]
+    assert (x["com_quem"], x["acao"], x["parada"]["desde"], x["parada"]["dias_uteis"]) == \
+        ("lotufo", "atender_pedido", "2026-11-10", 2)
+    (f,) = [f for g in fila_medicoes.fila(c, hoje, mes="2026-11", com_siga=False)["grupos"] for f in g["linhas"]
+            if mid in f["medicao_ids"]]
+    assert (f["com_quem"], f["acao"], f["parada"]["desde"]) == ("lotufo", "atender_pedido", "2026-11-10")
+    c.close()
+
+
+def test_medicao_recebida_com_pedido_nao_derruba_as_vistas_e_fica_nas_concluidas(api, tmp_path):
+    """Segunda revisao da #957: o pedido classificado e a medicao recebida depois (documento mandado por fora) davam
+    erro 500 na vista do mes e na de 12 meses, e a medicao sumia das concluidas."""
+    cl, cid, _ = api
+    mid, rid = _respondida(cl, cid, tmp_path)
+    _classificar(cl, mid, rid, "pediu_documento")
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado='recebida', competencia='2026-11' WHERE id=?", (mid,)); c.commit(); c.close()
+    assert respostas_orgao.pedidos_abertos(db.get_conn()) == {}
+    assert cl.get("/api/medicoes/mes?competencia=2026-11").status_code == 200
+    assert cl.get("/api/medicoes/12-meses").status_code == 200
+    assert cl.get("/api/medicoes/lista").status_code == 200 and _com_quem(cl, mid) == []
+
+
+def test_diretoria_nao_classifica_e_documento_grande_passa_do_limite_geral(api, tmp_path):
+    from app import auth, limites
+    from tests.test_api_planilha_envio import _entrar
+    cl, cid, _ = api
+    mid, rid = _respondida(cl, cid, tmp_path)
+    # o documento do "Outros" (oficio escaneado) passa dos 2 MB do corpo comum: a rota esta' na lista de upload
+    assert limites.rota_de_upload("POST", f"/api/medicoes/{mid}/respostas-orgao/{rid}/classificacao")
+    grande = PDF[:-6] + b"0" * (3 * 1024 * 1024) + b"\n%%EOF"
+    assert _classificar(cl, mid, rid, "outros", arquivo=("oficio.pdf", grande, "application/pdf")).status_code == 200
+    c = db.get_conn()
+    auth.criar_usuario(c, "Diretoria", "diretoria@lotufo.com", "senha-forte-123", "diretoria")
+    c.close()
+    _entrar(cl, "diretoria@lotufo.com")
+    assert _classificar(cl, mid, rid, "aprovou").status_code == 403
+
+
+def test_voltar_a_outros_nao_traz_os_documentos_da_classificacao_anterior(api, tmp_path):
+    cl, cid, _ = api
+    mid, rid = _respondida(cl, cid, tmp_path)
+    assert len(_classificar(cl, mid, rid, "outros", arquivo=("ata.pdf", PDF, "application/pdf")).json()["arquivos"]) == 1
+    assert _classificar(cl, mid, rid, "aprovou").json()["arquivos"] == []
+    assert _classificar(cl, mid, rid, "outros", texto="Reunião marcada.").json()["arquivos"] == []
+    assert _linha("SELECT COUNT(*) AS n FROM medicao_resposta_arquivos")["n"] == 1     # gravado, so' nao se mostra

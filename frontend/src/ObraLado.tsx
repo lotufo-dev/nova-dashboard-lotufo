@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { destinoDoAviso, semObra } from "./Alertas";
 import { api } from "./api";
-import { ROTULO_DA_ACAO } from "./filaMedicoes";
+import { ROTULO_DA_ACAO, secaoDoAto } from "./filaMedicoes";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
@@ -110,7 +110,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
                 </span>
                 {l.com_quem === "lotufo" && l.acao && podeEditar && (
                   <span className="k-lista__acao">
-                    <Link className={`k-botao ${i === azul ? "k-botao--cheio" : "k-botao--contorno"} k-botao--pequeno`} para={destino} secao={`passo-${n}`} ir={ir}>
+                    <Link className={`k-botao ${i === azul ? "k-botao--cheio" : "k-botao--contorno"} k-botao--pequeno`} para={destino} secao={secaoDoAto(l.acao, n)} ir={ir}>
                       {ROTULO_DA_ACAO[l.acao]}
                     </Link>
                   </span>

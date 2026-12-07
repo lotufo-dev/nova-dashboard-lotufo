@@ -118,11 +118,23 @@ def com_quem(passo: int, estado: str, pedido: bool = False) -> str:
     return _DO_PASSO[passo]
 
 
-def pedidos(conn) -> set[int]:
-    """As medicoes com pedido do orgao em aberto (`respostas_orgao.pedidos_abertos`): a leitura unica que toda tela
-    com "com quem esta'" passa a `com_quem`, `acao` e `acao_na_lista`."""
-    from app import respostas_orgao     # import local: respostas_orgao chega a este modulo pela cadeia do siga
-    return set(respostas_orgao.pedidos_abertos(conn))
+def pedidos(conn) -> dict[int, datetime.date]:
+    """As medicoes com pedido do orgao em aberto (`respostas_orgao.pedidos_abertos`), cada uma com o dia (Cuiaba) em que
+    o pedido chegou: a leitura unica que toda tela usa para "com quem esta'" e para o tempo parado do pedido."""
+    from app import respostas_orgao     # import local: respostas_orgao ja' importa modulos que importam este
+    return {mid: _dia_do_pedido(p["recebida_em"]) for mid, p in respostas_orgao.pedidos_abertos(conn).items()}
+
+
+def _dia_do_pedido(recebida_em: str) -> datetime.date:
+    return tempo.para_local(datetime.datetime.fromisoformat(recebida_em.replace("Z", "+00:00"))).date()
+
+
+def parada_do_pedido(ids, com_pedido: dict[int, datetime.date], hoje: datetime.date) -> dict | None:
+    """#957 (segunda revisao): com pedido do orgao em aberto, o tempo parado conta do dia em que o pedido chegou (o
+    evento que pos a medicao com a Lotufo), e nao do envio do passo; e, mesmo no Pagamento, pode ficar critico: a
+    espera e' da Lotufo. None quando nenhuma medicao da linha tem pedido."""
+    dias = [com_pedido[i] for i in ids if i in com_pedido]
+    return _parada(min(dias), hoje, PASSO_PLANILHA) if dias else None
 
 
 def acao(passo: int, estado: str, pedido: bool = False) -> str | None:
@@ -224,14 +236,15 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
         # a medicao da vez na linha de medicao + reajuste: a menos adiantada, como o passo de `linhas_em_andamento`
         m = min(ms, key=lambda m: medicoes.passo_do_estado(m["estado"], passos_de(m)))
         tem, n = passos_de(m), x["passo"]["numero"]
+        pedido = any(i in com_pedido for i in x["medicao_ids"])
         return {"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"],
                 "orgao_sub": x["orgao_sub"], "medicao_id": x["medicao_id"], "medicao_ids": x["medicao_ids"],
-                "titulo": x["titulo"], "competencia": x["competencia"], "com_quem": com_quem(n, m["estado"], any(i in com_pedido for i in x["medicao_ids"])),
+                "titulo": x["titulo"], "competencia": x["competencia"], "com_quem": com_quem(n, m["estado"], pedido),
                 "passo": {**x["passo"], "posicao": tem.index(n) + 1 if n in tem else None, "total": len(tem)},
                 "passos": [{"numero": p, "nome": medicoes.PASSOS[p - 1],
                             "situacao": "feito" if p < n else "atual" if p == n else "futuro"} for p in tem],
-                "parada": _parada_da_linha(x, hoje),
-                **_comparar(ms, na_cota), "acao": acao(n, m["estado"])}
+                "parada": parada_do_pedido(x["medicao_ids"], com_pedido, hoje) or _parada_da_linha(x, hoje),
+                **_comparar(ms, na_cota), "acao": acao(n, m["estado"], pedido)}
 
     abertas = [linha(x) for x in medicoes.linhas_em_andamento(conn, hoje) if x["competencia"]]
     do_mes = sorted((x for x in abertas if x["competencia"] == mes), key=_mais_parada)
@@ -417,6 +430,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
         m = min(ms, key=lambda m: min(passo_de(m), PASSO_PAGAMENTO))
         pedido = any(x["id"] in com_pedido for x in ms)
         aberta = passo < PASSO_PAGAMENTO or pedido     # #957: o pedido do orgao no Pagamento volta a' fila
+        parada = parada_do_pedido([x["id"] for x in ms], com_pedido, hoje) or parada
         dias = [] if aberta else [d for d in map(enviada_em, ms) if d]
         do_passo, barra = _barra_da_lista(passos_de(m), passo)
         return {"contrato_id": m["contrato_id"], **nome_obra.repassar(m),
