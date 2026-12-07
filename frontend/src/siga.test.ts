@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   casaComBusca, categoriaDaBusca, contagemPorTipo, detalheDoEvento, ehEntradaNoSetorAtual, filtrarMovimentacoes, naoLidoDe, nomeDoProcesso, periodoDe, porCategoria, situacaoDoAtraso,
-  roboAtivo, setorPessoa, situacaoDoBotao, tempoNoSetor, textoSemMovimentacao, dataHoraCurta, tituloDoEvento, volumeDe, type Movimentacao, type ProcessoSiga, type Robo,
+  roboAtivo, setorPessoa, situacaoDoBotao, textoSemMovimentacao, dataHoraCurta, tituloDoEvento, volumeDe, type Movimentacao, type ProcessoSiga, type Robo,
   buscaDosFiltros, casaComTexto, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrarLinhaDoTempo, filtrosDaBusca, filtrosDoPainel, fimNoSiga, jaAcompanhado, naoLidoPorExtenso,
   naSituacao, passaNosFiltros, passoDaMedicao, previaDoNome, rotaDaMovimentacao, rotuloDoDia, seloDoProcesso, textoDoAviso, tituloDoProcesso, unidadesDe,
 } from "./siga";
@@ -54,17 +54,6 @@ describe("siga", () => {
     expect(naoLidoDe(robo, 4)).toBe("às 11:02: A página não abriu");
     expect(naoLidoDe(robo, 5)).toBeNull();     // so' o aviso de nao lido vira etiqueta
     expect(naoLidoDe(robo, 9)).toBeNull();
-  });
-
-  it("No setor há: dias úteis, depois minutos, horas e, passado um dia corrido sem dia útil, 'menos de 1 dia útil'", () => {
-    const agora = new Date("2026-10-26T15:00:00Z");   // segunda, 11h00 em Cuiaba
-    expect(tempoNoSetor(p({ desde: "2026-10-23T09:00:00-04:00", dias_uteis: 1 }), agora)).toBe("1 dia útil");
-    expect(tempoNoSetor(p({ desde: "2026-10-23T09:00:00-04:00", dias_uteis: 8 }), agora)).toBe("8 dias úteis");
-    expect(tempoNoSetor(p({ desde: "2026-10-26T10:45:00-04:00", dias_uteis: 0 }), agora)).toBe("15 min");
-    expect(tempoNoSetor(p({ desde: "2026-10-26T08:00:00-04:00", dias_uteis: 0 }), agora)).toBe("3 h");
-    expect(tempoNoSetor(p({ desde: "2026-10-24T09:00:00-04:00", dias_uteis: 0 }), agora)).toBe("menos de 1 dia útil");
-    expect(tempoNoSetor(p({ desde: null, dias_uteis: null }), agora)).toBe("—");
-    expect(tempoNoSetor(p({ desde: "ilegível", dias_uteis: 0 }), agora)).toBe("—");
   });
 
   // issue #512: histórico do processo

@@ -49,25 +49,18 @@
 .sg-selos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--k-espaco-2); }
 .sg-selo-dica { gap: var(--k-espaco-1); cursor: help; }
 .sg-motivo { display: none; }
-.sg-grupo-selo { margin-left: var(--k-espaco-3); text-transform: none; vertical-align: middle; }
 /* linha destacada: o processo recem-acompanhado (ate' a primeira leitura) e o que andou na ultima leitura (ate' a proxima) */
 .sg-tabela > tbody > .sg-linha--destaque { --k-tabela-fundo: var(--ta-marca-50); }
 .sg-tabela > tbody > .sg-linha--destaque > :first-child { box-shadow: inset 3px 0 0 var(--ta-marca); }
-.sg-tabela .sg-seta { color: var(--ta-cinza-400); }
-.sg-tabela .k-tabela__linha--clicavel:hover .sg-seta { color: var(--ta-cinza-700); }
 .sg-espera { font-size: var(--ta-texto-14); line-height: 20px; }
 .sg-espera b { font-weight: 500; color: var(--ta-cinza-700); }
-/* coluna Movimentacao: o processo parado diz a frase inteira sempre em duas linhas ("Sem movimentação" / "há 12 dias
-   úteis"). A quebra e o ponto presos a' 1a linha no celular vem do kit; aqui so' a quebra fixa no computador. */
-.k-parada__dias:has(> .sg-mov)::before { align-self: flex-start; margin-top: 6px; }
-.sg-mov__linha { display: block; white-space: nowrap; }
-/* "Sem movimentação" e "Movimentado hoje" alargam a 4a coluna; o recuo de 10 px nas colunas curtas devolve ao Processo a largura */
+/* #983: o recuo de 10 px nas colunas curtas devolve ao Processo a largura */
+.sg-caixa { margin: 0; }
 @media (min-width: 768px) { .sg-tabela > * > tr > :not(:first-child):not(:last-child) { padding-left: 10px; padding-right: 10px; } }
 @media (max-width: 767px) {
-  .sg-tabela .sg-seta, .sg-tabela td.sg-no-setor { display: none !important; }
+  .sg-tabela td.sg-detalhes { grid-column: 1 / -1; }
   .sg-tabela td.sg-c-espera, .sg-tabela td.sg-c-situacao { grid-column: 1 / -1; }
   .sg-motivo { display: block; margin-top: var(--k-espaco-1); }
-  .sg-grupo-selo { display: inline-flex; margin: 6px 0 0; }
 }
 
 /* ------------------------------------------------------------------ janela Acompanhar processo */
