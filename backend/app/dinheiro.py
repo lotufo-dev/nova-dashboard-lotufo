@@ -127,3 +127,15 @@ def por_unidade(total_centavos: int, quantidade: Decimal) -> int:
     if not quantidade.is_finite() or quantidade <= 0:
         raise ValueError("Quantidade do custo por unidade precisa ser positiva")
     return _aplicar(Decimal(total_centavos) / quantidade, "round2")
+
+
+def percentual_de(total_centavos: int, percentuais: tuple[Decimal, ...], metodo: str) -> int:
+    """Issue #958: `total_centavos` vezes cada percentual (40 = 40%), em Decimal exato, com um corte (`trunc2`) ou
+    arredondamento meio para cima (`round2`) so', no fim. E' a conta do tributo que o emissor da NFS-e calcula
+    (ISS = valor x 40% de base x 5%), sem arredondar a base no meio."""
+    bruto = Decimal(total_centavos)
+    for p in percentuais:
+        if not p.is_finite() or p < 0:
+            raise ValueError("Percentual fora do domínio")
+        bruto = bruto * p / 100
+    return _aplicar(bruto, metodo)

@@ -16,6 +16,12 @@ do motor e nao da tela do Excel, que arredondaria 1.425,1695 para 1.425,17).
 Por isso a Rivoli em Varzea Grande (Oriundi 46a, 16.910,50) tem MO 6.764,19 e nao 6.764,20:
 16.910,50 chega a celula como 16.910,4999... e o TRUNC do Excel corta ali. Tributo arredondado
 NA CELULA (ROUND das MTPAR) declara `na_celula: true`: o ROUND do Excel vem antes da leitura.
+
+Issue #958 (P21, P22): o gabarito do espelho e' a NFS-e emitida, e o arredondamento do tributo que o EMISSOR da NFS-e
+calcula e' dele, nao da obra. Tributo com `conta_exata: true` nao imita planilha: sai do valor da nota em centavos,
+vezes a parte da base (100%, a mao de obra ou o material, sem arredondar a mao de obra no meio) e a aliquota, numa conta
+decimal exata, cortada ou arredondada uma vez. Quem liga a conta exata e' o cadastro (`emissores-nfse.yaml`), so' na
+empresa e no municipio em que as notas reais provaram a regra.
 """
 import calendar
 import copy
@@ -23,7 +29,7 @@ import math
 import re
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 
-from app import extenso
+from app import dinheiro, extenso
 
 NATUREZAS = ("medicao", "reajuste", "projeto")
 TIPO_POR_NATUREZA = {"medicao": "execucao", "reajuste": "reajuste", "projeto": "projeto"}
@@ -108,6 +114,8 @@ def _retencao(bruto, onde, erros, obrigatorio_base=True, parcial=False):
         r["vigente_desde"] = str(bruto["vigente_desde"])
     if "na_celula" in bruto:
         r["na_celula"] = bool(bruto["na_celula"])
+    if "conta_exata" in bruto:
+        r["conta_exata"] = bool(bruto["conta_exata"])
     return r
 
 
@@ -307,6 +315,24 @@ def _vigente(cfg: dict | None, competencia: str | None) -> bool:
     return f"{competencia[:7]}-01" >= desde[:10]
 
 
+def _parte_da_base(ret: dict, base: str) -> Decimal:
+    """Percentual do valor da nota que e' a base do tributo, exato (40 = 40% do valor)."""
+    if base == "total":
+        return Decimal(100)
+    mo = Decimal(ret["mao_de_obra"]["percentual"])
+    if base == "mao_de_obra":
+        return mo
+    m = ret["material"]
+    return Decimal(100) - mo if m["modo"] == "diferenca" else Decimal(m["percentual"])
+
+
+def _conta_exata(valor_centavos: int, ret: dict, cfg: dict) -> int:
+    """Tributo como o emissor da NFS-e calcula (issue #958): valor x parte da base x aliquota, decimal exato,
+    um corte ou arredondamento so', em centavos."""
+    return dinheiro.percentual_de(valor_centavos, (_parte_da_base(ret, cfg["base"]), Decimal(cfg["percentual"])),
+                                  {"trunc": "trunc2", "round": "round2"}[cfg["arredondamento"]])
+
+
 NOTA_NEGATIVA = "A nota não sai com valor negativo; inclua a execução do mesmo número"
 
 
@@ -365,6 +391,9 @@ def calcular(regra: dict, entradas: dict[str, int], competencia: str | None = No
             cfg = ret.get(t)
             if not _vigente(cfg, competencia):
                 trib[t] = None
+                continue
+            if cfg.get("conta_exata"):
+                trib[t] = _conta_exata(_leitura(valor, "trunc"), ret, cfg)
                 continue
             bruto = bases[cfg["base"]] * _taxa(cfg["percentual"])
             # `na_celula`: a planilha ja' arredonda o tributo na celula (ROUND das MTPAR); sem ela a

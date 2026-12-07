@@ -191,6 +191,57 @@ def test_duas_saidas_com_o_mesmo_nome_de_arquivo_e_erro(tmp_path):
     assert "mesmo arquivo" in erros and "rotulo" in erros
 
 
+def _com_emissores(raiz, texto):
+    (raiz / "emissores-nfse.yaml").write_text(texto, encoding="utf-8")
+    return raiz
+
+
+EMISSORES = "emissores:\n  nacional: {iss: round}\nquem_emite:\n  - {empresa: lotufo, municipio: Cuiabá, emissor: nacional, provada_por: 3}\n"
+
+
+def test_emissor_nfse_provado_troca_o_arredondamento_do_iss_da_saida(tmp_path):
+    """Issue #958 (P22): a empresa e o municipio provados pelas notas reais calculam o ISS como o emissor; INSS,
+    IRRF, percentuais e base continuam da obra, e o sha256 da regra muda."""
+    sem = ca.preparar(_com_espelho(_escrever(tmp_path / "a")))["espelho"][0]
+    com = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path / "b")), EMISSORES))["espelho"][0]
+    ret = com["regra"]["saidas"][0]["retencoes"]
+    assert ret["iss"] == {"percentual": "5", "base": "mao_de_obra", "arredondamento": "round", "conta_exata": True,
+                          "deduz_liquido": True}
+    assert ret["inss"] == sem["regra"]["saidas"][0]["retencoes"]["inss"]
+    assert com["regra"]["saidas"][0]["nfse"] == {"emissor": "nacional", "provada_por": 3}
+    assert com["sha256"] != sem["sha256"]
+
+
+def test_emissor_nfse_sem_prova_ou_de_outro_municipio_nao_muda_a_saida(tmp_path):
+    sem = ca.preparar(_com_espelho(_escrever(tmp_path / "a")))["espelho"][0]
+    for i, texto in enumerate((EMISSORES.replace("provada_por: 3", "provada_por: 0"),
+                               EMISSORES.replace("Cuiabá", "Várzea Grande"))):
+        e = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path / f"b{i}")), texto))["espelho"][0]
+        assert e["regra"] == sem["regra"] and e["sha256"] == sem["sha256"]
+
+
+def test_emissor_nfse_tira_o_arredondamento_na_celula(tmp_path):
+    regra = REGRA_MT402.replace("iss: {percentual: '5', base: mao_de_obra, arredondamento: trunc}",
+                                "iss: {percentual: '5', base: mao_de_obra, arredondamento: trunc, na_celula: true}")
+    e = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path), regra=regra), EMISSORES))["espelho"][0]
+    assert "na_celula" not in e["regra"]["saidas"][0]["retencoes"]["iss"]
+
+
+@pytest.mark.parametrize("texto,trecho", [
+    (EMISSORES.replace("empresa: lotufo", "empresa: acme"), "empresa não cadastrada"),
+    (EMISSORES.replace("emissor: nacional", "emissor: estadual"), "emissor 'estadual'"),
+    (EMISSORES.replace("{iss: round}", "{cofins: round}"), "tributo desconhecido"),
+    (EMISSORES.replace("{iss: round}", "{iss: meio}"), "use trunc ou round"),
+    (EMISSORES.replace("provada_por: 3", "provada_por: -1"), "provada_por"),
+    (EMISSORES.replace("provada_por: 3", "provada_por: sim"), "provada_por"),
+    (EMISSORES.replace("municipio: Cuiabá, ", ""), "municipio: obrigatório"),
+    (EMISSORES + "  - {empresa: lotufo, municipio: Cuiabá, emissor: nacional, provada_por: 1}\n", "repetido"),
+])
+def test_emissores_nfse_invalido_e_erro(tmp_path, texto, trecho):
+    erros = "\n".join(_erros(_com_emissores(_com_espelho(_escrever(tmp_path)), texto)))
+    assert "emissores-nfse.yaml" in erros and trecho in erros
+
+
 def test_ibs_sem_controle_no_modelo_e_aviso_nao_erro(tmp_path):
     regra = REGRA_MT402.replace("  irrf:", "  ibs: {percentual: '0,1', base: total, arredondamento: round}\n  irrf:")
     cad = ca.preparar(_com_espelho(_escrever(tmp_path), regra=regra))

@@ -1278,7 +1278,7 @@ def preparar(raiz: Path) -> dict:
     cartas = _cartas(raiz, chaves_ent, erros)
     if cartas is not None:
         geral = {**(geral or {}), "cartas": cartas}
-    esp = _espelhos(raiz, contratos, chaves_ent, erros, avisos)
+    esp = _espelhos(raiz, contratos, chaves_ent, erros, avisos, _emissores_nfse(raiz, chaves_ent, erros))
     frcs = _frcs(raiz, ents, erros)
 
     if erros:
@@ -1515,8 +1515,82 @@ def _cartas(raiz: Path, ents: set[str], erros: list[str]) -> dict | None:
             "emitentes": emitentes, "familias": familias, **extras}
 
 
+TRIBUTOS_DO_EMISSOR = ("inss", "iss", "irrf")
+
+
+def _emissores_nfse(raiz: Path, ents: set[str], erros: list[str]) -> dict[tuple[str, str], dict]:
+    """emissores-nfse.yaml (issue #958, P22): como cada emissor de NFS-e calcula o tributo e por qual emissor cada
+    empresa emite em cada municipio. Opcional na raiz. Devolve {(empresa, municipio): {emissor, provada_por,
+    tributos}} so' das linhas provadas (`provada_por` >= 1): a linha "sem prova" (0) fica registrada e nao muda o
+    espelho, porque a regra so' entra onde as notas reais conferidas acertaram 100%."""
+    arq = raiz / "emissores-nfse.yaml"
+    if not arq.is_file():
+        return {}
+    onde = "emissores-nfse.yaml"
+    bruto = _ler(arq) or {}
+    if not isinstance(bruto, dict):
+        erros.append(f"{onde}: esperado um mapa com emissores e quem_emite")
+        return {}
+    emissores: dict[str, dict[str, str]] = {}
+    for nome, trib in (bruto.get("emissores") or {}).items():
+        if not isinstance(trib, dict) or not trib:
+            erros.append(f"{onde}: emissores.{nome}: diga o arredondamento de ao menos um tributo")
+            continue
+        for t, modo in trib.items():
+            if t not in TRIBUTOS_DO_EMISSOR:
+                erros.append(f"{onde}: emissores.{nome}.{t}: tributo desconhecido (use {', '.join(TRIBUTOS_DO_EMISSOR)})")
+            elif modo not in espelho.ARREDONDAMENTOS:
+                erros.append(f"{onde}: emissores.{nome}.{t}: use trunc ou round")
+        emissores[str(nome)] = {t: m for t, m in trib.items() if t in TRIBUTOS_DO_EMISSOR}
+    out: dict[tuple[str, str], dict] = {}
+    vistos: set[tuple[str, str]] = set()
+    for i, q in enumerate(bruto.get("quem_emite") or []):
+        aqui = f"{onde}: quem_emite[{i}]"
+        if not isinstance(q, dict):
+            erros.append(f"{aqui}: esperado um mapa")
+            continue
+        empresa, municipio, emissor = q.get("empresa"), str(q.get("municipio") or "").strip(), q.get("emissor")
+        prova = q.get("provada_por")
+        if empresa not in ents:
+            erros.append(f"{aqui}: empresa não cadastrada: {empresa!r}")
+            continue
+        if not municipio:
+            erros.append(f"{aqui}: municipio: obrigatório")
+            continue
+        if emissor not in emissores:
+            erros.append(f"{aqui}: emissor {emissor!r} não está em emissores")
+            continue
+        if isinstance(prova, bool) or not isinstance(prova, int) or prova < 0:
+            erros.append(f"{aqui}: provada_por: número de notas conferidas (0 = sem prova)")
+            continue
+        if (empresa, municipio) in vistos:
+            erros.append(f"{aqui}: {empresa} em {municipio} repetido")
+            continue
+        vistos.add((empresa, municipio))
+        if prova:
+            out[(empresa, municipio)] = {"emissor": emissor, "provada_por": prova, "tributos": emissores[emissor]}
+    return out
+
+
+def _aplicar_emissor_nfse(regra: dict, politica: dict[tuple[str, str], dict]) -> None:
+    """O arredondamento do tributo que o emissor da NFS-e calcula passa por cima do da obra (issue #958): conta
+    exata sobre o valor da nota, como o emissor faz. A obra fica com o rateio, os percentuais e a base. A saida leva
+    `nfse` (emissor e quantas notas provaram), que entra no sha256 da regra."""
+    for s in regra["saidas"]:
+        p = politica.get((s["emissor"], s["municipio"]))
+        if p is None:
+            continue
+        for t, modo in p["tributos"].items():
+            cfg = s["retencoes"].get(t)
+            if cfg is None:
+                continue
+            cfg.pop("na_celula", None)
+            cfg.update({"arredondamento": modo, "conta_exata": True})
+        s["nfse"] = {"emissor": p["emissor"], "provada_por": p["provada_por"]}
+
+
 def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str],
-              avisos: list[str]) -> list[dict]:
+              avisos: list[str], emissores_nfse: dict[tuple[str, str], dict] | None = None) -> list[dict]:
     """espelho/<slug>.yaml + modelos/espelho/<slug>/*.docx (spec §4.2, §8). A regra e' normalizada
     pelo motor; aqui se confere o que so' o cadastro sabe: contrato, emissor e os controles reais
     de cada modelo Word (o modelo tem que ter todo controle que a saida preenche)."""
@@ -1532,6 +1606,7 @@ def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str
         except espelho.RegraInvalida as e:
             erros.extend(f"{onde}: {x}" for x in e.erros)
             continue
+        _aplicar_emissor_nfse(regra, emissores_nfse or {})
         nome = regra["contrato"]
         if nome not in por_nome:
             erros.append(f"{onde}: contrato: {nome!r} não existe em contratos/")

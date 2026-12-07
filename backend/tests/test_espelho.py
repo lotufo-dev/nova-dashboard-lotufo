@@ -402,3 +402,51 @@ def test_reajuste_negativo_com_duas_notas_de_medicao_do_mesmo_emissor_e_recusado
 def test_medicao_e_projeto_negativos_sao_recusados():
     with pytest.raises(ValueError, match="Valor da medição: valor negativo só no reajuste"):
         espelho.calcular(regra_simples(), {"medicao": -1, "reajuste": 0})
+
+
+# --- Issue #958: conta exata do emissor da NFS-e (valores inventados) ---------------------------------------------
+
+def _regra_conta_exata(iss_base="mao_de_obra", parcelas=None, saidas=("medicao",)):
+    return espelho.normalizar({
+        "contrato": "Obra Própria", "situacao": "ativa",
+        "entradas": [{"chave": "medicao", "rotulo": "Valor da medição", "natureza": "medicao"}],
+        "parcelas": parcelas or [],
+        "retencoes": {**BASE, "iss": {"percentual": "5", "base": iss_base, "arredondamento": "round",
+                                      "conta_exata": True}},
+        "saidas": [{"chave": v, "natureza": "medicao", "valor": v, "emissor": "lotufo", "municipio": "Rondonópolis",
+                    "modelo": f"{v}.docx"} for v in saidas]})
+
+
+def test_conta_exata_arredonda_o_meio_centavo_que_a_planilha_cortava():
+    # 1.000,25 x 40% = 400,10; x 5% = 20,005: o emissor arredonda (20,01), a planilha cortava (20,00)
+    s = espelho.calcular(_regra_conta_exata(), {"medicao": brl("1.000,25")})[0]
+    assert s["iss"] == 2001
+    assert (s["mo"], s["inss"], s["irrf"]) == (40010, 4401, 1200)       # o resto segue a regra da obra (corte)
+    assert espelho.calcular(regra_simples(), {"medicao": brl("1.000,25"), "reajuste": 0})[0]["iss"] == 2000
+
+
+def test_conta_exata_nao_arredonda_a_mao_de_obra_no_meio():
+    # 500,24 x 40% = 200,096 e x 5% = 10,0048 -> 10,00. Arredondar a mao de obra antes (200,10) daria 10,005 -> 10,01
+    assert espelho.calcular(_regra_conta_exata(), {"medicao": brl("500,24")})[0]["iss"] == 1000
+
+
+def test_conta_exata_sobre_o_material_e_sobre_o_total():
+    # material = 60% exato do valor (modo diferenca): 1.000,25 x 60% x 5% = 30,0075 -> 30,01
+    assert espelho.calcular(_regra_conta_exata("material"), {"medicao": brl("1.000,25")})[0]["iss"] == 3001
+    # total: 999,99 x 5% = 49,9995 -> 50,00
+    assert espelho.calcular(_regra_conta_exata("total"), {"medicao": brl("999,99")})[0]["iss"] == 5000
+
+
+def test_conta_exata_parte_do_valor_mostrado_apos_o_rateio_com_residuo():
+    # 2.000,51 dividido ao meio: 1.000,26 (ROUND) e o resto 1.000,25; o ISS sai do valor que cada nota mostra
+    parcelas = [{"chave": "parte-a", "de": "medicao", "fator": "0,5", "arredondamento": "round"},
+                {"chave": "parte-b", "de": "medicao", "resto_de": ["parte-a"]}]
+    s = {x["chave"]: x for x in espelho.calcular(_regra_conta_exata("total", parcelas, ("parte-a", "parte-b")),
+                                                 {"medicao": brl("2.000,51")})}
+    assert (s["parte-a"]["valor"], s["parte-b"]["valor"]) == (100026, 100025)
+    assert (s["parte-a"]["iss"], s["parte-b"]["iss"]) == (5001, 5001)   # 50,013 -> 50,01; 50,0125 -> 50,01
+
+
+def test_conta_exata_entra_no_liquido():
+    s = espelho.calcular(_regra_conta_exata(), {"medicao": brl("1.000,25")})[0]
+    assert s["liquido"] == s["valor"] - s["inss"] - s["iss"] - s["irrf"]
