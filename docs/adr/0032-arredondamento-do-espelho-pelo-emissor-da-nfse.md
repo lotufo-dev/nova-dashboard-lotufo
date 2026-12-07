@@ -18,7 +18,9 @@ Decidimos assim.
    a base vezes a alíquota, arredondado no centavo (`espelho.base_do_emissor`, `dinheiro.percentual_de`).
    `conta_emissor` no tributo diz o arredondamento das duas contas; o único provado é `abnt` (NBR 5891, o meio
    centavo exato vai ao par), e outro modo só entra com a prova de outro emissor. Sem ele, a conta continua imitando
-   a planilha, ponto flutuante do Excel incluído.
+   a planilha, ponto flutuante do Excel incluído. Em 07/12/2026 o dono decidiu que, nessas saídas, a mão de obra e o
+   material do espelho são a BC e a dedução que o DANFSe imprime (a planilha cortava a mão de obra, e quem conferia
+   o ISS à mão achava 1 centavo de diferença em 11 das 26 notas); o INSS continua sobre a mão de obra da planilha.
 2. **Quem liga a conta é o cadastro, por empresa e município.** `emissores-nfse.yaml`, na raiz do cadastro, diz como
    cada emissor arredonda cada tributo que calcula e por qual emissor cada empresa emite em cada município, com
    `provada_por`: quantas notas conferidas, com a regra de hoje, provaram. Na carga do cadastro, a saída do espelho

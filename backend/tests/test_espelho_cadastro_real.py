@@ -88,6 +88,9 @@ def test_regra_real_reproduz_a_nfse(cadastro, nota):
         assert s["iss"] == brl(nota["iss"]), "ISS: a regra do emissor da NFS-e"
         iss = saida["retencoes"]["iss"]
         assert espelho.base_do_emissor(brl(nota["valor"]), saida["retencoes"], iss) == brl(nota["bc"]), "BC impressa"
+        if iss["base"] != "total":                  # o espelho mostra a BC e a deducao que o DANFSe imprime
+            linha = {"mao_de_obra": "mo", "material": "material"}[iss["base"]]
+            assert s[linha] == brl(nota["bc"]) and s["mo"] + s["material"] == s["valor"], "BC no espelho"
     for t in ("inss", "irrf"):
         if t in fora:
             continue

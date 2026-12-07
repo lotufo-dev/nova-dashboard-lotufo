@@ -456,8 +456,22 @@ def test_conta_do_emissor_parte_do_valor_mostrado_apos_o_rateio_com_residuo():
 
 def test_conta_do_emissor_so_no_iss_e_entra_no_liquido():
     s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,25")})[0]
-    assert (s["mo"], s["inss"], s["irrf"]) == (40010, 4401, 1200)       # o resto segue a regra da obra (corte)
+    assert (s["inss"], s["irrf"]) == (4401, 1200)                      # o resto segue a regra da obra (corte)
     assert s["liquido"] == s["valor"] - s["inss"] - s["iss"] - s["irrf"]
+
+
+def test_conta_do_emissor_mostra_a_bc_e_a_deducao_do_danfse():
+    # decisao do dono de 07/12/2026: 1.000,27 -> deducao 600,162 -> 600,16; BC 400,11; ISS 20,0055 -> 20,01. A
+    # planilha mostraria mao de obra 400,10 (corte) e material 600,17, e 5% de 400,10 nao da' 20,01
+    s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,27")})[0]
+    assert (s["mo"], s["material"], s["iss"]) == (40011, 60016, 2001)
+    assert s["inss"] == 4401                                            # 11% da mao de obra da planilha (400,108)
+    # ISS sobre o material: a BC e' o material e a deducao, a mao de obra
+    s = espelho.calcular(_regra_do_emissor("material"), {"medicao": brl("1.000,27")})[0]
+    assert (s["mo"], s["material"], s["iss"]) == (40011, 60016, 3001)   # deducao 400,108 -> 400,11; 600,16 x 5%
+    # ISS sobre o total: sem deducao, mao de obra e material seguem a planilha
+    s = espelho.calcular(_regra_do_emissor("total"), {"medicao": brl("1.000,27")})[0]
+    assert (s["mo"], s["material"]) == (40010, 60017)
 
 
 def test_conta_do_emissor_sobre_a_nota_com_reajuste_negativo_abatido():

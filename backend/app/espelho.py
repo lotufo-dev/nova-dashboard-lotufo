@@ -421,6 +421,14 @@ def calcular(regra: dict, entradas: dict[str, int], competencia: str | None = No
         cent = {"valor": _leitura(valor, "trunc"),
                 "mo": None if mo is None else _leitura(mo, "trunc"),
                 "material": None if mat is None else _leitura(mat, "trunc")}
+        iss = ret.get("iss")
+        if mo is not None and iss and iss.get("conta_emissor") and iss["base"] != "total":
+            # issue #958 (decisao do dono de 07/12/2026): a mao de obra e o material do espelho sao a BC e a deducao
+            # que o DANFSe imprime, para quem confere chegar no mesmo ISS. O INSS segue a base da planilha
+            bc = base_do_emissor(cent["valor"], ret, iss)
+            outra = "material" if iss["base"] == "mao_de_obra" else "mo"
+            cent[{"mao_de_obra": "mo", "material": "material"}[iss["base"]]] = bc
+            cent[outra] = cent["valor"] - bc
         liquido = cent["valor"] - (trib["inss"] or 0) - (trib["irrf"] or 0)
         if trib["iss"] is not None and ret["iss"].get("deduz_liquido", True):
             liquido -= trib["iss"]
