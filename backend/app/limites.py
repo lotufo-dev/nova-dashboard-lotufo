@@ -50,6 +50,7 @@ ROTAS_UPLOAD = tuple((metodo, re.compile(padrao)) for metodo, padrao in (
     ("POST", rf"/api/medicoes/{_ID}/cartas/pronta"),                # issue #953 (Q14): carta pronta da obra sem texto
     ("POST", rf"/api/medicoes/{_ID}/planilha-arquivos"),            # issue #953: PDF da planilha e planilha de reajuste
     ("POST", rf"/api/medicoes/{_ID}/envio-planilha/pecas"),       # issue #282: pecas do orgao no e-mail da planilha
+    ("POST", rf"/api/medicoes/{_ID}/anexos-fora"),                # issue #955: carta e planilha anexadas depois no escape
     # issue #627: PDFs assinados (previa, envio e por fora) e a assinatura com o PDF
     ("POST", rf"/api/medicoes/{_ID}/assinados/(previa|enviar|envio-externo)"),
     ("POST", rf"/api/medicoes/{_ID}/assinatura-com-pdf"),
