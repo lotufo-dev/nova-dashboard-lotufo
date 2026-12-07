@@ -427,7 +427,7 @@ export const TELAS = [
     espera: 'table[aria-label="Totais da versão 1 e da versão 2"]', simular: comVersaoRecebida,
     passos: [...passo("Planilha e carta"), { clicar: 'summary:has-text("Comparar versões")' }] },
   { rota: "medicao", id: "medicao-analise-resposta", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
-    espera: '#passo-2 ol[aria-label="Respostas do órgão por e-mail"]', simular: comVersaoRecebida, passos: passo("Análise do órgão") },
+    espera: '#passo-2 ol[aria-label="Respostas por e-mail"]', simular: comVersaoRecebida, passos: passo("Análise do órgão") },
   { rota: "medicao", id: "medicao-usar-versao", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comVersaoRecebida, passos: [...passo("Análise do órgão"), { clicar: '#passo-2 button:has-text("Usar como versão")' }] },
   { rota: "medicao", id: "medicao-espelhos", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: PASSOS_MED,
