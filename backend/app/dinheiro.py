@@ -8,7 +8,7 @@ exatamente igual ao total.
 
 import math
 import re
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 
 # Agrupamento pt-BR validado ANTES de limpar: ponto so como separador de milhar
 # (grupos de exatamente tres digitos), decimal so com virgula. "12.34" (colado de
@@ -67,7 +67,7 @@ def centavos_da_planilha(valor: float) -> int:
     return int(d * 100)
 
 
-METODOS = ("trunc2", "round2")
+METODOS = ("trunc2", "round2", "abnt2")
 
 
 def _aplicar(valor: Decimal, metodo: str) -> int:
@@ -75,6 +75,8 @@ def _aplicar(valor: Decimal, metodo: str) -> int:
         return int(valor.to_integral_value(rounding=ROUND_DOWN))
     if metodo == "round2":
         return int(valor.to_integral_value(rounding=ROUND_HALF_UP))
+    if metodo == "abnt2":       # NBR 5891: o meio exato vai ao par (issue #958, o emissor nacional da NFS-e)
+        return int(valor.to_integral_value(rounding=ROUND_HALF_EVEN))
     raise ValueError(f"Metodo de arredondamento desconhecido: {metodo!r}")
 
 
@@ -127,3 +129,14 @@ def por_unidade(total_centavos: int, quantidade: Decimal) -> int:
     if not quantidade.is_finite() or quantidade <= 0:
         raise ValueError("Quantidade do custo por unidade precisa ser positiva")
     return _aplicar(Decimal(total_centavos) / quantidade, "round2")
+
+
+def percentual_de(total_centavos: int, percentuais: tuple[Decimal, ...], metodo: str) -> int:
+    """Issue #958: `total_centavos` vezes cada percentual (40 = 40%), em Decimal exato, com um corte (`trunc2`), um
+    arredondamento meio para cima (`round2`) ou meio ao par (`abnt2`) so', no fim."""
+    bruto = Decimal(total_centavos)
+    for p in percentuais:
+        if not p.is_finite() or p < 0:
+            raise ValueError("Percentual fora do domínio")
+        bruto = bruto * p / 100
+    return _aplicar(bruto, metodo)

@@ -1278,7 +1278,7 @@ def preparar(raiz: Path) -> dict:
     cartas = _cartas(raiz, chaves_ent, erros)
     if cartas is not None:
         geral = {**(geral or {}), "cartas": cartas}
-    esp = _espelhos(raiz, contratos, chaves_ent, erros, avisos)
+    esp = _espelhos(raiz, contratos, chaves_ent, erros, avisos, _emissores_nfse(raiz, chaves_ent, erros))
     frcs = _frcs(raiz, ents, erros)
 
     if erros:
@@ -1515,8 +1515,115 @@ def _cartas(raiz: Path, ents: set[str], erros: list[str]) -> dict | None:
             "emitentes": emitentes, "familias": familias, **extras}
 
 
+# so' o ISS e' calculado pelo emissor; INSS e IRRF sao digitados na emissao e nao tem prova (docs/adr/0032)
+TRIBUTOS_DO_EMISSOR = ("iss",)
+
+
+def chave_municipio(nome: str) -> str:
+    """Municipio comparavel: sem acento, sem diferenca de maiuscula nem de espaco ("Cuiaba" casa com "Cuiabá")."""
+    sem_acento = "".join(c for c in unicodedata.normalize("NFKD", nome) if not unicodedata.combining(c))
+    return " ".join(sem_acento.casefold().split())
+
+
+def _emissores_nfse(raiz: Path, ents: set[str], erros: list[str]) -> dict[tuple[str, str], dict]:
+    """emissores-nfse.yaml (issue #958, P22): como cada emissor de NFS-e calcula o tributo e por qual emissor cada
+    empresa emite em cada municipio. Opcional na raiz. Devolve {(empresa, chave_municipio): {emissor, provada_por,
+    tributos, municipio}} so' das linhas provadas (`provada_por` >= 1): a linha "sem prova" (0) fica registrada e nao muda o
+    espelho, porque a regra so' entra onde as notas reais conferidas acertaram 100%."""
+    arq = raiz / "emissores-nfse.yaml"
+    if not arq.is_file():
+        return {}
+    onde = "emissores-nfse.yaml"
+    bruto = _ler(arq) or {}
+    if not isinstance(bruto, dict):
+        erros.append(f"{onde}: esperado um mapa com emissores e quem_emite")
+        return {}
+    emissores: dict[str, dict[str, str]] = {}
+    modos = ", ".join(espelho.ARREDONDAMENTOS_DO_EMISSOR)
+    brutos_emissores = bruto.get("emissores") or {}
+    if not isinstance(brutos_emissores, dict):
+        erros.append(f"{onde}: emissores: esperado um mapa (nome do emissor: tributos)")
+        brutos_emissores = {}
+    for nome, trib in brutos_emissores.items():
+        if not isinstance(trib, dict) or not trib:
+            erros.append(f"{onde}: emissores.{nome}: diga o arredondamento de ao menos um tributo")
+            continue
+        validos = {}
+        for t, modo in trib.items():
+            if t not in TRIBUTOS_DO_EMISSOR:
+                erros.append(f"{onde}: emissores.{nome}.{t}: tributo desconhecido (use {', '.join(TRIBUTOS_DO_EMISSOR)})")
+            elif not isinstance(modo, str) or modo not in espelho.ARREDONDAMENTOS_DO_EMISSOR:
+                erros.append(f"{onde}: emissores.{nome}.{t}: use {modos}")
+            else:
+                validos[t] = modo
+        emissores[str(nome)] = validos
+    out: dict[tuple[str, str], dict] = {}
+    vistos: set[tuple[str, str]] = set()
+    linhas = bruto.get("quem_emite") or []
+    if not isinstance(linhas, list):
+        erros.append(f"{onde}: quem_emite: esperada uma lista")
+        linhas = []
+    for i, q in enumerate(linhas):
+        aqui = f"{onde}: quem_emite[{i}]"
+        if not isinstance(q, dict):
+            erros.append(f"{aqui}: esperado um mapa")
+            continue
+        empresa, municipio, emissor = q.get("empresa"), q.get("municipio"), q.get("emissor")
+        prova = q.get("provada_por")
+        municipio = municipio.strip() if isinstance(municipio, str) else ""
+        if not isinstance(empresa, str) or empresa not in ents:
+            erros.append(f"{aqui}: empresa não cadastrada: {empresa!r}")
+            continue
+        if not municipio:
+            erros.append(f"{aqui}: municipio: obrigatório")
+            continue
+        if not isinstance(emissor, str) or emissor not in emissores:
+            erros.append(f"{aqui}: emissor {emissor!r} não está em emissores")
+            continue
+        if isinstance(prova, bool) or not isinstance(prova, int) or prova < 0:
+            erros.append(f"{aqui}: provada_por: número de notas conferidas (0 = sem prova)")
+            continue
+        if (empresa, chave_municipio(municipio)) in vistos:
+            erros.append(f"{aqui}: {empresa} em {municipio} repetido")
+            continue
+        vistos.add((empresa, chave_municipio(municipio)))
+        if prova:
+            out[(empresa, chave_municipio(municipio))] = {"emissor": emissor, "provada_por": prova,
+                                                          "tributos": emissores[emissor], "municipio": municipio}
+    return out
+
+
+def _aplicar_emissor_nfse(regra: dict, politica: dict[tuple[str, str], dict], onde: str,
+                          erros: list[str]) -> set[tuple[str, str]]:
+    """O tributo que o emissor da NFS-e calcula sai como ele calcula (issue #958): `conta_emissor` com o
+    arredondamento do emissor passa por cima do arredondamento da obra, que fica com o rateio, os percentuais e a base.
+    A saida leva `nfse` (emissor e quantas notas provaram); os dois entram no sha256 da regra. Devolve as (empresa,
+    municipio) que acertaram alguma saida. O municipio casa sem acento nem maiuscula (`chave_municipio`).
+    Material por percentual que nao completa a mao de obra deixa a deducao do emissor sem resposta: erro."""
+    usados = set()
+    for s in regra["saidas"]:
+        chave = (s["emissor"], chave_municipio(s["municipio"]))
+        p = politica.get(chave)
+        if p is None:
+            continue
+        usados.add(chave)
+        ret = s["retencoes"]
+        for t, modo in p["tributos"].items():
+            if ret.get(t) is None:
+                continue
+            m = ret["material"] if ret["mao_de_obra"] else None
+            if (ret[t]["base"] != "total" and m and m["modo"] != "diferenca"
+                    and Decimal(ret["mao_de_obra"]["percentual"]) + Decimal(m["percentual"]) != 100):
+                erros.append(f"{onde}: saidas.{s['chave']}: a conta do emissor da NFS-e ({t}) pede mão de obra e "
+                             "material somando 100%")
+                continue
+            ret[t]["conta_emissor"] = modo
+        s["nfse"] = {"emissor": p["emissor"], "provada_por": p["provada_por"]}
+    return usados
+
+
 def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str],
-              avisos: list[str]) -> list[dict]:
+              avisos: list[str], emissores_nfse: dict[tuple[str, str], dict] | None = None) -> list[dict]:
     """espelho/<slug>.yaml + modelos/espelho/<slug>/*.docx (spec §4.2, §8). A regra e' normalizada
     pelo motor; aqui se confere o que so' o cadastro sabe: contrato, emissor e os controles reais
     de cada modelo Word (o modelo tem que ter todo controle que a saida preenche)."""
@@ -1525,6 +1632,7 @@ def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str
         return []
     por_nome = {c["nome_curto"]: c for c in contratos}
     out = []
+    emissores_usados: set[tuple[str, str]] = set()
     for arq in sorted(pasta.glob("*.yaml")):
         onde = f"espelho/{arq.name}"
         try:
@@ -1532,6 +1640,7 @@ def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str
         except espelho.RegraInvalida as e:
             erros.extend(f"{onde}: {x}" for x in e.erros)
             continue
+        emissores_usados |= _aplicar_emissor_nfse(regra, emissores_nfse or {}, onde, erros)
         nome = regra["contrato"]
         if nome not in por_nome:
             erros.append(f"{onde}: contrato: {nome!r} não existe em contratos/")
@@ -1570,4 +1679,9 @@ def _espelhos(raiz: Path, contratos: list[dict], ents: set[str], erros: list[str
         canonico = json.dumps(regra, ensure_ascii=False, sort_keys=True)
         out.append({"contrato": nome, "slug": slug(nome), "situacao": regra["situacao"], "regra": regra,
                     "sha256": hashlib.sha256(canonico.encode("utf-8")).hexdigest(), "modelos": modelos})
+    # linha provada que nao acerta saida nenhuma: nome do municipio escrito diferente, ou empresa sem obra ali
+    for empresa, chave in sorted(set(emissores_nfse or {}) - emissores_usados):
+        municipio = (emissores_nfse or {})[(empresa, chave)]["municipio"]
+        avisos.append(f"emissores-nfse.yaml: {empresa} em {municipio} não acerta nenhuma saída de espelho "
+                      "(confira como o município está escrito nas regras das obras)")
     return out

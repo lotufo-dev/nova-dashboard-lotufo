@@ -1,6 +1,8 @@
+from decimal import Decimal
+
 import pytest
 
-from app.dinheiro import TETO_CENTAVOS, format_brl, parse_brl, ratear, ratear_proporcional
+from app.dinheiro import TETO_CENTAVOS, format_brl, parse_brl, percentual_de, ratear, ratear_proporcional
 
 
 def test_parse_brl():
@@ -117,3 +119,14 @@ def test_parse_brl_com_sinal():
             parse_brl_com_sinal(ruim)
     with pytest.raises(ValueError):
         parse_brl("-1,00")
+
+
+def test_percentual_de_um_arredondamento_so_no_fim():
+    # issue #958: 1.000,25 x 40% x 5% = 20,005: meio centavo sobe; cortado fica 20,00
+    assert percentual_de(100025, (Decimal(40), Decimal(5)), "round2") == 2001
+    assert percentual_de(100025, (Decimal(40), Decimal(5)), "trunc2") == 2000
+    assert percentual_de(100025, (Decimal(40), Decimal(5)), "abnt2") == 2000      # meio exato ao par
+    assert percentual_de(100075, (Decimal(40), Decimal(5)), "abnt2") == 2002      # 20,015 -> 20,02
+    assert percentual_de(12345, (), "round2") == 12345              # centavo impar sem percentual volta igual
+    with pytest.raises(ValueError):
+        percentual_de(100, (Decimal(-1),), "round2")

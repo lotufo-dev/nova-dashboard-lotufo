@@ -15,7 +15,8 @@ $env:DASH_DB_PATH = "<banco de teste>"; .venv\Scripts\python -m app.cli cadastro
 ```
 
 Estrutura (a mesma do cadastro real): `geral.yaml`, `orgaos.yaml`, `entidades.yaml`, `cartas.yaml`,
-`frc.yaml`, `contratos/<slug>.yaml`, `espelho/<slug>.yaml` e `modelos/` (modelos Word do espelho, planilha do
+`frc.yaml`, `emissores-nfse.yaml` (arredondamento do emissor da NFS-e por empresa e município, `docs/adr/0032`),
+`contratos/<slug>.yaml`, `espelho/<slug>.yaml` e `modelos/` (modelos Word do espelho, planilha do
 QDOP e logo da FRC). Os modelos `.docx` e `.xlsx` são neutros, sem logotipo; o logo da FRC é um retângulo cinza.
 
 - Secretaria de Exemplo: a memória de cálculo da medição está marcada `no_oficio: true` (vai dentro do PDF

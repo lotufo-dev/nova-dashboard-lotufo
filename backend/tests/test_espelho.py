@@ -402,3 +402,96 @@ def test_reajuste_negativo_com_duas_notas_de_medicao_do_mesmo_emissor_e_recusado
 def test_medicao_e_projeto_negativos_sao_recusados():
     with pytest.raises(ValueError, match="Valor da medição: valor negativo só no reajuste"):
         espelho.calcular(regra_simples(), {"medicao": -1, "reajuste": 0})
+
+
+# --- Issue #958: a conta do emissor da NFS-e (valores inventados) -------------------------------------------------
+
+def _regra_do_emissor(iss_base="mao_de_obra", modo="abnt", parcelas=None, saidas=("medicao",)):
+    """A regra da obra e o `conta_emissor` que o cadastro poe (a regra da obra nao pode declara-lo)."""
+    r = espelho.normalizar({
+        "contrato": "Obra Própria", "situacao": "ativa",
+        "entradas": [{"chave": "medicao", "rotulo": "Valor da medição", "natureza": "medicao"}],
+        "parcelas": parcelas or [],
+        "retencoes": {**BASE, "iss": {"percentual": "5", "base": iss_base, "arredondamento": "trunc"}},
+        "saidas": [{"chave": v, "natureza": "medicao", "valor": v, "emissor": "lotufo", "municipio": "Rondonópolis",
+                    "modelo": f"{v}.docx"} for v in saidas]})
+    for s in r["saidas"]:
+        s["retencoes"]["iss"]["conta_emissor"] = modo
+    return r
+
+
+def _iss(valor, **kw):
+    return espelho.calcular(_regra_do_emissor(**kw), {"medicao": valor})[0]["iss"]
+
+
+def test_conta_do_emissor_deducao_base_e_iss_meio_centavo_ao_par():
+    # 1.000,25: deducao 60% = 600,15; base 400,10; ISS 20,005 -> 20,00 (meio ao par; meio para cima daria 20,01)
+    assert _iss(brl("1.000,25")) == 2000
+    # 1.000,75: deducao 600,45; base 400,30; ISS 20,015 -> 20,02 (o par de cima)
+    assert _iss(brl("1.000,75")) == 2002
+
+
+def test_conta_do_emissor_arredonda_a_deducao_antes_da_base():
+    # 1.000,26: deducao 600,156 -> 600,16; base 400,10; ISS 20,005 -> 20,00. A conta direta (1.000,26 x 2% = 20,0052)
+    # daria 20,01: o DANFSe imprime a base arredondada e o ISS sai dela
+    assert _iss(brl("1.000,26")) == 2000
+
+
+def test_conta_do_emissor_sobre_o_material_e_sobre_o_total():
+    # ISS sobre o material: a deducao e' a mao de obra (40%): 1.000,50 -> 400,20; base 600,30; ISS 30,015 -> 30,02
+    assert _iss(brl("1.000,50"), iss_base="material") == 3002
+    # total, sem deducao: 999,99 x 5% = 49,9995 -> 50,00
+    assert _iss(brl("999,99"), iss_base="total") == 5000
+
+
+def test_conta_do_emissor_parte_do_valor_mostrado_apos_o_rateio_com_residuo():
+    # 2.000,51 dividido ao meio: 1.000,26 (ROUND) e o resto 1.000,25; o ISS sai do valor que cada nota mostra
+    parcelas = [{"chave": "parte-a", "de": "medicao", "fator": "0,5", "arredondamento": "round"},
+                {"chave": "parte-b", "de": "medicao", "resto_de": ["parte-a"]}]
+    r = _regra_do_emissor("total", parcelas=parcelas, saidas=("parte-a", "parte-b"))
+    s = {x["chave"]: x for x in espelho.calcular(r, {"medicao": brl("2.000,51")})}
+    assert (s["parte-a"]["valor"], s["parte-b"]["valor"]) == (100026, 100025)
+    assert (s["parte-a"]["iss"], s["parte-b"]["iss"]) == (5001, 5001)   # 50,013 -> 50,01; 50,0125 -> 50,01
+
+
+def test_conta_do_emissor_so_no_iss_e_entra_no_liquido():
+    s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,25")})[0]
+    assert (s["inss"], s["irrf"]) == (4401, 1200)                      # o resto segue a regra da obra (corte)
+    assert s["liquido"] == s["valor"] - s["inss"] - s["iss"] - s["irrf"]
+
+
+def test_conta_do_emissor_mostra_a_bc_e_a_deducao_do_danfse():
+    # decisao do dono de 07/12/2026: 1.000,27 -> deducao 600,162 -> 600,16; BC 400,11; ISS 20,0055 -> 20,01. A
+    # planilha mostraria mao de obra 400,10 (corte) e material 600,17, e 5% de 400,10 nao da' 20,01
+    s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,27")})[0]
+    assert (s["mo"], s["material"], s["iss"]) == (40011, 60016, 2001)
+    assert s["inss"] == 4401                                            # 11% da mao de obra da planilha (400,108)
+    # ISS sobre o material: a BC e' o material e a deducao, a mao de obra
+    s = espelho.calcular(_regra_do_emissor("material"), {"medicao": brl("1.000,27")})[0]
+    assert (s["mo"], s["material"], s["iss"]) == (40011, 60016, 3001)   # deducao 400,108 -> 400,11; 600,16 x 5%
+    # ISS sobre o total: sem deducao, mao de obra e material seguem a planilha
+    s = espelho.calcular(_regra_do_emissor("total"), {"medicao": brl("1.000,27")})[0]
+    assert (s["mo"], s["material"]) == (40010, 60017)
+
+
+def test_conta_do_emissor_sobre_a_nota_com_reajuste_negativo_abatido():
+    # issue #589: o reajuste negativo abate na nota de medicao; o ISS do emissor sai do valor ja' abatido
+    # (1.100,25 - 100,00 = 1.000,25: base 400,10, ISS 20,00), nao da medicao cheia
+    saidas = [{"chave": n, "natureza": n, "valor": n, "emissor": "lotufo", "municipio": "Rondonópolis",
+               "modelo": f"{n}.docx"} for n in ("medicao", "reajuste")]
+    r = espelho.normalizar({
+        "contrato": "Obra Própria", "situacao": "ativa",
+        "entradas": [{"chave": "medicao", "rotulo": "Valor da medição", "natureza": "medicao"},
+                     {"chave": "reajuste", "rotulo": "Valor do reajuste", "natureza": "reajuste"}],
+        "parcelas": [], "retencoes": BASE, "saidas": saidas})
+    for s in r["saidas"]:
+        s["retencoes"]["iss"]["conta_emissor"] = "abnt"
+    s = espelho.calcular(r, {"medicao": brl("1.100,25"), "reajuste": -brl("100,00")})
+    assert [x["chave"] for x in s] == ["medicao"]
+    assert (s[0]["valor"], s[0]["iss"], s[0]["reajuste_abatido"]) == (100025, 2000, -10000)
+
+
+def test_regra_da_obra_nao_declara_conta_do_emissor():
+    with pytest.raises(espelho.RegraInvalida, match="conta_emissor"):
+        espelho.normalizar({**MT388, "retencoes": {**MT388["retencoes"],
+                                                   "iss": {**BASE["iss"], "conta_emissor": "abnt"}}})

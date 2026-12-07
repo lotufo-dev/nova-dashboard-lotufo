@@ -16,6 +16,16 @@ do motor e nao da tela do Excel, que arredondaria 1.425,1695 para 1.425,17).
 Por isso a Rivoli em Varzea Grande (Oriundi 46a, 16.910,50) tem MO 6.764,19 e nao 6.764,20:
 16.910,50 chega a celula como 16.910,4999... e o TRUNC do Excel corta ali. Tributo arredondado
 NA CELULA (ROUND das MTPAR) declara `na_celula: true`: o ROUND do Excel vem antes da leitura.
+
+Issue #958 (P21, P22): o gabarito do espelho e' a NFS-e emitida, e o arredondamento do tributo que o EMISSOR da NFS-e
+calcula e' dele, nao da obra. Tributo com `conta_emissor` nao imita planilha: faz a conta que o DANFSe imprime. A
+deducao (a parte do valor fora da base: 60% de material, ou 40% de mao de obra quando o ISS incide sobre o material) e'
+o valor da nota vezes o percentual, arredondado no centavo; a base de calculo e' o valor menos a deducao; o tributo e'
+a base vezes a aliquota, arredondado no centavo. `conta_emissor` diz o arredondamento das duas contas; so' `abnt` (meio
+centavo exato vai ao par, NBR 5891) foi provado. Nessa saida a mao de obra e o material do espelho sao a base e a
+deducao do DANFSe (decisao do dono de 07/12/2026); o INSS segue a mao de obra da planilha. Quem liga e' o cadastro
+(`emissores-nfse.yaml`), so' na empresa e no municipio em que as notas reais provaram a regra; a regra da obra nao
+pode declarar `conta_emissor`.
 """
 import calendar
 import copy
@@ -23,7 +33,7 @@ import math
 import re
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 
-from app import extenso
+from app import dinheiro, extenso
 
 NATUREZAS = ("medicao", "reajuste", "projeto")
 TIPO_POR_NATUREZA = {"medicao": "execucao", "reajuste": "reajuste", "projeto": "projeto"}
@@ -108,6 +118,9 @@ def _retencao(bruto, onde, erros, obrigatorio_base=True, parcial=False):
         r["vigente_desde"] = str(bruto["vigente_desde"])
     if "na_celula" in bruto:
         r["na_celula"] = bool(bruto["na_celula"])
+    if "conta_emissor" in bruto:
+        # issue #958: so' o cadastro liga a conta do emissor, com a prova (`emissores-nfse.yaml`)
+        erros.append(f"{onde}.conta_emissor: vem do emissores-nfse.yaml, não da regra da obra")
     return r
 
 
@@ -307,6 +320,39 @@ def _vigente(cfg: dict | None, competencia: str | None) -> bool:
     return f"{competencia[:7]}-01" >= desde[:10]
 
 
+def _parte_da_base(ret: dict, base: str) -> Decimal:
+    """Percentual do valor da nota que e' a base do tributo, exato (40 = 40% do valor)."""
+    if base == "total":
+        return Decimal(100)
+    mo = Decimal(ret["mao_de_obra"]["percentual"])
+    if base == "mao_de_obra":
+        return mo
+    m = ret["material"]
+    return Decimal(100) - mo if m["modo"] == "diferenca" else Decimal(m["percentual"])
+
+
+# so' o que as notas provaram: o emissor nacional arredonda a deducao e o ISS pela NBR 5891 (meio ao par). Outro
+# modo entra com a prova de outro emissor (docs/adr/0032)
+ARREDONDAMENTOS_DO_EMISSOR = {"abnt": "abnt2"}
+
+
+def base_do_emissor(valor_centavos: int, ret: dict, cfg: dict) -> int:
+    """A BC que o DANFSe imprime (issue #958): valor - deducao, com deducao = valor x (100% - parte da base),
+    arredondada pelo `conta_emissor`. Em centavos."""
+    fora_da_base = Decimal(100) - _parte_da_base(ret, cfg["base"])
+    if not fora_da_base:
+        return valor_centavos
+    return valor_centavos - dinheiro.percentual_de(valor_centavos, (fora_da_base,),
+                                                   ARREDONDAMENTOS_DO_EMISSOR[cfg["conta_emissor"]])
+
+
+def _conta_emissor(valor_centavos: int, ret: dict, cfg: dict) -> int:
+    """Tributo como o emissor da NFS-e calcula e o DANFSe imprime (issue #958): a BC (`base_do_emissor`) vezes a
+    aliquota, arredondado pelo `conta_emissor`. Em centavos."""
+    return dinheiro.percentual_de(base_do_emissor(valor_centavos, ret, cfg), (Decimal(cfg["percentual"]),),
+                                  ARREDONDAMENTOS_DO_EMISSOR[cfg["conta_emissor"]])
+
+
 NOTA_NEGATIVA = "A nota não sai com valor negativo; inclua a execução do mesmo número"
 
 
@@ -366,6 +412,9 @@ def calcular(regra: dict, entradas: dict[str, int], competencia: str | None = No
             if not _vigente(cfg, competencia):
                 trib[t] = None
                 continue
+            if cfg.get("conta_emissor"):
+                trib[t] = _conta_emissor(_leitura(valor, "trunc"), ret, cfg)
+                continue
             bruto = bases[cfg["base"]] * _taxa(cfg["percentual"])
             # `na_celula`: a planilha ja' arredonda o tributo na celula (ROUND das MTPAR); sem ela a
             # celula e' crua e quem corta ou arredonda e' a leitura do espelho
@@ -374,6 +423,14 @@ def calcular(regra: dict, entradas: dict[str, int], competencia: str | None = No
         cent = {"valor": _leitura(valor, "trunc"),
                 "mo": None if mo is None else _leitura(mo, "trunc"),
                 "material": None if mat is None else _leitura(mat, "trunc")}
+        iss = ret.get("iss")
+        if mo is not None and iss and iss.get("conta_emissor") and iss["base"] != "total":
+            # issue #958 (decisao do dono de 07/12/2026): a mao de obra e o material do espelho sao a BC e a deducao
+            # que o DANFSe imprime, para quem confere chegar no mesmo ISS. O INSS segue a base da planilha
+            bc = base_do_emissor(cent["valor"], ret, iss)
+            outra = "material" if iss["base"] == "mao_de_obra" else "mo"
+            cent[{"mao_de_obra": "mo", "material": "material"}[iss["base"]]] = bc
+            cent[outra] = cent["valor"] - bc
         liquido = cent["valor"] - (trib["inss"] or 0) - (trib["irrf"] or 0)
         if trib["iss"] is not None and ret["iss"].get("deduz_liquido", True):
             liquido -= trib["iss"]

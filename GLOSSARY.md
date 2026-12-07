@@ -190,6 +190,11 @@ O documento que o sistema gera pedindo ao faturamento a emissão das notas de um
 **Saída do espelho**:
 Cada nota que o espelho pede: um emissor, um município, um valor.
 
+**Emissor da NFS-e**:
+O sistema em que a nota é emitida: o emissor nacional ou o da prefeitura. Não confundir com o emissor da saída, que é
+a empresa. O tributo que o emissor da NFS-e calcula (hoje, o ISS) segue o arredondamento dele, provado pelas notas
+emitidas (`docs/adr/0032`); o que é digitado na emissão (INSS, IRRF) segue a regra da obra.
+
 **Pacote**:
 O conjunto de documentos do protocolo, montado na ordem que o órgão exige: ofício, notas, certidões,
 regularidade e peças técnicas.
