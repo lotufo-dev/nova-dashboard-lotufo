@@ -235,6 +235,18 @@ export function FeitoEm({ data, extra, atual, aoIrAtual }: { data: ReactNode; ex
   );
 }
 
+/** #955 (P32): o passo que a medicao passou sem ele ser feito pelo sistema (o escape "Emitir espelho direto"). Fica
+ *  aberto: o que se anexa depois e' opcional. */
+export function NaoFeito({ atual, aoIrAtual }: { atual?: string | null; aoIrAtual?: () => void }) {
+  return (
+    <div className="k-aviso k-aviso--linha">
+      <IconeKit nome="info" className="k-aviso__icone" />
+      <p className="k-aviso__texto"><strong>Não feito pelo sistema</strong></p>
+      {atual && aoIrAtual && <div className="k-aviso__acoes"><BotaoLink onClick={aoIrAtual}>Ir ao passo atual ({atual})</BotaoLink></div>}
+    </div>
+  );
+}
+
 /** A espera em leitura (diretoria e passo da vez de outro): o relogio e o selo "Aguardando …". */
 export function EsperaLeitura({ texto, sub }: { texto: string; sub?: ReactNode }) {
   return (

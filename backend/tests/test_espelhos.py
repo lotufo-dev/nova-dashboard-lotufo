@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sqlite3
 import zipfile
 
 import pytest
@@ -1485,3 +1486,70 @@ def test_registro_por_fora_fecha_nota_emitida_quando_a_nota_ja_alocada_atende_o_
     espelhos.registrar_envio_externo(conn, u["id"], e2, "2026-02-05")
     m = medicoes.detalhe(conn, mid)
     assert (m["estado"], m["nota_emitida_em"]) == ("nota_emitida", "2026-02-03")
+
+
+# --- issue #955 (P32): o escape "Emitir espelho direto" e o passo "Planilha e carta" nao feito pelo sistema --------
+
+def test_escape_deixa_a_planilha_e_carta_aberta_para_anexo_sem_mexer_no_valor(ambiente):
+    from app import anexos_fora
+    conn, u, cid = ambiente
+    eid = espelhos.gerar(conn, u, cid, 40, "2026-01", {"medicao": 1_000_01})
+    mid = espelhos.detalhe(conn, eid)["medicoes"][0]["id"]
+    d = medicoes.detalhe(conn, mid)
+    assert (d["estado"], d["anexos_fora"], d["pode_anexar_fora"], d["passos_nao_feitos"]) == (
+        "espelho_gerado", [], True, [1, 2])
+    with pytest.raises(ValueError, match="carta é um PDF"):
+        anexos_fora.anexar(conn, u["id"], mid, "carta", "c.xlsx", b"PK", "xlsx")
+    with pytest.raises(ValueError, match="carta ou a planilha"):
+        anexos_fora.anexar(conn, u["id"], mid, "oficio", "x.pdf", b"%PDF-1", "pdf")
+    a1 = anexos_fora.anexar(conn, u["id"], mid, "carta", "carta.pdf", b"%PDF-1 carta", "pdf")
+    assert anexos_fora.anexar(conn, u["id"], mid, "carta", "carta.pdf", b"%PDF-1 carta", "pdf") == a1   # repetido
+    anexos_fora.anexar(conn, u["id"], mid, "planilha", "p.xlsx", b"PK planilha", "xlsx")
+    d2 = medicoes.detalhe(conn, mid)
+    assert [(a["tipo"], a["nome"], a["usuario"]) for a in d2["anexos_fora"]] == [
+        ("carta", "carta.pdf", "Maria"), ("planilha", "p.xlsx", "Maria")]
+    # so' documento: estado, pedido e planilha/carta nao mudam
+    assert (d2["estado"], d2["valor_protocolado_centavos"], d2["planilha_enviada_em"]) == (
+        "espelho_gerado", 1_000_01, None)
+    assert conn.execute("SELECT COUNT(*) FROM medicao_planilhas WHERE medicao_id=?", (mid,)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao='medicao.anexo_fora' AND entidade_id=?",
+                        (str(mid),)).fetchone()[0] == 2
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("DELETE FROM medicao_anexos_fora WHERE id=?", (a1,))
+    conn.rollback()
+
+
+def test_anexo_fora_recusa_antes_do_passo_e_na_medicao_com_planilha(ambiente):
+    from app import anexos_fora
+    conn, u, cid = ambiente
+    antes = _antes_do_espelho(conn, cid, 41, "planilha_enviada", pedido=1_000_01)
+    with pytest.raises(ValueError, match="ainda está no passo Planilha e carta"):
+        anexos_fora.anexar(conn, u["id"], antes, "carta", "c.pdf", b"%PDF-1", "pdf")
+    assert medicoes.detalhe(conn, antes)["pode_anexar_fora"] is False
+    # a medicao com planilha/carta enviada (registrada por fora) e boletim: o passo foi feito
+    conn.execute("UPDATE medicoes SET planilha_enviada_em='2026-01-20' WHERE id=?", (antes,)); conn.commit()
+    _boletim(conn, u, antes, 1_000_01)
+    with pytest.raises(ValueError, match="não tem o passo Planilha e carta em aberto"):
+        anexos_fora.anexar(conn, u["id"], antes, "carta", "c.pdf", b"%PDF-1", "pdf")
+    assert medicoes.detalhe(conn, antes)["pode_anexar_fora"] is False
+    # a medicao que nao nasceu do espelho (historico, carga) nao ganha "não feito", mesmo sem planilha nem boletim
+    velha = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                         "VALUES (?, 42, 'execucao', '2025-01', 'recebida', 100)", (cid,)).lastrowid
+    conn.commit()
+    assert medicoes.detalhe(conn, velha)["passos_nao_feitos"] == []
+
+
+def test_escape_com_boletim_depois_deixa_so_a_planilha_nao_feita(ambiente):
+    conn, u, cid = ambiente
+    eid = espelhos.gerar(conn, u, cid, 43, "2026-01", {"medicao": 1_000_01})
+    mid = espelhos.detalhe(conn, eid)["medicoes"][0]["id"]
+    _boletim(conn, u, mid, 1_000_01)
+    assert medicoes.detalhe(conn, mid)["passos_nao_feitos"] == [1]
+
+
+def test_prevista_levada_ao_espelho_direto_tambem_fica_com_os_passos_nao_feitos(ambiente):
+    conn, u, cid = ambiente
+    mid = _antes_do_espelho(conn, cid, 44, "prevista")
+    espelhos.gerar(conn, u, cid, 44, "2026-01", {"medicao": 1_000_01}, justificativa_sem_boletim=JUSTIFICATIVA)
+    d = medicoes.detalhe(conn, mid)
+    assert (d["estado"], d["passos_nao_feitos"], d["pode_anexar_fora"]) == ("espelho_gerado", [1, 2], True)

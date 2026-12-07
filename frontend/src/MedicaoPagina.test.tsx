@@ -1059,6 +1059,16 @@ describe("Página da medição: a planilha/carta", () => {
     expect(nomesDasAbas()).toEqual(["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota", "Pagamento"]);
   });
 
+  it("#955: a medição do espelho direto mostra Planilha e carta e Análise do órgão sem o visto, como não feitos pelo sistema", async () => {
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado" }],
+      "/api/medicoes/5": { ...detalhePlanilha("espelho_gerado"), planilha_enviada_em: null, planilhas: [], passos_nao_feitos: [1, 2] } });
+    pagina();
+    await painel("Espelhos");
+    expect(aba("Planilha e carta, não feito pelo sistema")).toBeTruthy();
+    expect(aba("Análise do órgão, não feito pelo sistema")).toBeTruthy();
+    expect(abas().querySelectorAll(".k-passos__visto")).toHaveLength(0);
+  });
+
   it("#925: com a planilha/carta enviada, a aba Espelhos abre antes do boletim para quem grava; depois do boletim, é a da vez", async () => {
     responder(ENVIADA);
     const { container } = pagina();

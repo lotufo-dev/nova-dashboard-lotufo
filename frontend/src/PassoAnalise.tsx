@@ -9,7 +9,7 @@ import { diasUteis } from "./listaMedicoes";
 import { EXCECOES } from "./medicao";
 import { JanelaAncoras } from "./MedicaoJanelas";
 import {
-  Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, Nota, Pares, Recusa, Rodape,
+  Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, EsperaLeitura, FeitoEm, Grade, NaoFeito, Nota, Pares, Recusa, Rodape,
   Soltar, Tirar, Traco, type Par,
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
@@ -318,9 +318,11 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
  *  - `comSiga` (padrao true): a obra acompanha o processo pelo SIGA (o bloco "Localização do processo").
  *  - `aoMudar`: depois de gravar (boletim, aceite, processo): a pagina le de novo; a confirmacao ja' saiu na mensagem
  *    flutuante. `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga (gate Sol, PR #553). */
-export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar }: {
+export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar }: {
   m: Medicao; planilha: DetalhePlanilha | null; podeEditar: boolean;
-  feito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
+  feito?: boolean;
+  /** #955 (P32): a medicao do espelho direto passou da Analise sem boletim (`passos_nao_feitos` do servidor) */
+  naoFeito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
   aoMudar: () => void; aoRevisar?: () => void;
 }) {
   const [siga, setSiga] = useState<PainelSiga | null>(null);
@@ -386,13 +388,15 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, atual, ao
 
   if (ehFeito) {
     const b = boletimVigente(m);
+    // #955 (P32): a medicao do espelho direto passou da Analise sem boletim: "não feito pelo sistema", aberta para o
+    // boletim depois
     return (
       <>
-        <FeitoEm data={dia(b?.atestado_em ?? m.atestado_em)} atual={atual} aoIrAtual={aoIrAtual} />
+        {naoFeito ? <NaoFeito atual={atual} aoIrAtual={aoIrAtual} /> : <FeitoEm data={dia(b?.atestado_em ?? m.atestado_em)} atual={atual} aoIrAtual={aoIrAtual} />}
         <Bloco titulo="Boletim">
           <LinhaBoletim m={m} />
           <LinhaDiferenca m={m} aoAceitar={edita && precisaAceite(m) ? () => setAceitando(true) : undefined} />
-          {edita && !novo && <div><BotaoLink onClick={() => setNovo(true)}>Registrar boletim novo</BotaoLink></div>}
+          {edita && !novo && <div><BotaoLink onClick={() => setNovo(true)}>{naoFeito ? "Registrar boletim" : "Registrar boletim novo"}</BotaoLink></div>}
         </Bloco>
         {edita && novo && (
           <CaixaBoletim m={m} agir={boletim.agir} salvando={boletim.ocupado} erro={boletim.erro} titulo="Boletim novo" id="form-boletim"

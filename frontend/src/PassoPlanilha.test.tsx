@@ -671,3 +671,41 @@ describe("Versões em sequência e comparação (issue #954)", () => {
   });
 });
 
+
+// #955 (P32): a medicao criada pelo espelho direto passou da Planilha e carta sem ela
+describe("Passo Planilha e carta: não feito pelo sistema", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); baixarArquivo.mockReset(); });
+  const ESPELHO = { ...M, estado: "espelho_gerado" } as unknown as Medicao;
+  const ANEXO = { id: 7, tipo: "carta" as const, nome: "carta.pdf", tamanho: 2048, criado_em: "2026-09-03 12:00:00", usuario: "Engenharia" };
+
+  it("mostra Não feito pelo sistema e anexa a carta depois, sem mexer em versão", async () => {
+    let atual = detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2] });
+    servidor(() => atual);
+    apiForm.mockImplementation(async () => { atual = { ...atual, anexos_fora: [ANEXO] }; return { id: 7 }; });
+    const aoMudar = vi.fn();
+    passo({ m: ESPELHO, aoMudar });
+    expect(await screen.findByText("Não feito pelo sistema")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Anexar carta" }));
+    const arquivo = new File(["%PDF-1"], "carta.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Escolher o arquivo do anexo"), { target: { files: [arquivo] } });
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
+    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/medicoes/5/anexos-fora");
+    expect(fd.get("tipo")).toBe("carta");
+    expect(await screen.findByText("Carta anexada.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "carta.pdf" })).toBeTruthy();
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it("quem só consulta vê os anexos sem os botões; medição sem nada a anexar mostra o traço", async () => {
+    servidor(() => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [ANEXO], pode_anexar_fora: true, passos_nao_feitos: [1, 2] }));
+    passo({ m: ESPELHO, podeEditar: false });
+    expect(await screen.findByRole("button", { name: "carta.pdf" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Anexar carta" })).toBeNull();
+    cleanup();
+    servidor(() => detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: false, passos_nao_feitos: [] }));
+    passo({ m: ESPELHO });
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(screen.queryByText("Não feito pelo sistema")).toBeNull();
+  });
+});

@@ -11,12 +11,12 @@ import type { Agir } from "./MedicaoAtos";
 import { JanelaDarBaixa, JanelaLiberarEnvio } from "./MedicaoJanelas";
 import {
   Arquivo, Bloco, Botao, BotaoLink, CaixaForm, Campo, CampoRotulo, Confirmacao, EsperaLeitura, FeitoEm, Grade, LadoRodape,
-  LinhaLista, Lista, Nota, Pares, Recolhe, Recusa, Soltar, Tirar, Traco, type Par,
+  LinhaLista, Lista, NaoFeito, Nota, Pares, Recolhe, Recusa, Rodape, Soltar, Tirar, Traco, type Par,
 } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import { Aviso, Carregando, Falha, Janela, Selo } from "./pecasKit";
-import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
+import { dataDoEnvio, fatoDaVersao, revisaoPendente, rotuloVersao, type AnexoFora, type DetalhePlanilha, type EnvioPlanilha, type Versao } from "./PlanilhaCarta";
 import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from "./tempo";
 
 // Passo 1 da pagina da medicao, "Planilha e carta", no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js:
@@ -242,7 +242,12 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
   const vigente = versoes.at(-1);
   // medicao que nao nasceu da planilha/carta (historico, espelho direto): so' a data do envio, se houver
   if (!vigente) {
-    return d.planilha_enviada_em ? <FeitoEm data={fmtDataPura(d.planilha_enviada_em)} atual={atual} aoIrAtual={aoIrAtual} /> : <Traco />;
+    if (d.planilha_enviada_em) return <FeitoEm data={fmtDataPura(d.planilha_enviada_em)} atual={atual} aoIrAtual={aoIrAtual} />;
+    // #955 (P32): o passo que a medicao passou sem ele (espelho direto): "não feito pelo sistema", aberto para anexo
+    if ((d.passos_nao_feitos ?? []).includes(1) || (d.anexos_fora ?? []).length > 0) {
+      return <PlanilhaNaoFeita d={d} podeEditar={podeEditar && !!d.pode_anexar_fora} atual={atual} aoIrAtual={aoIrAtual} aoMudar={depois} />;
+    }
+    return <Traco />;
   }
   const pendente = revisaoPendente(d);
   const gerada = d.estado === "planilha_gerada";
@@ -1083,5 +1088,58 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
         </div>
       </div>
     </Janela>
+  );
+}
+
+const ROTULO_ANEXO_FORA: Record<AnexoFora["tipo"], string> = { carta: "Carta", planilha: "Planilha" };
+
+/** #955 (P32): o passo "Planilha e carta" que a medicao passou sem ele ser feito pelo sistema. Quem quiser anexa a
+ *  carta ou a planilha depois, sem obrigacao: o anexo e' so' documento (nao vira versao, nao mexe no valor). */
+function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
+  d: DetalhePlanilha; podeEditar: boolean; atual?: string | null; aoIrAtual?: () => void; aoMudar: () => void;
+}) {
+  const mostrar = useMensagem();
+  const entrada = useRef<HTMLInputElement>(null);
+  const tipoAlvo = useRef<AnexoFora["tipo"]>("carta");
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  const anexos = d.anexos_fora ?? [];
+  async function anexar(arquivo: File | undefined) {
+    if (!arquivo) return;
+    const tipo = tipoAlvo.current;
+    const fd = new FormData();
+    fd.append("tipo", tipo); fd.append("arquivo", arquivo);
+    setOcupado(true); setErro("");
+    try {
+      await apiForm(`/api/medicoes/${d.id}/anexos-fora`, fd);
+      mostrar({ titulo: `${ROTULO_ANEXO_FORA[tipo]} anexada.` });
+      aoMudar();
+    } catch (e) { setErro(mensagemDeErro(e)); } finally {
+      setOcupado(false);
+      if (entrada.current) entrada.current.value = "";
+    }
+  }
+  const botao = (tipo: AnexoFora["tipo"]) => (
+    <Botao pequeno disabled={ocupado} onClick={() => { tipoAlvo.current = tipo; entrada.current?.click(); }}>Anexar {ROTULO_ANEXO_FORA[tipo].toLowerCase()}</Botao>
+  );
+  return (
+    <>
+      <NaoFeito atual={atual} aoIrAtual={aoIrAtual} />
+      <Bloco titulo="Anexos">
+        {anexos.length > 0 ? (
+          <Lista>
+            {anexos.map(a => (
+              <LinhaLista key={a.id} icone={a.nome.toLowerCase().endsWith(".xlsx") ? "planilha" : "arquivo"}
+                titulo={<button type="button" className="k-link" onClick={() => void baixarArquivo(`/api/medicoes/${d.id}/anexos-fora/${a.id}`, a.nome).catch(e => setErro(mensagemDeErro(e)))}>{a.nome}</button>}
+                apoio={`${ROTULO_ANEXO_FORA[a.tipo]} · ${fmtTamanho(a.tamanho)} · ${fmtData(a.criado_em)}${a.usuario ? ` por ${a.usuario}` : ""}`} />
+            ))}
+          </Lista>
+        ) : <Traco />}
+        {podeEditar && <Rodape>{botao("carta")}{botao("planilha")}</Rodape>}
+        {erro && <Recusa>{erro}</Recusa>}
+      </Bloco>
+      {podeEditar && <input ref={entrada} type="file" hidden name="anexo_fora" accept="application/pdf,.pdf,.xlsx"
+        aria-label="Escolher o arquivo do anexo" onChange={ev => void anexar(ev.currentTarget.files?.[0])} />}
+    </>
   );
 }

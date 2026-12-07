@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import arquivos, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph
+from app import anexos_fora, arquivos, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph
 from app.api_auth import conexao
-from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe
+from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, peca_validada
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -222,6 +222,40 @@ def anexar_documento(medicao_id: ID, arquivo: UploadFile = File(...), tipo_doc: 
                             {"documento_id": cur.lastrowid, "tipo_doc": "evidencia_orgao", "nome": nome,
                              "sha256": sha, "tamanho": tamanho})
     return {"documento_id": cur.lastrowid, "repetido": False}
+
+
+@router.post("/api/medicoes/{medicao_id}/anexos-fora", status_code=201)
+def anexar_fora(medicao_id: ID, tipo: str = Form(..., max_length=20), arquivo: UploadFile = File(...),
+                usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
+    """#955 (P32): a carta ou a planilha anexada depois, na medicao cujo passo "Planilha e carta" nao foi feito pelo
+    sistema (a criada por "Emitir espelho direto"). So' documento: nao mexe em valor, estado nem envio."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        anexos_fora.conferir(conn, medicao_id, tipo)      # recusa antes de ler o arquivo
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    nome, dados, ext = peca_validada(arquivo)
+    try:
+        aid = anexos_fora.anexar(conn, usuario["id"], medicao_id, tipo, nome, dados, ext)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {"id": aid, "anexos_fora": anexos_fora.da_medicao(conn, medicao_id)}
+
+
+@router.get("/api/medicoes/{medicao_id}/anexos-fora/{anexo_id}")
+def baixar_anexo_fora(medicao_id: ID, anexo_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
+                      conn: sqlite3.Connection = Depends(conexao)):
+    a = conn.execute("SELECT nome, arquivo FROM medicao_anexos_fora WHERE id=? AND medicao_id=?",
+                     (anexo_id, medicao_id)).fetchone()
+    if a is None:
+        raise HTTPException(404, "Arquivo não encontrado")
+    try:
+        caminho = arquivos.caminho_seguro(a["arquivo"])
+    except ValueError:
+        raise HTTPException(404, "Arquivo não encontrado") from None
+    if not caminho.is_file():
+        raise HTTPException(404, "Arquivo não encontrado")
+    return FileResponse(caminho, filename=a["nome"])
 
 
 @router.get("/api/medicoes/{medicao_id}/documentos/{documento_id}")
