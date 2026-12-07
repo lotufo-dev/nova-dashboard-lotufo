@@ -21,10 +21,13 @@ def sem_planilha(conn, m) -> bool:
 
 def nasceu_no_espelho(conn, medicao_id: int) -> bool:
     """A medicao foi criada pelo espelho (`medicoes.criar_para_espelho`, a que "Emitir espelho direto" usa): o evento
-    de criacao ja' em `espelho_gerado`. A medicao da planilha/carta, a prevista e a da carga do historico nao entram."""
+    de criacao ja' em `espelho_gerado`, ou a prevista que foi dali direto a ele. A medicao da planilha/carta e a da
+    carga do historico nao entram."""
+    # a prevista do cronograma levada ao espelho direto conta igual (revisao da #955): o evento e' a troca de estado
     return conn.execute(
-        "SELECT 1 FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND acao='medicao.criar' "
-        "AND json_extract(depois, '$.estado')='espelho_gerado' LIMIT 1", (str(medicao_id),)).fetchone() is not None
+        "SELECT 1 FROM audit_log WHERE entidade='medicao' AND entidade_id=? AND json_extract(depois, '$.estado')="
+        "'espelho_gerado' AND (acao='medicao.criar' OR (acao='medicao.estado' AND "
+        "json_extract(antes, '$.estado')='prevista')) LIMIT 1", (str(medicao_id),)).fetchone() is not None
 
 
 def passos_nao_feitos(conn, m) -> list[int]:

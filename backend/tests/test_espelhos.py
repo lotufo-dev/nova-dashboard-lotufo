@@ -1536,3 +1536,11 @@ def test_escape_com_boletim_depois_deixa_so_a_planilha_nao_feita(ambiente):
     mid = espelhos.detalhe(conn, eid)["medicoes"][0]["id"]
     _boletim(conn, u, mid, 1_000_01)
     assert medicoes.detalhe(conn, mid)["passos_nao_feitos"] == [1]
+
+
+def test_prevista_levada_ao_espelho_direto_tambem_fica_com_os_passos_nao_feitos(ambiente):
+    conn, u, cid = ambiente
+    mid = _antes_do_espelho(conn, cid, 44, "prevista")
+    espelhos.gerar(conn, u, cid, 44, "2026-01", {"medicao": 1_000_01}, justificativa_sem_boletim=JUSTIFICATIVA)
+    d = medicoes.detalhe(conn, mid)
+    assert (d["estado"], d["passos_nao_feitos"], d["pode_anexar_fora"]) == ("espelho_gerado", [1, 2], True)
