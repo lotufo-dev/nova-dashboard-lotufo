@@ -206,6 +206,10 @@ _Avoid_: CT (salvo no número do documento)
 **Certidão**:
 Documento de regularidade de uma entidade, com validade.
 
+**Certidões do envio**:
+A escolha, em cada envio da nota, das certidões que vão ao órgão. Vêm marcadas as exigidas que existem; a exigida
+desmarcada entra no que falta, sem motivo. A vencida vai com alerta (`docs/adr/0002`, emenda de 07/12/2026).
+
 **Regularidade mensal**:
 Os comprovantes mensais de folha e encargos de uma entidade, por competência.
 
