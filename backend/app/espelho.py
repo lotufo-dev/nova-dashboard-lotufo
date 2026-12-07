@@ -458,32 +458,36 @@ def valor_por_natureza(regra: dict, entradas: dict[str, int]) -> dict[str, int]:
 
 def entradas_pela_medicao(regra: dict, entradas: dict[str, int], travados: dict[str, tuple[int, str]],
                           opcionais: frozenset[str] | set[str] = frozenset()) -> dict[str, int]:
-    """Issue #284 (decisao do dono de 03/11/2026): o espelho deixa de ser digitado onde a medicao ja' tem valor.
-    `travados` e' {tipo: (centavos, fonte)}, com o aprovado, senao o pedido (`fonte` = "boletim" para o aprovado do
-    boletim do orgao, "atestado" para o digitado sem boletim, ou "pedido"). Natureza com um campo so': o valor vem preenchido e nao muda (digitado diferente recusa). Com mais de
-    um campo: a divisao e' digitada e tem de somar o valor. Devolve as entradas com o preenchido.
+    """Issue #284 (decisao do dono de 03/11/2026): o espelho parte do valor que a medicao ja' tem. `travados` e'
+    {tipo: (centavos, fonte)}, com o aprovado, senao o pedido (`fonte` = "boletim" para o aprovado do boletim do orgao,
+    "atestado" para o digitado sem boletim, ou "pedido"). Natureza com um campo so': nada digitado, o valor vem
+    preenchido. Com mais de um campo, a divisao e' digitada.
+    Issue #955 (P16, decisao do dono de 05/12/2026): o valor digitado diferente do travado NAO e' recusado; o valor do
+    orgao e' a autoridade e a diferenca so' aparece (`diferencas`, na previa). Devolve as entradas com o preenchido.
     `opcionais` sao os tipos que podem ficar fora deste espelho (a medicao ainda sem boletim, que so' entra com
-    "seguir sem boletim"): nada digitado = fora; digitado, tem de ser o valor travado."""
+    "seguir sem boletim", e a que ja' tem espelho): nada digitado = fora."""
     saida = dict(entradas)
     for tipo, (valor, fonte) in travados.items():
         campos = [e for e in regra["entradas"] if TIPO_POR_NATUREZA[e["natureza"]] == tipo]
         if not campos:
             continue
-        natureza = ROTULO_NATUREZA[campos[0]["natureza"]].lower()
-        origem = {"boletim": "aprovado do boletim", "atestado": "aprovado"}.get(fonte, "pedido")
-        soma = sum(int(saida.get(e["chave"]) or 0) for e in campos)
-        if tipo in opcionais and soma == 0:
+        # digitado = algum campo com valor (a divisao +X e -X soma zero e continua digitada: revisao da #955)
+        if any(int(saida.get(e["chave"]) or 0) for e in campos) or tipo in opcionais:
             continue
         if len(campos) == 1:
-            if soma and soma != valor:
-                raise ValueError(f"{campos[0]['rotulo']}: o valor de {natureza} é o {origem} (R$ {_fmt(valor)}); "
-                                 f"foi digitado R$ {_fmt(soma)}")
             saida[campos[0]["chave"]] = valor
             continue
-        if soma != valor:
-            raise ValueError(f"A divisão dos valores de {natureza} soma R$ {_fmt(soma)} e não bate com o {origem} "
-                             f"(R$ {_fmt(valor)})")
+        natureza = ROTULO_NATUREZA[campos[0]["natureza"]].lower()
+        origem = {"boletim": "aprovado do boletim", "atestado": "aprovado"}.get(fonte, "pedido")
+        raise ValueError(f"Divida o valor de {natureza} entre os campos (o {origem} é R$ {_fmt(valor)})")
     return saida
+
+
+def diferencas(regra: dict, entradas: dict[str, int], travados: dict[str, tuple[int, str]]) -> dict[str, int]:
+    """Issue #955 (P16): {tipo: valor usado no espelho menos o travado} das medicoes em que a pessoa digitou outro
+    valor. A medicao que ficou fora deste espelho (nada digitado) nao entra."""
+    usados = valor_por_natureza(regra, entradas)
+    return {t: usados[t] - v for t, (v, _) in travados.items() if t in usados and usados[t] != v}
 
 
 def _fmt(centavos: int) -> str:

@@ -208,10 +208,10 @@ def test_orgao_aprova_valor_diferente_do_pedido_e_o_espelho_sai_pelo_aprovado(cl
     assert r.status_code == 201, r.text
     r = client_admin.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-09-03", "meio": "Outlook"})
     assert r.status_code == 201, r.text
-    # sem o boletim: o valor travado e' o pedido, e o aprovado digitado e' recusado mostrando os dois
+    # sem o boletim: o valor travado e' o pedido; o aprovado digitado nao e' recusado, a diferenca aparece (#955)
     corpo = {"numero": 27, "competencia": "2026-08", "entradas": {"medicao": "722.517,33"}}
     r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json=corpo)
-    assert r.status_code == 422 and "R$ 719.190,72" in r.json()["detail"] and "R$ 722.517,33" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["travados"][0]["diferenca_centavos"] == 3_326_61, r.text
     _boletim_do_orgao(client_admin, mid, valor="722.517,33")
     p = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json={**corpo, "entradas": {}})
     assert p.status_code == 200, p.text
@@ -225,15 +225,14 @@ def test_orgao_aprova_valor_diferente_do_pedido_e_o_espelho_sai_pelo_aprovado(cl
         "espelho_gerado", 719_190_72, 722_517_33)
 
 
-def test_espelho_da_planilha_com_outro_valor_ou_competencia_e_recusado(client_admin, ambiente_api):
-    """O espelho usa o valor travado (aprovado, senao pedido) e a competencia da planilha/carta."""
+def test_espelho_da_planilha_com_outro_valor_mostra_a_diferenca_e_outra_competencia_e_recusada(client_admin, ambiente_api):
+    """O espelho parte do valor travado (aprovado, senao pedido) e da competencia da planilha/carta. #955 (P16): o valor
+    digitado diferente so' mostra a diferenca; a competencia diferente continua recusada."""
     cid = ambiente_api
     mid = _planilha_enviada(client_admin, cid)
     outro = {"numero": 27, "competencia": "2026-08", "entradas": {"medicao": "719.190,73"}}
-    for rota in ("espelho/previa", "espelho"):
-        r = client_admin.post(f"/api/contratos/{cid}/{rota}", json=outro)
-        assert r.status_code == 422 and "é o pedido" in r.json()["detail"], r.text
-        assert "R$ 719.190,73" in r.json()["detail"] and "R$ 719.190,72" in r.json()["detail"]
+    r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json=outro)
+    assert r.status_code == 200 and r.json()["travados"][0]["diferenca_centavos"] == 1, r.text
     r = client_admin.post(f"/api/contratos/{cid}/espelho", json={**outro, "competencia": "2026-09",
                                                                   "entradas": {"medicao": "719.190,72"}})
     assert r.status_code == 422 and "competência 08/2026" in r.json()["detail"]
@@ -258,17 +257,17 @@ def test_espelho_da_prevista_promove_a_medicao(client_admin, ambiente_api):
 
 
 def test_espelho_gerado_de_novo_nao_reescreve_o_pedido_enviado(client_admin, ambiente_api):
-    """Rodada 2 (PR #382): gerar o espelho de novo com outro valor e' recusado (previa e geracao) e o pedido enviado
-    continua o mesmo; com o mesmo valor, a versao nova sai e a medicao nao muda."""
+    """Rodada 2 (PR #382): gerar o espelho de novo com outro valor nao muda o pedido enviado (#955: o outro valor nao
+    e' mais recusado; a diferenca aparece na previa); com o mesmo valor, a versao nova sai e a medicao nao muda."""
     cid = ambiente_api
     mid = _planilha_enviada(client_admin, cid)
     _boletim_do_orgao(client_admin, mid)
     corpo = {"numero": 27, "competencia": "2026-08", "entradas": {"medicao": "719.190,72"}}
     assert client_admin.post(f"/api/contratos/{cid}/espelho", json=corpo).status_code == 201
     divergente = {**corpo, "entradas": {"medicao": "1,00"}}
-    for rota in ("espelho/previa", "espelho"):
-        r = client_admin.post(f"/api/contratos/{cid}/{rota}", json=divergente)
-        assert r.status_code == 422 and "R$ 719.190,72" in r.json()["detail"], r.text
+    r = client_admin.post(f"/api/contratos/{cid}/espelho/previa", json=divergente)
+    assert r.status_code == 200 and r.json()["travados"][0]["diferenca_centavos"] == 100 - 719_190_72, r.text
+    assert client_admin.post(f"/api/contratos/{cid}/espelho", json=divergente).status_code == 201
     r = client_admin.post(f"/api/contratos/{cid}/espelho", json={**corpo, "competencia": "2026-09"})
     assert r.status_code == 422 and "competência 08/2026" in r.json()["detail"]
     d = client_admin.get(f"/api/medicoes/{mid}").json()

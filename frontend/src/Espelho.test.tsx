@@ -417,6 +417,22 @@ describe("Espelho", () => {
       expect(!!screen.queryByText("Todos os valores vieram do boletim")).toBe(!sem);
     }
   });
+
+  it("o valor digitado diferente do aprovado não trava: a prévia mostra a diferença (#955)", async () => {
+    api.mockResolvedValueOnce({ regra: REGRA, espelhos: [] });
+    api.mockResolvedValueOnce({ ...PREVIA,
+      medicoes: [{ tipo: "execucao", valor_centavos: 59999999, existente: "boletim_recebido", sem_boletim: false }],
+      travados: [{ tipo: "execucao", valor_centavos: 60000001, fonte: "boletim", opcional: false, sem_boletim: false,
+                   diferenca_centavos: -2 }] });
+    montar(<Espelho contratoId={1} podeEditar aoMudar={() => {}} medicao={MEDICAO} abrirForm inicial={{ numero: 10, competencia: "2026-05" }} />);
+    fireEvent.change(await screen.findByLabelText("Valor da medição"), { target: { value: "599.999,99" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conferir antes de gerar" }));
+    expect(await screen.findByRole("button", { name: "Gerar espelho" })).toBeTruthy();
+    const rotulo = screen.getByText(/Diferença para o aprovado do boletim/);
+    expect(rotulo.textContent).toContain("600.000,01");
+    expect(rotulo.parentElement?.textContent).toMatch(/\u2212R\$\s0,02/);
+    expect(screen.queryByText("Todos os valores vieram do boletim")).toBeNull();
+  });
 });
 
 // #514: o total do espelho conferido com o aprovado das medicoes dele
