@@ -1,9 +1,10 @@
 """Prova das regras REAIS de cadastro/espelho/*.yaml contra os gabaritos do cadastro privado (issue #958).
 
 O gabarito do espelho e' a NFS-e emitida (P21): `gabaritos-espelho.yaml`, no repositorio privado, traz as notas
-conferidas na producao (tributos) e os espelhos reais do motor antigo (rateio, o `valor` de cada saida). Os valores
-reais ficam la'; aqui so' a conta. O ISS bate ao centavo (regra do emissor da NFS-e, `emissores-nfse.yaml`); INSS e
-IRRF, digitados na emissao e sem prova de regra (P22), ate' 1 centavo da regra da obra.
+conferidas na producao (tributos e a BC impressa no DANFSe) e os espelhos reais do motor antigo (rateio, o `valor` de
+cada saida, e a regressao dos campos que a regra de hoje ainda reproduz). Os valores reais ficam la'; aqui so' a conta.
+O ISS e a BC batem ao centavo (regra do emissor da NFS-e, `emissores-nfse.yaml`); INSS e IRRF, digitados na emissao e
+sem prova de regra (P22), ate' 1 centavo da regra da obra.
 """
 import io
 import os
@@ -79,11 +80,14 @@ def _pela_regra(saida: dict, valor: int) -> dict:
 
 @pytest.mark.parametrize("nota", GABARITOS["notas"], ids=[f"{n['obra']}-{n['nota']}" for n in GABARITOS["notas"]])
 def test_regra_real_reproduz_a_nfse(cadastro, nota):
-    s = _pela_regra(_saida_da_nota(cadastro[nota["obra"]]["regra"], nota), brl(nota["valor"]))
+    saida = _saida_da_nota(cadastro[nota["obra"]]["regra"], nota)
+    s = _pela_regra(saida, brl(nota["valor"]))
     fora = nota.get("fora") or {}
     assert s["valor"] == brl(nota["valor"])
     if "iss" not in fora:
         assert s["iss"] == brl(nota["iss"]), "ISS: a regra do emissor da NFS-e"
+        iss = saida["retencoes"]["iss"]
+        assert espelho.base_do_emissor(brl(nota["valor"]), saida["retencoes"], iss) == brl(nota["bc"]), "BC impressa"
     for t in ("inss", "irrf"):
         if t in fora:
             continue
@@ -98,21 +102,35 @@ def test_regra_do_emissor_chega_as_saidas_provadas(cadastro):
     for n in GABARITOS["notas"]:
         s = _saida_da_nota(cadastro[n["obra"]]["regra"], n)
         assert s.get("nfse", {}).get("provada_por", 0) >= 1, (n["obra"], n["municipio"])
-        assert s["retencoes"]["iss"]["conta_exata"] is True
+        assert s["retencoes"]["iss"]["conta_emissor"]
+
+
+def test_provada_por_e_a_contagem_das_notas_do_gabarito():
+    """`provada_por` de cada empresa e municipio em emissores-nfse.yaml e' o numero de notas do gabarito que provam
+    o ISS com a regra de hoje (sem `fora` no ISS): a prova escrita no cadastro nao se descola das notas."""
+    emissores = yaml.safe_load((_cadastro_real() / "emissores-nfse.yaml").read_text(encoding="utf-8"))
+    declarado = {(q["empresa"], q["municipio"]): q["provada_por"] for q in emissores["quem_emite"] if q["provada_por"]}
+    contado: dict[tuple[str, str], int] = {}
+    for n in GABARITOS["notas"]:
+        if "iss" not in (n.get("fora") or {}):
+            contado[(n["empresa"], n["municipio"])] = contado.get((n["empresa"], n["municipio"]), 0) + 1
+    assert declarado == contado
 
 
 @pytest.mark.parametrize("caso", GABARITOS["espelhos"], ids=[c["caso"] for c in GABARITOS["espelhos"]])
-def test_regra_real_reproduz_o_rateio(cadastro, caso):
+def test_regra_real_reproduz_o_espelho_real(cadastro, caso):
+    """O valor de cada saida (rateio) e, como regressao, os campos da planilha que a regra de hoje ainda reproduz."""
     saidas = {s["chave"]: s for s in espelho.calcular(cadastro[caso["obra"]]["regra"],
                                                       {k: brl(v) for k, v in caso["entradas"].items()})}
-    assert {k: saidas[k]["valor"] for k in caso["valor"]} == {k: brl(v) for k, v in caso["valor"].items()}
+    for chave, campos in caso["saidas"].items():
+        assert {c: saidas[chave][c] for c in campos} == {c: brl(v) for c, v in campos.items()}, chave
 
 
 @pytest.mark.parametrize("caso", GABARITOS["espelhos"], ids=[c["caso"] for c in GABARITOS["espelhos"]])
 def test_modelos_reais_recebem_os_valores(cadastro, caso):
     obra = cadastro[caso["obra"]]
     saidas = {s["chave"]: s for s in espelho.calcular(obra["regra"], {k: brl(v) for k, v in caso["entradas"].items()})}
-    for chave in caso["valor"]:
+    for chave in caso["saidas"]:
         modelo = obra["modelos"][chave]["caminho"].read_bytes()
         controles = espelho.formatar_controles(saidas[chave], 10, "2026-05")
         docx = espelho_docx.preencher(modelo, controles)

@@ -18,10 +18,12 @@ Por isso a Rivoli em Varzea Grande (Oriundi 46a, 16.910,50) tem MO 6.764,19 e na
 NA CELULA (ROUND das MTPAR) declara `na_celula: true`: o ROUND do Excel vem antes da leitura.
 
 Issue #958 (P21, P22): o gabarito do espelho e' a NFS-e emitida, e o arredondamento do tributo que o EMISSOR da NFS-e
-calcula e' dele, nao da obra. Tributo com `conta_exata: true` nao imita planilha: sai do valor da nota em centavos,
-vezes a parte da base (100%, a mao de obra ou o material, sem arredondar a mao de obra no meio) e a aliquota, numa conta
-decimal exata, cortada ou arredondada uma vez. Quem liga a conta exata e' o cadastro (`emissores-nfse.yaml`), so' na
-empresa e no municipio em que as notas reais provaram a regra.
+calcula e' dele, nao da obra. Tributo com `conta_emissor` nao imita planilha: faz a conta que o DANFSe imprime. A
+deducao (a parte do valor fora da base: 60% de material, ou 40% de mao de obra quando o ISS incide sobre o material) e'
+o valor da nota vezes o percentual, arredondado no centavo; a base de calculo e' o valor menos a deducao; o tributo e'
+a base vezes a aliquota, arredondado no centavo. `conta_emissor` diz o arredondamento das duas contas: `abnt` (meio
+centavo exato vai ao par, NBR 5891), `round` ou `trunc`. Quem liga e' o cadastro (`emissores-nfse.yaml`), so' na empresa
+e no municipio em que as notas reais provaram a regra; a regra da obra nao pode declarar `conta_emissor`.
 """
 import calendar
 import copy
@@ -114,8 +116,9 @@ def _retencao(bruto, onde, erros, obrigatorio_base=True, parcial=False):
         r["vigente_desde"] = str(bruto["vigente_desde"])
     if "na_celula" in bruto:
         r["na_celula"] = bool(bruto["na_celula"])
-    if "conta_exata" in bruto:
-        r["conta_exata"] = bool(bruto["conta_exata"])
+    if "conta_emissor" in bruto:
+        # issue #958: so' o cadastro liga a conta do emissor, com a prova (`emissores-nfse.yaml`)
+        erros.append(f"{onde}.conta_emissor: vem do emissores-nfse.yaml, não da regra da obra")
     return r
 
 
@@ -326,11 +329,24 @@ def _parte_da_base(ret: dict, base: str) -> Decimal:
     return Decimal(100) - mo if m["modo"] == "diferenca" else Decimal(m["percentual"])
 
 
-def _conta_exata(valor_centavos: int, ret: dict, cfg: dict) -> int:
-    """Tributo como o emissor da NFS-e calcula (issue #958): valor x parte da base x aliquota, decimal exato,
-    um corte ou arredondamento so', em centavos."""
-    return dinheiro.percentual_de(valor_centavos, (_parte_da_base(ret, cfg["base"]), Decimal(cfg["percentual"])),
-                                  {"trunc": "trunc2", "round": "round2"}[cfg["arredondamento"]])
+ARREDONDAMENTOS_DO_EMISSOR = {"abnt": "abnt2", "round": "round2", "trunc": "trunc2"}
+
+
+def base_do_emissor(valor_centavos: int, ret: dict, cfg: dict) -> int:
+    """A BC que o DANFSe imprime (issue #958): valor - deducao, com deducao = valor x (100% - parte da base),
+    arredondada pelo `conta_emissor`. Em centavos."""
+    fora_da_base = Decimal(100) - _parte_da_base(ret, cfg["base"])
+    if not fora_da_base:
+        return valor_centavos
+    return valor_centavos - dinheiro.percentual_de(valor_centavos, (fora_da_base,),
+                                                   ARREDONDAMENTOS_DO_EMISSOR[cfg["conta_emissor"]])
+
+
+def _conta_emissor(valor_centavos: int, ret: dict, cfg: dict) -> int:
+    """Tributo como o emissor da NFS-e calcula e o DANFSe imprime (issue #958): a BC (`base_do_emissor`) vezes a
+    aliquota, arredondado pelo `conta_emissor`. Em centavos."""
+    return dinheiro.percentual_de(base_do_emissor(valor_centavos, ret, cfg), (Decimal(cfg["percentual"]),),
+                                  ARREDONDAMENTOS_DO_EMISSOR[cfg["conta_emissor"]])
 
 
 NOTA_NEGATIVA = "A nota não sai com valor negativo; inclua a execução do mesmo número"
@@ -392,8 +408,8 @@ def calcular(regra: dict, entradas: dict[str, int], competencia: str | None = No
             if not _vigente(cfg, competencia):
                 trib[t] = None
                 continue
-            if cfg.get("conta_exata"):
-                trib[t] = _conta_exata(_leitura(valor, "trunc"), ret, cfg)
+            if cfg.get("conta_emissor"):
+                trib[t] = _conta_emissor(_leitura(valor, "trunc"), ret, cfg)
                 continue
             bruto = bases[cfg["base"]] * _taxa(cfg["percentual"])
             # `na_celula`: a planilha ja' arredonda o tributo na celula (ROUND das MTPAR); sem ela a

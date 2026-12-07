@@ -7,34 +7,45 @@ conferidas na produção acertar 100%; e a regra não tem data, valendo também 
 
 Até aqui cada obra declarava, tributo a tributo, se a planilha cortava ou arredondava (`docs/adr/0002`, regra por obra
 em arquivo). O arredondamento veio das planilhas-motor antigas, que em geral cortam. O emissor nacional da NFS-e, que a
-empresa usa em Cuiabá desde 09/2026 e nos outros municípios desde 11/2026, arredonda o ISS que ele mesmo calcula, e a
-conferência da nota acusava 1 centavo em metade das notas.
+empresa usa em Cuiabá desde 09/2026 e nos outros municípios desde 11/2026, faz a conta dele, e a conferência da nota
+acusava 1 centavo de ISS em metade das notas.
 
 Decidimos assim.
 
-1. **O tributo calculado pelo emissor tem conta própria no motor.** `conta_exata: true` num tributo faz o espelho
-   calcular como o emissor: valor da nota em centavos × parte da base (100%, a mão de obra ou o material, sem
-   arredondar a mão de obra no meio) × alíquota, em decimal exato, com um corte ou arredondamento só
-   (`dinheiro.percentual_de`). Sem a marca, a conta continua imitando a planilha, ponto flutuante do Excel incluído.
+1. **O tributo calculado pelo emissor tem a conta do emissor no motor.** É a conta que o DANFSe imprime: a dedução
+   (a parte do valor fora da base, 60% de material ou 40% de mão de obra quando o ISS incide sobre o material) é o
+   valor da nota vezes o percentual, arredondado no centavo; a base de cálculo é o valor menos a dedução; o tributo é
+   a base vezes a alíquota, arredondado no centavo (`espelho.base_do_emissor`, `dinheiro.percentual_de`).
+   `conta_emissor` no tributo diz o arredondamento das duas contas: `abnt` (NBR 5891, o meio centavo exato vai ao
+   par), `round` ou `trunc`. Sem ele, a conta continua imitando a planilha, ponto flutuante do Excel incluído.
 2. **Quem liga a conta é o cadastro, por empresa e município.** `emissores-nfse.yaml`, na raiz do cadastro, diz como
    cada emissor arredonda cada tributo que calcula e por qual emissor cada empresa emite em cada município, com
-   `provada_por`: quantas notas conferidas provaram. Na carga do cadastro, a saída do espelho daquela empresa e daquele
-   município recebe o arredondamento do emissor e a marca `nfse` (emissor e prova), que entram no sha256 da regra. A
-   linha com `provada_por: 0` é "sem prova": fica registrada e não muda o espelho. A obra fica com o rateio, os
-   percentuais e a base.
+   `provada_por`: quantas notas conferidas, com a regra de hoje, provaram. Na carga do cadastro, a saída do espelho
+   daquela empresa e daquele município recebe `conta_emissor` e a marca `nfse` (emissor e prova), que entram no sha256
+   da regra. A obra fica com o rateio, os percentuais, a base e o arredondamento do que o emissor não calcula. A regra
+   da obra não pode declarar `conta_emissor` (é erro no cadastro), para a conta não entrar sem prova. A linha com
+   `provada_por: 0` é "sem prova": fica registrada e não muda o espelho. Linha provada que não acerta nenhuma saída
+   (município escrito diferente) é aviso do cadastro.
 3. **Só o ISS do emissor nacional foi provado.** Nas 27 NFS-e lidas e conferidas na produção até 06/12/2026, de 10
-   obras, em quatro municípios, o ISS bate ao centavo pela conta do item 1. O INSS e o IRRF não são calculados pelo
-   emissor, são digitados na emissão, e variam até dentro da mesma obra no mesmo dia. Por isso ficam sem prova e
-   continuam na regra da obra. Notas do emissor municipal e das consorciadas não foram lidas na produção, então
-   também ficam sem prova.
-4. **O gabarito real mora no cadastro privado.** `gabaritos-espelho.yaml` traz as notas (gabarito dos tributos: ISS ao
-   centavo, INSS e IRRF até 1 centavo da regra da obra) e os espelhos reais do motor antigo, só como gabarito do
-   rateio (o valor de cada saída). `backend/tests/test_espelho_cadastro_real.py` lê esse arquivo e roda só com
-   `DASH_CADASTRO_DIR` apontando para o cadastro real; o teste deixou de trazer valores reais no repositório público.
-5. **Regra sem data.** Uma nota emitida antes de uma mudança de base, como a do ISS de Várzea Grande em 06/11/2026, não
-   bate com a regra de hoje. O gabarito a registra com `fora: {iss: motivo}` em vez de dar data à regra.
+   obras, em quatro municípios, a dedução e a base impressas batem com o item 1; o ISS bate ao centavo em 26 (a 27ª
+   foi emitida com a base de Várzea Grande de antes de 06/11/2026, e a dedução e a base dela batem com aquela base).
+   O meio centavo ao par está provado por uma nota em que a base vezes 5% termina em meio centavo exato e o DANFSe
+   imprime o centavo par; meio centavo para cima daria um centavo a mais. A conta da planilha acertava 10 das 26. O
+   INSS e o IRRF não são calculados pelo emissor, são digitados na emissão, e variam até dentro da mesma obra no mesmo
+   dia: ficam sem prova, na regra da obra. Notas do emissor municipal e das consorciadas não foram lidas na produção,
+   então também ficam sem prova.
+4. **O gabarito real mora no cadastro privado.** `gabaritos-espelho.yaml` traz as notas (gabarito dos tributos e da
+   base impressa: ISS e BC ao centavo, INSS e IRRF até 1 centavo da regra da obra) e os espelhos reais do motor
+   antigo: o valor de cada saída como gabarito do rateio e, como regressão, os campos da planilha que a regra de hoje
+   ainda reproduz. `backend/tests/test_espelho_cadastro_real.py` lê esse arquivo, confere que `provada_por` é a
+   contagem das notas e roda só com `DASH_CADASTRO_DIR` apontando para o cadastro real; o teste deixou de trazer
+   valores reais no repositório público.
+5. **Regra sem data.** Uma nota emitida antes de uma mudança de base não bate com a regra de hoje. O gabarito a
+   registra com `fora: {iss: motivo}` em vez de dar data à regra.
 
 Consequência: o sha256 da regra muda em toda obra com saída da empresa nos municípios provados, e o `cadastro aplicar`
-grava as regras novas. Espelho de antes da coluna de valor (migração 065) cuja regra mudou já tinha a leitura do
-"travado" como reserva (`espelhos._valor_pelas_entradas`). Nova prova (outro município, outro emissor, outra
-empresa) entra acrescentando a linha e as notas no cadastro, sem código.
+grava as regras novas. Os espelhos já gravados não mudam. Espelho de antes da coluna de valor (migração 065) cuja
+regra mudou deixa de ser lido pelas entradas, como a cada mudança de regra: a lista de medições desatualizadas cai no
+valor que o espelho travou, e `espelhos.valor_no_espelho` (correção de espelho parcial, #883) passa a dizer que a regra
+mudou. Nova prova (outro município, outro emissor, outra empresa) entra acrescentando a linha e as notas no cadastro,
+sem código.

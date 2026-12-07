@@ -196,20 +196,21 @@ def _com_emissores(raiz, texto):
     return raiz
 
 
-EMISSORES = "emissores:\n  nacional: {iss: round}\nquem_emite:\n  - {empresa: lotufo, municipio: Cuiabá, emissor: nacional, provada_por: 3}\n"
+EMISSORES = "emissores:\n  nacional: {iss: abnt}\nquem_emite:\n  - {empresa: lotufo, municipio: Cuiabá, emissor: nacional, provada_por: 3}\n"
 
 
-def test_emissor_nfse_provado_troca_o_arredondamento_do_iss_da_saida(tmp_path):
+def test_emissor_nfse_provado_liga_a_conta_do_emissor_no_iss_da_saida(tmp_path):
     """Issue #958 (P22): a empresa e o municipio provados pelas notas reais calculam o ISS como o emissor; INSS,
-    IRRF, percentuais e base continuam da obra, e o sha256 da regra muda."""
+    IRRF, percentuais, base e o arredondamento da obra ficam, e o sha256 da regra muda."""
     sem = ca.preparar(_com_espelho(_escrever(tmp_path / "a")))["espelho"][0]
-    com = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path / "b")), EMISSORES))["espelho"][0]
-    ret = com["regra"]["saidas"][0]["retencoes"]
-    assert ret["iss"] == {"percentual": "5", "base": "mao_de_obra", "arredondamento": "round", "conta_exata": True,
-                          "deduz_liquido": True}
-    assert ret["inss"] == sem["regra"]["saidas"][0]["retencoes"]["inss"]
-    assert com["regra"]["saidas"][0]["nfse"] == {"emissor": "nacional", "provada_por": 3}
-    assert com["sha256"] != sem["sha256"]
+    com = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path / "b")), EMISSORES))
+    e = com["espelho"][0]
+    ret, ret_sem = e["regra"]["saidas"][0]["retencoes"], sem["regra"]["saidas"][0]["retencoes"]
+    assert ret["iss"] == {**ret_sem["iss"], "conta_emissor": "abnt"}
+    assert {k: v for k, v in ret.items() if k != "iss"} == {k: v for k, v in ret_sem.items() if k != "iss"}
+    assert e["regra"]["saidas"][0]["nfse"] == {"emissor": "nacional", "provada_por": 3}
+    assert e["sha256"] != sem["sha256"]
+    assert com["avisos"] == []
 
 
 def test_emissor_nfse_sem_prova_ou_de_outro_municipio_nao_muda_a_saida(tmp_path):
@@ -220,18 +221,28 @@ def test_emissor_nfse_sem_prova_ou_de_outro_municipio_nao_muda_a_saida(tmp_path)
         assert e["regra"] == sem["regra"] and e["sha256"] == sem["sha256"]
 
 
-def test_emissor_nfse_tira_o_arredondamento_na_celula(tmp_path):
+def test_emissor_nfse_provado_que_nao_acerta_saida_e_aviso(tmp_path):
+    # "Cuiaba" sem acento nao casa com a saida "Cuiabá": a linha provada nao vale em lugar nenhum, e o cadastro avisa
+    cad = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path)), EMISSORES.replace("Cuiabá", "Cuiaba")))
+    assert any("Cuiaba" in a and "nenhuma saída" in a for a in cad["avisos"])
+    assert "nfse" not in cad["espelho"][0]["regra"]["saidas"][0]
+
+
+def test_regra_da_obra_com_conta_do_emissor_e_erro(tmp_path):
     regra = REGRA_MT402.replace("iss: {percentual: '5', base: mao_de_obra, arredondamento: trunc}",
-                                "iss: {percentual: '5', base: mao_de_obra, arredondamento: trunc, na_celula: true}")
-    e = ca.preparar(_com_emissores(_com_espelho(_escrever(tmp_path), regra=regra), EMISSORES))["espelho"][0]
-    assert "na_celula" not in e["regra"]["saidas"][0]["retencoes"]["iss"]
+                                "iss: {percentual: '5', base: mao_de_obra, arredondamento: trunc, conta_emissor: abnt}")
+    erros = "\n".join(_erros(_com_espelho(_escrever(tmp_path), regra=regra)))
+    assert "conta_emissor" in erros and "emissores-nfse.yaml" in erros
 
 
 @pytest.mark.parametrize("texto,trecho", [
     (EMISSORES.replace("empresa: lotufo", "empresa: acme"), "empresa não cadastrada"),
+    (EMISSORES.replace("empresa: lotufo", "empresa: [lotufo]"), "empresa não cadastrada"),
     (EMISSORES.replace("emissor: nacional", "emissor: estadual"), "emissor 'estadual'"),
-    (EMISSORES.replace("{iss: round}", "{cofins: round}"), "tributo desconhecido"),
-    (EMISSORES.replace("{iss: round}", "{iss: meio}"), "use trunc ou round"),
+    (EMISSORES.replace("{iss: abnt}", "{cofins: abnt}"), "tributo desconhecido"),
+    (EMISSORES.replace("{iss: abnt}", "{iss: meio}"), "use abnt, round, trunc"),
+    (EMISSORES.replace("nacional: {iss: abnt}", "- nacional"), "emissores: esperado um mapa"),
+    (EMISSORES.replace("quem_emite:\n  - ", "quem_emite: "), "quem_emite: esperada uma lista"),
     (EMISSORES.replace("provada_por: 3", "provada_por: -1"), "provada_por"),
     (EMISSORES.replace("provada_por: 3", "provada_por: sim"), "provada_por"),
     (EMISSORES.replace("municipio: Cuiabá, ", ""), "municipio: obrigatório"),

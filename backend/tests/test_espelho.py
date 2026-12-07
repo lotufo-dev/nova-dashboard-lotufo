@@ -404,49 +404,65 @@ def test_medicao_e_projeto_negativos_sao_recusados():
         espelho.calcular(regra_simples(), {"medicao": -1, "reajuste": 0})
 
 
-# --- Issue #958: conta exata do emissor da NFS-e (valores inventados) ---------------------------------------------
+# --- Issue #958: a conta do emissor da NFS-e (valores inventados) -------------------------------------------------
 
-def _regra_conta_exata(iss_base="mao_de_obra", parcelas=None, saidas=("medicao",)):
-    return espelho.normalizar({
+def _regra_do_emissor(iss_base="mao_de_obra", modo="abnt", parcelas=None, saidas=("medicao",)):
+    """A regra da obra e o `conta_emissor` que o cadastro poe (a regra da obra nao pode declara-lo)."""
+    r = espelho.normalizar({
         "contrato": "Obra Própria", "situacao": "ativa",
         "entradas": [{"chave": "medicao", "rotulo": "Valor da medição", "natureza": "medicao"}],
         "parcelas": parcelas or [],
-        "retencoes": {**BASE, "iss": {"percentual": "5", "base": iss_base, "arredondamento": "round",
-                                      "conta_exata": True}},
+        "retencoes": {**BASE, "iss": {"percentual": "5", "base": iss_base, "arredondamento": "trunc"}},
         "saidas": [{"chave": v, "natureza": "medicao", "valor": v, "emissor": "lotufo", "municipio": "Rondonópolis",
                     "modelo": f"{v}.docx"} for v in saidas]})
+    for s in r["saidas"]:
+        s["retencoes"]["iss"]["conta_emissor"] = modo
+    return r
 
 
-def test_conta_exata_arredonda_o_meio_centavo_que_a_planilha_cortava():
-    # 1.000,25 x 40% = 400,10; x 5% = 20,005: o emissor arredonda (20,01), a planilha cortava (20,00)
-    s = espelho.calcular(_regra_conta_exata(), {"medicao": brl("1.000,25")})[0]
-    assert s["iss"] == 2001
-    assert (s["mo"], s["inss"], s["irrf"]) == (40010, 4401, 1200)       # o resto segue a regra da obra (corte)
-    assert espelho.calcular(regra_simples(), {"medicao": brl("1.000,25"), "reajuste": 0})[0]["iss"] == 2000
+def _iss(valor, **kw):
+    return espelho.calcular(_regra_do_emissor(**kw), {"medicao": valor})[0]["iss"]
 
 
-def test_conta_exata_nao_arredonda_a_mao_de_obra_no_meio():
-    # 500,24 x 40% = 200,096 e x 5% = 10,0048 -> 10,00. Arredondar a mao de obra antes (200,10) daria 10,005 -> 10,01
-    assert espelho.calcular(_regra_conta_exata(), {"medicao": brl("500,24")})[0]["iss"] == 1000
+def test_conta_do_emissor_deducao_base_e_iss_meio_centavo_ao_par():
+    # 1.000,25: deducao 60% = 600,15; base 400,10; ISS 20,005 -> 20,00 (meio ao par), 20,01 (meio para cima)
+    assert _iss(brl("1.000,25")) == 2000
+    assert _iss(brl("1.000,25"), modo="round") == 2001
+    assert _iss(brl("1.000,25"), modo="trunc") == 2000
+    # 1.000,75: deducao 600,45; base 400,30; ISS 20,015 -> 20,02 (o par de cima)
+    assert _iss(brl("1.000,75")) == 2002
 
 
-def test_conta_exata_sobre_o_material_e_sobre_o_total():
-    # material = 60% exato do valor (modo diferenca): 1.000,25 x 60% x 5% = 30,0075 -> 30,01
-    assert espelho.calcular(_regra_conta_exata("material"), {"medicao": brl("1.000,25")})[0]["iss"] == 3001
-    # total: 999,99 x 5% = 49,9995 -> 50,00
-    assert espelho.calcular(_regra_conta_exata("total"), {"medicao": brl("999,99")})[0]["iss"] == 5000
+def test_conta_do_emissor_arredonda_a_deducao_antes_da_base():
+    # 1.000,26: deducao 600,156 -> 600,16; base 400,10; ISS 20,005 -> 20,00. A conta direta (1.000,26 x 2% = 20,0052)
+    # daria 20,01: o DANFSe imprime a base arredondada e o ISS sai dela
+    assert _iss(brl("1.000,26")) == 2000
 
 
-def test_conta_exata_parte_do_valor_mostrado_apos_o_rateio_com_residuo():
+def test_conta_do_emissor_sobre_o_material_e_sobre_o_total():
+    # ISS sobre o material: a deducao e' a mao de obra (40%): 1.000,50 -> 400,20; base 600,30; ISS 30,015 -> 30,02
+    assert _iss(brl("1.000,50"), iss_base="material") == 3002
+    # total, sem deducao: 999,99 x 5% = 49,9995 -> 50,00
+    assert _iss(brl("999,99"), iss_base="total") == 5000
+
+
+def test_conta_do_emissor_parte_do_valor_mostrado_apos_o_rateio_com_residuo():
     # 2.000,51 dividido ao meio: 1.000,26 (ROUND) e o resto 1.000,25; o ISS sai do valor que cada nota mostra
     parcelas = [{"chave": "parte-a", "de": "medicao", "fator": "0,5", "arredondamento": "round"},
                 {"chave": "parte-b", "de": "medicao", "resto_de": ["parte-a"]}]
-    s = {x["chave"]: x for x in espelho.calcular(_regra_conta_exata("total", parcelas, ("parte-a", "parte-b")),
-                                                 {"medicao": brl("2.000,51")})}
+    r = _regra_do_emissor("total", parcelas=parcelas, saidas=("parte-a", "parte-b"))
+    s = {x["chave"]: x for x in espelho.calcular(r, {"medicao": brl("2.000,51")})}
     assert (s["parte-a"]["valor"], s["parte-b"]["valor"]) == (100026, 100025)
     assert (s["parte-a"]["iss"], s["parte-b"]["iss"]) == (5001, 5001)   # 50,013 -> 50,01; 50,0125 -> 50,01
 
 
-def test_conta_exata_entra_no_liquido():
-    s = espelho.calcular(_regra_conta_exata(), {"medicao": brl("1.000,25")})[0]
+def test_conta_do_emissor_so_no_iss_e_entra_no_liquido():
+    s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,25")})[0]
+    assert (s["mo"], s["inss"], s["irrf"]) == (40010, 4401, 1200)       # o resto segue a regra da obra (corte)
     assert s["liquido"] == s["valor"] - s["inss"] - s["iss"] - s["irrf"]
+
+
+def test_regra_da_obra_nao_declara_conta_do_emissor():
+    with pytest.raises(espelho.RegraInvalida, match="conta_emissor"):
+        espelho.normalizar({**MT388, "retencoes": {**MT388["retencoes"],
+                                                   "iss": {**BASE["iss"], "conta_emissor": "abnt"}}})

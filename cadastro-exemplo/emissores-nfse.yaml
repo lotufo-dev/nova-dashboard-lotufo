@@ -1,10 +1,11 @@
 # Como o emissor da NFS-e calcula o tributo, e por qual emissor cada empresa emite em cada município (docs/adr/0032).
 # Exemplo: a linha está "sem prova" (provada_por: 0), então não muda o espelho da Obra Própria. Com provada_por >= 1
 # (quantas notas reais conferidas acertaram a conta), o ISS das saídas da empresa naquele município passa a ser
-# calculado como o emissor faz: valor × parte da base × alíquota, conta exata, arredondada uma vez.
+# calculado como o emissor faz: dedução arredondada, base = valor - dedução, ISS = base × alíquota arredondado.
+# Arredondamento: abnt (meio centavo exato vai ao par), round ou trunc.
 emissores:
   nacional:
-    iss: round
+    iss: abnt
 
 quem_emite:
   - {empresa: lotufo, municipio: Rondonópolis, emissor: nacional, provada_por: 0}
