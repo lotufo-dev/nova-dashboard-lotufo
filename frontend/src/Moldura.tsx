@@ -9,6 +9,7 @@ import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso, paraDoItem } from "./menuMoldura";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { confirmarSaida, liberarSaida } from "./rascunho";
+import JanelaDoDia from "./JanelaDoDia";
 import Sino from "./Sino";
 import type { Ir, Rota } from "./rota";
 import "./ta-tokens.css";
@@ -384,6 +385,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
                 </button>
               )}
               {usuario.perfil !== "diretoria" && <Sino ir={ir} />}
+              {usuario.perfil !== "diretoria" && <JanelaDoDia ir={ir} />}
               <Avatar usuario={usuario} ir={ir} />
             </div>
           </div>

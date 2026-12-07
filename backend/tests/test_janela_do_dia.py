@@ -1,0 +1,92 @@
+"""A janela do primeiro acesso do dia (issue #957, P18)."""
+import datetime
+
+from app import auditoria, db, janela_do_dia, tempo
+from tests.test_api_planilha_envio import _enviada, _entrar, _linha, _planilha, _resposta_simulada, api  # noqa: F401
+from tests.test_respostas_servidor import _envio_da_medicao, _rodada
+
+UTC = datetime.timezone.utc
+
+
+def _acesso_anterior(dias: float, usuario_id: int = 1) -> None:
+    antes = tempo.agora_utc() - datetime.timedelta(days=dias)
+    c = db.get_conn()
+    c.execute("INSERT OR REPLACE INTO janela_do_dia (usuario_id, ultimo_acesso_em) VALUES (?,?)",
+              (usuario_id, antes.strftime("%Y-%m-%d %H:%M:%S")))
+    c.commit(); c.close()
+
+
+def _estado(mid: int, estado: str) -> None:
+    c = db.get_conn()
+    with db.mutacao(c):
+        auditoria.registrar(c, 1, "medicao.estado", "medicao", mid, {"estado": "x"}, {"estado": estado})
+    c.close()
+
+
+def test_primeira_vez_so_grava_o_acesso(api):
+    cl, _, _ = api
+    r = cl.post("/api/inicio/janela-do-dia")
+    assert r.status_code == 200 and r.json() == {"mostrar": False, "desde": None, "itens": []}
+    assert _linha("SELECT COUNT(*) AS n FROM janela_do_dia")["n"] == 1
+
+
+def test_primeiro_acesso_do_dia_mostra_o_que_entrou_desde_o_anterior(api, tmp_path):
+    cl, cid, _ = api
+    _acesso_anterior(2)
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa)
+    assert _rodada() == 1
+    aprovada, emitida = _planilha(cl, cid, numero=2), _planilha(cl, cid, numero=3)
+    _estado(aprovada, "boletim_recebido")
+    _estado(emitida, "nota_emitida")
+    _estado(emitida, "espelho_gerado")          # passagem que nao entra na janela
+    c = db.get_conn()
+    c.execute("INSERT INTO siga_processos (codigo, medicao_id) VALUES ('AbCdEf1234', ?)", (mid,))
+    c.commit(); c.close()
+    r = cl.post("/api/inicio/janela-do-dia").json()
+    assert r["mostrar"] is True and r["desde"]
+    assert sorted((x["tipo"], x["medicao_id"]) for x in r["itens"]) == sorted(
+        [("resposta", mid), ("protocolo", mid), ("aprovada", aprovada), ("nota_emitida", emitida)])
+    x = next(x for x in r["itens"] if x["tipo"] == "resposta")
+    assert (x["titulo"], x["contrato_id"], x["medicao"], x["obra"]) == ("Órgão respondeu", cid, "1ª Medição", "Obra SINFRA")
+    # o mesmo dia: nada mais aparece (o acesso de agora ja' contou)
+    assert cl.post("/api/inicio/janela-do-dia").json()["mostrar"] is False
+
+
+def test_acesso_anterior_no_mesmo_dia_nao_mostra(api, tmp_path):
+    cl, cid, _ = api
+    c = db.get_conn()
+    agora = datetime.datetime(2026, 12, 7, 18, 0, tzinfo=UTC)     # 14h em Cuiaba
+    c.execute("INSERT INTO janela_do_dia (usuario_id, ultimo_acesso_em) VALUES (1, '2026-12-07 12:00:00')")
+    c.commit()
+    assert janela_do_dia.abrir(c, 1, agora)["mostrar"] is False
+    # o anterior foi ontem a' noite em Cuiaba (03h UTC de hoje): e' o primeiro acesso do dia, mas sem novidade
+    c.execute("UPDATE janela_do_dia SET ultimo_acesso_em='2026-12-07 03:00:00'")
+    c.commit()
+    r = janela_do_dia.abrir(c, 1, agora)
+    assert (r["mostrar"], r["desde"]) == (False, "2026-12-06T23:00:00-04:00")
+    c.close()
+
+
+def test_resposta_do_espelho_e_do_faturamento_e_medicao_fechada_nao_entra(api, tmp_path):
+    cl, cid, _ = api
+    _acesso_anterior(1.5)
+    m1, m2 = _planilha(cl, cid, numero=1), _planilha(cl, cid, numero=2)
+    _envio_da_medicao("espelho", "conversa-espelho-9", m1)
+    _resposta_simulada(tmp_path, "conversa-espelho-9", de="faturamento@lotufo.com")
+    assert _rodada() == 1
+    _estado(m2, "boletim_recebido")
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado='cancelada' WHERE id=?", (m2,)); c.commit(); c.close()
+    r = cl.post("/api/inicio/janela-do-dia").json()
+    assert [(x["tipo"], x["titulo"], x["medicao_id"]) for x in r["itens"]] == [("resposta", "Faturamento respondeu", m1)]
+
+
+def test_diretoria_nao_tem_janela(api):
+    from app import auth
+    cl, _, _ = api
+    c = db.get_conn()
+    auth.criar_usuario(c, "Diretoria", "diretoria@lotufo.com", "senha-forte-123", "diretoria")
+    c.close()
+    _entrar(cl, "diretoria@lotufo.com")
+    assert cl.post("/api/inicio/janela-do-dia").status_code == 403

@@ -123,7 +123,8 @@ describe("identidade TA", () => {
     expect(blocosTa.filter(b => b.corpo.includes("--ta-logo")).map(b => b.seletor)).toEqual([]);
     const blocosKit = [...ler("kit.css").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)]
       .map(m => ({ seletor: m[1].trim(), corpo: m[2] }));
-    expect(blocosKit.filter(b => /var\(--ta-logo\)/.test(b.corpo)).map(b => b.seletor)).toEqual([".k-marca__bloco"]);
+    // a única exceção é o pulso do sino enquanto há notificação não vista (#957, docs/adr/0019)
+    expect(blocosKit.filter(b => /var\(--ta-logo\)/.test(b.corpo)).map(b => b.seletor)).toEqual([".k-sino__pulso", ".k-marca__bloco"]);
     for (const b of blocosTa.filter(b => /\.ta-selo/.test(b.seletor))) expect(b.corpo, b.seletor).not.toContain("--ta-marca");
     // a fundação antiga não vaza para as folhas da TA; só a ilha da identidade antiga (`.ta-legado`, #925) volta a ela
     expect(blocosTa.filter(b => b.corpo.includes("--cor-")).map(b => b.seletor)).toEqual([".ta .ta-legado"]);

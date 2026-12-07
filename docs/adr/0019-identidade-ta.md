@@ -38,5 +38,8 @@ Decidimos três coisas.
 - **Depois da Início** (30/11/2026, issue #923): a lista de Medições entrou na casca nova; o quadro do mês
   (`/medicoes/quadro`) segue na antiga. A escala ganhou o tamanho de 20 px (a linha do título da página) e o selo, o
   tom de informação em azul-claro. O estado corrente fica em `docs/identidade-ta.md`.
+- **A exceção do sino** (decisão do dono de 05/12/2026, issue #957): o pulso laranja do sino (`.k-sino__pulso`),
+  enquanto houver notificação que a pessoa ainda não viu no painel, é o único outro lugar do laranja do logo. É um sinal
+  de chegada, não uma situação: some quando a pessoa abre o painel e volta só com item novo.
 - **Este ADR fica como a ponte.** Quando a última tela passar para a TA, a fundação antiga, `tokens.css` e as regras
   de `docs/identidade-visual.md` saem, e a TA vira a identidade única.

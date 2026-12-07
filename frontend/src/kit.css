@@ -795,6 +795,12 @@
 .k-sino__numero[hidden] { display: none; }
 .k-sino__numero--ruim { background: var(--ta-vermelho-600); }
 .k-sino__numero--info { background: var(--ta-ceu-500); }
+/* #957 (P17, decisao do dono de 05/12/2026): o pulso do sino do TailAdmin original, enquanto houver item que a pessoa ainda
+   nao viu no painel; a unica excecao ao laranja so' no logo (docs/adr/0019). Fica atras da bolinha, no mesmo canto; com
+   menos movimento (base.css) ele para e fica so' o anel. */
+.k-sino__pulso { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: var(--ta-raio-pilula);
+  background: var(--ta-logo); pointer-events: none; animation: k-sino-pulso 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; }
+@keyframes k-sino-pulso { 75%, 100% { transform: scale(2); opacity: 0; } }
 .k-sino__fechar { flex: none; }
 .k-sino__lista { flex: 1 1 auto; min-height: 0; margin: 0; padding: var(--k-espaco-1) 0 0; overflow-y: auto; list-style: none; }
 .k-sino__linha { position: relative; border-bottom: 1px solid var(--ta-cinza-100); }

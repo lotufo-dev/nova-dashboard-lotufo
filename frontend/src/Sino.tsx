@@ -10,7 +10,8 @@ import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota
 // na ordem da gravidade (GET /api/sino): rotinas paradas (so' administracao), envio da nota retido, e-mails nao enviados e
 // conta Microsoft, respostas do orgao; no mesmo nivel, o mais novo primeiro; sem os titulos "Falhas" e "Respostas".
 // A bolinha do botao mostra o numero de itens ("9+" acima de 9): vermelha se houver falha, azul se so' houver respostas;
-// sem item, ou sem leitura, nao ha' bolinha (nao se afirma o que nao se sabe). A diretoria nao tem sino (a moldura nao o
+// sem item, ou sem leitura, nao ha' bolinha (nao se afirma o que nao se sabe). Enquanto houver item que a pessoa ainda
+// nao viu no painel, o pulso laranja em volta da bolinha (#957, P17). A diretoria nao tem sino (a moldura nao o
 // desenha). A resposta do orgao tem o X de dispensar, que a marca como vista, como abri-la.
 
 type Destino =
@@ -27,6 +28,16 @@ export type ItemSino = {
 
 /** Le de novo a cada 5 minutos (a leitura das respostas do orgao tambem roda a cada 5; o sino rele depois de cada uma). */
 const INTERVALO_MS = 5 * 60_000;
+
+/** #957 (P17): os itens que a pessoa ja' viu ao abrir o painel, guardados no navegador. Enquanto houver item fora desta
+ *  lista, o sino pulsa (o pulso laranja do TailAdmin, unica excecao ao laranja so' no logo; docs/adr/0019). */
+const CHAVE_VISTOS = "sino-itens-vistos";
+function lerVistos(): Set<string> {
+  try { return new Set(JSON.parse(localStorage.getItem(CHAVE_VISTOS) ?? "[]") as string[]); } catch { return new Set(); }
+}
+function gravarVistos(ids: string[]) {
+  try { localStorage.setItem(CHAVE_VISTOS, JSON.stringify(ids)); } catch { /* sem armazenamento: o pulso volta na proxima leitura */ }
+}
 
 /** Abre o sino de fora dele (Minha conta, "Ver envios com falha"): a lista abre e e' lida de novo. */
 export const EVENTO_ABRIR_SINO = "sino-abrir";
@@ -66,6 +77,7 @@ export default function Sino({ ir }: { ir: Ir }) {
   const [falhou, setFalhou] = useState(false);
   const [aberto, setAberto] = useState(false);
   const [abaixo, setAbaixo] = useState(0);
+  const [vistos, setVistos] = useState<Set<string>>(lerVistos);
   const caixa = useRef<HTMLDivElement>(null);
   const botao = useRef<HTMLButtonElement>(null);
   const lista = useRef<HTMLUListElement>(null);
@@ -162,6 +174,15 @@ export default function Sino({ ir }: { ir: Ir }) {
 
   const lista_ = falhou ? [] : itens ?? [];
   const n = lista_.length;
+  const pulsa = lista_.some(i => !vistos.has(i.id));
+  // aberto o painel, o que ele mostra fica visto (o pulso para ate' chegar item novo)
+  useEffect(() => {
+    if (!aberto || itens === null || falhou) return;
+    const ids = itens.map(i => i.id);
+    if (ids.every(id => vistos.has(id)) && ids.length === vistos.size) return;
+    gravarVistos(ids);
+    setVistos(new Set(ids));
+  }, [aberto, itens, falhou, vistos]);
   const temFalha = lista_.some(i => i.tipo === "falha");
   const rotulo = falhou ? "Notificações, não foi possível ler" : n ? `Notificações, ${n} ${n === 1 ? "item" : "itens"}` : "Sem notificações";
 
@@ -170,6 +191,7 @@ export default function Sino({ ir }: { ir: Ir }) {
       <button ref={botao} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao k-topo__botao--sino"
         aria-haspopup="dialog" aria-expanded={aberto} aria-controls="painel-sino" aria-label={rotulo} onClick={() => setAberto(a => !a)}>
         <IconeKit nome="sino" />
+        {pulsa && <span className="k-sino__pulso" aria-hidden="true" data-testid="sino-pulso" />}
         <span className={`k-sino__numero ${temFalha ? "k-sino__numero--ruim" : "k-sino__numero--info"}`} aria-hidden="true" hidden={n === 0}>
           {n > 9 ? "9+" : n}
         </span>
