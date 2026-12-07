@@ -468,9 +468,13 @@ export const TELAS = [
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Registrar envio externo")' }] },
   { rota: "medicao", id: "medicao-espelho-enviado-fora", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: '#passo-3 .k-selo:has-text("fora do sistema em 21/05/2025")', simular: comEspelhoEnviadoPorFora, passos: passo("Espelhos") },
-  // o e-mail ao orgao aberto no passo "Envio da nota"; com a nota divergente, a caixa de justificativa acima dele
-  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JUSTIFICATIVA_ENVIO,
-    simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("com justificativa")' }] },
+  // o e-mail ao orgao aberto no passo "Envio da nota", com a escolha das certidoes (issue #956), e a confirmacao do
+  // envio com o que falta e o que vai vencido; com a nota divergente, a caixa de justificativa acima do e-mail
+  { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
+    espera: '#passo-5 [role=group]:has-text("Certidões do envio") input[type=checkbox]',
+    simular: comEnvioAberto(false), passos: abrirEnvio },
+  { rota: "medicao", id: "medicao-envio-confirmar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: `${JANELA_KIT} [aria-label="Vai vencida"]`,
+    simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
   { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: "#passo-4 table",
     simular: comEnvioAberto(true), passos: passo("Notas") },
   { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JUSTIFICATIVA_ENVIO,

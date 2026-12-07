@@ -22,18 +22,15 @@ export function conferirJustificativa(id: string, texto: string): boolean {
 export const PEDEM_JUSTIFICATIVA = ["sem_apostilamento", "nota_divergente"];
 export const pedeJustificativa = (itens: { codigo: string }[]) => itens.some(x => PEDEM_JUSTIFICATIVA.includes(x.codigo));
 
-export default function JustificativaEnvio({ id, valor, aoMudar, erro, notaDivergente = false, semApostilamento = true }: {
+export default function JustificativaEnvio({ id, valor, aoMudar, erro, notaDivergente = false }: {
   id: string; valor: string; aoMudar: (v: string) => void; erro?: string;
   /** issue #562: a nota diverge do espelho; o campo pede o motivo do envio */
   notaDivergente?: boolean;
-  /** issue #925: sem o reajuste sem apostilamento, o campo e' a justificativa do envio sem o que falta */
-  semApostilamento?: boolean;
 }) {
   return (
     <CaixaJustificativa>
       <label className="campo__rotulo" htmlFor={id}>
-        {notaDivergente ? "Motivo do envio com a nota divergente (obrigatório)"
-          : semApostilamento ? "Justificativa (obrigatória para enviar sem apostilamento)" : "Justificativa do envio sem o que falta (obrigatória)"}
+        {notaDivergente ? "Motivo do envio com a nota divergente (obrigatório)" : "Justificativa (obrigatória para enviar sem apostilamento)"}
       </label>
       <textarea id={id} name="justificativa" autoComplete="off" rows={2} maxLength={2000} value={valor}
         aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${id}-erro` : undefined}

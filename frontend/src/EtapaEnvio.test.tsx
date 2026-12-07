@@ -1,6 +1,6 @@
 import { cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EtapaEnvio, travadoPorCertidao, useEnvios } from "./EtapaEnvio";
+import { EtapaEnvio, useEnvios } from "./EtapaEnvio";
 import type { Envio } from "./NotasAEnviar";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
@@ -33,16 +33,6 @@ describe("useEnvios", () => {
     const { result } = renderHook(() => useEnvios([631]));
     await waitFor(() => expect(result.current.erro).not.toBe(""));
     expect(result.current.envios).toEqual([]);
-  });
-});
-
-describe("travadoPorCertidao", () => {
-  it("só o bloqueio com certidão vencida conta; certidão que falta ou bloqueio de outra causa, não", () => {
-    const vencida = { chave: "certidoes:alfa", rotulo: "Certidões", estado: "vencida" as const };
-    const falta = { chave: "certidoes:alfa", rotulo: "Certidões", estado: "falta" as const };
-    expect(travadoPorCertidao([envio({ situacao: "bloqueado", itens: [vencida] })])).toBe(true);
-    expect(travadoPorCertidao([envio({ situacao: "bloqueado", itens: [falta] })])).toBe(false);
-    expect(travadoPorCertidao([envio({ situacao: "pendente", itens: [vencida] })])).toBe(false);
   });
 });
 

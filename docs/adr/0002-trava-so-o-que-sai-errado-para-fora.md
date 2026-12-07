@@ -9,8 +9,8 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
 
 - Trava nova precisa passar pelo teste: o erro sai para fora e não se desfaz? Divergência entre nota e espelho,
   documento faltando e reajuste sem apostilamento não passam: seguem com confirmação ou justificativa.
-- No envio da nota ao órgão (decisão do dono de 01/12/2026, issue #925), o documento faltando segue só com
-  justificativa escrita: o botão de envio diz o que falta e a saída é "Enviar sem ela, com justificativa". Não é
+- (Substituído pela emenda de 07/12/2026, abaixo.) No envio da nota ao órgão (decisão do dono de 01/12/2026, issue
+  #925), o documento faltando segue só com justificativa escrita: o botão de envio diz o que falta e a saída é "Enviar sem ela, com justificativa". Não é
   trava, porque a saída existe; a confirmação da lista sozinha, que valia desde a #213, deixou de bastar ali.
 - A validade que a trava do pacote confere pode vir da correção da pessoa na janela do anexo (decisão do dono de
   03/12/2026, tela Documentos): "Corrigir" manda o digitado com `corrigido=1`, que passa pelas mesmas conferências da
@@ -38,8 +38,46 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa
   nenhuma segue com a escolha da pessoa. A escolha que troca a empresa lida fica na auditoria
   (`regularidade.correcao_manual`, com o lido e o gravado).
-- O registro do envio feito por fora com certidão vencida (04/12/2026, página da medição) segue com justificativa
-  escrita, de pelo menos 10 caracteres, que vai na auditoria (`notas.envio_externo` e `protocolo.envio_confirmado`) e
+- (Substituído pela emenda de 07/12/2026, abaixo.) O registro do envio feito por fora com certidão vencida
+  (04/12/2026, página da medição) segue com justificativa escrita, de pelo menos 10 caracteres, que vai na auditoria (`notas.envio_externo` e `protocolo.envio_confirmado`) e
   na ressalva do protocolo: o envio já aconteceu fora do sistema, então travar o registro não evita o erro, só apaga
   o rastro dele. A confirmação da lista sozinha deixou de bastar para a vencida. A trava continua no envio PELO
   sistema: lá o pacote com certidão vencida não sai.
+
+## Emenda de 07/12/2026: a certidão vencida deixa de travar, e nenhum envio pede motivo
+
+Decisão do dono na abertura da medição (P19, issue mãe #950, issue #956). A certidão vencida deixou de ser trava no
+envio da nota pelo sistema: o pacote e o ZIP levam a certidão escolhida mesmo vencida, e o envio sai com ela. A regra
+geral passa a ser que **nenhum envio pede motivo**: ao clicar em enviar, a janela de confirmação lista o que vai, o que
+falta, o que vai vencido (em alerta) e a carta sem assinatura detectada; "Confirmar" envia, e o histórico grava
+sozinho o que faltou e o que foi vencido.
+
+Por quê: quem opera é quem sabe se o órgão aceita a certidão vencida naquela semana (renovação a caminho, órgão que
+confere na liquidação e não no protocolo). A trava empurrava o envio para fora do sistema, onde o registro por fora
+já passava com justificativa, e a justificativa escrita virava texto de cerimônia, sem informação que a lista
+confirmada não tivesse. O erro que sai para fora e não se desfaz continua sendo o segundo envio do mesmo e-mail.
+
+- **Escolha das certidões do envio** (P19): antes de montar o e-mail, o passo de envio mostra as certidões oferecidas
+  (as exigidas do contrato e as outras anexadas das empresas do envio), cada uma com a emissão e a validade. Vêm
+  marcadas as exigidas que existem; a pessoa desmarca qualquer uma, sem motivo, e marca outra disponível. A escolha
+  fica no protocolo (`certidoes_selecao`, migração 115), guardada como o que a pessoa mudou do padrão: a exigida
+  anexada depois entra marcada. Vale no pacote, no ZIP solto, na prévia e no envio. A exigida desmarcada, ou sem
+  certidão nenhuma, entra no que falta. Sem a vigente, vai a vencida de validade mais recente. A escolha mudada depois
+  da montagem pede montar de novo (o pacote guarda o que levou, `montado_certidoes`, e a escolha mostra isso); a
+  certidão renovada depois da montagem pede montar de novo sem travar (no pacote montado antes da migração 115, que
+  não guardou o que levou, o retrato se refaz pelo cadastro e a escolha se compara com ele; a revogação se data pela
+  hora da auditoria ou, sem ela, pela data local, e a do mesmo dia da montagem só avisa; a exigida anexada depois tem
+  aviso próprio e entra na confirmação como a que não vai, sem travar, e desmarcá-la libera); a revogada depois da montagem, nos dois
+  pacotes, fica sem caixa, "revogada: monte de novo", e pede montar de novo; a marcada que o pacote não leva pede
+  montar de novo ou desmarcá-la; a mudada depois da prévia faz o envio recusar,
+  como os anexos (#100), para a pessoa conferir de novo. A marcada sem o PDF na pasta de dados abre a prévia e trava
+  o envio, com o nome dela, até anexar de novo ou desmarcar.
+- A auditoria do envio grava a escolha (`protocolo.certidoes`), o que faltou e o que foi vencido
+  (`protocolo.envio_confirmado`, com `vencidas`) e as certidões que foram, com a validade (`protocolo.enviar`).
+- O registro do envio feito por fora também deixa de pedir justificativa pela certidão vencida: passa com a
+  confirmação da lista, e a auditoria (`notas.envio_externo`) grava quais iam vencidas.
+- Continuam pedindo o texto escrito o reajuste sem apostilamento que cubra a competência (#278) e a nota divergente do
+  espelho (#562): ali o texto é o motivo de uma diferença de valor, não a confirmação de uma lista. O protocolo manual
+  da medição pelo checklist (reprotocolo) segue com a justificativa que tinha.
+- Continuam valendo a trava do segundo envio do mesmo e-mail e o resto desta decisão sobre a correção da certidão
+  (a validade conferida, o tipo pela assinatura do texto, a revogação das linhas do mesmo PDF).

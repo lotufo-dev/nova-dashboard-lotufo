@@ -1,6 +1,8 @@
 """Pagina Notas (plano 2026-10-09): notas a enviar, envio pelo Outlook ou registrado por fora, aguardando
-pagamento. Regras em `notas_envio` e `protocolo`; aqui so' entrada e HTTP. Certidao vencida -> 409."""
+pagamento. Regras em `notas_envio` e `protocolo`; aqui so' entrada e HTTP. Bloqueio (pacote a montar de novo, FRC que
+nao vale) -> 409; a certidao vencida nao bloqueia desde a issue #956."""
 import sqlite3
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
@@ -34,6 +36,13 @@ class EnviarIn(BaseModel):
     anexos: list[AnexoVistoIn] = Field(max_length=200)
     # issue #213: o que falta, como a pessoa viu e confirmou no aviso "ATENÇÃO"
     confirmadas: Confirmadas = None
+    # issue #956: as certidoes escolhidas que a previa mostrou ("<entidade_id>:<tipo>"); outra escolha agora recusa
+    certidoes: list[Annotated[str, Field(max_length=40)]] | None = Field(default=None, max_length=200)
+
+
+class CertidoesIn(BaseModel):
+    """Issue #956: a escolha das certidoes do envio ("<entidade_id>:<tipo>"); a lista vazia nao leva nenhuma."""
+    certidoes: list[Annotated[str, Field(max_length=40)]] = Field(max_length=200)
 
 
 class NumeroIn(BaseModel):
@@ -83,7 +92,8 @@ def enviar(pid: ID, dados: EnviarIn, usuario: dict = Depends(exigir("editar_cada
         eid = notas_envio.enviar(conn, {"id": usuario["id"], "email": usuario["email"]}, pid, _emails(dados.para),
                                  _emails(dados.copia), dados.assunto.strip(), dados.corpo, dados.justificativa,
                                  cco=_emails(dados.cco),
-                                 anexos_previa=[a.model_dump() for a in dados.anexos], confirmadas=dados.confirmadas)
+                                 anexos_previa=[a.model_dump() for a in dados.anexos], confirmadas=dados.confirmadas,
+                                 certidoes_previa=dados.certidoes)
     except envio_reserva.EnvioEmAndamento as e:
         conn.rollback()
         raise HTTPException(409, detail=e.detalhe()) from None
@@ -107,6 +117,19 @@ def enviar(pid: ID, dados: EnviarIn, usuario: dict = Depends(exigir("editar_cada
     return {"envio_id": eid}
 
 
+@router.post("/api/notas/envio/{pid}/certidoes")
+def certidoes(pid: ID, dados: CertidoesIn, usuario: dict = Depends(exigir("editar_cadastros")),
+              conn: sqlite3.Connection = Depends(conexao)):
+    _existe(conn, pid)
+    try:
+        protocolo.escolher_certidoes(conn, usuario["id"], pid, dados.certidoes)
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {"ok": True}
+
+
 @router.post("/api/notas/envio-externo")
 def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(..., max_length=10),
                   # pagina da medicao (04/12/2026): opcional com oficio, processo ou .eml (conferido em notas_envio)
@@ -120,8 +143,6 @@ def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(...
                   motivo_divergencia: str | None = Form(default=None, max_length=2000),
                   # pagina da medicao (04/12/2026): "Processo ou link do SIGA" (o nº ate' 100; o link https ate' 300)
                   numero_processo: str | None = Form(default=None, max_length=notas_envio.TETO_PROCESSO_OU_LINK),
-                  # docs/adr/0002 (04/12/2026): obrigatoria com certidao vencida, 10+ caracteres, vai na auditoria
-                  justificativa: str | None = Form(default=None, max_length=2000),
                   usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
     try:            # os mesmos limites do `Confirmadas` das rotas JSON (api_protocolos)
         TypeAdapter(Confirmadas).validate_python(confirmadas)
@@ -136,7 +157,7 @@ def envio_externo(medicao_ids: list[int] = Form(...), enviado_em: str = Form(...
     try:
         notas_envio.envio_externo(conn, usuario["id"], medicao_ids, enviado_em, observacao, arquivo, irma_ids,
                                   confirmadas or None, numero_oficio, motivo_divergencia,
-                                  numero_processo=numero_processo, justificativa=justificativa)
+                                  numero_processo=numero_processo)
     except protocolo.ConfirmarPendencias as e:
         raise HTTPException(422, detail=e.detalhe()) from None
     except ValueError as e:

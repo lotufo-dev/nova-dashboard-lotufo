@@ -233,7 +233,7 @@ export function useCertidoes(contratoId: number, natureza: string): ItemCertidao
   return itens;
 }
 
-/** A certidao que nunca foi cadastrada: falta, e nao trava o envio. A vencida trava (docs/adr/0002). */
+/** A certidao que nunca foi cadastrada: falta. A vencida vai com alerta (docs/adr/0002, emenda de 07/12/2026). */
 const faltaCadastrar = (i: ItemCertidao) => i.situacao === "pendente" && i.nunca_cadastrada === true;
 const estaVencida = (i: ItemCertidao) => i.situacao === "pendente" && !i.nunca_cadastrada;
 
@@ -297,14 +297,17 @@ type Resumo = { situacao: Situacao; selo: string; nivel: "" | "andamento" | "bre
  *  esta' bloqueado ou esperando a outra metade: o que falta ja' esta' no selo e na lista. */
 export function resumoDe(e: Envio): Resumo {
   if (e.situacao === "bloqueado") {
-    const venc = e.itens.find(i => i.estado === "vencida");
-    return { situacao: "pendencia", selo: venc ? "Certidão vencida" : "Bloqueado", nivel: "critico",
+    return { situacao: "pendencia", selo: "Bloqueado", nivel: "critico",
       motivo: e.aviso ? (/^bloque/i.test(e.aviso) ? e.aviso : `Envio bloqueado: ${e.aviso}`) : "Envio bloqueado.", tom: "bloqueio" };
   }
   if (e.situacao === "esperando") {
     const qual = e.espera?.tipo === "execucao" ? "a medição" : "o reajuste";
     return { situacao: "pendencia", selo: `Esperando ${qual}`, nivel: "breve",
       motivo: `Esperando as notas d${qual}.`, tom: "atencao" };
+  }
+  // issue #956 (docs/adr/0002, emenda de 07/12/2026): a certidao vencida nao trava; o selo critico fica, o botao segue
+  if (e.itens.some(i => i.estado === "vencida")) {
+    return { situacao: "pendencia", selo: "Certidão vencida", nivel: "critico", motivo: "", tom: "atencao" };
   }
   // certidao a menos de 15 dias do vencimento so' avisa: o envio segue pronto, com o aviso ao lado
   const aviso = e.itens.find(i => i.estado === "aviso");

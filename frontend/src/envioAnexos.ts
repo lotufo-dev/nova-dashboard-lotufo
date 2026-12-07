@@ -5,8 +5,9 @@ import { fmtDataPura, fmtMesExtenso } from "./tempo";
 // Issue #925 (protótipo aprovado pelo dono em 01/12/2026, envio-nota.html): a lista única dos anexos do e-mail da nota,
 // em Notas fiscais, Certidões e Documentos. Junta o que o servidor diz que vai junto (os itens do envio, lidos em
 // /api/notas/a-enviar), a validade de cada certidão (o checklist do contrato) e os arquivos que a prévia do e-mail
-// anexa (os documentos do protocolo e os links do OneDrive). A regra do que falta e do que trava é do servidor; aqui
-// só se agrupa e se diz o que falta numa frase ("Falta a regularidade de novembro").
+// anexa (os documentos do protocolo e os links do OneDrive). Issue #956: com o protocolo aberto, as Certidões são as da
+// escolha do envio (`certidoes_oferecidas`): as marcadas vão, a exigida fora dela falta. A regra do que falta e do que
+// trava é do servidor; aqui só se agrupa.
 
 /** O envio da página da medição que abre no desenho do kit (EnvioNotaTa): desde a página refeita no kit (03/12/2026), todo
  *  envio da lista, com ou sem carta, um ou dois e-mails. */
@@ -26,11 +27,8 @@ export type AcaoAnexo =
   | { tipo: "extra"; id: number }
   | { tipo: "link"; id: number };
 
-export type Artigo = "a" | "o" | "as" | "os";
 export type LinhaAnexo = {
   chave: string; texto: string; apoio?: string | null; valor?: number | null; estado: EstadoAnexo; acao?: AcaoAnexo;
-  /** o que falta, como o botão travado o diz: { artigo: "a", nome: "regularidade de novembro" } */
-  falta?: { artigo: Artigo; nome: string };
   /** a certidão da linha (empresa e tipo): o "Emitir" e a janela do anexo abrem com elas */
   certidao?: { entidadeId: number; chave: string | null; entidade: string | null; tipo: string };
 };
@@ -38,6 +36,12 @@ export type GrupoAnexos = { titulo: "Notas fiscais" | "Certidões" | "Documentos
 export type AnexoPrevia = { nome: string; tamanho: number; origem?: string };
 export type LinkPrevia = { id: number; nome: string; url: string };
 export type Extra = { id: number; nome: string; tamanho: number };
+/** Issue #956 (P19): uma certidão da escolha do envio (protocolo.certidoes_oferecidas). `chave` = "entidade:tipo"; a
+ *  exigida sem certidão vem sem `certidao_id` e nunca marcada. */
+export type CertidaoOferecida = { chave: string; entidade_id: number; entidade: string; tipo: string; rotulo: string; exigida: boolean;
+  situacao: string; certidao_id: number | null; emissao: string | null; validade: string | null; marcada: boolean;
+  /** a que o pacote montado levou e que hoje nao existe mais (revogada): sem caixa, pede montar de novo */
+  revogada?: boolean };
 
 const tipoDe = (chave: string) => chave.split(":")[0];
 const natureza = (n: { natureza: string }) => (n.natureza === "reajuste" ? "reajuste" : "medição");
@@ -47,7 +51,6 @@ const ok = (l: LinhaAnexo) => l.estado === "ok" || l.estado === "aviso";
 const extensao = (nome: string) => (/\.([a-z0-9]{2,4})$/i.exec(nome)?.[1] ?? "").toUpperCase();
 /** "PDF · 640 KB" (sem extensão conhecida, só o tamanho) */
 export const tamanhoDoArquivo = (a: { nome: string; tamanho: number }) => [extensao(a.nome), fmtTamanho(a.tamanho)].filter(Boolean).join(" · ");
-const minuscula = (x: string) => (/^[A-ZÀ-Ý]{2}/.test(x) ? x : x.charAt(0).toLowerCase() + x.slice(1));
 /** "novembro de 2026" a partir de "2026-11", "2026-11-01" ou "11/2026" */
 function mesDe(c: string | null | undefined): string | null {
   if (!c) return null;
@@ -66,29 +69,47 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
     valor: n.valor_centavos, estado: "ok" }));
   semPdf.forEach((n, k) => linhas.push({
     chave: `sem-pdf-${n.medicao_id}-${n.numero ?? k}`, texto: `${n.numero ? `Nota ${n.numero}` : "Nota fiscal"}${sufixo(n)}`,
-    apoio: n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta", acao: { tipo: "notas" },
-    falta: n.numero ? { artigo: "o", nome: `PDF da Nota ${n.numero}` } : { artigo: "a", nome: "nota fiscal" } }));
+    apoio: n.numero ? "falta o PDF" : "falta a nota", valor: n.valor_centavos, estado: "falta", acao: { tipo: "notas" } }));
   if (itemNotas && itemNotas.estado !== "ok" && semPdf.length === 0) {
-    linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" }, falta: { artigo: "a", nome: "nota fiscal" } });
+    linhas.push({ chave: "notas", texto: "Nota fiscal", estado: "falta", acao: { tipo: "notas" } });
   }
   for (const i of e.itens) {
     if (tipoDe(i.chave) === "frc") {
       const trava = !!i.bloqueia;
       linhas.push({ chave: i.chave, texto: i.rotulo, apoio: i.estado === "ok" ? null : trava ? i.detalhe ?? null : "falta a assinada",
         estado: i.estado === "ok" ? "ok" : trava ? "vencida" : "falta",
-        acao: i.estado !== "ok" && i.acao === "anexar_frc" && i.medicao_id ? { tipo: "frc", medicaoId: i.medicao_id } : undefined,
-        falta: { artigo: "a", nome: minuscula(i.rotulo) } });
+        acao: i.estado !== "ok" && i.acao === "anexar_frc" && i.medicao_id ? { tipo: "frc", medicaoId: i.medicao_id } : undefined });
     } else if (i.chave === "consorcio") {
       linhas.push({ chave: i.chave, texto: i.rotulo, apoio: i.estado === "ok" ? null : i.detalhe ?? null,
-        estado: i.estado === "ok" ? "ok" : "falta", falta: { artigo: "as", nome: "notas das consorciadas" } });
+        estado: i.estado === "ok" ? "ok" : "falta" });
     }
   }
   return linhas;
 }
 
-const artigoDaCertidao = (tipo: string): Artigo => (/^(CND|Certid|CRF|Prova)/i.test(tipo) ? "a" : "o");
+/** Issue #956: as certidões da escolha do envio. A marcada vai (a vencida em alerta, com o Anexar da nova); a exigida
+ *  fora da escolha falta ("fora do envio"), e a exigida sem certidão nenhuma, "não cadastrada", com o Anexar. */
+function certidoesDaEscolha(oferecidas: CertidaoOferecida[]): LinhaAnexo[] {
+  const varias = new Set(oferecidas.map(x => x.entidade_id)).size > 1;
+  return oferecidas.filter(x => x.marcada || x.exigida).map(x => {
+    const texto = `${x.rotulo}${varias ? ` · ${x.entidade}` : ""}`;
+    const certidao = { entidadeId: x.entidade_id, chave: x.tipo, entidade: x.entidade, tipo: x.rotulo };
+    const anexar: AcaoAnexo = { tipo: "certidao", entidadeId: x.entidade_id, chave: x.tipo };
+    if (!x.marcada) {
+      const sem = x.certidao_id === null;
+      return { chave: `cert-${x.chave}`, texto, apoio: sem ? "não cadastrada" : "fora do envio", estado: "falta",
+        acao: sem ? anexar : undefined, certidao };
+    }
+    const validade = x.validade ? fmtDataPura(x.validade.slice(0, 10)) : null;
+    const vencida = x.situacao === "vencida";
+    return { chave: `cert-${x.chave}`, texto, certidao,
+      apoio: validade ? (vencida ? `venceu em ${validade}` : x.situacao === "vencendo" ? `vence ${validade}` : `vale até ${validade}`) : null,
+      estado: vencida ? "vencida" : x.situacao === "vencendo" ? "aviso" : "ok", acao: vencida ? anexar : undefined };
+  });
+}
 
-function certidoesDe(e: Envio, certidoes: ItemCertidao[] | null): LinhaAnexo[] {
+function certidoesDe(e: Envio, certidoes: ItemCertidao[] | null, oferecidas?: CertidaoOferecida[] | null): LinhaAnexo[] {
+  if (oferecidas && oferecidas.length > 0) return certidoesDaEscolha(oferecidas);
   if (certidoes && certidoes.length > 0) {
     const varias = new Set(certidoes.map(i => i.entidade_id)).size > 1;
     return certidoes.map(i => {
@@ -102,7 +123,6 @@ function certidoesDe(e: Envio, certidoes: ItemCertidao[] | null): LinhaAnexo[] {
           : validade ? (i.situacao === "vencendo" ? `vence ${validade}` : `vale até ${validade}`) : null,
         estado: nunca ? "falta" : vencida ? "vencida" : i.situacao === "vencendo" ? "aviso" : "ok",
         acao: nunca || vencida ? { tipo: "certidao", entidadeId: i.entidade_id, chave: i.chave ?? null } : undefined,
-        falta: { artigo: artigoDaCertidao(i.tipo), nome: texto },
         certidao: { entidadeId: i.entidade_id, chave: i.chave ?? null, entidade: i.entidade, tipo: i.tipo },
       };
     });
@@ -111,8 +131,7 @@ function certidoesDe(e: Envio, certidoes: ItemCertidao[] | null): LinhaAnexo[] {
   return e.itens.filter(i => tipoDe(i.chave) === "certidoes").map(i => ({
     chave: i.chave, texto: i.rotulo, apoio: i.estado === "ok" ? null : i.detalhe ?? null, estado: i.estado,
     acao: i.estado === "falta" || i.estado === "vencida"
-      ? (i.entidade_id ? { tipo: "certidao", entidadeId: i.entidade_id, chave: null } : { tipo: "documentos" }) : undefined,
-    falta: { artigo: "as", nome: "certidões" } }));
+      ? (i.entidade_id ? { tipo: "certidao", entidadeId: i.entidade_id, chave: null } : { tipo: "documentos" }) : undefined }));
 }
 
 function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extras: Extra[]): LinhaAnexo[] {
@@ -129,8 +148,7 @@ function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extr
       const mes = i.estado === "ok" ? mesDe(i.detalhe) : mesDe(i.competencia);
       linhas.push({ chave: i.chave, texto: mes ? `${i.rotulo} de ${mes}` : i.rotulo,
         apoio: i.estado === "ok" && regularidade ? tamanhoDoArquivo(regularidade) : null, estado: i.estado === "ok" ? "ok" : "falta",
-        acao: i.estado !== "ok" && i.entidade_id ? { tipo: "regularidade", entidadeId: i.entidade_id } : undefined,
-        falta: { artigo: "a", nome: mes ? `regularidade de ${mes.replace(/ de \d{4}$/, "")}` : "regularidade" } });
+        acao: i.estado !== "ok" && i.entidade_id ? { tipo: "regularidade", entidadeId: i.entidade_id } : undefined });
     } else if (!["notas", "consorcio", "frc", "certidoes"].includes(t)) {
       linhas.push(linhaGenerica(i));
     }
@@ -139,34 +157,18 @@ function documentosDe(e: Envio, anexos: AnexoPrevia[], links: LinkPrevia[], extr
 }
 
 const linhaGenerica = (i: ItemEnvio): LinhaAnexo => ({ chave: i.chave, texto: i.rotulo, apoio: i.estado === "ok" ? null : i.detalhe ?? null,
-  estado: i.estado, falta: { artigo: "o", nome: minuscula(i.rotulo) } });
+  estado: i.estado });
 
-/** Os três grupos, na ordem do protótipo; o grupo sem linha fica fora. */
+/** Os três grupos, na ordem do protótipo; o grupo sem linha fica fora. `oferecidas` (issue #956): a escolha das
+ *  certidões do envio aberto; sem ela, o checklist do contrato. */
 export function gruposDeAnexos(e: Envio, certidoes: ItemCertidao[] | null, previa: { anexos: AnexoPrevia[]; links?: LinkPrevia[] } | null,
-  extras: Extra[] = []): GrupoAnexos[] {
+  extras: Extra[] = [], oferecidas: CertidaoOferecida[] | null = null): GrupoAnexos[] {
   const grupos: GrupoAnexos[] = [
     { titulo: "Notas fiscais", linhas: notasFiscais(e) },
-    { titulo: "Certidões", linhas: certidoesDe(e, certidoes) },
+    { titulo: "Certidões", linhas: certidoesDe(e, certidoes, oferecidas) },
     { titulo: "Documentos", linhas: documentosDe(e, previa?.anexos ?? [], previa?.links ?? [], extras) },
   ];
   return grupos.filter(g => g.linhas.length > 0);
 }
 
 export const contagem = (linhas: LinhaAnexo[]) => ({ prontas: linhas.filter(ok).length, total: linhas.length });
-
-const PRONOME: Record<Artigo, string> = { a: "ela", o: "ele", as: "elas", os: "eles" };
-
-/** O botão travado e a saída: "Falta a regularidade de novembro" e "Enviar sem ela, com justificativa"; com mais de um
- *  documento, "Faltam 3 documentos" e "Enviar sem eles, com justificativa". O que falta sem linha na lista (a outra
- *  metade fora do e-mail, a nota divergente) conta pelas pendências do servidor. */
-export function fraseDaFalta(grupos: GrupoAnexos[], pendencias: number): { botao: string; saida: string } {
-  const faltas = grupos.flatMap(g => g.linhas).filter(l => l.estado === "falta" && l.falta);
-  // o servidor conta mais do que a lista mostra (a outra metade fora do e-mail, a nota divergente): a frase nao diz menos
-  if (pendencias > Math.max(faltas.length, 1)) return { botao: `Faltam ${pendencias} itens`, saida: "Enviar sem eles, com justificativa" };
-  if (faltas.length === 1) {
-    const f = faltas[0].falta!;
-    return { botao: `Falta ${f.artigo} ${f.nome}`, saida: `Enviar sem ${PRONOME[f.artigo]}, com justificativa` };
-  }
-  if (faltas.length > 1) return { botao: `Faltam ${faltas.length} documentos`, saida: "Enviar sem eles, com justificativa" };
-  return { botao: pendencias === 1 ? "1 pendência no envio" : `${pendencias} pendências no envio`, saida: "Enviar com justificativa" };
-}
