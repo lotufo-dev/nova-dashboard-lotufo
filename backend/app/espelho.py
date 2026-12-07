@@ -21,9 +21,11 @@ Issue #958 (P21, P22): o gabarito do espelho e' a NFS-e emitida, e o arredondame
 calcula e' dele, nao da obra. Tributo com `conta_emissor` nao imita planilha: faz a conta que o DANFSe imprime. A
 deducao (a parte do valor fora da base: 60% de material, ou 40% de mao de obra quando o ISS incide sobre o material) e'
 o valor da nota vezes o percentual, arredondado no centavo; a base de calculo e' o valor menos a deducao; o tributo e'
-a base vezes a aliquota, arredondado no centavo. `conta_emissor` diz o arredondamento das duas contas: `abnt` (meio
-centavo exato vai ao par, NBR 5891), `round` ou `trunc`. Quem liga e' o cadastro (`emissores-nfse.yaml`), so' na empresa
-e no municipio em que as notas reais provaram a regra; a regra da obra nao pode declarar `conta_emissor`.
+a base vezes a aliquota, arredondado no centavo. `conta_emissor` diz o arredondamento das duas contas; so' `abnt` (meio
+centavo exato vai ao par, NBR 5891) foi provado. Nessa saida a mao de obra e o material do espelho sao a base e a
+deducao do DANFSe (decisao do dono de 07/12/2026); o INSS segue a mao de obra da planilha. Quem liga e' o cadastro
+(`emissores-nfse.yaml`), so' na empresa e no municipio em que as notas reais provaram a regra; a regra da obra nao
+pode declarar `conta_emissor`.
 """
 import calendar
 import copy
