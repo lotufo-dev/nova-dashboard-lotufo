@@ -39,18 +39,22 @@ def _medicao(c, cid, numero, criado_em, valor, estado="espelho_gerado", competen
 def test_painel_tem_so_os_seis_blocos_da_tela(cenario, monkeypatch):
     # decisao do dono de 30/11/2026: os seis blocos da Inicio nova. Sairam o ciclo, o ciclo por contratante, o recebido
     # em 12 meses, a previsao, o a receber e as notas do mes, que nenhuma tela le mais (o a receber segue na lista de
-    # Obras, por `_a_receber`)
+    # Obras, por `_a_receber`). Issue #947: os vencimentos, o sexto bloco, saem com os avisos (`avisos_e_vencimentos`),
+    # e o painel fica com os numeros, sem ler a fila
     from app import avisos
     c, _ = cenario
+    lidas = []
+    fontes = [(lambda conn, hoje, f=f: lidas.append(f.__name__) or f(conn, hoje)) for f in avisos.FONTES]
+    monkeypatch.setattr(avisos, "FONTES", fontes)
     p = inicio.painel(c, HOJE)
-    assert set(p) == {"hoje", "competencia", "medido", "protocolado", "por_contratante", "obras", "etapas", "meses",
-                      "vencimentos"}
+    assert set(p) == {"hoje", "competencia", "medido", "protocolado", "por_contratante", "obras", "etapas", "meses"}
     assert p["competencia"] == "2026-09" and p["hoje"] == "2026-10-09"
+    assert lidas == []
     # as fontes de verdade: a obra do cenario termina a execucao em 20/10 e a data-base 11/2025 faz aniversario em 01/11
-    assert [(x["tipo"], x["data"], x["situacao"]) for x in p["vencimentos"]["itens"]] == [
+    assert [(x["tipo"], x["data"], x["situacao"]) for x in inicio.vencimentos(c, HOJE)["itens"]] == [
         ("execucao_vencendo", "2026-10-20", "critico"), ("reajuste_pleito", "2026-11-01", "breve")]
     monkeypatch.setattr(avisos, "FONTES", [])
-    assert inicio.painel(c, HOJE)["vencimentos"] == {"itens": [], "total": 0, "na_tela": 6,
+    assert inicio.vencimentos(c, HOJE) == {"itens": [], "total": 0, "na_tela": 6,
                                 "grupos": [{"id": "reajuste", "rotulo": "Reajuste", "quantidade": 0},
                                            {"id": "prazo", "rotulo": "Prazo", "quantidade": 0},
                                            {"id": "certidao", "rotulo": "Certidão", "quantidade": 0},
@@ -417,7 +421,7 @@ def test_vencimentos_tipos_ordem_tom_e_grupos(cenario, monkeypatch):
         av("execucao_vencendo", None, sentido=None),                          # sem data: fora
         av("siga_processo_parado", "2026-10-20"),                             # o SIGA nao entra
     ])
-    v = inicio.painel(c, HOJE)["vencimentos"]
+    v = inicio.vencimentos(c, HOJE)
     assert [(x["tipo"], x["data"], x["dias"], x["situacao"]) for x in v["itens"]] == [
         ("garantia_vencendo", "2026-10-05", -4, "critico"),
         ("documentos_empresa", "2026-10-12", 3, "critico"),
@@ -449,7 +453,7 @@ def test_vencimentos_trazem_todos_ate_o_teto(cenario, monkeypatch):
     _fila_fixa(monkeypatch, [
         avisos.aviso("vigencia_vencendo", "atencao", "x", cid, "Obra A",
                      data=(HOJE + datetime.timedelta(days=n)).isoformat(), sentido="prazo") for n in range(61)])
-    v = inicio.painel(c, HOJE)["vencimentos"]
+    v = inicio.vencimentos(c, HOJE)
     assert (len(v["itens"]), v["total"], v["grupos"][1]["quantidade"]) == (60, 61, 61)
     assert v["itens"][0]["dias"] == 0 and v["itens"][-1]["dias"] == 59
 
@@ -463,8 +467,49 @@ def test_vencimentos_a_certidao_do_aviso_da_empresa_chega_a_fila(cenario, monkey
          "contrato_id": cid, "mensagem": "Construtora Alfa Ltda: FGTS vence em 5 dias", "data": "2026-10-14",
          "certidoes": [{"rotulo": "FGTS", "validade": "2026-10-14"}]}])
     monkeypatch.setattr(avisos, "FONTES", [avisos._de_documentos])
-    itens = inicio.painel(c, HOJE)["vencimentos"]["itens"]
+    itens = inicio.vencimentos(c, HOJE)["itens"]
     assert [(x["detalhe"], x["data"], x["empresa"]) for x in itens] == [("FGTS", "2026-10-14", "Construtora Alfa Ltda")]
+
+
+
+def test_avisos_e_vencimentos_saem_de_uma_leitura_so_da_fila(cenario, monkeypatch):
+    """Issue #947: a Inicio lia a fila de avisos duas vezes por abertura (os avisos do perfil numa rota, os vencimentos
+    na outra). `avisos_e_vencimentos` le cada fonte UMA vez e devolve as duas coisas iguais as leituras separadas: os
+    avisos, o recorte do perfil na mesma ordem (`avisos.listar`); os vencimentos, os de todo publico, iguais para todo
+    perfil e com ou sem o SIGA na fila."""
+    from app import avisos
+    c, cid = cenario
+
+    def av(tipo, data, publico, nivel="atencao", sentido="prazo"):
+        return avisos.aviso(tipo, nivel, f"Obra A: {tipo}", cid, "Obra A", data=data, sentido=sentido, publico=publico)
+    da_operacao = [av("vigencia_vencendo", "2026-11-23", ("operacao",)),
+                   av("regularidade_mes", "2026-10-10", ("operacao",), nivel="acao"),
+                   av("execucao_vencendo", "2026-10-25", ("operacao", "diretoria"), nivel="critico")]
+    da_diretoria = [av("garantia_vencendo", "2026-10-05", ("diretoria",)),
+                    av("obra_paralisada", "2026-09-01", ("diretoria",), nivel="acao", sentido="desde")]
+    do_siga = [av("siga_parado", "2026-10-01", ("operacao",), sentido="desde")]
+    lidas = []
+
+    def fonte(nome, lista):
+        return lambda conn, hoje: lidas.append(nome) or [dict(a) for a in lista]
+    monkeypatch.setattr(avisos, "_de_siga", fonte("siga", do_siga))
+    monkeypatch.setattr(avisos, "FONTES", [fonte("operacao", da_operacao), fonte("diretoria", da_diretoria), avisos._de_siga])
+
+    sem_siga = inicio.vencimentos(c, HOJE)
+    assert [x["tipo"] for x in sem_siga["itens"]] == ["garantia_vencendo", "execucao_vencendo", "vigencia_vencendo"]
+    for publico in ("operacao", "diretoria"):
+        for com_siga in (True, False):
+            separado = avisos.listar(c, HOJE, publico=publico, com_siga=com_siga)
+            lidas.clear()
+            r = inicio.avisos_e_vencimentos(c, publico, com_siga, HOJE)
+            assert lidas == ["operacao", "diretoria"] + (["siga"] if com_siga else [])       # cada fonte, uma vez
+            assert set(r) == {"avisos", "vencimentos"}
+            assert r["avisos"] == separado and r["vencimentos"] == sem_siga
+    # o recorte e' de verdade: a diretoria nao le o aviso so' da operacao, e o SIGA so' entra para quem o ve
+    tipos = lambda publico, com_siga: [a["tipo"] for a in inicio.avisos_e_vencimentos(c, publico, com_siga, HOJE)["avisos"]]
+    assert tipos("diretoria", True) == ["execucao_vencendo", "obra_paralisada", "garantia_vencendo"]
+    assert "siga_parado" in tipos("operacao", True) and "siga_parado" not in tipos("operacao", False)
+
 
 def _protocolar(c, mid, data, etapa="nota"):
     c.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem, etapa) VALUES (?, ?, 'manual', ?)",

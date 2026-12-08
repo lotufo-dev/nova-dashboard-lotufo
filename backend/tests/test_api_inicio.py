@@ -100,14 +100,27 @@ def test_painel_do_inicio(client_admin):
     # decisao do dono de 30/11/2026: os seis blocos da Inicio nova, todos da competencia em trabalho; sairam o ciclo, o
     # ciclo por contratante, o recebido em 12 meses, a previsao, o a receber e as notas do mes
     p = r.json()
-    assert set(p) == {"hoje", "competencia", "medido", "protocolado", "por_contratante", "obras", "etapas", "meses",
-                      "vencimentos"}
+    # issue #947: os vencimentos, o sexto bloco, saem com os avisos (`/api/inicio?vencimentos=1`)
+    assert set(p) == {"hoje", "competencia", "medido", "protocolado", "por_contratante", "obras", "etapas", "meses"}
     assert set(p["medido"]) == {"valor_centavos", "anterior"} and set(p["protocolado"]) == {"valor_centavos", "anterior"}
     assert set(p["etapas"]) == {"em_analise_centavos", "boletim_centavos", "protocolado_centavos"}
     assert len(p["meses"]) == 12 and p["meses"][-1]["competencia"] == p["competencia"]
     assert p["obras"]["ativas"] == 1
-    assert set(p["vencimentos"]) == {"itens", "total", "na_tela", "grupos", "limites"}
-    assert [g["id"] for g in p["vencimentos"]["grupos"]] == ["reajuste", "prazo", "certidao", "garantia"]
+
+
+def test_inicio_com_os_vencimentos_na_mesma_resposta_dos_avisos(client_admin):
+    """Issue #947: a pagina Inicio pede os avisos e os vencimentos numa chamada so' (`?vencimentos=1`). Os avisos e o
+    resumo vem iguais aos da rota sem o parametro, que as outras telas continuam lendo sem os vencimentos."""
+    _obra(client_admin)
+    sem = client_admin.get("/api/inicio").json()
+    r = client_admin.get("/api/inicio?vencimentos=1")
+    assert r.status_code == 200
+    com = r.json()
+    assert set(sem) == {"avisos", "resumo"} and set(com) == {"avisos", "resumo", "vencimentos"}
+    assert com["avisos"] == sem["avisos"] and com["resumo"] == sem["resumo"]
+    assert set(com["vencimentos"]) == {"itens", "total", "na_tela", "grupos", "limites"}
+    assert [g["id"] for g in com["vencimentos"]["grupos"]] == ["reajuste", "prazo", "certidao", "garantia"]
+    assert client_admin.get("/api/inicio?vencimentos=0").json() == sem
 
 
 def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin):
@@ -116,6 +129,7 @@ def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin):
     from app import auth, db
     _obra(client_admin)
     painel = client_admin.get("/api/inicio/painel").json()
+    vencimentos = client_admin.get("/api/inicio?vencimentos=1").json()["vencimentos"]
     c = db.get_conn()
     for perfil in ("diretoria", "engenharia"):
         auth.criar_usuario(c, perfil.capitalize(), f"{perfil}@lotufo.com", "senha-forte-123", perfil)
@@ -124,10 +138,12 @@ def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin):
         r = client_admin.post("/api/auth/login", json={"email": f"{perfil}@lotufo.com", "senha": "senha-forte-123"})
         client_admin.cookies.set("sessao", r.cookies.get("sessao") or client_admin.cookies.get("sessao"))
         assert client_admin.get("/api/inicio/painel").json() == painel
+        assert client_admin.get("/api/inicio?vencimentos=1").json()["vencimentos"] == vencimentos
 
 
 def test_painel_do_inicio_exige_login(client):
     assert client.get("/api/inicio/painel").status_code == 401
+    assert client.get("/api/inicio?vencimentos=1").status_code == 401
     assert client.get("/api/resumo-medicoes/matriz").status_code == 401
 
 

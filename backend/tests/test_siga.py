@@ -517,9 +517,15 @@ def test_aviso_do_siga_nao_entra_nos_proximos_vencimentos_da_inicio(conn):
     siga.gravar_leitura(conn, _cuiaba(2026, 10, 28, 11), _leitura(numero="SINFRA-PRO-2026/00001")[:1])
     hoje = datetime.date(2026, 11, 12)
     assert "siga_parado" in [a["tipo"] for a in avisos.listar(conn, hoje, publico="todos")]
-    v = inicio.painel(conn, hoje)["vencimentos"]
+    v = inicio.vencimentos(conn, hoje)
     assert not [x for x in v["itens"] if x["tipo"].startswith("siga")]
     assert sum(g["quantidade"] for g in v["grupos"]) == v["total"] == len(v["itens"])
+    # issue #947: a Inicio tira os vencimentos da fila lida uma vez, com o SIGA de quem o ve; o aviso do SIGA esta' nos
+    # avisos e continua fora dos vencimentos, que sao os mesmos de quem nao le o SIGA
+    com = inicio.avisos_e_vencimentos(conn, "operacao", True, hoje)
+    assert "siga_parado" in [a["tipo"] for a in com["avisos"]] and com["vencimentos"] == v
+    sem = inicio.avisos_e_vencimentos(conn, "operacao", False, hoje)
+    assert "siga_parado" not in [a["tipo"] for a in sem["avisos"]] and sem["vencimentos"] == v
 
 
 def test_aviso_de_processo_parado_conta_os_dias_sem_movimentacao_da_tela(conn):

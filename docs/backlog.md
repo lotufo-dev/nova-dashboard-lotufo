@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-08 Retrato da prova (`scripts/prova/retrato.py`): os vencimentos da Início saíram do painel e vêm em `/api/inicio?vencimentos=1` (#947); `ROTAS` não aceita parâmetro na rota, então o retrato antes/depois deixou de comparar os vencimentos.
 - 2026-12-07 Carta da nota por NF (#956, parte B, `protocolo.grupos_nf`): duas notas diferentes com o mesmo número (outro município ou outra consorciada) viram uma carta só; a chave deveria ser emissor + município + número. Hoje nenhuma MT-PAR é de consórcio.
 - 2026-12-07 Carta da nota por NF (#956, parte B, `oficios.usos`): o número previsto da segunda carta de um rascunho com 2 NFs só conta para os outros protocolos depois de montar; até lá, outro protocolo com o mesmo número não recebe o aviso de repetido.
 - 2026-12-07 Envio da nota, selo da conferência (`EnvioNotaTa.tsx`): depois de 120 leituras falhas seguidas a releitura para de vez e só volta ao reabrir a tela; zerar o contador quando uma leitura der certo ou a carta voltar a conferindo.

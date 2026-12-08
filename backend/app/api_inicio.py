@@ -20,18 +20,23 @@ router = APIRouter()
 
 
 @router.get("/api/inicio")
-def inicio(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
+def inicio(vencimentos: bool = Query(False), usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
+    """A fila de avisos do perfil, a mesma em toda tela que a le. `vencimentos=1` (a pagina Inicio, #947): junto, os
+    proximos vencimentos, tirados da mesma leitura da fila (`inicio.avisos_e_vencimentos`); os avisos vem iguais."""
     publico = "diretoria" if usuario.get("perfil") == "diretoria" else "operacao"
     # #881: os avisos do SIGA (o processo parado, o protocolo novo, o monitor sem leitura) so' para quem tem `ver_siga`
-    return {"avisos": avisos.listar(conn, publico=publico, com_siga=tem(usuario["perfil"], VER_SIGA)),
-            "resumo": avisos.resumo_mes(conn)}
+    com_siga = tem(usuario["perfil"], VER_SIGA)
+    if vencimentos:
+        return {**pagina_inicio.avisos_e_vencimentos(conn, publico, com_siga), "resumo": avisos.resumo_mes(conn)}
+    return {"avisos": avisos.listar(conn, publico=publico, com_siga=com_siga), "resumo": avisos.resumo_mes(conn)}
 
 
 @router.get("/api/inicio/painel")
 def painel(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
-    """Pagina Inicio (decisoes do dono de 30/11/2026): os numeros da competencia em trabalho, o medido e o protocolado
-    em 12 meses e os proximos vencimentos (`inicio.painel`), os mesmos para todo perfil."""
+    """Pagina Inicio (decisoes do dono de 30/11/2026): os numeros da competencia em trabalho e o medido e o protocolado
+    em 12 meses (`inicio.painel`), os mesmos para todo perfil. Os proximos vencimentos saem com os avisos
+    (`/api/inicio?vencimentos=1`, #947)."""
     return pagina_inicio.painel(conn)
 
 
