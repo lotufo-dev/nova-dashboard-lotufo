@@ -48,3 +48,65 @@ def test_caminho_de_tela_serve_o_index(tmp_path, monkeypatch):
         assert c.get("/assets/nao-existe.js").status_code == 404
         assert c.get("/api/nao-existe").status_code == 404
         assert c.get("/api").status_code == 404   # o namespace inteiro, inclusive a raiz dele
+
+
+# --- issue #947: compressao e cache do que o servidor entrega -------------------------------------------------------
+
+def _dist_com_arquivos(tmp_path, monkeypatch):
+    app = _app_com_dist(tmp_path, monkeypatch)
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir()
+    (dist / "assets" / "index-AbC123.js").write_text("const obra = 'Obra A';\n" * 400, encoding="utf-8")
+    (dist / "favicon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    return app
+
+
+def test_arquivo_com_hash_fica_no_navegador_e_o_index_e_conferido_a_cada_uso(tmp_path, monkeypatch):
+    # o nome de tudo em assets/ leva o hash do conteudo: guarda por um ano. O index aponta para os arquivos da versao no
+    # ar: se o navegador o guardasse, a tela velha continuaria depois do deploy
+    with TestClient(_dist_com_arquivos(tmp_path, monkeypatch)) as c:
+        js = c.get("/assets/index-AbC123.js")
+        assert js.status_code == 200 and js.headers["cache-control"] == "public, max-age=31536000, immutable"
+        for caminho in ("/", "/index.html", "/contratos/7/protocolo", "/favicon.svg"):
+            r = c.get(caminho)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", caminho
+        # conferido pelo ETag: sem mudanca, 304 sem corpo, ainda sem guardar
+        igual = c.get("/", headers={"If-None-Match": c.get("/").headers["etag"]})
+        assert igual.status_code == 304 and igual.headers["cache-control"] == "no-cache" and igual.content == b""
+        # o erro nao leva a ordem de guardar: o .js que falta hoje pode existir na versao seguinte
+        falta = c.get("/assets/nao-existe.js")
+        assert falta.status_code == 404 and "cache-control" not in falta.headers
+        assert "cache-control" not in c.get("/api/health").headers
+
+
+def test_texto_sai_comprimido_e_o_que_ja_e_comprimido_passa_como_esta(tmp_path, monkeypatch):
+    from starlette.responses import JSONResponse, Response
+    from starlette.routing import Route
+    app = _app_com_dist(tmp_path, monkeypatch)
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir()
+    texto = "const obra = 'Obra A';\n" * 400
+    (dist / "assets" / "index-AbC123.js").write_text(texto, encoding="utf-8")
+    corpo = b"%PDF-1.7 " + b"0123456789" * 500
+    grande = {"linhas": [{"obra": "Obra A", "valor_centavos": 100_001 + n} for n in range(300)]}
+    # rotas de prova, registradas antes do mount do frontend (que fica por ultimo e engole o que vier depois)
+    app.router.routes.insert(0, Route("/api/prova/pdf", lambda request: Response(corpo, media_type="application/pdf")))
+    app.router.routes.insert(0, Route("/api/prova/json", lambda request: JSONResponse(grande)))
+    app.router.routes.insert(0, Route("/api/auth/prova", lambda request: JSONResponse({**grande, "csrf": "segredo"})))
+    with TestClient(app) as c:
+        js = c.get("/assets/index-AbC123.js")
+        assert js.headers["content-encoding"] == "gzip" and js.text == texto
+        assert int(js.headers["content-length"]) < len(texto) // 4
+        assert "Accept-Encoding" in js.headers["vary"]
+        j = c.get("/api/prova/json")
+        assert j.headers["content-encoding"] == "gzip" and j.json() == grande
+        # resposta pequena (o health) e arquivo ja' comprimido (o PDF) saem como estao
+        assert "content-encoding" not in c.get("/api/health").headers
+        pdf = c.get("/api/prova/pdf")
+        assert "content-encoding" not in pdf.headers and pdf.content == corpo
+        # a resposta que leva o codigo de CSRF (`/api/auth/`) nunca sai comprimida, por maior que seja (BREACH)
+        auth = c.get("/api/auth/prova")
+        assert "content-encoding" not in auth.headers and auth.json()["csrf"] == "segredo"
+        # o navegador (ou o robo) que nao aceita gzip recebe o texto cru
+        cru = c.get("/assets/index-AbC123.js", headers={"Accept-Encoding": "identity"})
+        assert "content-encoding" not in cru.headers and cru.text == texto
