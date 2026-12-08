@@ -1695,9 +1695,11 @@ def test_aviso_de_notas_pagas_que_nao_cobrem_calcula_a_base_da_cota_uma_vez(exem
     for mid in (a, b, d):
         sincronizacao_rm.notas_da_medicao(c, mid)
     assert len(chamadas) == 3
-    # a nota que falta em `a` chega depois: a leitura seguinte a ve
+    # a nota que falta em `a` chega depois: a leitura seguinte a ve, com a base calculada de novo (uma vez)
     nota(c, 1_000_000, [a], coligada=CONSORCIO, titulos=PAGO(930_000))
+    chamadas.clear()
     assert sincronizacao_rm.pagas_sem_cobrir(c) == esperado[1:]
+    assert len(chamadas) == 1
 
 
 # --- issue #755 (docs/adr/0006): nota e titulo excluidos no RM ficam fora de todo numero do Fechamento ------------
