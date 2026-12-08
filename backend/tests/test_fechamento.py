@@ -1670,6 +1670,38 @@ def test_medicao_de_obra_propria_nao_le_as_notas_da_cota_em_consorcio_dentro_nem
     assert len(medicoes.listar(c, k)) == 2 and len(chamadas) == 1
 
 
+def test_aviso_de_notas_pagas_que_nao_cobrem_calcula_a_base_da_cota_uma_vez(exemplo, monkeypatch):
+    """Issue #947: o aviso "notas pagas nao cobrem a medicao" (`sincronizacao_rm.pagas_sem_cobrir`, lido pela Inicio,
+    pela Obras e pelos Avisos) calcula a base da escolha da cota em consorcio (`fechamento._medicoes`) uma vez para
+    todas as medicoes que esperam a baixa, nao uma por medicao de consorcio, e responde o mesmo. Centavo impar nas
+    notas e nas medicoes; a base nao sobrevive a leitura: a nota que chega depois aparece na seguinte."""
+    c, k = exemplo
+    a = medir(c, k, 1, "2026-09", "protocolada", 2_000_001, aprovado=2_000_001, protocolo="2026-10-02")
+    nota(c, 1_000_001, [a], coligada=CONSORCIO, titulos=PAGO(930_001))
+    b = medir(c, k, 2, "2026-10", "protocolada", 1_500_003, aprovado=1_500_003, protocolo="2026-11-02")
+    nota(c, 1_500_001, [b], coligada=CONSORCIO, titulos=PAGO(1_395_001))
+    d = medir(c, k, 3, "2026-11", "protocolada", 700_001, aprovado=700_001, protocolo="2026-11-20")
+    nota(c, 700_001, [d], coligada=CONSORCIO, titulos=PAGO(651_001))         # cobre: fica fora do aviso
+
+    chamadas = []
+    original = fechamento._medicoes
+    monkeypatch.setattr(fechamento, "_medicoes", lambda conn: chamadas.append(1) or original(conn))
+    esperado = [{"medicao_id": a, "contrato_id": k, "notas_centavos": 1_000_001, "valor_centavos": 2_000_001},
+                {"medicao_id": b, "contrato_id": k, "notas_centavos": 1_500_001, "valor_centavos": 1_500_003}]
+    assert sincronizacao_rm.pagas_sem_cobrir(c) == esperado
+    assert len(chamadas) == 1
+    # fora da leitura, cada medicao de consorcio calcula a sua (a escolha da cota de cada uma, sozinha)
+    chamadas.clear()
+    for mid in (a, b, d):
+        sincronizacao_rm.notas_da_medicao(c, mid)
+    assert len(chamadas) == 3
+    # a nota que falta em `a` chega depois: a leitura seguinte a ve, com a base calculada de novo (uma vez)
+    nota(c, 1_000_000, [a], coligada=CONSORCIO, titulos=PAGO(930_000))
+    chamadas.clear()
+    assert sincronizacao_rm.pagas_sem_cobrir(c) == esperado[1:]
+    assert len(chamadas) == 1
+
+
 # --- issue #755 (docs/adr/0006): nota e titulo excluidos no RM ficam fora de todo numero do Fechamento ------------
 
 def _titulo(c, numero, k):

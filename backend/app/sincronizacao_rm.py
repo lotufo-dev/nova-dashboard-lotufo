@@ -1189,16 +1189,21 @@ def pagas_sem_cobrir(conn) -> list[dict]:
     sem cobertura do valor (aprovado acima da nota, nota centavos abaixo, uma das notas cancelada ou com o vinculo
     desfeito, nota que falta ligar). Elas nao viram recebidas sozinhas; isto so' as lista, para o aviso
     (`notas.avisos`): [{medicao_id, contrato_id, notas_centavos, valor_centavos}]. Nenhum estado muda."""
-    from app import diretoria   # import local: diretoria importa este modulo
-    extras = cobranca_orgao.extras_por_contrato(conn)
-    passos_de = medicoes.passos_das_medicoes(conn)
-    out = []
-    for m in conn.execute(_SQL_ESPERAM_BAIXA + " ORDER BY m.id").fetchall():
-        r = _leitura_do_recebimento(conn, m, extras, passos_de, diretoria.TOLERANCIA_CENTAVOS)
-        if r is not None and not r["cobre"]:
-            out.append({"medicao_id": m["id"], "contrato_id": m["contrato_id"], "notas_centavos": r["notas_centavos"],
-                        "valor_centavos": r["valor_centavos"]})
-    return out
+    from app import diretoria, fechamento   # import local: os dois importam este modulo
+    # Issue #947: cada medicao de consorcio le a base da escolha da cota (`fechamento.notas_da_cota_em_consorcio`, por
+    # `notas_da_medicao`), que percorre todas as medicoes do sistema. Fora de um retrato ela era recalculada uma vez
+    # por medicao (15 vezes e 1,3 s na producao, a cada abertura da Inicio, da Obras e dos Avisos); dentro de
+    # `base_da_cota_na_leitura`, uma vez so', como na lista de medicoes da obra (#825). So' leitura aqui dentro.
+    with fechamento.base_da_cota_na_leitura(conn):
+        extras = cobranca_orgao.extras_por_contrato(conn)
+        passos_de = medicoes.passos_das_medicoes(conn)
+        out = []
+        for m in conn.execute(_SQL_ESPERAM_BAIXA + " ORDER BY m.id").fetchall():
+            r = _leitura_do_recebimento(conn, m, extras, passos_de, diretoria.TOLERANCIA_CENTAVOS)
+            if r is not None and not r["cobre"]:
+                out.append({"medicao_id": m["id"], "contrato_id": m["contrato_id"],
+                            "notas_centavos": r["notas_centavos"], "valor_centavos": r["valor_centavos"]})
+        return out
 
 
 def recebidas_a_mao_sem_cobrir(conn) -> list[dict]:
