@@ -20,7 +20,7 @@ Decidimos assim.
    centavo exato vai ao par), e outro modo só entra com a prova de outro emissor. Sem ele, a conta continua imitando
    a planilha, ponto flutuante do Excel incluído. Em 07/12/2026 o dono decidiu que, nessas saídas, a mão de obra e o
    material do espelho são a BC e a dedução que o DANFSe imprime (a planilha cortava a mão de obra, e quem conferia
-   o ISS à mão achava 1 centavo de diferença em 11 das 26 notas); o INSS continua sobre a mão de obra da planilha.
+   o ISS à mão achava 1 centavo de diferença em 11 das 26 notas). O INSS dessas saídas está no item 6.
 2. **Quem liga a conta é o cadastro, por empresa e município.** `emissores-nfse.yaml`, na raiz do cadastro, diz como
    cada emissor arredonda cada tributo que calcula e por qual emissor cada empresa emite em cada município, com
    `provada_por`: quantas notas conferidas, com a regra de hoje, provaram. Na carga do cadastro, a saída do espelho
@@ -48,6 +48,23 @@ Decidimos assim.
    valores reais no repositório público.
 5. **Regra sem data.** Uma nota emitida antes de uma mudança de base não bate com a regra de hoje. O gabarito a
    registra com `fora: {iss: motivo}` em vez de dar data à regra.
+6. **O INSS sai da mão de obra que o espelho mostra** (issue #979, decisão do dono de 08/12/2026). Na saída em que a
+   mão de obra e o material são a BC e a dedução do DANFSe (item 1), o tributo da obra que incide sobre uma dessas
+   duas linhas, que na prática é o INSS, é o percentual da obra vezes a linha mostrada, em centavos, com o
+   arredondamento da obra (corta ou arredonda) aplicado uma vez (`dinheiro.percentual_de`). Antes ele saía da mão de
+   obra cortada da planilha, e o espelho mostrava uma mão de obra e um INSS que não fechavam com a calculadora.
+   Exemplo inventado, INSS de 11% com corte: nota de 1.000,24; a planilha corta a mão de obra em 400,09 e o INSS dela
+   é 44,00; o espelho mostra a BC, 400,10, e 11% dela são 44,01.
+   Não é prova: o INSS é digitado na emissão e nenhuma conta acerta todas as notas, então o "só entra com 100%" do
+   item 3 não tem como ser cumprido aqui. Nas 25 notas com INSS do gabarito, a conta nova dá o valor impresso em 21 e
+   a antiga em 18; as duas só diferem em 3 notas, e nas 3 a nota traz o valor da conta nova. Por isso a troca não
+   passa pelo `emissores-nfse.yaml` nem muda o sha256 da regra de nenhuma obra: é a conta do motor para as saídas que
+   já têm a conta do emissor, sem `cadastro aplicar`. O gabarito guarda em `acertos` em quantas notas a regra de hoje
+   dá o INSS e o IRRF impressos ao centavo, e o teste conta de novo: a regra não piora nem melhora sem esse número
+   mudar. Onde o ISS incide sobre o total (projeto, e o município em que a base é o valor todo), o espelho mostra a
+   mão de obra da planilha e o INSS continua saindo dela. O IRRF, sobre o total em todas as obras, não muda. Os
+   espelhos já gravados não mudam; o espelho gerado de novo sai com a conta nova, e a conferência da nota continua
+   acusando 1 centavo onde a nota foi digitada de outro jeito.
 
 Consequência: o sha256 da regra muda em toda obra com saída da empresa nos municípios provados, e o `cadastro aplicar`
 grava as regras novas. Os espelhos já gravados não mudam. Espelho de antes da coluna de valor (migração 065) cuja

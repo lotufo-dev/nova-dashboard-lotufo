@@ -813,6 +813,8 @@ pastas vão pela cópia dos arquivos do backup (issues #55 e #441). O caminho gr
    na caixa), é o gabarito do rateio (`espelhos`). `backend/tests/test_espelho_cadastro_real.py` lê o arquivo com
    `DASH_CADASTRO_DIR` apontando para o cadastro real. Nota nova num município ou emissor ainda sem prova entra também
    em `emissores-nfse.yaml` (`provada_por`). ISS ou BC 1 centavo fora é regra errada, nunca se ajusta o gabarito.
+   Nota nova com INSS ou IRRF muda também `acertos`, no mesmo arquivo (em quantas notas a regra dá o valor impresso
+   ao centavo): o teste conta de novo e diz o número.
 5. Gerar o `.docx` no scratchpad com a regra real e abrir no Word contra o espelho real.
 6. Trocar para `situacao: ativa`, commit, merge pela PR (conferência fechada e CI verde), `deploy.ps1 -SemFrontend`,
    `cadastro aplicar --ensaio` (espera `espelho: 1 alterados`) e `aplicar` em produção.

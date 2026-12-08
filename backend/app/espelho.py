@@ -23,7 +23,9 @@ deducao (a parte do valor fora da base: 60% de material, ou 40% de mao de obra q
 o valor da nota vezes o percentual, arredondado no centavo; a base de calculo e' o valor menos a deducao; o tributo e'
 a base vezes a aliquota, arredondado no centavo. `conta_emissor` diz o arredondamento das duas contas; so' `abnt` (meio
 centavo exato vai ao par, NBR 5891) foi provado. Nessa saida a mao de obra e o material do espelho sao a base e a
-deducao do DANFSe (decisao do dono de 07/12/2026); o INSS segue a mao de obra da planilha. Quem liga e' o cadastro
+deducao do DANFSe (decisao do dono de 07/12/2026), e o tributo da obra que incide sobre uma dessas duas linhas (o INSS)
+sai da linha mostrada, em centavos, com o percentual e o arredondamento da obra (issue #979, decisao do dono de
+08/12/2026): quem confere com a calculadora chega no valor do espelho. Quem liga e' o cadastro
 (`emissores-nfse.yaml`), so' na empresa e no municipio em que as notas reais provaram a regra; a regra da obra nao
 pode declarar `conta_emissor`.
 """
@@ -334,6 +336,9 @@ def _parte_da_base(ret: dict, base: str) -> Decimal:
 # so' o que as notas provaram: o emissor nacional arredonda a deducao e o ISS pela NBR 5891 (meio ao par). Outro
 # modo entra com a prova de outro emissor (docs/adr/0032)
 ARREDONDAMENTOS_DO_EMISSOR = {"abnt": "abnt2"}
+# o `trunc`/`round` da obra na conta em centavos sobre a linha mostrada (issue #979)
+ARREDONDAMENTOS_DA_OBRA = {"trunc": "trunc2", "round": "round2"}
+LINHA_DA_BASE = {"mao_de_obra": "mo", "material": "material"}
 
 
 def base_do_emissor(valor_centavos: int, ret: dict, cfg: dict) -> int:
@@ -406,6 +411,17 @@ def calcular(regra: dict, entradas: dict[str, int], competencia: str | None = No
             mat = (valor - mo if m["modo"] == "diferenca"
                    else _excel(valor * _taxa(m["percentual"]), m["arredondamento"]))
         bases = {"mao_de_obra": mo, "material": mat, "total": valor}
+        cent = {"valor": _leitura(valor, "trunc"),
+                "mo": None if mo is None else _leitura(mo, "trunc"),
+                "material": None if mat is None else _leitura(mat, "trunc")}
+        iss = ret.get("iss")
+        linhas_do_danfse = bool(mo is not None and iss and iss.get("conta_emissor") and iss["base"] != "total")
+        if linhas_do_danfse:
+            # issue #958 (decisao do dono de 07/12/2026): a mao de obra e o material do espelho sao a BC e a deducao
+            # que o DANFSe imprime, para quem confere chegar no mesmo ISS
+            bc = base_do_emissor(cent["valor"], ret, iss)
+            cent[LINHA_DA_BASE[iss["base"]]] = bc
+            cent["material" if iss["base"] == "mao_de_obra" else "mo"] = cent["valor"] - bc
         trib = {}
         for t in TRIBUTOS:
             cfg = ret.get(t)
@@ -413,24 +429,21 @@ def calcular(regra: dict, entradas: dict[str, int], competencia: str | None = No
                 trib[t] = None
                 continue
             if cfg.get("conta_emissor"):
-                trib[t] = _conta_emissor(_leitura(valor, "trunc"), ret, cfg)
+                trib[t] = _conta_emissor(cent["valor"], ret, cfg)
+                continue
+            if linhas_do_danfse and cfg["base"] != "total":
+                # issue #979 (decisao do dono de 08/12/2026): com as linhas do DANFSe no espelho, o tributo da obra
+                # sobre a mao de obra ou o material (o INSS) e' o percentual vezes a linha MOSTRADA, em centavos, com
+                # o arredondamento da obra, uma vez so'. A planilha partia da mao de obra cortada, e quem conferia
+                # com a calculadora achava 1 centavo de diferenca
+                trib[t] = dinheiro.percentual_de(cent[LINHA_DA_BASE[cfg["base"]]], (Decimal(cfg["percentual"]),),
+                                                 ARREDONDAMENTOS_DA_OBRA[cfg["arredondamento"]])
                 continue
             bruto = bases[cfg["base"]] * _taxa(cfg["percentual"])
             # `na_celula`: a planilha ja' arredonda o tributo na celula (ROUND das MTPAR); sem ela a
             # celula e' crua e quem corta ou arredonda e' a leitura do espelho
             trib[t] = (_leitura(_excel(bruto, cfg["arredondamento"]), "trunc") if cfg.get("na_celula")
                        else _leitura(bruto, cfg["arredondamento"]))
-        cent = {"valor": _leitura(valor, "trunc"),
-                "mo": None if mo is None else _leitura(mo, "trunc"),
-                "material": None if mat is None else _leitura(mat, "trunc")}
-        iss = ret.get("iss")
-        if mo is not None and iss and iss.get("conta_emissor") and iss["base"] != "total":
-            # issue #958 (decisao do dono de 07/12/2026): a mao de obra e o material do espelho sao a BC e a deducao
-            # que o DANFSe imprime, para quem confere chegar no mesmo ISS. O INSS segue a base da planilha
-            bc = base_do_emissor(cent["valor"], ret, iss)
-            outra = "material" if iss["base"] == "mao_de_obra" else "mo"
-            cent[{"mao_de_obra": "mo", "material": "material"}[iss["base"]]] = bc
-            cent[outra] = cent["valor"] - bc
         liquido = cent["valor"] - (trib["inss"] or 0) - (trib["irrf"] or 0)
         if trib["iss"] is not None and ret["iss"].get("deduz_liquido", True):
             liquido -= trib["iss"]

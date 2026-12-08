@@ -403,13 +403,14 @@ def test_medicao_e_projeto_negativos_sao_recusados():
 
 # --- Issue #958: a conta do emissor da NFS-e (valores inventados) -------------------------------------------------
 
-def _regra_do_emissor(iss_base="mao_de_obra", modo="abnt", parcelas=None, saidas=("medicao",)):
+def _regra_do_emissor(iss_base="mao_de_obra", modo="abnt", parcelas=None, saidas=("medicao",), inss=None):
     """A regra da obra e o `conta_emissor` que o cadastro poe (a regra da obra nao pode declara-lo)."""
     r = espelho.normalizar({
         "contrato": "Obra Própria", "situacao": "ativa",
         "entradas": [{"chave": "medicao", "rotulo": "Valor da medição", "natureza": "medicao"}],
         "parcelas": parcelas or [],
-        "retencoes": {**BASE, "iss": {"percentual": "5", "base": iss_base, "arredondamento": "trunc"}},
+        "retencoes": {**BASE, "iss": {"percentual": "5", "base": iss_base, "arredondamento": "trunc"},
+                      "inss": {**BASE["inss"], **(inss or {})}},
         "saidas": [{"chave": v, "natureza": "medicao", "valor": v, "emissor": "lotufo", "municipio": "Rondonópolis",
                     "modelo": f"{v}.docx"} for v in saidas]})
     for s in r["saidas"]:
@@ -453,7 +454,8 @@ def test_conta_do_emissor_parte_do_valor_mostrado_apos_o_rateio_com_residuo():
 
 def test_conta_do_emissor_so_no_iss_e_entra_no_liquido():
     s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,25")})[0]
-    assert (s["inss"], s["irrf"]) == (4401, 1200)                      # o resto segue a regra da obra (corte)
+    # o IRRF segue a regra da obra (corte); o INSS, 11% da mao de obra mostrada (400,10), com o corte da obra
+    assert (s["inss"], s["irrf"]) == (4401, 1200)
     assert s["liquido"] == s["valor"] - s["inss"] - s["iss"] - s["irrf"]
 
 
@@ -462,13 +464,86 @@ def test_conta_do_emissor_mostra_a_bc_e_a_deducao_do_danfse():
     # planilha mostraria mao de obra 400,10 (corte) e material 600,17, e 5% de 400,10 nao da' 20,01
     s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,27")})[0]
     assert (s["mo"], s["material"], s["iss"]) == (40011, 60016, 2001)
-    assert s["inss"] == 4401                                            # 11% da mao de obra da planilha (400,108)
+    assert s["inss"] == 4401                                            # 11% da mao de obra mostrada: 44,0121
     # ISS sobre o material: a BC e' o material e a deducao, a mao de obra
     s = espelho.calcular(_regra_do_emissor("material"), {"medicao": brl("1.000,27")})[0]
     assert (s["mo"], s["material"], s["iss"]) == (40011, 60016, 3001)   # deducao 400,108 -> 400,11; 600,16 x 5%
     # ISS sobre o total: sem deducao, mao de obra e material seguem a planilha
     s = espelho.calcular(_regra_do_emissor("total"), {"medicao": brl("1.000,27")})[0]
     assert (s["mo"], s["material"]) == (40010, 60017)
+
+
+# --- Issue #979: o INSS sai da mao de obra que o espelho mostra (valores inventados) --------------------------------
+
+def test_inss_sai_da_mao_de_obra_mostrada_e_nao_da_cortada_da_planilha():
+    # decisao do dono de 08/12/2026. 1.000,24: a planilha corta a mao de obra em 400,09 (40% = 400,096) e tirava dela
+    # o INSS, 44,0099 -> 44,00. O espelho mostra a BC do DANFSe, 400,10 (deducao 600,144 -> 600,14), e quem conferia
+    # fazia 400,10 x 11% = 44,011 -> 44,01. Agora o INSS e' o da linha mostrada
+    s = espelho.calcular(_regra_do_emissor(), {"medicao": brl("1.000,24")})[0]
+    assert (s["mo"], s["material"], s["inss"]) == (40010, 60014, 4401)
+    assert s["liquido"] == s["valor"] - s["inss"] - s["iss"] - s["irrf"]
+    # ISS sobre o material: a mao de obra mostrada e' a deducao do DANFSe (400,096 -> 400,10), e o INSS sai dela
+    s = espelho.calcular(_regra_do_emissor("material"), {"medicao": brl("1.000,24")})[0]
+    assert (s["mo"], s["material"], s["inss"]) == (40010, 60014, 4401)
+    # ISS sobre o total: o espelho mostra a mao de obra da planilha (400,09) e o INSS segue saindo dela
+    s = espelho.calcular(_regra_do_emissor("total"), {"medicao": brl("1.000,24")})[0]
+    assert (s["mo"], s["inss"]) == (40009, 4400)
+    # sem a conta do emissor nada muda: mao de obra cortada e o INSS dela
+    s = espelho.calcular(_regra_do_emissor(modo=None), {"medicao": brl("1.000,24")})[0]
+    assert (s["mo"], s["inss"]) == (40009, 4400)
+
+
+@pytest.mark.parametrize("arredondamento, inss", [("trunc", 4400), ("round", 4401)])
+def test_inss_da_mao_de_obra_mostrada_com_o_arredondamento_da_obra(arredondamento, inss):
+    # 1.000,12: deducao 600,072 -> 600,07; mao de obra mostrada 400,05; 11% = 44,0055. A obra que corta mostra 44,00
+    # e a que arredonda, 44,01 (pela planilha, 400,04 x 11% = 44,0044, as duas dariam 44,00). `na_celula` nao muda a
+    # conta: e' um arredondamento so', sobre centavos
+    for na_celula in (False, True):
+        r = _regra_do_emissor(inss={"arredondamento": arredondamento, "na_celula": na_celula})
+        s = espelho.calcular(r, {"medicao": brl("1.000,12")})[0]
+        assert (s["mo"], s["inss"]) == (40005, inss)
+
+
+def test_inss_da_mao_de_obra_mostrada_no_meio_centavo_exato():
+    # 1.003,75: deducao 602,25 (exata); mao de obra mostrada 401,50; 11% = 44,165. O `round` da obra e' meio para cima
+    # (44,17), nao o meio ao par do emissor (44,16); o corte da' 44,16
+    for arredondamento, inss in (("round", 4417), ("trunc", 4416)):
+        s = espelho.calcular(_regra_do_emissor(inss={"arredondamento": arredondamento}), {"medicao": brl("1.003,75")})[0]
+        assert (s["mo"], s["inss"]) == (40150, inss)
+
+
+def test_tributo_da_obra_sobre_o_material_sai_do_material_mostrado():
+    # a regra vale para a linha que for a base. 1.001,82: deducao 601,092 -> 601,09, o material mostrado; 11% dele
+    # = 66,1199 -> 66,11. Pela planilha o material seria 601,10 (1.001,82 - 400,72 cortada) e o tributo, 66,12
+    s = espelho.calcular(_regra_do_emissor(inss={"base": "material"}), {"medicao": brl("1.001,82")})[0]
+    assert (s["mo"], s["material"], s["inss"]) == (40073, 60109, 6611)
+
+
+def test_inss_de_cada_nota_do_rateio_sai_da_mao_de_obra_que_ela_mostra():
+    # rateio com residuo e centavo impar: 3.334,13 x 0,3 = 1.000,239 -> 1.000,24, e o resto 2.333,89. A primeira nota
+    # mostra mao de obra 400,10 (INSS 44,01; pela planilha, 44,00); a segunda, 933,56 (deducao 1.400,334 -> 1.400,33)
+    # e INSS 102,6916 -> 102,69
+    parcelas = [{"chave": "parte-a", "de": "medicao", "fator": "0,3", "arredondamento": "round"},
+                {"chave": "parte-b", "de": "medicao", "resto_de": ["parte-a"]}]
+    r = _regra_do_emissor(parcelas=parcelas, saidas=("parte-a", "parte-b"))
+    s = {x["chave"]: x for x in espelho.calcular(r, {"medicao": brl("3.334,13")})}
+    assert (s["parte-a"]["valor"], s["parte-b"]["valor"]) == (100024, 233389)
+    assert (s["parte-a"]["mo"], s["parte-a"]["inss"]) == (40010, 4401)
+    assert (s["parte-b"]["mo"], s["parte-b"]["inss"]) == (93356, 10269)
+    for x in s.values():
+        assert x["liquido"] == x["valor"] - x["inss"] - x["iss"] - x["irrf"]
+
+
+@pytest.mark.parametrize("iss_base", ["mao_de_obra", "material"])
+@pytest.mark.parametrize("arredondamento", ["trunc", "round"])
+def test_inss_fecha_com_a_calculadora_em_todo_valor(iss_base, arredondamento):
+    # o que a decisao pede: em qualquer nota, 11% da mao de obra que o espelho mostra, cortado ou arredondado (meio
+    # para cima) como a obra manda, e' o INSS do espelho
+    r = _regra_do_emissor(iss_base, inss={"arredondamento": arredondamento})
+    for valor in range(1_000_00, 1_003_00):
+        s = espelho.calcular(r, {"medicao": valor})[0]
+        assert s["inss"] == (s["mo"] * 11 + (50 if arredondamento == "round" else 0)) // 100, valor
+        assert s["mo"] + s["material"] == s["valor"]
 
 
 def test_conta_do_emissor_sobre_a_nota_com_reajuste_negativo_abatido():
@@ -486,6 +561,7 @@ def test_conta_do_emissor_sobre_a_nota_com_reajuste_negativo_abatido():
     s = espelho.calcular(r, {"medicao": brl("1.100,25"), "reajuste": -brl("100,00")})
     assert [x["chave"] for x in s] == ["medicao"]
     assert (s[0]["valor"], s[0]["iss"], s[0]["reajuste_abatido"]) == (100025, 2000, -10000)
+    assert (s[0]["mo"], s[0]["inss"]) == (40010, 4401)                  # issue #979: 11% da mao de obra ja' abatida
 
 
 def test_regra_da_obra_nao_declara_conta_do_emissor():
