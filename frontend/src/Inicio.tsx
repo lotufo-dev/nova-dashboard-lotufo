@@ -484,7 +484,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
         </section>
         <section className="k-grade__lado k-pilha k-pilha--6" aria-labelledby="in-esperando">
           <h2 className="k-titulo-cartao" id="in-esperando">Aguardando terceiros {l && <span className="k-contador">{totalOrgao + fat.length}</span>}</h2>
-          {l && totalOrgao + fat.length === 0 && <section className="k-cartao"><Vazio>Nenhum item aguardando o órgão ou o faturamento.</Vazio></section>}
+          {l && (avisos.dados || avisos.erro) && totalOrgao + fat.length === 0 && <section className="k-cartao"><Vazio>Nenhum item aguardando o órgão ou o faturamento.</Vazio></section>}
           {totalOrgao > 0 && (
             <section className="k-cartao" aria-labelledby="in-orgao">
               <CabecaCartao id="in-orgao" titulo="Do órgão" contagem={totalOrgao} />
@@ -504,8 +504,10 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
           )}
         </section>
       </div>
-      {avisos.dados ? <Vencimentos v={avisos.dados.vencimentos} opera={opera} ir={ir} />
-        : !avisos.erro && <section className="k-cartao"><Carregando rotulo="Carregando os vencimentos…" /></section>}
+      {/* `?.vencimentos`: nos segundos do deploy em que a tela nova fala com o servidor antigo, a resposta vem sem eles */}
+      {avisos.dados?.vencimentos ? <Vencimentos v={avisos.dados.vencimentos} opera={opera} ir={ir} />
+        : avisos.erro ? <Falha titulo="Não foi possível ler os vencimentos." aoTentar={avisos.tentar}>{avisos.erro}</Falha>
+        : !avisos.dados && <section className="k-cartao"><Carregando rotulo="Carregando os vencimentos…" /></section>}
     </div>
   );
 }

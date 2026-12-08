@@ -25,11 +25,13 @@ SEM_COMPRESSAO = DEFAULT_EXCLUDED_CONTENT_TYPES + (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
 # O build do Vite poe o hash do conteudo no nome de tudo o que fica em `assets/`: o arquivo nunca muda com o mesmo
-# nome, entao o navegador o guarda por um ano e nao pergunta de novo. O resto (o index, que aponta para os arquivos da
-# versao no ar, o favicon, as fontes) e' conferido a cada uso pelo ETag: responde 304 sem corpo quando nao mudou, e a
-# versao nova aparece no primeiro carregamento depois do deploy.
+# nome, entao o navegador o guarda por um ano e nao pergunta de novo. A pagina (o index, que aponta para os arquivos da
+# versao no ar) e' conferida a cada uso pelo ETag: responde 304 sem corpo quando nao mudou, e a versao nova aparece no
+# primeiro carregamento depois do deploy. O que sobra (as fontes, o logo, o favicon) nao tem hash e quase nunca muda:
+# fica um dia, para nao custar uma ida ao servidor por arquivo a cada carga da pagina.
 CACHE_DO_ARQUIVO_COM_HASH = "public, max-age=31536000, immutable"
-CACHE_DO_RESTO = "no-cache"
+CACHE_DA_PAGINA = "no-cache"
+CACHE_DO_RESTO = "public, max-age=86400"
 
 # As respostas de `/api/auth/` levam o codigo de CSRF da sessao no corpo (login, `/api/auth/eu`). Elas saem sem
 # compressao: o tamanho de uma resposta comprimida que junta um segredo e texto escolhido por outro denuncia o segredo
@@ -72,7 +74,10 @@ class FrontendSpa(StaticFiles):
             else:
                 raise
         if resposta.status_code < 400:      # o que foi servido (200, 206) ou confirmado (304); o erro nao se guarda
-            resposta.headers["Cache-Control"] = (CACHE_DO_ARQUIVO_COM_HASH if normal.startswith("assets/")
+            # pelo caminho, nao pelo tipo da resposta: o 304 nao leva `Content-Type`. A raiz e o fallback sao o index
+            pagina = normal in ("", ".") or normal.endswith(".html")       # a raiz chega como "." (`os.path.normpath`)
+            resposta.headers["Cache-Control"] = (CACHE_DA_PAGINA if pagina
+                                                 else CACHE_DO_ARQUIVO_COM_HASH if normal.startswith("assets/")
                                                  else CACHE_DO_RESTO)
         return resposta
 

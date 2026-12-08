@@ -67,9 +67,11 @@ def test_arquivo_com_hash_fica_no_navegador_e_o_index_e_conferido_a_cada_uso(tmp
     with TestClient(_dist_com_arquivos(tmp_path, monkeypatch)) as c:
         js = c.get("/assets/index-AbC123.js")
         assert js.status_code == 200 and js.headers["cache-control"] == "public, max-age=31536000, immutable"
-        for caminho in ("/", "/index.html", "/contratos/7/protocolo", "/favicon.svg"):
+        for caminho in ("/", "/index.html", "/contratos/7/protocolo", "/assets/caminho-de-tela"):
             r = c.get(caminho)
             assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", caminho
+        # o que nao e' pagina nem tem hash no nome (o favicon, as fontes, o logo) fica um dia
+        assert c.get("/favicon.svg").headers["cache-control"] == "public, max-age=86400"
         # conferido pelo ETag: sem mudanca, 304 sem corpo, ainda sem guardar
         igual = c.get("/", headers={"If-None-Match": c.get("/").headers["etag"]})
         assert igual.status_code == 304 and igual.headers["cache-control"] == "no-cache" and igual.content == b""

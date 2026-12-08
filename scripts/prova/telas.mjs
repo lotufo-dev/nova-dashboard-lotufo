@@ -186,6 +186,9 @@ export const TELAS = [
   { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".in-pagina #in-vencimentos", simular: comLista },
   { rota: "inicio", id: "inicio-erro", caminho: "/inicio", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/inicio\/painel$/) },
+  // a fila de avisos que nao leu (issue #947): os numeros ficam, e a falha aparece nos dois blocos que ela alimenta
+  { rota: "inicio", id: "inicio-erro-avisos", caminho: "/inicio", perfis: SO_ADMIN, espera: "#conteudo .k-numeros", erro: true,
+    simular: [...falha(/^\/api\/inicio$/), ...comLista] },
   // os selos de variacao (o medido sobe, o protocolado cai) com respostas inteiras no formato do contrato (simulados.mjs)
   { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".k-numeros .k-variacao__selo.k-selo--ruim",
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ prototipo: true }) }, comVencimentos({ prototipo: true }), ...comLista] },

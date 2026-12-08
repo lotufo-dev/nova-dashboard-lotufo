@@ -123,13 +123,25 @@ def test_inicio_com_os_vencimentos_na_mesma_resposta_dos_avisos(client_admin):
     assert client_admin.get("/api/inicio?vencimentos=0").json() == sem
 
 
-def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin):
+def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin, monkeypatch):
     # o painel e' o mesmo para todo perfil, os proximos vencimentos tambem (decisao do dono de 30/11/2026: a diretoria ve
-    # a mesma lista da operacao)
-    from app import auth, db
-    _obra(client_admin)
+    # a mesma lista da operacao). A fila fixa tem um vencimento so' da operacao e outro so' da diretoria: os avisos de
+    # cada perfil sao o recorte dele, e os vencimentos trazem os dois para todos
+    import datetime
+
+    from app import auth, avisos, db, tempo
+    cid = _obra(client_admin)
+    em = lambda dias: (tempo.hoje_local() + datetime.timedelta(days=dias)).isoformat()
+    monkeypatch.setattr(avisos, "FONTES", [lambda conn, hoje: [
+        avisos.aviso("execucao_vencendo", "atencao", "Obra X: execução", cid, "Obra X", data=em(10), sentido="prazo",
+                     publico=("operacao",)),
+        avisos.aviso("garantia_vencendo", "atencao", "Obra X: garantia", cid, "Obra X", data=em(20), sentido="prazo",
+                     publico=("diretoria",))]])
     painel = client_admin.get("/api/inicio/painel").json()
-    vencimentos = client_admin.get("/api/inicio?vencimentos=1").json()["vencimentos"]
+    do_admin = client_admin.get("/api/inicio?vencimentos=1").json()
+    vencimentos = do_admin["vencimentos"]
+    assert [x["tipo"] for x in vencimentos["itens"]] == ["execucao_vencendo", "garantia_vencendo"]
+    assert [a["tipo"] for a in do_admin["avisos"]] == ["execucao_vencendo"]
     c = db.get_conn()
     for perfil in ("diretoria", "engenharia"):
         auth.criar_usuario(c, perfil.capitalize(), f"{perfil}@lotufo.com", "senha-forte-123", perfil)
@@ -138,7 +150,9 @@ def test_painel_e_o_mesmo_para_admin_diretoria_e_engenharia(client_admin):
         r = client_admin.post("/api/auth/login", json={"email": f"{perfil}@lotufo.com", "senha": "senha-forte-123"})
         client_admin.cookies.set("sessao", r.cookies.get("sessao") or client_admin.cookies.get("sessao"))
         assert client_admin.get("/api/inicio/painel").json() == painel
-        assert client_admin.get("/api/inicio?vencimentos=1").json()["vencimentos"] == vencimentos
+        do_perfil = client_admin.get("/api/inicio?vencimentos=1").json()
+        assert do_perfil["vencimentos"] == vencimentos
+        assert [a["tipo"] for a in do_perfil["avisos"]] == ["garantia_vencendo" if perfil == "diretoria" else "execucao_vencendo"]
 
 
 def test_painel_do_inicio_exige_login(client):

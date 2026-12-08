@@ -137,12 +137,27 @@ describe("Início no kit", () => {
     expect(await screen.findByRole("region", { name: /^Vencimentos/ })).toBeTruthy();
     expect(screen.queryByText("Carregando os vencimentos…")).toBeNull();
     cleanup();
-    // a fila falhou: o aviso da falha aparece, os numeros ficam, e os vencimentos nao ficam "carregando" para sempre
+    // a fila falhou: os numeros ficam, e a falha aparece nos dois blocos que ela alimenta (os avisos e os vencimentos),
+    // cada um com o "Tentar novamente"; os vencimentos nao ficam "carregando" para sempre
     const { ApiErro } = await import("./api");
     await abrir(OPERA, { [AVISOS_DA_INICIO]: new ApiErro(500, "Servidor indisponível") });
     expect(screen.getByRole("link", { name: /Medido de outubro/ })).toBeTruthy();
     expect(screen.queryByText("Carregando os vencimentos…")).toBeNull();
     expect(screen.queryByRole("region", { name: /^Vencimentos/ })).toBeNull();
+    expect(screen.getByText("Não foi possível ler os avisos.")).toBeTruthy();
+    expect(screen.getByText("Não foi possível ler os vencimentos.")).toBeTruthy();
+    cleanup();
+    // a tela nova diante do servidor antigo (os segundos do deploy): a resposta vem sem os vencimentos e a tela nao quebra
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho === "/api/inicio/painel") return painel();
+      if (caminho === "/api/medicoes/lista") return LISTA;
+      if (caminho === AVISOS_DA_INICIO) return { avisos: AVISOS };
+      return PROCESSOS;
+    });
+    render(<Inicio ir={vi.fn()} usuario={OPERA} />);
+    expect(await screen.findByRole("region", { name: /^Medições/ })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /^Vencimentos/ })).toBeNull();
+    expect(screen.queryByText("Carregando os vencimentos…")).toBeNull();
   });
 
   it("os três números levam o mês da competência e abrem a página que os explica", async () => {
