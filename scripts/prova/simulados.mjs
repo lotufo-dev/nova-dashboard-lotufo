@@ -362,7 +362,6 @@ const inicioDoPrototipo = () => {
   const protocolado = 692730000, medido = 841265000;
   const meses = [[6.1, 5.2], [4.8, 5.9], [5.6, 4.4], [7.2, 5.8], [6.9, 7.0], [7.8, 6.3], [8.4, 7.5], [7.1, 8.0], [8.9, 6.6], [9.3, 8.7],
     [7.579, 7.62], [medido / 1e8, protocolado / 1e8]];   // em milhoes de reais
-  const itens = INI_PROTO_VENCIMENTOS;
   return {
     hoje: "2026-11-30", competencia: "2026-11",
     medido: { valor_centavos: medido, anterior: { competencia: "2026-10", valor_centavos: 757900000 } },
@@ -371,13 +370,23 @@ const inicioDoPrototipo = () => {
     obras: { protocoladas: 14, ativas: 22, percentual_por_mil: 636 },
     etapas: { em_analise_centavos: 231000000, boletim_centavos: 118000000, protocolado_centavos: protocolado },
     meses: meses.map(([m, p], i) => ({ competencia: mesAntes("2026-11", 11 - i), medido_centavos: Math.round(m * 1e8), protocolado_centavos: Math.round(p * 1e8) })),
-    vencimentos: { itens, total: itens.length, na_tela: 6, grupos: iniGrupos(itens), limites: { critico_ate_dias: 15, breve_ate_dias: 45 } },
   };
 };
 
+/** Os vencimentos da Inicio, que vem com os avisos (GET /api/inicio?vencimentos=1, issue #947): muda so' o campo
+ *  `vencimentos` da resposta verdadeira (para o `ajustar` da prova). `vazio`: nenhum; `prototipo`: os do prototipo
+ *  aprovado; `mais`: linhas alem das seis da tela, para provar o "Ver todos" que abre a tabela. */
+export const vencimentosSimulados = ({ vazio = false, prototipo = false, mais = 0 } = {}) => resposta => {
+  const itens = vazio ? [] : prototipo ? INI_PROTO_VENCIMENTOS : [...INI_VENCIMENTOS, ...Array.from({ length: mais }, (_, i) =>
+    venc("vigencia_vencendo", "prazo", "Pedir prorrogação", "Fim da vigência", `Obra Exemplo ${i + 1}`, "SINFRA", 60 + i, { contrato_id: 20 + i }))];
+  return { ...resposta,
+    vencimentos: { itens, total: itens.length, na_tela: 6, grupos: iniGrupos(itens), limites: { critico_ate_dias: 15, breve_ate_dias: 45 } } };
+};
+
 /** A resposta de GET /api/inicio/painel. `barras`: quantas contratantes o servidor mandaria (mais de seis viram cinco e "Outros");
- *  `vazio`: sem medido, sem barras, sem obra ativa e sem vencimento; `variacoes`: o medido sobe e o protocolado cai. */
-export const inicioSimulado = ({ barras = 5, vazio = false, vencimentos = INI_VENCIMENTOS, prototipo = false, vencimentosMais = 0 } = {}) => {
+ *  `vazio`: sem medido, sem barras e sem obra ativa; `prototipo`: o medido sobe e o protocolado cai. Os vencimentos
+ *  nao vem mais no painel (`vencimentosSimulados`). */
+export const inicioSimulado = ({ barras = 5, vazio = false, prototipo = false } = {}) => {
   if (prototipo) return inicioDoPrototipo();
   const medido = vazio ? 0 : iniCentavos(INI_MESES[11]), protocolado = vazio ? 0 : iniCentavos(INI_PROTOCOLADO[11]);
   const base = INI_BARRAS.slice(0, Math.min(barras, INI_BARRAS.length));
@@ -387,9 +396,6 @@ export const inicioSimulado = ({ barras = 5, vazio = false, vencimentos = INI_VE
   porMil[0] += 1000 - porMil.reduce((n, v) => n + v, 0);
   const valores = linhas.map(l => Math.round(medido * l[2] / total));
   valores[0] += medido - valores.reduce((n, v) => n + v, 0);   // as barras somam o medido, como no servidor
-  // `vencimentosMais`: linhas alem das seis da tela, para provar o "Ver todos" que abre a tabela
-  const itens = vazio ? [] : [...vencimentos, ...Array.from({ length: vencimentosMais }, (_, i) =>
-    venc("vigencia_vencendo", "prazo", "Pedir prorrogação", "Fim da vigência", `Obra Exemplo ${i + 1}`, "SINFRA", 60 + i, { contrato_id: 20 + i }))];
   return {
     hoje: "2026-11-30", competencia: INI_COMPETENCIA,
     medido: { valor_centavos: medido, anterior: vazio ? null : { competencia: mesAntes(INI_COMPETENCIA, 1), valor_centavos: 757900000 } },
@@ -400,7 +406,6 @@ export const inicioSimulado = ({ barras = 5, vazio = false, vencimentos = INI_VE
     etapas: { em_analise_centavos: vazio ? 0 : iniCentavos(231), boletim_centavos: vazio ? 0 : iniCentavos(118), protocolado_centavos: protocolado },
     meses: INI_MESES.map((m, i) => ({ competencia: mesAntes(INI_COMPETENCIA, 11 - i), medido_centavos: vazio ? 0 : iniCentavos(m),
       protocolado_centavos: vazio ? 0 : iniCentavos(INI_PROTOCOLADO[i]) })),
-    vencimentos: { itens, total: itens.length, na_tela: 6, grupos: iniGrupos(itens), limites: { critico_ate_dias: 15, breve_ate_dias: 45 } },
   };
 };
 

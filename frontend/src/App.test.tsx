@@ -63,14 +63,17 @@ const PAINEL_MINIMO = {
   etapas: { em_analise_centavos: 0, boletim_centavos: 0, protocolado_centavos: 0 },
   meses: Array.from({ length: 12 }, (_, i) => ({ competencia: `${i < 3 ? 2025 : 2026}-${String((i + 9) % 12 + 1).padStart(2, "0")}`,
     medido_centavos: 0, protocolado_centavos: 0 })),
-  vencimentos: { itens: [], total: 0, na_tela: 6, grupos: ["reajuste", "prazo", "certidao", "garantia"].map(id => ({ id, rotulo: id, quantidade: 0 })),
-    limites: { critico_ate_dias: 15, breve_ate_dias: 45 } },
 };
+// os vencimentos vem com os avisos da Inicio (GET /api/inicio?vencimentos=1, issue #947)
+const AVISOS_DA_INICIO = "/api/inicio?vencimentos=1";
+const VENCIMENTOS_VAZIOS = { itens: [], total: 0, na_tela: 6, grupos: ["reajuste", "prazo", "certidao", "garantia"].map(id => ({ id, rotulo: id, quantidade: 0 })),
+  limites: { critico_ate_dias: 15, breve_ate_dias: 45 } };
 
 // a lista de Medições sem nada em aberto (GET /api/medicoes/lista, issue #925)
 const LISTA_VAZIA = { hoje: "2026-11-07", em_trabalho: "2026-10", obras: [], limites: { dias_alerta: 10, dias_ruim: 20 },
   numeros: { abertas: 0, com: { lotufo: 0, faturamento: 0, orgao: 0 }, concluidas: 0 }, grupos: [], concluidas: [] };
-const VAZIOS_DA_INICIO: Record<string, unknown> = { "/api/medicoes/lista": LISTA_VAZIA, "/api/inicio": { avisos: [] } };
+const VAZIOS_DA_INICIO: Record<string, unknown> = { "/api/medicoes/lista": LISTA_VAZIA, "/api/inicio": { avisos: [] },
+  [AVISOS_DA_INICIO]: { avisos: [], vencimentos: VENCIMENTOS_VAZIOS } };
 const SEM = { quantidade: 0, criticas: 0, breves: 0, alem_do_prazo: 0 };
 // o Mês de Medições sem obra na competência (GET /api/medicoes/mes, issue #925)
 const FAIXA_VAZIA = { etapas: [], total_centavos: 0, obras: 0, obras_enviaram: 0 };
@@ -88,6 +91,7 @@ describe("App: os Avisos têm página própria (#805)", () => {
     if (caminho === "/api/auth/eu") return eu(perfil);
     if (caminho === "/api/contratos") return [{ ...OBRA, contratante_chave: "sinfra" }];
     if (caminho === "/api/inicio") return { avisos: [AVISO] };
+    if (caminho === AVISOS_DA_INICIO) return { avisos: [AVISO], vencimentos: VENCIMENTOS_VAZIOS };
     return [];
   });
   beforeEach(() => { entrar("admin"); });
@@ -769,6 +773,7 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     if (caminho === "/api/auth/eu") return eu(perfil, permissoes);
     if (caminho === "/api/inicio/painel") return PAINEL_MINIMO;
     if (caminho === "/api/inicio") return { avisos: [] };
+    if (caminho === AVISOS_DA_INICIO) return { avisos: [], vencimentos: VENCIMENTOS_VAZIOS };
     if (caminho === "/api/contratos") return [{ ...OBRA, contratante_chave: "sinfra" }];
     if (caminho === "/api/documentos") return (await import("./documentosTeste")).PAINEL;
     if (caminho === "/api/siga") return SIGA_VAZIO;

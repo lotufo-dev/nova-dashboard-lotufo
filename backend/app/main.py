@@ -8,9 +8,44 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 
 from app import backup as backup_mod
 from app import correio, db, instalacao, integridade, logs
+
+# Issue #947: o servidor mandava tudo cru (o JS da tela com 1,3 MB, o CSS com 316 KB, o JSON do Fechamento com 657 KB).
+# Texto sai em gzip para o navegador que o aceita; o nivel 4 custa 43 ms no JS inteiro, medido na producao, e ele so'
+# e' pedido uma vez por versao (`CACHE_DO_ARQUIVO_COM_HASH`). O que ja' e' comprimido (PDF, planilha, docx, zip, imagem)
+# passa como esta': comprimir de novo gasta processador sem diminuir o arquivo.
+COMPRESSAO_MINIMO_BYTES = 1024
+COMPRESSAO_NIVEL = 4
+SEM_COMPRESSAO = DEFAULT_EXCLUDED_CONTENT_TYPES + (
+    "application/pdf", "application/octet-stream", "application/x-zip-compressed",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+# O build do Vite poe o hash do conteudo no nome de tudo o que fica em `assets/`: o arquivo nunca muda com o mesmo
+# nome, entao o navegador o guarda por um ano e nao pergunta de novo. A pagina (o index, que aponta para os arquivos da
+# versao no ar) e' conferida a cada uso pelo ETag: responde 304 sem corpo quando nao mudou, e a versao nova aparece no
+# primeiro carregamento depois do deploy. O que sobra (as fontes, o logo, o favicon) nao tem hash e quase nunca muda:
+# fica um dia, para nao custar uma ida ao servidor por arquivo a cada carga da pagina.
+CACHE_DO_ARQUIVO_COM_HASH = "public, max-age=31536000, immutable"
+CACHE_DA_PAGINA = "no-cache"
+CACHE_DO_RESTO = "public, max-age=86400"
+
+# As respostas de `/api/auth/` levam o codigo de CSRF da sessao no corpo (login, `/api/auth/eu`). Elas saem sem
+# compressao: o tamanho de uma resposta comprimida que junta um segredo e texto escolhido por outro denuncia o segredo
+# aos poucos, mesmo por HTTPS (ataque BREACH). Sao respostas pequenas; nao ha' ganho a perder.
+SEM_COMPRESSAO_NO_CAMINHO = "/api/auth/"
+
+
+class Compressao(GZipMiddleware):
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith(SEM_COMPRESSAO_NO_CAMINHO):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
 
 class FrontendSpa(StaticFiles):
     """Build do React com fallback para o index em caminho de TELA (fase 3,5).
@@ -25,17 +60,26 @@ class FrontendSpa(StaticFiles):
     """
 
     async def get_response(self, path: str, scope):
+        # O Starlette entrega o caminho ja normalizado para o SO (barra invertida no
+        # Windows) e com ou sem barra inicial conforme a versao: normalizar antes.
+        normal = path.replace("\\", "/").lstrip("/")
         try:
-            return await super().get_response(path, scope)
+            resposta = await super().get_response(path, scope)
         except StarletteHTTPException as e:
-            # O Starlette entrega o caminho ja normalizado para o SO (barra invertida no
-            # Windows) e com ou sem barra inicial conforme a versao: normalizar antes.
-            normal = path.replace("\\", "/").lstrip("/")
             ultimo = normal.rsplit("/", 1)[-1]
             if (e.status_code == 404 and "." not in ultimo
                     and normal != "api" and not normal.startswith("api/")):
-                return await super().get_response("index.html", scope)
-            raise
+                resposta = await super().get_response("index.html", scope)
+                normal = "index.html"
+            else:
+                raise
+        if resposta.status_code < 400:      # o que foi servido (200, 206) ou confirmado (304); o erro nao se guarda
+            # pelo caminho, nao pelo tipo da resposta: o 304 nao leva `Content-Type`. A raiz e o fallback sao o index
+            pagina = normal in ("", ".") or normal.endswith(".html")       # a raiz chega como "." (`os.path.normpath`)
+            resposta.headers["Cache-Control"] = (CACHE_DA_PAGINA if pagina
+                                                 else CACHE_DO_ARQUIVO_COM_HASH if normal.startswith("assets/")
+                                                 else CACHE_DO_RESTO)
+        return resposta
 
 
 def _caracteres(n) -> str:
@@ -79,6 +123,8 @@ def create_app() -> FastAPI:
     # A-04 (10/10/2026): corpo acima do teto da' 413 antes de qualquer rota (ver app/limites.py).
     from app.limites import LimiteDeCorpo
     app.add_middleware(LimiteDeCorpo)
+    app.add_middleware(Compressao, minimum_size=COMPRESSAO_MINIMO_BYTES, compresslevel=COMPRESSAO_NIVEL,
+                       exclude_content_types=SEM_COMPRESSAO)
     # #3 (limite de login por origem): cota de tentativas erradas por IP, uma por app
     from app.auth import LimitePorOrigem
     app.state.limite_login = LimitePorOrigem()

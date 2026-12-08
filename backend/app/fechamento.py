@@ -320,7 +320,13 @@ _BASE_DA_COTA: contextvars.ContextVar[dict | None] = contextvars.ContextVar("fec
 def base_da_cota_na_leitura(conn):
     """Um retrato so' do banco (`db.leitura`) em que a base de `notas_da_cota_em_consorcio` e' calculada uma vez, na
     primeira medicao que a pede, e reaproveitada pelas outras. So' leitura dentro dele: a base nao ve o que se gravar
-    depois de calculada. Fora dele (e noutra conexao), cada chamada calcula a sua, como sempre."""
+    depois de calculada. Fora dele (e noutra conexao), cada chamada calcula a sua, como sempre.
+    Aberto dentro de outro da mesma conexao, e' o de fora que vale (como `db.leitura` dentro de uma transacao): o
+    retrato e a base sao os mesmos, e quem fecha e' o de fora. E' o que deixa `notas.avisos` ler os dois avisos de
+    notas que nao cobrem a medicao com uma base so' (#947)."""
+    if _memo_da_base(conn) is not None:
+        yield conn
+        return
     with db.leitura(conn):
         marca = _BASE_DA_COTA.set({"conn": conn})
         try:

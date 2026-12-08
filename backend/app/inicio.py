@@ -22,10 +22,14 @@ mesma competencia, com as mesmas medicoes, e fecham entre si:
 - medido e protocolado em 12 meses: as 12 ultimas competencias fechadas, cada uma com as duas contas acima. O
   protocolado e' o da competencia (o medido das medicoes dela ja' protocoladas), nunca maior que o medido dela.
 
-Proximos vencimentos: a fila de avisos (`avisos.listar`, de todo publico, sem o SIGA), so' os tipos de `PROVIDENCIA`
+Proximos vencimentos: a fila de avisos (`avisos.listar`, de todo publico), so' os tipos de `PROVIDENCIA`
 com prazo e data, cada um na janela da propria fonte (nenhuma janela nova). A mesma lista para todo perfil (decisao de
 30/11/2026). O tom de cada linha sai daqui (`VENCIMENTO_CRITICO_DIAS`, `VENCIMENTO_BREVE_DIAS`); a tela nao refaz o
 limite e filtra pelo `grupo` sem contar (`grupos`).
+
+Os vencimentos e os avisos do perfil saem da MESMA leitura da fila (`avisos_e_vencimentos`, issue #947): a fila e' a
+parte cara da pagina, e a Inicio a lia duas vezes por abertura, uma em cada rota. O painel (`painel`) ficou so' com os
+numeros, que nao dependem dela e pintam primeiro.
 
 `_a_receber`, `CICLO` e `_ultimas_12_competencias` ficam aqui porque outras paginas os leem (lista de Obras, matriz
 do Resumo das medicoes); a Inicio nao os mostra mais.
@@ -45,7 +49,7 @@ VENCIMENTOS_TETO = 60               # o maximo de linhas que a resposta traz
 
 # os tipos de aviso que entram nos proximos vencimentos: o grupo do filtro, a providencia e o detalhe
 PROVIDENCIA = {
-    "reajuste_pleito": ("reajuste", "Pedir reajuste", None),                # o detalhe e' a data-base (`_vencimentos`)
+    "reajuste_pleito": ("reajuste", "Pedir reajuste", None),                # o detalhe e' a data-base (`vencimentos`)
     "execucao_vencendo": ("prazo", "Pedir prorrogação", "Fim da execução"),
     "vigencia_vencendo": ("prazo", "Pedir prorrogação", "Fim da vigência"),
     "endosso_garantia": ("garantia", "Entregar endosso", "Endosso do seguro-garantia"),
@@ -159,15 +163,17 @@ def _situacao_do_prazo(dias: int) -> str:
     return "critico" if dias <= VENCIMENTO_CRITICO_DIAS else "breve" if dias <= VENCIMENTO_BREVE_DIAS else "neutro"
 
 
-def _vencimentos(conn, hoje: datetime.date) -> dict:
-    """Proximos vencimentos: os avisos de fato (`avisos.listar`, de todo publico e sem o SIGA) dos tipos de
-    `PROVIDENCIA`, com prazo (`sentido` "prazo") e data, cada um na janela da propria fonte. O aviso das certidoes de
+def vencimentos(conn, hoje: datetime.date, fila: list[dict] | None = None) -> dict:
+    """Proximos vencimentos: os avisos de fato (`avisos.listar`, de todo publico) dos tipos de `PROVIDENCIA`, com
+    prazo (`sentido` "prazo") e data, cada um na janela da propria fonte. O aviso das certidoes de
     uma empresa abre uma linha por certidao que venceu ou vence, pela validade dela (a que falta nao tem data). O
     vencido entra, com os dias negativos. Da data mais proxima (ou mais vencida) para a mais longe; empate pela obra.
-    Todas ate' `VENCIMENTOS_TETO`; `total` e a quantidade de cada grupo contam todas."""
+    Todas ate' `VENCIMENTOS_TETO`; `total` e a quantidade de cada grupo contam todas.
+    `fila`: a fila de todo publico ja' lida (`avisos_e_vencimentos`); sem ela, le a sua, sem o SIGA. Com ou sem o
+    SIGA na fila o resultado e' o mesmo: nenhum tipo de `PROVIDENCIA` nasce do SIGA."""
     obras = medicoes._obras_com_contratante(conn)
     linhas = []
-    for a in avisos.listar(conn, hoje, publico="todos", com_siga=False):
+    for a in (avisos.listar(conn, hoje, publico="todos", com_siga=False) if fila is None else fila):
         if a["tipo"] not in PROVIDENCIA or a["sentido"] != "prazo" or not a["data"]:
             continue
         grupo, providencia, detalhe = PROVIDENCIA[a["tipo"]]
@@ -222,9 +228,20 @@ def _numeros(conn, hoje: datetime.date) -> dict:
 
 def painel(conn, hoje: datetime.date | None = None) -> dict:
     """O painel e' o mesmo para todo perfil. Os numeros saem de um retrato so' do banco (`db.leitura`, como o
-    Fechamento e o Resumo das medicoes); os vencimentos leem a fila de avisos depois, fora dele (a fila e' a mesma da
-    tela Avisos, que nao roda num retrato)."""
+    Fechamento e o Resumo das medicoes). Os vencimentos nao vem aqui desde a issue #947: saem com os avisos
+    (`avisos_e_vencimentos`), da mesma leitura da fila."""
     hoje = hoje or tempo.hoje_local()
     with db.leitura(conn):
         numeros = _numeros(conn, hoje)
-    return {"hoje": hoje.isoformat(), **numeros, "vencimentos": _vencimentos(conn, hoje)}
+    return {"hoje": hoje.isoformat(), **numeros}
+
+
+def avisos_e_vencimentos(conn, publico: str, com_siga: bool, hoje: datetime.date | None = None) -> dict:
+    """Os avisos do perfil e os proximos vencimentos da Inicio, de UMA leitura da fila (issue #947; antes eram duas
+    por abertura da pagina, cerca de 450 ms cada na producao). A fila e' lida de todo publico, com o SIGA so' para quem
+    o ve; os avisos sao o recorte do perfil (`avisos.do_publico`, o mesmo de `avisos.listar`) e os vencimentos, os de
+    todo publico, iguais para todo perfil (decisao do dono de 30/11/2026). Fora de um retrato do banco, como a tela
+    Avisos le a fila."""
+    hoje = hoje or tempo.hoje_local()
+    fila = avisos.listar(conn, hoje, publico="todos", com_siga=com_siga)
+    return {"avisos": avisos.do_publico(fila, publico), "vencimentos": vencimentos(conn, hoje, fila)}

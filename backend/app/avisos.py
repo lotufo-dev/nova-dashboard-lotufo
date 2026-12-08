@@ -154,6 +154,13 @@ def quem_age(a: dict) -> str:
     return "orgao" if a.get("tipo") in _ESPERA_O_ORGAO else "lotufo"
 
 
+def do_publico(fila: list[dict], publico: str) -> list[dict]:
+    """O recorte do perfil sobre uma fila ja' lida (`listar`), na ordem dela: "todos" e' a fila inteira. O unico
+    lugar que decide o que cada publico ve: `listar` passa por aqui, e a Inicio, que le a fila de todo publico uma vez
+    para os vencimentos, recorta dela os avisos do perfil (`inicio.avisos_e_vencimentos`, #947)."""
+    return fila if publico == "todos" else [a for a in fila if publico in a["publico"]]
+
+
 def listar(conn, hoje: datetime.date | None = None, publico: str = "operacao", natureza: str = "fato",
            com_siga: bool = True) -> list[dict]:
     """A fila de avisos do perfil. So' os de `natureza` "fato" (issue #649): os de "ausencia" nao aparecem para
@@ -162,8 +169,7 @@ def listar(conn, hoje: datetime.date | None = None, publico: str = "operacao", n
     hoje = hoje or tempo.hoje_local()
     fontes = FONTES if com_siga else [f for f in FONTES if f is not _de_siga]
     todos = [_com_dias(a, hoje) for fonte in fontes for a in fonte(conn, hoje) if a.get("natureza", "fato") == natureza]
-    if publico != "todos":
-        todos = [a for a in todos if publico in a["publico"]]
+    todos = do_publico(todos, publico)
     # a parte do nome que a tela poe em cinza (`nome_obra`); so' quando o aviso leva o nome inteiro da obra dele
     nomes = {r["id"]: nome_obra.campos(r) for r in conn.execute(f"SELECT c.id, {nome_obra.COLUNAS} FROM contratos c")}
     for a in todos:

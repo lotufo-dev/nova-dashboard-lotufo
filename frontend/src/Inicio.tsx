@@ -18,10 +18,12 @@ import "./inicio.css";
 // INICIO no kit (prototipo aprovado de 03/12/2026, docs/adr/0031): a lista de trabalho do dia. Tres numeros da
 // competencia em trabalho no alto; "Acoes pendentes" (as medicoes com a Lotufo, as planilhas e cartas do mes e o que
 // ha' a conferir), "Aguardando terceiros" (o orgao e o faturamento) e os Vencimentos. Cada bloco le a rota da tela de
-// origem, para o numero ser o mesmo nas duas (`.claude/rules/paineis.md`): os numeros e os vencimentos de
-// GET /api/inicio/painel, as medicoes de GET /api/medicoes/lista (a Fila de Medicoes), os avisos de GET /api/inicio (a
-// regra de quem age, `avisos.quem_age`) e os processos sem medicao de GET /api/siga/a-conferir. O ato de cada linha
-// leva a' pagina onde ele se faz, ja' no passo.
+// origem, para o numero ser o mesmo nas duas (`.claude/rules/paineis.md`): os numeros de GET /api/inicio/painel, as
+// medicoes de GET /api/medicoes/lista (a Fila de Medicoes), os avisos de GET /api/inicio (a regra de quem age,
+// `avisos.quem_age`) e os processos sem medicao de GET /api/siga/a-conferir. O ato de cada linha leva a' pagina onde
+// ele se faz, ja' no passo.
+// Issue #947: os vencimentos vem junto com os avisos (`?vencimentos=1`), da mesma leitura da fila no servidor; antes
+// vinham no painel, e a fila era lida duas vezes por abertura. Os numeros pintam sem esperar a fila.
 
 type Referencia = { competencia: string; valor_centavos: number } | null;
 type Tom = "critico" | "breve" | "neutro";
@@ -37,13 +39,14 @@ export type PainelInicio = {
   medido: { valor_centavos: number; anterior: Referencia };
   protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null };
   obras: { protocoladas: number; ativas: number; percentual_por_mil: number | null };
-  vencimentos: {
-    itens: VencimentoDoPainel[]; total: number; na_tela: number;
-    grupos: { id: GrupoVencimento; rotulo: string; quantidade: number }[];
-    limites: { critico_ate_dias: number; breve_ate_dias: number };
-  };
+};
+export type VencimentosDaInicio = {
+  itens: VencimentoDoPainel[]; total: number; na_tela: number;
+  grupos: { id: GrupoVencimento; rotulo: string; quantidade: number }[];
+  limites: { critico_ate_dias: number; breve_ate_dias: number };
 };
 type AvisoDaInicio = Aviso & { quem_age?: "lotufo" | "orgao"; data?: string | null };
+export type AvisosDaInicio = { avisos: AvisoDaInicio[]; vencimentos: VencimentosDaInicio };
 type ProcessoAConferir = {
   id: number; numero: string; nome: string | null; contrato_id: number | null; obra: string | null; o_que_e: string | null;
   medicao_proposta: { id: number; titulo: string } | null; dias_sem_movimentacao: number | null;
@@ -306,11 +309,10 @@ function prazoDe(dias: number): { texto: string; tom: "ruim" | "alerta" | "neutr
   return { texto: `em ${dias} ${dias === 1 ? "dia" : "dias"}`, tom: dias <= 15 ? "ruim" : dias <= 45 ? "alerta" : "neutro" };
 }
 
-function Vencimentos({ p, opera, ir }: { p: PainelInicio; opera: boolean; ir: Ir }) {
+function Vencimentos({ v, opera, ir }: { v: VencimentosDaInicio; opera: boolean; ir: Ir }) {
   const { busca } = useRota();
   const [todos, setTodos] = useState(false);
   const fatia: Fatia = FATIAS.includes(busca.aba as Fatia) ? busca.aba as Fatia : "proximos";
-  const v = p.vencimentos;
   const assunto = v.grupos.some(g => g.id === busca.assunto) ? busca.assunto : "";
   const contratantes = [...new Set(v.itens.map(i => i.contratante).filter((c): c is string => !!c))].sort((a, b) => a.localeCompare(b, "pt-BR"));
   const contratante = contratantes.includes(busca.contratante ?? "") ? busca.contratante : "";
@@ -391,7 +393,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const verSiga = pode(usuario, "ver_siga");
   const painel = useLeitura<PainelInicio>("/api/inicio/painel");
   const lista = useLeitura<ListaMedicoes>("/api/medicoes/lista");
-  const avisos = useLeitura<{ avisos: AvisoDaInicio[] }>("/api/inicio");
+  const avisos = useLeitura<AvisosDaInicio>("/api/inicio?vencimentos=1");
   const processos = useLeitura<ProcessoAConferir[]>(verSiga && opera ? "/api/siga/a-conferir" : null);
   const abertos = useAberto();
 
@@ -482,7 +484,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
         </section>
         <section className="k-grade__lado k-pilha k-pilha--6" aria-labelledby="in-esperando">
           <h2 className="k-titulo-cartao" id="in-esperando">Aguardando terceiros {l && <span className="k-contador">{totalOrgao + fat.length}</span>}</h2>
-          {l && totalOrgao + fat.length === 0 && <section className="k-cartao"><Vazio>Nenhum item aguardando o órgão ou o faturamento.</Vazio></section>}
+          {l && (avisos.dados || avisos.erro) && totalOrgao + fat.length === 0 && <section className="k-cartao"><Vazio>Nenhum item aguardando o órgão ou o faturamento.</Vazio></section>}
           {totalOrgao > 0 && (
             <section className="k-cartao" aria-labelledby="in-orgao">
               <CabecaCartao id="in-orgao" titulo="Do órgão" contagem={totalOrgao} />
@@ -502,7 +504,10 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
           )}
         </section>
       </div>
-      {p && <Vencimentos p={p} opera={opera} ir={ir} />}
+      {/* `?.vencimentos`: nos segundos do deploy em que a tela nova fala com o servidor antigo, a resposta vem sem eles */}
+      {avisos.dados?.vencimentos ? <Vencimentos v={avisos.dados.vencimentos} opera={opera} ir={ir} />
+        : avisos.erro ? <Falha titulo="Não foi possível ler os vencimentos." aoTentar={avisos.tentar}>{avisos.erro}</Falha>
+        : !avisos.dados && <section className="k-cartao"><Carregando rotulo="Carregando os vencimentos…" /></section>}
     </div>
   );
 }

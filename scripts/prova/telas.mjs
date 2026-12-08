@@ -32,7 +32,7 @@
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
 import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
-         fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo,
+         fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo, vencimentosSimulados,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          PDF_ILEGIVEL,
@@ -92,6 +92,8 @@ const COM_EM_ABERTO = opcoes => [{ caminho: /^\/api\/a-receber$/, corpo: aRecebe
 const COM_FECHAMENTO = opcoes => [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas(opcoes) }];
 // issue #925: a fila de Medicoes com os valores do prototipo aprovado (ver simulados.mjs)
 const comLista = [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo() }];
+// os vencimentos da Inicio vem com os avisos (GET /api/inicio?vencimentos=1, issue #947): a prova troca so' esse campo
+const comVencimentos = opcoes => ({ caminho: /^\/api\/inicio$/, ajustar: vencimentosSimulados(opcoes) });
 const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo [role=menuitem]:has-text("${item}")` }];
 // a pagina da medicao no kit: as abas dos passos, a janela do kit, o e-mail do passo Envio da nota e a justificativa dele
 const PASSOS_MED = '[role=tablist][aria-label="Passos da medição"]';
@@ -184,18 +186,21 @@ export const TELAS = [
   { rota: "inicio", id: "inicio", caminho: "/inicio", perfis: TODOS, espera: ".in-pagina #in-vencimentos", simular: comLista },
   { rota: "inicio", id: "inicio-erro", caminho: "/inicio", perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/inicio\/painel$/) },
+  // a fila de avisos que nao leu (issue #947): os numeros ficam, e a falha aparece nos dois blocos que ela alimenta
+  { rota: "inicio", id: "inicio-erro-avisos", caminho: "/inicio", perfis: SO_ADMIN, espera: "#conteudo .k-numeros", erro: true,
+    simular: [...falha(/^\/api\/inicio$/), ...comLista] },
   // os selos de variacao (o medido sobe, o protocolado cai) com respostas inteiras no formato do contrato (simulados.mjs)
   { rota: "inicio", id: "inicio-variacoes", caminho: "/inicio", perfis: ["diretoria"], espera: ".k-numeros .k-variacao__selo.k-selo--ruim",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ prototipo: true }) }, ...comLista] },
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ prototipo: true }) }, comVencimentos({ prototipo: true }), ...comLista] },
   // nada medido, nenhuma medicao aberta e nenhum vencimento: cada bloco diz que nao ha' nada
   { rota: "inicio", id: "inicio-vazio", caminho: "/inicio", perfis: ["diretoria"], espera: ".in-pagina .k-vazio",
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vazio: true }) },
+    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vazio: true }) }, comVencimentos({ vazio: true }),
       { caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo({ vazia: true }) }] },
   // a aba Vencidos: o clique troca a tabela e o endereco guarda a aba
   { rota: "inicio", id: "inicio-vencimentos", caminho: "/inicio", perfis: TODOS, antes: "#in-vencimentos",
     espera: '[role=group][aria-label="Vencimentos"] button:nth-child(2)[aria-pressed=true]',
     passos: [{ clicar: '[role=group][aria-label="Vencimentos"] button:nth-child(2)' }],
-    simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: inicioSimulado({ vencimentosMais: 2 }) }, ...comLista] },
+    simular: [comVencimentos({ mais: 2 }), ...comLista] },
   // a ultima rede: uma resposta que a tela nao sabe desenhar derruba o desenho e aparece "A tela parou de responder"
   { rota: "inicio", id: "tela-parou", caminho: "/inicio", perfis: TODOS, espera: ".falha", parou: true,
     simular: [{ caminho: /^\/api\/inicio\/painel$/, corpo: RESPOSTA_QUE_QUEBRA }] },

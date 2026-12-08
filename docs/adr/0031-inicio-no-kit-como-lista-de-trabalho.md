@@ -12,6 +12,9 @@ Decidimos cinco coisas.
    `GET /api/medicoes/lista`, a Fila de Medições; os avisos de `GET /api/inicio`, com `quem_age`; os processos do SIGA
    sem medição de `GET /api/siga/a-conferir`, só para quem tem `ver_siga` e opera. Cada número fica com uma definição
    só (`.claude/rules/paineis.md`), e a falha de uma leitura mostra a falha no bloco dela sem derrubar os outros.
+   Desde 08/12/2026 (issue #947) os vencimentos vêm com os avisos, em `GET /api/inicio?vencimentos=1`: os dois saem
+   da fila de avisos, que é a parte cara da página, e o servidor a lia duas vezes por abertura. O painel ficou só com
+   os números, que pintam primeiro.
 2. **Nenhuma conta de dinheiro mudou.** O Medido abre o Fechamento do mês; o Protocolado e as obras protocoladas
    abrem o Mês das medições, onde aparece o mesmo número (`resumo_medicoes._protocolado_ate`, na mesma altura). A
    troca do Protocolado para `fechamento.protocolado_das_competencias` mexe no número e na referência da variação e

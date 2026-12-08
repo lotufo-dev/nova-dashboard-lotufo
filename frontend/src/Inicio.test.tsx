@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Aviso } from "./Alertas";
-import Inicio, { type PainelInicio, type VencimentoDoPainel } from "./Inicio";
+import Inicio, { type PainelInicio, type VencimentoDoPainel, type VencimentosDaInicio } from "./Inicio";
 import type { AtoDaLista, LinhaDaLista, ListaMedicoes } from "./listaMedicoes";
 import type { ComQuem } from "./filaMedicoes";
 import type { Usuario } from "./Login";
@@ -9,8 +9,8 @@ import type { Usuario } from "./Login";
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
 
-// Obras, medicoes, valores e datas inventados. As quatro leituras da Inicio: o painel (numeros e vencimentos), a lista
-// de Medicoes, os avisos e os processos do SIGA sem medicao.
+// Obras, medicoes, valores e datas inventados. As quatro leituras da Inicio: o painel (os numeros), a lista de
+// Medicoes, os avisos com os vencimentos (uma leitura so' da fila no servidor, #947) e os processos do SIGA sem medicao.
 const OPERA = { id: 1, nome: "Pessoa da Engenharia", email: "eng@exemplo.com.br", perfil: "admin", permissoes: ["ver_siga"] } as unknown as Usuario;
 const DIRETORIA = { ...OPERA, perfil: "diretoria" } as unknown as Usuario;
 
@@ -33,10 +33,11 @@ const painel = (): PainelInicio => ({
   medido: { valor_centavos: 841_265_000, anterior: { competencia: "2026-09", valor_centavos: 757_900_000 } },
   protocolado: { valor_centavos: 692_730_000, anterior: { competencia: "2026-09", ate: "2026-10-30", valor_centavos: 700_000_000 } },
   obras: { protocoladas: 14, ativas: 22, percentual_por_mil: 636 },
-  vencimentos: { itens: ITENS, total: 4, na_tela: 6, limites: { critico_ate_dias: 15, breve_ate_dias: 45 },
-    grupos: [{ id: "reajuste", rotulo: "Reajuste", quantidade: 1 }, { id: "prazo", rotulo: "Prazo", quantidade: 2 },
-      { id: "certidao", rotulo: "Certidão", quantidade: 1 }] },
 });
+const VENCIMENTOS: VencimentosDaInicio = { itens: ITENS, total: 4, na_tela: 6, limites: { critico_ate_dias: 15, breve_ate_dias: 45 },
+  grupos: [{ id: "reajuste", rotulo: "Reajuste", quantidade: 1 }, { id: "prazo", rotulo: "Prazo", quantidade: 2 },
+    { id: "certidao", rotulo: "Certidão", quantidade: 1 }] };
+const AVISOS_DA_INICIO = "/api/inicio?vencimentos=1";
 
 const NOMES = ["Planilha e carta", "Análise do órgão", "Espelhos", "Notas", "Envio da nota"];
 const QUEM: (ComQuem | null)[] = ["lotufo", "lotufo", "orgao", "lotufo", "faturamento", "lotufo"];
@@ -85,13 +86,14 @@ async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}
     if (falha[caminho]) throw falha[caminho];
     if (caminho === "/api/inicio/painel") return painel();
     if (caminho === "/api/medicoes/lista") return LISTA;
-    if (caminho === "/api/inicio") return { avisos: AVISOS };
+    if (caminho === AVISOS_DA_INICIO) return { avisos: AVISOS, vencimentos: VENCIMENTOS };
     if (caminho === "/api/siga/a-conferir") return PROCESSOS;
     throw new Error(`rota inesperada: ${caminho}`);
   });
   const ir = vi.fn();
   render(<Inicio ir={ir} usuario={usuario} />);
-  await screen.findByRole("region", { name: /^Vencimentos/ });
+  if (!falha[AVISOS_DA_INICIO]) await screen.findByRole("region", { name: /^Vencimentos/ });
+  else await screen.findByText("Não foi possível ler os avisos.");
   if (!falha["/api/medicoes/lista"]) await screen.findByRole("region", { name: /^Medições/ });
   return { ir, pedidos };
 }
@@ -112,6 +114,50 @@ describe("Início no kit", () => {
     await abrir(OPERA, { "/api/medicoes/lista": new ApiErro(500, "Servidor indisponível") });
     expect(screen.getByText("Não foi possível ler as medições.")).toBeTruthy();
     expect(regiao(/^Vencimentos/)).toBeTruthy();
+  });
+
+  it("lê a fila de avisos uma vez: os vencimentos vêm com os avisos, e os números pintam antes deles (#947)", async () => {
+    const { pedidos } = await abrir();
+    // uma chamada so' para a fila (avisos e vencimentos juntos); nenhuma para /api/inicio sem os vencimentos
+    expect(pedidos.filter(c => c.startsWith("/api/inicio")).sort()).toEqual(["/api/inicio/painel", AVISOS_DA_INICIO].sort());
+    cleanup();
+    // a fila ainda lendo: os numeros ja' estao na tela, e os vencimentos mostram que estao carregando
+    let soltar: (v: unknown) => void = () => {};
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho === "/api/inicio/painel") return painel();
+      if (caminho === "/api/medicoes/lista") return LISTA;
+      if (caminho === AVISOS_DA_INICIO) return new Promise(r => { soltar = r; });
+      return PROCESSOS;
+    });
+    render(<Inicio ir={vi.fn()} usuario={OPERA} />);
+    expect(await screen.findByRole("link", { name: /Medido de outubro/ })).toBeTruthy();
+    expect(screen.getByText("Carregando os vencimentos…")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /^Vencimentos/ })).toBeNull();
+    await act(async () => { soltar({ avisos: AVISOS, vencimentos: VENCIMENTOS }); });
+    expect(await screen.findByRole("region", { name: /^Vencimentos/ })).toBeTruthy();
+    expect(screen.queryByText("Carregando os vencimentos…")).toBeNull();
+    cleanup();
+    // a fila falhou: os numeros ficam, e a falha aparece nos dois blocos que ela alimenta (os avisos e os vencimentos),
+    // cada um com o "Tentar novamente"; os vencimentos nao ficam "carregando" para sempre
+    const { ApiErro } = await import("./api");
+    await abrir(OPERA, { [AVISOS_DA_INICIO]: new ApiErro(500, "Servidor indisponível") });
+    expect(screen.getByRole("link", { name: /Medido de outubro/ })).toBeTruthy();
+    expect(screen.queryByText("Carregando os vencimentos…")).toBeNull();
+    expect(screen.queryByRole("region", { name: /^Vencimentos/ })).toBeNull();
+    expect(screen.getByText("Não foi possível ler os avisos.")).toBeTruthy();
+    expect(screen.getByText("Não foi possível ler os vencimentos.")).toBeTruthy();
+    cleanup();
+    // a tela nova diante do servidor antigo (os segundos do deploy): a resposta vem sem os vencimentos e a tela nao quebra
+    api.mockImplementation(async (caminho: string) => {
+      if (caminho === "/api/inicio/painel") return painel();
+      if (caminho === "/api/medicoes/lista") return LISTA;
+      if (caminho === AVISOS_DA_INICIO) return { avisos: AVISOS };
+      return PROCESSOS;
+    });
+    render(<Inicio ir={vi.fn()} usuario={OPERA} />);
+    expect(await screen.findByRole("region", { name: /^Medições/ })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /^Vencimentos/ })).toBeNull();
+    expect(screen.queryByText("Carregando os vencimentos…")).toBeNull();
   });
 
   it("os três números levam o mês da competência e abrem a página que os explica", async () => {
