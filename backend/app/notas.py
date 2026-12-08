@@ -547,15 +547,20 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                                     f"a medição ({dinheiro.format_brl(x['medicao_centavos'])})"})
     # depois da issue #714 (docs/adr/0006): o par do aviso acima. As notas ligadas estao pagas no RM e nao cobrem o
     # valor da medicao; ela nao vira recebida sozinha e, sem o aviso, ficava protocolada sem ninguem saber por que
-    from app import sincronizacao_rm     # import local: sincronizacao_rm importa este modulo
-    for x in sincronizacao_rm.pagas_sem_cobrir(conn):
+    from app import fechamento, sincronizacao_rm     # import local: os dois importam este modulo
+    # Issue #947: os dois avisos abaixo leem a base da escolha da cota em consorcio (`sincronizacao_rm.notas_da_medicao`).
+    # Num retrato so' ela e' calculada uma vez para os dois; cada um sozinho calculava a sua. So' leitura aqui dentro.
+    with fechamento.base_da_cota_na_leitura(conn):
+        pagas = sincronizacao_rm.pagas_sem_cobrir(conn)
+        recebidas = sincronizacao_rm.recebidas_a_mao_sem_cobrir(conn)
+    for x in pagas:
         out.append({"tipo": "notas_pagas_nao_cobrem", "nota_id": None, "numero": None, "medicao_id": x["medicao_id"],
                     "contrato_id": x["contrato_id"], "dias": None,
                     "mensagem": f"notas pagas somam {dinheiro.format_brl(x['notas_centavos'])} e não cobrem a medição "
                                 f"({dinheiro.format_brl(x['valor_centavos'])})"})
     # decisao de 17/11/2026 (docs/adr/0006): a recebida a' mao com nota ligada que nao cobre o valor dela nao recebe
     # a nota que falta sozinha; avisa na medicao, onde o administrador anexa o PDF da outra nota
-    for x in sincronizacao_rm.recebidas_a_mao_sem_cobrir(conn):
+    for x in recebidas:
         out.append({"tipo": "recebida_notas_nao_cobrem", "nota_id": None, "numero": None, "medicao_id": x["medicao_id"],
                     "contrato_id": x["contrato_id"], "dias": None,
                     "mensagem": f"recebida à mão com notas de {dinheiro.format_brl(x['notas_centavos'])}, que não cobrem "

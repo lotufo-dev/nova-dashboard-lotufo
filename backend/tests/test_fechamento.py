@@ -1702,6 +1702,51 @@ def test_aviso_de_notas_pagas_que_nao_cobrem_calcula_a_base_da_cota_uma_vez(exem
     assert len(chamadas) == 1
 
 
+def test_os_dois_avisos_de_notas_que_nao_cobrem_leem_a_base_da_cota_uma_vez(exemplo, monkeypatch):
+    """Issue #947, segunda parte: `notas.avisos` le dois avisos que partem da base da escolha da cota em consorcio, o
+    das notas pagas que nao cobrem (`pagas_sem_cobrir`) e o da recebida a' mao (`recebidas_a_mao_sem_cobrir`, que le
+    `notas_da_medicao` por medicao). Cada um calculava a sua base; num retrato so', os dois leem a mesma, e os avisos
+    saem iguais. A leitura de dentro nao fecha a de fora (`base_da_cota_na_leitura` aberta dentro de outra). Centavo
+    impar nas notas e nas medicoes."""
+    from app import notas as notas_fiscais
+    c, k = exemplo
+    a = medir(c, k, 1, "2026-09", "protocolada", 2_000_001, aprovado=2_000_001, protocolo="2026-10-02")
+    nota(c, 1_000_001, [a], coligada=CONSORCIO, titulos=PAGO(930_001))
+    b = medir(c, k, 2, "2026-10", "protocolada", 1_500_003, aprovado=1_500_003, protocolo="2026-11-02")
+    nota(c, 1_500_001, [b], coligada=CONSORCIO, titulos=PAGO(1_395_001))
+    esperado = [x for x in notas_fiscais.avisos(c, datetime.date(2026, 12, 1)) if x["tipo"] == "notas_pagas_nao_cobrem"]
+    assert [(x["medicao_id"], x["mensagem"]) for x in esperado] == [
+        (a, "notas pagas somam R$ 10.000,01 e não cobrem a medição (R$ 20.000,01)"),
+        (b, "notas pagas somam R$ 15.000,01 e não cobrem a medição (R$ 15.000,03)")]
+
+    chamadas = []
+    original = fechamento._medicoes
+    monkeypatch.setattr(fechamento, "_medicoes", lambda conn: chamadas.append(1) or original(conn))
+    # a recebida a' mao do aviso par: basta a lista ter uma medicao de consorcio para a leitura dela pedir a base
+    monkeypatch.setattr("app.conciliacao.recebidas_a_mao", lambda conn: {a})
+    assert sincronizacao_rm.pagas_sem_cobrir(c) and len(chamadas) == 1
+    chamadas.clear()
+    sincronizacao_rm.recebidas_a_mao_sem_cobrir(c)
+    assert len(chamadas) == 1                               # sozinho, cada aviso calcula a sua
+    chamadas.clear()
+    lidos = notas_fiscais.avisos(c, datetime.date(2026, 12, 1))
+    assert len(chamadas) == 1                               # juntos, uma so'
+    assert [x for x in lidos if x["tipo"] == "notas_pagas_nao_cobrem"] == esperado
+    # aberta dentro de outra, a leitura de dentro usa a base da de fora e nao a encerra
+    chamadas.clear()
+    with fechamento.base_da_cota_na_leitura(c):
+        sincronizacao_rm.notas_da_medicao(c, a)
+        with fechamento.base_da_cota_na_leitura(c):
+            sincronizacao_rm.notas_da_medicao(c, b)
+        assert c.in_transaction                             # o retrato de fora continua aberto
+        sincronizacao_rm.notas_da_medicao(c, a)
+        assert len(chamadas) == 1
+    assert not c.in_transaction
+    # fechada a de fora, a base nao sobrevive: a nota que chega depois aparece na leitura seguinte
+    nota(c, 1_000_000, [a], coligada=CONSORCIO, titulos=PAGO(930_000))
+    assert [x["medicao_id"] for x in notas_fiscais.avisos(c, datetime.date(2026, 12, 1)) if x["tipo"] == "notas_pagas_nao_cobrem"] == [b]
+
+
 # --- issue #755 (docs/adr/0006): nota e titulo excluidos no RM ficam fora de todo numero do Fechamento ------------
 
 def _titulo(c, numero, k):
