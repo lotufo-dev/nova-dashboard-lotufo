@@ -193,7 +193,9 @@ Cada nota que o espelho pede: um emissor, um município, um valor.
 **Emissor da NFS-e**:
 O sistema em que a nota é emitida: o emissor nacional ou o da prefeitura. Não confundir com o emissor da saída, que é
 a empresa. O tributo que o emissor da NFS-e calcula (hoje, o ISS) segue o arredondamento dele, provado pelas notas
-emitidas (`docs/adr/0032`); o que é digitado na emissão (INSS, IRRF) segue a regra da obra.
+emitidas (`docs/adr/0032`); o que é digitado na emissão (INSS, IRRF) segue a regra da obra. Onde o espelho mostra a
+base e a dedução da nota como mão de obra e material, o INSS é o percentual e o arredondamento da obra sobre a mão de
+obra mostrada.
 
 **Pacote**:
 O conjunto de documentos do protocolo, montado na ordem que o órgão exige: ofício, notas, certidões,

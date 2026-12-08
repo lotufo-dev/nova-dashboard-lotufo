@@ -4,16 +4,19 @@ O gabarito do espelho e' a NFS-e emitida (P21): `gabaritos-espelho.yaml`, no rep
 conferidas na producao (tributos e a BC impressa no DANFSe) e os espelhos reais do motor antigo (rateio, o `valor` de
 cada saida, e a regressao dos campos que a regra de hoje ainda reproduz). Os valores reais ficam la'; aqui so' a conta.
 O ISS e a BC batem ao centavo (regra do emissor da NFS-e, `emissores-nfse.yaml`); INSS e IRRF, digitados na emissao e
-sem prova de regra (P22), ate' 1 centavo da regra da obra.
+sem prova de regra (P22), ate' 1 centavo da regra da obra. Onde o espelho mostra a BC e a deducao do DANFSe, o INSS e'
+o percentual vezes a mao de obra mostrada (issue #979), e `acertos` no gabarito diz em quantas notas a regra de hoje
+da' o INSS e o IRRF impressos ao centavo.
 """
 import io
 import os
 import zipfile
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 import yaml
-from app import cadastro_arquivos, cli, espelho, espelho_docx
+from app import cadastro_arquivos, cli, dinheiro, espelho, espelho_docx
 
 
 def _cadastro_real() -> Path | None:
@@ -40,7 +43,7 @@ def brl(t) -> int:
 def _gabaritos() -> dict:
     pasta = _cadastro_real()
     if pasta is None or not (pasta / "gabaritos-espelho.yaml").is_file():
-        return {"notas": [], "espelhos": []}
+        return {"notas": [], "espelhos": [], "acertos": {}}
     return yaml.safe_load((pasta / "gabaritos-espelho.yaml").read_text(encoding="utf-8"))
 
 
@@ -98,6 +101,26 @@ def test_regra_real_reproduz_a_nfse(cadastro, nota):
             assert s[t] is None, t
         else:
             assert abs(s[t] - brl(nota[t])) <= TOLERANCIA_SEM_PROVA, t
+            cfg, iss = saida["retencoes"][t], saida["retencoes"]["iss"]
+            if cfg["base"] != "total" and iss.get("conta_emissor") and iss["base"] != "total":
+                # issue #979: com as linhas do DANFSe no espelho, o tributo fecha com a calculadora sobre a linha
+                mostrada = s[espelho.LINHA_DA_BASE[cfg["base"]]]
+                assert s[t] == dinheiro.percentual_de(mostrada, (Decimal(cfg["percentual"]),),
+                                                      espelho.ARREDONDAMENTOS_DA_OBRA[cfg["arredondamento"]]), t
+
+
+def test_inss_e_irrf_acertam_as_notas_que_o_gabarito_declara(cadastro):
+    """INSS e IRRF nao tem prova de regra (sao digitados na emissao), mas a regra nao piora nem melhora sem o cadastro
+    dizer: `acertos` no gabarito e' em quantas notas a regra de hoje da' o valor impresso, ao centavo. Issue #979: o
+    INSS pela mao de obra mostrada acerta todas as que a mao de obra da planilha acertava e mais as que destoavam da
+    linha mostrada."""
+    contado = {"inss": 0, "irrf": 0}
+    for n in GABARITOS["notas"]:
+        s = _pela_regra(_saida_da_nota(cadastro[n["obra"]]["regra"], n), brl(n["valor"]))
+        for t in contado:
+            if n[t] is not None and t not in (n.get("fora") or {}):
+                contado[t] += s[t] == brl(n[t])
+    assert contado == GABARITOS["acertos"]
 
 
 def test_regra_do_emissor_chega_as_saidas_provadas(cadastro):
