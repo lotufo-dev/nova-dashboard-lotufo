@@ -65,14 +65,14 @@ describe("os três casos de aviso", () => {
 
   it("justificativa: caixa de moldura grossa com o campo obrigatório dentro", () => {
     const aoMudar = vi.fn();
-    render(<JustificativaEnvio id="just" valor="" aoMudar={aoMudar} notaDivergente />);
-    const campo = screen.getByLabelText("Motivo do envio com a nota divergente (obrigatório)");
+    render(<JustificativaEnvio id="just" valor="" aoMudar={aoMudar} />);
+    const campo = screen.getByLabelText("Justificativa (obrigatória para enviar sem apostilamento)");
     const caixa = campo.closest(".justificativa")!;
     expect(caixa).not.toBeNull();
     expect(caixa.querySelector(".aviso, .glifo")).toBeNull();      // nao e' faixa de aviso: e' a caixa do campo
     expect(campo.getAttribute("aria-invalid")).toBeNull();
-    fireEvent.change(campo, { target: { value: "ISS retido a maior pela prefeitura" } });
-    expect(aoMudar).toHaveBeenCalledWith("ISS retido a maior pela prefeitura");
+    fireEvent.change(campo, { target: { value: "apostilamento a caminho do órgão" } });
+    expect(aoMudar).toHaveBeenCalledWith("apostilamento a caminho do órgão");
     expect(regra(".justificativa")).toMatch(/border:\s*var\(--borda-justificativa\)/);
     expect(tokensCss).toMatch(/--borda-justificativa:\s*var\(--borda-grossa\) solid var\(--cor-tinta\)/);
   });

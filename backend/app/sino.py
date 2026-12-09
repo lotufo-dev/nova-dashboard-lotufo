@@ -175,7 +175,8 @@ def _respostas(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
         out.append(_item(f"resposta:{r['medicao_id']}:{r['ate']}", "resposta", 3, f"{r['orgao']} respondeu",
                          _medicao_e_obra(r, r["obra"]), em,
                          {"tipo": "medicao", "contrato_id": r["contrato_id"], "medicao_id": r["medicao_id"],
-                          "passo": "analise"}, medicao_id=r["medicao_id"], ate=r["ate"]))
+                          "passo": "notas" if r.get("faturamento") else "analise"},       # #996
+                         medicao_id=r["medicao_id"], ate=r["ate"]))
     return out
 
 

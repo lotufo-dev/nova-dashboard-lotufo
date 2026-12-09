@@ -181,6 +181,8 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     # espelho, 1 enquanto nao houver nota). A cota so' se soma com todas casadas. Import local: notas importa este modulo.
     from app import notas as _notas
     d["notas_faltam"] = _notas.faltam(conn, medicao_id)
+    # issue #996: as notas que esperam o "Validar" do passo Notas: o passo da vez continua o Notas e o envio trava
+    d["notas_a_validar"] = len(_notas.a_validar(conn, medicao_id))
     # issue #914: em que revisao a cobranca esta' (nula na de protocolo unico), a mesma leitura das outras telas
     d["revisao"] = revisoes_do_protocolo(conn, medicao_id).get(medicao_id)
     # o resumo do passo Pagamento (a cota da Lotufo na medicao + a irma valida do par), pronto: a tela nao soma
@@ -1080,9 +1082,10 @@ def registrar_protocolo(conn, usuario_id: int, medicao_id: int, data: str,
             motivos.append(NOTA_NAO_EMITIDA)
         if exige_nota:
             # Issue #562 (revisor, rodada 1 da PR #581): a nota divergente do espelho tambem trava o protocolo feito
-            # fora, como no envio pelo sistema: so' passa assumida e justificada, e a ressalva a registra
+            # fora, como no envio pelo sistema: so' passa assumida e justificada, e a ressalva a registra. Desde a
+            # issue #996, a nota que espera o "Validar" do passo Notas (no lugar da nota divergente)
             from app import protocolo as _protocolo   # import local: protocolo importa este modulo
-            divergentes = [x["mensagem"] for x in _protocolo.notas_divergentes(conn, [m])]
+            divergentes = [x["mensagem"] for x in _protocolo.notas_a_validar(conn, [m])]
             pendencias += divergentes
             motivos += divergentes
         ressalva = None

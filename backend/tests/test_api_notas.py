@@ -94,7 +94,8 @@ def test_declarar_vincular_e_justificar(client_admin, ambiente_api, monkeypatch)
     # o vinculo manual com NF do RM saiu: a rota nao existe mais e a lista nao vem na resposta
     assert "candidatas_rm" not in client_admin.get(f"/api/medicoes/{mid}/notas").json()
     assert client_admin.post(f"/api/medicoes/{mid}/notas/vincular", json={"nota_id": 1}).status_code in (404, 405)
-    assert client_admin.post("/api/notas/99999/justificar", json={"justificativa": "ok"}).status_code == 422
+    # issue #996: a justificativa escrita da nota divergente saiu (a janela do "Validar" a substitui)
+    assert client_admin.post("/api/notas/99999/justificar", json={"justificativa": "ok"}).status_code in (404, 405)
 
 
 def test_sem_permissao_nao_anexa(medicao_qualquer, client_diretoria):
@@ -369,3 +370,57 @@ def test_espelho_espera_a_revisao_registrada_ser_enviada(client_admin, ambiente_
     assert client_admin.post(f"/api/contratos/{cid}/espelho", json=corpo).status_code == 201
     d = client_admin.get(f"/api/medicoes/{mid}").json()
     assert (d["estado"], d["valor_protocolado_centavos"]) == ("espelho_gerado", 719_190_72)
+
+
+# --- issue #996: o "Validar" do passo Notas ---------------------------------------------------------------------------
+
+def _nota_anexada(client_admin, cid, monkeypatch, iss_mais=0, valor_mais=0):
+    """Espelho gerado e a nota anexada com o ISS ou o valor bruto acima dos da saida (em centavos)."""
+    from app import espelho
+    r = client_admin.post(f"/api/contratos/{cid}/espelho", json={"numero": 27, "competencia": "2026-08",
+                                                                  "entradas": {"medicao": "719.190,73"}})
+    assert r.status_code == 201, r.text
+    esp = client_admin.get(f"/api/espelhos/{r.json()['espelho_id']}").json()
+    saida = {**next(s for s in esp["saidas"] if s["natureza"] == "medicao"), "municipio": "Cuiabá"}
+    mid = next(m["id"] for m in esp["medicoes"] if m["tipo"] == "execucao")
+    texto = _nota_como({**saida, "valor": saida["valor"] + valor_mais}, 3107)
+    texto = texto.replace("Vl. ISSQN: R$" + espelho._fmt(saida["iss"]), "Vl. ISSQN: R$" + espelho._fmt(saida["iss"] + iss_mais))
+    _fixar_texto(monkeypatch, texto)
+    r = client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("3107.pdf", PDF, "application/pdf")})
+    assert r.status_code == 201, r.text
+    return mid, r.json()
+
+
+def test_validar_grupo_2_pede_a_confirmacao_e_dois_cliques_dao_um_200_e_um_409(client_admin, ambiente_api, monkeypatch):
+    import threading
+    mid, anexada = _nota_anexada(client_admin, ambiente_api, monkeypatch, iss_mais=301)
+    assert anexada["estado"] != "nota_emitida"               # a nota arrastada de grupo 2 espera o "Validar"
+    (x,) = client_admin.get(f"/api/medicoes/{mid}/notas").json()["a_validar"]
+    assert x["grupo"] == 2 and [d["campo"] for d in x["diferencas"] if d["grau"] == "divergente"] == ["iss"]
+    r = client_admin.post(f"/api/medicoes/{mid}/notas/validar", json={})
+    assert r.status_code == 409 and r.json()["detail"] == notas.CONFIRMAR_DIFERENCAS
+    largada, respostas = threading.Barrier(2), []
+
+    def dispara():
+        largada.wait()
+        respostas.append(client_admin.post(f"/api/medicoes/{mid}/notas/validar", json={"confirmar": True}))
+    ts = [threading.Thread(target=dispara) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    assert client_admin.get(f"/api/medicoes/{mid}/notas").json()["a_validar"] == []
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='nota.validacao'").fetchone()[0] == 1
+        assert c.execute("SELECT estado FROM medicoes WHERE id=?", (mid,)).fetchone()[0] == "nota_emitida"
+    finally:
+        c.close()
+
+
+def test_validar_grupo_3_e_409_e_nao_muda_nada(client_admin, ambiente_api, monkeypatch):
+    mid, anexada = _nota_anexada(client_admin, ambiente_api, monkeypatch, valor_mais=1)     # um centavo no bruto
+    assert anexada["estado"] != "nota_emitida"
+    (x,) = client_admin.get(f"/api/medicoes/{mid}/notas").json()["a_validar"]
+    assert x["grupo"] == 3
+    r = client_admin.post(f"/api/medicoes/{mid}/notas/validar", json={"confirmar": True})
+    assert r.status_code == 409 and "A NF 3107 diverge do espelho em valor" in r.json()["detail"], r.text
+    assert client_admin.get(f"/api/medicoes/{mid}/notas").json()["a_validar"][0]["grupo"] == 3

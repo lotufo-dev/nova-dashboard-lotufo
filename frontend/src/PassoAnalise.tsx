@@ -18,7 +18,7 @@ import { Contador, Falha, Janela, Selo } from "./pecasKit";
 import { diaMes } from "./Passos";
 import { type DetalhePlanilha, rotuloVersao, type Versao } from "./PlanilhaCarta";
 import {
-  CLASSIFICACOES, EVENTO_RESPOSTAS_LIDAS, ORIGEM_DA_RESPOSTA, ROTULO_CLASSIFICACAO, type Classificacao, type PlanilhaDaResposta,
+  CLASSIFICACOES, doFaturamento, EVENTO_RESPOSTAS_LIDAS, ORIGEM_DA_RESPOSTA, ROTULO_CLASSIFICACAO, type Classificacao, type PlanilhaDaResposta,
   type RespostaOrgao,
 } from "./respostasOrgao";
 import { type PainelSiga, type ProcessoSiga } from "./siga";
@@ -267,7 +267,7 @@ function JanelaOutros({ medicaoId, resposta, aoFechar, aoSalvo }: {
 }
 
 /** As respostas por e-mail lidas das conversas que o sistema enviou (#644): a da planilha/carta e, desde a #957, as da
- *  nota e do espelho, no desenho da mensagem do kit; a que trouxe o link de acompanhamento (#667) leva o selo
+ *  nota (a do espelho, que e' do faturamento, fica no passo Notas desde a #996), no desenho da mensagem do kit; a que trouxe o link de acompanhamento (#667) leva o selo
  *  "Protocolo do SIGA" e o processo dela. Dos anexos, so' a planilha .xlsx fica guardada (#954); o resto tem so' o
  *  nome. Quem opera classifica cada uma com um clique (#957). */
 function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
@@ -459,7 +459,8 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   useEffect(() => {
     let vivo = true;
     const ler = () => api<RespostaOrgao[]>(`/api/medicoes/${m.id}/respostas-orgao`)
-      .then(r => { if (vivo) setRespostas(Array.isArray(r) ? r : []); }).catch(() => {});
+      // #996: a resposta do faturamento (conversa do espelho) fica no passo Notas, com a nota que ela trouxe
+      .then(r => { if (vivo) setRespostas(Array.isArray(r) ? r.filter(x => !doFaturamento(x)) : []); }).catch(() => {});
     // #667: a resposta nova pode ter trazido o protocolo do SIGA (o processo nasce na leitura): a tela SIGA e' relida
     const reler = () => { ler(); setRelido(n => n + 1); };
     ler();
@@ -518,7 +519,7 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
             focar aoCancelar={() => setNovo(false)} aoConcluir={() => { setNovo(false); aoMudar(); }} />
         )}
         {processo}
-        {/* #957: as respostas da nota e do espelho chegam depois da Analise */}
+        {/* #957: as respostas da nota chegam depois da Analise */}
         <Respostas respostas={respostas} siga={siga} medicaoId={m.id} aoClassificada={edita ? classificada : undefined} />
         {janelaAceite}
       </>

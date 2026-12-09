@@ -9,7 +9,7 @@ consulta que lista mensagem e' a de `consulta_da_conversa`, filtrada pelo identi
 envio (`envios.conversa_id`), com o token de quem enviou. Nenhuma funcao deste modulo lista a caixa de entrada,
 busca por texto ou le mensagem de outra conversa; quem decide quais conversas ler e' `respostas_orgao.py`. Dos
 anexos dessas mensagens, so' o conteudo da planilha .xlsx e' baixado (`planilhas_da_mensagem`, #954): ela pode virar a
-proxima versao da planilha da medicao.
+proxima versao da planilha da medicao; e, na conversa do e-mail do espelho, o PDF da nota (`pdfs_da_mensagem`, #996).
 """
 import base64
 import datetime
@@ -52,6 +52,7 @@ _UPLOAD_HOSTS = ("https://outlook.office.com/", "https://outlook.office365.com/"
 # #954: por que a planilha .xlsx da resposta do orgao nao foi baixada (vai para a tela como motivo)
 PLANILHA_GRANDE = f"maior que {MAX_TOTAL // (1024 * 1024)} MB: não foi baixada"
 PLANILHA_FALHOU = "o anexo não pôde ser baixado do e-mail"
+PDF_GRANDE = f"maior que {arquivos.TETO_BYTES // (1024 * 1024)} MB: não foi baixado"     # issue #996
 
 
 def configuracao() -> dict:
@@ -280,14 +281,24 @@ class ClienteCorreio:
         uma volta como (nome, conteudo, None), ou (nome, None, motivo) quando nao se baixa: `PLANILHA_GRANDE` (passa
         de `teto_bytes`; nada se baixa) ou `PLANILHA_FALHOU` (o Graph recusou ou devolveu conteudo invalido). A falha
         de um anexo nao impede a resposta de entrar (segunda revisao da #954)."""
+        return self._baixar_anexos(mensagem, teto_bytes, ".xlsx", PLANILHA_GRANDE)
+
+    def pdfs_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None, str | None]]:
+        """Issue #996: o conteudo dos PDFs anexados a uma mensagem da conversa do e-mail do espelho (a nota que o
+        faturamento devolve), como `planilhas_da_mensagem`: (nome, conteudo, None), ou (nome, None, motivo) com
+        `PDF_GRANDE` ou `PLANILHA_FALHOU`. Quem decide que conversa tem o PDF baixado e' `respostas_orgao`."""
+        return self._baixar_anexos(mensagem, teto_bytes, ".pdf", PDF_GRANDE)
+
+    def _baixar_anexos(self, mensagem: dict, teto_bytes: int, extensao: str,
+                       grande: str) -> list[tuple[str, bytes | None, str | None]]:
         out: list[tuple[str, bytes | None, str | None]] = []
         mid = urllib.parse.quote(mensagem.get("_graph_id") or "", safe="")
         for a in mensagem.get("_anexos_graph") or []:
             nome = a["name"]
-            if not nome.lower().endswith(".xlsx") or not a.get("id"):
+            if not nome.lower().endswith(extensao) or not a.get("id"):
                 continue
             if int(a.get("size") or 0) > teto_bytes:
-                out.append((nome, None, PLANILHA_GRANDE))
+                out.append((nome, None, grande))
                 continue
             try:
                 r = self._json("GET", f"/me/messages/{mid}/attachments/{urllib.parse.quote(a['id'], safe='')}")
@@ -302,7 +313,7 @@ class ClienteCorreio:
             except ValueError:
                 out.append((nome, None, PLANILHA_FALHOU))
                 continue
-            out.append((nome, dados, None) if len(dados) <= teto_bytes else (nome, None, PLANILHA_GRANDE))
+            out.append((nome, dados, None) if len(dados) <= teto_bytes else (nome, None, grande))
         return out
 
     def _json(self, metodo: str, caminho: str, corpo: dict | None = None, headers: dict | None = None) -> dict:
@@ -451,14 +462,22 @@ class CorreioSimulado:
 
     def planilhas_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None, str | None]]:
         """O conteudo do .xlsx anexado e' o arquivo de mesmo nome na pasta da conversa simulada, quando existe."""
+        return self._baixar_anexos(mensagem, teto_bytes, ".xlsx", PLANILHA_GRANDE)
+
+    def pdfs_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None, str | None]]:
+        """Issue #996: o PDF anexado e' o arquivo de mesmo nome na pasta da conversa simulada, quando existe."""
+        return self._baixar_anexos(mensagem, teto_bytes, ".pdf", PDF_GRANDE)
+
+    def _baixar_anexos(self, mensagem: dict, teto_bytes: int, extensao: str,
+                       grande: str) -> list[tuple[str, bytes | None, str | None]]:
         out: list[tuple[str, bytes | None, str | None]] = []
         pasta = self._respostas / str(mensagem.get("_conversa") or "")
         for nome in mensagem.get("_anexos") or []:
-            if not nome.lower().endswith(".xlsx") or "/" in nome or "\\" in nome or nome.startswith("."):
+            if not nome.lower().endswith(extensao) or "/" in nome or "\\" in nome or nome.startswith("."):
                 continue
             arq = pasta / nome
             if arq.is_file():
-                out.append((nome, arq.read_bytes(), None) if arq.stat().st_size <= teto_bytes else (nome, None, PLANILHA_GRANDE))
+                out.append((nome, arq.read_bytes(), None) if arq.stat().st_size <= teto_bytes else (nome, None, grande))
         return out
 
     def remetente(self) -> str:

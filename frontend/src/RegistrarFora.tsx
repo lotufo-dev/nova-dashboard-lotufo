@@ -67,7 +67,6 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   const [oficio, setOficio] = useState("");
   const [processo, setProcesso] = useState("");
   const [obs, setObs] = useState("");
-  const [motivo, setMotivo] = useState("");
   const [eml, setEml] = useState<File | null>(null);
   const [apesar, setApesar] = useState(false);
   const [justificativa, setJustificativa] = useState("");
@@ -125,13 +124,10 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
         return itens.map(i => ({ texto: `${i.tipo}${varias && i.entidade ? ` · ${i.entidade}` : ""}`, vencida: true }));
       }).filter((p, i, l) => l.findIndex(x => x.texto === p.texto) === i),
       ...[...new Set(medicoesEscolhidas.flatMap(m => (m.notas ?? [])
-        .filter(n => (n.situacao ?? "ativa") === "ativa" && divergente(n.conferencia)).map(n => n.numero)))]
+        .filter(n => (n.situacao ?? "ativa") === "ativa" && !n.validada_em && divergente(n.conferencia)).map(n => n.numero)))]
         .map(nf => ({ texto: `Nota ${nf} diverge do espelho`, vencida: false })),
     ];
   const comPendencia = listaPendencias.length > 0;
-  // #562: com nota divergente do espelho, o motivo vai num campo proprio no envio da nota
-  const diverge = modoNota && escolhidos.some(e => divergente(e.divergencias)
-    || (e.irmas ?? []).some(i => !irmasFora.includes(i.medicao_id) && divergente(i.divergencias)));
   // segunda revisao da PR #984 (achado 7): sem a justificativa no envio da nota, a observacao faz as vezes dela
   const semApostilamento = modoNota && escolhidos.some(e => (codigos[e.chave] ?? []).includes("sem_apostilamento"));
   const um = marcados.length === 1;
@@ -142,13 +138,12 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
     data: !data ? "Informe a data do envio." : data > hojeLocal() ? "A data do envio não pode ser futura." : undefined,
     obs: semApostilamento && obs.trim().length < MIN_JUSTIFICATIVA ? SEM_APOSTILAMENTO
       : modoNota && !obs.trim() && !(um && oficio.trim()) && !(um && processo.trim()) && !eml ? SEM_COMO : undefined,
-    motivo: diverge && motivo.trim().length < MIN_JUSTIFICATIVA ? `Escreva o motivo, com ${MIN_JUSTIFICATIVA} caracteres ou mais.` : undefined,
     apesar: comPendencia && !apesar ? "Marque para registrar o envio com as pendências." : undefined,
     justificativa: !modoNota && comPendencia && justificativa.trim().length < MIN_JUSTIFICATIVA ? JUSTIFICATIVA_CURTA : undefined,
   };
   type Chave = keyof typeof faltas;
   const erroDe = (c: Chave) => (tentou ? faltas[c] : undefined);
-  const ids: Record<Chave, string> = { data: `${id}-data`, obs: `${id}-obs`, motivo: `${id}-motivo`, apesar: `${id}-apesar`, justificativa: `${id}-just` };
+  const ids: Record<Chave, string> = { data: `${id}-data`, obs: `${id}-obs`, apesar: `${id}-apesar`, justificativa: `${id}-just` };
 
   const fechar = () => { if (parcial) aoRecarregar(); aoFechar(); };
 
@@ -180,7 +175,6 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
         for (const i of juntas) fd.append("irma_ids", String(i.medicao_id));
         fd.append("enviado_em", data);
         fd.append("observacao", obs.trim());
-        if (diverge) fd.append("motivo_divergencia", motivo.trim());
         // cada envio tem o seu oficio e o seu processo: so' vao com um envio marcado
         if (oficio.trim() && escolhidos.length === 1) fd.append("numero_oficio", oficio.trim());
         if (processo.trim() && escolhidos.length === 1) fd.append("numero_processo", processo.trim());
@@ -289,13 +283,6 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
               <textarea id={ids.obs} name="observacao" className="k-campo__entrada" maxLength={2000} value={obs}
                 placeholder="Ex.: protocolada no balcão do órgão, com as certidões impressas…" {...invalido(erroDe("obs"), ids.obs)}
                 onChange={ev => setObs(ev.target.value)} />
-            </Campo>
-          )}
-          {diverge && (
-            <Campo rotulo="Motivo do registro com a nota divergente" id={ids.motivo} largo tipo="area" obrigatorio erro={erroDe("motivo")}
-              ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais`}>
-              <textarea id={ids.motivo} name="motivo_divergencia" className="k-campo__entrada" maxLength={2000} value={motivo}
-                {...invalido(erroDe("motivo"), ids.motivo)} onChange={ev => setMotivo(ev.target.value)} />
             </Campo>
           )}
         </Grade>

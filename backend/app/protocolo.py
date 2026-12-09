@@ -38,11 +38,10 @@ FAMILIAS_OFICIO_REAJUSTE = ("mtpar", "prefeitura")
 SEM_APOSTILAMENTO = "sem_apostilamento"
 JUSTIFICATIVA_SEM_APOSTILAMENTO = ("Sem apostilamento que cubra a competência do reajuste: escreva a justificativa do "
                                    f"envio, com pelo menos {MIN_JUSTIFICATIVA} caracteres")
-# Issue #562: nota anexada que diverge do espelho (grau `divergente` na conferencia; o arredondamento de 1 centavo nao
-# conta) vira pendencia do envio e pede, alem da confirmacao, o motivo escrito, gravado na auditoria antes do e-mail.
-NOTA_DIVERGENTE = "nota_divergente"
-JUSTIFICATIVA_NOTA_DIVERGENTE = ("A nota diverge do espelho: escreva o motivo do envio, com pelo menos "
-                                 f"{MIN_JUSTIFICATIVA} caracteres")
+# Issue #996 (decisao do dono de 09/12/2026): a nota que espera o "Validar" do passo Notas (a que chegou pela resposta
+# do faturamento, ou cuja conferencia com o espelho passa do arredondamento) trava o envio da nota; a janela do Validar
+# substitui o motivo escrito da nota divergente (#562). No registro por fora ela e' pendencia (`NOTA_A_VALIDAR`).
+NOTA_A_VALIDAR = "nota_a_validar"
 # Issue #956 (P19 e regra geral da issue #950; docs/adr/0002, emenda de 07/12/2026): nenhum envio pede motivo. A
 # janela de confirmacao lista o que vai, o que falta e a certidao que vai vencida; "Confirmar" envia, e a auditoria
 # grava a lista sozinha. Substitui o "Enviar sem ela, com justificativa" da issue #925 no envio da nota.
@@ -1187,19 +1186,17 @@ def _irmas_fora(conn, p: dict, ms: list[dict]) -> list[dict]:
     return list(achadas.values())
 
 
-def notas_divergentes(conn, ms: list[dict]) -> list[dict]:
-    """Issue #562: uma pendencia `nota_divergente` por nota das medicoes com campo de grau `divergente` na conferencia
-    contra o espelho (o arredondamento de 1 centavo nao conta). Vale no envio pelo sistema e no registro por fora."""
+def notas_a_validar(conn, ms: list[dict]) -> list[dict]:
+    """Issue #996: uma linha `nota_a_validar` por nota das medicoes que espera o "Validar" do passo Notas
+    (`notas.a_validar`); a do grupo 3 diz o que fazer. Trava o envio pelo sistema (`motivos_bloqueio`) e e' pendencia
+    do registro por fora e do protocolo registrado a' mao."""
     from app import notas      # import local: notas importa medicoes, que importa este modulo
     out = []
     for m in ms:
-        por_nota: dict = {}
-        for d in notas.divergencias_da_medicao(conn, m["id"]):
-            if d["grau"] == "divergente":
-                por_nota.setdefault(d["numero"], []).append(notas.NOME_CAMPO.get(d["campo"], d["campo"]))
-        for numero, campos in por_nota.items():
-            out.append({"codigo": NOTA_DIVERGENTE, "medicao_id": m["id"],
-                        "mensagem": f"{titulo(m)}: NF {numero} diverge do espelho em {', '.join(campos)}"})
+        for x in notas.a_validar(conn, m["id"]):
+            msg = (notas.motivo_da_trava(x) if x["grupo"] == 3
+                   else f"a NF {x['numero']} espera o Validar no passo Notas")
+            out.append({"codigo": NOTA_A_VALIDAR, "medicao_id": m["id"], "mensagem": f"{titulo(m)}: {msg}"})
     return out
 
 
@@ -1216,9 +1213,6 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
         for m in ms:
             if m["estado"] in SEM_NOTA or not _docs_nota(conn, [m["id"]]):
                 out.append({"codigo": "sem_nota", "mensagem": f"{titulo(m)}: nota fiscal não anexada"})
-        # issue #562: a nota divergente do espelho, campo a campo, enquanto o envio nao saiu
-        if p["situacao"] != "enviado":
-            out += notas_divergentes(conn, ms)
         # A-18 (testes de quebra 10/10/2026): onde medicao e reajuste vao juntos (D9: SINFRA, Pref. VG), a irma com
         # nota emitida que ficou fora do e-mail vira pendencia (confirmada no envio). Nao junta sozinho.
         # Depois do envio (issue #6) a cobranca acabou: o detalhe do protocolo enviado nao a repete.
@@ -1395,6 +1389,9 @@ def motivos_bloqueio(conn, p: dict, hoje: datetime.date) -> list[str]:
         motivos.append(mudou)
     if sem_texto := texto_nao_guardado(conn, p):
         motivos.append(sem_texto)
+    # issue #996: a nota que espera o "Validar" do passo Notas (ou que diverge no valor, tomador ou municipio) nao sai
+    if p["etapa"] in ETAPAS_DA_NOTA and p["situacao"] not in ("enviado", "descartado"):
+        motivos += [x["mensagem"] for x in notas_a_validar(conn, _medicoes(conn, p["id"]))]
     return motivos
 
 
@@ -1751,18 +1748,17 @@ def _conferir_confirmacao(pend: list[dict], confirmadas: list[str] | None, acao:
 
 
 def exige_justificativa(pend: list[dict]) -> bool:
-    """Issue #278: reajuste sem apostilamento que cubra a competencia so' sai com justificativa escrita. Issue #562: a
-    nota divergente do espelho tambem (o motivo)."""
-    return any(x["codigo"] in (SEM_APOSTILAMENTO, NOTA_DIVERGENTE) for x in pend)
+    """Issue #278: reajuste sem apostilamento que cubra a competencia so' sai com justificativa escrita. A nota
+    divergente do espelho deixou de pedir motivo (issue #996): ela espera o "Validar" do passo Notas."""
+    return any(x["codigo"] == SEM_APOSTILAMENTO for x in pend)
 
 
 def _conferir_justificativa(pend: list[dict], justificativa: str | None) -> None:
-    """Issue #278/#562: o motivo escrito do reajuste sem apostilamento e da nota divergente. O que falta e a certidao
-    vencida nao pedem motivo (issue #956): a confirmacao da lista basta."""
+    """Issue #278: o motivo escrito do reajuste sem apostilamento. O que falta e a certidao vencida nao pedem motivo
+    (issue #956): a confirmacao da lista basta."""
     if not exige_justificativa(pend) or len((justificativa or "").strip()) >= MIN_JUSTIFICATIVA:
         return
-    raise ValueError(JUSTIFICATIVA_NOTA_DIVERGENTE if any(x["codigo"] == NOTA_DIVERGENTE for x in pend)
-                     else JUSTIFICATIVA_SEM_APOSTILAMENTO)
+    raise ValueError(JUSTIFICATIVA_SEM_APOSTILAMENTO)
 
 
 def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
@@ -1848,7 +1844,7 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
     """`confirmadas` (issue #213): as pendencias que a pessoa viu e confirmou. Com pendencia na previa, o envio so' sai
     com elas iguais as de agora, conferidas de novo sob o lock da reserva; a confirmacao (quem, quando, a lista) entra
     na auditoria na mesma transacao da reserva, antes do e-mail. A justificativa escrita so' e' exigida no reajuste sem
-    apostilamento e na nota divergente; o que falta e a certidao vencida passam com a confirmacao (issue #956).
+    apostilamento (a nota divergente espera o "Validar" do passo Notas, issue #996); o que falta e a certidao vencida passam com a confirmacao (issue #956).
     `certidoes_previa` (issue #956): as certidoes escolhidas que a previa mostrou; outra escolha agora recusa
     (AnexosMudaram), antes da reserva e de novo depois dela. None nao confere (a rota antiga de protocolos)."""
     hoje = hoje or tempo.hoje_local()
@@ -1884,7 +1880,7 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         raise AnexosMudaram(SELECAO_MUDOU)
     justificativa = (justificativa or "").strip() or None
     _conferir_confirmacao(pv["pendencias"], confirmadas)
-    _conferir_justificativa(pv["pendencias"], justificativa)      # issues #278 e #562
+    _conferir_justificativa(pv["pendencias"], justificativa)      # issue #278
     # Reserva atomica antes do e-mail (A-02, 10/10/2026): dois cliques simultaneos nao mandam dois e-mails.
     # Todos os protocolos do e-mail numa transacao so': se um ja' esta' em envio, nenhum fica reservado.
     with db.mutacao(conn):
@@ -1904,6 +1900,9 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
         for x in ps:            # issue #278: o pacote cita o termo de apostilamento de agora (de novo, sob o lock)
             if mudou := apostilamento_mudou(conn, _linha(conn, x["id"])):
                 raise Bloqueio(mudou)
+        if e.chave in ETAPAS_DA_NOTA:       # issue #996: a nota que espera o "Validar", de novo sob o lock
+            if a_validar := notas_a_validar(conn, [m for x in ps for m in _medicoes(conn, x["id"])]):
+                raise Bloqueio(" · ".join(x["mensagem"] for x in a_validar))
         faltam = [q["mensagem"] for q in no_lock]
         vencidas = [q["mensagem"] for q in no_lock if q["codigo"] == CERTIDAO_VENCIDA]
         for x in ps:

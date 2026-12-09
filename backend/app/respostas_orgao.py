@@ -18,6 +18,9 @@ Cada mensagem da conversa que nao e' de quem enviou vira uma linha em `medicao_r
 hora, assunto, trecho inicial (ate' 500 caracteres) e nomes dos anexos. O corpo inteiro nao e' gravado; dos anexos,
 so' a planilha .xlsx (#954, decisao do dono em 06/12/2026): ela vai para `medicao_resposta_planilhas` e, quando o
 leitor (`leitor_planilha`) acha nela o total da medicao, vira a proxima versao sozinha (`medicao_planilhas.usar_recebida`).
+Na conversa do e-mail do espelho, que vai ao faturamento, o PDF anexado (a nota fiscal) tambem e' baixado (#996, decisao
+do dono de 09/12/2026): passa pelo caminho do PDF arrastado no passo Notas (`notas.anexar_pdf`) e a nota fica lida,
+conferida com o espelho, esperando o "Validar" (`notas.a_validar`); cada PDF vira uma linha em `medicao_resposta_notas`.
 """
 import json
 import logging
@@ -25,7 +28,8 @@ import threading
 import time
 
 from app import nome_obra
-from app import arquivos, auditoria, correio, db, falhas_envio, graph, leitor_planilha, medicao_planilhas, siga
+from app import (arquivos, auditoria, correio, db, falhas_envio, graph, leitor_planilha, leitura_nfse, leitura_pdf,
+                 medicao_planilhas, notas, siga)
 
 log = logging.getLogger("app.respostas_orgao")
 
@@ -47,6 +51,12 @@ def _linha(r) -> dict:
 
 
 TETO_PLANILHA = correio.MAX_TOTAL      # o mesmo da planilha anexada a' mao (api_medicoes.TETO_PLANILHA)
+TETO_PDF = arquivos.TETO_BYTES          # #996: o mesmo do PDF de nota arrastado (api_notas._bytes_validados)
+ENVIO_DO_FATURAMENTO = "espelho"        # #996: a conversa do e-mail do espelho, respondida pelo faturamento
+# o "quem fez" da nota que chegou pela resposta: ninguem clicou; a auditoria grava "pelo sistema"
+_SISTEMA = {"id": None, "perfil": ""}
+_MOTIVO_DA_LEITURA = {"sem-texto": "o PDF não tem texto", "leiaute-desconhecido": "o leiaute da nota ainda não é reconhecido",
+                      "sem-numero": "a nota está sem número", "fatura": "não é nota fiscal"}
 
 
 def _planilhas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
@@ -93,8 +103,24 @@ def da_medicao(conn, medicao_id: int) -> list[dict]:
             anexados.setdefault(a["resposta_id"], []).append({"id": a["id"], "nome": a["nome"],
                                                               "tamanho": a["tamanho"]})
     abertos = {r["resposta_id"] for r in _pedidos_em_aberto(conn) if r["medicao_id"] == medicao_id}
+    notas_lidas = _notas_das_respostas(conn, ids)
     return [{**x, "planilhas": planilhas.get(x["id"], []), "arquivos": anexados.get(x["id"], []),
-             "pedido_aberto": x["id"] in abertos} for x in linhas]
+             "notas": notas_lidas.get(x["id"], []), "pedido_aberto": x["id"] in abertos} for x in linhas]
+
+
+def _notas_das_respostas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
+    """#996: os PDFs da resposta do faturamento, por resposta: a nota que cada um virou (e em que medicao), ou o motivo
+    de nao ter virado."""
+    por_resposta: dict[int, list[dict]] = {}
+    if not resposta_ids:
+        return por_resposta
+    for r in conn.execute(
+            "SELECT rn.id, rn.resposta_id, rn.medicao_id, rn.nome, rn.documento_id, rn.nota_id, rn.motivo, "
+            "n.numero_int AS numero, n.emissao, COALESCE(n.valor_pdf_centavos, n.valor_centavos) AS valor_centavos "
+            "FROM medicao_resposta_notas rn LEFT JOIN notas_fiscais n ON n.id=rn.nota_id "
+            f"WHERE rn.resposta_id IN ({','.join('?' * len(resposta_ids))}) ORDER BY rn.id", resposta_ids):
+        por_resposta.setdefault(r["resposta_id"], []).append(dict(r))
+    return por_resposta
 
 
 def planilha(conn, medicao_id: int, anexo_id: int) -> dict | None:
@@ -175,8 +201,10 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
             "ORDER BY MAX(r.recebida_em) DESC, MAX(r.id) DESC", (usuario_id,)):
         orgao, _ = medicoes.contratante(r["familia"], r["chave"], r["nome"], r["orgao_texto"])
         # o espelho vai ao faturamento (#957, P11): quem responde ali e' ele, nao o orgao
+        # #996: a do faturamento leva ao passo Notas, onde a nota que ela trouxe espera o "Validar"
         saida.append({"medicao_id": r["medicao_id"], "contrato_id": r["contrato_id"],
                       "orgao": "Faturamento" if r["so_faturamento"] else orgao,
+                      "faturamento": bool(r["so_faturamento"]),
                       **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
                       "ate": r["ate"], "recebida_em": r["recebida_em"]})
     return saida
@@ -204,12 +232,12 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
     tipos = ",".join("?" * len(TIPOS_DA_MEDICAO))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, x.da_analise FROM ("
-        "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id, 1 AS da_analise "
-        "FROM medicao_planilha_envios pe JOIN envios e ON e.id=pe.envio_id UNION ALL "
-        "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id, 1 FROM medicao_complemento_envios ce "
-        "JOIN envios e ON e.id=ce.envio_id UNION ALL "
-        "SELECT e.id, e.conversa_id, e.remetente, MIN(em.medicao_id), e.usuario_id, 0 FROM envio_medicoes em "
+        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, x.da_analise, x.envio_tipo FROM ("
+        "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id, 1 AS da_analise, "
+        "e.tipo AS envio_tipo FROM medicao_planilha_envios pe JOIN envios e ON e.id=pe.envio_id UNION ALL "
+        "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id, 1, e.tipo "
+        "FROM medicao_complemento_envios ce JOIN envios e ON e.id=ce.envio_id UNION ALL "
+        "SELECT e.id, e.conversa_id, e.remetente, MIN(em.medicao_id), e.usuario_id, 0, e.tipo FROM envio_medicoes em "
         "JOIN envios e ON e.id=em.envio_id JOIN medicoes mm ON mm.id=em.medicao_id "
         f"WHERE e.tipo IN ({tipos}) AND mm.estado NOT IN ({marcas}) GROUP BY e.id) x "
         "JOIN medicoes m ON m.id=x.medicao_id "
@@ -281,7 +309,17 @@ def ler(conn, usuario: dict) -> list[dict]:
             if (not msg["id"] or not de or not msg["recebida_em"] or de in proprias
                     or de == (envio["remetente"] or "").lower() or de in do_sistema):
                 continue
-            if conn.execute("SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone():
+            faturamento = envio["envio_tipo"] == ENVIO_DO_FATURAMENTO
+            ja = conn.execute("SELECT id, anexos FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone()
+            if ja is not None:
+                # #996: a resposta do faturamento gravada antes do PDF ser baixado (ou cuja busca nao terminou) tem o
+                # PDF buscado agora, nesta mesma consulta; so' enquanto a medicao estiver aberta (`conversas_a_ler`)
+                if faturamento and _pdf_a_buscar(conn, ja["id"], ja["anexos"]):
+                    try:
+                        c.anexos_da_mensagem(msg)
+                        _ligar_notas(conn, envio, ja["id"], c.pdfs_da_mensagem(msg, TETO_PDF))
+                    except (graph.ErroGraph, ValueError) as e:
+                        log.info("PDF da resposta %s nao foi buscado: %s", ja["id"], e)
                 continue
             try:
                 anexos = c.anexos_da_mensagem(msg)
@@ -291,6 +329,8 @@ def ler(conn, usuario: dict) -> list[dict]:
             # a planilha que vira versao so' vem da conversa da analise: na da nota e do espelho fica so' o nome do
             # anexo (a planilha ja' foi aprovada, e a resposta de um e-mail com varias medicoes nao e' de uma so')
             planilhas = _ler_planilhas(c, msg, envio["numero"]) if envio["da_analise"] else []
+            # #996: na conversa do espelho, o PDF da nota (baixado fora da transacao, como a planilha)
+            pdfs = c.pdfs_da_mensagem(msg, TETO_PDF) if faturamento else []
             trecho = " ".join(msg["texto"].split())[:TRECHO_MAX]
             with db.mutacao(conn):
                 cur = conn.execute(
@@ -323,10 +363,79 @@ def ler(conn, usuario: dict) -> list[dict]:
                                          _dominio(de) != _dominio(envio["remetente"])) if envio["da_analise"] else None
             if versao is not None:      # a leitura por grupo, como a da revisao pela tela: depois do registro
                 medicao_planilhas.ler_grupos_da_recebida(conn, None, versao)
+            if faturamento:             # #996: depois do registro: a resposta entra mesmo que a nota nao
+                _ligar_notas(conn, envio, rid, pdfs)
             novas.append({**_linha(conn.execute(f"SELECT {_CAMPOS} FROM medicao_respostas_orgao WHERE id=?",
                                                 (rid,)).fetchone()),
                           "planilhas": _planilhas(conn, [rid]).get(rid, [])})
     return novas
+
+
+def _pdf_a_buscar(conn, resposta_id: int, anexos: str | None) -> bool:
+    """#996: a resposta do faturamento com PDF entre os anexos e nenhum PDF registrado (gravada antes da #996)."""
+    try:
+        nomes = [str(x) for x in json.loads(anexos or "[]")]
+    except ValueError:
+        return False
+    return any(n.lower().endswith(".pdf") for n in nomes) and not conn.execute(
+        "SELECT 1 FROM medicao_resposta_notas WHERE resposta_id=?", (resposta_id,)).fetchone()
+
+
+def _medicao_do_pdf(conn, envio: dict, lida: dict) -> int:
+    """A medicao da nota no e-mail do espelho que levou mais de uma (projeto e execucao): a que ja' tem a nota de mesmo
+    numero (o RM vinculou antes), senao a que espera uma nota desse valor; sem isso, a medicao da resposta."""
+    ids = [r[0] for r in conn.execute(
+        "SELECT em.medicao_id FROM envio_medicoes em JOIN medicoes m ON m.id=em.medicao_id WHERE em.envio_id=? "
+        f"AND m.estado NOT IN ({','.join('?' * len(ESTADOS_FECHADOS))}) ORDER BY em.medicao_id",
+        (envio["envio_id"], *ESTADOS_FECHADOS))] or [envio["medicao_id"]]
+    if len(ids) == 1 or not lida.get("ok"):
+        return ids[0] if envio["medicao_id"] not in ids else envio["medicao_id"]
+    for mid in ids:
+        if conn.execute("SELECT 1 FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=? "
+                        "AND a.desfeita_em IS NULL AND n.numero_int=?", (mid, lida["numero"])).fetchone():
+            return mid
+    for mid in ids:
+        if any(e["nota_id"] is None and e["valor"] == lida["valor_centavos"] for e in notas.esperadas(conn, mid)):
+            return mid
+    return envio["medicao_id"] if envio["medicao_id"] in ids else ids[0]
+
+
+def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, bytes | None, str | None]]) -> None:
+    """#996: cada PDF da resposta do faturamento passa pelo caminho do PDF arrastado (`notas.anexar_pdf`): lido,
+    conferido com o espelho e ligado a' medicao. O que nao se baixa, nao e' PDF ou nao se le fica na resposta com o nome
+    e o motivo; o PDF guardado sem leitura segue o caminho de hoje no passo Notas (informar numero, data e valor).
+    Nunca levanta: a resposta ja' entrou."""
+    for nome, dados, falha in pdfs:
+        if conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE resposta_id=? AND nome=?",
+                        (resposta_id, nome[:200])).fetchone():
+            continue        # outra leitura ja' tratou este PDF
+        medicao_id, documento_id, nota_id, motivo = envio["medicao_id"], None, None, falha
+        if dados is not None and not dados.startswith(b"%PDF-"):
+            motivo = "o anexo não é um PDF"
+        elif dados is not None:
+            try:
+                lida = leitura_nfse.ler(leitura_pdf.texto_de_pdf_com_limite(dados))
+            except ValueError:      # sem texto legivel ou acima do teto: o PDF fica, a espera de numero, data e valor
+                lida = {"ok": False, "motivo": "sem-texto", "leiaute": None}
+            try:
+                medicao_id = _medicao_do_pdf(conn, envio, lida)
+                r = notas.anexar_pdf(conn, _SISTEMA, medicao_id, dados, nome, "nfs", lida=lida, resposta_id=resposta_id)
+                documento_id, nota_id = r["documento_id"], r["nota_id"]
+                motivo = (None if nota_id else _MOTIVO_DA_LEITURA.get(lida.get("motivo") or "", "a nota não foi lida")
+                          if not lida.get("ok") else "o emissor da nota não é a Lotufo")
+            except ValueError as e:
+                motivo = str(e)[:500]
+            except Exception as e:  # a leitura das respostas nunca cai por causa de um anexo
+                log.exception("PDF %s da resposta %s", nome, resposta_id)
+                motivo = f"a nota não pôde ser lida ({e.__class__.__name__})"
+        with db.mutacao(conn):
+            if nota_id is None:     # a nota lida ja' entrou na linha dentro de `anexar_pdf`, antes de vincular
+                conn.execute("INSERT INTO medicao_resposta_notas (resposta_id, medicao_id, nome, documento_id, nota_id, "
+                             "motivo) VALUES (?,?,?,?,?,?)", (resposta_id, medicao_id, nome[:200], documento_id, None,
+                                                              motivo))
+            auditoria.registrar(conn, None, "medicao.resposta_nota", "medicao", medicao_id, None,
+                                {"resposta_id": resposta_id, "nome": nome[:200], "documento_id": documento_id,
+                                 "nota_id": nota_id, "motivo": motivo})
 
 
 def _marcar_recusa(conn, usuario_id: int) -> None:
@@ -466,10 +575,13 @@ def classificar(conn, usuario_id: int, medicao_id: int, resposta_id: int, classi
         raise ValueError("texto e arquivo só em Outros")
     gravado = arquivos.gravar_bytes("respostas", arquivo[1], arquivo[2]) if arquivo is not None else None
     with db.mutacao(conn):
-        antes = conn.execute(f"SELECT r.id, r.classificacao, r.classificacao_texto FROM medicao_respostas_orgao r "
+        antes = conn.execute(f"SELECT r.id, r.classificacao, r.classificacao_texto, e.tipo AS envio_tipo "
+                             "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
                              f"WHERE r.id=? AND {_DA_MEDICAO}", (resposta_id, medicao_id, medicao_id)).fetchone()
         if antes is None:
             raise LookupError("Resposta não encontrada nesta medição")
+        if antes["envio_tipo"] == ENVIO_DO_FATURAMENTO:     # #996: a resposta do faturamento fica no passo Notas
+            raise ValueError("A resposta do faturamento não se classifica: a nota dela é validada no passo Notas")
         arquivo_id = None
         if gravado is not None:
             arquivo_id = conn.execute(

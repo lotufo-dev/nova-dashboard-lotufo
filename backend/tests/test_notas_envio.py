@@ -9,7 +9,7 @@ import zipfile
 import pytest
 
 from app import (arquivos, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db, documentos, frc,
-                 medicoes, notas_envio, protocolo, tempo)
+                 medicoes, notas, notas_envio, protocolo, tempo)
 from tests import test_frc
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
 from tests.test_protocolo import CARTAS, CINCO, _contrato, _pdf, _textos
@@ -2872,6 +2872,9 @@ def test_assinado_do_pacote_anterior_e_recusado_depois_de_montar_de_novo(conn, u
     protocolo.montar(conn, usuario["id"], pid)
     pacote_v1 = arquivos.caminho_seguro(protocolo._linha(conn, pid)["montado_arquivo"]).read_bytes()
     test_frc._anexar(conn, usuario, mid, _texto, [("lotufo", 2290, *test_frc.NOTAS_FRC[2][2:])])   # nota reemitida
+    # a reemitida entra aqui sem cancelar a antiga (a saida de Cuiaba ja' esta' ocupada), e a #996 a trava ate' o
+    # "Validar"; o que se testa e' a FRC, entao a trava da nota fica de fora
+    monkeypatch.setattr(notas, "a_validar", lambda conn, medicao_id: [])
     frc.gerar(conn, usuario, mid, n)
     v2 = test_frc._texto_da_frc(conn, mid)
     assert "2290" in v2 and "2290" not in v1
@@ -3060,28 +3063,38 @@ def _nota_com_conferencia(c, mid, numero, conferencia):
 DIVERGE = [{"campo": "valor", "espelho": 14800001, "nota": 18017069, "grau": "divergente"},
            {"campo": "iss", "espelho": 296000, "nota": 360341, "grau": "divergente"},
            {"campo": "inss", "espelho": 162800, "nota": 162801, "grau": "arredondamento"}]
-NF_DIVERGE = "23ª Medição: NF 2275 diverge do espelho em valor, ISS"
 
 
-def test_envio_com_nota_divergente_pede_confirmacao_e_motivo_que_vai_para_a_auditoria(api):
-    """Issue #562: a nota divergente vira pendencia (so' os campos de grau divergente) e o envio exige confirmacao e
-    motivo escrito; sem o motivo nada sai; com ele, o motivo fica na auditoria gravada antes do e-mail."""
+NF_A_VALIDAR = "23ª Medição: a NF 2275 espera o Validar no passo Notas"
+
+
+def _a_validar(monkeypatch, *mids, grupo=2):
+    """Issue #996: a nota 2275 das medicoes dadas espera o "Validar" do passo Notas (a regra mora em
+    `notas.a_validar`, testada em test_nota_da_resposta; aqui se testa o envio)."""
+    from app import notas
+    item = {"nota_id": 1, "numero": 2275, "emissao": None, "valor_centavos": 18017069, "grupo": grupo,
+            "pela_resposta": False, "diferencas": DIVERGE}
+    monkeypatch.setattr(notas, "a_validar", lambda conn, mid: [item] if mid in mids else [])
+
+
+def test_envio_com_nota_a_validar_trava_e_validada_sai_sem_motivo(api, monkeypatch):
+    """Issue #996 (no lugar do motivo escrito da #562): a nota que espera o "Validar" trava o envio pelo sistema, no
+    servidor; validada, o envio sai sem pedir motivo, e a nota divergente nao e' mais pendencia."""
     cl, c, ids = api
     _nota_com_conferencia(c, ids["sinfra_exec"], 2275, DIVERGE)
+    _a_validar(monkeypatch, ids["sinfra_exec"])
     pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
         ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
     d = cl.get(f"/api/notas/envio/{pid}").json()
-    assert d["pendencias"] == [NF_DIVERGE] and d["exige_justificativa"] is True
+    assert NF_A_VALIDAR in d["bloqueio"] and d["pendencias"] == [] and d["exige_justificativa"] is False
     r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
-    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CONFIRMAR_PENDENCIAS"
-    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"]))
-    assert r.status_code == 422 and "A nota diverge do espelho: escreva o motivo" in r.text
-    assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0 and _confirmacoes(c) == []
-    motivo = "NF de valor maior por erro do faturamento, conferido"
-    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"], justificativa=motivo))
+    assert r.status_code == 409 and NF_A_VALIDAR in r.text, r.text
+    assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+    _a_validar(monkeypatch)                         # validada
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert d["bloqueio"] is None and d["pendencias"] == [] and d["exige_justificativa"] is False
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
     assert r.status_code == 200, r.text
-    depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.envio_confirmado'").fetchone()[0])
-    assert depois == {"pendencias": [NF_DIVERGE], "justificativa": motivo}
 
 
 def test_nota_so_com_arredondamento_nao_pede_confirmacao(svc):
@@ -3094,94 +3107,68 @@ def test_nota_so_com_arredondamento_nao_pede_confirmacao(svc):
     assert [(x["numero"], x["campo"], x["grau"]) for x in sinfra["divergencias"]] == [(2276, "inss", "arredondamento")]
 
 
-def _fora_com_motivo(cl, mid, confirmadas, motivo, observacao="Pelo Outlook, ao fiscal do contrato"):
-    return cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(mid)], "enviado_em": "2026-09-15",
-                                                      "observacao": observacao, "confirmadas": confirmadas,
-                                                      "motivo_divergencia": motivo})
-
-
-NF_DIVERGE_MTPAR = "23ª Medição: NF 2275 diverge do espelho em valor, ISS"
-
-
-def test_registro_por_fora_com_nota_divergente_pede_confirmacao_e_motivo_proprio(api):
-    """Issue #562: o registro por fora nao contorna a regra; a nota divergente entra no ATENÇÃO e pede um motivo proprio
-    (gate Sol, rodada 1 da PR #581: a observacao de como e para quem saiu nao faz as vezes dele), gravado na
-    auditoria."""
+def test_registro_por_fora_com_nota_a_validar_pede_so_a_confirmacao(api, monkeypatch):
+    """Issue #996: no registro por fora (o e-mail ja' saiu), a nota que espera o "Validar" entra no ATENÇÃO e passa
+    com a confirmacao, sem motivo escrito (o `motivo_divergencia` da #562 saiu)."""
     cl, c, ids = api
     mid = ids["mtpar_exec"]
     _nota_com_conferencia(c, mid, 2275, DIVERGE)
+    _a_validar(monkeypatch, mid)
     r = _fora(cl, mid)
     det = r.json()["detail"]
-    assert r.status_code == 422 and det["codigo"] == "CONFIRMAR_PENDENCIAS" and det["pendencias"] == [NF_DIVERGE_MTPAR], r.text
-    r = _fora(cl, mid, confirmadas=[NF_DIVERGE_MTPAR])            # observacao longa, sem motivo: recusa
-    assert r.status_code == 422 and r.json()["detail"] == notas_envio.MOTIVO_NOTA_DIVERGENTE
-    r = _fora_com_motivo(cl, mid, [NF_DIVERGE_MTPAR], "curto")
-    assert r.status_code == 422 and r.json()["detail"] == notas_envio.MOTIVO_NOTA_DIVERGENTE
+    assert r.status_code == 422 and det["codigo"] == "CONFIRMAR_PENDENCIAS" and det["pendencias"] == [NF_A_VALIDAR], r.text
     _sem_registro(c, mid)
-    motivo = "NF de outra medicao, substituta pedida ao faturamento"
-    assert _fora_com_motivo(cl, mid, [NF_DIVERGE_MTPAR], motivo).status_code == 200
+    assert _fora(cl, mid, confirmadas=[NF_A_VALIDAR]).status_code == 200
     conf = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.envio_confirmado'").fetchone()[0])
-    assert conf == {"pendencias": [NF_DIVERGE_MTPAR], "motivo_divergencia": motivo}
+    assert conf == {"pendencias": [NF_A_VALIDAR]}
     ext = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
-    assert ext["motivo_divergencia"] == motivo
+    assert "motivo_divergencia" not in ext
 
 
-def test_registro_por_fora_sem_orgao_tambem_pede_o_motivo_da_nota_divergente(api):
-    """Issue #562 (gate Sol, rodada 1 da PR #581): contrato sem orgao no cadastro nao pula a nota divergente."""
+def test_registro_por_fora_sem_orgao_tambem_lista_a_nota_a_validar(api, monkeypatch):
+    """Issue #562 (gate Sol, rodada 1 da PR #581), desde a #996 com a nota que espera o "Validar"."""
     cl, c, ids = api
     mid = ids["mtpar_exec"]
     c.execute("UPDATE contratos SET orgao_id=NULL WHERE id=?", (ids["mtpar"],)); c.commit()
-    _nota_com_conferencia(c, mid, 2275, DIVERGE)
+    _a_validar(monkeypatch, mid)
     r = _fora(cl, mid)
-    assert r.status_code == 422 and r.json()["detail"]["pendencias"] == [NF_DIVERGE_MTPAR], r.text
-    r = _fora(cl, mid, confirmadas=[NF_DIVERGE_MTPAR])
-    assert r.status_code == 422 and r.json()["detail"] == notas_envio.MOTIVO_NOTA_DIVERGENTE
+    assert r.status_code == 422 and r.json()["detail"]["pendencias"] == [NF_A_VALIDAR], r.text
 
 
-def test_protocolo_feito_fora_com_nota_divergente_exige_assumir_e_justificar(api):
-    """Issue #562 (revisor, rodada 1 da PR #581): o "Registrar protocolo feito fora" da medicao tambem trava com a nota
-    divergente; so' passa assumido e justificado, e a ressalva grava a nota."""
+def test_protocolo_feito_fora_com_nota_a_validar_exige_assumir_e_justificar(api, monkeypatch):
+    """Issue #562 (revisor, rodada 1 da PR #581): o "Registrar protocolo feito fora" da medicao tambem trava; desde a
+    #996 com a nota que espera o "Validar". So' passa assumido e justificado (a regra geral do registro a' mao)."""
     cl, c, ids = api
     mid = ids["mtpar_exec"]
-    _nota_com_conferencia(c, mid, 2275, DIVERGE)
+    _a_validar(monkeypatch, mid)
     r = cl.post(f"/api/medicoes/{mid}/protocolo", json={"data": "2026-09-15"})
-    assert r.status_code == 422 and NF_DIVERGE_MTPAR in r.text, r.text
-    r = cl.post(f"/api/medicoes/{mid}/protocolo", json={"data": "2026-09-15", "apesar_das_pendencias": True,
-                                                        "justificativa": "curta"})
-    assert r.status_code == 422
-    assert c.execute("SELECT estado FROM medicoes WHERE id=?", (mid,)).fetchone()[0] == "nota_emitida"
+    assert r.status_code == 422 and NF_A_VALIDAR in r.text, r.text
     motivo = "protocolada no balcao com a NF substituta a caminho"
     r = cl.post(f"/api/medicoes/{mid}/protocolo", json={"data": "2026-09-15", "apesar_das_pendencias": True,
                                                         "justificativa": motivo})
     assert r.status_code == 201, r.text
-    assert r.json()["ressalva"]["pendencias"] == [NF_DIVERGE_MTPAR] and r.json()["ressalva"]["justificativa"] == motivo
-    assert c.execute("SELECT estado FROM medicoes WHERE id=?", (mid,)).fetchone()[0] == "protocolada"
+    assert r.json()["ressalva"]["pendencias"] == [NF_A_VALIDAR]
 
 
-def test_irma_com_nota_divergente_traz_a_conferencia_e_o_registro_por_fora_pede_o_motivo(api):
+def test_irma_com_nota_divergente_traz_a_conferencia_e_o_registro_por_fora_so_confirma(api, monkeypatch):
     """Issue #562 (revisor, rodada 2 da PR #581): na SINFRA a irma (reajuste) fora do envio com a nota divergente vem com
-    a conferencia na lista, para a tela pedir o motivo; registrada junto, o servidor exige o motivo e o grava."""
+    a conferencia na lista; desde a #996, registrada junto, a nota que espera o "Validar" so' pede a confirmacao."""
     cl, c, ids = api
     c.execute("UPDATE medicoes SET competencia='2026-08' WHERE id=?", (ids["sinfra_reaj"],)); c.commit()
     _nota_com_conferencia(c, ids["sinfra_reaj"], 2275, DIVERGE)
     sinfra = next(x for x in _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"])
                   if x["medicao_ids"] == [ids["sinfra_exec"]])
-    assert [d["campo"] for d in sinfra["divergencias"]] == []                       # o envio em si nao diverge
     irma, = sinfra["irmas"]
     assert [(d["numero"], d["campo"], d["grau"]) for d in irma["divergencias"]] == [
         (2275, "valor", "divergente"), (2275, "iss", "divergente"), (2275, "inss", "arredondamento")]
+    _a_validar(monkeypatch, ids["sinfra_reaj"])
     base = {"medicao_ids": [str(ids["sinfra_exec"])], "irma_ids": [str(ids["sinfra_reaj"])], "enviado_em": "2026-09-15",
             "observacao": "Pelo Outlook, ao fiscal do contrato"}
     r = cl.post("/api/notas/envio-externo", data=base)
     pend = r.json()["detail"]["pendencias"]
-    assert r.status_code == 422 and "Reajuste da 23ª Medição: NF 2275 diverge do espelho em valor, ISS" in pend, r.text
+    assert r.status_code == 422 and "Reajuste da 23ª Medição: a NF 2275 espera o Validar no passo Notas" in pend, r.text
     r = cl.post("/api/notas/envio-externo", data={**base, "confirmadas": pend})
-    assert r.status_code == 422 and r.json()["detail"] == notas_envio.MOTIVO_NOTA_DIVERGENTE
-    motivo = "NF do reajuste trocada, substituta pedida"
-    r = cl.post("/api/notas/envio-externo", data={**base, "confirmadas": pend, "motivo_divergencia": motivo})
     assert r.status_code == 200, r.text
-    ext = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='notas.envio_externo'").fetchone()[0])
-    assert ext["motivo_divergencia"] == motivo
 
 
 def _par_absorvido(c, cid):

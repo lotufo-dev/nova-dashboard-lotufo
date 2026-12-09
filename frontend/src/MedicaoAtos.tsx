@@ -127,7 +127,7 @@ export function FormProtocoloManual({ contratoId, m, salvando, agir, aoFechar, e
   // issue #562 (revisor, rodada 1 da PR #581): a nota divergente do espelho tambem trava o protocolo feito fora (o
   // servidor confere de novo); so' passa assumida e justificada, como a certidao pendente
   const divergentes = [...new Set((m.notas ?? [])
-    .filter(n => (n.situacao ?? "ativa") === "ativa" && (n.conferencia ?? []).some(d => d.grau === "divergente"))
+    .filter(n => (n.situacao ?? "ativa") === "ativa" && !n.validada_em && (n.conferencia ?? []).some(d => d.grau === "divergente"))
     .map(n => n.numero))];
   const comPendencia = pendentes.length > 0 || divergentes.length > 0;
 

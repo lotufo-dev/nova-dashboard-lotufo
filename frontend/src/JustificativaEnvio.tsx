@@ -18,19 +18,18 @@ export function conferirJustificativa(id: string, texto: string): boolean {
   return false;
 }
 
-/** Issue #562: as pendencias que pedem o texto escrito (o servidor confere o mesmo, protocolo.exige_justificativa). */
-export const PEDEM_JUSTIFICATIVA = ["sem_apostilamento", "nota_divergente"];
+/** As pendencias que pedem o texto escrito (o servidor confere o mesmo, protocolo.exige_justificativa). A nota divergente
+ *  saiu daqui na issue #996: ela trava ate' o "Validar" do passo Notas, sem motivo escrito. */
+export const PEDEM_JUSTIFICATIVA = ["sem_apostilamento"];
 export const pedeJustificativa = (itens: { codigo: string }[]) => itens.some(x => PEDEM_JUSTIFICATIVA.includes(x.codigo));
 
-export default function JustificativaEnvio({ id, valor, aoMudar, erro, notaDivergente = false }: {
+export default function JustificativaEnvio({ id, valor, aoMudar, erro }: {
   id: string; valor: string; aoMudar: (v: string) => void; erro?: string;
-  /** issue #562: a nota diverge do espelho; o campo pede o motivo do envio */
-  notaDivergente?: boolean;
 }) {
   return (
     <CaixaJustificativa>
       <label className="campo__rotulo" htmlFor={id}>
-        {notaDivergente ? "Motivo do envio com a nota divergente (obrigatório)" : "Justificativa (obrigatória para enviar sem apostilamento)"}
+        Justificativa (obrigatória para enviar sem apostilamento)
       </label>
       <textarea id={id} name="justificativa" autoComplete="off" rows={2} maxLength={2000} value={valor}
         aria-invalid={erro ? true : undefined} aria-describedby={erro ? `${id}-erro` : undefined}

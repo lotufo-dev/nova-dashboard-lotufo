@@ -7,8 +7,8 @@ import type { Medicao } from "./Medicoes";
 import { fmtDataPura } from "./tempo";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
-import { Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
-import { Arquivo, Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, MensagemCampo, Nota, Recusa, Rodape, Soltar,
+import { Aviso, Carregando, Falha, Janela, MaisAcoes, Selo, Vazio } from "./pecasKit";
+import { Arquivo, Botao, BotaoLink, Bloco, CabecaBloco, Campo, Grade, Nota, Recusa, Rodape, Soltar,
          Traco } from "./medicaoKit";
 
 // Notas da medicao (spec §3 passo 3 e §7.1), no passo Notas da pagina da medicao, no kit (prototipo aprovado em
@@ -28,9 +28,14 @@ type NotaVinculada = {
   valor_centavos: number; valor_pdf_centavos: number | null; origem_nota: string; confirmacao: string;
   documento_id: number | null; conferencia: Diferenca[]; justificativa: string | null; leitura: string | null;
   municipio: string | null; regra: string | null; recebido_centavos: number;
+  /** #996: confirmada no "Validar"; e se o PDF chegou pela resposta do faturamento ao e-mail do espelho */
+  validada_em?: string | null; pela_resposta?: boolean;
 };
+/** #996: a nota que espera o "Validar", com o grupo da regra (1 confere, 2 confirma, 3 nao segue) e a conferencia. */
+export type NotaAValidar = { nota_id: number; numero: number | string; emissao: string | null; valor_centavos: number;
+  grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
-  documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean };
+  documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string };
@@ -60,15 +65,20 @@ const emissorNome = (e: string) => e.charAt(0).toUpperCase() + e.slice(1);
 // as esperadas nao trazem o rotulo da saida; o mapa natureza -> rotulo e' o mesmo do espelho (espelho.py)
 const NATUREZA: Record<string, string> = { medicao: "Medição", execucao: "Execução", reajuste: "Reajuste", projeto: "Projeto" };
 const naturezaNome = (n: string, rotulo?: string | null) => rotulo || NATUREZA[n] || emissorNome(n);
-// como a nota entrou: o PDF lido, o PDF digitado a mao (sem leitura) ou o vinculo feito pelo RM
-const comoEntrou = (n: NotaVinculada) => n.documento_id !== null ? (n.leitura ? "PDF anexado" : "digitada")
+// como a nota entrou: a resposta do faturamento (#996), o PDF lido, o PDF digitado a mao (sem leitura) ou o vinculo
+// feito pelo RM
+const comoEntrou = (n: NotaVinculada) => n.pela_resposta ? "resposta do faturamento"
+  : n.documento_id !== null ? (n.leitura ? "PDF anexado" : "digitada")
   : n.origem_nota === "rm" ? "vinculada pelo RM" : "";
+/** #996: o que fazer com a nota do grupo 3 (o mesmo texto de `notas.NAO_SEGUE`). */
+const NAO_SEGUE = "Reemita a nota com o valor, o tomador e o município do espelho, ou gere o espelho de novo, se é ele que está desatualizado.";
+const QUE_TRAVAM = ["valor", "tomador", "municipio"];
 const valorDe = (v: number | string | null) => (typeof v === "number" ? brl(v) : v ?? "não lido");
 const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
 
 type Linha = { icone: NomeIconeKit; titulo: string; apoio?: string; manual?: number };
 type Manual = { documento_id: number; nome: string; numero: string; emissao: string; valor: string };
-type Acao = "manual" | "justificar" | "declarar" | "desfazer";
+type Acao = "manual" | "validar" | "declarar" | "desfazer";
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
   feito = false, aoContar }: {
@@ -92,8 +102,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   // Upload que voltou sem leitura: a pessoa digita numero, data e valor (spec §7.1).
   const [manual, setManual] = useState<Manual | null>(null);
   const [tentouManual, setTentouManual] = useState(false);
-  const [justificativas, setJustificativas] = useState<Record<number, string>>({});
-  const [faltaJustificativa, setFaltaJustificativa] = useState<number | null>(null);
+  const [validando, setValidando] = useState<2 | 3 | null>(null);     // #996: a janela do grupo 2 ou do grupo 3
   const [declarar, setDeclarar] = useState<string | null>(null);
   const [desfazer, setDesfazer] = useState<{ nota: NotaVinculada; motivo: string } | null>(null);
   const [tentouJanela, setTentouJanela] = useState(false);
@@ -112,6 +121,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     geracao.current += 1;
     const g = geracao.current;
     setDados(null); setErroCarga(""); setLinhas([]); setManual(null); setDeclarar(null); setDesfazer(null); setRecusa(null);
+    setValidando(null);
     carregar().catch(e => { if (g === geracao.current) setErroCarga(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -153,7 +163,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         : arred.length ? `confere com o espelho (arredondamento de 1 centavo em ${arred.join(", ")})` : "confere com o espelho");
     const resto = r.estado === "nota_emitida" ? "notas completas: medição em Nota emitida"
       : r.faltam > 0 ? `falta${r.faltam === 1 ? "" : "m"} ${r.faltam} nota${r.faltam === 1 ? "" : "s"}` : "";
-    const apoio = [nome, divergentes.length ? "justifique na linha da nota" : "", resto].filter(Boolean).join(" · ");
+    const apoio = [nome, divergentes.length ? "valide no botão Validar" : "", resto].filter(Boolean).join(" · ");
     return { icone: divergentes.length ? "erro" : "feito", titulo, apoio };
   };
 
@@ -214,14 +224,22 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     });
   };
 
-  const salvarJustificativa = async (n: NotaVinculada) => {
-    const texto = (justificativas[n.nota_id] ?? "").trim();
-    if (!texto) { setFaltaJustificativa(n.nota_id); document.getElementById(`nota-just-${n.nota_id}`)?.focus(); return; }
-    setFaltaJustificativa(null);
-    await agir("justificar", async () => {
-      await api(`/api/notas/${n.nota_id}/justificar`, { method: "POST", body: JSON.stringify({ justificativa: texto }) });
-      mensagem({ titulo: "Justificativa salva.", texto: `Nota ${numeroNota(n)}.` });
+  // #996: o "Validar". Grupo 1 segue direto; grupo 2 abre a janela de confirmacao (espelho x nota, sem texto); grupo 3
+  // abre a janela que nao deixa seguir. O servidor confere o mesmo (409 no grupo 3 e no 2 sem a confirmacao).
+  const aValidar = dados?.a_validar ?? [];
+  const grupoValidar = aValidar.reduce<number>((g, x) => Math.max(g, x.grupo), 0);
+  const enviarValidar = async (confirmar: boolean) => {
+    await agir("validar", async () => {
+      const r = await api<{ estado: string }>(`/api/medicoes/${medicao.id}/notas/validar`,
+        { method: "POST", body: JSON.stringify({ confirmar }) });
+      setValidando(null);
+      mensagem({ titulo: "Notas validadas.", texto: r.estado === "nota_emitida" ? "A medição segue para o Envio da nota." : rotuloBloco });
     });
+  };
+  const validar = () => {
+    setRecusa(null);
+    if (grupoValidar >= 2) setValidando(grupoValidar as 2 | 3);
+    else void enviarValidar(false);
   };
 
   const enviarDesfazer = async () => {
@@ -265,11 +283,14 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     ) : null
   );
 
+  // a justificativa escrita (antes da #996) fica como historico; a confirmacao do "Validar" e' a "validada"
   const comEspelho = (n: NotaVinculada, div: Diferenca[]) => div.length === 0 ? <Selo pequeno tom="bom">confere</Selo>
+    : n.validada_em && !div.some(d => QUE_TRAVAM.includes(d.campo)) ? <Selo pequeno tom="neutro">validada</Selo>
     : n.justificativa ? <Selo pequeno tom="neutro">justificada</Selo> : <Selo pequeno tom="ruim">diverge</Selo>;
   const noRm = (n: NotaVinculada) => { const t = NO_RM[n.confirmacao]; return t ? <Selo pequeno tom={t[1]}>{t[0]}</Selo> : <Traco />; };
 
-  // a linha de detalhe da divergencia (k-tabela__detalhe): o campo, o espelho e a nota; e a justificativa, ali mesmo
+  // a linha de detalhe da divergencia (k-tabela__detalhe): o campo, o espelho e a nota; a justificativa gravada antes
+  // da #996 fica como historico
   const detalhe = (n: NotaVinculada, div: Diferenca[], colunas: number) => (
     <tr className="k-tabela__detalhe">
       <td colSpan={colunas}>
@@ -277,27 +298,28 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
           {div.map(d => (
             <p key={d.campo} className="k-texto"><strong>{CAMPO[d.campo] ?? d.campo}:</strong> espelho {valorDe(d.espelho)} · nota {valorDe(d.nota)}</p>
           ))}
-          {n.justificativa ? (
-            <p className="k-texto"><Selo pequeno tom="neutro">justificada</Selo> “{n.justificativa}”</p>
-          ) : podeEditar ? (
-            <div className="k-pilha k-pilha--linha k-pilha--3 medicao-campo-com-botao">
-              <div className="k-campo" data-estado={faltaJustificativa === n.nota_id ? "erro" : undefined}>
-                <label className="k-so-leitor" htmlFor={`nota-just-${n.nota_id}`}>Justificativa da divergência da Nota {numeroNota(n)}</label>
-                <input className="k-campo__entrada" id={`nota-just-${n.nota_id}`} name="justificativa" autoComplete="off" maxLength={1000}
-                  placeholder="Ex.: a prefeitura aplicou a alíquota nova do ISS…" value={justificativas[n.nota_id] ?? ""}
-                  aria-invalid={faltaJustificativa === n.nota_id || undefined}
-                  aria-describedby={faltaJustificativa === n.nota_id ? `nota-just-${n.nota_id}-erro` : undefined}
-                  onChange={ev => setJustificativas(j => ({ ...j, [n.nota_id]: ev.target.value }))} />
-                {faltaJustificativa === n.nota_id && <MensagemCampo id={`nota-just-${n.nota_id}-erro`}>Escreva a justificativa.</MensagemCampo>}
-              </div>
-              <Botao pequeno ocupado={acao === "justificar"} aria-disabled={ocupado && acao !== "justificar" ? true : undefined}
-                onClick={() => void salvarJustificativa(n)}>Salvar justificativa</Botao>
-            </div>
-          ) : null}
-          {recusa?.onde === "justificar" && !n.justificativa && <Recusa>{recusa.texto}</Recusa>}
+          {n.justificativa && <p className="k-texto"><Selo pequeno tom="neutro">justificada</Selo> “{n.justificativa}”</p>}
         </div>
       </td>
     </tr>
+  );
+
+  // #996: espelho x nota, campo a campo, na janela do "Validar"
+  const tabelaValidar = (x: NotaAValidar) => (
+    <table className="k-tabela k-tabela--compacta" aria-label={`Nota ${x.numero}: espelho e nota`}>
+      <thead className="k-tabela__cabeca">
+        <tr><th scope="col">Campo</th><th scope="col" className="k-tabela__num">Espelho</th><th scope="col" className="k-tabela__num">Nota</th></tr>
+      </thead>
+      <tbody>
+        {x.diferencas.map(d => (
+          <tr key={d.campo} className={`k-tabela__linha${d.grau === "divergente" ? " k-tabela__linha--ruim" : ""}`}>
+            <th scope="row">{CAMPO[d.campo] ?? d.campo}{d.grau === "arredondamento" && <span className="k-tabela__sub">arredondamento</span>}</th>
+            <td className="k-tabela__num" data-rotulo="Espelho">{valorDe(d.espelho)}</td>
+            <td className="k-tabela__num" data-rotulo="Nota">{valorDe(d.nota)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 
   const COLUNAS = 6;
@@ -322,11 +344,20 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                 const empresa = `${emissorNome(e.emissor)} · ${e.municipio}`;
                 return (
                   <Fragment key={e.chave}>
-                    <tr className={`k-tabela__linha${div.length && !n?.justificativa ? " k-tabela__linha--ruim" : ""}`}>
+                    <tr className={`k-tabela__linha${div.length && !n?.justificativa && !n?.validada_em ? " k-tabela__linha--ruim" : ""}`}>
                       <th scope="row"><span className="k-tabela__titulo">{naturezaNome(e.natureza, e.rotulo)}</span><span className="k-tabela__sub">{empresa}</span></th>
                       <td className="k-tabela__num" data-rotulo="Valor">{brl(e.valor)}</td>
                       <td data-rotulo="Nota fiscal">{n ? (
-                        <><strong>nº {numeroNota(n)}</strong> · {dataBR(n.emissao)}{comoEntrou(n) && <span className="k-tabela__sub">{comoEntrou(n)}</span>}</>
+                        <>
+                          <strong>nº {numeroNota(n)}</strong> · {dataBR(n.emissao)}{comoEntrou(n) && <span className="k-tabela__sub">{comoEntrou(n)}</span>}
+                          {/* #996: a nota so' do RM nao tem o PDF que o Envio da nota leva: falta aqui, com o "Anexar" */}
+                          {n.documento_id === null && <span className="k-tabela__sub">
+                            <Selo pequeno tom="alerta">falta o PDF</Selo>
+                            {podeEditar && <>{" "}
+                              <Botao pequeno aria-label={`Anexar o PDF da Nota ${numeroNota(n)}`} aria-disabled={ocupado || undefined}
+                                onClick={() => anexarLinha.current?.click()}>Anexar</Botao></>}
+                          </span>}
+                        </>
                       ) : (
                         <>
                           <Selo pequeno tom="alerta">aguardando</Selo>
@@ -443,12 +474,23 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       {dados && dados.esperadas.length === 0 && soltas.length === 0 && <Vazio>Nenhuma nota esperada.</Vazio>}
       {tabela}
       {extras}
+      {/* o "Anexar" de cada linha abre este seletor: um PDF, sempre como nota fiscal (fica fora da area de soltar: a
+          nota so' do RM pede o PDF tambem depois que o passo fechou, #996) */}
+      {podeEditar && <input ref={anexarLinha} type="file" hidden accept="application/pdf" aria-label={`Anexar a nota: ${rotuloBloco}`}
+        onChange={ev => { const a = Array.from(ev.currentTarget.files ?? []); ev.currentTarget.value = ""; void anexarArquivos(a.slice(0, 1), false); }} />}
+
+      {podeEditar && aValidar.length > 0 && (
+        <div className="k-pilha k-pilha--2">
+          <div className="k-botao-lista">
+            <Botao tom="cheio" ocupado={acao === "validar"} aria-disabled={ocupado && acao !== "validar" ? true : undefined}
+              onClick={validar}>Validar</Botao>
+          </div>
+          {recusa?.onde === "validar" && validando === null && <Recusa>{recusa.texto}</Recusa>}
+        </div>
+      )}
 
       {mostraSoltar && (
         <Bloco>
-          {/* o "Anexar" de cada linha abre este seletor: um PDF, sempre como nota fiscal */}
-          <input ref={anexarLinha} type="file" hidden accept="application/pdf" aria-label={`Anexar a nota: ${rotuloBloco}`}
-            onChange={ev => { const a = Array.from(ev.currentTarget.files ?? []); ev.currentTarget.value = ""; void anexarArquivos(a.slice(0, 1), false); }} />
           <p className="k-texto k-texto-fraco">O RM importa a nota automaticamente. Em caso de demora, solte o PDF aqui.</p>
           {lendo.length > 0 ? (
             <div className="k-pilha k-pilha--2">
@@ -513,6 +555,40 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                 onChange={ev => setDesfazer({ ...desfazer, motivo: ev.target.value })} />
             </Campo>
             {recusa?.onde === "desfazer" && <Recusa>{recusa.texto}</Recusa>}
+          </div>
+        </Janela>
+      )}
+
+      {validando === 2 && (
+        <Janela titulo="Validar as notas" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
+          pe={<>
+            <Botao onClick={() => setValidando(null)}>Cancelar</Botao>
+            <Botao tom="cheio" ocupado={acao === "validar"} onClick={() => void enviarValidar(true)}>Confirmar</Botao>
+          </>}>
+          <div className="k-pilha k-pilha--4">
+            <p className="k-texto">A nota difere do espelho acima do arredondamento.</p>
+            {aValidar.filter(x => x.diferencas.length > 0).map(x => (
+              <div key={x.nota_id} className="k-pilha k-pilha--2">
+                <p className="k-texto"><strong>Nota {x.numero}</strong> · {dataBR(x.emissao)} · {brl(x.valor_centavos)}</p>
+                {tabelaValidar(x)}
+              </div>
+            ))}
+            {recusa?.onde === "validar" && <Recusa>{recusa.texto}</Recusa>}
+          </div>
+        </Janela>
+      )}
+
+      {validando === 3 && (
+        <Janela titulo="A nota não segue" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
+          pe={<Botao onClick={() => setValidando(null)}>Fechar</Botao>}>
+          <div className="k-pilha k-pilha--4">
+            <Aviso tom="ruim" titulo="Valor, tomador ou município diferente do espelho">{NAO_SEGUE}</Aviso>
+            {aValidar.filter(x => x.grupo === 3).map(x => (
+              <div key={x.nota_id} className="k-pilha k-pilha--2">
+                <p className="k-texto"><strong>Nota {x.numero}</strong> · {dataBR(x.emissao)} · {brl(x.valor_centavos)}</p>
+                {tabelaValidar(x)}
+              </div>
+            ))}
           </div>
         </Janela>
       )}

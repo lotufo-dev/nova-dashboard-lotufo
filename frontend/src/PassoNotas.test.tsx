@@ -116,4 +116,36 @@ describe("PassoNotas", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gerar a FRC" }));
     await waitFor(() => expect(aoMudarFrc).toHaveBeenCalledTimes(1));
   });
+
+  // #996: a resposta do faturamento ao e-mail do espelho aparece no passo Notas, com a nota que ela trouxe
+  it("a resposta do faturamento: remetente, “resposta ao espelho”, trecho e a nota lida do PDF (nº, data, valor) ou o motivo", async () => {
+    const resposta = { id: 9, medicao_id: 1, remetente: "faturamento@exemplo.com.br", remetente_nome: "Faturamento",
+      recebida_em: "2026-09-14T13:00:00Z", assunto: "RES: espelho", trecho: "Segue a nota.", envio_tipo: "espelho",
+      anexos: ["NFS 2285.pdf", "scan.pdf"],
+      notas: [{ nome: "NFS 2285.pdf", medicao_id: 1, documento_id: 3, nota_id: 5, numero: 2285, emissao: "2026-09-14",
+                valor_centavos: 100000, motivo: null },
+              { nome: "scan.pdf", medicao_id: 1, documento_id: 4, nota_id: null, numero: null, emissao: null,
+                valor_centavos: null, motivo: "o PDF não tem texto" }] };
+    const doOrgao = { ...resposta, id: 8, envio_tipo: "planilha", trecho: "Em análise.", anexos: [], notas: [] };
+    api.mockImplementation(async (url: string) => url.endsWith("/frc") ? SEM_CONSORCIO
+      : url.endsWith("/respostas-orgao") ? [resposta, doOrgao] : NOTAS[url]);
+    passo();
+    const lista = await screen.findByRole("list", { name: "Resposta do faturamento" });
+    expect(screen.getByRole("heading", { name: "Resposta do faturamento" })).toBeTruthy();
+    expect(within(lista).getAllByRole("listitem").filter(li => li.parentElement === lista)).toHaveLength(1);   // so' a do faturamento
+    expect(lista.textContent).toContain("Segue a nota.");
+    expect(lista.textContent).toContain("resposta ao espelho");
+    expect(lista.textContent).not.toContain("Em análise.");
+    expect(lista.textContent?.replace(/\s/g, " ")).toContain("Nota nº 2285 · 14/09/2026 · R$ 1.000,00");
+    expect(lista.textContent).toContain("o PDF não tem texto");
+    expect(within(lista).getAllByRole("link", { name: "Baixar" })[0].getAttribute("href")).toBe("/api/medicoes/1/documentos/3");
+  });
+
+  it("sem resposta do faturamento, o bloco não aparece", async () => {
+    api.mockImplementation(async (url: string) => url.endsWith("/frc") ? SEM_CONSORCIO
+      : url.endsWith("/respostas-orgao") ? [] : NOTAS[url]);
+    passo();
+    await screen.findByText("1 de 3");
+    expect(screen.queryByRole("list", { name: "Resposta do faturamento" })).toBeNull();
+  });
 });
