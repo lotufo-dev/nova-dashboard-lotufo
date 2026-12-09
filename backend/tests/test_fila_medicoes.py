@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app import auth, db, fila_medicoes
+from app import auth, db, fila_medicoes, medicoes
 
 HOJE = datetime.date(2026, 11, 18)      # quarta-feira; 02/11 e 15/11 sao feriados nacionais
 MES = "2026-10"
@@ -509,6 +509,17 @@ def test_projeto_sem_execucao_e_o_reajuste_sao_uma_linha_e_com_execucao_o_projet
     linhas = _da_lista(fila_medicoes.lista(conn, HOJE))
     assert linhas[a6]["medicao_ids"] == [a6, ids["a5r"]] and linhas[ids["a5"]]["medicao_ids"] == [ids["a5"]]
     assert linhas[ids["a5"]]["medicao"] == "5ª medição de projeto"
+
+
+def test_reajuste_previsto_sem_pedido_fica_na_linha_dele_ao_lado_do_projeto(conn, cenario):
+    """Correcao de 09/12/2026: no par com o projeto, o reajuste previsto sem pedido nao e' metade (uma linha cada)."""
+    ids = cenario
+    conn.execute("UPDATE medicoes SET tipo='projeto' WHERE id=?", (ids["a5"],))
+    conn.execute("UPDATE medicoes SET estado='prevista', valor_protocolado_centavos=NULL WHERE id=?", (ids["a5r"],))
+    conn.commit()
+    linhas = medicoes.linhas_em_andamento(conn, HOJE)
+    assert [x["medicao_ids"] for x in linhas if x["contrato_id"] == ids["a"] and x["numero"] == 5] == [[ids["a5"]]]
+    assert _da_lista(fila_medicoes.lista(conn, HOJE))[ids["a5"]]["medicao_ids"] == [ids["a5"]]
 
 
 def test_lista_o_reajuste_sem_a_nota_enviada_fica_aberto_na_linha_dele(conn, cenario):

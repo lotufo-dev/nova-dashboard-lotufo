@@ -197,6 +197,23 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
       expect(container.querySelector("[data-medicao='7']")).toBeNull();
       cleanup();
     }
+    // o reajuste previsto sem pedido nao forma par com o projeto: o projeto fica sozinho, com o reajuste no Resumo
+    const PREVISTO = { ...REAJ, estado: "prevista", valor_protocolado_centavos: null, data_base_mes: "2025-02" };
+    responder({ "/api/contratos/1/medicoes": [PROJ, PREVISTO] });
+    pagina();
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent)
+      .toBe("23ª medição de Projeto · competência setembro de 2026");
+    const resumo = screen.getByRole("region", { name: "Resumo" });
+    expect([...resumo.querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período", "Reajuste"]);
+    const link = within(resumo).getByRole("link", { name: "23ª de reajuste" });
+    expect(link.getAttribute("href")).toBe("/obras/1/medicoes/6");
+    expect(link.closest("dd")!.textContent).toMatch(/· data-base 02\/2025$/);
+    cleanup();
+    // previsto COM pedido forma o par
+    responder({ "/api/contratos/1/medicoes": [PROJ, { ...PREVISTO, valor_protocolado_centavos: 32147 }] });
+    pagina();
+    await screen.findByRole("heading", { name: /de projeto e reajuste · competência/, level: 1 });
+    cleanup();
     // com execucao de mesmo nº e competencia, o reajuste e' o par dela: o projeto fica sozinho
     responder({ "/api/contratos/1/medicoes": [PROJ, { ...MEDICAO, id: 8 }, REAJ] });
     pagina();

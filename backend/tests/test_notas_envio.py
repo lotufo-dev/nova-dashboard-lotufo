@@ -2735,6 +2735,31 @@ def test_com_execucao_de_mesmo_numero_o_projeto_fica_sozinho(svc):
     assert notas_envio.espera(c, linha(proj))["medicao_id"] == ids["sinfra_reaj"]
 
 
+def test_reajuste_previsto_sem_pedido_nao_e_metade_do_projeto_mas_segue_da_execucao(svc):
+    """Correcao de 09/12/2026: o reajuste previsto sem pedido (criado com as planilhas antigas, nunca espelhado) nao
+    forma par com o projeto nem segura o envio dele; com pedido, forma. Com a execucao, nada mudou."""
+    c, ids = svc
+    proj, reaj = ids["sinfra_exec"], ids["sinfra_reaj"]
+    linha = lambda mid: c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
+    c.execute("UPDATE medicoes SET estado='prevista', valor_protocolado_centavos=NULL, nota_emitida_em=NULL WHERE id=?",
+              (reaj,))
+    c.commit()
+    # execucao + reajuste previsto sem pedido: continua par, e a prevista segura
+    assert medicoes.outra_metade(c, linha(proj))["id"] == reaj and medicoes.outra_metade(c, linha(reaj))["id"] == proj
+    assert notas_envio.espera(c, linha(proj))["medicao_id"] == reaj
+    _projeto(c, proj)
+    assert medicoes.outra_metade(c, linha(proj)) is None and medicoes.outra_metade(c, linha(reaj)) is None
+    assert notas_envio.espera(c, linha(proj)) is None
+    notas_envio.recusar_se_espera(c, linha(proj))
+    assert notas_envio.par(c, proj)["metades"] == [] and notas_envio.par(c, reaj)["metades"] == []
+    sinfra, = _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"])
+    assert sinfra["medicao_ids"] == [proj] and sinfra["situacao"] != "esperando"
+    # previsto COM pedido: forma o par e segura
+    c.execute("UPDATE medicoes SET valor_protocolado_centavos=1000 WHERE id=?", (reaj,)); c.commit()
+    assert medicoes.outra_metade(c, linha(proj))["id"] == reaj and medicoes.outra_metade(c, linha(reaj))["id"] == proj
+    assert notas_envio.espera(c, linha(proj))["medicao_id"] == reaj
+
+
 def test_projeto_e_reajuste_em_envios_separados_sao_irmas(svc):
     """O registro por fora oferece a outra metade (`_irmas`) e o envio sem ela cobra a pendencia (`_irmas_fora`)."""
     c, ids = svc

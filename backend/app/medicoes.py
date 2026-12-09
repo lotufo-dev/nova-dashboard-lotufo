@@ -630,16 +630,22 @@ def outra_metade(conn, m):
     """A outra metade do envio da nota de `m` (mesmo contrato, nº e competencia, fora as canceladas e desistidas), ou
     None. Decisao do dono de 09/12/2026 (substitui o P01 da #951 a partir do espelho): o reajuste forma par com a
     medicao principal, a de execucao quando existe; sem ela, a de projeto. Com execucao de mesmo nº e competencia, o
-    projeto fica sozinho (`medicao_planilhas.execucao_do_mesmo_numero`)."""
+    projeto fica sozinho (`medicao_planilhas.execucao_do_mesmo_numero`). No par com o projeto, o reajuste previsto sem
+    pedido (o criado com as planilhas antigas e nunca espelhado) nao e' metade: nao segura o envio do projeto. Com a
+    execucao, ele continua sendo a metade dela."""
     def ativa(tipo):
         return conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND competencia=? "
                             "AND estado NOT IN ('cancelada', 'desistida')",
                             (m["contrato_id"], m["numero"], tipo, m["competencia"])).fetchone()
+
+    def previsto_sem_pedido(r):
+        return r["estado"] == "prevista" and r["valor_protocolado_centavos"] is None
     if m["tipo"] == "reajuste":
-        return ativa("execucao") or ativa("projeto")
-    if m["tipo"] == "projeto" and ativa("execucao"):
-        return None
-    return ativa("reajuste") if m["tipo"] in ("execucao", "projeto") else None
+        return ativa("execucao") or (None if previsto_sem_pedido(m) else ativa("projeto"))
+    if m["tipo"] == "projeto":
+        r = None if ativa("execucao") else ativa("reajuste")
+        return None if r is None or previsto_sem_pedido(r) else r
+    return ativa("reajuste") if m["tipo"] == "execucao" else None
 
 
 _PAR_DO_TIPO = {"execucao": "reajuste", "reajuste": "execucao"}     # no boletim (antes do espelho), projeto nao tem par

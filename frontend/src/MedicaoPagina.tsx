@@ -29,7 +29,7 @@ import { diasUteis, type ListaMedicoes } from "./listaMedicoes";
 import type { PainelSiga, ProcessoSiga } from "./siga";
 import { type Origem, type Rota, useRota } from "./rota";
 import { Link } from "./Link";
-import { fmtData, fmtDataPura, fmtMesExtenso } from "./tempo";
+import { fmtCompetencia, fmtData, fmtDataPura, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { useMensagem } from "./mensagemFlutuante";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
@@ -156,7 +156,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     : medicoes?.find(x => mesmoNumero(x, comExecucao ? "execucao" : "projeto")) ?? null;
   const reajuste = !m || (m.tipo === "projeto" && comExecucao) ? null : m.tipo === "reajuste" ? m
     : medicoes?.find(x => mesmoNumero(x, "reajuste")) ?? null;
-  const doPar = !!principal && !!reajuste && valida(principal) && valida(reajuste);
+  // no par com o projeto, o reajuste previsto sem pedido nao e' metade (como `medicoes.outra_metade`): fica no Resumo
+  const previstoSemPedido = (x: Medicao) => x.estado === "prevista" && x.valor_protocolado_centavos === null;
+  const doPar = !!principal && !!reajuste && valida(principal) && valida(reajuste)
+    && !(principal.tipo === "projeto" && previstoSemPedido(reajuste));
+  const reajusteDoProjeto = m?.tipo === "projeto" && !doPar && reajuste ? reajuste : null;
   const deProjeto = doPar && principal?.tipo === "projeto";
   const grupo = doPar ? [principal, reajuste] : m ? [m] : [];
   const envios = useEnvios(grupo.map(x => x.id));
@@ -802,6 +806,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
                 <Link className="k-link" para={{ tela: "siga" }} busca={{ processo: String(proc.id) }}>{proc.numero ?? proc.codigo ?? `Processo ${proc.id}`}</Link><br />
                 <span className="k-texto k-texto--pequeno k-texto-fraco">{proc.setor}{proc.encerrado ? " · encerrado" : proc.dias_uteis !== null ? ` · no setor atual há ${diasUteis(proc.dias_uteis)}` : ""}</span>
               </> : numeroSiga ?? <span className="k-vazio-valor">—</span>}
+            </dd></div>
+          )}
+          {reajusteDoProjeto && (
+            <div className="k-pares__par"><dt className="k-pares__rotulo">Reajuste</dt><dd className="k-pares__valor">
+              <Link className="k-link" para={{ tela: "medicao", obra: contratoId, id: reajusteDoProjeto.id }}>
+                {reajusteDoProjeto.valor_protocolado_centavos !== null ? brl(reajusteDoProjeto.valor_protocolado_centavos) : `${reajusteDoProjeto.numero}ª de reajuste`}
+              </Link>
+              {reajusteDoProjeto.data_base_mes ? ` · data-base ${fmtCompetencia(reajusteDoProjeto.data_base_mes)}` : ""}
             </dd></div>
           )}
           {m.final === 1 && <div className="k-pares__par"><dt className="k-pares__rotulo">Medição final</dt><dd className="k-pares__valor"><Selo tom="info" pequeno>Medição final</Selo></dd></div>}
