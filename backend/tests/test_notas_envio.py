@@ -2871,10 +2871,11 @@ def test_assinado_do_pacote_anterior_e_recusado_depois_de_montar_de_novo(conn, u
     pid = notas_envio.iniciar(conn, usuario["id"], cid, [mid], "301")
     protocolo.montar(conn, usuario["id"], pid)
     pacote_v1 = arquivos.caminho_seguro(protocolo._linha(conn, pid)["montado_arquivo"]).read_bytes()
-    test_frc._anexar(conn, usuario, mid, _texto, [("lotufo", 2290, *test_frc.NOTAS_FRC[2][2:])])   # nota reemitida
-    # a reemitida entra aqui sem cancelar a antiga (a saida de Cuiaba ja' esta' ocupada), e a #996 a trava ate' o
-    # "Validar"; o que se testa e' a FRC, entao a trava da nota fica de fora
-    monkeypatch.setattr(notas, "a_validar", lambda conn, medicao_id: [])
+    # a nota reemitida: a antiga (2284) cancelada no RM, como a sincronizacao a deixa, e a nova pega a saida dela
+    # (#996: com a antiga ativa, a nova nao corresponde a nenhuma nota esperada e trava o envio)
+    conn.execute("UPDATE notas_fiscais SET situacao='cancelada' WHERE numero_int=2284"); conn.commit()
+    test_frc._anexar(conn, usuario, mid, _texto, [("lotufo", 2290, *test_frc.NOTAS_FRC[2][2:])])
+    assert notas.a_validar(conn, mid) == []
     frc.gerar(conn, usuario, mid, n)
     v2 = test_frc._texto_da_frc(conn, mid)
     assert "2290" in v2 and "2290" not in v1

@@ -257,7 +257,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "medicao.recebida_em": "Data do recebimento pela baixa do RM",
   "medicao.planilha_envio": "Planilha e carta enviadas ao protocolo", "medicao.planilha_peca": "Peça da planilha e carta",
   "medicao.planilha": "Planilha da medição", "medicao.assinados_envio": "Documentos assinados enviados",
-  "medicao.assinatura": "Assinatura da medição", "medicao.resposta_orgao": "Resposta do órgão registrada", "medicao.resposta_nota": "Nota da resposta do faturamento lida",
+  "medicao.assinatura": "Assinatura da medição", "medicao.resposta_orgao": "Resposta do órgão registrada", "medicao.resposta_nota": "Nota da resposta do faturamento lida", "medicao.resposta_nota_tentativa": "Nota da resposta do faturamento: download a tentar de novo",
   "medicao.sem_boletim": "Espelho gerado sem boletim", "medicao.competencia": "Competência da medição alterada",
   "medicao.tipo": "Tipo da medição alterado", "medicao.periodo_confirmado": "Período da medição confirmado",
   "medicao.diferenca_aceita": "Diferença aceita na medição", "medicao.correcao_cadastro": "Medição corrigida pelo cadastro",

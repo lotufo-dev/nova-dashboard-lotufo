@@ -51,13 +51,19 @@ paths:
   de quem enviou. A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
   Na conversa do espelho, o PDF da resposta do faturamento também é baixado (#996), pela mesma consulta e com o teto
   do arquivo anexado à mão: é a nota que o faturamento emitiu. Ele passa pelo caminho da nota arrastada
-  (`notas.anexar_pdf`, lido e conferido com o espelho) e espera o "Validar" do passo Notas; o PDF que não se baixa
-  ou não se reconhece fica na resposta com o nome e o motivo, e a resposta entra de qualquer jeito. A resposta já
-  gravada de medição aberta tem o PDF buscado na leitura seguinte. Essa resposta não se classifica na Análise do
-  órgão.
+  (`notas.anexar_pdf`, lido e conferido com o espelho) e espera o "Validar" do passo Notas. Só se baixa e se liga
+  para a medição com espelho gerado ou enviado ou com a nota emitida; com mais de uma medição no e-mail, a nota vai
+  à que já tem a nota de mesmo número ou à única que espera aquele valor exato, e fora disso fica com o motivo. O PDF
+  que já estava na medição, o que não se baixa (a recusa do Graph tenta de novo nas leituras seguintes, até 3 vezes),
+  o anexo que não é arquivo e o que não se reconhece ficam na resposta com o nome e o motivo, uma linha por nome, e a
+  resposta entra de qualquer jeito. A resposta já gravada dessas medições tem o PDF que falta buscado na leitura
+  seguinte. Essa resposta não se classifica na Análise do órgão.
 - **Nota no envio** (#996): a nota que espera o "Validar" (a da resposta, ou a de diferença acima do arredondamento)
-  trava o Envio da nota no servidor; validada, vai anexada sem motivo escrito. A nota de valor bruto, tomador ou
-  município diferente do espelho não se valida: reemite-se a nota ou gera-se o espelho de novo.
+  trava o Envio da nota no servidor e a FRC só se gera depois do "Validar"; validada, vai anexada sem motivo escrito.
+  A nota de valor bruto, tomador ou município diferente do espelho não se valida: reemite-se a nota (ou, antes da
+  nota emitida, gera-se o espelho de novo). A nota a mais, sem nota esperada livre no espelho, também não: a
+  substituída sai pelo cancelamento no RM ou pela correção de cadastro do dono. No registro por fora, a nota que
+  espera o "Validar" (o grupo 3 inclusive) entra como pendência confirmada, porque o e-mail já saiu.
 - **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
   caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do

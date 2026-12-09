@@ -555,15 +555,21 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText("Aguardando as notas do reajuste.")).toBeTruthy();
   });
 
-  it("nota divergente: a tabela espelho x nota e o motivo pedido desde a abertura", async () => {
+  it("nota divergente: a tabela espelho x nota, sem motivo escrito (#996: a nota validada não pede texto)", async () => {
     const diverge: Envio = { ...PRONTO, divergencias: [{ medicao_id: 10, nota_id: 5, numero: "2318", campo: "iss", espelho: 787521, nota: 767521, grau: "divergente" }] };
-    responder(det({ pendencias: [], exige_justificativa: true }));
+    responder(det({ pendencias: [] }));
     montar({ envios: [diverge] });
     expect(await screen.findByText("Nota 2318 diverge do espelho")).toBeTruthy();
     expect(screen.getByText("ISS")).toBeTruthy();
-    expect(await screen.findByLabelText(/^Motivo do envio com a nota divergente/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByLabelText(/Motivo do envio com a nota divergente/)).toBeNull();
+  });
+
+  it("#996: reajuste sem apostilamento com nota divergente já validada: o campo é só a justificativa", async () => {
+    const diverge: Envio = { ...PRONTO, divergencias: [{ medicao_id: 10, nota_id: 5, numero: "2318", campo: "iss", espelho: 787521, nota: 767521, grau: "divergente" }] };
+    responder(det({ pendencias: [], exige_justificativa: true }));
+    montar({ envios: [diverge] });
+    expect(await screen.findByLabelText(/^Justificativa/)).toBeTruthy();
+    expect(screen.queryByLabelText(/nota divergente/)).toBeNull();
   });
 
   it("dois e-mails (medição e reajuste em ofícios separados): o seletor troca o e-mail aberto", async () => {

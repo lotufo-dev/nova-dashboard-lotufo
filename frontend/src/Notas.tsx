@@ -22,7 +22,9 @@ type Esperada = {
   iss: number | null; inss: number | null; irrf: number | null; ibs: number | null; cbs: number | null;
   liquido: number; nota_id: number | null;
 };
-type Diferenca = { campo: string; espelho: number | string | null; nota: number | string | null; grau: string };
+// `ocupada_por` (#996, segunda revisao): na nota sem saida no espelho (`sem_saida`), a nota que esta' na saida
+type Diferenca = { campo: string; espelho: number | string | null; nota: number | string | null; grau: string;
+  ocupada_por?: number | string | null };
 type NotaVinculada = {
   alocacao_id: number; nota_id: number; coligada: number; numero: string; serie: string | null; emissao: string | null;
   valor_centavos: number; valor_pdf_centavos: number | null; origem_nota: string; confirmacao: string;
@@ -50,6 +52,7 @@ const NO_RM: Record<string, [string, "neutro" | "bom" | "ruim" | "alerta"]> = {
 };
 const CAMPO: Record<string, string> = {
   valor: "Valor", iss: "ISS", inss: "INSS", irrf: "IRRF", ibs: "IBS", cbs: "CBS", liquido: "Líquido", municipio: "Município", tomador: "Tomador",
+  sem_saida: "Sem nota esperada",
 };
 
 const numeroNota = (n: { numero: string }) => String(Number(n.numero) || n.numero);
@@ -70,9 +73,18 @@ const naturezaNome = (n: string, rotulo?: string | null) => rotulo || NATUREZA[n
 const comoEntrou = (n: NotaVinculada) => n.pela_resposta ? "resposta do faturamento"
   : n.documento_id !== null ? (n.leitura ? "PDF anexado" : "digitada")
   : n.origem_nota === "rm" ? "vinculada pelo RM" : "";
-/** #996: o que fazer com a nota do grupo 3 (o mesmo texto de `notas.NAO_SEGUE`). */
+/** #996: o que fazer com a nota do grupo 3 (os textos de `notas.NAO_SEGUE`): na nota emitida o espelho nao se gera
+ *  mais, e o texto diz so' o que e' possivel ali (segunda revisao). */
 const NAO_SEGUE = "Reemita a nota com o valor, o tomador e o município do espelho, ou gere o espelho de novo, se é ele que está desatualizado.";
-const QUE_TRAVAM = ["valor", "tomador", "municipio"];
+const NAO_SEGUE_NOTA_EMITIDA = "Reemita a nota com o valor, o tomador e o município do espelho.";
+const QUE_TRAVAM = ["valor", "tomador", "municipio", "sem_saida"];
+/** #996 (segunda revisao): a nota a mais, sem saida no espelho (o texto de `notas.motivo_da_trava`). */
+const semSaida = (difs: Diferenca[]) => difs.find(d => d.campo === "sem_saida");
+const textoSemSaida = (numero: number | string, d: Diferenca) =>
+  `A NF ${numero} não corresponde a nenhuma nota esperada pelo espelho`
+  + (d.ocupada_por ? ` (a nota esperada já está com a NF ${d.ocupada_por})` : "")
+  + ". Para seguir, a nota substituída tem de ser cancelada no RM (a dashboard a retira na sincronização seguinte) ou, "
+  + "se o RM não registrar o cancelamento, desligada e desconsiderada pela correção de cadastro do dono.";
 const valorDe = (v: number | string | null) => (typeof v === "number" ? brl(v) : v ?? "não lido");
 const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
 
@@ -295,9 +307,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     <tr className="k-tabela__detalhe">
       <td colSpan={colunas}>
         <div className="k-pilha k-pilha--2">
-          {div.map(d => (
-            <p key={d.campo} className="k-texto"><strong>{CAMPO[d.campo] ?? d.campo}:</strong> espelho {valorDe(d.espelho)} · nota {valorDe(d.nota)}</p>
-          ))}
+          {div.map(d => d.campo === "sem_saida"
+            ? <p key={d.campo} className="k-texto">{textoSemSaida(numeroNota(n), d)}</p>
+            : <p key={d.campo} className="k-texto"><strong>{CAMPO[d.campo] ?? d.campo}:</strong> espelho {valorDe(d.espelho)} · nota {valorDe(d.nota)}</p>
+          )}
           {n.justificativa && <p className="k-texto"><Selo pequeno tom="neutro">justificada</Selo> “{n.justificativa}”</p>}
         </div>
       </td>
@@ -582,13 +595,21 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         <Janela titulo="A nota não segue" texto={rotuloBloco} largura="media" aoFechar={() => setValidando(null)}
           pe={<Botao onClick={() => setValidando(null)}>Fechar</Botao>}>
           <div className="k-pilha k-pilha--4">
-            <Aviso tom="ruim" titulo="Valor, tomador ou município diferente do espelho">{NAO_SEGUE}</Aviso>
-            {aValidar.filter(x => x.grupo === 3).map(x => (
-              <div key={x.nota_id} className="k-pilha k-pilha--2">
-                <p className="k-texto"><strong>Nota {x.numero}</strong> · {dataBR(x.emissao)} · {brl(x.valor_centavos)}</p>
-                {tabelaValidar(x)}
-              </div>
-            ))}
+            {aValidar.some(x => x.grupo === 3 && !semSaida(x.diferencas)) && (
+              <Aviso tom="ruim" titulo="Valor, tomador ou município diferente do espelho">
+                {medicao.estado === "nota_emitida" ? NAO_SEGUE_NOTA_EMITIDA : NAO_SEGUE}
+              </Aviso>
+            )}
+            {aValidar.filter(x => x.grupo === 3).map(x => {
+              const sem = semSaida(x.diferencas);
+              return (
+                <div key={x.nota_id} className="k-pilha k-pilha--2">
+                  <p className="k-texto"><strong>Nota {x.numero}</strong> · {dataBR(x.emissao)} · {brl(x.valor_centavos)}</p>
+                  {sem ? <Aviso tom="ruim" titulo="Nota sem correspondência no espelho">{textoSemSaida(x.numero, sem)}</Aviso>
+                    : tabelaValidar(x)}
+                </div>
+              );
+            })}
           </div>
         </Janela>
       )}

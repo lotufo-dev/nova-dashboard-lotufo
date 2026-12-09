@@ -53,6 +53,9 @@ _UPLOAD_HOSTS = ("https://outlook.office.com/", "https://outlook.office365.com/"
 PLANILHA_GRANDE = f"maior que {MAX_TOTAL // (1024 * 1024)} MB: não foi baixada"
 PLANILHA_FALHOU = "o anexo não pôde ser baixado do e-mail"
 PDF_GRANDE = f"maior que {arquivos.TETO_BYTES // (1024 * 1024)} MB: não foi baixado"     # issue #996
+# issue #996 (segunda revisao): o PDF que nao veio como arquivo (link de nuvem, item anexado) fica com o motivo, para a
+# busca nao repetir a chamada a cada leitura
+PDF_NAO_ARQUIVO = "o anexo não veio como arquivo (link ou item anexado): não foi baixado"
 
 
 def configuracao() -> dict:
@@ -287,10 +290,11 @@ class ClienteCorreio:
         """Issue #996: o conteudo dos PDFs anexados a uma mensagem da conversa do e-mail do espelho (a nota que o
         faturamento devolve), como `planilhas_da_mensagem`: (nome, conteudo, None), ou (nome, None, motivo) com
         `PDF_GRANDE` ou `PLANILHA_FALHOU`. Quem decide que conversa tem o PDF baixado e' `respostas_orgao`."""
-        return self._baixar_anexos(mensagem, teto_bytes, ".pdf", PDF_GRANDE)
+        return self._baixar_anexos(mensagem, teto_bytes, ".pdf", PDF_GRANDE, PDF_NAO_ARQUIVO)
 
-    def _baixar_anexos(self, mensagem: dict, teto_bytes: int, extensao: str,
-                       grande: str) -> list[tuple[str, bytes | None, str | None]]:
+    def _baixar_anexos(self, mensagem: dict, teto_bytes: int, extensao: str, grande: str,
+                       nao_arquivo: str | None = None) -> list[tuple[str, bytes | None, str | None]]:
+        """`nao_arquivo`: o motivo do anexo que nao e' arquivo (sem ele, esse anexo nao volta, como na planilha)."""
         out: list[tuple[str, bytes | None, str | None]] = []
         mid = urllib.parse.quote(mensagem.get("_graph_id") or "", safe="")
         for a in mensagem.get("_anexos_graph") or []:
@@ -307,6 +311,8 @@ class ClienteCorreio:
                 out.append((nome, None, PLANILHA_FALHOU))
                 continue
             if r.get("@odata.type") != "#microsoft.graph.fileAttachment" or not r.get("contentBytes"):
+                if nao_arquivo:
+                    out.append((nome, None, nao_arquivo))
                 continue        # item anexado (outro e-mail) ou referencia a arquivo na nuvem: nao e' a planilha
             try:
                 dados = base64.b64decode(r["contentBytes"], validate=True)
@@ -466,10 +472,11 @@ class CorreioSimulado:
 
     def pdfs_da_mensagem(self, mensagem: dict, teto_bytes: int) -> list[tuple[str, bytes | None, str | None]]:
         """Issue #996: o PDF anexado e' o arquivo de mesmo nome na pasta da conversa simulada, quando existe."""
-        return self._baixar_anexos(mensagem, teto_bytes, ".pdf", PDF_GRANDE)
+        return self._baixar_anexos(mensagem, teto_bytes, ".pdf", PDF_GRANDE, PDF_NAO_ARQUIVO)
 
-    def _baixar_anexos(self, mensagem: dict, teto_bytes: int, extensao: str,
-                       grande: str) -> list[tuple[str, bytes | None, str | None]]:
+    def _baixar_anexos(self, mensagem: dict, teto_bytes: int, extensao: str, grande: str,
+                       nao_arquivo: str | None = None) -> list[tuple[str, bytes | None, str | None]]:
+        """O anexo listado sem arquivo de mesmo nome na pasta faz as vezes do anexo que nao e' arquivo."""
         out: list[tuple[str, bytes | None, str | None]] = []
         pasta = self._respostas / str(mensagem.get("_conversa") or "")
         for nome in mensagem.get("_anexos") or []:
@@ -478,6 +485,8 @@ class CorreioSimulado:
             arq = pasta / nome
             if arq.is_file():
                 out.append((nome, arq.read_bytes(), None) if arq.stat().st_size <= teto_bytes else (nome, None, grande))
+            elif nao_arquivo:
+                out.append((nome, None, nao_arquivo))
         return out
 
     def remetente(self) -> str:

@@ -233,7 +233,8 @@ export const PREVIA_DO_ESPELHO = {
 };
 
 // O envio da nota ao orgao ja' comecado (tem protocolo): a linha do envio abre o e-mail montado. `divergente` poe uma
-// nota que diverge do espelho, e o envio passa a pedir o motivo escrito (a caixa de justificativa acima do e-mail).
+// nota que diverge do espelho e ainda espera o "Validar" do passo Notas: a medicao fica no passo Notas e o Envio da
+// nota nao abre (issue #996; o motivo escrito da #562 saiu).
 export const PROTOCOLO_ID = 9201;
 const DIVERGENCIA = reg => ({ medicao_id: reg.medicao, nota_id: 9001, numero: "2322", campo: "iss", espelho: 824691, nota: 804691, grau: "divergente" });
 
@@ -265,7 +266,7 @@ export const detalheDoEnvio = (divergente = false) => reg => ({
     links: [],
   },
   bloqueio: null, pendencias: ["Construtora Alfa: Regularidade mensal sem validade hoje", "Construtora Alfa: CND Municipal vencida em 10/05/2025"],
-  vencidas: ["Construtora Alfa: CND Municipal vencida em 10/05/2025"], exige_justificativa: divergente, extras: [],
+  vencidas: ["Construtora Alfa: CND Municipal vencida em 10/05/2025"], exige_justificativa: false, extras: [],
   // issue #956: a escolha das certidoes do envio (a Municipal vencida vai com alerta; a Estadual, nao exigida, fora)
   certidoes: ["1:federal", "1:fgts", "1:municipal", "1:trabalhista"],
   certidoes_oferecidas: [
@@ -306,7 +307,7 @@ export const detalheComAnexosLongos = completo => reg => {
 // resumo da pagina aponta a nota.
 const DIFERENCA_NO_ISS = [{ campo: "iss", espelho: 824691, nota: 804691, grau: "divergente" }];
 export const medicaoComNotaDivergente = (medicoes, reg) => medicaoComNotaEmitida(medicoes, reg).map(m => (m.id === reg.medicao ? {
-  ...m,
+  ...m, notas_a_validar: 1, notas_a_validar_mensagens: ["1ª Medição: a NF 2322 espera o Validar no passo Notas"],
   notas: [{ nota_id: 9001, coligada: 1, numero: "2322", serie: null, emissao: "2025-05-22", valor_centavos: 41234567,
     recebido_centavos: 0, devido_centavos: 38120740, falta_centavos: 38120740, da_lotufo: true, da_cota: true,
     recebido_em: null, origem: "pdf", regra: null, conferencia: DIFERENCA_NO_ISS, justificativa: null }],
@@ -320,7 +321,48 @@ export const NOTAS_COM_DIVERGENCIA = {
     conferencia: DIFERENCA_NO_ISS, justificativa: null, leitura: null, municipio: "Cidade de Exemplo", regra: null,
     recebido_centavos: 0 }],
   faltam: 0, documentos_sem_nota: [], pode_declarar: false,
+  a_validar: [{ nota_id: 9001, numero: 2322, emissao: "2025-05-22", valor_centavos: 41234567, grupo: 2, pela_resposta: false,
+    diferencas: DIFERENCA_NO_ISS }],
 };
+
+// Issue #996: a nota que chegou pela resposta do faturamento ao e-mail do espelho, esperando o "Validar". `grupo` 2: o
+// ISS acima do arredondamento (janela de confirmacao); 3: o valor bruto diferente (a janela que nao deixa seguir);
+// "a_mais": a reemitida que nao corresponde a nenhuma nota esperada, com a antiga ainda na saida
+const DIFERENCA_NO_VALOR = [{ campo: "valor", espelho: 41234567, nota: 41234568, grau: "divergente" }];
+const SEM_SAIDA = [{ campo: "sem_saida", espelho: null, nota: 41234567, grau: "divergente", ocupada_por: 2322 }];
+const notaDaResposta = (numero, conferencia, extra = {}) => ({ alocacao_id: 9300 + numero % 100, nota_id: 9000 + numero % 100,
+  coligada: 1, numero: String(numero), serie: null, emissao: "2025-05-22", valor_centavos: 41234567, valor_pdf_centavos: 41234567,
+  origem_nota: "pdf", confirmacao: "aguardando_rm", documento_id: 9311, conferencia, justificativa: null, leitura: "cidade",
+  municipio: "Cidade de Exemplo", regra: null, recebido_centavos: 0, pela_resposta: true, ...extra });
+export const notasDaResposta = grupo => {
+  const conferencia = grupo === 2 ? DIFERENCA_NO_ISS : grupo === 3 ? DIFERENCA_NO_VALOR : grupo === "a_mais" ? SEM_SAIDA : [];
+  const numero = grupo === "a_mais" ? 2330 : 2322;
+  const antiga = notaDaResposta(2322, [{ campo: "tomador", espelho: "00.000.000/0001-00", nota: "00.000.000/0002-00",
+    grau: "divergente" }], { pela_resposta: false });
+  return {
+    esperadas: [{ ...NOTAS_COM_DIVERGENCIA.esperadas[0], nota_id: grupo === "a_mais" ? antiga.nota_id : 9000 + numero % 100 }],
+    notas: grupo === "a_mais" ? [antiga, notaDaResposta(numero, conferencia)] : [notaDaResposta(numero, conferencia)],
+    faltam: 0, documentos_sem_nota: [], pode_declarar: false,
+    a_validar: [{ nota_id: 9000 + numero % 100, numero, emissao: "2025-05-22", valor_centavos: 41234567,
+      grupo: grupo === "a_mais" ? 3 : grupo, pela_resposta: true, diferencas: conferencia }],
+  };
+};
+export const medicaoComNotaDaResposta = (medicoes, reg) => medicaoComNotaEmitida(medicoes, reg).map(m => (m.id === reg.medicao
+  ? { ...m, estado: "espelho_enviado", nota_emitida_em: null, notas_a_validar: 1,
+      notas_a_validar_mensagens: ["1ª Medição: a NF 2322 espera o Validar no passo Notas"] } : m));
+// a resposta do faturamento ao e-mail do espelho: a nota lida (nº, data, valor) e um PDF que nao se leu
+export const respostaDoFaturamento = reg => [{
+  id: 9601, medicao_id: reg.medicao, remetente: "faturamento@exemplo.com.br", remetente_nome: "Faturamento",
+  recebida_em: "2025-05-22T13:40:00Z", assunto: "RES: Espelho para emissão de nota fiscal: 1ª medição da Obra Própria",
+  trecho: "Bom dia, segue a nota fiscal da 1ª medição. A digitalizada vai junto para conferência.", envio_tipo: "espelho",
+  anexos: ["NFS-e 2322 - Construtora Alfa.pdf", "Digitalizacao do canhoto.pdf"], planilhas: [],
+  notas: [
+    { id: 9611, medicao_id: reg.medicao, nome: "NFS-e 2322 - Construtora Alfa.pdf", documento_id: 9311, nota_id: 9022,
+      motivo: null, numero: 2322, emissao: "2025-05-22", valor_centavos: 41234567 },
+    { id: 9612, medicao_id: reg.medicao, nome: "Digitalizacao do canhoto.pdf", documento_id: 9312, nota_id: null,
+      motivo: "o PDF não tem texto", numero: null, emissao: null, valor_centavos: null },
+  ],
+}];
 
 // A obra com cadastro de custo: a aba Medicoes ganha a coluna do custo lancado no RM por competencia.
 export const CUSTO_DA_OBRA = {

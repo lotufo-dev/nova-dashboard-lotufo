@@ -182,7 +182,11 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     from app import notas as _notas
     d["notas_faltam"] = _notas.faltam(conn, medicao_id)
     # issue #996: as notas que esperam o "Validar" do passo Notas: o passo da vez continua o Notas e o envio trava
-    d["notas_a_validar"] = len(_notas.a_validar(conn, medicao_id))
+    # (segunda revisao): e as mensagens delas, as mesmas que o servidor confere no protocolo registrado a' mao e no
+    # registro por fora (`protocolo.notas_a_validar`), para a tela medir a pendencia como o servidor
+    from app import protocolo as _protocolo   # import local: protocolo importa este modulo
+    d["notas_a_validar_mensagens"] = [x["mensagem"] for x in _protocolo.notas_a_validar(conn, [d])]
+    d["notas_a_validar"] = len(d["notas_a_validar_mensagens"])
     # issue #914: em que revisao a cobranca esta' (nula na de protocolo unico), a mesma leitura das outras telas
     d["revisao"] = revisoes_do_protocolo(conn, medicao_id).get(medicao_id)
     # o resumo do passo Pagamento (a cota da Lotufo na medicao + a irma valida do par), pronto: a tela nao soma

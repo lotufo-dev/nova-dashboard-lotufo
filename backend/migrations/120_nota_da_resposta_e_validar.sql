@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS medicao_resposta_notas (
     motivo TEXT,
     criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS ix_medicao_resposta_notas_resposta ON medicao_resposta_notas (resposta_id, id);
+-- um PDF (pelo nome) por resposta: a leitura repetida ou concorrente nao duplica a linha
+CREATE UNIQUE INDEX IF NOT EXISTS ux_medicao_resposta_notas_nome ON medicao_resposta_notas (resposta_id, nome);
 CREATE INDEX IF NOT EXISTS ix_medicao_resposta_notas_nota ON medicao_resposta_notas (nota_id);
 CREATE TRIGGER IF NOT EXISTS medicao_resposta_notas_sem_delete BEFORE DELETE ON medicao_resposta_notas
 BEGIN

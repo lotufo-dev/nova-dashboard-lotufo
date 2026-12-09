@@ -23,7 +23,7 @@ import { hojeLocal } from "./tempo";
 // .eml e grava o nº do processo, `numero_processo`). O servidor confere o que falta de novo: com a lista diferente da
 // confirmada responde 422 CONFIRMAR_PENDENCIAS com a lista de agora, que toma o lugar na janela.
 // O reprotocolo (a medicao ja' protocolada, passo feito): POST /api/medicoes/{id}/protocolo, com o checklist do contrato
-// e a nota divergente como pendencias. Depois de registrar, a mensagem flutuante diz "Envio registrado.".
+// e a nota que espera o "Validar" (#996) como pendencias. Depois de registrar, a mensagem flutuante diz "Envio registrado.".
 
 type Checklist = { itens: { entidade_id: number; entidade: string | null; tipo: string; situacao: string }[] };
 
@@ -87,7 +87,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
     ? (dela.length > 0 ? dela : envios.slice(0, 1)).map(e => e.chave)
     : medicoesRepro.map(m => String(m.id)));
 
-  // reprotocolo: o checklist do contrato (por natureza) e a nota divergente
+  // reprotocolo: o checklist do contrato (por natureza) e a nota que espera o "Validar"
   const [checklist, setChecklist] = useState<Record<string, Checklist | null>>({});
   const naturezas = [...new Set(medicoesRepro.filter(m => marcados.includes(String(m.id))).map(m => m.tipo))].sort().join(",");
   useEffect(() => {
@@ -103,7 +103,6 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
 
   const escolhidos = envios.filter(e => marcados.includes(e.chave));
   const medicoesEscolhidas = medicoesRepro.filter(m => marcados.includes(String(m.id)));
-  const divergente = (ds?: { grau: string }[]) => (ds ?? []).some(d => d.grau === "divergente");
 
   // as pendencias que a janela mostra: a lista do servidor quando ha', senao a que o envio diz
   type Pendencia = { texto: string; vencida: boolean };
@@ -123,9 +122,8 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
         const varias = new Set(itens.map(i => i.entidade_id)).size > 1;
         return itens.map(i => ({ texto: `${i.tipo}${varias && i.entidade ? ` · ${i.entidade}` : ""}`, vencida: true }));
       }).filter((p, i, l) => l.findIndex(x => x.texto === p.texto) === i),
-      ...[...new Set(medicoesEscolhidas.flatMap(m => (m.notas ?? [])
-        .filter(n => (n.situacao ?? "ativa") === "ativa" && !n.validada_em && divergente(n.conferencia)).map(n => n.numero)))]
-        .map(nf => ({ texto: `Nota ${nf} diverge do espelho`, vencida: false })),
+      // #996 (segunda revisao): a nota que espera o "Validar", pela lista do servidor
+      ...medicoesEscolhidas.flatMap(m => m.notas_a_validar_mensagens ?? []).map(t => ({ texto: t, vencida: false })),
     ];
   const comPendencia = listaPendencias.length > 0;
   // segunda revisao da PR #984 (achado 7): sem a justificativa no envio da nota, a observacao faz as vezes dela

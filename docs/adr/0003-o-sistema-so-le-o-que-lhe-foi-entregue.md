@@ -22,4 +22,5 @@ enviou e o RM; nunca vasculha caixa de entrada, pasta ou SharePoint à procura d
 - Emenda de 09/12/2026 (#996, decisão do dono): na conversa do espelho, o PDF da resposta do faturamento também é
   baixado, pela mesma consulta única e com o teto do arquivo anexado à mão. É a nota emitida em resposta ao espelho
   que o próprio sistema enviou; ela é lida e conferida com o espelho como a nota arrastada e só segue depois do
-  "Validar" do passo Notas. Nas outras conversas, os PDFs continuam só com o nome.
+  "Validar" do passo Notas. Só se baixa para a medição com espelho gerado ou enviado ou com a nota emitida. Nas
+  outras conversas, os PDFs continuam só com o nome.

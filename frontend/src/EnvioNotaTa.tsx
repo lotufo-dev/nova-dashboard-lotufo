@@ -30,13 +30,13 @@ import { fmtDataPura, fmtHora } from "./tempo";
 // de 07/12/2026): a escolha das certidoes do envio, aberta pela ficha do .zip (vem marcada a exigida que existe;
 // desmarcar nao pede motivo). Nenhum envio pede motivo pelo que falta nem pela certidao vencida: "Enviar a nota" abre a confirmacao,
 // que lista o que vai, o que falta e, em alerta, o que vai vencido; o servidor grava a lista. So' o reajuste sem
-// apostilamento e a nota divergente (#278, #562) pedem o texto. Diretoria: o e-mail e os anexos em leitura.
+// apostilamento (#278) pede o texto; a nota que espera o "Validar" trava o envio (#996). Diretoria: o e-mail e os anexos em leitura.
 
 type Det = {
   envio: Envio | null; situacao_protocolo: string;
   previa: { para: string[]; copia: string[]; assunto: string; corpo: string; anexos: AnexoPrevia[]; links?: LinkPrevia[] };
   bloqueio: string | null; pendencias: (string | { mensagem: string })[];
-  /** issue #278/#562: reajuste sem apostilamento ou nota divergente; o campo da justificativa diz o motivo */
+  /** issue #278: reajuste sem apostilamento; o campo da justificativa diz o motivo */
   exige_justificativa?: boolean;
   extras: Extra[];
   /** o envio com carta (MTPAR, SES, prefeituras): o oficio e as paginas montadas. Issue #956 (parte B): `cartas`, uma
@@ -339,7 +339,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const bloqueado = !!det?.bloqueio || envio.situacao === "bloqueado";
   const esperando = envio.situacao === "esperando";
   const preso = !!envio.envio_reservado_em && !reserva;
-  const divergente = (envio.divergencias ?? []).some(d => d.grau === "divergente");
   const comCarta = !!det?.carta;
   const assinado = det?.situacao_protocolo === "assinado";
   const montado = det?.situacao_protocolo === "montado" || assinado;
@@ -349,7 +348,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const anexosVistos = (det?.previa.anexos ?? []).map(a => ({ nome: a.nome, tamanho: a.tamanho }));
   const vencida = linhas.find(l => l.estado === "vencida" && l.certidao);
 
-  // "Enviar a nota": a justificativa (so' a do reajuste sem apostilamento e da nota divergente) antes; depois a janela de
+  // "Enviar a nota": a justificativa (so' a do reajuste sem apostilamento) antes; depois a janela de
   // confirmacao, que e' quem envia
   function pedirEnvio(m: Mensagem) {
     if (pid === null) return;
@@ -606,7 +605,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", enviar)}</Rodape></>;
   };
 
-  // a justificativa do reajuste sem apostilamento e da nota divergente (#278, #562), gravada com o envio
+  // a justificativa do reajuste sem apostilamento (#278), gravada com o envio
   const campoJust = (rotulo: string, placeholder: string) => (
     <Campo rotulo={rotulo} id={idJust} obrigatorio ajuda={AJUDA_JUSTIFICATIVA} erro={erroJust}>
       <textarea id={idJust} name="justificativa" className="k-campo__entrada" rows={3} maxLength={2000} value={justificativa}
@@ -614,8 +613,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         onChange={ev => setJustificativa(ev.target.value)} />
     </Campo>
   );
-  const depois = mostraJust && campoJust(divergente ? "Motivo do envio com a nota divergente" : "Justificativa",
-    divergente ? "Motivo do envio com a nota diferente do espelho…" : "Motivo do envio…");
+  const depois = mostraJust && campoJust("Justificativa", "Motivo do envio…");
 
   // issue #956 (P19) e #997: a escolha das certidoes do envio, com a emissao, a validade e o Emitir de cada uma, ligada a'
   // ficha do .zip dentro do e-mail (cada certidao aparece uma vez so'). A exigida sem certidao nenhuma fica no que falta,

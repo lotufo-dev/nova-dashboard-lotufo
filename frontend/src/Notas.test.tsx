@@ -163,6 +163,30 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(posts()).toEqual([]);
   });
 
+  it("grupo 3 na nota emitida: o texto não manda gerar o espelho de novo (o espelho não se gera mais)", async () => {
+    responderValidar(comNota({ conferencia: VALOR_DIFERENTE }, { a_validar: [aValidar(3, VALOR_DIFERENTE)] }));
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(texto(janela)).toContain("Reemita a nota com o valor, o tomador e o município do espelho.");
+    expect(texto(janela)).not.toContain("espelho de novo");
+  });
+
+  it("a nota a mais (sem nota esperada no espelho): o texto do caso, sem a tabela espelho × nota", async () => {
+    const SEM = [{ campo: "sem_saida", espelho: null, nota: 50000000, grau: "divergente", ocupada_por: 2280 }];
+    responderValidar(comNota({ conferencia: SEM }, { a_validar: [aValidar(3, SEM)] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    const linhas = within(await screen.findByRole("table")).getAllByRole("row");
+    expect(texto(linhas[2])).toContain("A NF 2288 não corresponde a nenhuma nota esperada pelo espelho (a nota esperada já está com a NF 2280)");
+    expect(texto(linhas[2])).not.toContain("espelho R$");
+    fireEvent.click(screen.getByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(texto(janela)).toContain("cancelada no RM");
+    expect(texto(janela)).not.toContain("Valor, tomador ou município diferente do espelho");
+    expect(within(janela).queryByRole("table")).toBeNull();
+    expect(within(janela).queryByRole("button", { name: "Confirmar" })).toBeNull();
+  });
+
   it("sem nota esperando, nem botão Validar; a nota validada com diferença de retenção diz “validada”", async () => {
     api.mockResolvedValueOnce(comNota({ ...ISS_DIVERGE, validada_em: "2026-09-15 10:00:00" }));
     montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar aoMudar={() => {}} />);

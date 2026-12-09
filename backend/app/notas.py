@@ -114,7 +114,8 @@ def coligada_esperada(conn, medicao_id: int) -> int | None:
 
 # Nome do campo na tela (aviso no Inicio e em Avisos), o mesmo de CAMPO em Notas.tsx.
 NOME_CAMPO = {"valor": "valor", "iss": "ISS", "inss": "INSS", "irrf": "IRRF", "ibs": "IBS", "cbs": "CBS",
-              "liquido": "líquido", "municipio": "município", "tomador": "tomador"}
+              "liquido": "líquido", "municipio": "município", "tomador": "tomador",
+              "sem_saida": "nenhuma nota esperada"}
 
 
 def _descontam_liquido(saida: dict) -> tuple:
@@ -300,13 +301,28 @@ def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None
         campos = CAMPOS_CONFERIDOS if lida.get("leiaute") else ("valor",)     # manual: so' o valor
         return conferir(saida, lida, _cnpj_do_orgao(conn, m["contrato_id"]), campos)
     if esp:
-        # ha' espelho, mas nenhuma saida esperada casa com esta nota (valor e municipio estranhos): a nota
-        # fica vinculada e a divergencia e' o proprio valor contra a menor saida sem nota
-        livres = [e for e in esp if e["nota_id"] is None] or esp
-        return [{"campo": "valor", "espelho": livres[0]["valor"], "nota": lida["valor_centavos"], "grau": "divergente"}]
+        return [_sem_saida(conn, esp, lida)]
     v = valor_da_medicao(m)
     return ([] if v is None or v == lida["valor_centavos"]
             else [{"campo": "valor", "espelho": v, "nota": lida["valor_centavos"], "grau": "divergente"}])
+
+
+def _sem_saida(conn, esp: list[dict], lida: dict) -> dict:
+    """Issue #996 (segunda revisao): ha' espelho, mas nenhuma saida esperada casa com esta nota -- a "nota a mais", como
+    a reemitida enquanto a antiga continua ativa. Nao e' "valor diferente": e' um caso proprio (`sem_saida`), que trava
+    como o grupo 3 (duas notas para uma saida sairiam erradas para o orgao). `ocupada_por`: o numero da nota que esta' na
+    saida do mesmo municipio (senao na de mesmo valor, senao na unica saida), quando ha'."""
+    ocupadas = [e for e in esp if e["nota_id"] is not None]
+    mun = (lida.get("municipio") or "").lower()
+    alvo = (next((e for e in ocupadas if mun and (e.get("municipio") or "").lower() == mun), None)
+            or next((e for e in ocupadas if e["valor"] == lida["valor_centavos"]), None)
+            or (ocupadas[0] if len(esp) == 1 and ocupadas else None))
+    ocupante = None
+    if alvo is not None:
+        r = conn.execute("SELECT numero_int, numero FROM notas_fiscais WHERE id=?", (alvo["nota_id"],)).fetchone()
+        ocupante = (r["numero_int"] or r["numero"]) if r else None
+    return {"campo": "sem_saida", "espelho": None, "nota": lida["valor_centavos"], "grau": "divergente",
+            "ocupada_por": ocupante}
 
 
 def _vincular(conn, usuario, m: dict, nota_id: int, lida: dict) -> list[dict]:
@@ -361,10 +377,18 @@ def fechar_se_completa(conn, usuario_id, medicao_id: int) -> bool:
 
 # Regra do "Validar" (decisao do dono de 09/12/2026): grupo 1 = confere, ou so' o arredondamento que `conferir` ja'
 # reconhece; grupo 2 = tributo ou liquido acima do arredondamento (confirmacao sem texto); grupo 3 = valor bruto,
-# tomador ou municipio diferentes (nao segue: a nota volta do orgao)
-CAMPOS_QUE_TRAVAM = ("valor", "tomador", "municipio")
+# tomador ou municipio diferentes (nao segue: a nota volta do orgao), e a nota sem saida no espelho (`_sem_saida`)
+CAMPOS_QUE_TRAVAM = ("valor", "tomador", "municipio", "sem_saida")
+# Os estados em que ha' nota a validar (os mesmos em que `validar` aceita)
+ESTADOS_DA_NOTA = (*medicoes.ESTADOS_ESPELHO, "nota_emitida")
 NAO_SEGUE = ("a nota não segue para o envio. Reemita a nota com o valor, o tomador e o município do espelho, ou gere "
              "o espelho de novo, se é ele que está desatualizado")
+# Na nota emitida o espelho nao se gera mais (espelhos.NOTA_EMITIDA, revisor da PR #474), e nenhum ato volta a medicao
+# ao espelho: o texto diz so' o que e' possivel ali (segunda revisao da #996)
+NAO_SEGUE_NOTA_EMITIDA = "a nota não segue para o envio. Reemita a nota com o valor, o tomador e o município do espelho"
+SEM_SAIDA = ("Para seguir, a nota substituída tem de ser cancelada no RM (a dashboard a retira na sincronização "
+             "seguinte) ou, se o RM não registrar o cancelamento, desligada e desconsiderada pela correção de cadastro "
+             "do dono")
 CONFIRMAR_DIFERENCAS = "A nota difere do espelho acima do arredondamento: confira as diferenças e confirme"
 NADA_A_VALIDAR = "Nenhuma nota esperando validação nesta medição"
 
@@ -402,7 +426,11 @@ def conferencias_atuais(conn, medicao_id: int) -> dict[int, list[dict]]:
 def a_validar(conn, medicao_id: int) -> list[dict]:
     """As notas da medicao que esperam o "Validar": a que chegou pela resposta do faturamento (qualquer grupo) e a
     anexada a' mao nos grupos 2 e 3, ainda nao validadas; e a validada que caiu no grupo 3 depois (espelho novo), que
-    trava de novo. A nota so' do RM nao espera (fecha como antes)."""
+    trava de novo. A nota so' do RM nao espera (fecha como antes). Fora de `ESTADOS_DA_NOTA` (a medicao ja' saiu),
+    nada espera."""
+    m = conn.execute("SELECT estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    if m is None or m["estado"] not in ESTADOS_DA_NOTA:
+        return []
     atuais = conferencias_atuais(conn, medicao_id)
     if not atuais:
         return []
@@ -423,10 +451,19 @@ def a_validar(conn, medicao_id: int) -> list[dict]:
     return out
 
 
-def motivo_da_trava(nota: dict) -> str:
-    campos = ", ".join(NOME_CAMPO.get(d["campo"], d["campo"]) for d in nota["diferencas"]
-                       if d.get("grau") == "divergente" and d["campo"] in CAMPOS_QUE_TRAVAM)
-    return f"A NF {nota['numero']} diverge do espelho em {campos}: {NAO_SEGUE}"
+def nao_segue(estado: str) -> str:
+    return NAO_SEGUE_NOTA_EMITIDA if estado == "nota_emitida" else NAO_SEGUE
+
+
+def motivo_da_trava(nota: dict, estado: str) -> str:
+    """O que a tela e o envio dizem da nota do grupo 3, no estado da medicao (`nao_segue`)."""
+    travam = [d for d in nota["diferencas"] if d.get("grau") == "divergente" and d["campo"] in CAMPOS_QUE_TRAVAM]
+    sem = next((d for d in travam if d["campo"] == "sem_saida"), None)
+    if sem is not None:
+        com = f" (a nota esperada já está com a NF {sem['ocupada_por']})" if sem.get("ocupada_por") else ""
+        return f"A NF {nota['numero']} não corresponde a nenhuma nota esperada pelo espelho{com}. {SEM_SAIDA}"
+    campos = ", ".join(NOME_CAMPO.get(d["campo"], d["campo"]) for d in travam)
+    return f"A NF {nota['numero']} diverge do espelho em {campos}: {nao_segue(estado)}"
 
 
 def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> dict:
@@ -437,14 +474,14 @@ def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> di
         m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
         if m is None:
             raise ValueError("Medição não encontrada")
-        if m["estado"] not in (*medicoes.ESTADOS_ESPELHO, "nota_emitida"):
+        if m["estado"] not in ESTADOS_DA_NOTA:
             raise ValueError(f"Medição em {medicoes.ROTULO_ESTADO.get(m['estado'], m['estado'])}: não há nota a validar")
         pend = a_validar(conn, medicao_id)
         if not pend:
             raise ValueError(NADA_A_VALIDAR)
         travadas = [x for x in pend if x["grupo"] == 3]
         if travadas:
-            raise NaoSegue(" ".join(motivo_da_trava(x) for x in travadas))
+            raise NaoSegue(" ".join(motivo_da_trava(x, m["estado"]) for x in travadas))
         com_diferenca = [x for x in pend if x["grupo"] == 2]
         if com_diferenca and not confirmar:
             raise ConfirmarDiferencas(CONFIRMAR_DIFERENCAS)
@@ -458,7 +495,10 @@ def validar(conn, usuario: dict, medicao_id: int, confirmar: bool = False) -> di
                              "confirmou_diferencas": bool(com_diferenca)})
         fechar_se_completa(conn, usuario["id"], medicao_id)
         estado = conn.execute("SELECT estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
-    return {"validadas": [x["nota_id"] for x in pend], "estado": estado, "faltam": faltam(conn, medicao_id)}
+    # a FRC que esperava o "Validar" (`anexar_pdf` nao a gera com nota esperando) e' gerada agora
+    gerada = frc.gerar_se_completa(conn, usuario, medicao_id)
+    return {"validadas": [x["nota_id"] for x in pend], "estado": estado, "faltam": faltam(conn, medicao_id),
+            "frc_gerada": gerada["numero"] if gerada else None}
 
 
 class NaoSegue(ValueError):
@@ -501,12 +541,15 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
         if ent and ent["coligada_rm"] is not None:
             nota_id = _upsert_nota_pdf(conn, ent["coligada_rm"], lida, documento_id, lida["leiaute"])
             if resposta_id is not None:
-                conn.execute("INSERT INTO medicao_resposta_notas (resposta_id, medicao_id, nome, documento_id, nota_id) "
-                             "VALUES (?,?,?,?,?)", (resposta_id, medicao_id, nome[:200], documento_id, nota_id))
+                # a chave (resposta_id, nome) e' unica (migracao 120): a leitura que perdeu a corrida nao duplica
+                conn.execute("INSERT OR IGNORE INTO medicao_resposta_notas (resposta_id, medicao_id, nome, documento_id, "
+                             "nota_id) VALUES (?,?,?,?,?)", (resposta_id, medicao_id, nome[:200], documento_id, nota_id))
             difs = _vincular(conn, usuario, m, nota_id, lida)
         estado = medicoes.detalhe(conn, medicao_id)["estado"]
-    # Obra de consorcio com FRC pela dashboard: a ultima nota esperada que chega gera a FRC sozinha.
-    gerada = frc.gerar_se_completa(conn, usuario, medicao_id) if tipo_doc == "nfs" else None
+    # Obra de consorcio com FRC pela dashboard: a ultima nota esperada que chega gera a FRC sozinha; com nota esperando o
+    # "Validar" (#996), quem gera e' o `validar`
+    gerada = (frc.gerar_se_completa(conn, usuario, medicao_id)
+              if tipo_doc == "nfs" and not a_validar(conn, medicao_id) else None)
     return {"documento_id": documento_id, "repetido": repetido, "leitura": lida, "nota_id": nota_id,
             "conferencia": difs, "faltam": faltam(conn, medicao_id), "estado": estado,
             "frc_gerada": gerada["numero"] if gerada else None}
@@ -626,7 +669,7 @@ def declarar_completa(conn, usuario: dict, medicao_id: int, justificativa: str) 
         # issue #996: declarar e' para a nota que falta; nao passa por cima do "Validar" (nem do grupo 3)
         pend = a_validar(conn, medicao_id)
         if any(x["grupo"] == 3 for x in pend):
-            raise NaoSegue(" ".join(motivo_da_trava(x) for x in pend if x["grupo"] == 3))
+            raise NaoSegue(" ".join(motivo_da_trava(x, m["estado"]) for x in pend if x["grupo"] == 3))
         if pend:
             raise ValueError("Valide as notas que chegaram antes de declarar as notas completas")
         datas = [n["emissao"] for n in alocadas if n["emissao"]]
@@ -643,13 +686,18 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
     hoje = hoje or tempo.hoje_local()
     out = []
     for r in conn.execute("""
-        SELECT n.id AS nota_id, n.numero_int AS numero, n.conferencia, a.medicao_id, m.contrato_id
+        SELECT n.id AS nota_id, n.numero_int AS numero, n.conferencia, n.validada_em, a.medicao_id, m.contrato_id
         FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
         JOIN medicoes m ON m.id=a.medicao_id
         WHERE n.conferencia IS NOT NULL AND n.conferencia <> '[]' AND (n.justificativa IS NULL OR n.justificativa='')
-          AND n.validada_em IS NULL
           AND m.estado NOT IN ('cancelada','desistida','recebida')"""):
         difs = json.loads(r["conferencia"])
+        if r["validada_em"]:
+            # #996: a validada so' volta ao aviso quando caiu no grupo 3 depois (espelho novo), com a conferencia de agora
+            volta = next((x for x in a_validar(conn, r["medicao_id"]) if x["nota_id"] == r["nota_id"]), None)
+            if volta is None:
+                continue
+            difs = volta["diferencas"]
         if not divergente(difs):
             continue
         out.append({"tipo": "nota_divergente", "nota_id": r["nota_id"], "numero": r["numero"], "medicao_id": r["medicao_id"],

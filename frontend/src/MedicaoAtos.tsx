@@ -124,11 +124,9 @@ export function FormProtocoloManual({ contratoId, m, salvando, agir, aoFechar, e
   }, [contratoId, m.tipo]);
 
   const pendentes = checklist ? checklist.itens.filter(i => i.situacao === "pendente") : [];
-  // issue #562 (revisor, rodada 1 da PR #581): a nota divergente do espelho tambem trava o protocolo feito fora (o
-  // servidor confere de novo); so' passa assumida e justificada, como a certidao pendente
-  const divergentes = [...new Set((m.notas ?? [])
-    .filter(n => (n.situacao ?? "ativa") === "ativa" && !n.validada_em && (n.conferencia ?? []).some(d => d.grau === "divergente"))
-    .map(n => n.numero))];
+  // issue #562 (revisor, rodada 1 da PR #581): a nota que espera o "Validar" (#996) tambem trava o protocolo feito fora;
+  // so' passa assumida e justificada, como a certidao pendente. A lista e' a do servidor (segunda revisao da #996)
+  const divergentes = m.notas_a_validar_mensagens ?? [];
   const comPendencia = pendentes.length > 0 || divergentes.length > 0;
 
   // O botao nao fica apagado esperando o formulario valer (issue #11): o clique diz o que falta, junto do campo.
@@ -205,7 +203,7 @@ export function FormProtocoloManual({ contratoId, m, salvando, agir, aoFechar, e
           <Selo situacao="feito">Documentos em dia</Selo>
         )}
         {divergentes.length > 0 && (
-          <CaixaAviso nivel="critico" como="span">NF {divergentes.join(", ")} diverge{divergentes.length > 1 ? "m" : ""} do espelho</CaixaAviso>
+          <CaixaAviso nivel="critico" como="span">{divergentes.join(" ")}</CaixaAviso>
         )}
         {((checklist && pendentes.length > 0) || divergentes.length > 0) && (
           <>

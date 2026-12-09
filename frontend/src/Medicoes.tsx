@@ -64,6 +64,7 @@ export type Medicao = {
   notas_excluidas_rm?: NotaExcluidaRm[];
   notas_faltam?: number;      // #514: notas da Lotufo esperadas (saidas do espelho) ainda sem nota casada
   notas_a_validar?: number;   // #996: notas que esperam o "Validar" do passo Notas (o envio da nota trava)
+  notas_a_validar_mensagens?: string[];   // #996 (segunda revisao): o que o servidor diz delas (protocolo.notas_a_validar)
   // #514: o resumo do passo Pagamento, pronto do servidor (a cota da Lotufo nesta medicao + a irma valida do par);
   // null sem espelho vigente. Os valores vem null enquanto `completo` for falso.
   pagamento_cota?: { notas_faltam: number; completo: boolean; total_centavos: number | null;

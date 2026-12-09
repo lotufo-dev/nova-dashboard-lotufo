@@ -184,4 +184,14 @@ describe("Registrar envio externo: reprotocolo", () => {
       numero_processo: null, link_siga: "https://siga.exemplo.com.br/processo/1", apesar_das_pendencias: true, justificativa: JUST }));
     expect(apiForm).not.toHaveBeenCalled();
   });
+
+  it("#996: a nota que espera o Validar vem da lista do servidor e pede a marcação e a justificativa", async () => {
+    api.mockImplementation((caminho: string) => caminho.startsWith("/api/contratos/20/checklist-protocolo")
+      ? Promise.resolve({ itens: [] }) : Promise.resolve({ ok: true }));
+    const comNota = { ...MEDICAO, estado: "nota_emitida",
+      notas_a_validar_mensagens: ["16ª Medição: a NF 2322 espera o Validar no passo Notas"] } as unknown as Medicao;
+    montar({ envios: undefined, medicaoId: undefined, reprotocolo: { contratoId: 20, medicoes: [comNota], medicaoId: 5 } });
+    expect(await screen.findByText("16ª Medição: a NF 2322 espera o Validar no passo Notas")).toBeTruthy();
+    expect(screen.getByLabelText("Registrar apesar das pendências")).toBeTruthy();
+  });
 });

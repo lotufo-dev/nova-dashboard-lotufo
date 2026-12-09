@@ -1193,8 +1193,10 @@ def notas_a_validar(conn, ms: list[dict]) -> list[dict]:
     from app import notas      # import local: notas importa medicoes, que importa este modulo
     out = []
     for m in ms:
-        for x in notas.a_validar(conn, m["id"]):
-            msg = (notas.motivo_da_trava(x) if x["grupo"] == 3
+        pend = notas.a_validar(conn, m["id"])
+        estado = (conn.execute("SELECT estado FROM medicoes WHERE id=?", (m["id"],)).fetchone()[0]) if pend else None
+        for x in pend:
+            msg = (notas.motivo_da_trava(x, estado) if x["grupo"] == 3
                    else f"a NF {x['numero']} espera o Validar no passo Notas")
             out.append({"codigo": NOTA_A_VALIDAR, "medicao_id": m["id"], "mensagem": f"{titulo(m)}: {msg}"})
     return out
