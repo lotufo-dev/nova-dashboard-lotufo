@@ -22,6 +22,7 @@ Na conversa do e-mail do espelho, que vai ao faturamento, o PDF anexado (a nota 
 do dono de 09/12/2026): passa pelo caminho do PDF arrastado no passo Notas (`notas.anexar_pdf`) e a nota fica lida,
 conferida com o espelho, esperando o "Validar" (`notas.a_validar`); cada PDF vira uma linha em `medicao_resposta_notas`.
 """
+import datetime
 import json
 import logging
 import threading
@@ -29,12 +30,15 @@ import time
 
 from app import nome_obra
 from app import (arquivos, auditoria, correio, db, falhas_envio, graph, leitor_planilha, leitura_nfse, leitura_pdf,
-                 medicao_planilhas, notas, siga)
+                 medicao_planilhas, notas, siga, tempo)
 
 log = logging.getLogger("app.respostas_orgao")
 
 TRECHO_MAX = 500
 INTERVALO_SEG = 600         # P26: o servidor le as conversas a cada 10 minutos
+# Decisao do dono de 09/12/2026: no dia em que um espelho e' enviado, a conversa dele e' lida de minuto em minuto (a
+# nota do faturamento costuma chegar no mesmo dia e o envio ao orgao espera por ela); as outras seguem a cada 10
+INTERVALO_ESPELHO_SEG = 60
 TIPOS_DA_MEDICAO = ("protocolo", "espelho")     # P11: envios ligados a' medicao por `envio_medicoes`
 ESTADOS_FECHADOS = ("recebida", "cancelada", "desistida")
 _CAMPOS = ("id, medicao_id, envio_id, remetente, remetente_nome, recebida_em, assunto, trecho, anexos, criado_em, "
@@ -277,12 +281,15 @@ def _protocolo_siga(conn, medicao_id: int, texto: str) -> int | None:
         return None
 
 
-def ler(conn, usuario: dict) -> list[dict]:
+def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
     """Le as conversas de `conversas_a_ler` e registra as respostas novas; devolve as registradas agora. Sem conta
-    Microsoft conectada, sem envio a ler ou com o Graph fora do ar: lista vazia, sem erro (a tela chama sozinha)."""
+    Microsoft conectada, sem envio a ler ou com o Graph fora do ar: lista vazia, sem erro (a tela chama sozinha).
+    `so_envios`: so' as conversas desses envios (a leitura de minuto em minuto do espelho do dia)."""
     if not _pode_ler(usuario["id"]):
         return []
     envios = conversas_a_ler(conn, usuario["id"])
+    if so_envios is not None:
+        envios = [e for e in envios if e["envio_id"] in so_envios]
     if not envios:
         return []
     try:
@@ -527,34 +534,61 @@ def quem_le(conn) -> list[dict]:
     return out
 
 
-def rodada(conn) -> int:
+def espelhos_de_hoje(conn, agora: datetime.datetime | None = None) -> set[int]:
+    """Os envios de espelho feitos HOJE (dia de Cuiaba), com conversa gravada e com medicao em que a nota ainda se
+    valida (`notas.ESTADOS_DA_NOTA`): as conversas lidas de minuto em minuto (decisao do dono de 09/12/2026)."""
+    hoje = tempo.para_local(agora or tempo.agora_utc()).date()
+    marcas = ",".join("?" * len(notas.ESTADOS_DA_NOTA))
+    return {r["id"] for r in conn.execute(
+        "SELECT DISTINCT e.id, e.enviado_em FROM envios e JOIN envio_medicoes em ON em.envio_id=e.id "
+        "JOIN medicoes m ON m.id=em.medicao_id WHERE e.tipo=? AND e.conversa_id IS NOT NULL AND e.conversa_id<>'' "
+        f"AND e.enviado_em>=datetime('now','-2 days') AND m.estado IN ({marcas})",
+        (ENVIO_DO_FATURAMENTO, *notas.ESTADOS_DA_NOTA))
+            if tempo.para_local(datetime.datetime.fromisoformat(r["enviado_em"])).date() == hoje}
+
+
+def rodada(conn, so_envios: set[int] | None = None) -> int:
     """Uma leitura do servidor (P26): as conversas de cada pessoa de `quem_le`, com a conta dela. Devolve quantas
-    respostas novas entraram. A falha de uma pessoa nao impede a das outras."""
+    respostas novas entraram. A falha de uma pessoa nao impede a das outras. `so_envios`: so' essas conversas."""
     novas = 0
     for u in quem_le(conn):
         try:
-            novas += len(ler(conn, u))
+            novas += len(ler(conn, u, so_envios))
         except Exception:
             log.exception("leitura das respostas do usuario %s falhou", u["id"])
     return novas
 
 
+def passo(conn, desde_a_inteira: float, intervalo_seg: int = INTERVALO_SEG) -> tuple[int, bool]:
+    """Um passo do agendador, a cada `INTERVALO_ESPELHO_SEG`: a rodada inteira quando ja' passou `intervalo_seg` desde
+    a ultima; no meio, so' as conversas dos espelhos enviados hoje (`espelhos_de_hoje`), e nada quando nao ha' nenhuma.
+    -> (respostas novas, foi a rodada inteira)."""
+    if desde_a_inteira >= intervalo_seg:
+        return rodada(conn), True
+    do_dia = espelhos_de_hoje(conn)
+    return (rodada(conn, do_dia) if do_dia else 0), False
+
+
 def agendar(intervalo_seg: int = INTERVALO_SEG) -> threading.Thread:
-    """O servidor le as respostas sozinho, a cada `intervalo_seg` (P26). Sobe so' fora da copia e com os jobs ligados
-    (`main.py`)."""
+    """O servidor le as respostas sozinho, a cada `intervalo_seg` (P26), e de minuto em minuto a conversa do espelho
+    enviado no dia (`passo`). Sobe so' fora da copia e com os jobs ligados (`main.py`)."""
     def loop():
+        ultima = None       # a primeira volta e' a rodada inteira
         while True:
             try:
                 conn = db.get_conn()
                 try:
-                    n = rodada(conn)
+                    agora = time.monotonic()
+                    n, inteira = passo(conn, intervalo_seg if ultima is None else agora - ultima, intervalo_seg)
+                    if inteira:
+                        ultima = agora
                     if n:
                         log.info("leitura das respostas do orgao: %s nova(s)", n)
                 finally:
                     conn.close()
             except Exception:
                 log.exception("rodada da leitura das respostas do orgao falhou")
-            time.sleep(intervalo_seg)
+            time.sleep(min(intervalo_seg, INTERVALO_ESPELHO_SEG))
 
     t = threading.Thread(target=loop, name="respostas-orgao", daemon=True)
     t.start()

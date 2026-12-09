@@ -184,3 +184,47 @@ def test_link_do_siga_e_planilha_na_conversa_da_nota_ou_do_espelho_nao_viram_pro
     # o nome do anexo fica na resposta
     (x,) = cl.get(f"/api/medicoes/{m1}/respostas-orgao").json()
     assert x["anexos"] == ["planilha.xlsx"] and x["planilhas"] == []
+
+
+def test_no_dia_do_envio_do_espelho_a_conversa_dele_e_lida_de_minuto_em_minuto(api, tmp_path):
+    """Decisao do dono de 09/12/2026: entre duas rodadas inteiras (10 min), o passo de 1 minuto le so' a conversa do
+    espelho enviado hoje, com medicao em que a nota ainda se valida; a de ontem e as outras esperam a rodada inteira."""
+    cl, cid, _ = api
+    hoje, ontem, outra = _planilha(cl, cid, numero=1), _planilha(cl, cid, numero=2), _planilha(cl, cid, numero=3)
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado='espelho_enviado' WHERE id IN (?,?)", (hoje, ontem))
+    c.commit(); c.close()
+    e_hoje = _envio_da_medicao("espelho", "conversa-espelho-hoje", hoje)
+    e_ontem = _envio_da_medicao("espelho", "conversa-espelho-ontem", ontem)
+    _envio_da_medicao("protocolo", "conversa-nota-hoje", outra)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET enviado_em=datetime('now','-30 hours') WHERE id=?", (e_ontem,))
+    c.commit()
+    try:
+        assert respostas_orgao.espelhos_de_hoje(c) == {e_hoje}
+        for conversa in ("conversa-espelho-hoje", "conversa-espelho-ontem", "conversa-nota-hoje"):
+            _resposta_simulada(tmp_path, conversa, de="faturamento@lotufo.com", nome="Faturamento")
+        assert respostas_orgao.passo(c, 60) == (1, False)            # no meio: so' a do espelho de hoje
+        assert _linha("SELECT envio_id FROM medicao_respostas_orgao") == {"envio_id": e_hoje}
+        assert respostas_orgao.passo(c, 120) == (0, False)           # a mesma mensagem nao entra de novo
+        assert respostas_orgao.passo(c, 600) == (2, True)            # a rodada inteira le as outras
+        # a medicao que ja' saiu do espelho e da nota emitida deixa de ser lida de minuto em minuto
+        c.execute("UPDATE medicoes SET estado='protocolada' WHERE id=?", (hoje,)); c.commit()
+        assert respostas_orgao.espelhos_de_hoje(c) == set()
+    finally:
+        c.close()
+
+
+def test_sem_espelho_enviado_hoje_o_passo_do_minuto_nao_le_nada(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1")
+    chamadas = []
+    monkeypatch.setattr(respostas_orgao, "rodada", lambda conn, so=None: chamadas.append(so) or 0)
+    c = db.get_conn()
+    try:
+        assert respostas_orgao.passo(c, 60) == (0, False) and chamadas == []
+        assert respostas_orgao.passo(c, 600) == (0, True) and chamadas == [None]
+    finally:
+        c.close()
