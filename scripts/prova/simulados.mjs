@@ -956,6 +956,15 @@ export const cabecalhoDeNomeLongo = cabecalho => ({
   obra: "Rodovia Exemplo, trecho do entroncamento ao distrito, lote 2",
 });
 
+// A Nova medicao com os rotulos compridos que o orgao exige (#994): o rotulo longo alargava a tabela "Documentos
+// complementares" para baixo da coluna lateral. O primeiro documento que vai no oficio (com o selo) e o primeiro que se
+// anexa ganham um rotulo de uns 130 caracteres. Rotulo inventado.
+export const ROTULO_LONGO = "Relatório técnico de acompanhamento da execução com memorial descritivo dos serviços executados e anotação de responsabilidade";
+export const documentosDeRotuloLongo = sugestao => {
+  const longos = [sugestao.documentos?.find(d => d.no_oficio), sugestao.documentos?.find(d => !d.no_oficio)];
+  return { ...sugestao, documentos: (sugestao.documentos ?? []).map(d => (longos.includes(d) ? { ...d, rotulo: `${ROTULO_LONGO} (${d.tipo})` } : d)) };
+};
+
 // ---- Tela de login (#821): o que o servidor responde a quem tenta entrar. Simuladas porque a recusa de verdade
 // conta no limite de tentativas por computador, e a prova ja' entra uma vez por perfil e largura.
 export const LOGIN_RECUSADO = { detail: "E-mail ou senha inválidos, ou usuário bloqueado" };
