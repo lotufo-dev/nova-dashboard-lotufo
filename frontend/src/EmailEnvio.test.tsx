@@ -18,4 +18,17 @@ describe("EmailLido", () => {
     expect(caixa.textContent).toContain("Linha <dois>");
     expect(caixa.querySelector("script")).toBeNull();
   });
+
+  it("issue #997: os anexos ficam entre o Assunto e o corpo, como no Outlook; sem anexos, nada aparece", () => {
+    const m = { para: [], copia: [], assunto: "Nota fiscal 2318", corpo: "Prezados," };
+    const { rerender } = render(<EmailLido m={m} anexos={<ul><li>NFS 2318.pdf</li></ul>} />);
+    const cartao = screen.getByRole("article", { name: "E-mail ao órgão" });
+    const anexos = screen.getByRole("group", { name: "Anexos do e-mail" });
+    const assunto = screen.getByText("Nota fiscal 2318");
+    const corpo = cartao.querySelector(".k-mensagem__corpo")!;
+    expect(assunto.compareDocumentPosition(anexos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(anexos.compareDocumentPosition(corpo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    rerender(<EmailLido m={m} />);
+    expect(screen.queryByRole("group", { name: "Anexos do e-mail" })).toBeNull();
+  });
 });

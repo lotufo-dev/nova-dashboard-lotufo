@@ -276,6 +276,32 @@ export const detalheDoEnvio = (divergente = false) => reg => ({
     rotulo, exigida, situacao, certidao_id: 9400 + i, emissao, validade, marcada: exigida })),
 });
 
+// Issue #997: o e-mail com varios anexos de nome longo (as fichas dentro do e-mail cortam o nome no fim, com
+// reticencias), um documento complementar, um link do OneDrive e o .zip das certidoes. `completo`: nada falta e
+// nenhuma certidao vencida (o cartao ao lado sai e a escolha fica fechada); sem ele, falta a regularidade e a CND
+// Municipal vai vencida (a escolha abre sozinha)
+const envioCompleto = reg => ({ ...envioAberto(reg, false), situacao: "pronto", aviso: null,
+  itens: [{ chave: "notas", rotulo: "Nota fiscal (1)", estado: "ok", sem_pdf: [] },
+    { chave: "regularidade:exemplo", rotulo: "Regularidade mensal", estado: "ok", entidade_id: 1, detalhe: "2025-04" }] });
+export const notasComAnexosLongos = completo => reg => ({ contadores: { Todas: 1 },
+  envios: [completo ? envioCompleto(reg) : envioAberto(reg, false)] });
+export const detalheComAnexosLongos = completo => reg => {
+  const d = detalheDoEnvio(false)(reg);
+  const anexos = [
+    { nome: "NF 2322 - Construtora Alfa - 1ª medição da Obra Própria - contrato 001-2025-00-00-EXEMPLO.pdf", origem: "nota", tamanho: 182044 },
+    { nome: "Certidoes - Construtora Alfa Engenharia e Comercio Ltda - 2025-05-20.zip", origem: "certidoes", tamanho: 1258291 },
+    ...(completo ? [{ nome: "Regularidade mensal - Construtora Alfa - 04-2025.pdf", origem: "regularidade", tamanho: 96256 }] : []),
+    { nome: "Relatório de medição assinado pelo fiscal e pelo responsável técnico da obra.zip", origem: "pecas", tamanho: 1992294 },
+    { nome: "Diário de obra de abril de 2025 com fotos da frente de serviço do trecho norte.pdf", origem: "anexo", tamanho: 734003 },
+  ];
+  return { ...d, envio: completo ? envioCompleto(reg) : d.envio,
+    previa: { ...d.previa, anexos, links: [{ id: 9502, nome: "Levantamento topográfico completo dos trechos norte e sul (arquivo grande)",
+      url: "https://exemplo.sharepoint.com/sites/exemplo/levantamento" }] },
+    extras: [{ id: 9501, nome: anexos.find(a => a.origem === "anexo").nome, tamanho: 734003 }],
+    ...(completo ? { pendencias: [], vencidas: [], certidoes_oferecidas: d.certidoes_oferecidas.map(x => ({ ...x,
+      situacao: x.situacao === "vencida" ? "ok" : x.situacao, validade: x.situacao === "vencida" ? "2025-08-10" : x.validade })) } : {}) };
+};
+
 // A medicao com a nota emitida que diverge do espelho no ISS: o passo "Notas" destaca a celula e diz a diferenca, e o
 // resumo da pagina aponta a nota.
 const DIFERENCA_NO_ISS = [{ campo: "iss", espelho: 824691, nota: 804691, grau: "divergente" }];
@@ -955,6 +981,15 @@ export const cabecalhoDeNomeLongo = cabecalho => ({
   contratante: "Secretaria de Estado de Infraestrutura e Logística",
   obra: "Rodovia Exemplo, trecho do entroncamento ao distrito, lote 2",
 });
+
+// A Nova medicao com os rotulos compridos que o orgao exige (#994): o rotulo longo alargava a tabela "Documentos
+// complementares" para baixo da coluna lateral. O primeiro documento que vai no oficio (com o selo) e o primeiro que se
+// anexa ganham um rotulo de uns 130 caracteres. Rotulo inventado.
+export const ROTULO_LONGO = "Relatório técnico de acompanhamento da execução com memorial descritivo dos serviços executados e anotação de responsabilidade";
+export const documentosDeRotuloLongo = sugestao => {
+  const longos = [sugestao.documentos?.find(d => d.no_oficio), sugestao.documentos?.find(d => !d.no_oficio)];
+  return { ...sugestao, documentos: (sugestao.documentos ?? []).map(d => (longos.includes(d) ? { ...d, rotulo: `${ROTULO_LONGO} (${d.tipo})` } : d)) };
+};
 
 // ---- Tela de login (#821): o que o servidor responde a quem tenta entrar. Simuladas porque a recusa de verdade
 // conta no limite de tentativas por computador, e a prova ja' entra uma vez por perfil e largura.

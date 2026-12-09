@@ -99,19 +99,27 @@ describe("Envio da nota no kit", () => {
       return undefined;
     });
     const { aoMudar } = montar({ envios: [PRONTO] });
-    const grupo = within(await screen.findByRole("group", { name: "Certidões do envio" }));
+    // issue #997: a escolha abre dentro do e-mail, junto dos anexos; fechada enquanto nada pede atenção
+    const abrir = await within(await screen.findByRole("group", { name: "Anexos do e-mail" })).findByRole("button", { name: "Escolher as certidões" });
+    expect(abrir.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(abrir);
+    const grupo = within(screen.getByRole("group", { name: "Certidões do envio" }));
     const federal = grupo.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
     expect(federal.checked).toBe(true);
     expect(grupo.getByText("Exigida · emissão 01/09/2026 · validade 31/12/2026")).toBeTruthy();
-    const fgts = grupo.getByRole("checkbox", { name: /CRF FGTS/ }) as HTMLInputElement;
-    expect([fgts.checked, fgts.disabled]).toEqual([false, true]);
-    expect(grupo.getByText("Exigida · sem certidão")).toBeTruthy();
+    // a exigida sem certidão fica só no que falta, ao lado, com o Anexar: cada certidão aparece uma vez
+    expect(grupo.queryByRole("checkbox", { name: /CRF FGTS/ })).toBeNull();
+    const lado = within(screen.getByTestId("anexos"));
+    expect(lado.getByText("CRF FGTS")).toBeTruthy();
+    expect(lado.getByText("não cadastrada")).toBeTruthy();
+    expect(lado.getByLabelText(/^Anexar CRF FGTS/)).toBeTruthy();
+    expect(screen.getAllByText("CRF FGTS")).toHaveLength(1);
     expect((grupo.getByRole("checkbox", { name: /CND Estadual/ }) as HTMLInputElement).checked).toBe(false);
     fireEvent.click(federal);
     await waitFor(() => expect(escolha).toEqual([]));
     await waitFor(() => expect((screen.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement).checked).toBe(false));
-    // a desmarcada vira o que falta no painel dos anexos, sem campo de motivo
-    expect(within(screen.getByTestId("anexos")).getByText("fora do envio")).toBeTruthy();
+    // a desmarcada fica na escolha, desmarcada (a confirmação a lista no que falta), sem campo de motivo
+    expect(within(screen.getByTestId("anexos")).queryByText("fora do envio")).toBeNull();
     expect(screen.queryByLabelText(/^Justificativa/)).toBeNull();
     expect(screen.queryByText(/Os anexos foram alterados/)).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: /CND Estadual/ }));
@@ -138,6 +146,7 @@ describe("Envio da nota no kit", () => {
     responder(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 }));
     montar({ envios: [PRONTO] });
     fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
+    fireEvent.click(screen.getByRole("button", { name: "Escolher as certidões" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /CND Federal/ }));
     expect(screen.getByRole("button", { name: "Mudar as certidões" })).toBeTruthy();
     expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/7/certidoes")).toBe(false);
@@ -160,7 +169,8 @@ describe("Envio da nota no kit", () => {
       return undefined;
     });
     montar({ envios: [PRONTO] });
-    const federal = await screen.findByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    const federal = screen.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
     federal.focus();
     fireEvent.click(federal);
     await waitFor(() => expect(postes).toHaveLength(1));
@@ -293,7 +303,8 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByText(/Envio bloqueado/)).toBeNull();
     expect(screen.getByRole("button", { name: "Registrar envio externo" })).toBeTruthy();
     // Emitir: o site do emissor numa aba nova, com o CNPJ copiado no mesmo clique
-    const emitir = await within(screen.getByTestId("anexos")).findByRole("link", { name: /^Emitir CND Federal de Construtora Alfa Ltda/ });
+    // issue #997: na escolha das certidões, dentro do e-mail, que abre sozinha com a vencida
+    const emitir = await within(screen.getByRole("group", { name: "Certidões do envio" })).findByRole("link", { name: /^Emitir CND Federal de Construtora Alfa Ltda/ });
     expect(emitir.getAttribute("href")).toBe("https://emissor.exemplo.com.br/cnd");
     fireEvent.click(screen.getByRole("button", { name: "Anexar a certidão nova" }));
     expect(escolha).toHaveBeenCalled();
@@ -311,16 +322,63 @@ describe("Envio da nota no kit", () => {
     expect(corpo).not.toHaveProperty("justificativa");
   });
 
-  it("a lista dos anexos fica ao lado, com a contagem e o Anexar na linha do que falta", async () => {
+  it("issue #997: os anexos que vão ficam dentro do e-mail; ao lado, só o que falta, com o Anexar", async () => {
     responder(det());
     montar();
     const lado = within(screen.getByTestId("anexos"));
     expect(await lado.findByText("Regularidade mensal de novembro de 2026")).toBeTruthy();
-    expect(lado.getByText("Anexos do e-mail")).toBeTruthy();
-    expect(lado.getByText("1 de 2")).toBeTruthy();
+    expect(lado.getByText("Falta no e-mail")).toBeTruthy();
     expect(lado.getByText("não anexada")).toBeTruthy();
     expect(lado.getByLabelText("Anexar Regularidade mensal de novembro de 2026")).toBeTruthy();
-    expect(lado.getByText("Anexar documento ou link do OneDrive")).toBeTruthy();
+    // a nota que vai não se repete ao lado: está no e-mail, numa ficha
+    expect(lado.queryByText("NFS 2318.pdf")).toBeNull();
+    expect(lado.queryByText("Nota 2318")).toBeNull();
+    const anexos = within(await screen.findByRole("group", { name: "Anexos do e-mail" }));
+    expect(anexos.getByText("NFS 2318.pdf").closest("[title]")?.getAttribute("title")).toBe("NFS 2318.pdf");
+    expect(anexos.getByText("Anexar documento ou link do OneDrive")).toBeTruthy();
+  });
+
+  it("issue #997: uma ficha por arquivo da prévia, o .zip com a contagem e a escolha; o link é link; o remover com o texto editado pede confirmação", async () => {
+    const NOME_LONGO = "Relatório fotográfico da execução dos serviços de terraplenagem e pavimentação do trecho norte.pdf";
+    const OFERECIDAS = [
+      { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok",
+        certidao_id: 11, emissao: "2026-09-01", validade: "2026-12-31", marcada: true },
+      { chave: "1:fgts", entidade_id: 1, entidade: "Alfa", tipo: "fgts", rotulo: "CRF FGTS", exigida: true, situacao: "ok",
+        certidao_id: 12, emissao: "2026-11-20", validade: "2026-12-19", marcada: true },
+    ];
+    responder(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal", "1:fgts"], certidoes_oferecidas: OFERECIDAS,
+      extras: [{ id: 3, nome: NOME_LONGO, tamanho: 3000 }],
+      previa: { para: ["protocolo@exemplo.com.br"], copia: [], assunto: "Nota fiscal 2318", corpo: "Prezados,",
+        anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, origem: "nota" }, { nome: "Certidoes - Alfa - 2026-12-09.zip", tamanho: 4096, origem: "certidoes" },
+          { nome: "Regularidade mensal - Alfa - 11-2026.pdf", tamanho: 2048, origem: "regularidade" }, { nome: NOME_LONGO, tamanho: 3000, origem: "anexo" }],
+        links: [{ id: 4, nome: "Fotos da obra", url: "https://exemplo.sharepoint.com/f" }] } }));
+    montar({ envios: [PRONTO] });
+    const anexos = within(await screen.findByRole("group", { name: "Anexos do e-mail" }));
+    expect(anexos.getAllByRole("listitem")).toHaveLength(5);
+    expect(anexos.getByText(/^ZIP · .* · 2 certidões$/)).toBeTruthy();
+    expect(anexos.getByText(NOME_LONGO).closest("[title]")?.getAttribute("title")).toBe(NOME_LONGO);
+    expect(anexos.getByRole("link", { name: "Fotos da obra" }).getAttribute("href")).toBe("https://exemplo.sharepoint.com/f");
+    // nada falta: o cartão ao lado sai (a página mostra o Resumo)
+    expect(screen.getByTestId("anexos").textContent).toBe("");
+    // a escolha pela ficha do .zip; cada certidão uma vez só na tela
+    fireEvent.click(anexos.getByRole("button", { name: "Escolher as certidões" }));
+    expect(within(screen.getByRole("group", { name: "Certidões do envio" })).getAllByRole("checkbox")).toHaveLength(2);
+    expect(screen.getAllByText("CND Federal")).toHaveLength(1);
+    // só o complementar e o link se tiram; com o texto editado, pede a confirmação
+    expect(anexos.queryByRole("button", { name: "Remover NFS 2318.pdf do e-mail" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Assunto"), { target: { value: "Nota fiscal 2318 (editado)" } });
+    fireEvent.click(anexos.getByRole("button", { name: `Remover ${NOME_LONGO} do e-mail` }));
+    expect(api.mock.calls.some(c => String(c[0]).includes("/remover"))).toBe(false);
+    fireEvent.click(within(screen.getByRole("group", { name: `Remover ${NOME_LONGO} do e-mail` })).getByRole("button", { name: "Remover do e-mail" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/protocolos/7/pecas/3/remover", expect.objectContaining({ method: "POST" })));
+  });
+
+  it("issue #997: sem o texto editado, o X do link tira do e-mail na hora", async () => {
+    responder(det({ pendencias: [], envio: PRONTO,
+      previa: { ...det().previa, links: [{ id: 4, nome: "Fotos da obra", url: "https://exemplo.sharepoint.com/f" }] } }));
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remover Fotos da obra do e-mail" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/protocolos/7/links/4/remover", expect.objectContaining({ method: "POST" })));
   });
 
   it("anexar a regularidade na linha manda o PDF e relê o envio", async () => {
@@ -533,7 +591,12 @@ describe("Envio da nota no kit", () => {
     montar({ podeEditar: false });
     expect(await screen.findByText("protocolo@exemplo.com.br")).toBeTruthy();
     expect(screen.getByText("Aguardando o registro do envio pela engenharia")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Enviar|Anexar|Juntar|Registrar/ })).toBeNull();
+    // issue #997: as mesmas fichas dentro do e-mail, sem o remover nem o Anexar documento
+    const anexos = within(screen.getByRole("group", { name: "Anexos do e-mail" }));
+    expect(anexos.getByText("NFS 2318.pdf")).toBeTruthy();
+    expect(anexos.queryByRole("button")).toBeNull();
+    expect(anexos.queryByText("Anexar documento ou link do OneDrive")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Enviar|Anexar|Juntar|Registrar|Remover/ })).toBeNull();
     expect(screen.queryByLabelText(/^Anexar/)).toBeNull();
     // o remetente só é lido por quem envia: o servidor responde 403 à diretoria
     expect(api.mock.calls.some(c => c[0] === "/api/correio/remetente")).toBe(false);

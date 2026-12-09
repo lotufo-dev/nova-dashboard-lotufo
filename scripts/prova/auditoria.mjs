@@ -1,10 +1,12 @@
 // Auditoria visual de uma tela aberta (acabamento do redesenho, #717): o que o olho acharia numa captura, achado
 // pela conta. `capturar.mjs` chama em cada tela e largura; sai como aviso (com `--estrito`, como problema).
 //
-// Acha: texto cortado por uma caixa; texto fora da vista (passa da borda da janela sem caixa que role); um texto
+// Acha: texto cortado por uma caixa; texto fora da vista (passa da borda da janela sem caixa que role); texto fora do
+// cartao (passa da borda esquerda ou direita do .k-cartao em que esta', #994: embaixo de uma coluna presa); um texto
 // por cima de outro; letra fora da familia ou dos tamanhos das variaveis de `frontend/src/tokens.css`; e canto
 // arredondado (a fundacao so' tem o avatar redondo). A tela na identidade TA (raiz com `data-identidade="ta"`, docs/adr/0019)
-// e' auditada pela escala dela: Outfit, os tamanhos e os raios de `frontend/src/ta-tokens.css`. Texto com reticencias e' corte de proposito e sai a parte.
+// e' auditada pela escala dela: Outfit, os tamanhos e os raios de `frontend/src/ta-tokens.css`. Texto com reticencias e' corte de proposito e sai a parte,
+// menos o que perde o comeco (#994: as reticencias so' cortam o fim; o que sobra pela esquerda e' texto cortado).
 // Com uma janela aberta (<dialog>), olha so' a janela: o resto esta' atras do veu.
 
 // Os tamanhos de letra de `tokens.css` em px (1rem = 16): mini, meta, corpo, titulo de bloco e valor menor, marca,
@@ -106,7 +108,7 @@ export async function auditar(pagina) {
           const cortouY = antes.b - v.b > 3 || v.t - antes.t > 3;
           if ((cortouX && c.rolaX) || (cortouY && c.rolaY)) rolando = true;
           else if ((cortouX && c.cortaX) || (cortouY && c.cortaY)) {
-            achar(reticencias ? "texto com reticências" : "texto cortado", pai, texto,
+            achar(reticencias && !(v.e - antes.e > 1.5) ? "texto com reticências" : "texto cortado", pai, texto,
               "pela caixa " + c.el.tagName.toLowerCase() + classeDe(c.el).split(".").slice(0, 2).join("."));
           }
         }
@@ -114,6 +116,10 @@ export async function auditar(pagina) {
         aVista = true;
         if (!rolando && !flutua && (v.d > larguraDaJanela + 1 || v.e < -1)) {
           achar("texto fora da vista", pai, texto, `de ${Math.round(v.e)} a ${Math.round(v.d)} px numa janela de ${larguraDaJanela}`);
+        }
+        const cartao = rolando || flutua ? null : pai.closest(".k-cartao")?.getBoundingClientRect();
+        if (cartao && (v.d > cartao.right + 1 || v.e < cartao.left - 1)) {
+          achar("texto fora do cartão", pai, texto, `de ${Math.round(v.e)} a ${Math.round(v.d)} px num cartão de ${Math.round(cartao.left)} a ${Math.round(cartao.right)}`);
         }
         if (!flutua) caixas.push({ ...v, no, pai, texto });
       }
@@ -151,5 +157,5 @@ export async function auditar(pagina) {
 }
 
 /** Os achados que reprovam com `--estrito`. As reticencias sao corte de proposito e so' entram no resumo. */
-export const REPROVA = ["texto cortado", "texto fora da vista", "texto sobreposto", "letra fora da família",
+export const REPROVA = ["texto cortado", "texto fora da vista", "texto fora do cartão", "texto sobreposto", "letra fora da família",
   "tamanho de letra solto", "canto arredondado", "canto fora da escala"];
