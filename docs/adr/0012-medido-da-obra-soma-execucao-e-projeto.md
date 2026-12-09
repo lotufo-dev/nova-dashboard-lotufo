@@ -24,8 +24,10 @@ medição de projeto grande na janela aceleraria o ritmo e anteciparia uma concl
 - O saldo da planilha/carta da execução também desconta o projeto (revisto em 09/12/2026, #995). Antes ficava por
   série, com o acumulado só da execução, na suposição de que era esse o número que vai ao órgão. A carta protocolada
   no órgão numa obra com projeto e execução desmentiu: o acumulado anterior dela é a execução anterior mais o projeto
-  já medido. Agora o acumulado anterior da execução soma as medições de execução e de projeto de número menor (o
-  projeto de mesmo número é parte da mesma medição), nos mesmos estados de antes; o reajuste continua fora. A
+  já medido. Agora o acumulado anterior da execução soma as medições de execução de número menor e as de projeto
+  de competência menor, nos mesmos estados de antes; o reajuste continua fora. O projeto entra pela competência
+  porque as duas séries podem ter numeração própria, e o número de uma não diz o que veio antes na outra; o
+  projeto da mesma competência é parte da mesma medição e não entra. A
   medição de projeto continua sem saldo contra o contrato, com o acumulado só da própria série. O acumulado já
   congelado nas versões gravadas da planilha/carta fica como histórico; a conta nova vale para o que é calculado
   na hora (a sugestão e a conferência da Nova medição e do formulário, e cada versão nova).
