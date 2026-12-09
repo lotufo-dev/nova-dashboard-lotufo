@@ -329,7 +329,9 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
             if ja is not None:
                 # #996: a resposta do faturamento gravada antes do PDF ser baixado (ou cuja busca nao terminou) tem o
                 # PDF buscado agora, nesta mesma consulta; so' enquanto a medicao estiver aberta (`conversas_a_ler`)
-                pendentes = _pdfs_a_buscar(conn, ja["id"], ja["anexos"]) if faturamento else []
+                # a leitura de minuto em minuto (`so_envios`) nao refaz o PDF pendente: as 3 tentativas ficam com a
+                # rodada inteira e com a tela, espalhadas no tempo (segunda revisao, 09/12/2026)
+                pendentes = _pdfs_a_buscar(conn, ja["id"], ja["anexos"]) if faturamento and so_envios is None else []
                 if pendentes:
                     try:
                         c.anexos_da_mensagem(msg)
@@ -579,9 +581,10 @@ def agendar(intervalo_seg: int = INTERVALO_SEG) -> threading.Thread:
                 conn = db.get_conn()
                 try:
                     agora = time.monotonic()
-                    n, inteira = passo(conn, intervalo_seg if ultima is None else agora - ultima, intervalo_seg)
-                    if inteira:
-                        ultima = agora
+                    desde = intervalo_seg if ultima is None else agora - ultima
+                    if desde >= intervalo_seg:
+                        ultima = agora      # antes de rodar: a rodada inteira que falha nao se repete a cada minuto
+                    n, _ = passo(conn, desde, intervalo_seg)
                     if n:
                         log.info("leitura das respostas do orgao: %s nova(s)", n)
                 finally:
