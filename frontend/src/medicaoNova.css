@@ -40,8 +40,11 @@
 .nm-docs__tabela { width: 100%; border-collapse: collapse; table-layout: auto; }
 .nm-doc > th, .nm-doc > td { height: 60px; padding: 0 var(--k-espaco-3); border-bottom: 1px solid var(--ta-cinza-100); vertical-align: middle; }
 .nm-doc:last-child > th, .nm-doc:last-child > td { border-bottom: 0; }
-.nm-doc__rotulo { width: 1%; white-space: nowrap; color: var(--ta-cinza-800); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; text-align: left; }
+.nm-doc__rotulo { width: 1%; color: var(--ta-cinza-800); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; text-align: left; }
 .nm-doc__rotulo .k-selo { margin-left: var(--k-espaco-2); }
+/* #994: a coluna do rótulo tem a largura dele até 320 px; o rótulo longo do órgão quebra em linhas ali dentro, em vez de
+   alargar a tabela para fora do cartão (e para baixo da coluna lateral, que fica por cima ao rolar) */
+.nm-doc__texto { display: block; width: max-content; max-width: 320px; }
 .nm-doc__acoes { max-width: 0; }
 .nm-doc__arquivo { display: flex; align-items: center; justify-content: flex-end; gap: var(--k-espaco-3); min-width: 0; }
 .nm-doc__arquivo > .k-botao { flex: none; }
@@ -54,7 +57,7 @@
 /* o arquivo sobre a linha: borda de 2 px e fundo azul do kit, por dentro (a altura não muda) */
 .nm-doc[data-estado~="sobre"] > th, .nm-doc[data-estado~="sobre"] > td { background: var(--ta-marca-50); }
 .nm-doc[data-estado~="sobre"] { outline: 2px solid var(--ta-marca); outline-offset: -2px; }
-@media (max-width: 600px) { .nm-doc__rotulo { white-space: normal; } }
+@media (max-width: 600px) { .nm-doc__texto { width: auto; max-width: none; } }
 
 /* A pílula do arrasto, embaixo e no centro, com a nuvem metade sobre a borda de cima (o efeito do Google Drive). */
 .nm-solta { position: fixed; left: 50%; bottom: var(--k-espaco-6); z-index: var(--k-camada-gaveta); display: flex; flex-direction: column; align-items: center;
@@ -69,6 +72,8 @@
 @keyframes nm-solta-balanca { from { transform: translateY(0); } to { transform: translateY(-6px); } }
 
 /* A janela de confirmação: o que vai e o que falta. */
-.nm-confirma__nome { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ta-cinza-500); }
+/* #994: o valor da .k-total--lista é uma coluna flex alinhada pelo fim, e nela o nome que não cabe sobrava pela esquerda e
+   perdia o começo; em bloco ele corta no fim, com reticências. A .ta zera o max-width do dd com o mesmo peso de uma classe. */
+.k-total--lista .k-total__valor.nm-confirma__nome { display: block; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ta-cinza-500); }
 .nm-confirma__falta { display: grid; gap: var(--k-espaco-2); margin: 0; padding: 0; list-style: none; }
 .nm-confirma__falta .k-selo { margin-left: var(--k-espaco-2); }

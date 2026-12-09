@@ -161,7 +161,7 @@ function Linha({ linha, arquivo, erro, sobre, desligado, aoEscolher, aoRemover }
   if (semCampo(linha)) {
     return (
       <tr className="nm-doc" data-nm-oficio="">
-        <th scope="row" className="nm-doc__rotulo">{linha.rotulo} {selos}</th>
+        <th scope="row" className="nm-doc__rotulo"><span className="nm-doc__texto">{linha.rotulo} {selos}</span></th>
         <td className="nm-doc__acoes" />
       </tr>
     );
@@ -170,7 +170,7 @@ function Linha({ linha, arquivo, erro, sobre, desligado, aoEscolher, aoRemover }
   const acao = arquivo ? "Trocar" : "Anexar";
   return (
     <tr className="nm-doc" data-nm-alvo={linha.chave} data-estado={[sobre ? "sobre" : "", erro ? "erro" : ""].filter(Boolean).join(" ") || undefined}>
-      <th scope="row" className="nm-doc__rotulo">{linha.rotulo} {selos}</th>
+      <th scope="row" className="nm-doc__rotulo"><span className="nm-doc__texto">{linha.rotulo} {selos}</span></th>
       <td className="nm-doc__acoes">
         <div className="nm-doc__arquivo">
           {erro ? <span className="nm-doc__erro" id={idErro} title={erro}><IconeKit nome="erro" className="k-icone--14" />{erro}</span>

@@ -42,7 +42,7 @@ import { fechamentoEmAbas } from "./simulados.mjs";   // o Fechamento do Finance
 import { monitoramentoComExclusaoRecusada, monitoramentoComRadarComProblema } from "./simulados.mjs";   // Administracao no kit
 
 import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mjs";
-import { cabecalhoDeNomeLongo } from "./simulados.mjs";
+import { cabecalhoDeNomeLongo, documentosDeRotuloLongo } from "./simulados.mjs";
 import { cartasDaProva, detalheComPlanilhaGerada, medicaoComPlanilhaGerada } from "./simulados.mjs";   // #953, parte B
 import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
@@ -92,6 +92,7 @@ const COM_EM_ABERTO = opcoes => [{ caminho: /^\/api\/a-receber$/, corpo: aRecebe
 const COM_FECHAMENTO = opcoes => [{ caminho: /^\/api\/fechamento$/, corpo: fechamentoEmAbas(opcoes) }];
 // issue #925: a fila de Medicoes com os valores do prototipo aprovado (ver simulados.mjs)
 const comLista = [{ caminho: /^\/api\/medicoes\/lista$/, ajustar: listaDoPrototipo() }];
+const comRotuloLongo = [{ caminho: /^\/api\/contratos\/\d+\/planilhas\/sugestao$/, ajustar: documentosDeRotuloLongo }];
 // os vencimentos da Inicio vem com os avisos (GET /api/inicio?vencimentos=1, issue #947): a prova troca so' esse campo
 const comVencimentos = opcoes => ({ caminho: /^\/api\/inicio$/, ajustar: vencimentosSimulados(opcoes) });
 const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo [role=menuitem]:has-text("${item}")` }];
@@ -504,14 +505,20 @@ export const TELAS = [
   { rota: "medicao", id: "medicao-erro", caminho: MEDICAO, perfis: SO_ADMIN, espera: "#conteudo [role=alert]", erro: true,
     simular: falha(/^\/api\/contratos\/\d+\/medicoes$/) },
   // a Nova medicao no kit (#925): a escolha da porta (#952), o formulario de cada porta (o envio externo com data, meio e
-  // protocolo; o espelho direto) e a janela de confirmacao do Registrar, com os dois arquivos anexados
+  // protocolo; o espelho direto) e a janela de confirmacao do Registrar, com os dois arquivos anexados. Os documentos
+  // complementares tem rotulo longo e os arquivos, nome longo (#994): a auditoria acusa se a lista sair do cartao ou se o
+  // nome na confirmacao perder o comeco
   { rota: "nova-medicao", id: "nova-medicao", caminho: "/obras/:obra/medicoes/nova", perfis: OPERA, espera: ".nm-portas" },
-  { rota: "nova-medicao", id: "nova-medicao-protocolar", caminho: "/obras/:obra/medicoes/nova?porta=protocolar", perfis: OPERA, espera: ".nm-docs" },
-  { rota: "nova-medicao", id: "nova-medicao-envio", caminho: "/obras/:obra/medicoes/nova?porta=externo", perfis: OPERA, espera: "#nm-edata" },
+  { rota: "nova-medicao", id: "nova-medicao-protocolar", caminho: "/obras/:obra/medicoes/nova?porta=protocolar", perfis: OPERA, espera: ".nm-docs",
+    simular: comRotuloLongo },
+  { rota: "nova-medicao", id: "nova-medicao-envio", caminho: "/obras/:obra/medicoes/nova?porta=externo", perfis: OPERA, espera: "#nm-edata",
+    simular: comRotuloLongo },
   { rota: "nova-medicao", id: "nova-medicao-espelho", caminho: "/obras/:obra/medicoes/nova?porta=espelho", perfis: OPERA, espera: "#nm-e-numero" },
   { rota: "nova-medicao", id: "nova-medicao-confirmar", caminho: "/obras/:obra/medicoes/nova?porta=protocolar", perfis: SO_ADMIN, antes: ".nm-docs",
-    espera: "dialog[open].k-janela", passos: [{ preencher: ["#nm-valor", "600.000,00"] },
-      { arquivo: ["#nm-planilha", "planilha.pdf"] }, { clicar: 'button:has-text("Registrar e abrir a medição")' }] },
+    espera: "dialog[open].k-janela", simular: comRotuloLongo, passos: [{ preencher: ["#nm-valor", "600.000,00"] },
+      { arquivo: ["#nm-planilha", "CT_000_LT_2026 - 4ª Medição Rodovia Exemplo Obra Própria (07_2026) planilha.pdf"] },
+      { arquivo: ['.nm-docs input[type=file][id^="nm-doc-"]', "CT_000_LT_2026 - 4ª Medição Rodovia Exemplo Obra Própria (07_2026) relatório.pdf"] },
+      { clicar: 'button:has-text("Registrar e abrir a medição")' }] },
   // o endereco antigo do envio (/notas/envio/:id) abre a pagina da medicao no passo "Envio da nota"; o cadastro de
   // exemplo nao tem protocolo de nota, entao o protocolo e' simulado. Depois, o estado "nao foi possivel abrir"
   { rota: "notas-envio", id: "notas-envio", caminho: `/notas/envio/${PROTOCOLO_ID}`, destino: MEDICAO, perfis: TODOS, espera: ENVIO_MED,
