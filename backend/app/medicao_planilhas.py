@@ -36,15 +36,27 @@ def _mes_br(competencia: str) -> str:
     return f"{competencia[5:7]}/{competencia[:4]}"
 
 
-def acumulado_anterior(conn, contrato_id: int, tipo: str, numero: int) -> int:
-    """Soma das medicoes do mesmo tipo com numero menor: o aprovado (atestado) de cada uma, senao o pedido
-    (protocolado). So' os estados de ESTADOS_NO_ACUMULADO (#561: o medido mais a planilha gerada; prevista,
-    cancelada e desistida nao contam). Soma em Python: o SUM do SQLite e' int64 e
-    estoura com valores que cabem um a um na coluna (mesmo motivo de paineis.saldo)."""
+def acumulado_anterior(conn, contrato_id: int, tipo: str, numero: int, competencia: str | None) -> int:
+    """Soma das medicoes anteriores: o aprovado (atestado) de cada uma, senao o pedido (protocolado). So' os estados
+    de ESTADOS_NO_ACUMULADO (#561: o medido mais a planilha gerada; prevista, cancelada e desistida nao contam).
+    Na execucao, soma execucao e projeto (#995, como paineis.TIPOS_NO_MEDIDO): a carta protocolada no orgao acumula
+    os dois (docs/adr/0012). A execucao anterior e' a de numero menor, como sempre. O projeto anterior e' o de
+    COMPETENCIA menor que a da medicao: as duas series podem ter numeracao propria (`_sugestao`, UNIQUE por contrato,
+    numero e tipo), e o numero de uma nao diz o que veio antes na outra; o projeto da mesma competencia e' parte da
+    mesma medicao e nao entra. Sem competencia (ou projeto sem ela), o projeto nao entra. No projeto, so' a propria
+    serie, por numero. O reajuste fica fora sempre.
+    Calculado na hora em `sugestao` (Nova medicao), na conferencia do nº (api_medicoes.avisos_planilha) e em cada
+    versao nova (`registrar`, `revisar`, `usar_recebida`). A versao ja' gravada guarda o seu
+    `acumulado_anterior_centavos` (`versoes`, auditoria) como historico: nao se recalcula. Soma em Python: o SUM do
+    SQLite e' int64 e estoura com valores que cabem um a um na coluna (mesmo motivo de paineis.saldo)."""
+    if tipo == "execucao":
+        serie, params = "((tipo='execucao' AND numero<?) OR (tipo='projeto' AND competencia<?))", (numero, competencia)
+    else:
+        serie, params = "tipo=? AND numero<?", (tipo, numero)
     return sum(r["v"] for r in conn.execute(
         "SELECT COALESCE(valor_atestado_centavos, valor_protocolado_centavos, 0) AS v FROM medicoes "
-        f"WHERE contrato_id=? AND tipo=? AND numero<? AND estado IN ({','.join('?' * len(ESTADOS_NO_ACUMULADO))})",
-        (contrato_id, tipo, numero, *ESTADOS_NO_ACUMULADO)))
+        f"WHERE contrato_id=? AND {serie} AND estado IN ({','.join('?' * len(ESTADOS_NO_ACUMULADO))})",
+        (contrato_id, *params, *ESTADOS_NO_ACUMULADO)))
 
 
 def _anterior(conn, contrato_id: int, tipo: str, numero: int):
@@ -137,9 +149,9 @@ def _saldo(conn, contrato_id: int, tipo: str, acumulado: int, pedido: int | None
     """saldo = vigente − acumulado anterior (e − pedido, no `saldo_apos_pedido`). O acumulado conta as medicoes
     anteriores pela lista do medido de paineis.saldo mais a planilha gerada (#561, ESTADOS_NO_ACUMULADO; spec §2.1
     passo 1, "soma dos aprovados, senao pedidos").
-    So' a execucao tem saldo contra o valor do contrato; no projeto, os saldos sao nulos. E' o saldo da SERIE, o que
-    vai ao orgao na planilha/carta: o acumulado e' so' o da propria serie. O saldo da obra (paineis.saldo) soma
-    execucao e projeto (#742, docs/adr/0012) e nao muda este."""
+    So' a execucao tem saldo contra o valor do contrato; no projeto, os saldos sao nulos. O acumulado da execucao
+    soma execucao e projeto anteriores (#995, `acumulado_anterior`): e' o que vai ao orgao na planilha/carta, e o
+    projeto sai do saldo como no saldo da obra (paineis.saldo, #742, docs/adr/0012)."""
     c = contratos.vigente(conn, contrato_id)
     vigente = c["valor_vigente_centavos"]
     # a base do saldo e' a da execucao, como a do painel (#262, paineis.saldo): o aditivo de reajuste nao entra
@@ -204,7 +216,7 @@ def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -
     if ultima is not None and ultima["numero_orgao"] is not None and numero > ultima["numero"]:
         numero_orgao = ultima["numero_orgao"] + (numero - ultima["numero"])
     inicio, fim = periodo_sugerido(conn, contrato_id, tipo, numero, competencia)
-    acumulado = acumulado_anterior(conn, contrato_id, tipo, numero)
+    acumulado = acumulado_anterior(conn, contrato_id, tipo, numero, competencia)
     return {"tipo": tipo, "numero": numero, "numero_orgao": numero_orgao, "competencia": competencia,
             "periodo_inicio": inicio, "periodo_fim": fim, "anterior": anterior_da_tela(conn, contrato_id, tipo, numero),
             **_saldo(conn, contrato_id, tipo, acumulado, None)}
@@ -360,7 +372,7 @@ def registrar(conn, usuario_id: int, contrato_id: int, dados: dict, anexos: dict
     with db.mutacao(conn):
         ja, conferido = conferir_registro(conn, contrato_id, dados)
         avisos_ = avisos(conn, contrato_id, tipo, numero, competencia, dados["periodo_inicio"])
-        acumulado = acumulado_anterior(conn, contrato_id, tipo, numero)
+        acumulado = acumulado_anterior(conn, contrato_id, tipo, numero, competencia)
         valores = (competencia, dados["valor_centavos"], dados["periodo_inicio"], dados["periodo_fim"],
                    dados.get("numero_orgao"))
         if ja is None:
@@ -408,7 +420,7 @@ def revisar(conn, usuario_id: int, medicao_id: int, dados: dict, anexos: dict) -
             raise ValueError(f"Esta revisão é igual à versão {vigente['versao']} já registrada")
         versao = vigente["versao"] + 1
         avisos_ = avisos(conn, m["contrato_id"], m["tipo"], m["numero"], m["competencia"], dados["periodo_inicio"])
-        acumulado = acumulado_anterior(conn, m["contrato_id"], m["tipo"], m["numero"])
+        acumulado = acumulado_anterior(conn, m["contrato_id"], m["tipo"], m["numero"], m["competencia"])
         antes = None
         if m["estado"] == "planilha_gerada":
             antes = {k: m[k] for k in ("valor_protocolado_centavos", "periodo_inicio", "periodo_fim")}
@@ -504,8 +516,8 @@ def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
     """A planilha .xlsx da resposta do orgao vira a proxima versao (#954, decisao do dono em 06/12/2026). Sozinha
     (`usuario_id` None, origem 'detectado') quando o leitor achou o total da medicao no arquivo: o total lido e' o da
     versao. Pela tela ("Usar como versao", origem 'aceito') quando nao achou: o total e' o que a pessoa conferiu
-    (`valor_centavos`). Periodo e acumulado sao os da versao anterior; a versao nao tem oficio (o orgao mandou so' a
-    planilha). ValueError com o motivo da recusa (`recusa_da_recebida`)."""
+    (`valor_centavos`). O periodo e' o da versao anterior; o acumulado e' calculado na hora (`acumulado_anterior`);
+    a versao nao tem oficio (o orgao mandou so' a planilha). ValueError com o motivo da recusa (`recusa_da_recebida`)."""
     with db.mutacao(conn):
         a = conn.execute("SELECT rp.*, r.recebida_em FROM medicao_resposta_planilhas rp JOIN medicao_respostas_orgao r "
                          "ON r.id=rp.resposta_id WHERE rp.id=? AND rp.medicao_id=?", (anexo_id, medicao_id)).fetchone()
@@ -527,7 +539,7 @@ def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
         motivo = f"Recebida na resposta do órgão de {dia.strftime('%d/%m/%Y')} ({a['nome']})"[:1000]
         dados = {"periodo_inicio": anterior["periodo_inicio"], "periodo_fim": anterior["periodo_fim"],
                  "valor_centavos": valor}
-        acumulado = acumulado_anterior(conn, m["contrato_id"], m["tipo"], m["numero"])
+        acumulado = acumulado_anterior(conn, m["contrato_id"], m["tipo"], m["numero"], m["competencia"])
         cur = conn.execute(
             "INSERT INTO medicao_planilhas (medicao_id, versao, periodo_inicio, periodo_fim, valor_pedido_centavos, "
             "acumulado_anterior_centavos, arquivo, sha256, arquivo_planilha, sha256_planilha, origem, usuario_id, "

@@ -417,6 +417,30 @@ describe("Nova medição no kit (#925)", () => {
     expect([inicio(), fim()]).toEqual(["2027-02-01", "2027-02-28"]);      // longe da anterior: do dia 1
   });
 
+  it("#995: trocar a competência com o mesmo nº troca o acumulado pelo da competência nova; sem a leitura, nada da antiga", async () => {
+    responder();
+    const padrao = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string) => {
+      const competencia = new URLSearchParams(url.split("?")[1]).get("competencia");
+      if (url.includes("/planilhas/avisos") && competencia === "2026-12")      // o projeto de 11/2026 passa a contar
+        return { ...AVISOS, acumulado_anterior_centavos: 1500000001, saldo_centavos: 899999999 };
+      if (url.includes("/planilhas/avisos") && competencia === "2027-01") throw new Error("fora do ar");
+      return padrao(url);
+    });
+    await abrir();
+    await formularioPronto();
+    const saldo = screen.getByRole("region", { name: "Saldo a executar" });
+    await waitFor(() => expect(texto(saldo)).toContain("R$ 14.862.304,18"));
+    fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "12/2026" } });
+    expect(texto(saldo)).not.toContain("R$ 14.862.304,18");           // a sugestao e' de 11/2026: nao vale mais
+    await waitFor(() => expect(texto(saldo)).toContain("R$ 15.000.000,01"));
+    expect(texto(saldo)).toContain("R$ 8.999.999,99");
+    fireEvent.change(screen.getByLabelText("Competência"), { target: { value: "01/2027" } });
+    await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("competencia=2027-01"))).toBe(true));
+    await waitFor(() => expect(texto(saldo)).not.toContain("R$ 15.000.000,01"));
+    expect(texto(saldo)).not.toContain("R$ 14.862.304,18");
+  });
+
   it("prazo de execução vencido: o selo “Venceu há N dias”; primeira medição da obra", async () => {
     responder({ cab: { ...CAB, execucao_fim: "2026-11-01", dias_execucao: -33 }, sug: { ...SUG, numero: 1, numero_orgao: null, anterior: null, acumulado_anterior_centavos: 0 },
       avisos: { ...AVISOS, anterior: null, acumulado_anterior_centavos: 0 } });

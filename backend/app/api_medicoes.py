@@ -531,7 +531,7 @@ def avisos_planilha(contrato_id: ID, numero: int = Query(..., ge=1, le=999),
     (`medicao_planilhas.avisos_da_tela`). So' le, de um retrato so'."""
     _contrato_existe(conn, contrato_id)
     with db.leitura(conn):
-        acumulado = medicao_planilhas.acumulado_anterior(conn, contrato_id, tipo, numero)
+        acumulado = medicao_planilhas.acumulado_anterior(conn, contrato_id, tipo, numero, competencia)
         return {**medicao_planilhas.avisos_da_tela(conn, contrato_id, tipo, numero, competencia,
                                                    periodo_inicio.isoformat(),
                                                    periodo_fim.isoformat() if periodo_fim else None),

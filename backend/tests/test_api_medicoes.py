@@ -737,6 +737,29 @@ def test_avisos_do_periodo_na_hora_sem_gravar(client_admin):
         "numero": 2, "competencia": "2026-08", "periodo_inicio": "2026-07-26"}).status_code == 404
 
 
+def test_avisos_da_execucao_descontam_o_projeto_anterior(client_admin):
+    """#995: na obra com projeto, o acumulado e o saldo da execucao consultada somam o projeto de competencia menor;
+    o da mesma competencia e o reajuste ficam fora. O projeto continua sem saldo. Valores ficticios."""
+    from app import db
+    cid = _contrato(client_admin)
+    conn = db.get_conn()
+    for numero, tipo, competencia, valor in ((1, "execucao", "2026-07", 10_000_01), (1, "projeto", "2026-06", 2_000_03),
+                                             (2, "projeto", "2026-08", 3_000_05), (1, "reajuste", "2026-07", 4_44)):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                     "VALUES (?,?,?,?,'protocolada',?)", (cid, numero, tipo, competencia, valor))
+    conn.commit()
+    conn.close()
+    url = f"/api/contratos/{cid}/planilhas/avisos"
+    r = client_admin.get(url, params={"numero": 2, "competencia": "2026-08", "periodo_inicio": "2026-08-01",
+                                      "tipo": "execucao"})
+    assert r.status_code == 200
+    assert r.json()["acumulado_anterior_centavos"] == 10_000_01 + 2_000_03
+    assert r.json()["saldo_centavos"] == 100_000_00 - 10_000_01 - 2_000_03
+    p = client_admin.get(url, params={"numero": 3, "competencia": "2026-09", "periodo_inicio": "2026-09-01",
+                                      "tipo": "projeto"}).json()
+    assert p["acumulado_anterior_centavos"] == 2_000_03 + 3_000_05 and p["saldo_centavos"] is None
+
+
 def test_planilha_diretoria_recebe_403(client_admin):
     from app import auth, db
     cid = _contrato(client_admin)
