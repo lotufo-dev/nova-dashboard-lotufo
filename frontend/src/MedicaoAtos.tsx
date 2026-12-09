@@ -333,7 +333,7 @@ export function FormSemAOutra({ pronta, salvando, agir, aoFechar, erro }: {
   pronta: Metade; salvando: boolean; agir: Agir; aoFechar: () => void; erro?: string;
 }) {
   const [texto, setTexto] = useState("");
-  const execucao = pronta.tipo === "execucao";
+  const execucao = pronta.tipo !== "reajuste";     // a principal: execucao ou projeto (09/12/2026)
   async function salvar(ev: React.FormEvent) {
     ev.preventDefault();
     const ok = await agir(() => api(`/api/medicoes/${pronta.medicao_id}/envio-sem-a-outra`, {

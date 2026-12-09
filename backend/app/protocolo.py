@@ -262,7 +262,8 @@ def criar(conn, usuario_id: int, contrato_id: int, etapa: str, medicao_ids: list
     if len(naturezas) > 1 and not (familia == "ses" or (e.junta_naturezas and not e.carta)
                                    or _junta_do_orgao(regras, o)):
         raise ValueError("Execução e reajuste vão em protocolos separados (um ofício para cada)")
-    natureza = "execucao" if "execucao" in naturezas else next(iter(naturezas))
+    # 09/12/2026: no par projeto + reajuste a natureza e' a do projeto, a principal (o conjunto nao tem ordem)
+    natureza = next((x for x in ("execucao", "projeto") if x in naturezas), None) or next(iter(naturezas))
     canon = None
     if e.carta:
         sigla = conn.execute("SELECT sigla_oficio FROM entidades WHERE id=?",
@@ -1167,19 +1168,23 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
 def _irmas_fora(conn, p: dict, ms: list[dict]) -> list[dict]:
     """Execucao e reajuste do mesmo numero e competencia, com nota emitida, fora deste envio. `separado`: a irma
     esta' noutro envio ainda ativo da mesma etapa (gate Sol S1, 10/10/2026: dois rascunhos nao anulam a regra). So'
-    sai da conta a irma ja' enviada. Par exato execucao x reajuste (S2): projeto e' outra serie."""
+    sai da conta a irma ja' enviada. Par exato execucao x reajuste (S2); desde 09/12/2026 (decisao do dono), tambem o
+    projeto sem execucao de mesmo nº e competencia e o reajuste dele (`medicoes.outra_metade`)."""
     dentro = {m["id"] for m in ms}
     achadas: dict[int, dict] = {}
     for m in ms:
+        o = medicoes.outra_metade(conn, m)
+        do_projeto = o["id"] if o is not None and "projeto" in (m["tipo"], o["tipo"]) else None
         for r in conn.execute(
                 "SELECT x.*, EXISTS (SELECT 1 FROM protocolo_medicoes pm JOIN protocolos q ON q.id=pm.protocolo_id "
                 "WHERE pm.medicao_id=x.id AND q.etapa=? AND q.situacao NOT IN ('descartado','enviado')) AS separado "
                 "FROM medicoes x WHERE x.contrato_id=? AND x.numero=? AND x.competencia=? "
                 "AND x.estado='nota_emitida' "
-                "AND ((?='execucao' AND x.tipo='reajuste') OR (?='reajuste' AND x.tipo='execucao')) "
+                "AND ((?='execucao' AND x.tipo='reajuste') OR (?='reajuste' AND x.tipo='execucao') OR x.id=?) "
                 "AND NOT EXISTS (SELECT 1 FROM protocolo_medicoes pm JOIN protocolos q ON q.id=pm.protocolo_id "
                 "WHERE pm.medicao_id=x.id AND q.etapa=? AND q.situacao='enviado')",
-                (p["etapa"], p["contrato_id"], m["numero"], m["competencia"], m["tipo"], m["tipo"], p["etapa"])):
+                (p["etapa"], p["contrato_id"], m["numero"], m["competencia"], m["tipo"], m["tipo"], do_projeto,
+                 p["etapa"])):
             # issue #589: o reajuste negativo absorvido pela execucao nao tem nota propria e e' protocolado com ela
             if r["id"] not in dentro and not medicoes.absorvida(conn, r["id"]):
                 achadas[r["id"]] = dict(r)

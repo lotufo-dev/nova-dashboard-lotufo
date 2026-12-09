@@ -329,7 +329,7 @@ export function JanelaSemAOutra({ pronta, titulo, obra, salvando, agir, aoFechar
   const id = useId();
   const [texto, setTexto] = useState("");
   const [tentou, setTentou] = useState(false);
-  const execucao = pronta.tipo === "execucao";
+  const execucao = pronta.tipo !== "reajuste";     // a principal: execucao ou projeto (09/12/2026)
   const falta = tamanho(texto) < MIN_TEXTO ? `Escreva a justificativa, com ${MIN_TEXTO} caracteres ou mais.` : undefined;
   const erroTexto = tentou ? falta : undefined;
   async function salvar() {

@@ -28,8 +28,8 @@ NAO_E_EML = ("O arquivo não é um e-mail salvo (.eml): na caixa de Enviados do 
              "pasta do computador e anexe o arquivo .eml gerado")
 _PIOR = {"ok": 0, "aviso": 1, "falta": 2, "vencida": 3}
 # Issue #188 (opcao A, decisao de 15/10/2026): execucao e reajuste do mesmo numero e competencia sao as duas metades
-# de um envio onde o orgao junta. A espera fica na tela e no envio; o estado de cada medicao nao muda.
-OUTRO = {"execucao": "reajuste", "reajuste": "execucao"}
+# de um envio onde o orgao junta. A espera fica na tela e no envio; o estado de cada medicao nao muda. Desde 09/12/2026
+# o projeto sem execucao de mesmo nº e competencia faz o papel da execucao (`medicoes.outra_metade`).
 COMPLETAS = ("nota_emitida", "protocolada", "nf_emitida", "recebida")
 LIBERACAO = "notas.envio_sem_a_outra_metade"
 
@@ -55,20 +55,18 @@ def _ativos(conn, etapa: str, medicao_id: int) -> list[dict]:
 
 
 def _descricao(ms: list[dict]) -> str:
-    if len(ms) == 2 and {m["tipo"] for m in ms} == {"execucao", "reajuste"} and len({m["numero"] for m in ms}) == 1:
-        return f"{ms[0]['numero']}ª medição + reajuste"
+    tipos = {m["tipo"] for m in ms}
+    if len(ms) == 2 and tipos in ({"execucao", "reajuste"}, {"projeto", "reajuste"}) and len({m["numero"] for m in ms}) == 1:
+        return f"{ms[0]['numero']}ª medição{' de projeto' if 'projeto' in tipos else ''} + reajuste"
     return " + ".join(medicoes.titulo(m).replace("Medição", "medição") for m in ms)
 
 
 # --- medicao e reajuste: a outra metade (issue #188) -----------------------------------------------
 
 def _outras_metades(conn, m) -> list[dict]:
-    """Mesmo contrato, numero e competencia, o outro tipo do par execucao x reajuste (projeto e' outra serie)."""
-    if m["tipo"] not in OUTRO:
-        return []
-    return [dict(r) for r in conn.execute(
-        "SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND competencia=? AND tipo=? ORDER BY id",
-        (m["contrato_id"], m["numero"], m["competencia"], OUTRO[m["tipo"]]))]
+    """A outra metade de `m` (`medicoes.outra_metade`: o reajuste e a execucao ou, sem ela, o projeto), em lista."""
+    o = medicoes.outra_metade(conn, m)
+    return [dict(o)] if o else []
 
 
 def _junta(conn, c: dict) -> tuple[bool, str | None]:
@@ -108,13 +106,13 @@ def recusar_se_espera(conn, m, c: dict | None = None) -> None:
     c = c or protocolo._contrato(conn, m["contrato_id"])
     e = espera(conn, m, c)
     if e:
-        sem = "Enviar a medição sem o reajuste…" if m["tipo"] == "execucao" else "Enviar o reajuste sem a medição…"
+        sem = "Enviar a medição sem o reajuste…" if m["tipo"] != "reajuste" else "Enviar o reajuste sem a medição…"
         raise ValueError(f"{medicoes.titulo(m)} está {e['texto']}: na {_junta(conn, c)[1]} a medição e o reajuste vão "
                          f"no mesmo e-mail. Anexe as notas do {e['titulo']} ou use “{sem}” na página da medição")
 
 
 def par(conn, medicao_id: int) -> dict:
-    """Pagina da medicao: as duas metades (execucao primeiro), com as notas esperadas, o que falta, a espera e a
+    """Pagina da medicao: as duas metades (a principal, execucao ou projeto, primeiro), com as notas esperadas, o que falta, a espera e a
     liberacao de cada uma. Sem a outra metade (ou com uma das duas encerrada por excecao), `metades` vem vazia."""
     m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
     if m is None:
@@ -126,7 +124,7 @@ def par(conn, medicao_id: int) -> dict:
     if m["estado"] in ("cancelada", "desistida") or not outras:
         return {"junta": junta, "orgao": orgao, "metades": []}
     metades = []
-    for x in sorted([m, outras[0]], key=lambda y: y["tipo"] != "execucao"):
+    for x in sorted([m, outras[0]], key=lambda y: y["tipo"] == "reajuste"):
         metades.append({"medicao_id": x["id"], "tipo": x["tipo"], "titulo": medicoes.titulo(x), "estado": x["estado"],
                         "esperadas": notas.esperadas(conn, x["id"]), "faltam": notas.faltam(conn, x["id"]),
                         "completa": x["estado"] in COMPLETAS,
@@ -308,10 +306,14 @@ def _irmas(conn, c: dict, familia: str, o: dict, ms: list[dict], hoje: datetime.
     outro = {"execucao": "reajuste", "reajuste": "execucao"}
     achadas: dict[int, dict] = {}
     for m in ms:
-        if m["tipo"] not in outro:
-            continue
-        for r in conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? "
-                              "AND estado='nota_emitida' ORDER BY id", (c["id"], m["numero"], outro[m["tipo"]])):
+        candidatas = list(conn.execute(
+            "SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND estado='nota_emitida' ORDER BY id",
+            (c["id"], m["numero"], outro[m["tipo"]]))) if m["tipo"] in outro else []
+        # decisao do dono de 09/12/2026: o projeto sem execucao de mesmo nº e competencia e o reajuste dele sao irmas
+        o = medicoes.outra_metade(conn, m)
+        if o is not None and "projeto" in (m["tipo"], o["tipo"]) and o["estado"] == "nota_emitida":
+            candidatas.append(o)
+        for r in candidatas:
             if r["id"] in dentro or any(p["situacao"] != "rascunho" for p in _ativos(conn, _etapa(familia), r["id"])):
                 continue
             # issue #589: o reajuste negativo absorvido nao tem nota propria e vai com a execucao, nao como irma

@@ -65,6 +65,11 @@ paths:
   nota emitida, gera-se o espelho de novo). A nota a mais, sem nota esperada livre no espelho, também não: a
   substituída sai pelo cancelamento no RM ou pela correção de cadastro do dono. No registro por fora, a nota que
   espera o "Validar" (o grupo 3 inclusive) entra como pendência confirmada, porque o e-mail já saiu.
+- **Medição e reajuste no mesmo e-mail** (#188): onde o órgão junta, as duas metades de mesmo contrato, nº e
+  competência vão juntas, e a pronta espera a outra (ou sai pelo "enviar sem a outra", com justificativa). Desde
+  09/12/2026 (decisão do dono, que substitui o P01 da #951 a partir do espelho), a metade principal do reajuste é a
+  execução e, sem ela, o projeto (`medicoes.outra_metade`); com execução de mesmo nº e competência, o projeto anda
+  sozinho. O boletim do SMO (#625) segue valendo só para execução e reajuste.
 - **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
   caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do

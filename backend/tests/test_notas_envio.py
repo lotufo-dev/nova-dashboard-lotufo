@@ -2680,6 +2680,78 @@ def test_par_da_pagina_traz_a_outra_metade_e_a_liberacao(api):
     assert cl.get("/api/medicoes/999999/par").status_code == 404
 
 
+# --- decisao do dono de 09/12/2026: sem execucao de mesmo nº e competencia, o projeto e' o par do reajuste ---------
+
+def _projeto(c, mid):
+    c.execute("UPDATE medicoes SET tipo='projeto' WHERE id=?", (mid,))
+    c.commit()
+
+
+def test_projeto_sem_execucao_forma_o_par_com_o_reajuste(svc):
+    c, ids = svc
+    proj, reaj = ids["sinfra_exec"], ids["sinfra_reaj"]
+    _projeto(c, proj)
+    assert medicoes.outra_metade(c, c.execute("SELECT * FROM medicoes WHERE id=?", (proj,)).fetchone())["id"] == reaj
+    sinfra, = _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"])
+    assert sinfra["medicao_ids"] == [proj, reaj] and sinfra["descricao"] == "23ª medição de projeto + reajuste"
+    for mid in (proj, reaj):                          # a pagina, aberta por qualquer das duas: o projeto primeiro
+        p = notas_envio.par(c, mid)
+        assert p["junta"] is True and [(x["medicao_id"], x["tipo"]) for x in p["metades"]] == [(proj, "projeto"),
+                                                                                              (reaj, "reajuste")]
+    # o projeto pronto espera as notas do reajuste, com a mesma saida de emergencia da medicao
+    _sem_notas(c, reaj)
+    sinfra, = _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"])
+    assert sinfra["situacao"] == "esperando" and sinfra["espera"]["texto"] == "esperando as notas do reajuste"
+    with pytest.raises(ValueError, match="23ª Medição de Projeto está esperando as notas do reajuste: na SINFRA.*"
+                                         "“Enviar a medição sem o reajuste…”"):
+        notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [proj])
+    notas_envio.liberar_sem_a_outra(c, ids["uid"], proj, "notas do reajuste presas no faturamento")
+    assert notas_envio.espera(c, c.execute("SELECT * FROM medicoes WHERE id=?", (proj,)).fetchone()) is None
+    # o reajuste pronto espera as notas do projeto
+    c.execute("UPDATE medicoes SET estado='nota_emitida' WHERE id=?", (reaj,))
+    _sem_notas(c, proj)
+    m = c.execute("SELECT * FROM medicoes WHERE id=?", (reaj,)).fetchone()
+    assert notas_envio.espera(c, m)["texto"] == "esperando as notas da medição"
+    with pytest.raises(ValueError, match="“Enviar o reajuste sem a medição…”"):
+        notas_envio.recusar_se_espera(c, m)
+
+
+def test_com_execucao_de_mesmo_numero_o_projeto_fica_sozinho(svc):
+    c, ids = svc
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, nota_emitida_em) "
+              "VALUES (?, 23, 'projeto', '2026-09', 'nota_emitida', '2026-09-15')", (ids["sinfra"],))
+    c.commit()
+    proj = c.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    linha = lambda mid: c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
+    assert medicoes.outra_metade(c, linha(proj)) is None
+    assert medicoes.outra_metade(c, linha(ids["sinfra_reaj"]))["id"] == ids["sinfra_exec"]
+    assert notas_envio.par(c, proj)["metades"] == []
+    assert [x["tipo"] for x in notas_envio.par(c, ids["sinfra_reaj"])["metades"]] == ["execucao", "reajuste"]
+    _sem_notas(c, ids["sinfra_reaj"])
+    assert notas_envio.espera(c, linha(proj)) is None and notas_envio.espera(c, linha(ids["sinfra_exec"]))
+    # a execucao cancelada devolve o reajuste ao projeto
+    c.execute("UPDATE medicoes SET estado='cancelada' WHERE id=?", (ids["sinfra_exec"],)); c.commit()
+    assert medicoes.outra_metade(c, linha(ids["sinfra_reaj"]))["id"] == proj
+    assert notas_envio.espera(c, linha(proj))["medicao_id"] == ids["sinfra_reaj"]
+
+
+def test_projeto_e_reajuste_em_envios_separados_sao_irmas(svc):
+    """O registro por fora oferece a outra metade (`_irmas`) e o envio sem ela cobra a pendencia (`_irmas_fora`)."""
+    c, ids = svc
+    proj, reaj = ids["sinfra_exec"], ids["sinfra_reaj"]
+    _projeto(c, proj)
+    p_reaj = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [reaj])
+    p_proj = notas_envio.iniciar(c, ids["uid"], ids["sinfra"], [proj])
+    assert notas_envio.detalhe_envio(c, p_proj, hoje=HOJE)["pendencias"][0].startswith(
+        "Reajuste da 23ª Medição (mesma competência) está em outro envio separado")
+    c.execute("UPDATE protocolos SET situacao='descartado' WHERE id=?", (p_proj,)); c.commit()
+    do_proj = next(x for x in _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"]) if x["medicao_ids"] == [proj])
+    assert [i["medicao_id"] for i in do_proj["irmas"]] == [reaj]                  # o rascunho do reajuste: oferece
+    assert notas_envio._descricao([dict(c.execute("SELECT * FROM medicoes WHERE id=?", (x,)).fetchone())
+                                   for x in (proj, reaj)]) == "23ª medição de projeto + reajuste"
+    assert "irma_fora" in [p["codigo"] for p in protocolo.previa_envio(c, [p_reaj], hoje=HOJE)["pendencias"]]
+
+
 # --- issue #169: a FRC assinada do envio e' a da FRC vigente ----------------------------------------
 
 def test_assinada_de_frc_anterior_recusa_o_envio(conn, usuario, consorcio14, _texto, tmp_path, monkeypatch):  # noqa: F811

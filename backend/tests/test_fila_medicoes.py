@@ -492,6 +492,25 @@ def test_concluida_junta_a_medicao_e_o_reajuste_e_nao_muda_com_a_baixa(conn, cen
     assert fila_medicoes.lista(conn, HOJE)["concluidas"] == antes
 
 
+def test_projeto_sem_execucao_e_o_reajuste_sao_uma_linha_e_com_execucao_o_projeto_fica_na_dele(conn, cenario):
+    """Decisao do dono de 09/12/2026: sem execucao de mesmo nº e competencia, o projeto e' o par do reajuste, na fila
+    aberta e nas concluidas; com execucao, o reajuste e' dela e o projeto anda sozinho."""
+    ids = cenario
+    conn.execute("UPDATE medicoes SET tipo='projeto' WHERE id IN (?, ?)", (ids["a5"], ids["h4"]))
+    h4r = _medicao(conn, ids["h"], 4, "protocolada", tipo="reajuste", pedido=2001, aprovado=2001, protocolo="2026-11-12")
+    conn.commit()
+    r = fila_medicoes.lista(conn, HOJE)
+    a = _da_lista(r)[ids["a5"]]
+    assert (a["medicao"], a["medicao_ids"]) == ("5ª medição de projeto e reajuste", [ids["a5"], ids["a5r"]])
+    h = next(x for x in r["concluidas"] if x["medicao_id"] == ids["h4"])
+    assert (h["medicao"], h["medicao_ids"]) == ("4ª medição de projeto e reajuste", [ids["h4"], h4r])
+    a6 = _medicao(conn, ids["a"], 5, "espelho_gerado", tipo="execucao", pedido=100)       # a execucao de mesmo nº
+    conn.commit()
+    linhas = _da_lista(fila_medicoes.lista(conn, HOJE))
+    assert linhas[a6]["medicao_ids"] == [a6, ids["a5r"]] and linhas[ids["a5"]]["medicao_ids"] == [ids["a5"]]
+    assert linhas[ids["a5"]]["medicao"] == "5ª medição de projeto"
+
+
 def test_lista_o_reajuste_sem_a_nota_enviada_fica_aberto_na_linha_dele(conn, cenario):
     ids = cenario
     h4r = _medicao(conn, ids["h"], 4, "nota_emitida", tipo="reajuste", pedido=2001, aprovado=2001, nota_emitida_em="2026-11-12")
