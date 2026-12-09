@@ -301,6 +301,12 @@ def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None
         campos = CAMPOS_CONFERIDOS if lida.get("leiaute") else ("valor",)     # manual: so' o valor
         return conferir(saida, lida, _cnpj_do_orgao(conn, m["contrato_id"]), campos)
     if esp:
+        # ha' espelho, mas nenhuma saida esperada casa com esta nota. Sobrando saida livre, a nota e' conferida contra a
+        # primeira livre (o valor diverge, e o municipio e o tomador quando lidos), como antes da #996; sem saida livre
+        # e' a "nota a mais" (`sem_saida`, revisao da #996)
+        livres = [e for e in esp if e["nota_id"] is None]
+        if livres:
+            return conferir(livres[0], lida, _cnpj_do_orgao(conn, m["contrato_id"]), ("valor",))
         return [_sem_saida(conn, esp, lida)]
     v = valor_da_medicao(m)
     return ([] if v is None or v == lida["valor_centavos"]
@@ -308,7 +314,8 @@ def _diferencas(conn, m, nota_id: int, lida: dict, esp: list[dict] | None = None
 
 
 def _sem_saida(conn, esp: list[dict], lida: dict) -> dict:
-    """Issue #996 (segunda revisao): ha' espelho, mas nenhuma saida esperada casa com esta nota -- a "nota a mais", como
+    """Issue #996 (segunda revisao): ha' espelho, nenhuma saida esperada casa com esta nota e nao sobra saida livre -- a
+    "nota a mais", como
     a reemitida enquanto a antiga continua ativa. Nao e' "valor diferente": e' um caso proprio (`sem_saida`), que trava
     como o grupo 3 (duas notas para uma saida sairiam erradas para o orgao). `ocupada_por`: o numero da nota que esta' na
     saida do mesmo municipio (senao na de mesmo valor, senao na unica saida), quando ha'."""

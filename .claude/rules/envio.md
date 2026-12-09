@@ -52,8 +52,9 @@ paths:
   Na conversa do espelho, o PDF da resposta do faturamento também é baixado (#996), pela mesma consulta e com o teto
   do arquivo anexado à mão: é a nota que o faturamento emitiu. Ele passa pelo caminho da nota arrastada
   (`notas.anexar_pdf`, lido e conferido com o espelho) e espera o "Validar" do passo Notas. Só se baixa e se liga
-  para a medição com espelho gerado ou enviado ou com a nota emitida; com mais de uma medição no e-mail, a nota vai
-  à que já tem a nota de mesmo número ou à única que espera aquele valor exato, e fora disso fica com o motivo. O PDF
+  para a medição com espelho gerado ou enviado ou com a nota emitida; com mais de uma medição no e-mail (contadas todas
+  as que ele levou, mesmo as que já saíram), a nota vai, entre as que ainda a aceitam, à que já tem a nota de mesmo
+  número e da coligada do emissor ou à única que espera aquele valor exato, e fora disso fica com o motivo. O PDF
   que já estava na medição, o que não se baixa (a recusa do Graph tenta de novo nas leituras seguintes, até 3 vezes),
   o anexo que não é arquivo e o que não se reconhece ficam na resposta com o nome e o motivo, uma linha por nome, e a
   resposta entra de qualquer jeito. A resposta já gravada dessas medições tem o PDF que falta buscado na leitura

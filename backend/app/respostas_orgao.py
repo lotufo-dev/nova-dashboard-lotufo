@@ -322,12 +322,18 @@ def ler(conn, usuario: dict) -> list[dict]:
             if ja is not None:
                 # #996: a resposta do faturamento gravada antes do PDF ser baixado (ou cuja busca nao terminou) tem o
                 # PDF buscado agora, nesta mesma consulta; so' enquanto a medicao estiver aberta (`conversas_a_ler`)
-                if faturamento and _pdf_a_buscar(conn, ja["id"], ja["anexos"]):
+                pendentes = _pdfs_a_buscar(conn, ja["id"], ja["anexos"]) if faturamento else []
+                if pendentes:
                     try:
                         c.anexos_da_mensagem(msg)
-                        _ligar_notas(conn, envio, ja["id"], c.pdfs_da_mensagem(msg, TETO_PDF), da_nota)
                     except (graph.ErroGraph, ValueError) as e:
+                        # a recusa da lista de anexos conta como a do download, no mesmo limite de tentativas: sem
+                        # isso a mesma mensagem seria pedida ao Graph para sempre (terceira revisao da #996)
                         log.info("PDF da resposta %s nao foi buscado: %s", ja["id"], e)
+                        _ligar_notas(conn, envio, ja["id"], [(n, None, correio.PLANILHA_FALHOU) for n in pendentes],
+                                     da_nota)
+                    else:
+                        _ligar_notas(conn, envio, ja["id"], c.pdfs_da_mensagem(msg, TETO_PDF), da_nota)
                 continue
             try:
                 anexos = c.anexos_da_mensagem(msg)
@@ -379,15 +385,15 @@ def ler(conn, usuario: dict) -> list[dict]:
     return novas
 
 
-def _pdf_a_buscar(conn, resposta_id: int, anexos: str | None) -> bool:
-    """#996: a resposta do faturamento com algum PDF entre os anexos ainda sem linha em `medicao_resposta_notas` (gravada
+def _pdfs_a_buscar(conn, resposta_id: int, anexos: str | None) -> list[str]:
+    """#996: os PDFs entre os anexos da resposta do faturamento ainda sem linha em `medicao_resposta_notas` (gravada
     antes da #996, ou cujo download o Graph recusou e ainda tem tentativa)."""
     try:
         nomes = [str(x)[:200] for x in json.loads(anexos or "[]")]
     except ValueError:
-        return False
+        return []
     feitos = {r[0] for r in conn.execute("SELECT nome FROM medicao_resposta_notas WHERE resposta_id=?", (resposta_id,))}
-    return any(n.lower().endswith(".pdf") and n not in feitos for n in nomes)
+    return [n for n in nomes if n.lower().endswith(".pdf") and n not in feitos]
 
 
 def _medicoes_da_nota(conn, envio: dict) -> list[int]:
@@ -403,17 +409,23 @@ def _medicoes_da_nota(conn, envio: dict) -> list[int]:
     return ids
 
 
-def _medicao_do_pdf(conn, ids: list[int], lida: dict) -> tuple[int | None, str | None]:
-    """A medicao da nota no e-mail do espelho (decisao da segunda revisao da #996, ADR 0005). Com uma medicao so', ela.
-    Com mais de uma (projeto e execucao), so' com prova: a que ja' tem a nota de mesmo numero, ou a UNICA que espera
-    uma nota desse valor exato. Fora disso, nenhuma: (None, motivo), e o PDF fica na resposta."""
-    if len(ids) == 1:
+def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int | None, str | None]:
+    """A medicao da nota no e-mail do espelho (decisao da segunda revisao da #996, ADR 0005), entre `ids` (as que ainda
+    aceitam nota). Com uma medicao so' no e-mail (`total`, todas as que ele levou), ela. Com mais de uma (projeto e
+    execucao), so' com prova, mesmo que so' uma ainda aceite nota: a que ja' tem a nota de mesmo numero e da coligada
+    do emissor lido, ou a UNICA que espera uma nota desse valor exato. Fora disso, nenhuma: (None, motivo), e o PDF
+    fica na resposta."""
+    if total <= 1 and len(ids) == 1:
         return ids[0], None
     if not lida.get("ok"):
         return None, NAO_LIDA_VARIAS
-    for mid in ids:
+    # o numero so' prova na coligada do emissor (a mesma que `anexar_pdf` usa); emissor nao reconhecido, nao vale
+    ent = notas._entidade_por_cnpj(conn, lida.get("prestador_cnpj"))
+    coligada = ent["coligada_rm"] if ent else None
+    for mid in ids if coligada is not None else []:
         if conn.execute("SELECT 1 FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id WHERE a.medicao_id=? "
-                        "AND a.desfeita_em IS NULL AND n.numero_int=?", (mid, lida["numero"])).fetchone():
+                        "AND a.desfeita_em IS NULL AND n.coligada=? AND n.numero_int=?",
+                        (mid, coligada, lida["numero"])).fetchone():
             return mid, None
     candidatas = [mid for mid in ids if any(e["nota_id"] is None and e["valor"] == lida["valor_centavos"]
                                             for e in notas.esperadas(conn, mid))]
@@ -433,6 +445,8 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
     Notas (informar numero, data e valor). O PDF que ja' estava anexado a' medicao (mesmo conteudo) fica registrado
     sem nota: nao passa a contar como vindo da resposta. O download que o Graph recusou nao grava linha: volta a ser
     buscado ate' `TENTATIVAS_PDF`. Nunca levanta: a resposta ja' entrou."""
+    # quantas medicoes o e-mail levou (nao so' as que ainda aceitam nota): "uma so'" se decide por elas
+    total = conn.execute("SELECT COUNT(*) FROM envio_medicoes WHERE envio_id=?", (envio["envio_id"],)).fetchone()[0]
     for nome, dados, falha in pdfs:
         nome = nome[:200]
         if conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE resposta_id=? AND nome=?",
@@ -463,7 +477,7 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
                 except ValueError:  # sem texto legivel ou acima do teto: o PDF fica, a espera de numero, data e valor
                     lida = {"ok": False, "motivo": "sem-texto", "leiaute": None}
                 try:
-                    escolhida, motivo = _medicao_do_pdf(conn, ids, lida)
+                    escolhida, motivo = _medicao_do_pdf(conn, ids, lida, total)
                     if escolhida is not None:
                         medicao_id = escolhida
                         r = notas.anexar_pdf(conn, _SISTEMA, medicao_id, dados, nome, "nfs", lida=lida,

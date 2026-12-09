@@ -7,6 +7,10 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-09 Nota da resposta do faturamento (#996, `respostas_orgao._ligar_notas`): duas leituras da mesma resposta ao mesmo tempo podem correr; a segunda pode ligar a nota sem a marca de "veio da resposta" (`medicao_resposta_notas`), e uma nota do grupo 1 fecharia a medição sem o "Validar".
+- 2026-12-09 Validar (#996, `notas.validar`): a FRC é gerada depois da transação do "Validar"; um erro inesperado ali devolve erro à tela com o "Validar" já gravado.
+- 2026-12-09 Nota emitida com o espelho desatualizado (#996): a medição que o RM fechou em `nota_emitida` não tem caminho para refazer o espelho (`espelhos.py` recusa nesse estado); hoje só reemitindo a nota ou registrando o envio por fora.
+- 2026-12-09 Nota a mais (#996, `notas._sem_saida`): a nota substituída que o RM não cancela só sai pela correção de cadastro do dono (`correcao_medicoes.desconsiderar_nf`); não há ação na tela.
 - 2026-12-08 Retrato da prova (`scripts/prova/retrato.py`): os vencimentos da Início saíram do painel e vêm em `/api/inicio?vencimentos=1` (#947); `ROTAS` não aceita parâmetro na rota, então o retrato antes/depois deixou de comparar os vencimentos.
 - 2026-12-07 Carta da nota por NF (#956, parte B, `protocolo.grupos_nf`): duas notas diferentes com o mesmo número (outro município ou outra consorciada) viram uma carta só; a chave deveria ser emissor + município + número. Hoje nenhuma MT-PAR é de consórcio.
 - 2026-12-07 Carta da nota por NF (#956, parte B, `oficios.usos`): o número previsto da segunda carta de um rascunho com 2 NFs só conta para os outros protocolos depois de montar; até lá, outro protocolo com o mesmo número não recebe o aviso de repetido.

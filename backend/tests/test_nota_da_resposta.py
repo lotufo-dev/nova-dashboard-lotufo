@@ -550,3 +550,81 @@ def test_validada_que_volta_ao_grupo_3_volta_ao_aviso(conn, integra, _texto, sim
     espelhos.gerar(conn, U, cid, 12, "2026-06", {"medicao": 1000000107})
     (a,) = [a for a in notas.avisos(conn) if a["tipo"] == "nota_divergente"]
     assert a["numero"] == 3102 and "valor" in a["mensagem"]
+
+
+# --- terceira revisao ----------------------------------------------------------------------------------------------
+
+def test_nota_sem_municipio_e_valor_diferente_com_saida_livre_e_diferenca_de_valor(conn, integra, _texto, usuario):
+    """Item 1: com a saida livre no espelho, a nota digitada a mao (sem municipio) de outro valor confere contra ela:
+    diferenca de valor, grupo 3 com o texto de reemitir; nao e' a "nota a mais"."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _texto("")
+    r = notas.anexar_pdf(conn, usuario, mid, PDF + b"%sem-texto", "sem-texto.pdf")
+    notas.registrar_manual(conn, usuario, mid, r["documento_id"], 3102, "2026-07-15", saidas[1]["valor"] + 5)
+    (x,) = notas.a_validar(conn, mid)
+    assert x["grupo"] == 3
+    assert [(d["campo"], d["espelho"], d["nota"]) for d in x["diferencas"]] == [
+        ("valor", saidas[1]["valor"], saidas[1]["valor"] + 5)]
+    assert "Reemita a nota" in notas.motivo_da_trava(x, "espelho_enviado")
+
+
+def test_email_com_duas_medicoes_e_uma_que_ja_saiu_so_liga_com_prova(conn, integra, _texto, sim):
+    """Item 2: o e-mail levou duas medicoes e uma ja' saiu; a que sobra nao recebe o PDF sem prova (o numero ou o valor
+    exato unico entre as que ainda aceitam nota)."""
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra)
+    conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id=?", (mid2,)); conn.commit()
+    _texto(_nota_como(_vg(saidas, valor=saidas[1]["valor"] + 7), 3102))     # a nota da outra, de outro valor
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["nota_id"], pdf["motivo"]) == (None, respostas_orgao.NAO_CASA) and notas.a_validar(conn, mid) == []
+    _texto(_nota_como(saidas[1], 3103))                                    # o valor exato da que sobra: liga
+    _resposta(sim, anexos=("NFS 3103.pdf",), nome="002", conteudo=PDF + b"%outra")
+    respostas_orgao.ler(conn, U)
+    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3103]
+
+
+def test_numero_so_casa_na_coligada_do_emissor(conn, integra, _texto, sim):
+    """Item 3: a nota de mesmo numero da outra coligada, na outra medicao do e-mail, nao atrai o PDF; ele vai pela regra
+    do valor exato. Emissor nao reconhecido: o numero nao vale."""
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra)
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, origem) "
+                       "VALUES (2, 7301, '000003102', 3102, '2026-07-10', 123, 'rm')").lastrowid
+    conn.execute("INSERT INTO nf_alocacoes (nota_id, medicao_id, valor_alocado_centavos, origem, regra) "
+                 "VALUES (?,?,123,'manual','teste')", (nid, mid2))
+    conn.commit()
+    lida = {"ok": True, "numero": 3102, "valor_centavos": 999, "prestador_cnpj": None}
+    assert respostas_orgao._medicao_do_pdf(conn, [mid, mid2], lida, 2) == (None, respostas_orgao.NAO_CASA)
+    _texto(_nota_como(saidas[1], 3102))           # da Lotufo (coligada 1), no valor exato da saida de VG de `mid`
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3102] and notas.a_validar(conn, mid2) == []
+
+
+def test_lista_de_anexos_recusada_conta_tentativa_e_para(conn, integra, _texto, sim, monkeypatch):
+    """Item 4: na resposta ja' gravada, a recusa da lista de anexos conta no mesmo limite de tentativas e, no fim,
+    grava a linha com o motivo: o Graph nao e' chamado para sempre."""
+    from app import graph
+    _, mid, _ = integra
+    eid = _envio_do_espelho(conn, mid)
+    _resposta(sim)
+    conn.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em, assunto, "
+                 "trecho, anexos) VALUES (?,?,'<conversa-espelho-1-001@simulado>','faturamento@exemplo.com.br',"
+                 "'2026-07-02T14:00:00Z','RES: espelho','Segue a nota.','[\"NFS 3102.pdf\"]')", (mid, eid))
+    conn.commit()
+    chamadas = []
+
+    def recusa(self, msg):
+        chamadas.append(msg)
+        raise graph.ErroGraph("recusado", 503)
+    monkeypatch.setattr(respostas_orgao.correio.CorreioSimulado, "anexos_da_mensagem", recusa)
+    for _ in range(respostas_orgao.TENTATIVAS_PDF):
+        respostas_orgao.ler(conn, U)
+    assert len(chamadas) == respostas_orgao.TENTATIVAS_PDF
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert pdf["motivo"] == f"{respostas_orgao.correio.PLANILHA_FALHOU} ({respostas_orgao.TENTATIVAS_PDF} tentativas)"
+    respostas_orgao.ler(conn, U)
+    assert len(chamadas) == respostas_orgao.TENTATIVAS_PDF
