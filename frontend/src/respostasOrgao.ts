@@ -21,7 +21,18 @@ export type RespostaOrgao = {
   arquivos?: { id: number; nome: string; tamanho: number }[];
   /** o pedido (documento ou revisao) ainda sem envio depois dele: a medicao esta' com a Lotufo */
   pedido_aberto?: boolean;
+  /** #996: na resposta do faturamento, cada PDF anexado: a nota que ele virou, ou o motivo de nao ter virado */
+  notas?: NotaDaResposta[];
 };
+
+export type NotaDaResposta = {
+  id: number; medicao_id: number; nome: string; documento_id: number | null; nota_id: number | null; motivo: string | null;
+  numero: number | null; emissao: string | null; valor_centavos: number | null;
+};
+
+/** #996: a conversa do e-mail do espelho vai ao faturamento; a resposta dele aparece no passo Notas, nao na Analise. */
+export const ENVIO_DO_FATURAMENTO = "espelho";
+export const doFaturamento = (r: RespostaOrgao) => r.envio_tipo === ENVIO_DO_FATURAMENTO;
 
 export type Classificacao = "pediu_documento" | "pediu_revisao" | "aprovou" | "informou_protocolo" | "nada_a_fazer" | "outros";
 /** As escolhas do clique, na ordem da tela (decisao do dono de 05/12/2026, P13). */

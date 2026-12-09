@@ -1,0 +1,630 @@
+"""Issue #996: a nota (PDF) da resposta do faturamento ao e-mail do espelho, lida e conferida com o espelho, e o
+"Validar" do passo Notas com a regra dos tres grupos (decisao do dono de 09/12/2026)."""
+import json
+import threading
+
+import pytest
+
+from app import (db, espelho, espelhos, leitura_nfse, medicoes, notas, notas_envio, protocolo, respostas_orgao,
+                 sino, sincronizacao_rm)
+from tests import ficticios
+from tests.test_notas import PDF, _nota_como, _texto, conn, integra, usuario  # noqa: F401
+
+U = {"id": 1, "email": "u@l.com"}
+
+
+@pytest.fixture
+def sim(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASH_GRAPH_SIMULADOR", str(tmp_path / "sim"))
+    return tmp_path / "sim" / "respostas"
+
+
+def _envio_do_espelho(conn, mid, conversa="conversa-espelho-1", tipo="espelho") -> int:
+    eid = conn.execute("INSERT INTO envios (tipo, usuario_id, remetente, para, copia, assunto, conversa_id) "
+                       "VALUES (?,1,'u@l.com','[]','[]','Espelho',?)", (tipo, conversa)).lastrowid
+    conn.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (eid, mid))
+    conn.commit()
+    return eid
+
+
+def _resposta(sim, conversa="conversa-espelho-1", anexos=("NFS 3102.pdf",), conteudo=PDF + b"%resposta", nome="001"):
+    pasta = sim / conversa
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / f"{nome}.json").write_text(json.dumps({
+        "de": "faturamento@exemplo.com.br", "nome": "Faturamento", "recebida_em": "2026-07-02T14:00:00Z",
+        "assunto": "RES: espelho", "texto": "Segue a nota.", "anexos": list(anexos)}), encoding="utf-8")
+    for a in anexos:
+        if a.lower().endswith(".pdf") and conteudo is not None:
+            (pasta / a).write_bytes(conteudo)
+
+
+def _cba_anexada(conn, mid, saidas, _texto):
+    """A nota de Cuiaba arrastada no passo (grupo 1): so' falta a de Varzea Grande."""
+    _texto(_nota_como(saidas[0], 2224))
+    notas.anexar_pdf(conn, U, mid, PDF, "NFS 2224.pdf")
+
+
+def _vg(saidas, **troca):
+    return {**saidas[1], **troca}
+
+
+def _estado(conn, mid):
+    return conn.execute("SELECT estado FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
+
+
+# --- a resposta com o PDF ----------------------------------------------------------------------------------------
+
+def test_resposta_com_pdf_lido_e_conferindo_espera_o_validar(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim)
+    (nova,) = respostas_orgao.ler(conn, U)
+    (resp,) = respostas_orgao.da_medicao(conn, mid)
+    (pdf,) = resp["notas"]
+    assert (pdf["nome"], pdf["numero"], pdf["valor_centavos"], pdf["motivo"]) == \
+        ("NFS 3102.pdf", 3102, saidas[1]["valor"], None)
+    # lida, ligada e conferindo, mas o passo nao fecha sozinho: espera o "Validar"
+    assert notas.faltam(conn, mid) == 0 and _estado(conn, mid) == "espelho_enviado"
+    (x,) = notas.a_validar(conn, mid)
+    assert (x["numero"], x["grupo"], x["pela_resposta"], x["diferencas"]) == (3102, 1, True, [])
+    assert medicoes.detalhe(conn, mid)["notas_a_validar"] == 1
+    r = notas.validar(conn, U, mid)
+    assert r["estado"] == "nota_emitida" and notas.a_validar(conn, mid) == []
+    # o PDF da resposta e' o documento que vai no envio da nota
+    assert "NFS 3102.pdf" in [d["nome"] for d in protocolo._docs_nota(conn, [mid])]
+    # a mesma mensagem lida de novo nao duplica nada
+    assert respostas_orgao.ler(conn, U) == []
+    assert conn.execute("SELECT COUNT(*) FROM medicao_resposta_notas").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=3102").fetchone()[0] == 1
+
+
+def test_resposta_do_faturamento_nao_se_classifica_e_o_sino_leva_ao_passo_notas(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim)
+    (nova,) = respostas_orgao.ler(conn, U)
+    with pytest.raises(ValueError, match="faturamento"):
+        respostas_orgao.classificar(conn, 1, mid, nova["id"], "aprovou", None, None)
+    (item,) = [i for i in sino.itens(conn, {**U, "perfil": "engenharia"}) if i["tipo"] == "resposta"]
+    assert item["titulo"] == "Faturamento respondeu" and item["destino"]["passo"] == "notas"
+
+
+def test_so_a_conversa_do_espelho_tem_o_pdf_baixado(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid, conversa="conversa-nota-1", tipo="protocolo")
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim, conversa="conversa-nota-1")
+    (nova,) = respostas_orgao.ler(conn, U)
+    assert nova["anexos"] == ["NFS 3102.pdf"]
+    assert conn.execute("SELECT COUNT(*) FROM medicao_resposta_notas").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=3102").fetchone()[0] == 0
+
+
+def test_pdf_nao_reconhecido_fica_na_resposta_com_o_motivo(conn, integra, _texto, sim):
+    _, mid, _ = integra
+    _envio_do_espelho(conn, mid)
+    _texto("")                               # sem texto: nao e' nota que o leitor reconheca
+    _resposta(sim, anexos=("scan.pdf",))
+    (nova,) = respostas_orgao.ler(conn, U)   # a resposta entra de qualquer jeito
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert pdf["nota_id"] is None and pdf["documento_id"] is not None and pdf["motivo"] == "o PDF não tem texto"
+    # segue o caminho de hoje: o PDF fica a' espera de numero, data e valor no passo Notas
+    assert conn.execute("SELECT 1 FROM medicao_documentos WHERE id=? AND tipo_doc='nfs' AND leitura IS NOT NULL",
+                        (pdf["documento_id"],)).fetchone()
+
+
+def test_pdf_grande_ou_que_nao_e_pdf_fica_so_com_o_nome_e_o_motivo(conn, integra, _texto, sim, monkeypatch):
+    _, mid, _ = integra
+    _envio_do_espelho(conn, mid)
+    monkeypatch.setattr(respostas_orgao, "TETO_PDF", 10)
+    _resposta(sim, anexos=("grande.pdf",))
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["documento_id"], pdf["motivo"]) == (None, respostas_orgao.correio.PDF_GRANDE)
+
+
+def test_nota_ja_vinculada_pelo_rm_recebe_o_pdf_sem_duplicar(conn, integra, _texto, sim):
+    """O RM vinculou a nota (sem PDF) e fechou a medicao; o PDF da resposta chega depois: entra na mesma nota, que
+    passa a esperar o "Validar" e trava o envio ate' la'."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    texto = _nota_como(saidas[1], 3102)
+    lida = leitura_nfse.ler(texto)
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, origem) "
+                       "VALUES (1, 7001, '000003102', 3102, ?, ?, 'rm')", (lida["emissao"], saidas[1]["valor"])).lastrowid
+    conn.commit()
+    sincronizacao_rm.alocar(conn, None, nid, mid, "manual", None, "teste")
+    assert _estado(conn, mid) == "nota_emitida" and notas.a_validar(conn, mid) == []    # so' do RM: fecha como antes
+    _envio_do_espelho(conn, mid)
+    _texto(texto)
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=3102").fetchone()[0] == 1
+    n = conn.execute("SELECT documento_id, confirmacao FROM notas_fiscais WHERE id=?", (nid,)).fetchone()
+    assert n["documento_id"] is not None and n["confirmacao"] == "confirmada"
+    assert [x["nota_id"] for x in notas.a_validar(conn, mid)] == [nid]
+    assert medicoes.detalhe(conn, mid)["notas_a_validar"] == 1
+
+
+def test_a_ordem_rm_e_resposta_nao_muda_a_nota(conn, integra, _texto, sim):
+    """Resposta primeiro, RM depois: a nota do RM confirma a do PDF (sem duplicar) e ela continua esperando."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    texto = _nota_como(saidas[1], 3102)
+    _envio_do_espelho(conn, mid)
+    _texto(texto)
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    (x,) = notas.a_validar(conn, mid)
+    # o RM traz a mesma nota (mesma coligada, numero e valor): a linha do PDF e' a que fica
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=3102").fetchone()[0] == 1
+    notas.fechar_se_completa(conn, None, mid)       # o que o RM chama ao alocar: nao fecha por cima do "Validar"
+    assert _estado(conn, mid) == "espelho_enviado" and [y["nota_id"] for y in notas.a_validar(conn, mid)] == [x["nota_id"]]
+
+
+def test_resposta_gravada_antes_tem_o_pdf_buscado_na_leitura(conn, integra, _texto, sim):
+    """As respostas do faturamento ja' gravadas (antes da #996), de medicao aberta, tem o PDF buscado na proxima leitura,
+    pela mesma consulta da conversa."""
+    _, mid, saidas = integra
+    eid = _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim)
+    conn.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em, assunto, "
+                 "trecho, anexos) VALUES (?,?,'<conversa-espelho-1-001@simulado>','faturamento@exemplo.com.br',"
+                 "'2026-07-02T14:00:00Z','RES: espelho','Segue a nota.','[\"NFS 3102.pdf\"]')", (mid, eid))
+    conn.commit()
+    assert respostas_orgao.ler(conn, U) == []           # nenhuma resposta nova...
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]     # ...mas o PDF da antiga foi buscado
+    assert pdf["numero"] == 3102
+    respostas_orgao.ler(conn, U)                         # uma vez so'
+    assert conn.execute("SELECT COUNT(*) FROM medicao_resposta_notas").fetchone()[0] == 1
+
+
+# --- a regra do Validar --------------------------------------------------------------------------------------------
+
+def _pela_resposta(conn, mid, sim, _texto, texto):
+    _envio_do_espelho(conn, mid)
+    _texto(texto)
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+
+
+def test_grupo_1_arredondamento_segue_direto(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    vg = saidas[1]
+    _pela_resposta(conn, mid, sim, _texto, _nota_como(vg, 3102).replace(
+        "Vl. ISSQN: R$" + espelho._fmt(vg["iss"]), "Vl. ISSQN: R$" + espelho._fmt(vg["iss"] + 1)))
+    (x,) = notas.a_validar(conn, mid)
+    assert x["grupo"] == 1 and [d["grau"] for d in x["diferencas"]] == ["arredondamento"]
+    assert notas.validar(conn, U, mid)["estado"] == "nota_emitida"
+
+
+def test_grupo_2_retencao_acima_do_arredondamento_pede_confirmacao_e_audita(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    vg = saidas[1]
+    _pela_resposta(conn, mid, sim, _texto, _nota_como(vg, 3102).replace(
+        "Vl. ISSQN: R$" + espelho._fmt(vg["iss"]), "Vl. ISSQN: R$" + espelho._fmt(vg["iss"] + 201)))
+    (x,) = notas.a_validar(conn, mid)
+    assert x["grupo"] == 2
+    with pytest.raises(notas.ConfirmarDiferencas):
+        notas.validar(conn, U, mid)
+    assert _estado(conn, mid) == "espelho_enviado"
+    assert notas.validar(conn, U, mid, confirmar=True)["estado"] == "nota_emitida"
+    (a,) = [r for r in conn.execute("SELECT usuario_id, depois FROM audit_log WHERE acao='nota.validacao'")]
+    depois = json.loads(a["depois"])
+    assert a["usuario_id"] == 1 and depois["confirmou_diferencas"] is True
+    (n,) = depois["notas"]
+    iss = next(d for d in n["diferencas"] if d["campo"] == "iss")
+    assert (iss["espelho"], iss["nota"], iss["grau"]) == (vg["iss"], vg["iss"] + 201, "divergente")
+    assert conn.execute("SELECT validada_por FROM notas_fiscais WHERE id=?", (n["nota_id"],)).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("caso, campo", [("valor", "valor"), ("tomador", "tomador"), ("municipio", "municipio")])
+def test_grupo_3_nao_segue_nem_por_declarar_e_trava_o_envio(conn, integra, _texto, sim, caso, campo):
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    vg = saidas[1]
+    if caso == "valor":         # um centavo a mais no bruto ja' e' grupo 3 (casa pelo municipio)
+        texto = _nota_como(_vg(saidas, valor=vg["valor"] + 1), 3102)
+    elif caso == "tomador":
+        texto = _nota_como(vg, 3102).replace(ficticios.mascara(ficticios.ORGAO_A), ficticios.mascara(ficticios.ORGAO_C))
+    else:                       # casa pelo valor; o ISS vai para outro municipio
+        texto = _nota_como(_vg(saidas, municipio="Sinop"), 3102)
+    _pela_resposta(conn, mid, sim, _texto, texto)
+    (x,) = notas.a_validar(conn, mid)
+    assert x["grupo"] == 3 and campo in [d["campo"] for d in x["diferencas"] if d["grau"] == "divergente"]
+    with pytest.raises(notas.NaoSegue, match="Reemita a nota"):
+        notas.validar(conn, U, mid, confirmar=True)
+    with pytest.raises(notas.NaoSegue):
+        notas.declarar_completa(conn, U, mid, "a nota que falta nao vem")
+    assert _estado(conn, mid) == "espelho_enviado"
+    assert "Reemita a nota" in protocolo.notas_a_validar(conn, [medicoes.detalhe(conn, mid)])[0]["mensagem"]
+
+
+def test_espelho_gerado_de_novo_que_bate_destrava_o_grupo_3_sem_novo_anexo(conn, integra, _texto, sim):
+    cid, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    # as saidas de outro total (o espelho que o faturamento usou), geradas numa medicao a parte so' para ler os valores
+    eid2 = espelhos.gerar(conn, U, cid, 40, "2026-06", {"medicao": 1000000107})
+    novas = [s for s in espelhos.detalhe(conn, eid2)["saidas"] if s["emissor"] == "lotufo" and s["natureza"] == "medicao"]
+    vg_novo = next(s for s in novas if s["municipio"] == "Várzea Grande")
+    assert vg_novo["valor"] != saidas[1]["valor"]
+    _pela_resposta(conn, mid, sim, _texto, _nota_como(vg_novo, 3102))
+    (x,) = notas.a_validar(conn, mid)
+    assert x["grupo"] == 3
+    # o espelho da medicao gerado de novo com o total certo: a mesma nota passa ao grupo 1 (a de Cuiaba, anexada com o
+    # espelho antigo, e' que passa a divergir no valor)
+    espelhos.gerar(conn, U, cid, 12, "2026-06", {"medicao": 1000000107})
+    por_numero = {y["numero"]: y for y in notas.a_validar(conn, mid)}
+    assert (por_numero[3102]["grupo"], por_numero[3102]["diferencas"]) == (1, [])
+    assert por_numero[2224]["grupo"] == 3
+
+
+def test_pdf_arrastado_grupo_1_fecha_e_grupo_2_espera(conn, integra, _texto):
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    assert notas.a_validar(conn, mid) == []             # o arrastado que confere nao espera nada
+    vg = saidas[1]
+    _texto(_nota_como(vg, 3102).replace("Vl. IRRF: R$" + espelho._fmt(vg["irrf"]),
+                                        "Vl. IRRF: R$" + espelho._fmt(vg["irrf"] + 500)))
+    r = notas.anexar_pdf(conn, U, mid, PDF + b"%vg", "NFS 3102.pdf")
+    assert r["estado"] == "espelho_enviado" and notas.faltam(conn, mid) == 0
+    assert [x["grupo"] for x in notas.a_validar(conn, mid)] == [2]
+    notas.validar(conn, U, mid, confirmar=True)
+    assert _estado(conn, mid) == "nota_emitida"
+
+
+def test_validar_sem_nota_esperando_e_recusado(conn, integra):
+    _, mid, _ = integra
+    with pytest.raises(ValueError, match="Nenhuma nota"):
+        notas.validar(conn, U, mid)
+
+
+def test_dois_validar_ao_mesmo_tempo_valida_uma_vez(conn, integra, _texto, sim):
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _pela_resposta(conn, mid, sim, _texto, _nota_como(saidas[1], 3102))
+    resultados = []
+    barreira = threading.Barrier(2)
+
+    def um():
+        c = db.get_conn()
+        try:
+            barreira.wait()
+            notas.validar(c, U, mid)
+            resultados.append("ok")
+        except ValueError:
+            resultados.append("recusado")
+        finally:
+            c.close()
+    ts = [threading.Thread(target=um) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(resultados) == ["ok", "recusado"]
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao='nota.validacao'").fetchone()[0] == 1
+
+
+# --- o envio da nota ------------------------------------------------------------------------------------------------
+
+def test_envio_da_nota_trava_antes_do_validar_e_leva_o_pdf_depois(conn, integra, _texto, sim):
+    """O RM fechou a medicao; o PDF da resposta chega e espera o "Validar": o envio da nota trava. Validada, a nota
+    vai anexada ao e-mail e o envio nao pede motivo escrito (o #562 saiu)."""
+    cid, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    texto = _nota_como(saidas[1], 3102)
+    lida = leitura_nfse.ler(texto)
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, origem) "
+                       "VALUES (1, 7001, '000003102', 3102, ?, ?, 'rm')", (lida["emissao"], saidas[1]["valor"])).lastrowid
+    conn.commit()
+    sincronizacao_rm.alocar(conn, None, nid, mid, "manual", None, "teste")
+    _pela_resposta(conn, mid, sim, _texto, texto)
+    pid = notas_envio.iniciar(conn, 1, cid, [mid])
+    pv = protocolo.previa_envio(conn, [pid])
+    assert pv["bloqueio"] and "espera o Validar" in pv["bloqueio"]
+    notas.validar(conn, U, mid)
+    pv = protocolo.previa_envio(conn, [pid])
+    assert pv["bloqueio"] is None or "Validar" not in pv["bloqueio"]
+    assert [a["nome"] for a in pv["anexos"] if a["origem"] == "nota"] == ["NFS 2224.pdf", "NFS 3102.pdf"]
+    assert not pv["exige_justificativa"]
+    assert not [p for p in pv["pendencias"] if p["codigo"] in ("nota_divergente", protocolo.NOTA_A_VALIDAR)]
+
+
+# --- segunda revisao da #996 ----------------------------------------------------------------------------------------
+
+def _tomador_errado(saida, numero):
+    return _nota_como(saida, numero).replace(ficticios.mascara(ficticios.ORGAO_A), ficticios.mascara(ficticios.ORGAO_C))
+
+
+@pytest.mark.parametrize("como", ["cancelada_no_rm", "desligada_e_desconsiderada"])
+def test_nota_a_mais_trava_ate_a_antiga_sair_e_entao_pega_a_saida(conn, integra, _texto, sim, como):
+    """A1: a antiga (tomador errado, grupo 3) ocupa a saida; a reemitida, certa, chega pela resposta e nao corresponde a
+    nenhuma nota esperada: trava, com o texto do caso, ate' a antiga sair (cancelada no RM, ou desligada e desconsiderada
+    pela correcao de cadastro). Entao a reemitida pega a saida e passa ao grupo 1, sem novo anexo."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _texto(_tomador_errado(saidas[1], 3102))
+    notas.anexar_pdf(conn, U, mid, PDF + b"%antiga", "NFS 3102.pdf")
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3110))
+    _resposta(sim, anexos=("NFS 3110.pdf",))
+    respostas_orgao.ler(conn, U)
+    por_numero = {x["numero"]: x for x in notas.a_validar(conn, mid)}
+    assert por_numero[3102]["grupo"] == 3 and por_numero[3110]["grupo"] == 3
+    (d,) = por_numero[3110]["diferencas"]
+    assert (d["campo"], d["grau"], d["ocupada_por"]) == ("sem_saida", "divergente", 3102)
+    texto = notas.motivo_da_trava(por_numero[3110], "espelho_enviado")
+    assert texto.startswith("A NF 3110 não corresponde a nenhuma nota esperada pelo espelho (a nota esperada já está "
+                            "com a NF 3102)") and "cancelada no RM" in texto and "valor" not in texto
+    with pytest.raises(notas.NaoSegue, match="não corresponde"):
+        notas.validar(conn, U, mid, confirmar=True)
+    antiga = conn.execute("SELECT id FROM notas_fiscais WHERE numero_int=3102").fetchone()[0]
+    if como == "cancelada_no_rm":
+        conn.execute("UPDATE notas_fiscais SET situacao='cancelada' WHERE id=?", (antiga,))
+    else:
+        conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now') WHERE nota_id=?", (antiga,))
+        conn.execute("UPDATE notas_fiscais SET situacao='cancelada', desconsiderada_em=datetime('now') WHERE id=?", (antiga,))
+    conn.commit()
+    (x,) = notas.a_validar(conn, mid)
+    assert (x["numero"], x["grupo"], x["diferencas"]) == (3110, 1, [])
+    assert notas.validar(conn, U, mid)["estado"] == "nota_emitida"
+
+
+def _duas_medicoes(conn, integra, total2=1000000107):
+    """A2: o mesmo e-mail do espelho levou a medicao da Obra Consorcio e outra (de outro espelho); devolve (mid, mid2)."""
+    cid, mid, _ = integra
+    eid2 = espelhos.gerar(conn, U, cid, 13, "2026-07", {"medicao": total2})
+    mid2 = conn.execute("SELECT m.id FROM espelho_medicoes em JOIN medicoes m ON m.id=em.medicao_id "
+                        "WHERE em.espelho_id=? AND m.tipo='execucao'", (eid2,)).fetchone()[0]
+    medicoes.marcar_espelho_enviado(conn, 1, mid2)
+    eid = _envio_do_espelho(conn, mid)
+    conn.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (eid, mid2))
+    conn.commit()
+    return mid, mid2
+
+
+def test_duas_medicoes_nota_que_nao_casa_nao_se_liga(conn, integra, _texto, sim):
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra)
+    _texto(_nota_como(_vg(saidas, valor=saidas[1]["valor"] + 7), 3102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["nota_id"], pdf["documento_id"], pdf["motivo"]) == (None, None, respostas_orgao.NAO_CASA)
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=3102").fetchone()[0] == 0
+    assert notas.a_validar(conn, mid) == notas.a_validar(conn, mid2) == []
+
+
+def test_duas_medicoes_valor_exato_numa_so_liga_nela(conn, integra, _texto, sim):
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra)
+    _texto(_nota_como(saidas[1], 3102))           # o valor exato da saida de VG da primeira medicao, nao da segunda
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3102] and notas.a_validar(conn, mid2) == []
+
+
+def test_duas_medicoes_valor_exato_nas_duas_nao_liga(conn, integra, _texto, sim):
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra, total2=1000000007)     # o mesmo total: as mesmas saidas
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["nota_id"], pdf["motivo"]) == (None, respostas_orgao.NAO_CASA)
+    assert notas.a_validar(conn, mid) == notas.a_validar(conn, mid2) == []
+
+
+def test_medicao_que_ja_saiu_nao_baixa_o_pdf_nem_espera_o_validar(conn, integra, _texto, sim, monkeypatch):
+    """A3 (1) e (2): protocolada, a resposta entra so' com os nomes (o PDF nao se baixa); e a nota que veio antes pela
+    resposta deixa de esperar o Validar quando a medicao sai."""
+    _, mid, saidas = integra
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_como(saidas[1], 3102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3102]
+    conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id=?", (mid,)); conn.commit()
+    assert notas.a_validar(conn, mid) == []
+    baixou = []
+    monkeypatch.setattr(respostas_orgao.correio.CorreioSimulado, "pdfs_da_mensagem",
+                        lambda self, msg, teto: baixou.append(msg) or [])
+    _resposta(sim, anexos=("NFS 3103.pdf",), nome="002")
+    (nova,) = respostas_orgao.ler(conn, U)
+    assert nova["anexos"] == ["NFS 3103.pdf"] and baixou == []
+    assert conn.execute("SELECT COUNT(*) FROM medicao_resposta_notas").fetchone()[0] == 1
+
+
+def test_pdf_ja_arrastado_nao_passa_a_vir_da_resposta(conn, integra, _texto, sim):
+    """A3 (3): o PDF que a pessoa ja' tinha arrastado (mesmo conteudo) fica registrado na resposta sem nota: nao passa a
+    exigir o Validar."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _texto(_nota_como(saidas[1], 3102))
+    arrastado = PDF + b"%arrastado"
+    notas.anexar_pdf(conn, U, mid, arrastado, "NFS 3102.pdf")
+    assert _estado(conn, mid) == "nota_emitida" and notas.a_validar(conn, mid) == []
+    _envio_do_espelho(conn, mid)
+    _resposta(sim, conteudo=arrastado)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["nota_id"], pdf["motivo"]) == (None, respostas_orgao.JA_ANEXADA) and pdf["documento_id"] is not None
+    assert notas.a_validar(conn, mid) == []
+
+
+def test_o_texto_do_grupo_3_diz_so_o_que_e_possivel_no_estado(conn, integra, _texto, sim):
+    """A4: no espelho, reemitir ou gerar o espelho de novo; na nota emitida (o espelho nao se gera mais), so' reemitir."""
+    _, mid, saidas = integra
+    x = {"numero": 3102, "diferencas": [{"campo": "valor", "espelho": 1, "nota": 2, "grau": "divergente"}]}
+    assert "gere o espelho de novo" in notas.motivo_da_trava(x, "espelho_enviado")
+    na_emitida = notas.motivo_da_trava(x, "nota_emitida")
+    assert na_emitida.endswith("Reemita a nota com o valor, o tomador e o município do espelho")
+    assert "espelho de novo" not in na_emitida
+    # na medicao que o RM fechou, o envio diz o texto da nota emitida
+    _cba_anexada(conn, mid, saidas, _texto)
+    texto = _nota_como(_vg(saidas, valor=saidas[1]["valor"] + 1), 3102)
+    lida = leitura_nfse.ler(texto)
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, origem) "
+                       "VALUES (1, 7001, '000003102', 3102, ?, ?, 'rm')", (lida["emissao"], saidas[1]["valor"] + 1)).lastrowid
+    conn.commit()
+    sincronizacao_rm.alocar(conn, None, nid, mid, "manual", None, "teste")
+    conn.execute("UPDATE medicoes SET estado='nota_emitida' WHERE id=?", (mid,)); conn.commit()
+    _pela_resposta(conn, mid, sim, _texto, texto)
+    (msg,) = protocolo.notas_a_validar(conn, [medicoes.detalhe(conn, mid)])
+    assert "Reemita a nota" in msg["mensagem"] and "espelho de novo" not in msg["mensagem"]
+
+
+def test_frc_nao_se_gera_com_nota_esperando_e_o_validar_a_gera(conn, integra, _texto, sim, monkeypatch):
+    """B2: a geracao sozinha da FRC espera o Validar."""
+    _, mid, saidas = integra
+    chamadas = []
+    monkeypatch.setattr(notas.frc, "gerar_se_completa", lambda c, u, m: chamadas.append(m))
+    _cba_anexada(conn, mid, saidas, _texto)
+    assert chamadas == [mid]                       # grupo 1 arrastado: nada espera, a geracao e' tentada
+    _pela_resposta(conn, mid, sim, _texto, _nota_como(saidas[1], 3102))
+    assert chamadas == [mid]                       # a nota da resposta espera: nada
+    notas.validar(conn, U, mid)
+    assert chamadas == [mid, mid]
+
+
+def test_chave_unica_por_resposta_e_nome(conn, integra, _texto, sim):
+    """B3 (a)."""
+    import sqlite3
+    _, mid, saidas = integra
+    _pela_resposta(conn, mid, sim, _texto, _nota_como(saidas[1], 3102))
+    rid = conn.execute("SELECT resposta_id FROM medicao_resposta_notas").fetchone()[0]
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO medicao_resposta_notas (resposta_id, medicao_id, nome) VALUES (?,?,'NFS 3102.pdf')",
+                     (rid, mid))
+    conn.rollback()
+
+
+def test_download_recusado_tenta_de_novo_e_desiste_com_o_motivo(conn, integra, _texto, sim, monkeypatch):
+    """B3 (b): a recusa do Graph nao grava linha definitiva; a leitura seguinte busca de novo, ate' o limite."""
+    _, mid, _ = integra
+    _envio_do_espelho(conn, mid)
+    _resposta(sim)
+    monkeypatch.setattr(respostas_orgao.correio.CorreioSimulado, "pdfs_da_mensagem",
+                        lambda self, msg, teto: [("NFS 3102.pdf", None, respostas_orgao.correio.PLANILHA_FALHOU)])
+    respostas_orgao.ler(conn, U)
+    assert conn.execute("SELECT COUNT(*) FROM medicao_resposta_notas").fetchone()[0] == 0
+    for _ in range(respostas_orgao.TENTATIVAS_PDF - 1):
+        respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert pdf["motivo"] == f"{respostas_orgao.correio.PLANILHA_FALHOU} ({respostas_orgao.TENTATIVAS_PDF} tentativas)"
+    n = conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (respostas_orgao.TENTATIVA,)).fetchone()[0]
+    respostas_orgao.ler(conn, U)                    # desistiu: nao busca mais
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (respostas_orgao.TENTATIVA,)).fetchone()[0] == n
+
+
+def test_anexo_que_nao_e_arquivo_fica_com_o_motivo_e_nao_se_busca_de_novo(conn, integra, _texto, sim, monkeypatch):
+    """B3 (c): no simulador, o anexo listado sem o arquivo faz as vezes do link de nuvem."""
+    _, mid, _ = integra
+    _envio_do_espelho(conn, mid)
+    _resposta(sim, conteudo=None)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["documento_id"], pdf["motivo"]) == (None, respostas_orgao.correio.PDF_NAO_ARQUIVO)
+    baixou = []
+    monkeypatch.setattr(respostas_orgao.correio.CorreioSimulado, "pdfs_da_mensagem",
+                        lambda self, msg, teto: baixou.append(msg) or [])
+    respostas_orgao.ler(conn, U)
+    assert baixou == []
+
+
+def test_validada_que_volta_ao_grupo_3_volta_ao_aviso(conn, integra, _texto, sim):
+    """B7: a nota validada (grupo 2) sai do aviso; o espelho gerado de novo a leva ao grupo 3, e ela volta."""
+    cid, mid, saidas = integra
+    vg = saidas[1]
+    _pela_resposta(conn, mid, sim, _texto, _nota_como(vg, 3102).replace(
+        "Vl. ISSQN: R$" + espelho._fmt(vg["iss"]), "Vl. ISSQN: R$" + espelho._fmt(vg["iss"] + 201)))
+    notas.validar(conn, U, mid, confirmar=True)
+    assert _estado(conn, mid) == "espelho_enviado"          # falta a de Cuiaba
+    assert [a["numero"] for a in notas.avisos(conn) if a["tipo"] == "nota_divergente"] == []
+    espelhos.gerar(conn, U, cid, 12, "2026-06", {"medicao": 1000000107})
+    (a,) = [a for a in notas.avisos(conn) if a["tipo"] == "nota_divergente"]
+    assert a["numero"] == 3102 and "valor" in a["mensagem"]
+
+
+# --- terceira revisao ----------------------------------------------------------------------------------------------
+
+def test_nota_sem_municipio_e_valor_diferente_com_saida_livre_e_diferenca_de_valor(conn, integra, _texto, usuario):
+    """Item 1: com a saida livre no espelho, a nota digitada a mao (sem municipio) de outro valor confere contra ela:
+    diferenca de valor, grupo 3 com o texto de reemitir; nao e' a "nota a mais"."""
+    _, mid, saidas = integra
+    _cba_anexada(conn, mid, saidas, _texto)
+    _texto("")
+    r = notas.anexar_pdf(conn, usuario, mid, PDF + b"%sem-texto", "sem-texto.pdf")
+    notas.registrar_manual(conn, usuario, mid, r["documento_id"], 3102, "2026-07-15", saidas[1]["valor"] + 5)
+    (x,) = notas.a_validar(conn, mid)
+    assert x["grupo"] == 3
+    assert [(d["campo"], d["espelho"], d["nota"]) for d in x["diferencas"]] == [
+        ("valor", saidas[1]["valor"], saidas[1]["valor"] + 5)]
+    assert "Reemita a nota" in notas.motivo_da_trava(x, "espelho_enviado")
+
+
+def test_email_com_duas_medicoes_e_uma_que_ja_saiu_so_liga_com_prova(conn, integra, _texto, sim):
+    """Item 2: o e-mail levou duas medicoes e uma ja' saiu; a que sobra nao recebe o PDF sem prova (o numero ou o valor
+    exato unico entre as que ainda aceitam nota)."""
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra)
+    conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id=?", (mid2,)); conn.commit()
+    _texto(_nota_como(_vg(saidas, valor=saidas[1]["valor"] + 7), 3102))     # a nota da outra, de outro valor
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["nota_id"], pdf["motivo"]) == (None, respostas_orgao.NAO_CASA) and notas.a_validar(conn, mid) == []
+    _texto(_nota_como(saidas[1], 3103))                                    # o valor exato da que sobra: liga
+    _resposta(sim, anexos=("NFS 3103.pdf",), nome="002", conteudo=PDF + b"%outra")
+    respostas_orgao.ler(conn, U)
+    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3103]
+
+
+def test_numero_so_casa_na_coligada_do_emissor(conn, integra, _texto, sim):
+    """Item 3: a nota de mesmo numero da outra coligada, na outra medicao do e-mail, nao atrai o PDF; ele vai pela regra
+    do valor exato. Emissor nao reconhecido: o numero nao vale."""
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra)
+    nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, origem) "
+                       "VALUES (2, 7301, '000003102', 3102, '2026-07-10', 123, 'rm')").lastrowid
+    conn.execute("INSERT INTO nf_alocacoes (nota_id, medicao_id, valor_alocado_centavos, origem, regra) "
+                 "VALUES (?,?,123,'manual','teste')", (nid, mid2))
+    conn.commit()
+    lida = {"ok": True, "numero": 3102, "valor_centavos": 999, "prestador_cnpj": None}
+    assert respostas_orgao._medicao_do_pdf(conn, [mid, mid2], lida, 2) == (None, respostas_orgao.NAO_CASA)
+    _texto(_nota_como(saidas[1], 3102))           # da Lotufo (coligada 1), no valor exato da saida de VG de `mid`
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    assert [x["numero"] for x in notas.a_validar(conn, mid)] == [3102] and notas.a_validar(conn, mid2) == []
+
+
+def test_lista_de_anexos_recusada_conta_tentativa_e_para(conn, integra, _texto, sim, monkeypatch):
+    """Item 4: na resposta ja' gravada, a recusa da lista de anexos conta no mesmo limite de tentativas e, no fim,
+    grava a linha com o motivo: o Graph nao e' chamado para sempre."""
+    from app import graph
+    _, mid, _ = integra
+    eid = _envio_do_espelho(conn, mid)
+    _resposta(sim)
+    conn.execute("INSERT INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, recebida_em, assunto, "
+                 "trecho, anexos) VALUES (?,?,'<conversa-espelho-1-001@simulado>','faturamento@exemplo.com.br',"
+                 "'2026-07-02T14:00:00Z','RES: espelho','Segue a nota.','[\"NFS 3102.pdf\"]')", (mid, eid))
+    conn.commit()
+    chamadas = []
+
+    def recusa(self, msg):
+        chamadas.append(msg)
+        raise graph.ErroGraph("recusado", 503)
+    monkeypatch.setattr(respostas_orgao.correio.CorreioSimulado, "anexos_da_mensagem", recusa)
+    for _ in range(respostas_orgao.TENTATIVAS_PDF):
+        respostas_orgao.ler(conn, U)
+    assert len(chamadas) == respostas_orgao.TENTATIVAS_PDF
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert pdf["motivo"] == f"{respostas_orgao.correio.PLANILHA_FALHOU} ({respostas_orgao.TENTATIVAS_PDF} tentativas)"
+    respostas_orgao.ler(conn, U)
+    assert len(chamadas) == respostas_orgao.TENTATIVAS_PDF

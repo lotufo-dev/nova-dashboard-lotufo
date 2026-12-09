@@ -641,40 +641,28 @@ def faltas_externo(conn, ms: list[dict], hoje: datetime.date | None = None) -> l
     c = protocolo._contrato(conn, ms[0]["contrato_id"])
     if not c.get("orgao_id"):
         # issue #562 (gate Sol, rodada 1 da PR #581): sem orgao no cadastro nao ha' itens do envio a conferir, mas a
-        # nota divergente do espelho continua pedindo a confirmacao e o motivo
-        return protocolo.notas_divergentes(conn, ms)
+        # nota que espera o "Validar" (issue #996) continua pedindo a confirmacao
+        return protocolo.notas_a_validar(conn, ms)
     familia, _, _ = protocolo._orgao(conn, c)
     itens = _itens(conn, c, familia, ms, hoje or tempo.hoje_local())[0]
     # issue #278 (revisor, rodada 1 da PR #435): o reajuste sem termo que cubra a competencia, como no envio pelo
     # sistema (MT-PAR e Prefeitura); com ele, a observacao faz as vezes da justificativa (`_conferir_observacao`)
-    # issue #562: a nota divergente do espelho tambem (a observacao faz as vezes do motivo)
+    # issue #996: a nota que espera o "Validar" do passo Notas entra na lista do que falta (sem motivo escrito)
     # issue #956 (docs/adr/0002, emenda de 07/12/2026): a certidao vencida passa com a confirmacao, sem justificativa;
     # `vencida` marca o item para a auditoria
     return protocolo.faltas_de_apostilamento(protocolo.apostilamentos(conn, familia, ms)) + [
         {"codigo": i["chave"].split(":")[0], "mensagem": f"{i['rotulo']}: {i['detalhe']}",
          **({"vencida": True} if i["estado"] == "vencida" else {})} for i in itens
-        if i["estado"] in ("falta", "vencida") or i.get("bloqueia")] + protocolo.notas_divergentes(conn, ms)
+        if i["estado"] in ("falta", "vencida") or i.get("bloqueia")] + protocolo.notas_a_validar(conn, ms)
 
 
 OBSERVACAO_SEM_APOSTILAMENTO = ("Sem apostilamento que cubra a competência do reajuste: a observação faz as vezes da "
                                 f"justificativa e precisa de pelo menos {protocolo.MIN_JUSTIFICATIVA} caracteres")
 
 
-# Issue #562 (gate Sol, rodada 1 da PR #581): a nota divergente pede um motivo proprio, nao a observacao de como e para
-# quem a nota foi enviada (um texto generico passava e a auditoria ficava sem explicar a divergencia)
-MOTIVO_NOTA_DIVERGENTE = ("A nota diverge do espelho: escreva o motivo do registro com a nota divergente, com pelo "
-                          f"menos {protocolo.MIN_JUSTIFICATIVA} caracteres")
-
-
-def _diverge(faltas: list[dict]) -> bool:
-    return any(x["codigo"] == protocolo.NOTA_DIVERGENTE for x in faltas)
-
-
-def _conferir_observacao(faltas: list[dict], obs: str, motivo: str | None = None) -> None:
+def _conferir_observacao(faltas: list[dict], obs: str) -> None:
     if any(x["codigo"] == protocolo.SEM_APOSTILAMENTO for x in faltas) and len(obs) < protocolo.MIN_JUSTIFICATIVA:
         raise ValueError(OBSERVACAO_SEM_APOSTILAMENTO)
-    if _diverge(faltas) and len((motivo or "").strip()) < protocolo.MIN_JUSTIFICATIVA:
-        raise ValueError(MOTIVO_NOTA_DIVERGENTE)
 
 
 SEM_OBSERVACAO = ("Informe a observação (como e para quem a nota foi enviada), o nº do ofício, o processo ou link do "
@@ -704,8 +692,9 @@ def processo_ou_link(texto: str | None) -> tuple[str | None, str | None]:
 def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str, observacao: str | None,
                   eml: tuple[str, bytes] | None = None, irma_ids: list[int] | None = None,
                   confirmadas: list[str] | None = None, numero_oficio: str | None = None,
-                  motivo_divergencia: str | None = None, numero_processo: str | None = None) -> None:
-    """`motivo_divergencia` (issue #562): obrigatorio quando alguma nota diverge do espelho; vai na auditoria.
+                  numero_processo: str | None = None) -> None:
+    """A nota divergente do espelho deixou de pedir motivo escrito (issue #996, no lugar do #562): a que espera o
+    "Validar" do passo Notas entra na lista do que falta, confirmada como o resto.
     `irma_ids` (issue #172): a irma marcada no formulario, alem das medicoes do envio (`medicao_ids`).
     `confirmadas` (issue #230): o que falta, confirmado no aviso; sem ela ou diferente -> protocolo.ConfirmarPendencias.
     `numero_oficio` (issue #231): o oficio digitado vai para o protocolo da medicao; vazio, o do ultimo envio dela.
@@ -739,11 +728,10 @@ def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str
             raise ValueError(NAO_E_EML)
     faltas = faltas_externo(conn, ms)
     protocolo._conferir_confirmacao(faltas, confirmadas, REGISTRO_EXTERNO)
-    motivo = (motivo_divergencia or "").strip() or None
-    _conferir_observacao(faltas, obs, motivo)     # issues #278 e #562
+    _conferir_observacao(faltas, obs)     # issue #278
     gravado: dict = {}
     try:
-        _registrar_externo(conn, usuario_id, ids, irmas, data, obs, eml, gravado, confirmadas, oficio, motivo,
+        _registrar_externo(conn, usuario_id, ids, irmas, data, obs, eml, gravado, confirmadas, oficio,
                            processo=processo, codigo_siga=codigo_siga)
     except BaseException:
         if gravado.get("novo"):
@@ -789,7 +777,7 @@ def _remover_eml_sem_registro(conn, rel: str) -> None:
 
 def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], data: datetime.date, obs: str,
                        eml: tuple[str, bytes] | None, gravado: dict, confirmadas: list[str] | None = None,
-                       oficio: str | None = None, motivo: str | None = None, processo: str | None = None,
+                       oficio: str | None = None, processo: str | None = None,
                        codigo_siga: str | None = None) -> None:
     from app import siga        # import local, como em `processo_ou_link`
     rel = sha = None
@@ -800,13 +788,11 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
             # ressalva, que junta a observacao e a lista
             no_lock = faltas_externo(conn, ms)
             protocolo._conferir_confirmacao(no_lock, confirmadas, REGISTRO_EXTERNO)
-            _conferir_observacao(no_lock, obs, motivo)
+            _conferir_observacao(no_lock, obs)
             faltam = [x["mensagem"] for x in no_lock]
             # issue #956: a certidao que ia vencida, a parte na auditoria (sem motivo pedido)
             vencidas = [x["mensagem"] for x in no_lock if x.get("vencida")]
-            motivo = motivo if _diverge(no_lock) else None       # sem nota divergente agora, o motivo nao se grava
-            partes = [p for p in (obs, f"motivo da nota divergente: {motivo}" if motivo else "",
-                                  f"{protocolo.CONFIRMADO_COM_FALTA}{'; '.join(faltam)}" if faltam else "") if p]
+            partes = [p for p in (obs, f"{protocolo.CONFIRMADO_COM_FALTA}{'; '.join(faltam)}" if faltam else "") if p]
             ressalva = "Envio feito por fora" + (f": {'; '.join(partes)}" if partes else "")
             if eml:     # gate Sol S2 (PR #178): depois das conferencias, para a recusa nao deixar arquivo solto
                 # issue #180: anota se ESTE registro criou o arquivo; o que ja' existia (mesmo hash) nunca e' apagado
@@ -821,8 +807,7 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                                              apesar_das_pendencias=True, justificativa=ressalva)
                 if faltam:      # quem confirmou e quando: o usuario e o carimbo da propria linha da auditoria
                     auditoria.registrar(conn, usuario_id, "protocolo.envio_confirmado", "medicao", m["id"], None,
-                                        {"pendencias": faltam, **({"motivo_divergencia": motivo} if motivo else {}),
-                                         **({"vencidas": vencidas} if vencidas else {})})
+                                        {"pendencias": faltam, **({"vencidas": vencidas} if vencidas else {})})
                 conn.execute("UPDATE medicoes SET envio_origem='externo', envio_externo_em=?, envio_externo_obs=? "
                              "WHERE id=?", (data.isoformat(), obs or None, m["id"]))
                 if rel:
@@ -840,7 +825,6 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                                  **({"numero_processo": processo} if processo else {}),
                                  **({"codigo_siga": codigo_siga} if codigo_siga else {}),
                                  **({"vencidas": vencidas} if vencidas else {}),  # issue #956
-                                 **({"motivo_divergencia": motivo} if motivo else {}),  # issue #562
                                  # revisor adversarial da PR #237: o registro do protocolo da medicao so' grava a
                                  # justificativa com certidao pendente; a ressalva "<observacao>; <lista>" fica aqui
                                  **({"confirmadas": faltam, "ressalva": "; ".join(p for p in (

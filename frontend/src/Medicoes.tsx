@@ -35,6 +35,7 @@ type Nota = {
   origem_nota?: string; confirmacao?: string; documento_id?: number | null; valor_pdf_centavos?: number | null;
   conferencia?: { campo: string; espelho: number | string | null; nota: number | string | null; grau: string }[];
   justificativa?: string | null; leitura?: string | null;
+  validada_em?: string | null;   // #996: a nota que passou pelo "Validar" do passo Notas
   situacao?: string;          // ativa | cancelada (RM)
   // #755: os titulos desta nota que o RM deixou de devolver (excluidos no RM); ja' estao fora de devido/recebido/falta
   titulos_excluidos_rm?: { valor_original_centavos: number; valor_baixado_centavos: number; excluida_rm_em: string }[];
@@ -62,6 +63,8 @@ export type Medicao = {
   congelada: number; protocolos: Protocolo[]; notas?: Nota[];
   notas_excluidas_rm?: NotaExcluidaRm[];
   notas_faltam?: number;      // #514: notas da Lotufo esperadas (saidas do espelho) ainda sem nota casada
+  notas_a_validar?: number;   // #996: notas que esperam o "Validar" do passo Notas (o envio da nota trava)
+  notas_a_validar_mensagens?: string[];   // #996 (segunda revisao): o que o servidor diz delas (protocolo.notas_a_validar)
   // #514: o resumo do passo Pagamento, pronto do servidor (a cota da Lotufo nesta medicao + a irma valida do par);
   // null sem espelho vigente. Os valores vem null enquanto `completo` for falso.
   pagamento_cota?: { notas_faltam: number; completo: boolean; total_centavos: number | null;

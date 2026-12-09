@@ -1,5 +1,5 @@
 """Nota fiscal na medicao (spec §3 passo 3, §7.1): anexar PDF, digitar quando nao le, declarar completo,
-vincular nota do RM, justificar divergencia."""
+vincular nota do RM e validar (issue #996)."""
 import datetime
 import sqlite3
 
@@ -44,11 +44,19 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
         WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao'
           AND (d.leitura IS NULL OR json_extract(d.leitura, '$.ok') IS NOT 1)
           AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id) ORDER BY d.id""", (medicao_id,))]
+    # issue #996: a conferencia de cada nota com PDF contra o espelho vigente de AGORA (o espelho gerado de novo muda o
+    # resultado sem novo anexo), as notas que esperam o "Validar" e de que resposta do faturamento veio cada PDF
+    atuais = notas.conferencias_atuais(conn, medicao_id)
+    da_resposta = {r[0] for r in conn.execute(
+        "SELECT nota_id FROM medicao_resposta_notas WHERE medicao_id=? AND nota_id IS NOT NULL", (medicao_id,))}
+    lista = [{**n, "conferencia": atuais.get(n["nota_id"], n["conferencia"]), "pela_resposta": n["nota_id"] in da_resposta}
+             for n in sincronizacao_rm.notas_da_medicao(conn, medicao_id)]
     return {"esperadas": notas.esperadas(conn, medicao_id),
-            "notas": sincronizacao_rm.notas_da_medicao(conn, medicao_id),
+            "notas": lista,
             "faltam": notas.faltam(conn, medicao_id),
             "documentos_sem_nota": sem_nota,
-            "pode_declarar": m["estado"] in medicoes.ESTADOS_ESPELHO}
+            "pode_declarar": m["estado"] in medicoes.ESTADOS_ESPELHO,
+            "a_validar": notas.a_validar(conn, medicao_id)}
 
 
 @router.post("/api/medicoes/{medicao_id}/notas", status_code=201)
@@ -172,13 +180,23 @@ def frc_baixar(medicao_id: ID, formato: str, _=Depends(exigir("ver_paineis", com
                         headers={"X-Content-Type-Options": "nosniff"})
 
 
-@router.post("/api/notas/{nota_id}/justificar")
-def justificar(nota_id: ID, dados: JustificativaIn, usuario: dict = Depends(exigir("editar_cadastros")),
-               conn: sqlite3.Connection = Depends(conexao)):
-    if not 1 <= nota_id <= MAX_INT64:
-        raise HTTPException(404, "Nota não encontrada")
+class ValidarIn(BaseModel):
+    confirmar: bool = False
+
+
+@router.post("/api/medicoes/{medicao_id}/notas/validar")
+def validar(medicao_id: ID, dados: ValidarIn, usuario: dict = Depends(exigir("editar_cadastros")),
+            conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #996: o "Validar" do passo Notas. 409 no grupo 3 (nao segue), no grupo 2 sem a confirmacao da janela e
+    quando nada espera mais (o outro clique ao mesmo tempo ja' validou)."""
+    _medicao_existe(conn, medicao_id)
     try:
-        notas.justificar(conn, usuario, nota_id, dados.justificativa)
+        return notas.validar(conn, usuario, medicao_id, dados.confirmar)
+    except (notas.NaoSegue, notas.ConfirmarDiferencas) as e:
+        conn.rollback()
+        raise HTTPException(409, str(e)) from None
     except ValueError as e:
+        if str(e) == notas.NADA_A_VALIDAR:
+            conn.rollback()
+            raise HTTPException(409, str(e)) from None
         raise _erro_do_cliente(conn, e)
-    return {"ok": True}

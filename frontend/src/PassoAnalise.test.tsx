@@ -272,6 +272,16 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
     expect(itens[1].textContent).toContain("Recebido.");
   });
 
+  it("#996: a resposta do faturamento ao e-mail do espelho não entra na Análise do órgão (vai para o passo Notas)", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
+      ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue a nota."), envio_tipo: "espelho" }, R(1, "2026-11-10T14:00:00Z", "Recebido.")]
+      : { processos: [] });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
+    expect(lista.textContent).toContain("Recebido.");
+    expect(lista.textContent).not.toContain("Segue a nota.");
+  });
+
   it("sem resposta registrada a lista não aparece; chega uma leitura nova e a lista é relida", async () => {
     ver(ENVIADA);
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/respostas-orgao"));

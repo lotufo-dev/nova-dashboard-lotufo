@@ -93,15 +93,17 @@ describe("FormProtocoloManual", () => {
     expect(agir).toHaveBeenCalledTimes(1);
   });
 
-  // issue #562 (revisor, rodada 1 da PR #581): a nota divergente do espelho trava como a certidao pendente
-  it("com nota divergente do espelho e certidões em dia, avisa a NF e pede para assumir e justificar", async () => {
+  // issue #562 (revisor, rodada 1 da PR #581): a nota que espera o "Validar" (#996) trava como a certidao pendente; a
+  // lista e' a do servidor (segunda revisao da #996): a nota da resposta no grupo 1, sem divergencia, tambem conta
+  it("com nota esperando o Validar e certidões em dia, avisa a NF e pede para assumir e justificar", async () => {
     api.mockResolvedValue({ entidade: "Lotufo", pronto: true, itens: [] });
     const agir = vi.fn(async () => true);
     const nota = { nota_id: 9, coligada: 1, numero: "2275", serie: null, emissao: null, valor_centavos: 20000000, recebido_centavos: 0,
-      recebido_em: null, origem: "manual", regra: null, situacao: "ativa",
-      conferencia: [{ campo: "valor", espelho: 14800000, nota: 20000000, grau: "divergente" }] };
-    render(<FormProtocoloManual contratoId={1} m={{ ...base, notas: [nota] }} salvando={false} agir={agir} aoFechar={() => {}} />);
-    expect(await screen.findByText("NF 2275 diverge do espelho")).toBeTruthy();
+      recebido_em: null, origem: "pdf", regra: null, situacao: "ativa", conferencia: [] };
+    render(<FormProtocoloManual contratoId={1} m={{ ...base, notas: [nota],
+      notas_a_validar_mensagens: ["27ª Medição: a NF 2275 espera o Validar no passo Notas"] }}
+      salvando={false} agir={agir} aoFechar={() => {}} />);
+    expect(await screen.findByText("27ª Medição: a NF 2275 espera o Validar no passo Notas")).toBeTruthy();
     const apesar = screen.getByLabelText(/Protocolar apesar das pendências/);
     fireEvent.change(screen.getByLabelText("Data do protocolo"), { target: { value: "2026-10-13" } });
     fireEvent.click(screen.getByRole("button", { name: "Registrar protocolo" }));
@@ -112,6 +114,17 @@ describe("FormProtocoloManual", () => {
     fireEvent.change(screen.getByLabelText("Justificativa"), { target: { value: "NF substituta a caminho" } });
     fireEvent.click(screen.getByRole("button", { name: "Registrar protocolo" }));
     expect(agir).toHaveBeenCalledTimes(1);
+  });
+
+  it("a nota divergente que o servidor não lista (validada) não pede nada", async () => {
+    api.mockResolvedValue({ entidade: "Lotufo", pronto: true, itens: [] });
+    const nota = { nota_id: 9, coligada: 1, numero: "2275", serie: null, emissao: null, valor_centavos: 20000000, recebido_centavos: 0,
+      recebido_em: null, origem: "pdf", regra: null, situacao: "ativa", validada_em: "2026-09-15 10:00:00",
+      conferencia: [{ campo: "iss", espelho: 100, nota: 300, grau: "divergente" }] };
+    render(<FormProtocoloManual contratoId={1} m={{ ...base, notas: [nota], notas_a_validar_mensagens: [] }}
+      salvando={false} agir={vi.fn(async () => true)} aoFechar={() => {}} />);
+    expect(await screen.findByText("Documentos em dia")).toBeTruthy();
+    expect(screen.queryByLabelText(/Protocolar apesar das pendências/)).toBeNull();
   });
 });
 

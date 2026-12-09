@@ -35,6 +35,7 @@ import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo, vencimentosSimulados,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
+         medicaoComNotaDaResposta, notasDaResposta, respostaDoFaturamento,
          PDF_ILEGIVEL,
          prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro,
          SIGA_COM_NAO_LIDOS, SIGA_COM_PROCESSOS, SIGA_SO_MEDICOES } from "./simulados.mjs";
@@ -97,11 +98,10 @@ const comRotuloLongo = [{ caminho: /^\/api\/contratos\/\d+\/planilhas\/sugestao$
 // os vencimentos da Inicio vem com os avisos (GET /api/inicio?vencimentos=1, issue #947): a prova troca so' esse campo
 const comVencimentos = opcoes => ({ caminho: /^\/api\/inicio$/, ajustar: vencimentosSimulados(opcoes) });
 const maisAcoes = item => [{ clicar: '#conteudo button:has-text("Mais ações")' }, { clicar: `#conteudo [role=menuitem]:has-text("${item}")` }];
-// a pagina da medicao no kit: as abas dos passos, a janela do kit, o e-mail do passo Envio da nota e a justificativa dele
+// a pagina da medicao no kit: as abas dos passos, a janela do kit e o e-mail do passo Envio da nota
 const PASSOS_MED = '[role=tablist][aria-label="Passos da medição"]';
 const JANELA_KIT = "dialog[open].k-janela";
 const ENVIO_MED = '#passo-5 h3:has-text("E-mail ao órgão")';
-const JUSTIFICATIVA_ENVIO = '#passo-5 [id$="-justificativa"]';
 const passo = nome => [{ clicar: `${PASSOS_MED} [role=tab]:has-text("${nome}")` }];
 // a medicao com a nota emitida e o envio ao orgao por fazer (ver simulados.mjs)
 const MEDICOES_DA_OBRA = /^\/api\/contratos\/\d+\/medicoes$/;
@@ -127,6 +127,13 @@ const comEnvioAberto = divergente => [
   { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: detalheDoEnvio(divergente) },
   ...(divergente ? [{ caminho: /^\/api\/medicoes\/\d+\/notas$/, corpo: NOTAS_COM_DIVERGENCIA }] : []),
 ];
+// issue #996: a nota que chegou pela resposta do faturamento, no passo Notas, esperando o "Validar" (ver simulados.mjs)
+const comNotaDaResposta = grupo => [
+  { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaDaResposta },
+  { caminho: /^\/api\/medicoes\/\d+\/notas$/, corpo: notasDaResposta(grupo) },
+  { caminho: /^\/api\/medicoes\/\d+\/respostas-orgao$/, corpo: respostaDoFaturamento },
+];
+const VALIDAR = [...passo("Notas"), { clicar: '#passo-4 button:has-text("Validar")' }];
 // issue #925: o passo abre o e-mail ja' montado (sem carta); "Enviar sem ela, com justificativa" abre a justificativa
 const abrirEnvio = passo("Envio da nota");
 // issue #997: os anexos de nome longo dentro do e-mail, com o que falta ao lado (`completo` falso) e sem (ver simulados.mjs)
@@ -483,7 +490,8 @@ export const TELAS = [
   { rota: "medicao", id: "medicao-espelho-enviado-fora", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: '#passo-3 .k-selo:has-text("fora do sistema em 21/05/2025")', simular: comEspelhoEnviadoPorFora, passos: passo("Espelhos") },
   // o e-mail ao orgao aberto no passo "Envio da nota", com a escolha das certidoes (issue #956), e a confirmacao do
-  // envio com o que falta e o que vai vencido; com a nota divergente, a caixa de justificativa acima do e-mail
+  // envio com o que falta e o que vai vencido. A nota que espera o "Validar" (#996) segura a medicao no passo Notas, e
+  // o Envio da nota nao abre: a tela dela e' a `medicao-nota-divergente`
   { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
     espera: '#passo-5 [role=group]:has-text("Certidões do envio") input[type=checkbox]',
     simular: comEnvioAberto(false), passos: abrirEnvio },
@@ -496,8 +504,16 @@ export const TELAS = [
     simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
   { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: "#passo-4 table",
     simular: comEnvioAberto(true), passos: passo("Notas") },
-  { rota: "medicao", id: "medicao-envio-divergente", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JUSTIFICATIVA_ENVIO,
-    simular: comEnvioAberto(true), passos: abrirEnvio },
+  // issue #996: a resposta do faturamento no passo Notas (a nota lida e o PDF nao lido) e as janelas do "Validar":
+  // grupo 2 (confirmacao), grupo 3 (nao segue) e a nota a mais (sem nota esperada no espelho)
+  { rota: "medicao", id: "medicao-notas-resposta", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
+    espera: '#passo-4 [aria-label="Resposta do faturamento"]', simular: comNotaDaResposta(1), passos: passo("Notas") },
+  { rota: "medicao", id: "medicao-validar-grupo-2", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
+    simular: comNotaDaResposta(2), passos: VALIDAR },
+  { rota: "medicao", id: "medicao-validar-grupo-3", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
+    simular: comNotaDaResposta(3), passos: VALIDAR },
+  { rota: "medicao", id: "medicao-validar-nota-a-mais", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
+    simular: comNotaDaResposta("a_mais"), passos: VALIDAR },
   { rota: "medicao", id: "medicao-envio-fora", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comEnvioAberto(false), passos: [...passo("Envio da nota"), { clicar: '#passo-5 button:has-text("Registrar envio externo")' }] },
   { rota: "medicao", id: "medicao-oficio", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: '#passo-5 button:has-text("Montar o e-mail")',

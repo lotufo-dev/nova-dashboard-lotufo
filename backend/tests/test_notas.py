@@ -440,14 +440,15 @@ def test_avisos_divergente_ausente_do_rm_e_cancelada(conn, usuario, integra, _te
     r = notas.anexar_pdf(conn, usuario, mid, PDF, "a.pdf")
     assert [d["grau"] for d in r["conferencia"]] == ["arredondamento"]
     assert notas.avisos(conn, datetime.date(2026, 9, 22)) == []
-    # 2 reais no ISS e' divergencia de verdade
-    _texto(_nota_como(vg, 3102).replace("Vl. ISSQN: R$" + espelho._fmt(vg["iss"]), "Vl. ISSQN: R$" + espelho._fmt(vg["iss"] + 200)))
+    # 2 reais no ISS e' divergencia de verdade (outra nota: a 3102 ja' guardou os valores lidos do primeiro PDF)
+    _texto(_nota_como(vg, 3103).replace("Vl. ISSQN: R$" + espelho._fmt(vg["iss"]), "Vl. ISSQN: R$" + espelho._fmt(vg["iss"] + 200)))
     conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer='teste' WHERE medicao_id=?", (mid,)); conn.commit()
     r = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("de novo"), "b.pdf")
     av = notas.avisos(conn, datetime.date(2026, 9, 22))
-    assert [a["tipo"] for a in av] == ["nota_divergente"] and av[0]["mensagem"] == "nota 3102 diverge do espelho: ISS"
+    assert [a["tipo"] for a in av] == ["nota_divergente"] and av[0]["mensagem"] == "nota 3103 diverge do espelho: ISS"
     assert [a["nivel"] for a in avisos._de_notas(conn, datetime.date(2026, 9, 22))] == ["critico"]   # D10
-    notas.justificar(conn, usuario, r["nota_id"], "ISS arredondado pela prefeitura")
+    # #996: a confirmacao no "Validar" (grupo 2, sem texto) tira o aviso, como a justificativa tirava
+    notas.validar(conn, usuario, mid, confirmar=True)
     assert notas.avisos(conn, datetime.date(2026, 9, 22)) == []
     medicoes.registrar_protocolo(conn, 1, mid, "2026-09-10", "CT-1", None, "manual")
     av = notas.avisos(conn, datetime.date(2026, 9, 22))
@@ -607,7 +608,11 @@ def test_nota_de_outra_medicao_marca_a_etapa_de_envio_como_divergente(conn, usua
              "irrf": vg["irrf"] + 4501}
     _texto(_nota_como(outra, 2275))
     r = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra"), "NFS 2275.pdf")
-    assert r["estado"] == "nota_emitida"
+    # issue #996: valor diferente e' o grupo 3: a nota nao fecha o passo e o "Validar" nao a deixa seguir
+    assert r["estado"] == "espelho_enviado"
+    assert [(x["numero"], x["grupo"]) for x in notas.a_validar(conn, mid)] == [(2275, 3)]
+    # a medicao que fechou antes da #996 (sem a trava) continua mostrando as divergencias no envio e no a receber
+    medicoes.mudar_estado(conn, usuario["id"], mid, "nota_emitida", None, "2026-09-01")
     env = _envio_da(conn, mid)
     div = {d["campo"]: (d["espelho"], d["nota"], d["grau"]) for d in env["divergencias"] if d["numero"] == 2275}
     assert div["valor"] == (vg["valor"], outra["valor"], "divergente")

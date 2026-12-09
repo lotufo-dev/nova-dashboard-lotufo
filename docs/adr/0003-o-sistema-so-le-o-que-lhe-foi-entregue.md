@@ -19,3 +19,8 @@ enviou e o RM; nunca vasculha caixa de entrada, pasta ou SharePoint à procura d
   medição, ela vira a próxima versão sozinha ("recebida na resposta do e-mail"); quando não acha, fica guardada na
   resposta e a pessoa decide se ela vira versão. O resto dos anexos continua só com o nome, e a busca não muda: a
   mesma consulta única da conversa.
+- Emenda de 09/12/2026 (#996, decisão do dono): na conversa do espelho, o PDF da resposta do faturamento também é
+  baixado, pela mesma consulta única e com o teto do arquivo anexado à mão. É a nota emitida em resposta ao espelho
+  que o próprio sistema enviou; ela é lida e conferida com o espelho como a nota arrastada e só segue depois do
+  "Validar" do passo Notas. Só se baixa para a medição com espelho gerado ou enviado ou com a nota emitida. Nas
+  outras conversas, os PDFs continuam só com o nome.

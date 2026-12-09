@@ -154,7 +154,7 @@ describe("administração", () => {
       "medicao.recebida_em",
       "medicao.remover_teste", "medicao.planilha_envio", "medicao.planilha_peca",
       "medicao.valor_atestado", "medicao.valor_protocolado", "nf.alocar", "nf.desalocar", "nota.conferencia", "nota.confirmacao",
-      "nota.justificar", "nota.manual", "notas.envio_externo", "pleito.anexo", "pleito.anexo_removido", "pleito.assinado",
+      "nota.justificar", "nota.manual", "nota.validacao", "medicao.resposta_nota", "medicao.resposta_nota_tentativa", "notas.envio_externo", "pleito.anexo", "pleito.anexo_removido", "pleito.assinado",
       "pleito.criar", "pleito.curva_s", "pleito.curva_s_removida", "pleito.descartar", "pleito.enviar", "pleito.envio_externo", "pleito.montar", "prorrogacao.resposta", "protocolo.assinado", "protocolo.criar",
       "protocolo.descartar", "protocolo.enviar", "protocolo.link", "protocolo.link_removido", "protocolo.montar",
       "protocolo.numero_orgao", "protocolo.peca", "protocolo.peca_removida", "protocolo.siga", "regularidade.competencia_corrigida",

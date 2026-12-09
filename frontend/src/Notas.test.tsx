@@ -91,7 +91,8 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(texto(linhas[2].querySelector("p"))).toBe("ISS: espelho R$ 10.000,00 · nota R$ 10.002,00");
     // o arredondamento de 1 centavo nao vira frase
     expect(screen.queryByText(/IRRF/)).toBeNull();
-    expect(screen.getByLabelText("Justificativa da divergência da Nota 2288")).toBeTruthy();
+    // #996: sem campo de justificativa escrita na linha; a nota espera o "Validar"
+    expect(screen.queryByLabelText(/Justificativa da divergência/)).toBeNull();
   });
 
   it("líquido e município divergentes nomeiam o campo; o município mostra os dois nomes", async () => {
@@ -110,25 +111,103 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(screen.getByRole("table").querySelector(".k-tabela__detalhe")).toBeNull();
   });
 
-  it("salvar a justificativa: vazia não vai; com texto vai ao servidor, com o girador no botão, e a mensagem confirma", async () => {
-    let gravar: (v: unknown) => void = () => {};
-    api.mockImplementation((url: string, opts?: { method?: string }) => {
-      if (opts?.method === "POST") return new Promise(r => { gravar = r; });
-      return Promise.resolve(url.endsWith("/notas") ? comNota(ISS_DIVERGE) : {});
-    });
+  // #996: o "Validar" com a regra dos tres grupos (o servidor confere o mesmo)
+  const aValidar = (grupo: number, diferencas: unknown[] = []) => ({ nota_id: 5, numero: 2288, emissao: "2026-09-14",
+    valor_centavos: 50000000, grupo, pela_resposta: true, diferencas });
+  const ISS_ACIMA = [{ campo: "iss", espelho: 1000000, nota: 1000200, grau: "divergente" }];
+  const VALOR_DIFERENTE = [{ campo: "valor", espelho: 50000000, nota: 50000001, grau: "divergente" }];
+  const responderValidar = (dados: unknown, resposta: unknown = { validadas: [5], estado: "nota_emitida", faltam: 0 }) =>
+    api.mockImplementation((url: string, opts?: { method?: string }) =>
+      Promise.resolve(opts?.method === "POST" ? resposta : url.endsWith("/notas") ? dados : {}));
+  const posts = () => api.mock.calls.filter(c => (c[1] as { method?: string } | undefined)?.method === "POST");
+
+  it("grupo 1 (confere ou só arredondamento): o Validar segue direto, sem janela, e a mensagem confirma", async () => {
+    responderValidar(comNota({}, { a_validar: [aValidar(1)] }));
     const aoMudar = vi.fn();
     montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Salvar justificativa" }));
-    expect(screen.getByText("Escreva a justificativa.")).toBeTruthy();
-    expect(api).toHaveBeenCalledTimes(1);
-    fireEvent.change(screen.getByLabelText("Justificativa da divergência da Nota 2288"), { target: { value: " Alíquota nova do município " } });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar justificativa" }));
-    expect(screen.getByRole("button", { name: "Salvar justificativa" }).getAttribute("aria-busy")).toBe("true");
-    expect(api).toHaveBeenCalledWith("/api/notas/5/justificar", expect.objectContaining({
-      method: "POST", body: JSON.stringify({ justificativa: "Alíquota nova do município" }) }));
-    gravar({ ok: true });
-    expect(await screen.findByText("Justificativa salva.")).toBeTruthy();
-    expect(aoMudar).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    await waitFor(() => expect(posts()).toEqual([["/api/medicoes/1/notas/validar",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmar: false }) })]]));
+    expect(await screen.findByText("Notas validadas.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(aoMudar).toHaveBeenCalled();
+  });
+
+  it("grupo 2 (retenção acima do arredondamento): a janela mostra espelho e nota campo a campo e confirma sem texto", async () => {
+    responderValidar(comNota(ISS_DIVERGE, { a_validar: [aValidar(2, ISS_ACIMA)] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(within(janela).getByRole("heading", { name: "Validar as notas" })).toBeTruthy();
+    const t = within(janela).getByRole("table", { name: "Nota 2288: espelho e nota" });
+    expect(texto(within(t).getAllByRole("row")[1])).toBe("ISSR$ 10.000,00R$ 10.002,00");
+    expect(within(janela).queryByRole("textbox")).toBeNull();         // nenhum texto a escrever
+    expect(posts()).toEqual([]);
+    fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" }));
+    await waitFor(() => expect(posts()).toEqual([["/api/medicoes/1/notas/validar",
+      expect.objectContaining({ body: JSON.stringify({ confirmar: true }) })]]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("grupo 3 (valor bruto, tomador ou município): a janela não deixa seguir e diz o que fazer", async () => {
+    responderValidar(comNota({ conferencia: VALOR_DIFERENTE }, { a_validar: [aValidar(3, VALOR_DIFERENTE)] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(within(janela).getByRole("heading", { name: "A nota não segue" })).toBeTruthy();
+    expect(texto(janela)).toContain("Reemita a nota com o valor, o tomador e o município do espelho, ou gere o espelho de novo");
+    expect(texto(within(janela).getByRole("table", { name: "Nota 2288: espelho e nota" }))).toContain("R$ 500.000,01");
+    expect(within(janela).queryByRole("button", { name: "Confirmar" })).toBeNull();
+    fireEvent.click(within(janela).getAllByRole("button", { name: "Fechar" }).at(-1)!);      // o do pé
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+
+  it("grupo 3 na nota emitida: o texto não manda gerar o espelho de novo (o espelho não se gera mais)", async () => {
+    responderValidar(comNota({ conferencia: VALOR_DIFERENTE }, { a_validar: [aValidar(3, VALOR_DIFERENTE)] }));
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar aoMudar={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(texto(janela)).toContain("Reemita a nota com o valor, o tomador e o município do espelho.");
+    expect(texto(janela)).not.toContain("espelho de novo");
+  });
+
+  it("a nota a mais (sem nota esperada no espelho): o texto do caso, sem a tabela espelho × nota", async () => {
+    const SEM = [{ campo: "sem_saida", espelho: null, nota: 50000000, grau: "divergente", ocupada_por: 2280 }];
+    responderValidar(comNota({ conferencia: SEM }, { a_validar: [aValidar(3, SEM)] }));
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    const linhas = within(await screen.findByRole("table")).getAllByRole("row");
+    expect(texto(linhas[2])).toContain("A NF 2288 não corresponde a nenhuma nota esperada pelo espelho (a nota esperada já está com a NF 2280)");
+    expect(texto(linhas[2])).not.toContain("espelho R$");
+    fireEvent.click(screen.getByRole("button", { name: "Validar" }));
+    const janela = await screen.findByRole("dialog");
+    expect(texto(janela)).toContain("cancelada no RM");
+    expect(texto(janela)).not.toContain("Valor, tomador ou município diferente do espelho");
+    expect(within(janela).queryByRole("table")).toBeNull();
+    expect(within(janela).queryByRole("button", { name: "Confirmar" })).toBeNull();
+  });
+
+  it("sem nota esperando, nem botão Validar; a nota validada com diferença de retenção diz “validada”", async () => {
+    api.mockResolvedValueOnce(comNota({ ...ISS_DIVERGE, validada_em: "2026-09-15 10:00:00" }));
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar aoMudar={() => {}} />);
+    const linhas = within(await screen.findByRole("table")).getAllByRole("row");
+    expect(within(linhas[1]).getByText("validada").className).toContain("k-selo--neutro");
+    expect(linhas[1].className).not.toContain("--ruim");
+    expect(screen.queryByRole("button", { name: "Validar" })).toBeNull();
+  });
+
+  it("a nota só do RM, sem o PDF: “falta o PDF” e o Anexar ali mesmo", async () => {
+    api.mockResolvedValueOnce(comNota({ documento_id: null, origem_nota: "rm", leitura: null, confirmacao: "confirmada" }));
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar aoMudar={() => {}} />);
+    const linha = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    expect(within(linha).getByText("falta o PDF").className).toContain("k-selo--alerta");
+    expect(within(linha).getByRole("button", { name: "Anexar o PDF da Nota 2288" })).toBeTruthy();
+    cleanup(); api.mockReset();
+    api.mockResolvedValueOnce(comNota({ documento_id: null, origem_nota: "rm", leitura: null, confirmacao: "confirmada" }));
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar={false} aoMudar={() => {}} />);
+    const sem = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    expect(within(sem).getByText("falta o PDF")).toBeTruthy();
+    expect(within(sem).queryByRole("button", { name: /Anexar o PDF/ })).toBeNull();
   });
 
   it("a nota justificada mostra o selo e o texto, sem o campo", async () => {

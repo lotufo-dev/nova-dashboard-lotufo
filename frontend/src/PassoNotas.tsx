@@ -1,9 +1,14 @@
-import { Fragment, useCallback, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import { brl } from "./formato";
 import { FrcConsorcio, type SituacaoFrc } from "./Frc";
 import type { Medicao } from "./Medicoes";
 import { Notas, type ContagemNotas } from "./Notas";
 import { Selo } from "./pecasKit";
-import { CabecaBloco, EsperaLeitura, FeitoEm } from "./medicaoKit";
+import { diaMes } from "./Passos";
+import { Arquivo, Bloco, CabecaBloco, EsperaLeitura, FeitoEm } from "./medicaoKit";
+import { doFaturamento, EVENTO_RESPOSTAS_LIDAS, type NotaDaResposta, type RespostaOrgao } from "./respostasOrgao";
+import { fmtDataPura, fmtHora } from "./tempo";
 
 // O passo 4 da pagina da medicao (Notas), no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js pNotas e
 // pNotasConsorcio): o corpo que a pagina poe no painel do passo aberto, no lugar do bloco antigo (Notas + FRC por metade).
@@ -40,6 +45,69 @@ export type PropsPassoNotas = {
   diasParado?: number | null;
 };
 
+/** #996: a nota que um PDF da resposta virou (numero, emissao, valor) ou o motivo de nao ter virado. */
+function detalheDaNota(n: NotaDaResposta): string {
+  if (n.nota_id !== null) {
+    return [`Nota nº ${n.numero ?? "—"}`, n.emissao ? fmtDataPura(n.emissao) : null,
+      n.valor_centavos !== null ? brl(n.valor_centavos) : null].filter(Boolean).join(" · ");
+  }
+  return n.motivo ?? "não lida";
+}
+
+/** #996: a resposta do faturamento ao e-mail do espelho, com a nota que ela trouxe; a conferencia com o espelho fica na
+ *  tabela das notas, logo abaixo. Relida quando a leitura das respostas registra resposta nova. */
+export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: number; aoChegar?: () => void }) {
+  const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
+  const chegou = useRef(aoChegar);
+  useEffect(() => { chegou.current = aoChegar; }, [aoChegar]);
+  useEffect(() => {
+    let vivo = true;
+    let primeira = true;
+    const ler = () => api<RespostaOrgao[]>(`/api/medicoes/${medicaoId}/respostas-orgao`)
+      .then(r => {
+        if (!vivo) return;
+        setRespostas(Array.isArray(r) ? r.filter(doFaturamento) : []);
+        if (!primeira) chegou.current?.();
+        primeira = false;
+      }).catch(() => {});
+    ler();
+    window.addEventListener(EVENTO_RESPOSTAS_LIDAS, ler);
+    return () => { vivo = false; window.removeEventListener(EVENTO_RESPOSTAS_LIDAS, ler); };
+  }, [medicaoId]);
+  if (respostas.length === 0) return null;
+  return (
+    <Bloco titulo="Resposta do faturamento">
+      <ol className="k-pilha k-pilha--3" aria-label="Resposta do faturamento">
+        {respostas.map(r => (
+          <li key={r.id}>
+            <article className="k-cartao k-mensagem">
+              <div className="k-mensagem__cabeca">
+                <span className="k-mensagem__remetente">{r.remetente_nome || r.remetente}
+                  <span className="k-mensagem__endereco">resposta ao espelho</span></span>
+                <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
+              </div>
+              {r.trecho && <div className="k-mensagem__corpo"><p className="k-texto">{r.trecho}</p></div>}
+              {r.anexos.length > 0 && (
+                <ul className="k-mensagem__anexos">
+                  {r.anexos.map(a => {
+                    const n = (r.notas ?? []).find(x => x.nome === a);
+                    return (
+                      <li key={a}>
+                        <Arquivo tipo={a.toLowerCase().endsWith(".xlsx") ? "xls" : "pdf"} nome={a} detalhe={n ? detalheDaNota(n) : undefined}
+                          acoes={n?.documento_id ? <a className="k-link" href={`/api/medicoes/${n.medicao_id}/documentos/${n.documento_id}`}>Baixar</a> : undefined} />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </article>
+          </li>
+        ))}
+      </ol>
+    </Bloco>
+  );
+}
+
 export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMudarFrc, feito = false, feitoEm, atual, aoIrAtual,
   diasParado }: PropsPassoNotas) {
   const [contagens, setContagens] = useState<Record<number, ContagemNotas>>({});
@@ -62,6 +130,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
     <div className="k-pilha k-pilha--6" id="notas">
       {feito && feitoEm && <FeitoEm data={feitoEm} atual={atual} aoIrAtual={aoIrAtual} />}
       {!feito && leitura && <EsperaLeitura texto="Responsável: faturamento" />}
+      {metades[0] && <RespostasDoFaturamento medicaoId={metades[0].medicao.id} aoChegar={aoMudarNotas} />}
       <CabecaBloco h="h3" titulo="Notas fiscais" sub={consorcio ? "Valores integrais do consórcio" : undefined}
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (

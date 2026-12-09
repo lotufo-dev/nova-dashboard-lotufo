@@ -444,7 +444,7 @@ def notas_da_medicao(conn, medicao_id: int) -> list[dict]:
             SELECT a.id AS alocacao_id, a.valor_alocado_centavos, a.origem, a.confianca, a.regra, a.partilhada,
                    n.id AS nota_id, n.coligada, n.idmov, n.numero, n.serie, n.emissao, n.valor_centavos, n.situacao,
                    n.origem AS origem_nota, n.confirmacao, n.documento_id, n.valor_pdf_centavos, n.conferencia,
-                   n.justificativa, n.leitura, n.municipio
+                   n.justificativa, n.leitura, n.municipio, n.validada_em
             FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
             WHERE a.medicao_id=? AND a.desfeita_em IS NULL ORDER BY n.emissao, n.id""", (medicao_id,)):
         d = dict(r)

@@ -443,7 +443,7 @@ function EnvioProtocolos({ marcados, protocolos, podeEditar, aoEnviado, nivel = 
                     </div>
                   )}
                   {exige && <JustificativaEnvio id={idJustificativa} valor={justificativa} aoMudar={setJustificativa}
-                    erro={erroJustificativa} notaDivergente={previa.pendencias.some(x => x.codigo === "nota_divergente")} />}
+                    erro={erroJustificativa} />}
                 </>
               )}
               validarAntes={validarJustificativa}
