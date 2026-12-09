@@ -3,8 +3,8 @@ import { api, apiForm, ApiErro } from "./api";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
 import { BotaoEmitir } from "./emitirCertidao";
-import { contagem, gruposDeAnexos, nomeDaNota, type AcaoAnexo, type AnexoPrevia, type CertidaoOferecida, type Extra,
-         type GrupoAnexos, type LinhaAnexo, type LinkPrevia } from "./envioAnexos";
+import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, naEscolhaDoEnvio, nomeDaNota, type AcaoAnexo, type AnexoPrevia,
+         type CertidaoOferecida, type Extra, type FichaAnexo, type GrupoAnexos, type LinhaAnexo, type LinkPrevia } from "./envioAnexos";
 import { brl } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
@@ -14,7 +14,7 @@ import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
 import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, Nota, Pares, Rodape,
-         Soltar, type Par } from "./medicaoKit";
+         Soltar, Tirar, type Par } from "./medicaoKit";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
@@ -24,10 +24,11 @@ import { fmtDataPura, fmtHora } from "./tempo";
 // emailMontado e anexosEmail; janelas.js: confirmar-envio). O passo abre o e-mail ao orgao ja' montado: o envio comeca
 // sozinho na primeira visita de quem edita (POST /api/notas/envio/iniciar com `manter`, que devolve o protocolo que ja'
 // existe); onde o orgao pede carta (MTPAR, SES, prefeituras) o no do oficio vem antes, e a carta se monta, se assina e
-// volta assinada antes do Enviar. Ao lado, no lugar do Resumo, a lista unica dos anexos do e-mail. Dois e-mails (a
+// volta assinada antes do Enviar. Issue #997 (decisao do dono de 09/12/2026): os anexos ficam dentro do e-mail, uma
+// ficha por arquivo, como no Outlook; ao lado, no lugar do Resumo, so' o que falta. Dois e-mails (a
 // medicao e o reajuste em oficios separados) abrem um de cada vez, pelo seletor. Issue #956 (P19, docs/adr/0002, emenda
-// de 07/12/2026): acima do e-mail, a escolha das certidoes do envio (vem marcada a exigida que existe; desmarcar nao
-// pede motivo). Nenhum envio pede motivo pelo que falta nem pela certidao vencida: "Enviar a nota" abre a confirmacao,
+// de 07/12/2026): a escolha das certidoes do envio, aberta pela ficha do .zip (vem marcada a exigida que existe;
+// desmarcar nao pede motivo). Nenhum envio pede motivo pelo que falta nem pela certidao vencida: "Enviar a nota" abre a confirmacao,
 // que lista o que vai, o que falta e, em alerta, o que vai vencido; o servidor grava a lista. So' o reajuste sem
 // apostilamento e a nota divergente (#278, #562) pedem o texto. Diretoria: o e-mail e os anexos em leitura.
 
@@ -265,6 +266,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [tentouOficio, setTentouOficio] = useState(false);
   const [versaoCert, setVersaoCert] = useState(0);
   const [alvoCert, setAlvoCert] = useState<{ entidadeId: number; chave: string | null } | null>(null);
+  // issue #997: a escolha das certidoes, aberta pela ficha do .zip (null: o padrao, aberta quando pede atencao)
+  const [verCert, setVerCert] = useState<boolean | null>(null);
   const remetente = useRemetente(podeEditar);
   const certidoes = useCertidoes(envio.contrato_id, naturezaDoEnvio(envio), versaoDocs + versaoCert);
   const anexar = useRef<AnexarRef>(null);
@@ -477,10 +480,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   }
   const depoisDaCertidao = async () => { setVersaoCert(v => v + 1); await depoisDeAnexar(); };
   const empresaDe = (entidadeId: number) => empresas?.find(x => x.entidade_id === entidadeId);
-  function emitirDe(l: LinhaAnexo) {
-    if (!l.certidao) return null;
-    const emp = empresaDe(l.certidao.entidadeId);
-    const c = emp?.certidoes.find(x => (l.certidao!.chave ? x.chave === l.certidao!.chave : x.tipo === l.certidao!.tipo));
+  function emitirDe(cert: LinhaAnexo["certidao"]) {
+    if (!cert) return null;
+    const emp = empresaDe(cert.entidadeId);
+    const c = emp?.certidoes.find(x => (cert.chave ? x.chave === cert.chave : x.tipo === cert.tipo));
     if (!emp || !c?.link_emissao) return null;
     return <BotaoEmitir link={c.link_emissao} empresa={emp.entidade} cnpj={emp.cnpj} certidao={c.tipo} className="k-botao--texto" />;
   }
@@ -488,7 +491,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   function acaoDaLinha(l: LinhaAnexo): ReactNode {
     if (!podeEditar) return null;
     const acao = l.acao;
-    const emitir = l.estado !== "ok" ? emitirDe(l) : null;
+    const emitir = l.estado !== "ok" ? emitirDe(l.certidao) : null;
     if (!acao) return emitir;
     if (acao.tipo === "regularidade" || acao.tipo === "frc") {
       return (
@@ -521,7 +524,29 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
 
   const { prontas, total } = contagem(linhas);
   const idAnexos = `${base}-anexos`;
-  const anexos = (
+  // issue #997: com o e-mail montado, os anexos que vao ficam dentro dele (as fichas); ao lado, so' o que falta e por
+  // isso nao vai, com a acao de hoje. Sem nada faltando, o cartao sai e a pagina mostra o Resumo. Sem o e-mail (o no do
+  // oficio, a espera da outra metade), a lista inteira fica ao lado, como antes. Pelo protocolo, e nao pela previa lida,
+  // para o lado nao trocar de lista quando a previa chega
+  const emailComAnexos = pid !== null && (!podeEditar || !esperando);
+  const faltas = faltasDoEnvio(linhas);
+  const ladoFalta = faltas.length === 0 ? null : (
+    <section className="k-cartao" aria-labelledby={idAnexos}>
+      <header className="k-cartao__cabeca"><div className="k-cartao__titulos"><div className="k-cartao__titulo-linha">
+        <h2 className="k-titulo-cartao" id={idAnexos}>Falta no e-mail</h2>
+        <Selo tom={faltas.some(l => l.estado === "vencida") ? "ruim" : "alerta"}>{String(faltas.length)}</Selo>
+      </div></div></header>
+      <div className="k-cartao__corpo">
+        <Lista>
+          {faltas.map(l => (
+            <LinhaLista key={l.chave} icone={ICONE_LINHA[l.estado]} titulo={l.texto}
+              apoio={apoioDaLinha(l)} valor={l.valor != null ? brl(l.valor) : undefined} acao={acaoDaLinha(l)} />
+          ))}
+        </Lista>
+      </div>
+    </section>
+  );
+  const anexos = emailComAnexos ? ladoFalta : (
     <section className="k-cartao" aria-labelledby={idAnexos}>
       <header className="k-cartao__cabeca"><div className="k-cartao__titulos"><div className="k-cartao__titulo-linha">
         <h2 className="k-titulo-cartao" id={idAnexos}>Anexos do e-mail</h2>
@@ -592,28 +617,45 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const depois = mostraJust && campoJust(divergente ? "Motivo do envio com a nota divergente" : "Justificativa",
     divergente ? "Motivo do envio com a nota diferente do espelho…" : "Motivo do envio…");
 
-  // issue #956 (P19): a escolha das certidoes do envio, com a emissao e a validade de cada uma. A exigida sem certidao
-  // fica desligada; desmarcar a exigida vira o que falta, sem motivo
+  // issue #956 (P19) e #997: a escolha das certidoes do envio, com a emissao, a validade e o Emitir de cada uma, ligada a'
+  // ficha do .zip dentro do e-mail (cada certidao aparece uma vez so'). A exigida sem certidao nenhuma fica no que falta,
+  // ao lado; desmarcar a exigida vira o que falta, sem motivo. Abre sozinha quando pede atencao (vencida, exigida fora
+  // do envio, revogada) e com a mudanca por confirmar
   const variasEmpresas = new Set(oferecidas.map(x => x.entidade_id)).size > 1;
   const idEscolha = `${base}-certidoes`;
-  const escolha = podeEditar && pid !== null && oferecidas.length > 0 && (
-    <div className="k-pilha k-pilha--1" role="group" aria-labelledby={idEscolha}>
+  const naEscolha = oferecidas.filter(naEscolhaDoEnvio);
+  const pedeAtencao = naEscolha.some(x => x.revogada || (x.marcada && x.situacao === "vencida") || (x.exigida && !x.marcada));
+  const certAberta = naEscolha.length > 0 && (!!escolhaPendente || (verCert ?? pedeAtencao));
+  const verbo = podeEditar ? "Escolher" : "Ver";
+  const botaoCert = (texto: string) => (
+    <button type="button" className="k-botao k-botao--texto k-botao--pequeno" aria-expanded={certAberta} aria-controls={certAberta ? idEscolha : undefined}
+      aria-label={`${verbo} as certidões`} onClick={() => setVerCert(!certAberta)}>{texto}</button>
+  );
+  const escolha = certAberta && (
+    <div className="k-pilha k-pilha--1 medicao-certidoes" id={idEscolha} role="group" aria-labelledby={`${idEscolha}-titulo`}>
       <div className="k-cartao__titulo-linha">
-        <h4 className="k-titulo-bloco k-titulo-bloco--pequeno" id={idEscolha}>Certidões do envio</h4>
+        <h4 className="k-titulo-bloco k-titulo-bloco--pequeno" id={`${idEscolha}-titulo`}>Certidões do envio</h4>
         <Selo tom="neutro" pequeno>{`${escolhidas.length} de ${oferecidas.filter(x => x.certidao_id !== null).length}`}</Selo>
       </div>
       <div className="k-pilha k-pilha--1">
-        {oferecidas.map(x => (
-          <label key={x.chave} className="k-marcar">
-            <input className="k-marcar__caixa" type="checkbox" checked={escolhidas.includes(x.chave)}
-              disabled={preso || x.certidao_id === null} aria-disabled={ocupado || undefined}
-              onChange={ev => { if (!ocupado && !preso && x.certidao_id !== null) marcarCertidao(x.chave, ev.target.checked); }} />
-            <span className="k-marcar__texto">
-              <span>{x.rotulo}{variasEmpresas && <span className="k-texto-fraco">{` · ${x.entidade}`}</span>}</span>
-              <span className="k-marcar__ajuda">{ajudaDaCertidao(x)}</span>
-            </span>
-          </label>
-        ))}
+        {naEscolha.map(x => {
+          const emitir = podeEditar && x.certidao_id !== null && (x.situacao === "vencida" || x.situacao === "vencendo")
+            ? emitirDe({ entidadeId: x.entidade_id, chave: x.tipo, entidade: x.entidade, tipo: x.rotulo }) : null;
+          return (
+            <div key={x.chave} className="medicao-certidoes__linha">
+              <label className="k-marcar">
+                <input className="k-marcar__caixa" type="checkbox" checked={escolhidas.includes(x.chave)}
+                  disabled={!podeEditar || preso || x.certidao_id === null} aria-disabled={ocupado || undefined}
+                  onChange={ev => { if (podeEditar && !ocupado && !preso && x.certidao_id !== null) marcarCertidao(x.chave, ev.target.checked); }} />
+                <span className="k-marcar__texto">
+                  <span>{x.rotulo}{variasEmpresas && <span className="k-texto-fraco">{` · ${x.entidade}`}</span>}</span>
+                  <span className="k-marcar__ajuda">{ajudaDaCertidao(x)}</span>
+                </span>
+              </label>
+              {emitir}
+            </div>
+          );
+        })}
       </div>
       {escolhaPendente && (
         <span className="k-botao-lista" role="group" aria-label="Mudar as certidões do envio">
@@ -623,6 +665,59 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         </span>
       )}
     </div>
+  );
+
+  // issue #997: os anexos dentro do e-mail, como no Outlook: uma ficha por arquivo da previa (o que o servidor envia) e
+  // por link do OneDrive; o documento complementar e o link com o remover (a mesma confirmacao com o texto editado). A
+  // ficha do .zip das certidoes leva a contagem e abre a escolha; sem o .zip (nenhuma escolhida, ou a carta que as leva
+  // dentro), a escolha abre pelo botao ao lado das fichas
+  const fichas = det ? fichasDoEmail(det.previa, det.extras ?? []) : [];
+  const zips = fichas.filter(f => f.origem === "certidoes");
+  const nCert = (det?.certidoes ?? []).length;
+  const removendo = fichas.find(f => f.chave === remover && f.acao);
+  const acoesDaFicha = (f: FichaAnexo): ReactNode => {
+    if (f.origem === "certidoes" && naEscolha.length > 0) return botaoCert(verbo);
+    const acao = f.acao;
+    if (!podeEditar || !acao) return null;
+    return <Tirar rotulo={`Remover ${f.nome} do e-mail`} desligado={ocupado}
+      aoTirar={() => (emailMexido ? setRemover(f.chave) : void tirar(acao))} />;
+  };
+  const anexosDoEmail = det && (fichas.length > 0 || naEscolha.length > 0 || (podeEditar && pid !== null)) && (
+    <>
+      {fichas.length > 0 && (
+        <ul className="medicao-anexos">
+          {fichas.map(f => {
+            const detalhe = f.origem === "certidoes" && zips.length === 1 && nCert > 0
+              ? `${f.detalhe} · ${nCert} ${nCert === 1 ? "certidão" : "certidões"}` : f.detalhe;
+            const acoes = acoesDaFicha(f);
+            return (
+              <li key={f.chave} className="k-anexo-arquivo">
+                <span className="k-anexo-arquivo__icone"><IconeKit nome={f.icone} /></span>
+                <span className="k-anexo-arquivo__texto">
+                  <span className="k-anexo-arquivo__nome" title={f.nome}>
+                    {f.url ? <a className="k-link" href={f.url} target="_blank" rel="noreferrer noopener">{f.nome}</a> : f.nome}
+                  </span>
+                  <span className="k-anexo-arquivo__detalhe">{detalhe}</span>
+                </span>
+                {acoes && <span className="k-anexo-arquivo__acoes">{acoes}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {removendo?.acao && (
+        <span className="k-botao-lista" role="group" aria-label={`Remover ${removendo.nome} do e-mail`}>
+          <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
+          <Botao tom="perigo" pequeno ocupado={ocupado} onClick={() => void tirar(removendo.acao!)}>Remover do e-mail</Botao>
+          <Botao tom="texto" pequeno onClick={() => setRemover(null)}>Manter</Botao>
+        </span>
+      )}
+      {zips.length === 0 && naEscolha.length > 0 && <div>{botaoCert(`${verbo} as certidões`)}</div>}
+      {escolha}
+      {podeEditar && pid !== null && (
+        <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={async () => { await carregar(); }} />
+      )}
+    </>
   );
 
   // a carta (MTPAR, SES, prefeituras): o oficio, montar, baixar para assinar e devolver assinada. Issue #956 (parte B):
@@ -711,7 +806,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
 
   let corpo: ReactNode;
   if (!podeEditar) {
-    corpo = <>{cab}{topo}{det ? <EmailLido m={det.previa} /> : null}</>;
+    corpo = <>{cab}{topo}{det ? <EmailLido m={det.previa} anexos={anexosDoEmail} /> : null}</>;
   } else if (pid === null && comOficio && !esperando && envio.situacao !== "bloqueado") {
     const erroOficio = tentouOficio && !oficio.trim() ? "Informe o nº do ofício." : undefined;
     corpo = (
@@ -734,10 +829,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   } else if (det && !esperando) {
     corpo = (
       <>
-        {cab}{topo}{escolha}{carta}
+        {cab}{topo}{carta}
         <EmailEnvio key={`${pid}-${det.situacao_protocolo}-${(det.extras ?? []).map(x => x.id).join(".")}-${(det.previa.links ?? []).map(x => x.id).join(".")}-${assinaturaAnexos(anexosVistos)}`}
           ocupado={ocupado} inicial={{ para: det.previa.para, copia: det.previa.copia, cco: [], assunto: det.previa.assunto, corpo: det.previa.corpo }}
-          aoMexer={setEmailMexido} aoEnviar={pedirEnvio} depois={depois} pe={pe} />
+          aoMexer={setEmailMexido} aoEnviar={pedirEnvio} depois={depois} pe={pe} anexos={anexosDoEmail} />
       </>
     );
   } else if (falhouAbrir && abre && pid === null) {
@@ -895,7 +990,7 @@ function AnexarDocumento({ protocoloId, ocupado, agir, aoMudar }: {
 
   return (
     <details className="medicao-recolhe" open={aberto} onToggle={ev => setAberto(ev.currentTarget.open)}>
-      <summary className="k-botao k-botao--contorno k-botao--pequeno k-botao--largura-toda"><IconeKit nome="clipe" className="k-icone--16" />Anexar documento ou link do OneDrive</summary>
+      <summary className="k-botao k-botao--contorno k-botao--pequeno"><IconeKit nome="clipe" className="k-icone--16" />Anexar documento ou link do OneDrive</summary>
       <div className="k-pilha k-pilha--3">
         <Soltar texto="Arraste o PDF ou .zip" linha varios aceitar=".pdf,.zip,application/pdf,application/zip" aoEscolher={anexar} desligado={ocupado} />
         <p className="k-texto k-texto--pequeno k-texto-fraco medicao-centro">ou</p>

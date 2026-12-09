@@ -31,6 +31,8 @@ export type LinhaAnexo = {
   chave: string; texto: string; apoio?: string | null; valor?: number | null; estado: EstadoAnexo; acao?: AcaoAnexo;
   /** a certidão da linha (empresa e tipo): o "Emitir" e a janela do anexo abrem com elas */
   certidao?: { entidadeId: number; chave: string | null; entidade: string | null; tipo: string };
+  /** issue #997: a certidão que está na escolha do envio (no e-mail, ligada à ficha do .zip); fica fora da lista do que falta */
+  naEscolha?: boolean;
 };
 export type GrupoAnexos = { titulo: "Notas fiscais" | "Certidões" | "Documentos"; linhas: LinhaAnexo[] };
 export type AnexoPrevia = { nome: string; tamanho: number; origem?: string };
@@ -95,14 +97,15 @@ function certidoesDaEscolha(oferecidas: CertidaoOferecida[]): LinhaAnexo[] {
     const texto = `${x.rotulo}${varias ? ` · ${x.entidade}` : ""}`;
     const certidao = { entidadeId: x.entidade_id, chave: x.tipo, entidade: x.entidade, tipo: x.rotulo };
     const anexar: AcaoAnexo = { tipo: "certidao", entidadeId: x.entidade_id, chave: x.tipo };
+    const naEscolha = naEscolhaDoEnvio(x);
     if (!x.marcada) {
       const sem = x.certidao_id === null;
       return { chave: `cert-${x.chave}`, texto, apoio: sem ? "não cadastrada" : "fora do envio", estado: "falta",
-        acao: sem ? anexar : undefined, certidao };
+        acao: sem ? anexar : undefined, certidao, naEscolha };
     }
     const validade = x.validade ? fmtDataPura(x.validade.slice(0, 10)) : null;
     const vencida = x.situacao === "vencida";
-    return { chave: `cert-${x.chave}`, texto, certidao,
+    return { chave: `cert-${x.chave}`, texto, certidao, naEscolha,
       apoio: validade ? (vencida ? `venceu em ${validade}` : x.situacao === "vencendo" ? `vence ${validade}` : `vale até ${validade}`) : null,
       estado: vencida ? "vencida" : x.situacao === "vencendo" ? "aviso" : "ok", acao: vencida ? anexar : undefined };
   });
@@ -172,3 +175,31 @@ export function gruposDeAnexos(e: Envio, certidoes: ItemCertidao[] | null, previ
 }
 
 export const contagem = (linhas: LinhaAnexo[]) => ({ prontas: linhas.filter(ok).length, total: linhas.length });
+
+/** Issue #997: a certidão que aparece na escolha do envio, ligada à ficha do .zip. A exigida sem certidão nenhuma fica
+ *  fora dela: aparece só no que falta, com o Anexar e o Emitir. */
+export const naEscolhaDoEnvio = (x: CertidaoOferecida) => x.certidao_id !== null || !!x.revogada;
+
+/** Issue #997: o que falta e por isso não vai (nota sem PDF, FRC, certidão exigida não cadastrada, regularidade do mês),
+ *  separado das fichas do que vai. A certidão da escolha não entra: ela aparece uma vez só, na escolha. */
+export const faltasDoEnvio = (linhas: LinhaAnexo[]) => linhas.filter(l => (l.estado === "falta" || l.estado === "vencida") && !l.naEscolha);
+
+/** Uma ficha do e-mail (issue #997, como no Outlook): um arquivo que o e-mail leva, na lista real da prévia do servidor,
+ *  ou um link do OneDrive. `acao`: o remover do documento complementar e do link. */
+export type FichaAnexo = {
+  chave: string; nome: string; detalhe: string; icone: "documento" | "pasta" | "planilha" | "externo" | "arquivo";
+  origem?: string; url?: string; acao?: Extract<AcaoAnexo, { id: number }>;
+};
+const ICONE_EXTENSAO: Record<string, FichaAnexo["icone"]> = { PDF: "documento", ZIP: "pasta", XLS: "planilha", XLSX: "planilha", XLSM: "planilha" };
+
+export function fichasDoEmail(previa: { anexos: AnexoPrevia[]; links?: LinkPrevia[] }, extras: Extra[] = []): FichaAnexo[] {
+  const fichas: FichaAnexo[] = previa.anexos.map((a, k) => {
+    const extra = a.origem === "anexo" ? extras.find(x => x.nome === a.nome && x.tamanho === a.tamanho) : undefined;
+    return { chave: `anexo-${k}-${a.nome}`, nome: a.nome, detalhe: tamanhoDoArquivo(a), icone: ICONE_EXTENSAO[extensao(a.nome)] ?? "arquivo",
+      origem: a.origem, acao: extra ? { tipo: "extra", id: extra.id } : undefined };
+  });
+  for (const x of previa.links ?? []) {
+    fichas.push({ chave: `link-${x.id}`, nome: x.nome, detalhe: "link do OneDrive", icone: "externo", url: x.url, acao: { tipo: "link", id: x.id } });
+  }
+  return fichas;
+}
