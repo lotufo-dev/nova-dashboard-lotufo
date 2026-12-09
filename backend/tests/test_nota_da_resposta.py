@@ -523,6 +523,25 @@ def test_download_recusado_tenta_de_novo_e_desiste_com_o_motivo(conn, integra, _
     assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (respostas_orgao.TENTATIVA,)).fetchone()[0] == n
 
 
+def test_leitura_de_minuto_em_minuto_nao_gasta_as_tentativas_do_pdf(conn, integra, _texto, sim, monkeypatch):
+    """09/12/2026: a leitura filtrada (o espelho do dia, a cada minuto) nao refaz o PDF pendente; a rodada inteira sim."""
+    _, mid, _ = integra
+    eid = _envio_do_espelho(conn, mid)
+    eid = eid if isinstance(eid, int) else conn.execute("SELECT MAX(id) FROM envios").fetchone()[0]
+    _resposta(sim)
+    monkeypatch.setattr(respostas_orgao.correio.CorreioSimulado, "pdfs_da_mensagem",
+                        lambda self, msg, teto: [("NFS 3102.pdf", None, respostas_orgao.correio.PLANILHA_FALHOU)])
+    conta = lambda: conn.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (respostas_orgao.TENTATIVA,)).fetchone()[0]
+    respostas_orgao.ler(conn, U, {eid})             # a resposta nova entra e conta a 1a tentativa
+    n = conta()
+    assert n == 1
+    for _ in range(5):
+        respostas_orgao.ler(conn, U, {eid})
+    assert conta() == n and conn.execute("SELECT COUNT(*) FROM medicao_resposta_notas").fetchone()[0] == 0
+    respostas_orgao.ler(conn, U)                    # a rodada inteira tenta de novo
+    assert conta() == n + 1
+
+
 def test_anexo_que_nao_e_arquivo_fica_com_o_motivo_e_nao_se_busca_de_novo(conn, integra, _texto, sim, monkeypatch):
     """B3 (c): no simulador, o anexo listado sem o arquivo faz as vezes do link de nuvem."""
     _, mid, _ = integra
