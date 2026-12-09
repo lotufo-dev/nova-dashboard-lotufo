@@ -621,6 +621,73 @@ def test_acumulado_anterior_soma_aprovado_senao_pedido(conn, contrato_id):
     assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 5) == 9_999_99 + 5_000_03
 
 
+def _obra_com_projeto(conn, contrato_id):
+    """Obra com execucao e projeto (#995): execucao 1 e 2, projeto 1 a 3, e o que nao conta."""
+    _com_valores(conn, contrato_id, 1, "protocolada", 10_000_01, 9_999_99)           # execucao: aprovado manda
+    _de_tipo(conn, contrato_id, 2, "execucao", "2026-02", "planilha_gerada", 5_000_03)
+    _de_tipo(conn, contrato_id, 1, "projeto", "2026-01", "recebida", 2_000_01)
+    conn.execute("UPDATE medicoes SET valor_atestado_centavos=? WHERE contrato_id=? AND tipo='projeto' AND numero=1",
+                 (1_999_97, contrato_id))                                               # projeto: aprovado manda
+    _de_tipo(conn, contrato_id, 2, "projeto", "2026-02", "planilha_enviada", 1_500_05)
+    _de_tipo(conn, contrato_id, 3, "projeto", "2026-03", "planilha_gerada", 1_000_07)
+    _de_tipo(conn, contrato_id, 4, "projeto", "2026-04", "cancelada", 7_00)
+    _de_tipo(conn, contrato_id, 5, "projeto", "2026-05", "desistida", 8_00)
+    _de_tipo(conn, contrato_id, 6, "projeto", "2026-06", "prevista", 9_00)
+    _de_tipo(conn, contrato_id, 1, "reajuste", "2026-01", "protocolada", 3_33)
+    _de_tipo(conn, contrato_id, 2, "reajuste", "2026-02", "planilha_enviada", 4_44)
+    conn.commit()
+
+
+def test_acumulado_da_execucao_desconta_o_projeto(conn, contrato_id):
+    """#995: a carta protocolada no orgao acumula execucao e projeto. Na execucao, o acumulado anterior soma as duas
+    series, nos estados de ESTADOS_NO_ACUMULADO (cancelada, desistida e prevista fora); o reajuste fica fora; o
+    projeto de mesmo numero e' parte da mesma medicao, nao anterior. Valores ficticios, centavo impar."""
+    from app import medicao_planilhas
+    _obra_com_projeto(conn, contrato_id)
+    projeto_ate_3 = 1_999_97 + 1_500_05 + 1_000_07
+    # 3a de execucao: projeto 1 e 2 sao anteriores; o 3 tem o mesmo numero e nao entra
+    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 3) == \
+        9_999_99 + 5_000_03 + 1_999_97 + 1_500_05
+    # 7a: todo o projeto que conta; 4 a 6 (cancelada, desistida, prevista) fora
+    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 7) == 9_999_99 + 5_000_03 + projeto_ate_3
+    # no projeto, so' a propria serie
+    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "projeto", 3) == 1_999_97 + 1_500_05
+
+
+def test_saldo_da_execucao_desconta_o_projeto(conn, contrato_id):
+    """#995: saldo antes e depois do pedido saem do novo acumulado, na sugestao e no registro; o projeto continua
+    sem saldo."""
+    from app import medicao_planilhas
+    _obra_com_projeto(conn, contrato_id)
+    acumulado = 9_999_99 + 5_000_03 + 1_999_97 + 1_500_05 + 1_000_07
+    s = medicao_planilhas.sugestao(conn, contrato_id, "execucao")
+    assert s["numero"] == 3 and s["acumulado_anterior_centavos"] == 9_999_99 + 5_000_03 + 1_999_97 + 1_500_05
+    r = medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(4, "2026-04", "2026-04-01", "2026-04-30",
+                                                                     80_500_01), ANEXOS)
+    assert r["acumulado_anterior_centavos"] == acumulado
+    assert r["saldo_centavos"] == 100_000_00 - acumulado
+    # o pedido passa do saldo so' com o projeto descontado: sem ele, sobrariam R$ 4.499,97 e a tela nao avisaria
+    assert r["saldo_apos_pedido_centavos"] == 100_000_00 - acumulado - 80_500_01 == -12
+    p = medicao_planilhas.sugestao(conn, contrato_id, "projeto")
+    assert p["numero"] == 6 and p["saldo_centavos"] is None and p["saldo_apos_pedido_centavos"] is None
+    assert p["acumulado_anterior_centavos"] == 1_999_97 + 1_500_05 + 1_000_07
+
+
+def test_acumulado_congelado_na_versao_fica_como_historico(conn, contrato_id):
+    """#995: a versao ja' gravada guarda o acumulado do seu registro; a revisao nova grava o calculado na hora."""
+    from app import medicao_planilhas
+    _com_valores(conn, contrato_id, 1, "protocolada", 10_000_01, None)
+    mid = medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(2, "2026-07", "2026-07-01", "2026-07-31",
+                                                                       1_00), ANEXOS)["medicao_id"]
+    # o projeto anterior entra depois (ex.: carga do historico)
+    _de_tipo(conn, contrato_id, 1, "projeto", "2026-06", "protocolada", 3_000_03)
+    r = medicao_planilhas.revisar(conn, 1, mid, {"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31",
+                                                 "valor_centavos": 2_00, "motivo": "Rev01"}, ANEXOS)
+    assert r["acumulado_anterior_centavos"] == 10_000_01 + 3_000_03
+    assert [(v["versao"], v["acumulado_anterior_centavos"]) for v in medicao_planilhas.versoes(conn, mid)] == \
+        [(1, 10_000_01), (2, 10_000_01 + 3_000_03)]
+
+
 def test_planilha_cria_versao_1_em_planilha_gerada(conn, contrato_id):
     from app import medicao_planilhas
     r = medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(1, "2026-07", "2026-07-01", "2026-07-31",

@@ -12,7 +12,7 @@ import logging
 import re
 from urllib.parse import urlsplit
 
-from app import arquivos, auditoria, contratos, db, espelho, medicoes, reajuste, tempo
+from app import arquivos, auditoria, contratos, db, espelho, medicoes, paineis, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
 
 log = logging.getLogger("app.medicao_planilhas")
@@ -37,14 +37,21 @@ def _mes_br(competencia: str) -> str:
 
 
 def acumulado_anterior(conn, contrato_id: int, tipo: str, numero: int) -> int:
-    """Soma das medicoes do mesmo tipo com numero menor: o aprovado (atestado) de cada uma, senao o pedido
-    (protocolado). So' os estados de ESTADOS_NO_ACUMULADO (#561: o medido mais a planilha gerada; prevista,
-    cancelada e desistida nao contam). Soma em Python: o SUM do SQLite e' int64 e
-    estoura com valores que cabem um a um na coluna (mesmo motivo de paineis.saldo)."""
+    """Soma das medicoes anteriores (numero menor): o aprovado (atestado) de cada uma, senao o pedido (protocolado).
+    So' os estados de ESTADOS_NO_ACUMULADO (#561: o medido mais a planilha gerada; prevista, cancelada e desistida
+    nao contam). Na execucao, soma execucao e projeto (#995, paineis.TIPOS_NO_MEDIDO): a carta protocolada no orgao
+    acumula os dois (docs/adr/0012). O projeto de MESMO numero nao e' anterior: faz parte da mesma medicao, como em
+    capa_smo._somas_ate, que soma ate' o numero. No projeto, so' a propria serie. O reajuste fica fora sempre.
+    Calculado na hora em `sugestao` (Nova medicao), na conferencia do nº (api_medicoes.avisos_planilha) e em cada
+    versao nova (`registrar`, `revisar`, `usar_recebida`). A versao ja' gravada guarda o seu
+    `acumulado_anterior_centavos` (`versoes`, auditoria) como historico: nao se recalcula. Soma em Python: o SUM do
+    SQLite e' int64 e estoura com valores que cabem um a um na coluna (mesmo motivo de paineis.saldo)."""
+    tipos = paineis.TIPOS_NO_MEDIDO if tipo == "execucao" else (tipo,)
     return sum(r["v"] for r in conn.execute(
         "SELECT COALESCE(valor_atestado_centavos, valor_protocolado_centavos, 0) AS v FROM medicoes "
-        f"WHERE contrato_id=? AND tipo=? AND numero<? AND estado IN ({','.join('?' * len(ESTADOS_NO_ACUMULADO))})",
-        (contrato_id, tipo, numero, *ESTADOS_NO_ACUMULADO)))
+        f"WHERE contrato_id=? AND tipo IN ({','.join('?' * len(tipos))}) AND numero<? "
+        f"AND estado IN ({','.join('?' * len(ESTADOS_NO_ACUMULADO))})",
+        (contrato_id, *tipos, numero, *ESTADOS_NO_ACUMULADO)))
 
 
 def _anterior(conn, contrato_id: int, tipo: str, numero: int):
@@ -137,9 +144,9 @@ def _saldo(conn, contrato_id: int, tipo: str, acumulado: int, pedido: int | None
     """saldo = vigente − acumulado anterior (e − pedido, no `saldo_apos_pedido`). O acumulado conta as medicoes
     anteriores pela lista do medido de paineis.saldo mais a planilha gerada (#561, ESTADOS_NO_ACUMULADO; spec §2.1
     passo 1, "soma dos aprovados, senao pedidos").
-    So' a execucao tem saldo contra o valor do contrato; no projeto, os saldos sao nulos. E' o saldo da SERIE, o que
-    vai ao orgao na planilha/carta: o acumulado e' so' o da propria serie. O saldo da obra (paineis.saldo) soma
-    execucao e projeto (#742, docs/adr/0012) e nao muda este."""
+    So' a execucao tem saldo contra o valor do contrato; no projeto, os saldos sao nulos. O acumulado da execucao
+    soma execucao e projeto anteriores (#995, `acumulado_anterior`): e' o que vai ao orgao na planilha/carta, e o
+    projeto sai do saldo como no saldo da obra (paineis.saldo, #742, docs/adr/0012)."""
     c = contratos.vigente(conn, contrato_id)
     vigente = c["valor_vigente_centavos"]
     # a base do saldo e' a da execucao, como a do painel (#262, paineis.saldo): o aditivo de reajuste nao entra
