@@ -630,7 +630,7 @@ def test_planilha_em_pdf_vai_a_25_mb_e_o_oficio_fica_em_10(client_admin):
              "valor": "1,00"}
     oficio_grande = {**_arquivos_planilha(), "oficio": ("oficio.pdf", grande, "application/pdf")}
     r = client_admin.post(f"/api/contratos/{cid}/planilhas", files=oficio_grande, data=dados)
-    assert r.status_code == 413 and r.json()["detail"] == "Arquivo acima do limite de 10 MB"
+    assert r.status_code == 413 and r.json()["detail"] == "oficio.pdf: Arquivo acima do limite de 10 MB"
     planilha_grande = {**_arquivos_planilha(), "planilha": ("boletim.pdf", grande, "application/pdf")}
     r = client_admin.post(f"/api/contratos/{cid}/planilhas", files=planilha_grande, data=dados)
     assert r.status_code == 201, r.text

@@ -42,7 +42,7 @@ function recusaDoArquivo(linha: LinhaDocumento, arquivos: File[]): string | null
 
 export function DocumentosDaAbertura({ grupos, anexos, aoAnexar, erros = {}, desligado, ativo = true }: {
   grupos: GrupoDocumentos[]; anexos: Record<string, File | null | undefined>; aoAnexar: (chave: string, arquivo: File | null) => void;
-  /** o erro da validacao do formulario (o documento obrigatorio que falta), por chave */
+  /** o erro da validacao do formulario (o documento obrigatorio que falta, o arquivo acima do teto: #1020), por chave */
   erros?: Record<string, string | undefined>; desligado?: boolean;
   /** escondido (a pessoa voltou a' escolha da porta): nao escuta o arrasto */
   ativo?: boolean;
@@ -121,7 +121,7 @@ export function DocumentosDaAbertura({ grupos, anexos, aoAnexar, erros = {}, des
           <table className="nm-docs__tabela" aria-labelledby={`nm-t-${g.linhas[0]?.id ?? g.titulo}`}>
             <tbody>
               {g.linhas.map(l => (
-                <Linha key={l.chave} linha={l} arquivo={anexos[l.chave] ?? null} erro={recusas[l.chave] ?? (anexos[l.chave] ? undefined : erros[l.chave])}
+                <Linha key={l.chave} linha={l} arquivo={anexos[l.chave] ?? null} erro={recusas[l.chave] ?? erros[l.chave]}
                   sobre={sobre === l.chave} desligado={desligado}
                   aoEscolher={a => anexar(l.chave, a)}
                   aoRemover={() => {

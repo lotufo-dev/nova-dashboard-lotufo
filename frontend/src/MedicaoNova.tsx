@@ -374,6 +374,13 @@ const ORDEM: [keyof Erros, string][] = [["numero", "nm-numero"], ["competencia",
 const CARTA = { chave: "oficio", id: "nm-oficio", rotulo: "Carta de Ofício assinada (PDF)", exts: ["pdf"] };
 const PLANILHA = { chave: "planilha", id: "nm-planilha", rotulo: "Planilha (.xlsx ou PDF)", exts: ["xlsx", "pdf"] };
 const EXTS_COMPLEMENTAR = ["pdf", "xlsx"];   // `api_medicoes.peca_validada`
+// #1020: os tetos do servidor, conferidos ao anexar: a recusa vem com o arquivo e o tamanho, nao so' no fim do registro
+const MB = 1024 * 1024;
+const TETO_OFICIO = 10 * MB;       // `arquivos.TETO_BYTES`
+const TETO_PLANILHA = 25 * MB;     // `api_medicoes.TETO_PLANILHA`
+const TETO_REGISTRO = 44 * MB;
+const TETO_COMPLEMENTARES = 40 * MB;   // `api_medicoes.TETO_DOCUMENTOS_NA_ABERTURA`, somados     // `limites.TETO_MULTIPART` menos a folga do multipart (`assinados_envio.TETO_REGISTRO`)
+const SEM_MEMORIA = "Anexe a planilha em PDF ou uma versão sem as abas de memória.";
 // #953 (Q5, Q9): os arquivos da planilha que entram nas cartas (`cartas_medicao.ARQUIVOS`), opcionais na abertura
 const PLANILHA_PDF = { chave: "planilha_pdf", id: "nm-planilha-pdf", rotulo: "PDF da planilha", exts: ["pdf"] };
 const REAJUSTE_XLSX = { chave: "reajuste_xlsx", id: "nm-reajuste-xlsx", rotulo: "Planilha de reajuste (.xlsx)", exts: ["xlsx"] };
@@ -579,8 +586,40 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         ? " Se o valor estiver correto, clique novamente em Registrar e abrir a medição." : ""}</>;
   }
 
-  function validar(): Erros {
+  function tamanhos(): Erros {
     const e: Erros = {};
+    const acima = (f: File, teto: number, de: string) => `${f.name} tem ${fmtTamanho(f.size)}, acima de ${teto / MB} MB, o limite ${de}.`;
+    if (s.planilha && s.planilha.size > TETO_PLANILHA) e.planilha = `${acima(s.planilha, TETO_PLANILHA, "da planilha")} ${SEM_MEMORIA}`;
+    if (oficio && oficio.size > TETO_OFICIO) e.oficio = acima(oficio, TETO_OFICIO, "da carta");
+    const eml = comEnvio && s.eMeio === "E-mail" ? s.eEml : null;
+    const soma = [oficio, s.planilha, eml, ...daPlanilha.map(d => d.arquivo), ...anexados.map(d => s.docs[d.tipo])]
+      .reduce((t, f) => t + (f?.size ?? 0), 0);
+    if (soma > TETO_REGISTRO && !e.planilha) {
+      e.planilha = `Os arquivos anexados somam ${fmtTamanho(soma)}, acima de ${TETO_REGISTRO / MB} MB, o limite de um registro. ${SEM_MEMORIA}`;
+    }
+    return e;
+  }
+  /** Os outros anexos acima do teto, pela chave do campo: a planilha de reajuste (25 MB) e os complementares somados
+   *  (40 MB; o erro vai no maior deles) */
+  function outrosGrandes(): Record<string, string> {
+    const r: Record<string, string> = {};
+    const xlsx = linhaReajuste ? s.reajusteXlsx : null;
+    if (xlsx && xlsx.size > TETO_PLANILHA) {
+      r[REAJUSTE_XLSX.chave] = `${xlsx.name} tem ${fmtTamanho(xlsx.size)}, acima de ${TETO_PLANILHA / MB} MB, o limite da planilha. ${SEM_MEMORIA}`;
+    }
+    const docs = anexados.map(d => ({ tipo: d.tipo, f: s.docs[d.tipo]! }));
+    const soma = docs.reduce((t, d) => t + d.f.size, 0);
+    if (soma > TETO_COMPLEMENTARES) {
+      const maior = docs.reduce((a, b) => (b.f.size > a.f.size ? b : a));
+      r[maior.tipo] = `Os documentos complementares somam ${fmtTamanho(soma)}, acima de ${TETO_COMPLEMENTARES / MB} MB. `
+        + "Reduza ou deixe de fora o maior.";
+    }
+    return r;
+  }
+  const grandes = outrosGrandes();
+
+  function validar(): Erros {
+    const e: Erros = tamanhos();
     if (!nOk || Number(s.numero) > 999) e.numero = "Informe o nº da medição (de 1 a 999).";
     if (!COMP.test(s.competencia)) e.competencia = "Competência no formato MM/AAAA, ex.: 11/2026";
     if (!DATA.test(s.inicio) || !DATA.test(s.fim)) e.periodo = "Informe o início e o fim do período.";
@@ -603,7 +642,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     return e;
   }
   // depois da primeira tentativa, o erro acompanha a digitacao (e some quando o campo fica certo)
-  const erros: Erros = tentou ? validar() : {};
+  // o tamanho acima do teto aparece ja' ao anexar (#1020)
+  const erros: Erros = tentou ? validar() : tamanhos();
 
   // o Registrar confere o formulario e abre a janela de confirmacao (o que vai e o que falta); o Confirmar grava
   function registrar() {
@@ -611,6 +651,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     const e = validar();
     const primeiro = ORDEM.find(([k]) => e[k]);
     if (primeiro) { document.getElementById(primeiro[1])?.focus(); return; }
+    const grande = Object.keys(grandes)[0];
+    if (grande) { document.getElementById(`${grande === REAJUSTE_XLSX.chave ? REAJUSTE_XLSX.id : `nm-doc-${grande}`}-anexar`)?.focus(); return; }
     if (lendo) return;
     // o primeiro clique com o valor muito baixo nao grava: volta ao campo e pede a conferencia
     if (baixo && conferido !== pedido) { setConferido(pedido); document.getElementById("nm-valor")?.focus(); return; }
@@ -824,7 +866,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
             <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
               erroValor={erros.reajusteValor} erroDataBase={erros.reajusteDataBase} lido={leitura?.reajuste} />
           )}
-          <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel && !confirmando}
+          <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ ...grandes, oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel && !confirmando}
             aoAnexar={(chave, f) => (ehArquivo(chave) ? muda({ [CAMPO_DO_ARQUIVO[chave]]: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />
           {comEnvio && envio}
         </div>
