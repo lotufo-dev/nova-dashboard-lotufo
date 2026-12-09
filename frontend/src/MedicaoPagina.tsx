@@ -144,21 +144,25 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const leituraAvisos = useRef(0);
 
   const m = medicoes?.find(x => x.id === medicaoId) ?? null;
-  // a execucao e o reajuste do mesmo numero formam a pagina "Nª medição e reajuste"
+  // a medicao principal e o reajuste do mesmo numero formam a pagina "Nª medição e reajuste"
   // #557: so' a metade valida forma o par (como notas_envio.par()): a cancelada ou desistida fica de fora do grupo
   const valida = (x: Medicao) => !["cancelada", "desistida"].includes(x.estado);
-  // #951 (segunda revisao): a outra metade e' a de mesmo nº E competencia, como no servidor (`_par_do_boletim`)
-  const execucao = !m || m.tipo === "projeto" ? null : m.tipo === "execucao" ? m
-    : medicoes?.find(x => x.numero === m.numero && x.competencia === m.competencia && x.tipo === "execucao" && valida(x)) ?? null;
-  const reajuste = !m || m.tipo === "projeto" ? null : m.tipo === "reajuste" ? m
-    : medicoes?.find(x => x.numero === m.numero && x.competencia === m.competencia && x.tipo === "reajuste" && valida(x)) ?? null;
-  const doPar = !!execucao && !!reajuste && valida(execucao) && valida(reajuste);
-  // #951 (P01): o projeto nao forma o par da pagina, mas o reajuste que nasceu com ele aparece no Resumo; com execucao
-  // de mesmo nº e competencia, o reajuste e' o par dela (`medicao_planilhas.execucao_do_mesmo_numero`) e nao aparece aqui
+  // #951 (segunda revisao): a outra metade e' a de mesmo nº E competencia, como no servidor
   const mesmoNumero = (x: Medicao, tipo: string) => !!m && x.numero === m.numero && x.competencia === m.competencia && x.tipo === tipo && valida(x);
-  const reajusteDoProjeto = m?.tipo === "projeto" && !medicoes?.some(x => mesmoNumero(x, "execucao"))
-    ? medicoes?.find(x => mesmoNumero(x, "reajuste")) ?? null : null;
-  const grupo = doPar ? [execucao, reajuste] : m ? [m] : [];
+  // decisao do dono de 09/12/2026 (substitui o P01 da #951): a principal do reajuste e' a execucao; sem ela, o projeto
+  // (`medicoes.outra_metade`). Com execucao de mesmo nº e competencia, o projeto fica sozinho
+  const comExecucao = !!medicoes?.some(x => mesmoNumero(x, "execucao"));
+  const principal = !m ? null : m.tipo !== "reajuste" ? m
+    : medicoes?.find(x => mesmoNumero(x, comExecucao ? "execucao" : "projeto")) ?? null;
+  const reajuste = !m || (m.tipo === "projeto" && comExecucao) ? null : m.tipo === "reajuste" ? m
+    : medicoes?.find(x => mesmoNumero(x, "reajuste")) ?? null;
+  // no par com o projeto, o reajuste previsto sem pedido nao e' metade (como `medicoes.outra_metade`): fica no Resumo
+  const previstoSemPedido = (x: Medicao) => x.estado === "prevista" && x.valor_protocolado_centavos === null;
+  const doPar = !!principal && !!reajuste && valida(principal) && valida(reajuste)
+    && !(principal.tipo === "projeto" && previstoSemPedido(reajuste));
+  const reajusteDoProjeto = m?.tipo === "projeto" && !doPar && reajuste ? reajuste : null;
+  const deProjeto = doPar && principal?.tipo === "projeto";
+  const grupo = doPar ? [principal, reajuste] : m ? [m] : [];
   const envios = useEnvios(grupo.map(x => x.id));
   // A linha da fila: primeiro a desta medicao; sem ela, a da outra metade (no par cuja medicao ja' saiu da fila, a
   // linha que fica e' a do reajuste). O par em situacoes diferentes tem duas linhas: a anterior e a proxima pulam as
@@ -277,8 +281,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
 
   // Titulo da aba do navegador: a obra e a medicao.
   useEffect(() => {
-    document.title = `${cab?.obra ?? "Obra"} · ${m ? (doPar ? `${m.numero}ª Medição + Reajuste` : tituloMedicao(m)) : "Medição"} · grupolotufo`;
-  }, [cab, m, doPar]);
+    document.title = `${cab?.obra ?? "Obra"} · ${m ? (doPar ? `${m.numero}ª Medição${deProjeto ? " de Projeto" : ""} + Reajuste` : tituloMedicao(m)) : "Medição"} · grupolotufo`;
+  }, [cab, m, doPar, deProjeto]);
 
   // Toda acao recarrega a pagina inteira (a medicao, a fila, os protocolos e os envios): o estado de um passo muda o
   // que falta nos outros. Devolve se a GRAVACAO foi aceita. A confirmacao vai na mensagem flutuante; a recusa, perto de
@@ -346,7 +350,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const painel: Painel = painelPedido ?? (focarBoletim && boletimNoMenu ? "boletim" : null);
   const consumirAncora = () => setFocarBoletim(false);
 
-  const titulo = m ? (doPar ? `${m.numero}ª medição e reajuste` : tituloMedicao(m).replace(/Medição/g, "medição")) : "Medição";
+  const titulo = m ? (doPar ? `${m.numero}ª medição${deProjeto ? " de projeto" : ""} e reajuste` : tituloMedicao(m).replace(/Medição/g, "medição")) : "Medição";
   useNomesDoCaminho({ obra: cab?.obra, medicao: m ? titulo : null,
     contratante: cab ? { nome: cab.contratante ?? cab.orgao, chave: cab.contratante_chave } : null });
 
@@ -435,7 +439,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // a liberacao vem da auditoria, como as edicoes de valor (mesmo formato de data): entra na linha do tempo junto delas
   const base: MedicaoBase = m;
   const comLiberacao: MedicaoBase = lib ? { ...base, edicoes_valor: [...(base.edicoes_valor ?? []), { data: lib.em,
-    texto: `Envio liberado sem ${m.tipo === "execucao" ? "o reajuste" : "a medição"}${lib.por ? ` por ${lib.por}` : ""}. `
+    texto: `Envio liberado sem ${m.tipo !== "reajuste" ? "o reajuste" : "a medição"}${lib.por ? ` por ${lib.por}` : ""}. `
       + `Justificativa: “${lib.justificativa ?? ""}”` }] } : m;
   const eventos = eventosDaMedicao(comLiberacao, espelhos, protocolos.dados?.protocolos ?? []);
 
@@ -607,8 +611,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const difRuim = diferenca !== null && valor !== null && valor !== 0 && Math.abs(diferenca / valor) > 0.005 && !notaEnviada;
   const seloDif = diferenca === null ? null : aceita ? <Selo pequeno>aceita</Selo>
     : comBoletim && diferenca < 0 ? <Selo tom={difRuim ? "ruim" : "neutro"} pequeno>não aceita</Selo> : null;
-  const dicaPar = (campo: "valor_protocolado_centavos" | "valor_atestado_centavos") => doPar && execucao && reajuste
-    && execucao[campo] !== null && reajuste[campo] !== null ? `medição ${brl(execucao[campo]!)} · reajuste ${brl(reajuste[campo]!)}` : null;
+  const dicaPar = (campo: "valor_protocolado_centavos" | "valor_atestado_centavos") => doPar && principal && reajuste
+    && principal[campo] !== null && reajuste[campo] !== null ? `${deProjeto ? "projeto" : "medição"} ${brl(principal[campo]!)} · reajuste ${brl(reajuste[campo]!)}` : null;
   const moeda = (v: number | null, dica: string | null) => v === null ? <span className="k-vazio-valor">—</span>
     : dica ? <Dica texto={dica} posicao="baixo"><span className="k-moeda" tabIndex={0}>{brl(v)}</span></Dica> : <span className="k-moeda">{brl(v)}</span>;
   const setaFila = (v: Vizinha | null, lado: "esquerda" | "direita", rot: string) => (
@@ -634,7 +638,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         <dl className="k-total">
           <div className="k-total__linha">
             <dt className="k-total__rotulo">Solicitado</dt><dd className="k-total__valor">{moeda(valor, dicaPar("valor_protocolado_centavos"))}</dd>
-            {doPar && <dd className="k-total__nota">medição + reajuste</dd>}
+            {doPar && <dd className="k-total__nota">{deProjeto ? "projeto" : "medição"} + reajuste</dd>}
           </div>
           <div className="k-total__linha">
             <dt className="k-total__rotulo">Aprovado</dt><dd className="k-total__valor">{moeda(aprovado, dicaPar("valor_atestado_centavos"))}</dd>

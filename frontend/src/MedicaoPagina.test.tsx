@@ -172,30 +172,60 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     expect(screen.getByRole("region", { name: "Linha do tempo" })).toBeTruthy();
   });
 
-  it("#951: o projeto não forma o par, mas o Resumo mostra o reajuste de mesmo nº e competência, com a data-base", async () => {
-    const PROJ = { ...MEDICAO, tipo: "projeto" };
-    const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: 32147, data_base_mes: "2025-02" };
+  it("09/12/2026: sem execução de mesmo nº e competência, o projeto forma o par com o reajuste, aberto por qualquer dos dois", async () => {
+    const PROJ = { ...MEDICAO, tipo: "projeto", estado: "nota_emitida" };
+    const REAJ = { ...MEDICAO, id: 6, tipo: "reajuste", estado: "nota_emitida", valor_protocolado_centavos: 32147 };
     const OUTRA = { ...REAJ, id: 7, competencia: "2026-08" };      // mesmo nº, outra competencia: nao e' a deste projeto
-    responder({ "/api/contratos/1/medicoes": [PROJ, OUTRA, REAJ] });
+    const metade = (id: number, tipo: string) => ({ medicao_id: id, tipo, titulo: "x", estado: "nota_emitida", faltam: 0,
+      esperadas: [], completa: true, espera: null, liberacao: null });
+    const PAR = { junta: true, orgao: "SINFRA", metades: [metade(5, "projeto"), metade(6, "reajuste")] };
+    for (const id of [5, 6]) {
+      responder({ "/api/contratos/1/medicoes": [PROJ, OUTRA, REAJ], [`/api/medicoes/${id}/par`]: PAR });
+      const { container } = pagina("admin", id);
+      expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent)
+        .toBe("23ª medição de projeto e reajuste · competência setembro de 2026");
+      const solicitado = within(faixa()).getByText("Solicitado").closest(".k-total__linha")!;
+      expect(solicitado.textContent).toMatch(/10\.321,47/);
+      expect(solicitado.textContent).toContain("projeto + reajuste");
+      expect(solicitado.querySelector(".k-dica")!.textContent).toMatch(/projeto R\$\s10\.000,00 · reajuste R\$\s321,47/);
+      // o Resumo nao repete o reajuste num link: ele e' a outra metade da pagina
+      expect([...screen.getByRole("region", { name: "Resumo" }).querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período"]);
+      // o passo Notas mostra as notas das duas metades
+      fireEvent.click(aba(/^Notas/));
+      await waitFor(() => expect(container.querySelector("[data-medicao='6']")).not.toBeNull());
+      expect(container.querySelector("[data-medicao='5']")).not.toBeNull();
+      expect(container.querySelector("[data-medicao='7']")).toBeNull();
+      cleanup();
+    }
+    // o reajuste previsto sem pedido nao forma par com o projeto: o projeto fica sozinho, com o reajuste no Resumo
+    const PREVISTO = { ...REAJ, estado: "prevista", valor_protocolado_centavos: null, data_base_mes: "2025-02" };
+    responder({ "/api/contratos/1/medicoes": [PROJ, PREVISTO] });
     pagina();
-    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent).not.toContain("e reajuste");
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent)
+      .toBe("23ª medição de Projeto · competência setembro de 2026");
     const resumo = screen.getByRole("region", { name: "Resumo" });
     expect([...resumo.querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período", "Reajuste"]);
-    const link = within(resumo).getByRole("link", { name: /321,47/ });
+    const link = within(resumo).getByRole("link", { name: "23ª de reajuste" });
     expect(link.getAttribute("href")).toBe("/obras/1/medicoes/6");
     expect(link.closest("dd")!.textContent).toMatch(/· data-base 02\/2025$/);
     cleanup();
-    // a execucao mostra o par como antes, sem a linha
-    responder({ "/api/contratos/1/medicoes": [MEDICAO, REAJ] });
+    // previsto COM pedido forma o par
+    responder({ "/api/contratos/1/medicoes": [PROJ, { ...PREVISTO, valor_protocolado_centavos: 32147 }] });
     pagina();
-    await screen.findByRole("heading", { name: /e reajuste · competência/, level: 1 });
-    expect([...screen.getByRole("region", { name: "Resumo" }).querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período"]);
+    await screen.findByRole("heading", { name: /de projeto e reajuste · competência/, level: 1 });
     cleanup();
-    // com execucao de mesmo nº e competencia, o reajuste e' o par dela: o Resumo do projeto nao o mostra
+    // com execucao de mesmo nº e competencia, o reajuste e' o par dela: o projeto fica sozinho
     responder({ "/api/contratos/1/medicoes": [PROJ, { ...MEDICAO, id: 8 }, REAJ] });
     pagina();
-    await screen.findByRole("heading", { name: /· competência/, level: 1 });
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent)
+      .toBe("23ª medição de Projeto · competência setembro de 2026");
     expect([...screen.getByRole("region", { name: "Resumo" }).querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Período"]);
+    cleanup();
+    // e, aberta pelo reajuste, a pagina e' a da execucao com ele
+    responder({ "/api/contratos/1/medicoes": [PROJ, { ...MEDICAO, id: 8 }, REAJ] });
+    pagina("admin", 6);
+    expect((await screen.findByRole("heading", { name: /· competência/, level: 1 })).textContent)
+      .toBe("23ª medição e reajuste · competência setembro de 2026");
     cleanup();
     // o reajuste de mesmo nº e OUTRA competencia nao forma o par com a execucao (o servidor exige a competencia)
     responder({ "/api/contratos/1/medicoes": [MEDICAO, { ...REAJ, competencia: "2026-11" }] });
@@ -924,6 +954,16 @@ describe("Página da medição: medição e reajuste", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Liberar o envio somente da medição" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/envio-sem-a-outra",
       { method: "POST", body: JSON.stringify({ justificativa: "notas do reajuste presas no faturamento" }) }));
+  });
+
+  it("09/12/2026: o projeto sem execução esperando o reajuste tem a mesma espera e a mesma saída da medição", async () => {
+    const par = { ...SINFRA, metades: [metade(5, "projeto", { espera: ESPERA }), SINFRA.metades[1]] };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, tipo: "projeto", estado: "nota_emitida" }, REAJ], "/api/medicoes/5/par": par,
+      "/api/notas/a-enviar": { envios: [{ ...ENVIO_ESPERANDO, descricao: "23ª medição de projeto + reajuste" }], contadores: {} } });
+    pagina();
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" }));
+    const janela = screen.getByRole("dialog", { name: "Enviar a medição sem o reajuste" });
+    expect(within(janela).getByRole("button", { name: "Liberar o envio somente da medição" })).toBeTruthy();
   });
 
   it("na página do reajuste que falta: o passo da vez é Notas, e o Envio da nota abre com a saída de emergência", async () => {

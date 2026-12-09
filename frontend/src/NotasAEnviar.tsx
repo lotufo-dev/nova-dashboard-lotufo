@@ -301,7 +301,7 @@ export function resumoDe(e: Envio): Resumo {
       motivo: e.aviso ? (/^bloque/i.test(e.aviso) ? e.aviso : `Envio bloqueado: ${e.aviso}`) : "Envio bloqueado.", tom: "bloqueio" };
   }
   if (e.situacao === "esperando") {
-    const qual = e.espera?.tipo === "execucao" ? "a medição" : "o reajuste";
+    const qual = e.espera?.tipo !== "reajuste" ? "a medição" : "o reajuste";
     return { situacao: "pendencia", selo: `Esperando ${qual}`, nivel: "breve",
       motivo: `Esperando as notas d${qual}.`, tom: "atencao" };
   }
@@ -384,7 +384,7 @@ function Painel({ e, podeEditar }: { e: Envio; podeEditar: boolean }) {
       {/* issue #188: a medicao e o reajuste vao no mesmo e-mail; sem as notas da outra metade, nao ha' o que iniciar */}
       {e.situacao === "esperando" && (
         <CaixaAviso nivel="atencao">
-          {r.motivo.replace(/\.$/, "")}; para enviar sem {e.espera?.tipo === "execucao" ? "ela" : "ele"}, abra o{" "}
+          {r.motivo.replace(/\.$/, "")}; para enviar sem {e.espera?.tipo !== "reajuste" ? "ela" : "ele"}, abra o{" "}
           <Link para={aqui} secao="passo-5">envio da nota da medição</Link>.
         </CaixaAviso>
       )}

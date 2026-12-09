@@ -375,12 +375,12 @@ def tom_na_lista(dias: int | None) -> str | None:
 
 
 def _nome_na_lista(ms: list[dict]) -> str:
-    """O nome da medicao na linha: "12ª medição", "12ª medição e reajuste", "Reajuste da 12ª medição" e
-    "3ª medição de projeto" (os mesmos casos de `medicoes.titulo`)."""
+    """O nome da medicao na linha: "12ª medição", "12ª medição e reajuste", "Reajuste da 12ª medição",
+    "3ª medição de projeto" (os mesmos casos de `medicoes.titulo`) e "3ª medição de projeto e reajuste" (09/12/2026)."""
     tipos, numero = {m["tipo"] for m in ms}, ms[0]["numero"]
     if tipos == {"reajuste"}:
         return f"Reajuste da {numero}ª medição"
-    return f"{numero}ª medição" + (" e reajuste" if "reajuste" in tipos else " de projeto" if "projeto" in tipos else "")
+    return f"{numero}ª medição" + (" de projeto" if "projeto" in tipos else "") + (" e reajuste" if "reajuste" in tipos else "")
 
 
 def _barra_da_lista(tem: tuple[int, ...], passo: int) -> tuple[dict, list[dict]]:
@@ -477,12 +477,14 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
               for quem in COM_QUEM]
 
     # as concluidas no mes: a nota enviada no mes de hoje; a medicao e o reajuste de mesmo numero numa linha so' (a de
-    # projeto, de numeracao propria, fica na dela)
+    # projeto, de numeracao propria, fica na dela, com o reajuste que forma par com ele, `medicoes.outra_metade`)
     mes_de_hoje = hoje.isoformat()[:7]
     com_nota: dict[tuple, list[dict]] = {}
     for m in sorted((m for m in todas if passo_de(m) >= PASSO_PAGAMENTO),
                     key=lambda m: (medicoes._ORDEM_TIPO.index(m["tipo"]), m["id"])):
-        com_nota.setdefault((m["contrato_id"], m["numero"], m["tipo"] == "projeto"), []).append(m)
+        do_projeto = m["tipo"] == "projeto" or m["tipo"] == "reajuste" and (
+            (o := medicoes.outra_metade(conn, m)) is not None and o["tipo"] == "projeto")
+        com_nota.setdefault((m["contrato_id"], m["numero"], do_projeto), []).append(m)
     concluidas = [x for x in (linha(ms, PASSO_PAGAMENTO, None) for ms in com_nota.values())
                   if (x["nota_enviada_em"] or "")[:7] == mes_de_hoje and x["com_quem"] is None]   # com pedido: na fila
     concluidas.sort(key=lambda x: (-datetime.date.fromisoformat(x["nota_enviada_em"]).toordinal(),

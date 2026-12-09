@@ -765,8 +765,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       {esperando && (
         <Aviso tom="alerta" linha papel="status"
           acoes={podeEditar && pronta ? <BotaoLink onClick={aoSemAOutra}>
-            {pronta.tipo === "execucao" ? "Enviar a medição sem o reajuste…" : "Enviar o reajuste sem a medição…"}</BotaoLink> : undefined}>
-          <strong>{`Aguardando as notas d${envio.espera?.tipo === "execucao" ? "a medição" : "o reajuste"}.`}</strong>{envio.espera?.texto ? ` ${envio.espera.texto}` : ""}
+            {pronta.tipo !== "reajuste" ? "Enviar a medição sem o reajuste…" : "Enviar o reajuste sem a medição…"}</BotaoLink> : undefined}>
+          <strong>{`Aguardando as notas d${envio.espera?.tipo !== "reajuste" ? "a medição" : "o reajuste"}.`}</strong>{envio.espera?.texto ? ` ${envio.espera.texto}` : ""}
         </Aviso>
       )}
       {bloqueado && (

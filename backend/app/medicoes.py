@@ -626,7 +626,29 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
     return aid, novo
 
 
-_PAR_DO_TIPO = {"execucao": "reajuste", "reajuste": "execucao"}     # projeto nao tem par
+def outra_metade(conn, m):
+    """A outra metade do envio da nota de `m` (mesmo contrato, nº e competencia, fora as canceladas e desistidas), ou
+    None. Decisao do dono de 09/12/2026 (substitui o P01 da #951 a partir do espelho): o reajuste forma par com a
+    medicao principal, a de execucao quando existe; sem ela, a de projeto. Com execucao de mesmo nº e competencia, o
+    projeto fica sozinho (`medicao_planilhas.execucao_do_mesmo_numero`). No par com o projeto, o reajuste previsto sem
+    pedido (o criado com as planilhas antigas e nunca espelhado) nao e' metade: nao segura o envio do projeto. Com a
+    execucao, ele continua sendo a metade dela."""
+    def ativa(tipo):
+        return conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND competencia=? "
+                            "AND estado NOT IN ('cancelada', 'desistida')",
+                            (m["contrato_id"], m["numero"], tipo, m["competencia"])).fetchone()
+
+    def previsto_sem_pedido(r):
+        return r["estado"] == "prevista" and r["valor_protocolado_centavos"] is None
+    if m["tipo"] == "reajuste":
+        return ativa("execucao") or (None if previsto_sem_pedido(m) else ativa("projeto"))
+    if m["tipo"] == "projeto":
+        r = None if ativa("execucao") else ativa("reajuste")
+        return None if r is None or previsto_sem_pedido(r) else r
+    return ativa("reajuste") if m["tipo"] == "execucao" else None
+
+
+_PAR_DO_TIPO = {"execucao": "reajuste", "reajuste": "execucao"}     # no boletim (antes do espelho), projeto nao tem par
 
 
 def _par_do_boletim(conn, m):
@@ -1582,7 +1604,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
     `revisoes_do_protocolo` (nula na medicao que nao foi reapresentada).
 
     Medicao e reajuste da mesma obra, numero e competencia, na mesma situacao, viram UMA linha ("24ª Medição +
-    Reajuste") com o valor somado e o marco mais antigo dos dois; o resto (projeto, reajuste em outra situacao)
+    Reajuste") com o valor somado e o marco mais antigo dos dois (sem a execucao, o projeto faz o papel dela,
+    `outra_metade`); o resto (projeto com execucao, reajuste em outra situacao)
     fica em linha propria, com o titulo de sempre. Aguardando o pagamento, o par so' vira uma linha quando os dois
     tem o mesmo marco e a mesma revisao (issue #914): protocolados em dias diferentes, ou um reapresentado e o outro
     nao, cada um conta os proprios dias e tem a propria data esperada, e a linha unica mostraria de um o que e' do
@@ -1638,6 +1661,10 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
         tipos = {m["tipo"]: m for m in ms}
         # (contrato, numero, tipo) e' UNIQUE: no grupo ha' no maximo uma de cada tipo
         par = [tipos["execucao"], tipos["reajuste"]] if {"execucao", "reajuste"} <= set(tipos) else []
+        # 09/12/2026 (decisao do dono): sem execucao de mesmo nº e competencia, o projeto e' o par do reajuste
+        if not par and {"projeto", "reajuste"} <= set(tipos):
+            o = outra_metade(conn, tipos["reajuste"])
+            par = [tipos["projeto"], tipos["reajuste"]] if o is not None and o["id"] == tipos["projeto"]["id"] else []
         # #914: aguardando o pagamento, so' o par com o mesmo marco e a mesma revisao (ver o texto da funcao)
         if par and situacao == "aguardando-pagamento" and (
                 marco(par[0]) != marco(par[1]) or revisoes.get(par[0]["id"]) != revisoes.get(par[1]["id"])):
