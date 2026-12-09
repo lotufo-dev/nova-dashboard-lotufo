@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contagem, gruposDeAnexos, type CertidaoOferecida } from "./envioAnexos";
+import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, type CertidaoOferecida } from "./envioAnexos";
 import type { Envio, ItemCertidao } from "./NotasAEnviar";
 
 // Issue #925: a lista unica dos anexos do e-mail da nota. Issue #956: as certidoes pela escolha do envio.
@@ -95,5 +95,34 @@ describe("certidão vencida e falta pelo resumo do envio", () => {
       acao: { tipo: "certidao", entidadeId: 1, chave: "cnd_federal" } }));
     const semChecklist = envio({ itens: [{ chave: "certidoes:alfa", rotulo: "Certidões Alfa (5)", estado: "vencida", entidade_id: 1 }] });
     expect(gruposDeAnexos(semChecklist, null, null).find(g => g.titulo === "Certidões")!.linhas[0].acao).toEqual({ tipo: "certidao", entidadeId: 1, chave: null });
+  });
+});
+
+// Issue #997: os anexos dentro do e-mail (uma ficha por arquivo da previa) e, ao lado, so' o que falta
+describe("fichas do e-mail e o que falta", () => {
+  it("uma ficha por arquivo da prévia, na ordem do servidor, com tipo e tamanho; o link no fim; o remover só no complementar e no link", () => {
+    const f = fichasDoEmail({ ...PREVIA, anexos: [...PREVIA.anexos, { nome: "Regularidade mensal - Alfa - 11-2026.pdf", tamanho: 2048, origem: "regularidade" }] },
+      [{ id: 3, nome: "Justificativa técnica.pdf", tamanho: 1024 }]);
+    expect(f.map(x => [x.nome, x.icone, x.origem ?? null, x.acao ?? null])).toEqual([
+      ["NFS 2318.pdf", "documento", "nota", null], ["Certidões Alfa.zip", "pasta", "certidoes", null],
+      ["Boletim de medição 12.pdf", "documento", "pecas", null], ["Justificativa técnica.pdf", "documento", "anexo", { tipo: "extra", id: 3 }],
+      ["Regularidade mensal - Alfa - 11-2026.pdf", "documento", "regularidade", null],
+      ["Fotos da obra", "externo", null, { tipo: "link", id: 4 }]]);
+    expect(f[1].detalhe).toMatch(/^ZIP · /);
+    expect(f[5]).toEqual(expect.objectContaining({ url: "https://exemplo.sharepoint.com/x", detalhe: "link do OneDrive" }));
+  });
+  it("o que falta deixa de fora o que vai e a certidão da escolha (ela aparece uma vez só, na escolha); a exigida não cadastrada fica", () => {
+    const of = (extra: Partial<CertidaoOferecida>): CertidaoOferecida => ({ chave: "1:federal", entidade_id: 1, entidade: "Alfa",
+      tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "ok", certidao_id: 11, emissao: "2026-09-01",
+      validade: "2027-01-14", marcada: true, ...extra });
+    const oferecidas = [of({}), of({ chave: "1:municipal", tipo: "municipal", rotulo: "CND Municipal", situacao: "vencida", validade: "2026-11-20" }),
+      of({ chave: "1:fgts", tipo: "fgts", rotulo: "CRF FGTS", marcada: false }),
+      of({ chave: "1:trabalhista", tipo: "trabalhista", rotulo: "CNDT", certidao_id: null, emissao: null, validade: null, marcada: false })];
+    const linhas = gruposDeAnexos(envio(), null, PREVIA, [], oferecidas).flatMap(g => g.linhas);
+    expect(faltasDoEnvio(linhas).map(l => [l.texto, l.apoio])).toEqual([
+      ["CNDT", "não cadastrada"], ["Regularidade mensal de novembro de 2026", null]]);
+    // sem a escolha (o checklist do contrato), a certidão que falta ou venceu continua no que falta
+    expect(faltasDoEnvio(gruposDeAnexos(envio(), CERTIDOES, null).flatMap(g => g.linhas)).map(l => l.texto))
+      .toEqual(["FGTS", "Regularidade mensal de novembro de 2026"]);
   });
 });

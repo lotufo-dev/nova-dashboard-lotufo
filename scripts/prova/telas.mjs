@@ -45,6 +45,7 @@ import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mj
 import { cabecalhoDeNomeLongo } from "./simulados.mjs";
 import { cartasDaProva, detalheComPlanilhaGerada, medicaoComPlanilhaGerada } from "./simulados.mjs";   // #953, parte B
 import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
+import { detalheComAnexosLongos, notasComAnexosLongos } from "./simulados.mjs";   // #997: os anexos dentro do e-mail
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
 import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os estados do login (ESTADOS_DO_LOGIN)
@@ -127,6 +128,13 @@ const comEnvioAberto = divergente => [
 ];
 // issue #925: o passo abre o e-mail ja' montado (sem carta); "Enviar sem ela, com justificativa" abre a justificativa
 const abrirEnvio = passo("Envio da nota");
+// issue #997: os anexos de nome longo dentro do e-mail, com o que falta ao lado (`completo` falso) e sem (ver simulados.mjs)
+const ANEXOS_NO_EMAIL = '#passo-5 [role=group][aria-label="Anexos do e-mail"] li';
+const comAnexosLongos = completo => [
+  { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaEmitida },
+  { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComAnexosLongos(completo) },
+  { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: detalheComAnexosLongos(completo) },
+];
 const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
   { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
 // #953 (parte B): a planilha registrada e as cartas montadas pelo sistema (ver simulados.mjs)
@@ -478,6 +486,11 @@ export const TELAS = [
   { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
     espera: '#passo-5 [role=group]:has-text("Certidões do envio") input[type=checkbox]',
     simular: comEnvioAberto(false), passos: abrirEnvio },
+  // issue #997: os anexos dentro do e-mail, de nome longo, com e sem o que falta; a diretoria le as mesmas fichas
+  { rota: "medicao", id: "medicao-envio-anexos", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: ANEXOS_NO_EMAIL,
+    simular: comAnexosLongos(false), passos: abrirEnvio },
+  { rota: "medicao", id: "medicao-envio-anexos-completo", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: ANEXOS_NO_EMAIL,
+    simular: comAnexosLongos(true), passos: abrirEnvio },
   { rota: "medicao", id: "medicao-envio-confirmar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: `${JANELA_KIT} [aria-label="Vai vencida"]`,
     simular: comEnvioAberto(false), passos: [...abrirEnvio, { clicar: '#passo-5 button:has-text("Enviar a nota")' }] },
   { rota: "medicao", id: "medicao-nota-divergente", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: "#passo-4 table",

@@ -103,3 +103,17 @@
 .medicao-email__corpo[contenteditable="true"]:focus-visible { box-shadow: inset 2px 0 0 var(--ta-marca); padding-left: var(--k-espaco-2); }
 .medicao-envio__assinatura img { display: block; max-width: 100%; height: auto; }
 .medicao-envio__digitar > .k-lista-solta { left: 0; right: auto; min-width: 260px; max-width: min(360px, 90vw); }
+
+/* Issue #997: os anexos dentro do e-mail, entre o Assunto e o corpo, como no Outlook. Uma ficha (.k-anexo-arquivo do
+   kit, mais baixa) por arquivo, em colunas iguais que quebram em linhas; o nome que não cabe é cortado no FIM, com reticências, e leva o
+   nome inteiro no title (a #994 nasceu de um corte no começo). A escolha das certidões abre embaixo das fichas. */
+.medicao-email__anexos { display: grid; gap: var(--k-espaco-2); min-width: 0; padding: var(--k-espaco-2) 0; border-bottom: 1px solid var(--ta-cinza-100); }
+.medicao-anexos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--k-espaco-2); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.medicao-anexos > .k-anexo-arquivo { flex-wrap: nowrap; gap: var(--k-espaco-2); min-width: 0; padding: var(--k-espaco-2); }
+.medicao-anexos .k-anexo-arquivo__icone { width: 32px; height: 32px; }
+.medicao-anexos .k-anexo-arquivo__texto { flex: 1 1 auto; }
+.medicao-anexos .k-anexo-arquivo__nome, .medicao-anexos .k-anexo-arquivo__detalhe { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; }
+.medicao-anexos .k-anexo-arquivo__acoes { margin-left: 0; }
+.medicao-certidoes { padding: var(--k-espaco-2) var(--k-espaco-3); border: 1px solid var(--ta-cinza-200); }
+.medicao-certidoes__linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--k-espaco-3); min-width: 0; }
+.medicao-certidoes__linha > .k-marcar { flex: 1 1 240px; }
