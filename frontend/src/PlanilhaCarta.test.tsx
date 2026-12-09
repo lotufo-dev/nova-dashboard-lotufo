@@ -339,6 +339,27 @@ describe("Nova planilha/carta", () => {
     await waitFor(() => expect(saldo.textContent).toContain("R$\u00a010.000,00"));
     expect(saldo.textContent).toContain("R$\u00a090.000,00");
   });
+
+  it("#995: trocar a compet\u00eancia com o mesmo n\u00ba troca o acumulado pelo da compet\u00eancia nova", async () => {
+    // na competencia seguinte, um projeto de 08/2026 passa a contar no acumulado da execucao
+    api.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/contratos/9/planilhas/sugestao")) return SUGESTAO;
+      if (url.startsWith("/api/contratos/9/planilhas/avisos")) {
+        const setembro = new URLSearchParams(url.split("?")[1]).get("competencia") === "2026-09";
+        return { avisos: [], acumulado_anterior_centavos: setembro ? 35_000_03 : 30_000_01,
+          saldo_centavos: setembro ? 64_999_97 : 69_999_99 };
+      }
+      return {};
+    });
+    render(<NovaPlanilhaCarta contratoId={9} aoRegistrar={() => {}} />);
+    const saldo = (await screen.findByText("Acumulado anterior")).closest("dl")!;
+    await waitFor(() => expect(api.mock.calls.some(([u]) => String(u).includes("competencia=2026-08"))).toBe(true));
+    fireEvent.change(screen.getByLabelText("Compet\u00eancia"), { target: { value: "09/2026" } });
+    // antes da leitura da competencia nova, nada do acumulado da sugestao (de 08/2026)
+    expect(saldo.textContent).not.toContain("R$\u00a030.000,01");
+    await waitFor(() => expect(saldo.textContent).toContain("R$\u00a035.000,03"));
+    expect(saldo.textContent).toContain("R$\u00a064.999,97");
+  });
 });
 
 // O passo Planilha e carta da medicao registrada mora em PassoPlanilha.tsx (com teste proprio); daqui ficam as contas.

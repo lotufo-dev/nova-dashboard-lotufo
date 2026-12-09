@@ -455,7 +455,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   }, [contratoId, tipoPedido, inicialNumero, inicialComp, vez]);
 
   // a conferencia do servidor (300 ms depois da ultima mudanca)
-  const chave = `${s.tipo}|${s.numero}`;
+  const chave = `${s.tipo}|${s.numero}|${s.competencia}`;
   useEffect(() => {
     if (!/^\d{1,3}$/.test(s.numero) || !COMP.test(s.competencia) || !DATA.test(s.inicio)) { setConf(null); return; }
     let vivo = true;
@@ -463,7 +463,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       const q = new URLSearchParams({ tipo: s.tipo, numero: s.numero, competencia: s.competencia, periodo_inicio: s.inicio });
       if (DATA.test(s.fim)) q.set("periodo_fim", s.fim);
       api<Omit<Conferencia, "chave">>(`/api/contratos/${contratoId}/planilhas/avisos?${q}`)
-        .then(r => { if (vivo) setConf({ ...r, chave: `${s.tipo}|${s.numero}`, avisos: r.avisos ?? [] }); })
+        .then(r => { if (vivo) setConf({ ...r, chave: `${s.tipo}|${s.numero}|${s.competencia}`, avisos: r.avisos ?? [] }); })
         .catch(() => { if (vivo) setConf(null); });         // aviso nao impede: sem a leitura, nada aparece
     }, 300);
     return () => { vivo = false; clearTimeout(t); };
@@ -477,8 +477,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const nOk = /^\d{1,3}$/.test(s.numero) && Number(s.numero) >= 1;
   const doSugerido = sug && String(sug.numero) === s.numero && sug.tipo === s.tipo;
   const anterior = confDoNumero ? confDoNumero.anterior : doSugerido ? sug!.anterior : null;
-  const acumulado = confDoNumero ? confDoNumero.acumulado_anterior_centavos : doSugerido ? sug!.acumulado_anterior_centavos : null;
-  const saldo = confDoNumero ? confDoNumero.saldo_centavos : doSugerido ? sug!.saldo_centavos : null;
+  // #995: o acumulado da execucao depende da competencia (o projeto entra pela competencia): o da sugestao so' na dela
+  const daSugestao = doSugerido && sug!.competencia === s.competencia;
+  const acumulado = confDoNumero ? confDoNumero.acumulado_anterior_centavos : daSugestao ? sug!.acumulado_anterior_centavos : null;
+  const saldo = confDoNumero ? confDoNumero.saldo_centavos : daSugestao ? sug!.saldo_centavos : null;
   const pedido = centavosDoTexto(s.valor);
   const reajuste = comReajuste ? valorComSinal(s.reajuste.valor) : null;
   const comEnvio = envioNaObra && porta === "externo";

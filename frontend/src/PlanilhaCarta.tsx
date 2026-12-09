@@ -119,8 +119,9 @@ function CamposDoPedido({ prefixo, form, setForm, comCompetencia, tentou }: {
 }
 
 /** O que o servidor confere enquanto a pessoa digita: os avisos de periodo (sobreposto, pulando dias, competencia
- *  anterior) e o acumulado anterior e o saldo DO Nº digitado. `numero` diz de qual nº e' a leitura. */
-type Conferencia = { numero: string; tipo?: string; avisos: string[]; acumulado_anterior_centavos: number | null; saldo_centavos: number | null };
+ *  anterior) e o acumulado anterior e o saldo DO Nº digitado. `numero` e `competencia` dizem de qual nº e competencia e'
+ *  a leitura (#995: o acumulado da execucao depende da competencia). */
+type Conferencia = { numero: string; competencia?: string; tipo?: string; avisos: string[]; acumulado_anterior_centavos: number | null; saldo_centavos: number | null };
 
 function useConferencia(contratoId: number, tipo: string, numero: string, competencia: string, inicio: string): Conferencia | null {
   const [conf, setConf] = useState<Conferencia | null>(null);
@@ -132,8 +133,8 @@ function useConferencia(contratoId: number, tipo: string, numero: string, compet
     let vivo = true;
     const t = setTimeout(() => {
       const q = new URLSearchParams({ tipo, numero, competencia, periodo_inicio: inicio });
-      api<Omit<Conferencia, "numero">>(`/api/contratos/${contratoId}/planilhas/avisos?${q}`)
-        .then(r => { if (vivo) setConf({ numero, tipo, avisos: r.avisos ?? [], acumulado_anterior_centavos: r.acumulado_anterior_centavos ?? null,
+      api<Omit<Conferencia, "numero" | "competencia">>(`/api/contratos/${contratoId}/planilhas/avisos?${q}`)
+        .then(r => { if (vivo) setConf({ numero, competencia, tipo, avisos: r.avisos ?? [], acumulado_anterior_centavos: r.acumulado_anterior_centavos ?? null,
           saldo_centavos: r.saldo_centavos ?? null }); })
         .catch(() => { if (vivo) setConf(null); });       // aviso nao impede: sem a leitura, nada aparece
     }, 300);
@@ -142,12 +143,13 @@ function useConferencia(contratoId: number, tipo: string, numero: string, compet
   return conf;
 }
 
-/** Acumulado anterior e saldo do nº que esta' no formulario: o da conferencia desse nº, senao o da sugestao quando o nº
- *  e' o sugerido; de outro nº, "—" (o acumulado depende do nº). */
-export function saldoDoNumero(numero: string, sug: { numero: number; acumulado_anterior_centavos: number; saldo_centavos: number | null },
+/** Acumulado anterior e saldo do nº que esta' no formulario: o da conferencia desse nº e competencia, senao o da
+ *  sugestao quando o nº e a competencia sao os sugeridos; de outro nº ou competencia, "—" (o acumulado depende dos dois). */
+export function saldoDoNumero(numero: string, competencia: string,
+  sug: { numero: number; competencia: string; acumulado_anterior_centavos: number; saldo_centavos: number | null },
   conf: Conferencia | null): { acumulado: number | null; saldo: number | null } {
-  if (conf && conf.numero === numero) return { acumulado: conf.acumulado_anterior_centavos, saldo: conf.saldo_centavos };
-  if (String(sug.numero) === numero) return { acumulado: sug.acumulado_anterior_centavos, saldo: sug.saldo_centavos };
+  if (conf && conf.numero === numero && conf.competencia === competencia) return { acumulado: conf.acumulado_anterior_centavos, saldo: conf.saldo_centavos };
+  if (String(sug.numero) === numero && sug.competencia === competencia) return { acumulado: sug.acumulado_anterior_centavos, saldo: sug.saldo_centavos };
   return { acumulado: null, saldo: null };
 }
 
@@ -213,7 +215,7 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
   const avisos = confDoTipo?.avisos ?? [];
   const pedido = centavosDoTexto(form.valor);
   // o saldo do nº (o da conferencia, senao o da sugestao) e o resumo para a pagina da nova medicao
-  const saldo = sug && sugDoTipo ? saldoDoNumero(numero, sug, confDoTipo) : { acumulado: null, saldo: null };
+  const saldo = sug && sugDoTipo ? saldoDoNumero(numero, form.competencia, sug, confDoTipo) : { acumulado: null, saldo: null };
   const anterior = sug && String(sug.numero) === numero && sug.numero > 1 ? sug.numero - 1 : null;
   const resumo = useRef(aoResumo);
   useEffect(() => { resumo.current = aoResumo; });

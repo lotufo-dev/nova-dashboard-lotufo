@@ -647,9 +647,11 @@ def test_acumulado_da_execucao_desconta_o_projeto(conn, contrato_id):
     _obra_com_projeto(conn, contrato_id)
     projeto_ate_3 = 1_999_97 + 1_500_05 + 1_000_07
     # 3a de execucao em 03/2026: projeto 1 e 2 sao anteriores; o 3 e' da mesma competencia e nao entra
-    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 3, "2026-03") ==         9_999_99 + 5_000_03 + 1_999_97 + 1_500_05
+    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 3, "2026-03") == \
+        9_999_99 + 5_000_03 + 1_999_97 + 1_500_05
     # 7a em 07/2026: todo o projeto que conta; 4 a 6 (cancelada, desistida, prevista) fora
-    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 7, "2026-07") ==         9_999_99 + 5_000_03 + projeto_ate_3
+    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 7, "2026-07") == \
+        9_999_99 + 5_000_03 + projeto_ate_3
     # no projeto, so' a propria serie, por numero
     assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "projeto", 3, "2026-03") == 1_999_97 + 1_500_05
 
@@ -661,7 +663,8 @@ def test_projeto_de_competencias_anteriores_entra_na_1a_execucao(conn, contrato_
     _de_tipo(conn, contrato_id, 1, "projeto", "2026-01", "protocolada", 1_000_01)
     _de_tipo(conn, contrato_id, 2, "projeto", "2026-02", "planilha_enviada", 2_000_03)
     _de_tipo(conn, contrato_id, 3, "projeto", "2026-03", "planilha_gerada", 3_000_05)
-    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 1, "2026-04") ==         1_000_01 + 2_000_03 + 3_000_05
+    assert medicao_planilhas.acumulado_anterior(conn, contrato_id, "execucao", 1, "2026-04") == \
+        1_000_01 + 2_000_03 + 3_000_05
     s = medicao_planilhas.sugestao(conn, contrato_id, "execucao", "2026-04")
     assert (s["numero"], s["acumulado_anterior_centavos"]) == (1, 1_000_01 + 2_000_03 + 3_000_05)
     assert s["saldo_centavos"] == 100_000_00 - (1_000_01 + 2_000_03 + 3_000_05)

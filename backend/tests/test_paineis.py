@@ -84,7 +84,7 @@ def test_medido_conta_os_estados_do_fluxo_novo_e_bate_com_o_acumulado_do_formula
     assert paineis.curva(conn, cid)[0]["medido_execucao_centavos"] == esperado
     assert paineis.medido_por_contrato(conn)[cid] == esperado
     # o acumulado do formulario e' o mesmo medido mais a planilha gerada (decisao da revisao da #561)
-    assert medicao_planilhas.acumulado_anterior(conn, cid, "execucao", 13) == esperado + 2_00
+    assert medicao_planilhas.acumulado_anterior(conn, cid, "execucao", 13, "2026-08") == esperado + 2_00
 
 
 def test_lista_unica_de_estados_que_medem():
