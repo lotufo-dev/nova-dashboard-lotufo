@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, 
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, medicao_grupos, medicao_planilhas,
+from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, leitura_pdf, medicao_grupos, medicao_planilhas,
                  medicoes, pdfs, permissoes,
                  planilha_envio, reajuste, siga, tempo)
 from app.api_auth import conexao
@@ -419,8 +419,18 @@ TETO_DOCUMENTOS_NA_ABERTURA = pdfs.TETO_BYTES_PACOTE
 
 
 def _pdf_validado(arquivo: UploadFile, teto_bytes: int = arquivos.TETO_BYTES) -> bytes:
-    dados = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=teto_bytes))   # tipo, %PDF- e teto (415/413)
-    arquivos.conferir_bytes_parseaveis(dados, pacote=True)   # abre num leitor de verdade (415), tetos do pacote
+    """#1021: a recusa diz qual arquivo; a por tempo manda tentar de novo, porque o arquivo e' obrigatorio e nao ha'
+    o que preencher a mao."""
+    nome = arquivo.filename or "PDF"
+    try:
+        dados = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=teto_bytes))   # tipo, %PDF- e teto (415/413)
+        arquivos.conferir_bytes_parseaveis(dados, pacote=True)   # abre num leitor de verdade (415), tetos do pacote
+    except HTTPException as e:
+        if isinstance(e.__cause__, leitura_pdf.LeituraDemorou):
+            raise HTTPException(e.status_code, f"{nome}: a conferência do PDF passou de "
+                                f"{int(leitura_pdf.TEMPO_PACOTE_S)} s e foi interrompida. O servidor pode estar "
+                                "ocupado: tente de novo em alguns minutos") from e
+        raise HTTPException(e.status_code, f"{nome}: {e.detail}") from e
     return dados
 
 

@@ -353,3 +353,28 @@ def test_registro_sem_carta_so_onde_a_planilha_nao_vai_ao_orgao(api):
     assert v["arquivo"] is None and v["sha256"] is None and v["arquivo_planilha"]
     # quem tem a carta na hora ainda a anexa
     assert _nova(cl, mtpar, numero=2).status_code == 201
+
+
+def test_oficio_que_demora_e_recusado_com_o_nome_e_sem_mandar_preencher(api, monkeypatch):
+    """#1021: a recusa por tempo diz qual arquivo e manda tentar de novo (o oficio e' obrigatorio)."""
+    from app import leitura_pdf
+    cl, cid, _ = api
+    def demora(pdf, pacote=False):
+        raise leitura_pdf.LeituraDemorou("O PDF demorou mais de 60 s para ser lido — preencha manualmente.")
+    monkeypatch.setattr(leitura_pdf, "paginas_com_limite", demora)
+    r = _nova(cl, cid)
+    assert r.status_code == 415, r.text
+    detalhe = r.json()["detail"]
+    assert detalhe.startswith("oficio.pdf: ") and "tente de novo" in detalhe and "manualmente" not in detalhe
+    assert _medicoes(cid) == 0
+
+
+def test_arquivos_acima_do_teto_do_pedido_dizem_o_que_fazer(api):
+    """#1020: a planilha de obra grande somada ao oficio passava do teto do pedido e a recusa nao dizia o que fazer."""
+    cl, cid, _ = api
+    grande = ("planilha.xlsx", b"PK\x03\x04" + b"\0" * (46 * 1024 * 1024), "application/octet-stream")
+    r = cl.post(f"/api/contratos/{cid}/planilhas", files={"planilha": grande}, data={"numero": 1})
+    assert r.status_code == 413
+    assert r.json()["detail"] == ("Os arquivos somam mais de 44 MB, o limite de um registro: anexe a planilha em PDF "
+                                  "ou uma versão sem as abas de memória")
+    assert _medicoes(cid) == 0

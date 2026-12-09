@@ -26,11 +26,17 @@ _ROTA_ASSINADOS_FORA = re.compile(r"/api/medicoes/\d+/assinados/envio-externo")
 _ROTA_ASSINADOS_EMAIL = re.compile(r"/api/medicoes/\d+/assinados/(previa|enviar)")
 MENSAGEM_ASSINADOS = "Os arquivos somam mais de 44 MB, o limite de um envio: deixe o .eml de fora"
 MENSAGEM_ASSINADOS_EMAIL = "Os arquivos somam mais de 25 MB, o limite do e-mail: divida o envio"
+# #1020: a planilha/carta (abertura e nova versao) com a planilha de obra grande passava do teto e a recusa nao dizia o que fazer
+_ROTA_PLANILHAS = re.compile(r"/api/(contratos|medicoes)/\d+/planilhas")
+MENSAGEM_PLANILHAS = ("Os arquivos somam mais de 44 MB, o limite de um registro: anexe a planilha em PDF ou uma versão "
+                      "sem as abas de memória")
 
 
 def mensagem_da_rota(caminho: str) -> str:
     if _ROTA_ASSINADOS_FORA.fullmatch(caminho):
         return MENSAGEM_ASSINADOS
+    if _ROTA_PLANILHAS.fullmatch(caminho):
+        return MENSAGEM_PLANILHAS
     return MENSAGEM_ASSINADOS_EMAIL if _ROTA_ASSINADOS_EMAIL.fullmatch(caminho) else MENSAGEM
 
 # Rotas com UploadFile/Form (grep "UploadFile\|File(" em app/api_*.py, 10/10/2026). Rota nova de upload entra aqui;

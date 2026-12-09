@@ -90,6 +90,11 @@ class TextoInadequado(ValueError):
     """PDF sem texto legivel (digitalizado, imagem) ou texto acima do teto."""
 
 
+class LeituraDemorou(TextoInadequado):
+    """A leitura passou do prazo (`_DEMOROU`): quem guarda um documento obrigatorio troca o "preencha manualmente"
+    por "tente de novo" (#1021)."""
+
+
 # --- leitura do PDF (unica implementacao do projeto; o upload tambem usa) -------------
 
 # Um marcador por alternativa, NAO `stream\r?\n(.*?)\r?\nendstream`: o `.*?` do meio
@@ -691,7 +696,7 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
         return max(0.0, ate - time.monotonic() - _FOLGA_MATAR_S)
     try:
         if ate is not None and restante() <= 0.0:
-            raise TextoInadequado(_DEMOROU.format(s=int(max(0.0, ate - time.monotonic()))))
+            raise LeituraDemorou(_DEMOROU.format(s=int(max(0.0, ate - time.monotonic()))))
         ctx = multiprocessing.get_context("spawn")
         recebe, envia = ctx.Pipe(duplex=False)
         try:
@@ -711,7 +716,7 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
             if ate is not None:
                 limite = restante()       # depois do `spawn`: o tempo dele sai do prazo
             if not recebe.poll(limite):
-                raise TextoInadequado(_DEMOROU.format(s=int(limite)))
+                raise LeituraDemorou(_DEMOROU.format(s=int(limite)))
             try:
                 resposta = recebe.recv()
             except EOFError:              # o filho morreu sem responder
@@ -756,8 +761,11 @@ def primeira_pagina_com_limite(pdf: bytes) -> str:
 
 def paginas_com_limite(pdf: bytes, pacote: bool = False) -> int:
     """Numero de paginas, lido em subprocesso com limite de tempo (ver `com_limite`). `pacote`: os tetos de
-    descompressao do pacote (oficio da medicao assinado no DocuSign tem trecho de 4,9 MB a 240:1, CT-408 BRT)."""
-    return com_limite(pdf, "paginas_pacote" if pacote else "paginas")
+    descompressao do pacote (oficio da medicao assinado no DocuSign tem trecho de 4,9 MB a 240:1, CT-408 BRT) e o
+    prazo do pacote: o oficio assinado real (116 paginas) levou 5,7 s so' para contar as paginas (#1021)."""
+    if pacote:
+        return com_limite(pdf, "paginas_pacote", TEMPO_PACOTE_S)
+    return com_limite(pdf, "paginas")
 
 
 def primeiras_paginas_com_limite(pdf: bytes) -> list[str]:

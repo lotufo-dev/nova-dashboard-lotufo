@@ -279,6 +279,17 @@ def test_com_limite_mata_o_filho_que_estoura_o_tempo(monkeypatch):
     assert multiprocessing.active_children() == []
 
 
+def test_contagem_de_paginas_do_pacote_usa_o_prazo_do_pacote(monkeypatch):
+    """#1021: o oficio assinado real (116 paginas, DocuSign) levou 5,7 s so' para contar as paginas; com o prazo da
+    certidao (10 s) a producao sob carga o recusava. O pacote conta com `TEMPO_PACOTE_S`; a certidao segue no seu."""
+    from tests.conftest import _pdf_com_texto
+    pdf = _pdf_com_texto("Oficio assinado", comprimir=True)
+    monkeypatch.setattr(leitura_pdf, "TEMPO_LIMITE_S", 0.001)       # nem o `spawn` cabe: so' o prazo do pacote passa
+    with pytest.raises(leitura_pdf.LeituraDemorou):
+        leitura_pdf.paginas_com_limite(pdf)
+    assert leitura_pdf.paginas_com_limite(pdf, pacote=True) == 1
+
+
 def test_leitura_sem_vaga_e_recusada_dentro_do_orcamento(monkeypatch):
     """Ruling R30. O limite de tempo protege UMA requisicao; sem teto de concorrencia,
     N uploads hostis simultaneos viram N pypdf inflando memoria ao mesmo tempo. Com as

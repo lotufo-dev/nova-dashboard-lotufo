@@ -900,6 +900,25 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect(fd.getAll("documentos_tipos")).toEqual(["memoria"]);
   });
 
+  it("planilha acima de 25 MB e arquivos que somam mais de 44 MB são recusados ao anexar, com o nome e o tamanho (#1020)", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: false } });
+    await abrir();
+    await formularioPronto();
+    preencher();
+    const com = (f: File, mb: number) => { Object.defineProperty(f, "size", { value: mb * 1024 * 1024 }); return f; };
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 26));
+    expect(texto(document.getElementById("nm-planilha-erro"))).toBe(
+      "obra.xlsx tem 26,0 MB, acima de 25 MB, o limite da planilha. Anexe a planilha em PDF ou uma versão sem as abas de memória.");
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 20));
+    expect(document.getElementById("nm-planilha-erro")).toBeNull();
+    anexar("nm-planilha-pdf", com(pdf("exportada.pdf"), 25));
+    expect(texto(document.getElementById("nm-planilha-erro"))).toBe(
+      "Os arquivos anexados somam 45,0 MB, acima de 44 MB, o limite de um registro. Anexe a planilha em PDF ou uma versão sem as abas de memória.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(apiForm.mock.calls.some(([u]) => String(u).endsWith("/planilhas"))).toBe(false);
+  });
+
   it("a peça que é a própria planilha impressa (na_planilha) fica sem campo e não falta, mesmo com a carta montada", async () => {
     const docs = [DOCS[0], { ...DOCS[1], na_planilha: true }, { tipo: "croqui", rotulo: "Croqui de localização", exigida: false, no_oficio: true }];
     responder({ sug: { ...SUG, documentos: docs, carta_montada: true } });
@@ -959,6 +978,27 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect(apiForm.mock.calls.some(([u]) => String(u).endsWith("/planilhas"))).toBe(false);
     expect(screen.getByText("Informe o reajuste: a planilha de reajuste anexada vai com ele.")).toBeTruthy();
     expect(document.activeElement?.id).toBe("nm-reajuste");
+  });
+
+  it("planilha de reajuste acima de 25 MB e complementares que somam mais de 40 MB ficam no campo e o registro não sai (#1020)", async () => {
+    responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: true }, reajuste: COM_BASE });
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    preencher();
+    const com = (f: File, mb: number) => { Object.defineProperty(f, "size", { value: mb * 1024 * 1024 }); return f; };
+    anexar("nm-reajuste-xlsx", com(xlsx("reajuste.xlsx"), 30));
+    expect(texto(document.getElementById("nm-reajuste-xlsx-erro"))).toBe(
+      "reajuste.xlsx tem 30,0 MB, acima de 25 MB, o limite da planilha. Anexe a planilha em PDF ou uma versão sem as abas de memória.");
+    anexar("nm-reajuste-xlsx", xlsx("reajuste.xlsx"));
+    expect(document.getElementById("nm-reajuste-xlsx-erro")).toBeNull();
+    anexar("nm-doc-fotos", com(pdf("fotos.pdf"), 21));
+    anexar("nm-doc-memoria", com(pdf("memoria.pdf"), 20));
+    expect(texto(document.getElementById("nm-doc-fotos-erro"))).toBe(
+      "Os documentos complementares somam 41,0 MB, acima de 40 MB. Reduza ou deixe de fora o maior.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement?.id).toBe("nm-doc-fotos-anexar");
   });
 
   it("contrato sem texto da carta: só a planilha de reajuste, sem os PDFs; o que vai no ofício fica sem campo", async () => {
