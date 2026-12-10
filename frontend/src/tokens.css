@@ -235,6 +235,19 @@
    Medidas que a fundacao nao traz, todas derivadas das variaveis dela (etapa 1c, #720). O contorno das caixas de
    situacao e' o tom de texto da propria situacao, em fio fino; as misturas antigas de contorno e o vermelho escurecido
    do botao destrutivo sairam. */
+/* Teste Hallmark (branch de teste, nunca para producao): o tema Wayfind, so' na tela Inicio (inicio.css). Sai inteiro
+   quando o teste for descartado. */
+:root {
+  --hm-papel: oklch(95.5% 0.006 250); --hm-papel-2: oklch(91% 0.009 250); --hm-papel-3: oklch(99.5% 0.005 250);
+  --hm-tinta: oklch(16% 0.014 262); --hm-tinta-2: oklch(29% 0.014 262); --hm-apagado: oklch(47% 0.016 260);
+  --hm-fio: oklch(80% 0.011 250); --hm-fio-na-tinta: oklch(34% 0.014 262);
+  --hm-cobalto: oklch(51% 0.22 264); --hm-ambar: oklch(81% 0.16 82); --hm-ambar-apagado: oklch(64% 0.11 82);
+  --hm-fonte: "Chivo Mono", ui-monospace, monospace;
+  --hm-regua: 2px solid var(--hm-tinta); --hm-regua-fina: 1px solid var(--hm-fio); --hm-regua-na-tinta: 1px solid var(--hm-fio-na-tinta);
+  --hm-texto-display: 2.75rem; --hm-texto-figura: 2.25rem; --hm-texto-valor: 1.5rem; --hm-texto-pequeno: 0.8125rem;
+  --hm-entrelinha-display: 0.98; --hm-tracking-display: -0.03em;
+}
+
 :root {
   /* menu lateral (Casca.tsx): a fundacao so' tem o menu aberto (--largura-menu). Recolhido fica a coluna do icone;
      no celular o menu aberto cobre a tela. */
@@ -1861,3 +1874,4 @@ td.col-num .campo__nota { font-family: var(--fonte-texto); }
 /* o caminho de PASTA escrito na Minha conta (`<code class="caminho">`): quebra em qualquer letra. So' no <code>: a
    classe `.caminho` sozinha e' o caminho da pagina, na barra do topo (#814), que quebra nos espacos. */
 code.caminho { word-break: break-all; }
+

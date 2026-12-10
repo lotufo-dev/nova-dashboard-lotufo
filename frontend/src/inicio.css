@@ -1,3 +1,12 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: wayfind (dealt 1/3, seed painel-diretoria-uma-construtora-e941·d30526d0·2026-11-30·r0) · wayfind: platform · redesign: full
+ * paper: oklch(95.5% 0.006 250) · accent: oklch(51% 0.22 264) · display: Chivo Mono · body: Chivo Mono
+ * nav: kept (the shell's menu and top bar keep the Lotufo look) · signature: the ciclo da medicao as a route of five station plates · states: loading, error, empty (kept)
+ * axes: cool-grey/mono/cobalt · posture: route first · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: H, two ink surfaces (the month plates and the board) compete; kept the board to the previsao alone */
+/* Hallmark · waive 64 · the theme file names mono as its material · Wayfind sets every glyph in Chivo Mono */
+/* Hallmark · kept: DOM order stays (Inicio.test.tsx #721), the new order is visual */
+@import url("https://fonts.googleapis.com/css2?family=Chivo+Mono:wght@400;500;800&display=swap");
+
 /* Tela Inicio (#721, redesenho etapa 2a): a tela como o dono a montou em 15/11/2026. Aqui ficam a disposicao e os
    blocos proprios da tela; a moldura do painel (.cartao), o selo, o contador, o simbolo de situacao e a legenda sao as
    pecas de base de tokens.css. Cor, familia e tamanho de letra so' por variavel de tokens.css. */
@@ -19,9 +28,12 @@
 .ini-carregando, .ini-vazio { margin: 0; color: var(--cor-texto-secundario); }
 .ini > .ini-carregando, .ini > .aviso--falha { margin-top: var(--espaco-m); }
 
+/* Teste Hallmark (redesign completo): os avisos sobem para logo abaixo dos numeros do mes, antes do grupo da cota; o
+   ciclo vira uma faixa na largura toda; a previsao fica ao lado da tabela por contratante. A ordem no DOM nao muda
+   (teste #721); muda so' a disposicao. */
 .ini-grade {
   display: grid; grid-template-columns: minmax(0, 1fr); row-gap: var(--espaco-entre-blocos);
-  grid-template-areas: "saud" "numeros" "cota" "ciclo" "previsao" "orgaos" "recebido" "medido" "avisos";
+  grid-template-areas: "saud" "numeros" "avisos" "cota" "ciclo" "previsao" "orgaos" "recebido" "medido";
 }
 .ini-saudacao { grid-area: saud; min-width: 0; }
 .ini-numeros { grid-area: numeros; min-width: 0; }
@@ -31,26 +43,40 @@
 .ini-orgaos { grid-area: orgaos; }
 .ini-recebido { grid-area: recebido; }
 .ini-medido { grid-area: medido; }
-.ini-avisos { grid-area: avisos; margin-top: calc(var(--espaco-entre-blocos) * 0.2); }
+.ini-avisos { grid-area: avisos; }
 @container ini-pagina (min-width: 680px) {
   .ini-grade {
     grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--espaco-entre-colunas);
-    grid-template-areas: "saud saud" "numeros numeros" "cota cota" "ciclo previsao" "orgaos orgaos" "recebido recebido"
-      "medido medido" "avisos avisos";
+    grid-template-areas: "saud saud" "numeros numeros" "avisos avisos" "cota cota" "ciclo ciclo" "previsao previsao"
+      "orgaos orgaos" "recebido recebido" "medido medido";
   }
   .ini-numeros { justify-self: start; }
 }
 @container ini-pagina (min-width: 900px) {
   .ini-grade {
-    grid-template-areas: "saud numeros" "cota cota" "ciclo previsao" "orgaos orgaos" "recebido recebido" "medido medido"
-      "avisos avisos";
+    grid-template-areas: "saud numeros" "avisos avisos" "cota cota" "ciclo ciclo" "previsao previsao" "orgaos orgaos"
+      "recebido recebido" "medido medido";
   }
   .ini-saudacao { align-self: end; }
   .ini-numeros { align-self: end; justify-self: end; }
 }
+/* de 1100px (a tela a 1440 com o menu aberto), seis colunas: a tabela por contratante leva quatro e a previsao duas (a
+   previsao abre o protocolado da tabela, entao fica ao lado dela e nao sobra vazio sob o extrato). De 1200px recebido e
+   medido dividem a linha: abaixo disso cada um teria menos que os 520px de que as colunas em pe' precisam. */
+@container ini-pagina (min-width: 1100px) {
+  .ini-grade {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-areas: "saud saud saud numeros numeros numeros" "avisos avisos avisos avisos avisos avisos"
+      "cota cota cota cota cota cota" "ciclo ciclo ciclo ciclo ciclo ciclo"
+      "orgaos orgaos orgaos orgaos previsao previsao" "recebido recebido recebido recebido recebido recebido"
+      "medido medido medido medido medido medido";
+  }
+}
 @container ini-pagina (min-width: 1200px) {
   .ini-grade {
-    grid-template-areas: "saud numeros" "cota cota" "ciclo previsao" "orgaos orgaos" "recebido medido" "avisos avisos";
+    grid-template-areas: "saud saud saud numeros numeros numeros" "avisos avisos avisos avisos avisos avisos"
+      "cota cota cota cota cota cota" "ciclo ciclo ciclo ciclo ciclo ciclo"
+      "orgaos orgaos orgaos orgaos previsao previsao" "recebido recebido recebido medido medido medido";
   }
 }
 
@@ -125,6 +151,24 @@
 }
 .ini-etapa__qtd { grid-area: qtd; font-size: var(--texto-meta); color: var(--cor-texto-terciario); }
 .ini-etapa__idade { grid-area: idade; font-size: var(--texto-meta); color: var(--cor-texto-terciario); text-align: right; }
+/* Teste Hallmark: em painel largo o ciclo se le' da esquerda para a direita, como o dinheiro anda: uma coluna por etapa,
+   separadas por fio; o recebido, que fecha o ciclo, fica atras de uma regua de tinta. A letra do valor sai da largura
+   de uma coluna (um quinto do painel, menos o respiro), com a mesma conta de 10 digitos. */
+@container (min-width: 760px) {
+  .ini-etapas { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .ini-etapa {
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: "barra" "rotulo" "valor" "qtd" "idade";
+    align-content: start; padding: 0 var(--espaco-m); border-top: 0; border-left: var(--borda-linha);
+  }
+  .ini-etapa:first-child { border-left: 0; padding-left: 0; }
+  .ini-etapa:last-child { padding-right: 0; border-left: var(--regua-secao); }
+  .ini-etapa::before { margin-bottom: var(--espaco-pp); }
+  .ini-etapa__valor, .ini-etapa__idade { text-align: left; }
+  .ini-etapa__valor {
+    margin-bottom: var(--espaco-mini);
+    font-size: clamp(var(--texto-mini), calc((20cqi - 2 * var(--espaco-m)) / var(--ini-etapa-valor-em)), var(--texto-valor));
+  }
+}
 
 /* ================================================================ PREVISAO DE ENTRADA
    A faixa proporcional e o extrato: a chave de cor (o ::before da linha) e o rotulo a' esquerda, com a quantidade
@@ -265,3 +309,98 @@
 @media (max-width: 420px) {
   .ini-numero__valor { white-space: nowrap; font-size: clamp(var(--texto-corpo), 11cqi, var(--texto-numero)); }
 }
+
+/* ================================================================ TESTE HALLMARK · TEMA WAYFIND
+   Branch de teste, nunca para producao. O tema vale so' dentro da Inicio: o menu e a barra do topo ficam como estao.
+   As variaveis da fundacao sao redefinidas dentro de .ini, entao as pecas de base (painel, tabela, contador) mudam
+   sem mexer nelas. Cada bloco vira um objeto do tema: os numeros do mes em placas de tinta, os avisos em celulas
+   juntas, o ciclo como percurso de cinco estacoes, a previsao como quadro de partidas. */
+.principal:has(.ini) { background: var(--hm-papel); }
+.ini {
+  --fonte-texto: var(--hm-fonte); --fonte-numero: var(--hm-fonte); --fonte-titulo: var(--hm-fonte);
+  --largura-texto: 100%; --largura-numero: 100%; --largura-titulo: 100%;
+  --peso-medio: 500; --peso-forte: 500; --peso-numero: 800; --peso-titulo: 800;
+  --caixa-titulo: none; --espacamento-titulo: var(--hm-tracking-display);
+  --cor-tinta: var(--hm-tinta); --cor-texto-secundario: var(--hm-apagado); --cor-texto-terciario: var(--hm-apagado);
+  --cor-linha: var(--hm-fio); --cor-superficie: var(--hm-papel-3); --cor-papel-sombreado: var(--hm-papel-2);
+  --cor-barra-recebido: var(--hm-tinta);
+  --borda-painel: var(--hm-regua); --sombra-painel: none; --regua-secao: var(--hm-regua); --regua-grupo: var(--hm-regua);
+  font-variant-numeric: tabular-nums;
+}
+.ini :is(h1, h2) { line-height: var(--hm-entrelinha-display); }
+.ini .ini-titulo { font-size: var(--hm-texto-display); }
+.ini .ini-cota h2 { font-size: var(--hm-texto-valor); }
+.ini :focus-visible { outline: var(--largura-foco) solid var(--hm-cobalto); outline-offset: var(--espaco-traco); }
+.ini a { color: var(--hm-tinta); }
+.ini a:hover { color: var(--hm-cobalto); }
+
+/* os numeros do mes: cada um numa placa de tinta, a figura em ambar */
+.ini .ini-numeros__lista { gap: var(--espaco-pp); }
+.ini .ini-numero { padding: var(--espaco-p) var(--espaco-g) var(--espaco-m); border: var(--hm-regua); background: var(--hm-tinta); color: var(--hm-papel); }
+.ini .ini-numero__rotulo { color: var(--hm-fio); }
+.ini .ini-numero__valor { font-size: var(--hm-texto-figura); }
+.ini .ini-numero .ini-porta { color: var(--hm-ambar); }
+
+/* avisos e licitacoes: celulas juntas por um fio de tinta de 2px (o vao da grade mostra a tinta do fundo); a celula
+   com vencido acende em ambar, com o texto em tinta, como a linha atrasada de um quadro de partidas */
+.ini .ini-avisos__secoes { gap: var(--espaco-traco); background: var(--hm-tinta); border: var(--hm-regua); }
+.ini .ini-aviso { flex-direction: column; align-items: flex-start; gap: var(--espaco-mini); padding: var(--espaco-m); border-top: 0; background: var(--hm-papel-3); }
+.ini .ini-aviso dt { font-size: var(--texto-meta); font-weight: var(--peso-medio); color: var(--hm-apagado); }
+.ini .ini-aviso .contador { padding: 0; background: none; color: var(--hm-tinta); font-size: var(--hm-texto-figura); font-weight: 800; line-height: 1; }
+.ini .ini-aviso:has(.contador--critico) { background: var(--hm-ambar); }
+.ini .ini-aviso:has(.contador--critico) dt { color: var(--hm-tinta); }
+
+/* o ciclo da medicao como percurso: cinco placas de estacao ligadas por um corredor de tinta; a chave da etapa vira o
+   quadradinho da linha; o recebido, onde o percurso chega, e' a placa de tinta com a figura em ambar */
+@container (min-width: 760px) {
+  .ini .ini-etapas { gap: var(--espaco-g); }
+  .ini .ini-etapa, .ini .ini-etapa:first-child, .ini .ini-etapa:last-child {
+    position: relative; padding: var(--espaco-m); border: var(--hm-regua); background: var(--hm-papel-3);
+  }
+  .ini .ini-etapa:not(:last-child)::after {
+    content: ""; position: absolute; top: 50%; left: 100%; width: var(--espaco-g); border-top: var(--hm-regua);
+  }
+  .ini .ini-etapa::before { width: var(--tamanho-chave); height: var(--tamanho-chave); }
+  .ini .ini-etapa__valor {
+    font-size: clamp(var(--texto-mini), calc((20cqi - var(--espaco-g) - 2 * var(--espaco-m)) / var(--ini-etapa-valor-em)), var(--hm-texto-valor));
+  }
+  .ini .ini-etapa--recebido_mes { background: var(--hm-tinta); color: var(--hm-papel); }
+  .ini .ini-etapa--recebido_mes .ini-etapa__valor { color: var(--hm-ambar); }
+  .ini .ini-etapa--recebido_mes .ini-etapa__qtd { color: var(--hm-fio); }
+}
+
+/* a previsao de entrada como quadro de partidas: fundo de tinta, valores em ambar, a linha atrasada acesa em ambar */
+.ini .ini-previsao {
+  --cor-linha: var(--hm-fio-na-tinta); --cor-texto-secundario: var(--hm-fio);
+  --previsao-neste-mes: var(--hm-ambar); --previsao-proximo-mes: var(--hm-ambar-apagado);
+  --previsao-depois: var(--hm-fio); --previsao-sem: var(--hm-fio-na-tinta);
+  background: var(--hm-tinta); color: var(--hm-papel);
+}
+.ini .ini-previsao__valor { color: var(--hm-ambar); font-weight: 800; }
+.ini .ini-previsao__linha--critico { background: var(--hm-ambar); }
+.ini .ini-previsao__linha--critico :is(.ini-previsao__rotulo, .ini-previsao__valor, .ini-previsao__conta) { color: var(--hm-tinta); }
+
+/* a tabela por contratante: cabecalho sobre regua de tinta, total sob outra */
+.ini .ini-orgaos .tabela thead th { border-bottom: var(--hm-regua); font-weight: var(--peso-medio); }
+.ini .ini-orgaos .tabela tfoot :is(th, td) { border-top: var(--hm-regua); font-weight: 800; }
+
+/* ajustes do Wayfind: a mono e' mais larga que a Archivo (um valor de 10 digitos mede uns 9,2 vezes a letra, contra
+   7,68), entao as contas de letra do ciclo e da previsao usam a medida dela; a tabela desce um passo de letra para as
+   cinco colunas caberem ao lado da previsao; os numeros do mes ganham quatro das seis colunas, lado a lado */
+.ini .ini-etapas, .ini .ini-previsao .ini-previsao__linhas { --ini-etapa-valor-em: 9.2; --ini-previsao-valor-em: 9.2; }
+.ini .ini-etapa--recebido_mes .ini-etapa__rotulo { color: var(--hm-papel); }
+@container (min-width: 760px) {
+  .ini .ini-etapa:not(:last-child)::after { top: calc(var(--espaco-m) + var(--tamanho-chave) / 2); }
+}
+.ini .ini-orgaos .tabela { font-size: var(--texto-mini); }
+.ini .ini-orgaos .tabela :is(thead, tbody, tfoot) :is(th, td):not(:first-child) { padding-left: var(--espaco-mini); padding-right: var(--espaco-mini); }
+.ini .ini-orgaos .tabela :is(th, td):last-child { padding-right: 0; }
+.ini .ini-numero__valor { font-size: var(--hm-texto-valor); }
+@container ini-pagina (min-width: 1100px) {
+  .ini .ini-saudacao { grid-column: 1 / span 2; }
+  .ini .ini-numeros { grid-column: 3 / span 4; }
+}
+@container (min-width: 760px) {
+  .ini .ini-etapa.ini-etapa--recebido_mes:last-child { background: var(--hm-tinta); color: var(--hm-papel); }
+}
+.ini .ini-previsao__linha--critico { padding-inline: var(--espaco-pp); margin-inline: calc(-1 * var(--espaco-pp)); }
