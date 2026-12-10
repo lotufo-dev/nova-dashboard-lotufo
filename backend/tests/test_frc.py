@@ -617,6 +617,24 @@ def test_numero_e_valor_quebrados_pelo_docusign_conferem_sem_aceitar_pedaco(conn
     assert _assinar(conn, usuario, mid, _texto, "FRC docusign quebrada.pdf", texto=quebrado)["documento_id"]
 
 
+def test_valor_colado_ao_rs_da_planilha_exportada_confere_sem_aceitar_pedaco(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Issue #1027: a FRC feita na planilha e exportada para PDF traz o "R$" colado depois do valor ("10.000.000,07R$"),
+    e o total bruto e o liquido nao eram achados. Colado ao "R$" confere; a palavra inteira continua valendo: o valor
+    seguido de outro digito, de outra letra ou de ",5" nao confere."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    certo = _texto_da_frc(conn, mid)
+    vig = frc._vigente(conn, mid)
+    bruto, liquido = espelho._fmt(vig["bruto_centavos"]), espelho._fmt(vig["liquido_centavos"])
+    assert bruto in certo and liquido in certo
+    planilha = certo.replace(bruto, bruto + "R$").replace(liquido, liquido + "R$")
+    assert not any(v + s in planilha for v in (bruto, liquido) for s in (" ", "\n"))
+    for pedaco in (bruto + "9R$", bruto + "X", bruto + "R", bruto + ",5R$"):
+        with pytest.raises(ValueError, match="Este PDF não é a FRC nº"):
+            _assinar(conn, usuario, mid, _texto, "FRC pedaco.pdf", texto=planilha.replace(bruto + "R$", pedaco))
+    assert _assinar(conn, usuario, mid, _texto, "FRC da planilha.pdf", texto=planilha)["documento_id"]
+
+
 def test_assinada_conferida_dentro_da_transacao_do_anexo(conn, usuario, consorcio14, _texto, monkeypatch):  # noqa: F811
     """Rodada 3 da PR #179 (S3): a FRC fica desatualizada entre a leitura do PDF e a gravacao (outra pessoa troca
     uma nota); a conferencia roda sob o BEGIN IMMEDIATE, depois disso, e recusa: nada fica ligado a' versao velha."""

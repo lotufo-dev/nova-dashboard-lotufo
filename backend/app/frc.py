@@ -386,9 +386,11 @@ def ler_assinada(pdf: bytes) -> dict:
 def _no_texto(texto: str, esperado: str) -> bool:
     """`esperado` como palavra inteira no texto, aceitando espaco ou quebra de linha DENTRO dele (o DocuSign quebra
     numero e valor na coluna estreita: "10.000.\n000,07"). Palavra inteira: antes e depois nao pode vir letra, digito,
-    ponto, virgula, barra ou hifen; a nota 3456 nao passa por estar dentro da inscricao 123456 (rodada 3 da PR #179)."""
+    ponto, virgula, barra ou hifen; a nota 3456 nao passa por estar dentro da inscricao 123456 (rodada 3 da PR #179).
+    Issue #1027: o "R$" colado depois do valor ("1.234,56R$", a FRC da planilha exportada para PDF, com o "R$" numa
+    celula a' direita) nao conta como continuacao do numero."""
     padrao = r"\s*".join(re.escape(ch) for ch in esperado)
-    return re.search(rf"(?<![\w.,/-]){padrao}(?![\w.,/-])", texto) is not None
+    return re.search(rf"(?<![\w.,/-]){padrao}(?!(?!R\$)[\w.,/-])", texto) is not None
 
 
 def esperados(vig: dict) -> list[str]:
