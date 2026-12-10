@@ -54,7 +54,10 @@ paths:
   (`notas.anexar_pdf`, lido e conferido com o espelho) e espera o "Validar" do passo Notas. Só se baixa e se liga
   para a medição com espelho gerado ou enviado ou com a nota emitida; com mais de uma medição no e-mail (contadas todas
   as que ele levou, mesmo as que já saíram), a nota vai, entre as que ainda a aceitam, à que já tem a nota de mesmo
-  número e da coligada do emissor ou à única que espera aquele valor exato, e fora disso fica com o motivo. O PDF
+  número e da coligada do emissor ou à única que espera aquele valor exato, e fora disso fica com o motivo. A nota
+  de consorciada, que não está entre as esperadas da Lotufo, vai à única medição em que a FRC ainda espera a nota
+  dessa consorciada com aquele valor exato; a consorciada sem coligada no RM entra só como PDF, para a FRC, e não
+  espera o "Validar"; a última nota que chega gera a FRC sozinha, se nenhuma nota espera o "Validar". O PDF
   que já estava na medição, o que não se baixa (a recusa do Graph tenta de novo nas leituras seguintes, até 3 vezes),
   o anexo que não é arquivo e o que não se reconhece ficam na resposta com o nome e o motivo, uma linha por nome, e a
   resposta entra de qualquer jeito. A resposta já gravada dessas medições tem o PDF que falta buscado na leitura

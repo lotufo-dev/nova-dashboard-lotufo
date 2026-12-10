@@ -114,10 +114,16 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
   const [consorcios, setConsorcios] = useState<Record<number, string>>({});
   const contar = useCallback((id: number, c: ContagemNotas) => setContagens(atual => (
     atual[id]?.feitas === c.feitas && atual[id]?.total === c.total ? atual : { ...atual, [id]: c })), []);
-  const lerFrc = useCallback((id: number, s: SituacaoFrc) => setConsorcios(atual => {
-    const nome = s.disponivel || s.consorcio ? s.consorcio ?? "consórcio" : "";
-    return (atual[id] ?? "") === nome ? atual : { ...atual, [id]: nome };
-  }), []);
+  // a FRC ainda espera nota de consorciada: o passo fecha so' com as notas da Lotufo, e a area de soltar tem de continuar
+  const [faltaNaFrc, setFaltaNaFrc] = useState<Record<number, boolean>>({});
+  const lerFrc = useCallback((id: number, s: SituacaoFrc) => {
+    setConsorcios(atual => {
+      const nome = s.disponivel || s.consorcio ? s.consorcio ?? "consórcio" : "";
+      return (atual[id] ?? "") === nome ? atual : { ...atual, [id]: nome };
+    });
+    const falta = s.disponivel && (s.itens ?? []).some(i => i.situacao === "falta");
+    setFaltaNaFrc(atual => ((atual[id] ?? false) === falta ? atual : { ...atual, [id]: falta }));
+  }, []);
 
   const ids = metades.map(x => x.medicao.id);
   const feitas = ids.reduce((t, id) => t + (contagens[id]?.feitas ?? 0), 0);
@@ -136,7 +142,8 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
       {metades.map(x => (
         <Fragment key={`${x.medicao.id}-${versaoNotas}`}>
           <Notas medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer} aoMudar={aoMudarNotas}
-            comFrc={!!consorcios[x.medicao.id]} forte={forte} feito={feito} aoContar={c => contar(x.medicao.id, c)} />
+            comFrc={!!consorcios[x.medicao.id]} forte={forte} feito={feito} faltaNaFrc={!!faltaNaFrc[x.medicao.id]}
+            aoContar={c => contar(x.medicao.id, c)} />
           <FrcConsorcio medicaoId={x.medicao.id} podeEditar={x.podeEditarFrc} versao={versaoFrc} aoMudar={aoMudarFrc}
             aoLer={s => lerFrc(x.medicao.id, s)} semSoltar />
         </Fragment>

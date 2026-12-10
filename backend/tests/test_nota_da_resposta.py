@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from app import (db, espelho, espelhos, leitura_nfse, medicoes, notas, notas_envio, protocolo, respostas_orgao,
+from app import (db, espelho, espelhos, frc, leitura_nfse, medicoes, notas, notas_envio, protocolo, respostas_orgao,
                  sino, sincronizacao_rm)
 from tests import ficticios
 from tests.test_notas import PDF, _nota_como, _texto, conn, integra, usuario  # noqa: F401
@@ -647,3 +647,92 @@ def test_lista_de_anexos_recusada_conta_tentativa_e_para(conn, integra, _texto, 
     assert pdf["motivo"] == f"{respostas_orgao.correio.PLANILHA_FALHOU} ({respostas_orgao.TENTATIVAS_PDF} tentativas)"
     respostas_orgao.ler(conn, U)
     assert len(chamadas) == respostas_orgao.TENTATIVAS_PDF
+
+
+# --- a nota de consorciada na resposta (10/12/2026) ------------------------------------------------------------------
+
+def _saida_beta(conn, mid, municipio="Várzea Grande") -> dict:
+    return next(s for s in notas._espelho_vigente(conn, mid)["saidas"]
+                if s["emissor"] == "beta" and s["natureza"] == "medicao" and s["municipio"] == municipio)
+
+
+def _nota_beta(saida: dict, numero: int, valor: int | None = None) -> str:
+    from tests.test_frc import BETA, _cuiaba
+    return _cuiaba(BETA, numero, saida["municipio"], valor or saida["valor"], saida["inss"], saida["iss"], saida["irrf"])
+
+
+def test_duas_medicoes_nota_da_consorciada_vai_a_unica_que_a_espera_na_frc(conn, integra, _texto, sim):
+    """O e-mail do espelho levou duas medicoes e a consorciada respondeu com a nota dela: a saida dela nao esta' em
+    `notas.esperadas` (so' as da Lotufo), e a nota ficava na resposta sem medicao. A prova e' a FRC: a unica medicao
+    em que falta a nota dessa consorciada com esse valor exato."""
+    mid, mid2 = _duas_medicoes(conn, integra)
+    saida = _saida_beta(conn, mid)
+    assert saida["valor"] != _saida_beta(conn, mid2)["valor"]
+    _texto(_nota_beta(saida, 812))
+    _resposta(sim, anexos=("NFS 812 BETA.pdf",))
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["medicao_id"], pdf["nota_id"], pdf["motivo"]) == (mid, None, respostas_orgao.DA_CONSORCIADA)
+    doc = conn.execute("SELECT medicao_id, tipo_doc FROM medicao_documentos WHERE id=?", (pdf["documento_id"],)).fetchone()
+    assert (doc["medicao_id"], doc["tipo_doc"]) == (mid, "nfs")
+    item = next(i for i in frc.situacao(conn, mid)["itens"] if i["chave"] == saida["chave"])
+    assert (item["situacao"], item["documento_id"]) == ("anexada", pdf["documento_id"])
+    assert all(i["situacao"] == "falta" for i in frc.situacao(conn, mid2)["itens"])
+    # nota de consorciada nao vira nota do RM nem espera o "Validar"
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=812").fetchone()[0] == 0
+    assert notas.a_validar(conn, mid) == notas.a_validar(conn, mid2) == []
+    assert _estado(conn, mid) == _estado(conn, mid2) == "espelho_enviado"
+
+
+def test_duas_medicoes_nota_da_consorciada_esperada_nas_duas_nao_se_liga(conn, integra, _texto, sim):
+    mid, mid2 = _duas_medicoes(conn, integra, total2=1000000007)     # o mesmo total: as mesmas saidas
+    _texto(_nota_beta(_saida_beta(conn, mid), 812))
+    _resposta(sim, anexos=("NFS 812 BETA.pdf",))
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["documento_id"], pdf["motivo"]) == (None, respostas_orgao.NAO_CASA)
+    assert conn.execute("SELECT COUNT(*) FROM medicao_documentos WHERE tipo_doc='nfs'").fetchone()[0] == 0
+
+
+def test_duas_medicoes_nota_da_consorciada_de_outro_valor_nao_se_liga(conn, integra, _texto, sim):
+    """Centavo impar: um centavo de diferenca da saida esperada nao e' prova; e o valor que so' bate com a saida da
+    LOTUFO (a de Varzea Grande dela tem um centavo a mais) nao liga a nota da consorciada."""
+    _, _, saidas = integra
+    mid, mid2 = _duas_medicoes(conn, integra)
+    saida = _saida_beta(conn, mid)
+    assert saidas[1]["valor"] == saida["valor"] + 1
+    _texto(_nota_beta(saida, 812, valor=saidas[1]["valor"]))
+    _resposta(sim, anexos=("NFS 812 BETA.pdf",))
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert (pdf["documento_id"], pdf["motivo"]) == (None, respostas_orgao.NAO_CASA)
+    assert conn.execute("SELECT COUNT(*) FROM medicao_documentos WHERE tipo_doc='nfs'").fetchone()[0] == 0
+
+
+def test_uma_medicao_nota_da_consorciada_fica_com_o_motivo_da_frc(conn, integra, _texto, sim):
+    _, mid, _ = integra
+    _envio_do_espelho(conn, mid)
+    _texto(_nota_beta(_saida_beta(conn, mid), 812))
+    _resposta(sim, anexos=("NFS 812 BETA.pdf",))
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    assert pdf["documento_id"] is not None and pdf["motivo"] == respostas_orgao.DA_CONSORCIADA
+
+
+def test_pdf_anexado_por_outra_leitura_no_meio_nao_vira_nao_casa(conn, integra, _texto, sim, monkeypatch):
+    """Segunda revisao de 10/12/2026: duas leituras da mesma resposta. A primeira anexa a nota da consorciada entre a
+    conferencia do conteudo e a decisao da segunda; para a segunda a nota ja' nao falta na FRC, e ela gravaria "nao
+    casa" (sem documento) por cima de um PDF que esta' na medicao."""
+    mid, _ = _duas_medicoes(conn, integra)
+    _texto(_nota_beta(_saida_beta(conn, mid), 812))
+    _resposta(sim, anexos=("NFS 812 BETA.pdf",))
+    decidir = respostas_orgao._medicao_do_pdf
+
+    def a_outra_leitura_chega_antes(c, ids, lida, total):
+        notas.anexar_pdf(c, respostas_orgao._SISTEMA, mid, PDF + b"%resposta", "NFS 812 BETA.pdf", lida=lida)
+        return decidir(c, ids, lida, total)
+    monkeypatch.setattr(respostas_orgao, "_medicao_do_pdf", a_outra_leitura_chega_antes)
+    respostas_orgao.ler(conn, U)
+    (pdf,) = respostas_orgao.da_medicao(conn, mid)[0]["notas"]
+    (doc,) = conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE tipo_doc='nfs'").fetchall()
+    assert (pdf["medicao_id"], pdf["documento_id"], pdf["motivo"]) == (mid, doc["id"], respostas_orgao.JA_ANEXADA)

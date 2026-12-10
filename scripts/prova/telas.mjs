@@ -36,6 +36,7 @@ import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
          medicaoComNotaDaResposta, notasDaResposta, respostaDoFaturamento,
+         FRC_ESPERANDO_A_CONSORCIADA, NOTAS_COMPLETAS, respostaDaConsorciada,
          PDF_ILEGIVEL,
          prazosEmEncerramento, prazosParalisada, PREVIA_DO_ESPELHO, PROTOCOLO_ID, RESPOSTA_QUE_QUEBRA, resumoEmQuadro,
          SIGA_COM_NAO_LIDOS, SIGA_COM_PROCESSOS, SIGA_SO_MEDICOES } from "./simulados.mjs";
@@ -134,6 +135,13 @@ const comNotaDaResposta = grupo => [
   { caminho: /^\/api\/medicoes\/\d+\/respostas-orgao$/, corpo: respostaDoFaturamento },
 ];
 const VALIDAR = [...passo("Notas"), { clicar: '#passo-4 button:has-text("Validar")' }];
+// 10/12/2026: o passo Notas feito em obra de consorcio, com a FRC a' espera da nota da consorciada (ver simulados.mjs)
+const comFrcEsperandoConsorciada = [
+  { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaEmitida },
+  { caminho: /^\/api\/medicoes\/\d+\/notas$/, corpo: NOTAS_COMPLETAS },
+  { caminho: /^\/api\/medicoes\/\d+\/frc$/, corpo: FRC_ESPERANDO_A_CONSORCIADA },
+  { caminho: /^\/api\/medicoes\/\d+\/respostas-orgao$/, corpo: respostaDaConsorciada },
+];
 // issue #925: o passo abre o e-mail ja' montado (sem carta); "Enviar sem ela, com justificativa" abre a justificativa
 const abrirEnvio = passo("Envio da nota");
 // issue #997: os anexos de nome longo dentro do e-mail, com o que falta ao lado (`completo` falso) e sem (ver simulados.mjs)
@@ -508,6 +516,9 @@ export const TELAS = [
   // grupo 2 (confirmacao), grupo 3 (nao segue) e a nota a mais (sem nota esperada no espelho)
   { rota: "medicao", id: "medicao-notas-resposta", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED,
     espera: '#passo-4 [aria-label="Resposta do faturamento"]', simular: comNotaDaResposta(1), passos: passo("Notas") },
+  // 10/12/2026: passo Notas feito em consorcio e a FRC esperando a nota da consorciada: a area de soltar continua
+  { rota: "medicao", id: "medicao-notas-frc-consorciada", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
+    espera: "#passo-4 .k-soltar", simular: comFrcEsperandoConsorciada, passos: passo("Notas") },
   { rota: "medicao", id: "medicao-validar-grupo-2", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comNotaDaResposta(2), passos: VALIDAR },
   { rota: "medicao", id: "medicao-validar-grupo-3", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
