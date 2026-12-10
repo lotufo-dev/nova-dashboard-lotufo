@@ -29,7 +29,7 @@ import threading
 import time
 
 from app import nome_obra
-from app import (arquivos, auditoria, correio, db, falhas_envio, graph, leitor_planilha, leitura_nfse, leitura_pdf,
+from app import (arquivos, auditoria, correio, db, falhas_envio, frc, graph, leitor_planilha, leitura_nfse, leitura_pdf,
                  medicao_planilhas, notas, siga, tempo)
 
 log = logging.getLogger("app.respostas_orgao")
@@ -63,6 +63,8 @@ _SISTEMA = {"id": None, "perfil": ""}
 NAO_CASA = "a nota não casa com nenhuma medição deste e-mail: anexe na medição certa"
 NAO_LIDA_VARIAS = "a nota não foi lida e o e-mail levou mais de uma medição: anexe na medição certa"
 JA_ANEXADA = "o PDF já estava anexado à medição"
+# a nota de consorciada nao vira linha de `notas_fiscais` (so' a Lotufo tem coligada no RM): fica o PDF, que a FRC soma
+DA_CONSORCIADA = "nota de consorciada: anexada para a FRC"
 TENTATIVAS_PDF = 3      # o download que o Graph recusa tenta de novo nas leituras seguintes, ate' este numero
 TENTATIVA = "medicao.resposta_nota_tentativa"
 _MOTIVO_DA_LEITURA = {"sem-texto": "o PDF não tem texto", "leiaute-desconhecido": "o leiaute da nota ainda não é reconhecido",
@@ -423,7 +425,8 @@ def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int |
     aceitam nota). Com uma medicao so' no e-mail (`total`, todas as que ele levou), ela. Com mais de uma (projeto e
     execucao), so' com prova, mesmo que so' uma ainda aceite nota: a que ja' tem a nota de mesmo numero e da coligada
     do emissor lido, ou a UNICA que espera uma nota desse valor exato. Fora disso, nenhuma: (None, motivo), e o PDF
-    fica na resposta."""
+    fica na resposta. A nota de consorciada (emissor do cadastro que nao e' a Lotufo) nao esta' em `notas.esperadas`:
+    a prova dela e' a FRC, a UNICA medicao em que ainda falta a nota dessa consorciada com esse valor exato."""
     if total <= 1 and len(ids) == 1:
         return ids[0], None
     if not lida.get("ok"):
@@ -436,9 +439,20 @@ def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int |
                         "AND a.desfeita_em IS NULL AND n.coligada=? AND n.numero_int=?",
                         (mid, coligada, lida["numero"])).fetchone():
             return mid, None
-    candidatas = [mid for mid in ids if any(e["nota_id"] is None and e["valor"] == lida["valor_centavos"]
-                                            for e in notas.esperadas(conn, mid))]
+    if ent and ent["chave"] and ent["chave"] != notas.EMISSOR_LOTUFO:
+        candidatas = [mid for mid in ids if frc.falta_da_consorciada(conn, mid, ent["chave"], lida["valor_centavos"])]
+    else:
+        candidatas = [mid for mid in ids if any(e["nota_id"] is None and e["valor"] == lida["valor_centavos"]
+                                                for e in notas.esperadas(conn, mid))]
     return (candidatas[0], None) if len(candidatas) == 1 else (None, NAO_CASA)
+
+
+def _ja_anexado(conn, sha: str, ids: list[int]):
+    """O documento de mesmo conteudo ja' anexado a uma das medicoes `ids`, ou None."""
+    if not ids:
+        return None
+    return conn.execute("SELECT id, medicao_id FROM medicao_documentos WHERE item_id=? AND medicao_id IN "
+                        f"({','.join('?' * len(ids))}) ORDER BY id LIMIT 1", (sha, *ids)).fetchone()
 
 
 def _tentativas(conn, resposta_id: int, nome: str) -> int:
@@ -475,9 +489,7 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
             motivo = "o anexo não é um PDF"
         elif dados is not None:
             sha = arquivos.sha_de(dados)
-            marcas = ",".join("?" * len(ids))
-            antes = conn.execute(f"SELECT id, medicao_id FROM medicao_documentos WHERE item_id=? AND medicao_id IN ({marcas}) "
-                                 "ORDER BY id LIMIT 1", (sha, *ids)).fetchone() if ids else None
+            antes = _ja_anexado(conn, sha, ids)
             if antes is not None:
                 medicao_id, documento_id, motivo = antes["medicao_id"], antes["id"], JA_ANEXADA
             else:
@@ -487,13 +499,21 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
                     lida = {"ok": False, "motivo": "sem-texto", "leiaute": None}
                 try:
                     escolhida, motivo = _medicao_do_pdf(conn, ids, lida, total)
-                    if escolhida is not None:
+                    # segunda revisao de 10/12/2026: outra leitura pode ter anexado este PDF depois da conferencia
+                    # acima. A nota de consorciada deixa de estar em falta na FRC com o proprio anexo, e esta leitura
+                    # gravaria "nao casa" por cima de um PDF que esta' na medicao
+                    antes = _ja_anexado(conn, sha, ids) if escolhida is None else None
+                    if antes is not None:
+                        medicao_id, documento_id, motivo = antes["medicao_id"], antes["id"], JA_ANEXADA
+                    elif escolhida is not None:
                         medicao_id = escolhida
                         r = notas.anexar_pdf(conn, _SISTEMA, medicao_id, dados, nome, "nfs", lida=lida,
                                              resposta_id=resposta_id)
                         documento_id, nota_id = r["documento_id"], r["nota_id"]
                         motivo = (None if nota_id else _MOTIVO_DA_LEITURA.get(lida.get("motivo") or "", "a nota não foi lida")
-                                  if not lida.get("ok") else "o emissor da nota não é a Lotufo")
+                                  if not lida.get("ok") else DA_CONSORCIADA
+                                  if frc.atendida_por(conn, medicao_id, documento_id)
+                                  else "o emissor da nota não é a Lotufo")
                 except ValueError as e:
                     motivo = str(e)[:500]
                 except Exception as e:  # a leitura das respostas nunca cai por causa de um anexo

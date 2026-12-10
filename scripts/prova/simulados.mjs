@@ -364,6 +364,35 @@ export const respostaDoFaturamento = reg => [{
   ],
 }];
 
+// 10/12/2026: obra de consorcio com o passo Notas feito (a nota da empresa propria chegou e foi validada) e a FRC ainda
+// a' espera da nota da consorciada: a area de soltar continua no passo, e a resposta traz o PDF que nao achou a medicao
+export const NOTAS_COMPLETAS = {
+  esperadas: [{ ...NOTAS_COM_DIVERGENCIA.esperadas[0], nota_id: 9022 }],
+  notas: [notaDaResposta(2322, [], { pela_resposta: false })],
+  faltam: 0, documentos_sem_nota: [], pode_declarar: false, a_validar: [],
+};
+export const FRC_ESPERANDO_A_CONSORCIADA = {
+  disponivel: true, consorcio: "Consórcio Exemplo", motivo: null,
+  itens: [
+    { chave: "alfa-cidade", empresa: "Alfa", emissor: "lotufo", municipio: "Cidade de Exemplo", esperado_centavos: 41234567,
+      situacao: "anexada", documento_id: 9311, nome: "NFS-e 2322 - Construtora Alfa.pdf", numero: "2322", problema: null,
+      valores: { bruto: 41234567, inss: 1814321, irrf: 494815, iss: 824691, retencoes: 3133827, liquido: 38100740 } },
+    { chave: "beta-cidade", empresa: "Beta", emissor: "beta", municipio: "Cidade de Exemplo", esperado_centavos: 41234566,
+      situacao: "falta", documento_id: null, nome: null, numero: null, problema: null, valores: null },
+  ],
+  nao_lidas: [], sobras: [], completa: false, bloqueio: "Falta 1 nota: Beta · Cidade de Exemplo", ultima: 40, sugerido: 41,
+  frc: null, assinada: false, assinada_documento: null, assinada_recusa: null, assinada_controla: true,
+};
+export const respostaDaConsorciada = reg => [{
+  id: 9602, medicao_id: reg.medicao, remetente: "administracao@exemplo.com.br", remetente_nome: "Administração Beta",
+  recebida_em: "2025-05-22T19:20:00Z", assunto: "RES: Espelho para emissão de nota fiscal: 1ª medição da Obra Própria",
+  trecho: "Boa noite, segue a nota da Beta.", envio_tipo: "espelho",
+  anexos: ["NFS-e 812 - Engenharia Beta.pdf"], planilhas: [],
+  notas: [{ id: 9613, medicao_id: reg.medicao, nome: "NFS-e 812 - Engenharia Beta.pdf", documento_id: null, nota_id: null,
+    motivo: "a nota não casa com nenhuma medição deste e-mail: anexe na medição certa", numero: null, emissao: null,
+    valor_centavos: null }],
+}];
+
 // A obra com cadastro de custo: a aba Medicoes ganha a coluna do custo lancado no RM por competencia.
 export const CUSTO_DA_OBRA = {
   linhas: [{ competencia: "2025-04", custo_centavos: 35000000 }, { competencia: "2025-05", custo_centavos: 40000000 },

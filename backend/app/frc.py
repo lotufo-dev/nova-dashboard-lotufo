@@ -169,6 +169,23 @@ def checklist(conn, m: dict) -> dict:
     return {"itens": itens, "nao_lidas": nao_lidas, "sobras": sobras, "tem_espelho": esp is not None}
 
 
+def falta_da_consorciada(conn, medicao_id: int, emissor: str, valor_centavos: int | None) -> bool:
+    """A medicao ainda espera, na FRC, uma nota desta consorciada com este valor exato? E' a prova que a resposta ao
+    e-mail do espelho usa para ligar a nota de consorciada a' medicao certa quando o e-mail levou mais de uma
+    (`respostas_orgao._medicao_do_pdf`): a saida dela nao esta' em `notas.esperadas`, que so' traz as da Lotufo."""
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    if m is None or valor_centavos is None:
+        return False
+    return any(i["situacao"] == "falta" and i["emissor"] == emissor and i["esperado_centavos"] == valor_centavos
+               for i in checklist(conn, dict(m))["itens"])
+
+
+def atendida_por(conn, medicao_id: int, documento_id: int) -> bool:
+    """O PDF (id de `medicao_documentos`) e' o que atende uma das notas esperadas pela FRC desta medicao?"""
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    return m is not None and any(i["documento_id"] == documento_id for i in checklist(conn, dict(m))["itens"])
+
+
 def de_consorcio(conn, medicao_id: int) -> bool:
     """A medicao e' de obra de consorcio (o contrato e' de uma entidade de papel consorcio)?"""
     return _contexto(conn, medicao_id)[1] is not None
@@ -461,6 +478,13 @@ def gerar(conn, usuario: dict, medicao_id: int, numero: int) -> dict:
     rel_pdf, sha_pdf = arquivos.gravar_bytes("frc", pdf, "pdf")          # disco ANTES do banco
     rel_xlsx, sha_xlsx = arquivos.gravar_bytes("frc", xlsx, "xlsx")
     with db.mutacao(conn):
+        # segunda revisao de 10/12/2026: de novo sob o lock de escrita. A geracao sozinha (duas leituras de resposta ao
+        # mesmo tempo, uma medicao cada) leria a mesma "ultima" e gravaria duas FRCs vigentes com o mesmo numero
+        usada = conn.execute("SELECT medicao_id FROM frcs WHERE consorcio=? AND numero=? AND substituida_em IS NULL "
+                             "AND medicao_id<>?", (cad["consorcio"], numero, medicao_id)).fetchone()
+        if usada:
+            outra = conn.execute("SELECT * FROM medicoes WHERE id=?", (usada[0],)).fetchone()
+            raise ValueError(f"FRC nº {numero} já é a da {medicoes.titulo(outra)}")
         anterior = _vigente(conn, medicao_id)
         if anterior:
             conn.execute("UPDATE frcs SET substituida_em=datetime('now') WHERE id=?", (anterior["id"],))

@@ -93,13 +93,14 @@ type Manual = { documento_id: number; nome: string; numero: string; emissao: str
 type Acao = "manual" | "validar" | "declarar" | "desfazer";
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
-  feito = false, aoContar }: {
+  feito = false, faltaNaFrc = false, aoContar }: {
   medicao: Medicao; podeEditar: boolean; aoMudar: () => void; aoFechar?: () => void;
   podeDesfazer?: boolean;   // issue #71: so' o admin desfaz o vinculo de uma nota com a medicao
   rotulo?: string;          // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
   comFrc?: boolean;         // obra de consorcio: a marca "é a fatura do consórcio (FRC)" ao lado da area de soltar
   forte?: boolean;          // espelho sem nota ha' 7 dias uteis ou mais: a area de soltar chama a atencao
   feito?: boolean;          // passo feito: a area de soltar so' volta quando ainda falta nota
+  faltaNaFrc?: boolean;     // obra de consorcio: a FRC ainda espera nota de consorciada (o passo fecha so' com as da Lotufo)
   aoContar?: (c: ContagemNotas) => void;
 }) {
   const mensagem = useMensagem();
@@ -476,7 +477,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   );
 
   const semLeitura = podeEditar && !manual ? (dados?.documentos_sem_nota ?? []) : [];
-  const mostraSoltar = podeEditar && (!feito || (dados?.faltam ?? 0) > 0);
+  const mostraSoltar = podeEditar && (!feito || (dados?.faltam ?? 0) > 0 || faltaNaFrc);
   const podeDeclarar = podeEditar && !!dados && dados.pode_declarar && dados.faltam > 0 && dados.notas.length > 0;
 
   return (
@@ -504,7 +505,10 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
 
       {mostraSoltar && (
         <Bloco>
-          <p className="k-texto k-texto-fraco">O RM importa a nota automaticamente. Em caso de demora, solte o PDF aqui.</p>
+          {/* so' falta a nota da consorciada: o RM nao a importa, e a frase nao vale */}
+          {(!feito || (dados?.faltam ?? 0) > 0) && (
+            <p className="k-texto k-texto-fraco">O RM importa a nota automaticamente. Em caso de demora, solte o PDF aqui.</p>
+          )}
           {lendo.length > 0 ? (
             <div className="k-pilha k-pilha--2">
               {lendo.map((nome, i) => <Arquivo key={`${nome}-${i}`} nome={nome} detalhe={i === 0 ? "Lendo…" : "Na fila"} estado="enviando" />)}

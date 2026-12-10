@@ -788,3 +788,26 @@ def test_frc_usa_a_fonte_da_lista_e_cai_na_helvetica_sem_candidata(monkeypatch, 
     pdf = frc._Pdf()
     assert (pdf.fonte, pdf.unicode) == ("Helvetica", False)
     assert pdf.t("Obra – Medição") == "Obra - Medição"
+
+
+def test_numero_tomado_durante_o_desenho_e_recusado_na_gravacao(conn, usuario, consorcio14, _texto, monkeypatch):  # noqa: F811
+    """Segunda revisao de 10/12/2026: o numero e' conferido de novo sob o lock de escrita. Duas geracoes ao mesmo tempo
+    (a FRC gerada sozinha por duas leituras de resposta, uma medicao cada) nao deixam duas FRCs vigentes com o mesmo
+    numero: a que grava depois e' recusada e a FRC vigente da medicao fica como estava."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    n = frc.situacao(conn, mid)["frc"]["numero"]
+    outra = medicoes.criar(conn, 1, {"contrato_id": cid, "numero": 15, "tipo": "execucao", "competencia": "2026-09"})
+    desenhar = frc.desenhar_pdf
+
+    def outra_gera_no_meio(doc):
+        conn.execute("INSERT INTO frcs (medicao_id, consorcio, numero, data_geracao, bruto_centavos, inss_centavos, "
+                     "irrf_centavos, iss_centavos, liquido_centavos, notas, pdf, pdf_sha256, xlsx, xlsx_sha256) "
+                     "VALUES (?, ?, ?, '2026-10-09', 0, 0, 0, 0, 0, '[]', 'x', 'x', 'x', 'x')", (outra, CONSORCIO, n + 1))
+        conn.commit()
+        return desenhar(doc)
+    monkeypatch.setattr(frc, "desenhar_pdf", outra_gera_no_meio)
+    with pytest.raises(ValueError, match=f"FRC nº {n + 1} já é a da 15ª Medição"):
+        frc.gerar(conn, usuario, mid, n + 1)
+    assert frc.situacao(conn, mid)["frc"]["numero"] == n
+    assert conn.execute("SELECT COUNT(*) FROM frcs WHERE numero=? AND substituida_em IS NULL", (n + 1,)).fetchone()[0] == 1

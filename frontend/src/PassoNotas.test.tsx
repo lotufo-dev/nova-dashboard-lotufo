@@ -98,6 +98,28 @@ describe("PassoNotas", () => {
     expect(document.querySelectorAll(".k-soltar")).toHaveLength(1);
   });
 
+  // 10/12/2026: o passo fecha com as notas da Lotufo; a da consorciada, que a FRC espera, precisa de onde entrar
+  it("passo feito em consórcio: a área de soltar continua enquanto a FRC espera nota de consorciada, e sai quando chega", async () => {
+    const item = (situacao: "falta" | "anexada") => ({ chave: "beta-cuiaba", empresa: "Beta", municipio: "Cuiabá",
+      esperado_centavos: 100000, situacao, documento_id: situacao === "falta" ? null : 7, nome: null,
+      numero: situacao === "falta" ? null : "812", problema: null, valores: null });
+    const frc = (situacao: "falta" | "anexada") => ({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null,
+      itens: [item(situacao)], nao_lidas: [], sobras: [], completa: situacao === "anexada", bloqueio: null, sugerido: 1,
+      assinada: false, frc: null });
+    const completas = { esperadas: [esperada("a", 5)], notas: [nota(5)], faltam: 0, pode_declarar: false };
+    const emitida = { ...execucao, estado: "nota_emitida" };
+    api.mockImplementation(async (url: string) => (url.endsWith("/frc") ? frc("falta") : completas));
+    const { unmount } = passo({ feito: true, feitoEm: "09/12/2026", metades: [metade(emitida, "Execução · 27ª Medição")] });
+    await screen.findByText("1 de 1");
+    await waitFor(() => expect(document.querySelectorAll(".k-soltar")).toHaveLength(1));
+    unmount();
+    api.mockImplementation(async (url: string) => (url.endsWith("/frc") ? frc("anexada") : completas));
+    passo({ feito: true, feitoEm: "09/12/2026", metades: [metade(emitida, "Execução · 27ª Medição")] });
+    await screen.findByText("1 de 1");
+    await screen.findByText("Nota 812");
+    expect(document.querySelector(".k-soltar")).toBeNull();
+  });
+
   it("a nota anexada avisa a página pelas notas; a FRC gerada, pela FRC", async () => {
     servidor({ disponivel: true, consorcio: "Consórcio Alfa-Beta", motivo: null, itens: [], nao_lidas: [], sobras: [],
       bloqueio: null, sugerido: 1, assinada: false, frc: null });
