@@ -4,10 +4,11 @@ import { IconeKit } from "./iconesKit";
 import type { DaPagina } from "./Licitacoes";
 import {
   FILTROS_DE_TODAS, nomeDaLicitacao, pedidoDeTodas, SEPARADOR, temFiltro, useDecisoes, useLicitacoes,
-  type LinhaDeTodas, type RespostaTodas,
+  type LinhaDeTodas, type OrdemDeTodas, type RespostaTodas,
 } from "./licitacoesDados";
 import { BotaoDecisao, CelulaDaLicitacao, desfazerPor, Estrela, Forte, JanelaDaAnalise, Local, Recado, Sessao, Traco, Valor } from "./LicitacoesPecas";
 import { Carregando, Chip, Chips, Falha, Ficha, Fichas, Filtros, MaisAcoes, Procura, Selo, Seletor, Vazio } from "./pecasKit";
+import { CabecaOrdenavel, useDeslize, type OrdemColuna, type Sentido } from "./ordenacao";
 import { trocarBusca, type Busca, type VistaTodas } from "./rota";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 
@@ -17,6 +18,7 @@ import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 // servidor filtra, conta e ordena (GET /api/licitacoes/todas). 50 linhas por pagina.
 
 const POR_PAGINA = 50;
+const SENTIDO: Record<OrdemDeTodas, Sentido> = { padrao: "descending", prazo: "ascending", publicacao: "descending", valor: "descending" };
 const BUSCA_ESPERA = 300;
 
 /** O campo de busca: o texto vai para o endereco quando a pessoa para de digitar; o endereco que muda por fora (Limpar,
@@ -45,6 +47,7 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
   useEffect(() => { if (dados) aoLer(dados.leitura, dados.decisoes); }, [dados, aoLer]);
   const chaveDaBusca = JSON.stringify([vista, ...FILTROS_DE_TODAS.map(f => busca[f] ?? ""), busca.ordem ?? ""]);
   useEffect(() => { setPag(1); }, [chaveDaBusca]);
+  const deslize = useDeslize(dados?.ordem ?? null);
 
   const recorte = (v: VistaTodas) => pagina.ir(v === "novas" ? { tela: "licitacoes-todas" } : { tela: "licitacoes-todas", vista: v },
     { busca: busca.q ? { q: busca.q } : {} });
@@ -142,6 +145,13 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
     return r;
   })();
 
+  // #1010: o cabecalho pede as ordens do servidor (as mesmas do Ordenar), cada uma no sentido dela; de novo, a padrao
+  const ordemAtual: OrdemColuna = { coluna: dados.ordem, sentido: SENTIDO[dados.ordem] };
+  const cabeca = (o: OrdemDeTodas, rotulo: string, numero: boolean) => (
+    <CabecaOrdenavel coluna={o} rotulo={rotulo} numero={numero} inicial={SENTIDO[o]} ordem={ordemAtual}
+      aoOrdenar={x => trocarBusca({ ordem: x && x.coluna !== dados.ordem && x.coluna !== "padrao" ? x.coluna : null })} />
+  );
+
   let corpo;
   if (n === 0) {
     corpo = dados.total === 0
@@ -151,14 +161,14 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
     corpo = (
       <>
         <div className="k-cartao__rolagem">
-          <table className="k-tabela k-tabela--blocos">
+          <table ref={deslize} className="k-tabela k-tabela--blocos">
             <thead className="k-tabela__cabeca"><tr>
-              <th scope="col" className="k-tabela__num">Nota</th><th scope="col">Licitação</th><th scope="col">Tipo de obra</th><th scope="col">Local</th>
-              <th scope="col" className="k-tabela__num">Valor</th><th scope="col">Sessão</th><th scope="col" className="k-tabela__acao">Decisão</th>
+              {cabeca("padrao", "Nota", true)}<th scope="col">Licitação</th><th scope="col">Tipo de obra</th><th scope="col">Local</th>
+              {cabeca("valor", "Valor", true)}{cabeca("prazo", "Sessão", false)}<th scope="col" className="k-tabela__acao">Decisão</th>
             </tr></thead>
             <tbody>
               {fatia.map(l => (
-                <tr key={l.chave} className="k-tabela__linha">
+                <tr key={l.chave} className="k-tabela__linha" data-deslize={l.chave}>
                   <td className="k-tabela__num k-tabela__forte" data-rotulo="Nota">{l.recomendada ? l.recomendada.nota.toLocaleString("pt-BR") : <Traco />}</td>
                   <th scope="row" className="k-tabela__principal">
                     <CelulaDaLicitacao l={l} selos={[

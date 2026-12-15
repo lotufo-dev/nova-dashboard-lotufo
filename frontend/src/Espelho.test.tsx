@@ -344,9 +344,11 @@ describe("Espelho", () => {
     fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].reenviar).toBe(true);
-    // enviado: a janela sai e a mensagem flutuante confirma
+    // enviado: a janela sai e a mensagem flutuante fecha a tarefa com o marco (#1006): o que saiu e para quem
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect((await screen.findByText("E-mail enviado ao faturamento.")).closest(".k-toast")!.textContent).toContain("Com 1 arquivo .docx.");
+    const toast = (await screen.findByText("E-mail enviado ao faturamento.")).closest(".k-toast")!;
+    expect(toast.textContent).toContain("Para fat@exemplo.com.br, com 1 arquivo .docx.");
+    expect(toast.querySelector(".k-marco")).not.toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
@@ -680,5 +682,86 @@ describe("Espelho: o envio externo", () => {
     expect((await screen.findByText("Feito em 20/10/2026")).tagName).toBe("STRONG");
     fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Notas)" }));
     expect(aoIrAtual).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+  const COM_BOLETIM = { id: 1, tipo: "execucao", estado: "boletim_recebido", espelhoFora: null };
+  const FEITO = { feito_em: "2026-08-12", justificativa: "espelho e notas emitidos por fora", nome: "espelho.pdf",
+    tamanho: 2048, criado_em: "2026-12-15 12:00:00", usuario: "Engenharia" };
+
+  it("registra a data, a justificativa e o PDF pelo vazio do passo e diz quem passa a Notas", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    apiForm.mockResolvedValue({ medicoes: [{ id: 1, tipo: "execucao", numero: 10 }, { id: 2, tipo: "reajuste", numero: 10 }] });
+    const aoMudar = vi.fn();
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={aoMudar} medicao={COM_BOLETIM}
+      alcanceFora={["10ª Medição", "Reajuste da 10ª Medição"]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Espelho feito fora do sistema" }));
+    const janela = within(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" }));
+    expect(janela.getByText("Passa a Notas: 10ª Medição e Reajuste da 10ª Medição")).toBeTruthy();
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    expect(janela.getByText("Informe a data do espelho.")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+    fireEvent.change(janela.getByLabelText(/Data do espelho/), { target: { value: "2026-08-12" } });
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "curta" } });
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    expect(janela.getByText("Informe a justificativa (ao menos 10 caracteres).")).toBeTruthy();
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "  espelho e notas emitidos por fora " } });
+    const pdf = new File(["%PDF-1.4"], "espelho.pdf", { type: "application/pdf" });
+    fireEvent.change(janela.getByLabelText(/Arquivo do espelho/), { target: { files: [pdf] } });
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
+    const [caminho, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(caminho).toBe("/api/medicoes/1/espelho-fora");
+    expect([fd.get("feito_em"), fd.get("justificativa"), (fd.get("arquivo") as File).name]).toEqual(
+      ["2026-08-12", "espelho e notas emitidos por fora", "espelho.pdf"]);
+    expect(await screen.findByText("Espelho feito fora do sistema registrado.")).toBeTruthy();
+    expect(screen.getByText("Em Notas: 10ª Medição e Reajuste da 10ª Medição.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it("com o formulário aberto logo, a saída fica no pé dele; a recusa do servidor aparece na janela", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    apiForm.mockRejectedValue(new ApiErro(422, "A data do espelho não pode ser futura"));
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={COM_BOLETIM} abrirForm />);
+    await screen.findByLabelText(/Nº da medição/);
+    fireEvent.click(screen.getByRole("button", { name: "Espelho feito fora do sistema" }));
+    const janela = within(screen.getByRole("dialog", { name: "Espelho feito fora do sistema" }));
+    fireEvent.change(janela.getByLabelText(/Data do espelho/), { target: { value: "2026-08-12" } });
+    fireEvent.change(janela.getByLabelText(/Justificativa/), { target: { value: "espelho emitido por fora" } });
+    fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
+    expect(await janela.findByText("A data do espelho não pode ser futura")).toBeTruthy();
+  });
+
+  it("na obra sem regra de espelho ativa, o espelho feito fora é a saída do passo", async () => {
+    api.mockResolvedValue({ regra: null, espelhos: [] });
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={COM_BOLETIM} />);
+    expect(await screen.findByText("Nenhum espelho.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Espelho feito fora do sistema" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Gerar espelho" })).toBeNull();
+  });
+
+  it("fora do boletim recebido, ou para quem só consulta, não aparece", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} medicao={{ ...COM_BOLETIM, estado: "planilha_enviada" }} />);
+    await screen.findByRole("button", { name: "Gerar espelho" });
+    expect(screen.queryByRole("button", { name: "Espelho feito fora do sistema" })).toBeNull();
+    cleanup();
+    montar(<PassoEspelhos contratoId={1} podeEditar={false} aoMudar={() => {}} medicao={COM_BOLETIM} />);
+    await screen.findByText("Aguardando o espelho da engenharia");
+    expect(screen.queryByRole("button", { name: "Espelho feito fora do sistema" })).toBeNull();
+  });
+
+  it("registrado, o passo mostra o feito em, a justificativa e o PDF para baixar", async () => {
+    api.mockResolvedValue({ regra: REGRA, espelhos: [] });
+    montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} feito
+      medicao={{ id: 1, tipo: "execucao", estado: "espelho_enviado", espelhoFora: FEITO }} />);
+    expect(await screen.findByText("Feito em 12/08/2026")).toBeTruthy();
+    expect(screen.getByText(/registrado por Engenharia: “espelho e notas emitidos por fora”/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar espelho.pdf" }).getAttribute("href")).toBe("/api/medicoes/1/espelho-fora/arquivo");
+    expect(screen.queryByText("Nenhum espelho.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Espelho feito fora do sistema" })).toBeNull();
   });
 });

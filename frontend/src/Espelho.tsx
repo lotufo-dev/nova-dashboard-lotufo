@@ -6,6 +6,7 @@ import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
 import { Link } from "./Link";
+import type { EspelhoFora } from "./Medicoes";
 // data-hora no fuso de Cuiaba (tempo.ts), e nao no do navegador; competencia em MM/AAAA
 import { fmtCompetencia as competenciaBR, fmtData, fmtDataHora as dataHoraBR, fmtDataPura as dataBR, hojeLocal } from "./tempo";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
@@ -38,6 +39,8 @@ export type Previa = { saidas: Saida[]; medicoes: { tipo: string; valor_centavos
 const ORIGEM_TRAVADO: Record<string, string> = { boletim: "aprovado do boletim", atestado: "aprovado", pedido: "solicitado" };
 export const MIN_JUSTIFICATIVA_SEM_BOLETIM = 10;    // espelhos.MIN_JUSTIFICATIVA_SEM_BOLETIM
 const TETO_OBSERVACAO_EXTERNO = 500;         // espelhos.TETO_OBSERVACAO_EXTERNO
+export const MIN_JUSTIFICATIVA_FORA = 10;    // espelho_fora.MIN_JUSTIFICATIVA
+const TETO_JUSTIFICATIVA_FORA = 500;         // espelho_fora.TETO_JUSTIFICATIVA
 const ESTADOS_ESPELHO = ["espelho_gerado", "espelho_enviado"];
 // "Gerar novamente" so' ate' a emissao da nota (prototipo: "disponível até a emissão da nota")
 const ANTES_DA_NOTA = ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido", ...ESTADOS_ESPELHO];
@@ -80,7 +83,11 @@ export type Referencia = { valor: number; fonte: "aprovado" | "pedido" };
 
 export type PropsEspelho = {
   contratoId: number; podeEditar: boolean; aoMudar: () => void;
-  medicao: { id: number; tipo: string };
+  /** `estado` e `espelhoFora` (#1029): a medicao com o boletim recebido, ainda sem espelho, pode registrar o espelho
+   *  feito fora do sistema; o registro feito aparece no passo. */
+  medicao: { id: number; tipo: string; estado?: string; espelhoFora?: EspelhoFora | null };
+  /** #1029: as medicoes da pagina que o espelho feito fora leva a Notas (a medicao e o par com o boletim recebido) */
+  alcanceFora?: string[];
   /** Abre ja' no formulario (medicao prevista ou com boletim, sem espelho vigente). */
   abrirForm?: boolean;
   /** Numero e competencia da medicao prevista, para o formulario abrir preenchido. */
@@ -99,10 +106,11 @@ export type PropsEspelho = {
 };
 
 type Passo = { tipo: "lista" } | { tipo: "form" } | { tipo: "previa"; previa: Previa };
-type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: PreviaEnvio } | { tipo: "fora"; espelho: EspelhoDetalhe } | null;
+type JanelaAberta = { tipo: "faturamento"; espelho: EspelhoDetalhe; previa: PreviaEnvio } | { tipo: "fora"; espelho: EspelhoDetalhe }
+  | { tipo: "espelho-fora" } | null;
 
 export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abrirForm: abrirLogo, inicial, referencias,
-  feito, atual, aoIrAtual, tomador, aoFalharDesfazer }: PropsEspelho) {
+  feito, atual, aoIrAtual, tomador, aoFalharDesfazer, alcanceFora }: PropsEspelho) {
   const mensagem = useMensagem();
   const [regra, setRegra] = useState<Regra | null | undefined>(undefined);
   const [espelhos, setEspelhos] = useState<EspelhoDetalhe[]>([]);
@@ -168,7 +176,48 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       </Falha>
     );
   }
-  if (!regra || regra.situacao !== "ativa") return <Vazio>Nenhum espelho.</Vazio>;
+  // #1029: o espelho feito fora do sistema (a medicao com o boletim recebido, sem espelho do sistema)
+  const podeFora = podeEditar && medicao.estado === "boletim_recebido" && !medicao.espelhoFora;
+  const abrirFora = () => { setRecusa(""); setJanela({ tipo: "espelho-fora" }); };
+  const registrarEspelhoFora = async (feitoEm: string, justificativaFora: string, arquivo: File | null): Promise<string | null> => {
+    const fd = new FormData();
+    fd.append("feito_em", feitoEm);
+    fd.append("justificativa", justificativaFora);
+    if (arquivo) fd.append("arquivo", arquivo);
+    let seguiram: { id: number; tipo: string; numero: number }[] = [];
+    try {
+      seguiram = (await apiForm<{ medicoes: { id: number; tipo: string; numero: number }[] }>(
+        `/api/medicoes/${medicao.id}/espelho-fora`, fd)).medicoes ?? [];
+    } catch (e) { return mensagemDeErro(e); }
+    setJanela(null);
+    baseForm.current = JSON.stringify(form);    // o formulario do espelho deixa de ser rascunho: o passo esta' feito
+    setPasso({ tipo: "lista" });
+    mensagem({ titulo: "Espelho feito fora do sistema registrado.",
+      texto: seguiram.length > 0 ? `Em Notas: ${seguiram.map(x => tituloMedicao(x)).join(" e ")}.` : undefined });
+    aoMudar();
+    return null;
+  };
+  const registroFora = medicao.espelhoFora && (
+    <>
+      {feito && <FeitoEm data={dataBR(medicao.espelhoFora.feito_em)} extra=" · espelho feito fora do sistema" atual={atual} aoIrAtual={aoIrAtual} />}
+      <Nota>Espelho feito fora do sistema em {dataBR(medicao.espelhoFora.feito_em)}
+        {medicao.espelhoFora.usuario ? `, registrado por ${medicao.espelhoFora.usuario}` : ""}: “{medicao.espelhoFora.justificativa}”.</Nota>
+      {medicao.espelhoFora.nome && (
+        <Arquivo nome={medicao.espelhoFora.nome} detalhe={medicao.espelhoFora.tamanho != null ? fmtTamanho(medicao.espelhoFora.tamanho) : undefined}
+          acoes={<a className="k-link k-link--icone" href={`/api/medicoes/${medicao.id}/espelho-fora/arquivo`}
+            aria-label={`Baixar ${medicao.espelhoFora.nome}`}><IconeKit nome="baixar" />Baixar</a>} />
+      )}
+    </>
+  );
+  const janelaFora = janela?.tipo === "espelho-fora" && (
+    <JanelaEspelhoFora alcance={alcanceFora ?? []} aoFechar={() => setJanela(null)} aoRegistrar={registrarEspelhoFora} />
+  );
+  const botaoFora = podeFora && <Botao pequeno icone="lapis" onClick={abrirFora}>Espelho feito fora do sistema</Botao>;
+  if (!regra || regra.situacao !== "ativa") {
+    // a obra sem regra de espelho ativa (fluxo antigo): o "Gerar espelho" seria recusado; o espelho feito fora destrava
+    return registroFora ? <div className="k-pilha k-pilha--3">{registroFora}</div>
+      : <>{recusa && <Recusa>{recusa}</Recusa>}<Vazio acoes={botaoFora || undefined}>Nenhum espelho.</Vazio>{janelaFora}</>;
+  }
   const entradas = regra.entradas;
 
   // "Gerar novamente" parte dos valores da versao vigente (centavos -> "1.234,56"): quem corrige um
@@ -245,10 +294,12 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   };
 
-  const enviado = (anexos: number) => {
+  // #1006: o fim da tarefa e' um marco (o visto com o anel) e diz o que saiu e para quem
+  const enviado = (anexos: number, para: string[]) => {
     setJanela(null);
     void carregar().catch(() => {});
-    mensagem({ titulo: "E-mail enviado ao faturamento.", texto: anexos > 0 ? `Com ${anexos === 1 ? "1 arquivo" : `${anexos} arquivos`} .docx.` : undefined });
+    const arquivos = anexos > 0 ? `, com ${anexos === 1 ? "1 arquivo" : `${anexos} arquivos`} .docx` : "";
+    mensagem({ titulo: "E-mail enviado ao faturamento.", texto: `Para ${para.join(", ")}${arquivos}.`, marco: true });
     aoMudar();
   };
 
@@ -325,6 +376,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         <CaixaForm titulo="Gerar espelho" aoEnviar={() => void conferir()}
           pe={<>
             {(vigentes.length > 0 || !abrirLogo) && <Botao onClick={() => { setRecusa(""); setPasso({ tipo: "lista" }); }}>Voltar para Espelhos</Botao>}
+            {podeFora && vigentes.length === 0 && <Botao icone="lapis" onClick={abrirFora}>Espelho feito fora do sistema</Botao>}
             <Botao tom="cheio" type="submit" ocupado={ocupado === "conferir"}>Conferir antes de gerar</Botao>
           </>}>
           <Grade n={4}>
@@ -440,8 +492,9 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
         ) : null;
       })}
 
-      {passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && (podeEditar
-        ? <Vazio acoes={<Botao tom="cheio" pequeno onClick={() => abrirForm()}>Gerar espelho</Botao>}>Nenhum espelho.</Vazio>
+      {passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && registroFora}
+      {passo.tipo === "lista" && vigentes.length === 0 && deOutra.length === 0 && !medicao.espelhoFora && (podeEditar
+        ? <Vazio acoes={<>{botaoFora}<Botao tom="cheio" pequeno onClick={() => abrirForm()}>Gerar espelho</Botao></>}>Nenhum espelho.</Vazio>
         : <><EsperaLeitura texto="Aguardando o espelho da engenharia" /><Traco /></>)}
 
       {passo.tipo === "lista" && vigentes.map(esp => {
@@ -521,13 +574,14 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       {podeEditar && <input ref={evidencia} type="file" name="evidencia" accept="application/pdf" hidden
         aria-label={`Anexar evidência do órgão à medição ${principal?.numero ?? ""}`.trim()} onChange={ev => void anexarEvidencia(ev.currentTarget)} />}
 
+      {janelaFora}
       {janela?.tipo === "fora" && (
         <JanelaEnvioExterno key={janela.espelho.id} espelho={janela.espelho} aoFechar={() => setJanela(null)}
           aoRegistrar={(data, obs) => registrarFora(janela.espelho, data, obs)} />
       )}
       {janela?.tipo === "faturamento" && (
         <JanelaFaturamento key={janela.espelho.id} espelho={janela.espelho} previa={janela.previa} aoFechar={() => setJanela(null)}
-          aoEnviar={() => enviado(janela.previa.anexos.length)} aoLiberar={() => void carregar().catch(() => {})} />
+          aoEnviar={para => enviado(janela.previa.anexos.length, para)} aoLiberar={() => void carregar().catch(() => {})} />
       )}
     </>
   );
@@ -706,6 +760,63 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
   );
 }
 
+/** "Espelho feito fora do sistema" (#1029): o dia, a justificativa e, se houver, o PDF. Nenhum documento e' gerado e
+ *  nada e' enviado; a medicao (e o par com o boletim recebido) passa a Notas. */
+function JanelaEspelhoFora({ alcance, aoFechar, aoRegistrar }: {
+  alcance: string[]; aoFechar: () => void;
+  /** devolve a recusa do servidor, ou null quando gravou (quem chama fecha a janela) */
+  aoRegistrar: (feitoEm: string, justificativa: string, arquivo: File | null) => Promise<string | null>;
+}) {
+  const hoje = hojeLocal();
+  const [data, setData] = useState("");
+  const [texto, setTexto] = useState("");
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  const [tentou, setTentou] = useState(false);
+  const erroData = tentou && !data ? "Informe a data do espelho." : tentou && data > hoje ? "Não aceita data futura." : undefined;
+  const erroTexto = tentou && texto.trim().length < MIN_JUSTIFICATIVA_FORA
+    ? `Informe a justificativa (ao menos ${MIN_JUSTIFICATIVA_FORA} caracteres).` : undefined;
+  async function registrar() {
+    setTentou(true);
+    if (!data || data > hoje) { document.getElementById("esp-externo-data")?.focus(); return; }
+    if (texto.trim().length < MIN_JUSTIFICATIVA_FORA) { document.getElementById("esp-externo-just")?.focus(); return; }
+    setOcupado(true); setErro("");
+    const recusa = await aoRegistrar(data, texto.trim(), arquivo);
+    if (recusa !== null) { setErro(recusa); setOcupado(false); }
+  }
+  return (
+    <Janela titulo="Espelho feito fora do sistema" largura="media" formulario aoFechar={aoFechar}
+      texto={alcance.length > 0 ? `Passa a Notas: ${alcance.join(" e ")}` : undefined}
+      pe={<>
+        <Botao onClick={aoFechar}>Cancelar</Botao>
+        <Botao tom="cheio" ocupado={ocupado} onClick={() => void registrar()}>Registrar</Botao>
+      </>}>
+      <div className="k-form k-pilha k-pilha--4">
+        <Grade n={2}>
+          <Campo rotulo="Data do espelho" id="esp-externo-data" obrigatorio erro={erroData}>
+            <input id="esp-externo-data" name="feito_em" type="date" required className="k-campo__entrada" value={data} max={hoje}
+              aria-invalid={erroData ? true : undefined} aria-describedby={erroData ? "esp-externo-data-erro" : undefined}
+              onChange={e => setData(e.target.value)} />
+          </Campo>
+          <Campo rotulo="Arquivo do espelho (PDF)" id="esp-externo-arquivo">
+            <input id="esp-externo-arquivo" name="arquivo" type="file" accept="application/pdf,.pdf" className="k-campo__entrada"
+              onChange={e => setArquivo(e.target.files?.[0] ?? null)} />
+          </Campo>
+          <Campo rotulo="Justificativa" id="esp-externo-just" obrigatorio tipo="area" largo erro={erroTexto}
+            ajuda={`${MIN_JUSTIFICATIVA_FORA} caracteres ou mais`}>
+            <textarea id="esp-externo-just" name="justificativa" className="k-campo__entrada" maxLength={TETO_JUSTIFICATIVA_FORA} value={texto}
+              placeholder="Ex.: espelho e notas emitidos antes de a medição entrar no sistema…"
+              aria-invalid={erroTexto ? true : undefined} aria-describedby={erroTexto ? "esp-externo-just-erro" : undefined}
+              onChange={e => setTexto(e.target.value)} />
+          </Campo>
+        </Grade>
+        {erro && <Recusa>{erro}</Recusa>}
+      </div>
+    </Janela>
+  );
+}
+
 const EMAIL = /^[^\s@;,]+@[^\s@;,]+\.[^\s@;,]{2,}$/;
 const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
 
@@ -714,7 +825,7 @@ const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCas
  *  de quem tinha a tela aberta quando outro acabou de enviar tambem mostra a confirmacao. O envio preso (409
  *  ENVIO_RESERVADO) mostra a liberacao. */
 function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
-  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: () => void; aoLiberar: () => void;
+  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: (para: string[]) => void; aoLiberar: () => void;
 }) {
   const base = useId();
   const inicial = { para: previa.para.join(", "), copia: previa.copia.join(", "), cco: "", assunto: previa.assunto, corpo: previa.corpo };
@@ -757,7 +868,7 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
       return;
     }
     setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair
-    aoEnviar();
+    aoEnviar(para);
   }
   const campo = (c: "para" | "copia" | "cco", rotulo: string, erroCampo?: string) => (
     <Campo rotulo={rotulo} id={`${base}-${c}`} obrigatorio={c === "para"} erro={erroCampo}>
@@ -772,7 +883,7 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
       texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao} · ${previa.anexos.length === 1 ? "1 arquivo" : `${previa.anexos.length} arquivos`} .docx`}
       pe={<>
         <Botao onClick={aoFechar}>Descartar</Botao>
-        <Botao tom="cheio" icone="correio" ocupado={ocupado} onClick={() => void enviar()}>Enviar</Botao>
+        <Botao tom="cheio" icone="correio" ocupado={ocupado} gerundio="Enviando…" onClick={() => void enviar()}>Enviar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
         <Aviso tom="info">O e-mail é enviado pela sua conta. A medição passa a Notas (responsável: faturamento).</Aviso>

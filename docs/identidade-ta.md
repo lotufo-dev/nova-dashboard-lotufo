@@ -95,6 +95,7 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 | alto de um cartão (título, contagem, apoio, ações) | `CabecaCartao` (`linha` para fichas e chips embaixo; `esticar` desce as ações no celular) |
 | rótulo e valor | `Pares` (`colunas={2}`, `linha`; valor vazio vira "—") |
 | número do alto da página | `CartaoNumero`; vários lado a lado em `Numeros`; `aoClicar` faz a porta que filtra, `para` a que leva a outra tela (link) |
+| submenu ou cartão de prévia que abre ao passar o mouse | `useAreaSegura(painel, ativar)` (`areaSegura.ts`): o polígono de cinco pontos entre o ponteiro e os cantos do painel deixa o mouse cruzar o item vizinho a caminho do painel; muda de direção, troca na hora; parado 50 ms, ativa o item embaixo. Só mouse: teclado e toque abrem por clique. Sem atraso fixo para fechar (#1011) |
 | as exceções de uma linha ou de uma página | `MaisAcoes` ("Mais ações ▾" ou o ⋯ com `soIcone`); a lista abre em `position: fixed` para a rolagem da tabela não cortar; item desligado fica nas setas com o `motivo` lido |
 | lista de valores | `Tabela` com `LinhaGrupo` e `LinhaVazia`; `carregando` (aria-busy), `cabeca` (`CabecaCartao`), coluna `acao` |
 | andar de ano ou de mês | `Periodo` (o valor no meio e os dois passos; o passo sem `aoIr` fica desligado) |
@@ -126,6 +127,24 @@ A moldura aprovada em 03/12/2026 (`Moldura.tsx`, `menuMoldura.ts`, `Sino.tsx`, `
 - **Página antiga na moldura**: o `Caminho` de hoje no alto (o título das telas de lista) e, nas áreas com mais de uma
   vista (Medições, Documentos, Financeiro, Licitações), as abas provisórias de `abasDe`, com os nomes de hoje. A tela
   refeita no kit traz o próprio cabeçalho e as abas dela, e o caminho e a fileira provisória saem dela.
+
+## Acabamento (#1012)
+
+Decisão do dono de 15/12/2026, pelas dicas dos vídeos (issue #1012):
+
+- **Uma ação principal por área** (cartão, janela, alto da página): um `.k-botao--cheio`, na cor de destaque, que no kit é
+  o azul de ação `--ta-marca`; as outras em contorno ou texto. O botão cheio de linha de tabela não conta.
+- **Cantos concêntricos.** A caixa arredondada encostada no canto de outra leva o raio de fora menos a folga entre as
+  duas (o `.k-cartao__rolagem` de 15 px dentro do cartão de 16 com borda de 1; a seta do `.k-periodo`, 6 px a 4 px do
+  canto 10). Folga de metade do raio de fora ou mais deixa o de dentro livre.
+- **Comemoração só no fim do ciclo.** O Recebido registrado à mão confirma com `useMensagem({ comemorar: true })`: o
+  visto entra elástico e oito fagulhas saem dele uma vez, em `--duracao-festa` (`tokens.css`); nada fica na tela depois, e com menos
+  movimento não aparece. Nenhum outro ato comemora.
+- **Contraste**: texto a 4,5:1 sobre o fundo de verdade (3:1 no texto grande). Sobre o vermelho-50 da linha `--ruim` o
+  apoio cinza-500 não passa e sobe a cinza-700. Texto desligado fica de fora (WCAG 1.4.3).
+- **Sem itálico** nas folhas da TA; o título quebra em linhas equilibradas (`text-wrap: balance`, `ta-casca.css`).
+- A prova (`auditoria.mjs`) acusa na tela aberta: contraste baixo, mais de uma ação principal, itálico solto, botão
+  da fundação antiga (`.btn`) fora da ilha `.ta-legado` e canto não concêntrico.
 
 ## Auditoria
 

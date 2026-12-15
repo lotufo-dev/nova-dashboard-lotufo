@@ -120,12 +120,29 @@ function padraoDoStatus(status: number): string {
 // O pedido leva junto a geracao da sessao em que saiu (ver `geracao`).
 interface Resposta { r: Response; geracao: number }
 
-async function pedir(caminho: string, init: RequestInit): Promise<Resposta> {
+/** O tempo limite de um pedido que depende de fonte externa (#1007: o RM, o SIGA): passado `ms`, o pedido e' cancelado e
+ *  a tela recebe `mensagem` (uma frase, o motivo em palavras da pessoa) num `ApiErro` de status 0 com o corpo
+ *  `{ codigo: TEMPO_ESGOTADO }`, para mostrar a <Falha> com "Tentar novamente" no lugar da espera sem explicacao. */
+export interface LimiteDoPedido { ms: number; mensagem: string }
+export const TEMPO_ESGOTADO = "TEMPO_ESGOTADO";
+
+async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido): Promise<Resposta> {
   const minha = geracao;
+  const corte = limite ? new AbortController() : null;
+  let esgotou = false;
+  const relogio = corte && limite ? setTimeout(() => { esgotou = true; corte.abort(); }, limite.ms) : undefined;
+  // o cancelamento de quem chamou continua valendo junto com o do tempo limite
+  if (corte && init.signal) {
+    if (init.signal.aborted) corte.abort();
+    else init.signal.addEventListener("abort", () => corte.abort(), { once: true });
+  }
   try {
-    return { r: await fetch(caminho, init), geracao: minha };
+    return { r: await fetch(caminho, corte ? { ...init, signal: corte.signal } : init), geracao: minha };
   } catch {
+    if (esgotou && limite) throw new ApiErro(0, limite.mensagem, { codigo: TEMPO_ESGOTADO });
     throw new ApiErro(0, "Sem conexão com o servidor.");
+  } finally {
+    clearTimeout(relogio);
   }
 }
 
@@ -163,10 +180,11 @@ async function renovarCsrf(doPedido: number): Promise<void> {
   if (eu.csrf) setCsrf(eu.csrf);
 }
 
-export async function api<T = unknown>(caminho: string, opts: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
+export async function api<T = unknown>(caminho: string, opts: RequestInit & { limite?: LimiteDoPedido } = {}): Promise<T> {
+  const { limite, ...init } = opts;
+  const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as any) };
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  const resposta = await pedir(caminho, { credentials: "include", ...opts, headers });
+  const resposta = await pedir(caminho, { credentials: "include", ...init, headers }, limite);
   if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, (opts.method ?? "GET").toUpperCase());
   return resposta.r.json();
 }
@@ -240,3 +258,15 @@ export function comPontoFinal(texto: string): string {
   const t = texto.trim();
   return t === "" || /[.!?…]$/.test(t) ? t : `${t}.`;
 }
+
+/** Os tempos limite das fontes externas (#1007). A sincronizacao com o RM espera o RM responder (cada chamada tem
+ *  120 s no servidor e a rodada faz varias); o pedido de leitura do
+ *  SIGA so' entra na fila do robo e responde logo, entao o limite dele e' curto. */
+export const LIMITE_RM: LimiteDoPedido = {
+  ms: 300_000,
+  mensagem: "O RM não respondeu em 5 minutos. A rodada pode ter seguido no servidor: veja as rodadas antes de tentar de novo.",
+};
+export const LIMITE_SIGA: LimiteDoPedido = {
+  ms: 30_000,
+  mensagem: "O servidor não confirmou o pedido de leitura do SIGA em 30 segundos.",
+};

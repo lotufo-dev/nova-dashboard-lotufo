@@ -61,7 +61,7 @@
 /* etapa já feita: o visto verde com a data */
 .med-feito { display: inline-flex; align-items: center; gap: 6px; color: var(--ta-cinza-700); white-space: nowrap; }
 .med-feito > .k-icone { color: var(--ta-verde-600); }
-.med-feito__sem-data { color: var(--ta-cinza-500); font-size: var(--ta-texto-12); font-style: italic; }
+.med-feito__sem-data { color: var(--ta-cinza-500); font-size: var(--ta-texto-12); }
 .med-grupo-obra { display: flex; align-items: center; justify-content: space-between; gap: var(--k-espaco-3); }
 .med-nota { justify-content: flex-start; flex-wrap: nowrap; align-items: flex-start; gap: var(--k-espaco-2); padding: var(--k-espaco-4) var(--k-espaco-6); color: var(--ta-cinza-500); }
 .med-nota > .k-icone { flex: none; margin-top: 2px; }
@@ -84,6 +84,15 @@
 .med-janela .k-campo { display: flex; flex-direction: column; gap: var(--k-espaco-2); }
 .med-janela .med-janela__obras { position: static; max-width: none; min-width: 0; margin-top: 0; box-shadow: none; max-height: 320px; overflow-y: auto; }
 .med-janela__obras .k-lista-solta__item > .k-lista-solta__apoio { flex: none; }
+/* #1030: cada obra é um bloco. Fio cinza-200 entre uma e a seguinte e 12 px de respiro em cima e embaixo, bem mais que os
+   2 px entre o nome e a situação, para a situação não parecer da obra de baixo. O órgão e o visto sobem para a linha do
+   nome (20 px de altura de linha, a do nome), não ficam no meio do bloco. O passar e o foco do kit pintam o bloco inteiro,
+   de canto reto, encostado nos fios. */
+.med-janela .med-janela__obras { gap: 0; }
+.med-janela__obras .k-lista-solta__item { align-items: flex-start; padding-top: var(--k-espaco-3); padding-bottom: var(--k-espaco-3); border-radius: 0; }
+.med-janela__obras .k-lista-solta__item + .k-lista-solta__item { border-top: 1px solid var(--ta-cinza-200); }
+.med-janela__obras .k-lista-solta__item > .k-lista-solta__apoio { line-height: 20px; }
+.med-janela__obras .k-lista-solta__item > .k-lista-solta__visto { margin-top: 2px; }
 .med-janela .k-aviso { margin-top: var(--k-espaco-4); }
 
 /* o vazio dentro da tabela que rola de lado fica preso à esquerda, na largura do cartão */

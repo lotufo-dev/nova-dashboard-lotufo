@@ -19,6 +19,13 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   decisão do dono registrada na issue, com a imagem aprovada anexa quando existir. Ajuste pequeno segue direto.
 - **Há comparação de valores entre linhas? Use tabela, não cartões.** Cartão por item esconde a coluna que a pessoa
   quer correr com o olho.
+- **No celular (390 px), cartão só na lista de trabalho** (decisão do dono, #1013): fila de Medições, Avisos e
+  Licitações, onde se age numa linha por vez, viram um bloco por linha (`k-tabela--blocos`). Tela de valor (A Receber,
+  Fechamento, Obras) continua tabela, com a primeira coluna presa e o resto rolando dentro do cartão.
+- **Tabela enxuta** (#1013): o que identifica a mesma coisa fica numa coluna (o principal em negrito, o secundário
+  embaixo, em cinza); a coluna em que quase tudo é igual some e só a exceção ganha marca; a etiqueta da linha diz a
+  ação ("Renovar certidão", "Cobrar o boletim"), não só o problema; a ação frequente fica à vista e a rara vai no
+  `MaisAcoes`.
 - **Número que aparece em duas telas tem uma definição só**, calculada no backend (`.claude/rules/paineis.md`). Se a
   conta é outra, o rótulo é outro e a diferença fica registrada (ADR ou `docs/backlog.md`).
 - **Texto na tela** segue `.claude/rules/texto-na-tela.md`; os termos são os do `GLOSSARY.md`.
@@ -106,12 +113,35 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   protege se o recorte de cada página nova for declarado.
 - **Largura.** A 1024 px a página não rola de lado; tabela larga rola dentro da própria caixa. Celular (390 px) é
   requisito nas telas de leitura da diretoria: Início, Obras, página da obra, Fechamento e Resumo das medições; nelas
-  a tabela vira um bloco por linha. As telas de operação são de computador, mas a 390 px nada se sobrepõe.
+  a lista de trabalho vira um bloco por linha e a tabela de valor rola de lado (regra do cartão, acima). As telas de operação são de computador, mas a 390 px nada se sobrepõe.
   O caminho quebra em mais linhas quando não cabe; nada nele é cortado com reticências. Abaixo de 1280 px a busca do
   topo vira a lupa, que abre a linha da busca embaixo da barra.
 - **Acessibilidade mínima:** foco visível, teclado, `aria-live` em confirmação, tabela `sr-only` para gráfico. O
   glifo é decorativo: a palavra ao lado (ou um texto `sr-only`) diz a situação.
 - Teste ao lado do componente (`X.test.tsx`, vitest + jsdom).
+
+## Movimento
+
+Sem biblioteca de animação: CSS e o que o navegador já tem. Tempo e curva só pelas variáveis de `tokens.css`;
+`movimento.test.ts` reprova tempo, curva ou propriedade pesada escritos numa transição.
+
+- **O que se usa toda hora não anima.** Fila, tabela, filtro, busca e troca de aba de uso diário trocam na hora.
+  Movimento só no que é raro (mensagem flutuante, janela, gaveta) ou no que orienta (de onde veio, para onde foi).
+- **Tempo pelo papel.** `--duracao-imediata` (até 40 ms) é o retorno do clique; `--duracao-curta` a troca de estado
+  (cor, fundo, seta que gira); `--duracao-media` abrir e fechar (menu, mensagem, lista solta); `--duracao-longa` só a
+  gaveta. Nada passa de 300 ms: o que é mais lento parece travado. A exceção única é a comemoração do Recebido
+  (`--duracao-festa`, 600 ms, `--curva-fagulha` e `--curva-elastica`; decisão do dono de 15/12/2026, #1012): não
+  segura nada, porque a página já mudou embaixo dela.
+- **Curva, nunca linear.** `--curva-entrar` no que aparece, `--curva-sair` no que some, `--curva-mover` no que já
+  está na tela e muda de lugar ou de estado. `linear` só no giro contínuo (girador) e no degrau de visibilidade.
+- **Interrompível: `transition` em vez de `@keyframes`** sempre que o estado pode mudar no meio (abre e fecha, passa
+  e sai o mouse); a transição parte de onde está. `@keyframes` só na entrada de algo que não volta no meio, e no laço
+  (girador, pulso do esqueleto).
+- **Só posição, escala, opacidade e desfoque se movem** (`transform`, `opacity`, `filter`), além da troca de cor.
+  Largura, altura, margem e posição (`top`, `left`) fazem a tela recalcular a cada quadro e não animam; as três
+  exceções antigas estão listadas no teste e no `docs/backlog.md`.
+- **Menos movimento (`prefers-reduced-motion`): nada se move.** O bloco no fim de `tokens.css` zera as durações e para
+  as animações no sistema inteiro; só o girador segue, devagar. Peça nova não precisa repetir o bloco.
 
 ## Antes de abrir PR de tela
 

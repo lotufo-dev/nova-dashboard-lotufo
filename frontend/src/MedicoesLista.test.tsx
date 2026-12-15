@@ -1,4 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComQuem } from "./filaMedicoes";
 import type { AtoDaLista, LinhaDaLista, LinhaDoMes, ListaMedicoes, Mes, SigaDaLinha, TomDaParada } from "./listaMedicoes";
@@ -173,6 +175,9 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     const tabela = await abrir();
     const delta = within(linhaDa(tabela, "Hospital Delta")).getByRole("link", { name: "Gerar espelho: 21ª medição de Hospital Delta" });
     expect([delta.textContent, delta.getAttribute("href")]).toEqual(["Gerar espelho", "/obras/21/medicoes/210#passo-3"]);
+    // #1029: o espelho ja' feito por fora e' a outra saida do passo, no mesmo lugar
+    const fora = within(linhaDa(tabela, "Hospital Delta")).getByRole("link", { name: "Espelho já feito por fora? Registrar: 21ª medição de Hospital Delta" });
+    expect([fora.textContent, fora.getAttribute("href")]).toEqual(["Já feito por fora?", "/obras/21/medicoes/210#passo-3"]);
     expect(within(linhaDa(tabela, "Maternidade Beta")).getByRole("link", { name: /^Enviar ao órgão:/ })).toBeTruthy();
     const iniciar = within(linhaDa(tabela, "Sede Alfa")).getByRole("link", { name: "Iniciar medição: Sede Alfa" });
     expect(iniciar.getAttribute("href")).toBe("/obras/1/medicoes/nova?competencia=2026-11");
@@ -321,5 +326,12 @@ describe("Medições: a janela Nova medição (#925)", () => {
     expect(within(janela).getByText("Fora da lista, por estar com o contrato em encerramento: Escola Ômega.")).toBeTruthy();
     fireEvent.click(within(janela).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+  // #1030: o jsdom não aplica a folha; confere as regras que separam uma obra da seguinte na lista da janela
+  it("separa as obras: fio entre elas, respiro maior que entre as duas linhas, órgão na linha do nome", () => {
+    const css = readFileSync(join(process.cwd(), "src", "medicoesLista.css"), "utf8");
+    expect(css).toContain(".med-janela__obras .k-lista-solta__item + .k-lista-solta__item { border-top: 1px solid var(--ta-cinza-200); }");
+    expect(css).toMatch(/\.med-janela__obras \.k-lista-solta__item \{ align-items: flex-start; padding-top: var\(--k-espaco-3\); padding-bottom: var\(--k-espaco-3\);/);
+    expect(css).toContain(".med-janela .med-janela__obras { gap: 0; }");
   });
 });

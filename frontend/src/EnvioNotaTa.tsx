@@ -9,6 +9,7 @@ import { brl } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
+import type { Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
@@ -203,7 +204,7 @@ type Props = {
   podeEditar: boolean; versaoDocs: number; recarregarEnvios: () => Promise<void>;
   aoAnexarItem: () => void;
   /** depois de enviar ou registrar: a pagina le tudo de novo e mostra o aviso */
-  aoMudar: (aviso?: string) => void;
+  aoMudar: (aviso?: string | Flutuante) => void;
   pronta: Metade | null; aoSemAOutra: () => void; aoIrNotas: () => void;
   /** a obra acompanha o processo no SIGA: o registro externo pede "Processo ou link do SIGA" */
   comSiga?: boolean;
@@ -391,7 +392,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     }
     setOcupado(false);
     setConfirmar(null);
-    aoMudar(`Nota enviada às ${fmtHora(new Date().toISOString())}.`);
+    // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
+    aoMudar({ titulo: "Nota enviada ao órgão.", texto: `Para ${m.para.join(", ")}, às ${fmtHora(new Date().toISOString())}.`, marco: true });
   }
 
   // issue #956: a escolha das certidoes. Gravada, o ZIP e o e-mail se montam de novo (sem o aviso de anexos alterados:
@@ -891,12 +893,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   return <>{children(email, anexos)}</>;
 }
 
-/** O apoio da linha: a validade da certidao no tom do prazo, o "não anexada" da regularidade. */
+/** O apoio da linha: a validade da certidao no tom do prazo, o "não anexada" da regularidade e da FRC assinada
+ *  (issue #1031: o anexo que falta no e-mail tem um selo so', no mesmo tom). */
 function apoioDaLinha(l: LinhaAnexo): ReactNode {
   if (l.certidao && l.apoio && (l.estado === "aviso" || l.estado === "vencida")) {
     return <span className={`k-prazo k-prazo--texto k-prazo--${l.estado === "vencida" ? "ruim" : "alerta"}`}>{l.apoio}</span>;
   }
-  if (l.estado === "falta" && !l.apoio && l.acao?.tipo === "regularidade") return <Selo tom="alerta" pequeno>não anexada</Selo>;
+  if (l.estado === "falta" && !l.apoio && (l.acao?.tipo === "regularidade" || l.chave.startsWith("frc:"))) return <Selo tom="alerta" pequeno>não anexada</Selo>;
   return l.apoio ?? undefined;
 }
 

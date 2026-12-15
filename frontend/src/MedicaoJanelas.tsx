@@ -156,7 +156,7 @@ export function JanelaRecebimento({ m, titulo, obra, salvando, agir, aoFechar, e
     if (faltaMotivo) { document.getElementById(`${id}-motivo`)?.focus(); return; }
     const ok = await agir(() => api(`/api/medicoes/${m.id}/estado`, {
       method: "POST", body: JSON.stringify({ estado: "recebida", motivo: motivo.trim(), data }),
-    }), "Recebimento registrado.");
+    }), "Recebimento registrado.", { comemorar: true });
     if (ok) aoFechar();
   }
 

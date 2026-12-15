@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, LIMITE_SIGA } from "./api";
 import { useRota } from "./rota";
 import { buscaDaListaSiga, type Movimentacao, type PainelSiga, type ProcessoSiga, type Robo, type TipoMovimentacao } from "./siga";
 import SigaPagina from "./SigaPagina";
@@ -168,6 +168,21 @@ describe("SigaPagina: a tabela", () => {
     // #983: o grupo nao repete o parado; a linha leva o fio
     expect(grupos[0].querySelector(".k-tabela__grupo")?.textContent).toBe("Medições3");
     expect(grupos[0].querySelector(".k-tabela__grupo .k-contador")?.textContent).toBe("3");
+  });
+
+  it("#1010: o cabeçalho ordena dentro de cada categoria, a ordem vai no endereço e volta com ele", async () => {
+    await mostrar(painel(TODOS));
+    const grupoMedicoes = () => screen.getAllByRole("rowgroup").find(g => g.getAttribute("aria-label") === "Medições")!;
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Processo" })); });
+    expect(window.location.search).toBe("?ordem=processo");
+    expect(screen.getByRole("button", { name: "Processo" }).closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+    expect(nomes(grupoMedicoes())).toEqual(["Obra Alfa · 7ª Medição", "Obra Alfa · Medição a vincular", "Obra Beta · 2ª Medição"]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Processo" })); });
+    expect(window.location.search).toBe("?ordem=-processo");
+    expect(nomes(grupoMedicoes())).toEqual(["Obra Beta · 2ª Medição", "Obra Alfa · Medição a vincular", "Obra Alfa · 7ª Medição"]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Processo" })); });
+    expect(window.location.search).toBe("");
+    expect(nomes(grupoMedicoes())).toEqual(["Obra Beta · 2ª Medição", "Obra Alfa · 7ª Medição", "Obra Alfa · Medição a vincular"]);
   });
 
   it("#983: o nome sem o nº do contrato e sem a linha de apoio; o nº do processo e o protocolo em colunas", async () => {
@@ -378,7 +393,7 @@ describe("SigaPagina: Solicitar leitura", () => {
     await mostrar(painel(TODOS, { pode_atualizar: true }), { mais: { "/api/siga/atualizar": { ok: true } } });
     const antes = api.mock.calls.filter(c => c[0] === "/api/siga").length;
     fireEvent.click(screen.getByRole("button", { name: "Solicitar leitura" }));
-    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga/atualizar", { method: "POST", body: "{}" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga/atualizar", { method: "POST", body: "{}", limite: LIMITE_SIGA }));
     await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/siga").length).toBe(antes + 1));
   });
 

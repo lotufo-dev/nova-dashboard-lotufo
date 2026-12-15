@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { api, ApiErro, mensagemDeErro } from "./api";
+import { api, ApiErro, LIMITE_RM, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { contatoTecnico as contato, diaHora, horasDesde, resumoMonitoramento, type FonteRadar, type Monitoramento, type ReservaPresa, type Servico } from "./administracao";
 import { Botao, IconeAd, LinkSeta, Nota, Pares, PeCartao, SeloP, Traco, useLeitura, type NomeIconeAd } from "./adminPecas";
 import { fmtTamanho } from "./formato";
@@ -528,13 +528,13 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu 
   }
   const sincronizar = () => agir("rm", "rm", async () => {
     const r = await api<{ estado: string; erro?: string | null; nfs?: number; baixas?: number; alocacoes?: number; sugestoes?: number; terminado_em?: string | null }>(
-      "/api/rm/sincronizar", { method: "POST" });
+      "/api/rm/sincronizar", { method: "POST", limite: LIMITE_RM });
     if (r.estado === "failed") throw new FalhaDaAcao(`A sincronização falhou: ${r.erro ?? "erro desconhecido"}.`);
     mostrar({ titulo: `Sincronização concluída às ${diaHora(r.terminado_em ?? new Date().toISOString()).replace(/^hoje às /, "")}.`,
               texto: `Nesta rodada: ${r.nfs ?? 0} notas e ${r.baixas ?? 0} baixas lidas; ${r.alocacoes ?? 0} vinculadas automaticamente e ${r.sugestoes ?? 0} ambíguas na Conferência.` });
   });
   const pedirSiga = () => agir("siga", "siga", async () => {
-    await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({}) });
+    await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({}), limite: LIMITE_SIGA });
     const atrasado = m.servicos.find(s => s.chave === "siga")?.nivel === "falha";
     mostrar({ titulo: `Leitura do SIGA solicitada às ${diaHora(new Date().toISOString()).replace(/^hoje às /, "")}.`,
               texto: atrasado ? "O cartão continua como Atrasado, na faixa e no sino, até a leitura chegar." : "O botão volta a ficar disponível quando a leitura chegar." });
@@ -583,7 +583,10 @@ export default function AdminMonitoramento({ m, erro, lendo, recarregar, ir, eu 
   return (
     <div className="k-pilha k-pilha--8">
       <Faixa m={m} ir={ir} lendo={lendo} aoConferir={() => void recarregar()} />
-      {falhaAcao && <Aviso tom="ruim" linha papel="alert">{falhaAcao.texto}</Aviso>}
+      {/* a falha de uma fonte externa (o RM, o SIGA) leva o "Tentar novamente" (#1007); a das outras acoes, so' o motivo */}
+      {falhaAcao && (falhaAcao.chave === "rm" || falhaAcao.chave === "siga"
+        ? <Falha variante="compacta" tentando={agindo !== null} aoTentar={() => void (falhaAcao.chave === "rm" ? sincronizar() : pedirSiga())}>{falhaAcao.texto}</Falha>
+        : <Aviso tom="ruim" linha papel="alert">{falhaAcao.texto}</Aviso>)}
       {GRUPOS.map(g => (
         <section key={g.id} className="k-pilha k-pilha--3" aria-labelledby={g.id}>
           <h2 className="k-rotulo k-rotulo--versalete" id={g.id}>{g.rotulo}</h2>

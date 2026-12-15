@@ -94,6 +94,8 @@ describe("JanelaRecebimento", () => {
     await waitFor(() => expect(api).toHaveBeenCalled());
     expect(api.mock.calls[0][0]).toBe("/api/medicoes/21/estado");
     expect(corpoEnviado()).toEqual({ estado: "recebida", motivo: "crédito no extrato", data: "2026-11-30" });
+    // o fim do ciclo confirma com a comemoracao curta (#1012)
+    expect(agir.mock.calls[0].slice(1)).toEqual(["Recebimento registrado.", { comemorar: true }]);
   });
 
   it("fora do par o título é só Registrar recebimento", () => {

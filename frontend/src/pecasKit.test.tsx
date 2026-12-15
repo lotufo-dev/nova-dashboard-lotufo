@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  Abas, Aviso, CabecaCartao, CabecaPagina, Carregando, CartaoNumero, Chip, Dica, DicaIcone, EVENTO_JANELA, Falha, Ficha, Fichas,
+  Abas, AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Carregando, EsqueletoLinhas, FIM_DA_CARGA, CartaoNumero, Chip, Dica, DicaIcone, EVENTO_JANELA, Falha, Ficha, Fichas,
   idDaAba, Janela, LinhaGrupo, LinhaVazia, MaisAcoes, Numeros, Pares, Parada, Periodo, Prazo, Selo, Tabela, Vazio,
 } from "./pecasKit";
 
@@ -526,6 +526,44 @@ describe("Tabela, vazio, falha, espera e aviso", () => {
     render(<Carregando />);
     expect(screen.getByRole("status").textContent).toBe("Carregando…");
     expect(screen.getByRole("status").parentElement!.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("carregando: o leitor de tela ouve o fim quando a última carga sai da tela (#1007)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<><Carregando rotulo="Carregando as obras…" /><AnuncioCarga rotulo="Carregando os números…" /></>);
+      const regiao = document.getElementById("k-anuncio-carga")!;
+      expect(regiao.getAttribute("aria-live")).toBe("polite");
+      expect(regiao.getAttribute("role")).toBeNull();
+      // uma das cargas terminou: ainda ha' outra na tela, nada e' dito
+      rerender(<AnuncioCarga rotulo="Carregando os números…" />);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(regiao.textContent).toBe("");
+      rerender(<p>pronto</p>);
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(regiao.textContent).toBe(FIM_DA_CARGA);
+      // uma carga nova limpa o aviso anterior
+      rerender(<Carregando />);
+      expect(regiao.textContent).toBe("");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("linhas em esqueleto: a principal, as numéricas à direita e a célula do ato", () => {
+    render(<table><EsqueletoLinhas linhas={3} colunas={4} numericas={[2]} acao /></table>);
+    const linhas = document.querySelectorAll("tbody tr");
+    expect(linhas.length).toBe(3);
+    expect(linhas[0].children.length).toBe(5);
+    expect(linhas[0].children[0].className).toBe("k-tabela__principal");
+    expect(linhas[0].children[2].className).toBe("k-tabela__num");
+    expect(linhas[0].children[4].className).toBe("k-tabela__acao");
+    expect(document.querySelector("tbody")!.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("com movimento reduzido o esqueleto não pulsa, também fora da página do kit", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(`${process.cwd()}/src/kit.css`, "utf8");
+    const reduz = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+    expect(reduz.slice(0, reduz.indexOf("\n}"))).toMatch(/\.k-esqueleto,[^{]*\[data-estado~="carregando"\][^{]*\{ animation: none !important; \}/);
   });
 
   it("aviso com tom e papel", () => {

@@ -7,8 +7,9 @@ import {
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { seloDaRevisao, textoDoTempo } from "./parada";
-import { Aviso, DicaIcone, Esqueleto, Seletor, Selo, Vazio } from "./pecasKit";
-import type { Busca, Ir, Rota } from "./rota";
+import { AnuncioCarga, Aviso, DicaIcone, Esqueleto, Seletor, Selo, Vazio } from "./pecasKit";
+import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
+import { trocarBusca, type Busca, type Ir, type Rota } from "./rota";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 
 // A aba Em aberto do Financeiro (docs/adr/0023), do prototipo aprovado (prototipos/financeiro/final-kit): o filtro por
@@ -52,7 +53,7 @@ export default function FinanceiroEmAberto({ r, busca, ir, perfil, mudar, csv, e
   const cheio = (a: APartes | null | undefined): a is APartes =>
     !!a && (a.notas_sem_medicao.length > 0 || a.anteriores.length > 0 || !!a.sem_atualizacao);
   const aParte = aParteDoRecorte(r, ct);
-  const trocar = (chave: string | null) => mudar({ ...(chave ? { contratante: chave } : {}) });
+  const trocar = (chave: string | null) => mudar({ ...(chave ? { contratante: chave } : {}), ...(busca.ordem ? { ordem: busca.ordem } : {}) });
   // o vazio: o do filtro (obra ou contratante sem nota), ou o de nada em aberto (com ou sem o que fica a' parte)
   const vazio = notasDoRecorte > 0 ? null
     : obra || (ct && totalNotas > 0)
@@ -89,7 +90,7 @@ export default function FinanceiroEmAberto({ r, busca, ir, perfil, mudar, csv, e
           </div>
           {notasDoRecorte > 0 && <div className="k-cartao__acoes">{csv}</div>}
         </header>
-        {vazio ?? <TabelaNotas grupos={grupos.filter(g => g.linhas.length > 0)} ir={ir} perfil={perfil} hoje={r.hoje} />}
+        {vazio ?? <TabelaNotas grupos={grupos.filter(g => g.linhas.length > 0)} ir={ir} perfil={perfil} hoje={r.hoje} busca={busca} />}
       </section>
 
       {cheio(aParte) && (
@@ -170,21 +171,31 @@ function NumeroEmAberto({ total, porAno, vindo }: { total: number; porAno: Recor
   );
 }
 
-function TabelaNotas({ grupos, ir, perfil, hoje }: { grupos: GrupoEmAberto[]; ir: Ir; perfil: string; hoje: string }) {
+// #1010: as colunas que ordenam as notas dentro de cada contratante (os grupos e o subtotal ficam como estao)
+const CHAVES_NOTAS: Record<string, Chave<LinhaEmAberto>> = {
+  medicao: l => obraEmPartes(l).nome,
+  protocolo: l => l.protocolo_em ?? l.emitida_em,
+  parada: l => l.parada?.dias_uteis,
+  valor: l => l.valor_centavos,
+};
+
+function TabelaNotas({ grupos, ir, perfil, hoje, busca }: { grupos: GrupoEmAberto[]; ir: Ir; perfil: string; hoje: string; busca: Busca }) {
   // todos os grupos nascem abertos (03/12/2026: sem o atraso, cerca de 16 linhas); fechar e' da pessoa
   const [fechados, setFechados] = useState<Record<string, boolean>>({});
+  const ordem = ordemDaBusca(busca.ordem, Object.keys(CHAVES_NOTAS));
+  const deslize = useDeslize(buscaDaOrdem(ordem));
+  const ordenar = (o: OrdemColuna | null) => trocarBusca({ ordem: buscaDaOrdem(o) });
   return (
     <div className="k-cartao__rolagem">
-      <table className="k-tabela k-tabela--blocos">
+      <table ref={deslize} className="k-tabela k-tabela--coluna-presa fin-tabela-aberto">
         <thead className="k-tabela__cabeca">
           <tr>
-            <th scope="col">Medição</th>
+            <CabecaOrdenavel coluna="medicao" rotulo="Medição" inicial="ascending" ordem={ordem} aoOrdenar={ordenar} />
             <th scope="col">Nota</th>
-            <th scope="col">Protocolo</th>
-            <th scope="col">Sem movimentação{" "}
-              <DicaIcone sobre="Sem movimentação" posicao="baixo" texto="Dias úteis desde o primeiro protocolo da nota." />
-            </th>
-            <th scope="col" className="k-tabela__num">Em aberto</th>
+            <CabecaOrdenavel coluna="protocolo" rotulo="Protocolo" inicial="ascending" ordem={ordem} aoOrdenar={ordenar} />
+            <CabecaOrdenavel coluna="parada" rotulo="Sem movimentação" ordem={ordem} aoOrdenar={ordenar}
+              extra={<>{" "}<DicaIcone sobre="Sem movimentação" posicao="baixo" texto="Dias úteis desde o primeiro protocolo da nota." /></>} />
+            <CabecaOrdenavel coluna="valor" rotulo="Em aberto" numero ordem={ordem} aoOrdenar={ordenar} />
             <th scope="col" className="k-tabela__acao fin-ir"><span className="k-so-leitor">Abrir</span></th>
           </tr>
         </thead>
@@ -207,7 +218,7 @@ function TabelaNotas({ grupos, ir, perfil, hoje }: { grupos: GrupoEmAberto[]; ir
               </tr>
             </tbody>,
             <tbody key={`${chave}-linhas`} hidden={!aberto}>
-              {g.linhas.map(l => <LinhaNota key={`${l.medicao_id}-${l.nota_id ?? "s"}`} l={l} ir={ir} perfil={perfil} hoje={hoje} />)}
+              {ordenarPor(g.linhas, ordem, CHAVES_NOTAS).map(l => <LinhaNota key={`${l.medicao_id}-${l.nota_id ?? "s"}`} l={l} ir={ir} perfil={perfil} hoje={hoje} />)}
             </tbody>,
           ];
         })}
@@ -241,9 +252,8 @@ function TempoSemMovimento({ l, hoje }: { l: LinhaEmAberto; hoje: string }) {
 
 function LinhaNota({ l, ir, perfil, hoje }: { l: LinhaEmAberto; ir: Ir; perfil: string; hoje: string }) {
   const proc = textoDoProcesso(l.processo);
-  const largo = l.tipo_aberto === "repasse" || (l.parada?.revisao?.reapresentacoes ?? 0) > 0;
   return (
-    <tr className="k-tabela__linha k-tabela__linha--clicavel fin-linha">
+    <tr className="k-tabela__linha k-tabela__linha--clicavel fin-linha" data-deslize={`${l.medicao_id}-${l.nota_id ?? "s"}`}>
       <th scope="row" className="k-tabela__principal">
         <Link className="k-tabela__titulo k-tabela__alvo" para={paraMedicao(l)} secao="passo-6" ir={ir}><NomeDaObra o={l} /></Link>
         <span className="k-tabela__sub">{nomeDaMedicao({ numero: l.medicao_numero, tipo: l.tipo })} · competência {mesAno(l.competencia)}</span>
@@ -279,7 +289,7 @@ function LinhaNota({ l, ir, perfil, hoje }: { l: LinhaEmAberto; ir: Ir; perfil: 
           <><span className="k-tabela__sub">sem passo Envio da nota</span><span className="k-tabela__sub">contagem a partir da emissão</span></>
         )}
       </td>
-      <td data-rotulo="Sem movimentação" className={`k-tabela__curta${largo ? " fin-bloco-largo" : ""}`}><TempoSemMovimento l={l} hoje={hoje} /></td>
+      <td data-rotulo="Sem movimentação" className="k-tabela__curta"><TempoSemMovimento l={l} hoje={hoje} /></td>
       <td data-rotulo="Em aberto" className="k-tabela__num">
         {brl(l.valor_centavos)}
         {l.paga_em_parte && l.nota_valor_centavos ? <span className="k-tabela__sub">da nota de<br />{brl(l.nota_valor_centavos)}</span> : null}
@@ -317,7 +327,7 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
             )}
           </div>
           <div className="k-cartao__rolagem">
-            <table className="k-tabela k-tabela--blocos">
+            <table className="k-tabela k-tabela--coluna-presa fin-tabela-aberto">
               <thead className="k-tabela__cabeca">
                 <tr>
                   <th scope="col">Obra</th><th scope="col">Nota</th><th scope="col">Emissão</th>
@@ -343,7 +353,7 @@ function APartesDoRecorte({ a, grupos, perfil, ir, anoInicial }: { a: APartes; g
             <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Competências anteriores a {anoInicial} <span className="k-texto-fraco">({a.anteriores.length})</span></h3>
           </div>
           <div className="k-cartao__rolagem">
-            <table className="k-tabela k-tabela--blocos">
+            <table className="k-tabela k-tabela--coluna-presa fin-tabela-aberto">
               <thead className="k-tabela__cabeca">
                 <tr>
                   <th scope="col">Medição</th><th scope="col">Nota</th><th scope="col">Protocolo</th>
@@ -399,7 +409,7 @@ function LinhaSolta({ x, par, perfil, ir }: { x: NotaSolta; par: ParSugerido | u
   return (
     <tr className="k-tabela__linha">
       <th scope="row" className="k-tabela__principal"><span className="k-tabela__titulo"><NomeDaObra o={x} /></span></th>
-      <td data-rotulo="Nota" className="fin-bloco-largo">
+      <td data-rotulo="Nota">
         <span className="k-pilha k-pilha--linha k-pilha--2">
           <span className="k-num">{x.numero}</span>
           {x.ligada_a_medicao_nao_enviada && (
@@ -436,7 +446,7 @@ export function CarregandoEmAberto() {
   );
   return (
     <>
-      <span className="k-so-leitor" role="status">Carregando o Em aberto</span>
+      <AnuncioCarga rotulo="Carregando o Em aberto" />
       <div className="k-pilha k-pilha--linha k-pilha--2" aria-hidden="true"><Esqueleto forma="botao" /><Esqueleto forma="botao" /><Esqueleto forma="botao" /></div>
       <section className="k-cartao k-cartao--sem-recuo k-numeros" data-estado="carregando" aria-busy="true" aria-label="Números">
         <div className="k-numeros__grade">
@@ -445,7 +455,7 @@ export function CarregandoEmAberto() {
       </section>
       <section className="k-cartao k-cartao--sem-recuo" aria-busy="true">
         <header className="k-cartao__cabeca"><Esqueleto forma="titulo" /></header>
-        <div className="k-cartao__rolagem"><table className="k-tabela k-tabela--blocos"><tbody>{[0, 1, 2, 3].map(linha)}</tbody></table></div>
+        <div className="k-cartao__rolagem"><table className="k-tabela k-tabela--coluna-presa fin-tabela-aberto"><tbody>{[0, 1, 2, 3].map(linha)}</tbody></table></div>
       </section>
     </>
   );

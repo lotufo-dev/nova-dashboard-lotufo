@@ -68,7 +68,7 @@
   .ta .ob-tabela > .k-tabela__cabeca > tr > th { position: sticky; top: 77px; z-index: 4; }
 }
 /* nome da obra: o ícone discreto de "abre em outra aba" aparece no mouse e no foco */
-.ta .ob-nova-aba { margin-left: var(--k-espaco-1); vertical-align: -1px; opacity: 0; transition: opacity var(--k-duracao-curta) ease; }
+.ta .ob-nova-aba { margin-left: var(--k-espaco-1); vertical-align: -1px; opacity: 0; transition: opacity var(--k-duracao-curta) var(--curva-mover); }
 .ta .ob-obra:hover .ob-nova-aba, .ta .ob-obra:focus-visible .ob-nova-aba { opacity: 1; }
 /* o selo do farol também na coluna Obra, só abaixo de 768 (a coluna Situação fica fora da vista) */
 .ta .ob-farol-estreito { display: none; }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Aviso } from "./Alertas";
 import { FAMILIAS, familiaDaBusca, familiaDoAviso, filtrarAvisos, porFamilia, porObra, porSecao, quandoDoAviso, secaoDoAviso, daAgenda, diasAteOAviso,
-  ASSUNTOS, ASSUNTO_DO_TIPO, assuntoDaBusca, assuntoDoAviso, diasPorExtenso, ondeEstao, rotuloDoAssunto, vencidosPorObra } from "./avisos";
+  ACAO_DO_TIPO, acaoDoAviso, ASSUNTOS, ASSUNTO_DO_TIPO, assuntoDaBusca, assuntoDoAviso, diasPorExtenso, ondeEstao, rotuloDoAssunto, vencidosPorObra } from "./avisos";
 
 const av = (tipo: string, nivel: Aviso["nivel"], contrato_id: number | null, aba: string | null, data: string | null = null): Aviso => ({
   tipo, nivel, publico: ["operacao"], contrato_id, obra: contrato_id ? `Obra ${contrato_id}` : null, dias: null,
@@ -146,6 +146,18 @@ describe("assunto do aviso (#805): as abas da página Avisos", () => {
       expect(ids.has(assunto), tipo).toBe(true);
       expect(assunto, tipo).not.toBe("outros");
     }
+  });
+
+  it("#1013: a linha diz a ação; todo tipo com assunto tem ação, e o instrumento pendente segue quem age", () => {
+    for (const tipo of Object.keys(ASSUNTO_DO_TIPO)) expect(ACAO_DO_TIPO[tipo], tipo).toBeTruthy();
+    expect(acaoDoAviso(doTipo("documentos_empresa", "documentos"))).toBe("Renovar certidão");
+    expect(acaoDoAviso(doTipo("pedido_sem_boletim"))).toBe("Cobrar o boletim");
+    expect(acaoDoAviso(doTipo("instrumento_pendente", "prazos"))).toBe("Pedir prorrogação");
+    expect(acaoDoAviso({ ...doTipo("instrumento_pendente", "prazos"), quem_age: "orgao" })).toBe("Cobrar o aditivo");
+    expect(acaoDoAviso({ ...doTipo("instrumento_pendente", "prazos"), quem_age: "lotufo" })).toBe("Lançar o aditivo");
+    // tipo desconhecido: o assunto, para a linha nunca ficar sem etiqueta
+    expect(acaoDoAviso(doTipo("tipo_que_nao_existe"))).toBe("Outros");
+    expect(acaoDoAviso(doTipo("toString"))).toBe("Outros");
   });
 
   it("?familia= dos links de antes abre a aba equivalente; os ids novos valem; valor desconhecido não filtra", () => {

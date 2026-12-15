@@ -74,7 +74,9 @@ describe("Envio da nota no kit", () => {
     expect(janela.getByText("Depois de enviado, o e-mail não pode ser cancelado.")).toBeTruthy();
     expect(enviados()).toHaveLength(0);
     fireEvent.click(janela.getByRole("button", { name: "Enviar a nota" }));
-    await waitFor(() => expect(aoMudar).toHaveBeenCalledWith(expect.stringMatching(/^Nota enviada às \d\d:\d\d\.$/)));
+    // #1006: o fim do envio e' um marco que diz o que saiu, para quem e quando
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledWith(expect.objectContaining({
+      titulo: "Nota enviada ao órgão.", marco: true, texto: expect.stringMatching(/^Para .+@.+, às \d\d:\d\d\.$/) })));
     const corpo = JSON.parse(enviados()[0][1].body);
     expect(corpo).toMatchObject({ confirmadas: [FALTA], anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000 }] });
     expect(corpo).not.toHaveProperty("justificativa");
@@ -320,6 +322,17 @@ describe("Envio da nota no kit", () => {
     const corpo = JSON.parse(enviados()[0][1].body);
     expect(corpo).toMatchObject({ confirmadas: [VENC], certidoes: ["1:cnd_federal"] });
     expect(corpo).not.toHaveProperty("justificativa");
+  });
+
+  it("issue #1031: a FRC sem a assinada mostra o mesmo selo \"não anexada\" da regularidade", async () => {
+    const semAssinada: Envio = { ...ENVIO, itens: [ENVIO.itens[0],
+      { chave: "frc:10", rotulo: "FRC assinada · 12ª Medição", estado: "falta", acao: "anexar_frc", medicao_id: 10 }] };
+    responder(det({ envio: semAssinada }));
+    montar({ envios: [semAssinada] });
+    const lado = within(screen.getByTestId("anexos"));
+    const linha = (await lado.findByText("FRC assinada · 12ª Medição")).closest("li") ?? lado.getByText("FRC assinada · 12ª Medição").parentElement!;
+    expect(within(linha as HTMLElement).getByText("não anexada")).toBeTruthy();
+    expect(lado.queryByText("falta a assinada")).toBeNull();
   });
 
   it("issue #997: os anexos que vão ficam dentro do e-mail; ao lado, só o que falta, com o Anexar", async () => {

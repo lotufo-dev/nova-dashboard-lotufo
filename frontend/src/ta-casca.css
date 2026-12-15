@@ -25,7 +25,7 @@
 .ta :where(a:not(.ta-legado *):not([class^="k-"]):not([class*=" k-"])):hover { text-decoration: none; }
 .ta :where(h1:not(.ta-legado *)), .ta :where(h2:not(.ta-legado *)), .ta :where(h3:not(.ta-legado *)) {
   margin: 0; font-family: var(--ta-fonte); font-stretch: normal; font-weight: 600; line-height: 28px; letter-spacing: normal;
-  text-transform: none; color: var(--ta-cinza-800);
+  text-transform: none; color: var(--ta-cinza-800); text-wrap: balance;   /* título que quebra, quebra em linhas parecidas (#1012) */
 }
 .ta :where(h1:not(.ta-legado *)) { font-size: var(--ta-texto-24); line-height: 32px; }
 .ta :where(h2:not(.ta-legado *)) { font-size: var(--ta-texto-18); }

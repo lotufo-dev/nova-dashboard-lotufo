@@ -9,7 +9,7 @@ import { andamento } from "./valores";
 export type Situacao = "andamento" | "paralisadas" | "encerramento" | "encerradas" | "todas";
 export type FiltroFarol = "" | "com" | "critico" | "acao" | "atencao" | "sem";
 export type Termina = "" | "90" | "180";
-export type Ordem = "contratante" | "andamento" | "saldo" | "aberto" | "fim";
+export type Ordem = "contratante" | "vigente" | "medido" | "andamento" | "saldo" | "aberto" | "fim";
 
 export const NOMES_SITUACAO: Record<Situacao, string> = {
   andamento: "Em andamento", paralisadas: "Paralisadas", encerramento: "Em encerramento", encerradas: "Encerradas", todas: "Todas",
@@ -17,7 +17,7 @@ export const NOMES_SITUACAO: Record<Situacao, string> = {
 export const NOMES_FAROL: Record<FiltroFarol, string> = { "": "Todos", com: "Com aviso", critico: "Crítico", acao: "Ação", atencao: "Atenção", sem: "Sem aviso" };
 export const NOMES_TERMINA: Record<Termina, string> = { "": "Qualquer prazo", "90": "Até 90 dias (inclui vencidas)", "180": "Até 6 meses (inclui vencidas)" };
 export const NOMES_ORDEM: Record<Ordem, string> = {
-  contratante: "Por contratante", andamento: "Andamento", saldo: "Saldo a executar", aberto: "Em aberto", fim: "Fim da execução",
+  contratante: "Por contratante", vigente: "Valor vigente", medido: "Medido", andamento: "Andamento", saldo: "Saldo a executar", aberto: "Em aberto", fim: "Fim da execução",
 };
 
 /** O estado do endereco (`/obras?contratante=sinfra&situacao=todas&farol=critico&termina=90&q=ponte&ordem=andamento`). */
@@ -133,6 +133,8 @@ export function ordenar(obras: ObraLista[], ordem: Ordem): ObraLista[] {
       return porNome(a, b);
     });
   }
+  if (ordem === "vigente") return l.sort((a, b) => posicaoDe(b).vigente_centavos - posicaoDe(a).vigente_centavos || porNome(a, b));
+  if (ordem === "medido") return l.sort((a, b) => posicaoDe(b).medido_centavos - posicaoDe(a).medido_centavos || porNome(a, b));
   if (ordem === "saldo") return l.sort((a, b) => posicaoDe(b).saldo_centavos - posicaoDe(a).saldo_centavos || porNome(a, b));
   if (ordem === "aberto") return l.sort((a, b) => (emAbertoDe(b) ?? 0) - (emAbertoDe(a) ?? 0) || porNome(a, b));
   if (ordem === "fim") {

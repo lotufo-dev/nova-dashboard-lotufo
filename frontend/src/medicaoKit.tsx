@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type ReactNode } from "react";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Selo } from "./pecasKit";
 import "./medicao.css";
@@ -12,20 +12,49 @@ const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(B
 
 export type TomBotao = "cheio" | "contorno" | "perigo" | "texto";
 
+/** Quanto tempo o botao fica no feito ("Salvo") antes de voltar ao texto normal (#1006). */
+export const MS_CONFIRMACAO = 2000;
+
+/** A confirmacao no proprio botao (#1006): `texto` e' o feito ("Salvo", "Copiado"); `anuncio`, a frase que o leitor de tela
+ *  ouve ("Processo salvo."); `ativa`, se ela esta' na tela agora. */
+export type Confirmacao = { texto: string; anuncio: string; ativa: boolean };
+
+/** Liga a confirmacao do botao por MS_CONFIRMACAO e devolve ao texto normal; chamar de novo reinicia a conta. */
+export function useConfirmacao(texto: string, anuncio = texto, ms = MS_CONFIRMACAO): [Confirmacao, () => void] {
+  const [ativa, setAtiva] = useState(false);
+  const relogio = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(relogio.current), []);
+  const confirmar = useCallback(() => {
+    window.clearTimeout(relogio.current);
+    setAtiva(true);
+    relogio.current = window.setTimeout(() => setAtiva(false), ms);
+  }, [ms]);
+  return [{ texto, anuncio, ativa }, confirmar];
+}
+
 /** O botao do kit: `tom` (cheio no ato principal do passo; contorno no par dele), `pequeno` (36 px, dentro de peca),
- *  `igual` (a mesma largura do irmao: o por fora e o pelo sistema lado a lado), `icone` antes do texto e `ocupado`
- *  (girador, aria-busy e o clique preso enquanto grava). */
-export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, className, children, onClick, ...resto }: {
-  tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; children: ReactNode;
+ *  `igual` (a mesma largura do irmao: o por fora e o pelo sistema lado a lado), `icone` antes do texto, `ocupado`
+ *  (girador, aria-busy e o clique preso enquanto grava; com `gerundio`, o texto vira ele: "Enviando…") e `confirmacao`
+ *  (#1006, de useConfirmacao: o texto vira o feito com o visto e a regiao viva ao lado o anuncia). */
+export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerundio, confirmacao, className, children, onClick, ...resto }: {
+  tom?: TomBotao; pequeno?: boolean; igual?: boolean; icone?: NomeIconeKit; ocupado?: boolean; gerundio?: string;
+  confirmacao?: Confirmacao; children: ReactNode;
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
+  const confirmado = !ocupado && !!confirmacao?.ativa;
+  const botao = (
     <button type="button" {...resto}
       className={cx("k-botao", `k-botao--${tom}`, pequeno && "k-botao--pequeno", igual && "medicao-botao--igual", className)}
+      data-estado={confirmado ? "confirmado" : undefined}
       aria-busy={ocupado || undefined} aria-disabled={ocupado || resto["aria-disabled"] || undefined}
       onClick={ev => { if (ocupado || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; } onClick?.(ev); }}>
-      {ocupado ? <Girador /> : icone && <IconeKit nome={icone} />}{children}
+      {ocupado ? <><Girador />{gerundio ?? children}</>
+        : confirmado ? <><IconeKit nome="visto" className="k-botao__visto" />{confirmacao!.texto}</>
+        : <>{icone && <IconeKit nome={icone} />}{children}</>}
     </button>
   );
+  if (!confirmacao) return botao;
+  // a regiao viva existe antes do feito (o leitor de tela so' anuncia a mudanca de uma regiao que ja' estava la')
+  return <>{botao}<span className="k-so-leitor" role="status">{confirmado ? confirmacao.anuncio : ""}</span></>;
 }
 
 /** O link do kit em forma de botao (ato que nao sai da pagina): "Registrar revisão", "Preparar PDF para assinatura". */
