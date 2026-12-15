@@ -19,6 +19,13 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   decisão do dono registrada na issue, com a imagem aprovada anexa quando existir. Ajuste pequeno segue direto.
 - **Há comparação de valores entre linhas? Use tabela, não cartões.** Cartão por item esconde a coluna que a pessoa
   quer correr com o olho.
+- **No celular (390 px), cartão só na lista de trabalho** (decisão do dono, #1013): fila de Medições, Avisos e
+  Licitações, onde se age numa linha por vez, viram um bloco por linha (`k-tabela--blocos`). Tela de valor (A Receber,
+  Fechamento, Obras) continua tabela, com a primeira coluna presa e o resto rolando dentro do cartão.
+- **Tabela enxuta** (#1013): o que identifica a mesma coisa fica numa coluna (o principal em negrito, o secundário
+  embaixo, em cinza); a coluna em que quase tudo é igual some e só a exceção ganha marca; a etiqueta da linha diz a
+  ação ("Renovar certidão", "Cobrar o boletim"), não só o problema; a ação frequente fica à vista e a rara vai no
+  `MaisAcoes`.
 - **Número que aparece em duas telas tem uma definição só**, calculada no backend (`.claude/rules/paineis.md`). Se a
   conta é outra, o rótulo é outro e a diferença fica registrada (ADR ou `docs/backlog.md`).
 - **Texto na tela** segue `.claude/rules/texto-na-tela.md`; os termos são os do `GLOSSARY.md`.
@@ -106,7 +113,7 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   protege se o recorte de cada página nova for declarado.
 - **Largura.** A 1024 px a página não rola de lado; tabela larga rola dentro da própria caixa. Celular (390 px) é
   requisito nas telas de leitura da diretoria: Início, Obras, página da obra, Fechamento e Resumo das medições; nelas
-  a tabela vira um bloco por linha. As telas de operação são de computador, mas a 390 px nada se sobrepõe.
+  a lista de trabalho vira um bloco por linha e a tabela de valor rola de lado (regra do cartão, acima). As telas de operação são de computador, mas a 390 px nada se sobrepõe.
   O caminho quebra em mais linhas quando não cabe; nada nele é cortado com reticências. Abaixo de 1280 px a busca do
   topo vira a lupa, que abre a linha da busca embaixo da barra.
 - **Acessibilidade mínima:** foco visível, teclado, `aria-live` em confirmação, tabela `sr-only` para gráfico. O

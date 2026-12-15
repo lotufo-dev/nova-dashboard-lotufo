@@ -1,18 +1,15 @@
 /* O Financeiro (Em aberto · Fechamento), do prototipo aprovado com o kit: so' o que kit.css ainda nao tem e a tela
    precisa. Prefixo fin-. Cor, canto e duracao so' por var() do kit. */
 
-/* A seta › no fim da linha clicavel do Em aberto: cinza, fica azul e anda 2 px com o mouse. A 390 px, quando a linha
-   vira bloco, a seta senta no canto de cima a' direita, na altura do titulo da medicao. */
+/* A seta › no fim da linha clicavel do Em aberto: cinza, fica azul e anda 2 px com o mouse. */
 .k-tabela > * > tr > .fin-ir { width: 1%; padding-left: 0; padding-right: var(--k-espaco-3); }
 .k-tabela > tbody > .fin-linha > .fin-ir { background: transparent; pointer-events: none; }
 .fin-ir__seta { color: var(--ta-cinza-400); transition: transform var(--k-duracao-curta) ease, color var(--k-duracao-curta) ease; }
 .fin-linha:hover .fin-ir__seta, .fin-linha:focus-within .fin-ir__seta { color: var(--ta-marca); transform: translateX(2px); }
+/* #1013 (decisao do dono, 15/12/2026): A Receber e' tela de valor; no celular continua tabela, com a obra presa a'
+   esquerda e o resto rolando dentro do cartao, para os valores seguirem comparaveis entre as linhas. */
 @media (max-width: 767px) {
-  .k-tabela--blocos > tbody > .fin-linha { padding-right: var(--k-espaco-10); }
-  .k-tabela--blocos > tbody > .fin-linha > .fin-ir { position: absolute; grid-column: auto; grid-row: auto; top: var(--k-espaco-4); right: var(--k-espaco-3); width: auto; padding: 0; }
-  .k-tabela--blocos > * > .k-tabela__grupo > .fin-ir { display: none; }
-  /* a celula com selo longo ocupa a linha inteira do bloco */
-  .k-tabela--blocos > tbody > .k-tabela__linha > .fin-bloco-largo { grid-column: 1 / -1; }
+  .fin-tabela-aberto { min-width: 720px; }
 }
 
 /* Chegada vinda do Fechamento: a parte do ano de origem destacada no apoio do numero Em aberto */
