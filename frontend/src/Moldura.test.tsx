@@ -104,11 +104,24 @@ describe("Moldura", () => {
     expect(raiz.classList.contains("k-casca--recolhido")).toBe(false);
   });
 
+  it("recolher e abrir deslizam so' o conteudo do menu, e so' no clique (#1004, item 8)", () => {
+    const { raiz } = montar();
+    expect(raiz.classList.contains("k-casca--trocando")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Recolher o menu" }));
+    expect(raiz.classList.contains("k-casca--trocando")).toBe(true);
+    // a animacao de um filho nao encerra a do menu
+    fireEvent.animationEnd(document.querySelector(".k-menu__marca")!);
+    expect(raiz.classList.contains("k-casca--trocando")).toBe(true);
+    fireEvent.animationEnd(document.querySelector(".k-casca__lateral > .k-menu")!);
+    expect(raiz.classList.contains("k-casca--trocando")).toBe(false);
+  });
+
   it("a escolha guardada vale na proxima vez", () => {
     localStorage.setItem("menu-lateral-ta", "recolhido");
     const { raiz } = montar();
     expect(raiz.classList.contains("k-casca--recolhido")).toBe(true);
     expect(screen.getByRole("button", { name: "Abrir o menu" })).toBeTruthy();
+    expect(raiz.classList.contains("k-casca--trocando")).toBe(false);
   });
 
   it("abaixo de 1280 px o menu e' gaveta: abre com o foco no primeiro item; Esc, X e veu fecham e devolvem o foco", () => {
