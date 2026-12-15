@@ -7,7 +7,7 @@ import {
 } from "./financeiroDados";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { Aviso, Dica, DicaIcone, Esqueleto, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
+import { AnuncioCarga, Aviso, Dica, DicaIcone, Esqueleto, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
 import type { Ir } from "./rota";
 
 // A aba Fechamento do Financeiro (docs/adr/0023), do prototipo aprovado: os cinco numeros do ano, os avisos de
@@ -644,7 +644,7 @@ export function CarregandoFechamento() {
   );
   return (
     <>
-      <span className="k-so-leitor" role="status">Carregando o Fechamento</span>
+      <AnuncioCarga rotulo="Carregando o Fechamento" />
       <section className="k-cartao k-cartao--sem-recuo k-numeros k-numeros--5" data-estado="carregando" aria-busy="true" aria-label="Números">
         <div className="k-numeros__grade">{["Medido", "Aprovado", "Protocolado", "Recebido", "Em aberto"].map(c)}</div>
       </section>

@@ -175,6 +175,9 @@ describe("Medições: a Fila no kit, por responsável (#925)", () => {
     const tabela = await abrir();
     const delta = within(linhaDa(tabela, "Hospital Delta")).getByRole("link", { name: "Gerar espelho: 21ª medição de Hospital Delta" });
     expect([delta.textContent, delta.getAttribute("href")]).toEqual(["Gerar espelho", "/obras/21/medicoes/210#passo-3"]);
+    // #1029: o espelho ja' feito por fora e' a outra saida do passo, no mesmo lugar
+    const fora = within(linhaDa(tabela, "Hospital Delta")).getByRole("link", { name: "Espelho já feito por fora? Registrar: 21ª medição de Hospital Delta" });
+    expect([fora.textContent, fora.getAttribute("href")]).toEqual(["Já feito por fora?", "/obras/21/medicoes/210#passo-3"]);
     expect(within(linhaDa(tabela, "Maternidade Beta")).getByRole("link", { name: /^Enviar ao órgão:/ })).toBeTruthy();
     const iniciar = within(linhaDa(tabela, "Sede Alfa")).getByRole("link", { name: "Iniciar medição: Sede Alfa" });
     expect(iniciar.getAttribute("href")).toBe("/obras/1/medicoes/nova?competencia=2026-11");

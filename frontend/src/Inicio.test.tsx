@@ -108,7 +108,11 @@ describe("Início no kit", () => {
     api.mockImplementation(() => new Promise(() => {}));
     render(<Inicio ir={vi.fn()} usuario={OPERA} />);
     expect(screen.getByRole("heading", { level: 1, name: "Início" }).className).toContain("k-so-leitor");
-    expect(screen.getByRole("status").textContent).toBe("Carregando o início…");
+    // a forma da tela no lugar do texto (#1007): os tres numeros e as duas tabelas, com o cabecalho de verdade
+    expect(screen.getAllByRole("status").map(e => e.textContent)).toContain("Carregando o início…");
+    expect(document.querySelectorAll(".k-numero[data-estado='carregando']").length).toBe(3);
+    expect(screen.getAllByRole("columnheader", { name: "Sem movimentação" }).length).toBe(2);
+    expect(screen.queryByRole("region", { name: /^Medições/ })).toBeNull();
     cleanup();
     const { ApiErro } = await import("./api");
     await abrir(OPERA, { "/api/medicoes/lista": new ApiErro(500, "Servidor indisponível") });

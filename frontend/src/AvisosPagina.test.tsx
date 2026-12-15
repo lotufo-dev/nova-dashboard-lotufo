@@ -138,17 +138,17 @@ describe("Avisos: página própria, por data e por assunto", () => {
     expect(screen.queryByRole("heading", { level: 2, name: "Agenda" })).toBeNull();
   });
 
-  it("Agenda: o que ainda vai vencer, em ordem de data, com os dias, a obra ou a empresa, o que é e o assunto", async () => {
+  it("Agenda: o que ainda vai vencer, em ordem de data, com os dias, a obra ou a empresa, o que é e a ação que pede (#1013)", async () => {
     await abrir("/avisos", FILA);
     const agenda = bloco("Agenda");
     expect(limpo(agenda.querySelector(".cartao__cabeca .contador"))).toBe("44 avisos");
     expect(within(agenda).getAllByRole("heading", { level: 3 }).map(h => `${limpo(h)} ${limpo(h.parentElement!.querySelector(".contador [aria-hidden='true']:not(.glifo)"))}`))
       .toEqual(["Esta semana 2", "Este mês 1", "Próximos 90 dias 1"]);
     expect(linhasDe(agenda)).toEqual([
-      ["hoje", "Construtora AlfaConstrutora Alfa: FGTS vence", "Certidões"],
-      ["em 5 dias", "MaternidadeMaternidade: vigência termina", "Prazos"],
-      ["em 20 dias", "GranitoGranito: execução termina", "Prazos"],
-      ["em 60 dias", "GranitoGranito: vigência termina", "Prazos"],
+      ["hoje", "Construtora AlfaConstrutora Alfa: FGTS vence", "Renovar certidão"],
+      ["em 5 dias", "MaternidadeMaternidade: vigência termina", "Pedir prorrogação"],
+      ["em 20 dias", "GranitoGranito: execução termina", "Pedir prorrogação"],
+      ["em 60 dias", "GranitoGranito: vigência termina", "Pedir prorrogação"],
     ]);
     // vence em até 30 dias = vence em breve, com forma além da cor; depois disso, neutro e sem símbolo
     expect([...agenda.querySelectorAll(".avs-linha > .selo")].map(s => [s.className, s.querySelector(".glifo")?.className ?? null])).toEqual([
@@ -181,8 +181,8 @@ describe("Avisos: página própria, por data e por assunto", () => {
     fireEvent.click(botao);
     expect(botao.getAttribute("aria-expanded")).toBe("true");
     const itens = document.getElementById(botao.getAttribute("aria-controls")!)!;
-    expect(linhasDe(itens)).toEqual([["há 400 dias", "reajuste sem resposta", "Reajustes"],
-      ["há 30 dias", "garantia não cobre o fim da execução", "Garantias"], ["há 3 dias", "execução vencida", "Prazos"]]);
+    expect(linhasDe(itens)).toEqual([["há 400 dias", "reajuste sem resposta", "Cobrar a resposta"],
+      ["há 30 dias", "garantia não cobre o fim da execução", "Estender a garantia"], ["há 3 dias", "execução vencida", "Pedir prorrogação"]]);
     expect(itens.querySelector(".avs-linha__obra")).toBeNull();          // o grupo já diz a obra
     expect([...itens.querySelectorAll(".avs-linha__link")].map(l => l.getAttribute("href")))
       .toEqual(["/obras/7/reajuste", "/documentos/garantias?empresa=3", "/obras/7/prazos"]);
@@ -191,8 +191,8 @@ describe("Avisos: página própria, por data e por assunto", () => {
     expect(within(vencidos).getByRole("button", { name: "Maternidade" }).getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(botao);
     expect(botao.getAttribute("aria-expanded")).toBe("false");
-    expect(linhasDe(vencidos)).toEqual([["há 90 dias", "reajuste sem resposta", "Reajustes"],
-      ["há 15 dias", "3ª Medição: aprovado abaixo do pedido", "Medições"]]);
+    expect(linhasDe(vencidos)).toEqual([["há 90 dias", "reajuste sem resposta", "Cobrar a resposta"],
+      ["há 15 dias", "3ª Medição: aprovado abaixo do pedido", "Conferir o aprovado"]]);
   });
 
   it("todo vencido aparece, sem limite de idade nem corte '… e mais N' (#656): só deixa de ser lista corrida", async () => {
@@ -218,7 +218,7 @@ describe("Avisos: página própria, por data e por assunto", () => {
     expect(abas().map(a => a.getAttribute("href")))
       .toEqual(["/avisos?obra=7", "/avisos?obra=7&familia=prazos", "/avisos?obra=7&familia=reajustes", "/avisos?obra=7&familia=garantias"]);
     expect(within(bloco("Vencidos por obra")).getByRole("button", { name: "Granito" }).getAttribute("aria-expanded")).toBe("true");
-    expect(linhasDe(bloco("Vencidos por obra"))).toEqual([["há 3 dias", "execução vencida", "Prazos"]]);
+    expect(linhasDe(bloco("Vencidos por obra"))).toEqual([["há 3 dias", "execução vencida", "Pedir prorrogação"]]);
     const limpar = screen.getByRole("link", { name: "Todos os avisos" });
     expect(limpar.getAttribute("href")).toBe("/avisos?familia=prazo");
     await act(async () => { fireEvent.click(limpar); });
@@ -262,7 +262,7 @@ describe("Avisos: página própria, por data e por assunto", () => {
         certidao({ nivel: "critico", dias: null, data: "2026-11-01", mensagem: "Construtora Alfa: FGTS vencida" }),
         certidao({ entidade_id: 4, entidade: "Construtora Beta", dias: null, data: "2026-11-20", mensagem: "Construtora Beta: FGTS vence" })]);
       expect(grupos()).toEqual([["Construtora AlfaCertidões", "1", "há 10 dias"], ["GranitoPrazos", "1", "há 2 dias"]]);
-      expect(linhasDe(bloco("Agenda"))).toEqual([["em 9 dias", "Construtora BetaConstrutora Beta: FGTS vence", "Certidões"]]);
+      expect(linhasDe(bloco("Agenda"))).toEqual([["em 9 dias", "Construtora BetaConstrutora Beta: FGTS vence", "Renovar certidão"]]);
     } finally { vi.useRealTimers(); }
   });
 

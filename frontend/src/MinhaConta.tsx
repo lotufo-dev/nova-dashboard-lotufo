@@ -7,7 +7,7 @@ import { Girador, IconeKit, LogoMicrosoft, type NomeIconeKit } from "./iconesKit
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import { tituloDe } from "./navegacao";
-import { Aviso, CabecaPagina, Esqueleto, Falha, Janela, Pares, Selo, Soltar, type TomSelo } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Pares, Selo, Soltar, type TomSelo } from "./pecasKit";
 import { pode } from "./permissoes";
 import { parseRota, type Busca, type Ir, type Origem, type Rota } from "./rota";
 import { EVENTO_ABRIR_SINO } from "./Sino";
@@ -730,8 +730,8 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     let corpoAcessos: ReactNode = null;
     if (acessos.fase === "carregando") {
       corpoAcessos = (
-        <div className="k-pilha k-pilha--2" role="status" aria-busy="true">
-          <span className="k-so-leitor">Carregando…</span><Esqueleto forma="longo" /><Esqueleto forma="medio" /><Esqueleto forma="longo" />
+        <div className="k-pilha k-pilha--2" aria-busy="true">
+          <AnuncioCarga rotulo="Carregando…" /><Esqueleto forma="longo" /><Esqueleto forma="medio" /><Esqueleto forma="longo" />
         </div>
       );
     } else if (acessos.fase === "falha") {

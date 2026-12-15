@@ -12,6 +12,7 @@ import Selo from "./Selo";
 import { LinhaPleito, partesDoEnvio, pleitoEmLinha, type DesfechoPleito } from "./Prazos";
 import { situacaoDoNivel } from "./situacao";
 import Falha from "./Falha";
+import { Carregando } from "./pecasKit";
 
 // Aba Reajuste da obra (bloco 7; spec §7.2; NAVEGACAO.md › Obra): um grupo por data-base, com ancora
 // (`#db-2023-01`): o cartao do ciclo corrente (situacao, pleito e apostilamento, a tabela por competencia e a
@@ -394,7 +395,7 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   useEffect(() => { if (foco && focarPorId(foco)) setFoco(null); }, [foco, dados]);
 
   if (erro) return <Falha>{erro}</Falha>;
-  if (!dados) return <section className="cartao"><div className="vazio"><p>Carregando…</p></div></section>;
+  if (!dados) return <section className="cartao"><Carregando rotulo="Carregando o reajuste…" linhas={4} /></section>;
   const grupos = dados.competencias_por_ciclo ?? [];
   if (dados.ciclos.length === 0 && dados.pleitos.length === 0 && apostilamentos.length === 0 && grupos.length === 0) {
     return <section className="cartao"><div className="vazio vazio--curto"><p>Nenhuma data-base.</p></div></section>;

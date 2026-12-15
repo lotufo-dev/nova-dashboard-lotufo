@@ -487,7 +487,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     </Bloco>
   );
   const passoEspelhos = (
-    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar} medicao={{ id: m.id, tipo: m.tipo }}
+    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar}
+      medicao={{ id: m.id, tipo: m.tipo, estado: m.estado, espelhoFora: m.espelho_fora ?? null }}
+      alcanceFora={grupo.filter(x => x.estado === "boletim_recebido").map(x => tituloMedicao(x))}
       referencias={referencias} inicial={{ numero: m.numero, competencia: m.competencia }}
       abrirForm={podeEditar && ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido"].includes(m.estado) && !espVigente}
       feito={feitoDe(3)} atual={nomeAtual} aoIrAtual={irAtual}
@@ -849,7 +851,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         {envioAberto ? (
           <EnvioNotaTa envios={envios.envios} erro={envios.erro} medicaoId={m.id} outras={envios.outros} podeEditar={podeEditar}
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
-            aoMudar={aviso => { setErro(""); if (aviso) mostrar({ titulo: aviso }); recarregar(); }}
+            aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); recarregar(); }}
             pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
             {(email, anexos) => grade(email, anexos ?? resumo)}
           </EnvioNotaTa>

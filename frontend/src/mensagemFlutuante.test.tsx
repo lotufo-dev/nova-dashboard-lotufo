@@ -16,6 +16,18 @@ function Disparo({ mensagem, rotulo = "Disparar" }: { mensagem: Mensagem; rotulo
 const passar = (s: number) => { for (let i = 0; i < s; i++) act(() => { vi.advanceTimersByTime(1000); }); };
 
 describe("mensagem flutuante", () => {
+  it("o marco do fim da tarefa longa (#1006): o visto dentro do anel, só no sucesso", () => {
+    render(<ProvedorMensagens>
+      <Disparo mensagem={{ titulo: "Nota enviada ao órgão.", texto: "Para a@b.br, às 10:00.", marco: true }} />
+      <Disparo rotulo="Alerta" mensagem={{ titulo: "Cuidado.", tom: "alerta", marco: true }} />
+    </ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Disparar" }));
+    const toast = screen.getByRole("status");
+    expect(toast.querySelector(".k-marco > .k-toast__icone")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Alerta" }));
+    expect(screen.getByRole("alert").querySelector(".k-marco")).toBeNull();
+  });
+
   it("a pilha é região viva desde o início; a mensagem é status com título, texto e X", () => {
     render(<ProvedorMensagens><Disparo mensagem={{ titulo: "Envio registrado.", texto: "BRT · medição 12" }} /></ProvedorMensagens>);
     const pilha = document.querySelector(".k-toast-pilha")!;

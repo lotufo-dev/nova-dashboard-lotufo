@@ -107,7 +107,12 @@ export type Medicao = {
   capa_divergencias?: string[];
   /** a prevista que nao vai acontecer: a administracao deu baixa (sai da Fila e da Inicio), com o motivo e quem */
   baixa_em?: string | null; baixa_motivo?: string | null; baixa_por_nome?: string | null;
+  /** #1029: o espelho feito fora do sistema registrado no passo Espelhos (o dia, a justificativa, o PDF se houver) */
+  espelho_fora?: EspelhoFora | null;
 };
+
+export type EspelhoFora = { feito_em: string; justificativa: string; nome: string | null; tamanho: number | null;
+  criado_em: string; usuario: string | null };
 
 // dinheiro mora em formato.ts (F-86: sinal de menos U+2212); continua exportado daqui para quem ja importa
 export { brl };

@@ -9,6 +9,7 @@ import { brl, fmtTamanho } from "./formato";
 import { fmtData, fmtDataPura } from "./tempo";
 import "./planilhaCarta.css";
 import Falha from "./Falha";
+import { Carregando } from "./pecasKit";
 
 // Planilha/carta da medicao (issue #289; spec 2026-10-20 §2.1, "Quem clica", passos 1 e 2). O cartao "Nova
 // planilha/carta" e' o primeiro passo da medicao: nº e periodo sugeridos, valor pedido, oficio e planilha arrastados,
@@ -249,7 +250,7 @@ export function NovaPlanilhaCarta({ contratoId, tipo: tipoInicial, tipoFixo = fa
   }
 
   if (erroSug) return <Falha>Não foi possível abrir a planilha/carta: {erroSug}</Falha>;
-  if (!sug) return <p role="status">Carregando…</p>;
+  if (!sug) return <Carregando rotulo="Carregando a sugestão…" />;
 
   return (
     <form className="cartao__corpo pilha" onSubmit={registrar} aria-label="Nova planilha/carta">

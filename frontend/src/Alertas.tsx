@@ -27,6 +27,7 @@ export type Aviso = {
   data_base_mes?: string | null; // A10: a data-base do aviso de reajuste
   // A8: a data do fato; "prazo" = o dia em que vence (ou venceu), "desde" = o dia em que o fato comecou
   data?: string | null; sentido?: "prazo" | "desde" | null;
+  quem_age?: "lotufo" | "orgao";  // docs/adr/0027: no instrumento de prazo pendente, quem tem de agir
 };
 
 const ABAS_OBRA: readonly string[] = ["medicoes", "prazos", "reajuste", "documentos", "contrato"] satisfies AbaObra[];

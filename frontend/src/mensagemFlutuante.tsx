@@ -33,6 +33,9 @@ export type Mensagem = {
   /** A comemoracao curta (#1012): fagulhas saem do visto uma vez, em 0,6 s, e nada mais muda. So' o fim do ciclo da
    *  medicao (o Recebido) a usa; com menos movimento, nao aparece. */
   comemorar?: boolean;
+  /** O fim de uma tarefa longa (#1006: a nota ao faturamento, o protocolo ao orgao): o visto salta e um anel abre em volta
+   *  dele, uma vez. O titulo diz o que saiu; o texto, para quem. So' no tom sucesso. */
+  marco?: boolean;
 };
 
 /** Quantas fagulhas a comemoracao solta (cada uma num angulo, pela variavel --k-festa-i). */
@@ -134,7 +137,7 @@ function useAbaEscondida(): boolean {
 }
 
 /** Uma mensagem (.k-toast). Usada pelo provedor; solta, serve a' vitrine e a quem tiver pilha propria. */
-export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, comemorar, aoSair }: Mensagem & { aoSair: () => void }) {
+export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, comemorar, marco, aoSair }: Mensagem & { aoSair: () => void }) {
   const total = desfazer ? SEGUNDOS_DESFAZER : SEGUNDOS_MENSAGEM;
   const [resta, setResta] = useState(total);
   const [mouse, setMouse] = useState(false);
@@ -166,7 +169,9 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
       onMouseEnter={() => setMouse(true)} onMouseLeave={() => setMouse(false)}
       onFocus={() => setFoco(true)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setFoco(false); }}>
-      <IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" />
+      {marco && tom === "sucesso"
+        ? <span className="k-marco"><IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" /></span>
+        : <IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" />}
       {comemorar && (
         <span className="k-toast__festa" aria-hidden="true">
           {Array.from({ length: FAGULHAS }, (_, i) => <i key={i} style={{ "--k-festa-i": i } as CSSProperties} />)}
