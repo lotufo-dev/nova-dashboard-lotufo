@@ -891,12 +891,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   return <>{children(email, anexos)}</>;
 }
 
-/** O apoio da linha: a validade da certidao no tom do prazo, o "não anexada" da regularidade. */
+/** O apoio da linha: a validade da certidao no tom do prazo, o "não anexada" da regularidade e da FRC assinada
+ *  (issue #1031: o anexo que falta no e-mail tem um selo so', no mesmo tom). */
 function apoioDaLinha(l: LinhaAnexo): ReactNode {
   if (l.certidao && l.apoio && (l.estado === "aviso" || l.estado === "vencida")) {
     return <span className={`k-prazo k-prazo--texto k-prazo--${l.estado === "vencida" ? "ruim" : "alerta"}`}>{l.apoio}</span>;
   }
-  if (l.estado === "falta" && !l.apoio && l.acao?.tipo === "regularidade") return <Selo tom="alerta" pequeno>não anexada</Selo>;
+  if (l.estado === "falta" && !l.apoio && (l.acao?.tipo === "regularidade" || l.chave.startsWith("frc:"))) return <Selo tom="alerta" pequeno>não anexada</Selo>;
   return l.apoio ?? undefined;
 }
 

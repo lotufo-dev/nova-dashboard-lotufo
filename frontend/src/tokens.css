@@ -236,11 +236,25 @@
    situacao e' o tom de texto da propria situacao, em fio fino; as misturas antigas de contorno e o vermelho escurecido
    do botao destrutivo sairam. */
 :root {
+  /* movimento (#1005): toda transicao e animacao do sistema tira o tempo e a curva daqui (o kit tambem, pelas
+     --k-duracao-*). Quando animar e o que animar: secao "Movimento" de .claude/rules/frontend.md. Com
+     prefers-reduced-motion as duracoes vao a zero (bloco no fim desta folha). */
+  --duracao-imediata: 40ms;   /* resposta ao clique: o retorno do apertar, nunca acima disto */
+  --duracao-curta: 150ms;     /* troca de estado: cor, fundo e borda ao passar o mouse, seta que gira, painel sob a linha */
+  --duracao-media: 200ms;     /* abrir e fechar: menu, mensagem flutuante, lista solta */
+  --duracao-longa: 300ms;     /* gaveta lateral que entra e sai */
+  --curva-entrar: cubic-bezier(.16, 1, .3, 1);  /* o que aparece: sai rapido e assenta devagar */
+  --curva-sair: cubic-bezier(.7, 0, .84, 0);    /* o que some: comeca devagar e acelera para fora */
+  --curva-mover: cubic-bezier(.65, 0, .35, 1);  /* o que ja esta na tela e muda de lugar ou de estado */
+  --duracao-festa: 600ms;     /* a comemoracao do Recebido (#1012): fagulhas e o visto elastico, uma vez */
+  --curva-fagulha: cubic-bezier(.2, .8, .3, 1);    /* a fagulha da comemoracao sai rapido e para devagar */
+  --curva-elastica: cubic-bezier(.34, 1.56, .64, 1); /* o visto da comemoracao passa do tamanho e volta */
+
   /* menu lateral (Casca.tsx): a fundacao so' tem o menu aberto (--largura-menu). Recolhido fica a coluna do icone;
      no celular o menu aberto cobre a tela. */
   --largura-menu-recolhido: 64px;
-  --menu-duracao: 200ms;
-  --menu-curva: cubic-bezier(.65, 0, .35, 1);
+  --menu-duracao: var(--duracao-media);
+  --menu-curva: var(--curva-mover);
   --menu-sombra-sobreposto: 8px 0 0 var(--cor-veu);
   /* menu em areas (#814): 14 paginas no lugar de 10, entao o item fica um pouco mais baixo que os 40 px do botao; o
      nome da area vai em 12 px, e um fio separa as areas quando o menu esta' recolhido */
@@ -354,7 +368,7 @@ button:where(:not([class^="k-"], [class*=" k-"])), .btn {
   color: var(--cor-tinta);
   font-size: var(--texto-corpo); font-weight: var(--peso-forte); line-height: var(--entrelinha-justa);
   cursor: pointer;
-  transition: background .12s ease, border-color .12s ease;
+  transition: background var(--duracao-curta) var(--curva-mover), border-color var(--duracao-curta) var(--curva-mover);
 }
 button:where(:not([class^="k-"], [class*=" k-"])):hover:not(:disabled), .btn:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
 button:where(:not([class^="k-"], [class*=" k-"])):active:not(:disabled), .btn:active:not(:disabled) { background: var(--cor-papel-escuro); box-shadow: none; }
@@ -389,7 +403,7 @@ input:where(:not([class^="k-"], [class*=" k-"])), select:where(:not([class^="k-"
   border-radius: var(--raio-controle);
   background: var(--cor-superficie);
   font-size: var(--texto-corpo);
-  transition: border-color .12s ease;
+  transition: border-color var(--duracao-curta) var(--curva-mover);
 }
 /* caixa de marcar e de opcao: o tamanho do proprio controle, sem a altura do campo de texto */
 input:where([type="checkbox"], [type="radio"]):where(:not([class^="k-"], [class*=" k-"])) { height: auto; padding: 0; accent-color: var(--cor-tinta); }
@@ -589,7 +603,7 @@ td, th { font-variant-numeric: tabular-nums; }
   border: 0; border-radius: var(--raio-controle); background: none;
   color: var(--cor-menu-texto-secundario); text-decoration: none;
   font-size: var(--texto-menu); font-weight: var(--peso-medio); line-height: var(--entrelinha); text-align: left;
-  transition: background .15s ease;
+  transition: background var(--duracao-curta) var(--curva-mover);
 }
 .menu__item:hover { background: var(--cor-menu-realce); color: var(--cor-menu-texto); }
 .menu__item[aria-current="page"] { background: var(--cor-menu-realce); color: var(--cor-menu-texto); font-weight: var(--peso-forte); }
@@ -761,7 +775,7 @@ td, th { font-variant-numeric: tabular-nums; }
 .tabela tbody tr:last-child td { border-bottom: 0; }
 
 /* sem zebra (#720): as linhas se separam pelo fio; a linha clicavel escurece ao passar o mouse */
-.tabela tbody tr.linha { transition: background .12s ease; }
+.tabela tbody tr.linha { transition: background var(--duracao-curta) var(--curva-mover); }
 .tabela tbody tr.linha:hover > td { background: var(--cor-papel-sombreado); }
 
 /* Cabecalho de GRUPO: um `<tbody>` por entidade na matriz de certidoes, aberto por
@@ -1033,14 +1047,19 @@ span.aviso { display: inline-flex; }
 label.btn:has(input[type="file"]:focus-visible) { outline: 2px solid var(--cor-foco); outline-offset: 2px; }
 
 /* o unico momento animado da tela: o painel que se abre sob a linha */
-.painel > td > * { animation: abrir-painel .14s cubic-bezier(.16, 1, .3, 1); }
+.painel > td > * { animation: abrir-painel var(--duracao-curta) var(--curva-entrar); }
 @keyframes abrir-painel {
   from { opacity: 0; transform: translateY(-3px); }
   to   { opacity: 1; transform: none; }
 }
+/* Menos movimento (#1005): nada se move no sistema inteiro, nas telas antigas e nas do kit. As duracoes vao a zero, a
+   transicao que ainda existir acaba em .01ms (o fim dela continua acontecendo) e as animacoes param; so' o girador
+   segue, devagar (regra do kit, kit.css), porque diz que algo esta' agindo. */
 @media (prefers-reduced-motion: reduce) {
+  :root { --duracao-imediata: 0ms; --duracao-curta: 0ms; --duracao-media: 0ms; --duracao-longa: 0ms; --duracao-festa: 0ms; }
   .painel > td > * { animation: none; }
-  * { transition-duration: .01ms !important; }
+  *, *::before, *::after { transition-duration: .01ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
+  *:not(.k-girador), *::before, *::after { animation: none !important; }
 }
 
 /* provisorio (protocolado sem atestado): hachura CLARA por cima da barra, que fica
@@ -1134,7 +1153,7 @@ label.btn:has(input[type="file"]:focus-visible) { outline: 2px solid var(--cor-f
 details.cartao > summary.cartao__cabeca { cursor: pointer; list-style: none; }
 details.cartao > summary.cartao__cabeca::-webkit-details-marker { display: none; }
 details.cartao > summary.cartao__cabeca:hover { background: var(--cor-papel-sombreado); }
-details.cartao > summary .seta { flex: none; transition: transform .15s ease; }
+details.cartao > summary .seta { flex: none; transition: transform var(--duracao-curta) var(--curva-mover); }
 details.cartao[open] > summary .seta { transform: rotate(90deg); }
 /* opcoes de radio com legenda (etapa do protocolo): o fieldset sem a moldura do navegador */
 .opcoes { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; }
@@ -1475,7 +1494,7 @@ a.contagem:hover .dado__valor { color: var(--cor-menu-realce); text-decoration: 
 .carta-rec > summary::-webkit-details-marker { display: none; }
 .carta-rec > summary .campo__rotulo { cursor: pointer; }
 .carta-rec > summary:hover .campo__rotulo { color: var(--cor-tinta); }
-.carta-rec > summary .seta { flex: none; transition: transform .15s ease; }
+.carta-rec > summary .seta { flex: none; transition: transform var(--duracao-curta) var(--curva-mover); }
 .carta-rec[open] > summary { margin-bottom: 8px; }
 .carta-rec[open] > summary .seta { transform: rotate(90deg); }
 

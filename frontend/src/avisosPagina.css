@@ -90,7 +90,7 @@
   flex: none; width: 0; height: 0;
   border-top: var(--espaco-mini) solid transparent; border-bottom: var(--espaco-mini) solid transparent;
   border-left: calc(var(--espaco-mini) * 1.5) solid var(--cor-tinta);
-  transition: transform .12s ease;
+  transition: transform var(--duracao-curta) var(--curva-mover);
 }
 .avs-abre[aria-expanded="true"] .avs-abre__seta { transform: rotate(90deg); }
 /* o resumo dos assuntos, alinhado com o nome (depois da seta) */

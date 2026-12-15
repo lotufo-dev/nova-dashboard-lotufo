@@ -113,6 +113,29 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
   glifo é decorativo: a palavra ao lado (ou um texto `sr-only`) diz a situação.
 - Teste ao lado do componente (`X.test.tsx`, vitest + jsdom).
 
+## Movimento
+
+Sem biblioteca de animação: CSS e o que o navegador já tem. Tempo e curva só pelas variáveis de `tokens.css`;
+`movimento.test.ts` reprova tempo, curva ou propriedade pesada escritos numa transição.
+
+- **O que se usa toda hora não anima.** Fila, tabela, filtro, busca e troca de aba de uso diário trocam na hora.
+  Movimento só no que é raro (mensagem flutuante, janela, gaveta) ou no que orienta (de onde veio, para onde foi).
+- **Tempo pelo papel.** `--duracao-imediata` (até 40 ms) é o retorno do clique; `--duracao-curta` a troca de estado
+  (cor, fundo, seta que gira); `--duracao-media` abrir e fechar (menu, mensagem, lista solta); `--duracao-longa` só a
+  gaveta. Nada passa de 300 ms: o que é mais lento parece travado. A exceção única é a comemoração do Recebido
+  (`--duracao-festa`, 600 ms, `--curva-fagulha` e `--curva-elastica`; decisão do dono de 15/12/2026, #1012): não
+  segura nada, porque a página já mudou embaixo dela.
+- **Curva, nunca linear.** `--curva-entrar` no que aparece, `--curva-sair` no que some, `--curva-mover` no que já
+  está na tela e muda de lugar ou de estado. `linear` só no giro contínuo (girador) e no degrau de visibilidade.
+- **Interrompível: `transition` em vez de `@keyframes`** sempre que o estado pode mudar no meio (abre e fecha, passa
+  e sai o mouse); a transição parte de onde está. `@keyframes` só na entrada de algo que não volta no meio, e no laço
+  (girador, pulso do esqueleto).
+- **Só posição, escala, opacidade e desfoque se movem** (`transform`, `opacity`, `filter`), além da troca de cor.
+  Largura, altura, margem e posição (`top`, `left`) fazem a tela recalcular a cada quadro e não animam; as três
+  exceções antigas estão listadas no teste e no `docs/backlog.md`.
+- **Menos movimento (`prefers-reduced-motion`): nada se move.** O bloco no fim de `tokens.css` zera as durações e para
+  as animações no sistema inteiro; só o girador segue, devagar. Peça nova não precisa repetir o bloco.
+
 ## Antes de abrir PR de tela
 
 1. `cd frontend && npm test && npm run typecheck && npm run lint`.
