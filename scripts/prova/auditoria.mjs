@@ -170,7 +170,8 @@ export async function auditar(pagina) {
       if (botoes.length > 1) achar("mais de uma ação principal", area, botoes.map(b => b.textContent.trim()).join(" | "), `${botoes.length} botões cheios`);
     }
     // Cantos concentricos (#1012): a caixa arredondada encostada no canto de outra arredondada tem o raio de fora menos
-    // a folga entre as duas (com 1 px de tolerancia); folga maior que o raio de fora deixa o de dentro livre.
+    // a folga entre as duas (com 1 px de tolerancia). Folga de metade do raio de fora ou mais deixa o de dentro livre
+    // (o olho ja' nao liga os dois cantos), e a caixa que flutua (dica, lista solta) nao esta' dentro de verdade.
     if (ta) {
       for (const el of raiz.querySelectorAll("*")) {
         const rIn = parseFloat(estilo(el).borderTopLeftRadius), b = el.getBoundingClientRect();
@@ -185,7 +186,7 @@ export async function auditar(pagina) {
         if (!fora) continue;
         const f = fora.getBoundingClientRect(), rOut = parseFloat(estilo(fora).borderTopLeftRadius);
         const folga = Math.max(b.left - f.left, b.top - f.top);
-        if (folga < 0 || folga >= rOut || Math.abs(b.left - f.left - (b.top - f.top)) > 2) continue;
+        if (folga < 0 || folga >= rOut / 2 || /absolute|fixed/.test(estilo(el).position) || Math.abs(b.left - f.left - (b.top - f.top)) > 2) continue;
         const certo = rOut - folga;
         if (Math.abs(rIn - certo) > 1) achar("canto não concêntrico", el, "", `${rIn}px dentro de ${rOut}px com ${Math.round(folga)}px de folga: pede ${Math.round(certo)}px`);
       }

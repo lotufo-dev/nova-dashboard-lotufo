@@ -134,8 +134,8 @@ Decisão do dono de 15/12/2026, pelas dicas dos vídeos (issue #1012):
 - **Uma ação principal por área** (cartão, janela, alto da página): um `.k-botao--cheio`, na cor de destaque, que no kit é
   o azul de ação `--ta-marca`; as outras em contorno ou texto. O botão cheio de linha de tabela não conta.
 - **Cantos concêntricos.** A caixa arredondada encostada no canto de outra leva o raio de fora menos a folga entre as
-  duas (o `.k-cartao__rolagem` de 15 px dentro do cartão de 16 com borda de 1). Folga maior que o raio de fora deixa o
-  de dentro livre.
+  duas (o `.k-cartao__rolagem` de 15 px dentro do cartão de 16 com borda de 1; a seta do `.k-periodo`, 6 px a 4 px do
+  canto 10). Folga de metade do raio de fora ou mais deixa o de dentro livre.
 - **Comemoração só no fim do ciclo.** O Recebido registrado à mão confirma com `useMensagem({ comemorar: true })`: o
   visto entra elástico e oito fagulhas saem dele uma vez, em `--k-duracao-festa`; nada fica na tela depois, e com menos
   movimento não aparece. Nenhum outro ato comemora.
