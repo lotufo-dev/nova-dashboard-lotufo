@@ -180,6 +180,12 @@
   --k-curva-pulso: cubic-bezier(0.4, 0, 0.6, 1);   /* a curva do animate-pulse */
   --k-duracao-pulso-sino: 1.5s;            /* o pulso do sino com notificação não vista (#957; animate-ping do Tailwind) */
   --k-curva-pulso-sino: cubic-bezier(0, 0, 0.2, 1);  /* a curva do animate-ping */
+  /* resposta ao clique (#1006): o botão afunda já no toque (40 ms, sem esperar o servidor) e o visto da confirmação salta
+     de leve ao aparecer; o anel em volta do visto marca só o fim das tarefas longas (envio ao faturamento e ao órgão) */
+  --k-duracao-imediata: var(--duracao-imediata);   /* o botão afundando ao clicar (40 ms) */
+  --k-escala-pressionado: 0.97;            /* quanto o botão afunda */
+  --k-duracao-visto: 240ms;                /* o visto da confirmação saltando */
+  --k-duracao-anel: 600ms;                 /* o anel em volta do visto do fim da tarefa longa */
   --k-espera-esqueleto: 300ms;             /* o esqueleto só aparece se a leitura passar disto (regra da casca) */
 
   /* área de toque (conferência): a área que recebe o clique nas peças desenhadas com menos de 40 px (o X do chip, o ⓘ, a
@@ -500,8 +506,16 @@
   height: var(--k-controle-altura); min-width: 0; margin: 0; padding: 12px var(--k-espaco-5); border: 1px solid transparent; border-radius: var(--ta-raio-10);
   background: transparent; color: var(--ta-cinza-700); font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500;
   white-space: nowrap; text-decoration: none; vertical-align: middle; box-shadow: var(--ta-sombra-xs); cursor: pointer; user-select: none;
-  transition: background-color var(--k-duracao-curta) var(--curva-mover), border-color var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover); }
+  transition: background-color var(--k-duracao-curta) var(--curva-mover), border-color var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover),
+    transform var(--k-duracao-imediata) var(--curva-mover); }
 .k-botao .k-icone { width: 20px; height: 20px; }
+/* pressionado (#1006): afunda no toque e volta ao soltar; não espera a resposta do servidor. Agindo ou desligado, não afunda. */
+.k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--k-escala-pressionado)); }
+/* confirmado (#1006): o texto vira o feito ("Salvo") com o visto, que salta de leve ao aparecer; a região viva ao lado
+   (.k-so-leitor, role=status) anuncia. Volta ao texto normal sozinho (useConfirmacao). */
+.k-botao[data-estado~="confirmado"] { cursor: default; }
+.k-botao__visto { color: var(--ta-verde-600); animation: k-visto-salta var(--k-duracao-visto) var(--curva-entrar) both; }
+.k-botao--cheio .k-botao__visto, .k-botao--perigo .k-botao__visto { color: currentColor; }
 .k-botao:not(.k-botao--icone):has(> .k-icone:first-child:not(:last-child)) { padding-left: var(--k-espaco-4); }
 .k-botao:not(.k-botao--icone):has(> .k-icone:last-child:not(:first-child)) { padding-right: var(--k-espaco-4); }
 .k-botao:disabled, .k-botao[aria-disabled="true"] { cursor: not-allowed; box-shadow: none; }
@@ -607,7 +621,13 @@
    transições e as animações de entrada e de pulso; o girador continua, devagar (2,4 s), porque diz que algo está agindo. */
 @keyframes k-girar { to { transform: rotate(360deg); } }
 @keyframes k-pulsar { 50% { opacity: var(--k-esqueleto-opacidade); } }
+/* #1006: o visto que confirma salta de leve (passa um pouco do tamanho e assenta); o anel do fim da tarefa longa abre e some */
+@keyframes k-visto-salta { from { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: none; opacity: 1; } }
+@keyframes k-anel { from { transform: scale(0.8); opacity: 0.6; } to { transform: scale(1.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
+  /* fora da .k-pagina também (a <dialog> da janela, a pilha de mensagens no topo): o botão não afunda e o visto aparece parado */
+  .k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+  .k-botao__visto, .k-marco, .k-marco::after { animation: none !important; }
   .k-pagina *, .k-pagina *::before, .k-pagina *::after { transition: none !important; scroll-behavior: auto !important; }
   .k-pagina *:not(.k-girador), .k-pagina *::before, .k-pagina *::after { animation: none !important; }
   .k-girador { animation-duration: var(--k-duracao-giro-lento); }
@@ -3007,6 +3027,13 @@
   padding: var(--k-espaco-4) 56px var(--k-espaco-4) var(--k-espaco-4); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco);
   box-shadow: var(--ta-sombra-lg); animation: k-toast-entra var(--k-duracao) var(--curva-entrar) both; }
 .k-toast__icone { grid-row: span 2; width: 24px; height: 24px; color: var(--ta-verde-600); }
+/* .k-marco (#1006): o fim de uma tarefa longa (a nota ao faturamento, o protocolo ao órgão). O visto salta e um anel abre em
+   volta dele e some, uma vez; o título diz o que saiu e o texto, para quem. Sem confete. */
+.k-marco { position: relative; grid-row: span 2; display: inline-flex; width: 24px; height: 24px; color: var(--ta-verde-600);
+  animation: k-visto-salta var(--k-duracao-visto) var(--curva-entrar) both; }
+.k-marco > .k-toast__icone { grid-row: auto; }
+.k-marco::after { content: ""; position: absolute; inset: 0; border: 2px solid currentColor; border-radius: var(--ta-raio-redondo); opacity: 0; pointer-events: none;
+  animation: k-anel var(--k-duracao-anel) var(--curva-entrar) var(--k-duracao-visto) both; }
 .k-toast--info .k-toast__icone { color: var(--ta-ceu-700); }
 .k-toast--alerta .k-toast__icone { color: var(--ta-ambar-600); }
 .k-toast__titulo { grid-column: 2; margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); }
