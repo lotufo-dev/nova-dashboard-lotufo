@@ -42,6 +42,7 @@ describe("ComporEmail", () => {
     render(<ComporEmail ocupado={false} anexos={[]} aoEnviar={() => {}} aoDescartar={() => {}}
       inicial={{ para: [], copia: [], cco: [], assunto: "A", corpo: "B" }} />);
     const img = await screen.findByAltText("Sua assinatura");
+    expect(img.getAttribute("loading")).toBe("lazy");   // #1044: fora da vista, nao baixa ao abrir a tela
     expect(screen.queryByText(/Sem assinatura/)).toBeNull();
     fireEvent.error(img);
     const frase = await screen.findByText(/Sem assinatura/);

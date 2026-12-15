@@ -62,3 +62,48 @@ def test_resumo_do_log_poe_as_mais_lentas_primeiro(tmp_path, capsys):
     saida = capsys.readouterr().out.splitlines()
     assert saida[1].endswith("GET /api/financeiro/fechamento")
     assert "GET /api/inicio" in saida[2] and saida[2].split()[3] == "5"
+
+
+# #1044: a abertura das telas medida no navegador de quem usa
+
+def test_medida_da_tela_vai_para_o_log_com_o_perfil_e_sem_virar_rota(client_admin, caplog):
+    caplog.set_level(logging.INFO, logger="app.tempo_rotas")
+    r = client_admin.post("/api/velocidade", json={"tela": "medicao", "tipo": "entrada", "abrir_ms": 1234,
+                                                   "dados_ms": 1100, "conteudo_ms": 800})
+    assert r.status_code == 204
+    linhas = [x.getMessage() for x in _linhas(caplog)]
+    assert linhas == ["tela medicao entrada admin 1234 ms dados 1100 ms conteudo 800 ms"]   # sem "rota POST ..."
+
+
+def test_tela_acima_do_limite_sai_como_aviso_e_sem_lcp_vai_traco(client_admin, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="app.tempo_rotas")
+    monkeypatch.setenv("DASH_TELA_LENTA_MS", "2000")
+    client_admin.post("/api/velocidade", json={"tela": "obra/medicoes", "tipo": "navegacao", "abrir_ms": 2500,
+                                               "dados_ms": 2400})
+    linha = _linhas(caplog)[-1]
+    assert linha.levelno == logging.WARNING
+    assert linha.getMessage() == "tela lenta obra/medicoes navegacao admin 2500 ms dados 2400 ms conteudo - ms"
+
+
+def test_medida_exige_sessao_e_csrf_e_recusa_nome_ou_tempo_fora_do_molde(client, client_admin, caplog):
+    caplog.set_level(logging.INFO, logger="app.tempo_rotas")
+    boa = {"tela": "inicio", "tipo": "entrada", "abrir_ms": 10, "dados_ms": 5}
+    for ruim in ({"tela": "obra/7 x"}, {"tela": "Contratante/SINFRA"}, {"tipo": "outro"}, {"abrir_ms": -1},
+                 {"dados_ms": 10_000_000}):
+        assert client_admin.post("/api/velocidade", json={**boa, **ruim}).status_code == 422
+    csrf = client_admin.headers.pop("X-CSRF-Token")
+    assert client_admin.post("/api/velocidade", json=boa).status_code == 403
+    client_admin.headers["X-CSRF-Token"] = csrf
+    assert not any(x.getMessage().startswith("tela") for x in _linhas(caplog))
+
+
+def test_resumo_poe_as_telas_ao_lado_das_rotas():
+    base = "2026-12-15 10:00:00,000 {nivel} app.tempo_rotas: {msg}\n"
+    linhas = [base.format(nivel="INFO", msg="rota GET /api/inicio 200 40 ms"),
+              base.format(nivel="INFO", msg="tela inicio entrada engenharia 900 ms dados 700 ms conteudo 600 ms"),
+              base.format(nivel="WARNING", msg="tela lenta inicio entrada diretoria 3500 ms dados 3300 ms conteudo - ms"),
+              base.format(nivel="INFO", msg="tela inicio navegacao admin 300 ms dados 250 ms conteudo - ms")]
+    r = tempo_rotas.resumo(linhas)
+    assert r[0] == {"metodo": "TELA", "rota": "inicio (entrada)", "pedidos": 2, "mediana_ms": 900, "p95_ms": 3500,
+                    "max_ms": 3500}
+    assert [x["rota"] for x in r] == ["inicio (entrada)", "inicio (navegacao)", "/api/inicio"]

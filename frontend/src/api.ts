@@ -1,3 +1,5 @@
+import { contarPedido } from "./velocidade";
+
 let csrf: string | null = null;
 
 export class ApiErro extends Error {
@@ -137,7 +139,8 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
     else init.signal.addEventListener("abort", () => corte.abort(), { once: true });
   }
   try {
-    return { r: await fetch(caminho, corte ? { ...init, signal: corte.signal } : init), geracao: minha };
+    // #1044: o pedido conta para o tempo de abertura da tela (velocidade.ts)
+    return { r: await contarPedido(fetch(caminho, corte ? { ...init, signal: corte.signal } : init)), geracao: minha };
   } catch {
     if (esgotou && limite) throw new ApiErro(0, limite.mensagem, { codigo: TEMPO_ESGOTADO });
     throw new ApiErro(0, "Sem conexão com o servidor.");
@@ -187,6 +190,18 @@ export async function api<T = unknown>(caminho: string, opts: RequestInit & { li
   const resposta = await pedir(caminho, { credentials: "include", ...init, headers }, limite);
   if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, (opts.method ?? "GET").toUpperCase());
   return resposta.r.json();
+}
+
+/** #1044: a medida de abertura da tela para o log do servidor. Pedido que ninguem espera: fora da contagem dos pedidos da
+ *  tela, sem a janela "Sessao expirada" no 401 e com a falha ignorada; `keepalive` o leva mesmo se a pagina for embora. */
+export function enviarMedida(caminho: string, corpo: unknown): void {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (!csrf) return;
+  headers["X-CSRF-Token"] = csrf;
+  try {
+    void fetch(caminho, { method: "POST", credentials: "include", keepalive: true, headers, body: JSON.stringify(corpo) })
+      .catch(() => {});
+  } catch { /* nada: a medida e' dispensavel */ }
 }
 
 /** POST de multipart (upload de PDF e leitura do PDF). Irmao de `api`, nao atalho.

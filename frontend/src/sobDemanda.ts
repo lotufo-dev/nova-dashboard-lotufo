@@ -4,10 +4,13 @@
 // versao no ar. A marca na sessao impede o laco: se o pedaco falhar de novo depois do recarregamento (servidor fora,
 // rede caida), o erro segue para o ErrorBoundary.
 
+import { contarPedido } from "./velocidade";
+
 export const MARCA_RECARREGOU = "dashboard:recarregou-por-versao";
 
 export function carregarComRecarga<T>(carregar: () => Promise<T>, recarregar: () => void = () => window.location.reload()): Promise<T> {
-  return carregar().then(
+  // #1044: o pedaco da tela conta para o tempo de abertura dela (velocidade.ts)
+  return contarPedido(carregar()).then(
     modulo => {
       sessionStorage.removeItem(MARCA_RECARREGOU);
       return modulo;

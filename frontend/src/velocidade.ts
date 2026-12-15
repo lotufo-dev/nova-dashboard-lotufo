@@ -1,0 +1,108 @@
+// #1044 (dica 30 do video 6): o tempo de abertura de cada tela medido no navegador de quem usa, gravado no log do proprio
+// servidor ao lado do tempo das rotas (#1008, backend/app/tempo_rotas.py). Sem servico de fora e sem biblioteca nova.
+//
+// A tela "abriu" quando os pedidos dela acabaram: a medida comeca na navegacao (na entrada pelo endereco, no inicio da
+// pagina, `performance.now() = 0`), conta os pedidos da API e o pedaco de JS da tela sob demanda (`pedidoComecou` /
+// `pedidoAcabou`, chamados por api.ts e sobDemanda.ts) e termina no primeiro quadro pintado depois do ultimo pedido,
+// quando nada novo comecou por SILENCIO_MS. Na entrada vai junto o maior conteudo pintado (LCP) do navegador.
+//
+// A medida nunca atrasa nem quebra a tela: sai depois de a tela abrir, por um pedido que ninguem espera, e a falha e'
+// ignorada. Aba escondida no meio (o navegador freia os relogios dela), outra navegacao ou mais de LIMITE_MS: descartada.
+
+import type { Rota } from "./rota";
+
+export const SILENCIO_MS = 500;
+export const LIMITE_MS = 60_000;
+
+export type TipoAbertura = "entrada" | "navegacao";
+export interface Medida { tela: string; tipo: TipoAbertura; abrir_ms: number; dados_ms: number; conteudo_ms: number | null }
+
+let pendentes = 0;
+const ouvintes = new Set<() => void>();
+const avisar = () => { for (const f of [...ouvintes]) f(); };
+
+export function pedidoComecou(): void { pendentes += 1; avisar(); }
+export function pedidoAcabou(): void { pendentes = Math.max(0, pendentes - 1); avisar(); }
+/** So' para os testes: zera o contador entre um caso e outro. */
+export function zerarPedidos(): void { pendentes = 0; ouvintes.clear(); }
+
+/** Conta a promessa como um pedido da tela enquanto ela nao termina. */
+export function contarPedido<T>(p: Promise<T>): Promise<T> {
+  pedidoComecou();
+  return p.finally(pedidoAcabou);
+}
+
+/** O nome da tela no log: a tela e a aba, pagina ou vista; nunca o id da obra nem a chave do contratante. */
+export function nomeDaTela(rota: Rota): string {
+  const r = rota as Rota & { aba?: string; pagina?: string; vista?: string };
+  const sub = r.aba ?? r.pagina ?? r.vista;
+  return sub ? `${rota.tela}/${sub}` : rota.tela;
+}
+
+let lcp: number | null = null;
+let observando = false;
+/** O maior conteudo pintado da entrada (o navegador so' o mede ate' a primeira interacao). */
+function observarLcp(): void {
+  if (observando || typeof PerformanceObserver === "undefined") return;
+  observando = true;
+  try {
+    new PerformanceObserver(lista => {
+      const ultimo = lista.getEntries().at(-1);
+      if (ultimo) lcp = ultimo.startTime;
+    }).observe({ type: "largest-contentful-paint", buffered: true });
+  } catch { /* navegador sem LCP: a medida sai sem ele */ }
+}
+
+const proximoQuadro = (f: () => void) => {
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(f, 0));
+  else setTimeout(f, 0);
+};
+
+/** Mede a abertura da tela e chama `enviar` uma vez, ao fim. Devolve o cancelamento (a tela mudou antes de abrir).
+ *  `aoDesistir`: a medida foi jogada fora por aba escondida ou por passar do limite (a tela abriu, so' nao se mediu). */
+export function medirAbertura(tela: string, tipo: TipoAbertura, enviar: (m: Medida) => void,
+                              aoDesistir: () => void = () => {}): () => void {
+  if (tipo === "entrada") observarLcp();
+  const inicio = tipo === "entrada" ? 0 : performance.now();
+  let ultimoFim = performance.now();
+  let pintado = ultimoFim;
+  let fim = false;
+  let silencio: ReturnType<typeof setTimeout> | undefined;
+
+  const parar = () => {
+    fim = true;
+    clearTimeout(silencio);
+    clearTimeout(limite);
+    ouvintes.delete(mudou);
+    document.removeEventListener("visibilitychange", escondeu);
+  };
+  const concluir = () => {
+    if (fim) return;
+    parar();
+    const ms = (t: number) => Math.max(0, Math.round(t - inicio));
+    enviar({ tela, tipo, abrir_ms: ms(pintado), dados_ms: ms(ultimoFim),
+             conteudo_ms: tipo === "entrada" && lcp != null ? Math.round(lcp) : null });
+  };
+  const aguardar = () => {
+    clearTimeout(silencio);
+    if (pendentes > 0) return;
+    const marca = performance.now();
+    proximoQuadro(() => { if (!fim && pendentes === 0 && ultimoFim <= marca) pintado = performance.now(); });
+    silencio = setTimeout(concluir, SILENCIO_MS);
+  };
+  let antes = pendentes;
+  function mudou() {
+    if (fim) return;
+    if (pendentes < antes || pendentes === 0) ultimoFim = performance.now();
+    antes = pendentes;
+    aguardar();
+  }
+  const desistir = () => { if (!fim) { parar(); aoDesistir(); } };
+  function escondeu() { if (document.visibilityState === "hidden") desistir(); }
+  const limite = setTimeout(desistir, LIMITE_MS);
+  ouvintes.add(mudou);
+  document.addEventListener("visibilitychange", escondeu);
+  if (document.visibilityState === "hidden") { desistir(); return parar; }
+  aguardar();
+  return parar;
+}

@@ -223,6 +223,8 @@ def create_app() -> FastAPI:
     from app.api_rm import router as rm_router
     from app.api_usuarios import router as usuarios_router
     app.include_router(auth_router)
+    from app.tempo_rotas import router as velocidade_router   # #1044: a abertura das telas medida no navegador
+    app.include_router(velocidade_router)
     from app.api_inicio import router as inicio_router      # antes de medicoes (rota /andamento)
     app.include_router(inicio_router)
     app.include_router(admin_router)

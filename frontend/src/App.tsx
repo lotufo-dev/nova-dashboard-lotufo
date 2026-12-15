@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { dicaDaAdministracao } from "./adminDica";
-import { api, definirPessoaDaSessao, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
+import { api, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
 import Caminho from "./Caminho";
 import { lembrarEnderecoAntigo } from "./documentosTela";
 import ObrasLista from "./ObrasLista";
@@ -16,6 +16,7 @@ import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import SessaoExpirada from "./SessaoExpirada";
 import { carregarComRecarga } from "./sobDemanda";
+import { medirAbertura, nomeDaTela } from "./velocidade";
 import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota, type Rota } from "./rota";
 
 // #1008: o pacote de entrada levava todas as telas (1,31 MB de JS). As que nao sao o dia a dia de quem abre a dashboard
@@ -83,11 +84,29 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
+  // #1044: o tempo de abertura de cada tela, medido aqui no navegador, vai para o log do servidor (velocidade.ts). A
+  // primeira tela de quem abriu a dashboard pelo endereco com a sessao valendo conta desde o inicio da pagina
+  // ("entrada"); depois de entrar pela tela Entrar e nas trocas de tela, desde a troca ("navegacao"). A medida
+  // cancelada (redirecionamento, outra tela antes de abrir) nao gasta a entrada; a descartada por aba escondida ou por
+  // passar do limite gasta, senao a tela seguinte contaria desde o inicio da pagina.
+  const entradaPeloEndereco = useRef(false);
+  const chaveDaTela = usuario && rota.tela !== "raiz" ? caminhoDe(rota) : null;
+  useEffect(() => {
+    if (!chaveDaTela) return;
+    const tipo = entradaPeloEndereco.current ? "entrada" : "navegacao";
+    return medirAbertura(nomeDaTela(rota), tipo, medida => {
+      entradaPeloEndereco.current = false;
+      enviarMedida("/api/velocidade", medida);
+    }, () => { entradaPeloEndereco.current = false; });
+    // so' a troca de tela mede de novo; o filtro na busca nao
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chaveDaTela]);
+
   useEffect(() => {
     // apos F5 a sessao volta pelo cookie, mas o token CSRF vive so em memoria:
     // restaurar aqui, senao toda mutacao da 403 ate o proximo login.
     api<Usuario & { csrf: string }>("/api/auth/eu")
-      .then(eu => { setCsrf(eu.csrf); setUsuario(eu); })
+      .then(eu => { setCsrf(eu.csrf); entradaPeloEndereco.current = true; setUsuario(eu); })
       .catch(() => {}).finally(() => setCarregando(false));
   }, []);
 

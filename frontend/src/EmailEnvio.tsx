@@ -272,7 +272,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
         role="textbox" aria-multiline="true" aria-label="Corpo do e-mail" dangerouslySetInnerHTML={html} onInput={avisar} />
       <div className="medicao-envio__assinatura">
         {assinatura !== "nao" && (
-          <img src={`/api/correio/assinatura?v=${versao}`} alt="Sua assinatura" onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
+          <img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Sua assinatura" onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
         )}
         {assinatura === "nao" && <p className="k-texto k-texto-fraco">Sem assinatura: cadastre a sua em <Link className="k-link" para={{ tela: "conta" }}>Minha conta</Link>.</p>}
       </div>
