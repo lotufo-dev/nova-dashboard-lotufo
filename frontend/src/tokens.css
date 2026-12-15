@@ -250,8 +250,6 @@
   /* menu lateral (Casca.tsx): a fundacao so' tem o menu aberto (--largura-menu). Recolhido fica a coluna do icone;
      no celular o menu aberto cobre a tela. */
   --largura-menu-recolhido: 64px;
-  --menu-duracao: var(--duracao-media);
-  --menu-curva: var(--curva-mover);
   --menu-sombra-sobreposto: 8px 0 0 var(--cor-veu);
   /* menu em areas (#814): 14 paginas no lugar de 10, entao o item fica um pouco mais baixo que os 40 px do botao; o
      nome da area vai em 12 px, e um fio separa as areas quando o menu esta' recolhido */
@@ -578,7 +576,6 @@ td, th { font-variant-numeric: tabular-nums; }
   width: var(--largura-menu-recolhido);
   overflow-x: hidden; overflow-y: auto;
   background: var(--cor-menu); color: var(--cor-menu-texto);
-  transition: width var(--menu-duracao) var(--menu-curva);
 }
 .menu[data-estado="largo"] { width: var(--largura-menu); }
 /* dentro do menu escuro o contorno de foco e' o laranja da marca, por dentro do item (o menu corta o que sai dele) */

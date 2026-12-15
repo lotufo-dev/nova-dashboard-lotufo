@@ -1106,8 +1106,8 @@
 .k-passos__lista[data-marca] .k-passos__aba[aria-selected="true"] { border-bottom-color: transparent; }
 /* a direção do passo (#1009): o passo que vem depois entra pela direita, o de antes pela esquerda (8 px e a opacidade);
    ao abrir a página o corpo aparece parado (sem data-direcao) */
-.k-passos__painel[data-direcao="avanca"] { animation: k-entrar-direita var(--duracao-longa) var(--curva-entrar); }
-.k-passos__painel[data-direcao="volta"] { animation: k-entrar-esquerda var(--duracao-longa) var(--curva-entrar); }
+.k-passos__painel[data-direcao="avanca"] { animation: k-entrar-direita var(--duracao-media) var(--curva-entrar); }
+.k-passos__painel[data-direcao="volta"] { animation: k-entrar-esquerda var(--duracao-media) var(--curva-entrar); }
 .k-passos__aba:disabled, .k-passos__aba[aria-disabled="true"] { color: var(--ta-cinza-400); cursor: default; }
 .k-passos__aba:disabled .k-passos__marca, .k-passos__aba[aria-disabled="true"] .k-passos__marca { border-color: var(--ta-cinza-100); background: var(--ta-cinza-300); background-clip: padding-box; }
 .k-passos__aba:focus-visible, .k-passos__aba[data-estado~="foco"] { outline-offset: -2px; border-radius: var(--ta-raio-6) var(--ta-raio-6) 0 0; }
@@ -1121,7 +1121,7 @@
 .k-passos-barra__nome { color: var(--ta-cinza-800); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; white-space: nowrap; }
 .k-passos-barra__nome--fraco { color: var(--ta-cinza-500); font-weight: 400; }
 .k-passos-barra__trilho { display: flex; gap: 3px; height: 4px; }
-.k-passos-barra__seg { width: 20px; height: 4px; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-200); transition: background-color var(--duracao-longa) var(--curva-mover); }
+.k-passos-barra__seg { width: 20px; height: 4px; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-200); transition: background-color var(--duracao-curta) var(--curva-mover); }
 .k-passos-barra__seg--feito { background: var(--ta-marca-claro); }
 .k-passos-barra__seg--atual { background: var(--ta-marca); }
 .k-passos-barra--larga { display: flex; justify-self: stretch; }

@@ -129,8 +129,13 @@ Sem biblioteca de animação: CSS e o que o navegador já tem. Tempo e curva só
   e sai o mouse); a transição parte de onde está. `@keyframes` só na entrada de algo que não volta no meio, e no laço
   (girador, pulso do esqueleto).
 - **Só posição, escala, opacidade e desfoque se movem** (`transform`, `opacity`, `filter`), além da troca de cor.
-  Largura, altura, margem e posição (`top`, `left`) fazem a tela recalcular a cada quadro e não animam; as três
-  exceções antigas estão listadas no teste e no `docs/backlog.md`.
+  Largura, altura, margem e posição (`top`, `left`) fazem a tela recalcular a cada quadro e não animam; as
+  exceções (o recolher do menu do kit e o `<details>` que abre crescendo) estão listadas no teste e no `docs/backlog.md`.
+- **O movimento que orienta mora na peça de base** (`movimentoQueOrienta.ts`, #1009), não na tela: o destaque que
+  desliza (`useMarcaDeslizante`, já nas `Abas`, nos `Segmentos`, nos passos da medição e nas abas antigas), o número
+  que conta (`NumeroQueConta`, e o `Contador` com número), a direção do passo (`useDirecao`), a janela e a lista solta
+  que nascem de quem as abriu, o `<details>` que cresce e a linha que vira a página (`Link` com `continuidade`). O
+  ícone que se transforma (menu vira X) fica em `--duracao-longa`, os 300 ms do vídeo.
 - **Menos movimento (`prefers-reduced-motion`): nada se move.** O bloco no fim de `tokens.css` zera as durações e para
   as animações no sistema inteiro; só o girador segue, devagar. Peça nova não precisa repetir o bloco.
 

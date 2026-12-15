@@ -13,7 +13,7 @@ export function podeAnimar(): boolean {
 }
 
 /** A duracao com nome do kit, em ms, para o movimento que so' o script faz (o numero que conta). */
-export function duracaoDoKit(nome = "--k-duracao-longa", padrao = 300): number {
+export function duracaoDoKit(nome = "--duracao-media", padrao = 200): number {
   if (typeof getComputedStyle !== "function") return padrao;
   const v = getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
   const n = v.endsWith("ms") ? parseFloat(v) : v.endsWith("s") ? parseFloat(v) * 1000 : NaN;
