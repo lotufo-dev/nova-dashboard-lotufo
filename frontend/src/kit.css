@@ -513,7 +513,6 @@
 .k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--k-escala-pressionado)); }
 /* confirmado (#1006): o texto vira o feito ("Salvo") com o visto, que salta de leve ao aparecer; a região viva ao lado
    (.k-so-leitor, role=status) anuncia. Volta ao texto normal sozinho (useConfirmacao). */
-.k-botao[data-estado~="confirmado"] { cursor: default; }
 .k-botao__visto { color: var(--ta-verde-600); animation: k-visto-salta var(--k-duracao-visto) var(--curva-entrar) both; }
 .k-botao--cheio .k-botao__visto, .k-botao--perigo .k-botao__visto { color: currentColor; }
 .k-botao:not(.k-botao--icone):has(> .k-icone:first-child:not(:last-child)) { padding-left: var(--k-espaco-4); }
