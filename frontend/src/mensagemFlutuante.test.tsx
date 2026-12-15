@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { empilhar, MAXIMO_NA_PILHA, ProvedorMensagens, useMensagem, type Mensagem } from "./mensagemFlutuante";
+import { empilhar, FAGULHAS, MAXIMO_NA_PILHA, ProvedorMensagens, useMensagem, type Mensagem } from "./mensagemFlutuante";
 import { Janela } from "./pecasKit";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -39,6 +39,24 @@ describe("mensagem flutuante", () => {
     expect(toast.textContent).toContain("Envio registrado.BRT · medição 12");
     fireEvent.click(screen.getByRole("button", { name: "Fechar a mensagem" }));
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("comemorar (#1012): fagulhas decorativas saem do visto; sem pedir, não há festa", () => {
+    render(<ProvedorMensagens>
+      <Disparo mensagem={{ titulo: "Recebimento registrado.", comemorar: true }} />
+      <Disparo mensagem={{ titulo: "Período confirmado." }} rotulo="Outra" />
+    </ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Disparar" }));
+    const festa = screen.getByRole("status").querySelector(".k-toast__festa")!;
+    expect(festa.getAttribute("aria-hidden")).toBe("true");
+    expect(festa.children).toHaveLength(FAGULHAS);
+    expect(screen.getByRole("status").textContent).toBe("Recebimento registrado.");
+    // a animacao da fagulha terminando nao marca a mensagem como "entrou" (so' a da propria mensagem)
+    fireEvent.animationEnd(festa.firstElementChild!);
+    expect(screen.getByRole("status").getAttribute("data-estado")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Fechar a mensagem" }));
+    fireEvent.click(screen.getByRole("button", { name: "Outra" }));
+    expect(screen.getByRole("status").querySelector(".k-toast__festa")).toBeNull();
   });
 
   it("some sozinha em 6 s e para com o mouse em cima", () => {

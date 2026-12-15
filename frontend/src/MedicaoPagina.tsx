@@ -290,14 +290,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const recarregar = () => {
     void carregar().catch(() => {}); void protocolos.carregar(); void envios.carregar(); setAtos(n => n + 1);
   };
-  const agir: Agir = async (fn, mensagemFeito) => {
+  const agir: Agir = async (fn, mensagemFeito, opcoes) => {
     setErro(""); setNaoRecarregou(false); setSalvando(true);
     let gravou = false;
     try {
       const resposta = await fn();
       gravou = true;
       setAtos(n => n + 1);
-      if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito });
+      if (mensagemFeito) mostrar({ titulo: typeof mensagemFeito === "function" ? mensagemFeito(resposta) : mensagemFeito, comemorar: opcoes?.comemorar });
       await carregar();
       await protocolos.carregar();
       await envios.carregar();

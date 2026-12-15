@@ -18,6 +18,8 @@
 
 /* Linha da certidao: o emissor em cinza; a linha recem-salva em verde; texto de situacao boa. */
 .doc-emissor { font-weight: 400; color: var(--ta-cinza-500); }
+/* sobre o vermelho-50 da linha --ruim o cinza-500 dá 4,42:1; sobe a cinza-700, como o apoio das linhas do kit (#1012) */
+.ta .k-tabela__linha--ruim .doc-emissor { color: var(--ta-cinza-700); }
 .doc-linha--gravada { --k-tabela-fundo: var(--ta-verde-50); }
 .doc-texto-bom { font-weight: 500; color: var(--k-verde-700); }
 .doc-sem-quebra { white-space: nowrap; }

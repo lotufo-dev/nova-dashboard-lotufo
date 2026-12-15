@@ -16,7 +16,9 @@ import Falha from "./Falha";
 
 // `feito`: a frase de sucesso que a tela anuncia (role=status) quando a gravacao e' aceita.
 // `feito` pode depender da resposta da gravacao (issue #625: o boletim que foi tambem ao par)
-export type Agir = (fn: () => Promise<unknown>, feito?: string | ((resposta: unknown) => string)) => Promise<boolean>;
+/** `opcoes.comemorar`: a confirmacao vem com a comemoracao curta (so' o fim do ciclo, o Recebido; #1012). */
+export type Agir = (fn: () => Promise<unknown>, feito?: string | ((resposta: unknown) => string),
+  opcoes?: { comemorar?: boolean }) => Promise<boolean>;
 
 // Valor para o campo de texto: "50.000,00" (sem "R$"), no formato que o parse_brl do servidor aceita.
 export function brlCampo(centavos: number | null): string {
@@ -265,7 +267,7 @@ export function FormRecebimento({ m, salvando, agir, aoFechar, erro }: Base) {
     const corpo = { estado: "recebida", motivo: motivo.trim(), data };
     const ok = await agir(() => api(`/api/medicoes/${m.id}/estado`, {
       method: "POST", body: JSON.stringify(corpo),
-    }), "Recebimento registrado.");
+    }), "Recebimento registrado.", { comemorar: true });
     if (ok) aoFechar();
   }
   return (
