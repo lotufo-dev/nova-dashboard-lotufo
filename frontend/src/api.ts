@@ -131,6 +131,11 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
   const corte = limite ? new AbortController() : null;
   let esgotou = false;
   const relogio = corte && limite ? setTimeout(() => { esgotou = true; corte.abort(); }, limite.ms) : undefined;
+  // o cancelamento de quem chamou continua valendo junto com o do tempo limite
+  if (corte && init.signal) {
+    if (init.signal.aborted) corte.abort();
+    else init.signal.addEventListener("abort", () => corte.abort(), { once: true });
+  }
   try {
     return { r: await fetch(caminho, corte ? { ...init, signal: corte.signal } : init), geracao: minha };
   } catch {
@@ -254,11 +259,12 @@ export function comPontoFinal(texto: string): string {
   return t === "" || /[.!?…]$/.test(t) ? t : `${t}.`;
 }
 
-/** Os tempos limite das fontes externas (#1007). A sincronizacao com o RM espera o RM responder; o pedido de leitura do
+/** Os tempos limite das fontes externas (#1007). A sincronizacao com o RM espera o RM responder (cada chamada tem
+ *  120 s no servidor e a rodada faz varias); o pedido de leitura do
  *  SIGA so' entra na fila do robo e responde logo, entao o limite dele e' curto. */
 export const LIMITE_RM: LimiteDoPedido = {
-  ms: 90_000,
-  mensagem: "O RM não respondeu em 90 segundos. A rodada pode ter seguido no servidor: veja as rodadas antes de tentar de novo.",
+  ms: 300_000,
+  mensagem: "O RM não respondeu em 5 minutos. A rodada pode ter seguido no servidor: veja as rodadas antes de tentar de novo.",
 };
 export const LIMITE_SIGA: LimiteDoPedido = {
   ms: 30_000,

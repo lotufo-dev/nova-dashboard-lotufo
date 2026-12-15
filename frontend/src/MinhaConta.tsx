@@ -730,7 +730,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
     let corpoAcessos: ReactNode = null;
     if (acessos.fase === "carregando") {
       corpoAcessos = (
-        <div className="k-pilha k-pilha--2" role="status" aria-busy="true">
+        <div className="k-pilha k-pilha--2" aria-busy="true">
           <AnuncioCarga rotulo="Carregando…" /><Esqueleto forma="longo" /><Esqueleto forma="medio" /><Esqueleto forma="longo" />
         </div>
       );
