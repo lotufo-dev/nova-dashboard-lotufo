@@ -624,7 +624,7 @@ export default function MinhaConta({ usuario, origem = null, ir }: { usuario: Us
           <span className="k-texto-fraco k-texto--pequeno conta-previa__dica conta-so-mesa">Cole ou arraste outra para substituir</span>
           <div className="k-texto k-texto-fraco">
             <p className="conta-previa__saudacao">… Atenciosamente,</p>
-            <div className="conta-previa__rodape"><img src={`/api/correio/assinatura?v=${versao}`} alt="Prévia da assinatura, no tamanho em que aparece no e-mail" /></div>
+            <div className="conta-previa__rodape"><img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Prévia da assinatura, no tamanho em que aparece no e-mail" /></div>
           </div>
         </div>
         <div className="k-pilha k-pilha--linha k-pilha--3">

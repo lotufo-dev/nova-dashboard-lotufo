@@ -5,6 +5,11 @@ Cada pedido a `/api/` grava uma linha em `logs\\dashboard.log` (logger `app.temp
 `DASH_ROTA_LENTA_MS` (padrao 1000) a linha sai como aviso. O tempo vai ate' a resposta COMECAR (`http.response.start`):
 e' o trabalho do servidor; o download de um PDF grande numa rede lenta nao conta como rota lenta.
 
+#1044: o navegador de quem usa mede o tempo de abertura de cada tela (frontend/src/velocidade.ts) e o manda para
+`POST /api/velocidade`, que grava no mesmo log, pelo mesmo logger, uma linha `tela <nome> <entrada|navegacao> <perfil>
+<ms> ms dados <ms> ms conteudo <ms|-> ms`; acima de `DASH_TELA_LENTA_MS` (padrao 3000) ela sai como aviso. O resumo
+abaixo poe as telas (metodo `TELA`) junto das rotas, as mais lentas primeiro.
+
 Para ler o resumo depois de uns dias de uso (as rotas mais lentas primeiro):
     .venv\\Scripts\\python -m app.tempo_rotas C:\\DashboardLotufo\\logs\\dashboard.log*
 """
@@ -16,19 +21,36 @@ import re
 import sys
 import time
 from collections import defaultdict
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field
+
+from app.api_auth import exigir_csrf
 
 log = logging.getLogger("app.tempo_rotas")
 
 LENTA_PADRAO_MS = 1000
+TELA_LENTA_PADRAO_MS = 3000
+TETO_MS = 600_000
+ROTA_DA_MEDIDA = "/api/velocidade"   # a propria medida nao entra como rota (uma linha a mais por tela aberta)
 _relogio = time.perf_counter   # trocado nos testes
 PREFIXO = "/api/"
 
 
-def limite_ms() -> int:
+def _limite(variavel: str, padrao: int) -> int:
     try:
-        return max(1, int(os.environ.get("DASH_ROTA_LENTA_MS", LENTA_PADRAO_MS)))
+        return max(1, int(os.environ.get(variavel, padrao)))
     except ValueError:
-        return LENTA_PADRAO_MS
+        return padrao
+
+
+def limite_ms() -> int:
+    return _limite("DASH_ROTA_LENTA_MS", LENTA_PADRAO_MS)
+
+
+def limite_tela_ms() -> int:
+    return _limite("DASH_TELA_LENTA_MS", TELA_LENTA_PADRAO_MS)
 
 
 def _molde(scope) -> str:
@@ -45,7 +67,7 @@ class TempoDasRotas:
         self.limite = limite_ms()
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not scope["path"].startswith(PREFIXO):
+        if scope["type"] != "http" or not scope["path"].startswith(PREFIXO) or scope["path"] == ROTA_DA_MEDIDA:
             await self.app(scope, receive, send)
             return
         inicio = _relogio()
@@ -67,16 +89,44 @@ class TempoDasRotas:
                     "rota lenta" if lenta else "rota", scope["method"], _molde(scope), status, round(ms))
 
 
+router = APIRouter(prefix="/api")
+
+
+class MedidaDaTela(BaseModel):
+    # o nome vem de `nomeDaTela` (velocidade.ts): a tela e a aba, nunca id nem chave; o molde barra o resto
+    tela: str = Field(pattern=r"^[a-z0-9-]{1,40}(/[a-z0-9-]{1,40})?$")
+    tipo: Literal["entrada", "navegacao"]
+    abrir_ms: int = Field(ge=0, le=TETO_MS)
+    dados_ms: int = Field(ge=0, le=TETO_MS)
+    conteudo_ms: int | None = Field(default=None, ge=0, le=TETO_MS)
+
+
+@router.post("/velocidade", status_code=204)
+def gravar_medida(m: MedidaDaTela, usuario: dict = Depends(exigir_csrf)) -> Response:
+    """O tempo de abertura de uma tela medido no navegador de quem usa (#1044): uma linha no log, ao lado das rotas."""
+    lenta = m.abrir_ms >= limite_tela_ms()
+    conteudo = "-" if m.conteudo_ms is None else str(m.conteudo_ms)
+    log.log(logging.WARNING if lenta else logging.INFO, "%s %s %s %s %d ms dados %d ms conteudo %s ms",
+            "tela lenta" if lenta else "tela", m.tela, m.tipo, usuario["perfil"], m.abrir_ms, m.dados_ms, conteudo)
+    return Response(status_code=204)
+
+
 _LINHA = re.compile(r"app\.tempo_rotas: rota(?: lenta)? (?P<metodo>[A-Z]+) (?P<rota>.+) (?P<status>\d{3}) (?P<ms>\d+) ms$")
+_LINHA_TELA = re.compile(r"app\.tempo_rotas: tela(?: lenta)? (?P<tela>\S+) (?P<tipo>entrada|navegacao) \S+ (?P<ms>\d+) ms ")
 
 
 def resumo(linhas) -> list[dict]:
-    """Agrupa as linhas do log por metodo e rota: pedidos, mediana, p95 e maximo, as mais lentas (p95) primeiro."""
+    """Agrupa as linhas do log por metodo e rota (e as telas medidas no navegador, metodo `TELA`): pedidos, mediana, p95 e
+    maximo, as mais lentas (p95) primeiro."""
     tempos: dict[tuple[str, str], list[int]] = defaultdict(list)
     for linha in linhas:
         m = _LINHA.search(linha.rstrip("\r\n"))
         if m:
             tempos[(m["metodo"], m["rota"])].append(int(m["ms"]))
+            continue
+        t = _LINHA_TELA.search(linha)
+        if t:   # a tela medida no navegador, por tela e tipo de abertura (#1044)
+            tempos[("TELA", f"{t['tela']} ({t['tipo']})")].append(int(t["ms"]))
     saida = []
     for (metodo, rota), lista in tempos.items():
         lista.sort()

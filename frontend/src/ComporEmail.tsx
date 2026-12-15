@@ -323,7 +323,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
         </div>
         <div className="ta-env-assinatura">
           {assinatura !== "nao" && (
-            <img src={`/api/correio/assinatura?v=${versao}`} alt="Sua assinatura"
+            <img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Sua assinatura"
               onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
           )}
           {assinatura === "nao" && <p>Sem assinatura: cadastre a sua em <Link para={{ tela: "conta" }} secao="assinatura">Minha conta</Link>.</p>}
@@ -402,7 +402,7 @@ export default function ComporEmail({ inicial, anexos, ocupado, bloqueado, antes
         <EditorCorpo key={versaoCorpo} inicial={inicial.corpo} aoMudar={corpo => setM(x => ({ ...x, corpo }))} />
         <div className="ol-assinatura">
           {assinatura !== "nao" && (
-            <img src={`/api/correio/assinatura?v=${versao}`} alt="Sua assinatura"
+            <img src={`/api/correio/assinatura?v=${versao}`} loading="lazy" decoding="async" alt="Sua assinatura"
               onLoad={() => setAssinatura("sim")} onError={() => setAssinatura("nao")} />
           )}
           {assinatura === "nao" && (
