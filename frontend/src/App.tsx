@@ -1,33 +1,39 @@
-import { useCallback, useEffect, useState } from "react";
-import Admin, { dicaDaAdministracao } from "./Admin";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { dicaDaAdministracao } from "./adminDica";
 import { api, definirPessoaDaSessao, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
 import Caminho from "./Caminho";
-import Documentos from "./Documentos";
 import { lembrarEnderecoAntigo } from "./documentosTela";
-import AbrirEnvio from "./AbrirEnvio";
-import ObraPagina from "./ObraPagina";
 import ObrasLista from "./ObrasLista";
-import Financeiro from "./Financeiro";
 import Inicio from "./Inicio";
 import Login, { Abrindo, type Usuario } from "./Login";
-import MedicaoPagina from "./MedicaoPagina";
 import MedicoesLista from "./MedicoesLista";
-import MinhaConta from "./MinhaConta";
-import MedicaoNova from "./MedicaoNova";
 import { entradaDe, itemDe, ROTULO, tituloDe, vistaDe } from "./navegacao";
 import { useVistaPublicada } from "./nomesDoCaminho";
 import { pode } from "./permissoes";
-import ProcessoPagina from "./ProcessoPagina";
-import SigaPagina from "./SigaPagina";
-import Licitacoes from "./Licitacoes";
-import AncorasDocusign from "./AncorasDocusign";
-import AvisosPagina from "./AvisosPagina";
 import { Link } from "./Link";
 import { abasDe } from "./menuMoldura";
 import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import SessaoExpirada from "./SessaoExpirada";
+import { carregarComRecarga } from "./sobDemanda";
 import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota, type Rota } from "./rota";
+
+// #1008: o pacote de entrada levava todas as telas (1,31 MB de JS). As que nao sao o dia a dia de quem abre a dashboard
+// (a Inicio e as listas de Obras e de Medicoes) chegam sob demanda, na primeira vez que a pessoa as abre; o navegador guarda o pedaco pelo
+// cache dos arquivos com hash (main.py).
+const AbrirEnvio = lazy(() => carregarComRecarga(() => import("./AbrirEnvio")));
+const Admin = lazy(() => carregarComRecarga(() => import("./Admin")));
+const AncorasDocusign = lazy(() => carregarComRecarga(() => import("./AncorasDocusign")));
+const AvisosPagina = lazy(() => carregarComRecarga(() => import("./AvisosPagina")));
+const Documentos = lazy(() => carregarComRecarga(() => import("./Documentos")));
+const Financeiro = lazy(() => carregarComRecarga(() => import("./Financeiro")));
+const Licitacoes = lazy(() => carregarComRecarga(() => import("./Licitacoes")));
+const MedicaoNova = lazy(() => carregarComRecarga(() => import("./MedicaoNova")));
+const MedicaoPagina = lazy(() => carregarComRecarga(() => import("./MedicaoPagina")));
+const MinhaConta = lazy(() => carregarComRecarga(() => import("./MinhaConta")));
+const ObraPagina = lazy(() => carregarComRecarga(() => import("./ObraPagina")));
+const ProcessoPagina = lazy(() => carregarComRecarga(() => import("./ProcessoPagina")));
+const SigaPagina = lazy(() => carregarComRecarga(() => import("./SigaPagina")));
 
 // A entrada por perfil e o caminho de cada rota moram em navegacao.ts; o menu, em menuMoldura.ts; a moldura (menu, topo,
 // sino, avatar), em Moldura.tsx. O App so' escolhe a tela. Todo perfil entra pelo Inicio (decisao do dono, 08/10/2026).
@@ -204,7 +210,8 @@ export default function App() {
       janela={sessaoExpirada
         ? <SessaoExpirada usuario={usuario} aoEntrar={sessaoVoltou} aoEntrarComOutraConta={entrarComOutraConta} />
         : null}>
-      {pagina}
+      {/* a tela que chega sob demanda: a moldura fica de pe' e a area da pagina, em branco, ate' o pedaco chegar */}
+      <Suspense fallback={<div className="pagina" aria-busy="true" />}>{pagina}</Suspense>
     </Moldura>
   );
 
