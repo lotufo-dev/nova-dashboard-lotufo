@@ -851,7 +851,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         {envioAberto ? (
           <EnvioNotaTa envios={envios.envios} erro={envios.erro} medicaoId={m.id} outras={envios.outros} podeEditar={podeEditar}
             versaoDocs={versaoNotas + versaoFrc} recarregarEnvios={envios.carregar} aoAnexarItem={() => setVersaoFrc(v => v + 1)}
-            aoMudar={aviso => { setErro(""); if (aviso) mostrar({ titulo: aviso }); recarregar(); }}
+            aoMudar={aviso => { setErro(""); if (aviso) mostrar(typeof aviso === "string" ? { titulo: aviso } : aviso); recarregar(); }}
             pronta={pronta} aoSemAOutra={() => abrir("sozinha")} aoIrNotas={() => setVendo(4)} comSiga={comSiga}>
             {(email, anexos) => grade(email, anexos ?? resumo)}
           </EnvioNotaTa>

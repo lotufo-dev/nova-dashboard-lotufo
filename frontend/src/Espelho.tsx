@@ -294,10 +294,12 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(null); }
   };
 
-  const enviado = (anexos: number) => {
+  // #1006: o fim da tarefa e' um marco (o visto com o anel) e diz o que saiu e para quem
+  const enviado = (anexos: number, para: string[]) => {
     setJanela(null);
     void carregar().catch(() => {});
-    mensagem({ titulo: "E-mail enviado ao faturamento.", texto: anexos > 0 ? `Com ${anexos === 1 ? "1 arquivo" : `${anexos} arquivos`} .docx.` : undefined });
+    const arquivos = anexos > 0 ? `, com ${anexos === 1 ? "1 arquivo" : `${anexos} arquivos`} .docx` : "";
+    mensagem({ titulo: "E-mail enviado ao faturamento.", texto: `Para ${para.join(", ")}${arquivos}.`, marco: true });
     aoMudar();
   };
 
@@ -579,7 +581,7 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
       )}
       {janela?.tipo === "faturamento" && (
         <JanelaFaturamento key={janela.espelho.id} espelho={janela.espelho} previa={janela.previa} aoFechar={() => setJanela(null)}
-          aoEnviar={() => enviado(janela.previa.anexos.length)} aoLiberar={() => void carregar().catch(() => {})} />
+          aoEnviar={para => enviado(janela.previa.anexos.length, para)} aoLiberar={() => void carregar().catch(() => {})} />
       )}
     </>
   );
@@ -823,7 +825,7 @@ const enderecos = (t: string) => t.split(/[\s,;]+/).map(x => x.trim().toLowerCas
  *  de quem tinha a tela aberta quando outro acabou de enviar tambem mostra a confirmacao. O envio preso (409
  *  ENVIO_RESERVADO) mostra a liberacao. */
 function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
-  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: () => void; aoLiberar: () => void;
+  espelho: EspelhoDetalhe; previa: PreviaEnvio; aoFechar: () => void; aoEnviar: (para: string[]) => void; aoLiberar: () => void;
 }) {
   const base = useId();
   const inicial = { para: previa.para.join(", "), copia: previa.copia.join(", "), cco: "", assunto: previa.assunto, corpo: previa.corpo };
@@ -866,7 +868,7 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
       return;
     }
     setM(inicial);          // enviado: o e-mail deixa de ser rascunho antes de a janela sair
-    aoEnviar();
+    aoEnviar(para);
   }
   const campo = (c: "para" | "copia" | "cco", rotulo: string, erroCampo?: string) => (
     <Campo rotulo={rotulo} id={`${base}-${c}`} obrigatorio={c === "para"} erro={erroCampo}>
@@ -881,7 +883,7 @@ function JanelaFaturamento({ espelho, previa, aoFechar, aoEnviar, aoLiberar }: {
       texto={`Espelho nº ${espelho.numero} · versão ${espelho.versao} · ${previa.anexos.length === 1 ? "1 arquivo" : `${previa.anexos.length} arquivos`} .docx`}
       pe={<>
         <Botao onClick={aoFechar}>Descartar</Botao>
-        <Botao tom="cheio" icone="correio" ocupado={ocupado} onClick={() => void enviar()}>Enviar</Botao>
+        <Botao tom="cheio" icone="correio" ocupado={ocupado} gerundio="Enviando…" onClick={() => void enviar()}>Enviar</Botao>
       </>}>
       <div className="k-form k-pilha k-pilha--4">
         <Aviso tom="info">O e-mail é enviado pela sua conta. A medição passa a Notas (responsável: faturamento).</Aviso>

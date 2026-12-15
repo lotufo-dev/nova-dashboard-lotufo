@@ -252,6 +252,8 @@
   --largura-menu-recolhido: 64px;
   --menu-duracao: var(--duracao-media);
   --menu-curva: var(--curva-mover);
+  /* resposta ao clique (#1006): quanto o botao afunda no toque (o tempo e' --duracao-imediata) */
+  --toque-escala: .97;
   --menu-sombra-sobreposto: 8px 0 0 var(--cor-veu);
   /* menu em areas (#814): 14 paginas no lugar de 10, entao o item fica um pouco mais baixo que os 40 px do botao; o
      nome da area vai em 12 px, e um fio separa as areas quando o menu esta' recolhido */
@@ -365,10 +367,16 @@ button:where(:not([class^="k-"], [class*=" k-"])), .btn {
   color: var(--cor-tinta);
   font-size: var(--texto-corpo); font-weight: var(--peso-forte); line-height: var(--entrelinha-justa);
   cursor: pointer;
-  transition: background var(--duracao-curta) var(--curva-mover), border-color var(--duracao-curta) var(--curva-mover);
+  transition: background var(--duracao-curta) var(--curva-mover), border-color var(--duracao-curta) var(--curva-mover),
+    transform var(--duracao-imediata) var(--curva-mover);
 }
 button:where(:not([class^="k-"], [class*=" k-"])):hover:not(:disabled), .btn:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
 button:where(:not([class^="k-"], [class*=" k-"])):active:not(:disabled), .btn:active:not(:disabled) { background: var(--cor-papel-escuro); box-shadow: none; }
+/* #1006: todo botao afunda no toque; em :where, para a classe que precisar ficar parada vencer sem esforco */
+:where(button:not([class^="k-"], [class*=" k-"]), .btn):active:not(:disabled) { transform: scale(var(--toque-escala)); }
+@media (prefers-reduced-motion: reduce) {
+  :where(button:not([class^="k-"], [class*=" k-"]), .btn):active:not(:disabled) { transform: none; }
+}
 /* Desabilitado: sai a tinta e fica o papel escuro, com o texto apagado. O fundo vem em :where() para o botao sem
    moldura (item de menu, nome clicavel) continuar sem fundo: a classe dele vence. */
 :where(button:not([class^="k-"], [class*=" k-"]), .btn):disabled { background: var(--cor-papel-escuro); border-color: var(--cor-papel-escuro); }

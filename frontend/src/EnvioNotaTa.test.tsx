@@ -74,7 +74,9 @@ describe("Envio da nota no kit", () => {
     expect(janela.getByText("Depois de enviado, o e-mail não pode ser cancelado.")).toBeTruthy();
     expect(enviados()).toHaveLength(0);
     fireEvent.click(janela.getByRole("button", { name: "Enviar a nota" }));
-    await waitFor(() => expect(aoMudar).toHaveBeenCalledWith(expect.stringMatching(/^Nota enviada às \d\d:\d\d\.$/)));
+    // #1006: o fim do envio e' um marco que diz o que saiu, para quem e quando
+    await waitFor(() => expect(aoMudar).toHaveBeenCalledWith(expect.objectContaining({
+      titulo: "Nota enviada ao órgão.", marco: true, texto: expect.stringMatching(/^Para .+@.+, às \d\d:\d\d\.$/) })));
     const corpo = JSON.parse(enviados()[0][1].body);
     expect(corpo).toMatchObject({ confirmadas: [FALTA], anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000 }] });
     expect(corpo).not.toHaveProperty("justificativa");

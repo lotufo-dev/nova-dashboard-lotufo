@@ -9,6 +9,7 @@ import { brl } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
 import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
+import type { Mensagem as Flutuante } from "./mensagemFlutuante";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
@@ -203,7 +204,7 @@ type Props = {
   podeEditar: boolean; versaoDocs: number; recarregarEnvios: () => Promise<void>;
   aoAnexarItem: () => void;
   /** depois de enviar ou registrar: a pagina le tudo de novo e mostra o aviso */
-  aoMudar: (aviso?: string) => void;
+  aoMudar: (aviso?: string | Flutuante) => void;
   pronta: Metade | null; aoSemAOutra: () => void; aoIrNotas: () => void;
   /** a obra acompanha o processo no SIGA: o registro externo pede "Processo ou link do SIGA" */
   comSiga?: boolean;
@@ -391,7 +392,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     }
     setOcupado(false);
     setConfirmar(null);
-    aoMudar(`Nota enviada às ${fmtHora(new Date().toISOString())}.`);
+    // #1006: o fim do envio e' um marco (o visto com o anel): o que saiu, para quem e quando
+    aoMudar({ titulo: "Nota enviada ao órgão.", texto: `Para ${m.para.join(", ")}, às ${fmtHora(new Date().toISOString())}.`, marco: true });
   }
 
   // issue #956: a escolha das certidoes. Gravada, o ZIP e o e-mail se montam de novo (sem o aviso de anexos alterados:
