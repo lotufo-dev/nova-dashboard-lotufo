@@ -19,11 +19,9 @@ const PROPRIEDADES_LEVES = new Set(["transform", "opacity", "filter", "backdrop-
   "background-color", "border-color", "outline-color", "box-shadow", "visibility", "fill", "stroke", "all"]);
 
 // Excecoes: arquivo + propriedade + motivo. Cada uma precisa continuar achando o que desculpa. As duas do menu do kit
-// mudam a largura da pagina ao recolher, o que transform nao faz sem a pagina pular (docs/backlog.md); o menu antigo
-// saiu na #1009 (ninguem mais o desenhava).
+// (largura da gaveta e margem da pagina) sairam no item 8 da #1004: o recolher troca a largura na hora e so' o conteudo
+// do menu anima, por transform e opacity.
 export const EXCECOES: { arquivo: string; propriedade: string; motivo: string }[] = [
-  { arquivo: "kit.css", propriedade: "width", motivo: "a gaveta lateral do kit muda de largura ao recolher (anterior ao #1005)" },
-  { arquivo: "kit.css", propriedade: "margin-left", motivo: "a area principal acompanha o menu do kit pela margem (anterior ao #1005)" },
   { arquivo: "kit.css", propriedade: "block-size", motivo: "o bloco que abre crescendo do proprio lugar (#1009): crescer e' mudar de altura; so' o <details>, raro de usar" },
 ];
 
