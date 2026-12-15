@@ -129,7 +129,9 @@ Sem biblioteca de animação: CSS e o que o navegador já tem. Tempo e curva só
   Movimento só no que é raro (mensagem flutuante, janela, gaveta) ou no que orienta (de onde veio, para onde foi).
 - **Tempo pelo papel.** `--duracao-imediata` (até 40 ms) é o retorno do clique; `--duracao-curta` a troca de estado
   (cor, fundo, seta que gira); `--duracao-media` abrir e fechar (menu, mensagem, lista solta); `--duracao-longa` só a
-  gaveta. Nada passa de 300 ms: o que é mais lento parece travado.
+  gaveta. Nada passa de 300 ms: o que é mais lento parece travado. A exceção única é a comemoração do Recebido
+  (`--duracao-festa`, 600 ms, `--curva-fagulha` e `--curva-elastica`; decisão do dono de 15/12/2026, #1012): não
+  segura nada, porque a página já mudou embaixo dela.
 - **Curva, nunca linear.** `--curva-entrar` no que aparece, `--curva-sair` no que some, `--curva-mover` no que já
   está na tela e muda de lugar ou de estado. `linear` só no giro contínuo (girador) e no degrau de visibilidade.
 - **Interrompível: `transition` em vez de `@keyframes`** sempre que o estado pode mudar no meio (abre e fecha, passa

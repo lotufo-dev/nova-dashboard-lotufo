@@ -16,6 +16,7 @@ const DESENHOS = {
   filtro: <path d="M3 6h18M6 12h12M10 18h4" />,      // o funil do botao Filtrar (#i-filtro do catalogo)
   sino: <><path d="M6 10a6 6 0 1 1 12 0c0 4.5 1.6 6 2 6.5H4c.4-.5 2-2 2-6.5Z" /><path d="M10 19.5a2.2 2.2 0 0 0 4 0" /></>,
   baixo: <path d="m6 9 6 6 6-6" />,
+  cima: <path d="m6 15 6-6 6 6" />,     // a seta de cima do cabecalho ordenavel (.k-tabela__seta-sobe, #1010)
   conta: <><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></>,
   sair: <><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 16l-4-4 4-4M6 12h10" /></>,
   octo: <><path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2Z" /><path d="M12 8v4.5M12 16h.01" /></>,

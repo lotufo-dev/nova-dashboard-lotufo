@@ -1,0 +1,61 @@
+// Acabamento por tela (#1012): o que a passada conferiu e não pode voltar. A conferência na tela aberta é a da prova
+// (`scripts/prova/auditoria.mjs`: contraste, uma ação principal por área, itálico solto e botão fora do kit); aqui ficam
+// as regras de folha que a sustentam.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const ler = (nome: string) => readFileSync(join(process.cwd(), "src", nome), "utf8");
+const kit = ler("kit.css");
+
+/** O valor hexadecimal de uma variável do :root de kit.css. */
+function cor(nome: string): string {
+  const m = kit.match(new RegExp(`${nome}:\\s*(#[0-9a-f]{6})`, "i"));
+  if (!m) throw new Error(`${nome} não está no kit.css`);
+  return m[1];
+}
+
+/** Razão de contraste da WCAG 2.1 entre duas cores #rrggbb. */
+function contraste(a: string, b: string): number {
+  const luz = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map(i => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [l1, l2] = [luz(a), luz(b)].sort((x, y) => y - x);
+  return (l1 + 0.05) / (l2 + 0.05);
+}
+
+describe("acabamento por tela (#1012)", () => {
+  it("o título da TA quebra em linhas equilibradas", () => {
+    expect(ler("ta-casca.css")).toMatch(/\.ta :where\(h1[^{]*\{[^}]*text-wrap:\s*balance/);
+  });
+
+  it("a letra de apoio não fica abaixo de 4,5:1 no fundo da linha vermelha", () => {
+    // o cinza-500 do apoio passa no branco e não passa no vermelho-50 da linha --ruim; lá ele sobe a cinza-700
+    expect(contraste(cor("--ta-cinza-500"), "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contraste(cor("--ta-cinza-500"), cor("--ta-vermelho-50"))).toBeLessThan(4.5);
+    expect(contraste(cor("--ta-cinza-700"), cor("--ta-vermelho-50"))).toBeGreaterThanOrEqual(4.5);
+    const linhaRuim = kit.match(/\.k-tabela__linha--ruim :is\(([^)]*(?:\([^)]*\))?[^)]*)\)\s*\{\s*color:\s*var\(--ta-cinza-700\)/);
+    expect(linhaRuim?.[1]).toContain(".k-parada__apoio");
+    expect(ler("documentos.css")).toMatch(/\.k-tabela__linha--ruim \.doc-emissor\s*\{\s*color:\s*var\(--ta-cinza-700\)/);
+  });
+
+  it("nenhuma folha de tela da TA usa itálico", () => {
+    // itálico só com motivo: o editor do corpo do e-mail (comando do usuário) não está em folha
+    for (const folha of ["kit.css", "ta-casca.css", "ta-obra.css", "ta-obras.css", "ta-processo.css", "ta-siga.css", "medicao.css",
+      "documentos.css", "financeiro.css", "licitacoes.css", "medicaoNova.css", "medicoesLista.css", "enviarNota.css"]) {
+      expect(ler(folha), folha).not.toMatch(/font-style:\s*italic/);
+    }
+  });
+});
+
+describe("cantos concêntricos (#1012)", () => {
+  it("a seta do período leva o canto da moldura menos a folga (10 − 3 − 1 = 6)", () => {
+    expect(kit).toMatch(/\.k-periodo\s*\{[^}]*padding:\s*0 3px;[^}]*border:\s*1px solid/);
+    expect(kit).toMatch(/\.k-periodo\s*\{[^}]*border-radius:\s*var\(--ta-raio-10\)/);
+    expect(kit).toMatch(/\.k-periodo:not\(\.k-periodo--titulo\) > \.k-periodo__passo\s*\{\s*border-radius:\s*var\(--ta-raio-6\)/);
+  });
+});

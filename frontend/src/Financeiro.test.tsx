@@ -144,6 +144,24 @@ describe("Financeiro: Em aberto", () => {
     expect(within(tabela()).queryByRole("link", { name: "Anexar PDF da nota" })).toBeNull();
   });
 
+  it("#1010: o cabeçalho ordena as notas dentro do contratante, e a ordem fica ao trocar de contratante", async () => {
+    abrir("/financeiro", "engenharia");
+    await screen.findByRole("region", { name: "Notas em aberto" });
+    const sinfra = () => [...tabela().querySelectorAll("tr.fin-linha")].map(tr => tr.getAttribute("data-deslize")).filter(c => c?.startsWith("1"));
+    expect(sinfra()).toHaveLength(2);
+    expect(sinfra()[1]).toBe("12-s");     // a ordem do servidor: R$ 150 mil, depois R$ 50 mil
+    const emAbertoCab = within(tabela()).getByRole("button", { name: "Em aberto" });
+    fireEvent.click(emAbertoCab);
+    expect(endereco()).toBe("/financeiro?ordem=-valor");
+    expect(sinfra()[1]).toBe("12-s");
+    fireEvent.click(within(tabela()).getByRole("button", { name: "Em aberto" }));
+    expect(endereco()).toBe("/financeiro?ordem=valor");
+    expect(sinfra()[0]).toBe("12-s");
+    expect(within(tabela()).getByRole("button", { name: "Em aberto" }).closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+    fireEvent.click(within(screen.getByRole("group", { name: "Contratante" })).getByRole("button", { name: /^SINFRA/ }));
+    expect(endereco()).toBe("/financeiro?contratante=sinfra&ordem=valor");
+  });
+
   it("o chip filtra pelo contratante, no endereço; o À parte mostra a nota sem medição e o par sugerido", async () => {
     abrir("/financeiro", "engenharia");
     fireEvent.click(within(await screen.findByRole("group", { name: "Contratante" })).getByRole("button", { name: /^SINFRA/ }));
@@ -428,6 +446,27 @@ describe("Financeiro: Fechamento", () => {
     expect(screen.getByRole("progressbar", { name: "Participação de SINFRA" }).textContent).toBe("83,3%");
     fireEvent.click(screen.getByRole("button", { name: /^R\$\s100\.000,00$/ }));
     expect(endereco()).toBe("/financeiro?contratante=sinfra&vindo=2026");
+  });
+
+  it("#1010 por contratante: o cabeçalho ordena; com a trava, Recebido e Em aberto não ordenam; a ordem fica ao trocar de ano", async () => {
+    abrir("/financeiro/fechamento?vista=contratantes");
+    await screen.findByRole("region", { name: "Números de 2026" });
+    const nomes = () => [...document.querySelectorAll(".fin-tabela-ano tbody tr th")].map(th => th.textContent);
+    expect(nomes()).toEqual(["SINFRA", "Prefeitura de Exemplo"]);
+    fireEvent.click(screen.getByRole("button", { name: "Contratante" }));
+    expect(endereco()).toBe("/financeiro/fechamento?vista=contratantes&ordem=contratante");
+    expect(nomes()).toEqual(["Prefeitura de Exemplo", "SINFRA"]);
+    fireEvent.click(screen.getByRole("button", { name: "Em aberto" }));
+    expect(endereco()).toBe("/financeiro/fechamento?vista=contratantes&ordem=-aberto");
+    expect(nomes()).toEqual(["SINFRA", "Prefeitura de Exemplo"]);
+    fireEvent.click(screen.getByRole("button", { name: "Ano anterior" }));
+    expect(endereco()).toContain("ordem=-aberto");
+    cleanup();
+    abrir("/financeiro/fechamento?vista=contratantes", "engenharia", { fech: fechamento({ total_a_receber_liberado: false }) });
+    await screen.findByRole("region", { name: "Números de 2026" });
+    expect(screen.getByRole("button", { name: "Medido" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Recebido" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Em aberto" })).toBeNull();
   });
 
   it("a trava do cadastro: Recebido e Em aberto sem valor", async () => {
