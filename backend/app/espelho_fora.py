@@ -56,6 +56,16 @@ def conferir(conn, medicao_id: int, feito_em: str, justificativa: str) -> tuple[
         raise ValueError(SEM_JUSTIFICATIVA)
     if len(texto) > TETO_JUSTIFICATIVA:
         raise ValueError(f"A justificativa passa de {TETO_JUSTIFICATIVA} caracteres")
+    for x in _alcance(conn, m):
+        # as travas da planilha/carta do espelho do sistema (segunda revisao): a revisao registrada e nao enviada, ou
+        # o envio saindo pelo sistema, ficariam presos em `espelho_enviado`, onde nao saem mais
+        medicoes.conferir_espelho_da_planilha(conn, dict(x), x["numero"], x["tipo"], x["competencia"])
+        # o reajuste negativo e' abatido na nota da medicao pelo espelho do sistema (#589); sem ele, ficaria em Notas
+        # esperando uma nota que nao vem
+        valor = x["valor_atestado_centavos"] if x["valor_atestado_centavos"] is not None else x["valor_protocolado_centavos"]
+        if x["tipo"] == "reajuste" and valor is not None and valor < 0:
+            raise ValueError(f"{medicoes.nome_medicao(x['numero'], x['tipo'])} é negativo e é abatido pelo espelho do "
+                             "sistema: gere o espelho pelo sistema")
     return dict(m), _dia(feito_em, m["competencia"]), texto
 
 

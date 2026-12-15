@@ -166,3 +166,26 @@ def test_api_sem_arquivo_e_recusa_o_que_nao_e_pdf(client_admin, ambiente_api):  
     r = client_admin.post(f"/api/medicoes/{mid}/espelho-fora", data={"feito_em": "2026-02-12", "justificativa": JUST})
     assert r.status_code == 201, r.text
     assert client_admin.get(f"/api/medicoes/{mid}/espelho-fora/arquivo").status_code == 404
+
+
+def test_recusa_o_par_com_reajuste_negativo(ambiente):
+    conn, u, cid = ambiente
+    mid = _com_boletim(conn, u, cid)
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                 "valor_protocolado_origem) VALUES (?,23,'reajuste','2026-01','boletim_recebido',-10_01,'manual')", (cid,))
+    conn.commit()
+    with pytest.raises(ValueError, match="negativo"):
+        espelho_fora.registrar(conn, u["id"], mid, "2026-02-12", JUST)
+    assert medicoes.detalhe(conn, mid)["estado"] == "boletim_recebido"
+
+
+def test_recusa_com_revisao_da_planilha_registrada_e_nao_enviada(ambiente, monkeypatch):
+    conn, u, cid = ambiente
+    mid = _com_boletim(conn, u, cid)
+
+    def recusa(*_a, **_k):
+        raise ValueError("tem revisão da planilha/carta registrada e não enviada")
+    monkeypatch.setattr(medicoes, "conferir_espelho_da_planilha", recusa)
+    with pytest.raises(ValueError, match="revisão da planilha"):
+        espelho_fora.registrar(conn, u["id"], mid, "2026-02-12", JUST)
+    assert medicoes.detalhe(conn, mid)["estado"] == "boletim_recebido"
