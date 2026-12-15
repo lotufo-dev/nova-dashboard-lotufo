@@ -1327,6 +1327,8 @@
 .k-tabela__setas .k-icone { width: 8px; height: 5px; stroke-width: 1.6; color: var(--ta-cinza-400); }
 .k-tabela__cabeca th[aria-sort="ascending"], .k-tabela__cabeca th[aria-sort="descending"] { color: var(--ta-cinza-800); }
 .k-tabela__cabeca th[aria-sort="ascending"] .k-tabela__seta-sobe, .k-tabela__cabeca th[aria-sort="descending"] .k-tabela__seta-desce { color: var(--ta-cinza-800); }
+/* a linha que a pessoa tocou antes de trocar a ordem (useDeslize, ordenacao.tsx): fica marcada uns segundos no lugar novo */
+.k-tabela__linha[data-acompanhada] { --k-tabela-fundo: var(--ta-marca-50); }
 
 /* ------------------------------------------------------------------ tipos de coluna (no th e nos td da coluna)
    __num: valor em reais (sempre com centavos), quantidade e data na coluna de valor: à direita, tabular, sem quebra; a

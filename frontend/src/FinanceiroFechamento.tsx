@@ -3,12 +3,13 @@ import { brl } from "./formato";
 import {
   CAMPO_DA_METRICA, diferencaDoAprovado, escalaDoGrafico, limiteEmTexto, mesCurto, milhoes, nomeDaMedicao, nomeDoMes,
   nomeDoMesGrande, obraEmPartes, porcento, ROTULO_DA_METRICA, variacaoTexto,
-  type MedicaoCitada, type MedicaoDoMes, type MesDoAno, type Metrica, type Numeros, type RespostaFechamento, type Situacao, type Vista,
+  type DoContratante, type MedicaoCitada, type MedicaoDoMes, type MesDoAno, type Metrica, type Numeros, type RespostaFechamento, type Situacao, type Vista,
 } from "./financeiroDados";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { AnuncioCarga, Aviso, Dica, DicaIcone, Esqueleto, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
-import type { Ir } from "./rota";
+import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
+import { trocarBusca, useRota, type Ir } from "./rota";
 
 // A aba Fechamento do Financeiro (docs/adr/0023), do prototipo aprovado: os cinco numeros do ano, os avisos de
 // divergencia, o grafico do medido e do protocolado (.k-grafico, SVG proprio) e a tabela do ano em tres vistas (Mes a
@@ -577,19 +578,32 @@ function TabelaComparar({ f, ano, anterior, meses, mesesAnteriores, metrica }: {
   );
 }
 
+const CHAVES_CONTRATANTE_TRAVA: Record<string, Chave<DoContratante>> = {
+  contratante: g => g.contratante, medido: g => g.medido_centavos, aprovado: g => g.aprovado_centavos, protocolado: g => g.protocolado_centavos,
+};
+const CHAVES_CONTRATANTE: Record<string, Chave<DoContratante>> = {
+  ...CHAVES_CONTRATANTE_TRAVA, recebido: g => g.recebido_centavos, aberto: g => g.em_aberto_centavos,
+};
+
 function TabelaContratantes({ f, ano, trava, verEmAberto }: { f: RespostaFechamento; ano: string; trava: boolean; verEmAberto: (c: string | null) => void }) {
-  const linhas = f.por_contratante[ano] ?? [];
   const tot = f.por_ano[ano];
   const rec = (c: number | null) => (trava ? null : c);
+  // #1010: cada coluna ordena; com o recebido travado, Recebido e Em aberto nao ordenam (a ordem diria o valor escondido)
+  const chaves = trava ? CHAVES_CONTRATANTE_TRAVA : CHAVES_CONTRATANTE;
+  const ordem = ordemDaBusca(useRota().busca.ordem, Object.keys(chaves));
+  const deslize = useDeslize(buscaDaOrdem(ordem));
+  const ordenar = (o: OrdemColuna | null) => trocarBusca({ ordem: buscaDaOrdem(o) });
+  const linhas = ordenarPor(f.por_contratante[ano] ?? [], ordem, chaves);
+  const cab = (coluna: string, rotulo: string) => coluna in chaves
+    ? <CabecaOrdenavel coluna={coluna} rotulo={rotulo} numero ordem={ordem} aoOrdenar={ordenar} />
+    : <th scope="col" className="k-tabela__num">{rotulo}</th>;
   return (
     <div className="k-cartao__rolagem">
-      <table className="k-tabela k-tabela--coluna-presa fin-tabela-ano">
+      <table ref={deslize} className="k-tabela k-tabela--coluna-presa fin-tabela-ano">
         <thead className="k-tabela__cabeca">
           <tr>
-            <th scope="col">Contratante</th><th scope="col">Participação</th>
-            <th scope="col" className="k-tabela__num">Medido</th><th scope="col" className="k-tabela__num">Aprovado</th>
-            <th scope="col" className="k-tabela__num">Protocolado</th><th scope="col" className="k-tabela__num">Recebido</th>
-            <th scope="col" className="k-tabela__num">Em aberto</th>
+            <CabecaOrdenavel coluna="contratante" rotulo="Contratante" inicial="ascending" ordem={ordem} aoOrdenar={ordenar} /><th scope="col">Participação</th>
+            {cab("medido", "Medido")}{cab("aprovado", "Aprovado")}{cab("protocolado", "Protocolado")}{cab("recebido", "Recebido")}{cab("aberto", "Em aberto")}
           </tr>
         </thead>
         <tbody>
@@ -598,7 +612,7 @@ function TabelaContratantes({ f, ano, trava, verEmAberto }: { f: RespostaFechame
             const pct = pm === null ? null : pm / 10;
             const ab = rec(g.em_aberto_centavos);
             return (
-              <tr key={`${g.contratante}-${g.contratante_chave ?? ""}`} className="k-tabela__linha">
+              <tr key={`${g.contratante}-${g.contratante_chave ?? ""}`} className="k-tabela__linha" data-deslize={`${g.contratante}-${g.contratante_chave ?? ""}`}>
                 <th scope="row" className="k-tabela__principal">{g.contratante}</th>
                 <td className="fin-participacao">
                   <div className="k-progresso" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? 0}

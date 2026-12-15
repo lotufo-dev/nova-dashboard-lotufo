@@ -13,6 +13,7 @@ import {
   type Situacao, type Termina,
 } from "./obrasDados";
 import ObrasQdop from "./ObrasQdop";
+import { CabecaOrdenavel, useDeslize, type OrdemColuna, type Sentido } from "./ordenacao";
 import {
   AnuncioCarga, CabecaPagina, CartaoNumero, Chip, Chips, Contador, Dica, Esqueleto, EsqueletoLinhas, Falha, MaisAcoes, Procura, Seletor, Selo, type TomSelo,
 } from "./pecasKit";
@@ -137,7 +138,7 @@ function LinhaObra({ o, farol, ranking, comContratante, termina, ir }: {
   const motivos = farol?.motivos ?? [];
   const selos = [e !== "ativa" ? <Selo key="e" tom="neutro" pequeno>{NOME_DO_ESTADO[e]}</Selo> : null, <SeloFarol key="f" f={farol} />];
   return (
-    <tr className="k-tabela__linha">
+    <tr className="k-tabela__linha" data-deslize={o.id}>
       <th scope="row" className="k-tabela__principal">
         <Link className="k-tabela__titulo ob-obra" para={{ tela: "obra", id: o.id, aba: "ficha" }} ir={ir}>
           {o.obra_numero && <span className="k-tabela__numero">{o.obra_numero}</span>} {nomeDaObra(o).replace(new RegExp(`^${(o.obra_numero ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*·?\\s*`), "")}
@@ -217,6 +218,11 @@ function CabecalhoGrupo({ nome, chave, obras, farois, paga, aoCriticas, siga, ir
 }
 
 const COLUNAS = ["Obra", "Valor vigente", "Medido", "Saldo a executar", "Andamento", "Em aberto", "Situação"];
+// #1010: a ordem que o clique no cabecalho de cada coluna pede (a Situacao nao ordena), e o sentido de cada ordem
+const ORDEM_DA_COLUNA: (Ordem | null)[] = ["contratante", "vigente", "medido", "saldo", "andamento", "aberto", null];
+const SENTIDO_DA_ORDEM: Record<Ordem, Sentido> = {
+  contratante: "ascending", vigente: "descending", medido: "descending", saldo: "descending", andamento: "ascending", aberto: "descending", fim: "ascending",
+};
 
 function baixarTexto(texto: string, nome: string) {
   const url = URL.createObjectURL(new Blob([texto], { type: "text/csv;charset=utf-8" }));
@@ -247,6 +253,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   useEffect(() => { document.title = "Obras · grupolotufo"; }, []);
 
   const r = recorteDaBusca(busca);
+  const deslize = useDeslize(r.ordem);
   const mudar = (m: Partial<Recorte>) => trocarBusca(buscaDoRecorte(m));
   const farois = useMemo(() => new Map<number, FarolDaObra>((painel?.obras ?? []).map(o => [o.contrato_id, { farol: o.farol, motivos: o.motivos ?? [] }])), [painel]);
   const semFarol = painel === null;
@@ -460,6 +467,8 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   const opcoesTermina = (Object.keys(NOMES_TERMINA) as Termina[]).map(v => ({ valor: v || "qualquer", texto: NOMES_TERMINA[v], contagem: baseTermina.filter(o => casaTermina(o, v)).length }));
   const opcoesOrdem = (Object.keys(NOMES_ORDEM) as Ordem[]).filter(v => v !== "aberto" || nums.emAberto !== null).map(v => ({ valor: v, texto: NOMES_ORDEM[v] }));
   const ranking = r.ordem !== "contratante";
+  // o cabecalho ordena pelas mesmas ordens do seletor, cada uma no sentido dela; clicar de novo volta a' padrao
+  const ordemDaColuna: OrdemColuna = { coluna: r.ordem, sentido: SENTIDO_DA_ORDEM[r.ordem] };
   const limpar = () => mudar({ q: "", farol: "", termina: "" });
   const conta = filtrando ? `${visiveis.length} de ${escopo.length} ${escopo.length === 1 ? "obra" : "obras"}` : `${escopo.length} ${escopo.length === 1 ? "obra" : "obras"}`;
 
@@ -532,11 +541,16 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
         </div>
       </div>
       <div className="k-cartao__rolagem">
-        <table className="k-tabela k-tabela--coluna-presa ob-tabela">
+        <table ref={deslize} className="k-tabela k-tabela--coluna-presa ob-tabela">
           <colgroup><col className="ob-col-obra" /><col className="ob-col-vig" /><col className="ob-col-med" /><col className="ob-col-sal" /><col className="ob-col-and" /><col className="ob-col-ab" /><col className="ob-col-sit" /></colgroup>
-          <thead className="k-tabela__cabeca"><tr>{COLUNAS.map((c, i) => (
-            <th key={c} scope="col" className={i === 0 ? "k-tabela__principal" : [1, 2, 3, 5].includes(i) ? "k-tabela__num" : undefined}>{c}</th>
-          ))}</tr></thead>
+          <thead className="k-tabela__cabeca"><tr>{COLUNAS.map((c, i) => {
+            const classe = i === 0 ? "k-tabela__principal" : undefined;
+            const numero = [1, 2, 3, 5].includes(i);
+            const o = ORDEM_DA_COLUNA[i];
+            if (!o || (o === "aberto" && nums.emAberto === null)) return <th key={c} scope="col" className={classe ?? (numero ? "k-tabela__num" : undefined)}>{c}</th>;
+            return <CabecaOrdenavel key={c} coluna={o} rotulo={c} numero={numero} className={classe} inicial={SENTIDO_DA_ORDEM[o]}
+              ordem={ordemDaColuna} aoOrdenar={x => mudar({ ordem: x && x.coluna !== r.ordem ? x.coluna as Ordem : "contratante" })} />;
+          })}</tr></thead>
           {corpo}
         </table>
       </div>
