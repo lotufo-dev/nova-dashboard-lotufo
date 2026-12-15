@@ -222,9 +222,12 @@
    grupo recolhível) abre e fecha pela altura do conteúdo, de 0 até a altura dele (::details-content com interpolate-size;
    o navegador sem eles abre na hora). A seta do resumo já gira na peça de cada um. */
 .k-pagina details { interpolate-size: allow-keywords; }
-.k-pagina details::details-content { block-size: 0; overflow: clip;
-  transition: block-size var(--duracao-media) var(--curva-mover); }
-.k-pagina details[open]::details-content { block-size: auto; }
+.k-pagina details::details-content { block-size: 0; opacity: 0;
+  transition: block-size var(--duracao-media) var(--curva-mover), opacity var(--duracao-media) var(--curva-entrar); }
+.k-pagina details:not([open])::details-content { overflow: clip; }
+/* aberto, nada recorta: a dica, o anel de foco e a sombra que saem da caixa aparecem (o que passa da altura enquanto
+   cresce chega esmaecido, pela opacidade) */
+.k-pagina details[open]::details-content { block-size: auto; opacity: 1; }
 /* o cartão que vira a página seguinte (#1009, navegarComContinuidade): a linha clicada da fila cresce até o conteúdo da
    página da medição; o resto da tela troca por opacidade (o padrão da transição de vista) */
 [data-continuidade] .k-conteudo { view-transition-name: k-continuidade; }
@@ -1058,13 +1061,14 @@
 .k-segmentos__opcao:hover, .k-segmentos__opcao[data-estado~="passar"] { color: var(--ta-cinza-900); }
 .k-segmentos__opcao[aria-pressed="true"], .k-segmentos__opcao[aria-selected="true"], .k-segmentos__opcao[aria-current="page"] { background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); color: var(--ta-cinza-900); }
 /* o fundo branco que desliza (#1009): o ::before do trilho anda da opção antiga para a nova; a opção escolhida perde o
-   fundo próprio e fica por cima dele */
-.k-segmentos[data-marca] { position: relative; }
-.k-segmentos[data-marca]::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 0; width: 100px; border-radius: var(--ta-raio-6);
+   fundo próprio e fica por cima dele. Na fileira que quebra em linhas (--quebra) a opção guarda o fundo dela: a marca
+   só anda de lado. */
+.k-segmentos:not(.k-segmentos--quebra)[data-marca] { position: relative; }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca]::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 0; width: 100px; border-radius: var(--ta-raio-6);
   background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); transform: translateX(var(--k-marca-x)) scaleX(var(--k-marca-escala)); transform-origin: 0 0; pointer-events: none; }
-.k-segmentos[data-marca="pronta"]::before { transition: transform var(--duracao-media) var(--curva-mover); }
-.k-segmentos[data-marca] > .k-segmentos__opcao, .k-segmentos[data-marca] > .k-dica { z-index: 1; }
-.k-segmentos[data-marca] .k-segmentos__opcao:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]) { background: transparent; box-shadow: none; }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca="pronta"]::before { transition: transform var(--duracao-media) var(--curva-mover); }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca] > .k-segmentos__opcao, .k-segmentos:not(.k-segmentos--quebra)[data-marca] > .k-dica { z-index: 1; }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca] .k-segmentos__opcao:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]) { background: transparent; box-shadow: none; }
 .k-segmentos__opcao[aria-pressed="true"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info),
 .k-segmentos__opcao[aria-selected="true"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info) { background: var(--ta-marca-50); color: var(--ta-marca-forte); }
 .k-segmentos__opcao:focus-visible, .k-segmentos__opcao[data-estado~="foco"] { outline-offset: -2px; }

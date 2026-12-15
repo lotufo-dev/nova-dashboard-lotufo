@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { haRascunho } from "./rascunho";
 
 // O movimento que orienta (#1009): o destaque da aba que desliza, o numero que conta ate' o novo valor, a direcao do
 // passo, a janela que nasce de quem a abriu e o cartao que vira a pagina seguinte. Tudo aqui e' da peca de base; a tela
@@ -39,7 +40,7 @@ export function useMarcaDeslizante(ref: RefObject<HTMLElement | null>, atual: un
     let quadro = 0;
     const medir = () => {
       const alvo = lista.querySelector<HTMLElement>(SELETOR_ESCOLHIDO);
-      if (!alvo) { lista.removeAttribute("data-marca"); return null; }
+      if (!alvo) { lista.removeAttribute("data-marca"); return; }
       const l = lista.getBoundingClientRect();
       const a = alvo.getBoundingClientRect();
       lista.style.setProperty("--k-marca-x", `${a.left - l.left + lista.scrollLeft}px`);
@@ -47,17 +48,18 @@ export function useMarcaDeslizante(ref: RefObject<HTMLElement | null>, atual: un
       lista.style.setProperty("--k-marca-escala", String(a.width / 100));
       if (!pronta.current) {
         lista.setAttribute("data-marca", "parada");
-        if (podeAnimar()) {
+        if (podeAnimar() && !quadro) {
           quadro = requestAnimationFrame(() => { pronta.current = true; lista.setAttribute("data-marca", "pronta"); });
         }
       }
-      return alvo;
     };
-    const alvo = medir();
-    if (typeof ResizeObserver === "undefined") return () => cancelAnimationFrame?.(quadro);
+    medir();
+    if (typeof ResizeObserver === "undefined") return () => { if (quadro) cancelAnimationFrame(quadro); };
+    // a fileira e cada filho dela: a aba antes da escolhida que muda de largura (a contagem que chega depois, o
+    // numero que conta) empurra a escolhida sem mudar o tamanho dela
     const observador = new ResizeObserver(() => { medir(); });
     observador.observe(lista);
-    if (alvo) observador.observe(alvo);
+    for (const filho of Array.from(lista.children)) observador.observe(filho);
     return () => { observador.disconnect(); if (quadro) cancelAnimationFrame(quadro); };
   }, [ref, atual]);
 }
@@ -132,7 +134,8 @@ type ComTransicao = Document & { startViewTransition?: (atualizar: () => void) =
  *  ([data-continuidade] .k-conteudo, kit.css) na de depois. */
 export function navegarComContinuidade(origem: HTMLElement, navegar: () => void) {
   const doc = document as ComTransicao;
-  if (typeof doc.startViewTransition !== "function" || !podeAnimar()) { navegar(); return; }
+  // com rascunho, a saida pergunta antes (window.confirm): sem transicao, para a pergunta nao vir com a tela congelada
+  if (typeof doc.startViewTransition !== "function" || !podeAnimar() || haRascunho()) { navegar(); return; }
   const linha = origem.closest<HTMLElement>("tr, li, .k-cartao") ?? origem;
   const raiz = document.documentElement;
   linha.style.setProperty("view-transition-name", "k-continuidade");
@@ -141,5 +144,5 @@ export function navegarComContinuidade(origem: HTMLElement, navegar: () => void)
     raiz.setAttribute("data-continuidade", "");
     flushSync(navegar);
   });
-  void transicao.finished.finally(() => raiz.removeAttribute("data-continuidade"));
+  transicao.finished.catch(() => {}).finally(() => raiz.removeAttribute("data-continuidade"));
 }

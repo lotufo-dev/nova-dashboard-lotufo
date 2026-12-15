@@ -6,6 +6,7 @@ import { Link } from "./Link";
 import { FaixaDosPassos } from "./MedicaoPagina";
 import { IconeMenu } from "./iconesKit";
 import { Abas as AbasAntigas } from "./Topo";
+import { useRascunho } from "./rascunho";
 import {
   esquecerNumeros, navegarComContinuidade, podeAnimar, useDirecao, useMarcaDeslizante, useNumeroQueConta,
 } from "./movimentoQueOrienta";
@@ -176,6 +177,25 @@ describe("destaque que desliza", () => {
     expect(screen.getByRole("tablist").style.getPropertyValue("--k-marca-x")).toBe("200px");
   });
 
+  it("a aba antes da escolhida que muda de largura leva a marca junto (cada filho da fileira e' observado)", () => {
+    const observados: Element[] = [];
+    let avisar: () => void = () => {};
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { avisar = cb; } observe(el: Element) { observados.push(el); } disconnect() {} });
+    let largura = 50;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const escolhida = this.getAttribute("aria-selected") === "true";
+      const left = escolhida ? 10 + largura : 10;
+      return { left, width: escolhida ? 60 : 400, top: 0, height: 40, right: left + 60, bottom: 40, x: left, y: 0, toJSON() {} } as DOMRect;
+    });
+    render(<Abas rotulo="Vistas" abas={abas} atual="b" aoEscolher={() => {}} />);
+    const lista = screen.getByRole("tablist");
+    expect(observados).toEqual([lista, ...Array.from(lista.children)]);
+    expect(lista.style.getPropertyValue("--k-marca-x")).toBe("50px");
+    largura = 80;
+    act(() => avisar());
+    expect(lista.style.getPropertyValue("--k-marca-x")).toBe("80px");
+  });
+
   it("com movimento reduzido a marca fica parada (nunca 'pronta')", () => {
     ligarMovimento();
     reduzido = true;
@@ -251,6 +271,18 @@ describe("continuidade da linha para a pagina", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(document.documentElement.hasAttribute("data-continuidade")).toBe(false);
+  });
+
+  it("com rascunho na tela, sem transicao: a pergunta de saida nao vem com a tela congelada", () => {
+    ligarMovimento();
+    const transicao = vi.fn();
+    (document as { startViewTransition?: unknown }).startViewTransition = transicao;
+    function Sujo() { useRascunho(true); return null; }
+    render(<Sujo />);
+    const navegar = vi.fn();
+    navegarComContinuidade(document.createElement("a"), navegar);
+    expect(navegar).toHaveBeenCalledOnce();
+    expect(transicao).not.toHaveBeenCalled();
   });
 
   it("o Link com continuidade navega pelo mesmo ir; com movimento reduzido, sem transicao", () => {
