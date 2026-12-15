@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import Admin, { dicaDaAdministracao } from "./Admin";
+import Admin from "./Admin";
+import { dicaDaAdministracao } from "./adminDica";
 import { ApiErro } from "./api";
 import type { Conferencia, Envio, Monitoramento, PendenciasCadastro, Servico } from "./administracao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
