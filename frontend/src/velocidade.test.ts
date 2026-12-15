@@ -65,6 +65,22 @@ describe("tempo de abertura da tela medido no navegador (#1044)", () => {
     expect(enviar).not.toHaveBeenCalled();
   });
 
+  it("so' a desistencia (aba escondida, limite) avisa; o cancelamento por troca de tela nao", () => {
+    const desistiu = vi.fn();
+    medirAbertura("inicio", "entrada", vi.fn(), desistiu)();
+    expect(desistiu).not.toHaveBeenCalled();
+    medirAbertura("inicio", "entrada", vi.fn(), desistiu);
+    pedidoComecou();
+    vi.advanceTimersByTime(LIMITE_MS);
+    expect(desistiu).toHaveBeenCalledTimes(1);
+    zerarPedidos();
+    medirAbertura("inicio", "entrada", vi.fn(), desistiu);
+    const estado = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    estado.mockRestore();
+    expect(desistiu).toHaveBeenCalledTimes(2);
+  });
+
   it("o nome da tela leva a aba, nunca o id nem a chave", () => {
     expect(nomeDaTela({ tela: "obra", id: 7, aba: "medicoes" })).toBe("obra/medicoes");
     expect(nomeDaTela({ tela: "medicao", obra: 3, id: 12 })).toBe("medicao");

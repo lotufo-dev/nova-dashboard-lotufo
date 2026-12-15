@@ -87,7 +87,8 @@ export default function App() {
   // #1044: o tempo de abertura de cada tela, medido aqui no navegador, vai para o log do servidor (velocidade.ts). A
   // primeira tela de quem abriu a dashboard pelo endereco com a sessao valendo conta desde o inicio da pagina
   // ("entrada"); depois de entrar pela tela Entrar e nas trocas de tela, desde a troca ("navegacao"). A medida
-  // descartada (redirecionamento, outra tela antes de abrir) nao gasta a entrada.
+  // cancelada (redirecionamento, outra tela antes de abrir) nao gasta a entrada; a descartada por aba escondida ou por
+  // passar do limite gasta, senao a tela seguinte contaria desde o inicio da pagina.
   const entradaPeloEndereco = useRef(false);
   const chaveDaTela = usuario && rota.tela !== "raiz" ? caminhoDe(rota) : null;
   useEffect(() => {
@@ -96,7 +97,7 @@ export default function App() {
     return medirAbertura(nomeDaTela(rota), tipo, medida => {
       entradaPeloEndereco.current = false;
       enviarMedida("/api/velocidade", medida);
-    });
+    }, () => { entradaPeloEndereco.current = false; });
     // so' a troca de tela mede de novo; o filtro na busca nao
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveDaTela]);

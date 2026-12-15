@@ -58,8 +58,10 @@ const proximoQuadro = (f: () => void) => {
   else setTimeout(f, 0);
 };
 
-/** Mede a abertura da tela e chama `enviar` uma vez, ao fim. Devolve o cancelamento (a tela mudou antes de abrir). */
-export function medirAbertura(tela: string, tipo: TipoAbertura, enviar: (m: Medida) => void): () => void {
+/** Mede a abertura da tela e chama `enviar` uma vez, ao fim. Devolve o cancelamento (a tela mudou antes de abrir).
+ *  `aoDesistir`: a medida foi jogada fora por aba escondida ou por passar do limite (a tela abriu, so' nao se mediu). */
+export function medirAbertura(tela: string, tipo: TipoAbertura, enviar: (m: Medida) => void,
+                              aoDesistir: () => void = () => {}): () => void {
   if (tipo === "entrada") observarLcp();
   const inicio = tipo === "entrada" ? 0 : performance.now();
   let ultimoFim = performance.now();
@@ -95,11 +97,12 @@ export function medirAbertura(tela: string, tipo: TipoAbertura, enviar: (m: Medi
     antes = pendentes;
     aguardar();
   }
-  function escondeu() { if (document.visibilityState === "hidden") parar(); }
-  const limite = setTimeout(parar, LIMITE_MS);
+  const desistir = () => { if (!fim) { parar(); aoDesistir(); } };
+  function escondeu() { if (document.visibilityState === "hidden") desistir(); }
+  const limite = setTimeout(desistir, LIMITE_MS);
   ouvintes.add(mudou);
   document.addEventListener("visibilitychange", escondeu);
-  if (document.visibilityState === "hidden") { parar(); return parar; }
+  if (document.visibilityState === "hidden") { desistir(); return parar; }
   aguardar();
   return parar;
 }
