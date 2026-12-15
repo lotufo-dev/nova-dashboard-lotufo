@@ -1,4 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComQuem } from "./filaMedicoes";
 import type { AtoDaLista, LinhaDaLista, LinhaDoMes, ListaMedicoes, Mes, SigaDaLinha, TomDaParada } from "./listaMedicoes";
@@ -321,5 +323,12 @@ describe("Medições: a janela Nova medição (#925)", () => {
     expect(within(janela).getByText("Fora da lista, por estar com o contrato em encerramento: Escola Ômega.")).toBeTruthy();
     fireEvent.click(within(janela).getByRole("button", { name: "Cancelar" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+  // #1030: o jsdom não aplica a folha; confere as regras que separam uma obra da seguinte na lista da janela
+  it("separa as obras: fio entre elas, respiro maior que entre as duas linhas, órgão na linha do nome", () => {
+    const css = readFileSync(join(process.cwd(), "src", "medicoesLista.css"), "utf8");
+    expect(css).toContain(".med-janela__obras .k-lista-solta__item + .k-lista-solta__item { border-top: 1px solid var(--ta-cinza-200); }");
+    expect(css).toMatch(/\.med-janela__obras \.k-lista-solta__item \{ align-items: flex-start; padding-top: var\(--k-espaco-3\); padding-bottom: var\(--k-espaco-3\);/);
+    expect(css).toContain(".med-janela .med-janela__obras { gap: 0; }");
   });
 });

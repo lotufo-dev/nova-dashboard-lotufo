@@ -9,7 +9,7 @@
 /* recolhido (<details>): o resumo é um .k-link (ou .k-botao) com a seta que gira; o conteúdo abre 12 px abaixo */
 .medicao-recolhe > summary { list-style: none; cursor: pointer; }
 .medicao-recolhe > summary::-webkit-details-marker { display: none; }
-.medicao-recolhe > summary .k-icone { transition: transform var(--k-duracao-curta) ease; }
+.medicao-recolhe > summary .k-icone { transition: transform var(--k-duracao-curta) var(--curva-mover); }
 .medicao-recolhe[open] > summary .k-icone { transform: rotate(90deg); }
 .medicao-recolhe > summary.k-link--icone { display: inline-flex; align-items: center; gap: var(--k-espaco-1); }
 .medicao-recolhe > summary + * { margin-top: var(--k-espaco-3); }

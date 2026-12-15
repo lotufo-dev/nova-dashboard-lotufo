@@ -95,6 +95,7 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 | alto de um cartão (título, contagem, apoio, ações) | `CabecaCartao` (`linha` para fichas e chips embaixo; `esticar` desce as ações no celular) |
 | rótulo e valor | `Pares` (`colunas={2}`, `linha`; valor vazio vira "—") |
 | número do alto da página | `CartaoNumero`; vários lado a lado em `Numeros`; `aoClicar` faz a porta que filtra, `para` a que leva a outra tela (link) |
+| submenu ou cartão de prévia que abre ao passar o mouse | `useAreaSegura(painel, ativar)` (`areaSegura.ts`): o polígono de cinco pontos entre o ponteiro e os cantos do painel deixa o mouse cruzar o item vizinho a caminho do painel; muda de direção, troca na hora; parado 50 ms, ativa o item embaixo. Só mouse: teclado e toque abrem por clique. Sem atraso fixo para fechar (#1011) |
 | as exceções de uma linha ou de uma página | `MaisAcoes` ("Mais ações ▾" ou o ⋯ com `soIcone`); a lista abre em `position: fixed` para a rolagem da tabela não cortar; item desligado fica nas setas com o `motivo` lido |
 | lista de valores | `Tabela` com `LinhaGrupo` e `LinhaVazia`; `carregando` (aria-busy), `cabeca` (`CabecaCartao`), coluna `acao` |
 | andar de ano ou de mês | `Periodo` (o valor no meio e os dois passos; o passo sem `aoIr` fica desligado) |

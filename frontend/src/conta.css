@@ -60,7 +60,7 @@
 /* o bloco que abre e fecha: "Onde encontrar a imagem" e "Detalhe do servidor" */
 .conta-onde > summary { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--ta-raio-6); color: var(--ta-cinza-700); font-weight: 500; cursor: pointer; list-style: none; }
 .conta-onde > summary::-webkit-details-marker { display: none; }
-.conta-onde > summary .k-icone { color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) ease; }
+.conta-onde > summary .k-icone { color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) var(--curva-mover); }
 .conta-onde[open] > summary .k-icone { transform: rotate(90deg); }
 .conta-onde__corpo { display: grid; gap: var(--k-espaco-3); margin-top: var(--k-espaco-3); padding: var(--k-espaco-4); border-radius: var(--ta-raio-12); background: var(--ta-cinza-50); }
 .conta-onde code, .conta-detalhe code { font-family: inherit; font-weight: 500; color: var(--ta-cinza-800); overflow-wrap: anywhere; }

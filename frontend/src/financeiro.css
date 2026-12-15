@@ -5,7 +5,7 @@
    vira bloco, a seta senta no canto de cima a' direita, na altura do titulo da medicao. */
 .k-tabela > * > tr > .fin-ir { width: 1%; padding-left: 0; padding-right: var(--k-espaco-3); }
 .k-tabela > tbody > .fin-linha > .fin-ir { background: transparent; pointer-events: none; }
-.fin-ir__seta { color: var(--ta-cinza-400); transition: transform var(--k-duracao-curta) ease, color var(--k-duracao-curta) ease; }
+.fin-ir__seta { color: var(--ta-cinza-400); transition: transform var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover); }
 .fin-linha:hover .fin-ir__seta, .fin-linha:focus-within .fin-ir__seta { color: var(--ta-marca); transform: translateX(2px); }
 @media (max-width: 767px) {
   .k-tabela--blocos > tbody > .fin-linha { padding-right: var(--k-espaco-10); }

@@ -167,10 +167,11 @@
   /* formulários */
   --k-soltar-veu: rgba(236, 243, 255, 0.92); /* véu "Solte os PDFs para anexar": --ta-marca-50 a 92% (era --k-veu-soltar) */
 
-  /* movimento: três durações; com prefers-reduced-motion as transições somem (ver base.css) */
-  --k-duracao-curta: 150ms;                /* cor e fundo ao passar o mouse, seta que gira */
-  --k-duracao: 200ms;                      /* mensagem flutuante entrando, lista solta abrindo */
-  --k-duracao-longa: 300ms;                /* gaveta e menu recolhendo */
+  /* movimento: as três durações do kit são as da fundação (tokens.css, #1005), onde também moram as curvas; com
+     prefers-reduced-motion elas vão a zero e as transições somem */
+  --k-duracao-curta: var(--duracao-curta); /* cor e fundo ao passar o mouse, seta que gira (150 ms) */
+  --k-duracao: var(--duracao-media);       /* mensagem flutuante entrando, lista solta abrindo (200 ms) */
+  --k-duracao-longa: var(--duracao-longa); /* gaveta e menu recolhendo (300 ms) */
   /* as animações fixadas em B9 (conferência: tempo só por variável, regra A4) */
   --k-duracao-giro: 1s;                    /* uma volta do girador (k-girar; Spinner 1 do TailAdmin) */
   --k-duracao-giro-lento: 2.4s;            /* o girador com prefers-reduced-motion (B9) */
@@ -499,7 +500,7 @@
   height: var(--k-controle-altura); min-width: 0; margin: 0; padding: 12px var(--k-espaco-5); border: 1px solid transparent; border-radius: var(--ta-raio-10);
   background: transparent; color: var(--ta-cinza-700); font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500;
   white-space: nowrap; text-decoration: none; vertical-align: middle; box-shadow: var(--ta-sombra-xs); cursor: pointer; user-select: none;
-  transition: background-color var(--k-duracao-curta) ease, border-color var(--k-duracao-curta) ease, color var(--k-duracao-curta) ease; }
+  transition: background-color var(--k-duracao-curta) var(--curva-mover), border-color var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover); }
 .k-botao .k-icone { width: 20px; height: 20px; }
 .k-botao:not(.k-botao--icone):has(> .k-icone:first-child:not(:last-child)) { padding-left: var(--k-espaco-4); }
 .k-botao:not(.k-botao--icone):has(> .k-icone:last-child:not(:first-child)) { padding-right: var(--k-espaco-4); }
@@ -545,7 +546,7 @@
 .k-botao--largura-toda { display: flex; width: 100%; }
 
 /* a seta do botão que abre um menu ("Descartar ▾", "Mais ações ▾") */
-.k-botao__seta { width: 16px; height: 16px; flex: none; transition: transform var(--k-duracao-curta) ease; }
+.k-botao__seta { width: 16px; height: 16px; flex: none; transition: transform var(--k-duracao-curta) var(--curva-mover); }
 .k-botao .k-botao__seta { width: 16px; height: 16px; }
 .k-botao[aria-expanded="true"] .k-botao__seta { transform: rotate(180deg); }
 
@@ -659,7 +660,7 @@
    direita (antes 100vw: numa tela de 390 cobria quase tudo); a 390 dá 331 px. */
 .k-casca__lateral { position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--k-camada-gaveta); width: min(var(--k-gaveta-largura), 85vw);
   transform: translateX(-100%); visibility: hidden;
-  transition: transform var(--k-duracao-longa) ease, width var(--k-duracao-longa) ease, visibility 0s linear var(--k-duracao-longa); }
+  transition: transform var(--k-duracao-longa) var(--curva-mover), width var(--k-duracao-longa) var(--curva-mover), visibility 0s linear var(--k-duracao-longa); }
 .k-casca[data-estado~="aberto"] > .k-casca__lateral { transform: none; visibility: visible; transition-delay: 0s; }
 .k-casca__lateral > .k-menu { height: 100%; }
 
@@ -839,7 +840,7 @@
 .k-avatar__iniciais { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--ta-raio-8); background: var(--ta-marca-50);
   color: var(--ta-marca-forte); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 600; }
 .k-avatar__nome { display: none; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.k-avatar__seta { display: none; color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) ease; }
+.k-avatar__seta { display: none; color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) var(--curva-mover); }
 .k-avatar__botao[aria-expanded="true"] .k-avatar__seta { transform: rotate(180deg); }
 .k-avatar__quem { padding: 2px var(--k-espaco-3) var(--k-espaco-1); }
 .k-avatar__nome-completo { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ta-cinza-700); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; }
@@ -937,7 +938,7 @@
 }
 @media (min-width: 1280px) {
   .k-casca:not(.k-casca-vitrine) > .k-casca__lateral { width: var(--ta-largura-menu); transform: none; visibility: visible; }
-  .k-casca:not(.k-casca-vitrine) > .k-casca__principal { margin-left: var(--ta-largura-menu); transition: margin-left var(--k-duracao-longa) ease; }
+  .k-casca:not(.k-casca-vitrine) > .k-casca__principal { margin-left: var(--ta-largura-menu); transition: margin-left var(--k-duracao-longa) var(--curva-mover); }
   .k-topo__barra { padding: var(--k-espaco-4) var(--k-espaco-6); }
   .k-busca--topo { display: block; }
   .k-topo__botao--busca, .k-topo__linha-busca { display: none; }
@@ -1400,7 +1401,7 @@
 .k-tabela__grupo-botao:focus-visible { outline: none; }
 .k-tabela__grupo--abre:has(.k-tabela__grupo-botao:focus-visible),
 .k-tabela__grupo--abre[data-estado~="foco"] { outline: 2px solid var(--ta-marca); outline-offset: -2px; }
-.k-tabela__seta { color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) ease; }
+.k-tabela__seta { color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) var(--curva-mover); }
 [aria-expanded="true"] > .k-tabela__seta { transform: rotate(90deg); }
 
 /* ------------------------------------------------------------------ linha que abre
@@ -1604,7 +1605,7 @@
 .k-chip { display: inline-flex; align-items: center; gap: var(--k-espaco-2); flex: none; height: var(--k-controle-altura-pequeno); padding: 0 14px;
   border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-pilula); background: var(--ta-branco); color: var(--ta-cinza-700);
   font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; white-space: nowrap; text-decoration: none;
-  box-shadow: var(--ta-sombra-xs); cursor: pointer; transition: background-color var(--k-duracao-curta) ease, color var(--k-duracao-curta) ease; }
+  box-shadow: var(--ta-sombra-xs); cursor: pointer; transition: background-color var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover); }
 .k-chip:has(> .k-contador:not(.k-contador--ponto)) { padding-right: var(--k-espaco-2); }
 .k-chip:hover:not(:disabled), .k-chip[data-estado~="passar"] { background: var(--ta-cinza-50); color: var(--ta-cinza-800); }
 .k-chip:hover:not(:disabled) > .k-contador:not(.k-contador--ponto), .k-chip[data-estado~="passar"] > .k-contador:not(.k-contador--ponto) { background: var(--ta-marca-50); color: var(--ta-marca-forte); }
@@ -1684,12 +1685,12 @@
 .k-seletor__gatilho { display: flex; align-items: center; gap: var(--k-espaco-2); width: 100%; min-width: 180px; max-width: 100%; height: var(--k-controle-altura);
   padding: 10px 14px 10px var(--k-espaco-4); border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10); background: var(--ta-branco); color: var(--ta-cinza-800);
   font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; text-align: left; white-space: nowrap; box-shadow: var(--ta-sombra-xs); cursor: pointer;
-  transition: background-color var(--k-duracao-curta) ease; }
+  transition: background-color var(--k-duracao-curta) var(--curva-mover); }
 .k-seletor__rotulo { flex: none; color: var(--ta-cinza-500); }
 .k-seletor__valor { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ta-cinza-800); font-weight: 500; }
 .k-seletor__espera { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ta-cinza-500); }
 .k-seletor__icone { flex: none; color: var(--ta-cinza-500); }
-.k-seletor__seta { flex: none; margin-left: auto; color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) ease; }
+.k-seletor__seta { flex: none; margin-left: auto; color: var(--ta-cinza-500); transition: transform var(--k-duracao-curta) var(--curva-mover); }
 .k-seletor__busca { padding-bottom: 6px; }
 .k-seletor__pe { display: flex; align-items: center; justify-content: space-between; gap: var(--k-espaco-2); margin-top: 6px; padding-top: var(--k-espaco-2);
   border-top: 1px solid var(--ta-cinza-100); }
@@ -2295,7 +2296,7 @@
 .k-campo__entrada { display: block; width: 100%; min-width: 0; height: var(--k-controle-altura); margin: 0; padding: 10px var(--k-espaco-4); border: 1px solid var(--ta-cinza-300);
   border-radius: var(--ta-raio-10); background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); color: var(--ta-cinza-800);
   font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; text-align: left; appearance: none;
-  transition: border-color var(--k-duracao-curta) ease, box-shadow var(--k-duracao-curta) ease; }
+  transition: border-color var(--k-duracao-curta) var(--curva-mover), box-shadow var(--k-duracao-curta) var(--curva-mover); }
 .k-campo__entrada::placeholder { color: var(--ta-cinza-500); opacity: 1; }
 /* prefixo e sufixo: a caixinha cinza do Input Group do TailAdmin, com o fio que a separa */
 .k-campo__prefixo, .k-campo__sufixo { position: absolute; top: 1px; height: calc(var(--k-controle-altura) - 2px); display: flex; align-items: center; padding: 0 var(--k-espaco-3);
@@ -2312,7 +2313,7 @@
 /* botão de dentro: 32 px (B1), canto 8, alcançável com Tab; aria-pressed="true" no olho que mostra a senha */
 .k-campo__botao { position: absolute; top: calc(var(--k-controle-altura) / 2); right: 6px; transform: translateY(-50%); display: grid; place-items: center; width: 32px; height: 32px;
   padding: 0; border: 0; border-radius: var(--ta-raio-8); background: transparent; color: var(--ta-cinza-500); cursor: pointer;
-  transition: background-color var(--k-duracao-curta) ease, color var(--k-duracao-curta) ease; }
+  transition: background-color var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover); }
 .k-campo__botao::before { content: ""; position: absolute; top: 50%; left: 50%; width: max(100%, var(--k-alvo-toque)); height: max(100%, var(--k-alvo-toque)); transform: translate(-50%, -50%); }   /* área de toque de 40 px no botão de 32 (B1), dentro do campo de 44 */
 .k-campo__botao:hover, .k-campo__botao[data-estado~="passar"] { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
 .k-campo__botao[aria-pressed="true"] { color: var(--ta-marca); }
@@ -2415,7 +2416,7 @@
 .k-escolha__ajuda { font-size: var(--ta-texto-12); line-height: 16px; color: var(--ta-cinza-500); }
 /* em cartão: recuo 16, canto 12, borda cinza-200; o título em 500 e a frase em 14 */
 .k-escolha--cartao { display: flex; width: 100%; padding: var(--k-espaco-4); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco);
-  transition: border-color var(--k-duracao-curta) ease, background-color var(--k-duracao-curta) ease; }
+  transition: border-color var(--k-duracao-curta) var(--curva-mover), background-color var(--k-duracao-curta) var(--curva-mover); }
 .k-escolha--cartao .k-escolha__texto { font-weight: 500; color: var(--ta-cinza-800); }
 .k-escolha--cartao .k-escolha__ajuda { font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; color: var(--ta-cinza-500); }
 .k-escolha--cartao:has(.k-escolha__bola:checked) .k-escolha__ajuda { color: var(--ta-cinza-700); }   /* sobre o marca-50 (o cinza-500 dava 4,34:1) */
@@ -2443,7 +2444,7 @@
 .k-anexo { display: flex; align-items: center; width: 100%; min-width: 0; height: var(--k-controle-altura); border: 1px solid var(--ta-cinza-300); border-radius: var(--ta-raio-10);
   background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); overflow: hidden; cursor: pointer; font-size: var(--ta-texto-14); line-height: 20px; }
 .k-anexo__botao { align-self: stretch; display: flex; align-items: center; gap: var(--k-espaco-2); flex: none; padding: 0 var(--k-espaco-4); border-right: 1px solid var(--ta-cinza-200);
-  background: var(--ta-cinza-50); color: var(--ta-cinza-700); font-weight: 500; white-space: nowrap; transition: background-color var(--k-duracao-curta) ease; }
+  background: var(--ta-cinza-50); color: var(--ta-cinza-700); font-weight: 500; white-space: nowrap; transition: background-color var(--k-duracao-curta) var(--curva-mover); }
 .k-anexo__nome { flex: 1; min-width: 0; padding: 0 var(--k-espaco-4); color: var(--ta-cinza-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-anexo--botao { display: inline-flex; width: auto; height: auto; border: 0; border-radius: var(--ta-raio-10); background: transparent; box-shadow: none; overflow: visible; }
 .k-anexo:hover .k-anexo__botao, .k-anexo[data-estado~="passar"] .k-anexo__botao { background: var(--ta-cinza-100); color: var(--ta-cinza-800); }
@@ -2493,7 +2494,7 @@
      aria-disabled="true" nela e disabled no input; o véu aparece com data-estado~="arrastando" e fica no fluxo com "parado". */
 .k-soltar { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 28px;
   border: 1px dashed var(--ta-cinza-300); border-radius: var(--ta-raio-12); background: var(--ta-cinza-50); color: var(--ta-cinza-700); text-align: center; cursor: pointer;
-  transition: border-color var(--k-duracao-curta) ease, background-color var(--k-duracao-curta) ease; }
+  transition: border-color var(--k-duracao-curta) var(--curva-mover), background-color var(--k-duracao-curta) var(--curva-mover); }
 .k-soltar__icone { display: grid; place-items: center; width: 68px; height: 68px; margin-bottom: var(--k-espaco-4); border-radius: var(--ta-raio-redondo); background: var(--ta-cinza-200);
   color: var(--ta-cinza-700); flex: none; }
 .k-soltar__titulo { display: block; margin: 0 0 var(--k-espaco-2); font-size: var(--ta-texto-20); line-height: 28px; font-weight: 600; color: var(--ta-cinza-800); }
@@ -2759,7 +2760,7 @@
 .k-dica__texto { position: absolute; left: 50%; bottom: calc(100% + 8px); z-index: var(--k-camada-solta); box-sizing: border-box; width: max-content; max-width: 240px;
   padding: 6px 10px; border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-8); background: var(--ta-branco); box-shadow: var(--ta-sombra-sm);
   color: var(--ta-cinza-800); font-family: var(--ta-fonte); font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; text-align: left; white-space: normal;
-  transform: translateX(-50%); visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--k-duracao-curta) ease; }
+  transform: translateX(-50%); visibility: hidden; opacity: 0; pointer-events: none; transition: opacity var(--k-duracao-curta) var(--curva-mover); }
 .k-dica:hover .k-dica__texto, .k-dica:focus-within .k-dica__texto, .k-dica[data-estado~="aberto"] .k-dica__texto { visibility: visible; opacity: 1; }
 .k-dica[data-estado~="escondido"] .k-dica__texto { visibility: hidden; opacity: 0; }
 .k-dica__gatilho--icone { position: relative; display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--ta-raio-pilula);
@@ -3006,7 +3007,7 @@
 }
 .k-toast { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px var(--k-espaco-3); width: 100%; max-width: var(--k-toast-largura);
   padding: var(--k-espaco-4) 56px var(--k-espaco-4) var(--k-espaco-4); border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-12); background: var(--ta-branco);
-  box-shadow: var(--ta-sombra-lg); animation: k-toast-entra var(--k-duracao) ease-out both; }
+  box-shadow: var(--ta-sombra-lg); animation: k-toast-entra var(--k-duracao) var(--curva-entrar) both; }
 .k-toast__icone { grid-row: span 2; width: 24px; height: 24px; color: var(--ta-verde-600); }
 .k-toast--info .k-toast__icone { color: var(--ta-ceu-700); }
 .k-toast--alerta .k-toast__icone { color: var(--ta-ambar-600); }
@@ -3018,7 +3019,7 @@
 .k-toast--fixo .k-toast__icone { color: var(--ta-marca); }
 .k-toast[data-estado~="entrou"] { animation: none; }
 .k-toast[data-estado~="saindo"] { opacity: 0; transform: translateY(8px);
-  transition: opacity var(--k-duracao-curta) ease-in, transform var(--k-duracao-curta) ease-in; }
+  transition: opacity var(--k-duracao-curta) var(--curva-sair), transform var(--k-duracao-curta) var(--curva-sair); }
 @keyframes k-toast-entra { from { opacity: 0; transform: translateY(8px); } }
 
 /* ------------------------------------------------------------------ estados de página
