@@ -10,6 +10,7 @@ import "./notas.css";
 import "./enviarNota.css";
 import { situacaoDoNivel } from "./situacao";
 import Falha from "./Falha";
+import { Carregando } from "./pecasKit";
 import NomeObra from "./NomeObra";
 
 // Notas a enviar (2026-10-09; plano docs/superpowers/plans/2026-10-09-notas-envio.md): as notas emitidas que
@@ -432,7 +433,7 @@ export default function NotasAEnviar({ busca, podeEditar }: { busca: Busca; pode
     return erro
       ? <div className="form-inline"><Falha>Não foi possível ler as notas a enviar: {erro}</Falha>
           <button type="button" className="btn btn--pequeno" onClick={() => void carregar()}>Tentar de novo</button></div>
-      : <p className="campo__nota">Carregando as notas…</p>;
+      : <Carregando rotulo="Carregando as notas…" />;
   }
 
   if (envios.length === 0) {

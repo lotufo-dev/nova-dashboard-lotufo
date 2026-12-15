@@ -12,7 +12,7 @@ import { useLeitura } from "./MedicoesLista";
 import {
   Aprovado, BotaoAto, ChipsContratante, desde, Espera, Parada, Procura, SemData, SigaBloco, TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
-import { Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
+import { AnuncioCarga, Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataHora, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 
@@ -302,7 +302,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   } else if (!dados) {
     corpo = (
       <>
-        <p className="k-so-leitor" role="status">Carregando as medições</p>
+        <AnuncioCarga rotulo="Carregando as medições" />
         <div className="k-cartao__rolagem">
           <table className="k-tabela k-tabela--compacta k-tabela--coluna-presa med-mes" aria-busy="true">
             {cabeca}

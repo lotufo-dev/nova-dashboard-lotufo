@@ -14,7 +14,7 @@ import {
 } from "./obrasDados";
 import ObrasQdop from "./ObrasQdop";
 import {
-  CabecaPagina, Carregando, Chip, Chips, Contador, Dica, Falha, MaisAcoes, Procura, Seletor, Selo, type TomSelo,
+  AnuncioCarga, CabecaPagina, CartaoNumero, Chip, Chips, Contador, Dica, Esqueleto, EsqueletoLinhas, Falha, MaisAcoes, Procura, Seletor, Selo, type TomSelo,
 } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataPura, hojeLocal } from "./tempo";
@@ -312,7 +312,37 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
     );
   }
   if (lista === undefined) {
-    return <div className="k-pilha k-pilha--6">{cabeca}<div className="k-cartao"><Carregando rotulo="Carregando as obras…" linhas={6} /></div></div>;
+    // a forma da tela enquanto a lista nao chega (#1007): os filtros, a faixa dos seis numeros e a tabela com o
+    // cabecalho de verdade, nas medidas finais, para nada pular quando as obras chegam
+    return (
+      <div className="k-pilha k-pilha--6">
+        {cabeca}
+        <AnuncioCarga rotulo="Carregando as obras…" />
+        <div className="k-pilha k-pilha--linha k-pilha--separada ob-escopo k-esqueleto-espera" aria-hidden="true">
+          <div className="k-pilha k-pilha--linha k-pilha--2"><Esqueleto forma="botao" /><Esqueleto forma="botao" /><Esqueleto forma="botao" /></div>
+          <Esqueleto forma="botao" />
+        </div>
+        <section className="k-cartao k-cartao--sem-recuo k-numeros k-numeros--6 ob-faixa" aria-busy="true">
+          <div className="k-numeros__grade">
+            {["Valor vigente", "Medido", "Saldo a executar", "Em aberto", "Medido no mês", "Obras abaixo do ritmo"].map(rot => (
+              <CartaoNumero key={rot} solto={false} carregando rotulo={rot} valor="" />
+            ))}
+          </div>
+        </section>
+        <section className="k-cartao k-cartao--sem-recuo ob-lista k-esqueleto-espera" aria-busy="true">
+          <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><Esqueleto forma="titulo" /></div></div>
+          <div className="k-cartao__rolagem">
+            <table className="k-tabela k-tabela--coluna-presa ob-tabela">
+              <colgroup><col className="ob-col-obra" /><col className="ob-col-vig" /><col className="ob-col-med" /><col className="ob-col-sal" /><col className="ob-col-and" /><col className="ob-col-ab" /><col className="ob-col-sit" /></colgroup>
+              <thead className="k-tabela__cabeca"><tr>{COLUNAS.map((c, i) => (
+                <th key={c} scope="col" className={i === 0 ? "k-tabela__principal" : [1, 2, 3, 5].includes(i) ? "k-tabela__num" : undefined}>{c}</th>
+              ))}</tr></thead>
+              <EsqueletoLinhas linhas={8} colunas={COLUNAS.length} numericas={[1, 2, 3, 5]} />
+            </table>
+          </div>
+        </section>
+      </div>
+    );
   }
 
   // ---------------------------------------------------------------- escopo: chips por contratante e a situacao

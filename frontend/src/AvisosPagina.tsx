@@ -7,6 +7,7 @@ import {
 } from "./avisos";
 import Contador from "./Contador";
 import Falha from "./Falha";
+import { Carregando } from "./pecasKit";
 import LegendaCor, { type ItemLegenda } from "./LegendaCor";
 import { Link } from "./Link";
 import { ehDoContratante, nomeDaObra, type ObraLista } from "./listaObras";
@@ -207,7 +208,7 @@ export default function AvisosPagina({ busca }: { busca: Busca }) {
         </header>
       )}
 
-      {carregando && !falhou && <p className="avs-vazio" role="status">Carregando os avisos…</p>}
+      {carregando && !falhou && <Carregando rotulo="Carregando os avisos…" linhas={4} />}
       {falhou && <Falha>Não foi possível verificar os avisos. Recarregue a página para tentar de novo.</Falha>}
 
       {!carregando && !falhou && <>

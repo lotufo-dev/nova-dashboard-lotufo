@@ -15,7 +15,7 @@ import {
   Aprovado, BotaoAto, ChipsContratante, desde, Espera, NomeDaObra, Parada, PassosBarra, Procura, SemData, SigaBloco,
   TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
-import { Abas, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Vazio } from "./pecasKit";
+import { AnuncioCarga, Abas, Aviso, CabecaPagina, Esqueleto, Falha, Janela, Vazio } from "./pecasKit";
 import { Procura as ProcuraKit, Seletor } from "./pecasKitCampos";
 import { trocarBusca, type AbaMedicoes, type Busca, type Ir, type Rota } from "./rota";
 import { fmtDiaNoAno, mesAtualLocal } from "./tempo";
@@ -195,7 +195,7 @@ function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca
   if (!dados) {
     return cartao(
       <>
-        <p className="k-so-leitor" role="status">Carregando as medições</p>
+        <AnuncioCarga rotulo="Carregando as medições" />
         <div className="k-cartao__rolagem">
           <table className="k-tabela k-tabela--blocos med-fila" aria-busy="true">
             <CabecaDaTabela />

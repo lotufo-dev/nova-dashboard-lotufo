@@ -118,6 +118,22 @@ describe("a lista de Obras no kit", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: /^Farol:/ }) as HTMLButtonElement).disabled).toBe(true));
   });
 
+  it("enquanto a lista não chega, a forma da tela no lugar do texto: os seis números e a tabela com o cabeçalho (#1007)", async () => {
+    let soltar: (v: unknown) => void = () => {};
+    api.mockImplementation(async (c: string) => (c === "/api/contratos" ? new Promise(r => { soltar = r; }) : PAINEL));
+    window.history.replaceState(null, "", "/obras");
+    render(<ProvedorMensagens><Pagina /></ProvedorMensagens>);
+    expect(screen.getByRole("status").textContent).toBe("Carregando as obras…");
+    expect(document.querySelectorAll(".k-numero[data-estado='carregando']").length).toBe(6);
+    expect(screen.getAllByRole("columnheader").map(c => c.textContent)).toEqual(
+      ["Obra", "Valor vigente", "Medido", "Saldo a executar", "Andamento", "Em aberto", "Situação"]);
+    expect(document.querySelectorAll(".ob-tabela tbody tr").length).toBe(8);
+    await act(async () => { soltar(OBRAS); });
+    expect(await screen.findByRole("region", { name: "Tabela de obras" })).toBeTruthy();
+    expect(screen.queryByText("Carregando as obras…")).toBeNull();
+    expect(document.querySelector("[data-estado='carregando']")).toBeNull();
+  });
+
   it("a lista que não chega mostra a falha com Tentar de novo", async () => {
     abrir("/obras", { contratos: new Error("falhou") });
     expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
