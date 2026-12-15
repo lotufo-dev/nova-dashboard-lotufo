@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useDirecao, useMarcaDeslizante } from "./movimentoQueOrienta";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
 import { semRSOrfao } from "./avisos";
@@ -749,7 +750,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
 
   // ---------------------------------------------------------------- abas, Resumo e Linha do tempo
   const abas = (
-    <FaixaDosPassos>
+    <FaixaDosPassos aberto={aberta}>
       <ol className="k-passos__lista" role="tablist" aria-label="Passos da medição">
         {passos.map((n, i) => {
           const s = sit(n);
@@ -833,9 +834,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     <div className="k-grade k-grade--principal">
       <section className="k-cartao k-grade__principal" aria-label="Passos">
         {abas}
-        <div key={aberta} className="k-passos__painel k-pilha k-pilha--6" id="corpo-passo" role="tabpanel" aria-label={PASSOS[aberta - 1]}>
-          <div id={`passo-${aberta}`} className="k-pilha k-pilha--6">{corpoDoPasso}</div>
-        </div>
+        <PainelDoPasso aberta={aberta} posicao={passos.indexOf(aberta)}>{corpoDoPasso}</PainelDoPasso>
       </section>
       <aside className="k-grade__lado k-pilha k-pilha--6">{lado}{linhaDoTempo}</aside>
     </div>
@@ -969,8 +968,24 @@ function EsqueletoDaMedicao() {
  *  caixa de rolagem: antes ela era sempre (overflow-x: auto), o navegador a deixava rolar tambem na vertical por causa da
  *  dica do passo fechado, que abre por baixo, e a roda do mouse ou a busca da pagina subiam os nomes para fora da vista
  *  (06/12/2026). A conta usa a borda do ultimo passo, nao o scrollWidth, que contaria a dica. */
-export function FaixaDosPassos({ children }: { children: ReactNode }) {
+/** O corpo do passo aberto (#1009): o passo que vem depois entra pela direita, o de antes pela esquerda
+ *  ([data-direcao], kit.css). Ao abrir a pagina, parado. */
+function PainelDoPasso({ aberta, posicao, children }: { aberta: number; posicao: number; children: ReactNode }) {
+  const direcao = useDirecao(posicao);
+  return (
+    <div key={aberta} className="k-passos__painel k-pilha k-pilha--6" id="corpo-passo" role="tabpanel" aria-label={PASSOS[aberta - 1]}
+      data-direcao={direcao}>
+      <div id={`passo-${aberta}`} className="k-pilha k-pilha--6">{children}</div>
+    </div>
+  );
+}
+
+/** `aberto`: o passo aberto, para o sublinhado deslizar ate' ele (#1009). */
+export function FaixaDosPassos({ aberto, children }: { aberto?: number; children: ReactNode }) {
   const faixa = useRef<HTMLDivElement>(null);
+  const lista = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => { lista.current = faixa.current?.firstElementChild as HTMLElement | null; });
+  useMarcaDeslizante(lista, aberto);
   const [rola, setRola] = useState(false);
   const medir = useCallback(() => {
     const el = faixa.current;

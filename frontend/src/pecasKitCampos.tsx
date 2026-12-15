@@ -3,6 +3,7 @@ import {
   type DragEvent, type FocusEvent, type KeyboardEvent, type ReactElement, type ReactNode,
 } from "react";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { useMarcaDeslizante } from "./movimentoQueOrienta";
 
 // As pecas de formulario e de filtro do kit (04/12/2026, primeira revisao da frente 0a): as que se repetem em 6 a 8
 // prototipos aprovados e ainda nao tinham componente. Mesmo HTML do catalogo, so' com as classes k- de kit.css. A tela
@@ -322,8 +323,11 @@ export type Segmento<C extends string = string> = {
 export function Segmentos<C extends string>({ rotulo, opcoes, atual, aoEscolher, alto, quebra }: {
   rotulo: string; opcoes: Segmento<C>[]; atual: C; aoEscolher: (c: C) => void; alto?: boolean; quebra?: boolean;
 }) {
+  // o fundo branco da opcao escolhida desliza da antiga para a nova (#1009)
+  const fileira = useRef<HTMLDivElement>(null);
+  useMarcaDeslizante(fileira, atual);
   return (
-    <div className={cx("k-segmentos", alto && "k-segmentos--alto", quebra && "k-segmentos--quebra")} role="group" aria-label={rotulo}>
+    <div ref={fileira} className={cx("k-segmentos", alto && "k-segmentos--alto", quebra && "k-segmentos--quebra")} role="group" aria-label={rotulo}>
       {opcoes.map(o => {
         const comMotivo = !!o.desligado && o.motivo !== undefined;
         const botao = (

@@ -3,7 +3,7 @@ import { api } from "./api";
 import Busca from "./Busca";
 import { ehMac } from "./buscaDados";
 import { EVENTO_CONTA_MICROSOFT, situacaoDoAvatar, type SituacaoDoAvatar, type StatusCorreio } from "./contaMicrosoft";
-import { Girador, IconeKit, Marca } from "./iconesKit";
+import { Girador, IconeKit, IconeMenu, Marca } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso, paraDoItem } from "./menuMoldura";
@@ -373,7 +373,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
           <div className="k-topo__barra">
             <button ref={botaoMenu} type="button" className="k-botao k-botao--contorno k-botao--icone k-topo__botao" aria-label={rotuloMenu}
               aria-controls={`${id}-menu`} aria-expanded={larga ? undefined : gaveta} onClick={alternarMenu}>
-              <IconeKit nome="menu" />
+              <IconeMenu />
             </button>
             {larga && busca}
             <div className="k-topo__fim">

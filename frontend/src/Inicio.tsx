@@ -8,7 +8,7 @@ import { ROTULO_DO_ATO, compCurta, type LinhaDaLista, type ListaMedicoes } from 
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
 import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, Parada as ParadaMed } from "./MedicoesPecas";
-import { AnuncioCarga, CabecaCartao, CartaoNumero, Carregando, Dica, EsqueletoLinhas, Falha, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
+import { AnuncioCarga, CabecaCartao, CartaoNumero, Carregando, Dica, EsqueletoLinhas, Falha, NumeroQueConta, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
 import { pode } from "./permissoes";
 import { trocarBusca, useRota, type Ir, type Rota } from "./rota";
 import { fmtDataPura, fmtMesExtenso } from "./tempo";
@@ -195,9 +195,9 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
   const pct = o.ativas > 0 ? Math.round((o.protocoladas / o.ativas) * 100) : 0;
   return (
     <Numeros rotulo={`Números de ${mes}`}>
-      <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={brl(p.medido.valor_centavos)} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
+      <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={<NumeroQueConta valor={p.medido.valor_centavos} formatar={brl} chave="inicio-medido" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
         apoio={<Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
-      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={brl(p.protocolado.valor_centavos)} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
+      <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
         apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
       <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}
         valor={<>{o.protocoladas.toLocaleString("pt-BR")} <span className="k-numero__unidade">de {o.ativas.toLocaleString("pt-BR")} obras</span></>}

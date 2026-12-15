@@ -224,6 +224,20 @@
 .k-pagina *, .k-pagina *::before, .k-pagina *::after { box-sizing: border-box; }
 .k-conteudo { max-width: var(--ta-largura-conteudo); margin-inline: auto; min-width: 0;
   padding: var(--k-espaco-4) max(var(--k-espaco-4), env(safe-area-inset-right, 0px)) var(--k-espaco-4) max(var(--k-espaco-4), env(safe-area-inset-left, 0px)); }
+/* o bloco que abre crescendo do próprio lugar (#1009): todo <details> (o recolhido da medição, o cartão que abre, o
+   grupo recolhível) abre e fecha pela altura do conteúdo, de 0 até a altura dele (::details-content com interpolate-size;
+   o navegador sem eles abre na hora). A seta do resumo já gira na peça de cada um. */
+.k-pagina details { interpolate-size: allow-keywords; }
+.k-pagina details::details-content { block-size: 0; opacity: 0;
+  transition: block-size var(--duracao-media) var(--curva-mover), opacity var(--duracao-media) var(--curva-entrar); }
+.k-pagina details:not([open])::details-content { overflow: clip; }
+/* aberto, nada recorta: a dica, o anel de foco e a sombra que saem da caixa aparecem (o que passa da altura enquanto
+   cresce chega esmaecido, pela opacidade) */
+.k-pagina details[open]::details-content { block-size: auto; opacity: 1; }
+/* o cartão que vira a página seguinte (#1009, navegarComContinuidade): a linha clicada da fila cresce até o conteúdo da
+   página da medição; o resto da tela troca por opacidade (o padrão da transição de vista) */
+[data-continuidade] .k-conteudo { view-transition-name: k-continuidade; }
+::view-transition-group(k-continuidade) { animation-duration: var(--duracao-longa); animation-timing-function: var(--curva-mover); }
 @media (min-width: 768px) {
   .k-conteudo { padding: var(--k-espaco-6) max(var(--k-espaco-6), env(safe-area-inset-right, 0px)) var(--k-espaco-6) max(var(--k-espaco-6), env(safe-area-inset-left, 0px)); }
 }
@@ -562,6 +576,11 @@
 .k-botao__seta { width: 16px; height: 16px; flex: none; transition: transform var(--k-duracao-curta) var(--curva-mover); }
 .k-botao .k-botao__seta { width: 16px; height: 16px; }
 .k-botao[aria-expanded="true"] .k-botao__seta { transform: rotate(180deg); }
+/* o ícone do menu que vira o X (#1009): as linhas de cima e de baixo descem ao meio e giram; a do meio some */
+.k-icone-menu path { transform-box: view-box; transform-origin: 12px 12px; transition: transform var(--duracao-longa) var(--curva-mover), opacity var(--duracao-longa) var(--curva-mover); }
+[aria-expanded="true"] > .k-icone-menu .k-icone-menu__cima { transform: rotate(45deg) translateY(6px); }
+[aria-expanded="true"] > .k-icone-menu .k-icone-menu__meio { opacity: 0; }
+[aria-expanded="true"] > .k-icone-menu .k-icone-menu__baixo { transform: rotate(-45deg) translateY(-6px); }
 
 /* grupo de botões colados (Button Group do TailAdmin): ações irmãs da mesma coisa ("Arquivar | Relatório"). Não é aba nem
    filtro: trocar de vista é .k-abas, mudar a forma de ver é .k-segmentos, recortar a lista é .k-chip, andar de competência é
@@ -620,6 +639,10 @@
    transições e as animações de entrada e de pulso; o girador continua, devagar (2,4 s), porque diz que algo está agindo. */
 @keyframes k-girar { to { transform: rotate(360deg); } }
 @keyframes k-pulsar { 50% { opacity: var(--k-esqueleto-opacidade); } }
+/* a entrada com direção (#1009): o conteúdo novo (passo, etapa) chega do lado para onde se andou. @keyframes e não
+   transição porque o conteúdo é outro elemento, que nasce na troca; a troca seguinte o substitui de novo. */
+@keyframes k-entrar-direita { from { opacity: 0; transform: translateX(8px); } }
+@keyframes k-entrar-esquerda { from { opacity: 0; transform: translateX(-8px); } }
 /* #1006: o visto que confirma salta de leve (passa um pouco do tamanho e assenta); o anel do fim da tarefa longa abre e some */
 @keyframes k-visto-salta { from { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: none; opacity: 1; } }
 @keyframes k-anel { from { transform: scale(0.8); opacity: 0.6; } to { transform: scale(1.6); opacity: 0; } }
@@ -629,6 +652,8 @@
   .k-botao__visto, .k-marco, .k-marco::after { animation: none !important; }
   .k-pagina *, .k-pagina *::before, .k-pagina *::after { transition: none !important; scroll-behavior: auto !important; }
   .k-pagina *:not(.k-girador), .k-pagina *::before, .k-pagina *::after { animation: none !important; }
+  /* as partes que o "*" nao pega (#1009): o bloco que abre, o veu da janela e a passagem de uma pagina para outra */
+  .k-pagina details::details-content, .k-pagina ::backdrop { transition: none !important; }
   .k-girador { animation-duration: var(--k-duracao-giro-lento); }
   /* o esqueleto nao pulsa em lugar nenhum, tambem fora da .k-pagina (a ilha antiga, a janela por portal) (#1007) */
   .k-esqueleto, .k-esqueleto-grafico, [data-estado~="carregando"], [data-estado~="carregando"] *:not(.k-girador) { animation: none !important; }
@@ -1017,6 +1042,13 @@
 .k-abas__painel { min-width: 0; padding-top: var(--k-espaco-6); }
 .k-abas__aba:hover, .k-abas__aba[data-estado~="passar"] { color: var(--ta-cinza-700); }
 .k-abas__aba[aria-selected="true"], .k-abas__aba[aria-current="page"] { border-bottom-color: var(--ta-marca); color: var(--ta-marca); }
+/* o destaque que desliza (#1009): com a marca medida ([data-marca], useMarcaDeslizante), o fio azul sai da aba e vira o
+   ::after da fileira, que anda da aba antiga para a nova (posição e largura juntas, por translate e escala de um fio de
+   100 px). "parada" na primeira medida: abrir a página não anima. A troca de vista continua na hora; só o fio se move. */
+.k-abas__lista[data-marca]::after, .k-passos__lista[data-marca]::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100px; height: 2px;
+  background: var(--ta-marca); transform: translateX(var(--k-marca-x)) scaleX(var(--k-marca-escala)); transform-origin: 0 0; pointer-events: none; }
+.k-abas__lista[data-marca="pronta"]::after, .k-passos__lista[data-marca="pronta"]::after { transition: transform var(--duracao-media) var(--curva-mover); }
+.k-abas__lista[data-marca] .k-abas__aba[aria-selected="true"], .k-abas__lista[data-marca] .k-abas__aba[aria-current="page"] { border-bottom-color: transparent; }
 .k-abas__aba[aria-selected="true"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info),
 .k-abas__aba[aria-current="page"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info) { background: var(--ta-marca-50); color: var(--ta-marca-forte); }
 .k-abas__aba:focus-visible, .k-abas__aba[data-estado~="foco"] { outline-offset: -2px; border-radius: var(--ta-raio-6) var(--ta-raio-6) 0 0; }
@@ -1049,6 +1081,15 @@
 .k-segmentos--quebra { flex-wrap: wrap; overflow-x: visible; }
 .k-segmentos__opcao:hover, .k-segmentos__opcao[data-estado~="passar"] { color: var(--ta-cinza-900); }
 .k-segmentos__opcao[aria-pressed="true"], .k-segmentos__opcao[aria-selected="true"], .k-segmentos__opcao[aria-current="page"] { background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); color: var(--ta-cinza-900); }
+/* o fundo branco que desliza (#1009): o ::before do trilho anda da opção antiga para a nova; a opção escolhida perde o
+   fundo próprio e fica por cima dele. Na fileira que quebra em linhas (--quebra) a opção guarda o fundo dela: a marca
+   só anda de lado. */
+.k-segmentos:not(.k-segmentos--quebra)[data-marca] { position: relative; }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca]::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 0; width: 100px; border-radius: var(--ta-raio-6);
+  background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); transform: translateX(var(--k-marca-x)) scaleX(var(--k-marca-escala)); transform-origin: 0 0; pointer-events: none; }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca="pronta"]::before { transition: transform var(--duracao-media) var(--curva-mover); }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca] > .k-segmentos__opcao, .k-segmentos:not(.k-segmentos--quebra)[data-marca] > .k-dica { z-index: 1; }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca] .k-segmentos__opcao:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]) { background: transparent; box-shadow: none; }
 .k-segmentos__opcao[aria-pressed="true"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info),
 .k-segmentos__opcao[aria-selected="true"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info) { background: var(--ta-marca-50); color: var(--ta-marca-forte); }
 .k-segmentos__opcao:focus-visible, .k-segmentos__opcao[data-estado~="foco"] { outline-offset: -2px; }
@@ -1072,7 +1113,7 @@
 .k-passos { min-width: 0; box-shadow: inset 0 -1px 0 var(--ta-cinza-200); }
 .k-passos[data-estado~="rola"] { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
 .k-passos[data-estado~="rola"] .k-dica__texto { display: none; }
-.k-passos__lista { display: flex; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.k-passos__lista { position: relative; display: flex; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .k-passos__item { display: flex; flex: none; }
 .k-passos__item--leitura { margin-left: 6px; padding-left: 6px; border-left: 1px dashed var(--ta-cinza-300); }
 .k-passos__aba { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 48px; padding: 0 var(--k-espaco-2);
@@ -1087,6 +1128,11 @@
 .k-passos__painel { min-width: 0; padding-top: var(--k-espaco-6); }
 .k-passos__aba:hover:not(:disabled):not([aria-disabled="true"]), .k-passos__aba[data-estado~="passar"] { color: var(--ta-cinza-700); }
 .k-passos__aba[aria-selected="true"], .k-passos__aba[aria-selected="true"]:hover:not(:disabled) { border-bottom-color: var(--ta-marca); color: var(--ta-marca); }
+.k-passos__lista[data-marca] .k-passos__aba[aria-selected="true"] { border-bottom-color: transparent; }
+/* a direção do passo (#1009): o passo que vem depois entra pela direita, o de antes pela esquerda (8 px e a opacidade);
+   ao abrir a página o corpo aparece parado (sem data-direcao) */
+.k-passos__painel[data-direcao="avanca"] { animation: k-entrar-direita var(--duracao-media) var(--curva-entrar); }
+.k-passos__painel[data-direcao="volta"] { animation: k-entrar-esquerda var(--duracao-media) var(--curva-entrar); }
 .k-passos__aba:disabled, .k-passos__aba[aria-disabled="true"] { color: var(--ta-cinza-400); cursor: default; }
 .k-passos__aba:disabled .k-passos__marca, .k-passos__aba[aria-disabled="true"] .k-passos__marca { border-color: var(--ta-cinza-100); background: var(--ta-cinza-300); background-clip: padding-box; }
 .k-passos__aba:focus-visible, .k-passos__aba[data-estado~="foco"] { outline-offset: -2px; border-radius: var(--ta-raio-6) var(--ta-raio-6) 0 0; }
@@ -1100,7 +1146,7 @@
 .k-passos-barra__nome { color: var(--ta-cinza-800); font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500; white-space: nowrap; }
 .k-passos-barra__nome--fraco { color: var(--ta-cinza-500); font-weight: 400; }
 .k-passos-barra__trilho { display: flex; gap: 3px; height: 4px; }
-.k-passos-barra__seg { width: 20px; height: 4px; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-200); }
+.k-passos-barra__seg { width: 20px; height: 4px; border-radius: var(--ta-raio-pilula); background: var(--ta-cinza-200); transition: background-color var(--duracao-curta) var(--curva-mover); }
 .k-passos-barra__seg--feito { background: var(--ta-marca-claro); }
 .k-passos-barra__seg--atual { background: var(--ta-marca); }
 .k-passos-barra--larga { display: flex; justify-self: stretch; }
@@ -2662,6 +2708,16 @@
   container-type: inline-size; }
 .k-janela:is(dialog):not([open]) { display: none; }
 .k-janela:not(:modal) { position: relative; }
+/* a janela nasce de quem a abriu (#1009): cresce de 94 % a 100 % a partir do meio do botão (--k-janela-origem, medido
+   pela Janela) e aparece; o véu escurece junto, sem encolher a página. Transição com @starting-style: a janela que fecha
+   no meio da abertura sai de onde está. Sem a origem (aberta sem botão), cresce do meio. */
+dialog.k-janela:modal { transform-origin: var(--k-janela-origem, 50% 50%);
+  transition: opacity var(--duracao-media) var(--curva-entrar), transform var(--duracao-media) var(--curva-entrar); }
+dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(--curva-entrar); }
+@starting-style {
+  dialog.k-janela:modal { opacity: 0; transform: scale(.94); }
+  dialog.k-janela:modal::backdrop { opacity: 0; }
+}
 .k-janela__cabeca { display: flex; align-items: flex-start; gap: var(--k-espaco-4); flex: none; padding: var(--k-espaco-6) 60px 0 var(--k-espaco-6); }
 .k-janela__titulos { display: grid; gap: var(--k-espaco-1); min-width: 0; }
 .k-janela__titulo { margin: 0; color: var(--ta-cinza-800); font-size: var(--ta-texto-18); line-height: 28px; font-weight: 600; overflow-wrap: anywhere; }
@@ -2735,6 +2791,12 @@
 .k-lista-solta { position: absolute; top: calc(100% + 8px); right: 0; z-index: var(--k-camada-solta); box-sizing: border-box; display: flex; flex-direction: column; gap: 2px;
   min-width: var(--k-lista-solta-largura); max-width: min(320px, calc(100vw - 32px)); margin: 0; padding: var(--k-espaco-2); list-style: none;
   border: 1px solid var(--ta-cinza-200); border-radius: var(--ta-raio-16); background: var(--ta-branco); box-shadow: var(--ta-sombra-lg); text-align: left; white-space: normal; }
+/* a lista nasce do gatilho (#1009): do canto que encosta nele (transform-origin; a MaisAcoes o acerta quando vira para
+   cima), crescendo de 96 % e aparecendo */
+.k-lista-solta { transform-origin: top right; }
+.k-lista-solta--esquerda { transform-origin: top left; }
+.k-lista-solta:not([hidden]):not([data-estado~="parado"]) { transition: opacity var(--duracao-media) var(--curva-entrar), transform var(--duracao-media) var(--curva-entrar); }
+@starting-style { .k-lista-solta:not([hidden]):not([data-estado~="parado"]) { opacity: 0; transform: scale(.96); } }
 .k-lista-solta__titulo { margin: 0; padding: var(--k-espaco-2) var(--k-espaco-3) var(--k-espaco-1); color: var(--ta-cinza-500); font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; }
 .k-lista-solta__item { display: flex; align-items: center; gap: var(--k-espaco-3); box-sizing: border-box; width: 100%; min-height: 40px; margin: 0; padding: var(--k-espaco-2) var(--k-espaco-3);
   border: 0; border-radius: var(--ta-raio-8); background: transparent; color: var(--ta-cinza-700); font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px;

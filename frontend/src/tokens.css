@@ -253,8 +253,6 @@
   /* menu lateral (Casca.tsx): a fundacao so' tem o menu aberto (--largura-menu). Recolhido fica a coluna do icone;
      no celular o menu aberto cobre a tela. */
   --largura-menu-recolhido: 64px;
-  --menu-duracao: var(--duracao-media);
-  --menu-curva: var(--curva-mover);
   /* resposta ao clique (#1006): quanto o botao afunda no toque (o tempo e' --duracao-imediata) */
   --toque-escala: .97;
   --menu-sombra-sobreposto: 8px 0 0 var(--cor-veu);
@@ -589,7 +587,6 @@ td, th { font-variant-numeric: tabular-nums; }
   width: var(--largura-menu-recolhido);
   overflow-x: hidden; overflow-y: auto;
   background: var(--cor-menu); color: var(--cor-menu-texto);
-  transition: width var(--menu-duracao) var(--menu-curva);
 }
 .menu[data-estado="largo"] { width: var(--largura-menu); }
 /* dentro do menu escuro o contorno de foco e' o laranja da marca, por dentro do item (o menu corta o que sai dele) */
@@ -956,6 +953,13 @@ td, th { font-variant-numeric: tabular-nums; }
 .aba:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
 .aba[aria-selected="true"], .aba[aria-current="page"] { color: var(--cor-tinta); border-bottom-color: var(--cor-tinta); font-weight: 600; }
 .aba[aria-selected="true"]:hover, .aba[aria-current="page"]:hover { background: none; }
+/* o destaque que desliza (#1009): com a marca medida ([data-marca], useMarcaDeslizante em Topo.tsx), o fio da aba atual
+   vira o ::after da fileira, que anda da aba antiga para a nova; "parada" na primeira medida */
+.abas[data-marca] { position: relative; }
+.abas[data-marca]::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 100px; height: 2px; background: var(--cor-tinta);
+  transform: translateX(var(--k-marca-x)) scaleX(var(--k-marca-escala)); transform-origin: 0 0; pointer-events: none; }
+.abas[data-marca="pronta"]::after { transition: transform var(--duracao-media) var(--curva-mover); }
+.abas[data-marca] .aba[aria-selected="true"], .abas[data-marca] .aba[aria-current="page"] { border-bottom-color: transparent; }
 
 /* -------------------------------------------------------------- formularios */
 

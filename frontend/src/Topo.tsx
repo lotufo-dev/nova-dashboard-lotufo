@@ -1,7 +1,9 @@
+import { useRef } from "react";
 import { IconeVoltar } from "./icones";
 import { tituloDe } from "./navegacao";
 import { parseRota, temOrigem, type Busca, type Origem, type Rota } from "./rota";
 import { Link } from "./Link";
+import { useMarcaDeslizante } from "./movimentoQueOrienta";
 
 // Pecas de navegacao dentro da pagina: o "← origem" diz de onde se veio, e as abas sao links (abrem em nova aba do
 // navegador). O caminho ("Obras › SINFRA › MT-388"), que diz onde se esta' na hierarquia, e' da casca: uma peca so',
@@ -32,8 +34,11 @@ export type Aba<T extends string> = { id: T; rotulo: string; para: Rota };
 
 /** Faixa de abas como links: a aba e' um endereco, e o item atual leva aria-current. */
 export function Abas<T extends string>({ rotulo, itens, atual, classe }: { rotulo: string; itens: Aba<T>[]; atual: T; classe?: string }) {
+  // o destaque desliza da aba antiga para a nova (#1009)
+  const fileira = useRef<HTMLElement>(null);
+  useMarcaDeslizante(fileira, atual);
   return (
-    <nav className={classe ? `abas ${classe}` : "abas"} aria-label={rotulo}>
+    <nav ref={fileira} className={classe ? `abas ${classe}` : "abas"} aria-label={rotulo}>
       {itens.map(a => (
         <Link key={a.id} className="aba" para={a.para} aria-current={a.id === atual ? "page" : undefined}>
           {a.rotulo}

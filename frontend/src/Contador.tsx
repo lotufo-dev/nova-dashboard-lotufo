@@ -1,3 +1,4 @@
+import { useNumeroQueConta } from "./movimentoQueOrienta";
 import { Glifo } from "./Selo";
 import type { Situacao } from "./situacao";
 
@@ -7,10 +8,16 @@ import type { Situacao } from "./situacao";
 export default function Contador({ situacao, rotulo, children }: {
   situacao?: Situacao; rotulo?: string; children: React.ReactNode;
 }) {
+  // a contagem em numero conta ate' o novo valor quando muda com a tela aberta (#1009)
+  const miolo = typeof children === "number" ? <Contagem valor={children} /> : children;
   return (
     <span className={`contador${situacao ? ` contador--${situacao}` : ""}`}>
       {situacao && <Glifo situacao={situacao} />}
-      {rotulo ? <><span aria-hidden="true">{children}</span><span className="sr-only">{rotulo}</span></> : children}
+      {rotulo ? <><span aria-hidden="true">{miolo}</span><span className="sr-only">{rotulo}</span></> : miolo}
     </span>
   );
+}
+
+function Contagem({ valor }: { valor: number }) {
+  return <>{useNumeroQueConta(valor) ?? valor}</>;
 }

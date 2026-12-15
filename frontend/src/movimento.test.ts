@@ -18,12 +18,13 @@ type Achado = { arquivo: string; linha: number; tipo: "duracao" | "curva" | "pro
 const PROPRIEDADES_LEVES = new Set(["transform", "opacity", "filter", "backdrop-filter", "color", "background",
   "background-color", "border-color", "outline-color", "box-shadow", "visibility", "fill", "stroke", "all"]);
 
-// Excecoes: arquivo + propriedade + motivo. Cada uma precisa continuar achando o que desculpa. Sair delas e'
-// trabalho do bloco de movimento que orienta (#1009), registrado em docs/backlog.md.
+// Excecoes: arquivo + propriedade + motivo. Cada uma precisa continuar achando o que desculpa. As duas do menu do kit
+// mudam a largura da pagina ao recolher, o que transform nao faz sem a pagina pular (docs/backlog.md); o menu antigo
+// saiu na #1009 (ninguem mais o desenhava).
 export const EXCECOES: { arquivo: string; propriedade: string; motivo: string }[] = [
-  { arquivo: "tokens.css", propriedade: "width", motivo: "o menu antigo recolhe e abre pela largura (anterior ao #1005)" },
   { arquivo: "kit.css", propriedade: "width", motivo: "a gaveta lateral do kit muda de largura ao recolher (anterior ao #1005)" },
   { arquivo: "kit.css", propriedade: "margin-left", motivo: "a area principal acompanha o menu do kit pela margem (anterior ao #1005)" },
+  { arquivo: "kit.css", propriedade: "block-size", motivo: "o bloco que abre crescendo do proprio lugar (#1009): crescer e' mudar de altura; so' o <details>, raro de usar" },
 ];
 
 const DURACAO = /(?<![\w-])(\d*\.?\d+)(m?s)\b/g;
