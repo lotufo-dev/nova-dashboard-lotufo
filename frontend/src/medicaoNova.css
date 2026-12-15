@@ -61,9 +61,9 @@
 
 /* A pílula do arrasto, embaixo e no centro, com a nuvem metade sobre a borda de cima (o efeito do Google Drive). */
 .nm-solta { position: fixed; left: 50%; bottom: var(--k-espaco-6); z-index: var(--k-camada-gaveta); display: flex; flex-direction: column; align-items: center;
-  transform: translateX(-50%); pointer-events: none; animation: nm-solta-entra var(--k-duracao-curta) ease-out; }
+  transform: translateX(-50%); pointer-events: none; animation: nm-solta-entra var(--k-duracao-curta) var(--curva-entrar); }
 .nm-solta__nuvem { position: relative; width: 56px; height: 40px; margin-bottom: -14px; color: var(--ta-marca); fill: var(--ta-marca-50);
-  animation: nm-solta-balanca var(--k-duracao-balanco) ease-in-out infinite alternate; }
+  animation: nm-solta-balanca var(--k-duracao-balanco) var(--curva-mover) infinite alternate; }
 .nm-solta__pilula { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 280px; max-width: calc(100vw - 32px); padding: var(--k-espaco-3) 28px;
   border-radius: var(--ta-raio-pilula); background: var(--ta-marca); color: var(--ta-branco); box-shadow: var(--ta-sombra-lg);
   font-family: var(--ta-fonte); font-size: var(--ta-texto-14); line-height: 20px; text-align: center; }

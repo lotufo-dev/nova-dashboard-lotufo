@@ -117,7 +117,7 @@
 .notas-v3 .nota-complementares__nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notas-v3 .nota-complementares__soltar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px;
   min-height: 64px; padding: 12px; border: 1.5px dashed var(--cor-borda-controle); border-radius: var(--raio-canto); color: var(--cor-texto-secundario);
-  transition: border-color .15s, background .15s; }
+  transition: border-color var(--duracao-curta) var(--curva-mover), background var(--duracao-curta) var(--curva-mover); }
 .notas-v3 .nota-complementares__subtitulo { margin-top: 8px; }
 
 /* a fileira alinha por cima e o botao desce a altura do rotulo (mais o vao do campo): a mensagem de erro embaixo de um
