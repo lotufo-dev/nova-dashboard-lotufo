@@ -90,6 +90,16 @@ export function IconeKit({ nome, className }: { nome: NomeIconeKit; className?: 
   return <svg className={`k-icone${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true">{DESENHOS[nome]}</svg>;
 }
 
+/** O botao do menu no celular (#1009): as tres linhas viram o X quando a gaveta abre (aria-expanded="true" no botao,
+ *  kit.css), em 300 ms; a do meio some. Mesmo desenho do icone "menu" parado. */
+export function IconeMenu({ className }: { className?: string }) {
+  return (
+    <svg className={`k-icone k-icone-menu${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true">
+      <path className="k-icone-menu__cima" d="M4 6h16" /><path className="k-icone-menu__meio" d="M4 12h10" /><path className="k-icone-menu__baixo" d="M4 18h16" />
+    </svg>
+  );
+}
+
 /** O girador do kit (.k-girador), no lugar do icone enquanto a acao roda. */
 export function Girador({ className }: { className?: string }) {
   return <svg className={`k-icone k-girador${className ? ` ${className}` : ""}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>;

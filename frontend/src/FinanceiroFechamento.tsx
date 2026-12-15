@@ -7,7 +7,7 @@ import {
 } from "./financeiroDados";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { Aviso, Dica, DicaIcone, Esqueleto, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
+import { Aviso, Dica, DicaIcone, Esqueleto, NumeroQueConta, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
 import type { Ir } from "./rota";
 
 // A aba Fechamento do Financeiro (docs/adr/0023), do prototipo aprovado: os cinco numeros do ano, os avisos de
@@ -70,8 +70,9 @@ export default function FinanceiroFechamento(p: PropsFechamento) {
 
 function NumerosDoAno({ f, ano, vazio, trava, verEmAberto }: { f: RespostaFechamento; ano: string; vazio: boolean; trava: boolean; verEmAberto: () => void }) {
   const t = f.por_ano[ano];
-  const valor = (c: number | null | undefined) => (
-    <span className="k-numero__valor">{vazio || !c ? traco : <span className="k-moeda">{brl(c)}</span>}</span>
+  // o total conta ate' o valor do ano novo (#1009); a chave segura o valor antigo enquanto o ano novo carrega
+  const valor = (c: number | null | undefined, chave: string) => (
+    <span className="k-numero__valor">{vazio || !c ? traco : <span className="k-moeda"><NumeroQueConta valor={c} formatar={brl} chave={`fechamento-${chave}`} /></span>}</span>
   );
   const dif = t && !vazio ? diferencaDoAprovado(t, f.diferenca_critica_por_mil) : null;
   const bruto = (sobre: string) => (
@@ -82,21 +83,21 @@ function NumerosDoAno({ f, ano, vazio, trava, verEmAberto }: { f: RespostaFecham
   return (
     <section className="k-cartao k-cartao--sem-recuo k-numeros k-numeros--5" aria-label={`Números de ${ano}`}>
       <div className="k-numeros__grade">
-        <div className="k-numero"><span className="k-numero__rotulo">Medido</span>{valor(t?.medido_centavos)}</div>
+        <div className="k-numero"><span className="k-numero__rotulo">Medido</span>{valor(t?.medido_centavos, "medido")}</div>
         <div className="k-numero">
           <span className="k-numero__rotulo">Aprovado <DicaDaDiferenca limite={f.diferenca_critica_por_mil} alinhar="inicio" /></span>
-          {valor(t?.aprovado_centavos)}
+          {valor(t?.aprovado_centavos, "aprovado")}
           {dif && (
             <span className={`k-numero__apoio k-numero__apoio--${dif.critica ? "ruim" : "alerta"}`}>
               {brl(dif.corte)} abaixo do solicitado ({dif.pct})
             </span>
           )}
         </div>
-        <div className="k-numero"><span className="k-numero__rotulo">Protocolado {bruto("Protocolado")}</span>{valor(t?.protocolado_centavos)}</div>
-        <div className="k-numero"><span className="k-numero__rotulo">Recebido {bruto("Recebido")}</span>{valor(trava ? null : t?.recebido_centavos)}</div>
+        <div className="k-numero"><span className="k-numero__rotulo">Protocolado {bruto("Protocolado")}</span>{valor(t?.protocolado_centavos, "protocolado")}</div>
+        <div className="k-numero"><span className="k-numero__rotulo">Recebido {bruto("Recebido")}</span>{valor(trava ? null : t?.recebido_centavos, "recebido")}</div>
         <div className="k-numero">
           <span className="k-numero__rotulo">Em aberto</span>
-          {valor(aberto)}
+          {valor(aberto, "aberto")}
           {aberto > 0 && (
             <button type="button" className="k-link k-link--icone k-numero__ver" onClick={verEmAberto}>
               Ver as notas <IconeKit nome="flecha-direita" className="k-icone--16" />

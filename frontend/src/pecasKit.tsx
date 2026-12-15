@@ -5,6 +5,7 @@ import {
 import { createPortal } from "react-dom";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
+import { useMarcaDeslizante, useNumeroQueConta } from "./movimentoQueOrienta";
 import { Dica, type PosicaoDica } from "./pecasKitCampos";
 import type { Busca, Ir, Rota } from "./rota";
 
@@ -66,6 +67,12 @@ export function Janela({
     // nos" ficaria ligada e o proximo fechamento por fora (o Esc da presa) seria ignorado
     fechandoPorNos.current = false;
     if (!d.open) d.showModal();
+    // a janela nasce de quem a abriu (#1009): o ponto de origem da escala e' o meio do botao, medido na caixa da janela
+    const origem = quemAbriu.current?.getBoundingClientRect();
+    if (origem && (origem.width || origem.height)) {
+      const caixa = d.getBoundingClientRect();
+      d.style.setProperty("--k-janela-origem", `${Math.round(origem.left + origem.width / 2 - caixa.left)}px ${Math.round(origem.top + origem.height / 2 - caixa.top)}px`);
+    } else d.style.removeProperty("--k-janela-origem");
     document.dispatchEvent(new Event(EVENTO_JANELA));
     const lista = focaveis(d);
     const alvo = focoInicial === "janela" ? d : focoInicial?.current ?? d.querySelector<HTMLElement>("[data-foco-inicial]")
@@ -218,13 +225,23 @@ export function Selo({ tom = "neutro", pequeno, glifo, semFundo, aoClicar, ligad
   return <span className={classes}>{miolo}</span>;
 }
 
-/** A contagem ao lado de um titulo ou de uma aba (.k-contador). `rotulo` e' o que o leitor de tela diz ("3 vencidas"). */
+/** O numero que conta ate' o novo valor quando muda com a tela aberta (troca de ano, de filtro; #1009). Na primeira
+ *  carga, e com movimento reduzido, aparece direto. `chave`: o mesmo numero que sai da tela enquanto o dado novo
+ *  carrega e volta logo depois conta a partir do valor antigo. `formatar` recebe o valor inteiro (centavos, quantidade). */
+export function NumeroQueConta({ valor, formatar = String, chave }: { valor: number; formatar?: (n: number) => ReactNode; chave?: string }) {
+  const mostrado = useNumeroQueConta(valor, chave);
+  return <>{formatar(mostrado ?? valor)}</>;
+}
+
+/** A contagem ao lado de um titulo ou de uma aba (.k-contador). `rotulo` e' o que o leitor de tela diz ("3 vencidas").
+ *  Contagem em numero conta ate' o novo valor quando muda (NumeroQueConta). */
 export function Contador({ tom, ativo, rotulo, children }: {
   tom?: "ruim" | "alerta" | "info"; ativo?: boolean; rotulo?: string; children: ReactNode;
 }) {
+  const miolo = typeof children === "number" ? <NumeroQueConta valor={children} /> : children;
   return (
     <span className={cx("k-contador", tom && `k-contador--${tom}`, ativo && "k-contador--ativo")}>
-      {rotulo ? <><span aria-hidden="true">{children}</span><span className="k-so-leitor">{rotulo}</span></> : children}
+      {rotulo ? <><span aria-hidden="true">{miolo}</span><span className="k-so-leitor">{rotulo}</span></> : miolo}
     </span>
   );
 }
@@ -299,6 +316,9 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
   const proprio = useId();
   const id = idBase ?? proprio;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  // o destaque desliza da aba antiga para a nova (#1009): o fio sob a aba e' a marca da fileira
+  const lista = useRef<HTMLElement | null>(null);
+  useMarcaDeslizante(lista, atual);
   const contagem = (a: Aba<C>) => <>
     {a.detalhe && <span className="k-abas__detalhe"> · {a.detalhe}</span>}
     {a.contagem !== undefined && <Contador tom={a.tomContagem} rotulo={a.rotuloContagem}>{a.contagem}</Contador>}
@@ -315,7 +335,7 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
     };
     return (
       <div className="k-abas">
-        <div className="k-abas__lista" role="tablist" aria-label={rotulo} onKeyDown={mover}>
+        <div ref={el => { lista.current = el; }} className="k-abas__lista" role="tablist" aria-label={rotulo} onKeyDown={mover}>
           {abas.map((a, i) => (
             <button key={a.chave} ref={el => { refs.current[i] = el; }} type="button" role="tab" className="k-abas__aba" id={idDaAba(id, a.chave)}
               aria-selected={a.chave === atual} aria-controls={idPainel} tabIndex={a.chave === atual ? 0 : -1} onClick={() => aoEscolher(a.chave)}>
@@ -329,7 +349,7 @@ export function Abas<C extends string>({ rotulo, abas, atual, ir, aoEscolher, id
   }
   return (
     <nav className="k-abas" aria-label={rotulo}>
-      <ul className="k-abas__lista">
+      <ul ref={el => { lista.current = el; }} className="k-abas__lista">
         {abas.map(a => (
           <li key={a.chave} className="k-abas__item">
             {a.para
@@ -425,6 +445,8 @@ export function MaisAcoes({ rotulo = "Mais ações", soIcone, itens, esquerda, c
     const paraCima = cima || (alto > 0 && r.bottom + VAO_LISTA + alto > b.bottom && r.top - VAO_LISTA - alto >= b.top);
     setPosicao({
       position: "fixed",
+      // a lista nasce do gatilho (#1009): do canto que encosta nele
+      transformOrigin: `${paraCima ? "bottom" : "top"} ${esquerda ? "left" : "right"}`,
       ...(paraCima ? { top: "auto", bottom: b.bottom - r.top + VAO_LISTA } : { top: r.bottom - b.top + VAO_LISTA, bottom: "auto" }),
       ...(esquerda ? { left: r.left - b.left, right: "auto" } : { right: b.right - r.right, left: "auto" }),
     });

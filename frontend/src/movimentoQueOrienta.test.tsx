@@ -1,0 +1,294 @@
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { useRef } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import ContadorAntigo from "./Contador";
+import { Link } from "./Link";
+import { FaixaDosPassos } from "./MedicaoPagina";
+import { IconeMenu } from "./iconesKit";
+import { Abas as AbasAntigas } from "./Topo";
+import {
+  esquecerNumeros, navegarComContinuidade, podeAnimar, useDirecao, useMarcaDeslizante, useNumeroQueConta,
+} from "./movimentoQueOrienta";
+import { Abas, Contador, Janela, NumeroQueConta } from "./pecasKit";
+import { Segmentos } from "./pecasKitCampos";
+
+// #1009: o movimento que orienta mora nas pecas de base. No jsdom nao ha' matchMedia: tudo troca na hora (como com
+// movimento reduzido). Os testes que querem o movimento ligam um matchMedia falso e um relogio de quadros na mao.
+
+let reduzido = false;
+let quadros: FrameRequestCallback[] = [];
+let agora = 0;
+
+function ligarMovimento() {
+  window.matchMedia = ((consulta: string) => ({
+    matches: consulta.includes("reduce") ? reduzido : false, media: consulta,
+    addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+  })) as unknown as typeof window.matchMedia;
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { quadros.push(cb); return quadros.length; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { quadros[id - 1] = () => {}; });
+  vi.spyOn(performance, "now").mockImplementation(() => agora);
+}
+
+/** Avanca o relogio e roda os quadros pedidos ate' ali. */
+function passar(ms: number) {
+  agora += ms;
+  const fila = quadros;
+  quadros = [];
+  act(() => { for (const q of fila) q(agora); });
+}
+
+beforeEach(() => { reduzido = false; quadros = []; agora = 0; esquecerNumeros(); });
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete (window as { matchMedia?: unknown }).matchMedia;
+  delete (document as { startViewTransition?: unknown }).startViewTransition;
+  document.documentElement.removeAttribute("data-continuidade");
+});
+
+describe("podeAnimar", () => {
+  it("sem matchMedia (jsdom) ou com movimento reduzido, nao anima", () => {
+    expect(podeAnimar()).toBe(false);
+    ligarMovimento();
+    expect(podeAnimar()).toBe(true);
+    reduzido = true;
+    expect(podeAnimar()).toBe(false);
+  });
+});
+
+describe("numero que conta", () => {
+  it("na primeira carga mostra o valor direto", () => {
+    ligarMovimento();
+    const { result } = renderHook(({ v }) => useNumeroQueConta(v), { initialProps: { v: 1000 } });
+    expect(result.current).toBe(1000);
+    expect(quadros).toHaveLength(0);
+  });
+
+  it("ao mudar com a peca na tela, conta do valor antigo ate' o novo e para nele", () => {
+    ligarMovimento();
+    const { result, rerender } = renderHook(({ v }) => useNumeroQueConta(v), { initialProps: { v: 1000 } });
+    rerender({ v: 2000 });
+    expect(result.current).toBe(1000);
+    passar(0);
+    passar(150);
+    expect(result.current).toBeGreaterThan(1000);
+    expect(result.current).toBeLessThan(2000);
+    passar(500);
+    expect(result.current).toBe(2000);
+    expect(quadros).toHaveLength(0);
+  });
+
+  it("um valor novo no meio da contagem parte do que esta' na tela", () => {
+    ligarMovimento();
+    const { result, rerender } = renderHook(({ v }) => useNumeroQueConta(v), { initialProps: { v: 0 } });
+    rerender({ v: 1000 });
+    passar(0);
+    passar(150);
+    const meio = result.current!;
+    rerender({ v: 0 });
+    expect(result.current).toBe(meio);
+    passar(0);
+    passar(1000);
+    expect(result.current).toBe(0);
+  });
+
+  it("com movimento reduzido troca na hora", () => {
+    ligarMovimento();
+    reduzido = true;
+    const { result, rerender } = renderHook(({ v }) => useNumeroQueConta(v), { initialProps: { v: 1 } });
+    rerender({ v: 500 });
+    expect(result.current).toBe(500);
+    expect(quadros).toHaveLength(0);
+  });
+
+  it("com a chave, o numero que sai da tela enquanto o ano novo carrega conta a partir do antigo", () => {
+    ligarMovimento();
+    const primeiro = render(<NumeroQueConta valor={1000} chave="t" />);
+    primeiro.unmount();
+    const { container } = render(<NumeroQueConta valor={3000} chave="t" />);
+    expect(container.textContent).toBe("1000");
+    passar(0);
+    passar(1000);
+    expect(container.textContent).toBe("3000");
+  });
+
+  it("o Contador do kit conta a quantidade e o leitor de tela le' o rotulo", () => {
+    ligarMovimento();
+    const { container, rerender } = render(<Contador rotulo="3 vencidas">{3}</Contador>);
+    expect(container.textContent).toBe("33 vencidas");
+    rerender(<Contador rotulo="9 vencidas">{9}</Contador>);
+    passar(0);
+    passar(1000);
+    expect(container.querySelector("[aria-hidden]")?.textContent).toBe("9");
+  });
+});
+
+describe("direcao do passo", () => {
+  it("parado na abertura; avanca para a frente e volta para tras", () => {
+    const { result, rerender } = renderHook(({ p }) => useDirecao(p), { initialProps: { p: 2 } });
+    expect(result.current).toBeUndefined();
+    rerender({ p: 3 });
+    expect(result.current).toBe("avanca");
+    rerender({ p: 3 });
+    expect(result.current).toBe("avanca");
+    rerender({ p: 0 });
+    expect(result.current).toBe("volta");
+  });
+});
+
+/** Cada aba com a posicao pelo indice: 100 px por aba, da largura do rotulo. */
+function medidasFalsas() {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const irmaos = this.parentElement ? Array.from(this.parentElement.children) : [];
+    const i = this.getAttribute("role") === "tab" || this.tagName === "BUTTON" ? irmaos.indexOf(this) : -1;
+    const left = i >= 0 ? 10 + i * 100 : 10;
+    const width = i >= 0 ? 50 + i * 10 : 400;
+    return { left, width, top: 0, height: 40, right: left + width, bottom: 40, x: left, y: 0, toJSON() {} } as DOMRect;
+  });
+}
+
+describe("destaque que desliza", () => {
+  const abas = [{ chave: "a", rotulo: "Fila" }, { chave: "b", rotulo: "Mês" }, { chave: "c", rotulo: "12 meses" }];
+
+  it("a fileira de abas mede a escolhida; aparece parada e so' depois desliza", () => {
+    ligarMovimento();
+    medidasFalsas();
+    const { rerender } = render(<Abas rotulo="Vistas" abas={abas} atual="a" aoEscolher={() => {}} />);
+    const lista = screen.getByRole("tablist");
+    expect(lista.getAttribute("data-marca")).toBe("parada");
+    expect(lista.style.getPropertyValue("--k-marca-x")).toBe("0px");
+    passar(16);
+    expect(lista.getAttribute("data-marca")).toBe("pronta");
+    rerender(<Abas rotulo="Vistas" abas={abas} atual="c" aoEscolher={() => {}} />);
+    expect(lista.style.getPropertyValue("--k-marca-x")).toBe("200px");
+    expect(lista.style.getPropertyValue("--k-marca-escala")).toBe("0.7");
+  });
+
+  it("dois cliques seguidos em abas diferentes deixam o destaque na ultima", () => {
+    medidasFalsas();
+    function Pagina() {
+      return <Abas rotulo="Vistas" abas={abas} atual="a" aoEscolher={() => {}} />;
+    }
+    const { rerender } = render(<Pagina />);
+    rerender(<Abas rotulo="Vistas" abas={abas} atual="b" aoEscolher={() => {}} />);
+    rerender(<Abas rotulo="Vistas" abas={abas} atual="c" aoEscolher={() => {}} />);
+    expect(screen.getByRole("tablist").style.getPropertyValue("--k-marca-x")).toBe("200px");
+  });
+
+  it("com movimento reduzido a marca fica parada (nunca 'pronta')", () => {
+    ligarMovimento();
+    reduzido = true;
+    medidasFalsas();
+    render(<Abas rotulo="Vistas" abas={abas} atual="b" aoEscolher={() => {}} />);
+    passar(16);
+    expect(screen.getByRole("tablist").getAttribute("data-marca")).toBe("parada");
+  });
+
+  it("as abas em link (aria-current) e os segmentos tambem ganham a marca", () => {
+    render(<Abas rotulo="Vistas" abas={abas.map(a => ({ ...a, para: { tela: "inicio" as const } }))} atual="b" />);
+    expect(screen.getByRole("list").getAttribute("data-marca")).toBe("parada");
+    const { container } = render(<Segmentos rotulo="Forma" opcoes={[{ chave: "g", rotulo: "Gráfico" }, { chave: "t", rotulo: "Tabela" }]} atual="t" aoEscolher={() => {}} />);
+    expect(container.querySelector(".k-segmentos")?.getAttribute("data-marca")).toBe("parada");
+  });
+
+  it("sem escolhida, a fileira fica sem marca (a escolha volta ao destaque proprio)", () => {
+    function Fileira({ marcado }: { marcado: boolean }) {
+      const ref = useRef<HTMLDivElement>(null);
+      useMarcaDeslizante(ref, marcado);
+      return <div ref={ref} data-testid="f"><button type="button" aria-pressed={marcado}>x</button></div>;
+    }
+    const { rerender } = render(<Fileira marcado />);
+    expect(screen.getByTestId("f").hasAttribute("data-marca")).toBe(true);
+    rerender(<Fileira marcado={false} />);
+    expect(screen.getByTestId("f").hasAttribute("data-marca")).toBe(false);
+  });
+});
+
+describe("janela que nasce de quem a abriu", () => {
+  it("a origem da escala e' o meio do botao, medido na caixa da janela", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const r = this.tagName === "DIALOG" ? { left: 400, top: 200, width: 448, height: 300 } : { left: 100, top: 50, width: 80, height: 40 };
+      return { ...r, right: r.left + r.width, bottom: r.top + r.height, x: r.left, y: r.top, toJSON() {} } as DOMRect;
+    });
+    function Tela({ aberta }: { aberta: boolean }) {
+      return <><button type="button">Registrar</button><div className="k-casca" />{aberta && <Janela titulo="Registrar" aoFechar={() => {}} />}</>;
+    }
+    const { rerender } = render(<Tela aberta={false} />);
+    screen.getByRole("button", { name: "Registrar" }).focus();
+    rerender(<Tela aberta />);
+    const dialogo = document.querySelector("dialog")!;
+    expect(dialogo.style.getPropertyValue("--k-janela-origem")).toBe("-260px -130px");
+  });
+});
+
+describe("continuidade da linha para a pagina", () => {
+  it("sem a API de transicao de vista, so' navega", () => {
+    ligarMovimento();
+    const navegar = vi.fn();
+    navegarComContinuidade(document.createElement("a"), navegar);
+    expect(navegar).toHaveBeenCalledOnce();
+  });
+
+  it("com a API, a linha leva o nome na foto de antes e o conteudo na de depois", async () => {
+    ligarMovimento();
+    let fimDaTransicao: () => void = () => {};
+    const fotos: string[] = [];
+    (document as { startViewTransition?: unknown }).startViewTransition = (atualizar: () => void) => {
+      fotos.push(linha.style.getPropertyValue("view-transition-name"));
+      atualizar();
+      fotos.push(linha.style.getPropertyValue("view-transition-name") || "-");
+      return { finished: new Promise<void>(r => { fimDaTransicao = r; }) };
+    };
+    const linha = document.createElement("tr");
+    const link = document.createElement("a");
+    linha.appendChild(link);
+    const navegar = vi.fn(() => { expect(document.documentElement.hasAttribute("data-continuidade")).toBe(true); });
+    navegarComContinuidade(link, navegar);
+    expect(fotos).toEqual(["k-continuidade", "-"]);
+    expect(navegar).toHaveBeenCalledOnce();
+    fimDaTransicao();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.documentElement.hasAttribute("data-continuidade")).toBe(false);
+  });
+
+  it("o Link com continuidade navega pelo mesmo ir; com movimento reduzido, sem transicao", () => {
+    ligarMovimento();
+    reduzido = true;
+    const transicao = vi.fn();
+    (document as { startViewTransition?: unknown }).startViewTransition = transicao;
+    const ir = vi.fn();
+    render(<table><tbody><tr><td><Link para={{ tela: "inicio" }} ir={ir} continuidade>Obra</Link></td></tr></tbody></table>);
+    fireEvent.click(screen.getByRole("link", { name: "Obra" }));
+    expect(ir).toHaveBeenCalledOnce();
+    expect(transicao).not.toHaveBeenCalled();
+  });
+});
+
+describe("as outras pecas de base", () => {
+  it("o Contador antigo tambem conta", () => {
+    ligarMovimento();
+    const { container, rerender } = render(<ContadorAntigo>{2}</ContadorAntigo>);
+    rerender(<ContadorAntigo>{8}</ContadorAntigo>);
+    passar(0);
+    passar(1000);
+    expect(container.textContent).toBe("8");
+  });
+
+  it("os passos da medicao: o sublinhado desliza ate' o passo aberto", () => {
+    render(<FaixaDosPassos aberto={4}><ol className="k-passos__lista" role="tablist"><li><button type="button" role="tab" aria-selected="false">A</button></li>
+      <li><button type="button" role="tab" aria-selected="true">B</button></li></ol></FaixaDosPassos>);
+    expect(screen.getByRole("tablist").getAttribute("data-marca")).toBe("parada");
+  });
+
+  it("as abas antigas (nav.abas) ganham a marca", () => {
+    render(<AbasAntigas rotulo="Vistas" atual="b" itens={[{ id: "a", rotulo: "A", para: { tela: "inicio" } }, { id: "b", rotulo: "B", para: { tela: "inicio" } }]} />);
+    expect(screen.getByRole("navigation").getAttribute("data-marca")).toBe("parada");
+  });
+
+  it("o icone do menu tem as tres linhas que viram o X", () => {
+    const { container } = render(<button type="button" aria-expanded="true"><IconeMenu /></button>);
+    expect(container.querySelectorAll(".k-icone-menu path")).toHaveLength(3);
+  });
+});

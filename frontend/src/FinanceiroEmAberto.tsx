@@ -7,7 +7,7 @@ import {
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { seloDaRevisao, textoDoTempo } from "./parada";
-import { Aviso, DicaIcone, Esqueleto, Seletor, Selo, Vazio } from "./pecasKit";
+import { Aviso, DicaIcone, Esqueleto, NumeroQueConta, Seletor, Selo, Vazio } from "./pecasKit";
 import type { Busca, Ir, Rota } from "./rota";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 
@@ -148,7 +148,7 @@ function NumeroEmAberto({ total, porAno, vindo }: { total: number; porAno: Recor
             Em aberto{" "}
             <DicaIcone sobre="Em aberto" posicao="baixo" alinhar="inicio" texto="Cobrado e não recebido, pelo valor bruto da nota, no mês de competência." />
           </span>
-          <span className="k-numero__valor"><span className="k-moeda">{brl(total)}</span></span>
+          <span className="k-numero__valor"><span className="k-moeda"><NumeroQueConta valor={total} formatar={brl} chave="em-aberto-total" /></span></span>
           {anos.length > 1 && (
             <span className="k-numero__apoio">
               <span>

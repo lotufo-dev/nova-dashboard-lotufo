@@ -201,7 +201,8 @@ export function TextoDaObra({ obra, numero }: { obra: string; numero?: string | 
 
 /** O nome da obra que abre a linha: o nº em cinza e o nome, como link. */
 export function NomeDaObra({ l, para, ir }: { l: { obra: string; obra_numero?: string | null }; para: Rota; ir: Ir }) {
-  return <Link className="k-tabela__titulo" para={para} ir={ir}><TextoDaObra obra={l.obra} numero={l.obra_numero} /></Link>;
+  // da linha da fila para a pagina da medicao, o cartao cresce e vira a pagina (#1009)
+  return <Link className="k-tabela__titulo" para={para} ir={ir} continuidade={para.tela === "medicao"}><TextoDaObra obra={l.obra} numero={l.obra_numero} /></Link>;
 }
 
 export { casaBusca };
