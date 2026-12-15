@@ -92,6 +92,7 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
     if (n.vista !== "mes") b.vista = n.vista;
     if (n.vista === "comparar" && n.metrica !== "medido") b.metrica = n.metrica;
     if (n.mes) b.mes = n.mes;
+    if (busca.ordem) b.ordem = busca.ordem;   // a ordem da tabela por contratante (#1010) fica ao trocar de ano
     irPara("fechamento", b);
   };
   // do Fechamento para o Em aberto: a parte do ano de origem fica destacada (?vindo=)

@@ -10,6 +10,7 @@ import {
   passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, situacaoDoBotao, textoDoAviso, tituloDoEvento,
   unidadesDe, type Categoria, type FiltrosSiga, type MedicaoDaObraSiga, type PainelSiga, type ProcessoSiga, type Robo, type SituacaoFiltro,
 } from "./siga";
+import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
 import { fmtData, fmtHora, fmtMesAno, hojeLocal, diaLocal } from "./tempo";
 import "./ta-siga.css";
 
@@ -95,7 +96,7 @@ function Linha({ p, robo, podeEditar, ir, destaque }: {
   const tom = p.encerrado || esperando || p.hoje > 0 ? undefined : tomDoTempo(p);
   return (
     <tr className={`k-tabela__linha k-tabela__linha--clicavel${p.encerrado ? " k-tabela__linha--concluida" : ""}${tom ? ` k-tabela__linha--${tom === "ruim" ? "ruim" : "alerta"}` : ""}${marcada ? " sg-linha--destaque" : ""}`}
-      data-id={p.id} data-andou={p.andou_na_ultima_leitura ? "" : undefined}
+      data-id={p.id} data-deslize={p.encerrado ? undefined : p.id} data-andou={p.andou_na_ultima_leitura ? "" : undefined}
       // os links e a dica dentro da linha agem sozinhos
       onClick={ev => { if (!(ev.target as HTMLElement).closest("a, button, .k-dica")) abrir(); }}>
       <th scope="row" className="k-tabela__principal">
@@ -143,14 +144,25 @@ function Linha({ p, robo, podeEditar, ir, destaque }: {
   );
 }
 
-function CabecaDaTabela({ limites }: { limites: PainelSiga["limites"] }) {
+// #1010: as colunas que ordenam os processos em andamento (dentro de cada categoria; os encerrados ficam na ordem deles)
+const CHAVES_SIGA: Record<string, Chave<ProcessoSiga>> = {
+  processo: p => (p.obra ? `${p.obra} · ${p.o_que_e}` : p.nome || p.complemento || p.codigo),
+  setor: p => p.setor || null,
+  parado: p => (p.situacao_tempo === "sobrestado" ? null : p.hoje > 0 ? 0 : p.dias_sem_movimentacao),
+  protocolado: p => p.protocolado_em,
+};
+
+function CabecaDaTabela({ limites, ordem, aoOrdenar }: { limites: PainelSiga["limites"]; ordem: OrdemColuna | null; aoOrdenar: (o: OrdemColuna | null) => void }) {
   return (
     <thead className="k-tabela__cabeca">
       <tr>
-        <th scope="col">Processo</th><th scope="col">Nº do processo</th><th scope="col">Setor</th><th scope="col">Responsável</th>
-        <th scope="col"><span className="sg-th-dica">Parado há<DicaIcone sobre="Parado há" posicao="baixo"
-          texto={`Dias úteis desde a última movimentação. É o número considerado no indicador “Sem movimentação há ${limites.dias_critico}+ dias úteis”. Âmbar a partir de ${limites.dias_atencao} dias úteis; vermelho a partir de ${limites.dias_critico}.`} /></span></th>
-        <th scope="col">Protocolado em</th><th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Detalhes</span></th>
+        <CabecaOrdenavel coluna="processo" rotulo="Processo" inicial="ascending" ordem={ordem} aoOrdenar={aoOrdenar} /><th scope="col">Nº do processo</th>
+        <CabecaOrdenavel coluna="setor" rotulo="Setor" inicial="ascending" ordem={ordem} aoOrdenar={aoOrdenar} /><th scope="col">Responsável</th>
+        <CabecaOrdenavel coluna="parado" rotulo={<span className="sg-th-dica">Parado há</span>} ordem={ordem} aoOrdenar={aoOrdenar}
+          extra={<DicaIcone sobre="Parado há" posicao="baixo"
+            texto={`Dias úteis desde a última movimentação. É o número considerado no indicador “Sem movimentação há ${limites.dias_critico}+ dias úteis”. Âmbar a partir de ${limites.dias_atencao} dias úteis; vermelho a partir de ${limites.dias_critico}.`} />} />
+        <CabecaOrdenavel coluna="protocolado" rotulo="Protocolado em" inicial="ascending" ordem={ordem} aoOrdenar={aoOrdenar} />
+        <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Detalhes</span></th>
       </tr>
     </thead>
   );
@@ -486,6 +498,8 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   const comRoboAntes = useRef(false);
 
   useEffect(() => { guardarBuscaDaLista(busca); }, [busca]);
+  const ordem = ordemDaBusca(busca.ordem, Object.keys(CHAVES_SIGA));
+  const deslize = useDeslize(buscaDaOrdem(ordem));
 
   const carregar = useCallback(async () => {
     try {
@@ -696,7 +710,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   };
 
   // --- o cartao Em andamento
-  const visiveis = vivos.filter(p => passaNosFiltros(p, filtros, texto, unidades, robo));
+  const visiveis = ordenarPor(vivos.filter(p => passaNosFiltros(p, filtros, texto, unidades, robo)), ordem, CHAVES_SIGA);
   const encVis = filtros.situacao ? [] : encerrados.filter(p => passaNosFiltros(p, filtros, texto, unidades, robo))
     .sort((a, b) => (b.ultima?.data ?? "").localeCompare(a.ultima?.data ?? ""));
   const daCategoria = vivos.filter(p => !filtros.categoria || p.categoria === filtros.categoria).length;
@@ -796,8 +810,8 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
             </div>
           </div>
           <div className="k-cartao__rolagem">
-            <table className="k-tabela k-tabela--blocos sg-tabela" aria-labelledby="sg-t-lista">
-              <CabecaDaTabela limites={limites} />
+            <table ref={deslize} className="k-tabela k-tabela--blocos sg-tabela" aria-labelledby="sg-t-lista">
+              <CabecaDaTabela limites={limites} ordem={ordem} aoOrdenar={o => trocarBusca({ ordem: buscaDaOrdem(o) })} />
               {corpo}
               {encVis.length > 0 && (
                 <tbody>

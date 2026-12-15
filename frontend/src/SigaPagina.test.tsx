@@ -170,6 +170,21 @@ describe("SigaPagina: a tabela", () => {
     expect(grupos[0].querySelector(".k-tabela__grupo .k-contador")?.textContent).toBe("3");
   });
 
+  it("#1010: o cabeçalho ordena dentro de cada categoria, a ordem vai no endereço e volta com ele", async () => {
+    await mostrar(painel(TODOS));
+    const grupoMedicoes = () => screen.getAllByRole("rowgroup").find(g => g.getAttribute("aria-label") === "Medições")!;
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Processo" })); });
+    expect(window.location.search).toBe("?ordem=processo");
+    expect(screen.getByRole("button", { name: "Processo" }).closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+    expect(nomes(grupoMedicoes())).toEqual(["Obra Alfa · 7ª Medição", "Obra Alfa · Medição a vincular", "Obra Beta · 2ª Medição"]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Processo" })); });
+    expect(window.location.search).toBe("?ordem=-processo");
+    expect(nomes(grupoMedicoes())).toEqual(["Obra Beta · 2ª Medição", "Obra Alfa · Medição a vincular", "Obra Alfa · 7ª Medição"]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Processo" })); });
+    expect(window.location.search).toBe("");
+    expect(nomes(grupoMedicoes())).toEqual(["Obra Beta · 2ª Medição", "Obra Alfa · 7ª Medição", "Obra Alfa · Medição a vincular"]);
+  });
+
   it("#983: o nome sem o nº do contrato e sem a linha de apoio; o nº do processo e o protocolo em colunas", async () => {
     await mostrar(painel(TODOS));
     const celula = (id: number, rotulo: string) => linhaDe(id).querySelector(`td[data-rotulo="${rotulo}"]`)!;

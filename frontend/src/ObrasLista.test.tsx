@@ -118,6 +118,21 @@ describe("a lista de Obras no kit", () => {
     await waitFor(() => expect((screen.getByRole("button", { name: /^Farol:/ }) as HTMLButtonElement).disabled).toBe(true));
   });
 
+  it("#1010: o cabeçalho ordena pela coluna (a ordem do Ordenar), e de novo volta à ordem por contratante", async () => {
+    abrir("/obras");
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const saldo = () => tabela().getByRole("button", { name: "Saldo a executar" });
+    await act(async () => { fireEvent.click(saldo()); });
+    expect(endereco()).toBe("/obras?ordem=saldo");
+    expect(saldo().closest("th")?.getAttribute("aria-sort")).toBe("descending");
+    const nomes = () => tabela().getAllByRole("row").map(r => r.textContent ?? "").filter(t => /Obra \d/.test(t)).map(t => t.match(/Obra \d/)?.[0]);
+    expect(nomes()).toEqual(["Obra 2", "Obra 1", "Obra 3"]);
+    expect(tabela().queryByRole("button", { name: "Situação" })).toBeNull();
+    await act(async () => { fireEvent.click(saldo()); });
+    expect(endereco()).toBe("/obras");
+    expect(saldo().closest("th")?.getAttribute("aria-sort")).toBe("none");
+  });
+
   it("a lista que não chega mostra a falha com Tentar de novo", async () => {
     abrir("/obras", { contratos: new Error("falhou") });
     expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
