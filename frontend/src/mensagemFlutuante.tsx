@@ -162,13 +162,13 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
 
   return (
     <div className={tom === "sucesso" ? "k-toast" : `k-toast k-toast--${tom}`} role={tom === "alerta" ? "alert" : "status"}
-      data-estado={entrou ? "entrou" : undefined} onAnimationEnd={() => setEntrou(true)}
+      data-estado={entrou ? "entrou" : undefined} onAnimationEnd={ev => { if (ev.target === ev.currentTarget) setEntrou(true); }}
       onMouseEnter={() => setMouse(true)} onMouseLeave={() => setMouse(false)}
       onFocus={() => setFoco(true)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setFoco(false); }}>
       <IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" />
       {comemorar && (
-        <span className="k-toast__festa" aria-hidden="true" onAnimationEnd={ev => ev.stopPropagation()}>
+        <span className="k-toast__festa" aria-hidden="true">
           {Array.from({ length: FAGULHAS }, (_, i) => <i key={i} style={{ "--k-festa-i": i } as CSSProperties} />)}
         </span>
       )}
