@@ -1407,3 +1407,34 @@ def test_resposta_do_orgao_ao_pleito_pela_api(api, monkeypatch):
     aba = cl.get(f"/api/contratos/{cid}/reajuste").json()
     assert (aba["ciclos"][0]["situacao"], aba["ciclos"][0]["resposta"]) == ("apostilamento_pendente", None)
     assert [x["resultado"] for x in aba["linhas_do_tempo"][0]["respostas"]] == ["indeferido", "sem_efeito"]
+
+
+def test_remover_anexo_tem_desfazer_no_prazo_e_so_de_quem_removeu(api):
+    """Issue #1046 (filha da #1004): o anexo removido volta pelo Desfazer ate' `desfazer.JANELA` depois, de quem
+    removeu (ou do administrador); ja' desfeito, fora do prazo ou com o e-mail saindo, nao volta."""
+    from app import desfazer
+    cl, cid, _ = api
+    pid = _novo_pleito(cl, cid)
+    a = _anexar(cl, pid, "memoria.xlsx", _planilha(("2026-07", 1.0)))
+    assert cl.post(f"/api/pleitos/{pid}/anexos/{a}/remover").status_code == 200
+    r = cl.post(f"/api/pleitos/{pid}/anexos/{a}/desfazer-remocao")
+    assert r.status_code == 200, r.text
+    assert a in [x["id"] for x in r.json()["anexos"]]
+    r = cl.post(f"/api/pleitos/{pid}/anexos/{a}/desfazer-remocao")
+    assert r.status_code == 409 and r.json()["detail"] == desfazer.JA_DESFEITA
+    cl.post(f"/api/pleitos/{pid}/anexos/{a}/remover")
+    c = db.get_conn()
+    with pytest.raises(desfazer.SemPermissao):
+        pleitos.desfazer_remocao_anexo(c, {"id": _uid() + 1000, "perfil": "engenharia"}, pid, a)
+    with db.mutacao(c):
+        c.execute("UPDATE pleitos SET envio_reservado_em=datetime('now'), envio_reservado_por=? WHERE id=?",
+                  (_uid(), pid))
+    r = cl.post(f"/api/pleitos/{pid}/anexos/{a}/desfazer-remocao")
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+    with db.mutacao(c):
+        c.execute("UPDATE pleitos SET envio_reservado_em=NULL, envio_reservado_por=NULL WHERE id=?", (pid,))
+        c.execute("UPDATE pleito_anexos SET removido_em=datetime('now','-2 minutes') WHERE id=?", (a,))
+    c.close()
+    r = cl.post(f"/api/pleitos/{pid}/anexos/{a}/desfazer-remocao")
+    assert r.status_code == 409 and r.json()["detail"] == desfazer.PRAZO_PASSOU
+    assert a not in [x["id"] for x in cl.get(f"/api/pleitos/{pid}").json()["anexos"]]

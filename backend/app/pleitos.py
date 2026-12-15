@@ -454,6 +454,30 @@ def remover_anexo(conn, usuario_id: int, pleito_id: int, anexo_id: int) -> None:
         auditoria.registrar(conn, usuario_id, "pleito.anexo_removido", "pleito", pleito_id, None, {"anexo_id": anexo_id})
 
 
+ANEXO_RESTAURADO = "pleito.anexo_restaurado"
+
+
+def desfazer_remocao_anexo(conn, usuario: dict, pleito_id: int, anexo_id: int) -> None:
+    """O Desfazer (15 s na tela) do "Remover" do anexo (#1046; regras comuns em `desfazer.remocao`): o anexo volta
+    como se fosse anexado de novo, com o pleito editavel e sem o e-mail saindo (`_anexos_mudaveis`). Recusas:
+    `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao` (403), `EnvioEmAndamento` (409), ValueError (422)."""
+    from app import desfazer
+    _editavel(_linha(conn, pleito_id))
+    with db.mutacao(conn):
+        _anexos_mudaveis(conn, pleito_id)
+        a = conn.execute("SELECT removido_em FROM pleito_anexos WHERE id=? AND pleito_id=?",
+                         (anexo_id, pleito_id)).fetchone()
+        if a is None:
+            raise ValueError("Anexo não encontrado")
+        ev = desfazer.remocao(conn, usuario, "pleito", pleito_id, "pleito.anexo_removido", "anexo_id", anexo_id,
+                              a["removido_em"])
+        cur = conn.execute("UPDATE pleito_anexos SET removido_em=NULL WHERE id=? AND removido_em IS NOT NULL",
+                           (anexo_id,))
+        db.exigir_uma_linha(cur, "O anexo mudou enquanto a remoção era desfeita: confira e tente de novo")
+        auditoria.registrar(conn, usuario["id"], ANEXO_RESTAURADO, "pleito", pleito_id,
+                            {"anexo_id": anexo_id, "removido_em": a["removido_em"]},
+                            {"anexo_id": anexo_id, "removido_em": None, "remocao_auditoria_id": ev})
+
 # --- previsao de reajuste (issue #272; spec 2026-10-20 §2.2) -----------------------------------------
 
 MAX_COMPETENCIAS = leitura_planilha_reajuste.MAX_COMPETENCIAS

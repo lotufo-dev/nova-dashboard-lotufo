@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CartaoPleito, type Pleito } from "./FluxoOficio";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
@@ -88,6 +89,22 @@ describe("Ofício", () => {
     expect(screen.getByRole("rowheader", { name: /Curva S\s*Curva S\.xlsx/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Remover Curva S.xlsx" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remover fotos.pdf" })).toBeTruthy();
+  });
+
+  // issue #1046 (filha da #1004): o anexo sai no primeiro clique e a mensagem flutuante oferece o Desfazer
+  it("Remover o anexo age na hora e o Desfazer da mensagem devolve o anexo", async () => {
+    api.mockResolvedValue({});
+    const aoMudar = vi.fn();
+    const comAnexo: Pleito = { ...PLEITO, situacao: "rascunho", anexos: [
+      { id: 8, tipo: "outro", nome: "fotos.pdf", tamanho: 900, gerado: false }] };
+    render(<ProvedorMensagens><CartaoPleito p={comAnexo} podeEditar aoMudar={aoMudar} /></ProvedorMensagens>);
+    fireEvent.click(screen.getByRole("button", { name: "Remover fotos.pdf" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/pleitos/4/anexos/8/remover", { method: "POST" }));
+    expect(await screen.findByText("Anexo removido.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Desfazer/ }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/pleitos/4/anexos/8/desfazer-remocao", { method: "POST" }));
+    expect(await screen.findByText("Anexo de volta.")).toBeTruthy();
+    expect(aoMudar).toHaveBeenCalledTimes(2);
   });
 
   // issue #447: a pendencia da curva S aparece na previa antes da justificativa, e "Atualizar curva S" a troca

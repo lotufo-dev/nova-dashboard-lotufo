@@ -13,6 +13,7 @@ import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import Falha from "./Falha";
+import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 
 // Fluxo do oficio (bloco 7): pleito de reajuste, pedido de prorrogacao e comunicacao de conclusao. Mesmo caminho
 // do protocolo (bloco 5), com um documento so': numero do oficio -> anexos -> carta -> assinado -> previa -> envio.
@@ -173,6 +174,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [justificativa, setJustificativa] = useState("");
   const [tentou, setTentou] = useState(false);   // clicou em Enviar: so' ai' o campo mostra o que falta
   const [descartando, setDescartando] = useState(false);
+  const avisar = useMensagem();
   useEffect(() => { setCorpo(p.corpo_carta || p.corpo_padrao || ""); }, [p.id, p.corpo_carta, p.corpo_padrao]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
   useRascunho(editavel && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim());   // carta editada e ainda nao montada
@@ -244,7 +246,15 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               <span className="painel__titulo">Anexos</span>
               <Checklist itens={itens} legenda={`Anexos de ${p.rotulo}`} editavel={editavel} ocupado={ocupado}
                 aoAnexar={(tipo, input) => arquivo(`/api/pleitos/${p.id}/anexos`, { tipo }, input)}
-                aoRemover={id => agir(() => api(`/api/pleitos/${p.id}/anexos/${id}/remover`, { method: "POST" }))} />
+                aoRemover={(id, nome) => void agir(async () => {
+                  // #1046: remove no primeiro clique; o Desfazer (15 s) devolve o anexo, e a recusa aparece no cartao
+                  await api(`/api/pleitos/${p.id}/anexos/${id}/remover`, { method: "POST" });
+                  avisar({ titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(),
+                    desfazer: () => void agir(async () => {
+                      await api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" });
+                      avisar({ titulo: "Anexo de volta.", texto: nome });
+                    }) });
+                })} />
             </div>
           )}
 

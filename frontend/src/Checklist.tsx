@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import ConfirmarRemocao from "./ConfirmarRemocao";
 import { IconeSeta } from "./icones";
 import Selo from "./Selo";
 
@@ -7,6 +6,8 @@ import Selo from "./Selo";
 // e acao alinhada a' direita, com o nome do arquivo sob a peca. A situacao
 // vem de quem chama: "falta" e' Atencao porque o servidor trata peca exigida sem anexo como pendencia que
 // se envia com justificativa (nunca como bloqueio), e so' a certidao e' Critico (D10, Pendencias.tsx).
+// Remover age no primeiro clique (#1046, filha da #1004): quem chama mostra a mensagem flutuante com o Desfazer de
+// 15 s, que o servidor honra (`desfazer.remocao`). Substitui o "Confirmar a remocao" da issue #28.
 
 export type ArquivoChecklist = { id: number; nome: string; tamanho: number };
 export type ItemChecklist = {
@@ -27,7 +28,7 @@ function SeloSituacao({ situacao }: { situacao: ItemChecklist["situacao"] }) {
 
 export default function Checklist({ itens, legenda, editavel, ocupado, aoAnexar, aoRemover }: {
   itens: ItemChecklist[]; legenda: string; editavel: boolean; ocupado: boolean;
-  aoAnexar: (chave: string, input: HTMLInputElement) => void; aoRemover: (arquivoId: number) => void;
+  aoAnexar: (chave: string, input: HTMLInputElement) => void; aoRemover: (arquivoId: number, nome: string) => void;
 }) {
   return (
     <table className="checklist-pecas">
@@ -63,7 +64,10 @@ export default function Checklist({ itens, legenda, editavel, ocupado, aoAnexar,
                     </label>
                   )}
                   {!it.semRemover && it.arquivos.map(a => (
-                    <ConfirmarRemocao key={a.id} alvo={a.nome} ocupado={ocupado} aoConfirmar={() => aoRemover(a.id)} />
+                    <button key={a.id} type="button" className="btn btn--pequeno" disabled={ocupado}
+                      aria-label={`Remover ${a.nome}`} onClick={() => aoRemover(a.id, a.nome)}>
+                      Remover
+                    </button>
                   ))}
                 </div>
               )}
