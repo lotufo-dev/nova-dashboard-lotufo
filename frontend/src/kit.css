@@ -706,7 +706,7 @@
    direita (antes 100vw: numa tela de 390 cobria quase tudo); a 390 dá 331 px. */
 .k-casca__lateral { position: fixed; top: 0; bottom: 0; left: 0; z-index: var(--k-camada-gaveta); width: min(var(--k-gaveta-largura), 85vw);
   transform: translateX(-100%); visibility: hidden;
-  transition: transform var(--k-duracao-longa) var(--curva-mover), width var(--k-duracao-longa) var(--curva-mover), visibility 0s linear var(--k-duracao-longa); }
+  transition: transform var(--k-duracao-longa) var(--curva-mover), visibility 0s linear var(--k-duracao-longa); }
 .k-casca[data-estado~="aberto"] > .k-casca__lateral { transform: none; visibility: visible; transition-delay: 0s; }
 .k-casca__lateral > .k-menu { height: 100%; }
 
@@ -984,7 +984,7 @@
 }
 @media (min-width: 1280px) {
   .k-casca:not(.k-casca-vitrine) > .k-casca__lateral { width: var(--ta-largura-menu); transform: none; visibility: visible; }
-  .k-casca:not(.k-casca-vitrine) > .k-casca__principal { margin-left: var(--ta-largura-menu); transition: margin-left var(--k-duracao-longa) var(--curva-mover); }
+  .k-casca:not(.k-casca-vitrine) > .k-casca__principal { margin-left: var(--ta-largura-menu); }
   .k-topo__barra { padding: var(--k-espaco-4) var(--k-espaco-6); }
   .k-busca--topo { display: block; }
   .k-topo__botao--busca, .k-topo__linha-busca { display: none; }
@@ -997,6 +997,11 @@
   .k-casca--recolhido:not(.k-casca-vitrine) .k-menu__grupo { height: 1px; overflow: hidden; color: transparent; background: var(--ta-cinza-200); }
   .k-casca--recolhido:not(.k-casca-vitrine) .k-menu__item { justify-content: center; padding-inline: 0; }
   .k-casca--recolhido:not(.k-casca-vitrine) .k-menu__rotulo { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* recolher e abrir (#1004, item 8): a largura do menu e a margem da página trocam na hora, sem animar (animar as duas
+     recalcula a tela a cada quadro); o que se move é o conteúdo do menu, que entra deslizando de leve e acendendo
+     (transform e opacity). .k-casca--trocando é posta pelo script só no clique, e sai no fim da animação: ao abrir a
+     página com a escolha guardada, nada se mexe. */
+  .k-casca--trocando:not(.k-casca-vitrine) > .k-casca__lateral > .k-menu { animation: k-entrar-esquerda var(--k-duracao-longa) var(--curva-entrar); }
 }
 
 /* #####################################################################################################  4 · NAVEGAÇÃO

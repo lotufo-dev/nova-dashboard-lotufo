@@ -179,6 +179,8 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
   const [recolhido, setRecolhido] = useState(recolhidoGuardado);
   const [larga, setLarga] = useState(telaLarga);
   const [gaveta, setGaveta] = useState(false);
+  // so' no clique de recolher/abrir: o conteudo do menu entra deslizando (kit .k-casca--trocando); sai no fim da animacao
+  const [trocando, setTrocando] = useState(false);
   const [buscaAberta, setBuscaAberta] = useState(false);
   const id = useId();
   const lateral = useRef<HTMLElement>(null);
@@ -286,10 +288,21 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
     return () => document.removeEventListener("keydown", tecla);
   }, []);
 
+  // fim da animacao do proprio menu (nao de um filho) tira a .k-casca--trocando; ouvido direto no elemento porque o
+  // onAnimationEnd do React depende do nome do evento que o navegador expoe
+  useEffect(() => {
+    const menu = lateral.current?.querySelector(".k-menu");
+    if (!menu) return;
+    const fim = (ev: Event) => { if (ev.target === menu) setTrocando(false); };
+    menu.addEventListener("animationend", fim);
+    return () => menu.removeEventListener("animationend", fim);
+  }, []);
+
   function alternarMenu() {
     if (larga) {
       const novo = !recolhido;
       setRecolhido(novo);
+      setTrocando(true);
       try { localStorage.setItem(CHAVE_MENU, novo ? "recolhido" : "aberto"); } catch { /* sem armazenamento: vale so' agora */ }
     } else setGaveta(g => !g);
   }
@@ -316,6 +329,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
   const classes = ["k-pagina", "k-casca", "ta"];
   if (recolhido) classes.push("k-casca--recolhido");
   if (copia) classes.push("k-casca--com-faixa");
+  if (trocando && larga) classes.push("k-casca--trocando");
 
   return (
     <div className={classes.join(" ")} data-identidade="ta" data-estado={gaveta ? "aberto" : undefined}>
