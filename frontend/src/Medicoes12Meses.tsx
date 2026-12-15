@@ -6,7 +6,7 @@ import {
 import { Link } from "./Link";
 import { useLeitura } from "./MedicoesLista";
 import { ChipsContratante, desde, NomeDaObra, Procura, TextoComDica } from "./MedicoesPecas";
-import { Esqueleto, Falha, Vazio } from "./pecasKit";
+import { AnuncioCarga, Esqueleto, Falha, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 
 // A vista 12 meses de Medicoes (#925, docs/adr/0024): a situacao da medicao de cada obra nas ultimas 12 competencias
@@ -75,7 +75,7 @@ export default function Medicoes12Meses({ busca, ir }: { busca: Busca; ir: Ir })
   if (!dados) {
     return cartao(
       <>
-        <p className="k-so-leitor" role="status">Carregando as medições</p>
+        <AnuncioCarga rotulo="Carregando as medições" />
         <div className="k-cartao__corpo med-miolo" aria-busy="true">
           {Array.from({ length: 6 }, (_, i) => (
             <div key={i} className="med-m12__esqueleto">{Array.from({ length: 13 }, (_, k) => <Esqueleto key={k} />)}</div>

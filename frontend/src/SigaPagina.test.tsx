@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiErro } from "./api";
+import { ApiErro, LIMITE_SIGA } from "./api";
 import { useRota } from "./rota";
 import { buscaDaListaSiga, type Movimentacao, type PainelSiga, type ProcessoSiga, type Robo, type TipoMovimentacao } from "./siga";
 import SigaPagina from "./SigaPagina";
@@ -393,7 +393,7 @@ describe("SigaPagina: Solicitar leitura", () => {
     await mostrar(painel(TODOS, { pode_atualizar: true }), { mais: { "/api/siga/atualizar": { ok: true } } });
     const antes = api.mock.calls.filter(c => c[0] === "/api/siga").length;
     fireEvent.click(screen.getByRole("button", { name: "Solicitar leitura" }));
-    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga/atualizar", { method: "POST", body: "{}" }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/siga/atualizar", { method: "POST", body: "{}", limite: LIMITE_SIGA }));
     await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/siga").length).toBe(antes + 1));
   });
 

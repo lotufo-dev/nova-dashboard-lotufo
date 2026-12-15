@@ -7,7 +7,7 @@ import {
 } from "./financeiroDados";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
-import { Aviso, Dica, DicaIcone, Esqueleto, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
+import { AnuncioCarga, Aviso, Dica, DicaIcone, Esqueleto, Segmentos, Seletor, Selo, Vazio, type TomSelo } from "./pecasKit";
 import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
 import { trocarBusca, useRota, type Ir } from "./rota";
 
@@ -658,7 +658,7 @@ export function CarregandoFechamento() {
   );
   return (
     <>
-      <span className="k-so-leitor" role="status">Carregando o Fechamento</span>
+      <AnuncioCarga rotulo="Carregando o Fechamento" />
       <section className="k-cartao k-cartao--sem-recuo k-numeros k-numeros--5" data-estado="carregando" aria-busy="true" aria-label="Números">
         <div className="k-numeros__grade">{["Medido", "Aprovado", "Protocolado", "Recebido", "Em aberto"].map(c)}</div>
       </section>

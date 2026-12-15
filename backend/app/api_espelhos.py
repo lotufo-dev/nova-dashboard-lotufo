@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import anexos_fora, arquivos, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph
+from app import anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph
 from app.api_auth import conexao
 from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, peca_validada
 from app.permissoes import exigir
@@ -240,6 +240,46 @@ def anexar_fora(medicao_id: ID, tipo: str = Form(..., max_length=20), arquivo: U
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
     return {"id": aid, "anexos_fora": anexos_fora.da_medicao(conn, medicao_id)}
+
+
+@router.post("/api/medicoes/{medicao_id}/espelho-fora", status_code=201)
+def registrar_espelho_fora(medicao_id: ID, feito_em: str = Form(..., max_length=10),
+                           justificativa: str = Form(..., max_length=espelho_fora.TETO_JUSTIFICATIVA),
+                           arquivo: UploadFile | None = File(None),
+                           usuario: dict = Depends(exigir("editar_cadastros")),
+                           conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #1029: "Espelho feito fora do sistema" no passo Espelhos. A medicao com o boletim recebido (e a outra
+    metade do par, tambem com ele) vai ao passo Notas, sem gerar documento e sem envio. O PDF e' opcional."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        espelho_fora.conferir(conn, medicao_id, feito_em, justificativa)    # recusa antes de ler o arquivo
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    anexo = None
+    if arquivo is not None and arquivo.filename:
+        nome = arquivo.filename[-200:]
+        anexo = (nome, b"".join(arquivos.blocos_validados(arquivo)))
+    try:
+        seguiram = espelho_fora.registrar(conn, usuario["id"], medicao_id, feito_em, justificativa, anexo)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    return {"medicoes": seguiram, "espelho_fora": espelho_fora.da_medicao(conn, medicao_id)}
+
+
+@router.get("/api/medicoes/{medicao_id}/espelho-fora/arquivo")
+def baixar_espelho_fora(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
+                        conn: sqlite3.Connection = Depends(conexao)):
+    a = conn.execute("SELECT nome, arquivo FROM medicao_espelhos_fora WHERE medicao_id=? AND arquivo IS NOT NULL",
+                     (medicao_id,)).fetchone()
+    if a is None:
+        raise HTTPException(404, "Arquivo não encontrado")
+    try:
+        caminho = arquivos.caminho_seguro(a["arquivo"])
+    except ValueError:
+        raise HTTPException(404, "Arquivo não encontrado") from None
+    if not caminho.is_file():
+        raise HTTPException(404, "Arquivo não encontrado")
+    return FileResponse(caminho, media_type="application/pdf", filename=a["nome"])
 
 
 @router.get("/api/medicoes/{medicao_id}/anexos-fora/{anexo_id}")

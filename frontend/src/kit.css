@@ -611,6 +611,8 @@
   .k-pagina *, .k-pagina *::before, .k-pagina *::after { transition: none !important; scroll-behavior: auto !important; }
   .k-pagina *:not(.k-girador), .k-pagina *::before, .k-pagina *::after { animation: none !important; }
   .k-girador { animation-duration: var(--k-duracao-giro-lento); }
+  /* o esqueleto nao pulsa em lugar nenhum, tambem fora da .k-pagina (a ilha antiga, a janela por portal) (#1007) */
+  .k-esqueleto, .k-esqueleto-grafico, [data-estado~="carregando"], [data-estado~="carregando"] *:not(.k-girador) { animation: none !important; }
   /* o pulso parado ficaria escondido atras da bolinha (mesmo tamanho): vira um anel fixo em volta dela */
   .k-sino__pulso { animation: none; transform: scale(1.4); opacity: 0.45; }
 }

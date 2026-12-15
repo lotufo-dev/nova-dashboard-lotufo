@@ -162,6 +162,7 @@ FORA = {
     "/api/medicoes/{medicao_id}/boletins/{atesto_id}": _ARQUIVO,
     "/api/medicoes/{medicao_id}/documentos/{documento_id}": _ARQUIVO,
     "/api/medicoes/{medicao_id}/anexos-fora/{anexo_id}": _ARQUIVO,
+    "/api/medicoes/{medicao_id}/espelho-fora/arquivo": _ARQUIVO,
     "/api/medicoes/{medicao_id}/frc/{formato}": _ARQUIVO,
     "/api/medicoes/{medicao_id}/planilhas/{planilha_id}/{peca}": _ARQUIVO,
     "/api/medicoes/{mid}/assinados/{assinatura_id}": _ARQUIVO,

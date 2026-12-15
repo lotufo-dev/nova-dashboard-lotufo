@@ -11,7 +11,7 @@ import { compLonga } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { DocumentosDaAbertura, type GrupoDocumentos } from "./documentosAbertura";
-import { Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaPagina, Campo, Dica, Esqueleto, Falha, Janela, Vazio, type TrechoCaminho } from "./pecasKit";
 import { centavosDoTexto, mesCivil, type Registrada, type TipoPlanilha } from "./PlanilhaCarta";
 import { ir, medicaoDaBusca, parseRota, trocarBusca, type Busca, type Origem, type Rota } from "./rota";
 import { fmtCompetencia, fmtDataPura, hojeLocal } from "./tempo";
@@ -1410,7 +1410,7 @@ export default function MedicaoNova({ contratoId, usuario, origem, busca = {} }:
   } else if (!cab || regraAtiva === null) {
     corpo = (
       <div className="k-grade k-grade--principal nm-grade" aria-busy="true">
-        <p className="k-so-leitor" role="status">Carregando a nova medição</p>
+        <AnuncioCarga rotulo="Carregando a nova medição" />
         <div className="k-grade__principal k-pilha k-pilha--6 nm-col">
           <section className="k-cartao k-cartao--dividido nm-o-planilha" aria-label="Carregando a planilha e carta">
             <div className="k-cartao__cabeca"><Esqueleto forma="titulo" /></div>

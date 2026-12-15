@@ -487,7 +487,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     </Bloco>
   );
   const passoEspelhos = (
-    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar} medicao={{ id: m.id, tipo: m.tipo }}
+    <PassoEspelhos contratoId={contratoId} podeEditar={podeEditar} aoMudar={recarregar}
+      medicao={{ id: m.id, tipo: m.tipo, estado: m.estado, espelhoFora: m.espelho_fora ?? null }}
+      alcanceFora={grupo.filter(x => x.estado === "boletim_recebido").map(x => tituloMedicao(x))}
       referencias={referencias} inicial={{ numero: m.numero, competencia: m.competencia }}
       abrirForm={podeEditar && ["prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido"].includes(m.estado) && !espVigente}
       feito={feitoDe(3)} atual={nomeAtual} aoIrAtual={irAtual}

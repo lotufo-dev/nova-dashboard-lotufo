@@ -13,7 +13,7 @@ import JanelaAnexo, { type AnexarRef, type Salvo } from "./JanelaAnexo";
 import JanelaZip from "./JanelaZip";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
-import { Abas, CabecaPagina, CartaoNumero, Falha, Ficha, MaisAcoes, Numeros, Seletor, VeuSoltar, type ItemMenu } from "./pecasKit";
+import { Abas, AnuncioCarga, CabecaPagina, CartaoNumero, Falha, Ficha, MaisAcoes, Numeros, Seletor, VeuSoltar, type ItemMenu } from "./pecasKit";
 import { pode } from "./permissoes";
 import type { Busca, Ir, PaginaDocumentos } from "./rota";
 import "./documentos.css";
@@ -196,7 +196,7 @@ function Esqueleto({ pagina }: { pagina: PaginaDocumentos }) {
   const larguras = ["longo", "medio", "longo", "medio", "longo", "medio"];
   const lista = (
     <section className="k-cartao k-cartao--sem-recuo" aria-busy="true" aria-label={ABAS[pagina]}>
-      <CabecaDoc titulo={ABAS[pagina]} apoio="Carregando…" acoes={pagina === "certidoes" ? botaoZip() : undefined} />
+      <CabecaDoc titulo={ABAS[pagina]} apoio={<AnuncioCarga rotulo="Carregando…" />} acoes={pagina === "certidoes" ? botaoZip() : undefined} />
       <div className="k-cartao__rolagem">
         <table className="k-tabela" aria-busy="true">
           <tbody>
