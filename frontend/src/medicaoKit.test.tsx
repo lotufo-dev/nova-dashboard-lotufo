@@ -1,0 +1,53 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Botao, MS_CONFIRMACAO, useConfirmacao } from "./medicaoKit";
+
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+// #1006: o botao que confirma no proprio lugar
+function Salvar({ ocupado }: { ocupado?: boolean }) {
+  const [confirmacao, confirmar] = useConfirmacao("Salvo", "Processo salvo.");
+  return <Botao ocupado={ocupado} gerundio="Salvando…" confirmacao={confirmacao} onClick={confirmar}>Salvar</Botao>;
+}
+
+describe("Botao: resposta ao clique (#1006)", () => {
+  it("confirma no próprio botão, anuncia na região viva e volta ao texto normal", () => {
+    render(<Salvar />);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("");                     // a regiao viva existe antes do feito
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    const botao = screen.getByRole("button", { name: "Salvo" });
+    expect(botao.getAttribute("data-estado")).toBe("confirmado");
+    expect(botao.querySelector(".k-botao__visto")).not.toBeNull();
+    expect(status.textContent).toBe("Processo salvo.");
+    act(() => { vi.advanceTimersByTime(MS_CONFIRMACAO); });
+    expect(screen.getByRole("button", { name: "Salvar" }).getAttribute("data-estado")).toBeNull();
+    expect(status.textContent).toBe("");
+  });
+
+  it("clicar de novo reinicia a conta", () => {
+    render(<Salvar />);
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    act(() => { vi.advanceTimersByTime(MS_CONFIRMACAO - 500); });
+    fireEvent.click(screen.getByRole("button", { name: "Salvo" }));
+    act(() => { vi.advanceTimersByTime(MS_CONFIRMACAO - 500); });
+    expect(screen.getByRole("button", { name: "Salvo" })).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(screen.getByRole("button", { name: "Salvar" })).toBeTruthy();
+  });
+
+  it("ocupado: o gerúndio no lugar do texto, aria-busy e sem segundo clique", () => {
+    const clique = vi.fn();
+    render(<Botao ocupado gerundio="Enviando…" onClick={clique}>Enviar</Botao>);
+    const botao = screen.getByRole("button", { name: "Enviando…" });
+    expect(botao.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(botao);
+    expect(clique).not.toHaveBeenCalled();
+  });
+
+  it("sem confirmação, não desenha região viva", () => {
+    render(<Botao>Abrir</Botao>);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

@@ -30,6 +30,9 @@ export type Mensagem = {
   /** Com Desfazer: o instante (ms, `Date.now()`) depois do qual o servidor nao desfaz mais. A mensagem sai nele mesmo
    *  com a contagem parada (aba escondida, foco dentro): quem volta depois do prazo nao clica para receber recusa. */
   prazoAbsoluto?: number;
+  /** O fim de uma tarefa longa (#1006: a nota ao faturamento, o protocolo ao orgao): o visto salta e um anel abre em volta
+   *  dele, uma vez. O titulo diz o que saiu; o texto, para quem. So' no tom sucesso. */
+  marco?: boolean;
 };
 
 /** O prazo absoluto do Desfazer de um registro: 5 s antes dos 60 s do servidor (`desfazer.JANELA`), para o clique no
@@ -128,7 +131,7 @@ function useAbaEscondida(): boolean {
 }
 
 /** Uma mensagem (.k-toast). Usada pelo provedor; solta, serve a' vitrine e a quem tiver pilha propria. */
-export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, aoSair }: Mensagem & { aoSair: () => void }) {
+export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, marco, aoSair }: Mensagem & { aoSair: () => void }) {
   const total = desfazer ? SEGUNDOS_DESFAZER : SEGUNDOS_MENSAGEM;
   const [resta, setResta] = useState(total);
   const [mouse, setMouse] = useState(false);
@@ -160,7 +163,9 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
       onMouseEnter={() => setMouse(true)} onMouseLeave={() => setMouse(false)}
       onFocus={() => setFoco(true)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setFoco(false); }}>
-      <IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" />
+      {marco && tom === "sucesso"
+        ? <span className="k-marco"><IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" /></span>
+        : <IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" />}
       <p className="k-toast__titulo">{titulo}</p>
       {texto && <p className="k-toast__texto">{texto}</p>}
       {desfazer && (

@@ -60,7 +60,9 @@ describe("Envio da nota feito", () => {
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     expect(api).toHaveBeenCalledWith("/api/notas/5/numero-orgao",
       { method: "POST", body: JSON.stringify({ numero: "https://siga.exemplo.com.br/processo/1" }) });
-    expect(screen.getByText("Processo salvo.")).toBeTruthy();
+    // #1006: a confirmacao fica no proprio botao (o visto e "Salvo") e a regiao viva a anuncia
+    expect(screen.getByRole("button", { name: "Salvo" }).querySelector(".k-botao__visto")).not.toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Processo salvo.");
   });
 
   it("vazio, Salvar diz o que falta e não grava", () => {

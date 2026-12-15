@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import EnvioNotaTa from "./EnvioNotaTa";
 import type { Metade } from "./medicao";
+import type { Mensagem as Flutuante } from "./mensagemFlutuante";
 import { mensagem, type Envio, type ListaEnvios } from "./NotasAEnviar";
 
 // O passo Envio da nota da pagina da medicao. Desde a pagina refeita no kit (prototipo aprovado em 03/12/2026) todo envio
@@ -44,7 +45,7 @@ export function EtapaEnvio({ medicaoId, envios, erro, recarregarEnvios, podeEdit
   medicaoId: number; envios: Envio[] | null; erro: string; recarregarEnvios: () => Promise<void>;
   podeEditar: boolean; versaoDocs: number; aoAnexarItem: () => void;
   /** depois de enviar ou registrar por fora: a pagina le tudo de novo e mostra o aviso */
-  aoMudar: (aviso?: string) => void;
+  aoMudar: (aviso?: string | Flutuante) => void;
   pronta: Metade | null; aoSemAOutra: () => void;
   outras?: Envio[]; aoIrNotas?: () => void;
 }) {

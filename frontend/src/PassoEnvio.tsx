@@ -1,9 +1,8 @@
 import { useId, useState } from "react";
 import { api, mensagemDeErro } from "./api";
 import { FINAIS, tituloMedicao } from "./medicao";
-import { Bloco, BotaoLink, Botao, Campo, FeitoEm, Recusa, Traco } from "./medicaoKit";
+import { Bloco, BotaoLink, Botao, Campo, FeitoEm, Recusa, Traco, useConfirmacao } from "./medicaoKit";
 import type { Medicao } from "./Medicoes";
-import { useMensagem } from "./mensagemFlutuante";
 import { Selo } from "./pecasKit";
 import type { ProtocoloDet } from "./Protocolo";
 import RegistrarFora from "./RegistrarFora";
@@ -115,7 +114,8 @@ function CampoProcesso({ ms, rotulo, inicial, comSiga, aoMudar }: {
   ms: Medicao[]; rotulo: string; inicial: string; comSiga: boolean; aoMudar: (aviso?: string) => void;
 }) {
   const id = useId();
-  const mostrar = useMensagem();
+  // #1006: o Salvar confirma no proprio lugar ("Salvo" com o visto) e volta ao texto normal; o campo continua a' vista
+  const [confirmacao, confirmar] = useConfirmacao("Salvo", "Processo salvo.");
   const [numero, setNumero] = useState(inicial);
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -133,7 +133,7 @@ function CampoProcesso({ ms, rotulo, inicial, comSiga, aoMudar }: {
         await api(`/api/notas/${x.id}/numero-orgao`, { method: "POST", body: JSON.stringify({ numero: numero.trim() }) });
         gravadas.push(tituloMedicao(x));
       }
-      mostrar({ titulo: "Processo salvo." });
+      confirmar();
       aoMudar();
     } catch (e) {
       setErro(gravadas.length > 0 ? `${mensagemDeErro(e)} O processo já ficou na ${gravadas.join(" e na ")}; salve novamente para a outra.` : mensagemDeErro(e));
@@ -150,7 +150,7 @@ function CampoProcesso({ ms, rotulo, inicial, comSiga, aoMudar }: {
             aria-invalid={erroNumero ? true : undefined} aria-describedby={erroNumero ? `${id}-erro` : undefined}
             onChange={ev => setNumero(ev.target.value)} />
         </Campo>
-        <Botao type="submit" ocupado={ocupado}>Salvar</Botao>
+        <Botao type="submit" ocupado={ocupado} gerundio="Salvando…" confirmacao={confirmacao}>Salvar</Botao>
       </div>
       {erro && <Recusa>{erro}</Recusa>}
     </form>

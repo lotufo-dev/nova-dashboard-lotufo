@@ -344,9 +344,11 @@ describe("Espelho", () => {
     fireEvent.click(janela.getByRole("button", { name: "Enviar" }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].reenviar).toBe(true);
-    // enviado: a janela sai e a mensagem flutuante confirma
+    // enviado: a janela sai e a mensagem flutuante fecha a tarefa com o marco (#1006): o que saiu e para quem
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect((await screen.findByText("E-mail enviado ao faturamento.")).closest(".k-toast")!.textContent).toContain("Com 1 arquivo .docx.");
+    const toast = (await screen.findByText("E-mail enviado ao faturamento.")).closest(".k-toast")!;
+    expect(toast.textContent).toContain("Para fat@exemplo.com.br, com 1 arquivo .docx.");
+    expect(toast.querySelector(".k-marco")).not.toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
