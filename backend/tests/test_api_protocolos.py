@@ -906,3 +906,61 @@ def test_dois_tentar_novamente_simultaneos_rodam_uma_conferencia(api, monkeypatc
         x.join()
     assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
     assert len(rodadas) == 2        # a do anexo e uma so' do Tentar novamente
+
+
+def test_remover_peca_tem_desfazer_no_prazo_e_so_de_quem_removeu(api):
+    """Issue #1046 (filha da #1004): "Remover" age no primeiro clique e a tela oferece o Desfazer por 15 s. O servidor
+    devolve a peca ate' `desfazer.JANELA` depois, de quem removeu (ou do administrador), com o protocolo editavel; a
+    peca tecnica volta o montado a rascunho, como anexar. Ja' desfeita ou fora do prazo, 409."""
+    from app import desfazer
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    r = cl.post(f"/api/protocolos/{pid}/pecas", data={"tipo": "outro"}, files=_pdf_upload(_pdf("Outro"), "outro.pdf"))
+    peca_id = r.json()["pecas"][0]["id"]
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={}).status_code == 200
+    d = cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/remover").json()
+    assert d["pecas"] == [] and d["situacao"] == "rascunho"
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={}).status_code == 200    # montado de novo, sem a peca
+    r = cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/desfazer-remocao")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert [x["id"] for x in d["pecas"]] == [peca_id] and d["situacao"] == "rascunho"   # o montado nao a tinha
+    c = db.get_conn()
+    ev = c.execute("SELECT acao, antes, depois FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
+    assert ev["acao"] == protocolo.PECA_RESTAURADA and json.loads(ev["antes"])["removida_em"]
+    c.close()
+    r = cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/desfazer-remocao")
+    assert r.status_code == 409 and r.json()["detail"] == desfazer.JA_DESFEITA
+    # outro usuario, sem ser o administrador: 403; fora do prazo: 409
+    cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/remover")
+    c = db.get_conn()
+    outro = {"id": _admin(c)["id"] + 1000, "perfil": "engenharia"}
+    with pytest.raises(desfazer.SemPermissao):
+        protocolo.desfazer_remocao_peca(c, outro, pid, peca_id)
+    with db.mutacao(c):
+        c.execute("UPDATE protocolo_pecas SET removida_em=datetime('now','-2 minutes') WHERE id=?", (peca_id,))
+    c.close()
+    r = cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/desfazer-remocao")
+    assert r.status_code == 409 and r.json()["detail"] == desfazer.PRAZO_PASSOU
+    assert cl.get(f"/api/protocolos/{pid}").json()["pecas"] == []
+
+
+def test_desfazer_remocao_com_o_envio_reservado_responde_409(api):
+    """Issue #1046: com o e-mail saindo, a peca nao volta (o pacote ja' foi lido pelo envio)."""
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    r = cl.post(f"/api/protocolos/{pid}/pecas", data={"tipo": "anexo"}, files=_pdf_upload(_pdf("Extra"), "extra.pdf"))
+    peca_id = r.json()["pecas"][0]["id"]
+    cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/remover")
+    c = db.get_conn()
+    with db.mutacao(c):
+        c.execute("UPDATE protocolos SET envio_reservado_em=datetime('now'), envio_reservado_por=? WHERE id=?",
+                  (_admin(c)["id"], pid))
+    c.close()
+    r = cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/desfazer-remocao")
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+    c = db.get_conn()
+    assert c.execute("SELECT removida_em FROM protocolo_pecas WHERE id=?", (peca_id,)).fetchone()[0] is not None
+    c.close()

@@ -389,6 +389,34 @@ def remover_peca(conn, usuario_id: int, protocolo_id: int, peca_id: int) -> None
                             {"peca_id": peca_id})
 
 
+PECA_RESTAURADA = "protocolo.peca_restaurada"
+
+
+def desfazer_remocao_peca(conn, usuario: dict, protocolo_id: int, peca_id: int) -> None:
+    """O Desfazer (15 s na tela) do "Remover" da peca (#1046; regras comuns em `desfazer.remocao`): a peca volta como
+    se fosse anexada de novo. O protocolo tem que estar editavel (nem enviado, nem com o envio reservado), e a peca
+    tecnica volta o montado a rascunho, como anexar. Recusas: `desfazer.NaoDesfaz` (409), `desfazer.SemPermissao`
+    (403), ValueError (422)."""
+    from app import desfazer
+    _editavel(_linha(conn, protocolo_id), conn)
+    with db.mutacao(conn):
+        agora = _linha(conn, protocolo_id)             # issue #448: de novo sob o lock (reserva de envio)
+        _editavel(agora, conn)
+        pc = conn.execute("SELECT tipo, removida_em FROM protocolo_pecas WHERE id=? AND protocolo_id=?",
+                          (peca_id, protocolo_id)).fetchone()
+        if pc is None:
+            raise ValueError("Peça não encontrada")
+        ev = desfazer.remocao(conn, usuario, "protocolo", protocolo_id, "protocolo.peca_removida", "peca_id", peca_id,
+                              pc["removida_em"])
+        cur = conn.execute("UPDATE protocolo_pecas SET removida_em=NULL WHERE id=? AND removida_em IS NOT NULL",
+                           (peca_id,))
+        db.exigir_uma_linha(cur, "A peça mudou enquanto a remoção era desfeita: confira e tente de novo")
+        if pc["tipo"] != ANEXO:
+            _voltar_a_rascunho(conn, agora)
+        auditoria.registrar(conn, usuario["id"], PECA_RESTAURADA, "protocolo", protocolo_id,
+                            {"peca_id": peca_id, "removida_em": pc["removida_em"]},
+                            {"peca_id": peca_id, "removida_em": None, "remocao_auditoria_id": ev})
+
 # --- carta -----------------------------------------------------------------------------------------
 
 def _config_pecas(regras: dict, natureza: str | None = None) -> list[dict]:

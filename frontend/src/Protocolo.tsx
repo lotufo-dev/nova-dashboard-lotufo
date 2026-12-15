@@ -18,6 +18,7 @@ import type { Situacao } from "./situacao";
 import Pendencias from "./Pendencias";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import Falha from "./Falha";
+import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
 import type { Conferencia } from "./CartasDaMedicao";
 import ErroCampo from "./ErroCampo";
 
@@ -87,6 +88,7 @@ function Cartao({ p, pecasCfg, podeEditar, aoMudar, marcado, aoMarcar }: {
   const [ocupado, setOcupado] = useState(false);
   const [descartando, setDescartando] = useState(false);
   const [reserva, setReserva] = useState<Reserva | null>(null);   // issue #536: envio preso (409) oferece a liberacao
+  const avisar = useMensagem();
   useEffect(() => { setCorpo(p.corpo_carta || p.corpo_padrao || ""); }, [p.id, p.corpo_carta, p.corpo_padrao]);
   useRascunho(podeEditar && !["enviado", "descartado"].includes(p.situacao)
     && corpo.trim() !== (p.corpo_carta || p.corpo_padrao || "").trim());   // carta editada e ainda nao montada
@@ -131,7 +133,17 @@ function Cartao({ p, pecasCfg, podeEditar, aoMudar, marcado, aoMarcar }: {
             <span className="painel__titulo">Peças técnicas</span>
             <Checklist itens={itens} legenda={`Peças técnicas de ${p.etapa_rotulo}`} editavel={editavel} ocupado={ocupado}
               aoAnexar={(tipo, input) => arquivo(`/api/protocolos/${p.id}/pecas`, { tipo }, input)}
-              aoRemover={id => agir(() => api<ProtocoloDet>(`/api/protocolos/${p.id}/pecas/${id}/remover`, { method: "POST" }))} />
+              aoRemover={(id, nome) => void agir(async () => {
+                // #1046: remove no primeiro clique; o Desfazer (15 s) devolve a peca, e a recusa aparece no cartao
+                const d = await api<ProtocoloDet>(`/api/protocolos/${p.id}/pecas/${id}/remover`, { method: "POST" });
+                avisar({ titulo: "Peça removida.", texto: nome, prazoAbsoluto: prazoDoDesfazer(),
+                  desfazer: () => void agir(async () => {
+                    const r = await api<ProtocoloDet>(`/api/protocolos/${p.id}/pecas/${id}/desfazer-remocao`, { method: "POST" });
+                    avisar({ titulo: "Peça de volta.", texto: nome });
+                    return r;
+                  }) });
+                return d;
+              })} />
           </div>
         )}
 

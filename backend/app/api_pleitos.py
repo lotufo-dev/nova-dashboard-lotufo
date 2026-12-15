@@ -312,6 +312,31 @@ def remover_anexo(pid: ID, anexo_id: ID, usuario: dict = Depends(exigir("editar_
     return _detalhe(conn, pid)
 
 
+
+@router.post("/api/pleitos/{pid}/anexos/{anexo_id}/desfazer-remocao")
+def desfazer_remocao_anexo(pid: ID, anexo_id: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                           conn: sqlite3.Connection = Depends(conexao)):
+    """O Desfazer da remocao (#1046): 403 de outro usuario, 409 do prazo passado, do ja' desfeito e do envio
+    reservado, 422 do resto. Devolve o detalhe, como o remover."""
+    from app import desfazer
+    _existe(conn, pid)
+    try:
+        pleitos.desfazer_remocao_anexo(conn, usuario, pid, anexo_id)
+    except envio_reserva.EnvioEmAndamento as e:     # antes do ValueError: e' um deles
+        conn.rollback()
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except desfazer.SemPermissao as e:
+        conn.rollback()
+        raise HTTPException(403, str(e)) from None
+    except desfazer.NaoDesfaz as e:
+        conn.rollback()
+        raise HTTPException(409, str(e)) from None
+    except ValueError as e:
+        conn.rollback()
+        raise HTTPException(422, str(e)) from None
+    return _detalhe(conn, pid)
+
+
 @router.post("/api/pleitos/{pid}/montar")
 def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cadastros")),
            conn: sqlite3.Connection = Depends(conexao)):

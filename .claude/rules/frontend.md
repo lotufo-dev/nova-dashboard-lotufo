@@ -90,6 +90,10 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
 
 - **Português** em rótulo, erro e confirmação ("Nota enviada às HH:MM."). Erro mostra o que aconteceu em palavras
   da pessoa: código interno, nome de exceção e "Failed to fetch" ficam fora da tela.
+- **Remover e desfazer, sem "tem certeza?".** A remoção age no primeiro clique e a mensagem flutuante oferece o
+  Desfazer de 15 s (`useMensagem` com `desfazer` e `prazoDoDesfazer`), que o servidor honra por `desfazer.JANELA`.
+  Motivo: decisão do dono (#1004, #1046). Fica a confirmação só no que sai para o órgão ou o faturamento (o envio e o
+  e-mail editado, que não se guarda).
 - **Quem só consulta** (diretoria) não vê botão de escrita; o 403 vira "Seu perfil só consulta esta tela…".
 - **Filtro de uma mesma lista vai na busca do endereço** (`?categoria=aditivos`, `?familia=nota`), com `.escolha` e a
   quantidade em `.escolha__n`; vista diferente da tela vai no caminho (`/medicoes/quadro`), com `.aba`. A opção sem
