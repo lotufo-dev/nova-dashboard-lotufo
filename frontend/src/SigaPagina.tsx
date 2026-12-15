@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiErro, mensagemDeErro } from "./api";
+import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
-import { Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
@@ -531,7 +531,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   async function pedirLeitura() {
     setPedindo(true); setPedidoErro("");
     try {
-      await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({}) });
+      await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({}), limite: LIMITE_SIGA });
       await carregar();
     } catch (e) { setPedidoErro(`Não foi possível solicitar a leitura: ${mensagemDeErro(e).replace(/^./, c => c.toLowerCase())}`); }
     finally { setPedindo(false); }
@@ -570,7 +570,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
       </div></div>
       <section className="k-cartao k-cartao--sem-recuo" aria-busy="true">
         <CabecaCartao titulo="Em andamento" />
-        <p className="k-so-leitor" role="status">Carregando os processos…</p>
+        <AnuncioCarga rotulo="Carregando os processos…" />
         <div className="k-cartao__rolagem"><table className="k-tabela k-tabela--blocos sg-tabela" aria-label="Em andamento" aria-busy="true">
           <tbody>{[0, 1, 2, 3, 4].map(i => (
             <tr key={i} className="k-tabela__linha"><th scope="row" className="k-tabela__principal"><Esqueleto forma="longo" /><Esqueleto forma="rotulo" /></th>

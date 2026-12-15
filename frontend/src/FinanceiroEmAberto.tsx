@@ -7,7 +7,7 @@ import {
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { seloDaRevisao, textoDoTempo } from "./parada";
-import { Aviso, DicaIcone, Esqueleto, Seletor, Selo, Vazio } from "./pecasKit";
+import { AnuncioCarga, Aviso, DicaIcone, Esqueleto, Seletor, Selo, Vazio } from "./pecasKit";
 import type { Busca, Ir, Rota } from "./rota";
 import { fmtDataPura, fmtDiaNoAno } from "./tempo";
 
@@ -436,7 +436,7 @@ export function CarregandoEmAberto() {
   );
   return (
     <>
-      <span className="k-so-leitor" role="status">Carregando o Em aberto</span>
+      <AnuncioCarga rotulo="Carregando o Em aberto" />
       <div className="k-pilha k-pilha--linha k-pilha--2" aria-hidden="true"><Esqueleto forma="botao" /><Esqueleto forma="botao" /><Esqueleto forma="botao" /></div>
       <section className="k-cartao k-cartao--sem-recuo k-numeros" data-estado="carregando" aria-busy="true" aria-label="Números">
         <div className="k-numeros__grade">
