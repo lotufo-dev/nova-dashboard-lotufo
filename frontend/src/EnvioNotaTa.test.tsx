@@ -322,6 +322,17 @@ describe("Envio da nota no kit", () => {
     expect(corpo).not.toHaveProperty("justificativa");
   });
 
+  it("issue #1031: a FRC sem a assinada mostra o mesmo selo \"não anexada\" da regularidade", async () => {
+    const semAssinada: Envio = { ...ENVIO, itens: [ENVIO.itens[0],
+      { chave: "frc:10", rotulo: "FRC assinada · 12ª Medição", estado: "falta", acao: "anexar_frc", medicao_id: 10 }] };
+    responder(det({ envio: semAssinada }));
+    montar({ envios: [semAssinada] });
+    const lado = within(screen.getByTestId("anexos"));
+    const linha = (await lado.findByText("FRC assinada · 12ª Medição")).closest("li") ?? lado.getByText("FRC assinada · 12ª Medição").parentElement!;
+    expect(within(linha as HTMLElement).getByText("não anexada")).toBeTruthy();
+    expect(lado.queryByText("falta a assinada")).toBeNull();
+  });
+
   it("issue #997: os anexos que vão ficam dentro do e-mail; ao lado, só o que falta, com o Anexar", async () => {
     responder(det());
     montar();

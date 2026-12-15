@@ -78,7 +78,8 @@ function notasFiscais(e: Envio): LinhaAnexo[] {
   for (const i of e.itens) {
     if (tipoDe(i.chave) === "frc") {
       const trava = !!i.bloqueia;
-      linhas.push({ chave: i.chave, texto: i.rotulo, apoio: i.estado === "ok" ? null : trava ? i.detalhe ?? null : "falta a assinada",
+      // issue #1031: a que falta fica sem apoio, e a tela põe o mesmo selo "não anexada" da regularidade
+      linhas.push({ chave: i.chave, texto: i.rotulo, apoio: i.estado !== "ok" && trava ? i.detalhe ?? null : null,
         estado: i.estado === "ok" ? "ok" : trava ? "vencida" : "falta",
         acao: i.estado !== "ok" && i.acao === "anexar_frc" && i.medicao_id ? { tipo: "frc", medicaoId: i.medicao_id } : undefined });
     } else if (i.chave === "consorcio") {
