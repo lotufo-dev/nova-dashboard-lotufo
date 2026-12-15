@@ -636,6 +636,8 @@
   /* as partes que o "*" nao pega (#1009): o bloco que abre, o veu da janela e a passagem de uma pagina para outra */
   .k-pagina details::details-content, .k-pagina ::backdrop { transition: none !important; }
   .k-girador { animation-duration: var(--k-duracao-giro-lento); }
+  /* o esqueleto nao pulsa em lugar nenhum, tambem fora da .k-pagina (a ilha antiga, a janela por portal) (#1007) */
+  .k-esqueleto, .k-esqueleto-grafico, [data-estado~="carregando"], [data-estado~="carregando"] *:not(.k-girador) { animation: none !important; }
   /* o pulso parado ficaria escondido atras da bolinha (mesmo tamanho): vira um anel fixo em volta dela */
   .k-sino__pulso { animation: none; transform: scale(1.4); opacity: 0.45; }
 }

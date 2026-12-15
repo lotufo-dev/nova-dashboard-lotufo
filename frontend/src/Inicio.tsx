@@ -8,7 +8,7 @@ import { ROTULO_DO_ATO, compCurta, type LinhaDaLista, type ListaMedicoes } from 
 import type { Usuario } from "./Login";
 import { useLeitura } from "./MedicoesLista";
 import { BotaoAto, desde, Espera, NomeDaObra, PassosBarra, SemData, SigaBloco, Parada as ParadaMed } from "./MedicoesPecas";
-import { CabecaCartao, CartaoNumero, Carregando, Dica, Falha, NumeroQueConta, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
+import { AnuncioCarga, CabecaCartao, CartaoNumero, Carregando, Dica, EsqueletoLinhas, Falha, NumeroQueConta, Numeros, Segmentos, Selo, Seletor, Vazio } from "./pecasKit";
 import { pode } from "./permissoes";
 import { trocarBusca, useRota, type Ir, type Rota } from "./rota";
 import { fmtDataPura, fmtMesExtenso } from "./tempo";
@@ -156,6 +156,34 @@ function CartaoTabela({ id, titulo, contagem, critico, acoes, linha, colunas, li
         </>
       )}
     </section>
+  );
+}
+
+/** O cartao de tabela enquanto a lista nao chega (#1007): o titulo e o cabecalho de verdade e quatro linhas em esqueleto,
+ *  na altura das linhas finais, para a pagina nao pular quando a lista chega. */
+function CartaoTabelaCarregando({ titulo, colunas }: { titulo: string; colunas: string[] }) {
+  return (
+    <section className="k-cartao k-cartao--sem-recuo k-esqueleto-espera" aria-busy="true">
+      <CabecaCartao titulo={titulo} />
+      <div className="k-cartao__rolagem">
+        <table className="k-tabela k-tabela--blocos">
+          <thead className="k-tabela__cabeca"><tr>
+            {colunas.map(c => <th key={c} scope="col">{c}</th>)}
+            <th scope="col" className="k-tabela__acao"><span className="k-so-leitor">Ação</span></th>
+          </tr></thead>
+          <EsqueletoLinhas linhas={4} colunas={colunas.length} acao />
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** Os tres numeros do mes em esqueleto, nos rotulos sem o mes (ele vem com o painel). */
+function NumerosCarregando() {
+  return (
+    <Numeros rotulo="Números do mês">
+      {["Medido", "Protocolado", "Obras com a medição protocolada"].map(r => <CartaoNumero key={r} solto={false} carregando rotulo={r} valor="" />)}
+    </Numeros>
   );
 }
 
@@ -399,9 +427,6 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
 
   const titulo = <h1 className="k-so-leitor">Início</h1>;
   const p = painel.dados, l = lista.dados;
-  if (!p && !painel.erro) {
-    return <div className="ta-inicio in-pagina k-pilha k-pilha--6">{titulo}<section className="k-cartao"><Carregando rotulo="Carregando o início…" /></section></div>;
-  }
 
   const todas = l ? l.grupos.flatMap(g => g.linhas) : [];
   const comLotufo = todas.filter(x => x.com_quem === "lotufo" && x.medicao_id !== null && x.acao !== "enviar_planilha");
@@ -467,14 +492,19 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   return (
     <div className="ta-inicio in-pagina k-pilha k-pilha--6">
       {titulo}
+      {!p && !painel.erro && <AnuncioCarga rotulo="Carregando o início…" />}
       {painel.erro && !p
         ? <Falha titulo="Não foi possível ler os números." aoTentar={painel.tentar}>{painel.erro}</Falha>
-        : p && <NumerosDoMes p={p} ir={ir} />}
+        : p ? <NumerosDoMes p={p} ir={ir} /> : <NumerosCarregando />}
       <div className="k-grade k-grade--7-5">
         <section className="k-grade__principal k-pilha k-pilha--6" aria-labelledby="in-nossa">
           <h2 className="k-titulo-cartao" id="in-nossa">Ações pendentes {l && <span className="k-contador">{nAcoes}</span>}</h2>
           {lista.erro && !l ? <Falha titulo="Não foi possível ler as medições." aoTentar={lista.tentar}>{lista.erro}</Falha>
-            : !l ? <section className="k-cartao"><Carregando rotulo="Carregando as medições…" /></section>
+            : !l ? <>
+                <AnuncioCarga rotulo="Carregando as medições…" />
+                <CartaoTabelaCarregando titulo="Medições" colunas={["Medição", "Passo", "Sem movimentação"]} />
+                <CartaoTabelaCarregando titulo="Planilhas e cartas" colunas={["Obra", "Situação", "Sem movimentação"]} />
+              </>
             : <>
                 <Medicoes linhas={comLotufo} hoje={l.hoje} opera={opera} ir={ir} abertos={abertos} />
                 <Planilhas lista={l} opera={opera} ir={ir} abertos={abertos} />
@@ -484,6 +514,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
         </section>
         <section className="k-grade__lado k-pilha k-pilha--6" aria-labelledby="in-esperando">
           <h2 className="k-titulo-cartao" id="in-esperando">Aguardando terceiros {l && <span className="k-contador">{totalOrgao + fat.length}</span>}</h2>
+          {!l && !lista.erro && <section className="k-cartao" aria-busy="true"><Carregando rotulo="Carregando o que aguarda terceiros…" linhas={4} /></section>}
           {l && (avisos.dados || avisos.erro) && totalOrgao + fat.length === 0 && <section className="k-cartao"><Vazio>Nenhum item aguardando o órgão ou o faturamento.</Vazio></section>}
           {totalOrgao > 0 && (
             <section className="k-cartao" aria-labelledby="in-orgao">
@@ -507,7 +538,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
       {/* `?.vencimentos`: nos segundos do deploy em que a tela nova fala com o servidor antigo, a resposta vem sem eles */}
       {avisos.dados?.vencimentos ? <Vencimentos v={avisos.dados.vencimentos} opera={opera} ir={ir} />
         : avisos.erro ? <Falha titulo="Não foi possível ler os vencimentos." aoTentar={avisos.tentar}>{avisos.erro}</Falha>
-        : !avisos.dados && <section className="k-cartao"><Carregando rotulo="Carregando os vencimentos…" /></section>}
+        : !avisos.dados && <section className="k-cartao" aria-busy="true"><CabecaCartao titulo="Vencimentos" /><Carregando rotulo="Carregando os vencimentos…" linhas={4} /></section>}
     </div>
   );
 }

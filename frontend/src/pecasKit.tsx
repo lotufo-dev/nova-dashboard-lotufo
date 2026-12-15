@@ -614,15 +614,80 @@ export function Esqueleto({ forma }: { forma?: FormaEsqueleto }) {
   return <span className={cx("k-esqueleto", forma && `k-esqueleto--${forma}`)} aria-hidden="true" />;
 }
 
-/** O bloco em esqueleto enquanto a leitura nao chega: aria-busy, o "Carregando…" para o leitor de tela e a espera de
- *  300 ms da casca (.k-esqueleto-espera) antes de aparecer. */
+/** O texto do fim da carga, que o leitor de tela ouve quando o esqueleto sai (#1007). Neutro de proposito: se a leitura
+ *  falhou, a <Falha> (role="alert") diz o motivo logo depois. */
+export const FIM_DA_CARGA = "Carregamento concluído.";
+const ID_ANUNCIO_CARGA = "k-anuncio-carga";
+let cargasNaTela = 0;
+let relogioDoAnuncio: number | undefined;
+
+function regiaoDoAnuncio(): HTMLElement {
+  let el = document.getElementById(ID_ANUNCIO_CARGA);
+  if (!el) {
+    el = document.createElement("div");
+    el.id = ID_ANUNCIO_CARGA;
+    el.className = "k-so-leitor";
+    // sem role="status": so' a regiao viva (o role faria dela mais um "status" na pagina, alem do da tela)
+    el.setAttribute("aria-live", "polite");
+    el.setAttribute("aria-atomic", "true");
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+/** O aviso da carga para o leitor de tela (#1007): o `rotulo` ("Carregando as obras…") enquanto a peca esta' na tela e,
+ *  quando a ultima carga da tela sai, "Carregamento concluído." numa regiao viva unica do documento (a peca que
+ *  anunciaria o fim ja' saiu da tela). Toda tela em esqueleto usa esta peca no lugar do proprio <p role="status">. */
+export function AnuncioCarga({ rotulo }: { rotulo: string }) {
+  useEffect(() => {
+    cargasNaTela += 1;
+    window.clearTimeout(relogioDoAnuncio);
+    const regiao = regiaoDoAnuncio();
+    regiao.textContent = "";
+    return () => {
+      cargasNaTela -= 1;
+      window.clearTimeout(relogioDoAnuncio);
+      // a ultima carga: o fim vai depois de a tela trocar, para nao ser lido no meio do esqueleto que ainda sai
+      relogioDoAnuncio = window.setTimeout(() => {
+        if (cargasNaTela === 0) regiao.textContent = FIM_DA_CARGA;
+      }, 100);
+    };
+  }, []);
+  return <span className="k-so-leitor" role="status">{rotulo}</span>;
+}
+
+/** O bloco em esqueleto enquanto a leitura nao chega: aria-busy, o aviso para o leitor de tela (AnuncioCarga) e a espera
+ *  de 300 ms da casca (.k-esqueleto-espera) antes de aparecer. Na tela que tem forma conhecida, `children` desenha a
+ *  forma final (EsqueletoLinhas, CartaoNumero carregando), para nada pular quando o dado chega. */
 export function Carregando({ rotulo = "Carregando…", linhas = 3, children }: { rotulo?: string; linhas?: number; children?: ReactNode }) {
   const formas: FormaEsqueleto[] = ["longo", "medio", "curto"];
   return (
     <div className="k-esqueleto-espera" aria-busy="true">
-      <span className="k-so-leitor" role="status">{rotulo}</span>
+      <AnuncioCarga rotulo={rotulo} />
       {children ?? Array.from({ length: linhas }, (_, i) => <Esqueleto key={i} forma={formas[i % formas.length]} />)}
     </div>
+  );
+}
+
+/** As linhas em esqueleto de uma .k-tabela (#1007): o <tbody> com `linhas` linhas e `colunas` celulas, a primeira como a
+ *  principal (nome e a linha de apoio), as numericas (`numericas`, indices) alinhadas a' direita e, com `acao`, a celula
+ *  vazia do ato. O cabecalho de verdade fica com a tela (a tabela nunca aparece sem ele). */
+export function EsqueletoLinhas({ linhas, colunas, numericas = [], acao, sub = true }: {
+  linhas: number; colunas: number; numericas?: number[]; acao?: boolean; sub?: boolean;
+}) {
+  const formas: FormaEsqueleto[] = ["medio", "longo", "curto"];
+  return (
+    <tbody aria-hidden="true">
+      {Array.from({ length: linhas }, (_, i) => (
+        <tr key={i} className="k-tabela__linha">
+          <td className="k-tabela__principal"><Esqueleto forma="longo" />{sub && <Esqueleto forma="rotulo" />}</td>
+          {Array.from({ length: colunas - 1 }, (_, j) => (
+            <td key={j} className={numericas.includes(j + 1) ? "k-tabela__num" : undefined}><Esqueleto forma={formas[(i + j) % formas.length]} /></td>
+          ))}
+          {acao && <td className="k-tabela__acao" />}
+        </tr>
+      ))}
+    </tbody>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, ApiErro, mensagemDeErro } from "./api";
+import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { ROTULO_DA_ACAO, type Acao } from "./filaMedicoes";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -7,7 +7,7 @@ import { nomeDaObra, type ObraLista } from "./listaObras";
 import { ROTULO_ESTADO } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
-import { Aviso, CabecaCartao, Chip, Chips, Dica, Esqueleto, Janela, MaisAcoes, Pares, type ItemMenu, type Par } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaCartao, Chip, Chips, Dica, Esqueleto, Janela, MaisAcoes, Pares, type ItemMenu, type Par } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import {
   buscaDaListaSiga, CATEGORIAS, contagemPorTipo, detalheDoEvento, diasUteis, ehEntradaNoSetorAtual, filtrarLinhaDoTempo, filtrosDaBusca, fimNoSiga, naoLidoDe,
@@ -481,7 +481,7 @@ function Esqueletos() {
   return (
     <div aria-busy="true" aria-label="Carregando o processo">
       <div className="k-cabeca-pagina"><span className="k-esqueleto k-esqueleto--rotulo processo-esq-caminho" /><span className="k-esqueleto k-esqueleto--titulo processo-esq-titulo" /></div>
-      <p className="k-so-leitor" role="status">Carregando o processo…</p>
+      <AnuncioCarga rotulo="Carregando o processo…" />
       <div className="k-pilha k-pilha--6">
         <div className="k-cartao processo-faixa"><div className="k-cartao__cabeca"><div className="k-cartao__titulos"><Esqueleto forma="titulo" /><Esqueleto forma="rotulo" /></div>
           <div className="k-cartao__acoes"><Esqueleto forma="botao" /></div></div></div>
@@ -548,7 +548,7 @@ export default function ProcessoPagina({ id, ir, podeEditar = true, perfil }: { 
   async function pedirLeitura() {
     setPedindo(true); setErroAcao("");
     try {
-      await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({ processo_id: id }) });
+      await api("/api/siga/atualizar", { method: "POST", body: JSON.stringify({ processo_id: id }), limite: LIMITE_SIGA });
       pedidoFeito.current = true;
       await carregar();
     } catch (e) { setErroAcao(mensagemDeErro(e)); } finally { setPedindo(false); }

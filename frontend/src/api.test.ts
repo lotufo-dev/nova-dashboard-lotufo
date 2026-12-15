@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   api, ApiErro, apiForm, baixarArquivo, definirPessoaDaSessao, lerRetryAfter, mensagemDeErro, ouvirSessaoExpirada, SESSAO_EXPIRADA_GRAVACAO,
-  SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf,
+  SESSAO_EXPIRADA_LEITURA, SESSAO_RENOVADA, setCsrf, TEMPO_ESGOTADO,
 } from "./api";
 
 function responde(status: number, corpo: unknown) {
@@ -43,6 +43,34 @@ describe("api: falha de rede", () => {
     const erro = await api("/api/x").catch(e => e);
     expect(mensagemDeErro(erro)).toBe("Sem conexão com o servidor.");
     expect(mensagemDeErro(erro)).not.toContain("Failed to fetch");
+  });
+
+  it("fonte externa que passa do tempo limite: o pedido é cancelado e a tela recebe o motivo em uma frase (#1007)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn((_c: string, init: RequestInit) => new Promise((_r, rejeita) => {
+        init.signal?.addEventListener("abort", () => rejeita(new DOMException("The operation was aborted.", "AbortError")));
+      })));
+      const pedido = api("/api/rm/sincronizar", { method: "POST", limite: { ms: 1000, mensagem: "O RM não respondeu em 1 segundo." } }).catch(e => e);
+      await vi.advanceTimersByTimeAsync(1000);
+      const erro = (await pedido) as ApiErro;
+      expect(erro).toBeInstanceOf(ApiErro);
+      expect(erro.status).toBe(0);
+      expect(erro.message).toBe("O RM não respondeu em 1 segundo.");
+      expect(erro.corpo).toEqual({ codigo: TEMPO_ESGOTADO });
+      // o limite nao vai para o fetch como opcao desconhecida
+      const init = vi.mocked(fetch).mock.calls[0][1] as RequestInit & { limite?: unknown };
+      expect(init.limite).toBeUndefined();
+      expect(init.signal).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("dentro do tempo limite o pedido segue normal, e sem limite nada é cancelado", async () => {
+    responde(200, { ok: true });
+    expect(await api("/api/siga/atualizar", { method: "POST", limite: { ms: 1000, mensagem: "x" } })).toEqual({ ok: true });
+    responde(200, { ok: true });
+    await api("/api/x");
+    expect((vi.mocked(fetch).mock.calls[0][1] as RequestInit).signal).toBeUndefined();
   });
 
   it("mensagemDeErro nunca devolve o texto cru de um erro que não é ApiErro", () => {
