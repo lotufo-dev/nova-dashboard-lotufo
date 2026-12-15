@@ -61,7 +61,7 @@
 /* etapa já feita: o visto verde com a data */
 .med-feito { display: inline-flex; align-items: center; gap: 6px; color: var(--ta-cinza-700); white-space: nowrap; }
 .med-feito > .k-icone { color: var(--ta-verde-600); }
-.med-feito__sem-data { color: var(--ta-cinza-500); font-size: var(--ta-texto-12); font-style: italic; }
+.med-feito__sem-data { color: var(--ta-cinza-500); font-size: var(--ta-texto-12); }
 .med-grupo-obra { display: flex; align-items: center; justify-content: space-between; gap: var(--k-espaco-3); }
 .med-nota { justify-content: flex-start; flex-wrap: nowrap; align-items: flex-start; gap: var(--k-espaco-2); padding: var(--k-espaco-4) var(--k-espaco-6); color: var(--ta-cinza-500); }
 .med-nota > .k-icone { flex: none; margin-top: 2px; }

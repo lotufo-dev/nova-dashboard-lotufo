@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { EVENTO_JANELA } from "./pecasKit";
@@ -30,7 +30,13 @@ export type Mensagem = {
   /** Com Desfazer: o instante (ms, `Date.now()`) depois do qual o servidor nao desfaz mais. A mensagem sai nele mesmo
    *  com a contagem parada (aba escondida, foco dentro): quem volta depois do prazo nao clica para receber recusa. */
   prazoAbsoluto?: number;
+  /** A comemoracao curta (#1012): fagulhas saem do visto uma vez, em 0,6 s, e nada mais muda. So' o fim do ciclo da
+   *  medicao (o Recebido) a usa; com menos movimento, nao aparece. */
+  comemorar?: boolean;
 };
+
+/** Quantas fagulhas a comemoracao solta (cada uma num angulo, pela variavel --k-festa-i). */
+export const FAGULHAS = 8;
 
 /** O prazo absoluto do Desfazer de um registro: 5 s antes dos 60 s do servidor (`desfazer.JANELA`), para o clique no
  *  limite nao chegar depois dele. */
@@ -128,7 +134,7 @@ function useAbaEscondida(): boolean {
 }
 
 /** Uma mensagem (.k-toast). Usada pelo provedor; solta, serve a' vitrine e a quem tiver pilha propria. */
-export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, aoSair }: Mensagem & { aoSair: () => void }) {
+export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "sucesso", permanente, prazoAbsoluto, comemorar, aoSair }: Mensagem & { aoSair: () => void }) {
   const total = desfazer ? SEGUNDOS_DESFAZER : SEGUNDOS_MENSAGEM;
   const [resta, setResta] = useState(total);
   const [mouse, setMouse] = useState(false);
@@ -161,6 +167,11 @@ export function MensagemFlutuante({ titulo, texto, desfazer, icone, tom = "suces
       onFocus={() => setFoco(true)}
       onBlur={ev => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setFoco(false); }}>
       <IconeKit nome={icone ?? ICONE_DO_TOM[tom]} className="k-toast__icone" />
+      {comemorar && (
+        <span className="k-toast__festa" aria-hidden="true" onAnimationEnd={ev => ev.stopPropagation()}>
+          {Array.from({ length: FAGULHAS }, (_, i) => <i key={i} style={{ "--k-festa-i": i } as CSSProperties} />)}
+        </span>
+      )}
       <p className="k-toast__titulo">{titulo}</p>
       {texto && <p className="k-toast__texto">{texto}</p>}
       {desfazer && (

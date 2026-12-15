@@ -7,7 +7,8 @@
 // arredondado (a fundacao so' tem o avatar redondo). A tela na identidade TA (raiz com `data-identidade="ta"`, docs/adr/0019)
 // e' auditada pela escala dela: Outfit, os tamanhos e os raios de `frontend/src/ta-tokens.css`. Texto com reticencias e' corte de proposito e sai a parte,
 // menos o que perde o comeco (#994: as reticencias so' cortam o fim; o que sobra pela esquerda e' texto cortado).
-// Com uma janela aberta (<dialog>), olha so' a janela: o resto esta' atras do veu.
+// Com uma janela aberta (<dialog>), olha so' a janela: o resto esta' atras do veu. Desde a #1012, tambem o acabamento:
+// texto abaixo do contraste minimo, mais de um botao cheio na mesma area e italico sem motivo.
 
 // Os tamanhos de letra de `tokens.css` em px (1rem = 16): mini, meta, corpo, titulo de bloco e valor menor, marca,
 // valor, numero e titulo da pagina. O que usa clamp() (os valores do Inicio) fica entre dois deles e entra em
@@ -132,6 +133,70 @@ export async function auditar(pagina) {
         achar("tamanho de letra solto", pai, texto, `${Math.round(tamanho * 100) / 100}px`);
       }
     }
+    // Acabamento por tela (#1012): contraste do texto, uma acao principal por area e itálico solto.
+    // Contraste: a cor do texto contra o primeiro fundo pintado de baixo dele, pela conta da WCAG 2.1 (4,5:1; 3:1 no
+    // texto grande, de 24 px ou de 18,66 px em negrito). Texto desligado e o glifo decorativo (aria-hidden) ficam fora.
+    const rgb = cor => { const m = cor.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+    const luz = ({ r, g, b }) => { const c = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b); };
+    const fundoDe = el => {
+      for (let a = el; a; a = a.parentElement) {
+        const f = rgb(estilo(a).backgroundColor);
+        if (f && f.a >= 0.99) return f;
+        if (estilo(a).backgroundImage !== "none") return null;   // gradiente ou imagem: a conta nao vale
+      }
+      return { r: 255, g: 255, b: 255, a: 1 };
+    };
+    for (const { pai, texto } of caixas) {
+      if (pai.closest("[aria-hidden='true'], :disabled, [aria-disabled='true'], [contenteditable]")) continue;
+      if (pai.closest("label")?.querySelector(":disabled")) continue;   // rotulo de opcao desligada (WCAG 1.4.3 a isenta)
+      const s = estilo(pai), cor = rgb(s.color), fundo = fundoDe(pai);
+      if (!cor || !fundo || cor.a < 0.99 || parseFloat(s.opacity) < 1) continue;
+      const [l1, l2] = [luz(cor), luz(fundo)].sort((x, y) => y - x), razao = (l1 + 0.05) / (l2 + 0.05);
+      const px = parseFloat(s.fontSize), grande = px >= 24 || (px >= 18.6 && Number(s.fontWeight) >= 700);
+      if (razao < (grande ? 3 : 4.5)) achar("contraste baixo", pai, texto, `${razao.toFixed(2)}:1 (${s.color} sobre rgb(${fundo.r}, ${fundo.g}, ${fundo.b}))`);
+      if (s.fontStyle === "italic" && !pai.closest("[contenteditable], i, em, cite")) achar("itálico solto", pai, texto);
+    }
+    // Uma so' acao principal (botao cheio) por area: cartao, janela ou o alto da pagina. O botao cheio de linha de
+    // tabela e o desligado nao contam.
+    const areas = new Map();
+    for (const b of raiz.querySelectorAll(".k-botao--cheio, .btn--primario")) {
+      const r = b.getBoundingClientRect();
+      if (r.width < 2 || b.disabled || b.getAttribute("aria-disabled") === "true" || b.closest("tr")) continue;
+      if (typeof b.checkVisibility === "function" && !b.checkVisibility({ checkVisibilityCSS: true })) continue;
+      const area = b.closest("dialog, .k-cartao, .cartao, .k-cabeca-pagina, form, main") ?? raiz;
+      areas.set(area, [...(areas.get(area) ?? []), b]);
+    }
+    for (const [area, botoes] of areas) {
+      if (botoes.length > 1) achar("mais de uma ação principal", area, botoes.map(b => b.textContent.trim()).join(" | "), `${botoes.length} botões cheios`);
+    }
+    // Cantos concentricos (#1012): a caixa arredondada encostada no canto de outra arredondada tem o raio de fora menos
+    // a folga entre as duas (com 1 px de tolerancia); folga maior que o raio de fora deixa o de dentro livre.
+    if (ta) {
+      for (const el of raiz.querySelectorAll("*")) {
+        const rIn = parseFloat(estilo(el).borderTopLeftRadius), b = el.getBoundingClientRect();
+        if (!(rIn > 0) || rIn >= 999 || b.width < 2 || b.height < 2 || estilo(el).borderTopLeftRadius.includes("%")) continue;
+        let fora = null;
+        for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+          const r = parseFloat(estilo(a).borderTopLeftRadius);
+          // a caixa de fora so' conta se o canto dela aparece: borda ou fundo pintado
+          const sa = estilo(a), pintada = parseFloat(sa.borderTopWidth) > 0 || !/transparent|rgba\(.*, 0\)$/.test(sa.backgroundColor);
+          if (r > 0 && r < 999 && pintada) { fora = a; break; }
+        }
+        if (!fora) continue;
+        const f = fora.getBoundingClientRect(), rOut = parseFloat(estilo(fora).borderTopLeftRadius);
+        const folga = Math.max(b.left - f.left, b.top - f.top);
+        if (folga < 0 || folga >= rOut || Math.abs(b.left - f.left - (b.top - f.top)) > 2) continue;
+        const certo = rOut - folga;
+        if (Math.abs(rIn - certo) > 1) achar("canto não concêntrico", el, "", `${rIn}px dentro de ${rOut}px com ${Math.round(folga)}px de folga: pede ${Math.round(certo)}px`);
+      }
+    }
+    // Um sistema so' de botoes: na tela da TA, o botao da fundacao antiga (.btn) so' vale dentro da ilha .ta-legado
+    if (ta) {
+      for (const b of raiz.querySelectorAll(".btn")) {
+        if (b.closest(".ta-legado") || b.getBoundingClientRect().width < 2) continue;
+        achar("botão fora do kit", b, b.textContent);
+      }
+    }
     // Uma caixa com fundo proprio que cobre a outra (menu aberto, lista suspensa) nao e' texto sobreposto: o de
     // baixo esta' tampado de proposito. Sobe do texto ate' o ancestral comum procurando fundo pintado.
     const tampa = (deCima, deBaixo) => {
@@ -158,4 +223,5 @@ export async function auditar(pagina) {
 
 /** Os achados que reprovam com `--estrito`. As reticencias sao corte de proposito e so' entram no resumo. */
 export const REPROVA = ["texto cortado", "texto fora da vista", "texto fora do cartão", "texto sobreposto", "letra fora da família",
-  "tamanho de letra solto", "canto arredondado", "canto fora da escala"];
+  "tamanho de letra solto", "canto arredondado", "canto fora da escala", "contraste baixo", "mais de uma ação principal",
+  "itálico solto", "botão fora do kit"];
