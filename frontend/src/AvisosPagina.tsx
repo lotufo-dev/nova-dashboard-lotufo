@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { destinoDoAviso, semEmpresa, semObra, type Aviso } from "./Alertas";
 import { api } from "./api";
 import {
-  ASSUNTOS, assuntoDaBusca, assuntoDoAviso, daAgenda, diasAteOAviso, diasPorExtenso, ondeEstao, porSecao, rotuloDoAssunto,
+  acaoDoAviso, ASSUNTOS, assuntoDaBusca, assuntoDoAviso, daAgenda, diasAteOAviso, diasPorExtenso, ondeEstao, porSecao, rotuloDoAssunto,
   semRSOrfao, vencidosPorObra, type GrupoVencido, type Secao,
 } from "./avisos";
 import Contador from "./Contador";
@@ -39,7 +39,7 @@ const LEGENDA: ItemLegenda[] = [{ situacao: "critico", texto: "vencido" }, { sit
 const contar = (n: number) => (n === 1 ? "1 aviso" : `${n.toLocaleString("pt-BR")} avisos`);
 const chaveDe = (a: Aviso, i: number) => `${a.tipo}-${a.contrato_id}-${a.entidade_id ?? ""}-${a.medicao_id ?? ""}-${i}`;
 
-/** Uma linha por aviso: os dias, a obra (ou a empresa), o que e' e o assunto. A linha inteira e' o link para onde o
+/** Uma linha por aviso: os dias, a obra (ou a empresa), o que e' e a acao que ele pede. A linha inteira e' o link para onde o
  *  aviso se resolve. `semQuem`: dentro do grupo da obra, que ja' diz o nome. */
 function LinhaAviso({ a, secao, semQuem = false }: { a: Aviso; secao: Secao; semQuem?: boolean }) {
   const destino = destinoDoAviso(a), dias = diasAteOAviso(a);
@@ -55,7 +55,8 @@ function LinhaAviso({ a, secao, semQuem = false }: { a: Aviso; secao: Secao; sem
           {destino ? <Link para={destino.para} busca={destino.busca} secao={destino.secao} className="avs-linha__link">{quem && <span className="sr-only">{quem}: </span>}{texto}</Link> : texto}
         </span>
       </span>
-      <span className="avs-linha__assunto">{rotuloDoAssunto(assuntoDoAviso(a))}</span>
+      {/* #1013: a linha diz o que fazer; o assunto fica nas abas e no resumo dos vencidos */}
+      <span className="avs-linha__assunto" title={rotuloDoAssunto(assuntoDoAviso(a))}>{acaoDoAviso(a)}</span>
     </li>
   );
 }

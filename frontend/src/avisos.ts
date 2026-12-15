@@ -68,6 +68,35 @@ export const ASSUNTO_DO_TIPO: Readonly<Record<string, Exclude<Assunto, "outros">
   siga_parado: "siga", siga_sem_leitura: "siga", siga_protocolo_novo: "siga",
 };
 
+/** A acao que o aviso pede, escrita na linha no lugar do assunto (#1013: dizer o que fazer, nao so' o que esta' errado).
+ *  Um verbo por tipo; o tipo que espera o orgao diz "Cobrar". Tipo novo no servidor entra aqui tambem: `avisos.test.ts`
+ *  reprova o tipo do mapa de assuntos sem acao. */
+export const ACAO_DO_TIPO: Readonly<Record<string, string>> = {
+  execucao_vencendo: "Pedir prorrogação", vigencia_vencendo: "Pedir prorrogação", instrumento_pendente: "Pedir prorrogação",
+  execucao_sem_prazo: "Lançar o prazo de execução", folga_quebrada: "Pedir prorrogação da vigência",
+  obra_paralisada: "Acompanhar a retomada", conclusao_nao_comunicada: "Comunicar a conclusão",
+  reajuste_pleito: "Enviar o pleito", reajuste_sem_resposta: "Cobrar a resposta", reajuste_apostilamento: "Cobrar o apostilamento",
+  reajuste_sem_apostilamento: "Cobrar o apostilamento", reajuste_nota_antes_do_apostilamento: "Cobrar o apostilamento",
+  reajuste_reemitir: "Reemitir o cronograma",
+  garantia_vencendo: "Renovar a garantia", garantia_aquem_execucao: "Estender a garantia", endosso_garantia: "Entregar o endosso",
+  documentos_empresa: "Renovar certidão", regularidade_mes: "Anexar a regularidade",
+  planilha_nao_enviada: "Enviar a planilha", pedido_sem_boletim: "Cobrar o boletim", aprovado_abaixo_do_pedido: "Conferir o aprovado",
+  medicao_fora_de_ordem: "Conferir a ordem",
+  capa_prazo_divergente: "Conferir a capa", capa_instrumento_ausente: "Lançar o aditivo", capa_valor_contrato_divergente: "Conferir a capa",
+  capa_acumulado_divergente: "Conferir a capa",
+  espelho_desatualizado: "Gerar o espelho de novo", espelho_nao_conferido: "Conferir o espelho",
+  nota_divergente: "Conferir a nota", nota_acima_da_medicao: "Conferir a nota", notas_pagas_nao_cobrem: "Conferir as notas",
+  recebida_notas_nao_cobrem: "Conferir as notas", nota_ausente_rm: "Conferir no RM", nota_cancelada_rm: "Conferir no RM",
+  siga_parado: "Cobrar o andamento", siga_sem_leitura: "Ver o monitor do SIGA", siga_protocolo_novo: "Vincular o protocolo",
+};
+
+/** A acao do aviso. O instrumento de prazo pendente depende de quem age (docs/adr/0027): pedido sem resposta, cobrar o
+ *  orgao; deferido, lancar o aditivo; sem pedido, pedir a prorrogacao. Tipo sem acao conhecida: o assunto. */
+export function acaoDoAviso(a: Aviso): string {
+  if (a.tipo === "instrumento_pendente" && a.quem_age) return a.quem_age === "orgao" ? "Cobrar o aditivo" : "Lançar o aditivo";
+  return Object.prototype.hasOwnProperty.call(ACAO_DO_TIPO, a.tipo) ? ACAO_DO_TIPO[a.tipo] : rotuloDoAssunto(assuntoDoAviso(a));
+}
+
 /** O assunto do aviso, pelo `tipo`; o tipo que o mapa nao conhece fica em "Outros", para nada sumir. */
 export function assuntoDoAviso(a: Aviso): Assunto {
   return Object.prototype.hasOwnProperty.call(ASSUNTO_DO_TIPO, a.tipo) ? ASSUNTO_DO_TIPO[a.tipo] : "outros";
