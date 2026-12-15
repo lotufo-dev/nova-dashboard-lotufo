@@ -48,7 +48,9 @@
 .sg-tabela > tbody > .k-tabela__grupo > th { vertical-align: middle; }
 .sg-selos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--k-espaco-2); }
 .sg-selo-dica { gap: var(--k-espaco-1); cursor: help; }
-.sg-motivo { display: none; }
+/* o motivo do "Não lido" por extenso so' no celular; na tela larga ele fica na dica do selo. Com a tabela no seletor,
+   para valer sobre o `.k-tabela__sub` do kit qualquer que seja a ordem em que os CSS chegam (a tela vem sob demanda, #1008) */
+.sg-tabela .sg-motivo { display: none; }
 /* linha destacada: o processo recem-acompanhado (ate' a primeira leitura) e o que andou na ultima leitura (ate' a proxima) */
 .sg-tabela > tbody > .sg-linha--destaque { --k-tabela-fundo: var(--ta-marca-50); }
 .sg-tabela > tbody > .sg-linha--destaque > :first-child { box-shadow: inset 3px 0 0 var(--ta-marca); }
@@ -62,7 +64,7 @@
 @media (max-width: 767px) {
   .sg-tabela td.sg-detalhes { grid-column: 1 / -1; }
   .sg-tabela td.sg-c-espera, .sg-tabela td.sg-c-situacao { grid-column: 1 / -1; }
-  .sg-motivo { display: block; margin-top: var(--k-espaco-1); }
+  .sg-tabela .sg-motivo { display: block; margin-top: var(--k-espaco-1); }
 }
 
 /* ------------------------------------------------------------------ janela Acompanhar processo */

@@ -321,7 +321,7 @@ export const TELAS = [
     simular: comSiga(SIGA_COM_PROCESSOS) },
   { rota: "siga", id: "siga-categoria-vazia", caminho: "/siga?categoria=aditivos", perfis: OPERA, espera: ".sg-tabela .k-vazio--tabela",
     simular: comSiga(SIGA_SO_MEDICOES) },
-  { rota: "siga", id: "siga-nao-lidos", caminho: "/siga", perfis: OPERA, espera: ".sg-tabela .sg-motivo", simular: comSiga(SIGA_COM_NAO_LIDOS) },
+  { rota: "siga", id: "siga-nao-lidos", caminho: "/siga", perfis: OPERA, espera: ".sg-tabela .sg-selo-dica", simular: comSiga(SIGA_COM_NAO_LIDOS) },
   { rota: "siga", id: "siga-encerrados", caminho: "/siga", perfis: OPERA, antes: ".sg-tabela tr[data-id]", espera: "#sg-enc tr[data-id]",
     simular: comSiga(SIGA_COM_PROCESSOS), passos: [{ clicar: "button.k-tabela__grupo-botao" }] },
   { rota: "siga", id: "siga-filtrar", caminho: "/siga", perfis: OPERA, antes: ".sg-tabela tr[data-id]", espera: "#sg-painel:not([hidden])",
