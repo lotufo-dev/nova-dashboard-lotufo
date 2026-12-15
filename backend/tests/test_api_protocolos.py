@@ -964,3 +964,30 @@ def test_desfazer_remocao_com_o_envio_reservado_responde_409(api):
     c = db.get_conn()
     assert c.execute("SELECT removida_em FROM protocolo_pecas WHERE id=?", (peca_id,)).fetchone()[0] is not None
     c.close()
+
+
+def test_dois_desfazer_simultaneos_devolvem_a_peca_uma_vez(api):
+    """Issue #1046 (regra de envio: 1x200 e 1x409): dois cliques no Desfazer ao mesmo tempo (duas abas) devolvem a
+    peca uma vez; o segundo le a marca sob o lock e recebe "ja' desfeita". Um evento de restauracao so'."""
+    from app import desfazer
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    r = cl.post(f"/api/protocolos/{pid}/pecas", data={"tipo": "outro"}, files=_pdf_upload(_pdf("Outro"), "outro.pdf"))
+    peca_id = r.json()["pecas"][0]["id"]
+    cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/remover")
+    largada, respostas = threading.Barrier(2), []
+
+    def dispara():
+        largada.wait()
+        respostas.append(cl.post(f"/api/protocolos/{pid}/pecas/{peca_id}/desfazer-remocao"))
+    ts = [threading.Thread(target=dispara) for _ in range(2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(r.status_code for r in respostas) == [200, 409]
+    assert [r for r in respostas if r.status_code == 409][0].json()["detail"] == desfazer.JA_DESFEITA
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (protocolo.PECA_RESTAURADA,)).fetchone()[0] == 1
+    c.close()
