@@ -171,6 +171,9 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     d["anexos_fora"] = anexos_fora.da_medicao(conn, medicao_id)
     d["passos_nao_feitos"] = anexos_fora.passos_nao_feitos(conn, d)
     d["pode_anexar_fora"] = 1 in d["passos_nao_feitos"]
+    from app import espelho_fora    # import local: espelho_fora importa este modulo
+    # issue #1029: o espelho feito fora do sistema registrado no passo Espelhos, ou None
+    d["espelho_fora"] = espelho_fora.da_medicao(conn, medicao_id)
     # NFs do RM alocadas a esta medicao, com o recebido de cada uma (fase 5). Import local:
     # sincronizacao_rm importa este modulo.
     from app import sincronizacao_rm
@@ -878,6 +881,8 @@ def edicoes_valor(conn: sqlite3.Connection, medicao_ids: list[int]) -> dict[int,
     planilha_envio.eventos_complemento(conn, list(out), out)     # #954
     from app import espelhos              # issue #798: o envio do espelho registrado como feito por fora
     espelhos.eventos_envio_externo(conn, list(out), out)
+    from app import espelho_fora          # issue #1029: o espelho feito fora do sistema
+    espelho_fora.eventos(conn, list(out), out)
     for eventos in out.values():
         eventos.sort(key=lambda e: e["data"] or "")      # estavel: no mesmo segundo, o protocolado vem antes
     return out
@@ -1624,6 +1629,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
     externo_de = dict(conn.execute(
         "SELECT em.medicao_id, MAX(e.envio_externo_em) FROM espelho_medicoes em JOIN espelhos e ON e.id=em.espelho_id "
         "WHERE e.situacao='vigente' AND e.envio_externo_em IS NOT NULL GROUP BY em.medicao_id").fetchall())
+    # issue #1029: o espelho feito fora do sistema (o dia informado), sem espelho do sistema
+    fora_de = dict(conn.execute("SELECT medicao_id, feito_em FROM medicao_espelhos_fora").fetchall())
 
     planilha_de = dict(conn.execute("SELECT medicao_id, MIN(criado_em) FROM medicao_planilhas GROUP BY medicao_id").fetchall())
     revisoes = revisoes_do_protocolo(conn)
@@ -1644,7 +1651,8 @@ def linhas_em_andamento(conn, hoje: datetime.date | None = None, obras: dict[int
             return _dia(espelho_de.get(m["id"])) or _dia(m["espelho_em"])
         if m["estado"] == "espelho_enviado":
             # o mais recente entre o e-mail do sistema e o envio por fora registrado
-            dias = [d for d in (_dia(envio_de.get(m["id"])), _dia(externo_de.get(m["id"]))) if d]
+            dias = [d for d in (_dia(envio_de.get(m["id"])), _dia(externo_de.get(m["id"])), _dia(fora_de.get(m["id"])))
+                    if d]
             return max(dias) if dias else None
         if m["estado"] == "nota_emitida":
             return _dia(m["nota_emitida_em"])
@@ -1916,6 +1924,9 @@ def _datas_dos_passos(conn, m: dict) -> dict[int, datetime.date | None]:
         "SELECT COALESCE(v.enviado_em, e.envio_externo_em) FROM espelho_medicoes em JOIN espelhos e ON e.id=em.espelho_id "
         "LEFT JOIN envios v ON v.id=e.envio_id WHERE em.medicao_id=? AND e.situacao='vigente' "
         "ORDER BY e.versao DESC, e.id DESC LIMIT 1", (m["id"],)).fetchone()
+    if espelho is None or espelho[0] is None:
+        # issue #1029: sem espelho do sistema enviado, o dia do espelho feito fora do sistema registrado
+        espelho = conn.execute("SELECT feito_em FROM medicao_espelhos_fora WHERE medicao_id=?", (m["id"],)).fetchone()
     return {1: envio, 2: _dia(boletim[0] if boletim else m["atestado_em"]), 3: _dia(espelho[0]) if espelho else None,
             4: _dia(m["nota_emitida_em"]), 5: _dia(m["protocolado_em"]), 6: _dia(m["recebida_em"])}
 
