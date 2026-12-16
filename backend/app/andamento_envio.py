@@ -35,33 +35,47 @@ def chave(tabela: str, id_: int) -> str:
 
 @contextmanager
 def acompanhar(tabela: str, id_: int):
-    """Marca o envio de `tabela`/`id_` como em curso enquanto o bloco roda. Se outro pedido ja' acompanha o mesmo
-    envio (o segundo clique, que a reserva vai recusar), este nao toma o lugar nem apaga o andamento do primeiro."""
+    """Marca o envio de `tabela`/`id_` como em curso enquanto o bloco roda. Dois pedidos do mesmo envio (dois cliques)
+    dividem o andamento: o que perde a reserva nao chega ao Graph, entao so' o outro escreve nele, e o andamento so'
+    sai quando os dois acabam (segunda revisao: o que perdia apagava o andamento de quem enviava)."""
     k = chave(tabela, id_)
     with _TRAVA:
-        dono = k not in _ANDAMENTOS
-        if dono:
+        if k not in _ANDAMENTOS:
             _ANDAMENTOS[k] = {"fase": LENDO, "anexo": 0, "anexos": 0, "nome": None, "enviados": 0, "total": 0,
-                              "_inicio": time.monotonic(), "_medidas": {}}
-    token = _ATUAL.set(k if dono else None)
+                              "_inicio": time.monotonic(), "_medidas": {}, "_pedidos": 0}
+        _ANDAMENTOS[k]["_pedidos"] += 1
+    token = _ATUAL.set(k)
     try:
         yield
     finally:
         _ATUAL.reset(token)
-        if dono:
-            agora = time.monotonic()
-            with _TRAVA:
-                a = _ANDAMENTOS.pop(k, None)
-            if a and a["_medidas"]:
-                a["_medidas"][a["fase"]] = a["_medidas"].get(a["fase"], 0.0) + agora - a.get("_desde", a["_inicio"])
-                # a medida do envio (issue #1018): onde foi o tempo, para comparar antes e depois na producao
-                log.info("envio %s: %s; total %.1f s", k, ", ".join(f"{f} {s:.1f} s" for f, s in a["_medidas"].items()),
-                         agora - a["_inicio"])
+        agora = time.monotonic()
+        with _TRAVA:
+            a = _ANDAMENTOS.get(k)
+            if a is not None:
+                a["_pedidos"] -= 1
+                if a["_pedidos"] > 0:
+                    a = None
+                else:
+                    del _ANDAMENTOS[k]
+        if a and a["_medidas"]:
+            a["_medidas"][a["fase"]] = a["_medidas"].get(a["fase"], 0.0) + agora - a.get("_desde", a["_inicio"])
+            # a medida do envio (issue #1018): onde foi o tempo, para comparar antes e depois na producao
+            log.info("envio %s: %s; total %.1f s", k, ", ".join(f"{f} {s:.1f} s" for f, s in a["_medidas"].items()),
+                     agora - a["_inicio"])
 
 
 def passo(fase: str, anexo: int = 0, anexos: int = 0, nome: str | None = None, enviados: int = 0,
           total: int = 0) -> None:
-    """O envio corrente (o da ContextVar) chegou a `fase`. Sem envio acompanhado, nao faz nada."""
+    """O envio corrente (o da ContextVar) chegou a `fase`. Sem envio acompanhado, nao faz nada. Nunca levanta: e' chamado
+    no meio do envio, inclusive depois do /send, e o andamento nao pode derrubar o e-mail nem o registro dele."""
+    try:
+        _passo(fase, anexo, anexos, nome, enviados, total)
+    except Exception:
+        log.exception("andamento do envio nao atualizado")
+
+
+def _passo(fase: str, anexo: int, anexos: int, nome: str | None, enviados: int, total: int) -> None:
     k = _ATUAL.get()
     if k is None:
         return

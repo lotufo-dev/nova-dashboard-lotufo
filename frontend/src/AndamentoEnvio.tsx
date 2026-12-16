@@ -1,7 +1,7 @@
 // Issue #1018: o andamento do e-mail que esta' saindo (anexo N de M), lido do servidor a cada segundo. O pedido que
 // envia segue no servidor mesmo que a aba recarregue; a reserva do envio impede o segundo e-mail.
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { api } from "./api";
+import { api, ApiErro } from "./api";
 import { fmtTamanho } from "./formato";
 
 export type Andamento = {
@@ -38,8 +38,12 @@ export function useAndamento(pid: number | null, ativo: boolean, aoAcabar?: (l: 
           if (l.andamento === null) acabar.current?.(l);
           espera = setTimeout(ler, LER_ANDAMENTO_MS);
         })
-        // leitura que falha (rede, servidor ocupado) nao para o envio: tenta de novo
-        .catch(() => { if (vivo) espera = setTimeout(ler, LER_ANDAMENTO_MS); });
+        // leitura que falha (rede, servidor ocupado) nao para o envio: tenta de novo; recusa que nao passa (protocolo que
+        // sumiu, perfil sem acesso) para de ler
+        .catch(x => {
+          if (!vivo || (x instanceof ApiErro && x.status >= 400 && x.status < 500 && x.status !== 409 && x.status !== 429)) return;
+          espera = setTimeout(ler, LER_ANDAMENTO_MS);
+        });
     };
     espera = setTimeout(ler, LER_ANDAMENTO_MS);
     return () => { vivo = false; clearTimeout(espera); setAndamento(null); };

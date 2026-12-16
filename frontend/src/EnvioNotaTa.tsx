@@ -342,12 +342,13 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const esperando = envio.situacao === "esperando";
   // issue #1018: o envio que um pedido vivo esta' fazendo (outra aba, ou esta antes de recarregar) nao e' retido: mostra o
   // andamento ate' acabar e le os envios de novo
-  const [andandoAcabou, setAndandoAcabou] = useState(false);
-  const andando = !!envio.envio_reservado_em && !!envio.envio_andamento && !ocupado && !andandoAcabou;
+  // o fim vale para a reserva em que foi visto: outro envio (outra reserva) volta a mostrar o andamento
+  const [acabouNa, setAcabouNa] = useState<string | null>(null);
+  const andando = !!envio.envio_reservado_em && !!envio.envio_andamento && !ocupado && acabouNa !== envio.envio_reservado_em;
   const enviando = ocupado && !!confirmar;
   const andamento = useAndamento(pid, andando || enviando, () => {
     if (!andando) return;
-    setAndandoAcabou(true);
+    setAcabouNa(envio.envio_reservado_em ?? null);
     void recarregarEnvios().then(carregar);
   });
   const preso = !!envio.envio_reservado_em && !andando && !reserva;
