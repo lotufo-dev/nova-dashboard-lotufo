@@ -339,9 +339,10 @@ def test_nome_na_primeira_coluna_de_tabela_larga_nao_recebe_ancora():
 def test_diario_de_obra_no_meio_da_linha_do_sumario_nao_e_titulo():
     pdf = _pdf([[(72, 60, "Anexos:"), (140, 60, "Diário de Obra"), (300, 60, "Fotos")],
                 [(72, 60, "3."), (100, 60, "Diário de Obra"), (500, 60, "12")],
-                [(72, 60, "Diário de Obra"), (500, 60, "12")]])
+                [(72, 60, "Diário de Obra"), (500, 60, "12")],
+                [(72, 60, "DIÁRIO DE OBRA"), (480, 60, "01/06/2026")]])
     r = _processar(pdf, papeis={})
-    assert [p["motivo"] for p in r["paginas"]] == [None, None, None]
+    assert [p["motivo"] for p in r["paginas"]] == [None, None, None, "diario"]
 
 
 def test_prefixo_engo_e_traco_antes_do_nome():

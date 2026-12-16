@@ -16,6 +16,7 @@ sobreposicao rodam NO SUBPROCESSO com limite de `leitura_pdf` (os PDFs vem de fo
 `leitura_pdf._trabalho`.
 """
 import io
+import re
 import threading
 import unicodedata
 
@@ -195,8 +196,8 @@ def _titulo_diario(linha: list[dict]) -> bool:
         limite = max(3 * dentro, 6.0)
         antes = i == 0
         resto = "".join(p["texto"] for p in linha[i + len(alvo):])
-        if resto and not any(c.isalpha() for c in resto):
-            continue                                   # "Diario de Obra ........ 12": linha de sumario
+        if resto and re.fullmatch(r"[.…_]*\d{1,4}", resto):
+            continue                                   # "Diario de Obra ........ 12": linha de sumario (a data fica)
         depois = i + len(alvo) == len(linha) or linha[i + len(alvo)]["esq"] - titulo[-1]["dir"] > limite
         if antes and depois:
             return True
