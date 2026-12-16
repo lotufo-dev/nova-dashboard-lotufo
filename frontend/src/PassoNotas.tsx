@@ -14,8 +14,9 @@ import { CorpoResposta } from "./CorpoResposta";
 // O passo 4 da pagina da medicao (Notas), no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js pNotas e
 // pNotasConsorcio): o corpo que a pagina poe no painel do passo aberto, no lugar do bloco antigo (Notas + FRC por metade).
 // "Notas fiscais" com o selo "n de N" somado nas metades; uma tabela por metade (a execucao e o reajuste da mesma
-// competencia, issue #188), cada uma com a sua area de soltar, porque a nota anexada vai para a medicao do bloco; em
-// consorcio, a "Fatura do consórcio" da metade. A diretoria so' le: "Responsável: faturamento" e as tabelas.
+// competencia, issue #188) e, abaixo das duas, UMA area de envio (issue #1072, pedido do dono de 16/12/2026): o
+// servidor le cada PDF e o vincula a' metade a que pertence (`notas.destino_no_par`); em consorcio, a "Fatura do
+// consórcio" da metade. A diretoria so' le: "Responsável: faturamento" e as tabelas.
 
 /** Espelho sem nota ha' tantos dias uteis no passo: a area de soltar chama a atencao (pedidos comuns de 03/12/2026). */
 export const DIAS_PARA_CHAMAR_ATENCAO = 7;
@@ -129,6 +130,14 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
   const ids = metades.map(x => x.medicao.id);
   const feitas = ids.reduce((t, id) => t + (contagens[id]?.feitas ?? 0), 0);
   const total = ids.reduce((t, id) => t + (contagens[id]?.total ?? 0), 0);
+  // issue #1072: a area de envio do par mora no ultimo bloco que a pessoa edita (fica abaixo das duas tabelas); as
+  // outras metades releem quando ela anexa
+  const [recarga, setRecarga] = useState(0);
+  const dona = [...metades].reverse().find(x => x.podeEditar)?.medicao.id;
+  const par = metades.length > 1;
+  const comBalao = dona !== undefined && (!feito || feitas < total || ids.some(id => !!faltaNaFrc[id]));
+  const nomes = Object.fromEntries(metades.map(x => [x.medicao.id, x.rotulo ?? ""]));
+  const aoMudarMetade = () => { if (par) setRecarga(v => v + 1); aoMudarNotas(); };
   const leitura = metades.every(x => !x.podeEditar && !x.podeDesfazer && !x.podeEditarFrc);
   const consorcio = ids.some(id => !!consorcios[id]);
   const forte = !feito && (diasParado ?? 0) >= DIAS_PARA_CHAMAR_ATENCAO;
@@ -147,9 +156,12 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
         lado={total > 0 ? <Selo pequeno tom={feitas === total ? "bom" : "alerta"}>{`${feitas} de ${total}`}</Selo> : undefined} />
       {metades.map(x => (
         <Fragment key={`${x.medicao.id}-${versaoNotas}`}>
-          <Notas medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer} aoMudar={aoMudarNotas}
-            comFrc={!!consorcios[x.medicao.id]} forte={forte} feito={feito} faltaNaFrc={!!faltaNaFrc[x.medicao.id]}
-            aoContar={c => contar(x.medicao.id, c)} faltaValidar={faltaValidarAlem(x.medicao.id)} />
+          <Notas medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer}
+            aoMudar={aoMudarMetade} comFrc={par ? consorcio : !!consorcios[x.medicao.id]} forte={forte} feito={feito}
+            faltaNaFrc={!!faltaNaFrc[x.medicao.id]} aoContar={c => contar(x.medicao.id, c)}
+            faltaValidar={faltaValidarAlem(x.medicao.id)}
+            {...(par ? { soltar: comBalao && x.medicao.id === dona, comBalao, recarga, nomes,
+              textoSoltar: "Arraste os PDFs das notas da medição e do reajuste" } : {})} />
           <FrcConsorcio medicaoId={x.medicao.id} podeEditar={x.podeEditarFrc} versao={versaoFrc} aoMudar={aoMudarFrc}
             aoLer={s => lerFrc(x.medicao.id, s)} semSoltar />
         </Fragment>

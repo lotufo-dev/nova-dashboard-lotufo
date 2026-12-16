@@ -37,7 +37,7 @@ const ISS_DIVERGE = { conferencia: [{ campo: "iss", espelho: 1000000, nota: 1000
 describe("Notas: a tabela das notas esperadas", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
 
-  it("a nota que falta: natureza, empresa e município, valor, “aguardando” e o Anexar da linha", async () => {
+  it("a nota que falta: natureza, empresa e município, valor, “aguardando”; com a área de envio, sem o Anexar da linha", async () => {
     api.mockResolvedValueOnce(DADOS);
     const aoContar = vi.fn();
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} aoContar={aoContar} />);
@@ -47,7 +47,9 @@ describe("Notas: a tabela das notas esperadas", () => {
     expect(within(linha).getByRole("rowheader").textContent).toBe("MediçãoLotufo · Cuiabá");
     expect(texto(linha)).toContain("R$ 500.000,00");
     expect(within(linha).getByText("aguardando").className).toContain("k-selo--alerta");
-    expect(within(linha).getByRole("button", { name: "Anexar a nota de Lotufo · Cuiabá" })).toBeTruthy();
+    // pedido do dono (16/12/2026, #1072): a área de envio faz o que o Anexar fazia
+    expect(within(linha).queryByRole("button", { name: /Anexar/ })).toBeNull();
+    expect(document.querySelector(".k-soltar")).not.toBeNull();
     // a nota que falta tambem espera o RM, que a importa sozinho (protótipo)
     expect(within(linha).getByText("aguardando o RM").className).toContain("k-selo--neutro");
     // a contagem sobe para o selo "n de N" do passo
@@ -198,7 +200,8 @@ describe("Notas: a tabela das notas esperadas", () => {
 
   it("a nota só do RM, sem o PDF: “falta o PDF” e o Anexar ali mesmo", async () => {
     api.mockResolvedValueOnce(comNota({ documento_id: null, origem_nota: "rm", leitura: null, confirmacao: "confirmada" }));
-    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar aoMudar={() => {}} />);
+    // o passo feito, sem área de envio: o Anexar fica na linha
+    montar(<Notas medicao={{ ...medicao, estado: "nota_emitida" }} podeEditar feito aoMudar={() => {}} />);
     const linha = within(await screen.findByRole("table")).getAllByRole("row")[1];
     expect(within(linha).getByText("falta o PDF").className).toContain("k-selo--alerta");
     expect(within(linha).getByRole("button", { name: "Anexar o PDF da Nota 2288" })).toBeTruthy();
@@ -251,7 +254,9 @@ describe("Notas: soltar os PDFs", () => {
     apiForm.mockResolvedValue(LIDA);
     const aoMudar = vi.fn();
     montar(<Notas medicao={medicao} podeEditar aoMudar={aoMudar} />);
-    await screen.findByText("O RM importa a nota automaticamente. Em caso de demora, solte o PDF aqui.");
+    await screen.findByRole("table");
+    // pedido do dono (16/12/2026, #1072): a frase "O RM importa a nota automaticamente…" saiu
+    expect(screen.queryByText(/O RM importa a nota automaticamente/)).toBeNull();
     soltarEm(document, [pdf(), new File(["x"], "leia.txt", { type: "text/plain" })]);
     await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));   // o que nao e' PDF nao vai
     expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/1/notas");
@@ -262,7 +267,7 @@ describe("Notas: soltar os PDFs", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
-  it("enquanto lê, a área de soltar dá lugar ao “Lendo…” e o Anexar da linha fica preso", async () => {
+  it("enquanto lê, a área de soltar dá lugar ao “Lendo…”", async () => {
     api.mockResolvedValue(DADOS);
     apiForm.mockReturnValue(new Promise(() => {}));      // o primeiro anexo nunca termina
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
@@ -271,14 +276,13 @@ describe("Notas: soltar os PDFs", () => {
     expect(await screen.findByText("Lendo…")).toBeTruthy();
     expect(screen.getByText("Na fila")).toBeTruthy();
     expect(document.querySelector(".k-soltar")).toBeNull();
-    expect(screen.getByRole("button", { name: "Anexar a nota de Lotufo · Cuiabá" }).getAttribute("aria-disabled")).toBe("true");
     expect(apiForm).toHaveBeenCalledTimes(1);
   });
 
   it("o Anexar da linha manda nota fiscal mesmo com a marca da FRC; a área de soltar segue a marca", async () => {
     api.mockResolvedValue(DADOS);
     apiForm.mockResolvedValue(LIDA);
-    montar(<Notas medicao={medicao} rotulo="Execução · 27ª Medição" podeEditar comFrc aoMudar={() => {}} />);
+    montar(<Notas medicao={medicao} rotulo="Execução · 27ª Medição" podeEditar comFrc comBalao={false} aoMudar={() => {}} />);
     await screen.findByRole("table");
     fireEvent.click(screen.getByLabelText("É a fatura do consórcio (FRC)"));
     const campo = screen.getByLabelText("Anexar a nota: Execução · 27ª Medição") as HTMLInputElement;

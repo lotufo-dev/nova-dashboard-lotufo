@@ -68,12 +68,38 @@ describe("PassoNotas", () => {
     servidor();
     const { unmount } = passo({ diasParado: 7 });
     await screen.findByText("1 de 3");
-    await waitFor(() => expect(document.querySelectorAll('.k-soltar[data-estado="passar"]')).toHaveLength(2));
+    await waitFor(() => expect(document.querySelectorAll('.k-soltar[data-estado="passar"]')).toHaveLength(1));
     unmount();
     passo({ diasParado: 6 });
     await screen.findByText("1 de 3");
-    await waitFor(() => expect(document.querySelectorAll(".k-soltar")).toHaveLength(2));
+    await waitFor(() => expect(document.querySelectorAll(".k-soltar")).toHaveLength(1));
     expect(document.querySelector('.k-soltar[data-estado="passar"]')).toBeNull();
+  });
+
+  it("no par, uma área de envio só, abaixo das duas tabelas, sem o Anexar das linhas (#1072)", async () => {
+    servidor();
+    passo();
+    await screen.findByText("1 de 3");
+    await waitFor(() => expect(document.querySelectorAll(".k-soltar")).toHaveLength(1));
+    const reaj = screen.getByRole("region", { name: "Reajuste da 27ª Medição" });
+    expect(reaj.querySelector(".k-soltar")).not.toBeNull();
+    expect(within(reaj).getByText(/Arraste os PDFs das notas da medição e do reajuste/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Anexar/ })).toBeNull();
+  });
+
+  it("no par, a nota solta vai para a metade dela: o resultado diz qual, e a outra tabela relê (#1072)", async () => {
+    servidor();
+    apiForm.mockResolvedValue({ documento_id: 9, repetido: false, leitura: { ok: true, motivo: null, leiaute: "cuiaba", numero: 2299 },
+      nota_id: 7, conferencia: [], faltam: 0, estado: "espelho_enviado", medicao_id: 1 });
+    passo();
+    await screen.findByText("1 de 3");
+    const antes = api.mock.calls.filter(c => c[0] === "/api/medicoes/1/notas").length;
+    const area = await waitFor(() => { const a = document.querySelector(".k-soltar"); expect(a).not.toBeNull(); return a!; });
+    fireEvent.drop(area, { dataTransfer: { files: [new File(["%PDF"], "nota.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect(apiForm).toHaveBeenCalledTimes(1));
+    expect(apiForm.mock.lastCall![0]).toBe("/api/medicoes/2/notas");
+    expect(await screen.findByText(/Nota 2299 lida e vinculada \(Execução · 27ª Medição\)/)).toBeTruthy();
+    await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/medicoes/1/notas").length).toBeGreaterThan(antes));
   });
 
   it("no passo feito: o “Feito em” com o atalho para o passo atual", async () => {

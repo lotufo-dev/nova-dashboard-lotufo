@@ -393,9 +393,10 @@ NAO_SEGUE = ("a nota não segue para o envio. Reemita a nota com o valor, o toma
 # Na nota emitida o espelho nao se gera mais (espelhos.NOTA_EMITIDA, revisor da PR #474), e nenhum ato volta a medicao
 # ao espelho: o texto diz so' o que e' possivel ali (segunda revisao da #996)
 NAO_SEGUE_NOTA_EMITIDA = "a nota não segue para o envio. Reemita a nota com o valor, o tomador e o município do espelho"
-SEM_SAIDA = ("Para seguir, a nota substituída tem de ser cancelada no RM (a dashboard a retira na sincronização "
-             "seguinte) ou, se o RM não registrar o cancelamento, desligada e desconsiderada pela correção de cadastro "
-             "do dono")
+# issue #1072: a nota a mais pode ser a reemitida (troca de nota) ou uma nota valida que caiu na medicao errada
+SEM_SAIDA = ("Se ela substitui a nota esperada, a substituída tem de ser cancelada no RM (a dashboard a retira na "
+             "sincronização seguinte) ou, se o RM não registrar o cancelamento, desligada e desconsiderada pela correção "
+             "de cadastro do dono. Se ela é de outra medição, a correção de cadastro do dono a desliga desta")
 CONFIRMAR_DIFERENCAS = "A nota difere do espelho acima do arredondamento: confira as diferenças e confirme"
 NADA_A_VALIDAR = "Nenhuma nota esperando validação nesta medição"
 
@@ -514,6 +515,74 @@ class NaoSegue(ValueError):
 
 class ConfirmarDiferencas(ValueError):
     """Grupo 2 do "Validar" sem a confirmacao da janela."""
+
+
+# ------------------------------------------------------------------ o par execucao + reajuste (issue #1072)
+
+# a natureza que a leitura tira da descricao da nota (`leitura_nfse._descricao`) -> o tipo da medicao
+_TIPO_DA_NATUREZA_LIDA = {"medicao": "execucao", "reajuste": "reajuste", "projeto": "projeto"}
+
+
+def _livre_com_valor(conn, medicao_id: int, valor: int) -> bool:
+    return any(e["nota_id"] is None and e["valor"] == valor for e in esperadas(conn, medicao_id))
+
+
+def destino_no_par(conn, medicao_id: int, lida: dict) -> int:
+    """Issue #1072 (decisao do dono de 16/12/2026: uma area de envio so' para o par, a separacao e' por empresa): a
+    medicao do par execucao <-> reajuste (`medicoes.outra_metade`) a que a nota lida pertence, partindo da medicao em
+    que o PDF foi solto. A nota da Lotufo vai para a metade que tem uma saida esperada LIVRE de valor exato igual ao
+    da nota (as duas com valor igual: decide a natureza lida da descricao); sem saida de valor exato, e para a nota de
+    consorciada (que nao ocupa saida da Lotufo), decide a natureza lida ("REAJUSTE..." vai ao reajuste). A nota ja'
+    vinculada a uma das metades fica nela. Sem par, sem leitura ou sem indicio, fica onde foi solta."""
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    if m is None or not lida.get("ok"):
+        return medicao_id
+    par = medicoes.outra_metade(conn, m)
+    if par is None:
+        return medicao_id
+    metades = {m["id"]: m["tipo"], par["id"]: par["tipo"]}
+    ent = _entidade_por_cnpj(conn, lida.get("prestador_cnpj"))
+    lotufo = _coligada_lotufo(conn)
+    da_lotufo = bool(ent and lotufo is not None and ent["coligada_rm"] == lotufo)
+    if da_lotufo:
+        ja = conn.execute("""SELECT a.medicao_id FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id
+                             WHERE n.coligada=? AND n.numero_int=? AND a.desfeita_em IS NULL""",
+                          (lotufo, lida["numero"])).fetchone()
+        if ja is not None and ja["medicao_id"] in metades:
+            return ja["medicao_id"]
+    tipo_lido = _TIPO_DA_NATUREZA_LIDA.get(lida.get("natureza") or "")
+    pela_natureza = next((i for i, t in metades.items() if t == tipo_lido), None)
+    if da_lotufo:
+        com_valor = [i for i in metades if _livre_com_valor(conn, i, lida["valor_centavos"])]
+        if len(com_valor) == 1:
+            return com_valor[0]
+        if len(com_valor) == 2 and pela_natureza is not None:
+            return pela_natureza
+    return pela_natureza if pela_natureza is not None else medicao_id
+
+
+def anexar_no_par(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo_doc: str = "nfs") -> dict:
+    """O anexo da area de envio da pagina da medicao (issue #1072): a nota vai para a metade do par a que pertence
+    (`destino_no_par`); a FRC assinada que a medicao solta recusa e' tentada na outra metade (a recusa que sobe e' a
+    da medicao em que foi solta). A resposta traz `medicao_id`, a medicao que recebeu o PDF."""
+    if tipo_doc == "fatura":
+        try:
+            return {**anexar_pdf(conn, usuario, medicao_id, pdf, nome, tipo_doc), "medicao_id": medicao_id}
+        except leitura_pdf.TextoInadequado:
+            raise
+        except ValueError:
+            m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+            par = medicoes.outra_metade(conn, m) if m is not None else None
+            if par is None:
+                raise
+            try:
+                return {**anexar_pdf(conn, usuario, par["id"], pdf, nome, tipo_doc), "medicao_id": par["id"]}
+            except ValueError:
+                pass
+            raise
+    lida = leitura_nfse.ler(leitura_pdf.texto_de_pdf_com_limite(pdf)) if tipo_doc == "nfs" else None
+    destino = destino_no_par(conn, medicao_id, lida)
+    return {**anexar_pdf(conn, usuario, destino, pdf, nome, tipo_doc, lida=lida), "medicao_id": destino}
 
 
 # ------------------------------------------------------------------ atos da operacao
@@ -657,6 +726,16 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
         coligada = _coligada_lotufo(conn)
         if coligada is None:
             raise ValueError("Entidade Lotufo sem coligada do RM no cadastro")
+        # issue #1072: a nota digitada do PDF solto na area do par vai para a metade que tem a saida livre de valor
+        # exato igual, e o documento vai junto (fica na auditoria)
+        par = medicoes.outra_metade(conn, m)
+        if (par is not None and not _livre_com_valor(conn, medicao_id, valor_centavos)
+                and _livre_com_valor(conn, par["id"], valor_centavos)):
+            conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
+            auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],
+                                {"documento_id": documento_id, "medicao_id": medicao_id},
+                                {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
+            medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
         nota_id = _upsert_nota_pdf(conn, coligada, lida, documento_id, "manual")
         conn.execute("UPDATE medicao_documentos SET numero_nf=? WHERE id=?", (str(numero), documento_id))
         auditoria.registrar(conn, usuario["id"], "nota.manual", "medicao", medicao_id, None,
@@ -664,7 +743,7 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
                              "valor_centavos": valor_centavos})
         difs = _vincular(conn, usuario, m, nota_id, lida)
     return {"nota_id": nota_id, "conferencia": difs, "faltam": faltam(conn, medicao_id),
-            "estado": medicoes.detalhe(conn, medicao_id)["estado"]}
+            "estado": medicoes.detalhe(conn, medicao_id)["estado"], "medicao_id": medicao_id}
 
 
 def declarar_completa(conn, usuario: dict, medicao_id: int, justificativa: str) -> None:
