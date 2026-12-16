@@ -491,15 +491,18 @@ ESTADOS_ENCERRADOS = ("cancelada", "desistida")
 
 
 def _irma_valida(conn, medicao_id: int) -> int | None:
-    """A metade valida do par "Nª Medição + Reajuste" (mesmo contrato e numero, o outro tipo execucao x reajuste),
+    """A metade valida do par "Nª Medição + Reajuste" (mesmo contrato e numero, o outro tipo execucao x reajuste; com
+    dois reajustes do nº, #959, o da mesma competencia),
     como a pagina da medicao forma o grupo (#557): nenhuma quando esta medicao ou a irma esta' encerrada."""
-    m = conn.execute("SELECT contrato_id, numero, tipo, estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    m = conn.execute("SELECT contrato_id, numero, tipo, estado, competencia FROM medicoes WHERE id=?",
+                     (medicao_id,)).fetchone()
     outro = {"execucao": "reajuste", "reajuste": "execucao"}
     if m is None or m["tipo"] not in outro or m["estado"] in ESTADOS_ENCERRADOS:
         return None
     r = conn.execute(f"SELECT id FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? "
-                     f"AND estado NOT IN ({','.join('?' * len(ESTADOS_ENCERRADOS))}) ORDER BY id LIMIT 1",
-                     (m["contrato_id"], m["numero"], outro[m["tipo"]], *ESTADOS_ENCERRADOS)).fetchone()
+                     f"AND estado NOT IN ({','.join('?' * len(ESTADOS_ENCERRADOS))}) "
+                     "ORDER BY competencia<>?, id LIMIT 1",
+                     (m["contrato_id"], m["numero"], outro[m["tipo"]], *ESTADOS_ENCERRADOS, m["competencia"])).fetchone()
     return r["id"] if r else None
 
 

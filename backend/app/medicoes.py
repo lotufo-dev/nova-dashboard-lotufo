@@ -110,16 +110,39 @@ def conferir_sinal(tipo: str, centavos: int | None) -> None:
         raise ValueError(f"Medição de {ROTULO_TIPO.get(tipo, tipo)} não aceita valor negativo")
 
 
+def reajuste_da_chave(conn, contrato_id: int, numero: int, competencia: str):
+    """Issue #959 (migracao 123): a medicao de reajuste de nº `numero` que acompanha a principal de `competencia`. O
+    reajuste e' um por contrato, nº e competencia: com o Projeto e a Execucao em series de nº proprias, o reajuste nº 4
+    do Projeto de 03/2026 e o da Execucao de 11/2026 convivem. E' o da mesma competencia; sem ele, o reajuste desse nº
+    de outra competencia que nenhuma execucao ou projeto ativo de mesmo nº acompanha (o criado numa competencia e
+    corrigido depois, como a execucao: trocar a competencia e' correcao, nao medicao nova). Mais de um desses: nenhum."""
+    r = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo='reajuste' AND competencia=?",
+                     (contrato_id, numero, competencia)).fetchone()
+    if r is not None:
+        return r
+    soltos = conn.execute(
+        "SELECT * FROM medicoes r WHERE r.contrato_id=? AND r.numero=? AND r.tipo='reajuste' AND NOT EXISTS ("
+        "SELECT 1 FROM medicoes p WHERE p.contrato_id=r.contrato_id AND p.numero=r.numero AND p.tipo<>'reajuste' "
+        "AND p.competencia=r.competencia AND p.estado NOT IN ('cancelada', 'desistida'))",
+        (contrato_id, numero)).fetchall()
+    return soltos[0] if len(soltos) == 1 else None
+
+
 def criar(conn: sqlite3.Connection, usuario_id: int, dados: dict) -> int:
-    duplicada = f"{nome_medicao(dados['numero'], dados['tipo'])} já existe neste contrato"
+    reajuste = dados["tipo"] == "reajuste"
+    duplicada = f"{nome_medicao(dados['numero'], dados['tipo'])} já existe neste contrato" + (
+        f" na competência {dados['competencia'][5:7]}/{dados['competencia'][:4]}" if reajuste else "")
     with db.mutacao(conn):
+        # issue #959: o reajuste e' um por nº e competencia; execucao e projeto, um por nº
         ja = conn.execute(
-            "SELECT id FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?",
-            (dados["contrato_id"], dados["numero"], dados["tipo"])).fetchone()
+            "SELECT id FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?"
+            + (" AND competencia=?" if reajuste else ""),
+            (dados["contrato_id"], dados["numero"], dados["tipo"], *((dados["competencia"],) if reajuste else ())
+             )).fetchone()
         if ja:
             raise ValueError(duplicada)
         # O SELECT acima e' so cortesia (mensagem boa no caso comum). Quem de fato decide e'
-        # o UNIQUE (contrato_id, numero, tipo) do schema: entre a leitura e o INSERT outra
+        # o indice unico do schema (migracao 123): entre a leitura e o INSERT outra
         # requisicao pode inserir a mesma medicao. Sem este catch o perdedor da corrida
         # recebia sqlite3.IntegrityError crua dentro do handler -> 500 em vez de 422.
         # issue #276: a medicao de reajuste grava a data-base e o ciclo (e o pedido, quando veio); quem chama resolve
@@ -656,7 +679,7 @@ _PAR_DO_TIPO = {"execucao": "reajuste", "reajuste": "execucao"}     # no boletim
 
 def _par_do_boletim(conn, m):
     """Issue #625: a outra medicao do par execucao <-> reajuste (mesmo contrato, nº e competencia), fora as canceladas
-    e desistidas, ou None. UNIQUE (contrato_id, numero, tipo): no maximo uma."""
+    e desistidas, ou None. Um reajuste por nº e competencia, uma execucao por nº (migracao 123): no maximo uma."""
     outro = _PAR_DO_TIPO.get(m["tipo"])
     if outro is None:
         return None
@@ -1314,9 +1337,9 @@ def criar_para_espelho(conn, usuario_id: int, contrato_id: int, numero: int, tip
     Issue #284: a medicao que ja' existe antes do espelho (prevista, planilha/carta, boletim) vai a `espelho_gerado`
     sem trocar o pedido; com valor travado (aprovado ou pedido), o pedido nunca e' sobrescrito pelo espelho."""
     with db.mutacao(conn):
-        ja = conn.execute("SELECT id, estado, competencia, valor_protocolado_centavos, valor_protocolado_origem, "
-                          "valor_atestado_centavos, planilha_enviada_em FROM medicoes "
-                          "WHERE contrato_id=? AND numero=? AND tipo=?", (contrato_id, numero, tipo)).fetchone()
+        # issue #959: o reajuste deste espelho e' o da competencia dele (`reajuste_da_chave`)
+        ja = (reajuste_da_chave(conn, contrato_id, numero, competencia) if tipo == "reajuste" else conn.execute(
+            "SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?", (contrato_id, numero, tipo)).fetchone())
         if ja is None:
             cur = conn.execute(
                 "INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, "

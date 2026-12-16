@@ -479,7 +479,7 @@ def _conta_por(m: dict, ligadas: list[dict]) -> str | None:
 
 
 def _pares_mistos(linhas: list[dict]) -> list[dict]:
-    """A execucao e o reajuste de mesmo numero, na mesma obra de consorcio, contando por notas diferentes: uma pela
+    """A execucao e o reajuste de mesmo numero e competencia (#959), na mesma obra de consorcio, contando por notas diferentes: uma pela
     nota da empresa e a outra pela fatura do consorcio. A fatura unica do consorcio cobre as duas; ligada so' a uma
     delas, enquanto a outra ja' conta pela nota da empresa, a mesma cobranca entra duas vezes no mes (a escolha de
     `_notas_da_conta` e' por medicao). Sai a medicao que ainda conta pela fatura do consorcio, que e' onde falta ligar
@@ -487,7 +487,7 @@ def _pares_mistos(linhas: list[dict]) -> list[dict]:
     grupos: dict[tuple, list[dict]] = {}
     for x in linhas:
         if x["_conta_por"] and x["tipo"] in PAR:
-            grupos.setdefault((x["contrato_id"], x["numero"]), []).append(x)
+            grupos.setdefault((x["contrato_id"], x["numero"], x["competencia"]), []).append(x)
     out = []
     for xs in grupos.values():
         pela_empresa = [x for x in xs if x["_conta_por"] == "empresa"]
