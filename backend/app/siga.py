@@ -1812,3 +1812,53 @@ def avisos(conn, hoje: datetime.date, agora: datetime.datetime | None = None) ->
             "siga_sem_leitura", "acao", f"monitor do SIGA sem leitura desde {local:%d/%m %H:%M}",
             destino={"tela": "siga"}, data=local.date().isoformat(), sentido="desde"))
     return out
+
+
+# Issue #1082, item 2: a carta de prazo protocolada por fora aparece no SIGA (acompanhada pela tela ou trazida pelo
+# robo) mas nao em Prazos > Pedidos e cartas, onde so' o pleito aparece. Os processos de aditivo da obra que nenhuma
+# carta registrada cita (o nº do protocolo do envio externo, `pleitos.envio_externo_protocolo`, ou o da outra carta
+# registrada por fora, `cartas_externas.protocolo`) vao a' aba como
+# "no SIGA, sem a carta registrada aqui", com o link, e o aviso de execucao vencida sem pedido diz que eles existem.
+_PRAZO_NO_NOME = re.compile(r"prazo|prorroga", re.I)
+
+
+def _chaves_do_protocolo(texto_protocolo: str | None) -> set[str]:
+    """O que o nº do protocolo do envio externo pode ser: o codigo do link (ou o link inteiro) ou o numero do
+    processo. Comparado sem espacos e em maiusculas, como o numero."""
+    t = (texto_protocolo or "").strip()
+    if not t:
+        return set()
+    chaves = {normalizar_numero(t)}
+    try:
+        if (codigo := extrair_codigo(t)):
+            chaves.add(normalizar_numero(codigo))
+    except ValueError:
+        pass
+    return chaves
+
+
+def aditivos_sem_carta(conn, contrato_id: int) -> list[dict]:
+    """Os processos do SIGA da obra que sao pedido de aditivo (a categoria Aditivos, ou o nome/complemento falando em
+    prazo ou prorrogacao) e que nenhuma carta da obra cita no nº do protocolo. Sem medicao nem protocolo ligados."""
+    citados: set[str] = set()
+    for r in conn.execute("SELECT envio_externo_protocolo FROM pleitos WHERE contrato_id=? "
+                          "AND envio_externo_protocolo IS NOT NULL UNION ALL "
+                          "SELECT protocolo FROM cartas_externas WHERE contrato_id=? AND protocolo IS NOT NULL "
+                          "AND removida_em IS NULL", (contrato_id, contrato_id)):
+        citados |= _chaves_do_protocolo(r[0])
+    out = []
+    for p in conn.execute("SELECT id, codigo, numero, nome, categoria, complemento, medicao_id, protocolo_id "
+                          "FROM siga_processos WHERE contrato_id=? ORDER BY id", (contrato_id,)).fetchall():
+        if _categoria(p) == "medicoes":
+            continue
+        texto_nome = " ".join(x for x in (p["nome"], p["complemento"]) if x)
+        # Aditivos; em Outros, so' o que o nome diz ser prazo. Indenizatorio nao e' carta de aditivo.
+        if not (p["categoria"] == "aditivos" or (p["categoria"] == "outros" and _PRAZO_NO_NOME.search(texto_nome))):
+            continue
+        chaves = {normalizar_numero(x) for x in (p["codigo"], p["numero"]) if x}
+        if chaves & citados:
+            continue
+        out.append({"id": p["id"], "codigo": p["codigo"], "numero": p["numero"],
+                    "nome": p["nome"] or o_que_e(p["categoria"], p["complemento"], None),
+                    "link": link_do_processo(p["codigo"])})
+    return out
