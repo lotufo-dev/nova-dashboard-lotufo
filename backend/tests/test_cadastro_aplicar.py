@@ -861,7 +861,11 @@ def test_frc_sem_qr_no_cadastro_nao_muda_a_linha_ja_aplicada(conn):
     cad = _cadastro_exemplo()
     cad["frc"][0]["qr_caminho"] = None
     cadastro_aplicar.aplicar(conn, 1, cad)
-    assert "qr" not in json.loads(conn.execute("SELECT dados FROM frc_consorcios").fetchone()[0])
+    gravado = conn.execute("SELECT dados FROM frc_consorcios").fetchone()[0]
+    # o mesmo JSON que o codigo de antes da #1098 gravava ({**dados, "logo": ...}), na mesma ordem: a linha ja' aplicada
+    # em producao continua "igual"
+    logo = json.loads(gravado)["logo"]
+    assert gravado == cadastro_aplicar._json({**cad["frc"][0]["dados"], "logo": logo})
     assert cadastro_aplicar.aplicar(conn, 1, cad)["frc"]["iguais"] == 1
 
 
