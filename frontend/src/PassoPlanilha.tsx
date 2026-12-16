@@ -713,6 +713,10 @@ function ConteudoDoEnvio({ d, vigente, oficio }: { d: DetalhePlanilha; vigente: 
         )}
         <Arquivo tipo="xls" nome={planilha} detalhe={pacote?.planilha != null ? fmtTamanho(pacote.planilha) : undefined}
           acoes={baixar(`/api/medicoes/${d.id}/planilhas/${vigente.id}/planilha`, `Baixar ${planilha}`)} />
+        {d.carta_reajuste && (
+          <Arquivo tipo="pdf" nome={`Carta do reajuste · ${d.carta_reajuste.nome}`} detalhe={`PDF · ${fmtTamanho(d.carta_reajuste.tamanho)}`}
+            acoes={baixar(`/api/medicoes/${d.id}/planilha-arquivos/${d.carta_reajuste.id}`, "Baixar a carta do reajuste")} />
+        )}
       </div>
     </Bloco>
   );

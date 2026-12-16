@@ -217,12 +217,44 @@ export function enviarMedida(caminho: string, corpo: unknown): void {
  * pt-BR — a tela de certidoes exibe essa mensagem tal como o servidor a mandou
  * (arquivo recusado: 415/413/422).
  */
-export async function apiForm<T = unknown>(caminho: string, dados: FormData): Promise<T> {
+/** O envio dos arquivos (#1078): `enviados` e `total` em bytes, do corpo inteiro do pedido. */
+export type ProgressoDoEnvio = { enviados: number; total: number };
+
+export async function apiForm<T = unknown>(caminho: string, dados: FormData, aoProgresso?: (p: ProgressoDoEnvio) => void): Promise<T> {
   const headers: Record<string, string> = {};
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  const resposta = await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers });
+  const resposta = aoProgresso && typeof XMLHttpRequest !== "undefined"
+    ? await pedirComProgresso(caminho, dados, headers, aoProgresso)
+    : await pedir(caminho, { method: "POST", credentials: "include", body: dados, headers });
   if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, "POST");
   return resposta.r.json();
+}
+
+/** #1078: o POST de multipart que diz quanto ja' subiu (o `fetch` nao conta o envio). A resposta vira um `Response`,
+ *  para a recusa passar pelo mesmo `erroDaResposta` do `pedir`. */
+function pedirComProgresso(caminho: string, dados: FormData, headers: Record<string, string>,
+  aoProgresso: (p: ProgressoDoEnvio) => void): Promise<Resposta> {
+  const minha = geracao;
+  return contarPedido(new Promise<Resposta>((resolver, rejeitar) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", caminho);
+    x.withCredentials = true;
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+    x.upload.onprogress = ev => { if (ev.lengthComputable) aoProgresso({ enviados: ev.loaded, total: ev.total }); };
+    x.onload = () => {
+      const h = new Headers();
+      for (const linha of x.getAllResponseHeaders().trim().split(/[\r\n]+/)) {
+        const i = linha.indexOf(":");
+        if (i > 0) h.append(linha.slice(0, i).trim(), linha.slice(i + 1).trim());
+      }
+      // 204/304 nao levam corpo no Response
+      const corpo = x.status === 204 || x.status === 304 ? null : x.responseText;
+      resolver({ r: new Response(corpo, { status: x.status, headers: h }), geracao: minha });
+    };
+    x.onerror = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
+    x.onabort = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
+    x.send(dados);
+  }));
 }
 
 /** Download que pode ser recusado (issue #169: FRC desatualizada). Um `<a href>` abriria o JSON do erro no lugar da

@@ -74,6 +74,7 @@
 /* A janela de confirmação: o que vai e o que falta. */
 /* #994: o valor da .k-total--lista é uma coluna flex alinhada pelo fim, e nela o nome que não cabe sobrava pela esquerda e
    perdia o começo; em bloco ele corta no fim, com reticências. A .ta zera o max-width do dd com o mesmo peso de uma classe. */
-.k-total--lista .k-total__valor.nm-confirma__nome { display: block; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ta-cinza-500); }
+/* #1078: o nome inteiro, quebrando a linha (o "..." escondia qual arquivo ia) */
+.k-total--lista .k-total__valor.nm-confirma__nome { display: block; min-width: 0; max-width: 320px; overflow-wrap: anywhere; white-space: normal; text-align: right; color: var(--ta-cinza-500); }
 .nm-confirma__falta { display: grid; gap: var(--k-espaco-2); margin: 0; padding: 0; list-style: none; }
 .nm-confirma__falta .k-selo { margin-left: var(--k-espaco-2); }

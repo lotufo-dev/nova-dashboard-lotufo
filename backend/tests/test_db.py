@@ -308,6 +308,12 @@ def _contrato_fiscais(conn) -> None:
                      (contrato, f"Fiscal {n}", f"fiscal{n}@exemplo.gov.br"))
 
 
+def _medicao_planilha_arquivos(conn) -> None:
+    for medicao in _medicoes(conn):
+        conn.execute("INSERT INTO medicao_planilha_arquivos (medicao_id, tipo, nome, arquivo, sha256, tamanho) "
+                     "VALUES (?,'planilha_pdf','planilha.pdf','planilhas/x.pdf','x',1)", (medicao,))
+
+
 # Como por linhas em cada tabela que alguma migracao reconstroi, so' com as colunas obrigatorias: a mesma receita serve
 # em qualquer ponto da historia do esquema. Cada caso semeia TODAS as daqui que ja' existem no banco, nao so' a que a
 # migracao mexe: a tabela reconstruida fica com linhas filhas apontando para ela (medicao_documentos -> medicoes,
@@ -322,6 +328,7 @@ _SEMEAR = {
     "pleito_anexos": _pleito_anexos,
     "envios": _envios,
     "espelhos": _espelhos,
+    "medicao_planilha_arquivos": _medicao_planilha_arquivos,
 }
 
 

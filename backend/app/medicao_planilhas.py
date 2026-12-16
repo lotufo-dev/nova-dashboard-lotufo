@@ -12,7 +12,7 @@ import logging
 import re
 from urllib.parse import urlsplit
 
-from app import arquivos, auditoria, contratos, db, espelho, medicoes, reajuste, tempo
+from app import arquivos, auditoria, contratos, db, dinheiro, espelho, medicoes, reajuste, tempo
 from app.medicoes import ESTADOS_NO_MEDIDO, LOTE_AUDITORIA, _data_br, _json_dict, nome_medicao, rotulo_estado
 
 log = logging.getLogger("app.medicao_planilhas")
@@ -323,9 +323,22 @@ def _conferir_reajuste(conn, contrato_id: int, dados: dict):
     r = reajuste_do_numero(conn, contrato_id, numero, competencia, dados["tipo"])
     escolhida = dados.get("reajuste_data_base") or (r["data_base_mes"] if r is not None else None)
     base, ciclo = reajuste.base_e_ciclo_da_medicao(conn, contrato_id, competencia, escolhida, numero)
-    return base, ciclo, r
+    calculado = calculado_do_reajuste(conn, contrato_id, competencia, numero, base)
+    # #1078: o calculado nao entra sozinho no campo; o valor diferente dele pede a justificativa, que a auditoria grava
+    if calculado is not None and calculado != dados["reajuste_centavos"] and \
+            len((dados.get("reajuste_justificativa") or "").strip()) < reajuste.MIN_JUSTIFICATIVA:
+        raise ValueError(f"O reajuste difere do calculado ({dinheiro.format_brl(calculado)}): escreva a justificativa, "
+                         f"com {reajuste.MIN_JUSTIFICATIVA} caracteres ou mais")
+    return base, ciclo, r, calculado
 
 
+def calculado_do_reajuste(conn, contrato_id: int, competencia: str, numero: int, base: str | None) -> int | None:
+    """#1078: o reajuste calculado para a data-base (a sugestao da tela, `reajuste.sugestao_da_medicao`), ou None."""
+    s = reajuste.sugestao_da_medicao(conn, contrato_id, competencia, numero)
+    return next((b["valor_centavos"] for b in s["bases"] if b["data_base_mes"] == base), None)
+
+
+REAJUSTE_JUSTIFICADO = "medicao.reajuste_justificado"
 CAMPOS_REAJUSTE = ("valor_protocolado_centavos", "valor_protocolado_origem", "data_base_mes", "ciclo")
 
 
@@ -334,12 +347,14 @@ def _gravar_reajuste(conn, usuario_id: int, contrato_id: int, dados: dict, confe
     auditoria. Devolve o id dela, ou None sem o campo."""
     if conferido is None:
         return None
-    base, ciclo, ja = conferido
+    base, ciclo, ja, calculado = conferido
     numero, competencia, valor = dados["numero"], dados["competencia"], dados["reajuste_centavos"]
     if ja is None:
-        return medicoes.criar(conn, usuario_id, {"contrato_id": contrato_id, "numero": numero, "tipo": "reajuste",
-                                                 "competencia": competencia, "valor_centavos": valor,
-                                                 "data_base_mes": base, "ciclo": ciclo})
+        rid = medicoes.criar(conn, usuario_id, {"contrato_id": contrato_id, "numero": numero, "tipo": "reajuste",
+                                                "competencia": competencia, "valor_centavos": valor,
+                                                "data_base_mes": base, "ciclo": ciclo})
+        _justificativa_do_reajuste(conn, usuario_id, rid, dados, calculado)
+        return rid
     rid, antes = ja["id"], {k: ja[k] for k in CAMPOS_REAJUSTE}
     cur = conn.execute(
         "UPDATE medicoes SET valor_protocolado_centavos=?, valor_protocolado_origem='manual', data_base_mes=?, "
@@ -349,7 +364,17 @@ def _gravar_reajuste(conn, usuario_id: int, contrato_id: int, dados: dict, confe
     auditoria.registrar(conn, usuario_id, "medicao.reajuste_da_planilha", "medicao", rid, antes, {
         "valor_protocolado_centavos": valor, "valor_protocolado_origem": "manual", "data_base_mes": base,
         "ciclo": ciclo})
+    _justificativa_do_reajuste(conn, usuario_id, rid, dados, calculado)
     return rid
+
+
+def _justificativa_do_reajuste(conn, usuario_id: int, rid: int, dados: dict, calculado: int | None) -> None:
+    """#1078: o reajuste registrado diferente do calculado grava o calculado e a justificativa de quem digitou."""
+    if calculado is None or calculado == dados["reajuste_centavos"]:
+        return
+    auditoria.registrar(conn, usuario_id, REAJUSTE_JUSTIFICADO, "medicao", rid, None, {
+        "valor_protocolado_centavos": dados["reajuste_centavos"], "calculado_centavos": calculado,
+        "justificativa": (dados.get("reajuste_justificativa") or "").strip()})
 
 
 def conferir_revisao(conn, medicao_id: int, dados: dict):
@@ -472,7 +497,7 @@ def _reajuste_foi_na_carta(conn, p: dict) -> bool:
         "SELECT 1 FROM medicao_cartas mc JOIN medicao_planilhas v ON v.id=mc.planilha_id WHERE mc.medicao_id=? "
         "AND mc.papel IN ('reajuste','medicao_reajuste') AND v.versao<=? "
         "UNION ALL SELECT 1 FROM medicao_planilha_arquivos a JOIN medicao_planilhas v ON v.id=a.planilha_id "
-        "WHERE a.medicao_id=? AND a.tipo IN ('reajuste_xlsx','reajuste_pdf') AND v.versao<=? LIMIT 1",
+        "WHERE a.medicao_id=? AND a.tipo IN ('reajuste_xlsx','reajuste_pdf','reajuste_carta') AND v.versao<=? LIMIT 1",
         (p["id"], ultima, p["id"], ultima)).fetchone() is not None
 
 
@@ -1155,7 +1180,8 @@ def conferir_envio_da_nova(dados: dict) -> None:
 
 def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, anexos: dict,
                         envio: dict | None = None, eml: tuple[str, bytes] | None = None,
-                        documentos: list[dict] | None = None, arquivos_planilha: list[dict] | None = None) -> dict:
+                        documentos: list[dict] | None = None, arquivos_planilha: list[dict] | None = None,
+                        carta_reajuste: dict | None = None) -> dict:
     """A Nova medicao numa transacao so' (#925): a 1a versao da planilha/carta (`registrar`) e, com `envio` ("Sim,
     enviada fora do sistema"), o envio por fora (`registrar_envio_externo`: o pedido congela, e o do reajuste que nasce
     junto tambem) e o link do SIGA, se colado (`siga.acompanhar_link_da_medicao`). TUDO OU NADA: a recusa de qualquer
@@ -1165,7 +1191,10 @@ def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, an
     #952: os documentos complementares anexados na abertura (`documentos`, ja' gravados no disco) entram na mesma
     transacao, e o historico grava o que faltou.
     #953 (Q5, Q9): `arquivos_planilha` (tipo, nome, arquivo, sha256, tamanho; ja' gravados no disco), o PDF da planilha
-    e a planilha de reajuste e o PDF dela, que entram nas cartas montadas pelo sistema."""
+    e a planilha de reajuste e o PDF dela, que entram nas cartas montadas pelo sistema.
+    #1078: `carta_reajuste` (nome, arquivo, sha256, tamanho; ja' gravada no disco), a carta do reajuste que foi ao orgao
+    por fora junto com a planilha/carta: so' com o envio e com o reajuste registrado junto. Entra na principal, na
+    versao 1 (`medicao_planilha_arquivos`, tipo `reajuste_carta`)."""
     from app import cartas_medicao, notas_envio, planilha_envio, siga  # import local: importam medicoes
     gravado: dict = {}
     try:
@@ -1187,6 +1216,14 @@ def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, an
             feito = registrar_envio_externo(conn, usuario_id, r["medicao_id"],
                                             {**envio, "numero_protocolo": None if link else texto}, eml)
             gravado.update(feito.get("eml") or {})
+            if carta_reajuste is not None:
+                if not r.get("reajuste_medicao_id"):
+                    raise ValueError("A carta do reajuste vai com o reajuste: informe o valor do reajuste")
+                v = conn.execute("SELECT id FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
+                                 (r["medicao_id"],)).fetchone()
+                cartas_medicao.inserir_arquivo(conn, usuario_id, r["medicao_id"], v["id"], "reajuste_carta",
+                                               carta_reajuste["nome"], carta_reajuste["arquivo"],
+                                               carta_reajuste["sha256"], carta_reajuste["tamanho"])
     except BaseException:
         # a transacao voltou atras (o COMMIT de fora falhou, ou algo depois do envio): o .eml que este registro criou
         # sai, se nenhuma linha o cita (`_remover_eml_sem_registro`, sob o lock de escrita)

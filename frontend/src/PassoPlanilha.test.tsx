@@ -479,6 +479,14 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(antes).queryByRole("button", { name: "Anexar Croqui de localização" })).toBeNull();
   });
 
+  it("a carta do reajuste que foi por fora aparece no conteúdo do envio, com Baixar (#1078)", async () => {
+    servidor(() => detalhe({ carta_reajuste: { id: 31, nome: "carta reajuste.pdf", tamanho: 2048 } }));
+    passo({ podeEditar: false });
+    expect(await screen.findByText("Conteúdo do envio ao órgão")).toBeTruthy();
+    expect(screen.getByText("Carta do reajuste · carta reajuste.pdf")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Baixar a carta do reajuste" }).getAttribute("href")).toBe("/api/medicoes/5/planilha-arquivos/31");
+  });
+
   it("diretoria: aguardando a engenharia, os pares e o conteúdo, sem formulário nem botão", async () => {
     servidor(() => detalhe());
     passo({ podeEditar: false });
