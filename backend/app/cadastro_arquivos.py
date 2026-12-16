@@ -1411,8 +1411,8 @@ _CAMPOS_PARTE_FRC = ("razao_social", "endereco", "municipio", "cep", "cnpj", "in
 
 
 def _frcs(raiz: Path, ents: list[dict], erros: list[str]) -> list[dict]:
-    """frc.yaml: por consorcio, o formulario, a ultima FRC emitida antes do sistema, o logo (arquivo da pasta do
-    cadastro), prestador e tomador (impressos na FRC, com os e-mails), a descricao por natureza e as consorciadas.
+    """frc.yaml: por consorcio, o formulario, a ultima FRC emitida antes do sistema, o logo e o QR (arquivos da pasta do
+    cadastro, opcionais), prestador e tomador (impressos na FRC, com os e-mails), a descricao por natureza e as consorciadas.
     Opcional na raiz. Os CNPJs ficam como escritos (a FRC os imprime assim), com o digito conferido."""
     arq = raiz / "frc.yaml"
     if not arq.is_file():
@@ -1436,11 +1436,14 @@ def _frcs(raiz: Path, ents: list[dict], erros: list[str]) -> list[dict]:
         ultimo = _inteiro(f.get("ultimo_anterior"), 0)
         if ultimo is None:
             erros.append(f"{onde}.ultimo_anterior: número inteiro, zero ou mais")
-        logo = None
-        if f.get("logo"):
-            logo = _dentro(raiz, f["logo"])
-            if logo is None or logo.suffix.lower() not in (".jpg", ".jpeg", ".png"):
-                erros.append(f"{onde}.logo: imagem .jpg ou .png na pasta do cadastro")
+        imagens = {}
+        for campo in ("logo", "qr"):           # issue #1098: o QR do canto de cima, a' direita, como o logo
+            imagens[campo] = None
+            if f.get(campo):
+                imagens[campo] = _dentro(raiz, f[campo])
+                if imagens[campo] is None or imagens[campo].suffix.lower() not in (".jpg", ".jpeg", ".png"):
+                    erros.append(f"{onde}.{campo}: imagem .jpg ou .png na pasta do cadastro")
+        logo, qr = imagens["logo"], imagens["qr"]
         dados = {}
         for parte in ("prestador", "tomador"):
             p = f.get(parte) if isinstance(f.get(parte), dict) else {}
@@ -1474,7 +1477,8 @@ def _frcs(raiz: Path, ents: list[dict], erros: list[str]) -> list[dict]:
             cons = []
         dados["consorciadas"] = [{k: str(c[k]).strip() for k in ("chave", "cnpj", "razao_social")} for c in cons]
         out.append({"consorcio": chave, "formulario": f.get("formulario"), "ultimo_anterior": ultimo,
-                    "dados": dados, "logo_caminho": str(logo) if logo else None})
+                    "dados": dados, "logo_caminho": str(logo) if logo else None,
+                    "qr_caminho": str(qr) if qr else None})
     return out
 
 

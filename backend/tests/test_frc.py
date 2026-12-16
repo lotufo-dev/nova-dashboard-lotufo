@@ -157,8 +157,49 @@ def test_frc_do_cadastro_sai_com_o_logo_e_o_tomador_do_cadastro(conn, usuario, _
     _, mid = _medicao14(conn, usuario)
     assert _anexar(conn, usuario, mid, _texto, NOTAS_FRC)[-1]["frc_gerada"] == ULTIMA + 1
     pagina = pypdf.PdfReader(io.BytesIO(frc.arquivo(conn, mid, "pdf").read_bytes())).pages[0]
-    assert len(pagina.images) == 1 and "fiscal@exemplo.gov.br" in pagina.extract_text()
-    assert len(openpyxl.load_workbook(frc.arquivo(conn, mid, "xlsx")).active._images) == 1
+    assert len(pagina.images) == 2 and "fiscal@exemplo.gov.br" in pagina.extract_text()      # logo e QR (#1098)
+    assert len(openpyxl.load_workbook(frc.arquivo(conn, mid, "xlsx")).active._images) == 2
+
+
+def test_frc_tem_a_cara_da_do_consorcio(conn, usuario, _texto, monkeypatch):  # noqa: F811
+    """Issue #1098: a FRC gerada comparada com a que o consorcio faz na planilha. A grade ocupa a largura toda da pagina,
+    a tabela do servico nao tem a coluna vazia entre SEQ. e a descricao, o logo vai no canto de cima a' esquerda e o QR
+    a' direita (os dois do cadastro), e o nome do consorcio vai sob a linha de assinatura do meio."""
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(CADASTRO_EXEMPLO), ensaio=False)
+    _, mid = _medicao14(conn, usuario)
+    imagens, linhas, caixas = [], [], []
+    image, line, rect = frc._Pdf.image, frc._Pdf.line, frc._Pdf.rect
+
+    def espia_imagem(self, nome, x=None, y=None, w=0, h=0, **k):
+        imagens.append((x, y, w, h))
+        return image(self, nome, x=x, y=y, w=w, h=h, **k)
+
+    def espia_linha(self, x1, y1, x2, y2):
+        linhas.append((x1, y1, x2, y2))
+        return line(self, x1, y1, x2, y2)
+
+    def espia_caixa(self, x, y, w, h, *a, **k):
+        caixas.append((x, y, w, h))
+        return rect(self, x, y, w, h, *a, **k)
+    monkeypatch.setattr(frc._Pdf, "image", espia_imagem)
+    monkeypatch.setattr(frc._Pdf, "line", espia_linha)
+    monkeypatch.setattr(frc._Pdf, "rect", espia_caixa)
+    assert _anexar(conn, usuario, mid, _texto, NOTAS_FRC)[-1]["frc_gerada"] == ULTIMA + 1
+
+    assert min(c[0] for c in caixas) <= 6.5 and max(c[0] + c[2] for c in caixas) >= 202       # A4 de 210 mm
+    (lx, ly, lw, lh), (qx, qy, qw, qh) = imagens
+    assert lx + lw <= frc.CAB_X[0] and qx >= frc.CAB_X[1] and abs(qw - qh) < 0.01       # logo a' esquerda, QR a' direita
+    assert frc.CAB[0] <= min(ly, qy) and max(ly + lh, qy + qh) <= frc.CAB[1]
+    no_servico = sorted(x1 for x1, y1, x2, y2 in linhas if x1 == x2 and y1 <= 100 <= y2 and x1 > frc.X0)
+    assert no_servico == list(frc.COL_SERV[1:-1]) and no_servico[0] < 20 and no_servico[1] > 130  # SEQ. | descricao
+
+    t = pypdf.PdfReader(io.BytesIO(frc.arquivo(conn, mid, "pdf").read_bytes())).pages[0].extract_text()
+    assert t.rstrip().endswith("CONSÓRCIO EXEMPLO")          # o nome sob a linha do meio, por ultimo na pagina
+    ws = openpyxl.load_workbook(frc.arquivo(conn, mid, "xlsx")).active
+    cab = next(linha for linha in ws.iter_rows() if linha[0].value == "SEQ.")
+    assert cab[1].value == "DESCRIÇÃO DOS SERVIÇOS" and [c.value for c in cab if c.value is not None] == [
+        "SEQ.", "DESCRIÇÃO DOS SERVIÇOS", "U.M.", "QTDE.", "V. UNITÁRIO", "VALOR TOTAL"]
+    assert sum(1 for linha in ws.iter_rows() for c in linha if c.value == "CONSÓRCIO EXEMPLO") == 1
 
 
 def test_frc_com_logo_que_nao_esta_na_pasta_de_dados_e_recusada(conn, usuario, _texto):  # noqa: F811
@@ -173,6 +214,10 @@ def test_frc_com_logo_que_nao_esta_na_pasta_de_dados_e_recusada(conn, usuario, _
     with pytest.raises(ValueError, match="Logo da FRC não encontrado na pasta de dados: aplique o cadastro"):
         frc.gerar(conn, usuario, mid, ULTIMA + 1)
     assert conn.execute("SELECT COUNT(*) FROM frcs").fetchone()[0] == 0
+    conn.execute("UPDATE frc_consorcios SET dados=?", (json.dumps({**dados, "qr": "frc-qr-que-saiu.png"}),))
+    conn.commit()
+    with pytest.raises(ValueError, match="QR da FRC não encontrado na pasta de dados: aplique o cadastro"):
+        frc.gerar(conn, usuario, mid, ULTIMA + 1)
 
 
 def test_natureza_sem_descricao_no_cadastro_recusa_com_mensagem(conn, usuario, _texto):  # noqa: F811
