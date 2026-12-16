@@ -564,6 +564,8 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
                  "cartas": [{"numero_oficio": x["numero_oficio"], "na_carta": oficios.na_carta(x["numero_oficio"]),
                              "nf": x["nf"]} for x in cartas],
                  "conferencia": conferencia_cartas.ler(p["conferencia"]) if p["assinado_arquivo"] else None,
+                 # #1090: a data impressa na ultima montagem; a tela comeca o campo nela (montar de novo nao a perde)
+                 "data": protocolo.data_da_carta(conn, p),
                  "corpo": protocolo.para_tela(corpo),                                           # issue #448
                  "paginas": _paginas(conn, p, familia, regras, hoje), "montado": bool(p["montado_arquivo"]),
                  "assinado": bool(p["assinado_arquivo"]),

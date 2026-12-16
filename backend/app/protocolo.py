@@ -629,14 +629,15 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", ofic
     c = _contrato(conn, p["contrato_id"])
     familia, regras, o = _orgao(conn, c)
     cfg = carta.config(conn)
-    campos = _campos(conn, p, c, familia, regras, _medicoes(conn, p["id"]), frase, oficio, docs)
+    ms = _medicoes(conn, p["id"])
+    campos = _campos(conn, p, c, familia, regras, ms, frase, oficio, docs)
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
     ac = []
     if f:
         ac.append(f"A/C: {f['nome']}")
         cargo = f.get("cargo")
-        if familia == "mtpar":            # D3 (09/10/2026): como no CT-304, a linha do fiscal abaixo do A/C
-            ac.append(f"Engenheiro(a) Fiscal: {f['nome']}")
+        if familia == "mtpar":            # #1090 (decisao do dono, 16/12/2026): como no CT-472 do Word, "Fiscal de Obra"
+            ac.append(FISCAL_MTPAR)
             cargo = None if cargo and "fiscal" in cargo.lower() else cargo
         ac += [x for x in (cargo, f.get("portaria")) if x]
     vocativo = {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get((f or {}).get("tratamento"),
@@ -647,13 +648,26 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", ofic
         ref += f" – {objeto}"
     textos = cfg["familias"][familia]
     local = carta.preencher(textos.get("local") or "Cuiabá/MT", campos)
+    # #1090: no assunto da carta da MT-PAR, "26ª medição" e "Reajuste 26ª medição", como no Word (o e-mail nao muda)
+    campos_assunto = {**campos, "medicao": " e ".join(_medicao_no_assunto(m) for m in ms)} \
+        if familia == "mtpar" else campos
     return carta.Carta(numero=oficios.na_carta(oficio or p["numero_oficio"]),
                        local_data=f"{local}, {carta.data_extenso(hoje)}.",
                        destinatario=regras.get("carta_destinatario") or [o["nome"]], ac=ac, referencia=ref,
-                       assunto=carta.preencher(_texto(textos, "carta_assunto", p), campos),
+                       assunto=carta.preencher(_texto(textos, "carta_assunto", p), campos_assunto),
                        vocativo=vocativo, corpo=corpo, assinatura=textos.get("assinatura") or cfg.get("signatario") or [],
                        emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {},
-                       ancora=ancora)
+                       ancora=ancora, entrelinha=carta.ENTRELINHA_MTPAR if familia == "mtpar" else 1.0)
+
+
+FISCAL_MTPAR = "Fiscal de Obra"
+DATA_DA_CARTA_FUTURA = "A data da carta não pode ser depois de hoje."
+DATA_DA_CARTA_ANTIGA = "A data da carta não pode ser antes de {inicio}, o início do período da medição."
+
+
+def _medicao_no_assunto(m: dict) -> str:
+    base = f"{m['numero']}ª medição" + (" de projeto" if m["tipo"] == "projeto" else "")
+    return f"Reajuste {base}" if m["tipo"] == "reajuste" else base
 
 
 # --- cartas do pacote (issue #956, P20 e P39) -------------------------------------------------------
@@ -1060,12 +1074,22 @@ def _certidoes_pdf(conn, p: dict, hoje: datetime.date) -> tuple[list[bytes], lis
 
 
 def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
-           hoje: datetime.date | None = None, refazer_texto: bool = False) -> dict:
-    """`refazer_texto` (issue #278): quem monta sem mostrar o texto (a tela de envio da nota) aceita que o texto
+           hoje: datetime.date | None = None, refazer_texto: bool = False,
+           data_carta: datetime.date | None = None) -> dict:
+    """`data_carta` (issue #1090): a data impressa na carta, para quem monta a carta de um envio que ja' aconteceu;
+    sem ela, hoje. Nao pode ser depois de hoje. As certidoes do pacote seguem as de hoje.
+    `refazer_texto` (issue #278): quem monta sem mostrar o texto (a tela de envio da nota) aceita que o texto
     gravado sem o campo {apostilamento}, quando o da familia o tem, de' lugar ao padrao; sem isso, a montagem recusa.
     Issue #448: so' troca o gravado que e' o padrao sem o campo; o editado a' mao nunca e' trocado sem aviso."""
     hoje = hoje or tempo.hoje_local()
+    if data_carta and data_carta > hoje:
+        raise ValueError(DATA_DA_CARTA_FUTURA)
+    dia = data_carta or hoje
     p = _linha(conn, protocolo_id)
+    if data_carta:      # a carta nao sai antes do periodo que ela encaminha (o fiscal da data e' o daquele tempo)
+        inicio = min(datetime.date.fromisoformat(m["competencia"] + "-01") for m in _medicoes(conn, protocolo_id))
+        if data_carta < inicio:
+            raise ValueError(DATA_DA_CARTA_ANTIGA.format(inicio=inicio.strftime("%d/%m/%Y")))
     _editavel(p, conn)
     c = _contrato(conn, p["contrato_id"])
     familia, regras, _ = _orgao(conn, c)
@@ -1110,11 +1134,11 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         for numero, (chave, ds) in zip(oficios.em_sequencia(primeiro, len(grupos)), grupos):
             corpo_nf = (base.replace(toda, _lista(conn, p, familia, regras, ms, ds))
                         .replace(oficios.na_carta(primeiro), oficios.na_carta(numero)).replace(primeiro, numero))
-            cartas_nf.append((numero, chave, ds, _carta(conn, p, _renderizar(corpo_nf, frase), hoje, frase, numero, ds,
+            cartas_nf.append((numero, chave, ds, _carta(conn, p, _renderizar(corpo_nf, frase), dia, frase, numero, ds,
                                                         ancora=ANCORA_DA_CARTA)))
         a_assinar = cartas_nf[0][3]
     else:
-        a_assinar = _carta(conn, p, _renderizar(base, frase), hoje, frase, ancora=ANCORA_DA_CARTA)
+        a_assinar = _carta(conn, p, _renderizar(base, frase), dia, frase, ancora=ANCORA_DA_CARTA)
     for ct in [x[3] for x in cartas_nf] or [a_assinar]:
         if sem_dado := campos_sem_dado(ct.corpo, ct.assunto):
             raise ValueError(f"A carta tem campo sem dado: {', '.join(sem_dado)}. Corrija o texto da carta (ou o do "
@@ -1186,6 +1210,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         auditoria.registrar(conn, usuario_id, "protocolo.montar", "protocolo", protocolo_id, None,
                             {"sha256": sha, "paginas": n, "tamanho": len(pdf), "corpo": base,       # issue #448
                              "oficios": [x["numero_oficio"] for x in montado_oficios],               # issue #956
+                             "data_carta": dia.isoformat(),                                          # issue #1090
                              **({"certidoes": [x["chave"] for x in certidoes_no_pacote]}
                                 if certidoes_no_pacote is not None else {})})
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_arquivo(conn, p)}
@@ -1442,6 +1467,14 @@ def _texto_montado(conn, p: dict) -> str | None:
                      "AND entidade_id=? AND json_extract(depois, '$.sha256')=? ORDER BY id DESC LIMIT 1",
                      (str(p["id"]), p["montado_sha256"])).fetchone()
     return json.loads(r["depois"]).get("corpo") if r and r["depois"] else None
+
+
+def data_da_carta(conn, p: dict) -> str | None:
+    """Issue #1090: a data (ISO) que a ultima montagem imprimiu na carta, da auditoria; None se nunca montou ou se a
+    montagem e' de antes do campo."""
+    r = conn.execute("SELECT depois FROM audit_log WHERE acao='protocolo.montar' AND entidade='protocolo' "
+                     "AND entidade_id=? ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
+    return json.loads(r["depois"]).get("data_carta") if r and r["depois"] else None
 
 
 # Issue #448 (revisor e gate Sol, rodada 1): o pacote montado antes desta versao nao guardou o texto da carta; enviado

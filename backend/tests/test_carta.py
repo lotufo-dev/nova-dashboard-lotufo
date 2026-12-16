@@ -478,3 +478,51 @@ def test_texto_depois_da_ancora_continua_visivel(tmp_path, monkeypatch):
     for parte in ("____", "Fernando Exemplo Neto", "Diretor", "Rua do Consorcio, 10", "Tel.: (00) 1111-1111"):
         assert parte in visiveis, parte
     assert all(m == 0 for t, m in modos if "#ass-" not in t)
+
+
+def _onde(pdf: bytes, trecho: str, pagina: int = 0) -> tuple[float, float]:
+    """(x, y a partir do topo) em mm do 1o caractere de `trecho`, pelo pdfium (vale para qualquer jeito de escrever)."""
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(pdf)
+    try:
+        tp = doc[pagina].get_textpage()
+        achado = tp.search(trecho).get_next()
+        assert achado, trecho
+        esq, _, _, topo = tp.get_charbox(achado[0])
+        return esq * 25.4 / 72, (doc[pagina].get_height() - topo) * 25.4 / 72
+    finally:
+        doc.close()
+
+
+_CORPO_WORD = ("A LOTUFO, empresa responsável pela execução da obra de exemplo, utiliza-se da presente para encaminhar os "
+               "arquivos relativos à 23ª Medição contratual, período 01/08/2026 a 31/08/2026, conforme abaixo elencado:"
+               "\n\ni. Nota fiscal – NF nº 2311;\nii. Certidões de regularidade fiscal.\n\nCertos de contar com a usual "
+               "brevidade na análise, despedimo-nos colocando-nos à disposição para quaisquer esclarecimentos."
+               "\n\nAtenciosamente,")
+
+
+def test_carta_segue_o_modelo_do_word(tmp_path, monkeypatch):
+    """Issue #1090 (decisao do dono): o numero e a data na mesma linha; o vocativo e a 1a linha do 1o paragrafo com
+    recuo; os itens um pouco antes; o paragrafo seguinte e o fecho rente a' margem; corpo em 1,5 linha na MT-PAR."""
+    monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
+    simples = carta.gerar(_carta(corpo=_CORPO_WORD))
+    margem = _onde(simples, "CT/301")[0]
+    assert _onde(simples, "CT/301")[1] == pytest.approx(_onde(simples, "Cuiabá/MT, 16")[1], abs=0.5)
+    assert _onde(simples, "Cuiabá/MT, 16")[0] > 100
+    assert _onde(simples, "Prezada")[0] == pytest.approx(margem + carta.RECUO, abs=0.5)
+    assert _onde(simples, "A LOTUFO")[0] == pytest.approx(margem + carta.RECUO, abs=0.5)
+    assert _onde(simples, "i. Nota")[0] == pytest.approx(margem + carta.RECUO_ITEM, abs=0.5)
+    assert _onde(simples, "Certos de")[0] == pytest.approx(margem, abs=0.5)
+    assert _onde(simples, "Atenciosamente")[0] == pytest.approx(margem, abs=0.5)
+    um_e_meio = carta.gerar(_carta(corpo=_CORPO_WORD, entrelinha=carta.ENTRELINHA_MTPAR))
+    passo = lambda pdf: _onde(pdf, "ii. Cert")[1] - _onde(pdf, "i. Nota")[1]
+    assert passo(simples) == pytest.approx(carta.ALTURA, abs=0.3)
+    assert passo(um_e_meio) == pytest.approx(carta.ALTURA * 1.5, abs=0.3)
+    assert "Fernando Exemplo Neto" in _texto(um_e_meio)
+
+
+def test_numero_e_data_que_nao_cabem_juntos_saem_um_embaixo_do_outro(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
+    longa = "Município de Nome Muito Comprido de Exemplo do Estado/MT, 16 de setembro de 2026."
+    pdf = carta.gerar(_carta(local_data=longa))
+    assert _onde(pdf, "Município")[1] > _onde(pdf, "CT/301")[1] + 3

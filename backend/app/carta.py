@@ -113,6 +113,7 @@ class Carta:
     emitente: dict = field(default_factory=dict)   # razao_social, cnpj, endereco, ie, contato, logo, fundo, rodape,
                                                    # logo_largura_mm
     ancora: str | None = None      # issue #953: texto invisivel do DocuSign sobre a linha da assinatura ("#ass-diretoria#")
+    entrelinha: float = 1.0        # issue #1090: o corpo da carta da MT-PAR sai em 1,5 linha, como a do Word da equipe
 
 
 CINZA = (204, 204, 204)
@@ -263,7 +264,27 @@ class _Doc(FPDF):
         self.multi_cell(0, ALTURA, self.t(texto), align=align, new_x="LMARGIN", new_y="NEXT")
 
 
-def _corpo(pdf: _Doc, corpo: str) -> None:
+# Issue #1090 (decisao do dono, 16/12/2026): a carta montada segue a do Word da equipe (CT-472/LT/2026): o vocativo e a
+# 1a linha de cada paragrafo com recuo, os itens da lista um pouco antes dele, e o corpo em `entrelinha`.
+RECUO = 34
+ENTRELINHA_MTPAR = 1.5     # a carta da MT-PAR no Word: corpo em 1,5 linha (a da SINFRA, simples)
+RECUO_ITEM = 30
+
+
+def _paragrafo(pdf: _Doc, texto: str, altura: float) -> None:
+    """Paragrafo justificado com a 1a linha recuada (`text_columns` do fpdf2, que quebra pagina como o multi_cell).
+    O `line_height` dele e' em vezes o tamanho da fonte: a altura em mm dividida pelos 11 pt em mm."""
+    pdf.set_font(pdf.fonte, "", 11)
+    with pdf.text_columns(text_align="J", line_height=altura / (11 * _PT)) as colunas:
+        with colunas.paragraph(first_line_indent=RECUO) as p:
+            p.write(pdf.t(texto))
+    pdf.set_x(pdf.l_margin)
+
+
+def _corpo(pdf: _Doc, corpo: str, entrelinha: float = 1.0, recuo: bool = True) -> None:
+    """`recuo`: so' o 1o paragrafo do texto corrido tem a 1a linha recuada (no Word, o "Certos de contar..." sai
+    rente a' margem)."""
+    altura = ALTURA * entrelinha
     for bloco in re.split(r"\n\s*\n", (corpo or "").strip()):
         for bruta in bloco.splitlines():
             linha = bruta.strip()
@@ -273,15 +294,20 @@ def _corpo(pdf: _Doc, corpo: str) -> None:
                 pdf.ln(2)
                 pdf.linha(linha[2:].strip(), "B")
             elif (m := _ITEM.match(linha)):
-                pdf.set_x(pdf.l_margin + 8)
+                # a lista em romanos ("i. Nota fiscal") como no Word; a numerada (justificativa digitada) como antes
+                pdf.set_x(pdf.l_margin + (8 if m.group(1).isdigit() else RECUO_ITEM))
                 pdf.set_font(pdf.fonte, "", 11)
-                pdf.multi_cell(0, ALTURA, pdf.t(f"{m.group(1)}. {m.group(2)}"), new_x="LMARGIN", new_y="NEXT")
+                pdf.multi_cell(0, altura, pdf.t(f"{m.group(1)}. {m.group(2)}"), new_x="LMARGIN", new_y="NEXT")
             elif bruta.startswith("   "):       # sub-item (SES: "Sendo: 41ª Medição – R$ ...")
                 pdf.set_x(pdf.l_margin + 14)
                 pdf.set_font(pdf.fonte, "", 11)
-                pdf.multi_cell(0, ALTURA, pdf.t(linha), new_x="LMARGIN", new_y="NEXT")
+                pdf.multi_cell(0, altura, pdf.t(linha), new_x="LMARGIN", new_y="NEXT")
+            elif recuo:
+                _paragrafo(pdf, linha, altura)
+                recuo = False
             else:
-                pdf.linha(linha, align="J")
+                pdf.set_font(pdf.fonte, "", 11)
+                pdf.multi_cell(0, altura, pdf.t(linha), align="J", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(3)
 
 
@@ -304,8 +330,17 @@ def _ancora(pdf: "_Doc", texto: str) -> None:
 def gerar(c: Carta) -> bytes:
     pdf = _Doc(c.emitente)
     pdf.add_page()
-    pdf.linha(c.numero)
-    pdf.linha(c.local_data, align="R")
+    # issue #1090: o numero e a data na mesma linha, como no Word; se nao couberem juntos, um embaixo do outro
+    pdf.set_font(pdf.fonte, "", 11)
+    largura = pdf.w - pdf.l_margin - pdf.r_margin
+    if pdf.get_string_width(pdf.t(c.numero)) + pdf.get_string_width(pdf.t(c.local_data)) + 10 <= largura:
+        y = pdf.get_y()
+        pdf.cell(0, ALTURA, pdf.t(c.numero))
+        pdf.set_xy(pdf.l_margin, y)
+        pdf.cell(0, ALTURA, pdf.t(c.local_data), align="R", new_x="LMARGIN", new_y="NEXT")
+    else:
+        pdf.linha(c.numero)
+        pdf.linha(c.local_data, align="R")
     pdf.ln(5)
     for l in c.destinatario:
         pdf.linha(l)
@@ -315,17 +350,17 @@ def gerar(c: Carta) -> bytes:
     pdf.linha(c.referencia, "U")
     pdf.linha(c.assunto, "U")
     pdf.ln(6)
-    pdf.set_x(pdf.l_margin + 25)
+    pdf.set_x(pdf.l_margin + RECUO)
     pdf.linha(c.vocativo)
     pdf.ln(2)
     blocos = re.split(r"\n\s*\n", (c.corpo or "").strip())
     # o fecho ("Atenciosamente,"): o ultimo paragrafo de uma linha curta, que acompanha a assinatura
     fecho = blocos.pop() if len(blocos) > 1 and "\n" not in blocos[-1] and len(blocos[-1]) <= 80 else None
-    _corpo(pdf, "\n\n".join(blocos))
+    _corpo(pdf, "\n\n".join(blocos), c.entrelinha)
     if pdf.get_y() + (ALTURA + 3 if fecho else 0) + 12 + ALTURA * (1 + len(c.assinatura)) > pdf.page_break_trigger:
         pdf.add_page()                   # o fecho, a linha da assinatura e os nomes nao se separam entre paginas
     if fecho:
-        _corpo(pdf, fecho)
+        _corpo(pdf, fecho, recuo=False)
     pdf.ln(12)
     if c.ancora:
         _ancora(pdf, c.ancora)

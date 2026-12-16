@@ -21,7 +21,7 @@ import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLi
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
 import RegistrarFora from "./RegistrarFora";
-import { fmtDataPura, fmtHora } from "./tempo";
+import { fmtDataPura, fmtHora, hojeLocal } from "./tempo";
 
 // Envio da nota, o passo 5 da pagina da medicao no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js: pEnvio,
 // emailMontado e anexosEmail; janelas.js: confirmar-envio). O passo abre o e-mail ao orgao ja' montado: o envio comeca
@@ -45,7 +45,7 @@ type Det = {
   /** o envio com carta (MTPAR, SES, prefeituras): o oficio e as paginas montadas. Issue #956 (parte B): `cartas`, uma
    *  por NF na MTPAR com mais de uma nota (numeros em sequencia, `oficio` os junta); `conferencia`, a do assinado, que
    *  o servidor roda em segundo plano (null antes de anexar) */
-  carta?: { oficio: string | null; paginas: string[]; cartas?: { numero_oficio: string; na_carta: string; nf: string | null }[];
+  carta?: { oficio: string | null; paginas: string[]; data?: string | null; cartas?: { numero_oficio: string; na_carta: string; nf: string | null }[];
     conferencia?: Conferencia | null } | null;
   /** issue #278: o termo de apostilamento mudou depois da montagem; `remontar_liberado` = e' o unico motivo do bloqueio */
   remontar?: boolean; remontar_liberado?: boolean;
@@ -264,6 +264,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [erroAcao, setErroAcao] = useState("");
   const [aviso, setAviso] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a da ultima montagem: montar de novo
+  // (certidao renovada) nao a perde; sem montagem, hoje
+  const [dataEscolhida, setDataCarta] = useState<string | null>(null);
+  const dataCarta = dataEscolhida ?? det?.carta?.data ?? hojeLocal();
   const [enviandoAssinado, setEnviandoAssinado] = useState<string | null>(null);
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [justificativa, setJustificativa] = useState("");
@@ -498,7 +502,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const montar = () => agir(async () => {
     if (pid === null) return;
     // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
-    await api(`/api/protocolos/${pid}/montar`, { method: "POST", body: JSON.stringify({ refazer_texto: true }) });
+    await api(`/api/protocolos/${pid}/montar`, { method: "POST",
+      body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
     await carregar();
   });
 
@@ -801,6 +806,12 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         ...(assinado ? [["Assinada", <span key="conf" className="k-botao-lista">{seloDaConferencia(conf, true)}
           {podeEditar && naoConferida && <Botao pequeno disabled={ocupado} aria-label="Tentar novamente a conferência da carta assinada"
             onClick={() => void conferirDeNovo()}>Tentar novamente</Botao>}</span>] as Par] : [])]} />
+      {podeEditar && (det.situacao_protocolo === "rascunho" || det.remontar) && (
+        <Campo rotulo="Data da carta" id={`${base}-data-carta`}>
+          <input id={`${base}-data-carta`} type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
+            value={dataCarta} disabled={ocupado} onChange={ev => setDataCarta(ev.target.value)} />
+        </Campo>
+      )}
       {podeEditar && (
         <div className="k-botao-lista">
           {(det.situacao_protocolo === "rascunho" || det.remontar) && (
