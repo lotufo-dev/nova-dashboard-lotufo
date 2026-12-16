@@ -1306,9 +1306,10 @@ def test_skill_deploy_confere_o_arquivo_da_instalacao_antes_de_qualquer_git_e_a_
 
 def test_deploy_espera_o_primeiro_200_antes_de_julgar_a_saude():
     # Deploy de 04/12/2026: o servidor novo respondeu uns 5 s depois da unica leitura (15 s apos o /Run) e o rollback
-    # derrubou uma versao boa. A conferencia agora espera o primeiro 200 por ate' 60 s do inicio da tarefa.
+    # derrubou uma versao boa. A conferencia agora espera o primeiro 200 por ate' 180 s do inicio da tarefa (60 s nao
+    # bastaram no deploy de 16/12/2026, com a VM lenta logo depois do build).
     codigo = _codigo(_ler("deploy.ps1"))
-    assert "$PrazoSaude = 60" in codigo
+    assert "$PrazoSaude = 180" in codigo
     espera = codigo[codigo.index("function EsperarPrimeiraResposta"):codigo.index("function SaudavelENovo")]
     assert "$script:reinicioEm.AddSeconds($PrazoSaude)" in espera
     assert "while ($true)" in espera and "Start-Sleep -Seconds 3" in espera
