@@ -965,7 +965,6 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
 
   it.each([
     ["/avisos", ["Avisos"], []],
-    ["/ancoras-docusign", ["Sistema", "Âncoras DocuSign"], []],
   ])("toda página antiga tem o caminho no alto: %s", async (url, esperado, itemAceso) => {
     entrar("admin");
     window.history.replaceState(null, "", url);
@@ -994,6 +993,17 @@ describe("App: o caminho no alto e as páginas da moldura (#814)", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Administração");
     expect(screen.queryByRole("navigation", { name: "Você está em" })).toBeNull();
     expect(aceso()).toEqual(["Administração"]);
+  });
+
+  it("as Âncoras DocuSign têm o caminho do kit, sem o caminho antigo no alto", async () => {
+    entrar("admin");
+    window.history.replaceState(null, "", "/ancoras-docusign");
+    render(<App />);
+    const nav = await screen.findByRole("navigation", { name: "Caminho" });
+    expect([...nav.querySelectorAll("li")].map(li => li.textContent)).toEqual(["Sistema", "Âncoras DocuSign"]);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Âncoras DocuSign");
+    expect(screen.queryByRole("navigation", { name: "Você está em" })).toBeNull();
+    expect(document.querySelector(".ta-legado .anc-pagina")).toBeNull();
   });
 
   it("a Minha conta abre pelo menu do avatar; fora do menu lateral, nenhum item acende", async () => {

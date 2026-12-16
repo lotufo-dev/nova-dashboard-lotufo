@@ -402,7 +402,7 @@ export const TELAS = [
     espera: "#fin-painel .fin-tabela-ano", simular: COM_FECHAMENTO() },
 
   // ---- Ancoras
-  { rota: "ancoras-docusign", id: "ancoras-docusign", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc" },
+  { rota: "ancoras-docusign", id: "ancoras-docusign", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc-pagina" },
 
   // ---- Pagina da obra: as seis abas e a falha
   { rota: "obra", id: "obra", caminho: "/obras/:obra", perfis: TODOS, espera: OBRA_GRADE },

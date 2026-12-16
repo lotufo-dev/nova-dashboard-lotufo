@@ -255,6 +255,8 @@ export default function App() {
         vistaTodas={rota.tela === "licitacoes-todas" ? rota.vista : undefined} busca={busca} ir={ir} usuario={usuario} />,
     );
   }
+  // As Ancoras DocuSign no kit (16/12/2026), de quem nao e' a diretoria (a ferramenta so' prepara o PDF para assinatura)
+  if (rota.tela === "ancoras-docusign") return moldura(usuario.perfil !== "diretoria" ? <AncorasDocusign /> : null);
   // Minha conta (04/12/2026, prototipo aprovado): de todos os perfis, pelo menu do avatar, com o "Voltar para…" da origem
   if (rota.tela === "inicio" || rota.tela === "medicoes" || rota.tela === "medicao" || rota.tela === "nova-medicao"
     || rota.tela === "financeiro" || rota.tela === "obra" || rota.tela === "obras" || rota.tela === "documentos"
@@ -303,7 +305,6 @@ export default function App() {
         )}
       </div>
       <div className="ta-legado">
-          {rota.tela === "ancoras-docusign" && usuario.perfil !== "diretoria" && <div className="pagina"><AncorasDocusign /></div>}
           {rota.tela === "notas-envio" && <AbrirEnvio key={rota.id} protocoloId={rota.id} />}
           {rota.tela === "avisos" && <div className="pagina"><AvisosPagina busca={busca} /></div>}
       </div>
