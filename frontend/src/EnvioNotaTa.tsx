@@ -263,6 +263,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const [erroAcao, setErroAcao] = useState("");
   const [aviso, setAviso] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  const [enviandoAssinado, setEnviandoAssinado] = useState<string | null>(null);
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [justificativa, setJustificativa] = useState("");
   const [escolhaPendente, setEscolhaPendente] = useState<string[] | null>(null);
@@ -469,14 +470,20 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     await carregar();
   });
 
+  // #1090: dois PDFs soltos juntos nao viram um so' (o segundo sumia sem aviso); enquanto o arquivo sobe (10 a 20 s
+  // num PDF de 800 KB), a linha de status diz que esta' enviando, antes do "Conferindo"
   function anexarAssinado(arquivos: File[]) {
+    if (arquivos.length > 1) { setErroAcao("Solte uma carta assinada por vez."); return; }
     const f = arquivos[0];
     if (!f || pid === null) return;
     const fd = new FormData();
     fd.append("arquivo", f);
+    setEnviandoAssinado(f.name);
     void agir(async () => {
-      await apiForm(`/api/protocolos/${pid}/assinado`, fd);
-      await carregar();
+      try {
+        await apiForm(`/api/protocolos/${pid}/assinado`, fd);
+        await carregar();
+      } finally { setEnviandoAssinado(null); }
     });
   }
 
@@ -766,7 +773,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       )}
       {podeEditar && montado && (
         <Soltar texto={assinado ? "Arraste a carta assinada para trocar" : "Arraste a carta assinada"} linha aceitar=".pdf,application/pdf"
-          aoEscolher={anexarAssinado} desligado={ocupado} />
+          varios aoEscolher={anexarAssinado} desligado={ocupado} />
+      )}
+      {enviandoAssinado !== null && (
+        <Aviso tom="info" linha papel="status"><strong>Enviando a carta assinada…</strong> {enviandoAssinado}. Depois ela é conferida.</Aviso>
       )}
       {conf?.situacao === "terminou" && !conf.ok && (
         <Aviso tom="alerta" titulo="Confira a carta assinada">{conf.avisos.map(a => a.mensagem).join(" ")}</Aviso>

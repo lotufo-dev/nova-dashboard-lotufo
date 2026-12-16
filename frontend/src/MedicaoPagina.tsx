@@ -728,7 +728,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // #753: a medicao da MT-PAR que seguiu sem o boletim; com o passo dele aberto, o proprio passo diz
   if (aberta !== 2) {
     grupo.filter(x => x.boletim_pendente).forEach(x => avisos.push({ chave: `boletim-${x.id}`, tom: "alerta", nome: "boletim faltando",
-      texto: grupo.length > 1 ? `Boletim do ${minuscula(tituloMedicao(x))} não anexado.` : "Boletim não anexado.",
+      texto: grupo.length > 1 ? `Boletim ${x.tipo === "reajuste" ? "do" : "da"} ${minuscula(tituloMedicao(x))} não anexado.` : "Boletim não anexado.",
       acoes: botaoPasso(2, podeEditar ? "Anexar o boletim" : "Ver o passo") }));
   }
   // #841: o processo do SIGA desta medicao foi arquivado ou juntado (o servidor so' acende sem outro processo em

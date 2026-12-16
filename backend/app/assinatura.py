@@ -75,6 +75,66 @@ def _lista(paginas: list[int]) -> str:
     return ", ".join(str(p) for p in paginas[:12]) + (" …" if len(paginas) > 12 else "")
 
 
+def _paginas(paginas: list[int]) -> str:
+    """"Página 3" ou "Páginas 1, 3, 4" (issue #1090: nada de "Página(s)")."""
+    return ("Página " if len(paginas) == 1 else "Páginas ") + _lista(paginas)
+
+
+def _bate(m: str, s: str) -> float:
+    """A semelhanca entre duas paginas ja' no `_plano`; 1.0 quando as duas estao vazias."""
+    if not m and not s:
+        return 1.0
+    if not m or not s:
+        return 0.0
+    return SequenceMatcher(None, m, s, autojunk=False).ratio()
+
+
+# Abaixo do LIMIAR, mas ainda o mesmo documento (outra emissao da certidao, a carta com outra data ou outro texto):
+# a partir daqui a pagina e' "o mesmo documento com outro texto"; abaixo, "outro documento".
+PARECIDA = 0.5
+_DATA = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{4}|\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4})\b", re.IGNORECASE)
+# o numero do oficio na 1a linha da carta montada: "CT/301/LT/2026", "Ofício nº 12/2026" (com barra e o ano no fim)
+_FORMA_OFICIO = re.compile(r"[\w./º°ª -]{3,40}")
+_ANO_NO_FIM = re.compile(r"\d+\s*/.*\d{4}$")
+
+
+def _datas(texto: str) -> list[str]:
+    vistas: list[str] = []
+    for m in _DATA.finditer(texto or ""):
+        d = re.sub(r"\s+", " ", m.group(1))
+        if d not in vistas:
+            vistas.append(d)
+    return vistas
+
+
+def _motivo(i: int, montado: str, assinado: str, semelhanca: float) -> str:
+    if semelhanca < PARECIDA:
+        return f"a {i} é outro documento"
+    motivo = f"a {i} é o mesmo documento com outro texto"
+    dm, da = _datas(montado), _datas(assinado)
+    if dm and da and dm != da:
+        motivo += f" (data {da[0]} no assinado; {dm[0]} no montado)"
+    return motivo
+
+
+def _oficio_do_montado(montado: list[str]) -> str | None:
+    """O numero do oficio: a 1a linha com texto da carta montada, quando tem a forma de um (barra e ano no fim)."""
+    primeira = next((x.strip() for x in (montado[0] if montado else "").split("\n") if x.strip()), "")
+    if _FORMA_OFICIO.fullmatch(primeira) and _ANO_NO_FIM.search(primeira) and " de " not in f" {primeira.lower()} ":
+        return primeira
+    return None
+
+
+def _outro_oficio(oficio: str, pagina: str) -> str | None:
+    """Issue #1090: a carta assinada de outro oficio (a do reajuste na caixa da medicao). None quando a 1a pagina do
+    assinado traz o oficio deste envio; senao, o numero de mesma forma que ela traz, ou "" se nao traz nenhum."""
+    if _plano(oficio) in _plano(pagina):
+        return None
+    forma = r"\s*".join(r"\d+" if p.isdigit() else re.escape(p) for p in re.findall(r"\d+|\S", oficio))
+    m = re.search(forma, pagina or "", re.IGNORECASE)
+    return re.sub(r"\s+", "", m.group(0)) if m else ""
+
+
 def conferir(montado: list[str], assinado: list[str]) -> dict:
     n, a = len(montado), len(assinado)
     avisos = []
@@ -82,23 +142,45 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
     if a < n:
         avisos.append({"codigo": "paginas_a_menos",
                        "mensagem": f"O assinado tem {a} páginas; o pacote montado tem {n}."})
-    diferentes = []
-    for i in range(comum):
-        m, s = _plano(montado[i]), _plano(assinado[i])
-        if not m and not s:
-            continue
-        if not m or not s or SequenceMatcher(None, m, s, autojunk=False).ratio() < LIMIAR:
-            diferentes.append(i + 1)
-    if diferentes:
-        avisos.append({"codigo": "pagina_diferente",
-                       "mensagem": f"Página(s) {_lista(diferentes)} do assinado não batem com o pacote montado."})
+    oficio = _oficio_do_montado(montado)
+    outro = _outro_oficio(oficio, assinado[0]) if oficio and a else None
+    if outro is not None:
+        avisos.append({"codigo": "oficio_diferente", "mensagem": (
+            f"A carta assinada é do ofício {outro}; este envio é do ofício {oficio}." if outro else
+            f"A carta assinada não traz o nº do ofício deste envio ({oficio}).")})
+    planos_m = [_plano(t) for t in montado]
+    planos_a = [_plano(t) for t in assinado[:comum]]
+    semelhanca = [_bate(planos_m[i], planos_a[i]) for i in range(comum)]
+    diferentes = [i for i in range(comum) if semelhanca[i] < LIMIAR]
+    # issue #1090: a pagina do assinado que e' outra pagina do montado (mesmo conteudo, outra ordem) e' a parte
+    trocadas: list[tuple[int, int]] = []
+    motivos: list[tuple[int, str]] = []
+    livres = set(diferentes)            # so' a pagina do montado que falta no proprio lugar, e uma vez (permutacao)
+    for i in diferentes:
+        j = next((j for j in sorted(livres) if j != i and planos_m[j] and _bate(planos_m[j], planos_a[i]) >= LIMIAR),
+                 None)
+        if j is not None:
+            livres.discard(j)
+            trocadas.append((i + 1, j + 1))
+        else:
+            motivos.append((i + 1, _motivo(i + 1, montado[i], assinado[i], semelhanca[i])))
+    if motivos:
+        avisos.append({"codigo": "pagina_diferente", "mensagem": (
+            f"{_paginas([p for p, _ in motivos])} do assinado {'não bate' if len(motivos) == 1 else 'não batem'} "
+            "com o pacote montado: "
+            + "; ".join(t for _, t in motivos[:12]) + ".")})
+    if trocadas:
+        avisos.append({"codigo": "ordem_trocada", "mensagem": (
+            f"{_paginas([p for p, _ in trocadas])} do assinado {'tem' if len(trocadas) == 1 else 'têm'} o mesmo "
+            "conteúdo do montado em outra ordem: "
+            + "; ".join(f"a {p} do assinado é a {q} do montado" for p, q in trocadas[:12]) + ".")})
     # O certificado pode ter varias paginas (CT-073: 4) e so' a primeira traz o titulo: dali em diante,
     # tudo e' certificado. Pagina a mais ANTES do titulo e' que e' suspeita.
     inicio = next((n + j for j, t in enumerate(assinado[n:]) if _CERTIFICADO.search((t or "")[:400])), a)
     extras = list(range(n + 1, inicio + 1))
     if extras:
         avisos.append({"codigo": "paginas_extras",
-                       "mensagem": f"Página(s) {_lista(extras)} a mais no fim, que não são o certificado do DocuSign."})
+                       "mensagem": f"{_paginas(extras)} a mais no fim, que não são o certificado do DocuSign."})
     ids = []
     for i in range(comum):
         m = _ENVELOPE.search(assinado[i] or "")
@@ -108,7 +190,7 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
         avisos.append({"codigo": "nao_assinado",
                        "mensagem": "Nenhuma página tem o carimbo do DocuSign: o PDF parece não assinado."})
     elif sem:
-        avisos.append({"codigo": "sem_carimbo", "mensagem": f"Página(s) {_lista(sem)} sem o carimbo do DocuSign."})
+        avisos.append({"codigo": "sem_carimbo", "mensagem": f"{_paginas(sem)} sem o carimbo do DocuSign."})
     distintos = {g for g in ids if g}
     if len(distintos) > 1:
         avisos.append({"codigo": "envelopes_diferentes",
@@ -202,7 +284,7 @@ def conferir_carta(opcoes: dict) -> dict:
                                                                      "montado: confira a assinatura no arquivo"})
     elif faltam and not nao_assinado:
         r["avisos"].append({"codigo": "ancora_sem_assinatura",
-                            "mensagem": f"Página(s) {_lista(faltam)} sem a assinatura na âncora da diretoria."})
+                            "mensagem": f"{_paginas(faltam)} sem a assinatura na âncora da diretoria."})
     r["ok"] = not r["avisos"]
     r["ancoras"] = sum(x[0] for x in m)
     r["ancoras_sem_assinatura"] = sum(m[i - 1][0] for i in faltam)

@@ -1698,6 +1698,19 @@ describe("MT-PAR: o passo do boletim antes do espelho (issue #753)", () => {
     expect(screen.queryByText("Boletim não anexado.")).toBeNull();
   });
 
+  it("#1090: no par, o aviso diz \"Boletim da 26ª Medição\" e \"Boletim do Reajuste\"", async () => {
+    const MED = { ...MT, estado: "nota_emitida", nota_emitida_em: "2026-10-02", boletim_pendente: true };
+    const REAJ = { ...MED, id: 6, tipo: "reajuste", valor_protocolado_centavos: 50000 };
+    const metade = (id: number, tipo: string) => ({ medicao_id: id, tipo, titulo: "x", estado: "nota_emitida", faltam: 0,
+      esperadas: [], completa: true, espera: null, liberacao: null });
+    responder({ "/api/contratos/1/medicoes": [MED, REAJ],
+      "/api/medicoes/5/par": { junta: false, orgao: "MT-PAR", metades: [metade(5, "execucao"), metade(6, "reajuste")] } });
+    pagina();
+    await painel("Envio da nota");
+    await waitFor(() => expect(textosDosAvisos()).toEqual(["Boletim da 7ª Medição não anexado.",
+      "Boletim do reajuste da 7ª Medição não anexado."]));
+  });
+
   it("nos outros órgãos nada muda: sem o modelo da MT-PAR não há passo do boletim nem aviso", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", nota_emitida_em: "2026-10-02",
       passos: [3, 4, 5, 6], boletim_modelo: null, boletim_pendente: false }] });

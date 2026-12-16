@@ -83,7 +83,7 @@ def test_conferida_e_divergente_ficam_gravadas_e_vao_para_a_janela(cenario):
     finally:
         outra.close()
     assert det["carta"]["conferencia"]["ok"] is False
-    assert {"codigo": "conferencia", "mensagem": "Página(s) 1 sem a assinatura na âncora da diretoria."} \
+    assert {"codigo": "conferencia", "mensagem": "Página 1 sem a assinatura na âncora da diretoria."} \
         in det["pendencias_itens"]
     acoes = [r[0] for r in c.execute("SELECT acao FROM audit_log WHERE entidade='protocolo' AND entidade_id=? "
                                      "ORDER BY id", (str(pid),))]
@@ -156,7 +156,7 @@ def test_mtpar_com_duas_nfs_confere_a_assinatura_de_cada_carta(cenario):
     montado = _montado(c, ids, pid)
     assert protocolo.receber_assinado(c, ids["uid"], pid, _assinar(montado))["conferencia"]["ok"]
     d = protocolo.receber_assinado(c, ids["uid"], pid, _assinar(montado, sem_assinatura=(3,)))
-    assert [a["mensagem"] for a in d["conferencia"]["avisos"]] == ["Página(s) 3 sem a assinatura na âncora da diretoria."]
+    assert [a["mensagem"] for a in d["conferencia"]["avisos"]] == ["Página 3 sem a assinatura na âncora da diretoria."]
 
 
 def test_numero_da_segunda_carta_ja_usado_avisa(cenario):

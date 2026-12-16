@@ -397,7 +397,7 @@ def test_certidao_que_vence_depois_da_montagem_vai_com_alerta_pelo_que_o_pacote_
 
 # --- issue #278: o oficio de reajuste da MT-PAR e da Prefeitura cita o apostilamento que cobre a competencia -------
 
-SEM_APOSTILAMENTO = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele"
+SEM_APOSTILAMENTO = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele."
 
 
 def _termo(c, cid, chave="ap-reaj-01", numero="001/2025/03/02", de="2026-09", ate="2027-08", data="2026-09-01",
@@ -463,7 +463,7 @@ def test_oficio_com_um_reajuste_sem_termo_cita_so_a_competencia_coberta(cenario)
     texto = _carta_montada(c, ids, pid)
     assert FRASE in texto and "09/2027" not in texto and "{" not in texto
     assert [x["mensagem"] for x in protocolo.detalhe(c, pid)["pendencias"] if x["codigo"] == "sem_apostilamento"] == [
-        "Nenhum apostilamento cobre 09/2027; a nota de reajuste não pode sair antes dele"]
+        "Nenhum apostilamento cobre 09/2027; a nota de reajuste não pode sair antes dele."]
 
 
 def test_dois_reajustes_de_competencias_diferentes_citam_cada_termo(cenario):
@@ -891,7 +891,7 @@ def test_termo_sem_numero_vira_pendencia_e_pede_justificativa(cenario):
     protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
     pv = protocolo.previa_envio(c, [pid])
     assert [x["mensagem"] for x in pv["pendencias"]] == [
-        "O apostilamento que cobre 09/2026 está sem número no cadastro; o ofício sai sem citá-lo"]
+        "O apostilamento que cobre 09/2026 está sem número no cadastro; o ofício sai sem citá-lo."]
     assert pv["exige_justificativa"] is True
     with pytest.raises(ValueError, match="justificativa"):
         protocolo.enviar(c, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"],
