@@ -87,3 +87,80 @@ def test_bloco_da_assinatura_sai_e_o_texto_dos_assinados_reais_fica():
     for nome in ("cavalaria-ct291.json", "mt388-ct073.json", "orla-ct286.json"):
         for t in json.loads((fix / nome).read_text(encoding="utf-8"))["assinado"]:
             assert assinatura.sem_bloco_de_assinatura(t) == t
+
+
+CARTA = "CONSTRUTORA ALFA LTDA\nAvenida das Palmeiras, 100 – Cuiabá/MT\nCNPJ: 00.000.000/0001-00\n\nCT/301/LT/2026\nCuiabá/MT, 16 de dezembro de 2026.\nRef.: Contrato 099/2024/MTPAR Complexo Cultural\n" \
+        "Asst.: 26ª Medição contratual. A LOTUFO encaminha os arquivos da medição para análise e pagamento."
+CERT_A = "CERTIDAO NEGATIVA DE DEBITOS TRABALHISTAS empresa exemplo emitida em 01/12/2026 validade 180 dias codigo AAAA"
+CERT_B = "CERTIFICADO DE REGULARIDADE DO FGTS CRF empresa exemplo inscricao 00.000.000/0001-00 validade 30/12/2026"
+
+
+def _mensagens(r):
+    return {a["codigo"]: a["mensagem"] for a in r["avisos"]}
+
+
+def test_divergente_diz_o_motivo_de_cada_pagina_e_trata_a_ordem_trocada_a_parte():
+    """Issue #1090: a carta com outra data e outro texto, as certidoes em ordem trocada e outra emissao da certidao."""
+    montado = [CARTA, "NOTA FISCAL 2311 valor 1.234,56", CERT_A, CERT_B, "PLANILHA DA MEDICAO item 1 item 2 item 3"]
+    carta_outra = CARTA.replace("16 de dezembro", "10 de dezembro").replace(
+        "A LOTUFO encaminha os arquivos da medição para análise e pagamento.",
+        "Vimos apresentar a medição do período, com nota e certidões, e pedir o pagamento.")
+    outra_emissao = CERT_A.replace("01/12/2026", "15/12/2026").replace("AAAA", "BBBB") + " controle 9F8E7D6C5B4A"
+    assinado = _carimbar([carta_outra, montado[1], CERT_B, CERT_A, "UM DOCUMENTO QUALQUER SEM RELACAO NENHUMA"])
+    m = _mensagens(assinatura.conferir(montado, assinado))
+    assert m["ordem_trocada"] == ("Páginas 3, 4 do assinado têm o mesmo conteúdo do montado em outra ordem: a 3 do "
+                                  "assinado é a 4 do montado; a 4 do assinado é a 3 do montado.")
+    assert m["pagina_diferente"].startswith("Páginas 1, 5 do assinado não batem com o pacote montado: a 1 é o mesmo "
+                                            "documento com outro texto (data 10 de dezembro de 2026 no assinado; 16 "
+                                            "de dezembro de 2026 no montado); a 5 é outro documento.")
+    assert "oficio_diferente" not in m
+    r = assinatura.conferir([CARTA, CERT_A], _carimbar([CARTA, outra_emissao]))
+    assert _mensagens(r)["pagina_diferente"] == ("Página 2 do assinado não bate com o pacote montado: a 2 é o mesmo "
+                                                 "documento com outro texto (data 15/12/2026 no assinado; 01/12/2026 "
+                                                 "no montado).")
+
+
+def test_carta_de_outro_oficio_e_apontada():
+    """Issue #1090: a carta do reajuste solta na caixa da medicao diz que o oficio e' outro."""
+    reajuste = CARTA.replace("CT/301", "CT/302").replace("26ª Medição", "Reajuste da 26ª Medição")
+    m = _mensagens(assinatura.conferir([CARTA], _carimbar([reajuste])))
+    assert m["oficio_diferente"] == "A carta assinada é do ofício CT/302/LT/2026; este envio é do ofício CT/301/LT/2026."
+    sem = _mensagens(assinatura.conferir([CARTA], _carimbar(["Carta sem numero nenhum de oficio, só texto corrido."])))
+    assert sem["oficio_diferente"] == "A carta assinada não traz o nº do ofício deste envio (CT/301/LT/2026)."
+    assert assinatura.conferir([CARTA], _carimbar([CARTA]))["ok"]
+    assert assinatura.conferir(MONTADO, _carimbar(MONTADO))["ok"]          # 1a linha sem forma de oficio: nada
+
+
+def test_oficio_da_carta_montada_pelo_sistema_e_lido_abaixo_do_timbre():
+    """Segunda revisao da #1090: na carta real o timbre vem antes do numero (fixture da Cavalaria, CT/291)."""
+    import json
+    import pathlib
+    cav = json.loads((pathlib.Path(__file__).parent / "fixtures" / "assinatura" / "cavalaria-ct291.json")
+                     .read_text(encoding="utf-8"))
+    assert assinatura._oficio_no_topo(cav["montado"][0]) == "CT/291/LT/2026"
+    assert "oficio_diferente" not in _mensagens(assinatura.conferir(cav["montado"], cav["assinado"]))
+    outra = [cav["assinado"][0].replace("CT/291/LT/2026", "CT/292/LT/2026")] + cav["assinado"][1:]
+    assert _mensagens(assinatura.conferir(cav["montado"], outra))["oficio_diferente"] == (
+        "A carta assinada é do ofício CT/292/LT/2026; este envio é do ofício CT/291/LT/2026.")
+    assert assinatura._oficio_no_topo("Timbre\nCARTA Nº 012/2026\nCuiabá") == "CARTA Nº 012/2026"
+    assert assinatura._outro_oficio("CARTA Nº 048/2026", "Timbre\nCARTA N° 048/2026\nCuiabá") is None
+    assert assinatura._outro_oficio("CARTA Nº 048/2026", "Timbre\nCARTA N° 049/2026\nCuiabá") == "CARTA N° 049/2026"
+
+
+def test_assinado_de_outro_pacote_inteiro_nao_multiplica_as_contas(monkeypatch):
+    """Segunda revisao da #1090: a busca da ordem trocada nao pode comparar cada pagina com todas pela conta inteira
+    do difflib (50 paginas de outro pacote levavam minutos). Conta as contas: uma por pagina, mais o teto."""
+    import random
+    rnd = random.Random(7)
+    pagina = lambda: " ".join("".join(rnd.choice("ABCDEFGHIJ0123456789") for _ in range(8)) for _ in range(60))
+    montado = [pagina() for _ in range(30)]
+    contas = []
+    original = assinatura._bate
+    monkeypatch.setattr(assinatura, "_bate", lambda m, s: contas.append(1) or original(m, s))
+    r = assinatura.conferir(montado, _carimbar([pagina() for _ in range(30)]))
+    assert len(contas) <= 30 + assinatura.TETO_COMPARACOES
+    assert "pagina_diferente" in _mensagens(r) and "ordem_trocada" not in _mensagens(r)
+    contas.clear()
+    trocado = montado[:]                                   # a ordem trocada de verdade continua achada
+    trocado[3], trocado[7] = trocado[7], trocado[3]
+    assert "a 4 do assinado é a 8 do montado" in _mensagens(assinatura.conferir(montado, _carimbar(trocado)))["ordem_trocada"]

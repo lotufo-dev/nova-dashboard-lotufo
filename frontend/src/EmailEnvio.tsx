@@ -90,7 +90,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, id, erro, lado }: {
   return (
     <>
       <Linha rotulo={ROTULO[campo]} id={id}>
-        {valor.map(e => <Ficha key={e} texto={nomes.get(e) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
+        {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
         <span className="medicao-envio__digitar">
           <input id={id} className="medicao-envio__entrada" value={texto} autoComplete="off" spellCheck={false}
             role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
@@ -184,11 +184,19 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const mexido = JSON.stringify(m) !== JSON.stringify(inicial);
   useRascunho(mexido);
 
+  // #1090: logo depois de "Montar o e-mail" os destinatarios saiam como endereco cru e, recarregada a pagina, pelo nome.
+  // O nome vale sem olhar caixa (o endereco do cadastro do orgao pode vir com maiusculas) e a leitura dos contatos que
+  // falha (o servidor ocupado montando o e-mail) tenta de novo, em vez de deixar o e-mail sem nomes ate' recarregar.
   useEffect(() => {
     let vivo = true;
-    buscar<Contato[]>("/api/correio/contatos?todos=true")
-      .then(l => { if (vivo && Array.isArray(l)) setNomes(new Map(l.map(c => [c.email, c.nome] as const))); }).catch(() => {});
-    return () => { vivo = false; };
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    const ler = (tentativa: number) => {
+      buscar<Contato[]>("/api/correio/contatos?todos=true")
+        .then(l => { if (vivo && Array.isArray(l)) setNomes(new Map(l.map(c => [c.email.toLowerCase(), c.nome] as const))); })
+        .catch(() => { if (vivo && tentativa < 3) espera = setTimeout(() => ler(tentativa + 1), 1500 * tentativa); });
+    };
+    ler(1);
+    return () => { vivo = false; clearTimeout(espera); };
   }, []);
   const avisarMexido = useRef(aoMexer);
   useEffect(() => { avisarMexido.current = aoMexer; });

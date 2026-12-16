@@ -189,7 +189,7 @@ def test_reajuste_sem_apostilamento_sai_so_com_justificativa_e_uma_vez(api, monk
     mid = c.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
     c.commit(); c.close()
     pid, corpo = _pronto(cl, cid, mid)
-    assert "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele" in corpo["confirmadas"]
+    assert "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele." in corpo["confirmadas"]
     falso = CorreioFalso(espera=0.3)
     monkeypatch.setattr(correio, "cliente", falso)
     r = cl.post("/api/protocolos/envio", json={**corpo, "justificativa": None})

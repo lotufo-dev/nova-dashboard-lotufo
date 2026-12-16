@@ -580,13 +580,32 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText(/Arraste a carta assinada/)).toBeTruthy();
   });
 
+  it("#1090: a carta assinada diz que está enviando; duas soltas juntas são recusadas, sem descartar uma", async () => {
+    responder(det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "362/2026", paginas: ["Carta"] } }));
+    let soltar: (v: unknown) => void = () => {};
+    apiForm.mockImplementation(() => new Promise(r => { soltar = r; }));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    await screen.findByText(/Arraste a carta assinada/);
+    const entrada = document.querySelector(".k-soltar--linha input[type=file]") as HTMLInputElement;
+    const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
+    fireEvent.change(entrada, { target: { files: [pdf("medicao.pdf"), pdf("reajuste.pdf")] } });
+    expect(await screen.findByText("Solte uma carta assinada por vez.")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+    fireEvent.change(entrada, { target: { files: [pdf("medicao.pdf")] } });
+    const status = await screen.findByText("Enviando a carta assinada…");
+    expect(status.closest("[role=status]")!.textContent).toContain("medicao.pdf");
+    expect(screen.queryByText("Solte uma carta assinada por vez.")).toBeNull();
+    soltar({ conferencia: { situacao: "conferindo" } });
+    await waitFor(() => expect(screen.queryByText("Enviando a carta assinada…")).toBeNull());
+  });
+
   it("carta assinada (issue #956, parte B): o selo da conferência em segundo plano, relida até terminar; Divergente diz o porquê", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const carta = (conferencia: unknown) => det({ pendencias: [], situacao_protocolo: "assinado",
         carta: { oficio: "362/2026", paginas: ["Carta"], conferencia } });
       let vez = 0;
-      const AVISO = "Página(s) 1 sem a assinatura na âncora da diretoria.";
+      const AVISO = "Página 1 sem a assinatura na âncora da diretoria.";
       responder(null, caminho => caminho === "/api/notas/envio/7"
         ? (vez++ === 0 ? carta({ situacao: "conferindo" })
           : carta({ situacao: "terminou", ok: false, avisos: [{ codigo: "ancora_sem_assinatura", mensagem: AVISO }] }))

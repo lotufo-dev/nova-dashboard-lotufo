@@ -1,6 +1,10 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { EmailLido } from "./EmailEnvio";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+
+import EmailEnvio, { EmailLido } from "./EmailEnvio";
 
 afterEach(cleanup);
 
@@ -30,5 +34,28 @@ describe("EmailLido", () => {
     expect(corpo.compareDocumentPosition(anexos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     rerender(<EmailLido m={m} />);
     expect(screen.queryByRole("group", { name: "Anexos do e-mail" })).toBeNull();
+  });
+});
+
+describe("EmailEnvio", () => {
+  it("#1090: o destinatário sai pelo nome, sem olhar caixa, mesmo quando a 1ª leitura dos contatos falha", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let vez = 0;
+      api.mockImplementation((caminho: string) => {
+        if (caminho.startsWith("/api/correio/contatos")) {
+          vez += 1;
+          return vez === 1 ? Promise.reject(new Error("ocupado"))
+            : Promise.resolve([{ nome: "Fiscal A", email: "fiscal@orgao-a.exemplo.com.br" }]);
+        }
+        return Promise.resolve({ remetente: null });
+      });
+      render(<EmailEnvio inicial={{ para: ["Fiscal@Orgao-A.exemplo.com.br"], copia: [], cco: [], assunto: "Nota", corpo: "Prezados," }}
+        aoEnviar={() => {}} pe={() => null} />);
+      expect(screen.getByText("Fiscal@Orgao-A.exemplo.com.br")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(1600);
+      expect(await screen.findByText("Fiscal A")).toBeTruthy();
+      expect(vez).toBe(2);
+    } finally { vi.useRealTimers(); api.mockReset(); }
   });
 });
