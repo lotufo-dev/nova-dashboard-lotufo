@@ -102,13 +102,11 @@ describe("PassoNotas", () => {
     await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/medicoes/1/notas").length).toBeGreaterThan(antes));
   });
 
-  it("no passo feito: o “Feito em” com o atalho para o passo atual", async () => {
+  it("no passo feito: sem o aviso “Feito em” (pedido do dono, #1072)", async () => {
     servidor();
-    const aoIrAtual = vi.fn();
-    passo({ feito: true, feitoEm: "24/11/2026", atual: "Envio da nota", aoIrAtual, diasParado: 12 });
-    expect(screen.getByText("Feito em 24/11/2026")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Envio da nota)" }));
-    expect(aoIrAtual).toHaveBeenCalledTimes(1);
+    passo({ feito: true, feitoEm: "24/11/2026", atual: "Envio da nota", aoIrAtual: vi.fn(), diasParado: 12 });
+    expect(screen.queryByText("Feito em 24/11/2026")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Ir ao passo atual/ })).toBeNull();
     await screen.findByText("1 de 3");
     // feito nao chama atencao, mesmo parado
     expect(document.querySelector('.k-soltar[data-estado="passar"]')).toBeNull();

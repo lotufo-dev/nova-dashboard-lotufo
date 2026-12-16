@@ -98,7 +98,7 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
 
-  it("abre só o passo da vez; o passo feito abre no lugar dele, com “Ir ao passo atual”; o futuro fica fechado", async () => {
+  it("abre só o passo da vez; o passo feito abre no lugar dele; o futuro fica fechado", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", nota_emitida_em: "2026-10-02" }] });
     pagina();
     await painel("Envio da nota");
@@ -108,8 +108,9 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     fireEvent.click(aba("Notas, feito em 02/10/2026"));
     expect(await painel("Notas")).toBeTruthy();
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
-    expect(screen.getByText("Feito em 02/10/2026")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Envio da nota)" }));
+    // #1072: sem o aviso "Feito em … Ir ao passo atual"; a aba do passo da vez volta
+    expect(screen.queryByText("Feito em 02/10/2026")).toBeNull();
+    fireEvent.click(aba("Envio da nota"));
     expect(await painel("Envio da nota")).toBeTruthy();
     // #925: o passo que ainda não começou não abre; o Pagamento é o último, só para leitura
     const pagamento = aba("Pagamento");
@@ -131,12 +132,11 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     }
   });
 
-  it("#passo-2 abre a Análise do órgão já feita, com o atalho para o passo atual", async () => {
+  it("#passo-2 abre a Análise do órgão já feita", async () => {
     irPara("passo-2");
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("espelho_gerado") });
     pagina();
     expect(await painel("Análise do órgão")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Ir ao passo atual (Espelhos)" })).toBeTruthy();
   });
 
   // O caminho é da barra do topo (#814): aqui ele entra ao lado da página, como a casca o desenha, e a página diz os
@@ -882,7 +882,6 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [REGISTRADO] }] });
     pagina();
     const corpo = await painel("Envio da nota");
-    expect(within(corpo).getByText("Feito em 10/10/2026")).toBeTruthy();
     fireEvent.change(within(corpo).getByLabelText("Nº do processo no órgão"), { target: { value: "2026.10.004512" } });
     fireEvent.click(within(corpo).getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/notas/5/numero-orgao", { method: "POST", body: JSON.stringify({ numero: "2026.10.004512" }) }));
@@ -948,12 +947,14 @@ describe("Página da medição: medição e reajuste", () => {
     expect(container.textContent).not.toContain("vão no mesmo e-mail");
   });
 
-  it("órgão que junta, esperando o reajuste: o Envio da nota é o da vez, em espera, e a saída de emergência está no envio", async () => {
+  it("órgão que junta, esperando o reajuste: fica em Notas, em espera (#1072), e a saída de emergência está no envio", async () => {
     comPar(SINFRA);
     pagina();
-    const botao = await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" });
-    expect(aba("Envio da nota: aguardando a outra metade").getAttribute("aria-current")).toBeNull();
+    // #1072 (pedido do dono): a metade com as notas completas nao pula para o Envio enquanto falta a nota do reajuste
+    expect((await screen.findByRole("tab", { name: "Notas: aguardando a outra metade" })).getAttribute("aria-current")).toBeNull();
     expect(daVez()).toBeNull();
+    fireEvent.click(aba(/Envio da nota/));
+    const botao = await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" });
     // #925: a faixa do alto diz a espera no lugar do proximo passo
     expect(faixa().querySelector(".k-apoio")!.textContent).toContain("esperando as notas do reajuste");
     fireEvent.click(botao);
@@ -969,6 +970,7 @@ describe("Página da medição: medição e reajuste", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, tipo: "projeto", estado: "nota_emitida" }, REAJ], "/api/medicoes/5/par": par,
       "/api/notas/a-enviar": { envios: [{ ...ENVIO_ESPERANDO, descricao: "23ª medição de projeto + reajuste" }], contadores: {} } });
     pagina();
+    fireEvent.click(await screen.findByRole("tab", { name: /Envio da nota/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" }));
     const janela = screen.getByRole("dialog", { name: "Enviar a medição sem o reajuste" });
     expect(within(janela).getByRole("button", { name: "Liberar o envio somente da medição" })).toBeTruthy();

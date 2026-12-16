@@ -37,7 +37,6 @@ describe("Envio da nota feito", () => {
     const m = med({ protocolos: [reg(9, "2026-11-14", { protocolo_id: 31 }), reg(11, "2026-11-20", { numero_oficio: "362/2026" })],
       envio_externo_em: "2026-11-20 16:00:00", envio_externo_obs: "Protocolada no balcão do órgão" });
     montar({ m, grupo: [m] });
-    expect(screen.getByText("Feito em 14/11/2026")).toBeTruthy();
     expect(textos()).toEqual(expect.arrayContaining([
       "Enviada em 14/11/2026 · pelo sistema por Operação",
       "Envio externo registrado em 20/11/2026 · ofício 362/2026 · Protocolada no balcão do órgão Externo",

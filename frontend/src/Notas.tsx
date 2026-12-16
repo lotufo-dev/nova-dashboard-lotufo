@@ -193,7 +193,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     if (r.nota_id === null) return { icone: "info", titulo: `Nota ${r.leitura.numero} lida e guardada (o emissor não é a Lotufo)`, apoio: nome };
     const divergentes = r.conferencia.filter(d => d.grau === "divergente").map(d => CAMPO[d.campo] ?? d.campo);
     const arred = r.conferencia.filter(d => d.grau === "arredondamento").map(d => CAMPO[d.campo] ?? d.campo);
-    const outra = r.medicao_id !== undefined && r.medicao_id !== medicao.id ? nomes?.[r.medicao_id] ?? "à outra medição do par" : null;
+    const outra = r.medicao_id !== undefined && r.medicao_id !== medicao.id ? nomes?.[r.medicao_id] || "à outra medição do par" : null;
     const titulo = `Nota ${r.leitura.numero} lida e vinculada${outra ? ` (${outra})` : ""}; `
       + (divergentes.length ? `diverge do espelho em ${divergentes.join(", ")}`
         : arred.length ? `confere com o espelho (arredondamento de 1 centavo em ${arred.join(", ")})` : "confere com o espelho");
@@ -250,11 +250,12 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     const primeiro = erros.numero ? "numero" : erros.emissao ? "emissao" : erros.valor || valorInvalido ? "valor" : null;
     if (primeiro) { document.getElementById(`nota-${primeiro}-${medicao.id}`)?.focus(); return; }
     await agir("manual", async () => {
-      const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string }>(
+      const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string; medicao_id?: number }>(
         `/api/medicoes/${medicao.id}/notas/manual`,
         { method: "POST", body: JSON.stringify({ documento_id: m.documento_id, numero: Number(m.numero), emissao: m.emissao, valor: m.valor }) });
       setLinhas(l => [...l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x)), {
         icone: "feito", titulo: `Nota ${Number(m.numero)} registrada manualmente e vinculada`
+          + (r.medicao_id !== undefined && r.medicao_id !== medicao.id ? ` (${nomes?.[r.medicao_id] || "à outra medição do par"})` : "")
           + (r.estado === "nota_emitida" ? "; medição em Nota emitida" : ""), apoio: `${m.nome} · ${dataBR(m.emissao)}` }]);
       setManual(null);
     });
@@ -433,7 +434,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
         + (soltas.some(n => n.documento_id === null)
           ? (podeDesfazer ? "Se a nota vinculada pelo RM não for desta medição, use ⋯ › Desfazer vínculo." : "Se a nota vinculada pelo RM não for desta medição, a administração desfaz o vínculo.")
           : "")
-        + (soltas.some(n => n.documento_id !== null) ? " A nota de PDF anexado que não for desta medição sai pela correção de cadastro do dono." : "")}</Nota>
+        + (soltas.some(n => n.documento_id !== null) ? `${soltas.some(n => n.documento_id === null) ? " " : ""}A nota de PDF anexado que não for desta medição sai pela correção de cadastro do dono.` : "")}</Nota>
       <div className="k-cartao k-cartao--sem-recuo medicao-tabela-solta">
         <table className="k-tabela k-tabela--compacta k-tabela--blocos" aria-label="Notas vinculadas fora das esperadas">
           <tbody>

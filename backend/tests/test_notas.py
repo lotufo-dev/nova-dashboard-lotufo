@@ -863,6 +863,21 @@ def test_sem_valor_exato_decide_a_natureza_lida(conn, usuario, par_integra, _tex
     assert notas.destino_no_par(conn, reaj, {**lida, "natureza": None}) == reaj      # sem indicio: onde foi solta
 
 
+def test_nota_de_consorciada_vai_para_a_metade_com_a_saida_dela(conn, usuario, par_integra, _texto):
+    """Segunda revisao: a consorciada nao ocupa saida da Lotufo; vale a saida DELA de valor exato no espelho da metade,
+    mesmo com a descricao sem "REAJUSTE" (a leitura diz "medicao")."""
+    exe, reaj, _, _ = par_integra
+    esp = notas._espelho_vigente(conn, reaj)
+    s_beta = {**next(s for s in esp["saidas"] if s["emissor"] != "lotufo"), "chave": "reajuste-beta",
+              "natureza": "reajuste", "valor": 777777}
+    conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps(esp["saidas"] + [s_beta]), esp["id"]))
+    conn.commit()
+    cnpj = conn.execute("SELECT cnpj FROM entidades WHERE chave=?", (s_beta["emissor"],)).fetchone()[0]
+    lida = {"ok": True, "numero": 9001, "valor_centavos": 777777, "prestador_cnpj": cnpj, "natureza": "medicao"}
+    assert notas.destino_no_par(conn, exe, lida) == reaj
+    assert notas.destino_no_par(conn, exe, {**lida, "valor_centavos": 1}) == exe
+
+
 def test_nota_digitada_do_reajuste_vai_para_o_reajuste(conn, usuario, par_integra, _texto):
     exe, reaj, _, s_reaj = par_integra
     _texto("")

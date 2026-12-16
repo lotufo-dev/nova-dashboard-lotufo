@@ -527,13 +527,24 @@ def _livre_com_valor(conn, medicao_id: int, valor: int) -> bool:
     return any(e["nota_id"] is None and e["valor"] == valor for e in esperadas(conn, medicao_id))
 
 
+def _saida_do_emissor(conn, medicao_id: int, emissor: str | None, valor: int) -> bool:
+    """Ha' no espelho vigente da medicao, na natureza dela, uma saida do `emissor` (a consorciada) com este valor."""
+    m = conn.execute("SELECT tipo FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    esp = _espelho_vigente(conn, medicao_id)
+    if not emissor or m is None or esp is None:
+        return False
+    natureza = next((k for k, v in espelho.TIPO_POR_NATUREZA.items() if v == m["tipo"]), None)
+    return any(s["natureza"] == natureza and s["emissor"] == emissor and s["valor"] == valor for s in esp["saidas"])
+
+
 def destino_no_par(conn, medicao_id: int, lida: dict) -> int:
     """Issue #1072 (decisao do dono de 16/12/2026: uma area de envio so' para o par, a separacao e' por empresa): a
     medicao do par execucao <-> reajuste (`medicoes.outra_metade`) a que a nota lida pertence, partindo da medicao em
     que o PDF foi solto. A nota da Lotufo vai para a metade que tem uma saida esperada LIVRE de valor exato igual ao
-    da nota (as duas com valor igual: decide a natureza lida da descricao); sem saida de valor exato, e para a nota de
-    consorciada (que nao ocupa saida da Lotufo), decide a natureza lida ("REAJUSTE..." vai ao reajuste). A nota ja'
-    vinculada a uma das metades fica nela. Sem par, sem leitura ou sem indicio, fica onde foi solta."""
+    da nota (as duas com valor igual: decide a natureza lida da descricao); a nota de consorciada vai para a metade cujo
+    espelho tem uma saida daquela empresa com o valor dela (segunda revisao). Sem saida de valor exato decide a
+    natureza lida da descricao: "REAJUSTE..." vai ao reajuste, e a leitura sem outra marca diz "medicao" (a execucao).
+    A nota ja' vinculada a uma das metades fica nela. Sem par ou sem leitura, fica onde foi solta."""
     m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
     if m is None or not lida.get("ok"):
         return medicao_id
@@ -552,8 +563,9 @@ def destino_no_par(conn, medicao_id: int, lida: dict) -> int:
             return ja["medicao_id"]
     tipo_lido = _TIPO_DA_NATUREZA_LIDA.get(lida.get("natureza") or "")
     pela_natureza = next((i for i, t in metades.items() if t == tipo_lido), None)
-    if da_lotufo:
-        com_valor = [i for i in metades if _livre_com_valor(conn, i, lida["valor_centavos"])]
+    if ent is not None:
+        com_valor = [i for i in metades if (_livre_com_valor(conn, i, lida["valor_centavos"]) if da_lotufo
+                                            else _saida_do_emissor(conn, i, ent.get("chave"), lida["valor_centavos"]))]
         if len(com_valor) == 1:
             return com_valor[0]
         if len(com_valor) == 2 and pela_natureza is not None:
@@ -729,7 +741,10 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
         # issue #1072: a nota digitada do PDF solto na area do par vai para a metade que tem a saida livre de valor
         # exato igual, e o documento vai junto (fica na auditoria)
         par = medicoes.outra_metade(conn, m)
-        if (par is not None and not _livre_com_valor(conn, medicao_id, valor_centavos)
+        # (segunda revisao) o PDF que veio da resposta do faturamento fica na medicao da resposta
+        da_resposta = conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE documento_id=?",
+                                   (documento_id,)).fetchone()
+        if (par is not None and da_resposta is None and not _livre_com_valor(conn, medicao_id, valor_centavos)
                 and _livre_com_valor(conn, par["id"], valor_centavos)):
             conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
             auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],

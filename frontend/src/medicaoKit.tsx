@@ -258,15 +258,10 @@ export function Recolhe({ titulo, children }: { titulo: ReactNode; children: Rea
   );
 }
 
-/** "Feito em 05/11/2026", no alto do passo feito, com "Ir ao passo atual (…)" quando a medicao segue aberta. */
-export function FeitoEm({ data, extra, atual, aoIrAtual }: { data: ReactNode; extra?: ReactNode; atual?: string | null; aoIrAtual?: () => void }) {
-  return (
-    <div className="k-aviso k-aviso--bom k-aviso--linha">
-      <IconeKit nome="feito" className="k-aviso__icone" />
-      <p className="k-aviso__texto"><strong>Feito em {data}</strong>{extra}</p>
-      {atual && aoIrAtual && <div className="k-aviso__acoes"><BotaoLink onClick={aoIrAtual}>Ir ao passo atual ({atual})</BotaoLink></div>}
-    </div>
-  );
+/** O aviso "Feito em 05/11/2026 · Ir ao passo atual (…)" no alto do passo feito saiu a pedido do dono (16/12/2026,
+ *  #1072): a barra de passos ja' diz o passo feito e o da vez. Fica a assinatura para os passos que o chamam. */
+export function FeitoEm(_: { data: ReactNode; extra?: ReactNode; atual?: string | null; aoIrAtual?: () => void }) {
+  return null;
 }
 
 /** #955 (P32): o passo que a medicao passou sem ele ser feito pelo sistema (o escape "Emitir espelho direto"). Fica
