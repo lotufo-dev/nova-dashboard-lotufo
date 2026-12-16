@@ -96,9 +96,9 @@ export function colunas(empresas: EmpresaDoc[], ordem: string[]): string[] {
 export type Nivel = "ok" | "atencao" | "acao" | "neutro";
 
 /** A ordem das certidoes nos cartoes e na tabela da empresa (a do desenho aprovado); tipo novo vai para o fim. */
-export const ORDEM_CERTIDOES = ["federal", "estadual", "municipal", "fgts", "trabalhista", "falencia"];
+export const ORDEM_CERTIDOES = ["federal", "estadual", "municipal", "municipal_vg", "fgts", "trabalhista", "falencia"];
 export const NOME_CURTO: Record<string, string> = {
-  federal: "Federal", estadual: "Estadual", municipal: "Municipal", fgts: "FGTS", trabalhista: "Trabalhista", falencia: "Falência",
+  federal: "Federal", estadual: "Estadual", municipal: "Municipal", municipal_vg: "Municipal VG", fgts: "FGTS", trabalhista: "Trabalhista", falencia: "Falência",
 };
 
 /** As certidoes da empresa na ordem do desenho. */

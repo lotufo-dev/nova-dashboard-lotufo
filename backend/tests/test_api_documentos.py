@@ -202,8 +202,25 @@ def test_digitada_com_validade_de_2099_e_recusada(client_admin, monkeypatch):
 
 
 # Gate Sol S5 (10/10/2026): teto por tipo, pelos prazos reais das certidoes de producao mais uma folga.
+def test_municipal_de_varzea_grande_grava_no_tipo_proprio(client_admin, monkeypatch):
+    """Issue #1083: a municipal de Varzea Grande e' lida e gravada no tipo dela, sem tomar o lugar da de Cuiaba."""
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 11, 25))
+    _texto(monkeypatch, "municipal-vg-alfa")
+    r = client_admin.post("/api/documentos/certidoes/ler", files=_arq())
+    assert r.status_code == 200 and r.json()["ok"] is True, r.text
+    assert r.json()["leitura"]["tipo"] == "municipal_vg"
+    g = client_admin.post("/api/documentos/certidoes", files=_arq("vg.pdf"))
+    assert g.status_code == 201, g.text
+    assert (g.json()["leitura"], g.json()["tipo"], g.json()["validade"]) == ("automatica", "municipal_vg", "2026-12-23")
+    conn = db.get_conn()
+    tipos = {r[0] for r in conn.execute(
+        "SELECT t.chave FROM certidoes c JOIN certidao_tipos t ON t.id=c.tipo_id WHERE c.estado='vigente'")}
+    conn.close()
+    assert "municipal_vg" in tipos and "municipal" not in tipos
+
+
 TETOS = {"federal": (185, "federal"), "trabalhista": (185, "trabalhista"), "estadual": (65, "estadual"),
-         "municipal": (95, "municipal"), "fgts": (35, "FGTS"), "falencia": (60, "falência")}
+         "municipal": (95, "municipal"), "municipal_vg": (95, "municipal de Várzea Grande"), "fgts": (35, "FGTS"), "falencia": (60, "falência")}
 
 
 @pytest.mark.parametrize("tipo", sorted(TETOS))

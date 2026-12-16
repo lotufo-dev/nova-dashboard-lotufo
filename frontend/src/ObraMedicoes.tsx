@@ -113,6 +113,9 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
       passo = <PassosBarra nome="Aguardando pagamento" passo={5} total={5} tudoFeito />;
     } else if (n) {
       passo = <PassosBarra nome={PASSOS_MEDICAO[n - 1]} passo={n - 1} total={5} />;
+    } else if (m.estado === "prevista") {
+      // #1081: a prevista nao tem linha no andamento (o fluxo dela ainda nao comecou); o traco parecia passo perdido
+      passo = <Selo tom="neutro" pequeno>Prevista</Selo>;
     } else {
       passo = <Traco />;
     }
@@ -186,8 +189,15 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
 export type PontoCurva = {
   competencia: string; previsto_centavos: number; medido_execucao_centavos: number; medido_reajuste_centavos: number;
   medido_projeto_centavos: number; pedido_execucao_centavos?: number | null; aprovado_execucao_centavos?: number | null;
-  atestado_pendente: boolean;
+  atestado_pendente: boolean; pendente_por_tipo?: Partial<Record<"execucao" | "reajuste" | "projeto", boolean>>;
 };
+
+/** O medido do mes no Previsto x medido: execucao e projeto, como o medido e o saldo da obra (#742, docs/adr/0012); o
+ *  reajuste fica fora, em serie propria. #1081: so' a execucao zerava a curva da obra que so' mede projeto (Terminais
+ *  BRT), com o cartao do alto dizendo o medido certo. */
+export function medidoDoMes(p: Pick<PontoCurva, "medido_execucao_centavos" | "medido_projeto_centavos">): number {
+  return (p.medido_execucao_centavos || 0) + (p.medido_projeto_centavos || 0);
+}
 type Curva = { curva: PontoCurva[] };
 type VersaoCronograma = { numero: number; vigente: boolean };
 
@@ -209,7 +219,7 @@ function Grafico({ pontos, versao, hoje }: { pontos: PontoCurva[]; versao: numbe
   const temPrev = pontos.some(p => p.previsto_centavos > 0);
   const acum = (f: (p: PontoCurva) => number) => { let s = 0; return pontos.map(p => (s += f(p))); };
   const P = temPrev ? acum(p => p.previsto_centavos) : null;
-  const M = acum(p => p.medido_execucao_centavos).map((v, i) => (i <= iHoje ? v : null));
+  const M = acum(medidoDoMes).map((v, i) => (i <= iHoje ? v : null));
   const maior = Math.max(...(P ?? [0]), ...M.filter((v): v is number => v !== null), 1);
   const { passo, topo } = escala(maior);
   const xp = (i: number) => ((i + 0.5) / n) * 100;
@@ -265,7 +275,7 @@ function Grafico({ pontos, versao, hoje }: { pontos: PontoCurva[]; versao: numbe
                 <div className="k-grafico-dica">
                   <p className="k-grafico-dica__titulo">{fmtMesAno(p.competencia)}</p>
                   {P && linhaDica("Previsto no mês", p.previsto_centavos, true)}
-                  {linhaDica("Medido no mês", i <= iHoje ? p.medido_execucao_centavos : null, false)}
+                  {linhaDica("Medido no mês", i <= iHoje ? medidoDoMes(p) : null, false)}
                   {P && linhaDica("Previsto acumulado", P[i], true, true)}
                   {linhaDica("Medido acumulado", M[i], false, !P)}
                 </div>
@@ -304,7 +314,12 @@ function Grafico({ pontos, versao, hoje }: { pontos: PontoCurva[]; versao: numbe
 /** A situacao de uma competencia na Tabela: aprovado, provisorio (pedido sem boletim), sem medicao ou em aberto. */
 export function situacaoDaCompetencia(p: PontoCurva, emTrabalho: string): { tom?: "alerta" | "info"; texto: string } | null {
   const pedido = p.pedido_execucao_centavos ?? null, aprovado = p.aprovado_execucao_centavos ?? null;
-  if (pedido === null && aprovado === null && !p.medido_execucao_centavos) {
+  const semExecucao = pedido === null && aprovado === null && !p.medido_execucao_centavos;
+  // #1081: a competencia que so' mediu projeto tem medicao; provisoria enquanto o projeto nao foi atestado
+  if (semExecucao && p.medido_projeto_centavos) {
+    return p.pendente_por_tipo?.projeto ? { tom: "info", texto: "provisório" } : { texto: "Aprovado" };
+  }
+  if (semExecucao) {
     if (p.competencia === emTrabalho) return { tom: "alerta", texto: "em aberto" };
     return p.competencia < emTrabalho ? { texto: "sem medição" } : null;
   }
