@@ -1405,6 +1405,9 @@ def test_carta_com_a_data_escolhida_e_nunca_depois_de_hoje(cenario):
     depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.montar' ORDER BY id DESC LIMIT 1")
                         .fetchone()[0])
     assert depois["data_carta"] == "2026-09-02"
+    assert protocolo.data_da_carta(c, protocolo._linha(c, pid)) == "2026-09-02"
+    with pytest.raises(ValueError, match="antes de 01/09/2026"):
+        protocolo.montar(c, ids["uid"], pid, data_carta=D(2026, 8, 31))
 
 
 def test_assunto_da_carta_mtpar_em_minuscula_e_o_reajuste_como_no_word(cenario):

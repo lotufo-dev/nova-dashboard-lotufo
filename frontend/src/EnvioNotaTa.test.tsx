@@ -537,6 +537,13 @@ describe("Envio da nota no kit", () => {
       .toEqual({ refazer_texto: true, data: "2026-12-14" });
   });
 
+  it("#1090: montar de novo começa na data da última montagem, não em hoje", async () => {
+    responder(det({ pendencias: [], remontar: true, situacao_protocolo: "montado",
+      carta: { oficio: "362/2026", paginas: ["Carta"], data: "2026-12-14" } }));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    await waitFor(() => expect((screen.getByLabelText(/Data da carta/) as HTMLInputElement).value).toBe("2026-12-14"));
+  });
+
   it("carta assinada (issue #956, parte B): o selo da conferência em segundo plano, relida até terminar; Divergente diz o porquê", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

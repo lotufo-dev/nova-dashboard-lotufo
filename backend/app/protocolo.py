@@ -662,6 +662,7 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", ofic
 
 FISCAL_MTPAR = "Fiscal de Obra"
 DATA_DA_CARTA_FUTURA = "A data da carta não pode ser depois de hoje."
+DATA_DA_CARTA_ANTIGA = "A data da carta não pode ser antes de {inicio}, o início do período da medição."
 
 
 def _medicao_no_assunto(m: dict) -> str:
@@ -1085,6 +1086,10 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         raise ValueError(DATA_DA_CARTA_FUTURA)
     dia = data_carta or hoje
     p = _linha(conn, protocolo_id)
+    if data_carta:      # a carta nao sai antes do periodo que ela encaminha (o fiscal da data e' o daquele tempo)
+        inicio = min(datetime.date.fromisoformat(m["competencia"] + "-01") for m in _medicoes(conn, protocolo_id))
+        if data_carta < inicio:
+            raise ValueError(DATA_DA_CARTA_ANTIGA.format(inicio=inicio.strftime("%d/%m/%Y")))
     _editavel(p, conn)
     c = _contrato(conn, p["contrato_id"])
     familia, regras, _ = _orgao(conn, c)
@@ -1462,6 +1467,14 @@ def _texto_montado(conn, p: dict) -> str | None:
                      "AND entidade_id=? AND json_extract(depois, '$.sha256')=? ORDER BY id DESC LIMIT 1",
                      (str(p["id"]), p["montado_sha256"])).fetchone()
     return json.loads(r["depois"]).get("corpo") if r and r["depois"] else None
+
+
+def data_da_carta(conn, p: dict) -> str | None:
+    """Issue #1090: a data (ISO) que a ultima montagem imprimiu na carta, da auditoria; None se nunca montou ou se a
+    montagem e' de antes do campo."""
+    r = conn.execute("SELECT depois FROM audit_log WHERE acao='protocolo.montar' AND entidade='protocolo' "
+                     "AND entidade_id=? ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
+    return json.loads(r["depois"]).get("data_carta") if r and r["depois"] else None
 
 
 # Issue #448 (revisor e gate Sol, rodada 1): o pacote montado antes desta versao nao guardou o texto da carta; enviado

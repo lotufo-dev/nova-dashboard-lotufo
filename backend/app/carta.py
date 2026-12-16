@@ -294,11 +294,12 @@ def _corpo(pdf: _Doc, corpo: str, entrelinha: float = 1.0, recuo: bool = True) -
                 pdf.ln(2)
                 pdf.linha(linha[2:].strip(), "B")
             elif (m := _ITEM.match(linha)):
-                pdf.set_x(pdf.l_margin + RECUO_ITEM)
+                # a lista em romanos ("i. Nota fiscal") como no Word; a numerada (justificativa digitada) como antes
+                pdf.set_x(pdf.l_margin + (8 if m.group(1).isdigit() else RECUO_ITEM))
                 pdf.set_font(pdf.fonte, "", 11)
                 pdf.multi_cell(0, altura, pdf.t(f"{m.group(1)}. {m.group(2)}"), new_x="LMARGIN", new_y="NEXT")
             elif bruta.startswith("   "):       # sub-item (SES: "Sendo: 41ª Medição – R$ ...")
-                pdf.set_x(pdf.l_margin + RECUO_ITEM + 6)
+                pdf.set_x(pdf.l_margin + 14)
                 pdf.set_font(pdf.fonte, "", 11)
                 pdf.multi_cell(0, altura, pdf.t(linha), new_x="LMARGIN", new_y="NEXT")
             elif recuo:

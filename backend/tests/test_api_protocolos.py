@@ -1000,4 +1000,6 @@ def test_montar_com_a_data_da_carta_pela_api(api):
                   json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
     r = cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2999-01-01"})
     assert r.status_code == 422 and r.json()["detail"] == "A data da carta não pode ser depois de hoje."
-    assert cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-01-05"}).status_code == 200
+    r = cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-08-31"})
+    assert r.status_code == 422 and "antes de 01/09/2026" in r.json()["detail"]
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-09-05"}).status_code == 200
