@@ -1219,31 +1219,37 @@ describe("Página da medição: a planilha/carta", () => {
     await waitFor(() => expect(aba("Espelhos").getAttribute("aria-disabled")).toBe("true"));
   });
 
-  it("depois do boletim: o espelho espera a conferência; o passo da planilha, quando confere, também libera", async () => {
+  // #1076: a revisao so' fica pendente antes do boletim; depois dele o espelho nao espera a leitura da planilha/carta
+  it("depois do boletim, o espelho não espera a conferência da planilha/carta (#1076)", async () => {
     responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido"), "/api/medicoes/5": new Promise(() => {}) });
     const { container } = pagina();
     const corpo = await painel("Espelhos");
-    expect(container.querySelector("[data-espelho]")).toBeNull();
-    expect(within(corpo).getByText("O espelho espera o envio da planilha e carta ao órgão.")).toBeTruthy();
-    cleanup();
-    responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido"), "/api/medicoes/5": new Promise(() => {}) });
-    irPara("passo-1");
-    const segundo = pagina();
-    await painel("Planilha e carta");
-    fireEvent.click(screen.getByRole("button", { name: "Sem revisão (teste)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Espelhos)" }));
-    await painel("Espelhos");
-    expect(segundo.container.querySelector("[data-espelho]")).not.toBeNull();
+    expect(container.querySelector("[data-espelho]")).not.toBeNull();
+    expect(within(corpo).queryByText("O espelho espera o envio da planilha e carta ao órgão.")).toBeNull();
   });
 
-  it("depois do boletim, a falha da conferência avisa nos Espelhos, com Tentar novamente (code-review)", async () => {
+  it("medição antiga, sem planilha/carta registrada, com o boletim: os Espelhos oferecem o espelho (#1076)", async () => {
+    responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido", { planilha_enviada_em: null }),
+      "/api/medicoes/5": detalhePlanilha("boletim_recebido", { planilhas: [], planilha_enviada_em: null }) });
+    const { container } = pagina();
+    const corpo = await painel("Espelhos");
+    await waitFor(() => expect(container.querySelector("[data-espelho]")).not.toBeNull());
+    expect(within(corpo).queryByText("O espelho espera o envio da planilha e carta ao órgão.")).toBeNull();
+  });
+
+  it("depois do boletim, a falha da leitura da planilha/carta não segura os Espelhos (#1076)", async () => {
     responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido") });
     trocar("/api/medicoes/5", () => { throw new Error("caiu"); });
     const { container } = pagina();
     const corpo = await painel("Espelhos");
-    expect(await within(corpo).findByText("Não foi possível conferir a planilha/carta.")).toBeTruthy();
-    expect(within(corpo).getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
-    expect(container.querySelector("[data-espelho]")).toBeNull();
+    await waitFor(() => expect(container.querySelector("[data-espelho]")).not.toBeNull());
+    expect(within(corpo).queryByText("Não foi possível conferir a planilha/carta.")).toBeNull();
+  });
+
+  it("planilha enviada sem planilha/carta registrada no detalhe: nada a conferir, o espelho segue (#1076)", async () => {
+    responder({ ...ENVIADA, "/api/medicoes/5": { id: 5, estado: "planilha_enviada" } });
+    pagina();
+    await waitFor(() => expect(aba("Espelhos").getAttribute("aria-disabled")).toBeNull());
   });
 
   it("a conferência da revisão que chega depois devolve a página ao passo da vez: o passo futuro não abre (#925)", async () => {
