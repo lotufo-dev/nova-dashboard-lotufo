@@ -115,7 +115,8 @@ function Linha({ p, robo, podeEditar, ir, destaque }: {
         <>
           <td data-rotulo="Setor"><span className="k-tabela__forte">{p.setor || "—"}</span></td>
           <td colSpan={2} className="sg-c-situacao" data-rotulo="Situação">
-            <span className="k-selo k-selo--pequeno k-selo--neutro">{ROTULO_ENCERRADO_KIT[p.encerrado]}</span>
+            {/* #1082: o selo e' a resposta da coluna: no tamanho normal (14 px); cinza-700 sobre cinza-100, 9,6:1 */}
+            <span className="k-selo k-selo--neutro">{ROTULO_ENCERRADO_KIT[p.encerrado]}</span>
             {p.encerramento && <span className="k-tabela__sub">{p.encerramento.motivo} · {p.encerramento.por}, {fmtData(p.encerramento.em)}</span>}
           </td>
         </>
