@@ -75,9 +75,31 @@ describe("numero que conta", () => {
     passar(150);
     expect(result.current).toBeGreaterThan(1000);
     expect(result.current).toBeLessThan(2000);
-    passar(500);
+    passar(1000);
     expect(result.current).toBe(2000);
     expect(quadros).toHaveLength(0);
+  });
+
+  it("conta em 0,9 s, como no video: ainda contando aos 600 ms, ja' no valor aos 900 ms", () => {
+    ligarMovimento();
+    const { result, rerender } = renderHook(({ v }) => useNumeroQueConta(v), { initialProps: { v: 0 } });
+    rerender({ v: 1000 });
+    passar(0);
+    passar(600);
+    expect(result.current).toBeGreaterThan(900);   // sai rapido: aos 2/3 do tempo ja' passou de 96%
+    expect(result.current).toBeLessThan(1000);
+    passar(300);
+    expect(result.current).toBe(1000);
+  });
+
+  it("o quadro com hora de antes do inicio nao faz o numero recuar", () => {
+    ligarMovimento();
+    agora = 100;
+    const { result, rerender } = renderHook(({ v }) => useNumeroQueConta(v), { initialProps: { v: 2450 } });
+    rerender({ v: 8920 });
+    const fila = quadros; quadros = [];
+    act(() => { for (const q of fila) q(90); });   // quadro que comecou 10 ms antes de a contagem partir
+    expect(result.current).toBe(2450);
   });
 
   it("um valor novo no meio da contagem parte do que esta' na tela", () => {

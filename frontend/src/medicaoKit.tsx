@@ -48,7 +48,7 @@ export function Botao({ tom = "contorno", pequeno, igual, icone, ocupado, gerund
       aria-busy={ocupado || undefined} aria-disabled={ocupado || resto["aria-disabled"] || undefined}
       onClick={ev => { if (ocupado || resto["aria-disabled"] === true || resto["aria-disabled"] === "true") { ev.preventDefault(); return; } onClick?.(ev); }}>
       {ocupado ? <><Girador />{gerundio ?? children}</>
-        : confirmado ? <><IconeKit nome="visto" className="k-botao__visto" />{confirmacao!.texto}</>
+        : confirmado ? <><IconeKit nome="visto" className="k-botao__visto" /><span className="k-botao__feito">{confirmacao!.texto}</span></>
         : <>{icone && <IconeKit nome={icone} />}{children}</>}
     </button>
   );

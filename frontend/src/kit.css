@@ -183,9 +183,11 @@
   /* resposta ao clique (#1006): o botão afunda já no toque (40 ms, sem esperar o servidor) e o visto da confirmação salta
      de leve ao aparecer; o anel em volta do visto marca só o fim das tarefas longas (envio ao faturamento e ao órgão) */
   --k-duracao-imediata: var(--duracao-imediata);   /* o botão afundando ao clicar (40 ms) */
-  --k-escala-pressionado: 0.97;            /* quanto o botão afunda */
+  --k-escala-pressionado: 0.96;            /* quanto o botão afunda */
   --k-duracao-visto: 240ms;                /* o visto da confirmação saltando */
   --k-duracao-anel: 600ms;                 /* o anel em volta do visto do fim da tarefa longa */
+  --k-atraso-anel: 100ms;
+  --k-duracao-traco: 100ms;                /* o "Salvo" subindo e, logo depois, o traço do visto se desenhando (vídeo 5) */                  /* o anel sai do visto ainda no salto dele, não depois (vídeo 3) */
   --k-espera-esqueleto: 300ms;             /* o esqueleto só aparece se a leitura passar disto (regra da casca) */
 
   /* área de toque (conferência): a área que recebe o clique nas peças desenhadas com menos de 40 px (o X do chip, o ⓘ, a
@@ -521,13 +523,18 @@
   background: transparent; color: var(--ta-cinza-700); font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500;
   white-space: nowrap; text-decoration: none; vertical-align: middle; box-shadow: var(--ta-sombra-xs); cursor: pointer; user-select: none;
   transition: background-color var(--k-duracao-curta) var(--curva-mover), border-color var(--k-duracao-curta) var(--curva-mover), color var(--k-duracao-curta) var(--curva-mover),
-    transform var(--k-duracao-imediata) var(--curva-mover); }
+    transform var(--duracao-soltar) var(--curva-entrar); }
 .k-botao .k-icone { width: 20px; height: 20px; }
 /* pressionado (#1006): afunda no toque e volta ao soltar; não espera a resposta do servidor. Agindo ou desligado, não afunda. */
-.k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--k-escala-pressionado)); }
-/* confirmado (#1006): o texto vira o feito ("Salvo") com o visto, que salta de leve ao aparecer; a região viva ao lado
-   (.k-so-leitor, role=status) anuncia. Volta ao texto normal sozinho (useConfirmacao). */
-.k-botao__visto { color: var(--ta-verde-600); animation: k-visto-salta var(--k-duracao-visto) var(--curva-entrar) both; }
+.k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(var(--k-escala-pressionado));
+  transition-duration: var(--k-duracao-curta), var(--k-duracao-curta), var(--k-duracao-curta), var(--k-duracao-imediata); }
+/* confirmado (#1006; vídeo 5, "Animate useful feedback"): o texto vira o feito ("Salvo") subindo de leve e o visto se
+   desenha logo depois, como no vídeo (troca em ~100 ms, traço em ~100 ms); a região viva ao lado (.k-so-leitor,
+   role=status) anuncia. Volta ao texto normal sozinho (useConfirmacao). O desfoque da troca do vídeo ficou de fora
+   (decisão do dono de 15/12/2026: nada de texto saindo do desfoque). */
+.k-botao__visto { color: var(--ta-verde-600); }
+.k-botao__visto path { stroke-dasharray: 21; animation: k-visto-traco var(--k-duracao-traco) var(--curva-entrar) var(--k-duracao-traco) both; }
+.k-botao__feito { display: inline-block; animation: k-feito-sobe var(--k-duracao-traco) var(--curva-entrar) both; }
 .k-botao--cheio .k-botao__visto, .k-botao--perigo .k-botao__visto { color: currentColor; }
 .k-botao:not(.k-botao--icone):has(> .k-icone:first-child:not(:last-child)) { padding-left: var(--k-espaco-4); }
 .k-botao:not(.k-botao--icone):has(> .k-icone:last-child:not(:first-child)) { padding-right: var(--k-espaco-4); }
@@ -576,11 +583,18 @@
 .k-botao__seta { width: 16px; height: 16px; flex: none; transition: transform var(--k-duracao-curta) var(--curva-mover); }
 .k-botao .k-botao__seta { width: 16px; height: 16px; }
 .k-botao[aria-expanded="true"] .k-botao__seta { transform: rotate(180deg); }
-/* o ícone do menu que vira o X (#1009): as linhas de cima e de baixo descem ao meio e giram; a do meio some */
-.k-icone-menu path { transform-box: view-box; transform-origin: 12px 12px; transition: transform var(--duracao-longa) var(--curva-mover), opacity var(--duracao-longa) var(--curva-mover); }
-[aria-expanded="true"] > .k-icone-menu .k-icone-menu__cima { transform: rotate(45deg) translateY(6px); }
-[aria-expanded="true"] > .k-icone-menu .k-icone-menu__meio { opacity: 0; }
-[aria-expanded="true"] > .k-icone-menu .k-icone-menu__baixo { transform: rotate(-45deg) translateY(-6px); }
+/* o ícone do menu que vira o X (#1009; vídeo 2, "Icon morphing", rotate ±45° · 300 ms): em dois tempos, como no vídeo.
+   Abrindo, as linhas de cima e de baixo descem ao meio (a do meio encolhe e some) e depois giram; fechando, desgiram e
+   depois se afastam. Metade dos 300 ms para cada tempo: translate e rotate são propriedades separadas, cada uma com o
+   seu atraso. */
+.k-icone-menu path { transform-box: view-box; transform-origin: 12px 12px;
+  transition: translate var(--k-meio-icone) var(--curva-mover) var(--k-meio-icone), rotate var(--k-meio-icone) var(--curva-mover),
+    scale var(--k-meio-icone) var(--curva-mover) var(--k-meio-icone), opacity var(--k-meio-icone) var(--curva-mover) var(--k-meio-icone); }
+.k-icone-menu { --k-meio-icone: calc(var(--duracao-longa) / 2); }
+[aria-expanded="true"] > .k-icone-menu path { transition-delay: 0s, var(--k-meio-icone), 0s, 0s; }
+[aria-expanded="true"] > .k-icone-menu .k-icone-menu__cima { translate: 0 6px; rotate: 45deg; }
+[aria-expanded="true"] > .k-icone-menu .k-icone-menu__meio { scale: 0 1; opacity: 0; }
+[aria-expanded="true"] > .k-icone-menu .k-icone-menu__baixo { translate: 0 -6px; rotate: -45deg; }
 
 /* grupo de botões colados (Button Group do TailAdmin): ações irmãs da mesma coisa ("Arquivar | Relatório"). Não é aba nem
    filtro: trocar de vista é .k-abas, mudar a forma de ver é .k-segmentos, recortar a lista é .k-chip, andar de competência é
@@ -645,11 +659,14 @@
 @keyframes k-entrar-esquerda { from { opacity: 0; transform: translateX(-8px); } }
 /* #1006: o visto que confirma salta de leve (passa um pouco do tamanho e assenta); o anel do fim da tarefa longa abre e some */
 @keyframes k-visto-salta { from { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: none; opacity: 1; } }
-@keyframes k-anel { from { transform: scale(0.8); opacity: 0.6; } to { transform: scale(1.6); opacity: 0; } }
+/* o anel (vídeo 3, "um movimento extra reforça o principal"): nasce na borda do visto e abre até 1,6 vez, sumindo */
+@keyframes k-visto-traco { from { stroke-dashoffset: 21; } to { stroke-dashoffset: 0; } }
+@keyframes k-feito-sobe { from { opacity: 0; transform: translateY(6px); } }
+@keyframes k-anel { from { transform: scale(1); opacity: 0.6; } to { transform: scale(1.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   /* fora da .k-pagina também (a <dialog> da janela, a pilha de mensagens no topo): o botão não afunda e o visto aparece parado */
   .k-botao:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
-  .k-botao__visto, .k-marco, .k-marco::after { animation: none !important; }
+  .k-botao__visto, .k-botao__visto path, .k-botao__feito, .k-marco, .k-marco::after { animation: none !important; }
   .k-pagina *, .k-pagina *::before, .k-pagina *::after { transition: none !important; scroll-behavior: auto !important; }
   .k-pagina *:not(.k-girador), .k-pagina *::before, .k-pagina *::after { animation: none !important; }
   /* as partes que o "*" nao pega (#1009): o bloco que abre, o veu da janela e a passagem de uma pagina para outra */
@@ -1047,7 +1064,7 @@
    100 px). "parada" na primeira medida: abrir a página não anima. A troca de vista continua na hora; só o fio se move. */
 .k-abas__lista[data-marca]::after, .k-passos__lista[data-marca]::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100px; height: 2px;
   background: var(--ta-marca); transform: translateX(var(--k-marca-x)) scaleX(var(--k-marca-escala)); transform-origin: 0 0; pointer-events: none; }
-.k-abas__lista[data-marca="pronta"]::after, .k-passos__lista[data-marca="pronta"]::after { transition: transform var(--duracao-media) var(--curva-mover); }
+.k-abas__lista[data-marca="pronta"]::after, .k-passos__lista[data-marca="pronta"]::after { transition: transform var(--duracao-deslizar) var(--curva-deslizar); }
 .k-abas__lista[data-marca] .k-abas__aba[aria-selected="true"], .k-abas__lista[data-marca] .k-abas__aba[aria-current="page"] { border-bottom-color: transparent; }
 .k-abas__aba[aria-selected="true"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info),
 .k-abas__aba[aria-current="page"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info) { background: var(--ta-marca-50); color: var(--ta-marca-forte); }
@@ -1087,7 +1104,7 @@
 .k-segmentos:not(.k-segmentos--quebra)[data-marca] { position: relative; }
 .k-segmentos:not(.k-segmentos--quebra)[data-marca]::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 0; width: 100px; border-radius: var(--ta-raio-6);
   background: var(--ta-branco); box-shadow: var(--ta-sombra-xs); transform: translateX(var(--k-marca-x)) scaleX(var(--k-marca-escala)); transform-origin: 0 0; pointer-events: none; }
-.k-segmentos:not(.k-segmentos--quebra)[data-marca="pronta"]::before { transition: transform var(--duracao-media) var(--curva-mover); }
+.k-segmentos:not(.k-segmentos--quebra)[data-marca="pronta"]::before { transition: transform var(--duracao-deslizar) var(--curva-deslizar); }
 .k-segmentos:not(.k-segmentos--quebra)[data-marca] > .k-segmentos__opcao, .k-segmentos:not(.k-segmentos--quebra)[data-marca] > .k-dica { z-index: 1; }
 .k-segmentos:not(.k-segmentos--quebra)[data-marca] .k-segmentos__opcao:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]) { background: transparent; box-shadow: none; }
 .k-segmentos__opcao[aria-pressed="true"] .k-contador:not(.k-contador--ruim):not(.k-contador--alerta):not(.k-contador--info),
@@ -3100,7 +3117,7 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
   animation: k-visto-salta var(--k-duracao-visto) var(--curva-entrar) both; }
 .k-marco > .k-toast__icone { grid-row: auto; }
 .k-marco::after { content: ""; position: absolute; inset: 0; border: 2px solid currentColor; border-radius: var(--ta-raio-redondo); opacity: 0; pointer-events: none;
-  animation: k-anel var(--k-duracao-anel) var(--curva-entrar) var(--k-duracao-visto) both; }
+  animation: k-anel var(--k-duracao-anel) var(--curva-entrar) var(--k-atraso-anel) both; }
 .k-toast--info .k-toast__icone { color: var(--ta-ceu-700); }
 .k-toast--alerta .k-toast__icone { color: var(--ta-ambar-600); }
 .k-toast__titulo { grid-column: 2; margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); }

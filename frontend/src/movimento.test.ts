@@ -14,8 +14,8 @@ const SRC = join(process.cwd(), "src");
 
 type Achado = { arquivo: string; linha: number; tipo: "duracao" | "curva" | "propriedade"; trecho: string };
 
-// O que pode transitar sem recalcular a tela: posicao e escala (transform), opacidade, desfoque (filter) e pintura.
-const PROPRIEDADES_LEVES = new Set(["transform", "opacity", "filter", "backdrop-filter", "color", "background",
+// O que pode transitar sem recalcular a tela: posicao e escala (transform, e translate/rotate/scale soltos), opacidade, desfoque (filter) e pintura.
+const PROPRIEDADES_LEVES = new Set(["transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "color", "background",
   "background-color", "border-color", "outline-color", "box-shadow", "visibility", "fill", "stroke", "all"]);
 
 // Excecoes: arquivo + propriedade + motivo. Cada uma precisa continuar achando o que desculpa. As duas do menu do kit

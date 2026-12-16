@@ -86,11 +86,13 @@ export function useNumeroQueConta(valor: number | null, chave?: string): number 
     if (chave && valor !== null) lembrados.set(chave, { valor, quando: Date.now() });
     const de = naTela.current;
     if (valor === null || de === null || de === valor || !podeAnimar()) { setMostrado(valor); return; }
-    const duracao = duracaoDoKit();
+    const duracao = duracaoDoKit("--duracao-contar", 900);
     const inicio = performance.now();
     let quadro = 0;
     const passo = (agora: number) => {
-      const t = Math.min(1, (agora - inicio) / duracao);
+      // o primeiro quadro pode vir com a hora de antes do inicio (o rAF passa a hora do comeco do quadro): sem o piso,
+      // a curva daria negativo e o numero recuaria antes de contar
+      const t = Math.min(1, Math.max(0, (agora - inicio) / duracao));
       const suave = 1 - Math.pow(1 - t, 3);      // sai rapido e assenta: a curva de entrada
       setMostrado(t >= 1 ? valor : Math.round(de + (valor - de) * suave));
       if (t < 1) quadro = requestAnimationFrame(passo);
