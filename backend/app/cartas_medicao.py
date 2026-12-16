@@ -375,7 +375,9 @@ def gerar(conn, medicao_id: int, papel: str, dados: dict, hoje: datetime.date | 
 # PDF montado de cada carta junta a carta, o PDF da planilha e os documentos marcados "vai no oficio" (#462).
 
 ARQUIVOS = {"planilha_pdf": ("PDF da planilha", "pdf"), "reajuste_xlsx": ("Planilha de reajuste", "xlsx"),
-            "reajuste_pdf": ("PDF da planilha de reajuste", "pdf")}
+            "reajuste_pdf": ("PDF da planilha de reajuste", "pdf"),
+            # #1078: a carta do reajuste que foi ao orgao por fora (Nova medicao, envio externo); fora dos pedidos do passo
+            "reajuste_carta": ("Carta do reajuste", "pdf")}
 MONTE_DE_NOVO = "A planilha foi revisada enquanto a carta era montada: monte a carta de novo"
 CARTA_REMONTADA = "A carta foi montada de novo enquanto o assinado subia: baixe a carta nova e assine de novo"
 SEM_ASSINATURA = "{rotulo} sem assinatura conferida"
@@ -425,6 +427,12 @@ def inserir_arquivo(conn, usuario_id: int, medicao_id: int, planilha_id: int, ti
     return aid
 
 
+def na_abertura_cadastro(conn, contrato_id: int) -> dict | None:
+    """O texto da carta cadastrado no contrato, ou None."""
+    r = conn.execute("SELECT carta_medicao FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    return do_contrato(dict(r)) if r else None
+
+
 def na_abertura(conn, contrato_id: int) -> dict:
     """O que a Nova medicao oferece anexar para as cartas: o PDF da planilha onde o sistema monta a carta e, com o
     reajuste preenchido, a planilha de reajuste e (se uma carta leva o reajuste) o PDF dela."""
@@ -432,7 +440,15 @@ def na_abertura(conn, contrato_id: int) -> dict:
     cadastro = do_contrato(dict(r)) if r else None
     return {"carta_montada": cadastro is not None,
             "reajuste_na_carta": cadastro is not None and any(p in ("reajuste", "medicao_reajuste")
-                                                               for p in papeis(cadastro, True))}
+                                                               for p in papeis(cadastro, True)),
+            "carta_do_reajuste": carta_propria_do_reajuste(cadastro)}
+
+
+def carta_propria_do_reajuste(cadastro: dict | None) -> bool:
+    """#1078: o reajuste enviado por fora tem carta propria (a pedir no registro): fora do cadastro que junta o reajuste
+    na carta da medicao (`junto`) ou que o manda sem carta (`sem_carta`). Sem texto cadastrado, a carta e' a pronta, e a
+    do reajuste e' propria."""
+    return cadastro is None or cadastro["reajuste"] not in ("junto", "sem_carta")
 
 
 def gravar_arquivos_da_abertura(conn, usuario_id: int, medicao_id: int, lista: list[dict]) -> None:

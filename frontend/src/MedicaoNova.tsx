@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, apiForm, mensagemDeErro } from "./api";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { api, apiForm, mensagemDeErro, type ProgressoDoEnvio } from "./api";
 import CampoValor from "./CampoValor";
 import { Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
 import { competenciaDaTela, competenciaParaTela, mascaraCompetencia } from "./CampoCompetencia";
@@ -43,6 +43,8 @@ type Sugestao = {
   /** #953 (`cartas_medicao.na_abertura`): o contrato tem o texto da carta cadastrado (o sistema monta o PDF) e uma das
    *  cartas leva o reajuste (pede o PDF da planilha de reajuste) */
   carta_montada?: boolean; reajuste_na_carta?: boolean;
+  /** #1078 (`cartas_medicao.carta_propria_do_reajuste`): o reajuste enviado por fora tem carta propria, pedida no registro */
+  carta_do_reajuste?: boolean;
 };
 /** Por onde a medicao comeca (#952). */
 export type Porta = "protocolar" | "externo" | "registrar" | "espelho";
@@ -159,7 +161,7 @@ function notaDoLido(l: Lido | undefined, noCampo: number | null): { tipo: "ajuda
 // ---------------------------------------------------------------------------------------------- reajuste junto
 
 // incompleta: a data-base digitada pela metade (#951), recusada no Registrar em vez de sumir
-type Reajuste = { valor: string; dataBase: string; incompleta?: boolean };
+type Reajuste = { valor: string; dataBase: string; incompleta?: boolean; justificativa?: string };
 /** Centavos com sinal -> o texto do campo ("1.234,56" ou "-1.234,56"). */
 function centavosParaCampo(c: number): string {
   const t = digitosParaBrl(String(Math.abs(c)));
@@ -173,9 +175,11 @@ const rotuloBase = (b: BaseSugerida) => (b.aplica_a ? `${fmtCompetencia(b.data_b
 
 /** A sugestao de reajuste da competencia e do nº (`/reajuste/sugestao`): sem base, o reajuste nao aparece, fora o
  *  contrato com reajuste e sem data-base no cadastro (#951, `data_base_digitavel`: a data-base e' digitada). Trocar a
- *  chave volta o campo a' sugestao nova; o digitado para uma competencia nao vai para outra. */
+ *  chave volta o campo a' sugestao nova; o digitado para uma competencia nao vai para outra.
+ *  `preencher` (#1078): o lancamento a' mao poe o sugerido no campo; o reajuste junto da planilha/carta nao (o campo
+ *  vem vazio, com o calculado ao lado: o valor sem documento nao entra sem a pessoa digitar). */
 function useReajuste(contratoId: number, competencia: string, numero: string, ativo: boolean, valor: Reajuste, aoMudar: (r: Reajuste) => void,
-  tipo = "") {
+  tipo = "", preencher = true) {
   const [sug, setSug] = useState<SugestaoReajuste | null>(null);
   const atual = useRef({ valor, aoMudar });
   useEffect(() => { atual.current = { valor, aoMudar }; });
@@ -197,37 +201,56 @@ function useReajuste(contratoId: number, competencia: string, numero: string, at
             // #951: sem data-base no cadastro, o pedido que a prevista desse nº ja' tem vem no campo (nada vai sem a
             // pessoa ver)
             const p = s.data_base_digitavel ? s.pedido_da_prevista : null;
-            if (p) atual.current.aoMudar({ valor: centavosParaCampo(p.valor_centavos), dataBase: p.data_base_mes ?? "" });
+            if (p) atual.current.aoMudar({ valor: preencher ? centavosParaCampo(p.valor_centavos) : "", dataBase: p.data_base_mes ?? "" });
             else zerar();
             return;
           }
           const dataBase = s.data_base_mes ?? s.bases[0].data_base_mes;
-          atual.current.aoMudar({ dataBase, valor: sugeridoDaBase(s, dataBase) });
+          atual.current.aoMudar({ dataBase, valor: preencher ? sugeridoDaBase(s, dataBase) : "" });
         })
         .catch(() => { if (vivo) { setSug(null); zerar(); } });
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
-  }, [contratoId, competencia, numero, ativo, tipo]);
+  }, [contratoId, competencia, numero, ativo, tipo, preencher]);
   return sug;
 }
 
-function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erroDataBase, lido }: {
+/** O reajuste calculado para a data-base escolhida (#1078): o sugerido do cadastro, que so' entra no campo pelo clique. */
+function calculadoDe(sug: SugestaoReajuste | null, valor: Reajuste): { centavos: number; texto: string } | null {
+  if (!sug) return null;
+  const base = sug.bases.find(b => b.data_base_mes === valor.dataBase);
+  if (base?.valor_centavos != null) {
+    const de = base.origem_texto ? `, ${base.origem_texto}` : "";
+    return { centavos: base.valor_centavos, texto: `Calculado: ${brl(base.valor_centavos)}, data-base ${fmtCompetencia(base.data_base_mes)}${de}.` };
+  }
+  const p = sug.bases.length === 0 && sug.data_base_digitavel ? sug.pedido_da_prevista : null;
+  return p ? { centavos: p.valor_centavos, texto: `Pedido já registrado na prevista: ${brl(p.valor_centavos)}.` } : null;
+}
+
+function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erroDataBase, erroJustificativa, lido }: {
   sug: SugestaoReajuste; valor: Reajuste; aoMudar: (r: Reajuste) => void; numero: string; desligado?: boolean; erroValor?: string; erroDataBase?: string;
-  lido?: Lido;
+  erroJustificativa?: string; lido?: Lido;
 }) {
   const base = sug.bases.find(b => b.data_base_mes === valor.dataBase);
-  const prevista = sug.bases.length === 0 && sug.pedido_da_prevista && valor.valor !== ""
-    && valor.valor === centavosParaCampo(sug.pedido_da_prevista.valor_centavos) ? "pedido já registrado na prevista" : null;
-  const origem = base?.origem_texto && valor.valor !== "" && valor.valor === sugeridoDaBase(sug, valor.dataBase) ? base.origem_texto : null;
   const centavos = valorComSinal(valor.valor);
   const daPlanilha = notaDoLido(lido, centavos);
-  const nota = daPlanilha?.tipo === "ajuda" ? null : base?.aviso ?? origem ?? prevista;
+  const calculado = calculadoDe(sug, valor);
+  // #1078: o calculado fica ao lado, como dica; o campo so' o recebe pelo "Usar o calculado"
+  const usar = calculado && centavos !== calculado.centavos && !desligado
+    ? <> <button type="button" className="k-link" onClick={() => aoMudar({ ...valor, valor: centavosParaCampo(calculado.centavos), justificativa: "" })}>Usar o calculado</button></>
+    : null;
+  const dica = base?.aviso ? `${base.aviso.charAt(0).toUpperCase()}${base.aviso.slice(1)}${base.aviso.endsWith(".") ? "" : "."}` : calculado?.texto ?? null;
+  const ajuda = daPlanilha?.tipo === "ajuda" ? daPlanilha.texto : dica ? <>{dica}{usar}</> : undefined;
+  const pedeJustificativa = justificativaDoReajuste(sug, valor);
+  // a frase e' texto corrido: o corretor do navegador vale aqui (o campo nao e' de codigo nem de numero)
+  const justificativa = valor.justificativa ?? "";
+  const justificar = (t: string) => aoMudar({ ...valor, justificativa: t });
   return (
     <div className="k-form__secao">
       <h3 className="k-form__secao-titulo">Reajuste da mesma competência</h3>
       <div className="k-form__grade k-form__grade--2">
         <Campo rotulo="Reajuste" variante="reais" prefixo="R$" erro={erroValor} aviso={daPlanilha?.tipo === "aviso" ? daPlanilha.texto : undefined}
-          ajuda={daPlanilha?.tipo === "ajuda" ? daPlanilha.texto : nota ? `${nota.charAt(0).toUpperCase()}${nota.slice(1)}${nota.endsWith(".") ? "" : "."}` : undefined}>
+          ajuda={ajuda}>
           <CampoValor id="nm-reajuste" name="reajuste" value={valor.valor} comSinal onChange={v => aoMudar({ ...valor, valor: v })} />
         </Campo>
         {sug.bases.length === 0 && (
@@ -235,11 +258,18 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
             aoMudar={d => aoMudar({ ...valor, dataBase: d })} aoDigitar={t => aoMudar({ ...valor, dataBase: competenciaDaTela(t), incompleta: t !== "" && !competenciaDaTela(t) })} />
         )}
         {sug.bases.length > 1 && (
-          <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor sugerido.">
+          <Campo rotulo="Data-base" variante="lista" ajuda="Alterar a data-base altera o valor calculado.">
             <select id="nm-data-base" value={valor.dataBase} disabled={desligado}
-              onChange={ev => { const d = ev.target.value; aoMudar({ dataBase: d, valor: sugeridoDaBase(sug, d) }); }}>
+              onChange={ev => aoMudar({ ...valor, dataBase: ev.target.value })}>
               {sug.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{rotuloBase(b)}</option>)}
             </select>
+          </Campo>
+        )}
+        {pedeJustificativa && (
+          <Campo rotulo="Justificativa do valor" className="k-form__largo" erro={erroJustificativa}
+            ajuda={`O valor difere do calculado (${brl(pedeJustificativa)}). Ex.: valor da carta de reajuste enviada ao órgão.`}>
+            <input id="nm-reajuste-just" name="reajuste_justificativa" maxLength={500} autoComplete="off" value={justificativa} disabled={desligado}
+              onChange={ev => justificar(ev.target.value)} />
           </Campo>
         )}
       </div>
@@ -249,6 +279,13 @@ function SecaoReajuste({ sug, valor, aoMudar, numero, desligado, erroValor, erro
       </p>
     </div>
   );
+}
+/** #1078 (`medicao_planilhas._conferir_reajuste`): o reajuste digitado diferente do calculado da data-base pede a
+ *  justificativa. Devolve o calculado quando pede; senao null. */
+function justificativaDoReajuste(sug: SugestaoReajuste | null, valor: Reajuste): number | null {
+  const centavos = valorComSinal(valor.valor);
+  const b = sug?.bases.find(x => x.data_base_mes === valor.dataBase);
+  return centavos !== null && b?.valor_centavos != null && centavos !== b.valor_centavos ? b.valor_centavos : null;
 }
 /** "1.234,56" ou "-1.234,56" -> centavos com sinal; vazio -> null. */
 function valorComSinal(t: string): number | null {
@@ -367,10 +404,12 @@ function AvisoDaObra({ obra }: { obra: Conferencia["obra"] | undefined }) {
 
 // ------------------------------------------------------------------------------------------------ formulario
 
-type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteValor" | "reajusteDataBase" | "oficio" | "planilha" | "eData" | "eMeio" | "eQual", string>>;
+type Erros = Partial<Record<"numero" | "competencia" | "periodo" | "valor" | "reajusteValor" | "reajusteDataBase" | "reajusteJust" | "oficio" | "planilha"
+  | "reajusteCarta" | "eData" | "eMeio" | "eQual", string>>;
 const ORDEM: [keyof Erros, string][] = [["numero", "nm-numero"], ["competencia", "nm-competencia"], ["periodo", "nm-inicio"], ["valor", "nm-valor"],
-  ["reajusteValor", "nm-reajuste"], ["reajusteDataBase", "nm-data-base"],
-  ["oficio", "nm-oficio-anexar"], ["planilha", "nm-planilha-anexar"], ["eData", "nm-edata"], ["eMeio", "nm-meio"], ["eQual", "nm-qual"]];
+  ["reajusteValor", "nm-reajuste"], ["reajusteDataBase", "nm-data-base"], ["reajusteJust", "nm-reajuste-just"],
+  ["oficio", "nm-oficio-anexar"], ["planilha", "nm-planilha-anexar"], ["reajusteCarta", "nm-reajuste-carta-anexar"],
+  ["eData", "nm-edata"], ["eMeio", "nm-meio"], ["eQual", "nm-qual"]];
 // a Carta e a Planilha sao linhas da mesma lista dos documentos complementares (arrastar ou clicar)
 const CARTA = { chave: "oficio", id: "nm-oficio", rotulo: "Carta de Ofício assinada (PDF)", exts: ["pdf"] };
 const PLANILHA = { chave: "planilha", id: "nm-planilha", rotulo: "Planilha (.xlsx ou PDF)", exts: ["xlsx", "pdf"] };
@@ -388,8 +427,12 @@ const PDF_GRANDE = `Anexe a planilha em .xlsx (até ${TETO_PLANILHA_XLSX / MB} M
 const PLANILHA_PDF = { chave: "planilha_pdf", id: "nm-planilha-pdf", rotulo: "PDF da planilha", exts: ["pdf"] };
 const REAJUSTE_XLSX = { chave: "reajuste_xlsx", id: "nm-reajuste-xlsx", rotulo: "Planilha de reajuste (.xlsx)", exts: ["xlsx"] };
 const REAJUSTE_PDF = { chave: "reajuste_pdf", id: "nm-reajuste-pdf", rotulo: "PDF da planilha de reajuste", exts: ["pdf"] };
+// #1078: no envio externo, a carta propria do reajuste (a que foi ao orgao) e a planilha dele
+const CARTA_REAJUSTE = { chave: "reajuste_carta", id: "nm-reajuste-carta", rotulo: "Carta do reajuste assinada (PDF)", exts: ["pdf"] };
+const PLANILHA_REAJUSTE = { ...REAJUSTE_XLSX, rotulo: "Planilha do reajuste (.xlsx)" };
 /** A chave da linha -> o campo do estado (os documentos complementares ficam em `docs`). */
-const CAMPO_DO_ARQUIVO = { oficio: "oficio", planilha: "planilha", planilha_pdf: "planilhaPdf", reajuste_xlsx: "reajusteXlsx", reajuste_pdf: "reajustePdf" } as const;
+const CAMPO_DO_ARQUIVO = { oficio: "oficio", planilha: "planilha", planilha_pdf: "planilhaPdf", reajuste_xlsx: "reajusteXlsx", reajuste_pdf: "reajustePdf",
+  reajuste_carta: "reajusteCarta" } as const;
 const ehArquivo = (chave: string): chave is keyof typeof CAMPO_DO_ARQUIVO => Object.hasOwn(CAMPO_DO_ARQUIVO, chave);
 
 /** A data do cabecalho Date de um .eml, no dia de Cuiaba; sem ela, nula. */
@@ -409,6 +452,8 @@ type Estado = {
   valor: string; reajuste: Reajuste; oficio: File | null; planilha: File | null;
   /** #953: o PDF exportado do Excel, a planilha de reajuste em arquivo separado e o PDF dela */
   planilhaPdf: File | null; reajusteXlsx: File | null; reajustePdf: File | null;
+  /** #1078: a carta do reajuste que foi ao orgao por fora */
+  reajusteCarta: File | null;
   /** os documentos complementares anexados, pelo tipo do cadastro */
   docs: Record<string, File | null>;
   eData: string; eDataDoEml: string; eMeio: Meio; eQual: string; eProt: string; eEml: File | null; meioPeloLink: boolean;
@@ -427,11 +472,13 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const [erroSug, setErroSug] = useState("");
   const [vez, setVez] = useState(0);
   const [s, setS] = useState<Estado>({ tipo: tipoInicial ?? "execucao", numero: "", numeroOrgao: "", comNumeroOrgao: false, competencia: "", inicio: "",
-    fim: "", valor: "", reajuste: { valor: "", dataBase: "" }, oficio: null, planilha: null, planilhaPdf: null, reajusteXlsx: null, reajustePdf: null, docs: {}, eData: "", eDataDoEml: "", eMeio: "",
+    fim: "", valor: "", reajuste: { valor: "", dataBase: "" }, oficio: null, planilha: null, planilhaPdf: null, reajusteXlsx: null, reajustePdf: null, reajusteCarta: null, docs: {}, eData: "", eDataDoEml: "", eMeio: "",
     eQual: "", eProt: "", eEml: null, meioPeloLink: false });
   const [conf, setConf] = useState<Conferencia | null>(null);
   const [tentou, setTentou] = useState(false);
   const [registrando, setRegistrando] = useState(false);
+  // #1078: o quanto ja' subiu dos arquivos, enquanto registra
+  const [progresso, setProgresso] = useState<ProgressoDoEnvio | null>(null);
   const [recusa, setRecusa] = useState<string | null>(null);
   const [conferido, setConferido] = useState<number | null>(null);
   const [confirmando, setConfirmando] = useState(false);
@@ -480,7 +527,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   }, [contratoId, s.tipo, s.numero, s.competencia, s.inicio, s.fim]);
 
   // #951 (P01): o reajuste da mesma competencia acompanha a planilha/carta de execucao e a de projeto
-  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }), s.tipo);
+  const reajSug = useReajuste(contratoId, s.competencia, s.numero, !!sug, s.reajuste, r => muda({ reajuste: r }), s.tipo, false);
   const comReajuste = !!reajSug && (reajSug.bases.length > 0 || !!reajSug.data_base_digitavel);
   const lendo = !sug || sug.tipo !== s.tipo;
   const confDoNumero = conf && conf.chave === chave ? conf : null;
@@ -500,13 +547,18 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   const oficio = comCarta ? s.oficio : null;
   // #953 (Q5, Q9, Q10): os arquivos que entram nas cartas montadas pelo sistema, so' no Protocolar
   const montada = porta === "protocolar" && !!sug?.carta_montada;
-  const linhaReajuste = porta === "protocolar" && comReajuste;
-  const linhaReajustePdf = linhaReajuste && montada && !!sug?.reajuste_na_carta;
   const medicaoDeReajuste = reajuste !== null && !!s.reajuste.valor;
+  // #1078: no envio externo, com o reajuste preenchido, a planilha do reajuste e a carta dele (onde ela e' propria)
+  const reajusteFora = comEnvio && comReajuste && medicaoDeReajuste;
+  const linhaCartaReajuste = reajusteFora && sug?.carta_do_reajuste !== false;
+  const linhaReajuste = (porta === "protocolar" && comReajuste) || reajusteFora;
+  const linhaReajustePdf = porta === "protocolar" && linhaReajuste && montada && !!sug?.reajuste_na_carta;
+  const cartaReajuste = linhaCartaReajuste ? s.reajusteCarta : null;
   const daPlanilha: { linha: typeof PLANILHA_PDF; arquivo: File }[] = [
     ...(montada && s.planilhaPdf ? [{ linha: PLANILHA_PDF, arquivo: s.planilhaPdf }] : []),
     ...(linhaReajuste && medicaoDeReajuste && s.reajusteXlsx ? [{ linha: REAJUSTE_XLSX, arquivo: s.reajusteXlsx }] : []),
     ...(linhaReajustePdf && medicaoDeReajuste && s.reajustePdf ? [{ linha: REAJUSTE_PDF, arquivo: s.reajustePdf }] : []),
+    ...(cartaReajuste ? [{ linha: CARTA_REAJUSTE, arquivo: cartaReajuste }] : []),
   ];
   // os documentos complementares do cadastro: so' nas portas com o passo Planilha e carta; o que vai no oficio se
   // anexa onde o sistema monta a carta (Q10)
@@ -532,12 +584,12 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       if (t !== s.valor) p.valor = t;
     }
     const rj = leitura?.reajuste.valor_centavos ?? null;
-    const sugerido = reajSug ? sugeridoDaBase(reajSug, s.reajuste.dataBase) : "";
     const atual = s.reajuste.valor;
-    if (comReajuste && (atual === "" || atual === sugerido || atual === preenchido.current.reajuste)) {
+    // #1078: o calculado nao entra no campo; so' o lido da planilha (documento) preenche o que a pessoa nao digitou
+    if (comReajuste && (atual === "" || atual === preenchido.current.reajuste)) {
       // zero nao preenche: "0,00" registraria uma medicao de reajuste de R$ 0
       const doLeitor = preenchido.current.reajuste !== "" && atual === preenchido.current.reajuste;
-      const t = rj !== null && rj > 0 ? centavosParaCampo(rj) : doLeitor ? sugerido : atual;
+      const t = rj !== null && rj > 0 ? centavosParaCampo(rj) : doLeitor ? "" : atual;
       preenchido.current.reajuste = rj !== null && rj > 0 ? t : "";
       if (t !== atual) p.reajuste = { ...s.reajuste, valor: t };
     }
@@ -568,6 +620,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (montada && s.planilhaPdf) itens.push(["o PDF da planilha anexado", "m", 1]);
     if (linhaReajuste && s.reajusteXlsx) itens.push(["a planilha de reajuste anexada", "f", 1]);
     if (linhaReajustePdf && s.reajustePdf) itens.push(["o PDF da planilha de reajuste anexado", "m", 1]);
+    if (cartaReajuste) itens.push(["a carta do reajuste anexada", "f", 1]);
     if (anexados.length) itens.push([anexados.length === 1 ? "o documento complementar anexado" : "os documentos complementares anexados", "m", anexados.length]);
     if (comEnvio && (s.eData || s.eMeio || s.eProt.trim() || s.eEml)) itens.push(["os dados do envio", "m", 2]);
     if (s.tipo !== sug.tipo || s.numero !== String(inicialNumero ?? sug.numero) || s.competencia !== sug.competencia || s.inicio !== sug.periodo_inicio || s.fim !== sug.periodo_fim) {
@@ -640,8 +693,14 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       e.reajusteValor = "Informe o reajuste: a planilha de reajuste anexada vai com ele.";
     }
     if (reajuste !== null && s.reajuste.incompleta) e.reajusteDataBase = "Data-base no formato MM/AAAA, ex.: 04/2025";
+    // #1078 (`medicao_planilhas._conferir_reajuste`): o valor diferente do calculado vai com a justificativa
+    if (medicaoDeReajuste && justificativaDoReajuste(reajSug, s.reajuste) !== null
+      && (s.reajuste.justificativa ?? "").trim().length < MIN_JUSTIFICATIVA_REAJUSTE) {
+      e.reajusteJust = `Escreva por que o reajuste difere do calculado, com ${MIN_JUSTIFICATIVA_REAJUSTE} caracteres ou mais.`;
+    }
     if (!s.oficio && !cartaOpcional && comEnvio) e.oficio = "Anexe a carta de ofício assinada.";   // #953 parte B
     if (!s.planilha) e.planilha = "Anexe a planilha.";
+    if (linhaCartaReajuste && !s.reajusteCarta) e.reajusteCarta = "Anexe a carta do reajuste assinada: o reajuste enviado por fora vai com ela.";
     if (comEnvio) {
       if (!s.eData) e.eData = "Informe a data do envio.";
       else if (!DATA.test(s.eData)) e.eData = "Data no formato dd/mm/aaaa.";
@@ -683,6 +742,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (reajuste !== null && s.reajuste.valor) {
       fd.append("reajuste_valor", s.reajuste.valor);
       if (s.reajuste.dataBase) fd.append("reajuste_data_base", s.reajuste.dataBase);
+      if (justificativaDoReajuste(reajSug, s.reajuste) !== null) fd.append("reajuste_justificativa", (s.reajuste.justificativa ?? "").trim());
     }
     if (oficio) fd.append("oficio", oficio);
     fd.append("planilha", s.planilha!);
@@ -698,12 +758,14 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       }
     }
     try {
-      const r = await apiForm<Registrada>(`/api/contratos/${contratoId}/planilhas`, fd);
+      setProgresso(null);
+      const r = await apiForm<Registrada>(`/api/contratos/${contratoId}/planilhas`, fd, setProgresso);
       aoSujar(null);
       ir({ tela: "medicao", obra: contratoId, id: r.medicao_id }, { forcar: true });
     } catch (err) {
       setRecusa(mensagemDeErro(err));
       setRegistrando(false);
+      setProgresso(null);
       setConfirmando(false);
       requestAnimationFrame(() => topo.current?.scrollIntoView?.({ block: "start" }));
     }
@@ -800,7 +862,8 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
 
   const grupos: GrupoDocumentos[] = [
     cartaOpcional ? { titulo: "Arquivos", apoio: "A planilha é obrigatória", linhas: [PLANILHA, CARTA] }
-      : comCarta ? { titulo: "Arquivos", apoio: "Os dois são obrigatórios", linhas: [CARTA, PLANILHA] }
+      : comCarta ? { titulo: "Arquivos", apoio: linhaCartaReajuste ? "A carta, a planilha e a carta do reajuste são obrigatórias" : "Os dois são obrigatórios",
+        linhas: [CARTA, PLANILHA, ...(linhaCartaReajuste ? [CARTA_REAJUSTE] : []), ...(reajusteFora ? [PLANILHA_REAJUSTE] : [])] }
         : { titulo: "Arquivos", apoio: "A planilha é obrigatória", linhas: [PLANILHA, ...(montada ? [PLANILHA_PDF] : []),
           ...(linhaReajuste ? [REAJUSTE_XLSX] : []), ...(linhaReajustePdf ? [REAJUSTE_PDF] : [])] },
     ...(complementares.length ? [{ titulo: "Documentos complementares", linhas: complementares.map(d => ({
@@ -808,7 +871,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
       anexavel: naCarta(d) })) }] : []),
   ];
   const anexos: Record<string, File | null> = { ...s.docs, oficio: s.oficio, planilha: s.planilha, planilha_pdf: s.planilhaPdf, reajuste_xlsx: s.reajusteXlsx,
-    reajuste_pdf: s.reajustePdf };
+    reajuste_pdf: s.reajustePdf, reajuste_carta: s.reajusteCarta };
 
   const planilha = (
     <div className="k-form nm-o-planilha">
@@ -874,9 +937,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           {comReajuste && reajSug && (
             // a chave nova (tipo, nº, competencia) monta a secao de novo: a data-base digitada pela metade nao fica
             <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
-              erroValor={erros.reajusteValor} erroDataBase={erros.reajusteDataBase} lido={lidoReajuste} />
+              erroValor={erros.reajusteValor} erroDataBase={erros.reajusteDataBase} erroJustificativa={erros.reajusteJust} lido={lidoReajuste} />
           )}
-          <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ ...grandes, oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel && !confirmando}
+          <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ ...grandes, oficio: erros.oficio, planilha: erros.planilha, reajuste_carta: erros.reajusteCarta }} desligado={desl} ativo={visivel && !confirmando}
             aoAnexar={(chave, f) => (ehArquivo(chave) ? muda({ [CAMPO_DO_ARQUIVO[chave]]: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />
           {comEnvio && envio}
         </div>
@@ -906,7 +969,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
             <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
             <button type="submit" className="k-botao k-botao--cheio" disabled={lendo && !registrando} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
-              {registrando ? "Registrando…" : "Registrar e abrir a medição"}
+              {registrando ? textoDoProgresso(progresso) : "Registrar e abrir a medição"}
             </button>
           </div>
         </form>
@@ -916,8 +979,9 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
         </aside>
       </div>
       {confirmando && (
-        <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} registrando={registrando}
+        <JanelaConfirmar numero={s.numero} tipo={s.tipo} pedido={pedido} reajuste={reajuste} registrando={registrando} progresso={progresso}
           envio={comEnvio ? `Enviada em ${fmtDataPura(s.eData)}${meioFrase}.` : null}
+          protocolo={comEnvio && s.eProt.trim() ? s.eProt.trim() : null}
           vai={[...(oficio ? [[CARTA.rotulo, oficio.name] as [string, string]] : []), [PLANILHA.rotulo, s.planilha!.name],
             ...daPlanilha.map(({ linha, arquivo }) => [linha.rotulo, arquivo.name] as [string, string]), ...anexados.map(d => [d.rotulo, s.docs[d.tipo]!.name] as [string, string])]}
           falta={anexaveis.filter(d => !s.docs[d.tipo])}
@@ -928,9 +992,12 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
 }
 
 /** A confirmacao do Registrar (#952, sem motivo): os valores, o que vai e o que falta; "Confirmar" grava. */
-function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, vai, falta, registrando, aoVoltar, aoConfirmar }: {
+function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai, falta, registrando, progresso, aoVoltar, aoConfirmar }: {
   numero: string; tipo: TipoPlanilha; pedido: number | null; reajuste: number | null; envio: string | null;
-  vai: [string, string][]; falta: DocumentoDoCadastro[]; registrando: boolean; aoVoltar: () => void; aoConfirmar: () => void;
+  /** #1078: o nº do protocolo ou o link do SIGA digitado no envio externo */
+  protocolo?: string | null;
+  vai: [string, string][]; falta: DocumentoDoCadastro[]; registrando: boolean; progresso?: ProgressoDoEnvio | null;
+  aoVoltar: () => void; aoConfirmar: () => void;
 }) {
   const nome = `${ord(numero)} medição${tipo === "projeto" ? " de Projeto" : ""}`;
   return (
@@ -942,15 +1009,17 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, vai, falta, re
       </>}>
       <div className="k-pilha k-pilha--4">
         {envio && <p className="k-texto">{envio}</p>}
+        {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} />}
         <dl className="k-total k-total--lista">
           <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
           {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
+          {protocolo ? <div className="k-total__linha"><dt className="k-total__rotulo">Protocolo</dt><dd className="k-total__valor nm-confirma__nome">{protocolo}</dd></div> : null}
         </dl>
         <section aria-labelledby="nm-t-vai">
           <h3 className="k-form__secao-titulo" id="nm-t-vai">Vai</h3>
           <dl className="k-total k-total--lista">
             {vai.map(([rotulo, arquivo]) => (
-              <div className="k-total__linha" key={rotulo}><dt className="k-total__rotulo">{rotulo}</dt><dd className="k-total__valor nm-confirma__nome" title={arquivo}>{arquivo}</dd></div>
+              <div className="k-total__linha" key={rotulo}><dt className="k-total__rotulo">{rotulo}</dt><dd className="k-total__valor nm-confirma__nome">{arquivo}</dd></div>
             ))}
           </dl>
         </section>
@@ -966,6 +1035,29 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, vai, falta, re
     </Janela>
   );
 }
+const MIN_JUSTIFICATIVA_REAJUSTE = 10;    // `reajuste.MIN_JUSTIFICATIVA`
+
+/** O botao enquanto registra (#1078): a porcentagem dos arquivos que ja' subiram; depois, a gravacao. */
+function textoDoProgresso(p: ProgressoDoEnvio | null): string {
+  if (!p || p.total <= 0) return "Registrando…";
+  return p.enviados >= p.total ? "Gravando…" : `Enviando… ${Math.floor((p.enviados / p.total) * 100)}%`;
+}
+
+/** #1078: o envio pesado (dois PDFs de ~18 MB levavam ~50 s) mostra quanto ja' subiu, em vez de so' "Registrando…". */
+function BarraDoEnvio({ progresso, arquivos }: { progresso: ProgressoDoEnvio | null; arquivos: number }) {
+  const pct = progresso && progresso.total > 0 ? Math.min(100, Math.floor((progresso.enviados / progresso.total) * 100)) : 0;
+  const qtos = `${arquivos} ${arquivos === 1 ? "arquivo" : "arquivos"}`;
+  const texto = !progresso ? `Enviando ${qtos}…`
+    : pct >= 100 ? "Arquivos enviados. Gravando a medição…"
+      : `Enviando ${qtos}, ${fmtTamanho(progresso.total)}: ${pct}%`;
+  return (
+    <div className="k-progresso" role="progressbar" aria-label="Envio dos arquivos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <span className="k-progresso__cabeca"><span aria-live="polite">{texto}</span></span>
+      <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as CSSProperties} /></span>
+    </div>
+  );
+}
+
 /** "AAAA-MM-DD" do dia seguinte (sem fuso: conta no calendario). */
 function diaSeguinte(iso: string): string {
   const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
@@ -1046,11 +1138,26 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
   }, [contratoId, inicial.numero, inicial.competencia]);
 
   const nOk = /^\d{1,3}$/.test(f.numero) && Number(f.numero) >= 1;
+  // #1078 (item 5): o nº que ja' existe na obra avisa ao digitar, com o link, antes de conferir o espelho
+  const [existente, setExistente] = useState<{ numero: string; medicao_id: number } | null>(null);
+  useEffect(() => {
+    if (!nOk || !COMP.test(f.competencia) || !DATA.test(f.inicio)) { setExistente(null); return; }
+    let vivo = true;
+    const t = setTimeout(() => {
+      const q = new URLSearchParams({ tipo: "execucao", numero: f.numero, competencia: f.competencia, periodo_inicio: f.inicio });
+      api<Pick<Conferencia, "numero_existente">>(`/api/contratos/${contratoId}/planilhas/avisos?${q}`)
+        .then(r => { if (vivo) setExistente(r.numero_existente ? { numero: f.numero, medicao_id: r.numero_existente.medicao_id } : null); })
+        .catch(() => { if (vivo) setExistente(null); });
+    }, 300);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [contratoId, nOk, f.numero, f.competencia, f.inicio]);
+  const jaTem = existente && existente.numero === f.numero ? existente : null;
   useEffect(() => {
     if (!visivel) return;
-    aoTitulo(nOk && COMP.test(f.competencia) ? { titulo: `${ord(f.numero)} medição`, complemento: `· nova, competência ${compLonga(f.competencia)}` }
+    aoTitulo(nOk && COMP.test(f.competencia) ? { titulo: `${ord(f.numero)} medição`,
+      complemento: jaTem ? "· já existe nesta obra" : `· nova, competência ${compLonga(f.competencia)}` }
       : { titulo: "Nova medição", complemento: null });
-  }, [visivel, nOk, f.numero, f.competencia, aoTitulo]);
+  }, [visivel, nOk, f.numero, f.competencia, jaTem, aoTitulo]);
   const digitados = Object.values(f.valores).filter(v => v.trim()).length + (f.motivo.trim() ? 1 : 0);
   useEffect(() => { aoSujar(digitados ? "O que foi digitado no espelho não será guardado." : null); }, [digitados, aoSujar]);
 
@@ -1122,7 +1229,10 @@ function EspelhoDireto({ contratoId, cab, entradas, inicial, visivel = true, aoT
               </div>
               <div className="k-cartao__corpo">
                 <div className="k-form__grade k-form__grade--3">
-                  <Campo rotulo="Nº da medição" variante="numero" erro={erros.numero}>
+                  <Campo rotulo="Nº da medição" variante="numero" erro={erros.numero}
+                    aviso={jaTem ? <>A {ord(f.numero)} já existe nesta obra.{" "}
+                      <Link className="k-link k-link--icone" para={{ tela: "medicao", obra: contratoId, id: jaTem.medicao_id }} ir={ir} target="_blank" rel="noopener"
+                        title="Abre numa aba nova">Abrir a {ord(f.numero)} medição<IconeKit nome="externo" className="k-icone--14" /></Link></> : undefined}>
                     <input id="nm-e-numero" name="numero" inputMode="numeric" maxLength={3} autoComplete="off" spellCheck={false} value={f.numero}
                       onChange={ev => muda({ numero: ev.target.value.replace(/\D/g, "") })} />
                   </Campo>
