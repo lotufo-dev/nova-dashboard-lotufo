@@ -221,7 +221,7 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
 
   const falta: string[] = [];
   if (!link.trim()) falta.push("o link do SIGA");
-  if (!categoria) falta.push("a categoria");
+  if (!categoria) falta.push("a categoria", "a obra");     // a obra so' e' opcional em Outros (issue #1082)
   if (categoria && categoria !== "outros" && typeof obra !== "number") falta.push("a obra");
   if (categoria === "outros" && obra === undefined) falta.push("a obra (ou Sem obra)");
   if (categoria === "medicoes" && !semMedicao && !medicao) falta.push("a medição");
@@ -265,7 +265,9 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
     </button>
   );
   const existenteTexto = existente ? `Este processo do SIGA já está sendo acompanhado: ${existente.obra ? `${existente.obra} · ${existente.o_que_e}` : existente.nome ?? existente.numero}.` : null;
-  const topo = erroTopo ?? (existenteTexto ? { texto: existenteTexto, id: existente?.id ?? null } : null);
+  // o "ja' acompanhado" fica sob o link, no lugar da ajuda (issue #1082): no alto ele empurrava o formulario enquanto
+  // se digitava, e o clique seguinte (Categoria) caia noutro lugar. O alto fica para a recusa do servidor.
+  const topo = erroTopo;
 
   return (
     <Janela titulo="Acompanhar processo" largura="media" formulario aoFechar={() => { if (!gravando) aoFechar(); }}
@@ -291,6 +293,9 @@ function AcompanharProcesso({ processos, aoFechar, aoGravar, aoAbrirExistente }:
             onChange={ev => { setLink(ev.target.value); setErroLink(""); setErroTopo(null); }} />
           {erroLink
             ? <p className="k-campo__mensagem" id="sg-j-link-m"><Icone nome="erro" tam={14} />{erroLink}</p>
+            : existenteTexto && !erroTopo
+            ? <p className="k-campo__mensagem" id="sg-j-link-a" role="alert"><Icone nome="erro" tam={14} /><span>{existenteTexto}</span>
+                {existente && <> <button type="button" className="k-link" onClick={() => aoAbrirExistente(existente.id)}>Abrir o processo</button></>}</p>
             : <p className="k-campo__ajuda" id="sg-j-link-a">Aceita o link completo ou só o código, o que vem depois de n= no link.</p>}
         </div>
         <fieldset className="k-form__conjunto">
