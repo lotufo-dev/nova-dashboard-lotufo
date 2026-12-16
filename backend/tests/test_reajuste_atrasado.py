@@ -117,8 +117,8 @@ def test_carta_do_reajuste_montada_vai_num_email_so_dele(api):
     assert r.json()["faltam"] == [] and r.json()["paginas"] == 2
     pv = _previa(cl, rid).json()
     nomes = [a["nome"] for a in pv["anexos"]]
-    assert nomes[0] == "CT-405-LT-2026 - Obra SINFRA - 04ª Reajuste (07.2026) - Reajuste.pdf"
-    assert nomes[1] == "Planilha - Obra SINFRA - 04ª Reajuste (07.2026).zip" and len(nomes) == 2
+    assert nomes[0] == "CT-405-LT-2026 - Obra SINFRA - Reajuste da 04ª Medição (07.2026).pdf"
+    assert nomes[1] == "Planilha de reajuste - Obra SINFRA - Reajuste da 04ª Medição (07.2026).zip" and len(nomes) == 2
     r = cl.post(f"/api/medicoes/{rid}/envio-planilha", json=_corpo(pv))
     assert r.status_code == 200, r.text
     (m,) = _linhas("SELECT estado, planilha_envio_origem FROM medicoes WHERE id=?", rid)
@@ -140,7 +140,7 @@ def test_sem_texto_do_reajuste_a_carta_pronta_vai_no_envio(api, carta_medicao):
     r = cl.post(f"/api/medicoes/{rid}/cartas/pronta", files={"arquivo": ("pronta.pdf", pronta, "application/pdf")})
     assert r.status_code == 200, r.text
     pv = cl.post(f"/api/medicoes/{rid}/envio-planilha/previa", json={"numero_oficio": "406"}).json()
-    assert pv["anexos"][0]["nome"] == "CT-406-LT-2026 - Obra SINFRA - 04ª Reajuste (07.2026) - Reajuste.pdf"
+    assert pv["anexos"][0]["nome"] == "CT-406-LT-2026 - Obra SINFRA - Reajuste da 04ª Medição (07.2026).pdf"
 
 
 def test_dois_registros_simultaneos_gravam_um_reajuste_so(api, monkeypatch):
@@ -181,3 +181,60 @@ def test_a_planilha_do_reajuste_atrasado_se_revisa_como_a_da_medicao(api):
     assert r.status_code == 201, r.text
     assert [v["acumulado_anterior_centavos"] for v in _linhas(
         "SELECT acumulado_anterior_centavos FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao", rid)] == [0, 0]
+
+
+def test_a_resposta_do_orgao_na_conversa_do_reajuste_le_o_total_do_reajuste(client_admin, monkeypatch):
+    """A planilha de reajuste traz o valor da medicao (a base do calculo): a versao recebida do reajuste nao pode
+    pegar esse total."""
+    from app import leitor_planilha, respostas_orgao
+
+    class Caixa:
+        def planilhas_da_mensagem(self, msg, teto):
+            return [("reajuste-rev.xlsx", b"PK\x03\x04resposta" + b"\x00" * 64, None)]
+    vazio = {"motivo": None, "arquivo": None, "origem": None, "confirmou": None, "avisos": []}
+    monkeypatch.setattr(leitor_planilha, "ler_arquivos", lambda arqs, n, *a: {
+        "medicao": {**vazio, "valor_centavos": 9_000_000}, "reajuste": {**vazio, "valor_centavos": 123_456}})
+    (lida,) = respostas_orgao._ler_planilhas(Caixa(), {}, 4, "reajuste")
+    assert lida["valor_lido_centavos"] == 123_456
+    (lida,) = respostas_orgao._ler_planilhas(Caixa(), {}, 4, "execucao")
+    assert lida["valor_lido_centavos"] == 9_000_000
+
+
+def test_recusa_na_obra_sem_o_passo_da_planilha(api):
+    cl, aplicar = api
+    aplicar()
+    c = db.get_conn()
+    cid = c.execute("SELECT id FROM contratos WHERE nome_curto='Obra MTPAR'").fetchone()["id"]
+    mid = medicoes.criar(c, 1, {"contrato_id": cid, "numero": 4, "tipo": "execucao", "competencia": "2026-07"})
+    c.execute("UPDATE medicoes SET estado='boletim_recebido' WHERE id=?", (mid,))
+    c.commit(); c.close()
+    r = _atrasado(cl, mid)
+    assert r.status_code == 422 and "não tem o passo Planilha e carta" in r.json()["detail"]
+
+
+def test_recusa_o_reajuste_que_ja_foi_com_a_planilha_da_principal(api):
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    c = db.get_conn()
+    v = c.execute("SELECT id FROM medicao_planilhas WHERE medicao_id=?", (mid,)).fetchone()["id"]
+    c.execute("INSERT INTO medicao_planilha_arquivos (medicao_id, tipo, planilha_id, nome, arquivo, sha256, tamanho, "
+              "usuario_id) VALUES (?,'reajuste_xlsx',?,'reajuste.xlsx','planilhas/x.xlsx',?,10,1)", (mid, v, "c" * 64))
+    c.commit(); c.close()
+    r = _atrasado(cl, mid)
+    assert r.status_code == 422 and "já foi ao órgão com a planilha/carta dela" in r.json()["detail"]
+
+
+def test_o_reajuste_atrasado_nao_avisa_periodo_fora_de_ordem(api):
+    from app import avisos_medicao
+    cl, aplicar = api
+    cid, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    c = db.get_conn()
+    medicoes.criar(c, 1, {"contrato_id": cid, "numero": 3, "tipo": "reajuste", "competencia": "2026-03"})
+    c.execute("UPDATE medicoes SET periodo_inicio='2026-03-01', periodo_fim='2026-03-31' WHERE tipo='reajuste'")
+    c.commit(); c.close()
+    rid = _atrasado(cl, mid).json()["medicao_id"]
+    c = db.get_conn()
+    try:
+        assert avisos_medicao.fora_de_ordem(c, dict(c.execute("SELECT * FROM medicoes WHERE id=?", (rid,)).fetchone())) is None
+    finally:
+        c.close()

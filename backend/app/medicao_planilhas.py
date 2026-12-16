@@ -460,6 +460,19 @@ def _principal_saiu(p: dict) -> bool:
     return bool(p["planilha_enviada_em"]) or p["estado"] not in ("prevista", "planilha_gerada")
 
 
+def _reajuste_foi_na_carta(conn, p: dict) -> bool:
+    """A planilha/carta ja' enviada da principal levou o reajuste: a carta do reajuste (ou a junta) ou a planilha de
+    reajuste anexada a uma versao que saiu. Esse reajuste nao e' atrasado (segunda revisao da #966)."""
+    from app import planilha_envio
+    ultima = planilha_envio._ultima_enviada(conn, p)
+    return ultima > 0 and conn.execute(
+        "SELECT 1 FROM medicao_cartas mc JOIN medicao_planilhas v ON v.id=mc.planilha_id WHERE mc.medicao_id=? "
+        "AND mc.papel IN ('reajuste','medicao_reajuste') AND v.versao<=? "
+        "UNION ALL SELECT 1 FROM medicao_planilha_arquivos a JOIN medicao_planilhas v ON v.id=a.planilha_id "
+        "WHERE a.medicao_id=? AND a.tipo IN ('reajuste_xlsx','reajuste_pdf') AND v.versao<=? LIMIT 1",
+        (p["id"], ultima, p["id"], ultima)).fetchone() is not None
+
+
 def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[dict, dict | None, str | None,
                                                                                 int | None]:
     """Issue #966 (decisao do dono de 16/12/2026: carta e envio pelo sistema): o reajuste de uma medicao cuja
@@ -479,6 +492,11 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
         raise ValueError(f"{nome} está {rotulo_estado(p['estado'])}")
     if p["tipo"] == "projeto" and execucao_do_mesmo_numero(conn, p["contrato_id"], p["numero"], p["competencia"]):
         raise ValueError(f"O reajuste da medição {p['numero']} acompanha a de execução: registre-o por ela")
+    if 1 not in medicoes.passos_das_medicoes(conn)({"contrato_id": p["contrato_id"], "tipo": p["tipo"],
+                                                     "estado": "planilha_gerada", "planilha_enviada_em": None}):
+        raise ValueError("Esta obra não tem o passo Planilha e carta: o reajuste segue pela medição de reajuste")
+    if _reajuste_foi_na_carta(conn, p):
+        raise ValueError(f"O reajuste da medição {p['numero']} já foi ao órgão com a planilha/carta dela")
     if not _principal_saiu(p):
         raise ValueError(f"A planilha/carta da {nome[0].lower()}{nome[1:]} ainda não foi enviada: o reajuste vai "
                          "junto dela, no campo Reajuste da planilha/carta")

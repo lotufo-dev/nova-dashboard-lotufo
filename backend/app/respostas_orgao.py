@@ -158,10 +158,12 @@ def planilha(conn, medicao_id: int, anexo_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def _ler_planilhas(c, msg: dict, numero: int) -> list[dict]:
+def _ler_planilhas(c, msg: dict, numero: int, tipo: str = "execucao") -> list[dict]:
     """Baixa as .xlsx da mensagem (fora da transacao) e le o total da medicao `numero` em cada uma. Grava o arquivo
     pelo hash; a linha so' entra junto com a resposta. A que nao se baixa (grande demais, anexo recusado) ou nao se
-    grava fica so' com o nome e o motivo: a resposta entra de qualquer jeito (segunda revisao da #954)."""
+    grava fica so' com o nome e o motivo: a resposta entra de qualquer jeito (segunda revisao da #954). Na conversa do
+    reajuste atrasado (#966), a planilha e' a de reajuste: le-se o total do reajuste, nao o da medicao."""
+    chave = "reajuste" if tipo == "reajuste" else "medicao"
     saida, vistos = [], set()
     for nome, dados, falha in c.planilhas_da_mensagem(msg, TETO_PLANILHA):
         if dados is not None:
@@ -178,7 +180,7 @@ def _ler_planilhas(c, msg: dict, numero: int) -> list[dict]:
             continue
         vistos.add(sha)
         try:
-            lido = leitor_planilha.ler_arquivos([(nome, dados)], numero)["medicao"]
+            lido = leitor_planilha.ler_arquivos([(nome, dados)], numero)[chave]
             valor, motivo = lido["valor_centavos"], lido["motivo"]
         except Exception as e:      # o leitor nunca derruba a leitura das respostas: fica sem valor, com o motivo
             log.exception("leitor da planilha %s da resposta", nome)
@@ -259,7 +261,7 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
     tipos = ",".join("?" * len(TIPOS_DA_MEDICAO))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, x.da_analise, x.envio_tipo FROM ("
+        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, m.tipo, x.da_analise, x.envio_tipo FROM ("
         "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id, 1 AS da_analise, "
         "e.tipo AS envio_tipo FROM medicao_planilha_envios pe JOIN envios e ON e.id=pe.envio_id UNION ALL "
         "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id, 1, e.tipo "
@@ -386,7 +388,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                 continue
             # a planilha que vira versao so' vem da conversa da analise: na da nota e do espelho fica so' o nome do
             # anexo (a planilha ja' foi aprovada, e a resposta de um e-mail com varias medicoes nao e' de uma so')
-            planilhas = _ler_planilhas(c, msg, envio["numero"]) if envio["da_analise"] else []
+            planilhas = _ler_planilhas(c, msg, envio["numero"], envio["tipo"]) if envio["da_analise"] else []
             # #996: na conversa do espelho, o PDF da nota (baixado fora da transacao, como a planilha)
             pdfs = c.pdfs_da_mensagem(msg, TETO_PDF) if faturamento else []
             # #1016: so' o que a pessoa escreveu (sem imagem, link repetido e citado), com as quebras de linha dela

@@ -423,6 +423,8 @@ def _base(c: dict, m: dict, versao: int) -> str:
     comp = f"{m['competencia'][5:7]}.{m['competencia'][:4]}"
     # obra sem nome curto cai no nº do instrumento ("045/2025"): a barra viraria pasta dentro do zip
     obra = pleitos._obra(c).replace("/", "-").replace("\\", "-")
+    if m["tipo"] == "reajuste":       # #966: o reajuste atrasado, no seu proprio e-mail
+        return f"{obra} - Reajuste da {m['numero']:02d}ª Medição ({comp}){_revisao(versao)}"
     return f"{obra} - {m['numero']:02d}ª {ROTULO_NATUREZA[m['tipo']]} ({comp}){_revisao(versao)}"
 
 
@@ -464,9 +466,11 @@ def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
         nome = f"{rotulo} - {base}.{extensao}"
         return (f"{rotulo} - {base}.zip", _zip(nome, dados), "planilha") if zipar else (nome, dados, "planilha")
 
-    out = [(f"{k['numero_oficio'] or oficio} - {base}{' - Reajuste' if k['papel'] == 'reajuste' else ''}.pdf",
+    so_reajuste = m["tipo"] == "reajuste"      # #966: o nome do arquivo ja' diz que e' o reajuste
+    out = [(f"{k['numero_oficio'] or oficio} - {base}"
+            f"{' - Reajuste' if k['papel'] == 'reajuste' and not so_reajuste else ''}.pdf",
             arquivos.caminho_seguro(k["arquivo"]).read_bytes(), "oficio") for k in cartas["cartas"]]
-    out.append(planilha("Planilha", ext, v["arquivo_planilha"]))
+    out.append(planilha("Planilha de reajuste" if so_reajuste else "Planilha", ext, v["arquivo_planilha"]))
     reajuste = _reajuste_da_versao(conn, m, v)
     if reajuste:
         out.append(planilha("Planilha de reajuste", "xlsx", reajuste["arquivo"]))
