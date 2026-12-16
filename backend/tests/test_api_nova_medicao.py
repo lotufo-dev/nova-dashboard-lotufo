@@ -479,3 +479,16 @@ def test_planilha_xlsx_de_obra_grande_e_registrada(api):
                 data={"numero": 3, **dados})
     assert r.status_code == 413 and "25 MB" in r.json()["detail"], r.text
     assert _medicoes(cid) == 1
+
+
+def test_envio_por_fora_sem_o_reajuste_nao_congela_o_previsto(api):
+    """#1078 (segunda revisao): o campo Reajuste vem vazio; a prevista de reajuste do nº com pedido nao foi junto e nao
+    congela sem carta nem aviso. Ela segue editavel, para o reajuste atrasado (#966)."""
+    cl, cid, _ = api
+    rid = cl.post(f"/api/contratos/{cid}/medicoes",
+                  json={"numero": 1, "tipo": "reajuste", "competencia": "2026-07", "valor": "300,00"}).json()["id"]
+    assert _linha("SELECT valor_protocolado_centavos AS v FROM medicoes WHERE id=?", rid) == {"v": 300_00}
+    r = _nova(cl, cid, enviada="sim", enviado_em="2026-08-03", meio="E-mail")
+    assert r.status_code == 201, r.text
+    assert _linha("SELECT planilha_enviada_em AS e FROM medicoes WHERE id=?", rid) == {"e": None}
+    assert cl.put(f"/api/medicoes/{rid}/valor", json={"campo": "protocolado", "valor": "301,00"}).status_code == 200

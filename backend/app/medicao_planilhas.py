@@ -902,7 +902,7 @@ def registrar_numero_siga(conn, usuario_id: int, medicao_id: int, numero: str) -
 
 
 def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
-                            eml: tuple[str, bytes] | None = None) -> dict:
+                            eml: tuple[str, bytes] | None = None, congelar_reajuste: bool = True) -> dict:
     """"Enviado por fora": data, meio, nº do protocolo (opcional; e' o nº do SIGA) e o .eml (opcional, com a mesma
     conferencia do envio da nota por fora). A 1a vez poe a medicao em `planilha_enviada` com origem `externo` e
     congela o pedido; uma revisao enviada por fora so' registra o envio dela (o pedido fica o da 1a enviada).
@@ -945,7 +945,10 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                     db.exigir_uma_linha(cur, "Estado da medição mudou concorrentemente; tente novamente")
                     m = dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
                     # issue #590: o pedido do reajuste que nasceu com esta planilha/carta congela junto
-                    reajuste_id = congelar_reajuste_do_envio(conn, usuario_id, m, data, "externo")
+                    # #1078: na Nova medicao, o reajuste que nao veio no registro (campo vazio) nao foi junto: a prevista
+                    # dele fica sem congelar, e segue pelo reajuste atrasado (#966) com a carta dele
+                    if congelar_reajuste:
+                        reajuste_id = congelar_reajuste_do_envio(conn, usuario_id, m, data, "externo")
                 # o nº do protocolo so' vira o nº do SIGA quando ainda nao ha' um: o da revisao fica so' no evento do
                 # envio (corrigir o nº gravado e' pela rota do nº do SIGA)
                 cria_siga = bool(protocolo_) and _linha_siga(conn, medicao_id) is None
@@ -1214,7 +1217,8 @@ def registrar_com_envio(conn, usuario_id: int, contrato_id: int, dados: dict, an
             if link:            # antes do envio: o .eml e' a ultima escrita, e o link recusado nao chega a grava-lo
                 siga.acompanhar_link_da_medicao(conn, usuario_id, r["medicao_id"], link)
             feito = registrar_envio_externo(conn, usuario_id, r["medicao_id"],
-                                            {**envio, "numero_protocolo": None if link else texto}, eml)
+                                            {**envio, "numero_protocolo": None if link else texto}, eml,
+                                            congelar_reajuste=dados.get("reajuste_centavos") is not None)
             gravado.update(feito.get("eml") or {})
             if carta_reajuste is not None:
                 if not r.get("reajuste_medicao_id"):
