@@ -3,7 +3,7 @@ import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
 import { useAgirLocal } from "./Boletim";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
-import { envioReservado, type Reserva } from "./LiberarEnvio";
+import { envioReservado } from "./LiberarEnvio";
 import { JanelaLiberarEnvio } from "./MedicaoJanelas";
 import { Arquivo, Botao, BotaoLink, Campo, Recusa, Soltar, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -81,8 +81,7 @@ export function JanelaRespondiFora({ url, resposta, aoFechar, aoSalvo }: {
       <form id={`${p}-form`} className="k-pilha k-pilha--4" noValidate aria-label="Respondi por fora"
         onSubmit={ev => { ev.preventDefault(); void salvar(); }}>
         <Campo rotulo="Dia da resposta" id={`${p}-dia`} obrigatorio erro={tentou ? falta : undefined}>
-          <input id={`${p}-dia`} name="dia" type="date" className="k-campo__entrada" max={hoje}
-            min={resposta.recebida_em.slice(0, 10)} value={dia} onChange={ev => setDia(ev.target.value)} />
+          <input id={`${p}-dia`} name="dia" type="date" className="k-campo__entrada" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
         </Campo>
         {erro && <Recusa>{erro}</Recusa>}
       </form>
@@ -114,7 +113,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [recusa, setRecusa] = useState("");
-  const [liberar, setLiberar] = useState<Reserva | null | false>(false);
+  const [liberar, setLiberar] = useState(false);
   const liberacao = useAgirLocal();
   const enviarDoEmail = useRef<(() => void) | null>(null);
 
@@ -160,7 +159,8 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
       return;
     } catch (e) {
       setRecusa(mensagemDeErro(e));
-      if (envioReservado(e)) setLiberar(e.corpo);
+      // o envio retido (o outro clique, ou o incerto): a situacao relida traz a reserva, que se libera daqui
+      if (envioReservado(e) || (e instanceof ApiErro && e.status >= 500)) void ler();
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         try { setPrevia(await api<Previa>(`${url}/resposta/previa`, { method: "POST", body: JSON.stringify({ documentos: escolhidos }) })); }
         catch { setPrevia(null); }
@@ -185,7 +185,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
           {!s && !recusa && <Carregando rotulo="Carregando…" linhas={3} />}
           {s?.recusa && <Aviso tom="alerta">{s.recusa}</Aviso>}
           {reserva && (
-            <Aviso tom="alerta" acoes={<BotaoLink onClick={() => setLiberar(null)}>Liberar o envio retido</BotaoLink>}>
+            <Aviso tom="alerta" acoes={<BotaoLink onClick={() => setLiberar(true)}>Liberar o envio retido</BotaoLink>}>
               {`Um envio desta resposta ficou retido${reserva.reservado_por ? ` (${reserva.reservado_por})` : ""}. Confira a caixa de Enviados antes de enviar de novo.`}
             </Aviso>
           )}
@@ -238,9 +238,9 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
           )}
         </div>
       </div>
-      {liberar !== false && reserva && (
+      {liberar && reserva && (
         <JanelaLiberarEnvio titulo="Resposta ao pedido do órgão" obra={resposta.assunto} salvando={liberacao.ocupado} agir={liberacao.agir}
-          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id, reserva: liberar ?? undefined }]}
+          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id }]}
           aoFechar={() => { setLiberar(false); void ler(); }} />
       )}
     </Janela>

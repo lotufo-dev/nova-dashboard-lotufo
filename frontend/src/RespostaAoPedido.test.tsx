@@ -81,7 +81,8 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enviar resposta" }));
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     const envio = api.mock.calls.find(c => c[0] === "/api/medicoes/3/respostas-orgao/7/resposta" && (c[1] as { method?: string })?.method === "POST");
-    const corpo = JSON.parse((envio?.[1] as { body: string }).body);
+    expect(envio).toBeTruthy();
+    const corpo = JSON.parse((envio![1] as { body: string }).body);
     expect(corpo.documentos).toEqual(["cno"]);
     expect(corpo.anexos_previa).toEqual([{ nome: "Comprovante do CNO - Obra.pdf", tamanho: 2048, sha256: "a".repeat(64) }]);
   });

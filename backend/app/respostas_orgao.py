@@ -335,9 +335,17 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
         do_sistema = {(r[0] or "").lower() for r in conn.execute(
             "SELECT DISTINCT remetente FROM envios WHERE conversa_id=?", (envio["conversa_id"],))}
         # #1017 (decisao do dono de 16/12/2026): a mensagem da propria empresa na conversa, mandada pelo Outlook, fecha o
-        # pedido do orgao que chegou antes dela. Grava-se so' quem e quando, nunca o corpo
+        # pedido do orgao que chegou antes dela. Grava-se so' quem e quando, nunca o corpo. Conta tambem o colega do
+        # dominio de quem enviou (em copia, responde pela caixa dele); a mensagem dele continua entrando como resposta,
+        # como antes. Na conversa do espelho, nao: la' quem responde e' o faturamento, da mesma empresa (#996)
+        empresa = _dominio(envio["remetente"])
         nossas = [msg for msg in mensagens if msg["id"] and msg["de"] and msg["recebida_em"]
-                  and (msg["de"] in proprias or msg["de"] == (envio["remetente"] or "").lower() or msg["de"] in do_sistema)]
+                  and (msg["de"] in proprias or msg["de"] == (envio["remetente"] or "").lower() or msg["de"] in do_sistema
+                       or (empresa and _dominio(msg["de"]) == empresa and envio["envio_tipo"] != ENVIO_DO_FATURAMENTO))]
+        if nossas:      # so' as que ainda nao estao gravadas: a leitura de minuto em minuto nao abre escrita a toa
+            ja = {r[0] for r in conn.execute(
+                "SELECT mensagem_id FROM medicao_mensagens_proprias WHERE conversa_id=?", (envio["conversa_id"],))}
+            nossas = [m for m in nossas if m["id"] not in ja]
         if nossas:
             with db.mutacao(conn):
                 conn.executemany(

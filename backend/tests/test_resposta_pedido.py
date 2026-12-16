@@ -218,8 +218,8 @@ def test_mensagem_mandada_pelo_outlook_na_conversa_fecha_o_pedido(api, tmp_path)
     # qualquer mensagem da empresa depois do pedido fecha (decisao do dono de 16/12/2026); o corpo nao se grava
     _resposta_simulada(tmp_path, CONVERSA, nome="003", de="engenharia@lotufo.com", recebida_em="2026-11-11T12:00:00Z",
                        texto="Vou verificar.")
-    _sql("UPDATE envios SET remetente='engenharia@lotufo.com' WHERE conversa_id=?", CONVERSA)
-    assert _rodada() == 0                                   # nao vira resposta do orgao
+    # o colega da empresa em copia responde pela caixa dele: a mensagem dele entra como resposta, como antes, e fecha
+    assert _rodada() == 1
     x = _resposta(cl, mid, rid)
     assert (x["classificacao"], x["pedido_aberto"], x["atendimento"]["como"]) == ("pediu_documento", False, "outlook")
     assert x["atendimento"]["por"] == "engenharia@lotufo.com"
@@ -235,6 +235,46 @@ def test_mensagem_mandada_pelo_outlook_na_conversa_fecha_o_pedido(api, tmp_path)
                        texto="Segue a CNO.")
     _rodada()
     assert respostas_orgao.pedidos_abertos(db.get_conn()) == {}
+
+
+def _envio_incerto(cl, mid, rid, monkeypatch, erro):
+    _anexar(cl, mid, rid)
+    _, corpo = _previa(cl, mid, rid)
+    monkeypatch.setattr(correio, "cliente", CorreioFalso(falha=erro))
+    return corpo, cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+
+
+def test_falha_antes_do_email_solta_a_reserva(api, tmp_path, monkeypatch):
+    from app import graph
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    corpo, r = _envio_incerto(cl, mid, rid, monkeypatch, graph.ErroGraph("recusado", status=400))
+    assert r.status_code == 422
+    assert _linha("SELECT envio_reservado_em FROM medicao_resposta_pedido_envios")["envio_reservado_em"] is None
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    assert cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 200
+
+
+def test_envio_incerto_segura_a_reserva_e_so_sai_pela_liberacao(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    corpo, r = _envio_incerto(cl, mid, rid, monkeypatch, correio.EnvioIncerto(None, "x", []))
+    assert r.status_code >= 500                 # o e-mail pode ter saido: a tela manda conferir os Enviados
+    linha = _linha("SELECT id, envio_reservado_em FROM medicao_resposta_pedido_envios")
+    assert linha["envio_reservado_em"] is not None
+    monkeypatch.setattr(correio, "cliente", CorreioFalso())
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+    s = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()
+    assert (s["reserva"]["tabela"], s["reserva"]["id"]) == ("medicao_resposta_pedido_envios", linha["id"])
+    # a liberacao com justificativa, depois de conferir os Enviados (reserva antiga, mais de 15 minutos)
+    _sql("UPDATE medicao_resposta_pedido_envios SET envio_reservado_em=datetime('now','-20 minutes')")
+    r = cl.post("/api/envios/liberar", json={"tabela": "medicao_resposta_pedido_envios", "id": linha["id"],
+                                             "justificativa": "conferi os Enviados e nada saiu", "conferi_enviados": True})
+    assert r.status_code == 200, r.text
+    assert _linha("SELECT entidade, entidade_id FROM audit_log WHERE acao='envio.liberar'") == \
+        {"entidade": "medicao", "entidade_id": str(mid)}
+    assert cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 200
 
 
 def test_copia_do_email_do_sistema_na_conversa_nao_conta_como_outlook(api, tmp_path):
