@@ -312,6 +312,29 @@ export const detalheComAnexosLongos = completo => reg => {
       situacao: x.situacao === "vencida" ? "ok" : x.situacao, validade: x.situacao === "vencida" ? "2025-08-10" : x.validade })) } : {}) };
 };
 
+// Issue #1094: o envio em consorcio (4 empresas x 5 certidoes, um .zip por empresa), com o corpo do e-mail que nao
+// pode sumir embaixo das certidoes. `vencida`: o CRF FGTS do consorcio vencido (a linha das certidoes diz o problema)
+const EMPRESAS_DO_CONSORCIO = ["Consórcio Exemplo", "Construtora Alfa", "Construtora Beta", "Construtora Gama"];
+const TIPOS_DO_CONSORCIO = [["estadual", "Certidão Conjunta Estadual"], ["federal", "CND Federal"], ["fgts", "CRF FGTS"],
+  ["municipal", "Certidão de Débitos Gerais Municipal"], ["trabalhista", "CNDT"]];
+export const detalheDoConsorcio = vencida => reg => {
+  const d = detalheDoEnvio(false)(reg);
+  const oferecidas = EMPRESAS_DO_CONSORCIO.flatMap((entidade, e) => TIPOS_DO_CONSORCIO.map(([tipo, rotulo], t) => {
+    const venc = vencida && e === 0 && tipo === "fgts";
+    const breve = e === 2 && tipo === "municipal";
+    return { chave: `${e + 1}:${tipo}`, entidade_id: e + 1, entidade, tipo, rotulo, exigida: true,
+      situacao: venc ? "vencida" : breve ? "vencendo" : "ok", certidao_id: 9600 + e * 10 + t, emissao: "2025-04-20",
+      validade: venc ? "2025-05-10" : breve ? "2025-05-30" : "2025-08-20", marcada: true };
+  }));
+  const zips = EMPRESAS_DO_CONSORCIO.map(entidade => ({ nome: `Certidoes - ${entidade} - 2025-05-20.zip`, origem: "certidoes", tamanho: 1258291 }));
+  const notas = EMPRESAS_DO_CONSORCIO.map((_, e) => ({ nome: `NF ${2322 + e}.pdf`, origem: "nota", tamanho: 182044 }));
+  const VENC = "Consórcio Exemplo: CRF FGTS vencida em 10/05/2025";
+  return { ...d, envio: envioCompleto(reg), previa: { ...d.previa, anexos: [...notas, ...zips] },
+    pendencias: vencida ? [VENC] : [], vencidas: vencida ? [VENC] : [],
+    certidoes: oferecidas.map(x => x.chave).sort(), certidoes_oferecidas: oferecidas };
+};
+export const notasDoConsorcio = reg => ({ contadores: { Todas: 1 }, envios: [envioCompleto(reg)] });
+
 // A medicao com a nota emitida que diverge do espelho no ISS: o passo "Notas" destaca a celula e diz a diferenca, e o
 // resumo da pagina aponta a nota.
 const DIFERENCA_NO_ISS = [{ campo: "iss", espelho: 824691, nota: 804691, grau: "divergente" }];

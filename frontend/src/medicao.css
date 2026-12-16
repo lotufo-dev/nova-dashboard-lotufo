@@ -104,19 +104,32 @@
 .medicao-envio__assinatura img { display: block; max-width: 100%; height: auto; }
 .medicao-envio__digitar > .k-lista-solta { left: 0; right: auto; min-width: 260px; max-width: min(360px, 90vw); }
 
-/* Issue #997: os anexos dentro do e-mail, entre o Assunto e o corpo, como no Outlook. Uma ficha (.k-anexo-arquivo do
-   kit, mais baixa) por arquivo, em colunas iguais que quebram em linhas; o nome que não cabe é cortado no FIM, com reticências, e leva o
-   nome inteiro no title (a #994 nasceu de um corte no começo). A escolha das certidões abre embaixo das fichas. */
-.medicao-email__anexos { display: grid; gap: var(--k-espaco-2); min-width: 0; padding: var(--k-espaco-2) 0; border-bottom: 1px solid var(--ta-cinza-100); }
+/* Issue #997: os anexos dentro do e-mail. Uma ficha (.k-anexo-arquivo do kit, mais baixa) por arquivo, em colunas
+   iguais que quebram em linhas; o nome que não cabe é cortado no FIM, com reticências, e leva o nome inteiro no title
+   (a #994 nasceu de um corte no começo). Issue #1094: depois do corpo e da assinatura, para o texto não sumir embaixo
+   dos anexos; as certidões ficam numa linha, e a grade (certidão × empresa) abre embaixo dela. */
+.medicao-email__anexos { display: grid; gap: var(--k-espaco-2); min-width: 0; padding: var(--k-espaco-3) 0 var(--k-espaco-2); border-top: 1px solid var(--ta-cinza-100); }
 .medicao-anexos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--k-espaco-2); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .medicao-anexos > .k-anexo-arquivo { flex-wrap: nowrap; gap: var(--k-espaco-2); min-width: 0; padding: var(--k-espaco-2); }
 .medicao-anexos .k-anexo-arquivo__icone { width: 32px; height: 32px; }
 .medicao-anexos .k-anexo-arquivo__texto { flex: 1 1 auto; }
 .medicao-anexos .k-anexo-arquivo__nome, .medicao-anexos .k-anexo-arquivo__detalhe { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal; }
 .medicao-anexos .k-anexo-arquivo__acoes { margin-left: 0; }
-.medicao-certidoes { padding: var(--k-espaco-2) var(--k-espaco-3); border: 1px solid var(--ta-cinza-200); }
-.medicao-certidoes__linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--k-espaco-3); min-width: 0; }
-.medicao-certidoes__linha > .k-marcar { flex: 1 1 240px; }
+.medicao-certidoes { display: grid; gap: var(--k-espaco-2); min-width: 0; padding: var(--k-espaco-2) var(--k-espaco-3); border: 1px solid var(--ta-cinza-200); }
+.medicao-certidoes__resumo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-1) var(--k-espaco-2); min-width: 0; }
+.medicao-certidoes__resumo > .k-icone--16 { color: var(--ta-cinza-500); }
+.medicao-certidoes__abrir { margin-left: auto; }
+.medicao-certidoes__problemas { display: grid; gap: var(--k-espaco-1); margin: 0; padding: 0; list-style: none; }
+.medicao-certidoes__problema { display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-espaco-1) var(--k-espaco-2); min-width: 0; }
+.medicao-certidoes__problema > .k-botao { margin-left: auto; }
+.medicao-certidoes__rolagem { min-width: 0; overflow-x: auto; }
+.medicao-certidoes__grade { width: 100%; border-collapse: collapse; font-size: var(--ta-texto-14); line-height: 20px; }
+.medicao-certidoes__grade th, .medicao-certidoes__grade td { padding: 6px var(--k-espaco-2); border-top: 1px solid var(--ta-cinza-100); text-align: left; vertical-align: middle; }
+.medicao-certidoes__grade thead th { border-top: 0; color: var(--ta-cinza-500); font-size: var(--ta-texto-12); font-weight: 500; line-height: 16px; white-space: nowrap; }
+.medicao-certidoes__grade tbody th { font-weight: 400; min-width: 140px; }
+.medicao-certidoes__celula { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.medicao-certidoes__celula--fora > .k-selo { opacity: .45; }
+.medicao-certidoes__vazia { color: var(--ta-cinza-400); }
 /* #1084: os valores do Gerar espelho por local (Medição e Reajuste em colunas): o campo nao encolhe abaixo do valor
    de milhoes; no celular a tabela rola dentro do cartao */
 .espelho-entradas td { min-width: 9.5rem; }

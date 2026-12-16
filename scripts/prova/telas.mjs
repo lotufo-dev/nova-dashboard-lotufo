@@ -47,7 +47,7 @@ import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mj
 import { cabecalhoDeNomeLongo, documentosDeRotuloLongo } from "./simulados.mjs";
 import { cartasDaProva, detalheComPlanilhaGerada, medicaoComPlanilhaGerada } from "./simulados.mjs";   // #953, parte B
 import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
-import { detalheComAnexosLongos, notasComAnexosLongos } from "./simulados.mjs";
+import { detalheComAnexosLongos, detalheDoConsorcio, notasComAnexosLongos, notasDoConsorcio } from "./simulados.mjs";
 import { cadastroComTermoDeReajuste, REAJUSTE_COMPLETO } from "./simulados.mjs";   // o reajuste da obra no kit (16/12)   // #997: os anexos dentro do e-mail
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
@@ -156,6 +156,13 @@ const comAnexosLongos = completo => [
   { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaEmitida },
   { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComAnexosLongos(completo) },
   { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: detalheComAnexosLongos(completo) },
+];
+// issue #1094: as certidoes ficam numa linha; a grade (certidao x empresa) abre pelo Escolher
+const ABRIR_CERTIDOES = [{ clicar: '#passo-5 button[aria-label="Escolher as certidões"]' }];
+const comConsorcio = vencida => [
+  { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaEmitida },
+  { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasDoConsorcio },
+  { caminho: /^\/api\/notas\/envio\/\d+$/, corpo: detalheDoConsorcio(vencida) },
 ];
 const comOutraNota = [...comEnvioAberto(false).filter(s => !String(s.caminho).includes("a-enviar")),
   { caminho: /^\/api\/notas\/a-enviar$/, corpo: notasComOutraNota }];
@@ -524,10 +531,18 @@ export const TELAS = [
   // o Envio da nota nao abre: a tela dela e' a `medicao-nota-divergente`
   { rota: "medicao", id: "medicao-envio-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
     espera: '#passo-5 [role=group]:has-text("Certidões do envio") input[type=checkbox]',
-    simular: comEnvioAberto(false), passos: abrirEnvio },
+    simular: comEnvioAberto(false), passos: [...abrirEnvio, ...ABRIR_CERTIDOES] },
   // issue #997: os anexos dentro do e-mail, de nome longo, com e sem o que falta; a diretoria le as mesmas fichas
   { rota: "medicao", id: "medicao-envio-anexos", caminho: MEDICAO, perfis: TODOS, antes: PASSOS_MED, espera: ANEXOS_NO_EMAIL,
     simular: comAnexosLongos(false), passos: abrirEnvio },
+  // issue #1094: o envio em consorcio, 20 certidoes de 4 empresas, com e sem a vencida
+  { rota: "medicao", id: "medicao-envio-consorcio", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: ANEXOS_NO_EMAIL,
+    simular: comConsorcio(true), passos: abrirEnvio },
+  { rota: "medicao", id: "medicao-envio-consorcio-em-dia", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: ANEXOS_NO_EMAIL,
+    simular: comConsorcio(false), passos: abrirEnvio },
+  { rota: "medicao", id: "medicao-envio-consorcio-grade", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
+    espera: '#passo-5 [role=group]:has-text("Certidões do envio") input[type=checkbox]',
+    simular: comConsorcio(true), passos: [...abrirEnvio, ...ABRIR_CERTIDOES] },
   { rota: "medicao", id: "medicao-envio-anexos-completo", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: ANEXOS_NO_EMAIL,
     simular: comAnexosLongos(true), passos: abrirEnvio },
   { rota: "medicao", id: "medicao-envio-confirmar", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: `${JANELA_KIT} [aria-label="Vai vencida"]`,

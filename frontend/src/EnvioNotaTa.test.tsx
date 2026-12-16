@@ -108,7 +108,7 @@ describe("Envio da nota no kit", () => {
     const grupo = within(screen.getByRole("group", { name: "Certidões do envio" }));
     const federal = grupo.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
     expect(federal.checked).toBe(true);
-    expect(grupo.getByText("Exigida · emissão 01/09/2026 · validade 31/12/2026")).toBeTruthy();
+    expect(federal.closest("label")!.getAttribute("title")).toBe("Exigida · emissão 01/09/2026 · validade 31/12/2026");
     // a exigida sem certidão fica só no que falta, ao lado, com o Anexar: cada certidão aparece uma vez
     expect(grupo.queryByRole("checkbox", { name: /CRF FGTS/ })).toBeNull();
     const lado = within(screen.getByTestId("anexos"));
@@ -222,15 +222,65 @@ describe("Envio da nota no kit", () => {
     expect(within(within(confirmacao()).getByRole("group", { name: "Falta" })).getByText(LINHA)).toBeTruthy();
   });
 
+  it("issue #1094: no consórcio, as certidões numa linha (só o problema), a grade certidão × empresa e um .zip só", async () => {
+    const EMPRESAS = ["Consórcio", "Alfa", "Beta", "Gama"];
+    const TIPOS = [["estadual", "CND Estadual"], ["federal", "CND Federal"], ["fgts", "CRF FGTS"], ["municipal", "CND Municipal"], ["trabalhista", "CNDT"]];
+    const OFERECIDAS = EMPRESAS.flatMap((entidade, e) => TIPOS.map(([tipo, rotulo], t) => ({
+      chave: `${e + 1}:${tipo}`, entidade_id: e + 1, entidade, tipo, rotulo, exigida: true,
+      situacao: e === 0 && tipo === "fgts" ? "vencida" : "ok", certidao_id: 100 + e * 10 + t, emissao: "2026-11-01",
+      validade: e === 0 && tipo === "fgts" ? "2026-12-08" : "2027-02-01", marcada: true })));
+    let escolha = OFERECIDAS.map(x => x.chave).sort();
+    responder(det({ pendencias: [], envio: PRONTO }), (caminho, opts) => {
+      if (caminho === "/api/notas/envio/7/certidoes") { escolha = JSON.parse(String(opts!.body)).certidoes; return { ok: true }; }
+      if (caminho === "/api/notas/envio/7") {
+        return det({ pendencias: [], envio: PRONTO, certidoes: escolha, certidoes_oferecidas: OFERECIDAS.map(x => ({ ...x, marcada: escolha.includes(x.chave) })),
+          previa: { para: ["protocolo@exemplo.com.br"], copia: [], assunto: "Nota fiscal 2318", corpo: "Prezados,",
+            anexos: [{ nome: "NFS 2318.pdf", tamanho: 1000, origem: "nota" },
+              ...EMPRESAS.map(n => ({ nome: `Certidoes - ${n}.zip`, tamanho: 1024 * 1024, origem: "certidoes" }))] } });
+      }
+      return undefined;
+    });
+    montar({ envios: [PRONTO] });
+    const anexos = within(await screen.findByRole("group", { name: "Anexos do e-mail" }));
+    // os 4 .zip numa ficha só, com a contagem
+    expect(anexos.getAllByRole("listitem").filter(li => li.classList.contains("k-anexo-arquivo"))).toHaveLength(2);
+    expect(anexos.getByText("Certidões · 4 arquivos .zip")).toBeTruthy();
+    expect(anexos.getByText(/^ZIP · 4[,.]?0? MB · 20 certidões$/)).toBeTruthy();
+    // fechada: a contagem e só o problema, com o Emitir; nenhuma caixa à vista
+    const grupo = within(anexos.getByRole("group", { name: "Certidões do envio" }));
+    expect(grupo.getByText("20 de 20 no envio · 4 empresas")).toBeTruthy();
+    expect(grupo.getByText("venceu em 08/12/2026")).toBeTruthy();
+    expect(grupo.getByText("CRF FGTS · Consórcio")).toBeTruthy();
+    expect(grupo.queryAllByRole("checkbox")).toHaveLength(0);
+    // o corpo do e-mail vem antes dos anexos
+    const corpo = screen.getByRole("textbox", { name: "Corpo do e-mail" });
+    expect(corpo.compareDocumentPosition(screen.getByRole("group", { name: "Anexos do e-mail" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // aberta: a grade, uma linha por certidão e uma coluna por empresa
+    fireEvent.click(grupo.getByRole("button", { name: "Escolher as certidões" }));
+    const grade = within(grupo.getByRole("table", { name: "Certidões do envio por empresa" }));
+    expect(grade.getAllByRole("columnheader").map(c => c.textContent)).toEqual(["Certidão", ...EMPRESAS]);
+    expect(grade.getAllByRole("rowheader").map(c => c.textContent)).toEqual(TIPOS.map(t => t[1]));
+    expect(grade.getAllByRole("checkbox")).toHaveLength(20);
+    const vencida = grade.getByRole("checkbox", { name: "CRF FGTS de Consórcio: vencida" }) as HTMLInputElement;
+    expect(vencida.checked).toBe(true);
+    // desligar a célula tira a certidão do envio; a linha passa a dizer que a exigida ficou fora
+    fireEvent.click(grade.getByRole("checkbox", { name: "CNDT de Beta: em dia" }));
+    await waitFor(() => expect(escolha).not.toContain("3:trabalhista"));
+    expect(await screen.findByText("exigida fora do envio")).toBeTruthy();
+    expect(screen.getByText("19 de 20 no envio · 4 empresas")).toBeTruthy();
+  });
+
   it("a certidão do pacote revogada depois da montagem: a linha diz revogada e a caixa fica desligada", async () => {
     responder(det({ pendencias: [], envio: PRONTO, certidoes: [], certidoes_oferecidas: [
       { chave: "1:federal", entidade_id: 1, entidade: "Alfa", tipo: "federal", rotulo: "CND Federal", exigida: true, situacao: "faltando",
         certidao_id: null, emissao: null, validade: null, marcada: false, revogada: true }] }));
     montar({ envios: [PRONTO] });
+    // #1094: fechada, a linha das certidões já diz o problema; aberta, a célula da grade fica desligada
     const grupo = within(await screen.findByRole("group", { name: "Certidões do envio" }));
+    expect(grupo.getByText("revogada: monte de novo")).toBeTruthy();
+    fireEvent.click(grupo.getByRole("button", { name: "Escolher as certidões" }));
     const federal = grupo.getByRole("checkbox", { name: /CND Federal/ }) as HTMLInputElement;
     expect([federal.checked, federal.disabled]).toEqual([false, true]);
-    expect(grupo.getByText("revogada: monte de novo")).toBeTruthy();
     fireEvent.click(federal);
     expect(api.mock.calls.some(c => c[0] === "/api/notas/envio/7/certidoes")).toBe(false);
   });
