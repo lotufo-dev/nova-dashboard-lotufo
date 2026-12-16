@@ -445,7 +445,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const eventos = eventosDaMedicao(comLiberacao, espelhos, protocolos.dados?.protocolos ?? []);
 
   // Mais acoes: so' as excecoes (prototipo, itensMenu); o boletim, so' na obra sem o passo dele (`boletimNoMenu`)
-  const preso = (envios.envios ?? []).filter(e => e.protocolo_id !== null && !!e.envio_reservado_em);
+  // issue #1018: o envio com andamento esta' saindo agora (o passo Envio da nota mostra o andamento); retido e' o outro
+  const preso = (envios.envios ?? []).filter(e => e.protocolo_id !== null && !!e.envio_reservado_em && !e.envio_andamento);
   const comBoletim = (m.boletins ?? []).some(b => b.tem_arquivo);
   // #925: o Pagamento e' so' leitura; o recebimento a' mao (so' do admin, docs/adr/0006) e' excecao e vem para ca'
   const recebiveis = admin && atual >= 6

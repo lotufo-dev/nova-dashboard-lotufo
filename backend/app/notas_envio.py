@@ -12,7 +12,7 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 
 from app import nome_obra
-from app import (arquivos, auditoria, conferencia_cartas, db, documentos, frc, medicoes, notas, oficios, protocolo, tempo,
+from app import (andamento_envio, arquivos, auditoria, conferencia_cartas, db, documentos, frc, medicoes, notas, oficios, protocolo, tempo,
                  texto)
 
 log = logging.getLogger(__name__)
@@ -375,7 +375,9 @@ def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: i
             "acima_da_medicao": [x for m in ms for x in notas.acima_da_medicao(conn, m["id"])],
             # so' leitura (16/10/2026): o envio comecado cujo e-mail pode estar saindo; a pagina da medicao so' oferece "Liberar envio preso" com ele
             "envio_reservado_em": (conn.execute("SELECT envio_reservado_em FROM protocolos WHERE id=?", (protocolo_id,)).fetchone() or [None])[0]
-            if protocolo_id else None}
+            if protocolo_id else None,
+            # issue #1018: o e-mail que um pedido vivo esta' enviando agora (anexo N de M); sem ele, a reserva e' retida
+            "envio_andamento": andamento_envio.ler("protocolos", protocolo_id) if protocolo_id else None}
 
 
 # --- lista -----------------------------------------------------------------------------------------
@@ -569,8 +571,11 @@ def enviar(conn, usuario: dict, protocolo_id: int, para: list[str], copia: list[
     if p["etapa"] not in ("nota", "unico"):
         raise ValueError("Este protocolo não é de envio de nota")
     # issue #188: a espera pela outra metade e' conferida dentro de protocolo.enviar, sob o lock da reserva
-    return protocolo.enviar(conn, usuario, [protocolo_id], para, copia, assunto, corpo, justificativa, cco=cco,
-                            anexos_previa=anexos_previa, confirmadas=confirmadas, certidoes_previa=certidoes_previa)
+    # issue #1018: o andamento (anexo N de M) fica legivel pela tela enquanto este pedido envia
+    with andamento_envio.acompanhar("protocolos", protocolo_id):
+        return protocolo.enviar(conn, usuario, [protocolo_id], para, copia, assunto, corpo, justificativa, cco=cco,
+                                anexos_previa=anexos_previa, confirmadas=confirmadas,
+                                certidoes_previa=certidoes_previa)
 
 
 # --- envio feito por fora --------------------------------------------------------------------------
