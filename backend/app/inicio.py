@@ -231,7 +231,7 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
     Fechamento e o Resumo das medicoes). Os vencimentos nao vem aqui desde a issue #947: saem com os avisos
     (`avisos_e_vencimentos`), da mesma leitura da fila."""
     hoje = hoje or tempo.hoje_local()
-    with db.leitura(conn):
+    with db.memo_de_leitura(conn):       # um retrato so'; as medicoes do Fechamento lidas uma vez (#1008)
         numeros = _numeros(conn, hoje)
     return {"hoje": hoje.isoformat(), **numeros}
 

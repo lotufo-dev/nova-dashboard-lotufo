@@ -366,6 +366,14 @@ def _notas_da_base(conn, por_id: dict[int, dict]) -> dict[int, list[dict]]:
 
 
 def _medicoes(conn) -> list[dict]:
+    """As medicoes que medem, com o contrato, a entidade e a data do primeiro protocolo da nota. Dentro de
+    `db.memo_de_leitura` (lista de Obras, Inicio, Obras: lidas duas vezes na mesma resposta, #1008), lidas uma vez;
+    cada chamada recebe suas proprias copias das linhas."""
+    return db.lembrado(conn, ("fechamento._medicoes",), lambda: _ler_medicoes(conn),
+                       copiar=lambda ms: [dict(m) for m in ms])
+
+
+def _ler_medicoes(conn) -> list[dict]:
     estados = medicoes.ESTADOS_NO_MEDIDO
     empresa = notas_fiscais._coligada_lotufo(conn)           # a coligada da propria empresa no RM
     passos_de = medicoes.passos_das_medicoes(conn)

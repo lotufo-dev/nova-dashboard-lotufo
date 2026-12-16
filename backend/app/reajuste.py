@@ -632,7 +632,15 @@ def competencias_por_ciclo(conn, contrato_id: int) -> list[dict]:
     #275), e o estado e a medicao principal sao os da mais adiantada (empate: maior numero). O faturado so' conta
     NF da coligada da entidade do contrato (em consorcio, a fatura cheia do consorcio, e nao tambem a NFS-e da
     Lotufo pela cota); sem coligada no cadastro, todas. Mes do periodo de um percentual (MT-PAR) entra mesmo sem
-    previsao digitada."""
+    previsao digitada.
+
+    Dentro de `db.memo_de_leitura` (a lista de Obras le cada obra no aviso e no Resumo, #1008), calculada uma vez por
+    obra; quem recebe ganha uma copia."""
+    return db.lembrado(conn, ("reajuste.competencias_por_ciclo", contrato_id),
+                       lambda: _competencias_por_ciclo(conn, contrato_id))
+
+
+def _competencias_por_ciclo(conn, contrato_id: int) -> list[dict]:
     c = conn.execute("SELECT sem_reajuste FROM contratos WHERE id=?", (contrato_id,)).fetchone()
     if c is None or c["sem_reajuste"]:
         return []
