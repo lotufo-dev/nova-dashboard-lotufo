@@ -24,9 +24,10 @@ async function analisado() {
 describe("AncorasDocusign", () => {
   afterEach(() => { cleanup(); apiForm.mockReset(); baixarArquivoForm.mockReset(); });
 
-  it("formulário com os quatro papéis, a opção de conferência e o botão de baixar", () => {
+  it("formulário com os cinco papéis, a opção de conferência e o botão de baixar", () => {
     render(<AncorasDocusign />);
-    for (const r of ["Fiscal do órgão", "Supervisor (supervisora)", "Responsável técnico da executora", "Superior imediato do fiscal"]) {
+    for (const r of ["Fiscal do órgão", "Supervisor (supervisora)", "Responsável técnico da executora", "Segundo responsável da executora",
+      "Superior imediato do fiscal"]) {
       expect(screen.getByLabelText(r)).toBeTruthy();
     }
     expect(screen.getByLabelText(/Mostrar âncoras/)).toBeTruthy();
@@ -87,5 +88,36 @@ describe("AncorasDocusign", () => {
     fireEvent.change(screen.getByLabelText("Escolher PDFs", { selector: "input" }), { target: { files: [pdf("a.pdf")] } });
     fireEvent.click(screen.getByRole("button", { name: "Ver as páginas com âncora" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Arquivo acima do limite de 40 MB");
+  });
+
+  it("avisa o nome que sobrou na linha de assinatura e o nome impresso com pouca âncora (#1024)", async () => {
+    apiForm.mockResolvedValue({ paginas: [
+      { pagina: 1, motivo: "nome", papeis: ["fiscal"], sobras: ["Gina Rocha"], impressos: ["fiscal"] },
+      { pagina: 2, motivo: null, papeis: [], sobras: [], impressos: ["fiscal"] },
+      { pagina: 3, motivo: null, papeis: [], sobras: [], impressos: ["fiscal"] },
+      { pagina: 4, motivo: "nome", papeis: ["executora"], sobras: ["Gina Rocha"], impressos: ["executora"] },
+    ] });
+    render(<AncorasDocusign />);
+    fireEvent.change(screen.getByLabelText("Escolher PDFs", { selector: "input" }), { target: { files: [pdf("a.pdf")] } });
+    fireEvent.change(screen.getByLabelText("Fiscal do órgão"), { target: { value: "Ana Souza" } });
+    fireEvent.change(screen.getByLabelText("Responsável técnico da executora"), { target: { value: "Eduardo Mota" } });
+    fireEvent.change(screen.getByLabelText("Superior imediato do fiscal"), { target: { value: "Davi Prado" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ver as páginas com âncora" }));
+    expect(await screen.findByText("Fiscal do órgão: o nome está impresso em 3 páginas e só 1 recebeu a âncora.")).toBeTruthy();
+    expect(screen.getByText("Superior imediato do fiscal: o nome informado não aparece impresso no pacote. Confira a grafia como está no documento.")).toBeTruthy();
+    expect(screen.getByText("Gina Rocha está na linha de assinatura (2 páginas) e fica sem âncora: informe o nome no papel de quem assina.")).toBeTruthy();
+    expect(screen.queryByText(/Responsável técnico da executora:/)).toBeNull();
+    // a pessoa poe o rodape nas paginas 2 e 3: o aviso do fiscal some
+    fireEvent.click(screen.getByLabelText("Pôr âncoras no rodapé da página 2"));
+    fireEvent.click(screen.getByLabelText("Pôr âncoras no rodapé da página 3"));
+    expect(screen.queryByText(/Fiscal do órgão: o nome está impresso/)).toBeNull();
+  });
+
+  it("pacote sem âncora nenhuma é avisado", async () => {
+    apiForm.mockResolvedValue({ paginas: [{ pagina: 1, motivo: null, papeis: [], sobras: [], impressos: [] }] });
+    render(<AncorasDocusign />);
+    fireEvent.change(screen.getByLabelText("Escolher PDFs", { selector: "input" }), { target: { files: [pdf("a.pdf")] } });
+    fireEvent.click(screen.getByRole("button", { name: "Ver as páginas com âncora" }));
+    expect(await screen.findByText("Nenhuma página recebeu âncora: o PDF sairia sem campo de assinatura no DocuSign.")).toBeTruthy();
   });
 });

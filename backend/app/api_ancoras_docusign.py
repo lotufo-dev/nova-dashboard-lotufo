@@ -78,7 +78,11 @@ def pdf(arquivos_up: list[UploadFile] = File(..., alias="arquivos"), papeis: str
         marcar: str = Form("[]", max_length=10000), desmarcar: str = Form("[]", max_length=10000),
         mostrar: bool = Form(False), usuario: dict = Depends(exigir("editar_cadastros"))):
     """O PDF juntado com as ancoras (invisiveis, ou em vermelho com `mostrar`)."""
-    r = _processar(_pedido(arquivos_up, papeis, marcar, desmarcar), mostrar=mostrar, gerar=True)
+    pedido = _pedido(arquivos_up, papeis, marcar, desmarcar)
+    r = _processar(pedido, mostrar=mostrar, gerar=True)
+    motivo = ancoras_docusign.sem_ancora(r["paginas"], pedido["papeis"])
+    if motivo:
+        raise HTTPException(422, motivo)
     nome = "pacote-com-ancoras-conferencia.pdf" if mostrar else "pacote-com-ancoras.pdf"
     return Response(r["pdf"], media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nome}"', "Cache-Control": "no-store"})

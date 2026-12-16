@@ -280,6 +280,23 @@ describe("JanelaAncoras", () => {
     expect(f.get("mostrar")).toBe("true");
   });
 
+  it("os avisos olham o pacote juntado: o nome impresso num PDF e ancorado no outro não é aviso (#1024)", async () => {
+    apiForm.mockImplementation(async (_url: string, f: FormData) => {
+      const nome = (f.getAll("arquivos")[0] as File).name;
+      return nome === "a.pdf"
+        ? { paginas: [{ pagina: 1, motivo: "nome", papeis: ["executora2"], sobras: ["Gina Rocha"], impressos: ["executora2"] }] }
+        : { paginas: [{ pagina: 1, motivo: "nome", papeis: ["executora2"], sobras: [], impressos: ["executora2"] }] };
+    });
+    render(<JanelaAncoras aoFechar={() => {}} />);
+    const janela = screen.getByRole("dialog", { name: "Preparar PDF para assinatura" });
+    fireEvent.click(within(janela).getByRole("checkbox", { name: "Segundo responsável da executora" }));
+    fireEvent.change(within(janela).getByLabelText("Nome como está impresso"), { target: { value: "Fabio Anjos" } });
+    fireEvent.change(janela.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [pdf("a.pdf"), pdf("b.pdf")] } });
+    expect(await within(janela).findByText("Gina Rocha está na linha de assinatura (1 página) e fica sem âncora: informe o nome no papel de quem assina.",
+      {}, { timeout: 2000 })).toBeTruthy();
+    expect(within(janela).queryByText(/Segundo responsável da executora:/)).toBeNull();
+  });
+
   it("o PDF que não se lê fica com o erro na linha dele", async () => {
     apiForm.mockRejectedValue(new Error("O PDF está corrompido."));
     render(<JanelaAncoras aoFechar={() => {}} />);
