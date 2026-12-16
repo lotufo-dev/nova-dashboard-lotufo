@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDarBaixa, JanelaDesmarcarFinal, JanelaFinal, JanelaLiberarEnvio,
-  JanelaRecebimento, JanelaSemAOutra,
+  JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra,
 } from "./MedicaoJanelas";
 import type { Agir } from "./MedicaoAtos";
 import type { Medicao } from "./Medicoes";
@@ -303,5 +303,30 @@ describe("JanelaAncoras", () => {
     const entrada = document.querySelector<HTMLInputElement>('dialog input[type="file"]')!;
     fireEvent.change(entrada, { target: { files: [pdf("ruim.pdf")] } });
     expect(await screen.findByText("O PDF está corrompido.", {}, { timeout: 2000 })).toBeTruthy();
+  });
+});
+
+describe("JanelaReajusteAtrasado", () => {
+  it("#1073: sugere o valor da data-base do cadastro, deixa escolher entre duas e grava sem planilha", async () => {
+    api.mockResolvedValue({ data_base_mes: null, bases: [
+      { data_base_mes: "2025-03", valor_centavos: 647244, origem_texto: "apostilado no termo 2", aviso: null },
+      { data_base_mes: "2026-03", valor_centavos: null, origem_texto: null, aviso: null }] });
+    apiForm.mockResolvedValue({ medicao_id: 21, estado: "prevista" });
+    const agir = agirQueGrava();
+    const aoFechar = vi.fn();
+    const m = { ...base, numero: 12, estado: "protocolada" };
+    render(<JanelaReajusteAtrasado {...props(agir, { aoFechar, m })} contratoId={4} />);
+    const janela = screen.getByRole("dialog", { name: "Registrar reajuste" });
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/contratos/4/reajuste/sugestao?competencia=2026-10&numero=12&tipo=execucao"));
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar reajuste" }));
+    expect(await within(janela).findByText("Informe o valor do reajuste.")).toBeTruthy();
+    fireEvent.change(await within(janela).findByLabelText(/Data-base/), { target: { value: "2025-03" } });
+    expect((within(janela).getByLabelText(/Valor do reajuste/) as HTMLInputElement).value).toBe("6.472,44");
+    expect(within(janela).getByText("Sugerido: apostilado no termo 2")).toBeTruthy();
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar reajuste" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
+    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/medicoes/9/reajuste-atrasado");
+    expect([fd.get("valor"), fd.get("data_base_mes"), fd.get("planilha")]).toEqual(["6.472,44", "2025-03", null]);
   });
 });

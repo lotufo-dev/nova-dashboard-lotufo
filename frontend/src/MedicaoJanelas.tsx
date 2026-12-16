@@ -629,3 +629,78 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
     </Janela>
   );
 }
+
+// ------------------------------------------------------------------------------------------------- reajuste atrasado
+
+type BaseSugerida = { data_base_mes: string; valor_centavos: number | null; origem_texto: string | null; aviso: string | null };
+type SugestaoReajuste = { bases: BaseSugerida[]; data_base_mes: string | null };
+
+/** #1073: o reajuste de uma medicao que ja' andou, na obra sem o passo "Planilha e carta" (MT-PAR: a carta e' a da nota).
+ *  O valor e a data-base vem sugeridos pelo cadastro (GET /api/contratos/{id}/reajuste/sugestao, a mesma leitura do campo
+ *  Reajuste da Nova medicao); com mais de uma data-base, a pessoa escolhe. POST /api/medicoes/{id}/reajuste-atrasado sem
+ *  planilha: a medicao de reajuste prevista forma o par com esta e segue o boletim, o espelho, a nota e o protocolo. */
+export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, aoFechar, erro }: BaseJanela & { contratoId: number }) {
+  const id = useId();
+  const [sug, setSug] = useState<SugestaoReajuste | null>(null);
+  const [base, setBase] = useState("");
+  const [valor, setValor] = useState("");
+  const [tentou, setTentou] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    const q = new URLSearchParams({ competencia: m.competencia, numero: String(m.numero), tipo: m.tipo });
+    api<SugestaoReajuste>(`/api/contratos/${contratoId}/reajuste/sugestao?${q}`).then(s => {
+      if (!vivo) return;
+      setSug(s);
+      const escolhida = s.bases.find(b => b.data_base_mes === s.data_base_mes) ?? (s.bases.length === 1 ? s.bases[0] : undefined);
+      if (escolhida) {
+        setBase(escolhida.data_base_mes);
+        if (escolhida.valor_centavos !== null) setValor(brlCampo(escolhida.valor_centavos));
+      }
+    }).catch(() => { if (vivo) setSug({ bases: [], data_base_mes: null }); });
+    return () => { vivo = false; };
+  }, [contratoId, m.competencia, m.numero, m.tipo]);
+  const atual = sug?.bases.find(b => b.data_base_mes === base);
+  const erroValor = tentou && !valor ? "Informe o valor do reajuste." : undefined;
+  const erroBase = tentou && (sug?.bases.length ?? 0) > 1 && !base ? "Escolha a data-base." : undefined;
+
+  function escolher(mes: string) {
+    setBase(mes);
+    const b = sug?.bases.find(x => x.data_base_mes === mes);
+    if (b?.valor_centavos != null) setValor(brlCampo(b.valor_centavos));
+  }
+  async function salvar() {
+    setTentou(true);
+    if (!valor) { document.getElementById(`${id}-valor`)?.focus(); return; }
+    if ((sug?.bases.length ?? 0) > 1 && !base) { document.getElementById(`${id}-base`)?.focus(); return; }
+    const fd = new FormData();
+    fd.append("valor", valor);
+    if (base) fd.append("data_base_mes", base);
+    const ok = await agir(() => apiForm(`/api/medicoes/${m.id}/reajuste-atrasado`, fd),
+      `Reajuste da ${m.numero}ª medição registrado: ele segue com a medição nos próximos passos.`);
+    if (ok) aoFechar();
+  }
+  return (
+    <Janela titulo="Registrar reajuste" texto={obra} largura="media" formulario aoFechar={aoFechar}
+      pe={<Pe form={id} ato="Registrar reajuste" salvando={salvando} aoFechar={aoFechar} />}>
+      <Corpo id={id} aoEnviar={() => void salvar()} erro={erro}>
+        <p className="k-texto">O reajuste da {m.numero}ª medição entra como a medição de reajuste dela, com o pedido abaixo, e segue o boletim, o espelho, a nota e o protocolo.</p>
+        <Grade n={2}>
+          {(sug?.bases.length ?? 0) > 1 && (
+            <Campo rotulo="Data-base" id={`${id}-base`} obrigatorio erro={erroBase}>
+              <select id={`${id}-base`} name="data_base_mes" className="k-campo__entrada" value={base}
+                {...invalido(erroBase, `${id}-base`)} onChange={ev => escolher(ev.target.value)}>
+                <option value="">Escolha…</option>
+                {sug!.bases.map(b => <option key={b.data_base_mes} value={b.data_base_mes}>{fmtMesExtenso(b.data_base_mes)} de {b.data_base_mes.slice(0, 4)}</option>)}
+              </select>
+            </Campo>
+          )}
+          <Campo rotulo="Valor do reajuste" id={`${id}-valor`} obrigatorio erro={erroValor}
+            ajuda={atual?.origem_texto ? `Sugerido: ${atual.origem_texto}` : undefined}>
+            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required autoFocus comSinal value={valor} onChange={setValor} />
+          </Campo>
+        </Grade>
+        {atual?.aviso && <Aviso tom="alerta" linha>{atual.aviso}</Aviso>}
+      </Corpo>
+    </Janela>
+  );
+}
