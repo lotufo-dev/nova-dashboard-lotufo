@@ -282,8 +282,9 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           {p.nome_documento && editavel && (
             <div className="k-campo">
               <span className="k-campo__rotulo">PDF assinado no DocuSign</span>
-              <label className="k-botao k-botao--contorno k-botao--pequeno">
-                {p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
+              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within) */}
+              <label className="k-anexo k-anexo--botao">
+                <span className="k-botao k-botao--contorno k-botao--pequeno">{p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}</span>
                 <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado"
                   onChange={ev => arquivo(`/api/pleitos/${p.id}/assinado`, {}, ev.currentTarget)} />
               </label>
@@ -291,9 +292,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           )}
           {/* so' a divergencia do assinado aparece; conferido, o selo da situacao basta */}
           {p.conferencia && !p.conferencia.ok && (
-            <Aviso tom="alerta" titulo="O assinado não confere com a carta montada">
-              <ul className="k-lista k-lista--compacta k-lista--sem-fio">{p.conferencia.avisos.map(a => <li key={a.codigo} className="k-lista__item">{a.mensagem}</li>)}</ul>
-            </Aviso>
+            <Aviso tom="alerta" titulo="O assinado não confere com a carta montada">{p.conferencia.avisos.map(a => a.mensagem).join(" · ")}</Aviso>
           )}
 
           {p.pendencias.length > 0 && (
@@ -317,7 +316,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               {p.nome_documento && !previa && (
                 <button type="button" className="k-botao k-botao--cheio" disabled={ocupado} onClick={abrirPrevia}>Prévia do e-mail</button>
               )}
-              <button type="button" className="k-botao k-botao--texto k-botao--pequeno" disabled={ocupado} onClick={() => { setMotivo(""); setDescartando(true); }}>Descartar</button>
+              <button type="button" className="k-botao k-botao--texto k-botao--pequeno" disabled={ocupado} onClick={() => { setMotivo(""); setErro(""); setDescartando(true); }}>Descartar</button>
             </div>
           )}
 
@@ -366,6 +365,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
                 setDescartando(false);
               })}>{ocupado ? "Descartando…" : "Descartar o ofício"}</button>
           </>}>
+          {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
           <Campo rotulo="Motivo" id={`descartar-pleito-${p.id}`} variante="area" obrigatorio>
             <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
           </Campo>
