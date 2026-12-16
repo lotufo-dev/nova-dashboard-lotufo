@@ -442,3 +442,39 @@ def test_ancora_sai_invisivel_na_pagina_da_linha_da_assinatura():
     (pagina,) = [t for t in textos if "#ass-diretoria#" in t]
     assert "____" in pagina and pagina.index("#ass-diretoria#") < pagina.index("____")
     assert "#ass-" not in _texto(carta.gerar(_carta()))
+
+
+def _modos_de_texto(pdf: bytes) -> list[tuple[str, int]]:
+    """(texto, modo de renderizacao) de cada objeto de texto de cada pagina, como o pdfium desenha (0 = preenchido,
+    3 = invisivel). Olha o desenho, nao so' o texto extraido: texto invisivel tambem sai no `extract_text`."""
+    import ctypes
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+    doc = pdfium.PdfDocument(pdf)
+    try:
+        saida = []
+        for i in range(len(doc)):
+            pagina = doc[i]
+            textos = pagina.get_textpage()
+            for obj in pagina.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT]):
+                n = raw.FPDFTextObj_GetText(obj.raw, textos.raw, None, 0)
+                buf = ctypes.create_string_buffer(n)
+                raw.FPDFTextObj_GetText(obj.raw, textos.raw, ctypes.cast(buf, ctypes.POINTER(raw.FPDF_WCHAR)), n)
+                texto = buf.raw.decode("utf-16-le").rstrip("\x00")
+                saida.append((texto, raw.FPDFTextObj_GetTextRenderMode(obj.raw)))
+        return saida
+    finally:
+        doc.close()
+
+
+def test_texto_depois_da_ancora_continua_visivel(tmp_path, monkeypatch):
+    """Issue #1088: a ancora do DocuSign sai invisivel, mas a linha da assinatura, os nomes e o rodape que vem depois
+    dela continuam desenhados (o `3 Tr` da ancora nao vaza para o resto da pagina)."""
+    monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
+    pdf = carta.gerar(_carta(ancora="#ass-diretoria#", emitente=_consorcio(tmp_path, fundo=False, rodape=True)))
+    modos = _modos_de_texto(pdf)
+    assert [m for t, m in modos if "#ass-" in t] == [3]
+    visiveis = " ".join(t for t, m in modos if m == 0)
+    for parte in ("____", "Fernando Exemplo Neto", "Diretor", "Rua do Consorcio, 10", "Tel.: (00) 1111-1111"):
+        assert parte in visiveis, parte
+    assert all(m == 0 for t, m in modos if "#ass-" not in t)
