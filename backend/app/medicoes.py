@@ -614,6 +614,9 @@ def registrar_boletim(conn: sqlite3.Connection, usuario_id: int, medicao_id: int
         aid, novo = _gravar_boletim(conn, usuario_id, m, dia, valor, origem, meio, numero, observacao, anexo)
         par = _registrar_no_par(conn, usuario_id, m, dia, dados, meio, numero, observacao, anexo)
         pedido = m["valor_protocolado_centavos"]
+        # issue #1108: aprovada com R$ 0,00 (ela e o par), nao ha' espelho nem nota: a medicao se encerra aqui
+        if medicao_id in encerrar_aprovadas_zero(conn, usuario_id, medicao_id, dia.isoformat()):
+            novo = "recebida"
     return {"id": aid, "estado": novo, "pedido_centavos": pedido, "aprovado_centavos": valor,
             "diferenca_centavos": None if pedido is None else valor - pedido, "par": par}
 
@@ -638,9 +641,14 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
     gerada_sem_envio = atual == "planilha_gerada" and modelo_do_boletim(conn, m["contrato_id"]) is not None
     novo = ("boletim_recebido" if atual == "planilha_enviada" or (atual == "prevista" and regra_ativa)
             or gerada_sem_envio else atual)
+    # issue #1108: a encerrada por aprovado zero que recebe boletim com valor volta a esperar o espelho
+    reaberta = valor != 0 and encerrada_por_zero(m)
+    if reaberta:
+        novo = "boletim_recebido"
     cur = conn.execute(
-        "UPDATE medicoes SET valor_atestado_centavos=?, valor_atestado_origem=?, atestado_em=?, estado=? "
-        "WHERE id=? AND estado=?", (valor, origem, dia.isoformat(), novo, m["id"], atual))
+        "UPDATE medicoes SET valor_atestado_centavos=?, valor_atestado_origem=?, atestado_em=?, estado=?"
+        + (", recebida_em=NULL" if reaberta else "") + " WHERE id=? AND estado=?",
+        (valor, origem, dia.isoformat(), novo, m["id"], atual))
     db.exigir_uma_linha(cur, "Estado da medição mudou concorrentemente; tente novamente")
     aid = conn.execute(
         "INSERT INTO medicao_atestos (medicao_id, valor_centavos, origem, atestado_em, usuario_id, meio, "
@@ -651,6 +659,8 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
     capa_smo.gravar(conn, aid, m["id"], anexo.get("capa"))
     antes = {"estado": atual, "valor_atestado_centavos": m["valor_atestado_centavos"],
              "valor_atestado_origem": m["valor_atestado_origem"], "atestado_em": m["atestado_em"]}
+    if reaberta:
+        antes["recebida_em"] = m["recebida_em"]
     boletim = {"atesto_id": aid, "meio": meio, "numero_orgao": numero, "sha256": anexo["sha256"],
                "observacao": observacao, "pedido_centavos": m["valor_protocolado_centavos"]}
     if par_de is not None:
@@ -1295,11 +1305,61 @@ def recebe_sem_protocolo(estado: str, passos) -> bool:
 
 def alcancaveis(conn, m) -> set[str]:
     """Os estados que `mudar_estado` aceita a partir do estado da medicao: os de TRANSICOES e, na medicao com nota
-    emitida da obra sem o passo "Envio da nota" (#743), tambem `recebida`."""
+    emitida da obra sem o passo "Envio da nota" (#743), tambem `recebida`. Issue #1108: a aprovada com R$ 0,00 no
+    boletim (ela e o par) tambem vai de `boletim_recebido` a `recebida` (a correcao de cadastro destrava as antigas)."""
     destinos = TRANSICOES.get(m["estado"], set())
     if m["estado"] == "nota_emitida" and recebe_sem_protocolo(m["estado"], passos_das_medicoes(conn)(m)):
         return destinos | {"recebida"}
+    if aprovada_zero(conn, m):
+        return destinos | {"recebida"}
     return destinos
+
+
+# Issue #1108 (decisao do dono de 16/12/2026): a medicao aprovada com R$ 0,00 pula o passo Espelhos. Sem valor nao ha'
+# espelho (`espelhos._calcular` recusa "todos os valores estão zerados"), nota, protocolo nem pagamento: ela se
+# encerra como `recebida` no dia do boletim, com o motivo abaixo e a origem na auditoria. Antes ficava em Espelhos
+# para sempre. O par (execucao <-> reajuste de mesmo nº e competencia) sai no mesmo espelho: so' se encerram juntas,
+# quando a outra metade tambem nao tem valor (aprovado zero, ou sem boletim e sem pedido).
+MOTIVO_APROVADA_ZERO = "Aprovada com R$ 0,00 no boletim: sem espelho, nota nem pagamento"
+ORIGEM_APROVADA_ZERO = "aprovada com R$ 0,00"
+
+
+def _sem_valor(m) -> bool:
+    if m["valor_atestado_centavos"] is not None:
+        return m["valor_atestado_centavos"] == 0
+    return not m["valor_protocolado_centavos"]
+
+
+def aprovada_zero(conn, m) -> bool:
+    """A medicao em `boletim_recebido` com o aprovado do boletim R$ 0,00 e a outra metade do par, se houver, tambem
+    sem valor (issue #1108)."""
+    if m["estado"] != "boletim_recebido" or m["valor_atestado_centavos"] != 0:
+        return False
+    outra = outra_metade(conn, m)
+    return outra is None or _sem_valor(outra)
+
+
+def encerrada_por_zero(m) -> bool:
+    """A recebida que nunca teve nota nem protocolo e cujo aprovado e' zero: a que `encerrar_aprovadas_zero`
+    fechou (ou a recebida em lote nas mesmas condicoes), que um boletim com valor reabre (issue #1108)."""
+    return (m["estado"] == "recebida" and m["valor_atestado_centavos"] == 0 and m["nota_emitida_em"] is None
+            and not m["congelada"])
+
+
+def encerrar_aprovadas_zero(conn, usuario_id: int, medicao_id: int, data: str) -> list[int]:
+    """Issue #1108: encerra como `recebida`, na `data` do boletim, a medicao aprovada com R$ 0,00 e a outra metade do
+    par que esteja na mesma situacao. Devolve os ids encerrados (nenhum quando ela ainda espera o par). Roda dentro
+    da transacao do boletim."""
+    m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    if m is None or not aprovada_zero(conn, m):
+        return []
+    alvos = [m]
+    outra = outra_metade(conn, m)
+    if outra is not None and aprovada_zero(conn, outra):
+        alvos.append(outra)
+    for a in alvos:
+        mudar_estado(conn, usuario_id, a["id"], "recebida", MOTIVO_APROVADA_ZERO, data, origem=ORIGEM_APROVADA_ZERO)
+    return [a["id"] for a in alvos]
 
 
 def valor_travado(m) -> tuple[int, str] | None:
