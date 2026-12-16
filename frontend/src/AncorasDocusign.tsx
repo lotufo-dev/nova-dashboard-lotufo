@@ -5,7 +5,8 @@ import Selo from "./Selo";
 import Falha from "./Falha";
 import { IconeBaixar } from "./icones";
 import Rolagem from "./Rolagem";
-import { formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, URL_BASE, type Motivo, type PaginaAncora, type Papel } from "./ancoras";
+import CaixaAviso from "./CaixaAviso";
+import { avisosDasAncoras, formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, SEM_NOMES, URL_BASE, type Motivo, type PaginaAncora, type Papel } from "./ancoras";
 import "./ancorasDocusign.css";
 
 // Ferramenta "Âncoras para o DocuSign" (#626): a pessoa solta os PDFs do pacote, informa o nome de quem assina e baixa um
@@ -17,7 +18,7 @@ export type { PaginaAncora };
 
 export default function AncorasDocusign() {
   const [arquivos, setArquivos] = useState<File[]>([]);
-  const [nomes, setNomes] = useState<Record<Papel, string>>({ fiscal: "", supervisor: "", executora: "", superior: "" });
+  const [nomes, setNomes] = useState<Record<Papel, string>>(SEM_NOMES);
   const [mostrar, setMostrar] = useState(false);
   const [paginas, setPaginas] = useState<PaginaAncora[] | null>(null);
   const [marcar, setMarcar] = useState<Set<number>>(new Set());
@@ -65,6 +66,7 @@ export default function AncorasDocusign() {
     return p;
   });
   const com = atuais.filter(p => p.motivo !== null).length;
+  const avisos = avisosDasAncoras(atuais, PAPEIS.filter(p => nomes[p.chave].trim()).map(p => p.chave));
 
   // A tela responde "em que paginas do pacote entra ancora, e para quem" (#768): a' esquerda o que a pessoa entrega
   // (os PDFs e os nomes), a' direita a resposta (as paginas em ordem, cada uma com a ancora dela) e o PDF.
@@ -122,6 +124,7 @@ export default function AncorasDocusign() {
         </div>
         <div className="cartao__corpo anc__corpo">
           {erro && <Falha>{erro}</Falha>}
+          {avisos.map(a => <CaixaAviso key={a} nivel="atencao">{a}</CaixaAviso>)}
           <div className="anc__acoes">
             <button type="button" className="btn btn--primario" disabled={ocupado || arquivos.length === 0} onClick={analisar}>
               {acao === "analisar" ? "Lendo o pacote…" : "Ver as páginas com âncora"}

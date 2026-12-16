@@ -54,6 +54,11 @@ def _processar(pdf: bytes, papeis=NOMES, marcar=(), desmarcar=(), mostrar=False)
                          "mostrar": mostrar, "gerar": True})
 
 
+def _base(p: dict) -> dict:
+    """A pagina sem os campos do aviso (#1024): numero, motivo e para quem."""
+    return {k: p[k] for k in ("pagina", "motivo", "papeis")}
+
+
 def _achadas(pdf: bytes) -> list[dict[str, tuple[float, float, float]]]:
     """Por pagina, onde o texto de cada ancora esta': (esquerda, base, topo), na pagina como e' vista."""
     doc = pdfium.PdfDocument(pdf)
@@ -83,8 +88,9 @@ def test_comissao_com_dois_nomes_recebe_duas_ancoras_e_frase_nao_recebe():
                 [(72, 300, "O fiscal Ana Souza acompanhou a obra em junho.")]])
     r = _processar(pdf)
     p1, p2 = r["paginas"]
-    assert p1 == {"pagina": 1, "motivo": "nome", "papeis": ["fiscal", "supervisor"]}
-    assert p2 == {"pagina": 2, "motivo": None, "papeis": []}
+    assert _base(p1) == {"pagina": 1, "motivo": "nome", "papeis": ["fiscal", "supervisor"]}
+    assert _base(p2) == {"pagina": 2, "motivo": None, "papeis": []}
+    assert p2["impressos"] == ["fiscal"]            # o nome na frase conta como impresso, sem ancora
     achadas = _achadas(r["pdf"])
     assert set(achadas[0]) == {"#ass-fiscal#", "#ass-supervisor#"} and achadas[1] == {}
     # 4 pt a esquerda do inicio do nome, topo 11 pt acima do topo do nome
@@ -112,7 +118,7 @@ def _chars(pdf: bytes, i: int):
 def test_titulo_diario_de_obra_recebe_tres_ancoras_no_rodape():
     pdf = _pdf([[(200, 60, "DIÁRIO DE OBRA"), (72, 120, "Fiscal: Ana Souza")]])
     r = _processar(pdf)
-    assert r["paginas"] == [{"pagina": 1, "motivo": "diario", "papeis": ["fiscal", "supervisor", "executora"]}]
+    assert [_base(p) for p in r["paginas"]] == [{"pagina": 1, "motivo": "diario", "papeis": ["fiscal", "supervisor", "executora"]}]
     achadas = _achadas(r["pdf"])[0]
     assert [round(achadas[a][0]) for a in ("#ass-fiscal#", "#ass-supervisor#", "#ass-executora#")] == [116, 272, 426]
     assert all(a[1] < 5 for a in achadas.values())          # a base da letra a ~2 pt da borda inferior
@@ -179,8 +185,8 @@ def test_marcar_pagina_sem_ancora_poe_o_rodape_e_desmarcar_tira():
     pdf = _pdf([[(72, 700, "Comissão: Ana Souza")], [(72, 100, "Cronograma")], [(72, 100, "Outra")]])
     r = _processar(pdf, marcar=[2, 1], desmarcar=[1])
     p1, p2, p3 = r["paginas"]
-    assert p1 == {"pagina": 1, "motivo": None, "papeis": []}      # desmarcar vale sobre a automatica
-    assert p2 == {"pagina": 2, "motivo": "rodape", "papeis": ["fiscal", "supervisor", "executora"]}
+    assert _base(p1) == {"pagina": 1, "motivo": None, "papeis": []}      # desmarcar vale sobre a automatica
+    assert _base(p2) == {"pagina": 2, "motivo": "rodape", "papeis": ["fiscal", "supervisor", "executora"]}
     assert p3["motivo"] is None
     achadas = _achadas(r["pdf"])
     assert achadas[0] == {} and len(achadas[1]) == 3 and achadas[2] == {}
@@ -211,3 +217,134 @@ def test_pacote_acima_do_teto_de_paginas_e_recusado(monkeypatch):
     monkeypatch.setattr(ad, "TETO_PAGINAS", 2)
     with pytest.raises(leitura_pdf.TextoInadequado, match="3 páginas"):
         _processar(_pdf([[(1, 20, "a")], [(1, 20, "b")], [(1, 20, "c")]]))
+
+
+# --- linha de assinatura com mais nomes que os informados (#1024) ---------------------------------------------
+# O SMO imprime a comissao numa linha so', um nome por coluna: fiscal, superintendente, dois responsaveis da
+# executora (consorcio) e a supervisao. Nomes inventados; as colunas e o vao entre elas como no relatorio real.
+COMISSAO = [(30, 500, "Comissão:"), (100, 500, "Ana Souza Reis"), (210, 500, "Davi Prado Lins"),
+            (320, 500, "EDUARDO MOTA NETO"), (470, 500, "Fabio Gomes dos Anjos"), (640, 500, "Gina Rocha"),
+            (120, 515, "Eng. Fiscal"), (210, 515, "Superintendente"), (330, 515, "Resp. Executora"),
+            (480, 515, "Resp. Executora"), (650, 515, "Supervisão")]
+CINCO = {"fiscal": "Ana Souza Reis", "superior": "Davi Prado Lins", "executora": "Eduardo Mota Neto",
+         "executora2": "Fabio Gomes dos Anjos", "supervisor": "Gina Rocha"}
+
+
+def test_linha_com_cinco_nomes_e_dois_da_executora_recebe_uma_ancora_por_nome():
+    pdf = _pdf([COMISSAO], tamanho=(792, 612))
+    r = _processar(pdf, papeis=CINCO)
+    pg = r["paginas"][0]
+    assert pg["motivo"] == "nome" and sorted(pg["papeis"]) == sorted(CINCO) and pg["sobras"] == []
+    achadas = _achadas(r["pdf"])[0]
+    assert set(achadas) == {"#ass-fiscal#", "#ass-superior#", "#ass-executora#", "#ass-executoradois#",
+                            "#ass-supervisor#"}
+    # cada ancora sobre o seu nome, 4 pt antes dele
+    for ancora, x in (("#ass-fiscal#", 100), ("#ass-executora#", 320), ("#ass-executoradois#", 470)):
+        assert achadas[ancora][0] == pytest.approx(x - 4, abs=1.5), ancora
+
+
+def test_nome_nao_informado_na_linha_nao_derruba_os_outros_e_volta_como_sobra():
+    pdf = _pdf([COMISSAO], tamanho=(792, 612))
+    so_um = {"executora": "Fabio Gomes dos Anjos"}
+    pg = _processar(pdf, papeis=so_um)["paginas"][0]
+    assert pg["papeis"] == ["executora"]
+    assert pg["sobras"] == ["Ana Souza Reis", "Davi Prado Lins", "EDUARDO MOTA NETO", "Gina Rocha"]
+    # a comissao em duas linhas (a capa: tres nomes em cima, dois embaixo)
+    capa = _pdf([[(40, 300, "Comissão:"), (100, 300, "Ana Souza Reis"), (220, 300, "Davi Prado Lins"),
+                  (340, 300, "EDUARDO MOTA NETO"), (100, 340, "Fabio Gomes dos Anjos"), (340, 340, "Gina Rocha")]])
+    pg = _processar(capa, papeis={k: v for k, v in CINCO.items() if k != "executora2"})["paginas"][0]
+    assert sorted(pg["papeis"]) == ["executora", "fiscal", "superior", "supervisor"]
+    assert pg["sobras"] == ["Fabio Gomes dos Anjos"]
+
+
+def test_linha_com_nome_e_coisa_que_nao_e_nome_continua_sem_ancora():
+    pdf = _pdf([[(72, 100, "Ana Souza Reis"), (300, 100, "CREA 12345")],
+                [(72, 100, "Ana Souza Reis"), (300, 100, "Total da medição")],
+                [(72, 100, "Ana Souza Reis"), (300, 100, "Fiscal do")]])
+    r = _processar(pdf, papeis={"fiscal": "Ana Souza Reis"})
+    assert [p["papeis"] for p in r["paginas"]] == [[], [], []]
+    assert [p["impressos"] for p in r["paginas"]] == [["fiscal"]] * 3
+
+
+def test_nome_impresso_com_o_do_meio_casa_com_o_informado_sem_ele():
+    pdf = _pdf([[(72, 100, "Eng. Civil Ana Souza do Reis"), (300, 100, "Gina Rocha")]])
+    pg = _processar(pdf, papeis={"fiscal": "Ana Reis", "supervisor": "Gina Rocha"})["paginas"][0]
+    assert pg["papeis"] == ["fiscal", "supervisor"] and pg["impressos"] == ["supervisor", "fiscal"]
+    # o primeiro ou o ultimo nome diferente nao casa
+    pg = _processar(pdf, papeis={"fiscal": "Ana Souza"})["paginas"][0]
+    assert pg["papeis"] == []
+
+
+def test_motivo_do_pacote_sem_ancora():
+    vazio = _pdf([[(72, 100, "Cronograma")]])
+    r = _processar(vazio, papeis={})
+    assert ad.sem_ancora(r["paginas"], {}).startswith("Nenhuma página recebeu âncora: informe o nome")
+    r = _processar(vazio, papeis={"fiscal": "Ana Souza"})
+    assert "nenhum nome informado aparece impresso" in ad.sem_ancora(r["paginas"], {"fiscal": "Ana Souza"})
+    frase = _pdf([[(72, 100, "O fiscal Ana Souza acompanhou a obra.")], [(72, 100, "Ana Souza - CREA 1")]])
+    r = _processar(frase, papeis={"fiscal": "Ana Souza"})
+    assert "impresso em 2 páginas, mas fora de uma linha de assinatura" in ad.sem_ancora(r["paginas"], {"fiscal": "Ana Souza"})
+    r = _processar(_pdf([[(72, 700, "Comissão: Ana Souza")]]), papeis={"fiscal": "Ana Souza"})
+    assert ad.sem_ancora(r["paginas"], {"fiscal": "Ana Souza"}) is None
+
+
+def test_nome_no_canto_do_rodape_com_a_obra_na_outra_ponta_da_linha_recebe_ancora():
+    """Rodape da memoria de calculo (validacao do #1024): a obra a' esquerda e o nome de quem assina no canto direito,
+    na mesma linha. O vao de mais de um quarto da pagina separa as duas regioes; a lista de equipe (nome e CREA logo ao
+    lado) continua sem ancora."""
+    pdf = _pdf([[(20, 580, "CONTRATO - 044/2026 - Execução dos Terminais"), (650, 580, "Eng. Ana Souza Reis")],
+                [(40, 300, "Ana Souza Reis"), (200, 300, "1201710260"), (330, 300, "Responsável Técnico")]],
+               tamanho=(842, 595))
+    r = _processar(pdf, papeis={"executora": "Ana Souza Reis"})
+    assert [p["papeis"] for p in r["paginas"]] == [["executora"], []]
+    assert 650 < _achadas(r["pdf"])[0]["#ass-executora#"][0] < 690       # sobre o nome, no canto direito
+
+
+def test_titulo_do_diario_dividindo_a_linha_com_o_orgao_e_a_data_conta():
+    pdf = _pdf([[(90, 50, "DIÁRIO DE OBRA"), (230, 50, "SUPERINTENDÊNCIA SUPU/SAOR"), (480, 50, "01/06/2026")],
+                [(90, 50, "Relatório do diário de obra do mês")]])
+    r = _processar(pdf, papeis={})
+    assert [p["motivo"] for p in r["paginas"]] == ["diario", None]
+
+
+def test_titulo_do_diario_quebrado_em_duas_linhas_no_canto_do_cabecalho_conta():
+    pdf = _pdf([[(100, 50, "DIÁRIO DE"), (190, 50, "SECRETARIA DE ESTADO"), (480, 50, "DATA"),
+                 (112, 64, "OBRA"), (190, 64, "SUPERINTENDÊNCIA"), (480, 64, "01/06/2026")],
+                [(100, 50, "DIÁRIO DE"), (190, 50, "SECRETARIA DE ESTADO"),
+                 (300, 64, "OBRA"), (380, 64, "SUPERINTENDÊNCIA")],
+                [(100, 50, "Relatório do diário de"), (112, 64, "obra do mês")]])
+    r = _processar(pdf, papeis={})
+    assert [p["motivo"] for p in r["paginas"]] == ["diario", None, None]
+
+
+def test_lista_da_equipe_com_o_cargo_ao_lado_do_nome_nao_e_linha_de_assinatura():
+    pdf = _pdf([[(72, 300, "Ana Souza"), (250, 300, "Responsável Técnico")],
+                [(72, 300, "Ana Souza"), (250, 300, "Fiscal Titular")],
+                [(72, 300, "Ana Souza"), (250, 300, "Encarregado Geral")],
+                [(72, 300, "Ana Souza"), (250, 300, "Cuiabá Centro")],
+                [(72, 300, "Ana Souza"), (330, 300, "Beto Lima")]])
+    r = _processar(pdf)
+    assert [p["papeis"] for p in r["paginas"]] == [[], [], [], [], ["fiscal", "supervisor"]]
+
+
+def test_nome_na_primeira_coluna_de_tabela_larga_nao_recebe_ancora():
+    pdf = _pdf([[(40, 300, "Ana Souza"), (400, 300, "R$ 1.234,00")],
+                [(40, 300, "Ana Souza"), (400, 300, "conforme medição")],
+                [(40, 300, "Relatório da obra"), (470, 300, "Ana Souza")],
+                [(20, 300, "Relatório"), (300, 300, "Ana Souza"), (560, 300, "Beto Lima")]], tamanho=(792, 612))
+    r = _processar(pdf)
+    assert [p["papeis"] for p in r["paginas"]] == [[], [], ["fiscal"], ["fiscal", "supervisor"]]
+
+
+def test_diario_de_obra_no_meio_da_linha_do_sumario_nao_e_titulo():
+    pdf = _pdf([[(72, 60, "Anexos:"), (140, 60, "Diário de Obra"), (300, 60, "Fotos")],
+                [(72, 60, "3."), (100, 60, "Diário de Obra"), (500, 60, "12")],
+                [(72, 60, "Diário de Obra"), (500, 60, "12")],
+                [(72, 60, "DIÁRIO DE OBRA"), (480, 60, "01/06/2026")]])
+    r = _processar(pdf, papeis={})
+    assert [p["motivo"] for p in r["paginas"]] == [None, None, None, "diario"]
+
+
+def test_prefixo_engo_e_traco_antes_do_nome():
+    pdf = _pdf([[(72, 100, "Engº Civil - Ana Souza"), (330, 100, "Engª. Civil Beto Lima")]])
+    assert _processar(pdf)["paginas"][0]["papeis"] == ["fiscal", "supervisor"]

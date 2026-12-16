@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, apiForm, baixarArquivoForm, mensagemDeErro } from "./api";
 import {
-  formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, URL_BASE as URL_ANCORAS, type Motivo, type PaginaAncora, type Papel,
+  avisosDasAncoras, formulario, PAPEIS, RODAPE, ROTULO_MOTIVO, ROTULO_PAPEL, SEM_NOMES, URL_BASE as URL_ANCORAS, type Motivo, type PaginaAncora, type Papel,
 } from "./ancoras";
 import CampoValor from "./CampoValor";
 import { contar } from "./formato";
@@ -452,8 +452,8 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
   const id = useId();
   const seq = useRef(0);
   const [pdfs, setPdfs] = useState<PdfDaJanela[]>([]);
-  const [marcados, setMarcados] = useState<Record<Papel, boolean>>({ fiscal: false, supervisor: false, executora: false, superior: false });
-  const [nomes, setNomes] = useState<Record<Papel, string>>({ fiscal: "", supervisor: "", executora: "", superior: "" });
+  const [marcados, setMarcados] = useState<Record<Papel, boolean>>({ fiscal: false, supervisor: false, executora: false, executora2: false, superior: false });
+  const [nomes, setNomes] = useState<Record<Papel, string>>(SEM_NOMES);
   const [mostrar, setMostrar] = useState(false);
   const [leituras, setLeituras] = useState<Record<number, LeituraPdf>>({});
   const [abertos, setAbertos] = useState<Set<number>>(new Set());
@@ -518,6 +518,9 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
     });
     return { p, atual, paginas };
   });
+  // os avisos (#1024) olham o pacote inteiro: so' com todos os PDFs lidos
+  const avisos = linhas.length && linhas.every(l => l.paginas)
+    ? avisosDasAncoras(linhas.flatMap(l => l.paginas!), PAPEIS.filter(p => efetivos[p.chave].trim()).map(p => p.chave)) : [];
 
   async function baixar() {
     setBaixando(true); setErro("");
@@ -593,6 +596,7 @@ export function JanelaAncoras({ aoFechar }: { aoFechar: () => void }) {
               })}
             </div>
           )}
+          {avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}
           {erro && <Recusa>{erro}</Recusa>}
         </div>
         <div className="k-grade__lado k-pilha k-pilha--3">

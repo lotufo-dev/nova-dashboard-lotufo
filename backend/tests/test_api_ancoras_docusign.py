@@ -25,9 +25,9 @@ def test_dois_pdfs_viram_um_pdf_juntado_e_a_lista_de_paginas(client_admin, dois)
     r = client_admin.post("/api/ancoras-docusign/paginas", files=_arquivos(*dois), data={"papeis": PAPEIS})
     assert r.status_code == 200, r.text
     assert r.json()["paginas"] == [
-        {"pagina": 1, "motivo": "nome", "papeis": ["fiscal", "supervisor"]},
-        {"pagina": 2, "motivo": "diario", "papeis": ["fiscal", "supervisor", "executora"]},
-        {"pagina": 3, "motivo": None, "papeis": []}]
+        {"pagina": 1, "motivo": "nome", "papeis": ["fiscal", "supervisor"], "sobras": [], "impressos": ["fiscal", "supervisor"]},
+        {"pagina": 2, "motivo": "diario", "papeis": ["fiscal", "supervisor", "executora"], "sobras": [], "impressos": []},
+        {"pagina": 3, "motivo": None, "papeis": [], "sobras": [], "impressos": []}]
     r = client_admin.post("/api/ancoras-docusign/pdf", files=_arquivos(*dois), data={"papeis": PAPEIS})
     assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
     assert "attachment" in r.headers["content-disposition"]
@@ -97,3 +97,21 @@ def test_entradas_invalidas(client_admin, dois):
 
 def test_exige_login(client, dois):
     assert client.post("/api/ancoras-docusign/pdf", files=_arquivos(*dois)).status_code == 401
+
+
+def test_pacote_sem_ancora_nao_sai_como_pdf_com_ancoras(client_admin):
+    """#1024: o PDF sem ancora nenhuma e' recusado com o motivo, antes do download."""
+    sem = _pdf([[(72, 100, "O fiscal Ana Souza acompanhou a obra.")]])
+    r = client_admin.post("/api/ancoras-docusign/pdf", files=_arquivos(sem), data={"papeis": PAPEIS})
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith("Nenhuma página recebeu âncora: o nome informado está impresso em 1 página,")
+    # marcar a pagina para o rodape resolve
+    r = client_admin.post("/api/ancoras-docusign/pdf", files=_arquivos(sem), data={"papeis": PAPEIS, "marcar": "[1]"})
+    assert r.status_code == 200
+
+
+def test_segundo_responsavel_da_executora_e_papel_aceito(client_admin):
+    linha = _pdf([[(40, 300, "Comissão:"), (110, 300, "Ana Souza"), (300, 300, "Carla Dias")]])
+    papeis = json.dumps({"executora": "Ana Souza", "executora2": "Carla Dias"})
+    r = client_admin.post("/api/ancoras-docusign/paginas", files=_arquivos(linha), data={"papeis": papeis})
+    assert r.status_code == 200 and r.json()["paginas"][0]["papeis"] == ["executora", "executora2"]
