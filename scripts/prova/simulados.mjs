@@ -190,6 +190,15 @@ export const medicaoComEspelhoGerado = (medicoes, reg) => medicoes.map(m => (m.i
   ? { ...m, estado: "espelho_gerado", protocolos: [], congelada: 0 } : m));
 
 export const ESPELHO_ID = 9101;
+
+// Issue #1084: a obra com tres locais (como os terminais da Terminais BRT), projeto e reajuste digitados por local, e a
+// medicao com o boletim recebido e sem espelho: o "Gerar espelho" abre com a tabela Local | Medicao de projeto | Reajuste.
+const LOCAIS = ["Terminal Norte", "Terminal Sul", "Terminal Centro"];
+export const regraComLocais = resposta => ({ ...resposta, espelhos: [], regra: { ...resposta.regra, situacao: "ativa",
+  entradas: [...LOCAIS.map((l, i) => ({ chave: `projeto-${i}`, rotulo: `Valor do projeto (${l})`, natureza: "projeto" })),
+    ...LOCAIS.map((l, i) => ({ chave: `reajuste-${i}`, rotulo: `Valor do reajuste do projeto (${l})`, natureza: "reajuste" }))] } });
+export const medicaoComBoletimSemEspelho = (medicoes, reg) => medicoes.map(m => (m.id === reg.medicao
+  ? { ...m, estado: "boletim_recebido", protocolos: [], congelada: 0 } : m));
 export const espelhoGerado = (resposta, reg) => ({
   ...resposta,
   espelhos: [{

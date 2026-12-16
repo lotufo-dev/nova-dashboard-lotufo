@@ -1,7 +1,7 @@
 import { useRascunho } from "./rascunho";
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import CampoCompetencia from "./CampoCompetencia";
-import CampoValor from "./CampoValor";
+import EspelhoEntradas from "./EspelhoEntradas";
 import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
 import { larDoEspelho, tituloMedicao } from "./medicao";
 import { brl, fmtTamanho } from "./formato";
@@ -402,15 +402,10 @@ export default function Espelho({ contratoId, podeEditar, aoMudar, medicao, abri
               <input id="esp-periodo-fim" name="periodo_fim" autoComplete="off" type="date" className="k-campo__entrada" value={form.periodoFim}
                 onChange={e => setForm({ ...form, periodoFim: e.target.value })} />
             </Campo>
-            {entradas.map(en => (
-              <Campo key={en.chave} rotulo={en.rotulo} id={`esp-${en.chave}`}>
-                {/* issue #589: o reajuste negativo entra com o sinal (abate na nota da medicao) */}
-                <CampoValor id={`esp-${en.chave}`} name={en.chave} className="k-campo__entrada k-num" placeholder="R$ 0,00…"
-                  comSinal={en.natureza === "reajuste"} value={form.entradas[en.chave] ?? ""}
-                  onChange={v => setForm({ ...form, entradas: { ...form.entradas, [en.chave]: v } })} />
-              </Campo>
-            ))}
           </Grade>
+          {/* #1084: os valores por natureza (Medição, Reajuste), com titulo; com varios locais, em tabela */}
+          <EspelhoEntradas entradas={entradas} tipoMedicao={medicao.tipo} valores={form.entradas}
+            aoMudar={(chave, v) => setForm(f => ({ ...f, entradas: { ...f.entradas, [chave]: v } }))} />
           {recusa && <Recusa>{recusa}</Recusa>}
         </CaixaForm>
       )}
