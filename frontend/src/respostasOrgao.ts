@@ -73,3 +73,10 @@ export function useLeituraDasRespostas(ativo: boolean) {
     return () => window.clearInterval(id);
   }, [ativo]);
 }
+
+/** #1016: os paragrafos do corpo da resposta (a linha em branco separa), cada um com as suas linhas. */
+export function paragrafos(texto: string): string[][] {
+  return texto.replace(/\r\n?/g, "\n").split(/\n\s*\n/)
+    .map(p => p.split("\n").map(l => l.trim()).filter(Boolean))
+    .filter(p => p.length > 0);
+}

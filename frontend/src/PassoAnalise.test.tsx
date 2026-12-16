@@ -272,6 +272,18 @@ describe("Respostas do órgão por e-mail (issue #644)", () => {
     expect(itens[1].textContent).toContain("Recebido.");
   });
 
+  it("#1016: o corpo guarda as quebras de linha: a linha em branco abre parágrafo, a quebra simples vira <br>", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
+      ? [R(1, "2026-11-10T14:00:00Z", "Bom dia,\n\nFavor enviar a certidão.\nObrigado.")]
+      : { processos: [] });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
+    const corpo = lista.querySelector(".k-mensagem__corpo")!;
+    const paragrafos = [...corpo.querySelectorAll("p.k-texto")];
+    expect(paragrafos.map(p => p.textContent)).toEqual(["Bom dia,", "Favor enviar a certidão.Obrigado."]);
+    expect(paragrafos[1].querySelectorAll("br")).toHaveLength(1);
+  });
+
   it("#996: a resposta do faturamento ao e-mail do espelho não entra na Análise do órgão (vai para o passo Notas)", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao"
       ? [{ ...R(2, "2026-11-11T13:00:00Z", "Segue a nota."), envio_tipo: "espelho" }, R(1, "2026-11-10T14:00:00Z", "Recebido.")]

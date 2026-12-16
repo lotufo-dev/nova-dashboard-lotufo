@@ -23,6 +23,7 @@ import {
 } from "./respostasOrgao";
 import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
+import { CorpoResposta } from "./CorpoResposta";
 
 // Passo 2, "Análise do órgão", da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js,
 // pAnalise e blocoProcesso). Na vez: os fatos do envio (enviada em, oficio, versao), a localizacao do processo no SIGA
@@ -294,7 +295,7 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
                       {origem && <span className="k-mensagem__endereco">{origem}</span>}</span>
                     <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
                   </div>
-                  <div className="k-mensagem__corpo"><p className="k-texto">{r.trecho}</p></div>
+                  <CorpoResposta texto={r.trecho} />
                   {r.anexos.length > 0 && (
                     <ul className="k-mensagem__anexos">
                       {r.anexos.filter(a => !(r.planilhas ?? []).some(p => p.nome === a)).map(a => <li key={a}><Arquivo tipo="pdf" nome={a} /></li>)}

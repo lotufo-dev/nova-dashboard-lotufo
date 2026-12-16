@@ -765,10 +765,36 @@ def test_resposta_simulada_e_registrada_uma_vez_e_aparece_na_medicao(api, tmp_pa
     x = lista[0]
     assert (x["remetente"], x["remetente_nome"], x["recebida_em"], x["assunto"], x["anexos"]) == \
         ("fiscal@orgao-a.exemplo.com.br", "Fiscal do contrato", "2026-11-10T14:00:00Z", "RES: medição", ["parecer.pdf"])
-    assert len(x["trecho"]) == 500 and x["trecho"].startswith("Recebido. xxx")      # so' o trecho inicial
+    assert len(x["trecho"]) == 500 and x["trecho"].startswith("Recebido.\n\nxxx")   # so' o trecho inicial, com as quebras
     assert _linha("SELECT COUNT(*) AS n FROM medicao_respostas_orgao")["n"] == 1    # a outra conversa nao entrou
     assert _linha("SELECT COUNT(*) AS n FROM audit_log WHERE acao='medicao.resposta_orgao' AND entidade_id=?",
                   str(mid))["n"] == 1
+
+
+def test_resposta_aparece_so_com_o_que_a_pessoa_escreveu(api, tmp_path):
+    """#1016: imagem da assinatura, endereco repetido e o e-mail citado saem; as quebras de linha ficam. O trecho
+    gravado antes da limpeza tambem sai limpo na leitura, sem regravar o banco."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa, texto=(
+        "Bom dia,\r\n\r\nFavor enviar a certidão municipal.\r\n\r\n[https://exemplo.invalid/mail-sig/a.png]\r\n"
+        "Fiscal fiscal@orgao-a.exemplo.com.br<mailto:fiscal@orgao-a.exemplo.com.br>\r\n\r\n"
+        "De: Pessoa da Lotufo\r\nEnviado: terça-feira, 9 de dezembro de 2026 10:15\r\nSegue a planilha."))
+    assert cl.post("/api/correio/respostas/ler").status_code == 200
+    esperado = "Bom dia,\n\nFavor enviar a certidão municipal.\n\nFiscal fiscal@orgao-a.exemplo.com.br"
+    assert [x["trecho"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()] == [esperado]
+    assert _linha("SELECT trecho FROM medicao_respostas_orgao")["trecho"] == esperado
+    antigo = ("Bom dia, Favor enviar. [https://exemplo.invalid/mail-sig/a.png] Fiscal x@orgao-a.exemplo.com.br<mailto:"
+              "x@orgao-a.exemplo.com.br> Em ter., 9 de dez. de 2026 às 10:15, Pessoa escreveu: Segue a planilha.")
+    c = db.get_conn()
+    try:
+        c.execute("UPDATE medicao_respostas_orgao SET trecho=?", (antigo,))
+        c.commit()
+    finally:
+        c.close()
+    assert [x["trecho"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()] == \
+        ["Bom dia, Favor enviar. Fiscal x@orgao-a.exemplo.com.br"]
+    assert _linha("SELECT trecho FROM medicao_respostas_orgao")["trecho"] == antigo         # o banco nao muda
 
 
 def test_respostas_vem_da_mais_nova_para_a_mais_antiga(api, tmp_path):
