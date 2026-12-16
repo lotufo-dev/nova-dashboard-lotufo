@@ -255,7 +255,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     let vivo = true;
     const chave = chaveRevisao;
     api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`).then(d => {
-      if (!vivo || !Array.isArray(d?.planilhas) || !d.envio_planilha) return;
+      if (!vivo) return;
+      // #1076: sem planilha/carta registrada (a medicao antiga da carga, a atestada direto) nao ha' revisao a conferir
+      if (!Array.isArray(d?.planilhas) || !d.envio_planilha) { setRevisaoDe({ chave, valor: "livre" }); return; }
       setPlanilhaDe({ chave, d });
       setRevisaoDe({ chave, valor: revisaoPendente(d) ? "pendente" : "livre" });
       setReservaDe({ chave, reservado: !!d.envio_planilha?.reserva });
@@ -430,8 +432,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const sit = (n: number) => situacaoDoPasso(n, atual);
   // a planilha/carta so' gerada sem o envio registrado espera o passo 1 dizer que nao ha' envio saindo
   const geradaLivre = reservaDe?.chave === chaveRevisao && !reservaDe.reservado && revisao !== "falhou";
-  // so' as medicoes com planilha esperam a conferencia dela; as outras (reajuste) seguem direto pelo espelho
-  const espelhoEspera = comPlanilha && ((enviada && revisao !== "livre") || (gerada && !geradaLivre));
+  // so' as medicoes com planilha esperam a conferencia dela; as outras (reajuste) seguem direto pelo espelho. #1076: a
+  // revisao so' fica pendente antes do boletim (revisaoPendente); depois dele o espelho nao espera a leitura da planilha
+  const esperaRevisao = comPlanilha && m.estado === "planilha_enviada";
+  const espelhoEspera = (esperaRevisao && revisao !== "livre") || (comPlanilha && gerada && !geradaLivre);
   // passo fora da barra desta obra (ancora antiga, MT-PAR) abre o primeiro dela. O passo futuro nao abre (a ancora
   // para ele cai no passo da vez); abrem a metade pronta do par no Envio e, para quem grava, os Espelhos antes do
   // boletim (o espelho sem o boletim, a excecao com justificativa; na MT-PAR tambem: o passo do boletim nao trava, #753)
@@ -529,7 +533,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       return <>
         {/* a obra sem os passos 1 e 2 (e fora da MT-PAR) ve a planilha/carta no alto dos Espelhos */}
         {comPlanilha && !temPassosPlanilha && !passoBoletim && m.estado !== "prevista" && passoPlanilha}
-        {temPassosPlanilha && falhaConferencia}
+        {temPassosPlanilha && (esperaRevisao || gerada) && falhaConferencia}
         {espelhoEspera ? (revisao !== "falhou" && <Nota>O espelho espera o envio da planilha e carta ao órgão.</Nota>) : passoEspelhos}
       </>;
     }
