@@ -98,10 +98,13 @@ Sobras da #950 (P28 e P37), issue #993.
   medição do contrato) e cada etapa do protocolo (`protocolos.etapa`: a nota, o protocolo único, a medição assinada
   da SINFRA). Sem envio anterior pelo sistema, a sugestão do cadastro, como antes. O que a pessoa troca na prévia
   vale para o próximo envio. O envio registrado por fora não conta: dele não se sabe o Para.
-- **O cadastro que mudou depois do último envio** (decidido na construção). O fiscal se data (`contrato_fiscais.desde`):
-  o fiscal trocado depois do último envio sai do Para e do Cc e o novo entra no Para; o fiscal que não trocou segue o
-  último envio. Os outros endereços do cadastro (protocolo do órgão, cópias, extras do contrato) não têm data: o que
-  nunca esteve num envio desta etapa do contrato entra na lista, no lugar que o cadastro dá a ele (a cópia nova da
-  obra no Cc). Por isso o endereço do cadastro que a pessoa tira desde o primeiro envio volta a cada prévia, como
-  antes; tirá-lo de vez é no cadastro, que é do dono. Por quê: a troca de fiscal e a cópia nova da obra não podem se
-  perder atrás de um envio antigo, e o erro de mandar a quem saiu da obra é pior que o de repetir um endereço.
+- **O cadastro que mudou depois do último envio** (decidido na construção). A troca de fiscal se decide pelo que foi
+  enviado, não pela data `desde` (a da portaria costuma ser anterior ao cadastro): o fiscal vigente que nunca esteve
+  num envio desta etapa do contrato entra no Para, e os outros e-mails de fiscal do contrato saem do Para e do Cc; o
+  fiscal que já foi num envio segue o último envio. Os outros endereços do cadastro (protocolo do órgão, cópias,
+  extras do contrato) que nunca estiveram num envio desta etapa do contrato entram na lista, no lugar que o cadastro
+  dá a eles (a cópia nova da obra no Cc). O cadastro não guarda a data de cada endereço, e disso vêm dois limites
+  aceitos: o endereço do cadastro que a pessoa tira desde o primeiro envio volta a cada prévia, como antes; e o que
+  saiu do cadastro (fora o fiscal que deu lugar a outro) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
+  quê: a troca de fiscal e a cópia nova da obra não podem se perder atrás de um envio antigo, e o erro de mandar a
+  quem saiu da obra é pior que o de repetir um endereço.

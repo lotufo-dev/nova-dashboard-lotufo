@@ -106,18 +106,24 @@ def test_previa_monta_o_email_de_protocolo_do_orgao(api):
 
 def test_previa_da_medicao_seguinte_parte_do_para_e_do_cc_do_ultimo_envio_do_contrato(api):
     """#993 (P37): o Para e o Cc que a pessoa trocou no envio anterior do contrato voltam na previa seguinte; a copia
-    nova da obra no cadastro (nunca enviada) se junta. Outro contrato segue o cadastro."""
+    nova da obra no cadastro (nunca enviada) se junta; o endereco do cadastro que ja' foi e a pessoa tirou fica fora."""
     cl, cid, _ = api
     mid, pv = _pronta(cl, cid)
-    corpo = _corpo(pv, para=["protocolo@orgao-a.exemplo.com.br", "gabinete@orgao-a.exemplo.com.br"],
+    assert pv["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@exemplo.gov.br"]
+    corpo = _corpo(pv, para=pv["para"] + ["gabinete@orgao-a.exemplo.com.br"],
                    copia=["engenharia@lotufo.com", "obra@lotufo.com"])
     assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo).status_code == 200
     c = db.get_conn()
     c.execute("UPDATE contratos SET copia_extras=? WHERE id=?", (json.dumps(["eng@lotufo.com"]), cid))
     c.commit(); c.close()
     mid2, pv2 = _pronta(cl, cid, numero=2)
-    assert pv2["para"] == ["protocolo@orgao-a.exemplo.com.br", "gabinete@orgao-a.exemplo.com.br"]
+    assert pv2["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@exemplo.gov.br", "gabinete@orgao-a.exemplo.com.br"]
     assert pv2["copia"] == ["engenharia@lotufo.com", "obra@lotufo.com", "eng@lotufo.com"]
+    # a pessoa tira o fiscal no 2o envio: no 3o ele continua fora
+    corpo = _corpo(pv2, para=["protocolo@orgao-a.exemplo.com.br"])
+    assert cl.post(f"/api/medicoes/{mid2}/envio-planilha", json=corpo).status_code == 200
+    _, pv3 = _pronta(cl, cid, numero=3)
+    assert pv3["para"] == ["protocolo@orgao-a.exemplo.com.br"]
 
 
 def test_envio_poe_em_planilha_enviada_com_data_e_origem_e_registra_o_email(api):
@@ -330,6 +336,14 @@ def test_peca_exigida_faltando_sai_com_a_confirmacao_da_lista_sem_justificativa(
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, pendencias_previa=[]))
     assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
     assert _linha("SELECT COUNT(*) n FROM envios") == {"n": 0}
+    # quem chama o servico sem a lista tambem nao manda (como protocolo._conferir_confirmacao)
+    c = db.get_conn()
+    try:
+        with pytest.raises(protocolo.AnexosMudaram, match="Confirme a lista"):
+            planilha_envio.enviar(c, _usuario(), mid, "337", pv["para"], pv["copia"], pv["assunto"], pv["corpo"],
+                                  [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]])
+    finally:
+        c.close()
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
     assert r.status_code == 200, r.text
     assert _linha("SELECT justificativa FROM medicao_planilha_envios WHERE medicao_id=?", mid) == {"justificativa": None}

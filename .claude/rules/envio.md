@@ -30,8 +30,8 @@ paths:
   fica como "envio incerto" e não se repete sozinha. Reenviar exige intenção explícita.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da
-  mesma etapa (`destinatarios.py`, #993): o fiscal trocado depois dele dá lugar ao novo, e o endereço do cadastro que
-  nunca foi num envio da etapa se junta (`docs/adr/0002`, emenda de 16/12/2026).
+  mesma etapa (`destinatarios.py`, #993): o fiscal que nunca foi num envio da etapa dá lugar ao antigo, e o endereço do
+  cadastro que nunca foi num envio da etapa se junta (`docs/adr/0002`, emenda de 16/12/2026).
 - **O que vai ao órgão.** O corpo é montado pela lista real de anexos. As certidões são as escolhidas no envio
   (`certidoes_selecao`); a vencida vai com alerta e não trava, e nenhum envio pede motivo: a janela de confirmação
   lista o que vai, o que falta e o que vai vencido, e a auditoria grava a lista (`docs/adr/0002`, emenda de

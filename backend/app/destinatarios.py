@@ -3,16 +3,18 @@ P37 da #950): o que a pessoa trocou no e-mail anterior vale para o proximo. Sem 
 fica a sugestao do cadastro (protocolo do orgao, fiscal vigente e os extras do contrato), como antes.
 
 O cadastro que mudou depois do ultimo envio nao se perde (decisao registrada em docs/adr/0002, emenda de 16/12/2026):
-- o fiscal trocado (o vigente hoje nao e' o vigente na data do ultimo envio) sai do Para e do Cc, e o novo entra no Para;
-  o fiscal que nao trocou segue o ultimo envio (a pessoa que o tirou continua sem ele);
+- o fiscal vigente que nunca esteve num envio desta etapa do contrato e' troca de fiscal: entra no Para, e os outros
+  e-mails de fiscal do contrato (`contrato_fiscais`, o antigo e o corrigido) saem do Para e do Cc. Decide-se pelo que
+  foi enviado, nao pela data `desde`, que costuma ser a da portaria, anterior ao cadastro. O fiscal que ja' foi num
+  envio segue o ultimo envio (a pessoa que o tirou continua sem ele);
 - o outro endereco do cadastro (protocolo do orgao, copias, extras do contrato) que nunca esteve num envio desta etapa
   do contrato entra na lista, no lugar que o cadastro da' a ele (a copia nova da obra no Cc, o protocolo novo no Para).
-O cadastro nao guarda a data de cada endereco; o endereco que a pessoa tira desde o primeiro envio volta a cada
-previa, como antes desta regra. Tirar um endereco de vez e' no cadastro, que e' do dono."""
+O cadastro nao guarda a data de cada endereco: o endereco que a pessoa tira desde o primeiro envio volta a cada previa,
+como antes desta regra, e o que saiu do cadastro (fora o fiscal) segue no e-mail ate' a pessoa o tirar uma vez."""
 import datetime
 import json
 
-from app import carta, tempo
+from app import carta
 
 
 def _envios(conn, sql: str, args: tuple) -> list[dict]:
@@ -42,6 +44,11 @@ def do_protocolo(conn, contrato_id: int, etapa: str) -> list[dict]:
          ORDER BY e.id DESC""", (contrato_id, etapa))
 
 
+def _fiscais(conn, contrato_id: int) -> set[str]:
+    return {(r["email"] or "").strip().lower() for r in
+            conn.execute("SELECT email FROM contrato_fiscais WHERE contrato_id=?", (contrato_id,))} - {""}
+
+
 def _email_do_fiscal(conn, contrato_id: int, dia: datetime.date) -> str | None:
     f = carta.fiscal_vigente(conn, contrato_id, dia.isoformat())
     return (f["email"] or "").strip().lower() or None if f else None
@@ -57,26 +64,18 @@ def com_o_ultimo(conn, sugestao: tuple[list[str], list[str]], envios: list[dict]
     topo). Sem envio, a `sugestao` do cadastro."""
     if not envios:
         return sugestao
-    ultimo = envios[0]
-    para, copia = _lista(ultimo["para"]), _lista(ultimo["copia"])
-    dia = tempo.para_local(datetime.datetime.fromisoformat(ultimo["enviado_em"])).date()
-    antes, agora = _email_do_fiscal(conn, contrato_id, dia), _email_do_fiscal(conn, contrato_id, hoje)
-    trocou = antes != agora
-    if trocou and antes:        # o fiscal trocou depois do ultimo envio: o antigo nao recebe mais
-        para = [x for x in para if x.lower() != antes]
-        copia = [x for x in copia if x.lower() != antes]
+    para, copia = _lista(envios[0]["para"]), _lista(envios[0]["copia"])
     vistos = {x.lower() for e in envios for x in _lista(e["para"]) + _lista(e["copia"])}
+    agora = _email_do_fiscal(conn, contrato_id, hoje)
+    # troca de fiscal: o vigente nunca foi num envio da etapa e o cadastro o sugere (a nota da SINFRA vai sem fiscal)
+    if agora and agora not in vistos and agora in {x.lower() for x in sugestao[0] + sugestao[1]}:
+        antigos = _fiscais(conn, contrato_id) - {agora}
+        para = [x for x in para if x.lower() not in antigos]
+        copia = [x for x in copia if x.lower() not in antigos]
     ja = {x.lower() for x in para + copia}
-
-    def novo(x: str) -> bool:
-        k = x.lower()
-        if k in ja:
-            return False
-        return trocou if k == agora else k not in vistos
-
     for lista, sugeridos in ((para, sugestao[0]), (copia, sugestao[1])):
         for x in sugeridos:
-            if novo(x):
+            if x.lower() not in ja and x.lower() not in vistos:
                 lista.append(x)
                 ja.add(x.lower())
     return para, copia

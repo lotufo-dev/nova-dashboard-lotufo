@@ -960,7 +960,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   function enviar(msg: Mensagem) {
     if (!previa) return;
     setRecusa("");
-    if (comPendencia && !complemento) { setConfirmar(msg); return; }
+    if (comPendencia) { setConfirmar(msg); return; }
     void enviarJa(msg);
   }
 
@@ -1078,7 +1078,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
         </div>
       </div>
       {confirmar && previa && (
-        <Janela titulo={`Enviar ${artigo(m)} ${nome(m)} com pendências?`} simbolo="enviar" texto={`${obra} · ${titulo}${ver} · pela sua conta${remetente ? ` (${remetente})` : ""}`}
+        <Janela titulo={complemento ? "Enviar o complemento com pendências?" : `Enviar ${artigo(m)} ${nome(m)} com pendências?`} simbolo="enviar" texto={`${obra} · ${titulo}${ver} · pela sua conta${remetente ? ` (${remetente})` : ""}`}
           aoFechar={() => { if (!enviando) setConfirmar(null); }}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}

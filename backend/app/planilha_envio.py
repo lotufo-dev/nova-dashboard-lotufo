@@ -824,10 +824,13 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
     if pv["total"] > correio.MAX_TOTAL:
         raise ValueError("Anexos acima do limite do e-mail")
     _conferir_anexos(anexos_previa, pv["anexos"])
+    if pv["pendencias"] and pendencias_previa is None:
+        # #993: sem a lista confirmada na janela, o envio com pendencia nao sai (como protocolo._conferir_confirmacao)
+        raise AnexosMudaram("Confirme a lista das pendências antes de enviar")
     if pendencias_previa is not None and sorted(pendencias_previa) != sorted(p["mensagem"] for p in pv["pendencias"]):
         # #953 (parte C): a conferencia do assinado terminou depois da previa; a confirmacao foi de outra lista
         raise AnexosMudaram("As pendências mudaram depois da prévia: confira a prévia de novo antes de enviar")
-    # #993 (P28, docs/adr/0002, emenda de 07/12/2026): nenhum envio pede motivo. A pendencia sai com a confirmacao da
+    # #993 (P28, docs/adr/0002, emendas de 07/12 e 16/12/2026): nenhum envio pede motivo. A pendencia sai com a confirmacao da
     # lista na janela (`pendencias_previa`, conferida acima); a auditoria grava a lista. A justificativa escrita, se vier
     # (aba aberta antes do deploy), fica gravada sem ser exigida
     justificativa = (justificativa or "").strip() or None
