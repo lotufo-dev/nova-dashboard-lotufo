@@ -7,7 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
-- 2026-12-16 Reajuste por nº e competência (#959, migração 123): a carga do legado (`carga_medicoes.ensaiar`) e o `importar_ledger` ainda chaveiam a medição por nº e tipo; numa obra com dois reajustes do mesmo nº (Projeto e Execução em séries próprias), o segundo esconde o primeiro na conferência. Hoje nenhuma obra tem os dois.
+- 2026-12-16 Reajuste por nº e competência (#959, migração 124): a carga do legado (`carga_medicoes.ensaiar`) e o `importar_ledger` ainda chaveiam a medição por nº e tipo; numa obra com dois reajustes do mesmo nº (Projeto e Execução em séries próprias), o segundo esconde o primeiro na conferência. Hoje nenhuma obra tem os dois.
 - 2026-12-15 Velocidade, etapa 3 (#1008): uma semana depois do deploy do log de tempo das rotas, rodar `python -m app.tempo_rotas` na produção e corrigir as rotas do topo (N+1, índice com `risco:banco`, colunas, cache em memória), citando a medida de antes e de depois. Junto, revisar as telas que ainda buscam em fila ou buscam o mesmo dado duas vezes ao abrir.
 - 2026-12-09 Nota da resposta do faturamento (#996, `respostas_orgao._ligar_notas`): duas leituras da mesma resposta ao mesmo tempo podem correr; a segunda pode ligar a nota sem a marca de "veio da resposta" (`medicao_resposta_notas`), e uma nota do grupo 1 fecharia a medição sem o "Validar".
 - 2026-12-09 Validar (#996, `notas.validar`): a FRC é gerada depois da transação do "Validar"; um erro inesperado ali devolve erro à tela com o "Validar" já gravado.
