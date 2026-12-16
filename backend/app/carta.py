@@ -293,10 +293,12 @@ _PT = 25.4 / 72
 def _ancora(pdf: "_Doc", texto: str) -> None:
     from fpdf.enums import TextMode
     topo = pdf.get_y() + 1.0 - 11 * _PT                 # o traco da linha comeca ~1 mm abaixo do topo da celula
-    pdf.set_font("Helvetica", "", 5)
-    pdf.text_mode = TextMode.INVISIBLE
-    pdf.text(max(pdf.l_margin - 4 * _PT, 0), topo + 5 * 0.718 * _PT, texto)
-    pdf.text_mode = TextMode.FILL
+    # #1088: o modo de texto vive no estado grafico do PDF e passa de um BT para o outro; o fpdf2 grava o `3 Tr` da
+    # ancora mas nao o `0 Tr` da volta, e a linha, os nomes e o rodape saiam invisiveis. O contexto local fecha com
+    # `Q` e devolve o modo e a fonte de antes.
+    with pdf.local_context(text_mode=TextMode.INVISIBLE):
+        pdf.set_font("Helvetica", "", 5)
+        pdf.text(max(pdf.l_margin - 4 * _PT, 0), topo + 5 * 0.718 * _PT, texto)
 
 
 def gerar(c: Carta) -> bytes:
