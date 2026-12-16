@@ -82,15 +82,26 @@ def _conferir_inicio(c: dict, competencia: str) -> None:
 MIN_JUSTIFICATIVA_SEM_BOLETIM = 10
 
 
-def _existentes(conn, contrato_id, numero, competencia) -> dict[str, dict]:
+def _principal(tipos) -> str | None:
+    """O tipo da principal que o espelho gera (#959): a execucao, senao o projeto; no espelho so' de reajuste, nenhum."""
+    return next((t for t in ("execucao", "projeto") if t in tipos), None)
+
+
+def _principal_das_entradas(regra: dict, entradas: dict) -> str | None:
+    """A principal pelas entradas que a pessoa digitou (antes de a medicao preencher as dela)."""
+    return _principal({espelho.TIPO_POR_NATUREZA[e["natureza"]] for e in regra["entradas"] if e["chave"] in entradas})
+
+
+def _existentes(conn, contrato_id, numero, competencia, principal: str | None = None) -> dict[str, dict]:
     """As medicoes deste numero (uma por tipo), com o que decide o valor travado e a trava do boletim (#284). O
     reajuste e' o da competencia do espelho (#959: um por nº e competencia, `medicoes.reajuste_da_chave`); o de outra
-    competencia, que acompanha outra execucao ou projeto de mesmo nº, nao e' deste espelho."""
+    competencia, que acompanha outra execucao ou projeto de mesmo nº, nao e' deste espelho: `principal` e' o tipo da
+    principal gerada (`_principal`), para o espelho da execucao nº 4 nao pegar o reajuste do projeto nº 4."""
     out = {m["tipo"]: dict(m) for m in conn.execute(
         "SELECT id, tipo, estado, competencia, valor_protocolado_centavos, valor_protocolado_origem, "
         "valor_atestado_centavos, planilha_enviada_em FROM medicoes WHERE contrato_id=? AND numero=? "
         "AND tipo<>'reajuste'", (contrato_id, numero))}
-    r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia)
+    r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, principal)
     if r is not None:
         out["reajuste"] = {k: r[k] for k in ("id", "tipo", "estado", "competencia", "valor_protocolado_centavos",
                                              "valor_protocolado_origem", "valor_atestado_centavos",
@@ -198,7 +209,7 @@ def _calcular(conn, contrato_id, numero, competencia, entradas, regra_crua: tupl
     estranhas = set(entradas) - chaves
     if estranhas:
         raise ValueError(f"entrada desconhecida para esta obra: {sorted(estranhas)}")
-    existentes = _existentes(conn, contrato_id, numero, competencia)
+    existentes = _existentes(conn, contrato_id, numero, competencia, _principal_das_entradas(regra, entradas))
     travados = _travados(conn, existentes)
     # issue #284: o valor que a medicao ja' tem (aprovado, senao pedido) vem preenchido e nao muda. So' entra
     # sozinha a que espera o espelho (boletim recebido); a ainda sem boletim e a que ja' tem espelho (revisor: o
@@ -339,8 +350,10 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
     # #284 (gate Sol): a regra e os espelhos vigentes capturados ANTES da conta; sob o lock, o retrato dos tipos
     # gerados e a regra sao conferidos de novo, e o sha gravado e' o desta captura (nao o relido depois do .docx)
     regra0, vigentes0 = _regra_crua(conn, contrato_id), _vigentes(conn, contrato_id, numero)
+    digitadas = dict(entradas)
     r, c, saidas, por_tipo, entradas, existentes, (travados, _) = _calcular(conn, contrato_id, numero, competencia,
                                                                            entradas, regra0)
+    principal = _principal_das_entradas(r["regra"], digitadas)      # #959: a mesma da conta, sob o lock
     retrato = _retrato(existentes, vigentes0, por_tipo, travados)
     difere = espelho.diferencas(r["regra"], entradas, travados)
     _recusar_planilha_sendo_enviada(conn, numero, existentes, por_tipo)   # o e-mail ao orgao saindo explica mais
@@ -355,14 +368,14 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
     with db.mutacao(conn):
         # A versao anterior e' a vigente das MESMAS medicoes (#208; a medicao e' unica por
         # contrato+numero+tipo): trocar a competencia e' correcao, nao espelho novo -- substitui, nao duplica.
-        anteriores = _espelhos_anteriores(conn, contrato_id, numero, list(por_tipo),
-                                          (_existentes(conn, contrato_id, numero, competencia).get("reajuste") or {}).get("id"))
+        anteriores = _espelhos_anteriores(conn, contrato_id, numero, list(por_tipo), (_existentes(
+            conn, contrato_id, numero, competencia, principal).get("reajuste") or {}).get("id"))
         _recusar_envio_reservado(conn, contrato_id, numero, list(por_tipo))   # sob o mesmo lock da reserva (#210)
         if _regra_crua(conn, contrato_id) != regra0:
             raise ValueError("A regra do espelho desta obra mudou enquanto o espelho era gerado: gere de novo")
         # #284, sob o lock: boletim, revisao, envio ou cancelamento entre a conta e a gravacao mudam o valor que o
         # espelho tem de usar ou o espelho que ele substitui
-        agora = _existentes(conn, contrato_id, numero, competencia)
+        agora = _existentes(conn, contrato_id, numero, competencia, principal)
         if _retrato(agora, _vigentes(conn, contrato_id, numero), por_tipo, _travados(conn, agora)) != retrato:
             raise ValueError("A medição mudou enquanto o espelho era gerado: confira os valores e gere de novo")
         _recusar_planilha_sendo_enviada(conn, numero, agora, por_tipo)

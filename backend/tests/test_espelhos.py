@@ -1582,3 +1582,20 @@ def test_reajuste_da_execucao_nao_mexe_no_espelho_do_reajuste_do_projeto_de_mesm
         ("execucao", "2026-11", "espelho_gerado"), ("reajuste", "2026-11", "espelho_gerado")]
     novas = {r[0] for r in conn.execute("SELECT id FROM medicoes WHERE competencia='2026-11'")}
     assert {m["id"] for m in espelhos.detalhe(conn, e_exec)["medicoes"]} == novas
+
+
+@pytest.mark.parametrize("estado", ["espelho_gerado", "planilha_enviada"])
+def test_espelho_direto_da_execucao_nao_pega_o_reajuste_do_projeto_ainda_aberto(ambiente_projeto, estado):
+    """Issue #959 (segunda revisao, rodada 2): o projeto nº 4 de 03/2026 com o reajuste dele, ainda antes do protocolo;
+    o espelho da execucao nº 4 de 11/2026 com reajuste nasce com o reajuste dela, sem tocar no do projeto."""
+    conn, u, cid = ambiente_projeto
+    for tipo in ("projeto", "reajuste"):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                     "valor_protocolado_origem, planilha_enviada_em) VALUES (?,4,?,'2026-03',?,500,'manual','2026-04-01')",
+                     (cid, tipo, estado))
+    conn.commit()
+    antes = [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")]
+    e = espelhos.gerar(conn, u, cid, 4, "2026-11", {"medicao": 100, "reajuste": 7})
+    assert [tuple(r) for r in conn.execute("SELECT * FROM medicoes WHERE competencia='2026-03' ORDER BY id")] == antes
+    assert {(m["tipo"]) for m in espelhos.detalhe(conn, e)["medicoes"]} == {"execucao", "reajuste"}
+    assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE competencia='2026-11'").fetchone()[0] == 2
