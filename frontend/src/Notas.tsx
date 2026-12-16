@@ -93,7 +93,7 @@ type Manual = { documento_id: number; nome: string; numero: string; emissao: str
 type Acao = "manual" | "validar" | "declarar" | "desfazer";
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
-  feito = false, faltaNaFrc = false, aoContar }: {
+  feito = false, faltaNaFrc = false, aoContar, faltaValidar }: {
   medicao: Medicao; podeEditar: boolean; aoMudar: () => void; aoFechar?: () => void;
   podeDesfazer?: boolean;   // issue #71: so' o admin desfaz o vinculo de uma nota com a medicao
   rotulo?: string;          // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
@@ -102,6 +102,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   feito?: boolean;          // passo feito: a area de soltar so' volta quando ainda falta nota
   faltaNaFrc?: boolean;     // obra de consorcio: a FRC ainda espera nota de consorciada (o passo fecha so' com as da Lotufo)
   aoContar?: (c: ContagemNotas) => void;
+  faltaValidar?: string;    // issue #1014: no par, a nota da outra metade ainda espera o "Validar" (a pagina fica em Notas)
 }) {
   const mensagem = useMensagem();
   const [dados, setDados] = useState<Dados | null>(null);
@@ -246,7 +247,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
       const r = await api<{ estado: string }>(`/api/medicoes/${medicao.id}/notas/validar`,
         { method: "POST", body: JSON.stringify({ confirmar }) });
       setValidando(null);
-      mensagem({ titulo: "Notas validadas.", texto: r.estado === "nota_emitida" ? "A medição segue para o Envio da nota." : rotuloBloco });
+      mensagem({ titulo: "Notas validadas.", texto: r.estado !== "nota_emitida" ? rotuloBloco
+        : faltaValidar ?? "A medição segue para o Envio da nota." });
     });
   };
   const validar = () => {

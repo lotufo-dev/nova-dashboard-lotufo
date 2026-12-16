@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from app import (arquivos, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db, documentos, frc,
+from app import (arquivos, auditoria, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db, documentos, frc,
                  medicoes, notas, notas_envio, protocolo, tempo)
 from tests import test_frc
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
@@ -3193,6 +3193,48 @@ def test_envio_com_nota_a_validar_trava_e_validada_sai_sem_motivo(api, monkeypat
     assert d["bloqueio"] is None and d["pendencias"] == [] and d["exige_justificativa"] is False
     r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
     assert r.status_code == 200, r.text
+
+
+def test_envio_separado_espera_o_validar_da_nota_da_outra_metade(api, monkeypatch):
+    """Issue #1014: onde o orgao junta (SINFRA), a medicao separada do reajuste no envio nao sai enquanto a nota do
+    reajuste espera o "Validar"; a lista e a trava sob o lock dizem qual. A liberacao sem a outra metade solta."""
+    cl, c, ids = api
+    _nota_com_conferencia(c, ids["sinfra_reaj"], 2275, DIVERGE)
+    _a_validar(monkeypatch, ids["sinfra_reaj"])
+    reaj = medicoes.titulo(c.execute("SELECT * FROM medicoes WHERE id=?", (ids["sinfra_reaj"],)).fetchone())
+    falta = f"{reaj}: a NF 2275 espera o Validar no passo Notas"
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"], "medicao_ids": [
+        ids["sinfra_exec"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert falta in d["bloqueio"], d["bloqueio"]
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+    assert r.status_code == 409 and falta in r.text, r.text
+    assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+    # a liberacao dada quando o reajuste ainda esperava as notas (`liberar_sem_a_outra`) continua valendo
+    with db.mutacao(c):
+        auditoria.registrar(c, 1, notas_envio.LIBERACAO, "medicao", ids["sinfra_exec"], None,
+                            {"justificativa": "notas do reajuste presas no faturamento"})
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert d["bloqueio"] is None, d["bloqueio"]
+
+
+def test_nota_da_outra_metade_no_grupo_3_nao_segura_o_envio(svc, monkeypatch):
+    """Issue #1014, segunda revisao: a nota do reajuste que o "Validar" recusa (grupo 3) volta ao faturamento; a
+    medicao pronta sai sem ela, como antes, e nao fica presa sem saida."""
+    c, ids = svc
+    _a_validar(monkeypatch, ids["sinfra_reaj"], grupo=3)
+    m = dict(c.execute("SELECT * FROM medicoes WHERE id=?", (ids["sinfra_exec"],)).fetchone())
+    assert notas_envio.com_a_outra_metade(c, [m]) == [m]
+    _a_validar(monkeypatch, ids["sinfra_reaj"], grupo=2)
+    assert [x["id"] for x in notas_envio.com_a_outra_metade(c, [m])] == [ids["sinfra_exec"], ids["sinfra_reaj"]]
+
+
+def test_envio_na_mtpar_nao_espera_a_nota_da_outra_metade(svc, monkeypatch):
+    """Issue #1014: onde cada nota vai no seu e-mail (MT-PAR), a nota do reajuste a validar nao segura a da medicao."""
+    c, ids = svc
+    _a_validar(monkeypatch, ids["mtpar_reaj"])
+    m = dict(c.execute("SELECT * FROM medicoes WHERE id=?", (ids["mtpar_exec"],)).fetchone())
+    assert notas_envio.com_a_outra_metade(c, [m]) == [m]
 
 
 def test_nota_so_com_arredondamento_nao_pede_confirmacao(svc):

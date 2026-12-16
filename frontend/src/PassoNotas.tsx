@@ -131,6 +131,11 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
   const leitura = metades.every(x => !x.podeEditar && !x.podeDesfazer && !x.podeEditarFrc);
   const consorcio = ids.some(id => !!consorcios[id]);
   const forte = !feito && (diasParado ?? 0) >= DIAS_PARA_CHAMAR_ATENCAO;
+  // #1014: depois do "Validar" de uma metade, a mensagem diz a nota da outra que ainda espera, no lugar do Envio da nota
+  const faltaValidarAlem = (id: number) => {
+    const outra = metades.find(x => x.medicao.id !== id && (x.medicao.notas_a_validar ?? 0) > 0)?.medicao;
+    return outra ? `Falta validar a nota ${outra.tipo === "reajuste" ? "do reajuste" : outra.tipo === "projeto" ? "do projeto" : "da medição"}.` : undefined;
+  };
 
   return (
     <div className="k-pilha k-pilha--6" id="notas">
@@ -143,7 +148,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
         <Fragment key={`${x.medicao.id}-${versaoNotas}`}>
           <Notas medicao={x.medicao} rotulo={x.rotulo} podeEditar={x.podeEditar} podeDesfazer={x.podeDesfazer} aoMudar={aoMudarNotas}
             comFrc={!!consorcios[x.medicao.id]} forte={forte} feito={feito} faltaNaFrc={!!faltaNaFrc[x.medicao.id]}
-            aoContar={c => contar(x.medicao.id, c)} />
+            aoContar={c => contar(x.medicao.id, c)} faltaValidar={faltaValidarAlem(x.medicao.id)} />
           <FrcConsorcio medicaoId={x.medicao.id} podeEditar={x.podeEditarFrc} versao={versaoFrc} aoMudar={aoMudarFrc}
             aoLer={s => lerFrc(x.medicao.id, s)} semSoltar />
         </Fragment>
