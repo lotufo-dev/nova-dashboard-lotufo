@@ -80,7 +80,7 @@ export default function AncorasDocusign() {
             <CabecaCartao id="anc-pacote" titulo="Pacote" contagem={arquivos.length || undefined}
               rotuloContagem={contar(arquivos.length, "PDF", "PDFs")} apoio="Os PDFs são juntados na ordem da lista." />
             <div className="k-pilha k-pilha--3">
-              <Soltar rotulo="Escolher PDFs" multiplo titulo="Arraste os PDFs do pacote" texto="ou clique para escolher"
+              <Soltar rotulo="Escolher PDFs" multiplo variante="compacta" titulo="Arraste os PDFs do pacote" texto="ou clique para escolher"
                 solte="Solte para juntar ao pacote" tipos="Só PDF" aoEscolher={adicionar} />
               {arquivos.length > 0 && (
                 <ol className="k-soltar__lista" aria-label="PDFs do pacote, na ordem em que serão juntados">
