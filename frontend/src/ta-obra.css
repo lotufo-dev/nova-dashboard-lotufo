@@ -87,3 +87,8 @@
   .ta .ob-grade .ta-legado .cartao__cabeca { flex-wrap: wrap; }
   .ta .ob-grade .ta-legado .cartao__titulo { min-width: 0; overflow-wrap: anywhere; }
 }
+
+/* 15. O indice das data-bases do Reajuste (mais de uma): o rotulo longo ("01/2025 (itens de material) · indice de ...")
+       quebra dentro do botao no celular, em vez de passar da largura da tela. */
+.ta .ob-indice-db > * { max-width: 100%; min-width: 0; }
+.ta .ob-indice-db .k-botao { flex: 0 1 auto; min-width: 0; height: auto; min-height: var(--k-controle-altura-pequeno); white-space: normal; text-align: left; }
