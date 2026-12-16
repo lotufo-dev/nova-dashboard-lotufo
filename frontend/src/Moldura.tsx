@@ -7,6 +7,7 @@ import { Girador, IconeKit, IconeMenu, Marca } from "./iconesKit";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
 import { gruposDe, ITENS, itemAceso, paraDoItem } from "./menuMoldura";
+import { itemDe, temPagina } from "./navegacao";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { confirmarSaida, liberarSaida } from "./rascunho";
 import JanelaDoDia from "./JanelaDoDia";
@@ -323,6 +324,7 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
 
   const busca = (
     <Busca variante={larga ? "topo" : "linha"} ir={ir} campoRef={campoBusca}
+      permitida={r => { const i = itemDe(r, usuario.perfil); return i === null || temPagina(usuario.perfil, i, usuario.permissoes); }}
       aoAbrir={larga ? undefined : () => setBuscaAberta(false)} aoEsc={larga ? sairDaBusca : fecharFileira} />
   );
 

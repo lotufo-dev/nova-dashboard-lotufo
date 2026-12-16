@@ -259,12 +259,20 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Resumo" })).getByText("Valores integrais do consórcio")).toBeTruthy());
   });
 
+  it("#1023: com o boletim registrado (nota já protocolada), “Mais ações” abre a janela das âncoras do DocuSign", async () => {
+    responder({ "/api/contratos/1/medicoes": [MEDICAO] });
+    pagina();
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Preparar PDF para assinatura (DocuSign)" }));
+    expect(await screen.findByRole("dialog", { name: "Preparar PDF para assinatura" })).toBeTruthy();
+  });
+
   it("#925: “Mais ações” só tem as exceções, na ordem do protótipo; “Cancelar a medição” em vermelho, no fim", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "prevista" }] });
     pagina();
     await abrirMenu();
     // a obra sem o passo Análise do órgão (esta) acha o boletim aqui; a baixa da prevista mora no cartão dela (passo 1)
-    expect(itensDoMenu()).toEqual(["Corrigir o valor solicitado", "Registrar boletim", "Marcar como medição final",
+    expect(itensDoMenu()).toEqual(["Corrigir o valor solicitado", "Registrar boletim", "Preparar PDF para assinatura (DocuSign)", "Marcar como medição final",
       "Registrar desistência", "Cancelar a medição"]);
     const cancelar = screen.getByRole("menuitem", { name: "Cancelar a medição" });
     expect(cancelar.className).toContain("k-lista-solta__item--perigo");

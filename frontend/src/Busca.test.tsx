@@ -26,7 +26,7 @@ const ROTULO = "Buscar obra, medição, processo, nota ou entidade";
 const campo = () => screen.getByRole("combobox", { name: ROTULO });
 const lista = () => screen.getByRole("listbox", { name: "Resultados da busca", hidden: true });
 
-function montar(extra: { aoEsc?: () => void } = {}) {
+function montar(extra: { aoEsc?: () => void; permitida?: (r: import("./rota").Rota) => boolean } = {}) {
   const ir = vi.fn();
   render(<><button>antes</button><Busca variante="topo" ir={ir} {...extra} /></>);
   return ir;
@@ -104,6 +104,35 @@ describe("Busca", () => {
     montar();
     await digitar("obra");
     expect(await screen.findByText("Mostrando 8 de 20. Escreva mais para estreitar.")).toBeTruthy();
+  });
+
+  it("#1023: acha a ferramenta Âncoras DocuSign por \"âncoras\", \"DocuSign\" e \"assinatura\", no grupo Ferramentas", async () => {
+    api.mockResolvedValue(VAZIA);
+    const ir = montar({ permitida: () => true });
+    for (const q of ["âncoras", "docusign", "pdf para assinatura"]) {
+      api.mockClear();
+      await digitar(q);
+      const grupo = await within(lista()).findByRole("group", { name: "Ferramentas" });
+      const [opcao] = within(grupo).getAllByRole("option");
+      expect(opcao.textContent!.replace("Enter ↵", "")).toBe("Âncoras DocuSignPreparar PDF para assinatura");
+      expect(opcao.getAttribute("href")).toBe("/ancoras-docusign");
+    }
+    fireEvent.keyDown(campo(), { key: "Enter" });
+    expect(ir).toHaveBeenCalledWith({ tela: "ancoras-docusign" }, undefined);
+  });
+
+  it("#1023: a ferramenta nao aparece para quem nao abre a pagina, nem para pergunta que nao casa", async () => {
+    api.mockResolvedValue(VAZIA);
+    montar({ permitida: r => r.tela !== "ancoras-docusign" });
+    await digitar("docusign");
+    await within(lista()).findByText(/Nenhuma obra/);
+    expect(within(lista()).queryByRole("group", { name: "Ferramentas" })).toBeNull();
+    cleanup();
+    api.mockClear();
+    montar({ permitida: () => true });
+    await digitar("obra");
+    await within(lista()).findByText(/Nenhuma obra/);
+    expect(within(lista()).queryByRole("group", { name: "Ferramentas" })).toBeNull();
   });
 
   it("sem resultado, a frase diz o que foi buscado e por onde buscar", async () => {
