@@ -60,12 +60,16 @@ LIMIAR_BLOCO = 1.0
 # no canto direito), em fracao da largura da pagina: cada regiao e' julgada sozinha. A coluna de uma tabela fica bem
 # mais perto (no pacote real, o vao entre o nome e o numero do CREA numa lista de equipe e' menos de 10%).
 FRACAO_REGIAO = 0.25
+# Ate' quantas alturas de letra a linha de dois nomes (um nao informado) pode ficar da comissao de tres ou mais.
+LINHAS_DA_COMISSAO = 6
 # Palavra de cargo ou funcao: o bloco que a tem nao e' nome de quem assina (a lista da equipe, "Ana Souza  Responsavel
 # Tecnico", nao e' linha de assinatura; segunda revisao do #1024).
 CARGOS = frozenset({"responsavel", "tecnico", "tecnica", "fiscal", "fiscais", "supervisor", "supervisora", "supervisao",
                     "superintendente", "coordenador", "coordenadora", "gerente", "diretor", "diretora", "titular",
                     "substituto", "substituta", "residente", "secretario", "secretaria", "presidente", "membro",
-                    "contrato", "contratada", "contratante", "executora", "obra", "assinatura", "visto"})
+                    "contrato", "contratada", "contratante", "executora", "obra", "obras", "assinatura", "mestre",
+                    "encarregado", "encarregada", "arquiteto", "arquiteta", "urbanista", "engenharia", "consorcio",
+                    "construtora", "ltda", "andamento"})
 CONECTORES = frozenset({"de", "da", "do", "das", "dos", "e"})
 
 TETO_PAGINAS = 600              # o pacote real da SINFRA tem 467 paginas: o teto do protocolo (400) o recusaria
@@ -190,6 +194,9 @@ def _titulo_diario(linha: list[dict]) -> bool:
         dentro = max(b["esq"] - a["dir"] for a, b in zip(titulo, titulo[1:]))
         limite = max(3 * dentro, 6.0)
         antes = i == 0
+        resto = "".join(p["texto"] for p in linha[i + len(alvo):])
+        if resto and not any(c.isalpha() for c in resto):
+            continue                                   # "Diario de Obra ........ 12": linha de sumario
         depois = i + len(alvo) == len(linha) or linha[i + len(alvo)]["esq"] - titulo[-1]["dir"] > limite
         if antes and depois:
             return True
@@ -353,17 +360,31 @@ def ler_paginas(pdf: bytes, papeis: dict[str, str], com_diario: bool = True) -> 
                 pg.motivo = "diario"
                 pg.ancoras = _rodape(pg)
             elif nomes:
+                lidas = []
                 for lin in linhas:
                     achados, sobras = _nomes_da_linha(lin, nomes)
                     regioes = _regioes(lin, pg.largura)
-                    if not achados and len(regioes) > 1:
-                        # so' o canto direito vale sozinho: o nome de quem assina no fim do rodape, com a obra na
+                    for k in range(1, len(regioes)):
+                        if achados:
+                            break
+                        # so' o lado direito vale sozinho: o nome de quem assina no fim do rodape, com a obra na
                         # outra ponta; um nome na primeira coluna de uma tabela larga nao (segunda revisao do #1024)
-                        achados, sobras = _nomes_da_linha(regioes[-1], nomes)
-                    for papel, esq, topo in achados:
-                        base = min(topo + SOBE_PT - TAMANHO_PT * ASCENDENTE, pg.altura - TAMANHO_PT)
+                        achados, sobras = _nomes_da_linha([p for r in regioes[k:] for p in r], nomes)
+                    if achados:
+                        blocos = len({esq for _, esq, _ in achados}) + len(sobras)
+                        lidas.append((achados, sobras, blocos, max(p["topo"] - p["base"] for p in lin),
+                                      max(p["topo"] for p in lin)))
+                # nome nao informado so' com sinal de linha de assinatura: tres nomes ou mais na linha (a comissao),
+                # ou a linha logo abaixo ou acima de uma assim (a capa: tres em cima, dois embaixo). "Ana Souza  Mestre
+                # de Obras" sozinha e' lista de equipe, nao assinatura (segunda revisao do #1024)
+                comissoes = [(h, t) for _, _, b, h, t in lidas if b >= 3]
+                for achados, sobras, blocos, h, topo in lidas:
+                    if sobras and blocos < 3 and not any(abs(topo - t) <= LINHAS_DA_COMISSAO * max(h, hc) for hc, t in comissoes):
+                        continue
+                    for papel, esq, topo_nome in achados:
+                        base = min(topo_nome + SOBE_PT - TAMANHO_PT * ASCENDENTE, pg.altura - TAMANHO_PT)
                         pg.ancoras.append((papel, max(0.0, esq - RECUO_X_PT), base))
-                    pg.sobras += [s for s in sobras if s not in pg.sobras]
+                    pg.sobras += [x for x in sobras if x not in pg.sobras]
                 if pg.ancoras:
                     pg.motivo = "nome"
                 # o nome com o do meio abreviado conta como impresso onde recebeu ancora

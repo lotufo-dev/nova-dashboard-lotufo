@@ -320,24 +320,28 @@ def test_titulo_do_diario_quebrado_em_duas_linhas_no_canto_do_cabecalho_conta():
 def test_lista_da_equipe_com_o_cargo_ao_lado_do_nome_nao_e_linha_de_assinatura():
     pdf = _pdf([[(72, 300, "Ana Souza"), (250, 300, "Responsável Técnico")],
                 [(72, 300, "Ana Souza"), (250, 300, "Fiscal Titular")],
+                [(72, 300, "Ana Souza"), (250, 300, "Encarregado Geral")],
+                [(72, 300, "Ana Souza"), (250, 300, "Cuiabá Centro")],
                 [(72, 300, "Ana Souza"), (330, 300, "Beto Lima")]])
     r = _processar(pdf)
-    assert [p["papeis"] for p in r["paginas"]] == [[], [], ["fiscal", "supervisor"]]
+    assert [p["papeis"] for p in r["paginas"]] == [[], [], [], [], ["fiscal", "supervisor"]]
 
 
 def test_nome_na_primeira_coluna_de_tabela_larga_nao_recebe_ancora():
     pdf = _pdf([[(40, 300, "Ana Souza"), (400, 300, "R$ 1.234,00")],
                 [(40, 300, "Ana Souza"), (400, 300, "conforme medição")],
-                [(40, 300, "Relatório da obra"), (470, 300, "Ana Souza")]])
+                [(40, 300, "Relatório da obra"), (470, 300, "Ana Souza")],
+                [(20, 300, "Relatório"), (300, 300, "Ana Souza"), (560, 300, "Beto Lima")]], tamanho=(792, 612))
     r = _processar(pdf)
-    assert [p["papeis"] for p in r["paginas"]] == [[], [], ["fiscal"]]
+    assert [p["papeis"] for p in r["paginas"]] == [[], [], ["fiscal"], ["fiscal", "supervisor"]]
 
 
 def test_diario_de_obra_no_meio_da_linha_do_sumario_nao_e_titulo():
     pdf = _pdf([[(72, 60, "Anexos:"), (140, 60, "Diário de Obra"), (300, 60, "Fotos")],
-                [(72, 60, "3."), (100, 60, "Diário de Obra"), (500, 60, "12")]])
+                [(72, 60, "3."), (100, 60, "Diário de Obra"), (500, 60, "12")],
+                [(72, 60, "Diário de Obra"), (500, 60, "12")]])
     r = _processar(pdf, papeis={})
-    assert [p["motivo"] for p in r["paginas"]] == [None, None]
+    assert [p["motivo"] for p in r["paginas"]] == [None, None, None]
 
 
 def test_prefixo_engo_e_traco_antes_do_nome():
