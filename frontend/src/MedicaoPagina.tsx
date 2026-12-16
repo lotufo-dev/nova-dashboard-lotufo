@@ -326,7 +326,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // A revisao registrada e nao enviada devolve a vez ao passo 1 (e' la' que ela sai).
   const atual = !m ? 0 : temPassosPlanilha && m.estado === "planilha_enviada" && revisao === "pendente" ? 1
     // #996: a nota que espera o "Validar" (o PDF chegou depois de o RM fechar a nota) segura a medicao no passo Notas
-    : m.estado === "nota_emitida" && (m.notas_a_validar ?? 0) > 0 && passos.includes(4) ? 4
+    // #1014: no par, a nota da outra metade que espera o "Validar" tambem segura a pagina no passo Notas
+    : m.estado === "nota_emitida" && grupo.some(x => (x.notas_a_validar ?? 0) > 0) && passos.includes(4) ? 4
     : passoDoEstado(m.estado, passos);
   // enquanto a conferencia da revisao nao volta, o passo da vez ainda nao esta' firme: a chegada dela nao descarta o
   // passo aberto pela ancora

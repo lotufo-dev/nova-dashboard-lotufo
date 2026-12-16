@@ -1,23 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
-import { CartaoPleito, NovoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
+import { CartaoPleito, NovoPleito, cadeiaDoPleito, type Pleito, type Reemissao } from "./FluxoOficio";
 import { focarPorId } from "./foco";
 import { cicloDoApostilamento, reajustePorDataBase, termosCorrigidos, type BaseDoTermo, type CicloApi,
   type InstrumentoCadastro } from "./obra";
 import { Link } from "./Link";
 import { fmtCompetencia as mesAno, fmtDataPura } from "./tempo";
 import { brl, fmtPercentualDoCadastro } from "./formato";
-import Rolagem from "./Rolagem";
-import Selo from "./Selo";
-import { LinhaPleito, partesDoEnvio, pleitoEmLinha, type DesfechoPleito } from "./Prazos";
-import { situacaoDoNivel } from "./situacao";
-import Falha from "./Falha";
-import { Carregando } from "./pecasKit";
+import { IconeKit, type NomeIconeKit } from "./iconesKit";
+import { partesDoEnvio, pleitoEmLinha } from "./Prazos";
+import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Vazio, type TomSelo } from "./pecasKit";
 
-// Aba Reajuste da obra (bloco 7; spec §7.2; NAVEGACAO.md › Obra): um grupo por data-base, com ancora
-// (`#db-2023-01`): o cartao do ciclo corrente (situacao, pleito e apostilamento, a tabela por competencia e a
-// linha do tempo do ciclo, issue #275), os oficios do ciclo e os ciclos passados recolhidos. Com mais de uma
-// data-base, um indice no topo leva a cada uma. O calendario mora em `app/reajuste.py`; a tela so' desenha.
+// O Reajuste da aba Prazos e reajuste da obra (bloco 7; spec §7.2), no kit (prototipo final-kit da Obra, 03/12/2026):
+// um cartao por data-base, com ancora (`#db-2023-01`): o ciclo corrente (situacao, apostilamento, resposta do orgao), os
+// pleitos do ciclo, a tabela por competencia e a linha do tempo do ciclo (issue #275), e os ciclos passados recolhidos.
+// Com mais de uma data-base, um indice no topo leva a cada uma. O calendario mora em `app/reajuste.py`; a tela so'
+// desenha. So' o oficio em elaboracao (CartaoPleito, NovoPleito) segue no desenho antigo, na ilha `.ta-legado`.
 
 // o mes, a parte do contrato a que a base se aplica (D7: "itens SICRO", "itens SINAPI") e o indice que a corrige
 function rotuloDataBase(mes: string, c: CicloApi) {
@@ -84,24 +82,31 @@ function somaDe(linhas: Competencia[], f: (x: Competencia) => number | null): nu
 
 /** Celula de valor com a origem: no titulo (mouse) e, para o leitor de tela, em texto escondido logo depois do valor
  *  (o `title` nao abre no celular, no teclado nem no leitor de tela). */
-function Celula({ origem, className = "col-num dinheiro num", children }: { origem?: string; className?: string;
+function Celula({ origem, className = "k-tabela__num", children }: { origem?: string; className?: string;
     children: React.ReactNode }) {
   return (
     <td className={className} title={origem}>
-      {children}{origem && <span className="sr-only">{`, ${origem}`}</span>}
+      {children}{origem && <span className="k-so-leitor">{`, ${origem}`}</span>}
     </td>
   );
 }
 
-/** O estado da competencia e, quando ha', a justificativa ja' registrada (issue #274). */
+/** O valor da celula, sem o "R$" (o titulo "Competências · valores em R$" diz a moeda uma vez, como no prototipo, e a
+ *  tabela de oito colunas cabe no cartao a 1440 px), ou o "—" do kit. */
+const semMoeda = (centavos: number) => brl(centavos).replace(/R\$\s/, "");
+const valor = (centavos: number | null) => (centavos === null ? <span className="k-vazio-valor">—</span> : semMoeda(centavos));
+
+/** O estado da competencia e, quando ha', a justificativa ja' registrada (issue #274). Selo neutro: a linha nao acusa
+ *  diferenca (issue #648). */
 function SituacaoDaCompetencia({ x }: { x: Competencia }) {
   return (
-    <span className="selos">
-      <Selo>{x.estado}</Selo>
+    <span className="k-pilha k-pilha--linha k-pilha--1">
+      <Selo pequeno>{x.estado}</Selo>
       {x.justificativa && (
-        <Selo title={`${x.justificativa.texto}${x.justificativa.usuario ? ` (${x.justificativa.usuario})` : ""}`}>
+        <span className="k-selo k-selo--neutro k-selo--pequeno"
+          title={`${x.justificativa.texto}${x.justificativa.usuario ? ` (${x.justificativa.usuario})` : ""}`}>
           justificado
-        </Selo>
+        </span>
       )}
     </span>
   );
@@ -128,29 +133,35 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
     } catch (er) { setErro(mensagemDeErro(er)); } finally { setGravando(false); }
   }
   return (
-    <form className="pilha cartao__corpo" onSubmit={gravar}
-      aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
-      <label htmlFor={`${id}-resultado`}>Resposta</label>
-      <select id={`${id}-resultado`} value={resultado}
-        onChange={e => setResultado(e.target.value as RespostaOrgao["resultado"])} required>
-        <option value="">Escolha</option>
-        <option value="indeferido">{RESULTADO_RESPOSTA.indeferido}</option>
-        <option value="deferido_parcial">{RESULTADO_RESPOSTA.deferido_parcial}</option>
-        {anulavel && <option value="sem_efeito">{RESULTADO_RESPOSTA.sem_efeito}</option>}
-      </select>
-      <label htmlFor={`${id}-data`}>Data</label>
-      <input id={`${id}-data`} type="date" value={data} onChange={e => setData(e.target.value)} required />
-      <label htmlFor={`${id}-documento`}>Documento</label>
-      <input id={`${id}-documento`} type="text" maxLength={300} value={documento}
-        onChange={e => setDocumento(e.target.value)} required />
-      <label htmlFor={`${id}-texto`}>Texto</label>
-      <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)}
-        required />
-      <div className="acoes">
-        <button type="submit" className="btn btn--pequeno btn--primario" disabled={gravando}>Registrar resposta</button>
-        <button type="button" className="btn btn--pequeno" onClick={aoCancelar}>Cancelar</button>
+    <form className="k-form" onSubmit={gravar} aria-label={`Resposta do órgão ao pleito ${pleito.numero_oficio ?? "sem número"}`}>
+      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+      <div className="k-form__grade k-form__grade--2">
+        <Campo rotulo="Resposta" variante="lista">
+          <select id={`${id}-resultado`} value={resultado} required
+            onChange={e => setResultado(e.target.value as RespostaOrgao["resultado"])}>
+            <option value="">Escolha</option>
+            <option value="indeferido">{RESULTADO_RESPOSTA.indeferido}</option>
+            <option value="deferido_parcial">{RESULTADO_RESPOSTA.deferido_parcial}</option>
+            {anulavel && <option value="sem_efeito">{RESULTADO_RESPOSTA.sem_efeito}</option>}
+          </select>
+        </Campo>
+        <Campo rotulo="Data" variante="data">
+          <input id={`${id}-data`} type="date" value={data} onChange={e => setData(e.target.value)} required />
+        </Campo>
+        <Campo rotulo="Documento" className="k-form__largo">
+          <input id={`${id}-documento`} type="text" maxLength={300} value={documento}
+            onChange={e => setDocumento(e.target.value)} required />
+        </Campo>
+        <Campo rotulo="Texto" variante="area" className="k-form__largo">
+          <textarea id={`${id}-texto`} rows={2} maxLength={2000} value={texto} onChange={e => setTexto(e.target.value)} required />
+        </Campo>
       </div>
-      {erro && <Falha>{erro}</Falha>}
+      <div className="k-botao-lista">
+        <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={aoCancelar}>Cancelar</button>
+        <button type="submit" className="k-botao k-botao--cheio k-botao--pequeno" disabled={gravando} aria-busy={gravando || undefined}>
+          Registrar resposta
+        </button>
+      </div>
     </form>
   );
 }
@@ -159,25 +170,25 @@ function FormResposta({ pleito, anulavel, aoGravar, aoCancelar }: { pleito: Plei
  *  2026-10-20 §2.2: o sistema nao calcula indice nem valor), entao fica fora da soma e o total se diz parcial
  *  (gate Sol, rodada 2 da PR #438: a soma so' dos valores fixos parecia o total do ciclo). */
 function TotalApostilado({ linhas }: { linhas: Competencia[] }) {
-  const soma = brl(somaDe(linhas, x => x.apostilado_centavos));
+  const soma = valor(somaDe(linhas, x => x.apostilado_centavos));
   const n = linhas.filter(x => x.apostilada && x.apostilado_centavos === null && x.apostilado_percentual !== null).length;
-  if (n === 0) return <td className="col-num dinheiro num">{soma}</td>;
+  if (n === 0) return <td className="k-tabela__num">{soma}</td>;
   return (
     <Celula origem={n === 1 ? "Parcial: 1 competência apostilada por percentual, sem valor em reais, fica fora da soma"
       : `Parcial: ${n} competências apostiladas por percentual, sem valor em reais, ficam fora da soma`}>
-      {soma}<span className="reajuste-competencias__citada"> (parcial)</span>
+      {soma}<span className="k-texto-fraco"> (parcial)</span>
     </Celula>
   );
 }
 
 /** A tabela de um ciclo: competencia × previsto × pedido × aprovado × previsto no apostilamento × nota × recebido, com
- *  o estado. */
+ *  o estado. Vai de borda a borda do cartao (`k-cartao__rolagem`), com a competencia presa ao rolar. */
 function TabelaCompetencias({ rotulo, linhas, termos }: { rotulo: string; linhas: Competencia[];
     termos: Map<string, NomeDoTermo> }) {
   const origem = (texto: string | null) => (texto ? `Origem: ${texto}` : undefined);
   // cada soma cita so' as medicoes que entraram nela; o recebido e' da medicao principal, dona do `recebida_em`
-  const daMedicao = (prefixo: string, valor: unknown, ns: number[] | undefined) =>
-    valor !== null && ns && ns.length > 0 ? origem(`${prefixo}${dasMedicoes(ns)}`) : undefined;
+  const daMedicao = (prefixo: string, v: unknown, ns: number[] | undefined) =>
+    v !== null && ns && ns.length > 0 ? origem(`${prefixo}${dasMedicoes(ns)}`) : undefined;
   const citada = (x: Competencia) => (x.medicao_orgao !== null && x.medicao_orgao !== "" ? `${x.medicao_orgao}ª` : null);
   const doTermo = (x: Competencia) => {
     if (!x.apostilada || (x.apostilado_centavos === null && x.apostilado_percentual === null)) return undefined;
@@ -186,65 +197,71 @@ function TabelaCompetencias({ rotulo, linhas, termos }: { rotulo: string; linhas
     return origem(`apostilamento${t ? ` ${t.numero ?? "s/n"}, de ${fmtDataPura(t.data)}` : ""}${med}`);
   };
   return (
-    <Rolagem rotulo={rotulo}>
-      <table className="tabela tabela--densa reajuste-competencias">
-        <caption className="sr-only">{rotulo}</caption>
-        <thead>
+    <div className="k-cartao__rolagem">
+      <table className="k-tabela k-tabela--compacta k-tabela--coluna-presa ob-reaj">
+        <caption className="k-so-leitor">{rotulo}</caption>
+        <thead className="k-tabela__cabeca">
           <tr>
             <th scope="col">Competência</th>
-            <th scope="col" className="col-num">Previsto</th>
-            <th scope="col" className="col-num">Pedido</th>
-            <th scope="col" className="col-num">Aprovado</th>
-            <th scope="col" className="col-num">Previsto no apostilamento</th>
-            <th scope="col" className="col-num">Nota</th>
-            <th scope="col" className="col-num">Recebido</th>
-            {/* a 1024 px a tabela rola na horizontal: a situacao fica ancorada a' direita */}
-            <th scope="col" className="col-fixa">Situação</th>
+            <th scope="col" className="k-tabela__num">Previsto</th>
+            <th scope="col" className="k-tabela__num">Pedido</th>
+            <th scope="col" className="k-tabela__num">Aprovado</th>
+            <th scope="col" className="k-tabela__num">Previsto no apostilamento</th>
+            <th scope="col" className="k-tabela__num">Nota</th>
+            <th scope="col">Recebido</th>
+            <th scope="col">Situação</th>
           </tr>
         </thead>
         <tbody>
-          {linhas.map((x, i) => (
-            <tr key={x.competencia} className={`linha${i % 2 === 1 ? " par" : ""}`}>
-              <th scope="row" className="forte num">{mesAno(x.competencia)}</th>
+          {linhas.map(x => (
+            <tr key={x.competencia} className="k-tabela__linha">
+              <th scope="row" className="k-num">{mesAno(x.competencia)}</th>
               <Celula origem={x.previsto_centavos !== null && x.previsto_origem
                 ? origem(ORIGEM_PREVISTO[x.previsto_origem] ?? x.previsto_origem) : undefined}>
-                {brl(x.previsto_centavos)}
+                {valor(x.previsto_centavos)}
               </Celula>
-              <Celula origem={daMedicao("", x.pedido_centavos, x.medicoes_pedido)}>{brl(x.pedido_centavos)}</Celula>
+              <Celula origem={daMedicao("", x.pedido_centavos, x.medicoes_pedido)}>{valor(x.pedido_centavos)}</Celula>
               <Celula origem={daMedicao("boletim da ", x.aprovado_centavos, x.medicoes_aprovado)}>
-                {brl(x.aprovado_centavos)}
+                {valor(x.aprovado_centavos)}
               </Celula>
               <Celula origem={doTermo(x)}>
-                {x.apostilado_centavos !== null ? brl(x.apostilado_centavos)
-                  : (x.apostilada ? fmtPercentualDoCadastro(x.apostilado_percentual) : null) ?? "—"}
-                {/* o nº da medicao que o termo cita, a' vista (era coluna da tabela das apostiladas) */}
-                {x.apostilada && citada(x) && <span className="reajuste-competencias__citada"> ({citada(x)} med.)</span>}
+                {x.apostilado_centavos !== null ? semMoeda(x.apostilado_centavos)
+                  : (x.apostilada ? fmtPercentualDoCadastro(x.apostilado_percentual) : null) ?? <span className="k-vazio-valor">—</span>}
+                {/* o nº da medicao que o termo cita, a' vista */}
+                {x.apostilada && citada(x) && <span className="k-texto-fraco"> ({citada(x)} med.)</span>}
               </Celula>
               <Celula origem={daMedicao("notas fiscais da ", x.faturado_centavos, x.medicoes_nota)}>
-                {brl(x.faturado_centavos)}
+                {valor(x.faturado_centavos)}
               </Celula>
-              <Celula className="col-num num"
+              <Celula className="k-num k-tabela__curta"
                 origem={daMedicao("baixa no RM da ", x.recebida_em, (x.recebidas ?? []).map(r => r.numero))}>
-                {x.recebida_em ? fmtDataPura(x.recebida_em.slice(0, 10)) : "—"}
+                {x.recebida_em ? fmtDataPura(x.recebida_em.slice(0, 10)) : <span className="k-vazio-valor">—</span>}
               </Celula>
-              <td className="col-fixa"><SituacaoDaCompetencia x={x} /></td>
+              <td><SituacaoDaCompetencia x={x} /></td>
             </tr>
           ))}
         </tbody>
-        <tfoot>
+        <tfoot className="k-tabela__pe">
           <tr>
             <th scope="row">Total</th>
-            <td className="col-num dinheiro num">{brl(somaDe(linhas, x => x.previsto_centavos))}</td>
-            <td className="col-num dinheiro num">{brl(somaDe(linhas, x => x.pedido_centavos))}</td>
-            <td className="col-num dinheiro num">{brl(somaDe(linhas, x => x.aprovado_centavos))}</td>
+            <td className="k-tabela__num">{valor(somaDe(linhas, x => x.previsto_centavos))}</td>
+            <td className="k-tabela__num">{valor(somaDe(linhas, x => x.pedido_centavos))}</td>
+            <td className="k-tabela__num">{valor(somaDe(linhas, x => x.aprovado_centavos))}</td>
             <TotalApostilado linhas={linhas} />
-            <td className="col-num dinheiro num">{brl(somaDe(linhas, x => x.faturado_centavos))}</td>
+            <td className="k-tabela__num">{valor(somaDe(linhas, x => x.faturado_centavos))}</td>
             <td />
             <td />
           </tr>
         </tfoot>
       </table>
-    </Rolagem>
+    </div>
+  );
+}
+
+/** O titulo da tabela do ciclo, com a moeda dita uma vez (as celulas vem sem o "R$"). */
+function TituloCompetencias() {
+  return (
+    <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Competências <span className="k-texto k-texto--pequeno k-texto-fraco">· valores em R$</span></h3>
   );
 }
 
@@ -272,15 +289,16 @@ function eventosDoCiclo(pleitos: Pleito[], aditivos: AditivoDoCiclo[], termos: I
   const corrigidas = new Set(respostas.map(r => r.corrige_resposta_id).filter(id => id !== null));
   const ev = [
     ...aditivos.map(a => ({ chave: `aditivo-${a.id}`, data: a.data_assinatura.slice(0, 10), ordem: 0, instante: a.data_assinatura,
+      icone: "documento" as NomeIconeKit,
       texto: ["Aditivo", TIPO_ADITIVO[a.tipo], a.numero ?? "sem número", "assinado"].filter(Boolean).join(" ") })),
     ...pleitos.filter(p => p.situacao === "enviado" && p.enviado_em).map(p => ({ chave: `pleito-${p.id}`,
-      data: p.enviado_em!.slice(0, 10), ordem: 1, instante: p.enviado_em!,
+      data: p.enviado_em!.slice(0, 10), ordem: 1, instante: p.enviado_em!, icone: "correio" as NomeIconeKit,
       // "Pleito ... enviado"; reiteracao e reemissao (femininas) "enviada"
       texto: `${p.rotulo}${p.numero_oficio ? ` ${p.numero_oficio}` : ""} ${p.reemissao || p.reemite_pleito_id ? "enviada" : "enviado"}` })),
     // issue #586: a resposta do orgao; a corrigida por outra fica, marcada
-    ...respostas.map(r => ({ chave: `resposta-${r.id}`, data: r.data, ordem: 2, instante: r.criado_em,
+    ...respostas.map(r => ({ chave: `resposta-${r.id}`, data: r.data, ordem: 2, instante: r.criado_em, icone: "balao" as NomeIconeKit,
       texto: `${RESULTADO_RESPOSTA[r.resultado]} · ${r.documento}${corrigidas.has(r.id) ? " (corrigida)" : ""}` })),
-    ...termos.map(i => ({ chave: `termo-${i.tipo}-${i.id}`, data: i.data.slice(0, 10), ordem: 3, instante: i.data,
+    ...termos.map(i => ({ chave: `termo-${i.tipo}-${i.id}`, data: i.data.slice(0, 10), ordem: 3, instante: i.data, icone: "feito" as NomeIconeKit,
       texto: `${nomeDoTermo(i)} ${i.numero ?? "s/n"}` })),
   ];
   return ev.sort((a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem
@@ -288,18 +306,28 @@ function eventosDoCiclo(pleitos: Pleito[], aditivos: AditivoDoCiclo[], termos: I
     || a.instante.localeCompare(b.instante));
 }
 
-/** O rotulo e a lista; quem chama poe na secao (o ciclo corrente no cartao, os anteriores em "Ciclos anteriores"). */
-function LinhaDoTempoDoCiclo({ ciclo, eventos }: { ciclo: number;
-    eventos: { chave: string; data: string; texto: string }[] }) {
+type EventoDoCiclo = { chave: string; data: string; texto: string; icone: NomeIconeKit };
+
+/** O titulo e a lista (.k-linha-tempo--compacta do kit); quem chama poe na secao (o ciclo corrente no cartao, os
+ *  anteriores em "Ciclos anteriores"). */
+function LinhaDoTempoDoCiclo({ ciclo, eventos }: { ciclo: number; eventos: EventoDoCiclo[] }) {
   return (
-    <>
-      <p className="resumo__rotulo">Linha do tempo</p>
-      <ol className="linha-tempo" aria-label={`Linha do tempo do ciclo de ${ciclo}`}>
+    <div className="k-pilha k-pilha--3">
+      <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Linha do tempo do ciclo</h3>
+      <ol className="k-linha-tempo k-linha-tempo--compacta" aria-label={`Linha do tempo do ciclo de ${ciclo}`}>
         {eventos.map(e => (
-          <li key={e.chave}><time className="linha-tempo__data" dateTime={e.data}>{fmtDataPura(e.data)}</time><span>{e.texto}</span></li>
+          <li key={e.chave} className="k-linha-tempo__item">
+            <span className="k-linha-tempo__marca"><span className="k-linha-tempo__bola"><IconeKit nome={e.icone} /></span><span className="k-linha-tempo__fio" /></span>
+            <div className="k-linha-tempo__texto">
+              <div className="k-linha-tempo__linha">
+                <p className="k-linha-tempo__evento">{e.texto}</p>
+                <time className="k-linha-tempo__quando" dateTime={e.data}>{fmtDataPura(e.data)}</time>
+              </div>
+            </div>
+          </li>
         ))}
       </ol>
-    </>
+    </div>
   );
 }
 
@@ -307,18 +335,41 @@ function LinhaDoTempoDoCiclo({ ciclo, eventos }: { ciclo: number;
 type LinhaDoTempoApi = { data_base_mes: string; ciclo: number; termo: InstrumentoCadastro | null;
   aditivos: AditivoDoCiclo[]; respostas?: RespostaOrgao[] };
 
-// Pleito nao enviado e' a vez da engenharia: nivel "Acao" do D2 (ambar com contorno cheio), o
-// mesmo com que o fato aparece nos avisos. Vermelho fica para o critico.
-const SITUACAO: Record<Ciclo["situacao"], { rotulo: string; classe: string }> = {
-  futuro: { rotulo: "ainda não abriu", classe: "" },
-  pleito_pendente: { rotulo: "pleito não enviado", classe: "breve" },
-  apostilamento_pendente: { rotulo: "apostilamento pendente", classe: "breve" },
+// Pleito nao enviado e' a vez da engenharia: alerta (ambar), o mesmo tom do aviso. Vermelho fica para o critico.
+const SITUACAO: Record<Ciclo["situacao"], { rotulo: string; tom: TomSelo }> = {
+  futuro: { rotulo: "ainda não abriu", tom: "neutro" },
+  pleito_pendente: { rotulo: "pleito não enviado", tom: "alerta" },
+  apostilamento_pendente: { rotulo: "apostilamento pendente", tom: "alerta" },
   // issue #273: aditivo de prazo ou valor assinado depois do ultimo pleito enviado; a vez e' da engenharia
-  reemitir: { rotulo: "cronograma de reajuste a reemitir", classe: "breve" },
-  apostilado: { rotulo: "apostilado", classe: "feito" },
+  reemitir: { rotulo: "cronograma de reajuste a reemitir", tom: "alerta" },
+  apostilado: { rotulo: "apostilado", tom: "bom" },
   // issue #586: o orgao indeferiu o pleito vigente; o ciclo fecha sem termo
-  indeferido: { rotulo: "indeferido", classe: "" },
+  indeferido: { rotulo: "indeferido", tom: "neutro" },
 };
+const situacaoDo = (c: Ciclo) => SITUACAO[c.situacao] ?? { rotulo: c.situacao, tom: "neutro" as TomSelo };
+
+/** O desfecho de um oficio enviado (F-71): o selo diz o que aconteceu; a data do envio vai para o apoio. */
+type DesfechoPleito = { tom: TomSelo; texto: string; partes: string[] };
+
+/** Um oficio enviado (ou do cadastro) como linha da lista "Pleitos do ciclo": titulo, apoio (envio e a cadeia, issue
+ *  #277) e o selo do desfecho. O que ainda se trabalha segue no CartaoPleito, com o formulario. */
+function LinhaPleito({ p, desfecho, contexto }: { p: Pleito; desfecho: DesfechoPleito; contexto?: string }) {
+  const apoio = [...desfecho.partes, ...cadeiaDoPleito(p)];
+  return (
+    <li className="k-lista__item ob-ancora" id={`oficio-${p.id}`}>
+      <span className="k-lista__textos">
+        <span className="k-lista__titulo" id={`pleito-${p.id}`}>
+          {p.rotulo}{contexto ? ` (${contexto})` : ""}{p.numero_oficio ? ` · ${p.numero_oficio}` : ""}
+        </span>
+        {apoio.map((t, i) => <span key={i} className="k-lista__apoio">{t}</span>)}
+        {p.situacao === "enviado" && p.envio_justificativa && (
+          <span className="k-texto k-texto--pequeno">Enviado com ressalva: {p.envio_justificativa}</span>
+        )}
+      </span>
+      <span className="k-lista__acao"><Selo tom={desfecho.tom} pequeno className="ob-selo--quebra">{desfecho.texto}</Selo></span>
+    </li>
+  );
+}
 
 // espaco nao separavel: "3 dias" nao quebra no meio do selo
 function dias(n: number): string {
@@ -346,20 +397,20 @@ function nomeDoTermo(i: InstrumentoCadastro): string {
  *  anterior, data-base que saiu do cadastro), o dado nao diz o desfecho: selo neutro. */
 function desfechoDoPleito(p: Pleito, apostilamentos: InstrumentoCadastro[], c?: Ciclo): DesfechoPleito {
   const envio = partesDoEnvio(p);
-  const neutro = { classe: "", texto: p.situacao, partes: envio };
+  const neutro: DesfechoPleito = { tom: "neutro", texto: p.situacao, partes: envio };
   // o cadastro ligou o pleito ao termo que o atendeu (issue #271): vale em qualquer ciclo, corrente ou passado
   // (na SES, o termo aditivo de valor de reajuste, issue #390: `apostilamentos` traz tambem os aditivos)
   const termo = p.situacao === "enviado" && p.instrumento_chave
     ? apostilamentos.find(i => i.chave === p.instrumento_chave) : undefined;
-  if (termo) return { classe: "feito", texto: `atendido pelo ${nomeDoTermo(termo).toLowerCase()} ${termo.numero ?? "s/n"}`, partes: envio };
+  if (termo) return { tom: "bom", texto: `atendido pelo ${nomeDoTermo(termo).toLowerCase()} ${termo.numero ?? "s/n"}`, partes: envio };
   // so' o pleito vigente do ciclo (o enviado mais recente) leva o desfecho; os anteriores (reiterados ou
   // reemitidos) ficam com o envio e a cadeia, sem repetir a espera do ciclo (issue #277)
   if (!c || p.situacao !== "enviado" || (c.pleito && c.pleito.id !== p.id)) return neutro;
   if (c.situacao === "indeferido" && c.resposta) {
-    return { classe: "", texto: `indeferido em ${fmtDataPura(c.resposta.data)}`, partes: envio };
+    return { tom: "neutro", texto: `indeferido em ${fmtDataPura(c.resposta.data)}`, partes: envio };
   }
   if (c.situacao === "apostilamento_pendente" || c.situacao === "reemitir") {
-    return { classe: "breve", partes: envio,
+    return { tom: "alerta", partes: envio,
       texto: c.dias !== null && c.dias >= 0 ? `sem apostilamento há ${dias(c.dias)}` : "sem apostilamento ainda" };
   }
   // atendido so' pelo termo ligado ao pleito (acima): sem a ligacao, o ciclo apostilado nao diz que foi este
@@ -394,11 +445,16 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   // o pleito criado so' existe depois que a lista recarrega: tenta de novo a cada leitura
   useEffect(() => { if (foco && focarPorId(foco)) setFoco(null); }, [foco, dados]);
 
-  if (erro) return <Falha>{erro}</Falha>;
-  if (!dados) return <section className="cartao"><Carregando rotulo="Carregando o reajuste…" linhas={4} /></section>;
+  if (erro) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler o reajuste" aoTentar={() => { setErro(""); void carregar(); }}>{erro}</Falha></section>;
+  if (!dados) return <section className="k-cartao"><Carregando rotulo="Carregando o reajuste…" linhas={4} /></section>;
   const grupos = dados.competencias_por_ciclo ?? [];
   if (dados.ciclos.length === 0 && dados.pleitos.length === 0 && apostilamentos.length === 0 && grupos.length === 0) {
-    return <section className="cartao"><div className="vazio vazio--curto"><p>Nenhuma data-base.</p></div></section>;
+    return (
+      <section className="k-cartao" aria-labelledby="ob-t-reaj">
+        <CabecaCartao id="ob-t-reaj" titulo="Reajuste" />
+        <Vazio>Nenhuma data-base.</Vazio>
+      </section>
+    );
   }
   const { dataBases, semDataBase, outrosPleitos } = reajustePorDataBase(dados.ciclos, dados.pleitos, apostilamentos,
     dados.bases_dos_termos);
@@ -424,40 +480,56 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   // grupo sem data-base (medicao de base incerta) ou de data-base que o cadastro nao tem mais: cartao proprio no fim
   const conhecidas = new Set(dataBases.map(db => db.data_base_mes));
   const gruposFora = grupos.filter(g => g.data_base_mes === null || !conhecidas.has(g.data_base_mes));
-  // cada pleito e' uma secao do cartao pai (F-74): o enviado vira linha com o desfecho no selo; o que ainda se
-  // trabalha segue no CartaoPleito, que traz o formulario
-  const cartoes = (ps: Pleito[], ciclo?: Ciclo) => ps.map(p => {
-    const contexto = p.ciclo ? `ciclo de ${p.ciclo}` : undefined;
-    return pleitoEmLinha(p)
-      ? <LinhaPleito key={p.id} p={p} desfecho={desfechoDoPleito(p, termos, ciclo)} contexto={contexto} />
-      : <CartaoPleito key={p.id} p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={contexto} />;
-  });
+  // o oficio enviado (ou do cadastro) e' uma linha da lista do cartao (F-74); o que ainda se trabalha segue no
+  // CartaoPleito, que traz o formulario e fica na ilha da identidade antiga
+  const linhasDe = (ps: Pleito[], ciclo?: Ciclo) => ps.filter(pleitoEmLinha).map(p => (
+    <LinhaPleito key={p.id} p={p} desfecho={desfechoDoPleito(p, termos, ciclo)} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
+  ));
+  const emTrabalho = (ps: Pleito[]) => ps.filter(p => !pleitoEmLinha(p)).map(p => (
+    <div key={p.id} className="ta-legado">
+      <CartaoPleito p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
+    </div>
+  ));
+  const listaDePleitos = (ps: Pleito[], ciclo?: Ciclo) => {
+    const linhas = linhasDe(ps, ciclo);
+    return <>{emTrabalho(ps)}{linhas.length > 0 && <ul className="k-lista">{linhas}</ul>}</>;
+  };
+  // um formulario aberto dentro do cartao da data-base (resposta, reiteracao, novo pleito): titulo e o corpo
+  const secaoForm = (id: string, titulo: string, corpo: React.ReactNode) => (
+    <section className="k-cartao k-cartao--dividido" aria-labelledby={id}>
+      <div className="k-cartao__cabeca"><div className="k-cartao__titulos"><h3 className="k-titulo-bloco" id={id}>{titulo}</h3></div></div>
+      <div className="k-cartao__corpo">{corpo}</div>
+    </section>
+  );
+  const listaDeTermos = (lista: InstrumentoCadastro[]) => (
+    <ul className="k-lista">
+      {lista.map(i => (
+        <li key={`${i.tipo}-${i.id}`} className="k-lista__item"><span className="k-lista__textos"><span className="k-lista__titulo k-num">{textoApostilamento(i)}</span></span></li>
+      ))}
+    </ul>
+  );
+  const botao = "k-botao k-botao--contorno k-botao--pequeno";
 
   return (
-    <div className="pilha">
+    <div className="k-pilha k-pilha--6">
       {/* com mais de uma data-base, o indice leva a cada uma sem rolar a aba inteira */}
       {dataBases.length > 1 ? (
-        <section className="cartao" aria-labelledby="titulo-databases">
-          <div className="cartao__cabeca">
-            <h2 className="cartao__titulo" id="titulo-databases">Data-bases</h2>
-          </div>
-          <ul className="lista-simples cartao__corpo indice-db">
-            {dataBases.map(db => {
-              const s = SITUACAO[db.atual.situacao] ?? { rotulo: db.atual.situacao, classe: "" };
-              return (
-                <li key={db.data_base_mes}>
-                  <Link para={aqui} secao={`db-${db.data_base_mes}`}>{rotuloDataBase(db.data_base_mes, db.atual)}</Link>
-                  <Selo situacao={situacaoDoNivel(s.classe)}>{s.rotulo}</Selo>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+        <nav className="k-botao-lista ob-indice-db" aria-label="Data-bases">
+          {dataBases.map(db => {
+            const s = situacaoDo(db.atual);
+            return (
+              <span key={db.data_base_mes} className="k-pilha k-pilha--linha k-pilha--2">
+                <Link className={botao} para={aqui} secao={`db-${db.data_base_mes}`}>{rotuloDataBase(db.data_base_mes, db.atual)}</Link>
+                <Selo tom={s.tom} pequeno>{s.rotulo}</Selo>
+              </span>
+            );
+          })}
+        </nav>
       ) : null}
 
       {dataBases.map(db => {
         const c = db.atual;
-        const s = SITUACAO[c.situacao] ?? { rotulo: c.situacao, classe: "" };
+        const s = situacaoDo(c);
         const titulo = `titulo-db-${db.data_base_mes}`;
         // termos que valem, separados pelo ciclo deles (PR #317): os do ciclo corrente ficam no cartao, mesmo sem
         // pleito ligado
@@ -500,84 +572,93 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
         // issue #586: a resposta do orgao se registra no pleito vigente, enquanto o ciclo nao tem termo
         const podeResponder = podeEditar && !aberto && vigente !== undefined
           && (c.situacao === "apostilamento_pendente" || c.situacao === "reemitir" || c.situacao === "indeferido");
-        return (
-          // o cartao e' a data-base: o ciclo, e embaixo, como secoes, os oficios dele e os ciclos anteriores; o
-          // aviso de reajuste cai na ancora dele
-          <section className="cartao" id={`db-${db.data_base_mes}`} key={db.data_base_mes} aria-labelledby={titulo}>
-            <div className="cartao__cabeca">
-              <h2 className="cartao__titulo" id={titulo}>Data-base {rotuloDataBase(db.data_base_mes, c)}</h2>
-              <Selo situacao={situacaoDoNivel(s.classe)}>{s.rotulo}</Selo>
-              {/* com um pleito em aberto no ciclo, o caminho e' continuar nele, nao abrir outro oficio */}
-              {podeEditar && aberto && (
-                <div className="cartao__acoes">
-                  <Link className="btn btn--pequeno" para={aqui} secao={`oficio-${aberto.id}`}>
-                    Continuar o pleito{aberto.numero_oficio ? ` ${aberto.numero_oficio}` : ""}
-                  </Link>
-                </div>
-              )}
-              {podeEditar && !aberto && c.situacao === "pleito_pendente" && !formAberto && (
-                <div className="cartao__acoes">
-                  <button type="button" className="btn btn--pequeno" id={`enviar-pleito-${db.data_base_mes}`} onClick={() => setNovo(db.data_base_mes)}>
-                    Enviar pleito
-                  </button>
-                </div>
-              )}
-              {/* depois do envio, o oficio novo nasce ligado ao vigente: reiteracao (MT-PAR e Prefeitura) ou
-                  reemissao do cronograma (apos aditivo); issue #277 */}
-              {podeEditar && !aberto && vigente && possiveis.length > 0 && c.situacao !== "futuro" && !formAberto && (
-                <div className="cartao__acoes">
-                  {possiveis.map(r => (
-                    <button key={r} type="button" className="btn btn--pequeno" id={`reemitir-${r}-${db.data_base_mes}`}
-                      onClick={() => setReemitir({ dataBase: db.data_base_mes, anterior: vigente, reemissao: r })}>
-                      {ACAO_REEMISSAO[r].botao}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {podeResponder && !formAberto && (
-                <div className="cartao__acoes">
-                  <button type="button" className="btn btn--pequeno" id={`responder-${db.data_base_mes}`}
-                    onClick={() => setRespondendo(db.data_base_mes)}>
-                    Registrar resposta do órgão
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className="cartao__corpo linhas">
-              <p className="num">{linhaDoCiclo(c)}</p>
-              {doCiclo.map(i => (
-                <p key={`${i.tipo}-${i.id}`}><span className="resumo__rotulo">{nomeDoTermo(i)}</span>{" "}{textoApostilamento(i)}</p>
-              ))}
-              {c.resposta && (
-                <p><span className="resumo__rotulo">{RESULTADO_RESPOSTA[c.resposta.resultado]} em</span>{" "}
-                  {fmtDataPura(c.resposta.data)} · {c.resposta.documento}</p>
-              )}
-            </div>
-            {doCicloAtual && tabela(doCicloAtual)}
-            {gruposSeguintes.map(g => (
-              <div className="cartao__corpo" key={`${g.data_base_mes}-${g.ciclo}`}>
-                <p className="resumo__rotulo">Ciclo de {g.ciclo}</p>
-                {tabela(g)}
-              </div>
-            ))}
-            {eventos.length > 0 && (
-              <div className="cartao__corpo"><LinhaDoTempoDoCiclo ciclo={c.ciclo} eventos={eventos} /></div>
+        const acoes = podeEditar ? (
+          <>
+            {/* com um pleito em aberto no ciclo, o caminho e' continuar nele, nao abrir outro oficio */}
+            {aberto && (
+              <Link className={botao} para={aqui} secao={`oficio-${aberto.id}`}>
+                Continuar o pleito{aberto.numero_oficio ? ` ${aberto.numero_oficio}` : ""}
+              </Link>
             )}
-            {(formAberto || db.pleitosDoCiclo.length > 0 || anteriores > 0) && (
-              <div className="secoes-pleito">
-                {respondendo === db.data_base_mes && vigente && (
-                  <section className="cartao" aria-labelledby={`titulo-resposta-${db.data_base_mes}`}>
-                    <div className="cartao__cabeca">
-                      <h3 className="cartao__titulo" id={`titulo-resposta-${db.data_base_mes}`}>
-                        Resposta do órgão ao pleito {vigente.numero_oficio ?? "sem número"}
-                      </h3>
-                    </div>
-                    <FormResposta pleito={vigente} anulavel={!!c.resposta}
-                      aoGravar={() => { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); void carregar(); }}
-                      aoCancelar={() => { setRespondendo(null); setFoco(`responder-${db.data_base_mes}`); }} />
-                  </section>
+            {!aberto && c.situacao === "pleito_pendente" && !formAberto && (
+              <button type="button" className={botao} id={`enviar-pleito-${db.data_base_mes}`} onClick={() => setNovo(db.data_base_mes)}>
+                Enviar pleito
+              </button>
+            )}
+            {/* depois do envio, o oficio novo nasce ligado ao vigente: reiteracao (MT-PAR e Prefeitura) ou
+                reemissao do cronograma (apos aditivo); issue #277 */}
+            {!aberto && vigente && c.situacao !== "futuro" && !formAberto && possiveis.map(r => (
+              <button key={r} type="button" className={botao} id={`reemitir-${r}-${db.data_base_mes}`}
+                onClick={() => setReemitir({ dataBase: db.data_base_mes, anterior: vigente, reemissao: r })}>
+                {ACAO_REEMISSAO[r].botao}
+              </button>
+            ))}
+            {podeResponder && !formAberto && (
+              <button type="button" className={botao} id={`responder-${db.data_base_mes}`} onClick={() => setRespondendo(db.data_base_mes)}>
+                Registrar resposta do órgão
+              </button>
+            )}
+          </>
+        ) : null;
+        const temPleitos = db.pleitosDoCiclo.length > 0;
+        // a tabela vai de borda a borda; sem ela, a linha do tempo e os ciclos anteriores ficam no mesmo corpo do ciclo
+        const comTabela = !!doCicloAtual || gruposSeguintes.length > 0;
+        const rodape = eventos.length > 0 || anteriores > 0 ? (
+          <>
+            {eventos.length > 0 && <LinhaDoTempoDoCiclo ciclo={c.ciclo} eventos={eventos} />}
+            {anteriores > 0 && (
+                <details className="ob-recolhe">
+                  <summary>Ciclos anteriores</summary>
+                  <div className="k-pilha k-pilha--4">
+                    {outrosAp.length > 0 && (
+                      <section aria-label={`Apostilamentos anteriores da data-base ${mesAno(db.data_base_mes)}`}>
+                        {listaDeTermos(outrosAp)}
+                      </section>
+                    )}
+                    {ciclosAnteriores.map(x => (
+                      <div className="k-pilha k-pilha--3" key={x.ciclo}>
+                        <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Ciclo de {x.ciclo}</h3>
+                        {x.grupo && tabela(x.grupo)}
+                        {x.eventos.length > 0 && <LinhaDoTempoDoCiclo ciclo={x.ciclo} eventos={x.eventos} />}
+                      </div>
+                    ))}
+                    {db.pleitosAnteriores.length > 0 && listaDePleitos(db.pleitosAnteriores)}
+                  </div>
+                </details>
+            )}
+          </>
+        ) : null;
+        return (
+          // o cartao e' a data-base: o ciclo, os pleitos dele, a tabela e a linha do tempo; o aviso de reajuste cai na
+          // ancora dele
+          <section className="k-cartao k-cartao--sem-recuo ob-ancora" id={`db-${db.data_base_mes}`} key={db.data_base_mes} aria-labelledby={titulo}>
+            <header className="k-cartao__cabeca">
+              <div className="k-cartao__titulos">
+                <div className="k-cartao__titulo-linha">
+                  <h2 className="k-titulo-cartao" id={titulo}>Data-base {rotuloDataBase(db.data_base_mes, c)}</h2>
+                  <Selo tom={s.tom} pequeno>{s.rotulo}</Selo>
+                </div>
+              </div>
+              {acoes && <div className="k-cartao__acoes">{acoes}</div>}
+            </header>
+            <div className="k-cartao__corpo k-pilha k-pilha--4">
+              <div className="k-pilha k-pilha--1">
+                <p className="k-texto k-num">{linhaDoCiclo(c)}</p>
+                {doCiclo.map(i => (
+                  <p key={`${i.tipo}-${i.id}`} className="k-texto"><span className="k-texto--forte">{nomeDoTermo(i)}</span>{" "}<span className="k-num">{textoApostilamento(i)}</span></p>
+                ))}
+                {c.resposta && (
+                  <p className="k-texto"><span className="k-texto--forte">{RESULTADO_RESPOSTA[c.resposta.resultado]} em</span>{" "}
+                    <span className="k-num">{fmtDataPura(c.resposta.data)}</span> · {c.resposta.documento}</p>
                 )}
-                {reemitindo && (
+              </div>
+              {respondendo === db.data_base_mes && vigente && secaoForm(`titulo-resposta-${db.data_base_mes}`,
+                `Resposta do órgão ao pleito ${vigente.numero_oficio ?? "sem número"}`,
+                <FormResposta pleito={vigente} anulavel={!!c.resposta}
+                  aoGravar={() => { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); void carregar(); }}
+                  aoCancelar={() => { setRespondendo(null); setFoco(`responder-${db.data_base_mes}`); }} />)}
+              {reemitindo && (
+                <div className="ta-legado">
                   <section className="cartao" aria-labelledby={`titulo-reemitir-${db.data_base_mes}`}>
                     <div className="cartao__cabeca">
                       <h3 className="cartao__titulo" id={`titulo-reemitir-${db.data_base_mes}`}>
@@ -589,8 +670,10 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
                       aoCriar={p => { setReemitir(null); setFoco(`oficio-${p.id}`); void carregar(); }}
                       aoCancelar={() => { setReemitir(null); setFoco(`reemitir-${reemitindo.reemissao}-${db.data_base_mes}`); }} />
                   </section>
-                )}
-                {novo === db.data_base_mes && (
+                </div>
+              )}
+              {novo === db.data_base_mes && (
+                <div className="ta-legado">
                   <section className="cartao" aria-labelledby={`titulo-novo-${db.data_base_mes}`}>
                     <div className="cartao__cabeca">
                       <h3 className="cartao__titulo" id={`titulo-novo-${db.data_base_mes}`}>Novo pleito da data-base {mesAno(db.data_base_mes)}</h3>
@@ -599,62 +682,52 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
                       aoCriar={p => { setNovo(null); setFoco(`oficio-${p.id}`); void carregar(); }}
                       aoCancelar={() => { setNovo(null); setFoco(`enviar-pleito-${db.data_base_mes}`); }} />
                   </section>
-                )}
-                {cartoes(db.pleitosDoCiclo, c)}
-                {anteriores > 0 && (
-                  <details className="detalhes pleito-anteriores">
-                    <summary>Ciclos anteriores</summary>
-                    <div className="secoes-pleito">
-                      {outrosAp.length > 0 && (
-                        <section className="cartao__corpo" aria-label={`Apostilamentos anteriores da data-base ${mesAno(db.data_base_mes)}`}>
-                          <ul className="lista-simples">{outrosAp.map(i => <li key={i.id} className="num">{textoApostilamento(i)}</li>)}</ul>
-                        </section>
-                      )}
-                      {ciclosAnteriores.map(x => (
-                        <div className="cartao__corpo linhas" key={x.ciclo}>
-                          <p className="resumo__rotulo">Ciclo de {x.ciclo}</p>
-                          {x.grupo && tabela(x.grupo)}
-                          {x.eventos.length > 0 && <LinhaDoTempoDoCiclo ciclo={x.ciclo} eventos={x.eventos} />}
-                        </div>
-                      ))}
-                      {cartoes(db.pleitosAnteriores)}
-                    </div>
-                  </details>
-                )}
+                </div>
+              )}
+              {temPleitos && (
+                <div className="k-pilha k-pilha--2">
+                  <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Pleitos do ciclo</h3>
+                  {listaDePleitos(db.pleitosDoCiclo, c)}
+                </div>
+              )}
+              {doCicloAtual && <TituloCompetencias />}
+              {!comTabela && rodape}
+            </div>
+            {doCicloAtual && tabela(doCicloAtual)}
+            {gruposSeguintes.map(g => (
+              <div key={`${g.data_base_mes}-${g.ciclo}`}>
+                <div className="k-cartao__corpo"><h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Ciclo de {g.ciclo}</h3></div>
+                {tabela(g)}
               </div>
-            )}
+            ))}
+            {comTabela && rodape && <div className="k-cartao__corpo k-pilha k-pilha--4">{rodape}</div>}
           </section>
         );
       })}
 
+
       {semBase.length > 0 && (
-        <section className="cartao" aria-labelledby="titulo-apostilamentos-sem-base">
-          <div className="cartao__cabeca">
-            <h2 className="cartao__titulo" id="titulo-apostilamentos-sem-base">Apostilamentos sem data-base no cadastro</h2>
-          </div>
-          <ul className="lista-simples cartao__corpo">{semBase.map(i => <li key={i.id} className="num">{textoApostilamento(i)}</li>)}</ul>
+        <section className="k-cartao" aria-labelledby="titulo-apostilamentos-sem-base">
+          <CabecaCartao id="titulo-apostilamentos-sem-base" titulo="Apostilamentos sem data-base no cadastro" />
+          {listaDeTermos(semBase)}
         </section>
       )}
 
       {outrosPleitos.length > 0 && (
-        <section className="cartao" aria-labelledby="titulo-outros-pleitos">
-          <div className="cartao__cabeca">
-            <h2 className="cartao__titulo" id="titulo-outros-pleitos">Pleitos de data-base que o cadastro não tem mais</h2>
-          </div>
-          <div className="secoes-pleito">{cartoes(outrosPleitos)}</div>
+        <section className="k-cartao" aria-labelledby="titulo-outros-pleitos">
+          <CabecaCartao id="titulo-outros-pleitos" titulo="Pleitos de data-base que o cadastro não tem mais" />
+          <div className="k-pilha k-pilha--3">{listaDePleitos(outrosPleitos)}</div>
         </section>
       )}
 
       {/* issue #275: nada some em silencio; medicao de data-base incerta entra uma vez so', aqui, com a data-base e o
           ciclo de cada tabela a' vista (rodada 1 da PR #438) */}
       {gruposFora.length > 0 && (
-        <section className="cartao" aria-labelledby="titulo-competencias-fora">
-          <div className="cartao__cabeca">
-            <h2 className="cartao__titulo" id="titulo-competencias-fora">Reajuste sem data-base definida ou fora do cadastro</h2>
-          </div>
+        <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="titulo-competencias-fora">
+          <CabecaCartao id="titulo-competencias-fora" titulo="Reajuste sem data-base definida ou fora do cadastro" />
           {gruposFora.map(g => (
-            <div className="cartao__corpo" key={`${g.data_base_mes}-${g.ciclo}`}>
-              <p className="resumo__rotulo">{rotuloVisivelDoGrupo(g)}</p>
+            <div key={`${g.data_base_mes}-${g.ciclo}`}>
+              <div className="k-cartao__corpo"><h3 className="k-titulo-bloco k-titulo-bloco--pequeno">{rotuloVisivelDoGrupo(g)}</h3></div>
               {tabela(g)}
             </div>
           ))}

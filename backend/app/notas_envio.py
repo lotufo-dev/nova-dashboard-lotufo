@@ -102,6 +102,30 @@ def espera(conn, m, c: dict | None = None) -> dict | None:
             "texto": "esperando as notas do reajuste" if x["tipo"] == "reajuste" else "esperando as notas da medição"}
 
 
+def com_a_outra_metade(conn, ms: list[dict]) -> list[dict]:
+    """Issue #1014: onde o orgao junta, a nota da outra metade que espera o "Validar" segura o envio desta, mesmo
+    separada dela no envio. Devolve `ms` mais a outra metade com a nota emitida que nao esta' no envio; a liberacao
+    (`liberar_sem_a_outra`) solta, como na espera. Segunda revisao: so' segura a nota que o "Validar" deixa seguir
+    (grupos 1 e 2); a do grupo 3 volta ao faturamento e a metade pronta sai sem ela, como antes (pendencia A-18). A
+    outra metade ja' enviada (registro do protocolo que falhou depois do e-mail) nao segura."""
+    from app import notas      # import local: notas importa medicoes, que importa este modulo
+    ids = {m["id"] for m in ms}
+    extra: dict[int, dict] = {}
+
+    def segura(x: dict) -> bool:
+        pend = notas.a_validar(conn, x["id"])
+        return bool(pend) and all(n["grupo"] < 3 for n in pend) and not _protocolo_enviado(conn, x["id"])
+
+    for m in ms:
+        outras = [x for x in _outras_metades(conn, m)
+                  if x["estado"] == "nota_emitida" and x["id"] not in ids and segura(x)]
+        if not outras or liberacao(conn, m["id"]):
+            continue
+        if _junta(conn, protocolo._contrato(conn, m["contrato_id"]))[0]:
+            extra.update({x["id"]: x for x in outras})
+    return [*ms, *extra.values()]
+
+
 def recusar_se_espera(conn, m, c: dict | None = None) -> None:
     c = c or protocolo._contrato(conn, m["contrato_id"])
     e = espera(conn, m, c)

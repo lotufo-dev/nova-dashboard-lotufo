@@ -171,3 +171,34 @@ describe("PassoNotas", () => {
     expect(screen.queryByRole("list", { name: "Resposta do faturamento" })).toBeNull();
   });
 });
+
+// issue #1014: no par, o "Validar" de uma metade nao anuncia o Envio da nota enquanto a nota da outra espera o dela
+describe("PassoNotas: o Validar no par", () => {
+  afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
+
+  const aValidar = { nota_id: 5, numero: 2285, emissao: "2026-09-14", valor_centavos: 100000, grupo: 1, pela_resposta: true, diferencas: [] };
+  const comNota = { esperadas: [esperada("a", 5)], notas: [nota(5)], faltam: 0, pode_declarar: false, a_validar: [aValidar] };
+  function validarExecucao(metades: MetadeNotas[]) {
+    api.mockImplementation(async (url: string, opts?: { method?: string }) =>
+      opts?.method === "POST" ? { validadas: [5], estado: "nota_emitida", faltam: 0 }
+        : url.endsWith("/frc") ? SEM_CONSORCIO : url === "/api/medicoes/1/notas" ? comNota : NOTAS[url]);
+    passo({ metades });
+  }
+  const validarNoBloco = async (rotulo: string) =>
+    fireEvent.click(await within(screen.getByRole("region", { name: rotulo })).findByRole("button", { name: "Validar" }));
+
+  it("a nota do reajuste ainda espera: a mensagem diz o que falta, no lugar do Envio da nota", async () => {
+    validarExecucao([metade({ ...execucao, estado: "nota_emitida", notas_a_validar: 1 }, "Execução · 27ª Medição"),
+      metade({ ...reajuste, estado: "nota_emitida", notas_a_validar: 1 }, "Reajuste da 27ª Medição")]);
+    await validarNoBloco("Execução · 27ª Medição");
+    expect(await screen.findByText("Falta validar a nota do reajuste.")).toBeTruthy();
+    expect(screen.queryByText("A medição segue para o Envio da nota.")).toBeNull();
+  });
+
+  it("a outra metade sem nota a validar: a medição segue para o Envio da nota", async () => {
+    validarExecucao([metade({ ...execucao, estado: "nota_emitida", notas_a_validar: 1 }, "Execução · 27ª Medição"),
+      metade({ ...reajuste, estado: "nota_emitida", notas_a_validar: 0 }, "Reajuste da 27ª Medição")]);
+    await validarNoBloco("Execução · 27ª Medição");
+    expect(await screen.findByText("A medição segue para o Envio da nota.")).toBeTruthy();
+  });
+});
