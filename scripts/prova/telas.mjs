@@ -402,7 +402,16 @@ export const TELAS = [
     espera: "#fin-painel .fin-tabela-ano", simular: COM_FECHAMENTO() },
 
   // ---- Ancoras
-  { rota: "ancoras-docusign", id: "ancoras-docusign", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc" },
+  { rota: "ancoras-docusign", id: "ancoras-docusign", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc-pagina" },
+  // as paginas lidas (no kit, 16/12/2026): a tabela, os selos e o aviso, com a leitura simulada (o pacote e' ficticio)
+  { rota: "ancoras-docusign", id: "ancoras-docusign-lidas", caminho: "/ancoras-docusign", perfis: OPERA, espera: ".anc-pagina .k-tabela",
+    simular: [{ caminho: /^\/api\/ancoras-docusign\/paginas$/, metodo: "POST", corpo: { paginas: [
+      { pagina: 1, motivo: "nome", papeis: ["fiscal", "supervisor"], sobras: [], impressos: ["fiscal"] },
+      { pagina: 2, motivo: "diario", papeis: ["fiscal", "supervisor", "executora"], sobras: [], impressos: [] },
+      { pagina: 3, motivo: null, papeis: [], sobras: ["Gina Rocha"], impressos: [] },
+    ] } }],
+    passos: [{ arquivo: ['#conteudo input[type=file]', "pacote.pdf"] }, { preencher: ["#ancoras-fiscal", "Ana Souza"] },
+      { clicar: '#conteudo button:has-text("Ver as páginas com âncora")' }] },
 
   // ---- Pagina da obra: as seis abas e a falha
   { rota: "obra", id: "obra", caminho: "/obras/:obra", perfis: TODOS, espera: OBRA_GRADE },

@@ -113,6 +113,23 @@ describe("AncorasDocusign", () => {
     expect(screen.queryByText(/Fiscal do órgão: o nome está impresso/)).toBeNull();
   });
 
+  it("uma ação principal por vez: ver as páginas antes da leitura, baixar o PDF depois (#1012)", async () => {
+    render(<AncorasDocusign />);
+    const cheios = () => [...document.querySelectorAll(".k-botao--cheio")].map(b => b.textContent);
+    expect(cheios()).toEqual(["Ver as páginas com âncora"]);
+    cleanup();
+    await analisado();
+    expect(cheios()).toEqual(["Baixar PDF com âncoras"]);
+    expect(screen.getByRole("button", { name: "Ler de novo" })).toBeTruthy();
+    // a lista mostra os PDFs na ordem em que serão juntados, cada um com o Tirar
+    const lista = screen.getByRole("list", { name: "PDFs do pacote, na ordem em que serão juntados" });
+    expect(within(lista).getAllByRole("listitem").map(li => li.textContent)).toEqual(["1a.pdfTirar", "2b.pdfTirar"]);
+    // mudou o nome: a leitura perde o sentido e o principal volta a ser ver as páginas
+    fireEvent.change(screen.getByLabelText("Fiscal do órgão"), { target: { value: "Ana Souza Lima" } });
+    expect(cheios()).toEqual(["Ver as páginas com âncora"]);
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
   it("pacote sem âncora nenhuma é avisado", async () => {
     apiForm.mockResolvedValue({ paginas: [{ pagina: 1, motivo: null, papeis: [], sobras: [], impressos: [] }] });
     render(<AncorasDocusign />);

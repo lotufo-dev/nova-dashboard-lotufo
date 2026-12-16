@@ -1,0 +1,13 @@
+/* Âncoras DocuSign no kit (16/12/2026): só o que kit.css ainda não tem e a tela precisa. Prefixo anc-. Só variáveis do kit
+   (--ta-*, --k-*). À esquerda o que a pessoa entrega (o pacote e quem assina), à direita a resposta (as páginas em ordem,
+   com a âncora de cada uma) e o PDF. A página é o container: as duas colunas só aparecem quando há largura para as duas. */
+.anc-pagina { container: anc-pagina / inline-size; display: flex; flex-direction: column; gap: var(--k-espaco-6); min-width: 0; }
+.anc-grade { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--k-espaco-6); align-items: start; min-width: 0; }
+@container anc-pagina (min-width: 960px) {
+  .anc-grade { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+}
+
+/* a ordem do PDF no pacote ocupa o lugar do ícone da ficha do arquivo */
+.anc-ordem { font-size: var(--ta-texto-14); line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ta-cinza-700); }
+
+.anc-vazio { margin: 0; padding: 0 var(--k-espaco-5) var(--k-espaco-5); }
