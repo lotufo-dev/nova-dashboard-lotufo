@@ -9,6 +9,7 @@ import LicitacoesTodas from "./LicitacoesTodas";
 import LicitacoesTriagem from "./LicitacoesTriagem";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
+import { useLinhasQueSaem } from "./movimentoQueOrienta";
 import { Abas, Aviso, CabecaPagina } from "./pecasKit";
 import type { Busca, Ir, VistaFavoritas, VistaTodas } from "./rota";
 
@@ -33,6 +34,7 @@ export default function Licitacoes({ aba, vistaFavoritas, vistaTodas, busca, ir,
   aba: AbaLicitacoes; vistaFavoritas?: VistaFavoritas; vistaTodas?: VistaTodas; busca: Busca; ir: Ir; usuario: Usuario;
 }) {
   const [leitura, setLeitura] = useState<LeituraDoRadar | null>(null);
+  const linhas = useLinhasQueSaem<HTMLDivElement>();
   const [lado, setLado] = useState<"radar" | "dashboard" | null>(null);
   const [retorno, setRetorno] = useState<Retorno | null>(null);
   const [resumo, setResumo] = useState<ResumoDasLicitacoes | null>(null);
@@ -72,7 +74,8 @@ export default function Licitacoes({ aba, vistaFavoritas, vistaTodas, busca, ir,
   );
   const semLeitura = leitura !== null && leitura.lido_em === null;
   return (
-    <div className="k-pilha k-pilha--6 lc-pagina">
+    // a linha que a decisao tira da lista sai encolhendo, e o Desfazer a traz de volta crescendo no lugar (#1004)
+    <div ref={linhas} className="k-pilha k-pilha--6 lc-pagina">
       <CabecaPagina titulo="Licitações" apoio={apoio || undefined} ir={ir}
         caminho={[{ rotulo: "Licitações", para: { tela: "licitacoes" } }, { rotulo: NOMES[aba] }]} />
       {(leitura?.atrasada || lado === "radar") && (

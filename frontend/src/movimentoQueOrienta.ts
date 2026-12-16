@@ -148,3 +148,169 @@ export function navegarComContinuidade(origem: HTMLElement, navegar: () => void)
   });
   transicao.finished.catch(() => {}).finally(() => raiz.removeAttribute("data-continuidade"));
 }
+
+// --------------------------------------------------------------------------------------------- o que sai (fantasma)
+
+/** O elemento que o React acabou de tirar da pagina volta como fantasma, so' para sair andando (#1004): sem ids (nao
+ *  duplica o do conteudo novo), inerte e escondido do leitor de tela. Sai de vez no fim da animacao (ou, se ela nao
+ *  vier, pouco depois da duracao). O React nao toca mais nesse no': ele ja' o deu por removido. */
+function soltarFantasma(el: HTMLElement, lugar: () => void, duracao: number, aoTirar?: () => () => void) {
+  el.removeAttribute("id");
+  for (const c of el.querySelectorAll("[id]")) c.removeAttribute("id");
+  el.setAttribute("aria-hidden", "true");
+  el.setAttribute("inert", "");
+  // o botao de enviar do passo velho nao pode virar dono do formulario do novo (atributo form) nem mandar nada
+  for (const c of el.querySelectorAll<HTMLElement>("button, input, select, textarea")) {
+    c.removeAttribute("form");
+    c.removeAttribute("name");
+    c.setAttribute("disabled", "");
+  }
+  lugar();
+  let foi = false;
+  const tirar = () => {
+    if (foi) return;
+    foi = true;
+    const depois = aoTirar?.();
+    el.remove();
+    depois?.();
+  };
+  el.addEventListener("animationend", ev => { if (ev.target === el) tirar(); });
+  window.setTimeout(tirar, duracao + 150);
+}
+
+/** O corpo do passo que sai (#1004, video 2 "Step transition"): quando o passo troca, o corpo velho sai para o lado de
+ *  onde se veio enquanto o novo entra pelo outro, os dois por cima um do outro. `atual` e' o corpo na tela; `palco`, uma
+ *  caixa vazia por cima dele (o React nunca poe filho nela), onde o velho sai. Abrindo a pagina, ou com menos movimento,
+ *  nada sai: troca na hora. */
+export function useSaidaDoPasso(atual: RefObject<HTMLElement | null>, palco: RefObject<HTMLElement | null>, chave: unknown,
+  direcao: Direcao | undefined) {
+  const visto = useRef<{ chave: unknown; el: HTMLElement | null }>({ chave, el: null });
+  useLayoutEffect(() => {
+    const antes = visto.current;
+    visto.current = { chave, el: atual.current };
+    const velho = antes.el;
+    if (antes.chave === chave || !velho || velho.isConnected || !direcao || !palco.current || !podeAnimar()) return;
+    const caixa = palco.current;
+    velho.setAttribute("data-saindo", direcao);
+    soltarFantasma(velho, () => caixa.appendChild(velho), duracaoDoKit());
+  }, [chave, direcao, atual, palco]);
+}
+
+// ------------------------------------------------------------------------------------- a linha que sai e a que volta
+
+/** As linhas que sairam ha' pouco (chave -> quando), para a que voltar pelo Desfazer entrar crescendo no mesmo lugar. */
+const sairam = new Map<string, number>();
+/** O Desfazer do servidor dura 60 s (`desfazer.JANELA`): uma linha que volta depois disso nao e' mais "a que voltou". */
+const JANELA_DA_VOLTA = 60_000;
+/** Mais de tres linhas sumindo de uma vez e' filtro, aba ou recarga, nao uma decisao: troca na hora (um filtro que tira
+ *  ate' tres tambem anima; so' aparencia). */
+const MAXIMO_QUE_SAI = 3;
+
+/** So' para os testes: esquece as linhas que sairam. */
+export function esquecerLinhas() { sairam.clear(); }
+
+type LinhaVista = { el: HTMLElement; pai: HTMLElement; seguinte: string | null; topo: number };
+
+/** A linha que sai encolhendo e a que volta crescendo (#1004, video 2 "Undo"): cada `tr[data-linha={chave}]` dentro do
+ *  elemento do ref. A linha que some (ate' tres de uma vez) fica no lugar como fantasma, encolhe e some, e as de baixo
+ *  sobem deslizando; a que reaparece dentro da janela do Desfazer entra crescendo no mesmo lugar, e as de baixo descem
+ *  deslizando. Linha nova de verdade, filtro e pagina trocam na hora; com menos movimento, tudo troca na hora. */
+export function useLinhasQueSaem<T extends HTMLElement>(): RefObject<T> {
+  const raiz = useRef<T>(null);
+  const antes = useRef<Map<string, LinhaVista> | null>(null);
+  // quem tira a linha e' quase sempre um filho que redesenha sozinho (a lista recarregada): alem de conferir a cada
+  // desenho de quem usa o hook, um MutationObserver confere a cada linha que entra ou sai. Ele roda antes da pintura
+  // (microtarefa logo depois do commit do React): a linha nao chega a piscar.
+  useLayoutEffect(() => {
+    const r = raiz.current;
+    if (!r || typeof MutationObserver === "undefined") return;
+    const ehLinha = (n: Node) => n instanceof HTMLElement && n.matches("tr[data-linha], tbody, table") && !n.hasAttribute("data-saindo");
+    const obs = new MutationObserver(ms => {
+      if (ms.some(m => [...m.addedNodes, ...m.removedNodes].some(ehLinha))) conferirLinhas(r, antes);
+    });
+    obs.observe(r, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const r = raiz.current;
+    if (!r) { antes.current = null; return; }
+    conferirLinhas(r, antes);
+  });
+  return raiz;
+}
+
+/** Compara as linhas de agora com as da ultima conferencia: a que saiu vira fantasma, a que voltou cresce. */
+function conferirLinhas(r: HTMLElement, antes: { current: Map<string, LinhaVista> | null }) {
+  const linhas = [...r.querySelectorAll<HTMLElement>("tr[data-linha]:not([data-saindo])")];
+  const agora = new Map(linhas.map(l => [l.dataset.linha ?? "", l]));
+  const anterior = antes.current;
+  const medir = () => {
+    const topo = r.getBoundingClientRect().top;
+    const m = new Map<string, LinhaVista>();
+    linhas.forEach((l, i) => m.set(l.dataset.linha ?? "", {
+      el: l, pai: l.parentElement as HTMLElement, seguinte: linhas[i + 1]?.dataset.linha ?? null, topo: l.getBoundingClientRect().top - topo,
+    }));
+    return m;
+  };
+  if (anterior === null || !podeAnimar()) { antes.current = medir(); return; }
+  const foram = [...anterior].filter(([k, v]) => !agora.has(k) && !v.el.isConnected);
+  const vieram = linhas.filter(l => {
+    const k = l.dataset.linha ?? "";
+    const quando = sairam.get(k);
+    return !anterior.has(k) && quando !== undefined && Date.now() - quando < JANELA_DA_VOLTA;
+  });
+  const duracao = duracaoDoKit();
+  // as que ficaram e mudaram de altura (a que voltou empurrou): saem de onde estavam e deslizam ate' o lugar novo
+  const deslizar = (de: Map<string, LinhaVista>) => {
+    const topo = r.getBoundingClientRect().top;
+    for (const l of r.querySelectorAll<HTMLElement>("tr[data-linha]:not([data-saindo]):not([data-volta])")) {
+      const v = de.get(l.dataset.linha ?? "");
+      const d = v ? v.topo - (l.getBoundingClientRect().top - topo) : 0;
+      if (!v || Math.abs(d) < 1) continue;
+      l.removeAttribute("data-desliza");
+      l.style.transform = `translateY(${d}px)`;
+      void l.offsetHeight;
+      l.setAttribute("data-desliza", "");   // a transicao do transform (kit.css)
+      l.style.transform = "";
+      window.setTimeout(() => l.removeAttribute("data-desliza"), duracao + 50);
+    }
+  };
+  if (foram.length > 0 && foram.length <= MAXIMO_QUE_SAI) {
+    for (const [k, v] of foram) {
+      if (!v.pai.isConnected) continue;   // a tabela inteira saiu (outra aba): nao e' a linha que sai
+      sairam.set(k, Date.now());
+      const depois = v.seguinte ? agora.get(v.seguinte) : undefined;
+      v.el.setAttribute("data-saindo", "");
+      // quando o fantasma vai embora, as de baixo sobem deslizando de onde estavam
+      soltarFantasma(v.el, () => v.pai.insertBefore(v.el, depois?.parentElement === v.pai ? depois : null), duracao, () => {
+        const de = medirDe(r);
+        return () => deslizar(de);
+      });
+    }
+  } else if (foram.length > 0) {
+    for (const [k] of foram) sairam.delete(k);
+  }
+  for (const l of vieram) {
+    sairam.delete(l.dataset.linha ?? "");
+    l.setAttribute("data-volta", "");
+    const fim = (ev: AnimationEvent) => {
+      if (ev.target !== l) return;   // a animacao de um filho (selo, numero) nao encerra a da linha
+      l.removeAttribute("data-volta");
+      l.removeEventListener("animationend", fim);
+    };
+    l.addEventListener("animationend", fim);
+    window.setTimeout(() => l.removeAttribute("data-volta"), duracao + 150);
+  }
+  if (vieram.length > 0) deslizar(anterior);
+  antes.current = medir();
+}
+
+/** O topo de cada linha (relativo a' raiz), com o fantasma ainda no lugar. */
+function medirDe(r: HTMLElement): Map<string, LinhaVista> {
+  const topo = r.getBoundingClientRect().top;
+  const m = new Map<string, LinhaVista>();
+  for (const l of r.querySelectorAll<HTMLElement>("tr[data-linha]:not([data-saindo])")) {
+    m.set(l.dataset.linha ?? "", { el: l, pai: l.parentElement as HTMLElement, seguinte: null, topo: l.getBoundingClientRect().top - topo });
+  }
+  return m;
+}

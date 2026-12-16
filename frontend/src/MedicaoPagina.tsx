@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useDirecao, useMarcaDeslizante } from "./movimentoQueOrienta";
+import { useDirecao, useMarcaDeslizante, useSaidaDoPasso } from "./movimentoQueOrienta";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
 import { api, mensagemDeErro } from "./api";
 import { semRSOrfao } from "./avisos";
@@ -974,10 +974,17 @@ function EsqueletoDaMedicao() {
  *  ([data-direcao], kit.css). Ao abrir a pagina, parado. */
 function PainelDoPasso({ aberta, posicao, children }: { aberta: number; posicao: number; children: ReactNode }) {
   const direcao = useDirecao(posicao);
+  const atual = useRef<HTMLDivElement>(null);
+  const saindo = useRef<HTMLDivElement>(null);
+  // o corpo velho sai para o outro lado enquanto o novo entra (#1004): sai no __saindo, por cima do novo
+  useSaidaDoPasso(atual, saindo, aberta, direcao);
   return (
-    <div key={aberta} className="k-passos__painel k-pilha k-pilha--6" id="corpo-passo" role="tabpanel" aria-label={PASSOS[aberta - 1]}
-      data-direcao={direcao}>
-      <div id={`passo-${aberta}`} className="k-pilha k-pilha--6">{children}</div>
+    <div className="k-passos__palco">
+      <div key={aberta} ref={atual} className="k-passos__painel k-pilha k-pilha--6" id="corpo-passo" role="tabpanel" aria-label={PASSOS[aberta - 1]}
+        data-direcao={direcao}>
+        <div id={`passo-${aberta}`} className="k-pilha k-pilha--6">{children}</div>
+      </div>
+      <div ref={saindo} className="k-passos__saindo" aria-hidden="true" />
     </div>
   );
 }
