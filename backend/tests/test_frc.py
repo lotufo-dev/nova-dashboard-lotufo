@@ -698,6 +698,19 @@ def test_assinada_com_outro_numero_so_passa_com_notas_e_valores_iguais(conn, usu
     assert (frc._vigente(conn, mid)["id"], _faturas(conn, mid)) == (vig["id"], 0)
 
 
+def test_numero_da_assinada_so_conta_o_numero_com_zero_a_esquerda(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Segunda revisao (16/12/2026): telefone e inscricao de 5 digitos nao sao numero de FRC. A assinada com o numero
+    em outro formato ("Nº 43") nao vira a FRC nº 98765; com "00043" e o mesmo telefone, vira a 43."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    certo = _texto_da_frc(conn, mid)
+    resto = "\nCelular (65) 98765 4321 Insc. 12345"
+    with pytest.raises(ValueError, match="Este PDF não é a FRC nº 41 vigente"):
+        _assinar(conn, usuario, mid, _texto, "FRC por fora.pdf", texto=certo.replace("00041", "Nº 43") + resto)
+    r = _assinar(conn, usuario, mid, _texto, "FRC 43.pdf", texto=certo.replace("00041", "00043") + resto)
+    assert r["frc_renumerada"] == 43
+
+
 def test_assinada_com_outro_numero_e_frc_gerada_de_novo_no_meio_e_recusada(conn, usuario, consorcio14, _texto,  # noqa: F811
                                                                              monkeypatch):
     """Issue #1027: a FRC e' gerada de novo por outra pessoa entre a leitura da assinada e a transacao do anexo; a

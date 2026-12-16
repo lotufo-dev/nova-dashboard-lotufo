@@ -438,9 +438,9 @@ def para_assinar(conn, medicao_id: int, lida: dict | None) -> int | None:
 # `numero_da_assinada` acha o numero (fora da transacao), `preparar` desenha, e `gravar(pela_assinada=...)` grava sob o
 # lock do anexo, que confere a assinada contra a FRC nova. Numero que outra medicao ja' usa continua recusado.
 
-# O formulario imprime o numero da FRC com 5 digitos ("00055"); o DocuSign pode quebra-lo na coluna ("000\n55"), entao
-# espaco no meio so' vale no numero com zero a' esquerda (numero de nota, CEP e telefone nao comecam com zero ou nao sao
-# palavra inteira de 5 digitos)
+# O formulario imprime o numero da FRC com 5 digitos e zero a' esquerda ("00055"); o DocuSign pode quebra-lo na coluna
+# ("000\n55"). So' conta o numero com zero a' esquerda: telefone, inscricao municipal e numero de nota de 5 digitos nao
+# viram numero de FRC (segunda revisao, 16/12/2026)
 _NUMERO_FRC = re.compile(r"(?<![\w.,/-])(\d(?:\s*\d){4})(?!(?!R\$)[\w.,/-])")
 
 
@@ -448,7 +448,7 @@ def _numeros_de_frc(texto: str) -> set[int]:
     out = set()
     for x in _NUMERO_FRC.findall(texto):
         junto = re.sub(r"\s", "", x)
-        if junto == x or junto.startswith("0"):
+        if junto.startswith("0"):
             out.add(int(junto))
     return out - {0}
 
@@ -467,7 +467,7 @@ def numero_da_assinada(conn, medicao_id: int, lida: dict | None) -> int | None:
     vig, texto = _vigente(conn, medicao_id), lida["texto"]
     if no_texto(texto, vig) or not all(_no_texto(texto, e) for e in esperados(vig)[1:]):
         return None
-    achados = _numeros_de_frc(texto)
+    achados = _numeros_de_frc(texto) - {int(e) for e in esperados(vig)[3:] if e.isdigit()}
     if len(achados) != 1 or vig["numero"] in achados:
         return None
     return achados.pop()
