@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from app import envio_reserva, graph, notas_envio, protocolo
+from app import andamento_envio, envio_reserva, graph, notas_envio, protocolo
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
@@ -82,6 +82,16 @@ def detalhe(pid: ID, usuario: dict = Depends(exigir("ver_paineis", com_csrf=Fals
     except FileNotFoundError:
         # a previa le os anexos do disco; arquivo gravado no banco e ausente da pasta de dados nao pode virar 500
         raise HTTPException(409, protocolo.ARQUIVO_AUSENTE) from None
+
+
+@router.get("/api/notas/envio/{pid}/andamento")
+def andamento(pid: ID, _=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #1018: o passo do e-mail que esta' saindo (anexo N de M), lido pela tela a cada segundo durante o envio e
+    depois de recarregar. `enviado` diz que o e-mail saiu e foi registrado; reservado sem andamento e' envio retido."""
+    _existe(conn, pid)
+    r = conn.execute("SELECT envio_id, envio_reservado_em FROM protocolos WHERE id=?", (pid,)).fetchone()
+    return {"andamento": andamento_envio.ler("protocolos", pid), "enviado": r["envio_id"] is not None,
+            "envio_reservado_em": r["envio_reservado_em"]}
 
 
 @router.post("/api/notas/envio/{pid}/enviar")

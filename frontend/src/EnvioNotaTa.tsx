@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, ApiErro } from "./api";
+import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
 import { BotaoEmitir } from "./emitirCertidao";
@@ -339,7 +340,18 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const exige = !!det?.exige_justificativa;
   const bloqueado = !!det?.bloqueio || envio.situacao === "bloqueado";
   const esperando = envio.situacao === "esperando";
-  const preso = !!envio.envio_reservado_em && !reserva;
+  // issue #1018: o envio que um pedido vivo esta' fazendo (outra aba, ou esta antes de recarregar) nao e' retido: mostra o
+  // andamento ate' acabar e le os envios de novo
+  // o fim vale para a reserva em que foi visto: outro envio (outra reserva) volta a mostrar o andamento
+  const [acabouNa, setAcabouNa] = useState<string | null>(null);
+  const andando = !!envio.envio_reservado_em && !!envio.envio_andamento && !ocupado && acabouNa !== envio.envio_reservado_em;
+  const enviando = ocupado && !!confirmar;
+  const andamento = useAndamento(pid, andando || enviando, () => {
+    if (!andando) return;
+    setAcabouNa(envio.envio_reservado_em ?? null);
+    void recarregarEnvios().then(carregar);
+  });
+  const preso = !!envio.envio_reservado_em && !andando && !reserva;
   const comCarta = !!det?.carta;
   const assinado = det?.situacao_protocolo === "assinado";
   const montado = det?.situacao_protocolo === "montado" || assinado;
@@ -600,6 +612,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const pe = (enviar: () => void, descartar: ReactNode) => {
     if (bloqueado) return <Rodape lado={descartar}>{btFora}{btEnviar("Envio bloqueado")}</Rodape>;
     if (comCarta && !assinado) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Libera depois de anexar o assinado.")}</Rodape>;
+    if (andando) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviando…", undefined, "O e-mail está saindo")}</Rodape>;
     if (preso) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Há um envio retido")}</Rodape>;
     // a escolha das certidoes por confirmar: o e-mail ainda e' o da escolha gravada
     if (escolhaPendente) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Confirme ou desfaça a mudança das certidões")}</Rodape>;
@@ -791,6 +804,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       )}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa do Enviar por reserva (409) */}
+      {andando && (
+        <Aviso tom="info" papel="status" titulo="E-mail ao órgão saindo">
+          <ProgressoEnvio andamento={andamento ?? envio.envio_andamento ?? null} />
+        </Aviso>
+      )}
       {reserva && pid !== null && (
         <div className="ta-legado">
           <LiberarEnvio tabela="protocolos" id={pid} reserva={reserva}
@@ -873,7 +891,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           </div>
           {/* issue #956: o que falta e o que vai vencido, sem motivo; o servidor grava a lista com o envio */}
           {gruposDaConfirmacao(itensPendencia).map(g => <AvisoLista key={g.titulo} tom={g.tom} titulo={g.titulo} itens={g.itens} />)}
-          <p className="k-texto">Depois de enviado, o e-mail não pode ser cancelado.</p>
+          {enviando
+            ? <><ProgressoEnvio andamento={andamento} /><p className="k-texto">{PODE_SAIR}</p></>
+            : <p className="k-texto">Depois de enviado, o e-mail não pode ser cancelado.</p>}
           {erroJanela && <MensagemErro>{erroJanela}</MensagemErro>}
         </Janela>
       )}

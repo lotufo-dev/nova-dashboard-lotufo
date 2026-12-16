@@ -124,6 +124,8 @@ _CORREIO = "estado da caixa de e-mail de quem está logado; no servidor de prova
 _PARAMETRO = "só responde com os parâmetros que a tela manda (número, competência, período)"
 _RECORTE = "recorte por contratante de rota que já está no retrato (/api/medicoes/fila, /api/siga)"
 FORA = {
+    # issue #1018: so' existe enquanto um pedido de envio esta' vivo; fora dele responde sempre andamento nulo
+    "/api/notas/envio/{protocolo}/andamento": "andamento em memória do envio em curso; sem envio, sempre nulo",
     "/api/health": _SESSAO,
     "/api/auth/eu": _SESSAO,
     "/api/auth/acessos": _SESSAO,

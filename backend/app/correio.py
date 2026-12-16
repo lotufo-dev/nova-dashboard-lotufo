@@ -29,7 +29,7 @@ import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
-from app import arquivos, auditoria, db, falhas_envio, graph, instalacao
+from app import andamento_envio, arquivos, auditoria, db, falhas_envio, graph, instalacao
 
 log = logging.getLogger("app.correio")
 
@@ -381,11 +381,15 @@ class ClienteCorreio:
                 self._json("POST", f"/me/messages/{mid}/attachments", {
                     "@odata.type": "#microsoft.graph.fileAttachment", "name": nome, "isInline": True,
                     "contentId": cid, "contentBytes": base64.b64encode(dados).decode("ascii")})
-            for nome, dados in anexos:
+            # issue #1018: cada anexo e cada bloco viram andamento, que a tela mostra ("Subindo anexo 5 de 7")
+            total, enviados = sum(len(d) for _, d in anexos), 0
+            for i, (nome, dados) in enumerate(anexos, 1):
+                andamento_envio.passo(andamento_envio.ANEXOS, i, len(anexos), nome, enviados, total)
                 if len(dados) <= LIMITE_SIMPLES:
                     self._json("POST", f"/me/messages/{mid}/attachments", {
                         "@odata.type": "#microsoft.graph.fileAttachment", "name": nome,
                         "contentBytes": base64.b64encode(dados).decode("ascii")})
+                    enviados += len(dados)
                     continue
                 sessao = self._json("POST", f"/me/messages/{mid}/attachments/createUploadSession", {
                     "AttachmentItem": {"attachmentType": "file", "name": nome, "size": len(dados)}})
@@ -394,6 +398,10 @@ class ClienteCorreio:
                     _http("PUT", sessao["uploadUrl"], bloco, {
                         "Content-Type": "application/octet-stream",
                         "Content-Range": f"bytes {inicio}-{inicio + len(bloco) - 1}/{len(dados)}"})
+                    andamento_envio.passo(andamento_envio.ANEXOS, i, len(anexos), nome, enviados + inicio + len(bloco),
+                                          total)
+                enviados += len(dados)
+            andamento_envio.passo(andamento_envio.ENVIANDO, len(anexos), len(anexos), None, total, total)
             self.token.acesso()          # token renovado AQUI: falha de login ainda e' antes do envio
         except graph.ErroGraph:
             self._apagar_rascunho(mid)
@@ -507,6 +515,8 @@ class CorreioSimulado:
 
     def enviar(self, para, copia, assunto, corpo_html, anexos, cco=(), inline=(), _conversa=None) -> str:
         _conferir_tamanho([*anexos, *((n, d) for n, d, _ in inline)])
+        total = sum(len(d) for _, d in anexos)      # issue #1018: o andamento tambem no envio simulado
+        andamento_envio.passo(andamento_envio.ENVIANDO, len(anexos), len(anexos), None, total, total)
         self.respondeu = False
         self.pasta.mkdir(parents=True, exist_ok=True)
         # Nome unico (10/10/2026, N-02): contar os .json da pasta dava o MESMO nome a envios simultaneos, um
@@ -637,6 +647,7 @@ def _enviar_e_registrar(conn, usuario: dict, tipo: str, para: list[str], copia: 
         mensagem_id = c.responder(conversa, para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
     else:
         mensagem_id = c.enviar(para, copia, assunto, corpo_html, anexos, cco=cco, inline=inline)
+    andamento_envio.passo(andamento_envio.REGISTRANDO)            # issue #1018: o e-mail saiu
     conversa_id = getattr(c, "conversa_do_ultimo_envio", None)     # issue #644: por onde as respostas sao lidas
     na_conversa = bool(conversa) and bool(getattr(c, "respondeu", False))
     # O e-mail SAIU: daqui para baixo nenhuma falha pode virar "tente de novo" (A-03, 10/10/2026). Banco travado

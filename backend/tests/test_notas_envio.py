@@ -8,7 +8,8 @@ import zipfile
 
 import pytest
 
-from app import (arquivos, auditoria, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db, documentos, frc,
+from app import (andamento_envio, arquivos, auditoria, auth, cadastro_aplicar, certidoes, cobranca_certidoes, correio, db,
+                 documentos, frc,
                  medicoes, notas, notas_envio, protocolo, tempo)
 from tests import test_frc
 from tests.test_frc import _texto, consorcio14, conn, usuario  # noqa: F401  (fixtures do consorcio com FRC)
@@ -3408,3 +3409,45 @@ def test_envio_que_junta_diz_o_numero_das_notas_e_de_qual_nota_falta_o_pdf(svc):
     # com o PDF de todas, nada falta
     pronto, = _por_contrato(notas_envio.a_enviar(c, HOJE), ids["vg"])
     assert next(i for i in pronto["itens"] if i["chave"] == "notas")["sem_pdf"] == []
+
+
+def test_recarregar_no_meio_do_envio_pesado_mostra_o_andamento_sem_duplicar_nem_perder(api, tmp_path, monkeypatch):
+    """Issue #1018: o pedido que envia segue no servidor quando a aba recarrega. Enquanto ele sobe os anexos, a tela
+    que abre de novo le o andamento (na lista e na rota de andamento) em vez de "envio retido"; o novo clique em Enviar
+    e' recusado pela reserva; no fim sai UM e-mail, registrado, e o andamento some."""
+    cl, c, ids = api
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["sinfra"],
+                                                    "medicao_ids": [ids["sinfra_exec"], ids["sinfra_reaj"]]}).json()["protocolo_id"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    subindo, solta = threading.Event(), threading.Event()
+    original = correio.CorreioSimulado.enviar
+
+    def lento(self, para, copia, assunto, corpo_html, anexos, **k):
+        andamento_envio.passo(andamento_envio.ANEXOS, 5, len(anexos), anexos[0][0], 100, 1000)
+        subindo.set()
+        assert solta.wait(10)
+        return original(self, para, copia, assunto, corpo_html, anexos, **k)
+
+    monkeypatch.setattr(correio.CorreioSimulado, "enviar", lento)
+    respostas = []
+    t = threading.Thread(target=lambda: respostas.append(cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))))
+    t.start()
+    try:
+        assert subindo.wait(10)
+        # a aba recarregada: a lista e a rota de andamento mostram o envio andando, nao o retido
+        x = cl.get(f"/api/notas/envio/{pid}/andamento").json()
+        assert x["enviado"] is False and x["envio_reservado_em"]
+        assert (x["andamento"]["fase"], x["andamento"]["anexo"]) == ("anexos", 5)
+        item = _por_contrato(cl.get("/api/notas/a-enviar").json(), ids["sinfra"])[0]
+        assert item["envio_reservado_em"] and item["envio_andamento"]["anexo"] == 5
+        # o clique de novo nao manda o segundo e-mail
+        r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "ENVIO_RESERVADO", r.text
+        assert cl.get(f"/api/notas/envio/{pid}/andamento").json()["andamento"]["anexo"] == 5
+    finally:
+        solta.set()
+        t.join(20)
+    assert respostas[0].status_code == 200, respostas[0].text
+    assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
+    x = cl.get(f"/api/notas/envio/{pid}/andamento").json()
+    assert x == {"andamento": None, "enviado": True, "envio_reservado_em": None}

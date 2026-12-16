@@ -251,6 +251,54 @@ describe("Envio da nota no kit", () => {
     expect(corpo.para).toEqual(["protocolo@exemplo.com.br"]);
   });
 
+  it("issue #1018: durante o envio, a janela mostra o anexo que sobe e os bytes, lidos do servidor a cada segundo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let solta: (v: unknown) => void = () => {};
+      responder(det({ pendencias: [] }), c => {
+        if (c === "/api/notas/envio/7/enviar") return new Promise(r => { solta = r; });
+        if (c === "/api/notas/envio/7/andamento") return { andamento: { fase: "anexos", anexo: 5, anexos: 7, nome: "assinados.zip",
+          enviados: 10 * 1024 * 1024, total: 20 * 1024 * 1024, segundos: 30 }, enviado: false, envio_reservado_em: "2026-12-16 10:00:00" };
+        return undefined;
+      });
+      const { aoMudar } = montar({ envios: [PRONTO] });
+      fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
+      fireEvent.click(within(confirmacao()).getByRole("button", { name: "Enviar a nota" }));
+      await vi.advanceTimersByTimeAsync(1100);
+      const barra = await within(confirmacao()).findByRole("progressbar", { name: "Andamento do envio" });
+      expect(barra.getAttribute("aria-valuenow")).toBe("50");
+      expect(within(confirmacao()).getByText("Subindo anexo 5 de 7: assinados.zip")).toBeTruthy();
+      expect(within(confirmacao()).getByText(/o envio continua no servidor/)).toBeTruthy();
+      solta({ envio_id: 1 });
+      await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("issue #1018: aberto de novo com o e-mail saindo (recarregou no meio), mostra o andamento em vez de retido e relê ao acabar", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let vez = 0;
+      responder(det({ pendencias: [] }), c => {
+        if (c !== "/api/notas/envio/7/andamento") return undefined;
+        vez += 1;
+        return vez === 1
+          ? { andamento: { fase: "anexos", anexo: 6, anexos: 7, nome: "assinados.zip", enviados: 1, total: 2, segundos: 40 }, enviado: false, envio_reservado_em: "x" }
+          : { andamento: null, enviado: true, envio_reservado_em: null };
+      });
+      const andando = { ...PRONTO, envio_reservado_em: "2026-12-16 10:00:00",
+        envio_andamento: { fase: "anexos" as const, anexo: 5, anexos: 7, nome: "assinados.zip", enviados: 1, total: 4, segundos: 30 } };
+      const { recarregarEnvios } = montar({ envios: [andando] });
+      expect(await screen.findByText("Subindo anexo 5 de 7: assinados.zip")).toBeTruthy();
+      expect(screen.queryByText(/Há um envio retido/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Enviar a nota" })).toBeNull();
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(await screen.findByText("Subindo anexo 6 de 7: assinados.zip")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(1100);
+      await waitFor(() => expect(recarregarEnvios).toHaveBeenCalled());
+      expect(enviados()).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("a recusa do servidor fica na janela de confirmação, sem dar a nota como enviada", async () => {
     responder(det({ pendencias: [] }), c => (c === "/api/notas/envio/7/enviar" ? new ApiErro(502, "O Outlook não respondeu") : undefined));
     const { aoMudar } = montar({ envios: [PRONTO] });

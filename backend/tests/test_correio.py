@@ -787,3 +787,23 @@ def test_enviar_e_registrar_na_conversa_audita_se_saiu_nela(conn, conversa):
     depois = json.loads(conn.execute("SELECT depois FROM audit_log WHERE acao='correio.envio' AND entidade_id=?",
                                      (str(eid),)).fetchone()["depois"])
     assert depois["na_conversa"] is True
+
+
+def test_envio_pelo_graph_informa_o_anexo_e_os_bytes_de_cada_bloco(conn, rede, monkeypatch):
+    """Issue #1018: cada anexo e cada bloco da sessao de upload viram andamento ("Subindo anexo 2 de 2"), e o envio
+    final vem depois do ultimo byte. Fora de um envio acompanhado, nada e' guardado."""
+    from app import andamento_envio
+    vistos = []
+    original = andamento_envio.passo
+    monkeypatch.setattr(andamento_envio, "passo", lambda *a, **k: (vistos.append(a), original(*a, **k)))
+    grande = b"x" * (correio.BLOCO + 10)
+    with andamento_envio.acompanhar("protocolos", 99):
+        correio.cliente(1).enviar(["fab@l.com"], [], "Assunto", "<p>oi</p>", [("nota.pdf", b"abc"), ("zip.zip", grande)])
+        assert andamento_envio.ler("protocolos", 99)["fase"] == andamento_envio.ENVIANDO
+    total = 3 + len(grande)
+    assert vistos == [(andamento_envio.ANEXOS, 1, 2, "nota.pdf", 0, total),
+                      (andamento_envio.ANEXOS, 2, 2, "zip.zip", 3, total),
+                      (andamento_envio.ANEXOS, 2, 2, "zip.zip", 3 + correio.BLOCO, total),
+                      (andamento_envio.ANEXOS, 2, 2, "zip.zip", total, total),
+                      (andamento_envio.ENVIANDO, 2, 2, None, total, total)]
+    assert andamento_envio.ler("protocolos", 99) is None
