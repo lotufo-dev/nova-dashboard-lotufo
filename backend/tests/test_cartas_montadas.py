@@ -660,10 +660,10 @@ def test_ancora_sem_assinatura_vira_pendencia_sem_travar(api):
     m = _anexar_assinada(cl, mid, _assinar(montado, sem_assinatura={2}))
     assert m["conferencia"]["situacao"] == "terminou" and not m["conferencia"]["ok"]
     assert [a["mensagem"] for a in m["conferencia"]["avisos"]] == [
-        "Página(s) 2 sem a assinatura na âncora da diretoria."]
+        "Página 2 sem a assinatura na âncora da diretoria."]
     pend = _previa(cl, mid).json()["pendencias"]
     assert pend[0] == {"codigo": "carta_conferencia",
-                       "mensagem": "Carta da medição: Página(s) 2 sem a assinatura na âncora da diretoria."}
+                       "mensagem": "Carta da medição: Página 2 sem a assinatura na âncora da diretoria."}
 
 
 def test_pdf_que_nao_passou_pelo_docusign(api):
@@ -789,7 +789,7 @@ def test_imagem_que_o_carimbo_poe_em_toda_pagina_nao_conta_como_assinatura(api):
     montado = cl.get(f"/api/medicoes/{mid}/cartas/{m['carta_id']}/montado").content
     assert [t.count(ANCORA) for t in _paginas(montado)] == [1, 0]
     c = _anexar_assinada(cl, mid, _assinar(montado, sem_assinatura={1}, logo_em_todas=True))["conferencia"]
-    assert [a["mensagem"] for a in c["avisos"]] == ["Página(s) 1 sem a assinatura na âncora da diretoria."]
+    assert [a["mensagem"] for a in c["avisos"]] == ["Página 1 sem a assinatura na âncora da diretoria."]
     assert _anexar_assinada(cl, mid, _assinar(montado, logo_em_todas=True))["conferencia"]["ok"] is True
 
 

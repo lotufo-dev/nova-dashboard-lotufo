@@ -536,9 +536,9 @@ def faltas_de_apostilamento(aps: list[dict]) -> list[dict]:
         if a["numero"] or a["competencia"] in vistas:
             continue
         vistas.add(a["competencia"])
-        msg = (f"Nenhum apostilamento cobre {a['competencia']}; a nota de reajuste não pode sair antes dele"
+        msg = (f"Nenhum apostilamento cobre {a['competencia']}; a nota de reajuste não pode sair antes dele."
                if not a["chave"] else
-               f"O apostilamento que cobre {a['competencia']} está sem número no cadastro; o ofício sai sem citá-lo")
+               f"O apostilamento que cobre {a['competencia']} está sem número no cadastro; o ofício sai sem citá-lo.")
         out.append({"codigo": SEM_APOSTILAMENTO, "mensagem": msg})
     return out
 

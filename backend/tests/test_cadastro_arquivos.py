@@ -749,6 +749,20 @@ def test_frc_de_quem_nao_e_consorcio_ou_com_campo_invalido_e_erro(tmp_path):
     assert any("tomador.telefone" in e for e in _erros(_com_frc(tmp_path / "b", {"consorcio-gama": sem_campo})))
 
 
+
+def test_frc_com_qr_le_o_caminho_e_qr_invalido_e_erro(tmp_path):
+    """Issue #1098: o QR do canto de cima, a' direita, e' opcional e segue a regra do logo (imagem da pasta do
+    cadastro). Sem ele, `qr_caminho` vem None."""
+    raiz = _com_frc(tmp_path / "com", {"consorcio-gama": {**FRC, "qr": "modelos/frc/gama-qr.png"}})
+    (raiz / "modelos" / "frc" / "gama-qr.png").write_bytes(b"png")
+    [f] = ca.preparar(raiz)["frc"]
+    assert f["qr_caminho"].endswith("gama-qr.png") and "qr" not in f["dados"]
+    assert ca.preparar(_com_frc(tmp_path / "sem", {"consorcio-gama": FRC}))["frc"][0]["qr_caminho"] is None
+    for k, qr in enumerate(("../fora.png", "modelos/frc/gama.txt", "modelos/frc/nao-existe.png")):
+        raiz = _com_frc(tmp_path / f"ruim{k}", {"consorcio-gama": {**FRC, "qr": qr}})
+        (raiz / "modelos" / "frc" / "gama.txt").write_bytes(b"txt")
+        assert any("consorcio-gama.qr: imagem .jpg ou .png" in e for e in _erros(raiz)), qr
+
 def test_cobranca_de_certidoes_no_geral(tmp_path):
     raiz = _escrever(tmp_path)
     base = {"faturamento": {"para": ["f@exemplo.com.br"], "assunto": "{medicao} {obra}", "corpo": "x"}}

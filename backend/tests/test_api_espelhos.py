@@ -432,8 +432,9 @@ def test_api_registro_por_fora_abre_as_notas_sem_mandar_email(client_admin, ambi
                                   "registrado_em": d["envio_externo"]["registrado_em"], "registrado_por_nome": "Admin"}
     mid = d["medicoes"][0]["id"]
     m = client_admin.get(f"/api/medicoes/{mid}").json()
-    assert {"data": "2026-10-20", "texto": "Espelho enviado ao faturamento por fora em 20/10/2026 (pelo Outlook), "
-                                           "registrado por Admin"} in m["edicoes_valor"]
+    # #1079: a observacao vai na linha de baixo do evento (detalhe), e nao repetida entre parenteses no texto
+    assert {"data": "2026-10-20", "texto": "Espelho enviado ao faturamento por fora em 20/10/2026, registrado por Admin",
+            "detalhe": "pelo Outlook"} in m["edicoes_valor"]
     # o passo Notas: a nota entra e a medicao fecha `nota_emitida`
     saida = next(s for s in d["saidas"] if s["natureza"] == "medicao")
     monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite",

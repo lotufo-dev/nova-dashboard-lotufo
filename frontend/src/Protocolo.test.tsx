@@ -130,7 +130,7 @@ describe("Protocolo", () => {
   // issue #278: reajuste sem apostilamento que cubra a competência: o aviso fica nas pendências do protocolo e o Enviar
   // pede a justificativa antes do aviso do que falta
   it("reajuste sem apostilamento: o Enviar pede a justificativa e o envio a leva", async () => {
-    const AVISO = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele";
+    const AVISO = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele.";
     const reaj = { ...PROT, natureza: "reajuste", pendencias: [{ codigo: "sem_apostilamento", mensagem: AVISO }],
       medicoes: [{ ...MEDICAO, tipo: "reajuste", titulo: "Reajuste da 23ª Medição" }] };
     render(<ProtocolosDaMedicao contratoId={1} medicaoId={5} dados={{ ...LISTA, protocolos: [reaj] }}

@@ -165,7 +165,7 @@ describe("Cartas da medição (#953)", () => {
 
   it("conferência do assinado (parte C): rodando, com divergência e sem terminar; só a que não terminou tenta de novo", async () => {
     api.mockResolvedValue(ESTADO);
-    const aviso = { codigo: "ancora_sem_assinatura", mensagem: "Página(s) 2 sem a assinatura na âncora da diretoria." };
+    const aviso = { codigo: "ancora_sem_assinatura", mensagem: "Página 2 sem a assinatura na âncora da diretoria." };
     const aoMudar = montar({ ...ESTADO, cartas: [
       carta("medicao", "Carta da medição", { montada: { ...ASSINADA, conferencia: { situacao: "terminou", ok: false, avisos: [aviso] } } }),
       carta("reajuste", "Carta do reajuste", { montada: { ...ASSINADA, id: 42, conferencia: { situacao: "nao_terminou", motivo: "O PDF demorou mais de 300 s para ser lido" } } }),
@@ -173,7 +173,7 @@ describe("Cartas da medição (#953)", () => {
     const linhas = within(screen.getByRole("table", { name: "Cartas da medição" })).getAllByRole("row").slice(1);
     expect(linhas.map(l => texto(l.querySelectorAll("td")[1]))).toEqual([
       "Divergente", "Não conferida", "Conferindo"]);
-    expect(screen.getByText("Carta da medição: Página(s) 2 sem a assinatura na âncora da diretoria.")).toBeTruthy();
+    expect(screen.getByText("Carta da medição: Página 2 sem a assinatura na âncora da diretoria.")).toBeTruthy();
     expect(screen.queryByText(/O PDF demorou/)).toBeNull();        // o selo e o botao ja' dizem que nao terminou
     expect(within(linhas[0]).queryByRole("button", { name: /Conferir de novo/ })).toBeNull();
     expect(within(linhas[2]).queryByRole("button", { name: /Conferir de novo/ })).toBeNull();

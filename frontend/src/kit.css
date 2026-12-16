@@ -463,6 +463,10 @@
 .k-lista--compacta .k-lista__icone .k-icone { width: 16px; height: 16px; }
 .k-lista--menu { gap: 2px; }
 .k-lista--menu > .k-lista__item, .k-lista--menu > .k-lista__item:first-child, .k-lista--menu > .k-lista__item:last-child { min-height: 0; padding: 0; border-bottom: 0; }
+/* #1090 (item 7): a lista de frases (as pendencias do envio), com o mesmo espaco entre todos os itens: sem a altura
+   minima da linha de toque, o item de uma linha so' nao ganhava folga embaixo */
+.k-lista--frases { gap: var(--k-espaco-2); }
+.k-lista--frases > .k-lista__item, .k-lista--frases > .k-lista__item:first-child, .k-lista--frases > .k-lista__item:last-child { min-height: 0; padding-block: 0; border-bottom: 0; }
 .k-lista__escolha { display: flex; align-items: center; gap: var(--k-espaco-3); width: 100%; min-height: 40px; margin: 0; padding: var(--k-espaco-2) var(--k-espaco-3); border: 0;
   border-radius: var(--ta-raio-8); background: transparent; color: var(--ta-cinza-700); font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 500;
   text-align: left; text-decoration: none; cursor: pointer; }

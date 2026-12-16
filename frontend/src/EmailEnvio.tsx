@@ -90,7 +90,7 @@ function Destinatarios({ campo, valor, nomes, aoMudar, id, erro, lado }: {
   return (
     <>
       <Linha rotulo={ROTULO[campo]} id={id}>
-        {valor.map(e => <Ficha key={e} texto={nomes.get(e) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
+        {valor.map(e => <Ficha key={e} texto={nomes.get(e.toLowerCase()) || e} titulo={e} aoTirar={() => aoMudar(valor.filter(x => x !== e))} />)}
         <span className="medicao-envio__digitar">
           <input id={id} className="medicao-envio__entrada" value={texto} autoComplete="off" spellCheck={false}
             role="combobox" aria-autocomplete="list" aria-expanded={sugestoes.length > 0} aria-controls={lista}
@@ -147,14 +147,15 @@ export function EmailLido({ m, anexos }: { m: Pick<Mensagem, "para" | "copia" | 
         {(m.cco ?? []).length > 0 && <Linha rotulo="Cco">{(m.cco ?? []).map(e => <Ficha key={e} texto={e} titulo={e} />)}</Linha>}
         <Linha rotulo="Assunto"><span className="k-texto k-texto--forte">{m.assunto}</span></Linha>
       </div>
-      <Anexos>{anexos}</Anexos>
       {/* o corpo vem do servidor em texto (a previa) ou em HTML, limpo de novo pela lista fechada (`limparHtml`) */}
       <div className="k-mensagem__corpo medicao-email__corpo" dangerouslySetInnerHTML={html} />
+      <Anexos>{anexos}</Anexos>
     </article>
   );
 }
 
-/** Issue #997: os anexos dentro do e-mail, entre o Assunto e o corpo, como no Outlook (as fichas vem de quem monta). */
+/** Issue #997: os anexos dentro do e-mail (as fichas vem de quem monta). Issue #1094: depois do corpo, para o texto do
+ *  e-mail ficar a' vista sem rolar mesmo com muitos anexos (o consorcio leva 4 notas, 4 .zip e 20 certidoes). */
 function Anexos({ children }: { children?: ReactNode }) {
   if (!children) return null;
   return <div className="medicao-email__anexos" role="group" aria-label="Anexos do e-mail">{children}</div>;
@@ -162,7 +163,7 @@ function Anexos({ children }: { children?: ReactNode }) {
 
 /** O e-mail editavel. `pe` recebe o `enviar` (que confere Para e Assunto antes) e desenha o rodape do cartao; `depois`
  *  entra entre o corpo e o rodape (a justificativa). `aoMexer` avisa se o e-mail difere do que abriu. `anexos` (issue
- *  #997): as fichas dos arquivos que o e-mail leva, entre o Assunto e o corpo. */
+ *  #997): as fichas dos arquivos que o e-mail leva, depois do corpo e da assinatura (#1094). */
 export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocupado, anexos }: {
   inicial: Mensagem; aoEnviar: (m: Mensagem) => void; aoMexer?: (mexido: boolean) => void; depois?: ReactNode; anexos?: ReactNode;
   pe: (enviar: () => void, descartar: ReactNode) => ReactNode; ocupado?: boolean;
@@ -183,11 +184,19 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
   const mexido = JSON.stringify(m) !== JSON.stringify(inicial);
   useRascunho(mexido);
 
+  // #1090: logo depois de "Montar o e-mail" os destinatarios saiam como endereco cru e, recarregada a pagina, pelo nome.
+  // O nome vale sem olhar caixa (o endereco do cadastro do orgao pode vir com maiusculas) e a leitura dos contatos que
+  // falha (o servidor ocupado montando o e-mail) tenta de novo, em vez de deixar o e-mail sem nomes ate' recarregar.
   useEffect(() => {
     let vivo = true;
-    buscar<Contato[]>("/api/correio/contatos?todos=true")
-      .then(l => { if (vivo && Array.isArray(l)) setNomes(new Map(l.map(c => [c.email, c.nome] as const))); }).catch(() => {});
-    return () => { vivo = false; };
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    const ler = (tentativa: number) => {
+      buscar<Contato[]>("/api/correio/contatos?todos=true")
+        .then(l => { if (vivo && Array.isArray(l)) setNomes(new Map(l.map(c => [c.email.toLowerCase(), c.nome] as const))); })
+        .catch(() => { if (vivo && tentativa < 3) espera = setTimeout(() => ler(tentativa + 1), 1500 * tentativa); });
+    };
+    ler(1);
+    return () => { vivo = false; clearTimeout(espera); };
   }, []);
   const avisarMexido = useRef(aoMexer);
   useEffect(() => { avisarMexido.current = aoMexer; });
@@ -261,7 +270,6 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
         </Linha>
         {erroAssunto && <MensagemCampo id={`${base}-assunto-erro`}>{erroAssunto}</MensagemCampo>}
       </div>
-      <Anexos>{anexos}</Anexos>
       <div className="medicao-email__barra" role="toolbar" aria-label="Formatação">
         {FORMATOS.map(f => (
           <button key={f.cmd} type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={f.rotulo}
@@ -276,6 +284,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
         )}
         {assinatura === "nao" && <p className="k-texto k-texto-fraco">Sem assinatura: cadastre a sua em <Link className="k-link" para={{ tela: "conta" }}>Minha conta</Link>.</p>}
       </div>
+      <Anexos>{anexos}</Anexos>
       <div className="medicao-email__de">De: {remetente ?? "sua conta Microsoft"}</div>
       {confirmarDescarte && (
         <div className="k-aviso k-aviso--alerta" role="group" aria-label="Confirmar o descarte">

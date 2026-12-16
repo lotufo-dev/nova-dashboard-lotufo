@@ -161,7 +161,7 @@ def test_reajuste_sem_apostilamento_avisa_e_pede_justificativa_na_mtpar_e_na_pre
     """Issue #278: o envio com nota de reajuste sem apostilamento que cubra a competencia mostra o aviso no ofício e
     pede justificativa (MT-PAR e Prefeitura, onde o ofício de reajuste é da Lotufo); a execução e a SINFRA, não."""
     c, ids = svc
-    aviso = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele"
+    aviso = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele."
     p_mtpar = notas_envio.iniciar(c, ids["uid"], ids["mtpar"], [ids["mtpar_reaj"]], "361")
     p_vg = notas_envio.iniciar(c, ids["uid"], ids["vg"], [ids["vg_exec"], ids["vg_reaj"]], "254")    # D9: um ofício
     for pid in (p_mtpar, p_vg):
@@ -1023,8 +1023,12 @@ def test_registro_por_fora_sem_oficio_segue_o_de_hoje(api):
 def test_registro_por_fora_usa_o_ano_do_envio_e_o_ano_digitado(api):
     cl, c, ids = api
     _com_termo(c, ids["mtpar"])          # reajuste apostilado: sem termo, o registro pede confirmacao (#278)
-    r = cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(ids["mtpar_exec"])], "enviado_em": "2025-12-30",
-                                                 "observacao": "Pelo Outlook", "numero_oficio": "12"})
+    dados = {"medicao_ids": [str(ids["mtpar_exec"])], "enviado_em": "2025-12-30", "observacao": "Pelo Outlook",
+             "numero_oficio": "12"}
+    r = cl.post("/api/notas/envio-externo", data=dados)
+    # #1080: as certidoes se conferem no dia do envio; as do cenario sao de 2026, e em 30/12/2025 nao havia nenhuma
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CONFIRMAR_PENDENCIAS", r.text
+    r = cl.post("/api/notas/envio-externo", data={**dados, "confirmadas": r.json()["detail"]["pendencias"]})
     assert r.status_code == 200, r.text
     assert _oficio_fora(c, ids["mtpar_exec"]) == ["CT-012-LT-2025"]
     r = cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(ids["mtpar_reaj"])], "enviado_em": "2026-09-15",
@@ -1916,7 +1920,7 @@ def test_registro_por_fora_do_reajuste_sem_apostilamento_avisa_e_pede_observacao
     justificativa, precisa de pelo menos 10 caracteres."""
     cl, c, ids = api
     mid = ids["mtpar_reaj"]
-    aviso = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele"
+    aviso = "Nenhum apostilamento cobre 09/2026; a nota de reajuste não pode sair antes dele."
     r = _fora(cl, mid)
     det = r.json()["detail"]
     assert r.status_code == 422 and det["codigo"] == "CONFIRMAR_PENDENCIAS" and det["pendencias"] == [aviso], r.text

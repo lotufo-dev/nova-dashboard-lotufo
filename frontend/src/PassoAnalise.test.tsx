@@ -456,3 +456,14 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect(await screen.findByRole("group", { name: "Classificar a resposta" })).toBeTruthy();
   });
 });
+
+// #1079 (A34): o nº do SIGA gravado com espaco ou noutra caixa e' o mesmo processo da tela SIGA
+describe("processoDa", () => {
+  it("acha o processo solto pelo nº sem olhar espaços nem caixa", async () => {
+    const { processoDa } = await import("./PassoAnalise");
+    const p = { id: 3, numero: "SINFRAPRO 202626303", medicao_id: null } as unknown as Parameters<typeof processoDa>[0][number];
+    expect(processoDa([p], 5, "sinfrapro202626303")).toBe(p);
+    expect(processoDa([p], 5, "SINFRAPRO202626304")).toBeNull();
+    expect(processoDa([p], 5, null)).toBeNull();
+  });
+});

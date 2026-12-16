@@ -250,10 +250,14 @@ def _frcs(conn, usuario_id, lista, rel, ensaio) -> None:
     """frc.yaml -> frc_consorcios (issue #110; antes, semente da migracao 032). O cadastro e' a verdade: outro
     valor atualiza a linha, auditado. Consorcio que sai do frc.yaml fica no banco (as FRCs emitidas apontam para ele)."""
     for f in lista:
-        caminho = f["logo_caminho"]
-        logo = _no_disco("modelos", caminho, Path(caminho).suffix.lstrip(".").lower(), ensaio) if caminho else None
+        imagens = {}
+        for campo in ("logo", "qr"):            # qr: issue #1098; sem ele no frc.yaml, a chave nem entra nos dados
+            caminho = f.get(f"{campo}_caminho")
+            imagens[campo] = _no_disco("modelos", caminho, Path(caminho).suffix.lstrip(".").lower(), ensaio) \
+                if caminho else None
         novo = {"formulario": f["formulario"], "ultimo_anterior": f["ultimo_anterior"],
-                "dados": _json({**f["dados"], "logo": logo})}
+                "dados": _json({**f["dados"], "logo": imagens["logo"],
+                                **({"qr": imagens["qr"]} if imagens["qr"] else {})})}
         ja = conn.execute("SELECT formulario, ultimo_anterior, dados FROM frc_consorcios WHERE consorcio=?",
                           (f["consorcio"],)).fetchone()
         if ja is None:

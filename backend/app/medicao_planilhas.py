@@ -892,27 +892,72 @@ def oficio_e_processo(conn, m: dict, dados: dict, data: datetime.date) -> dict:
     return out
 
 
+# #1079: o nº da carta de oficio assinada, lido do cabecalho ("CT/452/LT/2026", "CT-452-LT-2026" ou "CARTA Nº 048/2026")
+_OFICIO_NA_CARTA = re.compile(r"\b(?:CT\s*[/-]\s*(\d{1,4})\s*[/-]\s*[A-Z]{1,8}\s*[/-]\s*(20\d{2})"
+                              r"|CARTA\s*N\s*[º°o.]*\s*(\d{1,4})\s*/\s*(20\d{2}))", re.IGNORECASE)
+
+
+def oficio_da_carta(pdf: bytes | None) -> str | None:
+    """#1079: o nº do oficio escrito no alto da carta assinada (1a pagina, leitura em subprocesso com limite), no
+    formato que `oficio_e_processo` normaliza ("452/2026"). None quando nao ha' texto, o PDF nao abre ou o cabecalho
+    nao traz o nº: o envio por fora segue sem ele, como antes."""
+    if not pdf:
+        return None
+    from app import leitura_pdf
+    try:
+        texto = next(iter(leitura_pdf.paginas_iniciais_com_limite(pdf, 1)), "")
+    except (leitura_pdf.TextoInadequado, ValueError, OSError):
+        log.info("carta sem nº de oficio legivel", exc_info=True)
+        return None
+    achado = _OFICIO_NA_CARTA.search(texto or "")
+    if achado is None:
+        return None
+    numero, ano = (achado.group(1), achado.group(2)) if achado.group(1) else (achado.group(3), achado.group(4))
+    return f"{numero}/{ano}"
+
+
+def oficio_da_carta_vigente(conn, medicao_id: int) -> str | None:
+    """#1079: o nº lido da carta da versao vigente da planilha/carta (o envio por fora sem o nº digitado)."""
+    r = conn.execute("SELECT arquivo FROM medicao_planilhas WHERE medicao_id=? ORDER BY versao DESC LIMIT 1",
+                     (medicao_id,)).fetchone()
+    if r is None or not r["arquivo"]:
+        return None
+    try:
+        pdf = arquivos.caminho_seguro(r["arquivo"]).read_bytes()
+    except (OSError, ValueError):
+        return None
+    return oficio_da_carta(pdf)
+
+
 def _linha_siga(conn, medicao_id: int):
     return conn.execute("SELECT id, numero_processo FROM medicao_protocolos WHERE medicao_id=? AND etapa='planilha'",
                         (medicao_id,)).fetchone()
 
 
-def _gravar_numero_siga(conn, usuario_id: int, m: dict, numero: str) -> None:
+def _gravar_numero_siga(conn, usuario_id: int, m: dict, numero: str) -> dict | None:
     """Dentro da transacao do chamador. A 1a vez cria a linha da planilha/carta (etapa 'planilha') em
     `medicao_protocolos`, na data do envio; depois, corrige o numero na mesma linha, com o antes e o depois na
-    auditoria (o mesmo do nº do SIGA do envio da nota por fora, `notas_envio.registrar_numero_orgao`)."""
+    auditoria (o mesmo do nº do SIGA do envio da nota por fora, `notas_envio.registrar_numero_orgao`).
+    #1079: o processo da obra que ja' tem esse nº na tela SIGA (acompanhado, solto) passa a ser o da medicao
+    (`siga.ligar_pelo_numero`); o mesmo nº de novo so' e' recusado quando nao ha' processo a ligar. Devolve o antes do
+    processo ligado (para o desfazer do envio por fora), ou None."""
+    from app import siga        # import local: siga importa medicoes
     linha = _linha_siga(conn, m["id"])
     if linha is None:
         conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, numero_processo, origem, etapa) "
                      "VALUES (?,?,?,'manual','planilha')", (m["id"], m["planilha_enviada_em"], numero))
         auditoria.registrar(conn, usuario_id, NUMERO_SIGA, "medicao", m["id"], None,
                             {"numero_processo": numero, "data": m["planilha_enviada_em"]})
-        return
+        return siga.ligar_pelo_numero(conn, usuario_id, m["id"], numero)
     if linha["numero_processo"] == numero:
-        raise ValueError("Este número do SIGA já está registrado")
+        ligado = siga.ligar_pelo_numero(conn, usuario_id, m["id"], numero)
+        if ligado is None:
+            raise ValueError("Este número do SIGA já está registrado")
+        return ligado
     conn.execute("UPDATE medicao_protocolos SET numero_processo=? WHERE id=?", (numero, linha["id"]))
     auditoria.registrar(conn, usuario_id, NUMERO_SIGA, "medicao", m["id"],
                         {"numero_processo": linha["numero_processo"]}, {"numero_processo": numero})
+    return siga.ligar_pelo_numero(conn, usuario_id, m["id"], numero)
 
 
 def registrar_numero_siga(conn, usuario_id: int, medicao_id: int, numero: str) -> None:
@@ -935,7 +980,7 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
     congela o pedido; uma revisao enviada por fora so' registra o envio dela (o pedido fica o da 1a enviada).
     `eml` na resposta: o arquivo gravado (`rel`) e se foi ESTE registro que o criou (`novo`), para quem chama dentro
     de uma transacao maior (`registrar_com_envio`) apagar o .eml se ela falhar depois; a rota nao o devolve."""
-    from app import notas_envio       # import local: notas_envio importa protocolo, que importa medicoes
+    from app import notas_envio, siga  # import local: notas_envio importa protocolo, que importa medicoes
     conferir_envio_externo(conn, medicao_id, dados)
     if eml:
         if len(eml[1]) > notas_envio.TETO_EML:
@@ -988,6 +1033,12 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                                     eml_arquivo_novo=bool(gravado.get("novo")))
                 if campos["codigo_siga"]:
                     desfazer["siga_processos_antes"] = _processos_do_link(conn, medicao_id, campos["codigo_siga"])
+                if cria_siga:
+                    # #1079: o processo da obra que ja' tem este nº na tela SIGA liga a' medicao junto (o desfazer solta)
+                    p_siga = siga.processo_da_obra_pelo_numero(conn, medicao_id, protocolo_)
+                    if p_siga is not None:
+                        desfazer["siga_ligado_pelo_numero"] = {"id": p_siga["id"], "categoria": p_siga["categoria"],
+                                                               "contrato_id": p_siga["contrato_id"]}
                 auditoria.registrar(conn, usuario_id, ENVIO, "medicao", medicao_id, antes, {
                     "estado": "planilha_enviada", "origem": "externo", "versao": vigente["versao"],
                     "planilha_id": vigente["id"], "enviado_em": data, "meio": meio,
@@ -999,7 +1050,6 @@ def registrar_envio_externo(conn, usuario_id: int, medicao_id: int, dados: dict,
                 if cria_siga:
                     _gravar_numero_siga(conn, usuario_id, m, protocolo_)
                 if campos["link_siga"]:
-                    from app import siga        # import local: siga importa medicoes
                     siga.acompanhar_link_da_medicao(conn, usuario_id, medicao_id, campos["link_siga"])
             except BaseException:
                 if gravado.get("novo"):         # ainda sob o lock: o arquivo que ESTE registro criou sai
@@ -1139,6 +1189,10 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int, envio_id: int |
                 feito["numero_siga_desfeito"] = linha["numero_processo"]
         if o_que.get("siga_processos_antes"):
             feito["processos_siga"] = _voltar_processos(conn, o_que["siga_processos_antes"])
+        if o_que.get("siga_ligado_pelo_numero"):
+            from app import siga        # import local: siga importa medicoes
+            if siga.desligar_pelo_numero(conn, usuario["id"], medicao_id, o_que["siga_ligado_pelo_numero"]):
+                feito["processo_siga_desligado"] = o_que["siga_ligado_pelo_numero"]["id"]
         if d.get("eml") and o_que.get("eml_linha_inserida"):
             conn.execute("DELETE FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='evidencia_orgao' AND arquivo=?",
                          (medicao_id, d["eml"]))
@@ -1269,7 +1323,10 @@ def dia_local(criado_em: str) -> str:
 
 
 def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:
-    """Linha do tempo (#568): um evento por versao da planilha/carta gerada (a 1a e as revisoes), na hora do registro."""
+    """Linha do tempo (#568): um evento por versao da planilha/carta gerada (a 1a e as revisoes), na hora do registro.
+    #1079: a versao registrada DEPOIS de enviada por fora (a Nova medicao "ja' enviada", o lancamento retroativo) nao
+    foi gerada aqui: o evento diz "registrada (envio feito por fora)" e fica no dia do envio, antes dele."""
+    por_fora = _envios_por_fora(conn, medicao_ids)
     for i in range(0, len(medicao_ids), LOTE_AUDITORIA):
         lote = [str(x) for x in medicao_ids[i:i + LOTE_AUDITORIA]]
         for r in conn.execute(
@@ -1292,9 +1349,31 @@ def eventos_geracao(conn, medicao_ids: list[int], out: dict[int, list[dict]]) ->
             # so' o dia (de Cuiaba), como os outros marcos do envio: com hora, o "enviada por fora" do mesmo dia
             # (so' data) ia para antes da geracao na ordenacao por texto
             dia = tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"])).date().isoformat()
+            enviada = por_fora.get((int(r["entidade_id"]), versao))
+            if enviada and enviada < dia:
+                qual = "Planilha/carta registrada" if versao == 1 else f"Versão {versao} da planilha/carta registrada"
+                out[int(r["entidade_id"])].append({"data": enviada, "texto": (
+                    f"{qual} por {r['nome']} (envio feito por fora)" if r["nome"] else f"{qual} (envio feito por fora)")})
+                continue
             out[int(r["entidade_id"])].append({"data": dia,
                                                "texto": f"{texto} por {r['nome']}" if r["nome"]
                                                else f"{texto} pelo sistema"})
+
+
+def _envios_por_fora(conn, medicao_ids: list[int]) -> dict[tuple[int, int], str]:
+    """(medicao, versao) -> o dia do primeiro envio por fora da versao (o desfeito nao conta)."""
+    desfeitos = envios_desfeitos(conn, medicao_ids)
+    out: dict[tuple[int, int], str] = {}
+    for i in range(0, len(medicao_ids), LOTE_AUDITORIA):
+        lote = [str(x) for x in medicao_ids[i:i + LOTE_AUDITORIA]]
+        for r in conn.execute(f"SELECT id, entidade_id, depois FROM audit_log WHERE entidade='medicao' AND acao=? "
+                              f"AND entidade_id IN ({','.join('?' * len(lote))}) ORDER BY id", (ENVIO, *lote)):
+            d = _json_dict(r["depois"]) or {}
+            if r["id"] in desfeitos or d.get("origem") != "externo" or not isinstance(d.get("enviado_em"), str):
+                continue
+            chave = (int(r["entidade_id"]), int(d.get("versao") or 1))
+            out[chave] = min(out.get(chave, d["enviado_em"]), d["enviado_em"])
+    return out
 
 
 def eventos_envio(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> None:

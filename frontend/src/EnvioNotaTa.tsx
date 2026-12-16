@@ -5,7 +5,8 @@ import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
 import { BotaoEmitir } from "./emitirCertidao";
 import { contagem, faltasDoEnvio, fichasDoEmail, gruposDeAnexos, naEscolhaDoEnvio, nomeDaNota, type AcaoAnexo, type AnexoPrevia,
-         type CertidaoOferecida, type Extra, type FichaAnexo, type GrupoAnexos, type LinhaAnexo, type LinkPrevia } from "./envioAnexos";
+         type CertidaoOferecida, type Extra, type FichaAnexo, type GrupoAnexos, type LinhaAnexo, type LinkPrevia,
+         tamanhoDoArquivo } from "./envioAnexos";
 import { brl } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import JanelaAnexo, { type AnexarRef } from "./JanelaAnexo";
@@ -267,6 +268,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   // (certidao renovada) nao a perde; sem montagem, hoje
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
   const dataCarta = dataEscolhida ?? det?.carta?.data ?? hojeLocal();
+  const [enviandoAssinado, setEnviandoAssinado] = useState<string | null>(null);
   const [reserva, setReserva] = useState<Reserva | null>(null);
   const [justificativa, setJustificativa] = useState("");
   const [escolhaPendente, setEscolhaPendente] = useState<string[] | null>(null);
@@ -473,14 +475,20 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     await carregar();
   });
 
+  // #1090: dois PDFs soltos juntos nao viram um so' (o segundo sumia sem aviso); enquanto o arquivo sobe (10 a 20 s
+  // num PDF de 800 KB), a linha de status diz que esta' enviando, antes do "Conferindo"
   function anexarAssinado(arquivos: File[]) {
+    if (arquivos.length > 1) { setErroAcao("Solte uma carta assinada por vez."); return; }
     const f = arquivos[0];
     if (!f || pid === null) return;
     const fd = new FormData();
     fd.append("arquivo", f);
+    setEnviandoAssinado(f.name);
     void agir(async () => {
-      await apiForm(`/api/protocolos/${pid}/assinado`, fd);
-      await carregar();
+      try {
+        await apiForm(`/api/protocolos/${pid}/assinado`, fd);
+        await carregar();
+      } finally { setEnviandoAssinado(null); }
     });
   }
 
@@ -643,46 +651,87 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   );
   const depois = mostraJust && campoJust("Justificativa", "Motivo do envio…");
 
-  // issue #956 (P19) e #997: a escolha das certidoes do envio, com a emissao, a validade e o Emitir de cada uma, ligada a'
-  // ficha do .zip dentro do e-mail (cada certidao aparece uma vez so'). A exigida sem certidao nenhuma fica no que falta,
-  // ao lado; desmarcar a exigida vira o que falta, sem motivo. Abre sozinha quando pede atencao (vencida, exigida fora
-  // do envio, revogada) e com a mudanca por confirmar
-  const variasEmpresas = new Set(oferecidas.map(x => x.entidade_id)).size > 1;
+  // issue #956 (P19), #997 e #1094: as certidoes do envio, dentro do e-mail, depois das fichas. Fechadas, uma linha:
+  // quantas vao e, so' quando existe, o problema (vencida, vencendo, exigida fora do envio, revogada), com o Emitir.
+  // Abertas, a grade: uma linha por certidao, uma coluna por empresa, e a celula liga ou desliga a certidao no envio
+  // (no consorcio sao 20, que como lista empurravam o corpo do e-mail para o fim). A exigida sem certidao nenhuma fica
+  // no que falta, ao lado; desmarcar a exigida vira o que falta, sem motivo. Abre sozinha so' com a mudanca por confirmar
+  const empresasCert = [...new Map(oferecidas.map(x => [x.entidade_id, x.entidade])).entries()];
   const idEscolha = `${base}-certidoes`;
   const naEscolha = oferecidas.filter(naEscolhaDoEnvio);
-  const pedeAtencao = naEscolha.some(x => x.revogada || (x.marcada && x.situacao === "vencida") || (x.exigida && !x.marcada));
-  const certAberta = naEscolha.length > 0 && (!!escolhaPendente || (verCert ?? pedeAtencao));
+  const certAberta = naEscolha.length > 0 && (!!escolhaPendente || !!verCert);
   const verbo = podeEditar ? "Escolher" : "Ver";
-  const botaoCert = (texto: string) => (
-    <button type="button" className="k-botao k-botao--texto k-botao--pequeno" aria-expanded={certAberta} aria-controls={certAberta ? idEscolha : undefined}
-      aria-label={`${verbo} as certidões`} onClick={() => setVerCert(!certAberta)}>{texto}</button>
-  );
-  const escolha = certAberta && (
-    <div className="k-pilha k-pilha--1 medicao-certidoes" id={idEscolha} role="group" aria-labelledby={`${idEscolha}-titulo`}>
-      <div className="k-cartao__titulo-linha">
-        <h4 className="k-titulo-bloco k-titulo-bloco--pequeno" id={`${idEscolha}-titulo`}>Certidões do envio</h4>
-        <Selo tom="neutro" pequeno>{`${escolhidas.length} de ${oferecidas.filter(x => x.certidao_id !== null).length}`}</Selo>
+  const marcadaAgora = (x: CertidaoOferecida) => escolhidas.includes(x.chave);
+  const problemas = naEscolha.flatMap(x => {
+    const p = problemaDaCertidao(x, marcadaAgora(x));
+    return p ? [{ x, ...p }] : [];
+  });
+  const comEmpresa = (x: CertidaoOferecida) => (empresasCert.length > 1 ? `${x.rotulo} · ${x.entidade}` : x.rotulo);
+  const totalCert = oferecidas.filter(x => x.certidao_id !== null).length;
+  const contaCert = [`${escolhidas.length} de ${totalCert} no envio`,
+    empresasCert.length > 1 ? `${empresasCert.length} empresas` : null].filter(Boolean).join(" · ");
+  const tiposCert = [...new Map(naEscolha.map(x => [x.tipo, x.rotulo])).entries()];
+  const escolha = naEscolha.length > 0 && (
+    <div className="medicao-certidoes" id={idEscolha} role="group" aria-labelledby={`${idEscolha}-titulo`}>
+      <div className="medicao-certidoes__resumo">
+        <IconeKit nome="pasta" className="k-icone--16" />
+        <span className="k-texto k-texto--forte" id={`${idEscolha}-titulo`}>Certidões do envio</span>
+        <span className="k-texto k-texto-fraco">{contaCert}</span>
+        {problemas.length === 0 && <Selo tom="bom" pequeno>em dia</Selo>}
+        <button type="button" className="k-botao k-botao--texto k-botao--pequeno medicao-certidoes__abrir" aria-expanded={certAberta}
+          aria-controls={certAberta ? `${idEscolha}-grade` : undefined} aria-label={`${verbo} as certidões`}
+          onClick={() => setVerCert(!certAberta)}>{certAberta ? "Fechar" : verbo}</button>
       </div>
-      <div className="k-pilha k-pilha--1">
-        {naEscolha.map(x => {
-          const emitir = podeEditar && x.certidao_id !== null && (x.situacao === "vencida" || x.situacao === "vencendo")
-            ? emitirDe({ entidadeId: x.entidade_id, chave: x.tipo, entidade: x.entidade, tipo: x.rotulo }) : null;
-          return (
-            <div key={x.chave} className="medicao-certidoes__linha">
-              <label className="k-marcar">
-                <input className="k-marcar__caixa" type="checkbox" checked={escolhidas.includes(x.chave)}
-                  disabled={!podeEditar || preso || x.certidao_id === null} aria-disabled={ocupado || undefined}
-                  onChange={ev => { if (podeEditar && !ocupado && !preso && x.certidao_id !== null) marcarCertidao(x.chave, ev.target.checked); }} />
-                <span className="k-marcar__texto">
-                  <span>{x.rotulo}{variasEmpresas && <span className="k-texto-fraco">{` · ${x.entidade}`}</span>}</span>
-                  <span className="k-marcar__ajuda">{ajudaDaCertidao(x)}</span>
-                </span>
-              </label>
-              {emitir}
-            </div>
-          );
-        })}
-      </div>
+      {problemas.length > 0 && (
+        <ul className="medicao-certidoes__problemas">
+          {problemas.map(({ x, tom, texto }) => {
+            const emitir = podeEditar && x.certidao_id !== null && (x.situacao === "vencida" || x.situacao === "vencendo")
+              ? emitirDe({ entidadeId: x.entidade_id, chave: x.tipo, entidade: x.entidade, tipo: x.rotulo }) : null;
+            return (
+              <li key={x.chave} className="medicao-certidoes__problema">
+                <Selo tom={tom} pequeno>{texto}</Selo>
+                <span className="k-texto">{comEmpresa(x)}</span>
+                {emitir}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {certAberta && (
+        <div className="medicao-certidoes__rolagem" id={`${idEscolha}-grade`}>
+          <table className="medicao-certidoes__grade" aria-label="Certidões do envio por empresa">
+            <thead><tr>
+              <th scope="col"><span className="k-so-leitor">Certidão</span></th>
+              {empresasCert.map(([id, nome]) => <th key={id} scope="col" title={nome}>{nome}</th>)}
+            </tr></thead>
+            <tbody>
+              {tiposCert.map(([tipo, rotulo]) => (
+                <tr key={tipo}>
+                  <th scope="row">{rotulo}</th>
+                  {empresasCert.map(([id, nome]) => {
+                    const x = naEscolha.find(c => c.tipo === tipo && c.entidade_id === id);
+                    if (!x) return <td key={id} className="medicao-certidoes__vazia">—</td>;
+                    const marcada = marcadaAgora(x);
+                    const [tom, selo] = seloDaCertidao(x);
+                    const ajuda = textoDaCertidao(x);
+                    return (
+                      <td key={id}>
+                        <label className={`medicao-certidoes__celula${marcada ? "" : " medicao-certidoes__celula--fora"}`} title={ajuda}>
+                          <input className="k-marcar__caixa" type="checkbox" checked={marcada}
+                            disabled={!podeEditar || preso || x.certidao_id === null} aria-disabled={ocupado || undefined}
+                            aria-label={`${x.rotulo} de ${nome}: ${selo}`} aria-description={ajuda}
+                            onChange={ev => { if (podeEditar && !ocupado && !preso && x.certidao_id !== null) marcarCertidao(x.chave, ev.target.checked); }} />
+                          <Selo tom={tom} pequeno>{selo}</Selo>
+                        </label>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {escolhaPendente && (
         <span className="k-botao-lista" role="group" aria-label="Mudar as certidões do envio">
           <span className="k-texto k-texto--pequeno">O texto editado do e-mail será montado novamente.</span>
@@ -697,12 +746,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   // por link do OneDrive; o documento complementar e o link com o remover (a mesma confirmacao com o texto editado). A
   // ficha do .zip das certidoes leva a contagem e abre a escolha; sem o .zip (nenhuma escolhida, ou a carta que as leva
   // dentro), a escolha abre pelo botao ao lado das fichas
-  const fichas = det ? fichasDoEmail(det.previa, det.extras ?? []) : [];
-  const zips = fichas.filter(f => f.origem === "certidoes");
+  const todasAsFichas = det ? fichasDoEmail(det.previa, det.extras ?? []) : [];
   const nCert = (det?.certidoes ?? []).length;
+  const fichas = juntarZipsDeCertidoes(todasAsFichas, nCert, (det?.previa.anexos ?? []).filter(a => a.origem === "certidoes"));
   const removendo = fichas.find(f => f.chave === remover && f.acao);
   const acoesDaFicha = (f: FichaAnexo): ReactNode => {
-    if (f.origem === "certidoes" && naEscolha.length > 0) return botaoCert(verbo);
     const acao = f.acao;
     if (!podeEditar || !acao) return null;
     return <Tirar rotulo={`Remover ${f.nome} do e-mail`} desligado={ocupado}
@@ -713,8 +761,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       {fichas.length > 0 && (
         <ul className="medicao-anexos">
           {fichas.map(f => {
-            const detalhe = f.origem === "certidoes" && zips.length === 1 && nCert > 0
-              ? `${f.detalhe} · ${nCert} ${nCert === 1 ? "certidão" : "certidões"}` : f.detalhe;
+            const detalhe = f.detalhe;
             const acoes = acoesDaFicha(f);
             return (
               <li key={f.chave} className="k-anexo-arquivo">
@@ -738,7 +785,6 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           <Botao tom="texto" pequeno onClick={() => setRemover(null)}>Manter</Botao>
         </span>
       )}
-      {zips.length === 0 && naEscolha.length > 0 && <div>{botaoCert(`${verbo} as certidões`)}</div>}
       {escolha}
       {podeEditar && pid !== null && (
         <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={async () => { await carregar(); }} />
@@ -777,7 +823,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       )}
       {podeEditar && montado && (
         <Soltar texto={assinado ? "Arraste a carta assinada para trocar" : "Arraste a carta assinada"} linha aceitar=".pdf,application/pdf"
-          aoEscolher={anexarAssinado} desligado={ocupado} />
+          varios aoEscolher={anexarAssinado} desligado={ocupado} />
+      )}
+      {enviandoAssinado !== null && (
+        <Aviso tom="info" linha papel="status"><strong>Enviando a carta assinada…</strong> {enviandoAssinado}. Depois ela é conferida.</Aviso>
       )}
       {conf?.situacao === "terminou" && !conf.ok && (
         <Aviso tom="alerta" titulo="Confira a carta assinada">{conf.avisos.map(a => a.mensagem).join(" ")}</Aviso>
@@ -800,7 +849,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
         <Aviso tom="alerta" linha papel="status"
           acoes={podeEditar && pronta ? <BotaoLink onClick={aoSemAOutra}>
             {pronta.tipo !== "reajuste" ? "Enviar a medição sem o reajuste…" : "Enviar o reajuste sem a medição…"}</BotaoLink> : undefined}>
-          <strong>{`Aguardando as notas d${envio.espera?.tipo !== "reajuste" ? "a medição" : "o reajuste"}.`}</strong>{envio.espera?.texto ? ` ${envio.espera.texto}` : ""}
+          <strong>{`Aguardando as notas d${envio.espera?.tipo !== "reajuste" ? "a medição" : "o reajuste"}.`}</strong>
         </Aviso>
       )}
       {bloqueado && (
@@ -861,6 +910,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           </div>
         </CaixaForm>
         <Nota>Os anexos ao lado já valem para este envio.</Nota>
+        {/* #1080: quem so' registra o que ja' saiu por fora nao precisa montar um e-mail que nao vai mandar */}
+        {podeRegistrar && <Rodape>{btFora}</Rodape>}
       </>
     );
   } else if (det && !esperando) {
@@ -918,6 +969,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       )}
       {fora && (
         <RegistrarFora envios={registraveis} medicaoId={medicaoId} comSiga={comSiga}
+          oficioInicial={oficio.trim() || det?.carta?.oficio || ""}
           pendencias={det ? { [envio.chave]: pendencias } : undefined}
           aoRecarregar={() => aoMudar()} aoFechar={() => setFora(false)}
           aoFeito={a => { setFora(false); aoMudar(a); }} />
@@ -942,19 +994,43 @@ function apoioDaLinha(l: LinhaAnexo): ReactNode {
   return l.apoio ?? undefined;
 }
 
-/** A ajuda de uma certidao da escolha: exigida, emissao e validade (a vencida no tom do prazo). */
-function ajudaDaCertidao(x: CertidaoOferecida): ReactNode {
-  // a que o pacote montado levou e que hoje nao existe mais: a caixa fica desligada, e montar de novo resolve
-  if (x.revogada) return <>{x.exigida ? "Exigida · " : ""}<span className="k-prazo k-prazo--texto k-prazo--ruim">revogada: monte de novo</span></>;
-  if (x.certidao_id === null) return "Exigida · sem certidão";
+/** O selo da celula da grade das certidoes (#1094): em dia, vence em tal data, vencida ou revogada. */
+function seloDaCertidao(x: CertidaoOferecida): [TomSelo, string] {
+  if (x.revogada) return ["ruim", "revogada"];
+  if (x.situacao === "vencida") return ["ruim", "vencida"];
+  if (x.situacao === "vencendo" && x.validade) return ["alerta", `vence ${fmtDataPura(x.validade.slice(0, 10)).slice(0, 5)}`];
+  return ["bom", "em dia"];
+}
+
+/** O que a linha fechada das certidoes mostra de uma (#1094): so' o problema que existe agora. */
+function problemaDaCertidao(x: CertidaoOferecida, marcada: boolean): { tom: TomSelo; texto: string } | null {
   const data = (d: string) => fmtDataPura(d.slice(0, 10));
-  const partes = [x.exigida ? "Exigida" : null, x.emissao ? `emissão ${data(x.emissao)}` : null].filter(Boolean).join(" · ");
-  const validade = x.validade
-    ? x.situacao === "vencida" ? <span className="k-prazo k-prazo--texto k-prazo--ruim">{`venceu em ${data(x.validade)}`}</span>
-      : x.situacao === "vencendo" ? <span className="k-prazo k-prazo--texto k-prazo--alerta">{`vence ${data(x.validade)}`}</span>
-        : `validade ${data(x.validade)}`
-    : null;
-  return <>{partes}{partes && validade ? " · " : ""}{validade}</>;
+  if (x.revogada) return { tom: "ruim", texto: "revogada: monte de novo" };
+  if (x.exigida && !marcada) return { tom: "alerta", texto: "exigida fora do envio" };
+  if (!marcada) return null;
+  if (x.situacao === "vencida") return { tom: "ruim", texto: x.validade ? `venceu em ${data(x.validade)}` : "vencida" };
+  if (x.situacao === "vencendo") return { tom: "alerta", texto: x.validade ? `vence ${data(x.validade)}` : "vence em breve" };
+  return null;
+}
+
+/** A ajuda de uma certidao da grade (no hover e no leitor de tela): exigida, emissao e validade. */
+function textoDaCertidao(x: CertidaoOferecida): string {
+  if (x.revogada) return `${x.exigida ? "Exigida · " : ""}revogada: monte de novo`;
+  const data = (d: string) => fmtDataPura(d.slice(0, 10));
+  return [x.exigida ? "Exigida" : null, x.emissao ? `emissão ${data(x.emissao)}` : null,
+    x.validade ? `${x.situacao === "vencida" ? "venceu em" : "validade"} ${data(x.validade)}` : null].filter(Boolean).join(" · ");
+}
+
+/** Issue #1094: os .zip de certidoes de varias empresas viram uma ficha so' (a grade mostra o que vai dentro); um .zip
+ *  so' continua com o nome dele. As duas levam a contagem das certidoes. */
+function juntarZipsDeCertidoes(fichas: FichaAnexo[], nCert: number, zips: { nome: string; tamanho: number }[]): FichaAnexo[] {
+  const dos = fichas.filter(f => f.origem === "certidoes");
+  const conta = nCert > 0 ? ` · ${nCert} ${nCert === 1 ? "certidão" : "certidões"}` : "";
+  if (dos.length <= 1) return fichas.map(f => (f.origem === "certidoes" ? { ...f, detalhe: `${f.detalhe}${conta}` } : f));
+  const junta: FichaAnexo = { chave: "certidoes-zips", nome: `Certidões · ${dos.length} arquivos .zip`, icone: "pasta", origem: "certidoes",
+    detalhe: `${tamanhoDoArquivo({ nome: "x.zip", tamanho: zips.reduce((t, z) => t + z.tamanho, 0) })}${conta}` };
+  const primeira = fichas.indexOf(dos[0]);
+  return fichas.flatMap((f, i) => (i === primeira ? [junta] : f.origem === "certidoes" ? [] : [f]));
 }
 
 /** Uma lista curta, sem fio (os anexos e as pendencias da janela de confirmacao). */

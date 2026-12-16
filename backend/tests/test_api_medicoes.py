@@ -935,7 +935,7 @@ def _evidencias():
 def _eventos(cl, mid):
     """A linha do tempo sem os eventos de geracao da planilha/carta (#568), que os testes de envio nao miram."""
     return [e["texto"] for e in cl.get(f"/api/medicoes/{mid}").json()["edicoes_valor"]
-            if "planilha/carta gerada" not in e["texto"].lower()]
+            if "planilha/carta gerada" not in e["texto"].lower() and "planilha/carta registrada" not in e["texto"].lower()]
 
 
 def _auditoria(acao):
@@ -1808,8 +1808,15 @@ def test_envio_por_fora_poe_em_planilha_enviada_com_origem_externo_e_data(client
     assert d["congelada"] == 0 and d["valor_protocolado_centavos"] == 12_345_67
     assert d["protocolos"] == []      # sem nº do protocolo, nada em medicao_protocolos ainda
     assert _eventos(client_admin, mid) == ["Planilha/carta enviada por fora em 03/08/2026 (E-mail ao protocolo) por Admin"]
-    # #568: a geracao da planilha/carta tambem conta na linha do tempo
-    assert "Planilha/carta gerada por Admin" in [e["texto"] for e in client_admin.get(f"/api/medicoes/{mid}").json()["edicoes_valor"]]
+    # #568: a planilha/carta tambem conta na linha do tempo. #1079: registrada (hoje) depois do envio por fora (03/08),
+    # ela nao foi gerada aqui: "registrada (envio feito por fora)", no dia do envio e antes dele
+    tempo_ = client_admin.get(f"/api/medicoes/{mid}").json()["edicoes_valor"]
+    textos = [e["texto"] for e in tempo_]
+    assert "Planilha/carta registrada por Admin (envio feito por fora)" in textos
+    assert not any("gerada" in t for t in textos)
+    assert [e["data"] for e in tempo_ if "registrada" in e["texto"]] == ["2026-08-03"]
+    assert textos.index("Planilha/carta registrada por Admin (envio feito por fora)") < textos.index(
+        "Planilha/carta enviada por fora em 03/08/2026 (E-mail ao protocolo) por Admin")
     r = client_admin.put(f"/api/medicoes/{mid}/valor", json={"campo": "protocolado", "valor": "1,01"})
     assert r.status_code == 422
     assert client_admin.get(f"/api/medicoes/{mid}").json()["valor_protocolado_centavos"] == 12_345_67
@@ -3391,3 +3398,119 @@ def test_mtpar_sem_boletim_nao_gera_aviso_de_prazo_do_boletim(client_admin):
     finally:
         conn.close()
     assert "pedido_sem_boletim" not in tipos and "planilha_nao_enviada" not in tipos
+
+
+# --- issue #1079: medicao registrada por fora (oficio da carta, processo do SIGA ja' acompanhado) -------------------
+
+def _processo_siga(numero, contrato_id=None, medicao_id=None):
+    from app import db
+    conn = db.get_conn()
+    try:
+        pid = conn.execute("INSERT INTO siga_processos (codigo, numero, nome, contrato_id, medicao_id) VALUES "
+                           "(NULL,?,?,?,?)", (numero, "16ª Med e Reaj.", contrato_id, medicao_id)).lastrowid
+        conn.commit()
+        return pid
+    finally:
+        conn.close()
+
+
+def _medicao_do_processo(pid):
+    from app import db
+    conn = db.get_conn()
+    try:
+        return conn.execute("SELECT medicao_id FROM siga_processos WHERE id=?", (pid,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _oficios_dos_envios():
+    import json as _json
+    return [(_json.loads(d) or {}).get("numero_oficio") for _, d in _auditoria("medicao.planilha_envio")]
+
+
+def test_envio_por_fora_sem_oficio_le_o_numero_da_carta_assinada(client_admin):
+    from tests.conftest import _pdf_com_texto
+    cid = _contrato(client_admin)
+    arquivos_ = {"oficio": ("carta.pdf", _pdf_com_texto("Cuiaba, 9 de dezembro de 2026 CT/452/LT/2026 A SINFRA"),
+                            "application/pdf"),
+                 "planilha": ("planilha.xlsx", b"PK\x03\x04carta" + b"\x00" * 64, XLSX)}
+    mid = client_admin.post(f"/api/contratos/{cid}/planilhas", files=arquivos_, data={
+        "numero": 1, "competencia": "2026-07", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31",
+        "valor": "12.345,67"}).json()["medicao_id"]
+    assert _enviar_por_fora(client_admin, mid).status_code == 201
+    # o nº lido segue a normalizacao do oficio digitado (`oficios.canonico`; a obra do teste nao tem sigla de oficio)
+    assert _oficios_dos_envios() == ["CARTA-452-2026"]
+
+
+def test_envio_por_fora_com_oficio_digitado_nao_le_a_carta(client_admin):
+    cid = _contrato(client_admin)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]      # carta sem nº ("oficio 1 2026-07-01")
+    assert _enviar_por_fora(client_admin, mid).status_code == 201
+    assert _oficios_dos_envios() == [None]
+
+
+def test_oficio_da_carta_le_os_formatos_do_cabecalho(monkeypatch):
+    from app import leitura_pdf, medicao_planilhas
+    for texto, esperado in (("CT/452/LT/2026", "452/2026"), ("CT - 306 - LT - 2026", "306/2026"),
+                            ("CARTA Nº 048/2026", "048/2026"), ("Ofício sem número", None), ("", None)):
+        monkeypatch.setattr(leitura_pdf, "paginas_iniciais_com_limite", lambda _pdf, _n, t=texto: [t])
+        assert medicao_planilhas.oficio_da_carta(b"%PDF-") == esperado
+    monkeypatch.setattr(leitura_pdf, "paginas_iniciais_com_limite",
+                        lambda _pdf, _n: (_ for _ in ()).throw(leitura_pdf.TextoInadequado("x")))
+    assert medicao_planilhas.oficio_da_carta(b"%PDF-") is None and medicao_planilhas.oficio_da_carta(None) is None
+
+
+def test_envio_por_fora_liga_o_processo_da_obra_com_o_mesmo_numero_do_siga(client_admin):
+    cid = _contrato(client_admin)
+    pid = _processo_siga("SINFRAPRO 202626303", contrato_id=cid)       # acompanhado pela tela SIGA, solto
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
+    assert _enviar_por_fora(client_admin, mid, numero_protocolo="sinfrapro202626303").status_code == 201
+    assert _medicao_do_processo(pid) == mid
+    [(_, depois)] = _auditoria("siga.vinculo_medicao")
+    assert '"pelo_numero": "SINFRAPRO 202626303"' in depois
+    # o desfazer do envio solta o processo de novo
+    assert client_admin.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer").status_code == 200
+    assert _medicao_do_processo(pid) is None
+
+
+def test_salvar_o_mesmo_numero_do_siga_liga_o_processo_em_vez_de_recusar(client_admin):
+    cid = _contrato(client_admin)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
+    assert _enviar_por_fora(client_admin, mid, numero_protocolo="SINFRAPRO202626303").status_code == 201
+    # sem processo a ligar, o mesmo nº continua recusado
+    r = _numero_siga(client_admin, mid, "SINFRAPRO202626303")
+    assert r.status_code == 422 and "já está registrado" in r.json()["detail"]
+    # o processo entrou depois na tela SIGA (outra obra nao conta; o ja' ligado a outra medicao tambem nao)
+    outra = _contrato(client_admin)
+    _processo_siga("SINFRAPRO202626303", contrato_id=outra)
+    assert _numero_siga(client_admin, mid, "SINFRAPRO202626303").status_code == 422
+    pid = _processo_siga("SINFRAPRO202626303", contrato_id=cid)
+    # dois processos com o nº (um de outra obra): so' o da obra conta
+    assert _numero_siga(client_admin, mid, "SINFRAPRO202626303").status_code == 200
+    assert _medicao_do_processo(pid) == mid
+    assert _numero_siga(client_admin, mid, "SINFRAPRO202626303").status_code == 422   # ja' ligado: nada a fazer
+    # desfeito pela tela SIGA (#841), o mesmo nº de novo nao religa o par
+    assert client_admin.post(f"/api/siga/processos/{pid}/vinculo/desfazer").status_code in (200, 204)
+    assert _medicao_do_processo(pid) is None
+    assert _numero_siga(client_admin, mid, "SINFRAPRO202626303").status_code == 422
+    assert _medicao_do_processo(pid) is None
+
+
+def test_desfazer_o_envio_nao_solta_o_processo_religado_a_outra_medicao(client_admin):
+    """Revisao da #1079: no meio tempo o processo foi religado pela tela SIGA a outra medicao; o desfazer do envio por
+    fora nao o tira de la'."""
+    from app import db
+    cid = _contrato(client_admin)
+    pid = _processo_siga("SINFRAPRO202626303", contrato_id=cid)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
+    outra = _nova_planilha(client_admin, cid, numero=2, competencia="2026-08", inicio="2026-08-01",
+                           fim="2026-08-31").json()["medicao_id"]
+    assert _enviar_por_fora(client_admin, mid, numero_protocolo="SINFRAPRO202626303").status_code == 201
+    conn = db.get_conn()
+    try:
+        conn.execute("UPDATE siga_processos SET medicao_id=? WHERE id=?", (outra, pid))
+        conn.commit()
+    finally:
+        conn.close()
+    assert client_admin.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer").status_code == 200
+    assert _medicao_do_processo(pid) == outra

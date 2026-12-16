@@ -471,7 +471,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
         </>
       )}>
       <Grade n={4}>
-        <Campo rotulo="Data do envio" id={`${id}-data`} obrigatorio erro={erroData} ajuda="Hoje; não aceita data futura">
+        <Campo rotulo="Data do envio" id={`${id}-data`} obrigatorio erro={erroData} ajuda={data === hojeLocal() ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
           <input id={`${id}-data`} name="enviado_em" type="date" className="k-campo__entrada" autoComplete="off" max={hojeLocal()}
             value={data} disabled={ocupado} {...invalido(erroData, `${id}-data`)} onChange={ev => setData(ev.target.value)} />
         </Campo>

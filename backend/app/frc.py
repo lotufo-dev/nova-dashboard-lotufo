@@ -513,6 +513,8 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
     # Issue #110: o logo vem do cadastro, copiado para a pasta de dados; sem ele a FRC sairia sem o papel timbrado.
     if cad["dados"].get("logo") and carta._arquivo_de_dados(cad["dados"]["logo"]) is None:
         raise ValueError("Logo da FRC não encontrado na pasta de dados: aplique o cadastro")
+    if cad["dados"].get("qr") and carta._arquivo_de_dados(cad["dados"]["qr"]) is None:        # issue #1098
+        raise ValueError("QR da FRC não encontrado na pasta de dados: aplique o cadastro")
     if not isinstance(numero, int) or numero < 1:
         raise ValueError("Número da FRC tem que ser um inteiro positivo")
     ck = checklist(conn, m)
@@ -610,12 +612,18 @@ def arquivo(conn, medicao_id: int, ext: str) -> Path | None:
 
 
 # --- desenho: PDF (fpdf2) ----------------------------------------------------------------------------------
-# Medidas em mm tiradas da FRC 21 real (planilha da controladoria impressa em PDF, 14/09/2026).
+# Medidas em mm tiradas da FRC do consorcio feita na planilha e exportada para PDF (Complexo Leblon, 31a medicao,
+# 09/12/2026; issue #1098): a grade ocupa a largura toda da pagina (6 a 202,6 mm), sem a coluna vazia entre SEQ. e a
+# descricao, com o logo no canto de cima a' esquerda, o QR a' direita e o nome do consorcio sob a linha do meio. Antes
+# ela seguia a FRC 21 impressa com margem (17,9 a 189,8 mm), e a gerada saia estreita.
 
-X0, X1 = 17.9, 189.8
+X0, X1 = 6.0, 202.6
 CINZA = (217, 217, 217)
-COL_SERV = (17.9, 27.0, 36.0, 127.5, 136.5, 145.5, 167.7, 189.8)      # SEQ | (vazia) | DESCRICAO | UM | QTDE | VU | VT
-COL_INFO = (17.9, 36.0, 63.0, 127.5, 145.5, 167.7, 189.8)             # NFSE | CNPJ | RAZAO | BRUTO | RET | LIQ
+CAB = (18.8, 45.1)                                                     # cabecalho: logo | identificacao | QR
+CAB_X = (71.1, 137.7)
+COL_SERV = (6.0, 17.0, 137.7, 148.5, 159.3, 181.0, 202.6)             # SEQ | DESCRICAO | UM | QTDE | VU | VT
+COL_INFO = (6.0, 17.0, 49.4, 137.7, 159.3, 181.0, 202.6)              # NFSE | CNPJ | RAZAO | BRUTO | RET | LIQ
+X_DIREITA = 138.2                                                      # CEP, inscricao e e-mail dos dados
 
 
 class _Pdf(FPDF):
@@ -646,132 +654,150 @@ class _Pdf(FPDF):
         self.set_xy(x, y - tam * 0.2)
         self.cell(w, tam * 0.4, self.t(s), align=align)
 
-    def rotulo_valor(self, x: float, y: float, rotulo: str, valor: str, tam: float = 6.1):
+    def rotulo_valor(self, x: float, y: float, rotulo: str, valor: str, tam: float = 6.5):
         self.set_font(self.fonte, "", tam)
         larg = self.get_string_width(self.t(rotulo + " "))
         self.texto(x, y, larg, rotulo + " ", tam)
-        self.texto(x + larg, y, 120, valor, tam, negrito=True)
+        self.texto(x + larg, y, 130, valor, tam, negrito=True)
 
     def caixa(self, x0: float, y0: float, x1: float, y1: float, fundo: bool = False):
         if fundo:
             self.set_fill_color(*CINZA)
         self.rect(x0, y0, x1 - x0, y1 - y0, style="DF" if fundo else "D")
 
+    def imagem(self, arq: Path, x0: float, y0: float, x1: float, y1: float, larg: float, alt: float):
+        """A imagem no maior tamanho que cabe em `larg` x `alt` sem deformar, centrada no quadro (x0, y0, x1, y1)."""
+        from PIL import Image          # o fpdf2 ja' depende do Pillow
+        with Image.open(arq) as im:
+            w, h = im.size
+        esc = min(larg / w, alt / h)
+        w, h = w * esc, h * esc
+        self.image(str(arq), x=(x0 + x1 - w) / 2, y=(y0 + y1 - h) / 2, w=w, h=h)
 
-def _bloco_dados(pdf: _Pdf, y_barra: float, y_corpo: float, y_fim: float, titulo: str, d: dict, linhas: list[float]):
+
+def _bloco_dados(pdf: _Pdf, y_barra: float, y_corpo: float, y_fim: float, titulo: str, d: dict):
     pdf.caixa(X0, y_barra, X1, y_corpo, fundo=True)
-    pdf.texto(X0, (y_barra + y_corpo) / 2, X1 - X0, titulo, 6.3, True, "C")
+    pdf.texto(X0, (y_barra + y_corpo) / 2, X1 - X0, titulo, 7.1, True, "C")
     pdf.caixa(X0, y_corpo, X1, y_fim)
+    linhas = [y_corpo + 4.35 + 2.9 * k for k in range(5)]
     esq = [("Nome/Razão Social:", d["razao_social"]), ("ENDEREÇO:", d["endereco"]),
            ("MUNICÍPIO/ESTADO/PAIS:", d["municipio"]), ("CNPJ:", d["cnpj"]), ("TELEFONE:", d["telefone"])]
     for y, (r, v) in zip(linhas, esq):
-        pdf.rotulo_valor(18.5, y, r, v)
+        pdf.rotulo_valor(X0 + 0.7, y, r, v)
     dir_ = [("CEP:", d["cep"]), ("INSCRIÇÃO MUNICIPAL:", d["inscricao_municipal"]), ("E-MAIL:", d["email"])]
     for y, (r, v) in zip(linhas[2:], dir_):
-        pdf.rotulo_valor(128.0, y, r, v)
+        pdf.rotulo_valor(X_DIREITA, y, r, v)
 
 
 def desenhar_pdf(doc: dict) -> bytes:
     d = doc["dados"]
     pdf = _Pdf()
     pdf.add_page()
-    # cabecalho: logo | titulo e identificacao | (QR da planilha original: nao reproduzido)
-    pdf.caixa(X0, 19.2, X1, 43.2)
-    pdf.line(72.1, 19.2, 72.1, 43.2)
-    pdf.line(127.5, 19.2, 127.5, 43.2)
+    # cabecalho: logo | titulo e identificacao | QR (os dois do cadastro do consorcio)
+    y0, y1 = CAB
+    xa, xb = CAB_X
     logo = carta._arquivo_de_dados(d.get("logo"))   # copiado do cadastro para a pasta de dados (issue #110)
-    if logo and logo.is_file():
-        pdf.image(str(logo), x=20.65, y=19.4, w=48.6)
+    if logo:
+        pdf.imagem(logo, X0, y0, xa, y1, 52.0, y1 - y0 - 0.2)
     else:
-        pdf.set_font(pdf.fonte, "B", 8)
-        pdf.set_xy(X0 + 2, 26)
-        pdf.multi_cell(72.1 - X0 - 4, 4, pdf.t(doc["nome_consorcio"]), align="C")
-    pdf.texto(72.1, 21.65, 55.4, "FATURA DE RECEBIMENTO DE CONSÓRCIO", 7.2, True, "C")
+        pdf.set_font(pdf.fonte, "B", 9)
+        pdf.set_xy(X0 + 2, y0 + 8)
+        pdf.multi_cell(xa - X0 - 4, 4.5, pdf.t(doc["nome_consorcio"]), align="C")
+    qr = carta._arquivo_de_dados(d.get("qr"))       # issue #1098: o QR da FRC do consorcio, se o cadastro tiver
+    if qr:
+        pdf.imagem(qr, xb, y0, X1, y1, 26.1, y1 - y0 - 0.2)
+    pdf.caixa(X0, y0, X1, y1)                       # a moldura por cima das imagens (o branco delas cobriria a linha)
+    pdf.line(xa, y0, xa, y1)
+    pdf.line(xb, y0, xb, y1)
+    pdf.texto(xa, y0 + 3.05, xb - xa, "FATURA DE RECEBIMENTO DE CONSÓRCIO", 7.1, True, "C")
     pdf.set_fill_color(*CINZA)
-    pdf.rect(72.1, 24.6, 55.4, 13.35, style="F")
-    colunas = ((74.1, 18.4), (90.8, 18.4), (107.4, 18.4))
+    pdf.rect(xa, 24.6, xb - xa, 14.7, style="F")
+    colunas = ((74.9, 19.9), (94.6, 19.9), (114.8, 19.9))
     for (x, w), (r1, v1), (r2, v2) in zip(colunas, (("Número da Fatura", f"{doc['numero']:05d}"),
                                                     ("Série", "ÚNICA"), ("Data de Geração", doc["data"])),
                                           (("Natureza da Operação", "RECEBIMENTO"), ("Sigla", "FRC"),
                                            ("Data de Vencimento", "25 DDL"))):
-        pdf.texto(x, 25.75, w, r1, 4.6, False, "C")
-        pdf.texto(x, 28.4, w, v1, 5.8, True, "C")
-        pdf.texto(x, 33.8, w, r2, 4.6, False, "C")
-        pdf.texto(x, 36.4, w, v2, 5.8, True, "C")
-    pdf.set_font(pdf.fonte, "", 4.6)
+        pdf.texto(x, 26.25, w, r1, 4.7, False, "C")
+        pdf.texto(x, 29.25, w, v1, 5.9, True, "C")
+        pdf.texto(x, 34.95, w, r2, 4.7, False, "C")
+        pdf.texto(x, 37.95, w, v2, 5.9, True, "C")
+    pdf.set_font(pdf.fonte, "", 4.7)
     rot = pdf.t("Código Autenticador Interno: ")
     larg = pdf.get_string_width(rot)
-    pdf.set_font(pdf.fonte, "B", 5.2)
+    pdf.set_font(pdf.fonte, "B", 5.9)
     larg_v = pdf.get_string_width("GL.SGI.FRP.300")
-    x = 72.1 + (55.4 - larg - larg_v) / 2
-    pdf.texto(x, 40.5, larg, rot, 4.6)
-    pdf.texto(x + larg, 40.5, larg_v + 1, "GL.SGI.FRP.300", 5.2, True)
+    x = xa + (xb - xa - larg - larg_v) / 2
+    pdf.texto(x, 42.3, larg, rot, 4.7)
+    pdf.texto(x + larg, 42.3, larg_v + 1, "GL.SGI.FRP.300", 5.9, True)
 
-    _bloco_dados(pdf, 43.2, 48.55, 67.2, "DADOS DO PRESTADOR DE SERVIÇOS", d["prestador"],
-                 [52.4, 55.07, 57.74, 60.41, 63.08])
-    _bloco_dados(pdf, 67.2, 72.5, 91.2, "DADOS DO TOMADOR DE SERVIÇOS", d["tomador"],
-                 [76.5, 79.17, 81.84, 84.51, 87.18])
+    _bloco_dados(pdf, 45.1, 51.0, 71.3, "DADOS DO PRESTADOR DE SERVIÇOS", d["prestador"])
+    _bloco_dados(pdf, 71.3, 77.2, 97.5, "DADOS DO TOMADOR DE SERVIÇOS", d["tomador"])
 
-    # servico
-    pdf.caixa(X0, 91.2, X1, 96.5, fundo=True)
+    # servico (sem a coluna vazia que a FRC 21 tinha entre SEQ. e a descricao: a do consorcio nao tem)
+    ys0, ys1, ys2 = 97.5, 103.1, 122.5
+    pdf.caixa(X0, ys0, X1, ys1, fundo=True)
     for x in COL_SERV[1:-1]:
-        pdf.line(x, 91.2, x, 114.2)
-    for (a, b), s in zip(zip(COL_SERV, COL_SERV[1:]), ("SEQ.", "", "DESCRIÇÃO DOS SERVIÇOS", "U.M.", "QTDE.",
+        pdf.line(x, ys0, x, ys2)
+    for (a, b), s in zip(zip(COL_SERV, COL_SERV[1:]), ("SEQ.", "DESCRIÇÃO DOS SERVIÇOS", "U.M.", "QTDE.",
                                                          "V. UNITÁRIO", "VALOR TOTAL")):
-        pdf.texto(a, 93.85, b - a, s, 6.3, True, "C")
-    pdf.caixa(X0, 96.5, X1, 114.2)
-    meio = (96.5 + 114.2) / 2
-    pdf.texto(COL_SERV[0], meio, COL_SERV[1] - COL_SERV[0], "1", 6.1, False, "C")
-    pdf.set_font(pdf.fonte, "", 5.8)
-    linhas_desc = pdf.multi_cell(COL_SERV[3] - COL_SERV[2] - 0.4, 2.6, pdf.t(doc["descricao"]), align="C",
-                                 dry_run=True, output="LINES")
-    pdf.set_xy(COL_SERV[2] + 0.2, meio - len(linhas_desc) * 2.6 / 2)
-    pdf.multi_cell(COL_SERV[3] - COL_SERV[2] - 0.4, 2.6, pdf.t(doc["descricao"]), align="C")
-    pdf.texto(COL_SERV[3], meio, COL_SERV[4] - COL_SERV[3], "UND.", 6.1, False, "C")
-    pdf.texto(COL_SERV[4], meio, COL_SERV[5] - COL_SERV[4], "1", 6.1, False, "C")
+        pdf.texto(a, (ys0 + ys1) / 2, b - a, s, 7.1, True, "C")
+    pdf.caixa(X0, ys1, X1, ys2)
+    meio = (ys1 + ys2) / 2
+    pdf.texto(COL_SERV[0], meio, COL_SERV[1] - COL_SERV[0], "1", 5.9, False, "C")
+    pdf.set_font(pdf.fonte, "", 5.9)
+    larg_desc = COL_SERV[2] - COL_SERV[1] - 1.0
+    linhas_desc = pdf.multi_cell(larg_desc, 2.7, pdf.t(doc["descricao"]), align="C", dry_run=True, output="LINES")
+    pdf.set_xy(COL_SERV[1] + 0.5, meio - len(linhas_desc) * 2.7 / 2)
+    pdf.multi_cell(larg_desc, 2.7, pdf.t(doc["descricao"]), align="C")
+    pdf.texto(COL_SERV[2], meio, COL_SERV[3] - COL_SERV[2], "UND.", 5.9, False, "C")
+    pdf.texto(COL_SERV[3], meio, COL_SERV[4] - COL_SERV[3], "1", 5.9, False, "C")
     tot = doc["totais"]
-    for (a, b) in ((COL_SERV[5], COL_SERV[6]), (COL_SERV[6], COL_SERV[7])):
-        pdf.texto(a + 1.6, meio, 8, "R$", 5.8)
-        pdf.texto(a, meio, b - a - 1.3, _br(tot["bruto"]), 5.8, False, "R")
+    for (a, b) in ((COL_SERV[4], COL_SERV[5]), (COL_SERV[5], COL_SERV[6])):
+        pdf.texto(a + 1.4, meio, 8, "R$", 5.9)
+        pdf.texto(a, meio, b - a - 2.1, _br(tot["bruto"]), 5.9, False, "R")
 
     # totais
-    y = 114.2
+    y, alt_tot, xv = ys2, 5.41, COL_SERV[5]
     for rotulo, chave in (("TOTAL BRUTO FATURADO", "bruto"), ("RETENÇÃO DE INSS", "inss"), ("RETENÇÃO DE IRRF", "irrf"),
                           ("RETENÇÃO DE ISS", "iss"), ("TOTAL LIQUIDO FATURADO", "liquido")):
-        pdf.caixa(X0, y, X1, y + 5.08, fundo=True)
-        pdf.line(167.7, y, 167.7, y + 5.08)
-        pdf.texto(X0, y + 2.54, 167.7 - X0 - 0.6, rotulo, 6.3, True, "R")
-        pdf.texto(169.3, y + 2.54, 8, "R$", 5.6, True)
-        pdf.texto(167.7, y + 2.54, X1 - 167.7 - 1.3, _br(tot[chave]), 5.6, True, "R")
-        y += 5.08
+        pdf.caixa(X0, y, X1, y + alt_tot, fundo=True)
+        pdf.line(xv, y, xv, y + alt_tot)
+        pdf.texto(X0, y + alt_tot / 2, xv - X0 - 0.5, rotulo, 4.7, True, "R")
+        pdf.texto(xv + 1.1, y + alt_tot / 2, 8, "R$", 4.7, True)
+        pdf.texto(xv, y + alt_tot / 2, X1 - xv - 0.6, _br(tot[chave]), 4.7, True, "R")
+        y += alt_tot
 
     # informacoes complementares
-    y = 142.3
-    pdf.caixa(X0, y, X1, y + 2.65, fundo=True)
-    pdf.texto(X0, y + 1.33, X1 - X0, "INFORMAÇÕES COMPLEMENTARES", 6.3, True, "C")
-    y += 2.65
+    y = 152.5
+    pdf.caixa(X0, y, X1, y + 2.9, fundo=True)
+    pdf.texto(X0, y + 1.45, X1 - X0, "INFORMAÇÕES COMPLEMENTARES", 7.1, True, "C")
+    y += 2.9
     cab = ("N° NFSE", "CNPJ", d.get("rotulo_empresa") or "RAZÃO SOCIAL", "V. BRUTO", "RETENÇÕES", "V. LIQUIDO")
     linhas = [cab] + [(x["numero"], x["cnpj"], x["razao_social"], _br(x["bruto"]), _br(x["retencoes"]), _br(x["liquido"]))
                       for x in doc["linhas"]]
     for i, linha in enumerate(linhas):
-        pdf.caixa(X0, y, X1, y + 3.56)
+        pdf.caixa(X0, y, X1, y + 3.75)
         for x in COL_INFO[1:-1]:
-            pdf.line(x, y, x, y + 3.56)
+            pdf.line(x, y, x, y + 3.75)
         for (a, b), s in zip(zip(COL_INFO, COL_INFO[1:]), linha):
-            pdf.texto(a, y + 1.78, b - a, str(s), 4.4, i == 0, "C")
-        y += 3.56
+            pdf.texto(a, y + 1.875, b - a, str(s), 4.7, i == 0, "C")
+        y += 3.75
 
-    # linhas para as assinaturas (a FRC sai sem assinatura: o DocuSign assina por fora)
-    pdf.line(72.1, 183.3, 127.5, 183.3)
-    pdf.line(X0, 188.6, 63.0, 188.6)
-    pdf.line(136.5, 188.6, X1, 188.6)
+    # linhas para as assinaturas (a FRC sai sem assinatura: o DocuSign assina por fora); o consorcio assina na do meio,
+    # e o nome dele vai embaixo dela, como na FRC do consorcio. Muitas notas empurram as linhas para baixo
+    y_ass = max(184.1, y + 17.5)
+    pdf.line(xa, y_ass, xb, y_ass)
+    pdf.texto(xa, y_ass + 1.55, xb - xa, doc["nome_consorcio"], 6.5, False, "C")
+    pdf.line(X0, y_ass + 2.9, 60.4, y_ass + 2.9)
+    pdf.line(COL_SERV[3], y_ass + 2.9, X1, y_ass + 2.9)
     return bytes(pdf.output())
 
 
 # --- desenho: planilha (openpyxl) ---------------------------------------------------------------------------
-# A FRC original e' uma planilha: a grade abaixo segue as mesmas colunas do PDF (A..K) e as mesmas alturas.
+# A FRC original e' uma planilha: a grade abaixo segue as mesmas divisas do PDF (colunas A..J) e as mesmas alturas.
 
-_LARGURAS_MM = (9.1, 9.0, 27.0, 9.1, 18.5, 18.4, 18.5, 9.0, 9.0, 22.2, 22.1)
+_LARGURAS_MM = (11.0, 32.4, 21.7, 22.2, 22.2, 22.2, 10.8, 10.8, 21.7, 21.6)
+_ALT_CAB = (5.8, 2.9, 3.1, 2.7, 2.9, 3.1, 5.8)          # mm das linhas 1-7, de cima para baixo
 _FINO = Side(style="thin", color="000000")
 _CINZA = PatternFill("solid", fgColor="D9D9D9")
 # A grade e as fontes vao 1,5x maiores que no PDF (Arial no Excel pede folga) e o "ajustar a 1 pagina" devolve ao A4.
@@ -814,42 +840,54 @@ def desenhar_xlsx(doc: dict) -> bytes:
                 if fundo:
                     c.fill = _CINZA
 
-    def rico(rotulo: str, valor: str, tam: float = 9):
+    def rico(rotulo: str, valor: str, tam: float = 9.5):
         return CellRichText(TextBlock(InlineFont(rFont="Arial", sz=tam), rotulo + " "),
                             TextBlock(InlineFont(rFont="Arial", sz=tam, b=True), valor))
 
-    # cabecalho (linhas 1-7)
-    for linha, mm in zip(range(1, 8), (5.4, 2.6, 3.0, 1.4, 2.6, 3.0, 5.2)):
+    px = ESCALA * 96 / 25.4                             # pixels por mm na grade
+    emu = 9525                                          # EMU por pixel
+
+    def imagem(arq: Path, col: int, larg_quadro: float, larg: float, alt_max: float):
+        """A imagem no maior tamanho que cabe em `larg` x `alt_max` (mm), centrada no quadro do cabecalho que comeca na
+        coluna `col` e tem `larg_quadro` mm de largura."""
+        img = ImagemXlsx(str(arq))
+        esc = min(larg * px / img.width, alt_max * px / img.height)
+        img.width, img.height = round(img.width * esc), round(img.height * esc)
+        dx = (larg_quadro * px - img.width) / 2
+        dy = (sum(_ALT_CAB) * px - img.height) / 2
+        img.anchor = OneCellAnchor(_from=AnchorMarker(col=col, row=0, colOff=round(dx) * emu, rowOff=round(dy) * emu),
+                                   ext=XDRPositiveSize2D(img.width * emu, img.height * emu))
+        ws.add_image(img)
+
+    # cabecalho (linhas 1-7): logo | titulo e identificacao | QR
+    for linha, mm in zip(range(1, 8), _ALT_CAB):
         alt(linha, mm)
-    juntar("A1:D7"); moldura("A1:D7")
-    juntar("H1:K7"); moldura("H1:K7")
-    moldura("E1:G7")
-    juntar("E1:G1"); cel("E1", "FATURA DE RECEBIMENTO DE CONSÓRCIO", 10.5, True)
-    for col, (r1, v1), (r2, v2) in zip("EFG", (("Número da Fatura", f"{doc['numero']:05d}"), ("Série", "ÚNICA"),
+    juntar("A1:C7"); moldura("A1:C7")
+    juntar("G1:J7"); moldura("G1:J7")
+    moldura("D1:F7")
+    juntar("D1:F1"); cel("D1", "FATURA DE RECEBIMENTO DE CONSÓRCIO", 10.5, True)
+    for col, (r1, v1), (r2, v2) in zip("DEF", (("Número da Fatura", f"{doc['numero']:05d}"), ("Série", "ÚNICA"),
                                                ("Data de Geração", doc["data"])),
                                        (("Natureza da Operação", "RECEBIMENTO"), ("Sigla", "FRC"),
                                         ("Data de Vencimento", "25 DDL"))):
-        cel(f"{col}2", r1, 7, fundo=True); cel(f"{col}3", v1, 8.5, True, fundo=True)
+        cel(f"{col}2", r1, 7, fundo=True); cel(f"{col}3", v1, 9, True, fundo=True)
         ws[f"{col}4"].fill = _CINZA
-        cel(f"{col}5", r2, 7, fundo=True); cel(f"{col}6", v2, 8.5, True, fundo=True)
-    juntar("E7:G7"); ws["E7"].value = rico("Código Autenticador Interno:", "GL.SGI.FRP.300", 7)
-    ws["E7"].alignment = Alignment(horizontal="center", vertical="center")
+        cel(f"{col}5", r2, 7, fundo=True); cel(f"{col}6", v2, 9, True, fundo=True)
+    juntar("D7:F7"); ws["D7"].value = rico("Código Autenticador Interno:", "GL.SGI.FRP.300", 7)
+    ws["D7"].alignment = Alignment(horizontal="center", vertical="center")
     logo = carta._arquivo_de_dados(d.get("logo"))   # copiado do cadastro para a pasta de dados (issue #110)
-    if logo and logo.is_file():
-        img = ImagemXlsx(str(logo))
-        px = ESCALA * 96 / 25.4                         # pixels por mm na grade
-        img.width, img.height = round(44 * px), round(44 * px * img.height / img.width)
-        emu = 9525                                       # EMU por pixel
-        img.anchor = OneCellAnchor(_from=AnchorMarker(col=0, row=0, colOff=round(5 * px) * emu, rowOff=round(0.6 * px) * emu),
-                                   ext=XDRPositiveSize2D(img.width * emu, img.height * emu))
-        ws.add_image(img)
+    if logo:
+        imagem(logo, 0, sum(_LARGURAS_MM[:3]), 52.0, sum(_ALT_CAB) - 0.2)
     else:
-        cel("A1", doc["nome_consorcio"], 11, True, quebra=True)
+        cel("A1", doc["nome_consorcio"], 12, True, quebra=True)
+    qr = carta._arquivo_de_dados(d.get("qr"))       # issue #1098
+    if qr:
+        imagem(qr, 6, sum(_LARGURAS_MM[6:]), 26.1, sum(_ALT_CAB) - 0.2)
 
     def dados(inicio: int, titulo: str, p: dict) -> int:
-        alt(inicio, 5.35)
-        juntar(f"A{inicio}:K{inicio}"); moldura(f"A{inicio}:K{inicio}", fundo=True)
-        cel(f"A{inicio}", titulo, 9.5, True, fundo=True)
+        alt(inicio, 5.9)
+        juntar(f"A{inicio}:J{inicio}"); moldura(f"A{inicio}:J{inicio}", fundo=True)
+        cel(f"A{inicio}", titulo, 10.5, True, fundo=True)
         alt(inicio + 1, 1.2)
         esq = [("Nome/Razão Social:", p["razao_social"]), ("ENDEREÇO:", p["endereco"]),
                ("MUNICÍPIO/ESTADO/PAIS:", p["municipio"]), ("CNPJ:", p["cnpj"]), ("TELEFONE:", p["telefone"])]
@@ -859,65 +897,75 @@ def desenhar_xlsx(doc: dict) -> bytes:
             alt(r, 3.3)          # acento de maiuscula (Ó, Á) pede a linha mais alta que no PDF
             ws[f"A{r}"].value = rico(*e)
             if dd:
-                ws[f"H{r}"].value = rico(*dd)
-        alt(inicio + 7, 1.8)
-        moldura(f"A{inicio + 1}:K{inicio + 7}")
+                ws[f"G{r}"].value = rico(*dd)
+        alt(inicio + 7, 2.6)
+        moldura(f"A{inicio + 1}:J{inicio + 7}")
         return inicio + 8
 
     r = dados(8, "DADOS DO PRESTADOR DE SERVIÇOS", d["prestador"])
     r = dados(r, "DADOS DO TOMADOR DE SERVIÇOS", d["tomador"])
 
-    # servico
-    alt(r, 5.3)
-    for faixa, s in (("A", "SEQ."), ("B", ""), ("C:G", "DESCRIÇÃO DOS SERVIÇOS"), ("H", "U.M."), ("I", "QTDE."),
-                     ("J", "V. UNITÁRIO"), ("K", "VALOR TOTAL")):
+    # servico (sem coluna vazia entre SEQ. e a descricao, como na FRC do consorcio)
+    alt(r, 5.6)
+    for faixa, s in (("A", "SEQ."), ("B:F", "DESCRIÇÃO DOS SERVIÇOS"), ("G", "U.M."), ("H", "QTDE."),
+                     ("I", "V. UNITÁRIO"), ("J", "VALOR TOTAL")):
         a, _, b = faixa.partition(":")
         if b:
             juntar(f"{a}{r}:{b}{r}")
         moldura(f"{a}{r}:{b or a}{r}", fundo=True)
-        cel(f"{a}{r}", s, 9.5, True, fundo=True)
+        cel(f"{a}{r}", s, 10.5, True, fundo=True)
     r += 1
-    alt(r, 17.7)
-    juntar(f"C{r}:G{r}")
-    for faixa in ("A", "B", "C:G", "H", "I", "J", "K"):
+    alt(r, 19.4)
+    juntar(f"B{r}:F{r}")
+    for faixa in ("A", "B:F", "G", "H", "I", "J"):
         a, _, b = faixa.partition(":")
         moldura(f"{a}{r}:{b or a}{r}")
     tot = doc["totais"]
-    cel(f"A{r}", 1, 8.5); cel(f"C{r}", doc["descricao"], 8.5, quebra=True); cel(f"H{r}", "UND.", 8.5)
-    cel(f"I{r}", 1, 8.5)
+    cel(f"A{r}", 1, 9); cel(f"B{r}", doc["descricao"], 9, quebra=True); cel(f"G{r}", "UND.", 9)
+    cel(f"H{r}", 1, 9)
     moeda = '"R$" * #,##0.00'
-    cel(f"J{r}", tot["bruto"] / 100, 8.5, h="right", fmt=moeda); cel(f"K{r}", tot["bruto"] / 100, 8.5, h="right", fmt=moeda)
+    cel(f"I{r}", tot["bruto"] / 100, 9, h="right", fmt=moeda); cel(f"J{r}", tot["bruto"] / 100, 9, h="right", fmt=moeda)
     r += 1
     for rotulo, chave in (("TOTAL BRUTO FATURADO", "bruto"), ("RETENÇÃO DE INSS", "inss"), ("RETENÇÃO DE IRRF", "irrf"),
                           ("RETENÇÃO DE ISS", "iss"), ("TOTAL LIQUIDO FATURADO", "liquido")):
-        alt(r, 5.08)
-        juntar(f"A{r}:J{r}"); moldura(f"A{r}:J{r}", fundo=True); moldura(f"K{r}", fundo=True)
-        cel(f"A{r}", rotulo, 9.5, True, h="right", fundo=True)
-        cel(f"K{r}", tot[chave] / 100, 8.5, True, h="right", fundo=True, fmt=moeda)
+        alt(r, 5.41)
+        juntar(f"A{r}:I{r}"); moldura(f"A{r}:I{r}", fundo=True); moldura(f"J{r}", fundo=True)
+        cel(f"A{r}", rotulo, 7, True, h="right", fundo=True)
+        cel(f"J{r}", tot[chave] / 100, 7, True, h="right", fundo=True, fmt=moeda)
         r += 1
-    alt(r, 2.7)
+    alt(r, 2.9)
     r += 1
 
     # informacoes complementares
-    alt(r, 3.2)
-    juntar(f"A{r}:K{r}"); moldura(f"A{r}:K{r}", fundo=True)
-    cel(f"A{r}", "INFORMAÇÕES COMPLEMENTARES", 9.5, True, fundo=True)
+    alt(r, 2.9)
+    juntar(f"A{r}:J{r}"); moldura(f"A{r}:J{r}", fundo=True)
+    cel(f"A{r}", "INFORMAÇÕES COMPLEMENTARES", 10.5, True, fundo=True)
     r += 1
-    faixas = ("A:B", "C", "D:G", "H:I", "J", "K")
+    faixas = ("A", "B", "C:F", "G:H", "I", "J")
     cab = ("N° NFSE", "CNPJ", d.get("rotulo_empresa") or "RAZÃO SOCIAL", "V. BRUTO", "RETENÇÕES", "V. LIQUIDO")
     linhas = [cab] + [(x["numero"], x["cnpj"], x["razao_social"], x["bruto"] / 100, x["retencoes"] / 100,
                        x["liquido"] / 100) for x in doc["linhas"]]
     for i, linha in enumerate(linhas):
-        alt(r, 3.56)
+        alt(r, 3.75)
         for faixa, v in zip(faixas, linha):
             a, _, b = faixa.partition(":")
             if b:
                 juntar(f"{a}{r}:{b}{r}")
             moldura(f"{a}{r}:{b or a}{r}")
-            cel(f"{a}{r}", v, 6.6, i == 0, fmt="#,##0.00" if isinstance(v, float) else None)
+            cel(f"{a}{r}", v, 7, i == 0, fmt="#,##0.00" if isinstance(v, float) else None)
         r += 1
 
-    ws.print_area = f"A1:K{r + 6}"
+    # linhas para as assinaturas, como no PDF: o nome do consorcio sob a do meio
+    alt(r, 17.5)
+    for c in "DEF":
+        ws[f"{c}{r}"].border = Border(bottom=_FINO)
+    r += 1
+    alt(r, 2.9)
+    juntar(f"D{r}:F{r}"); cel(f"D{r}", doc["nome_consorcio"], 9.5)
+    for c in "ABHIJ":
+        ws[f"{c}{r}"].border = Border(bottom=_FINO)
+
+    ws.print_area = f"A1:J{r}"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = "portrait"
     ws.page_setup.fitToWidth = 1
@@ -927,3 +975,4 @@ def desenhar_xlsx(doc: dict) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+

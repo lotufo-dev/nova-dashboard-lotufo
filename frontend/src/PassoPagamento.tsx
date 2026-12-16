@@ -62,8 +62,10 @@ const natureza = (m: Medicao) => (m.tipo === "reajuste" ? "reajuste" : "mediçã
 
 type Externo = Medicao & { envio_origem?: string | null; envio_externo_em?: string | null; envio_externo_obs?: string | null };
 
-export default function PassoPagamento({ grupo, protocolos, percentualBp, total }: {
+export default function PassoPagamento({ grupo, medicaoId, protocolos, percentualBp, total }: {
   grupo: Medicao[];
+  /** a medicao da pagina: no par enviado em datas diferentes, o envio e a espera sao os da nota DELA (#1080) */
+  medicaoId?: number;
   /** o orgao junta medicao e reajuste (o processo, que saiu deste passo, era um so') */
   junta?: boolean;
   usuario?: Usuario;
@@ -84,9 +86,13 @@ export default function PassoPagamento({ grupo, protocolos, percentualBp, total 
   // o par so' esta' recebido quando a ultima metade entra: a data e' a maior (gate Sol, rodada 5)
   const recebidaEm = grupo.map(x => x.recebida_em).filter((d): d is string => !!d).sort().at(-1) ?? null;
   // #914: a espera conta do PRIMEIRO protocolo da nota, como em todas as telas; a reapresentada diz a revisao embaixo
-  const protocolosDoGrupo = grupo.flatMap(x => x.protocolos.map(p => ({ p, m: x as Externo })));
+  // #1080: no par, a metade da pagina com a nota ja' enviada conta do envio dela (o reajuste enviado depois da
+  // execucao nao herda a data da execucao); sem envio proprio, o do par, como antes
+  const daPagina = grupo.filter(x => x.id === medicaoId && x.protocolos.length > 0);
+  const doEnvio = daPagina.length > 0 ? daPagina : grupo;
+  const protocolosDoGrupo = doEnvio.flatMap(x => x.protocolos.map(p => ({ p, m: x as Externo })));
   const enviada = protocolosDoGrupo.map(({ p }) => p.data).sort().at(0) ?? null;
-  const revisao = grupo.map(x => x.revisao).find(r => !!r && r.primeiro_protocolo_em === enviada) ?? null;
+  const revisao = doEnvio.map(x => x.revisao).find(r => !!r && r.primeiro_protocolo_em === enviada) ?? null;
   // #743: na obra sem o passo "Envio da nota" nao ha' protocolo; a espera conta da emissao da nota (a mais recente)
   const emitida = !enviada && grupo.some(x => x.recebe_sem_protocolo)
     ? grupo.map(x => x.nota_emitida_em).filter((d): d is string => !!d).sort().at(-1) ?? null : null;
@@ -96,7 +102,7 @@ export default function PassoPagamento({ grupo, protocolos, percentualBp, total 
   // o envio mais novo: pelo sistema (o protocolo enviado, com quem mandou) ou o registro externo
   const ultimo = [...protocolosDoGrupo].sort((a, b) => (a.p.data < b.p.data ? -1 : 1)).at(-1) ?? null;
   const doSistema = ultimo?.p.protocolo_id
-    ? protocolos.find(p => p.situacao === "enviado" && p.medicoes.some(y => grupo.some(x => x.id === y.id))) ?? null : null;
+    ? protocolos.find(p => p.situacao === "enviado" && p.medicoes.some(y => doEnvio.some(x => x.id === y.id))) ?? null : null;
   const apoioEnvio = !ultimo ? undefined
     : ultimo.p.protocolo_id ? `pelo sistema${doSistema?.enviado_por ? ` · por ${doSistema.enviado_por}` : ""}`
     : ultimo.m.envio_externo_obs ? `registrada fora do sistema · ${ultimo.m.envio_externo_obs}`

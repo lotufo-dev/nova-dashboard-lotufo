@@ -481,6 +481,20 @@ def test_planilha_xlsx_de_obra_grande_e_registrada(api):
     assert _medicoes(cid) == 1
 
 
+def test_enviada_por_fora_le_o_oficio_do_cabecalho_da_carta(api):
+    """#1079: a Nova medicao "ja' enviada" nao pede o nº do oficio; ele vem da carta assinada anexada, e a pagina da
+    medicao (Analise do orgao) mostra o Oficio em vez de "—"."""
+    cl, cid, _ = api
+    arquivos_ = _arquivos_planilha("Cuiaba, 9 de dezembro de 2026 CT/452/LT/2026 A SINFRA")
+    r = cl.post(f"/api/contratos/{cid}/planilhas", files=arquivos_, data={
+        "numero": 1, "competencia": "2026-07", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31",
+        "valor": "12.345,67", "enviada": "sim", "enviado_em": "2026-08-03", "meio": "E-mail"})
+    assert r.status_code == 201, r.text
+    m = cl.get(f"/api/medicoes/{r.json()['medicao_id']}").json()
+    [envio] = m["envio_planilha"]["envios"]
+    assert envio["numero_oficio"].split("-")[1:] in (["452", "LT", "2026"], ["452", "2026"])
+
+
 def test_envio_por_fora_sem_o_reajuste_nao_congela_o_previsto(api):
     """#1078 (segunda revisao): o campo Reajuste vem vazio; a prevista de reajuste do nº com pedido nao foi junto e nao
     congela sem carta nem aviso. Ela segue editavel, para o reajuste atrasado (#966)."""

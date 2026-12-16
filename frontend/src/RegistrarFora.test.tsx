@@ -152,6 +152,67 @@ describe("Registrar envio externo da nota", () => {
     expect(enviado().get("justificativa")).toBeNull();
   });
 
+  // #1080 (registro retroativo de 16/12): a mesma lista, so' com outra pontuacao, grava no primeiro clique
+  it("vencida marcada com apesar: a lista do servidor igual à da tela grava no primeiro Registrar", async () => {
+    const LISTA = ["CND Federal: venceu em 20/11/2026"];
+    apiForm.mockRejectedValueOnce(new ApiErro(422, "ATENÇÃO", { codigo: "CONFIRMAR_PENDENCIAS", mensagem: "ATENÇÃO", pendencias: LISTA }))
+      .mockResolvedValueOnce({ ok: true });
+    const { aoFeito } = montar({ envios: [envio({ situacao: "pendente", itens: [{ chave: "certidoes:alfa", rotulo: "CND Federal", detalhe: "venceu em 20/11/2026", estado: "vencida" }] })] });
+    escrever(COMO, "Pelo Outlook, ao protocolo");
+    fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalled());
+    expect(apiForm).toHaveBeenCalledTimes(2);
+    expect(enviado(1).getAll("confirmadas")).toEqual(LISTA);
+    expect(screen.queryByText(/clique em Registrar novamente/)).toBeNull();
+  });
+
+  // #1090 (item 6): o servidor cobra menos do que a tela mostrou (tirou uma); a marca ja' cobre: grava no mesmo clique
+  it("o servidor tira uma pendência da lista que a pessoa confirmou: grava no primeiro Registrar", async () => {
+    apiForm.mockRejectedValueOnce(new ApiErro(422, "ATENÇÃO", { codigo: "CONFIRMAR_PENDENCIAS", mensagem: "ATENÇÃO", pendencias: [FALTA[0]] }))
+      .mockResolvedValueOnce({ ok: true });
+    const { aoFeito } = montar({ envios: [envio({ situacao: "pendente", itens: [{ chave: "frc", rotulo: "FRC assinada", estado: "falta" }] })],
+      pendencias: { "c20:m631": FALTA } });
+    escrever(COMO, "Pelo Outlook, ao protocolo");
+    fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalled());
+    expect(enviado(0).getAll("confirmadas")).toEqual(FALTA);
+    expect(enviado(1).getAll("confirmadas")).toEqual([FALTA[0]]);
+  });
+
+  it("a lista do servidor diferente da que a pessoa viu ainda pede a conferência", async () => {
+    apiForm.mockRejectedValueOnce(new ApiErro(422, "ATENÇÃO", { codigo: "CONFIRMAR_PENDENCIAS", mensagem: "ATENÇÃO", pendencias: FALTA }));
+    const { aoFeito } = montar({ envios: [envio({ situacao: "pendente", itens: [{ chave: "certidoes:alfa", rotulo: "CND Federal", detalhe: "venceu em 20/11/2026", estado: "vencida" }] })] });
+    escrever(COMO, "Pelo Outlook, ao protocolo");
+    fireEvent.click(screen.getByLabelText("Registrar apesar das pendências"));
+    registrar();
+    expect((await screen.findByRole("alert")).textContent).toContain("Confira as pendências");
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(aoFeito).not.toHaveBeenCalled();
+  });
+
+  it("data do envio no passado: a lista de hoje não pede a marca; o servidor confere no dia do envio", async () => {
+    apiForm.mockResolvedValue({ ok: true });
+    const { aoFeito } = montar({ envios: [envio({ situacao: "pendente", itens: [{ chave: "certidoes:alfa", rotulo: "CND Federal", detalhe: "venceu em 08/12/2026", estado: "vencida" }] })] });
+    escrever(/^Data do envio/, "2026-11-18");
+    escrever(COMO, "Pelo Outlook, ao protocolo");
+    registrar();
+    await waitFor(() => expect(aoFeito).toHaveBeenCalled());
+    expect(enviado().get("enviado_em")).toBe("2026-11-18");
+    expect(enviado().getAll("confirmadas")).toEqual([]);
+  });
+
+  it("o ofício já informado no passo vem preenchido; o subtítulo só fala em reprotocolo na medição já protocolada", () => {
+    montar({ oficioInicial: "306/2026" });
+    expect((screen.getByLabelText(/^Nº do ofício/) as HTMLInputElement).value).toBe("306/2026");
+    const dialogo = screen.getByRole("dialog", { name: "Registrar envio externo" });
+    expect(dialogo.textContent).not.toContain("reprotocolo");
+    cleanup();
+    montar({ pendencias: { "c20:m631": ["7ª Medição já está protocolada"] } });
+    expect(screen.getByRole("dialog", { name: "Registrar envio externo" }).textContent).toContain("também para reprotocolo");
+  });
+
   it("erro do servidor fica na janela e nada é dado como registrado", async () => {
     apiForm.mockRejectedValueOnce(new ApiErro(422, "Medição 631 não está com a nota emitida"));
     const { aoFeito } = montar();
