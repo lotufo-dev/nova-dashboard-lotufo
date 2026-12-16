@@ -4,7 +4,7 @@ import {
   cnpjBR, NATUREZA, ROTULO_TIPO, TIPOS, type Lida, type LidaRegularidade, type LidosCertidao, type LidosRegularidade, type RespostaLer,
 } from "./documentosDados";
 import { Girador, IconeKit } from "./iconesKit";
-import { NOME_CURTO, type EmpresaDoc } from "./documentosTela";
+import { type EmpresaDoc } from "./documentosTela";
 import { Campo, Janela, Selo, type TomSelo } from "./pecasKit";
 // emissao/validade sao DATAS PURAS do papel que o orgao emitiu: fmtDataPura nao passa por fuso.
 import { fmtCompetencia, fmtDataPura } from "./tempo";
@@ -19,7 +19,7 @@ import "./janelaAnexo.css";
  * entre as que o cabecalho cita). Na certidao lida do texto do PDF o tipo fica travado (o servidor confere tipo e datas
  * com o texto); "Regularidade mensal" so' aparece quando a leitura disse folha ou o PDF nao tem texto.
  * `empresaPadrao` e `tipoPedido` (Obra, Inicio, Envio da nota, pagina da empresa) abrem a janela ja' com a empresa e o
- * documento; a leitura que discorda vem com aviso. Fechar guarda o que falta salvar: o botao Anexar PDF reabre a fila.
+ * documento; a leitura de outra empresa vem com aviso. Fechar guarda o que falta salvar: o botao Anexar PDF reabre a fila.
  * Apolice e endosso nao entram aqui: sao do cadastro (Administracao). */
 
 type EstadoFicha = "fila" | "lendo" | "confira" | "digite" | "recusado" | "jacad" | "gravando" | "gravada";
@@ -165,16 +165,11 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     void ler(prox).finally(() => { lendo.current = false; setVoltaLeitura(n => n + 1); });
   }, [fila, aberta, voltaLeitura]);   // ler usa o contexto do momento pelo ref
 
-  const avisoDaLeitura = (entidadeId: number, entidade: string, tipoLido: string): string | undefined => {
-    const { tipo, empresa } = contexto.current;
-    const avisos: string[] = [];
-    if (empresa && entidadeId !== empresa.entidade_id) avisos.push(`Este PDF é de ${entidade}, não de ${empresa.entidade}.`);
-    if (tipo && tipo !== tipoLido) {
-      const lido = tipoLido === "regularidade" ? "a folha do DP" : NOME_CURTO[tipoLido] ?? tipoLido;
-      const pedido = tipo === "regularidade" ? "a folha do DP" : NOME_CURTO[tipo] ?? tipo;
-      avisos.push(`O PDF é ${lido}, não ${pedido}.`);
-    }
-    return avisos.length ? avisos.join(" ") : undefined;
+  // So' a outra empresa e' engano provavel. Outro documento da mesma empresa (o CRF e a municipal escolhidos juntos) e'
+  // o uso normal da janela: a ficha ja' diz qual documento foi lido, sem aviso (#1103).
+  const avisoDaLeitura = (entidadeId: number, entidade: string): string | undefined => {
+    const { empresa } = contexto.current;
+    return empresa && entidadeId !== empresa.entidade_id ? `Este PDF é de ${entidade}, não de ${empresa.entidade}.` : undefined;
   };
 
   async function ler(f: Ficha) {
@@ -184,11 +179,11 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       const r = await apiForm<RespostaLer>("/api/documentos/anexar/ler", fd);
       if (r.ok && "documento" in r.leitura && r.leitura.documento === "regularidade") {
         const l = r.leitura;
-        atualizar(f.id, { estado: "confira", regularidade: l, candidatas: l.candidatas, aviso: avisoDaLeitura(l.entidade_id, l.entidade, "regularidade") });
+        atualizar(f.id, { estado: "confira", regularidade: l, candidatas: l.candidatas, aviso: avisoDaLeitura(l.entidade_id, l.entidade) });
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.ok) {
         const l = r.leitura as Lida;
-        atualizar(f.id, { estado: "confira", leitura: l, aviso: avisoDaLeitura(l.entidade_id, l.entidade, l.tipo) });
+        atualizar(f.id, { estado: "confira", leitura: l, aviso: avisoDaLeitura(l.entidade_id, l.entidade) });
         falar(`${f.arquivo.name}: Confira.`);
       } else if (r.digitavel) {
         const { tipo, empresa } = contexto.current;
