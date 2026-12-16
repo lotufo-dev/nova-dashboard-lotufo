@@ -1708,3 +1708,62 @@ export const cartasDaProva = reg => ({ medicao_id: reg.medicao, cadastrado: true
     atual: { id: 9501, nome: "planilha-1a-medicao.pdf", tamanho: 2_048_000, usuario: "Engenharia", criado_em: "2025-05-02T12:00:00Z", desatualizado: false } },
   { tipo: "reajuste_xlsx", rotulo: "Planilha de reajuste", ext: "xlsx", atual: null },
   { tipo: "reajuste_pdf", rotulo: "PDF da planilha de reajuste", ext: "pdf", atual: null }] });
+
+// O reajuste completo na aba Prazos e reajuste da obra (cartao de cada data-base no kit, 16/12/2026): o cadastro de
+// exemplo so' tem ciclos com o pleito nao enviado. Aqui, a data-base 06/2024 com o pleito enviado e reiterado, sem
+// apostilamento, a tabela por competencia, a linha do tempo e o ciclo anterior apostilado; a 01/2025 com o pleito a
+// enviar. Valores e numeros de oficio inventados.
+const pleitoSimulado = (id, extra) => ({ id, tipo: "reajuste", rotulo: "Pleito de reajuste", origem: "sistema",
+  numero_oficio: `CT-${String(id).slice(-3)}-EX-2026`, data_base_mes: "2024-06", ciclo: 2026, dias: null,
+  justificativa: null, situacao: "enviado", corpo_carta: null, montado_paginas: null, assinado_arquivo: null,
+  nome_documento: null, conferencia: null, pendencias: [], enviado_em: "2026-06-22T10:00:00", envio_justificativa: null,
+  anexos: [], exigidos: [], instrumento_chave: null, reemissoes: [], reemissoes_possiveis: [], ...extra });
+const compSimulada = (competencia, extra) => ({ competencia, estado: "pedida", previsto_centavos: null,
+  previsto_origem: "pleito", medicao_numero: null, medicoes: [], medicoes_pedido: [], medicoes_aprovado: [],
+  medicoes_nota: [], pedido_centavos: null, aprovado_centavos: null, apostilada: false, apostilado_centavos: null,
+  apostilado_percentual: null, apostilamento_chave: null, medicao_orgao: null, faturado_centavos: null,
+  recebida_em: null, recebidas: [], ...extra });
+const TERMO_SIMULADO = { id: 9401, chave: "ap-sim-2025", tipo: "apostilamento_reajuste", numero: "001/2025/03/01",
+  data: "2025-08-12", dados: { data_base: "2024-06", ciclo: 2025, percentual: "3,80" } };
+export const REAJUSTE_COMPLETO = {
+  ciclos: [
+    { data_base_mes: "2024-06", aplica_a: "itens de serviço", indice: "índice setorial de exemplo", ciclo: 2026,
+      aniversario: "2026-06-01", situacao: "apostilamento_pendente", dias: 177, pleito: { id: 9302 }, apostilamento: null,
+      aditivos: [{ id: 9501, numero: "001/2025/02/01", tipo: "misto", data_assinatura: "2026-08-18" }], resposta: null },
+    { data_base_mes: "2025-01", aplica_a: "itens de material", indice: "índice de materiais de exemplo", ciclo: 2027,
+      aniversario: "2027-01-01", situacao: "pleito_pendente", dias: -16, pleito: null, apostilamento: null, aditivos: [] },
+  ],
+  pleitos: [
+    pleitoSimulado(9302, { rotulo: "Reiteração do pleito de reajuste", enviado_em: "2026-10-18T09:00:00",
+      reemite_pleito_id: 9301, reemissao: "reiteracao", reemissoes_possiveis: ["reiteracao"],
+      anterior: { id: 9301, numero_oficio: "CT-301-EX-2026", situacao: "enviado", enviado_em: "2026-06-22T10:00:00", reemissao: null } }),
+    pleitoSimulado(9301, { reemissoes: [{ id: 9302, numero_oficio: "CT-302-EX-2026", situacao: "enviado",
+      enviado_em: "2026-10-18T09:00:00", reemissao: "reiteracao" }] }),
+    pleitoSimulado(9201, { numero_oficio: "CT-201-EX-2025", ciclo: 2025, enviado_em: "2025-06-20T10:00:00",
+      instrumento_chave: "ap-sim-2025" }),
+  ],
+  competencias: [],
+  competencias_por_ciclo: [
+    { data_base_mes: "2024-06", ciclo: 2026, competencias: [
+      compSimulada("2026-06", { estado: "faturada", previsto_centavos: 393000, medicoes: [5], medicoes_pedido: [5],
+        medicoes_aprovado: [5], medicoes_nota: [5], pedido_centavos: 393000, aprovado_centavos: 393000, faturado_centavos: 393000 }),
+      compSimulada("2026-07", { estado: "aprovada", previsto_centavos: 417851, medicoes: [6], medicoes_pedido: [6],
+        medicoes_aprovado: [6], pedido_centavos: 417851, aprovado_centavos: 417851 }),
+      compSimulada("2026-08", { previsto_centavos: 487396, medicoes: [7], medicoes_pedido: [7], pedido_centavos: 487396 }),
+      compSimulada("2026-09", { estado: "prevista", previsto_centavos: 817490 }),
+      compSimulada("2026-10", { estado: "prevista", previsto_centavos: 963091 }),
+    ] },
+    { data_base_mes: "2024-06", ciclo: 2025, competencias: [
+      compSimulada("2025-06", { estado: "recebida", previsto_centavos: 250000, medicoes: [1], medicoes_pedido: [1],
+        medicoes_aprovado: [1], medicoes_nota: [1], pedido_centavos: 250000, aprovado_centavos: 250000,
+        apostilada: true, apostilado_centavos: 250000, apostilamento_chave: "ap-sim-2025", faturado_centavos: 250000,
+        recebida_em: "2025-10-02", recebidas: [{ numero: 1, recebida_em: "2025-10-02" }] }),
+    ] },
+  ],
+  linhas_do_tempo: [
+    { data_base_mes: "2024-06", ciclo: 2026, termo: null, aditivos: [], respostas: [] },
+    { data_base_mes: "2024-06", ciclo: 2025, termo: TERMO_SIMULADO, aditivos: [], respostas: [] },
+  ],
+};
+export const cadastroComTermoDeReajuste = resposta => ({ ...resposta,
+  instrumentos: [...(resposta.instrumentos ?? []), TERMO_SIMULADO] });

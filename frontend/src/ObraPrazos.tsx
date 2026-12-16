@@ -17,8 +17,8 @@ import { fmtDataPura } from "./tempo";
 // A aba Prazos e reajuste da pagina da obra (prototipo final-kit, 03/12/2026; docs/adr/0027): o Prazo (as linhas do
 // tempo da execucao e da vigencia, a folga, a paralisacao e o ritmo), os Pedidos e cartas (cada oficio com o
 // desfecho, o envio feito fora do sistema e a resposta do orgao a' prorrogacao), o Encerramento, a Garantia e o
-// Reajuste. A regra mora em `app/prazos.py` e `app/pleitos.py`; o fluxo do oficio em elaboracao (FluxoOficio) e o
-// cartao de cada data-base (Reajuste) seguem no desenho antigo dentro de uma ilha `.ta-legado` (docs/backlog.md).
+// Reajuste (o cartao de cada data-base, no kit, em Reajuste.tsx). A regra mora em `app/prazos.py` e `app/pleitos.py`;
+// so' o fluxo do oficio em elaboracao (FluxoOficio) segue no desenho antigo dentro de uma ilha `.ta-legado` (docs/backlog.md).
 
 type Instrumento = InstrumentoPrazo & { nova_execucao_fim: string | null; nova_vigencia_fim: string | null };
 type Situacao = {
@@ -433,7 +433,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
       <PedidosECartas dados={dados} contratoId={contratoId} podeEditar={podeEditar} hoje={hoje} recarregar={recarregar} ir={ir} />
       <Garantia s={s} ir={ir} />
       <section className="ob-ancora" id="reajuste" aria-label="Reajuste">
-        <div className="ta-legado"><Reajuste contratoId={contratoId} podeEditar={podeEditar} /></div>
+        <Reajuste contratoId={contratoId} podeEditar={podeEditar} />
       </section>
     </div>
   );
