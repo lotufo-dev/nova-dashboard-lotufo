@@ -176,6 +176,16 @@ it("lida por OCR, a correção deixa trocar o tipo", async () => {
   expect((within(c).getByLabelText("Documento") as HTMLSelectElement).disabled).toBe(false);
 });
 
+it("lida por OCR, o aviso separa o selo da frase e a correção oferece a municipal de Várzea Grande (#1083)", async () => {
+  vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, ocr: true } });
+  render(<Teste />);
+  anexar(pdf("cndt.pdf"));
+  const c = await waitFor(() => { const f = ficha("cndt.pdf"); within(f).getByText("Confira"); return f; });
+  expect(c.textContent).toContain("lido por OCR O PDF não tinha texto");
+  fireEvent.click(within(c).getByRole("button", { name: /Corrigir/ }));
+  within(c).getByRole("option", { name: "Municipal (Várzea Grande)" });
+});
+
 it("o mesmo PDF já vigente (409 'use Corrigir'): a ficha oferece Corrigir, que manda corrigido=1", async () => {
   vi.mocked(apiForm)
     .mockResolvedValueOnce({ ok: true, leitura: LIDA })

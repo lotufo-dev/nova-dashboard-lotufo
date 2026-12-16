@@ -45,14 +45,14 @@ export type Painel = {
 };
 
 export const NOME_CURTO: Record<string, string> = {
-  federal: "Federal", estadual: "Estadual", municipal: "Municipal", fgts: "FGTS", trabalhista: "Trabalhista", falencia: "Falência",
+  federal: "Federal", estadual: "Estadual", municipal: "Municipal", municipal_vg: "Municipal VG", fgts: "FGTS", trabalhista: "Trabalhista", falencia: "Falência",
 };
 /** Quem emite cada certidao, em cinza ao lado do nome. */
 export const EMISSOR: Record<string, string> = {
-  federal: "RFB/PGFN", estadual: "SEFAZ/PGE-MT", municipal: "Cuiabá", fgts: "CRF", trabalhista: "CNDT", falencia: "TJMT",
+  federal: "RFB/PGFN", estadual: "SEFAZ/PGE-MT", municipal: "Cuiabá", municipal_vg: "Várzea Grande", fgts: "CRF", trabalhista: "CNDT", falencia: "TJMT",
 };
 /** A ordem fixa das certidoes no grupo da empresa. */
-export const ORDEM_CERTIDOES = ["federal", "estadual", "municipal", "fgts", "trabalhista", "falencia"];
+export const ORDEM_CERTIDOES = ["federal", "estadual", "municipal", "municipal_vg", "fgts", "trabalhista", "falencia"];
 
 // ----------------------------------------------------------------------------------------------------------- datas
 
