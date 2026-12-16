@@ -1,6 +1,6 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_LIDAS, useLeituraDasRespostas } from "./respostasOrgao";
+import { EVENTO_LEITURA_FEITA, EVENTO_RESPOSTAS_LIDAS, paragrafos, useLeituraDasRespostas } from "./respostasOrgao";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn(async (): Promise<unknown> => ({ novas: [] })) }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
@@ -54,5 +54,15 @@ describe("Disparo da leitura das respostas do órgão (issue #644)", () => {
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(ouvir).toHaveBeenCalledTimes(2);
     window.removeEventListener(EVENTO_LEITURA_FEITA, ouvir);
+  });
+});
+
+describe("paragrafos (#1016)", () => {
+  it("separa na linha em branco e guarda as linhas de cada parágrafo", () => {
+    expect(paragrafos("Bom dia,\r\n\r\nFavor enviar.\nObrigado.\n\n\n")).toEqual([["Bom dia,"], ["Favor enviar.", "Obrigado."]]);
+  });
+  it("texto numa linha só (resposta gravada antes da #1016) vira um parágrafo; vazio, nenhum", () => {
+    expect(paragrafos("Bom dia, favor enviar.")).toEqual([["Bom dia, favor enviar."]]);
+    expect(paragrafos("  \n ")).toEqual([]);
   });
 });

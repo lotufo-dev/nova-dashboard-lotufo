@@ -9,6 +9,7 @@ import { diaMes } from "./Passos";
 import { Arquivo, Bloco, CabecaBloco, EsperaLeitura, FeitoEm } from "./medicaoKit";
 import { doFaturamento, EVENTO_RESPOSTAS_LIDAS, type NotaDaResposta, type RespostaOrgao } from "./respostasOrgao";
 import { fmtDataPura, fmtHora } from "./tempo";
+import { CorpoResposta } from "./CorpoResposta";
 
 // O passo 4 da pagina da medicao (Notas), no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js pNotas e
 // pNotasConsorcio): o corpo que a pagina poe no painel do passo aberto, no lugar do bloco antigo (Notas + FRC por metade).
@@ -86,7 +87,7 @@ export function RespostasDoFaturamento({ medicaoId, aoChegar }: { medicaoId: num
                   <span className="k-mensagem__endereco">resposta ao espelho</span></span>
                 <time className="k-mensagem__data" dateTime={r.recebida_em}>{diaMes(r.recebida_em)} {fmtHora(r.recebida_em)}</time>
               </div>
-              {r.trecho && <div className="k-mensagem__corpo"><p className="k-texto">{r.trecho}</p></div>}
+              {r.trecho && <CorpoResposta texto={r.trecho} />}
               {r.anexos.length > 0 && (
                 <ul className="k-mensagem__anexos">
                   {r.anexos.map(a => {

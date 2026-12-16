@@ -15,7 +15,7 @@ Execucao) tem a resposta numa linha so', gravada na medicao de menor id, e ela a
 (`envio_medicoes`).
 
 Cada mensagem da conversa que nao e' de quem enviou vira uma linha em `medicao_respostas_orgao`: remetente, data e
-hora, assunto, trecho inicial (ate' 500 caracteres) e nomes dos anexos. O corpo inteiro nao e' gravado; dos anexos,
+hora, assunto, trecho inicial (ate' 500 caracteres, limpo pela #1016) e nomes dos anexos. O corpo inteiro nao e' gravado; dos anexos,
 so' a planilha .xlsx (#954, decisao do dono em 06/12/2026): ela vai para `medicao_resposta_planilhas` e, quando o
 leitor (`leitor_planilha`) acha nela o total da medicao, vira a proxima versao sozinha (`medicao_planilhas.usar_recebida`).
 Na conversa do e-mail do espelho, que vai ao faturamento, o PDF anexado (a nota fiscal) tambem e' baixado (#996, decisao
@@ -30,7 +30,7 @@ import time
 
 from app import nome_obra
 from app import (arquivos, auditoria, correio, db, falhas_envio, frc, graph, leitor_planilha, leitura_nfse, leitura_pdf,
-                 medicao_planilhas, notas, siga, tempo)
+                 medicao_planilhas, notas, siga, tempo, texto_resposta)
 
 log = logging.getLogger("app.respostas_orgao")
 
@@ -47,6 +47,8 @@ _CAMPOS = ("id, medicao_id, envio_id, remetente, remetente_nome, recebida_em, as
 
 def _linha(r) -> dict:
     d = dict(r)
+    # #1016: o trecho gravado antes da limpeza tambem sai limpo, na leitura, sem regravar o que foi lido
+    d["trecho"] = texto_resposta.limpar(d.get("trecho"))
     try:
         d["anexos"] = [str(x) for x in json.loads(d["anexos"] or "[]")]
     except ValueError:
@@ -356,7 +358,8 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
             planilhas = _ler_planilhas(c, msg, envio["numero"]) if envio["da_analise"] else []
             # #996: na conversa do espelho, o PDF da nota (baixado fora da transacao, como a planilha)
             pdfs = c.pdfs_da_mensagem(msg, TETO_PDF) if faturamento else []
-            trecho = " ".join(msg["texto"].split())[:TRECHO_MAX]
+            # #1016: so' o que a pessoa escreveu (sem imagem, link repetido e citado), com as quebras de linha dela
+            trecho = texto_resposta.limpar(msg["texto"])[:TRECHO_MAX]
             with db.mutacao(conn):
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, "
