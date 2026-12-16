@@ -30,7 +30,7 @@ export const POR_GRUPO = 8;
  *  detalhe, no peso 500 (a medicao prevista, cancelada ou desistida). */
 export type Opcao = { chave: string; numero?: string; principal: string; detalhe: string; situacao?: string; para: Rota;
   busca?: Filtros; secao?: string };
-export type IdSecao = "obras" | "medicoes" | "processos" | "notas" | "entidades";
+export type IdSecao = "obras" | "medicoes" | "processos" | "notas" | "entidades" | "ferramentas";
 export type Secao = { id: IdSecao; rotulo: string; total: number; opcoes: Opcao[] };
 
 /** Mac (e iPad com teclado): o atalho da busca e' Cmd+K; nos outros sistemas, Ctrl+K. O Ctrl+K do Mac fica com o
@@ -61,8 +61,27 @@ function data(iso: string | null): string {
 
 const PAPEL: Record<string, string> = { lotufo: "própria", consorcio: "consórcio", consorciada: "consorciada" };
 
-/** A resposta do servidor em secoes de opcoes, na ordem da tela; secao sem item nao aparece. */
-export function secoesDe(r: RespostaBusca): Secao[] {
+/** As ferramentas que a busca acha pelo nome (#1023), sem perguntar ao servidor: paginas fora do menu que a pessoa so'
+ *  acharia pelo endereco. `palavras`: o que pode ser digitado; cada palavra da pergunta precisa comecar uma delas. */
+type Ferramenta = { chave: string; principal: string; detalhe: string; palavras: string; para: Rota };
+const FERRAMENTAS: readonly Ferramenta[] = [
+  { chave: "f-ancoras", principal: "Âncoras DocuSign", detalhe: "Preparar PDF para assinatura",
+    palavras: "ancoras ancora docusign preparar pdf assinatura assinar", para: { tela: "ancoras-docusign" } },
+];
+
+/** As ferramentas que casam a pergunta. `permitida` diz se o perfil abre a pagina (a diretoria nao tem as ancoras). */
+export function ferramentasAchadas(q: string, permitida: (r: Rota) => boolean): Opcao[] {
+  const ts = termos(q);
+  if (!ts.length) return [];
+  return FERRAMENTAS
+    .filter(f => permitida(f.para))
+    .filter(f => { const ps = termos(f.palavras); return ts.every(t => ps.some(p => p.startsWith(t))); })
+    .map(({ chave, principal, detalhe, para }) => ({ chave, principal, detalhe, para }));
+}
+
+/** A resposta do servidor em secoes de opcoes, na ordem da tela; secao sem item nao aparece. `ferramentas`: as que
+ *  casam a pergunta (ferramentasAchadas), no fim. */
+export function secoesDe(r: RespostaBusca, ferramentas: Opcao[] = []): Secao[] {
   const secoes: Secao[] = [
     { id: "obras", rotulo: "Obras", total: r.obras.total,
       opcoes: r.obras.itens.map(o => ({ chave: `o${o.id}`, principal: o.nome, detalhe: juntar(o.contratante, o.orgao_sub),
@@ -88,6 +107,7 @@ export function secoesDe(r: RespostaBusca): Secao[] {
       opcoes: r.entidades.itens.map(e => ({ chave: `e${e.id}`, principal: e.nome, detalhe: juntar(e.cnpj, PAPEL[e.papel] ?? e.papel),
         para: { tela: "documentos" }, busca: { empresa: String(e.id) } })) });
   }
+  secoes.push({ id: "ferramentas", rotulo: "Ferramentas", total: ferramentas.length, opcoes: ferramentas });
   return secoes.filter(s => s.opcoes.length > 0);
 }
 

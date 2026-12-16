@@ -20,7 +20,7 @@ describe("itensMaisAcoes", () => {
   it("administração no Pagamento do par: recebimento das duas metades, final e Cancelar em vermelho no fim", () => {
     const itens = itensMaisAcoes(ctx(), () => {});
     expect(itens.map(i => i.rotulo)).toEqual([
-      "Registrar recebimento da medição", "Registrar recebimento do reajuste", "Marcar como medição final", "Cancelar a medição",
+      "Registrar recebimento da medição", "Registrar recebimento do reajuste", "Preparar PDF para assinatura (DocuSign)", "Marcar como medição final", "Cancelar a medição",
     ]);
     const cancelar = itens[itens.length - 1];
     expect(cancelar.perigo).toBe(true);
@@ -28,7 +28,7 @@ describe("itensMaisAcoes", () => {
   });
 
   it("a engenharia não registra recebimento", () => {
-    expect(rotulos(ctx({ admin: false }))).toEqual(["Marcar como medição final", "Cancelar a medição"]);
+    expect(rotulos(ctx({ admin: false }))).toEqual(["Preparar PDF para assinatura (DocuSign)", "Marcar como medição final", "Cancelar a medição"]);
   });
 
   it("quem só consulta não tem menu", () => {
@@ -49,10 +49,10 @@ describe("itensMaisAcoes", () => {
     const c = ctx({ m: prevista, grupo: [prevista], recebiveis: [] });
     const itens = itensMaisAcoes(c, () => {});
     expect(itens.map(i => i.rotulo)).toEqual([
-      "Corrigir o valor solicitado", "Marcar como medição final", "Registrar desistência", "Cancelar a medição",
+      "Corrigir o valor solicitado", "Preparar PDF para assinatura (DocuSign)", "Marcar como medição final", "Registrar desistência", "Cancelar a medição",
     ]);
-    expect(itens[2].separadorAntes).toBe(true);
-    expect(itens[3].separadorAntes).toBeUndefined();
+    expect(itens[3].separadorAntes).toBe(true);
+    expect(itens[4].separadorAntes).toBeUndefined();
   });
 
   it("com a nota já enviada não há desistência", () => {
@@ -71,6 +71,20 @@ describe("itensMaisAcoes", () => {
   });
 
   it("medição final marcada: Desmarcar no lugar de Marcar", () => {
-    expect(rotulos(ctx({ m: { ...base, final: 1 }, recebiveis: [] }))).toEqual(["Desmarcar a medição final", "Cancelar a medição"]);
+    expect(rotulos(ctx({ m: { ...base, final: 1 }, recebiveis: [] }))).toEqual(["Preparar PDF para assinatura (DocuSign)", "Desmarcar a medição final", "Cancelar a medição"]);
+  });
+
+  it("#1023: Preparar PDF para assinatura em todo estado da medição, com o boletim registrado ou não; abre a janela das âncoras", () => {
+    const estados: Medicao["estado"][] = ["prevista", "planilha_enviada", "boletim_recebido", "espelho_gerado", "protocolada", "recebida"];
+    for (const estado of estados) {
+      const abrir = vi.fn();
+      const x: Medicao = { ...base, estado };
+      const item = itensMaisAcoes(ctx({ m: x, grupo: [x], recebiveis: [] }), abrir).find(i => i.rotulo === "Preparar PDF para assinatura (DocuSign)");
+      expect(item, estado).toBeDefined();
+      item!.aoEscolher();
+      expect(abrir).toHaveBeenCalledWith("ancoras");
+    }
+    // quem so' consulta (a diretoria) nao tem a ferramenta
+    expect(rotulos(ctx({ podeEditar: false }))).not.toContain("Preparar PDF para assinatura (DocuSign)");
   });
 });

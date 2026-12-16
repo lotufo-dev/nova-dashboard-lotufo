@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "./api";
-import { ESPERA_MS, MAX_PERGUNTA, POR_GRUPO, ehMac, secoesDe, trechosAchados, type Opcao, type RespostaBusca } from "./buscaDados";
+import { ESPERA_MS, MAX_PERGUNTA, POR_GRUPO, ehMac, ferramentasAchadas, secoesDe, trechosAchados, type Opcao, type RespostaBusca } from "./buscaDados";
 import { Girador, IconeKit } from "./iconesKit";
-import { cliqueSimples, hrefDe, type Ir } from "./rota";
+import { cliqueSimples, hrefDe, type Ir, type Rota } from "./rota";
 
 // BUSCA UNICA no topo (#819; moldura do kit aprovada em 03/12/2026): obra, medicao, processo, nota e entidade, pela peca
 // .k-busca do kit. A moldura (Moldura.tsx) a desenha na barra a partir de 1280 px (--topo) e, abaixo disso, na fileira
@@ -28,8 +28,10 @@ function Realce({ texto, pergunta }: { texto: string; pergunta: string }) {
   return <>{partes}</>;
 }
 
-export default function Busca({ variante, ir, aoAbrir, aoEsc, campoRef }: {
+export default function Busca({ variante, ir, aoAbrir, aoEsc, campoRef, permitida }: {
   variante: "topo" | "linha"; ir: Ir;
+  /** se o perfil abre a pagina de uma ferramenta (#1023); sem ela, nenhuma ferramenta aparece */
+  permitida?: (r: Rota) => boolean;
   /** chamado depois de abrir um resultado (a moldura fecha a fileira) */
   aoAbrir?: () => void;
   /** Esc com a lista ja' fechada */
@@ -71,7 +73,7 @@ export default function Busca({ variante, ir, aoAbrir, aoEsc, campoRef }: {
   const erro = !!atual?.erro;
   const pronta = !!atual && atual.pergunta === pergunta;        // a resposta e' da pergunta que esta' no campo
   const lendo = !!pergunta && !pronta;
-  const secoes = atual?.dados ? secoesDe(atual.dados) : [];
+  const secoes = atual?.dados ? secoesDe(atual.dados, permitida ? ferramentasAchadas(atual.pergunta, permitida) : []) : [];
   const opcoes = secoes.flatMap(s => s.opcoes);
   const mostra = aberta && !!atual;
   const total = opcoes.length;

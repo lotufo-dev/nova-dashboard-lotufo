@@ -29,7 +29,7 @@ export type CtxMaisAcoes = {
 /** Os itens do "Mais ações" (so' as excecoes que valem no estado e no perfil), no padrao do kit, na ordem do prototipo
  *  (janelas.js, itensMenu): correcoes de valor, boletim, recebimento, medicao final e baixa; depois do separador, a
  *  desistencia e "Cancelar a medição" em vermelho, no fim. Os ids que `abrir` recebe: "atestado", "protocolado",
- *  "boletim", "diferenca", "receber-<id da metade>", "liberar", "final", "desfinal", "desistida", "cancelada". */
+ *  "boletim", "diferenca", "receber-<id da metade>", "liberar", "ancoras", "final", "desfinal", "desistida", "cancelada". */
 export function itensMaisAcoes(ctx: CtxMaisAcoes, abrir: (id: string) => void): ItemMenu[] {
   const { m, grupo, podeEditar, admin } = ctx;
   if (!podeEditar) return [];
@@ -47,6 +47,9 @@ export function itensMaisAcoes(ctx: CtxMaisAcoes, abrir: (id: string) => void): 
     }
   }
   if (ctx.envioRetido) itens.push(item("liberar", "Liberar o envio retido"));
+  // #1023: a ferramenta das ancoras do DocuSign em todo passo (o PDF a assinar nao e' so' o do boletim: complementares da
+  // nota, relatorios, pacote do protocolo). Nao grava nada na medicao; o link do passo Analise do orgao segue como atalho.
+  itens.push(item("ancoras", "Preparar PDF para assinatura (DocuSign)"));
   if (m.final === 1) itens.push(item("desfinal", "Desmarcar a medição final"));
   else if (!EXCECOES.includes(m.estado)) itens.push(item("final", "Marcar como medição final"));
   // a baixa nao mora aqui: so' na prevista antiga, pelo cartao dela no passo Planilha e carta (prototipo, decisao do dono)
