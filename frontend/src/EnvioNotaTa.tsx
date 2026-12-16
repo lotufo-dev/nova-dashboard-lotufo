@@ -154,7 +154,10 @@ export function ConferenciaNotas({ envios }: { envios: Envio[] }) {
   const numeros = [...new Set(graves.map(d => String(d.numero)))];
   // #1015: o tributo arredondado e o liquido que ele compensa sao a mesma diferenca: um aviso por nota, nao um por campo
   const porNota = new Map<number, typeof leves>();
-  for (const d of leves) porNota.set(d.nota_id, [...(porNota.get(d.nota_id) ?? []), d]);
+  for (const d of leves) {
+    const ja = porNota.get(d.nota_id) ?? [];
+    if (!ja.some(x => x.campo === d.campo)) porNota.set(d.nota_id, [...ja, d]);   // nota em duas medicoes do envio
+  }
   const levesPorNota = [...porNota.values()];
   return (
     <>
