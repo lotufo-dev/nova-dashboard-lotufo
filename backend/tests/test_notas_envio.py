@@ -1126,6 +1126,18 @@ def test_lista_traz_a_irma_em_outro_envio_so_onde_medicao_e_reajuste_vao_juntos(
     assert sinfra["irmas"] == []
 
 
+def test_reajuste_de_mesmo_numero_de_outra_competencia_com_par_proprio_nao_e_irma(svc):
+    """Issue #959: Projeto e Execucao em series de nº proprias. O reajuste nº 23 do projeto de 03/2026 (com o projeto
+    nº 23 dele) nao e' irma da execucao nº 23 de 09/2026 com o reajuste dela, nem o contrario."""
+    c, ids = svc
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+              "nota_emitida_em) VALUES (?, 23, 'projeto', '2026-03', 'protocolada', 1000, '2026-04-15')", (ids["sinfra"],))
+    c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+              "nota_emitida_em) VALUES (?, 23, 'reajuste', '2026-03', 'nota_emitida', 1000, '2026-04-15')",
+              (ids["sinfra"],))
+    c.commit()
+    assert all(x["irmas"] == [] for x in _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"]))
+
 def test_irma_bloqueada_ou_com_envio_montado_nao_e_oferecida(svc):
     """/code-review da PR do #172: o registro por fora nao pode contornar o bloqueio da irma nem descartar o envio
     montado dela; rascunho continua permitindo."""

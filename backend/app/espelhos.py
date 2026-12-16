@@ -368,7 +368,9 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
         _recusar_planilha_sendo_enviada(conn, numero, agora, por_tipo)
         _conferir_planilhas(conn, numero, agora, por_tipo, competencia)
         sem_boletim = _conferir_boletim(conn, numero, agora, por_tipo, justificativa_sem_boletim)
-        ids = {tipo: medicoes.criar_para_espelho(conn, usuario["id"], contrato_id, numero, tipo, competencia, valor)
+        reajuste_id = (agora.get("reajuste") or {}).get("id")
+        ids = {tipo: medicoes.criar_para_espelho(conn, usuario["id"], contrato_id, numero, tipo, competencia, valor,
+                                                 reajuste_id)
                for tipo, valor in por_tipo.items()}
         # UNIQUE (contrato_id, numero, versao) da 020: a versao segue a sequencia do numero, de todos os tipos
         versao = 1 + (conn.execute("SELECT COALESCE(MAX(versao), 0) FROM espelhos WHERE contrato_id=? AND numero=?",

@@ -76,6 +76,9 @@ DROP TABLE medicoes;
 ALTER TABLE medicoes_nova RENAME TO medicoes;
 
 CREATE UNIQUE INDEX medicoes_numero_tipo ON medicoes (contrato_id, numero, tipo) WHERE tipo <> 'reajuste';
+-- os parciais nao servem a' busca por `tipo=?` (o SQLite nao prova o WHERE deles): o indice do UNIQUE antigo volta,
+-- sem unicidade, para a busca por contrato, nº e tipo nao virar varredura da tabela
+CREATE INDEX medicoes_contrato_numero_tipo ON medicoes (contrato_id, numero, tipo);
 CREATE UNIQUE INDEX medicoes_reajuste_numero_competencia ON medicoes (contrato_id, numero, competencia)
     WHERE tipo = 'reajuste';
 

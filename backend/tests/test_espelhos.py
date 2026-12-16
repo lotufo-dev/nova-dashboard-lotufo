@@ -1553,3 +1553,32 @@ def test_prevista_levada_ao_espelho_direto_tambem_fica_com_os_passos_nao_feitos(
     espelhos.gerar(conn, u, cid, 44, "2026-01", {"medicao": 1_000_01}, justificativa_sem_boletim=JUSTIFICATIVA)
     d = medicoes.detalhe(conn, mid)
     assert (d["estado"], d["passos_nao_feitos"], d["pode_anexar_fora"]) == ("espelho_gerado", [1, 2], True)
+
+
+def test_gerar_de_novo_execucao_e_reajuste_em_outra_competencia_substitui(ambiente_projeto):
+    """Issue #959 (segunda revisao): trocar a competencia ao gerar de novo o espelho da execucao com o reajuste e'
+    correcao: o reajuste vai junto para a competencia nova e o espelho anterior e' substituido, sem reajuste novo."""
+    conn, u, cid = ambiente_projeto
+    e1 = espelhos.gerar(conn, u, cid, 4, "2026-02", {"medicao": 100, "reajuste": 7})
+    e2 = espelhos.gerar(conn, u, cid, 4, "2026-03", {"medicao": 100, "reajuste": 7})
+    assert _estado_espelho(conn, e1)[0] == "substituido"
+    assert [tuple(r) for r in conn.execute("SELECT tipo, competencia FROM medicoes ORDER BY id")] == [
+        ("execucao", "2026-03"), ("reajuste", "2026-03")]
+    assert sorted(m["tipo"] for m in espelhos.detalhe(conn, e2)["medicoes"]) == ["execucao", "reajuste"]
+
+
+def test_reajuste_da_execucao_nao_mexe_no_espelho_do_reajuste_do_projeto_de_mesmo_numero(ambiente_projeto):
+    """Issue #959: Projeto e Execucao em series proprias. O espelho do projeto nº 4 de 03/2026 com o reajuste dele,
+    protocolados, fica vigente; o espelho da execucao nº 4 de 11/2026 com reajuste cria o reajuste nº 4 de 11/2026."""
+    conn, u, cid = ambiente_projeto
+    e_proj = espelhos.gerar(conn, u, cid, 4, "2026-03", {"projeto": 500, "reajuste": 5})
+    for m in espelhos.detalhe(conn, e_proj)["medicoes"]:
+        medicoes.registrar_protocolo(conn, u["id"], m["id"], "2026-04-01", "CT-1", None, "manual")
+    antes = _estado_espelho(conn, e_proj)
+    e_exec = espelhos.gerar(conn, u, cid, 4, "2026-11", {"medicao": 100, "reajuste": 7})
+    assert _estado_espelho(conn, e_proj) == antes
+    assert [tuple(r) for r in conn.execute("SELECT tipo, competencia, estado FROM medicoes ORDER BY id")] == [
+        ("projeto", "2026-03", "protocolada"), ("reajuste", "2026-03", "protocolada"),
+        ("execucao", "2026-11", "espelho_gerado"), ("reajuste", "2026-11", "espelho_gerado")]
+    novas = {r[0] for r in conn.execute("SELECT id FROM medicoes WHERE competencia='2026-11'")}
+    assert {m["id"] for m in espelhos.detalhe(conn, e_exec)["medicoes"]} == novas

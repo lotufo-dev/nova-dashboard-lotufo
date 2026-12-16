@@ -317,6 +317,13 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
     return itens, notas, curtos
 
 
+def _tem_par(conn, m) -> bool:
+    """Issue #959: outra medicao ativa de mesmo contrato, nº e competencia que `m`."""
+    return conn.execute("SELECT 1 FROM medicoes WHERE contrato_id=? AND numero=? AND competencia=? AND id<>? "
+                        "AND estado NOT IN ('cancelada', 'desistida')",
+                        (m["contrato_id"], m["numero"], m["competencia"], m["id"])).fetchone() is not None
+
+
 def _irmas(conn, c: dict, familia: str, o: dict, ms: list[dict], hoje: datetime.date) -> list[dict]:
     """Issue #172: onde medicao e reajuste vao no mesmo e-mail (SINFRA, Pref. VG), a irma (mesmo numero, o outro tipo
     do par execucao x reajuste) com nota emitida que ficou fora deste envio, para o registro por fora leva-la junto.
@@ -337,6 +344,11 @@ def _irmas(conn, c: dict, familia: str, o: dict, ms: list[dict], hoje: datetime.
         o = medicoes.outra_metade(conn, m)
         if o is not None and "projeto" in (m["tipo"], o["tipo"]) and o["estado"] == "nota_emitida":
             candidatas.append(o)
+        # issue #959: com o Projeto e a Execucao em series de nº proprias, o reajuste nº 4 do projeto de 03/2026 nao e'
+        # irma da execucao nº 4 de 11/2026. A irma de outra competencia so' vem quando nem ela nem esta medicao tem par
+        # na propria competencia (como `sincronizacao_rm._irma_valida`)
+        candidatas = [r for r in candidatas if r["competencia"] == m["competencia"]
+                      or not (_tem_par(conn, r) or _tem_par(conn, m))]
         for r in candidatas:
             if r["id"] in dentro or any(p["situacao"] != "rascunho" for p in _ativos(conn, _etapa(familia), r["id"])):
                 continue

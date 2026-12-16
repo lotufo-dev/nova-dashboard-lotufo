@@ -491,18 +491,25 @@ ESTADOS_ENCERRADOS = ("cancelada", "desistida")
 
 
 def _irma_valida(conn, medicao_id: int) -> int | None:
-    """A metade valida do par "Nª Medição + Reajuste" (mesmo contrato e numero, o outro tipo execucao x reajuste; com
-    dois reajustes do nº, #959, o da mesma competencia),
+    """A metade valida do par "Nª Medição + Reajuste" (mesmo contrato e numero, o outro tipo execucao x reajuste),
     como a pagina da medicao forma o grupo (#557): nenhuma quando esta medicao ou a irma esta' encerrada."""
     m = conn.execute("SELECT contrato_id, numero, tipo, estado, competencia FROM medicoes WHERE id=?",
                      (medicao_id,)).fetchone()
     outro = {"execucao": "reajuste", "reajuste": "execucao"}
     if m is None or m["tipo"] not in outro or m["estado"] in ESTADOS_ENCERRADOS:
         return None
-    r = conn.execute(f"SELECT id FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? "
-                     f"AND estado NOT IN ({','.join('?' * len(ESTADOS_ENCERRADOS))}) "
-                     "ORDER BY competencia<>?, id LIMIT 1",
-                     (m["contrato_id"], m["numero"], outro[m["tipo"]], *ESTADOS_ENCERRADOS, m["competencia"])).fetchone()
+    fora = ",".join("?" * len(ESTADOS_ENCERRADOS))
+    # issue #959: a da mesma competencia; de outra, so' entre duas que nao tem par na propria competencia (com o
+    # Projeto e a Execucao em series proprias, o reajuste do projeto nº 4 nao e' irma da execucao nº 4)
+    r = conn.execute(
+        f"SELECT x.id FROM medicoes x WHERE x.contrato_id=? AND x.numero=? AND x.tipo=? AND x.estado NOT IN ({fora}) "
+        "AND (x.competencia=? OR (NOT EXISTS (SELECT 1 FROM medicoes y WHERE y.contrato_id=x.contrato_id "
+        f"AND y.numero=x.numero AND y.competencia=x.competencia AND y.id<>x.id AND y.estado NOT IN ({fora})) "
+        "AND NOT EXISTS (SELECT 1 FROM medicoes z WHERE z.contrato_id=x.contrato_id AND z.numero=x.numero "
+        f"AND z.competencia=? AND z.id<>? AND z.estado NOT IN ({fora})))) "
+        "ORDER BY x.competencia<>?, x.id LIMIT 1",
+        (m["contrato_id"], m["numero"], outro[m["tipo"]], *ESTADOS_ENCERRADOS, m["competencia"], *ESTADOS_ENCERRADOS,
+         m["competencia"], medicao_id, *ESTADOS_ENCERRADOS, m["competencia"])).fetchone()
     return r["id"] if r else None
 
 

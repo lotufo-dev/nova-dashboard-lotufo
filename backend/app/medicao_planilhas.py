@@ -289,7 +289,7 @@ def reajuste_do_numero(conn, contrato_id: int, numero: int, competencia: str, ti
     minusculo = f"{nome[0].lower()}{nome[1:]}"
     if tipo == "projeto" and execucao_do_mesmo_numero(conn, contrato_id, numero, competencia) is not None:
         raise ValueError(f"A {minusculo} acompanha a medição {numero} de execução: deixe o reajuste em branco")
-    r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia)
+    r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, tipo)
     if r is None:
         return None
     if r["estado"] != "prevista":
