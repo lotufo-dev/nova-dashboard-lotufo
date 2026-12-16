@@ -40,7 +40,9 @@ type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
   documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
-  conferencia: Diferenca[]; faltam: number; estado: string };
+  conferencia: Diferenca[]; faltam: number; estado: string;
+  // issue #1027: a FRC assinada por fora com outro numero gerou de novo a FRC com o numero dela
+  frc_renumerada?: number | null };
 
 /** Quantas notas esperadas ja' chegaram, para o selo "n de N" do passo (no par, somado nas duas metades). */
 export type ContagemNotas = { feitas: number; total: number };
@@ -167,7 +169,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     if (!r.leitura.ok) {
       return r.nota_id === null && r.leitura.motivo !== "fatura"
         ? { icone: "erro", titulo: `${nome}: ${motivoLeitura(r.leitura.motivo)}: informe número, data e valor`, apoio: "Informar número, data e valor", manual: r.documento_id }
-        : { icone: "info", titulo: "Anexado como fatura do consórcio", apoio: nome };
+        : r.frc_renumerada
+          ? { icone: "feito", titulo: `FRC assinada nº ${r.frc_renumerada} anexada; FRC gerada de novo com o nº ${r.frc_renumerada}`, apoio: nome }
+          : { icone: "info", titulo: "Anexado como fatura do consórcio", apoio: nome };
     }
     if (r.nota_id === null) return { icone: "info", titulo: `Nota ${r.leitura.numero} lida e guardada (o emissor não é a Lotufo)`, apoio: nome };
     const divergentes = r.conferencia.filter(d => d.grau === "divergente").map(d => CAMPO[d.campo] ?? d.campo);

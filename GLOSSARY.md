@@ -217,7 +217,8 @@ Os comprovantes mensais de folha e encargos de uma entidade, por competência.
 
 **FRC**:
 Fatura de Recebimento de Consórcio: a página que soma as notas das consorciadas de uma medição e vai ao órgão
-com elas.
+com elas. O número da assinada manda: assinada por fora com outro número, e com as mesmas notas e valores, a
+dashboard gera a FRC de novo com o número dela; número de outra medição é recusado (#1027).
 
 **Nota substituída**:
 Na obra de consórcio, a nota anexada à medição que a FRC não soma mais, porque outra nota da mesma empresa e
