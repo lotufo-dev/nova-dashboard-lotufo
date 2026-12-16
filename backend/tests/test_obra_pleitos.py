@@ -431,3 +431,9 @@ def test_outra_carta_com_o_codigo_do_siga_tira_o_processo_de_so_no_siga(obra):
     cl.post(f"/api/contratos/{cid}/cartas-externas", data={"tipo": "reequilibrio", "data": _dia(-5), "meio": "siga_sei",
                                                            "protocolo": "Xyz789Reeq"})
     assert cl.get(f"/api/contratos/{cid}/prazos").json()["siga_sem_carta"] == []
+
+
+def test_indenizatorio_com_prazo_no_nome_nao_e_carta_de_aditivo(obra):
+    cl, cid = obra
+    _processo(cid, "Ind123Praz", "Obra de teste · Indenizatório do prazo parado", categoria="indenizatorios")
+    assert cl.get(f"/api/contratos/{cid}/prazos").json()["siga_sem_carta"] == []

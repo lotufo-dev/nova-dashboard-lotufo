@@ -262,7 +262,7 @@ export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar }: {
     try {
       const c = await apiForm<CartaExterna & { oficio_repetido?: string[] }>(`/api/contratos/${contratoId}/cartas-externas`, f);
       const repetido = c.oficio_repetido?.length ? ` O nº ${c.numero_oficio} também está em: ${c.oficio_repetido.join(", ")}.` : "";
-      aoGravar(`${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""} registrado, enviado em ${data(dia)}. Nenhum e-mail saiu do sistema.${repetido}`);
+      aoGravar(`Carta registrada: ${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}. Nenhum e-mail saiu do sistema.${repetido}`);
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (
@@ -318,7 +318,7 @@ export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: Carta
     setGravando(true); setErro("");
     try {
       await api(`/api/cartas-externas/${carta.id}/remover`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) });
-      aoGravar(`${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""} removido da lista.`);
+      aoGravar(`Carta removida da lista: ${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""}.`);
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
   return (

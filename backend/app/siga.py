@@ -1852,7 +1852,8 @@ def aditivos_sem_carta(conn, contrato_id: int) -> list[dict]:
         if _categoria(p) == "medicoes":
             continue
         texto_nome = " ".join(x for x in (p["nome"], p["complemento"]) if x)
-        if p["categoria"] != "aditivos" and not _PRAZO_NO_NOME.search(texto_nome):
+        # Aditivos; em Outros, so' o que o nome diz ser prazo. Indenizatorio nao e' carta de aditivo.
+        if not (p["categoria"] == "aditivos" or (p["categoria"] == "outros" and _PRAZO_NO_NOME.search(texto_nome))):
             continue
         chaves = {normalizar_numero(x) for x in (p["codigo"], p["numero"]) if x}
         if chaves & citados:

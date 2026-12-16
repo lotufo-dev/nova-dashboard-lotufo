@@ -65,6 +65,7 @@ ROTAS_UPLOAD = tuple((metodo, re.compile(padrao)) for metodo, padrao in (
     ("POST", rf"/api/medicoes/{_ID}/assinados/(previa|enviar|envio-externo)"),
     ("POST", rf"/api/medicoes/{_ID}/assinatura-com-pdf"),
     ("POST", r"/api/notas/envio-externo"),                        # .eml do envio feito fora
+    ("POST", rf"/api/contratos/{_ID}/cartas-externas"),          # issue #1082: o PDF da carta enviada por fora
     ("POST", rf"/api/pleitos/{_ID}/(anexos|assinado|envio-externo)"),     # envio-externo: a carta protocolada, opcional
     ("POST", rf"/api/pleitos/{_ID}/previsao/(ler|planilha)"),     # issue #272: ler e aceitar a planilha de previsao
     ("POST", rf"/api/protocolos/{_ID}/(pecas|assinado|numero-orgao)"),
