@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { JanelaEnvioExterno, type PleitoObra } from "./ObraPrazos";
+import type { Cabecalho } from "./obraDados";
+import ObraPrazos, { JanelaEnvioExterno, type PleitoObra } from "./ObraPrazos";
 
 // Issue #1082, item 1: a carta de prazo protocolada antes de existir na dashboard entra com a data real e a
 // justificativa. O servidor e' simulado; o dado, inventado.
@@ -20,7 +21,7 @@ function abrir() {
 const data = () => document.querySelector<HTMLInputElement>('input[type="date"]')!;
 const botao = () => screen.getByRole("button", { name: "Registrar envio" });
 
-afterEach(() => { cleanup(); apiForm.mockReset(); });
+afterEach(() => { cleanup(); apiForm.mockReset(); api.mockReset(); });
 
 describe("Registrar envio externo da carta", () => {
   it("data no dia da criação ou depois: sem justificativa", () => {
@@ -42,5 +43,28 @@ describe("Registrar envio externo da carta", () => {
     await waitFor(() => expect(aoGravar).toHaveBeenCalled());
     const f = apiForm.mock.calls[0][1] as FormData;
     expect([f.get("data"), f.get("meio"), f.get("justificativa")]).toEqual(["2026-11-03", "siga_sei", "Protocolada no SIGA antes da dashboard"]);
+  });
+});
+
+// Issue #1082, item 2: o processo de aditivo que so' esta' no SIGA aparece em Pedidos e cartas, com o caminho para
+// registrar a carta.
+const CAB = { id: 7, obra: "001/2026 · Obra de Exemplo", execucao_fim: "2026-11-30", dias_execucao: -16, vigencia_fim: "2027-06-30",
+  dias_vigencia: 196, status: "ativo" } as Cabecalho;
+const SITUACAO = { execucao_fim: "2026-11-30", dias_execucao: -16, vigencia_fim: "2027-06-30", dias_vigencia: 196, vigencia_automatica: false,
+  folga: { exigida: null, real: null, quebrada: false }, paralisacao: null, pedido: null, endosso: null, encerramento: null, instrumentos: [] };
+
+describe("Pedidos e cartas com processo só no SIGA", () => {
+  it("lista o processo com o código e o selo \"só no SIGA\"", async () => {
+    api.mockImplementation(async (url: string) => {
+      if (url === "/api/contratos/7/prazos") return { situacao: SITUACAO, historico: "", pleitos: [],
+        siga_sem_carta: [{ id: 3, codigo: "Abc123Prazo", numero: null, nome: "Obra de Exemplo · Aditivo de prazo", link: null }] };
+      throw new Error(`sem dado: ${url}`);
+    });
+    render(<ObraPrazos c={CAB} ficha={null} contratoId={7} podeEditar versao={0} aoMudar={() => {}} hoje="2026-12-16" ir={() => {}} />);
+    const item = (await screen.findByText("Obra de Exemplo · Aditivo de prazo")).closest("li")!;
+    expect(item.textContent).toContain("Abc123Prazo");
+    expect(item.textContent).toContain("Registrar envio externo com este código");
+    expect(item.textContent).toContain("só no SIGA");
+    expect(screen.queryByText("Nenhum pedido nem carta.")).toBeNull();
   });
 });

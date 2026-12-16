@@ -43,8 +43,10 @@ export type PleitoObra = Pleito & {
   /** carimbo UTC do banco: a data do envio antes dele (no dia local) pede a justificativa (issue #1082) */
   criado_em?: string | null;
 };
+/** Processo de aditivo no SIGA da obra que nenhuma carta registrada aqui cita no nº do protocolo (issue #1082). */
+export type SigaSemCarta = { id: number; codigo: string | null; numero: string | null; nome: string; link: string | null };
 export type DadosPrazos = { situacao: Situacao; historico: string; sugestao?: SugestaoDias | null; pleitos: PleitoObra[];
-  pedidos_valor?: PedidoValor[] };
+  pedidos_valor?: PedidoValor[]; siga_sem_carta?: SigaSemCarta[] };
 
 type Props = {
   c: Cabecalho; ficha: Ficha | null | undefined; contratoId: number; podeEditar: boolean; versao: number;
@@ -295,6 +297,7 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
   const [aviso, setAviso] = useState("");
   const s = dados.situacao;
   const pedidosValor = dados.pedidos_valor ?? [];
+  const noSiga = dados.siga_sem_carta ?? [];
   const aberto = dados.pleitos.find(p => p.tipo === "prazo" && p.origem === "sistema" && p.situacao !== "enviado" && p.situacao !== "descartado");
   const enviadosPrazo = dados.pleitos.filter(p => p.tipo === "prazo" && p.situacao === "enviado")
     .sort((a, b) => (b.enviado_em ?? "").localeCompare(a.enviado_em ?? "") || b.id - a.id);
@@ -330,8 +333,8 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
             )}
           </div>
         ))}
-        {linhas.length + pedidosValor.length === 0 && !emTrabalho.length && !novo && <Vazio>Nenhum pedido nem carta.</Vazio>}
-        {linhas.length + pedidosValor.length > 0 && (
+        {linhas.length + pedidosValor.length + noSiga.length === 0 && !emTrabalho.length && !novo && <Vazio>Nenhum pedido nem carta.</Vazio>}
+        {linhas.length + pedidosValor.length + noSiga.length > 0 && (
           <ul className="k-lista">
             {linhas.map(p => {
               const selos = selosDoPleito(p, s.instrumentos, s.pedido?.id ?? null);
@@ -364,6 +367,21 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
                 <span className="k-lista__acao">{p.atendido_por ? <Selo tom="bom" pequeno>atendido pelo {p.atendido_por.rotulo}</Selo> : <Selo tom="alerta" pequeno>sem resposta</Selo>}</span>
               </li>
             ))}
+            {noSiga.map(p => {
+              const id = p.codigo ?? p.numero ?? "";
+              return (
+                <li className="k-lista__item" key={`siga-${p.id}`} id={`siga-${p.id}`}>
+                  <span className="k-lista__textos">
+                    <span className="k-lista__titulo">{p.nome}</span>
+                    <span className="k-lista__apoio">
+                      {p.link ? <a className="k-link" href={p.link} target="_blank" rel="noreferrer">{id}</a> : id}
+                      {" · "}a carta ainda não está registrada aqui: em Solicitar prorrogação, crie o pedido e use Registrar envio externo com este código no nº do protocolo
+                    </span>
+                  </span>
+                  <span className="k-lista__acao"><Selo tom="alerta" pequeno>só no SIGA</Selo></span>
+                </li>
+              );
+            })}
           </ul>
         )}
         {dados.historico && (

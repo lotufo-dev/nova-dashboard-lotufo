@@ -331,3 +331,37 @@ def test_em_aberto_do_cabecalho_poe_a_parte_o_mesmo_que_o_financeiro(obra, monke
         "total": [v(100), v(200)], "anteriores": [v(1)], "sem_atualizacao": [v(20)], "notas_sem_medicao": [v(300)]})
     ea = cl.get(f"/api/contratos/{cid}/cabecalho").json()["em_aberto"]
     assert ea == {"valor_centavos": 300, "linhas": 2, "a_parte_centavos": 321}
+
+
+# --- issue #1082, item 2: a carta de prazo que so' esta' no SIGA ------------------------------------------------------
+
+def _processo(cid, codigo, nome, categoria="aditivos", complemento=None, medicao_id=None):
+    c = db.get_conn()
+    try:
+        pid = c.execute("INSERT INTO siga_processos (codigo, nome, contrato_id, categoria, complemento, medicao_id) "
+                        "VALUES (?,?,?,?,?,?)", (codigo, nome, cid, categoria, complemento, medicao_id)).lastrowid
+        c.commit()
+        return pid
+    finally:
+        c.close()
+
+
+def test_processo_de_aditivo_no_siga_aparece_em_pedidos_e_cartas_ate_a_carta_ser_registrada(obra):
+    cl, cid = obra
+    _processo(cid, "Abc123Prazo", "Obra de teste · Aditivo de prazo")
+    _processo(cid, "Out123Nada", "Obra de teste · Certidão", categoria="outros")             # nao e' aditivo
+    _processo(cid, "Out456Pror", "Obra de teste", categoria="outros", complemento="Prorrogação")  # o nome diz prazo
+    sem = cl.get(f"/api/contratos/{cid}/prazos").json()["siga_sem_carta"]
+    assert [p["codigo"] for p in sem] == ["Abc123Prazo", "Out456Pror"]
+    c = db.get_conn()
+    try:
+        aviso = next(a for a in prazos.avisos(c) if a["contrato_id"] == cid and a["tipo"] == "instrumento_pendente")
+    finally:
+        c.close()
+    assert "2 processos de aditivo no SIGA sem a carta em Pedidos e cartas" in aviso["mensagem"]
+    # a carta registrada por fora com o codigo do processo no nº do protocolo tira o processo da lista
+    pid = _pleito(cid, criado=-1)
+    r = cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-30), "meio": "siga_sei", "protocolo": "abc123prazo",
+                                                           "justificativa": "Protocolada no SIGA antes da dashboard"})
+    assert r.status_code == 200, r.text
+    assert [p["codigo"] for p in cl.get(f"/api/contratos/{cid}/prazos").json()["siga_sem_carta"]] == ["Out456Pror"]

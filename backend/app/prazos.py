@@ -597,8 +597,14 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                                         destino=destino, **quando),
                             "quem_age": "lotufo" if deferido else "orgao", "pleito_id": s["pedido"]["id"]})
             elif dias is not None and dias < 0:
+                # issue #1082: a carta protocolada por fora que esta' no SIGA e ainda nao foi registrada aqui
+                from app import siga
+                no_siga = len(siga.aditivos_sem_carta(conn, cid))
+                sem = ("sem pedido de prorrogação" if not no_siga else
+                       f"sem pedido de prorrogação registrado ({texto.contar(no_siga, 'processo', 'processos')} de "
+                       f"aditivo no SIGA sem a carta em Pedidos e cartas)")
                 out.append(_av.aviso("instrumento_pendente", "critico",
-                                     f"execução vencida há {texto.dias(-dias)}, sem pedido de prorrogação",
+                                     f"execução vencida há {texto.dias(-dias)}, {sem}",
                                      cid, nome, dias=dias, publico=("operacao", "diretoria"), destino=destino,
                                      data=s["execucao_fim"], sentido="prazo"))
             elif s["nivel_execucao"] != "normal":

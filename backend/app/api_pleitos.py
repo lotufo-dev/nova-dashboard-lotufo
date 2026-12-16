@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StrictInt
 
-from app import arquivos, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, reajuste
+from app import arquivos, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, reajuste, siga
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
@@ -198,7 +198,9 @@ def prazos_da_obra(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=Fal
             "sugestao": prazos.sugestao_dias(conn, contrato_id),
             "pleitos": [_detalhe(conn, p["id"]) for p in pleitos.listar(conn, contrato_id, ("prazo", "conclusao"))],
             # issue #398: pedidos de aditivo de valor do cadastro, com o aditivo que os atendeu (sem carta nem envio)
-            "pedidos_valor": prazos.pedidos_de_valor(conn, contrato_id)}
+            "pedidos_valor": prazos.pedidos_de_valor(conn, contrato_id),
+            # issue #1082: processos de aditivo no SIGA da obra que nenhuma carta registrada aqui cita
+            "siga_sem_carta": siga.aditivos_sem_carta(conn, contrato_id)}
 
 
 @router.post("/api/contratos/{contrato_id}/pleitos", status_code=201)
