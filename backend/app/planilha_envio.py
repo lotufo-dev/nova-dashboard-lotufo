@@ -219,7 +219,8 @@ def situacao(conn, medicao_id: int) -> dict:
 
 def _tem_carta_montada(conn, m: dict) -> bool:
     r = conn.execute("SELECT carta_medicao FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()
-    return bool(r) and m["tipo"] in cartas_medicao.COM_CARTA and carta_montada(dict(r))
+    return (bool(r) and cartas_medicao.tem_carta(conn, m) and carta_montada(dict(r))
+            and cartas_medicao.cadastro_da_medicao(conn, m, dict(r)) is not None)
 
 
 # --- pecas do orgao --------------------------------------------------------------------------------

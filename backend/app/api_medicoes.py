@@ -740,6 +740,31 @@ def revisar_planilha(medicao_id: ID,
     return _ler_grupos(conn, usuario["id"], r, validados)
 
 
+@router.post("/api/medicoes/{medicao_id}/reajuste-atrasado", status_code=201)
+def registrar_reajuste_atrasado(medicao_id: ID,
+                                valor: str = Form(..., max_length=40),
+                                data_base_mes: str | None = Form(None, pattern=COMPETENCIA),
+                                planilha: UploadFile = File(...),
+                                usuario: dict = Depends(exigir("editar_cadastros")),
+                                conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #966: o reajuste de uma medicao cuja planilha/carta ja' saiu sem ele ganha planilha/carta propria (a
+    planilha de reajuste, .xlsx), e segue o passo "Planilha e carta" na pagina dele: a carta do reajuste e o envio num
+    e-mail so' dele. `medicao_id` e' a principal (execucao, ou projeto sem execucao de mesmo nº)."""
+    _medicao_existe(conn, medicao_id)
+    try:
+        dados = {"valor_centavos": _centavos(valor, com_sinal=True), "data_base_mes": data_base_mes or None}
+        medicao_planilhas.conferir_reajuste_atrasado(conn, medicao_id, dados)   # recusa antes de gravar a planilha
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+    validados = [None, (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx")),
+                        "xlsx")]
+    try:
+        return _gravar_e_registrar(conn, validados, lambda anexos: medicao_planilhas.registrar_reajuste_atrasado(
+            conn, usuario["id"], medicao_id, dados, anexos))
+    except ValueError as e:
+        raise _erro_do_cliente(conn, e)
+
+
 @router.get("/api/medicoes/{medicao_id}/planilhas/comparacao")
 def comparar_planilhas(medicao_id: ID, de: int | None = Query(None, ge=1, le=9999),
                        para: int | None = Query(None, ge=1, le=9999),

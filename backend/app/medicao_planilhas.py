@@ -49,6 +49,8 @@ def acumulado_anterior(conn, contrato_id: int, tipo: str, numero: int, competenc
     versao nova (`registrar`, `revisar`, `usar_recebida`). A versao ja' gravada guarda o seu
     `acumulado_anterior_centavos` (`versoes`, auditoria) como historico: nao se recalcula. Soma em Python: o SUM do
     SQLite e' int64 e estoura com valores que cabem um a um na coluna (mesmo motivo de paineis.saldo)."""
+    if tipo == "reajuste":          # #966: a planilha/carta do reajuste atrasado nao acumula
+        return 0
     if tipo == "execucao":
         serie, params = "((tipo='execucao' AND numero<?) OR (tipo='projeto' AND competencia<?))", (numero, competencia)
     else:
@@ -71,7 +73,9 @@ def _anterior(conn, contrato_id: int, tipo: str, numero: int):
 def avisos(conn, contrato_id: int, tipo: str, numero: int, competencia: str, inicio: str) -> list[str]:
     """Avisos que NAO impedem a gravacao: periodo que se sobrepoe ao da medicao anterior ou pula dias depois
     dela, e competencia anterior a da medicao anterior. Anterior sem periodo registrado (historico) nao avisa
-    sobre o periodo."""
+    sobre o periodo. O reajuste atrasado (#966) tem o periodo da principal: nao avisa."""
+    if tipo == "reajuste":
+        return []
     ant = _anterior(conn, contrato_id, tipo, numero)
     if ant is None:
         return []
@@ -437,6 +441,108 @@ def revisar(conn, usuario_id: int, medicao_id: int, dados: dict, anexos: dict) -
         pedido = dados["valor_centavos"] if m["estado"] == "planilha_gerada" else m["valor_protocolado_centavos"]
         saldo = _saldo(conn, m["contrato_id"], m["tipo"], acumulado, pedido)
     return {"medicao_id": medicao_id, "versao": versao, "estado": m["estado"], "avisos": avisos_, **saldo}
+
+
+# --- issue #966: o reajuste atrasado, com planilha/carta e envio proprios -------------------------------------------
+
+REAJUSTE_ATRASADO = "medicao.reajuste_atrasado"
+
+
+def com_planilha_propria(conn, m: dict) -> bool:
+    """O reajuste atrasado (#966): a medicao de reajuste com planilha/carta propria (versao registrada). Ela tem o
+    passo "Planilha e carta", a carta do reajuste e o envio num e-mail so' dela."""
+    return m["tipo"] == "reajuste" and conn.execute(
+        "SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1", (m["id"],)).fetchone() is not None
+
+
+def _principal_saiu(p: dict) -> bool:
+    """A planilha/carta da principal ja' saiu (pelo sistema ou por fora), ou ela ja' passou do passo."""
+    return bool(p["planilha_enviada_em"]) or p["estado"] not in ("prevista", "planilha_gerada")
+
+
+def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[dict, dict | None, str | None,
+                                                                                int | None]:
+    """Issue #966 (decisao do dono de 16/12/2026: carta e envio pelo sistema): o reajuste de uma medicao cuja
+    planilha/carta ja' saiu sem ele (o da 1a e o da 2a dos Terminais BRT, o da 29a do Leblon) ganha planilha/carta
+    propria, com a carta do reajuste e o e-mail so' dele. Recusas sem gravar nada (ValueError). Devolve (principal,
+    reajuste existente ou None, data-base, ciclo). O reajuste e' o da principal: mesmo nº e competencia
+    (`medicoes.reajuste_da_chave`, #959); a prevista dele recebe a planilha, e o que ja' congelou, ja' tem planilha ou
+    ja' passou do espelho e' recusado."""
+    p = conn.execute("SELECT * FROM medicoes WHERE id=?", (principal_id,)).fetchone()
+    if p is None:
+        raise ValueError("Medição não encontrada")
+    p = dict(p)
+    nome = nome_medicao(p["numero"], p["tipo"])
+    if p["tipo"] not in TIPOS:
+        raise ValueError("O reajuste atrasado parte da medição de execução ou de projeto")
+    if p["estado"] in ("cancelada", "desistida"):
+        raise ValueError(f"{nome} está {rotulo_estado(p['estado'])}")
+    if p["tipo"] == "projeto" and execucao_do_mesmo_numero(conn, p["contrato_id"], p["numero"], p["competencia"]):
+        raise ValueError(f"O reajuste da medição {p['numero']} acompanha a de execução: registre-o por ela")
+    if not _principal_saiu(p):
+        raise ValueError(f"A planilha/carta da {nome[0].lower()}{nome[1:]} ainda não foi enviada: o reajuste vai "
+                         "junto dela, no campo Reajuste da planilha/carta")
+    if dados.get("valor_centavos") is None:
+        raise ValueError("Informe o valor do reajuste")
+    if dados["valor_centavos"] < 0:      # a versao da planilha/carta guarda pedido >= 0 (CHECK da tabela)
+        raise ValueError("O reajuste negativo não sai em planilha/carta própria: registre-o pela medição de reajuste")
+    r = medicoes.reajuste_da_chave(conn, p["contrato_id"], p["numero"], p["competencia"], p["tipo"])
+    nome_r = nome_medicao(p["numero"], "reajuste")
+    if r is not None:
+        r = dict(r)
+        if r["competencia"] != p["competencia"]:
+            raise ValueError(f"{nome_r} já existe neste contrato com a competência {_mes_br(r['competencia'])}")
+        if r["estado"] != "prevista" or com_planilha_propria(conn, r):
+            raise ValueError(f"{nome_r} já está {rotulo_estado(r['estado'])}" + (
+                " com planilha/carta própria" if r["estado"] == "prevista" else ""))
+        if r["planilha_enviada_em"]:
+            raise ValueError(f"O pedido da {nome_r[0].lower()}{nome_r[1:]} congelou no envio da planilha/carta da "
+                             "medição: ele já foi ao órgão")
+        if r["valor_protocolado_origem"] == "espelho":
+            raise ValueError(f"O pedido da {nome_r[0].lower()}{nome_r[1:]} vem do espelho")
+    escolhida = dados.get("data_base_mes") or (r["data_base_mes"] if r is not None else None)
+    base, ciclo = reajuste.base_e_ciclo_da_medicao(conn, p["contrato_id"], p["competencia"], escolhida, p["numero"])
+    return p, r, base, ciclo
+
+
+def _periodo_da_principal(p: dict) -> tuple[str, str]:
+    if p["periodo_inicio"] and p["periodo_fim"]:
+        return p["periodo_inicio"], p["periodo_fim"]
+    from app import espelho
+    ini, fim = espelho.periodo_do_mes(p["competencia"])
+    return ini, fim
+
+
+def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados: dict, anexos: dict) -> dict:
+    """Issue #966: a medicao de reajuste da principal (a prevista dela, ou uma nova) vai a `planilha_gerada` com o
+    pedido, a data-base, o ciclo e o periodo da principal, e a versao 1 da planilha/carta dela, com a planilha de
+    reajuste (.xlsx). Dali em diante ela segue o passo "Planilha e carta" como a principal: a carta do reajuste
+    (montada pelo texto `reajuste` do cadastro, com o PDF da planilha de reajuste; sem o texto, a carta pronta
+    anexada), o envio pelo sistema num e-mail so' dela, ou o registro por fora."""
+    with db.mutacao(conn):
+        p, r, base, ciclo = conferir_reajuste_atrasado(conn, principal_id, dados)
+        valor = dados["valor_centavos"]
+        medicoes.conferir_sinal("reajuste", valor)
+        ini, fim = _periodo_da_principal(p)
+        if r is None:
+            rid = medicoes.criar(conn, usuario_id, {"contrato_id": p["contrato_id"], "numero": p["numero"],
+                                                    "tipo": "reajuste", "competencia": p["competencia"],
+                                                    "valor_centavos": valor, "data_base_mes": base, "ciclo": ciclo})
+            antes = None
+        else:
+            rid, antes = r["id"], {k: r[k] for k in (*CAMPOS_REAJUSTE, "estado", "periodo_inicio", "periodo_fim")}
+        cur = conn.execute(
+            "UPDATE medicoes SET estado='planilha_gerada', valor_protocolado_centavos=?, valor_protocolado_origem='manual', "
+            "data_base_mes=?, ciclo=?, periodo_inicio=?, periodo_fim=? WHERE id=? AND estado='prevista' "
+            "AND planilha_enviada_em IS NULL", (valor, base, ciclo, ini, fim, rid))
+        db.exigir_uma_linha(cur, "Estado da medição de reajuste mudou concorrentemente; tente novamente")
+        versao = {"periodo_inicio": ini, "periodo_fim": fim, "valor_centavos": valor}
+        pid = _gravar_versao(conn, usuario_id, rid, 1, versao, 0, anexos, None)
+        auditoria.registrar(conn, usuario_id, REAJUSTE_ATRASADO, "medicao", rid, antes, {
+            "estado": "planilha_gerada", "medicao_principal_id": p["id"], "valor_protocolado_centavos": valor,
+            "valor_protocolado_origem": "manual", "data_base_mes": base, "ciclo": ciclo,
+            **_evento(versao, 1, pid, 0, anexos, [])})
+    return {"medicao_id": rid, "versao": 1, "estado": "planilha_gerada", "medicao_principal_id": p["id"]}
 
 
 FATO_RECEBIDA, FATO_ENVIADA, FATO_ANEXADA = "recebida", "enviada", "anexada"

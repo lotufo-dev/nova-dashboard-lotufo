@@ -7,6 +7,7 @@ import { brl, digitosParaBrl, fmtQuantidade, fmtTamanho } from "./formato";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
+import { ir } from "./rota";
 import type { Agir } from "./MedicaoAtos";
 import { JanelaDarBaixa, JanelaLiberarEnvio } from "./MedicaoJanelas";
 import {
@@ -149,9 +150,9 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 // ------------------------------------------------------------------------------------------------------- registrada
 
-type Painel = null | "revisao" | "sistema" | "liberar" | "complemento";
+type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
-function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer }: PropsPassoPlanilha) {
+function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer }: PropsPassoPlanilha) {
   const mostrar = useMensagem();
   const [d, setD] = useState<DetalhePlanilha | null>(null);
   const [erroLeitura, setErroLeitura] = useState("");
@@ -289,7 +290,15 @@ function Registrada({ m, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, ao
           {podeEditar && d.estado === "planilha_enviada" && (
             <Nota>Para corrigir o nº do SIGA, use Análise do órgão › Localização do processo. Nova revisão é registrada em “Registrar solicitação de revisão”, na Análise.</Nota>
           )}
+          {/* #966: o reajuste que ficou de fora deste envio ganha planilha/carta e envio proprios, na pagina dele */}
+          {podeEditar && m.tipo !== "reajuste" && painel !== "reajuste" && (
+            <div><BotaoLink onClick={() => setPainel("reajuste")}>Registrar reajuste atrasado</BotaoLink></div>
+          )}
         </Bloco>
+        {painel === "reajuste" && (
+          <FormReajusteAtrasado m={m} aoFechar={() => setPainel(null)}
+            aoRegistrar={id => { mostrar({ titulo: `Reajuste da ${m.numero}ª medição registrado.` }); ir({ tela: "medicao", obra: contratoId, id }); }} />
+        )}
         {tabelaVersoes}
         {conteudo}
         {/* #954: o documento anexado depois do envio sai como complemento, em resposta na mesma conversa */}
@@ -611,6 +620,74 @@ function FormRevisao({ d, vigente, aoFechar, aoRegistrar }: {
         </CampoRotulo>
       </Grade>
       {avisos.length > 0 && <div className="k-pilha k-pilha--2" role="status">{avisos.map(a => <Aviso key={a} tom="alerta" linha>{a}</Aviso>)}</div>}
+      {recusa && <Recusa>{recusa}</Recusa>}
+    </CaixaForm>
+  );
+}
+
+/** #966 (decisao do dono de 16/12/2026: carta e envio pelo sistema): o reajuste de uma medicao cuja planilha/carta ja'
+ *  saiu sem ele. Valor (com sinal), data-base (so' quando a obra tem duas) e a planilha de reajuste (.xlsx). O servidor
+ *  cria (ou usa a prevista de) a medicao de reajuste com a versao 1 da planilha/carta; a carta do reajuste e o envio
+ *  ficam no passo "Planilha e carta" da pagina dela, para onde a tela segue. */
+function FormReajusteAtrasado({ m, aoFechar, aoRegistrar }: {
+  m: Medicao; aoFechar: () => void; aoRegistrar: (medicaoId: number) => void;
+}) {
+  const id = useId();
+  const [valor, setValor] = useState("");
+  const [base, setBase] = useState("");
+  const [planilha, setPlanilha] = useState<File | null>(null);
+  const [tentou, setTentou] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const [recusa, setRecusa] = useState("");
+  const falta = {
+    valor: !valor ? "Informe o valor do reajuste." : undefined,
+    planilha: !planilha ? "Anexe a planilha de reajuste." : undefined,
+  };
+  const erro = (k: keyof typeof falta) => (tentou ? falta[k] : undefined);
+
+  async function registrar() {
+    setTentou(true);
+    if (falta.valor) { document.getElementById(`${id}-valor`)?.focus(); return; }
+    if (falta.planilha) return;
+    const fd = new FormData();
+    fd.append("valor", valor);
+    if (base) fd.append("data_base_mes", base);
+    fd.append("planilha", planilha!);
+    setOcupado(true); setRecusa("");
+    let r: { medicao_id: number };
+    try {
+      r = await apiForm<{ medicao_id: number }>(`/api/medicoes/${m.id}/reajuste-atrasado`, fd);
+    } catch (e) { setRecusa(mensagemDeErro(e)); setOcupado(false); return; }
+    setOcupado(false);
+    aoRegistrar(r.medicao_id);
+  }
+
+  return (
+    <CaixaForm titulo="Registrar reajuste atrasado" id="form-reajuste-atrasado" rotulo="Registrar reajuste atrasado"
+      sub={`O reajuste da ${m.numero}ª medição sai com planilha, carta e e-mail próprios, na página dele`}
+      aoEnviar={() => void registrar()}
+      pe={(
+        <>
+          <Botao disabled={ocupado} onClick={aoFechar}>Cancelar</Botao>
+          <Botao tom="cheio" type="submit" ocupado={ocupado}>Registrar reajuste</Botao>
+        </>
+      )}>
+      <Grade n={2}>
+        <Campo rotulo="Valor do reajuste" id={`${id}-valor`} obrigatorio erro={erro("valor")}>
+          <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required autoFocus value={valor} onChange={setValor} />
+        </Campo>
+        <Campo rotulo="Data-base" id={`${id}-base`} ajuda="Só quando a obra tem mais de uma data-base">
+          <input id={`${id}-base`} name="data_base_mes" type="month" className="k-campo__entrada" autoComplete="off" value={base}
+            onChange={ev => setBase(ev.target.value)} />
+        </Campo>
+        <CampoRotulo rotulo="Planilha de reajuste (xlsx)" obrigatorio largo erro={erro("planilha")}>
+          {planilha
+            ? <Arquivo tipo="xls" nome={planilha.name} detalhe={fmtTamanho(planilha.size)}
+                acoes={<Tirar rotulo={`Tirar ${planilha.name}`} desligado={ocupado} aoTirar={() => setPlanilha(null)} />} />
+            : <Soltar linha texto="Arraste a planilha de reajuste" aceitar=".xlsx" erro={!!erro("planilha")} desligado={ocupado}
+                aoEscolher={a => setPlanilha(a[0] ?? null)} />}
+        </CampoRotulo>
+      </Grade>
       {recusa && <Recusa>{recusa}</Recusa>}
     </CaixaForm>
   );

@@ -6,6 +6,7 @@ import type { Medicao } from "./Medicoes";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { PassoPlanilha, type PropsPassoPlanilha } from "./PassoPlanilha";
 import type { DetalhePlanilha } from "./PlanilhaCarta";
+import * as rota from "./rota";
 import { hojeLocal, mesAtualLocal } from "./tempo";
 
 const { api, apiForm, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn(), baixarArquivo: vi.fn() }));
@@ -511,6 +512,38 @@ describe("Passo Planilha e carta: feito", () => {
     expect(screen.getByRole("table", { name: "Versões da planilha e carta" })).toBeTruthy();
     expect(screen.getByText("Carta CT-318-LT-2026 assinada")).toBeTruthy();
     expect(screen.queryByRole("region", { name: /Registrar envio externo/ })).toBeNull();
+  });
+  it("#966: Registrar reajuste atrasado pede valor e planilha, grava e leva à página do reajuste", async () => {
+    servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+    apiForm.mockResolvedValue({ medicao_id: 77, versao: 1, estado: "planilha_gerada" });
+    const ir = vi.spyOn(rota, "ir").mockImplementation(() => {});
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar reajuste atrasado" }));
+    const form = screen.getByRole("region", { name: "Registrar reajuste atrasado" });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar reajuste" }));
+    expect(await within(form).findByText("Informe o valor do reajuste.")).toBeTruthy();
+    expect(within(form).getByText("Anexe a planilha de reajuste.")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getByLabelText(/Valor do reajuste/), { target: { value: "1.234,56" } });
+    fireEvent.change(form.querySelector<HTMLInputElement>("input[type=file]")!, { target: { files: [new File(["PK"], "reajuste.xlsx")] } });
+    fireEvent.click(within(form).getByRole("button", { name: "Registrar reajuste" }));
+    await waitFor(() => expect(ir).toHaveBeenCalledWith({ tela: "medicao", obra: 9, id: 77 }));
+    const [url, fd] = apiForm.mock.calls[0] as [string, FormData];
+    expect(url).toBe("/api/medicoes/5/reajuste-atrasado");
+    expect([fd.get("valor"), fd.get("data_base_mes"), (fd.get("planilha") as File).name]).toEqual(["1.234,56", null, "reajuste.xlsx"]);
+    ir.mockRestore();
+  });
+
+  it("#966: o reajuste e quem só consulta não veem Registrar reajuste atrasado", async () => {
+    servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, podeEditar: false });
+    expect(await screen.findByText("Feito em 02/09/2026")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Registrar reajuste atrasado" })).toBeNull();
+    cleanup();
+    servidor(() => detalhe({ ...ENVIADA, tipo: "reajuste" }, { disponivel: false, envios: [externo(1)] }));
+    passo({ m: { ...M, tipo: "reajuste", estado: "planilha_enviada" } as Medicao });
+    expect(await screen.findByText("Feito em 02/09/2026")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Registrar reajuste atrasado" })).toBeNull();
   });
 });
 

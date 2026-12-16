@@ -1935,9 +1935,13 @@ def passos_das_medicoes(conn):
     familia_de = {r[0]: r[1] for r in conn.execute(
         "SELECT c.id, o.familia FROM contratos c LEFT JOIN orgaos o ON o.id=c.orgao_id")}
     do_cadastro = passos_do_cadastro(conn)
+    # #966: o reajuste atrasado, com planilha/carta propria, tem o passo como a principal
+    reajuste_com_planilha = {r[0] for r in conn.execute(
+        "SELECT DISTINCT p.medicao_id FROM medicao_planilhas p JOIN medicoes m ON m.id=p.medicao_id "
+        "WHERE m.tipo='reajuste'")}
 
     def passos(m) -> tuple[int, ...]:
-        com_planilha = (m["tipo"] in ("execucao", "projeto")
+        com_planilha = ((m["tipo"] in ("execucao", "projeto") or (m["id"] if "id" in m.keys() else None) in reajuste_com_planilha)
                         and familia_de.get(m["contrato_id"]) not in planilha_envio.FAMILIAS_SEM_ENVIO
                         and (m["contrato_id"] in regra_ativa or m["estado"] in ESTADOS_PLANILHA
                              or bool(m["planilha_enviada_em"])))
