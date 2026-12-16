@@ -201,7 +201,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         const candidatas = folha?.candidatas?.length ? folha.candidatas : undefined;
         if (folha && candidatas && !candidatas.includes(Number(base.entidade_id))) base.entidade_id = candidatas.length === 1 ? String(candidatas[0]) : "";
         const cert = lidos && !folha ? lidos as LidosCertidao : undefined;
-        const campos: Campos = folha ? { ...base, documento: "regularidade", competencia: folha.competencia }
+        const campos: Campos = folha ? { ...base, documento: "regularidade", competencia: folha.competencia ?? "" }
           : cert ? { ...base, entidade_id: String(cert.entidade_id), documento: cert.tipo, emissao: cert.emissao, validade: cert.validade, natureza: cert.natureza }
           : base;
         atualizar(f.id, { estado: "digite", campos, motivo: r.mensagem, codigo: r.motivo, deLidos: !!lidos && !folha, candidatas });

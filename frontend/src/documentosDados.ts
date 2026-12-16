@@ -11,7 +11,8 @@ export type Lida = {
 export type LidaRegularidade = { documento: "regularidade"; competencia: string; entidade_id: number; entidade: string; candidatas?: number[] };
 // A folha sem empresa reconhecida (janela do anexo, 03/12/2026) volta digitavel com a competencia lida do cabecalho.
 export type LidosCertidao = { entidade_id: number; tipo: string; emissao: string; validade: string; natureza: string };
-export type LidosRegularidade = { documento: "regularidade"; competencia: string; candidatas?: number[] };
+/** `competencia` null: PDF longo sem o cabecalho da folha ("pdf-longo", #1071), a pessoa digita o mes. */
+export type LidosRegularidade = { documento: "regularidade"; competencia: string | null; candidatas?: number[] };
 export type RespostaLer = { ok: true; leitura: Lida | LidaRegularidade } | { ok: false; motivo: string; mensagem: string; digitavel: boolean;
   lidos?: LidosCertidao | LidosRegularidade };
 

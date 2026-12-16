@@ -279,6 +279,28 @@ it("folha do DP sem empresa: digitação com a competência lida e a empresa da 
   expect([fd.get("entidade_id"), fd.get("competencia"), fd.get("corrigido")]).toEqual(["2", "2026-08", "1"]);
 });
 
+it("PDF longo sem a folha do DP (#1071): digitação da regularidade com a competência em branco, sem corrigido", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "pdf-longo", digitavel: true,
+      mensagem: "O PDF tem 22 páginas: não é uma certidão, e o cabeçalho da folha do DP não apareceu nas primeiras 5. Se for a regularidade mensal, informe a empresa e a competência.",
+      lidos: { documento: "regularidade", competencia: null, candidatas: [] } })
+    .mockResolvedValueOnce({ id: 5 });
+  render(<Teste empresaPadrao={EMPRESAS[1]} />);
+  anexar(pdf("pacote.pdf"));
+  const c = await waitFor(() => { const f = ficha("pacote.pdf"); within(f).getByText("Digite os dados"); return f; });
+  expect((within(c).getByLabelText("Documento") as HTMLSelectElement).value).toBe("regularidade");
+  const competencia = within(c).getByLabelText("Competência") as HTMLInputElement;
+  expect(competencia.value).toBe("");
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Informe a competência (mm/aaaa).");
+  fireEvent.change(competencia, { target: { value: "2026-10" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Salva: Construtora Beta Ltda · regularidade mensal de 10/2026");
+  const [rota, fd] = ultimoEnvio();
+  expect(rota).toBe("/api/documentos/regularidades");
+  expect([fd.get("entidade_id"), fd.get("competencia"), fd.get("corrigido")]).toEqual(["2", "2026-10", null]);
+});
+
 it("folha que cita duas empresas: a escolha fica entre elas (a da página, se não citada, não vem marcada)", async () => {
   const tres = [...EMPRESAS, { entidade_id: 3, entidade: "Construtora Gama Ltda", cnpj: "31200303000181" }] as EmpresaDoc[];
   vi.mocked(apiForm).mockResolvedValueOnce({ ok: false, motivo: "regularidade-sem-empresa", digitavel: true, mensagem: "Folha do DP de 08/2026: empresa não identificada no cadastro.",

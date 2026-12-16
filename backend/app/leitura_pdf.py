@@ -90,6 +90,10 @@ class TextoInadequado(ValueError):
     """PDF sem texto legivel (digitalizado, imagem) ou texto acima do teto."""
 
 
+class PaginasDemais(TextoInadequado):
+    """Paginas acima de `TETO_PAGINAS`: nao e' certidao. O "Anexar PDF" oferece digitar a regularidade (#1071)."""
+
+
 class LeituraDemorou(TextoInadequado):
     """A leitura passou do prazo (`_DEMOROU`): quem guarda um documento obrigatorio troca o "preencha manualmente"
     por "tente de novo" (#1021)."""
@@ -459,8 +463,8 @@ def texto_de_pdf(pdf: bytes) -> str:
     """
     paginas = leitor_de_pdf(pdf).pages
     if len(paginas) > TETO_PAGINAS:
-        raise TextoInadequado(f"O PDF tem {len(paginas)} páginas — uma certidão tem "
-                              f"poucas; confira o arquivo e {MANUAL}.")
+        raise PaginasDemais(f"O PDF tem {len(paginas)} páginas — uma certidão tem "
+                            f"poucas; confira o arquivo e {MANUAL}.")
     partes: list[str] = []
     total = 0
     for i, p in enumerate(paginas):
@@ -595,8 +599,6 @@ def _trabalho(pdf: bytes, modo: str, envia, opcoes=None) -> None:
             valor = primeiras_paginas(pdf, opcoes)
         elif modo == "paginas_texto":
             valor = textos_por_pagina(pdf, opcoes)
-        elif modo == "primeira_pagina":    # regularidade do DP (32 a 160 p.): so' o cabecalho da 1a pagina
-            valor = leitor_de_pdf(pdf, pacote=True).pages[0].extract_text() or ""
         elif modo == "juntar":           # bloco 5: montagem do pacote; `opcoes` = as partes, em ordem
             valor = _juntar(opcoes)
         elif modo == "ancoras":          # issue #626: ancoras do DocuSign; `opcoes` = o pedido (ver ancoras_docusign)
@@ -740,6 +742,8 @@ def com_limite(pdf: bytes, modo: str, limite: float | None = None, opcoes=None, 
     _, nome, mensagem = resposta
     if nome == "TextoInadequado":
         raise TextoInadequado(mensagem)
+    if nome == "PaginasDemais":
+        raise PaginasDemais(mensagem)
     if nome == "MemoryError":
         raise TextoInadequado(_FALHOU)
     raise ValueError(f"PDF inválido ({nome}): {mensagem}")
@@ -752,11 +756,6 @@ PDF_CORROMPIDO = "PDF inválido ou corrompido — envie o arquivo original emiti
 def texto_de_pdf_com_limite(pdf: bytes) -> str:
     """`texto_de_pdf` em subprocesso com limite de tempo (ver `com_limite`)."""
     return com_limite(pdf, "texto")
-
-
-def primeira_pagina_com_limite(pdf: bytes) -> str:
-    """Texto so' da primeira pagina, sem o teto de paginas da certidao (ver `com_limite`)."""
-    return com_limite(pdf, "primeira_pagina")
 
 
 def paginas_com_limite(pdf: bytes, pacote: bool = False) -> int:
