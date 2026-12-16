@@ -11,7 +11,7 @@ import { tituloMedicao, type MedicaoBase } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra } from "./MedicoesPecas";
 import {
-  avisosDaLateral, competenciaEmTrabalho, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
+  aguardaPagamento, avisosDaLateral, competenciaEmTrabalho, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
   tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra,
 } from "./obraDados";
 import { CabecaCartao, Carregando, Contador, Falha, Parada, Prazo, Selo, Vazio } from "./pecasKit";
@@ -29,8 +29,8 @@ type Props = {
   medicoes: Medicao[] | null | undefined; andamento: LinhaAndamentoObra[] | null | undefined; versao: number; aoMudar: () => void; secao?: string; hoje: string; ir: Ir;
 };
 
-// a protocolada que so' espera o pagamento sai do cartao: ela esta' na aba Medicoes ("Aguardando pagamento") e no Financeiro
-const AGUARDA_PAGAMENTO = ["protocolada", "nf_emitida"];
+// a medicao que so' espera o pagamento sai do cartao (`aguardaPagamento`): ela esta' na aba Medicoes ("Aguardando
+// pagamento") e no Financeiro; o cartao diz quantas sao e leva a' aba (#1081).
 const ORDEM_QUEM: Record<string, number> = { lotufo: 0, faturamento: 2, orgao: 3 };
 const dias = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
 
@@ -54,7 +54,8 @@ function abaixoDoPedido(m: Medicao | undefined): boolean {
 
 function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andamento: dados, aoMudar: recarregar, processos, ir }: Props & { processos: ProcessoSiga[] }) {
   const porId = new Map((medicoes ?? []).map(m => [m.id, m]));
-  const linhas = (dados ?? []).filter(l => !AGUARDA_PAGAMENTO.includes(l.estado))
+  const pagamento = (dados ?? []).filter(aguardaPagamento).length;
+  const linhas = (dados ?? []).filter(l => !aguardaPagamento(l))
     .sort((a, b) => (ORDEM_QUEM[a.com_quem ?? ""] ?? 9) - (ORDEM_QUEM[b.com_quem ?? ""] ?? 9)
       || (b.parada?.dias_uteis ?? 0) - (a.parada?.dias_uteis ?? 0));
   const ativa = c.status === "ativo" && !c.sem_fluxo_medicao;
@@ -68,7 +69,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
   if (dados === undefined) corpo = <Carregando rotulo="Carregando as medições em andamento…" />;
   else if (dados === null) corpo = <Falha variante="compacta" aoTentar={recarregar}>Não foi possível ler as medições em andamento.</Falha>;
   else if (c.sem_fluxo_medicao) corpo = <Vazio>Esta obra não tem fluxo de medição no cadastro.</Vazio>;
-  else if (!linhas.length && !semNaCompetencia) corpo = <Vazio>Nenhuma medição em andamento.</Vazio>;
+  else if (!linhas.length && !semNaCompetencia) corpo = <Vazio>{pagamento ? "Nenhuma medição antes do pagamento." : "Nenhuma medição em andamento."}</Vazio>;
   else {
     corpo = (
       <>
@@ -130,10 +131,18 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
       </>
     );
   }
+  const aguardando = dados && pagamento > 0 && !c.sem_fluxo_medicao ? (
+    <p className="k-texto">
+      <Link className="k-link" para={{ tela: "obra", id: contratoId, aba: "ficha" }} secao="medicoes" ir={ir}>
+        {pagamento === 1 ? "1 aguardando pagamento" : `${pagamento} aguardando pagamento`} na aba Medições
+      </Link>
+    </p>
+  ) : null;
   return (
     <section className="k-cartao" aria-labelledby="ob-t-vez">
       <CabecaCartao id="ob-t-vez" titulo="Medições em andamento" />
       {corpo}
+      {aguardando}
       {u && (
         <div className="k-cartao__pe">
           <div>
