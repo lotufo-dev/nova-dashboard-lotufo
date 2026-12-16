@@ -111,7 +111,7 @@ def conferir_sinal(tipo: str, centavos: int | None) -> None:
 
 
 def reajuste_da_chave(conn, contrato_id: int, numero: int, competencia: str, tipo_principal: str | None = None):
-    """Issue #959 (migracao 123): a medicao de reajuste de nº `numero` que acompanha a principal (`tipo_principal`;
+    """Issue #959 (migracao 124): a medicao de reajuste de nº `numero` que acompanha a principal (`tipo_principal`;
     sem ele, a execucao e, sem ela, o projeto) na `competencia`. O reajuste e' um por contrato, nº e competencia: com
     o Projeto e a Execucao em series de nº proprias, o reajuste nº 4 do Projeto de 03/2026 e o da Execucao de 11/2026
     convivem. Na ordem:
@@ -160,7 +160,7 @@ def criar(conn: sqlite3.Connection, usuario_id: int, dados: dict) -> int:
         if ja:
             raise ValueError(duplicada)
         # O SELECT acima e' so cortesia (mensagem boa no caso comum). Quem de fato decide e'
-        # o indice unico do schema (migracao 123): entre a leitura e o INSERT outra
+        # o indice unico do schema (migracao 124): entre a leitura e o INSERT outra
         # requisicao pode inserir a mesma medicao. Sem este catch o perdedor da corrida
         # recebia sqlite3.IntegrityError crua dentro do handler -> 500 em vez de 422.
         # issue #276: a medicao de reajuste grava a data-base e o ciclo (e o pedido, quando veio); quem chama resolve
@@ -697,7 +697,7 @@ _PAR_DO_TIPO = {"execucao": "reajuste", "reajuste": "execucao"}     # no boletim
 
 def _par_do_boletim(conn, m):
     """Issue #625: a outra medicao do par execucao <-> reajuste (mesmo contrato, nº e competencia), fora as canceladas
-    e desistidas, ou None. Um reajuste por nº e competencia, uma execucao por nº (migracao 123): no maximo uma."""
+    e desistidas, ou None. Um reajuste por nº e competencia, uma execucao por nº (migracao 124): no maximo uma."""
     outro = _PAR_DO_TIPO.get(m["tipo"])
     if outro is None:
         return None

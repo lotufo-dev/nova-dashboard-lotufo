@@ -1,4 +1,4 @@
--- 123 (issue #959): o reajuste de mesmo nº se distingue pela competencia. A medicao de reajuste se liga a' principal
+-- 124 (issue #959): o reajuste de mesmo nº se distingue pela competencia. A medicao de reajuste se liga a' principal
 -- pelo nº e pela competencia (`medicoes.outra_metade`, `_par_do_boletim`, cartas, congelamento, protocolo), mas o UNIQUE
 -- (contrato_id, numero, tipo) deixava um reajuste so' por nº: com o Projeto e a Execucao da mesma obra em series de
 -- nº proprias, o reajuste nº N do Projeto de 03/2026 recusava o reajuste nº N da Execucao de 11/2026, sem saida pela

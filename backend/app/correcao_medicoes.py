@@ -407,7 +407,7 @@ def _trocar_tipo(conn, uid, m, op, fonte):
         raise ValueError("diga novo_tipo (e, se mudar, novo_numero)")
     if (novo_tipo, novo_numero) == (m["tipo"], m["numero"]):
         raise _JaFeito(f"já é {medicoes.nome_medicao(novo_numero, novo_tipo).lower()}")
-    # issue #959 (migracao 123): o reajuste ocupa o nº so' na competencia dele
+    # issue #959 (migracao 124): o reajuste ocupa o nº so' na competencia dele
     outra = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND id<>?"
                          + (" AND competencia=?" if novo_tipo == "reajuste" else ""),
                          (m["contrato_id"], novo_numero, novo_tipo, m["id"],

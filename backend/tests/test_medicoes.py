@@ -1374,7 +1374,7 @@ def test_pedido_de_reajuste_congelado_nao_e_regravado_por_outra_planilha(conn, c
 
 
 def test_reajuste_do_projeto_e_da_execucao_de_mesmo_numero_em_competencias_diferentes(conn, contrato_id):
-    """Issue #959 (migracao 123): com o Projeto e a Execucao em series de nº proprias, o reajuste nº 4 do Projeto de
+    """Issue #959 (migracao 124): com o Projeto e a Execucao em series de nº proprias, o reajuste nº 4 do Projeto de
     03/2026 e o da Execucao de 11/2026 convivem: cada um nasce com a sua planilha/carta, e o envio de cada uma congela
     so' o reajuste dela. O par da execucao e' o reajuste da competencia dela."""
     from app import medicao_planilhas

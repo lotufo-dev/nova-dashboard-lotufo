@@ -1,4 +1,4 @@
-"""Migracao 123 (issue #959): o reajuste de mesmo nº se distingue pela competencia.
+"""Migracao 124 (issue #959): o reajuste de mesmo nº se distingue pela competencia.
 
 Reconstroi `medicoes` sem o UNIQUE (contrato_id, numero, tipo) e poe dois indices unicos parciais: execucao e projeto
 um por nº e tipo, como antes; reajuste um por nº e competencia. Preserva todas as linhas e colunas, os dois gatilhos da
@@ -13,7 +13,7 @@ from app import db
 
 pytestmark = pytest.mark.migracao_real
 
-ARQUIVO = "123_reajuste_pela_competencia.sql"
+ARQUIVO = "124_reajuste_pela_competencia.sql"
 ESTADOS = ("prevista", "planilha_gerada", "planilha_enviada", "boletim_recebido", "espelho_gerado",
            "espelho_enviado", "nota_emitida", "protocolada", "nf_emitida", "recebida", "cancelada", "desistida")
 
@@ -23,12 +23,12 @@ def _colunas(conn, tabela):
 
 
 @pytest.fixture
-def antes_da_123(tmp_path, monkeypatch):
-    """Banco "ate' a 122": roda todas as migracoes anteriores a 123, de uma copia da pasta."""
+def antes_da_124(tmp_path, monkeypatch):
+    """Banco "ate' a 123": roda todas as migracoes anteriores a 124, de uma copia da pasta."""
     pasta = tmp_path / "migracoes"
     pasta.mkdir()
     for f in db.MIGRATIONS_DIR.glob("*.sql"):
-        if f.name < "123":
+        if f.name < "124":
             shutil.copy(f, pasta / f.name)
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
     original = db.MIGRATIONS_DIR
@@ -85,13 +85,13 @@ def _inserir(c, numero, tipo, competencia):
               (numero, tipo, competencia))
 
 
-def test_123_roda_duas_vezes_preserva_as_medicoes_e_chaveia_o_reajuste_pela_competencia(antes_da_123):
-    c = antes_da_123
+def test_124_roda_duas_vezes_preserva_as_medicoes_e_chaveia_o_reajuste_pela_competencia(antes_da_124):
+    c = antes_da_124
     _semear(c)
     de_hoje = _colunas(c, "medicoes")
     antes = _foto(c, de_hoje)
     total = c.execute("SELECT COUNT(*) FROM medicoes").fetchone()[0]
-    # antes da 123, o reajuste nº 25 de outra competencia era recusado
+    # antes da 124, o reajuste nº 25 de outra competencia era recusado
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
         _inserir(c, 25, "reajuste", "2026-11")
     c.rollback()
@@ -131,10 +131,10 @@ def test_123_roda_duas_vezes_preserva_as_medicoes_e_chaveia_o_reajuste_pela_comp
     c.rollback()
 
 
-def test_123_falha_no_meio_nao_perde_medicoes(antes_da_123):
+def test_124_falha_no_meio_nao_perde_medicoes(antes_da_124):
     """A reconstrucao e' uma transacao so': uma visao que le `medicoes` faz o RENAME falhar DEPOIS do DROP, e nada
     fica gravado."""
-    c = antes_da_123
+    c = antes_da_124
     _semear(c)
     de_hoje = _colunas(c, "medicoes")
     antes = _foto(c, de_hoje)
