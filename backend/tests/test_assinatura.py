@@ -143,6 +143,8 @@ def test_oficio_da_carta_montada_pelo_sistema_e_lido_abaixo_do_timbre():
     assert _mensagens(assinatura.conferir(cav["montado"], outra))["oficio_diferente"] == (
         "A carta assinada é do ofício CT/292/LT/2026; este envio é do ofício CT/291/LT/2026.")
     assert assinatura._oficio_no_topo("Timbre\nCARTA Nº 012/2026\nCuiabá") == "CARTA Nº 012/2026"
+    assert assinatura._outro_oficio("CARTA Nº 048/2026", "Timbre\nCARTA N° 048/2026\nCuiabá") is None
+    assert assinatura._outro_oficio("CARTA Nº 048/2026", "Timbre\nCARTA N° 049/2026\nCuiabá") == "CARTA N° 049/2026"
 
 
 def test_assinado_de_outro_pacote_inteiro_nao_multiplica_as_contas(monkeypatch):

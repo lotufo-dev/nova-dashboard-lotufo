@@ -129,7 +129,14 @@ def _outro_oficio(oficio: str, pagina: str) -> str | None:
     assinado traz o oficio deste envio; senao, o oficio que o topo dela traz, ou "" se nao traz nenhum."""
     if _plano(oficio) in _plano(pagina):
         return None
-    return _oficio_no_topo(pagina) or ""
+    topo = _oficio_no_topo(pagina)
+    if topo and _chave_do_oficio(topo) == _chave_do_oficio(oficio):      # "Nº" x "N°": o mesmo oficio
+        return None
+    return topo or ""
+
+
+def _chave_do_oficio(oficio: str) -> str:
+    return _plano(re.sub(r"N\s*[º°O.]?\s*(?=\d)", "", oficio.upper()))
 
 
 def _pedacos(t: str) -> set[str]:
