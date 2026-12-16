@@ -123,7 +123,7 @@ def test_montar_mtpar_carta_notas_e_certidoes_na_ordem_do_orgao(cenario):
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
     r = protocolo.montar(c, ids["uid"], pid)
     textos = _textos(r["arquivo"])
-    assert "CT/301/LT/2026" in textos[0] and "A/C: Beatriz Exemplo" in textos[0] and "23ª Medição" in textos[0]
+    assert "CT/301/LT/2026" in textos[0] and "A/C: Beatriz Exemplo" in textos[0] and "Ref.: 23ª medição (01/09/2026" in textos[0]   # #1090: minúscula no assunto
     assert "Prezada Senhora" in textos[0] and "EXECUÇÃO DA OBRA OBRA MTPAR" in textos[0]
     assert "NFS-e" in textos[1]
     assert "MUNICIPAL" in textos[2] and "FGTS" in textos[6]            # ordem_certidoes do orgao
@@ -1394,12 +1394,35 @@ def _fiscal_sem_email(c):
     c.execute("UPDATE contrato_fiscais SET email=NULL"); c.commit()
 
 
+def test_carta_com_a_data_escolhida_e_nunca_depois_de_hoje(cenario):
+    """Issue #1090: quem monta a carta de um envio que ja' aconteceu escolhe a data impressa; a auditoria a guarda."""
+    c, ids = cenario
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    with pytest.raises(ValueError, match="depois de hoje"):
+        protocolo.montar(c, ids["uid"], pid, data_carta=HOJE + datetime.timedelta(days=1))
+    texto = _textos(protocolo.montar(c, ids["uid"], pid, data_carta=D(2026, 9, 2))["arquivo"])[0]
+    assert "Cuiabá/MT, 2 de setembro de 2026." in texto and "16 de setembro" not in texto
+    depois = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='protocolo.montar' ORDER BY id DESC LIMIT 1")
+                        .fetchone()[0])
+    assert depois["data_carta"] == "2026-09-02"
+
+
+def test_assunto_da_carta_mtpar_em_minuscula_e_o_reajuste_como_no_word(cenario):
+    """Issue #1090: "Reajuste 23ª medição" no assunto da carta da MT-PAR; o assunto do e-mail nao muda."""
+    c, ids = cenario
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    assert protocolo._medicao_no_assunto({"numero": 23, "tipo": "reajuste"}) == "Reajuste 23ª medição"
+    assert protocolo._medicao_no_assunto({"numero": 4, "tipo": "projeto"}) == "4ª medição de projeto"
+    texto = _textos(protocolo.montar(c, ids["uid"], pid)["arquivo"])[0]
+    assert "Reajuste 23ª medição (" in texto
+
+
 def test_fiscal_sem_email_continua_no_ac_da_carta(cenario):
     c, ids = cenario
     _fiscal_sem_email(c)
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
     texto = _textos(protocolo.montar(c, ids["uid"], pid)["arquivo"])[0]
-    assert "A/C: Beatriz Exemplo" in texto and "Engenheiro(a) Fiscal: Beatriz Exemplo" in texto
+    assert "A/C: Beatriz Exemplo" in texto and "Fiscal de Obra" in texto
     assert "Prezada Senhora" in texto and "None" not in texto
 
 

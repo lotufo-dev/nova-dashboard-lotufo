@@ -310,7 +310,7 @@ def test_mtpar_assunto_d1_carta_com_fiscal_d3_e_ordem_das_paginas(svc):
                                      "Certidão municipal – Lotufo", "Certidão trabalhista – Lotufo",
                                      "Certidão estadual – Lotufo", "Certidão federal – Lotufo", "Certidão FGTS – Lotufo"]
     pagina = _textos(protocolo.montar(c, ids["uid"], pid, hoje=HOJE)["arquivo"])[0]
-    assert "A/C: Beatriz Exemplo" in pagina and "Engenheiro(a) Fiscal: Beatriz Exemplo" in pagina
+    assert "A/C: Beatriz Exemplo" in pagina and "Fiscal de Obra" in pagina and "Engenheiro(a)" not in pagina   # #1090: como no Word
 
 
 def test_zip_so_com_as_cinco(svc):

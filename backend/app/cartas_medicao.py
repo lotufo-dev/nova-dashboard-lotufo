@@ -352,11 +352,14 @@ def _pdf_carta(conn, m: dict, c: dict, papel: str, dados: dict, hoje: datetime.d
     data = datetime.date.fromisoformat(dados["data"]) if dados.get("data") else hoje
     canon = oficios.canonico(dados.get("numero_oficio") or "", _sigla(conn, c), data.year)
     local, assinatura = _local(conn, c, _campos(conn, c, m))
+    from app import pleitos
+    mtpar = c.get("orgao_id") and pleitos._orgao(conn, c)[0] == "mtpar"
     pdf = carta.gerar(carta.Carta(
         numero=oficios.na_carta(canon), local_data=f"{local}, {carta.data_extenso(data)}.",
         destinatario=dados["destinatario"], ac=dados.get("ac") or [], referencia=dados["referencia"],
         assunto=dados["assunto"], vocativo=dados["vocativo"], corpo=dados["corpo"], assinatura=assinatura,
-        emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}, ancora=ancora))
+        emitente=carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}, ancora=ancora,
+        entrelinha=carta.ENTRELINHA_MTPAR if mtpar else 1.0))      # #1090: como a carta do Word da MT-PAR
     return pdf, canon, data
 
 

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import EnvioNotaTa from "./EnvioNotaTa";
+import { hojeLocal } from "./tempo";
 import type { Envio } from "./NotasAEnviar";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
@@ -517,6 +518,23 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("link", { name: "Baixar para assinar" }).getAttribute("href")).toBe("/api/protocolos/7/pacote");
     expect(screen.getByText(/Arraste a carta assinada/)).toBeTruthy();
+  });
+
+  it("#1090: a data da carta vai na montagem quando não é hoje; hoje não manda nada", async () => {
+    responder(det({ pendencias: [], carta: { oficio: "362/2026", paginas: ["Carta"] } }));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    const campo = await screen.findByLabelText(/Data da carta/) as HTMLInputElement;
+    expect(campo.value).toBe(hojeLocal());
+    expect(campo.max).toBe(hojeLocal());
+    fireEvent.click(screen.getByRole("button", { name: "Montar a carta" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/protocolos/7/montar")).toBe(true));
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/7/montar")![1].body)).toEqual({ refazer_texto: true });
+    api.mockClear();
+    fireEvent.change(campo, { target: { value: "2026-12-14" } });
+    fireEvent.click(screen.getByRole("button", { name: "Montar a carta" }));
+    await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/protocolos/7/montar")).toBe(true));
+    expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/7/montar")![1].body))
+      .toEqual({ refazer_texto: true, data: "2026-12-14" });
   });
 
   it("carta assinada (issue #956, parte B): o selo da conferência em segundo plano, relida até terminar; Divergente diz o porquê", async () => {

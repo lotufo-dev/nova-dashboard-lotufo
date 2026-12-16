@@ -1,5 +1,6 @@
 """Protocolo de medicao (bloco 5; spec 2026-09-21 §3 passos 4 a 7): criar, pecas, carta, pacote, assinado,
 previa e envio. Tudo o que recusa vem do servico (`protocolo`); aqui so' validacao de entrada e HTTP."""
+import datetime
 import sqlite3
 from typing import Annotated, Literal
 
@@ -29,6 +30,7 @@ class MontarIn(BaseModel):
     corpo: str | None = Field(default=None, max_length=20000)
     # issue #278: a tela de envio da nota nao mostra o texto; o gravado sem o campo do termo da' lugar ao padrao
     refazer_texto: bool = False
+    data: datetime.date | None = None       # issue #1090: a data impressa na carta (envio que ja' aconteceu)
 
 
 class PreviaIn(BaseModel):
@@ -217,7 +219,8 @@ def montar(pid: ID, dados: MontarIn, usuario: dict = Depends(exigir("editar_cada
            conn: sqlite3.Connection = Depends(conexao)):
     _existe(conn, pid)
     try:
-        protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto)
+        protocolo.montar(conn, usuario["id"], pid, protocolo.da_tela(dados.corpo), refazer_texto=dados.refazer_texto,
+                         data_carta=dados.data)
     except envio_reserva.EnvioEmAndamento as e:     # issue #536
         raise HTTPException(409, detail=e.detalhe()) from None
     except ValueError as e:

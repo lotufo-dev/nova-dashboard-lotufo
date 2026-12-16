@@ -991,3 +991,13 @@ def test_dois_desfazer_simultaneos_devolvem_a_peca_uma_vez(api):
     c = db.get_conn()
     assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao=?", (protocolo.PECA_RESTAURADA,)).fetchone()[0] == 1
     c.close()
+
+
+def test_montar_com_a_data_da_carta_pela_api(api):
+    """Issue #1090: o corpo do POST leva a data da carta; data futura volta 422 com a frase."""
+    cl, cid, mid = api
+    pid = cl.post(f"/api/contratos/{cid}/protocolos",
+                  json={"etapa": "unico", "medicao_ids": [mid], "numero_oficio": "301"}).json()["id"]
+    r = cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2999-01-01"})
+    assert r.status_code == 422 and r.json()["detail"] == "A data da carta não pode ser depois de hoje."
+    assert cl.post(f"/api/protocolos/{pid}/montar", json={"data": "2026-01-05"}).status_code == 200
