@@ -428,7 +428,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // so' as medicoes com planilha esperam a conferencia dela; as outras (reajuste) seguem direto pelo espelho. #1076: a
   // revisao so' fica pendente antes do boletim (revisaoPendente); depois dele o espelho nao espera a leitura da planilha
   const esperaRevisao = comPlanilha && m.estado === "planilha_enviada";
-  const espelhoEspera = comPlanilha && ((esperaRevisao && revisao !== "livre") || (gerada && !geradaLivre));
+  const espelhoEspera = (esperaRevisao && revisao !== "livre") || (comPlanilha && gerada && !geradaLivre);
   // passo fora da barra desta obra (ancora antiga, MT-PAR) abre o primeiro dela. O passo futuro nao abre (a ancora
   // para ele cai no passo da vez); abrem a metade pronta do par no Envio e, para quem grava, os Espelhos antes do
   // boletim (o espelho sem o boletim, a excecao com justificativa; na MT-PAR tambem: o passo do boletim nao trava, #753)

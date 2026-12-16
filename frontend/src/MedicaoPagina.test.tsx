@@ -1246,6 +1246,16 @@ describe("Página da medição: a planilha/carta", () => {
     expect(within(corpo).queryByText("Não foi possível conferir a planilha/carta.")).toBeNull();
   });
 
+  it("planilha enviada: o passo da planilha, quando diz que não há revisão, libera o espelho", async () => {
+    irPara("passo-1");
+    responder({ ...ENVIADA, "/api/medicoes/5": new Promise(() => {}) });
+    pagina();
+    await painel("Planilha e carta");
+    expect(aba("Espelhos").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Sem revisão (teste)" }));
+    await waitFor(() => expect(aba("Espelhos").getAttribute("aria-disabled")).toBeNull());
+  });
+
   it("planilha enviada sem planilha/carta registrada no detalhe: nada a conferir, o espelho segue (#1076)", async () => {
     responder({ ...ENVIADA, "/api/medicoes/5": { id: 5, estado: "planilha_enviada" } });
     pagina();
