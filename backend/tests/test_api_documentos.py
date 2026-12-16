@@ -87,6 +87,16 @@ def test_sem_texto_passa_pelo_ocr_e_grava_com_a_marca(client_admin, monkeypatch)
     c.close()
 
 
+def test_texto_so_de_nomes_de_glifo_passa_pelo_ocr(client_admin, monkeypatch):
+    # CRF do FGTS do site da Caixa (fonte Type 3): a camada de texto e' "/0 /1 /2 ..."; antes recusava
+    # `tipo-desconhecido` sem tentar o OCR
+    _texto(monkeypatch, "/0 /1 /2 /3 /4 /5 /4 /6 /7 /8 /9 \u25a1 /8 /1 \u25a1 /11 /1 /12 /13\n" * 20)
+    ocr = (FIX / "trabalhista-alfa.txt").read_text(encoding="utf-8")
+    monkeypatch.setattr(leitura_pdf, "texto_por_ocr_com_limite", lambda pdf: ocr)
+    r = client_admin.post("/api/documentos/certidoes/ler", files=_arq())
+    assert r.json()["ok"] is True and r.json()["leitura"]["ocr"] is True
+
+
 def test_regularidade_usa_a_competencia_impressa_no_pdf(client_admin, monkeypatch):
     # cabecalho real da folha do Consorcio Integra (extrator cola o codigo da empresa na data)
     _texto(monkeypatch, "31.200.303/0001-81 Centro Custo:Todos Emissão: 1Seção:Comp: 31/08/2026 12:45:55 "

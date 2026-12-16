@@ -257,13 +257,25 @@ it("recusa do servidor (positiva) não tem Tentar novamente", async () => {
   expect(within(c).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
 });
 
-it("aberta pela linha (empresa e documento): subtítulo e aviso quando o PDF é de outra empresa e de outro tipo", async () => {
+it("aberta pela linha (empresa e documento): subtítulo e aviso quando o PDF é de outra empresa", async () => {
   vi.mocked(apiForm).mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, entidade_id: 2, entidade: "Construtora Beta Ltda", tipo: "federal", tipo_nome: "Federal" } });
   render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="fgts" />);
   anexar(pdf("cnd.pdf"));
   within(janela()).getByText("FGTS (CRF) · Construtora Alfa Ltda");
   const c = ficha("cnd.pdf");
-  await within(c).findByText("Este PDF é de Construtora Beta Ltda, não de Construtora Alfa Ltda. O PDF é Federal, não FGTS. É possível salvar o que foi lido.");
+  await within(c).findByText("Este PDF é de Construtora Beta Ltda, não de Construtora Alfa Ltda. É possível salvar o que foi lido.");
+});
+
+it("aberta para o FGTS, a municipal da mesma empresa escolhida junto entra sem aviso (#1103)", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, tipo: "fgts", tipo_nome: "FGTS", ocr: true } })
+    .mockResolvedValueOnce({ ok: true, leitura: { ...LIDA, tipo: "municipal", tipo_nome: "Municipal" } });
+  render(<Teste empresaPadrao={EMPRESAS[0]} tipoPedido="fgts" />);
+  anexar(pdf("crf.pdf"), pdf("municipal.pdf"));
+  const m = ficha("municipal.pdf");
+  await within(m).findByText("Confira");
+  expect(within(m).queryByText(/É possível salvar o que foi lido/)).toBeNull();
+  expect(within(m).queryByText(/não FGTS/)).toBeNull();
 });
 
 it("folha do DP sem empresa: digitação com a competência lida e a empresa da página; salva pela rota da regularidade", async () => {
@@ -362,12 +374,12 @@ it("Fechar esquece o pedido da abertura: o PDF que chega depois não herda empre
   fireEvent.click(screen.getByRole("button", { name: "Anexar FGTS da Beta" }));
   anexar(pdf("crf.pdf"));
   within(janela()).getByText("FGTS (CRF) · Construtora Beta Ltda");
-  await within(ficha("crf.pdf")).findByText(/O PDF é Trabalhista, não FGTS/);
+  await within(ficha("crf.pdf")).findByText(/Este PDF é de Construtora Alfa Ltda, não de Construtora Beta Ltda/);
   fireEvent.click(within(janela()).getAllByRole("button", { name: "Fechar" })[0]);
   fireEvent.click(screen.getByRole("button", { name: "Soltar" }));
   await within(ficha("solto.pdf")).findByText("Confira");
   expect(within(janela()).queryByText("FGTS (CRF) · Construtora Beta Ltda")).toBeNull();
-  expect(within(ficha("solto.pdf")).queryByText(/não FGTS/)).toBeNull();
+  expect(within(ficha("solto.pdf")).queryByText(/não de Construtora Beta/)).toBeNull();
   clique.mockRestore();
 });
 

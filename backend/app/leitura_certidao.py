@@ -48,9 +48,15 @@ def plano(texto: str) -> str:
     return re.sub(r"\s+", " ", t).upper().strip()
 
 
+# Fonte Type 3 sem mapa de caracteres (o CRF do FGTS que o site da Caixa gera): o pypdf devolve o NOME de cada
+# glifo ("/0 /1 /2 ...") e o caractere de substituicao, milhares de caracteres sem uma letra do documento. Nao
+# conta como texto: sem isso a leitura recusava `tipo-desconhecido` e o OCR nunca era tentado.
+_LIXO_DE_GLIFO = re.compile(r"(?<!\w)(?:/[A-Za-z0-9._]+)+|[\u25a1\ufffd]")
+
+
 def sem_texto(texto: str) -> bool:
     """O mesmo corte da recusa `sem-texto` de `ler`: e' quando vale tentar o OCR."""
-    return len(plano(texto)) < MIN_TEXTO
+    return len(plano(_LIXO_DE_GLIFO.sub(" ", texto or ""))) < MIN_TEXTO
 
 
 _D = r"(\d{2}/\d{2}/\d{4})"

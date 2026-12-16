@@ -47,6 +47,18 @@ def test_texto_curto_e_sem_texto():
     assert e.value.motivo == "sem-texto" and e.value.motivo in lc.DIGITAVEIS
 
 
+def test_nome_de_glifo_da_fonte_type3_nao_conta_como_texto():
+    # CRF do FGTS do site da Caixa: o pypdf devolve so' o nome de cada glifo. Tem de cair no OCR, nao em
+    # `tipo-desconhecido` (o OCR nunca era tentado).
+    lixo = "/0 /1 /2 /3 /4 /5 /4 /6 /7 /8 /9 \u25a1 /8 /1 \u25a1 /11\n/28 /29/30 /31 \u25a1/37 /52 /53 \ufffd /54\n" * 30
+    assert lc.sem_texto(lixo)
+    with pytest.raises(lc.Recusa) as e:
+        lc.ler(lixo)
+    assert e.value.motivo == "sem-texto"
+    # barra de data, de CNPJ e de "e/ou" continua sendo texto
+    assert not lc.sem_texto("Validade: 03/12/2026 a 01/01/2027 e/ou CNPJ 12.345.678/0001-90 " * 2)
+
+
 def test_documento_que_nao_e_certidao():
     with pytest.raises(lc.Recusa) as e:
         lc.ler("NOTA FISCAL DE SERVICOS ELETRONICA " * 5)
