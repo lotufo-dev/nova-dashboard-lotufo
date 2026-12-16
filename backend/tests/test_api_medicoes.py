@@ -3453,9 +3453,10 @@ def test_oficio_da_carta_le_os_formatos_do_cabecalho(monkeypatch):
     from app import leitura_pdf, medicao_planilhas
     for texto, esperado in (("CT/452/LT/2026", "452/2026"), ("CT - 306 - LT - 2026", "306/2026"),
                             ("CARTA Nº 048/2026", "048/2026"), ("Ofício sem número", None), ("", None)):
-        monkeypatch.setattr(leitura_pdf, "primeira_pagina_com_limite", lambda _pdf, t=texto: t)
+        monkeypatch.setattr(leitura_pdf, "paginas_iniciais_com_limite", lambda _pdf, _n, t=texto: [t])
         assert medicao_planilhas.oficio_da_carta(b"%PDF-") == esperado
-    monkeypatch.setattr(leitura_pdf, "primeira_pagina_com_limite", lambda _pdf: (_ for _ in ()).throw(ValueError("x")))
+    monkeypatch.setattr(leitura_pdf, "paginas_iniciais_com_limite",
+                        lambda _pdf, _n: (_ for _ in ()).throw(leitura_pdf.TextoInadequado("x")))
     assert medicao_planilhas.oficio_da_carta(b"%PDF-") is None and medicao_planilhas.oficio_da_carta(None) is None
 
 
@@ -3488,3 +3489,28 @@ def test_salvar_o_mesmo_numero_do_siga_liga_o_processo_em_vez_de_recusar(client_
     assert _numero_siga(client_admin, mid, "SINFRAPRO202626303").status_code == 200
     assert _medicao_do_processo(pid) == mid
     assert _numero_siga(client_admin, mid, "SINFRAPRO202626303").status_code == 422   # ja' ligado: nada a fazer
+    # desfeito pela tela SIGA (#841), o mesmo nº de novo nao religa o par
+    assert client_admin.post(f"/api/siga/processos/{pid}/vinculo/desfazer").status_code in (200, 204)
+    assert _medicao_do_processo(pid) is None
+    assert _numero_siga(client_admin, mid, "SINFRAPRO202626303").status_code == 422
+    assert _medicao_do_processo(pid) is None
+
+
+def test_desfazer_o_envio_nao_solta_o_processo_religado_a_outra_medicao(client_admin):
+    """Revisao da #1079: no meio tempo o processo foi religado pela tela SIGA a outra medicao; o desfazer do envio por
+    fora nao o tira de la'."""
+    from app import db
+    cid = _contrato(client_admin)
+    pid = _processo_siga("SINFRAPRO202626303", contrato_id=cid)
+    mid = _nova_planilha(client_admin, cid).json()["medicao_id"]
+    outra = _nova_planilha(client_admin, cid, numero=2, competencia="2026-08", inicio="2026-08-01",
+                           fim="2026-08-31").json()["medicao_id"]
+    assert _enviar_por_fora(client_admin, mid, numero_protocolo="SINFRAPRO202626303").status_code == 201
+    conn = db.get_conn()
+    try:
+        conn.execute("UPDATE siga_processos SET medicao_id=? WHERE id=?", (outra, pid))
+        conn.commit()
+    finally:
+        conn.close()
+    assert client_admin.post(f"/api/medicoes/{mid}/planilhas/envio-externo/desfazer").status_code == 200
+    assert _medicao_do_processo(pid) == outra

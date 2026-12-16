@@ -349,7 +349,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       && par?.metades.some(x => x.medicao_id !== m.id && x.faltam > 0 && ESPERA_NOTA.includes(x.estado)) ? 4
     // #1090 (item 5): o par que sai em dois e-mails (um por carta), com so' uma metade registrada: o Envio da nota segue
     // como o da vez enquanto a nota da outra metade nao saiu, e o e-mail dela continua na pagina do par
-    : doPar && passos.includes(5) && passoDoEstado(m.estado, passos) > 5
+    : doPar && passos.includes(5) && m.estado === "protocolada"
       && grupo.some(x => x.id !== m.id && x.estado === "nota_emitida") ? 5
     : passoDoEstado(m.estado, passos);
   // enquanto a conferencia da revisao nao volta, o passo da vez ainda nao esta' firme: a chegada dela nao descarta o

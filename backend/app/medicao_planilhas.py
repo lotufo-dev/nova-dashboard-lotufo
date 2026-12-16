@@ -880,8 +880,8 @@ def oficio_da_carta(pdf: bytes | None) -> str | None:
         return None
     from app import leitura_pdf
     try:
-        texto = leitura_pdf.primeira_pagina_com_limite(pdf)
-    except Exception:
+        texto = next(iter(leitura_pdf.paginas_iniciais_com_limite(pdf, 1)), "")
+    except (leitura_pdf.TextoInadequado, ValueError, OSError):
         log.info("carta sem nº de oficio legivel", exc_info=True)
         return None
     achado = _OFICIO_NA_CARTA.search(texto or "")
@@ -1163,7 +1163,7 @@ def desfazer_envio_externo(conn, usuario: dict, medicao_id: int, envio_id: int |
             feito["processos_siga"] = _voltar_processos(conn, o_que["siga_processos_antes"])
         if o_que.get("siga_ligado_pelo_numero"):
             from app import siga        # import local: siga importa medicoes
-            if siga.desligar_pelo_numero(conn, o_que["siga_ligado_pelo_numero"]):
+            if siga.desligar_pelo_numero(conn, usuario["id"], medicao_id, o_que["siga_ligado_pelo_numero"]):
                 feito["processo_siga_desligado"] = o_que["siga_ligado_pelo_numero"]["id"]
         if d.get("eml") and o_que.get("eml_linha_inserida"):
             conn.execute("DELETE FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='evidencia_orgao' AND arquivo=?",

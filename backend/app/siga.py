@@ -871,9 +871,12 @@ def processo_da_obra_pelo_numero(conn, medicao_id: int, numero: str | None):
     m = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
     if m is None:
         return None
+    # #841/#881: o par que alguem desfez pela tela nao volta sozinho pelo nº igual
+    desfeitos = _vinculos_desfeitos(conn)
     achados = [p for p in conn.execute(
         "SELECT * FROM siga_processos WHERE numero IS NOT NULL AND protocolo_id IS NULL AND medicao_id IS NULL "
-        "AND (contrato_id IS NULL OR contrato_id=?)", (m["contrato_id"],)) if normalizar_numero(p["numero"]) == alvo]
+        "AND (contrato_id IS NULL OR contrato_id=?)", (m["contrato_id"],))
+        if normalizar_numero(p["numero"]) == alvo and (p["id"], medicao_id) not in desfeitos]
     return achados[0] if len(achados) == 1 else None
 
 
@@ -896,12 +899,18 @@ def ligar_pelo_numero(conn, usuario_id: int | None, medicao_id: int, numero: str
     return antes
 
 
-def desligar_pelo_numero(conn, antes: dict) -> bool:
-    """O desfazer de `ligar_pelo_numero` (o envio por fora desfeito): o processo volta ao que era."""
+def desligar_pelo_numero(conn, usuario_id: int | None, medicao_id: int, antes: dict) -> bool:
+    """O desfazer de `ligar_pelo_numero` (o envio por fora desfeito): o processo volta ao que era, so' se ainda esta'
+    ligado a ESTA medicao (religado a outra pela tela no meio tempo, fica como esta'), com o evento na auditoria."""
     cur = conn.execute("UPDATE siga_processos SET medicao_id=NULL, contrato_id=?, categoria=?, medicao_vinculada_por=NULL, "
-                       "medicao_vinculada_em=NULL WHERE id=?", (antes.get("contrato_id"), antes.get("categoria"),
-                                                                antes["id"]))
-    return cur.rowcount == 1
+                       "medicao_vinculada_em=NULL WHERE id=? AND medicao_id=?",
+                       (antes.get("contrato_id"), antes.get("categoria"), antes["id"], medicao_id))
+    if cur.rowcount != 1:
+        return False
+    auditoria.registrar(conn, usuario_id, "siga.vinculo_medicao_desfeito_com_envio", "siga_processo", antes["id"],
+                        {"medicao_id": medicao_id}, {"medicao_id": None, "contrato_id": antes.get("contrato_id"),
+                                                     "categoria": antes.get("categoria")})
+    return True
 
 
 def desfazer_vinculo(conn, usuario_id: int, processo_id: int) -> None:
