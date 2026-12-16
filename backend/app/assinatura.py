@@ -93,9 +93,10 @@ def _bate(m: str, s: str) -> float:
 # a partir daqui a pagina e' "o mesmo documento com outro texto"; abaixo, "outro documento".
 PARECIDA = 0.5
 _DATA = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{4}|\d{1,2}\s+de\s+[a-zç]+\s+de\s+\d{4})\b", re.IGNORECASE)
-# o numero do oficio na 1a linha da carta montada: "CT/301/LT/2026", "Ofício nº 12/2026" (com barra e o ano no fim)
-_FORMA_OFICIO = re.compile(r"[\w./º°ª -]{3,40}")
-_ANO_NO_FIM = re.compile(r"\d+\s*/.*\d{4}$")
+# o numero do oficio como a carta o imprime (`oficios.na_carta`): "CT/301/LT/2026" ou "CARTA Nº 301/2026"
+_OFICIO = re.compile(r"(?<![0-9A-Z])(?:CT\s*/\s*\d{1,4}\s*/\s*[A-Z]{1,6}\s*/\s*\d{4}|CARTA\s+N\s*[º°O.]?\s*\d{1,4}\s*/\s*\d{4})"
+                     r"(?![0-9])", re.IGNORECASE)
+_LINHAS_DO_TOPO = 15            # o timbre vem antes: o oficio fica nas primeiras linhas, antes do corpo
 
 
 def _datas(texto: str) -> list[str]:
@@ -117,22 +118,26 @@ def _motivo(i: int, montado: str, assinado: str, semelhanca: float) -> str:
     return motivo
 
 
-def _oficio_do_montado(montado: list[str]) -> str | None:
-    """O numero do oficio: a 1a linha com texto da carta montada, quando tem a forma de um (barra e ano no fim)."""
-    primeira = next((x.strip() for x in (montado[0] if montado else "").split("\n") if x.strip()), "")
-    if _FORMA_OFICIO.fullmatch(primeira) and _ANO_NO_FIM.search(primeira) and " de " not in f" {primeira.lower()} ":
-        return primeira
-    return None
+def _oficio_no_topo(pagina: str) -> str | None:
+    topo = "\n".join((pagina or "").split("\n")[:_LINHAS_DO_TOPO])
+    m = _OFICIO.search(topo)
+    return re.sub(r"\s+", " ", re.sub(r"\s*/\s*", "/", m.group(0))).upper() if m else None
 
 
 def _outro_oficio(oficio: str, pagina: str) -> str | None:
     """Issue #1090: a carta assinada de outro oficio (a do reajuste na caixa da medicao). None quando a 1a pagina do
-    assinado traz o oficio deste envio; senao, o numero de mesma forma que ela traz, ou "" se nao traz nenhum."""
+    assinado traz o oficio deste envio; senao, o oficio que o topo dela traz, ou "" se nao traz nenhum."""
     if _plano(oficio) in _plano(pagina):
         return None
-    forma = r"\s*".join(r"\d+" if p.isdigit() else re.escape(p) for p in re.findall(r"\d+|\S", oficio))
-    m = re.search(forma, pagina or "", re.IGNORECASE)
-    return re.sub(r"\s+", "", m.group(0)) if m else ""
+    return _oficio_no_topo(pagina) or ""
+
+
+def _pedacos(t: str) -> set[str]:
+    return {t[i:i + 5] for i in range(0, max(len(t) - 4, 1))}
+
+
+# teto de contas inteiras do difflib na busca da ordem trocada: o que passa dele fica como pagina divergente
+TETO_COMPARACOES = 40
 
 
 def conferir(montado: list[str], assinado: list[str]) -> dict:
@@ -142,7 +147,7 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
     if a < n:
         avisos.append({"codigo": "paginas_a_menos",
                        "mensagem": f"O assinado tem {a} páginas; o pacote montado tem {n}."})
-    oficio = _oficio_do_montado(montado)
+    oficio = _oficio_no_topo(montado[0]) if montado else None
     outro = _outro_oficio(oficio, assinado[0]) if oficio and a else None
     if outro is not None:
         avisos.append({"codigo": "oficio_diferente", "mensagem": (
@@ -156,9 +161,23 @@ def conferir(montado: list[str], assinado: list[str]) -> dict:
     trocadas: list[tuple[int, int]] = []
     motivos: list[tuple[int, str]] = []
     livres = set(diferentes)            # so' a pagina do montado que falta no proprio lugar, e uma vez (permutacao)
+    # a conta inteira do difflib e' cara (segundos numa pagina de certidao): antes dela, os pedacos de 5 letras em comum
+    # (pagina de outro documento quase nao tem) e um teto de contas, para o assinado de outro pacote inteiro nao travar
+    pedacos = {k: _pedacos(planos_m[k]) for k in diferentes}
+    contas = 0
     for i in diferentes:
-        j = next((j for j in sorted(livres) if j != i and planos_m[j] and _bate(planos_m[j], planos_a[i]) >= LIMIAR),
-                 None)
+        j = None
+        meus = _pedacos(planos_a[i])
+        for k in sorted(livres):
+            if k == i or not planos_m[k] or not meus or contas >= TETO_COMPARACOES:
+                continue
+            parte = len(meus & pedacos[k]) / len(meus | pedacos[k])
+            if parte < 0.6:
+                continue
+            contas += 1
+            if _bate(planos_m[k], planos_a[i]) >= LIMIAR:
+                j = k
+                break
         if j is not None:
             livres.discard(j)
             trocadas.append((i + 1, j + 1))
