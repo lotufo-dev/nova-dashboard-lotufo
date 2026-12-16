@@ -1426,7 +1426,10 @@ def motivos_bloqueio(conn, p: dict, hoje: datetime.date) -> list[str]:
         motivos.append(sem_texto)
     # issue #996: a nota que espera o "Validar" do passo Notas (ou que diverge no valor, tomador ou municipio) nao sai
     if p["etapa"] in ETAPAS_DA_NOTA and p["situacao"] not in ("enviado", "descartado"):
-        motivos += [x["mensagem"] for x in notas_a_validar(conn, _medicoes(conn, p["id"]))]
+        from app import notas_envio      # import local: notas_envio importa este modulo
+        # issue #1014: onde o orgao junta, tambem a nota da outra metade (o par sai junto)
+        motivos += [x["mensagem"] for x in notas_a_validar(conn, notas_envio.com_a_outra_metade(
+            conn, _medicoes(conn, p["id"])))]
     return motivos
 
 
@@ -1936,7 +1939,9 @@ def enviar(conn, usuario: dict, protocolo_ids: list[int], para: list[str], copia
             if mudou := apostilamento_mudou(conn, _linha(conn, x["id"])):
                 raise Bloqueio(mudou)
         if e.chave in ETAPAS_DA_NOTA:       # issue #996: a nota que espera o "Validar", de novo sob o lock
-            if a_validar := notas_a_validar(conn, [m for x in ps for m in _medicoes(conn, x["id"])]):
+            from app import notas_envio      # import local; issue #1014: tambem a outra metade, onde o orgao junta
+            if a_validar := notas_a_validar(conn, notas_envio.com_a_outra_metade(
+                    conn, [m for x in ps for m in _medicoes(conn, x["id"])])):
                 raise Bloqueio(" · ".join(x["mensagem"] for x in a_validar))
         faltam = [q["mensagem"] for q in no_lock]
         vencidas = [q["mensagem"] for q in no_lock if q["codigo"] == CERTIDAO_VENCIDA]

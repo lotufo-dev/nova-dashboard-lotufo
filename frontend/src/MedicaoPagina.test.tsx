@@ -983,6 +983,26 @@ describe("Página da medição: medição e reajuste", () => {
     expect(screen.queryByRole("button", { name: "Enviar a medição sem o reajuste…" })).toBeNull();
   });
 
+  // issue #1014: a nota da outra metade que espera o "Validar" segura a pagina no passo Notas, nas duas paginas do par
+  it("a nota do reajuste espera o Validar: a página fica no passo Notas, com a medição já validada", async () => {
+    const SEM_ESPERA = { junta: true, orgao: "SINFRA", metades: [metade(5, "execucao"), metade(6, "reajuste")] };
+    for (const id of [5, 6]) {
+      responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", notas_a_validar: 0 },
+        { ...REAJ, estado: "nota_emitida", notas_a_validar: 1 }], [`/api/medicoes/${id}/par`]: SEM_ESPERA });
+      pagina("admin", id);
+      await painel("Notas");
+      expect(daVez()).toBe("Notas");
+      expect(aba("Envio da nota").getAttribute("aria-disabled")).toBe("true");
+      cleanup();
+    }
+    // validadas as duas, o Envio da nota e' o da vez
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", notas_a_validar: 0 },
+      { ...REAJ, estado: "nota_emitida", notas_a_validar: 0 }], "/api/medicoes/5/par": SEM_ESPERA });
+    pagina();
+    await painel("Envio da nota");
+    expect(daVez()).toBe("Envio da nota");
+  });
+
   it("órgão que separa: sem espera e sem saída de emergência", async () => {
     comPar({ junta: false, orgao: "MTPAR", metades: [metade(5, "execucao"),
       metade(6, "reajuste", { estado: "espelho_enviado", completa: false, faltam: 1 })] }, { "/api/notas/a-enviar": { envios: [
