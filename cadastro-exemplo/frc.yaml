@@ -5,6 +5,8 @@ consorcio-exemplo:
   formulario: A
   ultimo_anterior: 40
   logo: modelos/frc/consorcio-exemplo.jpg
+  # opcional: o QR do canto de cima, à direita, como na FRC do consórcio (este é um desenho, não leva a lugar nenhum)
+  qr: modelos/frc/consorcio-exemplo-qr.png
   rotulo_empresa: RAZÃO SOCIAL
   prestador:
     razao_social: CONSÓRCIO EXEMPLO

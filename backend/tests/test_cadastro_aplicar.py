@@ -851,7 +851,18 @@ def test_frc_do_cadastro_exemplo_vai_para_o_banco_com_o_logo_na_pasta_de_dados(c
     dados = json.loads(r[0][2])
     assert dados["tomador"]["email"] == "fiscal@exemplo.gov.br" and dados["prestador"]["email"] == "contato@exemplo.com.br"
     assert dados["logo"].startswith("modelos/") and arquivos.caminho_seguro(dados["logo"]).is_file()
+    assert dados["qr"].startswith("modelos/") and arquivos.caminho_seguro(dados["qr"]).is_file()      # issue #1098
     assert cadastro_aplicar.aplicar(conn, 1, cad)["frc"] == {"criados": [], "alterados": [], "iguais": 1}
+
+
+def test_frc_sem_qr_no_cadastro_nao_muda_a_linha_ja_aplicada(conn):
+    """Issue #1098: o QR e' opcional. Consorcio sem `qr` no frc.yaml fica com os dados como estavam (sem a chave), e o
+    `cadastro aplicar` do deploy nao acusa alteracao nele."""
+    cad = _cadastro_exemplo()
+    cad["frc"][0]["qr_caminho"] = None
+    cadastro_aplicar.aplicar(conn, 1, cad)
+    assert "qr" not in json.loads(conn.execute("SELECT dados FROM frc_consorcios").fetchone()[0])
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["frc"]["iguais"] == 1
 
 
 def test_frc_com_outro_destinatario_atualiza_e_audita(conn):
@@ -866,7 +877,7 @@ def test_frc_com_outro_destinatario_atualiza_e_audita(conn):
 
 def test_frc_semeada_no_formato_antigo_so_troca_o_logo(conn):
     """A producao tem a linha da semente antiga da 032 (JSON em outra ordem, logo `frc-integra-brt.jpg`, que saiu do
-    app). O frc.yaml com os mesmos dados troca so' o logo pelo arquivo copiado; nada se perde e a auditoria guarda
+    app). O frc.yaml com os mesmos dados troca so' o logo pelo arquivo copiado (e poe o QR, #1098); nada se perde e a auditoria guarda
     o antes."""
     cad = _cadastro_exemplo()
     f = cad["frc"][0]
@@ -878,7 +889,8 @@ def test_frc_semeada_no_formato_antigo_so_troca_o_logo(conn):
     linha = conn.execute("SELECT formulario, ultimo_anterior, dados FROM frc_consorcios").fetchone()
     novo = json.loads(linha["dados"])
     assert (linha["formulario"], linha["ultimo_anterior"]) == ("A", 40)
-    assert novo.pop("logo").startswith("modelos/") and {k: v for k, v in antigo.items() if k != "logo"} == novo
+    assert novo.pop("logo").startswith("modelos/") and novo.pop("qr").startswith("modelos/")      # qr: issue #1098
+    assert {k: v for k, v in antigo.items() if k != "logo"} == novo
     antes = json.loads(conn.execute("SELECT antes FROM audit_log WHERE acao='cadastro.frc'").fetchone()[0])
     assert json.loads(antes["dados"])["logo"] == "frc-integra-brt.jpg" and set(antes) == {"dados"}
 
