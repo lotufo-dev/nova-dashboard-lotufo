@@ -66,7 +66,7 @@ const PAPEL: Record<string, string> = { lotufo: "própria", consorcio: "consórc
 type Ferramenta = { chave: string; principal: string; detalhe: string; palavras: string; para: Rota };
 const FERRAMENTAS: readonly Ferramenta[] = [
   { chave: "f-ancoras", principal: "Âncoras DocuSign", detalhe: "Preparar PDF para assinatura",
-    palavras: "ancoras ancora docusign preparar pdf assinatura assinar", para: { tela: "ancoras-docusign" } },
+    palavras: "ancoras ancora docusign preparar pdf para assinatura assinar", para: { tela: "ancoras-docusign" } },
 ];
 
 /** As ferramentas que casam a pergunta. `permitida` diz se o perfil abre a pagina (a diretoria nao tem as ancoras). */

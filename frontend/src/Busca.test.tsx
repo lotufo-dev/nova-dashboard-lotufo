@@ -109,7 +109,7 @@ describe("Busca", () => {
   it("#1023: acha a ferramenta Âncoras DocuSign por \"âncoras\", \"DocuSign\" e \"assinatura\", no grupo Ferramentas", async () => {
     api.mockResolvedValue(VAZIA);
     const ir = montar({ permitida: () => true });
-    for (const q of ["âncoras", "docusign", "pdf assin"]) {
+    for (const q of ["âncoras", "docusign", "pdf para assinatura"]) {
       api.mockClear();
       await digitar(q);
       const grupo = await within(lista()).findByRole("group", { name: "Ferramentas" });
