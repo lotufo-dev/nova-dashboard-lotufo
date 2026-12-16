@@ -365,3 +365,69 @@ def test_processo_de_aditivo_no_siga_aparece_em_pedidos_e_cartas_ate_a_carta_ser
                                                            "justificativa": "Protocolada no SIGA antes da dashboard"})
     assert r.status_code == 200, r.text
     assert [p["codigo"] for p in cl.get(f"/api/contratos/{cid}/prazos").json()["siga_sem_carta"]] == ["Out456Pror"]
+
+
+# --- issue #1082, item 7: as outras cartas enviadas por fora ------------------------------------------------------------
+
+def test_outra_carta_registrada_por_fora_aparece_em_pedidos_e_cartas(obra):
+    cl, cid = obra
+    r = cl.post(f"/api/contratos/{cid}/cartas-externas",
+                data={"tipo": "reequilibrio", "data": _dia(-20), "meio": "protocolo", "numero_oficio": "438",
+                      "protocolo": "Abc123Prazo"}, files={"arquivo": ("carta.pdf", PDF, "application/pdf")})
+    assert r.status_code == 201, r.text
+    carta = r.json()
+    assert (carta["rotulo"], carta["enviado_em"], carta["meio"], carta["protocolo"]) == (
+        "Pedido de reequilíbrio", _dia(-20), "protocolo", "Abc123Prazo")
+    assert "-438-" in carta["numero_oficio"] and carta["sha256"] and carta["arquivo"]
+    dados = cl.get(f"/api/contratos/{cid}/prazos").json()
+    assert [c["id"] for c in dados["cartas_externas"]] == [carta["id"]]
+    # o mesmo numero numa segunda carta avisa (nao trava)
+    r2 = cl.post(f"/api/contratos/{cid}/cartas-externas", data={"tipo": "garantia", "data": _dia(-1), "meio": "email",
+                                                                 "numero_oficio": carta["numero_oficio"]})
+    assert r2.status_code == 201 and r2.json()["oficio_repetido"]
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='carta_externa.registro'").fetchone()[0] == 2
+    finally:
+        c.close()
+
+
+def test_outra_carta_recusa_data_futura_tipo_invalido_e_outra_sem_assunto(obra):
+    cl, cid = obra
+    url = f"/api/contratos/{cid}/cartas-externas"
+    assert cl.post(url, data={"tipo": "aditivo", "data": _dia(1), "meio": "email"}).status_code == 422
+    assert cl.post(url, data={"tipo": "pedido", "data": _dia(0), "meio": "email"}).status_code == 422
+    r = cl.post(url, data={"tipo": "outro", "data": _dia(0), "meio": "email"})
+    assert r.status_code == 422 and "assunto" in r.json()["detail"]
+    r = cl.post(url, data={"tipo": "outro", "data": _dia(0), "meio": "email", "assunto": "Pedido de vistoria parcial"})
+    assert r.status_code == 201 and r.json()["rotulo"] == "Outra carta"
+    assert cl.post(url, data={"tipo": "aditivo", "data": _dia(0), "meio": "email",
+                              "numero_oficio": "sem numero"}).status_code == 422
+
+
+def test_outra_carta_removida_com_motivo_sai_da_lista_e_a_linha_fica(obra):
+    cl, cid = obra
+    carta = cl.post(f"/api/contratos/{cid}/cartas-externas", data={"tipo": "termo_aditivo", "data": _dia(-2),
+                                                                    "meio": "siga_sei"}).json()
+    r = cl.post(f"/api/cartas-externas/{carta['id']}/remover", json={"motivo": "curto"})
+    assert r.status_code == 422
+    r = cl.post(f"/api/cartas-externas/{carta['id']}/remover", json={"motivo": "Registrada na obra errada"})
+    assert r.status_code == 204
+    assert cl.get(f"/api/contratos/{cid}/prazos").json()["cartas_externas"] == []
+    assert cl.post(f"/api/cartas-externas/{carta['id']}/remover", json={"motivo": "Registrada na obra errada"}).status_code == 422
+    assert cl.post("/api/cartas-externas/999999/remover", json={"motivo": "Registrada na obra errada"}).status_code == 404
+    c = db.get_conn()
+    try:
+        linha = c.execute("SELECT removida_em, removida_motivo FROM cartas_externas WHERE id=?", (carta["id"],)).fetchone()
+        assert linha["removida_em"] and linha["removida_motivo"] == "Registrada na obra errada"
+    finally:
+        c.close()
+
+
+def test_outra_carta_com_o_codigo_do_siga_tira_o_processo_de_so_no_siga(obra):
+    cl, cid = obra
+    _processo(cid, "Xyz789Reeq", "Obra de teste · Aditivo de reequilíbrio")
+    assert [p["codigo"] for p in cl.get(f"/api/contratos/{cid}/prazos").json()["siga_sem_carta"]] == ["Xyz789Reeq"]
+    cl.post(f"/api/contratos/{cid}/cartas-externas", data={"tipo": "reequilibrio", "data": _dia(-5), "meio": "siga_sei",
+                                                           "protocolo": "Xyz789Reeq"})
+    assert cl.get(f"/api/contratos/{cid}/prazos").json()["siga_sem_carta"] == []

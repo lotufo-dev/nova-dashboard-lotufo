@@ -66,6 +66,12 @@ def usos(conn, canon: str, ignorar: tuple[str, int] | None = None) -> list[str]:
         if ignorar == ("pleito", r["id"]):
             continue
         out.append(f"pleito de {r['tipo']} {r['id']} ({nome_obra.exibicao(r)})")
+    for r in conn.execute(          # issue #1082: a outra carta registrada por fora (reequilibrio, aditivo...)
+            f"SELECT ce.id, ce.tipo, {nome_obra.COLUNAS} FROM cartas_externas ce JOIN contratos c ON c.id=ce.contrato_id "
+            "WHERE ce.numero_oficio=? AND ce.removida_em IS NULL ORDER BY ce.id", (canon,)):
+        if ignorar == ("carta_externa", r["id"]):
+            continue
+        out.append(f"carta registrada por fora {r['id']} ({nome_obra.exibicao(r)})")
     for r in conn.execute(          # issue #953: a carta da planilha/carta enviada pelo sistema (a
             # enviada por fora guarda o nº so' no evento de auditoria e fica fora deste aviso)
             f"SELECT DISTINCT m.id, m.numero, m.tipo, {nome_obra.COLUNAS} FROM medicao_planilha_envios e "

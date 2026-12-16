@@ -1816,7 +1816,8 @@ def avisos(conn, hoje: datetime.date, agora: datetime.datetime | None = None) ->
 
 # Issue #1082, item 2: a carta de prazo protocolada por fora aparece no SIGA (acompanhada pela tela ou trazida pelo
 # robo) mas nao em Prazos > Pedidos e cartas, onde so' o pleito aparece. Os processos de aditivo da obra que nenhuma
-# carta registrada cita (o nº do protocolo do envio externo, `pleitos.envio_externo_protocolo`) vao a' aba como
+# carta registrada cita (o nº do protocolo do envio externo, `pleitos.envio_externo_protocolo`, ou o da outra carta
+# registrada por fora, `cartas_externas.protocolo`) vao a' aba como
 # "no SIGA, sem a carta registrada aqui", com o link, e o aviso de execucao vencida sem pedido diz que eles existem.
 _PRAZO_NO_NOME = re.compile(r"prazo|prorroga", re.I)
 
@@ -1841,7 +1842,9 @@ def aditivos_sem_carta(conn, contrato_id: int) -> list[dict]:
     prazo ou prorrogacao) e que nenhuma carta da obra cita no nº do protocolo. Sem medicao nem protocolo ligados."""
     citados: set[str] = set()
     for r in conn.execute("SELECT envio_externo_protocolo FROM pleitos WHERE contrato_id=? "
-                          "AND envio_externo_protocolo IS NOT NULL", (contrato_id,)):
+                          "AND envio_externo_protocolo IS NOT NULL UNION ALL "
+                          "SELECT protocolo FROM cartas_externas WHERE contrato_id=? AND protocolo IS NOT NULL "
+                          "AND removida_em IS NULL", (contrato_id, contrato_id)):
         citados |= _chaves_do_protocolo(r[0])
     out = []
     for p in conn.execute("SELECT id, codigo, numero, nome, categoria, complemento, medicao_id, protocolo_id "
