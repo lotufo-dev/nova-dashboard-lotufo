@@ -59,3 +59,9 @@ describe("cantos concêntricos (#1012)", () => {
     expect(kit).toMatch(/\.k-periodo:not\(\.k-periodo--titulo\) > \.k-periodo__passo\s*\{\s*border-radius:\s*var\(--ta-raio-6\)/);
   });
 });
+
+describe("lista solta que rola", () => {
+  it("a opção não encolhe quando a lista tem altura máxima: a lista rola e a segunda linha não sobe na opção de baixo", () => {
+    expect(kit).toMatch(/\.k-lista-solta__item\s*\{[^}]*flex-shrink:\s*0/);
+  });
+});

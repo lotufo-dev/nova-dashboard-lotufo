@@ -2820,7 +2820,9 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
 .k-lista-solta:not([hidden]):not([data-estado~="parado"]) { transition: opacity var(--duracao-media) var(--curva-entrar), transform var(--duracao-media) var(--curva-entrar); }
 @starting-style { .k-lista-solta:not([hidden]):not([data-estado~="parado"]) { opacity: 0; transform: scale(.96); } }
 .k-lista-solta__titulo { margin: 0; padding: var(--k-espaco-2) var(--k-espaco-3) var(--k-espaco-1); color: var(--ta-cinza-500); font-size: var(--ta-texto-12); line-height: 16px; font-weight: 500; }
-.k-lista-solta__item { display: flex; align-items: center; gap: var(--k-espaco-3); box-sizing: border-box; width: 100%; min-height: 40px; margin: 0; padding: var(--k-espaco-2) var(--k-espaco-3);
+/* flex-shrink 0: a lista é uma coluna flex; com altura máxima e rolagem (Nova medição, __rolagem), a opção encolhia até os 40 px
+   em vez de a lista rolar, e a segunda linha (__apoio) passava por cima da opção de baixo (16/12/2026) */
+.k-lista-solta__item { display: flex; flex-shrink: 0; align-items: center; gap: var(--k-espaco-3); box-sizing: border-box; width: 100%; min-height: 40px; margin: 0; padding: var(--k-espaco-2) var(--k-espaco-3);
   border: 0; border-radius: var(--ta-raio-8); background: transparent; color: var(--ta-cinza-700); font-family: inherit; font-size: var(--ta-texto-14); line-height: 20px;
   font-weight: 500; text-align: left; text-decoration: none; cursor: pointer; }
 .k-lista-solta__item .k-icone { color: var(--ta-cinza-500); }
