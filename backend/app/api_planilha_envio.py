@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import arquivos, envio_reserva, graph, medicao_planilhas, planilha_envio, respostas_orgao
+from app import arquivos, envio_reserva, graph, medicao_planilhas, planilha_envio, resposta_pedido, respostas_orgao
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, _centavos, _erro_do_cliente, _medicao_existe, peca_validada
@@ -86,6 +86,122 @@ def classificar_resposta(mid: ID, rid: ID, classificacao: str = Form(..., max_le
     except LookupError as e:
         raise HTTPException(404, str(e)) from None
     except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+class RespondiForaIn(BaseModel):
+    dia: str = Field(min_length=10, max_length=10)
+
+
+@router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/respondi-por-fora")
+def respondi_por_fora(mid: ID, rid: ID, dados: RespondiForaIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                      conn: sqlite3.Connection = Depends(conexao)):
+    """#1017: o pedido respondido fora do sistema fecha com o dia e quem registrou, sem trocar a classificacao."""
+    _medicao_existe(conn, mid)
+    try:
+        return respostas_orgao.respondi_por_fora(conn, usuario["id"], mid, rid, dados.dia)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/reabrir")
+def reabrir_pedido(mid: ID, rid: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                   conn: sqlite3.Connection = Depends(conexao)):
+    """#1017: o pedido fechado volta a contar daqui em diante (o "vou verificar" que fechou sem atender)."""
+    _medicao_existe(conn, mid)
+    try:
+        return respostas_orgao.reabrir(conn, usuario["id"], mid, rid)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+def _resposta_existe(conn, mid: int, rid: int) -> None:
+    _medicao_existe(conn, mid)
+    try:
+        resposta_pedido.recusa(conn, mid, rid)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+
+
+@router.get("/api/medicoes/{mid}/respostas-orgao/{rid}/resposta")
+def resposta_ao_pedido(mid: ID, rid: ID, usuario: dict = Depends(exigir("editar_cadastros", com_csrf=False)),
+                       conn: sqlite3.Connection = Depends(conexao)):
+    """#1017: o que a janela "Responder com documento" mostra antes de montar o e-mail."""
+    _resposta_existe(conn, mid, rid)
+    return resposta_pedido.situacao(conn, mid, rid)
+
+
+@router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/arquivos")
+def anexar_na_resposta(mid: ID, rid: ID, arquivo: UploadFile = File(...),
+                       usuario: dict = Depends(exigir("editar_cadastros")), conn: sqlite3.Connection = Depends(conexao)):
+    _resposta_existe(conn, mid, rid)
+    nome, dados, ext = peca_validada(arquivo)
+    try:
+        return resposta_pedido.anexar(conn, usuario["id"], mid, rid, nome, dados, ext)
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/arquivos/{aid}/tirar")
+def tirar_da_resposta(mid: ID, rid: ID, aid: ID, usuario: dict = Depends(exigir("editar_cadastros")),
+                      conn: sqlite3.Connection = Depends(conexao)):
+    _resposta_existe(conn, mid, rid)
+    try:
+        return resposta_pedido.tirar(conn, usuario["id"], mid, rid, aid)
+    except envio_reserva.EnvioEmAndamento as e:
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+
+
+class EscolhaIn(BaseModel):
+    documentos: list[str] = Field(default_factory=list, max_length=40)
+
+
+class RespostaPedidoIn(EscolhaIn):
+    para: list[str] = Field(max_length=30)
+    copia: list[str] = Field(max_length=30)
+    cco: list[str] = Field(default_factory=list, max_length=30)
+    assunto: str = Field(min_length=1, max_length=300)
+    corpo: str = Field(max_length=20000)
+    anexos_previa: list[AnexoConferido] = Field(max_length=60)
+
+
+@router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/previa")
+def previa_resposta_ao_pedido(mid: ID, rid: ID, dados: EscolhaIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                              conn: sqlite3.Connection = Depends(conexao)):
+    """#1017: o e-mail da resposta com documento, na conversa da nota."""
+    _resposta_existe(conn, mid, rid)
+    try:
+        return resposta_pedido.previa(conn, mid, rid, dados.documentos, remetente=usuario.get("email"))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/api/medicoes/{mid}/respostas-orgao/{rid}/resposta")
+def enviar_resposta_ao_pedido(mid: ID, rid: ID, dados: RespostaPedidoIn,
+                              usuario: dict = Depends(exigir("editar_cadastros")),
+                              conn: sqlite3.Connection = Depends(conexao)):
+    _resposta_existe(conn, mid, rid)
+    try:
+        return resposta_pedido.enviar(
+            conn, {"id": usuario["id"], "email": usuario["email"]}, mid, rid, dados.documentos, _emails(dados.para),
+            _emails(dados.copia), dados.assunto.strip(), dados.corpo, [a.model_dump() for a in dados.anexos_previa],
+            cco=_emails(dados.cco))
+    except envio_reserva.EnvioEmAndamento as e:
+        conn.rollback()
+        raise HTTPException(409, detail=e.detalhe()) from None
+    except planilha_envio.AnexosMudaram as e:
+        conn.rollback()
+        raise HTTPException(422, detail={"codigo": e.codigo, "mensagem": str(e)}) from None
+    except (ValueError, graph.ErroGraph) as e:
+        conn.rollback()
         raise HTTPException(422, str(e)) from None
 
 

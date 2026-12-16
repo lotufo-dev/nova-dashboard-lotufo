@@ -24,6 +24,7 @@ import {
 import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
 import { CorpoResposta } from "./CorpoResposta";
+import { PedidoDaResposta } from "./RespostaAoPedido";
 
 // Passo 2, "Análise do órgão", da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js,
 // pAnalise e blocoProcesso). Na vez: os fatos do envio (enviada em, oficio, versao), a localizacao do processo no SIGA
@@ -317,6 +318,7 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
                     </div>
                   ) : null}
                   <Classificar r={r} medicaoId={medicaoId} aoMudar={aoClassificada} aoOutros={aoClassificada ? setOutros : undefined} />
+                  <PedidoDaResposta r={r} medicaoId={medicaoId} aoMudar={aoClassificada} />
                   {r.classificacao === "outros" && (r.classificacao_texto || (r.arquivos ?? []).length > 0) && (
                     <div className="k-pilha k-pilha--2">
                       {r.classificacao_texto && <p className="k-texto">{r.classificacao_texto}</p>}

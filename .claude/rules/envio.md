@@ -13,6 +13,7 @@ paths:
   - "backend/app/carta.py"
   - "backend/app/cobranca_certidoes.py"
   - "backend/app/respostas_orgao.py"
+  - "backend/app/resposta_pedido.py"
   - "frontend/src/ComporEmail.tsx"
   - "frontend/src/EnviarNota.tsx"
   - "frontend/src/LiberarEnvio.tsx"
@@ -47,6 +48,10 @@ paths:
   pela Microsoft grava a recusa e sai da leitura até reconectar. Uma consulta só lista mensagem, a da conversa gravada
   no envio; a caixa de entrada nunca é listada nem pesquisada. A resposta avisa todos que operam medições, e o visto
   é de cada pessoa. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
+  A mensagem da própria empresa na conversa (mandada pelo Outlook) não vira resposta: grava-se só quem e quando
+  (`medicao_mensagens_proprias`), e ela fecha o pedido do órgão que chegou antes dela (decisão do dono de
+  16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). A cópia em Enviados do
+  e-mail do próprio sistema não conta.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
@@ -81,6 +86,10 @@ paths:
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do
   tempo e a mensagem da tela dizem qual foi. O envio de teste redirecionado não serve de conversa. O complemento leva
   só os documentos que nenhum e-mail da medição levou, e não sai se a última versão foi enviada por fora.
+  O pedido do órgão que chega na conversa da nota (#1017) se responde com "Responder com documento"
+  (`resposta_pedido.py`): o mesmo caminho do complemento, com tipo próprio (`resposta_pedido`), para o complemento
+  seguinte não sair na conversa da nota; vai ao Para e ao Cc do último e-mail do sistema na conversa, com quem pediu
+  no Para, e liga as medições do e-mail da nota.
   O assunto da revisão e do complemento é o do e-mail anterior com um "RE:" só (decisão do dono, 06/12/2026): assunto
   trocado faz o Outlook e o Gmail do órgão abrirem conversa nova. O "RevNN" e o ofício novo vão nos anexos e no texto.
 - **Dev.** Ligue o simulador (`DASH_GRAPH_SIMULADOR=dados/correio-simulado`). Com `DASH_DEV=1` e sem simulador,

@@ -1,0 +1,248 @@
+"""Issue #1017: o pedido do orgao depois da nota se atende sem trocar a classificacao. "Responder com documento" sai
+pelo sistema na conversa da nota; "Respondi por fora" e a mensagem mandada pelo Outlook na conversa lida (decisao do
+dono de 16/12/2026: qualquer mensagem) fecham o pedido; "Reabrir" o devolve. Tudo entra na linha do tempo."""
+import json
+import threading
+
+from app import arquivos, correio, db, respostas_orgao
+from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
+from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
+from tests.test_envio_reserva import CorreioFalso
+from tests.test_respostas_servidor import _envio_da_medicao, _rodada
+
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+CONVERSA = "conversa-nota-1017"
+
+
+def _sql(sql, *args):
+    c = db.get_conn()
+    try:
+        c.execute(sql, args)
+        c.commit()
+    finally:
+        c.close()
+
+
+def _pedido_na_nota(cl, cid, tmp_path, duas=False, classificacao="pediu_documento"):
+    """Medicao(oes) no Pagamento, com o e-mail da nota enviado pelo sistema e o orgao pedindo documento nele."""
+    m1 = _planilha(cl, cid, numero=1)
+    ms = [m1, _planilha(cl, cid, numero=2)] if duas else [m1]
+    for m in ms:
+        _sql("UPDATE medicoes SET estado='protocolada', competencia='2026-11' WHERE id=?", m)
+    eid = _envio_da_medicao("protocolo", CONVERSA, *ms)
+    _sql("UPDATE envios SET enviado_em='2026-11-09 10:00:00', para=?, copia=?, assunto=? WHERE id=?",
+         json.dumps(["protocolo@orgao-a.exemplo.com.br"]), json.dumps(["engenharia@lotufo.com"]),
+         "Nota fiscal - 1ª medição", eid)
+    # o e-mail da nota no simulador: a resposta sai nessa conversa
+    pasta = tmp_path / "sim" / "enviados"
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "00-nota.json").write_text(json.dumps({"conversa": CONVERSA}), encoding="utf-8")
+    _resposta_simulada(tmp_path, CONVERSA, recebida_em="2026-11-10T14:00:00Z", texto="Falta a CNO.")
+    assert _rodada() == 1
+    rid = _linha("SELECT MAX(id) AS id FROM medicao_respostas_orgao")["id"]
+    assert _classificar(cl, m1, rid, classificacao).status_code == 200
+    return ms, rid
+
+
+def _resposta(cl, mid, rid):
+    return next(x for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json() if x["id"] == rid)
+
+
+def _anexar(cl, mid, rid, nome="CNO.pdf", conteudo=PDF):
+    return cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/arquivos",
+                   files={"arquivo": (nome, conteudo, "application/pdf")})
+
+
+def _previa(cl, mid, rid, documentos=()):
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/previa", json={"documentos": list(documentos)})
+    assert r.status_code == 200, r.text
+    pv = r.json()
+    corpo = {"documentos": list(documentos), **{k: pv[k] for k in ("para", "copia", "assunto", "corpo")},
+             "anexos_previa": [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]]}
+    return pv, corpo
+
+
+def _textos(cl, mid):
+    return [e["texto"] for e in _medicao(cl, mid)["edicoes_valor"]]
+
+
+def test_responder_com_documento_sai_na_conversa_da_nota_e_fecha_o_pedido_nas_duas_medicoes(api, tmp_path):
+    cl, cid, _ = api
+    (m1, m2), rid = _pedido_na_nota(cl, cid, tmp_path, duas=True)
+    x = _resposta(cl, m1, rid)
+    assert (x["pedido_aberto"], x["responde_pelo_sistema"], x["atendimento"]) == (True, True, None)
+    assert _com_quem(cl, m1) == [("lotufo", "atender_pedido")]
+    # o comprovante do CNO da obra entra na escolha
+    rel, _ = arquivos.gravar_bytes("obras", PDF + b"cno", "pdf")
+    _sql("UPDATE contratos SET cno_arquivo=? WHERE id=?", rel, cid)
+    s = cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()
+    assert s["recusa"] is None and s["arquivos"] == [] and s["reserva"] is None
+    assert [d["chave"] for d in s["documentos_da_obra"]][:1] == ["cno"]
+    # sem documento nenhum, a previa recusa
+    r = cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta/previa", json={"documentos": []})
+    assert r.status_code == 422 and "Anexe o documento" in r.json()["detail"]
+    assert _anexar(cl, m1, rid, "Planilha CNO.pdf").status_code == 200
+    pv, corpo = _previa(cl, m1, rid, ["cno"])
+    assert pv["assunto"] == "RE: Nota fiscal - 1ª medição"
+    # os destinatarios do ultimo e-mail da conversa, e quem pediu no Para
+    assert pv["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]
+    assert pv["copia"] == ["engenharia@lotufo.com"]
+    assert [(a["nome"], a["origem"]) for a in pv["anexos"]] == [("Planilha CNO.pdf", "anexado"),
+                                                                 (pv["anexos"][1]["nome"], "obra")]
+    assert pv["anexos"][1]["nome"].startswith("Comprovante do CNO - ")
+    assert "Em atenção à solicitação" in pv["corpo"]
+    r = cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 200, r.text
+    assert r.json()["na_conversa"] is True
+    enviado = json.loads(sorted((tmp_path / "sim" / "enviados").glob("2*.json"))[-1].read_text(encoding="utf-8"))
+    assert (enviado["conversa"], enviado["resposta"]) == (CONVERSA, True)
+    assert [a["nome"] for a in enviado["anexos"]] == [a["nome"] for a in pv["anexos"]]
+    # o pedido fecha nas duas medicoes do e-mail da nota, e a classificacao fica
+    assert respostas_orgao.pedidos_abertos(db.get_conn()) == {}
+    for m in (m1, m2):
+        x = _resposta(cl, m, rid)
+        assert (x["classificacao"], x["pedido_aberto"], x["atendimento"]["como"]) == ("pediu_documento", False, "sistema")
+        assert _com_quem(cl, m) == []
+        textos = _textos(cl, m)
+        assert any(t.startswith("Órgão pediu documento por e-mail em 10/11/2026") for t in textos)
+        assert any(t.startswith("Resposta ao pedido do órgão enviada na mesma conversa") and "Planilha CNO.pdf" in t
+                   for t in textos)
+    # o arquivo que foi fica com o envio; a janela abre vazia e recusa (o pedido ja' foi atendido)
+    s = cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()
+    assert s["arquivos"] == [] and s["recusa"] == "Este pedido já foi atendido"
+    assert cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 422
+
+
+def test_so_o_pedido_de_documento_da_conversa_da_nota_se_responde_pelo_sistema(api, tmp_path):
+    cl, cid, _ = api
+    # na conversa da planilha, o pedido sai pelo complemento
+    mid, rid = _respondida(cl, cid, tmp_path)
+    _classificar(cl, mid, rid, "pediu_documento")
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["responde_pelo_sistema"]) == (True, False)
+    s = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()
+    assert s["recusa"].startswith("O pedido na conversa da planilha/carta sai pelo complemento")
+    assert _anexar(cl, mid, rid).status_code == 422
+    # a resposta de outra medicao nao aparece aqui
+    outra = _planilha(cl, cid, numero=3)
+    assert cl.get(f"/api/medicoes/{outra}/respostas-orgao/{rid}/resposta").status_code == 404
+
+
+def test_pedido_de_revisao_nao_se_responde_com_documento(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path, classificacao="pediu_revisao")
+    assert _resposta(cl, mid, rid)["responde_pelo_sistema"] is False
+    s = cl.get(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta").json()
+    assert s["recusa"] == "Só o pedido de documento se responde pelo sistema"
+
+
+def test_tirar_o_arquivo_anexado_antes_de_enviar(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    s = _anexar(cl, mid, rid).json()
+    (a,) = s["arquivos"]
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/arquivos/{a['id']}/tirar")
+    assert r.status_code == 200 and r.json()["arquivos"] == []
+    assert cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/arquivos/{a['id']}/tirar").status_code == 404
+
+
+def test_duas_respostas_simultaneas_mandam_um_email_so(api, tmp_path, monkeypatch):
+    """1x200 e 1x409: o segundo POST chega com o e-mail do primeiro ainda saindo."""
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _anexar(cl, mid, rid)
+    _, corpo = _previa(cl, mid, rid)
+    respostas = []
+
+    def segundo_clique():
+        t = threading.Thread(target=lambda: respostas.append(
+            cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)))
+        t.start(); t.join()
+
+    falso = CorreioFalso(no_meio=segundo_clique)
+    monkeypatch.setattr(correio, "cliente", falso)
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 200, r.text
+    assert [x.status_code for x in respostas] == [409]
+    assert respostas[0].json()["detail"]["codigo"] == "ENVIO_RESERVADO"
+    assert len(falso.enviados) == 1
+    assert cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 422
+    assert len(falso.enviados) == 1
+
+
+def test_anexo_trocado_depois_da_previa_recusa_o_envio(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _anexar(cl, mid, rid)
+    _, corpo = _previa(cl, mid, rid)
+    _anexar(cl, mid, rid, "outro.pdf", PDF + b"outro")
+    r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta", json=corpo)
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
+    assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
+
+
+def test_respondi_por_fora_fecha_o_pedido_com_dia_e_quem_e_reabrir_devolve(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    url = f"/api/medicoes/{mid}/respostas-orgao/{rid}"
+    assert cl.post(f"{url}/respondi-por-fora", json={"dia": "2026-11-09"}).status_code == 422     # antes do pedido
+    assert cl.post(f"{url}/respondi-por-fora", json={"dia": "2999-01-01"}).status_code == 422     # depois de hoje
+    assert cl.post(f"{url}/reabrir").status_code == 422                                          # ja' esta' aberto
+    r = cl.post(f"{url}/respondi-por-fora", json={"dia": "2026-11-11"})
+    assert r.status_code == 200, r.text
+    x = r.json()
+    nome = _linha("SELECT nome FROM usuarios WHERE id=1")["nome"]
+    assert (x["classificacao"], x["pedido_aberto"]) == ("pediu_documento", False)
+    assert (x["atendimento"]["como"], x["atendimento"]["dia"], x["atendimento"]["por"]) == ("fora", "2026-11-11", nome)
+    assert _com_quem(cl, mid) == []
+    assert cl.post(f"{url}/respondi-por-fora", json={"dia": "2026-11-11"}).status_code == 422    # nada aberto
+    assert any(t == f"Pedido do órgão respondido por fora em 11/11/2026, registrado por {nome}" for t in _textos(cl, mid))
+    # reabrir: o pedido volta a contar daqui em diante
+    r = cl.post(f"{url}/reabrir")
+    assert r.status_code == 200, r.text
+    assert (r.json()["pedido_aberto"], r.json()["atendimento"]) == (True, None)
+    assert _com_quem(cl, mid) == [("lotufo", "atender_pedido")]
+    assert any(t == f"Pedido do órgão reaberto por {nome}" for t in _textos(cl, mid))
+    # o registro por fora nao se apaga
+    assert _linha("SELECT COUNT(*) AS n FROM medicao_pedidos_fora")["n"] == 1
+
+
+def test_mensagem_mandada_pelo_outlook_na_conversa_fecha_o_pedido(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    # a mensagem da empresa anterior ao pedido nao fecha
+    _resposta_simulada(tmp_path, CONVERSA, nome="002", de="ADMIN@lotufo.com", recebida_em="2026-11-10T13:00:00Z",
+                       texto="Segue a nota.")
+    assert _rodada() == 0
+    assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
+    # qualquer mensagem da empresa depois do pedido fecha (decisao do dono de 16/12/2026); o corpo nao se grava
+    _resposta_simulada(tmp_path, CONVERSA, nome="003", de="engenharia@lotufo.com", recebida_em="2026-11-11T12:00:00Z",
+                       texto="Vou verificar.")
+    _sql("UPDATE envios SET remetente='engenharia@lotufo.com' WHERE conversa_id=?", CONVERSA)
+    assert _rodada() == 0                                   # nao vira resposta do orgao
+    x = _resposta(cl, mid, rid)
+    assert (x["classificacao"], x["pedido_aberto"], x["atendimento"]["como"]) == ("pediu_documento", False, "outlook")
+    assert x["atendimento"]["por"] == "engenharia@lotufo.com"
+    assert _com_quem(cl, mid) == []
+    assert any(t.startswith("Pedido do órgão atendido por e-mail enviado pelo Outlook em 11/11/2026") for t in _textos(cl, mid))
+    assert _linha("SELECT * FROM medicao_mensagens_proprias WHERE remetente='engenharia@lotufo.com'")["enviada_em"] \
+        == "2026-11-11 12:00:00"
+    # reabrir: so' a mensagem depois dele fecha de novo
+    assert cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/reabrir").status_code == 200
+    _rodada()
+    assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
+    _resposta_simulada(tmp_path, CONVERSA, nome="004", de="engenharia@lotufo.com", recebida_em="2999-01-01T12:00:00Z",
+                       texto="Segue a CNO.")
+    _rodada()
+    assert respostas_orgao.pedidos_abertos(db.get_conn()) == {}
+
+
+def test_copia_do_email_do_sistema_na_conversa_nao_conta_como_outlook(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    eid = _envio_da_medicao("espelho", "conversa-outra", mid)       # um envio qualquer do sistema, com o id da mensagem
+    _sql("UPDATE envios SET mensagem_id='<copia-do-sistema@x>' WHERE id=?", eid)
+    _resposta_simulada(tmp_path, CONVERSA, nome="002", id="<copia-do-sistema@x>", de="admin@lotufo.com",
+                       recebida_em="2026-11-11T12:00:00Z", texto="o e-mail do sistema, em Enviados")
+    _rodada()
+    assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}

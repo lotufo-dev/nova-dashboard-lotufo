@@ -25,6 +25,8 @@ TABELAS = {"protocolos": "protocolo", "espelhos": "espelho", "pleitos": "pleito"
            "medicao_planilha_envios": "medicao_planilha_envio",
            # issue #954: um e-mail por complemento da planilha/carta, em resposta na mesma conversa (migracao 112)
            "medicao_complemento_envios": "medicao_complemento_envio",
+           # issue #1017: um e-mail por resposta ao pedido do orgao, na conversa da nota (migracao 122)
+           "medicao_resposta_pedido_envios": "medicao_resposta_pedido_envio",
            # issue #627: uma linha por envio dos documentos assinados ao orgao (migracao 080)
            "medicao_assinados_envios": "medicao_assinados_envio",
            # issue #420: uma linha por e-mail da copia cifrada do dono (migracao 066)
@@ -208,7 +210,8 @@ def liberar_manual(conn, usuario_id: int, tabela: str, id_: int, justificativa: 
                              "(pode ainda estar saindo)")
         liberar(conn, t, id_)
         entidade, objeto, extra = TABELAS[t], id_, {}
-        if t in ("medicao_planilha_envios", "medicao_assinados_envios", "medicao_complemento_envios"):   # a auditoria aponta a medicao (com link)
+        if t in ("medicao_planilha_envios", "medicao_assinados_envios", "medicao_complemento_envios",
+                 "medicao_resposta_pedido_envios"):   # a auditoria aponta a medicao (com link)
             entidade, objeto = "medicao", conn.execute(f"SELECT medicao_id FROM {t} WHERE id=?", (id_,)).fetchone()[0]
             extra = {"tabela": t, "reserva_id": id_}
         auditoria.registrar(conn, usuario_id, "envio.liberar", entidade, objeto,

@@ -879,6 +879,9 @@ def edicoes_valor(conn: sqlite3.Connection, medicao_ids: list[int]) -> dict[int,
     medicao_planilhas.eventos_geracao(conn, list(out), out)
     medicao_planilhas.eventos_envio(conn, list(out), out)
     planilha_envio.eventos_complemento(conn, list(out), out)     # #954
+    from app import resposta_pedido, respostas_orgao     # #1017: o pedido do orgao e como foi atendido
+    respostas_orgao.eventos(conn, list(out), out)
+    resposta_pedido.eventos(conn, list(out), out)
     from app import espelhos              # issue #798: o envio do espelho registrado como feito por fora
     espelhos.eventos_envio_externo(conn, list(out), out)
     from app import espelho_fora          # issue #1029: o espelho feito fora do sistema

@@ -21,8 +21,18 @@ export type RespostaOrgao = {
   arquivos?: { id: number; nome: string; tamanho: number }[];
   /** o pedido (documento ou revisao) ainda sem envio depois dele: a medicao esta' com a Lotufo */
   pedido_aberto?: boolean;
+  /** #1017: como o pedido fechou sem trocar a classificacao (null: aberto, ou nao e' pedido) */
+  atendimento?: AtendimentoDoPedido | null;
+  /** #1017: o pedido de documento aberto na conversa da nota: "Responder com documento" */
+  responde_pelo_sistema?: boolean;
   /** #996: na resposta do faturamento, cada PDF anexado: a nota que ele virou, ou o motivo de nao ter virado */
   notas?: NotaDaResposta[];
+};
+
+export type AtendimentoDoPedido = {
+  como: "sistema" | "outlook" | "fora"; em: string; por: string | null;
+  /** "fora": o dia que a pessoa informou */
+  dia?: string; tipo?: string;
 };
 
 export type NotaDaResposta = {
@@ -42,7 +52,9 @@ export const CLASSIFICACOES: [Classificacao, string][] = [
 ];
 export const ROTULO_CLASSIFICACAO = Object.fromEntries(CLASSIFICACOES) as Record<Classificacao, string>;
 /** De que e-mail do sistema veio a resposta, quando nao foi o da planilha/carta. */
-export const ORIGEM_DA_RESPOSTA: Record<string, string> = { protocolo: "E-mail da nota", espelho: "E-mail do espelho" };
+export const ORIGEM_DA_RESPOSTA: Record<string, string> = {
+  protocolo: "E-mail da nota", espelho: "E-mail do espelho", resposta_pedido: "E-mail da nota",
+};
 
 export type PlanilhaDaResposta = {
   id: number; nome: string; tamanho: number; versao: number | null; valor_lido_centavos: number | null;
