@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ContadorAntigo from "./Contador";
 import { Link } from "./Link";
@@ -450,6 +450,29 @@ describe("a linha que sai e a que volta pelo Desfazer (#1004)", () => {
     reduzido = true;
     rerender(<Lista chaves={["e"]} />);
     expect(linhasNaTela(container)).toEqual(["e"]);
+  });
+});
+
+describe("a linha que sai quando so' o filho redesenha (#1004)", () => {
+  it("a lista recarregada no filho, sem o pai redesenhar, tambem deixa o fantasma encolhendo", async () => {
+    ligarMovimento();
+    let tirar: () => void = () => {};
+    function Filho() {
+      const [chaves, setChaves] = useState(["a", "b", "c"]);
+      tirar = () => setChaves(["a", "c"]);
+      return <table><tbody>{chaves.map(k => <tr key={k} data-linha={k}><td><button type="button" form="f">Ir {k}</button></td></tr>)}</tbody></table>;
+    }
+    function Pai() {
+      const ref = useLinhasQueSaem<HTMLDivElement>();
+      return <div ref={ref}><Filho /></div>;
+    }
+    const { container } = render(<Pai />);
+    act(() => tirar());
+    await act(async () => { await Promise.resolve(); });
+    expect(linhasNaTela(container)).toEqual(["a", "b-sai", "c"]);
+    const botao = container.querySelector<HTMLButtonElement>('tr[data-linha="b"] button')!;
+    expect(botao.disabled).toBe(true);
+    expect(botao.hasAttribute("form")).toBe(false);
   });
 });
 
