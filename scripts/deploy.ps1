@@ -344,7 +344,10 @@ function Reiniciar {
 # O servidor pode levar mais que os 15 s do Reiniciar para responder (deploy de 04/12/2026: pronto uns 5 s depois da
 # conferencia, e o rollback derrubou uma versao boa). Antes de julgar, espera o primeiro 200 por ate' $PrazoSaude s
 # contados do inicio da tarefa, com nova leitura a cada 3 s. Passado o prazo, a conferencia segue e falha como antes.
-$PrazoSaude = 60
+# Deploy de 16/12/2026: logo depois do npm ci e do build, com a VM sem memoria livre, a subida passou dos 60 s de antes
+# (a do commit anterior, no rollback, levou uns 64 s) e o rollback derrubou uma versao boa. O prazo so' e' o teto: a
+# espera sai no primeiro 200, entao o deploy normal nao fica mais lento.
+$PrazoSaude = 180
 function EsperarPrimeiraResposta {
     if (-not $script:reinicioEm) { return }
     $prazo = $script:reinicioEm.AddSeconds($PrazoSaude)
