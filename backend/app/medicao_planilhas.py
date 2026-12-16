@@ -476,6 +476,13 @@ def _reajuste_foi_na_carta(conn, p: dict) -> bool:
         (p["id"], ultima, p["id"], ultima)).fetchone() is not None
 
 
+def com_passo_da_planilha(conn, p: dict) -> bool:
+    """A medicao `p` tem o passo "Planilha e carta" (fora da MT-PAR, da SES, das prefeituras e da obra que o cadastro
+    tirou do passo; sem a regra de espelho ativa, so' a que passou pela planilha). A mesma leitura dos passos que a
+    pagina mostra: onde a tela oferece o reajuste sem planilha, o servidor o aceita."""
+    return 1 in medicoes.passos_das_medicoes(conn)(p)
+
+
 def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[dict, dict | None, str | None,
                                                                                 int | None]:
     """Issue #966 (decisao do dono de 16/12/2026: carta e envio pelo sistema): o reajuste de uma medicao cuja
@@ -483,7 +490,11 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
     propria, com a carta do reajuste e o e-mail so' dele. Recusas sem gravar nada (ValueError). Devolve (principal,
     reajuste existente ou None, data-base, ciclo). O reajuste e' o da principal: mesmo nº e competencia
     (`medicoes.reajuste_da_chave`, #959); a prevista dele recebe a planilha, e o que ja' congelou, ja' tem planilha ou
-    ja' passou do espelho e' recusado."""
+    ja' passou do espelho e' recusado.
+
+    Issue #1073: na obra sem o passo "Planilha e carta" (MT-PAR: a carta e' a da nota), o reajuste atrasado nao tem
+    planilha: e' a medicao de reajuste da principal, prevista com o pedido, a data-base e o ciclo, que forma o par
+    com ela (#625). Dali seguem o boletim, o espelho, a nota e o protocolo dela (a nota "a' parte" do RM se liga)."""
     p = conn.execute("SELECT * FROM medicoes WHERE id=?", (principal_id,)).fetchone()
     if p is None:
         raise ValueError("Medição não encontrada")
@@ -495,18 +506,21 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
         raise ValueError(f"{nome} está {rotulo_estado(p['estado'])}")
     if p["tipo"] == "projeto" and execucao_do_mesmo_numero(conn, p["contrato_id"], p["numero"], p["competencia"]):
         raise ValueError(f"O reajuste da medição {p['numero']} acompanha a de execução: registre-o por ela")
-    if 1 not in medicoes.passos_das_medicoes(conn)({"contrato_id": p["contrato_id"], "tipo": p["tipo"],
-                                                     "estado": "planilha_gerada", "planilha_enviada_em": None}):
-        raise ValueError("Esta obra não tem o passo Planilha e carta: o reajuste segue pela medição de reajuste")
-    if _reajuste_foi_na_carta(conn, p):
+    com_planilha = com_passo_da_planilha(conn, p)
+    if com_planilha and _reajuste_foi_na_carta(conn, p):
         raise ValueError(f"O reajuste da medição {p['numero']} já foi ao órgão com a planilha/carta dela")
     if not _principal_saiu(p):
+        if not com_planilha:
+            raise ValueError(f"{nome} ainda está {rotulo_estado(p['estado'])}: o reajuste entra junto dela, no "
+                             "espelho")
         raise ValueError(f"A planilha/carta da {nome[0].lower()}{nome[1:]} ainda não foi enviada: o reajuste vai "
                          "junto dela, no campo Reajuste da planilha/carta")
     if dados.get("valor_centavos") is None:
         raise ValueError("Informe o valor do reajuste")
     if dados["valor_centavos"] < 0:      # a versao da planilha/carta guarda pedido >= 0 (CHECK da tabela)
-        raise ValueError("O reajuste negativo não sai em planilha/carta própria: registre-o pela medição de reajuste")
+        # com planilha, a versao guarda pedido >= 0 (CHECK); sem ela, o negativo nao anda depois da nota da principal
+        # (o espelho do sistema e o feito fora recusam o reajuste negativo sozinho): segunda revisao da #1073
+        raise ValueError("O reajuste negativo não entra depois da medição: ele é abatido no espelho dela")
     r = medicoes.reajuste_da_chave(conn, p["contrato_id"], p["numero"], p["competencia"], p["tipo"])
     nome_r = nome_medicao(p["numero"], "reajuste")
     if r is not None:
@@ -534,12 +548,15 @@ def _periodo_da_principal(p: dict) -> tuple[str, str]:
     return ini, fim
 
 
-def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados: dict, anexos: dict) -> dict:
+def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados: dict, anexos: dict | None) -> dict:
     """Issue #966: a medicao de reajuste da principal (a prevista dela, ou uma nova) vai a `planilha_gerada` com o
     pedido, a data-base, o ciclo e o periodo da principal, e a versao 1 da planilha/carta dela, com a planilha de
     reajuste (.xlsx). Dali em diante ela segue o passo "Planilha e carta" como a principal: a carta do reajuste
     (montada pelo texto `reajuste` do cadastro, com o PDF da planilha de reajuste; sem o texto, a carta pronta
-    anexada), o envio pelo sistema num e-mail so' dela, ou o registro por fora."""
+    anexada), o envio pelo sistema num e-mail so' dela, ou o registro por fora.
+
+    Issue #1073: na obra sem o passo, sem planilha (`anexos` None): a medicao de reajuste fica `prevista` com o pedido,
+    a data-base, o ciclo e o periodo da principal, e segue os passos dela."""
     with db.mutacao(conn):
         p, r, base, ciclo = conferir_reajuste_atrasado(conn, principal_id, dados)
         valor = dados["valor_centavos"]
@@ -552,11 +569,21 @@ def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados:
             antes = None
         else:
             rid, antes = r["id"], {k: r[k] for k in (*CAMPOS_REAJUSTE, "estado", "periodo_inicio", "periodo_fim")}
+        com_planilha = com_passo_da_planilha(conn, p)
+        if com_planilha and anexos is None:
+            raise ValueError("Anexe a planilha de reajuste")
+        estado = "planilha_gerada" if com_planilha else "prevista"
         cur = conn.execute(
-            "UPDATE medicoes SET estado='planilha_gerada', valor_protocolado_centavos=?, valor_protocolado_origem='manual', "
+            "UPDATE medicoes SET estado=?, valor_protocolado_centavos=?, valor_protocolado_origem='manual', "
             "data_base_mes=?, ciclo=?, periodo_inicio=?, periodo_fim=? WHERE id=? AND estado='prevista' "
-            "AND planilha_enviada_em IS NULL", (valor, base, ciclo, ini, fim, rid))
+            "AND planilha_enviada_em IS NULL", (estado, valor, base, ciclo, ini, fim, rid))
         db.exigir_uma_linha(cur, "Estado da medição de reajuste mudou concorrentemente; tente novamente")
+        if not com_planilha:
+            auditoria.registrar(conn, usuario_id, REAJUSTE_ATRASADO, "medicao", rid, antes, {
+                "estado": "prevista", "medicao_principal_id": p["id"], "valor_protocolado_centavos": valor,
+                "valor_protocolado_origem": "manual", "data_base_mes": base, "ciclo": ciclo,
+                "periodo_inicio": ini, "periodo_fim": fim})
+            return {"medicao_id": rid, "versao": None, "estado": "prevista", "medicao_principal_id": p["id"]}
         versao = {"periodo_inicio": ini, "periodo_fim": fim, "valor_centavos": valor}
         pid = _gravar_versao(conn, usuario_id, rid, 1, versao, 0, anexos, None)
         auditoria.registrar(conn, usuario_id, REAJUSTE_ATRASADO, "medicao", rid, antes, {

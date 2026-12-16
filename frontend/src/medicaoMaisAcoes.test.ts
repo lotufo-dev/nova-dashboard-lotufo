@@ -87,4 +87,13 @@ describe("itensMaisAcoes", () => {
     // quem so' consulta (a diretoria) nao tem a ferramenta
     expect(rotulos(ctx({ podeEditar: false }))).not.toContain("Preparar PDF para assinatura (DocuSign)");
   });
+
+  it("#1073: obra sem o passo Planilha e carta, execução que já andou sem o reajuste: Registrar reajuste", () => {
+    const so = { m: base, grupo: [base], recebiveis: [] };
+    expect(rotulos(ctx({ ...so, semPassoPlanilha: true }))).toContain("Registrar reajuste");
+    expect(rotulos(ctx({ ...so, semPassoPlanilha: false }))).not.toContain("Registrar reajuste");
+    expect(rotulos(ctx({ semPassoPlanilha: true }))).not.toContain("Registrar reajuste");      // o par ja' tem o reajuste
+    const prevista = { ...base, estado: "prevista" };
+    expect(rotulos(ctx({ m: prevista, grupo: [prevista], recebiveis: [], semPassoPlanilha: true }))).not.toContain("Registrar reajuste");
+  });
 });

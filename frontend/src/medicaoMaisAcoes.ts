@@ -24,12 +24,14 @@ export type CtxMaisAcoes = {
   aceitarDiferenca: boolean;
   /** Ha' envio retido desta medicao (a liberacao). */
   envioRetido: boolean;
+  /** #1073: a obra nao tem o passo "Planilha e carta" (MT-PAR): o reajuste que chegou depois entra por aqui. */
+  semPassoPlanilha?: boolean;
 };
 
 /** Os itens do "Mais ações" (so' as excecoes que valem no estado e no perfil), no padrao do kit, na ordem do prototipo
  *  (janelas.js, itensMenu): correcoes de valor, boletim, recebimento, medicao final e baixa; depois do separador, a
  *  desistencia e "Cancelar a medição" em vermelho, no fim. Os ids que `abrir` recebe: "atestado", "protocolado",
- *  "boletim", "diferenca", "receber-<id da metade>", "liberar", "ancoras", "final", "desfinal", "desistida", "cancelada". */
+ *  "boletim", "diferenca", "receber-<id da metade>", "liberar", "reajuste", "ancoras", "final", "desfinal", "desistida", "cancelada". */
 export function itensMaisAcoes(ctx: CtxMaisAcoes, abrir: (id: string) => void): ItemMenu[] {
   const { m, grupo, podeEditar, admin } = ctx;
   if (!podeEditar) return [];
@@ -47,6 +49,10 @@ export function itensMaisAcoes(ctx: CtxMaisAcoes, abrir: (id: string) => void): 
     }
   }
   if (ctx.envioRetido) itens.push(item("liberar", "Liberar o envio retido"));
+  // #1073: a execucao (ou o projeto) que ja' andou sem o reajuste, na obra sem o passo Planilha e carta; o servidor
+  // recusa o projeto com execucao de mesmo nº e o reajuste que ja' andou
+  if (ctx.semPassoPlanilha && m.tipo !== "reajuste" && !metades.some(x => x.tipo === "reajuste")
+      && !["prevista", "planilha_gerada", ...EXCECOES].includes(m.estado)) itens.push(item("reajuste", "Registrar reajuste"));
   // #1023: a ferramenta das ancoras do DocuSign em todo passo (o PDF a assinar nao e' so' o do boletim: complementares da
   // nota, relatorios, pacote do protocolo). Nao grava nada na medicao; o link do passo Analise do orgao segue como atalho.
   itens.push(item("ancoras", "Preparar PDF para assinatura (DocuSign)"));

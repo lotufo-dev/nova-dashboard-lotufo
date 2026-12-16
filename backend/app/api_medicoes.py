@@ -744,18 +744,31 @@ def revisar_planilha(medicao_id: ID,
 def registrar_reajuste_atrasado(medicao_id: ID,
                                 valor: str = Form(..., max_length=40),
                                 data_base_mes: str | None = Form(None, pattern=COMPETENCIA),
-                                planilha: UploadFile = File(...),
+                                planilha: UploadFile | None = File(None),
                                 usuario: dict = Depends(exigir("editar_cadastros")),
                                 conn: sqlite3.Connection = Depends(conexao)):
     """Issue #966: o reajuste de uma medicao cuja planilha/carta ja' saiu sem ele ganha planilha/carta propria (a
     planilha de reajuste, .xlsx), e segue o passo "Planilha e carta" na pagina dele: a carta do reajuste e o envio num
-    e-mail so' dele. `medicao_id` e' a principal (execucao, ou projeto sem execucao de mesmo nº)."""
+    e-mail so' dele. `medicao_id` e' a principal (execucao, ou projeto sem execucao de mesmo nº). Issue #1073: na obra
+    sem o passo "Planilha e carta" (MT-PAR), sem planilha: o reajuste entra como a medicao de reajuste prevista."""
     _medicao_existe(conn, medicao_id)
     try:
         dados = {"valor_centavos": _centavos(valor, com_sinal=True), "data_base_mes": data_base_mes or None}
-        medicao_planilhas.conferir_reajuste_atrasado(conn, medicao_id, dados)   # recusa antes de gravar a planilha
+        p, _, _, _ = medicao_planilhas.conferir_reajuste_atrasado(conn, medicao_id, dados)   # antes de gravar
+        com_planilha = medicao_planilhas.com_passo_da_planilha(conn, p)
+        if planilha is not None and not planilha.filename:
+            planilha = None
+        if com_planilha and planilha is None:
+            raise ValueError("Anexe a planilha de reajuste")
+        if not com_planilha and planilha is not None:
+            raise ValueError("Esta obra não tem o passo Planilha e carta: o reajuste entra sem planilha")
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
+    if not com_planilha:
+        try:
+            return medicao_planilhas.registrar_reajuste_atrasado(conn, usuario["id"], medicao_id, dados, None)
+        except ValueError as e:
+            raise _erro_do_cliente(conn, e)
     validados = [None, (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx")),
                         "xlsx")]
     try:

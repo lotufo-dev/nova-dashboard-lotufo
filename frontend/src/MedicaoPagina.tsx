@@ -17,7 +17,7 @@ import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
 import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
 import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
-         JanelaLiberarEnvio, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
+         JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
 import { DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
@@ -53,7 +53,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
 type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
   parada?: { dias_uteis: number | null; desde?: string | null } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
-  | "diferenca" | "sozinha" | "liberar" | "ancoras" | null;
+  | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | null;
 // a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
 type Vizinha = { rota: Rota; nome: string };
 type Fila = { posicao: number; total: number; anterior: Vizinha | null; proxima: Vizinha | null };
@@ -457,6 +457,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     boletim: boletimNoMenu ? (comBoletim ? "novo" : "primeiro") : null,
     aceitarDiferenca: semPasso2 && precisaAceite(m),
     envioRetido: preso.length > 0,
+    semPassoPlanilha: !passos.includes(1),
   }, id => {
     const x = id.startsWith("receber-") ? grupo.find(g => g.id === Number(id.slice(8))) : null;
     if (x) { setAlvoRecebimento(x); abrir("recebimento"); return; }
@@ -882,6 +883,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, descricao: preso.length > 1 ? e.descricao : undefined }))} />
       )}
       {painel === "ancoras" && <JanelaAncoras aoFechar={fechar} />}
+      {painel === "reajuste" && (
+        <JanelaReajusteAtrasado m={m} contratoId={contratoId} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
+      )}
     </div>
   );
 }
