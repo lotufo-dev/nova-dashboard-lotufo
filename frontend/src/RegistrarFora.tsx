@@ -39,12 +39,21 @@ function faltasDoEnvio(e: Envio): { texto: string; vencida: boolean }[] {
   return e.itens.filter(i => i.estado === "falta" || i.estado === "vencida")
     .map(i => ({ texto: [i.rotulo, i.detalhe].filter(Boolean).join(" · "), vencida: i.estado === "vencida" }));
 }
+/** #1080: cada item da lista do servidor esta' na lista que a pessoa viu, sem olhar a pontuacao e a caixa ("FGTS ·
+ *  vencida" e "FGTS: vencida") */
+function contida(servidor: string[], vista: string[]): boolean {
+  const norma = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const vistos = new Set(vista.map(norma));
+  return servidor.every(t => vistos.has(norma(t)));
+}
 const notasCurto = (e: Envio) => {
   const nums = e.notas.filter(n => n.numero).map(n => n.numero as string);
   return nums.length === 0 ? "" : nums.length === 1 ? `Nota ${nums[0]}` : `Notas ${nums.slice(0, -1).join(", ")} e ${nums.at(-1)}`;
 };
 
-export default function RegistrarFora({ envios = [], medicaoId, pendencias, reprotocolo, comSiga = false, aoFechar, aoFeito, aoRecarregar }: {
+export default function RegistrarFora({ envios = [], medicaoId, pendencias, reprotocolo, comSiga = false, oficioInicial = "", aoFechar, aoFeito, aoRecarregar }: {
+  /** #1080: o nº do ofício ja' informado no passo (ou o da carta montada) vem preenchido */
+  oficioInicial?: string;
   /** o envio da nota: os envios registraveis da pagina (so' o da medicao comeca marcado) */
   envios?: Envio[];
   medicaoId?: number;
@@ -64,7 +73,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
   const mostrar = useMensagem();
   const modoNota = !reprotocolo;
   const [data, setData] = useState(hojeLocal());
-  const [oficio, setOficio] = useState("");
+  const [oficio, setOficio] = useState(oficioInicial);
   const [processo, setProcesso] = useState("");
   const [obs, setObs] = useState("");
   const [eml, setEml] = useState<File | null>(null);
@@ -136,7 +145,10 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
     data: !data ? "Informe a data do envio." : data > hojeLocal() ? "A data do envio não pode ser futura." : undefined,
     obs: semApostilamento && obs.trim().length < MIN_JUSTIFICATIVA ? SEM_APOSTILAMENTO
       : modoNota && !obs.trim() && !(um && oficio.trim()) && !(um && processo.trim()) && !eml ? SEM_COMO : undefined,
-    apesar: comPendencia && !apesar ? "Marque para registrar o envio com as pendências." : undefined,
+    // #1080: com a data do envio no passado, a lista da tela (a de hoje) nao e' a do dia do envio: o servidor confere
+    // naquele dia e devolve a dele, se houver; so' a lista do servidor pede a marca
+    apesar: comPendencia && !apesar && (!modoNota || data === hojeLocal() || escolhidos.some(e => doServidor[e.chave]))
+      ? "Marque para registrar o envio com as pendências." : undefined,
     justificativa: !modoNota && comPendencia && justificativa.trim().length < MIN_JUSTIFICATIVA ? JUSTIFICATIVA_CURTA : undefined,
   };
   type Chave = keyof typeof faltas;
@@ -180,7 +192,23 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
         // so' a lista que o servidor devolveu se confirma; sem ela, o servidor responde com a dele
         if (comPendencia && apesar) for (const p of lista ?? []) fd.append("confirmadas", p);
         try {
-          await apiForm("/api/notas/envio-externo", fd);
+          try {
+            await apiForm("/api/notas/envio-externo", fd);
+          } catch (x) {
+            // #1080 e #1090 (item 6): a pessoa ja' marcou "apesar" sobre uma lista que cobre a do servidor (a mesma, so'
+            // com outra pontuacao, ou com itens que o servidor nao cobra): grava neste clique com a lista dele. Item
+            // novo do servidor (que a pessoa nao viu) ainda pede a conferencia
+            const agora: string[] = x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS"
+              ? x.corpo.pendencias ?? [] : [];
+            const novosCodigos = ((x instanceof ApiErro ? x.corpo?.itens : null) ?? []) as { codigo: string }[];
+            // o reajuste sem apostilamento pede a observacao escrita: so' segue se ela ja' esta' la'
+            const pedeObs = novosCodigos.some(i => i.codigo === "sem_apostilamento") && obs.trim().length < MIN_JUSTIFICATIVA;
+            if (!(apesar && agora.length > 0 && !pedeObs && contida(agora, pendenciasDe(e).map(p => p.texto)))) throw x;
+            const deNovo = new FormData();
+            for (const [k, v] of fd.entries()) if (k !== "confirmadas") deNovo.append(k, v);
+            for (const p of agora) deNovo.append("confirmadas", p);
+            await apiForm("/api/notas/envio-externo", deNovo);
+          }
         } catch (x) {
           if (x instanceof ApiErro && x.status === 422 && x.corpo?.codigo === "CONFIRMAR_PENDENCIAS") {
             // o servidor conta o que falta de outro jeito (ou mudou): a lista dele toma o lugar e o registro espera o
@@ -241,8 +269,11 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
     const novo = sim ? [...marcados, chave] : marcados.filter(c => c !== chave);
     setMarcados(novo);
   };
+  // #1080: "também para reprotocolo" so' quando a medicao ja' foi protocolada (o servidor avisa "já está protocolada")
+  const jaProtocolada = escolhidos.some(e => [...(pendencias?.[e.chave] ?? []), ...(doServidor[e.chave] ?? [])]
+    .some(t => /já está protocolada/i.test(t)));
   const sub = modoNota
-    ? `${escolhidos.map(e => e.descricao).join(" e ") || "Envio da nota"}${escolhidos.length === 1 && notasCurto(escolhidos[0]) ? ` · ${notasCurto(escolhidos[0])}` : ""} · também para reprotocolo`
+    ? `${escolhidos.map(e => e.descricao).join(" e ") || "Envio da nota"}${escolhidos.length === 1 && notasCurto(escolhidos[0]) ? ` · ${notasCurto(escolhidos[0])}` : ""}${jaProtocolada ? " · também para reprotocolo" : ""}`
     : `${medicoesEscolhidas.map(tituloMedicao).join(" e ") || "Medição"} · reprotocolo`;
 
   return (
@@ -316,7 +347,7 @@ export default function RegistrarFora({ envios = [], medicaoId, pendencias, repr
             <IconeKit nome="alerta" className="k-aviso__icone" />
             <p className="k-aviso__titulo">Pendências deste envio</p>
             <div className="k-aviso__texto k-pilha k-pilha--3">
-              <ul className="k-lista k-lista--compacta k-lista--sem-fio">
+              <ul className="k-lista k-lista--compacta k-lista--sem-fio k-lista--frases">
                 {listaPendencias.map((p, i) => (
                   <li key={i} className="k-lista__item"><span className="k-lista__textos"><span className="k-lista__titulo">{p.texto}</span></span></li>
                 ))}

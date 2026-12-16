@@ -1269,8 +1269,9 @@ def test_registro_por_fora_leva_a_espelho_enviado_sem_email_e_fica_na_linha_do_t
     assert json.loads(a[0]["depois"]) == {"envio_externo_em": "2026-02-10", "observacao": "pelo Outlook, ao faturamento",
                                          "versao": 1, "medicoes": [mid], "estados_antes": {str(mid): "espelho_gerado"},
                                          "estados_depois": {str(mid): "espelho_enviado"}}
-    assert {"data": "2026-02-10", "texto": "Espelho enviado ao faturamento por fora em 10/02/2026 (pelo Outlook, ao "
-                                           "faturamento), registrado por Maria"} in medicoes.edicoes_valor(conn, [mid])[mid]
+    # #1079: a observacao vai na linha de baixo do evento (detalhe), e nao repetida entre parenteses no texto
+    assert {"data": "2026-02-10", "texto": "Espelho enviado ao faturamento por fora em 10/02/2026, registrado por Maria",
+            "detalhe": "pelo Outlook, ao faturamento"} in medicoes.edicoes_valor(conn, [mid])[mid]
     # o dia informado e' o marco de quem espera a nota e o dia do passo Espelhos
     linha = next(x for x in medicoes.linhas_em_andamento(conn) if x["medicao_id"] == mid)
     assert (linha["situacao"], linha["marco"]) == ("aguardando-nota", "2026-02-10")

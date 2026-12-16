@@ -1023,8 +1023,12 @@ def test_registro_por_fora_sem_oficio_segue_o_de_hoje(api):
 def test_registro_por_fora_usa_o_ano_do_envio_e_o_ano_digitado(api):
     cl, c, ids = api
     _com_termo(c, ids["mtpar"])          # reajuste apostilado: sem termo, o registro pede confirmacao (#278)
-    r = cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(ids["mtpar_exec"])], "enviado_em": "2025-12-30",
-                                                 "observacao": "Pelo Outlook", "numero_oficio": "12"})
+    dados = {"medicao_ids": [str(ids["mtpar_exec"])], "enviado_em": "2025-12-30", "observacao": "Pelo Outlook",
+             "numero_oficio": "12"}
+    r = cl.post("/api/notas/envio-externo", data=dados)
+    # #1080: as certidoes se conferem no dia do envio; as do cenario sao de 2026, e em 30/12/2025 nao havia nenhuma
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "CONFIRMAR_PENDENCIAS", r.text
+    r = cl.post("/api/notas/envio-externo", data={**dados, "confirmadas": r.json()["detail"]["pendencias"]})
     assert r.status_code == 200, r.text
     assert _oficio_fora(c, ids["mtpar_exec"]) == ["CT-012-LT-2025"]
     r = cl.post("/api/notas/envio-externo", data={"medicao_ids": [str(ids["mtpar_reaj"])], "enviado_em": "2026-09-15",

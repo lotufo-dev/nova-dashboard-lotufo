@@ -523,6 +523,15 @@ describe("Página da medição: a faixa da situação", () => {
     expect(faixa().querySelector(".k-apoio")!.textContent).toBe("Desde 05/11/2026 (o envio do espelho ao faturamento) · Passo 2 de 3 · próximo: Envio da nota");
   });
 
+  // #1079 (A26): o espelho feito (pelo sistema, "sem boletim" ou por fora) e' o marco, e nao o boletim que nem existe
+  it("com a Lotufo e o espelho já gerado, o “desde” nomeia o espelho, e não o registro do boletim", async () => {
+    responder({ ...andamento(3, "lotufo"), "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_gerado" }] });
+    pagina();
+    await waitFor(() => expect(selo()?.textContent).toBe("Aguardando a Lotufo há 3 dias úteis"));
+    expect(faixa().querySelector(".k-apoio")!.textContent).toContain("Desde 05/11/2026 (o espelho gerado)");
+    expect(faixa().querySelector(".k-apoio")!.textContent).not.toContain("boletim");
+  });
+
   it("a recebida diz “Recebida” e o dia; a cancelada, o selo do estado", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "recebida", recebida_em: "2026-11-20" }] });
     pagina();
@@ -911,6 +920,32 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     pagina();
     expect(within(await screen.findByRole("region", { name: "Linha do tempo" })).getByText("Processo no SIGA registrado")).toBeTruthy();
   });
+
+  // #1079 (A19): a observacao do envio do espelho por fora vai na linha de baixo, sem repetir o evento entre parenteses
+  it("a observação do registro por fora fica na linha de baixo do evento", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, edicoes_valor: [{ data: "2026-12-14",
+      texto: "Espelho enviado ao faturamento por fora em 14/12/2026, registrado por Admin", detalhe: "Lançamento retroativo" }] }] });
+    pagina();
+    const lateral = await screen.findByRole("region", { name: "Linha do tempo" });
+    const evento = await within(lateral).findByText("Espelho enviado ao faturamento por fora em 14/12/2026, registrado por Admin");
+    expect(evento.closest(".k-linha-tempo__texto")!.querySelector(".k-linha-tempo__detalhe")!.textContent).toBe("“Lançamento retroativo”");
+  });
+
+  // #1079 (A-8): sem o cabecalho da obra, o caminho nao diz "Obra"; a leitura que falha e' tentada de novo
+  it("o caminho espera o nome da obra e tenta a leitura do cabeçalho de novo antes de desistir", async () => {
+    let tentativas = 0;
+    responder();
+    trocar("/api/contratos/1/cabecalho", () => {
+      tentativas += 1;
+      if (tentativas === 1) throw new Error("falhou");
+      return { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 10000 };
+    });
+    pagina();
+    expect(within(await screen.findByRole("navigation", { name: "Caminho" })).queryByText("Obra")).toBeNull();
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Caminho" })).getByText("Hospital")).toBeTruthy(),
+      { timeout: 4000 });
+    expect(tentativas).toBe(2);
+  });
 });
 
 // issue #188: a execucao e o reajuste da mesma competencia na mesma pagina; onde o orgao junta os dois no mesmo
@@ -1011,6 +1046,20 @@ describe("Página da medição: medição e reajuste", () => {
     pagina();
     await painel("Envio da nota");
     expect(daVez()).toBe("Envio da nota");
+  });
+
+  // #1090 (item 5): o par saiu em dois e-mails; registrada so' a medicao, o e-mail do reajuste continua na pagina do par
+  it("par com só a medição enviada: o Envio da nota segue o da vez, com o e-mail do reajuste", async () => {
+    const SO_REAJ = { chave: "m6", contrato_id: 1, medicao_ids: [6], protocolo_id: null, notas: [], itens: [], situacao: "pronto",
+      descricao: "Reajuste da 23ª medição", valor_centavos: 1, familia: "mtpar", aviso: null, irmas: [] };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", protocolos: [{ id: 9, data: "2026-12-10",
+      numero_oficio: null, numero_processo: null, origem: "manual", protocolo_id: null }] }, { ...REAJ, estado: "nota_emitida" }],
+      "/api/medicoes/5/par": { junta: false, orgao: "MTPAR", metades: [metade(5, "execucao", { estado: "protocolada" }), metade(6, "reajuste")] },
+      "/api/notas/a-enviar": { envios: [SO_REAJ], contadores: {} } });
+    pagina();
+    await painel("Envio da nota");
+    expect(daVez()).toBe("Envio da nota");
+    await waitFor(() => expect(leituras("/api/notas/a-enviar").length).toBeGreaterThan(0));
   });
 
   it("órgão que separa: sem espera e sem saída de emergência", async () => {

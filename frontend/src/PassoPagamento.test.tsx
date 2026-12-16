@@ -50,6 +50,21 @@ describe("Passo Pagamento no kit", () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-22T15:00:00Z")); });
   afterEach(() => { cleanup(); api.mockReset(); vi.useRealTimers(); });
 
+  // #1080 (A25): no par enviado em dias diferentes, o reajuste conta do envio da nota DELE, e nao do da execucao
+  it("par: a página do reajuste mostra o envio da nota do reajuste e os dias desde ele", () => {
+    const REAJ = com({ id: 6, tipo: "reajuste", protocolos: [protocolo(10, "2026-11-20")] });
+    montar({ grupo: [MEDICAO, REAJ], medicaoId: 6 });
+    expect(numeros()["Nota enviada em"][0]).toBe("20/11/2026");
+    expect(numeros()["Em aberto há"]).toEqual(["2 dias", "desde o envio da nota, em 20/11/2026"]);
+    cleanup();
+    // a pagina da execucao segue com a dela; sem medicaoId, o primeiro envio do par, como antes
+    montar({ grupo: [MEDICAO, REAJ], medicaoId: 5 });
+    expect(numeros()["Nota enviada em"][0]).toBe("14/11/2026");
+    cleanup();
+    montar({ grupo: [MEDICAO, com({ id: 6, tipo: "reajuste", protocolos: [] })], medicaoId: 6 });
+    expect(numeros()["Nota enviada em"][0]).toBe("14/11/2026");
+  });
+
   it("aguardando, em consórcio: em aberto na participação da Lotufo, a data do envio e os dias corridos, sem prazo nem atraso", () => {
     montar();
     expect(numeros()).toEqual({

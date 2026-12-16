@@ -9,7 +9,7 @@ import ObraMedicoes from "./ObraMedicoes";
 import ObraPrazos from "./ObraPrazos";
 import type { Medicao } from "./Medicoes";
 import type { Cabecalho, Ficha, LinhaAndamentoObra } from "./obraDados";
-import { Abas, CabecaPagina, Carregando, Falha, Selo, type TomSelo, type TrechoCaminho } from "./pecasKit";
+import { Abas, CabecaPagina, Carregando, Esqueleto, Falha, Selo, type TomSelo, type TrechoCaminho } from "./pecasKit";
 import { pode } from "./permissoes";
 import type { AbaObra, Busca, Ir } from "./rota";
 import { fmtDataPura, hojeLocal } from "./tempo";
@@ -266,7 +266,8 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   if (!c) {
     return (
       <div className="k-pilha k-pilha--6">
-        <CabecaPagina caminho={caminho} ir={ir} titulo="Obra" />
+        {/* #1079: enquanto carrega, o titulo e' o esqueleto, e nao a palavra "Obra" */}
+        <CabecaPagina caminho={caminho} ir={ir} titulo={<Esqueleto forma="titulo" />} />
         <div className="k-cartao"><Carregando rotulo="Carregando a obra…" linhas={4} /></div>
       </div>
     );

@@ -541,7 +541,11 @@ describe("Espelho: o envio externo", () => {
     const data = janela.getByLabelText(/Data do envio/) as HTMLInputElement;
     expect(data.required).toBe(true);
     expect(data.max).toBe(data.value);                      // abre em hoje, e o futuro nao se escolhe
+    expect(janela.getByText("Hoje; não aceita data futura")).toBeTruthy();
     fireEvent.change(data, { target: { value: "2026-10-20" } });
+    // #1079 (A18): trocada a data, a ajuda deixa de dizer "Hoje"
+    expect(janela.queryByText(/^Hoje/)).toBeNull();
+    expect(janela.getByText("Não aceita data futura")).toBeTruthy();
     fireEvent.change(janela.getByLabelText("Observação"), { target: { value: "  pelo Outlook " } });
     fireEvent.click(janela.getByRole("button", { name: "Registrar" }));
     expect(await screen.findByText("Entregue ao faturamento fora do sistema em 20/10/2026")).toBeTruthy();

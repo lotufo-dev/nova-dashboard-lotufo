@@ -506,6 +506,17 @@ describe("Envio da nota no kit", () => {
       .toEqual({ contrato_id: 1, medicao_ids: [10], numero_oficio: "362/2026" });
   });
 
+  // #1080 (A21, A23): quem so' registra o que ja' saiu por fora nao precisa montar o e-mail; o nº digitado vai junto
+  it("órgão que pede ofício: Registrar envio externo à vista antes do e-mail, com o nº do ofício já preenchido", async () => {
+    responder(det());
+    montar({ envios: [{ ...ENVIO, familia: "mtpar", orgao: "MT-PAR", protocolo_id: null }] });
+    fireEvent.change(await screen.findByRole("textbox", { name: /^Nº do ofício/ }), { target: { value: "306/2026" } });
+    fireEvent.click(screen.getByRole("button", { name: "Registrar envio externo" }));
+    const janela = await screen.findByRole("dialog", { name: "Registrar envio externo" });
+    expect((within(janela).getByLabelText(/^Nº do ofício/) as HTMLInputElement).value).toBe("306/2026");
+    expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/iniciar")).toHaveLength(0);
+  });
+
   it("com carta, Enviar só libera depois do assinado; a carta assinada volta pela área de soltar", async () => {
     responder(det({ pendencias: [], situacao_protocolo: "montado", carta: { oficio: "362/2026", paginas: ["Carta"] } }));
     apiForm.mockResolvedValue({ conferencia: { situacao: "conferindo" } });
@@ -614,6 +625,8 @@ describe("Envio da nota no kit", () => {
         aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
     expect(screen.queryByRole("button", { name: "Tentar novamente" })).toBeNull();
     expect(screen.getByText("Aguardando as notas do reajuste.")).toBeTruthy();
+    // #1079: o aviso nao repete o mesmo fato em seguida
+    expect(screen.getByText("Aguardando as notas do reajuste.").parentElement!.textContent).not.toContain("ainda não chegou");
   });
 
   it("nota divergente: a tabela espelho x nota, sem motivo escrito (#996: a nota validada não pede texto)", async () => {

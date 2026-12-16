@@ -962,8 +962,10 @@ def eventos_envio_externo(conn, medicao_ids: list[int], out: dict[int, list[dict
                 "ORDER BY e.id", lote):
             qual = "Espelho enviado" if r["versao"] == 1 else f"Versão {r['versao']} do espelho enviada"
             texto = f"{qual} ao faturamento por fora em {_data_br(r['envio_externo_em'])}"
+            evento = {"data": r["envio_externo_em"],
+                      "texto": f"{texto}, registrado por {r['nome']}" if r["nome"] else f"{texto}, registrado pelo sistema"}
             if r["envio_externo_observacao"]:
-                texto += f" ({r['envio_externo_observacao']})"
-            out[r["medicao_id"]].append({"data": r["envio_externo_em"],
-                                         "texto": f"{texto}, registrado por {r['nome']}" if r["nome"]
-                                         else f"{texto}, registrado pelo sistema"})
+                # #1079: a observacao vai na linha de baixo, e nao entre parenteses no texto: ela costuma recontar o
+                # proprio envio ("Lançamento retroativo: espelho enviado ao faturamento...") e o evento lia repetido
+                evento["detalhe"] = r["envio_externo_observacao"]
+            out[r["medicao_id"]].append(evento)

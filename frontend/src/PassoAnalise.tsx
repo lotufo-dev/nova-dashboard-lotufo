@@ -36,9 +36,11 @@ import { PedidoDaResposta } from "./RespostaAoPedido";
 /** O processo do SIGA desta medicao: o ligado a ela (o do nº da planilha, se houver), senao o avulso (sem medicao)
  *  com o mesmo nº. O ligado a outra medicao nunca aparece aqui. */
 export function processoDa(processos: ProcessoSiga[], medicaoId: number, numero: string | null): ProcessoSiga | null {
+  // #1079: o nº igual ao do SIGA, sem espacos e sem diferenca de caixa (a mesma comparacao do servidor, siga.normalizar_numero)
+  const norma = (t: string | null | undefined) => (t ?? "").replace(/\s+/g, "").toUpperCase();
+  const igual = (p: ProcessoSiga) => !!numero && !!p.numero && norma(p.numero) === norma(numero);
   const daMedicao = processos.filter(p => p.medicao_id === medicaoId);
-  return daMedicao.find(p => numero && p.numero === numero) ?? daMedicao[0]
-    ?? (numero ? processos.find(p => p.medicao_id === null && p.numero === numero) ?? null : null);
+  return daMedicao.find(igual) ?? daMedicao[0] ?? processos.find(p => p.medicao_id === null && igual(p)) ?? null;
 }
 
 const dia = (iso: string | null | undefined) => (iso ? fmtDataPura(iso.slice(0, 10)) : "—");
