@@ -231,7 +231,7 @@
    o navegador sem eles abre na hora). A seta do resumo já gira na peça de cada um. */
 .k-pagina details { interpolate-size: allow-keywords; }
 .k-pagina details::details-content { block-size: 0; opacity: 0;
-  transition: block-size var(--duracao-media) var(--curva-mover), opacity var(--duracao-media) var(--curva-entrar); }
+  transition: block-size var(--duracao-crescer) var(--curva-crescer), opacity var(--duracao-crescer) var(--curva-crescer); }
 .k-pagina details:not([open])::details-content { overflow: clip; }
 /* aberto, nada recorta: a dica, o anel de foco e a sombra que saem da caixa aparecem (o que passa da altura enquanto
    cresce chega esmaecido, pela opacidade) */

@@ -136,7 +136,8 @@ Sem biblioteca de animação: CSS e o que o navegador já tem. Tempo e curva só
   (menu, mensagem, lista solta); `--duracao-longa` só a gaveta. Nada que segura a pessoa passa de 300 ms: o que é mais
   lento parece travado. Passam só os que não seguram nada e vieram medidos quadro a quadro dos vídeos (16/12/2026): o
   destaque da aba que desliza (`--duracao-deslizar`, 350 ms, `--curva-deslizar`), o número que conta
-  (`--duracao-contar`, 900 ms: o número já está legível enquanto conta) e a comemoração do Recebido (`--duracao-festa`,
+  (`--duracao-contar`, 900 ms: o número já está legível enquanto conta), o `<details>` que abre crescendo
+  (`--duracao-crescer`, 680 ms, `--curva-crescer`; decisão do dono de 16/12/2026) e a comemoração do Recebido (`--duracao-festa`,
   600 ms, `--curva-fagulha` e `--curva-elastica`; decisão do dono de 15/12/2026, #1012).
 - **Curva, nunca linear.** `--curva-entrar` no que aparece, `--curva-sair` no que some, `--curva-mover` no que já
   está na tela e muda de lugar ou de estado. `linear` só no giro contínuo (girador) e no degrau de visibilidade.

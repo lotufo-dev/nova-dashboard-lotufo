@@ -251,7 +251,11 @@
      devagar, sem arrancada lenta */
   --duracao-deslizar: 350ms;
   --curva-deslizar: cubic-bezier(.25, 1, .5, 1);
-  --duracao-contar: 900ms;    /* o numero que conta ate' o novo valor (video 2, "Number counter": 0,9 s, sai rapido e assenta) */
+  --duracao-contar: 900ms;
+  /* o bloco que abre crescendo (video 2, "Expanding cards", medido quadro a quadro: ~680 ms, devagar no comeco e no
+     fim; decisao do dono de 16/12/2026) */
+  --duracao-crescer: 680ms;
+  --curva-crescer: cubic-bezier(.45, 0, .55, 1);    /* o numero que conta ate' o novo valor (video 2, "Number counter": 0,9 s, sai rapido e assenta) */
   --duracao-festa: 600ms;     /* a comemoracao do Recebido (#1012): fagulhas e o visto elastico, uma vez */
   --curva-fagulha: cubic-bezier(.2, .8, .3, 1);    /* a fagulha da comemoracao sai rapido e para devagar */
   --curva-elastica: cubic-bezier(.34, 1.56, .64, 1); /* o visto da comemoracao passa do tamanho e volta */
@@ -1077,7 +1081,7 @@ label.btn:has(input[type="file"]:focus-visible) { outline: 2px solid var(--cor-f
    segue, devagar (regra do kit, kit.css), porque diz que algo esta' agindo. */
 @media (prefers-reduced-motion: reduce) {
   :root { --duracao-imediata: 0ms; --duracao-soltar: 0ms; --duracao-curta: 0ms; --duracao-media: 0ms; --duracao-longa: 0ms;
-    --duracao-deslizar: 0ms; --duracao-contar: 0ms; --duracao-festa: 0ms; }
+    --duracao-deslizar: 0ms; --duracao-contar: 0ms; --duracao-crescer: 0ms; --duracao-festa: 0ms; }
   .painel > td > * { animation: none; }
   *, *::before, *::after { transition-duration: .01ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
   *:not(.k-girador), *::before, *::after { animation: none !important; }
