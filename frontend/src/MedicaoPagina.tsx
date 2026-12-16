@@ -17,7 +17,7 @@ import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
 import { JanelaAceiteDiferenca, JanelaBoletim, PassoBoletim, percentual, precisaAceite } from "./Boletim";
 import { JanelaAncoras, JanelaCancelarOuDesistir, JanelaCorrigirValor, JanelaDesmarcarFinal, JanelaFinal,
-         JanelaLiberarEnvio, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
+         JanelaLiberarEnvio, JanelaReajusteAtrasado, JanelaRecebimento, JanelaSemAOutra } from "./MedicaoJanelas";
 import { itensMaisAcoes } from "./medicaoMaisAcoes";
 import type { Usuario } from "./Login";
 import { DA_PLANILHA, eventosDaMedicao, EXCECOES, FINAIS, metadeQueEspera, PROXIMOS, rotuloDoBloco, tituloMedicao,
@@ -53,7 +53,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
 type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
   parada?: { dias_uteis: number | null; desde?: string | null } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
-  | "diferenca" | "sozinha" | "liberar" | "ancoras" | null;
+  | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | null;
 // a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
 type Vizinha = { rota: Rota; nome: string };
 type Fila = { posicao: number; total: number; anterior: Vizinha | null; proxima: Vizinha | null };
@@ -79,6 +79,9 @@ const ROTULO_PENDENCIA: Record<string, string> = { nota_cancelada_rm: "nota excl
 const AGUARDANDO: Record<ComQuem, string> = { lotufo: "a Lotufo", faturamento: "o faturamento", orgao: "o órgão" };
 const LIMITES_PADRAO = { dias_alerta: 10, dias_ruim: 20 };
 // de onde o selo conta: o marco que pos a medicao com quem esta' (prototipo, app.js DESDE)
+// os estados da metade que ainda espera a nota (o espelho saiu e a nota nao chegou)
+const ESPERA_NOTA = ["espelho_gerado", "espelho_enviado"];
+
 function desdeDoSelo(quem: ComQuem, passo: number): string {
   if (quem === "orgao") return passo === 6 ? "o envio da nota ao órgão" : "o envio da planilha ao órgão";
   if (quem === "faturamento") return "o envio do espelho ao faturamento";
@@ -252,7 +255,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     let vivo = true;
     const chave = chaveRevisao;
     api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`).then(d => {
-      if (!vivo || !Array.isArray(d?.planilhas) || !d.envio_planilha) return;
+      if (!vivo) return;
+      // #1076: sem planilha/carta registrada (a medicao antiga da carga, a atestada direto) nao ha' revisao a conferir
+      if (!Array.isArray(d?.planilhas) || !d.envio_planilha) { setRevisaoDe({ chave, valor: "livre" }); return; }
       setPlanilhaDe({ chave, d });
       setRevisaoDe({ chave, valor: revisaoPendente(d) ? "pendente" : "livre" });
       setReservaDe({ chave, reservado: !!d.envio_planilha?.reserva });
@@ -328,6 +333,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     // #996: a nota que espera o "Validar" (o PDF chegou depois de o RM fechar a nota) segura a medicao no passo Notas
     // #1014: no par, a nota da outra metade que espera o "Validar" tambem segura a pagina no passo Notas
     : m.estado === "nota_emitida" && grupo.some(x => (x.notas_a_validar ?? 0) > 0) && passos.includes(4) ? 4
+    // #1072 (pedido do dono de 16/12/2026): no par que vai junto ao orgao, a metade com as notas completas fica no passo
+    // Notas enquanto a outra ainda espera nota (a area de envio do par mora ali), em vez de pular para o Envio da nota
+    : m.estado === "nota_emitida" && esperaAqui && passos.includes(4)
+      && par?.metades.some(x => x.medicao_id !== m.id && x.faltam > 0 && ESPERA_NOTA.includes(x.estado)) ? 4
     : passoDoEstado(m.estado, passos);
   // enquanto a conferencia da revisao nao volta, o passo da vez ainda nao esta' firme: a chegada dela nao descarta o
   // passo aberto pela ancora
@@ -423,8 +432,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const sit = (n: number) => situacaoDoPasso(n, atual);
   // a planilha/carta so' gerada sem o envio registrado espera o passo 1 dizer que nao ha' envio saindo
   const geradaLivre = reservaDe?.chave === chaveRevisao && !reservaDe.reservado && revisao !== "falhou";
-  // so' as medicoes com planilha esperam a conferencia dela; as outras (reajuste) seguem direto pelo espelho
-  const espelhoEspera = comPlanilha && ((enviada && revisao !== "livre") || (gerada && !geradaLivre));
+  // so' as medicoes com planilha esperam a conferencia dela; as outras (reajuste) seguem direto pelo espelho. #1076: a
+  // revisao so' fica pendente antes do boletim (revisaoPendente); depois dele o espelho nao espera a leitura da planilha
+  const esperaRevisao = comPlanilha && m.estado === "planilha_enviada";
+  const espelhoEspera = (esperaRevisao && revisao !== "livre") || (comPlanilha && gerada && !geradaLivre);
   // passo fora da barra desta obra (ancora antiga, MT-PAR) abre o primeiro dela. O passo futuro nao abre (a ancora
   // para ele cai no passo da vez); abrem a metade pronta do par no Envio e, para quem grava, os Espelhos antes do
   // boletim (o espelho sem o boletim, a excecao com justificativa; na MT-PAR tambem: o passo do boletim nao trava, #753)
@@ -457,6 +468,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     boletim: boletimNoMenu ? (comBoletim ? "novo" : "primeiro") : null,
     aceitarDiferenca: semPasso2 && precisaAceite(m),
     envioRetido: preso.length > 0,
+    semPassoPlanilha: !passos.includes(1),
   }, id => {
     const x = id.startsWith("receber-") ? grupo.find(g => g.id === Number(id.slice(8))) : null;
     if (x) { setAlvoRecebimento(x); abrir("recebimento"); return; }
@@ -521,7 +533,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       return <>
         {/* a obra sem os passos 1 e 2 (e fora da MT-PAR) ve a planilha/carta no alto dos Espelhos */}
         {comPlanilha && !temPassosPlanilha && !passoBoletim && m.estado !== "prevista" && passoPlanilha}
-        {temPassosPlanilha && falhaConferencia}
+        {temPassosPlanilha && (esperaRevisao || gerada) && falhaConferencia}
         {espelhoEspera ? (revisao !== "falhou" && <Nota>O espelho espera o envio da planilha e carta ao órgão.</Nota>) : passoEspelhos}
       </>;
     }
@@ -882,6 +894,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, descricao: preso.length > 1 ? e.descricao : undefined }))} />
       )}
       {painel === "ancoras" && <JanelaAncoras aoFechar={fechar} />}
+      {painel === "reajuste" && (
+        <JanelaReajusteAtrasado m={m} contratoId={contratoId} titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro} />
+      )}
     </div>
   );
 }

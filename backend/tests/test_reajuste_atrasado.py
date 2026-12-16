@@ -200,16 +200,76 @@ def test_a_resposta_do_orgao_na_conversa_do_reajuste_le_o_total_do_reajuste(clie
     assert lida["valor_lido_centavos"] == 9_000_000
 
 
-def test_recusa_na_obra_sem_o_passo_da_planilha(api):
-    cl, aplicar = api
+def _mtpar(aplicar, estado="protocolada"):
+    """A 12ª da obra MT-PAR (sem o passo Planilha e carta), ja' com o protocolo da nota (#1073)."""
     aplicar()
     c = db.get_conn()
     cid = c.execute("SELECT id FROM contratos WHERE nome_curto='Obra MTPAR'").fetchone()["id"]
-    mid = medicoes.criar(c, 1, {"contrato_id": cid, "numero": 4, "tipo": "execucao", "competencia": "2026-07"})
-    c.execute("UPDATE medicoes SET estado='boletim_recebido' WHERE id=?", (mid,))
+    mid = medicoes.criar(c, 1, {"contrato_id": cid, "numero": 12, "tipo": "execucao", "competencia": "2026-10"})
+    c.execute("UPDATE medicoes SET estado=? WHERE id=?", (estado, mid))
     c.commit(); c.close()
+    return cid, mid
+
+
+def test_obra_sem_o_passo_da_planilha_registra_o_reajuste_previsto_sem_planilha(api):
+    """Issue #1073: na MT-PAR a carta e' a da nota; o reajuste atrasado e' a medicao de reajuste prevista com o pedido,
+    que forma o par com a execucao e segue o boletim, o espelho, a nota e o protocolo dela."""
+    cl, aplicar = api
+    _, mid = _mtpar(aplicar)
+    r = cl.post(f"/api/medicoes/{mid}/reajuste-atrasado", data={"valor": "6.472,44"})
+    assert r.status_code == 201, r.text
+    assert r.json()["estado"] == "prevista" and r.json()["versao"] is None
+    rid = r.json()["medicao_id"]
+    (m,) = _linhas("SELECT * FROM medicoes WHERE id=?", rid)
+    assert (m["tipo"], m["numero"], m["competencia"], m["estado"]) == ("reajuste", 12, "2026-10", "prevista")
+    assert m["valor_protocolado_centavos"] == 647244 and m["valor_protocolado_origem"] == "manual"
+    assert _linhas("SELECT id FROM medicao_planilhas WHERE medicao_id=?", rid) == []
+    c = db.get_conn()
+    try:
+        principal = dict(c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())
+        assert medicoes.outra_metade(c, principal)["id"] == rid
+    finally:
+        c.close()
+    (ev,) = _linhas("SELECT depois FROM audit_log WHERE acao='medicao.reajuste_atrasado' AND entidade_id=?", rid)
+    assert f'"medicao_principal_id": {mid}' in ev["depois"]
+    # de novo, com a prevista ainda sem nada andado: corrige o pedido dela, sem outra medicao
+    r = cl.post(f"/api/medicoes/{mid}/reajuste-atrasado", data={"valor": "6.400,00"})
+    assert r.status_code == 201 and r.json()["medicao_id"] == rid
+    assert _linhas("SELECT valor_protocolado_centavos v FROM medicoes WHERE tipo='reajuste'") == [{"v": 640000}]
+    # depois que o reajuste andou (o boletim), ja' nao
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado='boletim_recebido' WHERE id=?", (rid,))
+    c.commit(); c.close()
+    r = cl.post(f"/api/medicoes/{mid}/reajuste-atrasado", data={"valor": "1,00"})
+    assert r.status_code == 422 and "já está" in r.json()["detail"]
+
+
+def test_obra_sem_o_passo_recusa_a_planilha_e_a_principal_ainda_prevista(api):
+    cl, aplicar = api
+    _, mid = _mtpar(aplicar)
     r = _atrasado(cl, mid)
-    assert r.status_code == 422 and "não tem o passo Planilha e carta" in r.json()["detail"]
+    assert r.status_code == 422 and "entra sem planilha" in r.json()["detail"]
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado='prevista' WHERE id=?", (mid,))
+    c.commit(); c.close()
+    r = cl.post(f"/api/medicoes/{mid}/reajuste-atrasado", data={"valor": "6.472,44"})
+    assert r.status_code == 422 and "entra junto dela, no espelho" in r.json()["detail"]
+    assert _linhas("SELECT id FROM medicoes WHERE tipo='reajuste'") == []
+
+
+def test_obra_sem_o_passo_recusa_o_reajuste_negativo(api):
+    cl, aplicar = api
+    _, mid = _mtpar(aplicar)
+    r = cl.post(f"/api/medicoes/{mid}/reajuste-atrasado", data={"valor": "-100,00"})
+    assert r.status_code == 422 and "negativo" in r.json()["detail"]
+    assert _linhas("SELECT id FROM medicoes WHERE tipo='reajuste'") == []
+
+
+def test_obra_com_o_passo_exige_a_planilha(api):
+    cl, aplicar = api
+    _, mid = _principal(cl, aplicar, carta_medicao=_carta())
+    r = cl.post(f"/api/medicoes/{mid}/reajuste-atrasado", data={"valor": "1.234,56"})
+    assert r.status_code == 422 and "Anexe a planilha de reajuste" in r.json()["detail"]
 
 
 def test_recusa_o_reajuste_que_ja_foi_com_a_planilha_da_principal(api):

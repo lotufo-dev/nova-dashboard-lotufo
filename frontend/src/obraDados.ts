@@ -68,6 +68,12 @@ export type AvisoDaObra = Aviso & { quem_age?: QuemAge };
 
 /** Os avisos da obra na lateral, do mais grave ao mais atrasado, em "Ações pendentes" (a vez e' da Lotufo) e
  *  "Aguardando o órgão" (`avisos.quem_age`, do servidor). */
+/** #1081: a medicao em andamento que so' espera o pagamento, pelo passo (6, Pagamento), o mesmo da tabela da aba
+ * Medicoes; o estado sozinho deixava no cartao a `nota_emitida` da obra sem "Envio da nota" e tirava a protocolada. */
+export function aguardaPagamento(l: Pick<LinhaAndamentoObra, "estado" | "passo">): boolean {
+  return l.passo?.numero === 6 || l.estado === "protocolada" || l.estado === "nf_emitida";
+}
+
 export function avisosDaLateral(avisos: AvisoDaObra[], contratoId: number): { nossos: AvisoDaObra[]; doOrgao: AvisoDaObra[] } {
   const daObra = porAtraso(avisos.filter(a => a.contrato_id === contratoId && avisoDaLateral(a))) as AvisoDaObra[];
   return { nossos: daObra.filter(a => a.quem_age !== "orgao"), doOrgao: daObra.filter(a => a.quem_age === "orgao") };

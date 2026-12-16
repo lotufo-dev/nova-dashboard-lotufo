@@ -98,7 +98,7 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
   beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
   afterEach(() => { cleanup(); api.mockReset(); });
 
-  it("abre só o passo da vez; o passo feito abre no lugar dele, com “Ir ao passo atual”; o futuro fica fechado", async () => {
+  it("abre só o passo da vez; o passo feito abre no lugar dele; o futuro fica fechado", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida", nota_emitida_em: "2026-10-02" }] });
     pagina();
     await painel("Envio da nota");
@@ -108,8 +108,9 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     fireEvent.click(aba("Notas, feito em 02/10/2026"));
     expect(await painel("Notas")).toBeTruthy();
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
-    expect(screen.getByText("Feito em 02/10/2026")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Envio da nota)" }));
+    // #1072: sem o aviso "Feito em … Ir ao passo atual"; a aba do passo da vez volta
+    expect(screen.queryByText("Feito em 02/10/2026")).toBeNull();
+    fireEvent.click(aba("Envio da nota"));
     expect(await painel("Envio da nota")).toBeTruthy();
     // #925: o passo que ainda não começou não abre; o Pagamento é o último, só para leitura
     const pagamento = aba("Pagamento");
@@ -131,12 +132,11 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     }
   });
 
-  it("#passo-2 abre a Análise do órgão já feita, com o atalho para o passo atual", async () => {
+  it("#passo-2 abre a Análise do órgão já feita", async () => {
     irPara("passo-2");
     responder({ "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": enviadaEm("espelho_gerado") });
     pagina();
     expect(await painel("Análise do órgão")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Ir ao passo atual (Espelhos)" })).toBeTruthy();
   });
 
   // O caminho é da barra do topo (#814): aqui ele entra ao lado da página, como a casca o desenha, e a página diz os
@@ -882,7 +882,6 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [REGISTRADO] }] });
     pagina();
     const corpo = await painel("Envio da nota");
-    expect(within(corpo).getByText("Feito em 10/10/2026")).toBeTruthy();
     fireEvent.change(within(corpo).getByLabelText("Nº do processo no órgão"), { target: { value: "2026.10.004512" } });
     fireEvent.click(within(corpo).getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/notas/5/numero-orgao", { method: "POST", body: JSON.stringify({ numero: "2026.10.004512" }) }));
@@ -948,12 +947,14 @@ describe("Página da medição: medição e reajuste", () => {
     expect(container.textContent).not.toContain("vão no mesmo e-mail");
   });
 
-  it("órgão que junta, esperando o reajuste: o Envio da nota é o da vez, em espera, e a saída de emergência está no envio", async () => {
+  it("órgão que junta, esperando o reajuste: fica em Notas, em espera (#1072), e a saída de emergência está no envio", async () => {
     comPar(SINFRA);
     pagina();
-    const botao = await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" });
-    expect(aba("Envio da nota: aguardando a outra metade").getAttribute("aria-current")).toBeNull();
+    // #1072 (pedido do dono): a metade com as notas completas nao pula para o Envio enquanto falta a nota do reajuste
+    expect((await screen.findByRole("tab", { name: "Notas: aguardando a outra metade" })).getAttribute("aria-current")).toBeNull();
     expect(daVez()).toBeNull();
+    fireEvent.click(aba(/Envio da nota/));
+    const botao = await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" });
     // #925: a faixa do alto diz a espera no lugar do proximo passo
     expect(faixa().querySelector(".k-apoio")!.textContent).toContain("esperando as notas do reajuste");
     fireEvent.click(botao);
@@ -969,6 +970,7 @@ describe("Página da medição: medição e reajuste", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, tipo: "projeto", estado: "nota_emitida" }, REAJ], "/api/medicoes/5/par": par,
       "/api/notas/a-enviar": { envios: [{ ...ENVIO_ESPERANDO, descricao: "23ª medição de projeto + reajuste" }], contadores: {} } });
     pagina();
+    fireEvent.click(await screen.findByRole("tab", { name: /Envio da nota/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Enviar a medição sem o reajuste…" }));
     const janela = screen.getByRole("dialog", { name: "Enviar a medição sem o reajuste" });
     expect(within(janela).getByRole("button", { name: "Liberar o envio somente da medição" })).toBeTruthy();
@@ -1219,31 +1221,47 @@ describe("Página da medição: a planilha/carta", () => {
     await waitFor(() => expect(aba("Espelhos").getAttribute("aria-disabled")).toBe("true"));
   });
 
-  it("depois do boletim: o espelho espera a conferência; o passo da planilha, quando confere, também libera", async () => {
+  // #1076: a revisao so' fica pendente antes do boletim; depois dele o espelho nao espera a leitura da planilha/carta
+  it("depois do boletim, o espelho não espera a conferência da planilha/carta (#1076)", async () => {
     responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido"), "/api/medicoes/5": new Promise(() => {}) });
     const { container } = pagina();
     const corpo = await painel("Espelhos");
-    expect(container.querySelector("[data-espelho]")).toBeNull();
-    expect(within(corpo).getByText("O espelho espera o envio da planilha e carta ao órgão.")).toBeTruthy();
-    cleanup();
-    responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido"), "/api/medicoes/5": new Promise(() => {}) });
-    irPara("passo-1");
-    const segundo = pagina();
-    await painel("Planilha e carta");
-    fireEvent.click(screen.getByRole("button", { name: "Sem revisão (teste)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Espelhos)" }));
-    await painel("Espelhos");
-    expect(segundo.container.querySelector("[data-espelho]")).not.toBeNull();
+    expect(container.querySelector("[data-espelho]")).not.toBeNull();
+    expect(within(corpo).queryByText("O espelho espera o envio da planilha e carta ao órgão.")).toBeNull();
   });
 
-  it("depois do boletim, a falha da conferência avisa nos Espelhos, com Tentar novamente (code-review)", async () => {
+  it("medição antiga, sem planilha/carta registrada, com o boletim: os Espelhos oferecem o espelho (#1076)", async () => {
+    responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido", { planilha_enviada_em: null }),
+      "/api/medicoes/5": detalhePlanilha("boletim_recebido", { planilhas: [], planilha_enviada_em: null }) });
+    const { container } = pagina();
+    const corpo = await painel("Espelhos");
+    await waitFor(() => expect(container.querySelector("[data-espelho]")).not.toBeNull());
+    expect(within(corpo).queryByText("O espelho espera o envio da planilha e carta ao órgão.")).toBeNull();
+  });
+
+  it("depois do boletim, a falha da leitura da planilha/carta não segura os Espelhos (#1076)", async () => {
     responder({ ...ENVIADA, "/api/contratos/1/medicoes": enviadaEm("boletim_recebido") });
     trocar("/api/medicoes/5", () => { throw new Error("caiu"); });
     const { container } = pagina();
     const corpo = await painel("Espelhos");
-    expect(await within(corpo).findByText("Não foi possível conferir a planilha/carta.")).toBeTruthy();
-    expect(within(corpo).getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
-    expect(container.querySelector("[data-espelho]")).toBeNull();
+    await waitFor(() => expect(container.querySelector("[data-espelho]")).not.toBeNull());
+    expect(within(corpo).queryByText("Não foi possível conferir a planilha/carta.")).toBeNull();
+  });
+
+  it("planilha enviada: o passo da planilha, quando diz que não há revisão, libera o espelho", async () => {
+    irPara("passo-1");
+    responder({ ...ENVIADA, "/api/medicoes/5": new Promise(() => {}) });
+    pagina();
+    await painel("Planilha e carta");
+    expect(aba("Espelhos").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Sem revisão (teste)" }));
+    await waitFor(() => expect(aba("Espelhos").getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("planilha enviada sem planilha/carta registrada no detalhe: nada a conferir, o espelho segue (#1076)", async () => {
+    responder({ ...ENVIADA, "/api/medicoes/5": { id: 5, estado: "planilha_enviada" } });
+    pagina();
+    await waitFor(() => expect(aba("Espelhos").getAttribute("aria-disabled")).toBeNull());
   });
 
   it("a conferência da revisão que chega depois devolve a página ao passo da vez: o passo futuro não abre (#925)", async () => {

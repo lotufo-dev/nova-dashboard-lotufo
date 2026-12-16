@@ -796,3 +796,94 @@ def test_notas_reler_cria_a_nota_do_anexo_que_o_leitor_nao_lia(conn, usuario, in
     assert cli.main(["notas", "reler", "--usuario", "u@l.com"]) == 0
     assert "anexos de nota com leitura falha: 1; lidos agora: 0" in capsys.readouterr().out
     assert estado() == depois
+
+
+# ------------------------------------------------------------------ issue #1072: uma area de envio para o par
+
+@pytest.fixture
+def par_integra(conn, usuario, integra):
+    """O par execucao + reajuste da 12a medicao da Obra Consorcio: o reajuste entra no MESMO espelho vigente com uma
+    saida da empresa propria em Varzea Grande (a regra do exemplo nao tem entrada de reajuste). Devolve (execucao_id,
+    reajuste_id, saidas da execucao, saidas do reajuste)."""
+    cid, exe, s_exe = integra
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) "
+                 "VALUES (?, 12, 'reajuste', '2026-06', 'espelho_enviado')", (cid,))
+    reaj = conn.execute("SELECT MAX(id) FROM medicoes").fetchone()[0]
+    esp = notas._espelho_vigente(conn, exe)
+    base = s_exe[1]
+    valor = 4000003
+    ret = round(base["iss"] * valor / base["valor"]) + round(base["inss"] * valor / base["valor"]) \
+        + round(base["irrf"] * valor / base["valor"])
+    s_reaj = {**base, "chave": "reajuste-vg", "natureza": "reajuste", "rotulo": "Reajuste", "valor": valor,
+              "iss": round(base["iss"] * valor / base["valor"]), "inss": round(base["inss"] * valor / base["valor"]),
+              "irrf": round(base["irrf"] * valor / base["valor"])}
+    s_reaj["liquido"] = valor - ret
+    conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps(esp["saidas"] + [s_reaj]), esp["id"]))
+    conn.execute("INSERT INTO espelho_medicoes (espelho_id, medicao_id) VALUES (?,?)", (esp["id"], reaj))
+    conn.commit()
+    return exe, reaj, s_exe, [s_reaj]
+
+
+def test_nota_do_reajuste_solta_na_execucao_vai_para_o_reajuste(conn, usuario, par_integra, _texto):
+    exe, reaj, s_exe, s_reaj = par_integra
+    assert s_reaj, "o espelho do exemplo tem saida da empresa propria no reajuste"
+    _texto(_nota_como(s_exe[0], 4101))
+    a = notas.anexar_no_par(conn, usuario, exe, PDF, "exe.pdf")
+    assert a["medicao_id"] == exe and a["conferencia"] == []
+    # a nota do reajuste (valor exato da saida do reajuste), solta na area da execucao
+    _texto(_nota_como(s_reaj[0], 4102))
+    b = notas.anexar_no_par(conn, usuario, exe, _pdf_com_texto("reaj"), "reaj.pdf")
+    assert b["medicao_id"] == reaj and b["conferencia"] == []
+    assert {e["nota_id"] for e in notas.esperadas(conn, reaj)} == {b["nota_id"]}
+    assert b["nota_id"] not in {e["nota_id"] for e in notas.esperadas(conn, exe)}
+    doc = conn.execute("SELECT medicao_id FROM medicao_documentos WHERE id=?", (b["documento_id"],)).fetchone()
+    assert doc["medicao_id"] == reaj
+    # e a da execucao, solta na area do reajuste, vai para a execucao
+    _texto(_nota_como(s_exe[1], 4103))
+    c = notas.anexar_no_par(conn, usuario, reaj, _pdf_com_texto("exe2"), "exe2.pdf")
+    assert c["medicao_id"] == exe
+
+
+def test_nota_ja_vinculada_no_par_fica_onde_esta(conn, usuario, par_integra, _texto):
+    exe, reaj, _, s_reaj = par_integra
+    _texto(_nota_como(s_reaj[0], 4201))
+    a = notas.anexar_no_par(conn, usuario, exe, PDF, "reaj.pdf")
+    b = notas.anexar_no_par(conn, usuario, exe, PDF, "reaj (1).pdf")
+    assert a["medicao_id"] == b["medicao_id"] == reaj and b["repetido"]
+
+
+def test_sem_valor_exato_decide_a_natureza_lida(conn, usuario, par_integra, _texto):
+    exe, reaj, _, s_reaj = par_integra
+    texto = _nota_como(s_reaj[0], 4301).replace("R$" + espelho._fmt(s_reaj[0]["valor"]),
+                                                "R$" + espelho._fmt(s_reaj[0]["valor"] + 500))
+    lida = notas.leitura_nfse.ler(texto)
+    assert lida["ok"]
+    assert notas.destino_no_par(conn, exe, {**lida, "natureza": "reajuste"}) == reaj
+    assert notas.destino_no_par(conn, exe, {**lida, "natureza": "medicao"}) == exe
+    assert notas.destino_no_par(conn, reaj, {**lida, "natureza": None}) == reaj      # sem indicio: onde foi solta
+
+
+def test_nota_de_consorciada_vai_para_a_metade_com_a_saida_dela(conn, usuario, par_integra, _texto):
+    """Segunda revisao: a consorciada nao ocupa saida da Lotufo; vale a saida DELA de valor exato no espelho da metade,
+    mesmo com a descricao sem "REAJUSTE" (a leitura diz "medicao")."""
+    exe, reaj, _, _ = par_integra
+    esp = notas._espelho_vigente(conn, reaj)
+    s_beta = {**next(s for s in esp["saidas"] if s["emissor"] != "lotufo"), "chave": "reajuste-beta",
+              "natureza": "reajuste", "valor": 777777}
+    conn.execute("UPDATE espelhos SET saidas=? WHERE id=?", (json.dumps(esp["saidas"] + [s_beta]), esp["id"]))
+    conn.commit()
+    cnpj = conn.execute("SELECT cnpj FROM entidades WHERE chave=?", (s_beta["emissor"],)).fetchone()[0]
+    lida = {"ok": True, "numero": 9001, "valor_centavos": 777777, "prestador_cnpj": cnpj, "natureza": "medicao"}
+    assert notas.destino_no_par(conn, exe, lida) == reaj
+    assert notas.destino_no_par(conn, exe, {**lida, "valor_centavos": 1}) == exe
+
+
+def test_nota_digitada_do_reajuste_vai_para_o_reajuste(conn, usuario, par_integra, _texto):
+    exe, reaj, _, s_reaj = par_integra
+    _texto("")
+    r = notas.anexar_no_par(conn, usuario, exe, PDF, "sem-texto.pdf")
+    assert r["medicao_id"] == exe and r["nota_id"] is None
+    m = notas.registrar_manual(conn, usuario, exe, r["documento_id"], 4401, "2026-07-10", s_reaj[0]["valor"])
+    assert m["medicao_id"] == reaj
+    assert {e["nota_id"] for e in notas.esperadas(conn, reaj)} == {m["nota_id"]}
+    assert conn.execute("SELECT medicao_id FROM medicao_documentos WHERE id=?", (r["documento_id"],)).fetchone()[0] == reaj

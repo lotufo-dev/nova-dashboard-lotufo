@@ -501,16 +501,13 @@ describe("Passo Planilha e carta: a vez", () => {
 describe("Passo Planilha e carta: feito", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
 
-  it("Feito em, a tabela dos envios (mais novo em cima) com o selo, a nota, as versões e o conteúdo", async () => {
+  it("a tabela dos envios (mais novo em cima) com o selo, a nota, as versões e o conteúdo", async () => {
     servidor(() => detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { disponivel: false, envios: [
       externo(1, { meio: "E-mail", numero_protocolo: null }),
       externo(2, { enviado_em: "2026-09-05", numero_oficio: "CT-318-LT-2026", link_siga: "https://siga.exemplo.gov.br/p/1", numero_protocolo: null })] }));
-    const aoIrAtual = vi.fn();
-    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, atual: "Análise do órgão", aoIrAtual });
-    expect(await screen.findByText("Feito em 05/09/2026")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Análise do órgão)" }));
-    expect(aoIrAtual).toHaveBeenCalled();
-    const linhas = within(screen.getByRole("table", { name: "Envios da planilha e carta" })).getAllByRole("row");
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, atual: "Análise do órgão", aoIrAtual: vi.fn() });
+    // #1072: sem o aviso "Feito em … Ir ao passo atual" (pedido do dono)
+    const linhas = within(await screen.findByRole("table", { name: "Envios da planilha e carta" })).getAllByRole("row");
     expect(within(linhas[1]).getByRole("rowheader").textContent).toBe("Versão 2");
     expect(within(linhas[1]).getByText("CT-318-LT-2026")).toBeTruthy();
     expect(within(linhas[1]).getByRole("link", { name: "Abrir no SIGA" }).getAttribute("href")).toBe("https://siga.exemplo.gov.br/p/1");
@@ -545,12 +542,12 @@ describe("Passo Planilha e carta: feito", () => {
   it("#966: o reajuste e quem só consulta não veem Registrar reajuste atrasado", async () => {
     servidor(() => detalhe({ ...ENVIADA }, { disponivel: false, envios: [externo(1)] }));
     passo({ m: { ...M, estado: "planilha_enviada" } as Medicao, podeEditar: false });
-    expect(await screen.findByText("Feito em 02/09/2026")).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Registrar reajuste atrasado" })).toBeNull();
     cleanup();
     servidor(() => detalhe({ ...ENVIADA, tipo: "reajuste" }, { disponivel: false, envios: [externo(1)] }));
     passo({ m: { ...M, tipo: "reajuste", estado: "planilha_enviada" } as Medicao });
-    expect(await screen.findByText("Feito em 02/09/2026")).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Envios da planilha e carta" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Registrar reajuste atrasado" })).toBeNull();
   });
 });

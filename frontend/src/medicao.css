@@ -117,3 +117,8 @@
 .medicao-certidoes { padding: var(--k-espaco-2) var(--k-espaco-3); border: 1px solid var(--ta-cinza-200); }
 .medicao-certidoes__linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--k-espaco-3); min-width: 0; }
 .medicao-certidoes__linha > .k-marcar { flex: 1 1 240px; }
+/* #1084: os valores do Gerar espelho por local (Medição e Reajuste em colunas): o campo nao encolhe abaixo do valor
+   de milhoes; no celular a tabela rola dentro do cartao */
+.espelho-entradas td { min-width: 9.5rem; }
+.espelho-entradas .k-campo__entrada { width: 100%; text-align: right; }
+.espelho-entradas__total th, .espelho-entradas__total td { font-weight: 600; }

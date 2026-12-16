@@ -7,6 +7,7 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Código
 
+- 2026-12-16 Registrar reajuste na obra sem o passo da planilha (#1073): o item do Mais ações some quando já existe a prevista do reajuste (sobra "Corrigir o valor solicitado", sem data-base); a janela não deixa digitar a data-base no contrato sem ela no cadastro (`data_base_digitavel`); na prefeitura que junta medição e reajuste, registrar com a principal em `nota_emitida` retém o envio dela até a liberação, sem aviso na janela.
 - 2026-12-16 Reajuste atrasado (#966): o reajuste negativo não ganha planilha/carta própria, porque a versão da planilha (`medicao_planilhas.valor_pedido_centavos`) só aceita valor >= 0 (CHECK). Se aparecer um, a tabela precisa de migração para aceitar o sinal no reajuste.
 - 2026-12-16 Reajuste por nº e competência (#959, migração 124): a carga do legado (`carga_medicoes.ensaiar`) e o `importar_ledger` ainda chaveiam a medição por nº e tipo; numa obra com dois reajustes do mesmo nº (Projeto e Execução em séries próprias), o segundo esconde o primeiro na conferência. Hoje nenhuma obra tem os dois.
 - 2026-12-15 Velocidade, etapa 3 (#1008): uma semana depois do deploy do log de tempo das rotas, rodar `python -m app.tempo_rotas` na produção e corrigir as rotas do topo (N+1, índice com `risco:banco`, colunas, cache em memória), citando a medida de antes e de depois. Junto, revisar as telas que ainda buscam em fila ou buscam o mesmo dado duas vezes ao abrir.

@@ -45,10 +45,10 @@ describe("passo feito: o boletim registrado e a diferença (issue #288)", () => 
     expect(screen.getByRole("region", { name: "Boletim novo" })).toBeTruthy();
   });
 
-  it("Feito em, o boletim (nº, data, valor, meio, PDF) e a diferença \"não aceita\" com o Aceitar", () => {
+  it("o boletim (nº, data, valor, meio, PDF) e a diferença \"não aceita\" com o Aceitar", () => {
     ver(M, PLANILHA, { atual: "Espelhos", aoIrAtual: vi.fn() });
-    expect(screen.getByText(/Feito em 10\/08\/2026/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Ir ao passo atual (Espelhos)" })).toBeTruthy();
+    // #1072: sem o aviso "Feito em … Ir ao passo atual" (pedido do dono)
+    expect(screen.queryByText(/Feito em/)).toBeNull();
     const linha = screen.getByText(/Boletim nº/);
     expect(linha.textContent).toMatch(/Boletim nº 123\/2026 · 10\/08\/2026 · R\$\s12\.000,01 · SMO · Abrir o PDF/);
     expect(within(linha).getByRole("link", { name: "Abrir o PDF" }).getAttribute("href")).toBe("/api/medicoes/5/boletins/9");

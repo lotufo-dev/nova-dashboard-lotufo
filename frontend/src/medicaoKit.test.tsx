@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Botao, MS_CONFIRMACAO, useConfirmacao } from "./medicaoKit";
+import { Botao, MS_CONFIRMACAO, Soltar, useConfirmacao } from "./medicaoKit";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -51,5 +51,31 @@ describe("Botao: resposta ao clique (#1006)", () => {
   it("sem confirmação, não desenha região viva", () => {
     render(<Botao>Abrir</Botao>);
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("Soltar", () => {
+  afterEach(() => cleanup());
+
+  it("clicar em qualquer ponto da caixa abre a escolha, não só no “escolha” (pedido do dono, #1072)", () => {
+    const aoEscolher = vi.fn();
+    render(<Soltar texto="Arraste os PDFs" varios aceitar=".pdf" aoEscolher={aoEscolher} />);
+    const caixa = document.querySelector(".k-soltar") as HTMLElement;
+    const campo = caixa.querySelector("input[type=file]") as HTMLInputElement;
+    const clique = vi.spyOn(campo, "click");
+    fireEvent.click(caixa.querySelector(".k-soltar__icone")!);
+    expect(clique).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "escolha" }));
+    expect(clique).toHaveBeenCalledTimes(2);
+    fireEvent.change(campo, { target: { files: [new File(["%PDF"], "a.pdf", { type: "application/pdf" })] } });
+    expect(aoEscolher).toHaveBeenCalledTimes(1);
+  });
+
+  it("desligada, o clique na caixa não abre nada", () => {
+    render(<Soltar texto="Arraste os PDFs" aoEscolher={() => {}} desligado />);
+    const caixa = document.querySelector(".k-soltar") as HTMLElement;
+    const clique = vi.spyOn(caixa.querySelector("input[type=file]") as HTMLInputElement, "click");
+    fireEvent.click(caixa);
+    expect(clique).not.toHaveBeenCalled();
   });
 });

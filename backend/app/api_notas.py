@@ -66,7 +66,8 @@ def anexar(medicao_id: ID, arquivo: UploadFile = File(...), tipo_doc: str = Form
     _medicao_existe(conn, medicao_id)
     pdf = _bytes_validados(arquivo)
     try:
-        return notas.anexar_pdf(conn, usuario, medicao_id, pdf, arquivo.filename or "nota.pdf", tipo_doc)
+        # issue #1072: no par execucao + reajuste, a nota vai para a metade a que pertence
+        return notas.anexar_no_par(conn, usuario, medicao_id, pdf, arquivo.filename or "nota.pdf", tipo_doc)
     except leitura_pdf.TextoInadequado as e:
         raise HTTPException(415, str(e)) from e
     except ValueError as e:
