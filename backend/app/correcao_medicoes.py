@@ -157,8 +157,14 @@ def _contrato(conn, obra: str) -> int:
 
 
 def _por_chave(conn, contrato_id: int, numero: int, tipo: str):
-    return conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?",
-                        (contrato_id, numero, tipo)).fetchone()
+    """A medicao do nº e tipo. Issue #959: o reajuste e' um por nº e competencia; com dois do mesmo nº, a chave nao
+    diz qual e a operacao pede o `medicao_id`."""
+    ms = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? ORDER BY id",
+                      (contrato_id, numero, tipo)).fetchall()
+    if len(ms) > 1:
+        raise ValueError(f"há {len(ms)} {medicoes.nome_medicao(numero, tipo).lower()} nesta obra, de competências "
+                         f"diferentes: diga a medição pelo medicao_id ({', '.join(str(m['id']) for m in ms)})")
+    return ms[0] if ms else None
 
 
 def _resolver(conn, op: dict):
@@ -401,12 +407,15 @@ def _trocar_tipo(conn, uid, m, op, fonte):
         raise ValueError("diga novo_tipo (e, se mudar, novo_numero)")
     if (novo_tipo, novo_numero) == (m["tipo"], m["numero"]):
         raise _JaFeito(f"já é {medicoes.nome_medicao(novo_numero, novo_tipo).lower()}")
-    outra = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND id<>?",
-                         (m["contrato_id"], novo_numero, novo_tipo, m["id"])).fetchone()
+    # issue #959 (migracao 123): o reajuste ocupa o nº so' na competencia dele
+    outra = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=? AND id<>?"
+                         + (" AND competencia=?" if novo_tipo == "reajuste" else ""),
+                         (m["contrato_id"], novo_numero, novo_tipo, m["id"],
+                          *((m["competencia"],) if novo_tipo == "reajuste" else ()))).fetchone()
     if outra is not None:
         raise ValueError(f"já existe {medicoes.nome_medicao(novo_numero, novo_tipo).lower()} neste contrato "
                          f"(id {outra['id']}, {medicoes.rotulo_estado(outra['estado'])})"
-                         + ("; o banco não aceita duas com o mesmo nº e tipo, mesmo cancelada"
+                         + ("; o banco não aceita duas com o mesmo nº e tipo (no reajuste, e competência), mesmo cancelada"
                             if outra["estado"] in ENCERRADAS else ""))
     cur = conn.execute("UPDATE medicoes SET tipo=?, numero=? WHERE id=? AND tipo=? AND numero=?",
                        (novo_tipo, novo_numero, m["id"], m["tipo"], m["numero"]))

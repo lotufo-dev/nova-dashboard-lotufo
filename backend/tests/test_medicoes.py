@@ -1373,6 +1373,111 @@ def test_pedido_de_reajuste_congelado_nao_e_regravado_por_outra_planilha(conn, c
     assert medicoes.detalhe(conn, p["reajuste_medicao_id"])["valor_protocolado_centavos"] == 3_210_47
 
 
+def test_reajuste_do_projeto_e_da_execucao_de_mesmo_numero_em_competencias_diferentes(conn, contrato_id):
+    """Issue #959 (migracao 123): com o Projeto e a Execucao em series de nº proprias, o reajuste nº 4 do Projeto de
+    03/2026 e o da Execucao de 11/2026 convivem: cada um nasce com a sua planilha/carta, e o envio de cada uma congela
+    so' o reajuste dela. O par da execucao e' o reajuste da competencia dela."""
+    from app import medicao_planilhas
+    _base(conn, contrato_id)
+    p = medicao_planilhas.registrar(conn, 1, contrato_id, {**_planilha(4, "2026-03", "2026-03-01", "2026-03-31", 1_00,
+                                                                       reajuste_centavos=3_01), "tipo": "projeto"},
+                                    ANEXOS)
+    medicao_planilhas.registrar_envio_externo(conn, 1, p["medicao_id"], {"enviado_em": "2026-04-03", "meio": "SIGA"})
+    e = medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(4, "2026-11", "2026-11-01", "2026-11-30", 10_00,
+                                                                     reajuste_centavos=10_01), ANEXOS)
+    assert e["reajuste_medicao_id"] != p["reajuste_medicao_id"]
+    assert [tuple(r) for r in conn.execute(
+        "SELECT numero, competencia, valor_protocolado_centavos, planilha_enviada_em IS NOT NULL FROM medicoes "
+        "WHERE tipo='reajuste' ORDER BY competencia")] == [(4, "2026-03", 3_01, 1), (4, "2026-11", 10_01, 0)]
+    execucao = medicoes.detalhe(conn, e["medicao_id"])
+    assert medicoes.outra_metade(conn, execucao)["id"] == e["reajuste_medicao_id"]
+    medicao_planilhas.registrar_envio_externo(conn, 1, e["medicao_id"], {"enviado_em": "2026-12-03", "meio": "SIGA"})
+    assert medicoes.detalhe(conn, e["reajuste_medicao_id"])["planilha_enviada_em"] is not None
+    # o espelho da execucao gera o reajuste dela, sem tocar no do projeto
+    assert medicoes.criar_para_espelho(conn, 1, contrato_id, 4, "reajuste", "2026-11", 10_01) == e["reajuste_medicao_id"]
+    assert medicoes.detalhe(conn, p["reajuste_medicao_id"])["competencia"] == "2026-03"
+
+
+def test_reajuste_de_mesmo_numero_so_se_repete_em_outra_competencia(conn, contrato_id):
+    """Issue #959: a criacao a mao aceita o reajuste nº 4 de outra competencia e recusa o de mesmo nº e competencia;
+    execucao e projeto continuam um por nº."""
+    medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "reajuste", "competencia": "2026-03"})
+    medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "reajuste", "competencia": "2026-11"})
+    with pytest.raises(ValueError, match="^Medição 4 de reajuste já existe neste contrato na competência 11/2026$"):
+        medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "reajuste",
+                                 "competencia": "2026-11"})
+    medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "execucao", "competencia": "2026-11"})
+    with pytest.raises(ValueError, match="^Medição 4 de execução já existe neste contrato$"):
+        medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "execucao",
+                                 "competencia": "2026-12"})
+
+
+def test_reajuste_sem_principal_na_competencia_dele_segue_sendo_o_do_numero(conn, contrato_id):
+    """Issue #959: o reajuste criado numa competencia sem execucao nem projeto de mesmo nº e' o do nº (trocar a
+    competencia e' correcao): a planilha/carta de outra competencia continua recusando, como antes. O reajuste que
+    acompanha o projeto de mesmo nº, nao."""
+    from app import medicao_planilhas
+    _base(conn, contrato_id)
+    solto = medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "reajuste",
+                                     "competencia": "2026-10"})
+    assert medicoes.reajuste_da_chave(conn, contrato_id, 4, "2026-11")["id"] == solto
+    with pytest.raises(ValueError, match="^Medição 4 de reajuste já existe neste contrato com a competência 10/2026$"):
+        medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(4, "2026-11", "2026-11-01", "2026-11-30", 10_00,
+                                                                     reajuste_centavos=10_01), ANEXOS)
+    medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "projeto", "competencia": "2026-10"})
+    assert medicoes.reajuste_da_chave(conn, contrato_id, 4, "2026-11", "execucao") is None
+
+
+def _inserir(conn, contrato_id, numero, tipo, competencia, estado):
+    cur = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                       "VALUES (?,?,?,?,?,100)", (contrato_id, numero, tipo, competencia, estado))
+    conn.commit()
+    return cur.lastrowid
+
+
+def test_planilha_em_outra_competencia_nao_duplica_o_reajuste_da_prevista(conn, contrato_id):
+    """Issue #959 (segunda revisao): a execucao nº 4 prevista em 10/2026 com o reajuste previsto em 10/2026; a
+    planilha/carta dela em 11/2026 com reajuste e' recusada, como antes, em vez de criar um segundo reajuste nº 4."""
+    from app import medicao_planilhas
+    _base(conn, contrato_id)
+    medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "execucao", "competencia": "2026-10"})
+    medicoes.criar(conn, 1, {"contrato_id": contrato_id, "numero": 4, "tipo": "reajuste", "competencia": "2026-10"})
+    with pytest.raises(ValueError, match="^Medição 4 de reajuste já existe neste contrato com a competência 10/2026$"):
+        medicao_planilhas.registrar(conn, 1, contrato_id, _planilha(4, "2026-11", "2026-11-01", "2026-11-30", 1_00,
+                                                                     reajuste_centavos=3_01), ANEXOS)
+    assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE tipo='reajuste'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("estado", ["cancelada", "protocolada"])
+def test_reajuste_cancelado_ou_alem_do_espelho_de_outra_competencia_nao_segura_o_numero(conn, contrato_id, estado):
+    """Issue #959 (segunda revisao): o reajuste nº 4 de outra competencia cancelado ou ja' protocolado (o do projeto, ou
+    o de competencia diferente da execucao dele) nao recusa a planilha/carta nova com reajuste nem o espelho."""
+    from app import medicao_planilhas
+    _base(conn, contrato_id)
+    _inserir(conn, contrato_id, 4, "execucao", "2026-05", estado)
+    _inserir(conn, contrato_id, 4, "reajuste", "2026-08", estado)
+    r = medicao_planilhas.registrar(conn, 1, contrato_id, {**_planilha(4, "2026-11", "2026-11-01", "2026-11-30", 1_00,
+                                                                       reajuste_centavos=3_01), "tipo": "projeto"},
+                                    ANEXOS)
+    assert medicoes.detalhe(conn, r["reajuste_medicao_id"])["competencia"] == "2026-11"
+    assert medicoes.criar_para_espelho(conn, 1, contrato_id, 4, "reajuste", "2026-11", 3_01) == r["reajuste_medicao_id"]
+
+
+def test_irma_do_par_no_rm_nao_cruza_o_reajuste_do_projeto(conn, contrato_id):
+    """Issue #959 (segunda revisao): a execucao nº 4 de 11/2026 ainda sem o reajuste dela nao tem como irma o reajuste
+    nº 4 do projeto de 03/2026, nem o contrario; com o reajuste dela, e' ele. Execucao e reajuste de competencias
+    diferentes, sem outra medicao do nº, continuam irmas."""
+    from app import sincronizacao_rm
+    _inserir(conn, contrato_id, 4, "projeto", "2026-03", "protocolada")
+    rp = _inserir(conn, contrato_id, 4, "reajuste", "2026-03", "protocolada")
+    e = _inserir(conn, contrato_id, 4, "execucao", "2026-11", "espelho_gerado")
+    assert (sincronizacao_rm._irma_valida(conn, e), sincronizacao_rm._irma_valida(conn, rp)) == (None, None)
+    re_ = _inserir(conn, contrato_id, 4, "reajuste", "2026-11", "espelho_gerado")
+    assert (sincronizacao_rm._irma_valida(conn, e), sincronizacao_rm._irma_valida(conn, re_)) == (re_, e)
+    e5 = _inserir(conn, contrato_id, 5, "execucao", "2026-09", "protocolada")
+    r5 = _inserir(conn, contrato_id, 5, "reajuste", "2026-08", "protocolada")
+    assert (sincronizacao_rm._irma_valida(conn, e5), sincronizacao_rm._irma_valida(conn, r5)) == (r5, e5)
+
 def test_data_base_digitada_recusa_o_reajuste_ja_pedido_e_o_contrato_sem_reajuste(conn, contrato_id):
     """Issue #951: a data-base digitada nao deixa o reajuste da competencia contar duas vezes; com a data-base do
     cadastro, nada se digita; no contrato marcado sem reajuste, a data-base digitada e' recusada."""

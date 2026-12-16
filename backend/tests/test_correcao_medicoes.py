@@ -131,6 +131,25 @@ def test_trocar_tipo_e_numero_e_recusa_chave_existente(cenario):
     assert rel["itens"][0]["situacao"] == "já feito"
 
 
+def test_reajuste_de_mesmo_numero_em_duas_competencias_pede_o_id(cenario):
+    """Issue #959: com dois reajustes do mesmo nº (competencias diferentes), obra + nº + tipo nao dizem qual: a operacao
+    e' recusada pedindo o medicao_id; a troca de tipo para reajuste so' recusa o nº ocupado na mesma competencia."""
+    c, cid, uid = cenario
+    r1 = _medicao(c, cid, 4, tipo="reajuste", estado="prevista")
+    r2 = c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) "
+                   "VALUES (?,4,'reajuste','2025-11','prevista')", (cid,)).lastrowid
+    c.commit()
+    rel = _rodar(c, uid, [{"operacao": "cancelar", "obra": "obra propria", "numero": 4, "tipo": "reajuste",
+                           "fonte": "planilha consolidada"}])
+    assert rel["erros"] == 1 and f"medicao_id ({r1}, {r2})" in rel["itens"][0]["erro"]
+    assert (_estado(c, r1), _estado(c, r2)) == ("prevista", "prevista")
+    e = c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) "
+                  "VALUES (?,5,'execucao','2025-12','prevista')", (cid,)).lastrowid
+    c.commit()
+    _rodar(c, uid, [{"operacao": "trocar_tipo", "medicao_id": e, "novo_tipo": "reajuste", "novo_numero": 4,
+                     "fonte": "boletim"}])
+    assert tuple(c.execute("SELECT tipo, numero FROM medicoes WHERE id=?", (e,)).fetchone()) == ("reajuste", 4)
+
 def test_desligar_nf_marca_desfeita_e_nao_apaga(cenario):
     c, cid, uid = cenario
     mid = _medicao(c, cid, 1)

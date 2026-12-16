@@ -282,13 +282,14 @@ def reajuste_do_numero(conn, contrato_id: int, numero: int, competencia: str, ti
     """Issue #276: a medicao de reajuste de mesmo nº que a planilha/carta completaria. Devolve a prevista da mesma
     competencia (sem pedido do espelho) ou None quando nao existe; a que nao recebe o reajuste (outro estado, outra
     competencia, pedido do espelho, pedido congelado no envio de uma planilha/carta) e' recusada (ValueError, com o
-    motivo). Issue #951: na planilha/carta de projeto, a execucao de mesmo nº e competencia tambem recusa."""
+    motivo). Issue #951: na planilha/carta de projeto, a execucao de mesmo nº e competencia tambem recusa. Issue #959:
+    o reajuste de mesmo nº que acompanha outra execucao ou projeto, em outra competencia, nao e' este
+    (`medicoes.reajuste_da_chave`)."""
     nome = nome_medicao(numero, "reajuste")
     minusculo = f"{nome[0].lower()}{nome[1:]}"
     if tipo == "projeto" and execucao_do_mesmo_numero(conn, contrato_id, numero, competencia) is not None:
         raise ValueError(f"A {minusculo} acompanha a medição {numero} de execução: deixe o reajuste em branco")
-    r = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo='reajuste'",
-                     (contrato_id, numero)).fetchone()
+    r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, tipo)
     if r is None:
         return None
     if r["estado"] != "prevista":
