@@ -675,13 +675,12 @@ describe("Espelho: o envio externo", () => {
     expect(caixa.checked).toBe(false);
   });
 
-  it("no passo feito, o “Feito em” com a data do envio e o atalho para o passo atual", async () => {
+  it("no passo feito, sem o aviso “Feito em” nem o atalho (pedido do dono, #1072)", async () => {
     api.mockResolvedValue({ regra: REGRA, espelhos: [POR_FORA] });
-    const aoIrAtual = vi.fn();
-    passo(true, () => {}, { feito: true, atual: "Notas", aoIrAtual });
-    expect((await screen.findByText("Feito em 20/10/2026")).tagName).toBe("STRONG");
-    fireEvent.click(screen.getByRole("button", { name: "Ir ao passo atual (Notas)" }));
-    expect(aoIrAtual).toHaveBeenCalledTimes(1);
+    passo(true, () => {}, { feito: true, atual: "Notas", aoIrAtual: vi.fn() });
+    await waitFor(() => expect(api).toHaveBeenCalled());
+    expect(screen.queryByText(/Feito em/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Ir ao passo atual/ })).toBeNull();
   });
 });
 
@@ -758,8 +757,7 @@ describe("Espelho: o espelho feito fora do sistema (#1029)", () => {
     api.mockResolvedValue({ regra: REGRA, espelhos: [] });
     montar(<PassoEspelhos contratoId={1} podeEditar aoMudar={() => {}} feito
       medicao={{ id: 1, tipo: "execucao", estado: "espelho_enviado", espelhoFora: FEITO }} />);
-    expect(await screen.findByText("Feito em 12/08/2026")).toBeTruthy();
-    expect(screen.getByText(/registrado por Engenharia: “espelho e notas emitidos por fora”/)).toBeTruthy();
+    expect(await screen.findByText(/registrado por Engenharia: “espelho e notas emitidos por fora”/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Baixar espelho.pdf" }).getAttribute("href")).toBe("/api/medicoes/1/espelho-fora/arquivo");
     expect(screen.queryByText("Nenhum espelho.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Espelho feito fora do sistema" })).toBeNull();

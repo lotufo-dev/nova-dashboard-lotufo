@@ -42,7 +42,9 @@ type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; num
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
   // issue #1027: a FRC assinada por fora com outro numero gerou de novo a FRC com o numero dela
-  frc_renumerada?: number | null };
+  frc_renumerada?: number | null;
+  // issue #1072: a medicao do par que recebeu o PDF (a nota vai para a metade a que pertence)
+  medicao_id?: number };
 
 /** Quantas notas esperadas ja' chegaram, para o selo "n de N" do passo (no par, somado nas duas metades). */
 export type ContagemNotas = { feitas: number; total: number };
@@ -85,8 +87,9 @@ const semSaida = (difs: Diferenca[]) => difs.find(d => d.campo === "sem_saida");
 const textoSemSaida = (numero: number | string, d: Diferenca) =>
   `A NF ${numero} não corresponde a nenhuma nota esperada pelo espelho`
   + (d.ocupada_por ? ` (a nota esperada já está com a NF ${d.ocupada_por})` : "")
-  + ". Para seguir, a nota substituída tem de ser cancelada no RM (a dashboard a retira na sincronização seguinte) ou, "
-  + "se o RM não registrar o cancelamento, desligada e desconsiderada pela correção de cadastro do dono.";
+  + ". Se ela substitui a nota esperada, a substituída tem de ser cancelada no RM (a dashboard a retira na sincronização seguinte) ou, "
+  + "se o RM não registrar o cancelamento, desligada e desconsiderada pela correção de cadastro do dono. "
+  + "Se ela é de outra medição, a correção de cadastro do dono a desliga desta.";
 const valorDe = (v: number | string | null) => (typeof v === "number" ? brl(v) : v ?? "não lido");
 const pdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
 
@@ -95,7 +98,7 @@ type Manual = { documento_id: number; nome: string; numero: string; emissao: str
 type Acao = "manual" | "validar" | "declarar" | "desfazer";
 
 export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFechar, rotulo, comFrc = false, forte = false,
-  feito = false, faltaNaFrc = false, aoContar, faltaValidar }: {
+  feito = false, faltaNaFrc = false, aoContar, faltaValidar, soltar, comBalao, recarga = 0, nomes, textoSoltar }: {
   medicao: Medicao; podeEditar: boolean; aoMudar: () => void; aoFechar?: () => void;
   podeDesfazer?: boolean;   // issue #71: so' o admin desfaz o vinculo de uma nota com a medicao
   rotulo?: string;          // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
@@ -105,6 +108,14 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   faltaNaFrc?: boolean;     // obra de consorcio: a FRC ainda espera nota de consorciada (o passo fecha so' com as da Lotufo)
   aoContar?: (c: ContagemNotas) => void;
   faltaValidar?: string;    // issue #1014: no par, a nota da outra metade ainda espera o "Validar" (a pagina fica em Notas)
+  // issue #1072 (pedido do dono de 16/12/2026): no par, uma area de envio so'; quem chama diz se este bloco a mostra
+  // (`soltar`), se ha' area de envio na pagina (`comBalao`: o "Anexar" de cada linha sai), muda `recarga` quando a
+  // outra metade anexou, e da' o nome de cada metade (`nomes`) para o resultado dizer aonde a nota foi
+  soltar?: boolean;
+  comBalao?: boolean;
+  recarga?: number;
+  nomes?: Record<number, string>;
+  textoSoltar?: string;
 }) {
   const mensagem = useMensagem();
   const [dados, setDados] = useState<Dados | null>(null);
@@ -143,6 +154,12 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [medicao.id]);
 
+  // issue #1072: a outra metade do par anexou (a nota pode ter vindo para esta): rele sem perder o resultado
+  useEffect(() => {
+    if (recarga > 0) carregar().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recarga]);
+
   // o selo "n de N" do passo mora em quem chama (no par, a soma das duas metades)
   const feitas = dados ? dados.esperadas.filter(e => e.nota_id !== null).length : 0;
   const total = dados ? dados.esperadas.length : 0;
@@ -176,7 +193,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     if (r.nota_id === null) return { icone: "info", titulo: `Nota ${r.leitura.numero} lida e guardada (o emissor não é a Lotufo)`, apoio: nome };
     const divergentes = r.conferencia.filter(d => d.grau === "divergente").map(d => CAMPO[d.campo] ?? d.campo);
     const arred = r.conferencia.filter(d => d.grau === "arredondamento").map(d => CAMPO[d.campo] ?? d.campo);
-    const titulo = `Nota ${r.leitura.numero} lida e vinculada; `
+    const outra = r.medicao_id !== undefined && r.medicao_id !== medicao.id ? nomes?.[r.medicao_id] || "à outra medição do par" : null;
+    const titulo = `Nota ${r.leitura.numero} lida e vinculada${outra ? ` (${outra})` : ""}; `
       + (divergentes.length ? `diverge do espelho em ${divergentes.join(", ")}`
         : arred.length ? `confere com o espelho (arredondamento de 1 centavo em ${arred.join(", ")})` : "confere com o espelho");
     const resto = r.estado === "nota_emitida" ? "notas completas: medição em Nota emitida"
@@ -232,11 +250,12 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     const primeiro = erros.numero ? "numero" : erros.emissao ? "emissao" : erros.valor || valorInvalido ? "valor" : null;
     if (primeiro) { document.getElementById(`nota-${primeiro}-${medicao.id}`)?.focus(); return; }
     await agir("manual", async () => {
-      const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string }>(
+      const r = await api<{ nota_id: number; conferencia: Diferenca[]; faltam: number; estado: string; medicao_id?: number }>(
         `/api/medicoes/${medicao.id}/notas/manual`,
         { method: "POST", body: JSON.stringify({ documento_id: m.documento_id, numero: Number(m.numero), emissao: m.emissao, valor: m.valor }) });
       setLinhas(l => [...l.map(x => (x.manual === m.documento_id ? { ...x, manual: undefined } : x)), {
         icone: "feito", titulo: `Nota ${Number(m.numero)} registrada manualmente e vinculada`
+          + (r.medicao_id !== undefined && r.medicao_id !== medicao.id ? ` (${nomes?.[r.medicao_id] || "à outra medição do par"})` : "")
           + (r.estado === "nota_emitida" ? "; medição em Nota emitida" : ""), apoio: `${m.nome} · ${dataBR(m.emissao)}` }]);
       setManual(null);
     });
@@ -286,6 +305,9 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     });
   };
 
+  const mostraSoltar = podeEditar && (soltar ?? (!feito || (dados?.faltam ?? 0) > 0 || faltaNaFrc));
+  // pedido do dono (16/12/2026): com a area de envio na tela, o "Anexar" de cada linha sai (ela faz o mesmo)
+  const anexarNaLinha = podeEditar && !(comBalao ?? mostraSoltar);
   const porId = new Map((dados?.notas ?? []).map(n => [n.nota_id, n]));
   const soltas = (dados?.notas ?? []).filter(n => !(dados?.esperadas ?? []).some(e => e.nota_id === n.nota_id));
   const valorDoCampo = (e: Esperada, campo: string) => (e as unknown as Record<string, number | string | null>)[campo] ?? null;
@@ -373,7 +395,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                           {/* #996: a nota so' do RM nao tem o PDF que o Envio da nota leva: falta aqui, com o "Anexar" */}
                           {n.documento_id === null && <span className="k-tabela__sub">
                             <Selo pequeno tom="alerta">falta o PDF</Selo>
-                            {podeEditar && <>{" "}
+                            {anexarNaLinha && <>{" "}
                               <Botao pequeno aria-label={`Anexar o PDF da Nota ${numeroNota(n)}`} aria-disabled={ocupado || undefined}
                                 onClick={() => anexarLinha.current?.click()}>Anexar</Botao></>}
                           </span>}
@@ -381,7 +403,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
                       ) : (
                         <>
                           <Selo pequeno tom="alerta">aguardando</Selo>
-                          {podeEditar && <>{" "}
+                          {anexarNaLinha && <>{" "}
                             <Botao pequeno aria-label={`Anexar a nota de ${empresa}`} aria-disabled={ocupado || undefined}
                               onClick={() => anexarLinha.current?.click()}>Anexar</Botao></>}
                         </>
@@ -405,8 +427,14 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   // as notas que o RM vinculou a' medicao e que nao estao no espelho
   const extras = soltas.length > 0 && (
     <Bloco titulo="Notas vinculadas fora das esperadas">
-      <Nota>{`O RM vinculou ${soltas.length === 1 ? "esta nota" : "estas notas"} à medição, mas ${soltas.length === 1 ? "ela não está" : "elas não estão"} no espelho. `
-        + (podeDesfazer ? "Se não for desta medição, use ⋯ › Desfazer vínculo." : "Se não for desta medição, a administração desfaz o vínculo.")}</Nota>
+      {/* issue #1072: o ⋯ so' existe na nota vinculada pelo RM; a do PDF anexado sai pela correcao de cadastro do dono */}
+      <Nota>{(soltas.every(n => n.documento_id === null)
+        ? `O RM vinculou ${soltas.length === 1 ? "esta nota" : "estas notas"} à medição, mas ${soltas.length === 1 ? "ela não está" : "elas não estão"} no espelho. `
+        : `${soltas.length === 1 ? "Esta nota está vinculada" : "Estas notas estão vinculadas"} à medição, mas não ${soltas.length === 1 ? "corresponde" : "correspondem"} a nenhuma nota esperada pelo espelho. `)
+        + (soltas.some(n => n.documento_id === null)
+          ? (podeDesfazer ? "Se a nota vinculada pelo RM não for desta medição, use ⋯ › Desfazer vínculo." : "Se a nota vinculada pelo RM não for desta medição, a administração desfaz o vínculo.")
+          : "")
+        + (soltas.some(n => n.documento_id !== null) ? `${soltas.some(n => n.documento_id === null) ? " " : ""}A nota de PDF anexado que não for desta medição sai pela correção de cadastro do dono.` : "")}</Nota>
       <div className="k-cartao k-cartao--sem-recuo medicao-tabela-solta">
         <table className="k-tabela k-tabela--compacta k-tabela--blocos" aria-label="Notas vinculadas fora das esperadas">
           <tbody>
@@ -483,7 +511,6 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   );
 
   const semLeitura = podeEditar && !manual ? (dados?.documentos_sem_nota ?? []) : [];
-  const mostraSoltar = podeEditar && (!feito || (dados?.faltam ?? 0) > 0 || faltaNaFrc);
   const podeDeclarar = podeEditar && !!dados && dados.pode_declarar && dados.faltam > 0 && dados.notas.length > 0;
 
   return (
@@ -511,16 +538,13 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
 
       {mostraSoltar && (
         <Bloco>
-          {/* so' falta a nota da consorciada: o RM nao a importa, e a frase nao vale */}
-          {(!feito || (dados?.faltam ?? 0) > 0) && (
-            <p className="k-texto k-texto-fraco">O RM importa a nota automaticamente. Em caso de demora, solte o PDF aqui.</p>
-          )}
+          {/* pedido do dono (16/12/2026, #1072): sem a frase "O RM importa a nota automaticamente…" */}
           {lendo.length > 0 ? (
             <div className="k-pilha k-pilha--2">
               {lendo.map((nome, i) => <Arquivo key={`${nome}-${i}`} nome={nome} detalhe={i === 0 ? "Lendo…" : "Na fila"} estado="enviando" />)}
             </div>
           ) : (
-            <Soltar texto="Arraste os PDFs das notas" forte={forte} varios aceitar=".pdf,application/pdf"
+            <Soltar texto={textoSoltar ?? "Arraste os PDFs das notas"} forte={forte} varios aceitar=".pdf,application/pdf"
               sub="Vários PDFs de uma vez; o sistema lê o número, vincula e confere com o espelho e o RM"
               aoEscolher={a => void anexarArquivos(a, frc)} />
           )}

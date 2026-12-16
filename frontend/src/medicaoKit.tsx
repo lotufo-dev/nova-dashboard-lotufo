@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Selo } from "./pecasKit";
 import "./medicao.css";
@@ -118,7 +118,7 @@ export function Soltar({ texto, sub, linha, forte, erro, aceitar, varios, aoEsco
   const pede = (
     <span className="k-soltar__pede">
       <span className="k-soltar__texto">{texto} aqui ou {aoEscolher
-        ? <button type="button" className="k-link" disabled={desligado} onClick={() => entrada.current?.click()}>escolha</button> : "escolha"}</span>
+        ? <button type="button" className="k-link" disabled={desligado} onClick={ev => { ev.stopPropagation(); entrada.current?.click(); }}>escolha</button> : "escolha"}</span>
       {sub && <span className="k-soltar__tipos">{sub}</span>}
     </span>
   );
@@ -127,8 +127,13 @@ export function Soltar({ texto, sub, linha, forte, erro, aceitar, varios, aoEsco
     onDragLeave: () => setPassando(false),
     onDrop: (ev: DragEvent) => { ev.preventDefault(); setPassando(false); receber(ev.dataTransfer.files); },
   } : {};
+  // pedido do dono (16/12/2026, #1072): clicar em qualquer ponto da caixa abre a escolha, nao so' no "escolha" (que
+  // continua sendo o alvo do teclado); o clique que o proprio seletor devolve nao abre de novo
+  const clicar = aoEscolher && !desligado
+    ? { onClick: (ev: MouseEvent) => { if (ev.target !== entrada.current) entrada.current?.click(); } } : {};
   return (
-    <div className={cx("k-soltar", linha ? "k-soltar--linha" : "k-soltar--compacta")} data-estado={estado} {...arrastar}>
+    <div className={cx("k-soltar", linha ? "k-soltar--linha" : "k-soltar--compacta")}
+      data-estado={estado} {...arrastar} {...clicar}>
       <span className="k-soltar__icone"><IconeKit nome="subir" /></span>
       {linha ? <span className="k-soltar__miolo">{pede}<span className="k-soltar__solte k-soltar__texto">Solte para anexar</span></span>
         : <>{pede}<span className="k-soltar__solte k-soltar__texto">Solte para anexar</span></>}
@@ -253,15 +258,10 @@ export function Recolhe({ titulo, children }: { titulo: ReactNode; children: Rea
   );
 }
 
-/** "Feito em 05/11/2026", no alto do passo feito, com "Ir ao passo atual (…)" quando a medicao segue aberta. */
-export function FeitoEm({ data, extra, atual, aoIrAtual }: { data: ReactNode; extra?: ReactNode; atual?: string | null; aoIrAtual?: () => void }) {
-  return (
-    <div className="k-aviso k-aviso--bom k-aviso--linha">
-      <IconeKit nome="feito" className="k-aviso__icone" />
-      <p className="k-aviso__texto"><strong>Feito em {data}</strong>{extra}</p>
-      {atual && aoIrAtual && <div className="k-aviso__acoes"><BotaoLink onClick={aoIrAtual}>Ir ao passo atual ({atual})</BotaoLink></div>}
-    </div>
-  );
+/** O aviso "Feito em 05/11/2026 · Ir ao passo atual (…)" no alto do passo feito saiu a pedido do dono (16/12/2026,
+ *  #1072): a barra de passos ja' diz o passo feito e o da vez. Fica a assinatura para os passos que o chamam. */
+export function FeitoEm(_: { data: ReactNode; extra?: ReactNode; atual?: string | null; aoIrAtual?: () => void }) {
+  return null;
 }
 
 /** #955 (P32): o passo que a medicao passou sem ele ser feito pelo sistema (o escape "Emitir espelho direto"). Fica
