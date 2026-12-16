@@ -104,6 +104,28 @@ def test_previa_monta_o_email_de_protocolo_do_orgao(api):
     assert pv["pendencias"] == [] and pv["versao"] == 1
 
 
+def test_previa_da_medicao_seguinte_parte_do_para_e_do_cc_do_ultimo_envio_do_contrato(api):
+    """#993 (P37): o Para e o Cc que a pessoa trocou no envio anterior do contrato voltam na previa seguinte; a copia
+    nova da obra no cadastro (nunca enviada) se junta; o endereco do cadastro que ja' foi e a pessoa tirou fica fora."""
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    assert pv["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@exemplo.gov.br"]
+    corpo = _corpo(pv, para=pv["para"] + ["gabinete@orgao-a.exemplo.com.br"],
+                   copia=["engenharia@lotufo.com", "obra@lotufo.com"])
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=corpo).status_code == 200
+    c = db.get_conn()
+    c.execute("UPDATE contratos SET copia_extras=? WHERE id=?", (json.dumps(["eng@lotufo.com"]), cid))
+    c.commit(); c.close()
+    mid2, pv2 = _pronta(cl, cid, numero=2)
+    assert pv2["para"] == ["protocolo@orgao-a.exemplo.com.br", "fiscal@exemplo.gov.br", "gabinete@orgao-a.exemplo.com.br"]
+    assert pv2["copia"] == ["engenharia@lotufo.com", "obra@lotufo.com", "eng@lotufo.com"]
+    # a pessoa tira o fiscal no 2o envio: no 3o ele continua fora
+    corpo = _corpo(pv2, para=["protocolo@orgao-a.exemplo.com.br"])
+    assert cl.post(f"/api/medicoes/{mid2}/envio-planilha", json=corpo).status_code == 200
+    _, pv3 = _pronta(cl, cid, numero=3)
+    assert pv3["para"] == ["protocolo@orgao-a.exemplo.com.br"]
+
+
 def test_envio_poe_em_planilha_enviada_com_data_e_origem_e_registra_o_email(api):
     cl, cid, _ = api
     mid, pv = _pronta(cl, cid)
@@ -303,18 +325,32 @@ def test_ses_e_prefeitura_nao_oferecem_o_envio_da_planilha(api, monkeypatch, fam
     assert planilha_envio.SEM_ENVIO["mtpar"] == "Na MT-PAR não há envio da planilha/carta: o ofício vai com a nota"
 
 
-def test_peca_exigida_faltando_e_pendencia_que_pede_justificativa(api):
+def test_peca_exigida_faltando_sai_com_a_confirmacao_da_lista_sem_justificativa(api):
+    """#993 (P28): a pendencia nao pede motivo escrito; a lista confirmada na janela vai junto e a auditoria a grava."""
     cl, cid, _ = api
     mid = _planilha(cl, cid)
     pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "337"}).json()
     assert [p["mensagem"] for p in pv["pendencias"]] == \
         ["Falta a peça que o órgão exige: Memória de cálculo da medição"]
+    # sem a lista confirmada (a janela nao passou pela confirmacao), o envio recusa e nada sai
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, pendencias_previa=[]))
+    assert r.status_code == 422 and r.json()["detail"]["codigo"] == "ANEXOS_MUDARAM"
+    assert _linha("SELECT COUNT(*) n FROM envios") == {"n": 0}
+    # quem chama o servico sem a lista tambem nao manda (como protocolo._conferir_confirmacao)
+    c = db.get_conn()
+    try:
+        with pytest.raises(protocolo.AnexosMudaram, match="Confirme a lista"):
+            planilha_envio.enviar(c, _usuario(), mid, "337", pv["para"], pv["copia"], pv["assunto"], pv["corpo"],
+                                  [{k: a[k] for k in ("nome", "tamanho", "sha256")} for a in pv["anexos"]])
+    finally:
+        c.close()
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
-    assert r.status_code == 422 and "justificativa" in r.json()["detail"]
-    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, justificativa="memória vai no próximo envio"))
     assert r.status_code == 200, r.text
-    assert _linha("SELECT justificativa FROM medicao_planilha_envios WHERE medicao_id=?", mid) == \
-        {"justificativa": "memória vai no próximo envio"}
+    assert _linha("SELECT justificativa FROM medicao_planilha_envios WHERE medicao_id=?", mid) == {"justificativa": None}
+    depois = json.loads(_linha("SELECT depois FROM audit_log WHERE acao='medicao.planilha_envio' AND entidade_id=?",
+                               mid)["depois"])
+    assert [p["mensagem"] for p in depois["pendencias"]] == \
+        ["Falta a peça que o órgão exige: Memória de cálculo da medição"]
 
 
 def test_peca_que_o_orgao_nao_pede_e_recusada_e_remover_tira_do_email(api):

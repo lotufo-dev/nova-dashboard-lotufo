@@ -81,3 +81,30 @@ confirmada não tivesse. O erro que sai para fora e não se desfaz continua send
   da medição pelo checklist (reprotocolo) segue com a justificativa que tinha.
 - Continuam valendo a trava do segundo envio do mesmo e-mail e o resto desta decisão sobre a correção da certidão
   (a validade conferida, o tipo pela assinatura do texto, a revogação das linhas do mesmo PDF).
+
+## Emenda de 16/12/2026: a planilha e carta ao órgão sem motivo, e o Para e o Cc do último envio
+
+Sobras da #950 (P28 e P37), issue #993.
+
+- **Planilha e carta ao órgão sem motivo** (P28). O envio da planilha e carta pelo sistema com pendência (peça que o
+  órgão exige faltando, carta sem assinatura detectada, anexos acima do limite) deixa de pedir a justificativa de 10
+  caracteres. Ao clicar em enviar com pendência, a janela de confirmação lista o que vai e o que falta; "Confirmar e
+  enviar" manda o e-mail. O servidor confere que a lista confirmada (`pendencias_previa`) é a de agora, e a lista
+  diferente recusa como os anexos mudados (a tela abre a prévia de novo). A auditoria (`medicao.planilha_envio`) grava
+  a lista; a coluna `justificativa` fica, sem ser exigida. Os quatro envios ficam iguais: medição ao órgão,
+  complemento, espelho ao faturamento e nota ao órgão.
+- **Para e Cc do último envio** (P37). A prévia do envio parte do Para e do Cc do último e-mail que o sistema mandou
+  do mesmo contrato e da mesma etapa: a planilha e carta (a primeira versão, a revisão ou o complemento, de qualquer
+  medição do contrato) e cada etapa do protocolo (`protocolos.etapa`: a nota, o protocolo único, a medição assinada
+  da SINFRA). Sem envio anterior pelo sistema, a sugestão do cadastro, como antes. O que a pessoa troca na prévia
+  vale para o próximo envio. O envio registrado por fora não conta: dele não se sabe o Para.
+- **O cadastro que mudou depois do último envio** (decidido na construção). A troca de fiscal se decide pelo que foi
+  enviado, não pela data `desde` (a da portaria costuma ser anterior ao cadastro): o fiscal vigente que nunca esteve
+  num envio desta etapa do contrato entra no Para, e os outros e-mails de fiscal do contrato saem do Para e do Cc; o
+  fiscal que já foi num envio segue o último envio. Os outros endereços do cadastro (protocolo do órgão, cópias,
+  extras do contrato) que nunca estiveram num envio desta etapa do contrato entram na lista, no lugar que o cadastro
+  dá a eles (a cópia nova da obra no Cc). O cadastro não guarda a data de cada endereço, e disso vêm dois limites
+  aceitos: o endereço do cadastro que a pessoa tira desde o primeiro envio volta a cada prévia, como antes; e o que
+  saiu do cadastro (fora o fiscal que deu lugar a outro) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
+  quê: a troca de fiscal e a cópia nova da obra não podem se perder atrás de um envio antigo, e o erro de mandar a
+  quem saiu da obra é pior que o de repetir um endereço.

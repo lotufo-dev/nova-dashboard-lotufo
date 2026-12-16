@@ -1,0 +1,81 @@
+"""Para e Cc da previa de um envio ao orgao a partir do ultimo envio do mesmo contrato e da mesma etapa (issue #993,
+P37 da #950): o que a pessoa trocou no e-mail anterior vale para o proximo. Sem envio anterior feito pelo sistema,
+fica a sugestao do cadastro (protocolo do orgao, fiscal vigente e os extras do contrato), como antes.
+
+O cadastro que mudou depois do ultimo envio nao se perde (decisao registrada em docs/adr/0002, emenda de 16/12/2026):
+- o fiscal vigente que nunca esteve num envio desta etapa do contrato e' troca de fiscal: entra no Para, e os outros
+  e-mails de fiscal do contrato (`contrato_fiscais`, o antigo e o corrigido) saem do Para e do Cc. Decide-se pelo que
+  foi enviado, nao pela data `desde`, que costuma ser a da portaria, anterior ao cadastro. O fiscal que ja' foi num
+  envio segue o ultimo envio (a pessoa que o tirou continua sem ele);
+- o outro endereco do cadastro (protocolo do orgao, copias, extras do contrato) que nunca esteve num envio desta etapa
+  do contrato entra na lista, no lugar que o cadastro da' a ele (a copia nova da obra no Cc, o protocolo novo no Para).
+O cadastro nao guarda a data de cada endereco: o endereco que a pessoa tira desde o primeiro envio volta a cada previa,
+como antes desta regra, e o que saiu do cadastro (fora o fiscal) segue no e-mail ate' a pessoa o tirar uma vez."""
+import datetime
+import json
+
+from app import carta
+
+
+def _envios(conn, sql: str, args: tuple) -> list[dict]:
+    return [dict(r) for r in conn.execute(sql, args)]
+
+
+def da_planilha(conn, contrato_id: int) -> list[dict]:
+    """Os e-mails da etapa "planilha e carta" do contrato que o sistema mandou: a planilha/carta (a 1a versao ou
+    a revisao) ou o complemento, de qualquer medicao do contrato. Do mais novo ao mais antigo."""
+    return _envios(conn, """
+        SELECT e.id, e.para, e.copia, e.enviado_em FROM envios e WHERE e.id IN (
+            SELECT x.envio_id FROM medicao_planilha_envios x JOIN medicoes m ON m.id=x.medicao_id
+             WHERE m.contrato_id=? AND x.envio_id IS NOT NULL
+            UNION ALL
+            SELECT x.envio_id FROM medicao_complemento_envios x JOIN medicoes m ON m.id=x.medicao_id
+             WHERE m.contrato_id=? AND x.envio_id IS NOT NULL)
+        ORDER BY e.id DESC""", (contrato_id, contrato_id))
+
+
+def do_protocolo(conn, contrato_id: int, etapa: str) -> list[dict]:
+    """Os e-mails do protocolo desta etapa do contrato (a nota, o protocolo unico, a medicao assinada da SINFRA)
+    que o sistema mandou. Do mais novo ao mais antigo."""
+    return _envios(conn, """
+        SELECT e.id, e.para, e.copia, e.enviado_em FROM envios e
+          JOIN protocolos p ON p.envio_id=e.id
+         WHERE p.contrato_id=? AND p.etapa=?
+         ORDER BY e.id DESC""", (contrato_id, etapa))
+
+
+def _fiscais(conn, contrato_id: int) -> set[str]:
+    return {(r["email"] or "").strip().lower() for r in
+            conn.execute("SELECT email FROM contrato_fiscais WHERE contrato_id=?", (contrato_id,))} - {""}
+
+
+def _email_do_fiscal(conn, contrato_id: int, dia: datetime.date) -> str | None:
+    f = carta.fiscal_vigente(conn, contrato_id, dia.isoformat())
+    return (f["email"] or "").strip().lower() or None if f else None
+
+
+def _lista(texto: str | None) -> list[str]:
+    return [str(x) for x in json.loads(texto or "[]")]
+
+
+def com_o_ultimo(conn, sugestao: tuple[list[str], list[str]], envios: list[dict], contrato_id: int,
+                 hoje: datetime.date) -> tuple[list[str], list[str]]:
+    """O Para e o Cc do ultimo dos `envios` (do mais novo ao mais antigo), com o que o cadastro tem de novo (ver o
+    topo). Sem envio, a `sugestao` do cadastro."""
+    if not envios:
+        return sugestao
+    para, copia = _lista(envios[0]["para"]), _lista(envios[0]["copia"])
+    vistos = {x.lower() for e in envios for x in _lista(e["para"]) + _lista(e["copia"])}
+    agora = _email_do_fiscal(conn, contrato_id, hoje)
+    # troca de fiscal: o vigente nunca foi num envio da etapa e o cadastro o sugere (a nota da SINFRA vai sem fiscal)
+    if agora and agora not in vistos and agora in {x.lower() for x in sugestao[0] + sugestao[1]}:
+        antigos = _fiscais(conn, contrato_id) - {agora}
+        para = [x for x in para if x.lower() not in antigos]
+        copia = [x for x in copia if x.lower() not in antigos]
+    ja = {x.lower() for x in para + copia}
+    for lista, sugeridos in ((para, sugestao[0]), (copia, sugestao[1])):
+        for x in sugeridos:
+            if x.lower() not in ja and x.lower() not in vistos:
+                lista.append(x)
+                ja.add(x.lower())
+    return para, copia
