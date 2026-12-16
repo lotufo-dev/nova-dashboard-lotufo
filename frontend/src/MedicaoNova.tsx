@@ -115,7 +115,8 @@ const EXT_LIDA = /\.(xlsx|xlsm)$/i;
 function useLeitura(contratoId: number, arquivos: File[], numero: string, medicaoValor: string): { leitura: Leitura | null; lendo: boolean } {
   const [leitura, setLeitura] = useState<Leitura | null>(null);
   const [lendo, setLendo] = useState(false);
-  const lidas = arquivos.filter(f => EXT_LIDA.test(f.name));
+  // #1019: a .xlsx acima do teto ja' e' recusada no campo; ler daria um segundo aviso, contraditorio
+  const lidas = arquivos.filter(f => EXT_LIDA.test(f.name) && f.size <= TETO_PLANILHA_XLSX);
   const chave = lidas.length && /^\d{1,3}$/.test(numero) && Number(numero) >= 1
     ? `${lidas.map(f => `${f.name}|${f.size}|${f.lastModified}`).join("/")}|${numero}` : "";
   const valor = useRef(medicaoValor);
@@ -377,10 +378,12 @@ const EXTS_COMPLEMENTAR = ["pdf", "xlsx"];   // `api_medicoes.peca_validada`
 // #1020: os tetos do servidor, conferidos ao anexar: a recusa vem com o arquivo e o tamanho, nao so' no fim do registro
 const MB = 1024 * 1024;
 const TETO_OFICIO = 10 * MB;       // `arquivos.TETO_BYTES`
-const TETO_PLANILHA = 25 * MB;     // `api_medicoes.TETO_PLANILHA`
+const TETO_PLANILHA = 25 * MB;     // `api_medicoes.TETO_PLANILHA`: a planilha em PDF
+const TETO_PLANILHA_XLSX = 40 * MB;   // `api_medicoes.TETO_PLANILHA_XLSX` (#1019): a .xlsx da obra grande, lida pelo leitor
 const TETO_REGISTRO = 44 * MB;
 const TETO_COMPLEMENTARES = 40 * MB;   // `api_medicoes.TETO_DOCUMENTOS_NA_ABERTURA`, somados     // `limites.TETO_MULTIPART` menos a folga do multipart (`assinados_envio.TETO_REGISTRO`)
 const SEM_MEMORIA = "Anexe a planilha em PDF ou uma versão sem as abas de memória.";
+const PDF_GRANDE = `Anexe a planilha em .xlsx (até ${TETO_PLANILHA_XLSX / MB} MB) ou um PDF menor.`;
 // #953 (Q5, Q9): os arquivos da planilha que entram nas cartas (`cartas_medicao.ARQUIVOS`), opcionais na abertura
 const PLANILHA_PDF = { chave: "planilha_pdf", id: "nm-planilha-pdf", rotulo: "PDF da planilha", exts: ["pdf"] };
 const REAJUSTE_XLSX = { chave: "reajuste_xlsx", id: "nm-reajuste-xlsx", rotulo: "Planilha de reajuste (.xlsx)", exts: ["xlsx"] };
@@ -541,6 +544,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     if (Object.keys(p).length) muda(p);
   }, [leitura, semLeitura, reajSug, comReajuste]);    // eslint-disable-line react-hooks/exhaustive-deps
   const notaValor = notaDoLido(leitura?.medicao, pedido);
+  // #1019: a planilha nao lida pelo mesmo motivo nos dois valores avisa uma vez, no valor da medicao
+  const mesmoMotivo = !!leitura && leitura.medicao.valor_centavos === null && leitura.reajuste.valor_centavos === null
+    && leitura.medicao.motivo === leitura.reajuste.motivo;
+  const lidoReajuste = mesmoMotivo ? undefined : leitura?.reajuste;
 
   // o titulo da pagina: "12ª medição e reajuste · nova, competência novembro de 2026"
   useEffect(() => {
@@ -589,7 +596,10 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
   function tamanhos(): Erros {
     const e: Erros = {};
     const acima = (f: File, teto: number, de: string) => `${f.name} tem ${fmtTamanho(f.size)}, acima de ${teto / MB} MB, o limite ${de}.`;
-    if (s.planilha && s.planilha.size > TETO_PLANILHA) e.planilha = `${acima(s.planilha, TETO_PLANILHA, "da planilha")} ${SEM_MEMORIA}`;
+    const tetoPlanilha = s.planilha && EXT_LIDA.test(s.planilha.name) ? TETO_PLANILHA_XLSX : TETO_PLANILHA;
+    if (s.planilha && s.planilha.size > tetoPlanilha) {
+      e.planilha = `${acima(s.planilha, tetoPlanilha, "da planilha")} ${tetoPlanilha === TETO_PLANILHA ? PDF_GRANDE : SEM_MEMORIA}`;
+    }
     if (oficio && oficio.size > TETO_OFICIO) e.oficio = acima(oficio, TETO_OFICIO, "da carta");
     const eml = comEnvio && s.eMeio === "E-mail" ? s.eEml : null;
     const soma = [oficio, s.planilha, eml, ...daPlanilha.map(d => d.arquivo), ...anexados.map(d => s.docs[d.tipo])]
@@ -599,13 +609,13 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
     }
     return e;
   }
-  /** Os outros anexos acima do teto, pela chave do campo: a planilha de reajuste (25 MB) e os complementares somados
+  /** Os outros anexos acima do teto, pela chave do campo: a planilha de reajuste (40 MB) e os complementares somados
    *  (40 MB; o erro vai no maior deles) */
   function outrosGrandes(): Record<string, string> {
     const r: Record<string, string> = {};
     const xlsx = linhaReajuste ? s.reajusteXlsx : null;
-    if (xlsx && xlsx.size > TETO_PLANILHA) {
-      r[REAJUSTE_XLSX.chave] = `${xlsx.name} tem ${fmtTamanho(xlsx.size)}, acima de ${TETO_PLANILHA / MB} MB, o limite da planilha. ${SEM_MEMORIA}`;
+    if (xlsx && xlsx.size > TETO_PLANILHA_XLSX) {
+      r[REAJUSTE_XLSX.chave] = `${xlsx.name} tem ${fmtTamanho(xlsx.size)}, acima de ${TETO_PLANILHA_XLSX / MB} MB, o limite da planilha. ${SEM_MEMORIA}`;
     }
     const docs = anexados.map(d => ({ tipo: d.tipo, f: s.docs[d.tipo]! }));
     const soma = docs.reduce((t, d) => t + d.f.size, 0);
@@ -864,7 +874,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           {comReajuste && reajSug && (
             // a chave nova (tipo, nº, competencia) monta a secao de novo: a data-base digitada pela metade nao fica
             <SecaoReajuste key={`${s.tipo}|${s.numero}|${s.competencia}`} sug={reajSug} valor={s.reajuste} aoMudar={r => muda({ reajuste: r })} numero={s.numero} desligado={desl}
-              erroValor={erros.reajusteValor} erroDataBase={erros.reajusteDataBase} lido={leitura?.reajuste} />
+              erroValor={erros.reajusteValor} erroDataBase={erros.reajusteDataBase} lido={lidoReajuste} />
           )}
           <DocumentosDaAbertura grupos={grupos} anexos={anexos} erros={{ ...grandes, oficio: erros.oficio, planilha: erros.planilha }} desligado={desl} ativo={visivel && !confirmando}
             aoAnexar={(chave, f) => (ehArquivo(chave) ? muda({ [CAMPO_DO_ARQUIVO[chave]]: f }) : setS(x => ({ ...x, docs: { ...x.docs, [chave]: f } })))} />

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 from app import arquivos, cartas_medicao, conferencia_cartas, envio_reserva, pdfs
 from app.api_auth import conexao
-from app.api_medicoes import ID, TETO_PLANILHA, _medicao_existe
+from app.api_medicoes import ID, TETO_PLANILHA_XLSX, _medicao_existe
 from app.permissoes import exigir
 
 router = APIRouter()
@@ -186,7 +186,7 @@ def arquivo_validado(tipo: str, arquivo: UploadFile) -> tuple[str, bytes]:
         raise HTTPException(422, "Arquivo desconhecido: use o PDF da planilha, a planilha de reajuste ou o PDF dela")
     nome = (arquivo.filename or cartas_medicao.ARQUIVOS[tipo][0])[-200:]
     if cartas_medicao.ARQUIVOS[tipo][1] == "xlsx":
-        return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA, tipo="xlsx"))
+        return nome, b"".join(arquivos.blocos_validados(arquivo, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx"))
     pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE))
     arquivos.conferir_bytes_parseaveis(pdf, pacote=True)
     return nome, pdf
