@@ -696,7 +696,7 @@ export function JanelaReajusteAtrasado({ m, contratoId, obra, salvando, agir, ao
           )}
           <Campo rotulo="Valor do reajuste" id={`${id}-valor`} obrigatorio erro={erroValor}
             ajuda={atual?.origem_texto ? `Sugerido: ${atual.origem_texto}` : undefined}>
-            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required autoFocus comSinal value={valor} onChange={setValor} />
+            <CampoValor id={`${id}-valor`} name="valor" className="k-campo__entrada k-num" required autoFocus value={valor} onChange={setValor} />
           </Campo>
         </Grade>
         {atual?.aviso && <Aviso tom="alerta" linha>{atual.aviso}</Aviso>}

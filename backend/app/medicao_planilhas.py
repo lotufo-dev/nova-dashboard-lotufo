@@ -477,10 +477,10 @@ def _reajuste_foi_na_carta(conn, p: dict) -> bool:
 
 
 def com_passo_da_planilha(conn, p: dict) -> bool:
-    """A obra da medicao `p` tem o passo "Planilha e carta" (fora da MT-PAR, da SES, das prefeituras e da obra que o
-    cadastro tirou do passo)."""
-    return 1 in medicoes.passos_das_medicoes(conn)({"contrato_id": p["contrato_id"], "tipo": p["tipo"],
-                                                     "estado": "planilha_gerada", "planilha_enviada_em": None})
+    """A medicao `p` tem o passo "Planilha e carta" (fora da MT-PAR, da SES, das prefeituras e da obra que o cadastro
+    tirou do passo; sem a regra de espelho ativa, so' a que passou pela planilha). A mesma leitura dos passos que a
+    pagina mostra: onde a tela oferece o reajuste sem planilha, o servidor o aceita."""
+    return 1 in medicoes.passos_das_medicoes(conn)(p)
 
 
 def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[dict, dict | None, str | None,
@@ -517,8 +517,10 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
                          "junto dela, no campo Reajuste da planilha/carta")
     if dados.get("valor_centavos") is None:
         raise ValueError("Informe o valor do reajuste")
-    if com_planilha and dados["valor_centavos"] < 0:      # a versao da planilha/carta guarda pedido >= 0 (CHECK da tabela)
-        raise ValueError("O reajuste negativo não sai em planilha/carta própria: registre-o pela medição de reajuste")
+    if dados["valor_centavos"] < 0:      # a versao da planilha/carta guarda pedido >= 0 (CHECK da tabela)
+        # com planilha, a versao guarda pedido >= 0 (CHECK); sem ela, o negativo nao anda depois da nota da principal
+        # (o espelho do sistema e o feito fora recusam o reajuste negativo sozinho): segunda revisao da #1073
+        raise ValueError("O reajuste negativo não entra depois da medição: ele é abatido no espelho dela")
     r = medicoes.reajuste_da_chave(conn, p["contrato_id"], p["numero"], p["competencia"], p["tipo"])
     nome_r = nome_medicao(p["numero"], "reajuste")
     if r is not None:

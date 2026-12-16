@@ -257,6 +257,14 @@ def test_obra_sem_o_passo_recusa_a_planilha_e_a_principal_ainda_prevista(api):
     assert _linhas("SELECT id FROM medicoes WHERE tipo='reajuste'") == []
 
 
+def test_obra_sem_o_passo_recusa_o_reajuste_negativo(api):
+    cl, aplicar = api
+    _, mid = _mtpar(aplicar)
+    r = cl.post(f"/api/medicoes/{mid}/reajuste-atrasado", data={"valor": "-100,00"})
+    assert r.status_code == 422 and "negativo" in r.json()["detail"]
+    assert _linhas("SELECT id FROM medicoes WHERE tipo='reajuste'") == []
+
+
 def test_obra_com_o_passo_exige_a_planilha(api):
     cl, aplicar = api
     _, mid = _principal(cl, aplicar, carta_medicao=_carta())
