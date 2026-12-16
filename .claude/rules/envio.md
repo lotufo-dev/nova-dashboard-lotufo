@@ -81,6 +81,11 @@ paths:
   09/12/2026 (decisão do dono, que substitui o P01 da #951 a partir do espelho), a metade principal do reajuste é a
   execução e, sem ela, o projeto (`medicoes.outra_metade`); com execução de mesmo nº e competência, o projeto anda
   sozinho. O boletim do SMO (#625) segue valendo só para execução e reajuste.
+- **Reajuste atrasado** (#966, decisão do dono de 16/12/2026): o reajuste de uma medição cuja planilha/carta já
+  saiu sem ele ganha planilha/carta própria (`medicao_planilhas.registrar_reajuste_atrasado`) e sai num e-mail só
+  dele, com a carta do texto `reajuste` do cadastro (sem esse texto, a carta pronta). A principal deixa de levá-lo
+  na carta das revisões (`cartas_medicao.reajuste_da_medicao`). A resposta do órgão nessa conversa lê o total do
+  reajuste da planilha, não o da medição.
 - **Revisão e complemento na mesma conversa** (#954): saem como resposta ao último e-mail da medição, achado na
   caixa de quem clica pela mesma consulta única da leitura. Sem a conversa nessa caixa, com a resposta recusada pelo
   Graph (4xx) ou com o Exchange pondo o rascunho em outra conversa, saem como e-mail novo, e a auditoria, a linha do

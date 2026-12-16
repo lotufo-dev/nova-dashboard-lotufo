@@ -175,6 +175,8 @@ def fora_de_ordem(conn, m: dict) -> dict | None:
     """O periodo da medicao `m` (linha de `medicoes`) contra o da anterior: {"texto", "inicio", "fim_anterior"} quando
     pula dias ou se sobrepoe, None quando segue em ordem ou nao ha' com o que comparar. Nao olha a confirmacao."""
     from app.medicao_planilhas import _anterior
+    if m["tipo"] == "reajuste":
+        return None         # #966: o reajuste atrasado tem o periodo da principal; nao segue a serie dos reajustes
     inicio, _ = _periodo(conn, m)
     ant = _anterior(conn, m["contrato_id"], m["tipo"], m["numero"])
     if not inicio or ant is None:

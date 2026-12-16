@@ -169,6 +169,28 @@ def papeis(cadastro: dict | None, com_reajuste: bool) -> tuple[str, ...]:
     return ("medicao", "reajuste")
 
 
+def tem_carta(conn, m: dict) -> bool:
+    """A medicao com planilha/carta propria: a de execucao, a de projeto e o reajuste atrasado (#966), que ganhou a
+    sua depois de a planilha/carta da principal sair sem ele."""
+    return m["tipo"] in COM_CARTA or medicao_planilhas.com_planilha_propria(conn, m)
+
+
+def cadastro_da_medicao(conn, m: dict, c: dict) -> dict | None:
+    """O texto cadastrado que vale para a carta da medicao. O reajuste atrasado (#966) usa o texto `reajuste` do
+    cadastro; a obra sem ele (o reajuste ia junto, na carta da medicao, ou sem carta) segue com a carta pronta."""
+    cadastro = do_contrato(c)
+    if cadastro is not None and m["tipo"] == "reajuste" and "reajuste" not in cadastro["textos"]:
+        return None
+    return cadastro
+
+
+def papeis_da_medicao(conn, m: dict, cadastro: dict | None) -> tuple[str, ...]:
+    """As cartas desta medicao: o reajuste atrasado (#966) tem so' a carta do reajuste."""
+    if m["tipo"] == "reajuste":
+        return ("reajuste",) if cadastro is not None and tem_carta(conn, m) else ()
+    return papeis(cadastro, reajuste_da_medicao(conn, m) is not None)
+
+
 def reajuste_da_medicao(conn, m: dict) -> dict | None:
     """A medicao de reajuste que acompanha a planilha/carta de `m` (issues #276 e #951): mesmo contrato, nº e
     competencia, ativa. So' a de execucao e a de projeto tem reajuste junto."""
@@ -180,7 +202,9 @@ def reajuste_da_medicao(conn, m: dict) -> dict | None:
     r = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo='reajuste' AND competencia=? "
                      "AND estado NOT IN ('cancelada','desistida')",
                      (m["contrato_id"], m["numero"], m["competencia"])).fetchone()
-    return dict(r) if r else None
+    if r is None or medicao_planilhas.com_planilha_propria(conn, dict(r)):
+        return None              # #966: o reajuste atrasado tem planilha/carta e envio proprios
+    return dict(r)
 
 
 # --- a carta sugerida --------------------------------------------------------------------------------
@@ -279,20 +303,20 @@ def sugeridas(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
     `cadastrado` e' False e `aviso` diz por que: o passo segue pedindo a carta pronta e assinada."""
     hoje = hoje or tempo.hoje_local()
     m, c = _contexto(conn, medicao_id)
-    cadastro = do_contrato(c)
-    if m["tipo"] not in COM_CARTA:      # a de reajuste vai na carta da execucao; as outras nao tem carta propria
+    cadastro = cadastro_da_medicao(conn, m, c)
+    if not tem_carta(conn, m):      # a de reajuste vai na carta da execucao; as outras nao tem carta propria
         return {"medicao_id": medicao_id, "cadastrado": cadastro is not None, "aviso": None, "reajuste": None,
                 "com_reajuste": False, "cartas": []}
     if cadastro is None:
         return {"medicao_id": medicao_id, "cadastrado": False, "aviso": SEM_TEXTO, "reajuste": None, "cartas": []}
-    com_reajuste = reajuste_da_medicao(conn, m) is not None
+    com_reajuste = m["tipo"] != "reajuste" and reajuste_da_medicao(conn, m) is not None
     campos = _campos(conn, c, m)
     destinatario, ac, vocativo = _destinatario_e_ac(conn, c, cadastro, hoje)
     vocativo = carta.preencher(vocativo, campos)
     referencia = carta.preencher(cadastro.get("referencia") or (
         REFERENCIA_PADRAO if campos["objeto"] else REFERENCIA_PADRAO.split(" – ")[0]), campos)
     cartas = []
-    for papel in papeis(cadastro, com_reajuste):
+    for papel in papeis_da_medicao(conn, m, cadastro):
         t = cadastro["textos"][papel]
         cartas.append({"papel": papel, "rotulo": ROTULO[papel], "data": hoje.isoformat(),
                        "destinatario": destinatario, "ac": ac, "referencia": referencia,
@@ -320,10 +344,10 @@ def _local(conn, c: dict, campos: dict) -> tuple[str, list[str]]:
 def _pdf_carta(conn, m: dict, c: dict, papel: str, dados: dict, hoje: datetime.date,
                ancora: str | None = None) -> tuple[bytes, str, datetime.date]:
     """(PDF da carta, numero canonico, data). Recusa a carta que a medicao nao tem."""
-    cadastro = do_contrato(c)
+    cadastro = cadastro_da_medicao(conn, m, c)
     if cadastro is None:
         raise ValueError(SEM_TEXTO)
-    if m["tipo"] not in COM_CARTA or papel not in papeis(cadastro, reajuste_da_medicao(conn, m) is not None):
+    if not tem_carta(conn, m) or papel not in papeis_da_medicao(conn, m, cadastro):
         raise ValueError(f"{medicoes.titulo(m)} não tem esta carta")
     data = datetime.date.fromisoformat(dados["data"]) if dados.get("data") else hoje
     canon = oficios.canonico(dados.get("numero_oficio") or "", _sigla(conn, c), data.year)
@@ -369,7 +393,10 @@ def arquivos_da_planilha(conn, medicao_id: int) -> dict[str, dict]:
 
 def arquivos_pedidos(conn, m: dict, c: dict) -> list[str]:
     """Os arquivos que a medicao oferece anexar: o PDF da planilha onde a carta e' montada pelo sistema; a planilha de
-    reajuste (e o PDF dela, se uma carta a leva) quando a medicao tem o reajuste de mesmo nº."""
+    reajuste (e o PDF dela, se uma carta a leva) quando a medicao tem o reajuste de mesmo nº. O reajuste atrasado
+    (#966) tem a planilha de reajuste como a planilha da versao: pede so' o PDF dela, que entra na carta montada."""
+    if m["tipo"] == "reajuste":
+        return ["reajuste_pdf"] if tem_carta(conn, m) and cadastro_da_medicao(conn, m, c) is not None else []
     if m["tipo"] not in COM_CARTA:
         return []
     cadastro, com_reajuste = do_contrato(c), reajuste_da_medicao(conn, m) is not None
@@ -637,9 +664,9 @@ def anexar_pronta(conn, usuario_id: int, medicao_id: int, pdf: bytes) -> tuple[i
     pedi-la). Vale para a versao vigente da planilha. Devolve (carta_id, rodada) da conferencia, como
     `receber_assinado`."""
     m, c, _ = _editavel(conn, medicao_id)
-    if do_contrato(c) is not None:
+    if cadastro_da_medicao(conn, m, c) is not None:
         raise ValueError("Esta obra tem o texto da carta cadastrado: monte a carta no sistema")
-    if m["tipo"] not in COM_CARTA:
+    if not tem_carta(conn, m):
         raise ValueError(f"{medicoes.titulo(m)} não tem carta própria")
     rel, sha = arquivos.gravar_bytes("planilhas", pdf, "pdf")
     with db.mutacao(conn):
@@ -679,10 +706,10 @@ def _montadas(conn, m: dict, v: dict) -> bool:
     """A medicao segue o caminho das cartas montadas: contrato com texto e, se a versao trouxe a carta assinada (a
     abertura de antes da parte B e a revisao registrada antes da parte D da #954), alguma carta montada sobre esta
     versao. A versao sem carta (a revisao de agora, a recebida na resposta do orgao) e' sempre deste caminho."""
-    if m["tipo"] not in COM_CARTA:
+    if not tem_carta(conn, m):
         return False
     c = conn.execute("SELECT carta_medicao FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()
-    if not c or not c["carta_medicao"]:
+    if not c or cadastro_da_medicao(conn, m, dict(c)) is None:
         return False
     return v["arquivo"] is None or conn.execute(
         "SELECT 1 FROM medicao_cartas WHERE medicao_id=? AND planilha_id=? AND origem='montada' LIMIT 1",
@@ -694,20 +721,21 @@ def do_envio(conn, m: dict, v: dict) -> dict:
     envio), arquivo, sha256}], `pendencias` (pedem justificativa, nao travam: Q7) e `recusa` (sem carta nenhuma, o
     e-mail nao sai)."""
     if not _montadas(conn, m, v):
+        papel = "reajuste" if m["tipo"] == "reajuste" else "medicao"     # #966: a carta pronta do reajuste atrasado
         if v["arquivo"]:
-            return {"cartas": [{"papel": "medicao", "rotulo": ROTULO["medicao"], "numero_oficio": None,
+            return {"cartas": [{"papel": papel, "rotulo": ROTULO[papel], "numero_oficio": None,
                                 "arquivo": v["arquivo"], "sha256": v["sha256"]}], "pendencias": [], "recusa": None}
         pronta = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND origem='pronta' AND planilha_id=? "
                               "ORDER BY id DESC LIMIT 1", (m["id"], v["id"])).fetchone()
         if pronta is None:
             return {"cartas": [], "pendencias": [], "recusa": f"A versão {v['versao']} não tem a carta assinada: "
                                                               "anexe a carta assinada"}
-        return {"cartas": [{"papel": "medicao", "rotulo": ROTULO["medicao"], "numero_oficio": None,
+        return {"cartas": [{"papel": papel, "rotulo": ROTULO[papel], "numero_oficio": None,
                             "arquivo": pronta["assinado_arquivo"], "sha256": pronta["assinado_sha256"]}],
-                "pendencias": conferencia_cartas.pendencias(dict(pronta), ROTULO["medicao"]), "recusa": None}
+                "pendencias": conferencia_cartas.pendencias(dict(pronta), ROTULO[papel]), "recusa": None}
     c = dict(conn.execute("SELECT * FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone())
-    cadastro = do_contrato(c)
-    vao = papeis(cadastro, reajuste_da_medicao(conn, m) is not None)
+    cadastro = cadastro_da_medicao(conn, m, c)
+    vao = papeis_da_medicao(conn, m, cadastro)
     # issue #956: o e-mail da planilha/carta nao junta o que o cadastro manda separar (o cadastro ja' recusa o jeito no
     # orgao que recebe a planilha; aqui fica a trava do que foi aplicado antes)
     if cadastro["reajuste"] == "email_separado" and len(vao) > 1:
@@ -781,7 +809,7 @@ def estado(conn, medicao_id: int, hoje: datetime.date | None = None) -> dict:
                        "montada": _resumo(a, desat), "faltam": _partes(conn, m, c, sug["papel"])[1]})
         primeiro = primeiro or numero
     pronta = None
-    if not s["cadastrado"] and v is not None and m["tipo"] in COM_CARTA:
+    if not s["cadastrado"] and v is not None and tem_carta(conn, m):
         r = conn.execute("SELECT * FROM medicao_cartas WHERE medicao_id=? AND origem='pronta' ORDER BY id DESC LIMIT 1",
                          (medicao_id,)).fetchone()
         pronta = _resumo(dict(r), dict(r)["planilha_id"] != v["id"]) if r else None
