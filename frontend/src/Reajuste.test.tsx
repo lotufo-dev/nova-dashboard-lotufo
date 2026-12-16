@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import Reajuste from "./Reajuste";
 import { brl } from "./formato";
 
+// a celula da tabela por competencia leva o valor sem o "R$" (o titulo diz a moeda)
+const rs = (centavos: number) => brl(centavos).replace(/R\$\s/, "");
+
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(), apiForm: vi.fn() }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, apiForm }));
 
@@ -36,10 +39,13 @@ describe("Reajuste", () => {
   const cicloAberto = { data_base_mes: "2024-06", indice: "INCC-DI", ciclo: 2026, aniversario: "2026-06-01",
     situacao: "apostilamento_pendente", dias: 40, pleito: null, apostilamento: null, aditivos: [] };
   const celulas = (tr: Element) => [...tr.querySelectorAll("td,th")];
+  // um evento da linha do tempo do kit: a data e o evento, nessa ordem (o kit poe a data a' direita do evento)
+  const eventoDaLinha = (li: Element) =>
+    `${li.querySelector("time")?.textContent ?? ""}${li.querySelector(".k-linha-tempo__evento")?.textContent ?? ""}`;
   // o texto a' vista da celula, sem a origem que vai so' para o leitor de tela
   const visivel = (el: Element) => {
     const c = el.cloneNode(true) as Element;
-    c.querySelectorAll(".sr-only").forEach(s => s.remove());
+    c.querySelectorAll(".k-so-leitor").forEach(s => s.remove());
     return c.textContent;
   };
 
@@ -69,23 +75,23 @@ describe("Reajuste", () => {
     const [jul, ago, set] = [...tabela.querySelectorAll("tbody tr")];
     // o nº da medicao que o termo cita fica a' vista ao lado do apostilado
     expect(celulas(jul).map(visivel)).toEqual(
-      ["07/2026", brl(100_01), brl(100_01), brl(99_99), `${brl(100_01)} (30ª med.)`, brl(99_99), "15/10/2026", "recebida"]);
+      ["07/2026", rs(100_01), rs(100_01), rs(99_99), `${rs(100_01)} (30ª med.)`, rs(99_99), "15/10/2026", "recebida"]);
     // a origem de cada celula ao passar o mouse; cada soma cita so' as medicoes que entraram nela
     const origens = ["Origem: planilha do pleito", "Origem: 3ª e 8ª medições de reajuste",
       "Origem: boletim da 3ª medição de reajuste", "Origem: apostilamento 019/2024/02/12, de 01/10/2026 (30ª medição)",
       "Origem: notas fiscais da 3ª medição de reajuste", "Origem: baixa no RM da 3ª medição de reajuste"];
     expect(celulas(jul).slice(1, 7).map(c => c.getAttribute("title"))).toEqual(origens);
     // e para o leitor de tela, que nao abre o titulo
-    expect(celulas(jul).slice(1, 7).map(c => c.querySelector(".sr-only")?.textContent)).toEqual(origens.map(o => `, ${o}`));
+    expect(celulas(jul).slice(1, 7).map(c => c.querySelector(".k-so-leitor")?.textContent)).toEqual(origens.map(o => `, ${o}`));
     // celula vazia: traco e sem titulo
-    expect(celulas(ago).map(visivel)).toEqual(["08/2026", brl(200_03), "—", "—", "—", "—", "—", "prevista"]);
+    expect(celulas(ago).map(visivel)).toEqual(["08/2026", rs(200_03), "—", "—", "—", "—", "—", "prevista"]);
     expect(celulas(ago)[1].getAttribute("title")).toBe("Origem: digitada");
-    expect(celulas(ago).slice(2, 7).every(c => !c.hasAttribute("title") && !c.querySelector(".sr-only"))).toBe(true);
+    expect(celulas(ago).slice(2, 7).every(c => !c.hasAttribute("title") && !c.querySelector(".k-so-leitor"))).toBe(true);
     // complemento: o pedido soma as medicoes da competencia
     expect(celulas(set)[2].getAttribute("title")).toBe("Origem: 4ª e 7ª medições de reajuste");
     // o rodape soma cada coluna de dinheiro com o centavo impar
     expect(celulas(tabela.querySelector("tfoot tr")!).map(c => c.textContent)).toEqual(
-      ["Total", brl(300_04), brl(401_02), brl(99_99), brl(100_01), brl(99_99), "", ""]);
+      ["Total", rs(300_04), rs(401_02), rs(99_99), rs(100_01), rs(99_99), "", ""]);
     // as tabelas antigas (previsao e apostiladas) nao voltam: a da competencia traz as duas colunas
     expect(screen.queryByRole("table", { name: /^Previsão de reajuste/ })).toBeNull();
     expect(screen.queryByRole("table", { name: /^Competências apostiladas/ })).toBeNull();
@@ -118,18 +124,20 @@ describe("Reajuste", () => {
     render(<Reajuste contratoId={7} podeEditar />);
     const tabela = await screen.findByRole("table", { name: "Reajuste por competência da data-base 06/2024, ciclo de 2026" });
     const linhas = [...tabela.querySelectorAll("tbody tr")];
-    const selos = (tr: Element) => [...celulas(tr)[7].querySelectorAll(".selo")].map(s => [s.textContent, s.className]);
-    expect(linhas.map(selos)).toEqual([[["pedida", "selo"]], [["aprovada", "selo"]], [["faturada", "selo"]],
-      [["apostilada", "selo"]], [["apostilada", "selo"]]]);
+    const selos = (tr: Element) => [...celulas(tr)[7].querySelectorAll(".k-selo")].map(s => [s.textContent, s.className]);
+    // selo neutro, sem glifo: a linha nao acusa diferenca
+    const neutro = "k-selo k-selo--neutro k-selo--pequeno";
+    expect(linhas.map(selos)).toEqual([[["pedida", neutro]], [["aprovada", neutro]], [["faturada", neutro]],
+      [["apostilada", neutro]], [["apostilada", neutro]]]);
     for (const texto of ["fora da previsão", "sem apostilamento", "nota antes do apostilamento"])
       expect(within(tabela).queryByText(texto)).toBeNull();
-    expect(tabela.querySelector(".selo--breve, .selo--critico")).toBeNull();
+    expect(tabela.querySelector(".k-selo--alerta, .k-selo--ruim")).toBeNull();
     // sem a marca, nada a justificar na linha
     expect(within(tabela).queryByRole("button", { name: /^Justificar/ })).toBeNull();
     // nenhum valor some: previsto, pedido, aprovado e nota continuam na linha
-    expect(celulas(linhas[0]).slice(0, 4).map(visivel)).toEqual(["07/2026", brl(100_01), brl(101_02), "—"]);
+    expect(celulas(linhas[0]).slice(0, 4).map(visivel)).toEqual(["07/2026", rs(100_01), rs(101_02), "—"]);
     expect(celulas(linhas[2]).slice(0, 6).map(visivel)).toEqual(
-      ["09/2026", "—", brl(300_05), brl(300_05), "—", brl(300_05)]);
+      ["09/2026", "—", rs(300_05), rs(300_05), "—", rs(300_05)]);
     // o percentual da MT-PAR no lugar do valor previsto no apostilamento
     expect(visivel(celulas(linhas[3])[4])).toBe("6,76%");
     expect(visivel(celulas(linhas[4])[4])).toBe("4,125%");
@@ -145,7 +153,7 @@ describe("Reajuste", () => {
       : { instrumentos: [] });
     render(<Reajuste contratoId={7} podeEditar />);
     const selo = await screen.findByText("justificado");
-    expect(selo.closest(".selo")?.getAttribute("title")).toBe("Índice definitivo saiu maior (Engenharia)");
+    expect(selo.closest(".k-selo")?.getAttribute("title")).toBe("Índice definitivo saiu maior (Engenharia)");
     expect(screen.queryByRole("button", { name: /^Justificar/ })).toBeNull();
   });
 
@@ -168,10 +176,10 @@ describe("Reajuste", () => {
     render(<Reajuste contratoId={7} podeEditar={false} />);
     const tabela = await screen.findByRole("table", { name: "Reajuste por competência da data-base 06/2024, ciclo de 2026" });
     const total = celulas(tabela.querySelector("tfoot tr")!)[4];
-    expect(visivel(total)).toBe(`${brl(100_01)} (parcial)`);
+    expect(visivel(total)).toBe(`${rs(100_01)} (parcial)`);
     const motivo = "Parcial: 2 competências apostiladas por percentual, sem valor em reais, ficam fora da soma";
     expect(total.getAttribute("title")).toBe(motivo);
-    expect(total.querySelector(".sr-only")?.textContent).toBe(`, ${motivo}`);
+    expect(total.querySelector(".k-so-leitor")?.textContent).toBe(`, ${motivo}`);
     // so' por percentual: nada somado, e o rodape diz por que
     const so = screen.getByRole("table", { name: "Reajuste por competência da data-base 06/2024, ciclo de 2027" });
     const total2 = celulas(so.querySelector("tfoot tr")!)[4];
@@ -232,7 +240,7 @@ describe("Reajuste", () => {
       : { instrumentos: [termo] });
     render(<Reajuste contratoId={7} podeEditar={false} />);
     const tempo = await screen.findByRole("list", { name: "Linha do tempo do ciclo de 2026" });
-    expect([...tempo.querySelectorAll("li")].map(li => li.textContent)).toEqual([
+    expect([...tempo.querySelectorAll("li")].map(eventoDaLinha)).toEqual([
       "10/06/2026Pleito de reajuste CT-122-LT-2026 enviado",
       "01/08/2026Aditivo de prazo 2º TA assinado",
       "20/09/2026Aditivo de prazo e valor 3º TA assinado",
@@ -269,7 +277,7 @@ describe("Reajuste", () => {
       : { instrumentos: [] });
     render(<Reajuste contratoId={7} podeEditar={false} />);
     const tempo = await screen.findByRole("list", { name: "Linha do tempo do ciclo de 2026" });
-    expect([...tempo.querySelectorAll("li")].map(li => li.textContent)).toEqual([
+    expect([...tempo.querySelectorAll("li")].map(eventoDaLinha)).toEqual([
       "10/06/2026Pleito de reajuste CT-1 enviado", "10/06/2026Pleito de reajuste CT-2 enviado"]);
   });
 
@@ -330,9 +338,9 @@ describe("Reajuste", () => {
     const cartao = await screen.findByRole("region", { name: "Reajuste sem data-base definida ou fora do cadastro" });
     expect(within(cartao).getByRole("table", { name: "Reajuste por competência da data-base 03/2023, ciclo de 2025" })).toBeTruthy();
     const semBase = within(cartao).getByRole("table", { name: "Reajuste por competência sem data-base definida" });
-    expect(semBase.querySelector("tbody tr")?.textContent).toContain(brl(300_04));
+    expect(semBase.querySelector("tbody tr")?.textContent).toContain(rs(300_04));
     // a data-base e o ciclo de cada tabela a' vista (rodada 1 da PR #438), nao so' no nome para o leitor de tela
-    expect([...cartao.querySelectorAll(".resumo__rotulo")].map(p => p.textContent)).toEqual(
+    expect([...cartao.querySelectorAll("h3.k-titulo-bloco")].map(p => p.textContent)).toEqual(
       ["Data-base 03/2023, ciclo de 2025", "Data-base não definida"]);
   });
 
@@ -355,14 +363,14 @@ describe("Reajuste", () => {
     render(<Reajuste contratoId={7} podeEditar={false} />);
     const tempo25 = await screen.findByRole("list", { name: "Linha do tempo do ciclo de 2025" });
     expect(tempo25.closest("details")?.querySelector("summary")?.textContent).toBe("Ciclos anteriores");
-    expect([...tempo25.querySelectorAll("li")].map(li => li.textContent)).toEqual([
+    expect([...tempo25.querySelectorAll("li")].map(eventoDaLinha)).toEqual([
       "10/06/2025Pleito de reajuste CT-90-LT-2025 enviado",
       "01/08/2025Aditivo de prazo 2º TA assinado",
       "01/09/2025Apostilamento AP-9"]);
     // o corrente segue no cartao, so' com o que e' dele
     const tempo26 = screen.getByRole("list", { name: "Linha do tempo do ciclo de 2026" });
     expect(tempo26.closest("details")).toBeNull();
-    expect([...tempo26.querySelectorAll("li")].map(li => li.textContent)).toEqual(
+    expect([...tempo26.querySelectorAll("li")].map(eventoDaLinha)).toEqual(
       ["10/06/2026Pleito de reajuste CT-122-LT-2026 enviado"]);
   });
 
@@ -406,9 +414,9 @@ describe("Reajuste", () => {
     const tabela = await screen.findByRole("table", { name: "Reajuste por competência da data-base 06/2024, ciclo de 2026" });
     const apostilado = [...tabela.querySelectorAll("tbody tr")].map(tr => celulas(tr)[4]);
     expect(apostilado.map(c => [visivel(c), c.getAttribute("title")])).toEqual([
-      [`${brl(130003)} (30ª med.)`, "Origem: apostilamento 019/2024/02/12, de 01/10/2026 (30ª medição)"],
-      [brl(-1001), "Origem: apostilamento 019/2024/02/11, de 15/09/2026"]]);
-    expect(brl(-1001).startsWith("−")).toBe(true);           // o reajuste negativo leva o sinal
+      [`${rs(130003)} (30ª med.)`, "Origem: apostilamento 019/2024/02/12, de 01/10/2026 (30ª medição)"],
+      [rs(-1001), "Origem: apostilamento 019/2024/02/11, de 15/09/2026"]]);
+    expect(rs(-1001).startsWith("−")).toBe(true);           // o reajuste negativo leva o sinal
     expect(screen.getByText("atendido pelo apostilamento 019/2024/02/12")).toBeTruthy();
   });
 
@@ -425,8 +433,8 @@ describe("Reajuste", () => {
           pleitos: [pleito], competencias: [] }
       : { instrumentos: [termo] });
     render(<Reajuste contratoId={7} podeEditar={false} />);
-    // o ofício aparece na seção dele e na linha do tempo do ciclo (issue #275)
-    await screen.findByRole("heading", { name: /CT-122-LT-2026/ });
+    // o ofício aparece na linha dele (Pleitos do ciclo) e na linha do tempo do ciclo (issue #275)
+    await waitFor(() => expect(document.getElementById("oficio-3")?.textContent).toContain("CT-122-LT-2026"));
     expect(screen.queryByText(/atendido pelo apostilamento/)).toBeNull();
   });
 
@@ -616,7 +624,7 @@ describe("Reajuste", () => {
     expect(screen.getByText("indeferido em 20/10/2026")).toBeTruthy();
     expect(screen.queryByText(/sem apostilamento/)).toBeNull();
     const linha = screen.getByRole("list", { name: "Linha do tempo do ciclo de 2026" });
-    expect([...linha.querySelectorAll("li")].map(li => li.textContent)).toEqual(
+    expect([...linha.querySelectorAll("li")].map(eventoDaLinha)).toEqual(
       ["15/06/2026Pleito de reajuste CT-122-LT-2026 enviado", "20/10/2026Indeferido · Ofício 77/2026 do órgão"]);
     // quem so' consulta nao registra resposta
     expect(screen.queryByRole("button", { name: "Registrar resposta do órgão" })).toBeNull();

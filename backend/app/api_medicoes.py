@@ -414,6 +414,13 @@ def desmarcar_final(medicao_id: ID, dados: DesmarcarFinalIn, usuario: dict = Dep
 # mesmo teto da planilha editavel do protocolo (api_protocolos.TETO_PLANILHA; importar daria ciclo: ele importa
 # este modulo)
 TETO_PLANILHA = 25 * 1024 * 1024
+# #1019: a planilha .xlsx da medicao (e a de reajuste) vai mais longe que o PDF: a de obra grande passa de 25 MB com as
+# imagens e as abas de memoria. O que pesa no tempo e na memoria do leitor nao e' o tamanho do arquivo (as imagens nem
+# se descompactam), e' o numero de celulas, que tem teto proprio (`leitor_planilha.MAX_CELULAS`); o arquivo inteiro vai
+# ate' `leitura_planilha_medicao.MAX_BYTES_ARQUIVO` (60 MB). Os 40 MB cabem num registro (`limites.TETO_MULTIPART`)
+# com a carta. Medida em 16/12/2026 (dados inventados): 45 MB com imagens, 0,01 s; 35 MB com 1,2 milhao de celulas,
+# 25 s e 84 MB de pico.
+TETO_PLANILHA_XLSX = 40 * 1024 * 1024
 # os documentos complementares da abertura (#952), somados: o pacote vai no e-mail ao protocolo
 TETO_DOCUMENTOS_NA_ABERTURA = pdfs.TETO_BYTES_PACOTE
 
@@ -442,7 +449,8 @@ def _anexos_validados(oficio: UploadFile | None, planilha: UploadFile) -> list[t
     if (planilha.filename or "").lower().endswith(".pdf"):
         da_planilha = (_pdf_validado(planilha, TETO_PLANILHA), "pdf")   # gate Sol S5: o teto da planilha, nao 10 MB
     else:
-        da_planilha = (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA, tipo="xlsx")), "xlsx")
+        da_planilha = (b"".join(arquivos.blocos_validados(planilha, teto_bytes=TETO_PLANILHA_XLSX, tipo="xlsx")),
+                       "xlsx")
     return [(_pdf_validado(oficio), "pdf") if oficio is not None else None, da_planilha]
 
 
@@ -584,7 +592,7 @@ def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
     lidos, grandes = [], []
     for a in planilha:
         nome = a.filename or "planilha.xlsx"
-        dados = _bytes_ate(a, TETO_PLANILHA)
+        dados = _bytes_ate(a, TETO_PLANILHA_XLSX)
         if dados is None:
             grandes.append(nome)
         else:
@@ -592,7 +600,8 @@ def ler_planilha(contrato_id: ID, numero: int = Form(..., ge=1, le=999),
     r = leitor_planilha.ler_arquivos(lidos, numero, medicao_centavos)
     for k in ("medicao", "reajuste"):
         for nome in grandes:
-            aviso = f"{nome}: maior que {TETO_PLANILHA // (1024 * 1024)} MB, não lido"
+            aviso = (f"{nome} tem mais de {TETO_PLANILHA_XLSX // (1024 * 1024)} MB e não foi lido; digite o valor "
+                     "conferindo na aba de resumo da planilha")
             if r[k]["valor_centavos"] is None and r[k]["motivo"] == "nenhuma planilha .xlsx anexada":
                 r[k]["motivo"] = aviso
             else:

@@ -47,7 +47,8 @@ import { carteiraSimulada, filaSimulada, painelDaCarteira } from "./simulados.mj
 import { cabecalhoDeNomeLongo, documentosDeRotuloLongo } from "./simulados.mjs";
 import { cartasDaProva, detalheComPlanilhaGerada, medicaoComPlanilhaGerada } from "./simulados.mjs";   // #953, parte B
 import { aReceberComNotas } from "./simulados.mjs";   // o Em aberto do Financeiro (docs/adr/0023)
-import { detalheComAnexosLongos, notasComAnexosLongos } from "./simulados.mjs";   // #997: os anexos dentro do e-mail
+import { detalheComAnexosLongos, notasComAnexosLongos } from "./simulados.mjs";
+import { cadastroComTermoDeReajuste, REAJUSTE_COMPLETO } from "./simulados.mjs";   // o reajuste da obra no kit (16/12)   // #997: os anexos dentro do e-mail
 // peca "inicio" (19/11/2026, #805): a matriz obra por competencia no Resumo das medicoes
 import { matrizEmVolume, matrizVazia } from "./simulados.mjs";
 import { LOGIN_NO_LIMITE, LOGIN_RECUSADO } from "./simulados.mjs";   // #821: os estados do login (ESTADOS_DO_LOGIN)
@@ -408,6 +409,10 @@ export const TELAS = [
   { rota: "obra", id: "obra-medicoes", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-prazos", caminho: "/obras/:obra/prazos", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-reajuste", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: OBRA_GRADE },
+  // o cartao de cada data-base no kit, com pleito reiterado, tabela, linha do tempo e ciclo anterior apostilado (16/12)
+  { rota: "obra", id: "obra-reajuste-completo", caminho: "/obras/:obra/reajuste", perfis: TODOS, espera: "#db-2024-06 table",
+    simular: [{ caminho: /^\/api\/contratos\/\d+\/reajuste$/, corpo: REAJUSTE_COMPLETO },
+      { caminho: /^\/api\/contratos\/\d+\/cadastro$/, ajustar: cadastroComTermoDeReajuste }] },
   { rota: "obra", id: "obra-documentos", caminho: "/obras/:obra/documentos", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-contrato", caminho: "/obras/:obra/contrato", perfis: TODOS, espera: OBRA_GRADE },
   // o que a obra de exemplo nao tem: o custo lancado no RM, a paralisacao e o encerramento

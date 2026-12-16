@@ -7,9 +7,10 @@ No "Registrar boletim" o servidor le a capa do PDF (so' o texto, `leitura_smo.le
 - `capa_prazo_divergente`: fim de execucao ou de vigencia da capa diferente de `execucao_fim_vigente` /
   `vigencia_fim_vigente` do cadastro, sem ajuste por dias paralisados. So' a capa mais recente do contrato (pela data
   de realizacao) conta.
-- `capa_instrumento_ausente`: "Valor Aditivo" da capa, passado para a cota, diferente da soma dos aditivos de valor
+- `capa_instrumento_ausente`: "Valor Aditivo" da capa diferente da soma dos aditivos de valor
   assinados do cadastro sem os de reajuste (a mesma conta do vigente a precos iniciais). Tambem da capa mais recente.
-- `capa_valor_contrato_divergente`: "Valor informado PI do contrato", passado para a cota, diferente do valor
+  Os dois no valor cheio, exatos ao centavo: capa e cadastro guardam o contrato inteiro, tambem no consorcio (#1022).
+- `capa_valor_contrato_divergente`: "Valor informado PI do contrato" diferente do valor
   original do cadastro. Tambem da capa mais recente.
 - `capa_acumulado_divergente`: acumulado da capa (do boletim vigente da medicao) diferente da soma das medicoes ate'
   o numero da capa: precos iniciais contra execucao e projeto, reajustamento contra reajuste; vale o aprovado, senao
@@ -83,18 +84,6 @@ def _do_boletim_vigente(conn, medicao_id: int) -> dict | None:
     return dict(r) if r else None
 
 
-def _folga_cota(conn, contrato_id: int, bp: int | None) -> int:
-    """Revisor (rodada 1 da PR #606): no consorcio o cadastro guarda cada aditivo na cota, arredondado sozinho, e a capa
-    imprime a soma cheia, que vira cota com um arredondamento so'. Cada erro do meio para cima fica em [-0,5; 0,5), entao
-    a diferenca e' menor que (n+1)/2 e o maior inteiro possivel e' n // 2 (rodada 2): essa folga nao e' divergencia. Com
-    um aditivo so' a folga e' zero; contrato proprio nao arredonda (folga zero)."""
-    if bp is None or bp == contratos.DIREITO_INTEGRAL_BP:
-        return 0
-    n = conn.execute("SELECT COUNT(*) FROM aditivos WHERE contrato_id=? AND status='assinado' "
-                     "AND COALESCE(natureza, '') <> 'reajuste' AND delta_valor_centavos <> 0", (contrato_id,)).fetchone()[0]
-    return n // 2
-
-
 def _lado(campo: str, formato: str, na_capa, no_cadastro) -> dict:
     """O lado a lado da divergencia, para a tabela "Capa do boletim diferente do cadastro" (Administracao > Cadastro):
     o campo, o que a capa diz e o que o cadastro (ou a soma das medicoes) diz; `formato` e' "data" (AAAA-MM-DD) ou
@@ -113,11 +102,12 @@ def _contrato(conn, capa: dict) -> list[dict]:
         if lido and lido != cadastro:
             out.append({"tipo": "capa_prazo_divergente", "valor_centavos": None, **_lado(rotulo, "data", lido, cadastro),
                         "mensagem": f"{rotulo}: capa do SMO diz {_data_br(lido)}, cadastro diz {_data_br(cadastro)}"})
-    bp = v["percentual_direito_bp"]
+    # issue #1022: o cadastro guarda o contrato e os aditivos no valor cheio, como a capa imprime (a cota sai na leitura,
+    # `contratos.vigente`); comparam-se os dois como estao, exatos ao centavo, em consorcio ou nao
     if capa["valor_aditivo_centavos"] is not None:
-        lido = contratos.cota(capa["valor_aditivo_centavos"], bp)
+        lido = capa["valor_aditivo_centavos"]
         cadastro = v["valor_vigente_execucao_centavos"] - v["valor_original_centavos"]
-        if abs(lido - cadastro) > _folga_cota(conn, cid, bp):
+        if lido != cadastro:
             # code-review: com o cadastro acima da capa, o que falta e' no SMO, nao no cadastro
             frase = ("Capa do SMO cita instrumento que o cadastro não tem" if lido > cadastro
                      else "Cadastro tem aditivo que a capa do SMO não traz")
@@ -126,7 +116,7 @@ def _contrato(conn, capa: dict) -> list[dict]:
                         "mensagem": f"{frase}: valor aditivo de {format_brl(lido)} na capa, "
                                     f"{format_brl(cadastro)} no cadastro"})
     if capa["valor_contrato_centavos"] is not None:
-        lido = contratos.cota(capa["valor_contrato_centavos"], bp)
+        lido = capa["valor_contrato_centavos"]
         cadastro = v["valor_original_centavos"]
         if lido != cadastro:
             out.append({"tipo": "capa_valor_contrato_divergente", "valor_centavos": lido - cadastro,
