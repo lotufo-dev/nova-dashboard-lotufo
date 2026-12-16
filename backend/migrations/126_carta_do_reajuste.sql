@@ -1,4 +1,4 @@
--- 125 (issue #1078): a carta do reajuste que foi ao orgao por fora. Na Nova medicao, "Registrar envio externo" com o
+-- 126 (issue #1078): a carta do reajuste que foi ao orgao por fora. Na Nova medicao, "Registrar envio externo" com o
 -- reajuste da mesma competencia pede a carta propria do reajuste (a que a Lotufo mandou ao orgao, assinada): ela e' o
 -- documento de origem do pedido do reajuste, que congela no registro. Ela entra em `medicao_planilha_arquivos`, na
 -- medicao principal (a de execucao ou de projeto) e na versao 1, com o tipo novo `reajuste_carta`, ao lado da planilha

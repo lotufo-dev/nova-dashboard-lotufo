@@ -1,4 +1,4 @@
-"""Migracao 125 (issue #1078): `medicao_planilha_arquivos` aceita a carta do reajuste (`reajuste_carta`).
+"""Migracao 126 (issue #1078): `medicao_planilha_arquivos` aceita a carta do reajuste (`reajuste_carta`).
 
 Reconstroi a tabela com o CHECK novo. Preserva todas as linhas e colunas e o indice, pode rodar de novo e e' atomica.
 """
@@ -11,16 +11,16 @@ from app import db
 
 pytestmark = pytest.mark.migracao_real
 
-ARQUIVO = "125_carta_do_reajuste.sql"
+ARQUIVO = "126_carta_do_reajuste.sql"
 
 
 @pytest.fixture
-def antes_da_125(tmp_path, monkeypatch):
-    """Banco "ate' a 124": roda todas as migracoes anteriores a 125, de uma copia da pasta."""
+def antes_da_126(tmp_path, monkeypatch):
+    """Banco "ate' a 125": roda todas as migracoes anteriores a 126, de uma copia da pasta."""
     pasta = tmp_path / "migracoes"
     pasta.mkdir()
     for f in db.MIGRATIONS_DIR.glob("*.sql"):
-        if f.name < "125":
+        if f.name < "126":
             shutil.copy(f, pasta / f.name)
     monkeypatch.setenv("DASH_DB_PATH", str(tmp_path / "t.db"))
     original = db.MIGRATIONS_DIR
@@ -57,8 +57,8 @@ def _carta(c):
               "VALUES (1,'reajuste_carta','carta.pdf','planilhas/c','shac',10)")
 
 
-def test_125_roda_de_novo_preserva_as_linhas_e_aceita_a_carta_do_reajuste(antes_da_125):
-    c = antes_da_125
+def test_126_roda_de_novo_preserva_as_linhas_e_aceita_a_carta_do_reajuste(antes_da_126):
+    c = antes_da_126
     _semear(c)
     antes, colunas = _foto(c), _colunas(c)
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
@@ -84,8 +84,8 @@ def test_125_roda_de_novo_preserva_as_linhas_e_aceita_a_carta_do_reajuste(antes_
     c.rollback()
 
 
-def test_125_falha_no_meio_nao_perde_linhas(antes_da_125):
-    c = antes_da_125
+def test_126_falha_no_meio_nao_perde_linhas(antes_da_126):
+    c = antes_da_126
     _semear(c)
     antes = _foto(c)
     c.execute("CREATE VIEW v_arquivos AS SELECT id FROM medicao_planilha_arquivos"); c.commit()
