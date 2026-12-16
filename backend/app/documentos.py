@@ -248,19 +248,40 @@ def competencia_esperada(hoje: datetime.date) -> str:
     return _mes_menos(hoje.isoformat()[:7], 2 if hoje.day >= DIA_REGULARIDADE else 3)
 
 
-def competencia_do_pdf(pdf: bytes) -> str | None:
-    """Competencia ("AAAA-MM") impressa no cabecalho da folha analitica do DP: "... 4.001.001 08/2026 Per:0"
-    (o extrator cola o codigo da empresa na data: "4.001.00108/2026 Per:0"). None quando nao acha.
+# A folha analitica do DP nem sempre abre o PDF: no pacote dos consorcios a pag. 1 e' o comprovante do CNO e o
+# cabecalho da folha vem na 2a ou 3a (issue #1071). Procura nas primeiras paginas, nao so' na 1a.
+PAGINAS_DA_FOLHA = 5
 
-    09/10/2026: a regularidade do Consorcio Integra de 08/2026 entrou como 07/2026 porque o botao do envio
-    mandava o mes SUGERIDO (antes do dia 10, mes menos 3). O que vale e' o que o PDF diz."""
-    try:
-        texto = leitura_pdf.primeira_pagina_com_limite(pdf) or ""
-    except (leitura_pdf.TextoInadequado, ValueError):
-        return None
+
+def _competencia_no_texto(texto: str) -> str | None:
     m = (re.search(r"\d\.\d{3}\.\d{3}\s*(0[1-9]|1[0-2])/(20\d{2})\s*Per:", texto)
          or re.search(r"(0[1-9]|1[0-2])/(20\d{2})\s*Per:\s*\d", texto))
     return f"{m.group(2)}-{m.group(1)}" if m else None
+
+
+def folha_do_pdf(pdf: bytes) -> tuple[str | None, str]:
+    """(competencia "AAAA-MM", texto da pagina do cabecalho da folha do DP) -- a 1a das `PAGINAS_DA_FOLHA` primeiras
+    paginas que traz o cabecalho "... 4.001.001 08/2026 Per:0" (o extrator cola o codigo da empresa na data:
+    "4.001.00108/2026 Per:0"). Sem cabecalho: (None, texto da 1a pagina). Uma leitura so' do PDF: a empresa e' lida
+    na MESMA pagina da competencia (issue #1071)."""
+    try:
+        paginas = leitura_pdf.paginas_iniciais_com_limite(pdf, PAGINAS_DA_FOLHA) or []
+    except (leitura_pdf.TextoInadequado, ValueError):
+        return None, ""
+    for pagina in paginas:
+        competencia = _competencia_no_texto(pagina or "")
+        if competencia:
+            return competencia, pagina
+    return None, (paginas[0] or "") if paginas else ""
+
+
+def competencia_do_pdf(pdf: bytes) -> str | None:
+    """Competencia ("AAAA-MM") impressa no cabecalho da folha analitica do DP (ver `folha_do_pdf`). None quando nao
+    acha.
+
+    09/10/2026: a regularidade do Consorcio Integra de 08/2026 entrou como 07/2026 porque o botao do envio
+    mandava o mes SUGERIDO (antes do dia 10, mes menos 3). O que vale e' o que o PDF diz."""
+    return folha_do_pdf(pdf)[0]
 
 
 def _sem_acento_maiusculo(t: str) -> str:
@@ -272,10 +293,10 @@ def reconhecer_regularidade(conn, pdf: bytes) -> dict | None:
     cabecalho; entidade None quando nenhuma ou mais de uma empresa ativa do cadastro aparece no texto) ou
     None se nao e' folha (nao traz a competencia no cabecalho do DP). Decide pelo CONTEUDO, nao pelo nome do
     arquivo (issue #513)."""
-    competencia = competencia_do_pdf(pdf)
+    competencia, pagina = folha_do_pdf(pdf)
     if competencia is None:
         return None
-    achadas = empresas_na_folha(conn, _primeira_pagina(pdf))
+    achadas = empresas_na_folha(conn, pagina)
     candidatas = [e["id"] for e in achadas]
     # Mais de uma empresa no cabecalho (folha do consorcio que cita a lider): nao adivinha, fila humana -- e a
     # escolha fica restrita as que a folha cita (`candidatas`; vazia quando nenhuma aparece).
@@ -283,13 +304,6 @@ def reconhecer_regularidade(conn, pdf: bytes) -> dict | None:
         return {"competencia": competencia, "entidade_id": None, "entidade": None, "candidatas": candidatas}
     return {"competencia": competencia, "entidade_id": achadas[0]["id"], "entidade": _nome(achadas[0]),
             "candidatas": candidatas}
-
-
-def _primeira_pagina(pdf: bytes) -> str:
-    try:
-        return leitura_pdf.primeira_pagina_com_limite(pdf) or ""
-    except (leitura_pdf.TextoInadequado, ValueError):
-        return ""
 
 
 def empresas_na_folha(conn, texto: str) -> list[dict]:
@@ -313,9 +327,9 @@ def conferir_empresa_da_folha(conn, entidade_id: int, pdf: bytes) -> None:
     da pessoa. Tambem recusa o PDF que e' uma certidao: a rota da regularidade nao confere competencia de certidao.
     So' quando o cabecalho da folha (a competencia) nao aparece: a folha legitima pode citar "PREFEITURA MUNICIPAL DE
     CUIABA" numa secao e casar com a assinatura da certidao municipal."""
-    texto = _primeira_pagina(pdf)
+    competencia, texto = folha_do_pdf(pdf)
     tipo = leitura_certidao.tipo_no_texto(texto)
-    if tipo and competencia_do_pdf(pdf) is None:
+    if tipo and competencia is None:
         raise ValueError(f"Este PDF é uma certidão ({tipo_por_chave(conn, tipo)['nome']}), não a folha do DP: "
                          "anexe-o como certidão")
     cnpjs = set(leitura_certidao.cnpjs_no_texto(texto))
