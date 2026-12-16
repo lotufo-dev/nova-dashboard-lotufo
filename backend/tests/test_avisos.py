@@ -1306,36 +1306,41 @@ def test_capa_de_boletim_substituido_nao_avisa(motor):
     assert _capa_avisos(c, "todos") == []
 
 
-def test_valor_aditivo_e_valor_do_contrato_na_cota_com_arredondamento_unico(motor):
+def test_valor_aditivo_e_valor_do_contrato_no_consorcio_comparam_o_cheio(motor):
+    # issue #1022: no consorcio o cadastro guarda o contrato e os aditivos inteiros, como a capa imprime; nada de cota
     c, u, cid = motor
-    # consorcio de 50%: o cadastro guarda a cota (R$ 1,00 e o aditivo de R$ 100,01); a capa imprime o cheio
-    c.execute("UPDATE contratos SET percentual_direito_bp=5000 WHERE id=?", (cid,))
-    c.execute("INSERT INTO aditivos (contrato_id, tipo, status, data_assinatura, numero, delta_valor_centavos) "
-              "VALUES (?, 'valor', 'assinado', '2026-09-01', '1', 100_01)", (cid,))
+    c.execute("UPDATE contratos SET percentual_direito_bp=5000, valor_original_centavos=1_000_01 WHERE id=?", (cid,))
+    for numero, delta in (("1", 100_01), ("2", 200_02)):                       # aditivos de centavo impar, cheios
+        c.execute("INSERT INTO aditivos (contrato_id, tipo, status, data_assinatura, numero, delta_valor_centavos) "
+                  "VALUES (?, 'valor', 'assinado', '2026-09-01', ?, ?)", (cid, numero, delta))
     c.execute("INSERT INTO aditivos (contrato_id, tipo, status, data_assinatura, numero, delta_valor_centavos, natureza) "
-              "VALUES (?, 'valor', 'assinado', '2026-10-01', '2', 50_00, 'reajuste')", (cid,))     # reajuste fica fora
+              "VALUES (?, 'valor', 'assinado', '2026-10-01', '3', 50_00, 'reajuste')", (cid,))     # reajuste fica fora
     c.commit()
     mid = _med(c, cid, 7, "2026-10", "planilha_enviada", pedido=10_000_01, enviada_em="2026-10-30")
-    # 199 -> 99,5 -> 100 e 200,01 -> 100,005 -> 100,01 (meio para cima): iguais ao cadastro
-    _bol_capa(c, u, mid, 10_000_01, "a", _capa(valor_contrato_centavos=199, valor_aditivo_centavos=200_01))
+    # capa igual ao cadastro, centavo por centavo: nenhum aviso (antes a capa virava cota e os dois avisos saiam)
+    _bol_capa(c, u, mid, 10_000_01, "a", _capa(valor_contrato_centavos=1_000_01, valor_aditivo_centavos=300_03))
     assert _capa_avisos(c, "todos") == []
-    # 201 -> 100,5 -> 101 e 200,03 -> 100,015 -> 100,02: divergem
-    _bol_capa(c, u, mid, 10_000_01, "b", _capa(valor_contrato_centavos=201, valor_aditivo_centavos=200_03))
+    # capa diferente: o aviso traz o valor escrito na capa, sem dividir pela cota
+    _bol_capa(c, u, mid, 10_000_01, "b", _capa(valor_contrato_centavos=1_000_02, valor_aditivo_centavos=300_04))
     por_tipo = {a["tipo"]: a for a in _capa_avisos(c, "todos")}
     assert set(por_tipo) == {"capa_instrumento_ausente", "capa_valor_contrato_divergente"}
     assert por_tipo["capa_instrumento_ausente"]["mensagem"] == (
-        "Capa do SMO cita instrumento que o cadastro não tem: valor aditivo de R$ 100,02 na capa, R$ 100,01 no cadastro")
+        "Capa do SMO cita instrumento que o cadastro não tem: valor aditivo de R$ 300,04 na capa, R$ 300,03 no cadastro")
     assert por_tipo["capa_instrumento_ausente"]["valor_centavos"] == 1
     assert por_tipo["capa_valor_contrato_divergente"]["mensagem"] == (
-        "Valor do contrato: capa do SMO diz R$ 1,01, cadastro diz R$ 1,00")
+        "Valor do contrato: capa do SMO diz R$ 1.000,02, cadastro diz R$ 1.000,01")
     # Administracao > Cadastro: o lado a lado da divergencia, para a tabela da capa
     assert {k: por_tipo["capa_valor_contrato_divergente"][k] for k in ("campo", "formato", "na_capa", "no_cadastro")} == {
-        "campo": "Valor do contrato", "formato": "dinheiro", "na_capa": 101, "no_cadastro": 100}
-    # o cadastro acima da capa: o que falta e' no SMO
-    _bol_capa(c, u, mid, 10_000_01, "c", _capa(valor_contrato_centavos=199, valor_aditivo_centavos=199_99))
+        "campo": "Valor do contrato", "formato": "dinheiro", "na_capa": 1_000_02, "no_cadastro": 1_000_01}
+    # o cadastro acima da capa: o que falta e' no SMO; um centavo ja' e' divergencia (nao ha arredondamento de cota)
+    _bol_capa(c, u, mid, 10_000_01, "c", _capa(valor_contrato_centavos=1_000_01, valor_aditivo_centavos=300_02))
     [a] = _capa_avisos(c, "todos")
     assert a["mensagem"] == (
-        "Cadastro tem aditivo que a capa do SMO não traz: valor aditivo de R$ 100,00 na capa, R$ 100,01 no cadastro")
+        "Cadastro tem aditivo que a capa do SMO não traz: valor aditivo de R$ 300,02 na capa, R$ 300,03 no cadastro")
+    # a capa que imprimisse a metade (a cota) agora diverge: o cadastro nao esta' na cota
+    _bol_capa(c, u, mid, 10_000_01, "d", _capa(valor_contrato_centavos=500_01, valor_aditivo_centavos=300_03))
+    [a] = _capa_avisos(c, "todos")
+    assert (a["tipo"], a["na_capa"], a["no_cadastro"]) == ("capa_valor_contrato_divergente", 500_01, 1_000_01)
 
 
 def test_acumulado_divergente_aparece_no_detalhe_e_no_inicio(motor):
@@ -1399,30 +1404,6 @@ def test_capa_do_boletim_e_evento_que_nao_se_altera_nem_se_apaga(motor):
     c.rollback()
 
 
-def test_valor_aditivo_em_consorcio_tolera_o_arredondamento_de_cada_aditivo(motor):
-    # revisor (rodada 1 da PR #606): dois aditivos de R$ 100,01 cheios, 50%: o cadastro guarda R$ 50,01 + R$ 50,01 =
-    # R$ 100,02; a capa imprime R$ 200,02, que vira cota de R$ 100,01. Meio centavo por aditivo nao e' divergencia.
-    c, u, cid = motor
-    c.execute("UPDATE contratos SET percentual_direito_bp=5000 WHERE id=?", (cid,))
-    for numero in ("1", "2"):
-        c.execute("INSERT INTO aditivos (contrato_id, tipo, status, data_assinatura, numero, delta_valor_centavos) "
-                  "VALUES (?, 'valor', 'assinado', '2026-09-01', ?, 50_01)", (cid, numero))
-    c.commit()
-    mid = _med(c, cid, 7, "2026-10", "planilha_enviada", pedido=10_000_01, enviada_em="2026-10-30")
-    _bol_capa(c, u, mid, 10_000_01, "a", _capa(valor_contrato_centavos=200, valor_aditivo_centavos=200_02))
-    assert _capa_avisos(c, "todos") == []
-    # dois centavos de diferenca passam da folga de dois aditivos (1 centavo)
-    _bol_capa(c, u, mid, 10_000_01, "b", _capa(valor_contrato_centavos=200, valor_aditivo_centavos=200_08))
-    [a] = _capa_avisos(c, "todos")
-    assert (a["tipo"], a["valor_centavos"]) == ("capa_instrumento_ausente", 2)
-    # contrato proprio nao arredonda: continua exato
-    c.execute("UPDATE contratos SET percentual_direito_bp=10000, valor_original_centavos=200 WHERE id=?", (cid,))
-    c.commit()
-    _bol_capa(c, u, mid, 10_000_01, "c", _capa(valor_contrato_centavos=200, valor_aditivo_centavos=100_03))
-    [a] = _capa_avisos(c, "todos")
-    assert (a["tipo"], a["valor_centavos"]) == ("capa_instrumento_ausente", 1)
-
-
 def test_acumulado_com_numeracao_do_orgao_deslocada_conta_o_reajuste_pelo_par(motor):
     # revisor (rodada 1 da PR #606): a 9a da Lotufo e' a 7a do orgao; a planilha/carta grava o nº do orgao so' na
     # execucao, e o reajuste de mesmo numero conta pelo nº do orgao dela
@@ -1437,22 +1418,6 @@ def test_acumulado_com_numeracao_do_orgao_deslocada_conta_o_reajuste_pelo_par(mo
     _bol_capa(c, u, m9, 1_000_01, "a", _capa(acumulado_pi_centavos=2_000_02, acumulado_reajuste_centavos=200_02))
     assert _capa_avisos(c, "todos") == []
     assert medicoes.detalhe(c, m9)["capa_divergencias"] == []
-
-
-def test_valor_aditivo_com_tres_aditivos_no_consorcio_tem_folga_de_um_centavo(motor):
-    # revisor (rodada 2 da PR #606): com n aditivos a diferenca do arredondamento e' no maximo n // 2 centavos
-    c, u, cid = motor
-    c.execute("UPDATE contratos SET percentual_direito_bp=5000 WHERE id=?", (cid,))
-    for numero in ("1", "2", "3"):
-        c.execute("INSERT INTO aditivos (contrato_id, tipo, status, data_assinatura, numero, delta_valor_centavos) "
-                  "VALUES (?, 'valor', 'assinado', '2026-09-01', ?, 50_01)", (cid, numero))     # cadastro: R$ 150,03
-    c.commit()
-    mid = _med(c, cid, 7, "2026-10", "planilha_enviada", pedido=10_000_01, enviada_em="2026-10-30")
-    _bol_capa(c, u, mid, 10_000_01, "a", _capa(valor_contrato_centavos=200, valor_aditivo_centavos=300_04))  # 150,02
-    assert _capa_avisos(c, "todos") == []
-    _bol_capa(c, u, mid, 10_000_01, "b", _capa(valor_contrato_centavos=200, valor_aditivo_centavos=300_10))  # 150,05
-    [a] = _capa_avisos(c, "todos")
-    assert (a["tipo"], a["valor_centavos"]) == ("capa_instrumento_ausente", 2)
 
 
 # ---- issue #656: a agenda dos proximos 90 dias (so' o que tem data) ----

@@ -30,7 +30,7 @@ paths:
 Os termos (pedido, aprovado, faturado, medido, cota, valor cheio, vínculo) estão no `GLOSSARY.md`.
 
 - **Centavos inteiros.** Só `app/dinheiro.py` arredonda, uma vez, no fim.
-- **Cheio e cota.** A medição guarda o valor cheio; a cota é derivada na leitura. O contrato é cadastrado na cota.
+- **Cheio e cota.** A medição guarda o valor cheio; a cota é derivada na leitura. O contrato também guarda o cheio (valor original e aditivos), com o percentual da cota ao lado (#1022).
 - **Valor congela, correção é evento.** O pedido congela no envio da planilha/carta e o valor protocolado congela
   no protocolo. Corrigir é registrar um evento novo, nunca sobrescrever. O valor que veio do espelho muda gerando
   o espelho de novo; depois do protocolo, por reapresentação.
