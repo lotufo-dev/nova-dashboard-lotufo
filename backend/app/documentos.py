@@ -23,17 +23,17 @@ from app import (arquivos, auditoria, certidoes, contratos, db, entidades, feria
                  leitura_pdf, tempo, texto)
 
 TIPOS = leitura_certidao.TIPOS
-TIPOS_ZIP = ("federal", "fgts", "trabalhista", "estadual", "municipal")    # D7 (09/10/2026): falencia fora
+TIPOS_ZIP = ("federal", "fgts", "trabalhista", "estadual", "municipal", "municipal_vg")    # D7 (09/10/2026): falencia fora
 REGULARIDADE = "regularidade"
 ROTULO = {"federal": "federal", "fgts": "FGTS", "trabalhista": "trabalhista", "estadual": "estadual",
-          "municipal": "municipal", "falencia": "falência"}
+          "municipal": "municipal", "municipal_vg": "municipal de Várzea Grande", "falencia": "falência"}
 VALIDADE_CURTA_DIAS = 31          # FGTS e municipal: ~30 dias de validade
 LIMIAR_CURTA, LIMIAR_LONGA = 7, 15
 DIA_REGULARIDADE = 10
 # A-19 e gate Sol S5 (10/10/2026): teto da validade por tipo. Vem dos prazos REAIS das 54 certidoes de producao (lidas
 # do PDF) em 10/10/2026 -- federal e CNDT 180, estadual sempre 59, municipal 30 a 90, FGTS 29, falencia 42-43 (dias
 # uteis) -- com folga de poucos dias por tipo. Vale para a digitada e para a lida (S6, OCR que troca o ano).
-VALIDADE_MAXIMA_DIAS = {"federal": 185, "trabalhista": 185, "estadual": 65, "municipal": 95, "fgts": 35, "falencia": 60}
+VALIDADE_MAXIMA_DIAS = {"federal": 185, "trabalhista": 185, "estadual": 65, "municipal": 95, "municipal_vg": 95, "fgts": 35, "falencia": 60}
 _COMPETENCIA = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")  # A-14 (10/10/2026): \d casa digito arabe-indico
 
 

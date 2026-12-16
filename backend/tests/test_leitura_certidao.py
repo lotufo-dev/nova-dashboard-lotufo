@@ -23,6 +23,8 @@ def _ler(nome):
     ("estadual-gama", "estadual", "negativa", "31200303000181", "2026-06-24", "2026-08-22", "9QPL4KX7TW3MB6ZC"),
     ("municipal-alfa", "municipal", "positiva_efeito_negativa", "31200101000130", "2026-06-24", "2026-07-24", "992222/2026"),
     ("municipal-delta", "municipal", "negativa", "31200404000152", "2026-07-07", "2026-10-05", "991111/2026"),
+    ("municipal-vg-alfa", "municipal_vg", "positiva_efeito_negativa", "31200101000130", "2026-11-23", "2026-12-23",
+     "990001/2026"),
     ("falencia-alfa", "falencia", "negativa", "31200101000130", "2026-07-13", "2026-08-21", "99200002"),
     ("falencia-delta", "falencia", "negativa", "31200404000152", "2026-08-03", "2026-09-14", "99200001"),
 ])
@@ -49,6 +51,15 @@ def test_documento_que_nao_e_certidao():
     with pytest.raises(lc.Recusa) as e:
         lc.ler("NOTA FISCAL DE SERVICOS ELETRONICA " * 5)
     assert e.value.motivo == "tipo-desconhecido"
+
+
+def test_municipal_de_varzea_grande_nao_vira_a_de_cuiaba():
+    """Issue #1083: a de Varzea Grande cita "CIDADE: CUIABA" no endereco; e' tipo proprio, nao a municipal de Cuiaba."""
+    texto = (FIX / "municipal-vg-alfa.txt").read_text(encoding="utf-8")
+    assert lc.tipo_no_texto(texto) == "municipal_vg"
+    assert lc.tipo_no_texto((FIX / "municipal-delta.txt").read_text(encoding="utf-8")) == "municipal"
+    negativa = texto.replace("POSITIVA COM EFEITO NEGATIVA", "NEGATIVA")
+    assert lc.ler(negativa, CADASTRADOS)["natureza"] == "negativa"
 
 
 def test_cnpj_do_cadastro_vence_o_primeiro_do_texto():

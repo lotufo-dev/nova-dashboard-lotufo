@@ -18,7 +18,8 @@ export type RespostaLer = { ok: true; leitura: Lida | LidaRegularidade } | { ok:
 export const TIPOS: { chave: string; rotulo: string }[] = [
   { chave: "federal", rotulo: "Federal (RFB/PGFN)" }, { chave: "fgts", rotulo: "FGTS (CRF)" },
   { chave: "trabalhista", rotulo: "Trabalhista (CNDT)" }, { chave: "estadual", rotulo: "Estadual (SEFAZ/PGE-MT)" },
-  { chave: "municipal", rotulo: "Municipal (Cuiabá)" }, { chave: "falencia", rotulo: "Falência (TJMT)" },
+  { chave: "municipal", rotulo: "Municipal (Cuiabá)" },
+  { chave: "municipal_vg", rotulo: "Municipal (Várzea Grande)" }, { chave: "falencia", rotulo: "Falência (TJMT)" },
 ];
 export const ROTULO_TIPO: Record<string, string> = Object.fromEntries(TIPOS.map(t => [t.chave, t.rotulo]));
 export function cnpjBR(c: string): string {

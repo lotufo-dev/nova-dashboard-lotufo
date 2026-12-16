@@ -20,7 +20,7 @@ def conn(tmp_path, monkeypatch):
 
 def test_seis_tipos_com_chave_e_link(conn):
     linhas = conn.execute("SELECT chave, link_emissao, aplicavel_por_padrao FROM certidao_tipos "
-                          "WHERE chave IS NOT NULL ORDER BY id").fetchall()
+                          "WHERE chave IS NOT NULL AND chave != 'municipal_vg' ORDER BY id").fetchall()   # a 125 e' testada abaixo
     assert [r[0] for r in linhas] == ["federal", "fgts", "trabalhista", "estadual", "municipal", "falencia"]
     assert all(r[1].startswith("https://") for r in linhas)
     assert [r[2] for r in linhas] == [1, 1, 1, 1, 1, 0]      # a 031 passou estadual e municipal a padrao
@@ -43,7 +43,21 @@ def test_natureza_e_regularidade_com_check(conn):
 def test_reexecucao_nao_duplica_tipos(conn):
     sql = (db.MIGRATIONS_DIR / "024_documentos.sql").read_text(encoding="utf-8")
     conn.executescript(db._sem_alters_ja_aplicados(conn, sql))
-    assert conn.execute("SELECT COUNT(*) FROM certidao_tipos WHERE chave IS NOT NULL").fetchone()[0] == 6
+    assert conn.execute("SELECT COUNT(*) FROM certidao_tipos WHERE chave IS NOT NULL").fetchone()[0] == 7    # + a 125
+
+
+def test_125_municipal_de_varzea_grande_fora_do_padrao_e_idempotente(conn):
+    """Issue #1083: tipo proprio, fora do padrao (quem exige e' o cadastro); reexecutar nao duplica, e um tipo de
+    mesmo nome criado a' mao antes ganha a chave em vez de deixar o tipo sem linha."""
+    linha = conn.execute("SELECT jurisdicao, aplicavel_por_padrao FROM certidao_tipos WHERE chave='municipal_vg'").fetchone()
+    assert tuple(linha) == ("municipal", 0)
+    sql = (db.MIGRATIONS_DIR / "125_certidao_municipal_varzea_grande.sql").read_text(encoding="utf-8")
+    conn.executescript(sql)
+    assert conn.execute("SELECT COUNT(*) FROM certidao_tipos WHERE chave='municipal_vg'").fetchone()[0] == 1
+    conn.execute("UPDATE certidao_tipos SET chave=NULL WHERE chave='municipal_vg'")    # como se criado a' mao
+    conn.executescript(sql)
+    assert conn.execute("SELECT COUNT(*) FROM certidao_tipos WHERE chave='municipal_vg'").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM certidao_tipos WHERE nome LIKE '%Várzea Grande%'").fetchone()[0] == 1
 
 
 def test_competencia_com_mes_invalido_e_recusada(conn):

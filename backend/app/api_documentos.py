@@ -61,7 +61,7 @@ def ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("editar_
 @router.post("/api/documentos/certidoes", status_code=201)
 def gravar(arquivo: UploadFile = File(...),
            entidade_id: int | None = Form(default=None, ge=1, le=MAX_INT64),
-           tipo: Literal["federal", "fgts", "trabalhista", "estadual", "municipal", "falencia"] | None = Form(default=None),
+           tipo: Literal["federal", "fgts", "trabalhista", "estadual", "municipal", "municipal_vg", "falencia"] | None = Form(default=None),
            emissao: datetime.date | None = Form(default=None),
            validade: datetime.date | None = Form(default=None),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),
@@ -336,7 +336,7 @@ def anexar_ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("
 @router.post("/api/documentos/anexar", status_code=201)
 def anexar(arquivo: UploadFile = File(...),
            entidade_id: int | None = Form(default=None, ge=1, le=MAX_INT64),
-           tipo: Literal["federal", "fgts", "trabalhista", "estadual", "municipal", "falencia"] | None = Form(default=None),
+           tipo: Literal["federal", "fgts", "trabalhista", "estadual", "municipal", "municipal_vg", "falencia"] | None = Form(default=None),
            emissao: datetime.date | None = Form(default=None),
            validade: datetime.date | None = Form(default=None),
            natureza: Literal["negativa", "positiva_efeito_negativa"] | None = Form(default=None),

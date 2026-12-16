@@ -36,7 +36,8 @@ _MES = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")  # A-14 (10/10/2026): \d casa "
 # tabela do orcamento, nunca indice de reajuste (#257): como palavra ("Tabela SINAPI", "SICRO/DNIT"), nao so' o texto inteiro
 _TABELAS_DE_PRECOS = re.compile(r"\b(SINAPI|SICRO)\b", re.IGNORECASE)
 # Bloco 4: o que um orgao (ou a excecao de um contrato) pode exigir no protocolo.
-DOCUMENTOS = ("federal", "fgts", "trabalhista", "estadual", "municipal", "falencia", "regularidade")
+DOCUMENTOS = ("federal", "fgts", "trabalhista", "estadual", "municipal", "municipal_vg", "falencia", "regularidade")
+CERTIDOES = DOCUMENTOS[:-1]
 # Bloco 5: pecas tecnicas que o orgao pede no protocolo (feitas fora e arrastadas pela operacao).
 TIPOS_PECA = ("boletim", "planilha", "diario", "fotos", "cronograma", "art", "ensaios", "memorial", "diagrama",
               "pluviometria", "croqui", "outro")
@@ -155,8 +156,8 @@ def _protocolo_do_orgao(o: dict, onde: str, erros: list[str]) -> None:
     if pp is not None and (not isinstance(pp, list) or any(x not in PECAS_PLEITO for x in pp) or len(set(pp)) != len(pp)):
         erros.append(f"{onde}: pecas_pleito_reajuste: use uma lista, sem repetição, de {', '.join(PECAS_PLEITO)}")
     ordem = o.get("ordem_certidoes")
-    if ordem is not None and (not isinstance(ordem, list) or any(x not in DOCUMENTOS[:6] for x in ordem)):
-        erros.append(f"{onde}: ordem_certidoes: use uma lista de {DOCUMENTOS[:6]}")
+    if ordem is not None and (not isinstance(ordem, list) or any(x not in CERTIDOES for x in ordem)):
+        erros.append(f"{onde}: ordem_certidoes: use uma lista de {CERTIDOES}")
 
 
 def _dentro(raiz: Path, rel) -> Path | None:

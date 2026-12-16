@@ -431,7 +431,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
       const cnpj = empresas.find(e => e.entidade_id === l.entidade_id)?.cnpj;
       return (
         <>
-          {l.ocr && avisoAlerta(<><Selo tom="neutro" pequeno className="anexo-selo-antes">lido por OCR</Selo>O PDF não tinha texto: confira empresa e datas com o PDF.</>)}
+          {l.ocr && avisoAlerta(<><Selo tom="neutro" pequeno className="anexo-selo-antes">lido por OCR</Selo>{" "}O PDF não tinha texto: confira empresa e datas com o PDF.</>)}
           {f.aviso && avisoAlerta(`${f.aviso} É possível salvar o que foi lido.`)}
           <dl className="k-pares k-pares--2 anexo-pares">
             <div className="k-pares__par"><dt className="k-pares__rotulo">Empresa</dt>

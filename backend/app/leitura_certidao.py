@@ -17,12 +17,12 @@ import unicodedata
 
 from app import entidades, feriados
 
-TIPOS = ("federal", "fgts", "trabalhista", "estadual", "municipal", "falencia")
+TIPOS = ("federal", "fgts", "trabalhista", "estadual", "municipal", "municipal_vg", "falencia")
 NATUREZAS = ("negativa", "positiva_efeito_negativa")
 MIN_TEXTO = 80
 DIAS_UTEIS_FALENCIA = 30
 ROTULO = {"federal": "federal", "fgts": "do FGTS", "trabalhista": "trabalhista", "estadual": "estadual",
-          "municipal": "municipal", "falencia": "de falência"}
+          "municipal": "municipal", "municipal_vg": "municipal de Várzea Grande", "falencia": "de falência"}
 # Motivos em que a pessoa ainda pode digitar os campos (decisao 5 do plano). `positiva` e
 # `empresa-desconhecida` NAO: a primeira nao serve para protocolo, a segunda nao tem a quem pertencer.
 DIGITAVEIS = frozenset({"sem-texto", "tipo-desconhecido", "natureza-desconhecida", "sem-cnpj",
@@ -62,6 +62,8 @@ _ASSINATURAS = (
     ("trabalhista", re.compile(r"DEBITOS TRABALHISTAS")),
     ("federal", re.compile(r"TRIBUTOS FEDERAIS E A DIVIDA ATIVA DA UNIAO")),
     ("estadual", re.compile(r"GERIDOS PELA PROCURADORIA-GERAL DO ESTADO")),
+    # Issue #1083: Varzea Grande antes de Cuiaba -- a de Varzea Grande traz "CIDADE: CUIABA" no endereco da empresa.
+    ("municipal_vg", re.compile(r"PREFEITURA MUNICIPAL DE VARZEA GRANDE")),
     ("municipal", re.compile(r"PREFEITURA MUNICIPAL DE CUIABA")),
 )
 _CAMPOS = {
@@ -74,6 +76,8 @@ _CAMPOS = {
                  "numero": r"NUMERO DE AUTENTICACAO:? ?([A-Z0-9]{10,30})"},
     "municipal": {"emissao": r"CUIABA/MT, ?[A-Z-]+, ?" + _EXT, "validade": r"VALIDA ATE " + _EXT,
                   "numero": r"(?<![\d.])(\d{4,10}/\d{4})(?!\d)"},
+    "municipal_vg": {"emissao": r"DATA EXPEDICAO:? ?" + _D, "validade": r"\bVALIDADE:? ?" + _D,
+                     "numero": r"\bCND (\d{4,10} ?/ ?\d{4})\b"},
     "falencia": {"emissao": r"ATE A DA[TR]A DE " + _D, "numero": r"\bNO:? ?(\d{5,12})"},
 }
 _POS_EFEITO = re.compile(r"POSITIVA.{0,60}?COM EFEITOS? (?:DE )?NEGATIV[OA]")
@@ -157,7 +161,7 @@ def ler(texto: str, cnpjs_cadastrados: frozenset[str] = frozenset()) -> dict:
     tipo = tipo_no_texto(texto)
     if tipo is None:
         raise Recusa("tipo-desconhecido", "Não reconheci a certidão (federal, FGTS, trabalhista, estadual, "
-                                          "municipal de Cuiabá ou falência) — informe os campos.")
+                                          "municipal de Cuiabá ou de Várzea Grande, ou falência) — informe os campos.")
     natureza = _natureza(tipo, p)
     if natureza == "positiva":
         raise Recusa("positiva", f"A certidão {ROTULO[tipo]} é POSITIVA (há débito ou processo): não serve "
@@ -202,6 +206,8 @@ def ler(texto: str, cnpjs_cadastrados: frozenset[str] = frozenset()) -> dict:
         raise Recusa("datas-incoerentes", "A validade lida não é posterior à emissão — informe os campos.")
     m = achar("numero")
     numero = next((g for g in m.groups() if g), None) if m else None
+    if numero:
+        numero = numero.replace(" ", "")          # "CND 990001 / 2026" da de Varzea Grande
     return {"tipo": tipo, "natureza": natureza, "cnpj": cnpj, "emissao": emissao.isoformat(),
             "validade": validade.isoformat(), "numero": numero,
             "validade_calculada": tipo == "falencia", "evidencia": evidencia}
