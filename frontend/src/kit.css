@@ -591,10 +591,12 @@
   transition: translate var(--k-meio-icone) var(--curva-mover) var(--k-meio-icone), rotate var(--k-meio-icone) var(--curva-mover),
     scale var(--k-meio-icone) var(--curva-mover) var(--k-meio-icone), opacity var(--k-meio-icone) var(--curva-mover) var(--k-meio-icone); }
 .k-icone-menu { --k-meio-icone: calc(var(--duracao-longa) / 2); }
-[aria-expanded="true"] > .k-icone-menu path { transition-delay: 0s, var(--k-meio-icone), 0s, 0s; }
-[aria-expanded="true"] > .k-icone-menu .k-icone-menu__cima { translate: 0 6px; rotate: 45deg; }
-[aria-expanded="true"] > .k-icone-menu .k-icone-menu__meio { scale: 0 1; opacity: 0; }
-[aria-expanded="true"] > .k-icone-menu .k-icone-menu__baixo { translate: 0 -6px; rotate: -45deg; }
+/* #1004: a gaveta cobre o botão do topo, então o X de fechar no alto da gaveta (.k-menu__fechar) é o mesmo ícone, e
+   vira X junto com ela abrindo: é ali que o olho está */
+:is([aria-expanded="true"], .k-casca[data-estado~="aberto"] .k-menu__fechar) > .k-icone-menu path { transition-delay: 0s, var(--k-meio-icone), 0s, 0s; }
+:is([aria-expanded="true"], .k-casca[data-estado~="aberto"] .k-menu__fechar) > .k-icone-menu .k-icone-menu__cima { translate: 0 6px; rotate: 45deg; }
+:is([aria-expanded="true"], .k-casca[data-estado~="aberto"] .k-menu__fechar) > .k-icone-menu .k-icone-menu__meio { scale: 0 1; opacity: 0; }
+:is([aria-expanded="true"], .k-casca[data-estado~="aberto"] .k-menu__fechar) > .k-icone-menu .k-icone-menu__baixo { translate: 0 -6px; rotate: -45deg; }
 
 /* grupo de botões colados (Button Group do TailAdmin): ações irmãs da mesma coisa ("Arquivar | Relatório"). Não é aba nem
    filtro: trocar de vista é .k-abas, mudar a forma de ver é .k-segmentos, recortar a lista é .k-chip, andar de competência é
@@ -657,6 +659,12 @@
    transição porque o conteúdo é outro elemento, que nasce na troca; a troca seguinte o substitui de novo. */
 @keyframes k-entrar-direita { from { opacity: 0; transform: translateX(8px); } }
 @keyframes k-entrar-esquerda { from { opacity: 0; transform: translateX(-8px); } }
+/* #1004: o que sai, pelo lado oposto ao que entra (o passo) ou encolhendo no lugar (a linha que o Desfazer pode trazer de
+   volta, vídeo 2 "Undo"); a linha que volta faz o caminho inverso */
+@keyframes k-sair-esquerda { to { opacity: 0; transform: translateX(-8px); } }
+@keyframes k-sair-direita { to { opacity: 0; transform: translateX(8px); } }
+@keyframes k-linha-sai { to { opacity: 0; transform: scale(0.96); } }
+@keyframes k-linha-volta { from { opacity: 0; transform: scale(0.96); } }
 /* #1006: o visto que confirma salta de leve (passa um pouco do tamanho e assenta); o anel do fim da tarefa longa abre e some */
 @keyframes k-visto-salta { from { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } to { transform: none; opacity: 1; } }
 /* o anel (vídeo 3, "um movimento extra reforça o principal"): nasce na borda do visto e abre até 1,6 vez, sumindo */
@@ -1155,6 +1163,14 @@
    ao abrir a página o corpo aparece parado (sem data-direcao) */
 .k-passos__painel[data-direcao="avanca"] { animation: k-entrar-direita var(--duracao-media) var(--curva-entrar); }
 .k-passos__painel[data-direcao="volta"] { animation: k-entrar-esquerda var(--duracao-media) var(--curva-entrar); }
+/* o corpo velho sai para o outro lado (#1004, vídeo 2: os dois passos se cruzam): o .k-passos__palco segura o corpo novo e,
+   por cima dele, o __saindo, vazio até a troca; o velho sai ali (useSaidaDoPasso) e some no fim da animação. Recortado na
+   altura do novo, para o velho mais comprido não cobrir o que vem embaixo. */
+.k-passos__palco { position: relative; min-width: 0; }
+.k-passos__saindo { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
+.k-passos__saindo:empty { display: none; }
+.k-passos__painel[data-saindo="avanca"] { animation: k-sair-esquerda var(--duracao-media) var(--curva-entrar) forwards; }
+.k-passos__painel[data-saindo="volta"] { animation: k-sair-direita var(--duracao-media) var(--curva-entrar) forwards; }
 .k-passos__aba:disabled, .k-passos__aba[aria-disabled="true"] { color: var(--ta-cinza-400); cursor: default; }
 .k-passos__aba:disabled .k-passos__marca, .k-passos__aba[aria-disabled="true"] .k-passos__marca { border-color: var(--ta-cinza-100); background: var(--ta-cinza-300); background-clip: padding-box; }
 .k-passos__aba:focus-visible, .k-passos__aba[data-estado~="foco"] { outline-offset: -2px; border-radius: var(--ta-raio-6) var(--ta-raio-6) 0 0; }
@@ -1397,6 +1413,11 @@
 .k-tabela__cabeca th[aria-sort="ascending"] .k-tabela__seta-sobe, .k-tabela__cabeca th[aria-sort="descending"] .k-tabela__seta-desce { color: var(--ta-cinza-800); }
 /* a linha que a pessoa tocou antes de trocar a ordem (useDeslize, ordenacao.tsx): fica marcada uns segundos no lugar novo */
 .k-tabela__linha[data-acompanhada] { --k-tabela-fundo: var(--ta-marca-50); }
+/* a linha que sai e a que volta (#1004, vídeo 2 "Undo"; useLinhasQueSaem): a que some fica no lugar e encolhe; a que o
+   Desfazer traz de volta cresce no mesmo lugar; as de baixo deslizam ([data-desliza], o transform posto pelo script) */
+tr[data-linha][data-saindo] { animation: k-linha-sai var(--duracao-media) var(--curva-sair) forwards; pointer-events: none; }
+tr[data-linha][data-volta] { animation: k-linha-volta var(--duracao-media) var(--curva-entrar); }
+tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--curva-mover); }
 
 /* ------------------------------------------------------------------ tipos de coluna (no th e nos td da coluna)
    __num: valor em reais (sempre com centavos), quantidade e data na coluna de valor: à direita, tabular, sem quebra; a

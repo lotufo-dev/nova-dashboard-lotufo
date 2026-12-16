@@ -145,7 +145,7 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
   const linha = (l: LinhaLicitacao, enc: boolean) => {
     const f = l.favorita!;
     return (
-      <tr key={l.chave} className="k-tabela__linha">
+      <tr key={l.chave} className="k-tabela__linha" data-linha={l.chave}>
         <th scope="row" className="k-tabela__principal"><CelulaDaLicitacao l={l} /></th>
         <td data-rotulo="Etapa"><Etapa l={l} dados={dados} decisoes={pode} aoMudar={mudarEtapa} encerrada={enc} /></td>
         <td data-rotulo="Prazos">{f.prazos.length === 0 ? <Traco /> : (

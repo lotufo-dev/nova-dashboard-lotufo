@@ -351,7 +351,8 @@ export default function Moldura({ usuario, rota, ir, aviso, aoFecharAviso, dica,
           </Link>
           <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone k-menu__fechar" aria-label="Fechar o menu"
             onClick={fecharGaveta}>
-            <IconeKit nome="x" />
+            {/* o mesmo icone do botao do topo, que a gaveta cobre: vira X com ela abrindo (#1004, kit.css) */}
+            <IconeMenu />
           </button>
           <nav aria-label="Páginas">
             {grupos.map(g => {
