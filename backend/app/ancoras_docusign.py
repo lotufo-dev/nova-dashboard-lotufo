@@ -60,6 +60,12 @@ LIMIAR_BLOCO = 1.0
 # no canto direito), em fracao da largura da pagina: cada regiao e' julgada sozinha. A coluna de uma tabela fica bem
 # mais perto (no pacote real, o vao entre o nome e o numero do CREA numa lista de equipe e' menos de 10%).
 FRACAO_REGIAO = 0.25
+# Palavra de cargo ou funcao: o bloco que a tem nao e' nome de quem assina (a lista da equipe, "Ana Souza  Responsavel
+# Tecnico", nao e' linha de assinatura; segunda revisao do #1024).
+CARGOS = frozenset({"responsavel", "tecnico", "tecnica", "fiscal", "fiscais", "supervisor", "supervisora", "supervisao",
+                    "superintendente", "coordenador", "coordenadora", "gerente", "diretor", "diretora", "titular",
+                    "substituto", "substituta", "residente", "secretario", "secretaria", "presidente", "membro",
+                    "contrato", "contratada", "contratante", "executora", "obra", "assinatura", "visto"})
 CONECTORES = frozenset({"de", "da", "do", "das", "dos", "e"})
 
 TETO_PAGINAS = 600              # o pacote real da SINFRA tem 467 paginas: o teto do protocolo (400) o recusaria
@@ -172,8 +178,9 @@ def _regioes(palavras: list[dict], largura: float) -> list[list[dict]]:
 
 
 def _titulo_diario(linha: list[dict]) -> bool:
-    """A linha diz "Diario de Obra", sozinha ou com o titulo separado do resto por um vao bem maior que o espaco entre
-    as palavras dele (o Diario da SINFRA divide a linha do titulo com a superintendencia e a data)."""
+    """A linha comeca por "Diario de Obra", sozinho ou separado do resto por um vao bem maior que o espaco entre as
+    palavras dele (o Diario da SINFRA divide a linha do titulo com a superintendencia e a data). No meio da linha
+    ("Anexos: Diario de Obra  Fotos", "3. Diario de Obra  12") e' sumario, nao titulo."""
     alvo = TITULO_DIARIO.split()
     norm = [normalizar(p["texto"]) for p in linha]
     for i in range(len(norm) - len(alvo) + 1):
@@ -182,7 +189,7 @@ def _titulo_diario(linha: list[dict]) -> bool:
         titulo = linha[i:i + len(alvo)]
         dentro = max(b["esq"] - a["dir"] for a, b in zip(titulo, titulo[1:]))
         limite = max(3 * dentro, 6.0)
-        antes = i == 0 or titulo[0]["esq"] - linha[i - 1]["dir"] > limite
+        antes = i == 0
         depois = i + len(alvo) == len(linha) or linha[i + len(alvo)]["esq"] - titulo[-1]["dir"] > limite
         if antes and depois:
             return True
@@ -239,6 +246,8 @@ def _parece_nome(bloco: list[dict]) -> bool:
     comecando por maiuscula (ou um conector como "dos")."""
     textos = [p["texto"].rstrip(".") for p in bloco]
     textos = [t for t in textos if normalizar(t) not in PREFIXOS]
+    if any(normalizar(t) in CARGOS for t in textos):
+        return False
     if not 2 <= len(textos) <= 6 or textos[0].lower() in CONECTORES or textos[-1].lower() in CONECTORES:
         return False
     return all(t.isalpha() and (t[0].isupper() or t.lower() in CONECTORES) for t in textos)
@@ -335,7 +344,7 @@ def ler_paginas(pdf: bytes, papeis: dict[str, str], com_diario: bool = True) -> 
             finally:
                 tp.close()
                 pagina.close()
-            linhas = _linhas(chars) if chars else []
+            linhas = sorted(_linhas(chars), key=lambda lin: -max(p["topo"] for p in lin)) if chars else []
             diario = any((_titulo_diario(lin) or _titulo_em_duas_linhas(lin, seg))
                          and max(p["topo"] for p in lin) >= FRACAO_ALTO * pg.altura
                          for lin, seg in zip(linhas, linhas[1:] + [[]])) and com_diario
@@ -344,8 +353,13 @@ def ler_paginas(pdf: bytes, papeis: dict[str, str], com_diario: bool = True) -> 
                 pg.motivo = "diario"
                 pg.ancoras = _rodape(pg)
             elif nomes:
-                for lin in (r for lin in linhas for r in _regioes(lin, pg.largura)):
+                for lin in linhas:
                     achados, sobras = _nomes_da_linha(lin, nomes)
+                    regioes = _regioes(lin, pg.largura)
+                    if not achados and len(regioes) > 1:
+                        # so' o canto direito vale sozinho: o nome de quem assina no fim do rodape, com a obra na
+                        # outra ponta; um nome na primeira coluna de uma tabela larga nao (segunda revisao do #1024)
+                        achados, sobras = _nomes_da_linha(regioes[-1], nomes)
                     for papel, esq, topo in achados:
                         base = min(topo + SOBE_PT - TAMANHO_PT * ASCENDENTE, pg.altura - TAMANHO_PT)
                         pg.ancoras.append((papel, max(0.0, esq - RECUO_X_PT), base))
