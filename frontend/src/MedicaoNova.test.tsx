@@ -573,6 +573,21 @@ describe("Leitura da planilha na Nova medição (#952)", () => {
     expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("");
   });
 
+  it("planilha não lida pelo mesmo motivo nos dois valores avisa uma vez, no valor da medição (#1019)", async () => {
+    responder({ reajuste: COM_BASE });
+    const GRANDE = { ...VAZIO, motivo: "obra.xlsx tem mais de 40 MB e não foi lido; digite o valor conferindo na aba de resumo da planilha" };
+    comLeitura(GRANDE, GRANDE);
+    await abrir();
+    await formularioPronto();
+    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    anexar(xlsx());
+    await waitFor(() => expect(screen.getAllByText(`Planilha não lida: ${GRANDE.motivo}.`)).toHaveLength(1));
+    expect(document.getElementById("nm-valor")?.closest(".k-campo")?.textContent).toContain("Planilha não lida");
+    // o reajuste fica com a sugestão do índice, que continua dizendo de onde veio
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78");
+    expect(screen.getByText("Calculado pelo índice da data-base.")).toBeTruthy();
+  });
+
   it("PDF não é lido", async () => {
     responder();
     comLeitura(LIDO);
@@ -900,15 +915,23 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect(fd.getAll("documentos_tipos")).toEqual(["memoria"]);
   });
 
-  it("planilha acima de 25 MB e arquivos que somam mais de 44 MB são recusados ao anexar, com o nome e o tamanho (#1020)", async () => {
+  it("planilha .xlsx acima de 40 MB, em PDF acima de 25 MB e arquivos que somam mais de 44 MB são recusados ao anexar, com o nome e o tamanho (#1020, #1019)", async () => {
     responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: false } });
     await abrir();
     await formularioPronto();
     preencher();
     const com = (f: File, mb: number) => { Object.defineProperty(f, "size", { value: mb * 1024 * 1024 }); return f; };
-    anexar("nm-planilha", com(xlsx("obra.xlsx"), 26));
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 30));
+    expect(document.getElementById("nm-planilha-erro")).toBeNull();
+    anexar("nm-planilha", com(xlsx("obra.xlsx"), 41));
+    await new Promise(r => setTimeout(r, 400));
+    // a recusada no campo nao vai a' leitura (o aviso dela contradiria a recusa)
+    expect(apiForm.mock.calls.filter(([u]) => String(u).endsWith("/planilhas/leitura")).some(([, fd]) => ((fd as FormData).get("planilha") as File).size > 40 * 1024 * 1024)).toBe(false);
     expect(texto(document.getElementById("nm-planilha-erro"))).toBe(
-      "obra.xlsx tem 26,0 MB, acima de 25 MB, o limite da planilha. Anexe a planilha em PDF ou uma versão sem as abas de memória.");
+      "obra.xlsx tem 41,0 MB, acima de 40 MB, o limite da planilha. Anexe a planilha em PDF ou uma versão sem as abas de memória.");
+    anexar("nm-planilha", com(pdf("obra.pdf"), 26));
+    expect(texto(document.getElementById("nm-planilha-erro"))).toBe(
+      "obra.pdf tem 26,0 MB, acima de 25 MB, o limite da planilha. Anexe a planilha em .xlsx (até 40 MB) ou um PDF menor.");
     anexar("nm-planilha", com(xlsx("obra.xlsx"), 20));
     expect(document.getElementById("nm-planilha-erro")).toBeNull();
     anexar("nm-planilha-pdf", com(pdf("exportada.pdf"), 25));
@@ -980,16 +1003,16 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect(document.activeElement?.id).toBe("nm-reajuste");
   });
 
-  it("planilha de reajuste acima de 25 MB e complementares que somam mais de 40 MB ficam no campo e o registro não sai (#1020)", async () => {
+  it("planilha de reajuste acima de 40 MB e complementares que somam mais de 40 MB ficam no campo e o registro não sai (#1020)", async () => {
     responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: true }, reajuste: COM_BASE });
     await abrir();
     await formularioPronto();
     await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
     preencher();
     const com = (f: File, mb: number) => { Object.defineProperty(f, "size", { value: mb * 1024 * 1024 }); return f; };
-    anexar("nm-reajuste-xlsx", com(xlsx("reajuste.xlsx"), 30));
+    anexar("nm-reajuste-xlsx", com(xlsx("reajuste.xlsx"), 41));
     expect(texto(document.getElementById("nm-reajuste-xlsx-erro"))).toBe(
-      "reajuste.xlsx tem 30,0 MB, acima de 25 MB, o limite da planilha. Anexe a planilha em PDF ou uma versão sem as abas de memória.");
+      "reajuste.xlsx tem 41,0 MB, acima de 40 MB, o limite da planilha. Anexe a planilha em PDF ou uma versão sem as abas de memória.");
     anexar("nm-reajuste-xlsx", xlsx("reajuste.xlsx"));
     expect(document.getElementById("nm-reajuste-xlsx-erro")).toBeNull();
     anexar("nm-doc-fotos", com(pdf("fotos.pdf"), 21));

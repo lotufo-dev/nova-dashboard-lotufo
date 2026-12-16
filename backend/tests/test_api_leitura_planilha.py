@@ -66,9 +66,36 @@ def test_pdf_nao_e_lido(api):
 
 def test_grande_demais_nao_e_lido(api, monkeypatch):
     cl, cid, _ = api
-    monkeypatch.setattr(api_medicoes, "TETO_PLANILHA", 1024 * 1024)
+    monkeypatch.setattr(api_medicoes, "TETO_PLANILHA_XLSX", 1024 * 1024)
     j = _ler(cl, cid, [("grande.xlsx", b"x" * (1024 * 1024 + 1))]).json()
-    assert j["medicao"]["motivo"] == "grande.xlsx: maior que 1 MB, não lido"
+    assert j["medicao"]["motivo"] == ("grande.xlsx tem mais de 1 MB e não foi lido; digite o valor conferindo na aba de "
+                                      "resumo da planilha")
+
+
+def com_imagens(dados: bytes, mb: int) -> bytes:
+    """A planilha com `mb` MB de imagens que nao comprimem (o que pesa na planilha de obra grande, #1019)."""
+    import io
+    import os
+    import zipfile
+    saida = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(dados)) as zi, zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED) as zo:
+        for info in zi.infolist():
+            zo.writestr(info, zi.read(info.filename))
+        for k in range(mb):
+            zo.writestr(zipfile.ZipInfo(f"xl/media/image{k}.png"), os.urandom(1024 * 1024),
+                        compress_type=zipfile.ZIP_STORED)
+    return saida.getvalue()
+
+
+def test_planilha_acima_de_25_mb_e_lida(api):
+    """#1019: a planilha de obra grande (imagens, abas de memoria) passava de 25 MB e o valor era digitado a' mao."""
+    cl, cid, _ = api
+    dados = com_imagens(xlsx([resumo(), controle(), reajuste()]), 30)
+    assert len(dados) > 30 * 1024 * 1024
+    j = _ler(cl, cid, [("12a Medição - Obra.xlsx", dados)]).json()
+    assert j["medicao"]["valor_centavos"] == c(100000.0) and j["medicao"]["origem"] == "Resumo!E10"
+    assert j["reajuste"]["valor_centavos"] == c(5000.0)
+    assert j["medicao"]["avisos"] == [] and j["reajuste"]["avisos"] == []
 
 
 def test_valores_invalidos(api):

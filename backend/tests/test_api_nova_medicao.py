@@ -378,3 +378,25 @@ def test_arquivos_acima_do_teto_do_pedido_dizem_o_que_fazer(api):
     assert r.json()["detail"] == ("Os arquivos somam mais de 44 MB, o limite de um registro: anexe a planilha em PDF "
                                   "ou uma versão sem as abas de memória")
     assert _medicoes(cid) == 0
+
+
+def test_planilha_xlsx_de_obra_grande_e_registrada(api):
+    """#1019: a planilha .xlsx vai a 40 MB (o PDF da planilha continua em 25 MB); acima, a recusa diz o teto."""
+    from tests.test_api_medicoes import _arquivos_planilha as arquivos
+    cl, cid, _ = api
+    dados = {"competencia": "2026-07", "periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31",
+             "valor": "12.345,67"}
+    grande = ("planilha.xlsx", b"PK\x03\x04" + b"\0" * (30 * 1024 * 1024), "application/octet-stream")
+    r = cl.post(f"/api/contratos/{cid}/planilhas", files={**arquivos("oficio 1"), "planilha": grande},
+                data={"numero": 1, **dados})
+    assert r.status_code == 201, r.text
+    acima = ("planilha.xlsx", b"PK\x03\x04" + b"\0" * (40 * 1024 * 1024), "application/octet-stream")
+    r = cl.post(f"/api/contratos/{cid}/planilhas", files={**arquivos("oficio 2"), "planilha": acima},
+                data={"numero": 2, **dados})
+    assert r.status_code == 413, r.text
+    assert "40 MB" in r.json()["detail"]
+    pdf = ("planilha.pdf", b"%PDF-1.4" + b"\0" * (26 * 1024 * 1024), "application/pdf")
+    r = cl.post(f"/api/contratos/{cid}/planilhas", files={**arquivos("oficio 3"), "planilha": pdf},
+                data={"numero": 3, **dados})
+    assert r.status_code == 413 and "25 MB" in r.json()["detail"], r.text
+    assert _medicoes(cid) == 1
