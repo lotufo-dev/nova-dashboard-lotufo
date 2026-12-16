@@ -1,7 +1,9 @@
+import copy
 import os
 import re
 import sqlite3
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
@@ -170,6 +172,45 @@ def leitura(conn):
             pass                        # o erro de dentro do bloco e' o que importa, nao o do rollback
         raise
     conn.rollback()
+
+
+# Issue #1008 (etapa 3): a mesma leitura cara pedida duas vezes na mesma resposta (as medicoes do Fechamento na lista
+# de Obras e no Inicio; as competencias de reajuste de cada obra no aviso e no Resumo de Obras) e' calculada uma vez.
+# So' dentro de `memo_de_leitura`, que e' um retrato so' do banco (`leitura`): ali nada muda entre as duas chamadas.
+# Fora dele (mutacao, CLI, teste que chama a funcao solta), cada chamada calcula a sua, como sempre.
+_MEMO: ContextVar[dict | None] = ContextVar("memo_de_leitura", default=None)
+
+
+@contextmanager
+def memo_de_leitura(conn):
+    """Um retrato so' do banco (`leitura`; com transacao ja' aberta por quem chamou, le nela) em que `lembrado`
+    guarda o que calcula. Aberto dentro de outro da mesma conexao, vale o de fora. Se a propria conexao gravar no meio
+    (`total_changes` mudou), o guardado e' esquecido: a leitura seguinte ve o que se gravou."""
+    atual = _MEMO.get()
+    if atual is not None and atual["conn"] is conn:
+        yield conn
+        return
+    with leitura(conn):
+        marca = _MEMO.set({"conn": conn, "valores": {}, "mudancas": conn.total_changes})
+        try:
+            yield conn
+        finally:
+            _MEMO.reset(marca)
+
+
+def lembrado(conn, chave: tuple, calcular, copiar=copy.deepcopy):
+    """O valor de `calcular()` guardado pela `chave` dentro de `memo_de_leitura` da mesma conexao; fora dele, calcula.
+    Quem recebe ganha uma copia (`copiar`): pode mexer nela sem mudar o que a proxima chamada recebe."""
+    memo = _MEMO.get()
+    if memo is None or memo["conn"] is not conn:
+        return calcular()
+    if conn.total_changes != memo["mudancas"]:
+        memo["valores"].clear()
+        memo["mudancas"] = conn.total_changes
+    valores = memo["valores"]
+    if chave not in valores:
+        valores[chave] = calcular()
+    return copiar(valores[chave])
 
 
 # `ALTER TABLE <t> ADD COLUMN <c> ...;` -- a UNICA forma de DDL deste projeto que o

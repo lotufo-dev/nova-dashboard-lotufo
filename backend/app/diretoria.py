@@ -20,7 +20,7 @@ import json
 import math
 
 from app import nome_obra
-from app import (avisos as _av, cobranca_orgao, conciliacao, contratos, medicoes, paineis, qdop, reajuste,
+from app import (avisos as _av, cobranca_orgao, conciliacao, contratos, db, medicoes, paineis, qdop, reajuste,
                  sincronizacao_rm, tempo)
 
 # Prazo do orgao (docs/adr/0007, issue #711): o terceiro quartil dos dias entre o protocolo e o recebimento, com no
@@ -751,7 +751,8 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
     reajustes esperando apostilamento por obra (#279) foram para o Resumo; a curva do previsto e do medido saiu na #802
     (sem previsto x medido em tela nenhuma): o backend so' calcula o que alguma tela mostra."""
     hoje = hoje or tempo.hoje_local()
-    with _leitura_unica(conn):
+    # #1008: um retrato so' e, nele, as competencias de reajuste de cada obra lidas uma vez (o aviso e o Resumo)
+    with _leitura_unica(conn), db.memo_de_leitura(conn):
         ms = _medicoes(conn)
         cache: dict = {}
         # o farol conta os avisos da diretoria e os de operacao do contrato (decisao do dono de 03/12/2026, `no_farol`)

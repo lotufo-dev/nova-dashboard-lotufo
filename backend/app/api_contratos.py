@@ -4,7 +4,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app import (contratos, custo_obra, diretoria, fechamento, ficha_obra, medicoes, nome_obra, notas, paineis, prazos,
+from app import (contratos, custo_obra, db, diretoria, fechamento, ficha_obra, medicoes, nome_obra, notas, paineis, prazos,
                  tempo)
 from app.api_auth import conexao
 from app.api_medicoes import ID
@@ -34,6 +34,12 @@ def _espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
 @router.get("")
 def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
+    # #1008: um retrato so' do banco; as medicoes do Fechamento (o Em aberto e o medido do mes) lidas uma vez
+    with db.memo_de_leitura(conn):
+        return _listar(conn)
+
+
+def _listar(conn: sqlite3.Connection) -> list[dict]:
     # A9: os dias ate' o fim da execucao e da vigencia e o pedido de prorrogacao em curso, por obra.
     # Redesenho de Obras (#159): o medido (execucao e projeto, #742) e o saldo a executar, em valor cheio (a mesma
     # conta do saldo do cronograma da obra, `paineis.saldo`), para o % executado e para a soma por contratante.
