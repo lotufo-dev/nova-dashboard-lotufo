@@ -147,14 +147,15 @@ export function EmailLido({ m, anexos }: { m: Pick<Mensagem, "para" | "copia" | 
         {(m.cco ?? []).length > 0 && <Linha rotulo="Cco">{(m.cco ?? []).map(e => <Ficha key={e} texto={e} titulo={e} />)}</Linha>}
         <Linha rotulo="Assunto"><span className="k-texto k-texto--forte">{m.assunto}</span></Linha>
       </div>
-      <Anexos>{anexos}</Anexos>
       {/* o corpo vem do servidor em texto (a previa) ou em HTML, limpo de novo pela lista fechada (`limparHtml`) */}
       <div className="k-mensagem__corpo medicao-email__corpo" dangerouslySetInnerHTML={html} />
+      <Anexos>{anexos}</Anexos>
     </article>
   );
 }
 
-/** Issue #997: os anexos dentro do e-mail, entre o Assunto e o corpo, como no Outlook (as fichas vem de quem monta). */
+/** Issue #997: os anexos dentro do e-mail (as fichas vem de quem monta). Issue #1094: depois do corpo, para o texto do
+ *  e-mail ficar a' vista sem rolar mesmo com muitos anexos (o consorcio leva 4 notas, 4 .zip e 20 certidoes). */
 function Anexos({ children }: { children?: ReactNode }) {
   if (!children) return null;
   return <div className="medicao-email__anexos" role="group" aria-label="Anexos do e-mail">{children}</div>;
@@ -162,7 +163,7 @@ function Anexos({ children }: { children?: ReactNode }) {
 
 /** O e-mail editavel. `pe` recebe o `enviar` (que confere Para e Assunto antes) e desenha o rodape do cartao; `depois`
  *  entra entre o corpo e o rodape (a justificativa). `aoMexer` avisa se o e-mail difere do que abriu. `anexos` (issue
- *  #997): as fichas dos arquivos que o e-mail leva, entre o Assunto e o corpo. */
+ *  #997): as fichas dos arquivos que o e-mail leva, depois do corpo e da assinatura (#1094). */
 export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocupado, anexos }: {
   inicial: Mensagem; aoEnviar: (m: Mensagem) => void; aoMexer?: (mexido: boolean) => void; depois?: ReactNode; anexos?: ReactNode;
   pe: (enviar: () => void, descartar: ReactNode) => ReactNode; ocupado?: boolean;
@@ -261,7 +262,6 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
         </Linha>
         {erroAssunto && <MensagemCampo id={`${base}-assunto-erro`}>{erroAssunto}</MensagemCampo>}
       </div>
-      <Anexos>{anexos}</Anexos>
       <div className="medicao-email__barra" role="toolbar" aria-label="Formatação">
         {FORMATOS.map(f => (
           <button key={f.cmd} type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={f.rotulo}
@@ -276,6 +276,7 @@ export default function EmailEnvio({ inicial, aoEnviar, aoMexer, depois, pe, ocu
         )}
         {assinatura === "nao" && <p className="k-texto k-texto-fraco">Sem assinatura: cadastre a sua em <Link className="k-link" para={{ tela: "conta" }}>Minha conta</Link>.</p>}
       </div>
+      <Anexos>{anexos}</Anexos>
       <div className="medicao-email__de">De: {remetente ?? "sua conta Microsoft"}</div>
       {confirmarDescarte && (
         <div className="k-aviso k-aviso--alerta" role="group" aria-label="Confirmar o descarte">
