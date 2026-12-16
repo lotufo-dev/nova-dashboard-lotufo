@@ -691,6 +691,9 @@ def registrar_planilha(contrato_id: ID,
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     validados = _anexos_validados(oficio, planilha)
+    if envio is not None and validados[0] is not None:
+        # #1079: o envio por fora da Nova medicao nao pede o nº do oficio: ele vem do cabecalho da carta assinada
+        envio["numero_oficio"] = medicao_planilhas.oficio_da_carta(validados[0][0])
     da_planilha = [(t, *arquivo_validado(t, a)) for t, a in (("planilha_pdf", planilha_pdf),
                    ("reajuste_xlsx", reajuste_xlsx), ("reajuste_pdf", reajuste_pdf)) if a is not None and a.filename]
     carta_r = arquivo_validado("reajuste_carta", reajuste_carta) if reajuste_carta is not None else None
@@ -1104,6 +1107,9 @@ def envio_externo_planilha(medicao_id: ID,
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     arquivo = (eml.filename, eml.file.read(notas_envio.TETO_EML + 1)) if eml is not None and eml.filename else None
+    if not (numero_oficio or "").strip():
+        # #1079: sem o nº digitado, o da carta assinada da versao (lido fora da transacao: a leitura roda em subprocesso)
+        dados["numero_oficio"] = medicao_planilhas.oficio_da_carta_vigente(conn, medicao_id)
     try:
         r = medicao_planilhas.registrar_envio_externo(conn, usuario["id"], medicao_id, dados, arquivo)
         return {k: v for k, v in r.items() if k != "eml"}      # o caminho do .eml gravado fica no servidor

@@ -769,7 +769,9 @@ def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str
             raise ValueError("Arquivo .eml acima de 25 MB")
         if not _e_email(eml[1]):
             raise ValueError(NAO_E_EML)
-    faltas = faltas_externo(conn, ms)
+    # #1080 (decisao do dono de 16/12: "o registro por fora deve permitir registrar o envio verdadeiro"): o que
+    # faltava se confere no dia do envio informado, e nao hoje; a certidao valida naquele dia nao e' pendencia
+    faltas = faltas_externo(conn, ms, data)
     protocolo._conferir_confirmacao(faltas, confirmadas, REGISTRO_EXTERNO)
     _conferir_observacao(faltas, obs)     # issue #278
     gravado: dict = {}
@@ -829,7 +831,7 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
             ms = _conferir_externo(conn, ids, irmas)        # de novo, sob o lock: a corrida perdida e' recusada
             # issue #230: o que falta, de novo sob o lock; e' esta lista (nao a lida antes) que vai na auditoria e na
             # ressalva, que junta a observacao e a lista
-            no_lock = faltas_externo(conn, ms)
+            no_lock = faltas_externo(conn, ms, data)
             protocolo._conferir_confirmacao(no_lock, confirmadas, REGISTRO_EXTERNO)
             _conferir_observacao(no_lock, obs)
             faltam = [x["mensagem"] for x in no_lock]

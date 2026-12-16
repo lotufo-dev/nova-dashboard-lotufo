@@ -82,9 +82,13 @@ const LIMITES_PADRAO = { dias_alerta: 10, dias_ruim: 20 };
 // os estados da metade que ainda espera a nota (o espelho saiu e a nota nao chegou)
 const ESPERA_NOTA = ["espelho_gerado", "espelho_enviado"];
 
-function desdeDoSelo(quem: ComQuem, passo: number): string {
+function desdeDoSelo(quem: ComQuem, passo: number, estado?: string): string {
   if (quem === "orgao") return passo === 6 ? "o envio da nota ao órgão" : "o envio da planilha ao órgão";
   if (quem === "faturamento") return "o envio do espelho ao faturamento";
+  // #1079: no passo Espelhos, o marco e' o do estado: com o espelho ja' feito (pelo sistema, "sem boletim" ou por fora),
+  // ele, e nao o boletim que pode nem existir
+  if (estado === "espelho_gerado") return "o espelho gerado";
+  if (estado === "espelho_enviado") return "o espelho enviado ao faturamento";
   return ({ 1: "o fim da competência", 2: "a solicitação do boletim à fiscalização", 3: "o registro do boletim", 5: "a última nota" } as Record<number, string>)[passo]
     ?? "o último passo feito";
 }
@@ -107,6 +111,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const mostrar = useMensagem();
   const { secao } = useRota();
   const [cab, setCab] = useState<Cabecalho | null>(null);
+  // #1079: a leitura do cabecalho que falhou (duas vezes): o caminho diz "a obra", sem o esqueleto eterno
+  const [cabFalhou, setCabFalhou] = useState(false);
   const [medicoes, setMedicoes] = useState<Medicao[] | null>(null);
   const [andamento, setAndamento] = useState<LinhaAndamento[]>([]);
   const [espelhos, setEspelhos] = useState<EspelhoResumo[]>([]);
@@ -216,7 +222,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     geracao.current += 1;
     const g = geracao.current;
     setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setNaoRecarregou(false); setPainel(null); setVendo(null);
-    api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`).then(c => { if (g === geracao.current) setCab(c); }).catch(() => {});
+    setCabFalhou(false);
+    // #1079: uma segunda tentativa antes de desistir; sem ela, a falha passageira deixava "Obras › Obra" no caminho
+    const lerCab = () => api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`).then(c => { if (g === geracao.current) setCab(c); });
+    lerCab().catch(() => new Promise(r => setTimeout(r, 1500)).then(() => (g === geracao.current ? lerCab() : undefined)))
+      .catch(() => { if (g === geracao.current) setCabFalhou(true); });
     carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
   }, [contratoId, medicaoId, carregar]);
@@ -337,6 +347,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     // Notas enquanto a outra ainda espera nota (a area de envio do par mora ali), em vez de pular para o Envio da nota
     : m.estado === "nota_emitida" && esperaAqui && passos.includes(4)
       && par?.metades.some(x => x.medicao_id !== m.id && x.faltam > 0 && ESPERA_NOTA.includes(x.estado)) ? 4
+    // #1090 (item 5): o par que sai em dois e-mails (um por carta), com so' uma metade registrada: o Envio da nota segue
+    // como o da vez enquanto a nota da outra metade nao saiu, e o e-mail dela continua na pagina do par
+    : doPar && passos.includes(5) && m.estado === "protocolada"
+      && grupo.some(x => x.id !== m.id && x.estado === "nota_emitida") ? 5
     : passoDoEstado(m.estado, passos);
   // enquanto a conferencia da revisao nao volta, o passo da vez ainda nao esta' firme: a chegada dela nao descarta o
   // passo aberto pela ancora
@@ -380,7 +394,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         )}
         <li className="k-caminho__trecho k-caminho__trecho--volta">
           <IconeKit nome="esquerda" className="k-icone--16 k-caminho__voltar" />
-          <Link className="k-caminho__link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>{obraTexto}</Link>
+          <Link className="k-caminho__link" para={{ tela: "obra", id: contratoId, aba: "medicoes" }}>
+            {cab ? obraTexto : cabFalhou ? "Voltar para a obra" : <><Esqueleto forma="rotulo" /><span className="k-so-leitor">A obra</span></>}</Link>
         </li>
       </ol>
     </nav>
@@ -555,7 +570,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
         podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
     }
     if (n === 6) {
-      return <PassoPagamento grupo={grupo} protocolos={protocolos.dados?.protocolos ?? []} percentualBp={cab?.percentual_lotufo_bp ?? null} total={valor} />;
+      // #1090 (item 5): enquanto uma metade ainda espera o envio da nota, o Pagamento e' so' o da que ja' saiu
+      const saidas = grupo.filter(x => x.estado !== "nota_emitida" || !passos.includes(5));
+      return <PassoPagamento grupo={saidas.length > 0 ? saidas : grupo} medicaoId={m.id} protocolos={protocolos.dados?.protocolos ?? []} percentualBp={cab?.percentual_lotufo_bp ?? null} total={valor} />;
     }
     return null;
   };
@@ -584,7 +601,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const passoParado = passosDaConta.find(n => !datas[n]) ?? 6;
   const nomeFaixa = encerrada ? PASSOS[passoParado - 1] : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
   const desdeTxt = quem && diasParada !== null && diasParada > 0 && linha?.parada?.desde && !m.baixa_em
-    ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual)})` : null;
+    ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual, m.estado)})` : null;
   let fimFaixa: string | null;
   if (m.baixa_em) fimFaixa = `Baixa registrada em ${dia(m.baixa_em)}${m.baixa_por_nome ? ` por ${m.baixa_por_nome}` : ""} · fora da Fila de Medições e da Início`;
   else if (encerrada) fimFaixa = `${ROTULO_ESTADO[m.estado] ?? m.estado} no passo ${PASSOS[passoParado - 1]}`;
@@ -930,6 +947,7 @@ function LinhaDoTempo({ eventos, aberto, aoAbrir }: { eventos: Evento[]; aberto:
                       <p className="k-linha-tempo__evento">{semRSOrfao(e.texto)}</p>
                       <time className="k-linha-tempo__quando" dateTime={e.data}>{dia(e.data)?.slice(0, 10)}</time>
                     </div>
+                    {e.detalhe && <p className="k-linha-tempo__detalhe">{`“${e.detalhe}”`}</p>}
                     {e.href && <p className="k-linha-tempo__detalhe"><a className="k-link" href={e.href} target="_blank" rel="noopener noreferrer">Ver o boletim</a></p>}
                   </div>
                 </li>

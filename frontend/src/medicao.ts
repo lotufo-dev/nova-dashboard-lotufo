@@ -16,7 +16,7 @@ export type MedicaoBase = {
   final?: number; final_em?: string | null; protocolos: MarcoProtocolo[]; notas?: NotaDaMedicao[];
   // B-02 (10/10/2026): da auditoria, texto pronto do servidor; #290: a linha do boletim traz o id do PDF
   // #627: a assinatura com o PDF assinado traz o id dele
-  edicoes_valor?: { data: string; texto: string; boletim_id?: number; assinatura_id?: number }[];
+  edicoes_valor?: { data: string; texto: string; boletim_id?: number; assinatura_id?: number; detalhe?: string }[];
   siga_registrado_em?: string | null;                  // issue #328: quando o link do SIGA do envio por fora foi gravado
   planilha_siga?: { data: string; numero: string | null } | null;   // issue #283: nº do SIGA da planilha/carta
 };
@@ -134,7 +134,8 @@ export function protocolosDa<P extends ProtocoloResumo>(protocolos: P[], medicao
   return { daqui: dela.filter(p => p.medicoes[0]?.id === medicaoId), deOutra: dela.filter(p => p.medicoes[0]?.id !== medicaoId) };
 }
 
-export type Evento = { data: string; texto: string; href?: string };
+/** `detalhe`: a observacao digitada no registro, na linha de baixo do evento (#1079) */
+export type Evento = { data: string; texto: string; href?: string; detalhe?: string };
 
 /** Linha do tempo da medicao, do mais antigo ao mais novo, com quem fez quando a API diz. */
 export function eventosDaMedicao(m: MedicaoBase, espelhos: EspelhoResumo[], protocolos: ProtocoloResumo[]): Evento[] {
@@ -169,7 +170,7 @@ export function eventosDaMedicao(m: MedicaoBase, espelhos: EspelhoResumo[], prot
   for (const e of m.edicoes_valor ?? []) {
     out.push(e.boletim_id ? { data: e.data, texto: e.texto, href: `/api/medicoes/${m.id}/boletins/${e.boletim_id}` }
       : e.assinatura_id ? { data: e.data, texto: e.texto, href: `/api/medicoes/${m.id}/assinados/${e.assinatura_id}` }
-      : { data: e.data, texto: e.texto });
+      : { data: e.data, texto: e.texto, ...(e.detalhe ? { detalhe: e.detalhe } : {}) });
   }
   return out.sort((a, b) => a.data.localeCompare(b.data));
 }

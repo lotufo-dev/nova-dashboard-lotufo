@@ -861,6 +861,58 @@ def vincular_medicao(conn, usuario_id: int, processo_id: int, medicao_id: int) -
                             {"categoria": "medicoes", "contrato_id": m["contrato_id"], "medicao_id": medicao_id})
 
 
+def processo_da_obra_pelo_numero(conn, medicao_id: int, numero: str | None):
+    """#1079: o processo ja' acompanhado (tela SIGA) com o MESMO nº do SIGA da planilha/carta, da obra da medicao (ou
+    ainda sem obra), solto: sem protocolo e sem medicao. So' quando a medicao ainda nao tem processo ligado e o nº
+    aponta um processo so'. None no resto (nada se adivinha)."""
+    alvo = normalizar_numero(numero)
+    if not alvo or conn.execute("SELECT 1 FROM siga_processos WHERE medicao_id=? LIMIT 1", (medicao_id,)).fetchone():
+        return None
+    m = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+    if m is None:
+        return None
+    # #841/#881: o par que alguem desfez pela tela nao volta sozinho pelo nº igual
+    desfeitos = _vinculos_desfeitos(conn)
+    achados = [p for p in conn.execute(
+        "SELECT * FROM siga_processos WHERE numero IS NOT NULL AND protocolo_id IS NULL AND medicao_id IS NULL "
+        "AND (contrato_id IS NULL OR contrato_id=?)", (m["contrato_id"],))
+        if normalizar_numero(p["numero"]) == alvo and (p["id"], medicao_id) not in desfeitos]
+    return achados[0] if len(achados) == 1 else None
+
+
+def ligar_pelo_numero(conn, usuario_id: int | None, medicao_id: int, numero: str | None) -> dict | None:
+    """#1079: dentro da transacao do chamador, liga a' medicao o processo da obra com o nº do SIGA dela
+    (`processo_da_obra_pelo_numero`), como o "Ligar a' medicao" da tela SIGA (`vincular_medicao`). Devolve o antes do
+    processo (id, obra e categoria), para quem desfaz; None quando nao ligou nada."""
+    p = processo_da_obra_pelo_numero(conn, medicao_id, numero)
+    if p is None:
+        return None
+    contrato_id = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (medicao_id,)).fetchone()[0]
+    antes = {"id": p["id"], "categoria": _categoria(p), "contrato_id": p["contrato_id"], "medicao_id": None}
+    conn.execute("UPDATE siga_processos SET medicao_id=?, contrato_id=?, categoria='medicoes', "
+                 "medicao_vinculada_por=?, medicao_vinculada_em=? WHERE id=? AND medicao_id IS NULL",
+                 (medicao_id, contrato_id, usuario_id, _carimbo(tempo.agora_utc()), p["id"]))
+    auditoria.registrar(conn, usuario_id, "siga.vinculo_medicao", "siga_processo", p["id"],
+                        {k: antes[k] for k in ("categoria", "contrato_id", "medicao_id")},
+                        {"categoria": "medicoes", "contrato_id": contrato_id, "medicao_id": medicao_id,
+                         "pelo_numero": p["numero"]})
+    return antes
+
+
+def desligar_pelo_numero(conn, usuario_id: int | None, medicao_id: int, antes: dict) -> bool:
+    """O desfazer de `ligar_pelo_numero` (o envio por fora desfeito): o processo volta ao que era, so' se ainda esta'
+    ligado a ESTA medicao (religado a outra pela tela no meio tempo, fica como esta'), com o evento na auditoria."""
+    cur = conn.execute("UPDATE siga_processos SET medicao_id=NULL, contrato_id=?, categoria=?, medicao_vinculada_por=NULL, "
+                       "medicao_vinculada_em=NULL WHERE id=? AND medicao_id=?",
+                       (antes.get("contrato_id"), antes.get("categoria"), antes["id"], medicao_id))
+    if cur.rowcount != 1:
+        return False
+    auditoria.registrar(conn, usuario_id, "siga.vinculo_medicao_desfeito_com_envio", "siga_processo", antes["id"],
+                        {"medicao_id": medicao_id}, {"medicao_id": None, "contrato_id": antes.get("contrato_id"),
+                                                     "categoria": antes.get("categoria")})
+    return True
+
+
 def desfazer_vinculo(conn, usuario_id: int, processo_id: int) -> None:
     """Desfaz o vinculo com a medicao (#841). O processo continua em Medicoes, com a obra, a' espera da medicao certa;
     o robo nao o religa pelo numero igual (`_vincular`). O de protocolo enviado pelo sistema nao se desfaz por aqui."""

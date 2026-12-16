@@ -738,7 +738,7 @@ function JanelaEnvioExterno({ espelho, aoFechar, aoRegistrar }: {
       </>}>
       <div className="k-form k-pilha k-pilha--4">
         <Grade n={2}>
-          <Campo rotulo="Data do envio" id="esp-fora-data" obrigatorio erro={erroData} ajuda="Hoje; não aceita data futura">
+          <Campo rotulo="Data do envio" id="esp-fora-data" obrigatorio erro={erroData} ajuda={data === hoje ? "Hoje; não aceita data futura" : "Não aceita data futura"}>
             <input id="esp-fora-data" name="enviado_em" type="date" required className="k-campo__entrada" value={data} max={hoje}
               aria-invalid={erroData ? true : undefined} aria-describedby={erroData ? "esp-fora-data-erro" : undefined}
               onChange={e => setData(e.target.value)} />
