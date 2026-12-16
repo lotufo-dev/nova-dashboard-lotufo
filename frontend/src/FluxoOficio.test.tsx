@@ -152,3 +152,21 @@ describe("Ofício", () => {
     expect(screen.queryByRole("button", { name: "Atualizar curva S" })).toBeNull();
   });
 });
+
+// issue #1082, item 5: o Descartar pede o motivo numa janela do kit (antes, um formulario antigo de borda dupla)
+describe("Descartar o ofício", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  it("abre a janela, só descarta com motivo e manda o motivo ao servidor", async () => {
+    api.mockResolvedValue({});
+    const aoMudar = vi.fn();
+    render(<CartaoPleito p={{ ...PLEITO, situacao: "rascunho" }} podeEditar aoMudar={aoMudar} />);
+    fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
+    const confirmar = screen.getByRole("button", { name: "Descartar o ofício" }) as HTMLButtonElement;
+    expect(confirmar.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: "Carta enviada por fora" } });
+    fireEvent.click(confirmar);
+    await waitFor(() => expect(aoMudar).toHaveBeenCalled());
+    expect(api).toHaveBeenCalledWith("/api/pleitos/4/descartar", { method: "POST", body: JSON.stringify({ motivo: "Carta enviada por fora" }) });
+  });
+});

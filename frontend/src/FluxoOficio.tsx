@@ -1,23 +1,25 @@
 import { useRascunho } from "./rascunho";
 import { useEffect, useState } from "react";
-import CaixaAviso, { CaixaJustificativa } from "./CaixaAviso";
-import Checklist, { CartaRecolhivel, type ItemChecklist } from "./Checklist";
+import { CaixaJustificativa } from "./CaixaAviso";
+import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
 import { api, apiForm, mensagemDeErro } from "./api";
-import { FormMotivo } from "./MedicaoAtos";
 import { brl, fmtTamanho as mb } from "./formato";
 import { fmtCompetencia, fmtDataPura } from "./tempo";
-import Selo from "./Selo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
-import Falha from "./Falha";
 import { prazoDoDesfazer, useMensagem } from "./mensagemFlutuante";
+import { Aviso, CabecaCartao, Campo, Janela, Selo } from "./pecasKit";
 
 // Fluxo do oficio (bloco 7): pleito de reajuste, pedido de prorrogacao e comunicacao de conclusao. Mesmo caminho
 // do protocolo (bloco 5), com um documento so': numero do oficio -> anexos -> carta -> assinado -> previa -> envio.
 // As regras (anexos exigidos, "chuva" sem paralisacao, conferencia do assinado) moram em `app/pleitos.py`.
+// Issue #1082 (item 5): o cartao e o formulario do oficio novo no kit (k-cartao, Campo, k-botao; o Descartar pede o
+// motivo numa Janela). As pecas antigas que ele usa por dentro e que outras telas antigas tambem usam (anexos em
+// Checklist, texto da carta, previsao do reajuste, previa do e-mail em ComporEmail e o Liberar do envio preso) ficam
+// em ilhas `.ta-legado` pequenas, ate' cada uma ganhar a sua versao no kit (docs/backlog.md).
 
 export type TipoPleito = "reajuste" | "prazo" | "conclusao";
 type Pendencia = { codigo: string; mensagem: string };
@@ -119,42 +121,35 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   }
 
   return (
-    <form className="cartao__corpo pilha" onSubmit={criar} aria-label="Novo ofício">
-      {erro && <Falha>{erro}</Falha>}
-      {dataBase && <p>Data-base <span className="num">{fmtCompetencia(dataBase)}</span></p>}
-      <div className="campo">
-        <label className="campo__rotulo" htmlFor={`oficio-${tipo}`}>Nº do ofício (CT)</label>
-        {/* o formulario so' aparece depois do clique que o pediu: o foco vem para o primeiro campo */}
-        <input id={`oficio-${tipo}`} name="numero_oficio" autoComplete="off" spellCheck={false} className="entrada--16ch" required maxLength={40} autoFocus
-          placeholder="Ex.: 301…" value={oficio} onChange={e => setOficio(e.target.value)} />
-      </div>
+    <form className="k-pilha k-pilha--4" onSubmit={criar} aria-label="Novo ofício">
+      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+      {dataBase && <p className="k-texto">Data-base <span className="k-num">{fmtCompetencia(dataBase)}</span></p>}
+      {/* o formulario so' aparece depois do clique que o pediu: o foco vem para o primeiro campo */}
+      <Campo rotulo="Nº do ofício (CT)" id={`oficio-${tipo}`} ajuda="Ex.: 301. O sistema completa a sigla e o ano.">
+        {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
+        <input name="numero_oficio" autoComplete="off" spellCheck={false} required maxLength={40} autoFocus
+          value={oficio} onChange={e => setOficio(e.target.value)} />
+      </Campo>
       {tipo === "prazo" && (
         <>
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor="prazo-dias">Dias de prorrogação</label>
-            {/* max: o teto do pedido na API (api_pleitos.CriarIn.dias, 3.650 dias) */}
-            <input id="prazo-dias" name="dias" autoComplete="off" spellCheck={false} className="entrada--16ch" type="number" min={1} max={3650} required
-              aria-describedby={sugestao ? "prazo-dias-sugestao" : undefined}
+          {/* max: o teto do pedido na API (api_pleitos.CriarIn.dias, 3.650 dias) */}
+          <Campo rotulo="Dias de prorrogação" id="prazo-dias"
+            ajuda={sugestao ? (sugestao.dias !== null
+              ? `Sugestão: ${sugestao.dias} ${sugestao.dias === 1 ? "dia" : "dias"} (saldo ${brl(sugestao.saldo_centavos)}, `
+                + `ritmo ${brl(sugestao.ritmo_centavos)}/mês de ${fmtCompetencia(sugestao.de)} a ${fmtCompetencia(sugestao.ate)})`
+              : `Sem sugestão de dias. ${sugestao.motivo ?? ""}`) : undefined}>
+            <input name="dias" autoComplete="off" spellCheck={false} type="number" inputMode="numeric" min={1} max={3650} required
               value={dias} onChange={e => setDias(e.target.value)} />
-            {sugestao && (
-              <p className="campo__nota" id="prazo-dias-sugestao">
-                {sugestao.dias !== null
-                  ? `Sugestão: ${sugestao.dias} ${sugestao.dias === 1 ? "dia" : "dias"} (saldo ${brl(sugestao.saldo_centavos)}, `
-                    + `ritmo ${brl(sugestao.ritmo_centavos)}/mês de ${fmtCompetencia(sugestao.de)} a ${fmtCompetencia(sugestao.ate)})`
-                  : `Sem sugestão de dias. ${sugestao.motivo ?? ""}`}
-              </p>
-            )}
-          </div>
-          <div className="campo">
-            <label className="campo__rotulo" htmlFor="prazo-just">Justificativa (vai na seção “2. DO PEDIDO”)</label>
-            <textarea id="prazo-just" name="justificativa" autoComplete="off" rows={5} required value={justificativa}
+          </Campo>
+          <Campo rotulo="Justificativa" id="prazo-just" variante="area" ajuda="Vai na seção “2. DO PEDIDO” da carta.">
+            <textarea name="justificativa" autoComplete="off" rows={5} required value={justificativa}
               onChange={e => setJustificativa(e.target.value)} />
-          </div>
+          </Campo>
         </>
       )}
-      <div className="form-inline">
-        <button type="submit" className="btn btn--primario" disabled={ocupado}>{ocupado ? "Criando…" : "Criar ofício"}</button>
-        <button type="button" className="btn" onClick={aoCancelar}>Cancelar</button>
+      <div className="k-botao-lista">
+        <button type="submit" className="k-botao k-botao--cheio" disabled={ocupado} aria-busy={ocupado || undefined}>{ocupado ? "Criando…" : "Criar ofício"}</button>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoCancelar}>Cancelar</button>
       </div>
     </form>
   );
@@ -174,6 +169,7 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   const [justificativa, setJustificativa] = useState("");
   const [tentou, setTentou] = useState(false);   // clicou em Enviar: so' ai' o campo mostra o que falta
   const [descartando, setDescartando] = useState(false);
+  const [motivo, setMotivo] = useState("");
   const avisar = useMensagem();
   useEffect(() => { setCorpo(p.corpo_carta || p.corpo_padrao || ""); }, [p.id, p.corpo_carta, p.corpo_padrao]);
   const editavel = podeEditar && p.origem === "sistema" && !["enviado", "descartado"].includes(p.situacao);
@@ -223,58 +219,59 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
   }
   const itens = itensDoPleito(p);
 
+  const situacao = p.situacao === "enviado" ? `enviado ${p.enviado_em ? fmtDataPura(p.enviado_em.slice(0, 10)) : ""}`.trim() : p.situacao;
   return (
-    <section className="cartao" aria-labelledby={`pleito-${p.id}`} id={`oficio-${p.id}`}>
-      <div className="cartao__cabeca">
-        <h3 className="cartao__titulo" id={`pleito-${p.id}`}>
-          {p.rotulo}{contexto ? ` (${contexto})` : ""}{p.numero_oficio ? ` · ${p.numero_oficio}` : ""}
-        </h3>
-        <Selo situacao={p.situacao === "enviado" ? "feito" : undefined}>
-          {p.situacao === "enviado" ? `enviado ${p.enviado_em ? fmtDataPura(p.enviado_em.slice(0, 10)) : ""}` : p.situacao}
-        </Selo>
-        {p.origem === "cadastro" && <Selo>Antes do sistema</Selo>}
-      </div>
-      {desfecho && <p className="cartao__corpo campo__nota">{desfecho}</p>}
-      {cadeiaDoPleito(p).map((t, i) => <p key={i} className="cartao__corpo campo__nota">{t}</p>)}
-      {p.origem === "sistema" && p.situacao !== "enviado" && (
-        <div className="cartao__corpo pilha">
-          {erro && <Falha>{erro}</Falha>}
-          {reserva && <LiberarEnvio tabela="pleitos" id={p.id} reserva={reserva} aoLiberar={() => { setErro(""); aoMudar(); }} />}
+    <section className="k-cartao" aria-labelledby={`pleito-${p.id}`} id={`oficio-${p.id}`}>
+      <CabecaCartao nivel={3} id={`pleito-${p.id}`}
+        titulo={<>{p.rotulo}{contexto ? ` (${contexto})` : ""}{p.numero_oficio ? ` · ${p.numero_oficio}` : ""}</>}
+        acoes={<span className="k-botao-lista">
+          <Selo tom={p.situacao === "enviado" ? "bom" : "neutro"} pequeno>{situacao}</Selo>
+          {p.origem === "cadastro" && <Selo pequeno>Antes do sistema</Selo>}
+        </span>} />
+      <div className="k-pilha k-pilha--4">
+        {desfecho && <p className="k-texto k-texto--pequeno k-texto-fraco">{desfecho}</p>}
+        {cadeiaDoPleito(p).map((t, i) => <p key={i} className="k-texto k-texto--pequeno k-texto-fraco">{t}</p>)}
+        {p.origem === "sistema" && p.situacao !== "enviado" && (<>
+          {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+          {reserva && <div className="ta-legado"><LiberarEnvio tabela="pleitos" id={p.id} reserva={reserva} aoLiberar={() => { setErro(""); aoMudar(); }} /></div>}
 
           {itens.length > 0 && (
-            <div>
-              <span className="painel__titulo">Anexos</span>
-              <Checklist itens={itens} legenda={`Anexos de ${p.rotulo}`} editavel={editavel} ocupado={ocupado}
-                aoAnexar={(tipo, input) => arquivo(`/api/pleitos/${p.id}/anexos`, { tipo }, input)}
-                aoRemover={(id, nome) => void agir(async () => {
-                  // #1046: remove no primeiro clique; o Desfazer (15 s) devolve o anexo, e a recusa aparece no cartao
-                  await api(`/api/pleitos/${p.id}/anexos/${id}/remover`, { method: "POST" });
-                  avisar({ titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(),
-                    desfazer: () => void agir(async () => {
-                      await api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" });
-                      avisar({ titulo: "Anexo de volta.", texto: nome });
-                    }) });
-                })} />
+            <div className="k-pilha k-pilha--2">
+              <h4 className="k-form__legenda">Anexos</h4>
+              <div className="ta-legado">
+                <Checklist itens={itens} legenda={`Anexos de ${p.rotulo}`} editavel={editavel} ocupado={ocupado}
+                  aoAnexar={(tipo, input) => arquivo(`/api/pleitos/${p.id}/anexos`, { tipo }, input)}
+                  aoRemover={(id, nome) => void agir(async () => {
+                    // #1046: remove no primeiro clique; o Desfazer (15 s) devolve o anexo, e a recusa aparece no cartao
+                    await api(`/api/pleitos/${p.id}/anexos/${id}/remover`, { method: "POST" });
+                    avisar({ titulo: "Anexo removido.", texto: nome, prazoAbsoluto: prazoDoDesfazer(),
+                      desfazer: () => void agir(async () => {
+                        await api(`/api/pleitos/${p.id}/anexos/${id}/desfazer-remocao`, { method: "POST" });
+                        avisar({ titulo: "Anexo de volta.", texto: nome });
+                      }) });
+                  })} />
+              </div>
             </div>
           )}
 
           {/* issue #272: a previsao por competencia se confere antes de montar a carta */}
           {/* a reiteracao nao traz cronograma (#277): a previsao e' a do pleito reiterado */}
-          {editavel && p.tipo === "reajuste" && p.reemissao !== "reiteracao" && <PleitoPrevisao pleitoId={p.id} dataBase={p.data_base_mes} ciclo={p.ciclo} aoGravar={aoMudar} />}
+          {editavel && p.tipo === "reajuste" && p.reemissao !== "reiteracao" && (
+            <div className="ta-legado"><PleitoPrevisao pleitoId={p.id} dataBase={p.data_base_mes} ciclo={p.ciclo} aoGravar={aoMudar} /></div>
+          )}
 
-          <div className="pilha">
+          <div className="k-pilha k-pilha--2">
             {/* montada a carta, o texto recolhe; montar e baixar ficam fora dele, sempre a' vista */}
-            <CartaRecolhivel id={`carta-pleito-${p.id}`} linhas={12} valor={corpo} desabilitado={!editavel} aoMudar={setCorpo}
-              montada={!!p.nome_documento} />
+            <TextoDaCarta id={`carta-pleito-${p.id}`} valor={corpo} desabilitado={!editavel} aoMudar={setCorpo} montada={!!p.nome_documento} />
             {editavel && (
-              <div className="form-inline">
+              <div className="k-botao-lista">
                 {/* primario so' enquanto a carta nao foi montada: depois dela o passo e' assinar e enviar */}
-                <button type="button" className={`btn${p.nome_documento ? "" : " btn--primario"}`} disabled={ocupado}
+                <button type="button" className={`k-botao ${p.nome_documento ? "k-botao--contorno" : "k-botao--cheio"}`} disabled={ocupado}
                   onClick={() => agir(() => api(`/api/pleitos/${p.id}/montar`, { method: "POST", body: JSON.stringify({ corpo }) }))}>
                   {ocupado ? "Montando…" : "Montar carta"}
                 </button>
                 {p.nome_documento && (
-                  <a className="btn" href={`/api/pleitos/${p.id}/documento`}>
+                  <a className="k-botao k-botao--contorno" href={`/api/pleitos/${p.id}/documento`}>
                     Baixar{p.montado_paginas ? ` (${p.montado_paginas} páginas)` : ""}
                   </a>
                 )}
@@ -283,28 +280,29 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
           </div>
 
           {p.nome_documento && editavel && (
-            <div className="campo">
-              <span className="campo__rotulo">PDF assinado no DocuSign</span>
-              <label className="btn espelho__anexar">
-                {p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}
-                <input type="file" accept="application/pdf" className="espelho__arquivo" aria-label="Anexar o PDF assinado"
+            <div className="k-campo">
+              <span className="k-campo__rotulo">PDF assinado no DocuSign</span>
+              {/* .k-anexo--botao: o k-botao por cima do input escondido, com o foco visivel (:focus-within) */}
+              <label className="k-anexo k-anexo--botao">
+                <span className="k-botao k-botao--contorno k-botao--pequeno">{p.assinado_arquivo ? "Trocar o assinado" : "Anexar o assinado"}</span>
+                <input type="file" accept="application/pdf" className="k-so-leitor" aria-label="Anexar o PDF assinado"
                   onChange={ev => arquivo(`/api/pleitos/${p.id}/assinado`, {}, ev.currentTarget)} />
               </label>
             </div>
           )}
           {/* so' a divergencia do assinado aparece; conferido, o selo da situacao basta */}
           {p.conferencia && !p.conferencia.ok && (
-            <ul className="lista-simples">{p.conferencia.avisos.map(a => <li key={a.codigo} className="notas__diverge">{a.mensagem}</li>)}</ul>
+            <Aviso tom="alerta" titulo="O assinado não confere com a carta montada">{p.conferencia.avisos.map(a => a.mensagem).join(" · ")}</Aviso>
           )}
 
           {p.pendencias.length > 0 && (
-            <div>
-              <span className="painel__titulo">O que falta</span>
-              <Pendencias itens={p.pendencias} />
+            <div className="k-pilha k-pilha--2">
+              <h4 className="k-form__legenda">O que falta</h4>
+              <ListaPendencias itens={p.pendencias} />
               {/* issue #447: a curva S fora dos dados de agora se troca sem montar de novo (a carta assinada fica) */}
               {editavel && p.pendencias.some(x => x.codigo === "curva_s") && (
-                <div className="form-inline">
-                  <button type="button" className="btn" disabled={ocupado}
+                <div className="k-botao-lista">
+                  <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" disabled={ocupado}
                     onClick={() => agir(async () => { await api(`/api/pleitos/${p.id}/curva-s`, { method: "POST" }); setPrevia(null); })}>
                     Atualizar curva S
                   </button>
@@ -313,20 +311,17 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
             </div>
           )}
 
-          {editavel && p.nome_documento && !previa && (
-            <div className="form-inline">
-              <button type="button" className="btn btn--primario" disabled={ocupado} onClick={abrirPrevia}>Prévia do e-mail</button>
+          {editavel && (
+            <div className="k-botao-lista">
+              {p.nome_documento && !previa && (
+                <button type="button" className="k-botao k-botao--cheio" disabled={ocupado} onClick={abrirPrevia}>Prévia do e-mail</button>
+              )}
+              <button type="button" className="k-botao k-botao--texto k-botao--pequeno" disabled={ocupado} onClick={() => { setMotivo(""); setErro(""); setDescartando(true); }}>Descartar</button>
             </div>
           )}
-          {editavel && (descartando
-            ? <FormMotivo id={`descartar-pleito-${p.id}`} titulo="Descartar este ofício" rotulo="Motivo (obrigatório)"
-                acao="Descartar o ofício" acaoOcupada="Descartando…" ocupado={ocupado}
-                aoFechar={() => setDescartando(false)}
-                aoConfirmar={motivo => void agir(() => api(`/api/pleitos/${p.id}/descartar`, { method: "POST", body: JSON.stringify({ motivo }) }))} />
-            : <button type="button" className="btn btn--pequeno" disabled={ocupado} onClick={() => setDescartando(true)}>Descartar</button>)}
 
           {previa && (
-            <div aria-label="Prévia do e-mail">
+            <div aria-label="Prévia do e-mail" className="ta-legado">
               <ComporEmail key={p.id} ocupado={ocupado} anexos={previa.anexos}
                 validarAntes={validarAntes}
                 inicial={{ para: previa.para, copia: previa.copia, cco: [], assunto: previa.assunto, corpo: previa.corpo }}
@@ -354,11 +349,62 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
               )}
             </div>
           )}
-        </div>
-      )}
-      {p.situacao === "enviado" && p.envio_justificativa && (
-        <div className="cartao__corpo"><CaixaAviso nivel="atencao">Enviado com ressalva: {p.envio_justificativa}</CaixaAviso></div>
+        </>)}
+        {p.situacao === "enviado" && p.envio_justificativa && (
+          <Aviso tom="alerta" linha>Enviado com ressalva: {p.envio_justificativa}</Aviso>
+        )}
+      </div>
+      {descartando && (
+        <Janela titulo="Descartar este ofício" largura="media" formulario perigo aoFechar={() => { if (!ocupado) setDescartando(false); }}
+          texto={`${p.rotulo}${p.numero_oficio ? ` · ${p.numero_oficio}` : ""}: o ofício sai da lista de trabalho e o motivo fica no histórico.`}
+          pe={<>
+            <button type="button" className="k-botao k-botao--contorno" onClick={() => setDescartando(false)} disabled={ocupado}>Cancelar</button>
+            <button type="button" className="k-botao k-botao--perigo" disabled={!motivo.trim() || ocupado} aria-busy={ocupado || undefined}
+              onClick={() => void agir(async () => {
+                await api(`/api/pleitos/${p.id}/descartar`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) });
+                setDescartando(false);
+              })}>{ocupado ? "Descartando…" : "Descartar o ofício"}</button>
+          </>}>
+          {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+          <Campo rotulo="Motivo" id={`descartar-pleito-${p.id}`} variante="area" obrigatorio>
+            <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
+          </Campo>
+        </Janela>
       )}
     </section>
+  );
+}
+
+/** O texto da carta no kit (issue #1082): recolhe depois de montada, e reabrir e' escolha de quem vai editar. O "# " no
+ *  comeco da linha e' a marca do titulo de secao (carta.py); a ajuda diz isso. */
+function TextoDaCarta({ id, valor, desabilitado, aoMudar, montada }: {
+  id: string; valor: string; desabilitado: boolean; aoMudar: (v: string) => void; montada: boolean;
+}) {
+  const [aberta, setAberta] = useState(!montada);
+  useEffect(() => { if (montada) setAberta(false); }, [montada]);
+  const titulos = /^# /m.test(valor);
+  return (
+    <details className="ob-recolhe" open={aberta} onToggle={ev => setAberta(ev.currentTarget.open)}>
+      <summary id={`${id}-titulo`}>Texto da carta</summary>
+      <div className="k-campo k-campo--area">
+        <textarea id={id} name={id} className="k-campo__entrada" autoComplete="off" rows={12} value={valor} disabled={desabilitado}
+          aria-labelledby={`${id}-titulo`} aria-describedby={titulos ? `${id}-ajuda` : undefined} onChange={e => aoMudar(e.target.value)} />
+        {titulos && <p className="k-campo__ajuda" id={`${id}-ajuda`}>A linha que começa com # sai na carta como título de seção, em negrito e sem o #.</p>}
+      </div>
+    </details>
+  );
+}
+
+/** "O que falta" do oficio no kit: o nivel vai no selo (forma e palavra), nunca so' na cor (F-46). Certidao e' critico. */
+function ListaPendencias({ itens }: { itens: Pendencia[] }) {
+  return (
+    <ul className="k-lista k-lista--compacta k-lista--sem-fio">
+      {itens.map((q, i) => (
+        <li key={i} className="k-lista__item">
+          <span className="k-lista__textos"><span className="k-lista__titulo">{q.mensagem}</span></span>
+          <span className="k-lista__acao">{q.codigo === "certidao" ? <Selo tom="ruim" pequeno>Crítico</Selo> : <Selo tom="alerta" pequeno>Atenção</Selo>}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

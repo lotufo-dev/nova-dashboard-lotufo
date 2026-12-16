@@ -15,7 +15,7 @@ import { Aviso, CabecaCartao, Campo, Carregando, Falha, Selo, Vazio, type TomSel
 // um cartao por data-base, com ancora (`#db-2023-01`): o ciclo corrente (situacao, apostilamento, resposta do orgao), os
 // pleitos do ciclo, a tabela por competencia e a linha do tempo do ciclo (issue #275), e os ciclos passados recolhidos.
 // Com mais de uma data-base, um indice no topo leva a cada uma. O calendario mora em `app/reajuste.py`; a tela so'
-// desenha. So' o oficio em elaboracao (CartaoPleito, NovoPleito) segue no desenho antigo, na ilha `.ta-legado`.
+// desenha. O oficio em elaboracao (CartaoPleito, NovoPleito) tambem esta' no kit desde a #1082.
 
 // o mes, a parte do contrato a que a base se aplica (D7: "itens SICRO", "itens SINAPI") e o indice que a corrige
 function rotuloDataBase(mes: string, c: CicloApi) {
@@ -481,14 +481,12 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
   const conhecidas = new Set(dataBases.map(db => db.data_base_mes));
   const gruposFora = grupos.filter(g => g.data_base_mes === null || !conhecidas.has(g.data_base_mes));
   // o oficio enviado (ou do cadastro) e' uma linha da lista do cartao (F-74); o que ainda se trabalha segue no
-  // CartaoPleito, que traz o formulario e fica na ilha da identidade antiga
+  // CartaoPleito, que traz o formulario (no kit desde a #1082)
   const linhasDe = (ps: Pleito[], ciclo?: Ciclo) => ps.filter(pleitoEmLinha).map(p => (
     <LinhaPleito key={p.id} p={p} desfecho={desfechoDoPleito(p, termos, ciclo)} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
   ));
   const emTrabalho = (ps: Pleito[]) => ps.filter(p => !pleitoEmLinha(p)).map(p => (
-    <div key={p.id} className="ta-legado">
-      <CartaoPleito p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
-    </div>
+    <CartaoPleito key={p.id} p={p} podeEditar={podeEditar} aoMudar={() => void carregar()} contexto={p.ciclo ? `ciclo de ${p.ciclo}` : undefined} />
   ));
   const listaDePleitos = (ps: Pleito[], ciclo?: Ciclo) => {
     const linhas = linhasDe(ps, ciclo);
@@ -658,31 +656,22 @@ export default function Reajuste({ contratoId, podeEditar }: { contratoId: numbe
                   aoGravar={() => { setRespondendo(null); setFoco(`db-${db.data_base_mes}`); void carregar(); }}
                   aoCancelar={() => { setRespondendo(null); setFoco(`responder-${db.data_base_mes}`); }} />)}
               {reemitindo && (
-                <div className="ta-legado">
-                  <section className="cartao" aria-labelledby={`titulo-reemitir-${db.data_base_mes}`}>
-                    <div className="cartao__cabeca">
-                      <h3 className="cartao__titulo" id={`titulo-reemitir-${db.data_base_mes}`}>
-                        {ACAO_REEMISSAO[reemitindo.reemissao].titulo} {reemitindo.anterior.numero_oficio ?? "sem número"}
-                      </h3>
-                    </div>
-                    <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
-                      reemite={{ id: reemitindo.anterior.id, reemissao: reemitindo.reemissao }}
-                      aoCriar={p => { setReemitir(null); setFoco(`oficio-${p.id}`); void carregar(); }}
-                      aoCancelar={() => { setReemitir(null); setFoco(`reemitir-${reemitindo.reemissao}-${db.data_base_mes}`); }} />
-                  </section>
-                </div>
+                <section className="k-cartao" aria-labelledby={`titulo-reemitir-${db.data_base_mes}`}>
+                  <CabecaCartao nivel={3} id={`titulo-reemitir-${db.data_base_mes}`}
+                    titulo={`${ACAO_REEMISSAO[reemitindo.reemissao].titulo} ${reemitindo.anterior.numero_oficio ?? "sem número"}`} />
+                  <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
+                    reemite={{ id: reemitindo.anterior.id, reemissao: reemitindo.reemissao }}
+                    aoCriar={p => { setReemitir(null); setFoco(`oficio-${p.id}`); void carregar(); }}
+                    aoCancelar={() => { setReemitir(null); setFoco(`reemitir-${reemitindo.reemissao}-${db.data_base_mes}`); }} />
+                </section>
               )}
               {novo === db.data_base_mes && (
-                <div className="ta-legado">
-                  <section className="cartao" aria-labelledby={`titulo-novo-${db.data_base_mes}`}>
-                    <div className="cartao__cabeca">
-                      <h3 className="cartao__titulo" id={`titulo-novo-${db.data_base_mes}`}>Novo pleito da data-base {mesAno(db.data_base_mes)}</h3>
-                    </div>
-                    <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
-                      aoCriar={p => { setNovo(null); setFoco(`oficio-${p.id}`); void carregar(); }}
-                      aoCancelar={() => { setNovo(null); setFoco(`enviar-pleito-${db.data_base_mes}`); }} />
-                  </section>
-                </div>
+                <section className="k-cartao" aria-labelledby={`titulo-novo-${db.data_base_mes}`}>
+                  <CabecaCartao nivel={3} id={`titulo-novo-${db.data_base_mes}`} titulo={`Novo pleito da data-base ${mesAno(db.data_base_mes)}`} />
+                  <NovoPleito contratoId={contratoId} tipo="reajuste" dataBase={db.data_base_mes}
+                    aoCriar={p => { setNovo(null); setFoco(`oficio-${p.id}`); void carregar(); }}
+                    aoCancelar={() => { setNovo(null); setFoco(`enviar-pleito-${db.data_base_mes}`); }} />
+                </section>
               )}
               {temPleitos && (
                 <div className="k-pilha k-pilha--2">

@@ -19,7 +19,7 @@ import { diaLocal, fmtDataPura } from "./tempo";
 // tempo da execucao e da vigencia, a folga, a paralisacao e o ritmo), os Pedidos e cartas (cada oficio com o
 // desfecho, o envio feito fora do sistema e a resposta do orgao a' prorrogacao), o Encerramento, a Garantia e o
 // Reajuste (o cartao de cada data-base, no kit, em Reajuste.tsx). A regra mora em `app/prazos.py` e `app/pleitos.py`;
-// so' o fluxo do oficio em elaboracao (FluxoOficio) segue no desenho antigo dentro de uma ilha `.ta-legado` (docs/backlog.md).
+// o fluxo do oficio em elaboracao (FluxoOficio) esta' no kit desde a #1082, com ilhas `.ta-legado` so' nas pecas de dentro.
 
 type Instrumento = InstrumentoPrazo & { nova_execucao_fim: string | null; nova_vigencia_fim: string | null };
 type Situacao = {
@@ -435,15 +435,15 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
       <div className="k-pilha k-pilha--4">
         {aviso && <Aviso tom="bom" linha papel="status">{aviso}</Aviso>}
         {novo && (
-          <div className="ta-legado"><section className="cartao" aria-labelledby="ob-t-novo">
-            <div className="cartao__cabeca"><h3 className="cartao__titulo" id="ob-t-novo">{novo === "prazo" ? "Novo pedido de prorrogação" : "Nova comunicação de conclusão"}</h3></div>
+          <section className="k-cartao" aria-labelledby="ob-t-novo">
+            <CabecaCartao nivel={3} id="ob-t-novo" titulo={novo === "prazo" ? "Novo pedido de prorrogação" : "Nova comunicação de conclusão"} />
             <NovoPleito contratoId={contratoId} tipo={novo} sugestao={novo === "prazo" ? dados.sugestao : undefined}
               aoCriar={() => { setNovo(null); recarregar(); }} aoCancelar={() => setNovo(null)} />
-          </section></div>
+          </section>
         )}
         {emTrabalho.map(p => (
           <div key={p.id} className="k-pilha k-pilha--2 ob-ancora" id={`oficio-${p.id}`}>
-            <div className="ta-legado"><CartaoPleito p={p} podeEditar={podeEditar} aoMudar={recarregar} /></div>
+            <CartaoPleito p={p} podeEditar={podeEditar} aoMudar={recarregar} />
             {podeEditar && p.situacao !== "descartado" && (
               <div className="k-botao-lista">
                 <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "fora", p })}>Registrar envio externo</button>
