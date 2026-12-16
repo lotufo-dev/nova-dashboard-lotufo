@@ -1,3 +1,4 @@
+import { useId } from "react";
 import CampoValor from "./CampoValor";
 import { brl } from "./formato";
 import { Campo, Grade } from "./medicaoKit";
@@ -22,11 +23,16 @@ export const pontoDoRotulo = (rotulo: string) => rotulo.match(/\(([^()]+)\)\s*$/
 /** Como os campos se arrumam: por natureza e, quando toda natureza tem os mesmos pontos (dois ou mais, um campo por
  *  ponto), em tabela. O parentese que nao e' ponto ("cheio do consórcio", "total") nao se repete entre as naturezas
  *  com os mesmos nomes, e o campo cai na arrumacao por grupos. */
-export function arrumarEntradas(entradas: Entrada[], tipoMedicao?: string): Layout {
-  let grupos: Grupo[] = ORDEM.map(n => ({ natureza: n, titulo: TITULO_GRUPO[n], entradas: entradas.filter(e => e.natureza === n) }))
+export function arrumarEntradas(entradas: Entrada[], tipoMedicao?: string, valores: Record<string, string> = {}): Layout {
+  // natureza que nao esta' em ORDEM (o backend hoje so' aceita as tres) ganha grupo proprio no fim: nenhum campo some
+  const naturezas = [...ORDEM, ...new Set(entradas.map(e => e.natureza).filter(n => !(ORDEM as readonly string[]).includes(n)))];
+  let grupos: Grupo[] = naturezas.map(n => ({ natureza: n, titulo: TITULO_GRUPO[n] ?? n, entradas: entradas.filter(e => e.natureza === n) }))
     .filter(g => g.entradas.length > 0);
-  // a pagina da medicao que e' so' reajuste nao pede o valor das medicoes (ele e' da medicao principal)
-  if (tipoMedicao === "reajuste" && grupos.some(g => g.natureza === "reajuste")) grupos = grupos.filter(g => g.natureza === "reajuste");
+  // a pagina da medicao que e' so' reajuste nao pede o valor das medicoes (ele e' da medicao principal). O grupo que ja'
+  // tem valor (o "Gerar novamente" parte da versao vigente) continua a vista: valor escondido nao vai ao servidor calado.
+  const vazio = (g: Grupo) => g.entradas.every(e => !(valores[e.chave] ?? "").trim());
+  if (tipoMedicao === "reajuste" && grupos.some(g => g.natureza === "reajuste"))
+    grupos = grupos.filter(g => g.natureza === "reajuste" || !vazio(g));
   const pontosDe = (g: Grupo) => g.entradas.map(e => pontoDoRotulo(e.rotulo));
   const primeiro = grupos[0] ? pontosDe(grupos[0]) : [];
   const mesmos = (p: (string | null)[]) => p.length === primeiro.length && new Set(p).size === p.length
@@ -48,7 +54,8 @@ export const centavosDoTexto = (t: string) => {
 export default function EspelhoEntradas({ entradas, tipoMedicao, valores, aoMudar }: {
   entradas: Entrada[]; tipoMedicao?: string; valores: Record<string, string>; aoMudar: (chave: string, valor: string) => void;
 }) {
-  const layout = arrumarEntradas(entradas, tipoMedicao);
+  const layout = arrumarEntradas(entradas, tipoMedicao, valores);
+  const idBase = useId();
   const campo = (en: Entrada, rotulado: boolean) => (
     // issue #589: o reajuste negativo entra com o sinal (abate na nota da medicao)
     <CampoValor id={`esp-${en.chave}`} name={en.chave} className="k-campo__entrada k-num" placeholder="R$ 0,00…"
@@ -58,8 +65,8 @@ export default function EspelhoEntradas({ entradas, tipoMedicao, valores, aoMuda
   if (layout.tipo === "grupos") return (
     <>
       {layout.grupos.map(g => (
-        <section key={g.natureza} className="k-form__secao" aria-label={g.titulo}>
-          <h4 className="k-form__secao-titulo">{g.titulo}</h4>
+        <section key={g.natureza} className="k-form__secao" aria-labelledby={`${idBase}-${g.natureza}`}>
+          <h4 className="k-form__secao-titulo" id={`${idBase}-${g.natureza}`}>{g.titulo}</h4>
           <Grade n={g.entradas.length === 1 ? 2 : 4}>
             {g.entradas.map(en => <Campo key={en.chave} rotulo={en.rotulo} id={`esp-${en.chave}`}>{campo(en, true)}</Campo>)}
           </Grade>
@@ -69,8 +76,8 @@ export default function EspelhoEntradas({ entradas, tipoMedicao, valores, aoMuda
   );
   const total = (g: Grupo) => g.entradas.reduce((t, e) => t + centavosDoTexto(valores[e.chave] ?? ""), 0);
   return (
-    <section className="k-form__secao" aria-label="Valores do espelho">
-      <h4 className="k-form__secao-titulo">{layout.grupos.map(g => g.titulo).join(" e ")}</h4>
+    <section className="k-form__secao" aria-labelledby={`${idBase}-tabela`}>
+      <h4 className="k-form__secao-titulo" id={`${idBase}-tabela`}>{layout.grupos.map(g => g.titulo).join(" e ")}</h4>
       <div className="k-cartao__rolagem">
         <table className="k-tabela k-tabela--compacta espelho-entradas">
           <thead className="k-tabela__cabeca">

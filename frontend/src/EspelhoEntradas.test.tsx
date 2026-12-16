@@ -63,6 +63,17 @@ describe("valores do Gerar espelho (#1084)", () => {
     expect(screen.getByLabelText("Valor do reajuste")).toBeTruthy();
   });
 
+  it("na medição de reajuste, o grupo da medição que já tem valor (Gerar novamente) continua à vista", () => {
+    const l = arrumarEntradas(SIMPLES, "reajuste", { medicao: "50.000,00", reajuste: "" });
+    expect(l.grupos.map(g => g.natureza)).toEqual(["medicao", "reajuste"]);
+    expect(arrumarEntradas(SIMPLES, "reajuste", { medicao: "" }).grupos.map(g => g.natureza)).toEqual(["reajuste"]);
+  });
+
+  it("natureza desconhecida ganha grupo próprio, nenhum campo some", () => {
+    const l = arrumarEntradas([...SIMPLES, { chave: "x", rotulo: "Outro valor", natureza: "outra" }]);
+    expect(l.grupos.flatMap(g => g.entradas.map(e => e.chave))).toEqual(["medicao", "reajuste", "x"]);
+  });
+
   it("parêntese que não é local (cheio do consórcio) fica nos grupos", () => {
     const l = arrumarEntradas([
       { chave: "a", rotulo: "Valor da medição (cheio do consórcio)", natureza: "medicao" },
