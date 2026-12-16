@@ -1316,3 +1316,32 @@ def test_deploy_espera_o_primeiro_200_antes_de_julgar_a_saude():
     saudavel = codigo[codigo.index("function SaudavelENovo"):codigo.index("function DiagnosticoPorta")]
     # espera antes da conferencia de sempre (200, instalacao, processo novo), que continua decidindo
     assert saudavel.index("EsperarPrimeiraResposta") < saudavel.index("Saudavel -ExigirInstalacao:$ExigirInstalacao")
+
+
+def test_rodar_producao_anota_cada_passo_da_subida_no_diario():
+    # Issue #1008 (queda da VM de 16/12/2026): a subida do boot ficou 11 minutos sem abrir a porta e sem uma linha
+    # no dashboard.log. O diario em logs\subida.log diz onde ela parou; falha ao escrever nao derruba a subida.
+    script = _ler("rodar_producao.ps1")
+    codigo = _codigo(script)
+    assert '$diarioSubida = Join-Path $Raiz "logs\\subida.log"' in codigo
+    corpo = codigo[codigo.index("function Marcar"):codigo.index('Marcar "inicio"')]
+    assert "try {" in corpo and "catch {}" in corpo
+    assert codigo.index('Marcar "inicio"') < codigo.index("comum_acl.ps1")
+    assert codigo.index('Marcar "endurecendo') < codigo.index("foreach ($pasta in $dados, $backups, $logs)")
+    assert codigo.index('Marcar "iniciando o uvicorn') < codigo.index("-m uvicorn")
+    assert codigo.rindex("-m uvicorn") < codigo.index('Marcar "uvicorn saiu"')
+
+
+def test_rodar_producao_nao_varre_os_backups_duas_vezes_e_segue_endurecendo_cada_pasta():
+    # Issue #1008: backups fica dentro de dados, cujo /reset /T e dono recursivo ja' passam por cada snapshot.
+    # Repetir a varredura dobrava o tempo da subida; o container de backups segue restrito e conferido.
+    script = _ler("rodar_producao.ps1")
+    codigo = _codigo(script)
+    assert '$backups = Join-Path $dados "backups"' in codigo
+    laco = codigo[codigo.index("foreach ($pasta in $dados, $backups, $logs)"):]
+    laco = laco[:laco.index("\n}\n")]
+    assert "$dentroDeDados = $pasta -eq $backups" in laco
+    assert laco.index("if (-not $dentroDeDados) {") < laco.index('& icacls (Join-Path $pasta "*") /reset /T /Q')
+    assert "Set-DonoAdministradores -Caminho $pasta -Recursivo:(-not $dentroDeDados)" in laco
+    assert '/inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"' in laco
+    assert "Assert-AclSomenteSistemaEAdmins" in laco
