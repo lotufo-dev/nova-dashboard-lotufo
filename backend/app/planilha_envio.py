@@ -19,8 +19,8 @@ import io
 import re
 import zipfile
 
-from app import (arquivos, auditoria, carta, cartas_medicao, correio, db, envio_reserva, espelhos, medicoes, oficios,
-                 pleitos, tempo, texto)
+from app import (arquivos, auditoria, carta, cartas_medicao, correio, db, destinatarios, envio_reserva, espelhos, medicoes,
+                 oficios, pleitos, tempo)
 from app.protocolo import AnexosMudaram     # a mesma recusa (com `codigo`) do envio da nota e do protocolo
 # issue #462: a mesma regra cobra (ou nao) a peca na etapa `medicao` do protocolo
 from app.protocolo import PECA_NO_OFICIO, tipos_no_oficio
@@ -63,7 +63,6 @@ FAMILIAS_SEM_ENVIO = tuple(SEM_ENVIO)
 CANAIS = ("email", "portal")
 NO_PORTAL = "Este órgão recebe pelo portal: baixe o pacote e registre o envio"
 SEM_PACOTE = "Este órgão recebe por e-mail: o pacote é só do envio pelo portal"
-MIN_JUSTIFICATIVA = 10
 EXTENSOES_PECA = ("pdf", "xlsx")
 ROTULO_NATUREZA = {"execucao": "Medição", "projeto": "Projeto", "reajuste": "Reajuste"}
 # data fixa dentro do zip: o mesmo arquivo da o mesmo zip (e o mesmo tamanho) na previa e no envio
@@ -612,7 +611,8 @@ def previa_complemento(conn, medicao_id: int, remetente: str | None = None, hoje
     t = carta.config(conn).get("planilha") or {}
     textos = {k: t.get(f"complemento_{k}_{familia}") or t.get(f"complemento_{k}") or padrao
               for k, padrao in (("assunto", ASSUNTO_COMPLEMENTO), ("corpo", CORPO_COMPLEMENTO))}
-    para, copia = pleitos._destinatarios(conn, regras, c, hoje)
+    para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
+                                             destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
     if remetente:
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
@@ -730,7 +730,9 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     anexos = _anexos(conn, c, m, v, oficio, no_oficio, cartas)
     presentes = {p["tipo"] for p in pecas(conn, medicao_id)} - no_oficio     # so' o que vai (lista do corpo)
     campos = _campos(c, m, v, oficio, _lista_anexos(regras, m, anexos, presentes))
-    para, copia = pleitos._destinatarios(conn, regras, c, hoje)     # protocolo do orgao, fiscal e as copias
+    # protocolo do orgao, fiscal e as copias; #993 (P37): com envio anterior do contrato, o Para e o Cc dele
+    para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
+                                             destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes), como no protocolo
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
@@ -823,12 +825,12 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
         raise ValueError("Anexos acima do limite do e-mail")
     _conferir_anexos(anexos_previa, pv["anexos"])
     if pendencias_previa is not None and sorted(pendencias_previa) != sorted(p["mensagem"] for p in pv["pendencias"]):
-        # #953 (parte C): a conferencia do assinado terminou depois da previa; a justificativa foi escrita para outra lista
+        # #953 (parte C): a conferencia do assinado terminou depois da previa; a confirmacao foi de outra lista
         raise AnexosMudaram("As pendências mudaram depois da prévia: confira a prévia de novo antes de enviar")
+    # #993 (P28, docs/adr/0002, emenda de 07/12/2026): nenhum envio pede motivo. A pendencia sai com a confirmacao da
+    # lista na janela (`pendencias_previa`, conferida acima); a auditoria grava a lista. A justificativa escrita, se vier
+    # (aba aberta antes do deploy), fica gravada sem ser exigida
     justificativa = (justificativa or "").strip() or None
-    if pv["pendencias"] and len(justificativa or "") < MIN_JUSTIFICATIVA:
-        raise ValueError(f"{texto.contar(len(pv['pendencias']), 'pendência', 'pendências')} na prévia: informe a justificativa "
-                         f"(ao menos {MIN_JUSTIFICATIVA} caracteres) para enviar assim")
     # Reserva atomica antes do e-mail: dois cliques simultaneos mandam um e-mail so'. A condicao da reserva
     # (envio_reserva._CONDICAO) confere, no mesmo UPDATE, que a versao ainda e' a vigente e a medicao ainda envia.
     with db.mutacao(conn):

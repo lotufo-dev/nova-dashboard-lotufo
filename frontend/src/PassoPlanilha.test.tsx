@@ -209,7 +209,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(corpo.para).toEqual(["protocolo@exemplo.com.br"]);
     expect(corpo.anexos_previa).toEqual(PREVIA.anexos);
     expect(corpo.pendencias_previa).toEqual([]);          // #953 (parte C): o que a pessoa viu na previa
-    expect(corpo.justificativa).toBeNull();
+    expect(corpo.justificativa).toBeUndefined();       // #993: nenhum envio pede motivo
     expect(await screen.findByText("Planilha enviada ao órgão.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).toHaveBeenCalled();
@@ -217,7 +217,7 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(within(linha).getByText("Pelo sistema")).toBeTruthy();
   });
 
-  it("envio pelo sistema com pendência pede a justificativa antes de sair", async () => {
+  it("envio pelo sistema com pendência abre a confirmação da lista e sai sem justificativa (#993)", async () => {
     servidor(() => detalhe(), { "/api/medicoes/5/envio-planilha/previa": { ...PREVIA, pendencias: [{ codigo: "peca", mensagem: "Falta a peça que o órgão exige: Memória de cálculo" }] } });
     passo();
     fireEvent.click(await screen.findByRole("button", { name: "Enviar ao órgão" }));
@@ -225,17 +225,26 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
     expect(await within(janela).findByText("Falta a peça que o órgão exige: Memória de cálculo")).toBeTruthy();
+    expect(within(janela).queryByLabelText(/Justificativa/)).toBeNull();
     fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
-    expect(await within(janela).findByText("Escreva a justificativa, com 10 caracteres ou mais.")).toBeTruthy();
+    // a janela de confirmacao lista o que falta; nada sai antes do "Confirmar e enviar"
+    const conf = await screen.findByRole("dialog", { name: "Enviar a 4ª medição com pendências?" });
+    expect(within(conf).getByText("Falta a peça que o órgão exige: Memória de cálculo")).toBeTruthy();
+    expect(within(conf).getByText("protocolo@exemplo.com.br")).toBeTruthy();
     expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(false);
-    fireEvent.change(within(janela).getByLabelText(/Justificativa/), { target: { value: "a memória vai no próximo envio" } });
+    // voltar para o e-mail nao envia
+    fireEvent.click(within(conf).getByRole("button", { name: "Voltar para o e-mail" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /com pendências/ })).toBeNull());
+    expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(false);
     fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: /com pendências/ })).getByRole("button", { name: "Confirmar e enviar" }));
     await waitFor(() => expect(api.mock.calls.some(c => c[0] === "/api/medicoes/5/envio-planilha")).toBe(true));
     const corpo = JSON.parse(api.mock.calls.find(c => c[0] === "/api/medicoes/5/envio-planilha")![1].body);
     expect(corpo.pendencias_previa).toEqual(["Falta a peça que o órgão exige: Memória de cálculo"]);
+    expect(corpo.justificativa).toBeUndefined();
   });
 
-  it("pendências que mudaram depois da prévia (#953, parte C): a prévia volta com a lista nova e a justificativa em branco", async () => {
+  it("pendências que mudaram depois da prévia (#953, parte C): a confirmação fecha e a prévia volta com a lista nova", async () => {
     const antes = { ...PREVIA, pendencias: [{ codigo: "carta_conferindo", mensagem: "Carta da medição: a conferência da assinatura ainda está rodando" }] };
     const depois = { ...PREVIA, pendencias: [{ codigo: "carta_conferencia", mensagem: "Carta da medição: Nenhuma página tem o carimbo do DocuSign" }] };
     let previas = 0;
@@ -254,11 +263,11 @@ describe("Passo Planilha e carta: a vez", () => {
     fireEvent.change(within(janela).getByLabelText(/Nº do ofício/), { target: { value: "301" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Montar o e-mail" }));
     expect(await within(janela).findByText(/ainda está rodando/)).toBeTruthy();
-    fireEvent.change(within(janela).getByLabelText(/Justificativa/), { target: { value: "a conferência ainda roda, envio assim" } });
     fireEvent.click(within(janela).getByRole("button", { name: "Enviar a 4ª medição ao órgão" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: /com pendências/ })).getByRole("button", { name: "Confirmar e enviar" }));
     expect(await within(janela).findByText(/Nenhuma página tem o carimbo/)).toBeTruthy();
     expect(within(janela).getByText(/As pendências mudaram depois da prévia/)).toBeTruthy();
-    expect((within(janela).getByLabelText(/Justificativa/) as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByRole("dialog", { name: /com pendências/ })).toBeNull();
   });
 
   it("onde o sistema não envia (MT-PAR, SES), o motivo aparece e fica só o registro externo", async () => {

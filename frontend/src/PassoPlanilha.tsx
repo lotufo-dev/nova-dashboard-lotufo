@@ -23,14 +23,13 @@ import { fmtData, fmtDataPura, fmtMesExtenso, hojeLocal, mesAtualLocal } from ".
 // pPlanilha0 e prevista; janelas.js: enviar-sistema e dar-baixa). A planilha registrada e nao enviada e' o passo da vez:
 // os pares da versao, o formulario "Registrar envio externo" aberto (data, meio, oficio, processo ou link do SIGA e o
 // .eml), "Enviar ao órgão" (a janela de tela cheia do envio pelo sistema: oficio, e-mail montado pela previa do servidor,
-// anexos com o medidor e as pendencias com justificativa) e "Registrar revisão". Embaixo, o conteudo do envio e os
+// anexos com o medidor e as pendencias, confirmadas numa janela antes de sair) e "Registrar revisão". Embaixo, o conteudo do envio e os
 // documentos que o orgao exige. A revisao registrada e nao enviada volta a ser a vez ("… · Versão 2"). Feito, o passo mostra
 // os envios. A prevista mostra so' "Iniciar esta medição" (e "Dar baixa" na antiga, para a administracao). As chamadas e as
 // regras sao as do CartaoPlanilha (identidade antiga): `medicao_planilhas` e `planilha_envio` no servidor; a tela so'
 // mostra o que ele devolve. O registro do envio externo tem "Desfazer" de 15 s na mensagem flutuante.
 
 const ESTADOS_COM_ACAO = ["planilha_gerada", "planilha_enviada"];
-const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (planilha_envio.MIN_JUSTIFICATIVA)
 const MIN_MOTIVO = 10;               // motivo da revisao (prototipo: "10 caracteres ou mais")
 const MEIOS = ["SIGA", "E-mail", "Portal", "Balcão do órgão", "Outro"];
 
@@ -907,8 +906,9 @@ function Comparar({ medicaoId, versoes }: { medicaoId: number; versoes: Versao[]
 const iconeDoAnexo = (n: string): NomeIconeKit => (/\.(zip|xlsx?)$/i.test(n) ? "planilha" : /\.pdf$/i.test(n) ? "documento" : "arquivo");
 
 /** "Enviar a planilha ao órgão" (tela cheia): o nº do oficio (a carta e o assunto sao montados com ele, pela previa do
- *  servidor: POST /api/medicoes/{id}/envio-planilha/previa), o e-mail editavel, os anexos com o medidor e as pendencias,
- *  que pedem justificativa. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
+ *  servidor: POST /api/medicoes/{id}/envio-planilha/previa), o e-mail editavel, os anexos com o medidor e as pendencias.
+ *  Com pendencia, o envio abre a janela de confirmacao com a lista, sem motivo escrito (#993, P28; docs/adr/0002): o
+ *  "Confirmar e enviar" manda a lista confirmada junto. O envio (POST /api/medicoes/{id}/envio-planilha) confere os anexos da previa; se mudaram, a
  *  previa abre de novo. O envio retido (409) volta ao passo, onde ele se libera. */
 function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, aoFechar, aoEnviado, aoReserva, aoAnexosMudaram }: {
   m: Medicao; d: DetalhePlanilha; vigente: Versao; titulo: string; obra: string; aoFechar: () => void;
@@ -926,8 +926,8 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
   const [montando, setMontando] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [tentouOficio, setTentouOficio] = useState(false);
-  const [justificativa, setJustificativa] = useState("");
-  const [tentouJust, setTentouJust] = useState(false);
+  /** #993 (P28): o e-mail com pendencia espera o "Confirmar e enviar" da janela com a lista */
+  const [confirmar, setConfirmar] = useState<Mensagem | null>(null);
   const [recusa, setRecusa] = useState("");
   const enviarDoEmail = useRef<(() => void) | null>(null);
 
@@ -938,9 +938,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     body: JSON.stringify(complemento ? {} : { numero_oficio: numero }) });
   const faltaOficio = !daCarta && !oficio.trim() ? "Informe o nº do ofício." : undefined;
   const erroOficio = tentouOficio ? faltaOficio : undefined;
-  const precisaJust = (previa?.pendencias.length ?? 0) > 0;
-  const faltaJust = precisaJust && tamanho(justificativa) < MIN_JUSTIFICATIVA;
-  const erroJust = tentouJust && faltaJust ? `Escreva a justificativa, com ${MIN_JUSTIFICATIVA} caracteres ou mais.` : undefined;
+  const comPendencia = (previa?.pendencias.length ?? 0) > 0;
   const oficioMudou = !daCarta && !!previa && oficio.trim() !== oficioDaPrevia;
 
   // com as cartas do passo, o e-mail se monta ao abrir (nao ha' numero a digitar); tambem se as cartas chegam depois
@@ -954,42 +952,48 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
     try {
       const numero = oficio.trim();
       const pv = await pedirPrevia(numero);
-      setPrevia(pv); setOficioDaPrevia(numero); setJustificativa(""); setTentouJust(false);
+      setPrevia(pv); setOficioDaPrevia(numero);
     } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setMontando(false); }
   }
 
-  async function enviar(msg: Mensagem) {
+  // com pendencia, o e-mail espera a confirmacao da lista; sem ela, sai direto
+  function enviar(msg: Mensagem) {
     if (!previa) return;
-    setTentouJust(true);
-    if (faltaJust) { document.getElementById(`${id}-just`)?.focus(); return; }
+    setRecusa("");
+    if (comPendencia && !complemento) { setConfirmar(msg); return; }
+    void enviarJa(msg);
+  }
+
+  async function enviarJa(msg: Mensagem) {
+    if (!previa) return;
     setEnviando(true); setRecusa("");
     let naConversa: boolean | undefined;
     try {
       const anexos_previa = previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 }));
       const comum = { para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo, anexos_previa };
       const r = await api<{ na_conversa?: boolean }>(base, { method: "POST", body: JSON.stringify(complemento ? comum : {
-        ...comum, numero_oficio: previa.numero_oficio, justificativa: justificativa.trim() || null,
-        // #953 (parte C): as pendencias justificadas; a conferencia da carta que terminou depois muda a lista e o envio recusa
+        ...comum, numero_oficio: previa.numero_oficio,
+        // #953 (parte C) e #993: as pendencias confirmadas; a conferencia da carta que terminou depois muda a lista e o
+        // envio recusa
         pendencias_previa: previa.pendencias.map(p => p.mensagem) }) });
       naConversa = r?.na_conversa;
     } catch (e) {
       setRecusa(mensagemDeErro(e));
       setEnviando(false);
+      setConfirmar(null);
       if (envioReservado(e)) aoReserva(e.corpo);
       // os anexos mudaram desde a previa: ela abre de novo, com o que vai agora
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         aoAnexosMudaram();
         try {
-          const nova = await pedirPrevia(previa.numero_oficio);
-          // #953 (parte C): a justificativa foi escrita para as pendencias de antes; mudaram, ela e' escrita de novo
-          const lista = (p: Previa) => p.pendencias.map(x => x.mensagem).sort().join("\n");
-          if (lista(nova) !== lista(previa)) { setJustificativa(""); setTentouJust(false); }
-          setPrevia(nova);
+          // #953 (parte C): a lista de agora toma o lugar; o envio espera o novo clique (e a nova confirmacao)
+          setPrevia(await pedirPrevia(previa.numero_oficio));
         } catch { setPrevia(null); }
       }
       return;
     }
     setEnviando(false);
+    setConfirmar(null);
     aoEnviado(previa.numero_oficio, naConversa);
   }
 
@@ -1058,21 +1062,7 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
                 <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as React.CSSProperties} /></span>
               </div>
               {acima && <Aviso tom="ruim">{`Anexos passam do limite: ${fmtTamanho(previa.total)} de ${fmtTamanho(previa.limite)} permitidos.`}</Aviso>}
-              {precisaJust && (
-                <div className="k-aviso k-aviso--alerta">
-                  <IconeKit nome="alerta" className="k-aviso__icone" />
-                  <p className="k-aviso__titulo">Pendências</p>
-                  <div className="k-aviso__texto k-pilha k-pilha--3">
-                    <ul className="k-lista k-lista--compacta k-lista--sem-fio">
-                      {previa.pendencias.map(p => <li key={p.codigo + p.mensagem} className="k-lista__item"><span className="k-lista__textos"><span className="k-lista__titulo">{p.mensagem}</span></span></li>)}
-                    </ul>
-                    <Campo rotulo="Justificativa" id={`${id}-just`} obrigatorio tipo="area" erro={erroJust} ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais`}>
-                      <textarea id={`${id}-just`} name="justificativa" className="k-campo__entrada" maxLength={2000} value={justificativa}
-                        placeholder="Motivo do envio com a pendência…" {...invalido(erroJust, `${id}-just`)} onChange={ev => setJustificativa(ev.target.value)} />
-                    </Campo>
-                  </div>
-                </div>
-              )}
+              {comPendencia && <ListaPendencias pendencias={previa.pendencias} />}
             </>
           ) : (
             complemento ? (
@@ -1087,7 +1077,43 @@ function JanelaEnvioSistema({ m, d, vigente, titulo, obra, cartas, complemento, 
           )}
         </div>
       </div>
+      {confirmar && previa && (
+        <Janela titulo={`Enviar ${artigo(m)} ${nome(m)} com pendências?`} simbolo="enviar" texto={`${obra} · ${titulo}${ver} · pela sua conta${remetente ? ` (${remetente})` : ""}`}
+          aoFechar={() => { if (!enviando) setConfirmar(null); }}
+          pe={<>
+            {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
+            <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={() => void enviarJa(confirmar)}>{enviando ? "Enviando…" : "Confirmar e enviar"}</Botao>
+          </>}>
+          <div className="medicao-quebra">
+            <Pares dois={false} itens={[
+              ["Para", confirmar.para.join(", ")],
+              ...(confirmar.copia.length > 0 ? [["Com cópia para", confirmar.copia.join(", ")] as Par] : []),
+              ...(confirmar.cco.length > 0 ? [["Cópia oculta", confirmar.cco.join(", ")] as Par] : []),
+              ["Anexos", `${previa.anexos.length} ${previa.anexos.length === 1 ? "arquivo" : "arquivos"} · ${fmtTamanho(previa.total)}`],
+            ]} />
+          </div>
+          <ListaPendencias pendencias={previa.pendencias} />
+          <p className="k-texto">O histórico grava o que faltou. Depois de enviado, o e-mail não pode ser cancelado.</p>
+          {recusa && <Recusa>{recusa}</Recusa>}
+        </Janela>
+      )}
     </Janela>
+  );
+}
+
+/** As pendencias da previa (o que falta, a carta sem assinatura detectada, o tamanho), no lado do e-mail e na janela de
+ *  confirmacao. Nenhuma pede motivo (#993). */
+function ListaPendencias({ pendencias }: { pendencias: { codigo: string; mensagem: string }[] }) {
+  return (
+    <div className="k-aviso k-aviso--alerta" role="group" aria-label="Pendências">
+      <IconeKit nome="alerta" className="k-aviso__icone" />
+      <p className="k-aviso__titulo">Pendências</p>
+      <div className="k-aviso__texto">
+        <ul className="k-lista k-lista--compacta k-lista--sem-fio">
+          {pendencias.map(p => <li key={p.codigo + p.mensagem} className="k-lista__item"><span className="k-lista__textos"><span className="k-lista__titulo">{p.mensagem}</span></span></li>)}
+        </ul>
+      </div>
+    </div>
   );
 }
 

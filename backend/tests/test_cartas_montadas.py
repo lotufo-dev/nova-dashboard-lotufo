@@ -245,7 +245,7 @@ def test_montar_poe_a_ancora_na_carta_e_na_pagina_da_planilha_com_o_nome(api):
     assert '"paginas_com_ancora": 2' in ev["depois"]
 
 
-def test_montada_sem_assinatura_vai_com_justificativa_e_o_numero_e_o_da_carta(api):
+def test_montada_sem_assinatura_vai_com_a_confirmacao_e_o_numero_e_o_da_carta(api):
     cl, aplicar = api
     mid = _medicao(cl, aplicar(carta_medicao=_carta()))
     assert _montar(cl, mid).status_code == 200
@@ -253,9 +253,8 @@ def test_montada_sem_assinatura_vai_com_justificativa_e_o_numero_e_o_da_carta(ap
     assert pv["oficio_da_carta"] and pv["numero_oficio"] == "CT-404-LT-2026"
     assert [p["codigo"] for p in pv["pendencias"]] == ["carta_sem_assinatura", "peca"]
     assert pv["anexos"][0]["nome"].startswith("CT-404-LT-2026 - ") and pv["anexos"][0]["origem"] == "oficio"
+    # #993 (P28): sem motivo escrito; a lista das pendencias confirmada basta
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
-    assert r.status_code == 422 and "justificativa" in r.json()["detail"]
-    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv, justificativa="a diretoria assina amanhã"))
     assert r.status_code == 200, r.text
     (env,) = _linhas("SELECT numero_oficio FROM medicao_planilha_envios WHERE medicao_id=? AND envio_id IS NOT NULL",
                      mid)

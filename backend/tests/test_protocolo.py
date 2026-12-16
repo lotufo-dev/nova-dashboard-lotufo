@@ -1449,3 +1449,43 @@ def test_obra_cujo_unico_contato_era_o_fiscal_sem_email_nao_envia(cenario):
     assert c.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == antes
     assert c.execute("SELECT estado FROM medicoes WHERE id=?", (ids["mtpar_exec"],)).fetchone()[0] == "nota_emitida"
     assert protocolo.detalhe(c, pid)["envio_id"] is None
+
+
+def _enviar_editado(c, ids, pid, para, copia):
+    protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
+    pv = protocolo.previa_envio(c, [pid], remetente="maria@l.com")
+    return protocolo.enviar(c, ids["usuario"], [pid], para, copia, pv["assunto"], pv["corpo"],
+                            confirmadas=[x["mensagem"] for x in pv["pendencias"]] or None)
+
+
+def test_previa_parte_do_para_e_do_cc_do_ultimo_envio_do_contrato_na_mesma_etapa(cenario):
+    """#993 (P37): o que a pessoa trocou no e-mail anterior vale para o proximo do mesmo contrato e etapa."""
+    c, ids = cenario
+    p1 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    _enviar_editado(c, ids, p1, ["protocolo@orgao-b.exemplo.com.br", "gabinete@orgao-b.exemplo.com.br"],
+                    ["leo@l.com", "obra@l.com"])
+    p2 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    pv = protocolo.previa_envio(c, [p2], remetente="maria@l.com")
+    # o fiscal que a pessoa tirou continua fora; o gabinete e a obra que ela pos continuam
+    assert pv["para"] == ["protocolo@orgao-b.exemplo.com.br", "gabinete@orgao-b.exemplo.com.br"]
+    assert pv["copia"] == ["leo@l.com", "obra@l.com"]
+    # outro contrato nao herda nada: o cadastro, como antes
+    p3 = protocolo.criar(c, ids["uid"], ids["sinfra"], "medicao", [ids["sinfra_exec"]], "310")
+    assert protocolo.previa_envio(c, [p3])["para"] == ["sinfra@orgao-a.exemplo.com.br", "fiscal@exemplo.gov.br"]
+
+
+def test_cadastro_novo_depois_do_ultimo_envio_entra_e_o_fiscal_trocado_sai(cenario):
+    """#993: o endereco que o cadastro ganhou depois do ultimo envio se junta a' lista; o fiscal trocado da' lugar ao
+    novo (docs/adr/0002, emenda de 16/12/2026)."""
+    c, ids = cenario
+    p1 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    eid = _enviar_editado(c, ids, p1, ["protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"], ["leo@l.com"])
+    c.execute("UPDATE envios SET enviado_em='2026-09-10 15:00:00' WHERE id=?", (eid,))
+    c.execute("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde) VALUES (?,?,?,?)",
+              (ids["mtpar"], "Carlos Exemplo", "fiscal2@exemplo.gov.br", "2026-09-15"))
+    c.execute("UPDATE contratos SET copia_extras=? WHERE id=?", (json.dumps(["eng@l.com"]), ids["mtpar"]))
+    c.commit()
+    p2 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    pv = protocolo.previa_envio(c, [p2], remetente="maria@l.com")
+    assert pv["para"] == ["protocolo@orgao-b.exemplo.com.br", "fiscal2@exemplo.gov.br"]
+    assert pv["copia"] == ["leo@l.com", "eng@l.com"]

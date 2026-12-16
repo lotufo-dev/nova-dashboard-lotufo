@@ -18,7 +18,7 @@ from html import escape
 from app import nome_obra
 from app import (arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
                  documentos, envio_reserva, espelhos, frc, leitura_pdf, medicoes, oficios, pdfs, tempo)
-from app import ancoras_docusign, conferencia_cartas, html_email, reajuste, siga
+from app import ancoras_docusign, conferencia_cartas, destinatarios, html_email, reajuste, siga
 
 TIPOS_PECA = cadastro_arquivos.TIPOS_PECA
 ROTULO_NATUREZA = {"execucao": "Medição", "projeto": "Projeto", "reajuste": "Reajuste"}
@@ -1816,7 +1816,10 @@ def previa_envio(conn, protocolo_ids: list[int], remetente: str | None = None,
         campos.update(oficio=_e_lista(numeros), oficio_barra=_e_lista([oficios.na_carta(n) for n in numeros]))
     k_assunto, k_corpo = ("nota_email_assunto", "nota_email_corpo") if e.chave == "nota" else \
         ("email_assunto", "email_corpo")
-    para, copia = _destinatarios(conn, regras, e, c, hoje)
+    # #993 (P37): com envio anterior do contrato nesta etapa, o Para e o Cc dele (mais o que o cadastro tem de novo)
+    para, copia = destinatarios.com_o_ultimo(conn, _destinatarios(conn, regras, e, c, hoje),
+                                             destinatarios.do_protocolo(conn, ps[0]["contrato_id"], ps[0]["etapa"]),
+                                             ps[0]["contrato_id"], hoje)
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes: o dono)
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
