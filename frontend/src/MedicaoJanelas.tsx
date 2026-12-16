@@ -362,7 +362,7 @@ export function JanelaSemAOutra({ pronta, titulo, obra, salvando, agir, aoFechar
 
 /** As tabelas cujo envio pode ficar retido (as mesmas de LiberarEnvio). */
 export type TabelaReserva = "protocolos" | "espelhos" | "pleitos" | "medicao_planilha_envios" | "medicao_assinados_envios" | "copia_dono_envios"
-  | "medicao_complemento_envios";
+  | "medicao_complemento_envios" | "medicao_resposta_pedido_envios";
 /** Um envio retido: a tabela e o id da reserva; `reserva` (o detalhe do 409) quando a tela o tem; `descricao` distingue
  *  dois envios retidos da mesma medicao. */
 export type EnvioRetido = { tabela: TabelaReserva; id: number; reserva?: Reserva | null; descricao?: string };

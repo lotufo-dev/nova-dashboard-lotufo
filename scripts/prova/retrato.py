@@ -172,6 +172,8 @@ FORA = {
     "/api/medicoes/{mid}/envio-planilha/pacote": _ARQUIVO,
     "/api/medicoes/{mid}/respostas-orgao/planilhas/{anexo_id}": _ARQUIVO,
     "/api/medicoes/{mid}/respostas-orgao/arquivos/{arquivo_id}": _ARQUIVO,
+    # #1017: a janela "Responder com documento" de uma resposta; os fatos (respostas, certidoes, CNO) ja' tem retrato
+    "/api/medicoes/{mid}/respostas-orgao/{rid}/resposta": "o que a janela Responder com documento mostra, por resposta; a prova abre a janela",
     "/api/medicoes/{mid}/cartas/numero": _PARAMETRO,
     "/api/medicoes/{mid}/planilha-arquivos/{arquivo_id}": _ARQUIVO,
     "/api/pleitos/{pid}/documento": _ARQUIVO,

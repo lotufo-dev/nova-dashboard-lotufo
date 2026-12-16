@@ -39,8 +39,13 @@ INTERVALO_SEG = 600         # P26: o servidor le as conversas a cada 10 minutos
 # Decisao do dono de 09/12/2026: no dia em que um espelho e' enviado, a conversa dele e' lida de minuto em minuto (a
 # nota do faturamento costuma chegar no mesmo dia e o envio ao orgao espera por ela); as outras seguem a cada 10
 INTERVALO_ESPELHO_SEG = 60
-TIPOS_DA_MEDICAO = ("protocolo", "espelho")     # P11: envios ligados a' medicao por `envio_medicoes`
+# P11: envios ligados a' medicao por `envio_medicoes`; #1017: a resposta ao pedido sai na conversa da nota, pela caixa de
+# quem clica, e e' lida tambem com a conta dela
+TIPOS_DA_MEDICAO = ("protocolo", "espelho", "resposta_pedido")
 ESTADOS_FECHADOS = ("recebida", "cancelada", "desistida")
+# #1017: o pedido que chega na conversa da nota (ou na da resposta a ele) se responde pelo sistema nela; o da conversa
+# da planilha continua pelo complemento (#954)
+CONVERSA_DA_NOTA = ("protocolo", "resposta_pedido")
 _CAMPOS = ("id, medicao_id, envio_id, remetente, remetente_nome, recebida_em, assunto, trecho, anexos, criado_em, "
            "siga_processo_id, classificacao, classificacao_texto, classificada_em")
 
@@ -118,8 +123,16 @@ def da_medicao(conn, medicao_id: int) -> list[dict]:
                                                               "tamanho": a["tamanho"]})
     abertos = {r["resposta_id"] for r in _pedidos_em_aberto(conn) if r["medicao_id"] == medicao_id}
     notas_lidas = _notas_das_respostas(conn, ids)
-    return [{**x, "planilhas": planilhas.get(x["id"], []), "arquivos": anexados.get(x["id"], []),
-             "notas": notas_lidas.get(x["id"], []), "pedido_aberto": x["id"] in abertos} for x in linhas]
+    out = []
+    for x in linhas:
+        aberto = x["id"] in abertos
+        out.append({**x, "planilhas": planilhas.get(x["id"], []), "arquivos": anexados.get(x["id"], []),
+                    "notas": notas_lidas.get(x["id"], []), "pedido_aberto": aberto,
+                    # #1017: como o pedido fechou (sem trocar a classificacao) e se ele se responde pelo sistema
+                    "atendimento": None if aberto else atendimento(conn, medicao_id, x["id"]),
+                    "responde_pelo_sistema": aberto and x["classificacao"] == "pediu_documento"
+                    and x["envio_tipo"] in CONVERSA_DA_NOTA})
+    return out
 
 
 def _notas_das_respostas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
@@ -321,6 +334,24 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
         # #954: quem mandou a revisao ou o complemento na mesma conversa (outra pessoa da empresa) nao e' o orgao
         do_sistema = {(r[0] or "").lower() for r in conn.execute(
             "SELECT DISTINCT remetente FROM envios WHERE conversa_id=?", (envio["conversa_id"],))}
+        # #1017 (decisao do dono de 16/12/2026): a mensagem da propria empresa na conversa, mandada pelo Outlook, fecha o
+        # pedido do orgao que chegou antes dela. Grava-se so' quem e quando, nunca o corpo. Conta tambem o colega do
+        # dominio de quem enviou (em copia, responde pela caixa dele); a mensagem dele continua entrando como resposta,
+        # como antes. Na conversa do espelho, nao: la' quem responde e' o faturamento, da mesma empresa (#996)
+        empresa = _dominio(envio["remetente"])
+        nossas = [msg for msg in mensagens if msg["id"] and msg["de"] and msg["recebida_em"]
+                  and (msg["de"] in proprias or msg["de"] == (envio["remetente"] or "").lower() or msg["de"] in do_sistema
+                       or (empresa and _dominio(msg["de"]) == empresa and envio["envio_tipo"] != ENVIO_DO_FATURAMENTO))]
+        if nossas:      # so' as que ainda nao estao gravadas: a leitura de minuto em minuto nao abre escrita a toa
+            ja = {r[0] for r in conn.execute(
+                "SELECT mensagem_id FROM medicao_mensagens_proprias WHERE conversa_id=?", (envio["conversa_id"],))}
+            nossas = [m for m in nossas if m["id"] not in ja]
+        if nossas:
+            with db.mutacao(conn):
+                conn.executemany(
+                    "INSERT OR IGNORE INTO medicao_mensagens_proprias (conversa_id, mensagem_id, remetente, enviada_em, "
+                    "lida_por) VALUES (?,?,?,datetime(?),?)",
+                    [(envio["conversa_id"], m["id"], m["de"], m["recebida_em"], usuario["id"]) for m in nossas])
         for msg in mensagens:
             de = msg["de"]
             if (not msg["id"] or not de or not msg["recebida_em"] or de in proprias
@@ -648,15 +679,27 @@ def _medicoes_da_resposta(conn, resposta_id: int) -> list[int]:
 
 def pedidos_abertos(conn) -> dict[int, dict]:
     """As medicoes com pedido do orgao em aberto, cada uma com o pedido mais recente: {medicao_id: {resposta_id,
-    classificacao, recebida_em}}. O pedido (documento ou revisao) fica aberto ate' o proximo envio do sistema ao orgao
-    naquela medicao depois da resposta (revisao, complemento ou nota; o espelho, que e' interno, nao) ou ate' a troca
-    da classificacao. Medicao recebida, cancelada ou desistida nao tem pedido aberto: acabou. A
-    fila poe a medicao com pedido aberto "com a Lotufo" (`fila_medicoes.com_quem`)."""
+    classificacao, recebida_em}}. O pedido (documento ou revisao) fica aberto ate' a troca da classificacao ou ate' o
+    primeiro destes, depois da resposta (ou do "Reabrir", #1017): o envio do sistema ao orgao naquela medicao (revisao,
+    complemento, nota ou a resposta ao pedido; o espelho, que e' interno, nao), a mensagem da propria empresa na
+    conversa, mandada pelo Outlook, ou o "Respondi por fora". Medicao recebida, cancelada ou desistida nao tem pedido
+    aberto: acabou. A fila poe a medicao com pedido aberto "com a Lotufo" (`fila_medicoes.com_quem`)."""
     abertos: dict[int, dict] = {}
     for r in _pedidos_em_aberto(conn):
         abertos[r["medicao_id"]] = {"resposta_id": r["resposta_id"], "classificacao": r["classificacao"],
                                     "recebida_em": r["recebida_em"]}
     return abertos
+
+
+# #1017: desde quando o pedido conta (o "Reabrir" recomeca a conta) e o que o fecha depois disso
+_DESDE = "COALESCE(r.reaberta_em, datetime(r.recebida_em))"
+_POR_ENVIO = (f"SELECT e.id, e.enviado_em AS em FROM ({_ENVIOS_DA_MEDICAO}) d JOIN envios e ON e.id=d.envio_id "
+              f"WHERE d.medicao_id=x.medicao_id AND e.enviado_em > {_DESDE}")
+# a copia em Enviados do e-mail que o proprio sistema mandou tambem aparece na conversa: ela nao e' "pelo Outlook"
+_DE_FORA_DO_SISTEMA = "NOT EXISTS (SELECT 1 FROM envios es WHERE es.mensagem_id=p.mensagem_id)"
+_POR_OUTLOOK = ("SELECT p.id, p.enviada_em AS em FROM medicao_mensagens_proprias p JOIN envios ev ON ev.id=r.envio_id "
+                f"WHERE p.conversa_id=ev.conversa_id AND p.enviada_em > {_DESDE} AND {_DE_FORA_DO_SISTEMA}")
+_POR_FORA = f"SELECT f.id, f.criado_em AS em FROM medicao_pedidos_fora f WHERE f.resposta_id=r.id AND f.criado_em > {_DESDE}"
 
 
 def _pedidos_em_aberto(conn) -> list:
@@ -668,10 +711,148 @@ def _pedidos_em_aberto(conn) -> list:
             "JOIN (SELECT id AS resposta_id, medicao_id FROM medicao_respostas_orgao UNION "
             "SELECT r2.id, em.medicao_id FROM medicao_respostas_orgao r2 JOIN envio_medicoes em "
             "ON em.envio_id=r2.envio_id) x ON x.resposta_id=r.id JOIN medicoes m ON m.id=x.medicao_id "
-            f"WHERE r.classificacao IN ({marcas}) AND m.estado NOT IN ({fechados}) AND NOT EXISTS ("
-            f"SELECT 1 FROM ({_ENVIOS_DA_MEDICAO}) d JOIN envios e ON e.id=d.envio_id "
-            "WHERE d.medicao_id=x.medicao_id AND e.enviado_em > datetime(r.recebida_em)) "
+            f"WHERE r.classificacao IN ({marcas}) AND m.estado NOT IN ({fechados}) "
+            f"AND NOT EXISTS ({_POR_ENVIO}) AND NOT EXISTS ({_POR_OUTLOOK}) AND NOT EXISTS ({_POR_FORA}) "
             "ORDER BY r.recebida_em, r.id", (*PEDIDOS, *ESTADOS_FECHADOS)).fetchall()
+
+
+def atendimento(conn, medicao_id: int, resposta_id: int) -> dict | None:
+    """Como o pedido desta resposta foi atendido nesta medicao (#1017): o primeiro que o fechou depois de ele contar,
+    {como: "sistema" | "outlook" | "fora", em, por, dia?}. None: nao e' pedido ou ainda esta' aberto."""
+    r = conn.execute("SELECT id, envio_id, classificacao, recebida_em, reaberta_em FROM medicao_respostas_orgao r "
+                     "WHERE id=?", (resposta_id,)).fetchone()
+    if r is None or r["classificacao"] not in PEDIDOS:
+        return None
+    achados = []
+    for como in ("sistema", "outlook", "fora"):
+        if como == "sistema":
+            linha = conn.execute(
+                "SELECT e.id, e.enviado_em AS em, e.tipo, u.nome FROM envios e JOIN "
+                f"({_ENVIOS_DA_MEDICAO}) d ON d.envio_id=e.id JOIN medicao_respostas_orgao r ON r.id=? "
+                "LEFT JOIN usuarios u ON u.id=e.usuario_id "
+                f"WHERE d.medicao_id=? AND e.enviado_em > {_DESDE} ORDER BY e.enviado_em, e.id LIMIT 1",
+                (resposta_id, medicao_id)).fetchone()
+        elif como == "outlook":
+            linha = conn.execute(
+                "SELECT p.id, p.enviada_em AS em, p.remetente AS nome FROM medicao_respostas_orgao r "
+                "JOIN envios ev ON ev.id=r.envio_id JOIN medicao_mensagens_proprias p ON p.conversa_id=ev.conversa_id "
+                f"WHERE r.id=? AND p.enviada_em > {_DESDE} AND {_DE_FORA_DO_SISTEMA} ORDER BY p.enviada_em, p.id LIMIT 1", (resposta_id,)).fetchone()
+        else:
+            linha = conn.execute(
+                "SELECT f.id, f.criado_em AS em, f.respondido_em AS dia, u.nome FROM medicao_respostas_orgao r "
+                "JOIN medicao_pedidos_fora f ON f.resposta_id=r.id LEFT JOIN usuarios u ON u.id=f.usuario_id "
+                f"WHERE r.id=? AND f.criado_em > {_DESDE} ORDER BY f.criado_em, f.id LIMIT 1", (resposta_id,)).fetchone()
+        if linha is not None:
+            achados.append({"como": como, "em": linha["em"], "por": linha["nome"],
+                            **({"dia": linha["dia"]} if como == "fora" else {}),
+                            **({"tipo": linha["tipo"]} if como == "sistema" else {})})
+    if not achados:
+        return None
+    a = min(achados, key=lambda x: x["em"])
+    return {**a, "em": tempo.iso_utc(a["em"])}
+
+
+def _pedido_desta_medicao(conn, medicao_id: int, resposta_id: int):
+    """A resposta, se aparece nesta medicao. LookupError se nao."""
+    r = conn.execute(f"SELECT r.*, e.tipo AS envio_tipo, e.conversa_id FROM medicao_respostas_orgao r "
+                     f"JOIN envios e ON e.id=r.envio_id WHERE r.id=? AND {_DA_MEDICAO}",
+                     (resposta_id, medicao_id, medicao_id)).fetchone()
+    if r is None:
+        raise LookupError("Resposta não encontrada nesta medição")
+    return r
+
+
+def pedido_aberto(conn, medicao_id: int, resposta_id: int) -> bool:
+    return any(x["resposta_id"] == resposta_id and x["medicao_id"] == medicao_id for x in _pedidos_em_aberto(conn))
+
+
+def respondi_por_fora(conn, usuario_id: int, medicao_id: int, resposta_id: int, dia: str,
+                      hoje: datetime.date | None = None) -> dict:
+    """#1017: a pessoa respondeu o pedido por fora do sistema (Outlook de outra caixa, telefone, portal): fecha o pedido
+    com o dia e quem registrou, sem trocar a classificacao. O mesmo desenho do protocolo registrado por fora.
+    LookupError: a resposta nao aparece nesta medicao. ValueError: nao ha' pedido aberto, ou o dia nao serve."""
+    hoje = hoje or tempo.hoje_local()
+    try:
+        d = datetime.date.fromisoformat(dia)
+    except (TypeError, ValueError):
+        raise ValueError("Informe o dia em que respondeu") from None
+    with db.mutacao(conn):
+        r = _pedido_desta_medicao(conn, medicao_id, resposta_id)
+        if r["classificacao"] not in PEDIDOS or not pedido_aberto(conn, medicao_id, resposta_id):
+            raise ValueError("Esta resposta não tem pedido aberto")
+        recebida = tempo.para_local(_instante(r["recebida_em"])).date()
+        if d > hoje:
+            raise ValueError("O dia da resposta não pode ser depois de hoje")
+        if d < recebida:
+            raise ValueError(f"O dia da resposta não pode ser antes do pedido ({recebida:%d/%m/%Y})")
+        fid = conn.execute("INSERT INTO medicao_pedidos_fora (resposta_id, respondido_em, usuario_id) VALUES (?,?,?)",
+                           (resposta_id, d.isoformat(), usuario_id)).lastrowid
+        auditoria.registrar(conn, usuario_id, "medicao.pedido_respondido_fora", "medicao", medicao_id, None,
+                            {"resposta_id": resposta_id, "registro_id": fid, "dia": d.isoformat(),
+                             "classificacao": r["classificacao"], "medicoes": _medicoes_da_resposta(conn, resposta_id)})
+    return next(x for x in da_medicao(conn, medicao_id) if x["id"] == resposta_id)
+
+
+def reabrir(conn, usuario_id: int, medicao_id: int, resposta_id: int) -> dict:
+    """#1017: o pedido fechado (pelo sistema, pelo Outlook ou por fora) volta a contar a partir de agora: so' o que vier
+    depois fecha de novo. Para o "vou verificar" que fechou o pedido sem atende-lo."""
+    with db.mutacao(conn):
+        r = _pedido_desta_medicao(conn, medicao_id, resposta_id)
+        if r["classificacao"] not in PEDIDOS:
+            raise ValueError("Esta resposta não é um pedido do órgão")
+        m = conn.execute("SELECT estado FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
+        if m["estado"] in ESTADOS_FECHADOS:
+            raise ValueError("A medição já foi encerrada: o pedido não se reabre")
+        if pedido_aberto(conn, medicao_id, resposta_id):
+            raise ValueError("O pedido já está aberto")
+        antes = atendimento(conn, medicao_id, resposta_id)
+        conn.execute("UPDATE medicao_respostas_orgao SET reaberta_em=datetime('now'), reaberta_por=? WHERE id=?",
+                     (usuario_id, resposta_id))
+        auditoria.registrar(conn, usuario_id, "medicao.pedido_reaberto", "medicao", medicao_id,
+                            {"atendimento": antes}, {"resposta_id": resposta_id,
+                                                     "medicoes": _medicoes_da_resposta(conn, resposta_id)})
+    return next(x for x in da_medicao(conn, medicao_id) if x["id"] == resposta_id)
+
+
+def _instante(texto: str) -> datetime.datetime:
+    """A data e hora do Graph ("...Z") ou do banco (UTC sem fuso) -> datetime em UTC."""
+    d = datetime.datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).astimezone(datetime.timezone.utc)
+
+
+_ROTULO_PEDIDO = {"pediu_documento": "pediu documento", "pediu_revisao": "pediu revisão"}
+
+
+def eventos(conn, medicao_ids: list[int], out: dict) -> None:
+    """Linha do tempo (#1017): o pedido do orgao (na data da resposta), o atendimento dele (pelo sistema, pelo Outlook
+    ou por fora) e cada "Reabrir"."""
+    for mid in medicao_ids:
+        for r in conn.execute(f"SELECT r.id, r.classificacao, r.recebida_em, r.remetente_nome, r.remetente "
+                              f"FROM medicao_respostas_orgao r WHERE {_DA_MEDICAO} AND r.classificacao IN (?,?) "
+                              "ORDER BY r.recebida_em", (mid, mid, *PEDIDOS)):
+            dia = tempo.para_local(_instante(r["recebida_em"]))
+            out[mid].append({"data": _instante(r["recebida_em"]).isoformat(),
+                             "texto": f"Órgão {_ROTULO_PEDIDO[r['classificacao']]} por e-mail em {dia:%d/%m/%Y}"
+                                      + (f" ({r['remetente_nome'] or r['remetente']})" if r["remetente"] else "")})
+            a = atendimento(conn, mid, r["id"])
+            if a is None or a["como"] == "sistema":     # o envio do sistema ja' tem o evento dele
+                continue
+            quando = tempo.para_local(_instante(a["em"]))
+            if a["como"] == "outlook":
+                texto = f"Pedido do órgão atendido por e-mail enviado pelo Outlook em {quando:%d/%m/%Y} ({a['por']})"
+            else:
+                texto = (f"Pedido do órgão respondido por fora em {datetime.date.fromisoformat(a['dia']):%d/%m/%Y}"
+                         + (f", registrado por {a['por']}" if a["por"] else ""))
+            out[mid].append({"data": a["em"], "texto": texto})
+    for i in range(0, len(medicao_ids), 500):
+        lote = [str(x) for x in medicao_ids[i:i + 500]]
+        for r in conn.execute(
+                "SELECT a.entidade_id, a.depois, a.criado_em, u.nome FROM audit_log a "
+                "LEFT JOIN usuarios u ON u.id=a.usuario_id WHERE a.entidade='medicao' AND a.acao=? "
+                f"AND a.entidade_id IN ({','.join('?' * len(lote))}) ORDER BY a.id", ("medicao.pedido_reaberto", *lote)):
+            texto = "Pedido do órgão reaberto"
+            out[int(r["entidade_id"])].append({"data": tempo.iso_utc(r["criado_em"]),
+                                               "texto": f"{texto} por {r['nome']}" if r["nome"] else texto})
 
 
 def arquivo_da_resposta(conn, medicao_id: int, arquivo_id: int) -> dict | None:
