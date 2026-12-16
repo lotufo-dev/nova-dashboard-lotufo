@@ -239,13 +239,19 @@
   /* movimento (#1005): toda transicao e animacao do sistema tira o tempo e a curva daqui (o kit tambem, pelas
      --k-duracao-*). Quando animar e o que animar: secao "Movimento" de .claude/rules/frontend.md. Com
      prefers-reduced-motion as duracoes vao a zero (bloco no fim desta folha). */
-  --duracao-imediata: 40ms;   /* resposta ao clique: o retorno do apertar, nunca acima disto */
+  --duracao-imediata: 40ms;   /* resposta ao clique: o botao afunda em ate' 40 ms (video 3, "responde em 40 ms") */
+  --duracao-soltar: 150ms;    /* o botao voltando ao soltar o clique (video 2, "Button press": volta em ~150 ms) */
   --duracao-curta: 150ms;     /* troca de estado: cor, fundo e borda ao passar o mouse, seta que gira, painel sob a linha */
   --duracao-media: 200ms;     /* abrir e fechar: menu, mensagem flutuante, lista solta */
   --duracao-longa: 300ms;     /* gaveta lateral que entra e sai */
   --curva-entrar: cubic-bezier(.16, 1, .3, 1);  /* o que aparece: sai rapido e assenta devagar */
   --curva-sair: cubic-bezier(.7, 0, .84, 0);    /* o que some: comeca devagar e acelera para fora */
   --curva-mover: cubic-bezier(.65, 0, .35, 1);  /* o que ja esta na tela e muda de lugar ou de estado */
+  /* o destaque da aba que desliza (video 2, "Tab indicator", medido quadro a quadro): ~350 ms, sai rapido e assenta
+     devagar, sem arrancada lenta */
+  --duracao-deslizar: 350ms;
+  --curva-deslizar: cubic-bezier(.25, 1, .5, 1);
+  --duracao-contar: 900ms;    /* o numero que conta ate' o novo valor (video 2, "Number counter": 0,9 s, sai rapido e assenta) */
   --duracao-festa: 600ms;     /* a comemoracao do Recebido (#1012): fagulhas e o visto elastico, uma vez */
   --curva-fagulha: cubic-bezier(.2, .8, .3, 1);    /* a fagulha da comemoracao sai rapido e para devagar */
   --curva-elastica: cubic-bezier(.34, 1.56, .64, 1); /* o visto da comemoracao passa do tamanho e volta */
@@ -254,7 +260,7 @@
      no celular o menu aberto cobre a tela. */
   --largura-menu-recolhido: 64px;
   /* resposta ao clique (#1006): quanto o botao afunda no toque (o tempo e' --duracao-imediata) */
-  --toque-escala: .97;
+  --toque-escala: .96;   /* video 2, "Button press": scale 0.96 */
   --menu-sombra-sobreposto: 8px 0 0 var(--cor-veu);
   /* menu em areas (#814): 14 paginas no lugar de 10, entao o item fica um pouco mais baixo que os 40 px do botao; o
      nome da area vai em 12 px, e um fio separa as areas quando o menu esta' recolhido */
@@ -369,12 +375,14 @@ button:where(:not([class^="k-"], [class*=" k-"])), .btn {
   font-size: var(--texto-corpo); font-weight: var(--peso-forte); line-height: var(--entrelinha-justa);
   cursor: pointer;
   transition: background var(--duracao-curta) var(--curva-mover), border-color var(--duracao-curta) var(--curva-mover),
-    transform var(--duracao-imediata) var(--curva-mover);
+    transform var(--duracao-soltar) var(--curva-entrar);
 }
 button:where(:not([class^="k-"], [class*=" k-"])):hover:not(:disabled), .btn:hover:not(:disabled) { background: var(--cor-papel-sombreado); color: var(--cor-tinta); }
 button:where(:not([class^="k-"], [class*=" k-"])):active:not(:disabled), .btn:active:not(:disabled) { background: var(--cor-papel-escuro); box-shadow: none; }
 /* #1006: todo botao afunda no toque; em :where, para a classe que precisar ficar parada vencer sem esforco */
-:where(button:not([class^="k-"], [class*=" k-"]), .btn):active:not(:disabled) { transform: scale(var(--toque-escala)); }
+/* afunda em --duracao-imediata e volta em --duracao-soltar: a transicao que vale e' a do estado de chegada */
+:where(button:not([class^="k-"], [class*=" k-"]), .btn):active:not(:disabled) { transform: scale(var(--toque-escala));
+  transition-duration: var(--duracao-curta), var(--duracao-curta), var(--duracao-imediata); }
 @media (prefers-reduced-motion: reduce) {
   :where(button:not([class^="k-"], [class*=" k-"]), .btn):active:not(:disabled) { transform: none; }
 }
@@ -958,7 +966,7 @@ td, th { font-variant-numeric: tabular-nums; }
 .abas[data-marca] { position: relative; }
 .abas[data-marca]::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 100px; height: 2px; background: var(--cor-tinta);
   transform: translateX(var(--k-marca-x)) scaleX(var(--k-marca-escala)); transform-origin: 0 0; pointer-events: none; }
-.abas[data-marca="pronta"]::after { transition: transform var(--duracao-media) var(--curva-mover); }
+.abas[data-marca="pronta"]::after { transition: transform var(--duracao-deslizar) var(--curva-deslizar); }
 .abas[data-marca] .aba[aria-selected="true"], .abas[data-marca] .aba[aria-current="page"] { border-bottom-color: transparent; }
 
 /* -------------------------------------------------------------- formularios */
@@ -1068,7 +1076,8 @@ label.btn:has(input[type="file"]:focus-visible) { outline: 2px solid var(--cor-f
    transicao que ainda existir acaba em .01ms (o fim dela continua acontecendo) e as animacoes param; so' o girador
    segue, devagar (regra do kit, kit.css), porque diz que algo esta' agindo. */
 @media (prefers-reduced-motion: reduce) {
-  :root { --duracao-imediata: 0ms; --duracao-curta: 0ms; --duracao-media: 0ms; --duracao-longa: 0ms; --duracao-festa: 0ms; }
+  :root { --duracao-imediata: 0ms; --duracao-soltar: 0ms; --duracao-curta: 0ms; --duracao-media: 0ms; --duracao-longa: 0ms;
+    --duracao-deslizar: 0ms; --duracao-contar: 0ms; --duracao-festa: 0ms; }
   .painel > td > * { animation: none; }
   *, *::before, *::after { transition-duration: .01ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
   *:not(.k-girador), *::before, *::after { animation: none !important; }

@@ -20,6 +20,8 @@ describe("Botao: resposta ao clique (#1006)", () => {
     const botao = screen.getByRole("button", { name: "Salvo" });
     expect(botao.getAttribute("data-estado")).toBe("confirmado");
     expect(botao.querySelector(".k-botao__visto")).not.toBeNull();
+    // o texto do feito vem na propria caixa, que sobe ao entrar (video 5); o visto se desenha depois dele (kit.css)
+    expect(botao.querySelector(".k-botao__feito")?.textContent).toBe("Salvo");
     expect(status.textContent).toBe("Processo salvo.");
     act(() => { vi.advanceTimersByTime(MS_CONFIRMACAO); });
     expect(screen.getByRole("button", { name: "Salvar" }).getAttribute("data-estado")).toBeNull();
