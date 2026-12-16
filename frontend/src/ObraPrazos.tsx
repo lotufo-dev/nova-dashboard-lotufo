@@ -43,8 +43,13 @@ export type PleitoObra = Pleito & {
   /** carimbo UTC do banco: a data do envio antes dele (no dia local) pede a justificativa (issue #1082) */
   criado_em?: string | null;
 };
+/** Processo de aditivo no SIGA da obra que nenhuma carta registrada aqui cita no nº do protocolo (issue #1082). */
+export type SigaSemCarta = { id: number; codigo: string | null; numero: string | null; nome: string; link: string | null };
+/** Outra carta da obra enviada por fora (reequilíbrio, aditivo, termo aditivo, garantia; issue #1082, item 7). */
+export type CartaExterna = { id: number; tipo: string; rotulo: string; numero_oficio: string | null; assunto: string | null;
+  enviado_em: string; meio: string; protocolo: string | null; arquivo: string | null };
 export type DadosPrazos = { situacao: Situacao; historico: string; sugestao?: SugestaoDias | null; pleitos: PleitoObra[];
-  pedidos_valor?: PedidoValor[] };
+  pedidos_valor?: PedidoValor[]; siga_sem_carta?: SigaSemCarta[]; cartas_externas?: CartaExterna[] };
 
 type Props = {
   c: Cabecalho; ficha: Ficha | null | undefined; contratoId: number; podeEditar: boolean; versao: number;
@@ -224,6 +229,115 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
   );
 }
 
+const TIPOS_CARTA = [
+  { valor: "reequilibrio", texto: "Pedido de reequilíbrio" }, { valor: "aditivo", texto: "Ofício de aditivo" },
+  { valor: "termo_aditivo", texto: "Pedido de termo aditivo" }, { valor: "garantia", texto: "Reforço de garantia" },
+  { valor: "outro", texto: "Outra carta" },
+];
+
+/** Registrar carta enviada (issue #1082, item 7): a carta que não é pedido de prazo nem conclusão e já saiu por fora.
+ *  Só registra; nada é montado nem enviado. */
+export function JanelaCartaExterna({ contratoId, hoje, aoFechar, aoGravar }: {
+  contratoId: number; hoje: string; aoFechar: () => void; aoGravar: (texto: string) => void;
+}) {
+  const [tipo, setTipo] = useState<string | null>(null);
+  const [dia, setDia] = useState(hoje);
+  const [meio, setMeio] = useState<string | null>(null);
+  const [oficio, setOficio] = useState("");
+  const [assunto, setAssunto] = useState("");
+  const [protocolo, setProtocolo] = useState("");
+  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [erro, setErro] = useState("");
+  const [gravando, setGravando] = useState(false);
+  const pronto = !!tipo && !!dia && dia <= hoje && !!meio && (tipo !== "outro" || !!assunto.trim());
+  async function gravar() {
+    if (!pronto || gravando) return;
+    setGravando(true); setErro("");
+    const f = new FormData();
+    f.append("tipo", tipo as string); f.append("data", dia); f.append("meio", meio as string);
+    if (oficio.trim()) f.append("numero_oficio", oficio.trim());
+    if (assunto.trim()) f.append("assunto", assunto.trim());
+    if (protocolo.trim()) f.append("protocolo", protocolo.trim());
+    if (arquivo) f.append("arquivo", arquivo);
+    try {
+      const c = await apiForm<CartaExterna & { oficio_repetido?: string[] }>(`/api/contratos/${contratoId}/cartas-externas`, f);
+      const repetido = c.oficio_repetido?.length ? ` O nº ${c.numero_oficio} também está em: ${c.oficio_repetido.join(", ")}.` : "";
+      aoGravar(`Carta registrada: ${c.rotulo}${c.numero_oficio ? ` ${c.numero_oficio}` : ""}, enviada em ${data(dia)}. Nenhum e-mail saiu do sistema.${repetido}`);
+    } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
+  }
+  return (
+    <Janela titulo="Registrar carta enviada" largura="media" formulario aoFechar={aoFechar}
+      texto="A carta já saiu por fora do sistema (protocolo no órgão, e-mail ou SIGA). Ela fica registrada em Pedidos e cartas; nenhum e-mail sai."
+      pe={<>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
+        <button type="button" className="k-botao k-botao--cheio" disabled={!pronto || gravando} aria-busy={gravando || undefined} onClick={() => void gravar()}>Registrar carta</button>
+      </>}>
+      <div className="k-pilha k-pilha--4">
+        {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+        <Escolha legenda="O que é a carta" nome="tipo-carta-externa" valor={tipo} aoMudar={setTipo} arranjo="coluna" opcoes={TIPOS_CARTA} />
+        {tipo === "outro" ? (
+          <Campo rotulo="Assunto" ajuda="O que a carta pede ou comunica.">
+            <input type="text" name="assunto" autoComplete="off" maxLength={200} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+          </Campo>
+        ) : (
+          <Campo rotulo="Assunto" opcional>
+            <input type="text" name="assunto" autoComplete="off" maxLength={200} value={assunto} onChange={ev => setAssunto(ev.target.value)} />
+          </Campo>
+        )}
+        <Campo rotulo="Nº do ofício" opcional ajuda="Ex.: 438. O sistema completa a sigla e o ano.">
+          <input type="text" name="numero_oficio" autoComplete="off" spellCheck={false} maxLength={40} value={oficio} onChange={ev => setOficio(ev.target.value)} />
+        </Campo>
+        <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
+          <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
+        </Campo>
+        <Escolha legenda="Meio" nome="meio-carta-externa" valor={meio} aoMudar={setMeio} arranjo="fileira"
+          opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
+        <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu, ou o código do processo no SIGA.">
+          <input type="text" name="protocolo" autoComplete="off" spellCheck={false} maxLength={80} value={protocolo} onChange={ev => setProtocolo(ev.target.value)} />
+        </Campo>
+        {arquivo ? (
+          <div className="k-anexo-arquivo">
+            <span className="k-anexo-arquivo__icone"><IconeKit nome="arquivo" /></span>
+            <span className="k-anexo-arquivo__texto"><span className="k-anexo-arquivo__nome">{arquivo.name}</span></span>
+            <span className="k-anexo-arquivo__acoes"><button type="button" className="k-link" onClick={() => setArquivo(null)}>Remover</button></span>
+          </div>
+        ) : <Soltar rotulo="PDF da carta enviada (opcional)" variante="linha" texto="Solte aqui o PDF enviado ou clique para escolher (opcional)" aoEscolher={l => setArquivo(l[0] ?? null)} />}
+      </div>
+    </Janela>
+  );
+}
+
+/** Tirar da lista a carta registrada por engano: a linha fica no banco, com o motivo. */
+export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: CartaExterna; aoFechar: () => void; aoGravar: (texto: string) => void }) {
+  const [motivo, setMotivo] = useState("");
+  const [erro, setErro] = useState("");
+  const [gravando, setGravando] = useState(false);
+  const pronto = motivo.trim().length >= MIN_JUSTIFICATIVA;
+  async function gravar() {
+    if (!pronto || gravando) return;
+    setGravando(true); setErro("");
+    try {
+      await api(`/api/cartas-externas/${carta.id}/remover`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) });
+      aoGravar(`Carta removida da lista: ${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""}.`);
+    } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
+  }
+  return (
+    <Janela titulo="Remover carta registrada" largura="media" formulario perigo aoFechar={aoFechar}
+      texto={`${carta.rotulo}${carta.numero_oficio ? ` · ${carta.numero_oficio}` : ""}, enviado em ${data(carta.enviado_em)}. O registro sai da lista e fica no histórico com o motivo.`}
+      pe={<>
+        <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Cancelar</button>
+        <button type="button" className="k-botao k-botao--perigo" disabled={!pronto || gravando} aria-busy={gravando || undefined} onClick={() => void gravar()}>Remover</button>
+      </>}>
+      <div className="k-pilha k-pilha--4">
+        {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
+        <Campo rotulo="Motivo" variante="area" ajuda={`${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
+          <textarea rows={3} maxLength={500} value={motivo} onChange={ev => setMotivo(ev.target.value)} />
+        </Campo>
+      </div>
+    </Janela>
+  );
+}
+
 const EFEITO_DA_RESPOSTA: Record<string, string> = {
   indeferido: "O pedido se encerra sem prorrogação. O prazo de execução continua o do cadastro.",
   deferido: "O pedido continua esperando o termo aditivo, que entra pelo cadastro.",
@@ -285,7 +399,7 @@ export function JanelaRespostaProrrogacao({ p, hoje, aoFechar, aoGravar }: {
 
 // ------------------------------------------------------------------------------------------------- pedidos e cartas
 
-type Janela_ = { tipo: "fora" | "resposta"; p: PleitoObra } | null;
+type Janela_ = { tipo: "fora" | "resposta"; p: PleitoObra } | { tipo: "carta" } | { tipo: "remover"; c: CartaExterna } | null;
 
 function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }: {
   dados: DadosPrazos; contratoId: number; podeEditar: boolean; hoje: string; recarregar: () => void; ir: Ir;
@@ -295,17 +409,24 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
   const [aviso, setAviso] = useState("");
   const s = dados.situacao;
   const pedidosValor = dados.pedidos_valor ?? [];
+  const noSiga = dados.siga_sem_carta ?? [];
+  const cartas = dados.cartas_externas ?? [];
   const aberto = dados.pleitos.find(p => p.tipo === "prazo" && p.origem === "sistema" && p.situacao !== "enviado" && p.situacao !== "descartado");
   const enviadosPrazo = dados.pleitos.filter(p => p.tipo === "prazo" && p.situacao === "enviado")
     .sort((a, b) => (b.enviado_em ?? "").localeCompare(a.enviado_em ?? "") || b.id - a.id);
   const maisRecente = enviadosPrazo[0]?.id ?? null;
   const emLinha = (p: PleitoObra) => p.situacao === "enviado" || p.origem === "cadastro";
   const gravou = (t: string) => { setJanela(null); setAviso(t); recarregar(); };
-  const botao = podeEditar && !s.encerramento && !novo ? (aberto
+  // issue #1082, item 7: a carta que nao e' pedido de prazo nem conclusao entra so' registrada
+  const registrarCarta = podeEditar && !novo ? (
+    <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setJanela({ tipo: "carta" })}>
+      <IconeKit nome="somar" className="k-icone--16" />Registrar carta enviada</button>) : null;
+  const prorrogacao = podeEditar && !s.encerramento && !novo ? (aberto
     ? <Link className="k-botao k-botao--contorno k-botao--pequeno" para={{ tela: "obra", id: contratoId, aba: "prazos" }} secao={`oficio-${aberto.id}`} ir={ir}>
         Continuar o pedido{aberto.numero_oficio ? ` ${aberto.numero_oficio}` : ""}</Link>
     : <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" id="pedir-prorrogacao" onClick={() => setNovo("prazo")}>
-        <IconeKit nome="somar" className="k-icone--16" />Solicitar prorrogação</button>) : undefined;
+        <IconeKit nome="somar" className="k-icone--16" />Solicitar prorrogação</button>) : null;
+  const botao = prorrogacao || registrarCarta ? <div className="k-botao-lista">{prorrogacao}{registrarCarta}</div> : undefined;
   const linhas = dados.pleitos.filter(emLinha);
   const emTrabalho = dados.pleitos.filter(p => !emLinha(p) && p.tipo !== "reajuste");
   return (
@@ -330,8 +451,8 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
             )}
           </div>
         ))}
-        {linhas.length + pedidosValor.length === 0 && !emTrabalho.length && !novo && <Vazio>Nenhum pedido nem carta.</Vazio>}
-        {linhas.length + pedidosValor.length > 0 && (
+        {linhas.length + pedidosValor.length + noSiga.length + cartas.length === 0 && !emTrabalho.length && !novo && <Vazio>Nenhum pedido nem carta.</Vazio>}
+        {linhas.length + pedidosValor.length + noSiga.length + cartas.length > 0 && (
           <ul className="k-lista">
             {linhas.map(p => {
               const selos = selosDoPleito(p, s.instrumentos, s.pedido?.id ?? null);
@@ -364,6 +485,33 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
                 <span className="k-lista__acao">{p.atendido_por ? <Selo tom="bom" pequeno>atendido pelo {p.atendido_por.rotulo}</Selo> : <Selo tom="alerta" pequeno>sem resposta</Selo>}</span>
               </li>
             ))}
+            {cartas.map(c => (
+              <li className="k-lista__item" key={`carta-${c.id}`} id={`carta-${c.id}`}>
+                <span className="k-lista__textos">
+                  <span className="k-lista__titulo">{c.rotulo}{c.numero_oficio ? ` · ${c.numero_oficio}` : ""}</span>
+                  <span className="k-lista__apoio">{[`enviado em ${data(c.enviado_em)}`, c.protocolo ? `protocolo ${c.protocolo}` : null, c.assunto].filter(Boolean).join(" · ")}</span>
+                </span>
+                <span className="k-lista__acao">
+                  <Selo tom="neutro" pequeno>{`enviado fora do sistema · ${ROTULO_MEIO[c.meio] ?? c.meio}`}</Selo>
+                  {podeEditar && <button type="button" className="k-botao k-botao--texto k-botao--pequeno" onClick={() => setJanela({ tipo: "remover", c })}>Remover</button>}
+                </span>
+              </li>
+            ))}
+            {noSiga.map(p => {
+              const id = p.codigo ?? p.numero ?? "";
+              return (
+                <li className="k-lista__item" key={`siga-${p.id}`} id={`siga-${p.id}`}>
+                  <span className="k-lista__textos">
+                    <span className="k-lista__titulo">{p.nome}</span>
+                    <span className="k-lista__apoio">
+                      {p.link ? <a className="k-link" href={p.link} target="_blank" rel="noreferrer">{id}</a> : id}
+                      {" · "}a carta ainda não está registrada aqui: registre-a (Solicitar prorrogação e Registrar envio externo, ou Registrar carta enviada) com este código no nº do protocolo
+                    </span>
+                  </span>
+                  <span className="k-lista__acao"><Selo tom="alerta" pequeno>só no SIGA</Selo></span>
+                </li>
+              );
+            })}
           </ul>
         )}
         {dados.historico && (
@@ -379,6 +527,8 @@ function PedidosECartas({ dados, contratoId, podeEditar, hoje, recarregar, ir }:
           <button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setNovo("conclusao")}>Comunicar conclusão</button>
         </div>
       )}
+      {janela?.tipo === "carta" && <JanelaCartaExterna contratoId={contratoId} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
+      {janela?.tipo === "remover" && <JanelaRemoverCarta carta={janela.c} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
       {janela?.tipo === "fora" && <JanelaEnvioExterno p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
       {janela?.tipo === "resposta" && <JanelaRespostaProrrogacao p={janela.p} hoje={hoje} aoFechar={() => setJanela(null)} aoGravar={gravou} />}
     </section>

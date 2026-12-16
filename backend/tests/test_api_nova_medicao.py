@@ -9,8 +9,12 @@ from tests.test_api_medicoes import _arquivos_planilha
 from tests.test_api_planilha_envio import LINK_SIGA, _linha, _processos, api, com_siga  # noqa: F401 (fixtures)
 
 
-def _nova(cl, cid, numero=1, **extra):
-    return cl.post(f"/api/contratos/{cid}/planilhas", files=_arquivos_planilha(f"oficio {numero}"),
+def _nova(cl, cid, numero=1, carta_reajuste=False, **extra):
+    from tests.conftest import _pdf_com_texto
+    files = _arquivos_planilha(f"oficio {numero}")
+    if carta_reajuste:
+        files["reajuste_carta"] = ("carta reajuste.pdf", _pdf_com_texto(f"carta do reajuste {numero}"), "application/pdf")
+    return cl.post(f"/api/contratos/{cid}/planilhas", files=files,
                    data={"numero": numero, "competencia": "2026-07", "periodo_inicio": "2026-07-01",
                          "periodo_fim": "2026-07-31", "valor": "12.345,67", **extra})
 
@@ -30,8 +34,13 @@ def test_sem_envio_continua_em_planilha_gerada(api):
 
 def test_enviada_por_fora_grava_o_envio_junto_e_congela_os_dois_pedidos(api):
     cl, cid, _ = api
-    r = _nova(cl, cid, reajuste_valor="500,00", enviada="sim", enviado_em="2026-08-03", meio="Protocolo no balcão",
-              numero_protocolo="1234/2026")
+    envio = {"reajuste_valor": "500,00", "enviada": "sim", "enviado_em": "2026-08-03", "meio": "Protocolo no balcão",
+             "numero_protocolo": "1234/2026"}
+    # #1078: o reajuste enviado por fora vai com a carta dele; sem ela, nada se grava
+    r = _nova(cl, cid, **envio)
+    assert r.status_code == 422 and "carta do reajuste" in r.json()["detail"], r.text
+    assert _medicoes(cid) == 0
+    r = _nova(cl, cid, carta_reajuste=True, **envio)
     assert r.status_code == 201, r.text
     mid, rid = r.json()["medicao_id"], r.json()["reajuste_medicao_id"]
     assert r.json()["estado"] == "planilha_enviada"
@@ -42,6 +51,76 @@ def test_enviada_por_fora_grava_o_envio_junto_e_congela_os_dois_pedidos(api):
     # o pedido congelou nos dois: a execucao e o reajuste que nasceu junto
     assert cl.put(f"/api/medicoes/{rid}/valor", json={"campo": "protocolado", "valor": "1,00"}).status_code == 422
     assert cl.get(f"/api/medicoes/{rid}").json()["planilha_envio_origem"] == "externo"
+    # a carta do reajuste fica na principal, na versao 1, e o passo a mostra para baixar
+    carta = m["carta_reajuste"]
+    assert carta["nome"] == "carta reajuste.pdf"
+    baixada = cl.get(f"/api/medicoes/{mid}/planilha-arquivos/{carta['id']}")
+    assert baixada.status_code == 200 and baixada.content.startswith(b"%PDF")
+    assert _linha("SELECT COUNT(*) AS n FROM medicao_planilha_arquivos a JOIN medicao_planilhas v ON v.id=a.planilha_id "
+                  "WHERE a.medicao_id=? AND a.tipo='reajuste_carta' AND v.versao=1", mid) == {"n": 1}
+
+
+def test_carta_do_reajuste_so_com_o_reajuste_enviado_por_fora(api):
+    cl, cid, _ = api
+    envio = {"enviada": "sim", "enviado_em": "2026-08-03", "meio": "E-mail"}
+    for extra in ({"reajuste_valor": "500,00"}, envio):     # sem o envio, ou sem o reajuste
+        r = _nova(cl, cid, carta_reajuste=True, **extra)
+        assert r.status_code == 422 and "carta do reajuste vai com o reajuste" in r.json()["detail"], (extra, r.text)
+    assert _medicoes(cid) == 0
+    # o envio por fora sem reajuste continua sem pedir carta do reajuste
+    assert _nova(cl, cid, **envio).status_code == 201
+
+
+def test_cadastro_que_junta_o_reajuste_na_carta_nao_pede_a_carta_dele(api, monkeypatch):
+    from app import cartas_medicao
+    cl, cid, _ = api
+    monkeypatch.setattr(cartas_medicao, "na_abertura_cadastro", lambda conn, contrato_id: {"reajuste": "junto"})
+    r = _nova(cl, cid, reajuste_valor="500,00", enviada="sim", enviado_em="2026-08-03", meio="E-mail")
+    assert r.status_code == 201, r.text
+    assert cartas_medicao.carta_propria_do_reajuste(None) is True
+    assert cartas_medicao.carta_propria_do_reajuste({"reajuste": "sem_carta"}) is False
+    assert cartas_medicao.carta_propria_do_reajuste({"reajuste": "carta_separada"}) is True
+
+
+def _previsto(cid, centavos):
+    from app import db
+    conn = db.get_conn()
+    try:
+        conn.execute("INSERT INTO contrato_datas_base (contrato_id, mes, indice, aplica_a) VALUES (?,'2024-06','INCC','')",
+                     (cid,))
+        conn.execute("INSERT INTO reajuste_previsoes (contrato_id, data_base_mes, ciclo, competencia, "
+                     "valor_previsto_centavos, origem) VALUES (?, '2024-06', 2026, '2026-07', ?, 'manual')",
+                     (cid, centavos))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_reajuste_diferente_do_calculado_pede_justificativa_e_a_auditoria_grava(api):
+    """#1078: o calculado (R$ 1.000,01) nao entra sozinho; o valor da carta, diferente dele, entra com a justificativa."""
+    cl, cid, _ = api
+    _previsto(cid, 1_000_01)
+    base = {"reajuste_valor": "2.000,03", "reajuste_data_base": "2024-06"}
+    r = _nova(cl, cid, **base)
+    assert r.status_code == 422 and "difere do calculado (R$ 1.000,01)" in r.json()["detail"], r.text
+    r = _nova(cl, cid, reajuste_justificativa="curta", **base)
+    assert r.status_code == 422 and "justificativa" in r.json()["detail"]
+    assert _medicoes(cid) == 0
+    r = _nova(cl, cid, reajuste_justificativa="valor da carta de reajuste enviada", **base)
+    assert r.status_code == 201, r.text
+    rid = r.json()["reajuste_medicao_id"]
+    assert _linha("SELECT valor_protocolado_centavos AS v FROM medicoes WHERE id=?", rid) == {"v": 2_000_03}
+    ev = _linha("SELECT json_extract(depois, '$.calculado_centavos') AS c, json_extract(depois, '$.justificativa') AS j "
+                "FROM audit_log WHERE acao='medicao.reajuste_justificado' AND entidade_id=?", str(rid))
+    assert ev == {"c": 1_000_01, "j": "valor da carta de reajuste enviada"}
+
+
+def test_reajuste_igual_ao_calculado_nao_pede_justificativa(api):
+    cl, cid, _ = api
+    _previsto(cid, 1_000_01)
+    r = _nova(cl, cid, reajuste_valor="1.000,01", reajuste_data_base="2024-06")
+    assert r.status_code == 201, r.text
+    assert _linha("SELECT COUNT(*) AS n FROM audit_log WHERE acao='medicao.reajuste_justificado'") == {"n": 0}
 
 
 def test_recusa_do_envio_nao_deixa_a_medicao_criada(api, monkeypatch):
@@ -414,3 +493,16 @@ def test_enviada_por_fora_le_o_oficio_do_cabecalho_da_carta(api):
     m = cl.get(f"/api/medicoes/{r.json()['medicao_id']}").json()
     [envio] = m["envio_planilha"]["envios"]
     assert envio["numero_oficio"].split("-")[1:] in (["452", "LT", "2026"], ["452", "2026"])
+
+
+def test_envio_por_fora_sem_o_reajuste_nao_congela_o_previsto(api):
+    """#1078 (segunda revisao): o campo Reajuste vem vazio; a prevista de reajuste do nº com pedido nao foi junto e nao
+    congela sem carta nem aviso. Ela segue editavel, para o reajuste atrasado (#966)."""
+    cl, cid, _ = api
+    rid = cl.post(f"/api/contratos/{cid}/medicoes",
+                  json={"numero": 1, "tipo": "reajuste", "competencia": "2026-07", "valor": "300,00"}).json()["id"]
+    assert _linha("SELECT valor_protocolado_centavos AS v FROM medicoes WHERE id=?", rid) == {"v": 300_00}
+    r = _nova(cl, cid, enviada="sim", enviado_em="2026-08-03", meio="E-mail")
+    assert r.status_code == 201, r.text
+    assert _linha("SELECT planilha_enviada_em AS e FROM medicoes WHERE id=?", rid) == {"e": None}
+    assert cl.put(f"/api/medicoes/{rid}/valor", json={"campo": "protocolado", "valor": "301,00"}).status_code == 200

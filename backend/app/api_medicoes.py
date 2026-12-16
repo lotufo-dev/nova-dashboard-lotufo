@@ -261,6 +261,9 @@ def detalhe(medicao_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         d["leitura_planilha"] = medicao_grupos.situacao(conn, medicao_id)   # issue #490: "planilha não lida"
         d.update(_envio_ao_orgao(conn, d))                         # issue #508: passo 2 da pagina da obra
         d["pacote_planilha"] = _pacote_planilha(conn, d)          # issue #508: medidor do pacote no passo 1
+        # #1078: a carta do reajuste que foi por fora com a planilha/carta (o "Conteúdo do envio" a mostra)
+        carta_r = cartas_medicao.arquivos_da_planilha(conn, medicao_id).get("reajuste_carta")
+        d["carta_reajuste"] = {k: carta_r[k] for k in ("id", "nome", "tamanho")} if carta_r else None
         return d
 
 
@@ -631,6 +634,8 @@ def registrar_planilha(contrato_id: ID,
                        planilha_pdf: UploadFile | None = File(None),
                        reajuste_xlsx: UploadFile | None = File(None),
                        reajuste_pdf: UploadFile | None = File(None),
+                       reajuste_carta: UploadFile | None = File(None),
+                       reajuste_justificativa: str | None = Form(None, max_length=500),
                        usuario: dict = Depends(exigir("editar_cadastros")),
                        conn: sqlite3.Connection = Depends(conexao)):
     """"Nova planilha/carta" na obra: a medicao entra em `planilha_gerada` com a versao 1; os avisos de periodo
@@ -642,7 +647,9 @@ def registrar_planilha(contrato_id: ID,
     complementares anexados na abertura; entram na mesma transacao.
     #953 (parte B): a carta assinada so' e' pedida quando a planilha/carta ja' foi enviada por fora; a que o sistema
     envia e' montada e assinada no passo "Planilha e carta". `planilha_pdf`, `reajuste_xlsx` e `reajuste_pdf` (todos
-    opcionais) sao os arquivos da planilha que entram nas cartas (Q5, Q9)."""
+    opcionais) sao os arquivos da planilha que entram nas cartas (Q5, Q9).
+    #1078: o reajuste diferente do calculado pede `reajuste_justificativa`; o reajuste enviado por fora pede a carta
+    dele (`reajuste_carta`), salvo onde o cadastro o junta na carta da medicao ou o manda sem carta."""
     from app import notas_envio
     from app.api_cartas_medicao import arquivo_validado     # import local: ele importa este modulo
     _contrato_existe(conn, contrato_id)
@@ -661,8 +668,15 @@ def registrar_planilha(contrato_id: ID,
                  "valor_centavos": _centavos(valor),
                  "reajuste_centavos": (_centavos(reajuste_valor, com_sinal=True) if (reajuste_valor or "").strip()
                                        else None),
-                 "reajuste_data_base": reajuste_data_base}
+                 "reajuste_data_base": reajuste_data_base, "reajuste_justificativa": reajuste_justificativa}
         medicao_planilhas.conferir_registro(conn, contrato_id, dados)   # recusa antes de gravar os anexos
+        if reajuste_carta is not None and not reajuste_carta.filename:
+            reajuste_carta = None
+        if reajuste_carta is not None and (envio is None or dados["reajuste_centavos"] is None):
+            raise ValueError("A carta do reajuste vai com o reajuste enviado por fora")
+        if envio is not None and dados["reajuste_centavos"] is not None and reajuste_carta is None and \
+                cartas_medicao.carta_propria_do_reajuste(cartas_medicao.na_abertura_cadastro(conn, contrato_id)):
+            raise ValueError("Anexe a carta do reajuste assinada: o reajuste enviado por fora vai com ela")
         if oficio is not None and not oficio.filename:
             oficio = None
         # #953 (Q8): onde a planilha/carta nao vai ao orgao (MT-PAR, SES, prefeituras) a carta e' a da nota e so'
@@ -682,6 +696,7 @@ def registrar_planilha(contrato_id: ID,
         envio["numero_oficio"] = medicao_planilhas.oficio_da_carta(validados[0][0])
     da_planilha = [(t, *arquivo_validado(t, a)) for t, a in (("planilha_pdf", planilha_pdf),
                    ("reajuste_xlsx", reajuste_xlsx), ("reajuste_pdf", reajuste_pdf)) if a is not None and a.filename]
+    carta_r = arquivo_validado("reajuste_carta", reajuste_carta) if reajuste_carta is not None else None
     complementares, soma = [], 0
     for t, d in zip(documentos_tipos, documentos, strict=True):
         nome, conteudo, ext = peca_validada(d)
@@ -700,8 +715,13 @@ def registrar_planilha(contrato_id: ID,
         for t, nome, conteudo in da_planilha:
             rel, sha = arquivos.gravar_bytes("planilhas", conteudo, cartas_medicao.ARQUIVOS[t][1])
             dos_arquivos.append({"tipo": t, "nome": nome, "arquivo": rel, "sha256": sha, "tamanho": len(conteudo)})
+        carta_reajuste = None
+        if carta_r is not None:
+            rel, sha = arquivos.gravar_bytes("planilhas", carta_r[1], "pdf")
+            carta_reajuste = {"nome": carta_r[0], "arquivo": rel, "sha256": sha, "tamanho": len(carta_r[1])}
         r = _gravar_e_registrar(conn, validados, lambda anexos: medicao_planilhas.registrar_com_envio(
-            conn, usuario["id"], contrato_id, dados, anexos, envio, arquivo_eml, gravados, dos_arquivos))
+            conn, usuario["id"], contrato_id, dados, anexos, envio, arquivo_eml, gravados, dos_arquivos,
+            carta_reajuste))
     except ValueError as e:
         raise _erro_do_cliente(conn, e)
     return _ler_grupos(conn, usuario["id"], r, validados)

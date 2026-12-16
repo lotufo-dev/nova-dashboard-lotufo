@@ -455,7 +455,8 @@ describe("SigaPagina: Acompanhar processo", () => {
       "/api/siga/processos-avulsos": () => { novos += 1; return { id: 50 }; },
     });
     expect(acompanhar().disabled).toBe(true);
-    expect(within(janela()).getByText("Para acompanhar, preencha: o link do SIGA e a categoria.")).toBeTruthy();
+    // a obra tambem e' obrigatoria (so' opcional em Outros): o rodape ja' a diz antes da categoria (issue #1082)
+    expect(within(janela()).getByText("Para acompanhar, preencha: o link do SIGA, a categoria e a obra.")).toBeTruthy();
     fireEvent.change(link(), { target: { value: "https://siga.exemplo.com.br/acompanhar?n=NOVO55555" } });
     fireEvent.click(within(janela()).getByRole("radio", { name: "Medições" }));
     fireEvent.click(within(janela()).getByRole("button", { name: /Escolha a obra/ }));
@@ -514,7 +515,9 @@ describe("SigaPagina: Acompanhar processo", () => {
   it("o link de um processo já acompanhado avisa antes de gravar e leva a ele", async () => {
     await abrir();
     fireEvent.change(link(), { target: { value: "https://siga.exemplo.com.br/acompanhar?n=ALFA00001" } });
-    expect(within(janela()).getByText("Este processo do SIGA já está sendo acompanhado: Obra Alfa · 7ª Medição.")).toBeTruthy();
+    const aviso = within(janela()).getByText("Este processo do SIGA já está sendo acompanhado: Obra Alfa · 7ª Medição.");
+    // sob o link, no lugar da ajuda: nada acima do link muda de lugar enquanto se digita (issue #1082)
+    expect(aviso.closest(".k-campo")?.querySelector("#sg-j-link")).toBeTruthy();
     fireEvent.click(within(janela()).getByRole("button", { name: "Abrir o processo" }));
     expect(ir).toHaveBeenCalledWith({ tela: "siga-processo", id: 1 });
   });

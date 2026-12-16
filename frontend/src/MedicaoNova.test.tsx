@@ -285,13 +285,19 @@ describe("Nova medição no kit (#925)", () => {
     expect(screen.getByRole("button", { name: "Registrar e abrir a medição" })).toBeTruthy();
   });
 
-  it("reajuste da mesma competência: o valor sugerido, o título “e reajuste”, a nota do saldo e a linha do efeito", async () => {
+  it("reajuste da mesma competência: o calculado ao lado, o título “e reajuste”, a nota do saldo e a linha do efeito", async () => {
     responder({ reajuste: { competencia: "2026-11", data_base_mes: "2025-03",
       bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: 1, valor_centavos: 2345678, origem: "indice", origem_texto: "calculado pelo índice da data-base", aviso: null }] } });
     await abrir();
     await formularioPronto();
-    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
-    expect(screen.getByRole("heading", { name: "Reajuste da mesma competência" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Reajuste da mesma competência" })).toBeTruthy();
+    // #1078: o calculado nao entra sozinho no campo; fica ao lado, e entra pelo clique
+    await waitFor(() => expect(screen.getByText(/Calculado: R\$ 23\.456,78, data-base 03\/2025, calculado pelo índice da data-base\./)).toBeTruthy());
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("");
+    expect(texto(document.querySelector(".nm-efeito"))).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Usar o calculado" }));
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78");
+    expect(screen.queryByRole("button", { name: "Usar o calculado" })).toBeNull();
     expect(texto(screen.getByRole("heading", { level: 1 }))).toMatch(/^13ª medição e reajuste ?· nova, competência novembro de 2026$/);
     expect(texto(document.querySelector(".nm-efeito"))).toBe("Registra também a 13ª medição de reajuste, de R$ 23.456,78.");
     expect(texto(screen.getByRole("region", { name: "Saldo a executar" }))).toContain(
@@ -339,14 +345,42 @@ describe("Nova medição no kit (#925)", () => {
     await waitFor(() => expect((screen.getByLabelText("Data-base") as HTMLInputElement).value).toBe(""));
   });
 
-  it("#951: sem data-base no cadastro, o pedido que a prevista do nº já tem vem no campo, com a origem", async () => {
+  it("#951: sem data-base no cadastro, o pedido que a prevista do nº já tem fica ao lado, e a data-base dela no campo", async () => {
     responder({ sug: { ...SUG, tipo: "projeto" }, reajuste: { competencia: "2026-11", data_base_mes: null, bases: [], data_base_digitavel: true,
       pedido_da_prevista: { valor_centavos: 32147, data_base_mes: "2025-02" } } });
     await abrir();
     await formularioPronto();
-    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("321,47"));
-    expect((screen.getByLabelText("Data-base") as HTMLInputElement).value).toBe("02/2025");
-    expect(screen.getByText("Pedido já registrado na prevista.")).toBeTruthy();
+    await waitFor(() => expect((screen.getByLabelText("Data-base") as HTMLInputElement).value).toBe("02/2025"));
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/Pedido já registrado na prevista: R\$ 321,47\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Usar o calculado" }));
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("321,47");
+  });
+
+  it("#1078: o reajuste diferente do calculado pede a justificativa, que vai no registro", async () => {
+    responder({ reajuste: { competencia: "2026-11", data_base_mes: "2025-03",
+      bases: [{ data_base_mes: "2025-03", aplica_a: null, ciclo: 1, valor_centavos: 2345678, origem: "apostilamento", origem_texto: "apostilado no termo 2", aviso: null }] } });
+    await abrir();
+    await formularioPronto();
+    fireEvent.change(await screen.findByLabelText("Reajuste"), { target: { value: "46.913,56" } });
+    expect(screen.getByText("O valor difere do calculado (R$ 23.456,78). Ex.: valor da carta de reajuste enviada ao órgão.")).toBeTruthy();
+    preencher();
+    await registrar();
+    expect(apiForm).not.toHaveBeenCalled();
+    expect(screen.getByText("Escreva por que o reajuste difere do calculado, com 10 caracteres ou mais.")).toBeTruthy();
+    expect(document.activeElement?.id).toBe("nm-reajuste-just");
+    fireEvent.change(screen.getByLabelText("Justificativa do valor"), { target: { value: "valor da carta de reajuste" } });
+    await registrar();
+    expect([enviado().get("reajuste_valor"), enviado().get("reajuste_justificativa")]).toEqual(["46.913,56", "valor da carta de reajuste"]);
+    // igual ao calculado, nada a justificar
+    cleanup(); apiForm.mockClear();
+    await abrir();
+    await formularioPronto();
+    fireEvent.change(await screen.findByLabelText("Reajuste"), { target: { value: "23.456,78" } });
+    expect(screen.queryByLabelText("Justificativa do valor")).toBeNull();
+    preencher();
+    await registrar();
+    expect(enviado().has("reajuste_justificativa")).toBe(false);
   });
 
   it("sem reajuste no contrato, nem a execução nem o projeto mostram o campo", async () => {
@@ -540,13 +574,14 @@ describe("Leitura da planilha na Nova medição (#952)", () => {
     comLeitura(LIDO, REAJ);
     await abrir();
     await formularioPronto();
-    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    await screen.findByText(/Calculado: R\$ 23\.456,78/);
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("");
     anexar(xlsx());
     await waitFor(() => expect((screen.getByLabelText("Valor solicitado") as HTMLInputElement).value).toBe("1.234.567,89"));
     const fd = leituraChamada()![1] as FormData;
     expect(fd.get("numero")).toBe("13");
     expect(screen.getByText("Lido de Resumo!E10, conferido com Contr.Financ.!H6 (13a Medição - Escola Alfa.xlsx).")).toBeTruthy();
-    // o reajuste sugerido pelo indice cede ao da planilha (o pedido)
+    // o campo vazio recebe o reajuste lido da planilha (o documento)
     expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("25.000,01");
     expect(screen.getByText("Lido de Reajuste!J20, conferido com Contr.Financ.!J6 (13a Medição - Escola Alfa.xlsx).")).toBeTruthy();
   });
@@ -579,13 +614,13 @@ describe("Leitura da planilha na Nova medição (#952)", () => {
     comLeitura(GRANDE, GRANDE);
     await abrir();
     await formularioPronto();
-    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    await screen.findByText(/Calculado: R\$ 23\.456,78/);
     anexar(xlsx());
     await waitFor(() => expect(screen.getAllByText(`Planilha não lida: ${GRANDE.motivo}.`)).toHaveLength(1));
     expect(document.getElementById("nm-valor")?.closest(".k-campo")?.textContent).toContain("Planilha não lida");
-    // o reajuste fica com a sugestão do índice, que continua dizendo de onde veio
-    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78");
-    expect(screen.getByText("Calculado pelo índice da data-base.")).toBeTruthy();
+    // o reajuste fica vazio, com o calculado ao lado
+    expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/Calculado: R\$ 23\.456,78, data-base 03\/2025, calculado pelo índice da data-base\./)).toBeTruthy();
   });
 
   it("PDF não é lido", async () => {
@@ -852,6 +887,21 @@ describe("Nova medição: portas e documentos na abertura (#952)", () => {
     expect(api.mock.calls.filter(([u, o]) => String(u).endsWith("/contratos/7/espelho") && o?.method === "POST")).toHaveLength(1);
   });
 
+  it("espelho direto: o nº que já existe avisa ao digitar, com o link (#1078)", async () => {
+    const ENTRADAS = [{ chave: "exec", rotulo: "Execução", natureza: "execucao" }];
+    responder({ avisos: { ...AVISOS, numero_existente: { medicao_id: 61, estado: "nota_emitida", rotulo: "Nota emitida" } } });
+    const normal = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, op?: { method?: string }) => {
+      if (url.endsWith("/espelho") && !op?.method) return { regra: { situacao: "ativa", entradas: ENTRADAS }, espelhos: [] };
+      return normal(url);
+    });
+    await abrir({ busca: { porta: "espelho" } });
+    await waitFor(() => expect((screen.getByLabelText("Nº da medição") as HTMLInputElement).value).toBe("13"));
+    expect(await screen.findByText("A 13ª já existe nesta obra.", { exact: false })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Abrir a 13ª medição/ }).getAttribute("href")).toBe("/obras/7/medicoes/61");
+    expect(texto(screen.getByRole("heading", { level: 1 }))).toMatch(/^13ª medição ?· já existe nesta obra$/);
+  });
+
   it("trocar de porta leva o preenchido, mas não os erros nem a recusa da outra porta", async () => {
     responder();
     apiForm.mockRejectedValue(new ApiErro(409, "A 13ª medição já existe nesta obra"));
@@ -973,7 +1023,7 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     });
     await abrir();
     await formularioPronto();
-    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    await screen.findByText(/Calculado: R\$ 23\.456,78/);
     expect(linhasDe("Arquivos")).toEqual(["Planilha (.xlsx ou PDF)", "PDF da planilha", "Planilha de reajuste (.xlsx)", "PDF da planilha de reajuste"]);
     anexar("nm-planilha", xlsx("medicao.xlsx"));
     anexar("nm-reajuste-xlsx", xlsx("reajuste.xlsx"));
@@ -982,9 +1032,12 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     expect((ultima.getAll("planilha") as File[]).map(f => f.name)).toEqual(["medicao.xlsx", "reajuste.xlsx"]);
     anexar("nm-reajuste-pdf", pdf("reajuste.pdf"));
     fireEvent.change(screen.getByLabelText("Valor solicitado"), { target: { value: "1.300.000,00" } });
+    // o lido da planilha difere do calculado: vai com a justificativa (#1078)
+    fireEvent.change(screen.getByLabelText("Justificativa do valor"), { target: { value: "lido da planilha de reajuste" } });
     await registrar();
     const fd = gravado();
     expect(fd.get("reajuste_valor")).toBe("25.000,01");
+    expect(fd.get("reajuste_justificativa")).toBe("lido da planilha de reajuste");
     expect([(fd.get("reajuste_xlsx") as File).name, (fd.get("reajuste_pdf") as File).name]).toEqual(["reajuste.xlsx", "reajuste.pdf"]);
     expect(fd.has("planilha_pdf")).toBe(false);
   });
@@ -993,9 +1046,8 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     responder({ sug: { ...SUG, carta_montada: true, reajuste_na_carta: true }, reajuste: COM_BASE });
     await abrir();
     await formularioPronto();
-    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    await screen.findByText(/Calculado: R\$ 23\.456,78/);
     anexar("nm-reajuste-xlsx", xlsx("reajuste.xlsx"));
-    fireEvent.change(screen.getByLabelText("Reajuste"), { target: { value: "" } });
     preencher();
     await registrar();
     expect(apiForm.mock.calls.some(([u]) => String(u).endsWith("/planilhas"))).toBe(false);
@@ -1007,7 +1059,8 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     responder({ sug: { ...SUG, documentos: DOCS, carta_montada: true, reajuste_na_carta: true }, reajuste: COM_BASE });
     await abrir();
     await formularioPronto();
-    await waitFor(() => expect((screen.getByLabelText("Reajuste") as HTMLInputElement).value).toBe("23.456,78"));
+    await screen.findByText(/Calculado: R\$ 23\.456,78/);
+    fireEvent.click(screen.getByRole("button", { name: "Usar o calculado" }));
     preencher();
     const com = (f: File, mb: number) => { Object.defineProperty(f, "size", { value: mb * 1024 * 1024 }); return f; };
     anexar("nm-reajuste-xlsx", com(xlsx("reajuste.xlsx"), 41));
@@ -1040,5 +1093,82 @@ describe("Nova medição: arquivos das cartas montadas pelo sistema (#953)", () 
     await waitFor(() => expect(screen.getByLabelText("Reajuste")).toBeTruthy());
     expect(linhasDe("Arquivos")).toEqual(["Carta de Ofício assinada (PDF)", "Planilha (.xlsx ou PDF)"]);
     expect(screen.queryByRole("button", { name: "Anexar: Memória de cálculo" })).toBeNull();
+  });
+
+  // #1078: o reajuste enviado por fora vai com a carta dele; a planilha do reajuste e' lida
+  const externoPreenchido = async () => {
+    fireEvent.change(screen.getByLabelText("Data do envio"), { target: { value: "2026-12-01" } });
+    fireEvent.change(screen.getByLabelText("Meio"), { target: { value: "SIGA" } });
+    fireEvent.change(screen.getByLabelText(/Nº do protocolo ou link do SIGA/), { target: { value: "0041872-33.2026 protocolo geral da secretaria" } });
+  };
+
+  it("envio externo com reajuste: a carta do reajuste é obrigatória e a planilha dele é lida", async () => {
+    responder({ sug: { ...SUG, carta_do_reajuste: true }, reajuste: COM_BASE });
+    apiForm.mockImplementation(async (url: string) => {
+      if (url.endsWith("/planilhas/leitura")) {
+        return { medicao: NAO_LIDO, reajuste: { valor_centavos: 2345678, arquivo: "reajuste.xlsx", origem: "Reajuste!J20", confirmou: "Reajuste!J30", motivo: null, avisos: [] } };
+      }
+      return { medicao_id: 99, versao: 1, estado: "planilha_enviada", avisos: [] };
+    });
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    await screen.findByText(/Calculado: R\$ 23\.456,78/);
+    expect(linhasDe("Arquivos")).toEqual(["Carta de Ofício assinada (PDF)", "Planilha (.xlsx ou PDF)"]);
+    fireEvent.change(screen.getByLabelText("Reajuste"), { target: { value: "1,00" } });
+    expect(linhasDe("Arquivos")).toEqual(["Carta de Ofício assinada (PDF)", "Planilha (.xlsx ou PDF)", "Carta do reajuste assinada (PDF)",
+      "Planilha do reajuste (.xlsx)"]);
+    fireEvent.change(screen.getByLabelText("Reajuste"), { target: { value: "" } });
+    preencher();
+    expect(document.getElementById("nm-reajuste-xlsx")).toBeNull();   // so' com o reajuste: sem ele a linha some
+    anexar("nm-planilha", xlsx("medicao.xlsx"));
+    fireEvent.change(screen.getByLabelText("Reajuste"), { target: { value: "23.456,78" } });
+    anexar("nm-reajuste-xlsx", xlsx("reajuste.xlsx"));
+    await waitFor(() => expect((leituras().at(-1)![1] as FormData).getAll("planilha").map(f => (f as File).name)).toEqual(["medicao.xlsx", "reajuste.xlsx"]));
+    await externoPreenchido();
+    await registrar();
+    expect(apiForm.mock.calls.some(([u]) => String(u).endsWith("/planilhas"))).toBe(false);
+    expect(screen.getByText("Anexe a carta do reajuste assinada: o reajuste enviado por fora vai com ela.")).toBeTruthy();
+    expect(document.activeElement?.id).toBe("nm-reajuste-carta-anexar");
+    anexar("nm-reajuste-carta", pdf("Carta 12 - reajuste da 13a medicao da obra Escola Alfa (assinada).pdf"));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Registrar e abrir a medição" })); });
+    const janela = screen.getByRole("dialog");
+    // o nome inteiro (sem "..."), e o protocolo digitado
+    expect(texto(janela)).toContain("Carta do reajuste assinada (PDF)Carta 12 - reajuste da 13a medicao da obra Escola Alfa (assinada).pdf");
+    expect(texto(janela)).toContain("Protocolo0041872-33.2026 protocolo geral da secretaria");
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Confirmar" })); });
+    const fd = gravado();
+    expect([(fd.get("reajuste_carta") as File).name, (fd.get("reajuste_xlsx") as File).name, fd.get("reajuste_valor")]).toEqual(
+      ["Carta 12 - reajuste da 13a medicao da obra Escola Alfa (assinada).pdf", "reajuste.xlsx", "23.456,78"]);
+  });
+
+  it("envio externo onde o cadastro junta o reajuste na carta da medição: sem a linha da carta do reajuste", async () => {
+    responder({ sug: { ...SUG, carta_do_reajuste: false }, reajuste: COM_BASE });
+    await abrir({ busca: { porta: "externo" } });
+    await formularioPronto();
+    fireEvent.change(await screen.findByLabelText("Reajuste"), { target: { value: "23.456,78" } });
+    expect(linhasDe("Arquivos")).toEqual(["Carta de Ofício assinada (PDF)", "Planilha (.xlsx ou PDF)", "Planilha do reajuste (.xlsx)"]);
+  });
+
+  it("o registro mostra o progresso do envio dos arquivos (#1078)", async () => {
+    responder();
+    let progresso: ((p: { enviados: number; total: number }) => void) | undefined;
+    let terminar: (v: unknown) => void = () => {};
+    apiForm.mockImplementation((url: string, _fd: FormData, aoProgresso?: (p: { enviados: number; total: number }) => void) => {
+      if (!url.endsWith("/planilhas")) return Promise.resolve({});
+      progresso = aoProgresso;
+      return new Promise(r => { terminar = r; });
+    });
+    await abrir();
+    await formularioPronto();
+    preencher();
+    await registrar();
+    const janela = screen.getByRole("dialog");
+    expect(texto(within(janela).getByRole("progressbar"))).toBe("Enviando 1 arquivo…");
+    await act(async () => { progresso!({ enviados: 9 * 1024 * 1024, total: 18 * 1024 * 1024 }); });
+    expect(texto(within(janela).getByRole("progressbar"))).toBe("Enviando 1 arquivo, 18,0 MB: 50%");
+    expect(screen.getByRole("button", { name: "Enviando… 50%" })).toBeTruthy();
+    await act(async () => { progresso!({ enviados: 18 * 1024 * 1024, total: 18 * 1024 * 1024 }); });
+    expect(texto(within(janela).getByRole("progressbar"))).toBe("Arquivos enviados. Gravando a medição…");
+    await act(async () => { terminar({ medicao_id: 99, versao: 1, estado: "planilha", avisos: [] }); });
   });
 });

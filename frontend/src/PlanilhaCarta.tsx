@@ -355,6 +355,8 @@ export type DetalhePlanilha = {
   /** issue #490: a leitura por grupo mais nova da planilha; `aviso` so' quando ela foi recusada */
   leitura_planilha?: { situacao: string; aviso: string | null } | null;
   /** issue #508: o medidor do pacote do envio (bytes) e o limite do e-mail */
+  /** #1078: a carta do reajuste que foi por fora com a planilha/carta (`medicao_planilha_arquivos`, `reajuste_carta`) */
+  carta_reajuste?: { id: number; nome: string; tamanho: number } | null;
   pacote_planilha?: { carta: number | null; planilha: number | null; pecas: number; total: number; limite: number } | null;
   dias_uteis_no_orgao?: number | null;
   /** #955 (P32): a carta e a planilha anexadas depois, no passo nao feito pelo sistema (so' documento) */

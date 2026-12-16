@@ -87,6 +87,7 @@ export function CartaRecolhivel({ id, linhas, valor, desabilitado, aoMudar, mont
   montada: boolean;
 }) {
   const [aberta, setAberta] = useState(!montada);
+  const titulos = /^# /m.test(valor);
   // o pacote acabou de ser montado: a carta recolhe, e reabrir e' escolha de quem vai editar
   useEffect(() => { if (montada) setAberta(false); }, [montada]);
   return (
@@ -97,7 +98,9 @@ export function CartaRecolhivel({ id, linhas, valor, desabilitado, aoMudar, mont
       </summary>
       <div className="campo">
         <textarea id={id} name={id} autoComplete="off" rows={linhas} value={valor} disabled={desabilitado}
-          aria-labelledby={`${id}-titulo`} onChange={e => aoMudar(e.target.value)} />
+          aria-labelledby={`${id}-titulo`} aria-describedby={titulos ? `${id}-ajuda` : undefined} onChange={e => aoMudar(e.target.value)} />
+        {/* #1082: o "# " no começo da linha é a marca do título de seção (carta.py); sem a ajuda, parecia texto cru */}
+        {titulos && <p className="campo__nota" id={`${id}-ajuda`}>A linha que começa com # sai na carta como título de seção, em negrito e sem o #.</p>}
       </div>
     </details>
   );

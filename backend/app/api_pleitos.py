@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StrictInt
 
-from app import arquivos, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, reajuste
+from app import arquivos, cartas_externas, envio_reserva, graph, leitura_planilha_reajuste, pdfs, pleitos, prazos, reajuste, siga
 from app.api_auth import conexao
 from app.api_espelhos import _emails
 from app.api_medicoes import ID, MAX_INT64, _contrato_existe
@@ -198,7 +198,44 @@ def prazos_da_obra(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=Fal
             "sugestao": prazos.sugestao_dias(conn, contrato_id),
             "pleitos": [_detalhe(conn, p["id"]) for p in pleitos.listar(conn, contrato_id, ("prazo", "conclusao"))],
             # issue #398: pedidos de aditivo de valor do cadastro, com o aditivo que os atendeu (sem carta nem envio)
-            "pedidos_valor": prazos.pedidos_de_valor(conn, contrato_id)}
+            "pedidos_valor": prazos.pedidos_de_valor(conn, contrato_id),
+            # issue #1082: processos de aditivo no SIGA da obra que nenhuma carta registrada aqui cita
+            "siga_sem_carta": siga.aditivos_sem_carta(conn, contrato_id),
+            # issue #1082, item 7: as outras cartas enviadas por fora (reequilibrio, aditivo, termo aditivo, garantia)
+            "cartas_externas": cartas_externas.listar(conn, contrato_id)}
+
+
+class RemoverCartaIn(BaseModel):
+    motivo: str = Field(max_length=500)
+
+
+@router.post("/api/contratos/{contrato_id}/cartas-externas", status_code=201)
+def registrar_carta_externa(contrato_id: ID, tipo: str = Form(..., max_length=20), data: str = Form(..., max_length=10),
+                            meio: str = Form(..., max_length=20), numero_oficio: str | None = Form(None, max_length=40),
+                            assunto: str | None = Form(None, max_length=200),
+                            protocolo: str | None = Form(None, max_length=80), arquivo: UploadFile | None = File(None),
+                            usuario: dict = Depends(exigir("editar_cadastros")),
+                            conn: sqlite3.Connection = Depends(conexao)):
+    """Issue #1082, item 7: a carta da obra que saiu por fora e nao e' pedido de prazo nem conclusao. So' registra:
+    nada e' montado nem enviado."""
+    _contrato_existe(conn, contrato_id)
+    pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)) if arquivo else None
+    try:
+        return cartas_externas.registrar(conn, usuario["id"], contrato_id, tipo, data, meio, numero_oficio, assunto,
+                                         protocolo, pdf or None)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.post("/api/cartas-externas/{carta_id}/remover", status_code=204)
+def remover_carta_externa(carta_id: ID, dados: RemoverCartaIn, usuario: dict = Depends(exigir("editar_cadastros")),
+                          conn: sqlite3.Connection = Depends(conexao)):
+    try:
+        cartas_externas.remover(conn, usuario["id"], carta_id, dados.motivo)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from None
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
 
 
 @router.post("/api/contratos/{contrato_id}/pleitos", status_code=201)
