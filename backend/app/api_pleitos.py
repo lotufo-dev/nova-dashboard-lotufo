@@ -170,14 +170,17 @@ def registrar_resposta_prorrogacao(pid: ID, dados: RespostaProrrogacaoIn,
 @router.post("/api/pleitos/{pid}/envio-externo")
 def registrar_envio_externo(pid: ID, data: str = Form(..., max_length=10), meio: str = Form(..., max_length=20),
                             protocolo: str | None = Form(None, max_length=80), arquivo: UploadFile | None = File(None),
+                            justificativa: str | None = Form(None, max_length=500),
                             usuario: dict = Depends(exigir("editar_cadastros")),
                             conn: sqlite3.Connection = Depends(conexao)):
     """Decisao 7 do dono na tela Obra (docs/adr/0027): a carta enviada fora do sistema (data, meio, nº do protocolo e
-    o PDF opcional). O pleito passa a enviado; nenhum e-mail sai. Ja' enviado ou com e-mail saindo: 409."""
+    o PDF opcional). O pleito passa a enviado; nenhum e-mail sai. Ja' enviado ou com e-mail saindo: 409. Data anterior
+    a' criacao do oficio entra com a justificativa (issue #1082)."""
     _existe(conn, pid)
     pdf = b"".join(arquivos.blocos_validados(arquivo, teto_bytes=pdfs.TETO_BYTES_PACOTE)) if arquivo else None
     try:
-        return pleitos.registrar_envio_externo(conn, usuario["id"], pid, data, meio, protocolo, pdf or None)
+        return pleitos.registrar_envio_externo(conn, usuario["id"], pid, data, meio, protocolo, pdf or None,
+                                                justificativa=justificativa)
     except pleitos.JaEnviado as e:
         raise HTTPException(409, str(e)) from None
     except envio_reserva.EnvioEmAndamento as e:

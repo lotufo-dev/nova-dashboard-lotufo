@@ -88,6 +88,40 @@ def test_envio_externo_compara_a_data_com_a_criacao_no_dia_local(obra):
     assert r.status_code == 200, r.text
 
 
+def test_envio_externo_anterior_a_criacao_entra_com_justificativa(obra):
+    """Issue #1082, item 1: a carta de prazo protocolada antes de existir na dashboard e' lancada depois, com a data
+    real do protocolo. Sem justificativa (ou curta), recusa; com ela, grava a data, a justificativa e a auditoria."""
+    cl, cid = obra
+    pid = _pleito(cid, criado=-1)
+    r = cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-40), "meio": "siga_sei"})
+    assert r.status_code == 422 and "justificativa" in r.json()["detail"]
+    r = cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-40), "meio": "siga_sei", "justificativa": "curta"})
+    assert r.status_code == 422 and _linha(pid)["situacao"] == "montado"
+    motivo = "Protocolada no SIGA antes de a carta existir na dashboard"
+    r = cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-40), "meio": "siga_sei",
+                                                           "protocolo": "2026/0099", "justificativa": f"  {motivo} "})
+    assert r.status_code == 200, r.text
+    p = _linha(pid)
+    assert (p["situacao"], p["enviado_em"], p["envio_justificativa"]) == ("enviado", _dia(-40), motivo)
+    assert r.json()["envio_justificativa"] == motivo
+    c = db.get_conn()
+    try:
+        assert motivo in c.execute("SELECT depois FROM audit_log WHERE acao='pleito.envio_externo' AND entidade_id=?",
+                                   (pid,)).fetchone()[0]
+        assert prazos.situacao(c, cid)["pedido"]["id"] == pid      # o pedido conta da data real do protocolo
+    finally:
+        c.close()
+
+
+def test_envio_externo_sem_justificativa_no_dia_da_criacao_ou_depois(obra):
+    """A justificativa so' e' pedida antes da criacao: no dia ou depois, o registro segue sem ela."""
+    cl, cid = obra
+    pid = _pleito(cid, criado=-3)
+    r = cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": _dia(-3), "meio": "email"})
+    assert r.status_code == 200, r.text
+    assert _linha(pid)["envio_justificativa"] is None
+
+
 def test_envio_externo_sem_pdf_e_sem_protocolo(obra):
     cl, cid = obra
     pid = _pleito(cid, tipo="conclusao", numero="CT-002-EX-2026")
