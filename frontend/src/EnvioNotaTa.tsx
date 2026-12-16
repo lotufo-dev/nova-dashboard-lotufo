@@ -145,13 +145,20 @@ const CAMPO_NOTA: Record<string, string> = {
 const valorConferido = (v: number | string | null) => (typeof v === "number" ? brl(v) : v ?? "—");
 
 /** #562: a nota que diverge do espelho, campo a campo (espelho x nota), e a nota maior que a medicao. A diferenca so'
- *  de arredondamento (1 centavo num tributo) avisa numa linha. */
+ *  de arredondamento (1 centavo num tributo, e o liquido que ele compensa) avisa numa linha por nota. */
 export function ConferenciaNotas({ envios }: { envios: Envio[] }) {
   const graves = envios.flatMap(e => (e.divergencias ?? []).filter(d => d.grau === "divergente"));
   const leves = envios.flatMap(e => (e.divergencias ?? []).filter(d => d.grau === "arredondamento"));
   const acima = envios.flatMap(e => e.acima_da_medicao ?? []);
   if (graves.length === 0 && leves.length === 0 && acima.length === 0) return null;
   const numeros = [...new Set(graves.map(d => String(d.numero)))];
+  // #1015: o tributo arredondado e o liquido que ele compensa sao a mesma diferenca: um aviso por nota, nao um por campo
+  const porNota = new Map<number, typeof leves>();
+  for (const d of leves) {
+    const ja = porNota.get(d.nota_id) ?? [];
+    if (!ja.some(x => x.campo === d.campo)) porNota.set(d.nota_id, [...ja, d]);   // nota em duas medicoes do envio
+  }
+  const levesPorNota = [...porNota.values()];
   return (
     <>
       {graves.length > 0 && (
@@ -182,9 +189,10 @@ export function ConferenciaNotas({ envios }: { envios: Envio[] }) {
           Nota {x.numero} de {brl(x.alocado_centavos)} é maior que a medição ({brl(x.medicao_centavos)}).
         </Aviso>
       ))}
-      {leves.map(d => (
-        <Aviso key={`leve-${d.nota_id}-${d.campo}`} tom="alerta" linha papel="status">
-          Nota {d.numero}: {CAMPO_NOTA[d.campo] ?? d.campo} com diferença de arredondamento ({valorConferido(d.espelho)} no espelho, {valorConferido(d.nota)} na nota).
+      {levesPorNota.map(ds => (
+        <Aviso key={`leve-${ds[0].nota_id}`} tom="alerta" linha papel="status">
+          Nota {ds[0].numero}: diferença de arredondamento em {ds.map(d =>
+            `${CAMPO_NOTA[d.campo] ?? d.campo} (${valorConferido(d.espelho)} no espelho, ${valorConferido(d.nota)} na nota)`).join(" e ")}.
         </Aviso>
       ))}
     </>
