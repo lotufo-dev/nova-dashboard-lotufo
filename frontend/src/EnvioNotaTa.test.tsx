@@ -625,6 +625,19 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByLabelText(/Motivo do envio com a nota divergente/)).toBeNull();
   });
 
+  it("#1015: IRRF e líquido com 1 centavo de arredondamento na mesma nota viram um aviso só, um por nota", async () => {
+    const irrf = (nota_id: number, numero: string) => [
+      { medicao_id: 10, nota_id, numero, campo: "irrf", espelho: 123456, nota: 123457, grau: "arredondamento" as const },
+      { medicao_id: 10, nota_id, numero, campo: "liquido", espelho: 2345679, nota: 2345678, grau: "arredondamento" as const }];
+    responder(det({ pendencias: [] }));
+    montar({ envios: [{ ...PRONTO, divergencias: [...irrf(5, "2318"), ...irrf(6, "2319")] }] });
+    const avisos = (await screen.findAllByText(/diferença de arredondamento/)).map(a => a.textContent?.replace(/\s/g, " "));
+    expect(avisos).toEqual([
+      "Nota 2318: diferença de arredondamento em IRRF (R$ 1.234,56 no espelho, R$ 1.234,57 na nota) e Líquido (R$ 23.456,79 no espelho, R$ 23.456,78 na nota).",
+      "Nota 2319: diferença de arredondamento em IRRF (R$ 1.234,56 no espelho, R$ 1.234,57 na nota) e Líquido (R$ 23.456,79 no espelho, R$ 23.456,78 na nota).",
+    ]);
+  });
+
   it("#996: reajuste sem apostilamento com nota divergente já validada: o campo é só a justificativa", async () => {
     const diverge: Envio = { ...PRONTO, divergencias: [{ medicao_id: 10, nota_id: 5, numero: "2318", campo: "iss", espelho: 787521, nota: 767521, grau: "divergente" }] };
     responder(det({ pendencias: [], exige_justificativa: true }));

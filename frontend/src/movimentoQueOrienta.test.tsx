@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ContadorAntigo from "./Contador";
 import { Link } from "./Link";
@@ -8,7 +8,8 @@ import { IconeMenu } from "./iconesKit";
 import { Abas as AbasAntigas } from "./Topo";
 import { useRascunho } from "./rascunho";
 import {
-  esquecerNumeros, navegarComContinuidade, podeAnimar, useDirecao, useMarcaDeslizante, useNumeroQueConta,
+  esquecerLinhas, esquecerNumeros, navegarComContinuidade, podeAnimar, useDirecao, useLinhasQueSaem, useMarcaDeslizante,
+  useNumeroQueConta, useSaidaDoPasso,
 } from "./movimentoQueOrienta";
 import { Abas, Contador, Janela, NumeroQueConta } from "./pecasKit";
 import { Segmentos } from "./pecasKitCampos";
@@ -38,7 +39,7 @@ function passar(ms: number) {
   act(() => { for (const q of fila) q(agora); });
 }
 
-beforeEach(() => { reduzido = false; quadros = []; agora = 0; esquecerNumeros(); });
+beforeEach(() => { reduzido = false; quadros = []; agora = 0; esquecerNumeros(); esquecerLinhas(); });
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -344,5 +345,144 @@ describe("as outras pecas de base", () => {
   it("o icone do menu tem as tres linhas que viram o X", () => {
     const { container } = render(<button type="button" aria-expanded="true"><IconeMenu /></button>);
     expect(container.querySelectorAll(".k-icone-menu path")).toHaveLength(3);
+  });
+});
+
+/** O corpo do passo como na pagina da medicao: o novo no palco, o velho sai no __saindo. */
+function Palco({ aberta, posicao }: { aberta: number; posicao: number }) {
+  const direcao = useDirecao(posicao);
+  const atual = useRef<HTMLDivElement>(null);
+  const saindo = useRef<HTMLDivElement>(null);
+  useSaidaDoPasso(atual, saindo, aberta, direcao);
+  return (
+    <div>
+      <div key={aberta} ref={atual} className="k-passos__painel" id="corpo-passo" data-direcao={direcao}>
+        <p id={`passo-${aberta}`}>Passo {aberta}</p><button type="button">Agir no {aberta}</button>
+      </div>
+      <div ref={saindo} className="k-passos__saindo" aria-hidden="true" />
+    </div>
+  );
+}
+
+describe("o passo velho sai para o lado (#1004)", () => {
+  it("ao avancar, o corpo velho sai pela esquerda por cima do novo, sem id nem foco, e some no fim da animacao", () => {
+    ligarMovimento();
+    const { container, rerender } = render(<Palco aberta={2} posicao={1} />);
+    expect(container.querySelector(".k-passos__saindo")!.children).toHaveLength(0);
+    rerender(<Palco aberta={3} posicao={2} />);
+    const velho = container.querySelector<HTMLElement>(".k-passos__saindo > .k-passos__painel")!;
+    expect(velho.dataset.saindo).toBe("avanca");
+    expect(velho.textContent).toContain("Passo 2");
+    expect(velho.hasAttribute("inert")).toBe(true);
+    expect(velho.querySelectorAll("[id]")).toHaveLength(0);
+    expect(velho.id).toBe("");
+    // o novo continua o unico com os ids e com o botao alcancavel
+    expect(container.querySelectorAll("#corpo-passo")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Agir no 3" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Agir no 2" })).toBeNull();
+    fireEvent.animationEnd(velho);
+    expect(container.querySelector(".k-passos__saindo")!.children).toHaveLength(0);
+  });
+
+  it("ao voltar, sai pela direita; sem animacao, some sozinho logo depois da duracao", () => {
+    vi.useFakeTimers();
+    try {
+      ligarMovimento();
+      const { container, rerender } = render(<Palco aberta={3} posicao={2} />);
+      rerender(<Palco aberta={1} posicao={0} />);
+      expect(container.querySelector<HTMLElement>(".k-passos__saindo > *")!.dataset.saindo).toBe("volta");
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(container.querySelector(".k-passos__saindo")!.children).toHaveLength(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("com menos movimento, nada sai: troca na hora", () => {
+    ligarMovimento();
+    reduzido = true;
+    const { container, rerender } = render(<Palco aberta={2} posicao={1} />);
+    rerender(<Palco aberta={3} posicao={2} />);
+    expect(container.querySelector(".k-passos__saindo")!.children).toHaveLength(0);
+  });
+});
+
+function Lista({ chaves }: { chaves: string[] }) {
+  const ref = useLinhasQueSaem<HTMLDivElement>();
+  return (
+    <div ref={ref}>
+      <table><tbody>{chaves.map(k => <tr key={k} data-linha={k}><td id={`c-${k}`}>Linha {k}</td></tr>)}</tbody></table>
+    </div>
+  );
+}
+const linhasNaTela = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>("tr")].map(t => `${t.dataset.linha}${t.hasAttribute("data-saindo") ? "-sai" : ""}${t.hasAttribute("data-volta") ? "-volta" : ""}`);
+
+describe("a linha que sai e a que volta pelo Desfazer (#1004)", () => {
+  it("a linha que some fica no lugar encolhendo, inerte, e sai no fim da animacao", () => {
+    ligarMovimento();
+    const { container, rerender } = render(<Lista chaves={["a", "b", "c"]} />);
+    rerender(<Lista chaves={["a", "c"]} />);
+    expect(linhasNaTela(container)).toEqual(["a", "b-sai", "c"]);
+    const fantasma = container.querySelector<HTMLElement>('tr[data-linha="b"]')!;
+    expect(fantasma.getAttribute("aria-hidden")).toBe("true");
+    expect(fantasma.hasAttribute("inert")).toBe(true);
+    expect(fantasma.querySelector("[id]")).toBeNull();
+    fireEvent.animationEnd(fantasma);
+    expect(linhasNaTela(container)).toEqual(["a", "c"]);
+  });
+
+  it("a que volta dentro da janela do Desfazer entra crescendo no mesmo lugar; linha nova de verdade entra parada", () => {
+    ligarMovimento();
+    const { container, rerender } = render(<Lista chaves={["a", "b", "c"]} />);
+    rerender(<Lista chaves={["a", "c"]} />);
+    fireEvent.animationEnd(container.querySelector('tr[data-linha="b"]')!);
+    rerender(<Lista chaves={["a", "b", "c", "d"]} />);
+    expect(linhasNaTela(container)).toEqual(["a", "b-volta", "c", "d"]);
+    fireEvent.animationEnd(container.querySelector('tr[data-linha="b"]')!);
+    expect(linhasNaTela(container)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("muitas linhas saindo de uma vez (filtro, outra aba) e menos movimento: troca na hora", () => {
+    ligarMovimento();
+    const { container, rerender } = render(<Lista chaves={["a", "b", "c", "d", "e"]} />);
+    rerender(<Lista chaves={["e"]} />);
+    expect(linhasNaTela(container)).toEqual(["e"]);
+    rerender(<Lista chaves={["a", "e"]} />);
+    expect(linhasNaTela(container)).toEqual(["a", "e"]);
+    reduzido = true;
+    rerender(<Lista chaves={["e"]} />);
+    expect(linhasNaTela(container)).toEqual(["e"]);
+  });
+});
+
+describe("a linha que sai quando so' o filho redesenha (#1004)", () => {
+  it("a lista recarregada no filho, sem o pai redesenhar, tambem deixa o fantasma encolhendo", async () => {
+    ligarMovimento();
+    let tirar: () => void = () => {};
+    function Filho() {
+      const [chaves, setChaves] = useState(["a", "b", "c"]);
+      tirar = () => setChaves(["a", "c"]);
+      return <table><tbody>{chaves.map(k => <tr key={k} data-linha={k}><td><button type="button" form="f">Ir {k}</button></td></tr>)}</tbody></table>;
+    }
+    function Pai() {
+      const ref = useLinhasQueSaem<HTMLDivElement>();
+      return <div ref={ref}><Filho /></div>;
+    }
+    const { container } = render(<Pai />);
+    act(() => tirar());
+    await act(async () => { await Promise.resolve(); });
+    expect(linhasNaTela(container)).toEqual(["a", "b-sai", "c"]);
+    const botao = container.querySelector<HTMLButtonElement>('tr[data-linha="b"] button')!;
+    expect(botao.disabled).toBe(true);
+    expect(botao.hasAttribute("form")).toBe(false);
+  });
+});
+
+describe("o X da gaveta do menu (#1004)", () => {
+  it("o X de fechar no alto da gaveta e' o icone do menu que vira X com a gaveta abrindo (kit.css)", async () => {
+    const fs = await import("node:fs");
+    const { join } = await import("node:path");
+    const css = fs.readFileSync(join(__dirname, "kit.css"), "utf8");
+    expect(css).toMatch(/\.k-casca\[data-estado~="aberto"\] \.k-menu__fechar\) > \.k-icone-menu \.k-icone-menu__cima \{ translate: 0 6px; rotate: 45deg; \}/);
+    const moldura = fs.readFileSync(join(__dirname, "Moldura.tsx"), "utf8");
+    expect(moldura).toMatch(/k-menu__fechar"[^]*?<IconeMenu \/>/);
   });
 });

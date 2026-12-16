@@ -217,7 +217,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
                       if (!fav) return null;
                       const p = fav.proximo_prazo;
                       return (
-                        <tr key={l.chave} className="k-tabela__linha">
+                        <tr key={l.chave} className="k-tabela__linha" data-linha={`atencao-${l.chave}`}>
                           <th scope="row" className="k-tabela__principal"><CelulaDaLicitacao l={l} selos={selosDe(l, regras, emPar)} /></th>
                           <td data-rotulo="Etapa"><div><Selo pequeno>{fav.etapa_rotulo}</Selo>{fav.etapa_do_dossie && <span className="k-tabela__sub">do dossiê</span>}<SelosDoDossie selos={fav.selos} /></div></td>
                           <td data-rotulo="Próximo prazo">{p ? <Prazo p={p} link={l.link} /> : <Traco />}</td>
@@ -254,7 +254,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
                   </tr></thead>
                   <tbody>
                     {recs.map(l => (
-                      <tr key={l.chave} className="k-tabela__linha" data-estado={decisoes.ocupada && (decisoes.emCursoDe(l.id, "favorita") || decisoes.emCursoDe(l.id, "descarte")) ? "saindo" : undefined}>
+                      <tr key={l.chave} className="k-tabela__linha" data-linha={`rec-${l.chave}`} data-estado={decisoes.ocupada && (decisoes.emCursoDe(l.id, "favorita") || decisoes.emCursoDe(l.id, "descarte")) ? "saindo" : undefined}>
                         <td className="k-tabela__num k-tabela__forte" data-rotulo="Nota">{l.recomendada?.nota.toLocaleString("pt-BR")}</td>
                         <th scope="row" className="k-tabela__principal"><CelulaDaLicitacao l={l} selos={selosDe(l, regras, emPar)} motivo={l.recomendada?.motivo} /></th>
                         <td data-rotulo="Tipo de obra">{l.tipo_obra || <Traco />}</td>
@@ -318,7 +318,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
                   {pares.map(p => {
                     const nome = `${nomeDaLicitacao(p.a)} e ${nomeDaLicitacao(p.b)}`;
                     return (
-                      <tr key={p.id} className="k-tabela__linha">
+                      <tr key={p.id} className="k-tabela__linha" data-linha={`par-${p.id}`}>
                         <td className="k-tabela__principal" data-rotulo="Semelhanças">{p.motivo || <Traco />}</td>
                         <td data-rotulo="Um registro"><Registro l={p.a} /></td>
                         <td data-rotulo="Outro registro"><Registro l={p.b} /></td>
@@ -361,7 +361,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
                 </tr></thead>
                 <tbody>
                   {conferidos.map(p => (
-                    <tr key={p.id} className="k-tabela__linha">
+                    <tr key={p.id} className="k-tabela__linha" data-linha={`conferido-${p.id}`}>
                       <td data-rotulo="Resposta"><Selo pequeno>{p.resposta_rotulo}</Selo>
                         <span className="k-tabela__sub">{p.quem ? `por ${p.quem} ` : ""}em {fmtDiaNoAno(p.quando.slice(0, 10)) ?? p.quando.slice(0, 10)}</span></td>
                       <td data-rotulo="Um registro"><Registro l={p.a} /></td>

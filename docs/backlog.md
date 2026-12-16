@@ -160,7 +160,6 @@ Limpeza de 30/10/2026 (#350): saiu o registro do trabalho já entregue, o que pe
 
 ## Decisões do dono em aberto
 
-- 2026-12-16 Movimento contra os vídeos (#1004): (1) O ícone do menu vira X por baixo da gaveta, que cobre o botão: ninguém vê a troca. (2) No Desfazer do vídeo 2 a linha sai encolhendo e volta ao mesmo lugar; hoje a linha some e volta de uma vez. (3) No passo do vídeo 2 o conteúdo velho também sai para o lado; hoje só o novo entra. Gravações lado a lado na pasta do projeto (`animacoes-x-videos`).
 - 2026-12-04 Sentinela: 15 minutos sem verificação põem o cartão Segurança em atenção (escolha da sessão do protótipo da Administração, `monitoramento.SENTINELA_PARADA`); falta a palavra do dono.
 
 ## Externo (dono)
