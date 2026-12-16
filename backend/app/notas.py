@@ -532,6 +532,9 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
     # desatualizada ou PDF de outra versao, recusa. As recusas baratas e a leitura do texto ficam aqui, fora da
     # transacao; a conferencia, dentro (rodada 3 da PR #179).
     assinada = frc.ler_assinada(pdf) if tipo_doc == "fatura" and frc.precisa_ler(conn, medicao_id) else None
+    # issue #1027: a assinada feita por fora com outro numero (notas e valores iguais) gera de novo a FRC com o numero
+    # dela; o desenho fica aqui, fora da transacao, e a gravacao, dentro, junto com o anexo
+    renumerada = frc.preparar_pela_assinada(conn, medicao_id, assinada, nome) if assinada is not None else None
     caminho, sha = arquivos.gravar_bytes("notas", pdf, "pdf")      # disco ANTES do envelope (ver _gravar_documento)
     with db.mutacao(conn):
         m = medicoes.detalhe(conn, medicao_id)
@@ -539,6 +542,8 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
             raise ValueError("Medição não encontrada")
         if m["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição {m['estado']} não recebe nota")
+        if renumerada is not None:
+            frc.gravar(conn, usuario, renumerada, pela_assinada=renumerada["pela_assinada"])
         # rodada 3 da PR #179: sob o BEGIN IMMEDIATE, sem janela entre a conferencia e o INSERT
         frc_id = frc.para_assinar(conn, medicao_id, assinada) if tipo_doc == "fatura" else None
         documento_id, repetido = _gravar_documento(conn, usuario, medicao_id, caminho, sha, len(pdf), nome, tipo_doc, lida,
@@ -559,7 +564,8 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
               if tipo_doc == "nfs" and not a_validar(conn, medicao_id) else None)
     return {"documento_id": documento_id, "repetido": repetido, "leitura": lida, "nota_id": nota_id,
             "conferencia": difs, "faltam": faltam(conn, medicao_id), "estado": estado,
-            "frc_gerada": gerada["numero"] if gerada else None}
+            "frc_gerada": gerada["numero"] if gerada else None,
+            "frc_renumerada": renumerada["numero"] if renumerada is not None else None}
 
 
 def reler_falhas(conn, usuario: dict, ensaio: bool = False) -> dict:

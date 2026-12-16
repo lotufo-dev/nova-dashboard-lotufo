@@ -432,6 +432,61 @@ def para_assinar(conn, medicao_id: int, lida: dict | None) -> int | None:
     return vig["id"]
 
 
+# Issue #1027 (decisao do dono de 16/12/2026, opcao A): o consorcio numera FRC por fora, e a assinada pode chegar com
+# outro numero que o da FRC gerada aqui (a dashboard so' conhece as que ela gerou). Com as notas e os valores iguais, a
+# dashboard gera de novo a FRC com o numero da assinada e liga a assinada a ela, no mesmo anexo (`notas.anexar_pdf`):
+# `numero_da_assinada` acha o numero (fora da transacao), `preparar` desenha, e `gravar(pela_assinada=...)` grava sob o
+# lock do anexo, que confere a assinada contra a FRC nova. Numero que outra medicao ja' usa continua recusado.
+
+# O formulario imprime o numero da FRC com 5 digitos e zero a' esquerda ("00055"); o DocuSign pode quebra-lo na coluna
+# ("000\n55"). So' conta o numero com zero a' esquerda: telefone, inscricao municipal e numero de nota de 5 digitos nao
+# viram numero de FRC (segunda revisao, 16/12/2026)
+_NUMERO_FRC = re.compile(r"(?<![\w.,/-])(\d(?:\s*\d){4})(?!(?!R\$)[\w.,/-])")
+
+
+def _numeros_de_frc(texto: str) -> set[int]:
+    out = set()
+    for x in _NUMERO_FRC.findall(texto):
+        junto = re.sub(r"\s", "", x)
+        if junto.startswith("0"):
+            out.add(int(junto))
+    return out - {0}
+
+
+def numero_da_assinada(conn, medicao_id: int, lida: dict | None) -> int | None:
+    """O numero da FRC assinada quando so' ele difere da FRC vigente: o texto traz o bruto, o liquido e o numero de cada
+    nota da vigente, e um unico numero de FRC, que nao e' o dela. Senao None, e a conferencia de sempre (`para_assinar`)
+    decide e da' a recusa."""
+    try:
+        if _recusa_sem_ler(situacao(conn, medicao_id)) is None:
+            return None
+    except ValueError:
+        return None
+    if lida is None or lida["erro"] is not None or not (lida["texto"] or "").strip():
+        return None
+    vig, texto = _vigente(conn, medicao_id), lida["texto"]
+    if no_texto(texto, vig) or not all(_no_texto(texto, e) for e in esperados(vig)[1:]):
+        return None
+    achados = _numeros_de_frc(texto) - {int(e) for e in esperados(vig)[3:] if e.isdigit()}
+    if len(achados) != 1 or vig["numero"] in achados:
+        return None
+    return achados.pop()
+
+
+def preparar_pela_assinada(conn, medicao_id: int, lida: dict | None, nome: str) -> dict | None:
+    """A FRC vigente desenhada de novo com o numero da assinada (`numero_da_assinada`), pronta para o `gravar` dentro
+    da transacao do anexo; None quando a assinada nao tem outro numero. Numero que outra medicao ja' usa: recusa."""
+    n = numero_da_assinada(conn, medicao_id, lida)
+    if n is None:
+        return None
+    vig = _vigente(conn, medicao_id)
+    try:
+        prep = preparar(conn, medicao_id, n)
+    except ValueError as e:
+        raise ValueError(f"Este PDF é a FRC nº {n}, e a gerada pela dashboard é a nº {vig['numero']}: {e}") from None
+    return {**prep, "pela_assinada": {"frc_id": vig["id"], "numero_gerado": vig["numero"], "documento": nome}}
+
+
 # --- geracao ------------------------------------------------------------------------------------------------
 
 def nome_arquivo(conn, medicao_id: int, ext: str) -> str:
@@ -442,6 +497,12 @@ def nome_arquivo(conn, medicao_id: int, ext: str) -> str:
 
 def gerar(conn, usuario: dict, medicao_id: int, numero: int) -> dict:
     """Gera (ou gera de novo) a FRC da medicao com o numero dado. Bloqueio -> ValueError com o motivo."""
+    return gravar(conn, usuario, preparar(conn, medicao_id, numero))
+
+
+def preparar(conn, medicao_id: int, numero: int) -> dict:
+    """A FRC com o numero dado desenhada e gravada no disco (fora da transacao: o desenho leva tempo), pronta para o
+    `gravar`. Bloqueio -> ValueError com o motivo."""
     m, ent, cad = _contexto(conn, medicao_id)
     if ent is None:
         raise ValueError("A FRC é só de obra de consórcio")
@@ -479,30 +540,52 @@ def gerar(conn, usuario: dict, medicao_id: int, numero: int) -> dict:
     xlsx = desenhar_xlsx(doc)
     rel_pdf, sha_pdf = arquivos.gravar_bytes("frc", pdf, "pdf")          # disco ANTES do banco
     rel_xlsx, sha_xlsx = arquivos.gravar_bytes("frc", xlsx, "xlsx")
+    return {"medicao_id": medicao_id, "consorcio": cad["consorcio"], "numero": numero, "data": hoje, "linhas": linhas,
+            "totais": tot, "pdf": (rel_pdf, sha_pdf), "xlsx": (rel_xlsx, sha_xlsx)}
+
+
+def _conteudo(linhas: list[dict]) -> list[tuple]:
+    """As notas e os valores de uma FRC, para comparar duas versoes dela."""
+    return sorted((x["documento_id"], str(x["numero"]), *(x[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido")))
+                  for x in linhas)
+
+
+def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -> dict:
+    """Grava no banco a FRC do `preparar` como a vigente da medicao (a anterior fica substituida) e a auditoria.
+    `pela_assinada` (issue #1027): a FRC gerada de novo com o numero da assinada feita por fora; vai na auditoria."""
+    medicao_id, numero, tot, linhas, hoje = prep["medicao_id"], prep["numero"], prep["totais"], prep["linhas"], prep["data"]
+    consorcio = prep["consorcio"]
+    (rel_pdf, sha_pdf), (rel_xlsx, sha_xlsx) = prep["pdf"], prep["xlsx"]
     with db.mutacao(conn):
         # segunda revisao de 10/12/2026: de novo sob o lock de escrita. A geracao sozinha (duas leituras de resposta ao
         # mesmo tempo, uma medicao cada) leria a mesma "ultima" e gravaria duas FRCs vigentes com o mesmo numero
         usada = conn.execute("SELECT medicao_id FROM frcs WHERE consorcio=? AND numero=? AND substituida_em IS NULL "
-                             "AND medicao_id<>?", (cad["consorcio"], numero, medicao_id)).fetchone()
+                             "AND medicao_id<>?", (consorcio, numero, medicao_id)).fetchone()
         if usada:
             outra = conn.execute("SELECT * FROM medicoes WHERE id=?", (usada[0],)).fetchone()
             raise ValueError(f"FRC nº {numero} já é a da {medicoes.titulo(outra)}")
         anterior = _vigente(conn, medicao_id)
+        # issue #1027: so' troca o numero. A FRC vigente tem que ser a que o PDF conferiu (ninguem gerou de novo enquanto
+        # o PDF era lido) e as notas e os valores tem que ser os dela, linha a linha
+        if pela_assinada and (anterior is None or anterior["id"] != pela_assinada["frc_id"]
+                              or _conteudo(json.loads(anterior["notas"])) != _conteudo(linhas)):
+            raise ValueError("A FRC mudou enquanto o PDF da assinada era lido: anexe a assinada de novo")
         if anterior:
             conn.execute("UPDATE frcs SET substituida_em=datetime('now') WHERE id=?", (anterior["id"],))
         cur = conn.execute(
             "INSERT INTO frcs (medicao_id, consorcio, numero, data_geracao, bruto_centavos, inss_centavos, "
             "irrf_centavos, iss_centavos, liquido_centavos, notas, pdf, pdf_sha256, xlsx, xlsx_sha256, gerada_por) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (medicao_id, cad["consorcio"], numero, hoje, tot["bruto"], tot["inss"], tot["irrf"], tot["iss"],
+            (medicao_id, consorcio, numero, hoje, tot["bruto"], tot["inss"], tot["irrf"], tot["iss"],
              tot["liquido"], json.dumps(linhas, ensure_ascii=False), rel_pdf, sha_pdf, rel_xlsx, sha_xlsx,
              usuario["id"]))
         auditoria.registrar(conn, usuario["id"], "frc.gerar", "medicao", medicao_id,
                             {"numero": anterior["numero"]} if anterior else None,
-                            {"frc_id": cur.lastrowid, "numero": numero, "consorcio": cad["consorcio"],
+                            {"frc_id": cur.lastrowid, "numero": numero, "consorcio": consorcio,
                              "bruto": tot["bruto"], "inss": tot["inss"], "irrf": tot["irrf"], "iss": tot["iss"],
                              "liquido": tot["liquido"], "notas": [x["numero"] for x in linhas],
-                             "pdf_sha256": sha_pdf, "xlsx_sha256": sha_xlsx})
+                             "pdf_sha256": sha_pdf, "xlsx_sha256": sha_xlsx,
+                             **({"pela_assinada": pela_assinada} if pela_assinada else {})})
     return {"id": cur.lastrowid, "numero": numero, **{f"{k}_centavos": v for k, v in tot.items()}}
 
 

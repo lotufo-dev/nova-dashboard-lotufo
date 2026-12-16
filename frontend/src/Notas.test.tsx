@@ -294,6 +294,16 @@ describe("Notas: soltar os PDFs", () => {
     expect((apiForm.mock.lastCall![1] as FormData).get("tipo_doc")).toBe("fatura");
   });
 
+  it("a FRC assinada com outro número diz que a FRC foi gerada de novo com o número dela (issue #1027)", async () => {
+    api.mockResolvedValue(DADOS);
+    apiForm.mockResolvedValue({ ...LIDA, nota_id: null, frc_renumerada: 43, leitura: { ok: false, motivo: "fatura", leiaute: null } });
+    montar(<Notas medicao={medicao} rotulo="Execução · 27ª Medição" podeEditar comFrc aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByLabelText("É a fatura do consórcio (FRC)"));
+    soltarEm(document, [pdf("frc 43.pdf")]);
+    expect(await screen.findByText("FRC assinada nº 43 anexada; FRC gerada de novo com o nº 43")).toBeTruthy();
+  });
+
   it("sem consórcio, a marca da FRC não aparece", async () => {
     api.mockResolvedValue(DADOS);
     montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);

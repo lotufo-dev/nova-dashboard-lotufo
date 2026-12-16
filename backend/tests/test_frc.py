@@ -635,6 +635,103 @@ def test_valor_colado_ao_rs_da_planilha_exportada_confere_sem_aceitar_pedaco(con
     assert _assinar(conn, usuario, mid, _texto, "FRC da planilha.pdf", texto=planilha)["documento_id"]
 
 
+def _faturas(conn, mid) -> int:
+    return conn.execute("SELECT COUNT(*) FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='fatura'",
+                        (mid,)).fetchone()[0]
+
+
+def test_assinada_com_outro_numero_gera_de_novo_com_o_numero_dela_e_liga(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Issue #1027, opcao A (decisao do dono de 16/12/2026): o consorcio numerou a FRC por fora e a assinada chega com
+    outro numero que a gerada aqui, com as mesmas notas e os mesmos valores. O anexo gera de novo a FRC com o numero da
+    assinada e liga a assinada a ela, numa acao so' e com a auditoria. Vale tambem com o numero quebrado pelo DocuSign
+    e com o "R$" colado ao valor (planilha exportada para PDF)."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    certo = _texto_da_frc(conn, mid)
+    velha = frc._vigente(conn, mid)
+    assert velha["numero"] == ULTIMA + 1 and "00041" in certo
+    bruto = espelho._fmt(velha["bruto_centavos"])
+    por_fora = certo.replace("00041", "000\n43").replace(bruto, bruto + "R$")
+    r = _assinar(conn, usuario, mid, _texto, "FRC 43 assinada por fora.pdf", texto=por_fora)
+    assert r["frc_renumerada"] == 43
+    nova = frc._vigente(conn, mid)
+    assert (nova["numero"], nova["bruto_centavos"], nova["liquido_centavos"], frc._conteudo(json.loads(nova["notas"]))) \
+        == (43, velha["bruto_centavos"], velha["liquido_centavos"], frc._conteudo(json.loads(velha["notas"])))
+    assert conn.execute("SELECT substituida_em IS NOT NULL FROM frcs WHERE id=?", (velha["id"],)).fetchone()[0] == 1
+    assert conn.execute("SELECT frc_id FROM medicao_documentos WHERE id=?", (r["documento_id"],)).fetchone()[0] == nova["id"]
+    s = frc.situacao(conn, mid)
+    assert (s["frc"]["numero"], s["assinada"], s["assinada_recusa"], s["frc"]["desatualizada"]) == (43, True, None, False)
+    item, faltas = _item_frc(conn, cid, mid)
+    assert (item["estado"], faltas) == ("ok", [])
+    aud = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='frc.gerar' ORDER BY id DESC LIMIT 1").fetchone()
+    assert json.loads(aud[0]) == {"numero": 41}
+    depois = json.loads(aud[1])
+    assert (depois["numero"], depois["pela_assinada"]) == (
+        43, {"frc_id": velha["id"], "numero_gerado": 41, "documento": "FRC 43 assinada por fora.pdf"})
+    # o numero seguinte sugerido parte da 43
+    assert frc.ultima(conn, CONSORCIO) == 43
+
+
+def test_assinada_com_outro_numero_so_passa_com_notas_e_valores_iguais(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Issue #1027: so' o numero pode diferir. Outro valor, outra nota, dois numeros de FRC no texto ou o numero
+    que outra medicao ja' usa: recusa, e a FRC vigente fica como estava."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    certo = _texto_da_frc(conn, mid)
+    vig = frc._vigente(conn, mid)
+    bruto = espelho._fmt(vig["bruto_centavos"])
+    outro = certo.replace("00041", "00043")
+    for texto in (outro.replace(bruto, espelho._fmt(vig["bruto_centavos"] + 1)),     # outro valor
+                  outro.replace("\n2284 ", "\n9999 "),                               # outra nota
+                  outro + "\n00044"):                                              # dois numeros de FRC
+        with pytest.raises(ValueError, match="Este PDF não é a FRC nº 41 vigente"):
+            _assinar(conn, usuario, mid, _texto, "FRC por fora.pdf", texto=texto)
+    # o numero 43 ja' e' a FRC de outra medicao do consorcio
+    outra = medicoes.criar(conn, 1, {"contrato_id": cid, "numero": 15, "tipo": "execucao", "competencia": "2026-09"})
+    conn.execute("INSERT INTO frcs (medicao_id, consorcio, numero, data_geracao, bruto_centavos, inss_centavos, "
+                 "irrf_centavos, iss_centavos, liquido_centavos, notas, pdf, pdf_sha256, xlsx, xlsx_sha256) "
+                 "VALUES (?, ?, 43, '2026-10-09', 0, 0, 0, 0, 0, '[]', 'x', 'x', 'x', 'x')", (outra, CONSORCIO))
+    conn.commit()
+    with pytest.raises(ValueError, match="Este PDF é a FRC nº 43, e a gerada pela dashboard é a nº 41: FRC nº 43 já é a "
+                                         "da 15ª Medição"):
+        _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=outro)
+    assert (frc._vigente(conn, mid)["id"], _faturas(conn, mid)) == (vig["id"], 0)
+
+
+def test_numero_da_assinada_so_conta_o_numero_com_zero_a_esquerda(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Segunda revisao (16/12/2026): telefone e inscricao de 5 digitos nao sao numero de FRC. A assinada com o numero
+    em outro formato ("Nº 43") nao vira a FRC nº 98765; com "00043" e o mesmo telefone, vira a 43."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    certo = _texto_da_frc(conn, mid)
+    resto = "\nCelular (65) 98765 4321 Insc. 12345"
+    with pytest.raises(ValueError, match="Este PDF não é a FRC nº 41 vigente"):
+        _assinar(conn, usuario, mid, _texto, "FRC por fora.pdf", texto=certo.replace("00041", "Nº 43") + resto)
+    r = _assinar(conn, usuario, mid, _texto, "FRC 43.pdf", texto=certo.replace("00041", "00043") + resto)
+    assert r["frc_renumerada"] == 43
+
+
+def test_assinada_com_outro_numero_e_frc_gerada_de_novo_no_meio_e_recusada(conn, usuario, consorcio14, _texto,  # noqa: F811
+                                                                             monkeypatch):
+    """Issue #1027: a FRC e' gerada de novo por outra pessoa entre a leitura da assinada e a transacao do anexo; a
+    troca de numero e' conferida sob o lock e recusa, sem deixar FRC nova nem assinada ligada."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    outro = _texto_da_frc(conn, mid).replace("00041", "00043")
+    gravar = notas.arquivos.gravar_bytes
+
+    def no_meio(pasta, *a, **k):          # o PDF da assinada vai ao disco depois do desenho da FRC nova
+        if pasta == "notas":
+            monkeypatch.setattr(notas.arquivos, "gravar_bytes", gravar)
+            frc.gerar(conn, usuario, mid, 41)
+        return gravar(pasta, *a, **k)
+    monkeypatch.setattr(notas.arquivos, "gravar_bytes", no_meio)
+    with pytest.raises(ValueError, match="A FRC mudou enquanto o PDF da assinada era lido"):
+        _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=outro)
+    assert (frc._vigente(conn, mid)["numero"], _faturas(conn, mid)) == (41, 0)
+    assert conn.execute("SELECT COUNT(*) FROM frcs WHERE numero=43").fetchone()[0] == 0
+
+
 def test_assinada_conferida_dentro_da_transacao_do_anexo(conn, usuario, consorcio14, _texto, monkeypatch):  # noqa: F811
     """Rodada 3 da PR #179 (S3): a FRC fica desatualizada entre a leitura do PDF e a gravacao (outra pessoa troca
     uma nota); a conferencia roda sob o BEGIN IMMEDIATE, depois disso, e recusa: nada fica ligado a' versao velha."""
