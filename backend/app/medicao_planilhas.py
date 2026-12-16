@@ -465,6 +465,9 @@ def _reajuste_foi_na_carta(conn, p: dict) -> bool:
     reajuste anexada a uma versao que saiu. Esse reajuste nao e' atrasado (segunda revisao da #966)."""
     from app import planilha_envio
     ultima = planilha_envio._ultima_enviada(conn, p)
+    if not ultima:      # a principal que passou do passo sem envio gravado (carga do historico): todas as versoes
+        ultima = conn.execute("SELECT COALESCE(MAX(versao), 0) FROM medicao_planilhas WHERE medicao_id=?",
+                              (p["id"],)).fetchone()[0]
     return ultima > 0 and conn.execute(
         "SELECT 1 FROM medicao_cartas mc JOIN medicao_planilhas v ON v.id=mc.planilha_id WHERE mc.medicao_id=? "
         "AND mc.papel IN ('reajuste','medicao_reajuste') AND v.versao<=? "
