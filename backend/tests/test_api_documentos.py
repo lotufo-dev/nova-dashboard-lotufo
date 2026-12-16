@@ -25,7 +25,7 @@ def _texto(monkeypatch, nome_ou_texto):
     # estoura o limite de caminho do macOS ("File name too long"); no Linux da CI a mesma pergunta so' devolve "nao"
     texto = (FIX / f"{nome_ou_texto}.txt").read_text(encoding="utf-8") if nome_ou_texto in _FIXTURES else nome_ou_texto
     monkeypatch.setattr(leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: texto)
-    monkeypatch.setattr(leitura_pdf, "primeira_pagina_com_limite", lambda pdf: texto)
+    monkeypatch.setattr(leitura_pdf, "paginas_iniciais_com_limite", lambda pdf, quantas: [texto])
 
 
 def _arq(nome="c.pdf"):
@@ -698,3 +698,68 @@ def test_regularidade_recusa_pdf_que_e_certidao(client_admin, monkeypatch):
     c = db.get_conn()
     assert c.execute("SELECT COUNT(*) FROM regularidades").fetchone()[0] == 0
     c.close()
+
+
+# --- folha do DP que nao abre o PDF (issue #1071) -----------------------------------------------------------------
+# O pacote do DP dos consorcios: pag. 1 o comprovante do CNO, a folha na 2a ou 3a, depois guias; 22 a 37 paginas.
+# PDF de verdade (sem monkeypatch da leitura): o que se testa e' achar o cabecalho alem da 1a pagina.
+
+def _pdf_de_paginas(textos):
+    import pypdf
+    w = pypdf.PdfWriter()
+    for t in textos:
+        w.append(pypdf.PdfReader(io.BytesIO(_pdf_com_texto(t))))
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+_PACOTE_DP = (["COMPROVANTE DE INSCRICAO NO CADASTRO NACIONAL DE OBRAS", "Resumo da folha - Centro Custo:Todos",
+               "LOTUFO ENGENHARIA E CONSTRUCOES LTDA 4.001.00109/2026 Per:0 Chapa - Nome"]
+              + ["GUIA DO FGTS DIGITAL"] * 19)
+
+
+def test_folha_com_o_cabecalho_na_terceira_pagina_e_regularidade(client_admin, monkeypatch):
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 16))
+    pdf = _pdf_de_paginas(_PACOTE_DP)
+    arq = {"arquivo": ("pacote do DP.pdf", pdf, "application/pdf")}
+    r = client_admin.post("/api/documentos/anexar/ler", files=arq).json()
+    assert r["ok"] is True and r["documento"] == "regularidade", r
+    assert (r["leitura"]["competencia"], r["leitura"]["entidade_id"]) == ("2026-09", 1)
+    g = client_admin.post("/api/documentos/anexar", files=arq)
+    assert g.status_code == 201, g.text
+    assert (g.json()["documento"], g.json()["competencia"], g.json()["entidade_id"]) == ("regularidade", "2026-09", 1)
+
+
+def test_folha_com_o_cabecalho_na_segunda_pagina_e_reconhecida(client_admin):
+    from app import documentos
+    pdf = _pdf_de_paginas(["COMPROVANTE DE INSCRICAO NO CADASTRO NACIONAL DE OBRAS",
+                           "LOTUFO ENGENHARIA E CONSTRUCOES LTDA 4.001.00110/2026 Per:0 Chapa - Nome"])
+    c = db.get_conn()
+    try:
+        f = documentos.reconhecer_regularidade(c, pdf)
+    finally:
+        c.close()
+    assert (f["competencia"], f["entidade_id"]) == ("2026-10", 1)
+
+
+def test_cabecalho_alem_das_primeiras_paginas_nao_conta(client_admin):
+    from app import documentos
+    paginas = ["GUIA"] * documentos.PAGINAS_DA_FOLHA + ["LOTUFO 4.001.00110/2026 Per:0 Chapa - Nome"]
+    assert documentos.competencia_do_pdf(_pdf_de_paginas(paginas)) is None
+
+
+def test_pdf_longo_sem_folha_vira_regularidade_digitada(client_admin, monkeypatch):
+    # sem o cabecalho e longo demais para certidao: a ficha pede empresa e competencia, em vez de so' "Descartar"
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 16))
+    pdf = _pdf_de_paginas(["COMPROVANTE DE INSCRICAO NO CADASTRO NACIONAL DE OBRAS"] + ["GUIA DO FGTS DIGITAL"] * 21)
+    arq = {"arquivo": ("pacote.pdf", pdf, "application/pdf")}
+    r = client_admin.post("/api/documentos/anexar/ler", files=arq).json()
+    assert (r["ok"], r["motivo"], r["digitavel"]) == (False, "pdf-longo", True)
+    assert r["lidos"] == {"documento": "regularidade", "competencia": None, "candidatas": []}
+    assert r["mensagem"].startswith("O PDF tem 22 páginas: não é uma certidão")
+    assert "preencha manualmente" not in r["mensagem"]
+    g = client_admin.post("/api/documentos/regularidades", files=arq, data={"entidade_id": "1", "competencia": "2026-10"})
+    assert g.status_code == 201, g.text
+    # a rota so' da certidao continua recusando (nao ha regularidade ali)
+    assert client_admin.post("/api/documentos/certidoes/ler", files=arq).status_code == 422

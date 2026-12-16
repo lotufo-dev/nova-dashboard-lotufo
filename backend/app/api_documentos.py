@@ -24,12 +24,18 @@ router = APIRouter()
 MAX_INT64 = 9223372036854775807
 
 
+class _PdfLongo(HTTPException):
+    """Recusa por paginas demais (`leitura_pdf.PaginasDemais`): o "Anexar PDF" a troca pela digitacao (#1071)."""
+
+
 def _texto(pdf: bytes, status_inadequado: int = 422) -> str:
     """Texto do PDF em subprocesso. Recusa nossa (bomba, paginas ou texto demais, tempo) vira
     `status_inadequado`: 422 na leitura (a tela so' mostra), 415 na gravacao (mesma guarda de
     `arquivos.conferir_parseavel`, que o upload antigo usava)."""
     try:
         return leitura_pdf.texto_de_pdf_com_limite(pdf)
+    except leitura_pdf.PaginasDemais as e:
+        raise _PdfLongo(status_inadequado, str(e))
     except leitura_pdf.TextoInadequado as e:
         raise HTTPException(status_inadequado, str(e))
     except Exception:      # pypdf no filho: corrompido, cifrado, truncado
@@ -323,7 +329,16 @@ def anexar_ler(arquivo: UploadFile = File(...), usuario: dict = Depends(exigir("
     certidao. NAO grava nada. Folha cuja empresa nao se reconhece cai na fila humana (recusada, com o motivo)."""
     f = _folha(conn, arquivo)
     if f is None:
-        r = ler(arquivo, usuario, conn)
+        try:
+            r = ler(arquivo, usuario, conn)
+        except _PdfLongo as e:
+            # Longo demais para certidao e sem o cabecalho da folha nas primeiras paginas (#1071): o que resta na tela
+            # e' a regularidade digitada (empresa e competencia); a rota da regularidade confere o resto.
+            return {"ok": False, "motivo": "pdf-longo", "digitavel": True,
+                    "lidos": {"documento": "regularidade", "competencia": None, "candidatas": []},
+                    "mensagem": f"{e.detail.split(' — ')[0]}: não é uma certidão, e o cabeçalho da folha do DP não "
+                                f"apareceu nas primeiras {documentos.PAGINAS_DA_FOLHA}. Se for a regularidade mensal, "
+                                "informe a empresa e a competência."}
         return {**r, "documento": "certidao"} if r.get("ok") else r
     if f["entidade_id"] is None:
         # Fila humana: a pessoa escolhe a empresa e grava pela rota da regularidade, que confere a competencia do PDF.

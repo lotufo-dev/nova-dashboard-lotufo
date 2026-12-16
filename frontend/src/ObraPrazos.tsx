@@ -3,6 +3,7 @@ import { api, apiForm, mensagemDeErro } from "./api";
 import { CartaoPleito, NovoPleito, type Pleito, type SugestaoDias, type TipoPleito } from "./FluxoOficio";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
+import { MIN_JUSTIFICATIVA } from "./JustificativaEnvio";
 import { Link } from "./Link";
 import { desfechoDoPedido, linhaDoTempo, type InstrumentoPrazo } from "./obra";
 import type { Cabecalho, Ficha } from "./obraDados";
@@ -12,7 +13,7 @@ import {
 } from "./pecasKit";
 import Reajuste from "./Reajuste";
 import type { Ir } from "./rota";
-import { fmtDataPura } from "./tempo";
+import { diaLocal, fmtDataPura } from "./tempo";
 
 // A aba Prazos e reajuste da pagina da obra (prototipo final-kit, 03/12/2026; docs/adr/0027): o Prazo (as linhas do
 // tempo da execucao e da vigencia, a folga, a paralisacao e o ritmo), os Pedidos e cartas (cada oficio com o
@@ -39,6 +40,8 @@ export type RespostaProrrogacao = { id: number; resultado: "indeferido" | "defer
 export type PleitoObra = Pleito & {
   envio_externo_meio?: string | null; envio_externo_protocolo?: string | null; envio_externo_arquivo?: string | null;
   envio_externo_registrado_em?: string | null; resposta_prorrogacao?: RespostaProrrogacao | null;
+  /** carimbo UTC do banco: a data do envio antes dele (no dia local) pede a justificativa (issue #1082) */
+  criado_em?: string | null;
 };
 export type DadosPrazos = { situacao: Situacao; historico: string; sugestao?: SugestaoDias | null; pleitos: PleitoObra[];
   pedidos_valor?: PedidoValor[] };
@@ -164,15 +167,21 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
   const [meio, setMeio] = useState<string | null>(null);
   const [protocolo, setProtocolo] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
+  const [justificativa, setJustificativa] = useState("");
   const [erro, setErro] = useState("");
   const [gravando, setGravando] = useState(false);
-  const pronto = !!dia && dia <= hoje && !!meio;
+  // a carta protocolada antes de existir na dashboard (issue #1082): a data real entra, com a justificativa
+  const criado = p.criado_em ? diaLocal(p.criado_em) : null;
+  const antes = !!dia && !!criado && dia < criado;
+  const justificativaCurta = antes && justificativa.trim().length < MIN_JUSTIFICATIVA;
+  const pronto = !!dia && dia <= hoje && !!meio && !justificativaCurta;
   async function gravar() {
     if (!pronto || gravando) return;
     setGravando(true); setErro("");
     const f = new FormData();
     f.append("data", dia); f.append("meio", meio as string);
     if (protocolo.trim()) f.append("protocolo", protocolo.trim());
+    if (antes) f.append("justificativa", justificativa.trim());
     if (arquivo) f.append("arquivo", arquivo);
     try {
       await apiForm(`/api/pleitos/${p.id}/envio-externo`, f);
@@ -191,6 +200,13 @@ export function JanelaEnvioExterno({ p, hoje, aoFechar, aoGravar }: {
         <Campo rotulo="Data do envio" variante="data" erro={dia > hoje ? "A data do envio não pode ser futura." : undefined}>
           <input type="date" max={hoje} value={dia} onChange={ev => setDia(ev.target.value)} />
         </Campo>
+        {antes && criado && (
+          <Campo rotulo="Justificativa" variante="area"
+            ajuda={`A data é anterior à criação do ofício na dashboard (${fmtDataPura(criado)}). Diga por quê, com ${MIN_JUSTIFICATIVA} caracteres ou mais.`}>
+            <textarea name="justificativa" maxLength={500} value={justificativa}
+              placeholder="Ex.: carta protocolada no SIGA antes de ser criada na dashboard…" onChange={ev => setJustificativa(ev.target.value)} />
+          </Campo>
+        )}
         <Escolha legenda="Meio" nome="meio-envio-externo" valor={meio} aoMudar={setMeio} arranjo="fileira"
           opcoes={[{ valor: "email", texto: "E-mail" }, { valor: "protocolo", texto: "Protocolo no órgão" }, { valor: "siga_sei", texto: "SIGA/SEI" }]} />
         <Campo rotulo="Nº do protocolo" opcional ajuda="O número que o órgão deu ao receber, se houver.">

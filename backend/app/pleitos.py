@@ -1005,11 +1005,15 @@ class JaEnviado(ValueError):
 
 
 def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, meio: str, protocolo: str | None,
-                            pdf: bytes | None = None, hoje: datetime.date | None = None) -> dict:
+                            pdf: bytes | None = None, hoje: datetime.date | None = None,
+                            justificativa: str | None = None) -> dict:
     """A carta (prorrogacao, conclusao ou reajuste) que saiu fora do sistema: o pleito passa a 'enviado' com
     `enviado_em` = a data informada, de onde o desfecho conta, como no envio pelo sistema. Grava o meio, o numero do
     protocolo e o PDF opcional; nenhum e-mail sai (`envio_id` fica nulo). Recusa o pleito do cadastro, o descartado, o
-    ja' enviado (JaEnviado, 409) e o que tem e-mail saindo pelo sistema (a reserva do envio, 409)."""
+    ja' enviado (JaEnviado, 409) e o que tem e-mail saindo pelo sistema (a reserva do envio, 409).
+    A data anterior a' criacao do oficio no sistema (a carta protocolada antes de existir aqui, lancada depois) entra
+    com a justificativa (`envio_justificativa`, ao menos MIN_JUSTIFICATIVA caracteres), como os outros registros
+    feitos por fora (issue #1082, item 1); sem ela, recusa."""
     hoje = hoje or tempo.hoje_local()
     if meio not in MEIOS_ENVIO_EXTERNO:
         raise ValueError("Meio de envio inválido: e-mail, protocolo no órgão ou SIGA/SEI")
@@ -1035,17 +1039,21 @@ def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, me
         raise ValueError("Pleito descartado: não se registra o envio")
     # `criado_em` e' gravado em UTC (datetime('now')); a data do envio e' a do calendario local
     criado = tempo.para_local(datetime.datetime.fromisoformat(str(p["criado_em"]))).date().isoformat()
-    if dia.isoformat() < criado:
-        raise ValueError(f"Data do envio anterior à criação do ofício ({_br(criado)})")
+    justificativa = (justificativa or "").strip() or None
+    if justificativa and len(justificativa) > 500:
+        raise ValueError("Justificativa longa demais")
+    if dia.isoformat() < criado and len(justificativa or "") < MIN_JUSTIFICATIVA:
+        raise ValueError(f"Data do envio anterior à criação do ofício na dashboard ({_br(criado)}): informe a "
+                         f"justificativa (ao menos {MIN_JUSTIFICATIVA} caracteres) para registrar assim")
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf") if pdf is not None else (None, None)
     with db.mutacao(conn):
         # envio reservado = e-mail saindo pelo sistema agora: registrar por fora mandaria a carta duas vezes
         if not conn.execute(
                 "UPDATE pleitos SET situacao='enviado', enviado_em=?, envio_externo_meio=?, envio_externo_protocolo=?, "
                 "envio_externo_arquivo=?, envio_externo_sha256=?, envio_externo_por=?, "
-                "envio_externo_registrado_em=datetime('now') "
+                "envio_externo_registrado_em=datetime('now'), envio_justificativa=? "
                 "WHERE id=? AND situacao NOT IN ('enviado','descartado') AND envio_reservado_em IS NULL",
-                (dia.isoformat(), meio, protocolo, rel, sha, usuario_id, pleito_id)).rowcount:
+                (dia.isoformat(), meio, protocolo, rel, sha, usuario_id, justificativa, pleito_id)).rowcount:
             agora = _linha(conn, pleito_id)
             if agora["situacao"] == "enviado":
                 raise JaEnviado("Pleito já enviado")
@@ -1055,5 +1063,6 @@ def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, me
         auditoria.registrar(conn, usuario_id, "pleito.envio_externo", "pleito", pleito_id,
                             {"situacao": p["situacao"]},
                             {"situacao": "enviado", "enviado_em": dia.isoformat(), "meio": meio,
-                             "protocolo": protocolo, "sha256": sha, "contrato_id": p["contrato_id"]})
+                             "protocolo": protocolo, "sha256": sha, "contrato_id": p["contrato_id"],
+                             **({"justificativa": justificativa} if justificativa else {})})
     return detalhe(conn, pleito_id)

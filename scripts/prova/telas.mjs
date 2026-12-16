@@ -31,7 +31,7 @@
 //            existe). Sem medicao nesse estado a tela sai como "sem registro", que nao reprova. `--medicao` manda
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
-import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha,
+import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha, regraComLocais, medicaoComBoletimSemEspelho,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo, vencimentosSimulados,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
@@ -116,6 +116,11 @@ const comEspelhoGerado = [
   { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComEspelhoGerado },
   { caminho: /^\/api\/contratos\/\d+\/espelho$/, ajustar: espelhoGerado },
   { caminho: /^\/api\/espelhos\/\d+\/envio$/, corpo: PREVIA_DO_ESPELHO },
+];
+// issue #1084: o Gerar espelho da obra com varios locais (projeto e reajuste por local)
+const comEspelhoPorLocal = [
+  { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComBoletimSemEspelho },
+  { caminho: /^\/api\/contratos\/\d+\/espelho$/, ajustar: regraComLocais },
 ];
 // issue #798: o espelho com o envio ao faturamento registrado como feito por fora
 const comEspelhoEnviadoPorFora = [
@@ -506,6 +511,9 @@ export const TELAS = [
     simular: comEspelhoGerado, passos: passo("Espelhos") },
   { rota: "medicao", id: "medicao-espelho-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Enviar ao faturamento")' }] },
+  // issue #1084: o Gerar espelho com os valores por local, em tabela (Medicao de projeto e Reajuste, total embaixo)
+  { rota: "medicao", id: "medicao-espelho-locais", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
+    espera: '#passo-3 table.espelho-entradas', simular: comEspelhoPorLocal, passos: passo("Espelhos") },
   // issue #798: a janela "Registrar envio externo" do espelho, e o passo depois do registro (o envio por fora e a data)
   { rota: "medicao", id: "medicao-espelho-fora", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Registrar envio externo")' }] },
