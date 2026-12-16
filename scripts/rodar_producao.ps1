@@ -44,6 +44,22 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# Diario da subida (issue #1008, queda da VM de 16/12/2026): a tarefa agendada roda este script sem console, e a
+# subida do boot ficou 11 minutos sem abrir a porta e sem uma linha no dashboard.log (o uvicorn nem tinha nascido).
+# Cada passo demorado deixa a hora em <Raiz>\logs\subida.log, para a proxima vez dizer onde parou. Falha ao escrever
+# nao derruba a subida.
+$diarioSubida = Join-Path $Raiz "logs\subida.log"
+$inicioSubida = Get-Date
+function Marcar([string]$passo) {
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $diarioSubida) | Out-Null
+        $segundos = [int]((Get-Date) - $inicioSubida).TotalSeconds
+        Add-Content -LiteralPath $diarioSubida -Encoding utf8 `
+            -Value ("{0} pid {1} +{2}s {3}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $PID, $segundos, $passo)
+    } catch {}
+}
+Marcar "inicio"
+
 . (Join-Path $PSScriptRoot "comum_acl.ps1")
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -193,13 +209,22 @@ if (-not (Test-Path -LiteralPath $env:DASH_DB_PATH) -and (Test-Path -LiteralPath
 # NENHUM acesso efetivo -- foi assim que o primeiro snapshot ficou inacessivel ate
 # para Administradores (2026-09-02). O dono tambem e' trocado recursivamente: o
 # dono reescreve a DACL quando quiser (WRITE_DAC implicito).
+#
+# `backups` fica DENTRO de `dados`: o `\* /reset /T` e o dono recursivo de `dados` ja' passam por cada snapshot
+# (centenas de arquivos, varios GB). Repetir a varredura na pasta dos backups dobrava o tempo da subida sem fechar
+# nada a mais (#1008); ela continua com o proprio container endurecido e conferido.
+Marcar "endurecendo as pastas de dados, backups e logs"
 foreach ($pasta in $dados, $backups, $logs) {
     New-Item -ItemType Directory -Force -Path $pasta | Out-Null
     & icacls $pasta /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Falha ao restringir a ACL de $pasta (rodar como administrador)." }
-    & icacls (Join-Path $pasta "*") /reset /T /Q | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Falha ao fazer o conteudo de $pasta herdar a ACL (rodar como administrador)." }
-    Set-DonoAdministradores -Caminho $pasta -Recursivo
+    $dentroDeDados = $pasta -eq $backups
+    if (-not $dentroDeDados) {
+        & icacls (Join-Path $pasta "*") /reset /T /Q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Falha ao fazer o conteudo de $pasta herdar a ACL (rodar como administrador)." }
+    }
+    Set-DonoAdministradores -Caminho $pasta -Recursivo:(-not $dentroDeDados)
+    Marcar "pasta endurecida: $pasta"
     # icacls sai com 0 mesmo mantendo ACE EXPLICITA de terceiro (/grant:r so
     # substitui a dos SIDs citados; /inheritance:r so mata as herdadas). Confiar
     # no codigo de saida deixaria o banco -- com hashes de senha, tokens de sessao
@@ -239,6 +264,7 @@ foreach ($arquivo in $arquivos) {
 # X-Forwarded-For vindo de 127.0.0.1 e quem está no próprio servidor trocaria de origem a cada pedido.
 Set-Location $backend
 $python = Join-Path $backend ".venv\Scripts\python.exe"
+Marcar "iniciando o uvicorn na porta $Porta"
 if ($SemTls) {
     & $python -m uvicorn --factory app.main:create_app --no-proxy-headers --host 0.0.0.0 --port $Porta
 } else {
@@ -246,6 +272,7 @@ if ($SemTls) {
         --host 0.0.0.0 --port $Porta `
         --ssl-keyfile (Join-Path $certs "chave.pem") --ssl-certfile (Join-Path $certs "cert.pem")
 }
+Marcar "uvicorn saiu"
 # O código de saída do uvicorn NÃO é repassado à tarefa, de propósito (revisor da PR #476): com saída diferente de 0
 # o reinício automático da tarefa (RestartCount, 3× a cada 1 min) poderia passar a valer, e ele não respeita o
 # watchdog.pause: no rollback do deploy subiria no meio do checkout e do build. O reinício da produção caída é do
