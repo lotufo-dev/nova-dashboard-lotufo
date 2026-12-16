@@ -40,7 +40,7 @@ A parte da construtora num contrato de consórcio.
 _Avoid_: participação, percentual da Lotufo
 
 **Valor cheio**:
-O valor total do consórcio, antes de aplicar a cota. A medição guarda o valor cheio; o contrato é cadastrado na cota.
+O valor total do consórcio, antes de aplicar a cota. A medição guarda o valor cheio; o contrato também (valor original e aditivos, como a capa do SMO), com o percentual da cota ao lado.
 _Avoid_: valor bruto (bruto é o da nota, antes das retenções), valor total
 
 **Instrumento**:
