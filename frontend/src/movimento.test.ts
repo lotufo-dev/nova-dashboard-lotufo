@@ -122,10 +122,18 @@ describe("movimento por variavel (#1005)", () => {
     expect(tempo("--duracao-media")).toBeLessThan(tempo("--duracao-longa"));
   });
 
+  it("o bloco que abre crescendo segue o video 2: ~680 ms, devagar no comeco e no fim (decisao do dono, 16/12/2026)", () => {
+    const r = raiz();
+    expect(Number(/--duracao-crescer\s*:\s*(\d+)ms/.exec(r)?.[1])).toBe(680);
+    expect(r).toMatch(/--curva-crescer\s*:\s*cubic-bezier\(\.45, 0, \.55, 1\)/);
+    const kit = readFileSync(join(SRC, "kit.css"), "utf8");
+    expect(kit).toMatch(/details::details-content \{[^}]*block-size var\(--duracao-crescer\) var\(--curva-crescer\)/);
+  });
+
   it("com menos movimento, as duracoes vao a zero e as animacoes param em todo o sistema", () => {
     const tokens = readFileSync(join(SRC, "tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const blocos = [...tokens.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/g)].map(m => m[1]).join("\n");
-    for (const nome of ["--duracao-imediata", "--duracao-curta", "--duracao-media", "--duracao-longa"]) {
+    for (const nome of ["--duracao-imediata", "--duracao-curta", "--duracao-media", "--duracao-longa", "--duracao-crescer"]) {
       expect(blocos, nome).toMatch(new RegExp(`${nome}\\s*:\\s*0ms`));
     }
     expect(blocos).toMatch(/\*, \*::before, \*::after \{ transition-duration: \.01ms !important;/);
