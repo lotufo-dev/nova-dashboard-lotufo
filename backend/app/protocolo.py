@@ -206,23 +206,21 @@ def _docs_nota(conn, medicao_ids: list[int]) -> list[dict]:
     os anexos soltos, os numeros da carta, o corpo do e-mail e o passo de envio da tela."""
     if not medicao_ids:
         return []
+    from app import notas
     marcas = ",".join("?" * len(medicao_ids))
     docs = [dict(r) for r in conn.execute(
         f"SELECT id, medicao_id, tipo_doc, nome, numero_nf, municipio, consorciada, arquivo FROM medicao_documentos "
         f"WHERE medicao_id IN ({marcas}) AND tipo_doc IN ('nfs','nf','fatura') AND arquivo IS NOT NULL "
         # O historico guarda inclusive anexos nao identificados e notas que o RM cancelou.
         # O numero digitado na conferencia manual tambem identifica o PDF.
-        "AND (tipo_doc='fatura' OR ("
-        "  (NULLIF(TRIM(numero_nf), '') IS NOT NULL OR EXISTS ("
-        "    SELECT 1 FROM notas_fiscais n WHERE n.documento_id=medicao_documentos.id AND n.situacao='ativa')) "
-        "  AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=medicao_documentos.id "
-        "                  AND (n.situacao<>'ativa' OR n.desconsiderada_em IS NOT NULL "
-        "                       OR n.excluida_rm_em IS NOT NULL)))) "
+        "AND (tipo_doc='fatura' OR NULLIF(TRIM(numero_nf), '') IS NOT NULL OR EXISTS ("
+        "SELECT 1 FROM notas_fiscais n WHERE n.documento_id=medicao_documentos.id AND n.situacao='ativa')) "
         "ORDER BY tipo_doc='fatura', id", medicao_ids)]
     # Issue #169: com a FRC gerada pela dashboard, so' a assinada da FRC vigente vai; a de FRC substituida fica.
     assinadas = {mid: frc.assinada(conn, mid) for mid in {d["medicao_id"] for d in docs if d["tipo_doc"] == "fatura"}}
     # Issue #873 (docs/adr/0017): na obra de consorcio vai a nota que a FRC soma; a substituida fica na medicao.
     fora = {i for mid in {d["medicao_id"] for d in docs if d["tipo_doc"] == "nfs"} for i in frc.fora_do_envio(conn, mid)}
+    fora.update(i for mid in medicao_ids for i in notas.documentos_inativos(conn, mid))
     return [d for d in docs if d["id"] not in fora
             and (d["tipo_doc"] != "fatura" or not assinadas[d["medicao_id"]]["controla"]
                  or (assinadas[d["medicao_id"]]["documento"] or {}).get("id") == d["id"])]
@@ -1656,6 +1654,37 @@ def _recusar_termo_fora_do_assinado(conn, p: dict, montado: list[str], assinado:
         raise ValueError(ASSINADO_SEM_O_TERMO)
 
 
+def _recusar_nota_retirada(conn, p, assinado: list[str] | bytes) -> None:
+    """Uma nova montagem nao impede que volte o PDF assinado da anterior.
+    Recusar apenas a pagina identificavel de uma nota excluida do pacote
+    atual. A avaliacao geral da assinatura continua em segundo plano."""
+    if not p.get("montado_notas"):
+        return
+    atuais = set(json.loads(p["montado_notas"]))
+    ids = [m["id"] for m in _medicoes(conn, p["id"])]
+    retiradas = [d for mid in ids for d in conn.execute(
+        "SELECT id, arquivo FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs') "
+        "AND arquivo IS NOT NULL", (mid,)) if d["id"] not in atuais]
+    if not retiradas:
+        return
+
+    def paginas(textos):
+        return {assinatura._plano(assinatura.sem_bloco_de_assinatura(t)) for t in textos} - {""}
+
+    if isinstance(assinado, bytes):
+        assinado = assinatura.textos(assinado)
+    diferentes = paginas(assinado) - paginas(assinatura.textos(_bytes(p["montado_arquivo"])))
+    if not diferentes:
+        return
+    for doc in retiradas:
+        try:
+            antigas = paginas(assinatura.textos(_bytes(doc["arquivo"])))
+        except (OSError, ValueError, leitura_pdf.TextoInadequado):
+            continue
+        if antigas & diferentes:
+            raise ValueError("O assinado contém uma nota retirada do pacote. Anexe o assinado da montagem atual.")
+
+
 def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> dict:
     """O pacote montado de volta do DocuSign. Recusa na hora so' o que nao pode sair (a FRC e o termo de
     apostilamento de outra montagem, o pacote de notas de antes). A conferencia do assinado (paginas, carimbo e a
@@ -1667,6 +1696,7 @@ def receber_assinado(conn, usuario_id: int, protocolo_id: int, pdf: bytes) -> di
         raise ValueError("Monte o pacote antes de anexar o assinado")
     assinado = assinatura.textos(pdf)
     _recusar_frc_fora_do_assinado(conn, p, assinado)         # antes de ler o montado: a recusa barata primeiro
+    _recusar_nota_retirada(conn, p, assinado)
     if velho := notas_do_pacote_mudaram(conn, p):            # issue #873: assinar o pacote de antes nao resolve
         raise ValueError(velho)
     if _contexto(conn, p)[0] in FAMILIAS_OFICIO_REAJUSTE:    # so' o oficio que cita o termo le o montado aqui
@@ -1715,7 +1745,10 @@ def _anexos_rotulados(conn, p: dict, hoje: datetime.date) -> list[tuple[str, byt
     _, regras, e, c = _contexto(conn, p)
     out = []
     if e.carta and (p["assinado_arquivo"] or p["montado_arquivo"]):
-        out.append((nome_arquivo(conn, p), _bytes(p["assinado_arquivo"] or p["montado_arquivo"]), "pacote"))
+        pacote = _bytes(p["assinado_arquivo"] or p["montado_arquivo"])
+        if p["assinado_arquivo"] and "notas" in e.partes:
+            _recusar_nota_retirada(conn, p, pacote)
+        out.append((nome_arquivo(conn, p), pacote, "pacote"))
     pecas = _pecas(conn, p["id"])
     tipos_soltos = {x["tipo"] for x in _config_pecas(regras) if x["solto"]}
     ex = None

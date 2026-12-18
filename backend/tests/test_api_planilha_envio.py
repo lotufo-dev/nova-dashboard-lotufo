@@ -1307,22 +1307,24 @@ def test_versao_sem_carta_nao_envia(api):
     assert r.status_code == 422 and "não tem a carta assinada" in r.json()["detail"]
 
 
-def test_excel_divergente_bloqueia_previa_e_envio_mesmo_com_justificativa(api, monkeypatch):
-    from tests.test_leitura_planilha_medicao import planilha
+@pytest.mark.parametrize("rodape", [False, True])
+def test_excel_divergente_bloqueia_previa_e_envio_mesmo_com_justificativa(api, monkeypatch, rodape):
+    from tests.test_leitura_planilha_medicao import planilha, _trocar
     cl, cid, _ = api
-    dados = planilha()
+    dados = _trocar(planilha(), "Resumo Medição", {(23, 12): 99876.54}) if rodape else planilha()
+    motivo = "total da planilha" if rodape else "diferença"
     _arquivos_originais = _arquivos_planilha
     monkeypatch.setattr("tests.test_api_planilha_envio._arquivos_planilha",
                         lambda texto: {**_arquivos_originais(texto), "planilha": ("planilha.xlsx", dados, XLSX)})
-    mid = _planilha(cl, cid, valor="10,01")
+    mid = _planilha(cl, cid, valor="20.693,10" if rodape else "10,01")
     assert _peca(cl, mid).status_code == 200
     url = f"/api/medicoes/{mid}/envio-planilha"
     r = cl.post(url + "/previa", json={"numero_oficio": "337"})
-    assert r.status_code == 422 and "diferença" in r.text
+    assert r.status_code == 422 and motivo in r.text
     r = cl.post(url, json={"numero_oficio": "337", "para": ["orgao@exemplo.com.br"], "copia": [],
                            "assunto": "Medição", "corpo": "Documentos", "justificativa": "Pendências conferidas",
                            "anexos_previa": [], "pendencias_previa": []})
-    assert r.status_code == 422 and "diferença" in r.text
+    assert r.status_code == 422 and motivo in r.text
     assert _linha("SELECT count(*) AS n FROM envios")["n"] == 0
 
 
@@ -1355,6 +1357,7 @@ def test_entrega_recusada_reabre_para_corrigir_e_reenviar_uma_unica_vez(api, tmp
     assert d["envio_planilha"]["falha_entrega"] == "destino@exemplo.com.br"
     assert d["envio_planilha"]["disponivel"]
     assert "corrigir_reenviar" in cl.get("/api/medicoes/lista").text
+    assert "corrigir_reenviar" in cl.get("/api/medicoes/mes?competencia=2026-07").text
     assert cl.post(url, json=antigo).status_code == 422
     pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
     assert "destino@exemplo.com.br" not in pv["para"] + pv["copia"]
@@ -1386,6 +1389,10 @@ def test_entrega_recusada_reabre_para_corrigir_e_reenviar_uma_unica_vez(api, tmp
     {"de": "fiscal@exemplo.com.br"}, {"texto": "Aviso 450 4.2.0 destino@exemplo.com.br"},
     {"texto": "Erro 550 5.1.1 outro@exemplo.com.br"}, {"copia": ["fiscal@exemplo.com.br"]},
     {"data": "2020-01-01T00:00:00Z"}, {"revisao": True},
+    {"texto": "Final-Recipient: rfc822; destino@exemplo.com.br\nAction: delayed\nStatus: 4.2.0\n"
+              "-----Original Message-----\n550 5.1.1 destino@exemplo.com.br"},
+    {"texto": "Final-Recipient: rfc822; destino@exemplo.com.br\nStatus: 4.2.0\n550 5.1.1"},
+    {"texto": "destino@exemplo.com.br\n-----Mensagem original-----\n550 5.1.1"},
     {"texto": "550 5.1.1 outro@exemplo.com.br. Corrigir para destino@exemplo.com.br."},
     {"texto": "550 5.1.1 destino@exemplo.com.br\nFinal-Recipient: rfc822; outro@exemplo.com.br"},
 ])
@@ -1396,3 +1403,72 @@ def test_resposta_sem_falha_definitiva_do_unico_destinatario_nao_reabre(api, tmp
     assert d["estado"] == "planilha_enviada" and not d["envio_planilha"]["falha_entrega"]
     if not caso.get("revisao"):
         assert cl.post(url, json=corpo).status_code == 422
+
+
+def test_registro_externo_entre_previa_e_reserva_impede_o_reenvio(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    mid, url, _, _ = _devolucao(cl, cid, tmp_path)
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    conferir = planilha_envio._conferir_anexos
+
+    def registrar_fora(*args, **kwargs):
+        conferir(*args, **kwargs)
+        monkeypatch.setattr(planilha_envio, "_conferir_anexos", conferir)
+        assert _fora(cl, mid).status_code == 201
+
+    monkeypatch.setattr(planilha_envio, "_conferir_anexos", registrar_fora)
+    assert cl.post(url, json=_corpo(pv, para=["novo@exemplo.com.br"], copia=[])).status_code in (409, 422)
+    assert _linha("SELECT COUNT(*) AS n FROM envios")["n"] == 1
+
+
+@pytest.mark.parametrize("aviso_primeiro", [True, False])
+def test_protocolo_na_conversa_impede_devolucao_em_qualquer_ordem(api, tmp_path, monkeypatch, aviso_primeiro):
+    from app import siga
+    monkeypatch.setenv("DASH_SIGA_LINK_MODELO", MODELO_SIGA)
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    eid = cl.post(url, json=_corpo(pv, para=["destino@exemplo.com.br"], copia=[])).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    mensagens = [{"de": "postmaster@exemplo.com.br", "assunto": "Não entregue", "texto": "550 5.1.1 destino@exemplo.com.br"},
+                 {"de": "destino@exemplo.com.br", "texto": "Protocolo " + siga.link_do_processo("ABC123")}]
+    for i, msg in enumerate(mensagens if aviso_primeiro else reversed(mensagens)):
+        _resposta_simulada(tmp_path, conv["conversa_id"], nome=str(i), recebida_em=conv["enviado_em"] + "Z", **msg)
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 2
+    assert _linha("SELECT medicao_id FROM siga_processos WHERE codigo='ABC123'")["medicao_id"] == mid
+    assert cl.get(f"/api/medicoes/{mid}").json()["estado"] == "planilha_enviada"
+
+
+def test_reenvio_abre_email_limpo_e_nao_volta_a_sugerir_destino_recusado(api, tmp_path):
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    destino = pv["para"][0]
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    eid = cl.post(url, json=_corpo(pv, para=[destino], copia=[])).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], de="postmaster@" + destino.partition("@")[2],
+                       recebida_em=conv["enviado_em"] + "Z", assunto="Não entregue", texto="550 5.1.1 " + destino)
+    assert cl.post("/api/correio/respostas/ler").status_code == 200
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    assert pv["resposta"] is None and destino not in pv["para"]
+    novo = cl.post(url, json=_corpo(pv, para=["novo@exemplo.com.br"], copia=[])).json()["envio_id"]
+    assert _linha("SELECT conversa_id FROM envios WHERE id=?", novo)["conversa_id"] != conv["conversa_id"]
+    _, proxima = _pronta(cl, cid, numero=2)
+    assert "novo@exemplo.com.br" in proxima["para"] and destino not in proxima["para"] + proxima["copia"]
+
+
+def test_duas_devolucoes_recusam_os_dois_destinos_ate_corrigir(api, tmp_path):
+    cl, cid, _ = api
+    mid, url, original, _ = _devolucao(cl, cid, tmp_path)
+    pv = cl.post(url + "/previa", json={"numero_oficio": "337"}).json()
+    segundo = _corpo(pv, para=["outro@exemplo.com.br"], copia=[])
+    eid = cl.post(url, json=segundo).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], nome="002", de="postmaster@exemplo.com.br",
+                       recebida_em=conv["enviado_em"] + "Z", assunto="Delivery Status Notification (Failure)",
+                       texto="Final-Recipient: rfc822; outro@exemplo.com.br\nAction: failed\nStatus: 5.1.1")
+    assert cl.post("/api/correio/respostas/ler").status_code == 200
+    assert cl.get(f"/api/medicoes/{mid}").json()["estado"] == "planilha_gerada"
+    for tentativa in [original, segundo, {**segundo, "para": ["novo@exemplo.com.br"], "cco": original["para"]}]:
+        assert cl.post(url, json=tentativa).status_code == 422
+    assert _linha("SELECT COUNT(*) AS n FROM envios")["n"] == 2

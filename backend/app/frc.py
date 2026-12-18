@@ -136,9 +136,12 @@ def checklist(conn, m: dict) -> dict:
     nomes = {r["chave"]: r["nome_curto"] or r["nome"] for r in conn.execute(
         "SELECT chave, nome, nome_curto FROM entidades WHERE chave IS NOT NULL")}
     por_cnpj = {r["cnpj"]: r["chave"] for r in conn.execute("SELECT cnpj, chave FROM entidades WHERE chave IS NOT NULL")}
+    inativos = notas.documentos_inativos(conn, m["id"])
     lidas, nao_lidas = [], []
     for d in conn.execute("SELECT id, nome, arquivo, leitura FROM medicao_documentos WHERE medicao_id=? "
                           "AND tipo_doc='nfs' AND arquivo IS NOT NULL ORDER BY id DESC", (m["id"],)):
+        if d["id"] in inativos:
+            continue
         l = _leitura(conn, dict(d))
         if l.get("ok"):
             lidas.append({"documento_id": d["id"], "nome": d["nome"], "leitura": l,
@@ -200,7 +203,8 @@ def fora_do_envio(conn, medicao_id: int) -> set[int]:
       (o ultimo anexado), mesmo com outra nota ainda em falta;
     - com todas as esperadas atendidas, tudo o que sobra: o lido que nao atende nenhuma e o que nao foi lido.
     Enquanto falta nota esperada, o PDF que sobra sem ser substituido (CNPJ que o cadastro nao liga a' empresa,
-    municipio lido diferente) e o nao lido podem ser a nota que falta, e continuam indo.
+    municipio lido diferente) e o nao lido podem ser a nota que falta. O envio ainda exige identificacao fiscal
+    e exclui os documentos inativos, inclusive na obra propria.
     O documento nao se apaga nem se marca: continua na medicao, como historico.
     Obra propria e medicao sem espelho: nada fica fora (a nota da propria empresa segue o vinculo, `notas.py`)."""
     m, ent, _ = _contexto(conn, medicao_id)

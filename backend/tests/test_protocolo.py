@@ -1532,7 +1532,7 @@ def test_pacote_e_anexos_sem_a_nota_antiga_ou_pdf_nao_identificado(cenario, situ
     mid = ids["mtpar_exec"]
     antiga = protocolo._docs_nota(c, [mid])[0]
     pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [mid], "301")
-    protocolo.montar(c, ids["uid"], pid)
+    assinado_antigo = _assinar(_montado(c, ids, pid))
     c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, valor_centavos, situacao, documento_id) "
               "VALUES (1, 88, ?, 1000001, ?, ?)", (antiga["numero_nf"], situacao, antiga["id"]))
     for numero in (None, "2398"):
@@ -1548,4 +1548,7 @@ def test_pacote_e_anexos_sem_a_nota_antiga_ou_pdf_nao_identificado(cenario, situ
     novo = protocolo._linha(c, pid)
     texto = " ".join(_textos(novo["montado_arquivo"]))
     assert "Documento 2398" in texto and "Documento None" not in texto and antiga["numero_nf"] not in texto
+    with pytest.raises(ValueError, match="nota retirada"):
+        protocolo.receber_assinado(c, ids["uid"], pid, assinado_antigo)
+    protocolo.receber_assinado(c, ids["uid"], pid, _assinar(protocolo._bytes(novo["montado_arquivo"])))
     assert c.execute("SELECT count(*) FROM medicao_documentos WHERE medicao_id=?", (mid,)).fetchone()[0] == 3

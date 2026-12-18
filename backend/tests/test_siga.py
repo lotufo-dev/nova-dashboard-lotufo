@@ -1529,3 +1529,27 @@ def test_processo_compartilhado_so_encerra_quando_todas_sao_recebidas(conn, prim
     conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id=30")
     conn.commit()
     assert _encerrado(conn) is None and sp not in siga.fora_do_robo(conn)
+
+
+@pytest.mark.parametrize("momento", ["antes", "depois"])
+@pytest.mark.parametrize("par", [True, False])
+def test_vinculo_do_par_independe_da_ordem_da_primeira_leitura(conn, momento, par):
+    numero = "SINFRA-PRO-2026/00001"
+    pid = _protocolo_enviado(conn, numero)
+    agora = _cuiaba(2026, 10, 28, 11)
+    if momento == "antes":
+        siga.gravar_leitura(conn, agora, _leitura(numero=numero)[:1])
+    conn.execute("INSERT INTO medicoes (id, contrato_id, numero, tipo, competencia, estado) "
+                 "VALUES (32, 7, ?, 'reajuste', '2026-09', 'protocolada')", (3 if par else 4,))
+    outro = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id, situacao, numero_orgao) "
+                         "SELECT 7, 'unico', 'reajuste', usuario_id, 'enviado', ? FROM protocolos WHERE id=?",
+                         (numero.lower(), pid)).lastrowid
+    conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?, 32)", (outro,))
+    conn.commit()
+    siga.gravar_leitura(conn, agora, _leitura(numero=numero)[:1])
+    if par:
+        assert siga.codigo_do_protocolo(conn, outro) == "ABC123"
+        assert {m["id"] for m in siga.detalhe(conn, 1, agora)["processo"]["medicoes"]} == {31, 32}
+    else:
+        assert siga.codigo_do_protocolo(conn, outro) is None
+        assert siga.codigo_do_protocolo(conn, pid) == ("ABC123" if momento == "antes" else None)

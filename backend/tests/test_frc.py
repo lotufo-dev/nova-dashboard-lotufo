@@ -970,3 +970,57 @@ def test_numero_tomado_durante_o_desenho_e_recusado_na_gravacao(conn, usuario, c
         frc.gerar(conn, usuario, mid, n + 1)
     assert frc.situacao(conn, mid)["frc"]["numero"] == n
     assert conn.execute("SELECT COUNT(*) FROM frcs WHERE numero=? AND substituida_em IS NULL", (n + 1,)).fetchone()[0] == 1
+
+
+def _cancelar_no_rm(conn, numero):
+    from app import db, sincronizacao_rm
+    nid = conn.execute("SELECT id FROM notas_fiscais WHERE numero=?", (str(numero),)).fetchone()[0]
+    with db.mutacao(conn):
+        conn.execute("UPDATE notas_fiscais SET situacao='cancelada', idmov=992 WHERE id=?", (nid,))
+        sincronizacao_rm._desfazer_alocacoes_de_nf_cancelada(conn, nid, str(numero))
+
+
+def test_cancelamento_retira_as_duas_impressoes_e_impede_reanexo(conn, usuario, consorcio14, _texto):  # noqa: F811
+    _, mid = consorcio14
+    _texto(_texto_da(NOTAS_FRC[2]))
+    a, b = [notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(nome), nome + ".pdf")
+            for nome in ("portal", "segunda via")]
+    assert a["documento_id"] != b["documento_id"] and a["nota_id"] == b["nota_id"]
+    _cancelar_no_rm(conn, 2284)
+    assert protocolo._docs_nota(conn, [mid]) == []
+    with pytest.raises(ValueError, match="cancelada"):
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("terceira via"), "terceira.pdf")
+    assert conn.execute("SELECT count(*) FROM medicao_documentos WHERE medicao_id=? AND tipo_doc='nfs'",
+                        (mid,)).fetchone()[0] == 2
+
+
+def test_cancelamento_invalida_a_frc_assinada_que_somava_a_nota(conn, usuario, consorcio14, _texto):  # noqa: F811
+    cid, mid = consorcio14
+    pid = _pacote_da_prefeitura(conn, usuario, cid, mid, _texto, assinar=True)
+    assert frc.situacao(conn, mid)["assinada"]
+    _cancelar_no_rm(conn, 2284)
+    s = frc.situacao(conn, mid)
+    assert not s["completa"] and s["frc"]["desatualizada"] and not s["assinada"]
+    assert protocolo.notas_do_pacote_mudaram(conn, protocolo._linha(conn, pid))
+    assert all(d["tipo_doc"] != "fatura" for d in protocolo._docs_nota(conn, [mid]))
+
+
+@pytest.mark.parametrize("diferenca", [0, 1])
+def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario, consorcio14, _texto, diferenca):  # noqa: F811
+    _, mid = consorcio14
+    anexo = _anexar(conn, usuario, mid, _texto, [NOTAS_FRC[2]])[0]
+    from app import db, sincronizacao_rm
+    with db.mutacao(conn):
+        conn.execute("UPDATE notas_fiscais SET idmov=100 WHERE id=?", (anexo["nota_id"],))
+        nota = conn.execute("SELECT * FROM notas_fiscais WHERE id=?", (anexo["nota_id"],)).fetchone()
+        sincronizacao_rm._marcar(conn, usuario["id"], None, [nota], [])
+    assert conn.execute("SELECT situacao FROM notas_fiscais WHERE id=?", (anexo["nota_id"],)).fetchone()[0] == "cancelada"
+    assert protocolo._docs_nota(conn, [mid]) == []
+    novo = conn.execute("INSERT INTO notas_fiscais (coligada,idmov,numero,numero_int,emissao,valor_centavos,serie) "
+                        "SELECT coligada,101,numero,numero_int,emissao,valor_centavos+?,serie FROM notas_fiscais WHERE id=?",
+                        (diferenca, anexo["nota_id"])).lastrowid
+    conn.commit()
+    assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == ([] if diferenca else [anexo["documento_id"]])
+    if not diferenca:
+        _texto(_texto_da(NOTAS_FRC[2]))
+        assert notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 2284"), "nota.pdf")["nota_id"] == novo

@@ -322,10 +322,16 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   }
 
   // ------------------------------------------------------------------ a vez, so' leitura (diretoria)
+  const devolucao = s.falha_entrega && (
+    <>
+      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && " Corrija o destinatário."}</Aviso>
+      <TabelaEnvios envios={envios} />
+    </>
+  );
   if (!podeEditar) {
     return (
       <>
-        <EsperaLeitura texto="Aguardando o registro do envio pela engenharia" />
+        {devolucao ?? <EsperaLeitura texto="Aguardando o registro do envio pela engenharia" />}
         <Pares itens={[["Versão", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Enviada em", <Traco key="t" />]]} />
         {blocoCartas(false)}
         {conteudo}
@@ -339,12 +345,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   return (
     <>
       {topo}
-      {s.falha_entrega && (
-        <>
-          <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega. Corrija o destinatário.</Aviso>
-          <TabelaEnvios envios={envios} />
-        </>
-      )}
+      {devolucao}
       {d.leitura_planilha?.aviso && <Aviso tom="alerta">{d.leitura_planilha.aviso}</Aviso>}
       {s.reserva && (
         <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>Liberar o envio</Botao>}>

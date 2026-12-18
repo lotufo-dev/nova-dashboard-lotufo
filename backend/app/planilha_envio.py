@@ -167,7 +167,7 @@ def a_reenviar(conn) -> set[int]:
         "JOIN medicoes m ON m.id=p.medicao_id WHERE m.estado='planilha_gerada'")}
 
 
-def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id) -> bool:
+def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) -> bool:
     """Dentro da gravacao da resposta. So o envio inicial ao unico destinatario,
     com devolucao definitiva do endereco na propria conversa, volta ao primeiro passo.
     Nunca extrair um endereco novo da mensagem nem disparar outra tentativa."""
@@ -180,8 +180,19 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id) -> bool:
     if not re.match(r"^(?:n[aã]o entreg(?:ue|a)|undeliverable|delivery status notification \(failure\)|"
                     r"mail delivery failed|undelivered mail returned to sender)(?!\w)", msg["assunto"].strip(), re.I):
         return False
-    texto = msg["texto"] or ""
-    if not re.search(r"\b5\d\d[ -]+5\.\d{1,3}\.\d{1,3}\b|\bstatus:\s*5\.\d{1,3}\.\d{1,3}\b", texto, re.I):
+    # So o diagnostico atual importa. Um erro permanente citado na mensagem
+    # original nao transforma um atraso ou uma falha temporaria em devolucao.
+    texto = re.split(r"(?im)^[ \t]*(?:>|\-+\s*(?:original message|mensagem original)|"
+                     r"(?:from|de|original message headers|cabeçalhos de mensagem originais):)",
+                     msg["texto"] or "", maxsplit=1)[0]
+    acoes = re.findall(r"(?im)^[ \t]*action:[ \t]*(\S+)", texto)
+    status = re.findall(r"(?im)^[ \t]*status:[ \t]*(\S+)", texto)
+    if acoes and [a.lower() for a in acoes] != ["failed"]:
+        return False
+    if status:
+        if len(status) != 1 or not re.fullmatch(r"5\.\d{1,3}\.\d{1,3}", status[0]):
+            return False
+    elif not re.search(r"\b5\d\d[ -]+5\.\d{1,3}\.\d{1,3}\b", texto):
         return False
     mid = envio["medicao_id"]
     r = conn.execute(
@@ -193,6 +204,8 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id) -> bool:
         "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_envios a WHERE a.medicao_id=m.id AND a.id<>e.id "
         "                AND (a.envio_id IS NOT NULL OR a.envio_reservado_em IS NOT NULL)) "
         "AND NOT EXISTS (SELECT 1 FROM medicao_protocolos WHERE medicao_id=m.id) "
+        "AND NOT EXISTS (SELECT 1 FROM siga_processos WHERE medicao_id=m.id) "
+        "AND NOT EXISTS (SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=m.id AND siga_processo_id IS NOT NULL) "
         "AND NOT EXISTS (SELECT 1 FROM medicao_complemento_envios WHERE medicao_id=m.id "
         "                AND (envio_id IS NOT NULL OR envio_reservado_em IS NOT NULL)) "
         f"AND {_NAO_REDIRECIONADO}", (mid, envio["envio_id"], envio["conversa_id"], msg["recebida_em"])).fetchone()
@@ -202,6 +215,13 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id) -> bool:
     if len(para) != 1:
         return False
     endereco = para[0].strip().lower()
+    # O lote pode vir em qualquer ordem. Uma resposta do destinatario ou protocolo
+    # na mesma conversa e' evidencia de entrega, mesmo antes da gravacao do SIGA.
+    from app import siga
+    if any((outra.get("de") or "").lower() == endereco or
+           (outra.get("id") != msg["id"] and siga.link_no_texto(outra.get("texto") or ""))
+           for outra in mensagens):
+        return False
     if dominio not in {endereco.rpartition("@")[2], r["remetente"].lower().rpartition("@")[2]}:
         return False
     # Uma mensagem atrasada pode citar o endereco novo no corpo. Vale o destino
@@ -557,13 +577,17 @@ def _anexos(conn, c: dict, m: dict, v: dict, oficio: str, no_oficio: set[str],
     def planilha(rotulo: str, extensao: str, rel: str) -> tuple[str, bytes, str]:
         dados = arquivos.caminho_seguro(rel).read_bytes()
         if rel == v["arquivo_planilha"] and m["tipo"] == "execucao" and v["valor_pedido_centavos"] is not None:
-            # Os mesmos bytes da previa, do pacote do portal e do envio depois da reserva.
-            # Reaproveita a leitura so' se versao, hash do arquivo, cadastro e pedido ainda conferem.
+            # A leitura gravada nao guarda o total escrito no rodape. Conferir
+            # os bytes da remessa, inclusive no portal e apos a reserva.
             from app import medicao_grupos, leitura_planilha_medicao
-            leitura = medicao_grupos.ler_e_registrar(conn, None, m["id"], dados, origem="anexo",
-                                                     planilha_id=v["id"], ensaio=True)
-            if leitura["total_centavos"] is not None:
-                leitura_planilha_medicao.conferir_total(leitura["total_centavos"], v["valor_pedido_centavos"])
+            grupos = medicao_grupos.cadastro_de_custo(conn, m["contrato_id"])
+            try:
+                lida = leitura_planilha_medicao.ler(dados, grupos)
+            except leitura_planilha_medicao.PlanilhaRecusada:
+                pass  # sem leitura conclusiva, permanece o aviso para conferencia manual
+            else:
+                leitura_planilha_medicao.conferir_soma(lida)
+                leitura_planilha_medicao.conferir_total(lida["total_centavos"], v["valor_pedido_centavos"])
         nome = f"{rotulo} - {base}.{extensao}"
         return (f"{rotulo} - {base}.zip", _zip(nome, dados), "planilha") if zipar else (nome, dados, "planilha")
 
@@ -638,6 +662,8 @@ def _conversa(conn, medicao_id: int) -> dict | None:
     r = conn.execute("SELECT v.id, v.conversa_id, v.assunto, v.enviado_em FROM envios v "
                      "JOIN envio_medicoes em ON em.envio_id=v.id WHERE em.medicao_id=? AND v.tipo IN (?,?) "
                      "AND v.conversa_id IS NOT NULL AND v.conversa_id<>'' "
+                     # Nao citar o aviso de devolucao em uma mensagem para o novo destinatario.
+                     "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_devolucoes d WHERE d.envio_id=v.id) "
                      # o envio de teste redirecionado nao foi ao orgao: responder nele citaria o "[TESTE]"
                      f"AND {_NAO_REDIRECIONADO} ORDER BY v.id DESC LIMIT 1",
                      (medicao_id, TIPO_ENVIO, TIPO_COMPLEMENTO)).fetchone()
@@ -658,7 +684,8 @@ def _pecas_nao_enviadas(conn, m: dict) -> list[dict]:
         return []
     enviados = {r[0] for r in conn.execute(
         "SELECT a.sha256 FROM envio_anexos a JOIN envio_medicoes em ON em.envio_id=a.envio_id "
-        f"JOIN envios v ON v.id=a.envio_id WHERE em.medicao_id=? AND v.tipo IN (?,?) AND {_NAO_REDIRECIONADO}",
+        f"JOIN envios v ON v.id=a.envio_id WHERE em.medicao_id=? AND v.tipo IN (?,?) AND {_NAO_REDIRECIONADO} "
+        "AND NOT EXISTS (SELECT 1 FROM medicao_planilha_devolucoes d WHERE d.envio_id=v.id)",
         (m["id"], TIPO_ENVIO, TIPO_COMPLEMENTO))}
     return [p for p in _pecas_com_arquivo(conn, m["id"], tipos_no_oficio(familia, regras, c))
             if p["sha256"] not in enviados]
@@ -839,9 +866,12 @@ def previa(conn, medicao_id: int, numero_oficio: str, remetente: str | None = No
     # protocolo do orgao, fiscal e as copias; #993 (P37): com envio anterior do contrato, o Para e o Cc dele
     para, copia = destinatarios.com_o_ultimo(conn, pleitos._destinatarios(conn, regras, c, hoje),
                                              destinatarios.da_planilha(conn, c["id"]), c["id"], hoje)
-    if devolvido := _falha_entrega(conn, medicao_id):
-        para = [x for x in para if x.strip().lower() != devolvido]
-        copia = [x for x in copia if x.strip().lower() != devolvido]
+    # O cadastro pode continuar sugerindo o endereco recusado na proxima medicao.
+    recusados = {r[0] for r in conn.execute(
+        "SELECT d.destinatario FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
+        "JOIN medicoes m ON m.id=p.medicao_id WHERE m.contrato_id=?", (c["id"],))}
+    para = [x for x in para if x.strip().lower() not in recusados]
+    copia = [x for x in copia if x.strip().lower() not in recusados]
     if remetente:       # o e-mail de login e a conta do Outlook (podem ser diferentes), como no protocolo
         fora = {remetente.lower()} | correio.contas_do_usuario(conn, remetente)
         copia = [x for x in copia if x.lower() not in fora]
@@ -946,8 +976,15 @@ def enviar(conn, usuario: dict, medicao_id: int, numero_oficio: str, para: list[
     # Reserva atomica antes do e-mail: dois cliques simultaneos mandam um e-mail so'. A condicao da reserva
     # (envio_reserva._CONDICAO) confere, no mesmo UPDATE, que a versao ainda e' a vigente e a medicao ainda envia.
     with db.mutacao(conn):
-        if devolvido := _falha_entrega(conn, medicao_id):
-            if devolvido in {x.strip().lower() for x in [*para, *copia, *(cco or [])]}:
+        # Uma confirmacao por fora entre a previa e a reserva tambem conta como envio.
+        motivo = _recusa(conn, _medicao(conn, medicao_id))
+        if motivo:
+            raise ValueError(motivo)
+        if _falha_entrega(conn, medicao_id):
+            recusados = {r[0] for r in conn.execute(
+                "SELECT d.destinatario FROM medicao_planilha_devolucoes d "
+                "JOIN medicao_planilhas p ON p.id=d.planilha_id WHERE p.medicao_id=?", (medicao_id,))}
+            if recusados.intersection(x.strip().lower() for x in [*para, *copia, *(cco or [])]):
                 raise ValueError("A entrega falhou nesse endereço. Corrija o destinatário antes de reenviar.")
         conn.execute(f"INSERT OR IGNORE INTO {TABELA} (medicao_id, planilha_id) VALUES (?,?)",
                      (medicao_id, pv["planilha_id"]))

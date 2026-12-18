@@ -292,31 +292,51 @@ def _manuais(conn) -> dict[int, dict]:
         "JOIN usuarios u ON u.id=e.encerrado_por WHERE e.reaberto_em IS NULL")}
 
 
+def _pares_de_protocolos(conn) -> dict[int, int]:
+    """Dois protocolos enviados com o mesmo numero do orgao so compartilham
+    o processo se forem as metades da mesma medicao, segundo a regra do envio."""
+    grupos = {}
+    for r in conn.execute(
+            "SELECT p.id, p.numero_orgao, p.contrato_id, m.id AS mid FROM protocolos p "
+            "LEFT JOIN protocolo_medicoes pm ON pm.protocolo_id=p.id "
+            "LEFT JOIN medicoes m ON m.id=pm.medicao_id AND m.contrato_id=p.contrato_id "
+            "WHERE p.situacao='enviado' AND p.numero_orgao IS NOT NULL"):
+        numero = normalizar_numero(r["numero_orgao"])
+        if numero:
+            grupos.setdefault((r["contrato_id"], numero), []).append((r["id"], r["mid"]))
+    pares = {}
+    for linhas in grupos.values():
+        if len(linhas) != 2:
+            continue
+        (a, ma), (b, mb) = linhas
+        if a == b or not ma or not mb:
+            continue
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (ma,)).fetchone()
+        par = medicoes.outra_metade(conn, m)
+        if m["estado"] not in ("cancelada", "desistida") and par and par["id"] == mb:
+            pares[a], pares[b] = b, a
+    return pares
+
+
 def _medicoes_ligadas(conn) -> dict[int, dict[int, str]]:
-    """Processo -> medicoes e estados. Um processo pode levar execucao e reajuste em
-    protocolos diferentes, sem duplicar a linha do SIGA. O numero sozinho, sem
-    vinculo e contrato coincidentes, nao cria uma associacao."""
-    por_numero = {}
+    """Processo -> medicoes e estados, inclusive o par em protocolos separados."""
+    pares = _pares_de_protocolos(conn)
     por_protocolo = {}
     for r in conn.execute(
-            "SELECT p.id, p.contrato_id, p.numero_orgao, m.id AS mid, m.estado, p.situacao "
-            "FROM protocolos p JOIN protocolo_medicoes pm ON pm.protocolo_id=p.id "
-            "JOIN medicoes m ON m.id=pm.medicao_id AND m.contrato_id=p.contrato_id"):
-        por_protocolo.setdefault(r["id"], {})[r["mid"]] = r["estado"]
-        numero = normalizar_numero(r["numero_orgao"])
-        if numero and r["situacao"] == "enviado":
-            por_numero.setdefault((r["contrato_id"], numero), {})[r["mid"]] = r["estado"]
+            "SELECT pm.protocolo_id, m.id, m.estado FROM protocolo_medicoes pm "
+            "JOIN medicoes m ON m.id=pm.medicao_id"):
+        por_protocolo.setdefault(r["protocolo_id"], {})[r["id"]] = r["estado"]
     ligadas = {}
     for p in conn.execute(
-            "SELECT sp.id, sp.medicao_id, sp.protocolo_id, sp.contrato_id, sp.numero, m.estado, pr.numero_orgao "
+            "SELECT sp.id, sp.medicao_id, sp.protocolo_id, sp.numero, m.estado, pr.numero_orgao "
             "FROM siga_processos sp LEFT JOIN medicoes m ON m.id=sp.medicao_id "
-            "LEFT JOIN protocolos pr ON pr.id=sp.protocolo_id"):
-        ms = dict(por_protocolo.get(p["protocolo_id"], {}))
+            "LEFT JOIN protocolos pr ON pr.id=sp.protocolo_id AND pr.contrato_id=sp.contrato_id"):
+        pid = p["protocolo_id"]
+        ms = dict(por_protocolo.get(pid, {}))
         if p["medicao_id"] is not None:
             ms[p["medicao_id"]] = p["estado"]
-        numero = normalizar_numero(p["numero"] or p["numero_orgao"])
-        if p["protocolo_id"] is not None and numero == normalizar_numero(p["numero_orgao"]):
-            ms.update(por_numero.get((p["contrato_id"], numero), {}))
+        if pid in pares and normalizar_numero(p["numero"]) == normalizar_numero(p["numero_orgao"]):
+            ms.update(por_protocolo[pares[pid]])
         ligadas[p["id"]] = ms
     return ligadas
 
@@ -404,7 +424,7 @@ def _gravar_processo(conn, codigo: str | None, numero: str | None, nome: str | N
 def _vinculo(conn, numero: str) -> tuple[int, int | None, int | None] | None:
     """(contrato, protocolo, medicao) do protocolo enviado e/ou do envio registrado por fora com o numero IGUAL.
 
-    Sem adivinhar: o numero tem que apontar um unico contrato e no maximo um protocolo; senao nao liga (fica em
+    O numero tem que apontar um contrato e um protocolo ou um par inequivoco; senao nao liga (fica em
     "Outros processos"). A medicao so' entra quando e' uma so' (protocolo que leva medicao e reajuste liga so' ao
     protocolo)."""
     alvo = normalizar_numero(numero)
@@ -422,9 +442,15 @@ def _vinculo(conn, numero: str) -> tuple[int, int | None, int | None] | None:
             contratos.add(mp["contrato_id"]); medicoes_achadas.add(mp["medicao_id"])
             if mp["protocolo_id"] is not None:
                 protocolos.add(mp["protocolo_id"])
-    if len(contratos) != 1 or len(protocolos) > 1:
+    if len(contratos) != 1:
         return None
-    protocolo_id = next(iter(protocolos), None)
+    protocolo_id = min(protocolos, default=None)
+    if len(protocolos) > 1:
+        if len(protocolos) != 2 or _pares_de_protocolos(conn).get(protocolo_id) not in protocolos:
+            return None
+        # Se uma metade ja tem um processo, outro codigo nao pode tomar o par pelo numero.
+        if conn.execute("SELECT 1 FROM siga_processos WHERE protocolo_id IN (?,?)", tuple(protocolos)).fetchone():
+            return None
     medicao_id = next(iter(medicoes_achadas)) if len(medicoes_achadas) == 1 else None
     if protocolo_id is None and medicao_id is None:
         return None
@@ -637,15 +663,14 @@ def _processo_do_protocolo(conn, protocolo_id: int):
                             (protocolo_id,)).fetchone()
     if proprio is not None:
         return proprio
-    # Um segundo protocolo com o mesmo numero usa a leitura ja existente, sem transferir o vinculo.
-    p = conn.execute("SELECT contrato_id, numero_orgao FROM protocolos WHERE id=? AND situacao='enviado'",
-                     (protocolo_id,)).fetchone()
-    if not p or not (numero := normalizar_numero(p["numero_orgao"])):
+    # A outra metade usa a leitura existente sem transferir o vinculo.
+    par = _pares_de_protocolos(conn).get(protocolo_id)
+    if par is None:
         return None
     candidatos = [s for s in conn.execute(
         "SELECT sp.*, pr.numero_orgao FROM siga_processos sp JOIN protocolos pr ON pr.id=sp.protocolo_id "
-        "WHERE sp.contrato_id=? AND pr.situacao='enviado'", (p["contrato_id"],))
-        if normalizar_numero(s["numero"]) == numero == normalizar_numero(s["numero_orgao"])]
+        "AND pr.contrato_id=sp.contrato_id WHERE sp.protocolo_id=?", (par,))
+        if normalizar_numero(s["numero"]) == normalizar_numero(s["numero_orgao"])]
     return candidatos[0] if len(candidatos) == 1 else None
 
 

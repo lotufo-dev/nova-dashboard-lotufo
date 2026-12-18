@@ -408,7 +408,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                                            "anexos": anexos})
                 rid = cur.lastrowid
                 from app import planilha_envio
-                devolvida = planilha_envio.registrar_devolucao(conn, usuario["id"], envio, msg, rid)
+                devolvida = planilha_envio.registrar_devolucao(conn, usuario["id"], envio, msg, rid, mensagens)
                 if devolvida:
                     planilhas = []
                 ids = [conn.execute(
