@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from app import cadastro_aplicar, correio, db, planilha_envio
+from app import cadastro_aplicar, correio, db, envio_reserva, planilha_envio
 from tests.test_api_medicoes import _arquivos_planilha
 from tests.test_api_planilha_envio import _cadastro, _linha, _medicao, _peca, _planilha
 from tests.test_envio_reserva import CorreioFalso
@@ -112,26 +112,44 @@ def test_orgao_por_e_mail_nao_tem_pacote(client_admin, tmp_path, monkeypatch):
     assert r.status_code == 422 and r.json()["detail"] == planilha_envio.SEM_PACOTE
 
 
-def test_orgao_que_passa_ao_portal_entre_a_previa_e_a_reserva_nao_manda_o_email(client_admin, tmp_path, monkeypatch):
+@pytest.mark.parametrize("momento", ["antes", "depois"])
+def test_orgao_que_passa_ao_portal_antes_ou_depois_da_reserva_nao_manda_o_email(
+        client_admin, tmp_path, monkeypatch, momento):
     from tests.test_api_planilha_envio import _corpo, _pronta
     monkeypatch.setenv("DASH_GRAPH_SIMULADOR", str(tmp_path / "sim"))
     cl, cid = client_admin, _aplicar(None)
     mid, pv = _pronta(cl, cid)
     falso = CorreioFalso()
     monkeypatch.setattr(correio, "cliente", falso)
-    real = planilha_envio.previa
+    if momento == "antes":
+        previa = planilha_envio.previa
 
-    def previa_e_cadastro(*a, **k):
-        r = real(*a, **k)
-        _aplicar("portal")
-        return r
+        def previa_e_cadastro(*a, **k):
+            r = previa(*a, **k)
+            _aplicar("portal")
+            return r
 
-    monkeypatch.setattr(planilha_envio, "previa", previa_e_cadastro)
+        monkeypatch.setattr(planilha_envio, "previa", previa_e_cadastro)
+    else:
+        reservar = envio_reserva.reservar
+
+        def reserva_e_cadastro(conn, *a, **k):
+            r = reservar(conn, *a, **k)
+            conn.execute("UPDATE orgaos SET regras=json_set(regras, '$.canal', 'portal') WHERE chave='sinfra'")
+            return r
+
+        monkeypatch.setattr(envio_reserva, "reservar", reserva_e_cadastro)
     r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
     assert r.status_code == 422 and r.json()["detail"] == planilha_envio.NO_PORTAL
     assert falso.enviados == []
-    assert _linha("SELECT envio_reservado_em FROM medicao_planilha_envios WHERE medicao_id=?", mid) == \
-        {"envio_reservado_em": None}
+    assert _linha("SELECT estado FROM medicoes WHERE id=?", mid) == {"estado": "planilha_gerada"}
+    # A recusa antecipada nao cria a linha. Depois de reservar, a recusa precisa destravar o envio.
+    linha = _linha("SELECT envio_id, envio_reservado_em, envio_reservado_por "
+                   "FROM medicao_planilha_envios WHERE medicao_id=?", mid)
+    if momento == "antes":
+        assert linha is None
+    else:
+        assert linha == {"envio_id": None, "envio_reservado_em": None, "envio_reservado_por": None}
 
 
 def test_pacote_de_outra_medicao_ou_sem_planilha_recusa(portal):
