@@ -253,7 +253,7 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
 
 # A exclusao de um movimento seguida da recriacao no RM pode manter a mesma nota
 # fiscal. So preserva o PDF quando ha um unico movimento ativo inequivoco.
-_INATIVA = """(n.desconsiderada_em IS NOT NULL OR n.situacao='substituida' OR
+_INATIVA = """(n.desconsiderada_em IS NOT NULL OR n.situacao='substituida' OR UPPER(COALESCE(n.status_rm,''))='C' OR
     (n.excluida_rm_em IS NULL AND n.situacao<>'ativa') OR
     (n.excluida_rm_em IS NOT NULL AND 1<>(
         SELECT COUNT(*) FROM notas_fiscais nova

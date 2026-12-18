@@ -1005,13 +1005,14 @@ def test_cancelamento_invalida_a_frc_assinada_que_somava_a_nota(conn, usuario, c
     assert all(d["tipo_doc"] != "fatura" for d in protocolo._docs_nota(conn, [mid]))
 
 
-@pytest.mark.parametrize("diferenca", [0, 1])
-def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario, consorcio14, _texto, diferenca):  # noqa: F811
+@pytest.mark.parametrize("diferenca,status", [(0, "F"), (1, "F"), (0, "C")])
+def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario, consorcio14, _texto, diferenca, status):  # noqa: F811
     _, mid = consorcio14
     anexo = _anexar(conn, usuario, mid, _texto, [NOTAS_FRC[2]])[0]
     from app import db, sincronizacao_rm
     with db.mutacao(conn):
-        conn.execute("UPDATE notas_fiscais SET idmov=100 WHERE id=?", (anexo["nota_id"],))
+        conn.execute("UPDATE notas_fiscais SET idmov=100, status_rm=?, situacao=? WHERE id=?",
+                     (status, "cancelada" if status == "C" else "ativa", anexo["nota_id"]))
         nota = conn.execute("SELECT * FROM notas_fiscais WHERE id=?", (anexo["nota_id"],)).fetchone()
         sincronizacao_rm._marcar(conn, usuario["id"], None, [nota], [])
     assert conn.execute("SELECT situacao FROM notas_fiscais WHERE id=?", (anexo["nota_id"],)).fetchone()[0] == "cancelada"
@@ -1020,7 +1021,8 @@ def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario
                         "SELECT coligada,101,numero,numero_int,emissao,valor_centavos+?,serie FROM notas_fiscais WHERE id=?",
                         (diferenca, anexo["nota_id"])).lastrowid
     conn.commit()
-    assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == ([] if diferenca else [anexo["documento_id"]])
-    if not diferenca:
+    vale = status != "C" and not diferenca
+    assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == ([anexo["documento_id"]] if vale else [])
+    if vale:
         _texto(_texto_da(NOTAS_FRC[2]))
         assert notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 2284"), "nota.pdf")["nota_id"] == novo

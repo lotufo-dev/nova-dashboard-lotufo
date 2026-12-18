@@ -628,7 +628,8 @@ def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrat
     if proprio is None and protocolo_id is not None and numero:
         compartilhado = _processo_do_protocolo(conn, protocolo_id)
         if compartilhado is not None and normalizar_numero(compartilhado["numero"]) == normalizar_numero(numero):
-            if compartilhado["codigo"] != codigo:
+            if compartilhado["codigo"] != codigo and (compartilhado["codigo"] is not None or
+                    conn.execute("SELECT 1 FROM siga_processos WHERE codigo=?", (codigo,)).fetchone()):
                 raise ValueError(ligado_a_outro)
             proprio = compartilhado
     if proprio is not None and proprio["codigo"] == codigo:

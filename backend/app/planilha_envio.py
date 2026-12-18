@@ -215,6 +215,10 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     if len(para) != 1:
         return False
     endereco = para[0].strip().lower()
+    # O Graph pode nao trazer nesta leitura a resposta que ja foi gravada.
+    if conn.execute("SELECT 1 FROM medicao_respostas_orgao WHERE envio_id=? AND LOWER(TRIM(remetente))=?",
+                    (envio["envio_id"], endereco)).fetchone():
+        return False
     # O lote pode vir em qualquer ordem. Uma resposta do destinatario ou protocolo
     # na mesma conversa e' evidencia de entrega, mesmo antes da gravacao do SIGA.
     from app import siga

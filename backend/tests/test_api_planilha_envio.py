@@ -1472,3 +1472,19 @@ def test_duas_devolucoes_recusam_os_dois_destinos_ate_corrigir(api, tmp_path):
     for tentativa in [original, segundo, {**segundo, "para": ["novo@exemplo.com.br"], "cco": original["para"]}]:
         assert cl.post(url, json=tentativa).status_code == 422
     assert _linha("SELECT COUNT(*) AS n FROM envios")["n"] == 2
+
+
+def test_devolucao_posterior_nao_apaga_o_recebimento_ja_registrado(api, tmp_path):
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    url = f"/api/medicoes/{mid}/envio-planilha"
+    eid = cl.post(url, json=_corpo(pv, para=["destino@exemplo.com.br"], copia=[])).json()["envio_id"]
+    conv = _linha("SELECT conversa_id, enviado_em FROM envios WHERE id=?", eid)
+    _resposta_simulada(tmp_path, conv["conversa_id"], de="destino@exemplo.com.br", texto="Recebido.")
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
+    # O simulador entrega um novo lote sem a mensagem que o sistema ja registrou.
+    _resposta_simulada(tmp_path, conv["conversa_id"], nome="002", de="postmaster@exemplo.com.br",
+                       recebida_em=conv["enviado_em"] + "Z", assunto="Não entregue", texto="550 5.1.1 destino@exemplo.com.br")
+    (tmp_path / "sim" / "respostas" / conv["conversa_id"] / "001.json").unlink()
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
+    assert cl.get(f"/api/medicoes/{mid}").json()["estado"] == "planilha_enviada"

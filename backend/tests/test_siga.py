@@ -1546,9 +1546,13 @@ def test_vinculo_do_par_independe_da_ordem_da_primeira_leitura(conn, momento, pa
                          (numero.lower(), pid)).lastrowid
     conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?, 32)", (outro,))
     conn.commit()
-    siga.gravar_leitura(conn, agora, _leitura(numero=numero)[:1])
+    siga.gravar_leitura(conn, agora, _leitura(numero=numero, codigo=None if par else "ABC123")[:1])
     if par:
-        assert siga.codigo_do_protocolo(conn, outro) == "ABC123"
+        if momento == "depois":
+            assert siga.codigo_do_protocolo(conn, outro) is None
+        with db.mutacao(conn):
+            siga.registrar_link_protocolo(conn, 1, outro, "ABC123", numero)
+        assert siga.codigo_do_protocolo(conn, pid) == siga.codigo_do_protocolo(conn, outro) == "ABC123"
         assert {m["id"] for m in siga.detalhe(conn, 1, agora)["processo"]["medicoes"]} == {31, 32}
     else:
         assert siga.codigo_do_protocolo(conn, outro) is None
