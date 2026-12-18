@@ -1626,3 +1626,16 @@ def test_cadastro_de_exemplo_tem_fiscal_sem_email():
     cad = ca.preparar(pathlib.Path(__file__).parents[2] / "cadastro-exemplo")
     fiscais = [f for c in cad["contratos"] for f in c["fiscais"]]
     assert any(f["email"] is None and f["nome"] for f in fiscais) and any(f["email"] for f in fiscais)
+
+
+@pytest.mark.parametrize("valor", [None, "", "  "])
+def test_participacao_obrigatoria_ao_carregar_ou_reaplicar(tmp_path, valor):
+    contrato = dict(CONTRATO, percentual_lotufo="50,01")
+    raiz = _escrever(tmp_path, contratos=[contrato])
+    assert ca.preparar(raiz)["contratos"][0]["percentual_direito_bp"] == 5001
+    if valor is None:
+        del contrato["percentual_lotufo"]
+    else:
+        contrato["percentual_lotufo"] = valor
+    _escrever(tmp_path, contratos=[contrato])
+    assert any("percentual_lotufo" in str(erro) for erro in _erros(raiz))

@@ -255,6 +255,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "medicao.documento": "Documento da medição", "medicao.faturada_legado": "Faturamento carregado do legado",
   "medicao.recebida_com_diferenca": "Recebida com diferença dentro da tolerância",
   "medicao.recebida_em": "Data do recebimento pela baixa do RM",
+  "medicao.planilha_devolvida": "Entrega da planilha e carta recusada",
   "medicao.planilha_envio": "Planilha e carta enviadas ao protocolo", "medicao.planilha_peca": "Peça da planilha e carta",
   "medicao.planilha": "Planilha da medição", "medicao.assinados_envio": "Documentos assinados enviados",
   "medicao.assinatura": "Assinatura da medição", "medicao.resposta_orgao": "Resposta do órgão registrada", "medicao.resposta_nota": "Nota da resposta do faturamento lida", "medicao.resposta_nota_tentativa": "Nota da resposta do faturamento: download a tentar de novo",
@@ -402,6 +403,7 @@ const AREAS: { area: string; prefixos: string[] }[] = [
   { area: "Segurança", prefixos: ["seguranca."] },
 ];
 const EXCECOES_DE_AREA: Record<string, string> = {
+  "medicao.planilha_devolvida": "Envios",
   "protocolo.siga": "SIGA", "medicao.numero_siga": "SIGA", "medicao.planilha_envio": "Envios", "medicao.assinados_envio": "Envios",
   "espelho.enviar": "Envios", "espelho.envio_externo": "Envios", "protocolo.enviar": "Envios", "pleito.enviar": "Envios", "pleito.envio_externo": "Envios",
 };

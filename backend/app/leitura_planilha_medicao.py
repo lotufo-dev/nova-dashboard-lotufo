@@ -633,6 +633,13 @@ def ler(dados: bytes, cadastro: list[dict] | None = None) -> dict:
     except Exception as e:      # arquivo de fora: zip ou XML quebrado vira recusa, nao erro 500
         raise PlanilhaRecusada("o arquivo não abre como planilha .xlsx") from e
 
+def conferir_soma(lido: dict) -> None:
+    """A soma dos itens fecha com o total escrito na planilha (quando ela escreve um)."""
+    escrito = lido.get("total_planilha_centavos")
+    if escrito is not None and escrito != lido["total_centavos"]:
+        raise PlanilhaRecusada("a soma dos itens não fecha com o total da planilha")
+
+
 def conferir_total(total_centavos: int, pedido_centavos: int) -> None:
     """A soma dos grupos tem de bater com o valor pedido da medicao, com tolerancia de um real."""
     diferenca = total_centavos - pedido_centavos

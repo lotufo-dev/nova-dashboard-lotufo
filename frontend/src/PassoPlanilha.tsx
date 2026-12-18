@@ -322,10 +322,16 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   }
 
   // ------------------------------------------------------------------ a vez, so' leitura (diretoria)
+  const devolucao = s.falha_entrega && (
+    <>
+      <Aviso tom="alerta">A protocolar. O e-mail para {s.falha_entrega} voltou sem entrega.{podeEditar && " Corrija o destinatário."}</Aviso>
+      <TabelaEnvios envios={envios} />
+    </>
+  );
   if (!podeEditar) {
     return (
       <>
-        <EsperaLeitura texto="Aguardando o registro do envio pela engenharia" />
+        {devolucao ?? <EsperaLeitura texto="Aguardando o registro do envio pela engenharia" />}
         <Pares itens={[["Versão", rotuloVersao(vigente.versao)], ["Período", periodo(vigente)], ["Enviada em", <Traco key="t" />]]} />
         {blocoCartas(false)}
         {conteudo}
@@ -339,6 +345,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   return (
     <>
       {topo}
+      {devolucao}
       {d.leitura_planilha?.aviso && <Aviso tom="alerta">{d.leitura_planilha.aviso}</Aviso>}
       {s.reserva && (
         <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>Liberar o envio</Botao>}>
@@ -466,7 +473,7 @@ function FormEnvioExterno({ d, vigente, pendente, podeEnviar, pacote, pendencias
         <>
           <LadoRodape>{podeRevisar && <BotaoLink onClick={aoRevisar}>Registrar revisão</BotaoLink>}</LadoRodape>
           <Botao tom="cheio" igual icone="lapis" type="submit" ocupado={ocupado}>{`Registrar envio externo${pendente ? rev : ""}`}</Botao>
-          {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>Enviar ao órgão</Botao>}
+          {podeEnviar && <Botao igual icone="correio" disabled={ocupado} onClick={aoSistema}>{d.envio_planilha.falha_entrega ? "Corrigir e reenviar" : "Enviar ao órgão"}</Botao>}
           {pacote && <Botao igual icone="baixar" disabled={ocupado} ocupado={baixando} onClick={() => void baixarPacote()}>Baixar pacote</Botao>}
         </>
       )}>
@@ -815,14 +822,14 @@ function TabelaEnvios({ envios }: { envios: EnvioDet[] }) {
               ? <a className="k-link" href={e.link_siga} target="_blank" rel="noreferrer">{e.numero_protocolo || "Abrir no SIGA"}</a>
               : e.numero_protocolo || <Traco />;
             return (
-              <tr key={`${e.origem}-${e.versao}-${e.enviado_em}`} className="k-tabela__linha">
+              <tr key={`${e.origem}-${e.versao}-${e.envio_id ?? e.enviado_em}`} className="k-tabela__linha">
                 <th scope="row"><span className="k-tabela__titulo">{rotuloVersao(e.versao)}</span></th>
                 <td data-rotulo="Enviada em">{dataDoEnvio(e)}</td>
                 <td data-rotulo="Meio">{sistema ? "E-mail pelo sistema" : e.meio || <Traco />}</td>
                 <td data-rotulo="Ofício">{e.numero_oficio || <Traco />}</td>
                 <td data-rotulo="Processo/SIGA">{processo}</td>
                 <td data-rotulo=".eml"><Traco /></td>
-                <td><Selo>{sistema ? "Pelo sistema" : "Fora do sistema"}</Selo></td>
+                <td><Selo>{e.nao_entregue ? "Não entregue" : sistema ? "Pelo sistema" : "Fora do sistema"}</Selo></td>
               </tr>
             );
           })}

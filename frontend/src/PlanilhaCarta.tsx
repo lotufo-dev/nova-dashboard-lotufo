@@ -326,7 +326,7 @@ export function fatoDaVersao(v: Versao): string | null {
 type Peca = { id: number; tipo: string; nome: string; tamanho: number };
 /** Um envio da planilha/carta: pelo sistema (`enviado_em` instante UTC) ou por fora (a data informada, sem hora). */
 export type EnvioPlanilha = { planilha_id: number | null; versao: number; numero_oficio: string | null; enviado_em: string;
-  usuario: string | null; origem?: "sistema" | "externo" };
+  usuario: string | null; origem?: "sistema" | "externo"; nao_entregue?: boolean; envio_id?: number | null };
 
 /** O dia do envio em Cuiaba: o instante do sistema vira o dia local (21h em Cuiaba nao e' o dia seguinte). */
 export function dataDoEnvio(e: EnvioPlanilha): string {
@@ -334,6 +334,7 @@ export function dataDoEnvio(e: EnvioPlanilha): string {
 }
 
 type SituacaoEnvio = {
+  falha_entrega?: string | null;
   disponivel: boolean; motivo: string | null;
   envios: EnvioPlanilha[];
   reserva: { id: number; tabela?: "medicao_planilha_envios" | "medicao_complemento_envios"; envio_reservado_em: string | null; reservado_por: string | null } | null;

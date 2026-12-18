@@ -12,7 +12,8 @@ ORGAOS = [{"chave": "sinfra-suef1", "nome": "SINFRA - SUEF I", "familia": "sinfr
 ENTS = [{"chave": "lotufo", "nome": "Lotufo", "cnpj": "31.200.101/0001-30", "papel": "lotufo",
          "coligada_rm": 1, "sigla_oficio": "LT"}]
 CONTRATO = {"nome_curto": "MT-402", "numero_instrumento": "019/2024/00/00-SINFRA", "orgao": "sinfra-suef1",
-            "entidade": "lotufo", "objeto": "MT-402", "valor_original": "15.127.200,00", "status": "ativo"}
+            "entidade": "lotufo", "objeto": "MT-402", "valor_original": "15.127.200,00",
+            "percentual_lotufo": "100,00", "status": "ativo"}
 
 
 def _cadastro(raiz, contrato=CONTRATO):

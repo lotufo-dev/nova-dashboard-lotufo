@@ -777,7 +777,10 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     except ValueError as e:
         falha("valor_original", str(e))
     try:
-        c["percentual_direito_bp"] = _bp(bruto.get("percentual_lotufo", "100"))
+        percentual = bruto.get("percentual_lotufo")
+        if percentual is None or not str(percentual).strip():
+            raise ValueError("informe a participação da Lotufo, inclusive quando for 100%")
+        c["percentual_direito_bp"] = _bp(percentual)
     except ValueError as e:
         falha("percentual_lotufo", str(e))
     for campo in ("execucao_inicio", "execucao_fim", "vigencia_inicio", "vigencia_fim", "status_desde"):

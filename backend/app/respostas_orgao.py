@@ -407,6 +407,10 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                                            "recebida_em": msg["recebida_em"], "assunto": msg["assunto"][:300],
                                            "anexos": anexos})
                 rid = cur.lastrowid
+                from app import planilha_envio
+                devolvida = planilha_envio.registrar_devolucao(conn, usuario["id"], envio, msg, rid, mensagens)
+                if devolvida:
+                    planilhas = []
                 ids = [conn.execute(
                     "INSERT INTO medicao_resposta_planilhas (resposta_id, medicao_id, nome, arquivo, sha256, tamanho, "
                     "valor_lido_centavos, motivo) VALUES (?,?,?,?,?,?,?,?)",
@@ -415,7 +419,8 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                 # issue #667: o link e' procurado no corpo INTEIRO (pode vir depois do trecho), que nao e' gravado.
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
                 # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
-                pid = _protocolo_siga(conn, envio["medicao_id"], msg["texto"]) if envio["da_analise"] else None
+                pid = (_protocolo_siga(conn, envio["medicao_id"], msg["texto"])
+                       if envio["da_analise"] and not devolvida else None)
                 if pid is not None and not conn.execute(
                         "SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=? AND siga_processo_id=?",
                         (envio["medicao_id"], pid)).fetchone():

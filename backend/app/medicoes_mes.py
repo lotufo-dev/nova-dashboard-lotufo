@@ -56,7 +56,7 @@ import datetime
 import unicodedata
 
 from app import nome_obra
-from app import db, diretoria, fila_medicoes, medicoes, resumo_medicoes, siga, tempo
+from app import db, diretoria, fila_medicoes, medicoes, planilha_envio, resumo_medicoes, siga, tempo
 
 COLUNAS = ("em_analise", "boletim", "nota", "protocolado", "recebido")
 ETAPAS = ("a_enviar", *COLUNAS, "sem_valor")
@@ -96,6 +96,7 @@ class _Contexto:
         self.inicio = _inicio_dos_contratos(conn)
         self.sem_fluxo = medicoes.sem_fluxo(conn)
         self.pedidos = fila_medicoes.pedidos(conn)      # #957: pedido do orgao em aberto, com a Lotufo
+        self.reenvios = planilha_envio.a_reenviar(conn)
 
     def medicoes_de(self, competencias) -> tuple[list[dict], set[int]]:
         """As medicoes das competencias, sem as com baixa, e as obras que tem medicao com baixa nelas: a baixada nao
@@ -196,7 +197,8 @@ def _linha(ctx: _Contexto, ms: list[dict], partes: dict[int, dict], posicoes: di
             "medicao": _nome_da_linha(ms), "nao_iniciada": False, "ultima_competencia": None,
             "etapa": etapa, "etapas": etapas,
             "passo": {"numero": n, "nome": medicoes.PASSOS[n - 1]} if aberta else None,
-            "com_quem": com_quem, "acao": fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido) if aberta else None,
+            "com_quem": com_quem, "acao": ("corrigir_reenviar" if m["id"] in ctx.reenvios else
+                                           fila_medicoes.acao_na_lista(n, m["estado"], dias, pedido) if aberta else None),
             "parada": {"dias_uteis": dias, "desde": parada["desde"], "tom": fila_medicoes.tom_na_lista(dias)}
             if parada and (pedido and aberta or etapa not in ("protocolado", "recebido")) else None,
             "boletim_em": etapas.get("boletim", {}).get("data"), "protocolo": protocolo,

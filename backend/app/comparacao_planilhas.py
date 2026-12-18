@@ -60,18 +60,11 @@ def _chaves(itens: list[dict], por_numero: bool) -> list[tuple]:
     return saida
 
 
-def _fecha(lido: dict) -> None:
-    """A soma dos itens fecha com o total escrito na planilha (quando ela escreve um)."""
-    escrito = lido.get("total_planilha_centavos")
-    if escrito is not None and escrito != lido["total_centavos"]:
-        raise leitura.PlanilhaRecusada("a soma dos itens não fecha com o total da planilha")
-
-
 def comparar_leituras(de: dict, para: dict) -> dict:
     """{"total_de", "total_para", "diferenca_centavos", "itens"} entre duas leituras de `leitura.ler`. Levanta
     `leitura.PlanilhaRecusada` se a soma de uma delas nao fecha com o total da propria planilha."""
-    _fecha(de)
-    _fecha(para)
+    leitura.conferir_soma(de)
+    leitura.conferir_soma(para)
     itens_de, itens_para = de["itens"], para["itens"]
     por_numero = all(it["item"] for it in itens_de + itens_para)
     lado_para = dict(zip(_chaves(itens_para, por_numero), itens_para))

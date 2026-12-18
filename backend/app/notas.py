@@ -251,6 +251,36 @@ def _gravar_documento(conn, usuario, medicao_id, caminho: str, sha: str, tamanho
     return cur.lastrowid, False
 
 
+# A exclusao de um movimento seguida da recriacao no RM pode manter a mesma nota
+# fiscal. So preserva o PDF quando ha um unico movimento ativo inequivoco.
+_INATIVA = """(n.desconsiderada_em IS NOT NULL OR n.situacao='substituida' OR UPPER(COALESCE(n.status_rm,''))='C' OR
+    (n.excluida_rm_em IS NULL AND n.situacao<>'ativa') OR
+    (n.excluida_rm_em IS NOT NULL AND 1<>(
+        SELECT COUNT(*) FROM notas_fiscais nova
+        WHERE nova.idmov IS NOT NULL AND nova.id<>n.id AND nova.coligada=n.coligada
+        AND nova.numero_int=n.numero_int AND nova.emissao=n.emissao AND nova.valor_centavos=n.valor_centavos
+        AND COALESCE(nova.serie,'')=COALESCE(n.serie,'')
+        AND nova.situacao='ativa' AND nova.desconsiderada_em IS NULL AND nova.excluida_rm_em IS NULL)))"""
+
+
+def documentos_inativos(conn, medicao_id: int) -> set[int]:
+    """Uma NF pode ter varias impressoes e apenas um documento_id. Retira
+    tambem as outras vias da mesma medicao, empresa e numero, sem tocar no
+    historico nem confundir duas consorciadas com o mesmo numero de nota."""
+    return {r[0] for r in conn.execute(
+        "SELECT d.id FROM medicao_documentos original JOIN notas_fiscais n ON n.documento_id=original.id "
+        "JOIN medicao_documentos d ON d.medicao_id=original.medicao_id "
+        # Na digitacao manual o PDF nao traz CNPJ. A coligada identifica o emissor.
+        "LEFT JOIN entidades e ON e.coligada_rm=n.coligada "
+        "WHERE original.medicao_id=? AND d.tipo_doc IN ('nf','nfs') "
+        f"AND {_INATIVA} "
+        "AND (d.id=original.id OR (NULLIF(TRIM(d.numero_nf),'') IS NOT NULL "
+        "AND LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(COALESCE(original.numero_nf,n.numero)),'0') "
+        "AND d.consorciada IS original.consorciada "
+        "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')="
+        "COALESCE(json_extract(original.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')))", (medicao_id,))}
+
+
 def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura: str | None) -> int:
     """Linha da nota vinda do PDF. Se o RM ja' a trouxe (mesma coligada e numero; emissao ou valor iguais),
     preenche a linha do RM e confirma; senao cria com idmov NULL, aguardando o RM. A emissao lida do PDF
@@ -261,14 +291,15 @@ def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura
               "numero_medicao_lido": lida.get("numero_medicao"), "valor_pdf_centavos": lida["valor_centavos"],
               **{f"{c}_centavos": lida.get(f"{c}_centavos") for c in ("iss", "inss", "irrf", "ibs", "cbs", "liquido")},
               "leitura": leitura}
-    # Issue #638: a nota desconsiderada pela correcao de cadastro vale como cancelada e nao se liga a medicao; sem
-    # esta recusa o PDF dela criaria uma nota nova (sem idmov) no lugar
-    if conn.execute("SELECT 1 FROM notas_fiscais WHERE coligada=? AND numero_int=? AND desconsiderada_em IS NOT NULL "
+    # Outra impressao nao pode recriar como ativa uma NF cancelada, desconsiderada ou excluida no RM.
+    if conn.execute("SELECT 1 FROM notas_fiscais n WHERE coligada=? AND numero_int=? "
+                    f"AND {_INATIVA} "
                     "AND (emissao=? OR valor_centavos=?)",
                     (coligada, lida["numero"], lida["emissao"], lida["valor_centavos"])).fetchone():
         raise ValueError(f"Nota fiscal {lida['numero']} está cancelada e não pode ser ligada a esta medição")
     rm_rows = conn.execute("""SELECT * FROM notas_fiscais WHERE coligada=? AND numero_int=? AND idmov IS NOT NULL
-                              AND situacao='ativa' AND (emissao=? OR valor_centavos=?) ORDER BY id""",
+                              AND situacao='ativa' AND excluida_rm_em IS NULL
+                              AND (emissao=? OR valor_centavos=?) ORDER BY id""",
                            (coligada, lida["numero"], lida["emissao"], lida["valor_centavos"])).fetchall()
     if len(rm_rows) == 1:
         r = rm_rows[0]

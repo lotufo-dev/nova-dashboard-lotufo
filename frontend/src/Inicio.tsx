@@ -109,6 +109,10 @@ function useAberto() {
 
 const diasUteis = (n: number) => `${n.toLocaleString("pt-BR")} ${n === 1 ? "dia útil" : "dias úteis"}`;
 
+function faltaPlanilha(l: LinhaDaLista): boolean {
+  return l.medicao_id === null || l.acao === "enviar_planilha" || l.acao === "corrigir_reenviar";
+}
+
 function destinoDaLinha(l: LinhaDaLista): Rota {
   return l.medicao_id === null ? { tela: "obra", id: l.contrato_id, aba: "medicoes" } : { tela: "medicao", obra: l.contrato_id, id: l.medicao_id };
 }
@@ -238,7 +242,7 @@ function Medicoes({ linhas, hoje, opera, ir, abertos }: { linhas: LinhaDaLista[]
 function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
   const mes = fmtMesExtenso(lista.em_trabalho);
   const doMes = lista.grupos.flatMap(g => g.linhas).filter(l => l.competencia === lista.em_trabalho);
-  const faltam = doMes.filter(l => l.medicao_id === null || l.acao === "enviar_planilha")
+  const faltam = doMes.filter(faltaPlanilha)
     .sort((a, b) => Number(a.medicao_id === null) - Number(b.medicao_id === null) || (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1)
       || a.obra.localeCompare(b.obra, "pt-BR"));
   const total = lista.obras.length;
@@ -264,7 +268,7 @@ function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera:
               <NomeDaObra l={l} para={destinoDaLinha(l)} ir={ir} />
               <span className="k-tabela__sub">{[l.contratante, l.medicao].filter(Boolean).join(" · ")}</span>
             </th>
-            <td data-rotulo="Situação"><Selo pequeno tom={nao ? "neutro" : "alerta"}>{nao ? "Não iniciada" : "Registrada, não enviada"}</Selo></td>
+            <td data-rotulo="Situação"><Selo pequeno tom={nao ? "neutro" : "alerta"}>{nao ? "Não iniciada" : l.acao === "corrigir_reenviar" ? "Não entregue" : "Registrada, não enviada"}</Selo></td>
             <td data-rotulo="Sem movimentação"><SemMovimentacao l={l} hoje={lista.hoje} /></td>
             <td className="k-tabela__acao"><Ato l={l} opera={opera} ir={ir} /></td>
           </tr>
@@ -429,7 +433,8 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
   const p = painel.dados, l = lista.dados;
 
   const todas = l ? l.grupos.flatMap(g => g.linhas) : [];
-  const comLotufo = todas.filter(x => x.com_quem === "lotufo" && x.medicao_id !== null && x.acao !== "enviar_planilha");
+  const comLotufo = todas.filter(x => x.com_quem === "lotufo" && x.medicao_id !== null && x.acao !== "enviar_planilha"
+    && !(x.acao === "corrigir_reenviar" && x.competencia === l?.em_trabalho));
   const comOrgao = todas.filter(x => x.com_quem === "orgao");
   const comFaturamento = todas.filter(x => x.com_quem === "faturamento" && x.acao === "anexar_nota");
   const lidos = avisos.dados?.avisos ?? [];
@@ -487,7 +492,7 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
       : undefined,
   }));
   const totalOrgao = emAnalise.length + pedidos.length + outrosSiga.length;
-  const nAcoes = comLotufo.length + conferir.length + (l ? l.grupos.flatMap(g => g.linhas).filter(x => x.competencia === l.em_trabalho && (x.medicao_id === null || x.acao === "enviar_planilha")).length : 0);
+  const nAcoes = comLotufo.length + conferir.length + (l ? l.grupos.flatMap(g => g.linhas).filter(x => x.competencia === l.em_trabalho && faltaPlanilha(x)).length : 0);
 
   return (
     <div className="ta-inicio in-pagina k-pilha k-pilha--6">

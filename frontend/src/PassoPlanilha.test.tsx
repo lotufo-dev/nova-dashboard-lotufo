@@ -45,6 +45,18 @@ const passo = (props: Partial<PropsPassoPlanilha> = {}) => montar(
 describe("Passo Planilha e carta: a vez", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); });
 
+  it.each([true, false])("devolução mostra o histórico e respeita a permissão para editar (%s)", async (podeEditar) => {
+    servidor(() => detalhe({}, { falha_entrega: "destino@exemplo.com.br", envios: [
+      { planilha_id: 31, versao: 1, numero_oficio: "CT-337", enviado_em: "2026-09-01 13:00:00",
+        usuario: "Engenharia", origem: "sistema", nao_entregue: true },
+    ] }));
+    passo({ podeEditar });
+    expect(await screen.findByText(/destino@exemplo.com.br/)).toBeTruthy();
+    expect(!!screen.queryByRole("button", { name: "Corrigir e reenviar" })).toBe(podeEditar);
+    expect(screen.getByText("Não entregue")).toBeTruthy();
+    expect(apiForm).not.toHaveBeenCalled();
+  });
+
   it("registrada e não enviada: os pares, o envio externo aberto, Enviar ao órgão, o conteúdo e sem o aviso antigo", async () => {
     servidor(() => detalhe({ pacote_planilha: { carta: 220 * 1024, planilha: 1_150_000, pecas: 0, total: 0, limite: 1 } }));
     passo();

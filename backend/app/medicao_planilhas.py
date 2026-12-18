@@ -805,16 +805,47 @@ def congelar_reajuste_do_envio(conn, usuario_id: int, m: dict, data: str, origem
     return r["id"]
 
 
+def liberar_reajuste_devolvido(conn, usuario_id: int, mid: int, evento_id: int) -> bool:
+    """Sob a mesma transacao da devolucao. So desfaz o congelamento ligado
+    ao envio. Se houve andamento do reajuste, o par exige conferencia manual."""
+    for ev in conn.execute("SELECT id, entidade_id, depois FROM audit_log WHERE entidade='medicao' AND acao=? "
+                           "AND id>? ORDER BY id", (REAJUSTE_CONGELADO, evento_id)):
+        dados = _json_dict(ev["depois"]) or {}
+        if dados.get("medicao_execucao_id") != mid or dados.get("planilha_envio_origem") != "sistema":
+            continue
+        rid = int(ev["entidade_id"])
+        if _acontecido_depois(conn, rid, ev, set()):
+            return False
+        data = dados.get("planilha_enviada_em")
+        cur = conn.execute("UPDATE medicoes SET planilha_enviada_em=NULL, planilha_envio_origem=NULL WHERE id=? "
+                           "AND estado='prevista' AND planilha_enviada_em=? AND planilha_envio_origem='sistema'",
+                           (rid, data))
+        if not cur.rowcount:
+            return False
+        auditoria.registrar(conn, usuario_id, REAJUSTE_DESCONGELADO, "medicao", rid,
+                            {"planilha_enviada_em": data, "planilha_envio_origem": "sistema"},
+                            {"planilha_enviada_em": None, "planilha_envio_origem": None,
+                             "medicao_execucao_id": mid, "envio_auditoria_id": evento_id})
+        return True
+    return True
+
+
 def _versao_enviada(conn, medicao_id: int) -> int:
     """A maior versao ja' enviada, pelos eventos de envio da auditoria (append-only, como `notas_envio.liberacao`);
     0 sem evento. Quem chama trata `planilha_enviada` sem evento como a 1a enviada."""
     maior = 0
+    devolvidos = {r[0] for r in conn.execute(
+        "SELECT d.envio_id FROM medicao_planilha_devolucoes d JOIN medicao_planilhas p ON p.id=d.planilha_id "
+        "WHERE p.medicao_id=?", (medicao_id,))}
     desfeitos = envios_desfeitos(conn, [medicao_id])        # o envio por fora desfeito nao conta
     for (aid, depois) in conn.execute("SELECT id, depois FROM audit_log WHERE entidade='medicao' AND entidade_id=? "
                                       "AND acao=?", (str(medicao_id), ENVIO)):
         if aid in desfeitos:
             continue
-        v = (_json_dict(depois) or {}).get("versao")
+        evento = _json_dict(depois) or {}
+        if evento.get("envio_id") in devolvidos:
+            continue
+        v = evento.get("versao")
         if isinstance(v, int):
             maior = max(maior, v)
     return maior
@@ -1392,7 +1423,9 @@ def eventos_envio(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> N
             envio = None
             if d.get("enviado_em") is None and isinstance(d.get("envio_id"), int):
                 # envio pelo sistema (#282): a auditoria guarda o e-mail; data e assunto vem de `envios`
-                envio = conn.execute("SELECT enviado_em, assunto FROM envios WHERE id=?", (d["envio_id"],)).fetchone()
+                envio = conn.execute("SELECT e.enviado_em, e.assunto, dev.destinatario FROM envios e "
+                                     "LEFT JOIN medicao_planilha_devolucoes dev ON dev.envio_id=e.id WHERE e.id=?",
+                                     (d["envio_id"],)).fetchone()
             try:
                 versao = int(d.get("versao") or 1)
                 if envio:
@@ -1412,6 +1445,9 @@ def eventos_envio(conn, medicao_ids: list[int], out: dict[int, list[dict]]) -> N
                                             "na_conversa" in d and ("na mesma conversa" if d["na_conversa"]
                                                                     else "em e-mail novo"),
                                             envio and f"assunto: {envio['assunto']}") if x)
-            texto = f"{qual} enviada {como} em {_data_br(dia)}" + (f" ({detalhe})" if detalhe else "")
+            if envio and envio["destinatario"]:
+                texto = f"{qual} não entregue a {envio['destinatario']}. Tentativa em {_data_br(dia)}"
+            else:
+                texto = f"{qual} enviada {como} em {_data_br(dia)}" + (f" ({detalhe})" if detalhe else "")
             out[int(r["entidade_id"])].append({"data": data, "texto": f"{texto} por {r['nome']}" if r["nome"]
                                                else f"{texto} pelo sistema"})

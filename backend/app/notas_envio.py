@@ -207,7 +207,7 @@ def _itens(conn, c: dict, familia: str, ms: list[dict], hoje: datetime.date,
     tipo_de = {m["id"]: m["tipo"] for m in ms}
     nfs = [d for d in docs if d["tipo_doc"] != "fatura"]
     # o numero da nota: o lido do PDF; sem ele (PDF que a leitura nao entendeu), o da nota ligada a este documento. Sem
-    # nenhum dos dois fica nulo e a tela mostra o nome do arquivo: nunca "NF" sozinho
+    # nenhum dos dois o arquivo fica na medicao, fora do envio.
     # issue #925: e o valor da nota ligada ao documento, para a lista de anexos do passo mostrar o valor de cada NF
     for d in nfs:
         r = conn.execute("SELECT numero, valor_centavos FROM notas_fiscais WHERE documento_id=? ORDER BY id DESC LIMIT 1",

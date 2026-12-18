@@ -79,13 +79,13 @@ const AVISOS = [aviso({}), aviso({ tipo: "planilha_nao_enviada", quem_age: "lotu
 const PROCESSOS = [{ id: 77, numero: "SIGA-2026/0123", nome: null, contrato_id: 12, obra: "Rodovia Gama", o_que_e: null,
   medicao_proposta: { id: 120, titulo: "12ª medição" }, dias_sem_movimentacao: 3 }];
 
-async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}) {
+async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA) {
   const pedidos: string[] = [];
   api.mockImplementation(async (caminho: string) => {
     pedidos.push(caminho);
     if (falha[caminho]) throw falha[caminho];
     if (caminho === "/api/inicio/painel") return painel();
-    if (caminho === "/api/medicoes/lista") return LISTA;
+    if (caminho === "/api/medicoes/lista") return lista;
     if (caminho === AVISOS_DA_INICIO) return { avisos: AVISOS, vencimentos: VENCIMENTOS };
     if (caminho === "/api/siga/a-conferir") return PROCESSOS;
     throw new Error(`rota inesperada: ${caminho}`);
@@ -188,6 +188,16 @@ describe("Início no kit", () => {
     expect(ato.getAttribute("href")).toContain("/obras/41/medicoes/410");
     fireEvent.click(ato);
     expect(ir.mock.calls[0][0]).toEqual({ tela: "medicao", obra: 41, id: 410 });
+  });
+
+  it("planilha devolvida conta uma vez como pendente e mantém a ação no mês", async () => {
+    const lista = structuredClone(LISTA);
+    lista.grupos[0].linhas[1].acao = "corrigir_reenviar";
+    await abrir(OPERA, {}, lista);
+    const pl = regiao(/^Planilhas e cartas de novembro/);
+    expect(limpo(pl)).toContain("3 de 5 obras enviaram");
+    expect(within(pl).getByText("Não entregue")).toBeTruthy();
+    expect(screen.getAllByText("Corrigir e reenviar")).toHaveLength(1);
   });
 
   it("Planilhas e cartas do mês em trabalho: a não iniciada e a da planilha, com quantas obras já enviaram", async () => {

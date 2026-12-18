@@ -292,18 +292,72 @@ def _manuais(conn) -> dict[int, dict]:
         "JOIN usuarios u ON u.id=e.encerrado_por WHERE e.reaberto_em IS NULL")}
 
 
+def _pares_de_protocolos(conn) -> dict[int, int]:
+    """Dois protocolos enviados com o mesmo numero do orgao so compartilham
+    o processo se forem as metades da mesma medicao, segundo a regra do envio."""
+    grupos = {}
+    for r in conn.execute(
+            "SELECT p.id, p.numero_orgao, p.contrato_id, m.id AS mid FROM protocolos p "
+            "LEFT JOIN protocolo_medicoes pm ON pm.protocolo_id=p.id "
+            "LEFT JOIN medicoes m ON m.id=pm.medicao_id AND m.contrato_id=p.contrato_id "
+            "WHERE p.situacao='enviado' AND p.numero_orgao IS NOT NULL"):
+        numero = normalizar_numero(r["numero_orgao"])
+        if numero:
+            grupos.setdefault((r["contrato_id"], numero), []).append((r["id"], r["mid"]))
+    pares = {}
+    for linhas in grupos.values():
+        if len(linhas) != 2:
+            continue
+        (a, ma), (b, mb) = linhas
+        if a == b or not ma or not mb:
+            continue
+        m = conn.execute("SELECT * FROM medicoes WHERE id=?", (ma,)).fetchone()
+        par = medicoes.outra_metade(conn, m)
+        if m["estado"] not in ("cancelada", "desistida") and par and par["id"] == mb:
+            pares[a], pares[b] = b, a
+    return pares
+
+
+def _medicoes_ligadas(conn) -> dict[int, dict[int, str]]:
+    """Processo -> medicoes e estados, inclusive o par em protocolos separados."""
+    pares = _pares_de_protocolos(conn)
+    por_protocolo = {}
+    for r in conn.execute(
+            "SELECT pm.protocolo_id, m.id, m.estado FROM protocolo_medicoes pm "
+            "JOIN medicoes m ON m.id=pm.medicao_id"):
+        por_protocolo.setdefault(r["protocolo_id"], {})[r["id"]] = r["estado"]
+    ligadas = {}
+    for p in conn.execute(
+            "SELECT sp.id, sp.medicao_id, sp.protocolo_id, sp.numero, m.estado, pr.numero_orgao "
+            "FROM siga_processos sp LEFT JOIN medicoes m ON m.id=sp.medicao_id "
+            "LEFT JOIN protocolos pr ON pr.id=sp.protocolo_id AND pr.contrato_id=sp.contrato_id"):
+        pid = p["protocolo_id"]
+        ms = dict(por_protocolo.get(pid, {}))
+        if p["medicao_id"] is not None:
+            ms[p["medicao_id"]] = p["estado"]
+        if pid in pares and normalizar_numero(p["numero"]) == normalizar_numero(p["numero_orgao"]):
+            ms.update(por_protocolo[pares[pid]])
+        ligadas[p["id"]] = ms
+    return ligadas
+
+
+def _recebimento(estados: dict[int, str]) -> str | None:
+    vigentes = set(estados.values()) - {"cancelada", "desistida"}
+    return "recebida" if vigentes == {"recebida"} else None
+
+
 def encerrados(conn) -> dict[int, str]:
     """{id do processo: motivo} dos processos encerrados (`_encerramento`)."""
     out = {}
     situacoes, manuais = _situacoes(conn), _manuais(conn)
-    for p in conn.execute("SELECT sp.id, m.estado FROM siga_processos sp LEFT JOIN medicoes m ON m.id=sp.medicao_id "
-                          "ORDER BY sp.id").fetchall():
-        movs = [] if p["estado"] == "recebida" else conn.execute(
-            "SELECT data, evento FROM siga_movimentacoes WHERE processo_id=?", (p["id"],)).fetchall()
-        manual = manuais.get(p["id"])
-        motivo = _encerramento(p["estado"], situacoes.get(p["id"]), movs, manual["encerrado_em"] if manual else None)
+    for pid, estados in _medicoes_ligadas(conn).items():
+        estado = _recebimento(estados)
+        movs = [] if estado else conn.execute(
+            "SELECT data, evento FROM siga_movimentacoes WHERE processo_id=?", (pid,)).fetchall()
+        manual = manuais.get(pid)
+        motivo = _encerramento(estado, situacoes.get(pid), movs, manual["encerrado_em"] if manual else None)
         if motivo:
-            out[p["id"]] = motivo
+            out[pid] = motivo
     return out
 
 
@@ -370,7 +424,7 @@ def _gravar_processo(conn, codigo: str | None, numero: str | None, nome: str | N
 def _vinculo(conn, numero: str) -> tuple[int, int | None, int | None] | None:
     """(contrato, protocolo, medicao) do protocolo enviado e/ou do envio registrado por fora com o numero IGUAL.
 
-    Sem adivinhar: o numero tem que apontar um unico contrato e no maximo um protocolo; senao nao liga (fica em
+    O numero tem que apontar um contrato e um protocolo ou um par inequivoco; senao nao liga (fica em
     "Outros processos"). A medicao so' entra quando e' uma so' (protocolo que leva medicao e reajuste liga so' ao
     protocolo)."""
     alvo = normalizar_numero(numero)
@@ -388,9 +442,15 @@ def _vinculo(conn, numero: str) -> tuple[int, int | None, int | None] | None:
             contratos.add(mp["contrato_id"]); medicoes_achadas.add(mp["medicao_id"])
             if mp["protocolo_id"] is not None:
                 protocolos.add(mp["protocolo_id"])
-    if len(contratos) != 1 or len(protocolos) > 1:
+    if len(contratos) != 1:
         return None
-    protocolo_id = next(iter(protocolos), None)
+    protocolo_id = min(protocolos, default=None)
+    if len(protocolos) > 1:
+        if len(protocolos) != 2 or _pares_de_protocolos(conn).get(protocolo_id) not in protocolos:
+            return None
+        # Se uma metade ja tem um processo, outro codigo nao pode tomar o par pelo numero.
+        if conn.execute("SELECT 1 FROM siga_processos WHERE protocolo_id IN (?,?)", tuple(protocolos)).fetchone():
+            return None
     medicao_id = next(iter(medicoes_achadas)) if len(medicoes_achadas) == 1 else None
     if protocolo_id is None and medicao_id is None:
         return None
@@ -565,6 +625,13 @@ def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrat
     depois = {"codigo": codigo, "numero": numero, "contrato_id": contrato_id,
               "protocolo_id": protocolo_id, "medicao_id": medicao_id}
     antes = None
+    if proprio is None and protocolo_id is not None and numero:
+        compartilhado = _processo_do_protocolo(conn, protocolo_id)
+        if compartilhado is not None and normalizar_numero(compartilhado["numero"]) == normalizar_numero(numero):
+            if compartilhado["codigo"] != codigo and (compartilhado["codigo"] is not None or
+                    conn.execute("SELECT 1 FROM siga_processos WHERE codigo=?", (codigo,)).fetchone()):
+                raise ValueError(ligado_a_outro)
+            proprio = compartilhado
     if proprio is not None and proprio["codigo"] == codigo:
         # ligado antes pela leitura do robo, ja' com o codigo: so' falta o registro de quem colou o link
         if entidade_id not in registrado_em(conn, entidade, [entidade_id]):
@@ -592,10 +659,25 @@ def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrat
     auditoria.registrar(conn, usuario_id, "protocolo.siga", entidade, entidade_id, antes, depois)
 
 
+def _processo_do_protocolo(conn, protocolo_id: int):
+    proprio = conn.execute("SELECT * FROM siga_processos WHERE protocolo_id=? ORDER BY id LIMIT 1",
+                            (protocolo_id,)).fetchone()
+    if proprio is not None:
+        return proprio
+    # A outra metade usa a leitura existente sem transferir o vinculo.
+    par = _pares_de_protocolos(conn).get(protocolo_id)
+    if par is None:
+        return None
+    candidatos = [s for s in conn.execute(
+        "SELECT sp.*, pr.numero_orgao FROM siga_processos sp JOIN protocolos pr ON pr.id=sp.protocolo_id "
+        "AND pr.contrato_id=sp.contrato_id WHERE sp.protocolo_id=?", (par,))
+        if normalizar_numero(s["numero"]) == normalizar_numero(s["numero_orgao"])]
+    return candidatos[0] if len(candidatos) == 1 else None
+
+
 def codigo_do_protocolo(conn, protocolo_id: int) -> str | None:
     """Codigo do processo hoje ligado ao protocolo (None se nao ha' ou se so' o numero o liga)."""
-    r = conn.execute("SELECT codigo FROM siga_processos WHERE protocolo_id=? ORDER BY id LIMIT 1",
-                     (protocolo_id,)).fetchone()
+    r = _processo_do_protocolo(conn, protocolo_id)
     return r["codigo"] if r else None
 
 
@@ -932,12 +1014,11 @@ def desfazer_vinculo(conn, usuario_id: int, processo_id: int) -> None:
 
 
 def _motivo_do_processo(conn, processo_id: int) -> str | None:
-    p = conn.execute("SELECT m.estado FROM siga_processos sp LEFT JOIN medicoes m ON m.id=sp.medicao_id "
-                     "WHERE sp.id=?", (processo_id,)).fetchone()
+    estado = _recebimento(_medicoes_ligadas(conn)[processo_id])
     movs = [dict(r) for r in conn.execute("SELECT data, evento FROM siga_movimentacoes WHERE processo_id=?",
                                           (processo_id,))]
     manual = _manuais(conn).get(processo_id)
-    return _encerramento(p["estado"], _situacoes(conn, [processo_id]).get(processo_id), movs,
+    return _encerramento(estado, _situacoes(conn, [processo_id]).get(processo_id), movs,
                          manual["encerrado_em"] if manual else None)
 
 
@@ -1084,22 +1165,15 @@ def _ultimo_andamento(movimentacoes: list[dict]) -> str | None:
     return max(datas) if datas else None
 
 
-def _pendencias_do_protocolo_novo(conn, medicao_ids) -> dict[int, dict]:
+def _pendencias_do_protocolo_novo(conn, medicao_ids, ligadas=None) -> dict[int, dict]:
     """{medicao: {motivos, data}} das medicoes de `protocolo_novo_pendente`. `motivos`: os de encerramento dos
     processos dela (arquivado, juntado); `data`: o ultimo andamento entre eles ('AAAA-MM-DD ...', hora de Cuiaba) ou
     None, para o aviso da fila (#881) ter a data do fato."""
-    medicoes_de: dict[int, set[int]] = {}
-    estados = {}
-    for lote in _em_lotes(medicao_ids):
-        marcas = ",".join("?" * len(lote))
-        for r in conn.execute(f"SELECT id, estado FROM medicoes WHERE id IN ({marcas})", lote):
-            estados[r[0]] = r[1]
-        for r in conn.execute(
-                f"SELECT id, medicao_id FROM siga_processos WHERE medicao_id IN ({marcas}) "
-                "UNION SELECT sp.id, pm.medicao_id FROM siga_processos sp "
-                f"JOIN protocolo_medicoes pm ON pm.protocolo_id=sp.protocolo_id WHERE pm.medicao_id IN ({marcas})",
-                [*lote, *lote]):
-            medicoes_de.setdefault(r[0], set()).add(r[1])
+    alvo = set(medicao_ids)
+    if ligadas is None:
+        ligadas = _medicoes_ligadas(conn)
+    medicoes_de = {pid: alvo.intersection(ms) for pid, ms in ligadas.items() if not alvo.isdisjoint(ms)}
+    estados = {mid: estado for ms in ligadas.values() for mid, estado in ms.items() if mid in alvo}
     if not medicoes_de:
         return {}
     situacoes, manuais = _situacoes(conn, medicoes_de), _manuais(conn)
@@ -1140,9 +1214,8 @@ def registrado_em(conn, entidade: str, ids: list[int]) -> dict[int, str]:
 def do_protocolo(conn, protocolo_id: int, hoje: datetime.date | None = None) -> dict | None:
     """O que a etapa 4 mostra do processo do protocolo: o link e, havendo leitura, setor, com quem e dias uteis.
     Sem codigo gravado nao ha' link, e nao ha' nada a mostrar."""
-    p = conn.execute("SELECT id, codigo FROM siga_processos WHERE protocolo_id=? AND codigo IS NOT NULL "
-                     "ORDER BY id LIMIT 1", (protocolo_id,)).fetchone()
-    if p is None:
+    p = _processo_do_protocolo(conn, protocolo_id)
+    if p is None or not p["codigo"]:
         return None
     saida = {"codigo": p["codigo"], "link": link_do_processo(p["codigo"]), "setor": None, "com_quem": None,
              "dias_uteis": None, "dias_sem_movimentacao": None, "situacao_tempo": None, "lido_em": None,
@@ -1191,26 +1264,20 @@ def posicao_das_medicoes(conn, medicao_ids, hoje: datetime.date) -> dict[int, di
     pelo protocolo que a leva. Fica de fora o processo encerrado (`_encerramento`), o que ainda nao foi lido e o que
     nao tem setor na situacao. Com mais de um processo vivo na medicao, o mais parado. Setor, entrada, dias uteis e
     movimentacoes de hoje sao os de `derivar`, os mesmos da tela SIGA; "mais parado" e' o de `_mais_parado` (#840). Le as movimentacoes de todos os processos numa consulta por lote."""
-    medicoes_de: dict[int, set[int]] = {}
-    for lote in _em_lotes(medicao_ids):
-        marcas = ",".join("?" * len(lote))
-        for r in conn.execute(
-                f"SELECT id, medicao_id FROM siga_processos WHERE medicao_id IN ({marcas}) "
-                "UNION SELECT sp.id, pm.medicao_id FROM siga_processos sp "
-                f"JOIN protocolo_medicoes pm ON pm.protocolo_id=sp.protocolo_id WHERE pm.medicao_id IN ({marcas})",
-                [*lote, *lote]):
-            medicoes_de.setdefault(r[0], set()).add(r[1])
+    alvo = set(medicao_ids)
+    ligadas = _medicoes_ligadas(conn)
+    medicoes_de = {pid: alvo.intersection(ms) for pid, ms in ligadas.items() if not alvo.isdisjoint(ms)}
     lidos, movs_de = {}, {}
     manuais = _manuais(conn)
     for lote in _em_lotes(sorted(medicoes_de)):
         marcas = ",".join("?" * len(lote))
         # a situacao da ultima leitura que vale (#841: a leitura vazia nao conta)
         for r in conn.execute(
-                "SELECT sp.id, sp.codigo, m.estado, l.situacao, l.lido_em FROM siga_processos sp "
+                "SELECT sp.id, sp.codigo, l.situacao, l.lido_em FROM siga_processos sp "
                 "JOIN siga_leituras l ON l.id=(SELECT u.id FROM siga_leituras u WHERE u.processo_id=sp.id "
                 "AND u.sem_movimentacoes=0 ORDER BY u.lido_em DESC, u.id DESC LIMIT 1) "
-                f"LEFT JOIN medicoes m ON m.id=sp.medicao_id WHERE sp.id IN ({marcas})", lote):
-            lidos[r["id"]] = (r["estado"], r["situacao"], r["lido_em"], r["codigo"])
+                f"WHERE sp.id IN ({marcas})", lote):
+            lidos[r["id"]] = (_recebimento(ligadas[r["id"]]), r["situacao"], r["lido_em"], r["codigo"])
     for lote in _em_lotes(sorted(lidos)):
         for r in conn.execute("SELECT processo_id, data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes "
                               f"WHERE processo_id IN ({','.join('?' * len(lote))})", lote):
@@ -1327,6 +1394,7 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
     corte, segundas = _inicio_da_ultima_completa(conn), _segundas_leituras(conn, ids)
     linhas = conn.execute(_SQL_PROCESSOS + ("WHERE sp.id=? " if ids else "") + "ORDER BY sp.id", ids or []).fetchall()
     propostas = propostas_de_medicao(conn, linhas)
+    ligadas = _medicoes_ligadas(conn)
     for p in linhas:
         situacao = situacoes.get(p["id"])
         movs = [dict(r) for r in conn.execute(
@@ -1338,7 +1406,8 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
             m["nova"] = _nova(m.pop("criado_em"), leitura)
         derivado = derivar(situacao, movs, hoje)
         manual = manuais.get(p["id"])
-        encerrado = _encerramento(p["m_estado"], situacao, movs, manual["encerrado_em"] if manual else None)
+        ms = ligadas[p["id"]]
+        encerrado = _encerramento(_recebimento(ms), situacao, movs, manual["encerrado_em"] if manual else None)
         # Na resposta, todo instante com o fuso explicito: as datas do SIGA sao de Cuiaba, o lido_em e' UTC
         movs = [{**m, "data": tempo.iso_local(m["data"]), "tipo": tipo_da_movimentacao(m["evento"])} for m in movs]
         for campo in ("desde", "protocolado_em"):
@@ -1353,6 +1422,8 @@ def _processos(conn, hoje: datetime.date, processo_id: int | None = None) -> lis
         categoria = sugerida or categoria
         medicao_titulo = medicoes.titulo({"numero": p["m_numero"], "tipo": p["m_tipo"]}) if p["medicao_id"] \
             else _titulo_das_medicoes(conn, None, p["protocolo_id"])
+        if len(ms) > 1:
+            medicao_titulo = " e ".join(medicoes.titulo(dict(m)) for m in _linhas_ligadas(conn, ms))
         assunto = o_que_e(categoria, p["complemento"], medicao_titulo or _titulo_do_nome(p["nome"]))
         obra = obras.get(p["contrato_id"]) if p["contrato_id"] else None
         saida.append({
@@ -1419,26 +1490,26 @@ def painel(conn, agora: datetime.datetime | None = None) -> dict:
 def _vivos_por_medicao(conn, fora: dict[int, str]) -> dict[int, list[dict]]:
     """{medicao: os processos vivos ligados a ela (id e numero)}, pela medicao ou pelo protocolo que a leva."""
     out: dict[int, list[dict]] = {}
-    for r in conn.execute(
-            "SELECT sp.id, sp.numero, sp.medicao_id AS mid FROM siga_processos sp WHERE sp.medicao_id IS NOT NULL "
-            "UNION SELECT sp.id, sp.numero, pm.medicao_id FROM siga_processos sp "
-            "JOIN protocolo_medicoes pm ON pm.protocolo_id=sp.protocolo_id ORDER BY 1"):
+    ligadas = _medicoes_ligadas(conn)
+    for r in conn.execute("SELECT id, numero FROM siga_processos ORDER BY id"):
         if r["id"] not in fora:
-            out.setdefault(r["mid"], []).append({"id": r["id"], "numero": r["numero"]})
+            for mid in ligadas[r["id"]]:
+                out.setdefault(mid, []).append({"id": r["id"], "numero": r["numero"]})
     return out
+
+
+def _linhas_ligadas(conn, ms):
+    if not ms:
+        return []
+    return conn.execute(f"SELECT * FROM medicoes WHERE id IN ({','.join('?' * len(ms))}) "
+                        "ORDER BY tipo='reajuste', id", tuple(ms)).fetchall()
 
 
 def _medicoes_do_processo(conn, p: dict, outros_vivos: dict[int, list[dict]]) -> list[dict]:
     """As medicoes ligadas ao processo (a dele, ou as do protocolo que a leva), com o passo da vez, de quem e' a vez
     e o proximo ato (as mesmas leituras da fila das Medicoes) e a competencia."""
     from app import fila_medicoes      # import local: fila_medicoes importa este modulo
-    if p["medicao_id"] is not None:
-        linhas = conn.execute("SELECT * FROM medicoes WHERE id=?", (p["medicao_id"],)).fetchall()
-    elif p["protocolo_id"] is not None:
-        linhas = conn.execute("SELECT m.* FROM protocolo_medicoes pm JOIN medicoes m ON m.id=pm.medicao_id "
-                              "WHERE pm.protocolo_id=? ORDER BY m.tipo='reajuste', m.id", (p["protocolo_id"],)).fetchall()
-    else:
-        return []
+    linhas = _linhas_ligadas(conn, _medicoes_ligadas(conn)[p["id"]])
     passos_de = medicoes.passos_das_medicoes(conn)
     com_pedido = fila_medicoes.pedidos(conn)        # #957: pedido do orgao em aberto, com a Lotufo
     out = []
@@ -1796,17 +1867,13 @@ def saude(conn) -> dict:
 _O_QUE_HOUVE = {frozenset({"arquivado"}): "arquivado", frozenset({"juntado"}): "juntado a outro processo"}
 
 
-def _avisos_do_protocolo_novo(conn) -> list[dict]:
+def _avisos_do_protocolo_novo(conn, ids, ligadas) -> list[dict]:
     """`siga_protocolo_novo` (#881): a pendencia do protocolo novo (`protocolo_novo_pendente`) tambem na fila de
     avisos, alem da caixa na pagina da medicao. Um por medicao, com a data do ultimo andamento do processo (o
     arquivamento ou a juntada); o clique leva a' pagina da medicao, onde a caixa diz em que passo colar o link. Some
     com o processo novo vivo ligado a' medicao, ou com a medicao recebida, cancelada ou desistida."""
-    ids = [r[0] for r in conn.execute(
-        "SELECT m.id FROM medicoes m WHERE m.estado NOT IN ('recebida','cancelada','desistida') AND ("
-        "EXISTS (SELECT 1 FROM siga_processos sp WHERE sp.medicao_id=m.id) OR EXISTS (SELECT 1 FROM siga_processos sp "
-        "JOIN protocolo_medicoes pm ON pm.protocolo_id=sp.protocolo_id WHERE pm.medicao_id=m.id)) ORDER BY m.id")]
     out = []
-    for mid, pendencia in sorted(_pendencias_do_protocolo_novo(conn, ids).items()):
+    for mid, pendencia in sorted(_pendencias_do_protocolo_novo(conn, ids, ligadas).items()):
         m = conn.execute("SELECT contrato_id, numero, tipo FROM medicoes WHERE id=?", (mid,)).fetchone()
         houve = _O_QUE_HOUVE.get(frozenset(pendencia["motivos"]), "arquivado ou juntado")
         data = pendencia["data"][:10] if pendencia["data"] else None
@@ -1830,13 +1897,16 @@ def avisos(conn, hoje: datetime.date, agora: datetime.datetime | None = None) ->
     agora = agora or tempo.agora_utc()
     out = []
     situacoes, manuais = _situacoes(conn), _manuais(conn)
-    for p in conn.execute(
-            "SELECT sp.id, sp.numero, sp.contrato_id, sp.medicao_id FROM siga_processos sp "
-            "JOIN medicoes m ON m.id=sp.medicao_id WHERE m.estado NOT IN ('cancelada','desistida','recebida') "
-            "AND NOT EXISTS (SELECT 1 FROM siga_processos novo WHERE novo.medicao_id=sp.medicao_id AND "
-            "(COALESCE(novo.protocolo_id, -1) > COALESCE(sp.protocolo_id, -1) OR "
-            "(COALESCE(novo.protocolo_id, -1) = COALESCE(sp.protocolo_id, -1) AND novo.id > sp.id))) "
-            "ORDER BY sp.id").fetchall():
+    ligadas = _medicoes_ligadas(conn)
+    # O processo mais recente de cada medicao em aberto. Uma baixa parcial nao
+    # pode suprimir o aviso da outra medicao no mesmo processo.
+    recentes = {}
+    for p in conn.execute("SELECT id, numero, contrato_id FROM siga_processos "
+                          "ORDER BY COALESCE(protocolo_id, -1), id"):
+        for mid, estado in ligadas[p["id"]].items():
+            if estado not in ("recebida", "cancelada", "desistida"):
+                recentes[mid] = p
+    for mid, p in sorted(recentes.items(), key=lambda item: item[1]["id"]):
         situacao = situacoes.get(p["id"])
         movs = [dict(r) for r in conn.execute(
             "SELECT data, evento, at_lotacao, at_pessoa FROM siga_movimentacoes WHERE processo_id=?", (p["id"],))]
@@ -1855,8 +1925,8 @@ def avisos(conn, hoje: datetime.date, agora: datetime.datetime | None = None) ->
             f"processo {p['numero']}{onde} sem movimentação há {texto.dias_uteis(dias)}", p["contrato_id"],
             registro_avisos.obra(conn, p["contrato_id"]), dias=dias,
             destino={"tela": "siga", "processo": p["id"]}, data=parado_desde, sentido="desde"),
-            "medicao_id": p["medicao_id"]})
-    out.extend(_avisos_do_protocolo_novo(conn))
+            "medicao_id": mid})
+    out.extend(_avisos_do_protocolo_novo(conn, recentes, ligadas))
     lido_em = _leitura_dos_vivos(conn, encerrados(conn))
     if atrasado(lido_em, agora):
         local = tempo.para_local(datetime.datetime.fromisoformat(lido_em))
