@@ -1026,3 +1026,24 @@ def test_pdf_da_mesma_nf_refeita_no_rm_exige_correspondencia_exata(conn, usuario
     if vale:
         _texto(_texto_da(NOTAS_FRC[2]))
         assert notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 2284"), "nota.pdf")["nota_id"] == novo
+
+
+@pytest.mark.parametrize("manual_primeiro", [True, False])
+def test_cancelamento_da_nota_manual_tambem_retira_a_via_lida(conn, usuario, consorcio14, _texto, manual_primeiro):  # noqa: F811
+    from app import leitura_nfse
+    _, mid = consorcio14
+    nota = NOTAS_FRC[2]
+    lida = leitura_nfse.ler(_texto_da(nota))
+    ids = []
+    for manual in (manual_primeiro, not manual_primeiro):
+        if manual:
+            _texto("NOTA FISCAL DE SERVIÇOS ELETRÔNICA\nleiaute desconhecido")
+            doc = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("via manual"), "manual.pdf")
+            nf = notas.registrar_manual(conn, usuario, mid, doc["documento_id"], 2284, lida["emissao"], nota[3])
+        else:
+            nf = _anexar(conn, usuario, mid, _texto, [nota])[0]
+        ids.append(nf["nota_id"])
+    assert ids[0] == ids[1]
+    _cancelar_no_rm(conn, 2284)
+    assert not protocolo._docs_nota(conn, [mid])
+    assert not any(i["situacao"] == "anexada" for i in frc.situacao(conn, mid)["itens"])

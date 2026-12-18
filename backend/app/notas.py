@@ -270,13 +270,15 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
     return {r[0] for r in conn.execute(
         "SELECT d.id FROM medicao_documentos original JOIN notas_fiscais n ON n.documento_id=original.id "
         "JOIN medicao_documentos d ON d.medicao_id=original.medicao_id "
+        # Na digitacao manual o PDF nao traz CNPJ. A coligada identifica o emissor.
+        "LEFT JOIN entidades e ON e.coligada_rm=n.coligada "
         "WHERE original.medicao_id=? AND d.tipo_doc IN ('nf','nfs') "
         f"AND {_INATIVA} "
         "AND (d.id=original.id OR (NULLIF(TRIM(d.numero_nf),'') IS NOT NULL "
         "AND LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(COALESCE(original.numero_nf,n.numero)),'0') "
         "AND d.consorciada IS original.consorciada "
-        "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, '')="
-        "COALESCE(json_extract(original.leitura,'$.prestador_cnpj'), n.prestador_cnpj, '')))", (medicao_id,))}
+        "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')="
+        "COALESCE(json_extract(original.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')))", (medicao_id,))}
 
 
 def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura: str | None) -> int:
