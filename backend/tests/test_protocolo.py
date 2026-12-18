@@ -1524,3 +1524,28 @@ def test_cadastro_novo_depois_do_ultimo_envio_entra_e_o_fiscal_trocado_sai(cenar
     else:
         assert pv["para"] == ["protocolo@orgao-b.exemplo.com.br", "fiscal2@exemplo.gov.br"]
     assert pv["copia"] == ["leo@l.com", "eng@l.com"]
+
+
+@pytest.mark.parametrize("situacao", ["cancelada", "substituida"])
+def test_pacote_e_anexos_sem_a_nota_antiga_ou_pdf_nao_identificado(cenario, situacao):
+    c, ids = cenario
+    mid = ids["mtpar_exec"]
+    antiga = protocolo._docs_nota(c, [mid])[0]
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [mid], "301")
+    protocolo.montar(c, ids["uid"], pid)
+    c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, valor_centavos, situacao, documento_id) "
+              "VALUES (1, 88, ?, 1000001, ?, ?)", (antiga["numero_nf"], situacao, antiga["id"]))
+    for numero in (None, "2398"):
+        rel, sha = _gravar("notas", _pdf(f"Documento {numero}"))
+        c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, "
+                  "sha256, tamanho) VALUES (?, 'operacao', 'nfs', 'doc.pdf', ?, ?, ?, ?, 10)",
+                  (mid, numero, sha, rel, sha))
+    c.commit()
+    assert [d["numero_nf"] for d in protocolo._docs_nota(c, [mid])] == ["2398"]
+    p = protocolo._linha(c, pid)
+    assert protocolo.PACOTE_NOTAS_MUDARAM in protocolo.motivos_bloqueio(c, p, D(2026, 9, 16))
+    protocolo.montar(c, ids["uid"], pid)
+    novo = protocolo._linha(c, pid)
+    texto = " ".join(_textos(novo["montado_arquivo"]))
+    assert "Documento 2398" in texto and "Documento None" not in texto and antiga["numero_nf"] not in texto
+    assert c.execute("SELECT count(*) FROM medicao_documentos WHERE medicao_id=?", (mid,)).fetchone()[0] == 3

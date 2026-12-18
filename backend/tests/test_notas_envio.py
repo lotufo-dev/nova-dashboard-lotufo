@@ -3390,7 +3390,7 @@ def test_reajuste_absorvido_nao_e_oferecido_como_irma(api):
 def test_envio_que_junta_diz_o_numero_das_notas_e_de_qual_nota_falta_o_pdf(svc):
     """Visto no passo "Envio da nota" sobre o volume real: as notas saiam so' como "NF", sem numero, e o cartao dizia
     "Falta a nota fiscal" enquanto o passo Notas contava as duas notas do reajuste. O PDF que a leitura nao entendeu
-    leva o numero da nota ligada a ele, ou fica sem numero (a tela mostra o arquivo); a medicao sem PDF lista as notas
+    leva o numero da nota ligada a ele ou fica fora do envio ate a identificacao. A medicao sem PDF lista as notas
     ja' ligadas a ela, uma a uma, com o numero como a nota o traz."""
     c, ids = svc
     ex, rj = ids["sinfra_exec"], ids["sinfra_reaj"]
@@ -3403,10 +3403,11 @@ def test_envio_que_junta_diz_o_numero_das_notas_e_de_qual_nota_falta_o_pdf(svc):
                   "VALUES (?, ?, ?, 'manual', 't')", (rj, nid, valor))
     c.commit()
     sinfra, = _por_contrato(notas_envio.a_enviar(c, HOJE), ids["sinfra"])
-    assert [(n["numero"], n["natureza"], n["arquivo"]) for n in sinfra["notas"]] == [(None, "execucao", f"NFS 23{ex:02d}.pdf")]
+    assert sinfra["notas"] == []  # nao encaminha o PDF sem identificacao
     item = next(i for i in sinfra["itens"] if i["chave"] == "notas")
     assert item["estado"] == "falta" and sinfra["situacao"] == "pendente"
     assert item["sem_pdf"] == [
+        {"natureza": "execucao", "medicao_id": ex, "numero": None, "valor_centavos": None},
         {"natureza": "reajuste", "medicao_id": rj, "numero": "9019", "valor_centavos": 700_001},
         {"natureza": "reajuste", "medicao_id": rj, "numero": "9024", "valor_centavos": 299_999}]
     # o PDF ligado a uma nota (a leitura manual, ou a nota lida do proprio PDF) leva o numero dela

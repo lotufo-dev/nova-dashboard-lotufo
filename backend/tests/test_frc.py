@@ -481,10 +481,9 @@ def test_nota_substituida_nao_entra_no_pacote_nem_na_carta(conn, usuario, consor
         "NF 20260000205", "NF 2284", "NF 2286", "NF 20260000304"]
 
 
-def test_com_nota_esperada_em_falta_so_a_substituida_fica_fora(conn, usuario, consorcio14, _texto):  # noqa: F811
-    """Issue #873 (segunda revisao da PR): enquanto falta nota esperada, o PDF que a leitura nao entendeu e o lido que
-    nao casa com nenhuma esperada podem ser a nota que falta e continuam indo; a substituida (outra nota da mesma
-    empresa e municipio anexada depois) fica fora mesmo assim. Com as quatro atendidas, tudo o que sobra fica fora."""
+def test_com_nota_esperada_em_falta_substituida_e_pdf_nao_identificado_ficam_fora(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A FRC ainda permite completar o que falta. O arquivo sem identificacao fiscal fica
+    disponivel para conferencia, mas nao entra no pacote. A substituida tambem fica fora."""
     _, mid = consorcio14
     docs = [r["documento_id"] for r in _anexar(conn, usuario, mid, _texto, NOTAS_FRC[:3])]   # falta a 2286
     _texto("NOTA FISCAL DE SERVIÇOS ELETRÔNICA\nleiaute que o leitor ainda nao conhece")
@@ -494,12 +493,12 @@ def test_com_nota_esperada_em_falta_so_a_substituida_fica_fora(conn, usuario, co
     estranha = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 77"), "NFSE 77.pdf")["documento_id"]
     assert [x["documento_id"] for x in frc.situacao(conn, mid)["sobras"]] == [estranha]
     assert frc.fora_do_envio(conn, mid) == set()
-    assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == [*docs, nao_lida, estranha]
+    assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == [*docs, estranha]
     # a Beta troca a nota de Varzea Grande com a 2286 ainda em falta: a antiga ja' fica fora
     _texto(_texto_da(NOTA_TROCADA))
     nova = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 304"), "NFSE 304.pdf")["documento_id"]
     assert frc.fora_do_envio(conn, mid) == {docs[0]}
-    assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == [*docs[1:], nao_lida, estranha, nova]
+    assert [d["id"] for d in protocolo._docs_nota(conn, [mid])] == [*docs[1:], estranha, nova]
     # a 2286 chega: as quatro esperadas atendidas, e o que sobra nao e' nota da FRC
     _texto(_texto_da(NOTAS_FRC[3]))
     ultima = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("nota 2286"), "NFSE 2286.pdf")["documento_id"]

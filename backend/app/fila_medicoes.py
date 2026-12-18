@@ -97,7 +97,7 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
 import datetime
 
 from app import nome_obra
-from app import avisos_medicao, contratos, diretoria, fechamento, feriados, medicoes, siga, tempo
+from app import avisos_medicao, contratos, diretoria, fechamento, feriados, medicoes, planilha_envio, siga, tempo
 
 COM_QUEM = ("lotufo", "faturamento", "orgao")       # a ordem dos grupos na fila
 _DO_PASSO = {1: "lotufo", 2: "orgao", 3: "lotufo", 4: "faturamento", 5: "lotufo", 6: "orgao"}
@@ -230,6 +230,7 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
     de = {m["id"]: m for m in todas}
     passos_de = medicoes.passos_das_medicoes(conn)
     com_pedido = pedidos(conn)
+    reenvios = planilha_envio.a_reenviar(conn)
 
     def linha(x: dict) -> dict:
         ms = [de[i] for i in x["medicao_ids"]]
@@ -244,7 +245,8 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
                 "passos": [{"numero": p, "nome": medicoes.PASSOS[p - 1],
                             "situacao": "feito" if p < n else "atual" if p == n else "futuro"} for p in tem],
                 "parada": parada_do_pedido(x["medicao_ids"], com_pedido, hoje) or _parada_da_linha(x, hoje),
-                **_comparar(ms, na_cota), "acao": acao(n, m["estado"], pedido)}
+                **_comparar(ms, na_cota),
+                "acao": "corrigir_reenviar" if m["id"] in reenvios else acao(n, m["estado"], pedido)}
 
     abertas = [linha(x) for x in medicoes.linhas_em_andamento(conn, hoje) if x["competencia"]]
     do_mes = sorted((x for x in abertas if x["competencia"] == mes), key=_mais_parada)
@@ -425,6 +427,7 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
         return medicoes.passo_do_estado(m["estado"], passos_de(m))
 
     com_pedido = pedidos(conn)
+    reenvios = planilha_envio.a_reenviar(conn)
 
     def linha(ms: list[dict], passo: int, parada: dict | None) -> dict:
         # a medicao da vez na linha de medicao + reajuste: a menos adiantada, como na fila. Com a nota enviada tanto faz
@@ -443,7 +446,9 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
                 "passo": do_passo, "passos": barra,
                 "parada": {"dias_uteis": parada["dias_uteis"], "desde": parada["desde"],
                            "tom": tom_na_lista(parada["dias_uteis"])} if parada else None,
-                "acao": acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None, pedido) if aberta else None,
+                "acao": ("corrigir_reenviar" if m["id"] in reenvios else
+                         acao_na_lista(passo, m["estado"], parada["dias_uteis"] if parada else None, pedido)
+                         if aberta else None),
                 "nota_enviada_em": max(dias).isoformat() if dias else None, "ultima_competencia": None, **_comparar(ms)}
 
     abertas = []

@@ -1492,3 +1492,40 @@ def test_rodada_completa_com_falha_nao_vira_o_corte_do_destaque(conn):
     _gravar_em(conn, _cuiaba(2026, 10, 28, 9), [_leitura_de(0, [NOVA_DAS_8H30]), _leitura_de(1)], _cuiaba(2026, 10, 28, 9, 2))
     _rodada(conn, 1, _cuiaba(2026, 10, 28, 9, 40), _cuiaba(2026, 10, 28, 9, 41), falha="tempo esgotado")
     assert _andaram(conn) == (["ORGAO-PRO-2026/00600"], 1)
+
+
+@pytest.mark.parametrize("primeira", [30, 31])
+@pytest.mark.parametrize("juntos", [False, True])
+def test_processo_compartilhado_so_encerra_quando_todas_sao_recebidas(conn, primeira, juntos):
+    numero = "SINFRA-PRO-2026/00001"
+    pid = _protocolo_enviado(conn, numero)
+    agora = _cuiaba(2026, 10, 28, 11)
+    conn.execute("INSERT INTO medicoes (id, contrato_id, numero, tipo, competencia, estado) "
+                 "VALUES (30, 7, 3, 'reajuste', '2026-09', 'protocolada')")
+    if juntos:
+        conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?, 30)", (pid,))
+    conn.commit()
+    siga.gravar_leitura(conn, agora, _leitura(numero=numero)[:1])
+    if not juntos:
+        outro = conn.execute("INSERT INTO protocolos (contrato_id, etapa, natureza, usuario_id, situacao, numero_orgao) "
+                             "SELECT 7, 'unico', 'reajuste', usuario_id, 'enviado', ? FROM protocolos WHERE id=?",
+                             ("  " + numero.lower(), pid)).lastrowid
+        conn.execute("INSERT INTO protocolo_medicoes (protocolo_id, medicao_id) VALUES (?, 30)", (outro,))
+        conn.commit()
+    sp = conn.execute("SELECT id FROM siga_processos WHERE codigo='ABC123'").fetchone()[0]
+    conn.execute("UPDATE medicoes SET estado='recebida' WHERE id=?", (primeira,))
+    conn.commit()
+    assert _encerrado(conn) is None and sp not in siga.fora_do_robo(conn)
+    assert {m["id"] for m in siga.detalhe(conn, sp, agora)["processo"]["medicoes"]} == {30, 31}
+    avisos = siga.avisos(conn, datetime.date(2026, 11, 20), agora)
+    assert [a["medicao_id"] for a in avisos if a["tipo"] == "siga_parado"] == [31 if primeira == 30 else 30]
+    if not juntos:
+        with db.mutacao(conn):
+            siga.registrar_link_protocolo(conn, 1, outro, "ABC123", numero)
+        assert siga.do_protocolo(conn, outro)["codigo"] == "ABC123"
+    conn.execute("UPDATE medicoes SET estado='recebida' WHERE id IN (30,31)")
+    conn.commit()
+    assert _encerrado(conn) == "recebida" and siga.fora_do_robo(conn)[sp] == "recebida"
+    conn.execute("UPDATE medicoes SET estado='protocolada' WHERE id=30")
+    conn.commit()
+    assert _encerrado(conn) is None and sp not in siga.fora_do_robo(conn)

@@ -70,6 +70,7 @@ describe("listaMedicoes (#925)", () => {
 
   it("o botão diz o ato; o faturamento parado ganha o Anexar PDF da nota", () => {
     expect(ROTULO_DO_ATO).toEqual({
+      corrigir_reenviar: "Corrigir e reenviar",
       iniciar_medicao: "Iniciar medição", enviar_planilha: "Enviar ao órgão", registrar_boletim: "Registrar boletim",
       gerar_espelho: "Gerar espelho", enviar_espelho: "Enviar ao faturamento", enviar_nota: "Enviar a nota",
       anexar_nota: "Anexar PDF da nota", atender_pedido: "Atender pedido",

@@ -210,7 +210,15 @@ def _docs_nota(conn, medicao_ids: list[int]) -> list[dict]:
     docs = [dict(r) for r in conn.execute(
         f"SELECT id, medicao_id, tipo_doc, nome, numero_nf, municipio, consorciada, arquivo FROM medicao_documentos "
         f"WHERE medicao_id IN ({marcas}) AND tipo_doc IN ('nfs','nf','fatura') AND arquivo IS NOT NULL "
-        f"ORDER BY tipo_doc='fatura', id", medicao_ids)]
+        # O historico guarda inclusive anexos nao identificados e notas que o RM cancelou.
+        # O numero digitado na conferencia manual tambem identifica o PDF.
+        "AND (tipo_doc='fatura' OR ("
+        "  (NULLIF(TRIM(numero_nf), '') IS NOT NULL OR EXISTS ("
+        "    SELECT 1 FROM notas_fiscais n WHERE n.documento_id=medicao_documentos.id AND n.situacao='ativa')) "
+        "  AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=medicao_documentos.id "
+        "                  AND (n.situacao<>'ativa' OR n.desconsiderada_em IS NOT NULL "
+        "                       OR n.excluida_rm_em IS NOT NULL)))) "
+        "ORDER BY tipo_doc='fatura', id", medicao_ids)]
     # Issue #169: com a FRC gerada pela dashboard, so' a assinada da FRC vigente vai; a de FRC substituida fica.
     assinadas = {mid: frc.assinada(conn, mid) for mid in {d["medicao_id"] for d in docs if d["tipo_doc"] == "fatura"}}
     # Issue #873 (docs/adr/0017): na obra de consorcio vai a nota que a FRC soma; a substituida fica na medicao.
@@ -1391,25 +1399,25 @@ PACOTE_NOTAS_MUDARAM = ("As notas que vão ao órgão mudaram depois que o pacot
 
 
 def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
-    """Issue #873 (docs/adr/0017): na obra de consorcio com as notas DENTRO do pacote, o montado leva as notas de
-    quando foi montado (ids em `montado_notas`, migracao 096) e a carta cita os numeros delas. Se a lista que vai ao
-    orgao agora e' outra (nota trocada pela consorciada, nota que faltava anexada depois), o envio espera montar de
-    novo. Pacote de antes da 096 (NULL) nao diz o que levou: so' pede montar de novo onde alguma nota da medicao ja'
-    nao vai ao orgao, que e' o caso em que ele pode ter a nota antiga dentro.
-    Obra propria fica como era (o pacote vale como foi montado): la' todo PDF de nota anexado vai, nao ha' como tirar
-    um anexado por engano, e o bloqueio so' teria saida levando-o junto (segunda revisao da PR, rodada 2)."""
+    """Um PDF que saiu da selecao nao pode continuar dentro do pacote ja montado.
+    No consorcio tambem importa a inclusao de uma nova nota da FRC (issue #873)."""
     if not p.get("montado_arquivo") or p["situacao"] in ("enviado", "descartado"):
         return None
     e = _contexto(conn, p)[2]
     if not (e.carta and "notas" in e.partes):
         return None
     ids = [m["id"] for m in _medicoes(conn, p["id"])]
-    if not any(frc.de_consorcio(conn, i) for i in ids):
-        return None
+    agora = {d["id"] for d in _docs_nota(conn, ids) if d["tipo_doc"] != "fatura"}
     if p.get("montado_notas") is None:
-        return PACOTE_NOTAS_MUDARAM if any(frc.fora_do_envio(conn, i) for i in ids) else None
-    agora = sorted(d["id"] for d in _docs_nota(conn, ids) if d["tipo_doc"] != "fatura")
-    return None if json.loads(p["montado_notas"]) == agora else PACOTE_NOTAS_MUDARAM
+        # Antes da migracao 096, qualquer PDF do historico pode estar no pacote.
+        antes = {r[0] for i in ids for r in conn.execute(
+            "SELECT id FROM medicao_documentos WHERE medicao_id=? AND tipo_doc IN ('nf','nfs') "
+            "AND arquivo IS NOT NULL", (i,))}
+    else:
+        antes = set(json.loads(p["montado_notas"]))
+    if antes - agora or (agora - antes and any(frc.de_consorcio(conn, i) for i in ids)):
+        return PACOTE_NOTAS_MUDARAM
+    return None
 
 
 def apostilamento_mudou(conn, p: dict) -> str | None:
