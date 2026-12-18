@@ -372,6 +372,24 @@ def test_obra_sem_envio_da_nota_vai_da_nota_ao_recebido_pela_baixa(conn, cenario
     assert "recebida" not in medicoes.alcancaveis(c, medicoes.detalhe(c, outra))
 
 
+def test_sem_valor_nao_e_recebimento_nem_pendencia_de_mes_anterior(conn):
+    cid = _obra(conn, "Alfa", _orgao(conn, "alfa", "Alfa", "sinfra"))
+    mid = _medicao(conn, cid, 1, "recebida", pedido=1001, valor_atestado_centavos=0,
+                   atestado_em="2026-11-10", recebida_em="2026-11-10")
+    conn.commit()
+    r = resumo_medicoes.resumo(conn, HOJE)
+    quantos = {e["etapa"]: e["medicoes"] for e in r["etapas"]}
+    assert quantos["sem_valor"] == 1 and quantos["recebido"] == 0
+    linha = r["grupos"][0]["linhas"][0]
+    assert linha["etapa"] == "sem_valor" and linha["dias_da_nota_ao_recebimento"] is None
+    assert resumo_medicoes.linhas_csv(r, str)[0][5] == "Encerrada sem valor"
+    matriz = resumo_medicoes.matriz(conn, HOJE)
+    assert matriz["grupos"][0]["obras"][0]["celulas"][-1] == {"etapa": "sem_valor", "medicao_id": mid}
+    seguinte = resumo_medicoes.resumo(conn, datetime.date(2026, 12, 15))
+    assert seguinte["anteriores"] == []
+    assert seguinte["sem_medicao"][0]["ultima"]["etapa"] == "sem_valor"
+
+
 def test_recebida_tem_todas_as_etapas_feitas(conn, cenario):
     c, ids = conn, cenario
     c.execute("UPDATE medicoes SET estado='recebida', recebida_em='2026-11-14' WHERE id=?", (ids["p12"],))

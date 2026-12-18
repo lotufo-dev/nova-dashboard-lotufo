@@ -19,7 +19,7 @@ except Exception:
 if not isinstance(comando, str) or not re.search(INSTALA, comando, re.I):
     sys.exit(0)
 print("1" if re.search(r"\.claude[/\\]+worktrees[/\\]", comando) else "0")
-print(d.get("cwd") or "")
+print((d.get("cwd") or "").replace("\\", "/"))
 ' 2>/dev/null)
 [ -n "$lido" ] || exit 0
 cita=$(printf '%s\n' "$lido" | sed -n 1p)

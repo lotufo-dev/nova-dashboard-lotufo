@@ -44,9 +44,9 @@ export type ListaMedicoes = {
 
 // ------------------------------------------------------------------------------------------------------------- mes
 
-export type EtapaMes = "a_enviar" | "em_analise" | "boletim" | "nota" | "protocolado" | "recebido";
-export type ColunaMes = Exclude<EtapaMes, "a_enviar">;
-export const ETAPAS_MES: readonly EtapaMes[] = ["a_enviar", "em_analise", "boletim", "nota", "protocolado", "recebido"];
+export type EtapaMes = "a_enviar" | "em_analise" | "boletim" | "nota" | "protocolado" | "recebido" | "sem_valor";
+export type ColunaMes = Exclude<EtapaMes, "a_enviar" | "sem_valor">;
+export const ETAPAS_MES: readonly EtapaMes[] = ["a_enviar", "em_analise", "boletim", "nota", "protocolado", "recebido", "sem_valor"];
 export const COLUNAS_MES: readonly ColunaMes[] = ["em_analise", "boletim", "nota", "protocolado", "recebido"];
 
 export type SituacaoDaEtapa = "feito" | "sem_registro" | "atual" | "futuro";
@@ -75,14 +75,17 @@ export type Mes = {
 };
 
 export const ROTULO_DA_ETAPA: Record<EtapaMes, string> = {
+  sem_valor: "Encerrada sem valor",
   a_enviar: "A enviar", em_analise: "Em análise", boletim: "Boletim", nota: "Nota", protocolado: "Protocolado", recebido: "Recebido",
 };
 /** O nome curto da etapa na celula dos 12 meses. */
 export const ROTULO_CURTO_DA_ETAPA: Record<EtapaMes, string> = {
+  sem_valor: "Sem valor",
   a_enviar: "A enviar", em_analise: "Análise", boletim: "Boletim", nota: "Nota", protocolado: "Protoc.", recebido: "Receb.",
 };
 /** A etapa no endereco do Mes (?etapa=): a palavra da faixa, sem acento. */
 export const ETAPA_NA_BUSCA: Record<EtapaMes, string> = {
+  sem_valor: "sem-valor",
   a_enviar: "a-enviar", em_analise: "em-analise", boletim: "boletim", nota: "nota", protocolado: "protocolado", recebido: "recebido",
 };
 export function etapaDaBusca(v: string | undefined): EtapaMes | null {
@@ -92,7 +95,7 @@ export function etapaDaBusca(v: string | undefined): EtapaMes | null {
 
 // ---------------------------------------------------------------------------------------------------- 12 meses
 
-export type SituacaoDaCelula = "recebida" | "andamento" | "breve" | "critico";
+export type SituacaoDaCelula = "recebida" | "sem_valor" | "andamento" | "breve" | "critico";
 /** null antes do contrato; `sem_medicao`; `baixada` (so' medicao com baixa na competencia: existe, mas nao aparece). */
 export type CelulaDoze = null | { sem_medicao: true } | { baixada: true } | {
   etapa: EtapaMes; situacao: SituacaoDaCelula; medicao_id: number | null; numero: number | null; medicao: string | null;

@@ -98,6 +98,17 @@ describe("o cartão Medições em andamento", () => {
 });
 
 describe("a tabela da aba Medições", () => {
+  it("uma aprovação zero mostra o encerramento na obra, sem alegar recebimento", async () => {
+    abrir({
+      "/api/contratos/7/medicoes": [{ ...med(15, 3, "execucao", "recebida"), encerrada_por_zero: true,
+        recebida_em: "2026-11-10", valor_atestado_centavos: 0 }],
+      "/api/medicoes/andamento?contrato_id=7": [],
+    });
+    const tabela = await screen.findByRole("table", { name: "Medições da obra" });
+    expect(within(tabela).getByText("Encerrada sem valor")).toBeTruthy();
+    expect(within(tabela).getByText("encerrada em 10/11/2026")).toBeTruthy();
+  });
+
   it("a reajuste prevista diz Prevista no passo, sem o traço", async () => {
     abrir({
       "/api/contratos/7/medicoes": [med(819, 3, "reajuste", "prevista", "2026-10")],

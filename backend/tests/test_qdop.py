@@ -19,6 +19,34 @@ def test_linha_na_cota_com_faturados_recebidos(cenario):  # noqa: F811
     assert (linha["faturados"], linha["reajuste_recebido"], linha["saldo"]) == (200_000_000, 5_000_000, 400_000_000)
 
 
+def test_reajuste_na_cota_e_saldo_do_formulario_conferem_ate_o_centavo(cenario):
+    from tests.test_diretoria import _reajuste_no_consorcio
+    c, ids = cenario
+    _reajuste_no_consorcio(c, ids, 240_000_001)
+    linhas = qdop.linhas(c, HOJE)
+    obra = next(x for x in linhas if x["contrato_id"] == ids["consorcio"])
+    assert (obra["pi_va"], obra["va"]) == (720_000_001, 220_000_001)
+    assert (obra["faturados"], obra["reajuste_recebido"], obra["saldo"]) == (200_000_000, 5_000_000, 520_000_001)
+    ws = openpyxl.load_workbook(io.BytesIO(qdop.gerar_xlsx(c, HOJE))).active
+    for linha, grupo in ((9, "PRÓPRIA"), (10, "CONSÓRCIO"), (11, None)):
+        for coluna, campo in zip("IJKLMN", ("pi", "va", "pi_va", "reajuste_recebido", "faturados", "saldo")):
+            centavos = sum(x[campo] for x in linhas if not grupo or x["empreita"] == grupo)
+            assert ws[f"{coluna}{linha}"].value == centavos / 100
+
+
+def test_saldo_do_qdop_pode_sobrar_mesmo_com_toda_a_obra_paga(cenario):
+    from tests.test_diretoria import _medir, _reajuste_no_consorcio
+    c, ids = cenario
+    cid = ids["consorcio"]
+    _reajuste_no_consorcio(c, ids, 240_000_001)
+    _medir(c, cid, 33, "recebida", 800_000_000)
+    _medir(c, cid, 33, "recebida", 230_000_001, tipo="reajuste")
+    c.commit()
+    obra = next(x for x in qdop.linhas(c, HOJE) if x["contrato_id"] == cid)
+    assert obra["faturados"] + obra["reajuste_recebido"] == obra["pi_va"]
+    assert obra["saldo"] == 120_000_001
+
+
 def test_status_paralisada_e_concluida(cenario):  # noqa: F811
     c, ids = cenario
     status = lambda: {x["contrato_id"]: x["status"] for x in qdop.linhas(c, HOJE)}  # noqa: E731

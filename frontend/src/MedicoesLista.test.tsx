@@ -78,6 +78,9 @@ const MES: Mes = {
       etapa: "protocolado" }),
     linhaMes(12, "Rodovia Gama", { nao_iniciada: false, medicao_id: 120, medicao_ids: [120], numero: 12, medicao: "12ª medição", etapa: "em_analise",
       passo: { numero: 2, nome: "Análise do órgão" }, com_quem: "orgao" }),
+    // O encerramento de outra medição da mesma obra não pode esconder a 12ª ainda em análise.
+    linhaMes(12, "Rodovia Gama", { nao_iniciada: false, medicao_id: 121, medicao_ids: [121], numero: 13,
+      medicao: "13ª medição", etapa: "sem_valor", aprovado_centavos: 0, com_quem: null }),
   ], pedido_centavos: null, aprovado_centavos: null, aprovado_com_pedido_centavos: null, pedido_do_aprovado_centavos: null,
   abaixo_do_pedido_centavos: null }],
   encerramento: [{ contrato_id: 90, obra: "Escola Ômega", contratante: "SINFRA" }],
@@ -312,6 +315,25 @@ describe("Medições: a janela Nova medição (#925)", () => {
     expect(within(janela).getByRole("link", { name: /Abrir a 12ª medição/ }).getAttribute("href")).toBe("/obras/12/medicoes/120");
     fireEvent.click(within(lista).getByRole("option", { name: /Sede Alfa/ }));
     expect(within(janela).queryByRole("status")).toBeNull();
+    fireEvent.click(continuar);
+    expect(window.location.pathname).toBe("/obras/1/medicoes/nova");
+  });
+
+  it("só continua com uma obra visível e não recupera uma escolha que saiu da busca", async () => {
+    await abrir();
+    fireEvent.click(screen.getByRole("button", { name: "Nova medição" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Nova medição" }));
+    const buscar = (value: string) => fireEvent.change(janela.getByRole("searchbox"), { target: { value } });
+    const continuar = janela.getByRole("button", { name: "Continuar" }) as HTMLButtonElement;
+    fireEvent.click(await janela.findByRole("option", { name: /Rodovia Gama/ }));
+    buscar("gama");
+    expect(continuar.disabled).toBe(false);
+    buscar("alfa");
+    expect(continuar.disabled).toBe(true);
+    expect(janela.queryByRole("link", { name: /Abrir a 12ª medição/ })).toBeNull();
+    buscar("");
+    expect(continuar.disabled).toBe(true);
+    fireEvent.keyDown(janela.getByRole("option", { name: /Sede Alfa/ }), { key: "Enter" });
     fireEvent.click(continuar);
     expect(window.location.pathname).toBe("/obras/1/medicoes/nova");
   });

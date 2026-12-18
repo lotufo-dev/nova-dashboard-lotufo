@@ -10,11 +10,12 @@ import { AnuncioCarga, Esqueleto, Falha, Vazio } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 
 // A vista 12 meses de Medicoes (#925, docs/adr/0024): a situacao da medicao de cada obra nas ultimas 12 competencias
-// (GET /api/medicoes/12-meses). Quatro situacoes, pelo critério da Fila: recebida, em andamento, vence em breve e
-// critico. Antes do inicio do contrato a celula fica vazia; dentro dele, sem medicao, o traco. O cabecalho de cada mes
+// (GET /api/medicoes/12-meses). O encerramento sem cobrança aparece à parte das recebidas.
+// Antes do inicio do contrato a celula fica vazia; dentro dele, sem medicao, o traco. O cabecalho de cada mes
 // abre o Mes naquela competencia.
 
 const SITUACAO: Record<SituacaoDaCelula, { tom: string; glifo: string; texto: string }> = {
+  sem_valor: { tom: "neutro", glifo: "", texto: "sem cobrança" },
   recebida: { tom: "bom", glifo: "✓", texto: "recebida" },
   andamento: { tom: "info", glifo: "◐", texto: "em andamento" },
   breve: { tom: "alerta", glifo: "▲", texto: "vence em breve" },

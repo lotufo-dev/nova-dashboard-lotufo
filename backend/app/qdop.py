@@ -10,12 +10,13 @@ nao marca o recebimento (docs/backlog.md, bloco 8).
 """
 import copy
 import datetime
+import hashlib
 import io
 import json
 
 import openpyxl
 
-from app import arquivos, contratos, prazos, tempo
+from app import arquivos, contratos, db, prazos, tempo
 
 COLUNAS = ("seq", "contratante", "tipo", "inicio", "termino", "vigencia", "empreita", "direito", "pi", "va",
            "pi_va", "reajuste_recebido", "faturados", "saldo", "pct_recebido", "pct_a_receber", "status",
@@ -49,7 +50,11 @@ def _data(iso: str | None) -> datetime.date | None:
 
 
 def linhas(conn, hoje: datetime.date | None = None) -> list[dict]:
-    hoje = hoje or tempo.hoje_local()
+    with db.leitura(conn):
+        return _linhas(conn, hoje or tempo.hoje_local())
+
+
+def _linhas(conn, hoje: datetime.date) -> list[dict]:
     out = []
     for c in conn.execute("SELECT c.id, o.regras, o.nome AS orgao_nome, e.papel FROM contratos c "
                           "JOIN orgaos o ON o.id=c.orgao_id LEFT JOIN entidades e ON e.id=c.entidade_id "
@@ -89,9 +94,20 @@ def _modelo(conn):
     return arquivos.caminho_seguro(json.loads(r["valor"])["modelo"])
 
 
-def gerar_xlsx(conn, hoje: datetime.date | None = None) -> bytes:
+class ConferenciaDesatualizada(Exception):
+    pass
+
+
+def versao(hoje: datetime.date, ls: list[dict]) -> str:
+    # Totais iguais podem esconder mudanças em duas obras. A data também vai para o arquivo.
+    return hashlib.sha256(json.dumps([hoje.isoformat(), ls], sort_keys=True).encode()).hexdigest()
+
+
+def gerar_xlsx(conn, hoje: datetime.date | None = None, *, conferida: str | None = None) -> bytes:
     hoje = hoje or tempo.hoje_local()
     ls = linhas(conn, hoje)
+    if conferida is not None and conferida != versao(hoje, ls):
+        raise ConferenciaDesatualizada
     wb = openpyxl.load_workbook(_modelo(conn))
     ws = wb.active
     estilo = {col: copy.copy(ws.cell(LINHA_DADOS, col)._style) for col in range(1, len(COLUNAS) + 1)}

@@ -39,8 +39,14 @@
 .med-comp__linha { flex-wrap: wrap; row-gap: var(--k-espaco-2); }
 .med-comp > .k-cartao__cabeca { padding: var(--k-espaco-5) var(--k-espaco-6) var(--k-espaco-4); }
 .med-etapas { border-top: 1px solid var(--ta-cinza-200); border-radius: 0 0 calc(var(--ta-raio-16) - 1px) calc(var(--ta-raio-16) - 1px); }
+@container k-faixa-etapas (min-width: 1060px) {
+  .med-etapas .k-faixa-etapas__grade:has(> :nth-child(8)) { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container k-faixa-etapas (min-width: 1360px) {
+  .med-etapas .k-faixa-etapas__grade:has(> :nth-child(8)) { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}
 .med-comp__falha { padding-top: 0; }
-.med-faixa__dica { display: flex; align-items: stretch; }
+.med-etapas .med-faixa__dica { display: flex; align-items: stretch; }
 .med-faixa__dica > .k-faixa-etapas__etapa { flex: 1 1 auto; min-width: 0; text-align: left; }
 .med-faixa__dica > .k-dica__texto { top: 8px; bottom: auto; left: 8px; right: 8px; width: auto; max-width: none; transform: none; }
 

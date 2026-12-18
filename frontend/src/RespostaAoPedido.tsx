@@ -120,20 +120,40 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   const ler = () => api<Situacao>(`${url}/resposta`).then(setS).catch(e => setRecusa(mensagemDeErro(e)));
   useEffect(() => { void ler(); }, [url]);      // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function mexer(fn: () => Promise<Situacao>) {
+  async function mexer(fn: () => Promise<void>) {
     setOcupado(true); setRecusa("");
-    try { setS(await fn()); setPrevia(null); } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(false); }
+    try { await fn(); } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(false); }
   }
   const anexar = (arquivos: File[]) => void mexer(async () => {
-    let ultima: Situacao | null = null;
-    for (const a of arquivos) {
+    for (const [i, a] of arquivos.entries()) {
       const fd = new FormData();
       fd.append("arquivo", a);
-      ultima = await apiForm<Situacao>(`${url}/resposta/arquivos`, fd);
+      try {
+        setS(await apiForm<Situacao>(`${url}/resposta/arquivos`, fd));
+        setPrevia(null);
+      } catch (e) {
+        const restantes = arquivos.slice(i + 1).map(f => f.name);
+        const faltam = restantes.length ? ` Arquivos ainda não processados: ${restantes.join(", ")}.` : "";
+        if (!(e instanceof ApiErro) || !e.status || e.status >= 500) {
+          setPrevia(null);
+          try {
+            setS(await api<Situacao>(`${url}/resposta`));
+            setRecusa(`A confirmação de “${a.name}” falhou. Confira a lista atualizada de anexos.${faltam}`);
+          } catch {
+            setS(null);
+            setRecusa(`Não foi possível confirmar “${a.name}” nem atualizar os anexos. Reabra a resposta para conferir.${faltam}`);
+          }
+          return;
+        }
+        setRecusa(`Não foi possível confirmar o anexo “${a.name}”. ${mensagemDeErro(e)}${faltam}`);
+        return;
+      }
     }
-    return ultima as Situacao;
   });
-  const tirar = (id: number) => void mexer(() => api<Situacao>(`${url}/resposta/arquivos/${id}/tirar`, { method: "POST" }));
+  const tirar = (id: number) => void mexer(async () => {
+    setS(await api<Situacao>(`${url}/resposta/arquivos/${id}/tirar`, { method: "POST" }));
+    setPrevia(null);
+  });
   const marcar = (chave: string, sim: boolean) => {
     setEscolhidos(x => (sim ? [...x, chave] : x.filter(k => k !== chave))); setPrevia(null);
   };

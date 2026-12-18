@@ -58,6 +58,25 @@ def test_cabecalho_de_regra_com_e_sem_lista():
 
 @pytest.mark.parametrize("arquivo, area", [
     ("backend/app/medicoes.py", "dinheiro"),
+    ("backend/app/contratos.py", "dinheiro"),
+    ("backend/app/paineis.py", "dinheiro"),
+    ("backend/app/diretoria.py", "dinheiro"),
+    ("backend/app/api_diretoria.py", "dinheiro"),
+    ("backend/app/ficha_obra.py", "dinheiro"),
+    ("backend/app/carga_medicoes.py", "dinheiro"),
+    ("backend/app/correcao_medicoes.py", "dinheiro"),
+    ("frontend/src/ObrasQdop.tsx", "dinheiro"),
+    ("frontend/src/medicao.ts", "dinheiro"),
+    ("frontend/src/listaMedicoes.ts", "dinheiro"),
+    ("frontend/src/ObraMedicoes.tsx", "dinheiro"),
+    ("frontend/src/FinanceiroFechamento.tsx", "dinheiro"),
+    ("frontend/src/financeiroDados.ts", "dinheiro"),
+    ("backend/app/medicoes_mes.py", "dinheiro"),
+    ("backend/app/resumo_medicoes.py", "dinheiro"),
+    ("backend/app/fila_medicoes.py", "dinheiro"),
+    ("frontend/src/PassoPagamento.tsx", "dinheiro"),
+    ("frontend/src/EnvioNotaTa.tsx", "envio"),
+    ("frontend/src/RespostaAoPedido.tsx", "envio"),
     ("backend/app/notas_fiscais_x.py", "dinheiro"),      # backend/app/notas*.py
     ("frontend/src/MedicaoPagina.tsx", "dinheiro"),      # frontend/src/Medic*.tsx
     ("backend/app/inicio.py", "dinheiro"),               # somas que a diretoria le

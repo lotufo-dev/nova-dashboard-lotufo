@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, baixarArquivo, mensagemDeErro } from "./api";
+import { api, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
 import { IconeKit } from "./iconesKit";
 import { brl } from "./Medicoes";
 import { useMensagem } from "./mensagemFlutuante";
@@ -10,6 +10,7 @@ import { fmtDataPura } from "./tempo";
 // oficial, para conferir antes de baixar, e o "Baixar .xlsx". As linhas sao as do arquivo (`/api/diretoria/qdop`, a
 // mesma `qdop.linhas` que gera o .xlsx): todas as obras menos as rescindidas, sem os filtros da tela, na cota.
 
+type Conferencia = { hoje: string; linhas: LinhaQdop[]; versao: string };
 type LinhaQdop = {
   seq: number; contrato_id: number; obra: string | null; contratante: string; tipo: string; inicio: string | null; termino: string | null;
   vigencia: string | null; empreita: string; direito: number; pi: number; va: number; pi_va: number; reajuste_recebido: number;
@@ -17,15 +18,25 @@ type LinhaQdop = {
 };
 
 const data = (iso: string | null) => (iso ? fmtDataPura(iso.slice(0, 10)) : "—");
+const focarAviso = (el: HTMLDivElement | null) => el?.focus();
 const pct = (x: number) => `${(x * 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
 const reais = (c: number) => <span className={c < 0 ? "k-num k-num--negativo" : undefined}>{brl(c)}</span>;
 const COLUNAS = ["Seq.", "Obra", "Contratante", "Tipo", "Início", "Término", "Vigência", "Empreita", "Direito", "PI", "VA", "PI+VA",
-  "Reajuste recebido", "Faturados", "Saldo", "% recebido", "% a receber", "Status", "Localidade", "Descrição da obra"];
+  "Reajuste faturado", "Faturados", "Saldo do QDOP", "% faturado", "% de saldo", "Status", "Localidade", "Descrição da obra"];
 const NUM = new Set([8, 9, 10, 11, 12, 13, 14, 15, 16]);
-const TOTAIS = [["pi", "PI"], ["va", "VA"], ["pi_va", "PI+VA"], ["reajuste_recebido", "Reajuste recebido"], ["faturados", "Faturados"], ["saldo", "Saldo"]] as const;
+const TOTAIS = [["pi", "PI"], ["va", "VA"], ["pi_va", "PI+VA"], ["reajuste_recebido", "Reajuste faturado"], ["faturados", "Faturados"], ["saldo", "Saldo do QDOP"]] as const;
+
+function celulasDosTotais(s: Record<typeof TOTAIS[number][0], number>) {
+  return TOTAIS.map(([k, r]) => (
+    <td key={k} className="k-tabela__num">
+      <span className="ob-qdop__rotulo" aria-hidden="true">{r}</span>{reais(s[k])}
+    </td>
+  ));
+}
 
 export default function ObrasQdop({ aoFechar }: { aoFechar: () => void }) {
-  const [dados, setDados] = useState<{ hoje: string; linhas: LinhaQdop[] } | null | undefined>(undefined);
+  const [dados, setDados] = useState<Conferencia | null | undefined>(undefined);
+  const [mudou, setMudou] = useState(false);
   const [erro, setErro] = useState("");
   const [tentativa, setTentativa] = useState(0);
   const [baixando, setBaixando] = useState(false);
@@ -34,18 +45,22 @@ export default function ObrasQdop({ aoFechar }: { aoFechar: () => void }) {
 
   useEffect(() => {
     let vivo = true;
-    setDados(undefined);
-    api<{ hoje: string; linhas: LinhaQdop[] }>("/api/diretoria/qdop").then(d => { if (vivo) setDados(d); })
+    api<Conferencia>("/api/diretoria/qdop").then(d => { if (vivo) setDados(d); })
       .catch(e => { if (vivo) { setDados(null); setErro(mensagemDeErro(e)); } });
     return () => { vivo = false; };
   }, [tentativa]);
 
   const baixar = () => {
+    if (!dados?.versao || baixando) return;
     setBaixando(true); setErroBaixar("");
-    const nome = `GL.SGI.FRP.DE.250 - QDOP - ${dados?.hoje ?? ""}.xlsx`;
-    baixarArquivo("/api/diretoria/qdop.xlsx", nome)
-      .then(() => mensagem({ titulo: `Baixado: ${nome}` }))
-      .catch(e => setErroBaixar(mensagemDeErro(e)))
+    const nome = `GL.SGI.FRP.DE.250 - QDOP - ${dados.hoje}.xlsx`;
+    baixarArquivo(`/api/diretoria/qdop.xlsx?versao=${encodeURIComponent(dados.versao)}`, nome)
+      .then(() => { setMudou(false); mensagem({ titulo: `Baixado: ${nome}` }); })
+      .catch(e => {
+        if (e instanceof ApiErro && e.status === 409) {
+          setMudou(true); setDados(undefined); setTentativa(n => n + 1);
+        } else setErroBaixar(mensagemDeErro(e));
+      })
       .finally(() => setBaixando(false));
   };
 
@@ -55,7 +70,7 @@ export default function ObrasQdop({ aoFechar }: { aoFechar: () => void }) {
   const pe = (
     <>
       <button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Fechar</button>
-      <button type="button" className="k-botao k-botao--cheio" onClick={baixar} disabled={baixando || dados === undefined} aria-busy={baixando || undefined}>
+      <button type="button" className="k-botao k-botao--cheio" onClick={baixar} disabled={baixando || !dados?.versao} aria-busy={baixando || undefined}>
         <IconeKit nome="baixar" />{baixando ? "Baixando…" : "Baixar .xlsx"}
       </button>
     </>
@@ -65,13 +80,19 @@ export default function ObrasQdop({ aoFechar }: { aoFechar: () => void }) {
       texto={`GL.SGI.FRP.DE.250${dados ? ` · posição de ${data(dados.hoje)} · ${L.length} ${L.length === 1 ? "obra" : "obras"}` : ""} · na participação da Lotufo`}>
       <div className="k-pilha k-pilha--4">
         <Aviso tom="info" titulo="O QDOP inclui todas as obras, exceto as rescindidas, e não considera os filtros da tela.">
-          Faturados soma apenas as medições com nota emitida; por isso fica abaixo do Medido da carteira. O PI+VA inclui o
-          reajuste; por isso o total fica acima do Valor vigente da carteira. Prevalecem os valores deste arquivo.
+          O saldo do QDOP desconta do PI+VA apenas a execução e o projeto faturados. O PI+VA inclui os aditivos de reajuste.
+          Por isso, pode sobrar saldo mesmo após a execução e o pagamento integrais.
+          As colunas de recebimento do Excel indicam faturamento, mesmo sem pagamento.
         </Aviso>
+        {mudou && dados && (
+          <div tabIndex={-1} ref={focarAviso}>
+            <Aviso tom="alerta" papel="alert">O QDOP mudou. Confira os dados atualizados antes de baixar novamente.</Aviso>
+          </div>
+        )}
         {erroBaixar && <Falha titulo="Não foi possível baixar o .xlsx." aoTentar={baixar}>{erroBaixar}</Falha>}
         {dados === null ? (
-          <Falha titulo="Não foi possível gerar a conferência" aoTentar={() => setTentativa(n => n + 1)}>
-            {erro} O arquivo .xlsx é gerado por outra rota e continua disponível.
+          <Falha titulo="Não foi possível gerar a conferência" aoTentar={() => { setDados(undefined); setTentativa(n => n + 1); }}>
+            {erro}
           </Falha>
         ) : (
           <>
@@ -81,9 +102,9 @@ export default function ObrasQdop({ aoFechar }: { aoFechar: () => void }) {
                   <table className="k-tabela k-tabela--compacta" aria-label="Totais do arquivo">
                     <thead className="k-tabela__cabeca"><tr><th scope="col">Totais</th>{TOTAIS.map(([, r]) => <th key={r} scope="col" className="k-tabela__num">{r}</th>)}</tr></thead>
                     <tbody>{grupos.slice(0, 2).map(([g, s]) => (
-                      <tr key={g} className="k-tabela__linha"><th scope="row">{g}</th>{TOTAIS.map(([k]) => <td key={k} className="k-tabela__num">{reais(s[k])}</td>)}</tr>
+                      <tr key={g} className="k-tabela__linha"><th scope="row">{g}</th>{celulasDosTotais(s)}</tr>
                     ))}</tbody>
-                    <tfoot className="k-tabela__pe"><tr><th scope="row">Total</th>{TOTAIS.map(([k]) => <td key={k} className="k-tabela__num">{reais(grupos[2][1][k])}</td>)}</tr></tfoot>
+                    <tfoot className="k-tabela__pe"><tr><th scope="row">Total</th>{celulasDosTotais(grupos[2][1])}</tr></tfoot>
                   </table>
                 </div>
               </section>

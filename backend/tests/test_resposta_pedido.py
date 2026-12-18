@@ -136,6 +136,17 @@ def test_pedido_de_revisao_nao_se_responde_com_documento(api, tmp_path):
     assert s["recusa"] == "Só o pedido de documento se responde pelo sistema"
 
 
+def test_repetir_anexo_apos_perder_a_resposta_nao_duplica_a_previa_nem_a_auditoria(api, tmp_path):
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    primeiro = _anexar(cl, mid, rid).json()["arquivos"]
+    assert _anexar(cl, mid, rid).json()["arquivos"] == primeiro
+    assert len(_previa(cl, mid, rid)[0]["anexos"]) == 1
+    assert _linha("SELECT count(*) AS n FROM audit_log WHERE acao='medicao.resposta_pedido_anexo'")["n"] == 1
+    assert len(_anexar(cl, mid, rid, conteudo=PDF + b"outra versao").json()["arquivos"]) == 2
+    assert len(_anexar(cl, mid, rid, nome="outro.pdf").json()["arquivos"]) == 3
+
+
 def test_tirar_o_arquivo_anexado_antes_de_enviar(api, tmp_path):
     cl, cid, _ = api
     (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
@@ -144,6 +155,7 @@ def test_tirar_o_arquivo_anexado_antes_de_enviar(api, tmp_path):
     r = cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/arquivos/{a['id']}/tirar")
     assert r.status_code == 200 and r.json()["arquivos"] == []
     assert cl.post(f"/api/medicoes/{mid}/respostas-orgao/{rid}/resposta/arquivos/{a['id']}/tirar").status_code == 404
+    assert len(_anexar(cl, mid, rid).json()["arquivos"]) == 1
 
 
 def test_duas_respostas_simultaneas_mandam_um_email_so(api, tmp_path, monkeypatch):

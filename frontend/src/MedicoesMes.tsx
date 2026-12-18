@@ -22,6 +22,7 @@ import { fmtDataHora, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 // busca e pela etapa da faixa (?etapa=), e o CSV leva o mesmo recorte.
 
 const MARCA: Record<EtapaMes, string> = {
+  sem_valor: "a-enviar",
   a_enviar: "a-enviar", em_analise: "em-analise", boletim: "boletim", nota: "nota", protocolado: "protocolado", recebido: "recebido",
 };
 const EVENTO: Record<ColunaMes, string> = {
@@ -29,6 +30,7 @@ const EVENTO: Record<ColunaMes, string> = {
   protocolado: "data do protocolo da nota no órgão", recebido: "data da baixa lida do RM",
 };
 const JUNTA: Record<EtapaMes, string> = {
+  sem_valor: "Aprovada com R$ 0,00 e encerrada sem cobrança.",
   a_enviar: "Obra ativa sem medição na competência, ou planilha registrada e ainda não enviada. Na Fila: Não iniciada ou Planilha e carta.",
   em_analise: "Planilha enviada, sem boletim. Na Fila: Análise do órgão.",
   boletim: "Boletim recebido, nota ainda não emitida. Na Fila: Espelhos ou Notas.",
@@ -84,7 +86,7 @@ function CelulaDaVez({ l, coluna, hoje }: { l: LinhaDoMes; coluna: ColunaMes; ho
 /** A acao da linha do Mes: a recebida nao tem; a protocolada espera o pagamento (dias corridos desde o protocolo); as
  *  outras, como na Fila. */
 function AtoDoMes({ l, opera, competencia, hoje, ir, trocando }: { l: LinhaDoMes; opera: boolean; competencia: string; hoje: string; ir: Ir; trocando: boolean }) {
-  if (l.etapa === "recebido") return null;
+  if (l.etapa === "recebido" || l.etapa === "sem_valor") return null;
   if (l.etapa === "protocolado" && l.acao !== "atender_pedido") {      // #957: o pedido do orgao no Pagamento pede ato
     const n = l.protocolo?.em_aberto_dias;
     const texto = n === null || n === undefined ? "" : n <= 0 ? "em aberto desde hoje" : `em aberto há ${n} ${n === 1 ? "dia" : "dias"}`;
@@ -124,12 +126,14 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
             ? <Link className="k-link k-link--fraco" para={{ tela: "medicao", obra: l.contrato_id, id: l.medicao_id }} ir={ir}>{l.medicao}</Link>
             : l.nao_iniciada ? ultimaMedicao(l.ultima_competencia) : ""}
         </span>
+        {l.etapa === "sem_valor" && <span className="k-tabela__sub">{ROTULO_DA_ETAPA.sem_valor}</span>}
       </th>
       {COLUNAS_MES.map((c, i) => {
         const e = l.etapas[c];
         const feito = e && (e.situacao === "feito" || e.situacao === "sem_registro" || (l.etapa === "recebido" && e.situacao === "atual"));
         let conteudo: ReactNode = null;
-        if (l.etapa === "recebido") conteudo = e ? <Feito data={e.data} hoje={hoje} /> : null;
+        if (l.etapa === "sem_valor") conteudo = e?.situacao === "feito" ? <Feito data={e.data} hoje={hoje} /> : null;
+        else if (l.etapa === "recebido") conteudo = e ? <Feito data={e.data} hoje={hoje} /> : null;
         else if (i < iv) conteudo = feito ? <Feito data={e!.data} hoje={hoje} /> : <span className="k-so-leitor">etapa que a obra não tem</span>;
         else if (i === iv) conteudo = <CelulaDaVez l={l} coluna={c} hoje={hoje} />;
         return <td key={c} data-rotulo={ROTULO_DA_ETAPA[c]} className={i === iv && l.etapa !== "recebido" ? "med-vez" : undefined}>{conteudo}</td>;
@@ -183,7 +187,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
     faixaHtml = (
       <div className="k-faixa-etapas med-etapas" data-estado="carregando" aria-busy="true">
         <div className="k-faixa-etapas__grade">
-          {ETAPAS_MES.map(e => (
+          {ETAPAS_MES.filter(e => e !== "sem_valor").map(e => (
             <div key={e} className="k-faixa-etapas__etapa">
               <span className="k-faixa-etapas__nome"><span className={`k-faixa-etapas__marca k-faixa-etapas__marca--${MARCA[e]}`} />{ROTULO_DA_ETAPA[e]}</span>
               <span className="k-faixa-etapas__valor">&nbsp;</span><span className="k-faixa-etapas__quantidade">&nbsp;</span>
@@ -204,7 +208,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
           ))}
           <div className="k-faixa-etapas__total">
             <span className="k-faixa-etapas__nome"><TextoComDica texto={DICA_TOTAL} posicao="baixo" alinhar="fim">Total da competência</TextoComDica></span>
-            <span className="k-faixa-etapas__valor">{faixa.total_centavos ? brl(faixa.total_centavos) : "—"}</span>
+            <span className="k-faixa-etapas__valor">{faixa.obras_enviaram ? brl(faixa.total_centavos) : "—"}</span>
             <span className="k-faixa-etapas__quantidade">{faixa.obras_enviaram} de {faixa.obras} obras já enviaram</span>
           </div>
         </div>

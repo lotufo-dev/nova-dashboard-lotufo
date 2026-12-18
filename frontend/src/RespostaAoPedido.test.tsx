@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PedidoDaResposta } from "./RespostaAoPedido";
+import { ApiErro } from "./api";
 import type { RespostaOrgao } from "./respostasOrgao";
 
 const { api, apiForm } = vi.hoisted(() => ({ api: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({})), apiForm: vi.fn() }));
@@ -54,6 +55,61 @@ describe("Pedido do órgão no cartão da resposta (#1017)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reabrir" }));
     await waitFor(() => expect(aoMudar).toHaveBeenCalled());
     expect(api).toHaveBeenCalledWith("/api/medicoes/3/respostas-orgao/7/reabrir", { method: "POST" });
+  });
+
+  it("mantém o anexo aceito e identifica o recusado e o que ainda falta", async () => {
+    const inicio = { recusa: null, arquivos: [], reserva: null, documentos_da_obra: [] };
+    api.mockResolvedValue(inicio);
+    const aceito = { id: 1, nome: "primeiro.pdf", tamanho: 12 };
+    apiForm.mockReset().mockResolvedValueOnce({ ...inicio, arquivos: [aceito] })
+      .mockRejectedValueOnce(new ApiErro(422, "Arquivo inválido."));
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    await screen.findByText("Documento pedido");
+    const escolher = (...nomes: string[]) => fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: nomes.map(n => new File(["a"], n, { type: "application/pdf" })) },
+    });
+    escolher(aceito.nome, "segundo.pdf", "terceiro.pdf");
+    expect(await screen.findByText(/segundo.pdf.*Arquivo inválido.*terceiro.pdf/)).toBeTruthy();
+    expect(screen.getByText(aceito.nome)).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(2);
+    apiForm.mockResolvedValueOnce({ ...inicio, arquivos: [aceito, { id: 2, nome: "corrigido.pdf", tamanho: 15 }] });
+    escolher("corrigido.pdf");
+    expect(await screen.findByText("corrigido.pdf")).toBeTruthy();
+    expect(screen.queryByText(/Arquivo inválido/)).toBeNull();
+    expect(apiForm).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([0, 503])("relê os anexos se perdeu a confirmação do envio (%i)", async status => {
+    const inicio = { recusa: null, arquivos: [], reserva: null, documentos_da_obra: [] };
+    api.mockResolvedValue(inicio);
+    apiForm.mockReset().mockRejectedValueOnce(new ApiErro(status, "Conexão interrompida."));
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    await screen.findByText("Documento pedido");
+    api.mockClear().mockResolvedValueOnce({ ...inicio, arquivos: [{ id: 1, nome: "aceito.pdf", tamanho: 12 }] });
+    fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: ["aceito.pdf", "pendente.pdf"].map(n => new File(["a"], n, { type: "application/pdf" })) },
+    });
+    expect(await screen.findByText("aceito.pdf")).toBeTruthy();
+    expect(screen.getByText(/pendente.pdf/)).toBeTruthy();
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    expect(api).toHaveBeenCalledOnce();
+    expect(api).toHaveBeenCalledWith("/api/medicoes/3/respostas-orgao/7/resposta");
+  });
+
+  it("impede montar com uma lista desatualizada quando a releitura também falha", async () => {
+    api.mockResolvedValue({ recusa: null, arquivos: [], reserva: null, documentos_da_obra: [] });
+    apiForm.mockReset().mockRejectedValueOnce(new TypeError("offline"));
+    render(<PedidoDaResposta r={base} medicaoId={3} aoMudar={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Responder com documento" }));
+    await screen.findByText("Documento pedido");
+    api.mockRejectedValueOnce(new TypeError("offline"));
+    fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: [new File(["a"], "incerto.pdf", { type: "application/pdf" })] },
+    });
+    expect(await screen.findByText(/incerto.pdf.*reabra/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Montar o e-mail" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("Responder com documento: escolhe da obra, monta e envia na conversa", async () => {

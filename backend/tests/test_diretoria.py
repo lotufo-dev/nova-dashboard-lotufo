@@ -857,6 +857,35 @@ def _reajuste_no_consorcio(c, ids, valor=240_000_001):
     c.commit()
 
 
+def test_qdop_le_contrato_e_medicoes_na_mesma_versao(cenario, monkeypatch):
+    c, ids = cenario
+    cid = ids["consorcio"]
+    def contrato():
+        return next(linha for linha in qdop.linhas(c, HOJE) if linha["contrato_id"] == cid)
+
+    antes = contrato()
+    faturado = qdop._faturado
+    def intercalar(conn, contrato_id, pct, reajuste):
+        if contrato_id == cid and not reajuste:
+            monkeypatch.setattr(qdop, "_faturado", faturado)
+            outro = db.get_conn()
+            try:
+                outro.execute("UPDATE aditivos SET delta_valor_centavos=delta_valor_centavos+2000000 WHERE contrato_id=?", (cid,))
+                outro.execute("UPDATE medicoes SET valor_protocolado_centavos=valor_protocolado_centavos+2000000 "
+                              "WHERE contrato_id=? AND numero=2 AND tipo='execucao'", (cid,))
+                outro.commit()
+            finally:
+                outro.close()
+        return faturado(conn, contrato_id, pct, reajuste)
+
+    monkeypatch.setattr(qdop, "_faturado", intercalar)
+    assert contrato() == antes
+    depois = contrato()
+    assert depois["saldo"] == antes["saldo"]
+    assert depois["faturados"] == antes["faturados"] + 1_000_000
+    assert not c.in_transaction
+
+
 def test_tabela_de_obras_usa_o_vigente_de_execucao_e_o_qdop_nao_muda(cenario):
     """#262 (gate Sol S1): na tabela de obras da Diretoria, PI+VA, VA, saldo e percentuais a precos iniciais; o
     reajuste so' na coluna propria. O QDOP exportado fica como esta' (#352, QDOP com saldo a precos iniciais)."""

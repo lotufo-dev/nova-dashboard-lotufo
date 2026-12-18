@@ -295,7 +295,7 @@ export const TELAS = [
     espera: ".ob-lista .ob-andamento", simular: comCarteira },
   // o QDOP abre numa janela: no computador pelo botao, no celular pelo menu "Exportar" (o segundo passo, no computador,
   // so' clica o titulo da janela ja' aberta)
-  { rota: "obras", id: "obras-qdop", caminho: "/obras", perfis: TODOS, antes: ".ob-lista", espera: "dialog[open].k-janela table:visible",
+  { rota: "obras", id: "obras-qdop", caminho: "/obras", perfis: TODOS, antes: ".ob-lista", espera: "dialog[open].k-janela .ob-qdop__totais tfoot td:last-child:visible",
     passos: [{ clicar: '#conteudo .ob-acoes-largas button:has-text("Exportar QDOP"):visible, #conteudo .ob-acoes-estreitas button:visible' },
       { clicar: '[role=menuitem]:has-text("Exportar QDOP"):visible, dialog[open].k-janela h2' }] },
   // a pagina do contratante de antes abre a lista no chip dele

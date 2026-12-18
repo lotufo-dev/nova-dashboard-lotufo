@@ -113,11 +113,16 @@
   border-right: 1px solid var(--ta-cinza-200); font-weight: 500; }
 .ta .ob-qdop__tabela > .k-tabela__cabeca > tr > :is(.ob-fixa1, .ta .ob-fixa2) { z-index: 3; }
 .ta .ob-qdop__rolagem { --k-rolagem-limite: max(320px, calc(100dvh - 420px)); }
-/* totais: tabela a partir de 768, três blocos de rótulo e valor abaixo (sem rolagem lateral a 390) */
-.ta .ob-qdop__pilha { display: none; }
+.ta .ob-qdop__rotulo { display: none; }
+/* No celular, os rótulos visuais repetem os cabeçalhos que o leitor de tela continua a usar. */
 @media (max-width: 767px) {
-  .ta .ob-qdop__totais { display: none; }
-  .ta .ob-qdop__pilha { display: flex; }
+  .ta .ob-qdop__totais :is(table, tbody, tfoot, tr, th) { display: block; }
+  .ta .ob-qdop__totais thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ta .ob-qdop__totais tr { padding: var(--k-espaco-3) var(--k-espaco-4); }
+  .ta .ob-qdop__totais tr > th, .ta .ob-qdop__totais tr > td { padding: var(--k-espaco-1) 0; border: 0; }
+  .ta .ob-qdop__totais tr > td { display: flex; justify-content: space-between; flex-wrap: wrap; column-gap: var(--k-espaco-2); }
+  .ta .ob-qdop__rotulo { display: inline; color: var(--ta-cinza-700); }
+  .ta .ob-qdop__totais tbody tr { border-bottom: 1px solid var(--ta-cinza-100); }
   .ta .ob-qdop__rolagem { --k-rolagem-limite: 70vh; }
   .ta .ob-qdop__tabela .ob-fixa2 { width: 150px; min-width: 150px; max-width: 150px; }
 }

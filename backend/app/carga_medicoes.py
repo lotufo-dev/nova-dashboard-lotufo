@@ -5,11 +5,11 @@ GRAVAR (`gravar`): com o ensaio conferido, numa transacao so' por obra, cria as 
 que ja' existem sem sobrescrever nada (issue #260): aprovado diferente vira evento novo de atesto com a fonte (o
 vigente e' o ultimo), duplicata (coluna `cancelar`) e' cancelada com motivo e competencia errada (coluna
 `corrige competência`) e' corrigida com a auditoria. O pedido de medicao existente nunca muda: foi congelado no
-protocolo. A chave e' (obra, numero, tipo).
+protocolo. A chave e' (obra, numero, tipo) e, para reajuste, inclui a competencia (migracao 124).
 
 Categorias por linha: `nova` (nao existe medicao com a chave), `igual` (competencia, pedido e aprovado iguais
 aos do banco), `valor diferente` (pedido ou aprovado diferem do banco), `incompleta` (o CSV deixa vazio um valor
-que o banco tem), `conflito` (o mesmo numero e tipo com outra competencia, no banco ou noutra linha do CSV, ou
+que o banco tem), `conflito` (execucao ou projeto de mesmo numero com outra competencia, no banco ou no CSV, ou
 medicao cancelada/desistida no banco), `cancelamento` (duplicata a cancelar) e `correção` (competencia errada no
 banco, com `corrige competência`). Linha que nao se le vira `erro`, com o numero da linha do arquivo.
 """
@@ -262,14 +262,18 @@ def _janela(conn, contrato) -> tuple[str, str] | None:
     return (ini[:7], fim[:7]) if ini and fim else None
 
 
+def _chave(numero, tipo, competencia):
+    return numero, tipo, competencia if tipo == "reajuste" else None
+
+
 def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
     """Relatorio do ensaio. `obra` padrao: o nome do arquivo sem extensao. So' le o banco."""
     obra = obra or caminho.stem
     contrato = contrato_da_obra(conn, obra)
     janela = _janela(conn, contrato)
-    existentes = {(m["numero"], m["tipo"]): m for m in conn.execute(
-        "SELECT id, numero, tipo, competencia, estado, valor_protocolado_centavos, valor_atestado_centavos, "
-        "planilha_enviada_em FROM medicoes WHERE contrato_id=?", (contrato["id"],))}
+    existentes = {_chave(m["numero"], m["tipo"], m["competencia"]): m for m in conn.execute(
+        "SELECT id, contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, valor_atestado_centavos, "
+        "planilha_enviada_em, nota_emitida_em, nf_emitida_em, congelada FROM medicoes WHERE contrato_id=?", (contrato["id"],))}
     lidas = []
     for n_linha, bruto in ler_csv(caminho):
         tipo_csv = bruto.get("tipo", "")
@@ -279,11 +283,11 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
             lidas.append((item, _interpretar(bruto, janela)))
         except ValueError as e:
             lidas.append(({**item, "categoria": "erro", "detalhe": str(e)}, None))
-    # O mesmo (nº, tipo) com mais de uma competencia no CSV: TODAS as linhas do grupo sao conflito
+    # Execucao e projeto nao podem repetir o numero em outra competencia. Reajustes podem.
     grupos = {}
     for item, d in lidas:
         if d is not None:
-            grupos.setdefault((d["numero"], d["tipo"]), []).append((item["linha"], d["competencia"]))
+            grupos.setdefault(_chave(d["numero"], d["tipo"], d["competencia"]), []).append((item["linha"], d["competencia"]))
     linhas, vistas = [], {}
     for item, d in lidas:
         if d is None:
@@ -291,7 +295,7 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
             continue
         rotulo_tipo = ROTULOS[d["tipo"]]
         item = {**item, "numero": d["numero"], "tipo": rotulo_tipo, "competencia": d["competencia"]}
-        chave = (d["numero"], d["tipo"])
+        chave = _chave(d["numero"], d["tipo"], d["competencia"])
         grupo = grupos[chave]
         if len({comp for _, comp in grupo}) > 1:
             outras = ", ".join(f"linha {n} {comp}" for n, comp in grupo if comp != d["competencia"])
@@ -307,6 +311,19 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
         if d["cancelar"] is not None:
             linhas.append(_classificar_cancelamento(item, d, m, existentes, grupos))
             continue
+        if d["tipo"] == "reajuste" and d["corrige_competencia"]:
+            # O CSV informa só o destino. A origem precisa ser única e não pode ter outra linha no arquivo.
+            origens = [k for k in existentes if k[:2] == chave[:2]]
+            # Um destino idêntico já foi aplicado. Com vários meses, nunca use a marca para alterar valores.
+            repetida = (m is not None and d["valor_pedido"] == m["valor_protocolado_centavos"]
+                        and d["valor_aprovado"] == m["valor_atestado_centavos"])
+            if not repetida and (len(origens) != 1 or (m is None and any(
+                    k != chave and k[:2] == chave[:2] for k in grupos))):
+                linhas.append({**item, "categoria": "conflito",
+                               "detalhe": "não há um único reajuste de origem para corrigir a competência"})
+                continue
+            if m is None:
+                m = existentes[origens[0]]
         if m is None and d["valor_pedido"] is None:
             # Medicao historica nasce protocolada e congelada: sem o pedido ela ficaria congelada sem valor, e o
             # primeiro preenchimento depois nao passaria pelo documento (gate Sol da #259)
@@ -318,7 +335,9 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
             # docs/adr/0006: a medicao nova nasce no estado que as colunas da linha provam (`etapa_da_linha`)
             etapa = etapa_da_linha(d)
             nova = {**item, "categoria": "nova", "detalhe": "", "dados": d, "etapa": etapa}
-            if etapa != "protocolada":
+            if etapa == "boletim_recebido" and d["valor_aprovado"] == 0:
+                nova["entra_como"] = "aprovada com R$ 0,00 (encerra se não houver valor no par)"
+            elif etapa != "protocolada":
                 nova["entra_como"] = ROTULO_ETAPA[etapa] + (
                     " (sem a data do envio)" if etapa == "em_analise" and not d["data_envio"] else "")
             linhas.append(nova)
@@ -344,8 +363,8 @@ def ensaiar(conn, caminho: Path, obra: str | None = None) -> dict:
             linhas.append({**item, "categoria": categoria, "detalhe": "; ".join(difs + vazios),
                            "dados": d, "medicao_id": m["id"]})
     _conferir_correcoes(conn, linhas, existentes)
-    totais = {c: sum(1 for li in linhas if li["categoria"] == c) for c in CATEGORIAS}
     _avisar_nfs(conn, contrato["id"], linhas)
+    totais = {c: sum(1 for li in linhas if li["categoria"] == c) for c in CATEGORIAS}
     avisos_nf = {"janela": sum(1 for li in linhas if li.get("aviso_nf") == "janela"),
                  "nao_encontrada": sum(1 for li in linhas if li.get("aviso_nf") == "nao_encontrada")}
     return {"obra": obra, "contrato": contrato["nome_curto"], "contrato_id": contrato["id"], "linhas": linhas,
@@ -381,23 +400,46 @@ def _inicio_janela_rm() -> str:
     return f"{meses // 12:04d}-{meses % 12 + 1:02d}"
 
 
+def _numero_nf(nf: str) -> int | None:
+    # O CSV aceita até 20 caracteres, inclusive zeros à esquerda. Só o número precisa caber no INTEGER do SQLite.
+    numero = int(nf) if nf.isdigit() else None
+    return numero if numero is not None and numero < 2**63 else None
+
+
 def _avisar_nfs(conn, contrato_id: int, linhas: list[dict]) -> None:
     """Linha `nova` cuja NF nao esta' no banco ganha `aviso_nf`: `janela` se a competencia e' anterior a' janela
     do RM (a nota so' existe la' fora: `conciliacao antiga` liga depois), `nao_encontrada` se esta' dentro dela
-    (possivel erro de digitacao). So' aviso: a gravacao nao muda. Sem coligada no RM nao ha' como saber."""
+    (possivel erro de digitacao). NF já vinculada ou repetida em outra linha é conflito para a nova medição:
+    a carga não conhece o valor de cada parte da nota."""
     achado = conn.execute("SELECT e.coligada_rm FROM contratos c JOIN entidades e "
                           "ON e.id=COALESCE(c.entidade_id, 1) WHERE c.id=?", (contrato_id,)).fetchone()
-    if not achado or achado[0] is None:
-        return
-    coligada = achado[0]
+    coligada = achado[0] if achado else None
     inicio = _inicio_janela_rm()
+    # Mesmo fora da janela do RM, o CSV pode identificar a nota numa medição já carregada.
+    vistas = {}
+    for li in linhas:
+        if li["categoria"] not in ("nova", "cancelamento") and "dados" in li:
+            for nf in li["dados"]["nfs"]:
+                vistas[int(nf) if nf.isdigit() else nf] = li["linha"]
     for li in linhas:
         if li["categoria"] != "nova":
             continue
         for nf in li["dados"]["nfs"]:
-            numero = int(nf) if nf.isdigit() and len(nf) <= 18 else None
-            if conn.execute("SELECT 1 FROM notas_fiscais WHERE coligada=? AND situacao='ativa' AND "
-                            "(numero=? OR numero_int=?)", (coligada, nf, numero)).fetchone():
+            numero = _numero_nf(nf)
+            primeira = vistas.setdefault(int(nf) if nf.isdigit() else nf, li["linha"])
+            if primeira != li["linha"]:
+                _virar(li, "conflito", f"NF {nf} também na linha {primeira}. Para partilhar, use ligar_nf com valor")
+                break
+            if coligada is None:
+                continue
+            notas = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM nf_alocacoes a WHERE a.nota_id=n.id AND a.desfeita_em IS NULL) "
+                "FROM notas_fiscais n WHERE coligada=? AND situacao='ativa' AND (numero=? OR numero_int=?)",
+                (coligada, nf, numero)).fetchall()
+            if any(n[0] for n in notas):
+                _virar(li, "conflito", f"NF {nf} já está em outra medição. Para partilhar, use ligar_nf com valor")
+                break
+            if notas:
                 continue
             if li["competencia"] < inicio:
                 li["aviso_nf"] = "janela"
@@ -410,7 +452,7 @@ def _avisar_nfs(conn, contrato_id: int, linhas: list[dict]) -> None:
 def _classificar_cancelamento(item: dict, d: dict, m, existentes: dict, grupos: dict) -> dict:
     """Linha com `cancelar`: a medicao do banco e' duplicata da que tem o nº em `cancelar` (mesmo tipo)."""
     rotulo = ROTULOS[d["tipo"]]
-    substituta = (d["cancelar"], d["tipo"])
+    substituta = _chave(d["cancelar"], d["tipo"], d["competencia"])
     if m is None:
         return {**item, "categoria": "erro", "detalhe": f"cancelar: não há {d['numero']}ª {rotulo} no banco"}
     if m["estado"] == "cancelada":
@@ -437,26 +479,49 @@ def _conferir_correcoes(conn, linhas: list[dict], existentes: dict) -> None:
       do painel a medicao verdadeira);
     - duplicata com NF vinculada nao se cancela: a nota ficaria solta no a receber, contando de novo o que a
       substituta ja' conta; vincula-se a nota a' substituta antes;
-    - corrigir a competencia de um nº nao pode separar a outra metade (execucao x reajuste do mesmo nº, que o
-      envio ao orgao casa por nº e competencia), a menos que o CSV corrija as duas;
+    - a mudanca de competencia deve preservar o par de envio, inclusive o de projeto;
     - correcao (cancelamento, competencia, aprovado novo) leva a fonte: e' o que a auditoria guarda."""
     from app import medicoes   # import local: medicoes importa sincronizacao_rm, que importa notas
-    canceladas = {(li["dados"]["numero"], li["dados"]["tipo"]) for li in linhas if li["categoria"] == "cancelamento"}
-    novas_comp = {(li["dados"]["numero"], li["dados"]["tipo"]): li["dados"]["competencia"]
+    por_id = {m["id"]: m for m in existentes.values()}
+    canceladas = {li["medicao_id"] for li in linhas if li["categoria"] == "cancelamento"}
+    novas_comp = {li["medicao_id"]: li["dados"]["competencia"]
                   for li in linhas if li["categoria"] == "correção"}
+    execucoes = {(m["numero"], novas_comp.get(m["id"], m["competencia"])) for m in por_id.values()
+                 if m["tipo"] == "execucao" and m["estado"] not in ESTADOS_TERMINAIS and m["id"] not in canceladas}
+    execucoes.update((li["numero"], li["competencia"]) for li in linhas
+                     if li["categoria"] == "nova" and li["dados"]["tipo"] == "execucao")
+    alterados = {li["numero"] for li in linhas if li["categoria"] in ("nova", "correção")}
+    for reajuste in por_id.values():
+        if reajuste["tipo"] != "reajuste" or reajuste["estado"] in ESTADOS_TERMINAIS or reajuste["id"] in canceladas:
+            continue
+        numero = reajuste["numero"]
+        destino = novas_comp.get(reajuste["id"], reajuste["competencia"])
+        if numero not in alterados or (numero, destino) not in execucoes:
+            continue
+        par = medicoes.outra_metade(conn, reajuste)
+        if par is not None and par["tipo"] == "projeto" and par["id"] not in canceladas:
+            for li in linhas:
+                if li["categoria"] in ("nova", "correção") and li["numero"] == numero and (
+                        li["dados"]["tipo"] == "execucao" or li.get("medicao_id") == reajuste["id"]):
+                    _virar(li, "conflito", "a execução passaria a usar o reajuste do projeto")
     for li in linhas:
         d = li.get("dados")
+        atual = por_id.get(li.get("medicao_id"))
         if li["categoria"] == "cancelamento":
-            if (d["cancelar"], d["tipo"]) in canceladas:
+            alvo = existentes.get(_chave(d["cancelar"], d["tipo"], d["competencia"]))
+            if alvo is not None and alvo["id"] in canceladas:
                 _virar(li, "erro", f"cancelar: a {d['cancelar']}ª {ROTULOS[d['tipo']]} que a substitui também é "
                                    "cancelada neste CSV")
+                continue
+            if alvo is not None and d["tipo"] == "reajuste" and alvo["id"] in novas_comp:
+                _virar(li, "conflito", "cancelar: a substituta muda de competência neste CSV")
                 continue
             nfs = _nfs_vinculadas(conn, li["medicao_id"])
             if nfs:
                 _virar(li, "conflito", f"tem a NF {', '.join(nfs)} vinculada: vincule-a à {d['cancelar']}ª antes de "
                                        "cancelar a duplicata")
                 continue
-            dup = existentes[(d["numero"], d["tipo"])]
+            dup = atual
             estado = dup["estado"]
             # gate Sol da PR #468: o estado sai em portugues no relatorio, nao o codigo interno
             no_estado = f"no banco a medição está {medicoes.rotulo_estado(estado)}"
@@ -481,12 +546,11 @@ def _conferir_correcoes(conn, linhas: list[dict], existentes: dict) -> None:
                 _virar(li, "conflito", f"{doc} é dela; cancele pela tela")
                 continue
         if li["categoria"] == "correção":
-            atual = existentes[(d["numero"], d["tipo"])]
             nfs = _nfs_vinculadas(conn, li["medicao_id"])
             na_planilha = atual["estado"] in medicoes.ESTADOS_PLANILHA     # revisor da #281: a planilha leva o periodo
             # #383: a planilha/carta enviada ao orgao (#282) congela a competencia em qualquer estado seguinte
             # (protocolada sem NF inclusive); a data fica na medicao mesmo depois do protocolo
-            enviada = bool(atual["planilha_enviada_em"])
+            enviada = _planilha_saiu(conn, atual)
             no_espelho = atual["estado"] in ("espelho_gerado", "espelho_enviado", "nota_emitida")
             if nfs or na_planilha or enviada or no_espelho:
                 # espelho e nota levam a competencia antiga: mudar so' a medicao os separaria
@@ -496,21 +560,16 @@ def _conferir_correcoes(conn, linhas: list[dict], existentes: dict) -> None:
                                           else "na planilha/carta enviada ao órgão" if enviada else "no espelho")
                                        + ": corrija pela tela")
                 continue
-            anteriores = [m["competencia"] for (n, t), m in existentes.items()
+            anteriores = [m["competencia"] for (n, t, _), m in existentes.items()
                           if t == d["tipo"] and n < d["numero"] and m["estado"] not in ESTADOS_TERMINAIS]
             if anteriores and d["competencia"] < max(anteriores):
                 li["detalhe"] += f"; aviso: fica antes de uma medição anterior, em {max(anteriores)}"
-        if li["categoria"] == "correção" and d["tipo"] in ("execucao", "reajuste"):
-            for tipo in ("execucao", "reajuste"):     # o par que o envio ao orgao casa; projeto anda sozinho
-                outra = existentes.get((d["numero"], tipo))
-                if (tipo != d["tipo"] and outra is not None and outra["estado"] not in ESTADOS_TERMINAIS
-                        and outra["competencia"] == existentes[(d["numero"], d["tipo"])]["competencia"]
-                        and novas_comp.get((d["numero"], tipo)) != d["competencia"]):
-                    _virar(li, "conflito", f"a {d['numero']}ª de {ROTULOS[tipo]} continua em {outra['competencia']}: "
-                                           "corrija as duas no mesmo CSV")
-                    break
+            outra = medicoes.outra_metade(conn, atual)
+            if outra is not None and novas_comp.get(outra["id"]) != d["competencia"]:
+                _virar(li, "conflito", f"a {d['numero']}ª de {ROTULOS[outra['tipo']]} continua em {outra['competencia']}: "
+                                       "corrija as duas no mesmo CSV")
+                continue
         if li["categoria"] in ("valor diferente", "correção") and d["valor_pedido"] is not None:
-            atual = existentes[(d["numero"], d["tipo"])]
             gravado = atual["valor_protocolado_centavos"]
             if d["valor_pedido"] != gravado and _planilha_saiu(conn, atual):
                 # #387: o primeiro preenchimento do pedido nao passa depois do envio (`medicoes.definir_valor`
@@ -522,16 +581,15 @@ def _conferir_correcoes(conn, linhas: list[dict], existentes: dict) -> None:
                                                "vazio no CSV"))
                 continue
         if (li["categoria"] in ("valor diferente", "correção") and d["valor_aprovado"] is not None
-                and d["valor_aprovado"] != existentes[(d["numero"], d["tipo"])]["valor_atestado_centavos"]
-                and medicoes.tem_boletim(conn, li["medicao_id"])):
+                and d["valor_aprovado"] != atual["valor_atestado_centavos"]
+                and (medicoes.tem_boletim(conn, li["medicao_id"]) or medicoes.encerrada_por_zero(conn, atual))):
             # #471: com boletim registrado, o aprovado so' muda por boletim novo, com o documento (na tela,
             # `medicoes.definir_valor` recusa com APROVADO_PELO_BOLETIM, #284); a gravacao recusa pelo mesmo ensaio
             _virar(li, "conflito", "o aprovado vem do boletim do órgão: registre um boletim novo pela tela")
             continue
-        m = existentes.get((d["numero"], d["tipo"])) if d else None
         escreve = li["categoria"] in ("cancelamento", "correção") or (li["categoria"] == "valor diferente" and (
-            (d["valor_aprovado"] is not None and d["valor_aprovado"] != m["valor_atestado_centavos"])
-            or (d["valor_pedido"] is not None and m["valor_protocolado_centavos"] is None)))   # 1o preenchimento
+            (d["valor_aprovado"] is not None and d["valor_aprovado"] != atual["valor_atestado_centavos"])
+            or (d["valor_pedido"] is not None and atual["valor_protocolado_centavos"] is None)))   # 1o preenchimento
         if escreve and not d["fonte"]:
             _virar(li, "erro", "correção sem fonte: diga na coluna fonte o documento que corrige")
 
@@ -566,8 +624,8 @@ def gravar(conn, usuario_id: int, caminho: Path, obra: str | None = None) -> dic
     roda de novo. `igual` passa (rodar duas vezes nao duplica). `valor diferente` e `incompleta` nao mexem na
     medicao existente: correcao e' evento novo (issue #260).
 
-    Medicao nova: estado `protocolada` e congelada (e' historico: o pedido ja' saiu), valor pedido como
-    protocolado, aprovado como evento de atesto (data, meio, processo e fonte), protocolo da nota quando o CSV
+    Medicao nova: a etapa que a linha prova, valor pedido como protocolado, aprovado como evento
+    de atesto (data, meio, processo e fonte), protocolo da nota quando o CSV
     traz a data. A NF do CSV, achada no RM da empresa do contrato, e' vinculada; se o RM ja' tem a baixa que
     cobre os titulos, a regra de sempre (`sincronizacao_rm._recebimentos`) passa a medicao a `recebida`, com a
     data da baixa."""
@@ -605,7 +663,17 @@ def gravar(conn, usuario_id: int, caminho: Path, obra: str | None = None) -> dic
                 vinculadas.append(mid)
         sincronizacao_rm._recebimentos(conn, vinculadas)
         from app import medicoes   # import local: medicoes importa sincronizacao_rm, que importa notas
+        # Só depois de conhecer o pedido e o aprovado de ambas as metades, em qualquer ordem no CSV.
+        alteradas = {**criadas, **{li["medicao_id"]: li for li in corrigidas if li["categoria"] != "cancelamento"}}
+        encerradas = set()
+        for mid, li in alteradas.items():
+            if mid not in encerradas and li["dados"]["valor_aprovado"] == 0:
+                encerradas.update(medicoes.encerrar_aprovadas_zero(conn, usuario_id, mid, None))
+        for mid in encerradas & alteradas.keys():
+            alteradas[mid]["acao"] += "; encerrada sem valor"
         for mid, li in criadas.items():
+            if mid in encerradas:
+                continue
             estado = conn.execute("SELECT estado FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
             if estado == "recebida":
                 li["acao"] += "; recebida (baixa no RM)"
@@ -699,6 +767,8 @@ def _corrigir(conn, usuario_id: int, li: dict) -> tuple[str, bool]:
     m = conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone()
     feito, gravou = [], False
     if m["competencia"] != d["competencia"]:
+        if _planilha_saiu(conn, m):
+            raise ValueError("Medição alterada concorrentemente (planilha/carta enviada): a competência não pôde ser corrigida")
         # #383: `planilha_enviada_em IS NULL` defende da corrida com o envio da planilha/carta (#282), que congela
         # a competencia entre o ensaio e a gravacao
         cur = conn.execute("UPDATE medicoes SET competencia=? "
@@ -762,7 +832,7 @@ def _vincular_nfs(conn, usuario_id: int, medicao_id: int, d: dict, contrato_id: 
         return f"; NF {rotulo} não vinculada (o contrato não tem centro de custo do RM no cadastro)", False
     achadas, problemas = [], []
     for nf in d["nfs"]:
-        numero = int(nf) if nf.isdigit() and len(nf) <= 18 else None
+        numero = _numero_nf(nf)
         notas = conn.execute("SELECT id, valor_centavos, centro_custo FROM notas_fiscais WHERE coligada=? AND "
                              "situacao='ativa' AND (numero=? OR numero_int=?)", (coligada, nf, numero)).fetchall()
         if len(notas) != 1:

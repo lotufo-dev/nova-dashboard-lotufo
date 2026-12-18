@@ -83,6 +83,32 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
   beforeEach(() => { responder(); });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
+  it("separa o encerramento com zero das baixas e não marca nota ou pagamento", async () => {
+    const dados = mes("2026-10");
+    dados.grupos[0].linhas.push(linha(28, "Ponte Alfa", "SES-MT", "sem_valor", {
+      aprovado_centavos: 0, etapas: { boletim: feito("2026-11-12") },
+    }));
+    dados.faixas.todos.etapas.push({ etapa: "sem_valor", linhas: 1, obras: 1, valor_centavos: 0 });
+    api.mockResolvedValueOnce(dados);
+    const tabela = await abrir();
+    fireEvent.click(faixa().getByRole("button", { name: /Encerrada sem valor/ }));
+    expect(busca().etapa).toBe("sem-valor");
+    expect(screen.getByRole("link", { name: "Exportar CSV" }).getAttribute("href")).toContain("etapa=sem_valor");
+    const linhas = linhasDa(tabela);
+    expect(linhas).toHaveLength(1);
+    expect(texto(linhas[0])).toContain("Encerrada sem valor");
+    expect(linhas[0].querySelectorAll(".med-feito")).toHaveLength(1);
+  });
+
+  it("mostra R$ 0,00 no total quando só há encerramento sem valor", async () => {
+    const dados = mes("2026-10");
+    dados.faixas.todos = { etapas: [{ etapa: "sem_valor", linhas: 1, obras: 1, valor_centavos: 0 }],
+      total_centavos: 0, obras: 1, obras_enviaram: 1 };
+    api.mockResolvedValueOnce(dados);
+    await abrir();
+    expect(texto(document.querySelector(".k-faixa-etapas__total .k-faixa-etapas__valor"))).toBe("R$ 0,00");
+  });
+
   it("a competência no título, com as setas, o \"Voltar para a competência atual\", o valor integral e o link do Financeiro", async () => {
     await abrir();
     expect(api).toHaveBeenCalledWith("/api/medicoes/mes?competencia=2026-10");

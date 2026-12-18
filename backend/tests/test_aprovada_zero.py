@@ -65,20 +65,57 @@ def test_zero_com_o_par_aprovado_com_valor_fica_em_espelhos(ambiente):
     assert medicoes.detalhe(conn, rj)["estado"] == "boletim_recebido"
 
 
-def test_zero_com_o_par_sem_pedido_e_sem_boletim_se_encerra_sozinha(ambiente):
+@pytest.mark.parametrize("pedido", [None, 0])
+def test_zero_com_o_par_sem_pedido_e_sem_boletim_se_encerra_sozinha(ambiente, pedido):
     conn, u, cid = ambiente
     ex = _medicao(conn, cid, "execucao", "planilha_enviada", 1_000_00)
-    rj = _medicao(conn, cid, "reajuste", "prevista", None)
+    rj = _medicao(conn, cid, "reajuste", "prevista", pedido)
     assert _boletim(conn, u, ex, 0)["estado"] == "recebida"
+    assert medicoes.detalhe(conn, ex)["encerrada_por_zero"] is True
     assert medicoes.detalhe(conn, rj)["estado"] == "prevista"
+
+
+def test_ultima_recebida_da_obra_nao_e_o_encerramento_sem_valor(ambiente):
+    from app import ficha_obra
+    conn, u, cid = ambiente
+    mid = _medicao(conn, cid, "execucao", "planilha_enviada", 100_01)
+    _boletim(conn, u, mid, 0)
+    assert ficha_obra._ultima(conn, cid) is None
+    paga = _medicao(conn, cid, "execucao", "recebida", 100_01, numero=41)
+    assert ficha_obra._ultima(conn, cid)["id"] == paga
+
+
+@pytest.mark.parametrize("registro", ["protocolo", "nota", "excluida"])
+def test_zero_com_historico_de_cobranca_nao_reabre_nem_some_da_ficha(ambiente, registro):
+    from app import ficha_obra, sincronizacao_rm
+    conn, u, cid = ambiente
+    mid = _medicao(conn, cid, "execucao", "recebida", 1001)
+    conn.execute("UPDATE medicoes SET valor_atestado_centavos=0, recebida_em='2026-02-11' WHERE id=?", (mid,))
+    if registro == "protocolo":
+        conn.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem) VALUES (?, '2026-02-10', 'manual')", (mid,))
+    else:
+        nid = conn.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, valor_centavos, emissao) "
+                           "VALUES (1, 9001, '77', 1001, '2026-02-10')").lastrowid
+        conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem) "
+                     "VALUES (?, ?, 1001, 'manual')", (mid, nid))
+        if registro == "excluida":
+            conn.execute("UPDATE notas_fiscais SET excluida_rm_em='2026-02-12' WHERE id=?", (nid,))
+            conn.execute("UPDATE nf_alocacoes SET desfeita_em='2026-02-12', motivo_desfazer=? WHERE nota_id=?",
+                         (sincronizacao_rm.MOTIVO_EXCLUIDA_RM, nid))
+    conn.commit()
+    assert medicoes.detalhe(conn, mid)["encerrada_por_zero"] is False
+    assert ficha_obra._ultima(conn, cid)["id"] == mid
+    assert _boletim(conn, u, mid, 1001, data="2026-02-13")["estado"] == "recebida"
 
 
 def test_boletim_novo_com_valor_reabre_a_encerrada_por_zero(ambiente):
     conn, u, cid = ambiente
     mid = _medicao(conn, cid, "execucao", "planilha_enviada", 1_000_00)
     _boletim(conn, u, mid, 0)
+    assert medicoes.detalhe(conn, mid)["encerrada_por_zero"] is True
     assert _boletim(conn, u, mid, 700_00, data="2026-02-12", sha="c")["estado"] == "boletim_recebido"
     m = medicoes.detalhe(conn, mid)
+    assert m["encerrada_por_zero"] is False
     assert (m["estado"], m["recebida_em"], m["valor_atestado_centavos"]) == ("boletim_recebido", None, 700_00)
 
 

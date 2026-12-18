@@ -5,7 +5,7 @@ import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
   casaBusca, compAbrev, compCurta, competenciasDe, compSoma, contagemPorContratante, contratantesDe, filtrar,
-  filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
+  ETAPAS_MES, filtrosDaBusca, GRUPO_DE_QUEM, paraBusca, ROTULO_DA_ETAPA, ROTULO_DO_ATO, ultimaMedicao, type LinhaDaLista, type LinhaDoMes,
   type ListaMedicoes, type Mes,
 } from "./listaMedicoes";
 import type { Usuario } from "./Login";
@@ -273,8 +273,7 @@ function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca
 
 /** A linha menos adiantada da obra na competencia (a que a janela descreve). */
 function situacaoDa(linhas: LinhaDoMes[]): LinhaDoMes | null {
-  const ordem = ["a_enviar", "em_analise", "boletim", "nota", "protocolado", "recebido"];
-  return [...linhas].sort((a, b) => ordem.indexOf(a.etapa) - ordem.indexOf(b.etapa))[0] ?? null;
+  return [...linhas].sort((a, b) => ETAPAS_MES.indexOf(a.etapa) - ETAPAS_MES.indexOf(b.etapa))[0] ?? null;
 }
 
 /** "Escolha a obra": as obras ativas da competencia atual, com a situacao de cada uma nela. A obra que ja' tem medicao na
@@ -282,12 +281,17 @@ function situacaoDa(linhas: LinhaDoMes[]): LinhaDoMes | null {
 function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
   const { dados, erro, tentar, lendo } = useLeitura<Mes>("/api/medicoes/mes");
   const [q, setQ] = useState("");
-  const [escolhida, setEscolhida] = useState<number | null>(null);
+  const [selecao, setEscolhida] = useState<number | null>(null);
   const linhas = dados ? dados.grupos.flatMap(g => g.linhas).filter(l => l.ativa) : [];      // so' as obras ativas
   const porObra = new Map<number, LinhaDoMes[]>();
   for (const l of linhas) porObra.set(l.contrato_id, [...(porObra.get(l.contrato_id) ?? []), l]);
   const obras = [...porObra.values()].map(ls => ls[0]).filter(l => casaBusca(l, q))
     .sort((a, b) => a.obra.localeCompare(b.obra, "pt-BR"));
+  const escolhida = obras.find(o => o.contrato_id === selecao)?.contrato_id ?? null;
+  const buscar = (busca: string) => {
+    setQ(busca);
+    if (!obras.some(o => o.contrato_id === selecao && casaBusca(o, busca))) setEscolhida(null);
+  };
   const fora = q.trim() && dados ? dados.encerramento.filter(o => casaBusca(o, q)) : [];
   const comp = dados?.competencia ?? "";
   const texto = (l: LinhaDoMes | null) => {
@@ -307,7 +311,7 @@ function JanelaNovaMedicao({ aoFechar, ir }: { aoFechar: () => void; ir: Ir }) {
       <div className="k-campo">
         <label className="k-campo__rotulo" htmlFor="med-janela-busca">Obra</label>
         {/* a busca e' o primeiro controle da janela: a Janela poe o foco nela ao abrir */}
-        <ProcuraKit id="med-janela-busca" rotulo="Obra" espera="Nome ou nº da obra…" largo valor={q} aoMudar={setQ} />
+        <ProcuraKit id="med-janela-busca" rotulo="Obra" espera="Nome ou nº da obra…" largo valor={q} aoMudar={buscar} />
         {erro && !dados && <Falha variante="compacta" aoTentar={tentar} tentando={lendo}>Não foi possível ler as obras: {erro}</Falha>}
         {!dados && !erro && <p className="k-apoio" role="status">Carregando as obras…</p>}
         {dados && (

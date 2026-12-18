@@ -221,6 +221,33 @@ def test_recorte_e_csv_no_valor_cheio(conn, cenario):
 
 # --- rotas ------------------------------------------------------------------------------------------------------
 
+def test_encerrada_sem_valor_nao_aparece_como_pagamento(client_admin, monkeypatch):
+    from app import fechamento, financeiro_csv, tempo
+    from tests.test_fila_medicoes import _orgao
+    monkeypatch.setattr(tempo, "hoje_local", lambda: HOJE)
+    c = db.get_conn()
+    cid = _obra(c, "Alfa", _orgao(c, "alfa", "Alfa", "sinfra"))
+    mid = _medicao(c, cid, 1, "recebida", pedido=1001, aprovado=0, atestado_em="2026-11-01", recebida_em="2026-11-01")
+    c.commit()
+    mes = fechamento._fechamento(c, HOJE)["meses"][0]
+    concluida, = fila_medicoes.fila(c, HOJE, MES)["concluidas"]
+    assert concluida["encerrada_por_zero"] and concluida["recebida_em"] is None
+    c.close()
+    linha = mes["obras"][0]["medicoes"][0]
+    assert financeiro_csv._situacao_da_medicao(linha) == "Encerrada sem valor"
+    assert mes["sem_protocolo"] == 0
+    r = client_admin.get("/api/medicoes/mes").json()
+    x = _linhas(r)[mid]
+    assert (x["etapa"], x["valor_centavos"], x["acao"], x["parada"]) == ("sem_valor", 0, None, None)
+    assert not {"nota", "protocolado", "recebido"} & x["etapas"].keys()
+    matriz = client_admin.get("/api/medicoes/12-meses").json()
+    celula = next(o for g in matriz["grupos"] for o in g["obras"] if o["contrato_id"] == cid)["celulas"][-1]
+    assert (celula["etapa"], celula["situacao"]) == ("sem_valor", "sem_valor")
+    csv = client_admin.get("/api/medicoes/mes.csv?etapa=sem_valor").content.decode("utf-8-sig").splitlines()
+    assert len(csv) == 2 and "Encerrada sem valor" in csv[1]
+    assert csv[1].split(";")[medicoes_mes.CABECALHO_CSV.index("data_recebido")] == ""
+
+
 def test_rotas_do_mes_e_dos_12_meses(client_admin):
     hoje = datetime.date.today()
     r = client_admin.get("/api/medicoes/mes")
