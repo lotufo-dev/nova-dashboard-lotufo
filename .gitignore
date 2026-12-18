@@ -41,6 +41,10 @@ monitor-siga/dados/
 # Worktrees das sessoes paralelas do Claude (juncoes criadas por .claude/hooks/preparar-worktree.ps1)
 .claude/worktrees/
 
+# Capturas locais de auditoria e cópias locais dos scripts já mantidos em .claude/hooks/.
+/_auditoria-videos/
+/.codex/hooks/
+
 # Repositorio publico: o que e' da maquina do dono ou tem dado real nunca entra. prototipos/login-3d continua rastreado (launch.json e login usam)
 PENDENCIAS.md
 cobranca.ps1

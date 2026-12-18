@@ -19,8 +19,9 @@ def _rotulo(m) -> str:
 
 
 def _ultima(conn, contrato_id: int) -> dict | None:
-    m = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND estado='recebida' "
-                     "ORDER BY competencia DESC, numero DESC, id DESC LIMIT 1", (contrato_id,)).fetchone()
+    recebidas = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND estado='recebida' "
+                             "ORDER BY competencia DESC, numero DESC, id DESC", (contrato_id,))
+    m = next((r for r in recebidas if not medicoes.encerrada_por_zero(conn, r)), None)
     if m is None:
         return None
     recebida, nota = _d(m["recebida_em"]), _d(m["nota_emitida_em"])

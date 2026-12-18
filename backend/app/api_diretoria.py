@@ -117,15 +117,22 @@ def resumo_das_medicoes_csv(mes: str | None = Query(None, pattern=MES), contrata
 def qdop_linhas(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
     """As linhas do QDOP para a janela de conferencia da lista de Obras (tela aprovada em 03/12/2026): as mesmas do
     arquivo (`qdop.linhas`, na cota, todas as obras menos as rescindidas, sem os filtros da tela), em centavos."""
-    return {"hoje": tempo.hoje_local().isoformat(), "linhas": qdop.linhas(conn)}
+    hoje = tempo.hoje_local()
+    linhas = qdop.linhas(conn, hoje)
+    return {"hoje": hoje.isoformat(), "linhas": linhas, "versao": qdop.versao(hoje, linhas)}
 
 
 @router.get("/api/diretoria/qdop.xlsx")
-def qdop_xlsx(_=Depends(exigir("ver_paineis", com_csrf=False)), conn: sqlite3.Connection = Depends(conexao)):
+def qdop_xlsx(versao: str | None = None, _=Depends(exigir("ver_paineis", com_csrf=False)),
+              conn: sqlite3.Connection = Depends(conexao)):
+    hoje = tempo.hoje_local()
     try:
-        dados = qdop.gerar_xlsx(conn)
+        dados = qdop.gerar_xlsx(conn, hoje, conferida=versao)
+    except qdop.ConferenciaDesatualizada:
+        raise HTTPException(409, "O QDOP mudou. Confira a nova posição antes de baixar.") from None
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    nome = f"GL.SGI.FRP.DE.250 - QDOP - {tempo.hoje_local().isoformat()}.xlsx"
-    return Response(dados, media_type=MIME_XLSX, headers={"Content-Disposition": f'attachment; filename="{nome}"',
-                                                          "X-Content-Type-Options": "nosniff"})
+    nome = f"GL.SGI.FRP.DE.250 - QDOP - {hoje.isoformat()}.xlsx"
+    return Response(dados, media_type=MIME_XLSX, headers={
+        "Content-Disposition": f'attachment; filename="{nome}"',
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})

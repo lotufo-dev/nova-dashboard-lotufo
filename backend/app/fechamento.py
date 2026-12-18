@@ -381,7 +381,7 @@ def _ler_medicoes(conn) -> list[dict]:
              # #743: na obra sem o passo "Envio da nota", a nota emitida ja' e' a cobranca (espera o pagamento)
              "sem_protocolo": medicoes.recebe_sem_protocolo(r["estado"], passos_de(r))} for r in conn.execute(
         f"""SELECT m.id, m.contrato_id, m.numero, m.tipo, m.competencia, m.estado, m.planilha_enviada_em,
-                   m.nota_emitida_em,
+                   m.nota_emitida_em, m.nf_emitida_em, m.congelada, m.valor_atestado_centavos,
                    m.valor_protocolado_centavos AS pedido, m.valor_atestado_centavos AS aprovado,
                    c.percentual_direito_bp AS pct, {nome_obra.SQL},
                    e.coligada_rm AS coligada, e.papel='consorcio' AS consorcio,
@@ -637,7 +637,7 @@ def _linha_medicao(conn, m: dict, notas: list[dict], sem: dict[int, str] | None 
             # so' para a linha do em aberto (`_fechamento`): de onde a espera conta na medicao sem protocolo
             "_emitida_em": ((m["nota_emitida_em"] or "")[:10] or None) if m["sem_protocolo"] else None,
             # so' para a situacao da linha (`_situacao_da_medicao`): o estado da medicao nao sai na resposta
-            "_cobrada": _cobrada(m),
+            "_cobrada": _cobrada(m), "_sem_valor": medicoes.encerrada_por_zero(conn, m),
             "notas_fora_da_conta": saida_fora, "sem_nota": sem_nota,
             # cobertura do vinculo: o aprovado das medicoes que ja' deveriam ter nota, e se alguma que conta esta' ligada
             "_base_cobertura": n["aprovado_centavos"] if m["estado"] in ESTADOS_COM_NOTA else 0,
@@ -895,7 +895,7 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
         ano = x["competencia"][:4]
         if ano not in anos_da_pagina:
             continue
-        x["situacao"] = _situacao_da_medicao(x)
+        x["situacao"] = "sem_valor" if x.pop("_sem_valor") else _situacao_da_medicao(x)
         x.pop("_cobrada")
         mes = meses.setdefault(x["competencia"], {"competencia": x["competencia"], **_zero(), "obras": {},
                                                   "sem_protocolo": 0, "aprovadas_sem_protocolo": 0})
@@ -976,8 +976,8 @@ def _esconder_a_receber(f: dict) -> None:
                     nt["recebido_centavos"] = nt["em_aberto_centavos"] = nt[SEM_ATUALIZACAO] = None
                     nt["recebida"] = nt["paga_em_parte"] = None
                     nt["aguarda_repasse"] = nt["sem_atualizacao_desde"] = None
-                # com a trava, so' a situacao de antes do protocolo (nao diz nada do recebido)
-                if md["situacao"] not in SITUACOES_ANTES_DO_PROTOCOLO:
+                # Antes do protocolo e encerramento sem cobrança não revelam baixa nem saldo do RM.
+                if md["situacao"] not in SITUACOES_ANTES_DO_PROTOCOLO and md["situacao"] != "sem_valor":
                     md["situacao"] = None
     for a in f["anos"]:
         nulo(f["por_ano"][a])

@@ -813,7 +813,7 @@ def test_carregar_medicoes_nf_baixada_entra_recebida_e_sem_baixa_protocolada(tmp
     assert conn.execute("SELECT COUNT(*) FROM nf_alocacoes WHERE regra='carga_historico'").fetchone()[0] == 2
 
 
-def test_carregar_medicoes_nf_fora_do_rm_ou_ja_vinculada_nao_impede(tmp_path, monkeypatch, capsys):
+def test_carregar_medicoes_nf_fora_do_rm_avisa_e_ja_vinculada_recusa(tmp_path, monkeypatch, capsys):
     conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
     nid = _nf_no_rm(conn, 108, 9002, 53000000, 49000000, 0, 0)
     outra = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) "
@@ -821,10 +821,12 @@ def test_carregar_medicoes_nf_fora_do_rm_ou_ja_vinculada_nao_impede(tmp_path, mo
     conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem) "
                  "VALUES (?,?,1,'manual')", (outra, nid))
     conn.commit()
+    antes = _foto(conn)
     codigo, saida = _gravar(capsys)
-    assert codigo == 0, saida
-    assert "NF 101 não vinculada (NF 101 não encontrada no RM)" in saida
-    assert "NF 108 não vinculada (NF 108 já está em outra medição)" in saida
+    assert codigo == 1 and "conflito" in saida
+    assert _foto(conn) == antes
+    codigo, saida = _gravar(capsys, _csv(tmp_path, ["1;;execucao;2025-06;;10,01;;;;;;101;boletim;;"]))
+    assert codigo == 0 and "NF 101 não vinculada (NF 101 não encontrada no RM)" in saida
 
 
 def test_carregar_medicoes_com_erro_ou_conflito_nao_grava_nada(tmp_path, monkeypatch, capsys):
@@ -883,6 +885,192 @@ def _csv(tmp_path, linhas, cab=CAB + ";cancelar;corrige competência"):
     arq = tmp_path / "obra-propria.csv"
     arq.write_text("\n".join([cab, *linhas]) + "\n", "utf-8")
     return arq
+
+
+@pytest.mark.parametrize("inverter", [False, True])
+def test_carga_aprovada_zero_espera_o_par_sem_inventar_pagamento(tmp_path, monkeypatch, inverter):
+    from app import carga_medicoes, medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    linhas = ["5;5;reajuste;2025-08;;10,01;0,00;2025-08-25;;;;;boletim;;",
+              "5;5;execucao;2025-08;;10,01;0,00;2025-08-26;;;;;boletim;;",
+              "6;6;execucao;2025-08;;10,01;0,00;2025-08-26;;;;;boletim;;",
+              "6;6;reajuste;2025-08;;10,01;1,01;2025-08-26;;;;;boletim;;",
+              "7;7;execucao;2025-08;;10,01;0,00;;;;;;boletim;;"]
+    csv = _csv(tmp_path, linhas[::-1] if inverter else linhas)
+    rel = carga_medicoes.gravar(conn, 1, csv)
+    assert sum("encerrada sem valor" in li["acao"] for li in rel["linhas"]) == 3
+    for m in conn.execute("SELECT * FROM medicoes WHERE contrato_id=?", (cid,)):
+        if m["numero"] == 6:
+            assert m["estado"] == "boletim_recebido"
+        else:
+            assert medicoes.encerrada_por_zero(conn, m)
+            assert m["recebida_em"] == ("2025-08-26" if m["numero"] == 5 else None)
+    antes = _foto(conn)
+    assert carga_medicoes.gravar(conn, 1, csv)["totais"]["igual"] == 5
+    assert _foto(conn) == antes
+    alterada = _csv(tmp_path, [linhas[-1].replace(";0,00;", ";9,99;")])
+    assert carga_medicoes.ensaiar(conn, alterada)["totais"]["conflito"] == 1
+    mid = conn.execute("SELECT id FROM medicoes WHERE contrato_id=? AND numero=7", (cid,)).fetchone()[0]
+    with pytest.raises(ValueError, match="boletim"):
+        medicoes.definir_valor(conn, 1, mid, "atestado", 999, "manual")
+    assert _foto(conn) == antes
+
+
+@pytest.mark.parametrize("corrigir", ["execucao", "reajuste"])
+@pytest.mark.parametrize("vinculo", ["antes", "depois"])
+def test_reimportar_aprovado_zero_nao_recebe_nf_sem_baixa_da_execucao(tmp_path, monkeypatch, corrigir, vinculo):
+    from app import carga_medicoes, correcao_medicoes, fechamento, medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    execucao = "5;5;execucao;2025-08;;10,01;10,01;2025-08-25;;;;;boletim;;"
+    reajuste = "5;5;reajuste;2025-08;;2,01;2,01;2025-08-26;;;;;boletim;;"
+    execucao_zero = execucao.replace("10,01;10,01;", "10,01;0,00;")
+    if corrigir == "execucao":
+        iniciais, correcao = [execucao], execucao_zero
+    else:
+        # A execução já aprovada com zero espera o reajuste. Só este volta no CSV.
+        iniciais, correcao = [execucao_zero, reajuste], reajuste.replace("2,01;2,01;", "2,01;0,00;")
+    carga_medicoes.gravar(conn, 1, _csv(tmp_path, iniciais))
+    mid = conn.execute("SELECT id FROM medicoes WHERE contrato_id=? AND numero=5 AND tipo='execucao'", (cid,)).fetchone()[0]
+    nid = _nf_no_rm(conn, 77, 9001, 1001, 1001, 0, 0)
+    ligar = [{"operacao": "ligar_nf", "medicao_id": mid, "nfs": [77], "fonte": "NF fictícia"}]
+    if vinculo == "antes":
+        correcao_medicoes.executar(conn, 1, ligar, ensaio=False)
+
+    rel = carga_medicoes.gravar(conn, 1, _csv(tmp_path, [correcao]))
+    assert rel["corrigidas"] == 1
+    if vinculo == "depois":
+        with pytest.raises(correcao_medicoes.CorrecaoRecusada) as erro:
+            correcao_medicoes.executar(conn, 1, ligar, ensaio=False)
+        assert "encerrada sem valor" in erro.value.relatorio["itens"][0]["erro"]
+        assert medicoes.detalhe(conn, mid)["encerrada_por_zero"]
+        assert not conn.execute("SELECT 1 FROM nf_alocacoes WHERE nota_id=?", (nid,)).fetchone()
+    else:
+        assert "encerrada sem valor" not in rel["linhas"][0]["acao"]
+        assert conn.execute("SELECT 1 FROM nf_alocacoes WHERE medicao_id=? AND nota_id=? AND desfeita_em IS NULL",
+                            (mid, nid)).fetchone()
+        ms = conn.execute("SELECT estado, recebida_em, valor_atestado_centavos FROM medicoes "
+                          "WHERE contrato_id=? AND numero=5", (cid,)).fetchall()
+        assert [tuple(m) for m in ms] == [("boletim_recebido", None, 0)] * len(iniciais)
+    linha = next(x for x in fechamento._linhas_das_medicoes(conn) if x["medicao_id"] == mid)
+    assert linha["recebido_centavos"] == 0
+
+
+def _recusar_lotes_com_nf_duplicada(tmp_path, conn, *lotes):
+    from app import carga_medicoes
+    antes = _foto(conn)
+    for lote in lotes:
+        csv = _csv(tmp_path, lote)
+        assert carga_medicoes.ensaiar(conn, csv)["totais"]["conflito"]
+        with pytest.raises(carga_medicoes.CargaRecusada):
+            carga_medicoes.gravar(conn, 1, csv)
+        assert _foto(conn) == antes
+
+
+def test_nf_paga_nao_duplica_reajuste_nem_reabre_cobranca(tmp_path, monkeypatch):
+    from app import carga_medicoes, fechamento, qdop
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 77, 9001, 1001, 1001, 1001, 1, "2025-06-28")
+    junho = "4;4;reajuste;2025-06;;10,01;10,01;2025-06-25;;;;77;boletim;;"
+    julho = "4;4;reajuste;2025-07;;10,01;10,01;2025-07-25;;;;00077;boletim;;"
+    _recusar_lotes_com_nf_duplicada(tmp_path, conn, [junho, julho], [julho, junho])
+    csv = _csv(tmp_path, [junho])
+    assert carga_medicoes.gravar(conn, 1, csv)["criadas"] == 1
+    assert carga_medicoes.gravar(conn, 1, csv)["criadas"] == 0
+    _recusar_lotes_com_nf_duplicada(tmp_path, conn, [julho], [julho.replace("00077", "77".zfill(20))])
+    assert next(l for l in qdop.linhas(conn) if l["contrato_id"] == cid)["reajuste_recebido"] == 1001
+    assert cid not in fechamento.em_aberto_por_obra(conn)
+
+
+def test_nf_fora_da_janela_repetida_em_linha_nova_e_linha_ja_importada(tmp_path, monkeypatch):
+    from app import carga_medicoes
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    junho = "4;4;reajuste;2025-06;;10,01;10,01;2025-06-25;;;;77;boletim;;"
+    julho = "4;4;reajuste;2025-07;;10,01;10,01;2025-07-25;;;;00077;boletim;;"
+    assert carga_medicoes.gravar(conn, 1, _csv(tmp_path, [junho]))["criadas"] == 1
+    _recusar_lotes_com_nf_duplicada(tmp_path, conn, [junho, julho], [julho, junho])
+
+
+def test_reimportar_correcao_ja_aplicada_com_outro_mes(tmp_path, monkeypatch):
+    from app import carga_medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _existente(conn, cid, 3, "2025-06", 1001, None, tipo="reajuste")
+    csv = _csv(tmp_path, ["3;;reajuste;2025-06;;10,01;;;;;;;boletim;;sim",
+                          "3;;reajuste;2025-07;;11,03;;;;;;;boletim;;"])
+    assert carga_medicoes.gravar(conn, 1, csv)["criadas"] == 1
+    antes = _foto(conn)
+    assert carga_medicoes.gravar(conn, 1, csv)["totais"]["igual"] == 2
+    assert _foto(conn) == antes
+
+
+def test_correcao_preserva_par_do_projeto_na_origem_e_no_destino(tmp_path, monkeypatch):
+    from app import carga_medicoes, medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    p = _existente(conn, cid, 3, "2025-06", 2001, None, tipo="projeto")
+    r = _existente(conn, cid, 3, "2025-06", 1001, None, tipo="reajuste")
+    _existente(conn, cid, 3, "2025-07", 3001, None)
+    mover_r = "3;;reajuste;2025-07;;10,01;;;;;;;CI;;sim"
+    mover_p = "3;;projeto;2025-07;;20,01;;;;;;;CI;;sim"
+    mover_e = "3;;execucao;2025-06;;30,01;;;;;;;CI;;sim"
+    antes = _foto(conn)
+    for lote in ([mover_r], [mover_p], [mover_e], [mover_p, mover_r]):
+        csv = _csv(tmp_path, lote)
+        assert carga_medicoes.ensaiar(conn, csv)["totais"]["conflito"]
+        with pytest.raises(carga_medicoes.CargaRecusada):
+            carga_medicoes.gravar(conn, 1, csv)
+        assert _foto(conn) == antes
+    csv = _csv(tmp_path, [x.replace("2025-07", "2025-08") for x in (mover_r, mover_p)])
+    assert carga_medicoes.gravar(conn, 1, csv)["corrigidas"] == 2
+    assert medicoes.outra_metade(conn, medicoes.detalhe(conn, r))["id"] == p
+
+
+def test_execucao_nova_nao_toma_o_reajuste_ja_pareado_com_o_projeto(tmp_path, monkeypatch):
+    from app import carga_medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _existente(conn, cid, 3, "2025-06", 2001, None, tipo="projeto")
+    _existente(conn, cid, 3, "2025-06", 1001, None, tipo="reajuste")
+    antes = _foto(conn)
+    csv = _csv(tmp_path, ["3;;execucao;2025-06;;30,01;;;;;;;CI;;"])
+    assert carga_medicoes.ensaiar(conn, csv)["totais"]["conflito"] == 1
+    with pytest.raises(carga_medicoes.CargaRecusada):
+        carga_medicoes.gravar(conn, 1, csv)
+    assert _foto(conn) == antes
+
+
+def test_reajustes_de_mesmo_numero_importam_e_reimportam_por_competencia(tmp_path, monkeypatch):
+    from app import carga_medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    linhas = ["3;3;reajuste;2025-06;;10,01;10,01;2025-06-30;;;;;boletim;;",
+              "3;3;reajuste;2025-07;;11,03;11,03;2025-07-31;;;;;boletim;;"]
+    csv = _csv(tmp_path, linhas)
+    assert carga_medicoes.gravar(conn, 1, csv)["totais"]["nova"] == 2
+    assert carga_medicoes.gravar(conn, 1, _csv(tmp_path, linhas[::-1]))["totais"]["igual"] == 2
+    assert carga_medicoes.ensaiar(conn, _csv(tmp_path, linhas * 2))["totais"]["erro"] == 2
+    antes = _foto(conn)
+    for mes in ("07", "08"):
+        tentativa = _csv(tmp_path, [f"3;3;reajuste;2025-{mes};;10,01;;;;;;;boletim;;sim"])
+        assert carga_medicoes.ensaiar(conn, tentativa)["totais"]["conflito"] == 1
+    assert _foto(conn) == antes
+    assert [tuple(r) for r in conn.execute("SELECT competencia, valor_atestado_centavos FROM medicoes "
+            "WHERE contrato_id=? AND numero=3 AND tipo='reajuste' ORDER BY competencia", (cid,))] == [
+                ("2025-06", 1001), ("2025-07", 1103)]
+
+
+def test_cancelar_reajuste_exige_substituta_do_mes_e_preserva_o_outro(tmp_path, monkeypatch):
+    from app import carga_medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    for numero, mes in [(3, "06"), (3, "07"), (4, "06")]:
+        _existente(conn, cid, numero, "2025-" + mes, 1001, None, tipo="reajuste")
+    csv = _csv(tmp_path, ["3;;reajuste;2025-07;;;;;;;;;boletim;4;"])
+    assert carga_medicoes.ensaiar(conn, csv)["totais"]["erro"] == 1
+    movida = _csv(tmp_path, ["3;;reajuste;2025-06;;;;;;;;;boletim;4;",
+                             "4;;reajuste;2025-08;;10,01;;;;;;;boletim;;sim"])
+    assert carga_medicoes.ensaiar(conn, movida)["totais"]["conflito"] == 1
+    _existente(conn, cid, 4, "2025-07", 1001, None, tipo="reajuste")
+    csv = _csv(tmp_path, ["3;;reajuste;2025-07;;;;;;;;;boletim;4;"])
+    assert carga_medicoes.gravar(conn, 1, csv)["totais"]["cancelamento"] == 1
+    assert [tuple(r) for r in conn.execute("SELECT competencia, estado FROM medicoes "
+            "WHERE contrato_id=? AND numero=3 AND tipo='reajuste' ORDER BY competencia", (cid,))] == [
+                ("2025-06", "protocolada"), ("2025-07", "cancelada")]
 
 
 def test_carregar_medicoes_duplicata_cancelada_com_motivo_fica_no_banco_e_sai_do_painel(tmp_path, monkeypatch, capsys):
@@ -1212,6 +1400,12 @@ def test_carregar_medicoes_envio_concluido_sem_marcador_tambem_congela_pedido_e_
     conn.commit()
     assert conn.execute("SELECT estado, planilha_enviada_em FROM medicoes WHERE id=?",
                         (mid,)).fetchone()[:] == ("protocolada", None)
+    from app import carga_medicoes
+    csv = _csv(tmp_path, ["3;;execucao;2025-06;;100.000,00;;;;;;;CI;;sim"])
+    assert carga_medicoes.ensaiar(conn, csv)["totais"]["conflito"] == 1
+    with pytest.raises(carga_medicoes.CargaRecusada):
+        carga_medicoes.gravar(conn, uid, csv)
+    assert conn.execute("SELECT competencia FROM medicoes WHERE id=?", (mid,)).fetchone()[0] == "2025-07"
     linha = "3;3;execucao;2025-07;;120.000,00;95.000,00;;;;;;boletim 3;;"
     codigo, saida = _ensaio(tmp_path, [CAB + ";cancelar;corrige competência", linha], capsys)
     assert ("linha 2: nº 3 execução 2025-07: conflito (o pedido congelou no envio da planilha/carta ao órgão em "

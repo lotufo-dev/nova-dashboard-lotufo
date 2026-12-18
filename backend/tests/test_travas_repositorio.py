@@ -25,6 +25,26 @@ GIT = shutil.which("git")
 PWSH = shutil.which("pwsh")
 
 
+def test_ganchos_do_codex_no_windows_usam_os_scripts_versionados_sem_caminho_pessoal():
+    hooks = json.loads((RAIZ / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]
+    for evento, nome in (("PreToolUse", "barrar-instalacao"), ("PostToolUse", "formatar"),
+                         ("SessionStart", "preparar-worktree"), ("SubagentStart", "preparar-worktree")):
+        comando = hooks[evento][0]["hooks"][0]["command"].split()
+        assert comando[0] == "powershell.exe"
+        assert comando[-2:] == ["-File", f".claude/hooks/{nome}.ps1"]
+        assert (RAIZ / comando[-1]).is_file()
+
+
+@pytest.mark.skipif(not shutil.which("powershell.exe"), reason="requer o PowerShell do Windows")
+def test_codex_barra_instalacao_no_worktree_sem_sh(tmp_path):
+    hooks = json.loads((RAIZ / ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]
+    comando = hooks["PreToolUse"][0]["hooks"][0]["command"].split()
+    for pasta, esperado in ((tmp_path, 0), (tmp_path / ".claude" / "worktrees" / "teste", 2)):
+        payload = {"cwd": str(pasta), "tool_input": {"command": "npm ci"}}
+        r = subprocess.run(comando, input=json.dumps(payload), text=True, capture_output=True, cwd=RAIZ)
+        assert r.returncode == esperado, r.stderr
+
+
 # --- 1. tabelas arquivo_ ---------------------------------------------------------------------------------------
 
 def _tabelas_arquivo() -> set:
@@ -262,6 +282,11 @@ def test_comando_que_nao_instala_passa_dentro_de_worktree(barrar, pastas, comand
     _, worktree = pastas
     r = barrar(worktree, comando)
     assert r.returncode == 0, (comando, r.stderr)
+
+
+def test_caminho_do_windows_tambem_identifica_o_worktree(barrar):
+    r = barrar(r"C:\projeto de teste\.claude\worktrees\sessao\frontend", "npm ci")
+    assert r.returncode == 2 and "pasta atual" in r.stderr
 
 
 def test_instalacao_que_entra_no_worktree_pelo_comando_e_barrada(barrar, pastas):

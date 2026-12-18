@@ -108,7 +108,8 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
     const morta = m.estado === "cancelada" || m.estado === "desistida";
     let passo: ReactNode;
     if (grupo === "ant") {
-      passo = m.estado === "recebida" ? <Selo tom="bom" pequeno>Recebida</Selo> : <Selo tom="neutro" pequeno>{m.estado === "cancelada" ? "Cancelada" : "Desistida"}</Selo>;
+      passo = m.encerrada_por_zero ? <Selo tom="neutro" pequeno>Encerrada sem valor</Selo>
+        : m.estado === "recebida" ? <Selo tom="bom" pequeno>Recebida</Selo> : <Selo tom="neutro" pequeno>{m.estado === "cancelada" ? "Cancelada" : "Desistida"}</Selo>;
     } else if (AGUARDA_PAGAMENTO.includes(m.estado) || n === 6) {
       passo = <PassosBarra nome="Aguardando pagamento" passo={5} total={5} tudoFeito />;
     } else if (n) {
@@ -139,7 +140,7 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
         {custo && <td className="k-tabela__num k-texto-fraco" data-rotulo="Custo lançado no RM (R$)">{numero(custos.get(m.id))}</td>}
         <td className="ob-c-largo" data-rotulo="Nota e recebimento">
           {notas === "—" && !m.recebida_em ? <Traco /> : <>{notas === "—" ? "" : notas}
-            {m.recebida_em && <span className="k-tabela__sub">recebida em {fmtDataPura(m.recebida_em.slice(0, 10))}</span>}</>}
+            {m.recebida_em && <span className="k-tabela__sub">{m.encerrada_por_zero ? "encerrada" : "recebida"} em {fmtDataPura(m.recebida_em.slice(0, 10))}</span>}</>}
         </td>
       </tr>
     );

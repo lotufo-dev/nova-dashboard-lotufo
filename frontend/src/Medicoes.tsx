@@ -96,6 +96,7 @@ export type Medicao = {
   planilha_siga?: { data: string; numero: string | null } | null;
   /** #660: os passos (1 a 6) que a medição tem, decididos no servidor (família do órgão e cadastro da obra) */
   passos?: number[];
+  encerrada_por_zero?: boolean;
   /** #743: nota emitida na obra sem o passo "Envio da nota": recebida sem protocolo (pela baixa ou pelo admin) */
   recebe_sem_protocolo?: boolean;
   /** #914: em que revisao a cobranca esta' na medicao reapresentada (nula na de protocolo unico), a mesma do tempo parado */
@@ -141,7 +142,8 @@ export function SeloDoEstado({ estado, sufixo }: { estado: string; sufixo?: Reac
 export function Estado({ m }: { m: Medicao }) {
   return (
     <span className="estado-medicao">
-      <SeloDoEstado estado={m.estado} sufixo={m.congelada === 1 ? <IconeCadeado className="icone icone--p" titulo="Congelada" /> : undefined} />
+        {m.encerrada_por_zero ? <Selo>Encerrada sem valor</Selo>
+          : <SeloDoEstado estado={m.estado} sufixo={m.congelada === 1 ? <IconeCadeado className="icone icone--p" titulo="Congelada" /> : undefined} />}
       {m.final === 1 && <Selo situacao="breve">final</Selo>}
     </span>
   );
@@ -324,7 +326,7 @@ export default function Medicoes({ contratoId, busca, versao = 0, aoLer }: {
                     {celulaCusto(m)}
                     <td data-rotulo="Notas e recebimento">
                       {resumoNotas(m)}
-                      {m.recebida_em && <div className="obra-medicoes__sub num">recebida em {dataBR(m.recebida_em)}</div>}
+                      {m.recebida_em && <div className="obra-medicoes__sub num">{m.encerrada_por_zero ? "encerrada" : "recebida"} em {dataBR(m.recebida_em)}</div>}
                     </td>
                   </tr>
                 ))}

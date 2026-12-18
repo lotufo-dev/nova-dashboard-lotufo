@@ -117,7 +117,7 @@ from app import avisos_medicao, contratos, db, diretoria, fechamento, fila_medic
 
 ETAPAS = ("em_analise", "boletim", "nota", "protocolado", "recebido")
 ROTULO = {"antes": "Planilha/carta a enviar", "em_analise": "Em análise", "boletim": "Boletim", "nota": "Nota",
-          "protocolado": "Protocolado", "recebido": "Recebido"}
+          "protocolado": "Protocolado", "recebido": "Recebido", "sem_valor": "Encerrada sem valor"}
 # o estado da medicao -> a etapa em que ela esta'. `nf_emitida` e' o legado, que espera o orgao como a protocolada
 _ETAPA_DO_ESTADO = {"planilha_gerada": "antes", "planilha_enviada": "em_analise", "boletim_recebido": "boletim",
                     "espelho_gerado": "boletim", "espelho_enviado": "boletim", "nota_emitida": "nota",
@@ -190,6 +190,9 @@ def _medicao(conn, m: dict, passos_de) -> dict | None:
             situacao = "feito" if registro[e] else "sem_registro"   # a posicao nao prova que a etapa aconteceu
         dia = datas[_PASSO_DA_DATA[e]] if situacao in ("feito", "atual") else None
         etapas.append({"etapa": e, "situacao": situacao, "data": dia.isoformat() if dia else None})
+    if medicoes.encerrada_por_zero(conn, m):
+        da_vez = "sem_valor"
+        etapas = [e for e in etapas if e["etapa"] in ("em_analise", "boletim")]
     return {"id": m["id"], "contrato_id": m["contrato_id"], "numero": m["numero"], "tipo": m["tipo"],
             "competencia": m["competencia"], "titulo": medicoes.titulo(m), "etapa": da_vez, "etapas": etapas,
             "valor_centavos": _cota(m),
@@ -283,7 +286,7 @@ def _por_etapa(partes: list[dict]) -> list[dict]:
     """Quantas medicoes estao em cada etapa e o medido delas, na cota (`antes`: planilha/carta ainda nao enviada)."""
     return [{"etapa": e, "medicoes": sum(1 for p in partes if p["etapa"] == e),
              "valor_centavos": sum(p["valor_centavos"] or 0 for p in partes if p["etapa"] == e)}
-            for e in ("antes", *ETAPAS)]
+            for e in ("antes", *ETAPAS, "sem_valor") if e != "sem_valor" or any(p["etapa"] == e for p in partes)]
 
 
 def _subtotal(linhas: list[dict]) -> dict:
@@ -435,7 +438,7 @@ def _resumo(conn, hoje: datetime.date | None, mes: str | None, contratante: str 
             continue
         if p["competencia"] == anterior:
             da_anterior.append(p)
-        if p["etapa"] != "recebido" and p["competencia"][:4] >= diretoria.ANO_INICIAL:
+        if p["etapa"] not in ("recebido", "sem_valor") and p["competencia"][:4] >= diretoria.ANO_INICIAL:
             anteriores.append(p)
 
     # quem tem medicao na competencia ou aberta em meses anteriores, antes do recorte: as opcoes do filtro
@@ -465,7 +468,7 @@ def _resumo(conn, hoje: datetime.date | None, mes: str | None, contratante: str 
                           "ORDER BY m.competencia DESC, m.numero DESC, m.id DESC", (*_FORA, mes)):
         if r["contrato_id"] not in ultima:
             m = dict(r)
-            da_vez = etapa_da_vez(m["estado"])
+            da_vez = "sem_valor" if medicoes.encerrada_por_zero(conn, m) else etapa_da_vez(m["estado"])
             if da_vez is not None:
                 ultima[m["contrato_id"]] = {"medicao_id": m["id"], "titulo": medicoes.titulo(m),
                                             "competencia": m["competencia"], "etapa": da_vez}
@@ -528,7 +531,7 @@ def linhas_csv(r: dict, brl) -> list[list[str]]:
 # isso nao usa `_ETAPA_DO_ESTADO` desta pagina (que poe o `nf_emitida` legado no protocolado).
 # A etapa de cada estado, na ordem da menos para a mais adiantada. A protocolada atrasada vem antes da protocolada no
 # prazo: na mesma competencia, a celula e' a atrasada.
-ETAPAS_MATRIZ = ("em_analise", "boletim", "nota", "atrasado", "protocolado", "recebida")
+ETAPAS_MATRIZ = ("em_analise", "boletim", "nota", "atrasado", "protocolado", "recebida", "sem_valor")
 _ETAPA_NA_MATRIZ = {**{estado: etapa for etapa, estados, _ in inicio.CICLO for estado in estados}, "recebida": "recebida"}
 
 
@@ -550,7 +553,9 @@ def matriz(conn, hoje: datetime.date | None = None) -> dict:
             etapa = _ETAPA_NA_MATRIZ.get(m["estado"])
             if etapa is None or m["competencia"] not in competencias:
                 continue
-            if m["sem_protocolo"]:
+            if medicoes.encerrada_por_zero(conn, m):
+                etapa = "sem_valor"
+            elif m["sem_protocolo"]:
                 etapa = "protocolado"       # #743: a nota emitida da obra sem o passo "Envio da nota" espera o pagamento
             elif etapa == "protocolado":
                 esperada = diretoria.esperada(m, prazos_)

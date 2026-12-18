@@ -26,7 +26,7 @@ SITUACAO_DA_LINHA = {"nota": "Nota em aberto", "repasse": "Aguardando repasse", 
 SITUACAO_DA_MEDICAO = {"aprovada_sem_protocolo": "Aprovada, sem protocolo", "em_analise": "Em análise no órgão",
                        "sem_nota": "Sem nota vinculada", "aguarda_repasse": "Aguardando repasse",
                        "paga_em_parte": "Paga em parte", "em_aberto": "Em aberto", "recebida": "Recebida",
-                       "sem_atualizacao": "Sem atualização do RM desde {}"}
+                       "sem_valor": "Encerrada sem valor", "sem_atualizacao": "Sem atualização do RM desde {}"}
 
 
 def _situacao_da_medicao(x: dict) -> str:

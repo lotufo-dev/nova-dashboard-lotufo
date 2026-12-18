@@ -21,6 +21,7 @@ const valorOu = (c: number | null | undefined) => (c ? brl(c) : traco);
 const Num = ({ c }: { c: number | null | undefined }) => <td className="k-tabela__num">{valorOu(c)}</td>;
 
 const SITUACAO: Record<Situacao, [string, TomSelo]> = {
+  sem_valor: ["Encerrada sem valor", "neutro"],
   recebida: ["Recebida", "bom"], paga_em_parte: ["Paga em parte", "info"], aguarda_repasse: ["Aguardando repasse", "info"],
   em_aberto: ["Em aberto", "alerta"], sem_nota: ["Sem nota vinculada", "neutro"],
   aprovada_sem_protocolo: ["Aprovada, sem protocolo", "alerta"], em_analise: ["Em análise no órgão", "neutro"],

@@ -13,6 +13,7 @@ export type MedicaoBase = {
   id: number; numero: number; tipo: string; competencia: string; estado: string;
   valor_protocolado_centavos: number | null; valor_atestado_centavos: number | null;
   atestado_em: string | null; recebida_em: string | null; nota_emitida_em?: string | null;
+  encerrada_por_zero?: boolean;
   final?: number; final_em?: string | null; protocolos: MarcoProtocolo[]; notas?: NotaDaMedicao[];
   // B-02 (10/10/2026): da auditoria, texto pronto do servidor; #290: a linha do boletim traz o id do PDF
   // #627: a assinatura com o PDF assinado traz o id dele
@@ -164,7 +165,7 @@ export function eventosDaMedicao(m: MedicaoBase, espelhos: EspelhoResumo[], prot
   // issue #283: o nº do SIGA da planilha/carta nao e' protocolo da nota (`protocolos` so' traz o da nota)
   if (m.planilha_siga?.numero) out.push({ data: m.planilha_siga.data, texto: `Nº do SIGA da planilha/carta: ${m.planilha_siga.numero}` });
   if (m.atestado_em) out.push({ data: m.atestado_em, texto: "Atestada pelo órgão" });
-  if (m.recebida_em) out.push({ data: m.recebida_em, texto: "Recebida" });
+  if (m.recebida_em) out.push({ data: m.recebida_em, texto: m.encerrada_por_zero ? "Encerrada sem valor" : "Recebida" });
   if (m.final === 1 && m.final_em) out.push({ data: m.final_em, texto: "Marcada como medição final" });
   // #290: o boletim do orgao liga o PDF dele
   for (const e of m.edicoes_valor ?? []) {

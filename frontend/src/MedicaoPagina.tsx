@@ -533,7 +533,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const valores = grupo.map(x => x.valor_protocolado_centavos).filter((v): v is number => v !== null);
   const valor = valores.length > 0 ? valores.reduce((a, b) => a + b, 0) : null;
 
+  const semValor = m.encerrada_por_zero;
   const corpo = (n: number): ReactNode => {
+    if (semValor && n >= 3) return <Aviso tom="info" titulo="Não se aplica">O órgão aprovou R$ 0,00. A medição foi encerrada sem cobrança.</Aviso>;
     if (n === 1) return passoPlanilha;
     if (n === 2) {
       if (passoBoletim) {
@@ -599,12 +601,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const encerrada = EXCECOES.includes(m.estado);
   // a encerrada (cancelada, desistida) parou no primeiro passo sem data (prototipo: "Cancelada no passo Análise do órgão")
   const passoParado = passosDaConta.find(n => !datas[n]) ?? 6;
-  const nomeFaixa = encerrada ? PASSOS[passoParado - 1] : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
+  const nomeFaixa = semValor ? "Encerrada sem valor" : encerrada ? PASSOS[passoParado - 1] : atual > 6 ? "Recebida" : atual === 0 ? (ROTULO_ESTADO[m.estado] ?? m.estado) : PASSOS[atual - 1];
   const desdeTxt = quem && diasParada !== null && diasParada > 0 && linha?.parada?.desde && !m.baixa_em
     ? `Desde ${fmtDataPura(linha.parada.desde.slice(0, 10))} (${desdeDoSelo(quem, atual, m.estado)})` : null;
   let fimFaixa: string | null;
   if (m.baixa_em) fimFaixa = `Baixa registrada em ${dia(m.baixa_em)}${m.baixa_por_nome ? ` por ${m.baixa_por_nome}` : ""} · fora da Fila de Medições e da Início`;
   else if (encerrada) fimFaixa = `${ROTULO_ESTADO[m.estado] ?? m.estado} no passo ${PASSOS[passoParado - 1]}`;
+  else if (semValor) fimFaixa = datas[6] ? `Encerrada em ${datas[6]}` : null;
   else if (atual > 6) fimFaixa = datas[6] ? `Recebida em ${datas[6]}` : null;
   else if (atual === 6) fimFaixa = datas[5] ? `Nota enviada em ${datas[5]}` : null;
   else if (atual >= 1) {
@@ -789,13 +792,14 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           // #955 (P32): a medicao que passou da Planilha e carta ou da Analise sem elas (espelho direto): sem o visto,
           // "não feito pelo sistema"; o passo segue abrindo, para o anexo opcional depois
           const naoFeito = s === "feito" && passosNaoFeitos.includes(n);
-          const feito = s === "feito" && (atual !== 0 || !!datas[n]) && !naoFeito;
+          const dispensado = semValor && n >= 3;
+          const feito = s === "feito" && (atual !== 0 || !!datas[n]) && !naoFeito && !dispensado;
           const espera = !!esperaAqui && s === "atual";
           const nome = PASSOS[n - 1];
           const aba = (
             <button type="button" role="tab" className="k-passos__aba" aria-selected={n === aberta} aria-controls="corpo-passo"
               aria-disabled={fechado || undefined} aria-current={s === "atual" && !espera ? "step" : undefined}
-              aria-label={feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : naoFeito ? `${nome}, não feito pelo sistema`
+              aria-label={dispensado ? `${nome}, não se aplica` : feito ? `${nome}, feito${datas[n] ? ` em ${datas[n]}` : ""}` : naoFeito ? `${nome}, não feito pelo sistema`
                 : espera ? `${nome}: aguardando a outra metade` : undefined}
               onClick={() => { if (!fechado) setVendo(n === atual && atual !== 0 ? null : n); }}>
               {feito ? <IconeKit nome="visto" className="k-passos__visto" />

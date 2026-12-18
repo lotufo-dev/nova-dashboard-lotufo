@@ -248,6 +248,8 @@ def alocar(conn, usuario_id, nota_id: int, medicao_id: int, origem: str, confian
         # do RM, para a recebida a' mao cuja nota chega depois (issue #713)
         if m["estado"] in ("cancelada", "desistida") or (m["estado"] == "recebida" and not aceita_recebida):
             raise ValueError(f"Medição em estado {m['estado']} não recebe NF")
+        if m["encerrada_por_zero"]:
+            raise ValueError("Medição encerrada sem valor não recebe NF. Confira o valor aprovado no boletim.")
         vigentes = conn.execute("SELECT medicao_id, valor_alocado_centavos, partilhada FROM nf_alocacoes "
                                 "WHERE nota_id=? AND desfeita_em IS NULL", (nota_id,)).fetchall()
         if valor_da_parte is None:

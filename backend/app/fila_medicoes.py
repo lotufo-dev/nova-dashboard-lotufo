@@ -254,7 +254,9 @@ def fila(conn, hoje: datetime.date | None = None, mes: str | None = None, com_si
     # as medicoes da competencia que o quadro conta (as mesmas de `medicoes._quadro_do_mes`)
     da_competencia = [m for m in todas if m["competencia"] == mes and m["estado"] not in ("prevista", "cancelada", "desistida")]
     concluidas = sorted(({"contrato_id": m["contrato_id"], **nome_obra.repassar(m), "medicao_id": m["id"],
-                          "titulo": medicoes.titulo(m), "recebida_em": (m["recebida_em"] or "")[:10] or None}
+                          "titulo": medicoes.titulo(m),
+                          **({"encerrada_por_zero": True, "recebida_em": None} if medicoes.encerrada_por_zero(conn, m)
+                             else {"recebida_em": (m["recebida_em"] or "")[:10] or None})}
                          for m in da_competencia if m["estado"] == "recebida"),
                         key=lambda c: (c["recebida_em"] or "9", medicoes._chave_nome(c["obra"]), c["medicao_id"]))
     sem_medicao = [{"contrato_id": x["contrato_id"], **nome_obra.repassar(x), "contratante": x["contratante"]}

@@ -221,6 +221,7 @@ def _detalhe(conn: sqlite3.Connection, medicao_id: int) -> dict | None:
     d["notas"] = sincronizacao_rm.notas_da_medicao(conn, medicao_id)
     # issue #755: as notas desta medicao que o RM deixou de devolver; ditas como excluidas, fora de todo total
     d["notas_excluidas_rm"] = sincronizacao_rm.notas_excluidas_da_medicao(conn, medicao_id)
+    d["encerrada_por_zero"] = encerrada_por_zero(conn, d)
     # Issue #514 (passo Pagamento): quantas notas da Lotufo esperadas ainda nao casaram (as saidas do espelho; sem
     # espelho, 1 enquanto nao houver nota). A cota so' se soma com todas casadas. Import local: notas importa este modulo.
     from app import notas as _notas
@@ -642,7 +643,7 @@ def _gravar_boletim(conn, usuario_id: int, m, dia, valor: int, origem: str, meio
     novo = ("boletim_recebido" if atual == "planilha_enviada" or (atual == "prevista" and regra_ativa)
             or gerada_sem_envio else atual)
     # issue #1108: a encerrada por aprovado zero que recebe boletim com valor volta a esperar o espelho
-    reaberta = valor != 0 and encerrada_por_zero(m)
+    reaberta = valor != 0 and encerrada_por_zero(conn, m)
     if reaberta:
         novo = "boletim_recebido"
     cur = conn.execute(
@@ -994,7 +995,7 @@ def definir_valor(conn, usuario_id: int, medicao_id: int, campo: str, centavos: 
             raise ValueError("O pedido vem da planilha/carta e não se altera à mão")
         # Issue #284 (gate Sol): com boletim registrado, o aprovado so' muda por boletim novo (com o documento);
         # o atesto digitado ficaria fora da lista de boletins e o espelho sairia por ele
-        if campo == "atestado" and tem_boletim(conn, medicao_id):
+        if campo == "atestado" and (m["encerrada_por_zero"] or tem_boletim(conn, medicao_id)):
             raise ValueError(APROVADO_PELO_BOLETIM)
         # Issue #589: o pedido do reajuste aceita sinal; o aprovado digitado nao (o evento de atesto, migracao 039,
         # guarda so' valor sem sinal)
@@ -1331,22 +1332,30 @@ def _sem_valor(m) -> bool:
 
 
 def aprovada_zero(conn, m) -> bool:
-    """A medicao em `boletim_recebido` com o aprovado do boletim R$ 0,00 e a outra metade do par, se houver, tambem
-    sem valor (issue #1108)."""
-    if m["estado"] != "boletim_recebido" or m["valor_atestado_centavos"] != 0:
+    """Aprovada com zero no boletim, sem valor nem cobrança em nenhuma metade do par (#1108)."""
+    if m["estado"] != "boletim_recebido" or m["valor_atestado_centavos"] != 0 or not _sem_cobranca(conn, m):
         return False
     outra = outra_metade(conn, m)
-    return outra is None or _sem_valor(outra)
+    return outra is None or (_sem_valor(outra) and _sem_cobranca(conn, outra))
 
 
-def encerrada_por_zero(m) -> bool:
-    """A recebida que nunca teve nota nem protocolo e cujo aprovado e' zero: a que `encerrar_aprovadas_zero`
-    fechou (ou a recebida em lote nas mesmas condicoes), que um boletim com valor reabre (issue #1108)."""
-    return (m["estado"] == "recebida" and m["valor_atestado_centavos"] == 0 and m["nota_emitida_em"] is None
-            and not m["congelada"])
+def encerrada_por_zero(conn, m) -> bool:
+    return m["estado"] == "recebida" and m["valor_atestado_centavos"] == 0 and _sem_cobranca(conn, m)
 
 
-def encerrar_aprovadas_zero(conn, usuario_id: int, medicao_id: int, data: str) -> list[int]:
+def _sem_cobranca(conn, m) -> bool:
+    """#1108: o encerramento sem cobrança não pode esconder nota, inclusive excluída do RM, nem protocolo."""
+    if m["nota_emitida_em"] or m["nf_emitida_em"] or m["congelada"]:
+        return False
+    from app import sincronizacao_rm
+    return not (conn.execute("SELECT 1 FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' "
+                             "AND desfeita_em IS NULL", (m["id"],)).fetchone()
+                or conn.execute("SELECT 1 FROM nf_alocacoes WHERE medicao_id=? AND desfeita_em IS NULL",
+                                (m["id"],)).fetchone()
+                or sincronizacao_rm.notas_excluidas_da_medicao(conn, m["id"]))
+
+
+def encerrar_aprovadas_zero(conn, usuario_id: int, medicao_id: int, data: str | None) -> list[int]:
     """Issue #1108: encerra como `recebida`, na `data` do boletim, a medicao aprovada com R$ 0,00 e a outra metade do
     par que esteja na mesma situacao. Devolve os ids encerrados (nenhum quando ela ainda espera o par). Roda dentro
     da transacao do boletim."""
@@ -1357,6 +1366,8 @@ def encerrar_aprovadas_zero(conn, usuario_id: int, medicao_id: int, data: str) -
     outra = outra_metade(conn, m)
     if outra is not None and aprovada_zero(conn, outra):
         alvos.append(outra)
+    if data is None:  # histórico: o par só se encerra quando chega a última aprovação conhecida
+        data = max((a["atestado_em"] for a in alvos if a["atestado_em"]), default=None)
     for a in alvos:
         mudar_estado(conn, usuario_id, a["id"], "recebida", MOTIVO_APROVADA_ZERO, data, origem=ORIGEM_APROVADA_ZERO)
     return [a["id"] for a in alvos]

@@ -151,14 +151,23 @@ def anexar(conn, usuario_id: int, medicao_id: int, resposta_id: int, nome: str, 
     motivo = recusa(conn, medicao_id, resposta_id)
     if motivo:
         raise ValueError(motivo)
+    nome = nome[:200]
     rel, sha = arquivos.gravar_bytes(PASTA, dados, ext)
     with db.mutacao(conn):
+        # O pedido pode ter sido atendido enquanto o arquivo era gravado fora da transação.
+        motivo = recusa(conn, medicao_id, resposta_id)
+        if motivo:
+            raise ValueError(motivo)
         _reservada(conn, resposta_id)
+        # A confirmação pode se perder depois do commit. A repetição devolve a mesma lista.
+        if conn.execute("SELECT 1 FROM medicao_resposta_pedido_arquivos WHERE resposta_id=? AND envio_id IS NULL "
+                        "AND nome=? AND sha256=?", (resposta_id, nome, sha)).fetchone():
+            return situacao(conn, medicao_id, resposta_id)
         aid = conn.execute("INSERT INTO medicao_resposta_pedido_arquivos (resposta_id, nome, arquivo, sha256, tamanho, "
                            "usuario_id) VALUES (?,?,?,?,?,?)",
-                           (resposta_id, nome[:200], rel, sha, len(dados), usuario_id)).lastrowid
+                           (resposta_id, nome, rel, sha, len(dados), usuario_id)).lastrowid
         auditoria.registrar(conn, usuario_id, "medicao.resposta_pedido_anexo", "medicao", medicao_id, None,
-                            {"resposta_id": resposta_id, "arquivo_id": aid, "nome": nome[:200], "sha256": sha})
+                            {"resposta_id": resposta_id, "arquivo_id": aid, "nome": nome, "sha256": sha})
     return situacao(conn, medicao_id, resposta_id)
 
 

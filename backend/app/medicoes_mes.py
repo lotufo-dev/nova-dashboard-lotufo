@@ -58,10 +58,10 @@ import unicodedata
 from app import nome_obra
 from app import db, diretoria, fila_medicoes, medicoes, resumo_medicoes, siga, tempo
 
-ETAPAS = ("a_enviar", "em_analise", "boletim", "nota", "protocolado", "recebido")
-COLUNAS = ETAPAS[1:]
+COLUNAS = ("em_analise", "boletim", "nota", "protocolado", "recebido")
+ETAPAS = ("a_enviar", *COLUNAS, "sem_valor")
 ROTULO = {"a_enviar": "A enviar", "em_analise": "Em análise", "boletim": "Boletim", "nota": "Nota",
-          "protocolado": "Protocolado", "recebido": "Recebido"}
+          "protocolado": "Protocolado", "recebido": "Recebido", "sem_valor": "Encerrada sem valor"}
 _DA_ETAPA_DO_RESUMO = {"antes": "a_enviar"}
 _FORA = ("prevista", "cancelada", "desistida")
 _PAGAMENTO = ("nota", "protocolado")
@@ -119,6 +119,8 @@ class _Contexto:
 
     def situacao(self, linha: dict) -> str:
         """A situacao da celula dos 12 meses (ver o cabecalho)."""
+        if linha["etapa"] == "sem_valor":
+            return "sem_valor"
         if linha["etapa"] == "recebido":
             return "recebida"
         if linha["etapa"] == "protocolado":
@@ -218,8 +220,14 @@ def _linhas_da_competencia(ctx: _Contexto, competencia: str, com_datas: bool = T
     """As linhas da competencia (com as nao iniciadas), as obras em encerramento que ficam fora dela e as obras com
     medicao com baixa nela (que nao aparece, mas conta como existente)."""
     ms, com_baixa = ctx.medicoes_de([competencia])
-    partes = {m["id"]: {**resumo_medicoes._medicao(ctx.conn, m, ctx.passos_de), "etapa": _etapa(m["estado"])}
-              for m in ms} if com_datas else {m["id"]: {"etapa": _etapa(m["estado"]), "etapas": []} for m in ms}
+    partes = {}
+    for m in ms:
+        if com_datas:
+            p = resumo_medicoes._medicao(ctx.conn, m, ctx.passos_de)
+            p["etapa"] = _DA_ETAPA_DO_RESUMO.get(p["etapa"], p["etapa"])
+        else:
+            p = {"etapa": "sem_valor" if medicoes.encerrada_por_zero(ctx.conn, m) else _etapa(m["estado"]), "etapas": []}
+        partes[m["id"]] = p
     por_obra: dict[int, list[dict]] = {}
     for m in ms:
         por_obra.setdefault(m["contrato_id"], []).append(m)
@@ -249,6 +257,8 @@ def _faixa(linhas: list[dict]) -> dict:
     etapas = []
     for e in ETAPAS:
         nela = [x for x in linhas if x["etapa"] == e]
+        if e == "sem_valor" and not nela:
+            continue
         etapas.append({"etapa": e, "linhas": len(nela), "obras": len({x["contrato_id"] for x in nela}),
                        "valor_centavos": sum(x["valor_centavos"] or 0 for x in nela) if e != "a_enviar" else None})
     return {"etapas": etapas,

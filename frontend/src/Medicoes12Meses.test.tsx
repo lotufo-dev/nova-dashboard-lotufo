@@ -51,6 +51,15 @@ describe("Medições: os 12 meses no kit (#925)", () => {
   beforeEach(() => { api.mockResolvedValue(DOZE); });
   afterEach(() => { cleanup(); api.mockReset(); window.history.replaceState(null, "", "/"); });
 
+  it("mostra o encerramento sem cobrança sem o símbolo de baixa", async () => {
+    const dados = structuredClone(DOZE);
+    dados.grupos[0].obras[0].celulas[0] = cel("recebida", "recebido", 100, { etapa: "sem_valor", situacao: "sem_valor" });
+    api.mockResolvedValueOnce(dados);
+    const tabela = await abrir();
+    const link = within(tabela).getByRole("link", { name: /Encerrada sem valor/ });
+    expect(link.textContent).toBe("Sem valor");
+  });
+
   it("o título diz o período; os meses no cabeçalho, com o ano no primeiro e em janeiro; a legenda com as quatro situações", async () => {
     const tabela = await abrir();
     expect(api).toHaveBeenCalledWith("/api/medicoes/12-meses");

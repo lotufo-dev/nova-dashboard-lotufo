@@ -601,7 +601,7 @@ Caminho de uma carga de medições por CSV, do Mac à produção (`cadastro carr
 
 ### O CSV
 
-Separador `;`, codificação UTF-8 (ou CP1252 do Excel), uma linha de cabeçalho. Dinheiro como texto brasileiro (`412.345,67`), datas `DD/MM/AAAA`, competência `AAAA-MM` ou `MM/AAAA`. A chave de cada medição é (obra, nº, tipo). Colunas:
+Separador `;`, codificação UTF-8 (ou CP1252 do Excel), uma linha de cabeçalho. Dinheiro como texto brasileiro (`412.345,67`), datas `DD/MM/AAAA`, competência `AAAA-MM` ou `MM/AAAA`. Execução e projeto são identificados por obra, nº e tipo. No reajuste, a competência também faz parte da chave. Dois reajustes com o mesmo nº em meses distintos são registros separados.
 
 | Coluna | O que é |
 |---|---|
@@ -618,12 +618,16 @@ Separador `;`, codificação UTF-8 (ou CP1252 do Excel), uma linha de cabeçalho
 | `data do protocolo da nota` | data em que a nota foi protocolada no órgão |
 | `data do envio` | opcional: data em que a planilha/carta foi enviada ao órgão (a medição em análise conta a idade dela) |
 | `data do recebimento` | opcional: data do pagamento que o documento da `fonte` prova; a medição nova entra recebida, e a `fonte` é obrigatória |
-| `NF` | número da NF, procurada no RM da empresa do contrato e vinculada se achada |
+| `NF` | Número da nota no RM da empresa do contrato. Uma nota por inteiro só pode ser usada em uma medição. Para dividir, use `ligar_nf` com o valor de cada parte. |
 | `fonte` | de onde veio o dado (boletim, planilha, ofício); fica no atesto e na auditoria |
-| `cancelar` | opcional: nº da medição que substitui esta; a linha é duplicata dela e será cancelada com motivo |
-| `corrige competência` | opcional: `sim` corrige a competência de uma medição que já existe com outra |
+| `cancelar` | Nº da medição que substitui a duplicata. Para reajustes, a substituta deve ter a mesma competência. |
+| `corrige competência` | Use `sim` para mudar o mês de uma medição existente. Para mover um reajuste, a origem deve ser inequívoca. Sem essa marca, uma competência nova cria outro reajuste. |
 
-**Estado da medição nova** (`docs/adr/0006`, desde 17/11/2026): a carga cria no estado que a linha prova. Só com o pedido, em análise no órgão (o reajuste fica previsto, com o pedido congelado pela `data do envio`); com o aprovado e sem nota, boletim recebido; com `NF` ou `data do protocolo da nota`, protocolada, como antes; com `data do recebimento`, recebida. O ensaio diz "entra como ..." em cada linha nova que não entra protocolada. Medição que já existe não muda de estado pela carga: a linha continua "igual" (para devolver uma protocolada sem nota, use o ato `devolver` da correção de cadastro).
+A carga cria a medição na etapa comprovada pela linha (`docs/adr/0006`). Só o pedido indica análise no órgão. O reajuste fica previsto, com o pedido congelado pela data do envio. A aprovação sem nota indica boletim recebido. A NF ou o protocolo da nota indicam medição protocolada. A data do recebimento, com a fonte, comprova pagamento.
+
+Se o boletim aprovar R$ 0,00 e o par também estiver sem valor, a medição se encerra sem cobrança. A carga verifica as duas partes depois de ler o lote inteiro. Usa a última data de aprovação conhecida do par e deixa a data vazia se nenhuma constar. O mês, os 12 meses e o fechamento distinguem esse encerramento de um pagamento. Para alterar o aprovado de uma medição encerrada sem valor, registre um novo boletim na tela.
+
+Repetir uma linha igual preserva o estado. Para devolver uma protocolada sem nota, use o ato `devolver` da correção de cadastro.
 
 ### Onde o CSV mora
 
@@ -641,17 +645,17 @@ Separador `;`, codificação UTF-8 (ou CP1252 do Excel), uma linha de cabeçalho
    ```
 
 2. **Ler o relatório**: uma linha por linha do CSV (`linha N: nº X tipo competência: categoria`) e o `Total:` no fim. Categorias:
-   - `nova`: não existe medição com a chave; será criada (protocolada, congelada, com atesto, protocolo da nota e NF).
+   - `nova` cria a medição na etapa comprovada pela linha.
    - `igual`: competência, pedido e aprovado já batem; não faz nada (rodar duas vezes não duplica).
    - `valor diferente`: pedido ou aprovado diferem do banco; o pedido existente nunca muda, o aprovado novo entra como evento novo de atesto com a fonte.
    - `incompleta`: o CSV deixa vazio um valor que o banco tem; não altera.
    - `cancelamento` e `correção`: efeito das colunas `cancelar` e `corrige competência`.
-   - `conflito`: mesmo nº e tipo com outra competência, medição cancelada/desistida no banco, ou competência já presente em NF, espelho ou planilha/carta em andamento (estado da planilha: planilha gerada, planilha enviada ou boletim recebido). **Conflito nunca se força**: o CSV se corrige e o ensaio se repete.
+   - `conflito` pode indicar competência incorreta, origem ambígua de reajuste, medição cancelada ou desistida, documento já enviado ou uma medição nova com NF já vinculada ou repetida em outra linha. A correção também deve preservar o par do reajuste com a execução ou, na falta dela, com o projeto. Corrija a divergência e repita o ensaio.
    - `erro`: a linha não se lê (valor, data, meio, competência); o relatório traz o número da linha do arquivo.
 
    Qualquer `erro` ou `conflito` faz a gravação recusar o arquivo inteiro, sem gravar nada.
 3. **Relatório do ensaio conferido**, antes de qualquer gravação: nenhum `erro`, nenhum `conflito`, nenhuma linha inesperada. A gravação não espera autorização do dono (`docs/adr/0014`); quem a segura é o relatório, e o backup do script 2 vem antes dela (seção "Gravação de dado na produção").
-4. **Produção, pela VM, em dois scripts**: o `--ensaio` sai com 0 mesmo com linhas `correção` ou `valor diferente`, então o código de saída não substitui a leitura do relatório. Por isso o ensaio de produção e a gravação nunca ficam no mesmo script: primeiro o script 1 (atualizar o clone e ensaiar), depois a leitura do relatório e a conferência do `planilha_enviada_em`, e só com o relatório conferido o script 2 (backup e gravar). A sessão `ssh` abre na pasta do perfil da conta, não em `C:\DashboardLotufo\app\backend`; por isso os dois começam com `Set-Location`. Comando nativo não encontrado não altera `$LASTEXITCODE`, então o `Set-Location` vem antes e cada comando nativo é seguido da checagem.
+4. **Produção, pela VM, em dois scripts**: o `--ensaio` sai com 0 mesmo com linhas `correção` ou `valor diferente`, então o código de saída não substitui a leitura do relatório. Por isso o ensaio de produção e a gravação nunca ficam no mesmo script: primeiro o script 1 (atualizar o clone e ensaiar), depois a leitura do relatório e a conferência dos registros de envio, e só com o relatório conferido o script 2 (backup e gravar). A sessão `ssh` abre na pasta do perfil da conta, não em `C:\DashboardLotufo\app\backend`; por isso os dois começam com `Set-Location`. Comando nativo não encontrado não altera `$LASTEXITCODE`, então o `Set-Location` vem antes e cada comando nativo é seguido da checagem.
 
    **Script 1, pull e ensaio** (não grava nada):
 
@@ -666,7 +670,7 @@ Separador `;`, codificação UTF-8 (ou CP1252 do Excel), uma linha de cabeçalho
    if ($LASTEXITCODE -ne 0) { exit 1 }
    ```
 
-   **Entre os dois**: ler o relatório do ensaio de produção (o que mudou desde o ensaio do Mac, categorias do passo 2) e, em cada linha `correção`, conferir o `planilha_enviada_em` (seção "Regra: competência de medição com planilha ou carta enviada"). Qualquer `erro`, `conflito` ou linha inesperada: parar, corrigir o CSV no repositório privado e repetir o script 1. O `-ErrorAction Stop` no `Set-Location` é necessário: no PowerShell 5.1 um `Set-Location` que falha só mostra o erro e o script segue na pasta errada. "Arquivo não encontrado" no script 1 significa que o CSV não está nesse caminho (ainda não chegou ao repositório privado, ou o `<slug>` está errado). "Banco não encontrado" com o caminho certo indica que a conta de deploy não tem leitura no arquivo do banco; "Banco ilegível" fica para banco corrompido ou `-wal`/`-shm` sem leitura.
+   **Entre os dois**: ler o relatório do ensaio de produção (o que mudou desde o ensaio do Mac, categorias do passo 2) e, em cada linha `correção`, conferir a data e o histórico de envios (seção "Regra: competência de medição com planilha ou carta enviada"). Qualquer `erro`, `conflito` ou linha inesperada: parar, corrigir o CSV no repositório privado e repetir o script 1. O `-ErrorAction Stop` no `Set-Location` é necessário: no PowerShell 5.1 um `Set-Location` que falha só mostra o erro e o script segue na pasta errada. "Arquivo não encontrado" no script 1 significa que o CSV não está nesse caminho (ainda não chegou ao repositório privado, ou o `<slug>` está errado). "Banco não encontrado" com o caminho certo indica que a conta de deploy não tem leitura no arquivo do banco; "Banco ilegível" fica para banco corrompido ou `-wal`/`-shm` sem leitura.
 
    **Script 2, backup e gravação** (só depois de conferido o relatório de produção; sem o backup a gravação não roda):
 
@@ -759,9 +763,9 @@ Tudo numa transação: uma operação inválida recusa o arquivo inteiro e o rel
 
 - **`espelho_parcial: true`** (issue #883) é a declaração de que o espelho gerado cobre só parte da medição: ela saiu em mais de uma nota, uma por fonte de recurso, o espelho é o de uma delas e o pedido nasceu dele. A declaração vence só as duas recusas do espelho (pedido que veio do espelho, espelho gerado a partir do pedido); as outras continuam. Vale quando a medição tem mais de uma nota ligada, o pedido novo é a soma das notas vigentes ligadas a ela (de uma coligada: no consórcio, a fatura e a NF da cota não se somam) e todo espelho dela leva menos que o pedido novo. O valor da medição no espelho é o gravado em `espelho_medicoes`; no espelho de antes dessa coluna (sem valor gravado), o das entradas do próprio espelho, somadas pela natureza da medição com a regra da obra que gerou o espelho (a mesma leitura do aviso de aprovado mudado). No espelho que leva também o reajuste ou o projeto, as entradas separam o valor de cada medição pela natureza. Se a regra da obra mudou depois do espelho, ou as entradas não têm valor da medição, não há como saber quanto o espelho leva dela, e a declaração é recusada. O espelho não muda. A auditoria guarda a declaração, as recusas vencidas, as notas somadas, a soma, a coligada, os espelhos (com o valor e a origem dele: `coluna` ou `entradas`) e a fonte; o ensaio diz qual recusa foi vencida, a soma das notas e com qual nota o espelho bate (e avisa quando não bate com nenhuma). Recusa a declaração em medição sem recusa do espelho a vencer, com uma nota só, sem espelho, com espelho sem valor que se leia, com espelho que não é parte do pedido novo e com o pedido diferente da soma. Sem a declaração (ou com `false`), as recusas são as de sempre.
 
-### Regra: competência de medição com planilha ou carta enviada
+### Competência após envio
 
-A carga **não** recusa a correção de competência (`corrige competência = sim`) de uma medição `protocolada` que já teve a planilha/carta enviada (`planilha_enviada_em` preenchido) e não tem NF vinculada: só recusa, como `conflito`, quando a medição está num estado da planilha, num estado de espelho, com a nota emitida, ou tem NF. Até a issue #383 entrar, o operador confere o `planilha_enviada_em` de cada linha `correção` do ensaio antes de gravar (na página da medição, ou numa consulta à tabela `medicoes` da cópia do banco usada no ensaio), e a correção de competência dessa medição vai pela tela, não pelo CSV (tirar a linha ou a marca `sim`). Quando a #383 entrar, atualizar esta regra.
+O ensaio recusa a mudança de competência quando há data de envio da planilha ou carta ou uma versão enviada registrada no histórico, inclusive na medição protocolada sem NF vinculada. A falta de `planilha_enviada_em` por si só não libera a mudança. A restrição também se aplica nas etapas de planilha ou espelho, com a nota emitida ou com NF vinculada. Confira o documento na tela da medição antes de corrigir a origem e repetir o ensaio.
 
 ## Espelho de NF (bloco 2)
 
@@ -1336,7 +1340,9 @@ mesma conta (a medição de contratante sem prazo fica fora dele), mas nenhuma t
 quantidade e dias do protocolado, sem valor ("a conciliar"). Depois da conciliação com a controladoria: trocar para `true`, `cadastro
 validar`, `aplicar --ensaio`, `aplicar`.
 
-**QDOP** (`app/qdop.py`, botão "Exportar QDOP (.xlsx)" ou `GET /api/diretoria/qdop.xlsx`): escrito sobre o modelo
+Em Obras, escolha “Exportar QDOP”, confira a posição e clique em “Baixar .xlsx”. Se os dados ou a data mudarem, a janela mostra a posição atualizada. Confira novamente antes de repetir o download. A consulta `GET /api/diretoria/qdop` devolve a `versao` usada em `GET /api/diretoria/qdop.xlsx?versao=…`. O acesso direto sem versão gera a posição atual sem comparar com uma prévia.
+
+O saldo do QDOP subtrai do PI+VA a execução e o projeto faturados. O PI+VA inclui aditivos de reajuste. Assim, pode restar saldo mesmo após a execução e o pagamento integrais. As colunas de recebimento do modelo refletem o faturamento. Para comprovar pagamento, consulte as baixas. O arquivo usa o modelo
 `cadastro/modelos/qdop/qdop-modelo.xlsx` (cabeçalho e logo do oficial, linha 14 como estilo, rodapé), com valores e
 não fórmulas. Colunas na cota; "faturados" e reajuste somam as medições faturadas (nota emitida, protocolada ou
 recebida), que é o que bate com o oficial de 22/09/2026; contratante e tipo vêm de `nome_qdop` e

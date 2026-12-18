@@ -532,6 +532,22 @@ describe("Página da medição: a faixa da situação", () => {
     expect(faixa().querySelector(".k-apoio")!.textContent).not.toContain("boletim");
   });
 
+  it.each([false, true])("distingue aprovação zero de pagamento, com reajuste previsto de zero: %s", async comPar => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "recebida", encerrada_por_zero: true,
+      valor_atestado_centavos: 0, recebida_em: "2026-11-20", passos: [2, 3, 4, 5, 6] },
+      ...(comPar ? [{ ...MEDICAO, id: 555, tipo: "reajuste", estado: "prevista", valor_protocolado_centavos: 0 }] : [])] });
+    pagina();
+    const pagamento = await painel("Pagamento");
+    expect(faixa().textContent).toContain("Encerrada sem valor");
+    expect(faixa().textContent).not.toContain("Recebida");
+    expect(pagamento.textContent).toContain("sem cobrança");
+    expect(screen.queryByText("Recebida")).toBeNull();
+    for (const nome of ["Espelhos", "Notas", "Envio da nota", "Pagamento"]) {
+      const aba = screen.getByRole("tab", { name: `${nome}, não se aplica` });
+      expect(aba.querySelector(".k-passos__visto")).toBeNull();
+    }
+  });
+
   it("a recebida diz “Recebida” e o dia; a cancelada, o selo do estado", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "recebida", recebida_em: "2026-11-20" }] });
     pagina();
