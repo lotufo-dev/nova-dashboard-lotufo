@@ -835,22 +835,45 @@ def justificar(conn, usuario_id: int, contrato_id: int, data_base_mes: str, cicl
     return jid
 
 
+def _termo_sem_marca_no_mes(conn, contrato_id: int, base: str | None, ciclo: int | None,
+                            competencia: str) -> dict | None:
+    """O apostilamento que fecha o ciclo (`apostilamento_do_ciclo`) e cobre a competencia sem a marcar `apostilada`
+    (`termo_cobre_o_mes`): o termo da MT-PAR traz o percentual e o inicio e nao diz o mes final, e vale ate' o proximo
+    aniversario da data-base (decisao do dono de 23/12/2026). O mes antes do inicio (`eficacia`) fica descoberto. O
+    aditivo de reajuste (issue #390) fecha o ciclo, mas nao e' apostilamento."""
+    if base is None or ciclo is None:
+        return None
+    unica = conn.execute("SELECT COUNT(*) FROM contrato_datas_base WHERE contrato_id=?", (contrato_id,)).fetchone()[0] == 1
+    termo = apostilamento_do_ciclo(conn, contrato_id, base, ciclo, unica)
+    if termo is None or termo.get("origem") == "aditivo" or not termo_cobre_o_mes(termo, competencia) \
+            or str(termo["dados"].get("eficacia") or "")[:7] > competencia:
+        return None
+    # o ciclo da linha pode vir gravado na medicao ou da previsao do pleito, e nao da competencia: sem meses ditos, o
+    # termo nao passa do ano dele
+    if termo_sem_meses(termo) and _ciclo_da_competencia(base, competencia) != ciclo:
+        return None
+    return termo
+
+
 def apostilamento_da_medicao(conn, medicao: dict, grupos: list[dict] | None = None) -> dict | None:
     """Issue #278: o apostilamento que cobre a competencia desta medicao de reajuste (chave, numero e data do termo),
     pela mesma leitura da aba Reajuste (`competencias_por_ciclo`): a competencia na lista do termo ou no `periodo` do
-    percentual (MT-PAR), so' termo que vale. None quando nenhum cobre, quando a competencia nao entra em ciclo (antes
+    percentual (MT-PAR), so' termo que vale; senao, o termo do ciclo que a cobre sem dizer o mes final
+    (`_termo_sem_marca_no_mes`). None quando nenhum cobre, quando a competencia nao entra em ciclo (antes
     do 1o aniversario) ou quando a data-base da medicao e' incerta. `grupos`: a leitura ja' feita do contrato (varias
     medicoes de uma vez). O numero identifica a medicao de reajuste no contrato (UNIQUE contrato, numero, tipo)."""
-    for g in grupos if grupos is not None else competencias_por_ciclo(conn, medicao["contrato_id"]):
+    cid = medicao["contrato_id"]
+    for g in grupos if grupos is not None else competencias_por_ciclo(conn, cid):
         for x in g["competencias"]:
             if x["competencia"] != medicao["competencia"] or medicao["numero"] not in x["medicoes"]:
                 continue
-            if not x["apostilada"]:
-                return None
-            r = conn.execute("SELECT chave, numero, data FROM instrumentos WHERE contrato_id=? "
-                             "AND tipo='apostilamento_reajuste' AND chave=?",
-                             (medicao["contrato_id"], x["apostilamento_chave"])).fetchone()
-            return dict(r) if r else None
+            if x["apostilada"]:
+                r = conn.execute("SELECT chave, numero, data FROM instrumentos WHERE contrato_id=? "
+                                 "AND tipo='apostilamento_reajuste' AND chave=?",
+                                 (cid, x["apostilamento_chave"])).fetchone()
+            else:
+                r = _termo_sem_marca_no_mes(conn, cid, g["data_base_mes"], g["ciclo"], x["competencia"])
+            return {k: r[k] for k in ("chave", "numero", "data")} if r else None
     return None
 
 

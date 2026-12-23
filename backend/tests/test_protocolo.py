@@ -836,6 +836,34 @@ def test_mapa_do_pacote_so_compara_quando_o_texto_cita_o_termo(cenario):
     assert protocolo.previa_envio(c, [p_exec])["bloqueio"] is None
 
 
+def test_apostilamento_sem_mes_final_dispensa_a_justificativa_do_pacote_ja_assinado(cenario):
+    """Decisao do dono de 23/12/2026: o termo da MT-PAR nao diz ate' que mes vale e o envio pedia justificativa em todo
+    reajuste. Cobre por um ano, ate' o proximo reajuste, e o oficio ja' assinado (texto da familia sem o campo do
+    termo, como na producao) sai sem montar nem assinar de novo. Depois do ano, a justificativa volta."""
+    c, ids = cenario
+    _data_base_e_termo(c, ids["mtpar"], termo=False)
+    cfg = json.loads(json.dumps(carta.config(c)))
+    cfg["familias"]["mtpar"]["carta_corpo"] = cfg["familias"]["mtpar"]["carta_corpo"].replace("{apostilamento}", "")
+    _cartas(c, cfg)
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_reaj"]], "302")
+    protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
+    assert protocolo.previa_envio(c, [pid])["exige_justificativa"] is True                      # ainda sem termo
+    c.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, numero, data, dados) VALUES (?, 'ap-reaj-01', "
+              "'apostilamento_reajuste', '1º Termo de Apostilamento', '2026-09-10', ?)",
+              (ids["mtpar"], json.dumps({"data_base": "2025-09", "ciclo": 2026, "percentual": "4,10",
+                                         "eficacia": "2026-09-01"})))
+    c.commit()
+    pv = protocolo.previa_envio(c, [pid])
+    assert (pv["exige_justificativa"], pv["pendencias"], pv["bloqueio"]) == (False, [], None)
+    m35 = _reajuste(c, ids["mtpar"], 35, "2027-08")
+    m36 = _reajuste(c, ids["mtpar"], 36, "2027-09")
+    assert [(x["competencia"], x["chave"]) for x in protocolo.apostilamentos(
+        c, "mtpar", [dict(c.execute("SELECT * FROM medicoes WHERE id=?", (m,)).fetchone()) for m in (m35, m36)])] == [
+        ("08/2027", "ap-reaj-01"), ("09/2027", None)]
+    protocolo.enviar(c, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"])
+    assert protocolo._linha(c, pid)["situacao"] == "enviado"
+
+
 def test_montar_leva_a_certidao_vencida_escolhida_e_guarda_o_que_levou(cenario):
     """Issue #956: a certidao vencida escolhida entra no pacote (antes a montagem recusava); o retrato do que entrou
     (`montado_certidoes`) e' de onde o envio tira o alerta. Desmarcada, fica fora e vira o que falta."""
