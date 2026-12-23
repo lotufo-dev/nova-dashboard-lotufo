@@ -1359,6 +1359,123 @@ def test_apostilamento_da_medicao_pela_lista_ou_pelo_percentual_e_nenhum_fora_de
     assert termo(sem_termo) == ("ap-mtpar-ret", "001/2025/03/03")
 
 
+def _termo_da_medicao(c, mid):
+    m = dict(c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())
+    t = reajuste.apostilamento_da_medicao(c, m)
+    return t and t["chave"]
+
+
+SEM_MES_FINAL = {"percentual": "4,10", "eficacia": "2026-06-01"}
+
+
+@pytest.mark.parametrize("com_pleito", [True, False], ids=["com-pleito", "sem-pleito"])
+def test_apostilamento_sem_mes_final_cobre_ate_o_mes_anterior_ao_proximo_reajuste(cenario, com_pleito):
+    # decisao do dono de 23/12/2026: o termo da MT-PAR traz o percentual e o inicio e nao diz o mes final; vale por um
+    # ano, ate' o proximo aniversario da data-base (06/2024), como a aba Reajuste ja' lia
+    c, ids = cenario
+    cid = ids["contrato"]
+    if com_pleito:
+        _termo_e_pleito(c, ids, "2024-06", "2026-09-15", SEM_MES_FINAL)
+    else:
+        ids["instrumento"]("apostilamento_reajuste", "2026-09-15", {"data_base": "2024-06", "ciclo": 2026, **SEM_MES_FINAL})
+    ultimo_do_anterior = _medicao(c, cid, 23, "2026-05", "nota_emitida", pedido=100_01)
+    primeiro = _medicao(c, cid, 24, "2026-06", "nota_emitida", pedido=100_01)
+    ultimo = _medicao(c, cid, 35, "2027-05", "nota_emitida", pedido=100_01)
+    do_proximo = _medicao(c, cid, 36, "2027-06", "nota_emitida", pedido=100_01)
+    assert [_termo_da_medicao(c, m) for m in (ultimo_do_anterior, primeiro, ultimo, do_proximo)] == \
+        [None, "apostilamento_reajuste-2026-09-15", "apostilamento_reajuste-2026-09-15", None]
+
+
+def test_apostilamento_sem_mes_final_nao_cobre_o_mes_antes_do_inicio_dele(cenario):
+    # o termo que comeca depois do aniversario (efeitos a partir de 17/07) cobre do mes do inicio em diante
+    c, ids = cenario
+    cid = ids["contrato"]
+    _termo_e_pleito(c, ids, "2024-06", "2026-09-15", {"percentual": "3,20", "eficacia": "2026-07-17"})
+    antes = _medicao(c, cid, 24, "2026-06", "nota_emitida", pedido=100_01)
+    no_mes = _medicao(c, cid, 25, "2026-07", "nota_emitida", pedido=100_01)
+    assert (_termo_da_medicao(c, antes), _termo_da_medicao(c, no_mes)) == (None, "apostilamento_reajuste-2026-09-15")
+
+
+def test_apostilamento_sem_mes_final_nao_passa_do_ano_pelo_ciclo_gravado_na_medicao(cenario):
+    # revisao da PR: o ciclo gravado na medicao (2026) nao estica o termo ate' uma competencia do ciclo 2027
+    c, ids = cenario
+    cid = ids["contrato"]
+    _termo_e_pleito(c, ids, "2024-06", "2026-09-15", SEM_MES_FINAL)
+    dentro = _medicao(c, cid, 35, "2027-05", "nota_emitida", pedido=100_01, data_base="2024-06", ciclo=2026)
+    depois = _medicao(c, cid, 38, "2027-08", "nota_emitida", pedido=100_01, data_base="2024-06", ciclo=2026)
+    assert (_termo_da_medicao(c, dentro), _termo_da_medicao(c, depois)) == ("apostilamento_reajuste-2026-09-15", None)
+
+
+def test_apostilamento_com_meses_ditos_nao_ganha_o_ano_inteiro(cenario):
+    # so' o termo sem meses vale pelo ano; o que diz os meses (periodo, com ou sem percentual) cobre so' os dele
+    c, ids = cenario
+    cid = ids["contrato"]
+    _termo_e_pleito(c, ids, "2024-06", "2026-09-15", {"periodo": {"de": "2026-06", "ate": "2026-08"}})
+    dentro = _medicao(c, cid, 26, "2026-08", "nota_emitida", pedido=100_01)
+    fora = _medicao(c, cid, 27, "2026-09", "nota_emitida", pedido=100_01)
+    assert (_termo_da_medicao(c, dentro), _termo_da_medicao(c, fora)) == ("apostilamento_reajuste-2026-09-15", None)
+    c.execute("UPDATE instrumentos SET dados=json_set(dados, '$.percentual', '6,76')")
+    c.commit()
+    assert (_termo_da_medicao(c, dentro), _termo_da_medicao(c, fora)) == ("apostilamento_reajuste-2026-09-15", None)
+
+
+def test_sem_termo_que_feche_o_ciclo_a_medicao_de_reajuste_segue_sem_apostilamento(cenario):
+    c, ids = cenario
+    cid = ids["contrato"]
+    m = _medicao(c, cid, 26, "2026-08", "nota_emitida", pedido=100_01)
+    assert _termo_da_medicao(c, m) is None                                          # nenhum termo no contrato
+    ids["instrumento"]("apostilamento_reajuste", "2025-07-15", {"data_base": "2024-06", "ciclo": 2025,
+                                                                "percentual": "7,54", "eficacia": "2025-06-01"})
+    assert _termo_da_medicao(c, m) is None                                          # so' o do ano passado
+    # pedido enviado e ainda sem termo ligado a ele: o ciclo segue aberto, como na aba, mesmo com termo de 2026
+    ids["instrumento"]("apostilamento_reajuste", "2026-09-15", {"data_base": "2024-06", "ciclo": 2026, **SEM_MES_FINAL})
+    assert _termo_da_medicao(c, m) == "apostilamento_reajuste-2026-09-15"           # sem pedido, o termo do ciclo vale
+    ids["pleito"]("2024-06", 2026, "2026-06-10")
+    assert _termo_da_medicao(c, m) is None
+    # o termo aditivo de reajuste (issue #390) nao e' apostilamento: o oficio nao o cita como tal
+    c.execute("DELETE FROM pleitos")
+    c.execute("DELETE FROM instrumentos WHERE data='2026-09-15'")
+    _aditivo_reajuste(c, cid, "ta-reaj", "2026-07-15")
+    assert reajuste.apostilamento_do_ciclo(c, cid, "2024-06", 2026, True)["origem"] == "aditivo"
+    assert _termo_da_medicao(c, m) is None
+
+
+def test_apostilamento_sem_inicio_dito_cobre_desde_o_aniversario(cenario):
+    # o termo da Prefeitura nem sempre diz o inicio dos efeitos (`eficacia`): conta do aniversario do ciclo dele
+    c, ids = cenario
+    cid = ids["contrato"]
+    ids["instrumento"]("apostilamento_reajuste", "2026-09-15", {"data_base": "2024-06", "ciclo": 2026, "percentual": "4,10"})
+    ms = [_medicao(c, cid, n, comp, "nota_emitida", pedido=100_01)
+          for n, comp in ((23, "2026-05"), (24, "2026-06"), (35, "2027-05"), (36, "2027-06"))]
+    assert [_termo_da_medicao(c, m) for m in ms] == \
+        [None, "apostilamento_reajuste-2026-09-15", "apostilamento_reajuste-2026-09-15", None]
+
+
+def test_apostilamento_sem_mes_final_e_sem_data_base_so_vale_com_uma_no_contrato(cenario):
+    c, ids = cenario
+    cid = ids["contrato"]
+    ids["instrumento"]("apostilamento_reajuste", "2026-09-15", {"ciclo": 2026, **SEM_MES_FINAL})
+    m = _medicao(c, cid, 26, "2026-09", "nota_emitida", pedido=100_01, data_base="2024-06", ciclo=2026)
+    assert _termo_da_medicao(c, m) == "apostilamento_reajuste-2026-09-15"
+    c.execute("INSERT INTO contrato_datas_base (contrato_id, mes, indice) VALUES (?, '2024-08', 'SICRO')", (cid,))
+    c.commit()
+    assert _termo_da_medicao(c, m) is None                      # com duas, nao se adivinha de qual o termo e'
+
+
+def test_apostilamento_sem_mes_final_e_o_da_data_base_da_medicao(cenario):
+    # contrato de duas datas-base: o termo de uma nao cobre a medicao da outra, nem a de base incerta
+    c, ids = cenario
+    cid = ids["contrato"]
+    c.execute("INSERT INTO contrato_datas_base (contrato_id, mes, indice) VALUES (?, '2024-08', 'SICRO')", (cid,))
+    c.commit()
+    _termo_e_pleito(c, ids, "2024-06", "2026-09-15", SEM_MES_FINAL)
+    da_base = _medicao(c, cid, 26, "2026-09", "nota_emitida", pedido=100_01, data_base="2024-06", ciclo=2026)
+    da_outra = _medicao(c, cid, 27, "2026-10", "nota_emitida", pedido=100_01, data_base="2024-08", ciclo=2026)
+    incerta = _medicao(c, cid, 28, "2026-11", "nota_emitida", pedido=100_01)
+    assert [_termo_da_medicao(c, m) for m in (da_base, da_outra, incerta)] == \
+        ["apostilamento_reajuste-2026-09-15", None, None]
+
+
 # --- issue #409: aditivo corrigido por outro (`corrige`, migracao 059) sai do motor, como o apostilamento corrigido ---
 
 def test_aditivo_corrigido_por_outro_nao_fecha_ciclo_nenhum(obra_ses):

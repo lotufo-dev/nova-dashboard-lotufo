@@ -108,3 +108,16 @@ Sobras da #950 (P28 e P37), issue #993.
   saiu do cadastro (fora o fiscal que deu lugar a outro) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
   quê: a troca de fiscal e a cópia nova da obra não podem se perder atrás de um envio antigo, e o erro de mandar a
   quem saiu da obra é pior que o de repetir um endereço.
+
+## Emenda de 23/12/2026: o apostilamento que não diz o mês final vale até o próximo reajuste
+
+O envio da nota de reajuste pedia justificativa em toda obra da MT-PAR, com o apostilamento assinado e cadastrado: o
+termo da MT-PAR diz o percentual e o início, e não o mês final, e o envio só aceitava termo com início e fim. O dono
+decidiu:
+
+- O apostilamento sem mês final cobre do início dos efeitos até o mês anterior ao próximo aniversário da data-base, no
+  envio da nota e no registro do envio feito por fora. A aba Reajuste, os avisos e a diretoria já liam assim o termo
+  sem meses, sem olhar o início dos efeitos.
+- O termo que também não diz o início dos efeitos cobre desde o aniversário do ano dele.
+- A justificativa continua pedida quando nenhum apostilamento cobre a competência: sem termo no ciclo, mês antes do
+  início dos efeitos, mês fora do período que o termo diz ou data-base da medição incerta.
