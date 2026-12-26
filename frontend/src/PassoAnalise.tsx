@@ -24,7 +24,7 @@ import {
 } from "./respostasOrgao";
 import { type PainelSiga, type ProcessoSiga } from "./siga";
 import { fmtDataPura, fmtHora } from "./tempo";
-import { CorpoResposta } from "./CorpoResposta";
+import { AvisoDoServidorDeEmail, CorpoResposta } from "./CorpoResposta";
 import { PedidoDaResposta } from "./RespostaAoPedido";
 
 // Passo 2, "Análise do órgão", da pagina da medicao refeita no kit (prototipo aprovado em 03/12/2026, final-kit/passos.js,
@@ -183,7 +183,10 @@ function PlanilhaRecebida({ medicaoId, planilha, podeUsar, aoUsar }: {
     : podeUsar && planilha.recusa === null
       ? <>{baixar}<Botao pequeno onClick={() => aoUsar(planilha)}>Usar como versão</Botao></>
       : baixar;
-  const detalhe = planilha.versao === null ? planilha.recusa ?? (planilha.motivo ? `Não lido: ${planilha.motivo}` : undefined) : undefined;
+  const abertos = [planilha.chegou_antes_da ? `Chegou antes da ${rotuloVersao(planilha.chegou_antes_da).toLowerCase()}, que continua valendo` : "",
+    planilha.mesmo_dia_da ? `Chegou no dia do envio da ${rotuloVersao(planilha.mesmo_dia_da).toLowerCase()}: confira qual vale` : "",
+    planilha.motivo ? `Não lido: ${planilha.motivo}` : ""].filter(Boolean).join(" · ");
+  const detalhe = planilha.versao === null ? planilha.recusa ?? (abertos || undefined) : undefined;
   return <Arquivo tipo="xls" nome={planilha.nome} detalhe={detalhe} acoes={acoes} />;
 }
 
@@ -324,7 +327,9 @@ function Respostas({ respostas, siga, medicaoId, aoUsar, aoClassificada }: {
                       )}
                     </div>
                   ) : null}
-                  <Classificar r={r} medicaoId={medicaoId} aoMudar={aoClassificada} aoOutros={aoClassificada ? setOutros : undefined} />
+                  {r.aviso_automatico && <AvisoDoServidorDeEmail aviso={r.aviso_automatico} />}
+                  {(!r.aviso_automatico || r.classificacao) && (
+                    <Classificar r={r} medicaoId={medicaoId} aoMudar={aoClassificada} aoOutros={aoClassificada ? setOutros : undefined} />)}
                   <PedidoDaResposta r={r} medicaoId={medicaoId} aoMudar={aoClassificada} />
                   {r.classificacao === "outros" && (r.classificacao_texto || (r.arquivos ?? []).length > 0) && (
                     <div className="k-pilha k-pilha--2">

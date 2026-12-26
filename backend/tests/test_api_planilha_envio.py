@@ -6,8 +6,8 @@ import zipfile
 
 import pytest
 
-from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, medicao_planilhas, planilha_envio, protocolo,
-                 tempo)
+from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, graph, medicao_planilhas, planilha_envio,
+                 protocolo, tempo)
 from tests.test_api_medicoes import XLSX, _arquivos_planilha
 from tests.test_envio_reserva import CorreioFalso
 from tests.test_protocolo import CARTAS, _contrato
@@ -894,6 +894,7 @@ def test_resposta_fica_nao_vista_para_quem_enviou_ate_ela_marcar(api, tmp_path):
     # uma linha por medicao (duas respostas da mesma conversa nao viram dois avisos), com o que o aviso escreve
     esperado = [{"medicao_id": mid, "contrato_id": cid, "orgao": "SINFRA", "obra": "Obra SINFRA", "obra_numero": None, "numero": 1,
                  "tipo": "execucao", "respostas": 2, "ate": ids[1], "recebida_em": "2026-11-11T09:00:00Z",
+                 "grupo": "resposta", "nao_entregue": False,
                  "faturamento": False}]                    # #996: a resposta ao espelho leva ao passo Notas
     assert cl.get("/api/correio/respostas/nao-vistas").json() == esperado
     # a leitura seguinte nao traz nada novo, e a resposta continua nao vista (o aviso nao depende de `novas`)
@@ -1036,6 +1037,72 @@ def test_link_repetido_em_outra_resposta_nao_marca_de_novo_nem_troca_o_processo_
     assert ligado == ["ZyXw987654"]                             # o que a pessoa gravou continua valendo
     segunda, primeira = cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()
     assert primeira["siga_processo_id"] is not None and segunda["siga_processo_id"] is None
+
+
+def _codigos_da_medicao(cl, mid):
+    return [p["codigo"] for p in _processos(cl) if p["medicao_id"] == mid]
+
+
+def test_link_do_siga_corrigido_pelo_orgao_na_mesma_leitura_vale_o_corrigido(api, tmp_path, com_siga):
+    """Duas mensagens lidas juntas: vale o link da mais nova que traz um link novo. A que so' cita um link ja' escrito
+    antes (a citacao embaixo de "Ciente", ou a resposta da propria empresa) nao o traz de volta."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    certo = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654")
+    _resposta_simulada(tmp_path, conversa, nome="001", recebida_em="2026-11-10T14:10:00Z", assunto="terceira",
+                       texto=f"Ciente.\n> Protocolo: {LINK_SIGA}")
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-10T14:05:00Z", assunto="segunda",
+                       texto=f"Desconsiderar {LINK_SIGA}, o protocolo certo é {certo}")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-10T14:00:00Z", assunto="primeira",
+                       texto=f"Protocolo: {LINK_SIGA}")
+    _resposta_simulada(tmp_path, conversa, nome="004", recebida_em="2026-11-10T14:20:00Z", de="admin@lotufo.com",
+                       texto=f"Obrigado.\n> Protocolo: {LINK_SIGA}")
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 3
+    assert _codigos_da_medicao(cl, mid) == ["ZyXw987654"]
+    com_selo = [x["assunto"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json() if x["siga_processo_id"]]
+    assert com_selo == ["segunda"]
+
+
+@pytest.mark.parametrize("como", ["os anexos da correcao falharam", "a tela leu no meio"])
+def test_link_corrigido_vale_mesmo_com_a_primeira_mensagem_ja_gravada(api, tmp_path, com_siga, monkeypatch, como):
+    """A mensagem do link errado entrou por uma leitura, a correcao por outra, e a terceira so' cita o errado: ele nao volta."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    certo = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654")
+    textos = [f"Protocolo: {LINK_SIGA}", f"Desconsiderar o anterior, o certo é {certo}", f"Ciente.\n> Protocolo: {LINK_SIGA}"]
+
+    def escrever(n):
+        _resposta_simulada(tmp_path, conversa, nome=f"00{n}", recebida_em=f"2026-11-10T14:0{n}:00Z", texto=textos[n - 1])
+    for n in (1, 2) if como == "os anexos da correcao falharam" else (1, 2, 3):
+        escrever(n)
+    original, feito = correio.CorreioSimulado.anexos_da_mensagem, []
+
+    def anexos(self, msg):
+        if msg["id"].endswith("-002@simulado>") and not feito:
+            feito.append(1)
+            if como == "a tela leu no meio":
+                cl.post("/api/correio/respostas/ler")
+            else:
+                raise graph.ErroGraph("recusado", 503)
+        return original(self, msg)
+    monkeypatch.setattr(correio.CorreioSimulado, "anexos_da_mensagem", anexos)
+    cl.post("/api/correio/respostas/ler")
+    escrever(3)
+    cl.post("/api/correio/respostas/ler")
+    assert feito and len(cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()) == 3
+    assert _codigos_da_medicao(cl, mid) == ["ZyXw987654"]
+
+
+def test_link_corrigido_que_e_de_outra_medicao_deixa_valer_o_anterior(api, tmp_path, com_siga):
+    cl, cid, _ = api
+    outra = _planilha(cl, cid, numero=2)
+    de_outra = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654")
+    assert cl.post(f"/api/siga/medicoes/{outra}/link", json={"link": de_outra}).status_code == 200
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa, nome="001", recebida_em="2026-11-10T14:05:00Z", texto=f"A outra está em {de_outra}")
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-10T14:00:00Z", texto=f"Protocolo: {LINK_SIGA}")
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 2
+    assert _codigos_da_medicao(cl, mid) == ["AbCdEf1234"] and _codigos_da_medicao(cl, outra) == ["ZyXw987654"]
 
 
 # --- pagina da medicao (04/12/2026): oficio, "Processo ou link do SIGA" e o desfazer do envio por fora ------------

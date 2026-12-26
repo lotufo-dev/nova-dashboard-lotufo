@@ -437,7 +437,8 @@ describe("Administração > Usuários", () => {
   });
 
   it("a coluna Último acesso; na própria linha só os acessos; desativar outro pede confirmação na janela", async () => {
-    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [], "/api/admin/usuarios/2": { ok: true } });
+    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [], "/api/admin/usuarios/2": { ok: true },
+      "/api/admin/usuarios/2/respostas-esperadas": { medicoes: 0 } });
     abrir("usuarios");
     await screen.findByRole("columnheader", { name: "Último acesso" });
     const linhaEu = screen.getByRole("row", { name: /Administração/ });
@@ -450,9 +451,21 @@ describe("Administração > Usuários", () => {
     fireEvent.click(within(linha).getByRole("button", { name: "Ações de Engenharia" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Desativar" }));
     const janela = screen.getByRole("dialog", { name: "Desativar Engenharia?" });
-    expect(chamadas("/api/admin/usuarios/2")).toEqual([]);
+    expect(api).not.toHaveBeenCalledWith("/api/admin/usuarios/2", expect.anything());
+    expect(within(janela).queryByText(/resposta a e-mail/)).toBeNull();
     await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Desativar" })); });
     expect(api).toHaveBeenCalledWith("/api/admin/usuarios/2", expect.objectContaining({ method: "PUT", body: JSON.stringify({ ativo: false }) }));
+  });
+
+  it("desativar quem tem medições esperando resposta diz quantas, antes de confirmar", async () => {
+    servir({ "/api/admin/usuarios": USUARIOS, "/api/admin/contas-microsoft": [], "/api/admin/usuarios/2/respostas-esperadas": { medicoes: 4 } });
+    abrir("usuarios");
+    const linha = await screen.findByRole("row", { name: /Engenharia/ });
+    fireEvent.click(within(linha).getByRole("button", { name: "Ações de Engenharia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Desativar" }));
+    const janela = screen.getByRole("dialog", { name: "Desativar Engenharia?" });
+    expect(await within(janela).findByText(/4 medições abertas esperam resposta a e-mail enviado por Engenharia/)).toBeTruthy();
+    expect(within(janela).getByRole("button", { name: "Desativar" })).toBeTruthy();
   });
 
   it("Novo usuário cria a conta com o perfil escolhido", async () => {

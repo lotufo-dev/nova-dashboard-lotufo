@@ -177,8 +177,7 @@ def registrar_devolucao(conn, usuario_id, envio, msg, resposta_id, mensagens) ->
     local, _, dominio = de.partition("@")
     if local not in {"postmaster", "mailer-daemon"} or not dominio:
         return False
-    if not re.match(r"^(?:n[aã]o entreg(?:ue|a)|undeliverable|delivery status notification \(failure\)|"
-                    r"mail delivery failed|undelivered mail returned to sender)(?!\w)", msg["assunto"].strip(), re.I):
+    if not correio.assunto_de_nao_entrega(msg["assunto"]):
         return False
     # So o diagnostico atual importa. Um erro permanente citado na mensagem
     # original nao transforma um atraso ou uma falha temporaria em devolucao.

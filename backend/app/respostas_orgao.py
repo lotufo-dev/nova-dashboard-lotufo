@@ -25,6 +25,7 @@ conferida com o espelho, esperando o "Validar" (`notas.a_validar`); cada PDF vir
 import datetime
 import json
 import logging
+import re
 import threading
 import time
 
@@ -58,6 +59,8 @@ def _linha(r) -> dict:
         d["anexos"] = [str(x) for x in json.loads(d["anexos"] or "[]")]
     except ValueError:
         d["anexos"] = []
+    # quem escreveu foi o servidor de e-mail, nao o orgao: a tela diz o que ele avisou, sem pedir classificacao
+    d["aviso_automatico"] = correio.tipo_do_aviso(d.get("remetente"), d.get("assunto"))
     return d
 
 
@@ -86,14 +89,21 @@ def _planilhas(conn, resposta_ids: list[int]) -> dict[int, list[dict]]:
     if not resposta_ids:
         return por_resposta
     marcas = ",".join("?" * len(resposta_ids))
-    for r in conn.execute("SELECT rp.*, p.versao FROM medicao_resposta_planilhas rp LEFT JOIN medicao_planilhas p "
+    for r in conn.execute("SELECT rp.*, p.versao, r.recebida_em FROM medicao_resposta_planilhas rp "
+                          "JOIN medicao_respostas_orgao r ON r.id=rp.resposta_id LEFT JOIN medicao_planilhas p "
                           f"ON p.id=rp.planilha_id WHERE rp.resposta_id IN ({marcas}) ORDER BY rp.id", resposta_ids):
         a = dict(r)
         recusa = None if a["versao"] else medicao_planilhas.recusa_da_recebida(conn, a["medicao_id"], a)
+        # a planilha que se pode usar, mas e' de uma resposta anterior a' versao vigente, ou do mesmo dia do envio dela por
+        # fora: a tela diz qual versao e' e em qual dos dois casos esta'
+        nova = medicao_planilhas.mais_nova_que_a_resposta(conn, a["medicao_id"], a["recebida_em"]) \
+            if a["versao"] is None and recusa is None else None
+        mesmo_dia = nova is not None and medicao_planilhas.mesmo_dia_do_envio_por_fora(conn, a["medicao_id"], a["recebida_em"])
         por_resposta.setdefault(a["resposta_id"], []).append({
             "id": a["id"], "nome": a["nome"], "tamanho": a["tamanho"], "versao": a["versao"],
             "baixada": a["arquivo"] is not None,
-            "valor_lido_centavos": a["valor_lido_centavos"], "motivo": a["motivo"], "recusa": recusa})
+            "valor_lido_centavos": a["valor_lido_centavos"], "motivo": a["motivo"], "recusa": recusa,
+            "chegou_antes_da": None if mesmo_dia else nova, "mesmo_dia_da": nova if mesmo_dia else None})
     return por_resposta
 
 
@@ -195,7 +205,7 @@ def _versao_sozinha(conn, medicao_id: int, ids: list[int], de_fora: bool) -> dic
     resposta: nenhuma vira (a pessoa escolhe pelo botao). Remetente do mesmo dominio de quem enviou (`de_fora`
     False: um colega que respondeu so' para quem enviou) tambem nao: a planilha dele nao e' a do orgao, e a
     versao recebida conta como entregue (segunda revisao). A recusa (fora do estado, revisao pendente, igual a uma
-    versao) so' fica registrada no log; a planilha fica na resposta com o botao."""
+    versao, resposta anterior a' vigente) so' fica registrada no log; a planilha fica na resposta com o botao."""
     lidas = [i for i in ids if conn.execute("SELECT valor_lido_centavos FROM medicao_resposta_planilhas WHERE id=?",
                                             (i,)).fetchone()[0] is not None]
     if len(lidas) != 1 or not de_fora:
@@ -211,22 +221,29 @@ def _dominio(email: str) -> str:
     return (email or "").lower().rpartition("@")[2]
 
 
+# As linhas do sino de uma medicao: o que pessoas escreveram e o que o servidor de e-mail avisou (nao entregue, atraso)
+# do e-mail ao orgao e do espelho. Cada uma tem o seu passo e o seu visto
+_GRUPO = (f"CASE WHEN NOT {correio.sql_aviso_automatico('r.remetente')} THEN 'resposta' "
+          f"WHEN e.tipo='{ENVIO_DO_FATURAMENTO}' THEN 'devolucao_espelho' ELSE 'devolucao' END")
+
+
 def nao_vistas(conn, usuario_id: int) -> list[dict]:
     """As respostas que a pessoa ainda nao viu, de qualquer envio (#957, P26: a resposta avisa todos que operam
-    medicoes), uma linha por medicao (duas respostas da mesma medicao sao um aviso so'), da resposta mais nova para a
-    mais antiga. `ate` e' a ultima resposta da linha: a tela devolve esse numero ao marcar, e a resposta que chegar
+    medicoes), uma linha por medicao e grupo (`_GRUPO`; duas respostas da mesma medicao sao um aviso so', e o e-mail
+    devolvido nao entra na conta de quem respondeu), da resposta mais nova para a mais antiga. `ate` e' a ultima resposta da linha: a tela devolve esse numero ao marcar, e a resposta que chegar
     depois continua avisando. Resposta registrada antes do cadastro da pessoa nao avisa (migracao 117)."""
     from app import medicoes
     saida = []
     for r in conn.execute(
             f"SELECT r.medicao_id, m.contrato_id, m.numero, m.tipo, {nome_obra.COLUNAS}, c.orgao AS orgao_texto, "
             "o.familia, o.chave, o.nome, COUNT(*) AS respostas, MAX(r.id) AS ate, MAX(r.recebida_em) AS recebida_em, "
-            "MIN(e.tipo='espelho') AS so_faturamento "
+            f"MIN(e.tipo='espelho') AS so_faturamento, {_GRUPO} AS grupo, "
+            "GROUP_CONCAT(r.assunto, char(10)) AS assuntos "
             "FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id JOIN medicoes m ON m.id=r.medicao_id "
             "JOIN contratos c ON c.id=m.contrato_id LEFT JOIN orgaos o ON o.id=c.orgao_id "
             "JOIN usuarios u ON u.id=? "
             "WHERE r.criado_em >= u.criado_em AND NOT EXISTS (SELECT 1 FROM medicao_respostas_vistas v "
-            "WHERE v.resposta_id=r.id AND v.usuario_id=u.id) GROUP BY r.medicao_id "
+            "WHERE v.resposta_id=r.id AND v.usuario_id=u.id) GROUP BY r.medicao_id, grupo "
             "ORDER BY MAX(r.recebida_em) DESC, MAX(r.id) DESC", (usuario_id,)):
         orgao, _ = medicoes.contratante(r["familia"], r["chave"], r["nome"], r["orgao_texto"])
         # o espelho vai ao faturamento (#957, P11): quem responde ali e' ele, nao o orgao
@@ -235,20 +252,25 @@ def nao_vistas(conn, usuario_id: int) -> list[dict]:
                       "orgao": "Faturamento" if r["so_faturamento"] else orgao,
                       "faturamento": bool(r["so_faturamento"]),
                       **nome_obra.campos(r), "numero": r["numero"], "tipo": r["tipo"], "respostas": r["respostas"],
-                      "ate": r["ate"], "recebida_em": r["recebida_em"]})
+                      "ate": r["ate"], "recebida_em": r["recebida_em"],
+                      # `nao_entregue`: ao menos um endereco voltou (o aviso pode ser so' de atraso)
+                      "grupo": r["grupo"],
+                      "nao_entregue": r["grupo"] != "resposta" and any(
+                          map(correio.assunto_de_nao_entrega, (r["assuntos"] or "").split("\n")))})
     return saida
 
 
-def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int) -> int:
+def marcar_vistas(conn, usuario_id: int, medicao_id: int, ate: int, grupo: str | None = None) -> int:
     """Marca como vistas PELA PESSOA as respostas gravadas na medicao (ate' a de numero `ate`), as mesmas que o aviso
-    dela no sino junta (`nao_vistas` agrupa por `r.medicao_id`); devolve quantas marcou. A resposta do e-mail que levou
+    dela no sino junta (`nao_vistas` agrupa por `r.medicao_id` e `grupo`; sem grupo, todas); devolve quantas marcou. A resposta do e-mail que levou
     esta medicao junto com outra, gravada na outra, segue com o aviso da outra. A resposta continua na pagina da medicao e continua
     avisando as outras pessoas que ainda nao a viram."""
     with db.mutacao(conn):
         return conn.execute(
             "INSERT OR IGNORE INTO medicao_respostas_vistas (resposta_id, usuario_id) "
-            "SELECT r.id, ? FROM medicao_respostas_orgao r WHERE r.medicao_id=? AND r.id<=?",
-            (usuario_id, medicao_id, ate)).rowcount
+            "SELECT r.id, ? FROM medicao_respostas_orgao r JOIN envios e ON e.id=r.envio_id "
+            f"WHERE r.medicao_id=? AND r.id<=? AND (? IS NULL OR {_GRUPO}=?)",
+            (usuario_id, medicao_id, ate, grupo, grupo)).rowcount
 
 
 def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
@@ -257,11 +279,16 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
     do espelho que levou mais de uma medicao vem uma vez so', com a medicao aberta de menor id. `da_analise`: a conversa
     da planilha (a carta e o complemento), a unica em que a resposta liga o processo do SIGA da analise e traz a
     planilha que vira versao sozinha; na da nota o link e' o do pagamento, e o espelho e' do faturamento."""
+    return _conversas_abertas(conn, usuario_id)
+
+
+def _conversas_abertas(conn, usuario_id: int | None = None) -> list[dict]:
+    """As de `conversas_a_ler`; sem pessoa, as de todo mundo, com o `usuario_id` de quem enviou cada uma."""
     marcas = ",".join("?" * len(ESTADOS_FECHADOS))
     tipos = ",".join("?" * len(TIPOS_DA_MEDICAO))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, m.tipo, x.da_analise, x.envio_tipo FROM ("
+        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, m.tipo, x.da_analise, x.envio_tipo, x.usuario_id FROM ("
         "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id, 1 AS da_analise, "
         "e.tipo AS envio_tipo FROM medicao_planilha_envios pe JOIN envios e ON e.id=pe.envio_id UNION ALL "
         "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id, 1, e.tipo "
@@ -270,9 +297,9 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
         "JOIN envios e ON e.id=em.envio_id JOIN medicoes mm ON mm.id=em.medicao_id "
         f"WHERE e.tipo IN ({tipos}) AND mm.estado NOT IN ({marcas}) GROUP BY e.id) x "
         "JOIN medicoes m ON m.id=x.medicao_id "
-        "WHERE x.usuario_id=? AND x.conversa_id IS NOT NULL AND x.conversa_id<>'' "
+        "WHERE (? IS NULL OR x.usuario_id=?) AND x.conversa_id IS NOT NULL AND x.conversa_id<>'' "
         f"AND m.estado NOT IN ({marcas}) ORDER BY x.envio_id",
-        (*TIPOS_DA_MEDICAO, *ESTADOS_FECHADOS, usuario_id, *ESTADOS_FECHADOS))]
+        (*TIPOS_DA_MEDICAO, *ESTADOS_FECHADOS, usuario_id, usuario_id, *ESTADOS_FECHADOS))]
 
 
 def _pode_ler(usuario_id: int) -> bool:
@@ -280,16 +307,13 @@ def _pode_ler(usuario_id: int) -> bool:
     return bool(cfg["simulador"]) or bool(cfg["client_id"] and correio.conectado(usuario_id))
 
 
-def _protocolo_siga(conn, medicao_id: int, texto: str) -> int | None:
+def _protocolo_siga(conn, medicao_id: int, link: str) -> int | None:
     """Issue #667: o link de acompanhamento do SIGA no corpo da resposta cria (ou liga) o processo da medicao, pelo
     caminho do link colado no passo de analise (`siga.acompanhar_link_da_medicao`, sem usuario: ninguem colou). -> id
-    do processo, ou None quando a resposta nao e' o protocolo: sem link valido, codigo ligado a outra medicao, ou a
+    do processo, ou None quando a resposta nao e' o protocolo: codigo ligado a outra medicao, ou a
     medicao ja' tem OUTRO processo com codigo (o que foi gravado antes nao e' trocado por um e-mail: a resposta que
     cita um texto antigo traria o link antigo de volta). Nunca levanta: a resposta entra de qualquer jeito."""
     try:
-        link = siga.link_no_texto(texto)
-        if not link:
-            return None
         codigo = siga.extrair_codigo(link)
         if conn.execute("SELECT 1 FROM siga_processos WHERE medicao_id=? AND protocolo_id IS NULL "
                         "AND codigo IS NOT NULL AND codigo<>?", (medicao_id, codigo)).fetchone():
@@ -298,6 +322,21 @@ def _protocolo_siga(conn, medicao_id: int, texto: str) -> int | None:
     except (ValueError, LookupError) as e:
         log.info("link do SIGA na resposta da medicao %s nao virou processo: %s", medicao_id, e)
         return None
+
+
+def _link_da_leitura(conn, medicao_id: int, mensagens: list[dict]) -> tuple[str | None, str | None]:
+    """(id da mensagem, link do SIGA) que vale entre as respostas novas da conversa: o da mais nova que traz um link ainda
+    nao escrito antes ("desconsiderar o anterior, o certo e' este"). `mensagens`: a conversa inteira, na ordem em que foi
+    escrita: a que so' cita um link de antes nao o traz de volta, nem quando a de antes ja' foi gravada por outra leitura.
+    O link ligado a outra medicao nao conta. (None, None): nenhuma nova traz."""
+    vale, escritos = (None, None), set()
+    for msg in mensagens:
+        novos = [(siga.extrair_codigo(x), x) for x in siga.links_no_texto(msg["texto"])]
+        link = next((x for codigo, x in novos if codigo not in escritos and siga.link_livre(conn, medicao_id, x)), None)
+        escritos |= {codigo for codigo, _ in novos}
+        if link and not conn.execute("SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone():
+            vale = (msg["id"], link)
+    return vale
 
 
 def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
@@ -325,7 +364,8 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
             continue
         lidas.add(envio["conversa_id"])
         try:
-            mensagens = c.mensagens_da_conversa(envio["conversa_id"])
+            # na ordem em que foram escritas: a caixa devolve em qualquer ordem, e a ultima planilha do orgao e' a que vale
+            mensagens = sorted(c.mensagens_da_conversa(envio["conversa_id"]), key=lambda m: m["recebida_em"] or "")
         except (graph.ErroGraph, ValueError) as e:
             log.info("conversa do envio %s nao foi lida: %s", envio["envio_id"], e)
             if isinstance(e, graph.TokenRecusado):      # P26: "precisa reconectar" no sino e no avatar (ADR 0029)
@@ -339,9 +379,12 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
         # #1017 (decisao do dono de 16/12/2026): a mensagem da propria empresa na conversa, mandada pelo Outlook, fecha o
         # pedido do orgao que chegou antes dela. Grava-se so' quem e quando, nunca o corpo. Conta tambem o colega do
         # dominio de quem enviou (em copia, responde pela caixa dele); a mensagem dele continua entrando como resposta,
-        # como antes. Na conversa do espelho, nao: la' quem responde e' o faturamento, da mesma empresa (#996)
+        # como antes. Na conversa do espelho, nao: la' quem responde e' o faturamento, da mesma empresa (#996).
+        # O aviso do servidor de e-mail (nao entregue) e a ausencia automatica nao sao mensagem de ninguem, mesmo no
+        # dominio da empresa
         empresa = _dominio(envio["remetente"])
         nossas = [msg for msg in mensagens if msg["id"] and msg["de"] and msg["recebida_em"]
+                  and not correio.aviso_automatico(msg["de"]) and not _AUSENCIA.match(msg["assunto"] or "")
                   and (msg["de"] in proprias or msg["de"] == (envio["remetente"] or "").lower() or msg["de"] in do_sistema
                        or (empresa and _dominio(msg["de"]) == empresa and envio["envio_tipo"] != ENVIO_DO_FATURAMENTO))]
         if nossas:      # so' as que ainda nao estao gravadas: a leitura de minuto em minuto nao abre escrita a toa
@@ -354,13 +397,19 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                     "INSERT OR IGNORE INTO medicao_mensagens_proprias (conversa_id, mensagem_id, remetente, enviada_em, "
                     "lida_por) VALUES (?,?,?,datetime(?),?)",
                     [(envio["conversa_id"], m["id"], m["de"], m["recebida_em"], usuario["id"]) for m in nossas])
-        for msg in mensagens:
+        recebidas = [m for m in mensagens if m["id"] and m["de"] and m["recebida_em"] and m["de"] not in proprias
+                     and m["de"] != (envio["remetente"] or "").lower() and m["de"] not in do_sistema]
+        # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
+        com_link, link = _link_da_leitura(conn, envio["medicao_id"], [
+            m for m in recebidas if not correio.aviso_automatico(m["de"])]) if envio["da_analise"] else (None, None)
+        for msg in recebidas:
             de = msg["de"]
-            if (not msg["id"] or not de or not msg["recebida_em"] or de in proprias
-                    or de == (envio["remetente"] or "").lower() or de in do_sistema):
-                continue
             # #996: so' na conversa do espelho e com medicao em que a nota ainda se valida (espelho ou nota emitida)
-            da_nota = _medicoes_da_nota(conn, envio) if envio["envio_tipo"] == ENVIO_DO_FATURAMENTO else []
+            # o aviso automatico fica registrado (o e-mail pode nao ter chegado), mas os anexos dele nao sao do orgao nem
+            # do faturamento: nada vira versao, nota ou processo
+            automatico = correio.aviso_automatico(de)
+            da_nota = (_medicoes_da_nota(conn, envio)
+                       if envio["envio_tipo"] == ENVIO_DO_FATURAMENTO and not automatico else [])
             faturamento = bool(da_nota)
             ja = conn.execute("SELECT id, anexos FROM medicao_respostas_orgao WHERE mensagem_id=?", (msg["id"],)).fetchone()
             if ja is not None:
@@ -388,11 +437,14 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                 continue
             # a planilha que vira versao so' vem da conversa da analise: na da nota e do espelho fica so' o nome do
             # anexo (a planilha ja' foi aprovada, e a resposta de um e-mail com varias medicoes nao e' de uma so')
-            planilhas = _ler_planilhas(c, msg, envio["numero"], envio["tipo"]) if envio["da_analise"] else []
+            planilhas = (_ler_planilhas(c, msg, envio["numero"], envio["tipo"])
+                         if envio["da_analise"] and not automatico else [])
             # #996: na conversa do espelho, o PDF da nota (baixado fora da transacao, como a planilha)
             pdfs = c.pdfs_da_mensagem(msg, TETO_PDF) if faturamento else []
             # #1016: so' o que a pessoa escreveu (sem imagem, link repetido e citado), com as quebras de linha dela
             trecho = texto_resposta.limpar(msg["texto"])[:TRECHO_MAX]
+            if correio.tipo_do_aviso(de, msg["assunto"]) == "nao_entregue":
+                trecho = _trecho_do_aviso(conn, envio["conversa_id"], msg["texto"], trecho)
             with db.mutacao(conn):
                 cur = conn.execute(
                     "INSERT OR IGNORE INTO medicao_respostas_orgao (medicao_id, envio_id, mensagem_id, remetente, "
@@ -408,9 +460,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                                            "anexos": anexos})
                 rid = cur.lastrowid
                 from app import planilha_envio
-                devolvida = planilha_envio.registrar_devolucao(conn, usuario["id"], envio, msg, rid, mensagens)
-                if devolvida:
-                    planilhas = []
+                planilha_envio.registrar_devolucao(conn, usuario["id"], envio, msg, rid, mensagens)
                 ids = [conn.execute(
                     "INSERT INTO medicao_resposta_planilhas (resposta_id, medicao_id, nome, arquivo, sha256, tamanho, "
                     "valor_lido_centavos, motivo) VALUES (?,?,?,?,?,?,?,?)",
@@ -418,9 +468,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                      p["valor_lido_centavos"], p["motivo"])).lastrowid for p in planilhas]
                 # issue #667: o link e' procurado no corpo INTEIRO (pode vir depois do trecho), que nao e' gravado.
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
-                # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
-                pid = (_protocolo_siga(conn, envio["medicao_id"], msg["texto"])
-                       if envio["da_analise"] and not devolvida else None)
+                pid = _protocolo_siga(conn, envio["medicao_id"], link) if msg["id"] == com_link else None
                 if pid is not None and not conn.execute(
                         "SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=? AND siga_processo_id=?",
                         (envio["medicao_id"], pid)).fetchone():
@@ -597,6 +645,194 @@ def quem_le(conn) -> list[dict]:
     return out
 
 
+def _por_que_nao_le(conn, usuario_id: int) -> str | None:
+    """Por que `quem_le` deixa a pessoa de fora: "desativada" (a conta no sistema), "desconectada" ou "recusada" (a conta
+    Microsoft); None: le. Sem Microsoft 365 no servidor ninguem le, e nao ha' o que avisar sobre uma pessoa."""
+    if not conn.execute("SELECT ativo FROM usuarios WHERE id=?", (usuario_id,)).fetchone()["ativo"]:
+        return "desativada"
+    cfg = correio.configuracao()
+    if cfg["simulador"] or not (cfg["client_id"] and cfg["tokens_dir"]):
+        return None
+    if not correio.conectado(usuario_id):
+        return "desconectada"
+    return "recusada" if falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] else None
+
+
+def _espera_o_faturamento(conn, medicao_id: int, estado: str) -> bool:
+    """Ainda se espera a resposta ao espelho: falta nota (a da Lotufo, ou a de consorciada para a FRC) ou a que chegou nao
+    segue e tem de ser reemitida. Na nota emitida, a que falta foi declarada (`notas.declarar_completa`) e nao vem. Depois
+    disso ninguem espera nada na conversa do espelho, e nao ha' o que avisar."""
+    if estado not in notas.ESTADOS_DA_NOTA:
+        return False
+    return ((estado != "nota_emitida" and notas.faltam(conn, medicao_id) > 0) or frc.falta_gerar(conn, medicao_id)
+            or any(n["grupo"] == 3 for n in notas.a_validar(conn, medicao_id)))
+
+
+def sem_leitura(conn, desativando: int | None = None) -> dict[int, list[dict]]:
+    """As medicoes abertas cuja resposta por e-mail nao entra no sistema, porque ninguem le a conversa: {medicao_id:
+    [{de, usuario_id, nome, motivo, contrato_id, dependem}]}. A conversa e' lida com a conta de quem enviou (ADR 0003):
+    a pessoa desativada, ou com a conta Microsoft desconectada ou recusada, deixa de le-la, e quem opera precisa saber.
+    `de`: "orgao" ou "faturamento" (o espelho). Sao duas conversas, e cada uma se confere: a do e-mail mais novo mandado
+    a cada um, que e' a que ele responde; a do faturamento, so' enquanto se espera a nota. Ela segue lida se outra pessoa que mandou e-mail do sistema nela ainda le.
+    `nome` e `motivo` sao os de quem mandou o mais novo. `desativando`: como ficaria sem essa pessoa (a janela de
+    desativar)."""
+    conversas = _conversas_abertas(conn)
+    if not conversas:
+        return {}
+    outras: dict[int, list[int]] = {}
+    marcas = ",".join("?" * len(ESTADOS_FECHADOS))
+    for r in conn.execute("SELECT em.envio_id, em.medicao_id FROM envio_medicoes em JOIN medicoes m ON m.id=em.medicao_id "
+                          f"WHERE m.estado NOT IN ({marcas})", ESTADOS_FECHADOS):
+        outras.setdefault(r["envio_id"], []).append(r["medicao_id"])
+    de_quem: dict[str, set[int]] = {}
+    ultima: dict[tuple[int, str], dict] = {}
+    for c in conversas:                     # em ordem de envio: a ultima fica
+        de_quem.setdefault(c["conversa_id"], set()).add(c["usuario_id"])
+        for mid in {c["medicao_id"], *outras.get(c["envio_id"], [])}:
+            ultima[mid, "faturamento" if c["envio_tipo"] == ENVIO_DO_FATURAMENTO else "orgao"] = c
+    motivos = {u: "desativada" if u == desativando else _por_que_nao_le(conn, u) for us in de_quem.values() for u in us}
+    paradas: dict[int, list[dict]] = {}
+    for (mid, de), c in sorted(ultima.items(), key=lambda x: (x[0][0], x[0][1] != "orgao")):
+        pessoas = de_quem[c["conversa_id"]]
+        if all(motivos[u] for u in pessoas):
+            r = conn.execute("SELECT (SELECT nome FROM usuarios WHERE id=?) AS nome, contrato_id, estado FROM medicoes "
+                             "WHERE id=?", (c["usuario_id"], mid)).fetchone()
+            if de == "faturamento" and not _espera_o_faturamento(conn, mid, r["estado"]):
+                continue
+            paradas.setdefault(mid, []).append(
+                {"de": de, "usuario_id": c["usuario_id"], "nome": r["nome"], "motivo": motivos[c["usuario_id"]],
+                 "contrato_id": r["contrato_id"], "dependem": sorted(pessoas)})
+    return paradas
+
+
+def aviso_sem_leitura(paradas: list[dict] | None) -> list[dict] | None:
+    """O que a pagina da medicao precisa para o aviso (`sem_leitura`)."""
+    return [{k: p[k] for k in ("nome", "motivo", "de")} for p in paradas] if paradas else None
+
+
+_ENDERECO = re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w.-]+\.[\w-]+")
+# Daqui para baixo o aviso repete o e-mail que voltou, com todos os destinatarios dele (o mesmo corte de
+# `planilha_envio.registrar_devolucao`)
+_EMAIL_ORIGINAL = re.compile(r"(?im)^[ \t]*(?:>|-+\s*(?:original message|mensagem original)|"
+                             r"(?:from|de|original message headers|cabeçalhos de mensagem originais):)")
+
+
+def _destinos(*campos: str | None) -> list[str]:
+    """Os enderecos dos campos do envio (`para`, `copia`, `cco`, em JSON), sem repetir, na ordem."""
+    return list(dict.fromkeys(x.strip().lower() for c in campos for x in json.loads(c or "[]")))
+
+
+def _citados(texto: str | None) -> set[str]:
+    """Os enderecos do diagnostico do aviso (acima do e-mail que ele repete)."""
+    diagnostico = _EMAIL_ORIGINAL.split((texto or "")[:texto_resposta.TETO_ENTRADA], maxsplit=1)[0]
+    return {x.lower() for x in _ENDERECO.findall(diagnostico)}
+
+
+def _quem_voltou(texto: str | None, destinos: list[str]) -> list[str]:
+    """Os destinatarios de que o aviso fala: os enderecos do diagnostico que estavam no e-mail (os outros sao do servidor)."""
+    citados = _citados(texto)
+    return [x for x in destinos if x in citados]
+
+
+def _trecho_do_aviso(conn, conversa_id: str, texto: str, trecho: str) -> str:
+    """O trecho do e-mail devolvido, com os enderecos que voltaram na frente quando a limpeza ou o corte tirou algum (o
+    aviso com varios enderecos passa dos 500 caracteres, e o que so' esta' no link do nome sai na limpeza)."""
+    destinos = _destinos(*(c for r in conn.execute("SELECT para, copia, cco FROM envios WHERE conversa_id=?", (conversa_id,))
+                           for c in r))
+    voltaram = _quem_voltou(texto, destinos)
+    return trecho if _quem_voltou(trecho, destinos) == voltaram else f"{', '.join(voltaram)}\n{trecho}"[:TRECHO_MAX]
+
+
+# A resposta automatica de quem esta' fora: o servidor respondeu, e ninguem viu a nota
+_AUSENCIA = re.compile(r"\s*(?:resposta autom[aá]tica|automatic reply|auto[- ]?reply|out of (?:the )?office|"
+                       r"fora do escrit[oó]rio|aus[eê]ncia tempor[aá]ria)\b", re.I)
+
+
+# O aviso do Exchange repete o assunto do que voltou: "Não entregue: RES: Envio..." e' de uma resposta na conversa
+_ASSUNTO_DEVOLVIDO = re.compile(r"\s*(?:n[aã]o entreg(?:ue|a)|undeliverable)\s*[:·-]\s*(.+)", re.I | re.S)
+PRAZO_DA_DEVOLUCAO = 5.0        # dias: o servidor que nao consegue entregar desiste antes disso (RFC 5321, 4.5.4.1)
+
+
+def _devolucoes_da_nota(avisos: list[tuple], saidas: list[float], envio, externos: list[str]) -> list[tuple]:
+    """Dos avisos de nao entregue da conversa, [(quando, assunto, enderecos)] em ordem, os que falam da nota: [(quando,
+    enderecos)]. Os outros sao de mensagem posterior (cobranca, encaminhamento), e a nota chegou. Fala da nota o que
+    repete o assunto dela ou, sem dizer o assunto, volta no prazo do envio. Depois que ela voltou, a primeira das
+    `saidas` seguintes e' o reenvio: o que volta no prazo dele, de quem ainda nao recebeu, tambem conta."""
+    from app.planilha_envio import _PREFIXO_RESPOSTA
+    sem_a_nota: set[str] = set()
+    da_nota: list[tuple] = []
+    for em, assunto, voltou in avisos:
+        reenvio = next((s for s in saidas if da_nota and da_nota[-1][0] < s <= em), None)
+        no_prazo = em <= (reenvio or envio["enviado"]) + PRAZO_DA_DEVOLUCAO
+        devolvido = _ASSUNTO_DEVOLVIDO.match(assunto or "")
+        posterior = (devolvido and _PREFIXO_RESPOSTA.match(devolvido[1])
+                     and not _PREFIXO_RESPOSTA.match(envio["assunto"] or ""))
+        if not posterior and (devolvido or (reenvio is None and no_prazo)):
+            sem_a_nota |= set(voltou or externos)
+        elif not sem_a_nota or not no_prazo:
+            continue
+        elif voltou:
+            voltou = [x for x in voltou if x in sem_a_nota]
+            if not voltou:
+                continue
+        da_nota.append((em, voltou))
+    return da_nota
+
+
+def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
+    """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id, para,
+    parcial}}. `para`: os enderecos de fora da empresa que voltaram, somados todos os avisos (None: algum aviso nao diz
+    qual); nao contam a copia da propria empresa nem a devolucao de outra mensagem (`_devolucoes_da_nota`). `parcial`:
+    algum endereco do orgao pode ter recebido.
+    O sino e' de cada pessoa e some no clique; este aviso fica na pagina ate' haver sinal de que a nota chegou ou saiu de
+    novo: mensagem de alguem do orgao na conversa (a ausencia automatica e a consorciada em copia nao dizem que ele
+    recebeu), mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo envio registrado por fora, ou
+    o processo que o orgao deu ao protocolo."""
+    saida = {}
+    for e in conn.execute(
+            "SELECT m.id AS medicao_id, e.id, e.conversa_id, e.remetente, e.para, e.copia, e.cco, e.assunto, "
+            "julianday(e.enviado_em) AS enviado FROM medicoes m "
+            "JOIN envios e ON e.id=(SELECT MAX(x.id) FROM envio_medicoes em JOIN envios x ON x.id=em.envio_id "
+            "WHERE em.medicao_id=m.id AND x.tipo='protocolo') "
+            "WHERE m.contrato_id=? AND m.estado='protocolada' AND COALESCE(e.conversa_id,'')<>'' "
+            "AND NOT EXISTS (SELECT 1 FROM protocolos p WHERE p.envio_id=e.id AND (p.numero_orgao IS NOT NULL "
+            "OR EXISTS (SELECT 1 FROM siga_processos s WHERE s.protocolo_id=p.id)))", (contrato_id,)).fetchall():
+        empresa = _dominio(e["remetente"])
+        destinos = _destinos(e["para"], e["copia"], e["cco"])
+        externos = [x for x in destinos if _dominio(x) != empresa]
+        # o orgao e' quem esta' no Para: a consorciada vai em copia, e ela receber nao entrega a nota ao orgao
+        orgao = {_dominio(x) for x in _destinos(e["para"]) if x in externos} or {_dominio(x) for x in externos}
+        respostas = conn.execute(
+            "SELECT r.remetente, r.assunto, r.trecho, julianday(datetime(r.recebida_em)) AS em FROM medicao_respostas_orgao r "
+            "JOIN envios x ON x.id=r.envio_id WHERE x.conversa_id=? ORDER BY em, r.id",
+            (e["conversa_id"],)).fetchall()
+        saidas = [r["em"] for r in conn.execute(
+            "SELECT julianday(em) AS em FROM (SELECT p.enviada_em AS em FROM medicao_mensagens_proprias p "
+            f"WHERE p.conversa_id=? AND {_DE_FORA_DO_SISTEMA} UNION ALL SELECT criado_em FROM medicao_protocolos "
+            "WHERE medicao_id=? AND etapa='nota' AND protocolo_id IS NULL AND desfeita_em IS NULL) WHERE julianday(em) IS NOT NULL ORDER BY 1",
+            (e["conversa_id"], e["medicao_id"]))]
+        avisos = []
+        for r in respostas:
+            if correio.tipo_do_aviso(r["remetente"], r["assunto"]) != "nao_entregue":
+                continue
+            voltou = _quem_voltou(r["trecho"], destinos)
+            # sem destinatario do e-mail, os outros enderecos: so' gente da empresa e' alguem de uma lista em copia
+            quem = voltou or [x for x in _citados(r["trecho"])
+                              if x != (e["remetente"] or "").lower() and not correio.aviso_automatico(x)]
+            if not quem or any(_dominio(x) != empresa for x in quem):
+                avisos.append((r["em"] or 0.0, r["assunto"], voltou))
+        # saiu de novo: so' contam os avisos de depois
+        voltas = [v for em, v in _devolucoes_da_nota(avisos, saidas, e, externos) if em >= max(saidas, default=0.0)]
+        if not voltas or any(_dominio(r["remetente"]) in orgao and not correio.aviso_automatico(r["remetente"])
+                             and not _AUSENCIA.match(r["assunto"] or "") for r in respostas):
+            continue
+        voltaram = [x for x in externos if any(x in v for v in voltas)] if all(voltas) else []
+        saida[e["medicao_id"]] = {
+            "envio_id": e["id"], "para": " e ".join(filter(None, [", ".join(voltaram[:-1]), *voltaram[-1:]])) or None,
+            "parcial": any(_dominio(x) in orgao and x not in voltaram for x in externos) if voltaram else len(externos) > 1}
+    return saida
+
+
 def espelhos_de_hoje(conn, agora: datetime.datetime | None = None) -> set[int]:
     """Os envios de espelho feitos HOJE (dia de Cuiaba), com conversa gravada e com medicao em que a nota ainda se
     valida (`notas.ESTADOS_DA_NOTA`): as conversas lidas de minuto em minuto (decisao do dono de 09/12/2026)."""
@@ -703,7 +939,9 @@ _DESDE = "COALESCE(r.reaberta_em, datetime(r.recebida_em))"
 _POR_ENVIO = (f"SELECT e.id, e.enviado_em AS em FROM ({_ENVIOS_DA_MEDICAO}) d JOIN envios e ON e.id=d.envio_id "
               f"WHERE d.medicao_id=x.medicao_id AND e.enviado_em > {_DESDE}")
 # a copia em Enviados do e-mail que o proprio sistema mandou tambem aparece na conversa: ela nao e' "pelo Outlook"
-_DE_FORA_DO_SISTEMA = "NOT EXISTS (SELECT 1 FROM envios es WHERE es.mensagem_id=p.mensagem_id)"
+# e o aviso do servidor de e-mail gravado antes como mensagem da empresa tambem nao conta
+_DE_FORA_DO_SISTEMA = ("NOT EXISTS (SELECT 1 FROM envios es WHERE es.mensagem_id=p.mensagem_id) "
+                       f"AND NOT {correio.sql_aviso_automatico('p.remetente')}")
 _POR_OUTLOOK = ("SELECT p.id, p.enviada_em AS em FROM medicao_mensagens_proprias p JOIN envios ev ON ev.id=r.envio_id "
                 f"WHERE p.conversa_id=ev.conversa_id AND p.enviada_em > {_DESDE} AND {_DE_FORA_DO_SISTEMA}")
 _POR_FORA = f"SELECT f.id, f.criado_em AS em FROM medicao_pedidos_fora f WHERE f.resposta_id=r.id AND f.criado_em > {_DESDE}"

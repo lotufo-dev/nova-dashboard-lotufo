@@ -697,13 +697,55 @@ def recusa_da_recebida(conn, medicao_id: int, anexo: dict) -> str | None:
     return None
 
 
+def _em_utc(texto: str) -> datetime.datetime:
+    d = datetime.datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).astimezone(datetime.timezone.utc)
+
+
+def mais_nova_que_a_resposta(conn, medicao_id: int, recebida_em: str) -> int | None:
+    """O numero da versao vigente quando ela e' posterior a' resposta de `recebida_em` (None: a resposta e' a mais nova).
+    A resposta pode ser lida muito depois de escrita (conta desconectada, conversa lida por outra pessoa): a planilha
+    dela nao vira versao sozinha por cima de uma revisao que saiu, ou de outra resposta que chegou, depois. A 1a versao
+    nao conta: a conversa nasce com o envio dela. O envio por fora so' tem o dia: a resposta do mesmo dia, de antes do
+    registro, tambem espera a escolha de quem opera (`mesmo_dia_do_envio_por_fora`)."""
+    from app import planilha_envio
+    v = versoes(conn, medicao_id)[-1:]
+    if not v or v[0]["versao"] == 1:
+        return None
+    v, chegou = v[0], _em_utc(recebida_em)
+    if v["fato"] == FATO_RECEBIDA:
+        return v["versao"] if chegou < _em_utc(v["fato_em"]) else None
+    if v["fato"] == FATO_ENVIADA:
+        return v["versao"] if chegou <= _em_utc(v["fato_em"]) else None
+    fora = [e for e in planilha_envio.envios(conn, medicao_id)
+            if e["origem"] == "externo" and e["versao"] == v["versao"] and e["enviado_em"]]
+    if not fora:
+        return None
+    dia, dia_do_envio = tempo.para_local(chegou).date().isoformat(), fora[-1]["enviado_em"][:10]
+    antes = dia < dia_do_envio or (dia == dia_do_envio and chegou <= _em_utc(fora[-1]["registrado_em"]))
+    return v["versao"] if antes else None
+
+
+def mesmo_dia_do_envio_por_fora(conn, medicao_id: int, recebida_em: str) -> bool:
+    """A resposta e' do dia em que a versao vigente saiu por fora, sem hora: o orgao pode ter respondido antes ou depois de
+    recebe-la, e a tela nao afirma nenhum dos dois."""
+    from app import planilha_envio
+    v = versoes(conn, medicao_id)[-1:]
+    if not v or v[0]["fato"] in (FATO_RECEBIDA, FATO_ENVIADA):
+        return False
+    fora = [e for e in planilha_envio.envios(conn, medicao_id)
+            if e["origem"] == "externo" and e["versao"] == v[0]["versao"] and e["enviado_em"]]
+    return bool(fora) and tempo.para_local(_em_utc(recebida_em)).date().isoformat() == fora[-1]["enviado_em"][:10]
+
+
 def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
                   valor_centavos: int | None = None) -> dict:
     """A planilha .xlsx da resposta do orgao vira a proxima versao (#954, decisao do dono em 06/12/2026). Sozinha
     (`usuario_id` None, origem 'detectado') quando o leitor achou o total da medicao no arquivo: o total lido e' o da
     versao. Pela tela ("Usar como versao", origem 'aceito') quando nao achou: o total e' o que a pessoa conferiu
     (`valor_centavos`). O periodo e' o da versao anterior; o acumulado e' calculado na hora (`acumulado_anterior`);
-    a versao nao tem oficio (o orgao mandou so' a planilha). ValueError com o motivo da recusa (`recusa_da_recebida`)."""
+    a versao nao tem oficio (o orgao mandou so' a planilha). Sozinha, a resposta anterior a' versao vigente nao vira
+    versao (`mais_nova_que_a_resposta`); pela tela, a escolha e' da pessoa. ValueError com o motivo da recusa (`recusa_da_recebida`)."""
     with db.mutacao(conn):
         a = conn.execute("SELECT rp.*, r.recebida_em FROM medicao_resposta_planilhas rp JOIN medicao_respostas_orgao r "
                          "ON r.id=rp.resposta_id WHERE rp.id=? AND rp.medicao_id=?", (anexo_id, medicao_id)).fetchone()
@@ -712,6 +754,8 @@ def usar_recebida(conn, usuario_id: int | None, medicao_id: int, anexo_id: int,
         a = dict(a)
         if recusa := recusa_da_recebida(conn, medicao_id, a):
             raise ValueError(recusa)
+        if usuario_id is None and (nova := mais_nova_que_a_resposta(conn, medicao_id, a["recebida_em"])):
+            raise ValueError(f"A resposta chegou antes da versão {nova}")
         valor = valor_centavos if valor_centavos is not None else a["valor_lido_centavos"]
         if valor is None:
             raise ValueError("Informe o total da medição nesta planilha")

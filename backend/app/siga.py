@@ -584,25 +584,35 @@ def extrair_codigo(texto: str | None) -> str | None:
     return valores[0]
 
 
-def link_no_texto(texto: str | None) -> str | None:
-    """O primeiro link de acompanhamento do SIGA escrito num texto livre (issue #667: o corpo da resposta do orgao), ou
-    None. Candidato e' so' o que comeca no dominio do modelo de link; quem valida e' `extrair_codigo` (codigo solto no
+def links_no_texto(texto: str | None):
+    """Os links de acompanhamento do SIGA escritos num texto livre (issue #667: o corpo da resposta do orgao), na ordem
+    em que aparecem. Candidato e' so' o que comeca no dominio do modelo de link; quem valida e' `extrair_codigo` (codigo solto no
     texto nao conta, nem link de outro dominio). Procura tambem no texto decodificado: a protecao de links do correio
     reescreve o link e leva o original codificado num parametro."""
     modelo = link_do_processo("x" * 6)
     host = urlsplit(modelo).hostname if modelo else None
     if not host or not texto:
-        return None
+        return
     padrao = re.compile(r"(?<![\w.@/-])(?:https?://)?" + re.escape(host) + r"[^\s<>\"']*", re.IGNORECASE)
     for fonte in (texto, unquote(texto)):
         for achado in padrao.finditer(fonte):
             candidato = achado.group(0).rstrip(".,;:!)]}")
             try:
                 if extrair_codigo(candidato):
-                    return candidato
+                    yield candidato
             except ValueError:
                 continue
-    return None
+
+
+def link_no_texto(texto: str | None) -> str | None:
+    """O primeiro link de acompanhamento do SIGA do texto (`links_no_texto`), ou None."""
+    return next(links_no_texto(texto), None)
+
+
+def link_livre(conn, medicao_id: int, link: str) -> bool:
+    """O codigo do link nao esta' ligado a outra medicao nem a um protocolo (a recusa de `_ligar`)."""
+    r = conn.execute("SELECT protocolo_id, medicao_id FROM siga_processos WHERE codigo=?", (extrair_codigo(link),)).fetchone()
+    return r is None or (r["protocolo_id"] is None and r["medicao_id"] in (None, medicao_id))
 
 
 def _ligar(conn, usuario_id, codigo: str, numero: str | None, nome: str, contrato_id: int,

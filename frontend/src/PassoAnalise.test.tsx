@@ -423,6 +423,25 @@ describe("Planilha na resposta do órgão (issue #954)", () => {
     expect((await screen.findByText("Não foi possível baixar ata.pdf")).closest(".k-toast")!.textContent).toContain("Arquivo não encontrado.");
   });
 
+  it("a de resposta anterior à versão que vale diz isso e mantém o Usar como versão", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
+      { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, valor_lido_centavos: 1_234_567, chegou_antes_da: 2 }]) : { processos: [] });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
+    expect(within(lista).getByText("Chegou antes da versão 2, que continua valendo")).toBeTruthy();
+    expect(within(lista).getByRole("button", { name: "Usar como versão" })).toBeTruthy();
+  });
+
+  it("a do dia em que a versão saiu por fora não diz que chegou antes: pede para conferir", async () => {
+    api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
+      { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, valor_lido_centavos: 1_234_567, chegou_antes_da: null, mesmo_dia_da: 2 }]) : { processos: [] });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
+    expect(within(lista).getByText("Chegou no dia do envio da versão 2: confira qual vale")).toBeTruthy();
+    expect(within(lista).queryByText(/Chegou antes/)).toBeNull();
+    expect(within(lista).getByRole("button", { name: "Usar como versão" })).toBeTruthy();
+  });
+
   it("a que não foi baixada (grande demais) fica só com o nome e o motivo, sem Baixar e sem botão", async () => {
     api.mockImplementation(async (caminho: string) => caminho === "/api/medicoes/5/respostas-orgao" ? resposta([
       { ...PL, id: 7, nome: "Planilha revisada.xlsx", versao: null, baixada: false, tamanho: 0,
@@ -443,6 +462,16 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     envio_tipo: "planilha", classificacao: null, arquivos: [], pedido_aberto: false };
   const responde = (r: unknown) => api.mockImplementation(async (caminho: string) =>
     caminho === "/api/medicoes/5/respostas-orgao" ? [r] : { processos: [] });
+
+  it("o aviso do servidor de e-mail diz que não chegou e não pede classificação", async () => {
+    responde({ ...R, remetente: "postmaster@orgao-a.exemplo.com.br", remetente_nome: "Correio", assunto: "Não entregue: nota fiscal",
+      aviso_automatico: "nao_entregue" });
+    ver(ENVIADA);
+    const lista = await screen.findByRole("list", { name: "Respostas por e-mail" });
+    expect(within(lista).getByText("E-mail não entregue")).toBeTruthy();
+    expect(within(lista).getByText("Confira o endereço do destinatário.")).toBeTruthy();
+    expect(within(lista).queryByRole("button", { name: "Pediu documento" })).toBeNull();
+  });
 
   it("seis escolhas; o clique grava, relê a lista e a página", async () => {
     responde(R);

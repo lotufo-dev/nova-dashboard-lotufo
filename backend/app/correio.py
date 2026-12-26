@@ -13,6 +13,7 @@ proxima versao da planilha da medicao; e, na conversa do e-mail do espelho, o PD
 """
 import base64
 import datetime
+import fnmatch
 import hashlib
 import html
 import http.client
@@ -180,6 +181,36 @@ def depois_do_envio(assunto: str, para: list[str], envio_id: int):
     except Exception as e:
         log.critical("E-mail ENVIADO (envio %s) e nao marcado (%r): %s para %s", envio_id, e, assunto, para)
         raise EnvioNaoRegistrado(None, assunto, para, envio_id) from e
+
+
+# Quem assina o aviso do servidor de e-mail (nao entregue, atrasado, retransmitido): nao e' pessoa da empresa nem do
+# orgao. No formato do LIKE, para a leitura (`aviso_automatico`) e as consultas (`sql_aviso_automatico`) usarem a mesma lista
+REMETENTES_AUTOMATICOS = ("postmaster@%", "mailer-daemon@%", "microsoftexchange%@%")
+
+
+def aviso_automatico(remetente: str | None) -> bool:
+    de = (remetente or "").strip().lower()
+    return any(fnmatch.fnmatchcase(de, padrao.replace("%", "*")) for padrao in REMETENTES_AUTOMATICOS)
+
+
+_NAO_ENTREGUE = re.compile(r"^(?:n[aã]o entreg(?:ue|a)|undeliverable|delivery status notification \(failure\)|"
+                           r"mail delivery failed|undelivered mail returned to sender)(?!\w)", re.I)
+
+
+def assunto_de_nao_entrega(assunto: str | None) -> bool:
+    return bool(_NAO_ENTREGUE.match((assunto or "").strip()))
+
+
+def tipo_do_aviso(remetente: str | None, assunto: str | None) -> str | None:
+    """"nao_entregue" (o e-mail voltou), "aviso" (atraso, retransmissao) ou None: quem escreveu foi uma pessoa."""
+    if not aviso_automatico(remetente):
+        return None
+    return "nao_entregue" if assunto_de_nao_entrega(assunto) else "aviso"
+
+
+def sql_aviso_automatico(coluna: str) -> str:
+    """A mesma pergunta em SQL (`coluna` e' escrita no codigo, nunca vem de fora)."""
+    return "(" + " OR ".join(f"LOWER({coluna}) LIKE '{p}'" for p in REMETENTES_AUTOMATICOS) + ")"
 
 
 def contas_do_usuario(conn, email_login: str) -> set[str]:

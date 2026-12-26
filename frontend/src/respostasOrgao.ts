@@ -27,6 +27,8 @@ export type RespostaOrgao = {
   responde_pelo_sistema?: boolean;
   /** #996: na resposta do faturamento, cada PDF anexado: a nota que ele virou, ou o motivo de nao ter virado */
   notas?: NotaDaResposta[];
+  /** quem escreveu foi o servidor de e-mail: "nao_entregue" (voltou) ou "aviso" (atraso, retransmissao) */
+  aviso_automatico?: "nao_entregue" | "aviso" | null;
 };
 
 export type AtendimentoDoPedido = {
@@ -61,6 +63,10 @@ export type PlanilhaDaResposta = {
   motivo: string | null; recusa: string | null;
   /** false: grande demais ou recusada pelo e-mail; fica so' com o nome e o motivo */
   baixada: boolean;
+  /** a versao vigente, quando ela e' posterior a esta resposta: a planilha so' vira versao pelo botao */
+  chegou_antes_da?: number | null;
+  /** a versao vigente, quando ela saiu por fora no dia desta resposta: nao se sabe qual veio antes */
+  mesmo_dia_da?: number | null;
 };
 
 /** Disparado na janela quando uma leitura registrou resposta nova: a tela aberta rele a lista dela. */

@@ -48,18 +48,32 @@ paths:
   junta medição e reajuste.
 - **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou: a planilha/carta,
   o complemento, a nota e o espelho. O servidor lê a cada 10 minutos sem a pessoa logada (#957) e, no dia em que um espelho é enviado, a conversa dele de minuto em minuto (decisão do dono de 09/12/2026); a conta recusada
-  pela Microsoft grava a recusa e sai da leitura até reconectar. Uma consulta só lista mensagem, a da conversa gravada
+  pela Microsoft grava a recusa e sai da leitura até reconectar. A conta de quem foi desativado não é usada. A medição
+  cuja conversa com o órgão, ou a do espelho com o faturamento, ninguém lê mais (`respostas_orgao.sem_leitura`, cada uma
+  pelo e-mail mais novo; a do espelho, só enquanto se espera a nota) avisa quem opera, na página e no sino, e a janela
+  "Desativar" diz antes quantas medições dependem da pessoa. Uma consulta só lista mensagem, a da conversa gravada
   no envio; a caixa de entrada nunca é listada nem pesquisada. A resposta avisa todos que operam medições, e o visto
   é de cada pessoa. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.
   A mensagem da própria empresa na conversa (mandada pelo Outlook) não vira resposta: grava-se só quem e quando
   (`medicao_mensagens_proprias`), e ela fecha o pedido do órgão que chegou antes dela (decisão do dono de
   16/12/2026, #1017: qualquer mensagem fecha; o "Reabrir" do cartão devolve o pedido). A cópia em Enviados do
-  e-mail do próprio sistema não conta.
+  e-mail do próprio sistema não conta, nem o aviso automático do servidor de e-mail (`correio.aviso_automatico`), nem a
+  resposta automática de ausência de um colega.
+  Esse aviso (não entregue, atraso) fica na medição com selo próprio e não é resposta: não se classifica, os anexos
+  dele não viram versão nem nota, e o sino diz "E-mail não entregue" numa linha própria, com o
+  próprio visto, sem dizer que alguém respondeu. O e-mail da nota que voltou também fica no alto da página da medição
+  (`respostas_orgao.notas_devolvidas`) com todos os endereços de fora que voltaram
+  desde o último envio, até haver sinal de que ela chegou ou saiu de novo (a resposta automática de ausência e a
+  mensagem da consorciada em cópia não são esse sinal); o estado da medição não muda. Só conta a devolução do e-mail da
+  nota ou do reenvio dela: a cobrança ou o encaminhamento que volta depois, e quem saiu de uma lista da empresa em
+  cópia, não dizem que a nota voltou.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por
   cima de revisão ainda não enviada nem de envio em andamento, e não vira sozinha quando o remetente é do domínio
-  de quem enviou. A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
+  de quem enviou nem quando a resposta foi escrita antes da versão vigente, ou no dia em que
+  ela saiu por fora e antes do registro (as respostas entram na ordem em que foram escritas, não na da leitura). O link do SIGA que o órgão corrige na mesma leitura vale o da mensagem mais nova que traz
+  um link novo na conversa inteira, com a parte já gravada; o processo já ligado não é trocado por e-mail. A planilha que não se baixa fica com o nome e o motivo, e a resposta entra de qualquer jeito.
   Na conversa do espelho, o PDF da resposta do faturamento também é baixado (#996), pela mesma consulta e com o teto
   do arquivo anexado à mão: é a nota que o faturamento emitiu. Ele passa pelo caminho da nota arrastada
   (`notas.anexar_pdf`, lido e conferido com o espelho) e espera o "Validar" do passo Notas. Só se baixa e se liga

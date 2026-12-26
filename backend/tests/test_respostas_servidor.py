@@ -1,7 +1,11 @@
 """Respostas lidas pelo servidor e nas conversas da nota e do espelho (issue #957, P11 e P26)."""
+import datetime
+import json
 from pathlib import Path
 
-from app import correio, db, graph, respostas_orgao
+import pytest
+
+from app import correio, db, graph, janela_do_dia, respostas_orgao
 from tests.test_api_planilha_envio import (  # noqa: F401
     LINK_SIGA, _enviada, _entrar, _linha, _planilha, _resposta_simulada, api, com_siga)
 
@@ -228,3 +232,507 @@ def test_sem_espelho_enviado_hoje_o_passo_do_minuto_nao_le_nada(api, tmp_path, m
         assert respostas_orgao.passo(c, 600) == (0, True) and chamadas == [None]
     finally:
         c.close()
+
+
+# --- o aviso automatico do servidor de e-mail nao e' resposta do orgao --------------------------------------------
+
+def _titulos_do_sino(cl) -> list[str]:
+    return [i["titulo"] for i in cl.get("/api/sino").json()["itens"]]
+
+
+def test_email_da_nota_devolvido_aparece_como_nao_entregue_e_nao_como_resposta(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", nome="Correio",
+                       assunto="Não entregue: nota fiscal", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    assert _rodada() == 1
+    assert _titulos_do_sino(cl) == ["E-mail não entregue: confira o endereço"]
+    (x,) = cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()
+    assert x["aviso_automatico"] == "nao_entregue"
+    c = db.get_conn()
+    try:        # a janela do primeiro acesso do dia tambem nao diz que o orgao respondeu
+        assert janela_do_dia.novidades(c, datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)) == []
+    finally:
+        c.close()
+
+
+def test_aviso_de_atraso_nao_diz_que_o_email_voltou(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", assunto="Entrega atrasada: nota",
+                       texto="A mensagem ainda não foi entregue. O servidor continua tentando.")
+    _rodada()
+    assert _titulos_do_sino(cl) == ["Aviso do servidor de e-mail: confira a entrega"]
+    assert cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()[0]["aviso_automatico"] == "aviso"
+
+
+def test_orgao_que_respondeu_e_outro_endereco_devolvido_sao_dois_avisos(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="postmaster@orgao-a.exemplo.com.br",
+                       assunto="Undeliverable: nota fiscal", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    assert _rodada() == 2
+    assert sorted(_titulos_do_sino(cl)) == ["E-mail não entregue: confira o endereço", "SINFRA respondeu"]
+    assert {x["remetente"]: x["aviso_automatico"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json()} == {
+        "fiscal@orgao-a.exemplo.com.br": None, "postmaster@orgao-a.exemplo.com.br": "nao_entregue"}
+
+
+def test_resposta_antiga_do_faturamento_nao_vira_resposta_do_orgao_quando_a_nota_volta(api, tmp_path):
+    """A resposta ao espelho ainda nao vista e a nota devolvida: duas linhas, cada uma com quem escreveu, o passo onde
+    aparece e o proprio visto."""
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid)
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-espelho-1", de="faturamento@lotufo.com", assunto="RES: espelho",
+                       recebida_em="2026-11-10T14:00:00Z", texto="Segue a nota.")
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", recebida_em="2026-11-12T14:00:00Z",
+                       assunto="Não entregue: nota fiscal", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    assert _rodada() == 2
+
+    def linhas():
+        return [(i["titulo"], i["destino"]["passo"]) for i in cl.get("/api/sino").json()["itens"]]
+    devolvida, faturamento = ("E-mail não entregue: confira o endereço", "analise"), ("Faturamento respondeu", "notas")
+    assert linhas() == [devolvida, faturamento]
+    # dispensar o e-mail devolvido, mais novo, nao da' a resposta do faturamento como vista
+    (i, _) = cl.get("/api/sino").json()["itens"]
+    r = cl.post(f"/api/correio/respostas/vistas/{mid}", json={"ate": i["ate"], "grupo": i["grupo"]})
+    assert r.json() == {"marcadas": 1} and linhas() == [faturamento]
+
+
+def test_espelho_devolvido_leva_ao_passo_notas(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    for conversa, tipo in (("conversa-espelho-1", "espelho"), ("conversa-nota-1", "protocolo")):
+        _envio_da_medicao(tipo, conversa, mid)
+        _resposta_simulada(tmp_path, conversa, de="postmaster@lotufo.com", assunto="Não entregue: envio", texto="550 5.1.1")
+    assert _rodada() == 2
+    assert sorted(i["destino"]["passo"] for i in cl.get("/api/sino").json()["itens"]) == ["analise", "notas"]
+
+
+def test_planilha_citada_no_aviso_automatico_nao_vira_versao(api, tmp_path):
+    from tests.test_versoes_planilha import _medicao, _planilha_lida, _resposta_com_planilha
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_com_planilha(tmp_path, conversa, _planilha_lida(), de="postmaster@orgao-a.exemplo.com.br",
+                           assunto="Não entregue: medição")
+    assert _rodada() == 1
+    assert [v["versao"] for v in _medicao(cl, mid)["planilhas"]] == [1]
+
+
+# --- a conversa que ninguem le: quem enviou foi desativado ou esta' sem a conta Microsoft -------------------------
+
+def _enviada_pela_engenheira(cl, cid, uid, **kw):
+    mid, eid, conversa = _enviada(cl, cid, **kw)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET usuario_id=? WHERE id=?", (uid, eid)); c.commit(); c.close()
+    return mid, conversa
+
+
+def _sem_leitura(cl, cid) -> dict:
+    return {m["id"]: m["respostas_sem_leitura"] for m in cl.get(f"/api/contratos/{cid}/medicoes").json()}
+
+
+def test_desativar_quem_enviou_avisa_quem_opera_que_a_resposta_nao_entra(api, tmp_path):
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    assert cl.get("/api/sino").json()["itens"] == []
+    assert cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False}).status_code == 200
+    _resposta_simulada(tmp_path, conversa, texto="Falta a certidão.")
+    assert _rodada() == 0                                   # a conta de quem saiu nao e' usada
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+    (item,) = cl.get("/api/sino").json()["itens"]
+    assert item["tipo"] == "falha" and item["objeto"].startswith("Conta de Engenheira da obra desativada: ")
+    assert item["destino"] == {"tipo": "medicao", "contrato_id": cid, "medicao_id": mid}
+    assert _sem_leitura(cl, cid) == {mid: [{"nome": "Engenheira da obra", "motivo": "desativada", "de": "orgao"}]}
+    # reativada, a resposta entra e o aviso some
+    assert cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": True}).status_code == 200
+    assert _rodada() == 1
+    assert _titulos_do_sino(cl) == ["SINFRA respondeu"] and _sem_leitura(cl, cid) == {mid: None}
+
+
+def test_outra_pessoa_que_escreveu_na_conversa_ou_depois_dela_mantem_a_leitura(api):
+    """A conversa se le pela caixa de qualquer pessoa que mandou e-mail do sistema nela; e o e-mail mais novo, noutra
+    conversa, e' o que o orgao responde."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    m1, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    m2, _ = _enviada_pela_engenheira(cl, cid, uid, numero=2)
+    m3, _ = _enviada_pela_engenheira(cl, cid, uid, numero=3)
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _envio_da_medicao("protocolo", conversa, m1)
+    _envio_da_medicao("protocolo", "conversa-nova", m2)
+    lidas = _sem_leitura(cl, cid)
+    assert (lidas[m1], lidas[m2], lidas[m3][0]["motivo"]) == (None, None, "desativada")
+    c = db.get_conn()                                       # a medicao encerrada nao espera resposta
+    c.execute("UPDATE medicoes SET estado='recebida' WHERE id=?", (m3,)); c.commit(); c.close()
+    assert _sem_leitura(cl, cid)[m3] is None and cl.get("/api/sino").json()["itens"] == []
+
+
+def test_colega_ve_que_a_conta_microsoft_de_quem_enviou_parou_a_leitura(api, tmp_path, monkeypatch):
+    from app import falhas_envio
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, _ = _enviada_pela_engenheira(cl, cid, uid)
+    tokens = tmp_path / "tokens"
+    tokens.mkdir()
+    monkeypatch.delenv("DASH_GRAPH_SIMULADOR")
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "00000000-0000-0000-0000-000000000000")
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tokens))
+    (tokens / "usuario-1.txt").write_text("ficticio", encoding="utf-8")
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+    assert _sem_leitura(cl, cid)[mid][0]["motivo"] == "desconectada"
+    (tokens / f"usuario-{uid}.txt").write_text("ficticio", encoding="utf-8")
+    assert _sem_leitura(cl, cid)[mid] is None
+    c = db.get_conn()
+    falhas_envio.marcar_recusa(c, uid, tokens / f"usuario-{uid}.txt"); c.close()
+    assert _sem_leitura(cl, cid)[mid][0]["motivo"] == "recusada"
+    _entrar(cl, "engenheira@lotufo.com")                    # ela mesma ja' tem o aviso da propria conta
+    assert _titulos_do_sino(cl) == ["Conta Microsoft: precisa reconectar"]
+
+
+def test_antes_de_desativar_a_administracao_ve_quantas_medicoes_dependem_da_pessoa(api):
+    cl, cid, _ = api
+    uid = _engenheira()
+    url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
+    assert cl.get(url).json() == {"medicoes": 0}
+    _enviada_pela_engenheira(cl, cid, uid)
+    _enviada_pela_engenheira(cl, cid, uid, numero=2)
+    _enviada(cl, cid, numero=3)                             # a de outra pessoa nao depende dela
+    assert cl.get(url).json() == {"medicoes": 2}
+    assert cl.get("/api/admin/usuarios/999/respostas-esperadas").status_code == 404
+    _entrar(cl, "engenheira@lotufo.com")
+    assert cl.get(url).status_code == 403
+
+
+def _estado(mid, estado):
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado=? WHERE id=?", (estado, mid)); c.commit(); c.close()
+
+
+def test_espelho_mandado_por_um_colega_nao_esconde_que_ninguem_le_a_conversa_do_orgao(api, tmp_path):
+    """A conversa do orgao e a do faturamento sao duas: o espelho, mais novo e lido pela conta do colega, nao diz nada
+    sobre a resposta do orgao na conversa da planilha."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    _estado(mid, "espelho_enviado")
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid)
+    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json() == {"medicoes": 1}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _resposta_simulada(tmp_path, conversa, texto="Falta a certidão até sexta.")
+    assert _rodada() == 0
+    assert _sem_leitura(cl, cid)[mid] == [{"nome": "Engenheira da obra", "motivo": "desativada", "de": "orgao"}]
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+
+
+def test_quem_mandou_a_planilha_e_o_espelho_conta_uma_medicao_so(api):
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, _ = _enviada_pela_engenheira(cl, cid, uid)
+    _estado(mid, "espelho_enviado")
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid, usuario_id=uid)
+    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json() == {"medicoes": 1}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    assert [x["de"] for x in _sem_leitura(cl, cid)[mid]] == ["orgao", "faturamento"]
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+
+
+def test_espelho_ja_respondido_nao_avisa_que_a_resposta_nao_entra(api, tmp_path):
+    """O orgao escreve na conversa da planilha, lida; na do espelho ninguem espera mais nada: a nota ja' saiu."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, _, conversa = _enviada(cl, cid)
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid, usuario_id=uid)
+    _estado(mid, "espelho_enviado")
+    url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
+    assert cl.get(url).json() == {"medicoes": 1}            # a nota ainda nao chegou: a resposta dele se espera
+    _estado(mid, "protocolada")
+    assert cl.get(url).json() == {"medicoes": 0}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _resposta_simulada(tmp_path, conversa, texto="Falta o comprovante.")
+    assert _rodada() == 1
+    assert _sem_leitura(cl, cid)[mid] is None and _titulos_do_sino(cl) == ["SINFRA respondeu"]
+
+
+# --- a pagina da medicao diz que o e-mail da nota voltou ----------------------------------------------------------
+
+def _nota_devolvida(cl, cid, tmp_path, *medicoes, conversa="conversa-nota-1", para='["antigo@orgao-a.exemplo.com.br"]'):
+    for m in medicoes:
+        _estado(m, "protocolada")
+    eid = _envio_da_medicao("protocolo", conversa, *medicoes)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=? WHERE id=?", (para, eid)); c.commit(); c.close()
+    _resposta_simulada(tmp_path, conversa, de="postmaster@orgao-a.exemplo.com.br", assunto="Não entregue: nota fiscal",
+                       recebida_em="2026-11-10T14:00:00Z", texto="550 5.1.1 antigo@orgao-a.exemplo.com.br")
+    _rodada()
+    return eid
+
+
+def _devolvidas(cl, cid) -> dict:
+    return {m["id"]: m["nota_devolvida"] for m in cl.get(f"/api/contratos/{cid}/medicoes").json()}
+
+
+def test_nota_devolvida_fica_na_pagina_depois_de_dispensar_o_sino(api, tmp_path):
+    cl, cid, _ = api
+    m1, m2, m3 = (_planilha(cl, cid, numero=n) for n in (1, 2, 3))
+    eid = _nota_devolvida(cl, cid, tmp_path, m1, m2)        # o mesmo e-mail levou duas medicoes
+    (i,) = cl.get("/api/sino").json()["itens"]
+    cl.post(f"/api/correio/respostas/vistas/{i['medicao_id']}", json={"ate": i["ate"], "grupo": i["grupo"]})
+    assert cl.get("/api/sino").json()["itens"] == []
+    aviso = {"envio_id": eid, "para": "antigo@orgao-a.exemplo.com.br", "parcial": False}
+    assert _devolvidas(cl, cid) == {m1: aviso, m2: aviso, m3: None}
+    # a nota mandada de novo pelo sistema noutro e-mail: vale o ultimo
+    _envio_da_medicao("protocolo", "conversa-nota-2", m1)
+    assert _devolvidas(cl, cid) == {m1: None, m2: aviso, m3: None}
+    _estado(m2, "recebida")
+    assert _devolvidas(cl, cid)[m2] is None
+
+
+def test_nota_devolvida_por_um_de_varios_destinatarios_e_parcial(api, tmp_path):
+    """Conta quem e' de fora: a copia que ficou na empresa nao entrega a nota ao orgao."""
+    cl, cid, _ = api
+    m1, m2 = _planilha(cl, cid, numero=1), _planilha(cl, cid, numero=2)
+    _nota_devolvida(cl, cid, tmp_path, m1, conversa="conversa-1",
+                    para='["antigo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]')
+    _nota_devolvida(cl, cid, tmp_path, m2, conversa="conversa-2",
+                    para='["antigo@orgao-a.exemplo.com.br", "engenharia@lotufo.com"]')
+    assert {m: x["parcial"] for m, x in _devolvidas(cl, cid).items()} == {m1: True, m2: False}
+
+
+def test_copia_da_empresa_devolvida_nao_diz_que_a_nota_voltou(api, tmp_path):
+    """Quem voltou foi o endereco de um colega em copia: o orgao recebeu."""
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _estado(mid, "protocolada")
+    eid = _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=?, copia=? WHERE id=?",
+              ('["fiscal@orgao-a.exemplo.com.br"]', '["Quem.Saiu@lotufo.com"]', eid)); c.commit(); c.close()
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@lotufo.com", assunto="Não entregue: nota fiscal",
+                       texto="A mensagem para quem.saiu@lotufo.com não foi entregue. 550 5.1.1")
+    assert _rodada() == 1 and _devolvidas(cl, cid)[mid] is None
+
+
+def test_nota_que_chegou_por_outro_caminho_deixa_de_avisar(api, tmp_path):
+    """O orgao escreveu na conversa, a empresa mandou de novo por ela no Outlook, ou alguem registrou o novo envio."""
+    cl, cid, _ = api
+    m1, m2, m3, m4 = (_planilha(cl, cid, numero=n) for n in (1, 2, 3, 4))
+    for m in (m1, m2, m3, m4):
+        _nota_devolvida(cl, cid, tmp_path, m, conversa=f"conversa-{m}")
+    # um colega comentar antes do aviso nao entrega a nota
+    _resposta_simulada(tmp_path, f"conversa-{m4}", nome="002", de="colega@lotufo.com", recebida_em="2026-11-10T13:00:00Z")
+    _resposta_simulada(tmp_path, f"conversa-{m1}", nome="002", de="fiscal@orgao-a.exemplo.com.br",
+                       recebida_em="2026-11-10T13:30:00Z", texto="Recebido.")
+    _resposta_simulada(tmp_path, f"conversa-{m2}", nome="002", de="admin@lotufo.com", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem, etapa, criado_em) "
+              "VALUES (?, '2026-11-11', 'manual', 'nota', '2026-11-11 12:00:00')", (m3,)); c.commit(); c.close()
+    assert [m for m, x in _devolvidas(cl, cid).items() if x] == [m4]
+
+
+def test_aviso_de_atraso_da_nota_nao_diz_que_ela_voltou(api, tmp_path):
+    cl, cid, _ = api
+    mid = _planilha(cl, cid)
+    _estado(mid, "protocolada")
+    _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@orgao-a.exemplo.com.br", assunto="Entrega atrasada: nota")
+    assert _rodada() == 1 and _devolvidas(cl, cid)[mid] is None
+
+
+# --- quem voltou, e quem conta como o orgao ------------------------------------------------------------------------
+
+PROTOCOLO, FISCAL = "protocolo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"
+CONSORCIADA = "engenharia@consorciada.exemplo.com.br"
+
+
+def _nota_enviada(cl, cid, para, copia=(), numero=1, conversa="conversa-nota-1") -> int:
+    mid = _planilha(cl, cid, numero=numero)
+    _estado(mid, "protocolada")
+    eid = _envio_da_medicao("protocolo", conversa, mid)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=?, copia=? WHERE id=?", (json.dumps(para), json.dumps(list(copia)), eid))
+    c.commit(); c.close()
+    return mid
+
+
+def _voltou(tmp_path, texto, nome="001", em="2026-11-10T14:00:00Z", conversa="conversa-nota-1"):
+    _resposta_simulada(tmp_path, conversa, nome=nome, de="postmaster@lotufo.com", assunto="Não entregue: nota fiscal",
+                       recebida_em=em, texto=texto)
+
+
+def _quem_voltou(cl, cid, mid):
+    x = _devolvidas(cl, cid)[mid]
+    return x and (x["para"], x["parcial"])
+
+
+def test_todos_os_enderecos_do_orgao_que_voltaram_aparecem_e_nao_e_parcial(api, tmp_path):
+    """O orgao trocou o dominio: os dois avisos somam, e a copia da empresa ou da consorciada nao entrega a nota ao orgao."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], ["engenharia@lotufo.com", CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {FISCAL} não pôde ser entregue. 550 5.1.1")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (FISCAL, True)
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1", nome="002", em="2026-11-10T14:00:05Z")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (f"{PROTOCOLO} e {FISCAL}", False)
+
+
+def test_um_aviso_so_com_varios_enderecos_soma_todos_ate_os_do_fim_do_texto(api, tmp_path):
+    """O colega vem primeiro no texto, o endereco do orgao pode vir depois do trecho guardado ou so' no link do nome; o
+    cabecalho do e-mail original, embaixo, cita quem recebeu e nao conta."""
+    cl, cid, _ = api
+    m1 = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], ["quem.saiu@lotufo.com"])
+    original = f"Cabeçalhos de mensagem originais:\nTo: {PROTOCOLO}, {FISCAL}"
+    _voltou(tmp_path, f"Não foi entregue a: quem.saiu@lotufo.com\n{'O endereço não existe. ' * 30}\nProtocolo<mailto:{PROTOCOLO}>"
+                      f"\n550 5.1.1\n{original}")
+    m2 = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], numero=2, conversa="conversa-nota-2")
+    _voltou(tmp_path, f"Não foi entregue a: {PROTOCOLO}; {FISCAL}. 550 5.4.310\n{original}", conversa="conversa-nota-2")
+    m3 = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL], numero=3, conversa="conversa-nota-3")
+    _voltou(tmp_path, f"A mensagem não foi entregue. 550 5.1.1\n{original}", conversa="conversa-nota-3")
+    assert _rodada() == 3
+    assert _quem_voltou(cl, cid, m1) == (PROTOCOLO, True)
+    assert _quem_voltou(cl, cid, m2) == (f"{PROTOCOLO} e {FISCAL}", False)
+    assert _quem_voltou(cl, cid, m3) == (None, True)          # o texto nao diz quem voltou: a tela tambem nao
+
+
+def test_o_endereco_que_voltou_antes_do_reenvio_nao_conta_no_aviso_novo(api, tmp_path):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO, FISCAL])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="admin@lotufo.com", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) is None
+    _voltou(tmp_path, f"Sua mensagem para {FISCAL} não pôde ser entregue. 550 5.1.1", nome="003", em="2026-11-10T15:00:30Z")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (FISCAL, True)
+
+@pytest.mark.parametrize("de, assunto", [
+    (FISCAL, "Resposta automática: Nota fiscal"), (FISCAL, "Automatic reply: Nota fiscal"),
+    (FISCAL, "Fora do escritório: Nota fiscal"), (CONSORCIADA, "RES: Nota fiscal")])
+def test_ausencia_automatica_ou_consorciada_em_copia_nao_diz_que_a_nota_chegou(api, tmp_path, de, assunto):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], [FISCAL, CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de=de, assunto=assunto, recebida_em="2026-11-10T14:01:00Z")
+    assert _rodada() == 2 and _quem_voltou(cl, cid, mid) == (PROTOCOLO, True)
+    # quem escreve do orgao apaga o aviso, mesmo que o endereco devolvido fosse outro
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="003", de="chefe@orgao-a.exemplo.com.br", assunto="RES: Nota fiscal",
+                       recebida_em="2026-11-10T16:00:00Z", texto="Recebido.")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) is None
+
+
+def test_orgao_que_escreve_apaga_o_aviso_da_consorciada_que_voltou(api, tmp_path):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], [CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {CONSORCIADA} não pôde ser entregue. 550 5.1.1")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) == (CONSORCIADA, True)
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", recebida_em="2026-11-10T16:00:00Z", texto="Recebido.")
+    assert _rodada() == 1 and _quem_voltou(cl, cid, mid) is None
+
+
+def test_ausencia_automatica_de_colega_em_copia_nao_e_mensagem_da_empresa(api, tmp_path):
+    """A caixa do colega respondeu sozinha depois da devolucao: ninguem mandou a nota de novo."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], ["faturamento@lotufo.com"])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="002", de="faturamento@lotufo.com",
+                       assunto="Resposta automática: nota fiscal", recebida_em="2026-11-10T14:00:12Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (PROTOCOLO, False)
+    # o colega que escreve de verdade, ainda que respondendo a ela, mandou a nota de novo
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome="003", de="faturamento@lotufo.com",
+                       assunto="ENC: Resposta automática: nota fiscal", recebida_em="2026-11-10T15:00:00Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) is None
+
+
+# --- o que voltou foi outra mensagem da conversa, e a nota chegou ---------------------------------------------------
+
+def _enviada_em(mid, em):
+    c = db.get_conn()
+    c.execute("UPDATE envios SET enviado_em=? WHERE id=(SELECT envio_id FROM envio_medicoes WHERE medicao_id=?)", (em, mid))
+    c.commit(); c.close()
+
+
+def _mandou_pelo_outlook(tmp_path, nome, em, assunto):
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome=nome, de="admin@lotufo.com", recebida_em=em, assunto=assunto)
+
+
+def _aviso_do_servidor(tmp_path, nome, em, assunto, texto):
+    _resposta_simulada(tmp_path, "conversa-nota-1", nome=nome, de="postmaster@lotufo.com", recebida_em=em, assunto=assunto,
+                       texto=texto)
+
+
+@pytest.mark.parametrize("prefixo, aviso, quem", [
+    ("RES: ", "Não entregue: RES: nota fiscal", PROTOCOLO),                     # a cobranca do pagamento
+    ("RES: ", "Undeliverable: RE: nota fiscal", "financeiro@orgao-a.exemplo.com.br"),   # a um endereco novo
+    ("ENC: ", "Não entregue: ENC: nota fiscal", "quem.saiu@lotufo.com"),        # encaminhada a quem saiu da empresa
+    ("RES: ", "Delivery Status Notification (Failure)", PROTOCOLO)])            # o servidor que nao repete o assunto
+def test_mensagem_posterior_devolvida_nao_diz_que_a_nota_voltou(api, tmp_path, prefixo, aviso, quem):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], ["engenharia@lotufo.com"])
+    _enviada_em(mid, "2026-10-16 13:00:00")
+    _mandou_pelo_outlook(tmp_path, "001", "2026-12-10T14:00:00Z", f"{prefixo}nota fiscal")
+    _aviso_do_servidor(tmp_path, "002", "2026-12-10T14:00:20Z", aviso,
+                       f"Sua mensagem para {quem} não pôde ser entregue. 552 5.2.2")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
+
+
+def test_cobranca_devolvida_por_quem_recebeu_a_nota_nao_conta_mesmo_com_outra_devolucao(api, tmp_path):
+    """So' a consorciada nao recebeu a nota. A cobranca que volta do orgao nao diz que ele nao recebeu."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], [CONSORCIADA])
+    _voltou(tmp_path, f"Sua mensagem para {CONSORCIADA} não pôde ser entregue. 550 5.1.1")
+    _mandou_pelo_outlook(tmp_path, "002", "2026-12-10T14:00:00Z", "RES: nota fiscal")
+    _aviso_do_servidor(tmp_path, "003", "2026-12-10T14:00:20Z", "Não entregue: RES: nota fiscal",
+                       f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) is None
+
+
+def test_quem_saiu_de_uma_lista_da_empresa_em_copia_nao_diz_que_a_nota_voltou(api, tmp_path):
+    """Volta o endereco da pessoa, que nao estava escrito no e-mail: a copia era a lista."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO], ["engenharia@lotufo.com"])
+    _voltou(tmp_path, "Sua mensagem para quem.saiu@lotufo.com não pôde ser entregue.\n"
+                      "Endereço do Remetente: admin@lotufo.com\n550 5.1.10")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
+    # o aviso que so' cita quem mandou, ou o proprio servidor, nao diz quem voltou: avisa
+    _voltou(tmp_path, "A mensagem de admin@lotufo.com não foi entregue. Dúvidas: postmaster@lotufo.com. 550 5.1.1",
+            nome="002")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (None, False)
+
+
+@pytest.mark.parametrize("aviso", ["Não entregue: ENC: nota fiscal", "Delivery Status Notification (Failure)"])
+@pytest.mark.parametrize("quem, para", [(PROTOCOLO, PROTOCOLO), ("protocol@orgao-a.exemplo.com.br", None)])
+def test_nota_que_voltou_foi_reenviada_e_voltou_de_novo_continua_avisando(api, tmp_path, aviso, quem, para):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO])
+    _enviada_em(mid, "2026-11-10 13:59:00")
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _mandou_pelo_outlook(tmp_path, "002", "2026-11-20T15:00:00Z", "ENC: nota fiscal")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None
+    _aviso_do_servidor(tmp_path, "003", "2026-11-20T15:00:30Z", aviso,
+                       f"Sua mensagem para {quem} não pôde ser entregue. 550 5.1.1")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (para, False)
+
+
+def test_cobranca_que_volta_depois_do_reenvio_que_chegou_nao_reacende_o_aviso(api, tmp_path):
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO])
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _mandou_pelo_outlook(tmp_path, "002", "2026-11-10T15:00:00Z", "ENC: nota fiscal")            # chegou
+    _mandou_pelo_outlook(tmp_path, "003", "2026-12-10T14:00:00Z", "RES: ENC: nota fiscal")       # a cobranca
+    _aviso_do_servidor(tmp_path, "004", "2026-12-10T14:00:20Z", "Não entregue: RES: ENC: nota fiscal",
+                       f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
+    _rodada()
+    assert _devolvidas(cl, cid)[mid] is None

@@ -130,6 +130,18 @@ describe("Sino", () => {
     expect(screen.getByRole("button", { name: "Notificações, 1 item", hidden: true })).toBeTruthy();
   });
 
+  it("e-mail devolvido e resposta da mesma medicao: dispensar um deixa o outro", async () => {
+    const devolvido = { ...RESPOSTA, id: "devolucao:71:41", titulo: "E-mail não entregue: confira o endereço", ate: 41, grupo: "devolucao" as const };
+    servidor([devolvido, { ...RESPOSTA, grupo: "resposta" }]);
+    montar();
+    fireEvent.click(await screen.findByRole("button", { name: "Notificações, 2 itens" }));
+    fireEvent.click(within(painel()).getByRole("button", { name: /^Dispensar: E-mail não entregue/ }));
+    expect(api).toHaveBeenCalledWith("/api/correio/respostas/vistas/71", { method: "POST", body: JSON.stringify({ ate: 41, grupo: "devolucao" }) });
+    window.dispatchEvent(new Event(EVENTO_LEITURA_FEITA));
+    await waitFor(() => expect(api.mock.calls.filter(c => c[0] === "/api/sino")).toHaveLength(2));
+    await waitFor(() => expect(within(painel()).getAllByRole("link").map(l => l.textContent)).toEqual([expect.stringContaining(RESPOSTA.titulo)]));
+  });
+
   it("a sessao volta (a janela Sessao expirada fechou): o sino que falhou no 401 le de novo na hora", async () => {
     servidor(new ApiErro(401, "Sessão expirada: entre novamente para continuar."));
     montar();

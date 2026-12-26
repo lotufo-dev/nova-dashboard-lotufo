@@ -4,6 +4,8 @@ dono de 16/12/2026: qualquer mensagem) fecham o pedido; "Reabrir" o devolve. Tud
 import json
 import threading
 
+import pytest
+
 from app import arquivos, correio, db, falhas_envio, graph, registro_envios, respostas_orgao
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
@@ -356,3 +358,27 @@ def test_copia_do_email_do_sistema_na_conversa_nao_conta_como_outlook(api, tmp_p
                        recebida_em="2026-11-11T12:00:00Z", texto="o e-mail do sistema, em Enviados")
     _rodada()
     assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
+
+
+@pytest.mark.parametrize("de", ["postmaster@lotufo.com", "mailer-daemon@lotufo.com",
+                                "MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@lotufo.com"])
+def test_aviso_automatico_de_nao_entrega_nao_atende_o_pedido_do_orgao(api, tmp_path, de):
+    """O aviso do servidor de e-mail da propria empresa nao e' mensagem de ninguem: o pedido continua na fila."""
+    cl, cid, _ = api
+    (mid,), rid = _pedido_na_nota(cl, cid, tmp_path)
+    _resposta_simulada(tmp_path, CONVERSA, nome="002", de=de, recebida_em="2026-11-11T09:00:00Z",
+                       assunto="Não entregue: Nota fiscal - 1ª medição",
+                       texto="Não foi possível entregar a mensagem a antigo@orgao-a.exemplo.com.br. 550 5.4.7")
+    assert _rodada() == 1
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["atendimento"]) == (True, None)
+    assert _com_quem(cl, mid) == [("lotufo", "atender_pedido")]
+    # o aviso gravado como mensagem da empresa por uma leitura antiga tambem deixa de valer
+    _sql("INSERT INTO medicao_mensagens_proprias (conversa_id, mensagem_id, remetente, enviada_em) "
+         "VALUES (?,'<antiga@simulado>',?,'2026-11-11 09:00:00')", CONVERSA, de.lower())
+    x = _resposta(cl, mid, rid)
+    assert (x["pedido_aberto"], x["atendimento"]) == (True, None)
+    # a mensagem de uma pessoa da empresa continua fechando
+    _resposta_simulada(tmp_path, CONVERSA, nome="003", de="engenharia@lotufo.com", recebida_em="2026-11-12T09:00:00Z")
+    _rodada()
+    assert _resposta(cl, mid, rid)["atendimento"]["por"] == "engenharia@lotufo.com"
