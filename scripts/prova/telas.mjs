@@ -143,6 +143,8 @@ const comNotaDaResposta = grupo => [
   { caminho: /^\/api\/medicoes\/\d+\/respostas-orgao$/, corpo: respostaDoFaturamento },
 ];
 const VALIDAR = [...passo("Notas"), { clicar: '#passo-4 button:has-text("Validar")' }];
+// o arquivo que o servidor recusa: a ficha dele, com o motivo e o "Tentar novamente"
+const arquivoRecusado = caminho => ({ metodo: "POST", caminho, status: 415, corpo: { detail: "O PDF está protegido por senha: salve sem a senha e anexe de novo" } });
 // 10/12/2026: o passo Notas feito em obra de consorcio, com a FRC a' espera da nota da consorciada (ver simulados.mjs)
 const comFrcEsperandoConsorciada = [
   { caminho: MEDICOES_DA_OBRA, ajustar: medicaoComNotaEmitida },
@@ -426,6 +428,11 @@ export const TELAS = [
     ] } }],
     passos: [{ arquivo: ['#conteudo input[type=file]', "pacote.pdf"] }, { preencher: ["#ancoras-fiscal", "Ana Souza"] },
       { clicar: '#conteudo button:has-text("Ver as páginas com âncora")' }] },
+  // montar o PDF recusado: o motivo no cartao das paginas
+  { rota: "ancoras-docusign", id: "ancoras-docusign-recusa", caminho: "/ancoras-docusign", perfis: SO_ADMIN, antes: ".anc-pagina", espera: ".anc-pagina .k-falha", erro: true,
+    simular: [{ metodo: "POST", caminho: /^\/api\/ancoras-docusign\/pdf$/, status: 422,
+      corpo: { detail: "Nenhuma página recebeu âncora: informe o nome de quem assina como está impresso, ou marque as páginas que recebem o rodapé." } }],
+    passos: [{ arquivo: ['#conteudo input[type=file]', "13ª medição - Rodovia de Exemplo.pdf"] }, { clicar: '#conteudo button:has-text("Baixar PDF com âncoras")' }] },
 
   // ---- Pagina da obra: as seis abas e a falha
   { rota: "obra", id: "obra", caminho: "/obras/:obra", perfis: TODOS, espera: OBRA_GRADE },
@@ -535,6 +542,10 @@ export const TELAS = [
     simular: comEspelhoGerado, passos: passo("Espelhos") },
   { rota: "medicao", id: "medicao-espelho-email", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comEspelhoGerado, passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Enviar ao faturamento")' }] },
+  // o que o orgao mandou, recusado: a ficha do arquivo embaixo dos atos do espelho
+  { rota: "medicao", id: "medicao-espelho-anexo-recusado", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#passo-3 .k-anexo-arquivo[data-estado="erro"]',
+    simular: [...comEspelhoGerado, arquivoRecusado(/^\/api\/medicoes\/\d+\/documentos$/)],
+    passos: [...passo("Espelhos"), { clicar: '#passo-3 button:has-text("Anexar o que o órgão mandou")' }, { arquivo: ["#passo-3 input[name=evidencia]", "ofício do órgão nº 1234-2026, com a planilha de medição corrigida.pdf"] }] },
   // issue #1084: o Gerar espelho com os valores por local, em tabela (Medicao de projeto e Reajuste, total embaixo)
   { rota: "medicao", id: "medicao-espelho-locais", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
     espera: '#passo-3 table.espelho-entradas', simular: comEspelhoPorLocal, passos: passo("Espelhos") },
@@ -573,6 +584,10 @@ export const TELAS = [
   // 10/12/2026: passo Notas feito em consorcio e a FRC esperando a nota da consorciada: a area de soltar continua
   { rota: "medicao", id: "medicao-notas-frc-consorciada", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED,
     espera: "#passo-4 .k-soltar", simular: comFrcEsperandoConsorciada, passos: passo("Notas") },
+  // o PDF da nota recusado: a ficha dele com o motivo, embaixo da area de soltar
+  { rota: "medicao", id: "medicao-notas-recusa", caminho: MEDICAO, perfis: SO_ADMIN, antes: PASSOS_MED, espera: '#passo-4 .k-anexo-arquivo[data-estado="erro"]',
+    simular: [arquivoRecusado(/^\/api\/medicoes\/\d+\/notas$/), ...comFrcEsperandoConsorciada],
+    passos: [...passo("Notas"), { arquivo: ["#passo-4 .k-soltar input[type=file]", "NFS-e 812 - Engenharia Beta - 3ª medição da Rodovia de Exemplo.pdf"] }] },
   { rota: "medicao", id: "medicao-validar-grupo-2", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
     simular: comNotaDaResposta(2), passos: VALIDAR },
   { rota: "medicao", id: "medicao-validar-grupo-3", caminho: MEDICAO, perfis: OPERA, antes: PASSOS_MED, espera: JANELA_KIT,
@@ -655,6 +670,12 @@ export const TELAS = [
   { rota: "conta", id: "conta-conectada", caminho: "/conta", perfis: OPERA, espera: "#conta-microsoft .k-selo--bom",
     simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_CONECTADA },
       { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_CONECTADA, conferencia: "ok", conta: "pessoa@exemplo.com.br" } }] },
+  // a assinatura removida no primeiro clique, com o Desfazer na mensagem (a imagem que ele devolveria e' simulada)
+  { rota: "conta", id: "conta-assinatura-removida", caminho: "/conta", perfis: SO_ADMIN, antes: "#assinatura .k-link--perigo", espera: '.k-toast button[aria-label="Desfazer"]',
+    simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_CONECTADA }, { caminho: /^\/api\/correio\/assinatura$/, corpo: {} },
+      { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_CONECTADA, conferencia: "ok", conta: "pessoa@exemplo.com.br" } },
+      { metodo: "DELETE", caminho: /^\/api\/correio\/assinatura$/, corpo: { ...CONTA_CONECTADA, assinatura: false } }],
+    passos: [{ clicar: "#assinatura .k-link--perigo" }] },
   { rota: "conta", id: "conta-reconectar", caminho: "/conta", perfis: OPERA, espera: "#conta-microsoft .k-selo--ruim",
     simular: [{ caminho: /^\/api\/correio\/status$/, corpo: CONTA_RECUSADA },
       { metodo: "POST", caminho: /^\/api\/correio\/conferir$/, corpo: { ...CONTA_RECUSADA, conferencia: "reconectar", conta: null } }] },
