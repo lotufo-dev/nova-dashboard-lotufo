@@ -631,6 +631,29 @@ describe("Envio da nota no kit", () => {
     expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
   });
 
+  it("o Desfazer clicado com a janela do envio aberta segura o Enviar até o anexo voltar", async () => {
+    let dentro = true, responde: (v: unknown) => void = () => {};
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
+      if (caminho.endsWith("/remover")) { dentro = false; return {}; }
+      return caminho.endsWith("/desfazer-remocao") ? new Promise(r => { responde = r; }) : undefined;
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    const desfazer = await screen.findByRole("button", { name: "Desfazer" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Enviar a nota" }));
+    const enviar = () => within(confirmacao()).getByRole("button", { name: "Enviar a nota" }) as HTMLButtonElement;
+    expect(enviar().disabled).toBe(false);
+    fireEvent.click(desfazer);
+    expect(enviar().disabled).toBe(true);
+    dentro = true;
+    await act(async () => responde({}));
+    await waitFor(() => expect(enviar().disabled).toBe(false));
+    expect(within(confirmacao()).getByText("2 arquivos")).toBeTruthy();
+    expect(enviados()).toHaveLength(0);
+  });
+
   it("o documento que não saiu diz por quê junto das fichas; o Desfazer que o servidor recusa responde na mensagem", async () => {
     let passo = 0;
     responder(null, caminho => {
@@ -761,16 +784,25 @@ describe("Envio da nota no kit", () => {
     expect(within(screen.getByTestId("anexos")).queryByRole("alert")).toBeNull();
   });
 
-  it("a regularidade de outro mês entra, mas a do mês continua faltando: a linha diz por quê", async () => {
+  it("a regularidade de outro mês entra, mas a do mês continua faltando: a linha diz por quê, só com o envio relido", async () => {
     responder(det());
     const pedidos = pedidosDeArquivo();
-    montar();
-    fireEvent.change(await screen.findByLabelText("Anexar Regularidade mensal de novembro de 2026"), { target: { files: [pdf("folha 09.pdf")] } });
-    expect(screen.queryByText("O arquivo foi anexado, mas é de outro mês.")).toBeNull();
+    let releu = false;
+    const recarregarEnvios = vi.fn(async () => { if (releu) rerender(passo({ ...ENVIO })); });
+    const passo = (envio: Envio) => (
+      <EnvioNotaTa envios={[envio]} medicaoId={10} outras={[]} podeEditar versaoDocs={0} recarregarEnvios={recarregarEnvios} aoAnexarItem={() => {}}
+        aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{(_, anexos) => <>{anexos}</>}</EnvioNotaTa>);
+    const { rerender } = render(passo(ENVIO), { wrapper: ProvedorMensagens });
+    const anexar = async () => fireEvent.change(await screen.findByLabelText("Anexar Regularidade mensal de novembro de 2026"), { target: { files: [pdf("folha 09.pdf")] } });
+    // entrou e a lista de envios nao se leu de novo: nao da' para dizer que e' de outro mes
+    await anexar();
     await act(async () => pedidos[0].responder({ id: 3 }));
+    expect(screen.queryByText("O arquivo foi anexado, mas é de outro mês.")).toBeNull();
+    releu = true;
+    await anexar();
+    await act(async () => pedidos[1].responder({ id: 4 }));
     expect(await screen.findByText("O arquivo foi anexado, mas é de outro mês.")).toBeTruthy();
-    // a mensagem nao diz que o que faltava entrou
-    expect(screen.getByText("Regularidade anexada.").closest("[role=status]")!.textContent).toContain("folha 09.pdf");
+    expect(screen.getAllByText("Regularidade anexada.")[0].closest("[role=status]")!.textContent).toContain("folha 09.pdf");
   });
 
   it("anexar documento: a ficha dele mostra o andamento, o Enviar espera parado, e no fim o e-mail é lido de novo", async () => {

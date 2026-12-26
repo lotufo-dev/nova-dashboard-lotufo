@@ -277,7 +277,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const botaoDe = (acao: string, travado = false) => ({ ocupado: fazendo === acao, disabled: fazendo !== acao && (ocupado || travado) });
   // a recusa aparece junto de onde a pessoa agiu, e nao no alto do passo, que pode estar fora da vista
   const [recusa, setRecusa] = useState<{ de: string; motivo: string } | null>(null);
-  // o que muda o e-mail com andamento proprio (o arquivo que sobe): nao trava as outras acoes, so' o Enviar
+  // o que muda o e-mail com andamento proprio (o arquivo que sobe, a escolha das certidoes, o Desfazer): nao trava as
+  // outras acoes, so' o Enviar
   const [mudando, setMudando] = useState(0);
   const mudar = async (f: () => Promise<unknown>) => { setMudando(n => n + 1); try { await f(); } finally { setMudando(n => n - 1); } };
   // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a da ultima montagem: montar de novo
@@ -518,12 +519,15 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     void agir("oficio", async () => { await iniciarEnvio(envio.contrato_id, envio.medicao_ids, oficio); await recarregarEnvios(); });
   }
 
-  // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta; devolve se entrou
+  // a FRC assinada e a regularidade do mes, anexadas na propria linha do que falta; devolve se entrou e o envio foi relido
+  const envioLido = useRef(envio);
+  useEffect(() => { envioLido.current = envio; }, [envio]);
   async function anexarItem(acao: AcaoDeAnexar, subida: EnvioDeArquivo, f: File): Promise<boolean> {
     const frc = acao.tipo === "frc", fd = new FormData();
     fd.append("arquivo", f);
     if (frc) fd.append("tipo_doc", "fatura"); else fd.append("entidade_id", String(acao.entidadeId));
     let entrou = false;
+    const antes = envio;
     await mudar(async () => {
       try {
         await subida.enviar(frc ? `/api/medicoes/${acao.medicaoId}/notas` : "/api/documentos/regularidades", fd);
@@ -535,7 +539,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       }
       await depoisDeAnexar();
     });
-    return entrou;
+    return entrou && envioLido.current !== antes;
   }
 
   // #1046: remover age no primeiro clique. O documento tem o Desfazer de 15 s, que o servidor honra; a resposta dele vem no
@@ -1062,7 +1066,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
           aoFechar={() => { if (!enviando) setConfirmar(null); }}
           pe={<>
             {!enviando && <Botao tom="contorno" onClick={() => setConfirmar(null)}>Voltar para o e-mail</Botao>}
-            <Botao tom="cheio" icone="correio" ocupado={enviando} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
+            <Botao tom="cheio" icone="correio" ocupado={enviando} disabled={mudando > 0} gerundio="Enviando…" onClick={() => void enviarConfirmado()}>Enviar a nota</Botao>
           </>}>
           <div className="medicao-quebra">
             <Pares dois={false} itens={[
@@ -1111,7 +1115,7 @@ function LinhaDeAnexar({ rotulo, aoAnexar, seContinuaFaltando, ...linha }: {
   const subida = useEnvioDeArquivo();
   const [aviso, setAviso] = useState("");
   async function anexar(f: File | undefined) {
-    if (!f) return;
+    if (!f || subida.enviando) return;
     subida.esquecer();
     if (!ehPdf(f)) { setAviso(`Somente PDF: ${f.name}`); return; }
     setAviso("");
