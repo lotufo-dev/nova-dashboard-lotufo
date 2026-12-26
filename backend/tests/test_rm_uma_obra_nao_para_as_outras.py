@@ -2,7 +2,7 @@
 e fica a' vista na medicao dela. O pagamento se compara com a emissao da nota que o orgao pagou, nao com a de outra."""
 import pytest
 
-from app import avisos, espelhos, medicoes, notas, sincronizacao_rm
+from app import avisos, correcao_medicoes, db, espelhos, medicoes, notas, sincronizacao_rm
 from tests.test_rm import (_baixa, _enviar_espelho, _medicao, _nf, _nota_da_empresa_no_centro_declarado,   # noqa: F401
                            _obra_com_centro, _simulador, conn, espelho_consorcio)
 
@@ -54,6 +54,34 @@ def test_consorcio_pago_antes_da_nota_da_empresa_e_recebido_e_nao_para_as_outras
     assert (r["estado"], r["recebimentos"]) == ("success", 2), r
     assert (_estado(conn, mid), medicoes.detalhe(conn, mid)["recebida_em"]) == ("recebida", "2026-09-10")
     assert _estado(conn, outra) == "recebida"
+
+
+@pytest.mark.parametrize("com_fatura", [True, False])
+@pytest.mark.parametrize("por", ["tela", "correcao"])
+def test_consorcio_recebido_a_mao_no_dia_do_pagamento_anterior_a_nota_da_empresa(conn, tmp_path, espelho_consorcio, com_fatura, por):
+    """O RM nao vai mostrar a baixa e o administrador registra o dia em que o orgao pagou a fatura (10/09). A nota da
+    empresa, de 20/09, e' contra o consorcio e nao barra, com a fatura ligada ou nao, pela tela ou pela correcao."""
+    mid = espelho_consorcio
+    nfs = [_nota_da_empresa_no_centro_declarado(940, emissao="2026-09-20"),
+           _nf(943, 3000000.02, coligada=1, centro_custo="5.001.001", emissao=_dia("2026-09-20"))]
+    nfs += [_nf(941, 10000000.07, **FATURA)] if com_fatura else []
+    assert sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, nfs, []))["estado"] == "success"
+    assert medicoes.detalhe(conn, mid)["nota_emitida_em"] == "2026-09-20"
+    _protocolar(conn, mid, "2026-07-20")
+    conn.execute("UPDATE usuarios SET perfil='admin' WHERE id=1"); conn.commit()
+
+    def registrar(data):
+        if por == "tela":
+            return medicoes.mudar_estado(conn, 1, mid, "recebida", "pago conforme o extrato", data, origem="manual")
+        op = {"registrar_recebimento": True, "motivo": "pago conforme o extrato", "data": data}
+        with db.mutacao(conn):
+            return correcao_medicoes._registrar_recebimento(conn, 1, medicoes.detalhe(conn, mid), op, "extrato")
+
+    if com_fatura:                      # a fatura e' de 15/07: antes dela o pagamento continua recusado
+        with pytest.raises(ValueError, match="anterior à emissão"):
+            registrar("2026-07-14")
+    registrar("2026-09-10")
+    assert (_estado(conn, mid), medicoes.detalhe(conn, mid)["recebida_em"]) == ("recebida", "2026-09-10")
 
 
 def test_baixa_anterior_a_nota_que_ela_paga_fica_na_medicao_e_as_outras_seguem(conn, tmp_path, obra_propria):

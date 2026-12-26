@@ -795,7 +795,11 @@ def _registrar_recebimento(conn, uid, m, op, fonte):
         raise ValueError("a medição já está recebida (pela baixa do RM, pelo corte ou em lote): o registro à mão é "
                          "de medição que espera o pagamento; a recebida sem prova volta pelo desfazer_recebimento")
     ativas = _nfs_ativas(conn, m["id"])
+    # em consorcio o orgao paga a fatura dele: a nota da empresa, que pode sair depois, nao entra na comparacao
+    consorcio, pagas = medicoes.notas_que_o_orgao_paga(conn, m)
     for a in ativas:
+        if consorcio and a["nota_id"] not in {n["id"] for n in pagas}:
+            continue
         if a["emissao"] and data < a["emissao"]:
             raise ValueError(f"a data do pagamento ({data}) é anterior à emissão da {_fmt_nf(a)} ({a['emissao']})")
     medicoes.mudar_estado(conn, uid, m["id"], "recebida", motivo, data, origem="manual")

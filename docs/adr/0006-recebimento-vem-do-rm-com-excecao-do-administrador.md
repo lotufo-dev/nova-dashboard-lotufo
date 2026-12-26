@@ -72,7 +72,8 @@ comparação é com a emissão da nota que o órgão paga (a da coligada do cont
 consórcio o órgão pode pagar a fatura antes de a empresa emitir a nota da cota, e a medição é recebida no dia da baixa.
 Quando a baixa é mesmo anterior à nota paga, a data está errada no RM: a medição continua esperando, com o aviso das
 duas datas, a rodada segue com as outras obras e o evento dela na auditoria lista a recusa (`recebimentos_recusados`).
-O registro à mão usa a mesma comparação e recusa na tela.
+O registro à mão, pela tela ou pela correção de cadastro, usa a mesma comparação e recusa na hora. Em consórcio sem a
+fatura ligada não há nota do órgão com que comparar, e a data que o administrador informa vale.
 
 ## O a receber do Início e o em aberto do Fechamento (conciliação de 17/11/2026)
 
