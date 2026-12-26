@@ -305,6 +305,7 @@ function CartaoEmails({ s, ir, eu }: { s: Servico; ir: Ir; eu?: number }) {
     {falha && <Aviso tom="ruim" linha>{naoConectada
       ? "Há e-mail automático sem conta conectada: ele fica apenas registrado no log até a conta ser conectada em Minha conta."
       : "Há e-mail automático sem remetente que envie: confira o cadastro geral."}</Aviso>}
+    {s.alertas_erro && <Aviso tom="alerta" linha>{`Alertas de segurança: ${s.alertas_erro}.`}</Aviso>}
     <ul className="k-lista">
       {linhas.map(l => (
         <li key={l.chave} className="k-lista__item">

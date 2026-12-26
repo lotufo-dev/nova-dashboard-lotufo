@@ -18,6 +18,7 @@ Os tempos que valem (decididos pelo dono):
   o cartao na hora;
 - Sentinela: sem verificacao ha' mais de `SENTINELA_PARADA` (15 min, tres rodadas perdidas), o cartao Seguranca pede
   atencao (decisao 4; o limite e' escolha da sessao do prototipo, a confirmar com o dono);
+- E-mails automaticos: alerta de seguranca que nao sai (ou pode nao ter saido) deixa o cartao em atencao, com o motivo;
 - Copia de seguranca por e-mail: so' chega a atencao (atrasada, envio retido ou com falha), nunca a falha.
 """
 import datetime
@@ -314,12 +315,16 @@ def _emails(conn) -> dict:
         linhas.append({"chave": chave, "nome": nome, "situacao": situacao_, "selo": selo, "tom": tom,
                        "remetente": remetente, "ultimo_envio": _ultimo_envio(conn, chave)})
     ativos = [r["id"] for r in conn.execute("SELECT id FROM usuarios WHERE ativo=1")]
-    alertas = alertas_seguranca.situacao(conn)
+    configurados = {linha["chave"] for linha in linhas if linha["situacao"] != "nao_configurado"}
+    alertas_erro = alertas_seguranca.situacao(conn)["erro"] if "alertas_seguranca" in configurados else None
     dados = {"linhas": linhas, "contas_conectadas": sum(1 for uid in ativos if _conectada(uid)),
              "usuarios_ativos": len(ativos), "redirecionamento": correio.redirecionamento_ativo(),
-             "alertas_erro": alertas["erro"]}
+             "alertas_erro": alertas_erro}
     if any(linha["tom"] == "ruim" for linha in linhas):
         return _servico("emails", "falha", "falha", "Falha", "ruim", **dados)
+    if alertas_erro:        # a conta parece boa e o alerta nao sai (falha, envio incerto ou sem registro): o motivo vai no cartao
+        return _servico("emails", "atencao", "alertas", "Atenção", "alerta", atencao="problema no envio dos alertas de segurança",
+                        **dados)
     if dados["redirecionamento"]:
         return _servico("emails", "atencao", "teste", "Em teste", "alerta", atencao="redirecionamento de teste ativo",
                         **dados)

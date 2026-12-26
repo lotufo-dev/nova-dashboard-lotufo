@@ -298,6 +298,16 @@ describe("Administração > Monitoramento", () => {
     expect(await screen.findByRole("link", { name: "Conectar minha conta" })).toBeTruthy();
   });
 
+  it("alerta de segurança que não sai: o cartão mostra o motivo", async () => {
+    const linhas = [{ chave: "alertas_seguranca", nome: "Alertas de segurança", situacao: "conectada", selo: "Conectada", tom: "bom" as const,
+                      remetente: { usuario_id: 1, nome: "Administração" }, ultimo_envio: null }];
+    servir({ "/api/admin/monitoramento": monitoramento({ emails: { nivel: "atencao", estado: "alertas", selo: "Atenção", tom: "alerta",
+      atencao: "problema no envio dos alertas de segurança", linhas, alertas_erro: "o último envio falhou (sem resposta da Microsoft)" } }) });
+    abrir("monitoramento");
+    expect(await screen.findByText("Alertas de segurança: o último envio falhou (sem resposta da Microsoft).")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("E-mails automáticos (problema no envio dos alertas de segurança)");
+  });
+
   it("a leitura que falhou vira o cartão de erro, sem derrubar a aba", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ radar: { nivel: "erro", estado: "erro", selo: "Não conferido", tom: "neutro",
                                                                   erro: "tabela ausente" } }) });

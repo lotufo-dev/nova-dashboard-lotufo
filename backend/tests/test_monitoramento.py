@@ -262,6 +262,48 @@ def test_emails_automaticos_remetente_conectado_e_sem_remetente(client, monkeypa
     assert (e["nivel"], e["linhas"][1]["selo"]) == ("falha", "Sem remetente no cadastro")
 
 
+@pytest.mark.parametrize("queda, motivo", [("fora", "o último envio falhou"), ("incerto", "pode não ter saído")])
+def test_alerta_de_seguranca_que_nao_sai_pede_atencao_com_o_motivo(client, monkeypatch, tmp_path, queda, motivo):
+    """A rodada dos alertas de verdade, com o envio falhando antes de sair e no proprio envio: o cartao nao diz
+    "Em dia", e o motivo vai junto. Volta a "Em dia" quando um alerta sai."""
+    from app import alertas_seguranca, correio, graph
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "cliente-teste")
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path))
+    monkeypatch.setitem(alertas_seguranca.ESTADO, "erro", None)
+    monkeypatch.setitem(alertas_seguranca.ESTADO, "falhou_em", None)
+    monkeypatch.setattr(alertas_seguranca, "_INCERTOS", set())
+    uid = _usuario()
+    (tmp_path / f"usuario-{uid}.txt").write_text("token", encoding="utf-8")
+    _geral("alertas_seguranca", {"para": ["resp@exemplo.com.br"], "enviada_por": ["admin@exemplo.com.br"]})
+    assert _situacao()["emails"]["nivel"] == "ok"
+
+    def cai(*a, **k):
+        raise graph.ErroGraph("sem resposta") if queda == "fora" else correio.EnvioIncerto(None, "Resumo", ["resp@exemplo.com.br"])
+    monkeypatch.setattr(correio, "enviar_e_registrar", cai)
+    conn = db.get_conn()
+    alertas_seguranca.rodada(conn, AGORA)                       # 10:00: o resumo do dia
+    conn.close()
+    e = _situacao()["emails"]
+    assert (e["nivel"], e["selo"], e["atencao"]) == ("atencao", "Atenção", "problema no envio dos alertas de segurança")
+    assert motivo in e["alertas_erro"]
+
+    monkeypatch.setitem(alertas_seguranca.ESTADO, "erro", None)
+    conn = db.get_conn()
+    with db.mutacao(conn):
+        conn.execute("UPDATE alertas_seguranca_envios SET envio_reservado_em=NULL")
+    conn.close()
+    assert _situacao()["emails"]["nivel"] == "ok"
+
+
+def test_alertas_de_seguranca_fora_do_cadastro_nao_pedem_atencao(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path))
+    uid = _usuario()
+    (tmp_path / f"usuario-{uid}.txt").write_text("token", encoding="utf-8")
+    _geral("cobranca_certidoes", {"para": ["resp@exemplo.com.br"], "enviada_por": ["admin@exemplo.com.br"]})
+    e = _situacao()["emails"]
+    assert (e["nivel"], e["alertas_erro"]) == ("ok", None)
+
+
 def test_seguranca_cadeia_critico_alertas_e_sentinela_parada(client, monkeypatch):
     s = _situacao()["seguranca"]
     assert (s["nivel"], s["selo"], s["cadeia_integra"]) == ("ok", "Nenhum alerta", True)
