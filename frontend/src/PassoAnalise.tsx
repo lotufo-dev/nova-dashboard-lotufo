@@ -193,6 +193,7 @@ function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
   r: RespostaOrgao; medicaoId: number; aoMudar?: () => void; aoOutros?: (r: RespostaOrgao) => void;
 }) {
   const [trocando, setTrocando] = useState(false);
+  const [clicada, setClicada] = useState<Classificacao | null>(null);
   const { agir, erro, ocupado } = useAgirLocal();
   const escolhida = r.classificacao ?? null;
   const pode = !!aoMudar && !!aoOutros;
@@ -200,6 +201,7 @@ function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
     if (c === "outros") { aoOutros?.(r); setTrocando(false); return; }
     const fd = new FormData();
     fd.append("classificacao", c);
+    setClicada(c);
     const ok = await agir(() => apiForm(`/api/medicoes/${medicaoId}/respostas-orgao/${r.id}/classificacao`, fd),
       `Resposta classificada: ${ROTULO_CLASSIFICACAO[c]}.`);
     if (ok) { setTrocando(false); aoMudar?.(); }
@@ -218,7 +220,7 @@ function Classificar({ r, medicaoId, aoMudar, aoOutros }: {
     <div className="k-pilha k-pilha--2">
       <div className="k-mensagem__pe" role="group" aria-label="Classificar a resposta">
         {CLASSIFICACOES.map(([c, rotulo]) => (
-          <Botao key={c} pequeno aria-disabled={ocupado || undefined}
+          <Botao key={c} pequeno ocupado={ocupado && clicada === c} aria-disabled={ocupado || undefined}
             aria-pressed={escolhida === c || undefined} onClick={() => void escolher(c)}>{rotulo}</Botao>
         ))}
         {trocando && <BotaoLink onClick={() => setTrocando(false)}>Cancelar</BotaoLink>}

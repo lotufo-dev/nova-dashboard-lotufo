@@ -465,6 +465,22 @@ describe("Classificar a resposta com um clique (issue #957, P13)", () => {
     expect(screen.getByRole("group", { name: "Classificar a resposta" })).toBeTruthy();
   });
 
+  it("enquanto grava, a escolha clicada gira e as outras esperam; recusada, voltam todas com o motivo", async () => {
+    responde(R);
+    let recusar!: (e: Error) => void;
+    apiForm.mockImplementation(() => new Promise((_, erro) => { recusar = erro; }));
+    ver(ENVIADA);
+    const grupo = await screen.findByRole("group", { name: "Classificar a resposta" });
+    const botao = (nome: string) => within(grupo).getByRole("button", { name: nome });
+    fireEvent.click(botao("Aprovou"));
+    expect(within(grupo).getAllByRole("button").filter(b => b.getAttribute("aria-busy") === "true")).toEqual([botao("Aprovou")]);
+    fireEvent.click(botao("Pediu revisão"));
+    expect(apiForm).toHaveBeenCalledTimes(1);
+    await act(async () => { recusar(new ApiErro(0, "Sem conexão com o servidor.")); });
+    expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor.");
+    expect(within(grupo).getAllByRole("button").some(b => b.getAttribute("aria-busy") ?? b.getAttribute("aria-disabled"))).toBe(false);
+  });
+
   it("Outros abre a janela; sem texto nem arquivo não grava; com texto grava", async () => {
     responde(R);
     apiForm.mockImplementation(async () => ({}));
