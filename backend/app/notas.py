@@ -301,11 +301,13 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
 def documentos_sem_nota(conn, medicao_id: int) -> list[dict]:
     """PDFs de nota anexados que ainda nao viraram nota (sem texto / leiaute desconhecido e a pessoa
     nao digitou na hora): continuam a' espera dos dados, tambem depois de recarregar a tela. A nota de
-    consorciada LIDA (migracao 032 guarda a leitura) nao vira nota fiscal e nao espera nada: fica de fora."""
+    consorciada LIDA (migracao 032 guarda a leitura) nao vira nota fiscal e nao espera nada: fica de fora. A digitada
+    tambem, mesmo quando a nota dela passou a outro PDF (segunda via, ou a nota solta depois na medicao certa)."""
     return [dict(r) for r in conn.execute("""
         SELECT d.id AS documento_id, d.nome FROM medicao_documentos d
         WHERE d.medicao_id=? AND d.tipo_doc='nfs' AND d.fonte='operacao'
           AND (d.leitura IS NULL OR json_extract(d.leitura, '$.ok') IS NOT 1)
+          AND NULLIF(TRIM(d.numero_nf), '') IS NULL
           AND NOT EXISTS (SELECT 1 FROM notas_fiscais n WHERE n.documento_id=d.id) ORDER BY d.id""", (medicao_id,))]
 
 
