@@ -165,6 +165,17 @@ def test_medido_do_mes_que_ainda_se_mede_e_parcial_e_nao_se_compara(cenario):
     medicoes.dar_baixa(c, auth.criar_usuario(c, "Administração", "adm@exemplo.com.br", "senha-forte-123", "admin"), prevista,
                        "Obra sem serviço no mês")
     assert medido() == {"valor_centavos": 500_004, "anterior": agosto, "parcial": False}
+    # a paralisacao conta pelo mes que se mede, e nao pela situacao de hoje: so' a obra parada setembro inteiro fica de fora
+    for eventos, parcial in (
+            ([("paralisacao", "2026-09-10")], True), ([("paralisacao", "2026-10-05")], True), ([("paralisacao", "2026-09-01")], False),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-09-15")], True),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-09-15"), ("paralisacao", "2026-09-20")], True),
+            ([("paralisacao", "2026-08-20"), ("reinicio", "2026-10-02")], False)):
+        c.execute("DELETE FROM instrumentos WHERE contrato_id=?", (fora["paralisada"],))
+        c.executemany("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, ?, ?, ?, '{}')",
+                      [(fora["paralisada"], f"evento-{n}", tipo, data) for n, (tipo, data) in enumerate(eventos)])
+        c.commit()
+        assert medido()["parcial"] is parcial, eventos
 
 
 def test_medicao_registrada_e_por_enviar_deixa_o_medido_parcial_em_qualquer_situacao_da_obra(cenario):

@@ -572,12 +572,14 @@ class MedicaoDoMes:
       gerada, ou a prevista sem baixa) e' esperada e ainda nao mediu, tambem em encerramento, suspensa ou com o reajuste ja'
       enviado: enquanto houver uma, o medido e' parcial (decisao 08 do dono: "enquanto faltar o valor de alguma medicao
       prevista"). A obra encerrada ou rescindida nao segura o mes: nao esta' entre as obras em andamento da lista;
-    - as outras sao esperadas quando ativas, sem encerramento iniciado, nao paralisadas e com o contrato ja' comecado ate' o
-      fim da competencia (`contratos.mes_do_inicio`, a mesma data do Mes e da Fila; sem data, conta como comecado);
-    - nunca a sem fluxo de medicao (`medicoes.sem_fluxo`) nem a que teve baixa na competencia
-      (`medicoes.baixadas_na_competencia`), que nao vao medir nela."""
+    - as outras sao esperadas quando ativas, sem encerramento iniciado e com o contrato ja' comecado ate' o fim da
+      competencia (`contratos.mes_do_inicio`, a mesma data do Mes e da Fila; sem data, conta como comecado);
+    - nunca a sem fluxo de medicao (`medicoes.sem_fluxo`), a que teve baixa na competencia
+      (`medicoes.baixadas_na_competencia`) nem a paralisada a competencia inteira (`prazos.paradas_na_competencia`; a
+      situacao de hoje nao conta), que nao vao medir nela."""
 
     def __init__(self, conn, do_mes: dict):
+        from app import prazos      # import local: prazos -> avisos, que importa quem importa este modulo
         self.competencia = do_mes["competencia"]
         self._com_medido = do_mes["por_obra"].keys()
         self._por_enviar = {r[0] for r in conn.execute(
@@ -585,17 +587,17 @@ class MedicaoDoMes:
             f"AND estado IN ('prevista','planilha_gerada') AND NOT ({medicoes.SQL_COM_BAIXA}) "
             "AND contrato_id NOT IN (SELECT id FROM contratos WHERE estado IN ('encerrado','rescindido'))",
             (self.competencia,))}
-        self._nao_medem = medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, self.competencia)
+        self._nao_medem = (medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, self.competencia)
+                           | prazos.paradas_na_competencia(conn, self.competencia))
 
     def medida(self, contrato_id: int) -> bool:
         return contrato_id in self._com_medido and contrato_id not in self._por_enviar
 
-    def esperada(self, c: dict, prazo: dict) -> bool:
-        """`prazo`: o de `prazos.resumo`."""
+    def esperada(self, c) -> bool:
         if c["id"] in self._por_enviar:
             return True
         return (c["id"] not in self._nao_medem and c["estado"] == "ativo" and not c["encerramento_iniciado_em"]
-                and not prazo["paralisada_desde"] and (contratos.mes_do_inicio(c) or "") <= self.competencia)
+                and (contratos.mes_do_inicio(c) or "") <= self.competencia)
 
 
 def aprovado_contra_o_pedido(estado: str, pedido: int | None, aprovado: int | None, pct: int | None = None) -> dict | None:

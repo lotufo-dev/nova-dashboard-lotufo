@@ -79,7 +79,7 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
                                      # na competencia (`medida`) e devia ter (`esperada`); a variacao so' aparece quando
                                      # todas mediram. A regra e' a da Inicio (`fechamento.MedicaoDoMes`)
                                      "medida": regra_do_mes.medida(c["id"]),
-                                     "esperada": regra_do_mes.esperada(c, prazo)}})
+                                     "esperada": regra_do_mes.esperada(c)}})
     return saida
 
 

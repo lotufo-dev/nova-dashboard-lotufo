@@ -38,7 +38,7 @@ do Resumo das medicoes); a Inicio nao os mostra mais.
 """
 import datetime
 
-from app import avisos, db, dinheiro, diretoria, fechamento, medicoes, prazos, tempo
+from app import avisos, db, dinheiro, diretoria, fechamento, medicoes, tempo
 
 MAIS_DE_DIAS = 60       # a faixa "ha' mais de 60 dias" do a receber (as outras faixas sairam com a tela A receber, #748)
 
@@ -74,8 +74,7 @@ def _falta_medir(conn, hoje: datetime.date) -> bool:
     """Ha' obra que devia medir na competencia em trabalho e ainda nao mediu: a regra da lista de Obras, inteira
     (`fechamento.MedicaoDoMes`)."""
     regra = fechamento.MedicaoDoMes(conn, fechamento.medido_do_mes_fechado(conn, hoje))
-    return any(regra.esperada(c, prazos.resumo(conn, c["id"], hoje))
-               for c in conn.execute("SELECT * FROM contratos").fetchall() if not regra.medida(c["id"]))
+    return any(regra.esperada(c) for c in conn.execute("SELECT * FROM contratos").fetchall() if not regra.medida(c["id"]))
 
 
 # Issue #642: as etapas do ciclo, cada uma com os estados dela e a coluna da data do evento. A Inicio nao mostra mais

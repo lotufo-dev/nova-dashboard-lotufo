@@ -785,6 +785,13 @@ def test_inicio_obras_e_fila_concordam_sobre_qual_obra_falta_medir(client_admin,
     mudar(passos_medicao="[]")
     assert telas() == (False, False, False)
     mudar(passos_medicao=None)
+    # a paralisada depois do mes trabalhou nele e ainda o mede; a parada o mes inteiro, nao, mesmo que ja' tenha reiniciado
+    conn.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'par-1', 'paralisacao', '2026-10-05', '{}')", (outra,))
+    assert telas() == (True, True, True)
+    conn.execute("UPDATE instrumentos SET data='2026-08-20' WHERE contrato_id=?", (outra,))
+    conn.execute("INSERT INTO instrumentos (contrato_id, chave, tipo, data, dados) VALUES (?, 'rei-1', 'reinicio', '2026-10-05', '{}')", (outra,))
+    assert telas()[:2] == (False, False)
+    conn.execute("DELETE FROM instrumentos WHERE contrato_id=?", (outra,))
     # obra sem servico no mes: a prevista espera, e a baixa a tira das tres
     conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) VALUES (?, 1, 'execucao', '2026-09', 'prevista')", (outra,))
     assert telas()[:2] == (True, True)
