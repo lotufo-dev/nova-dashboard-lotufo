@@ -1,4 +1,4 @@
-import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { useState } from "react";
@@ -235,6 +235,39 @@ describe("Filtros", () => {
     expect(painel.hidden).toBe(false);
     fireEvent.blur(within(painel).getByRole("checkbox"), { relatedTarget: screen.getByRole("button", { name: "Depois" }) });
     expect(painel.hidden).toBe(true);
+  });
+});
+
+/** O clique do mouse como o navegador faz: ao apertar, o foco vai para o ancestral focavel mais perto (o <main> da
+ *  moldura tem tabIndex -1); ao soltar, o clique, se o alvo ainda estiver na tela. */
+function clicarComOMouse(alvo: HTMLElement) {
+  fireEvent.mouseDown(alvo);
+  act(() => { (alvo.closest<HTMLElement>("input, button, a[href], [tabindex]") ?? document.body).focus(); });
+  fireEvent.mouseUp(alvo);
+  if (!alvo.closest("[hidden]")) fireEvent.click(alvo);
+}
+
+describe("clique no nome da opção, dentro da área de conteúdo da moldura (que aceita foco)", () => {
+  it("em Filtros, marca a opção e o painel continua aberto", () => {
+    const aoMudar = vi.fn();
+    render(<main tabIndex={-1}><Filtros aoLimpar={() => {}} grupos={[{ titulo: "Tipo", marcados: [], aoMudar, opcoes: [{ valor: "r", texto: "Rodovia" }] }]} /></main>);
+    fireEvent.click(screen.getByRole("button", { name: /Filtrar/ }));
+    clicarComOMouse(screen.getByText("Rodovia"));
+    expect(aoMudar).toHaveBeenCalledWith(["r"]);
+    expect(screen.getByRole("dialog", { name: "Filtros" }).hidden).toBe(false);
+  });
+
+  it("no Seletor de vários, marca a opção e a lista continua aberta; o foco em outro controle ainda fecha", () => {
+    const aoMudar = vi.fn();
+    render(<main tabIndex={-1}><Seletor rotulo="Competência" multiplo opcoes={[{ valor: "10", texto: "out/2026" }]} valor={[]} aoMudar={aoMudar} />
+      <button type="button">Depois</button></main>);
+    fireEvent.click(screen.getByRole("button", { name: "Competência" }));
+    clicarComOMouse(screen.getByText("out/2026"));
+    expect(aoMudar).toHaveBeenCalledWith(["10"]);
+    expect(screen.getByRole("group", { name: "Competência" }).hidden).toBe(false);
+    act(() => { screen.getByRole("checkbox", { name: "out/2026" }).focus(); });
+    act(() => { screen.getByRole("button", { name: "Depois" }).focus(); });
+    expect(screen.queryByRole("group", { name: "Competência" })).toBeNull();
   });
 });
 

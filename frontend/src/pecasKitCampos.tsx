@@ -170,10 +170,11 @@ function useAbreFecha<G extends HTMLElement>() {
     // o Esc fecha a lista e nao a Janela em volta (o "cancel" da <dialog> vem do keydown)
     if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); fechar(); }
   };
-  // o foco que sai para outro controle (Tab) fecha sem puxar o foco de volta; o clique fora e' do mousedown
+  // o foco que sai para outro controle (Tab) fecha sem puxar o foco de volta; o clique fora e' do mousedown. O clique
+  // no nome de uma opcao leva o foco para a area em volta que aceita foco (o <main> da moldura): isso nao e' sair
   const noFoco = (ev: FocusEvent) => {
     const para = ev.relatedTarget as Node | null;
-    if (aberto && para && !raiz.current?.contains(para)) setAberto(false);
+    if (aberto && para && !raiz.current?.contains(para) && !para.contains(raiz.current)) setAberto(false);
   };
   return { aberto, setAberto, raiz, gatilho, fechar, noEsc, noFoco };
 }
