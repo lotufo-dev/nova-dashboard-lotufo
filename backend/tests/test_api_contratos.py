@@ -715,3 +715,17 @@ def test_n_de_m_obras_medidas_nao_espera_a_obra_que_ainda_nao_comecou(client_adm
     lista = {c["id"]: c for c in client_admin.get("/api/contratos").json()}
     assert lista[comecou]["medido_mes"]["esperada"] is True
     assert lista[depois]["medido_mes"]["esperada"] is False
+    # a Inicio le a mesma regra: com obra que devia medir e nao mediu, o medido e' parcial; quando todas mediram, nao
+    from app import db
+
+    def parcial():
+        obras = [x["medido_mes"] for x in client_admin.get("/api/contratos").json()]
+        na_inicio = client_admin.get("/api/inicio/painel").json()["medido"]["parcial"]
+        assert na_inicio is any(x["esperada"] and not x["medida"] for x in obras)
+        return na_inicio
+    assert parcial() is True
+    conn = db.get_conn()
+    conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                 "VALUES (?, 1, 'execucao', '2026-09', 'planilha_enviada', 100001)", (comecou,))
+    conn.commit(); conn.close()
+    assert parcial() is False

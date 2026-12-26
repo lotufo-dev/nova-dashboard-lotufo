@@ -563,6 +563,15 @@ def medido_do_mes_fechado(conn, hoje: datetime.date) -> dict:
             "referencia_por_obra": por_obra[anterior] if com_referencia else {}}
 
 
+def espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
+    """A obra que devia medir na competencia: ativa, sem encerramento iniciado, nao paralisada e com a execucao ja'
+    comecada ate' o fim dela (sem inicio no cadastro, conta como comecada). `prazo`: o de `prazos.resumo`. A regra unica
+    da lista de Obras ("N de M obras medidas") e da Inicio (o medido parcial)."""
+    inicio = c.get("execucao_inicio")
+    return (c["estado"] == "ativo" and not c.get("encerramento_iniciado_em") and not prazo["paralisada_desde"]
+            and (not inicio or inicio[:7] <= competencia))
+
+
 def aprovado_contra_o_pedido(estado: str, pedido: int | None, aprovado: int | None, pct: int | None = None) -> dict | None:
     """A diferenca aprovado x pedido de UMA medicao (cabecalho, "Diferenca aprovado x pedido"), a UNICA conta dela: a
     do Fechamento (`_linha_medicao`, na cota) e a da tela Medicoes (`fila_medicoes`, no valor cheio, sem `pct`).

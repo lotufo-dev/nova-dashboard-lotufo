@@ -81,12 +81,12 @@ const AVISOS = [aviso({}), aviso({ tipo: "planilha_nao_enviada", quem_age: "lotu
 const PROCESSOS = [{ id: 77, numero: "SIGA-2026/0123", nome: null, contrato_id: 12, obra: "Rodovia Gama", o_que_e: null,
   medicao_proposta: { id: 120, titulo: "12ª medição" }, dias_sem_movimentacao: 3 }];
 
-async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS) {
+async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS, numeros = painel()) {
   const pedidos: string[] = [];
   api.mockImplementation(async (caminho: string) => {
     pedidos.push(caminho);
     if (falha[caminho]) throw falha[caminho];
-    if (caminho === "/api/inicio/painel") return painel();
+    if (caminho === "/api/inicio/painel") return numeros;
     if (caminho === "/api/medicoes/lista") return lista;
     if (caminho === AVISOS_DA_INICIO) return { avisos, vencimentos: VENCIMENTOS };
     if (caminho === "/api/siga/a-conferir") return PROCESSOS;
@@ -183,6 +183,11 @@ describe("Início no kit", () => {
     expect(numeros.getAttribute("href")).toBe("/financeiro/fechamento?mes=2026-10");
     fireEvent.click(numeros);
     expect(ir.mock.calls[0][0]).toEqual({ tela: "financeiro", aba: "fechamento" });
+  });
+
+  it("o medido do mês que ainda se mede diz que é parcial, sem subiu nem caiu", async () => {
+    await abrir(OPERA, {}, LISTA, AVISOS, { ...painel(), medido: { valor_centavos: 0, anterior: null, parcial: true } });
+    expect(limpo(screen.getByRole("link", { name: /Medido de outubro/ }))).toBe("Medido de outubroR$ 0,00parcial · falta obra a medir");
   });
 
   it("Ações pendentes: as medições com a Lotufo, sem as não iniciadas e sem a da planilha; o ato leva ao passo", async () => {

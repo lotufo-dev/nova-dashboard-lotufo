@@ -36,7 +36,8 @@ export type VencimentoDoPainel = {
 export type PainelInicio = {
   hoje: string;
   competencia: string;
-  medido: { valor_centavos: number; anterior: Referencia };
+  /** `parcial`: falta a medicao de obra que devia medir no mes; vem sem a referencia. */
+  medido: { valor_centavos: number; anterior: Referencia; parcial?: boolean };
   protocolado: { valor_centavos: number; anterior: (NonNullable<Referencia> & { ate: string }) | null };
   obras: { protocoladas: number; ativas: number; percentual_por_mil: number | null };
 };
@@ -204,7 +205,8 @@ function NumerosDoMes({ p, ir }: { p: PainelInicio; ir: Ir }) {
   return (
     <Numeros rotulo={`Números de ${mes}`} base={BASE_DOS_VALORES}>
       <CartaoNumero solto={false} rotulo={`Medido de ${mes}`} valor={<NumeroQueConta valor={p.medido.valor_centavos} formatar={brl} chave="inicio-medido" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
-        apoio={<Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
+        apoio={p.medido.parcial ? "parcial · falta obra a medir"
+          : <Variacao atual={p.medido.valor_centavos} referencia={p.medido.anterior} competencia={p.competencia} />} />
       <CartaoNumero solto={false} rotulo={`Protocolado de ${mes}`} valor={<NumeroQueConta valor={p.protocolado.valor_centavos} formatar={brl} chave="inicio-protocolado" />} para={{ tela: "financeiro", aba: "fechamento" }} busca={{ mes: p.competencia }} ir={ir}
         apoio={<Variacao atual={p.protocolado.valor_centavos} referencia={p.protocolado.anterior} competencia={p.competencia} ate={p.protocolado.anterior?.ate} />} />
       <CartaoNumero solto={false} rotulo={`Obras com a medição de ${mes} protocolada`} para={{ tela: "medicoes", aba: "mes" }} busca={{ competencia: p.competencia }} ir={ir}

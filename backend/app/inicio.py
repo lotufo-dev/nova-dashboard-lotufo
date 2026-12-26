@@ -8,7 +8,9 @@ TUDO NO ALTO E' DA COMPETENCIA EM TRABALHO (o mes anterior a hoje; `GLOSSARY.md`
 lancado no seguinte (decisao de 06/11/2026), entao os dois numeros, as barras, o arco e o ultimo ponto das linhas sao da
 mesma competencia, com as mesmas medicoes, e fecham entre si:
 - medido: a conta do Fechamento (`fechamento.medido_das_competencias`, a mesma do Resumo das medicoes), com a
-  referencia na competencia anterior (`_referencia_do_medido`);
+  referencia na competencia anterior (`_referencia_do_medido`). Enquanto falta a medicao de uma obra que devia medir
+  (`_falta_medir`), sai `parcial` e sem a referencia: a soma pela metade contra o mes anterior inteiro acusava uma queda
+  que nao houve (decisao 08 do dono, de 18/12/2026);
 - protocolado: o PROTOCOLADO ACUMULADO da competencia ate' hoje (`resumo_medicoes._protocolado_ate`, o numero do
   Resumo das medicoes), com a referencia na mesma altura do mes anterior (`resumo_medicoes._mesma_altura`). Ate'
   30/11/2026 era o valor das notas protocoladas no mes corrente, pelo valor de face da nota: fora da cota (a fatura do
@@ -36,7 +38,7 @@ do Resumo das medicoes); a Inicio nao os mostra mais.
 """
 import datetime
 
-from app import avisos, db, dinheiro, diretoria, fechamento, medicoes, tempo
+from app import avisos, db, dinheiro, diretoria, fechamento, medicoes, prazos, tempo
 
 MAIS_DE_DIAS = 60       # a faixa "ha' mais de 60 dias" do a receber (as outras faixas sairam com a tela A receber, #748)
 
@@ -67,6 +69,17 @@ def _referencia_do_medido(medido: dict[str, int], mes: str) -> dict | None:
     if mes[:4] < diretoria.ANO_INICIAL or medido[mes] <= 0:
         return None
     return {"competencia": mes, "valor_centavos": medido[mes]}
+
+
+def _falta_medir(conn, hoje: datetime.date) -> bool:
+    """Ha' obra que devia medir na competencia em trabalho e ainda nao mediu: a regra da lista de Obras
+    (`fechamento.espera_medicao` contra `medido_do_mes_fechado`), fora a obra sem fluxo de medicao e a que teve baixa no
+    mes, que nunca vao medir nele e deixariam o mes parcial para sempre."""
+    do_mes = fechamento.medido_do_mes_fechado(conn, hoje)
+    competencia = do_mes["competencia"]
+    resolvidas = do_mes["por_obra"].keys() | medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, competencia)
+    return any(fechamento.espera_medicao(c, prazos.resumo(conn, c["id"], hoje), competencia)
+               for c in avisos.ativos(conn) if c["id"] not in resolvidas)
 
 
 # Issue #642: as etapas do ciclo, cada uma com os estados dela e a coluna da data do evento. A Inicio nao mostra mais
@@ -205,6 +218,7 @@ def _numeros(conn, hoje: datetime.date) -> dict:
     competencias = _ultimas_12_competencias(hoje)
     competencia, anterior = competencias[-1], competencias[-2]
     medido = fechamento.medido_das_competencias(conn, competencias)
+    parcial = _falta_medir(conn, hoje)
     partes = resumo_medicoes.partes_das_competencias(conn, competencias)
     # ate' hoje o estado basta: o acumulado de hoje nunca e' nulo (`resumo_medicoes.ja_protocolada`)
     protocolado = {c: resumo_medicoes._protocolado_ate(partes[c], hoje, hoje) for c in competencias}
@@ -213,7 +227,8 @@ def _numeros(conn, hoje: datetime.date) -> dict:
     etapas = {e["etapa"]: e["valor_centavos"] for e in resumo_medicoes._por_etapa(partes[competencia])}
     return {
         "competencia": competencia,
-        "medido": {"valor_centavos": medido[competencia], "anterior": _referencia_do_medido(medido, anterior)},
+        "medido": {"valor_centavos": medido[competencia], "parcial": parcial,
+                   "anterior": None if parcial else _referencia_do_medido(medido, anterior)},
         "protocolado": {"valor_centavos": protocolado[competencia],
                         "anterior": {"competencia": anterior, "ate": altura["ate"], "valor_centavos": referencia}
                         if referencia else None},

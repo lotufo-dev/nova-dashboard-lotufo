@@ -23,14 +23,6 @@ def _existe(conn: sqlite3.Connection, contrato_id: int) -> None:
         raise HTTPException(404, "Contrato não encontrado")
 
 
-def _espera_medicao(c: dict, prazo: dict, competencia: str) -> bool:
-    """A obra que devia medir na competencia: ativa, sem encerramento iniciado, nao paralisada e com a execucao ja'
-    comecada ate' o fim dela (sem inicio no cadastro, conta como comecada)."""
-    inicio = c.get("execucao_inicio")
-    return (c["estado"] == "ativo" and not c.get("encerramento_iniciado_em") and not prazo["paralisada_desde"]
-            and (not inicio or inicio[:7] <= competencia))
-
-
 @router.get("")
 def listar(usuario: dict = Depends(exigir("ver_paineis", com_csrf=False)),
            conn: sqlite3.Connection = Depends(conexao)):
@@ -86,7 +78,7 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
                                      # na competencia (`medida`) e devia ter (`esperada`: ativa, sem encerramento
                                      # iniciado e nao paralisada); a variacao so' aparece quando todas mediram
                                      "medida": c["id"] in do_mes["por_obra"],
-                                     "esperada": _espera_medicao(c, prazo, do_mes["competencia"])}})
+                                     "esperada": fechamento.espera_medicao(c, prazo, do_mes["competencia"])}})
     return saida
 
 
