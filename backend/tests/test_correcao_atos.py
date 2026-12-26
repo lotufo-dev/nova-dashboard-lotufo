@@ -530,3 +530,31 @@ def test_ligar_nf_ja_ligada_por_outro_valor_e_recusada(cenario):
                           ligar(m4, 501, "1.500,00"), ligar(m5, 501, "1.500,03")])
     assert rel["feitos"] == 3, rel
     assert (_estado(c, m4), _estado(c, m5)) == ("recebida", "recebida")
+
+
+# ------------------------------------------------------------------ medicao_id junto com obra, numero e tipo
+
+def test_medicao_id_que_nao_e_a_da_obra_numero_e_tipo_e_recusado(cenario):
+    """Quem escreve o id e tambem a obra, o numero ou o tipo quer a conferencia: se nao sao a mesma medicao, a
+    operacao e' recusada, dizendo qual e' a do id."""
+    c, cid, uid = cenario
+    m2, m3 = _medicao(c, cid, 2), _medicao(c, cid, 3)
+    op = {"operacao": "cancelar", "medicao_id": m2, "obra": "Obra Própria", "numero": 2, "tipo": "execucao",
+          "fonte": "ofício de cancelamento"}
+    for muda, trecho in (({"numero": 3}, "numero: 3"), ({"tipo": "reajuste"}, "tipo: reajuste"),
+                         ({"obra": "Obra que não existe"}, "não encontrada no banco"),
+                         ({"tipo": "aditivo"}, "tipo desconhecido")):
+        item = _rodar(c, uid, [{**op, **muda}])["itens"][0]
+        assert item["situacao"] == "erro" and trecho in item["erro"], item
+    erro = _rodar(c, uid, [{**op, "numero": 3}])["itens"][0]["erro"]
+    assert "medição 2 de execução" in erro and f"id {m2}" in erro
+    assert (_estado(c, m2), _estado(c, m3)) == ("protocolada", "protocolada")
+    outra = c.execute("SELECT nome_curto FROM contratos WHERE id<>? AND nome_curto IS NOT NULL", (cid,)).fetchone()[0]
+    assert f"obra: {outra}" in _rodar(c, uid, [{**op, "obra": outra}])["itens"][0]["erro"]
+    # batendo, inteiro ou em parte, a operacao segue; a troca de tipo ja' aplicada segue "ja' feito"
+    assert _rodar(c, uid, [op, {"operacao": "cancelar", "medicao_id": m3, "numero": 3, "fonte": "ofício"}])["feitos"] == 2
+    m4 = _medicao(c, cid, 4)
+    troca = {"operacao": "trocar_tipo", "medicao_id": m4, "obra": "Obra Própria", "numero": 4, "tipo": "execucao",
+             "novo_tipo": "reajuste", "novo_numero": 5, "fonte": "boletim"}
+    assert _rodar(c, uid, [troca])["feitos"] == 1
+    assert _rodar(c, uid, [troca])["ja_feitos"] == 1

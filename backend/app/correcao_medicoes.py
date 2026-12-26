@@ -177,6 +177,23 @@ def _por_chave(conn, contrato_id: int, numero: int, tipo: str):
     return ms[0] if ms else None
 
 
+def _conferir_chave(conn, m, op: dict) -> None:
+    """A obra, o numero e o tipo escritos junto do `medicao_id` conferem a medicao: se dizem outra, o arquivo se
+    contradiz e nada e' escolhido por ele. A troca de tipo ja' aplicada tem os novos."""
+    obra, numero, tipo = _texto(op, "obra"), _inteiro(op, "numero"), _tipo(op, "tipo")
+    trocar = op.get("operacao") == "trocar_tipo"
+    difere = []
+    if obra and _contrato(conn, obra) != m["contrato_id"]:
+        difere.append(f"obra: {obra}")
+    if numero and m["numero"] not in (numero, _inteiro(op, "novo_numero") if trocar else numero):
+        difere.append(f"numero: {numero}")
+    if tipo and m["tipo"] not in (tipo, _tipo(op, "novo_tipo") if trocar else tipo):
+        difere.append(f"tipo: {tipo}")
+    if difere:
+        raise ValueError(f"o medicao_id é da {_rotulo(conn, m)}, e o arquivo diz {', '.join(difere)}: corrija o que "
+                         "estiver errado")
+
+
 def _resolver(conn, op: dict):
     """A medicao da operacao: `medicao_id`, ou `obra` + `numero` + `tipo`. Na troca de tipo por chave, a chave
     antiga que sumiu e a nova que existe e' operacao ja' aplicada (rodar de novo nao e' erro)."""
@@ -185,6 +202,7 @@ def _resolver(conn, op: dict):
         m = _medicao_por_id(conn, mid)
         if m is None:
             raise ValueError(f"medição id {mid} não existe")
+        _conferir_chave(conn, m, op)
         return m
     obra, numero, tipo = _texto(op, "obra"), _inteiro(op, "numero"), _tipo(op, "tipo")
     if not (obra and numero and tipo):

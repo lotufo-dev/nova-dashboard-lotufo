@@ -698,7 +698,7 @@ O que a carga por CSV não alcança (medição cancelada por engano, tipo trocad
 .venv\Scripts\python -m app.cli cadastro corrigir-medicoes <arquivo.yaml> --usuario <e-mail do admin>
 ```
 
-O arquivo é uma lista de operações; cada uma diz a medição (`medicao_id`, ou `obra` + `numero` + `tipo`) e a `fonte` (o documento que a justifica, obrigatória):
+O arquivo é uma lista de operações; cada uma diz a medição (`medicao_id`, ou `obra` + `numero` + `tipo`; com os dois, eles precisam ser da mesma medição, senão a operação é recusada) e a `fonte` (o documento que a justifica, obrigatória):
 
 ```yaml
 - {operacao: cancelar, obra: Obra Própria, numero: 3, tipo: execucao, fonte: ofício de cancelamento}
