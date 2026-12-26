@@ -8,9 +8,10 @@ import json
 import sqlite3
 from pathlib import Path
 
-from app import ac_da_carta, arquivos, auditoria, carta, cobranca_orgao, contratos, cronograma, db, dinheiro, oficios, reajuste, tempo
-from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA, _corretor_de_valor,
-                                   _reajuste_com_valor, competencias_do_apostilamento)
+from app import (ac_da_carta, arquivos, auditoria, carta, cobranca_orgao, contratos, correcao_aditivo, cronograma, db, dinheiro,
+                 oficios, reajuste, tempo)
+from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA,
+                                   _corretor_de_reajuste, competencias_do_apostilamento)
 
 
 class _Ensaio(Exception):
@@ -472,8 +473,9 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
             rel["contratos"]["alterados"].append(rotulo)
         else:
             rel["contratos"]["iguais"] += 1
-    _instrumentos(conn, usuario_id, cid, c, rel["instrumentos"])
+    _instrumentos(conn, usuario_id, cid, c, rel["instrumentos"], rel["avisos"])
     _pleitos_anteriores(conn, usuario_id, cid, c, rel["pleitos"], rel["avisos"])
+    _soltar_pleitos_sem_reajuste(conn, usuario_id, cid, c, rel["pleitos"])
     _apostilamentos_de_reajuste(conn, usuario_id, cid, c, rel["pleitos"], rel["avisos"])
     _aditivos_de_reajuste(conn, usuario_id, cid, c, rel["pleitos"], rel["avisos"])
     _cronograma(conn, usuario_id, cid, c, rel["cronograma"], rel["avisos"])
@@ -878,6 +880,19 @@ def _ultimo_pleito_ate(conn, contrato_id, base, ciclo, data):
                         (contrato_id, base, ciclo, data)).fetchone()
 
 
+def _soltar_pleitos_sem_reajuste(conn, usuario_id, contrato_id, c, rel) -> None:
+    """O aditivo de reajuste corrigido para fora do reajuste nao atende pleito: a ligacao sai, auditada, antes de os
+    termos que valem procurarem o pleito deles."""
+    for chave in reajuste.aditivos_que_perderam_o_reajuste(conn, contrato_id):
+        for p in conn.execute("SELECT id, numero_oficio FROM pleitos WHERE contrato_id=? AND tipo='reajuste' "
+                              "AND instrumento_chave=? ORDER BY id", (contrato_id, chave)).fetchall():
+            conn.execute("UPDATE pleitos SET instrumento_chave=NULL WHERE id=?", (p["id"],))
+            auditoria.registrar(conn, usuario_id, "cadastro.pleito_atendido", "pleito", p["id"],
+                                {"instrumento_chave": chave}, {"instrumento_chave": None})
+            rel["alterados"].append(f"{c['nome_curto']}/reajuste {p['numero_oficio']}: sem termo ({chave} foi "
+                                    "corrigido e não concede mais o reajuste)")
+
+
 def _apostilamentos_de_reajuste(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
     """Issue #271 (spec 2026-10-20 §2.2): cada competencia do apostilamento vira uma `reajuste_previsoes` de origem
     'apostilamento' (uma vez por instrumento: reaplicar nao duplica), e o ultimo pleito enviado do mesmo ciclo
@@ -1183,7 +1198,7 @@ _IMUTAVEL_ADITIVO = ("tipo", "delta_valor_centavos", "nova_execucao_fim", "nova_
                      "data_assinatura")
 
 
-def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
+def _instrumentos(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
     nome = c["nome_curto"]
     do_cadastro = {i["chave"] for i in c["instrumentos"]}
     # chave -> True se foi aplicada em `aditivos`, False se em `instrumentos`
@@ -1191,6 +1206,8 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
         "SELECT chave_cadastro FROM aditivos WHERE contrato_id=? AND chave_cadastro IS NOT NULL",
         (contrato_id,))} | {r["chave"]: False for r in conn.execute(
             "SELECT chave FROM instrumentos WHERE contrato_id=?", (contrato_id,))}
+    com_valor = {r[0] for r in conn.execute("SELECT chave_cadastro FROM aditivos WHERE contrato_id=? "
+                                            "AND delta_valor_centavos <> 0", (contrato_id,))}
     for chave in aplicadas:
         if chave not in do_cadastro:
             raise ValueError(f"{nome}: o instrumento {chave} já foi aplicado e sumiu do cadastro; "
@@ -1198,38 +1215,81 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel) -> None:
     for inst in c["instrumentos"]:
         # Trocar o tipo para a outra tabela gravaria uma segunda linha com a mesma chave.
         if aplicadas.get(inst["chave"], inst["tipo"] in TIPOS_ADITIVO) != (inst["tipo"] in TIPOS_ADITIVO):
+            como = (f"anule o valor dele (aditivo_valor com corrige: {inst['chave']} e delta_valor: 0,00) e registre o "
+                    "termo certo em outro instrumento, sem `corrige`" if inst["chave"] in com_valor
+                    else "registre um instrumento novo com `corrige`")
             raise ValueError(f"{nome}/{inst['chave']}: instrumento já aplicado não pode ser alterado "
-                             f"(tipo → {inst['tipo']}); registre um instrumento novo com `corrige`")
+                             f"(tipo → {inst['tipo']}); {como}")
     # Issue #410 (gate Sol, rodada 1, PR #452): o aditivo de reajuste corrigido sai do vigente e a correcao entra no
     # lugar; duas correcoes do mesmo termo somariam as duas. A correcao da correcao forma a cadeia (TA3 corrige TA2).
     corretores: dict[str, str] = {}
     for inst in c["instrumentos"]:
-        if _corretor_de_valor(inst):
-            if inst["corrige"] in corretores:
-                raise ValueError(f"{nome}/{inst['chave']}: {corretores[inst['corrige']]} já corrige "
-                                 f"{inst['corrige']}; corrija a correção (corrige: {corretores[inst['corrige']]})")
-            corretores[inst["corrige"]] = inst["chave"]
+        if _corretor_de_reajuste(inst):
+            outro = corretores.setdefault(inst["corrige"], inst["chave"])
+            if outro != inst["chave"]:
+                raise ValueError(f"{nome}/{inst['chave']}: {outro} já corrige "
+                                 f"{inst['corrige']}; corrija a correção (corrige: {outro})")
 
     # Ordem cronologica (empate: ordem do arquivo): o retrato valor_anterior/valor_novo de
     # cada aditivo depende dos que vieram antes.
     ordenados = [inst for _, inst in sorted(enumerate(c["instrumentos"]), key=lambda par: (par[1]["data"], par[0]))]
-    # Issue #410 (gate Sol, rodada 2, PR #452): a correcao de valor de reajuste vem depois do termo que corrige, mesmo
+    # Issue #410 (gate Sol, rodada 2, PR #452): a correcao de valor vem depois do termo que corrige, mesmo
     # com data anterior; o retrato dela tira o corrigido do vigente, que tem de estar gravado. Entre os demais, a data.
-    # Issue #458: so' espera o alvo que `_aditivo` desconta (o criterio de `reajuste.aditivo_de_reajuste`: valor ou
-    # misto, natureza reajuste, delta diferente de zero); o de execucao nao sai do vigente, e a correcao segue a data.
+    # Issue #458: so' espera o alvo que `_aditivo` desconta (com valor, pelo criterio de
+    # `correcao_aditivo.substitui`); o que nao sai do vigente nao segura a correcao, que segue a data.
     por_chave, feitos, fila = {i["chave"]: i for i in ordenados}, set(), []
 
+    def como_linha(i) -> dict:
+        return correcao_aditivo.do_cadastro(i, TIPOS_ADITIVO[i["tipo"]])
+
     def espera(i) -> bool:
-        alvo = por_chave.get(i["corrige"]) if _corretor_de_valor(i) else None
-        return bool(alvo is not None and _reajuste_com_valor(alvo) and i["corrige"] not in feitos)
+        alvo = por_chave.get(i["corrige"])
+        if alvo is None or i["corrige"] in feitos or i["tipo"] not in TIPOS_ADITIVO or alvo["tipo"] not in TIPOS_ADITIVO:
+            return False
+        x, y, valor = como_linha(i), como_linha(alvo), correcao_aditivo.VALOR
+        return (correcao_aditivo.traz(x, valor) and correcao_aditivo.traz(y, valor)
+                and correcao_aditivo.substitui(x, y, valor))
     while ordenados:
         k = next((n for n, i in enumerate(ordenados) if not espera(i)), 0)     # ciclo: o validar recusa; segue a data
         fila.append(ordenados.pop(k))
         feitos.add(fila[-1]["chave"])
+    # Duas correcoes do mesmo campo (o valor, o fim da execucao, o da vigencia) a partir do mesmo termo: a que ainda
+    # nao foi gravada e' recusada. As duas ja' gravadas ficam, com o aviso do `validar`: vale a ultima. O `corrige` que
+    # o termo so' de prazo ganha agora (`_aditivo`) conta como novo.
+    linhas = [dict(r) for r in conn.execute(
+        "SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' ORDER BY id", (contrato_id,))]
+    novas = set()
+    for i, a in enumerate(linhas):
+        inst = por_chave.get(a["chave_cadastro"])
+        if inst is not None and inst["corrige"] and a["corrige_chave"] is None and not _corrige_decide_valor(a, inst):
+            a["corrige_chave"] = inst["corrige"]
+            novas.add(i)
+    for i in fila:
+        if i["tipo"] in TIPOS_ADITIVO and i["chave"] not in aplicadas:
+            novas.add(len(linhas))
+            linhas.append(como_linha(i))
+    sai, conflitos = correcao_aditivo.resolver(linhas)
+    for conflito in conflitos:
+        if conflito["novo"] not in novas and conflito["outro"] in novas:
+            conflito = {**conflito, "novo": conflito["outro"], "outro": conflito["novo"]}
+        if conflito["novo"] in novas:
+            raise ValueError(f"{nome}/{linhas[conflito['novo']]['chave_cadastro']}: "
+                             f"{correcao_aditivo.recusa(linhas, conflito)}")
+    for i in correcao_aditivo.misto_sem_valor(linhas):
+        if i in novas:
+            alvo = linhas[i]["corrige_chave"]
+            raise ValueError(f"{nome}/{linhas[i]['chave_cadastro']}: aditivo misto sem valor não diz o que fazer com o "
+                             f"valor de {alvo}; para anular o valor, use aditivo_valor com corrige: {alvo} e "
+                             "delta_valor: 0,00; para trocar só a data, use aditivo_prazo")
+    chaves_novas = {linhas[i]["chave_cadastro"] for i in novas}
+    avisos += [f"{nome}: {texto}" for chaves, texto in correcao_aditivo.datas_diferentes(linhas, sai)
+               if chaves_novas & set(chaves)]
+    avisos += [f"{nome}: {texto}" for chave, texto in correcao_aditivo.datas_de_outro_termo(linhas, sai)
+               if chave in chaves_novas]
     for inst in fila:
         rotulo = f"{nome}/{inst['chave']}"
         if inst["tipo"] in TIPOS_ADITIVO:
-            _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel)
+            _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel, avisos)
         else:
             _outro(conn, usuario_id, contrato_id, inst, rotulo, rel)
 
@@ -1248,7 +1308,14 @@ def _conferir_ciclo(rotulo, base, ciclo, data_assinatura) -> None:
                          f"a {ultimo} (do ano seguinte ao da data-base ao do último aniversário até a assinatura)")
 
 
-def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
+def _corrige_decide_valor(ja, inst) -> bool:
+    """O aditivo cujo `corrige` muda valor: o de reajuste e o que traz valor. O retrato dele (valor_anterior/valor_novo)
+    ja' foi gravado com ou sem o corrigido, entao o `corrige` trava na primeira gravacao."""
+    return ((ja["natureza"] or inst.get("natureza")) == "reajuste" or bool(inst["delta_valor_centavos"])
+            or TIPOS_ADITIVO.get(inst["tipo"]) == "valor")
+
+
+def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel, avisos) -> None:
     novo = {"tipo": TIPOS_ADITIVO[inst["tipo"]], "delta_valor_centavos": inst["delta_valor_centavos"],
             "nova_execucao_fim": inst["nova_execucao_fim"], "nova_vigencia_fim": inst["nova_vigencia_fim"],
             "data_assinatura": inst["data"], "numero": inst["numero"], "objeto": inst["objeto"],
@@ -1275,15 +1342,10 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
             raise ValueError(f"{rotulo}: aditivo de valor novo precisa de `natureza` "
                              f"({' ou '.join(NATUREZAS)}): o reajuste fica fora do saldo")
         _conferir_ciclo(rotulo, novo["data_base_mes"], novo["ciclo_reajuste"], novo["data_assinatura"])
-        anterior = contratos.vigente(conn, contrato_id)["valor_vigente_centavos"]
-        if reaj and novo["corrige_chave"] and novo["delta_valor_centavos"] and novo["tipo"] in ("valor", "misto"):
-            # issue #410 (comentario da PR #433): a correcao de reajuste substitui o corrigido no vigente
-            # (`contratos.vigente`), entao o retrato dela parte do vigente sem ele, se ele ainda contava
-            alvo = conn.execute(f"SELECT delta_valor_centavos FROM aditivos a WHERE a.contrato_id=? "
-                                f"AND a.chave_cadastro=? AND {reajuste.aditivo_de_reajuste('a')}",
-                                (contrato_id, novo["corrige_chave"])).fetchone()
-            if alvo is not None:
-                anterior -= alvo[0]
+        # issue #410 (comentario da PR #433): a correcao substitui o corrigido no vigente, entao o retrato dela parte do
+        # vigente sem ele
+        anterior = contratos.vigente(conn, contrato_id,
+                                     corretor={**novo, "chave_cadastro": inst["chave"]})["valor_vigente_centavos"]
         cur = conn.execute(
             """INSERT INTO aditivos (contrato_id, tipo, delta_valor_centavos, nova_vigencia_fim,
                    nova_execucao_fim, status, data_assinatura, numero, objeto, forma, chave_cadastro,
@@ -1303,15 +1365,17 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
         # A carga legada gravou o agregado como tipo 'valor' sem datas: comparar so' o que o
         # cadastro declara de diferente do que esta' gravado.
         if ja[campo] != novo[campo]:
+            repete = ("o mesmo número, a data certa e tudo o que o termo traz" if campo == "data_assinatura"
+                      else "o mesmo número e a data de assinatura do termo")
             raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado "
                              f"({campo}: {ja[campo]!r} → {novo[campo]!r}); registre um instrumento novo "
-                             "com `corrige`")
+                             f"com `corrige`, {repete}")
     # #262: a natureza se classifica UMA vez. O aditivo sem classificacao (NULL: aplicado antes da 046, ou sem o
     # campo no YAML) aceita a primeira, auditada; depois trava como os imutaveis -- inclusive apagar o campo.
     if ja["natureza"] is not None and ja["natureza"] != novo["natureza"]:
         raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado "
                          f"(natureza: {ja['natureza']!r} → {novo['natureza']!r}); registre um instrumento novo "
-                         "com `corrige`")
+                         "com `corrige` e o mesmo número")
     campos = {k: novo[k] for k in ("numero", "objeto", "forma", "ordinal", "natureza")}
     # base e ciclo do aditivo de reajuste (migracao 058): como a natureza, o NULL (aplicado antes da 058, ou sem
     # declaracao) aceita o primeiro valor, auditado, e trava depois. A base guardada so' muda por declaracao diferente
@@ -1349,22 +1413,31 @@ def _aditivo(conn, usuario_id, contrato_id, inst, rotulo, rel) -> None:
     if "data_base_mes" in campos or "ciclo_reajuste" in campos:
         _conferir_ciclo(rotulo, campos.get("data_base_mes", ja["data_base_mes"]),
                         campos.get("ciclo_reajuste", ja["ciclo_reajuste"]), ja["data_assinatura"])
-    # issue #409 (migracao 059): no aditivo de reajuste o `corrige` decide qual termo vale, entao trava como a natureza:
+    # issue #409 (migracao 059): no aditivo com valor o `corrige` decide qual termo vale, entao trava como a natureza:
     # o NULL (aplicado sem ele) aceita o primeiro, auditado e com a observacao "Corrige <chave>" que o INSERT escreve, e
-    # trava depois -- inclusive apagar o campo. Os aplicados antes da 059 receberam o da observacao. Nos outros aditivos
-    # o motor nao le o `corrige`: fica o da primeira gravacao, como antes da 059.
+    # trava depois -- inclusive apagar o campo. Os aplicados antes da 059 receberam o da observacao. O aditivo so' de
+    # prazo nao tem retrato de valor a preservar: aceita o primeiro `corrige` depois de aplicado, auditado.
     # Issue #410 (gate Sol, rodada 1, PR #452): acrescentar o `corrige` depois de aplicado tiraria o corrigido do vigente
     # com o retrato valor_anterior/valor_novo deste gravado somando o corrigido; instrumento aplicado nao se altera.
-    if (ja["natureza"] or novo["natureza"]) == "reajuste":
-        if ja["corrige_chave"] is None:
-            if novo["corrige_chave"] is not None:
+    if ja["corrige_chave"] is None:
+        if novo["corrige_chave"] is not None:
+            if _corrige_decide_valor(ja, inst):
                 raise ValueError(f"{rotulo}: instrumento já aplicado não pode ganhar `corrige` "
                                  f"({novo['corrige_chave']}): o valor dele já foi gravado somado ao do corrigido; "
-                                 "registre um instrumento novo com `corrige`")
-        elif ja["corrige_chave"] != novo["corrige_chave"]:
-            raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado "
-                             f"(corrige: {ja['corrige_chave']!r} → {novo['corrige_chave']!r}); registre um "
-                             "instrumento novo com `corrige`")
+                                 f"tire o campo e anule o valor de {novo['corrige_chave']} num instrumento novo "
+                                 f"(aditivo_valor com corrige: {novo['corrige_chave']} e delta_valor: 0,00)")
+            campos["corrige_chave"] = novo["corrige_chave"]
+            if ja["observacao"] is None:
+                campos["observacao"] = f"Corrige {novo['corrige_chave']}"
+    elif ja["corrige_chave"] != novo["corrige_chave"] and not _corrige_decide_valor(ja, inst):
+        # nao trava o cadastro (PR #433), mas o que vale e' o gravado, e isso se diz
+        avisos.append(f"{rotulo}: o cadastro {'tirou o `corrige`' if novo['corrige_chave'] is None else 'trocou o `corrige`'}"
+                      f" de um termo já aplicado; continua valendo o gravado (corrige: {ja['corrige_chave']}). Para "
+                      "mudar a data, registre um instrumento novo com `corrige`")
+    elif ja["corrige_chave"] != novo["corrige_chave"]:
+        raise ValueError(f"{rotulo}: instrumento já aplicado não pode ser alterado "
+                         f"(corrige: {ja['corrige_chave']!r} → {novo['corrige_chave']!r}); registre um "
+                         "instrumento novo com `corrige`")
     antes, depois = _diferencas(dict(ja), campos)
     if not depois:
         rel["iguais"] += 1

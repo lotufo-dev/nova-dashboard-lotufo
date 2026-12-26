@@ -112,9 +112,9 @@ def conferir_sinal(tipo: str, centavos: int | None) -> None:
 
 def reajuste_da_chave(conn, contrato_id: int, numero: int, competencia: str, tipo_principal: str | None = None):
     """Issue #959 (migracao 124): a medicao de reajuste de nº `numero` que acompanha a principal (`tipo_principal`;
-    sem ele, a execucao e, sem ela, o projeto) na `competencia`. O reajuste e' um por contrato, nº e competencia: com
-    o Projeto e a Execucao em series de nº proprias, o reajuste nº 4 do Projeto de 03/2026 e o da Execucao de 11/2026
-    convivem. Na ordem:
+    sem ele, a que esta' na `competencia` pedida; sem nenhuma nela, a execucao e, sem ela, o projeto) na
+    `competencia`. O reajuste e' um por contrato, nº e competencia: com o Projeto e a Execucao em series de nº
+    proprias, o reajuste nº 4 do Projeto de 03/2026 e o da Execucao de 11/2026 convivem. Na ordem:
     1. o reajuste do nº nessa competencia;
     2. o par de hoje da principal desse nº que o espelho ainda alcanca (antes dele ou nele), na competencia em que ela
        esta': trocar a competencia da planilha/carta ou do espelho e' correcao, e o reajuste vai junto (ou recusa,
@@ -126,6 +126,13 @@ def reajuste_da_chave(conn, contrato_id: int, numero: int, competencia: str, tip
                      (contrato_id, numero, competencia)).fetchone()
     if r is not None:
         return r
+    if tipo_principal is None:
+        # o reajuste que sai depois da principal dele (ela ja' protocolada ou recebida) e' o dela, e nao o da outra
+        # medicao de mesmo nº em outro mes
+        p = conn.execute("SELECT tipo FROM medicoes WHERE contrato_id=? AND numero=? AND tipo<>'reajuste' AND competencia=? "
+                         "AND estado NOT IN ('cancelada', 'desistida') ORDER BY tipo LIMIT 1",
+                         (contrato_id, numero, competencia)).fetchone()
+        tipo_principal = p["tipo"] if p else None
     alcance = (*ESTADOS_ANTES_DO_ESPELHO, *ESTADOS_ESPELHO)
     marcas = ",".join("?" * len(alcance))
     for tipo in (tipo_principal,) if tipo_principal else ("execucao", "projeto"):
@@ -1065,10 +1072,11 @@ def _recusar_marco_proprio(conn, m) -> None:
     protocolar so' ele deixaria a execucao contando o valor cheio contra a nota liquida."""
     if m["tipo"] == "reajuste" and absorvida(conn, m["id"]):
         raise ValueError(f"Este reajuste acompanha a execução nº {m['numero']}: faça a ação na execução")
-_ABSORVIDAS = ("SELECT DISTINCT r.id, r.estado FROM espelho_medicoes ex JOIN espelhos e ON e.id=ex.espelho_id "
-               "JOIN medicoes x ON x.id=ex.medicao_id JOIN espelho_medicoes er ON er.espelho_id=e.id "
-               "JOIN medicoes r ON r.id=er.medicao_id WHERE e.situacao='vigente' AND x.tipo='execucao' "
-               "AND r.tipo='reajuste' AND er.valor_com_sinal_centavos < 0")
+_PAR_ABSORVIDO = ("FROM espelho_medicoes ex JOIN espelhos e ON e.id=ex.espelho_id "
+                  "JOIN medicoes x ON x.id=ex.medicao_id JOIN espelho_medicoes er ON er.espelho_id=e.id "
+                  "JOIN medicoes r ON r.id=er.medicao_id WHERE e.situacao='vigente' AND x.tipo='execucao' "
+                  "AND r.tipo='reajuste' AND er.valor_com_sinal_centavos < 0")
+_ABSORVIDAS = f"SELECT DISTINCT r.id, r.estado {_PAR_ABSORVIDO}"
 
 
 def absorvidas(conn, execucao_id: int) -> list[dict]:
@@ -1090,7 +1098,13 @@ def valor_do_par(conn, medicao_id: int, valor: int | None) -> int | None:
 
 def absorvida(conn, medicao_id: int) -> bool:
     """A medicao e' um reajuste negativo absorvido pelo espelho vigente de uma execucao (issue #589)."""
-    return conn.execute(_ABSORVIDAS + " AND r.id=? LIMIT 1", (medicao_id,)).fetchone() is not None
+    return execucao_que_absorveu(conn, medicao_id) is not None
+
+
+def execucao_que_absorveu(conn, medicao_id: int) -> int | None:
+    """A execucao cujo espelho vigente absorveu este reajuste negativo (issue #589); None se nenhum o absorveu."""
+    r = conn.execute(f"SELECT x.id {_PAR_ABSORVIDO} AND r.id=? ORDER BY e.id DESC LIMIT 1", (medicao_id,)).fetchone()
+    return r[0] if r else None
 
 
 def _protocolar_absorvidas(conn, usuario_id: int, execucao_id: int, linha: tuple) -> None:
@@ -1432,19 +1446,25 @@ def conferir_espelho_da_planilha(conn, ja: dict, numero: int, tipo: str, compete
                          f"{ja['competencia'][5:7]}/{ja['competencia'][:4]}: gere o espelho nessa competência")
 
 
+PELA_CHAVE = object()
+
+
 def criar_para_espelho(conn, usuario_id: int, contrato_id: int, numero: int, tipo: str,
-                       competencia: str, valor_centavos: int, reajuste_id: int | None = None) -> int:
+                       competencia: str, valor_centavos: int, reajuste_id=PELA_CHAVE) -> int:
     """A medicao nasce ao gerar o espelho (spec §2). Gerar de novo atualiza o valor enquanto a
     medicao nao foi protocolada; depois disso correcao e' fora do escopo (nao ha' glosa pos-protocolo).
     Issue #284: a medicao que ja' existe antes do espelho (prevista, planilha/carta, boletim) vai a `espelho_gerado`
     sem trocar o pedido; com valor travado (aprovado ou pedido), o pedido nunca e' sobrescrito pelo espelho."""
     with db.mutacao(conn):
         # issue #959: o reajuste deste espelho e' o que o espelho achou antes de mexer nas medicoes (`reajuste_id`,
-        # de `espelhos._existentes`); sem ele, o da chave (`reajuste_da_chave`)
+        # de `espelhos._existentes`): None e' "nao ha'", e nasce um novo, como a previa disse; quem nao procurou antes
+        # (`PELA_CHAVE`) fica com o da chave (`reajuste_da_chave`)
         if tipo != "reajuste":
             ja = conn.execute("SELECT * FROM medicoes WHERE contrato_id=? AND numero=? AND tipo=?",
                               (contrato_id, numero, tipo)).fetchone()
-        elif reajuste_id is not None:
+        elif reajuste_id is None:
+            ja = None
+        elif reajuste_id is not PELA_CHAVE:
             ja = conn.execute("SELECT * FROM medicoes WHERE id=? AND contrato_id=? AND numero=? AND tipo='reajuste'",
                               (reajuste_id, contrato_id, numero)).fetchone()
         else:

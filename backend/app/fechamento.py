@@ -587,8 +587,13 @@ def aprovado_contra_o_pedido(estado: str, pedido: int | None, aprovado: int | No
 def _linha_medicao(conn, m: dict, notas: list[dict], sem: dict[int, str] | None = None) -> dict:
     """A linha de UMA medicao. `sem` e' o de `diretoria.sem_atualizacao_do_rm` (nota -> o dia em que o RM a informou
     pela ultima vez): o que falta na nota que o RM deixou de informar nao entra no em aberto (docs/adr/0023), e sim em
-    `sem_atualizacao_centavos`; a nota leva `sem_atualizacao_desde`."""
+    `sem_atualizacao_centavos`; a nota leva `sem_atualizacao_desde`.
+
+    O reajuste negativo que o espelho da execucao absorveu (issue #589) nao tem nota propria: a nota do par e' a da
+    execucao, ja' com o abatimento. Ele conta no medido e no aprovado, com o sinal; o em aberto e a cobertura do par
+    ficam na execucao, pelo liquido (`medicoes.valor_do_par`), e a situacao dele e' a dela (`_acompanha`)."""
     sem = sem or {}
+    acompanha = medicoes.execucao_que_absorveu(conn, m["id"]) if m["tipo"] == "reajuste" else None
     cota = lambda v: contratos.cota(v, m["pct"]) or 0
     valor = m["aprovado"] if m["aprovado"] is not None else m["pedido"]
     aprovado = _aprovado(m)
@@ -625,9 +630,9 @@ def _linha_medicao(conn, m: dict, notas: list[dict], sem: dict[int, str] | None 
                           SEM_ATUALIZACAO: aberto if desde else 0,
                           "recebida": aberto == 0, "paga_em_parte": 0 < aberto < v, "aguarda_repasse": repasse,
                           "sem_atualizacao_desde": desde})
-    sem_nota = _em_cobranca(m) and not ligadas
+    sem_nota = _em_cobranca(m) and not ligadas and acompanha is None
     if sem_nota and valor is not None:                       # (b): protocolada sem nota ligada, pelo valor da medicao
-        n["sem_nota_centavos"] = n["medido_centavos"]
+        n["sem_nota_centavos"] = cota(medicoes.valor_do_par(conn, m["id"], valor))
         n["em_aberto_centavos"] += n["sem_nota_centavos"]
     return {"medicao_id": m["id"], "contrato_id": m["contrato_id"], **nome_obra.repassar(m), "numero": m["numero"],
             "tipo": m["tipo"], "competencia": m["competencia"],
@@ -640,8 +645,9 @@ def _linha_medicao(conn, m: dict, notas: list[dict], sem: dict[int, str] | None 
             "_cobrada": _cobrada(m), "_sem_valor": medicoes.encerrada_por_zero(conn, m),
             "notas_fora_da_conta": saida_fora, "sem_nota": sem_nota,
             # cobertura do vinculo: o aprovado das medicoes que ja' deveriam ter nota, e se alguma que conta esta' ligada
-            "_base_cobertura": n["aprovado_centavos"] if m["estado"] in ESTADOS_COM_NOTA else 0,
-            "_coberta": bool(ligadas),
+            "_base_cobertura": (cota(medicoes.valor_do_par(conn, m["id"], aprovado))
+                                if aprovado is not None and acompanha is None and m["estado"] in ESTADOS_COM_NOTA else 0),
+            "_coberta": bool(ligadas), "_acompanha": acompanha,
             # em consorcio, as notas da empresa ligadas que nao somam a cota da medicao (`notas_diferem`)
             "_difere": _difere_da_cota(conn, m, ligadas),
             # em consorcio, por qual nota a medicao conta: a da empresa ou a fatura do consorcio (`pares_mistos`)
@@ -889,14 +895,17 @@ def _fechamento(conn, hoje: datetime.date) -> dict:
     # de `diretoria.linha_do_contratante`, o mesmo da pagina Em aberto e do Inicio, issue #864)
     do_contratante: dict[str, dict[tuple[str, str | None], dict]] = {a: {} for a in anos_da_pagina}
     diferem = []
+    situacao = {x["medicao_id"]: "sem_valor" if x["_sem_valor"] else _situacao_da_medicao(x) for x in linhas}
     for x in linhas:
+        acompanha = x.pop("_acompanha")
         x.pop("_base_cobertura"); x.pop("_coberta"); x.pop("_conta_por"); x.pop("_emitida_em")
         difere = x.pop("_difere")
         ano = x["competencia"][:4]
         if ano not in anos_da_pagina:
             continue
-        x["situacao"] = "sem_valor" if x.pop("_sem_valor") else _situacao_da_medicao(x)
-        x.pop("_cobrada")
+        x.pop("_sem_valor"); x.pop("_cobrada")
+        # o reajuste absorvido acompanha a execucao, tambem na situacao
+        x["situacao"] = situacao.get(acompanha, situacao[x["medicao_id"]])
         mes = meses.setdefault(x["competencia"], {"competencia": x["competencia"], **_zero(), "obras": {},
                                                   "sem_protocolo": 0, "aprovadas_sem_protocolo": 0})
         obra = mes["obras"].setdefault(x["contrato_id"], {"contrato_id": x["contrato_id"], **nome_obra.repassar(x),

@@ -2790,3 +2790,587 @@ def test_ac_do_texto_com_duas_pessoas_e_dito_quando_uma_sai(conn):
         ANA_SAIU, f"MT-402: a carta da medição segue o A/C escrito em carta_medicao.ac ({linha}), e o fiscal agora é "
                   "Bia Exemplo: confira lá também"]
     assert _aplicar_com_ac(conn, linha, BIA) == []
+
+
+# --- `corrige` no aditivo de execucao e de prazo: o instrumento novo substitui o corrigido -------------------------
+
+EX_CERTO = {**EX_1, "chave": "ex-1-ret", "corrige": "ex-1", "delta_valor_centavos": 5_01}
+
+
+def _retratos(conn):
+    return {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT chave_cadastro, valor_anterior_centavos, valor_novo_centavos FROM aditivos")}
+
+
+@pytest.mark.parametrize("de_uma_vez", [False, True])
+def test_aditivo_de_execucao_corrigido_sai_do_valor_vigente(conn, de_uma_vez):
+    original = _contrato()["valor_original_centavos"]
+    if not de_uma_vez:
+        cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[EX_1])]))
+        assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 50_00
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[EX_1, EX_CERTO])]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["valor_vigente_execucao_centavos"]) == (original + 5_01, original + 5_01)
+    # o corrigido nao se apaga nem se reescreve, e o retrato da correcao nao carrega o valor dele
+    assert _retratos(conn) == {"ex-1": (original, original + 50_00), "ex-1-ret": (original, original + 5_01)}
+
+
+def test_correcao_do_aditivo_de_execucao_no_consorcio_com_cota_que_nao_fecha_no_centavo(conn):
+    original = 1_000_000_01
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(
+        valor_original_centavos=original, percentual_direito_bp=3333, instrumentos=[EX_1, EX_CERTO])]))
+    v = contratos_mod.vigente(conn, 1)
+    # cheio 1.000.005,02 x 33,33% = 333.301,673...: um arredondamento so', sobre a soma sem o corrigido
+    assert (v["valor_vigente_centavos"], v["cota_vigente_centavos"]) == (1_000_005_02, 333_301_67)
+
+
+def test_correcao_da_correcao_de_execucao_deixa_so_a_ultima(conn):
+    # datas invertidas de proposito: cada correcao e' gravada depois do termo que corrige
+    original = _contrato()["valor_original_centavos"]
+    certo2 = {**EX_CERTO, "chave": "ex-1-ret2", "corrige": "ex-1-ret", "data": "2026-07-10", "delta_valor_centavos": 7_03}
+    certo = {**EX_CERTO, "data": "2026-07-15"}
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[certo2, certo, EX_1])]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 7_03
+    assert _retratos(conn) == {"ex-1": (original, original + 50_00), "ex-1-ret": (original, original + 5_01),
+                               "ex-1-ret2": (original, original + 7_03)}
+
+
+def test_duas_correcoes_do_mesmo_aditivo_de_execucao_sao_recusadas(conn):
+    outra = {**EX_CERTO, "chave": "ex-1-ret2", "delta_valor_centavos": 7_03}
+    with pytest.raises(ValueError, match="ex-1-ret já corrige o valor de ex-1"):
+        cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[EX_1, EX_CERTO, outra])]))
+    assert conn.execute("SELECT COUNT(*) FROM aditivos").fetchone()[0] == 0
+
+
+def test_corrige_do_aditivo_de_execucao_trava_depois_de_aplicado(conn):
+    def cad(corrige):
+        return _cad(contratos=[_contrato(instrumentos=[EX_1, {**EX_CERTO, "corrige": corrige}])])
+    cadastro_aplicar.aplicar(conn, 1, cad(None))
+    with pytest.raises(ValueError, match="não pode ganhar `corrige`"):
+        cadastro_aplicar.aplicar(conn, 1, cad("ex-1"))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + 55_01
+
+
+def test_aditivo_de_prazo_que_corrige_o_misto_troca_a_data_e_deixa_o_valor(conn):
+    original = _contrato()["valor_original_centavos"]
+    misto = {**EX_1, "tipo": "aditivo_misto", "data": "2026-09-10", "nova_execucao_fim": "2028-03-30",
+             "nova_vigencia_fim": "2028-06-30"}
+    prazo = {**AP_PRAZO, "chave": "ex-1-ret", "tipo": "aditivo_prazo", "numero": EX_1["numero"], "data": "2026-07-20",
+             "corrige": "ex-1", "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": None}
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[misto, prazo])]))
+    v = contratos_mod.vigente(conn, 1)
+    assert v["valor_vigente_centavos"] == original + 50_00            # o valor nao foi corrigido
+    assert v["execucao_fim_vigente"] == "2027-03-30"                  # a data errada sai, mesmo assinada depois
+    assert v["vigencia_fim_vigente"] == "2028-06-30"                  # a correcao nao diz a vigencia: fica a do termo
+
+
+def test_correcao_com_numero_inteiro_e_gravada(conn):
+    # `numero: 3`, sem aspas: a correcao compara o numero como texto com o que o banco guarda
+    original = _contrato()["valor_original_centavos"]
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[{**EX_1, "numero": 3}])]))
+    cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(instrumentos=[
+        {**EX_1, "numero": 3}, {**EX_CERTO, "numero": 3}])]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 5_01
+
+
+# --- duas correcoes do mesmo termo: por campo, pela origem da cadeia, e sem travar o que ja' foi aplicado -------------
+
+def _inst(i, **k):
+    return _cad(contratos=[_contrato(instrumentos=i, **k)])
+
+
+def _ja_corrigia(conn, chave, alvo):
+    """O estado de quem aplicou as duas correcoes antes de a segunda ser recusada."""
+    conn.execute("UPDATE aditivos SET corrige_chave=? WHERE chave_cadastro=?", (alvo, chave)); conn.commit()
+
+
+def test_duas_correcoes_ja_aplicadas_nao_travam_o_cadastro_e_tem_saida(conn):
+    original = 1_000_000_01
+    contrato = {"valor_original_centavos": original, "percentual_direito_bp": 3333}
+    acerto = {**EX_CERTO, "chave": "ex-1-ret2", "delta_valor_centavos": -50_00}
+    cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, {**acerto, "corrige": None}], **contrato))
+    _ja_corrigia(conn, "ex-1-ret2", "ex-1")
+    r = cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, acerto], **contrato))
+    assert r["instrumentos"]["criados"] == [] and r["instrumentos"]["iguais"] == 3
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original - 50_00      # vale a ultima
+    # a saida: um termo novo corrige a ultima com o valor inteiro
+    certo = {**EX_CERTO, "chave": "ex-1-ret3", "corrige": "ex-1-ret2"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, acerto, certo], **contrato))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["cota_vigente_centavos"]) == (1_000_005_02, 333_301_67)
+    assert _retratos(conn)["ex-1-ret3"] == (original, original + 5_01)
+    # corrigir a outra, que ja' nao vale, segue recusado
+    with pytest.raises(ValueError, match="ex-1-ret3 já corrige o valor de ex-1"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, EX_CERTO, acerto, certo, {
+            **EX_CERTO, "chave": "ex-1-ret4", "corrige": "ex-1-ret"}], **contrato))
+
+
+def test_segunda_correcao_de_valor_por_caminho_indireto_e_recusada(conn):
+    # x corrige a correcao de prazo do ex-1 e y corrige o proprio ex-1: as duas trazem o valor do mesmo termo
+    misto = {**EX_1, "tipo": "aditivo_misto", "nova_execucao_fim": "2028-03-30"}
+    prazo = {**AP_PRAZO, "chave": "ex-1-prazo", "tipo": "aditivo_prazo", "numero": EX_1["numero"], "corrige": "ex-1",
+             "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": None}
+    x = {**EX_CERTO, "corrige": "ex-1-prazo"}
+    y = {**EX_CERTO, "chave": "ex-1-ret2", "delta_valor_centavos": 7_03}
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto, prazo, x]))
+    original = _contrato()["valor_original_centavos"]
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 5_01
+    with pytest.raises(ValueError, match="ex-1-ret já corrige o valor de ex-1"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([misto, prazo, x, y]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 5_01
+
+
+def test_correcao_de_reajuste_por_caminho_indireto_e_recusada(conn):
+    # o motor do reajuste so' le a correcao direta: a que passa pelo termo de prazo somaria as duas
+    misto = {**TA_REAJ, "tipo": "aditivo_misto", "nova_execucao_fim": "2028-03-30"}
+    prazo = {**AP_PRAZO, "chave": "ta-08-prazo", "tipo": "aditivo_prazo", "numero": TA_REAJ["numero"],
+             "corrige": "ta-08", "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": None}
+    corr = {**TA_REAJ, "chave": "ta-08-ret", "corrige": "ta-08-prazo", "delta_valor_centavos": 7_03}
+    with pytest.raises(ValueError, match=r"o valor que vale é o de ta-08; corrija esse termo \(corrige: ta-08\)"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([misto, prazo, corr]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto, prazo, {**corr, "corrige": "ta-08"}]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_reajuste_centavos"], v["execucao_fim_vigente"]) == (7_03, "2027-03-30")
+
+
+def test_segunda_correcao_de_prazo_do_mesmo_termo_e_recusada_e_a_ja_aplicada_vale_a_ultima(conn):
+    from app import prazos
+    ta = {**AP_PRAZO, "chave": "ta-1", "tipo": "aditivo_prazo", "numero": "019/2024/01/01", "data": "2026-07-10",
+          "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
+    r1 = {**ta, "chave": "ta-1-ret", "corrige": "ta-1", "nova_execucao_fim": "2027-04-30", "nova_vigencia_fim": "2027-07-29"}
+    r2 = {**ta, "chave": "ta-1-ret2", "corrige": "ta-1", "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": "2027-06-28"}
+    with pytest.raises(ValueError, match="ta-1-ret já corrige o fim da execução de ta-1"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([ta, r1, r2]))
+    # uma correcao para cada data nao e' repeticao
+    cadastro_aplicar.aplicar(conn, 1, _inst([ta, {**r1, "nova_vigencia_fim": None}, {**r2, "nova_execucao_fim": None}]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == ("2027-04-30", "2027-06-28")
+    conn.execute("UPDATE aditivos SET nova_execucao_fim='2027-03-30' WHERE chave_cadastro='ta-1-ret2'"); conn.commit()
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-03-30"
+    texto = prazos.historico_texto(conn, 1)
+    assert "30/03/2027" in texto and "30/04/2027" not in texto and "2028" not in texto
+
+
+# --- a natureza errada se corrige com um termo novo de mesmo numero --------------------------------------------------
+
+def test_termo_de_execucao_que_era_reajuste_conta_uma_vez_so(conn):
+    original = 1_000_000_01
+    contrato = {"valor_original_centavos": original, "percentual_direito_bp": 3333, "pleitos_anteriores": [PLEITO_2026]}
+    errado = {**TA_REAJ, "natureza": "execucao"}
+    certo = {**TA_REAJ, "chave": "ta-08-ret", "corrige": "ta-08", "data": "2026-07-25"}     # data anterior, de proposito
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado], **contrato))
+    assert _ligacoes(conn) == {"CT-122-LT-2026": None}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo], **contrato))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["valor_vigente_execucao_centavos"], v["valor_reajuste_centavos"]) == (
+        original + 100_01, original, 100_01)
+    assert v["cota_vigente_centavos"] == 333_333_34        # 1.000.100,02 x 33,33% = 333.333,336...
+    assert _retratos(conn)["ta-08-ret"] == (original, original + 100_01)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ta-08-ret"}
+
+
+@pytest.mark.parametrize("de_uma_vez", [False, True])
+def test_termo_de_reajuste_que_era_execucao_sai_do_reajuste_e_solta_o_pleito(conn, de_uma_vez):
+    import datetime
+    original = _contrato()["valor_original_centavos"]
+    certo = {**TA_REAJ, "chave": "ta-08-ret", "corrige": "ta-08", "natureza": "execucao"}
+    if not de_uma_vez:
+        cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ], pleitos_anteriores=[PLEITO_2026]))
+        assert _ligacoes(conn) == {"CT-122-LT-2026": "ta-08"}
+    r = cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ, certo], pleitos_anteriores=[PLEITO_2026]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_execucao_centavos"], v["valor_reajuste_centavos"]) == (original + 100_01, 0)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": None}
+    assert any("não concede mais o reajuste" in a for a in r["pleitos"]["alterados"]) is not de_uma_vez
+    assert reajuste_mod.aditivos_de_reajuste(conn, 1) == []
+    ciclo = reajuste_mod.ciclos(conn, 1, datetime.date(2026, 10, 20))[0]
+    assert ciclo["apostilamento"] is None and ciclo["situacao"] == "reemitir"     # e' aditivo de execucao, depois do pleito
+    # o termo que concede de verdade fica com o pleito na mesma aplicacao, e a segunda e' igual
+    cad = _inst([TA_REAJ, certo, AP_COMP], pleitos_anteriores=[PLEITO_2026])
+    cadastro_aplicar.aplicar(conn, 1, cad)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ap-11"}
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["pleitos"]["alterados"] == []
+
+
+def test_cadeia_de_reajuste_corrigida_para_execucao_sai_inteira(conn):
+    original = _contrato()["valor_original_centavos"]
+    um = {**TA_REAJ, "chave": "ta-08-ret", "corrige": "ta-08", "delta_valor_centavos": 7_03}
+    dois = {**um, "chave": "ta-08-ret2", "corrige": "ta-08-ret", "natureza": "execucao", "delta_valor_centavos": 5_01}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ, um], pleitos_anteriores=[PLEITO_2026]))
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ta-08-ret"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ, um, dois], pleitos_anteriores=[PLEITO_2026]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_execucao_centavos"], v["valor_reajuste_centavos"]) == (original + 5_01, 0)
+    assert _ligacoes(conn) == {"CT-122-LT-2026": None}
+
+
+# --- valor zero escrito na correcao anula o valor do corrigido -------------------------------------------------------
+
+ZERO = {**EX_1, "chave": "ex-1-zero", "corrige": "ex-1", "delta_valor_centavos": 0}
+
+
+def test_correcao_de_valor_zero_anula_o_valor_do_termo_e_deixa_a_data(conn):
+    original = 1_000_000_01
+    contrato = {"valor_original_centavos": original, "percentual_direito_bp": 3333}
+    misto = {**EX_1, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-03-30"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto], **contrato))
+    cad = _inst([misto, ZERO], **contrato)
+    cadastro_aplicar.aplicar(conn, 1, cad)
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["cota_vigente_centavos"], v["execucao_fim_vigente"]) == (
+        original, 333_300_00, "2027-03-30")
+    assert _retratos(conn) == {"ex-1": (original, original + 50_00), "ex-1-zero": (original, original)}
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["iguais"] == 2
+    # a anulacao tambem se corrige
+    volta = {**EX_CERTO, "corrige": "ex-1-zero"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto, ZERO, volta], **contrato))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 5_01
+
+
+def test_reajuste_anulado_nao_fecha_ciclo_e_devolve_o_pleito_ao_apostilamento(conn):
+    # o termo entrou como aditivo de reajuste e o documento e' um apostilamento de reajuste
+    original = _contrato()["valor_original_centavos"]
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_REAJ], pleitos_anteriores=[PLEITO_2026]))
+    ap = {**AP_COMP, "chave": "ta-08"}
+    with pytest.raises(ValueError, match=r"aditivo_valor com corrige: ta-08 e delta_valor: 0,00"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([ap], pleitos_anteriores=[PLEITO_2026]))
+    zero = {**TA_REAJ, "chave": "ta-08-zero", "corrige": "ta-08", "delta_valor_centavos": 0, "natureza": None}
+    cad = _inst([TA_REAJ, zero, AP_COMP], pleitos_anteriores=[PLEITO_2026])
+    cadastro_aplicar.aplicar(conn, 1, cad)
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["valor_reajuste_centavos"]) == (original, 0)
+    assert reajuste_mod.aditivos_de_reajuste(conn, 1) == []
+    assert _ligacoes(conn) == {"CT-122-LT-2026": "ap-11"}
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["pleitos"]["alterados"] == []
+
+
+def test_misto_novo_que_corrige_sem_dizer_o_valor_e_recusado_e_o_ja_gravado_nao_trava(conn):
+    original = _contrato()["valor_original_centavos"]
+    misto = {**ZERO, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-03-30"}
+    with pytest.raises(ValueError, match="aditivo misto sem valor não diz o que fazer com o valor de ex-1"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, misto]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, {**misto, "corrige": None}]))
+    _ja_corrigia(conn, "ex-1-zero", "ex-1")
+    assert cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, misto]))["instrumentos"]["iguais"] == 2
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 50_00
+
+
+# --- `corrige` escrito depois, num termo so' de prazo ja' aplicado ----------------------------------------------------
+
+def test_corrige_escrito_depois_no_termo_de_prazo_vale_e_e_auditado(conn):
+    errado = {**AP_PRAZO, "chave": "ta-1", "tipo": "aditivo_prazo", "numero": "019/2024/01/01", "data": "2026-07-10",
+              "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
+    certo = {**errado, "chave": "ta-1-ret", "data": "2026-07-09", "nova_execucao_fim": "2027-03-30",
+             "nova_vigencia_fim": "2027-06-28"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2028-03-30"
+    cad = _inst([errado, {**certo, "corrige": "ta-1"}])
+    r = cadastro_aplicar.aplicar(conn, 1, cad)
+    assert r["instrumentos"]["alterados"] == ["MT-402/ta-1-ret"]
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == ("2027-03-30", "2027-06-28")
+    assert _ultima_auditoria_do_aditivo(conn) == ({"corrige_chave": None, "observacao": None},
+                                                  {"corrige_chave": "ta-1", "observacao": "Corrige ta-1"})
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["alterados"] == []
+    # apagar o campo depois nao desfaz a correcao nem trava o cadastro: o aplicar avisa
+    r = cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert any("ta-1-ret" in a and "continua valendo o gravado (corrige: ta-1)" in a for a in r["avisos"]), r["avisos"]
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-03-30"
+
+
+def test_corrige_escrito_depois_tambem_nao_repete_a_correcao(conn):
+    ta = {**AP_PRAZO, "chave": "ta-1", "tipo": "aditivo_prazo", "numero": "019/2024/01/01", "data": "2026-07-10",
+          "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": None}
+    um = {**ta, "chave": "ta-1-a", "data": "2026-07-11", "nova_execucao_fim": "2027-04-30"}
+    dois = {**ta, "chave": "ta-1-b", "data": "2026-07-12", "nova_execucao_fim": "2027-03-30", "corrige": "ta-1"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([ta, um, dois]))
+    with pytest.raises(ValueError, match=r"MT-402/ta-1-a: ta-1-b já corrige o fim da execução de ta-1"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([ta, {**um, "corrige": "ta-1"}, dois]))
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-03-30"
+
+
+# --- o aviso e a linha do tempo do reajuste seguem o termo corrigido --------------------------------------------------
+
+def test_data_de_assinatura_corrigida_tira_o_pedido_de_reemissao_do_reajuste(conn):
+    import datetime
+    hoje = datetime.date(2026, 10, 20)
+    def reemitir():
+        avisos = [a["mensagem"] for a in reajuste_mod.avisos(conn, hoje) if a["tipo"] == "reajuste_reemitir"]
+        linha = [(a["numero"], a["data_assinatura"]) for x in reajuste_mod.linhas_do_tempo(conn, 1) for a in x["aditivos"]]
+        return len(avisos), linha
+    # assinado em 10/04, antes do pleito de 23/04, e lancado como 10/09
+    errado = {**AP_PRAZO, "chave": "ta-1", "tipo": "aditivo_prazo", "numero": "019/2024/01/01", "data": "2026-09-10"}
+    certo = {**errado, "chave": "ta-1-ret", "corrige": "ta-1", "data": "2026-04-10"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado], pleitos_anteriores=[PLEITO_2026]))
+    assert reemitir() == (1, [("019/2024/01/01", "2026-09-10")])
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo], pleitos_anteriores=[PLEITO_2026]))
+    assert reemitir() == (0, [])
+    # o termo seguinte, de verdade depois do pleito, continua pedindo, e uma vez so' quando se corrige uma data dele
+    ta2 = {**errado, "chave": "ta-2", "numero": "019/2024/01/02", "data": "2026-09-20"}
+    ret2 = {**ta2, "chave": "ta-2-ret", "corrige": "ta-2", "nova_vigencia_fim": None, "nova_execucao_fim": "2027-03-01"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo, ta2, ret2], pleitos_anteriores=[PLEITO_2026]))
+    assert reemitir() == (1, [("019/2024/01/02", "2026-09-20")])
+
+
+def test_misto_de_reajuste_com_a_data_corrigida_segue_sendo_o_termo_do_ciclo(conn):
+    import datetime
+    misto = {**TA_REAJ, "tipo": "aditivo_misto", "nova_execucao_fim": "2028-03-30"}
+    prazo = {**AP_PRAZO, "chave": "ta-08-ret", "tipo": "aditivo_prazo", "numero": TA_REAJ["numero"], "data": "2026-07-30",
+             "corrige": "ta-08", "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": None}
+    cadastro_aplicar.aplicar(conn, 1, _inst([misto, prazo], pleitos_anteriores=[PLEITO_2026]))
+    ciclo = reajuste_mod.ciclos(conn, 1, datetime.date(2026, 10, 20))[0]
+    assert ciclo["apostilamento"]["chave"] == "ta-08"
+    assert reajuste_mod.linhas_do_tempo(conn, 1)[0]["aditivos"] == []
+
+
+# --- a data de assinatura do termo corrigido em parte ------------------------------------------------------------------
+
+MISTO_1 = {**EX_1, "chave": "ta-1", "tipo": "aditivo_misto", "numero": "019/2024/01/01", "data": "2026-07-10",
+           "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": "2027-06-28"}
+PRAZO_1 = {**AP_PRAZO, "chave": "ta-1-prazo", "tipo": "aditivo_prazo", "corrige": "ta-1", "numero": MISTO_1["numero"],
+           "nova_execucao_fim": "2027-04-30", "nova_vigencia_fim": "2027-07-29"}
+VALOR_1 = {**EX_1, "chave": "ta-1-valor", "corrige": "ta-1", "numero": MISTO_1["numero"], "delta_valor_centavos": 5_01}
+ENDOSSO_1 = {**AP_PRAZO, "chave": "end-1", "tipo": "endosso_garantia", "data": "2026-07-20", "numero": "END-1",
+             "nova_execucao_fim": None, "nova_vigencia_fim": None, "dados": {"apolice": "AP-1", "vigencia_fim": "2027-09-28"}}
+
+
+def _pedido(tipo, data):
+    return {"tipo": tipo, "oficio": "CT-300-LT-2026", "data": data, "data_base": None, "ciclo": None, "dias": None,
+            "valor_centavos": 900_01 if tipo == "valor" else None, "objeto": None, "corrige": None}
+
+
+def test_correcao_so_do_valor_com_a_data_do_lancamento_nao_atende_a_prorrogacao(conn):
+    import datetime
+    from app import cronograma, prazos
+    hoje = datetime.date(2026, 12, 26)
+    def le():
+        s = prazos.situacao(conn, 1, hoje)
+        return (s["pedido"] and s["pedido"]["enviado_em"], s["endosso"]["entregue"], s["endosso"]["assinado_em"],
+                prazos.historico_texto(conn, 1), cronograma.curva_comparativa(conn, 1)["aditivos"])
+    def ap(*insts):
+        cadastro_aplicar.aplicar(conn, 1, _inst([*insts, ENDOSSO_1], pleitos_anteriores=[_pedido("prazo", "2026-10-20")]))
+    ap(MISTO_1)
+    antes = le()
+    assert antes[:3] == ("2026-10-20", True, "2026-07-10") and "assinado em 10/07/2026" in antes[3]
+    ap(MISTO_1, {**VALOR_1, "data": "2026-11-20"})
+    assert le() == antes
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + 5_01
+    # corrigida tambem a data dos prazos, cada correcao traz uma parte: a data continua a do termo
+    ap(MISTO_1, {**VALOR_1, "data": "2026-11-20"}, {**PRAZO_1, "data": "2026-11-25"})
+    assert le()[:3] == antes[:3]
+    # a data muda quando as correcoes repetem, com ela, tudo o que o termo traz
+    ap(MISTO_1, {**VALOR_1, "data": "2026-11-20"}, {**PRAZO_1, "data": "2026-11-25"},
+       {**VALOR_1, "chave": "ta-1-valor2", "corrige": "ta-1-valor", "data": "2026-07-11"},
+       {**PRAZO_1, "chave": "ta-1-prazo2", "corrige": "ta-1-prazo", "data": "2026-07-11"})
+    assert le()[2] == "2026-07-11"
+
+
+@pytest.mark.parametrize("de_uma_vez", [False, True])
+def test_data_do_termo_nao_depende_da_ordem_em_que_as_correcoes_foram_gravadas(conn, de_uma_vez):
+    """Uma correcao acrescenta o valor, outra repete o prazo inteiro com a data certa: vale a data desta."""
+    ta = {**PRAZO_1, "chave": "ta-1", "corrige": None, "data": "2026-07-10"}
+    valor, prazo = {**VALOR_1, "data": "2026-11-20"}, {**PRAZO_1, "data": "2026-07-15"}
+    if not de_uma_vez:
+        cadastro_aplicar.aplicar(conn, 1, _inst([ta, valor]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([ta, valor, prazo]))
+    assert [t["data_assinatura"] for t in contratos_mod.termos_que_valem(conn, 1)] == ["2026-07-15"]
+
+
+def test_correcao_so_do_prazo_com_a_data_do_lancamento_nao_atende_o_pedido_de_valor(conn):
+    from app import prazos
+    def atendido():
+        return prazos.pedidos_de_valor(conn, 1)[0]["atendido_por"]
+    pedido = {"pleitos_anteriores": [_pedido("valor", "2026-10-01")]}
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1], **pedido))
+    assert atendido() is None
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, {**PRAZO_1, "data": "2026-11-20"}], **pedido))
+    assert atendido() is None
+
+
+def test_correcao_lancada_depois_do_termo_seguinte_nao_volta_o_prazo_do_contrato(conn):
+    """O 1º termo, corrigido depois de assinado o 2º, continua antes dele: o prazo de hoje e' o do 2º, como na carta."""
+    from app import prazos
+    ta2 = {**AP_PRAZO, "chave": "ta-2", "tipo": "aditivo_prazo", "numero": "019/2024/01/02", "data": "2026-09-10",
+           "nova_execucao_fim": "2027-09-30", "nova_vigencia_fim": "2027-12-29"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, ta2, {**PRAZO_1, "data": "2026-11-20"}]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == ("2027-09-30", "2027-12-29")
+    paragrafos = prazos.historico_texto(conn, 1).split("\n\n")[1:]
+    assert ["1º termo" in paragrafos[0] and "30/04/2027" in paragrafos[0], "2º termo" in paragrafos[1]] == [True, True]
+
+
+def test_aplicar_avisa_a_correcao_nova_com_outra_data_de_assinatura(conn):
+    def avisos(*insts):
+        return [a for a in cadastro_aplicar.aplicar(conn, 1, _inst(list(insts)))["avisos"] if "data de assinatura" in a]
+    assert avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}) == []
+    outra = {**VALOR_1, "chave": "ta-1-valor2", "corrige": "ta-1-valor", "data": "2026-11-20", "delta_valor_centavos": 7_03}
+    um = avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}, outra)
+    assert len(um) == 1 and "ta-1-valor2" in um[0] and "vale 10/07/2026" in um[0]
+    assert avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}, outra) == []       # ja' gravada: so' o validar repete
+
+
+# --- a correcao sem numero, e o termo certo lancado sem `corrige` -------------------------------------------------------
+
+def _carta(conn):
+    from app import prazos
+    return prazos.historico_texto(conn, 1).split("\n\n")[1:]
+
+
+@pytest.mark.parametrize("inteira", [False, True])
+def test_correcao_sem_numero_e_o_mesmo_termo_na_carta(conn, inteira):
+    um, dois = {**MISTO_1, "numero": "TA 1"}, {**PRAZO_1, "chave": "ta-2", "corrige": None, "numero": "TA 2",
+                                               "data": "2026-09-10", "nova_execucao_fim": "2027-09-30",
+                                               "nova_vigencia_fim": "2027-12-29"}
+    ret = {**(um if inteira else PRAZO_1), "chave": "ta-1-ret", "corrige": "ta-1", "numero": None, "data": "2026-07-10",
+           "nova_execucao_fim": "2027-02-28", "nova_vigencia_fim": "2027-06-28"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([um, dois, ret]))
+    assert _carta(conn) == [
+        "O 1º termo aditivo n.º TA 1 foi assinado em 10/07/2026, com término da execução em 28/02/2027 e da vigência em "
+        "28/06/2027.",
+        "O 2º termo aditivo n.º TA 2 foi assinado em 10/09/2026, com término da execução em 30/09/2027 e da vigência em "
+        "29/12/2027."]
+
+
+def test_recusa_de_mudar_o_aplicado_diz_o_que_a_correcao_repete(conn):
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1]))
+    for troca in ({"delta_valor_centavos": 5_01}, {"nova_execucao_fim": "2027-02-28"}):
+        with pytest.raises(ValueError, match="com `corrige`, o mesmo número e a data de assinatura do termo"):
+            cadastro_aplicar.aplicar(conn, 1, _inst([{**MISTO_1, **troca}]))
+    with pytest.raises(ValueError, match="com `corrige`, o mesmo número, a data certa e tudo o que o termo traz"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([{**MISTO_1, "data": "2026-07-11"}]))
+
+
+def test_termo_misto_certo_lancado_sem_corrige_sai_uma_vez_na_carta(conn):
+    """O campo nao entra depois num termo com valor: anula-se o valor do errado, e a carta, a curva e a contagem citam o
+    termo uma vez, com as datas do lancamento certo."""
+    from app import cronograma, ficha_obra
+    errado = {**MISTO_1, "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
+    certo = {**MISTO_1, "chave": "ta-1-ret", "delta_valor_centavos": 5_01}
+    zero = {**VALOR_1, "chave": "ta-1-zero", "data": "2026-11-20", "delta_valor_centavos": 0}
+    paragrafo = ["O 1º termo aditivo n.º 019/2024/01/01 foi assinado em 10/07/2026, com término da execução em 30/03/2027 "
+                 "e da vigência em 28/06/2027."]
+    def confere():
+        v = contratos_mod.vigente(conn, 1)
+        assert _carta(conn) == paragrafo
+        assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == ("2027-03-30", "2027-06-28")
+        assert [a["data"] for a in cronograma.curva_comparativa(conn, 1)["aditivos"]] == ["2026-07-10"]
+        return v["valor_vigente_centavos"] - _contrato()["valor_original_centavos"]
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert confere() == 55_01                                         # os dois valores contam ate' anular o errado
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo, zero]))
+    assert confere() == 5_01
+    assert "'tas': 1," in repr(ficha_obra.da_obra(conn, 1))
+
+
+def test_termo_misto_lancado_sem_corrige_com_a_data_errada_tem_saida(conn):
+    errado = {**MISTO_1, "data": "2026-09-10", "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
+    certo = {**MISTO_1, "chave": "ta-1-ret", "delta_valor_centavos": 5_01}
+    zero = {**VALOR_1, "chave": "ta-1-zero", "data": "2026-07-10", "delta_valor_centavos": 0}
+    datas = {**PRAZO_1, "data": "2026-07-10", "nova_execucao_fim": MISTO_1["nova_execucao_fim"],
+             "nova_vigencia_fim": MISTO_1["nova_vigencia_fim"]}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert len(_carta(conn)) == 2                                     # numeros iguais com datas diferentes: nao se sabe
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo, zero, datas]))
+    assert len(_carta(conn)) == 1 and "assinado em 10/07/2026, com término da execução em 30/03/2027" in _carta(conn)[0]
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["valor_vigente_centavos"], v["execucao_fim_vigente"]) == (
+        _contrato()["valor_original_centavos"] + 5_01, "2027-03-30")
+
+
+def test_termos_de_data_forma_ou_reajuste_diferentes_com_o_mesmo_numero_seguem_separados(conn):
+    outra_data = {**MISTO_1, "chave": "x-2", "data": "2026-08-10"}
+    apostila = {**PRAZO_1, "chave": "x-3", "tipo": "apostilamento_prazo", "corrige": None, "data": MISTO_1["data"]}
+    reajuste = {**MISTO_1, "chave": "x-4", "natureza": "reajuste", "nova_execucao_fim": None, "nova_vigencia_fim": None,
+                "tipo": "aditivo_valor", "dados": {}}
+    sem_numero = [{**PRAZO_1, "chave": f"x-{n}", "corrige": None, "numero": None, "data": MISTO_1["data"]} for n in (5, 6)]
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, outra_data, apostila, reajuste, *sem_numero]))
+    assert sorted(len(t["ids"]) for t in contratos_mod.termos_que_valem(conn, 1)) == [1] * 6
+
+
+# --- o termo que retifica outro, e a correcao de cada um -----------------------------------------------------------------
+
+TA_3 = {**MISTO_1, "chave": "ta-3", "numero": "019/2024/01/03"}
+TA_4 = {**PRAZO_1, "chave": "ta-4", "corrige": "ta-3", "numero": "019/2024/01/04", "data": "2026-09-15",
+        "nova_execucao_fim": "2027-05-30", "nova_vigencia_fim": None}
+CARTA_3 = "O 3º termo aditivo n.º 019/2024/01/03 foi assinado em 10/07/2026, com término da vigência em 28/06/2027."
+
+
+@pytest.mark.parametrize("vezes", [1, 2])
+def test_correcao_sem_numero_e_so_o_termo_que_ela_corrige_diretamente(conn, vezes):
+    """O 4º termo retificou o 3º e foi digitado errado: o acerto dele, sem numero, e' o 4º, e nao o 3º tambem."""
+    import datetime
+    from app import prazos
+    acertos = [{**TA_4, "chave": "ta-4-a", "corrige": "ta-4", "numero": None, "nova_execucao_fim": "2027-04-30"},
+               {**TA_4, "chave": "ta-4-b", "corrige": "ta-4-a", "numero": None, "nova_execucao_fim": "2027-04-28"}][:vezes]
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, *acertos], pleitos_anteriores=[_pedido("prazo", "2026-08-20")]))
+    dia = {1: "30/04/2027", 2: "28/04/2027"}[vezes]
+    assert _carta(conn) == [CARTA_3, "O 4º termo aditivo n.º 019/2024/01/04 foi assinado em 15/09/2026, com término da "
+                                     f"execução em {dia}."]
+    assert prazos.situacao(conn, 1, datetime.date(2026, 12, 26))["pedido"] is None        # o 4º atendeu o pedido
+
+
+@pytest.mark.parametrize("numero", [None, "019/2024/01/03"])
+def test_apostilamento_que_retifica_um_aditivo_e_outro_documento(conn, numero):
+    """Sem numero, ou com o numero igual (o orgao que conta os aditivos e os apostilamentos cada um a partir do 1)."""
+    apostila = {**TA_4, "chave": "ap-1", "tipo": "apostilamento_prazo", "numero": numero}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, apostila]))
+    carta = _carta(conn)
+    assert carta[0] == CARTA_3 and len(carta) == 2
+    assert "termo de apostilamento" in carta[1] and "15/09/2026" in carta[1]
+    assert numero is not None or "1º termo de apostilamento n.º s/n" in carta[1]
+
+
+TA_3_CERTO = {**TA_3, "chave": "ta-3-ret", "corrige": "ta-3", "delta_valor_centavos": 5_01}
+
+
+def _prazos_valor_e_carta(conn):
+    v = contratos_mod.vigente(conn, 1)
+    return (v["execucao_fim_vigente"], v["vigencia_fim_vigente"],
+            v["valor_vigente_centavos"] - _contrato()["valor_original_centavos"], _carta(conn))
+
+
+@pytest.mark.parametrize("numero", ["019/2024/01/03", None])
+@pytest.mark.parametrize("etapas", [
+    [["ta-3", "ta-4"], ["ta-3", "ta-4", "ta-3-ret"]],        # o 3º relancado depois de o 4º mudar a execucao dele
+    [["ta-3", "ta-3-ret"], ["ta-3", "ta-3-ret", "ta-4"]],    # o 4º, com `corrige` no lancamento antigo do 3º
+    [["ta-3", "ta-4", "ta-3-ret"]]])                         # de uma vez, num banco novo
+def test_termo_relancado_fica_com_a_data_que_outro_termo_ja_mudou(conn, etapas, numero):
+    insts = {i["chave"]: i for i in (TA_3, TA_4, {**TA_3_CERTO, "numero": numero})}
+    for etapa in etapas:
+        avisos = cadastro_aplicar.aplicar(conn, 1, _inst([insts[k] for k in etapa]))["avisos"]
+    assert _prazos_valor_e_carta(conn) == ("2027-05-30", "2027-06-28", 5_01, [
+        CARTA_3, "O 4º termo aditivo n.º 019/2024/01/04 foi assinado em 15/09/2026, com término da execução em 30/05/2027."])
+    assert [a for a in avisos if "ta-3" in a] == []
+
+
+def test_termo_relancado_com_outra_data_avisa_que_vale_a_do_outro_termo(conn):
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4]))
+    ret = {**TA_3_CERTO, "nova_execucao_fim": "2027-04-15"}
+    avisos = cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, ret]))["avisos"]
+    assert ["o fim da execução" in a and "vale o de ta-4" in a for a in avisos if "ta-3-ret" in a] == [True]
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-05-30"
+    # ja' gravada, so' o validar repete; e o 4º se corrige com o numero dele
+    acerto = {**TA_4, "chave": "ta-4-ret", "corrige": "ta-4", "nova_execucao_fim": "2027-04-15"}
+    assert [a for a in cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, ret, acerto]))["avisos"] if "ta-" in a] == []
+    assert _prazos_valor_e_carta(conn)[0] == "2027-04-15" and len(_carta(conn)) == 2
+
+
+def test_termo_relancado_que_corrige_o_outro_termo_avisa_qual_corrige_usar(conn):
+    avisos = cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, {**TA_3_CERTO, "corrige": "ta-4"}]))["avisos"]
+    assert ["ta-4, que é outro termo" in a and "use corrige: ta-3" in a for a in avisos if "ta-3-ret" in a] == [True]
+
+
+def test_valor_que_outro_termo_ja_mudou_nao_volta_pelo_termo_relancado(conn):
+    """O valor se recusa em vez de ignorar: a mensagem diz para tirar o valor, e nao para corrigir o outro termo."""
+    outro = {**TA_4, "tipo": "aditivo_misto", "natureza": "execucao", "delta_valor_centavos": 9_03}
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, outro]))
+    with pytest.raises(ValueError, match="ta-4 é outro termo e já mudou o valor de ta-3; tire o valor desta correção"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, outro, TA_3_CERTO]))
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + 9_03
+
+
+def test_terceiro_termo_que_muda_a_mesma_data_continua_corrigindo_o_segundo(conn):
+    cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4]))
+    quinto = {**TA_4, "chave": "ta-5", "numero": "019/2024/01/05", "data": "2026-10-10"}
+    with pytest.raises(ValueError, match=r"corrija a correção \(corrige: ta-4\)"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([TA_3, TA_4, quinto]))

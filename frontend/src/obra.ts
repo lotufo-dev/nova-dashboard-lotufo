@@ -5,7 +5,9 @@ export type AditivoApi = { id: number; tipo: string; forma?: string | null; nume
   observacao?: string | null; delta_valor_centavos: number; nova_vigencia_fim: string | null; nova_execucao_fim: string | null;
   status: string; data_assinatura: string | null; ressalva_reajuste?: string | null;
   valor_anterior_centavos?: number | null; valor_novo_centavos?: number | null;
-  cancelado_em: string | null; cancelado_motivo?: string | null };
+  cancelado_em: string | null; cancelado_motivo?: string | null;
+  /** O que outro aditivo corrigiu neste, e por isso já não conta no contrato. */
+  corrigido?: "inteiro" | "valor" | "prazo" | "valor_e_prazo" | null };
 export type InstrumentoCadastro = { id: number; chave?: string; tipo: string; numero: string | null; data: string; dados: Record<string, unknown> };
 export type InstrumentoPrazo = { id: number; numero: string | null; forma?: string | null; data_assinatura: string | null;
   retroativo: boolean };

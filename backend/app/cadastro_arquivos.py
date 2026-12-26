@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from app import cartas_medicao, cobranca_orgao, dinheiro, entidades, espelho, espelho_docx, reajuste, tempo
+from app import cartas_medicao, cobranca_orgao, correcao_aditivo, dinheiro, entidades, espelho, espelho_docx, reajuste, tempo
 from app.leitura_planilha_medicao import titulo_comparavel
 from app.medicoes import CHAVES_PASSO
 
@@ -84,7 +84,7 @@ def _reajuste_com_valor(inst: dict) -> bool:
                 and inst.get("delta_valor_centavos"))
 
 
-def _corretor_de_valor(inst: dict) -> bool:
+def _corretor_de_reajuste(inst: dict) -> bool:
     """Issue #410: o aditivo de reajuste com valor que corrige outro termo; ele substitui o corrigido no vigente
     (`contratos.vigente`, pelo criterio de `reajuste.aditivo_de_reajuste`), entao cada termo tem no maximo um."""
     return bool(inst.get("corrige") and _reajuste_com_valor(inst))
@@ -224,7 +224,8 @@ def _instrumento(bruto: dict, onde: str, erros: list[str]) -> dict | None:
     if tipo not in TIPOS_ADITIVO and tipo not in TIPOS_OUTROS:
         falha("tipo", f"tipo desconhecido: {tipo!r}")
         return None
-    inst = {"chave": chave, "tipo": tipo, "numero": bruto.get("numero"), "objeto": bruto.get("objeto"),
+    numero = bruto.get("numero")       # `numero: 3`, sem aspas, chega inteiro do YAML; o banco guarda texto
+    inst = {"chave": chave, "tipo": tipo, "numero": None if numero is None else str(numero), "objeto": bruto.get("objeto"),
             "corrige": bruto.get("corrige"), "pdf": bruto.get("pdf"), "delta_valor_centavos": 0,
             "nova_execucao_fim": None, "nova_vigencia_fim": None, "ordinal": None,
             "dados": {k: v for k, v in bruto.items() if k not in _CAMPOS_INSTRUMENTO}}
@@ -256,7 +257,8 @@ def _instrumento(bruto: dict, onde: str, erros: list[str]) -> dict | None:
             falha("natureza", f"use {' ou '.join(NATUREZAS)}")
         else:
             inst["natureza"] = natureza
-    if tipo in ("aditivo_valor",) and inst["delta_valor_centavos"] == 0:
+    if tipo == "aditivo_valor" and inst["delta_valor_centavos"] == 0 and (
+            not inst["corrige"] or bruto.get("delta_valor") in (None, "")):      # zero escrito, com `corrige`, anula
         falha("delta_valor", "aditivo de valor sem delta")
     if tipo in ("aditivo_prazo", "apostilamento_prazo") and not (
             inst["nova_execucao_fim"] or inst["nova_vigencia_fim"]):
@@ -880,12 +882,48 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
     # Issue #410 (gate Sol, rodada 1, PR #452): duas correcoes de reajuste do mesmo termo somariam as duas no vigente
     corretores: dict[str, str] = {}
     for inst in c["instrumentos"]:
-        if _corretor_de_valor(inst):
-            if inst["corrige"] in corretores:
-                falha("instrumentos", f"{inst['chave']} e {corretores[inst['corrige']]} corrigem {inst['corrige']}; "
-                                      f"a correção da correção corrige a correção (corrige: "
-                                      f"{corretores[inst['corrige']]})")
-            corretores.setdefault(inst["corrige"], inst["chave"])
+        if _corretor_de_reajuste(inst):
+            outro = corretores.setdefault(inst["corrige"], inst["chave"])
+            if outro != inst["chave"]:
+                falha("instrumentos", f"{inst['chave']} e {outro} corrigem {inst['corrige']}; "
+                                      f"a correção da correção corrige a correção (corrige: {outro})")
+    # As outras correcoes repetidas so' avisam: o que ja' foi aplicado nao se altera, e recusar aqui travaria o cadastro
+    # de todas as obras. A que ainda nao foi gravada, o aplicar recusa.
+    aditivos = [correcao_aditivo.do_cadastro(i, TIPOS_ADITIVO[i["tipo"]])
+                for i in sorted(c["instrumentos"], key=lambda i: str(i["data"])) if i["tipo"] in TIPOS_ADITIVO]
+    sai, conflitos = correcao_aditivo.resolver(aditivos)
+    chave = {i: a["chave_cadastro"] for i, a in enumerate(aditivos)}
+    for i in correcao_aditivo.zero_sem_efeito(aditivos, sai):
+        falha("instrumentos", f"{chave[i]}: valor zero não anula nada em {aditivos[i]['corrige_chave']}; confira o termo "
+                              "corrigido, que precisa ter valor e a mesma natureza ou o mesmo número")
+    contam = {a["chave_cadastro"] for i, a in enumerate(aditivos)
+              if a[correcao_aditivo.VALOR] and correcao_aditivo.VALOR not in sai[i]}
+    for inst in c["instrumentos"]:
+        if inst["tipo"] == "apostilamento_reajuste" and inst["corrige"] in contam:
+            avisos.append(f"{c['nome_curto']}: {inst['chave']} corrige {inst['corrige']}, que é aditivo de valor: o valor "
+                          f"de {inst['corrige']} continua contando; para anular, aditivo_valor com corrige: "
+                          f"{inst['corrige']} e delta_valor: 0,00")
+    for i in correcao_aditivo.misto_sem_valor(aditivos):
+        avisos.append(f"{c['nome_curto']}: {chave[i]} corrige {aditivos[i]['corrige_chave']} sem dizer o valor: o valor "
+                      "corrigido continua contando")
+    for i in correcao_aditivo.pela_diferenca(aditivos, sai):
+        avisos.append(f"{c['nome_curto']}: {chave[i]} corrige o acréscimo {aditivos[i]['corrige_chave']} com valor "
+                      "negativo: a correção traz o valor inteiro certo, não a diferença (para anular, delta_valor: 0,00)")
+    for i, j in correcao_aditivo.valores_que_somam(aditivos, sai):
+        x, y = aditivos[i]["chave_cadastro"], aditivos[j]["chave_cadastro"]
+        avisos.append(f"{c['nome_curto']}: {x} corrige {y} com outra natureza e outro número: os dois valores contam no "
+                      f"contrato. Se {x} é o mesmo termo com a natureza certa, repita o número de {y}")
+    avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_diferentes(aditivos, sai)]
+    avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_de_outro_termo(aditivos, sai)]
+    for chaves in correcao_aditivo.repetidos_que_somam(aditivos, sai):
+        avisos.append(f"{c['nome_curto']}: {' e '.join(chaves)} têm o mesmo número, a mesma data e prazo: são um termo só, "
+                      "e os valores somam. Se um corrige o outro, diga em `corrige` antes de aplicar")
+    for conflito in conflitos:
+        x, y = aditivos[conflito["novo"]], aditivos[conflito["outro"]]
+        recusado = (conflito["campo"] == correcao_aditivo.VALOR and x["natureza"] == y["natureza"] == "reajuste"
+                    and x["corrige_chave"] == y["corrige_chave"])
+        if not recusado:
+            avisos.append(f"{c['nome_curto']}: {correcao_aditivo.aviso(aditivos, conflito)}")
     # Bloco 7: folga propria do contrato (vence a do orgao; na MTPAR varia por contrato), campos dos
     # instrumentos e pleitos enviados antes do sistema.
     c["folga_vigencia_dias"] = None

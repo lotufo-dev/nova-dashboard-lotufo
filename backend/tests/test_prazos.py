@@ -774,3 +774,87 @@ def test_obra_sem_prazo_a_cumprir_nao_tem_leitura_nem_motivo(cenario):
     _fim(c, cid, "2026-12-15")
     ids["instrumento"]("paralisacao", "2026-11-01")        # paralisada
     assert _leitura(c, cid, hoje) == SEM_LEITURA
+
+
+def _corrige(c, chave, alvo):
+    c.execute("UPDATE aditivos SET corrige_chave=? WHERE chave_cadastro=?", (alvo, chave)); c.commit()
+
+
+def test_aditivo_de_prazo_corrigido_sai_do_prazo_e_da_carta(cenario):
+    c, ids = cenario
+    ids["aditivo"]("2026-09-10", "2028-03-30", "2028-06-28", numero="TA 1", chave="ta-1")      # digitado errado
+    ids["aditivo"]("2026-07-10", "2027-03-30", "2027-06-28", numero="TA 1", chave="ta-1-ret")
+    _corrige(c, "ta-1-ret", "ta-1")
+    ids["aditivo"]("2026-08-10", "2027-05-30", "2027-08-28", numero="TA 2", chave="ta-2")
+    s = prazos.situacao(c, ids["contrato"], D(2026, 9, 15))
+    assert (s["execucao_fim"], s["vigencia_fim"]) == ("2027-05-30", "2027-08-28")
+    assert [i["chave_cadastro"] for i in s["instrumentos"]] == ["ta-1-ret", "ta-2"]
+    texto = prazos.historico_texto(c, ids["contrato"])
+    assert "2028" not in texto
+    assert "O 1º termo aditivo n.º TA 1 foi assinado em 10/07/2026" in texto
+    assert "O 2º termo aditivo n.º TA 2 foi assinado em 10/08/2026" in texto
+
+
+def test_termo_que_retifica_outro_com_numero_proprio_nao_muda_o_ordinal_dos_seguintes(cenario):
+    """O 2º termo retifica o 1º: sao dois termos assinados. O 1º sai da carta, e o 2º continua sendo o 2º."""
+    c, ids = cenario
+    ids["aditivo"]("2026-07-10", "2028-03-30", None, numero="TA 1", chave="ta-1")
+    ids["aditivo"]("2026-08-10", "2027-03-30", None, numero="TA 2", chave="ta-2")
+    _corrige(c, "ta-2", "ta-1")
+    texto = prazos.historico_texto(c, ids["contrato"])
+    assert "2028" not in texto and "O 2º termo aditivo n.º TA 2" in texto
+
+
+def test_pedido_de_valor_e_atendido_pela_correcao_e_nao_pelo_termo_corrigido(cenario):
+    c, ids = cenario
+    c.execute("INSERT INTO pleitos (contrato_id, tipo, origem, numero_oficio, situacao, enviado_em, valor_centavos) "
+              "VALUES (?, 'valor', 'cadastro', 'CT-1', 'enviado', '2026-07-01', 5000001)", (ids["contrato"],))
+    for chave, delta, alvo in (("ta-1", 50_000_00, None), ("ta-1-ret", 5_000_01, "ta-1")):
+        c.execute("INSERT INTO aditivos (contrato_id, tipo, delta_valor_centavos, status, data_assinatura, numero, forma, "
+                  "natureza, chave_cadastro, corrige_chave) VALUES (?, 'valor', ?, 'assinado', ?, 'TA 1', 'termo_aditivo', "
+                  "'execucao', ?, ?)", (ids["contrato"], delta, "2026-07-10" if alvo is None else "2026-07-12", chave, alvo))
+    c.commit()
+    atendido = prazos.pedidos_de_valor(c, ids["contrato"])[0]["atendido_por"]
+    assert (atendido["data_assinatura"], atendido["rotulo"]) == ("2026-07-12", "1º TA")
+
+
+def test_correcao_de_uma_data_so_e_o_mesmo_termo_na_carta(cenario):
+    """So' o fim da execucao estava errado: a carta cita o termo uma vez, com a execucao da correcao e a vigencia do
+    lancamento anterior, e o termo seguinte continua sendo o 2º. A data de assinatura e' a do lancamento que disse o
+    termo inteiro: a correcao de uma parte nao a muda."""
+    c, ids = cenario
+    ids["aditivo"]("2026-07-10", "2028-03-30", "2027-06-28", numero="TA 1", chave="ta-1")
+    ids["aditivo"]("2026-07-12", "2027-03-30", None, numero="TA 1", chave="ta-1-ret")
+    _corrige(c, "ta-1-ret", "ta-1")
+    ids["aditivo"]("2026-09-10", "2027-05-30", None, numero="TA 2", chave="ta-2")
+    paragrafos = prazos.historico_texto(c, ids["contrato"]).split("\n\n")[1:]
+    assert paragrafos == ["O 1º termo aditivo n.º TA 1 foi assinado em 10/07/2026, com término da execução em 30/03/2027 "
+                          "e da vigência em 28/06/2027.",
+                          "O 2º termo aditivo n.º TA 2 foi assinado em 10/09/2026, com término da execução em 30/05/2027."]
+    # o endosso que cita a chave do primeiro lancamento e' o deste termo
+    c.execute("DELETE FROM aditivos WHERE chave_cadastro='ta-2'")
+    ids["instrumento"]("endosso_garantia", "2026-07-11", {"referente": "ta-1"})
+    assert prazos.situacao(c, ids["contrato"], D(2026, 9, 15))["endosso"]["entregue"] is True
+
+
+def test_termo_so_de_vigencia_sai_com_a_frase_inteira_na_carta(cenario):
+    c, ids = cenario
+    ids["aditivo"]("2026-07-10", None, "2027-06-28", numero="TA 1")
+    assert "foi assinado em 10/07/2026, com término da vigência em 28/06/2027." in prazos.historico_texto(c, ids["contrato"])
+
+
+def test_misto_com_a_data_corrigida_segue_atendendo_o_pedido_de_valor(cenario):
+    c, ids = cenario
+    c.execute("INSERT INTO pleitos (contrato_id, tipo, origem, numero_oficio, situacao, enviado_em, valor_centavos) "
+              "VALUES (?, 'valor', 'cadastro', 'CT-1', 'enviado', '2026-07-01', 5000001)", (ids["contrato"],))
+    ids["aditivo"]("2026-07-10", "2028-03-30", None, numero="TA 1", chave="ta-1")
+    c.execute("UPDATE aditivos SET tipo='misto', delta_valor_centavos=5000001, natureza='execucao'")
+    ids["aditivo"]("2026-07-10", "2027-03-30", None, numero="TA 1", chave="ta-1-ret")
+    _corrige(c, "ta-1-ret", "ta-1")
+    ids["aditivo"]("2026-09-10", None, None, numero="TA 2", chave="ta-2")
+    c.execute("UPDATE aditivos SET tipo='valor', delta_valor_centavos=701, natureza='execucao' WHERE chave_cadastro='ta-2'")
+    c.commit()
+    assert prazos.pedidos_de_valor(c, ids["contrato"])[0]["atendido_por"]["rotulo"] == "1º TA"
+    c.execute("INSERT INTO pleitos (contrato_id, tipo, origem, numero_oficio, situacao, enviado_em, valor_centavos) "
+              "VALUES (?, 'valor', 'cadastro', 'CT-2', 'enviado', '2026-08-01', 701)", (ids["contrato"],))
+    assert prazos.pedidos_de_valor(c, ids["contrato"])[0]["atendido_por"]["rotulo"] == "2º TA"

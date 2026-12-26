@@ -1639,3 +1639,139 @@ def test_participacao_obrigatoria_ao_carregar_ou_reaplicar(tmp_path, valor):
         contrato["percentual_lotufo"] = valor
     _escrever(tmp_path, contratos=[contrato])
     assert any("percentual_lotufo" in str(erro) for erro in _erros(raiz))
+
+
+# --- numero do termo sem aspas no YAML ------------------------------------------------------------------------------
+
+def test_numero_do_instrumento_sem_aspas_vira_texto(tmp_path):
+    ta = {**CONTRATO["instrumentos"][0], "numero": 3}
+    cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": [ta]}]))
+    assert cad["contratos"][0]["instrumentos"][0]["numero"] == "3"
+
+
+# --- duas correcoes do mesmo campo do mesmo termo: o validar avisa, o aplicar recusa a que ainda nao foi gravada ------
+
+def test_duas_correcoes_do_mesmo_termo_avisam_e_nao_travam_o_cadastro(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    r1 = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "delta_valor": "500,01", "nova_execucao_fim": "2027-05-30"}
+    r2 = {**ta, "chave": "ta-03-ret2", "corrige": "ta-03", "delta_valor": "700,03"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert avisos(ta, r1) == []
+    dois = avisos(ta, r1, r2)
+    assert len(dois) == 2 and all("ta-03-ret e ta-03-ret2 corrigem" in a and "vale a gravada por último" in a for a in dois)
+    assert ["o valor de ta-03" in dois[0], "o fim da execução de ta-03" in dois[1]] == [True, True]
+    # corrigida a ultima, o aviso sai
+    assert avisos(ta, r1, r2, {**ta, "chave": "ta-03-ret3", "corrige": "ta-03-ret2", "delta_valor": "900,07"}) == []
+
+
+def test_correcao_de_outra_natureza_com_outro_numero_avisa_que_os_dois_valores_contam(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "500,01",
+          "natureza": "execucao"}
+    corr = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "natureza": "reajuste"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "os dois valores contam" in a]
+    assert avisos(ta, corr) == []
+    assert len(avisos(ta, {**corr, "numero": "TA 4"})) == 1
+
+
+def test_valor_da_correcao_zero_anula_e_a_diferenca_avisa(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "500,01",
+          "natureza": "execucao"}
+    corr = {**ta, "chave": "ta-03-ret", "corrige": "ta-03"}
+    def ler(*insts):
+        return _escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}])
+    def avisos(*insts):
+        return [a for a in ca.preparar(ler(*insts))["avisos"] if "ta-03" in a]
+    assert avisos(ta, {**corr, "delta_valor": "0,00"}) == []
+    # zero que nao foi escrito, sem `corrige`, ou que nao alcanca valor nenhum, e' erro
+    for torto in ({k: v for k, v in corr.items() if k != "delta_valor"}, {**ta, "chave": "ta-04", "delta_valor": "0,00"}):
+        assert any("aditivo de valor sem delta" in e for e in _erros(ler(ta, torto)))
+    outro = {**corr, "delta_valor": "0,00", "natureza": "reajuste", "numero": "TA 4"}
+    assert any("valor zero não anula nada em ta-03" in e for e in _erros(ler(ta, outro)))
+    prazo = {"chave": "ta-03", "tipo": "aditivo_prazo", "data": "2026-10-05", "numero": "TA 3", "nova_execucao_fim": "2027-06-30"}
+    assert any("valor zero não anula nada em ta-03" in e for e in _erros(ler(prazo, {**corr, "delta_valor": "0,00"})))
+    # a diferenca no lugar do valor inteiro, o misto que nao diz o valor e o apostilamento que nao tira o valor avisam
+    assert ["não a diferença" in a for a in avisos(ta, {**corr, "delta_valor": "-450,01"})] == [True]
+    misto = {**corr, "tipo": "aditivo_misto", "nova_execucao_fim": "2027-06-30"}
+    assert ["sem dizer o valor" in a for a in avisos(ta, {**misto, "delta_valor": "0,00"})] == [True]
+    ap = {**_apostilamento(), "corrige": "ta-03"}
+    assert ["ta-03 continua contando" in a for a in avisos(ta, ap)] == [True]
+    assert [a for a in avisos(ta, ap, {**corr, "delta_valor": "0,00"}) if "continua contando" in a] == []
+
+
+def test_correcao_com_outra_data_de_assinatura_avisa_a_que_vale(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    valor = {"chave": "ta-03-ret", "tipo": "aditivo_valor", "data": "2026-11-20", "numero": "TA 3", "corrige": "ta-03",
+             "delta_valor": "500,01", "natureza": "execucao"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "data de assinatura" in a]
+    assert avisos(ta, {**valor, "data": "2026-10-05"}) == []
+    assert ["ta-03 e ta-03-ret" in a and "vale 05/10/2026" in a for a in avisos(ta, valor)] == [True]
+    inteira = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "data": "2026-11-20"}
+    assert ["vale 20/11/2026" in a for a in avisos(ta, inteira)] == [True]
+    # anular o valor nao diz a data do termo, e o termo com numero proprio e' outro
+    assert avisos(ta, {**valor, "delta_valor": "0,00"}) == avisos(ta, {**valor, "numero": "TA 4"}) == []
+
+
+def test_aviso_de_mais_de_uma_data_lembra_o_numero_que_falta(tmp_path):
+    """Sem numero, a correcao e' o termo que ela corrige; se era outro termo, a saida e' escrever o numero dele."""
+    ta = {"chave": "ta-03", "tipo": "aditivo_prazo", "data": "2026-07-10", "numero": "TA 3",
+          "nova_execucao_fim": "2027-03-30"}
+    outro = {**ta, "chave": "ta-04", "data": "2026-09-15", "corrige": "ta-03", "nova_execucao_fim": "2027-05-30"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return ["se são termos diferentes, escreva o número de cada um" in a for a in cad["avisos"] if "ta-03" in a]
+    assert avisos(ta, {k: v for k, v in outro.items() if k != "numero"}) == [True]
+    assert avisos(ta, outro) == [False]
+    assert avisos(ta, {**outro, "numero": "TA 4"}) == []
+
+
+def test_dois_lancamentos_do_mesmo_termo_sem_corrige_avisam_que_os_valores_somam(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    certo = {**ta, "chave": "ta-03-ret", "delta_valor": "500,01"}
+    zero = {"chave": "ta-03-zero", "tipo": "aditivo_valor", "data": "2026-10-05", "numero": "TA 3", "corrige": "ta-03",
+            "delta_valor": "0,00", "natureza": "execucao"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    assert ["ta-03 e ta-03-ret" in a and "os valores somam" in a for a in avisos(ta, certo)] == [True]
+    assert avisos(ta, {**certo, "corrige": "ta-03"}) == avisos(ta, certo, zero) == []
+
+
+@pytest.mark.parametrize("inteira", [True, False])
+def test_correcao_sem_a_data_de_assinatura_e_recusada_com_os_outros_erros_do_arquivo(tmp_path, inteira):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    ret = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "delta_valor": "500,01"}
+    if not inteira:
+        ret = {**{k: v for k, v in ret.items() if k != "nova_execucao_fim"}, "tipo": "aditivo_valor"}
+    outro = {**ta, "chave": "ta-04", "numero": "TA 4", "corrige": "ta-99"}
+    for torto in ({k: v for k, v in ret.items() if k != "data"}, {**ret, "data": None}):
+        erros = _erros(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": [ta, torto, outro]}]))
+        assert any("instrumentos[1]: data: obrigatória" in e for e in erros) and any("'ta-99'" in e for e in erros)
+
+
+def test_termo_relancado_depois_de_outro_termo_mudar_o_que_ele_dizia_avisa_no_validar(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-07-10", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-03-30"}
+    outro = {**ta, "chave": "ta-04", "data": "2026-09-15", "numero": "TA 4", "corrige": "ta-03",
+             "nova_execucao_fim": "2027-05-30", "delta_valor": "900,03"}
+    prazo = {k: v for k, v in {**outro, "tipo": "aditivo_prazo"}.items() if k not in ("delta_valor", "natureza")}
+    ret = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "delta_valor": "500,01"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "ta-03" in a]
+    # a data repetida nao diz nada de novo; a diferente nao vale, e o aviso diz qual vale
+    assert avisos(ta, prazo, ret) == []
+    assert ["vale o de ta-04, que é outro termo" in a and "(corrige: ta-04)" in a
+            for a in avisos(ta, prazo, {**ret, "nova_execucao_fim": "2027-04-15"})] == [True]
+    # o valor nao se ignora: vale o gravado por ultimo, e o aviso nao manda corrigir o outro termo
+    assert ["ta-04 é outro termo e muda o valor que ta-03-ret também traz" in a and "tire o valor dele" in a
+            for a in avisos(ta, outro, ret)] == [True]

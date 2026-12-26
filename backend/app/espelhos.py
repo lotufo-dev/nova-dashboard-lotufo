@@ -11,7 +11,8 @@ import json
 import re
 
 from app import nome_obra
-from app import arquivos, auditoria, contratos, correio, db, envio_reserva, espelho, espelho_docx, medicoes, tempo
+from app import arquivos, auditoria, contratos, correio, db, envio_reserva, espelho, espelho_docx, medicao_planilhas
+from app import medicoes, tempo
 from app import html_email
 
 
@@ -107,6 +108,28 @@ def _existentes(conn, contrato_id, numero, competencia, principal: str | None = 
                                              "valor_protocolado_origem", "valor_atestado_centavos",
                                              "planilha_enviada_em")}
     return out
+
+
+def _reajuste_e_da_execucao(conn, contrato_id: int, numero: int, competencia: str, tipos) -> bool:
+    """O projeto sai neste espelho sem a execucao de mesmo nº e competencia, que existe: o reajuste desse nº e mes e'
+    o par da execucao (#951, a regra da planilha/carta em `medicao_planilhas.reajuste_do_numero`). O que ja' esta' com o
+    projeto, sem a execucao, no espelho vigente e' do projeto: gerar de novo e' a versao nova do mesmo par. A execucao
+    prevista com baixa nao mediu e nao tem par."""
+    if _principal(tipos) != "projeto":
+        return False
+    exe = medicao_planilhas.execucao_do_mesmo_numero(conn, contrato_id, numero, competencia)
+    if exe is None or exe["id"] in medicoes.ids_com_baixa(conn):
+        return False
+    r = medicoes.reajuste_da_chave(conn, contrato_id, numero, competencia, "projeto")
+    juntos = [ms for ms in _medicoes_por_espelho(conn, contrato_id, numero).values() if r and r["id"] in {m["id"] for m in ms}]
+    return not any(_principal({m["tipo"] for m in ms}) == "projeto" for ms in juntos)
+
+
+def _recusar_reajuste_da_execucao(conn, contrato_id: int, numero: int, competencia: str, por_tipo: dict[str, int]) -> None:
+    if por_tipo.get("reajuste") and _reajuste_e_da_execucao(conn, contrato_id, numero, competencia, por_tipo):
+        nome = medicoes.nome_medicao(numero, "reajuste")
+        raise ValueError(f"A {nome[0].lower()}{nome[1:]} acompanha a medição {numero} de execução: deixe o reajuste em "
+                         "branco")
 
 
 def _travados(conn, existentes: dict[str, dict]) -> dict[str, tuple[int, str]]:
@@ -215,7 +238,15 @@ def _calcular(conn, contrato_id, numero, competencia, entradas, regra_crua: tupl
     # sozinha a que espera o espelho (boletim recebido); a ainda sem boletim e a que ja' tem espelho (revisor: o
     # espelho so' de reajuste nao pode puxar a execucao ja' enviada) entram se a pessoa as puser (nada digitado = fora)
     opcionais = _opcionais(conn, existentes)
+    if "reajuste" in travados:
+        # o reajuste que espera o espelho da execucao nao entra sozinho no do projeto, nem pede a divisao entre os campos
+        sem_ele = {t: v for t, v in travados.items() if t != "reajuste"}
+        principais = espelho.valor_por_natureza(regra, espelho.entradas_pela_medicao(regra, entradas, sem_ele, opcionais))
+        if _reajuste_e_da_execucao(conn, contrato_id, numero, competencia, principais):
+            travados = sem_ele
+            existentes.pop("reajuste")
     entradas = espelho.entradas_pela_medicao(regra, entradas, travados, opcionais)
+    _recusar_reajuste_da_execucao(conn, contrato_id, numero, competencia, espelho.valor_por_natureza(regra, entradas))
     saidas = espelho.calcular(regra, entradas, competencia)
     if not saidas:
         raise ValueError("nenhuma nota a emitir: todos os valores estão zerados")
@@ -378,6 +409,7 @@ def gerar(conn, usuario: dict, contrato_id: int, numero: int, competencia: str,
         agora = _existentes(conn, contrato_id, numero, competencia, principal)
         if _retrato(agora, _vigentes(conn, contrato_id, numero), por_tipo, _travados(conn, agora)) != retrato:
             raise ValueError("A medição mudou enquanto o espelho era gerado: confira os valores e gere de novo")
+        _recusar_reajuste_da_execucao(conn, contrato_id, numero, competencia, por_tipo)
         _recusar_planilha_sendo_enviada(conn, numero, agora, por_tipo)
         _conferir_planilhas(conn, numero, agora, por_tipo, competencia)
         sem_boletim = _conferir_boletim(conn, numero, agora, por_tipo, justificativa_sem_boletim)
