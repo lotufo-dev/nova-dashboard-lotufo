@@ -112,6 +112,9 @@ Sobras da #950 (P28 e P37), issue #993.
   saiu do cadastro (fora o fiscal) segue no e-mail até a pessoa tirá-lo uma vez na prévia. Por
   quê: a troca de fiscal e a cópia nova da obra não podem se perder atrás de um envio antigo, e o erro de mandar a
   quem saiu da obra é pior que o de repetir um endereço.
+- **O "A/C" da carta segue a mesma ideia** (decidido na construção, 26/12/2026). O que a pessoa escreve no "A/C" vale para
+  as próximas cartas do contrato até o cadastro mudar o fiscal ou o texto da obra; aí vale o do cadastro. A carta já
+  montada com o "A/C" de antes é apontada no passo e na janela de envio, sem travar.
 
 ## Emenda de 23/12/2026: o apostilamento que não diz o mês final vale até o próximo reajuste
 

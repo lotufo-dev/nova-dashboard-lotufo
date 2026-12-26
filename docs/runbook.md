@@ -1020,7 +1020,9 @@ padrão do órgão (`CT-301-LT-2026`) e acusa ofício repetido. No cartão do pr
 
 A **conferência do assinado é aviso**, não trava: páginas iguais às do montado (semelhança ≥ 0,90), o mesmo
 `Docusign Envelope ID` em todas e, no fim, só o "Certificado de Conclusão" (pode ter várias páginas). Página
-trocada, envelope misturado ou PDF sem carimbo viram pendência. Provado em 2026-09-24 com três PDFs reais
+trocada, envelope misturado ou PDF sem carimbo viram pendência. Além da semelhança, todo número da página montada (data,
+valor, código) tem de estar na assinada, e o assinado tem de trazer o código invisível da montagem de agora: o assinado de
+uma montagem anterior aparece como divergente. Provado em 2026-09-24 com três PDFs reais
 (Cavalaria CT-291, 92 páginas; MT-388 CT-073 com 4 páginas de certificado; Orla CT-286 sem assinatura).
 
 **Famílias e etapas.**
@@ -1041,7 +1043,10 @@ mensagem codificada).
 preenchidos pelo sistema, os desconhecidos ficam visíveis). Destinatário da carta, peças (ordem, `exigida`,
 `solto`, `naturezas`) e ordem das certidões: `cadastro/orgaos.yaml`. Fiscal da carta (cargo, tratamento,
 portaria), `objeto_completo` e comprovante do CNO (`cno_pdf`): YAML do contrato. O fiscal tirado do YAML deixa de valer na
-carta e no e-mail no `aplicar` seguinte, que o diz nos avisos; a linha dele fica no banco. Papel timbrado: `logo` e
+carta e no e-mail no `aplicar` seguinte, que o diz nos avisos; a linha dele fica no banco. Na troca de fiscal,
+acrescente o novo e deixe o antigo no arquivo: a carta com a data de um envio passado sai com o fiscal daquele dia, e sem
+ele sai sem "A/C". Na obra com o "A/C" escrito em `carta_medicao.ac`, a carta da medição segue esse texto e não a lista:
+corrija os dois (o `aplicar` avisa enquanto o texto trouxer o fiscal de antes). Papel timbrado: `logo` e
 `fundo` do emitente em `cartas.yaml`. Depois: `cadastro validar` → `aplicar --ensaio` → `aplicar`.
 Levantamento das cartas reais: `docs/levantamento-protocolo-2026-09-24.md`.
 
