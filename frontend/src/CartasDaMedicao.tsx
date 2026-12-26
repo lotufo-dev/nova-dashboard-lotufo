@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiErro, baixarArquivoJson, mensagemDeErro } from "./api";
-import { Baixar, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { Baixar, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import { fmtTamanho } from "./formato";
 import { Arquivo, Bloco, Botao, Campo, Grade, LinhaLista, Lista, Recusa, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
@@ -141,7 +141,10 @@ export function CartasDaMedicao({ e, editavel, aoMudar }: { e: EstadoCartas; edi
     fd.append("arquivo", arquivo);
     setRecusa("");
     let r: unknown;
-    try { r = await envio.enviar(a.url, fd); } catch { return; }       // o motivo esta' na ficha
+    try { r = await envio.enviar(a.url, fd); } catch (x) {       // o motivo esta' na ficha
+      if (mensagemDeErro(x) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // as cartas relidas dizem se ele entrou
+      return;
+    }
     mostrar({ titulo: a.feito });
     aoMudar(estadoNovo(r));
   }

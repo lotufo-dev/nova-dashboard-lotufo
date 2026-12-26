@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PODE_SAIR } from "./AndamentoEnvio";
 import { api, ApiErro, baixarArquivo, mensagemDeErro } from "./api";
-import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
+import { Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useBaixar, useEnvioDeArquivo } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { CartasDaMedicao, useCartas, usaCartas, type EstadoCartas } from "./CartasDaMedicao";
 import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./emailAoOrgao";
@@ -762,7 +762,10 @@ function DocumentosDoOrgao({ d, editavel, aoMudar, aoComplemento }: {
     fd.append("tipo", tipo);
     fd.append("arquivo", arquivo);
     setRecusa("");
-    try { await envio.enviar(`/api/medicoes/${d.id}/envio-planilha/pecas`, fd); } catch { return; }       // o motivo esta' na ficha
+    try { await envio.enviar(`/api/medicoes/${d.id}/envio-planilha/pecas`, fd); } catch (e) {       // o motivo esta' na ficha
+      if (mensagemDeErro(e) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // a lista relida diz se ele entrou
+      return;
+    }
     mostrar({ titulo: "Documento anexado." });
     aoMudar();
   }
@@ -1253,7 +1256,10 @@ function PlanilhaNaoFeita({ d, podeEditar, atual, aoIrAtual, aoMudar }: {
     tipoDaFicha.current = tipo;
     const fd = new FormData();
     fd.append("tipo", tipo); fd.append("arquivo", arquivo);
-    try { await envio.enviar(`/api/medicoes/${d.id}/anexos-fora`, fd); } catch { return; }       // o motivo esta' na ficha
+    try { await envio.enviar(`/api/medicoes/${d.id}/anexos-fora`, fd); } catch (e) {       // o motivo esta' na ficha
+      if (mensagemDeErro(e) === SEM_RESPOSTA_DO_ENVIO) aoMudar();       // a lista relida diz se ele entrou
+      return;
+    }
     mostrar({ titulo: `${ROTULO_ANEXO_FORA[tipo]} anexada.` });
     aoMudar();
   }

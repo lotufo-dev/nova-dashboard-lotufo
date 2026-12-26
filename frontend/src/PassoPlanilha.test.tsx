@@ -499,6 +499,29 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it("a resposta se perde com o arquivo já entregue: a ficha pede para conferir, e a lista relida mostra o documento que entrou", async () => {
+    let entrou = false;
+    servidor(() => detalhe({}, { pecas_do_orgao: [{ tipo: "laudo", rotulo: "Laudo dos ensaios", exigida: true, no_oficio: false }],
+      pecas: entrou ? [{ id: 9, tipo: "laudo", nome: "laudo.pdf", tamanho: 2_000, criado_em: "2026-09-04 09:00:00" } as never] : [] }));
+    const envio = envioNaMao();
+    const leituras = () => api.mock.calls.filter(c => c[0] === "/api/medicoes/5").length;
+    const { container } = passo();
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar Laudo dos ensaios" }));
+    fireEvent.change(container.querySelector("input[type=file][accept='.xlsx,application/pdf']")!, { target: { files: [new File(["%PDF"], "laudo.pdf", { type: "application/pdf" })] } });
+    const antes = leituras();
+    envio.andar(40);
+    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));       // caiu no meio: não entrou, nada a reler
+    expect(screen.getByRole("alert").textContent).toContain("Sem conexão com o servidor.");
+    expect(leituras()).toBe(antes);
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    envio.andar(100);
+    entrou = true;
+    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));
+    expect(screen.getByRole("alert").textContent).toContain("Confira se ele entrou antes de enviar novamente.");
+    expect(await screen.findByRole("button", { name: "Remover laudo.pdf" })).toBeTruthy();
+    expect(screen.queryByText("Documento anexado.")).toBeNull();
+  });
+
   it("envio iniciado e não concluído: avisa a página, mostra o aviso e abre a liberação", async () => {
     servidor(() => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia" } }));
     const aoEnvioReservado = vi.fn();
@@ -1024,6 +1047,20 @@ describe("Passo Planilha e carta: não feito pelo sistema", () => {
     await envio.fim({ id: 7 });
     expect(apiForm.mock.calls.map(c => (c[1] as FormData).get("tipo"))).toEqual(["planilha", "planilha"]);
     expect(await screen.findByText("Planilha anexada.")).toBeTruthy();
+  });
+
+  it("a resposta se perde com o arquivo já entregue: a lista relida mostra o anexo que entrou", async () => {
+    let atual = detalhe({ estado: "espelho_gerado", planilhas: [], anexos_fora: [], pode_anexar_fora: true, passos_nao_feitos: [1, 2] });
+    servidor(() => atual);
+    const envio = envioNaMao();
+    passo({ m: ESPELHO });
+    fireEvent.click(await screen.findByRole("button", { name: "Anexar carta" }));
+    fireEvent.change(screen.getByLabelText("Escolher o arquivo do anexo"), { target: { files: [new File(["%PDF"], "carta.pdf", { type: "application/pdf" })] } });
+    envio.andar(100);
+    atual = { ...atual, anexos_fora: [ANEXO] };
+    await envio.fim(new ApiErro(0, "Sem conexão com o servidor."));
+    expect(screen.getByRole("alert").textContent).toContain("Confira se ele entrou antes de enviar novamente.");
+    expect(await screen.findByRole("link", { name: "carta.pdf" })).toBeTruthy();
   });
 
   it("quem só consulta vê os anexos sem os botões; medição sem nada a anexar mostra o traço", async () => {

@@ -111,6 +111,23 @@ describe("Cartas da medição (#953)", () => {
     expect(await screen.findByText("Carta assinada anexada.")).toBeTruthy();
   });
 
+  it("a resposta se perde com a carta já entregue: a ficha pede para conferir e as cartas são relidas", async () => {
+    let andar!: (p: ProgressoDoEnvio) => void, cair!: () => void;
+    apiForm.mockImplementation((_url: string, _fd: FormData, aoProgresso: (p: ProgressoDoEnvio) => void) => new Promise((_, erro) => {
+      andar = aoProgresso; cair = () => erro(new ApiErro(0, "Sem conexão com o servidor.")); }));
+    const aoMudar = montar();
+    fireEvent.click(screen.getByRole("button", { name: "Anexar carta da medição assinada" }));
+    fireEvent.change(arquivo(), { target: { files: [pdf("assinada.pdf")] } });
+    act(() => andar({ enviados: 8, total: 10 }));
+    await act(async () => { cair(); });
+    expect(aoMudar).not.toHaveBeenCalled();       // caiu no meio: não entrou
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    act(() => andar({ enviados: 10, total: 10 }));
+    await act(async () => { cair(); });
+    expect(screen.getByRole("alert").textContent).toContain("Confira se ele entrou antes de enviar novamente.");
+    expect(aoMudar.mock.calls).toEqual([[]]);
+  });
+
   it("anexar a planilha de reajuste manda o tipo e aceita só .xlsx; a recusa do servidor aparece no bloco", async () => {
     apiForm.mockRejectedValue(new ApiErro(422, "A planilha de reajuste é um .xlsx"));
     const aoMudar = montar();
