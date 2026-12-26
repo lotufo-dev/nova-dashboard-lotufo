@@ -51,11 +51,25 @@ describe("celular", () => {
   });
 
   it("números: três colunas só quando o valor de nove dígitos cabe na caixa (zoom de 200% num notebook)", () => {
-    const kitCss = ler("kit.css");
-    // "R$ 109.550.000,36" em 24 px ocupa uns 211 px, mais 24 de recuo: três deles pedem uns 705 px de fileira
-    const larguras = [...kitCss.matchAll(/@container k-numeros \(min-width: (\d+)px\) \{[^\n]*--k-numeros-colunas: 3;/g)].map(m => Number(m[1]));
-    expect(larguras.length).toBeGreaterThan(0);
-    expect(Math.min(...larguras)).toBeGreaterThanOrEqual(705);
+    // as regras de container do kit que valem numa fileira de `n` numeros com dinheiro, com `largura` px
+    const regras = [...ler("kit.css").matchAll(/@container k-numeros \(min-width: ([\d.]+)px\)(?: and \(max-width: ([\d.]+)px\))? \{ ([^\n]*) \}\n/g)]
+      .map(([, de, ate, regra]) => ({ de: Number(de), ate: ate ? Number(ate) : Infinity, regra }));
+    const arranjo = (n: number, largura: number) => {
+      const valem = regras.filter(r => largura >= r.de && largura <= r.ate && r.regra.split("{")[0].includes(`.k-numeros--${n}`));
+      const colunas = Number(valem.map(r => r.regra.match(/--k-numeros-colunas: (\d)/)?.[1]).filter(Boolean).at(-1) ?? 1);
+      return { colunas, letra: valem.some(r => /\.k-numero__valor \{ font-size: var\(--ta-texto-20\)/.test(r.regra)) ? 20 : 24 };
+    };
+    // "R$ 109.550.000,36" em 24 px ocupa 211 px, mais 24 de recuo; a vizinha cobre o que passa da celula
+    const cabe = (n: number, largura: number) => { const { colunas, letra } = arranjo(n, largura); return (largura - (colunas - 1)) / colunas >= 211 * letra / 24 + 24; };
+    // o passo Pagamento da medicao: 659 px de fileira a 1366 e 708 a 1440, com os tres lado a lado
+    expect(arranjo(3, 659)).toEqual({ colunas: 3, letra: 20 });
+    expect(arranjo(3, 708)).toEqual({ colunas: 3, letra: 24 });
+    for (let largura = 640; largura <= 900; largura += 1) {
+      expect(arranjo(3, largura).colunas, `3 a ${largura}`).toBe(3);
+      expect(cabe(3, largura), `3 a ${largura}`).toBe(true);
+    }
+    for (const n of [5, 6]) for (let largura = 640; largura <= 900; largura += 1) if (arranjo(n, largura).colunas === 3) expect(cabe(n, largura), `${n} a ${largura}`).toBe(true);
+    for (const n of [5, 6]) expect(arranjo(n, 720).colunas).toBe(3);
   });
 
   it("Avisos: a coluna da ação cresce com o texto, em vez de cortar na borda do cartão", () => {

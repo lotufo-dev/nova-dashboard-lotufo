@@ -2219,8 +2219,8 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
      quando cada número é um filtro independente com ícone (SIGA, Licitações).
    --em-linha: todas numa linha, em qualquer largura (até 4 contagens curtas, Documentos › Certidões).
    Arranjo pela largura da fileira (1102 / 976 / 720 / 358 px de conteúdo): --2: 1 coluna, 2 a partir de 520. --3: 1, 3 a
-   partir de 640. --4: 2 × 2, 4 a partir de 900. --5: 1 abaixo de 420, 2, 3 + 2 a partir de 560, 5 a partir de 1200.
-   --6: 2 × 3, 3 + 3 a partir de 560, 6 a partir de 960. Abaixo de 560 a célula tem recuo 16, valor 18 e rótulo 12.
+   partir de 640. --4: 2 × 2, 4 a partir de 900. --5: 1 abaixo de 420, 2, 3 + 2 a partir de 720, 5 a partir de 1200.
+   --6: 2 × 3, 3 + 3 a partir de 720, 6 a partir de 960. Abaixo de 560 a célula tem recuo 16, valor 18 e rótulo 12.
    Variáveis locais da grade: --k-numeros-vao, --k-numeros-colunas, --k-numeros-base. */
 .k-numeros { container: k-numeros / inline-size; width: 100%; min-width: 0; margin: 0; overflow: hidden; }
 .k-numeros__grade { --k-numeros-vao: 1px; --k-numeros-colunas: 1; --k-numeros-base: 220px;
@@ -2242,8 +2242,13 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 @container k-numeros (max-width: 299px) { .k-numeros--4 .k-numeros__grade, .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (max-width: 419px) { .k-numeros--5 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (min-width: 520px) { .k-numeros--2 .k-numeros__grade { --k-numeros-colunas: 2; } }
-/* três colunas só com 720 px de fileira: antes disso o valor de nove dígitos passava da caixa e a vizinha cobria os centavos */
-@container k-numeros (min-width: 720px) { :is(.k-numeros--3, .k-numeros--5, .k-numeros--6) .k-numeros__grade { --k-numeros-colunas: 3; } }
+/* cinco e seis: três colunas só com 720 px de fileira; antes disso o valor de nove dígitos passava da caixa e a vizinha
+   cobria os centavos */
+@container k-numeros (min-width: 720px) { :is(.k-numeros--5, .k-numeros--6) .k-numeros__grade { --k-numeros-colunas: 3; } }
+/* três: lado a lado desde 640 px (o passo Pagamento a 1366 e a 1440 tem 659 e 708); até 707, onde o valor de nove dígitos
+   em 24 não caberia, a fileira com dinheiro usa a letra 20 */
+@container k-numeros (min-width: 640px) { .k-numeros--3 .k-numeros__grade { --k-numeros-colunas: 3; } }
+@container k-numeros (min-width: 640px) and (max-width: 707.98px) { .k-numeros--3:has(.k-moeda) .k-numero__valor { font-size: var(--ta-texto-20); } }
 @container k-numeros (min-width: 720px) { .k-numeros--soltos .k-numeros__grade { --k-numeros-vao: var(--k-espaco-6); } }
 @container k-numeros (min-width: 900px) { .k-numeros--4 .k-numeros__grade { --k-numeros-colunas: 4; } }
 @container k-numeros (min-width: 960px) { .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 6; } }
