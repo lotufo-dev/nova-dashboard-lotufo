@@ -1040,7 +1040,8 @@ mensagem codificada).
 **Onde mudar.** Textos da carta e do e-mail: `cadastro/cartas.yaml` (por família; campos entre chaves são
 preenchidos pelo sistema, os desconhecidos ficam visíveis). Destinatário da carta, peças (ordem, `exigida`,
 `solto`, `naturezas`) e ordem das certidões: `cadastro/orgaos.yaml`. Fiscal da carta (cargo, tratamento,
-portaria), `objeto_completo` e comprovante do CNO (`cno_pdf`): YAML do contrato. Papel timbrado: `logo` e
+portaria), `objeto_completo` e comprovante do CNO (`cno_pdf`): YAML do contrato. O fiscal tirado do YAML deixa de valer na
+carta e no e-mail no `aplicar` seguinte, que o diz nos avisos; a linha dele fica no banco. Papel timbrado: `logo` e
 `fundo` do emitente em `cartas.yaml`. Depois: `cadastro validar` → `aplicar --ensaio` → `aplicar`.
 Levantamento das cartas reais: `docs/levantamento-protocolo-2026-09-24.md`.
 

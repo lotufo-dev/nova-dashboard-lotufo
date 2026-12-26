@@ -2688,3 +2688,29 @@ def test_email_que_muda_de_um_endereco_para_outro_continua_acrescentando(conn):
     cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=[ana])]))
     cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=[{**ana, "email": "a2@orgao-a.exemplo.com.br"}])]))
     assert [f[1] for f in _fiscais(conn)] == ["a1@orgao-a.exemplo.com.br", "a2@orgao-a.exemplo.com.br"]
+
+
+def test_fiscal_tirado_do_arquivo_deixa_de_valer_e_volta_se_o_arquivo_o_traz_de_novo(conn):
+    """O fiscal posto na obra errada, e o e-mail trocado por engano e desfeito: vale o do arquivo, e a linha fica."""
+    from app import carta, contratos
+    zeno = {"nome": "Zeno", "email": "z@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+    outra = {"nome": "Ana", "email": "ana@orgao-b.exemplo.com.br", "desde": "2026-06-01"}
+
+    def aplicar(*fiscais) -> list[str]:
+        return cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=list(fiscais))]))["avisos"]
+    vigente = lambda: carta.fiscal_vigente(conn, 1, "2026-12-01")["email"]                       # noqa: E731
+    aplicar(zeno, outra)
+    assert vigente() == outra["email"]
+    assert aplicar(zeno) == ["MT-402: o fiscal Ana (desde 01/06/2026, ana@orgao-b.exemplo.com.br) saiu do arquivo e "
+                             "deixa de valer na carta e no e-mail"]
+    assert vigente() == zeno["email"] and len(_fiscais(conn)) == 2
+    assert [f["nome"] for f in contratos.cadastro_da_obra(conn, 1)["fiscais"]] == ["Zeno"]
+    ev = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='cadastro.fiscal' ORDER BY id DESC LIMIT 1").fetchone()
+    assert (json.loads(ev["antes"])["no_cadastro"], json.loads(ev["depois"])["no_cadastro"]) == (True, False)
+    assert aplicar(zeno) == []                                             # dito uma vez so'
+    aplicar(zeno, outra)
+    assert vigente() == outra["email"] and len(_fiscais(conn)) == 2
+    aplicar({**zeno, "email": "errado@orgao-a.exemplo.com.br"})
+    assert vigente() == "errado@orgao-a.exemplo.com.br"
+    aplicar(zeno)
+    assert vigente() == zeno["email"]

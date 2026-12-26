@@ -399,7 +399,8 @@ def emitente(conn, entidade_id: int) -> dict:
 
 
 def fiscal_vigente(conn, contrato_id: int, na_data: str) -> dict | None:
-    r = conn.execute("SELECT * FROM contrato_fiscais WHERE contrato_id=? AND desde<=? "
+    """O de `desde` mais recente entre os que estao no cadastro (o tirado do arquivo do contrato nao vale)."""
+    r = conn.execute("SELECT * FROM contrato_fiscais WHERE contrato_id=? AND desde<=? AND fora_do_cadastro_em IS NULL "
                      "ORDER BY desde DESC, id DESC LIMIT 1", (contrato_id, na_data)).fetchone()
     return dict(r) if r else None
 

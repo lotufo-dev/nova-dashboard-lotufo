@@ -433,6 +433,20 @@ def test_troca_de_fiscal_no_cadastro_vale_na_carta_seguinte(api, ac, carta_antig
     assert _estado(cl, _medicao(cl, cid, numero=6))["cartas"][0]["ac"] == ["A/C: Setor de Protocolo"]
 
 
+def test_fiscal_tirado_do_cadastro_sai_da_carta_e_do_email(api):
+    """O fiscal de outra obra, posto por engano e tirado do arquivo: nem o "A/C" nem o Para o trazem."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[FISCAL, FISCAL_NOVO])
+    mid = _medicao(cl, cid)
+    assert _estado(cl, mid)["cartas"][0]["ac"][0] == "A/C: Carlos Exemplo"
+    assert _montar(cl, mid).status_code == 200
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["ac"][0] == "A/C: Beatriz Exemplo" and carta["vocativo"] == "Prezada Senhora,"
+    para = _previa(cl, mid).json()["para"]
+    assert FISCAL["email"] in para and FISCAL_NOVO["email"] not in para
+
+
 def test_ac_do_contrato_trocado_no_cadastro_vale_na_carta_seguinte(api):
     cl, aplicar = api
     cid = aplicar(carta_medicao=_carta(ac=["A/C: Setor A"]))
