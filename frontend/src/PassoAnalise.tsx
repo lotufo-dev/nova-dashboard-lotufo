@@ -427,21 +427,25 @@ function CaixaRevisao({ medicaoId, vigente, cartaMontada, aoVoltar, aoRegistrada
   );
 }
 
+const sigaInteiro = () => api<PainelSiga>("/api/siga");
+
 /** Passo 2 nas obras com planilha/carta (a MT-PAR usa `PassoBoletim`, Boletim.tsx).
  *  - `feito`: o passo ja' foi feito e esta' aberto depois ("Feito em", o boletim em leitura); sem a prop, vale o estado
  *    da medicao (depois de `planilha_enviada`).
  *  - `atual`/`aoIrAtual`: "Ir ao passo atual (…)" no Feito em.
  *  - `focarBoletim`: o endereco veio com #boletim (a frente do SIGA): rola ate' a caixa e foca o primeiro campo;
  *    `aoFocar` consome a ancora (uma vez: voltar a' aba nao reabre nem rouba o foco).
- *  - `comSiga` (padrao true): a obra acompanha o processo pelo SIGA (o bloco "Localização do processo").
+ *  - `comSiga` (padrao true): quem abre ve o SIGA (o bloco "Localização do processo"). `lerSiga` o le: na abertura, a mesma
+ *    leitura da pagina (leituraJunta.ts).
  *  - `aoMudar`: depois de gravar (boletim, aceite, processo): a pagina le de novo; a confirmacao ja' saiu na mensagem
  *    flutuante. `aoRevisar`: a revisao foi gravada; a pagina descarta a conferencia antiga (gate Sol, PR #553). */
-export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true, aoMudar, aoRevisar }: {
+export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito = false, atual, aoIrAtual, focarBoletim, aoFocar, comSiga = true,
+  lerSiga = sigaInteiro, aoMudar, aoRevisar }: {
   m: Medicao; planilha: DetalhePlanilha | null; podeEditar: boolean;
   feito?: boolean;
   /** #955 (P32): a medicao do espelho direto passou da Analise sem boletim (`passos_nao_feitos` do servidor) */
   naoFeito?: boolean; atual?: string | null; aoIrAtual?: () => void; focarBoletim?: boolean; aoFocar?: () => void; comSiga?: boolean;
-  aoMudar: () => void; aoRevisar?: () => void;
+  lerSiga?: () => Promise<PainelSiga>; aoMudar: () => void; aoRevisar?: () => void;
 }) {
   const [siga, setSiga] = useState<PainelSiga | null>(null);
   const [sigaFalhou, setSigaFalhou] = useState(false);
@@ -451,12 +455,12 @@ export default function PassoAnalise({ m, planilha, podeEditar, feito, naoFeito 
   useEffect(() => {
     if (!comSiga) return;
     let vivo = true;
-    api<PainelSiga>("/api/siga")
+    lerSiga()
       .then(p => { if (vivo) { setSiga(p); setSigaFalhou(false); } })
       .catch(() => { if (vivo) setSigaFalhou(true); })
       .finally(() => { if (vivo) setLendoSiga(false); });
     return () => { vivo = false; };
-  }, [m.id, numero, relido, comSiga]);
+  }, [m.id, numero, relido, comSiga, lerSiga]);
   // #644: as respostas do orgao lidas da conversa do e-mail enviado; relidas quando uma leitura registra resposta nova
   const [respostas, setRespostas] = useState<RespostaOrgao[]>([]);
   const [usando, setUsando] = useState<PlanilhaDaResposta | null>(null);       // #954: "Usar como versão"

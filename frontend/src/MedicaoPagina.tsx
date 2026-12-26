@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDirecao, useMarcaDeslizante, useSaidaDoPasso } from "./movimentoQueOrienta";
 import type { Aviso as AvisoDoServidor } from "./Alertas";
-import { api, mensagemDeErro } from "./api";
+import { api, ApiErro, mensagemDeErro } from "./api";
 import { semRSOrfao } from "./avisos";
 import { baseDosValores, brl } from "./formato";
 import { type Referencia } from "./Espelho";
@@ -10,6 +10,7 @@ import { PassoNotas } from "./PassoNotas";
 import { PassoPlanilha } from "./PassoPlanilha";
 import { type DetalhePlanilha, revisaoPendente, rotuloVersao } from "./PlanilhaCarta";
 import { useEnvios } from "./EtapaEnvio";
+import { abrirLeituraJunta, ESPERA_MAXIMA_MS } from "./leituraJunta";
 import EnvioNotaTa from "./EnvioNotaTa";
 import { EnvioFeito } from "./PassoEnvio";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
@@ -33,6 +34,7 @@ import { Link } from "./Link";
 import { fmtCompetencia, fmtData, fmtDataPura, fmtMesExtenso } from "./tempo";
 import { useNomesDoCaminho } from "./nomesDoCaminho";
 import { useMensagem } from "./mensagemFlutuante";
+import { quandoSossegar } from "./velocidade";
 import { IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Aviso, Dica, Esqueleto, Falha, MaisAcoes, Selo } from "./pecasKit";
 import { Bloco, Botao, Nota, Pares, Recusa } from "./medicaoKit";
@@ -137,7 +139,18 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [focarBoletim, setFocarBoletim] = useState(false);
   const [avisosAbertos, setAvisosAbertos] = useState(false);
   const [tempoAberto, setTempoAberto] = useState(false);
-  const protocolos = useProtocolos(contratoId);
+  // A ordem da abertura. O servidor e' um processo so', e o que se pede junto divide o tempo dele: o formulario esperava pelo
+  // que so' completa a pagina. No primeiro instante sai so' o que o desenho usa (as quatro leituras de `carregar`, o
+  // cabecalho, o detalhe e as notas a enviar); desenhada a pagina, o passo aberto le o dele; e entao (`passoLido`) saem os
+  // envios da obra, a Fila, os avisos e o SIGA.
+  const temLista = medicoes !== null;
+  const [passoLido, setPassoLido] = useState(false);
+  useEffect(() => (temLista ? quandoSossegar(() => setPassoLido(true), ESPERA_MAXIMA_MS) : undefined), [temLista]);
+  // o detalhe e o SIGA, que a pagina e o passo aberto usam os dois, saem uma vez so' na abertura (leituraJunta.ts)
+  const [{ ler, fechar: fecharAbertura }] = useState(abrirLeituraJunta);
+  const lerDetalhe = useCallback((id: number) => ler<DetalhePlanilha>(`/api/medicoes/${id}`), [ler]);
+  // `?obra`: os processos desta obra bastam aqui (a tela SIGA e' que le todos)
+  const lerSiga = useCallback(() => ler<PainelSiga>(`/api/siga?obra=${contratoId}`), [ler, contratoId]);
   const geracao = useRef(0);
   // Notas e FRC leem o mesmo anexo: o que um anexa, o outro recarrega
   const [versaoNotas, setVersaoNotas] = useState(0);
@@ -149,11 +162,15 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [pendencias, setPendencias] = useState<AvisoDoServidor[]>([]);
   // #925: os processos do SIGA, para o Resumo levar ao historico do processo desta medicao (quem nao ve o SIGA fica sem)
   const [processosSiga, setProcessosSiga] = useState<ProcessoSiga[] | null>(null);
+  const [semSiga, setSemSiga] = useState(false);
   const [linhasFila, setLinhasFila] = useState<LinhaFila[] | null>(null);
   const [limites, setLimites] = useState(LIMITES_PADRAO);
   const leituraAvisos = useRef(0);
 
   const m = medicoes?.find(x => x.id === medicaoId) ?? null;
+  // o Envio da nota ja' feito, aberto pelo endereco (#passo-5), mostra os envios da obra: ali eles sao a leitura do passo
+  const envioFeito = vendo === 5 && !!m?.protocolos.length;
+  const protocolos = useProtocolos(contratoId, 0, { medicaoId, pronta: passoLido || envioFeito });
   // a medicao principal e o reajuste do mesmo numero formam a pagina "Nª medição e reajuste"
   // #557: so' a metade valida forma o par (como notas_envio.par()): a cancelada ou desistida fica de fora do grupo
   const valida = (x: Medicao) => !["cancelada", "desistida"].includes(x.estado);
@@ -208,12 +225,6 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       api<ParDaMedicao>(`/api/medicoes/${medicaoId}/par`).catch(() => null),
     ]);
     if (g !== geracao.current) return;
-    // #712: a fila de avisos chega a' parte: a demora ou a falha dela nao segura nem derruba a pagina. So' a leitura
-    // mais nova vale: a resposta atrasada de uma recarga anterior nao traz de volta o aviso ja' resolvido
-    const minha = ++leituraAvisos.current;
-    void api<{ avisos?: AvisoDoServidor[] }>("/api/inicio").then(d => {
-      if (minha === leituraAvisos.current) setPendencias((d?.avisos ?? []).filter(a => !a.data && SEM_DATA_DA_MEDICAO.includes(a.tipo)));
-    }).catch(() => {});
     setMedicoes(lista); setLeituraLista(n => n + 1); setAndamento(abertas); setEspelhos(esp.espelhos ?? []); setRegraAtiva(esp.regra?.situacao === "ativa");
     setPar(duas && Array.isArray(duas.metades) ? duas : null);
   }, [contratoId, medicaoId]);
@@ -223,13 +234,25 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     const g = geracao.current;
     setCab(null); setMedicoes(null); setPar(null); setPendencias([]); setErro(""); setNaoRecarregou(false); setPainel(null); setVendo(null);
     setCabFalhou(false);
+    // o navegador abre seis conexoes por vez: a do cabecalho, que so' da' o nome da obra ao caminho, fica por ultimo
+    carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
+    // o numero da medicao esta' no endereco: o detalhe sai junto com a lista, e quem o usa no primeiro desenho o recebe
+    void lerDetalhe(medicaoId);
     // #1079: uma segunda tentativa antes de desistir; sem ela, a falha passageira deixava "Obras › Obra" no caminho
     const lerCab = () => api<Cabecalho>(`/api/contratos/${contratoId}/cabecalho`).then(c => { if (g === geracao.current) setCab(c); });
     lerCab().catch(() => new Promise(r => setTimeout(r, 1500)).then(() => (g === geracao.current ? lerCab() : undefined)))
       .catch(() => { if (g === geracao.current) setCabFalhou(true); });
-    carregar().catch(e => { if (g === geracao.current) setErro(mensagemDeErro(e)); });
     return () => { geracao.current += 1; };
-  }, [contratoId, medicaoId, carregar]);
+  }, [contratoId, medicaoId, carregar, lerDetalhe]);
+
+  // #712: a fila de avisos chega a' parte: a demora ou a falha dela nao segura nem derruba a pagina. So' a leitura
+  // mais nova vale: a resposta atrasada de uma recarga anterior nao traz de volta o aviso ja' resolvido
+  const lerAvisos = useCallback(async () => {
+    const minha = ++leituraAvisos.current;
+    const d = await api<{ avisos?: AvisoDoServidor[] }>("/api/inicio").catch(() => null);
+    if (d && minha === leituraAvisos.current) setPendencias((d.avisos ?? []).filter(a => !a.data && SEM_DATA_DA_MEDICAO.includes(a.tipo)));
+  }, []);
+  useEffect(() => { if (passoLido) void lerAvisos(); }, [passoLido, leituraLista, lerAvisos]);
 
   // A ancora (#passo-5, #boletim, ou as antigas #etapa-4, #notas...) abre o passo na pagina.
   useEffect(() => {
@@ -242,6 +265,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // A fila de origem (Medições › Fila): a posicao desta medicao na lista de Medicoes, com a anterior e a proxima. A falha
   // da leitura so' tira as setas.
   useEffect(() => {
+    if (!passoLido) return;
     let vivo = true;
     api<ListaMedicoes>("/api/medicoes/lista").then(d => {
       if (!vivo || !d?.grupos) return;
@@ -249,7 +273,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       setLinhasFila(d.grupos.flatMap(g => g.linhas).filter(l => l.medicao_id !== null));
     }).catch(() => { if (vivo) setLinhasFila(null); });
     return () => { vivo = false; };
-  }, [medicaoId, atos]);
+  }, [medicaoId, atos, passoLido]);
 
   // #508: a pagina le a planilha/carta (o mesmo detalhe que o passo 1 le) enquanto a medicao esta' nos passos dela: o
   // passo 2 mostra o envio, a revisao registrada e nao enviada devolve a vez ao passo 1, e o espelho espera a
@@ -264,7 +288,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (!lerPlanilha) return;
     let vivo = true;
     const chave = chaveRevisao;
-    api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`).then(d => {
+    lerDetalhe(medicaoId).then(d => {
       if (!vivo) return;
       // #1076: sem planilha/carta registrada (a medicao antiga da carga, a atestada direto) nao ha' revisao a conferir
       if (!Array.isArray(d?.planilhas) || !d.envio_planilha) { setRevisaoDe({ chave, valor: "livre" }); return; }
@@ -273,7 +297,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       setReservaDe({ chave, reservado: !!d.envio_planilha?.reserva });
     }).catch(() => { if (vivo) setRevisaoDe({ chave, valor: "falhou" }); });
     return () => { vivo = false; };
-  }, [lerPlanilha, chaveRevisao, medicaoId, leituraLista, tentativa]);
+  }, [lerPlanilha, chaveRevisao, lerDetalhe, medicaoId, leituraLista, tentativa]);
   const planilha = planilhaDe?.chave === chaveRevisao ? planilhaDe.d : null;
   // #955 (P32): os passos que a medicao do espelho direto passou sem eles (a leitura do servidor, a mesma do corpo do
   // passo). Fora dos estados da planilha/carta o detalhe nao e' lido acima: le aqui
@@ -282,17 +306,12 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     if (!comPlanilha || lerPlanilha) return;
     let vivo = true;
     const chave = chaveRevisao;
-    api<DetalhePlanilha>(`/api/medicoes/${medicaoId}`).then(d => {
+    lerDetalhe(medicaoId).then(d => {
       if (vivo) setNaoFeitosDe({ chave, passos: d?.passos_nao_feitos ?? [] });
     }).catch(() => {});
     return () => { vivo = false; };
-  }, [comPlanilha, lerPlanilha, chaveRevisao, medicaoId, leituraLista, tentativa]);
+  }, [comPlanilha, lerPlanilha, chaveRevisao, lerDetalhe, medicaoId, leituraLista, tentativa]);
   const passosNaoFeitos = (lerPlanilha ? planilha?.passos_nao_feitos : naoFeitosDe?.chave === chaveRevisao ? naoFeitosDe.passos : null) ?? [];
-  useEffect(() => {
-    let vivo = true;
-    api<PainelSiga>("/api/siga").then(p => { if (vivo) setProcessosSiga(p?.processos ?? []); }).catch(() => {});
-    return () => { vivo = false; };
-  }, [medicaoId, leituraLista]);
   const revisao = revisaoDe?.chave === chaveRevisao ? revisaoDe.valor : "conferindo";
 
   // Titulo da aba do navegador: a obra e a medicao.
@@ -362,6 +381,20 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     atualAnterior.current = atual;
   }, [m, atual, atualFirme]);
 
+  // O SIGA: na Analise do orgao o passo mostra o processo, e a leitura sai com o desenho, uma so' para os dois (no Envio ja'
+  // feito, ele diz o que o campo do processo aceita); nos outros passos ele so' completa o Resumo.
+  const sigaAgora = passoLido || envioFeito || (temLista && (vendo ?? atual) === 2);
+  useEffect(() => {
+    if (!sigaAgora) return;
+    let vivo = true;
+    lerSiga().then(p => { if (vivo) { setProcessosSiga(p?.processos ?? []); setSemSiga(false); } })
+      .catch(e => { if (vivo && e instanceof ApiErro && e.status === 403) setSemSiga(true); });
+    return () => { vivo = false; };
+  }, [sigaAgora, lerSiga, leituraLista]);
+  // o primeiro desenho ja' pediu o que tinha de pedir (os efeitos do passo aberto rodam antes dos da pagina, e este e' o
+  // ultimo dos que leem): dali em diante cada um le de novo
+  useEffect(() => { if (temLista) fecharAbertura(); }, [temLista, fecharAbertura]);
+
   // O boletim: mora no passo Analise do orgao; so' a obra sem esse passo (ou com ele fechado pela revisao pendente) o
   // acha no Mais acoes, com o aceite da diferenca.
   const boletimNaEtapa = passoBoletim || (podeEditar && m?.estado === "planilha_enviada" && temPassosPlanilha && atual === 2);
@@ -419,7 +452,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
             <h2 className="k-falha__titulo">Não foi possível abrir a medição</h2>
             <p className="k-falha__texto">{erro} Os dados não foram alterados.</p>
             <div className="k-falha__acao">
-              <Botao tom="contorno" pequeno onClick={() => { setErro(""); void carregar().catch(e => setErro(mensagemDeErro(e))); }}>Tentar novamente</Botao>
+              <Botao tom="contorno" pequeno onClick={() => { setErro(""); fecharAbertura(); void carregar().catch(e => setErro(mensagemDeErro(e))); }}>Tentar novamente</Botao>
               <Link className="k-link" para={{ tela: "medicoes" }}>Voltar para Medições</Link>
             </div>
           </div>
@@ -502,7 +535,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     <Falha aoTentar={() => { setRevisaoDe(null); setTentativa(t => t + 1); }}>Não foi possível conferir a planilha/carta.</Falha>
   );
   const passoPlanilha = (
-    <PassoPlanilha key={tentativa} m={m} contratoId={contratoId} titulo={titulo} obra={obraTexto} podeEditar={podeEditar} admin={admin}
+    <PassoPlanilha key={tentativa} m={m} lerDetalhe={lerDetalhe} contratoId={contratoId} titulo={titulo} obra={obraTexto} podeEditar={podeEditar} admin={admin}
       atual={feitoDe(1) ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar}
       aoRevisaoPendente={p => setRevisaoDe({ chave: chaveRevisao, valor: p === null ? "falhou" : p ? "pendente" : "livre" })}
       aoEnvioReservado={r => setReservaDe({ chave: chaveRevisao, reservado: r })}
@@ -543,7 +576,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
           feito={feitoDe(2)} atual={nomeAtual} aoIrAtual={irAtual} focar={focarBoletim} aoFocar={consumirAncora} aoMudar={recarregar} /></>;
       }
       return <>{falhaConferencia}<PassoAnalise m={m} planilha={planilha} podeEditar={podeEditar} feito={feitoDe(2)} naoFeito={passosNaoFeitos.includes(2)} atual={nomeAtual}
-        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={processosSiga !== null} aoMudar={recarregar}
+        aoIrAtual={irAtual} focarBoletim={focarBoletim} aoFocar={consumirAncora} comSiga={!semSiga} lerSiga={lerSiga} aoMudar={recarregar}
         aoRevisar={() => { setRevisaoDe(null); setPlanilhaDe(null); recarregar(); }} /></>;
     }
     if (n === 3) {
@@ -568,8 +601,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       );
     }
     if (n === 5 && sit(5) === "feito") {
+      // so' leitura ate' os envios da obra chegarem (ou falharem): o campo do processo nasce com o nº que eles trazem, e
+      // nascido antes ficava vazio
       return <EnvioFeito m={m} grupo={grupo} junta={!!par?.junta} contratoId={contratoId} protocolos={protocolos.dados?.protocolos ?? null}
-        podeEditar={podeEditar} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
+        podeEditar={podeEditar && (protocolos.dados !== null || !!protocolos.erro)} comSiga={comSiga} atual={atual !== 0 ? nomeAtual : null} aoIrAtual={irAtual} aoMudar={recarregar} />;
     }
     if (n === 6) {
       // #1090 (item 5): enquanto uma metade ainda espera o envio da nota, o Pagamento e' so' o da que ja' saiu

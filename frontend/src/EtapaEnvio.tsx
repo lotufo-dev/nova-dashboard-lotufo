@@ -12,29 +12,32 @@ import { mensagem, type Envio, type ListaEnvios } from "./NotasAEnviar";
 
 export { ConferenciaNotas } from "./EnvioNotaTa";
 
-/** Os envios da lista de Notas a enviar que contem alguma destas medicoes, relidos a cada acao da pagina. */
+/** Os envios da lista de Notas a enviar que contem alguma destas medicoes, relidos a cada acao da pagina. A lista vem
+ *  inteira do servidor e sai ja' no primeiro instante: `ids` (o par so' se conhece com a lista da obra) serve para separar,
+ *  nao para pedir. */
 export function useEnvios(ids: number[]) {
-  const [envios, setEnvios] = useState<Envio[] | null>(null);
-  // issue #925: os outros envios das mesmas obras, para o passo oferecer "Juntar neste e-mail" logo de saida
-  const [outros, setOutros] = useState<Envio[]>([]);
+  const [lista, setLista] = useState<Envio[] | null>(null);
   const [erro, setErro] = useState("");
-  const chave = ids.join(",");
-  const alvo = useMemo(() => chave.split(",").filter(Boolean).map(Number), [chave]);
   const leitura = useRef(0);   // so' a leitura mais nova vale: uma resposta atrasada nao desfaz o que a acao acabou de mudar
   const carregar = useCallback(async () => {
-    if (alvo.length === 0) return;
     const minha = ++leitura.current;
     try {
       const l = await api<ListaEnvios>("/api/notas/a-enviar");
       if (minha !== leitura.current) return;
-      const daqui = l.envios.filter(e => e.medicao_ids.some(id => alvo.includes(id)));
-      const obras = new Set(daqui.map(e => e.contrato_id));
-      setEnvios(daqui);
-      setOutros(l.envios.filter(e => obras.has(e.contrato_id) && !daqui.includes(e)));
+      setLista(l.envios ?? []);
       setErro("");
-    } catch (x) { if (minha === leitura.current) { setErro(mensagem(x)); setEnvios([]); } }
-  }, [alvo]);
+    } catch (x) { if (minha === leitura.current) { setErro(mensagem(x)); setLista([]); } }
+  }, []);
   useEffect(() => { void carregar(); }, [carregar]);
+  const chave = ids.join(",");
+  const { envios, outros } = useMemo((): { envios: Envio[] | null; outros: Envio[] } => {
+    const alvo = chave.split(",").filter(Boolean).map(Number);
+    if (lista === null || alvo.length === 0) return { envios: null, outros: [] };
+    const daqui = lista.filter(e => e.medicao_ids.some(id => alvo.includes(id)));
+    const obras = new Set(daqui.map(e => e.contrato_id));
+    // issue #925: os outros envios das mesmas obras, para o passo oferecer "Juntar neste e-mail" logo de saida
+    return { envios: daqui, outros: lista.filter(e => obras.has(e.contrato_id) && !daqui.includes(e)) };
+  }, [lista, chave]);
   return { envios, outros, erro, carregar };
 }
 

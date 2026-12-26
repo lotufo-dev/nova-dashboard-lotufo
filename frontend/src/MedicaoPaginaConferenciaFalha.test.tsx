@@ -38,7 +38,7 @@ function responder(falhar: (n: number) => boolean) {
     if (url === "/api/medicoes/5") { n += 1; if (falhar(n)) throw new Error("rede"); return det(); }
     if (url === "/api/medicoes/5/envio-planilha/previa") return PREVIA;
     if (url === "/api/medicoes/5/envio-planilha" && opts?.method === "POST") return { envio_id: 1 };
-    if (url === "/api/contratos/1/protocolos") return { familia: "ses", etapas: [], pecas: [], medicoes: [], protocolos: [] };
+    if (url === "/api/contratos/1/protocolos?medicao=5") return { familia: "ses", etapas: [], pecas: [], medicoes: [], protocolos: [] };
     if (url === "/api/notas/a-enviar") return { envios: [], contadores: {} };
     return {};
   });
@@ -71,9 +71,9 @@ async function registrarRevisao() {
 describe("Página da medição: falhas na conferência da revisão (passos reais)", () => {
   afterEach(() => { cleanup(); api.mockReset(); apiForm.mockReset(); versoes = [V1]; envios = [ENVIO1]; });
 
-  it("falha na 1a leitura: a tela avisa, Tentar novamente relê e a aba Espelhos abre", async () => {
+  it("falha na leitura: a tela avisa, Tentar novamente relê e a aba Espelhos abre", async () => {
     window.history.replaceState(null, "", "/obras/1/medicoes/5");
-    responder(n => n === 1);
+    responder(n => n <= 2);      // a do primeiro instante e a que o primeiro desenho tenta de novo
     const { container } = pagina();
     expect(await screen.findByText(FALHA)).toBeTruthy();
     expect(espelhosAbre()).toBe(false);

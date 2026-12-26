@@ -39,6 +39,21 @@ export function nomeDaTela(rota: Rota): string {
   return sub ? `${rota.tela}/${sub}` : rota.tela;
 }
 
+/** Chama `fn` uma vez, quando nenhum pedido da tela estiver no ar ou passados `teto` ms: a vez do que so' completa a tela,
+ *  depois do que ela mostra primeiro. Devolve o cancelamento. */
+export function quandoSossegar(fn: () => void, teto: number): () => void {
+  let vez: ReturnType<typeof setTimeout> | undefined;
+  const parar = () => { ouvintes.delete(ver); clearTimeout(limite); clearTimeout(vez); };
+  const acabar = () => { parar(); fn(); };
+  // uma volta do relogio depois do zero: os efeitos do desenho ainda estao pedindo, e quem le uma coisa depois da outra
+  // pede a seguinte assim que a primeira chega
+  const ver = () => { clearTimeout(vez); if (pendentes === 0) vez = setTimeout(acabar, 0); };
+  const limite = setTimeout(acabar, teto);
+  ouvintes.add(ver);
+  ver();
+  return parar;
+}
+
 let lcp: number | null = null;
 let observando = false;
 /** O maior conteudo pintado da entrada (o navegador so' o mede ate' a primeira interacao). */

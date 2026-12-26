@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { Usuario } from "./Login";
 import MedicaoPagina, { FaixaDosPassos } from "./MedicaoPagina";
+import { pedidoAcabou, pedidoComecou, zerarPedidos } from "./velocidade";
 
 // A pagina da medicao no kit (prototipo final-kit, 03/12/2026): a faixa da situacao, os avisos, as abas dos passos com o
 // painel aberto e a coluna com o Resumo e a Linha do tempo. Os passos tem teste proprio (PassoAnalise, PassoNotas,
@@ -81,7 +83,7 @@ function responder(extra: Record<string, unknown> = {}) {
     if (url in extra) return extra[url];
     if (url.endsWith("/cabecalho")) return { obra: "Hospital", orgao: "SES", instrumento: "CT 1/2026", percentual_lotufo_bp: 10000 };
     if (url === "/api/contratos/1/medicoes") return [MEDICAO];
-    if (url === "/api/contratos/1/protocolos") return LISTA;
+    if (url.startsWith("/api/contratos/1/protocolos?medicao=")) return LISTA;
     if (url.startsWith("/api/medicoes/andamento")) return [];
     if (url === "/api/contratos/1/espelho") return { espelhos: [] };
     if (url === "/api/notas/a-enviar") return { envios: [], contadores: {} };
@@ -362,6 +364,128 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     await abrirMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Liberar o envio retido" }));
     expect(screen.getByRole("dialog", { name: "Liberar o envio retido" })).toBeTruthy();
+  });
+});
+
+// O servidor e' um processo so': o que o desenho nao usa espera o primeiro desenho, e nada se pede em dobro.
+describe("Página da medição: a ordem das leituras na abertura", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/obras/1/medicoes/5"));
+  afterEach(() => { cleanup(); api.mockReset(); zerarPedidos(); });
+  const pedidas = () => api.mock.calls.map(c => c[0] as string).sort();
+  const DO_DESENHO = ["/api/contratos/1/cabecalho", "/api/contratos/1/espelho", "/api/contratos/1/medicoes", "/api/medicoes/5",
+    "/api/medicoes/5/par", "/api/medicoes/andamento?contrato_id=1", "/api/notas/a-enviar"];
+  const DEPOIS = ["/api/contratos/1/protocolos?medicao=5", "/api/inicio", "/api/medicoes/lista", "/api/siga?obra=1"];
+  /** chegam a sair exatamente estes, e nenhum em dobro logo depois */
+  async function saemSo(urls: string[]) {
+    await waitFor(() => expect(pedidas()).toEqual([...urls].sort()));
+    await new Promise(r => setTimeout(r, 30));
+    expect(pedidas()).toEqual([...urls].sort());
+  }
+
+  it("no primeiro instante, antes de qualquer resposta, sai exatamente o que o desenho usa", async () => {
+    api.mockImplementation(() => new Promise(() => {}));
+    pagina();
+    expect(pedidas()).toEqual(DO_DESENHO);
+    // o navegador abre seis conexoes por vez: o setimo espera, e tem de ser o que o desenho dispensa
+    expect(api.mock.lastCall![0]).toBe("/api/contratos/1/cabecalho");
+  });
+
+  it("enquanto a lista da obra não chega, nada mais sai, mesmo com o resto respondido", async () => {
+    responder();
+    trocar("/api/contratos/1/medicoes", () => new Promise(() => {}));
+    pagina();
+    await new Promise(r => setTimeout(r, 30));
+    expect(pedidas()).toEqual(DO_DESENHO);
+  });
+
+  it("depois do primeiro desenho saem os envios da obra, a Fila, os avisos e o SIGA, uma vez cada", async () => {
+    responder();
+    pagina();
+    await painel("Pagamento");
+    await saemSo([...DO_DESENHO, ...DEPOIS]);
+  });
+
+  it("o que só completa a página espera o passo aberto acabar de ler o dele, e no máximo meio segundo", async () => {
+    responder();
+    pedidoComecou();                                                   // a leitura do passo, no ar
+    const { unmount } = pagina();
+    await painel("Pagamento");
+    await new Promise(r => setTimeout(r, 60));
+    expect(pedidas()).toEqual(DO_DESENHO);
+    pedidoAcabou();
+    await saemSo([...DO_DESENHO, ...DEPOIS]);
+    unmount();
+    api.mockClear();
+    pedidoComecou();                                                   // e a que nao volta nao segura a pagina
+    const antes = performance.now();
+    pagina();
+    await waitFor(() => expect(leituras("/api/medicoes/lista")).toHaveLength(1), { timeout: 2000 });
+    expect(performance.now() - antes).toBeGreaterThan(400);
+  });
+
+  it("na Análise, a página e o passo dividem a leitura do SIGA e a do detalhe, já no desenho", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    pagina();
+    pedidoComecou();
+    await painel("Análise do órgão");
+    await saemSo([...DO_DESENHO, "/api/medicoes/5/respostas-orgao", "/api/siga?obra=1"]);
+    pedidoAcabou();
+    await saemSo([...DO_DESENHO, ...DEPOIS, "/api/medicoes/5/respostas-orgao"]);
+  });
+
+  it("o SIGA que não responde aparece como falha na Análise; a quem não vê o SIGA, nada aparece", async () => {
+    const naAnalise = { "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") };
+    responder(naAnalise);
+    trocar("/api/siga?obra=1", () => { throw new ApiErro(500, "Servidor indisponível"); });
+    pagina();
+    expect(await within(await painel("Análise do órgão")).findByText("Não foi possível ler o SIGA agora.")).toBeTruthy();
+    cleanup();
+    responder(naAnalise);
+    trocar("/api/siga?obra=1", () => { throw new ApiErro(403, "Permissão necessária: ver_siga"); });
+    pagina();
+    const corpo = await painel("Análise do órgão");
+    await within(corpo).findByRole("button", { name: "Registrar boletim" });
+    expect(within(corpo).queryByText("Localização do processo")).toBeNull();
+  });
+
+  it("o Envio da nota já feito, aberto pelo endereço, lê os envios da obra com o desenho; o nº gravado aparece ao chegar", async () => {
+    irPara("passo-5");
+    const registro = { id: 9, data: "2026-10-19", numero_oficio: "CT-301", numero_processo: null, origem: "sistema", protocolo_id: 9 };
+    const enviado = { id: 9, etapa: "unico", etapa_rotulo: "Protocolo", situacao: "enviado", criado_em: "2026-10-18 10:00:00",
+      enviado_em: "2026-10-19 10:00:00", enviado_por: "Engenharia", medicoes: [{ id: 5, titulo: "23ª Medição" }], pendencias: [],
+      numero_orgao: "2026.10.004512", siga: null };
+    let chegar = (_: unknown) => {};
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [registro] }] });
+    trocar("/api/contratos/1/protocolos?medicao=5", () => new Promise(r => { chegar = r; }));
+    pedidoComecou();                                                   // sem esperar a vez do que so' completa a pagina
+    pagina();
+    const corpo = await painel("Envio da nota");
+    await saemSo([...DO_DESENHO, "/api/contratos/1/protocolos?medicao=5", "/api/siga?obra=1"]);
+    expect(within(corpo).queryByLabelText("Nº do processo no órgão")).toBeNull();
+    chegar({ ...LISTA, protocolos: [enviado] });
+    await waitFor(() => expect(within(corpo).queryByDisplayValue("2026.10.004512") ?? within(corpo).queryByText("2026.10.004512")).not.toBeNull());
+  });
+
+  it("se a leitura dos envios da obra falha, o campo do processo aparece vazio, e aceita o nº", async () => {
+    irPara("passo-5");
+    const registro = { id: 9, data: "2026-10-19", numero_oficio: "CT-301", numero_processo: null, origem: "sistema", protocolo_id: 9 };
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, protocolos: [registro] }] });
+    trocar("/api/contratos/1/protocolos?medicao=5", () => Promise.reject(new ApiErro(500, "Falha simulada")));
+    pagina();
+    const corpo = await painel("Envio da nota");
+    expect((await within(corpo).findByLabelText("Nº do processo no órgão") as HTMLInputElement).value).toBe("");
+  });
+
+  it("depois de um ato, o detalhe e o SIGA são lidos de novo, e não os da abertura", async () => {
+    responder({ "/api/contratos/1/medicoes": enviadaEm("planilha_enviada"), "/api/medicoes/5": detalhePlanilha("planilha_enviada") });
+    pagina();
+    await painel("Análise do órgão");
+    await waitFor(() => expect(leituras("/api/siga?obra=1")).toHaveLength(1));
+    await abrirMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Marcar como medição final" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Marcar como medição final" }));
+    await waitFor(() => expect(leituras("/api/medicoes/5")).toHaveLength(2));
+    await waitFor(() => expect(leituras("/api/siga?obra=1")).toHaveLength(2));
   });
 });
 
@@ -862,7 +986,7 @@ describe("Página da medição: os passos se atualizam entre si", () => {
     responder();
     pagina();
     fireEvent.click(await screen.findByRole("button", { name: "Anexar nota (teste)" }));
-    await waitFor(() => expect(leituras("/api/contratos/1/protocolos")).toHaveLength(2));
+    await waitFor(() => expect(leituras("/api/contratos/1/protocolos?medicao=5")).toHaveLength(2));
     await waitFor(() => expect(leituras("/api/contratos/1/medicoes")).toHaveLength(2));
     await waitFor(() => expect(leituras("/api/notas/a-enviar")).toHaveLength(2));
   });
@@ -927,7 +1051,7 @@ describe("Página da medição: os passos se atualizam entre si", () => {
       criado_em: "2026-10-18 10:00:00", enviado_em: "2026-10-19 10:00:00", enviado_por: "Engenharia",
       medicoes: [{ id: 5, titulo: "23ª Medição" }], pendencias: [], numero_orgao: null,
       siga: { codigo: "AbCdEf1234", link: null, setor: null, com_quem: null, dias_uteis: null, lido_em: null, registrado_em: "2026-10-20 12:00:00" } };
-    responder({ "/api/contratos/1/protocolos": { ...LISTA, protocolos: [ENVIADO] } });
+    responder({ "/api/contratos/1/protocolos?medicao=5": { ...LISTA, protocolos: [ENVIADO] } });
     pagina();
     const lateral = await screen.findByRole("region", { name: "Linha do tempo" });
     await waitFor(() => expect(within(lateral).getByText("Processo no SIGA registrado")).toBeTruthy());
@@ -1629,7 +1753,7 @@ describe("Página da medição: Análise do órgão, Espelhos e Notas", () => {
     movimentacoes: [{ data: "2026-11-05T19:53:00Z", evento: "Protocolo recebido", cad_lotacao: "PROT/ORGAO", cad_pessoa: "", at_lotacao: "PROT/ORGAO", at_pessoa: "" }] };
   const SIGA = { lido_em: "2026-11-07T18:17:00Z", atrasado: false, processos: [{ ...PROC, id: 3, medicao_id: 99, numero: "OUTRO" }, PROC],
     pode_atualizar: true, robo: { estado: "parado", rodada: null, pedidos: [], avisos: [] } };
-  const BASE = { "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [ENVIADA], "/api/siga": SIGA };
+  const BASE = { "/api/contratos/1/espelho": ATIVA, "/api/contratos/1/medicoes": [ENVIADA], "/api/siga?obra=1": SIGA };
 
   it("#925: a Análise mostra onde está o processo, e o Resumo leva ao histórico dele na tela SIGA", async () => {
     responder({ ...BASE, "/api/medicoes/5": detalhePlanilha("planilha_enviada", { planilha_siga: { data: "2026-11-05", numero: "PRO-2026/0001" } }) });

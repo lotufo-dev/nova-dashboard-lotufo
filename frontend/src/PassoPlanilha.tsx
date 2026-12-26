@@ -60,6 +60,8 @@ const invalido = (erro: string | undefined, id: string) => (erro ? { "aria-inval
 export type PropsPassoPlanilha = {
   /** a medicao da pagina */
   m: Medicao;
+  /** le o detalhe dela: na abertura, a mesma leitura da pagina (leituraJunta.ts) */
+  lerDetalhe?: (medicaoId: number) => Promise<DetalhePlanilha>;
   contratoId: number;
   /** o titulo da pagina ("7ª medição e reajuste") e a obra ("034/2025 · Restauração da MT-246"), no texto das janelas */
   titulo: string; obra: string;
@@ -78,6 +80,7 @@ export type PropsPassoPlanilha = {
   /** a recusa do Desfazer quando o passo ja' saiu da tela (a pagina foi para a Analise): a pagina mostra onde estiver */
   aoFalharDesfazer?: (frase: string) => void;
 };
+const detalheDaMedicao = (id: number) => api<DetalhePlanilha>(`/api/medicoes/${id}`);
 
 export function PassoPlanilha(props: PropsPassoPlanilha) {
   const { m } = props;
@@ -152,7 +155,8 @@ function Prevista({ m, contratoId, titulo, obra, podeEditar, admin, aoMudar }: P
 
 type Painel = null | "revisao" | "sistema" | "liberar" | "complemento" | "reajuste";
 
-function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer }: PropsPassoPlanilha) {
+function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual, aoMudar, aoRevisaoPendente, aoEnvioReservado, aoFalharDesfazer,
+  lerDetalhe = detalheDaMedicao }: PropsPassoPlanilha) {
   const mostrar = useMensagem();
   const [d, setD] = useState<DetalhePlanilha | null>(null);
   const [erroLeitura, setErroLeitura] = useState("");
@@ -179,7 +183,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   }
   async function carregar() {
     try {
-      const x = await api<DetalhePlanilha>(`/api/medicoes/${m.id}`);
+      const x = await lerDetalhe(m.id);
       if (!montado.current) return;
       setD(x); setErroLeitura("");
       avisar(x);       // toda releitura certa avisa a pagina, para ela sair de uma falha anterior
@@ -189,12 +193,12 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
   }
   useEffect(() => {
     let vivo = true;
-    api<DetalhePlanilha>(`/api/medicoes/${m.id}`)
+    lerDetalhe(m.id)
       .then(x => { if (vivo) { setD(x); setErroLeitura(""); avisar(x); } })
       .catch(e => { if (vivo) { setErroLeitura(mensagemDeErro(e)); avisos.current.aoRevisaoPendente?.(null); } })
       .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
-  }, [m.id, m.estado, tentativa]);
+  }, [lerDetalhe, m.id, m.estado, tentativa]);
 
   /** Depois de um ato aceito: le o passo de novo e avisa a pagina. */
   function depois() {
