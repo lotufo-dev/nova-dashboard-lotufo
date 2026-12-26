@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
 import EnvioNotaTa from "./EnvioNotaTa";
@@ -514,6 +514,22 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Adicionar link" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/protocolos/7/links", expect.objectContaining({ method: "POST" })));
     expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/7/links")![1].body)).toEqual({ nome: "Fotos", url: "https://exemplo.sharepoint.com/f" });
+    expect(await screen.findByText("Link adicionado.")).toBeTruthy();
+  });
+
+  it("o link recusado: “Adicionando…” no botão, e o motivo junto do campo, com o que foi escrito", async () => {
+    let recusar: (e: unknown) => void = () => {};
+    responder(det(), caminho => (caminho === "/api/protocolos/7/links" ? new Promise((_, r) => { recusar = r; }) : undefined));
+    montar();
+    fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+    fireEvent.change(screen.getByLabelText("Nome do arquivo"), { target: { value: "Fotos" } });
+    fireEvent.change(screen.getByLabelText("Link do OneDrive"), { target: { value: "https://outro.exemplo.com.br/f" } });
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar link" }));
+    expect(screen.getByRole("button", { name: "Adicionando…" }).getAttribute("aria-busy")).toBe("true");
+    recusar(new ApiErro(422, "Cole um link do OneDrive ou SharePoint da Lotufo"));
+    const motivo = await screen.findByText("Cole um link do OneDrive ou SharePoint da Lotufo");
+    expect(motivo.closest(".medicao-recolhe")).not.toBeNull();
+    expect((screen.getByLabelText("Link do OneDrive") as HTMLInputElement).value).toBe("https://outro.exemplo.com.br/f");
   });
 
   it("o documento de tipo errado diz o motivo com o nome do arquivo e não sobe nada", async () => {
@@ -524,6 +540,102 @@ describe("Envio da nota no kit", () => {
     fireEvent.change(campo, { target: { files: [new File(["x"], "ata.docx"), new File(["%PDF"], "fotos.pdf", { type: "application/pdf" })] } });
     expect(await screen.findByText("Somente PDF ou .zip: ata.docx")).toBeTruthy();
     expect(apiForm).not.toHaveBeenCalled();
+  });
+
+  // o arquivo que sobe assim que se solta: cada pedido do `apiForm` fica na mao do teste (o andamento e a resposta)
+  type Pedido = { caminho: string; nome: string; progresso: (p: { enviados: number; total: number }) => void; responder: (v?: unknown) => void; recusar: (e: unknown) => void };
+  function pedidosDeArquivo() {
+    const pedidos: Pedido[] = [];
+    apiForm.mockImplementation((caminho: string, fd: FormData, progresso: Pedido["progresso"]) => new Promise((responder, recusar) => {
+      pedidos.push({ caminho, nome: (fd.get("arquivo") as File).name, progresso, responder, recusar });
+    }));
+    return pedidos;
+  }
+  const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
+  const soltarDocumentos = async (...arquivos: File[]) => {
+    fireEvent.click(await screen.findByText("Anexar documento ou link do OneDrive"));
+    await act(() => new Promise<void>(r => { setTimeout(r); }));       // o `toggle` do <details> chega depois do clique
+    fireEvent.change(document.querySelector('.medicao-recolhe input[type="file"]')!, { target: { files: arquivos } });
+  };
+  const fichas = () => [...document.querySelectorAll(".medicao-recolhe .k-anexo-arquivo")].map(x => x.textContent);
+
+  it("anexar documento: a ficha dele mostra o andamento, o Enviar espera parado, e no fim o e-mail é lido de novo", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [PRONTO] });
+    await soltarDocumentos(pdf("fotos.pdf"));
+    expect(pedidos.map(p => [p.caminho, p.nome])).toEqual([["/api/protocolos/7/pecas", "fotos.pdf"]]);
+    expect(fichas()).toEqual(["fotos.pdfEnviando…"]);
+    act(() => pedidos[0].progresso({ enviados: 400, total: 1000 }));
+    expect(fichas()[0]).toContain("Enviando… 40%");
+    act(() => pedidos[0].progresso({ enviados: 1000, total: 1000 }));
+    expect(fichas()[0]).toContain("Conferindo…");
+    // quem gira e' a ficha; o Enviar diz por que espera
+    const enviar = screen.getByRole("button", { name: "Enviar a nota" });
+    expect([enviar.getAttribute("aria-busy"), enviar.getAttribute("aria-disabled")]).toEqual([null, "true"]);
+    expect(screen.getByText("O e-mail está sendo atualizado")).toBeTruthy();
+    const lidos = () => api.mock.calls.filter(c => c[0] === "/api/notas/envio/7").length;
+    const antes = lidos();
+    await act(async () => pedidos[0].responder({}));
+    expect(screen.getByText("Documento anexado.").closest("[role=status]")!.textContent).toContain("fotos.pdf");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enviar a nota" }).getAttribute("aria-disabled")).toBeNull());
+    expect(lidos()).toBe(antes + 1);
+    expect(fichas()).toEqual([]);
+    expect((document.querySelector(".medicao-recolhe") as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("vários documentos: um por vez, os outros na fila; o recusado fica com o motivo, não segura os outros e tenta de novo sozinho", async () => {
+    let extras: { id: number; nome: string; tamanho: number }[] = [];
+    responder(null, caminho => caminho === "/api/notas/envio/7" ? det({ pendencias: [], envio: PRONTO, extras,
+      previa: { ...det().previa, anexos: [...det().previa.anexos, ...extras.map(x => ({ ...x, origem: "anexo" }))] } }) : undefined);
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [PRONTO] });
+    await soltarDocumentos(pdf("a.pdf"), pdf("b.pdf"), pdf("c.pdf"));
+    expect(pedidos).toHaveLength(1);
+    expect(fichas()).toEqual(["a.pdfEnviando…", "b.pdfNa fila", "c.pdfNa fila"]);
+    await act(async () => pedidos[0].responder({}));
+    await act(async () => pedidos[1].recusar(new ApiErro(415, "O arquivo não é um PDF")));
+    expect(pedidos.map(p => p.nome)).toEqual(["a.pdf", "b.pdf", "c.pdf"]);
+    extras = [{ id: 1, nome: "a.pdf", tamanho: 4 }, { id: 3, nome: "c.pdf", tamanho: 4 }];
+    await act(async () => pedidos[2].responder({}));
+    expect(await screen.findByText("2 documentos anexados.")).toBeTruthy();
+    // o e-mail foi montado de novo com os dois, e o motivo do que nao entrou continua na tela, com o painel aberto
+    await screen.findByRole("button", { name: "Remover c.pdf do e-mail" });
+    const recusado = screen.getByRole("alert");
+    expect(recusado.textContent).toContain("b.pdf");
+    expect(recusado.textContent).toContain("O arquivo não é um PDF");
+    expect((document.querySelector(".medicao-recolhe") as HTMLDetailsElement).open).toBe(true);
+    fireEvent.click(within(recusado).getByRole("button", { name: "Tentar novamente" }));
+    expect(pedidos.map(p => p.nome)).toEqual(["a.pdf", "b.pdf", "c.pdf", "b.pdf"]);
+    await act(async () => pedidos[3].recusar(new ApiErro(415, "O arquivo não é um PDF")));
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de b.pdf" }));
+    expect(fichas()).toEqual([]);
+  });
+
+  it("o documento solto enquanto outro sobe entra na fila, sem se perder", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [PRONTO] });
+    await soltarDocumentos(pdf("a.pdf"));
+    fireEvent.change(document.querySelector('.medicao-recolhe input[type="file"]')!, { target: { files: [pdf("b.zip")] } });
+    expect(pedidos).toHaveLength(1);
+    expect(fichas()).toEqual(["a.pdfEnviando…", "b.zipNa fila"]);
+    await act(async () => pedidos[0].responder({}));
+    expect(pedidos.map(p => p.nome)).toEqual(["a.pdf", "b.zip"]);
+    await act(async () => pedidos[1].responder({}));
+    expect(await screen.findByText("2 documentos anexados.")).toBeTruthy();
+  });
+
+  it("a conexão que cai com o documento já entregue: pede para conferir e lê o e-mail de novo", async () => {
+    responder(det({ pendencias: [], envio: PRONTO }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [PRONTO] });
+    await soltarDocumentos(pdf("fotos.pdf"));
+    act(() => pedidos[0].progresso({ enviados: 10, total: 10 }));
+    const antes = api.mock.calls.filter(c => c[0] === "/api/notas/envio/7").length;
+    await act(async () => pedidos[0].recusar(new ApiErro(0, "Sem conexão com o servidor.")));
+    expect(screen.getByRole("alert").textContent).toContain("Confira se ele entrou antes de enviar novamente.");
+    expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/7")).toHaveLength(antes + 1);
   });
 
   it("a outra nota desta obra ainda não enviada aparece logo de saída e se junta ao e-mail", async () => {

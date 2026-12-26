@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api, apiForm, ApiErro, RecusaDaTela } from "./api";
+import { api, apiForm, ApiErro } from "./api";
+import { FichaDoEnvio, SEM_RESPOSTA_DO_ENVIO, useEnvioDeArquivo } from "./arquivosKit";
 import { PODE_SAIR, ProgressoEnvio, useAndamento } from "./AndamentoEnvio";
 import EmailEnvio, { EmailLido, useRemetente, type Mensagem } from "./EmailEnvio";
 import { seloDaConferencia, type Conferencia } from "./CartasDaMedicao";
@@ -16,7 +17,7 @@ import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
 import { Link } from "./Link";
 import type { EmpresaDoc } from "./matriz";
 import type { Metade } from "./medicao";
-import { Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, Nota, Pares, Recusa, Rodape,
+import { Arquivo, Botao, BotaoLink, CabecaBloco, CaixaForm, Campo, EsperaLeitura, LinhaLista, Lista, Nota, Pares, Recusa, Rodape,
          Soltar, Tirar, type Par } from "./medicaoKit";
 import { iniciarEnvio, mensagem, naturezaDoEnvio, pedeOficio, resumoDe, type Envio, type ItemCertidao } from "./NotasAEnviar";
 import { Aviso, Carregando, Dica, Falha, Janela, Selo, type TomSelo } from "./pecasKit";
@@ -269,6 +270,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const botaoDe = (acao: string) => ({ ocupado: fazendo === acao, disabled: ocupado && fazendo !== acao });
   // a recusa aparece junto de onde a pessoa agiu, e nao no alto do passo, que pode estar fora da vista
   const [recusa, setRecusa] = useState<{ de: string; motivo: string } | null>(null);
+  // o que muda o e-mail com andamento proprio (o arquivo que sobe): nao trava as outras acoes, so' o Enviar
+  const [mudando, setMudando] = useState(0);
+  const mudar = async (f: () => Promise<unknown>) => { setMudando(n => n + 1); try { await f(); } finally { setMudando(n => n - 1); } };
   // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a da ultima montagem: montar de novo
   // (certidao renovada) nao a perde; sem montagem, hoje
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
@@ -347,6 +351,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     try { await f(); } catch (x) { recusar(acao, x); } finally { setFazendo(null); }
   }
   const depoisDeAnexar = async () => { await recarregarEnvios(); await carregar(); aoAnexarItem(); };
+  const documentos = useDocumentos(pid, { mudar, reler: carregar, aoRecusar: x => { if (envioReservado(x)) recusar("documento", x); } });
 
   const grupos: GrupoAnexos[] = gruposDeAnexos(envio, certidoes, det?.previa ?? null, det?.extras ?? [], det?.certidoes_oferecidas ?? null);
   const linhas = grupos.flatMap(g => g.linhas);
@@ -575,6 +580,16 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     );
   }
 
+  const adicionarLink = (nome: string, url: string) => agir("link", async () => {
+    await api(`/api/protocolos/${pid}/links`, { method: "POST", body: JSON.stringify({ nome, url }) });
+    mostrar({ titulo: "Link adicionado.", texto: nome });
+    await carregar();
+    documentos.fechar();
+  });
+  const anexarDocumento = podeEditar && pid !== null && (
+    <AnexarDocumento documentos={documentos} botaoDoLink={botaoDe("link")} aoAdicionarLink={adicionarLink} recusa={recusaDe("documento", "link")} />
+  );
+
   const { prontas, total } = contagem(linhas);
   const idAnexos = `${base}-anexos`;
   // issue #997: com o e-mail montado, os anexos que vao ficam dentro dele (as fichas); ao lado, so' o que falta e por
@@ -624,12 +639,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
             </div>
           );
         })}
-        {recusaDe("falta", "remover", "documento", "link")}
-        {podeEditar && pid !== null && (
-          <div className="k-cartao__pe">
-            <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={async () => { await carregar(); }} />
-          </div>
-        )}
+        {recusaDe("falta", "remover")}
+        {anexarDocumento && <div className="k-cartao__pe">{anexarDocumento}</div>}
       </div>
     </section>
   );
@@ -641,7 +652,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const cab = <CabecaBloco titulo="E-mail ao órgão" h="h3" sub={resumoDoEnvio(envio)} />;
 
   const btFora = podeRegistrar && (
-    <Botao tom="contorno" igual icone="lapis" disabled={ocupado} onClick={() => setFora(true)}>Registrar envio externo</Botao>
+    <Botao tom="contorno" igual icone="lapis" disabled={ocupado || mudando > 0} onClick={() => setFora(true)}>Registrar envio externo</Botao>
   );
   const btEnviar = (texto: string, enviar?: () => void, dica?: string) => {
     if (dica) {
@@ -659,7 +670,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
     // a escolha das certidoes por confirmar: o e-mail ainda e' o da escolha gravada
     if (escolhaPendente) return <Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "Confirme ou desfaça a mudança das certidões")}</Rodape>;
     // enquanto outra acao muda o que o e-mail leva, ele nao sai; quem gira e' o botao dela
-    if (ocupado && !enviando) return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "O e-mail está sendo atualizado")}</Rodape></>;
+    if ((ocupado || mudando > 0) && !enviando) return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", undefined, "O e-mail está sendo atualizado")}</Rodape></>;
     // issue #956: com o que falta ou a certidao vencida, o botao segue; a janela de confirmacao lista os dois
     return <>{saiPara}<Rodape lado={descartar}>{btFora}{btEnviar("Enviar a nota", enviar)}</Rodape></>;
   };
@@ -813,10 +824,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       )}
       {recusaDe("remover")}
       {escolha}
-      {podeEditar && pid !== null && (
-        <AnexarDocumento protocoloId={pid} ocupado={ocupado} agir={agir} aoMudar={async () => { await carregar(); }} />
-      )}
-      {recusaDe("documento", "link")}
+      {anexarDocumento}
     </>
   );
 
@@ -1081,65 +1089,110 @@ function AvisoLista({ tom, titulo, itens }: { tom: "alerta" | "ruim"; titulo: st
   );
 }
 
-/** "Anexar documento ou link do OneDrive": o PDF ou .zip a mais no e-mail (vai sempre solto) ou o link do arquivo
- *  grande, que entra no corpo e nao conta no limite dos anexos. */
-function AnexarDocumento({ protocoloId, ocupado, agir, aoMudar }: {
-  protocoloId: number; ocupado: boolean; agir: (acao: string, f: () => Promise<void>) => Promise<void>; aoMudar: () => Promise<void>;
+/** Os documentos a mais do e-mail, que sobem um atras do outro, e o formulario do link. Mora aqui, e nao no bloco que se ve,
+ *  porque o e-mail se monta de novo a cada anexo e levaria junto o motivo da recusa e o que se escreveu. Quem sai da pagina
+ *  nao cancela a fila. */
+function useDocumentos(pid: number | null, { mudar, reler, aoRecusar }: {
+  mudar: (f: () => Promise<unknown>) => Promise<void>; reler: () => Promise<unknown>; aoRecusar: (x: unknown) => void;
 }) {
-  const id = useId();
-  const [nome, setNome] = useState("");
-  const [url, setUrl] = useState("");
-  const [tentou, setTentou] = useState(false);
+  const mostrar = useMensagem();
+  const envio = useEnvioDeArquivo();
   const [aberto, setAberto] = useState(false);
-  const erroNome = tentou && !nome.trim() ? "Escreva o nome do arquivo." : undefined;
-  const erroUrl = tentou && !url.trim() ? "Cole o link do OneDrive." : undefined;
+  const [fila, setFila] = useState<{ arquivo: File; motivo?: string }[]>([]);
+  const [tipoErrado, setTipoErrado] = useState("");
+  const [link, setLink] = useState({ nome: "", url: "" });
+  const porSubir = useRef<File[]>([]);
+  const subindo = useRef(false);
 
-  function anexar(todos: File[]) {
-    if (todos.length === 0) return;
-    void agir("documento", async () => {
-      const recusados = todos.filter(f => !/\.(pdf|zip)$/i.test(f.name));
-      if (recusados.length > 0) throw new RecusaDaTela(`Somente PDF ou .zip: ${recusados.map(f => f.name).join(", ")}`);
-      for (const f of todos) {
-        const fd = new FormData();
+  async function subir(arquivos: File[]) {
+    porSubir.current.push(...arquivos);
+    setFila(l => [...l.filter(x => !arquivos.includes(x.arquivo)), ...arquivos.map(arquivo => ({ arquivo }))]);
+    if (subindo.current) return;                 // a volta que ja' corre leva os novos
+    subindo.current = true;
+    await mudar(async () => {
+      const entraram: string[] = [];
+      let recusou = false, conferir = false;
+      for (let f = porSubir.current.shift(); f; f = porSubir.current.shift()) {
+        const arquivo = f, fd = new FormData();
         fd.append("tipo", "anexo");
-        fd.append("arquivo", f);
-        await apiForm(`/api/protocolos/${protocoloId}/pecas`, fd);
+        fd.append("arquivo", arquivo);
+        try {
+          await envio.enviar(`/api/protocolos/${pid}/pecas`, fd);
+          entraram.push(arquivo.name);
+          setFila(l => l.filter(x => x.arquivo !== arquivo));
+        } catch (x) {
+          recusou = true;
+          conferir ||= mensagem(x) === SEM_RESPOSTA_DO_ENVIO;      // pode ter entrado: a lista de anexos responde
+          aoRecusar(x);
+          setFila(l => l.map(y => (y.arquivo === arquivo ? { arquivo, motivo: mensagem(x) } : y)));
+        }
       }
-      await aoMudar();
-      setAberto(false);
+      subindo.current = false;
+      if (entraram.length > 0) mostrar(entraram.length === 1 ? { titulo: "Documento anexado.", texto: entraram[0] } : { titulo: `${entraram.length} documentos anexados.` });
+      if (entraram.length > 0 || conferir) await reler();
+      if (!recusou) setAberto(false);
     });
   }
+  return {
+    aberto, setAberto, envio, fila, tipoErrado, link, setLink, subir,
+    escolher(arquivos: File[]) {
+      const recusados = arquivos.filter(f => !/\.(pdf|zip)$/i.test(f.name));
+      setTipoErrado(recusados.length > 0 ? `Somente PDF ou .zip: ${recusados.map(f => f.name).join(", ")}` : "");
+      if (recusados.length === 0 && arquivos.length > 0) void subir(arquivos);
+    },
+    desistir: (arquivo: File) => setFila(l => l.filter(x => x.arquivo !== arquivo)),
+    fechar() { setLink({ nome: "", url: "" }); setAberto(false); },
+  };
+}
+
+/** "Anexar documento ou link do OneDrive": o PDF ou .zip a mais no e-mail (vai sempre solto) ou o link do arquivo
+ *  grande, que entra no corpo e nao conta no limite dos anexos. Cada documento tem a sua ficha: o da vez com o andamento,
+ *  os que esperam, e o recusado com o motivo e "Tentar novamente". */
+function AnexarDocumento({ documentos, botaoDoLink, aoAdicionarLink, recusa }: {
+  documentos: ReturnType<typeof useDocumentos>; botaoDoLink: { ocupado: boolean; disabled: boolean };
+  aoAdicionarLink: (nome: string, url: string) => Promise<void>; recusa: ReactNode;
+}) {
+  const id = useId();
+  const { aberto, setAberto, envio, fila, tipoErrado, link, setLink, subir, escolher, desistir } = documentos;
+  const [tentou, setTentou] = useState(false);
+  const { nome, url } = link;
+  const erroNome = tentou && !nome.trim() ? "Escreva o nome do arquivo." : undefined;
+  const erroUrl = tentou && !url.trim() ? "Cole o link do OneDrive." : undefined;
+  const daVez = envio.enviando ? envio.arquivos[0] : undefined;
+  const travado = envio.enviando || botaoDoLink.ocupado || botaoDoLink.disabled;
 
   function adicionarLink() {
     setTentou(true);
     if (!nome.trim()) { document.getElementById(`${id}-nome`)?.focus(); return; }
     if (!url.trim()) { document.getElementById(`${id}-url`)?.focus(); return; }
-    void agir("link", async () => {
-      await api(`/api/protocolos/${protocoloId}/links`, { method: "POST", body: JSON.stringify({ nome: nome.trim(), url: url.trim() }) });
-      await aoMudar();
-      setNome(""); setUrl(""); setTentou(false); setAberto(false);
-    });
+    void aoAdicionarLink(nome.trim(), url.trim());
   }
 
   return (
     <details className="medicao-recolhe" open={aberto} onToggle={ev => setAberto(ev.currentTarget.open)}>
       <summary className="k-botao k-botao--contorno k-botao--pequeno"><IconeKit nome="clipe" className="k-icone--16" />Anexar documento ou link do OneDrive</summary>
       <div className="k-pilha k-pilha--3">
-        <Soltar texto="Arraste o PDF ou .zip" linha varios aceitar=".pdf,.zip,application/pdf,application/zip" aoEscolher={anexar} desligado={ocupado} />
+        <Soltar texto="Arraste o PDF ou .zip" linha varios aceitar=".pdf,.zip,application/pdf,application/zip" aoEscolher={escolher} />
+        {tipoErrado && <Recusa>{tipoErrado}</Recusa>}
+        <FichaDoEnvio envio={{ ...envio, erro: "" }} aoTentar={() => {}} />
+        {fila.filter(x => x.arquivo !== daVez).map((x, i) => x.motivo
+          ? <FichaDoEnvio key={i} envio={{ ...envio, enviando: false, erro: x.motivo, arquivos: [x.arquivo], esquecer: () => desistir(x.arquivo) }}
+              aoTentar={f => void subir([f])} />
+          : <Arquivo key={i} nome={x.arquivo.name} detalhe="Na fila" />)}
         <p className="k-texto k-texto--pequeno k-texto-fraco medicao-centro">ou</p>
         <Campo rotulo="Nome do arquivo" id={`${id}-nome`} erro={erroNome}>
-          <input id={`${id}-nome`} className="k-campo__entrada" type="text" value={nome} maxLength={200} disabled={ocupado}
+          <input id={`${id}-nome`} className="k-campo__entrada" type="text" value={nome} maxLength={200} disabled={travado}
             placeholder="ex.: Diário de obra de outubro…" aria-invalid={erroNome ? true : undefined}
-            aria-describedby={erroNome ? `${id}-nome-erro` : undefined} onChange={ev => setNome(ev.target.value)} />
+            aria-describedby={erroNome ? `${id}-nome-erro` : undefined} onChange={ev => setLink({ nome: ev.target.value, url })} />
         </Campo>
         <Campo rotulo="Link do OneDrive" id={`${id}-url`} erro={erroUrl}>
           <input id={`${id}-url`} className="k-campo__entrada" type="url" name="link_url" value={url} maxLength={2100} autoComplete="off"
-            spellCheck={false} placeholder="https://…sharepoint.com/…" disabled={ocupado} aria-invalid={erroUrl ? true : undefined}
-            aria-describedby={erroUrl ? `${id}-url-erro` : undefined} onChange={ev => setUrl(ev.target.value)} />
+            spellCheck={false} placeholder="https://…sharepoint.com/…" disabled={travado} aria-invalid={erroUrl ? true : undefined}
+            aria-describedby={erroUrl ? `${id}-url-erro` : undefined} onChange={ev => setLink({ nome, url: ev.target.value })} />
         </Campo>
-        <div><Botao pequeno disabled={ocupado} onClick={adicionarLink}>Adicionar link</Botao></div>
+        <div><Botao pequeno ocupado={botaoDoLink.ocupado} gerundio="Adicionando…" disabled={travado && !botaoDoLink.ocupado} onClick={adicionarLink}>Adicionar link</Botao></div>
+        {recusa}
       </div>
     </details>
   );
 }
-
