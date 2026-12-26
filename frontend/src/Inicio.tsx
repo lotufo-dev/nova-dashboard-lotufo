@@ -482,7 +482,10 @@ export default function Inicio({ ir, usuario }: { ir: Ir; usuario: Usuario }) {
     };
   };
   const pedidos = doOrgao.filter(a => !SO_DO_SIGA.has(a.tipo)).map(itemDeAviso);
-  const outrosSiga = verSiga ? doOrgao.filter(a => a.tipo === "siga_parado" && !comOrgao.some(x => x.contrato_id === a.contrato_id)).map(itemDeAviso) : [];
+  // pela medicao, e nao pela obra: a medicao em analise ja' mostra o processo dela na propria linha; o da outra medicao da
+  // mesma obra (a que espera o pagamento) fica aqui
+  const comLinha = new Set(comOrgao.flatMap(x => x.medicao_ids));
+  const outrosSiga = verSiga ? doOrgao.filter(a => a.tipo === "siga_parado" && !comLinha.has(a.medicao_id ?? 0)).map(itemDeAviso) : [];
   const fat: ItemEspera[] = comFaturamento.map(x => ({
     chave: `fat-${x.contrato_id}-${x.medicao_id}`,
     titulo: <Link className="k-link" para={destinoDaLinha(x)} ir={ir}>{[x.medicao, x.obra].filter(Boolean).join(" · ")}</Link>,

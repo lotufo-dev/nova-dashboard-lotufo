@@ -248,6 +248,18 @@ describe("Início no kit", () => {
     expect(limpo(fat)).not.toContain("Ponte Mu");
   });
 
+  it("Outros processos: o processo parado de uma medição fica quando outra medição da mesma obra está em análise", async () => {
+    const parado = (medicao_id: number, contrato_id: number, processo: number) => aviso({ tipo: "siga_parado", contrato_id, medicao_id,
+      obra: "Rodovia Gama", mensagem: `processo ${processo} sem movimentação há 36 dias úteis`, destino: { tela: "siga", processo } });
+    // a obra 12 tem a medição 120 em análise no órgão (a linha de cima já mostra o processo dela) e a 118 esperando pagamento
+    await abrir(OPERA, {}, LISTA, [parado(120, 12, 501), parado(118, 12, 502), parado(90, 9, 503)]);
+    const org = regiao(/^Do órgão/);
+    expect(limpo(org)).toContain("Outros processos sem movimentação 2");
+    expect(within(org).getByRole("link", { name: /^processo 502 / }).getAttribute("href")).toBe("/siga/processos/502");
+    expect(within(org).getByRole("link", { name: /^processo 503 / })).toBeTruthy();
+    expect(limpo(org)).not.toContain("processo 501");
+  });
+
   it("a diretoria lê o próximo ato em vez do botão e não pede os processos do SIGA", async () => {
     const { pedidos } = await abrir(DIRETORIA);
     expect(within(regiao(/^Medições/)).queryByRole("link", { name: /Gerar espelho/ })).toBeNull();
