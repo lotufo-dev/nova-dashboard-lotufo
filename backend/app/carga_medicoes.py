@@ -506,39 +506,35 @@ def _paga_no_rm(conn, nota_ids: list[int]) -> tuple[bool, str | None]:
 
 
 def _avisar_nf_solta(conn, li: dict, coligada: int | None) -> None:
-    """A linha de medicao que ja' existe nao liga nota. Se a NF dela nao e' desta medicao no banco, o ensaio diz por que:
-    foi desligada a' mao (o CSV e' que esta' velho), esta' em outra medicao, ou esta' solta no RM. So' neste ultimo caso
-    manda ligar: religar a que a correcao desligou devolveria a nota a' medicao errada, e a paga nao se desfaz."""
+    """A linha de medicao que ja' existe nao liga nota. Se nenhuma nota com o numero da NF dela esta' nesta medicao, o
+    ensaio lista cada uma que tem esse numero e onde ela esta'. So' os fatos, sem concluir qual e' a certa nem se o CSV
+    esta' velho: o numero se repete no RM (outra prefeitura, outra serie), e quem desempata e' o documento."""
     if coligada is None:
         return
-    from app import medicoes, nome_obra, sincronizacao_rm   # import local: medicoes importa sincronizacao_rm, que importa notas
+    from app import correcao_medicoes, medicoes, nome_obra, sincronizacao_rm   # import local: todos importam medicoes
     mid = li["medicao_id"]
+    aqui = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
     for nf in li["dados"]["nfs"]:
-        nota = "SELECT id FROM notas_fiscais WHERE coligada=? AND situacao='ativa' AND (numero=? OR numero_int=?)"
-        chave = (coligada, nf, _numero_nf(nf))
-        if not conn.execute(nota, chave).fetchone():
+        notas = conn.execute("SELECT * FROM notas_fiscais WHERE coligada=? AND situacao='ativa' AND (numero=? OR numero_int=?) "
+                             "ORDER BY id", (coligada, nf, _numero_nf(nf))).fetchall()
+        em = {n["id"]: conn.execute("SELECT m.* FROM nf_alocacoes a JOIN medicoes m ON m.id=a.medicao_id WHERE a.nota_id=? "
+                                    "AND a.desfeita_em IS NULL ORDER BY m.id", (n["id"],)).fetchall() for n in notas}
+        if not notas or any(m["id"] == mid for ms in em.values() for m in ms):
             continue
-        em = conn.execute(f"SELECT DISTINCT m.id, m.numero, m.tipo, m.competencia, m.contrato_id FROM nf_alocacoes a "
-                          f"JOIN medicoes m ON m.id=a.medicao_id WHERE a.desfeita_em IS NULL AND a.nota_id IN ({nota}) "
-                          "ORDER BY m.id", chave).fetchall()
-        if any(m["id"] == mid for m in em):
-            continue
-        aqui = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
-        onde = " e na ".join(f"{medicoes.nome_medicao(m['numero'], m['tipo']).lower()} ({m['competencia']})"
-                             + (f" da obra {nome_obra.do_contrato(conn, m['contrato_id'])}" if m["contrato_id"] != aqui else "")
-                             for m in em)
-        desligada = conn.execute(f"SELECT motivo_desfazer FROM nf_alocacoes WHERE medicao_id=? AND desfeita_em IS NOT NULL "
-                                 f"AND motivo_desfazer LIKE ? AND nota_id IN ({nota}) ORDER BY id DESC LIMIT 1",
-                                 (mid, sincronizacao_rm.MOTIVO_A_MAO + "%", *chave)).fetchone()
-        if desligada:
-            aviso = (f"NF {nf} foi desligada desta medição ({desligada[0]}): a linha do CSV está desatualizada"
-                     + (f"; hoje ela está na {onde}" if onde else ""))
-        elif onde:
-            aviso = f"NF {nf} está na {onde}, e não nesta: confira no documento"
-        else:
-            aviso = (f"NF {nf} não está ligada a esta medição, e a carga não liga nota em medição que já existe: use "
-                     "ligar_nf (corrigir-medicoes)")
-        li.setdefault("avisos", []).append(aviso)
+        lista = []
+        for n in notas:
+            desligada = conn.execute("SELECT motivo_desfazer FROM nf_alocacoes WHERE medicao_id=? AND nota_id=? AND desfeita_em "
+                                     "IS NOT NULL AND motivo_desfazer LIKE ? ORDER BY id DESC LIMIT 1",
+                                     (mid, n["id"], sincronizacao_rm.MOTIVO_A_MAO + "%")).fetchone()
+            onde = " e na ".join(f"{medicoes.nome_medicao(m['numero'], m['tipo']).lower()} ({m['competencia']})"
+                                 + (f" da obra {nome_obra.do_contrato(conn, m['contrato_id'])}" if m["contrato_id"] != aqui else "")
+                                 for m in em[n["id"]])
+            lista.append(correcao_medicoes._descrever_nota(n) + (f", desligada desta medição ({desligada[0]})" if desligada else "")
+                         + (f", na {onde}" if onde else ", sem medição"))
+        li.setdefault("avisos", []).append(
+            f"NF {nf} não está ligada a esta medição, e a carga não liga nota em medição que já existe. Com esse número há: "
+            + "; ".join(lista) + ". Confira no documento"
+            + ("" if all(em.values()) else ": se for desta medição, ligue com ligar_nf (corrigir-medicoes)"))
 
 
 def _classificar_cancelamento(item: dict, d: dict, m, existentes: dict, grupos: dict) -> dict:

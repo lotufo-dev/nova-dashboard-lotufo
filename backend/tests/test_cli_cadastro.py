@@ -864,7 +864,8 @@ def test_ensaio_da_carga_diz_a_nota_que_a_gravacao_nao_liga_e_a_que_liga(tmp_pat
     # rodar de novo: a linha e' "igual", e o ensaio diz que a nota solta segue solta
     _, saida = _ensaio(tmp_path, linhas[:2], capsys)
     assert "igual" in saida and "AVISO: NF 101 não está ligada a esta medição, e a carga não liga nota em medição que já " \
-        "existe: use ligar_nf (corrigir-medicoes)" in saida
+        "existe. Com esse número há: idmov 9001 (sem série, emissão 2025-05-28, R$ 412.345,66), sem medição. Confira no " \
+        "documento: se for desta medição, ligue com ligar_nf (corrigir-medicoes)" in saida
 
 
 def _corrigir_medicoes(tmp_path, capsys, *linhas):
@@ -877,7 +878,7 @@ def _corrigir_medicoes(tmp_path, capsys, *linhas):
 
 def test_ensaio_da_linha_que_ja_existe_diz_onde_a_nota_esta(tmp_path, monkeypatch, capsys):
     """A linha de medicao que ja' existe nao liga nota. O ensaio parte da medicao da linha: calado se a nota ja' e'
-    dela, e sem mandar ligar a que a correcao desligou nem a que esta' em outra."""
+    dela; senao, diz onde esta' a nota, com o motivo de quem a desligou."""
     conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
     nid = _nf_no_rm(conn, 101, 9001, 1000001, 900001, 0, 0)
     sem_nf = "2;2;execucao;2025-05;;10.000,01;;;;;;;boletim"
@@ -891,22 +892,63 @@ def test_ensaio_da_linha_que_ja_existe_diz_onde_a_nota_esta(tmp_path, monkeypatc
     conn.commit()
     # em outra medicao: diz em qual
     _, saida = _ensaio(tmp_path, [CAB, sem_nf.replace(";;boletim", ";101;boletim")], capsys)
-    assert "AVISO: NF 101 está na medição 1 de execução (2025-04), e não nesta: confira no documento" in saida
+    nota = "idmov 9001 (sem série, emissão 2025-05-28, R$ 10.000,01)"
+    assert f"Com esse número há: {nota}, na medição 1 de execução (2025-04). Confira no documento\n" in saida
     assert "ligar_nf" not in saida
-    # desligada desta pela correcao: o CSV e' que esta' velho
+    # desligada desta pela correcao: o motivo vai junto (a nota pode ser de outra, ou ter saido por engano)
     _corrigir_medicoes(tmp_path, capsys, "- {operacao: desligar_nf, medicao_id: 1, nf: 101, fonte: PDF da nota}")
     _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
-    assert ("AVISO: NF 101 foi desligada desta medição (Desfeita à mão: PDF da nota): a linha do CSV está "
-            "desatualizada") in saida and "ligar_nf" not in saida
+    assert (f"{nota}, desligada desta medição (Desfeita à mão: PDF da nota), sem medição. Confira no documento: se for "
+            "desta medição, ligue com ligar_nf") in saida
     _corrigir_medicoes(tmp_path, capsys, "- {operacao: ligar_nf, medicao_id: 2, nfs: [101], fonte: PDF da nota}")
     _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
-    assert "desatualizada; hoje ela está na medição 2 de execução (2025-05)" in saida
+    assert ("desligada desta medição (Desfeita à mão: PDF da nota), na medição 2 de execução (2025-05). Confira no "
+            "documento\n") in saida
     # o vinculo que o RM desfez (nao uma pessoa) e a nota de volta: solta, pede o ligar_nf
     conn.execute("DELETE FROM nf_alocacoes WHERE medicao_id=2")
     conn.execute("UPDATE nf_alocacoes SET motivo_desfazer='NF excluída no RM' WHERE nota_id=?", (nid,))
     conn.commit()
     _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
-    assert "NF 101 não está ligada a esta medição" in saida and "use ligar_nf" in saida
+    assert f"{nota}, sem medição. Confira no documento: se for desta medição, ligue com ligar_nf" in saida
+
+
+def test_ensaio_da_linha_que_ja_existe_diz_cada_nota_de_mesmo_numero(tmp_path, monkeypatch, capsys):
+    """O numero se repete no RM: a 101 desta obra e a de outra prefeitura. O ensaio diz onde esta' cada uma."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 101, 9777, 1000001, 900001, 0, 0)
+    linha = "1;1;execucao;2025-04;;10.000,01;;;;;;101;boletim"
+    assert _gravar(capsys, _csv(tmp_path, [linha + ";;"]))[0] == 0
+    _nf_no_rm(conn, 101, 9001, 1000001, 900001, 0, 0)            # a certa chega depois, e a correcao desliga a outra
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: desligar_nf, medicao_id: 1, nf: 101, fonte: NF de outra prefeitura}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert ("Com esse número há: idmov 9777 (sem série, emissão 2025-05-28, R$ 10.000,01), desligada desta medição (Desfeita "
+            "à mão: NF de outra prefeitura), sem medição; idmov 9001 (sem série, emissão 2025-05-28, R$ 10.000,01), sem "
+            "medição. Confira no documento: se for desta medição, ligue com ligar_nf") in saida
+    # a outra vai para a medicao dela: a certa segue a' vista, sem medicao
+    cid2 = conn.execute("SELECT id FROM contratos WHERE nome_curto='Obra Encerrada'").fetchone()[0]
+    m2 = _existente(conn, cid2, 3, "2025-05", 1000001, None)
+    conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem) "
+                 "SELECT ?, id, valor_centavos, 'manual' FROM notas_fiscais WHERE idmov=9777", (m2,))
+    conn.commit()
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "na medição 3 de execução (2025-05) da obra" in saida and "; idmov 9001 (" in saida and "ligue com ligar_nf" in saida
+    # a que sobrou se liga pelo idmov que o ensaio disse, e o aviso some
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: ligar_nf, medicao_id: 1, nfs: [{idmov: 9001}], fonte: PDF da nota}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "igual" in saida and "AVISO" not in saida
+
+
+def test_ensaio_da_medicao_reaberta_diz_a_nota_que_o_cancelamento_desligou(tmp_path, monkeypatch, capsys):
+    """Cancelar por engano desliga a nota, e reabrir manda usar `ligar_nf`: o ensaio da carga diz o mesmo."""
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    _nf_no_rm(conn, 101, 9001, 1000001, 900001, 0, 0)
+    linha = "1;1;execucao;2025-04;;10.000,01;;;;;;101;boletim"
+    assert _gravar(capsys, _csv(tmp_path, [linha + ";;"]))[0] == 0
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: cancelar, medicao_id: 1, fonte: planilha antiga}")
+    _corrigir_medicoes(tmp_path, capsys, "- {operacao: reabrir, medicao_id: 1, fonte: cancelada por engano}")
+    _, saida = _ensaio(tmp_path, [CAB, linha], capsys)
+    assert "desligada desta medição (Desfeita à mão: " in saida and "se for desta medição, ligue com ligar_nf" in saida
+    assert "desatualizada" not in saida
 
 
 def test_carregar_medicoes_com_erro_ou_conflito_nao_grava_nada(tmp_path, monkeypatch, capsys):
