@@ -99,13 +99,22 @@ def _data(texto: str, campo: str) -> str | None:
     raise ValueError(f"{campo} inválida: {texto!r} (use DD/MM/AAAA)")
 
 
-def _valor(texto: str, campo: str) -> int | None:
+def _valor(texto: str, campo: str, tipo: str = "execucao") -> int | None:
+    """Issue #589: so' o pedido do reajuste aceita valor negativo, como na tela (`medicoes.definir_valor`)."""
+    from app import medicoes   # import local: medicoes importa sincronizacao_rm, que importa notas
     if not texto:
         return None
     try:
-        return dinheiro.parse_brl(texto)
+        valor = dinheiro.parse_brl_com_sinal(texto)
     except ValueError as e:
         raise ValueError(f"{campo}: {texto!r}: {e}") from None
+    try:
+        medicoes.conferir_sinal(tipo, valor)
+    except ValueError as e:
+        raise ValueError(f"{campo}: {e}") from None
+    if campo == "valor aprovado" and valor < 0:
+        raise ValueError(f"{campo}: O aprovado não aceita valor negativo")
+    return valor
 
 
 def _ler_texto(caminho: Path) -> str:
@@ -210,8 +219,8 @@ def _interpretar(bruto: dict, janela: tuple[str, str] | None) -> dict:
             "data_envio": data_envio, "data_recebimento": data_recebimento,
             "numero_orgao": int(numero_orgao) if numero_orgao else None,
             "periodo": _periodo(bruto.get("periodo", "")),
-            "valor_pedido": _valor(bruto.get("valor_pedido", ""), "valor pedido"),
-            "valor_aprovado": _valor(bruto.get("valor_aprovado", ""), "valor aprovado"),
+            "valor_pedido": _valor(bruto.get("valor_pedido", ""), "valor pedido", tipo),
+            "valor_aprovado": _valor(bruto.get("valor_aprovado", ""), "valor aprovado", tipo),
             "data_aprovacao": _data(bruto.get("data_aprovacao", ""), "data da aprovação"),
             "meio": MEIOS[_normalizar(meio)] if meio else None,
             "processo_orgao": bruto.get("processo_orgao") or None,

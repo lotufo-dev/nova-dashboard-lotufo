@@ -7,6 +7,7 @@ import pytest
 
 from app import diretoria, inicio, medicoes, resumo_medicoes
 from tests.test_correcao_medicoes import _ativas, _correcoes, _estado, _ligar, _medicao, _nota, _rodar, cenario  # noqa: F401
+from tests.test_correcao_pedido import _espelho
 
 HOJE = datetime.date(2026, 11, 17)
 DEVOLVER = {"operacao": "devolver", "novo": "em_analise", "data": "2026-10-02", "processo": "PROC-77/26",
@@ -396,3 +397,81 @@ def test_registrar_recebimento_data_divergente_e_nota_partilhada(cenario):
     assert not any("fica na reconciliação" in d for d in detalhes)
     from app import sincronizacao_rm
     assert all(r["nota_id"] != nid for r in sincronizacao_rm._recebidas_sem_baixa(c))
+
+
+# ------------------------------------------------------------------ reajuste negativo absorvido (issue #589)
+
+def _par(c, cid, estado, numero=1):
+    """Execucao de R$ 10.000,00 e reajuste de -R$ 1.000,01 no mesmo espelho: a nota do par e' a de R$ 8.999,99."""
+    exe = _medicao(c, cid, numero, estado=estado, valor=1_000_000)
+    rea = _medicao(c, cid, numero, estado=estado, tipo="reajuste", valor=-100_001)
+    eid = _espelho(c, cid, exe, numero, 1_000_000)
+    c.execute("INSERT INTO espelho_medicoes (espelho_id, medicao_id, valor_centavos, valor_com_sinal_centavos) "
+              "VALUES (?,?,NULL,-100001)", (eid, rea))
+    c.commit()
+    assert medicoes.absorvida(c, rea)
+    return exe, rea
+
+
+def test_ligar_nf_compara_com_o_valor_ja_com_o_reajuste_negativo(cenario):
+    c, cid, uid = cenario
+    exe, rea = _par(c, cid, "protocolada")
+    _nota(c, 501, valor=899_999, paga=True)
+    item = _rodar(c, uid, [{"operacao": "ligar_nf", "medicao_id": exe, "nfs": [501], "fonte": "NF no RM"}])["itens"][0]
+    assert item["situacao"] == "feito" and "recebida (baixa no RM)" in item["detalhes"][0], item
+    assert not any("AVISO" in d for d in item["detalhes"])
+    assert (_estado(c, exe), _estado(c, rea)) == ("recebida", "recebida")
+
+
+def test_ligar_nf_do_valor_cheio_avisa_que_passa_do_valor_do_par(cenario):
+    c, cid, uid = cenario
+    exe, _ = _par(c, cid, "protocolada")
+    _nota(c, 502, valor=1_000_000)
+    item = _rodar(c, uid, [{"operacao": "ligar_nf", "medicao_id": exe, "nfs": [502], "fonte": "NF no RM"}])["itens"][0]
+    assert any("mais que a medição, que vale R$ 8.999,99, já com o reajuste negativo" in d for d in item["detalhes"]), item
+
+
+def test_cancelar_duplicata_recebida_leva_o_reajuste_absorvido(cenario):
+    c, cid, uid = cenario
+    exe, rea = _par(c, cid, "recebida")
+    verdadeira = _medicao(c, cid, 7, estado="recebida", valor=1_000_000)
+    item = _rodar(c, uid, [{"operacao": "cancelar", "medicao_id": exe, "duplicata_de": verdadeira,
+                            "motivo": "lançada duas vezes", "fonte": "planilha"}])["itens"][0]
+    assert (_estado(c, exe), _estado(c, rea), _estado(c, verdadeira)) == ("cancelada", "cancelada", "recebida")
+    assert f"medição 1 de reajuste (id {rea}) acompanha a execução: recebida → cancelada" in item["detalhes"]
+    evento = json.loads(c.execute("SELECT depois FROM audit_log WHERE acao='medicao.estado' AND entidade_id=? "
+                                  "ORDER BY id DESC LIMIT 1", (str(rea),)).fetchone()[0])
+    assert evento["estado"] == "cancelada" and evento["execucao_id"] == exe and evento["fonte"] == "planilha"
+
+
+def test_cancelar_duplicata_confere_a_verdadeira_pelo_valor_com_o_reajuste_negativo(cenario):
+    """A verdadeira com a nota do par (o liquido) esta' coberta: nao ha' nota a religar nela."""
+    c, cid, uid = cenario
+    verdadeira, _ = _par(c, cid, "recebida")
+    _ligar(c, verdadeira, _nota(c, 503, valor=899_999), valor=899_999)
+    duplicata = _medicao(c, cid, 8, estado="recebida", valor=899_999)
+    _ligar(c, duplicata, _nota(c, 504, valor=899_999), valor=899_999)
+    item = _rodar(c, uid, [{"operacao": "cancelar", "medicao_id": duplicata, "duplicata_de": verdadeira,
+                            "motivo": "lançada duas vezes", "fonte": "planilha"}])["itens"][0]
+    assert item["situacao"] == "feito" and not any("AVISO" in d for d in item["detalhes"]), item
+
+
+def test_cancelar_e_reabrir_trazem_de_volta_o_reajuste_absorvido(cenario):
+    c, cid, uid = cenario
+    exe, rea = _par(c, cid, "protocolada")
+    item = _rodar(c, uid, [{"operacao": "cancelar", "medicao_id": exe, "fonte": "ofício"}])["itens"][0]
+    assert f"medição 1 de reajuste (id {rea}) acompanha a execução: protocolada → cancelada" in item["detalhes"]
+    ops = [{"operacao": "reabrir", "medicao_id": exe, "fonte": "cancelada por engano"}]
+    ensaio = _rodar(c, uid, ops, ensaio=True)["itens"][0]
+    assert (_estado(c, exe), _estado(c, rea)) == ("cancelada", "cancelada")
+    item = _rodar(c, uid, ops)["itens"][0]
+    assert item["detalhes"] == ensaio["detalhes"]
+    assert f"medição 1 de reajuste (id {rea}) acompanha a execução: cancelada → protocolada" in item["detalhes"]
+    assert (_estado(c, exe), _estado(c, rea)) == ("protocolada", "protocolada")
+    assert _linha(c, rea)["congelada"] == 1 and _linha(c, rea)["valor_protocolado_centavos"] == -100_001
+    assert _rodar(c, uid, ops)["ja_feitos"] == 1
+    # a medicao sem reajuste absorvido continua como sempre: so' ela muda
+    so = _medicao(c, cid, 9, estado="cancelada")
+    outro = _medicao(c, cid, 9, estado="cancelada", tipo="reajuste", valor=1_001)
+    _rodar(c, uid, [{"operacao": "reabrir", "medicao_id": so, "fonte": "engano"}])
+    assert (_estado(c, so), _estado(c, outro)) == ("protocolada", "cancelada")

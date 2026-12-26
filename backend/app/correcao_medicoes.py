@@ -266,6 +266,22 @@ def _recebimentos(conn, mid: int) -> str:
     return "; recebida (baixa no RM)" if _medicao_por_id(conn, mid)["estado"] == "recebida" else ""
 
 
+def _levar_absorvidas(conn, uid: int, m, novo: str, fonte: str) -> None:
+    """Issue #589: o reajuste negativo que o espelho da execucao absorveu nao tem marco proprio. Onde a correcao muda o
+    estado da execucao sem passar por `medicoes.mudar_estado` (que ja' o leva), ele vai junto, com o motivo dele."""
+    if m["tipo"] != "execucao":
+        return
+    for r in medicoes.absorvidas(conn, m["id"]):
+        if (r["estado"] in ENCERRADAS) == (novo in ENCERRADAS):
+            continue
+        cur = conn.execute("UPDATE medicoes SET estado=?, congelada=CASE WHEN ?='protocolada' THEN 1 ELSE congelada END "
+                           "WHERE id=? AND estado=?", (novo, novo, r["id"], r["estado"]))
+        db.exigir_uma_linha(cur, "Estado da medição de reajuste mudou concorrentemente; tente novamente")
+        auditoria.registrar(conn, uid, "medicao.estado", "medicao", r["id"], {"estado": r["estado"]},
+                            {"estado": novo, "motivo": medicoes.ACOMPANHA_A_EXECUCAO, "execucao_id": m["id"],
+                             "origem": ORIGEM, "fonte": fonte})
+
+
 # ------------------------------------------------------------------ operacoes
 # Cada uma devolve (estado novo, detalhes) ou levanta _JaFeito / ValueError.
 
@@ -333,6 +349,7 @@ def _cancelar(conn, uid, m, op, fonte):
         notas_v = _nfs_ativas(conn, v["id"])
         valor_v = v["valor_atestado_centavos"] if v["valor_atestado_centavos"] is not None \
             else v["valor_protocolado_centavos"]
+        valor_v = medicoes.valor_do_par(conn, v["id"], valor_v)     # issue #589: a nota ja' vem com o abatimento
         for col in dict.fromkeys(a["coligada"] for a in desligadas):
             da_col = [n for n in notas_v if n["coligada"] == col]
             alvo = contratos.cota(valor_v, pct) if col == lotufo else valor_v
@@ -351,6 +368,7 @@ def _cancelar(conn, uid, m, op, fonte):
                             {"estado": m["estado"], "motivo": m["motivo_represamento"]},
                             {"estado": "cancelada", "motivo": texto, "origem": ORIGEM, "fonte": fonte,
                              "duplicata_de": op["_duplicata"]["duplicata_de"]})
+        _levar_absorvidas(conn, uid, m, "cancelada", fonte)
     else:
         medicoes.mudar_estado(conn, uid, m["id"], "cancelada", texto, origem=ORIGEM)
     return detalhes
@@ -386,6 +404,7 @@ def _reabrir(conn, uid, m, op, fonte):
     auditoria.registrar(conn, uid, "medicao.estado", "medicao", m["id"],
                         {"estado": m["estado"], "motivo": m["motivo_represamento"]},
                         {"estado": "protocolada", "motivo": motivo, "origem": ORIGEM, "fonte": fonte})
+    _levar_absorvidas(conn, uid, m, "protocolada", fonte)
     if destino is not None:
         return _devolver(conn, uid, _medicao_por_id(conn, m["id"]), op, fonte)
     detalhes = []
@@ -585,13 +604,15 @@ def _ligar_nf(conn, uid, m, op, fonte):
     # Recebida sem a nota ligada (paga, mas o vinculo faltou) recebe a NF: o estado fica, so' o elo com o RM entra
     if m["estado"] in ENCERRADAS:
         raise ValueError(f"medição {medicoes.rotulo_estado(m['estado'])} não recebe NF")
-    valor = m["valor_atestado_centavos"] if m["valor_atestado_centavos"] is not None else m["valor_protocolado_centavos"]
+    cheio = m["valor_atestado_centavos"] if m["valor_atestado_centavos"] is not None else m["valor_protocolado_centavos"]
+    valor = medicoes.valor_do_par(conn, m["id"], cheio)     # issue #589: a nota ja' vem com o reajuste negativo abatido
+    com_abatimento = ", já com o reajuste negativo" if valor != cheio else ""
     soma = sum(n["valor_vinculo"] for n in _nfs_ativas(conn, m["id"]) if n["coligada"] == coligada) + sum(
         n["valor_centavos"] if parte is None else parte for n, _, parte in novas)
     cobre = valor is None or soma >= valor
     if not cobre and not parcial:
-        raise ValueError(f"as notas somam {dinheiro.format_brl(soma)} e a medição vale {dinheiro.format_brl(valor)} "
-                         "(se a medição foi faturada em mais notas e só estas vêm agora, use parcial: true)")
+        raise ValueError(f"as notas somam {dinheiro.format_brl(soma)} e a medição vale {dinheiro.format_brl(valor)}"
+                         f"{com_abatimento} (se a medição foi faturada em mais notas e só estas vêm agora, use parcial: true)")
     detalhes = []
     for nota, problema, parte in novas:
         sincronizacao_rm.alocar(conn, uid, nota["id"], m["id"], "manual", None, REGRA_NF, aceita_recebida=True,
@@ -618,7 +639,7 @@ def _ligar_nf(conn, uid, m, op, fonte):
         # sinal de nota de outra medicao (`notas.acima_da_medicao`): aqui o documento manda e a nota liga, mas o
         # recebimento pela baixa dela nao se desfaz pela correcao; quem le o ensaio precisa ver a diferenca
         detalhes.append(f"AVISO: as notas somam {dinheiro.format_brl(soma)}, mais que a medição, que vale "
-                        f"{dinheiro.format_brl(valor)}: confira se a nota é desta medição; se é de mais de uma, diga o "
+                        f"{dinheiro.format_brl(valor)}{com_abatimento}: confira se a nota é desta medição; se é de mais de uma, diga o "
                         "valor da parte ({idmov: N, valor: ...})")
     op["_forcado"] = [{"nf": n["numero"], "problema": p} for n, p, _ in novas if p]
     return detalhes
@@ -1391,7 +1412,13 @@ def _aplicar(conn, uid: int, op, item: dict) -> None:
     item["alvo"], item["antes"] = _rotulo(conn, m), m["estado"]
     antes = _foto(conn, m["id"])
     op = dict(op)
+    do_par = {r["id"]: r["estado"] for r in medicoes.absorvidas(conn, m["id"])}     # issue #589: mudam junto com ela
     detalhes = EXECUTORES[nome](conn, uid, m, op, fonte)
+    for rid, estado in do_par.items():
+        r = _medicao_por_id(conn, rid)
+        if r["estado"] != estado:
+            detalhes.append(f"{medicoes.nome_medicao(r['numero'], r['tipo']).lower()} (id {rid}) acompanha a execução: "
+                            f"{medicoes.rotulo_estado(estado)} → {medicoes.rotulo_estado(r['estado'])}")
     depois = _foto(conn, m["id"])
     auditoria.registrar(conn, uid, "medicao.correcao_cadastro", "medicao", m["id"], antes,
                         {**depois, "operacao": nome, "fonte": fonte, "origem": ORIGEM,
