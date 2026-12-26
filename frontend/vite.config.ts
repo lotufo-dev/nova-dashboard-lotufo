@@ -19,8 +19,34 @@ export const folhaSemSegurar: Plugin = {
   },
 };
 
+/** Escreve no index.html os arquivos (JS e folhas) de cada tela que chega sob demanda, que o app guarda na folga do navegador
+ *  (`guardarNaFolga`, src/sobDemanda.ts). O maior primeiro; o que a pagina ja' baixou na entrada fica de fora. */
+export const arquivosDasTelas: Plugin = {
+  name: "arquivos-das-telas",
+  apply: "build",
+  transformIndexHtml: {
+    order: "post",
+    handler: (html, { bundle = {} }) => {
+      const peso = (f: string) => { const x = bundle[f]; return x?.type === "chunk" ? x.code.length : x?.source.length ?? 0; };
+      const telas = Object.values(bundle).flatMap(tela => {
+        if (tela.type !== "chunk" || !tela.isDynamicEntry) return [];
+        const arquivos = new Set<string>();
+        const juntar = (f: string) => {
+          const x = bundle[f];
+          if (x?.type !== "chunk" || arquivos.has(f) || html.includes(`"/${f}"`)) return;
+          for (const a of [f, ...(x.viteMetadata?.importedCss ?? [])]) arquivos.add(a);
+          x.imports.forEach(juntar);
+        };
+        juntar(tela.fileName);
+        return [[tela.name, [...arquivos].sort((a, b) => peso(b) - peso(a)).map(f => `/${f}`)] as const];
+      });
+      return html.replace("</body>", () => `  <script type="application/json" id="arquivos-das-telas">${JSON.stringify(Object.fromEntries(telas))}</script>\n  </body>`);
+    },
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), folhaSemSegurar],
+  plugins: [react(), folhaSemSegurar, arquivosDasTelas],
   server: { proxy: { "/api": "http://localhost:8080" } },
   // Testes de frontend (fase 3,5): vitest + jsdom, arquivos `*.test.ts(x)` ao lado do
   // que testam. `npm test` roda uma vez (CI); `npx vitest` fica observando.

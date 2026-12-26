@@ -5,8 +5,9 @@
 // rede caida), o erro segue para o ErrorBoundary.
 
 import { lazy, type ComponentType } from "react";
+import { pode } from "./permissoes";
 import type { Rota } from "./rota";
-import { contarPedido } from "./velocidade";
+import { contarPedido, depoisDaTela } from "./velocidade";
 
 export const MARCA_RECARREGOU = "dashboard:recarregou-por-versao";
 
@@ -63,4 +64,34 @@ export function carregarComRecarga<T>(carregar: Pedaco<T>, recarregar: () => voi
     recarregar();
     return new Promise<T>(() => {});   // a pagina vai embora; a tela fica no "carregando" ate' la'
   });
+}
+
+/** As outras telas que a pessoa pode abrir, pelo nome do arquivo, as do dia a dia primeiro. As raras (Ancoras, a abertura do envio) nao entram. */
+export function telasDe(pessoa: { perfil: string; permissoes?: readonly string[] }): string[] {
+  return ["MedicaoPagina", "ObraPagina", "Financeiro", "Documentos", ...(pode(pessoa, "ver_siga") ? ["SigaPagina", "ProcessoPagina"] : []),
+    ...(pessoa.perfil !== "diretoria" ? ["MedicaoNova"] : []), ...(pode(pessoa, "ver_licitacoes") ? ["Licitacoes"] : []),
+    ...(pessoa.perfil === "admin" ? ["Admin"] : []), "AvisosPagina", "MinhaConta"];
+}
+
+const ESPERA_DA_FOLGA_MS = 2_000;
+
+/** Com a tela aberta pronta, guarda no navegador os arquivos das outras: o primeiro clique em cada uma nao espera o download. Comeca 2 s
+ *  depois (a moldura e o clique de quem ja' sabe aonde vai passam na frente), um arquivo por vez e com pouca pressa: o clique feito no meio
+ *  encontra a rede livre. Nao com a economia de dados ligada. Para no primeiro que falhar (rede caida, arquivos trocados por um deploy): os
+ *  outros falhariam igual. Devolve o cancelamento. */
+export function guardarNaFolga(telas: string[]): () => void {
+  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return () => {};
+  // a construcao escreve no index.html os arquivos de cada tela (`arquivosDasTelas`, vite.config.ts); no desenvolvimento nao ha' nenhum
+  const arquivos = JSON.parse(document.getElementById("arquivos-das-telas")?.textContent ?? "{}") as Record<string, string[]>;
+  const fila = [...new Set(telas.flatMap(t => arquivos[t] ?? []))];
+  let desistir = () => {};
+  const proximo = () => {
+    const arquivo = fila.shift();
+    if (!arquivo) return;
+    desistir = depoisDaTela(() => {
+      fetch(arquivo, { priority: "low" }).then(async r => { if (r.ok) { await r.blob(); proximo(); } }).catch(() => {});
+    }, null);
+  };
+  const espera = setTimeout(proximo, ESPERA_DA_FOLGA_MS);
+  return () => { clearTimeout(espera); fila.length = 0; desistir(); };
 }

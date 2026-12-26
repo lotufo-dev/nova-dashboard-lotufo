@@ -65,3 +65,16 @@ describe("lista solta que rola", () => {
     expect(kit).toMatch(/\.k-lista-solta__item\s*\{[^}]*flex-shrink:\s*0/);
   });
 });
+
+describe("o esqueleto não pisca", () => {
+  const ESPERA = "k-esqueleto-espera 0s linear var(--k-espera-esqueleto) both";
+  it("a barra, o gráfico e o número carregando só aparecem se a leitura passar de 300 ms", () => {
+    expect(kit).toMatch(/--k-espera-esqueleto:\s*300ms;/);
+    expect(kit).toContain("@keyframes k-esqueleto-espera { from { visibility: hidden; } }");
+    const regra = (seletor: string) => { const i = kit.indexOf(`\n${seletor}`); return kit.slice(i, kit.indexOf("}", i)); };
+    for (const seletor of [".k-esqueleto {", ".k-esqueleto-grafico {", '.k-numero[data-estado~="carregando"] .k-numero__valor, .k-numeros']) {
+      expect(regra(seletor), seletor).toContain(ESPERA);
+    }
+  });
+});
+

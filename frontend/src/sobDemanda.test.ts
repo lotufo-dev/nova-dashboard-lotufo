@@ -1,7 +1,11 @@
+/// <reference types="node" />
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { createElement, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { baixarPedaco, baixarTela, carregarComRecarga, MARCA_RECARREGOU, PEDACOS, telaSobDemanda } from "./sobDemanda";
+import { baixarPedaco, baixarTela, carregarComRecarga, guardarNaFolga, MARCA_RECARREGOU, PEDACOS, telasDe, telaSobDemanda } from "./sobDemanda";
+import { FOLGA_MS, pedidoAcabou, pedidoComecou, TETO_DA_MOLDURA_MS, zerarPedidos } from "./velocidade";
 
 describe("tela sob demanda depois de um deploy (#1008)", () => {
   beforeEach(() => sessionStorage.clear());
@@ -71,5 +75,82 @@ describe("a tela que já está na mão", () => {
     await baixarPedaco(carregar).catch(() => {});
     expect(abrir(carregar).container.textContent).toBe("espera");
     expect(await screen.findByText("a tela")).toBeTruthy();
+  });
+});
+
+describe("os arquivos das outras telas vêm na folga", () => {
+  const perfil = (nome: string, ...permissoes: string[]) => telasDe({ perfil: nome, permissoes });
+  const passar = (ms = FOLGA_MS) => vi.advanceTimersByTimeAsync(ms);
+  // cada arquivo chega quando o teste mandar
+  let baixando: { arquivo: string; chegar: (status?: number) => void; cair: () => void }[] = [];
+  const pedidos = () => baixando.map(b => b.arquivo);
+  let cancelar = () => {};
+  beforeEach(() => {
+    zerarPedidos(); baixando = []; vi.useFakeTimers();
+    document.body.innerHTML = `<script type="application/json" id="arquivos-das-telas">${JSON.stringify({ MedicaoPagina: ["/m.js", "/comum.js"], ObraPagina: ["/o.js", "/comum.js"] })}</script>`;
+    vi.stubGlobal("fetch", vi.fn((arquivo: string) => new Promise((ok, nao) => {
+      baixando.push({ arquivo, chegar: (status = 200) => ok(new Response("x", { status })), cair: () => nao(new TypeError("Failed to fetch")) });
+    })));
+  });
+  afterEach(() => { cancelar(); vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ""; });
+
+  it("os das telas da pessoa, começando pela medição e pela obra; o que o perfil não abre não baixa", () => {
+    const diretoria = perfil("diretoria", "ver_paineis", "ver_siga"), engenharia = perfil("engenharia", "editar_cadastros", "ver_siga");
+    const admin = perfil("admin", "ver_siga", "ver_licitacoes");
+    expect(diretoria.slice(0, 2)).toEqual(["MedicaoPagina", "ObraPagina"]);
+    expect(diretoria).not.toContain("MedicaoNova");
+    expect(engenharia).toContain("MedicaoNova");
+    for (const tela of ["Admin", "Licitacoes"]) expect([...diretoria, ...engenharia]).not.toContain(tela);
+    expect(perfil("engenharia")).not.toContain("SigaPagina");
+    for (const tela of admin) expect(existsSync(join(process.cwd(), "src", `${tela}.tsx`)), tela).toBe(true);
+  });
+
+  it("um por vez, 2 s depois de entrar e só com a tela aberta pronta", async () => {
+    pedidoComecou();
+    cancelar = guardarNaFolga(["MedicaoPagina", "ObraPagina"]);
+    await passar(TETO_DA_MOLDURA_MS * 2);
+    expect(pedidos()).toEqual([]);                   // a tela aberta ainda le: espera quanto for
+    pedidoAcabou();
+    await passar();
+    expect(pedidos()).toEqual(["/m.js"]);
+    expect(fetch).toHaveBeenCalledWith("/m.js", { priority: "low" });
+    await passar(5_000);
+    expect(pedidos()).toEqual(["/m.js"]);            // o segundo espera o primeiro chegar
+    pedidoComecou();                                 // a pessoa clicou: a tela nova passa na frente
+    baixando[0].chegar();
+    await passar(5_000);
+    expect(pedidos()).toEqual(["/m.js"]);
+    pedidoAcabou();
+    for (const i of [1, 2]) { await passar(); baixando[i].chegar(); }
+    await passar();
+    expect(pedidos()).toEqual(["/m.js", "/comum.js", "/o.js"]);      // o que duas telas dividem baixa uma vez
+  });
+
+  it("não antes dos 2 s", async () => {
+    cancelar = guardarNaFolga(["ObraPagina"]);
+    await passar(1_999);
+    expect(pedidos()).toEqual([]);
+    await passar(1 + FOLGA_MS);
+    expect(pedidos()).toEqual(["/o.js"]);
+  });
+
+  it.each(["404", "rede"])("para no primeiro que falhar (%s), e quando a pessoa sai", async motivo => {
+    cancelar = guardarNaFolga(["ObraPagina"]);
+    await passar(2_000 + FOLGA_MS);
+    if (motivo === "404") baixando[0].chegar(404); else baixando[0].cair();
+    await passar(10_000);
+    guardarNaFolga(["MedicaoPagina"])();
+    await passar(10_000);
+    expect(pedidos()).toEqual(["/o.js"]);
+  });
+
+  it("com a economia de dados ligada, ou sem a lista na página (no desenvolvimento), não baixa nada", async () => {
+    vi.stubGlobal("navigator", { connection: { saveData: true } });
+    guardarNaFolga(["ObraPagina"]);
+    vi.stubGlobal("navigator", {});
+    document.body.innerHTML = "";
+    guardarNaFolga(["ObraPagina"]);
+    await passar(10_000);
+    expect(pedidos()).toEqual([]);
   });
 });

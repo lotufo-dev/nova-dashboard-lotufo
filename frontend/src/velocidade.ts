@@ -46,17 +46,17 @@ export function semContar<T>(pedir: () => T): T {
 export const FOLGA_MS = 100;
 export const TETO_DA_MOLDURA_MS = 6_000;
 
-/** Roda `f` quando os dados da tela chegaram (FOLGA_MS sem pedido dela no ar) ou, se ela demorar, em TETO_DA_MOLDURA_MS: o navegador
- *  abre seis ligacoes por vez, e a moldura disputava com o que a pessoa esta' esperando. Devolve o cancelamento. */
-export function depoisDaTela(f: () => void): () => void {
+/** Roda `f` quando os dados da tela chegaram (FOLGA_MS sem pedido dela no ar) ou, se ela demorar, passado o `teto` (null: espera quanto
+ *  for). O navegador abre seis ligacoes por vez, e a moldura disputava com o que a pessoa esta' esperando. Devolve o cancelamento. */
+export function depoisDaTela(f: () => void, teto: number | null = TETO_DA_MOLDURA_MS): () => void {
   let folga: ReturnType<typeof setTimeout> | undefined;
-  const desistir = () => { clearTimeout(folga); clearTimeout(teto); ouvintes.delete(olhar); };
+  const desistir = () => { clearTimeout(folga); clearTimeout(limite); ouvintes.delete(olhar); };
   const sair = () => { desistir(); f(); };
   function olhar() {
     clearTimeout(folga);
     if (pendentes === 0) folga = setTimeout(sair, FOLGA_MS);
   }
-  const teto = setTimeout(sair, TETO_DA_MOLDURA_MS);
+  const limite = teto === null ? undefined : setTimeout(sair, teto);
   ouvintes.add(olhar);
   olhar();
   return desistir;

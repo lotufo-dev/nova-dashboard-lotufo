@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { desmarcarSessao, marcarSessao } from "./adiantar";
 import { dicaDaAdministracao } from "./adminDica";
 import { api, ApiErro, definirPessoaDaSessao, enviarMedida, EVENTO_SESSAO_VOLTOU, ouvirSessaoExpirada, setCsrf } from "./api";
@@ -16,7 +16,8 @@ import { abasDe } from "./menuMoldura";
 import Moldura, { type DicaDoAviso } from "./Moldura";
 import { useLeituraDasRespostas } from "./respostasOrgao";
 import SessaoExpirada from "./SessaoExpirada";
-import { PEDACOS, telaSobDemanda } from "./sobDemanda";
+import { Carregando } from "./pecasKit";
+import { guardarNaFolga, PEDACOS, telasDe, telaSobDemanda } from "./sobDemanda";
 import { depoisDaTela, medirAbertura, nomeDaTela, semContar } from "./velocidade";
 import { buscaDoFinanceiroAntigo, buscaDosAvisos, caminhoDe, ehDetalhe, useRolarAteSecao, useRota, type Rota } from "./rota";
 
@@ -44,6 +45,22 @@ const SigaPagina = telaSobDemanda(PEDACOS.siga);
 // /api/health diz `instalacao: nao-autorizada`. A faixa vermelha do kit fica em toda tela, presa ao pe da janela: na
 // moldura (Moldura.tsx) e no Entrar (Login.tsx).
 
+/** A area da pagina enquanto o pedaco da tela nao chega: o esqueleto da casa, depois de 300 ms. Se ele chegou a aparecer, o da tela
+ *  que toma o lugar nao espera outros 300 ms: as barras sumiriam para voltar logo em seguida. */
+function EsperaDaTela() {
+  const caixa = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = caixa.current!;
+    return () => {
+      if (getComputedStyle(el).visibility !== "visible") return;
+      const { style } = document.documentElement;
+      style.setProperty("--k-espera-esqueleto", "0s");
+      depoisDaTela(() => style.removeProperty("--k-espera-esqueleto"));
+    };
+  }, []);
+  return <div ref={caixa} className="k-cartao k-esqueleto-espera" aria-busy="true"><Carregando rotulo="Carregando a página…" linhas={6} /></div>;
+}
+
 export default function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const { rota, busca, secao, origem, ir, substituir } = useRota();
@@ -64,6 +81,7 @@ export default function App() {
     marcarSessao();
     return ouvirSessaoExpirada(() => setSessaoExpirada(true));
   }, [usuario]);
+  useEffect(() => (usuario ? guardarNaFolga(telasDe(usuario)) : undefined), [usuario]);
   const sessaoVoltou = useCallback(() => {
     setSessaoExpirada(false);
     window.dispatchEvent(new Event(EVENTO_SESSAO_VOLTOU));
@@ -233,8 +251,8 @@ export default function App() {
       janela={sessaoExpirada
         ? <SessaoExpirada usuario={usuario} aoEntrar={sessaoVoltou} aoEntrarComOutraConta={entrarComOutraConta} />
         : null}>
-      {/* a tela que chega sob demanda: a moldura fica de pe' e a area da pagina, em branco, ate' o pedaco chegar */}
-      <Suspense fallback={<div className="pagina" aria-busy="true" />}>{pagina}</Suspense>
+      {/* a tela que chega sob demanda: a moldura fica de pe' e a area da pagina, em esqueleto, ate' o pedaco chegar */}
+      <Suspense fallback={<EsperaDaTela />}>{pagina}</Suspense>
     </Moldura>
   );
 

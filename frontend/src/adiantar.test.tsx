@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adiantar, buscar, desmarcarSessao, esquecerAdiantadas, LEITURAS, marcarSessao, sobras, VALE_MS } from "./adiantar";
 import { api, ouvirSessaoExpirada, setCsrf } from "./api";
@@ -211,5 +211,21 @@ describe("a moldura espera a tela", () => {
     expect(pedidos.filter(p => DA_MOLDURA.includes(p))).toEqual([]);
     chegar();
     await waitFor(() => expect(pedidos.filter(p => DA_MOLDURA.includes(p)).sort()).toEqual([...DA_MOLDURA].sort()));
+  });
+});
+
+describe("depois da primeira tela", () => {
+  it("os arquivos das outras telas da pessoa vêm na folga, e não os do perfil que ela não tem", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const lista = document.createElement("script");
+    Object.assign(lista, { type: "application/json", id: "arquivos-das-telas", textContent: JSON.stringify({ Admin: ["/assets/a.js"], MedicaoPagina: ["/assets/m.js"] }) });
+    document.body.append(lista);
+    const recebidos: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { recebidos.push(url); return url === "/api/auth/eu" ? json(EU) : json({}, url.startsWith("/assets/") ? 200 : 500); }));
+    window.history.replaceState(null, "", "/obras");
+    render(<App />);
+    for (let i = 0; i < 4; i++) await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(recebidos.filter(u => u.startsWith("/assets/"))).toEqual(["/assets/m.js"]);
+    lista.remove();
   });
 });
