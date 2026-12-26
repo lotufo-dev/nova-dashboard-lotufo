@@ -8,7 +8,8 @@ Nada aqui muda estado para tras.
 import datetime
 import json
 
-from app import arquivos, auditoria, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes, permissoes, tempo, texto
+from app import (arquivos, auditoria, contratos, db, dinheiro, espelho, frc, leitura_nfse, leitura_pdf, medicoes, permissoes, tempo,
+                 texto)
 
 EMISSOR_LOTUFO = "lotufo"
 CAMPOS_CONFERIDOS = ("valor", "iss", "inss", "irrf", "ibs", "cbs", "liquido")   # liquido por ultimo: tolera os tributos
@@ -410,8 +411,12 @@ def _vinculo_que_segue(conn, n, valor_centavos: int):
     if esp:
         return a if m["estado"] in ESTADOS_DA_NOTA or any(e["nota_id"] is None for e in esp) else None
     outras = [x["valor_alocado_centavos"] for x in _alocadas(conn, m["id"]) if x["coligada"] == n["coligada"]]
-    cheio = medicoes.valor_do_par(conn, m["id"], valor_da_medicao(m))
-    return None if outras and cheio is not None and sum(outras) + valor_centavos > cheio else a
+    lugar = medicoes.valor_do_par(conn, m["id"], valor_da_medicao(m))
+    if frc.de_consorcio(conn, m["id"]) and n["coligada"] == _coligada_lotufo(conn):
+        # a nota da propria empresa em obra de consorcio vale a cota, como no casador (`sincronizacao_rm._candidatas`)
+        pct = conn.execute("SELECT percentual_direito_bp FROM contratos WHERE id=?", (m["contrato_id"],)).fetchone()[0]
+        lugar = contratos.cota(lugar, pct)
+    return None if outras and lugar is not None and sum(outras) + valor_centavos > lugar else a
 
 
 def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura: str | None) -> int:

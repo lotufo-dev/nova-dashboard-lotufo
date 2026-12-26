@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app import cadastro_aplicar, cadastro_arquivos, correcao_medicoes, espelhos, medicoes, notas, protocolo, sincronizacao_rm
+from app import cadastro_aplicar, cadastro_arquivos, correcao_medicoes, db, espelhos, medicoes, notas, protocolo, sincronizacao_rm
 from tests.conftest import CADASTRO_EXEMPLO, _pdf_com_texto
 from tests.test_notas import _nota_como, _texto, conn, usuario  # noqa: F401  (fixtures)
 from tests.test_rm import _baixa, _enviar_espelho, _nf, _simulador
@@ -311,3 +311,34 @@ def test_o_pdf_solto_com_dois_lancamentos_ativos_fica_num_deles(conn, usuario, m
     assert anexada(outra, "terceira via") == 9
     assert anexada(mid, "quarta via") == 7
     assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE numero_int=501").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("parte_da_troca, seguem", [(1, 1), (2, 2)])
+def test_no_consorcio_sem_espelho_o_lugar_e_a_parte_da_empresa(conn, usuario, parte_da_troca, seguem):  # noqa: F811
+    """A nota da empresa em obra de consorcio vale a cota da medicao, nao o valor cheio (como no casador). Com a cota coberta
+    pela nota que entrou no lugar, o lancamento que sobrou da antiga nao volta a contar; com metade dela livre, volta."""
+    cadastro_aplicar.aplicar(conn, 1, cadastro_arquivos.preparar(CADASTRO_EXEMPLO), ensaio=False)
+    cid = conn.execute("SELECT id FROM contratos WHERE nome_curto='Obra Consórcio'").fetchone()[0]
+    conn.execute("UPDATE contratos SET percentual_direito_bp=4000 WHERE id=?", (cid,))
+    cheio, cota = 100_000_007, 40_000_003
+    mid = conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
+                       "VALUES (?, 3, 'execucao', '2026-07', 'protocolada', ?)", (cid, cheio)).lastrowid
+    valor = cota // parte_da_troca
+
+    def nota(numero, idmov, status="F", solta=False):
+        doc = None if solta else conn.execute(
+            "INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo) VALUES "
+            "(?, 'operacao', 'nfs', ?, ?, ?, 'notas/x.pdf')", (mid, f"NFS {numero}.pdf", str(numero), f"i{idmov}")).lastrowid
+        nid = conn.execute(
+            "INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, valor_pdf_centavos, situacao, "
+            "status_rm, codtmv, documento_id) VALUES (1, ?, ?, ?, '2026-07-15', ?, ?, ?, ?, '2.2.01', ?)",
+            (idmov, str(numero), numero, valor, None if solta else valor, "cancelada" if status == "C" else "ativa", status, doc)).lastrowid
+        if not solta:
+            conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, regra) "
+                         "VALUES (?,?,?,'manual','pdf')", (mid, nid, valor))
+    nota(501, 7, "C"); nota(520, 12); nota(501, 9, solta=True)
+    conn.commit()
+    with db.mutacao(conn):
+        notas.passar_pdf_ao_lancamento_novo(conn)
+    ativas = [n["valor_alocado_centavos"] for n in notas._alocadas(conn, mid) if n["situacao"] == "ativa"]
+    assert len(ativas) == seguem and sum(ativas) <= cota
