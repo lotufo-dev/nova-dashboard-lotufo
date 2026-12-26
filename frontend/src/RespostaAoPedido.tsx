@@ -1,11 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { api, apiForm, ApiErro, mensagemDeErro } from "./api";
+import { PODE_SAIR } from "./AndamentoEnvio";
+import { api, ApiErro, mensagemDeErro } from "./api";
+import { FichaDoEnvio, useEnvioDeArquivo } from "./arquivosKit";
 import { useAgirLocal } from "./Boletim";
+import { emailEnviado, envioNaoConfirmado, motivoDoEnvio, semResposta } from "./emailAoOrgao";
 import EmailEnvio, { useRemetente, type Mensagem } from "./EmailEnvio";
 import { fmtTamanho } from "./formato";
 import { envioReservado } from "./LiberarEnvio";
 import { JanelaLiberarEnvio } from "./MedicaoJanelas";
-import { Arquivo, Botao, BotaoLink, Campo, Recusa, Soltar, Tirar } from "./medicaoKit";
+import { Arquivo, Botao, BotaoLink, Campo, LadoRodape, Recusa, Soltar, Tirar } from "./medicaoKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { Aviso, Carregando, Janela } from "./pecasKit";
 import { diaMes } from "./Passos";
@@ -102,7 +105,8 @@ type Previa = {
 
 /** "Responder com documento": o documento pedido (anexado aqui ou escolhido entre os da obra), o e-mail montado na
  *  mesma conversa da nota (GET .../resposta, POST .../resposta/previa) e o envio (POST .../resposta), que fecha o
- *  pedido. Os anexos mudaram depois da previa: ela abre de novo. O envio retido se libera daqui. */
+ *  pedido. Os anexos mudaram depois da previa: ela abre de novo. O envio retido se libera daqui. Enquanto o e-mail sai, a
+ *  janela nao fecha; a conexao que cai no meio nao diz que ele nao saiu: o pedido e' relido (`saiu`). */
 export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado }: {
   url: string; resposta: RespostaOrgao; aoFechar: () => void; aoEnviado: () => void;
 }) {
@@ -111,27 +115,30 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
   const [s, setS] = useState<Situacao | null>(null);
   const [escolhidos, setEscolhidos] = useState<string[]>([]);
   const [previa, setPrevia] = useState<Previa | null>(null);
-  const [ocupado, setOcupado] = useState(false);
+  const [fazendo, setFazendo] = useState<"" | "tirar" | "montar" | "enviar">("");
+  const envio = useEnvioDeArquivo();
+  const enviando = fazendo === "enviar", ocupado = !!fazendo || envio.enviando;
   const [recusa, setRecusa] = useState("");
   const [liberar, setLiberar] = useState(false);
   const liberacao = useAgirLocal();
   const enviarDoEmail = useRef<(() => void) | null>(null);
+  const naTela = useRef(true);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
 
-  const ler = () => api<Situacao>(`${url}/resposta`).then(setS).catch(e => setRecusa(mensagemDeErro(e)));
+  const reler = () => api<Situacao>(`${url}/resposta`).then(setS);
+  const ler = () => reler().catch(e => setRecusa(mensagemDeErro(e)));
   useEffect(() => { void ler(); }, [url]);      // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function mexer(fn: () => Promise<void>) {
-    setOcupado(true); setRecusa("");
-    try { await fn(); } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(false); }
-  }
-  const anexar = (arquivos: File[]) => void mexer(async () => {
+  async function anexar(arquivos: File[]) {
+    setRecusa("");
     for (const [i, a] of arquivos.entries()) {
       const fd = new FormData();
       fd.append("arquivo", a);
       try {
-        setS(await apiForm<Situacao>(`${url}/resposta/arquivos`, fd));
+        setS(await envio.enviar<Situacao>(`${url}/resposta/arquivos`, fd));
         setPrevia(null);
       } catch (e) {
+        envio.esquecer();       // a recusa daqui diz o arquivo, o motivo e os que ficaram por enviar
         const restantes = arquivos.slice(i + 1).map(f => f.name);
         const faltam = restantes.length ? ` Arquivos ainda não processados: ${restantes.join(", ")}.` : "";
         if (!(e instanceof ApiErro) || !e.status || e.status >= 500) {
@@ -149,56 +156,65 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
         return;
       }
     }
-  });
-  const tirar = (id: number) => void mexer(async () => {
-    setS(await api<Situacao>(`${url}/resposta/arquivos/${id}/tirar`, { method: "POST" }));
-    setPrevia(null);
-  });
+  }
+  async function tirar(id: number) {
+    setFazendo("tirar"); setRecusa("");
+    try {
+      setS(await api<Situacao>(`${url}/resposta/arquivos/${id}/tirar`, { method: "POST" }));
+      setPrevia(null);
+    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setFazendo(""); }
+  }
   const marcar = (chave: string, sim: boolean) => {
     setEscolhidos(x => (sim ? [...x, chave] : x.filter(k => k !== chave))); setPrevia(null);
   };
 
   async function montar() {
-    setOcupado(true); setRecusa("");
+    setFazendo("montar"); setRecusa("");
     try {
       setPrevia(await api<Previa>(`${url}/resposta/previa`, { method: "POST", body: JSON.stringify({ documentos: escolhidos }) }));
-    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setOcupado(false); }
+    } catch (e) { setRecusa(mensagemDeErro(e)); } finally { setFazendo(""); }
   }
+
+  /** Depois de a conexao cair, a lista das respostas diz se este pedido fechou pelo sistema: o e-mail saiu. */
+  const saiu = () => api<RespostaOrgao[]>(url.replace(/\/\d+$/, ""))
+    .then(l => l.find(x => x.id === resposta.id)?.atendimento?.como === "sistema", () => false);
 
   async function enviar(msg: Mensagem) {
     if (!previa) return;
-    setOcupado(true); setRecusa("");
+    setFazendo("enviar"); setRecusa("");
+    const terminar = (onde = "") => { mostrar(emailEnviado("Resposta enviada ao órgão.", msg.para, onde)); aoEnviado(); };
     try {
       const r = await api<{ na_conversa?: boolean }>(`${url}/resposta`, { method: "POST", body: JSON.stringify({
         documentos: escolhidos, para: msg.para, copia: msg.copia, cco: msg.cco, assunto: msg.assunto, corpo: msg.corpo,
         anexos_previa: previa.anexos.map(a => ({ nome: a.nome, tamanho: a.tamanho, sha256: a.sha256 })),
       }) });
-      mostrar({ titulo: r?.na_conversa === false ? "Resposta enviada em e-mail novo: a conversa da nota não estava na sua caixa."
-        : "Resposta enviada na mesma conversa da nota." });
-      aoEnviado();
+      terminar(r?.na_conversa === false ? "Saiu como e-mail novo: a conversa da nota não estava na sua caixa." : "Na mesma conversa da nota.");
       return;
     } catch (e) {
-      setRecusa(mensagemDeErro(e));
+      if (semResposta(e) && await saiu()) { terminar(); return; }
+      if (naTela.current) setRecusa(motivoDoEnvio(e)); else mostrar(envioNaoConfirmado(e));
       // o envio retido (o outro clique, ou o incerto): a situacao relida traz a reserva, que se libera daqui
-      if (envioReservado(e) || (e instanceof ApiErro && e.status >= 500)) void ler();
+      if (envioReservado(e) || (e instanceof ApiErro && (e.status === 0 || e.status >= 500))) void reler().catch(() => {});
       if (e instanceof ApiErro && e.status === 422 && e.corpo?.codigo === "ANEXOS_MUDARAM") {
         try { setPrevia(await api<Previa>(`${url}/resposta/previa`, { method: "POST", body: JSON.stringify({ documentos: escolhidos }) })); }
         catch { setPrevia(null); }
       }
-    } finally { setOcupado(false); }
+    } finally { setFazendo(""); }
   }
 
   const reserva = s?.reserva ?? null;
   const total = previa?.total ?? 0;
   const acima = !!previa && previa.total > previa.limite;
   return (
-    <Janela titulo="Responder com documento" largura="tela-cheia" formulario aoFechar={aoFechar}
+    <Janela titulo="Responder com documento" largura="tela-cheia" formulario presa={enviando} aoFechar={aoFechar}
       texto={`Em resposta a ${resposta.remetente_nome || resposta.remetente} · ${diaMes(resposta.recebida_em)} · enviado pela sua conta${remetente ? ` (${remetente})` : ""}`}
       pe={<>
+        {enviando && <LadoRodape><p className="k-texto k-texto--pequeno">{PODE_SAIR}</p></LadoRodape>}
         <Botao disabled={ocupado} onClick={aoFechar}>Descartar</Botao>
         {previa
-          ? <Botao tom="cheio" icone="correio" ocupado={ocupado} onClick={() => enviarDoEmail.current?.()}>{ocupado ? "Enviando…" : "Enviar resposta"}</Botao>
-          : <Botao tom="cheio" ocupado={ocupado} disabled={!s || !!s.recusa} onClick={() => void montar()}>Montar o e-mail</Botao>}
+          ? <Botao tom="cheio" icone="correio" ocupado={enviando} onClick={() => enviarDoEmail.current?.()}>{enviando ? "Enviando…" : "Enviar resposta"}</Botao>
+          : <Botao tom="cheio" ocupado={fazendo === "montar"} gerundio="Montando…" disabled={!s || !!s.recusa || (ocupado && fazendo !== "montar")}
+              onClick={() => void montar()}>Montar o e-mail</Botao>}
       </>}>
       <div className="k-grade k-grade--principal">
         <div className="k-grade__principal k-pilha">
@@ -223,9 +239,10 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
                 <h3 className="k-titulo-bloco k-titulo-bloco--pequeno">Documento pedido</h3>
                 {s.arquivos.map(a => (
                   <Arquivo key={a.id} nome={a.nome} detalhe={fmtTamanho(a.tamanho)}
-                    acoes={<Tirar rotulo={`Tirar ${a.nome}`} desligado={ocupado} aoTirar={() => tirar(a.id)} />} />
+                    acoes={<Tirar rotulo={`Tirar ${a.nome}`} desligado={ocupado} aoTirar={() => void tirar(a.id)} />} />
                 ))}
-                <Soltar texto="Arraste o documento" sub="PDF ou .xlsx" aceitar=".pdf,.xlsx" varios desligado={ocupado} aoEscolher={anexar} />
+                <FichaDoEnvio envio={envio} aoTentar={f => void anexar([f])} />
+                <Soltar texto="Arraste o documento" sub="PDF ou .xlsx" aceitar=".pdf,.xlsx" varios desligado={ocupado} aoEscolher={a => void anexar(a)} />
               </div>
               {s.documentos_da_obra.length > 0 && (
                 <fieldset className="k-form__conjunto">
