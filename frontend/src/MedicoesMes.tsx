@@ -1,5 +1,6 @@
 import { secaoDoAto } from "./filaMedicoes";
 import { useEffect, useState, type ReactNode } from "react";
+import { Baixar, FalhaAoBaixar, useBaixar, type ControleDeBaixar } from "./arquivosKit";
 import { brl } from "./formato";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
@@ -148,6 +149,8 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
 export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; busca: Busca; ir: Ir }) {
   const pedida = [busca.competencia, busca.mes].find(c => COMPETENCIA.test(c ?? "")) ?? "";
   const { dados, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
+  const baixador = useBaixar();
+  const [csvPedido, setCsvPedido] = useState("");
   const opera = usuario.perfil !== "diretoria";
   const contratante = busca.contratante || null;
   const etapa = etapaDaBusca(busca.etapa);
@@ -246,6 +249,8 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   if (contratante) csv.set("contratante", contratante);
   if (etapa) csv.set("etapa", etapa);
   if (texto) csv.set("busca", texto);
+  const urlCsv = `/api/medicoes/mes.csv?${csv.toString()}`;
+  const exportar: ControleDeBaixar = { ...baixador, baixar: (pedir, op) => { setCsvPedido(urlCsv); return baixador.baixar(pedir, op); } };
   const titulo = etapa
     ? (
       <span className="k-chip k-chip--ficha">
@@ -271,7 +276,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
       <div className="k-cartao__acoes k-cartao__acoes--esticar med-controles">
         <Procura valor={texto} aoMudar={v => trocarBusca({ busca: v })} />
         {dados && !trocando
-          ? <a className="k-botao k-botao--contorno" href={`/api/medicoes/mes.csv?${csv.toString()}`} download><IconeKit nome="baixar" />Exportar CSV</a>
+          ? <Baixar cara="botao" controle={exportar} href={urlCsv} nome={`medicoes-${comp}.csv`}>Exportar CSV</Baixar>
           : <button type="button" className="k-botao k-botao--contorno" disabled><IconeKit nome="baixar" />Exportar CSV</button>}
       </div>
     </header>
@@ -420,6 +425,9 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   return (
     <>
       {cartaoComp}
+      {/* a falha e' do recorte pedido: trocado o mes ou o filtro, sai da tela, e a que ainda chegar vai na mensagem, com o
+          nome do arquivo */}
+      {csvPedido === urlCsv && <FalhaAoBaixar controle={baixador} />}
       <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência">
         {cabT}
         {corpo}

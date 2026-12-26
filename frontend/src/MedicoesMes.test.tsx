@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import type { EtapaMes, LinhaDoMes, Mes, SigaDaLinha } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import MedicoesMes from "./MedicoesMes";
+import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir, trocarBusca, useRota } from "./rota";
 
-const { api } = vi.hoisted(() => ({ api: vi.fn() }));
-vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api }));
+const { api, baixarArquivo } = vi.hoisted(() => ({ api: vi.fn(), baixarArquivo: vi.fn() }));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), api, baixarArquivo }));
 
 // Obras e valores inventados. A resposta é a de GET /api/medicoes/mes (`medicoes_mes.mes`), no valor integral.
 const usuario = { id: 1, nome: "Pessoa da Engenharia", email: "eng@exemplo.com.br", perfil: "admin" } as Usuario;
@@ -237,5 +239,57 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(titulo.querySelector(".k-tabela__numero")?.textContent).toBe("082/2025 ·");
     const nova = linhasDa(tabela).find(tr => tr.querySelector(".k-tabela__titulo")?.textContent === "Ponte Nova")!;
     expect(texto(nova.querySelector("th .k-tabela__sub"))).toBe("sem medições");
+  });
+});
+
+describe("Exportar CSV da competência", () => {
+  beforeEach(() => { responder(); });
+  afterEach(() => { cleanup(); api.mockReset(); baixarArquivo.mockReset(); window.history.replaceState(null, "", "/"); });
+  const abrirComMensagens = async (endereco = "/medicoes/mes?competencia=2026-10&contratante=SINFRA") => {
+    window.history.replaceState(null, "", endereco);
+    render(<ProvedorMensagens><Tela /></ProvedorMensagens>);
+    await screen.findByRole("table", { name: "Obras da competência" });
+  };
+  const exportar = () => screen.getByRole("link", { name: "Exportar CSV" });
+  const falha = () => screen.queryByText("Não foi possível baixar.")?.closest<HTMLElement>(".k-falha") ?? null;
+
+  it("“Baixando…” no clique, um pedido só, e no fim “Baixado” com o nome do arquivo", async () => {
+    let entregar!: (nome: string) => void;
+    baixarArquivo.mockReturnValue(new Promise<string>(ok => { entregar = ok; }));
+    await abrirComMensagens();
+    expect(exportar().className).toBe("k-botao k-botao--contorno");       // em repouso, o mesmo botão de antes
+    fireEvent.click(exportar());
+    fireEvent.click(screen.getByRole("link", { name: "Baixando…" }));
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/medicoes/mes.csv?competencia=2026-10&contratante=SINFRA", "medicoes-2026-10.csv"]]);
+    await act(async () => { entregar("medicoes-2026-10-sinfra.csv"); });
+    expect(await screen.findByText("Baixado: medicoes-2026-10-sinfra.csv")).toBeTruthy();
+    expect(exportar()).toBeTruthy();
+  });
+
+  it("na falha, o motivo e “Tentar novamente” acima da tabela, que continua na tela", async () => {
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(0, "Sem conexão com o servidor.")).mockResolvedValueOnce("medicoes-2026-10-sinfra.csv");
+    await abrirComMensagens();
+    fireEvent.click(exportar());
+    await screen.findByText("Não foi possível baixar.");
+    expect(falha()!.textContent).toContain("Sem conexão com o servidor.");
+    expect(falha()!.nextElementSibling).toBe(screen.getByRole("region", { name: "Tabela da competência" }));
+    fireEvent.click(within(falha()!).getByRole("button", { name: "Tentar novamente" }));
+    expect(falha()).toBeNull();
+    expect(await screen.findByText("Baixado: medicoes-2026-10-sinfra.csv")).toBeTruthy();
+  });
+
+  it("a falha é do recorte pedido: trocado o mês, ela sai; a que chega depois diz de qual arquivo é", async () => {
+    let recusar!: (e: Error) => void;
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(500, "Falhou")).mockReturnValueOnce(new Promise((_, erro) => { recusar = erro; }));
+    await abrirComMensagens();
+    fireEvent.click(exportar());
+    await screen.findByText("Não foi possível baixar.");
+    await act(async () => { trocarBusca({ competencia: "2026-09" }); });
+    expect(falha()).toBeNull();
+    fireEvent.click(exportar());
+    await act(async () => { trocarBusca({ competencia: "2026-08" }); });
+    await act(async () => { recusar(new ApiErro(500, "Falhou")); });
+    expect(await screen.findByText("Não foi possível baixar medicoes-2026-09.csv")).toBeTruthy();
+    expect(falha()).toBeNull();
   });
 });
