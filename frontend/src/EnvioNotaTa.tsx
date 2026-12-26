@@ -304,6 +304,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   // issue #997: a escolha das certidoes, aberta pela ficha do .zip (null: o padrao, aberta quando pede atencao)
   const [verCert, setVerCert] = useState<boolean | null>(null);
   const paraAssinar = useBaixar();
+  // o endereco da carta muda a cada leitura do envio: o navegador guarda o PDF pelo endereco (a rota nao diz que ele muda)
+  // e, montada de novo, entregava a velha para assinar
+  const [lidoEm, setLidoEm] = useState(0);
+  const pacote = `/api/protocolos/${pid}/pacote?v=${lidoEm}`;
   const cartaAssinada = useEnvioDeArquivo();
   const remetente = useRemetente(podeEditar);
   const certidoes = useCertidoes(envio.contrato_id, naturezaDoEnvio(envio), versaoDocs + versaoCert);
@@ -344,7 +348,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
       const anexos = JSON.stringify([novo.situacao_protocolo, (novo.extras ?? []).map(x => x.id), (links ?? []).map(x => x.id), assinatura]);
       if (texto !== antes.texto || (antes.mexido && anexos !== antes.anexos)) setMontagem(n => n + 1);
       Object.assign(antes, { texto, anexos });
-      setDet(novo); setErroDet("");
+      setDet(novo); setErroDet(""); setLidoEm(v => Math.max(v + 1, Date.now()));
       return novo;
     } catch (x) { if (minha === leitura.current) setErroDet(mensagem(x)); return null; }
   }, [pid]);
@@ -890,7 +894,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
   const carta = comCarta && det && pid !== null && (
     <div className="k-pilha k-pilha--3">
       <Pares itens={[[cartasNf.length > 1 ? "Ofícios" : "Ofício", det.carta?.oficio ?? "—"],
-        ["Carta", montado ? <Baixar key="carta" href={`/api/protocolos/${pid}/pacote`} nome={arquivoCarta}>{arquivoCarta}</Baixar> : "a montar"],
+        ["Carta", montado ? <Baixar key="carta" href={pacote} nome={arquivoCarta}>{arquivoCarta}</Baixar> : "a montar"],
         ...(assinado ? [["Assinada", <span key="conf" className="k-botao-lista">{seloDaConferencia(conf, true)}
           {podeEditar && naoConferida && <Botao pequeno {...botaoDe("conferir", cartaAssinada.enviando)} aria-label="Tentar novamente a conferência da carta assinada"
             onClick={() => void conferirDeNovo()}>Tentar novamente</Botao>}</span>] as Par] : [])]} />
@@ -907,7 +911,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, outras, podeEditar, versaoD
               {...botaoDe("montar", cartaAssinada.enviando || (!!det.bloqueio && !det.remontar_liberado))}
               onClick={() => void montar()}>{det.remontar ? "Montar novamente" : "Montar a carta"}</Botao>
           )}
-          {montado && <Baixar cara="botao" pequeno controle={paraAssinar} href={`/api/protocolos/${pid}/pacote`} nome={arquivoCarta}>Baixar para assinar</Baixar>}
+          {montado && <Baixar cara="botao" pequeno controle={paraAssinar} href={pacote} nome={arquivoCarta}>Baixar para assinar</Baixar>}
         </div>
       )}
       <FalhaAoBaixar controle={paraAssinar} />

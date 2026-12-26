@@ -861,7 +861,7 @@ describe("Envio da nota no kit", () => {
     expect(screen.getByText("Libera depois de anexar o assinado.")).toBeTruthy();
     fireEvent.click(enviar);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("link", { name: "Baixar para assinar" }).getAttribute("href")).toBe("/api/protocolos/7/pacote");
+    expect(screen.getByRole("link", { name: "Baixar para assinar" }).getAttribute("href")).toMatch(/^\/api\/protocolos\/7\/pacote\?v=\d+$/);
     expect(screen.getByText(/Arraste a carta assinada/)).toBeTruthy();
   });
 
@@ -875,12 +875,28 @@ describe("Envio da nota no kit", () => {
     fireEvent.click(await screen.findByRole("link", { name: "Baixar para assinar" }));
     const botao = screen.getByRole("link", { name: "Baixando…" });
     fireEvent.click(botao);
-    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([["/api/protocolos/7/pacote", "Ofício CT-080-EX-2026.pdf"]]);
+    expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([[expect.stringMatching(/^\/api\/protocolos\/7\/pacote\?/), "Ofício CT-080-EX-2026.pdf"]]);
     // o link da carta, ao lado, e' outro pedido: continua com o nome dele
     expect(screen.getByRole("link", { name: "Ofício CT-080-EX-2026.pdf" })).toBeTruthy();
     chegar("CT-080-EX-2026 - Obra Própria.pdf");
     expect(await screen.findByText("Baixado: CT-080-EX-2026 - Obra Própria.pdf")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Baixar para assinar" })).toBeTruthy();
+  });
+
+  // o navegador guarda o PDF do endereco e o entregava de novo: a pessoa montava outra carta, baixava e assinava a velha
+  it("montada de novo, a carta se baixa de um endereço novo, e não do que o navegador guardou", async () => {
+    let remontar = true;
+    responder(null, caminho => {
+      if (caminho === "/api/protocolos/7/montar") { remontar = false; return {}; }
+      return caminho === "/api/notas/envio/7" ? { ...MONTADA(), remontar } : undefined;
+    });
+    const endereco = () => ["Baixar para assinar", "Ofício CT-080-EX-2026.pdf"].map(name => screen.getByRole("link", { name }).getAttribute("href"));
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Montar novamente" }));
+    const [velho] = endereco();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Montar/ })).toBeNull());
+    expect(endereco()[0]).not.toBe(velho);
+    expect(endereco()[1]).toBe(endereco()[0]);
   });
 
   it("a carta que o servidor recusa não troca a página: o motivo e o Tentar novamente ficam embaixo do botão", async () => {
