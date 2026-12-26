@@ -286,3 +286,89 @@ def test_planilha_citada_no_aviso_automatico_nao_vira_versao(api, tmp_path):
                            assunto="Não entregue: medição")
     assert _rodada() == 1
     assert [v["versao"] for v in _medicao(cl, mid)["planilhas"]] == [1]
+
+
+# --- a conversa que ninguem le: quem enviou foi desativado ou esta' sem a conta Microsoft -------------------------
+
+def _enviada_pela_engenheira(cl, cid, uid, **kw):
+    mid, eid, conversa = _enviada(cl, cid, **kw)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET usuario_id=? WHERE id=?", (uid, eid)); c.commit(); c.close()
+    return mid, conversa
+
+
+def _sem_leitura(cl, cid) -> dict:
+    return {m["id"]: m["respostas_sem_leitura"] for m in cl.get(f"/api/contratos/{cid}/medicoes").json()}
+
+
+def test_desativar_quem_enviou_avisa_quem_opera_que_a_resposta_nao_entra(api, tmp_path):
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    assert cl.get("/api/sino").json()["itens"] == []
+    assert cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False}).status_code == 200
+    _resposta_simulada(tmp_path, conversa, texto="Falta a certidão.")
+    assert _rodada() == 0                                   # a conta de quem saiu nao e' usada
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+    (item,) = cl.get("/api/sino").json()["itens"]
+    assert item["tipo"] == "falha" and item["objeto"].startswith("Conta de Engenheira da obra desativada: ")
+    assert item["destino"] == {"tipo": "medicao", "contrato_id": cid, "medicao_id": mid}
+    assert _sem_leitura(cl, cid) == {mid: {"nome": "Engenheira da obra", "motivo": "desativada"}}
+    # reativada, a resposta entra e o aviso some
+    assert cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": True}).status_code == 200
+    assert _rodada() == 1
+    assert _titulos_do_sino(cl) == ["SINFRA respondeu"] and _sem_leitura(cl, cid) == {mid: None}
+
+
+def test_outra_pessoa_que_escreveu_na_conversa_ou_depois_dela_mantem_a_leitura(api):
+    """A conversa se le pela caixa de qualquer pessoa que mandou e-mail do sistema nela; e o e-mail mais novo, noutra
+    conversa, e' o que o orgao responde."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    m1, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    m2, _ = _enviada_pela_engenheira(cl, cid, uid, numero=2)
+    m3, _ = _enviada_pela_engenheira(cl, cid, uid, numero=3)
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _envio_da_medicao("protocolo", conversa, m1)
+    _envio_da_medicao("protocolo", "conversa-nova", m2)
+    lidas = _sem_leitura(cl, cid)
+    assert (lidas[m1], lidas[m2], lidas[m3]["motivo"]) == (None, None, "desativada")
+    c = db.get_conn()                                       # a medicao encerrada nao espera resposta
+    c.execute("UPDATE medicoes SET estado='recebida' WHERE id=?", (m3,)); c.commit(); c.close()
+    assert _sem_leitura(cl, cid)[m3] is None and cl.get("/api/sino").json()["itens"] == []
+
+
+def test_colega_ve_que_a_conta_microsoft_de_quem_enviou_parou_a_leitura(api, tmp_path, monkeypatch):
+    from app import falhas_envio
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, _ = _enviada_pela_engenheira(cl, cid, uid)
+    tokens = tmp_path / "tokens"
+    tokens.mkdir()
+    monkeypatch.delenv("DASH_GRAPH_SIMULADOR")
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "00000000-0000-0000-0000-000000000000")
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tokens))
+    (tokens / "usuario-1.txt").write_text("ficticio", encoding="utf-8")
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+    assert _sem_leitura(cl, cid)[mid]["motivo"] == "desconectada"
+    (tokens / f"usuario-{uid}.txt").write_text("ficticio", encoding="utf-8")
+    assert _sem_leitura(cl, cid)[mid] is None
+    c = db.get_conn()
+    falhas_envio.marcar_recusa(c, uid, tokens / f"usuario-{uid}.txt"); c.close()
+    assert _sem_leitura(cl, cid)[mid]["motivo"] == "recusada"
+    _entrar(cl, "engenheira@lotufo.com")                    # ela mesma ja' tem o aviso da propria conta
+    assert _titulos_do_sino(cl) == ["Conta Microsoft: precisa reconectar"]
+
+
+def test_antes_de_desativar_a_administracao_ve_quantas_medicoes_dependem_da_pessoa(api):
+    cl, cid, _ = api
+    uid = _engenheira()
+    url = f"/api/admin/usuarios/{uid}/respostas-esperadas"
+    assert cl.get(url).json() == {"medicoes": 0}
+    _enviada_pela_engenheira(cl, cid, uid)
+    _enviada_pela_engenheira(cl, cid, uid, numero=2)
+    _enviada(cl, cid, numero=3)                             # a de outra pessoa nao depende dela
+    assert cl.get(url).json() == {"medicoes": 2}
+    assert cl.get("/api/admin/usuarios/999/respostas-esperadas").status_code == 404
+    _entrar(cl, "engenheira@lotufo.com")
+    assert cl.get(url).status_code == 403

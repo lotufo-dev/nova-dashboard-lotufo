@@ -10,7 +10,9 @@ Quem ve o que (o recorte e' daqui, a rota so' exige `editar_cadastros`; a direto
 - nivel 1, envio da nota retido (reserva com mais de `envio_reserva.IDADE_MINIMA_LIBERACAO` minutos): quem envia;
 - nivel 2, o envio que nao saiu (`falhas_envio`, docs/adr/0029): o protocolo recusado pela conta Microsoft (quem
   envia) e a cobranca de certidoes nao enviada (so' a administracao); e a conta Microsoft da propria pessoa,
-  desconectada ou recusada pela Microsoft ("precisa reconectar"), so' para quem envia e-mail;
+  desconectada ou recusada pela Microsoft ("precisa reconectar"), so' para quem envia e-mail; e, para todos que operam
+  medicoes, as que esperam resposta numa conversa que ninguem le mais, porque quem enviou foi desativado ou esta' sem a
+  conta Microsoft (`respostas_orgao.sem_leitura`);
 - nivel 3, resposta do orgao (ou do faturamento, na conversa do espelho) que a pessoa nao viu: de qualquer envio,
   para todos que operam medicoes (#957; a mesma lista do aviso flutuante). O e-mail que voltou entra aqui, com o
   titulo proprio: ninguem respondeu.
@@ -169,6 +171,37 @@ def _cobrancas_nao_enviadas(conn) -> list[dict]:
                   {"tipo": "admin", "aba": "envios"})]
 
 
+_POR_QUE_NAO_LE = {"desativada": "Conta de {} desativada", "desconectada": "Conta Microsoft de {} desconectada",
+                   "recusada": "Conta Microsoft de {}: precisa reconectar"}
+
+
+def _respostas_sem_leitura(conn, usuario: dict, agora: datetime.datetime) -> list[dict]:
+    """As medicoes que esperam resposta numa conversa que ninguem le mais (`respostas_orgao.sem_leitura`), um item por
+    quem enviou. A propria pessoa ja' tem o aviso da conta dela (`_conta`)."""
+    por_pessoa: dict[int, list[tuple[int, dict]]] = {}
+    for mid, p in respostas_orgao.sem_leitura(conn).items():
+        if p["usuario_id"] != usuario["id"]:
+            por_pessoa.setdefault(p["usuario_id"], []).append((mid, p))
+    out = []
+    for uid, paradas in por_pessoa.items():
+        mid, p = paradas[0]
+        nomes = []
+        for m_id, x in paradas:
+            m = conn.execute("SELECT numero, tipo FROM medicoes WHERE id=?", (m_id,)).fetchone()
+            nomes.append(_medicao_e_obra(m, nome_obra.do_contrato(conn, x["contrato_id"])))
+        # desde quando: a desativacao ou a recusa; a conta desconectada nao tem registro (vale a hora do pedido)
+        desde = (conn.execute("SELECT MAX(criado_em) FROM audit_log WHERE entidade='usuario' AND entidade_id=? AND "
+                              "acao='usuario.atualizar' AND json_extract(depois, '$.ativo')=0", (str(uid),)).fetchone()[0]
+                 if p["motivo"] == "desativada" else falhas_envio.situacao_da_conta(conn, uid)["recusada_em"])
+        n = len(paradas)
+        out.append(_item(f"respostas-sem-leitura:{uid}:{p['motivo']}:{n}", "falha", 2,
+                         f"{n} {'medição' if n == 1 else 'medições'} com as respostas por e-mail sem leitura",
+                         _curto(f"{_POR_QUE_NAO_LE[p['motivo']].format(p['nome'])}: {', '.join(nomes)}"),
+                         _instante(desde) or agora,
+                         {"tipo": "medicao", "contrato_id": p["contrato_id"], "medicao_id": mid}))
+    return out
+
+
 def _titulo_da_resposta(r: dict) -> str:
     """O aviso automatico do servidor de e-mail nao e' resposta de ninguem: o titulo diz o que ele avisou."""
     if r["so_aviso"]:
@@ -198,6 +231,7 @@ def itens(conn, usuario: dict, agora: datetime.datetime | None = None) -> list[d
         out += _servicos(conn, agora) + _cobrancas_nao_enviadas(conn)
     if tem(perfil, "editar_cadastros"):
         out += (_envios_retidos(conn, agora) + _protocolos_nao_enviados(conn) + _conta(conn, usuario, agora)
+                + _respostas_sem_leitura(conn, usuario, agora)
                 + _respostas(conn, usuario, agora))
     out.sort(key=lambda i: i["_quando"], reverse=True)
     out.sort(key=lambda i: i["nivel"])

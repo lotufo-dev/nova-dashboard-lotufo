@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app import (arquivos, assinados_envio, cartas_medicao, comparacao_planilhas, correio, db, espelhos, feriados, leitor_planilha, leitura_pdf, medicao_grupos, medicao_planilhas,
                  medicoes, pdfs, permissoes,
-                 planilha_envio, reajuste, siga, tempo)
+                 planilha_envio, reajuste, respostas_orgao, siga, tempo)
 from app.api_auth import conexao
 from app.dinheiro import parse_brl, parse_brl_com_sinal
 from app.permissoes import exigir
@@ -196,12 +196,14 @@ def listar(contrato_id: ID, usuario: dict = Depends(exigir("ver_paineis", com_cs
         sigas = siga.registrado_em(conn, "medicao", [m["id"] for m in lista])    # issue #328: link do SIGA do envio por fora
         # issue #841: o processo do SIGA da medicao nao recebida foi arquivado ou juntado: pede o protocolo novo
         protocolo_novo = siga.protocolo_novo_pendente(conn, [m["id"] for m in lista])
+        paradas = respostas_orgao.sem_leitura(conn)     # quem enviou nao le mais a conversa: a resposta nao entra
         # issue #290: os boletins do orgao, que a pagina da medicao le daqui (achado do gate Sol na PR #358)
         # issue #753: o modelo do boletim da obra (o da MT-PAR tem leitor e passo proprios) e a pendencia "boletim
         # não anexado" da medicao que seguiu sem ele
         modelo = medicoes.modelo_do_boletim(conn, contrato_id)
         return [{**m, "edicoes_valor": edicoes[m["id"]], "siga_registrado_em": sigas.get(m["id"]),
                  "siga_protocolo_novo": m["id"] in protocolo_novo,
+                 "respostas_sem_leitura": respostas_orgao.aviso_sem_leitura(paradas.get(m["id"])),
                  "boletins": medicoes.boletins(conn, m["id"]), **_envio_ao_orgao(conn, m),
                  "com_envio_planilha": com_envio, "passos": list(passos_de(m)),
                  "boletim_modelo": modelo, "boletim_pendente": medicoes.boletim_pendente(conn, m, passos_de(m)),

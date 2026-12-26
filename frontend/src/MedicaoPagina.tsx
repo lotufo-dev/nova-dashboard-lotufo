@@ -763,6 +763,18 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       texto: grupo.length > 1 ? `${tituloMedicao(x)}: o processo do SIGA foi arquivado ou juntado.` : "O processo do SIGA foi arquivado ou juntado.",
       acoes: botaoPasso(alvo, podeEditar ? "Informar o protocolo novo" : "Ver o passo") });
   });
+  // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.
+  // No par, a mesma conta vira um aviso so'
+  if (podeEditar) {
+    grupo.filter((x, i) => x.respostas_sem_leitura && grupo.findIndex(o => o.respostas_sem_leitura?.nome === x.respostas_sem_leitura!.nome
+      && o.respostas_sem_leitura.motivo === x.respostas_sem_leitura!.motivo) === i).forEach(x => {
+      const { nome, motivo } = x.respostas_sem_leitura!;
+      avisos.push({ chave: `sem-leitura-${x.id}`, tom: "ruim", nome: "respostas por e-mail sem leitura",
+        texto: `As respostas por e-mail desta medição não estão entrando no sistema: ${motivo === "desativada"
+          ? `a conta de ${nome}, que enviou o último e-mail, foi desativada. Confira no Outlook de quem está em cópia.`
+          : `a conta Microsoft de ${nome}, que enviou o último e-mail, está desconectada. Confira no Outlook de quem está em cópia ou peça que a conta seja reconectada em Minha conta.`}` });
+    });
+  }
   avisos.sort((a, b) => (a.tom === "ruim" ? 0 : 1) - (b.tom === "ruim" ? 0 : 1));
   const avisosVistos = avisosAbertos ? avisos : avisos.slice(0, 3);
   const resto = avisos.slice(avisosVistos.length);

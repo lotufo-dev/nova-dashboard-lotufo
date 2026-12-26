@@ -132,6 +132,9 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
   const id = useId();
   const [senha, setSenha] = useState("");
   const [desbloquear, setDesbloquear] = useState(true);
+  // a resposta do orgao se le com a conta de quem enviou: a janela diz quantas medicoes ficam sem leitura
+  const esperadas = useLeitura<{ medicoes: number }>(j.tipo === "desativar" ? `/api/admin/usuarios/${u.id}/respostas-esperadas` : null);
+  const semLeitura = esperadas.dados?.medicoes ?? 0;
   const [perfil, setPerfil] = useState(u.perfil);
   const [gravando, setGravando] = useState(false);
   const [erro, setErro] = useState("");
@@ -190,6 +193,8 @@ function JanelaConta({ j, aoFechar, aoFeito }: { j: Exclude<JanelaUsuario, { tip
           pe={<Rodape aoFechar={aoFechar} acao={<BotaoGravar perigo texto="Desativar" textoGravando="Desativando…" gravando={gravando}
             onClick={() => void gravar(() => put({ ativo: false }), `${u.nome} desativado.`, "A linha foi para o fim da lista.")} />} />}>
           <p className="k-texto">{`${u.nome} perde o acesso imediatamente; o histórico é mantido. É possível reativar depois pelo menu de ações.`}</p>
+          {semLeitura > 0 && <Aviso tom="alerta" papel="status">{`${semLeitura === 1 ? "1 medição aberta espera" : `${semLeitura} medições abertas esperam`} resposta a e-mail enviado por ${u.nome}. Com a conta desativada, essas respostas deixam de entrar no sistema: será preciso acompanhá-las no Outlook.`}</Aviso>}
+          {esperadas.erro && <Aviso tom="alerta" linha papel="status">Não foi possível conferir se há medições esperando resposta a e-mail desta pessoa.</Aviso>}
           {falha}
         </Janela>
       );

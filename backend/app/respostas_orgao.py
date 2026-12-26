@@ -269,11 +269,16 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
     do espelho que levou mais de uma medicao vem uma vez so', com a medicao aberta de menor id. `da_analise`: a conversa
     da planilha (a carta e o complemento), a unica em que a resposta liga o processo do SIGA da analise e traz a
     planilha que vira versao sozinha; na da nota o link e' o do pagamento, e o espelho e' do faturamento."""
+    return _conversas_abertas(conn, usuario_id)
+
+
+def _conversas_abertas(conn, usuario_id: int | None = None) -> list[dict]:
+    """As de `conversas_a_ler`; sem pessoa, as de todo mundo, com o `usuario_id` de quem enviou cada uma."""
     marcas = ",".join("?" * len(ESTADOS_FECHADOS))
     tipos = ",".join("?" * len(TIPOS_DA_MEDICAO))
     # #954: o complemento sai na mesma conversa; quem o enviou (outra pessoa) le a conversa pela propria caixa
     return [dict(r) for r in conn.execute(
-        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, m.tipo, x.da_analise, x.envio_tipo FROM ("
+        "SELECT envio_id, conversa_id, remetente, medicao_id, m.numero, m.tipo, x.da_analise, x.envio_tipo, x.usuario_id FROM ("
         "SELECT e.id AS envio_id, e.conversa_id, e.remetente, pe.medicao_id, e.usuario_id, 1 AS da_analise, "
         "e.tipo AS envio_tipo FROM medicao_planilha_envios pe JOIN envios e ON e.id=pe.envio_id UNION ALL "
         "SELECT e.id, e.conversa_id, e.remetente, ce.medicao_id, e.usuario_id, 1, e.tipo "
@@ -282,9 +287,9 @@ def conversas_a_ler(conn, usuario_id: int) -> list[dict]:
         "JOIN envios e ON e.id=em.envio_id JOIN medicoes mm ON mm.id=em.medicao_id "
         f"WHERE e.tipo IN ({tipos}) AND mm.estado NOT IN ({marcas}) GROUP BY e.id) x "
         "JOIN medicoes m ON m.id=x.medicao_id "
-        "WHERE x.usuario_id=? AND x.conversa_id IS NOT NULL AND x.conversa_id<>'' "
+        "WHERE (? IS NULL OR x.usuario_id=?) AND x.conversa_id IS NOT NULL AND x.conversa_id<>'' "
         f"AND m.estado NOT IN ({marcas}) ORDER BY x.envio_id",
-        (*TIPOS_DA_MEDICAO, *ESTADOS_FECHADOS, usuario_id, *ESTADOS_FECHADOS))]
+        (*TIPOS_DA_MEDICAO, *ESTADOS_FECHADOS, usuario_id, usuario_id, *ESTADOS_FECHADOS))]
 
 
 def _pode_ler(usuario_id: int) -> bool:
@@ -613,6 +618,57 @@ def quem_le(conn) -> list[dict]:
             continue
         out.append({"id": u["id"], "email": u["email"]})
     return out
+
+
+def _por_que_nao_le(conn, usuario_id: int) -> str | None:
+    """Por que `quem_le` deixa a pessoa de fora: "desativada" (a conta no sistema), "desconectada" ou "recusada" (a conta
+    Microsoft); None: le. Sem Microsoft 365 no servidor ninguem le, e nao ha' o que avisar sobre uma pessoa."""
+    if not conn.execute("SELECT ativo FROM usuarios WHERE id=?", (usuario_id,)).fetchone()["ativo"]:
+        return "desativada"
+    cfg = correio.configuracao()
+    if cfg["simulador"] or not (cfg["client_id"] and cfg["tokens_dir"]):
+        return None
+    if not correio.conectado(usuario_id):
+        return "desconectada"
+    return "recusada" if falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] else None
+
+
+def sem_leitura(conn, desativando: int | None = None) -> dict[int, dict]:
+    """As medicoes abertas cuja resposta por e-mail nao entra no sistema, porque ninguem le a conversa: {medicao_id:
+    {usuario_id, nome, motivo, contrato_id, dependem}}. A conversa e' lida com a conta de quem enviou (ADR 0003): a
+    pessoa desativada, ou com a conta Microsoft desconectada ou recusada, deixa de le-la, e quem opera precisa saber.
+    Vale a conversa do e-mail mais novo da medicao, que e' a que se responde; ela segue lida se outra pessoa que mandou
+    e-mail do sistema nela ainda le. `nome` e `motivo` sao os de quem mandou o mais novo. `desativando`: como ficaria sem
+    essa pessoa (a janela de desativar)."""
+    conversas = _conversas_abertas(conn)
+    if not conversas:
+        return {}
+    outras: dict[int, list[int]] = {}
+    marcas = ",".join("?" * len(ESTADOS_FECHADOS))
+    for r in conn.execute("SELECT em.envio_id, em.medicao_id FROM envio_medicoes em JOIN medicoes m ON m.id=em.medicao_id "
+                          f"WHERE m.estado NOT IN ({marcas})", ESTADOS_FECHADOS):
+        outras.setdefault(r["envio_id"], []).append(r["medicao_id"])
+    de_quem: dict[str, set[int]] = {}
+    ultima: dict[int, dict] = {}
+    for c in conversas:                     # em ordem de envio: a ultima fica
+        de_quem.setdefault(c["conversa_id"], set()).add(c["usuario_id"])
+        for mid in {c["medicao_id"], *outras.get(c["envio_id"], [])}:
+            ultima[mid] = c
+    motivos = {u: "desativada" if u == desativando else _por_que_nao_le(conn, u) for us in de_quem.values() for u in us}
+    paradas = {}
+    for mid, c in sorted(ultima.items()):
+        pessoas = de_quem[c["conversa_id"]]
+        if all(motivos[u] for u in pessoas):
+            r = conn.execute("SELECT (SELECT nome FROM usuarios WHERE id=?) AS nome, contrato_id FROM medicoes WHERE id=?",
+                             (c["usuario_id"], mid)).fetchone()
+            paradas[mid] = {"usuario_id": c["usuario_id"], "nome": r["nome"], "motivo": motivos[c["usuario_id"]],
+                            "contrato_id": r["contrato_id"], "dependem": sorted(pessoas)}
+    return paradas
+
+
+def aviso_sem_leitura(parada: dict | None) -> dict | None:
+    """O que a pagina da medicao precisa para o aviso (`sem_leitura`)."""
+    return {"nome": parada["nome"], "motivo": parada["motivo"]} if parada else None
 
 
 def espelhos_de_hoje(conn, agora: datetime.datetime | None = None) -> set[int]:

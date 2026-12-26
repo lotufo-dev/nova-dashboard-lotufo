@@ -801,6 +801,25 @@ describe("Página da medição: os avisos", () => {
     expect(screen.queryByRole("button", { name: /Ver todos/ })).toBeNull();
   });
 
+  it("a conversa que ninguém lê avisa quem opera, com o motivo; quem só consulta não vê", async () => {
+    const lista = (motivo: string) => ({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada",
+      respostas_sem_leitura: { nome: "Engenheira da obra", motivo } }] });
+    responder(lista("desativada"));
+    const { unmount } = pagina();
+    await screen.findByText(/não estão entrando no sistema/);
+    expect(textosDosAvisos()).toEqual(["As respostas por e-mail desta medição não estão entrando no sistema: a conta de Engenheira da obra, "
+      + "que enviou o último e-mail, foi desativada. Confira no Outlook de quem está em cópia."]);
+    unmount();
+    responder(lista("recusada"));
+    const outra = pagina();
+    expect(await screen.findByText(/peça que a conta seja reconectada em Minha conta/)).toBeTruthy();
+    outra.unmount();
+    responder(lista("desativada"));
+    pagina("diretoria");
+    await screen.findByRole("tablist", { name: "Passos da medição" });
+    expect(screen.queryByText(/não estão entrando no sistema/)).toBeNull();
+  });
+
   it("#841: o processo do SIGA arquivado ou juntado avisa, com o link para o passo; sem ele, nada", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", siga_protocolo_novo: true }] });
     const { unmount } = pagina();
