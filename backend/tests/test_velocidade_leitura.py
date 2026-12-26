@@ -1,7 +1,10 @@
 """Issue #1008, etapa 3: as consultas que a medida na producao apontou usam indice (migracao 123), e a leitura cara
-pedida duas vezes na mesma resposta e' calculada uma vez (`db.memo_de_leitura`), sem mudar o que cada chamada recebe."""
+pedida duas vezes na mesma resposta e' calculada uma vez (`db.memo_de_leitura`), sem mudar o que cada chamada recebe. O
+cabecalho da obra, que tres telas esperam para escrever o nome, nao percorre as medicoes."""
+import json
+
 import pytest
-from app import auth, contratos, db, medicoes, reajuste
+from app import api_contratos, auth, contratos, db, medicoes, reajuste
 
 
 @pytest.fixture
@@ -36,6 +39,34 @@ def test_aditivo_de_reajuste_nao_corrigido_le_pelo_indice(conn):
     plano = _plano(conn, f"SELECT a.id FROM aditivos a WHERE a.contrato_id=1 AND {reajuste.aditivo_de_reajuste('a')}")
     assert "SCAN a" not in plano and "SCAN x" not in plano
     assert "ix_aditivos_contrato" in plano
+
+
+def test_cabecalho_da_obra_nao_percorre_as_medicoes(conn, contrato_id):
+    """O nome da obra (pagina da obra, da medicao e Nova medicao) esperava o faturado, o a receber e o Em aberto, que leem
+    as medicoes de todas as obras: 2 mil consultas com 500 medicoes, 7 mil com 1.500. A conta sai em `/em-aberto`."""
+    conn.execute("INSERT OR REPLACE INTO cadastro_geral (chave, valor) VALUES ('diretoria', ?)",
+                 (json.dumps({"total_a_receber_liberado": True}),))
+
+    def consultas(rota):
+        vistas = []
+        conn.set_trace_callback(vistas.append)
+        resposta = rota(contrato_id, None, conn)
+        conn.set_trace_callback(None)
+        return len(vistas), resposta
+
+    antes, _ = consultas(api_contratos.cabecalho)
+    for n in range(1, 31):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos, "
+                     "valor_atestado_centavos) VALUES (?,?,'execucao',?,'protocolada',1001,1001)",
+                     (contrato_id, n, f"{2025 + (n - 1) // 12}-{(n - 1) % 12 + 1:02d}"))
+    conn.commit()
+    depois, cabecalho = consultas(api_contratos.cabecalho)
+    assert depois == antes <= 20
+    assert not {"em_aberto", "faturado_centavos", "a_receber_centavos"} & set(cabecalho)      # nenhuma tela os le' daqui
+    # a conta continua existindo, na rota dela, e e' ela que cresce
+    pesadas, em_aberto = consultas(api_contratos.em_aberto)
+    assert em_aberto == {"valor_centavos": 30 * 1001, "linhas": 30, "a_parte_centavos": 0}
+    assert pesadas > depois
 
 
 def test_lembrado_calcula_uma_vez_dentro_do_memo_e_sempre_fora(conn):

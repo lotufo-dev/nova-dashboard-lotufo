@@ -31,7 +31,7 @@
 //            existe). Sem medicao nesse estado a tela sai como "sem registro", que nao reprova. `--medicao` manda
 //
 // Todo item do menu de um perfil precisa de uma tela aqui para esse perfil: a prova reprova o item sem tela.
-import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha, regraComLocais, medicaoComBoletimSemEspelho,
+import { avisosEmVolume, semAvisos, cabecalhoCom, cabecalhoEmDia, CUSTO_DA_OBRA, detalheDoEnvio, EM_ABERTO_DA_OBRA, notasComOutraNota, espelhoEnviadoPorFora, espelhoGerado, falha, regraComLocais, medicaoComBoletimSemEspelho,
          fichaComNecessario, inicioSimulado, listaDoPrototipo, semAvisoDePrazo, vencimentosSimulados,
          medicaoComEspelhoEnviadoPorFora, medicaoComEspelhoGerado, medicaoComExcluidosNoRm, conferenciaComBaixadas,
          medicaoComNotaDivergente, medicaoComNotaEmitida, medicaoComPlanilhaEnviada, detalheComVersaoRecebida, respostaComPlanilhas, comparacaoDaVersaoRecebida, medicaoDaMtpar, NOTAS_COM_DIVERGENCIA, notasAEnviar, notasComEnvioAberto,
@@ -441,6 +441,11 @@ export const TELAS = [
       { caminho: /^\/api\/contratos\/\d+\/cadastro$/, ajustar: cadastroComTermoDeReajuste }] },
   { rota: "obra", id: "obra-documentos", caminho: "/obras/:obra/documentos", perfis: TODOS, espera: OBRA_GRADE },
   { rota: "obra", id: "obra-contrato", caminho: "/obras/:obra/contrato", perfis: TODOS, espera: OBRA_GRADE },
+  // o Em aberto do alto vem em leitura propria: com valor (a porta do Financeiro) e sem ele, o traco no lugar do numero
+  { rota: "obra", id: "obra-em-aberto", caminho: "/obras/:obra", perfis: TODOS, espera: '[aria-label="Resumo do contrato"] a.k-numero--porta',
+    simular: [{ caminho: /^\/api\/contratos\/\d+\/em-aberto$/, corpo: EM_ABERTO_DA_OBRA }] },
+  { rota: "obra", id: "obra-em-aberto-falha", caminho: "/obras/:obra", perfis: SO_ADMIN, espera: '[aria-label="Resumo do contrato"] .k-numero--sem-dado',
+    simular: falha(/^\/api\/contratos\/\d+\/em-aberto$/) },
   // o que a obra de exemplo nao tem: o custo lancado no RM, a paralisacao e o encerramento
   { rota: "obra", id: "obra-medicoes-custo", caminho: "/obras/:obra/medicoes", perfis: TODOS, espera: OBRA_GRADE,
     simular: [{ caminho: /^\/api\/contratos\/\d+\/custo$/, corpo: CUSTO_DA_OBRA }] },

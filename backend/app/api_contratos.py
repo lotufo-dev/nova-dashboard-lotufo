@@ -118,11 +118,20 @@ def custo(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
 @router.get("/{contrato_id}/cabecalho")
 def cabecalho(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
               conn: sqlite3.Connection = Depends(conexao)):
+    """O nome, o contratante, os prazos e a situacao da obra: o que a pagina da obra, a da medicao e a Nova medicao
+    escrevem primeiro. So' leitura barata, a mesma seja qual for o numero de medicoes (`test_velocidade_leitura`): a conta
+    que percorre todas elas sai em rota propria, como o Em aberto, abaixo, para o nome nao esperar por ela."""
     _existe(conn, contrato_id)
-    # A3: faturado e a receber da obra, em valor cheio, ao lado do valor vigente.
     # #805: o contratante e a chave da pagina dele, para o caminho "Obras > contratante > obra".
-    return {**contratos.cabecalho(conn, contrato_id), **diretoria.da_obra(conn, contrato_id),
-            **diretoria.contratante_da_obra(conn, contrato_id), "em_aberto": em_aberto_da_obra(conn, contrato_id)}
+    return {**contratos.cabecalho(conn, contrato_id), **diretoria.contratante_da_obra(conn, contrato_id)}
+
+
+@router.get("/{contrato_id}/em-aberto")
+def em_aberto(contrato_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
+              conn: sqlite3.Connection = Depends(conexao)):
+    """O Em aberto do alto da pagina da obra (`em_aberto_da_obra`); nulo enquanto o total nao for liberado."""
+    _existe(conn, contrato_id)
+    return em_aberto_da_obra(conn, contrato_id)
 
 
 def em_aberto_da_obra(conn: sqlite3.Connection, contrato_id: int) -> dict | None:

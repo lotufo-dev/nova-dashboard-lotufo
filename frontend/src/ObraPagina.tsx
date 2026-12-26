@@ -8,7 +8,7 @@ import ObraLado from "./ObraLado";
 import ObraMedicoes from "./ObraMedicoes";
 import ObraPrazos from "./ObraPrazos";
 import type { Medicao } from "./Medicoes";
-import type { Cabecalho, Ficha, LinhaAndamentoObra } from "./obraDados";
+import type { Cabecalho, EmAbertoDaObra, Ficha, LinhaAndamentoObra } from "./obraDados";
 import { Abas, CabecaPagina, Carregando, Esqueleto, Falha, Selo, type TomSelo, type TrechoCaminho } from "./pecasKit";
 import { pode } from "./permissoes";
 import type { AbaObra, Busca, Ir } from "./rota";
@@ -110,13 +110,12 @@ function Faixa({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null
 }
 
 /** O cartao do alto: a identificacao, a fileira de numeros (na cota da Lotufo, em consorcio) e a faixa do prazo. */
-function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null | undefined; contratoId: number; ir: Ir }) {
+function Resumo({ c, ficha, emAberto: ea, contratoId, ir }: { c: Cabecalho; ficha: Ficha | null | undefined; emAberto: EmAbertoDaObra | null | undefined; contratoId: number; ir: Ir }) {
   const t = ficha?.topo;
   const cota = baseDosValores(c.percentual_lotufo_bp);
   const ident = [c.contratante ?? c.orgao, c.orgao !== c.contratante ? c.orgao : null, `Contrato ${c.instrumento}`].filter(Boolean).join(" · ");
   const carregando = ficha === undefined;
   const pct = t && t.vigente_centavos > 0 ? Math.floor((t.medido_centavos / t.vigente_centavos) * 100) : null;
-  const ea = c.em_aberto;
   const celulas: ReactNode[] = [];
   const valor = (centavos: number | undefined, tom?: string) => carregando
     ? <span className="k-esqueleto k-esqueleto--numero" aria-hidden="true" />
@@ -158,7 +157,7 @@ function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | nul
         <span className="k-numero__apoio"><span className="k-link">Abrir no Financeiro ›</span></span>
       </Link>,
     );
-  } else if (ea === undefined || ea === null) {
+  } else {
     celulas.push(<div className="k-numero k-numero--sem-dado" key="aberto"><span className="k-numero__rotulo">Em aberto</span><span className="k-numero__valor"><span className="k-vazio-valor">—</span></span></div>);
   }
   return (
@@ -202,6 +201,16 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
     api<Ficha>(`/api/contratos/${contratoId}/ficha`)
       .then(d => { if (vivo) setFicha(d); })
       .catch(() => { if (vivo) setFicha(null); });
+    return () => { vivo = false; };
+  }, [contratoId, versao]);
+
+  // o Em aberto percorre as medicoes todas: em leitura propria, o nome da obra nao espera por ele
+  const [emAberto, setEmAberto] = useState<EmAbertoDaObra | null | undefined>(undefined);
+  useEffect(() => {
+    let vivo = true;
+    api<EmAbertoDaObra | null>(`/api/contratos/${contratoId}/em-aberto`)
+      .then(d => { if (vivo) setEmAberto(d); })
+      .catch(() => { if (vivo) setEmAberto(null); });
     return () => { vivo = false; };
   }, [contratoId, versao]);
 
@@ -282,7 +291,7 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
       <CabecaPagina caminho={caminho} ir={ir}
         titulo={<>{numero && <span className="k-cabeca-pagina__complemento">{numero} ·</span>}{numero ? " " : ""}{nome}</>}
         acoes={situacao ? <Selo tom={situacao.tom}>{situacao.texto}</Selo> : undefined} />
-      <Resumo c={c} ficha={ficha} contratoId={contratoId} ir={ir} />
+      <Resumo c={c} ficha={ficha} emAberto={emAberto} contratoId={contratoId} ir={ir} />
       <div className="k-grade k-grade--principal ob-grade">
         <ObraLado c={c} contratoId={contratoId} podeEditar={podeEditar} verSiga={pode(usuario, "ver_siga")} ficha={ficha}
           medicoes={medicoes} andamento={andamento} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />

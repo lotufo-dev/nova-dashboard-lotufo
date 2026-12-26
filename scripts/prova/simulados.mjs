@@ -425,6 +425,10 @@ export const respostaDaConsorciada = reg => [{
     valor_centavos: null }],
 }];
 
+// O Em aberto do alto da obra (GET /api/contratos/{id}/em-aberto, docs/adr/0027), que saiu do cabecalho em 26/12/2026:
+// valores compridos e uma parte fora do total, a celula mais alta que a tela desenha.
+export const EM_ABERTO_DA_OBRA = { valor_centavos: 2345678901, linhas: 13, a_parte_centavos: 1234567809 };
+
 // A obra com cadastro de custo: a aba Medicoes ganha a coluna do custo lancado no RM por competencia.
 export const CUSTO_DA_OBRA = {
   linhas: [{ competencia: "2025-04", custo_centavos: 35000000 }, { competencia: "2025-05", custo_centavos: 40000000 },

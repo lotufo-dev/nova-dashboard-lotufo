@@ -24,9 +24,10 @@ function Pagina({ perfil = "engenharia" }: { perfil?: string }) {
   if (rota.tela !== "obra") return <p data-testid="fora">{rota.tela}</p>;
   return <ObraPagina contratoId={rota.id} usuario={usuario(perfil)} aba={rota.aba} busca={busca} ir={ir} />;
 }
-function abrir(url: string, cab: Cabecalho | Error = CAB) {
+function abrir(url: string, cab: Cabecalho | Error = CAB, dados: Record<string, unknown> = {}) {
   api.mockImplementation(async (c: string) => {
     if (c === "/api/contratos/7/cabecalho") { if (cab instanceof Error) throw cab; return cab; }
+    if (c in dados) return dados[c];
     throw new Error(`sem dado: ${c}`);
   });
   window.history.replaceState(null, "", url);
@@ -63,6 +64,24 @@ describe("a página da obra no kit", () => {
     abrir("/obras/7", { ...CAB, status: "suspenso", paralisada_desde: "2026-08-03" });
     await screen.findByRole("heading", { level: 1 });
     expect(screen.getByText(/^Paralisada/)).toBeTruthy();
+  });
+
+  it("o Em aberto vem da leitura dele e é a porta do Financeiro da obra", async () => {
+    abrir("/obras/7", CAB, { "/api/contratos/7/em-aberto": { valor_centavos: 123457, linhas: 2, a_parte_centavos: 1001 } });
+    const porta = await screen.findByRole("link", { name: /^Em aberto/ });
+    expect(porta.getAttribute("href")).toBe("/financeiro?obra=7");
+    expect(porta.textContent?.replace(/\s/g, " ")).toBe("Em abertoR$ 1.234,572 cobranças · mais R$ 10,01 à parteAbrir no Financeiro ›");
+  });
+
+  it.each([
+    ["o total não liberado", { "/api/contratos/7/em-aberto": null }],
+    ["a falha da leitura", {}],
+  ])("com %s, o Em aberto fica com o traço e sem porta", async (_caso, dados) => {
+    abrir("/obras/7", CAB, dados);
+    const resumo = await screen.findByRole("region", { name: "Resumo do contrato" });
+    const celula = await within(resumo).findByText("Em aberto");
+    await waitFor(() => expect(celula.parentElement!.textContent).toBe("Em aberto—"));
+    expect(within(resumo).queryByRole("link", { name: /Em aberto/ })).toBeNull();
   });
 
   it.each([
