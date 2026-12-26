@@ -303,16 +303,13 @@ def _pode_ler(usuario_id: int) -> bool:
     return bool(cfg["simulador"]) or bool(cfg["client_id"] and correio.conectado(usuario_id))
 
 
-def _protocolo_siga(conn, medicao_id: int, texto: str) -> int | None:
+def _protocolo_siga(conn, medicao_id: int, link: str) -> int | None:
     """Issue #667: o link de acompanhamento do SIGA no corpo da resposta cria (ou liga) o processo da medicao, pelo
     caminho do link colado no passo de analise (`siga.acompanhar_link_da_medicao`, sem usuario: ninguem colou). -> id
-    do processo, ou None quando a resposta nao e' o protocolo: sem link valido, codigo ligado a outra medicao, ou a
+    do processo, ou None quando a resposta nao e' o protocolo: codigo ligado a outra medicao, ou a
     medicao ja' tem OUTRO processo com codigo (o que foi gravado antes nao e' trocado por um e-mail: a resposta que
     cita um texto antigo traria o link antigo de volta). Nunca levanta: a resposta entra de qualquer jeito."""
     try:
-        link = siga.link_no_texto(texto)
-        if not link:
-            return None
         codigo = siga.extrair_codigo(link)
         if conn.execute("SELECT 1 FROM siga_processos WHERE medicao_id=? AND protocolo_id IS NULL "
                         "AND codigo IS NOT NULL AND codigo<>?", (medicao_id, codigo)).fetchone():
@@ -321,6 +318,19 @@ def _protocolo_siga(conn, medicao_id: int, texto: str) -> int | None:
     except (ValueError, LookupError) as e:
         log.info("link do SIGA na resposta da medicao %s nao virou processo: %s", medicao_id, e)
         return None
+
+
+def _link_da_leitura(conn, medicao_id: int, mensagens: list[dict]) -> tuple[str | None, str | None]:
+    """(id da mensagem, link do SIGA) que vale entre as respostas novas da conversa, na ordem em que foram escritas: o da
+    mais nova que traz um link ainda nao escrito antes ("desconsiderar o anterior, o certo e' este"). A que so' cita um
+    link de antes nao o traz de volta, e o link ligado a outra medicao nao conta. (None, None): nenhuma traz."""
+    vale, escritos = (None, None), set()
+    for msg in mensagens:
+        novos = [(siga.extrair_codigo(x), x) for x in siga.links_no_texto(msg["texto"])]
+        link = next((x for codigo, x in novos if codigo not in escritos and siga.link_livre(conn, medicao_id, x)), None)
+        escritos |= {codigo for codigo, _ in novos}
+        vale = (msg["id"], link) if link else vale
+    return vale
 
 
 def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
@@ -380,11 +390,15 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                     "INSERT OR IGNORE INTO medicao_mensagens_proprias (conversa_id, mensagem_id, remetente, enviada_em, "
                     "lida_por) VALUES (?,?,?,datetime(?),?)",
                     [(envio["conversa_id"], m["id"], m["de"], m["recebida_em"], usuario["id"]) for m in nossas])
-        for msg in mensagens:
+        recebidas = [m for m in mensagens if m["id"] and m["de"] and m["recebida_em"] and m["de"] not in proprias
+                     and m["de"] != (envio["remetente"] or "").lower() and m["de"] not in do_sistema]
+        # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
+        com_link, link = _link_da_leitura(conn, envio["medicao_id"], [
+            m for m in recebidas if not correio.aviso_automatico(m["de"]) and not conn.execute(
+                "SELECT 1 FROM medicao_respostas_orgao WHERE mensagem_id=?", (m["id"],)).fetchone()
+        ]) if envio["da_analise"] else (None, None)
+        for msg in recebidas:
             de = msg["de"]
-            if (not msg["id"] or not de or not msg["recebida_em"] or de in proprias
-                    or de == (envio["remetente"] or "").lower() or de in do_sistema):
-                continue
             # #996: so' na conversa do espelho e com medicao em que a nota ainda se valida (espelho ou nota emitida)
             # o aviso automatico fica registrado (o e-mail pode nao ter chegado), mas os anexos dele nao sao do orgao nem
             # do faturamento: nada vira versao, nota ou processo
@@ -447,9 +461,7 @@ def ler(conn, usuario: dict, so_envios: set[int] | None = None) -> list[dict]:
                      p["valor_lido_centavos"], p["motivo"])).lastrowid for p in planilhas]
                 # issue #667: o link e' procurado no corpo INTEIRO (pode vir depois do trecho), que nao e' gravado.
                 # So' a primeira resposta com o processo leva a marca (a que cita o mesmo link depois, nao)
-                # Na conversa da nota e do espelho, nao (#957, segunda revisao): la' o link seria o do pagamento
-                pid = (_protocolo_siga(conn, envio["medicao_id"], msg["texto"])
-                       if envio["da_analise"] and not automatico else None)
+                pid = _protocolo_siga(conn, envio["medicao_id"], link) if msg["id"] == com_link else None
                 if pid is not None and not conn.execute(
                         "SELECT 1 FROM medicao_respostas_orgao WHERE medicao_id=? AND siga_processo_id=?",
                         (envio["medicao_id"], pid)).fetchone():

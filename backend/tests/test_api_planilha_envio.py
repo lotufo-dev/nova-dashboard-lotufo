@@ -1039,6 +1039,42 @@ def test_link_repetido_em_outra_resposta_nao_marca_de_novo_nem_troca_o_processo_
     assert primeira["siga_processo_id"] is not None and segunda["siga_processo_id"] is None
 
 
+def _codigos_da_medicao(cl, mid):
+    return [p["codigo"] for p in _processos(cl) if p["medicao_id"] == mid]
+
+
+def test_link_do_siga_corrigido_pelo_orgao_na_mesma_leitura_vale_o_corrigido(api, tmp_path, com_siga):
+    """Duas mensagens lidas juntas: vale o link da mais nova que traz um link novo. A que so' cita um link ja' escrito
+    antes (a citacao embaixo de "Ciente", ou a resposta da propria empresa) nao o traz de volta."""
+    cl, cid, _ = api
+    mid, _, conversa = _enviada(cl, cid)
+    certo = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654")
+    _resposta_simulada(tmp_path, conversa, nome="001", recebida_em="2026-11-10T14:10:00Z", assunto="terceira",
+                       texto=f"Ciente.\n> Protocolo: {LINK_SIGA}")
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-10T14:05:00Z", assunto="segunda",
+                       texto=f"Desconsiderar {LINK_SIGA}, o protocolo certo é {certo}")
+    _resposta_simulada(tmp_path, conversa, nome="003", recebida_em="2026-11-10T14:00:00Z", assunto="primeira",
+                       texto=f"Protocolo: {LINK_SIGA}")
+    _resposta_simulada(tmp_path, conversa, nome="004", recebida_em="2026-11-10T14:20:00Z", de="admin@lotufo.com",
+                       texto=f"Obrigado.\n> Protocolo: {LINK_SIGA}")
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 3
+    assert _codigos_da_medicao(cl, mid) == ["ZyXw987654"]
+    com_selo = [x["assunto"] for x in cl.get(f"/api/medicoes/{mid}/respostas-orgao").json() if x["siga_processo_id"]]
+    assert com_selo == ["segunda"]
+
+
+def test_link_corrigido_que_e_de_outra_medicao_deixa_valer_o_anterior(api, tmp_path, com_siga):
+    cl, cid, _ = api
+    outra = _planilha(cl, cid, numero=2)
+    de_outra = LINK_SIGA.replace("AbCdEf1234", "ZyXw987654")
+    assert cl.post(f"/api/siga/medicoes/{outra}/link", json={"link": de_outra}).status_code == 200
+    mid, _, conversa = _enviada(cl, cid)
+    _resposta_simulada(tmp_path, conversa, nome="001", recebida_em="2026-11-10T14:05:00Z", texto=f"A outra está em {de_outra}")
+    _resposta_simulada(tmp_path, conversa, nome="002", recebida_em="2026-11-10T14:00:00Z", texto=f"Protocolo: {LINK_SIGA}")
+    assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 2
+    assert _codigos_da_medicao(cl, mid) == ["AbCdEf1234"] and _codigos_da_medicao(cl, outra) == ["ZyXw987654"]
+
+
 # --- pagina da medicao (04/12/2026): oficio, "Processo ou link do SIGA" e o desfazer do envio por fora ------------
 
 def _fora(cl, mid, **extra):
