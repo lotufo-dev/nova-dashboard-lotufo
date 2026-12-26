@@ -715,3 +715,25 @@ def test_n_de_m_obras_medidas_nao_espera_a_obra_que_ainda_nao_comecou(client_adm
     lista = {c["id"]: c for c in client_admin.get("/api/contratos").json()}
     assert lista[comecou]["medido_mes"]["esperada"] is True
     assert lista[depois]["medido_mes"]["esperada"] is False
+
+
+def test_n_de_m_obras_medidas_nao_espera_a_sem_fluxo_nem_a_que_teve_baixa(client_admin, monkeypatch):
+    """A obra cujo fluxo de medicao nao e' da empresa (`passos_medicao: []`) e a que teve baixa na prevista do mes
+    (docs/adr/0025) nao tem o que medir: ficam fora do "N de M obras medidas", como no arco da Inicio. A baixa vale so' na
+    competencia dela, e a obra com outros passos no cadastro continua esperada."""
+    import datetime
+    from app import db, tempo
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 10, 15))      # competencia fechada: 2026-09
+    ids = {k: novo_contrato({**NOVO, "numero_instrumento": f"IC 09{n}/2025"}) for n, k in enumerate(
+        ("com_fluxo", "sem_fluxo", "baixa", "baixa_de_agosto", "prevista"))}
+    conn = db.get_conn()
+    conn.execute("UPDATE contratos SET passos_medicao='[]' WHERE id=?", (ids["sem_fluxo"],))
+    conn.execute("UPDATE contratos SET passos_medicao='[\"espelhos\",\"notas\",\"pagamento\"]' WHERE id=?", (ids["com_fluxo"],))
+    for k, competencia, baixa in (("baixa", "2026-09", "2026-10-02 12:00:00"), ("baixa_de_agosto", "2026-08", "2026-10-02 12:00:00"),
+                                  ("prevista", "2026-09", None)):
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, baixa_em) "
+                     "VALUES (?, 1, 'execucao', ?, 'prevista', ?)", (ids[k], competencia, baixa))
+    conn.commit(); conn.close()
+    lista = {c["id"]: c["medido_mes"] for c in client_admin.get("/api/contratos").json()}
+    assert {k: lista[i]["esperada"] for k, i in ids.items()} == {
+        "com_fluxo": True, "sem_fluxo": False, "baixa": False, "baixa_de_agosto": True, "prevista": True}

@@ -61,6 +61,8 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
     # - `medido_mes`: o medido da ultima competencia fechada e o da anterior a ela (a referencia da variacao), o
     #   mesmo numero que o Fechamento mostra para a obra naquele mes (`fechamento.medido_do_mes_fechado`).
     do_mes = fechamento.medido_do_mes_fechado(conn, hoje)
+    # sem o que medir na competencia: a obra sem fluxo de medicao no cadastro e a que teve baixa nela, como na Inicio
+    sem_medir = medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, do_mes["competencia"])
     saida = []
     for c in contratos.listar(conn):
         o = orgaos[c["id"]]
@@ -84,9 +86,10 @@ def _listar(conn: sqlite3.Connection) -> list[dict]:
                                                              if do_mes["referencia_competencia"] else None),
                                      # "N de M obras medidas" (tela Obras, decisao 1 de 03/12/2026): a obra tem medicao
                                      # na competencia (`medida`) e devia ter (`esperada`: ativa, sem encerramento
-                                     # iniciado e nao paralisada); a variacao so' aparece quando todas mediram
+                                     # iniciado, nao paralisada e fora de `sem_medir`); a variacao so' aparece quando todas mediram
                                      "medida": c["id"] in do_mes["por_obra"],
-                                     "esperada": _espera_medicao(c, prazo, do_mes["competencia"])}})
+                                     "esperada": c["id"] not in sem_medir
+                                     and _espera_medicao(c, prazo, do_mes["competencia"])}})
     return saida
 
 
