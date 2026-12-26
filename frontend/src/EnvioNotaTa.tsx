@@ -294,7 +294,11 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // o que muda o e-mail com andamento proprio (o arquivo que sobe, a escolha das certidoes, o Desfazer): nao trava as
   // outras acoes, so' o Enviar
   const [mudando, setMudando] = useState(0);
-  const mudar = async (f: () => Promise<unknown>) => { setMudando(n => n + 1); try { await f(); } finally { setMudando(n => n - 1); } };
+  async function mudar(f: () => Promise<unknown>) {
+    setRecusa(null); setReserva(null);
+    setMudando(n => n + 1);
+    try { await f(); } finally { setMudando(n => n - 1); }
+  }
   // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a da ultima montagem: montar de novo
   // (certidao renovada) nao a perde; sem montagem, hoje
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
@@ -528,7 +532,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
           anexosLidos.current = semResposta(x) ? null : anexosLidos.current;
           const lido = semResposta(x) ? await carregar() : null;
           if (lido && JSON.stringify(lido.certidoes) === JSON.stringify(vez)) continue;
-          if (!porGravar.current) setEscolhaNaTela(null);
+          if (porGravar.current) continue;                     // outro clique no meio: a proxima gravacao leva as duas
+          setEscolhaNaTela(null);
           recusar("certidoes", x, "As certidões não foram salvas.");
         }
         if (gravou && !porGravar.current) { gravou = false; anexosLidos.current = null; await carregar(); }
@@ -658,13 +663,14 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     return <BotaoEmitir link={c.link_emissao} empresa={emp.entidade} cnpj={emp.cnpj} certidao={c.tipo} className="k-botao--texto" />;
   }
 
-  // a recusa da acao, no lugar dela; com o envio retido por outra pessoa (409), ja' com o "Liberar"
+  // a recusa da acao, no lugar dela, ate' o proximo ato; com o envio retido por outra pessoa (409), ja' com o "Liberar", que
+  // confirma ali mesmo
   const recusaDe = (...acoes: string[]): ReactNode => {
     if (!recusa || !acoes.includes(recusa.de.split(":")[0])) return null;
     if (!reserva || pid === null) return <Recusa>{recusa.motivo}</Recusa>;
     return (
       <div className="ta-legado">
-        <LiberarEnvio tabela="protocolos" id={pid} reserva={reserva} aoLiberar={() => { setRecusa(null); void recarregarEnvios().then(carregar); }} />
+        <LiberarEnvio tabela="protocolos" id={pid} reserva={reserva} aoLiberar={() => void recarregarEnvios().then(carregar)} />
       </div>
     );
   };

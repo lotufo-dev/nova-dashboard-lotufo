@@ -299,6 +299,24 @@ describe("Envio da nota no kit", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("o clique dado enquanto a tela confere uma escolha sem resposta: a gravação seguinte leva as duas, sem dizer que falhou", async () => {
+    const servidor = escolhaNoServidor(["1:federal"]);
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    let ler: (d: unknown) => void = () => {};
+    servidor.leitura = new Promise(r => { ler = r; });
+    fireEvent.click(caixa(/CND Estadual/));
+    await act(async () => servidor.posts[0].recusar(new ApiErro(0, "Sem conexão com o servidor.")));
+    fireEvent.click(caixa(/CND Federal/));
+    servidor.leitura = null;
+    await act(async () => ler(det({ pendencias: [], envio: PRONTO, certidoes: ["1:federal"], certidoes_oferecidas: OFERECIDAS_2 })));
+    expect(servidor.posts[1].certidoes).toEqual(["1:estadual"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => servidor.posts[1].aceitar());
+    expect([caixa(/CND Federal/).checked, caixa(/CND Estadual/).checked]).toEqual([false, true]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("a escolha gravada com a releitura que falhou: a caixa continua como foi salva", async () => {
     let falha = false;
     responder(null, caminho => {
@@ -1308,9 +1326,9 @@ describe("Envio da nota no kit", () => {
     expect(aoMudar).not.toHaveBeenCalled();
   });
 
-  it("o envio retido por outra pessoa (409): o Liberar aparece junto do Enviar a nota", async () => {
-    const RESERVA = { mensagem: "Este envio foi iniciado às 10:05", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-16T10:05:00-04:00",
-      reservado_por_nome: "Engenharia", liberavel_a_partir_de: "2026-12-16T10:20:00-04:00" };
+  const RESERVA = { mensagem: "Este envio foi iniciado às 10:05", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-16T10:05:00-04:00",
+    reservado_por_nome: "Engenharia", liberavel_a_partir_de: "2026-12-16T10:20:00-04:00" };
+  it("o envio retido por outra pessoa (409): o Liberar aparece junto do Enviar a nota, e confirma ali mesmo", async () => {
     responder(det({ pendencias: [], envio: PRONTO }), caminho => caminho === "/api/notas/envio/7/enviar" ? new ApiErro(409, RESERVA.mensagem, RESERVA) : undefined);
     montar({ envios: [PRONTO] });
     fireEvent.click(await screen.findByRole("button", { name: "Enviar a nota" }));
@@ -1318,6 +1336,22 @@ describe("Envio da nota no kit", () => {
     const liberar = await screen.findByRole("button", { name: "Liberar envio" });
     expect(liberar.closest(".medicao-email__pe")).not.toBeNull();
     expect(screen.getByText(/Iniciado às 10:05 por Engenharia/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Conferi a caixa de Enviados/ }));
+    await act(async () => { fireEvent.click(liberar); });
+    expect(api).toHaveBeenCalledWith("/api/envios/liberar", expect.objectContaining({ method: "POST" }));
+    expect(screen.getByText("Trava removida. Confira os dados e envie de novo.").closest(".medicao-email__pe")).not.toBeNull();
+  });
+
+  it("o envio retido que recusou a FRC: o Liberar fica no cartão dela e sai na tentativa seguinte", async () => {
+    responder(det({ envio: COM_FRC }));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [COM_FRC] });
+    const campo = await screen.findByLabelText("Anexar FRC assinada");
+    fireEvent.change(campo, { target: { files: [pdf("FRC 43.pdf")] } });
+    await act(async () => pedidos[0].recusar(new ApiErro(409, RESERVA.mensagem, RESERVA)));
+    expect(within(screen.getByTestId("anexos")).getByRole("button", { name: "Liberar envio" })).toBeTruthy();
+    fireEvent.change(campo, { target: { files: [pdf("FRC 43.pdf")] } });
+    expect(screen.queryByRole("button", { name: "Liberar envio" })).toBeNull();
   });
 
   it("a abertura que falha diz o motivo e oferece tentar novamente", async () => {
