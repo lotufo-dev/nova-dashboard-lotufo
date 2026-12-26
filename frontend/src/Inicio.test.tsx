@@ -79,14 +79,14 @@ const AVISOS = [aviso({}), aviso({ tipo: "planilha_nao_enviada", quem_age: "lotu
 const PROCESSOS = [{ id: 77, numero: "SIGA-2026/0123", nome: null, contrato_id: 12, obra: "Rodovia Gama", o_que_e: null,
   medicao_proposta: { id: 120, titulo: "12ª medição" }, dias_sem_movimentacao: 3 }];
 
-async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA) {
+async function abrir(usuario: Usuario = OPERA, falha: Record<string, Error> = {}, lista = LISTA, avisos = AVISOS) {
   const pedidos: string[] = [];
   api.mockImplementation(async (caminho: string) => {
     pedidos.push(caminho);
     if (falha[caminho]) throw falha[caminho];
     if (caminho === "/api/inicio/painel") return painel();
     if (caminho === "/api/medicoes/lista") return lista;
-    if (caminho === AVISOS_DA_INICIO) return { avisos: AVISOS, vencimentos: VENCIMENTOS };
+    if (caminho === AVISOS_DA_INICIO) return { avisos, vencimentos: VENCIMENTOS };
     if (caminho === "/api/siga/a-conferir") return PROCESSOS;
     throw new Error(`rota inesperada: ${caminho}`);
   });
@@ -218,6 +218,22 @@ describe("Início no kit", () => {
     expect(within(c).getByRole("link", { name: "Vincular à medição" })).toBeTruthy();
     expect(limpo(c)).toContain("Cadastro da obra incompleto");
     expect(limpo(c)).not.toContain("Planilha não enviada");
+  });
+
+  it("A conferir: o processo arquivado ou juntado no SIGA pede o protocolo novo, e o aviso leva à medição", async () => {
+    await abrir(OPERA, {}, LISTA, [...AVISOS,
+      aviso({ tipo: "siga_protocolo_novo", quem_age: "lotufo", contrato_id: 8, obra: "Ponte Delta", medicao_id: 82,
+        mensagem: "2ª Medição: processo do SIGA arquivado, falta o protocolo novo", destino: { tela: "contrato", id: 8, aba: "medicao" } }),
+      aviso({ tipo: "siga_sem_leitura", quem_age: "lotufo", contrato_id: null, obra: null, mensagem: "monitor do SIGA sem leitura" })]);
+    const c = regiao(/^A conferir/);
+    expect(within(c).getByRole("link", { name: "2ª Medição: processo do SIGA arquivado, falta o protocolo novo" }).getAttribute("href"))
+      .toBe("/obras/8/medicoes/82");
+    expect(limpo(c)).toContain("Ponte Delta");
+    // o monitor parado continua fora da lista: não é pendência de uma obra
+    expect(limpo(c)).not.toContain("monitor do SIGA");
+    // conta uma vez, em Ações pendentes, e não na espera do órgão
+    expect(limpo(screen.getByRole("heading", { level: 2, name: /^Ações pendentes/ }))).toBe("Ações pendentes 6");
+    expect(limpo(regiao(/^Do órgão/))).not.toContain("protocolo novo");
   });
 
   it("Aguardando terceiros: o órgão (em análise e pedidos) e o faturamento só com o espelho que espera a nota", async () => {

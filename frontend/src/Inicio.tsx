@@ -56,9 +56,10 @@ const NA_TELA = 8;            // linhas de cada tabela antes de "Ver todas"
 const NA_SUBLISTA = 3;        // itens de cada sublista de Aguardando terceiros antes de "Ver todas"
 const PROXIMOS_DIAS = 30;     // a aba "Próximos 30 dias"; depois, "31 a 90 dias"
 const ATE_DIAS = 90;
-// os avisos que esperam o orgao e nao sao do SIGA: os pedidos sem resposta (o SIGA parado vem pelas medicoes e pelos
-// outros processos)
-const SO_DO_SIGA = new Set(["siga_parado", "siga_protocolo_novo", "siga_sem_leitura"]);
+// os avisos do SIGA fora de "A conferir" e dos "Pedidos sem resposta": o processo parado vem pelas medicoes e pelos outros
+// processos, e o monitor sem leitura nao e' de obra nenhuma. O protocolo novo (processo arquivado ou juntado) e' ato da
+// Lotufo sem outro lugar na pagina: entra em "A conferir"
+const SO_DO_SIGA = new Set(["siga_parado", "siga_sem_leitura"]);
 // os avisos de ato da Lotufo que ja' tem lugar proprio nesta pagina (a planilha e os tipos dos Vencimentos,
 // `inicio.PROVIDENCIA`)
 const COM_LUGAR = new Set(["planilha_nao_enviada", "reajuste_pleito", "execucao_vencendo", "vigencia_vencendo", "endosso_garantia",
