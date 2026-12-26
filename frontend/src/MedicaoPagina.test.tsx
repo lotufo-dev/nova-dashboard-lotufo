@@ -827,14 +827,33 @@ describe("Página da medição: os avisos", () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [1, 2, 3, 4, 5, 6], nota_devolvida }] });
     const { unmount } = pagina();
     expect((await screen.findByRole("link", { name: "Ver a mensagem" })).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-2");
-    expect(screen.getByRole("link", { name: "Registrar novo envio" }).getAttribute("href")).toBe("/obras/1/medicoes/5#passo-5");
+    expect(screen.getByRole("button", { name: "Registrar novo envio" })).toBeTruthy();
     expect(textosDosAvisos()).toEqual(["O e-mail da nota para antigo@exemplo.com.br voltou sem entrega."]);
     unmount();
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada", passos: [3, 4, 5, 6], nota_devolvida: { envio_id: 9, para: null, parcial: true } }] });
     pagina("diretoria");
     await screen.findByText("O e-mail da nota voltou sem entrega para ao menos um destinatário.");
     expect(screen.queryByRole("link", { name: "Ver a mensagem" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Registrar novo envio" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Registrar novo envio" })).toBeNull();
+  });
+
+  // onde a medicao e o reajuste vao em dois e-mails (MT-PAR)
+  const parEmDois = (principal: object, reajuste: object) => [
+    { ...MEDICAO, estado: "protocolada", boletim_modelo: "mtpar", passos: [2, 3, 4, 5, 6], ...principal },
+    { ...MEDICAO, id: 6, tipo: "reajuste", estado: "protocolada", boletim_modelo: "mtpar", passos: [2, 3, 4, 5, 6], ...reajuste }];
+  const voltou = (envio_id: number) => ({ nota_devolvida: { envio_id, para: "antigo@exemplo.com.br", parcial: false } });
+
+  it("Registrar novo envio abre a janela só com as medições do e-mail que voltou, sem a metade que ainda não saiu", async () => {
+    responder({ "/api/contratos/1/medicoes": parEmDois(voltou(9), { estado: "nota_emitida" }) });
+    api.mockImplementation(((base) => async (u: string, o?: RequestInit) =>
+      u.startsWith("/api/contratos/1/checklist-protocolo") ? { itens: [] } : base(u, o))(api.getMockImplementation()!));
+    pagina();
+    fireEvent.click(await screen.findByRole("button", { name: "Registrar novo envio" }));
+    const janela = await screen.findByRole("dialog", { name: "Registrar envio externo" });
+    expect(within(janela).getAllByRole("checkbox").map(c => c.closest("label")!.textContent)).toEqual(["23ª Medição"]);
+    fireEvent.click(within(janela).getByRole("button", { name: "Registrar" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Registrar envio externo" })).toBeNull());
+    expect(api.mock.calls.filter(c => c[1]?.method === "POST").map(c => c[0])).toEqual(["/api/medicoes/5/protocolo"]);
   });
 
   it("#841: o processo do SIGA arquivado ou juntado avisa, com o link para o passo; sem ele, nada", async () => {

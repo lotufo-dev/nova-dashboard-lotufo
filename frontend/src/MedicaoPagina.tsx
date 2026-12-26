@@ -12,6 +12,7 @@ import { type DetalhePlanilha, revisaoPendente, rotuloVersao } from "./PlanilhaC
 import { useEnvios } from "./EtapaEnvio";
 import EnvioNotaTa from "./EnvioNotaTa";
 import { EnvioFeito } from "./PassoEnvio";
+import RegistrarFora from "./RegistrarFora";
 import { PASSOS, passoDe as passoDoEstado, passoInicial, passosDa, situacaoDoPasso } from "./Passos";
 import PassoAnalise, { processoDa } from "./PassoAnalise";
 import PassoPagamento from "./PassoPagamento";
@@ -53,7 +54,7 @@ type Cabecalho = { obra: string; obra_numero?: string | null; orgao: string; ins
 type LinhaAndamento = { id: number; proximo_passo: string; desde: string; com_quem?: ComQuem;
   parada?: { dias_uteis: number | null; desde?: string | null } | null };
 type Painel = "protocolado" | "atestado" | "recebimento" | "cancelada" | "desistida" | "final" | "desfinal" | "boletim"
-  | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | null;
+  | "diferenca" | "sozinha" | "liberar" | "ancoras" | "reajuste" | "reenvio" | null;
 // a posicao da medicao na fila de Medicoes (a mesma ordem da lista: grupos por quem age, linhas na ordem do servidor)
 type Vizinha = { rota: Rota; nome: string };
 type Fila = { posicao: number; total: number; anterior: Vizinha | null; proxima: Vizinha | null };
@@ -132,6 +133,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   const [salvando, setSalvando] = useState(false);
   const [painelPedido, setPainel] = useState<Painel>(null);
   const [alvoRecebimento, setAlvoRecebimento] = useState<Medicao | null>(null);
+  // as medicoes do e-mail da nota que voltou: o novo envio se registra so' para elas (a outra metade pode nem ter saido)
+  const [alvoReenvio, setAlvoReenvio] = useState<Medicao[]>([]);
   // o passo aberto no lugar do da vez (clique na aba ou ancora); null = o da vez
   const [vendo, setVendo] = useState<number | null>(null);
   const [focarBoletim, setFocarBoletim] = useState(false);
@@ -766,10 +769,11 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // o e-mail da nota voltou: a pagina segue "Aguardando o órgão", e o sino some no clique. O par que foi no mesmo e-mail diz uma vez
   grupo.filter((x, i) => x.nota_devolvida && grupo.findIndex(o => o.nota_devolvida?.envio_id === x.nota_devolvida!.envio_id) === i).forEach(x => {
     const { envio_id, para, parcial } = x.nota_devolvida!;
+    const deste = grupo.filter(o => o.nota_devolvida?.envio_id === envio_id);
     avisos.push({ chave: `nota-devolvida-${envio_id}`, tom: parcial ? "alerta" : "ruim", nome: "e-mail da nota não entregue",
       texto: `O e-mail da nota ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.`,
       acoes: (passos.includes(2) || podeEditar) && <>{passos.includes(2) && botaoPasso(2, "Ver a mensagem")}
-        {podeEditar && botaoPasso(5, "Registrar novo envio")}</> });
+        {podeEditar && <Botao tom="contorno" pequeno onClick={() => { setAlvoReenvio(deste); abrir("reenvio"); }}>Registrar novo envio</Botao>}</> });
   });
   // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.
   // No par, a mesma conta vira um aviso so'
@@ -933,6 +937,10 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       {painel === "liberar" && preso.length > 0 && (
         <JanelaLiberarEnvio titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro}
           envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, descricao: preso.length > 1 ? e.descricao : undefined }))} />
+      )}
+      {painel === "reenvio" && (
+        <RegistrarFora reprotocolo={{ contratoId, medicoes: alvoReenvio, medicaoId: m.id }} comSiga={comSiga}
+          aoRecarregar={recarregar} aoFechar={fechar} aoFeito={() => { fechar(); recarregar(); }} />
       )}
       {painel === "ancoras" && <JanelaAncoras aoFechar={fechar} />}
       {painel === "reajuste" && (
