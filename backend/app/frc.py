@@ -268,16 +268,14 @@ def situacao(conn, medicao_id: int) -> dict:
     ult = ultima(conn, cad["consorcio"])
     frc = None
     if vig:
-        linhas_vig = json.loads(vig["notas"])
-        atuais = sorted((i["documento_id"], json.dumps(i["valores"], sort_keys=True)) for i in ck["itens"]
-                        if i["situacao"] == "anexada" and i["valores"])
-        antes = sorted((x["documento_id"], json.dumps({k: x[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido")},
-                                                      sort_keys=True)) for x in linhas_vig)
+        cnpj = {x["chave"]: x["cnpj"] for x in cad["dados"]["consorciadas"]}
+        atuais = [{"documento_id": i["documento_id"], "numero": i["numero"], "cnpj": cnpj.get(i["emissor"]), **i["valores"]}
+                  for i in ck["itens"] if i["situacao"] == "anexada" and i["valores"]]
         frc = {"numero": vig["numero"], "data_geracao": vig["data_geracao"], "gerada_em": vig["gerada_em"],
                "gerada_por": (conn.execute("SELECT nome FROM usuarios WHERE id=?", (vig["gerada_por"],)).fetchone()
                               or [None])[0],
                "bruto_centavos": vig["bruto_centavos"], "liquido_centavos": vig["liquido_centavos"],
-               "desatualizada": atuais != antes}
+               "desatualizada": not _mesmas_notas(atuais, json.loads(vig["notas"]))}
     itens = [{k: v for k, v in i.items() if not k.startswith("_")} for i in ck["itens"]]
     bloqueio = _bloqueio(ck)
     # Rodada 3 da PR #179 (decisao de produto de 15/10/2026): sem espelho vigente com as notas esperadas e sem FRC gerada,
@@ -574,10 +572,18 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
             "totais": tot, "pdf": (rel_pdf, sha_pdf), "xlsx": (rel_xlsx, sha_xlsx)}
 
 
-def _conteudo(linhas: list[dict]) -> list[tuple]:
-    """As notas e os valores de uma FRC, para comparar duas versoes dela."""
-    return sorted((x["documento_id"], str(x["numero"]), *(x[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido")))
-                  for x in linhas)
+def _mesmas_notas(a: list[dict], b: list[dict]) -> bool:
+    """As duas listas de linhas trazem as mesmas notas com os mesmos valores, uma a uma? A mesma nota pode ter varias
+    impressoes: outro arquivo com a empresa, o numero e os valores iguais nao muda o que a FRC imprime."""
+    livres = list(b)
+    for x in a:
+        igual = next((y for y in livres if all(x[k] == y[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido"))
+                      and (x["documento_id"] == y["documento_id"]
+                           or (x["cnpj"], str(x["numero"])) == (y["cnpj"], str(y["numero"])))), None)
+        if igual is None:
+            return False
+        livres.remove(igual)
+    return not livres
 
 
 def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -> dict:
@@ -598,7 +604,7 @@ def gravar(conn, usuario: dict, prep: dict, pela_assinada: dict | None = None) -
         # issue #1027: so' troca o numero. A FRC vigente tem que ser a que o PDF conferiu (ninguem gerou de novo enquanto
         # o PDF era lido) e as notas e os valores tem que ser os dela, linha a linha
         if pela_assinada and (anterior is None or anterior["id"] != pela_assinada["frc_id"]
-                              or _conteudo(json.loads(anterior["notas"])) != _conteudo(linhas)):
+                              or not _mesmas_notas(json.loads(anterior["notas"]), linhas)):
             raise ValueError("A FRC mudou enquanto o PDF da assinada era lido: anexe a assinada de novo")
         if anterior:
             conn.execute("UPDATE frcs SET substituida_em=datetime('now') WHERE id=?", (anterior["id"],))

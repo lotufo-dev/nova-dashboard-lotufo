@@ -702,8 +702,9 @@ def test_assinada_com_outro_numero_gera_de_novo_com_o_numero_dela_e_liga(conn, u
     r = _assinar(conn, usuario, mid, _texto, "FRC 43 assinada por fora.pdf", texto=por_fora)
     assert r["frc_renumerada"] == 43
     nova = frc._vigente(conn, mid)
-    assert (nova["numero"], nova["bruto_centavos"], nova["liquido_centavos"], frc._conteudo(json.loads(nova["notas"]))) \
-        == (43, velha["bruto_centavos"], velha["liquido_centavos"], frc._conteudo(json.loads(velha["notas"])))
+    assert (nova["numero"], nova["bruto_centavos"], nova["liquido_centavos"]) \
+        == (43, velha["bruto_centavos"], velha["liquido_centavos"])
+    assert frc._mesmas_notas(json.loads(nova["notas"]), json.loads(velha["notas"]))
     assert conn.execute("SELECT substituida_em IS NOT NULL FROM frcs WHERE id=?", (velha["id"],)).fetchone()[0] == 1
     assert conn.execute("SELECT frc_id FROM medicao_documentos WHERE id=?", (r["documento_id"],)).fetchone()[0] == nova["id"]
     s = frc.situacao(conn, mid)
@@ -1108,3 +1109,45 @@ def test_frc_sem_o_carimbo_do_docusign_aparece_na_confirmacao(conn, usuario, con
     assert pv["bloqueio"] is None
     assert [x["mensagem"] for x in pv["pendencias"] if x["codigo"] == "frc_sem_carimbo"] == (
         ["14ª Medição: a FRC não tem o carimbo do DocuSign e parece não assinada"] if avisa else [])
+
+
+# --- outra impressao da mesma nota ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("nota", NOTAS_FRC, ids=lambda n: f"{n[0]}-{n[2]}")
+def test_outra_impressao_da_mesma_nota_nao_derruba_a_assinada(conn, usuario, consorcio14, _texto, nota):  # noqa: F811
+    """A mesma nota (empresa, numero e valores) em outro arquivo: o que a FRC imprime nao muda, e a assinada continua
+    valendo. So' uma das impressoes, a ultima, vai ao orgao."""
+    cid, mid = consorcio14
+    n = ULTIMA + 1
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    assinada = _assinar(conn, usuario, mid, _texto, f"FRC {n} assinada.pdf")["documento_id"]
+    _texto(_texto_da(nota))
+    outra = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra impressao"), "NFSE de novo.pdf")["documento_id"]
+    s = frc.situacao(conn, mid)
+    assert outra in {i["documento_id"] for i in s["itens"]} and len(s["sobras"]) == 1
+    assert (s["frc"]["desatualizada"], s["assinada"], s["assinada_recusa"]) == (False, True, None)
+    assert _item_frc(conn, cid, mid)[0]["estado"] == "ok"
+    vao = [d["id"] for d in protocolo._docs_nota(conn, [mid])]
+    assert len(vao) == len(NOTAS_FRC) + 1 and outra in vao and assinada in vao
+
+
+def test_impressao_com_um_centavo_de_diferenca_derruba_a_assinada(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Mesmo numero com outro valor nao e' a mesma nota: um centavo no bruto ja' pede a FRC de novo."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    empresa, numero, municipio, bruto, *tributos = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _texto(_texto_da((empresa, numero, municipio, bruto + 1, *tributos)))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outro valor"), "NFSE outro valor.pdf")
+    s = frc.situacao(conn, mid)
+    assert (s["frc"]["desatualizada"], s["assinada"]) == (True, False)
+
+
+def test_assinada_com_outro_numero_depois_de_outra_impressao_renumera(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A renumeracao pela assinada compara as mesmas notas, e nao os arquivos delas."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _texto(_texto_da(NOTAS_FRC[0]))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra impressao"), "NFSE de novo.pdf")
+    r = _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=_texto_da_frc(conn, mid).replace("00041", "00043"))
+    assert r["frc_renumerada"] == 43 and frc.situacao(conn, mid)["assinada"] is True
