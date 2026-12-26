@@ -297,7 +297,8 @@ def aditivo_depois(conn, contrato_id: int, desde: str | None) -> dict | None:
     pleito ja' tinha saido antes dele sem ser atendido por ele (este criterio, em `ciclos`), e o pleito dos ciclos
     seguintes, enviado depois do aditivo, ja' sai com o prazo novo.
 
-    O termo que outro corrigiu nao pede reemissao; o lancado de novo com o mesmo numero conta com a data da correcao."""
+    O termo que outro corrigiu nao pede reemissao; o lancado de novo com o mesmo numero conta uma vez, com a data dele
+    (`correcao_aditivo.que_descreve`)."""
     if not desde:
         return None
     depois = [t for t in _pedem_reemissao(conn, contrato_id) if t["data_assinatura"][:10] > desde[:10]]

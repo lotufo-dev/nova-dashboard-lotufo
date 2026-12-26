@@ -805,14 +805,15 @@ def test_pedido_de_valor_e_atendido_pela_correcao_e_nao_pelo_termo_corrigido(cen
 
 def test_correcao_de_uma_data_so_e_o_mesmo_termo_na_carta(cenario):
     """So' o fim da execucao estava errado: a carta cita o termo uma vez, com a execucao da correcao e a vigencia do
-    lancamento anterior, e o termo seguinte continua sendo o 2º."""
+    lancamento anterior, e o termo seguinte continua sendo o 2º. A data de assinatura e' a do lancamento que disse o
+    termo inteiro: a correcao de uma parte nao a muda."""
     c, ids = cenario
     ids["aditivo"]("2026-07-10", "2028-03-30", "2027-06-28", numero="TA 1", chave="ta-1")
     ids["aditivo"]("2026-07-12", "2027-03-30", None, numero="TA 1", chave="ta-1-ret")
     _corrige(c, "ta-1-ret", "ta-1")
     ids["aditivo"]("2026-09-10", "2027-05-30", None, numero="TA 2", chave="ta-2")
     paragrafos = prazos.historico_texto(c, ids["contrato"]).split("\n\n")[1:]
-    assert paragrafos == ["O 1º termo aditivo n.º TA 1 foi assinado em 12/07/2026, com término da execução em 30/03/2027 "
+    assert paragrafos == ["O 1º termo aditivo n.º TA 1 foi assinado em 10/07/2026, com término da execução em 30/03/2027 "
                           "e da vigência em 28/06/2027.",
                           "O 2º termo aditivo n.º TA 2 foi assinado em 10/09/2026, com término da execução em 30/05/2027."]
     # o endosso que cita a chave do primeiro lancamento e' o deste termo

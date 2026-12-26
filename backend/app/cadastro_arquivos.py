@@ -913,6 +913,7 @@ def _contrato(bruto: dict, arquivo: Path, raiz: Path, orgaos: set, ents: set,
         x, y = aditivos[i]["chave_cadastro"], aditivos[j]["chave_cadastro"]
         avisos.append(f"{c['nome_curto']}: {x} corrige {y} com outra natureza e outro número: os dois valores contam no "
                       f"contrato. Se {x} é o mesmo termo com a natureza certa, repita o número de {y}")
+    avisos += [f"{c['nome_curto']}: {texto}" for _, texto in correcao_aditivo.datas_diferentes(aditivos, sai)]
     for conflito in conflitos:
         x, y = aditivos[conflito["novo"]], aditivos[conflito["outro"]]
         recusado = (conflito["campo"] == correcao_aditivo.VALOR and x["natureza"] == y["natureza"] == "reajuste"

@@ -1188,7 +1188,8 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
         if i["tipo"] in TIPOS_ADITIVO and i["chave"] not in aplicadas:
             novas.add(len(linhas))
             linhas.append(como_linha(i))
-    for conflito in correcao_aditivo.resolver(linhas)[1]:
+    sai, conflitos = correcao_aditivo.resolver(linhas)
+    for conflito in conflitos:
         if conflito["novo"] not in novas and conflito["outro"] in novas:
             conflito = {**conflito, "novo": conflito["outro"], "outro": conflito["novo"]}
         if conflito["novo"] in novas:
@@ -1200,6 +1201,9 @@ def _instrumentos(conn, usuario_id, contrato_id, c, rel, avisos) -> None:
             raise ValueError(f"{nome}/{linhas[i]['chave_cadastro']}: aditivo misto sem valor não diz o que fazer com o "
                              f"valor de {alvo}; para anular o valor, use aditivo_valor com corrige: {alvo} e "
                              "delta_valor: 0,00; para trocar só a data, use aditivo_prazo")
+    chaves_novas = {linhas[i]["chave_cadastro"] for i in novas}
+    avisos += [f"{nome}: {texto}" for chaves, texto in correcao_aditivo.datas_diferentes(linhas, sai)
+               if chaves_novas & set(chaves)]
     for inst in fila:
         rotulo = f"{nome}/{inst['chave']}"
         if inst["tipo"] in TIPOS_ADITIVO:

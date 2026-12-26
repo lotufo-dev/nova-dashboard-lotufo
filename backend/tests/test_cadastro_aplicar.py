@@ -3019,3 +3019,78 @@ def test_misto_de_reajuste_com_a_data_corrigida_segue_sendo_o_termo_do_ciclo(con
     ciclo = reajuste_mod.ciclos(conn, 1, datetime.date(2026, 10, 20))[0]
     assert ciclo["apostilamento"]["chave"] == "ta-08"
     assert reajuste_mod.linhas_do_tempo(conn, 1)[0]["aditivos"] == []
+
+
+# --- a data de assinatura do termo corrigido em parte ------------------------------------------------------------------
+
+MISTO_1 = {**EX_1, "chave": "ta-1", "tipo": "aditivo_misto", "numero": "019/2024/01/01", "data": "2026-07-10",
+           "nova_execucao_fim": "2027-03-30", "nova_vigencia_fim": "2027-06-28"}
+PRAZO_1 = {**AP_PRAZO, "chave": "ta-1-prazo", "tipo": "aditivo_prazo", "corrige": "ta-1", "numero": MISTO_1["numero"],
+           "nova_execucao_fim": "2027-04-30", "nova_vigencia_fim": "2027-07-29"}
+VALOR_1 = {**EX_1, "chave": "ta-1-valor", "corrige": "ta-1", "numero": MISTO_1["numero"], "delta_valor_centavos": 5_01}
+ENDOSSO_1 = {**AP_PRAZO, "chave": "end-1", "tipo": "endosso_garantia", "data": "2026-07-20", "numero": "END-1",
+             "nova_execucao_fim": None, "nova_vigencia_fim": None, "dados": {"apolice": "AP-1", "vigencia_fim": "2027-09-28"}}
+
+
+def _pedido(tipo, data):
+    return {"tipo": tipo, "oficio": "CT-300-LT-2026", "data": data, "data_base": None, "ciclo": None, "dias": None,
+            "valor_centavos": 900_01 if tipo == "valor" else None, "objeto": None, "corrige": None}
+
+
+def test_correcao_so_do_valor_com_a_data_do_lancamento_nao_atende_a_prorrogacao(conn):
+    import datetime
+    from app import cronograma, prazos
+    hoje = datetime.date(2026, 12, 26)
+    def le():
+        s = prazos.situacao(conn, 1, hoje)
+        return (s["pedido"] and s["pedido"]["enviado_em"], s["endosso"]["entregue"], s["endosso"]["assinado_em"],
+                prazos.historico_texto(conn, 1), cronograma.curva_comparativa(conn, 1)["aditivos"])
+    def ap(*insts):
+        cadastro_aplicar.aplicar(conn, 1, _inst([*insts, ENDOSSO_1], pleitos_anteriores=[_pedido("prazo", "2026-10-20")]))
+    ap(MISTO_1)
+    antes = le()
+    assert antes[:3] == ("2026-10-20", True, "2026-07-10") and "assinado em 10/07/2026" in antes[3]
+    ap(MISTO_1, {**VALOR_1, "data": "2026-11-20"})
+    assert le() == antes
+    assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == _contrato()["valor_original_centavos"] + 5_01
+    # corrigida tambem a data dos prazos, cada correcao traz uma parte: a data continua a do termo
+    ap(MISTO_1, {**VALOR_1, "data": "2026-11-20"}, {**PRAZO_1, "data": "2026-11-25"})
+    assert le()[:3] == antes[:3]
+    # a data muda quando as correcoes repetem, com ela, tudo o que o termo traz
+    ap(MISTO_1, {**VALOR_1, "data": "2026-11-20"}, {**PRAZO_1, "data": "2026-11-25"},
+       {**VALOR_1, "chave": "ta-1-valor2", "corrige": "ta-1-valor", "data": "2026-07-11"},
+       {**PRAZO_1, "chave": "ta-1-prazo2", "corrige": "ta-1-prazo", "data": "2026-07-11"})
+    assert le()[2] == "2026-07-11"
+
+
+def test_correcao_so_do_prazo_com_a_data_do_lancamento_nao_atende_o_pedido_de_valor(conn):
+    from app import prazos
+    def atendido():
+        return prazos.pedidos_de_valor(conn, 1)[0]["atendido_por"]
+    pedido = {"pleitos_anteriores": [_pedido("valor", "2026-10-01")]}
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1], **pedido))
+    assert atendido() is None
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, {**PRAZO_1, "data": "2026-11-20"}], **pedido))
+    assert atendido() is None
+
+
+def test_correcao_lancada_depois_do_termo_seguinte_nao_volta_o_prazo_do_contrato(conn):
+    """O 1º termo, corrigido depois de assinado o 2º, continua antes dele: o prazo de hoje e' o do 2º, como na carta."""
+    from app import prazos
+    ta2 = {**AP_PRAZO, "chave": "ta-2", "tipo": "aditivo_prazo", "numero": "019/2024/01/02", "data": "2026-09-10",
+           "nova_execucao_fim": "2027-09-30", "nova_vigencia_fim": "2027-12-29"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([MISTO_1, ta2, {**PRAZO_1, "data": "2026-11-20"}]))
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == ("2027-09-30", "2027-12-29")
+    paragrafos = prazos.historico_texto(conn, 1).split("\n\n")[1:]
+    assert ["1º termo" in paragrafos[0] and "30/04/2027" in paragrafos[0], "2º termo" in paragrafos[1]] == [True, True]
+
+
+def test_aplicar_avisa_a_correcao_nova_com_outra_data_de_assinatura(conn):
+    def avisos(*insts):
+        return [a for a in cadastro_aplicar.aplicar(conn, 1, _inst(list(insts)))["avisos"] if "data de assinatura" in a]
+    assert avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}) == []
+    outra = {**VALOR_1, "chave": "ta-1-valor2", "corrige": "ta-1-valor", "data": "2026-11-20", "delta_valor_centavos": 7_03}
+    um = avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}, outra)
+    assert len(um) == 1 and "ta-1-valor2" in um[0] and "vale 10/07/2026" in um[0]
+    assert avisos(MISTO_1, {**VALOR_1, "data": "2026-07-10"}, outra) == []       # ja' gravada: so' o validar repete

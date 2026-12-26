@@ -11,7 +11,7 @@ CAMPOS = {VALOR: "o valor", "nova_execucao_fim": "o fim da execução", "nova_vi
 def do_cadastro(inst: dict, tipo: str) -> dict:
     """O instrumento do YAML com os nomes das colunas de `aditivos`. `tipo`: o da coluna (`TIPOS_ADITIVO`)."""
     return {"chave_cadastro": inst["chave"], "corrige_chave": inst["corrige"], "tipo": tipo, "numero": inst["numero"],
-            "natureza": inst.get("natureza"), "cancelado_em": None, **{k: inst[k] for k in CAMPOS}}
+            "natureza": inst.get("natureza"), "data_assinatura": inst["data"], "cancelado_em": None, **{k: inst[k] for k in CAMPOS}}
 
 
 def anula_valor(a: dict) -> bool:
@@ -89,6 +89,65 @@ def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
             if campo not in sai[i]:
                 vivos.append(i)
     return sai, [c for c in conflitos if c["campo"] not in sai[c["novo"]]]
+
+
+def sem_o_corrigido(linhas: list[dict], sai: list[set]) -> list[dict]:
+    """As linhas sem o que a correcao levou: `trazia` sao os campos que cada uma tinha, `corrigido` os que perdeu."""
+    out = []
+    for a, perdeu in zip(linhas, sai):
+        trazia = [k for k in CAMPOS if traz(a, k)]
+        corrigido = [k for k in trazia if k in perdeu]
+        out.append({**a, "trazia": trazia, "corrigido": corrigido, **{k: 0 if k == VALOR else None for k in corrigido}})
+    return out
+
+
+def agrupar(linhas: list[dict]) -> list[list[dict]]:
+    """Os lancamentos (na ordem em que foram gravados) juntos por termo assinado, do mais novo ao mais antigo."""
+    por_chave = {a["chave_cadastro"]: i for i, a in enumerate(linhas) if a["chave_cadastro"]}
+    grupo = {i: [i] for i in range(len(linhas))}
+
+    def junta(novo: int, antigo: int) -> None:
+        if grupo[novo] is not grupo[antigo]:
+            juntos = [*grupo[novo], *grupo[antigo]]
+            for k in juntos:
+                grupo[k] = juntos
+    for i, x in enumerate(linhas):
+        k, vistos = por_chave.get(x["corrige_chave"]), {i}
+        while k is not None and k not in vistos:
+            vistos.add(k)
+            if mesmo_termo(x, linhas[k]):
+                junta(i, k)
+            k = por_chave.get(linhas[k]["corrige_chave"])
+    return [[linhas[k] for k in g] for i, g in grupo.items() if g[0] == i]
+
+
+def que_descreve(juntos: list[dict]) -> dict:
+    """O lancamento que diz a data de assinatura do termo (`juntos`: um grupo de `agrupar`, ja' `sem_o_corrigido`): o
+    mais novo que, com os da mesma data, repete tudo o que os anteriores traziam. A correcao de uma parte so' nao muda a
+    data: em geral ela leva a do dia do lancamento, e um pedido ainda sem resposta passaria por atendido. O que so'
+    anula o valor nao descreve o termo, e o valor anulado nao precisa ser repetido."""
+    anulado = not any(x[VALOR] for x in juntos) and any(anula_valor(x) and not x["corrigido"] for x in juntos)
+    for n, x in enumerate(juntos):
+        if anula_valor(x):
+            continue
+        traziam = {k for y in juntos[n + 1:] for k in y["trazia"]} - ({VALOR} if anulado else set())
+        if traziam <= {k for y in juntos[n:] if y["data_assinatura"] == x["data_assinatura"] for k in y["trazia"]}:
+            return x
+    return juntos[0]
+
+
+def datas_diferentes(linhas: list[dict], sai: list[set]) -> list[tuple[list[str], str]]:
+    """(chaves do termo, aviso) dos termos lancados com mais de uma data de assinatura, com a que vale."""
+    out = []
+    for juntos in agrupar(sem_o_corrigido(linhas, sai)):
+        com_data = [x for x in juntos if not anula_valor(x)]
+        if len({x["data_assinatura"] for x in com_data}) > 1:
+            chaves, vale = [x["chave_cadastro"] for x in reversed(com_data)], que_descreve(juntos)["data_assinatura"]
+            out.append((chaves, f"{' e '.join(chaves)} são o mesmo termo com mais de uma data de assinatura; vale "
+                                f"{vale[8:10]}/{vale[5:7]}/{vale[:4]}. Confira com o termo assinado: a correção repete a "
+                                "data dele, e não a do dia do lançamento; para mudar a data, repete também tudo o que o "
+                                "termo traz (valor e prazos)"))
+    return out
 
 
 def valores_que_somam(linhas: list[dict], sai: list[set]) -> list[tuple[int, int]]:

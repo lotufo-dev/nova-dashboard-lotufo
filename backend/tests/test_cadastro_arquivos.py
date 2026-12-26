@@ -1701,3 +1701,19 @@ def test_valor_da_correcao_zero_anula_e_a_diferenca_avisa(tmp_path):
     ap = {**_apostilamento(), "corrige": "ta-03"}
     assert ["ta-03 continua contando" in a for a in avisos(ta, ap)] == [True]
     assert [a for a in avisos(ta, ap, {**corr, "delta_valor": "0,00"}) if "continua contando" in a] == []
+
+
+def test_correcao_com_outra_data_de_assinatura_avisa_a_que_vale(tmp_path):
+    ta = {"chave": "ta-03", "tipo": "aditivo_misto", "data": "2026-10-05", "numero": "TA 3", "delta_valor": "5.000,01",
+          "natureza": "execucao", "nova_execucao_fim": "2027-06-30"}
+    valor = {"chave": "ta-03-ret", "tipo": "aditivo_valor", "data": "2026-11-20", "numero": "TA 3", "corrige": "ta-03",
+             "delta_valor": "500,01", "natureza": "execucao"}
+    def avisos(*insts):
+        cad = ca.preparar(_escrever(tmp_path, contratos=[{**CONTRATO, "instrumentos": list(insts)}]))
+        return [a for a in cad["avisos"] if "data de assinatura" in a]
+    assert avisos(ta, {**valor, "data": "2026-10-05"}) == []
+    assert ["ta-03 e ta-03-ret" in a and "vale 05/10/2026" in a for a in avisos(ta, valor)] == [True]
+    inteira = {**ta, "chave": "ta-03-ret", "corrige": "ta-03", "data": "2026-11-20"}
+    assert ["vale 20/11/2026" in a for a in avisos(ta, inteira)] == [True]
+    # anular o valor nao diz a data do termo, e o termo com numero proprio e' outro
+    assert avisos(ta, {**valor, "delta_valor": "0,00"}) == avisos(ta, {**valor, "numero": "TA 4"}) == []

@@ -99,40 +99,26 @@ def aditivos_que_valem(conn: sqlite3.Connection, contrato_id: int, corretor: dic
     linhas = [dict(r) for r in conn.execute(
         "SELECT * FROM aditivos WHERE contrato_id=? AND status='assinado' ORDER BY id", (contrato_id,))]
     saiu, _ = correcao_aditivo.resolver([*linhas, *([{"cancelado_em": None, **corretor}] if corretor else [])])
-    for a, perdeu in zip(linhas, saiu):
-        a["trazia"] = [k for k in correcao_aditivo.CAMPOS if correcao_aditivo.traz(a, k)]
-        a["corrigido"] = [k for k in a["trazia"] if k in perdeu]
-        for k in a["corrigido"]:
-            a[k] = 0 if k == correcao_aditivo.VALOR else None
-    return sorted(linhas, key=lambda a: (a["data_assinatura"] or "", a["id"]))
+    return sorted(correcao_aditivo.sem_o_corrigido(linhas, saiu), key=lambda a: (a["data_assinatura"] or "", a["id"]))
 
 
 def termos_que_valem(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
     """Um item por termo assinado, para quem conta ou cita os termos (a carta de prazo, a curva, a contagem da obra). A
     correcao com o mesmo numero e' o mesmo termo lancado de novo: os dois viram um item so', com os dados da correcao e,
-    do corrigido, os campos que ela nao trouxe. A correcao com numero proprio e' outro termo, e os dois ficam.
+    do corrigido, os campos que ela nao trouxe. A data de assinatura e' uma so', a de `correcao_aditivo.que_descreve`,
+    e a ordem e' a dela. A correcao com numero proprio e' outro termo, e os dois ficam.
 
     `ids` e `chaves`: as linhas que formam o termo. `de_prazo`: trouxe alguma data, ainda que outro termo a tenha
     corrigido. `corrigido_por_outro`: ha' termo que corrige este, no todo ou em parte. `substituido`: outro termo levou
     tudo o que ele trazia. `anulado`: o valor foi anulado e nao sobrou data."""
-    linhas = aditivos_que_valem(conn, contrato_id)
-    por_chave = {a["chave_cadastro"]: a for a in linhas if a["chave_cadastro"]}
-    grupo = {a["id"]: [a] for a in linhas}               # o termo de cada linha, do lancamento mais novo ao mais antigo
-    for x in sorted(linhas, key=lambda a: a["id"]):
-        alvo, vistos = por_chave.get(x["corrige_chave"]), {x["id"]}
-        while alvo is not None and alvo["id"] not in vistos:
-            vistos.add(alvo["id"])
-            if grupo[alvo["id"]] is not grupo[x["id"]] and correcao_aditivo.mesmo_termo(x, alvo):
-                junto = [*grupo[x["id"]], *grupo[alvo["id"]]]
-                for a in junto:
-                    grupo[a["id"]] = junto
-            alvo = por_chave.get(alvo["corrige_chave"])
+    return _termos(aditivos_que_valem(conn, contrato_id))
+
+
+def _termos(linhas: list[dict]) -> list[dict]:
+    """`termos_que_valem` das linhas de `aditivos_que_valem`."""
     termos = []
-    for a in linhas:
-        juntos = grupo[a["id"]]
-        # quem so' anula o valor nao descreve o termo: a data e o numero citados sao os do lancamento anterior
-        if a is not next((x for x in juntos if not correcao_aditivo.anula_valor(x)), juntos[0]):
-            continue
+    for juntos in correcao_aditivo.agrupar(sorted(linhas, key=lambda a: a["id"])):
+        a = correcao_aditivo.que_descreve(juntos)
         com_valor = next((x for x in juntos if x[correcao_aditivo.VALOR]), None)
         t = {**a, "ids": [x["id"] for x in juntos], "chaves": [x["chave_cadastro"] for x in juntos],
              "de_prazo": any({"nova_execucao_fim", "nova_vigencia_fim"} & set(x["trazia"]) for x in juntos),
@@ -150,7 +136,7 @@ def termos_que_valem(conn: sqlite3.Connection, contrato_id: int) -> list[dict]:
         t["anulado"] = not sobrou and any(correcao_aditivo.anula_valor(x) and not x["corrigido"] for x in juntos)
         t["substituido"] = not sobrou and not t["anulado"] and any(x["trazia"] for x in juntos)
         termos.append(t)
-    return termos
+    return sorted(termos, key=lambda t: (t["data_assinatura"] or "", t["id"]))
 
 
 def vigente(conn: sqlite3.Connection, contrato_id: int, corretor: dict | None = None) -> dict:
@@ -158,12 +144,15 @@ def vigente(conn: sqlite3.Connection, contrato_id: int, corretor: dict | None = 
     valor = c["valor_original_centavos"]
     reajuste = 0      # #262: aditivo de valor de natureza reajuste (SES) -- no vigente, fora do saldo
     vig_fim, exe_fim = c["vigencia_fim"], c["execucao_fim"]
-    for a in aditivos_que_valem(conn, contrato_id, corretor):
+    linhas = aditivos_que_valem(conn, contrato_id, corretor)
+    for a in linhas:
         valor += a["delta_valor_centavos"]
         if a["natureza"] == "reajuste":
             reajuste += a["delta_valor_centavos"]
-        vig_fim = a["nova_vigencia_fim"] or vig_fim
-        exe_fim = a["nova_execucao_fim"] or exe_fim
+    # os prazos, na ordem dos termos: a correcao lancada depois do termo seguinte nao passa na frente dele
+    for t in _termos(linhas):
+        vig_fim = t["nova_vigencia_fim"] or vig_fim
+        exe_fim = t["nova_execucao_fim"] or exe_fim
     return {**c, "entidade_id": entidade_de(c), "valor_vigente_centavos": valor,
             # a base do saldo: o vigente a precos iniciais (o medido de execucao e' a precos iniciais)
             "valor_vigente_execucao_centavos": valor - reajuste, "valor_reajuste_centavos": reajuste,
