@@ -577,19 +577,21 @@ FALTA_CRONOGRAMA = f"Falta no PDF assinado: {CRONOGRAMA}"
 SEM_TEXTO = "PDF sem texto: não foi possível conferir o conteúdo"
 
 
-def _capa(numero=1, situacao="APROVADA") -> str:
+def _capa(numero=1, situacao="APROVADA", contrato=None) -> str:
     """As tres marcas da capa do SMO (texto sintetico, no leiaute de tests/fixtures/smo)."""
-    return (f"Capa da Medicao Provisoria : {numero} - {numero}a Medicao Provisoria - {situacao} Tipo : Parcial "
+    campo = f"Contrato : {contrato} - Obra " if contrato else ""
+    return (f"Capa da Medicao {campo}Provisoria : {numero} - {numero}a Medicao Provisoria - {situacao} Tipo : Parcial "
             "RESUMO FINANCEIRO")
 
 
-def _pacote(titulos=TITULOS, sem=(), numero=1, situacao="APROVADA", nome="Medicao assinada.pdf"):
+def _pacote(titulos=TITULOS, sem=(), numero=1, situacao="APROVADA", nome="Medicao assinada.pdf",
+            contrato=None):
     """PDF sintetico com o cabecalho de cada relatorio como o SMO imprime (o boletim em maiusculas) e a capa. Sem
     acento: a fonte padrao do PDF de teste (conftest._pdf_com_texto) nao os devolve, e a procura os ignora."""
     cab = ["BOLETIM  DE DESEMPENHO PARCIAL" if t == "Boletim de Desempenho" else t for t in titulos if t not in sem]
     texto = " ".join(f"SMO - Sistema de Gestão de Contratos e Medições {t} Página: 1 de 3" for t in cab)
     sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
-    return _pdf(f"Docusign Envelope ID: {ENVELOPE} {sem_acento} {_capa(numero, situacao)}", nome)
+    return _pdf(f"Docusign Envelope ID: {ENVELOPE} {sem_acento} {_capa(numero, situacao, contrato)}", nome)
 
 
 @pytest.fixture
@@ -639,6 +641,32 @@ def test_capa_de_outra_medicao_dentro_do_pdf_vira_aviso(conferida):
     assert _mensagens(_previa(cl, mid, medicao=_pacote(numero=15))) == []
     assert _mensagens(_previa(cl, mid, medicao=_pacote(numero=15, situacao="EM ANALISE"))) == [
         "A capa dentro do PDF não está aprovada (situação: EM ANALISE)"]
+
+
+def test_capa_de_outra_obra_dentro_do_pdf_vira_aviso_e_so_sai_confirmada(conferida, monkeypatch):
+    """O PDF assinado da mesma medicao de outro contrato: a previa e o envio dizem os dois numeros; quem envia confirma
+    (avisa, nao trava: docs/adr/0002). O do contrato certo nao avisa. Vale tambem para o PDF do reajuste do par."""
+    cl, cid = conferida
+    c = db.get_conn()
+    c.execute("UPDATE contratos SET numero_instrumento='082/2025/00/00-SINFRA' WHERE id=?", (cid,))
+    c.commit(); c.close()
+    mid, _, _ = _com_boletim(cl, cid, reajuste=True)
+    aviso = "A capa dentro do PDF{} é do contrato 19/2024, e o desta obra é o 82/2025"
+    assert _mensagens(_previa(cl, mid, medicao=_pacote(contrato="082/2025"))) == []
+    outra = _pacote(contrato="019/2024", numero=3)          # o nº e' o da outra obra: basta dizer de quem e'
+    r = _previa(cl, mid, medicao=outra)
+    assert _mensagens(r) == [aviso.format("")]
+    files = {"arquivo": _pacote(contrato="082/2025"),
+             "arquivo_reajuste": _pacote(titulos=TITULOS_REAJUSTE, contrato="019/2024", nome="Reajuste assinado.pdf")}
+    assert _mensagens(cl.post(f"/api/medicoes/{mid}/assinados/previa", files=files)) == [aviso.format(" do reajuste")]
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    e = _enviar(cl, mid, r.json(), files={"arquivo": outra})
+    assert e.status_code == 422 and aviso.format("") in e.text, e.text
+    assert _assinaturas(mid) == []
+    e = _enviar(cl, mid, r.json(), files={"arquivo": outra}, confirmadas=_mensagens(r))
+    assert e.status_code == 200, e.text
+    assert _auditoria_do_envio(mid)["faltas_confirmadas"] == [aviso.format("")]
 
 
 def test_sem_numero_do_orgao_a_capa_e_conferida_pelo_numero_da_lotufo(conferida):
