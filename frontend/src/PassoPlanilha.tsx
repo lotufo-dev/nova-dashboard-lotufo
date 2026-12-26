@@ -897,7 +897,7 @@ function Lido({ t }: { t?: TotalLido }) {
 
 /** "Comparar versões", recolhido: duas versoes quaisquer (a penultima e a ultima de partida); os totais de medicao e
  *  de reajuste do leitor sempre; item a item so' no modelo conhecido; "a estrutura mudou" quando as abas mudam de
- *  tamanho. Qualquer falha da comparacao (403, 404) esconde o resultado. */
+ *  tamanho. */
 function Comparar({ medicaoId, versoes }: { medicaoId: number; versoes: Versao[] }) {
   const id = useId();
   const numeros = versoes.map(v => v.versao);
@@ -908,16 +908,20 @@ function Comparar({ medicaoId, versoes }: { medicaoId: number; versoes: Versao[]
   const [ultimaVista, setUltimaVista] = useState(ultima);
   if (ultimaVista !== ultima) { setUltimaVista(ultima); setDe(numeros[numeros.length - 2]); setPara(ultima); }
   const chave = `${de}-${para}`;
-  const [lida, setLida] = useState<{ chave: string; c: Comparacao | null } | null>(null);
+  const [lida, setLida] = useState<{ chave: string; c: Comparacao | null; erro?: string } | null>(null);
+  const [tentativa, setTentativa] = useState(0);
+  const [tentando, setTentando] = useState(false);
   useEffect(() => {
     if (de === para) return;
     let vivo = true;
     api<Comparacao>(`/api/medicoes/${medicaoId}/planilhas/comparacao?de=${de}&para=${para}`)
       .then(x => { if (vivo) setLida({ chave, c: x && typeof x.comparavel === "boolean" ? x : null }); })
-      .catch(() => { if (vivo) setLida({ chave, c: null }); });
+      .catch(e => { if (vivo) setLida({ chave, c: null, erro: mensagemDeErro(e) }); })
+      .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
-  }, [medicaoId, de, para, chave]);
-  const c = lida?.chave === chave ? lida.c : null;
+  }, [medicaoId, de, para, chave, tentativa]);
+  const atual = lida?.chave === chave ? lida : null;
+  const c = atual?.c;
   const escolha = (rotulo: string, valor: number, mudar: (n: number) => void, sufixo: string) => (
     <Campo rotulo={rotulo} id={`${id}-${sufixo}`} tipo="lista">
       <select id={`${id}-${sufixo}`} className="k-campo__entrada" value={valor} onChange={ev => mudar(Number(ev.target.value))}>
@@ -935,6 +939,10 @@ function Comparar({ medicaoId, versoes }: { medicaoId: number; versoes: Versao[]
         {escolha("Para", para, setPara, "para")}
       </Grade>
       {de === para && <Nota>Escolha duas versões diferentes</Nota>}
+      {de !== para && !atual && <Carregando rotulo="Comparando as versões…" />}
+      {de !== para && atual?.erro && (
+        <Falha aoTentar={() => { setTentando(true); setTentativa(t => t + 1); }} tentando={tentando}>Não foi possível comparar as versões: {atual.erro}</Falha>
+      )}
       {de !== para && c && (
         <>
           <div className="k-cartao k-cartao--sem-recuo"><div className="k-cartao__rolagem">

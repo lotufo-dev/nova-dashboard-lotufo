@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
@@ -736,6 +736,29 @@ describe("Versões em sequência e comparação (issue #954)", () => {
     expect(totais[1].textContent).toBe("MediçãoR$ 12.345,67R$ 11.999,99−R$ 345,68");
     fireEvent.change(screen.getByLabelText("Para"), { target: { value: "1" } });
     expect(screen.getByText("Escolha duas versões diferentes")).toBeTruthy();
+  });
+
+  it("enquanto compara, o esqueleto; a falha diz o motivo, e “Tentar novamente” compara de novo", async () => {
+    const igual = { comparavel: true, de: { versao: 1, planilha_id: 31 }, para: { versao: 2, planilha_id: 32 }, diferenca_centavos: 0, itens: [] };
+    let responder!: { ok: (c: unknown) => void; erro: (e: Error) => void };
+    api.mockImplementation((url: string) => {
+      if (url === "/api/medicoes/5") return Promise.resolve(detalhe({ ...ENVIADA, planilhas: [V1, V2] }, { envios: [externo(1)] }));
+      if (url.includes("/planilhas/comparacao")) return new Promise((ok, erro) => { responder = { ok, erro }; });
+      return Promise.resolve([]);
+    });
+    passo({ m: { ...M, estado: "planilha_enviada" } as Medicao });
+    const caixa = (await screen.findByText("Comparar versões")).closest("details")!;
+    expect(within(caixa).getByText("Comparando as versões…")).toBeTruthy();
+    expect(caixa.querySelector(".k-esqueleto")).not.toBeNull();
+    await act(async () => { responder.erro(new ApiErro(500, "Falha ao abrir a planilha")); });
+    expect(within(caixa).queryByText("Comparando as versões…")).toBeNull();
+    const falha = within(caixa).getByRole("alert");
+    expect(falha.textContent).toContain("Não foi possível comparar as versões: Falha ao abrir a planilha");
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(within(caixa).getByRole("button", { name: "Tentar novamente" }).getAttribute("aria-busy")).toBe("true");
+    await act(async () => { responder.ok(igual); });
+    expect(within(caixa).queryByRole("alert")).toBeNull();
+    expect(within(caixa).getByText("A planilha da versão 2 tem os mesmos itens e valores da versão 1")).toBeTruthy();
   });
 });
 
