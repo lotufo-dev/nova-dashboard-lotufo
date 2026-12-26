@@ -2907,6 +2907,21 @@ def test_custo_sincronizado_duas_vezes_nao_duplica_e_substitui(conn, tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM rm_estoque_baixas").fetchone()[0] == 0
 
 
+def test_custo_vazio_mantem_o_retrato_anterior_avisa_e_a_rodada_seguinte_busca_de_novo(conn, tmp_path):
+    """A consulta de custo que responde vazia com custo ja' guardado (consulta editada ou permissao perdida no RM) e'
+    falha: o retrato fica, a rodada diz o que houve e a agendada seguinte tenta de novo. Sem retrato, vazia e' vazia."""
+    r = sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [], []))
+    assert (r["custo_tarefas"], r["custo_erro"]) == (0, None)
+    sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [_custo(), _custo(trf="1.03")], [_estoque()]))
+    conn.execute("UPDATE rm_sincronizacoes SET iniciado_em=datetime('now', '-2 days')"); conn.commit()
+    r = sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [], []), "agendado")
+    assert r["estado"] == "success" and r["custo_erro"] == (
+        "A consulta de custo do RM (DASH25) veio vazia: o custo anterior foi mantido"), r
+    assert [conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("rm_custo_tarefas", "rm_estoque_baixas")] == [2, 1]
+    r = sincronizacao_rm.sincronizar(conn, _simulador_custo(tmp_path, [_custo(valor=1.0)], [_estoque()]), "agendado")
+    assert (r["custo_tarefas"], r["custo_erro"]) == (1, None)
+
+
 def test_sem_consulta_de_custo_as_notas_sincronizam_e_o_erro_fica_na_rodada(conn, cid, tmp_path):
     mid = _medicao(conn, cid, 12, 461900_00)
     cli = _simulador(tmp_path, [_nf(100, 461900.0)], [])   # sem DASH25/DASH26

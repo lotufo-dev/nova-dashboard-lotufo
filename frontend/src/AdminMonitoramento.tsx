@@ -410,7 +410,8 @@ function JanelaRodadas({ aoFechar }: { aoFechar: () => void }) {
                       <td className="k-tabela__num" data-rotulo="Ambíguas">{falhou ? "—" : num(r.sugestoes)}</td>
                       <td className="k-tabela__num" data-rotulo="Recebidas">{falhou ? "—" : num(r.recebimentos)}</td>
                       <td className="k-tabela__num" data-rotulo="Custos e estoque">{r.custo_erro || r.custo_tarefas == null
-                        ? <span className="k-num k-num--negativo">não atualizados</span> : `${num(r.custo_tarefas)} · ${num(r.estoque_baixas)}`}</td>
+                        ? <><span className="k-num k-num--negativo">não atualizados</span>
+                          {r.custo_erro && <span className="k-tabela__sub">{r.custo_erro}</span>}</> : `${num(r.custo_tarefas)} · ${num(r.estoque_baixas)}`}</td>
                     </tr>
                   );
                 })}</tbody>

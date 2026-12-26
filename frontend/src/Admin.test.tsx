@@ -261,6 +261,19 @@ describe("Administração > Monitoramento", () => {
     expect(screen.getByText("Nenhum alerta de segurança nos últimos 7 dias.")).toBeTruthy();
   });
 
+  it("a rodada em que o custo não foi atualizado diz o motivo", async () => {
+    const motivo = "A consulta de custo do RM (DASH25) veio vazia: o custo anterior foi mantido";
+    servir({
+      "/api/admin/monitoramento": monitoramento({ rm: { nivel: "ok", estado: "ok", selo: "Em dia", tom: "bom", ultima_boa_em: AGORA } }),
+      "/api/rm/status": { rodadas: [{ id: 1, disparo: "agendado", estado: "success", iniciado_em: AGORA, terminado_em: AGORA, nfs: 12, baixas: 3,
+                                      alocacoes: 1, sugestoes: 0, recebimentos: 0, custo_tarefas: null, estoque_baixas: null, custo_erro: motivo }] },
+    });
+    abrir("monitoramento");
+    fireEvent.click(await screen.findByRole("button", { name: /Ver rodadas/ }));
+    const rodadas = await screen.findByRole("dialog", { name: "Rodadas de sincronização com o RM" });
+    expect((await within(rodadas).findByText("não atualizados")).closest("td")!.textContent).toBe(`não atualizados${motivo}`);
+  });
+
   it("Ver rodadas abre as rodadas do RM; Ver todas as fontes abre as fontes do radar", async () => {
     servir({
       "/api/admin/monitoramento": monitoramento({

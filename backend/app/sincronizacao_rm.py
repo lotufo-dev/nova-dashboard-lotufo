@@ -1584,6 +1584,9 @@ def _sincronizar_custo(conn, cliente, rodada_id: int) -> dict:
     """
     try:
         custo, puladas = _linhas_custo(cliente.consultar(rm.CONSULTA_CUSTO))
+        if not custo and conn.execute("SELECT 1 FROM rm_custo_tarefas LIMIT 1").fetchone():
+            # vazia nao prova que o custo sumiu (como na consulta de notas, docs/adr/0006); a baixa de estoque pode zerar
+            raise rm.ErroRM(f"A consulta de custo do RM ({rm.CONSULTA_CUSTO}) veio vazia: o custo anterior foi mantido")
         aviso = _aviso_linhas_puladas(puladas)
         if aviso:
             log.warning("custo do RM (rodada %s): %s", rodada_id, aviso)
