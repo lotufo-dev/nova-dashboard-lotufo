@@ -184,8 +184,7 @@ function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }:
     if (!mudou) { trocar(false); return; }
     setTentou(true);
     if (!texto) { document.getElementById(id)?.focus(); return; }
-    // aberto ate' o fim: no par, a pagina que rele depois da primeira gravacao nao fecha o campo com a segunda por fazer
-    setTrocando(true); setOcupado(true); setErro("");
+    setOcupado(true); setErro("");
     const gravadas: string[] = [];
     try {
       for (const x of ms) {
@@ -221,7 +220,8 @@ function ProcessoNoOrgao({ ms, rotulo, qual, gravado, lendo, comSiga, aoMudar }:
           <input id={id} name="numero_orgao" className="k-campo__entrada" autoComplete="off" spellCheck={false} maxLength={300} value={numero} readOnly={ocupado}
             placeholder={lendo ? "Lendo…" : comSiga ? "nº do processo ou https://…" : "nº atribuído pelo órgão ao protocolo…"}
             aria-invalid={erroNumero ? true : undefined} aria-describedby={erroNumero ? `${id}-erro` : undefined}
-            // quem ja' comecou a escrever fica com o campo, mesmo que a lista de envios chegue com um processo gravado
+            // quem ja' comecou a escrever fica com o campo, mesmo que a pagina leia de novo e traga um processo gravado (a
+            // lista de envios que chega, ou, no par, a primeira das duas gravacoes)
             onChange={ev => { setNumero(ev.target.value); setTrocando(true); }} />
         </Campo>
         {mudou && <Botao type="submit" ocupado={ocupado} gerundio="Salvando…">Salvar</Botao>}
