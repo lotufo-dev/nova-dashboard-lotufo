@@ -103,22 +103,24 @@ export type ComandoDaAnalise = { id: number; comando: string; aviso: string | nu
 export type AnaliseDoEdital = { id: number; favoritou: boolean; etapa_antes: string | null; favorita_id: number; comando: string; aviso: string | null };
 
 /** Le uma rota de Licitacoes ao abrir a pagina; `tentar` le de novo (depois da falha, ou depois de uma decisao) e
- *  termina quando a leitura chega. So' a resposta do ultimo pedido vale. */
+ *  termina quando a leitura chega. So' a resposta do ultimo pedido vale. `lendo`: ha' leitura em curso. */
 export function useLicitacoes<T>(caminho: string) {
   const [dados, setDados] = useState<T | null>(null);
   const [erro, setErro] = useState("");
+  const [lendo, setLendo] = useState(true);
   const pedido = useRef(0);
   const tentar = useCallback((): Promise<void> => {
     const n = ++pedido.current;
+    setLendo(true);
     return api<T>(caminho).then(
-      d => { if (n === pedido.current) { setDados(d); setErro(""); } },
-      e => { if (n === pedido.current) setErro(mensagemDeErro(e)); });
+      d => { if (n === pedido.current) { setDados(d); setErro(""); setLendo(false); } },
+      e => { if (n === pedido.current) { setErro(mensagemDeErro(e)); setLendo(false); } });
   }, [caminho]);
   useEffect(() => {
     void tentar();
     return () => { pedido.current += 1; };
   }, [tentar]);
-  return { dados, erro, tentar };
+  return { dados, erro, lendo, tentar };
 }
 
 /** A recusa de uma decisao, junto da licitacao a que se refere. `nome`: para dizer de qual e' quando a linha dela ja'

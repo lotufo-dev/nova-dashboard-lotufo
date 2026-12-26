@@ -599,6 +599,19 @@ export function Vazio({ tipo, acoes, aoLimparFiltros, children }: {
   );
 }
 
+/** O "Tentar novamente": enquanto tenta, gira e nao aceita outro clique (cada clique a mais faria outro pedido, e a espera
+ *  crescia). Continua focavel (aria-disabled, nao disabled). `icone`: o desenho dele parado. */
+export function TentarNovamente({ aoTentar, tentando, className = "k-botao k-botao--contorno k-botao--pequeno", icone }: {
+  aoTentar: () => void; tentando?: boolean; className?: string; icone?: ReactNode;
+}) {
+  return (
+    <button type="button" className={className} aria-busy={tentando || undefined} aria-disabled={tentando || undefined}
+      onClick={() => { if (!tentando) aoTentar(); }}>
+      {tentando ? <Girador /> : icone}Tentar novamente
+    </button>
+  );
+}
+
 /** A falha de leitura de um bloco (.k-falha, role="alert"): o fato em negrito, o detalhe e "Tentar novamente". `tentando`
  *  poe o girador e aria-busy no botao. `corpo` e' a leitura principal da pagina; `compacta`, o cartao pequeno. */
 export function Falha({ titulo, detalhe, aoTentar, tentando, variante, children }: {
@@ -611,10 +624,8 @@ export function Falha({ titulo, detalhe, aoTentar, tentando, variante, children 
       <p className="k-falha__texto">{children}</p>
       {detalhe && <p className="k-falha__detalhe">{detalhe}</p>}
       {aoTentar && (
-        <button type="button" className={cx("k-botao", variante === "compacta" ? "k-botao--texto" : "k-botao--contorno", "k-botao--pequeno", "k-falha__acao")}
-          aria-busy={tentando || undefined} aria-disabled={tentando || undefined} onClick={() => { if (!tentando) aoTentar(); }}>
-          {tentando && <Girador />}Tentar novamente
-        </button>
+        <TentarNovamente aoTentar={aoTentar} tentando={tentando}
+          className={cx("k-botao", variante === "compacta" ? "k-botao--texto" : "k-botao--contorno", "k-botao--pequeno", "k-falha__acao")} />
       )}
     </div>
   );

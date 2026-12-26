@@ -80,7 +80,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
 
   if (!t.dados) {
     return t.erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler a Triagem." aoTentar={() => void recarregar()}>{comPontoFinal(t.erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler a Triagem." aoTentar={() => void recarregar()} tentando={t.lendo || f.lendo}>{comPontoFinal(t.erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando as licitações…" /></section>;
   }
   const d = t.dados;
@@ -177,7 +177,7 @@ export default function LicitacoesTriagem({ pagina }: { pagina: DaPagina }) {
   return (
     <>
       {(t.erro || f.erro) && (
-        <Falha titulo="Não foi possível atualizar as licitações." aoTentar={() => void recarregar()}>{comPontoFinal(t.erro || f.erro)}</Falha>
+        <Falha titulo="Não foi possível atualizar as licitações." aoTentar={() => void recarregar()} tentando={t.lendo || f.lendo}>{comPontoFinal(t.erro || f.erro)}</Falha>
       )}
       {falhaAlto && <Falha titulo={`${falhaAlto.nome}:`}>{comPontoFinal(falhaAlto.texto)}</Falha>}
       <section className="k-numeros k-numeros--soltos k-numeros--3" aria-label="Números da Triagem">

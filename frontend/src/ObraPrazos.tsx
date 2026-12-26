@@ -610,6 +610,7 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
   const naTela = useRef<number | null>(null);           // a obra cujos prazos ja' estao na tela
   const avisar = useMensagem();
   const [vez, setVez] = useState(0);
+  const [tentando, setTentando] = useState(false);
   const recarregar = useCallback(() => { setVez(v => v + 1); aoMudar(); }, [aoMudar]);
   useEffect(() => {
     let vivo = true;
@@ -621,11 +622,13 @@ export default function ObraPrazos({ c, ficha, contratoId, podeEditar, versao, a
         // a releitura depois de um ato: a aba fica como estava, com a carta que a pessoa escreve nela
         avisar({ titulo: "Não foi possível atualizar os prazos", texto: comPontoFinal(mensagemDeErro(e)), tom: "alerta", permanente: true,
           chave: "releitura-prazos", acao: { rotulo: "Tentar novamente", aoClicar: () => setVez(v => v + 1) } });
-      });
+      })
+      .finally(() => { if (vivo) setTentando(false); });
     return () => { vivo = false; };
   }, [contratoId, versao, vez, avisar]);
   if (dados === undefined) return <section className="k-cartao"><Carregando rotulo="Carregando os prazos…" linhas={4} /></section>;
-  if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" aoTentar={() => setVez(v => v + 1)}>Tente de novo em instantes.</Falha></section>;
+  if (dados === null) return <section className="k-cartao"><Falha variante="corpo" titulo="Não foi possível ler os prazos" tentando={tentando}
+    aoTentar={() => { setTentando(true); setVez(v => v + 1); }}>Tente de novo em instantes.</Falha></section>;
   const s = dados.situacao;
   const indice: [string, ReactNode][] = [["prazo", "Prazo"], ["pedidos", "Pedidos e cartas"], ...(s.encerramento ? [["fim", "Encerramento"] as [string, ReactNode]] : []),
     ["garantia", "Garantia"], ["reajuste", "Reajuste"]];

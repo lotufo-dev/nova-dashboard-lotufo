@@ -7,7 +7,7 @@ import { FalhaDaAba, IconeAd, LinhasEsqueleto, RodapeTabela, SeloP, Sub, Traco, 
 import { IconeKit } from "./iconesKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { rotuloPerfil } from "./navegacao";
-import { Aviso, Esqueleto, Falha, Janela, MaisAcoes, Selo, type ItemMenu } from "./pecasKit";
+import { Aviso, Esqueleto, Falha, Janela, MaisAcoes, Selo, TentarNovamente, type ItemMenu } from "./pecasKit";
 import { fmtDataHora, fmtHora } from "./tempo";
 import type { Acesso } from "./Acessos";
 
@@ -101,11 +101,11 @@ function JanelaNovo({ aoFechar, aoCriar }: { aoFechar: () => void; aoCriar: (nom
 }
 
 function JanelaAcessos({ u, aoFechar }: { u: Usuario; aoFechar: () => void }) {
-  const { dados, erro, recarregar } = useLeitura<Acesso[]>(`/api/admin/usuarios/${u.id}/acessos`);
+  const { dados, erro, lendo, recarregar } = useLeitura<Acesso[]>(`/api/admin/usuarios/${u.id}/acessos`);
   return (
     <Janela titulo={`Últimos acessos de ${u.nome}`} largura="larga" aoFechar={aoFechar} texto="Do mais novo ao mais antigo."
       pe={<button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Fechar</button>}>
-      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()}>{erro}</Falha>
+      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()} tentando={lendo}>{erro}</Falha>
         : !dados ? <Esqueleto forma="longo" />
           : dados.length === 0 ? <p className="k-texto">Nenhum acesso registrado.</p> : (
             <div className="k-cartao__rolagem">
@@ -247,7 +247,7 @@ export default function AdminUsuarios({ eu, busca }: { eu: number; busca: Record
           <button type="button" className="k-botao k-botao--cheio k-botao--pequeno" disabled={!lista} onClick={() => setJanela({ tipo: "novo" })}>
             <IconeAd nome="maisSinal" />Novo usuário</button>
         </div>
-        {contas.erro && <div className="k-cartao__linha"><Aviso tom="alerta" linha acoes={<button type="button" className="k-link ad-link-botao" onClick={() => void contas.recarregar()}>Tentar novamente</button>}>Não foi possível ler as contas Microsoft.</Aviso></div>}
+        {contas.erro && <div className="k-cartao__linha"><Aviso tom="alerta" linha acoes={<TentarNovamente className="k-link ad-link-botao" aoTentar={() => void contas.recarregar()} tentando={contas.lendo} />}>Não foi possível ler as contas Microsoft.</Aviso></div>}
       </div>
       {!lista ? <LinhasEsqueleto linhas={4} colunas={6} /> : (
         <div className="ad-rolagem-usu">

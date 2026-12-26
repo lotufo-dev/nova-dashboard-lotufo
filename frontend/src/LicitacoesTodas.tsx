@@ -39,7 +39,7 @@ const valores = (busca: Busca, f: string) => (busca[f] ?? "").split(SEPARADOR).f
 const dataLonga = (d: string) => fmtDataPura(d);
 
 export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPagina; vista: VistaTodas; busca: Busca }) {
-  const { dados, erro, tentar } = useLicitacoes<RespostaTodas>(pedidoDeTodas(vista, busca));
+  const { dados, erro, lendo, tentar } = useLicitacoes<RespostaTodas>(pedidoDeTodas(vista, busca));
   const decisoes = useDecisoes(tentar);
   const [pag, setPag] = useState(1);
   const [analise, setAnalise] = useState<LinhaDeTodas | null>(null);
@@ -60,7 +60,7 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
 
   if (!dados || dados.vista !== vista) {
     return erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler as licitações." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler as licitações." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando as licitações…" /></section>;
   }
 
@@ -209,7 +209,7 @@ export default function LicitacoesTodas({ pagina, vista, busca }: { pagina: DaPa
 
   return (
     <>
-      {erro && <Falha titulo="Não foi possível atualizar as licitações." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>}
+      {erro && <Falha titulo="Não foi possível atualizar as licitações." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>}
       {decisoes.falha && !dados.linhas.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
       <section className="k-cartao k-cartao--sem-recuo" aria-labelledby="lc-t-todas">
         <header className="k-cartao__cabeca">

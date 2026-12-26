@@ -378,13 +378,13 @@ function CartaoErro({ s, aoTentar }: { s: Servico; aoTentar: () => void }) {
 /* ------------------------------------------------------------------------------------------------ janelas */
 
 function JanelaRodadas({ aoFechar }: { aoFechar: () => void }) {
-  const { dados, erro, recarregar } = useLeitura<{ rodadas: Rodada[] }>("/api/rm/status");
+  const { dados, erro, lendo, recarregar } = useLeitura<{ rodadas: Rodada[] }>("/api/rm/status");
   const num = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString("pt-BR"));
   return (
     <Janela titulo="Rodadas de sincronização com o RM" largura="larga" className="ad-janela--tabela" aoFechar={aoFechar}
       texto="As 10 últimas rodadas, da mais nova para a mais antiga. A sincronização roda de hora em hora."
       pe={<button type="button" className="k-botao k-botao--contorno" onClick={aoFechar}>Fechar</button>}>
-      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()}>{erro}</Falha>
+      {erro ? <Falha variante="compacta" aoTentar={() => void recarregar()} tentando={lendo}>{erro}</Falha>
         : !dados ? <Esqueleto forma="longo" />
           : dados.rodadas.length === 0 ? <p className="k-texto">Nenhuma rodada ainda.</p> : (
             <div className="k-cartao__rolagem">

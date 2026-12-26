@@ -8,7 +8,7 @@ import ObraLado from "./ObraLado";
 import ObraMedicoes from "./ObraMedicoes";
 import ObraPrazos from "./ObraPrazos";
 import type { Medicao } from "./Medicoes";
-import type { Cabecalho, Ficha, LinhaAndamentoObra } from "./obraDados";
+import type { Cabecalho, Ficha, LinhaAndamentoObra, TentarBloco } from "./obraDados";
 import { Abas, CabecaPagina, Carregando, Esqueleto, Falha, Selo, type TomSelo, type TrechoCaminho } from "./pecasKit";
 import { pode } from "./permissoes";
 import type { AbaObra, Busca, Ir } from "./rota";
@@ -175,6 +175,21 @@ function Resumo({ c, ficha, contratoId, ir }: { c: Cabecalho; ficha: Ficha | nul
 
 type Erro = { status: number; texto: string };
 
+/** Le um bloco da pagina: undefined lendo, null na falha. Rele quando a pagina muda (`versao`) ou quando a pessoa tenta de
+ *  novo, e ai' so' ele: reler a pagina inteira dobrava a espera. */
+function useBloco<T>(url: string, versao: number): { dados: T | null | undefined; tentar: TentarBloco } {
+  const [dados, setDados] = useState<T | null | undefined>(undefined);
+  const [vez, setVez] = useState(0);
+  const [emCurso, setEmCurso] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    api<T>(url).then(d => { if (vivo) setDados(d); }).catch(() => { if (vivo) setDados(null); })
+      .finally(() => { if (vivo) setEmCurso(false); });
+    return () => { vivo = false; };
+  }, [url, versao, vez]);
+  return { dados, tentar: { emCurso, agora: () => { setEmCurso(true); setVez(v => v + 1); } } };
+}
+
 export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir }: {
   contratoId: number; usuario: Usuario; aba: AbaObra; busca: Busca; secao?: string; ir: Ir;
 }) {
@@ -206,24 +221,10 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
   }, [contratoId, versao]);
 
   // a lista de medicoes serve a aba Medicoes e a lateral (selo "aprovado abaixo do solicitado", competencia nao iniciada)
-  const [medicoes, setMedicoes] = useState<Medicao[] | null | undefined>(undefined);
-  useEffect(() => {
-    let vivo = true;
-    api<Medicao[]>(`/api/contratos/${contratoId}/medicoes`)
-      .then(d => { if (vivo) setMedicoes(d); })
-      .catch(() => { if (vivo) setMedicoes(null); });
-    return () => { vivo = false; };
-  }, [contratoId, versao]);
+  const { dados: medicoes, tentar: tentarMedicoes } = useBloco<Medicao[]>(`/api/contratos/${contratoId}/medicoes`, versao);
 
   // com quem esta' cada medicao aberta, ha' quantos dias e o ato da vez: a lateral e a tabela da aba Medicoes
-  const [andamento, setAndamento] = useState<LinhaAndamentoObra[] | null | undefined>(undefined);
-  useEffect(() => {
-    let vivo = true;
-    api<LinhaAndamentoObra[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`)
-      .then(d => { if (vivo) setAndamento(d); })
-      .catch(() => { if (vivo) setAndamento(null); });
-    return () => { vivo = false; };
-  }, [contratoId, versao]);
+  const { dados: andamento, tentar: tentarAndamento } = useBloco<LinhaAndamentoObra[]>(`/api/medicoes/andamento?contrato_id=${contratoId}`, versao);
 
   useEffect(() => {
     document.title = `${c ? c.obra : "Obra"} · ${NOME_DA_ABA[atual]} · grupolotufo`;
@@ -285,14 +286,14 @@ export default function ObraPagina({ contratoId, usuario, aba, busca, secao, ir 
       <Resumo c={c} ficha={ficha} contratoId={contratoId} ir={ir} />
       <div className="k-grade k-grade--principal ob-grade">
         <ObraLado c={c} contratoId={contratoId} podeEditar={podeEditar} verSiga={pode(usuario, "ver_siga")} ficha={ficha}
-          medicoes={medicoes} andamento={andamento} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />
+          medicoes={medicoes} andamento={andamento} tentarAndamento={tentarAndamento} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />
         <div className="k-grade__principal k-pilha k-pilha--6">
           <Abas rotulo="Abas da obra" atual={atual} ir={ir} abas={[
             { chave: "medicoes", rotulo: "Medições", para: { tela: "obra", id: contratoId, aba: "ficha" } },
             { chave: "prazos", rotulo: "Prazos e reajuste", para: { tela: "obra", id: contratoId, aba: "prazos" } },
             { chave: "contrato", rotulo: "Contrato", para: { tela: "obra", id: contratoId, aba: "contrato" } },
           ]} />
-          {atual === "medicoes" && <ObraMedicoes c={c} contratoId={contratoId} podeEditar={podeEditar} medicoes={medicoes} andamento={andamento} busca={busca} versao={versao} aoMudar={mudou} ir={ir} />}
+          {atual === "medicoes" && <ObraMedicoes c={c} contratoId={contratoId} podeEditar={podeEditar} medicoes={medicoes} tentarMedicoes={tentarMedicoes} andamento={andamento} busca={busca} versao={versao} ir={ir} />}
           {atual === "prazos" && <ObraPrazos c={c} ficha={ficha} contratoId={contratoId} podeEditar={podeEditar} versao={versao} aoMudar={mudou} secao={secao} hoje={hoje} ir={ir} />}
           {atual === "contrato" && <ObraContrato contratoId={contratoId} secao={secao} ir={ir} />}
         </div>

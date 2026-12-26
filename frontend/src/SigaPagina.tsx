@@ -3,7 +3,7 @@ import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
-import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
+import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada, TentarNovamente } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
@@ -569,14 +569,15 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     </div>
   );
 
+  const tentarDeNovo = <TentarNovamente tentando={tentando} icone={<Icone nome="atualizar" tam={16} />}
+    aoTentar={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }} />;
+
   if (!dados) {
     if (erro) {
       // `aviso--falha`: a marca (sem estilo) que a prova usa para separar a falha de leitura do aviso de estado
       return <>{cabeca()}<div className="k-pilha aviso--falha">
         <Aviso tom="ruim" titulo={`Não foi possível ler os processos do SIGA: ${erro}.`} papel="alert"
-          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" aria-busy={tentando || undefined}
-            onClick={() => { setTentando(true); void carregar().finally(() => setTentando(false)); }}>
-            {tentando ? <Girador className="k-icone--16" /> : <Icone nome="atualizar" tam={16} />}Tentar novamente</button>}>
+          acoes={tentarDeNovo}>
           Os números e a lista aparecem quando a leitura for concluída.
         </Aviso>
       </div></>;
@@ -676,7 +677,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
       )}
       {falhaAtualizar && lidaEm && (
         <Aviso tom="alerta" titulo={`Não foi possível atualizar às ${falhaAtualizar.hora}: ${falhaAtualizar.motivo}.`} papel="alert"
-          acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => void carregar()}><Icone nome="atualizar" tam={16} />Tentar novamente</button>}>
+          acoes={tentarDeNovo}>
           A lista exibida é das {fmtHora(lidaEm)}{dados.lido_em ? ` e mostra a leitura automática das ${fmtHora(dados.lido_em)}` : ""}.
         </Aviso>
       )}

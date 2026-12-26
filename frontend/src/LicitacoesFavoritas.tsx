@@ -95,14 +95,14 @@ function useFavoritas(pagina: DaPagina) {
 
 /** A lista e o quadro: os mesmos dados (GET /api/licitacoes/favoritas). */
 function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lista" | "quadro"; busca: Busca }) {
-  const { dados, erro, tentar, decisoes } = useFavoritas(pagina);
+  const { dados, erro, lendo, tentar, decisoes } = useFavoritas(pagina);
   const [encerradas, setEncerradas] = useState(busca.encerradas === "1");
   const [analise, setAnalise] = useState<LinhaLicitacao | null>(null);
   const [remover, setRemover] = useState<LinhaLicitacao | null>(null);
   const { avisar } = pagina;
   if (!dados) {
     return erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler as favoritas." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler as favoritas." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando as favoritas…" /></section>;
   }
   const pode = dados.pode_decidir ? decisoes : null;
@@ -248,7 +248,7 @@ function ListaOuQuadro({ pagina, vista, busca }: { pagina: DaPagina; vista: "lis
   }
   return (
     <>
-      {erro && <Falha titulo="Não foi possível atualizar as favoritas." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>}
+      {erro && <Falha titulo="Não foi possível atualizar as favoritas." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>}
       {decisoes.falha && !remover && !dados.favoritas.some(l => l.id === decisoes.falha?.id) && <Falha titulo={`${decisoes.falha.nome}:`}>{comPontoFinal(decisoes.falha.texto)}</Falha>}
       {cabeca}
       {corpo}
@@ -296,7 +296,7 @@ function Dia({ d, coluna }: { d: DiaDoCalendario; coluna: number }) {
 /** O calendario dos prazos das favoritas em aberto (GET /api/licitacoes/calendario?mes=), um mes por vez. */
 function Calendario({ pagina, busca }: { pagina: DaPagina; busca: Busca }) {
   const mes = mesDaBusca(busca);
-  const { dados, erro, tentar } = useLicitacoes<RespostaCalendario>(`/api/licitacoes/calendario${mes ? `?mes=${mes}` : ""}`);
+  const { dados, erro, lendo, tentar } = useLicitacoes<RespostaCalendario>(`/api/licitacoes/calendario${mes ? `?mes=${mes}` : ""}`);
   const { aoLer } = pagina;
   useEffect(() => { if (dados) aoLer(dados.leitura, dados.decisoes); }, [dados, aoLer]);
   const cabeca = (
@@ -307,7 +307,7 @@ function Calendario({ pagina, busca }: { pagina: DaPagina; busca: Busca }) {
   );
   if (!dados) {
     return <>{cabeca}{erro
-      ? <Falha variante="corpo" titulo="Não foi possível ler o calendário." aoTentar={() => void tentar()}>{comPontoFinal(erro)}</Falha>
+      ? <Falha variante="corpo" titulo="Não foi possível ler o calendário." aoTentar={() => void tentar()} tentando={lendo}>{comPontoFinal(erro)}</Falha>
       : <section className="k-cartao"><Carregando rotulo="Carregando o calendário…" /></section>}</>;
   }
   const ir = (m?: string) => pagina.ir({ tela: "licitacoes-favoritas", vista: "calendario" }, { busca: m ? { mes: m } : {} });

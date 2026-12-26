@@ -12,7 +12,7 @@ import type { Medicao } from "./Medicoes";
 import { PassosBarra } from "./MedicoesPecas";
 import {
   aguardaPagamento, avisosDaLateral, competenciaEmTrabalho, documentosQueFaltam, idadeDoAviso, PASSOS_MEDICAO, RESPONSAVEL, SELO_DO_NIVEL,
-  tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra,
+  tomDaParada, vereditoDaNatureza, type AvisoDaObra, type Cabecalho, type Checklist, type Ficha, type LinhaAndamentoObra, type TentarBloco,
 } from "./obraDados";
 import { CabecaCartao, Carregando, Contador, Falha, Parada, Prazo, Selo, Vazio } from "./pecasKit";
 import type { Ir } from "./rota";
@@ -26,7 +26,7 @@ import { fmtDataPura, fmtMesAno } from "./tempo";
 
 type Props = {
   c: Cabecalho; contratoId: number; podeEditar: boolean; verSiga: boolean; ficha: Ficha | null | undefined;
-  medicoes: Medicao[] | null | undefined; andamento: LinhaAndamentoObra[] | null | undefined; versao: number; aoMudar: () => void; secao?: string; hoje: string; ir: Ir;
+  medicoes: Medicao[] | null | undefined; andamento: LinhaAndamentoObra[] | null | undefined; tentarAndamento: TentarBloco; versao: number; aoMudar: () => void; secao?: string; hoje: string; ir: Ir;
 };
 
 // a medicao que so' espera o pagamento sai do cartao (`aguardaPagamento`): ela esta' na aba Medicoes ("Aguardando
@@ -52,7 +52,7 @@ function abaixoDoPedido(m: Medicao | undefined): boolean {
     && m.valor_atestado_centavos < m.valor_protocolado_centavos && !m.diferenca_aceita;
 }
 
-function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andamento: dados, aoMudar: recarregar, processos, ir }: Props & { processos: ProcessoSiga[] }) {
+function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andamento: dados, tentarAndamento, processos, ir }: Props & { processos: ProcessoSiga[] }) {
   const porId = new Map((medicoes ?? []).map(m => [m.id, m]));
   const pagamento = (dados ?? []).filter(aguardaPagamento).length;
   const linhas = (dados ?? []).filter(l => !aguardaPagamento(l))
@@ -67,7 +67,7 @@ function MedicoesEmAndamento({ c, contratoId, podeEditar, ficha, medicoes, andam
   const u = ficha?.ultima_medicao;
   let corpo;
   if (dados === undefined) corpo = <Carregando rotulo="Carregando as medições em andamento…" />;
-  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={recarregar}>Não foi possível ler as medições em andamento.</Falha>;
+  else if (dados === null) corpo = <Falha variante="compacta" aoTentar={tentarAndamento.agora} tentando={tentarAndamento.emCurso}>Não foi possível ler as medições em andamento.</Falha>;
   else if (c.sem_fluxo_medicao) corpo = <Vazio>Esta obra não tem fluxo de medição no cadastro.</Vazio>;
   else if (!linhas.length && !semNaCompetencia) corpo = <Vazio>{pagamento ? "Nenhuma medição antes do pagamento." : "Nenhuma medição em andamento."}</Vazio>;
   else {

@@ -7,7 +7,7 @@ import { Link } from "./Link";
 import { notasDivergentes, resumoNotas, separarMedicoes, tituloMedicao } from "./medicao";
 import type { Medicao } from "./Medicoes";
 import { PassosBarra, Traco } from "./MedicoesPecas";
-import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra } from "./obraDados";
+import { competenciaEmTrabalho, escala, PASSOS_MEDICAO, type Cabecalho, type LinhaAndamentoObra, type TentarBloco } from "./obraDados";
 import { CabecaCartao, Carregando, Contador, Falha, LinhaVazia, Segmentos, Selo, Vazio } from "./pecasKit";
 import type { Busca, Ir } from "./rota";
 import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
@@ -17,8 +17,8 @@ import { fmtDataPura, fmtMesAno, hojeLocal } from "./tempo";
 // na pagina da medicao; aqui so' se le e se abre.
 
 type Props = {
-  c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined;
-  andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; aoMudar: () => void; ir: Ir;
+  c: Cabecalho; contratoId: number; podeEditar: boolean; medicoes: Medicao[] | null | undefined; tentarMedicoes: TentarBloco;
+  andamento: LinhaAndamentoObra[] | null | undefined; busca: Busca; versao: number; ir: Ir;
 };
 
 const RECENTES = 6;
@@ -70,7 +70,7 @@ function useLer<T>(url: string | null, versao: number): { dados: T | null | unde
   return { dados, recarregar: () => { setDados(undefined); setVez(v => v + 1); } };
 }
 
-function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca, versao, aoMudar, ir }: Props) {
+function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, tentarMedicoes, andamento, busca, versao, ir }: Props) {
   const frescor = useLer<Frescor>("/api/rm/status", versao).dados;
   const custoLido = useLer<CustoObra>(`/api/contratos/${contratoId}/custo`, versao).dados;
   const csv = useBaixar();
@@ -152,7 +152,7 @@ function TabelaMedicoes({ c, contratoId, podeEditar, medicoes, andamento, busca,
   );
   let corpo: ReactNode;
   if (medicoes === undefined) corpo = <div className="k-cartao__corpo"><Carregando rotulo="Carregando as medições…" /></div>;
-  else if (medicoes === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={aoMudar}>Não foi possível ler as medições da obra.</Falha></div>;
+  else if (medicoes === null) corpo = <div className="k-cartao__corpo"><Falha variante="compacta" aoTentar={tentarMedicoes.agora} tentando={tentarMedicoes.emCurso}>Não foi possível ler as medições da obra.</Falha></div>;
   else if (!itens.length) {
     corpo = <div className="k-cartao__rolagem"><table className="k-tabela"><tbody><LinhaVazia colunas={cols.length}>Nenhuma medição.</LinhaVazia></tbody></table></div>;
   } else {

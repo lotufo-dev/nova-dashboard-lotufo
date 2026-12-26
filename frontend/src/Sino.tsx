@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api, EVENTO_SESSAO_VOLTOU } from "./api";
 import { EVENTO_CONTA_MICROSOFT } from "./contaMicrosoft";
 import { IconeKit } from "./iconesKit";
+import { TentarNovamente } from "./pecasKit";
 import { EVENTO_LEITURA_FEITA } from "./respostasOrgao";
 import { cliqueSimples, hrefDe, type AbaAdmin, type Ir, type Rota } from "./rota";
 
@@ -75,6 +76,7 @@ export function quandoFoi(iso: string, agora = new Date()): string {
 export default function Sino({ ir }: { ir: Ir }) {
   const [itens, setItens] = useState<ItemSino[] | null>(null);
   const [falhou, setFalhou] = useState(false);
+  const [lendo, setLendo] = useState(false);
   const [aberto, setAberto] = useState(false);
   const [abaixo, setAbaixo] = useState(0);
   const [vistos, setVistos] = useState<Set<string>>(lerVistos);
@@ -94,6 +96,7 @@ export default function Sino({ ir }: { ir: Ir }) {
   const ler = useCallback(() => {
     const meu = ++pedido.current;
     const vale = () => vivo.current && meu === pedido.current;
+    setLendo(true);
     api<{ itens: ItemSino[] }>("/api/sino")
       .then(r => {
         if (!vale()) return;
@@ -101,7 +104,8 @@ export default function Sino({ ir }: { ir: Ir }) {
         setItens((r?.itens ?? []).filter(i => !(i.tipo === "resposta" && i.medicao_id !== undefined
           && (i.ate ?? 0) <= (vistas.current.get(i.medicao_id) ?? -1))));
       })
-      .catch(() => { if (vale()) setFalhou(true); });
+      .catch(() => { if (vale()) setFalhou(true); })
+      .finally(() => { if (vale()) setLendo(false); });
   }, []);
 
   useEffect(() => {
@@ -210,7 +214,7 @@ export default function Sino({ ir }: { ir: Ir }) {
               <div className="k-falha" role="alert">
                 <IconeKit nome="octo" className="k-falha__icone" />
                 <p className="k-falha__texto">Não foi possível carregar as notificações agora.</p>
-                <button type="button" className="k-botao k-botao--contorno k-botao--pequeno k-falha__acao" onClick={ler}>Tentar novamente</button>
+                <TentarNovamente aoTentar={ler} tentando={lendo} className="k-botao k-botao--contorno k-botao--pequeno k-falha__acao" />
               </div>
             </li>
           )}
