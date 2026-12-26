@@ -754,7 +754,7 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
     """PDF sem texto ou leiaute desconhecido: a pessoa digita numero, data e valor (spec §7.1)."""
     if numero <= 0 or valor_centavos <= 0:
         raise ValueError("Número e valor da nota têm que ser positivos")
-    datetime.date.fromisoformat(emissao)
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(emissao), "A data de emissão")
     lida = {"ok": True, "leiaute": None, "numero": numero, "emissao": emissao, "competencia": emissao[:7],
             "valor_centavos": valor_centavos, "prestador_cnpj": None, "tomador_cnpj": None, "municipio": None,
             "natureza": None, "numero_medicao": None}

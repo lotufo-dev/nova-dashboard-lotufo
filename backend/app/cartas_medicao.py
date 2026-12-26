@@ -350,6 +350,8 @@ def _pdf_carta(conn, m: dict, c: dict, papel: str, dados: dict, hoje: datetime.d
     if not tem_carta(conn, m) or papel not in papeis_da_medicao(conn, m, cadastro):
         raise ValueError(f"{medicoes.titulo(m)} não tem esta carta")
     data = datetime.date.fromisoformat(dados["data"]) if dados.get("data") else hoje
+    if dados.get("data"):       # como na carta da nota (#1090): nem depois de hoje, nem antes do periodo
+        tempo.conferir_data_digitada(data, "A data da carta", desde=medicoes.inicio_do_periodo(m), hoje=hoje)
     canon = oficios.canonico(dados.get("numero_oficio") or "", _sigla(conn, c), data.year)
     local, assinatura = _local(conn, c, _campos(conn, c, m))
     from app import pleitos

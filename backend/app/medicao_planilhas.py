@@ -227,6 +227,8 @@ def _sugestao(conn, contrato_id: int, tipo: str, escolhida: str | None = None) -
 
 
 def _conferir_periodo(inicio: str, fim: str) -> None:
+    for d, rotulo in ((inicio, "O início do período"), (fim, "O fim do período")):
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(d), rotulo, futura=True)
     if inicio > fim:
         raise ValueError("Período inválido: o início é depois do fim")
 
@@ -859,8 +861,7 @@ def conferir_envio_externo(conn, medicao_id: int, dados: dict) -> tuple[dict, di
         data = datetime.date.fromisoformat(dados.get("enviado_em") or "")
     except (TypeError, ValueError):
         raise ValueError("Data do envio inválida (use AAAA-MM-DD)") from None
-    if data > tempo.hoje_local():
-        raise ValueError("A data do envio não pode ser futura")
+    tempo.conferir_data_digitada(data, "A data do envio")
     if not (dados.get("meio") or "").strip():
         raise ValueError("Informe o meio do envio (como a planilha/carta foi enviada)")
     m = conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone()
@@ -1282,8 +1283,7 @@ def conferir_envio_da_nova(dados: dict) -> None:
         data = datetime.date.fromisoformat(dados.get("enviado_em") or "")
     except (TypeError, ValueError):
         raise ValueError("Informe a data do envio (AAAA-MM-DD)") from None
-    if data > tempo.hoje_local():
-        raise ValueError("A data do envio não pode ser futura")
+    tempo.conferir_data_digitada(data, "A data do envio")
     if not (dados.get("meio") or "").strip():
         raise ValueError("Informe o meio do envio (como a planilha/carta foi enviada)")
     texto = (dados.get("numero_protocolo") or "").strip()

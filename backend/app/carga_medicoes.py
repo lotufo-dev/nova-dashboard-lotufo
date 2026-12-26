@@ -21,7 +21,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from app import auditoria, contratos, db, dinheiro
+from app import auditoria, contratos, db, dinheiro, tempo
 from app.cadastro_arquivos import slug
 
 TIPOS = ("execucao", "projeto", "reajuste")
@@ -202,20 +202,22 @@ def _interpretar(bruto: dict, janela: tuple[str, str] | None) -> dict:
         raise ValueError(f"meio desconhecido: {meio!r} (use e-mail, SMO, ofício, carimbo, CI ou outro)")
     data_envio = _data(bruto.get("data_envio", ""), "data do envio")
     data_recebimento = _data(bruto.get("data_recebimento", ""), "data do recebimento")
-    hoje = datetime.date.today().isoformat()
-    for rotulo, dia in (("data do envio", data_envio), ("data do recebimento", data_recebimento)):
-        if dia is not None and dia > hoje:
-            raise ValueError(f"{rotulo} não pode ser futura ({dia})")
+    data_aprovacao = _data(bruto.get("data_aprovacao", ""), "data da aprovação")
+    data_protocolo_nota = _data(bruto.get("data_protocolo_nota", ""), "data do protocolo da nota")
+    for rotulo, dia in (("data do envio", data_envio), ("data do recebimento", data_recebimento),
+                        ("data da aprovação", data_aprovacao), ("data do protocolo da nota", data_protocolo_nota)):
+        if dia is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(dia), rotulo)
     return {"numero": int(numero), "tipo": tipo, "competencia": competencia,
             "data_envio": data_envio, "data_recebimento": data_recebimento,
             "numero_orgao": int(numero_orgao) if numero_orgao else None,
             "periodo": _periodo(bruto.get("periodo", "")),
             "valor_pedido": _valor(bruto.get("valor_pedido", ""), "valor pedido"),
             "valor_aprovado": _valor(bruto.get("valor_aprovado", ""), "valor aprovado"),
-            "data_aprovacao": _data(bruto.get("data_aprovacao", ""), "data da aprovação"),
+            "data_aprovacao": data_aprovacao,
             "meio": MEIOS[_normalizar(meio)] if meio else None,
             "processo_orgao": bruto.get("processo_orgao") or None,
-            "data_protocolo_nota": _data(bruto.get("data_protocolo_nota", ""), "data do protocolo da nota"),
+            "data_protocolo_nota": data_protocolo_nota,
             "nfs": _nfs(bruto.get("nf", "")),
             "fonte": bruto.get("fonte") or None,
             "cancelar": int(cancelar) if cancelar else None,
@@ -241,6 +243,8 @@ def _periodo(texto: str) -> tuple[str, str] | None:
     ini, fim = _data(partes[0], "data de início do período"), _data(partes[1], "data de fim do período")
     if ini > fim:
         raise ValueError(f"período invertido: {texto!r}")
+    for dia, rotulo in ((ini, "o início do período"), (fim, "o fim do período")):
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(dia), rotulo, futura=True)
     return ini, fim
 
 

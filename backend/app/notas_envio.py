@@ -758,13 +758,16 @@ def envio_externo(conn, usuario_id: int, medicao_ids: list[int], enviado_em: str
         data = datetime.date.fromisoformat(enviado_em)
     except (TypeError, ValueError):
         raise ValueError("Data do envio inválida (use AAAA-MM-DD)") from None
-    if data > tempo.hoje_local():
-        raise ValueError("A data do envio não pode ser futura")
+    tempo.conferir_data_digitada(data, "A data do envio")
     obs = (observacao or "").strip()
     processo, codigo_siga = processo_ou_link(numero_processo)
     if not obs and not (numero_oficio or "").strip() and not (numero_processo or "").strip() and not eml:
         raise ValueError(SEM_OBSERVACAO)
     ms = _conferir_externo(conn, ids, irmas)
+    # o tempo parado conta do PRIMEIRO envio (#914): o ano velho digitado ficava para sempre, e o registro seguinte, com
+    # a data certa, so' somava uma "Rev. 1"
+    for m in ms:
+        tempo.conferir_data_digitada(data, "A data do envio", desde=medicoes.primeiro_envio_da_nota(conn, m))
     oficio = _oficio_externo(conn, ms[0]["contrato_id"], numero_oficio, data)
     if eml:
         if len(eml[1]) > TETO_EML:

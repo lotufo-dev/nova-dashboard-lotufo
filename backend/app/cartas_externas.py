@@ -17,7 +17,7 @@ MIN_MOTIVO = 10
 
 
 def _contrato(conn, contrato_id: int) -> dict:
-    c = conn.execute("SELECT id, entidade_id FROM contratos WHERE id=?", (contrato_id,)).fetchone()
+    c = conn.execute("SELECT id, entidade_id, vigencia_inicio FROM contratos WHERE id=?", (contrato_id,)).fetchone()
     if c is None:
         raise ValueError("Contrato não encontrado")
     return dict(c)
@@ -30,8 +30,7 @@ def _dia(data: str, hoje: datetime.date) -> datetime.date:
         dia = None
     if dia is None:
         raise ValueError("Data do envio inválida: use AAAA-MM-DD")
-    if dia > hoje:
-        raise ValueError("Data do envio futura")
+    tempo.conferir_data_digitada(dia, "A data do envio", hoje=hoje)
     return dia
 
 
@@ -65,6 +64,9 @@ def registrar(conn, usuario_id: int, contrato_id: int, tipo: str, data: str, mei
         raise ValueError("Meio de envio inválido: e-mail, protocolo no órgão ou SIGA/SEI")
     dia = _dia(data, hoje)
     c = _contrato(conn, contrato_id)
+    # "Outra carta" pode ser de antes do contrato; os pedidos e oficios da lista sao sobre ele
+    if tipo != "outro" and c["vigencia_inicio"]:
+        tempo.conferir_data_digitada(dia, "A data do envio", desde=(c["vigencia_inicio"], "ao início da vigência do contrato"), hoje=hoje)
     assunto = (assunto or "").strip() or None
     if assunto and len(assunto) > 200:
         raise ValueError("Assunto longo demais")

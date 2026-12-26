@@ -1023,6 +1023,7 @@ def test_registro_por_fora_sem_oficio_segue_o_de_hoje(api):
 def test_registro_por_fora_usa_o_ano_do_envio_e_o_ano_digitado(api):
     cl, c, ids = api
     _com_termo(c, ids["mtpar"])          # reajuste apostilado: sem termo, o registro pede confirmacao (#278)
+    c.execute("UPDATE medicoes SET competencia='2025-11' WHERE id=?", (ids["mtpar_exec"],)); c.commit()
     dados = {"medicao_ids": [str(ids["mtpar_exec"])], "enviado_em": "2025-12-30", "observacao": "Pelo Outlook",
              "numero_oficio": "12"}
     r = cl.post("/api/notas/envio-externo", data=dados)

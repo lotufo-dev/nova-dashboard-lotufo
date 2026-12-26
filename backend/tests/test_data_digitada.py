@@ -1,0 +1,213 @@
+"""A data que a pessoa digita: o campo do navegador le "20/12/26" como o ano 26, e o ano velho de janeiro passava em tudo o
+que so' recusava a data futura. A impossivel e' recusada com a frase que diz o que conferir; a verdadeira continua entrando."""
+import datetime
+
+import pytest
+
+from app import carga_medicoes, tempo
+from tests.test_api_medicoes import _registrar_boletim
+from tests.test_carga_estado_provado import _csv
+from tests.test_cartas_medicao import _carta
+from tests.test_cartas_montadas import _abrir, _medicao, _montar, _texto, _estado
+from tests.test_cartas_montadas import api as api_cartas  # noqa: F401
+from tests.test_cli_cadastro import _com_exemplo_aplicado
+from tests.test_notas_envio import api as api_notas  # noqa: F401
+
+ANO = "confira o ano, com quatro números"
+
+
+# --- a conferencia unica ------------------------------------------------------------------------------------------------
+
+def test_faixa_da_data_digitada(monkeypatch):
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 9, 16))
+
+    def frase(iso, **k):
+        try:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(iso), "A data", **k)
+        except ValueError as e:
+            return str(e)
+        return None
+    assert frase("2026-09-16") is None and frase("2000-01-01") is None
+    assert frase("2026-09-17") == "A data não pode ser futura"
+    assert frase("0026-09-15") == f"A data está com o ano 26: {ANO}"
+    assert frase("2027-03-01", futura=True) is None
+    assert frase("9999-12-31", futura=True) == f"A data está com o ano 9999: {ANO}"
+    desde = ("2026-07-01", "ao início do período da medição")
+    assert frase("2026-07-01", desde=desde) is None
+    assert frase("2026-06-30", desde=desde) == (
+        "A data (30/06/2026) é anterior ao início do período da medição (01/07/2026): confira a data")
+
+
+# --- a nota: envio registrado por fora e protocolo a' mao ----------------------------------------------------------------
+
+def _nota(c, mid, numero, emissao, situacao="ativa", desfeita=None):
+    nid = c.execute(
+        "INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, situacao, primeiro_visto_em, "
+        "ultimo_visto_em, origem, confirmacao) VALUES (1, ?, ?, ?, ?, 1000001, ?, ?, ?, 'rm', 'confirmada')",
+        (990000 + numero, f"{numero:09d}", numero, emissao, situacao, emissao, emissao)).lastrowid
+    c.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, desfeita_em) VALUES (?,?,1000001,'manual',?)",
+              (mid, nid, desfeita))
+    c.commit()
+
+
+def _por_fora(cl, mid, dia):
+    """O registro como a tela o faz: a lista do que falta volta e a pessoa a confirma."""
+    dados = {"medicao_ids": [str(mid)], "enviado_em": dia, "observacao": "Entregue no balcão do órgão"}
+    r = cl.post("/api/notas/envio-externo", data=dados)
+    if r.status_code == 422 and isinstance(r.json()["detail"], dict):
+        r = cl.post("/api/notas/envio-externo", data={**dados, "confirmadas": r.json()["detail"]["pendencias"]})
+    return r
+
+
+@pytest.mark.parametrize("dia, frase", [("0026-09-15", "ano 26"), ("2025-09-15", "anterior ao início do período da medição (01/09/2026)")])
+def test_nota_enviada_por_fora_recusa_a_data_impossivel(api_notas, dia, frase):  # noqa: F811
+    cl, c, ids = api_notas
+    r = _por_fora(cl, ids["mtpar_exec"], dia)
+    assert r.status_code == 422 and frase in r.json()["detail"], r.text
+    assert c.execute("SELECT envio_externo_em FROM medicoes WHERE id=?", (ids["mtpar_exec"],)).fetchone()[0] is None
+
+
+def test_nota_enviada_por_fora_nao_sai_antes_de_ser_emitida(api_notas):  # noqa: F811
+    cl, c, ids = api_notas
+    _nota(c, ids["mtpar_exec"], 987, "2026-09-10")
+    r = _por_fora(cl, ids["mtpar_exec"], "2026-09-09")
+    assert r.status_code == 422 and "anterior à emissão da nota (10/09/2026)" in r.json()["detail"], r.text
+    assert _por_fora(cl, ids["mtpar_exec"], "2026-09-10").status_code == 200       # no dia da emissao, pode
+
+
+def test_envio_verdadeiro_da_nota_depois_cancelada_e_refeita_continua_entrando(api_notas):  # noqa: F811
+    """O envio foi o da primeira nota; o orgao pediu a troca, e a ativa e' a refeita, emitida depois do envio."""
+    cl, c, ids = api_notas
+    _nota(c, ids["mtpar_exec"], 987, "2026-08-05", situacao="cancelada", desfeita="2026-09-12 10:00:00")
+    _nota(c, ids["mtpar_exec"], 990, "2026-09-12")
+    assert _por_fora(cl, ids["mtpar_exec"], "2026-08-06").status_code == 200
+
+
+@pytest.mark.parametrize("dia", ["0026-09-15", "2025-09-15", "2026-09-17", "9999-12-31"])
+def test_protocolo_registrado_a_mao_recusa_a_data_impossivel(api_notas, dia):  # noqa: F811
+    cl, c, ids = api_notas
+    corpo = {"apesar_das_pendencias": True, "justificativa": "Combinado com o órgão"}
+    r = cl.post(f"/api/medicoes/{ids['vg_exec']}/protocolo", json={"data": dia, **corpo})
+    assert r.status_code == 422 and "A data do protocolo" in r.json()["detail"], r.text
+    assert c.execute("SELECT COUNT(*) FROM medicao_protocolos WHERE medicao_id=?", (ids["vg_exec"],)).fetchone()[0] == 0
+
+
+def test_envio_do_periodo_quebrado_conta_do_inicio_dele(api_notas):  # noqa: F811
+    """O periodo que comeca antes do mes da competencia: o que vale e' o primeiro dia medido."""
+    cl, c, ids = api_notas
+    c.execute("UPDATE medicoes SET periodo_inicio='2026-06-26', periodo_fim='2026-07-25' WHERE id=?", (ids["mtpar_exec"],)); c.commit()
+    assert "(26/06/2026)" in _por_fora(cl, ids["mtpar_exec"], "2026-06-25").json()["detail"]
+    assert _por_fora(cl, ids["mtpar_exec"], "2026-06-30").status_code == 200
+
+
+def test_nota_digitada_recusa_o_ano_curto(api_notas):  # noqa: F811
+    from app import notas
+    _, c, ids = api_notas
+    with pytest.raises(ValueError, match="A data de emissão está com o ano 26"):
+        notas.registrar_manual(c, {"id": 1, "perfil": "engenharia"}, ids["vg_exec"], 1, 987, "0026-09-10", 1_000_001)
+
+
+# --- a planilha, o boletim, o aprovado, a medicao final e a carta da medicao ----------------------------------------------
+
+@pytest.mark.parametrize("campos, frase", [
+    ({"periodo_inicio": "0026-07-01"}, "O início do período está com o ano 26"),
+    ({"periodo_fim": "9999-12-31"}, "O fim do período está com o ano 9999"),
+    ({"enviada": "sim", "enviado_em": "0026-08-03", "meio": "E-mail"}, "A data do envio está com o ano 26")])
+def test_nova_medicao_recusa_a_data_impossivel_e_nao_deixa_a_medicao(api_cartas, campos, frase):  # noqa: F811
+    from app import db
+    cl, aplicar = api_cartas
+    r = _abrir(cl, aplicar(carta_medicao=_carta()), **campos)
+    assert r.status_code == 422 and frase in r.json()["detail"], r.text
+    c = db.get_conn()
+    assert c.execute("SELECT COUNT(*) FROM medicoes").fetchone()[0] == 0
+    c.close()
+
+
+def test_periodo_adiante_do_contrato_continua_so_com_aviso(api_cartas):  # noqa: F811
+    cl, aplicar = api_cartas
+    assert _abrir(cl, aplicar(carta_medicao=_carta()), periodo_fim="2031-12-31").status_code == 201
+
+
+def test_planilha_enviada_por_fora_recusa_o_ano_curto_e_so_avisa_a_de_antes_do_periodo(api_cartas):  # noqa: F811
+    cl, aplicar = api_cartas
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "0026-08-03", "meio": "E-mail"})
+    assert r.status_code == 422 and "A data do envio está com o ano 26" in r.json()["detail"], r.text
+    # a de antes do periodo e' aviso da tela (docs/adr/0002): o servidor nao a recusa
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-06-30", "meio": "E-mail"})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("dia, frase", [("0026-07-20", "ano 26"), ("2025-07-20", "anterior ao início do período"),
+                                        ("2062-07-20", "não pode ser futura")])
+def test_carta_da_medicao_tem_o_limite_da_carta_da_nota_na_previa_e_na_montagem(api_cartas, dia, frase):  # noqa: F811
+    cl, aplicar = api_cartas
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    r = _montar(cl, mid, data=dia)
+    assert r.status_code == 422 and frase in r.json()["detail"], r.text
+    carta = next(x for x in _estado(cl, mid)["cartas"] if x["papel"] == "medicao")
+    r = cl.post(f"/api/medicoes/{mid}/cartas/medicao/previa", json=_texto(carta, data=dia))
+    assert r.status_code == 422 and frase in r.json()["detail"], r.text
+    assert _montar(cl, mid).status_code == 200                                      # com a data certa, continua saindo
+
+
+def test_boletim_aprovado_e_medicao_final_recusam_o_ano_curto(api_cartas):  # noqa: F811
+    cl, aplicar = api_cartas
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    assert "A data do boletim está com o ano 26" in _registrar_boletim(cl, mid, data="0026-08-10").json()["detail"]
+    r = cl.put(f"/api/medicoes/{mid}/valor", json={"campo": "atestado", "valor": "10,01", "data": "0026-08-10"})
+    assert r.status_code == 422 and "A data do aprovado está com o ano 26" in r.json()["detail"], r.text
+    for dia in ("0026-08-10", "2025-08-10", "2999-01-01"):
+        r = cl.post(f"/api/medicoes/{mid}/final", json={"data": dia})
+        assert r.status_code == 422 and "A data da medição final" in r.json()["detail"], r.text
+    assert cl.post(f"/api/medicoes/{mid}/final", json={}).status_code == 200
+
+
+# --- a carga e a correcao do historico ---------------------------------------------------------------------------------------
+
+def test_carga_recusa_boletim_e_protocolo_no_futuro_ou_no_ano_curto(tmp_path, monkeypatch):
+    conn, _ = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    rel = carga_medicoes.ensaiar(conn, _csv(
+        tmp_path,
+        "5;execucao;2025-08;10.000,01;10.000,01;05/12/2062;SMO;PROC-5;;10/12/2025;;;exemplo 5",
+        "6;execucao;2025-09;10.000,01;10.000,01;05/12/2025;SMO;PROC-6;;10/12/2062;;;exemplo 6",
+        "7;execucao;2025-10;10.000,01;;;;PROC-7;02/11/0025;;;;exemplo 7"))
+    assert [(li["categoria"], li["detalhe"]) for li in rel["linhas"]] == [
+        ("erro", "data da aprovação não pode ser futura"), ("erro", "data do protocolo da nota não pode ser futura"),
+        ("erro", f"data do envio está com o ano 25: {ANO}")]
+
+
+def test_correcao_recusa_protocolo_e_recebimento_no_futuro(tmp_path, monkeypatch):
+    from app import correcao_medicoes
+    conn, cid = _com_exemplo_aplicado(tmp_path, monkeypatch)
+    m = {"id": 1, "estado": "nota_emitida", "contrato_id": cid}
+    for ato, op in ((correcao_medicoes._protocolar, {}), (correcao_medicoes._estado, {"novo": "recebida"}),
+                    (correcao_medicoes._estado, {"novo": "protocolada"})):
+        for dia, frase in (("2062-01-10", "não pode ser futura"), ("0026-01-10", "ano 26")):
+            with pytest.raises(ValueError, match=frase):
+                ato(conn, 1, m, {**op, "data": dia}, "documento de exemplo")
+    conn.close()
+
+
+# --- pedidos e cartas da obra --------------------------------------------------------------------------------------------------
+
+def test_pedido_e_carta_da_obra_recusam_o_ano_curto_e_a_data_de_antes_do_contrato(client_admin):
+    from app import db
+    from tests.conftest import novo_contrato
+    from tests.test_obra_pleitos import _linha, _pleito
+    cl, cid = client_admin, novo_contrato({"orgao": "Prefeitura de Exemplo", "numero_instrumento": "001/2026",
+                                           "objeto": "Obra de teste", "valor_original": "1.000.000,00"})
+    c = db.get_conn(); c.execute("UPDATE contratos SET vigencia_inicio='2025-06-02' WHERE id=?", (cid,)); c.commit(); c.close()
+    pid = _pleito(cid)
+    carta = f"/api/contratos/{cid}/cartas-externas"
+    for dia, frase in (("0026-12-23", "ano 26"), ("2025-06-01", "ao início da vigência do contrato (02/06/2025)")):
+        r = cl.post(f"/api/pleitos/{pid}/envio-externo", data={"data": dia, "meio": "email",
+                                                              "justificativa": "Protocolada antes de existir no sistema"})
+        assert r.status_code == 422 and frase in r.json()["detail"], r.text
+        r = cl.post(carta, data={"tipo": "aditivo", "data": dia, "meio": "email"})
+        assert r.status_code == 422 and frase in r.json()["detail"], r.text
+    assert _linha(pid)["situacao"] == "montado"
+    # "Outra carta" pode ter saido antes do contrato; o ano impossivel, nao
+    outra = {"tipo": "outro", "assunto": "Entrega da garantia", "meio": "email"}
+    assert cl.post(carta, data={**outra, "data": "2025-05-20"}).status_code in (200, 201)
+    assert cl.post(carta, data={**outra, "data": "0025-05-20"}).status_code == 422

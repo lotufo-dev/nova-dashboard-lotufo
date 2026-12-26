@@ -622,6 +622,7 @@ def _protocolar(conn, uid, m, op, fonte):
     data = _data(op)
     if data is None:
         raise ValueError("diga a data do protocolo (AAAA-MM-DD)")
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do protocolo")
     processo, oficio = _texto(op, "processo"), _texto(op, "oficio")
     if conn.execute("SELECT 1 FROM medicao_protocolos WHERE medicao_id=? AND etapa='nota' AND desfeita_em IS NULL AND data=? "
                     "AND numero_processo IS ?", (m["id"], data, processo)).fetchone():
@@ -664,6 +665,8 @@ def _estado(conn, uid, m, op, fonte):
     data = _data(op)
     if data is not None and novo not in medicoes.COLUNA_DATA:
         raise ValueError(f"o estado {novo} não tem data")
+    if data is not None:
+        tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data")
     medicoes.mudar_estado(conn, uid, m["id"], novo, _texto(op, "motivo") or fonte, data=data, origem=ORIGEM)
     return []
 
@@ -782,6 +785,7 @@ def _registrar_recebimento(conn, uid, m, op, fonte):
         raise ValueError("diga a data do pagamento (data: AAAA-MM-DD): sem ela a medição fica fora do recebido do mês")
     if data > tempo.hoje_local().isoformat():
         raise ValueError(f"a data do pagamento ({data}) é depois de hoje")
+    tempo.conferir_data_digitada(datetime.date.fromisoformat(data), "a data do pagamento")
     if m["estado"] == "recebida":
         if m["id"] in conciliacao.recebidas_a_mao(conn):
             gravada = (m["recebida_em"] or "")[:10]
@@ -1071,10 +1075,9 @@ def _devolver(conn, uid, m, op, fonte):
         raise ValueError("aprovado, data_aprovacao e meio só valem com novo: boletim_recebido")
     if meio is not None and meio not in medicoes.MEIOS_BOLETIM:
         raise ValueError(f"meio desconhecido: {meio!r} (use {', '.join(medicoes.MEIOS_BOLETIM)})")
-    hoje = tempo.hoje_local().isoformat()
     for rotulo, d in (("data", data), ("data_aprovacao", data_aprovacao)):
-        if d is not None and d > hoje:
-            raise ValueError(f"{rotulo} não pode ser futura ({d})")
+        if d is not None:
+            tempo.conferir_data_digitada(datetime.date.fromisoformat(d), rotulo)
     estado_novo = _estado_de_destino(conn, m, novo)
     if _ja_no_destino(m, estado_novo):
         raise _JaFeito(f"já {_rotulo_destino(m, estado_novo)}")
