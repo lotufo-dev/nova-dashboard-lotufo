@@ -46,10 +46,13 @@ def _data_br(iso: str) -> str:
 def numero_na_frc(leitura: dict) -> str:
     """Numero da nota como a FRC imprime. O Centi (Guaxe) numera AAAA + 7 digitos ('20260000204'); a FRC 21 real
     escreve '2026204'. Os demais leiautes saem como lidos."""
-    s = str(leitura["numero"])
-    if leitura.get("leiaute") == "centi" and len(s) == 11 and s[:2] == "20":
-        return s[:4] + str(int(s[4:]))
-    return s
+    return _encurtado(leitura["numero"]) if leitura.get("leiaute") == "centi" else str(leitura["numero"])
+
+
+def _encurtado(numero) -> str:
+    """AAAA + 7 digitos -> AAAA + o numero sem os zeros ('20260000204' -> '2026204'); os demais como estao."""
+    s = str(numero)
+    return s[:4] + str(int(s[4:])) if len(s) == 11 and s[:2] == "20" else s
 
 
 # --- consorcio, cadastro e numeracao -----------------------------------------------------------------
@@ -584,12 +587,13 @@ def preparar(conn, medicao_id: int, numero: int) -> dict:
 
 def _mesmas_notas(a: list[dict], b: list[dict]) -> bool:
     """As duas listas de linhas trazem as mesmas notas com os mesmos valores, uma a uma? A mesma nota pode ter varias
-    impressoes: outro arquivo com a empresa, o numero e os valores iguais nao muda o que a FRC imprime."""
+    impressoes: outro arquivo com a empresa, o numero e os valores iguais nao muda o que a FRC soma. A do portal nacional
+    traz o numero inteiro que a do Centi encurta na FRC (`numero_na_frc`): compara-se o encurtado dos dois lados."""
     livres = list(b)
     for x in a:
         igual = next((y for y in livres if all(x[k] == y[k] for k in ("bruto", *TRIBUTOS, "retencoes", "liquido"))
                       and (x["documento_id"] == y["documento_id"]
-                           or (x["cnpj"], str(x["numero"])) == (y["cnpj"], str(y["numero"])))), None)
+                           or (x["cnpj"], _encurtado(x["numero"])) == (y["cnpj"], _encurtado(y["numero"])))), None)
         if igual is None:
             return False
         livres.remove(igual)

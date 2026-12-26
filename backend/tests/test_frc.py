@@ -1183,6 +1183,44 @@ def test_outra_impressao_da_mesma_nota_nao_derruba_a_assinada(conn, usuario, con
     assert len(vao) == len(NOTAS_FRC) + 1 and outra in vao and assinada in vao
 
 
+def _danfse(nota) -> str:
+    """A nota da Beta na impressao do portal nacional: o mesmo CNPJ, numero, municipio e valores."""
+    _, numero, municipio, bruto, inss, iss, irrf = nota
+    f, so = espelho._fmt, lambda s: "".join(ch for ch in s if ch.isdigit())          # noqa: E731
+    t = _fixture("3106-mt402-danfse.txt")
+    i = t.index("51034031")                 # a chave: municipio(7) ambiente(1) inscricao(1) CNPJ(14) numero(13) ...
+    t = t[:i + 9] + so(BETA) + f"{numero:013d}" + t[i + 36:]
+    t = t.replace(LOTUFO, BETA).replace("NÚMERO DA NFS-E  3106", f"NÚMERO DA NFS-E  {numero}")
+    t = t.replace("Local da Prestação / Sigla UF / País  Cuiabá", f"Local da Prestação / Sigla UF / País  {municipio}")
+    for de, para in (("719.190,72", bruto), ("31.644,39", inss), ("8.630,29", irrf), ("14.383,81", iss),
+                     ("54.658,49", inss + iss + irrf), ("664.532,23", bruto - inss - iss - irrf)):
+        t = t.replace(de, f(para))
+    return t
+
+
+@pytest.mark.parametrize("primeira, segunda", [(_texto_da, _danfse), (_danfse, _texto_da)],
+                         ids=["portal-depois", "portal-antes"])
+def test_impressao_do_portal_nacional_nao_derruba_a_assinada(conn, usuario, consorcio14, _texto, primeira, segunda):  # noqa: F811
+    """O sistema do municipio numera ano + 7 digitos e a FRC imprime o numero encurtado; no portal nacional o numero sai
+    inteiro. E' a mesma nota."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _anexar(conn, usuario, mid, _texto, [x for x in NOTAS_FRC if x != beta])
+    _texto(primeira(beta))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("primeira impressao"), "NFSE.pdf")
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    _texto(segunda(beta))
+    r = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("segunda impressao"), "NFSE de novo.pdf")
+    assert (r["leitura"]["ok"], r["leitura"]["numero"]) == (True, beta[1])
+    s = frc.situacao(conn, mid)
+    assert r["documento_id"] in {i["documento_id"] for i in s["itens"]}
+    assert (s["frc"]["desatualizada"], s["assinada"], s["assinada_recusa"]) == (False, True, None)
+    # outra nota da mesma empresa, com os mesmos valores, continua pedindo a FRC de novo
+    _texto(segunda((beta[0], beta[1] + 5, *beta[2:])))
+    notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra nota"), "NFSE outra.pdf")
+    assert frc.situacao(conn, mid)["frc"]["desatualizada"] is True
+
+
 def test_impressao_com_um_centavo_de_diferenca_derruba_a_assinada(conn, usuario, consorcio14, _texto):  # noqa: F811
     """Mesmo numero com outro valor nao e' a mesma nota: um centavo no bruto ja' pede a FRC de novo."""
     _, mid = consorcio14
