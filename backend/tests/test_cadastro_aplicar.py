@@ -2951,3 +2951,37 @@ def test_misto_novo_que_corrige_sem_dizer_o_valor_e_recusado_e_o_ja_gravado_nao_
     _ja_corrigia(conn, "ex-1-zero", "ex-1")
     assert cadastro_aplicar.aplicar(conn, 1, _inst([EX_1, misto]))["instrumentos"]["iguais"] == 2
     assert contratos_mod.vigente(conn, 1)["valor_vigente_centavos"] == original + 50_00
+
+
+# --- `corrige` escrito depois, num termo so' de prazo ja' aplicado ----------------------------------------------------
+
+def test_corrige_escrito_depois_no_termo_de_prazo_vale_e_e_auditado(conn):
+    errado = {**AP_PRAZO, "chave": "ta-1", "tipo": "aditivo_prazo", "numero": "019/2024/01/01", "data": "2026-07-10",
+              "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": "2028-06-28"}
+    certo = {**errado, "chave": "ta-1-ret", "data": "2026-07-09", "nova_execucao_fim": "2027-03-30",
+             "nova_vigencia_fim": "2027-06-28"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2028-03-30"
+    cad = _inst([errado, {**certo, "corrige": "ta-1"}])
+    r = cadastro_aplicar.aplicar(conn, 1, cad)
+    assert r["instrumentos"]["alterados"] == ["MT-402/ta-1-ret"]
+    v = contratos_mod.vigente(conn, 1)
+    assert (v["execucao_fim_vigente"], v["vigencia_fim_vigente"]) == ("2027-03-30", "2027-06-28")
+    assert _ultima_auditoria_do_aditivo(conn) == ({"corrige_chave": None, "observacao": None},
+                                                  {"corrige_chave": "ta-1", "observacao": "Corrige ta-1"})
+    assert cadastro_aplicar.aplicar(conn, 1, cad)["instrumentos"]["alterados"] == []
+    # apagar o campo depois nao desfaz a correcao nem trava o cadastro: o aplicar avisa
+    r = cadastro_aplicar.aplicar(conn, 1, _inst([errado, certo]))
+    assert any("ta-1-ret" in a and "continua valendo o gravado (corrige: ta-1)" in a for a in r["avisos"]), r["avisos"]
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-03-30"
+
+
+def test_corrige_escrito_depois_tambem_nao_repete_a_correcao(conn):
+    ta = {**AP_PRAZO, "chave": "ta-1", "tipo": "aditivo_prazo", "numero": "019/2024/01/01", "data": "2026-07-10",
+          "nova_execucao_fim": "2028-03-30", "nova_vigencia_fim": None}
+    um = {**ta, "chave": "ta-1-a", "data": "2026-07-11", "nova_execucao_fim": "2027-04-30"}
+    dois = {**ta, "chave": "ta-1-b", "data": "2026-07-12", "nova_execucao_fim": "2027-03-30", "corrige": "ta-1"}
+    cadastro_aplicar.aplicar(conn, 1, _inst([ta, um, dois]))
+    with pytest.raises(ValueError, match=r"MT-402/ta-1-a: ta-1-b já corrige o fim da execução de ta-1"):
+        cadastro_aplicar.aplicar(conn, 1, _inst([ta, {**um, "corrige": "ta-1"}, dois]))
+    assert contratos_mod.vigente(conn, 1)["execucao_fim_vigente"] == "2027-03-30"
