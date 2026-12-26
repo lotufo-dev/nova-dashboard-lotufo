@@ -154,9 +154,10 @@ def gravar(arquivo: UploadFile = File(...),
                                          trocar_pdf=trocar_pdf)
     except ValueError as v:
         raise HTTPException(409 if "já está cadastrad" in str(v) else 422, str(v))
-    # a que ja' estava gravada igual (a correcao so' tirou o PDF de outro lugar) segue com a leitura dela
+    # a que ja' estava gravada igual (a correcao ou a troca so' tirou outra) segue com a leitura dela
     leitura = conn.execute("SELECT leitura FROM certidoes WHERE id=?", (cid,)).fetchone()[0]
     return {"id": cid, "leitura": leitura, "ocr": ocr, "corrigido": lido is not None, "tirada_de": tirada_de,
+            "vale_outra": documentos.aviso_na_frente(conn, dados, sha),
             **{k: v for k, v in dados.items() if k != "evidencia"}}
 
 

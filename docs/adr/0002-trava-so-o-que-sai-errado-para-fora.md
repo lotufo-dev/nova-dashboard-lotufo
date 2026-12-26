@@ -40,7 +40,9 @@ outra situação avisa e segue, com confirmação da lista do que falta ou com j
   continuaria valendo lá e iria no pacote dela): a recusa diz onde ele está, e a pessoa usa Corrigir, que o tira de lá,
   ou "Salvar nas duas" (`nas_duas=1`), quando o PDF traz mesmo as duas certidões. A mesma certidão (empresa,
   tipo, emissão e validade) já salva com outro arquivo entra por "Trocar o PDF" (`trocar_pdf=1`): a de antes é revogada
-  na mesma transação, com a auditoria.
+  na mesma transação, com a auditoria. Quando a certidão entra e a que vale continua sendo outra (validade maior ou
+  emissão mais nova), a ficha diz qual é; se essa outra foi digitada, pode ser o PDF errado com a data trocada, e
+  "Trocar o PDF" a revoga. A regra de valer a de maior validade não muda.
 - A folha do DP também vai no pacote: a rota da regularidade recusa o PDF que é uma certidão (a assinatura bate e não há o cabeçalho da folha com a
   competência: a folha cita a prefeitura nas retenções) e a
   empresa escolhida que a folha não cita quando cita outra do cadastro (nome ou CNPJ). Folha que não cita empresa

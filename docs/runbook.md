@@ -961,8 +961,8 @@ validade; a pessoa confere e grava. A leitura manda: os campos só são digitado
 o leitor não reconhece (empresa, tipo, emissão, validade, natureza; na falência a validade vazia é calculada
 em 30 dias úteis descontando feriados nacionais). **Certidão positiva pura (ex.: estadual CPD) é recusada**,
 sem digitação que a contorne. Repetida (mesma empresa, tipo, emissão e validade) é recusada; se o arquivo
-é outro (o PDF errado salvo com os dados da certidão), a ficha oferece "Trocar o PDF". O **CRF do FGTS**
-deve ser salvo pela página da Caixa com "Imprimir → Salvar como PDF" do navegador: salvo por driver de
+é outro (o PDF errado salvo com os dados da certidão), a ficha oferece "Trocar o PDF". Se a certidão entra e a
+que vale continua sendo outra (validade maior ou emissão mais nova), a ficha diz qual é. O **CRF do FGTS** deve ser salvo pela página da Caixa com "Imprimir → Salvar como PDF" do navegador: salvo por driver de
 impressora ele vira imagem (letras em curvas, sem texto) e cai no OCR (9 dos 13 CRFs do backup de 04/08/2026).
 **PDF sem texto passa pelo OCR local** (decisão de 2026-09-24): as 2 primeiras páginas são desenhadas a 300 dpi
 (`pypdfium2`) e lidas pelo Tesseract do servidor, um OCR por vez, prazo de 40 s; a leitura vai para conferência

@@ -735,6 +735,64 @@ def test_trocar_o_pdf_vale_na_digitada_e_na_corrigida(client_admin, monkeypatch)
         assert _vigentes() == [(1, r.json()["id"])]
 
 
+def _a_que_vai_no_pacote():
+    from app import documentos
+    c = db.get_conn()
+    try:
+        return documentos.situacao(c, 1, documentos.tipo_por_chave(c, "trabalhista"), datetime.date(2026, 9, 23),
+                                   vencida_mais_recente=True)["certidao"]["id"]
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("emissao, validade, frase", [
+    ("2026-06-25", "2026-12-21", "21/12/2026, emitida em 25/06/2026"),
+    ("2026-06-24", "2026-12-22", "22/12/2026, emitida em 24/06/2026"),
+], ids=["emissao_um_dia_a_mais", "validade_um_dia_a_mais"])
+def test_pdf_errado_digitado_com_data_maior_a_ficha_diz_que_ele_ainda_vale_e_troca(client_admin, monkeypatch, emissao,
+                                                                                  validade, frase):
+    """O arquivo errado digitado com a data um dia maior: a certa entra, mas a que vale (e vai no pacote) continua sendo
+    a outra. A ficha diz isso, ao salvar e ao anexar de novo, e Trocar o PDF tira a errada."""
+    _texto(monkeypatch, "")
+    errada = client_admin.post("/api/documentos/anexar", files=_arq("contrato.pdf"), data={
+        "entidade_id": "1", "tipo": "trabalhista", "emissao": emissao, "validade": validade, "natureza": "negativa"})
+    assert errada.status_code == 201 and errada.json()["vale_outra"] is None, errada.text
+    _texto(monkeypatch, "trabalhista-alfa")          # a certa: emissao 24/06, validade 21/12
+    certa = _outro_pdf(client_admin)
+    aviso = (f"A que vale continua sendo a de {frase} (contrato.pdf). Se ela é esta certidão com o PDF errado, use "
+             "Trocar o PDF")
+    assert certa.status_code == 201 and certa.json()["vale_outra"] == aviso, certa.text
+    assert _a_que_vai_no_pacote() == errada.json()["id"]         # a regra de valer a de maior validade nao muda
+    r = _outro_pdf(client_admin)
+    assert r.status_code == 409 and r.json()["detail"] == f"Esta certidão já está cadastrada (válida até 21/12/2026). {aviso}"
+    r = _outro_pdf(client_admin, trocar_pdf="1")
+    assert r.status_code == 201, r.text
+    assert (r.json()["id"], r.json()["vale_outra"], r.json()["leitura"]) == (certa.json()["id"], None, "automatica")
+    assert _a_que_vai_no_pacote() == certa.json()["id"] and _vigentes() == [(1, certa.json()["id"])]
+    c = db.get_conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM audit_log WHERE acao='certidao.marcar_estado' AND entidade_id=? AND depois "
+                         "LIKE '%substituída por outro PDF%'", (str(errada.json()["id"]),)).fetchone()[0] == 1
+    finally:
+        c.close()
+    r = _outro_pdf(client_admin, trocar_pdf="1")                 # o clique repetido
+    assert r.status_code == 409 and "A que vale" not in r.json()["detail"]
+
+
+def test_certidao_antiga_salva_depois_da_nova_lida_avisa_sem_oferecer_a_troca(client_admin, monkeypatch):
+    """A que vale foi lida do PDF: nao ha' arquivo errado a trocar, e Trocar o PDF nao a revoga."""
+    _texto(monkeypatch, "trabalhista-alfa")
+    nova = client_admin.post("/api/documentos/anexar", files=_arq("nova.pdf"))
+    assert nova.status_code == 201, nova.text
+    _texto(monkeypatch, "")
+    antiga = {"entidade_id": "1", "tipo": "trabalhista", "emissao": "2026-05-01", "validade": "2026-10-20", "natureza": "negativa"}
+    r = _outro_pdf(client_admin, **antiga)
+    assert r.status_code == 201, r.text
+    assert r.json()["vale_outra"] == "A que vale continua sendo a de 21/12/2026, emitida em 24/06/2026 (nova.pdf)"
+    assert _outro_pdf(client_admin, **antiga, trocar_pdf="1").status_code == 409
+    assert _a_que_vai_no_pacote() == nova.json()["id"]
+
+
 def test_sem_corrigido_os_campos_continuam_ignorados_e_nao_ha_auditoria_de_correcao(client_admin, monkeypatch):
     _texto(monkeypatch, "trabalhista-alfa")
     r = _corrigir(client_admin, corrigido="0")

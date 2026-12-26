@@ -46,6 +46,8 @@ type Ficha = {
   codigo?: string;
   /** A digitacao abriu com o que a leitura da certidao achou (`lidos`): salvar e' correcao (corrigido=1). */
   deLidos?: boolean;
+  /** Salva, mas a que vale continua sendo outra: a frase do servidor (`vale_outra`). */
+  valeOutra?: string;
   /** A escolha da pessoa numa recusa de "Já cadastrada" (`RESPOSTAS`): vai no envio seguinte da ficha. */
   respostas?: Resposta[];
   /** As empresas que a folha cita: a escolha da empresa fica entre elas. */
@@ -78,6 +80,8 @@ type RespostaSalvar = {
   documento?: string; entidade_id?: number; entidade?: string; tipo?: string; validade?: string; competencia?: string; leitura?: string;
   /** Corrigir a certidao: as empresas e tipos de onde o PDF saiu ("Beta (municipal)"). */
   tirada_de?: string[];
+  /** A certidao entrou, mas a que vale e' outra: a frase do servidor diz qual e, se for o caso, "use Trocar o PDF". */
+  vale_outra?: string | null;
 };
 /** O que foi salvo, para a pagina reler e marcar a linha ("Salva agora"). A pagina pode devolver um complemento da
  *  mensagem da ficha (Documentos: "Fora de A renovar agora e da cobrança de amanhã."). */
@@ -277,8 +281,9 @@ const JanelaAnexo = forwardRef<AnexarRef, {
           + (r.leitura === "manual" ? " · informada manualmente" : "")
           + (r.tirada_de?.length ? `. Este PDF saiu de ${r.tirada_de.join(" e de ")}` : "");
       }
-      atualizar(f.id, { estado: "gravada", mensagem });
-      falar(mensagem);
+      const valeOutra = r.vale_outra ? `${r.vale_outra}.` : undefined;
+      atualizar(f.id, { estado: "gravada", mensagem, valeOutra });
+      falar(valeOutra ? `${mensagem}. ${valeOutra}` : mensagem);
       if (focarProxima) {
         focarDepois(() => {
           const prox = filaRef.current.find(x => x.id !== f.id && (x.estado === "confira" || x.estado === "digite"));
@@ -396,6 +401,11 @@ const JanelaAnexo = forwardRef<AnexarRef, {
   const mudarCampo = (f: Ficha, campo: keyof Campos, valor: string) =>
     atualizar(f.id, { campos: { ...f.campos!, [campo]: valor }, erro: undefined });
 
+  /** Um botao para cada "use <rotulo>" que a frase do servidor diz. */
+  const botoesResposta = (f: Ficha, frase?: string) => RESPOSTAS.filter(r => frase?.includes(`use ${r.rotulo}`)).map(r => (
+    <button key={r.campo} type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => responder(f, r.campo)}>{r.rotulo}</button>
+  ));
+
   const botoesFicha = (f: Ficha, comSalvar = true) => (
     <div className="k-botao-lista">
       {comSalvar && <button type="button" className="k-botao k-botao--cheio k-botao--pequeno" onClick={() => void salvar(f)}>Salvar</button>}
@@ -405,9 +415,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
           <IconeKit nome="lapis" className="k-icone--16" />Corrigir
         </button>
       )}
-      {f.estado === "jacad" && RESPOSTAS.filter(r => f.mensagem?.includes(`use ${r.rotulo}`)).map(r => (
-        <button key={r.campo} type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => responder(f, r.campo)}>{r.rotulo}</button>
-      ))}
+      {f.estado === "jacad" && botoesResposta(f, f.mensagem)}
       {f.lido && f.estado === "digite" && (
         <button type="button" className="k-botao k-botao--texto k-botao--pequeno" onClick={() => desfazerCorrecao(f)}>Desfazer correção</button>
       )}
@@ -543,10 +551,14 @@ const JanelaAnexo = forwardRef<AnexarRef, {
     }
     if (f.estado === "gravada") {
       return (
-        <div className="k-aviso k-aviso--bom k-aviso--linha">
-          <IconeKit nome="feito" className="k-aviso__icone" />
-          <p className="k-aviso__texto">{f.mensagem}</p>
-        </div>
+        <>
+          <div className="k-aviso k-aviso--bom k-aviso--linha">
+            <IconeKit nome="feito" className="k-aviso__icone" />
+            <p className="k-aviso__texto">{f.mensagem}</p>
+          </div>
+          {f.valeOutra && avisoAlerta(f.valeOutra)}
+          {f.valeOutra?.includes("use ") && <div className="k-botao-lista">{botoesResposta(f, f.valeOutra)}</div>}
+        </>
       );
     }
     return null;

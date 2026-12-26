@@ -557,6 +557,34 @@ def com_outro_pdf(conn, dados: dict, sha256: str) -> list[int]:
         (dados["entidade_id"], dados["tipo_id"], dados["emissao"], dados["validade"], sha256.lower()))]
 
 
+def na_frente(conn, dados: dict, sha256: str) -> dict | None:
+    """A certidao que vale (a que vai no pacote) para a empresa e o tipo, quando nao e' a deste PDF, ja' gravada: outra de
+    validade maior ou, na mesma validade, de emissao mais nova. `None` se a deste PDF e' a que vale."""
+    tipo = dict(conn.execute("SELECT * FROM certidao_tipos WHERE id=?", (dados["tipo_id"],)).fetchone())
+    vale = situacao(conn, dados["entidade_id"], tipo, tempo.hoje_local(), vencida_mais_recente=True)["certidao"]
+    return vale if vale and vale["sha256"] != sha256.lower() else None
+
+
+def aviso_na_frente(conn, dados: dict, sha256: str) -> str | None:
+    """A frase da ficha quando a certidao deste PDF esta' gravada e outra e' a que vale. A digitada pode ser o PDF errado
+    com a data um pouco maior: a pessoa a tira com Trocar o PDF."""
+    vale = na_frente(conn, dados, sha256)
+    if vale is None:
+        return None
+    arquivo = f" ({vale['nome_original']})" if vale["nome_original"] else ""
+    return (f"A que vale continua sendo a de {_br(vale['validade'])}, emitida em {_br(vale['emissao'])}{arquivo}"
+            + (". Se ela é esta certidão com o PDF errado, use Trocar o PDF" if vale["leitura"] == "manual" else ""))
+
+
+def trocadas(conn, dados: dict, sha256: str) -> list[int]:
+    """As vigentes que o Trocar o PDF revoga: a mesma certidao com outro arquivo ou, quando a deste PDF ja' esta'
+    gravada, a digitada que vale no lugar dela (`aviso_na_frente`)."""
+    if linha_igual(conn, dados, sha256) is None:
+        return com_outro_pdf(conn, dados, sha256)
+    vale = na_frente(conn, dados, sha256)
+    return [vale["id"]] if vale and vale["leitura"] == "manual" else []
+
+
 def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: bool = False,
                       trocar_pdf: bool = False) -> list[int]:
     """A recusa de repetida (ValueError), a mesma na rota (antes de o PDF ir para o disco) e na transacao que grava.
@@ -570,16 +598,20 @@ def conferir_repetida(conn, dados: dict, sha256: str, corrige: bool, nas_duas: b
     que o PDF traz mesmo as duas certidoes (`nas_duas`).
 
     A mesma certidao com outro arquivo (o PDF errado digitado com os dados dela, ou a mesma salva de novo) so' entra se
-    a pessoa disser que troca o PDF (`trocar_pdf`): quem grava revoga as de `com_outro_pdf`."""
+    a pessoa disser que troca o PDF (`trocar_pdf`): quem grava revoga as de `trocadas`."""
     aqui = mesmo_pdf_vigente(conn, dados, sha256)
     em_outro = mesmo_pdf_em_outro_lugar(conn, dados, sha256)
     outro_pdf = com_outro_pdf(conn, dados, sha256)
     onde = lugares(conn, em_outro)
     igual = linha_igual(conn, dados, sha256)
     if igual is not None:
+        if trocar_pdf and trocadas(conn, dados, sha256):
+            return []
         if corrige and em_outro:
             return [i for i in aqui if i != igual] + em_outro
+        aviso = aviso_na_frente(conn, dados, sha256)
         raise ValueError(f"Esta certidão já está cadastrada (válida até {_br(dados['validade'])})"
+                         + (f". {aviso}" if aviso else "")
                          + (f". Este PDF também vale como certidão de {_e_lista(onde)}: se lá foi engano, use Corrigir "
                             "para tirá-lo de lá" if onde else ""))
     if outro_pdf and not trocar_pdf:
@@ -621,20 +653,21 @@ def gravar_certidao(conn, usuario_id: int, dados: dict, arquivo: str, sha256: st
     nao e' repetida) e os ids revogados vao no `lido` da auditoria."""
     with db.mutacao(conn):      # BEGIN IMMEDIATE: a conferencia e o INSERT nao se intercalam com outro escritor
         anteriores = conferir_repetida(conn, dados, sha256, lido is not None, nas_duas, trocar_pdf)
-        for trocada in com_outro_pdf(conn, dados, sha256):       # so' ha' alguma com `trocar_pdf`
+        for trocada in trocadas(conn, dados, sha256) if trocar_pdf else []:
             certidoes.marcar_estado(conn, usuario_id, trocada, "revogada", "substituída por outro PDF da mesma certidão")
         if lido is not None:
             for anterior in anteriores:
                 certidoes.marcar_estado(conn, usuario_id, anterior, "revogada", "substituída pela correção manual")
             if anteriores:
                 lido = {**lido, "revogadas": anteriores}
-        cid = linha_igual(conn, dados, sha256)      # so' ha' uma quando a correcao tirou o PDF de outro lugar: ela fica
+        # a que ja' estava gravada igual (a correcao tirou o PDF de outro lugar; a troca tirou a que valia no lugar dela) fica
+        cid = igual = linha_igual(conn, dados, sha256)
         if cid is None:
             cid = certidoes.registrar(conn, usuario_id, dados["entidade_id"], dados["tipo_id"], dados["emissao"],
                                       dados["validade"], arquivo, sha256, "upload", dados.get("numero"),
                                       natureza=dados["natureza"], leitura=leitura, nome_original=nome_original,
                                       observacao=OBS_OCR if ocr else None)
-        if lido is not None:
+        if lido is not None and (igual is None or anteriores):
             auditoria.registrar(conn, usuario_id, "certidao.correcao_manual", "certidao", cid,
                                 lido, resumo_da_leitura(dados))
         return cid
