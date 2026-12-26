@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro } from "./api";
 import Documentos from "./Documentos";
 import { lembrarEnderecoAntigo, type ConteudoZip, type Painel } from "./documentosTela";
 import { PAINEL } from "./documentosTeste";
@@ -294,14 +295,29 @@ describe("Documentos: o ZIP de várias empresas", () => {
 });
 
 describe("Documentos: Regularidade mensal e Garantias", () => {
-  it("a regularidade mostra os seis meses, a anexada abre o PDF e a esperada que falta conta na aba", async () => {
+  it("a regularidade mostra os seis meses, a anexada baixa o PDF e a esperada que falta conta na aba", async () => {
     abrir("/documentos/regularidade");
-    const anexada = await screen.findByRole("link", { name: /Anexada: abrir o PDF de .*set/ });
+    const anexada = await screen.findByRole("link", { name: /Anexada: baixar o PDF de .*set/ });
     const cartao = screen.getByRole("region", { name: "Regularidade mensal" });
     expect(anexada.getAttribute("href"))
       .toBe("/api/documentos/regularidades/92/arquivo");
     expect(within(cartao).getByRole("button", { name: "Anexar regularidade de Construtora Alfa Ltda" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Regularidade/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("a “Anexada” diz “Baixando…” no próprio selo; a recusa aparece na página, e não numa aba em branco", async () => {
+    abrir("/documentos/regularidade");
+    const anexada = await screen.findByRole("link", { name: /Anexada: baixar o PDF de .*set/ });
+    expect(anexada.classList.contains("k-selo--bom")).toBe(true);
+    expect(texto(anexada)).toBe("Anexada");
+    baixarArquivo.mockRejectedValueOnce(new ApiErro(404, "Arquivo não encontrado")).mockResolvedValueOnce("regularidade-2026-09.pdf");
+    fireEvent.click(anexada);
+    expect(texto(anexada)).toBe("Baixando…");
+    expect(baixarArquivo.mock.calls[0].slice(0, 2)).toEqual(["/api/documentos/regularidades/92/arquivo", "regularidade-2026-09.pdf"]);
+    const falha = await screen.findByRole("alert");
+    expect(texto(falha)).toContain("Não foi possível baixar regularidade-2026-09.pdfArquivo não encontrado.");
+    fireEvent.click(within(falha).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Baixado: regularidade-2026-09.pdf")).toBeTruthy();
   });
 
   it("as garantias com pendência abrem primeiro; Ver apólice e Ver comprovante abrem os arquivos do cadastro", async () => {
