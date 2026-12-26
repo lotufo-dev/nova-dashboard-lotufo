@@ -720,6 +720,31 @@ def test_uma_medicao_nota_da_consorciada_fica_com_o_motivo_da_frc(conn, integra,
     assert pdf["documento_id"] is not None and pdf["motivo"] == respostas_orgao.DA_CONSORCIADA
 
 
+def test_nota_cancelada_na_resposta_vai_a_medicao_que_guarda_outra_via(conn, integra, _texto, sim, monkeypatch):
+    """O e-mail levou duas medicoes e o faturamento responde com a impressao da nota cancelada: ela encontra a medicao que
+    ja' tem aquela nota, para tira-la do envio. A cancelada que nenhuma medicao tem fica so' na resposta."""
+    from tests.test_frc import _cancelada
+    mid, mid2 = _duas_medicoes(conn, integra)
+    saida = _saida_beta(conn, mid)
+
+    def cancelada(numero):
+        return _cancelada(("beta", numero, saida["municipio"], saida["valor"], saida["inss"], saida["iss"], saida["irrf"]))
+    _texto(_nota_beta(saida, 812))
+    via = notas.anexar_pdf(conn, U, mid, PDF + b"%via", "NFS 812.pdf")["documento_id"]
+    assert frc.atendida_por(conn, mid, via)
+    textos = {PDF + b"%812": cancelada(812), PDF + b"%813": cancelada(813)}
+    monkeypatch.setattr(notas.leitura_pdf, "texto_de_pdf_com_limite", lambda pdf: textos[pdf])
+    _resposta(sim, anexos=("812.pdf", "813.pdf"))
+    for n in ("812", "813"):
+        (sim / "conversa-espelho-1" / f"{n}.pdf").write_bytes(PDF + b"%" + n.encode())
+    respostas_orgao.ler(conn, U)
+    a, b = sorted(respostas_orgao.da_medicao(conn, mid)[0]["notas"], key=lambda x: x["nome"])
+    assert (a["medicao_id"], a["motivo"], b["motivo"]) == (mid, respostas_orgao.CANCELADA, respostas_orgao.CANCELADA)
+    assert a["documento_id"] is not None and b["documento_id"] is None
+    assert notas.documentos_inativos(conn, mid) == {via, a["documento_id"]}
+    assert all(i["situacao"] == "falta" for i in frc.situacao(conn, mid)["itens"])
+
+
 def test_pdf_anexado_por_outra_leitura_no_meio_nao_vira_nao_casa(conn, integra, _texto, sim, monkeypatch):
     """Segunda revisao de 10/12/2026: duas leituras da mesma resposta. A primeira anexa a nota da consorciada entre a
     conferencia do conteudo e a decisao da segunda; para a segunda a nota ja' nao falta na FRC, e ela gravaria "nao

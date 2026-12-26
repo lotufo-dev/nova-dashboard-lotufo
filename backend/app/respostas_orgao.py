@@ -73,6 +73,7 @@ JA_ANEXADA = "o PDF já estava anexado à medição"
 # a nota de consorciada nao vira linha de `notas_fiscais` (so' a Lotufo tem coligada no RM): fica o PDF, que a FRC soma
 DA_CONSORCIADA = "nota de consorciada: anexada para a FRC"
 DE_OUTRA_EMPRESA = "o emissor da nota não é a Lotufo"
+CANCELADA = "a nota está cancelada"
 TENTATIVAS_PDF = 3      # o download que o Graph recusa tenta de novo nas leituras seguintes, ate' este numero
 TENTATIVA = "medicao.resposta_nota_tentativa"
 _MOTIVO_DA_LEITURA = {"sem-texto": "o PDF não tem texto", "leiaute-desconhecido": "o leiaute da nota ainda não é reconhecido",
@@ -507,6 +508,9 @@ def _medicao_do_pdf(conn, ids: list[int], lida: dict, total: int) -> tuple[int |
                         "AND a.desfeita_em IS NULL AND n.coligada=? AND n.numero_int=?",
                         (mid, coligada, lida["numero"])).fetchone():
             return mid, None
+    if lida.get("cancelada"):       # nao e' a nota que falta: vai 'a medicao que guarda outra via dela, para tira-la do envio
+        com_via = next((mid for mid in ids if notas.vias_da_nota(conn, mid, lida["prestador_cnpj"], lida["numero"])), None)
+        return com_via, None if com_via is not None else CANCELADA
     if ent and ent["chave"] and ent["chave"] != notas.EMISSOR_LOTUFO:
         candidatas = [mid for mid in ids if frc.falta_da_consorciada(conn, mid, ent["chave"], lida["valor_centavos"])]
     else:
@@ -579,7 +583,7 @@ def _ligar_notas(conn, envio: dict, resposta_id: int, pdfs: list[tuple[str, byte
                                              resposta_id=resposta_id)
                         documento_id, nota_id = r["documento_id"], r["nota_id"]
                         motivo = (None if nota_id else _MOTIVO_DA_LEITURA.get(lida.get("motivo") or "", "a nota não foi lida")
-                                  if not lida.get("ok") else DA_CONSORCIADA
+                                  if not lida.get("ok") else CANCELADA if lida.get("cancelada") else DA_CONSORCIADA
                                   if frc.atendida_por(conn, medicao_id, documento_id)
                                   else DE_OUTRA_EMPRESA)
                 except ValueError as e:

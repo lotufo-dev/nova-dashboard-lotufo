@@ -38,7 +38,7 @@ export type NotaAValidar = { nota_id: number; numero: number | string; emissao: 
   grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
   documentos_sem_nota?: { documento_id: number; nome: string }[]; pode_declarar: boolean; a_validar?: NotaAValidar[] };
-type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
+type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[]; cancelada?: boolean };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
   conferencia: Diferenca[]; faltam: number; estado: string;
   // issue #1027: a FRC assinada por fora com outro numero gerou de novo a FRC com o numero dela
@@ -182,6 +182,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   };
 
   const descrever = (nome: string, r: Anexado): Linha => {
+    if (r.leitura.cancelada) return { icone: "erro", titulo: `Nota ${r.leitura.numero} está cancelada: não conta e não vai ao órgão`, apoio: nome };
     if (r.repetido) return { icone: "info", titulo: "Arquivo já anexado a esta medição", apoio: nome };
     if (!r.leitura.ok) {
       return r.nota_id === null && r.leitura.motivo !== "fatura"

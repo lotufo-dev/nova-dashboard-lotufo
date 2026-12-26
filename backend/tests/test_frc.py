@@ -1274,3 +1274,64 @@ def test_assinada_com_outro_numero_depois_de_outra_impressao_renumera(conn, usua
     notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra impressao"), "NFSE de novo.pdf")
     r = _assinar(conn, usuario, mid, _texto, "FRC 43 por fora.pdf", texto=_texto_da_frc(conn, mid).replace("00041", "00043"))
     assert r["frc_renumerada"] == 43 and frc.situacao(conn, mid)["assinada"] is True
+
+
+def _cancelada(nota) -> str:
+    """A impressao do portal nacional tirada depois do cancelamento."""
+    t = _danfse(nota)
+    assert t.count("NFS-e gerada") == 1
+    return t.replace("NFS-e gerada", "NFS-e Cancelada por Substituição")
+
+
+@pytest.mark.parametrize("ordem", [["cancelada"], ["nova", "cancelada"], ["cancelada", "nova"]], ids="+".join)
+def test_impressao_da_nota_cancelada_tira_todas_as_vias_e_trava_a_assinada(conn, usuario, consorcio14, _texto, ordem):  # noqa: F811
+    """A consorciada cancela a nota que a FRC assinada soma: a impressao que diz isso tira do envio todas as vias daquela
+    nota, e so' a nota nova, quando chega, ocupa o lugar dela."""
+    cid, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    nova = (beta[0], beta[1] + 5, *beta[2:])
+    velha = _anexar(conn, usuario, mid, _texto, NOTAS_FRC)[NOTAS_FRC.index(beta)]["documento_id"]
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    chegou = {}
+    for qual in ordem:
+        _texto(_cancelada(beta) if qual == "cancelada" else _danfse(nova))
+        chegou[qual] = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto(qual), f"{qual}.pdf")
+    assert (chegou["cancelada"]["leitura"]["cancelada"], chegou["cancelada"]["nota_id"]) == (True, None)
+    s = frc.situacao(conn, mid)
+    assert (s["frc"]["desatualizada"], s["assinada"]) == (True, False)
+    vao = {d["id"] for d in protocolo._docs_nota(conn, [mid])}
+    assert not vao & {velha, chegou["cancelada"]["documento_id"]}
+    assert s["completa"] is ("nova" in ordem) and ("nova" not in ordem or chegou["nova"]["documento_id"] in vao)
+    pid = notas_envio.iniciar(conn, 1, cid, [mid])
+    assert "As notas mudaram depois da FRC" in protocolo.previa_envio(conn, [pid])["bloqueio"]
+    with pytest.raises(ValueError, match="está cancelada"):         # outra via da cancelada nao a traz de volta
+        _texto(_texto_da(beta))
+        notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("outra via"), "outra via.pdf")
+
+
+def test_impressao_da_nota_propria_cancelada_nao_vira_nota(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A nota da propria empresa cancelada, solta antes do RM saber: guardada sem virar nota da medicao."""
+    _, mid = consorcio14
+    lotufo = NOTAS_FRC[2]
+    _texto(_cancelada(lotufo).replace(BETA, LOTUFO).replace("".join(c for c in BETA if c.isdigit()),
+                                                           "".join(c for c in LOTUFO if c.isdigit())))
+    r = notas.anexar_pdf(conn, usuario, mid, _pdf_com_texto("cancelada"), "cancelada.pdf")
+    assert (r["leitura"]["ok"], r["leitura"]["cancelada"], r["nota_id"]) == (True, True, None)
+    assert conn.execute("SELECT COUNT(*) FROM notas_fiscais").fetchone()[0] == 0
+    assert protocolo._docs_nota(conn, [mid]) == []
+
+
+def test_impressao_cancelada_guardada_antes_da_leitura_da_situacao_se_acerta_soltando_de_novo(  # noqa: F811
+        conn, usuario, consorcio14, _texto):  # noqa: F811
+    _, mid = consorcio14
+    beta = next(x for x in NOTAS_FRC if x[0] == "beta")
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    _assinar(conn, usuario, mid, _texto, "FRC assinada.pdf")
+    _texto(_cancelada(beta))
+    pdf = _pdf_com_texto("cancelada")
+    doc = notas.anexar_pdf(conn, usuario, mid, pdf, "cancelada.pdf")["documento_id"]
+    conn.execute("UPDATE medicao_documentos SET leitura=json_remove(leitura, '$.cancelada') WHERE id=?", (doc,))
+    conn.commit()
+    assert frc.situacao(conn, mid)["assinada"] is True
+    assert notas.anexar_pdf(conn, usuario, mid, pdf, "cancelada.pdf")["repetido"] is True
+    assert frc.situacao(conn, mid)["assinada"] is False

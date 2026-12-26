@@ -267,6 +267,15 @@ describe("Notas: soltar os PDFs", () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
   });
 
+  it.each([false, true])("a impressão da nota cancelada é dita, também no arquivo já anexado (repetido: %s)", async (repetido) => {
+    api.mockResolvedValue(DADOS);
+    apiForm.mockResolvedValue({ ...LIDA, repetido, nota_id: null, conferencia: [], leitura: { ...LIDA.leitura, cancelada: true } });
+    montar(<Notas medicao={medicao} podeEditar aoMudar={() => {}} />);
+    await screen.findByRole("table");
+    soltarEm(document, [pdf()]);
+    expect(await screen.findByText("Nota 2301 está cancelada: não conta e não vai ao órgão")).toBeTruthy();
+  });
+
   it("enquanto lê, a área de soltar dá lugar ao “Lendo…”", async () => {
     api.mockResolvedValue(DADOS);
     apiForm.mockReturnValue(new Promise(() => {}));      // o primeiro anexo nunca termina
