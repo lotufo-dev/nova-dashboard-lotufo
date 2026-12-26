@@ -3,8 +3,11 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import threading
 import time
+import types
+from pathlib import Path
 
 import pytest
 
@@ -779,6 +782,38 @@ def test_rodada_semanal_gera_e_envia(ambiente, monkeypatch):
     [m] = _enviados(tmp)
     [arq] = copia_dono_envio.copia_dono.copias(pasta)
     assert m["anexos"][0]["nome"] == arq.name
+
+
+def test_copia_antiga_presa_nao_impede_o_e_mail_da_semana(ambiente, monkeypatch, caplog):
+    """A mais antiga aberta em outro programa: no Windows (a producao) apagar da' acesso negado."""
+    conn, tmp = ambiente
+    monkeypatch.delenv("DASH_CADASTRO_DIR", raising=False)
+    monkeypatch.setattr(backup, "ESTADO", {**backup.ESTADO, "ultima_copia_dono_erro": None})
+    # a cifra nao e' o assunto daqui: um substituto, para o teste rodar tambem sem a biblioteca
+    monkeypatch.setitem(sys.modules, "pyrage", types.SimpleNamespace(
+        encrypt=lambda tar, para: copia_dono_envio.CABECALHO_AGE + tar))
+    monkeypatch.setattr(copia_dono_envio.copia_dono, "carregar_destinatario", lambda raiz: "chave")
+    (tmp / "segredos").mkdir()
+    velhas = [_copia(tmp, f"dashboard-dono-202601{d:02d}-000000.tar.age") for d in range(1, 6)]
+    for v in velhas:
+        os.utime(v, (0, 0))   # a anterior passou de 7 dias: a rodada gera
+    pasta = tmp / "dados" / "backups"
+    backup.criar_snapshot(tmp / "teste.db", pasta)
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self == velhas[0]:
+            raise PermissionError(13, "Permission denied", str(self))
+        real(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", unlink)
+        copia_dono_envio.rodada_semanal(tmp, pasta)
+    copias = copia_dono_envio.copia_dono.copias(pasta)
+    assert [e["anexos"][0]["nome"] for e in _enviados(tmp)] == [copias[-1].name] and copias[-1] not in velhas
+    assert backup.ESTADO["ultima_copia_dono_erro"] is None
+    assert copias[:-1] == [velhas[0], *velhas[2:]]    # so' a presa ficou a mais, com o .sha256 dela
+    assert (velhas[0].parent / f"{velhas[0].name}.sha256").exists() and velhas[0].name in caplog.text
 
 
 @pytest.mark.parametrize("status, frase", [(None, "não respondeu"), (503, "não respondeu"), (400, "recusou o envio"),

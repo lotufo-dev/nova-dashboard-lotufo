@@ -216,8 +216,7 @@ def gerar(raiz: Path, pasta_backups: Path, so_se_vencida: bool = False) -> Path 
             (pasta / f"{destino.name}.sha256").unlink(missing_ok=True)
             raise
         for velha in copias(pasta_backups)[:-MANTER]:
-            velha.unlink(missing_ok=True)
-            (pasta / f"{velha.name}.sha256").unlink(missing_ok=True)
+            backup._apagar_antiga(velha, pasta / f"{velha.name}.sha256")
         return destino
 
 
