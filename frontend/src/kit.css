@@ -2242,8 +2242,8 @@ tr[data-linha][data-desliza] { transition: transform var(--duracao-media) var(--
 @container k-numeros (max-width: 299px) { .k-numeros--4 .k-numeros__grade, .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (max-width: 419px) { .k-numeros--5 .k-numeros__grade { --k-numeros-colunas: 1; } }
 @container k-numeros (min-width: 520px) { .k-numeros--2 .k-numeros__grade { --k-numeros-colunas: 2; } }
-@container k-numeros (min-width: 560px) { .k-numeros--5 .k-numeros__grade, .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 3; } }
-@container k-numeros (min-width: 640px) { .k-numeros--3 .k-numeros__grade { --k-numeros-colunas: 3; } }
+/* três colunas só com 720 px de fileira: antes disso o valor de nove dígitos passava da caixa e a vizinha cobria os centavos */
+@container k-numeros (min-width: 720px) { :is(.k-numeros--3, .k-numeros--5, .k-numeros--6) .k-numeros__grade { --k-numeros-colunas: 3; } }
 @container k-numeros (min-width: 720px) { .k-numeros--soltos .k-numeros__grade { --k-numeros-vao: var(--k-espaco-6); } }
 @container k-numeros (min-width: 900px) { .k-numeros--4 .k-numeros__grade { --k-numeros-colunas: 4; } }
 @container k-numeros (min-width: 960px) { .k-numeros--6 .k-numeros__grade { --k-numeros-colunas: 6; } }

@@ -50,6 +50,14 @@ describe("celular", () => {
     expect(estreita).toMatch(/\.k-passos__lista\[data-marca\] \.k-passos__aba\[aria-selected="true"\]\s*\{[^}]*border-bottom-color:\s*var\(--ta-marca\)/);
   });
 
+  it("números: três colunas só quando o valor de nove dígitos cabe na caixa (zoom de 200% num notebook)", () => {
+    const kitCss = ler("kit.css");
+    // "R$ 109.550.000,36" em 24 px ocupa uns 211 px, mais 24 de recuo: três deles pedem uns 705 px de fileira
+    const larguras = [...kitCss.matchAll(/@container k-numeros \(min-width: (\d+)px\) \{[^\n]*--k-numeros-colunas: 3;/g)].map(m => Number(m[1]));
+    expect(larguras.length).toBeGreaterThan(0);
+    expect(Math.min(...larguras)).toBeGreaterThanOrEqual(705);
+  });
+
   it("Medição (#925): a faixa quebra a linha, o lado desce para baixo do passo e as abas dos passos viram grade", () => {
     // a pagina da medicao no kit: a faixa do alto (passo, totais e o menu das excecoes) quebra em vez de alargar; a
     // grade 8 + 4 so' a partir de 1280 px (abaixo disso o Resumo e a Linha do tempo descem para baixo do passo)
