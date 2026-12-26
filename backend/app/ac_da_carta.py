@@ -52,8 +52,9 @@ def fiscal(conn, contrato_id: int, depois_de: int, dia: datetime.date) -> dict |
         elif "desde" in antes:                  # o e-mail entrou ou saiu
             if (x := acha(depois, ("nome", "email", "desde"))) is not None:
                 x["email"] = antes["email"]
-        elif (x := acha(depois, tuple(k for k in ("nome", "email", "desde", *_DESCRICAO) if k in depois))) is not None:      # cargo, tratamento ou portaria corrigidos
-            x.update({k: antes.get(k) for k in _DESCRICAO})
+        # nome, cargo, tratamento ou portaria corrigidos (a auditoria de antes nao traz o nome, que nao mudava)
+        elif (x := acha(depois, tuple(k for k in ("nome", "email", "desde", *_DESCRICAO) if k in depois))) is not None:
+            x.update({k: antes.get(k) for k in _DESCRICAO}, nome=antes.get("nome", x["nome"]))
     return next((x for x in linhas if x["vale"] and x["desde"] <= dia.isoformat()), None)
 
 

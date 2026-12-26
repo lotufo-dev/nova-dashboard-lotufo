@@ -2720,3 +2720,22 @@ def test_fiscal_tirado_do_arquivo_deixa_de_valer_e_volta_se_o_arquivo_o_traz_de_
         "MT-402: Zeno segue no arquivo; a data 01/01/2026 deixa de valer, e vale 01/02/2026"]
     aplicar(zeno)
     assert vigente() == zeno["email"]
+
+
+def test_nome_do_fiscal_corrigido_no_arquivo_e_gravado_e_dito(conn):
+    """Mesmo e-mail e mesma data com outro nome: a linha e' corrigida, e o relatorio nao diz "igual"."""
+    def aplicar(*fiscais) -> tuple[dict, list]:
+        r = cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=list(fiscais))]))["contratos"]
+        return r, [f[0] for f in conn.execute("SELECT nome FROM contrato_fiscais ORDER BY id")]
+    geral = {"nome": "Ana", "email": "fiscalizacao@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+    aplicar(geral)
+    r, nomes = aplicar({**geral, "nome": "Bia"})
+    assert (r["alterados"], r["iguais"], nomes) == (["MT-402"], 0, ["Bia"])
+    antes, depois = map(json.loads, conn.execute(
+        "SELECT antes, depois FROM audit_log WHERE acao='cadastro.fiscal' ORDER BY id DESC LIMIT 1").fetchone())
+    assert (antes["nome"], depois["nome"], depois["email"]) == ("Ana", "Bia", geral["email"])
+    # dois fiscais no mesmo e-mail e na mesma data sao uma linha so', a do ultimo: aplicar de novo nao muda nada
+    dois = [{**geral, "nome": "Bia"}, {**geral, "nome": "Caio", "cargo": "Arquiteto"}]
+    aplicar(*dois)
+    r, nomes = aplicar(*dois)
+    assert (r["alterados"], r["iguais"], nomes) == ([], 1, ["Caio"])

@@ -218,7 +218,7 @@ _CAMPOS_CONTRATO = ("nome_curto", "orgao", "orgao_id", "entidade_id", "objeto", 
                     "centros_custo_anteriores_rm", "objeto_carta", "garantia_apolice", "garantia_vigencia_fim",
                     "garantia_arquivo", "indice_reajuste", "pecas_no_oficio", "passos_medicao", "carta_medicao",
                     "tipos_cobranca_extras_rm", "centro_custo_empresa_rm", "numero_curto", "nome_exibicao")
-_CAMPOS_FISCAL = ("cargo", "tratamento", "portaria")
+_CAMPOS_FISCAL = ("nome", "cargo", "tratamento", "portaria")
 
 
 def _no_disco(pasta: str, caminho: str, ext: str, ensaio: bool) -> str:
@@ -423,7 +423,9 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
     # Fiscais: historico. Nenhuma linha se apaga; o fiscal vigente e' o de `desde` mais recente entre os do arquivo.
     # O e-mail e' opcional (migracao 094): sem ele, a linha e' a de mesmo nome e data, e o e-mail fica nulo.
     no_arquivo = set()
-    for f in c["fiscais"]:
+    for i, f in enumerate(c["fiscais"]):
+        if f["email"] is not None and any((x["email"], x["desde"]) == (f["email"], f["desde"]) for x in c["fiscais"][i + 1:]):
+            continue                    # o mesmo e-mail e a mesma data sao uma linha so': vale o ultimo do arquivo
         onde, args = ("email=?", (cid, f["email"], f["desde"])) if f["email"] is not None else \
             ("email IS NULL AND nome=?", (cid, f["nome"], f["desde"]))
         sql_linha = f"SELECT id, nome, cargo, tratamento, portaria FROM contrato_fiscais WHERE contrato_id=? AND {onde} AND desde=?"
@@ -448,17 +450,18 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
                              (cid, f["nome"], f["email"], f["desde"]))
                 auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", cid, None, f)
             mudou = True
-        # Bloco 5: cargo, tratamento e portaria sao descricao do fiscal (vao na carta) e podem ser corrigidos.
+        # Bloco 5: cargo, tratamento e portaria sao descricao do fiscal (vao na carta) e podem ser corrigidos. O nome
+        # tambem: escrito errado, ou outra pessoa no e-mail geral do orgao.
         linha = conn.execute(sql_linha, args).fetchone()
         no_arquivo.add(linha["id"])
         antes_f = {k: linha[k] for k in _CAMPOS_FISCAL}
         depois_f = {k: f.get(k) for k in _CAMPOS_FISCAL}
         if antes_f != depois_f:
-            conn.execute("UPDATE contrato_fiscais SET cargo=?, tratamento=?, portaria=? WHERE id=?",
-                         (depois_f["cargo"], depois_f["tratamento"], depois_f["portaria"], linha["id"]))
+            conn.execute("UPDATE contrato_fiscais SET nome=?, cargo=?, tratamento=?, portaria=? WHERE id=?",
+                         (*(depois_f[k] for k in _CAMPOS_FISCAL), linha["id"]))
             mudou = True
             auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", cid, antes_f,
-                                {"nome": linha["nome"], "email": f["email"], "desde": f["desde"], **depois_f})
+                                {"email": f["email"], "desde": f["desde"], **depois_f})
     if _fiscais_fora_do_arquivo(conn, usuario_id, cid, c["nome_curto"], no_arquivo, rel["avisos"]):
         mudou = True
 

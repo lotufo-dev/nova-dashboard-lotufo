@@ -449,6 +449,18 @@ def test_fiscal_tirado_do_cadastro_sai_da_carta_e_do_email(api):
     assert FISCAL["email"] in para and FISCAL_NOVO["email"] not in para
 
 
+def test_nome_do_fiscal_corrigido_no_cadastro_vale_na_carta(api):
+    """O nome escrito errado (ou outra pessoa no e-mail geral do orgao), corrigido com o mesmo e-mail e a mesma data."""
+    cl, aplicar = api
+    cid = aplicar(carta_medicao=_carta(), fiscais=[{**FISCAL, "nome": "Beatris Exemplo"}])
+    mid = _medicao(cl, cid)
+    assert _montar(cl, mid).status_code == 200
+    aplicar(carta_medicao=_carta(), fiscais=[FISCAL])
+    assert _estado(cl, mid)["cartas"][0]["ac"][0] == "A/C: Beatriz Exemplo"
+    assert _estado(cl, mid)["cartas"][0]["montada"]["ac_mudou"] == (
+        "Carta da medição diz A/C: Beatris Exemplo, e o cadastro agora diz A/C: Beatriz Exemplo: confira e monte a carta de novo")
+
+
 def _enviada(cl, cid, numero) -> list[str]:
     """Abre, monta e envia a medicao; devolve o Para da previa."""
     mid = _medicao(cl, cid, numero=numero)
@@ -598,13 +610,13 @@ def test_ac_que_a_pessoa_escreveu_nao_e_apontado_ate_o_cadastro_mudar(api):
 
 
 def test_fiscal_da_epoca_desfaz_as_mudancas_do_cadastro(api):
-    """Cada mudanca que o `cadastro aplicar` audita (fiscal novo, tirado, de volta, e-mail e descricao) se desfaz."""
+    """Cada mudanca que o `cadastro aplicar` audita (fiscal novo, tirado, de volta, e-mail, nome e descricao) se desfaz."""
     import datetime
 
     from app import ac_da_carta
     _, aplicar = api
     passos = [[FISCAL], [FISCAL, FISCAL_NOVO], [FISCAL], [{**FISCAL, "portaria": "Portaria 077/2026"}],
-              [{**FISCAL, "email": None}], [FISCAL_NOVO], [FISCAL, {**FISCAL_NOVO, "cargo": "Arquiteto"}], []]
+              [{**FISCAL, "nome": "Beatriz de Exemplo", "cargo": "Arquiteta"}], [FISCAL], [{**FISCAL, "email": None}], [FISCAL_NOVO], [FISCAL, {**FISCAL_NOVO, "cargo": "Arquiteto"}], []]
     vistos = []
     for fiscais in passos:
         cid = aplicar(carta_medicao=_carta(), fiscais=fiscais)
