@@ -532,6 +532,40 @@ describe("Página da medição: a faixa da situação", () => {
     expect(faixa().querySelector(".k-apoio")!.textContent).not.toContain("boletim");
   });
 
+  it("a revisão registrada e não enviada: o “desde” é o registro da revisão, na faixa e na dica do selo", async () => {
+    const d = detalhePlanilha("planilha_enviada");
+    responder({ ...ENVIADA, ...andamento(4, "lotufo"), "/api/medicoes/5": { ...d, planilhas: [...d.planilhas, { ...d.planilhas[0], versao: 2 }] } });
+    pagina();
+    await waitFor(() => expect(faixa().querySelector(".k-apoio")!.textContent).toContain("Desde 05/11/2026 (o registro da revisão)"));
+    expect(faixa().querySelector(".k-etapa__passo")!.textContent).toBe("Planilha e carta");
+    expect(selo()!.closest(".k-dica")!.textContent).toContain("Conta em dias úteis desde o registro da revisão.");
+  });
+
+  it("o reajuste com planilha própria e revisão por enviar abre no passo Planilha e carta, como na Fila", async () => {
+    responder({ "/api/contratos/1/espelho": ATIVA, "/api/medicoes/5": detalhePlanilha("planilha_enviada"),
+      "/api/contratos/1/medicoes": [{ ...MEDICAO, tipo: "reajuste", estado: "planilha_enviada", passos: [1, 2, 3, 4, 5, 6] }],
+      "/api/medicoes/andamento?contrato_id=1": [{ id: 5, proximo_passo: "Planilha e carta", passo: { numero: 1, nome: "Planilha e carta" },
+        desde: "2026-11-05", com_quem: "lotufo", parada: { dias_uteis: 4, desde: "2026-11-05" } }] });
+    pagina();
+    await waitFor(() => expect(selo()?.textContent).toBe("Aguardando a Lotufo há 4 dias úteis"));
+    expect(faixa().querySelector(".k-etapa__passo")!.textContent).toBe("Planilha e carta");
+    expect(faixa().querySelector(".k-apoio")!.textContent).toContain("(o registro da revisão)");
+  });
+
+  it("a nota que espera o “Validar”: o “desde” é a chegada dela; sem nota por validar, o do estado", async () => {
+    const comNota = (nota_a_validar: boolean) => ({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "espelho_enviado", notas_a_validar: nota_a_validar ? 1 : 0 }],
+      "/api/medicoes/andamento?contrato_id=1": [{ id: 5, proximo_passo: "x", desde: "2026-11-05", com_quem: "lotufo", nota_a_validar,
+        parada: { dias_uteis: 4, desde: "2026-11-05" } }] });
+    responder(comNota(true));
+    pagina();
+    await waitFor(() => expect(faixa().querySelector(".k-apoio")!.textContent).toContain("Desde 05/11/2026 (a chegada da nota)"));
+    expect(selo()!.closest(".k-dica")!.textContent).toContain("Conta em dias úteis desde a chegada da nota.");
+    cleanup();
+    responder(comNota(false));      // com a Lotufo por outro motivo (o pedido do órgão aberto)
+    pagina();
+    await waitFor(() => expect(faixa().querySelector(".k-apoio")!.textContent).toContain("Desde 05/11/2026 (o espelho enviado ao faturamento)"));
+  });
+
   it.each([false, true])("distingue aprovação zero de pagamento, com reajuste previsto de zero: %s", async comPar => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "recebida", encerrada_por_zero: true,
       valor_atestado_centavos: 0, recebida_em: "2026-11-20", passos: [2, 3, 4, 5, 6] },
@@ -1014,6 +1048,14 @@ describe("Página da medição: medição e reajuste", () => {
     fireEvent.click(within(janela).getByRole("button", { name: "Liberar o envio somente da medição" }));
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/medicoes/5/envio-sem-a-outra",
       { method: "POST", body: JSON.stringify({ justificativa: "notas do reajuste presas no faturamento" }) }));
+  });
+
+  it.each(["faturamento", "lotufo"])("na metade pronta que espera a outra, a diretoria lê em Notas o responsável da outra: %s", async quem => {
+    const da = (id: number, com_quem: string) => ({ id, proximo_passo: "x", desde: "2026-11-05", com_quem, parada: { dias_uteis: 4, desde: "2026-11-05" } });
+    comPar(SINFRA, { "/api/medicoes/andamento?contrato_id=1": [da(5, "lotufo"), da(6, quem)] });
+    pagina("diretoria");
+    const corpo = await painel("Notas");
+    expect(await within(corpo).findByText(quem === "lotufo" ? "Responsável: Lotufo" : "Responsável: faturamento")).toBeTruthy();
   });
 
   it("09/12/2026: o projeto sem execução esperando o reajuste tem a mesma espera e a mesma saída da medição", async () => {

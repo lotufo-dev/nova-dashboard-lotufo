@@ -66,6 +66,19 @@ describe("PassoNotas", () => {
     expect(document.querySelector(".k-soltar")).toBeNull();
   });
 
+  it("a diretoria lê o responsável da mesma leitura do alto da página: a Lotufo com a nota por validar, o faturamento quando ela foi pedida de novo", async () => {
+    servidor();
+    const lendo = (x: typeof PAR[number], i: number) => ({ ...x, medicao: { ...x.medicao, notas_a_validar: i }, podeEditar: false, podeEditarFrc: false });
+    const { unmount } = passo({ metades: PAR.map(lendo), comALotufo: true });
+    expect(screen.getByText("Responsável: Lotufo")).toBeTruthy();
+    expect(screen.queryByText("Responsável: faturamento")).toBeNull();
+    await screen.findByText("1 de 3");
+    unmount();
+    passo({ metades: PAR.map(lendo) });
+    expect(screen.getByText("Responsável: faturamento")).toBeTruthy();
+    await screen.findByText("1 de 3");
+  });
+
   it("parado há 7 dias úteis ou mais, a área de soltar chama a atenção; com 6, não", async () => {
     servidor();
     const { unmount } = passo({ diasParado: 7 });
