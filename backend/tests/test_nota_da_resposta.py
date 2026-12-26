@@ -9,7 +9,7 @@ import pytest
 from app import (api_inicio, db, espelho, espelhos, fila_medicoes, frc, leitura_nfse, medicoes, medicoes_mes, notas,
                  notas_envio, protocolo, respostas_orgao, sino, sincronizacao_rm)
 from tests import ficticios
-from tests.test_notas import PDF, _nota_como, _texto, conn, integra, usuario  # noqa: F401
+from tests.test_notas import PDF, _nota_como, _texto, conn, integra, par_integra, usuario  # noqa: F401
 
 U = {"id": 1, "email": "u@l.com"}
 
@@ -798,3 +798,29 @@ def test_nota_que_espera_o_validar_depois_da_nota_emitida_volta_ao_passo_notas(c
     respostas_orgao.ler(conn, U)
     assert _estado(conn, mid) == "nota_emitida"
     assert _da_vez(conn, mid)[:3] == ("Notas", "lotufo", "validar_nota")
+
+
+def test_nota_que_chegou_so_do_reajuste_poe_as_duas_metades_com_a_lotufo(conn, par_integra, _texto, sim):
+    """A medicao e o reajuste foram ao faturamento num espelho so' e chegou a nota de uma metade: o "Validar" espera na
+    pagina do par, que e' uma so'. As duas metades dizem o mesmo que a linha da Fila, com a mesma data."""
+    exe, reaj, _, s_reaj = par_integra
+    _envio_do_espelho(conn, exe)
+    conn.execute("INSERT INTO envio_medicoes (envio_id, medicao_id) SELECT id, ? FROM envios", (reaj,))
+    conn.execute("UPDATE envios SET enviado_em='2026-07-01 14:00:00'")
+    conn.commit()
+    assert _da_vez(conn, exe) == _da_vez(conn, reaj) == ("Notas", "faturamento", None, "2026-07-01")
+    _texto(_nota_como(s_reaj[0], 4102))
+    _resposta(sim)
+    respostas_orgao.ler(conn, U)
+    conn.execute("UPDATE medicao_documentos SET criado_em='2026-07-10 14:00:00' WHERE nome='NFS 3102.pdf'")
+    conn.commit()
+    assert [len(notas.a_validar(conn, i)) for i in (exe, reaj)] == [0, 1]
+    assert _da_vez(conn, exe) == _da_vez(conn, reaj) == ("Notas", "lotufo", "validar_nota", "2026-07-10")
+    cid = conn.execute("SELECT contrato_id FROM medicoes WHERE id=?", (exe,)).fetchone()[0]
+    assert [x["nota_a_validar"] for x in api_inicio.andamento(cid, None, None, conn)] == [True, True]
+    # a consulta por estado diz o mesmo de cada metade
+    assert {x["acao"] for x in api_inicio.andamento(cid, "espelho_enviado", None, conn)} == {"validar_nota"}
+    # a metade com a nota ja' emitida acompanha a outra: o envio do par tambem espera o "Validar"
+    conn.execute("UPDATE medicoes SET estado='nota_emitida', nota_emitida_em='2026-07-09' WHERE id IN (?, ?)", (exe, reaj))
+    conn.commit()
+    assert _da_vez(conn, exe) == _da_vez(conn, reaj) == ("Notas", "lotufo", "validar_nota", "2026-07-10")
