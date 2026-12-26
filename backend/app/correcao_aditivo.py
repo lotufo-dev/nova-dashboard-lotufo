@@ -43,6 +43,19 @@ def substitui(x: dict, y: dict, campo: str) -> bool:
     return (campo != VALOR or (x["natureza"] == "reajuste") == (y["natureza"] == "reajuste") or mesmo_numero(x, y))
 
 
+def _acima(linhas: list[dict]) -> list[list[int]]:
+    """Os termos que cada um corrige, direta ou indiretamente, do mais proximo ao de origem."""
+    por_chave = {a["chave_cadastro"]: i for i, a in enumerate(linhas) if a["chave_cadastro"]}
+    acima = []
+    for i, a in enumerate(linhas):
+        cadeia, k = [], por_chave.get(a["corrige_chave"])
+        while k is not None and k != i and k not in cadeia:
+            cadeia.append(k)
+            k = por_chave.get(linhas[k]["corrige_chave"])
+        acima.append(cadeia)
+    return acima
+
+
 def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
     """`linhas`: os aditivos do contrato na ordem em que foram gravados. Devolve, na mesma ordem, os campos que cada um
     perdeu para uma correcao, e os conflitos: duas correcoes do mesmo campo, a partir do mesmo termo, em que nenhuma
@@ -50,14 +63,7 @@ def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
 
     O valor de reajuste e' a excecao: quem conta e' o motor do reajuste (`reajuste.aditivo_de_reajuste`), que so' le' a
     correcao direta. Ele so' sai pela correcao direta, e o resto vira conflito."""
-    por_chave = {a["chave_cadastro"]: i for i, a in enumerate(linhas) if a["chave_cadastro"]}
-    acima: list[list[int]] = []                 # os termos que cada um corrige, do mais proximo ao de origem
-    for i, a in enumerate(linhas):
-        cadeia, k = [], por_chave.get(a["corrige_chave"])
-        while k is not None and k != i and k not in cadeia:
-            cadeia.append(k)
-            k = por_chave.get(linhas[k]["corrige_chave"])
-        acima.append(cadeia)
+    acima = _acima(linhas)
     sai: list[set] = [set() for _ in linhas]
     conflitos = []
 
@@ -93,12 +99,14 @@ def resolver(linhas: list[dict]) -> tuple[list[set], list[dict]]:
 
 
 def sem_o_corrigido(linhas: list[dict], sai: list[set]) -> list[dict]:
-    """As linhas sem o que a correcao levou: `trazia` sao os campos que cada uma tinha, `corrigido` os que perdeu."""
+    """As linhas sem o que a correcao levou: `trazia` sao os campos que cada uma tinha, `corrigido` os que perdeu,
+    `acima` as chaves dos termos que ela corrige (`_acima`)."""
     out = []
-    for a, perdeu in zip(linhas, sai):
+    for a, perdeu, acima in zip(linhas, sai, _acima(linhas)):
         trazia = [k for k in CAMPOS if traz(a, k)]
         corrigido = [k for k in trazia if k in perdeu]
-        out.append({**a, "trazia": trazia, "corrigido": corrigido, **{k: 0 if k == VALOR else None for k in corrigido}})
+        out.append({**a, "trazia": trazia, "corrigido": corrigido, "acima": [linhas[k]["chave_cadastro"] for k in acima],
+                    **{k: 0 if k == VALOR else None for k in corrigido}})
     return out
 
 
@@ -123,12 +131,9 @@ def agrupar(linhas: list[dict]) -> list[list[dict]]:
             for k in juntos:
                 grupo[k] = juntos
     for i, x in enumerate(linhas):
-        k, vistos = por_chave.get(x["corrige_chave"]), {i}
-        while k is not None and k not in vistos:
-            vistos.add(k)
-            if mesmo_termo(x, linhas[k]):
-                junta(i, k)
-            k = por_chave.get(linhas[k]["corrige_chave"])
+        for chave in x["acima"]:
+            if mesmo_termo(x, linhas[por_chave[chave]]):
+                junta(i, por_chave[chave])
     for i, x in enumerate(linhas):
         for k in range(i):
             if _repete(x, linhas[k]):
@@ -138,15 +143,16 @@ def agrupar(linhas: list[dict]) -> list[list[dict]]:
 
 def que_descreve(juntos: list[dict]) -> dict:
     """O lancamento que diz a data de assinatura do termo (`juntos`: um grupo de `agrupar`, ja' `sem_o_corrigido`): o
-    mais novo que, com os da mesma data, repete tudo o que os anteriores traziam. A correcao de uma parte so' nao muda a
+    mais novo que, com os da mesma data, repete tudo o que os termos que ele corrige traziam. A correcao de uma parte so' nao muda a
     data: em geral ela leva a do dia do lancamento, e um pedido ainda sem resposta passaria por atendido. O que so'
     anula o valor nao descreve o termo, e o valor anulado nao precisa ser repetido."""
     anulado = not any(x[VALOR] for x in juntos) and any(anula_valor(x) and not x["corrigido"] for x in juntos)
-    for n, x in enumerate(juntos):
+    for x in juntos:
         if anula_valor(x):
             continue
-        traziam = {k for y in juntos[n + 1:] for k in y["trazia"]} - ({VALOR} if anulado else set())
-        if traziam <= {k for y in juntos[n:] if y["data_assinatura"] == x["data_assinatura"] for k in y["trazia"]}:
+        traziam = {k for y in juntos if y["chave_cadastro"] in x["acima"] for k in y["trazia"]}
+        juntas = {k for y in juntos if y["data_assinatura"] == x["data_assinatura"] for k in y["trazia"]}
+        if traziam - ({VALOR} if anulado else set()) <= juntas:
             return x
     return juntos[0]
 

@@ -3063,6 +3063,17 @@ def test_correcao_so_do_valor_com_a_data_do_lancamento_nao_atende_a_prorrogacao(
     assert le()[2] == "2026-07-11"
 
 
+@pytest.mark.parametrize("de_uma_vez", [False, True])
+def test_data_do_termo_nao_depende_da_ordem_em_que_as_correcoes_foram_gravadas(conn, de_uma_vez):
+    """Uma correcao acrescenta o valor, outra repete o prazo inteiro com a data certa: vale a data desta."""
+    ta = {**PRAZO_1, "chave": "ta-1", "corrige": None, "data": "2026-07-10"}
+    valor, prazo = {**VALOR_1, "data": "2026-11-20"}, {**PRAZO_1, "data": "2026-07-15"}
+    if not de_uma_vez:
+        cadastro_aplicar.aplicar(conn, 1, _inst([ta, valor]))
+    cadastro_aplicar.aplicar(conn, 1, _inst([ta, valor, prazo]))
+    assert [t["data_assinatura"] for t in contratos_mod.termos_que_valem(conn, 1)] == ["2026-07-15"]
+
+
 def test_correcao_so_do_prazo_com_a_data_do_lancamento_nao_atende_o_pedido_de_valor(conn):
     from app import prazos
     def atendido():
