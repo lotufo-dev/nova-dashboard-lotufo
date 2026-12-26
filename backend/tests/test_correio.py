@@ -1,4 +1,7 @@
+import contextlib
 import hashlib
+import http.client
+import io
 import json
 import urllib.error
 import urllib.request
@@ -188,6 +191,55 @@ def test_send_sem_resposta_clara_e_envio_incerto_e_nao_apaga_nada(conn, monkeypa
     assert erro.value.assunto == "Assunto S2" and erro.value.mensagem_id is None
     assert not _apagou(falso)
     assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+
+
+CORTADAS = [http.client.IncompleteRead(b"HTTP"), http.client.BadStatusLine("HTTP/1.1 2"),
+            http.client.LineTooLong("header line")]
+
+
+class GraphQueCorta:
+    """No lugar de `graph._SEM_REDIRECT`: o Graph recebe o pedido e a resposta de `em` chega cortada (`http.client`)."""
+    def __init__(self, em, erro):
+        self.em, self.erro, self.pedidos = em, erro, []
+
+    def open(self, req, timeout=None):
+        self.pedidos.append((req.get_method(), req.full_url.replace(graph.GRAPH, "")))
+        if req.full_url.endswith(self.em):
+            raise self.erro
+        corpo = {"mail": "maria@l.com"} if req.full_url.endswith("/me") else {"id": "R", "internetMessageId": "<m@x>"}
+        return contextlib.closing(io.BytesIO(json.dumps(corpo).encode()))
+
+    def ligar(self, monkeypatch):
+        graph.gravar_token(correio.arquivo_token(1), "refresh")
+        monkeypatch.setattr(graph.Token, "acesso", lambda self: "TOKEN")
+        monkeypatch.setattr(graph, "_SEM_REDIRECT", self)
+        return self
+
+
+@pytest.mark.parametrize("cortada", CORTADAS, ids=lambda e: type(e).__name__)
+def test_resposta_cortada_do_send_e_envio_incerto(conn, monkeypatch, cortada):
+    """A conexao cai no meio da resposta: o e-mail pode ter saido, como na conexao que cai sem resposta nenhuma."""
+    rede = GraphQueCorta("/send", cortada).ligar(monkeypatch)
+    with pytest.raises(correio.EnvioIncerto):
+        correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [])
+    assert not any(m == "DELETE" for m, _ in rede.pedidos)
+
+
+@pytest.mark.parametrize("cortada", CORTADAS, ids=lambda e: type(e).__name__)
+def test_resposta_cortada_antes_do_send_e_erro_do_graph_e_apaga_o_rascunho(conn, monkeypatch, cortada):
+    rede = GraphQueCorta("/attachments", cortada).ligar(monkeypatch)
+    with pytest.raises(graph.ErroGraph, match="inacessível"):
+        correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [("a.txt", b"oi")])
+    assert rede.pedidos[-1] == ("DELETE", "/me/messages/R")
+
+
+@pytest.mark.parametrize("cortada", CORTADAS, ids=lambda e: type(e).__name__)
+def test_resposta_cortada_do_login_e_erro_do_graph(monkeypatch, cortada):
+    def corta(*a, **k):
+        raise cortada
+    monkeypatch.setattr(urllib.request, "urlopen", corta)
+    with pytest.raises(graph.ErroGraph, match="Login Microsoft inacessível"):
+        graph._post_form("https://login.microsoftonline.com/x", {})
 
 
 def test_falha_antes_do_send_continua_erro_do_graph_e_apaga_o_rascunho(conn, monkeypatch):

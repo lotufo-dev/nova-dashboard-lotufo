@@ -5,6 +5,7 @@ so' a conversa que ele mesmo enviou (issue #644, em `correio.py`). Fica o login 
 de cada pessoa (Minha conta), o token com renovacao e a guarda que nunca segue redirecionamento com o bearer. O
 envio em si mora em `correio.py`.
 """
+import http.client
 import json
 import logging
 import os
@@ -68,7 +69,7 @@ def _post_form(url: str, campos: dict, timeout: int = TIMEOUT) -> dict:
         if isinstance(corpo, dict) and corpo.get("error"):
             return corpo
         raise ErroGraph(f"Login Microsoft respondeu HTTP {e.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         raise ErroGraph(f"Login Microsoft inacessível ({e.__class__.__name__})") from None
 
 

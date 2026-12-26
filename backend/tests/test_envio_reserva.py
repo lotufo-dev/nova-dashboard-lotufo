@@ -287,6 +287,39 @@ def _protocolo_pronto(c, ids):
     return pid, protocolo.previa_envio(c, [pid], remetente="maria@l.com")
 
 
+def test_resposta_cortada_do_send_segura_a_trava_e_so_um_dos_dois_envios_chega_ao_graph(cenario, monkeypatch, tmp_path):
+    """Dois cliques ao mesmo tempo e um depois: a resposta cortada do /send nao solta a reserva para nenhum deles."""
+    from app import envio_reserva
+    from tests.test_correio import CORTADAS, GraphQueCorta
+    c, ids = cenario
+    pid, pv = _protocolo_pronto(c, ids)
+    monkeypatch.delenv("DASH_GRAPH_SIMULADOR", raising=False)
+    monkeypatch.setenv("DASH_GRAPH_CLIENT_ID", "cliente")
+    monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tmp_path / "tokens"))
+    rede = GraphQueCorta("/send", CORTADAS[0]).ligar(monkeypatch)
+    erros, juntos = [], threading.Barrier(2)
+
+    def enviar(esperar=True):
+        x = db.get_conn()
+        try:
+            if esperar:
+                juntos.wait(10)
+            protocolo.enviar(x, ids["usuario"], [pid], pv["para"], pv["copia"], pv["assunto"], pv["corpo"])
+        except Exception as e:      # noqa: BLE001 - o teste confere o tipo de cada recusa
+            erros.append(type(e))
+        finally:
+            x.close()
+    fios = [threading.Thread(target=enviar) for _ in range(2)]
+    for f in fios:
+        f.start()
+    for f in fios:
+        f.join()
+    enviar(esperar=False)
+    assert sorted(e.__name__ for e in erros) == ["EnvioEmAndamento", "EnvioEmAndamento", "EnvioIncerto"]
+    assert erros[-1] is envio_reserva.EnvioEmAndamento and _reserva(c, pid)[1] == ids["uid"]
+    assert [u for _, u in rede.pedidos].count("/me/messages/R/send") == 1
+
+
 def _dev_sem_simulador(monkeypatch, liberado: bool):
     from app import instalacao
     monkeypatch.setenv("DASH_DEV", "1")

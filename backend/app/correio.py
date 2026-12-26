@@ -15,6 +15,7 @@ import base64
 import datetime
 import hashlib
 import html
+import http.client
 import json
 import logging
 import os
@@ -211,7 +212,8 @@ def _http(metodo: str, url: str, corpo: bytes | None = None, headers: dict | Non
             bruto = r.read()
     except urllib.error.HTTPError as e:
         raise graph.ErroGraph(f"Graph respondeu HTTP {e.code} ao enviar o e-mail", status=e.code) from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        # HTTPException: a resposta chegou cortada. Sem `status`, como a conexao que cai sem resposta nenhuma
         raise graph.ErroGraph(f"Graph inacessível ({e.__class__.__name__})") from None
     return json.loads(bruto.decode("utf-8")) if bruto.strip() else {}
 
@@ -416,8 +418,8 @@ class ClienteCorreio:
             self._apagar_rascunho(mid)
             raise
         # Ponto sem volta (gate Sol S2, 10/10/2026): so' o /send manda o e-mail. Recusa com 4xx e' certeza de que
-        # nada saiu; sem resposta, 5xx ou resposta ilegivel o Graph pode ter aceitado -- nao se apaga nada (a
-        # mensagem pode ja' estar em Enviados) e a reserva fica (EnvioIncerto).
+        # nada saiu; qualquer outra falha (sem resposta, 5xx, resposta cortada ou ilegivel) o Graph pode ter aceitado
+        # -- nao se apaga nada (a mensagem pode ja' estar em Enviados) e a reserva fica (EnvioIncerto).
         try:
             self._json("POST", f"/me/messages/{mid}/send")
         except graph.ErroGraph as e:
@@ -426,8 +428,8 @@ class ClienteCorreio:
                 raise
             log.critical("Envio INCERTO (%s): %s para %s", e, assunto, para)
             raise EnvioIncerto(None, assunto, para) from e
-        except ValueError as e:
-            log.critical("Envio INCERTO (resposta ilegivel do /send): %s para %s", assunto, para)
+        except Exception as e:
+            log.critical("Envio INCERTO (%r no /send): %s para %s", e, assunto, para)
             raise EnvioIncerto(None, assunto, para) from e
         return rascunho.get("internetMessageId")
 
