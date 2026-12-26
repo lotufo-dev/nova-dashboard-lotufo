@@ -112,3 +112,28 @@ def test_texto_sai_comprimido_e_o_que_ja_e_comprimido_passa_como_esta(tmp_path, 
         # o navegador (ou o robo) que nao aceita gzip recebe o texto cru
         cru = c.get("/assets/index-AbC123.js", headers={"Accept-Encoding": "identity"})
         assert "content-encoding" not in cru.headers and cru.text == texto
+
+
+def test_nenhuma_pagina_de_fora_poe_a_dashboard_numa_moldura(tmp_path, monkeypatch):
+    # outra porta da mesma maquina conta como o mesmo site para o cookie: a pagina dela mostrava a dashboard ja' logada,
+    # com os botoes de envio por baixo de um botao falso
+    with TestClient(_app_com_dist(tmp_path, monkeypatch)) as c:
+        for caminho, status in (("/", 200), ("/obras/7", 200), ("/api/health", 200), ("/api/auth/eu", 401), ("/api/nao-existe", 404)):
+            r = c.get(caminho)
+            assert r.status_code == status
+            assert (r.headers.get("x-frame-options"), r.headers.get("content-security-policy"),
+                    r.headers.get_list("x-content-type-options")) == ("DENY", "frame-ancestors 'none'", ["nosniff"]), caminho
+
+
+def test_o_mapa_das_rotas_so_abre_em_desenvolvimento(tmp_path, monkeypatch):
+    monkeypatch.setenv("DASH_DEV", "1")
+    with TestClient(_app_com_dist(tmp_path, monkeypatch)) as c:
+        assert c.get("/openapi.json").status_code == 200
+    monkeypatch.setenv("DASH_DEV", "0")
+    outra = tmp_path / "producao"
+    outra.mkdir()
+    with TestClient(_app_com_dist(outra, monkeypatch)) as c:
+        assert c.get("/openapi.json").status_code == 404
+        for caminho in ("/docs", "/redoc"):                 # caem na tela, como qualquer endereco sem ponto
+            assert "swagger" not in c.get(caminho).text.lower() and "redoc" not in c.get(caminho).text.lower()
+        assert c.get("/api/health").json()["status"] == "ok"        # o vigia e o deploy continuam lendo sem entrar
