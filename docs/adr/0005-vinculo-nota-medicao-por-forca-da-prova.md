@@ -93,8 +93,10 @@ ativo só (`sincronizacao_rm.juntar_pdf_ao_lancamento`).
 
 - Fica a linha do RM, que tem os títulos; ela recebe o PDF, o "Validar" e a medição em que o PDF foi anexado. A linha
   do PDF não se apaga: fica como substituída, fora de toda conta, com o que ela era na auditoria (`nota.juntada`).
-- Não junta o lançamento já ligado a outra medição, a nota partilhada nem o número com dois lançamentos ativos: quem
-  decide é a pessoa.
+- O lançamento que o casador ligou a outra medição só pelo valor vem para a medição do PDF, porque o documento vale
+  mais que o valor. Fica onde está quando a outra já foi recebida ou está em nota emitida (seguiria sem nota).
+- Não junta o lançamento ligado a outra medição de outro jeito, a nota partilhada nem o número com dois lançamentos
+  ativos: quem decide é a pessoa, e o aviso da medição do PDF diz onde a nota está (`nota_fora_da_medicao`).
 - Não junta quando o PDF está numa medição cancelada ou desistida, que não recebe nota: o lançamento fica em "NFs sem
   medição", e o PDF anexado na medição refeita o liga a ela.
 - Vale também para os pares desencontrados antes desta regra, na primeira sincronização depois dela.

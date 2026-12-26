@@ -668,6 +668,15 @@ describe("Página da medição: os avisos", () => {
     expect(textosDosAvisos()).toEqual(["Notas pagas somam R$ 9,99 e não cobrem a medição (R$ 10,00)."]);
   });
 
+  it("a nota do PDF que está no RM ligada a outra medição avisa onde ela está e leva às notas", async () => {
+    responder({ "/api/inicio": { avisos: [pendencia("nota_fora_da_medicao", "nota 101 já está no RM, ligada à 6ª Medição: "
+      + "se é desta medição, o administrador desfaz o vínculo lá", { nivel: "critico" })] } });
+    pagina();
+    const link = await screen.findByRole("link", { name: "Ver as notas" });
+    expect(link.closest(".k-aviso")!.className).toContain("k-aviso--ruim");
+    expect(textosDosAvisos()).toEqual(["Nota 101 já está no RM, ligada à 6ª Medição: se é desta medição, o administrador desfaz o vínculo lá."]);
+  });
+
   it("a diretoria lê os avisos de nota e de espelho com “Ver as notas” e “Ver o passo”, sem anexar nem gerar", async () => {
     responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, espelho_desatualizado: "aprovado_mudou" }],
       "/api/inicio": { avisos: [pendencia("nota_cancelada_rm", "nota 101 foi cancelada no RM e nenhuma nota nova foi vinculada"),

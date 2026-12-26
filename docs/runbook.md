@@ -928,7 +928,7 @@ faturamento ou posterior e não haja outra nota ativa de mesmo valor para a mesm
 de "RM"); centro de custo e soma do dia seguem com as mesmas duas travas (a NF ambígua fica sem vínculo desde o bloco 9). Recebimento: medição `protocolada` cujas notas **da coligada da entidade do contrato** cobrem o valor dela e têm o
 título quitado vira `recebida`; a NFS-e da Lotufo ao órgão em obra de consórcio (coligada 1, repassada pelo
 consórcio depois) não segura. Avisos (na tela inicial desde o bloco 6): `nota_divergente`, `nota_ausente_rm` (5 dias
-após o protocolo sem o RM ver a nota), `nota_cancelada_rm`, `nota_sem_protocolo`.
+após o protocolo sem o RM ver a nota), `nota_fora_da_medicao` (o RM tem a nota do PDF, ligada a outra medição ou repetida), `nota_cancelada_rm`, `nota_sem_protocolo`.
 
 **Estados.** `espelho_gerado`/`espelho_enviado` → `nota_emitida` (pela nota) → `protocolada` → `recebida`.
 `nf_emitida` deixou de existir: o botão "Emitir NF" saiu; "Receber" manual continua até o bloco 8.

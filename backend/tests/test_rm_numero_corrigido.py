@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app import a_receber, auditoria, correcao_medicoes, espelhos, fechamento, medicoes, notas, sincronizacao_rm
+from app import a_receber, auditoria, avisos, correcao_medicoes, espelhos, fechamento, medicoes, notas, sincronizacao_rm
 from tests.conftest import _pdf_com_texto
 from tests.test_nota_partilhada import _liberar
 from tests.test_notas import _nota_como, _texto                                  # noqa: F401
@@ -184,3 +184,70 @@ def test_pdf_em_medicao_cancelada_nao_leva_a_nota_paga_para_ela(conn, tmp_path, 
     _protocolar(conn, viva, "2026-08-10")
     _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
     assert medicoes.detalhe(conn, viva)["estado"] == "recebida" and _dinheiro(conn, viva) == (VALOR, VALOR, 0)
+
+
+def _de(conn, mid):
+    return [(n["idmov"], n["regra"]) for n in medicoes.detalhe(conn, mid)["notas"]]
+
+
+def _avisos(conn, mid, tipo="nota_fora_da_medicao"):
+    return [a["mensagem"] for a in notas.avisos(conn) if a["medicao_id"] == mid and a["tipo"] == tipo]
+
+
+def test_documento_vale_mais_que_o_valor_a_nota_volta_para_a_medicao_do_pdf(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    """Duas medicoes de mesmo valor: com o numero trocado no RM, a nota foi ligada so' pelo valor a' outra. Corrigido o
+    numero, ela passa a' medicao em que o PDF esta', e cada medicao conta uma vez."""
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    outra = _refeita(conn)
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])
+    assert _de(conn, outra) == [(7, "saida_espelho")] and medicoes.detalhe(conn, outra)["estado"] == "nota_emitida"
+    _protocolar(conn, outra, "2026-07-21")
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
+    assert (_de(conn, mid), _de(conn, outra)) == ([(7, "pdf")], [])
+    # a nota conta uma vez no Protocolado; a outra medicao espera a nota dela e segue no em aberto pelo proprio valor
+    assert (_dinheiro(conn, mid), _dinheiro(conn, outra)) == ((VALOR, 0, VALOR), (0, 0, VALOR)) and _avisos(conn, mid) == []
+    r = _rodada(conn, tmp_path, [_lancada(7, 3106)], [_pago(1, 7)])
+    assert (r["recebimentos"], medicoes.detalhe(conn, mid)["estado"]) == (1, "recebida")
+    assert medicoes.detalhe(conn, outra)["estado"] == "protocolada" and _dinheiro(conn, outra) == (0, 0, VALOR)
+    depois = conn.execute("SELECT depois FROM audit_log WHERE acao='nf.desalocar' AND entidade_id=?", (str(outra),)).fetchone()
+    assert json.loads(depois[0])["motivo"] == "A nota é da 27ª Medição: o PDF dela está lá"
+    assert auditoria.verificar_cadeia(conn)
+
+
+@pytest.mark.parametrize("estado", ["nota emitida", "recebida", "ligada por pessoa"])
+def test_nota_ligada_a_outra_medicao_que_nao_sai_sozinha_avisa_onde_ela_esta(conn, tmp_path, obra_propria, _texto, estado):  # noqa: F811
+    """A outra medicao ja' andou com a nota (ficaria em nota emitida sem nota, ou ja' foi recebida), ou alguem a ligou: nada
+    muda sozinho, e o aviso da medicao do PDF diz onde a nota esta', no lugar de dizer que ela nao apareceu no RM."""
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    outra = _refeita(conn)
+    _rodada(conn, tmp_path, [_lancada(7, 3160)], [_aberto(1, 7)])
+    if estado != "nota emitida":
+        _protocolar(conn, outra, "2026-07-21")
+    if estado == "recebida":
+        _rodada(conn, tmp_path, [_lancada(7, 3160)], [_pago(1, 7)])
+    elif estado == "ligada por pessoa":
+        conn.execute("UPDATE nf_alocacoes SET origem='manual' WHERE medicao_id=?", (outra,)); conn.commit()
+    _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)] if estado != "recebida" else [_pago(1, 7)])
+    assert (_de(conn, mid), _de(conn, outra)) == ([(None, "pdf")], [(7, "saida_espelho")])
+    assert _avisos(conn, mid) == ["nota 3106 já está no RM, ligada à 28ª Medição" + {
+        "nota emitida": ": se é desta medição, anexe lá a nota certa, e o administrador desfaz o vínculo",
+        "recebida": ", que já consta como recebida: se é desta medição, o administrador desfaz o vínculo lá, e a outra "
+                    "continua recebida",
+        "ligada por pessoa": ": se é desta medição, o administrador desfaz o vínculo lá"}[estado]]
+    assert _avisos(conn, mid, "nota_ausente_rm") == []
+    assert [a["nivel"] for a in avisos.listar(conn, publico="todos") if a["tipo"] == "nota_fora_da_medicao"] == ["critico"]
+
+
+def test_nota_em_dois_lancamentos_ativos_no_rm_avisa_a_repeticao(conn, tmp_path, obra_propria, _texto):  # noqa: F811
+    mid, _ = obra_propria
+    _anexar(conn, mid, _texto)
+    _protocolar(conn, mid, "2026-07-20")
+    _rodada(conn, tmp_path, [_lancada(7, 3160), _lancada(8, 3161)], [])
+    assert _avisos(conn, mid) == [] and len(_avisos(conn, mid, "nota_ausente_rm")) == 1      # 3106 nao esta' no RM mesmo
+    _rodada(conn, tmp_path, [_lancada(7, 3106), _lancada(8, 3106)], [])
+    assert _avisos(conn, mid) == ["nota 3106 está em 2 lançamentos no RM: o faturamento cancela lá o repetido"]
+    assert _avisos(conn, mid, "nota_ausente_rm") == []

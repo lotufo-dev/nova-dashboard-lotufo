@@ -205,6 +205,17 @@ _DO_PDF = ("documento_id", "prestador_cnpj", "tomador_cnpj", "competencia", "mun
            "numero_medicao_lido", "valor_pdf_centavos", "iss_centavos", "inss_centavos", "irrf_centavos", "ibs_centavos",
            "cbs_centavos", "liquido_centavos", "leitura", "justificativa", "validada_em", "validada_por")
 MOTIVO_JUNTADA = "Mesma nota do lançamento no RM"
+# As regras em que o casador ligou uma nota inteira so' pelo valor (a do par do dia liga duas, e uma so' nao sai do par)
+_SO_PELO_VALOR = ("saida_espelho", "centro_custo_valor", "valor_exato")
+
+
+def _cede_ao_documento(conn, vinculo) -> bool:
+    """O vinculo do lancamento do RM com OUTRA medicao cede ao PDF ("o documento antes do valor", docs/adr/0005)? So' o que
+    o casador fez pelo valor, e se a outra ainda pode ficar sem a nota: a recebida ja' conta o dinheiro dela, e a em nota
+    emitida protocolaria sem nota (a mesma trava de `desalocar`)."""
+    estado = conn.execute("SELECT estado FROM medicoes WHERE id=?", (vinculo["medicao_id"],)).fetchone()[0]
+    return (vinculo["origem"] == "detectado" and vinculo["regra"] in _SO_PELO_VALOR and not vinculo["partilhada"]
+            and estado not in ("nota_emitida", "recebida", *ESTADOS_ENCERRADOS))
 
 
 def juntar_pdf_ao_lancamento(conn) -> int:
@@ -214,9 +225,10 @@ def juntar_pdf_ao_lancamento(conn) -> int:
     prova de la': coligada e numero, com a emissao ou o valor iguais, e um lancamento ativo so'.
 
     Fica a linha do RM, que tem os titulos: ela recebe o PDF, o "Validar" e a medicao em que o PDF foi anexado. A do PDF
-    nao se apaga: vira 'substituida', sem numero de casamento nem documento, com o que ela era na auditoria. Nao junta (e
-    as duas ficam como estao) o lancamento ligado a outra medicao nem nota partilhada: quem decide e' a pessoa. Nem o PDF
-    de medicao encerrada, que nao recebe nota (`alocar`): a nota fica solta para a medicao que vale. Roda na
+    nao se apaga: vira 'substituida', sem numero de casamento nem documento, com o que ela era na auditoria. O lancamento
+    que o casador ligou a outra medicao so' pelo valor vem de la' (`_cede_ao_documento`). Nao junta (e as duas ficam como
+    estao, com o aviso `nota_fora_da_medicao`) o ligado a outra medicao de outro jeito, a nota partilhada nem o numero em
+    dois lancamentos: quem decide e' a pessoa. Nem o PDF de medicao encerrada, que nao recebe nota (`alocar`): a nota fica solta para a medicao que vale. Roda na
     rodada, antes do casador, e alcanca tambem os pares desencontrados antes. Devolve quantas juntou."""
     from app import notas   # import local: notas importa este modulo
     vinculos = "SELECT * FROM nf_alocacoes WHERE nota_id=? AND desfeita_em IS NULL ORDER BY id"
@@ -232,17 +244,24 @@ def juntar_pdf_ao_lancamento(conn) -> int:
         rm_, a, a_rm = do_rm[0], a_pdf[0], conn.execute(vinculos, (do_rm[0]["id"],)).fetchall()
         if conn.execute("SELECT estado FROM medicoes WHERE id=?", (a["medicao_id"],)).fetchone()[0] in ESTADOS_ENCERRADOS:
             continue
-        if (any(x["medicao_id"] != a["medicao_id"] or x["partilhada"] for x in a_rm) or a["partilhada"]
-                or (rm_["documento_id"] is not None and not a_rm)):
+        de_outra = [x for x in a_rm if x["medicao_id"] != a["medicao_id"]]
+        if (any(x["partilhada"] for x in (a, *a_rm)) or not all(_cede_ao_documento(conn, x) for x in de_outra)
+                or (rm_["documento_id"] is not None and len(a_rm) == len(de_outra))):
             continue
         if rm_["documento_id"] is None:
             conn.execute(f"UPDATE notas_fiscais SET {', '.join(f'{c}=?' for c in _DO_PDF)}, confirmacao=?, "
                          "confirmada_em=datetime('now') WHERE id=?",
                          (*(pdf[c] for c in _DO_PDF),
                           "confirmada" if pdf["valor_pdf_centavos"] == rm_["valor_centavos"] else "divergente", rm_["id"]))
+        da_nota = f"A nota é da {medicoes.titulo(medicoes.detalhe(conn, a['medicao_id']))}: o PDF dela está lá"
         for x in (*a_pdf, *a_rm):
             conn.execute("UPDATE nf_alocacoes SET desfeita_em=datetime('now'), motivo_desfazer=? WHERE id=?",
-                         (MOTIVO_JUNTADA, x["id"]))
+                         (da_nota if x in de_outra else MOTIVO_JUNTADA, x["id"]))
+        for x in de_outra:
+            auditoria.registrar(conn, None, "nf.desalocar", "medicao", x["medicao_id"],
+                                {"alocacao_id": x["id"], "nota_id": rm_["id"], "nf": f"{rm_['numero']}/{rm_['serie'] or ''}",
+                                 "coligada": rm_["coligada"], "valor_centavos": x["valor_alocado_centavos"],
+                                 "origem": x["origem"], "regra": x["regra"]}, {"motivo": da_nota})
         conn.execute("UPDATE notas_fiscais SET situacao='substituida', numero_int=NULL, documento_id=NULL WHERE id=?", (pdf["id"],))
         conn.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, confianca, regra) "
                      "VALUES (?,?,?,?,?,?)", (a["medicao_id"], rm_["id"], rm_["valor_centavos"], a["origem"], a["confianca"],
