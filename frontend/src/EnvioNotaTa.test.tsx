@@ -631,6 +631,35 @@ describe("Envio da nota no kit", () => {
     expect(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" })).toBeTruthy();
   });
 
+  it("a resposta que se perdeu ao remover: a tela lê o envio de novo e mostra o que o servidor tem", async () => {
+    let dentro = true;
+    responder(null, caminho => {
+      if (caminho === "/api/notas/envio/7") return COM_DOCUMENTO(dentro);
+      if (!caminho.endsWith("/remover")) return undefined;
+      dentro = false;
+      return new ApiErro(0, "Sem conexão com o servidor.");
+    });
+    montar({ envios: [PRONTO] });
+    fireEvent.click(await screen.findByRole("button", { name: "Remover fotos.pdf do e-mail" }));
+    await waitFor(() => expect(screen.queryByText("fotos.pdf")).toBeNull());
+    expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor.");
+  });
+
+  it("a leitura atrasada do envio não desfaz a mais nova", async () => {
+    const leituras: ((d: unknown) => void)[] = [];
+    responder(null, caminho => (caminho === "/api/notas/envio/7" ? new Promise(r => { leituras.push(r); }) : undefined));
+    const passo = (versaoDocs: number) => (
+      <EnvioNotaTa envios={[PRONTO]} medicaoId={10} outras={[]} podeEditar versaoDocs={versaoDocs} recarregarEnvios={() => Promise.resolve()} aoAnexarItem={() => {}}
+        aoMudar={() => {}} pronta={null} aoSemAOutra={() => {}} aoIrNotas={() => {}}>{email => <>{email}</>}</EnvioNotaTa>);
+    const { rerender } = render(passo(0));
+    rerender(passo(1));
+    expect(leituras).toHaveLength(2);
+    const com = (assunto: string) => det({ pendencias: [], previa: { ...det().previa, assunto } });
+    await act(async () => leituras[1](com("o de agora")));
+    await act(async () => leituras[0](com("o de antes")));
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("o de agora");
+  });
+
   it("o Desfazer clicado com a janela do envio aberta segura o Enviar até o anexo voltar", async () => {
     let dentro = true, responde: (v: unknown) => void = () => {};
     responder(null, caminho => {
