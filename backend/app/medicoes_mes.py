@@ -78,6 +78,12 @@ def _inicio_dos_contratos(conn) -> dict[int, str | None]:
             for r in conn.execute("SELECT id, execucao_inicio, vigencia_inicio FROM contratos")}
 
 
+def por_comecar(conn, competencia: str) -> set[int]:
+    """As obras cujo contrato so' comeca depois da competencia: sem medicao nela, nao entram no Mes, nem como nao
+    iniciada na Fila (`fila_medicoes.lista`), nem no total de obras da Inicio (`inicio._obras`)."""
+    return {cid for cid, inicio in _inicio_dos_contratos(conn).items() if inicio and inicio > competencia}
+
+
 def _sem_acento(texto: str | None) -> str:
     return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().casefold()
 
@@ -271,11 +277,16 @@ def _faixa(linhas: list[dict]) -> dict:
 
 def obras_que_enviaram(conn, hoje: datetime.date) -> dict:
     """O "X de Y obras ja' enviaram" da competencia em trabalho, pelas mesmas linhas e pela mesma conta da faixa do Mes:
-    vai na resposta da Fila (`fila_medicoes.lista`), de onde a Inicio o le."""
+    vai na resposta da Fila (`fila_medicoes.lista`), de onde a Inicio o le. `esperam_boletim`: as que nao enviaram e nao
+    tem planilha a enviar, porque o fluxo delas comeca no boletim (a MT-PAR, #753); a Fila as mostra com "Registrar
+    boletim". Sem elas, a conta e a lista das planilhas a enviar da Inicio nao fecham com o total."""
     ctx = _Contexto(conn, hoje)
     linhas, _, _ = _linhas_da_competencia(ctx, ctx.em_trabalho, com_datas=False)
     faixa = _faixa(linhas)
-    return {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"]}
+    enviaram_ou_a_enviar = {x["contrato_id"] for x in linhas if x["etapa"] != "a_enviar" or x["nao_iniciada"]
+                            or x["passo"]["numero"] == fila_medicoes.PASSO_PLANILHA}
+    esperam = {x["contrato_id"] for x in linhas} - enviaram_ou_a_enviar
+    return {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"], "esperam_boletim": len(esperam)}
 
 
 def _primeira(conn) -> str:

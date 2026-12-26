@@ -246,19 +246,19 @@ function Medicoes({ linhas, hoje, opera, ir, abertos }: { linhas: LinhaDaLista[]
 
 /** Planilhas e cartas da competencia em trabalho: as obras ativas que ainda nao enviaram (a nao iniciada e a medicao
  *  no passo da planilha). O "X de Y obras enviaram" vem do servidor, o mesmo da faixa do Mes: a obra sem o passo da
- *  planilha, ou em encerramento, nao esta' entre as linhas que faltam e tambem nao enviou. */
+ *  planilha, que nao esta' entre as linhas que faltam e tambem nao enviou, vem em `esperam_boletim`. */
 function Planilhas({ lista, opera, ir, abertos }: { lista: ListaMedicoes; opera: boolean; ir: Ir; abertos: ReturnType<typeof useAberto> }) {
   const mes = fmtMesExtenso(lista.em_trabalho);
   const doMes = lista.grupos.flatMap(g => g.linhas).filter(l => l.competencia === lista.em_trabalho);
   const faltam = doMes.filter(faltaPlanilha)
     .sort((a, b) => Number(a.medicao_id === null) - Number(b.medicao_id === null) || (b.parada?.dias_uteis ?? -1) - (a.parada?.dias_uteis ?? -1)
       || a.obra.localeCompare(b.obra, "pt-BR"));
-  const { obras: total, obras_enviaram: enviaram } = lista.planilhas ?? { obras: 0, obras_enviaram: 0 };
+  const { obras: total, obras_enviaram: enviaram, esperam_boletim: boletim = 0 } = lista.planilhas ?? { obras: 0, obras_enviaram: 0 };
   const vis = abertos.aberto("planilhas") ? faltam : faltam.slice(0, NA_TELA);
   const pct = total > 0 ? Math.round((enviaram / total) * 100) : 0;
   const conta = lista.planilhas && (
     <div className="k-pilha k-pilha--2 in-planilhas-conta">
-      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram</span>
+      <span className="k-texto k-texto-fraco"><strong className="k-num">{enviaram} de {total}</strong> obras enviaram{boletim > 0 && ` · ${boletim} ${boletim === 1 ? "espera" : "esperam"} o boletim`}</span>
       <span className="k-progresso k-progresso--sem-rotulo" role="progressbar" aria-label="Planilhas enviadas" aria-valuenow={enviaram} aria-valuemin={0} aria-valuemax={total}>
         <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ width: `${pct}%` }} /></span>
       </span>

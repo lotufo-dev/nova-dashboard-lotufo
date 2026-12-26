@@ -161,13 +161,15 @@ def _obras(conn, partes: list[dict], hoje: datetime.date, competencia: str | Non
     total sem poder entrar nas protocoladas (docs/backlog.md, 30/11/2026). O reajuste sozinho nao conta: nao e' a
     medicao da obra. O percentual, em milesimos, meio para cima; nulo sem obra que possa protocolar. A obra cuja
     medicao prevista da `competencia` recebeu baixa (migracao 105, `medicoes.baixadas_na_competencia`) nao mediu nela e
-    sai do total."""
-    from app import resumo_medicoes      # import tardio: `resumo_medicoes` importa este modulo (`CICLO`)
+    sai do total, e a que so' comeca depois da competencia, sem medicao nela, tambem (`medicoes_mes.por_comecar`, a regra
+    do Mes e da Fila)."""
+    from app import medicoes_mes, resumo_medicoes      # import tardio: os dois importam este modulo (`CICLO`)
     # a obra sem passos no cadastro (`sem_fluxo`) cai nos passos da familia em `passos_da_obra`: sai pelo cadastro
     ativas = {c["id"] for c in avisos.ativos(conn)
               if "protocolado" in resumo_medicoes.etapas_do_fluxo(medicoes.passos_da_obra(conn, c["id"]))}         - medicoes.sem_fluxo(conn)
     if competencia:
         ativas -= medicoes.baixadas_na_competencia(conn, competencia)
+        ativas -= medicoes_mes.por_comecar(conn, competencia) - {p["contrato_id"] for p in partes}
     protocoladas = {p["contrato_id"] for p in partes
                     if p["tipo"] in ("execucao", "projeto") and resumo_medicoes.ja_protocolada(p, hoje, hoje)} & ativas
     n, total = len(protocoladas), len(ativas)

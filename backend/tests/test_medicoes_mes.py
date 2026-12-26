@@ -94,7 +94,7 @@ def test_obras_que_enviaram_na_lista_e_no_mes_sao_o_mesmo_numero(conn, cenario):
     def iguais(esperado):
         faixa = medicoes_mes.mes(conn, HOJE)["faixas"]["todos"]
         planilhas = fila_medicoes.lista(conn, HOJE)["planilhas"]
-        assert planilhas == {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"]}
+        assert planilhas == {"obras": faixa["obras"], "obras_enviaram": faixa["obras_enviaram"], "esperam_boletim": 1}
         assert (planilhas["obras_enviaram"], planilhas["obras"]) == esperado
     iguais((8, 11))
     # entrou em encerramento sem ter enviado nada: sai da conta, e ninguem passou a ter enviado
@@ -105,7 +105,33 @@ def test_obras_que_enviaram_na_lista_e_no_mes_sao_o_mesmo_numero(conn, cenario):
     dezembro = datetime.date(2026, 12, 4)
     r = fila_medicoes.lista(conn, dezembro)
     faixa = medicoes_mes.mes(conn, dezembro)["faixas"]["todos"]
-    assert r["planilhas"] == {"obras": faixa["obras"], "obras_enviaram": 0} and faixa["obras_enviaram"] == 0
+    assert r["planilhas"] == {"obras": faixa["obras"], "obras_enviaram": 0, "esperam_boletim": 0} and faixa["obras_enviaram"] == 0
+
+
+def test_enviaram_mais_as_linhas_a_enviar_mais_as_do_boletim_da_o_total(conn, cenario):
+    """Inicio: "X de Y obras enviaram", as linhas a enviar embaixo e as que esperam o boletim (a MT-PAR, sem o passo da
+    planilha) fecham com o total. A obra que so' comeca depois da competencia nao entra em nenhum dos tres, nem no total do
+    alto da pagina."""
+    from app import inicio
+    ids = cenario
+
+    def confere():
+        r = fila_medicoes.lista(conn, HOJE)
+        n = r["planilhas"]
+        a_enviar = {x["contrato_id"] for g in r["grupos"] for x in g["linhas"]
+                    if x["competencia"] == MES and x["acao"] in ("iniciar_medicao", "enviar_planilha")}
+        assert n["obras_enviaram"] + len(a_enviar) + n["esperam_boletim"] == n["obras"]
+        return n, a_enviar, inicio.painel(conn, HOJE)["obras"]["ativas"]
+    n, a_enviar, no_alto = confere()
+    assert (n["esperam_boletim"], a_enviar) == (1, {ids["d"], ids["x"]})
+    conn.execute("UPDATE contratos SET execucao_inicio='2026-11-03' WHERE id=?", (ids["d"],))   # comeca no mes seguinte
+    conn.commit()
+    depois, a_enviar, alto_depois = confere()
+    assert a_enviar == {ids["x"]}
+    assert (depois["obras"], alto_depois) == (n["obras"] - 1, no_alto - 1)
+    # com a planilha registrada, a obra volta a' lista e ao total
+    _medicao(conn, ids["d"], 1, "planilha_gerada")
+    assert confere()[1] == {ids["x"], ids["d"]}
 
 
 def test_competencia_anterior_e_futura(conn, cenario):

@@ -50,7 +50,8 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
 
     {"hoje": "AAAA-MM-DD", "em_trabalho": "AAAA-MM",
      "obras": [...],                  # as de `medicoes.resumo`, para a janela "Iniciar" (na competencia em trabalho)
-     "planilhas": {"obras": n, "obras_enviaram": n},   # as da faixa do Mes na competencia em trabalho, para a Inicio
+     "planilhas": {"obras": n, "obras_enviaram": n, "esperam_boletim": n},   # `medicoes_mes.obras_que_enviaram`: as da
+                                       # faixa do Mes na competencia em trabalho e as que esperam o boletim, para a Inicio
      "limites": {"dias_alerta": 10, "dias_ruim": 20, "dias_anexar_nota": 7},
      "numeros": {"abertas": n, "com": {"lotufo": n, "faturamento": n, "orgao": n}, "concluidas": n},
      "grupos": [{"com_quem": "lotufo" | "faturamento" | "orgao", "linhas": [linha, ...]}, ...],
@@ -472,8 +473,9 @@ def lista(conn, hoje: datetime.date | None = None, com_siga: bool = True) -> dic
     # existente: o `iniciar` do quadro nao a descarta)
     ultimas = ultimas_competencias(conn, em_trabalho)
     com_baixa_na = baixas_na(conn)
+    por_comecar = medicoes_mes.por_comecar(conn, em_trabalho)       # como no Mes: nao ha' o que medir antes do inicio
     for x in base["quadro"]:
-        if not x["iniciar"] or (x["contrato_id"], em_trabalho) in com_baixa_na:
+        if not x["iniciar"] or (x["contrato_id"], em_trabalho) in com_baixa_na or x["contrato_id"] in por_comecar:
             continue
         tem = passos_de({"contrato_id": x["contrato_id"], "tipo": "execucao", "estado": "prevista", "planilha_enviada_em": None})
         do_passo, barra = _barra_da_lista(tem, PASSO_NAO_INICIADA)

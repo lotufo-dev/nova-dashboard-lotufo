@@ -228,9 +228,10 @@ describe("Início no kit", () => {
   it("Planilhas e cartas: sem linha a enviar, a tela não diz que todas enviaram quando a conta diz outra coisa", async () => {
     const lista = structuredClone(LISTA);
     lista.grupos[0].linhas = lista.grupos[0].linhas.slice(0, 1);
-    lista.planilhas = { obras: 5, obras_enviaram: 4 };       // a quinta não tem o passo da planilha e espera o boletim
+    lista.planilhas = { obras: 5, obras_enviaram: 4, esperam_boletim: 1 };       // a quinta não tem o passo da planilha
     await abrir(OPERA, {}, lista);
-    expect(limpo(regiao(/^Planilhas e cartas de novembro/))).toBe("Planilhas e cartas de novembro4 de 5 obras enviaramNenhuma planilha ou carta a enviar.");
+    expect(limpo(regiao(/^Planilhas e cartas de novembro/)))
+      .toBe("Planilhas e cartas de novembro4 de 5 obras enviaram · 1 espera o boletimNenhuma planilha ou carta a enviar.");
     cleanup();
     // os segundos do deploy: o servidor antigo ainda não manda a conta, e a tela a deixa fora em vez de inventar
     delete lista.planilhas;

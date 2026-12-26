@@ -38,7 +38,7 @@ export type GrupoDaLista = { com_quem: ComQuem; linhas: LinhaDaLista[] };
 export type ListaMedicoes = {
   hoje: string; em_trabalho: string; obras: ObraResumo[];
   /** "X de Y obras enviaram" da competencia em trabalho, a conta da faixa do Mes (ausente so' no servidor antigo). */
-  planilhas?: Pick<FaixaDoMes, "obras" | "obras_enviaram">;
+  planilhas?: Pick<FaixaDoMes, "obras" | "obras_enviaram"> & { esperam_boletim?: number };
   limites: { dias_alerta: number; dias_ruim: number; dias_anexar_nota?: number };
   numeros: { abertas: number; com: Record<ComQuem, number>; concluidas: number };
   grupos: GrupoDaLista[]; concluidas: LinhaDaLista[];
