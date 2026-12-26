@@ -44,7 +44,9 @@ MAX_ABAS = 200                         # o modelo tem poucas abas; cada uma o op
 COMPRESSOES = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 DUAS_TABELAS = "a aba Resumo tem mais de uma tabela de reajuste"
 GRANDE_DEMAIS = "a planilha é grande demais para o modelo"
-_DATA = re.compile(r"([0-9]{2})/([0-9]{2})/([0-9]{4})")
+# periodo digitado a' mao traz tambem "25/9/2026" e "25/09/26"
+_DATA = re.compile(r"(?<![0-9/])([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})(?![0-9/])")
+_FIM_ILEGIVEL = re.compile(r"\s*(a|à|ate|até|-|–)\s*[0-9]", re.IGNORECASE)      # depois da ultima data lida: "a 25/09"
 
 
 class PlanilhaNaoReconhecida(ValueError):
@@ -67,15 +69,15 @@ def _competencia(periodo) -> str | None:
     """Mes do fim do periodo: "01/04/2026 a 30/04/2026" -> "2026-04". Data do Excel tambem vale."""
     if isinstance(periodo, datetime.datetime | datetime.date):
         return f"{periodo.year:04d}-{periodo.month:02d}"
-    datas = _DATA.findall(periodo) if isinstance(periodo, str) else []
-    if not datas:
+    datas = list(_DATA.finditer(periodo)) if isinstance(periodo, str) else []
+    # sem o fim legivel nao ha' competencia: o comeco do periodo daria o mes anterior
+    if not datas or _FIM_ILEGIVEL.match(periodo, datas[-1].end()):
         return None
-    dia, mes, ano = datas[-1]
+    dia, mes, ano = (int(x) for x in datas[-1].groups())
     try:
-        datetime.date(int(ano), int(mes), int(dia))
+        return datetime.date(ano + 2000 if ano < 100 else ano, mes, dia).strftime("%Y-%m")
     except ValueError:
         return None
-    return f"{ano}-{mes}"
 
 
 def _centavos(v) -> int:

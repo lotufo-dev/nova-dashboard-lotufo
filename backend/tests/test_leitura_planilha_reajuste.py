@@ -561,3 +561,20 @@ def test_duas_tabelas_de_reajuste_na_aba_nao_sao_reconhecidas(linhas):
 def test_texto_e_valor_depois_dos_totais_continuam_lidos():
     linhas = leitura.ler(_aba_resumo([*_CAB, _UMA, ["TOTAIS", V, 1, V, 2345.67], [], ["REAJUSTE", 2345.67], ["Obs.: MEDIÇÃO 1"]]))
     assert [(x["competencia"], x["valor_centavos"]) for x in linhas] == [("2027-03", 234567)]
+
+
+@pytest.mark.parametrize("periodo, competencia", [
+    ("23/02/2026 a 31/3/2026", "2026-03"), ("26/08/2026 a 25/09/26", "2026-09"), ("1/4/26 a 30/4/26", "2026-04"),
+    ("26/08/2026 a 25/9/2026", "2026-09"), ("01/04 a 30/04/2026", "2026-04"), ("30/04/2026", "2026-04"),
+    ("01/04/2026 a 30/04/2026 (30 dias)", "2026-04"),
+    # o fim que nao se le nao cede o lugar ao comeco: a competencia sairia um mes antes
+    ("26/08/2026 a 25/09", None), ("26/08/2026 a 25.09.2026", None), ("26/08/2026 a 25 de setembro de 2026", None),
+    ("26/08/2026 até 31/02/2026", None), ("26/08/2026 - 25-09-2026", None)])
+def test_competencia_e_o_mes_do_fim_do_periodo_tambem_com_a_data_curta(periodo, competencia):
+    dados = planilha_modelo([("1ª Medição", periodo, 1000.01)])
+    if competencia is None:
+        with pytest.raises(leitura.PlanilhaNaoReconhecida) as e:
+            leitura.ler(dados)
+        assert e.value.motivo == "o período de 1ª Medição não tem data legível"
+    else:
+        assert [x["competencia"] for x in leitura.ler(dados)] == [competencia]
