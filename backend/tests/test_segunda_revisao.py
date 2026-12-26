@@ -77,6 +77,8 @@ def test_cabecalho_de_regra_com_e_sem_lista():
     ("frontend/src/PassoPagamento.tsx", "dinheiro"),
     ("frontend/src/EnvioNotaTa.tsx", "envio"),
     ("frontend/src/RespostaAoPedido.tsx", "envio"),
+    ("frontend/src/destinatarios.ts", "envio"),       # quem recebe o e-mail
+    ("frontend/src/EmailEnvio.tsx", "envio"),
     ("backend/app/notas_fiscais_x.py", "dinheiro"),      # backend/app/notas*.py
     ("frontend/src/MedicaoPagina.tsx", "dinheiro"),      # frontend/src/Medic*.tsx
     ("backend/app/inicio.py", "dinheiro"),               # somas que a diretoria le
