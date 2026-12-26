@@ -3579,3 +3579,69 @@ def test_consorcio_completo_nao_avisa_do_pdf_sem_leitura_que_a_frc_dispensa(conn
     assert [x["nome"] for x in protocolo.notas_sem_leitura(conn, ms)] == ["rascunho.pdf"]
     test_frc._anexar(conn, usuario, mid, _texto, test_frc.NOTAS_FRC[:1])
     assert protocolo.notas_sem_leitura(conn, ms) == []
+
+
+def _ligar_do_rm(c, mid, numero, valor, idmov, documento_id=None, coligada=1):
+    nid = c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos, situacao, codtmv, documento_id) "
+                    "VALUES (?, ?, ?, ?, '2026-09-16', ?, 'ativa', '2.2.01', ?)",
+                    (coligada, idmov, f"{numero:09d}", numero, valor, documento_id)).lastrowid
+    c.execute("INSERT INTO nf_alocacoes (medicao_id, nota_id, valor_alocado_centavos, origem, regra) VALUES (?,?,?,'detectado','t')",
+              (mid, nid, valor))
+    c.commit()
+    return nid
+
+
+def test_nota_ligada_cujo_pdf_nao_vai_e_dita_e_pede_confirmacao(api, tmp_path):
+    """A medicao tem duas notas ligadas e so' o PDF de uma vai no e-mail: o passo diz de qual falta, a janela pede a
+    confirmacao e o registro por fora tambem lista. Anexado o PDF dela, nada mais falta."""
+    cl, c, ids = api
+    mid = ids["mtpar_exec"]
+    numero = int(c.execute("SELECT numero_nf FROM medicao_documentos WHERE medicao_id=?", (mid,)).fetchone()[0])
+
+    def item():
+        envio, = [x for x in cl.get("/api/notas/a-enviar").json()["envios"] if x["medicao_ids"] == [mid]]
+        return envio, next(i for i in envio["itens"] if i["chave"] == "notas")
+    _ligar_do_rm(c, mid, numero, 700_001, 9100)             # o PDF se reconhece pelo numero, sem estar preso a' nota
+    assert item()[1]["estado"] == "ok"
+    _ligar_do_rm(c, mid, 9024, 299_999, 9101)
+    envio, i = item()
+    assert (envio["situacao"], envio["aviso"], i["estado"]) == ("pendente", "Falta o PDF de nota ligada à medição", "falta")
+    assert i["sem_pdf"] == [{"natureza": "execucao", "medicao_id": mid, "numero": "9024", "valor_centavos": 299_999}]
+    assert i["detalhe"].endswith("; Falta o PDF: NFS 9024")
+    pid = cl.post("/api/notas/envio/iniciar", json={"contrato_id": ids["mtpar"], "medicao_ids": [mid],
+                                                    "numero_oficio": "361"}).json()["protocolo_id"]
+    protocolo.montar(c, 1, pid, hoje=HOJE)
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    aviso, = [x["mensagem"] for x in d["pendencias_itens"] if x["codigo"] == "nota_sem_pdf"]
+    assert aviso == "23ª Medição: a NF 9024 está ligada à medição e o PDF dela não vai no e-mail. Anexe o PDF no passo Notas"
+    r = cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d))
+    assert r.status_code == 422 and aviso in r.json()["detail"]["pendencias"]
+    assert not list((tmp_path / "sim").glob("enviados/*.json"))
+    faltas = notas_envio.faltas_externo(c, [dict(c.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())], HOJE)
+    assert any("Falta o PDF: NFS 9024" in x["mensagem"] for x in faltas)
+    rel, sha = arquivos.gravar_bytes("notas", _pdf("NFS-e 9024"), "pdf")
+    c.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, item_id, arquivo, sha256) "
+              "VALUES (?,'operacao','nfs','NFS 9024.pdf','9024',?,?,?)", (mid, sha, rel, sha)); c.commit()
+    assert item()[1]["estado"] == "ok" and item()[1]["sem_pdf"] == []
+    assert not [x for x in protocolo.pendencias(c, protocolo._linha(c, pid), HOJE) if x["codigo"] == "nota_sem_pdf"]
+
+
+def test_no_consorcio_so_a_nota_da_propria_empresa_pede_o_pdf(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A nota do proprio consorcio no RM (outra coligada) e' a FRC, e a nota que outra substituiu fica fora pela regra da
+    FRC (docs/adr/0017): nenhuma das duas pede PDF."""
+    _, mid = consorcio14
+    anexos = test_frc._anexar(conn, usuario, mid, _texto, test_frc.NOTAS_FRC)
+    ms = [dict(conn.execute("SELECT * FROM medicoes WHERE id=?", (mid,)).fetchone())]
+    _ligar_do_rm(conn, mid, 77, 5_000_001, 9100, coligada=7)
+    assert protocolo.notas_sem_o_pdf(conn, ms) == []
+    propria = next(a for a in anexos if a["nota_id"])
+    doc = conn.execute("SELECT * FROM medicao_documentos WHERE id=?", (propria["documento_id"],)).fetchone()
+    # a mesma nota da empresa anexada de novo com outro numero substitui a primeira na FRC
+    leitura = {**json.loads(doc["leitura"]), "numero": 99_001}
+    conn.execute("INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, numero_nf, municipio, item_id, arquivo, sha256, leitura) "
+                 "VALUES (?,'operacao','nfs','nova.pdf','99001',?,'x',?,'x',?)", (mid, doc["municipio"], doc["arquivo"], json.dumps(leitura)))
+    conn.commit()
+    assert propria["documento_id"] in frc.fora_do_envio(conn, mid)
+    assert protocolo.notas_sem_o_pdf(conn, ms) == []
+    _ligar_do_rm(conn, mid, 88, 5_000_001, 9101)
+    assert [x["numero"] for x in protocolo.notas_sem_o_pdf(conn, ms)] == ["88"]

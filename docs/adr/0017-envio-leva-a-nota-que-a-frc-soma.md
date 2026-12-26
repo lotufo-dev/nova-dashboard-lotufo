@@ -84,3 +84,6 @@ tinha as de antes.
   "Envio da nota" e a janela de confirmação listam o arquivo pelo nome (`protocolo.notas_sem_leitura`), e o e-mail só
   sai com a confirmação. Digitados o número, a data e o valor no passo Notas, ele vai. O PDF que a FRC completa
   dispensa continua fora sem aviso.
+- **A nota ligada à medição cujo PDF não vai é dita no envio.** Com o PDF de uma nota no e-mail e o de outra faltando, o
+  passo e a janela dizem o número da que falta (`protocolo.notas_sem_o_pdf`), e o e-mail só sai com a confirmação. Na
+  obra de consórcio vale só para a nota da própria empresa; a que a FRC trocou por outra continua fora sem aviso.

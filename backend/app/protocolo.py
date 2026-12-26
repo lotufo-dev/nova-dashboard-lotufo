@@ -44,6 +44,7 @@ JUSTIFICATIVA_SEM_APOSTILAMENTO = ("Sem apostilamento que cubra a competência d
 # substitui o motivo escrito da nota divergente (#562). No registro por fora ela e' pendencia (`NOTA_A_VALIDAR`).
 NOTA_A_VALIDAR = "nota_a_validar"
 NOTA_SEM_LEITURA = "nota_sem_leitura"
+NOTA_SEM_PDF = "nota_sem_pdf"
 # Issue #956 (P19 e regra geral da issue #950; docs/adr/0002, emenda de 07/12/2026): nenhum envio pede motivo. A
 # janela de confirmacao lista o que vai, o que falta e a certidao que vai vencida; "Confirmar" envia, e a auditoria
 # grava a lista sozinha. Substitui o "Enviar sem ela, com justificativa" da issue #925 no envio da nota.
@@ -1284,6 +1285,29 @@ def notas_sem_leitura(conn, ms: list[dict]) -> list[dict]:
     return out
 
 
+def notas_sem_o_pdf(conn, ms: list[dict]) -> list[dict]:
+    """As notas ligadas a' medicao cujo PDF nao vai no e-mail, quando o de outra nota dela vai (sem PDF nenhum, a falta e' a
+    da medicao inteira, `sem_nota`): {codigo, medicao_id, nota_id, numero, mensagem}. No consorcio, so' a nota da propria
+    empresa: a do consorcio e' a FRC, e a que outra substituiu fica fora pela regra da FRC (docs/adr/0017)."""
+    from app import notas      # import local: notas importa medicoes, que importa este modulo
+    out = []
+    for m in ms:
+        vao = [d for d in _docs_nota(conn, [m["id"]]) if d["tipo_doc"] != "fatura"]
+        if not vao:
+            continue
+        consorcio = frc.de_consorcio(conn, m["id"])
+        ids = {d["id"] for d in vao} | (frc.fora_do_envio(conn, m["id"]) if consorcio else set())
+        numeros = {str(d["numero_nf"]).strip().lstrip("0") for d in vao if d["numero_nf"] and not d["consorciada"]}
+        for n in notas._alocadas(conn, m["id"]):
+            numero = str(n["numero"] or "").strip().lstrip("0")
+            if (n["situacao"] == "ativa" and n["documento_id"] not in ids and numero not in numeros
+                    and (not consorcio or n["coligada"] == notas._coligada_lotufo(conn))):
+                out.append({"codigo": NOTA_SEM_PDF, "medicao_id": m["id"], "nota_id": n["id"], "numero": numero,
+                            "mensagem": f"{titulo(m)}: a NF {numero} está ligada à medição e o PDF dela não vai no e-mail. "
+                                        "Anexe o PDF no passo Notas"})
+    return out
+
+
 def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
     c = _contrato(conn, p["contrato_id"])
     familia, regras, o = _orgao(conn, c)
@@ -1298,7 +1322,7 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
             if m["estado"] in SEM_NOTA or not _docs_nota(conn, [m["id"]]):
                 out.append({"codigo": "sem_nota", "mensagem": f"{titulo(m)}: nota fiscal não anexada"})
         if p["situacao"] != "enviado":
-            out += notas_sem_leitura(conn, ms)
+            out += notas_sem_leitura(conn, ms) + notas_sem_o_pdf(conn, ms)
         # A-18 (testes de quebra 10/10/2026): onde medicao e reajuste vao juntos (D9: SINFRA, Pref. VG), a irma com
         # nota emitida que ficou fora do e-mail vira pendencia (confirmada no envio). Nao junta sozinho.
         # Depois do envio (issue #6) a cobranca acabou: o detalhe do protocolo enviado nao a repete.
