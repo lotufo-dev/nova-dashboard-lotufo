@@ -69,7 +69,7 @@ def respostas_esperadas(alvo_id: ID, usuario: dict = Depends(exigir("administrar
     if conn.execute("SELECT 1 FROM usuarios WHERE id=?", (alvo_id,)).fetchone() is None:
         raise HTTPException(404, "Usuário não encontrado")
     paradas = respostas_orgao.sem_leitura(conn, desativando=alvo_id)
-    return {"medicoes": sum(alvo_id in p["dependem"] for p in paradas.values())}
+    return {"medicoes": sum(any(alvo_id in p["dependem"] for p in conversas) for conversas in paradas.values())}
 
 
 @router.post("", status_code=201)

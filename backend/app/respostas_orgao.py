@@ -633,13 +633,14 @@ def _por_que_nao_le(conn, usuario_id: int) -> str | None:
     return "recusada" if falhas_envio.situacao_da_conta(conn, usuario_id)["recusada_em"] else None
 
 
-def sem_leitura(conn, desativando: int | None = None) -> dict[int, dict]:
+def sem_leitura(conn, desativando: int | None = None) -> dict[int, list[dict]]:
     """As medicoes abertas cuja resposta por e-mail nao entra no sistema, porque ninguem le a conversa: {medicao_id:
-    {usuario_id, nome, motivo, contrato_id, dependem}}. A conversa e' lida com a conta de quem enviou (ADR 0003): a
-    pessoa desativada, ou com a conta Microsoft desconectada ou recusada, deixa de le-la, e quem opera precisa saber.
-    Vale a conversa do e-mail mais novo da medicao, que e' a que se responde; ela segue lida se outra pessoa que mandou
-    e-mail do sistema nela ainda le. `nome` e `motivo` sao os de quem mandou o mais novo. `desativando`: como ficaria sem
-    essa pessoa (a janela de desativar)."""
+    [{de, usuario_id, nome, motivo, contrato_id, dependem}]}. A conversa e' lida com a conta de quem enviou (ADR 0003):
+    a pessoa desativada, ou com a conta Microsoft desconectada ou recusada, deixa de le-la, e quem opera precisa saber.
+    `de`: "orgao" ou "faturamento" (o espelho). Sao duas conversas, e cada uma se confere: a do e-mail mais novo mandado
+    a cada um, que e' a que ele responde. Ela segue lida se outra pessoa que mandou e-mail do sistema nela ainda le.
+    `nome` e `motivo` sao os de quem mandou o mais novo. `desativando`: como ficaria sem essa pessoa (a janela de
+    desativar)."""
     conversas = _conversas_abertas(conn)
     if not conversas:
         return {}
@@ -649,26 +650,27 @@ def sem_leitura(conn, desativando: int | None = None) -> dict[int, dict]:
                           f"WHERE m.estado NOT IN ({marcas})", ESTADOS_FECHADOS):
         outras.setdefault(r["envio_id"], []).append(r["medicao_id"])
     de_quem: dict[str, set[int]] = {}
-    ultima: dict[int, dict] = {}
+    ultima: dict[tuple[int, str], dict] = {}
     for c in conversas:                     # em ordem de envio: a ultima fica
         de_quem.setdefault(c["conversa_id"], set()).add(c["usuario_id"])
         for mid in {c["medicao_id"], *outras.get(c["envio_id"], [])}:
-            ultima[mid] = c
+            ultima[mid, "faturamento" if c["envio_tipo"] == ENVIO_DO_FATURAMENTO else "orgao"] = c
     motivos = {u: "desativada" if u == desativando else _por_que_nao_le(conn, u) for us in de_quem.values() for u in us}
-    paradas = {}
-    for mid, c in sorted(ultima.items()):
+    paradas: dict[int, list[dict]] = {}
+    for (mid, de), c in sorted(ultima.items(), key=lambda x: (x[0][0], x[0][1] != "orgao")):
         pessoas = de_quem[c["conversa_id"]]
         if all(motivos[u] for u in pessoas):
             r = conn.execute("SELECT (SELECT nome FROM usuarios WHERE id=?) AS nome, contrato_id FROM medicoes WHERE id=?",
                              (c["usuario_id"], mid)).fetchone()
-            paradas[mid] = {"usuario_id": c["usuario_id"], "nome": r["nome"], "motivo": motivos[c["usuario_id"]],
-                            "contrato_id": r["contrato_id"], "dependem": sorted(pessoas)}
+            paradas.setdefault(mid, []).append(
+                {"de": de, "usuario_id": c["usuario_id"], "nome": r["nome"], "motivo": motivos[c["usuario_id"]],
+                 "contrato_id": r["contrato_id"], "dependem": sorted(pessoas)})
     return paradas
 
 
-def aviso_sem_leitura(parada: dict | None) -> dict | None:
+def aviso_sem_leitura(paradas: list[dict] | None) -> list[dict] | None:
     """O que a pagina da medicao precisa para o aviso (`sem_leitura`)."""
-    return {"nome": parada["nome"], "motivo": parada["motivo"]} if parada else None
+    return [{k: p[k] for k in ("nome", "motivo", "de")} for p in paradas] if paradas else None
 
 
 def espelhos_de_hoje(conn, agora: datetime.datetime | None = None) -> set[int]:

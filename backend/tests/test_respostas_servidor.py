@@ -313,7 +313,7 @@ def test_desativar_quem_enviou_avisa_quem_opera_que_a_resposta_nao_entra(api, tm
     (item,) = cl.get("/api/sino").json()["itens"]
     assert item["tipo"] == "falha" and item["objeto"].startswith("Conta de Engenheira da obra desativada: ")
     assert item["destino"] == {"tipo": "medicao", "contrato_id": cid, "medicao_id": mid}
-    assert _sem_leitura(cl, cid) == {mid: {"nome": "Engenheira da obra", "motivo": "desativada"}}
+    assert _sem_leitura(cl, cid) == {mid: [{"nome": "Engenheira da obra", "motivo": "desativada", "de": "orgao"}]}
     # reativada, a resposta entra e o aviso some
     assert cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": True}).status_code == 200
     assert _rodada() == 1
@@ -332,7 +332,7 @@ def test_outra_pessoa_que_escreveu_na_conversa_ou_depois_dela_mantem_a_leitura(a
     _envio_da_medicao("protocolo", conversa, m1)
     _envio_da_medicao("protocolo", "conversa-nova", m2)
     lidas = _sem_leitura(cl, cid)
-    assert (lidas[m1], lidas[m2], lidas[m3]["motivo"]) == (None, None, "desativada")
+    assert (lidas[m1], lidas[m2], lidas[m3][0]["motivo"]) == (None, None, "desativada")
     c = db.get_conn()                                       # a medicao encerrada nao espera resposta
     c.execute("UPDATE medicoes SET estado='recebida' WHERE id=?", (m3,)); c.commit(); c.close()
     assert _sem_leitura(cl, cid)[m3] is None and cl.get("/api/sino").json()["itens"] == []
@@ -350,12 +350,12 @@ def test_colega_ve_que_a_conta_microsoft_de_quem_enviou_parou_a_leitura(api, tmp
     monkeypatch.setenv("DASH_GRAPH_TOKENS_DIR", str(tokens))
     (tokens / "usuario-1.txt").write_text("ficticio", encoding="utf-8")
     assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
-    assert _sem_leitura(cl, cid)[mid]["motivo"] == "desconectada"
+    assert _sem_leitura(cl, cid)[mid][0]["motivo"] == "desconectada"
     (tokens / f"usuario-{uid}.txt").write_text("ficticio", encoding="utf-8")
     assert _sem_leitura(cl, cid)[mid] is None
     c = db.get_conn()
     falhas_envio.marcar_recusa(c, uid, tokens / f"usuario-{uid}.txt"); c.close()
-    assert _sem_leitura(cl, cid)[mid]["motivo"] == "recusada"
+    assert _sem_leitura(cl, cid)[mid][0]["motivo"] == "recusada"
     _entrar(cl, "engenheira@lotufo.com")                    # ela mesma ja' tem o aviso da propria conta
     assert _titulos_do_sino(cl) == ["Conta Microsoft: precisa reconectar"]
 
@@ -372,3 +372,36 @@ def test_antes_de_desativar_a_administracao_ve_quantas_medicoes_dependem_da_pess
     assert cl.get("/api/admin/usuarios/999/respostas-esperadas").status_code == 404
     _entrar(cl, "engenheira@lotufo.com")
     assert cl.get(url).status_code == 403
+
+
+def _estado(mid, estado):
+    c = db.get_conn()
+    c.execute("UPDATE medicoes SET estado=? WHERE id=?", (estado, mid)); c.commit(); c.close()
+
+
+def test_espelho_mandado_por_um_colega_nao_esconde_que_ninguem_le_a_conversa_do_orgao(api, tmp_path):
+    """A conversa do orgao e a do faturamento sao duas: o espelho, mais novo e lido pela conta do colega, nao diz nada
+    sobre a resposta do orgao na conversa da planilha."""
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, conversa = _enviada_pela_engenheira(cl, cid, uid)
+    _estado(mid, "espelho_enviado")
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid)
+    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json() == {"medicoes": 1}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    _resposta_simulada(tmp_path, conversa, texto="Falta a certidão até sexta.")
+    assert _rodada() == 0
+    assert _sem_leitura(cl, cid)[mid] == [{"nome": "Engenheira da obra", "motivo": "desativada", "de": "orgao"}]
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]
+
+
+def test_quem_mandou_a_planilha_e_o_espelho_conta_uma_medicao_so(api):
+    cl, cid, _ = api
+    uid = _engenheira()
+    mid, _ = _enviada_pela_engenheira(cl, cid, uid)
+    _estado(mid, "espelho_enviado")
+    _envio_da_medicao("espelho", "conversa-espelho-1", mid, usuario_id=uid)
+    assert cl.get(f"/api/admin/usuarios/{uid}/respostas-esperadas").json() == {"medicoes": 1}
+    cl.put(f"/api/admin/usuarios/{uid}", json={"ativo": False})
+    assert [x["de"] for x in _sem_leitura(cl, cid)[mid]] == ["orgao", "faturamento"]
+    assert _titulos_do_sino(cl) == ["1 medição com as respostas por e-mail sem leitura"]

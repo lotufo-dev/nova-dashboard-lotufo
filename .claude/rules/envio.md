@@ -48,7 +48,8 @@ paths:
 - **Leitura: só a conversa que o sistema enviou** (`docs/adr/0003`), com a conta de quem enviou: a planilha/carta,
   o complemento, a nota e o espelho. O servidor lê a cada 10 minutos sem a pessoa logada (#957) e, no dia em que um espelho é enviado, a conversa dele de minuto em minuto (decisão do dono de 09/12/2026); a conta recusada
   pela Microsoft grava a recusa e sai da leitura até reconectar. A conta de quem foi desativado não é usada. A medição
-  cujo e-mail mais novo está numa conversa que ninguém lê mais (`respostas_orgao.sem_leitura`) avisa quem opera, na
+  cuja conversa com o órgão, ou a do espelho com o faturamento, ninguém lê mais (`respostas_orgao.sem_leitura`, cada uma
+  pelo e-mail mais novo) avisa quem opera, na
   página e no sino, e a janela "Desativar" diz antes quantas medições dependem da pessoa. Uma consulta só lista mensagem, a da conversa gravada
   no envio; a caixa de entrada nunca é listada nem pesquisada. A resposta avisa todos que operam medições, e o visto
   é de cada pessoa. Grava remetente, data, assunto, trecho e nomes dos anexos; o corpo inteiro fica fora.

@@ -179,9 +179,11 @@ def _respostas_sem_leitura(conn, usuario: dict, agora: datetime.datetime) -> lis
     """As medicoes que esperam resposta numa conversa que ninguem le mais (`respostas_orgao.sem_leitura`), um item por
     quem enviou. A propria pessoa ja' tem o aviso da conta dela (`_conta`)."""
     por_pessoa: dict[int, list[tuple[int, dict]]] = {}
-    for mid, p in respostas_orgao.sem_leitura(conn).items():
-        if p["usuario_id"] != usuario["id"]:
-            por_pessoa.setdefault(p["usuario_id"], []).append((mid, p))
+    for mid, conversas in respostas_orgao.sem_leitura(conn).items():
+        # a medicao conta uma vez por pessoa, mesmo com a conversa do orgao e a do faturamento paradas
+        for uid, p in {p["usuario_id"]: p for p in conversas}.items():
+            if uid != usuario["id"]:
+                por_pessoa.setdefault(uid, []).append((mid, p))
     out = []
     for uid, paradas in por_pessoa.items():
         mid, p = paradas[0]

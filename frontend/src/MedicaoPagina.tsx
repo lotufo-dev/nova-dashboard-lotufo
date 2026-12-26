@@ -766,13 +766,13 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   // a resposta por e-mail so' entra pela conta de quem enviou: com ela parada, quem opera precisa olhar por outro caminho.
   // No par, a mesma conta vira um aviso so'
   if (podeEditar) {
-    grupo.filter((x, i) => x.respostas_sem_leitura && grupo.findIndex(o => o.respostas_sem_leitura?.nome === x.respostas_sem_leitura!.nome
-      && o.respostas_sem_leitura.motivo === x.respostas_sem_leitura!.motivo) === i).forEach(x => {
-      const { nome, motivo } = x.respostas_sem_leitura!;
-      avisos.push({ chave: `sem-leitura-${x.id}`, tom: "ruim", nome: "respostas por e-mail sem leitura",
-        texto: `As respostas por e-mail desta medição não estão entrando no sistema: ${motivo === "desativada"
-          ? `a conta de ${nome}, que enviou o último e-mail, foi desativada. Confira no Outlook de quem está em cópia.`
-          : `a conta Microsoft de ${nome}, que enviou o último e-mail, está desconectada. Confira no Outlook de quem está em cópia ou peça que a conta seja reconectada em Minha conta.`}` });
+    const paradas = grupo.flatMap(x => x.respostas_sem_leitura ?? []);
+    paradas.filter((p, i) => paradas.findIndex(o => o.nome === p.nome && o.motivo === p.motivo && o.de === p.de) === i).forEach(({ nome, motivo, de }) => {
+      const orgao = de === "orgao";
+      avisos.push({ chave: `sem-leitura-${de}-${nome}-${motivo}`, tom: "ruim", nome: orgao ? "respostas do órgão sem leitura" : "resposta ao espelho sem leitura",
+        texto: `${orgao ? "As respostas do órgão por e-mail não estão" : "A resposta do faturamento ao espelho não está"} entrando no sistema: ${motivo === "desativada"
+          ? `a conta de ${nome}, que enviou o e-mail, foi desativada. Confira no Outlook de quem está em cópia.`
+          : `a conta Microsoft de ${nome}, que enviou o e-mail, está desconectada. Confira no Outlook de quem está em cópia ou peça que a conta seja reconectada em Minha conta.`}` });
     });
   }
   avisos.sort((a, b) => (a.tom === "ruim" ? 0 : 1) - (b.tom === "ruim" ? 0 : 1));

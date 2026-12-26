@@ -802,19 +802,21 @@ describe("Página da medição: os avisos", () => {
   });
 
   it("a conversa que ninguém lê avisa quem opera, com o motivo; quem só consulta não vê", async () => {
-    const lista = (motivo: string) => ({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada",
-      respostas_sem_leitura: { nome: "Engenheira da obra", motivo } }] });
-    responder(lista("desativada"));
+    const parada = (motivo: string, de = "orgao") => ({ nome: "Engenheira da obra", motivo, de });
+    const lista = (...paradas: ReturnType<typeof parada>[]) => ({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "protocolada",
+      respostas_sem_leitura: paradas }] });
+    responder(lista(parada("desativada"), parada("desativada", "faturamento")));
     const { unmount } = pagina();
     await screen.findByText(/não estão entrando no sistema/);
-    expect(textosDosAvisos()).toEqual(["As respostas por e-mail desta medição não estão entrando no sistema: a conta de Engenheira da obra, "
-      + "que enviou o último e-mail, foi desativada. Confira no Outlook de quem está em cópia."]);
+    // a do orgao e a do faturamento sao conversas diferentes: cada aviso diz qual parou
+    expect(textosDosAvisos()).toEqual(["As respostas do órgão por e-mail não estão", "A resposta do faturamento ao espelho não está"].map(inicio =>
+      `${inicio} entrando no sistema: a conta de Engenheira da obra, que enviou o e-mail, foi desativada. Confira no Outlook de quem está em cópia.`));
     unmount();
-    responder(lista("recusada"));
+    responder(lista(parada("recusada")));
     const outra = pagina();
     expect(await screen.findByText(/peça que a conta seja reconectada em Minha conta/)).toBeTruthy();
     outra.unmount();
-    responder(lista("desativada"));
+    responder(lista(parada("desativada")));
     pagina("diretoria");
     await screen.findByRole("tablist", { name: "Passos da medição" });
     expect(screen.queryByText(/não estão entrando no sistema/)).toBeNull();

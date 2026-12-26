@@ -82,8 +82,9 @@ export type Medicao = {
   boletim_pendente?: boolean;
   /** #841: o processo do SIGA da medição (ainda não recebida) foi arquivado ou juntado: falta o link do protocolo novo */
   siga_protocolo_novo?: boolean;
-  /** ninguem le a conversa do ultimo e-mail desta medicao: a conta de quem o enviou parou, e a resposta nao entra */
-  respostas_sem_leitura?: { nome: string; motivo: "desativada" | "desconectada" | "recusada" } | null;
+  /** ninguem le a conversa com o orgao, ou a do espelho com o faturamento: a conta de quem enviou o ultimo e-mail parou,
+   *  e a resposta nao entra */
+  respostas_sem_leitura?: { nome: string; motivo: "desativada" | "desconectada" | "recusada"; de: "orgao" | "faturamento" }[] | null;
   // #359: o aprovado mudou depois do espelho vigente (na nota emitida, o espelho nao se gera mais), ou o espelho
   // antigo nao se confere
   espelho_desatualizado?: "aprovado_mudou" | "nota_emitida" | "nao_conferido" | null;
