@@ -784,7 +784,8 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
     """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id, para,
     parcial}}. `para`: os enderecos de fora da empresa que voltaram, somados todos os avisos (None: algum aviso nao diz
     qual); nao contam a copia da propria empresa nem a devolucao de outra mensagem (`_devolucoes_da_nota`). `parcial`:
-    algum endereco do orgao pode ter recebido.
+    algum endereco do orgao pode ter recebido (tambem quando so' voltou o de alguem que nao estava no e-mail: a caixa cheia
+    de uma pessoa da lista do orgao).
     O sino e' de cada pessoa e some no clique; este aviso fica na pagina ate' haver sinal de que a nota chegou ou saiu de
     novo: mensagem de alguem do orgao na conversa (a ausencia automatica e a consorciada em copia nao dizem que ele
     recebeu), mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo envio registrado por fora, ou
@@ -816,7 +817,7 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
             "AND desfeita_em IS NULL AND julianday(criado_em) IS NOT NULL", (e["medicao_id"],))]
         # a devolucao que esta' na caixa de quem enviou a nota so' pode ser de mensagem dela: a de um colega nao e' o reenvio
         saidas = sorted([*(r["em"] for r in na_conversa if r["remetente"] == (e["remetente"] or "").lower()), *por_fora])
-        avisos = []
+        avisos, de_outro = [], set()
         for r in respostas:
             if correio.tipo_do_aviso(r["remetente"], r["assunto"]) != "nao_entregue":
                 continue
@@ -826,6 +827,8 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
                               if x != (e["remetente"] or "").lower() and not correio.aviso_automatico(x)]
             if not quem or any(_dominio(x) != empresa for x in quem):
                 avisos.append((r["em"] or 0.0, r["assunto"], voltou))
+                if quem and not voltou:     # alguem de uma lista do orgao, ou redirecionamento: os outros podem ter recebido
+                    de_outro.add(r["em"] or 0.0)
         # saiu de novo: so' contam os avisos de depois. O registro do novo envio feito entre o reenvio pela conversa e a
         # leitura da devolucao dele e' o desse reenvio: a devolucao, que ninguem tinha visto, ainda conta
         da_nota = _devolucoes_da_nota(avisos, saidas, e, externos)
@@ -838,7 +841,8 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
         voltaram = [x for x in externos if any(x in v for v in voltas)] if all(voltas) else []
         saida[e["medicao_id"]] = {
             "envio_id": e["id"], "para": " e ".join(filter(None, [", ".join(voltaram[:-1]), *voltaram[-1:]])) or None,
-            "parcial": any(_dominio(x) in orgao and x not in voltaram for x in externos) if voltaram else len(externos) > 1}
+            "parcial": any(_dominio(x) in orgao and x not in voltaram for x in externos) if voltaram
+            else len(externos) > 1 or all(em in de_outro for em, _ in da_nota)}
     return saida
 
 

@@ -68,7 +68,8 @@ paths:
   também voltou não são esse sinal); o estado da medição não muda. Só conta a devolução do e-mail da
   nota ou do reenvio dela, que é a mensagem de quem enviou a nota (a de um colega apaga o aviso, mas não é reenvio): a
   cobrança ou o encaminhamento que volta depois, e quem saiu de uma lista da empresa em cópia, não dizem que a nota
-  voltou.
+  voltou. A devolução que só cita alguém que não estava no e-mail (uma pessoa da lista do órgão) avisa em amarelo, "para
+  ao menos um destinatário": os outros podem ter recebido.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da
   planilha anexada à mão: o leitor acha o total da medição e ela vira a próxima versão sozinha, ou fica na resposta
   com "Usar como versão". A versão recebida conta como enviada (não volta ao órgão), por isso não vira versão por

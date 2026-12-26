@@ -807,3 +807,19 @@ def test_mensagem_de_colega_na_conversa_nao_conta_como_reenvio_da_nota(api, tmp_
                        f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
     _rodada()
     assert _quem_voltou(cl, cid, mid) == (PROTOCOLO, False)
+
+
+def test_devolucao_de_alguem_de_uma_lista_do_orgao_nao_afirma_que_a_nota_voltou(api, tmp_path):
+    """O Para e' o endereco de um grupo do orgao, e a caixa de uma pessoa dele esta' cheia: os outros podem ter recebido."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, ["medicoes@orgao-a.exemplo.com.br"])
+    _enviada_em(mid, "2026-11-10 13:00:00")
+    _voltou(tmp_path, "Sua mensagem para fulano@orgao-a.exemplo.com.br não pôde ser entregue. 554 5.2.2 mailbox full",
+            em="2026-11-10T13:00:40Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (None, True)
+    # o proprio endereco do grupo voltou: ninguem recebeu
+    _voltou(tmp_path, "Sua mensagem para medicoes@orgao-a.exemplo.com.br não pôde ser entregue. 550 5.1.1", nome="002",
+            em="2026-11-10T13:00:50Z")
+    _rodada()
+    assert _quem_voltou(cl, cid, mid) == (None, False)
