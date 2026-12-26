@@ -25,6 +25,7 @@ conferida com o espelho, esperando o "Validar" (`notas.a_validar`); cada PDF vir
 import datetime
 import json
 import logging
+import re
 import threading
 import time
 
@@ -703,12 +704,18 @@ def aviso_sem_leitura(paradas: list[dict] | None) -> list[dict] | None:
     return [{k: p[k] for k in ("nome", "motivo", "de")} for p in paradas] if paradas else None
 
 
+def _para_quem_voltou(trecho: str | None, destinos: set[str]) -> str | None:
+    """O destinatario de que o aviso fala: o primeiro endereco do texto que estava no e-mail (os outros sao do servidor)."""
+    return next((x for x in map(str.lower, re.findall(r"[\w.%+-]+@[\w.-]+\.[\w-]+", trecho or "")) if x in destinos), None)
+
+
 def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
-    """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id,
-    parcial}}; `parcial`: o e-mail tinha mais de um destinatario, e outro pode ter recebido. O sino e' de cada pessoa e
-    some no clique; este aviso fica na pagina ate' haver sinal de que a nota chegou ou saiu de novo: mensagem do orgao na
-    conversa, mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo envio registrado por fora, ou
-    o processo que o orgao deu ao protocolo."""
+    """As medicoes protocoladas da obra cujo ultimo e-mail da nota voltou como nao entregue: {medicao_id: {envio_id, para,
+    parcial}}. `para`: o endereco que voltou, quando o aviso diz; o da propria empresa, em copia, nao conta. `parcial`: o
+    e-mail tinha mais de um destinatario fora da empresa, e outro pode ter recebido.
+    O sino e' de cada pessoa e some no clique; este aviso fica na pagina ate' haver sinal de que a nota chegou ou saiu de
+    novo: mensagem do orgao na conversa, mensagem da empresa nela depois do aviso (como no pedido do orgao, #1017), novo
+    envio registrado por fora, ou o processo que o orgao deu ao protocolo."""
     saida = {}
     for e in conn.execute(
             "SELECT m.id AS medicao_id, e.id, e.conversa_id, e.remetente, e.para, e.copia, e.cco FROM medicoes m "
@@ -717,21 +724,26 @@ def notas_devolvidas(conn, contrato_id: int) -> dict[int, dict]:
             "WHERE m.contrato_id=? AND m.estado='protocolada' AND COALESCE(e.conversa_id,'')<>'' "
             "AND NOT EXISTS (SELECT 1 FROM protocolos p WHERE p.envio_id=e.id AND (p.numero_orgao IS NOT NULL "
             "OR EXISTS (SELECT 1 FROM siga_processos s WHERE s.protocolo_id=p.id)))", (contrato_id,)).fetchall():
+        empresa = _dominio(e["remetente"])
+        destinos = {x.strip().lower() for c in ("para", "copia", "cco") for x in json.loads(e[c] or "[]")}
         respostas = conn.execute(
-            "SELECT r.remetente, r.assunto, r.recebida_em FROM medicao_respostas_orgao r JOIN envios x ON x.id=r.envio_id "
-            "WHERE x.conversa_id=?", (e["conversa_id"],)).fetchall()
-        voltou = max((r["recebida_em"] for r in respostas
-                      if correio.tipo_do_aviso(r["remetente"], r["assunto"]) == "nao_entregue"), default=None)
-        if voltou is None or any(not correio.aviso_automatico(r["remetente"])
-                                 and _dominio(r["remetente"]) != _dominio(e["remetente"]) for r in respostas):
+            "SELECT r.remetente, r.assunto, r.trecho, r.recebida_em FROM medicao_respostas_orgao r "
+            "JOIN envios x ON x.id=r.envio_id WHERE x.conversa_id=? ORDER BY r.recebida_em, r.id",
+            (e["conversa_id"],)).fetchall()
+        voltaram = [(r["recebida_em"], _para_quem_voltou(r["trecho"], destinos)) for r in respostas
+                    if correio.tipo_do_aviso(r["remetente"], r["assunto"]) == "nao_entregue"]
+        voltaram = [(em, para) for em, para in voltaram if para is None or _dominio(para) != empresa]
+        if not voltaram or any(not correio.aviso_automatico(r["remetente"]) and _dominio(r["remetente"]) != empresa
+                               for r in respostas):
             continue
-        if conn.execute(f"SELECT 1 FROM medicao_mensagens_proprias p WHERE p.conversa_id=? AND p.enviada_em>datetime(?) "
+        em, para = voltaram[-1]
+        if conn.execute("SELECT 1 FROM medicao_mensagens_proprias p WHERE p.conversa_id=? AND p.enviada_em>datetime(?) "
                         f"AND {_DE_FORA_DO_SISTEMA} UNION ALL SELECT 1 FROM medicao_protocolos WHERE medicao_id=? "
                         "AND etapa='nota' AND protocolo_id IS NULL AND desfeita_em IS NULL AND criado_em>datetime(?)",
-                        (e["conversa_id"], voltou, e["medicao_id"], voltou)).fetchone():
+                        (e["conversa_id"], em, e["medicao_id"], em)).fetchone():
             continue
-        destinos = sum(len(json.loads(e[c] or "[]")) for c in ("para", "copia", "cco"))
-        saida[e["medicao_id"]] = {"envio_id": e["id"], "parcial": destinos > 1}
+        saida[e["medicao_id"]] = {"envio_id": e["id"], "para": para,
+                                  "parcial": sum(_dominio(x) != empresa for x in destinos) > 1}
     return saida
 
 

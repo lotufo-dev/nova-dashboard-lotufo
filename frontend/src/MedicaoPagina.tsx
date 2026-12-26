@@ -765,9 +765,9 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   });
   // o e-mail da nota voltou: a pagina segue "Aguardando o órgão", e o sino some no clique. O par que foi no mesmo e-mail diz uma vez
   grupo.filter((x, i) => x.nota_devolvida && grupo.findIndex(o => o.nota_devolvida?.envio_id === x.nota_devolvida!.envio_id) === i).forEach(x => {
-    const { envio_id, parcial } = x.nota_devolvida!;
+    const { envio_id, para, parcial } = x.nota_devolvida!;
     avisos.push({ chave: `nota-devolvida-${envio_id}`, tom: parcial ? "alerta" : "ruim", nome: "e-mail da nota não entregue",
-      texto: `O e-mail da nota voltou sem entrega${parcial ? " para ao menos um destinatário" : ""}.`,
+      texto: `O e-mail da nota ${para ? `para ${para} ` : ""}voltou sem entrega${parcial && !para ? " para ao menos um destinatário" : ""}.`,
       acoes: (passos.includes(2) || podeEditar) && <>{passos.includes(2) && botaoPasso(2, "Ver a mensagem")}
         {podeEditar && botaoPasso(5, "Registrar novo envio")}</> });
   });

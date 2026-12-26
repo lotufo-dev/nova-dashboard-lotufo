@@ -482,7 +482,7 @@ def test_nota_devolvida_fica_na_pagina_depois_de_dispensar_o_sino(api, tmp_path)
     (i,) = cl.get("/api/sino").json()["itens"]
     cl.post(f"/api/correio/respostas/vistas/{i['medicao_id']}", json={"ate": i["ate"], "grupo": i["grupo"]})
     assert cl.get("/api/sino").json()["itens"] == []
-    aviso = {"envio_id": eid, "parcial": False}
+    aviso = {"envio_id": eid, "para": "antigo@orgao-a.exemplo.com.br", "parcial": False}
     assert _devolvidas(cl, cid) == {m1: aviso, m2: aviso, m3: None}
     # a nota mandada de novo pelo sistema noutro e-mail: vale o ultimo
     _envio_da_medicao("protocolo", "conversa-nota-2", m1)
@@ -492,10 +492,28 @@ def test_nota_devolvida_fica_na_pagina_depois_de_dispensar_o_sino(api, tmp_path)
 
 
 def test_nota_devolvida_por_um_de_varios_destinatarios_e_parcial(api, tmp_path):
+    """Conta quem e' de fora: a copia que ficou na empresa nao entrega a nota ao orgao."""
+    cl, cid, _ = api
+    m1, m2 = _planilha(cl, cid, numero=1), _planilha(cl, cid, numero=2)
+    _nota_devolvida(cl, cid, tmp_path, m1, conversa="conversa-1",
+                    para='["antigo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]')
+    _nota_devolvida(cl, cid, tmp_path, m2, conversa="conversa-2",
+                    para='["antigo@orgao-a.exemplo.com.br", "engenharia@lotufo.com"]')
+    assert {m: x["parcial"] for m, x in _devolvidas(cl, cid).items()} == {m1: True, m2: False}
+
+
+def test_copia_da_empresa_devolvida_nao_diz_que_a_nota_voltou(api, tmp_path):
+    """Quem voltou foi o endereco de um colega em copia: o orgao recebeu."""
     cl, cid, _ = api
     mid = _planilha(cl, cid)
-    _nota_devolvida(cl, cid, tmp_path, mid, para='["antigo@orgao-a.exemplo.com.br", "fiscal@orgao-a.exemplo.com.br"]')
-    assert _devolvidas(cl, cid)[mid]["parcial"] is True
+    _estado(mid, "protocolada")
+    eid = _envio_da_medicao("protocolo", "conversa-nota-1", mid)
+    c = db.get_conn()
+    c.execute("UPDATE envios SET para=?, copia=? WHERE id=?",
+              ('["fiscal@orgao-a.exemplo.com.br"]', '["Quem.Saiu@lotufo.com"]', eid)); c.commit(); c.close()
+    _resposta_simulada(tmp_path, "conversa-nota-1", de="postmaster@lotufo.com", assunto="Não entregue: nota fiscal",
+                       texto="A mensagem para quem.saiu@lotufo.com não foi entregue. 550 5.1.1")
+    assert _rodada() == 1 and _devolvidas(cl, cid)[mid] is None
 
 
 def test_nota_que_chegou_por_outro_caminho_deixa_de_avisar(api, tmp_path):
