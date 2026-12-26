@@ -17,7 +17,9 @@ vem do estado: no passo 2 sem a planilha/carta enviada (a MT-PAR, issue #753, em
 colhe a assinatura do fiscal) nada foi ao orgao ainda, e a medicao esta' com a Lotufo. Outra, que vem da resposta
 do orgao (#957, P13): a medicao com pedido em aberto (a resposta classificada "pediu documento" ou "pediu revisao",
 sem envio do sistema naquela medicao depois dela; `respostas_orgao.pedidos_abertos`) esta' com a Lotufo em qualquer
-passo, com o ato "atender_pedido"; no Pagamento ela volta a' lista enquanto o pedido estiver aberto.
+passo, com o ato "atender_pedido"; no Pagamento ela volta a' lista enquanto o pedido estiver aberto. A revisao da
+planilha/carta registrada e nao enviada devolve a medicao ao passo 1 (`medicoes.passo_da_vez`), e com ele a' Lotufo,
+com o ato "enviar_revisao"; a parada conta do dia em que a revisao foi registrada.
 
 PARADA HA' (`_parada`): conta do dia do EVENTO que abriu a situacao da medicao (o `marco` de `linhas_em_andamento`:
 a planilha gerada, o envio da planilha/carta, o boletim, o espelho vigente, o e-mail ao faturamento, a emissao da
@@ -62,7 +64,8 @@ por quem age, e a resposta e' o contrato entre o servidor e a tela:
              "passo": {"numero": 0..6, "nome": str | None, "posicao": n | None, "total": n},
              "passos": [{"numero", "nome", "situacao": "feito" | "atual" | "futuro"}, ...],
              "parada": {"dias_uteis": n | None, "desde": "AAAA-MM-DD" | None, "tom": "neutro" | "alerta" | "ruim" | None} | None,
-             "acao": "iniciar_medicao" | "enviar_planilha" | "registrar_boletim" | "gerar_espelho" | "enviar_espelho"
+             "acao": "iniciar_medicao" | "enviar_planilha" | "enviar_revisao" | "registrar_boletim" | "gerar_espelho"
+                     | "enviar_espelho"
                      | "anexar_nota" | "enviar_nota" | None,
              "siga": None | {"sem_processo": True} | {"sem_processo": False, "processo_id", "setor", "link",
                      "dias_sem_movimentacao", "sobrestado", "lido_em", "situacao_tempo"},   # so' na linha do orgao,
@@ -144,6 +147,8 @@ def acao(passo: int, estado: str, pedido: bool = False) -> str | None:
         return "atender_pedido"
     if com_quem(passo, estado) != "lotufo":
         return None
+    if passo == medicoes.PASSO_PLANILHA and estado == "planilha_enviada":
+        return "enviar_revisao"
     if passo == PASSO_ESPELHOS:
         return "enviar_espelho" if estado == "espelho_gerado" else "gerar_espelho"
     return _ACAO_DO_PASSO[passo]
@@ -316,7 +321,7 @@ def _anteriores(mes: str, abertas: list[dict]) -> dict:
 
 
 # --- a lista de Medicoes, uma fila sem mes (issue #925; o contrato esta' no cabecalho) --------------------------------
-PASSO_NAO_INICIADA, PASSO_PLANILHA = 0, 1
+PASSO_NAO_INICIADA, PASSO_PLANILHA = 0, medicoes.PASSO_PLANILHA
 DIAS_ALERTA_NA_LISTA, DIAS_RUIM_NA_LISTA = 10, 20
 # a medicao com o faturamento (espelho enviado, nota por emitir) ha' este tanto de dias uteis ganha o ato "Anexar PDF
 # da nota" (decisao do dono de 03/12/2026, pedido comum 11: era 10); antes disso a vez e' so' do faturamento

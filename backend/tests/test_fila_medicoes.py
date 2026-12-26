@@ -697,3 +697,61 @@ def test_baixa_so_vale_na_medicao_prevista(conn, cenario):
     r = fila_medicoes.lista(conn, HOJE)
     assert ids["c2"] in _da_lista(r) and ids["c3"] in _da_lista(r)
     assert ids["h4"] in [x["medicao_id"] for x in r["concluidas"]]
+
+
+# --- a revisao da planilha/carta registrada e ainda nao enviada -----------------------------------------------------
+
+def _versao(c, mid, versao, criado_em):
+    c.execute("INSERT INTO medicao_planilhas (medicao_id, versao, valor_pedido_centavos, acumulado_anterior_centavos, "
+              "origem, criado_em, motivo) VALUES (?,?,70001,0,'manual',?,?)",
+              (mid, versao, criado_em, "Ajuste do período" if versao > 1 else None))
+
+
+def test_revisao_nao_enviada_fica_com_a_lotufo_em_todas_as_vistas_ate_sair(conn, cenario):
+    """A planilha/carta foi ao orgao, mas ha' uma versao mais nova registrada e nao enviada: a vez volta ao passo 1,
+    como na pagina da medicao, com a Lotufo, contando do dia da revisao. O dinheiro segue em analise (a 1a versao esta'
+    com o orgao). Enviada a revisao, volta ao orgao."""
+    from app import auditoria, avisos_medicao, medicao_planilhas, medicoes_mes
+    c, mid = conn, cenario["c3"]
+    c.execute("UPDATE orgaos SET regras='{\"prazo_boletim_dias\": 3}'")
+    _versao(c, mid, 1, "2026-11-09 15:00:00")
+    c.commit()
+
+    def leituras():
+        fila = _linhas(fila_medicoes.fila(c, HOJE, MES))[mid]
+        mes = next(x for g in medicoes_mes.mes(c, HOJE)["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+        return [(x["passo"]["nome"], x["com_quem"], x["acao"], x["parada"]["desde"])
+                for x in (fila, _da_lista(fila_medicoes.lista(c, HOJE))[mid], mes)]
+
+    def cobrancas():
+        return [a["medicao_id"] for a in avisos_medicao.avisos(c, HOJE) if a["tipo"] == "pedido_sem_boletim"]
+
+    com_o_orgao = [("Análise do órgão", "orgao", None, "2026-11-10")] * 3
+    assert leituras() == com_o_orgao and mid in cobrancas()
+
+    # duas revisoes por enviar: a vez e' da Lotufo desde a primeira. 01:00 UTC do dia 14 e' dia 13 em Cuiaba
+    _versao(c, mid, 2, "2026-11-14 01:00:00")
+    _versao(c, mid, 3, "2026-11-17 15:00:00")
+    c.commit()
+    assert leituras() == [("Planilha e carta", "lotufo", "enviar_revisao", "2026-11-13")] * 3
+    assert mid not in cobrancas()               # nao se cobra do orgao o que falta a Lotufo mandar
+    f = fila_medicoes.fila(c, HOJE, MES)
+    assert f["numeros"]["com"]["orgao"]["quantidade"] == 3 and f["numeros"]["com"]["lotufo"]["quantidade"] == 4
+    quadro = next(x for g in f["quadro"] for x in g["linhas"] if x["obra"] == "Obra C")
+    assert [(p["numero"], p["situacao"]) for p in quadro["passos"]][:3] == [(1, "atual"), (2, "futuro"), (3, "futuro")]
+    assert quadro["passos"][0]["parada"]["desde"] == "2026-11-13"
+    mes = medicoes_mes.mes(c, HOJE)
+    linha = next(x for g in mes["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
+    assert (linha["etapa"], linha["valor_centavos"], linha["siga"]) == ("em_analise", 70001, None)
+    assert next(e for e in mes["faixas"]["todos"]["etapas"] if e["etapa"] == "em_analise")["valor_centavos"] == 70001
+
+    with db.mutacao(c):
+        auditoria.registrar(c, None, medicao_planilhas.ENVIO, "medicao", mid, None, {"versao": 3})
+    assert leituras() == com_o_orgao and mid in cobrancas()
+
+
+def test_revisao_nao_enviada_com_pedido_do_orgao_segue_como_atender_pedido():
+    """O pedido do orgao em aberto continua mandando no ato, antes e depois de registrar a revisao (#957)."""
+    assert fila_medicoes.acao(1, "planilha_enviada") == "enviar_revisao"
+    assert fila_medicoes.acao(1, "planilha_enviada", pedido=True) == "atender_pedido"
+    assert fila_medicoes.acao(1, "planilha_gerada") == "enviar_planilha"

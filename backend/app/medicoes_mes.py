@@ -98,6 +98,7 @@ class _Contexto:
         self.sem_fluxo = medicoes.sem_fluxo(conn)
         self.pedidos = fila_medicoes.pedidos(conn)      # #957: pedido do orgao em aberto, com a Lotufo
         self.reenvios = planilha_envio.a_reenviar(conn)
+        self.revisoes = planilha_envio.revisoes_a_enviar(conn)
 
     def medicoes_de(self, competencias) -> tuple[list[dict], set[int]]:
         """As medicoes das competencias, sem as com baixa, e as obras que tem medicao com baixa nelas: a baixada nao
@@ -112,7 +113,7 @@ class _Contexto:
                 {cid for cid, comp in self.baixas_na if comp in competencias})
 
     def passo(self, m: dict) -> int:
-        return medicoes.passo_do_estado(m["estado"], self.passos_de(m))
+        return medicoes.passo_da_vez(m, self.passos_de(m), self.revisoes)
 
     def entra_como_nao_iniciada(self, o: dict, competencia: str) -> bool:
         inicio = self.inicio.get(o["id"])
