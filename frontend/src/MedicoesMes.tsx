@@ -148,7 +148,7 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
 
 export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; busca: Busca; ir: Ir }) {
   const pedida = [busca.competencia, busca.mes].find(c => COMPETENCIA.test(c ?? "")) ?? "";
-  const { dados, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
+  const { dados: lidos, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
   const baixador = useBaixar();
   const [csvPedido, setCsvPedido] = useState("");
   const opera = usuario.perfil !== "diretoria";
@@ -158,10 +158,12 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   // a competencia do titulo: a pedida, ja' na troca; sem pedido, a do servidor (ou a de hoje menos um, enquanto le)
   const [atual, setAtual] = useState(pedida);
   useEffect(() => { setAtual(pedida); }, [pedida]);
-  const emTrabalho = dados?.em_trabalho ?? compSoma(mesAtualLocal(), -1);
-  const comp = atual || dados?.competencia || emTrabalho;
+  const emTrabalho = lidos?.em_trabalho ?? compSoma(mesAtualLocal(), -1);
+  const comp = atual || lidos?.competencia || emTrabalho;
+  // a leitura do mes pedido falhou e a que ficou e' de outro: nada dela vai para a tela (faixa, contratantes, contagem)
+  const dados = erro && lidos?.competencia !== comp ? null : lidos;
   const trocando = !!dados && lendo && dados.competencia !== comp;
-  const primeira = dados?.primeira ?? "2025-01";
+  const primeira = lidos?.primeira ?? "2025-01";
   const ir_ = (c: string) => trocarBusca({ competencia: c === emTrabalho ? null : c, mes: null, etapa: null });
 
   const todas = dados ? dados.grupos.flatMap(g => g.linhas) : [];
@@ -327,14 +329,6 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
           </table>
         </div>
       </>
-    );
-  } else if (erro && !trocando && dados.competencia !== comp) {
-    corpo = (
-      <div className="k-cartao__corpo med-miolo">
-        <Falha titulo={`Não foi possível ler ${compLonga(comp)}.`} aoTentar={tentar} tentando={lendo}>
-          {erro} Nenhum número de outro mês é mostrado no lugar.
-        </Falha>
-      </div>
     );
   } else if (todas.length === 0) {
     corpo = (
