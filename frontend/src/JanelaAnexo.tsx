@@ -65,6 +65,8 @@ const MOTIVO_CORRIGIR_FOLHA = "Escolha a empresa certa e salve. A troca fica reg
 
 type RespostaSalvar = {
   documento?: string; entidade_id?: number; entidade?: string; tipo?: string; validade?: string; competencia?: string; leitura?: string;
+  /** a folha do DP que estava anexada em outro mês: um arquivo vale num mês só, e aquele volta a faltar */
+  saiu_de?: { competencia: string } | null;
 };
 /** O que foi salvo, para a pagina reler e marcar a linha ("Salva agora"). A pagina pode devolver um complemento da
  *  mensagem da ficha (Documentos: "Fora de A renovar agora e da cobrança de amanhã."). */
@@ -272,6 +274,7 @@ const JanelaAnexo = forwardRef<AnexarRef, {
         mensagem = `Salva: ${r.entidade} · ${ROTULO_TIPO[r.tipo ?? ""] ?? r.tipo} · válida até ${fmtDataPura(r.validade ?? "")}`
           + (r.leitura === "manual" ? " · informada manualmente" : "");
       }
+      if (r.saiu_de) mensagem += `. Este arquivo saiu de ${fmtCompetencia(r.saiu_de.competencia)}`;
       atualizar(f.id, { estado: "gravada", mensagem });
       falar(mensagem);
       if (focarProxima) {

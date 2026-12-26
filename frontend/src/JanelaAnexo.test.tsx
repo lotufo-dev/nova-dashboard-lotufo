@@ -337,6 +337,19 @@ it.each([
   expect((within(c).getByLabelText("Competência") as HTMLInputElement).value).toBe(esperada);
 });
 
+it("folha que estava em outro mês: a resposta diz de onde o arquivo saiu", async () => {
+  vi.mocked(apiForm)
+    .mockResolvedValueOnce({ ok: false, motivo: "pdf-longo", digitavel: true, mensagem: "Informe a empresa e a competência.",
+      lidos: { documento: "regularidade", competencia: null, candidatas: [] } })
+    .mockResolvedValueOnce({ id: 6, saiu_de: { competencia: "2026-10" } });
+  render(<Teste empresaPadrao={EMPRESAS[1]} />);
+  anexar(pdf("scan.pdf"));
+  const c = await waitFor(() => { const f = ficha("scan.pdf"); within(f).getByText("Digite os dados"); return f; });
+  fireEvent.change(within(c).getByLabelText("Competência"), { target: { value: "2026-11" } });
+  fireEvent.click(within(c).getByRole("button", { name: "Salvar" }));
+  await within(c).findByText("Salva: Construtora Beta Ltda · regularidade mensal de 11/2026. Este arquivo saiu de 10/2026");
+});
+
 it("folha que cita duas empresas: a escolha fica entre elas (a da página, se não citada, não vem marcada)", async () => {
   const tres = [...EMPRESAS, { entidade_id: 3, entidade: "Construtora Gama Ltda", cnpj: "31200303000181" }] as EmpresaDoc[];
   vi.mocked(apiForm).mockResolvedValueOnce({ ok: false, motivo: "regularidade-sem-empresa", digitavel: true, mensagem: "Folha do DP de 08/2026: empresa não identificada no cadastro.",

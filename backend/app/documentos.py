@@ -390,6 +390,15 @@ def registrar_regularidade(conn, usuario_id: int, entidade_id: int, competencia:
     return rid
 
 
+def saiu_de(conn, regularidade_id: int) -> dict | None:
+    """De onde o anexo `regularidade_id` tirou o arquivo: o mes em que ele valia ate' ali (`_ULTIMO_ANEXO`). None quando
+    o arquivo e' novo ou foi anexado de novo no mesmo mes."""
+    r = conn.execute("SELECT r.competencia AS agora, d.competencia FROM regularidades r JOIN regularidades d "
+                     "ON d.entidade_id=r.entidade_id AND d.sha256=r.sha256 AND d.id<r.id WHERE r.id=? "
+                     "ORDER BY d.id DESC LIMIT 1", (regularidade_id,)).fetchone()
+    return None if r is None or r["competencia"] == r["agora"] else {"competencia": r["competencia"]}
+
+
 def regularidade_vigente(conn, entidade_id: int) -> dict | None:
     r = conn.execute(f"SELECT * FROM regularidades r WHERE entidade_id=? AND {_ULTIMO_ANEXO} "
                      "ORDER BY competencia DESC, id DESC LIMIT 1", (entidade_id,)).fetchone()

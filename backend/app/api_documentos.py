@@ -202,7 +202,7 @@ def regularidade(arquivo: UploadFile = File(...),
                                                 lida_no_pdf=do_pdf is not None)
     except ValueError as v:
         raise HTTPException(422, str(v))
-    return {"id": rid, "corrigido": lido is not None}
+    return {"id": rid, "corrigido": lido is not None, "saiu_de": documentos.saiu_de(conn, rid)}
 
 
 @router.get("/api/documentos/regularidades/{rid}/arquivo")

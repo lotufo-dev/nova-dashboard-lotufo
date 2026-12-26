@@ -171,6 +171,25 @@ def test_folha_trocada_se_corrige_anexando_de_novo(client_admin, monkeypatch):
     assert repetida.status_code == 422 and "já está anexado" in repetida.json()["detail"]
 
 
+def test_folha_que_sai_do_mes_certo_diz_de_onde_saiu(client_admin, monkeypatch):
+    """Outubro certo, o arquivo dele anexado como novembro por engano, e depois o de novembro: a resposta que tira a
+    folha de outubro diz isso, porque o mes volta a faltar."""
+    monkeypatch.setattr(tempo, "hoje_local", lambda: datetime.date(2026, 12, 25))
+
+    def anexa(texto, competencia):
+        r = client_admin.post("/api/documentos/regularidades", data={"entidade_id": "1", "competencia": competencia},
+                              files={"arquivo": ("folha.pdf", _pdf_com_texto(texto), "application/pdf")})
+        assert r.status_code == 201
+        return r.json()["saiu_de"]
+    assert anexa("outubro", "2026-10") is None
+    assert anexa("outubro", "2026-11") == {"competencia": "2026-10"}
+    assert anexa("novembro", "2026-11") is None
+    assert anexa("outubro", "2026-10") == {"competencia": "2026-11"}
+    assert anexa("novembro de novo", "2026-11") is None and anexa("novembro", "2026-11") is None    # o mesmo mes
+    e = next(x for x in client_admin.get("/api/documentos").json()["empresas"] if x["entidade_id"] == 1)
+    assert {x["competencia"] for x in e["regularidades_anexadas"]} == {"2026-10", "2026-11"}
+
+
 def _contrato_que_exige(tipos: list[str]) -> int:
     import json
     conn = db.get_conn()
