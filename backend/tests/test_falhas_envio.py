@@ -1,10 +1,13 @@
 """Minha conta (docs/adr/0029, migracao 108): a recusa da conta Microsoft, o envio que nao saiu, a conferencia ao abrir
 a tela, o remetente da cobranca, a conta suspensa na troca de senha e a coluna Local. Pessoas pelo papel; dados
 ficticios (`@exemplo.com.br`, faixa de rede privada)."""
+import contextlib
 import datetime
+import io
 import json
 import os
 import time
+import urllib.request
 
 import pytest
 
@@ -13,6 +16,7 @@ from tests.conftest import novo_contrato
 
 SENHA = "senha-forte-123"
 UTC = datetime.timezone.utc
+_POST_FORM, _HTTP = graph._post_form, correio._http        # os de verdade: a fixture abaixo os troca
 
 
 @pytest.fixture(autouse=True)
@@ -390,6 +394,69 @@ def test_cobranca_que_falha_com_a_conta_boa_tambem_marca_o_cartao(client, eng):
 
 
 # --- status: remetente da cobranca, envio desligado, redirecionamento ----------------------------------------
+
+def _cobranca_no_cadastro(conn, email, monkeypatch):
+    """Cobranca configurada e uma certidao a renovar."""
+    from app import cobranca_certidoes
+    with db.mutacao(conn):
+        conn.execute("INSERT INTO cadastro_geral (chave, valor) VALUES ('cobranca_certidoes', ?)",
+                     (json.dumps({"para": ["resp@exemplo.com.br"], "enviada_por": [email]}),))
+    item = {"tipo_id": conn.execute("SELECT id FROM certidao_tipos LIMIT 1").fetchone()[0],
+            "entidade_id": conn.execute("SELECT id FROM entidades LIMIT 1").fetchone()[0], "entidade": "Empresa",
+            "tipo": "FGTS", "situacao": "faltando", "validade": None, "proximo_protocolo": None, "link_emissao": None}
+    monkeypatch.setattr(cobranca_certidoes.documentos, "renovar_agora", lambda conn, hoje: [item])
+
+
+def _onde_aparece(conn, eng):
+    from app import monitoramento, registro_envios
+    e = next(s for s in monitoramento.situacao(conn)["servicos"] if s["chave"] == "emails")
+    return (e["nivel"], e["linhas"][0]["selo"],
+            [i["titulo"] for i in sino.itens(conn, {"id": eng["id"], "perfil": "admin"}) if "Cobrança" in i["titulo"]],
+            [x["falha"]["texto"] for x in registro_envios.listar(conn, "7")["envios"] if x.get("falha")])
+
+
+@pytest.mark.parametrize("pagina_em", ["login", "graph"])
+def test_pagina_no_lugar_da_microsoft_e_cobranca_nao_enviada(client, eng, monkeypatch, pagina_em):
+    """Um filtro da rede responde uma pagina (HTTP 200) no lugar da Microsoft: a cobranca nao saiu, e o cartao, o sino e
+    Envios dizem isso; a rodada seguinte tenta de novo."""
+    from app import cobranca_certidoes
+    pagina, token = b"<html><body>Acesso bloqueado</body></html>", b'{"access_token": "A", "expires_in": 3600}'
+    monkeypatch.setattr(graph, "_post_form", _POST_FORM)
+    monkeypatch.setattr(correio, "_http", _HTTP)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: contextlib.closing(
+        io.BytesIO(pagina if pagina_em == "login" else token)))
+    monkeypatch.setattr(graph._SEM_REDIRECT, "open", lambda *a, **k: contextlib.closing(io.BytesIO(pagina)))
+    conn = db.get_conn()
+    _cobranca_no_cadastro(conn, eng["email"], monkeypatch)
+    for minuto in (0, 10):
+        assert cobranca_certidoes.rodada(conn, datetime.datetime(2026, 12, 1, 9, minuto)) == []
+    assert falhas_envio.abertas(conn)[0]["tentativas"] == 2
+    assert _onde_aparece(conn, eng) == ("falha", "Não enviada", ["Cobrança de certidões: 1 e-mail não enviado"],
+                                        ["O serviço de e-mail não respondeu."])
+    conn.close()
+
+
+def test_cobranca_que_para_por_qualquer_erro_antes_do_envio_fica_registrada(client, eng, monkeypatch):
+    """Ninguem ve este envio na hora: o erro que ninguem previu tambem vira e-mail nao enviado. O que pode ter saido
+    nao: ele segura a reserva do dia."""
+    from app import cobranca_certidoes
+    conn = db.get_conn()
+    _cobranca_no_cadastro(conn, eng["email"], monkeypatch)
+
+    def quebra(erro):
+        def cliente(*a, **k):
+            raise erro
+        monkeypatch.setattr(correio, "cliente", cliente)
+    quebra(KeyError("id"))
+    with pytest.raises(KeyError):                                # a rodada segue para o log, como antes
+        cobranca_certidoes.rodada(conn, datetime.datetime(2026, 12, 1, 9))
+    assert _onde_aparece(conn, eng) == ("falha", "Não enviada", ["Cobrança de certidões: 1 e-mail não enviado"],
+                                        ["O envio pelo serviço de e-mail falhou; o detalhe está no log do servidor."])
+    quebra(correio.EnvioIncerto(None, "x", ["resp@exemplo.com.br"]))
+    assert cobranca_certidoes.rodada(conn, datetime.datetime(2026, 12, 2, 9)) == []
+    assert len(falhas_envio.abertas(conn)) == 1
+    conn.close()
+
 
 def test_status_diz_quem_envia_a_cobranca_e_o_envio_desligado(client, eng, monkeypatch):
     conn = db.get_conn()

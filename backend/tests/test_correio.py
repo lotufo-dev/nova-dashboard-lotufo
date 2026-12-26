@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import urllib.error
 import urllib.request
@@ -188,6 +190,28 @@ def test_send_sem_resposta_clara_e_envio_incerto_e_nao_apaga_nada(conn, monkeypa
     assert erro.value.assunto == "Assunto S2" and erro.value.mensagem_id is None
     assert not _apagou(falso)
     assert conn.execute("SELECT COUNT(*) FROM envios").fetchone()[0] == 0
+
+
+def test_pagina_no_lugar_da_resposta_vale_como_servico_inacessivel(conn, monkeypatch):
+    """HTTP 200 com uma pagina (filtro da rede) ou com um JSON que nao e' objeto: nao e' resposta da Microsoft. No /send,
+    o envio e' incerto e nada se apaga; antes dele, e' erro do Graph sem status."""
+    from app import copia_dono_envio
+    pedidos, corpo = [], {"/me": b'{"mail": "maria@l.com"}', "/me/messages": b'{"id": "R"}'}
+
+    def abrir(req, timeout=None):
+        caminho = req.full_url.replace(graph.GRAPH, "")
+        pedidos.append((req.get_method(), caminho))
+        return contextlib.closing(io.BytesIO(corpo.get(caminho, b"<html>bloqueado</html>")))
+    graph.gravar_token(correio.arquivo_token(1), "refresh")
+    monkeypatch.setattr(graph.Token, "acesso", lambda self: "TOKEN")
+    monkeypatch.setattr(graph._SEM_REDIRECT, "open", abrir)
+    with pytest.raises(correio.EnvioIncerto):
+        correio.enviar_e_registrar(conn, {"id": 1}, "teste", ["a@l.com"], [], "Assunto", "<p/>", [])
+    assert pedidos[-1] == ("POST", "/me/messages/R/send")
+    for corpo["/me"] in (b"<html>bloqueado</html>", b'"bloqueado"', b"\xff\xfe"):
+        with pytest.raises(graph.ErroGraph) as erro:
+            correio._http("GET", graph.GRAPH + "/me", bearer="TOKEN")
+        assert erro.value.status is None and copia_dono_envio.motivo(erro.value) == copia_dono_envio.SERVICO_FORA
 
 
 def test_falha_antes_do_send_continua_erro_do_graph_e_apaga_o_rascunho(conn, monkeypatch):
