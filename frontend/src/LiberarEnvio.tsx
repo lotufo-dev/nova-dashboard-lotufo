@@ -4,7 +4,8 @@ import Falha from "./Falha";
 
 // Reserva de envio presa (10/10/2026): o servidor nao a toma sozinho, porque nao sabe se o e-mail saiu. Quem
 // decide e' a pessoa, depois de conferir a caixa de Enviados de quem iniciou o envio; a liberacao fica na auditoria com o motivo e a
-// declaracao. O servidor recusa liberar antes de 15 minutos (o envio do outro pode ainda estar saindo).
+// declaracao. O servidor recusa liberar antes de 15 minutos (o envio do outro pode ainda estar saindo). Quando ele sabe
+// que o e-mail saiu (`ja_saiu`) nao ha' o que liberar: o mesmo pedido conclui o registro do envio, sem motivo nem declaracao.
 
 /** `detail` do 409 de envio reservado (envio_reserva.EnvioEmAndamento.detalhe). */
 export type Reserva = {
@@ -12,7 +13,11 @@ export type Reserva = {
   liberavel_a_partir_de: string | null;
   /** Issue #482: envio em partes (copia do dono): qual parte esta' presa e o assunto a procurar nos Enviados. */
   parte?: number | null; partes?: number | null; assunto?: string | null;
+  /** O sistema sabe que o e-mail saiu (a `mensagem` diz quando e por qual conta): falta so' concluir o registro. */
+  ja_saiu?: boolean;
 };
+/** A resposta de POST /api/envios/liberar: `concluido` quando o e-mail tinha saido e o registro foi concluido. */
+export type Liberacao = { ok: boolean; concluido?: string };
 
 export function envioReservado(e: unknown): e is ApiErro & { corpo: Reserva } {
   return e instanceof ApiErro && e.status === 409 && e.corpo?.codigo === "ENVIO_RESERVADO";
@@ -35,19 +40,29 @@ export default function LiberarEnvio({ tabela, id, reserva, aoLiberar, textoLibe
   const [conferi, setConferi] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
-  const [liberado, setLiberado] = useState(false);
+  const [liberado, setLiberado] = useState("");
 
-  if (liberado) return <p className="feito" role="status">{textoLiberado ?? "Trava removida. Confira os dados e envie de novo."}</p>;
+  if (liberado) return <p className="feito" role="status">{liberado}</p>;
 
   async function liberar() {
     setOcupado(true); setErro("");
     try {
-      await api("/api/envios/liberar", { method: "POST",
+      const r = await api<Liberacao>("/api/envios/liberar", { method: "POST",
         body: JSON.stringify({ tabela, id, justificativa: motivo, conferi_enviados: conferi }) });
-      setLiberado(true);
+      setLiberado(r?.concluido ?? textoLiberado ?? "Trava removida. Confira os dados e envie de novo.");
       aoLiberar();
     } catch (e) { setErro(mensagemDeErro(e)); } finally { setOcupado(false); }
   }
+
+  if (reserva?.ja_saiu) return (
+    <div className="campo">
+      <span className="campo__nota">{reserva.mensagem}</span>
+      <div>
+        <button type="button" className="btn btn--pequeno" disabled={ocupado} onClick={() => void liberar()}>Concluir registro</button>
+      </div>
+      {erro && <Falha>{erro}</Falha>}
+    </div>
+  );
 
   return (
     <div className="campo">

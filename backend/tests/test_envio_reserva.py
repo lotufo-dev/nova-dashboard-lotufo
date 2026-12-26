@@ -52,6 +52,47 @@ def sempre_travado(*a, **k):
     raise sqlite3.OperationalError("database is locked")
 
 
+def marca_final_falha(monkeypatch):
+    """O e-mail sai e fica em `envios`; a marca final, que comeca soltando a reserva, pega o banco ocupado uma vez."""
+    from app import envio_reserva
+    original, vezes = envio_reserva.liberar, []
+
+    def ocupado_uma_vez(conn, tabela, id_):
+        vezes.append(1)
+        if len(vezes) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return original(conn, tabela, id_)
+    monkeypatch.setattr(envio_reserva, "liberar", ocupado_uma_vez)
+
+
+def passar_minutos(tabela, minutos=20):
+    c = db.get_conn()
+    c.execute(f"UPDATE {tabela} SET envio_reservado_em=datetime(envio_reservado_em, ?)", (f"-{minutos} minutes",))
+    c.execute("UPDATE envios SET enviado_em=datetime(enviado_em, ?)", (f"-{minutos} minutes",))
+    c.commit()
+    c.close()
+
+
+def concluir_o_registro(cl, tabela, id_) -> dict:
+    """O "Concluir registro" da tela, sem motivo nem declaracao. Devolve o evento `envio.concluir`, ja' conferido."""
+    pedido = {"tabela": tabela, "id": id_, "justificativa": "", "conferi_enviados": False}
+    r = cl.post("/api/envios/liberar", json=pedido)
+    assert r.status_code == 422 and "pode ainda estar saindo" in r.json()["detail"], r.text
+    passar_minutos(tabela)
+    r = cl.post("/api/envios/liberar", json=pedido)
+    assert r.status_code == 200 and "O registro do envio foi concluído" in r.json()["concluido"], r.text
+    c = db.get_conn()
+    linha = c.execute(f"SELECT envio_id, envio_reservado_em FROM {tabela} WHERE id=?", (id_,)).fetchone()
+    eventos = [r[0] for r in c.execute("SELECT depois FROM audit_log WHERE acao='envio.concluir'")]
+    enviados = c.execute("SELECT id FROM envios ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert c.execute("SELECT 1 FROM audit_log WHERE acao='envio.liberar'").fetchone() is None
+    c.close()
+    assert tuple(linha) == (enviados, None) and len(eventos) == 1
+    r = cl.post("/api/envios/liberar", json=pedido)      # o segundo clique nao conclui de novo
+    assert r.status_code == 422
+    return json.loads(eventos[0])
+
+
 def _protocolo(c, ids):
     return protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
 
@@ -146,6 +187,14 @@ def test_todo_envio_com_reserva_diz_ao_correio_qual_e_ela(arquivo):
     chamadas = [n for n in ast.walk(ast.parse(texto)) if isinstance(n, ast.Call)
                 and getattr(n.func, "attr", None) == "enviar_e_registrar"]
     assert chamadas and all(any(k.arg == "reserva" for k in n.keywords) for n in chamadas)
+
+
+def test_toda_tabela_com_reserva_sabe_concluir_o_registro():
+    import importlib
+    from app import envio_reserva
+    assert set(envio_reserva._MARCAR) == set(envio_reserva.TABELAS)
+    for modulo, funcao in envio_reserva._MARCAR.values():
+        assert callable(getattr(importlib.import_module(f"app.{modulo}"), funcao))
 
 
 def test_erro_de_reserva_vem_estruturado(cenario):

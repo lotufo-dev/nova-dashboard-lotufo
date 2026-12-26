@@ -6,11 +6,11 @@ import threading
 
 import pytest
 
-from app import correio, db, envio_reserva, tempo
+from app import correio, db, envio_reserva, planilha_envio, tempo
 from tests.test_api_planilha_envio import (_corpo, _enviada, _fora, _linha, _medicao, _peca, _planilha, _resposta_simulada,
                                            _revisar, _usuario, api)  # noqa: F401 (fixture)
 from tests.test_correio import _msg, caixa_com_recado_interno, conferir_que_o_recado_nao_foi
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
 
 
 def _enviados(tmp_path) -> list[dict]:
@@ -351,3 +351,21 @@ def test_revisao_depois_do_complemento_nao_repete_o_re(api):
     pv = cl.post(f"/api/medicoes/{mid}/envio-planilha/previa", json={"numero_oficio": "338"}).json()
     assert pv["resposta"]["assunto"].startswith("RE: CT-337-LT-2026")
     assert pv["assunto"] == pv["resposta"]["assunto"] and not pv["assunto"].startswith("RE: RE:")
+
+
+def test_complemento_que_saiu_sem_a_marca_final_conclui_o_registro(api, monkeypatch, tmp_path):
+    cl, cid, _ = api
+    mid, _, _ = _enviada(cl, cid)
+    _foto(cl, mid)
+    _, corpo = _complemento(cl, mid)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento", json=corpo).status_code == 500
+    s = _medicao(cl, mid)["envio_planilha"]["reserva"]
+    assert s["tabela"] == "medicao_complemento_envios" and "Este e-mail já saiu" in s["ja_saiu"]
+    concluir_o_registro(cl, s["tabela"], s["id"])
+    ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao=?", planilha_envio.COMPLEMENTO)["depois"])
+    assert ev["documentos"] == [a["nome"] for a in corpo["anexos_previa"]] and ev["na_conversa"] is True
+    # o documento ja' foi: nao ha' outro complemento a mandar
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/complemento/previa")
+    assert r.status_code == 422 and r.json()["detail"] == "Nenhum documento novo para enviar"
+    assert len(_enviados(tmp_path)) == 2

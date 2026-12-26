@@ -1396,8 +1396,12 @@ def conferir_espelho_da_planilha(conn, ja: dict, numero: int, tipo: str, compete
             and conn.execute("SELECT 1 FROM medicao_planilhas WHERE medicao_id=? LIMIT 1", (ja["id"],)).fetchone() is None):
         return
     # uma versao saindo pelo sistema (reserva ativa) segura o espelho: o e-mail ainda vai registrar o envio dela
-    if conn.execute("SELECT 1 FROM medicao_planilha_envios WHERE medicao_id=? AND envio_id IS NULL "
-                    "AND envio_reservado_em IS NOT NULL", (ja["id"],)).fetchone() is not None:
+    presa = conn.execute("SELECT id FROM medicao_planilha_envios WHERE medicao_id=? AND envio_id IS NULL "
+                         "AND envio_reservado_em IS NOT NULL", (ja["id"],)).fetchone()
+    if presa is not None:
+        from app import envio_reserva
+        if saiu := envio_reserva.ja_saiu(conn, "medicao_planilha_envios", presa["id"]):
+            raise ValueError(f"Envio da planilha/carta da {nome_medicao(numero, tipo)}: {saiu}")
         raise ValueError(f"A planilha/carta da {nome_medicao(numero, tipo)} está sendo enviada ao protocolo: aguarde "
                          "o envio terminar (ou libere o envio preso) antes de gerar o espelho")
     # revisao registrada e ainda nao enviada (rodada extra, PR #382): o espelho a levaria a `espelho_gerado`, onde ela

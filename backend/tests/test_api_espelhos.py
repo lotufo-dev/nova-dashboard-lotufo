@@ -3,7 +3,7 @@ import threading
 
 import pytest
 from app import auth, cadastro_aplicar, correio, db, espelhos, graph, medicoes
-from tests.test_envio_reserva import CorreioFalso, sempre_travado
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha, sempre_travado
 from tests.test_cadastro_aplicar import _cad_com_espelho
 from tests.test_cadastro_arquivos import _modelo_completo
 from tests.conftest import _pdf_com_texto
@@ -650,3 +650,39 @@ def test_api_anexo_fora_na_medicao_do_escape(client_admin, ambiente_api):
     r = client_admin.post(f"/api/medicoes/{mid}/anexos-fora", data={"tipo": "oficio"},
                           files={"arquivo": ("x.pdf", pdf, "application/pdf")})
     assert r.status_code == 422 and "carta ou a planilha" in r.json()["detail"]
+
+
+# --- o e-mail que saiu com a marca final por gravar, e o que ficou sem confirmacao --------------------------------
+
+@pytest.mark.parametrize("reenvio", [False, True])
+def test_espelho_que_saiu_sem_a_marca_final_conclui_o_registro(client_admin, ambiente_api, monkeypatch, reenvio):
+    """Tambem no reenvio confirmado, em que o registro por fora nao cabe (a versao ja' tem um envio)."""
+    eid, corpo = _pronto(client_admin, ambiente_api)
+    falso = CorreioFalso()
+    monkeypatch.setattr(correio, "cliente", falso)
+    if reenvio:
+        assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 200
+        c = db.get_conn()
+        c.execute("UPDATE envios SET enviado_em=datetime(enviado_em,'-1 day')"); c.commit(); c.close()
+        corpo = {**corpo, "reenviar": True}
+    marca_final_falha(monkeypatch)
+    assert client_admin.post(f"/api/espelhos/{eid}/enviar", json=corpo).status_code == 500
+    r = client_admin.post(f"/api/espelhos/{eid}/enviar", json={**corpo, "reenviar": True})
+    assert r.status_code == 409 and r.json()["detail"]["ja_saiu"] is True
+    if not reenvio:
+        r = client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"})
+        assert r.status_code == 422 and "conclua o registro do envio" in r.json()["detail"]
+    concluir_o_registro(client_admin, "espelhos", eid)
+    assert client_admin.get(f"/api/espelhos/{eid}").json()["medicoes"][0]["estado"] == "espelho_enviado"
+    assert len(falso.enviados) == (2 if reenvio else 1)
+
+
+def test_registro_por_fora_encerra_o_espelho_sem_confirmacao_e_nao_se_desfaz(client_admin, ambiente_api):
+    eid, _ = _pronto(client_admin, ambiente_api)
+    c = db.get_conn()
+    c.execute("UPDATE espelhos SET envio_reservado_em=datetime('now','-20 minutes'), envio_reservado_por=1 WHERE id=?", (eid,))
+    c.commit(); c.close()
+    assert client_admin.post(f"/api/espelhos/{eid}/envio-externo", json={"enviado_em": "2026-10-20"}).status_code == 200
+    assert _estado(eid) == ({"envio_id": None, "envio_reservado_em": None}, 0)
+    r = client_admin.post(f"/api/espelhos/{eid}/envio-externo/desfazer")
+    assert r.status_code == 409 and "encerrou o envio retido" in r.json()["detail"]

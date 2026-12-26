@@ -9,7 +9,7 @@ import pytest
 from app import (cadastro_aplicar, contratos, correio, db, envio_reserva, medicao_planilhas, planilha_envio, protocolo,
                  tempo)
 from tests.test_api_medicoes import XLSX, _arquivos_planilha
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
 from tests.test_protocolo import CARTAS, _contrato
 
 PECAS = [{"tipo": "boletim", "rotulo": "Memória de cálculo da medição", "exigida": True, "naturezas": ["execucao"]},
@@ -1509,3 +1509,45 @@ def test_devolucao_posterior_nao_apaga_o_recebimento_ja_registrado(api, tmp_path
     (tmp_path / "sim" / "respostas" / conv["conversa_id"] / "001.json").unlink()
     assert len(cl.post("/api/correio/respostas/ler").json()["novas"]) == 1
     assert cl.get(f"/api/medicoes/{mid}").json()["estado"] == "planilha_enviada"
+
+
+# --- o e-mail que saiu com a marca final por gravar, e o que ficou sem confirmacao --------------------------------
+
+def test_planilha_que_saiu_sem_a_marca_final_conclui_o_registro(api, monkeypatch, tmp_path):
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv)).status_code == 500
+    s = cl.get(f"/api/medicoes/{mid}").json()["envio_planilha"]["reserva"]
+    assert s["ja_saiu"].startswith("Este e-mail já saiu em ") and "conclua o registro do envio" in s["ja_saiu"]
+    # os outros atos dizem que saiu, em vez de mandar esperar ou liberar
+    assert _fora(cl, mid).json()["detail"] == s["ja_saiu"]
+    assert concluir_o_registro(cl, s["tabela"], s["id"])["reserva_id"] == s["id"]
+    d = _medicao(cl, mid)
+    assert (d["estado"], d["planilha_enviada_em"], d["envio_planilha"]["reserva"]) == \
+        ("planilha_enviada", tempo.hoje_local().isoformat(), None)
+    [e] = d["envio_planilha"]["envios"]
+    assert (e["origem"], e["numero_oficio"]) == ("sistema", "CT-337-LT-2026")
+    ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao='medicao.planilha_envio'")["depois"])
+    assert ev["versao"] == 1 and ev["pendencias"] == pv["pendencias"]
+    assert len(list((tmp_path / "sim" / "enviados").glob("*.json"))) == 1
+
+
+def test_registro_por_fora_encerra_a_planilha_sem_confirmacao_e_nao_se_desfaz(api):
+    """Desfeito, o envio pelo sistema reabriria sem a reserva, e o e-mail pode ter saido."""
+    cl, cid, _ = api
+    mid, pv = _pronta(cl, cid)
+    c = db.get_conn()
+    pid = c.execute("SELECT id FROM medicao_planilhas WHERE medicao_id=?", (mid,)).fetchone()[0]
+    c.execute("INSERT INTO medicao_planilha_envios (medicao_id, planilha_id, envio_reservado_em, envio_reservado_por) "
+              "VALUES (?,?,datetime('now','-20 minutes'),1)", (mid, pid))
+    c.commit(); c.close()
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha", json=_corpo(pv))
+    assert r.status_code == 409 and "se saiu, registre o envio externo" in r.json()["detail"]["mensagem"]
+    r = _fora(cl, mid)
+    assert r.status_code == 201, r.text
+    assert _linha("SELECT envio_reservado_em FROM medicao_planilha_envios") == {"envio_reservado_em": None}
+    ev = json.loads(_linha("SELECT depois FROM audit_log WHERE acao='medicao.planilha_envio'")["depois"])
+    assert ev["reserva_encerrada"]["reservado_por"] == 1
+    r = _desfazer(cl, mid)
+    assert r.status_code == 409 and "encerrou o envio retido" in r.json()["detail"]

@@ -58,7 +58,9 @@ export type AlertaSeguranca = { nivel: "critico" | "atencao"; mensagem: string; 
 export type ReservaPresa = { mensagem: string; reservado_em: string | null; reservado_por_nome: string | null;
                              liberavel_a_partir_de: string | null; tabela: string; id: number; parte: number | null;
                              partes: number | null; assunto: string | null;
-                             assunto_antigo?: string | null };
+                             assunto_antigo?: string | null;
+                             /** o e-mail saiu (a `mensagem` diz quando): falta concluir o registro */
+                             ja_saiu?: boolean };
 
 /** Um servico como `monitoramento.situacao` o manda: a situacao (nivel, selo, tom, a frase da faixa) e os dados do
  *  cartao dele (cada servico traz os seus; os outros campos vem ausentes). */
@@ -277,7 +279,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "protocolo.envio_confirmado": "Envio da nota confirmado",
   "protocolo.numero_orgao": "Número do órgão registrado", "protocolo.descartar": "Protocolo descartado",
   "protocolo.link": "Link adicionado ao protocolo", "protocolo.link_removido": "Link removido do protocolo",
-  "envio.liberar": "Envio liberado à mão", "notas.envio_externo": "Envio externo da nota registrado", "frc.gerar": "FRC gerada",
+  "envio.liberar": "Envio liberado à mão", "envio.concluir": "Registro do envio concluído", "notas.envio_externo": "Envio externo da nota registrado", "frc.gerar": "FRC gerada",
   "pleito.criar": "Pleito criado", "pleito.anexo": "Anexo do pleito", "pleito.anexo_removido": "Anexo do pleito removido", "pleito.anexo_restaurado": "Remoção do anexo do pleito desfeita",
   "pleito.montar": "Pleito montado", "pleito.assinado": "Pleito assinado", "pleito.enviar": "Carta de reajuste ou prazo enviada",
   "pleito.envio_externo": "Envio externo da carta registrado", "prorrogacao.resposta": "Resposta do órgão à prorrogação registrada",

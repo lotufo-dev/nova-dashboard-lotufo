@@ -482,7 +482,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
     m, grupo, podeEditar, admin, recebiveis,
     boletim: boletimNoMenu ? (comBoletim ? "novo" : "primeiro") : null,
     aceitarDiferenca: semPasso2 && precisaAceite(m),
-    envioRetido: preso.length > 0,
+    envioRetido: preso.length > 0, envioJaSaiu: !!preso[0]?.envio_ja_saiu,
     semPassoPlanilha: !passos.includes(1),
   }, id => {
     const x = id.startsWith("receber-") ? grupo.find(g => g.id === Number(id.slice(8))) : null;
@@ -711,8 +711,8 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
   if (preso.length > 0 && podeEditar) {
     const hora = preso[0].envio_reservado_em?.slice(11, 16);
     avisos.push({ chave: "preso", tom: "ruim", nome: "envio retido",
-      texto: `O envio do e-mail ao órgão foi iniciado${hora ? ` às ${hora}` : ""} e não foi concluído.`,
-      acoes: <Botao tom="contorno" pequeno onClick={() => abrir("liberar")}>Liberar o envio</Botao> });
+      texto: preso[0].envio_ja_saiu ?? `O envio do e-mail ao órgão foi iniciado${hora ? ` às ${hora}` : ""} e não foi concluído.`,
+      acoes: <Botao tom="contorno" pequeno onClick={() => abrir("liberar")}>{preso[0].envio_ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao> });
   }
   pendencias.filter(a => grupo.some(x => x.id === a.medicao_id)
     && !(a.tipo === "nota_acima_da_medicao" && envioMostraAcima(a.medicao_id))).forEach((a, i) => {
@@ -912,7 +912,7 @@ export default function MedicaoPagina({ contratoId, medicaoId, usuario }:
       )}
       {painel === "liberar" && preso.length > 0 && (
         <JanelaLiberarEnvio titulo={titulo} obra={obraTexto} salvando={salvando} agir={agir} aoFechar={fechar} erro={erro}
-          envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, quem: e.reservado_por, descricao: preso.length > 1 ? e.descricao : undefined }))} />
+          envios={preso.map(e => ({ tabela: "protocolos" as const, id: e.protocolo_id!, quem: e.reservado_por, jaSaiu: e.envio_ja_saiu, descricao: preso.length > 1 ? e.descricao : undefined }))} />
       )}
       {painel === "ancoras" && <JanelaAncoras aoFechar={fechar} />}
       {painel === "reajuste" && (

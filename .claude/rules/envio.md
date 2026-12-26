@@ -28,11 +28,16 @@ paths:
 - **Quem envia.** O e-mail que é ato de uma pessoa (ao faturamento, ao órgão) sai da conta Microsoft de quem
   clicou, com a assinatura gravada dela. O e-mail automático (cobrança de certidões, cópia do dono, alerta de
   segurança) sai da conta configurada para ele. Conta de serviço não existe.
-- **Envio único, registrado antes de sair.** A reserva atômica vem antes da chamada ao Graph. Reserva presa só
-  sai por liberação com justificativa, auditada, depois de conferir os Enviados de quem iniciou o envio. O servidor
-  recusa a liberação do e-mail que ainda está saindo ou que já está registrado: quem envia passa a `reserva` a
-  `correio.enviar_e_registrar`. Falha depois do envio diz que o e-mail saiu; falha no envio
-  fica como "envio incerto" e não se repete sozinha. Reenviar exige intenção explícita.
+- **Envio único, registrado antes de sair.** A reserva atômica vem antes da chamada ao Graph. Reserva presa não expira:
+  com o e-mail que não saiu, sai por liberação com justificativa, auditada, depois de conferir os Enviados de quem
+  iniciou o envio; com o e-mail achado nos Enviados, pelo registro do envio por fora, que a encerra e não se desfaz
+  (`envio_reserva.encerrar_por_fora`). O e-mail que ainda está saindo recusa os dois.
+  O e-mail já registrado em `envios` cuja marca final falhou não se libera nem se registra por fora: o mesmo pedido de
+  liberação conclui o registro (`envio.concluir` na auditoria), com o que o envio guardou. Por isso quem envia passa a
+  `reserva` e a `marca` a `correio.enviar_e_registrar`, e a marca final mora no `marcar_enviado` do módulo, o mesmo
+  para o envio que dá certo e para a conclusão (`envio_reserva._MARCAR`).
+  Falha depois do envio diz que o e-mail saiu; falha no envio fica como "envio incerto" e não se repete sozinha.
+  Reenviar exige intenção explícita.
 - **A última versão enviada é a vigente**: destinatários, cópias, assunto e texto seguem o último envio
   registrado; o histórico fica. A prévia ao órgão parte do Para e do Cc do último envio do mesmo contrato e da
   mesma etapa (`destinatarios.py`, #993): o fiscal que nunca foi num envio da etapa dá lugar ao antigo, e o endereço do

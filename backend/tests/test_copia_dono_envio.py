@@ -9,6 +9,7 @@ import time
 import pytest
 
 from app import auditoria, auth, backup, copia_dono_envio, correio, db, envio_reserva, graph
+from tests.test_envio_reserva import marca_final_falha, passar_minutos
 
 
 DONO = "dono@exemplo.com.br"
@@ -825,3 +826,24 @@ def test_frases_da_copia_do_dono_nao_trazem_codigo_interno():
 
 def test_login_microsoft_5xx_diz_que_o_servico_nao_respondeu():
     assert copia_dono_envio.motivo(graph.ErroGraph("Login Microsoft respondeu HTTP 503")) == copia_dono_envio.SERVICO_FORA
+
+
+def test_copia_que_saiu_sem_a_marca_final_conclui_o_registro_e_apaga_o_alarme(api, tmp_path, monkeypatch):
+    arq = _copia_na_pasta()
+    marca_final_falha(monkeypatch)
+    conn = db.get_conn()
+    with pytest.raises(correio.EnvioNaoRegistrado):
+        copia_dono_envio.enviar_nova(conn, arq)
+    conn.close()
+    passar_minutos("copia_dono_envios")
+    backup.ESTADO["ultimo_envio_copia_dono_erro"] = None        # o servidor reiniciou: a Saude le do banco
+    s = api.get("/api/admin/backup").json()
+    assert "saiu por e-mail, mas falta concluir o registro" in s["ultimo_envio_copia_dono_erro"]
+    presa = s["copia_dono_presa"]
+    assert presa["ja_saiu"] is True and "Este e-mail já saiu" in presa["mensagem"]
+    r = api.post("/api/envios/liberar", json={"tabela": presa["tabela"], "id": presa["id"], "conferi_enviados": False,
+                                              "justificativa": ""})
+    assert r.status_code == 200 and "concluído" in r.json()["concluido"], r.text
+    s = api.get("/api/admin/backup").json()
+    assert (s["ultimo_envio_copia_dono_erro"], s["copia_dono_presa"]) == (None, None)
+    assert len(_enviados(tmp_path)) == 1

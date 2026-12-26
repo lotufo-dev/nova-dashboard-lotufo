@@ -281,8 +281,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         {topo}
         <FeitoEm data={data} atual={atual} aoIrAtual={aoIrAtual} />
         {s.reserva && editavel && (
-          <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>Liberar o envio</Botao>}>
-            {`Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
+          <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
+            {s.reserva.ja_saiu ?? `Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
           </Aviso>
         )}
         <Bloco titulo="Envios">
@@ -315,7 +315,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
         )}
         {s.reserva && painel === "liberar" && (
           <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
-            envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por }]} />
+            envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu }]} />
         )}
       </>
     );
@@ -348,8 +348,8 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       {devolucao}
       {d.leitura_planilha?.aviso && <Aviso tom="alerta">{d.leitura_planilha.aviso}</Aviso>}
       {s.reserva && (
-        <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>Liberar o envio</Botao>}>
-          {`Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
+        <Aviso tom="alerta" acoes={<Botao pequeno onClick={() => { setErroJanela(""); setPainel("liberar"); }}>{s.reserva.ja_saiu ? "Concluir registro" : "Liberar o envio"}</Botao>}>
+          {s.reserva.ja_saiu ?? `Envio iniciado e não concluído${s.reserva.reservado_por ? ` por ${s.reserva.reservado_por}` : ""}.`}
         </Aviso>
       )}
       {painel === "revisao" ? (
@@ -403,7 +403,7 @@ function Registrada({ m, contratoId, titulo, obra, podeEditar, atual, aoIrAtual,
       )}
       {painel === "liberar" && s.reserva && (
         <JanelaLiberarEnvio titulo={titulo} obra={obra} salvando={salvando} agir={agir} erro={erroJanela} aoFechar={() => setPainel(null)}
-          envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por }]} />
+          envios={[{ tabela: s.reserva.tabela ?? "medicao_planilha_envios", id: s.reserva.id, reserva, quem: s.reserva.reservado_por, jaSaiu: s.reserva.ja_saiu }]} />
       )}
     </>
   );

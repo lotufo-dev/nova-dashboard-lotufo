@@ -187,7 +187,7 @@ def _data(nome: str) -> str:
 def _presa(conn):
     """A reserva mais antiga que ja' passou de `envio_reserva.IDADE_MINIMA_LIBERACAO`, de qualquer copia (o arquivo
     pode ja' ter sido apagado): rodada parada. None se nao ha'."""
-    return conn.execute(f"SELECT id, arquivo, parte, partes, envio_reservado_em, envio_reservado_por FROM {TABELA} "
+    return conn.execute(f"SELECT id, arquivo, parte, partes FROM {TABELA} "
                         "WHERE envio_reservado_em <= datetime('now', ?) ORDER BY id LIMIT 1",
                         (f"-{envio_reserva.IDADE_MINIMA_LIBERACAO} minutes",)).fetchone()
 
@@ -207,6 +207,8 @@ def pendente(conn, pasta_backups: Path) -> str | None:
     a copia mais recente sem rodada completa e sem envio em andamento: nao saiu. None: nada pendente."""
     presa = _presa(conn)
     if presa is not None:
+        if envio_reserva.ja_saiu(conn, TABELA, presa["id"]):
+            return f"a cópia de {_data(presa['arquivo'])} saiu por e-mail, mas falta concluir o registro do envio"
         return f"envio da cópia de {_data(presa['arquivo'])} interrompido: confira os Enviados e libere"
     copias = copia_dono.copias(pasta_backups)
     if not copias:
@@ -224,8 +226,7 @@ def pendente(conn, pasta_backups: Path) -> str | None:
 def _detalhe_presa(conn, presa) -> dict:
     """O `detail` do 409 de envio reservado mais a linha, qual parte e o assunto a procurar nos Enviados (#482)."""
     gerada = _carimbo(presa["arquivo"])             # o arquivo pode ja' ter sido apagado: so' o nome
-    recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"],
-                                     da_conta_dele=False)
+    recusa = envio_reserva.reservado(conn, TABELA, presa["id"])
     return recusa.detalhe() | {"tabela": TABELA, "id": presa["id"], "parte": presa["parte"], "partes": presa["partes"],
                                "assunto": assunto(gerada, presa["parte"], presa["partes"]) if gerada else None,
                                "assunto_antigo": (assunto(gerada, presa["parte"], presa["partes"], NOME_ANTIGO)
@@ -264,12 +265,11 @@ def _enviar(conn, arquivo: Path, reenvio_por: dict | None) -> int:
     reservado_por = reenvio_por["id"] if reenvio_por else usuario["id"]
     gerada = _gerada_em(arquivo)                    # antes da reserva: a falha aqui nao deixa nada preso
     with db.mutacao(conn):
-        presa = conn.execute(f"SELECT id, arquivo, parte, partes, envio_reservado_em, envio_reservado_por FROM {TABELA} "
+        presa = conn.execute(f"SELECT id, arquivo, parte, partes FROM {TABELA} "
                              "WHERE arquivo=? AND envio_reservado_em IS NOT NULL ORDER BY id LIMIT 1",
                              (arquivo.name,)).fetchone()
         if presa is not None:
-            recusa = envio_reserva.reservado(conn, presa["envio_reservado_em"], presa["envio_reservado_por"],
-                                             da_conta_dele=False)
+            recusa = envio_reserva.reservado(conn, TABELA, presa["id"])
             recusa.presa = _detalhe_presa(conn, presa)  # a rota devolve, para a liberacao (/api/envios/liberar)
             raise recusa
         ultima = conn.execute(f"SELECT MAX(rodada) FROM {TABELA} WHERE arquivo=?", (arquivo.name,)).fetchone()[0]
@@ -309,8 +309,7 @@ def _enviar(conn, arquivo: Path, reenvio_por: dict | None) -> int:
                                       total) from e
             try:
                 with correio.depois_do_envio(titulo, config["para"], envio_id), db.mutacao(conn):
-                    envio_reserva.liberar(conn, TABELA, rid)
-                    conn.execute(f"UPDATE {TABELA} SET envio_id=? WHERE id=?", (envio_id, rid))
+                    marcar_enviado(conn, usuario["id"], envio_id, [rid], {})
                     # a rodada continua viva: as partes que faltam renovam a reserva, para a Saude e a liberacao
                     # manual nao a tomarem por interrompida (rodada de muitas partes passa dos 15 minutos)
                     if ids[i + 1:]:
@@ -338,6 +337,14 @@ def _enviar(conn, arquivo: Path, reenvio_por: dict | None) -> int:
                 "para": config["para"], "enviada_por": usuario["email"]}):
                 reenvio_por["resultado_nao_auditado"] = True    # `reenviar` devolve na resposta
     return total
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final da parte enviada, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`)."""
+    for rid in ids:
+        envio_reserva.liberar(conn, TABELA, rid)
+        conn.execute(f"UPDATE {TABELA} SET envio_id=? WHERE id=?", (envio_id, rid))
+    backup.ESTADO["ultimo_envio_copia_dono_erro"] = None        # o que ainda falta, a Saude le do banco (`pendente`)
 
 
 def motivo(e: BaseException) -> str:

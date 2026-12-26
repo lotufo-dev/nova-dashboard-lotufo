@@ -8,7 +8,7 @@ from app import arquivos, correio, db, respostas_orgao
 from tests.test_api_planilha_envio import _linha, _medicao, _planilha, _resposta_simulada, api  # noqa: F401 (fixture)
 from tests.test_classificacao_resposta import _classificar, _com_quem, _respondida
 from tests.test_correio import caixa_com_recado_interno, conferir_que_o_recado_nao_foi
-from tests.test_envio_reserva import CorreioFalso
+from tests.test_envio_reserva import CorreioFalso, concluir_o_registro, marca_final_falha
 from tests.test_respostas_servidor import _envio_da_medicao, _rodada
 
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
@@ -311,3 +311,19 @@ def test_copia_do_email_do_sistema_na_conversa_nao_conta_como_outlook(api, tmp_p
                        recebida_em="2026-11-11T12:00:00Z", texto="o e-mail do sistema, em Enviados")
     _rodada()
     assert respostas_orgao.pedidos_abertos(db.get_conn()).keys() == {mid}
+
+
+def test_resposta_que_saiu_sem_a_marca_final_conclui_o_registro(api, tmp_path, monkeypatch):
+    cl, cid, _ = api
+    (m1, m2), rid = _pedido_na_nota(cl, cid, tmp_path, duas=True)
+    assert _anexar(cl, m1, rid).status_code == 200
+    _, corpo = _previa(cl, m1, rid)
+    marca_final_falha(monkeypatch)
+    assert cl.post(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta", json=corpo).status_code == 500
+    s = cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()
+    assert "Este e-mail já saiu" in s["reserva"]["ja_saiu"] and len(s["arquivos"]) == 1
+    concluir_o_registro(cl, s["reserva"]["tabela"], s["reserva"]["id"])
+    for m in (m1, m2):
+        x = _resposta(cl, m, rid)
+        assert (x["pedido_aberto"], x["atendimento"]["como"]) == (False, "sistema")
+    assert cl.get(f"/api/medicoes/{m1}/respostas-orgao/{rid}/resposta").json()["arquivos"] == []

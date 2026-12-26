@@ -208,6 +208,19 @@ describe("Administração > Monitoramento", () => {
     expect(screen.queryByText(/envie de novo/)).toBeNull();
   });
 
+  it("a cópia que saiu e ficou sem o registro final se conclui, sem justificativa nem declaração", async () => {
+    const saiu = { ...presa(6, 1), ja_saiu: true, mensagem: "Este e-mail já saiu em 05/11 às 03:06, pela conta copia@exemplo.com.br, com o assunto “Cópia”. Não envie de novo: conclua o registro do envio." };
+    servir({ "/api/admin/monitoramento": monitoramento({ copia_email: { nivel: "atencao", estado: "presa", selo: "Atenção", tom: "alerta", presa: saiu } }),
+             "/api/envios/liberar": { ok: true, concluido: "O registro do envio foi concluído: não envie de novo." } });
+    abrir("monitoramento");
+    fireEvent.click(await screen.findByRole("button", { name: "Concluir registro" }));
+    expect(document.body.textContent).not.toContain("não foi enviado");
+    const janela = screen.getByRole("dialog", { name: "Concluir o registro do envio" });
+    expect(within(janela).queryByRole("checkbox")).toBeNull();
+    await act(async () => { fireEvent.click(within(janela).getByRole("button", { name: "Concluir registro" })); });
+    expect(await screen.findByText("O registro do envio foi concluído: não envie de novo.")).toBeTruthy();
+  });
+
   it("o Reenviar que saiu sem o resultado na auditoria avisa, em alerta e sem sumir, para não enviar de novo", async () => {
     servir({ "/api/admin/monitoramento": monitoramento({ copia_email: COPIA_FEITA }),
              "/api/admin/copia-dono/reenviar": { emails: 1, partes: 1, completo: true, resultado_auditado: false } });

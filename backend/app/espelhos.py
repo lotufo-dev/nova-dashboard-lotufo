@@ -171,11 +171,13 @@ def _recusar_planilha_sendo_enviada(conn, numero: int, existentes: dict[str, dic
         m = existentes.get(t)
         if m is None or m["estado"] not in ("planilha_gerada", "planilha_enviada"):
             continue
-        r = conn.execute("SELECT envio_reservado_em, envio_reservado_por FROM medicao_planilha_envios "
+        r = conn.execute("SELECT id FROM medicao_planilha_envios "
                          "WHERE medicao_id=? AND envio_id IS NULL AND envio_reservado_em IS NOT NULL LIMIT 1",
                          (m["id"],)).fetchone()
         if r is not None:
-            em = envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+            em = envio_reserva.reservado(conn, "medicao_planilha_envios", r["id"])
+            if em.ja_saiu:
+                raise ValueError(f"Envio da planilha/carta da {medicoes.nome_medicao(numero, t)}: {em}")
             raise ValueError(f"A planilha/carta da {medicoes.nome_medicao(numero, t)} "
                              f"está sendo enviada ao órgão (iniciado às {em.reservado_em[11:16]} por "
                              f"{em.reservado_por_nome}): aguarde o envio terminar para gerar o espelho")
@@ -275,13 +277,15 @@ def _recusar_envio_reservado(conn, contrato_id, numero, tipos, para: str = "gera
     `para` (issue #798): o ato recusado, no texto; o registro do envio por fora usa a mesma recusa."""
     marcas = ",".join("?" * len(tipos))
     r = conn.execute(
-        "SELECT e.versao, e.envio_reservado_em, e.envio_reservado_por FROM espelhos e "
+        "SELECT e.id, e.versao FROM espelhos e "
         "JOIN espelho_medicoes em ON em.espelho_id=e.id JOIN medicoes m ON m.id=em.medicao_id "
         "WHERE e.contrato_id=? AND e.numero=? AND e.situacao='vigente' AND e.envio_reservado_em IS NOT NULL "
         f"AND m.tipo IN ({marcas}) ORDER BY e.versao LIMIT 1", (contrato_id, numero, *tipos)).fetchone()
     if r is None:
         return
-    em = envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+    em = envio_reserva.reservado(conn, "espelhos", r["id"])
+    if em.ja_saiu:
+        raise ValueError(f"Envio da versão {r['versao']} deste espelho: {em}")
     raise ValueError(f"A versão {r['versao']} deste espelho está sendo enviada ao faturamento (iniciado às "
                      f"{em.reservado_em[11:16]} por {em.reservado_por_nome}): aguarde o envio terminar para {para}. "
                      "Se o envio foi interrompido, confira a caixa de Enviados do Outlook e libere o envio.")
@@ -750,21 +754,28 @@ def enviar(conn, usuario: dict, espelho_id: int, para: list[str], copia: list[st
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, "espelhos", espelho_id)    # nada saiu: destrava e sobe o erro
         raise
-    from app import notas   # import local: notas importa este modulo pela cadeia frc/medicoes
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_enviado(conn, usuario["id"], envio_id, [espelho_id], {})
+    return envio_id
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final do envio do espelho, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`)."""
+    from app import notas   # import local: notas importa este modulo pela cadeia frc/medicoes
+    for espelho_id in ids:
+        d = detalhe(conn, espelho_id)
         envio_reserva.liberar(conn, "espelhos", espelho_id)
         for m in d["medicoes"]:
             conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)",
                          (envio_id, m["id"]))
-            medicoes.marcar_espelho_enviado(conn, usuario["id"], m["id"])
+            medicoes.marcar_espelho_enviado(conn, usuario_id, m["id"])
             # gate Sol, rodada 5 da PR #555: a versao nova do espelho pode ja' estar atendida pelas notas alocadas
             # (valor corrigido para o da nota, ou natureza sem saida da Lotufo com a fatura ja' casada); como o
             # fechamento so' rodava ao alocar, a medicao ficava em `espelho_enviado` sem nada a esperar
-            notas.fechar_se_completa(conn, usuario["id"], m["id"])
+            notas.fechar_se_completa(conn, usuario_id, m["id"])
         conn.execute("UPDATE espelhos SET envio_id=? WHERE id=?", (envio_id, espelho_id))
-        auditoria.registrar(conn, usuario["id"], "espelho.enviar", "espelho", espelho_id, None,
+        auditoria.registrar(conn, usuario_id, "espelho.enviar", "espelho", espelho_id, None,
                             {"envio_id": envio_id, "medicoes": [m["id"] for m in d["medicoes"]]})
-    return envio_id
 
 
 # --- envio ao faturamento feito por fora (issue #798) ----------------------------------------------------------
@@ -855,7 +866,12 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
             raise envio_reserva.EnvioEmAndamento(
                 f"O envio por fora desta versão do espelho já está registrado (em {_data_br(ja['enviado_em'])}, por "
                 f"{nome}).", "ESPELHO_ENVIO_EXTERNO_JA_REGISTRADO", _registrado_em_local(ja), nome)
-        # o e-mail que esta' saindo (ou ficou preso) pelo sistema nao se registra por fora: seriam dois envios
+        # o e-mail que esta' saindo pelo sistema nao se registra por fora: seriam dois envios. O preso, que o sistema nao
+        # sabe se saiu, este registro encerra
+        try:
+            encerrada = envio_reserva.encerrar_por_fora(conn, "espelhos", espelho_id)
+        except envio_reserva.EnvioEmAndamento:
+            encerrada = None        # a recusa vem logo abaixo, com a versao do espelho
         _recusar_envio_reservado(conn, d["contrato_id"], d["numero"], [m["tipo"] for m in d["medicoes"]],
                                  "registrar o envio por fora")
         # as mesmas condicoes no UPDATE: quem barra o perdedor de uma corrida e' ele, nao a leitura acima
@@ -875,6 +891,7 @@ def registrar_envio_externo(conn, usuario_id: int, espelho_id: int, enviado_em: 
         auditoria.registrar(conn, usuario_id, ENVIO_EXTERNO, "espelho", espelho_id, {"envio_externo_em": None},
                             {"envio_externo_em": data, "observacao": obs, "versao": d["versao"],
                              "medicoes": [m["id"] for m in d["medicoes"]],
+                             **({"reserva_encerrada": encerrada} if encerrada else {}),
                              # pagina da medicao (04/12/2026): o que o desfazer volta
                              "estados_antes": {str(k): v for k, v in estados.items()},
                              "estados_depois": {str(k): v for k, v in depois_de.items()}})
@@ -906,6 +923,8 @@ def desfazer_envio_externo(conn, usuario: dict, espelho_id: int) -> None:
             raise ValueError("Esta versão do espelho não tem envio por fora a desfazer")
         desfazer.conferir(usuario, e["envio_externo_por"], e["envio_externo_registrado_em"])
         depois_ev = medicoes._json_dict(ev["depois"]) or {}
+        if depois_ev.get("reserva_encerrada"):
+            raise desfazer.NaoDesfaz(desfazer.ENCERROU_O_ENVIO)
         ids = [int(x) for x in depois_ev.get("medicoes") or []]
         antes_est, depois_est = depois_ev.get("estados_antes") or {}, depois_ev.get("estados_depois") or {}
         algo_depois = desfazer.NaoDesfaz("Algo aconteceu depois do registro (envio pelo sistema, versão nova, nota "

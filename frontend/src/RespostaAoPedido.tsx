@@ -92,7 +92,7 @@ export function JanelaRespondiFora({ url, resposta, aoFechar, aoSalvo }: {
 type DocumentoDaObra = { chave: string; grupo: string; nome: string; detalhe: string | null; tamanho: number };
 type Situacao = {
   recusa: string | null; arquivos: { id: number; nome: string; tamanho: number }[]; documentos_da_obra: DocumentoDaObra[];
-  reserva: { tabela: "medicao_resposta_pedido_envios"; id: number; envio_reservado_em: string; reservado_por: string | null } | null;
+  reserva: { tabela: "medicao_resposta_pedido_envios"; id: number; envio_reservado_em: string; reservado_por: string | null; ja_saiu?: string | null } | null;
 };
 type Previa = {
   para: string[]; copia: string[]; assunto: string; corpo: string; total: number; limite: number;
@@ -205,8 +205,8 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
           {!s && !recusa && <Carregando rotulo="Carregando…" linhas={3} />}
           {s?.recusa && <Aviso tom="alerta">{s.recusa}</Aviso>}
           {reserva && (
-            <Aviso tom="alerta" acoes={<BotaoLink onClick={() => setLiberar(true)}>Liberar o envio retido</BotaoLink>}>
-              {`Um envio desta resposta ficou retido${reserva.reservado_por ? ` (${reserva.reservado_por})` : ""}. Confira a caixa de Enviados antes de enviar de novo.`}
+            <Aviso tom="alerta" acoes={<BotaoLink onClick={() => setLiberar(true)}>{reserva.ja_saiu ? "Concluir o registro do envio" : "Liberar o envio retido"}</BotaoLink>}>
+              {reserva.ja_saiu ?? `Um envio desta resposta ficou retido${reserva.reservado_por ? ` (${reserva.reservado_por})` : ""}. Confira a caixa de Enviados antes de enviar de novo.`}
             </Aviso>
           )}
           {previa ? (
@@ -260,7 +260,7 @@ export function JanelaResponderComDocumento({ url, resposta, aoFechar, aoEnviado
       </div>
       {liberar && reserva && (
         <JanelaLiberarEnvio titulo="Resposta ao pedido do órgão" obra={resposta.assunto} salvando={liberacao.ocupado} agir={liberacao.agir}
-          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id, quem: reserva.reservado_por }]}
+          erro={liberacao.erro} envios={[{ tabela: reserva.tabela, id: reserva.id, quem: reserva.reservado_por, jaSaiu: reserva.ja_saiu }]}
           aoFechar={() => { setLiberar(false); void ler(); }} />
       )}
     </Janela>

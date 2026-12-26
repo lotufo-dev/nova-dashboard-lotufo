@@ -197,10 +197,13 @@ def create_app() -> FastAPI:
     @app.exception_handler(correio.EnvioNaoRegistrado)
     def envio_nao_registrado(request: Request, exc: correio.EnvioNaoRegistrado):
         """O e-mail SAIU e o banco nao gravou (A-03, 10/10/2026). Nao e' o 503 acima: "tente novamente"
-        mandaria o segundo e-mail ao orgao. A reserva do envio fica, e repetir da' 409 ate' alguem liberar."""
+        mandaria o segundo e-mail ao orgao. A reserva do envio fica, e repetir da' 409 ate' alguem concluir o registro
+        (`envio_reserva.liberar_manual`) ou, sem o e-mail em `envios`, registrar o envio por fora."""
         return JSONResponse(status_code=500, content={
-            "detail": "O e-mail SAIU, mas o registro no sistema falhou. NÃO envie de novo: confira a caixa de "
-                      f"Enviados do Outlook e avise o administrador. Assunto: {exc.assunto}."})
+            "detail": "O e-mail SAIU, mas o registro no sistema falhou. NÃO envie de novo: "
+                      + ("daqui a 15 minutos, conclua o registro no aviso do envio retido. " if exc.envio_id is not None
+                         else "confira a caixa de Enviados do Outlook e, daqui a 15 minutos, registre o envio externo. ")
+                      + f"Assunto: {exc.assunto}."})
 
     @app.exception_handler(correio.EnvioIncerto)
     def envio_incerto(request: Request, exc: correio.EnvioIncerto):

@@ -31,8 +31,9 @@ def liberar(dados: LiberarIn, usuario: dict = Depends(exigir("editar_cadastros")
     if dados.tabela == "copia_dono_envios" and not tem(usuario["perfil"], "administrar"):
         raise HTTPException(403, "Permissão necessária: administrar")
     try:
-        envio_reserva.liberar_manual(conn, usuario["id"], dados.tabela, dados.id, dados.justificativa,
-                                     dados.conferi_enviados)
+        concluido = envio_reserva.liberar_manual(conn, usuario["id"], dados.tabela, dados.id, dados.justificativa,
+                                                 dados.conferi_enviados)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    return {"ok": True}
+    # o e-mail tinha saido: em vez de liberar, o registro do envio foi concluido
+    return {"ok": True, **({"concluido": concluido} if concluido else {})}

@@ -120,7 +120,8 @@ def envios(conn, medicao_id: int) -> list[dict]:
 def _reserva(conn, medicao_id: int) -> dict | None:
     r = _reservada(conn, medicao_id)
     return ({"tabela": TABELA, "id": r["id"], "envio_reservado_em": r["envio_reservado_em"],
-             "reservado_por": r["reservado_por_nome"]} if r else None)
+             "reservado_por": r["reservado_por_nome"], "ja_saiu": envio_reserva.ja_saiu(conn, TABELA, r["id"])}
+            if r else None)
 
 
 def situacao(conn, medicao_id: int) -> dict:
@@ -385,7 +386,7 @@ def _conferir_anteriores(conn, ids: list[int], vistos: int | None) -> None:
 def _sem_reserva_ativa(conn, ids: list[int]) -> None:
     r = _reservada(conn, ids)
     if r is not None:
-        raise envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+        raise envio_reserva.reservado(conn, TABELA, r["id"])
 
 
 def enviar(conn, usuario: dict, medicao_id: int, docs: dict, para: list[str], copia: list[str], assunto: str,
@@ -426,27 +427,38 @@ def enviar(conn, usuario: dict, medicao_id: int, docs: dict, para: list[str], co
         anteriores = _conferir_motivo(conn, ids, motivo)
         rid = _inserir(conn, usuario["id"], m, p, gravados, "sistema", data, motivo, anteriores)
         envio_reserva.reservar(conn, TABELA, rid, usuario["id"], None)
+    marca = {"gravados": gravados, "anexos": [a["nome"] for a in pv["anexos"]], "faltas": faltas}
     try:
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
-                                              assunto, pleitos._html(corpo), anexos, cco=cco, reserva=(TABELA, [rid]))
+                                              assunto, pleitos._html(corpo), anexos, cco=cco, reserva=(TABELA, [rid]),
+                                              marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, TABELA, rid)    # nada saiu: destrava e sobe o erro
         raise
-    # O e-mail ja' saiu: daqui para baixo nada recusa.
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_enviado(conn, usuario["id"], envio_id, [rid], marca)
+    return envio_id
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final do envio dos assinados, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`). O e-mail
+    ja' saiu: nada aqui recusa."""
+    for rid in ids:
+        r = conn.execute(f"SELECT medicao_id, reajuste_id, assinado_em, motivo, anteriores FROM {TABELA} WHERE id=?",
+                         (rid,)).fetchone()
+        m, p = {"id": r["medicao_id"]}, {"id": r["reajuste_id"]} if r["reajuste_id"] else None
         envio_reserva.liberar(conn, TABELA, rid)
         conn.execute(f"UPDATE {TABELA} SET envio_id=? WHERE id=?", (envio_id, rid))
-        for mid in (m["id"], *((p["id"],) if p and gravados.get("reajuste") else ())):
+        for mid in (m["id"], *((p["id"],) if p else ())):
             conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, mid))
-        _assinaturas(conn, usuario["id"], m, p, gravados, data, "sistema", rid, envio_id)
-        auditoria.registrar(conn, usuario["id"], "medicao.assinados_envio", "medicao", medicao_id, None,
-                            {"envio_id": envio_id, "assinados_envio_id": rid, "origem": "sistema", "assinado_em": data,
-                             "motivo": motivo, "anteriores": anteriores,
-                             "anexos": [a["nome"] for a in pv["anexos"]],
-                             **({"faltas_confirmadas": faltas} if faltas else {})})
-    return envio_id
+        _assinaturas(conn, usuario_id, m, p, marca["gravados"], r["assinado_em"], "sistema", rid, envio_id)
+        auditoria.registrar(conn, usuario_id, "medicao.assinados_envio", "medicao", m["id"], None,
+                            {"envio_id": envio_id, "assinados_envio_id": rid, "origem": "sistema",
+                             "assinado_em": r["assinado_em"], "motivo": r["motivo"], "anteriores": r["anteriores"],
+                             "anexos": marca["anexos"],
+                             **({"faltas_confirmadas": marca["faltas"]} if marca["faltas"] else {})})
 
 
 def _data_do_envio(conn, ids: list[int], enviado_em: str) -> str:
@@ -480,10 +492,15 @@ def registrar_por_fora(conn, usuario_id: int, medicao_id: int, docs: dict, envia
         m, _, _, p = conferir(conn, medicao_id, docs)
         ids = _ids(m, p, docs)
         _data_do_envio(conn, ids, data)
-        # o que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios
-        if _reservada(conn, ids) is not None:
-            raise ValueError("Os documentos assinados estão sendo enviados pelo sistema: aguarde o envio terminar (ou "
-                             "libere o envio preso) antes de registrar o envio por fora")
+        # o que esta' saindo pelo sistema (reserva ativa) nao se registra por fora: seriam dois envios. A reserva presa,
+        # que o sistema nao sabe se saiu, este registro encerra
+        encerrada = None
+        if (presa := _reservada(conn, ids)) is not None:
+            try:
+                encerrada = envio_reserva.encerrar_por_fora(conn, TABELA, presa["id"])
+            except envio_reserva.EnvioEmAndamento as e:
+                raise ValueError(str(e) if e.ja_saiu else "Os documentos assinados estão sendo enviados pelo sistema: "
+                                 "aguarde o envio terminar antes de registrar o envio por fora") from None
         # clique duplo, ou a repeticao depois de uma resposta que se perdeu: o registro nao se apaga depois
         if conn.execute(f"SELECT 1 FROM {TABELA} WHERE medicao_id=? AND origem='externo' AND sha256=? "
                         "AND assinado_em=?", (medicao_id, gravados["medicao"]["sha256"], data)).fetchone():
@@ -495,5 +512,6 @@ def registrar_por_fora(conn, usuario_id: int, medicao_id: int, docs: dict, envia
                             {"assinados_envio_id": rid, "origem": "externo", "enviado_em": data, "eml": rel_eml,
                              "motivo": motivo, "anteriores": anteriores,
                              "anexos": [g["nome"] for g in gravados.values()],
+                             **({"reserva_encerrada": encerrada} if encerrada else {}),
                              **({"faltas_confirmadas": faltas} if faltas else {})})
     return rid

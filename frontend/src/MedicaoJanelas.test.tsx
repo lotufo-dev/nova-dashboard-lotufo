@@ -239,6 +239,25 @@ describe("JanelaLiberarEnvio", () => {
     expect(api.mock.calls[0][0]).toBe("/api/envios/liberar");
     expect(corpoEnviado()).toEqual({ tabela: "protocolos", id: 77, justificativa: "O Outlook travou no envio", conferi_enviados: true });
   });
+
+  it("o e-mail que saiu só tem o registro a concluir: sem motivo nem declaração, e mostra a resposta do servidor", async () => {
+    api.mockResolvedValue({ ok: true, concluido: "O registro do envio foi concluído: não envie de novo." });
+    const agir = vi.fn(async (fn: () => Promise<unknown>, feito?: string | ((r: unknown) => string)) => {
+      const r = await fn();
+      expect(typeof feito === "function" ? feito(r) : feito).toBe("O registro do envio foi concluído: não envie de novo.");
+      return true;
+    });
+    const aoFechar = vi.fn();
+    render(<JanelaLiberarEnvio titulo="7ª medição" obra={OBRA} salvando={false} agir={agir} aoFechar={aoFechar} erro=""
+      envios={[{ tabela: "protocolos", id: 77, quem: "Engenharia", jaSaiu: "Este e-mail já saiu em 12/11 às 10:05, pela conta engenharia@exemplo.com.br, com o assunto “Nota fiscal”. Não envie de novo: conclua o registro do envio." }]} />);
+    const janela = screen.getByRole("dialog", { name: "Concluir o registro do envio" });
+    expect(janela.textContent).toContain("Este e-mail já saiu em 12/11 às 10:05");
+    expect(within(janela).queryByRole("checkbox")).toBeNull();
+    expect(within(janela).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(janela).getByRole("button", { name: "Concluir registro" }));
+    await waitFor(() => expect(aoFechar).toHaveBeenCalled());
+    expect(corpoEnviado()).toEqual({ tabela: "protocolos", id: 77, justificativa: "", conferi_enviados: false });
+  });
 });
 
 describe("JanelaAncoras", () => {

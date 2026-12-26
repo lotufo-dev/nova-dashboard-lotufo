@@ -415,7 +415,7 @@ def _anexos_mudaveis(conn, pleito_id: int) -> dict:
     agora = _linha(conn, pleito_id)
     _editavel(agora)
     if agora["envio_reservado_em"]:
-        raise envio_reserva.reservado(conn, agora["envio_reservado_em"], agora["envio_reservado_por"])
+        raise envio_reserva.reservado(conn, "pleitos", agora["id"])
     return agora
 
 
@@ -579,7 +579,7 @@ def _gravar_previsao(conn, usuario_id: int, pleito_id: int, origem: str, linhas:
         if agora["situacao"] in ("descartado", "enviado"):
             raise ValueError(f"Pleito {agora['situacao']}: a previsão não pode ser gravada (correção é pleito novo)")
         if agora["envio_reservado_em"]:
-            raise envio_reserva.reservado(conn, agora["envio_reservado_em"], agora["envio_reservado_por"])
+            raise envio_reserva.reservado(conn, "pleitos", agora["id"])
         anteriores = {r[0] for r in conn.execute("SELECT competencia FROM reajuste_previsoes WHERE pleito_id=?",
                                                  (pleito_id,))}
         faltam = sorted(anteriores - vistas)
@@ -957,10 +957,11 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
             raise ValueError(f"{novas[0]}: a prévia mudou enquanto se preparava o envio e nada foi enviado; "
                              "confira de novo")
         pv = pv_reservado                       # a auditoria registra as pendencias do que de fato saiu
+        marca = {"hoje": hoje.isoformat(), "pendencias": pv["pendencias"], "justificativa": justificativa}
         envio_id = correio.enviar_e_registrar(conn, usuario, _tipo_envio(atual), para,
                                               [x.strip() for x in copia if x.strip()], assunto, _html(corpo),
                                               [(n, b) for n, b, _ in lidos], cco=cco,
-                                              reserva=("pleitos", [pleito_id]))
+                                              reserva=("pleitos", [pleito_id]), marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
@@ -968,12 +969,19 @@ def enviar(conn, usuario: dict, pleito_id: int, para: list[str], copia: list[str
         raise
     # O e-mail ja' saiu: o registro abaixo nao recusa nada.
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_enviado(conn, usuario["id"], envio_id, [pleito_id], marca)
+    return envio_id
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final do envio do oficio, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`)."""
+    for pleito_id in ids:
         envio_reserva.liberar(conn, "pleitos", pleito_id)
         conn.execute("UPDATE pleitos SET situacao='enviado', enviado_em=?, envio_id=?, envio_justificativa=? WHERE id=?",
-                     (hoje.isoformat(), envio_id, justificativa, pleito_id))
-        auditoria.registrar(conn, usuario["id"], "pleito.enviar", "pleito", pleito_id, None,
-                            {"envio_id": envio_id, "pendencias": pv["pendencias"], "justificativa": justificativa})
-    return envio_id
+                     (marca["hoje"], envio_id, marca["justificativa"], pleito_id))
+        auditoria.registrar(conn, usuario_id, "pleito.enviar", "pleito", pleito_id, None,
+                            {"envio_id": envio_id, "pendencias": marca["pendencias"],
+                             "justificativa": marca["justificativa"]})
 
 
 def descartar(conn, usuario_id: int, pleito_id: int, motivo: str) -> None:
@@ -990,7 +998,7 @@ def descartar(conn, usuario_id: int, pleito_id: int, motivo: str) -> None:
             if agora["situacao"] == "enviado":
                 raise ValueError("Pleito enviado não se descarta")
             # a mesma recusa do envio (409 ENVIO_RESERVADO): a tela oferece ali mesmo a liberacao
-            raise envio_reserva.reservado(conn, agora["envio_reservado_em"], agora["envio_reservado_por"])
+            raise envio_reserva.reservado(conn, "pleitos", agora["id"])
         auditoria.registrar(conn, usuario_id, "pleito.descartar", "pleito", pleito_id,
                             {"situacao": p["situacao"]}, {"situacao": "descartado", "motivo": motivo.strip()})
 
@@ -1048,7 +1056,9 @@ def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, me
                          f"justificativa (ao menos {MIN_JUSTIFICATIVA} caracteres) para registrar assim")
     rel, sha = arquivos.gravar_bytes("pleitos", pdf, "pdf") if pdf is not None else (None, None)
     with db.mutacao(conn):
-        # envio reservado = e-mail saindo pelo sistema agora: registrar por fora mandaria a carta duas vezes
+        # envio reservado = e-mail saindo pelo sistema agora: registrar por fora mandaria a carta duas vezes. A reserva
+        # presa, que o sistema nao sabe se saiu, este registro encerra
+        encerrada = envio_reserva.encerrar_por_fora(conn, "pleitos", pleito_id)
         if not conn.execute(
                 "UPDATE pleitos SET situacao='enviado', enviado_em=?, envio_externo_meio=?, envio_externo_protocolo=?, "
                 "envio_externo_arquivo=?, envio_externo_sha256=?, envio_externo_por=?, "
@@ -1060,10 +1070,11 @@ def registrar_envio_externo(conn, usuario_id: int, pleito_id: int, data: str, me
                 raise JaEnviado("Pleito já enviado")
             if agora["situacao"] == "descartado":
                 raise ValueError("Pleito descartado: não se registra o envio")
-            raise envio_reserva.reservado(conn, agora["envio_reservado_em"], agora["envio_reservado_por"])
+            raise envio_reserva.reservado(conn, "pleitos", agora["id"])
         auditoria.registrar(conn, usuario_id, "pleito.envio_externo", "pleito", pleito_id,
                             {"situacao": p["situacao"]},
                             {"situacao": "enviado", "enviado_em": dia.isoformat(), "meio": meio,
                              "protocolo": protocolo, "sha256": sha, "contrato_id": p["contrato_id"],
+                             **({"reserva_encerrada": encerrada} if encerrada else {}),
                              **({"justificativa": justificativa} if justificativa else {})})
     return detalhe(conn, pleito_id)

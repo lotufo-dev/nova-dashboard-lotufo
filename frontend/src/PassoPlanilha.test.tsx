@@ -405,6 +405,15 @@ describe("Passo Planilha e carta: a vez", () => {
     expect(screen.getByRole("dialog", { name: "Liberar o envio retido" })).toBeTruthy();
   });
 
+  it("o envio que saiu e ficou sem o registro final: o aviso diz que saiu e oferece concluir", async () => {
+    servidor(() => detalhe({}, { reserva: { id: 3, envio_reservado_em: "2026-09-02 10:00:00", reservado_por: "Engenharia", ja_saiu: "Este e-mail já saiu em 12/11 às 10:05, pela conta engenharia@exemplo.com.br, com o assunto “Nota fiscal”. Não envie de novo: conclua o registro do envio." } }));
+    passo();
+    expect(await screen.findByText(/^Este e-mail já saiu em 12\/11/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Liberar o envio" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Concluir registro" }));
+    expect(screen.getByRole("dialog", { name: "Concluir o registro do envio" })).toBeTruthy();
+  });
+
   it("a leitura falha: avisa a página com null e oferece Tentar novamente", async () => {
     // so' a leitura da medicao falha (#953: as cartas sao lidas ao lado, na mesma montagem)
     servidor(() => { throw new Error("falhou"); });

@@ -138,10 +138,10 @@ def arquivos_anexados(conn, resposta_id: int) -> list[dict]:
 
 def _reservada(conn, resposta_id: int) -> None:
     """Com o e-mail saindo (ou preso), o que vai nao muda."""
-    r = conn.execute(f"SELECT envio_reservado_em, envio_reservado_por FROM {TABELA} WHERE resposta_id=? "
+    r = conn.execute(f"SELECT id FROM {TABELA} WHERE resposta_id=? "
                      "AND envio_id IS NULL AND envio_reservado_em IS NOT NULL", (resposta_id,)).fetchone()
     if r is not None:
-        raise envio_reserva.reservado(conn, r["envio_reservado_em"], r["envio_reservado_por"])
+        raise envio_reserva.reservado(conn, TABELA, r["id"])
 
 
 def anexar(conn, usuario_id: int, medicao_id: int, resposta_id: int, nome: str, dados: bytes, ext: str) -> dict:
@@ -191,7 +191,8 @@ def situacao(conn, medicao_id: int, resposta_id: int, hoje: datetime.date | None
     r = conn.execute(f"SELECT e.id, e.envio_reservado_em, u.nome AS reservado_por FROM {TABELA} e "
                      "LEFT JOIN usuarios u ON u.id=e.envio_reservado_por WHERE e.resposta_id=? AND e.envio_id IS NULL "
                      "AND e.envio_reservado_em IS NOT NULL", (resposta_id,)).fetchone()
-    return {"recusa": motivo, "reserva": {"tabela": TABELA, **dict(r)} if r else None,
+    return {"recusa": motivo, "reserva": {"tabela": TABELA, **dict(r), "ja_saiu": envio_reserva.ja_saiu(conn, TABELA, r["id"])}
+            if r else None,
             "arquivos": [{k: a[k] for k in ("id", "nome", "tamanho")} for a in arquivos_anexados(conn, resposta_id)],
             "documentos_da_obra": [_publico(d) for d in documentos_da_obra(conn, medicao_id, hoje)]}
 
@@ -281,15 +282,28 @@ def enviar(conn, usuario: dict, medicao_id: int, resposta_id: int, escolhidos: l
         r = _resposta(conn, medicao_id, resposta_id)
         ultimo = _ultimo_envio(conn, r["conversa_id"])
         falha = {"chave": f"resposta_pedido:{resposta_id}", "medicao_id": medicao_id, "objeto_id": resposta_id}
+        marca = {"documentos": [n for n, _, _ in anexos], "arquivos": [a["id"] for a in enviados]}
         envio_id = correio.enviar_e_registrar(conn, usuario, TIPO_ENVIO, para, [x.strip() for x in copia if x.strip()],
                                               assunto, _html(corpo), [(n, b) for n, b, _ in anexos], cco=cco,
-                                              falha=falha, conversa=ultimo["conversa_id"], reserva=(TABELA, [rid]))
+                                              falha=falha, conversa=ultimo["conversa_id"], reserva=(TABELA, [rid]),
+                                              marca=marca)
     except correio.EnvioNaoRegistrado:
         raise                                       # o e-mail saiu: a reserva fica e segura a repeticao
     except Exception:
         envio_reserva.liberar_com_retentativa(conn, TABELA, rid)
         raise
     with correio.depois_do_envio(assunto, para, envio_id), db.mutacao(conn):
+        marcar_enviado(conn, usuario["id"], envio_id, [rid], marca)
+    from app import planilha_envio
+    return {"envio_id": envio_id, "na_conversa": bool(planilha_envio.na_conversa(conn, envio_id))}
+
+
+def marcar_enviado(conn, usuario_id: int, envio_id: int, ids: list[int], marca: dict) -> None:
+    """A marca final da resposta ao pedido, dentro da mutacao de quem chama (como `protocolo.marcar_enviado`)."""
+    from app import planilha_envio
+    for rid in ids:
+        linha = conn.execute(f"SELECT resposta_id, medicao_id FROM {TABELA} WHERE id=?", (rid,)).fetchone()
+        resposta_id, medicao_id = linha["resposta_id"], linha["medicao_id"]
         envio_reserva.liberar(conn, TABELA, rid)
         conn.execute(f"UPDATE {TABELA} SET envio_id=? WHERE id=?", (envio_id, rid))
         # as medicoes do e-mail da nota (medicao e reajuste juntos): o envio fecha o pedido em todas
@@ -297,15 +311,13 @@ def enviar(conn, usuario: dict, medicao_id: int, resposta_id: int, escolhidos: l
             "SELECT 1 FROM medicoes WHERE id=? AND estado NOT IN (?,?,?)", (x, *ro.ESTADOS_FECHADOS)).fetchone()]
         for x in abertas or [medicao_id]:
             conn.execute("INSERT OR IGNORE INTO envio_medicoes (envio_id, medicao_id) VALUES (?,?)", (envio_id, x))
-        if enviados:
+        if marca["arquivos"]:
             conn.execute(f"UPDATE medicao_resposta_pedido_arquivos SET envio_id=? WHERE id IN "
-                         f"({','.join('?' * len(enviados))})", (envio_id, *[a["id"] for a in enviados]))
-        from app import planilha_envio
-        na_conversa = bool(planilha_envio.na_conversa(conn, envio_id))
-        auditoria.registrar(conn, usuario["id"], ACAO, "medicao", medicao_id, None,
+                         f"({','.join('?' * len(marca['arquivos']))})", (envio_id, *marca["arquivos"]))
+        auditoria.registrar(conn, usuario_id, ACAO, "medicao", medicao_id, None,
                             {"envio_id": envio_id, "resposta_id": resposta_id, "medicoes": abertas or [medicao_id],
-                             "documentos": [n for n, _, _ in anexos], "na_conversa": na_conversa})
-    return {"envio_id": envio_id, "na_conversa": na_conversa}
+                             "documentos": marca["documentos"],
+                             "na_conversa": bool(planilha_envio.na_conversa(conn, envio_id))})
 
 
 def eventos(conn, medicao_ids: list[int], out: dict) -> None:

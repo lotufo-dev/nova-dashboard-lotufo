@@ -363,6 +363,19 @@ describe("Página da medição: as abas, o painel aberto e o Mais ações", () =
     fireEvent.click(screen.getByRole("menuitem", { name: "Liberar o envio retido" }));
     expect(screen.getByRole("dialog", { name: "Liberar o envio retido" })).toBeTruthy();
   });
+
+  it("o e-mail da nota que saiu e ficou sem o registro final se conclui pelo aviso ou por “Mais ações”", async () => {
+    responder({ "/api/contratos/1/medicoes": [{ ...MEDICAO, estado: "nota_emitida" }],
+      "/api/notas/a-enviar": { envios: [{ ...ENVIO_COMECADO, envio_reservado_em: "2026-10-16T10:05:00-04:00", envio_ja_saiu: "Este e-mail já saiu em 12/11 às 10:05, pela conta engenharia@exemplo.com.br, com o assunto “Nota fiscal”. Não envie de novo: conclua o registro do envio." }], contadores: {} } });
+    pagina();
+    const aviso = await waitFor(() => { const a = avisoCom(/Este e-mail já saiu/); expect(a).toBeTruthy(); return a; });
+    fireEvent.click(within(aviso).getByRole("button", { name: "Concluir registro" }));
+    const janela = screen.getByRole("dialog", { name: "Concluir o registro do envio" });
+    fireEvent.click(within(janela).getByRole("button", { name: "Cancelar" }));
+    await abrirMenu();
+    expect(screen.queryByRole("menuitem", { name: "Liberar o envio retido" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Concluir o registro do envio" })).toBeTruthy();
+  });
 });
 
 describe("Página da medição: a fila de origem", () => {

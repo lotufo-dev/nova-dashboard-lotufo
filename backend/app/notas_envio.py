@@ -12,7 +12,7 @@ from email.parser import BytesParser
 from email.utils import parseaddr, parsedate_to_datetime
 
 from app import nome_obra
-from app import (andamento_envio, arquivos, auditoria, conferencia_cartas, db, documentos, frc, medicoes, notas, oficios, protocolo, tempo,
+from app import (andamento_envio, arquivos, auditoria, conferencia_cartas, db, documentos, envio_reserva, frc, medicoes, notas, oficios, protocolo, tempo,
                  texto)
 
 log = logging.getLogger(__name__)
@@ -416,6 +416,8 @@ def _envio(conn, c: dict, familia: str, o: dict, ms: list[dict], protocolo_id: i
             "reservado_por": (conn.execute("SELECT u.nome FROM protocolos p JOIN usuarios u ON u.id=p.envio_reservado_por "
                                            "WHERE p.id=?", (protocolo_id,)).fetchone() or [None])[0]
             if protocolo_id else None,
+            # o e-mail saiu e falta a marca final: a tela oferece concluir o registro, no lugar de liberar
+            "envio_ja_saiu": envio_reserva.ja_saiu(conn, "protocolos", protocolo_id) if protocolo_id else None,
             # issue #1018: o e-mail que um pedido vivo esta' enviando agora (anexo N de M); sem ele, a reserva e' retida
             "envio_andamento": andamento_envio.ler("protocolos", protocolo_id) if protocolo_id else None}
 
@@ -643,7 +645,8 @@ def _e_email(dados: bytes) -> bool:
 def _conferir_externo(conn, ids: list[int], irmas: set[int]) -> list[dict]:
     """As medicoes do registro por fora, conferidas. Roda antes de gravar o .eml e de novo DENTRO da transacao
     (revisor da PR #178): outro registro ou envio entre as duas leituras nao pode passar. Recusa a medicao fora de
-    `nota_emitida`, contratos diferentes, protocolo com envio reservado (o e-mail esta' saindo pelo sistema) e, em
+    `nota_emitida`, contratos diferentes, protocolo com o e-mail saindo pelo sistema (ou que saiu e espera a conclusao do
+    registro; o preso, que o sistema nao sabe se saiu, o registro por fora encerra) e, em
     `irmas` (as que a tela juntou a' medicao da pagina), a que `_irmas` nao ofereceria."""
     ms = []
     for mid in ids:
@@ -658,9 +661,13 @@ def _conferir_externo(conn, ids: list[int], irmas: set[int]) -> list[dict]:
     if len({m["contrato_id"] for m in ms}) > 1:       # issue #172: um e-mail e' de um contrato so'
         raise ValueError("Medição de outro contrato")
     for m in ms:
-        if any(p["envio_reservado_em"] for etapa in ("nota", "unico") for p in _ativos(conn, etapa, m["id"])):
-            raise ValueError(f"{medicoes.titulo(m)} está sendo enviada pelo sistema agora: confira o envio dela "
-                             "antes de registrar por fora")
+        for p in (p for etapa in ("nota", "unico") for p in _ativos(conn, etapa, m["id"])):
+            try:
+                envio_reserva.conferir_por_fora(conn, "protocolos", p["id"])
+            except envio_reserva.EnvioEmAndamento as e:
+                raise ValueError(f"{medicoes.titulo(m)}: {e}" if e.ja_saiu else
+                                 f"{medicoes.titulo(m)} está sendo enviada pelo sistema agora: confira o envio dela "
+                                 "antes de registrar por fora") from None
     principais = [m for m in ms if m["id"] not in irmas]
     if len(principais) > 1 or irmas:
         c = protocolo._contrato(conn, ms[0]["contrato_id"])
@@ -852,6 +859,7 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                 gravado.update(rel=rel, novo=not ja_existia)
             # issue #589: a execucao antes do reajuste: o reajuste negativo absorvido e' protocolado por ela
             ordem = sorted(ms, key=lambda x: x["tipo"] == "reajuste")
+            encerradas = []
             for m in ordem:
                 medicoes.registrar_protocolo(conn, usuario_id, m["id"], data.isoformat(),
                                              oficio or protocolo._oficio_da_medicao(conn, m["id"]), processo, "manual",
@@ -867,6 +875,8 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                                  (m["id"], (eml[0] or "envio.eml")[-200:], sha, rel, sha, len(eml[1])))
                 for etapa in ("nota", "unico"):
                     for p in _ativos(conn, etapa, m["id"]):
+                        if presa := envio_reserva.encerrar_por_fora(conn, "protocolos", p["id"]):
+                            encerradas.append(presa)
                         protocolo.descartar(conn, usuario_id, p["id"], "Envio registrado como feito por fora")
             if codigo_siga:     # o link do SIGA: o processo liga a' primeira medicao do envio (como o protocolo por fora)
                 siga.registrar_link_medicao(conn, usuario_id, ordem[0]["id"], codigo_siga, None)
@@ -875,6 +885,7 @@ def _registrar_externo(conn, usuario_id: int, ids: list[int], irmas: set[int], d
                                  **({"numero_oficio": oficio} if oficio else {}),       # issue #231
                                  **({"numero_processo": processo} if processo else {}),
                                  **({"codigo_siga": codigo_siga} if codigo_siga else {}),
+                                 **({"reservas_encerradas": encerradas} if encerradas else {}),
                                  **({"vencidas": vencidas} if vencidas else {}),  # issue #956
                                  # revisor adversarial da PR #237: o registro do protocolo da medicao so' grava a
                                  # justificativa com certidao pendente; a ressalva "<observacao>; <lista>" fica aqui
