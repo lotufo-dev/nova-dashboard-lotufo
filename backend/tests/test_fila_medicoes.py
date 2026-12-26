@@ -711,17 +711,21 @@ def test_revisao_nao_enviada_fica_com_a_lotufo_em_todas_as_vistas_ate_sair(conn,
     """A planilha/carta foi ao orgao, mas ha' uma versao mais nova registrada e nao enviada: a vez volta ao passo 1,
     como na pagina da medicao, com a Lotufo, contando do dia da revisao. O dinheiro segue em analise (a 1a versao esta'
     com o orgao). Enviada a revisao, volta ao orgao."""
-    from app import auditoria, avisos_medicao, medicao_planilhas, medicoes_mes
+    from app import auditoria, avisos_medicao, medicao_planilhas, medicoes_mes, siga
     c, mid = conn, cenario["c3"]
     c.execute("UPDATE orgaos SET regras='{\"prazo_boletim_dias\": 3}'")
     _versao(c, mid, 1, "2026-11-09 15:00:00")
+    processo = c.execute("INSERT INTO siga_processos (codigo, numero, medicao_id) VALUES ('P1', 'PRO-1', ?)", (mid,)).lastrowid
     c.commit()
 
     def leituras():
         fila = _linhas(fila_medicoes.fila(c, HOJE, MES))[mid]
         mes = next(x for g in medicoes_mes.mes(c, HOJE)["grupos"] for x in g["linhas"] if x["medicao_id"] == mid)
-        return [(x["passo"]["nome"], x["com_quem"], x["acao"], x["parada"]["desde"])
-                for x in (fila, _da_lista(fila_medicoes.lista(c, HOJE))[mid], mes)]
+        lidas = [(x["passo"]["nome"], x["com_quem"], x["acao"], x["parada"]["desde"])
+                 for x in (fila, _da_lista(fila_medicoes.lista(c, HOJE))[mid], mes)]
+        (x,) = siga._medicoes_do_processo(c, {"id": processo}, {})      # a pagina do processo do SIGA
+        assert (x["passo_nome"], x["com_quem"], x["acao"]) == lidas[0][:3]
+        return lidas
 
     def cobrancas():
         return [a["medicao_id"] for a in avisos_medicao.avisos(c, HOJE) if a["tipo"] == "pedido_sem_boletim"]

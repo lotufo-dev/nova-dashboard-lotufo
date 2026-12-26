@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from app import (api_inicio, db, espelho, espelhos, fila_medicoes, frc, leitura_nfse, medicoes, medicoes_mes, notas,
-                 notas_envio, protocolo, respostas_orgao, sino, sincronizacao_rm)
+                 notas_envio, protocolo, respostas_orgao, siga, sino, sincronizacao_rm)
 from tests import ficticios
 from tests.test_notas import PDF, _nota_como, _texto, conn, integra, par_integra, usuario  # noqa: F401
 
@@ -745,7 +745,8 @@ HOJE = datetime.date(2026, 7, 14)        # terca-feira
 
 
 def _da_vez(conn, mid):
-    """(passo, com quem, ato, parada desde) da medicao na Fila, na fila do quadro, no Mes e na pagina da medicao."""
+    """(passo, com quem, ato, parada desde) da medicao na Fila, na fila do quadro, no Mes e na pagina da medicao; a pagina
+    do processo do SIGA ligado a ela diz os tres primeiros."""
     competencia = conn.execute("SELECT competencia FROM medicoes WHERE id=?", (mid,)).fetchone()[0]
     por_vista = [fila_medicoes.lista(conn, HOJE)["grupos"], fila_medicoes.fila(conn, HOJE, competencia)["grupos"],
                  medicoes_mes.mes(conn, HOJE, competencia)["grupos"]]
@@ -756,7 +757,13 @@ def _da_vez(conn, mid):
     lidas = {(x["passo"]["nome"], x["com_quem"], x["acao"] if x["com_quem"] == "lotufo" else None, x["parada"]["desde"])
              for x in linhas}
     assert len(lidas) == 1, lidas       # as quatro telas dizem o mesmo
-    return lidas.pop()
+    lida = lidas.pop()
+    pid = conn.execute("INSERT INTO siga_processos (codigo, numero, medicao_id) SELECT 'P' || COUNT(*), 'PRO-' || COUNT(*), ? "
+                       "FROM siga_processos", (mid,)).lastrowid
+    conn.commit()
+    (x,) = siga._medicoes_do_processo(conn, {"id": pid}, {})
+    assert (x["passo_nome"], x["com_quem"], x["acao"]) == lida[:3]
+    return lida
 
 
 def test_nota_que_espera_o_validar_poe_a_medicao_com_a_lotufo(conn, integra, _texto, sim):
