@@ -147,6 +147,32 @@ describe.each(TELAS)("destinatários em %s", (_nome, rotulo, tela) => {
       expect(enviado()?.copia).toEqual([]);
     });
 
+  it.each(["fiscal@orgao-b.exemplo.com.br<mailto:fiscal@orgao-b.exemplo.com.br>", "Fiscal da Obra <mailto:fiscal@orgao-b.exemplo.com.br>",
+    "mailto:fiscal@orgao-b.exemplo.com.br", "fiscal@orgao-b.exemplo.com.br\u200b", "\u202afiscal@orgao-b.exemplo.com.br\u202c \u200b"])(
+    "o link e o caractere invisível que vêm na cópia não entram no endereço: %j", (texto) => {
+      escrever(texto);
+      tecla("Enter");
+      expect(cc().value).toBe("");
+      expect(enviado()?.copia).toEqual(["fiscal@orgao-b.exemplo.com.br"]);
+    });
+
+  it.each(["E-mail:fiscal@orgao-b.exemplo.com.br", "[fiscal@orgao-b.exemplo.com.br]", "“fiscal@orgao-b.exemplo.com.br”",
+    "-fiscal@orgao-b.exemplo.com.br", "mailto:fiscal@orgao-b.exemplo.com.br?subject=Nota", "fiscal@orgao-b..exemplo.com.br"])(
+    "o que vem grudado no endereço fica no campo com o aviso: %s", (texto) => {
+      escrever(texto);
+      tecla("Enter");
+      expect(cc().value).toBe(texto);
+      expect(cc().getAttribute("aria-invalid")).toBe("true");
+      expect(enviado()).toBeUndefined();
+    });
+
+  it("só caractere invisível no campo sai sem aviso e não segura o Enviar", () => {
+    escrever(" \u200b");
+    fireEvent.blur(cc());
+    expect(cc().value).toBe("");
+    expect(enviado()?.copia).toEqual([]);
+  });
+
   it("o nome colado que traz outro endereço não some: os dois aparecem", () => {
     escrever("gestora@orgao-b.exemplo.com.br <fiscal@orgao-b.exemplo.com.br>");
     tecla("Enter");
