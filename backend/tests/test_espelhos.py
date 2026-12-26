@@ -1675,3 +1675,29 @@ def test_projeto_no_mesmo_mes_nao_puxa_sozinho_o_reajuste_que_espera_a_execucao(
     antes = [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")]
     espelhos.gerar(conn, u, cid, 4, "2026-10", {"projeto": 60_000_01})
     assert [tuple(r) for r in conn.execute("SELECT * FROM medicoes ORDER BY id")][:2] == antes
+
+
+# --- o projeto que ja' saiu com o reajuste, antes de nascer a execucao de mesmo nº e mes --------------------------------
+
+@pytest.mark.parametrize("execucao", ["no espelho", "protocolada", "prevista"])
+def test_espelho_do_projeto_com_o_reajuste_dele_se_gera_de_novo_depois_da_execucao(ambiente_projeto, execucao):
+    conn, u, cid = ambiente_projeto
+    v1 = espelhos.gerar(conn, u, cid, 4, "2026-10", {"projeto": 60_000_01, "reajuste": 1_234_57})
+    if execucao == "prevista":
+        conn.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado) "
+                     "VALUES (?,4,'execucao','2026-10','prevista')", (cid,))
+        conn.commit()
+    else:
+        espelhos.gerar(conn, u, cid, 4, "2026-10", {"medicao": 900_000_03})
+    exe = conn.execute("SELECT id FROM medicoes WHERE tipo='execucao'").fetchone()[0]
+    if execucao == "protocolada":
+        medicoes.registrar_protocolo(conn, u["id"], exe, "2026-11-10", "CT-1", None, "manual")
+    antes = tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone())
+    certo = {"projeto": 61_000_01, "reajuste": 1_234_57}
+    assert [m["tipo"] for m in espelhos.previa(conn, cid, 4, "2026-10", certo)["medicoes"]] == ["projeto", "reajuste"]
+    v2 = espelhos.gerar(conn, u, cid, 4, "2026-10", certo)
+    assert conn.execute("SELECT situacao FROM espelhos WHERE id=?", (v1,)).fetchone()[0] == "substituido"
+    assert {r[0] for r in conn.execute("SELECT m.tipo FROM espelho_medicoes em JOIN medicoes m ON m.id=em.medicao_id "
+                                       "WHERE em.espelho_id=?", (v2,))} == {"projeto", "reajuste"}
+    assert conn.execute("SELECT COUNT(*) FROM medicoes WHERE tipo='reajuste'").fetchone()[0] == 1
+    assert tuple(conn.execute("SELECT * FROM medicoes WHERE id=?", (exe,)).fetchone()) == antes
