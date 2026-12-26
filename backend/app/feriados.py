@@ -33,6 +33,12 @@ def nacionais(ano: int) -> frozenset[datetime.date]:
     return frozenset(dias)
 
 
+@lru_cache(maxsize=None)
+def _em_dia_util(ano: int) -> int:
+    """Quantos feriados do ano caem de segunda a sexta."""
+    return sum(f.weekday() < 5 for f in nacionais(ano))
+
+
 def dia_util(d: datetime.date) -> bool:
     return d.weekday() < 5 and d not in nacionais(d.year)
 
@@ -52,9 +58,13 @@ def somar_dias_uteis(inicio: datetime.date, n: int) -> datetime.date:
 
 def dias_uteis_entre(desde: datetime.date, ate: datetime.date) -> int:
     """Dias uteis de `desde` (inclusive) ate' `ate` (exclusive): o dia do envio conta, hoje nao (issue #508,
-    "com o orgao ha N dias uteis"). Data futura da' 0."""
-    dias, d = 0, desde
-    while d < ate:
-        dias += dia_util(d)
-        d += datetime.timedelta(days=1)
-    return dias
+    "com o orgao ha N dias uteis"). Data futura da' 0. Pela conta das semanas, e nao dia a dia: uma data gravada no ano
+    26 fazia cada lista contar 730 mil dias."""
+    if ate <= desde:
+        return 0
+    semanas, sobra = divmod((ate - desde).days, 7)
+    uteis = semanas * 5 + sum((desde.weekday() + i) % 7 < 5 for i in range(sobra))
+    # os anos inteiros do meio pela conta guardada; so' os das pontas olham feriado por feriado
+    feriados = sum(_em_dia_util(a) for a in range(desde.year + 1, ate.year))
+    feriados += sum(f.weekday() < 5 and desde <= f < ate for a in {desde.year, ate.year} for f in nacionais(a))
+    return uteis - feriados

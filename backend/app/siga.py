@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from app import auditoria, db, medicoes, nome_obra, tempo, texto
 from app import avisos as registro_avisos
-from app.feriados import dia_util
+from app.feriados import dia_util, dias_uteis_entre
 
 SEM_IDENTIFICACAO = "Processo sem o código ou o número do SIGA"
 # Link de acompanhamento que o orgao manda por e-mail (issue #328): so' o dominio do SIGA, com o codigo em `n=`
@@ -109,15 +109,6 @@ def _setor(situacao: str | None) -> str:
     return achado.group(1).strip() if achado else ""
 
 
-def _dias_uteis(desde: datetime.date, hoje: datetime.date) -> int:
-    """Dias uteis de `desde` (inclusive) ate' `hoje` (exclusive), sem sabado, domingo e feriado nacional."""
-    dias, d = 0, desde
-    while d < hoje:
-        dias += dia_util(d)
-        d += datetime.timedelta(days=1)
-    return dias
-
-
 def tipo_da_movimentacao(evento: str | None) -> str:
     """Tipo para os filtros do historico (#512): transferencia, recebimento, juntada, marcacao ou outras."""
     texto = unicodedata.normalize("NFD", evento or "").encode("ascii", "ignore").decode().lower()
@@ -204,8 +195,8 @@ def derivar(situacao: str | None, movimentacoes: list[dict], hoje: datetime.date
         "caixa_entrada": caixa_entrada,
         "com_quem": recebimento["at_pessoa"] if recebimento else "",
         "desde": desde,
-        "dias_uteis": _dias_uteis(datetime.date.fromisoformat(desde[:10]), hoje) if desde else None,
-        "dias_sem_movimentacao": _dias_uteis(datetime.date.fromisoformat(ultima["data"][:10]), hoje) if ultima else None,
+        "dias_uteis": dias_uteis_entre(datetime.date.fromisoformat(desde[:10]), hoje) if desde else None,
+        "dias_sem_movimentacao": dias_uteis_entre(datetime.date.fromisoformat(ultima["data"][:10]), hoje) if ultima else None,
         "hoje": sum(m["data"][:10] == hoje_iso for m in andamentos),
         "ultima": ultima,
         "protocolado_em": validas[0]["data"] if validas else None,
