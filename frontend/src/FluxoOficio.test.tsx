@@ -275,3 +275,90 @@ describe("Um aviso por ato no cartão do ofício", () => {
     expect(botao("Montar carta").disabled).toBe(true);
   });
 });
+
+// 25/12/2026: a previa fechava, o cartao sumia e nada dizia que o e-mail tinha saido (e ele nao se desfaz)
+describe("Enviar o ofício ao órgão", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  /** Abre a previa e clica em Enviar; `envio` responde quando o teste manda. As outras rotas vem de `rotas`. */
+  async function enviarCom(envio: () => Promise<unknown>, rotas: Record<string, () => Promise<unknown>> = {}) {
+    const aoMudar = vi.fn();
+    api.mockImplementation((caminho: string) => rotas[caminho]?.() ?? (caminho === "/api/pleitos/4/enviar" ? envio()
+      : Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, copia: ["copia@exemplo.com"], pendencias: [] } : {})));
+    naTela(PLEITO, aoMudar);
+    fireEvent.click(botao("Prévia do e-mail"));
+    fireEvent.change(await screen.findByLabelText("Assunto"), { target: { value: "Ofício 301/2026, 2ª via" } });
+    fireEvent.click(botao("Enviar"));
+    return aoMudar;
+  }
+  const envios = () => api.mock.calls.filter(c => c[0] === "/api/pleitos/4/enviar");
+  const mensagem = () => document.querySelector<HTMLElement>(".k-toast");
+
+  it("“Ofício enviado ao órgão.” diz para quem e a que horas, e o cartão não oferece outro envio até a lista reler", async () => {
+    const envio = espera();
+    const aoMudar = await enviarCom(() => envio.pedido);
+    const enviando = botao("Enviando…");
+    fireEvent.click(enviando);
+    expect(envios()).toHaveLength(1);
+    expect(mensagem()).toBeNull();                      // nada de "enviado" antes de o servidor confirmar
+    await envio.responder({ envio_id: 9 });
+    expect(mensagem()!.querySelector(".k-toast__titulo")!.textContent).toBe("Ofício enviado ao órgão.");
+    expect(mensagem()!.querySelector(".k-toast__texto")!.textContent).toMatch(/^Para orgao@exemplo\.com, às \d{2}:\d{2}\.$/);
+    expect(mensagem()!.querySelector(".k-marco")).not.toBeNull();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Prévia do e-mail")).toBeNull();
+    expect(botao("Prévia do e-mail").disabled).toBe(true);
+  });
+
+  it("recusado, o motivo aparece encostado no Enviar, com o e-mail como a pessoa deixou", async () => {
+    const aoMudar = await enviarCom(() => Promise.reject(new ApiErro(422, "Anexos acima do limite do e-mail")));
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("Anexos acima do limite do e-mail");
+    expect(recusa.nextElementSibling!.contains(botao("Enviar"))).toBe(true);
+    expect((screen.getByLabelText("Assunto") as HTMLTextAreaElement).value).toBe("Ofício 301/2026, 2ª via");
+    expect(mensagem()).toBeNull();
+    expect(aoMudar).not.toHaveBeenCalled();
+  });
+
+  it("a conexão cai depois de o e-mail sair: a tela pergunta ao servidor e diz que saiu, sem oferecer outro envio", async () => {
+    const aoMudar = await enviarCom(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")),
+      { "/api/pleitos/4": () => Promise.resolve({ ...PLEITO, situacao: "enviado" }) });
+    expect(await screen.findByText("Ofício enviado ao órgão.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["o servidor também não responde", () => Promise.reject(new ApiErro(0, "Sem conexão com o servidor."))],
+    ["o servidor ainda não registrou o envio", () => Promise.resolve(PLEITO)],
+  ])("a conexão cai e %s: pede para conferir os Enviados antes de repetir", async (_caso, situacao) => {
+    await enviarCom(() => Promise.reject(new ApiErro(0, "Sem conexão com o servidor.")), { "/api/pleitos/4": situacao });
+    expect((await screen.findByRole("alert")).textContent).toBe("A conexão com o servidor caiu durante o envio, e o e-mail pode ter saído. "
+      + "Confira a caixa de Enviados do Outlook antes de enviar de novo.");
+    expect(mensagem()).toBeNull();
+    expect(botao("Enviar").disabled).toBe(false);
+  });
+
+  it("com outro envio em andamento, o motivo vem com a liberação do envio preso", async () => {
+    const reserva = { mensagem: "Este envio está em andamento", codigo: "ENVIO_RESERVADO", reservado_em: "2026-12-25T10:05:00-04:00",
+      reservado_por_nome: "Engenharia de prova", liberavel_a_partir_de: "2026-12-25T10:20:00-04:00" };
+    await enviarCom(() => Promise.reject(new ApiErro(409, reserva.mensagem, reserva)));
+    expect((await screen.findByRole("alert")).textContent).toBe("Este envio está em andamento");
+    expect(botao("Liberar envio")).toBeTruthy();
+    expect(screen.getByText(/Iniciado às 10:05 por Engenharia de prova/)).toBeTruthy();
+  });
+
+  it("enquanto outro ato do cartão trabalha, o Enviar espera com o nome dele", async () => {
+    const montar = espera();
+    api.mockImplementation((caminho: string) => (caminho.endsWith("/montar") ? montar.pedido
+      : Promise.resolve(caminho === "/api/pleitos/4/previa" ? { ...PREVIA, pendencias: [] } : {})));
+    naTela(PLEITO);
+    fireEvent.click(botao("Prévia do e-mail"));
+    await screen.findByLabelText("Prévia do e-mail");
+    fireEvent.click(botao("Montar carta"));
+    expect(botao("Enviar").disabled).toBe(true);
+    expect(screen.queryByText("Enviando…")).toBeNull();
+    await montar.responder({});
+    expect(botao("Enviar").disabled).toBe(false);
+  });
+});

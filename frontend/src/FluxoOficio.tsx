@@ -4,9 +4,9 @@ import { CaixaJustificativa } from "./CaixaAviso";
 import Checklist, { type ItemChecklist } from "./Checklist";
 import ComporEmail, { type Mensagem } from "./ComporEmail";
 import ErroCampo from "./ErroCampo";
-import { api, apiForm, mensagemDeErro } from "./api";
+import { api, ApiErro, apiForm, mensagemDeErro, RecusaDaTela } from "./api";
 import { brl, fmtTamanho as mb } from "./formato";
-import { fmtCompetencia, fmtDataPura } from "./tempo";
+import { fmtCompetencia, fmtDataPura, fmtHora } from "./tempo";
 import Pendencias from "./Pendencias";
 import PleitoPrevisao from "./PleitoPrevisao";
 import LiberarEnvio, { envioReservado, type Reserva } from "./LiberarEnvio";
@@ -58,6 +58,8 @@ type Previa = { para: string[]; copia: string[]; assunto: string; corpo: string;
   anexos: { nome: string; tamanho: number }[]; total: number; limite: number; pendencias: Pendencia[] };
 
 const MIN_JUSTIFICATIVA = 10;        // o servidor recusa menos que isso (pleitos.MIN_JUSTIFICATIVA)
+/** A conexao caiu durante o envio e o servidor nao confirmou que o oficio saiu: ele pode estar enviando ainda. */
+const ENVIO_SEM_RESPOSTA = "A conexão com o servidor caiu durante o envio, e o e-mail pode ter saído. Confira a caixa de Enviados do Outlook antes de enviar de novo.";
 
 /** O que o cartao faz, um ato por vez. Cada um tem o proprio lugar na tela: e' nele que o botao gira e que a recusa
  *  aparece. */
@@ -226,9 +228,17 @@ export function CartaoPleito({ p, podeEditar, aoMudar, desfecho, contexto }: {
     setTentou(false);
   });
   const enviar = (m: Mensagem) => agir("enviar", async () => {
-    await api(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: JSON.stringify({
-      ...m, justificativa: justificativa || null }) });
+    try {
+      await api(`/api/pleitos/${p.id}/enviar`, { method: "POST", body: JSON.stringify({
+        ...m, justificativa: justificativa || null }) });
+    } catch (e) {
+      if (!(e instanceof ApiErro && e.status === 0)) throw e;
+      // a resposta se perdeu no caminho, e o e-mail nao se desfaz: quem diz se ele saiu e' o servidor
+      const saiu = await api<Pleito>(`/api/pleitos/${p.id}`).then(x => x.situacao === "enviado", () => false);
+      if (!saiu) throw new RecusaDaTela(ENVIO_SEM_RESPOSTA);
+    }
     setPrevia(null); setAcabou(true);
+    avisar({ titulo: "Ofício enviado ao órgão.", texto: `Para ${m.para.join(", ")}, às ${fmtHora(new Date().toISOString())}.`, marco: true });
     aoMudar();
   });
   const descartar = () => agir("descartar", async () => {
