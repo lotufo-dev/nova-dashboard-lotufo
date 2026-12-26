@@ -114,6 +114,9 @@ def atualizar(alvo_id: ID, dados: UsuarioPatch,
         for campo, valor in novos.items():
             conn.execute(f"UPDATE usuarios SET {campo}=? WHERE id=?",
                          (int(valor) if campo == "ativo" else valor, alvo_id))
+        # Desativar encerra as sessoes da pessoa na mesma gravacao: reativada, ela entra de novo com a senha.
+        if dados.ativo is False:
+            conn.execute("DELETE FROM sessoes WHERE usuario_id=?", (alvo_id,))
         # Issue #28: a trava de cima nao cobre dois admins se desativando ao mesmo tempo (o `exigir` de cada um
         # confere antes do BEGIN IMMEDIATE). Aqui, ja' sob lock: se a mudanca zera os admins ativos, desfaz.
         if conn.execute("SELECT COUNT(*) FROM usuarios WHERE perfil='admin' AND ativo=1").fetchone()[0] == 0:
