@@ -249,10 +249,12 @@ def conta_suspensa(conn: sqlite3.Connection, usuario_id: int) -> bool:
     return bool(ate and ate["bloqueado_ate"] and datetime.fromisoformat(ate["bloqueado_ate"]) > _agora())
 
 
-def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: str, token_atual: str) -> None:
+def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: str, token_atual: str,
+                 acesso: dict | None = None) -> None:
     """O proprio usuario troca a senha. A atual passa pelo MESMO verificador do login (`autenticar`):
     errar aqui conta para o bloqueio, senao uma sessao roubada viraria um chute de senha sem limite.
-    As outras sessoes do usuario caem; a atual (token_atual) continua."""
+    As outras sessoes do usuario caem; a atual (token_atual) continua.
+    A atual errada vira evento com o `acesso` (origem e navegador), como a entrada recusada; nunca a senha tentada."""
     _conferir_tamanho(nova)
     if nova == atual:
         raise ValueError("A senha nova tem que ser diferente da atual")
@@ -263,9 +265,11 @@ def trocar_senha(conn: sqlite3.Connection, usuario_id: int, atual: str, nova: st
     if autenticar(conn, _usuario(conn, usuario_id)["email"], atual) is None:
         # Minha conta, decisao 6 do dono (03/12/2026): a conta suspensa (5 erros, 15 minutos, o bloqueio do login) diz
         # so' isso; de 1 a 4 erros, "nao confere". A sessao aberta continua.
-        if conta_suspensa(conn, usuario_id):
-            raise ContaSuspensa()
-        raise ValueError("Senha atual não confere")
+        recusa = ContaSuspensa() if conta_suspensa(conn, usuario_id) else ValueError("Senha atual não confere")
+        with db.mutacao(conn):
+            auditoria.registrar(conn, usuario_id, "usuario.senha_recusada", "usuario", str(usuario_id),
+                                depois={**(acesso or {}), "motivo": str(recusa).rstrip(".")})
+        raise recusa
     senha_hash = _ph.hash(nova)
     with db.mutacao(conn):
         if conn.execute("SELECT 1 FROM sessoes WHERE token_hash=? AND usuario_id=?",

@@ -19,6 +19,13 @@ def _faixa(n: int) -> str:
     """Gate Sol S6: o tamanho exato do texto recusado diria quantos caracteres tem a senha colada ali."""
     return "1-16" if n <= 16 else "17-32" if n <= 32 else ">32"
 
+def _origem(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+def _acesso(request: Request) -> dict:
+    """De onde e com que navegador (#418), para o `depois` do evento."""
+    return {"origem": _origem(request), "navegador": seguranca.navegador(request.headers.get("user-agent"))}
+
 def conexao():
     conn = db.get_conn()
     try:
@@ -60,13 +67,13 @@ def login(dados: LoginIn, request: Request, response: Response, conn: sqlite3.Co
     # nao chega a contar contra a conta. Origem e' o IP da conexao como o uvicorn a entrega (ele atende direto, sem
     # proxy na frente, com --no-proxy-headers em scripts/rodar_producao.ps1: X-Forwarded-For e' ignorado). Sem auditoria no
     # 429: o abuso ja' deixou LIMITE_ORIGEM eventos de login falho. Cota criada uma vez por app (create_app).
-    lim, origem = request.app.state.limite_login, (request.client.host if request.client else "")
+    lim, origem = request.app.state.limite_login, _origem(request)
     marca = lim.reservar(origem)
     if marca is None:
         raise HTTPException(429, "Muitas tentativas de entrar a partir deste computador. Tente de novo em alguns minutos.",
                             headers={"Retry-After": str(lim.segundos_para_liberar(origem))})
     # #418: de onde e com que navegador, no `depois` do evento (certo ou recusado); a mesma origem do limite
-    acesso = {"origem": origem, "navegador": seguranca.navegador(request.headers.get("user-agent"))}
+    acesso = _acesso(request)
     # So' quem entra devolve a vaga. Erro no meio (banco ocupado ao gravar o contador, /code-review) fica contado:
     # a senha pode ja' ter sido conferida.
     u = auth.autenticar(conn, dados.email, dados.senha)
@@ -149,7 +156,8 @@ def trocar_senha(dados: SenhaIn, request: Request, usuario: dict = Depends(exigi
                  conn: sqlite3.Connection = Depends(conexao)):
     # A-05/B-10 (10/10/2026): qualquer perfil troca a propria senha; as outras sessoes caem, esta fica.
     try:
-        auth.trocar_senha(conn, usuario["id"], dados.senha_atual, dados.senha_nova, request.cookies["sessao"])
+        auth.trocar_senha(conn, usuario["id"], dados.senha_atual, dados.senha_nova, request.cookies["sessao"],
+                          _acesso(request))
     except auth.ContaSuspensa as e:
         # a tela decide pelo codigo, nunca pelo texto (decisao 6 do dono, 03/12/2026)
         raise HTTPException(422, {"mensagem": str(e), "codigo": "conta_suspensa"}) from None

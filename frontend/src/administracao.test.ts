@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   acoesPorArea, agruparSequencias, areaDaAcao, campoDoErroDeUsuario, contagemCadastro, contagemConferencia, contagemMonitoramento,
-  contatoTecnico, diaCurto, diaHora, filtrarEnvios, grupoInicial, gruposVisiveis, linhasDoGrupo, objetoDaCorrecaoDeNota,
+  contatoTecnico, diaCurto, diaHora, filtrarEnvios, grupoInicial, gruposVisiveis, linhasDoGrupo, objetoDaCorrecaoDeNota, objetoDoAcesso,
   pendenciasAgrupadas, porObra, rotaDoObjeto, rotuloAcao, textoDaObra, usuariosOrdenados,
   type Conferencia, type Envio, type Evento, type Servico, type Usuario,
 } from "./administracao";
@@ -141,6 +141,13 @@ describe("administração", () => {
     expect(filtrarEnvios(l, { conta: "Outra" }).map(e => e.id)).toEqual(["b"]);
   });
 
+  it("auditoria: a troca de senha recusada mostra o motivo, a origem e o navegador", () => {
+    expect(rotuloAcao("usuario.senha_recusada")).toBe("Troca de senha recusada");
+    const depois = JSON.stringify({ origem: "10.0.0.12", navegador: "Edge 131", motivo: "Conta temporariamente suspensa" });
+    expect(objetoDoAcesso({ acao: "usuario.senha_recusada", depois })).toBe("Conta temporariamente suspensa · Origem 10.0.0.12 · Edge 131");
+    expect(objetoDoAcesso({ acao: "auth.login", depois })).toBe("Origem 10.0.0.12 · Edge 131");
+  });
+
   it("auditoria: toda ação que o servidor grava tem rótulo; a desconhecida fica legível (B-11, 10/10/2026)", () => {
     // levantadas com grep de auditoria.registrar em backend/app (10/10/2026), mais as que scripts gravaram no banco
     const acoes = ["aditivo.assinar", "aditivo.atualizar", "aditivo.cancelar", "aditivo.carga", "aditivo.criar", "auth.login",
@@ -160,7 +167,7 @@ describe("administração", () => {
       "protocolo.numero_orgao", "protocolo.peca", "protocolo.peca_removida", "protocolo.peca_restaurada", "protocolo.siga", "regularidade.competencia_corrigida",
       "regularidade.registrar", "rm.sincronizacao", "seguranca.alerta", "seguranca.alerta_resolvido", "seguranca.sentinela",
       "seguranca.sentinela.ponto", "siga.vinculo", "usuario.atualizar", "usuario.criar", "usuario.desbloquear",
-      "usuario.senha_redefinida", "usuario.senha_trocada"];
+      "usuario.senha_recusada", "usuario.senha_redefinida", "usuario.senha_trocada"];
     expect(acoes.filter(a => /[._]/.test(rotuloAcao(a)) || rotuloAcao(a) === a)).toEqual([]);
     expect(rotuloAcao("frc.gerar")).toBe("FRC gerada");
     expect(rotuloAcao("seguranca.alerta")).toBe("Alerta de segurança");          // issue #422

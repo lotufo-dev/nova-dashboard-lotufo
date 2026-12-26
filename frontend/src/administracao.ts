@@ -247,6 +247,7 @@ const ROTULO_ACAO: Record<string, string> = {
   "seguranca.arvore_alterada": "Arquivos do sistema alterados",
   "usuario.criar": "Usuário criado", "usuario.atualizar": "Usuário alterado", "usuario.desbloquear": "Usuário desbloqueado",
   "usuario.senha_redefinida": "Senha redefinida pelo administrador", "usuario.senha_trocada": "Senha trocada",
+  "usuario.senha_recusada": "Troca de senha recusada",
   "medicao.criar": "Medição criada", "medicao.estado": "Situação da medição alterada",
   "medicao.protocolo": "Protocolo da medição", "medicao.protocolo_desfeito": "Protocolo da medição desfeito",
   "medicao.final": "Medição final marcada", "medicao.valor_protocolado": "Valor protocolado alterado",
@@ -361,9 +362,11 @@ export function objetoDaCorrecaoDeNota(ev: Pick<Evento, "acao" | "depois">): str
 }
 
 /** A entrada (certa ou recusada) mostra no Objeto a origem e o navegador que o login grava (`api_auth.login`, desde o
- *  #418): "Origem 10.0.0.12 · Edge 131". Null nos outros eventos e na entrada antiga, sem origem. */
+ *  #418): "Origem 10.0.0.12 · Edge 131". A troca de senha recusada traz antes o motivo. Null nos outros eventos e na
+ *  entrada antiga, sem origem. */
 export function objetoDoAcesso(ev: Pick<Evento, "acao" | "depois">): string | null {
-  if (ev.acao !== "auth.login" && ev.acao !== "auth.login_falha") return null;
+  const troca = ev.acao === "usuario.senha_recusada";
+  if (!troca && ev.acao !== "auth.login" && ev.acao !== "auth.login_falha") return null;
   let d: Record<string, unknown>;
   try {
     d = JSON.parse(ev.depois ?? "") as Record<string, unknown>;
@@ -371,7 +374,7 @@ export function objetoDoAcesso(ev: Pick<Evento, "acao" | "depois">): string | nu
     return null;
   }
   if (!d || typeof d !== "object" || typeof d.origem !== "string" || !d.origem) return null;
-  return [`Origem ${d.origem}`, typeof d.navegador === "string" && d.navegador ? d.navegador : null].filter(Boolean).join(" · ");
+  return [troca && typeof d.motivo === "string" ? d.motivo : null, `Origem ${d.origem}`, typeof d.navegador === "string" && d.navegador ? d.navegador : null].filter(Boolean).join(" · ");
 }
 
 /** A tela do objeto de um evento, ou null quando ele nao tem tela (fica como texto). */

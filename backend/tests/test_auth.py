@@ -656,3 +656,32 @@ def test_origem_gravada_e_a_conexao_mesmo_com_x_forwarded_for(client):
                                        headers={"X-Forwarded-For": "192.0.2.77"})
     assert r.status_code == 200
     assert _ultimo("auth.login")[1]["origem"] == "10.0.0.24"
+
+
+def test_senha_atual_errada_na_troca_entra_na_auditoria_com_a_pessoa_e_a_origem(client):
+    import json
+    uid = _seed()
+    c = _de(client, "10.0.0.25")
+    csrf = _login(c)[0]["csrf"]
+
+    def trocar(atual, nova="senha-nova-456"):
+        return c.post("/api/auth/senha", json={"senha_atual": atual, "senha_nova": nova},
+                      headers={"X-CSRF-Token": csrf, "User-Agent": CHROME_WINDOWS})
+
+    # a senha nova curta e' recusada antes de conferir a atual: nao e' tentativa
+    assert trocar("chute-errado-0", "curta").status_code == 422
+    for i in range(5):
+        assert trocar(f"chute-errado-{i}").status_code == 422
+    assert trocar("senha-forte-123").status_code == 422      # suspensa: nem a senha certa troca
+    conn = db.get_conn()
+    try:
+        linhas = conn.execute("SELECT usuario_id, entidade, entidade_id, depois FROM audit_log "
+                              "WHERE acao='usuario.senha_recusada' ORDER BY id").fetchall()
+        assert auditoria.verificar_cadeia(conn)
+    finally:
+        conn.close()
+    acesso = {"origem": "10.0.0.25", "navegador": CHROME_WINDOWS}
+    assert {(e["usuario_id"], e["entidade"], e["entidade_id"]) for e in linhas} == {(uid, "usuario", str(uid))}
+    assert [json.loads(e["depois"]) for e in linhas] == (
+        [{**acesso, "motivo": "Senha atual não confere"}] * 4 + [{**acesso, "motivo": "Conta temporariamente suspensa"}] * 2)
+    assert "chute-errado" not in str([e["depois"] for e in linhas])
