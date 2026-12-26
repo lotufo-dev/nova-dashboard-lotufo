@@ -155,11 +155,12 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   const contratante = busca.contratante || null;
   const etapa = etapaDaBusca(busca.etapa);
   const texto = busca.busca ?? "";
-  // a competencia do titulo: a pedida, ja' na troca; sem pedido, a do servidor (ou a de hoje menos um, enquanto le)
+  // a competencia do titulo: a pedida, ja' na troca; sem pedido no endereco, a em trabalho (nunca a da ultima leitura, que
+  // na volta para a atual ainda e' a de outro mes)
   const [atual, setAtual] = useState(pedida);
   useEffect(() => { setAtual(pedida); }, [pedida]);
   const emTrabalho = lidos?.em_trabalho ?? compSoma(mesAtualLocal(), -1);
-  const comp = atual || lidos?.competencia || emTrabalho;
+  const comp = atual || emTrabalho;
   // a leitura do mes pedido falhou e a que ficou e' de outro: nada dela vai para a tela (faixa, contratantes, contagem)
   const dados = erro && lidos?.competencia !== comp ? null : lidos;
   const trocando = !!dados && lendo && dados.competencia !== comp;

@@ -245,6 +245,25 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(texto(daFaixa())).toContain("3 de 4 obras já enviaram");
   });
 
+  it.each(["Próxima competência", "Voltar para a competência atual"])("a volta à competência atual por \"%s\" mostra que está lendo e, se falha, avisa e tira os números do outro mês", async (botao) => {
+    await abrir("/medicoes/mes?competencia=2026-10");
+    let recusar: (e: Error) => void = () => {};
+    api.mockImplementation(() => new Promise((_, r) => { recusar = r; }));
+    fireEvent.click(screen.getByRole("button", { name: botao }));
+    // o endereço da atual não leva a competência; o título já é o dela enquanto a leitura não chega
+    expect(window.location.search).toBe("");
+    expect(screen.getByRole("heading", { level: 2, name: "Novembro de 2026" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Carregando novembro de 2026" })).toBeTruthy();
+    await act(async () => { recusar(new Error("falhou")); });
+    const alerta = await screen.findByRole("alert");
+    expect(texto(alerta.querySelector(".k-falha__titulo"))).toBe("Não foi possível ler novembro de 2026.");
+    expect(texto(document.body)).not.toContain("187.000,00");
+    responder();
+    fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByRole("table", { name: "Obras da competência" })).toBeTruthy();
+    expect(texto(screen.getByRole("group", { name: /^Etapas da competência/ }))).toContain("187.000,00");
+  });
+
   it("a falha de uma competência some quando o endereço muda para outra, antes da resposta nova", async () => {
     let soltar: (m: Mes) => void = () => {};
     api.mockImplementation(async (url: string) => {
