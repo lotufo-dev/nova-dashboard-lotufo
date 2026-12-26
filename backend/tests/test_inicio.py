@@ -201,6 +201,11 @@ def test_medicao_registrada_e_por_enviar_deixa_o_medido_parcial_em_qualquer_situ
     c.execute("INSERT INTO medicoes (contrato_id, numero, tipo, competencia, estado, valor_protocolado_centavos) "
               "VALUES (?, 2, 'reajuste', '2026-09', 'espelho_gerado', 1001)", (b,)); c.commit()
     assert medido() == {**falta, "valor_centavos": 101_001}
+    # rescindido o contrato, a medicao registrada continua por enviar; a so' prevista ja' nao segura o mes
+    c.execute("UPDATE contratos SET estado='rescindido' WHERE id=?", (b,)); c.commit()
+    assert medido() == {**falta, "valor_centavos": 101_001}
+    c.execute("UPDATE medicoes SET estado='prevista' WHERE id=?", (m,)); c.commit()
+    assert medido() == {"valor_centavos": 101_001, "anterior": agosto, "parcial": False}
     c.execute("UPDATE medicoes SET estado='planilha_enviada' WHERE id=?", (m,)); c.commit()
     assert medido() == {"valor_centavos": 801_004, "anterior": agosto, "parcial": False}
 

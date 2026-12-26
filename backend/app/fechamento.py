@@ -571,7 +571,7 @@ class MedicaoDoMes:
     - POR ENVIAR: a obra com medicao de execucao ou de projeto registrada na competencia e ainda nao enviada (a planilha
       gerada, ou a prevista sem baixa) e' esperada e ainda nao mediu, tambem em encerramento, suspensa ou com o reajuste ja'
       enviado: enquanto houver uma, o medido e' parcial (decisao 08 do dono: "enquanto faltar o valor de alguma medicao
-      prevista"). A obra encerrada ou rescindida nao segura o mes: nao esta' entre as obras em andamento da lista;
+      prevista"). Na obra encerrada ou rescindida, so' a registrada: a prevista esquecida nao segura o mes;
     - as outras sao esperadas quando ativas, sem encerramento iniciado e com o contrato ja' comecado ate' o fim da
       competencia (`contratos.mes_do_inicio`, a mesma data do Mes e da Fila; sem data, conta como comecado);
     - nunca a sem fluxo de medicao (`medicoes.sem_fluxo`), a que teve baixa na competencia
@@ -585,7 +585,7 @@ class MedicaoDoMes:
         self._por_enviar = {r[0] for r in conn.execute(
             "SELECT DISTINCT contrato_id FROM medicoes WHERE competencia=? AND tipo IN ('execucao','projeto') "
             f"AND estado IN ('prevista','planilha_gerada') AND NOT ({medicoes.SQL_COM_BAIXA}) "
-            "AND contrato_id NOT IN (SELECT id FROM contratos WHERE estado IN ('encerrado','rescindido'))",
+            "AND (estado='planilha_gerada' OR contrato_id NOT IN (SELECT id FROM contratos WHERE estado IN ('encerrado','rescindido')))",
             (self.competencia,))}
         self._nao_medem = (medicoes.sem_fluxo(conn) | medicoes.baixadas_na_competencia(conn, self.competencia)
                            | prazos.paradas_na_competencia(conn, self.competencia))
