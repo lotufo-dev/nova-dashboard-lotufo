@@ -107,6 +107,9 @@ montadas pelo dono: onde outra tela divergir delas, valem elas.
 - **Número que é porta continua com cara de número.** O valor que leva à página que o explica é um link sem
   sublinhado em repouso; o sublinhado aparece ao passar o mouse e ao receber o foco. Nome (obra, contratante) que é
   link fica sublinhado. Motivo: o dono aprovou a aparência dos números; a porta não pode mudá-la.
+- **Voltar cai na linha em que a pessoa estava.** O roteador guarda a rolagem de cada página do histórico e a devolve no
+  Voltar, no Avançar e no F5, quando a página tem altura para ela (`rota.tsx`, "O LUGAR"). A tela não rola por conta
+  própria ao abrir; o endereço com âncora (`#passo-5`) segue a regra dele (`useRolarAteSecao`).
 - **Link para página que ainda não tem rota vai pelo endereço escrito**, navegando pelo roteador (`irHref`), e a peça
   que cria a rota não precisa voltar à tela que aponta para ela.
 - **Página nova entra em quatro lugares, e só neles:** o tipo `Rota`, `parseRota` e `caminhoDe` (`rota.tsx`); a área
