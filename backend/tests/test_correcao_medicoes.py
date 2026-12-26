@@ -3,7 +3,9 @@ import json
 
 import pytest
 import yaml
-from app import auth, cli, correcao_medicoes, db
+from app import auth, cli, correcao_medicoes, db, espelhos, medicoes, notas, protocolo, sincronizacao_rm
+from tests.conftest import _pdf_com_texto
+from tests.test_notas import _nota_como, _texto  # noqa: F401  (fixture)
 
 
 @pytest.fixture
@@ -161,6 +163,81 @@ def test_desligar_nf_marca_desfeita_e_nao_apaga(cenario):
     assert motivo.startswith("Desfeita à mão: ")
     rel = _rodar(c, uid, [{"operacao": "desligar_nf", "medicao_id": mid, "nf": "503", "fonte": "idem"}])
     assert rel["itens"][0]["situacao"] == "já feito"
+
+
+def _duas_medicoes_com_espelho(c, uid, obra):
+    """A 5a e a 6a medicao da obra, com o espelho de cada uma enviado. Devolve [(medicao, saida da empresa)]."""
+    usuario = {"id": uid, "email": "leo@l.com"}
+    contrato = c.execute("SELECT id FROM contratos WHERE nome_curto=?", (obra,)).fetchone()[0]
+    out = []
+    for numero, competencia, valor in ((5, "2026-10", 71_919_073), (6, "2026-11", 10_000_001)):
+        eid = espelhos.gerar(c, usuario, contrato, numero, competencia, {"medicao": valor})
+        mid = c.execute("SELECT m.id FROM espelho_medicoes em JOIN medicoes m ON m.id=em.medicao_id "
+                        "WHERE em.espelho_id=? AND m.tipo='execucao'", (eid,)).fetchone()[0]
+        medicoes.marcar_espelho_enviado(c, uid, mid)
+        out.append((mid, next(s for s in espelhos.detalhe(c, eid)["saidas"] if s["emissor"] == "lotufo")))
+    return usuario, out
+
+
+def _soltar(c, usuario, mid, _texto, saida, numero):  # noqa: F811
+    _texto(_nota_como(saida, numero))
+    return notas.anexar_pdf(c, usuario, mid, _pdf_com_texto(f"nota {numero}"), f"NFS {numero}.pdf")
+
+
+def _vao(c, mid):
+    return [d["nome"] for d in protocolo._docs_nota(c, [mid])]
+
+
+@pytest.mark.parametrize("obra", ["Obra Própria", "Obra Consórcio"])
+def test_a_nota_desligada_sai_do_envio_e_a_religada_volta(cenario, _texto, obra):  # noqa: F811
+    """A nota de outra medicao, solta aqui por engano e desligada pela correcao, nao vai mais ao orgao com esta medicao
+    (nem entra na FRC). O PDF fica na medicao, e o ensaio e a gravacao dizem que ele saiu do envio."""
+    c, _, uid = cenario
+    usuario, [(m5, s5), (m6, s6)] = _duas_medicoes_com_espelho(c, uid, obra)
+    certa = _soltar(c, usuario, m5, _texto, s5, 3106)
+    errada = _soltar(c, usuario, m5, _texto, s6, 3200)
+    assert "NFS 3200.pdf" in _vao(c, m5) and notas.a_validar(c, m5)
+    op = {"operacao": "desligar_nf", "medicao_id": m5, "coligada": 1, "nf": 3200, "fonte": "NF da 6ª medição"}
+    ensaio, rel = _rodar(c, uid, [op], ensaio=True), _rodar(c, uid, [op])
+    for r in (ensaio, rel):
+        assert "o PDF NFS 3200.pdf fica na medição e sai do envio ao órgão" in r["itens"][0]["detalhes"]
+    assert _vao(c, m5) == ["NFS 3106.pdf"] and _ativas(c, m5) == [certa["nota_id"]]
+    assert c.execute("SELECT 1 FROM medicao_documentos WHERE id=?", (errada["documento_id"],)).fetchone()
+    # solta na medicao certa, vai com ela, e continua fora daqui
+    _soltar(c, usuario, m6, _texto, s6, 3200)
+    assert _vao(c, m6) == ["NFS 3200.pdf"] and _vao(c, m5) == ["NFS 3106.pdf"]
+    # desligada de la' e solta de novo aqui, o vinculo refeito devolve o PDF ao envio
+    _rodar(c, uid, [{**op, "medicao_id": m6}])
+    _soltar(c, usuario, m5, _texto, s6, 3200)
+    assert _vao(c, m6) == [] and "NFS 3200.pdf" in _vao(c, m5)
+
+
+def test_a_nota_do_rm_desligada_tambem_sai_do_envio_depois_de_ir_para_a_medicao_certa(cenario, _texto):  # noqa: F811
+    """Com a nota ja' no RM, solta-la na medicao certa leva o documento dela para la': o PDF daqui continua fora."""
+    c, _, uid = cenario
+    usuario, [(m5, s5), (m6, s6)] = _duas_medicoes_com_espelho(c, uid, "Obra Própria")
+    _soltar(c, usuario, m5, _texto, s5, 3106)
+    errada = _soltar(c, usuario, m5, _texto, s6, 3200)
+    c.execute("UPDATE notas_fiscais SET idmov=77, numero='000003200' WHERE id=?", (errada["nota_id"],)); c.commit()
+    _rodar(c, uid, [{"operacao": "desligar_nf", "medicao_id": m5, "nf": 3200, "fonte": "NF da 6ª medição"}])
+    novo = _soltar(c, usuario, m6, _texto, s6, 3200)
+    assert c.execute("SELECT documento_id FROM notas_fiscais WHERE id=?", (errada["nota_id"],)).fetchone()[0] == novo["documento_id"]
+    assert _vao(c, m6) == ["NFS 3200.pdf"] and _vao(c, m5) == ["NFS 3106.pdf"]
+
+
+def test_desligar_um_lancamento_repetido_nao_tira_o_pdf_da_nota_que_segue_ligada(cenario, _texto):  # noqa: F811
+    """docs/adr/0015: o RM tem dois lancamentos da mesma nota; desligado o antigo, a nota segue na medicao pelo outro."""
+    c, _, uid = cenario
+    usuario, [(m5, s5), _] = _duas_medicoes_com_espelho(c, uid, "Obra Própria")
+    antiga = _soltar(c, usuario, m5, _texto, s5, 3106)["nota_id"]
+    c.execute("UPDATE notas_fiscais SET idmov=7 WHERE id=?", (antiga,))
+    nova = c.execute("INSERT INTO notas_fiscais (coligada, idmov, numero, numero_int, emissao, valor_centavos) SELECT coligada, 8, "
+                     "numero, numero_int, emissao, valor_centavos FROM notas_fiscais WHERE id=?", (antiga,)).lastrowid
+    c.commit()
+    _rodar(c, uid, [{"operacao": "desligar_nf", "medicao_id": m5, "nf": 3106, "fonte": "lançamento repetido no RM"}])
+    assert _vao(c, m5) == []                    # ninguem mais liga a nota a esta medicao
+    sincronizacao_rm.alocar(c, uid, nova, m5, "manual", None, "teste")
+    assert _vao(c, m5) == ["NFS 3106.pdf"]
 
 
 def test_ligar_nf_confere_centro_cobertura_e_fecha_pelo_rm(cenario):

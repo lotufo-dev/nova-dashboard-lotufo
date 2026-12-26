@@ -401,11 +401,11 @@ def desalocar(conn, usuario_id, medicao_id: int, alocacao_id: int, motivo: str) 
         # ficam; a auditoria leva quem desfez, o motivo e `estado_medicao`.
         if a["estado"] in ("cancelada", "desistida"):
             raise ValueError(f"Medição em estado {a['estado']} não tem o vínculo da nota desfeito")
-        # O PDF anexado nesta medicao seguiria no envio ao orgao e na FRC: desfazer o vinculo nao o tira dali.
+        # A nota do PDF anexado aqui sai pela correcao de cadastro (`desligar_nf`), que tambem tira o PDF do envio e da FRC.
         if a["documento_id"] is not None and conn.execute(
                 "SELECT 1 FROM medicao_documentos WHERE id=? AND medicao_id=?", (a["documento_id"], medicao_id)).fetchone():
-            raise ValueError(f"A nota {a['numero']} veio do PDF anexado nesta medição; desfazer o vínculo "
-                             "não tira o PDF do envio ao órgão")
+            raise ValueError(f"A nota {a['numero']} veio do PDF anexado nesta medição: ela sai pela correção de "
+                             "cadastro do dono")
         from app import notas    # import local: notas importa este modulo
         faltavam = notas.faltam(conn, medicao_id)
         texto = MOTIVO_A_MAO + motivo

@@ -266,8 +266,9 @@ _INATIVA = """(n.desconsiderada_em IS NOT NULL OR n.situacao='substituida' OR UP
 def documentos_inativos(conn, medicao_id: int) -> set[int]:
     """Uma NF pode ter varias impressoes e apenas um documento_id. Retira
     tambem as outras vias da mesma medicao, empresa e numero, sem tocar no
-    historico nem confundir duas consorciadas com o mesmo numero de nota."""
-    return {r[0] for r in conn.execute(
+    historico nem confundir duas consorciadas com o mesmo numero de nota.
+    A nota desligada desta medicao a' mao tambem sai (`documentos_desligados`)."""
+    return documentos_desligados(conn, medicao_id) | {r[0] for r in conn.execute(
         "SELECT d.id FROM medicao_documentos original JOIN notas_fiscais n ON n.documento_id=original.id "
         "JOIN medicao_documentos d ON d.medicao_id=original.medicao_id "
         # Na digitacao manual o PDF nao traz CNPJ. A coligada identifica o emissor.
@@ -279,6 +280,33 @@ def documentos_inativos(conn, medicao_id: int) -> set[int]:
         "AND d.consorciada IS original.consorciada "
         "AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')="
         "COALESCE(json_extract(original.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')))", (medicao_id,))}
+
+
+def documentos_desligados(conn, medicao_id: int) -> set[int]:
+    """Os PDFs da nota cujo vinculo com ESTA medicao foi desfeito a' mao: a nota e' de outra medicao, e o PDF fica aqui
+    so' como historico, fora do envio e da FRC. O vinculo refeito (aqui) devolve o PDF ao envio.
+    A nota se reconhece pelo documento dela ou por emissor e numero (com a emissao ou o valor lidos, quando ha'):
+    solta na medicao certa, o `documento_id` da nota passa a ser o de la'. Outro lancamento da mesma nota que siga
+    ligado aqui (docs/adr/0015) mantem o PDF."""
+    from app import sincronizacao_rm   # import local: sincronizacao_rm importa notas
+    return {r[0] for r in conn.execute(
+        """SELECT DISTINCT d.id FROM nf_alocacoes a JOIN notas_fiscais n ON n.id=a.nota_id
+           LEFT JOIN entidades e ON e.coligada_rm=n.coligada
+           JOIN medicao_documentos d ON d.medicao_id=a.medicao_id AND d.tipo_doc IN ('nf','nfs')
+           WHERE a.medicao_id=? AND a.desfeita_em IS NOT NULL AND a.motivo_desfazer LIKE ?
+             AND (d.id=n.documento_id OR (
+                  LTRIM(TRIM(d.numero_nf),'0')=LTRIM(TRIM(n.numero),'0')
+                  AND COALESCE(json_extract(d.leitura,'$.prestador_cnpj'), n.prestador_cnpj, e.cnpj, '')
+                      =COALESCE(n.prestador_cnpj, e.cnpj, '')
+                  AND (d.consorciada IS NULL OR d.consorciada=e.nome)
+                  AND (json_extract(d.leitura,'$.ok') IS NOT 1 OR json_extract(d.leitura,'$.emissao')=n.emissao
+                       OR json_extract(d.leitura,'$.valor_centavos')=n.valor_centavos)))
+             AND NOT EXISTS (
+                  SELECT 1 FROM nf_alocacoes b JOIN notas_fiscais v ON v.id=b.nota_id
+                  WHERE b.medicao_id=a.medicao_id AND b.desfeita_em IS NULL AND (v.id=n.id OR v.documento_id=d.id OR (
+                        v.coligada=n.coligada AND LTRIM(TRIM(v.numero),'0')=LTRIM(TRIM(n.numero),'0')
+                        AND (v.emissao=n.emissao OR v.valor_centavos=n.valor_centavos))))""",
+        (medicao_id, sincronizacao_rm.MOTIVO_A_MAO + "%"))}
 
 
 def _upsert_nota_pdf(conn, coligada: int, lida: dict, documento_id: int, leitura: str | None) -> int:

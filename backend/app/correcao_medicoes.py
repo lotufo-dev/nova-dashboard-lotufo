@@ -439,10 +439,14 @@ def _desligar_nf(conn, uid, m, op, fonte):
                         f"({','.join('?' * len(ids))})", (m["id"], *ids)).fetchone():
             raise _JaFeito(f"NF {nf} já desligada")
         raise ValueError(f"NF {nf} não está ligada a esta medição")
-    detalhes = []
+    from app import notas   # import local: notas importa medicoes
+    detalhes, antes = [], notas.documentos_inativos(conn, m["id"])
     for a in ativas:
         _desfazer_vinculo(conn, uid, m["id"], a, fonte)
         detalhes.append(f"{_fmt_nf(a)} desligada")
+    for doc in sorted(notas.documentos_inativos(conn, m["id"]) - antes):
+        nome = conn.execute("SELECT nome FROM medicao_documentos WHERE id=?", (doc,)).fetchone()[0]
+        detalhes.append(f"o PDF {nome} fica na medição e sai do envio ao órgão")
     if m["estado"] == "recebida":
         detalhes.append("AVISO: a medição continua recebida")
     return detalhes

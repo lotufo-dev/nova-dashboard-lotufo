@@ -64,3 +64,10 @@ tinha as de antes.
   município antes do valor; com duas saídas assim, a troca de uma nota pode deixar de fora a nota válida da outra.
   O cadastro de exemplo não tem esse caso; fica no `docs/backlog.md`.
 - **A tela do envio não diz qual PDF ficou de fora.** Isso aparece só no quadro da FRC, no passo da nota.
+
+## Emendas de 25/12/2026
+
+- **A nota desligada da medição sai do envio e da FRC.** O vínculo desfeito à mão (`desligar_nf` da correção de
+  cadastro) diz que a nota é de outra medição, então o PDF dela deixa de ir ao órgão com esta, na obra própria e na de
+  consórcio (`notas.documentos_desligados`). O PDF continua na medição, como histórico, e volta ao envio se o vínculo
+  for refeito. A correção diz, no ensaio e na gravação, qual PDF saiu do envio.
