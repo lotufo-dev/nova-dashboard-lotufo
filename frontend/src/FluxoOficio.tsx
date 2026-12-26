@@ -119,25 +119,26 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
   const [justificativa, setJustificativa] = useState("");
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  const avisar = useMensagem();
 
   async function criar(ev: React.FormEvent) {
     ev.preventDefault();
+    if (ocupado) return;
     setOcupado(true); setErro("");
     try {
-      if (reemite) {
-        aoCriar(await api<Pleito>(`/api/pleitos/${reemite.id}/reemitir`, { method: "POST",
-          body: JSON.stringify({ reemissao: reemite.reemissao, numero_oficio: oficio }) }));
-        return;
-      }
-      aoCriar(await api<Pleito>(`/api/contratos/${contratoId}/pleitos`, { method: "POST", body: JSON.stringify({
-        tipo, numero_oficio: oficio, data_base_mes: dataBase ?? null,
-        dias: tipo === "prazo" ? Number(dias) || null : null, justificativa: tipo === "prazo" ? justificativa : null }) }));
+      const novo = reemite
+        ? await api<Pleito>(`/api/pleitos/${reemite.id}/reemitir`, { method: "POST",
+          body: JSON.stringify({ reemissao: reemite.reemissao, numero_oficio: oficio }) })
+        : await api<Pleito>(`/api/contratos/${contratoId}/pleitos`, { method: "POST", body: JSON.stringify({
+          tipo, numero_oficio: oficio, data_base_mes: dataBase ?? null,
+          dias: tipo === "prazo" ? Number(dias) || null : null, justificativa: tipo === "prazo" ? justificativa : null }) });
+      avisar({ titulo: "Ofício criado.", texto: novo.numero_oficio ?? undefined });
+      aoCriar(novo);
     } catch (e) { setErro(mensagem(e)); } finally { setOcupado(false); }
   }
 
   return (
     <form className="k-pilha k-pilha--4" onSubmit={criar} aria-label="Novo ofício">
-      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       {dataBase && <p className="k-texto">Data-base <span className="k-num">{fmtCompetencia(dataBase)}</span></p>}
       {/* o formulario so' aparece depois do clique que o pediu: o foco vem para o primeiro campo */}
       <Campo rotulo="Nº do ofício (CT)" id={`oficio-${tipo}`} ajuda="Ex.: 301. O sistema completa a sigla e o ano.">
@@ -162,9 +163,10 @@ export function NovoPleito({ contratoId, tipo, dataBase, reemite, sugestao, aoCr
           </Campo>
         </>
       )}
+      {erro && <Aviso tom="ruim" linha papel="alert">{erro}</Aviso>}
       <div className="k-botao-lista">
-        <button type="submit" className="k-botao k-botao--cheio" disabled={ocupado} aria-busy={ocupado || undefined}>{ocupado ? "Criando…" : "Criar ofício"}</button>
-        <button type="button" className="k-botao k-botao--contorno" onClick={aoCancelar}>Cancelar</button>
+        <Botao type="submit" tom="cheio" ocupado={ocupado} gerundio="Criando…">Criar ofício</Botao>
+        <Botao onClick={aoCancelar} disabled={ocupado}>Cancelar</Botao>
       </div>
     </form>
   );

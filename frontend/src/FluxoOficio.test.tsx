@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiErro } from "./api";
-import { CartaoPleito, type Pleito } from "./FluxoOficio";
+import { CartaoPleito, NovoPleito, type Pleito } from "./FluxoOficio";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { ir } from "./rota";
 
@@ -483,5 +483,44 @@ describe("Baixar a carta do ofício", () => {
     fireEvent.click(botao("Tentar novamente"));
     expect(await screen.findByText("Baixado: Oficio 301.pdf")).toBeTruthy();
     expect(document.querySelector(".k-falha")).toBeNull();
+  });
+});
+
+describe("Criar o ofício", () => {
+  afterEach(() => { cleanup(); api.mockReset(); });
+
+  function abrir() {
+    const aoCriar = vi.fn(), aoCancelar = vi.fn();
+    render(<ProvedorMensagens><NovoPleito contratoId={7} tipo="reajuste" dataBase="2024-06" aoCriar={aoCriar} aoCancelar={aoCancelar} /></ProvedorMensagens>);
+    fireEvent.change(screen.getByLabelText("Nº do ofício (CT)"), { target: { value: "301" } });
+    return { aoCriar, aoCancelar };
+  }
+
+  it("gira em “Criando…”, não cria dois e confirma com o número que o sistema completou", async () => {
+    const criar = espera<Partial<Pleito>>();
+    api.mockReturnValue(criar.pedido);
+    const { aoCriar } = abrir();
+    fireEvent.click(botao("Criar ofício"));
+    const criando = botao("Criando…");
+    expect(criando.getAttribute("aria-busy")).toBe("true");
+    expect(criando.querySelector(".k-girador")).not.toBeNull();
+    fireEvent.click(criando);
+    fireEvent.submit(screen.getByRole("form", { name: "Novo ofício" }));      // o Enter no campo
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(botao("Cancelar").disabled).toBe(true);           // o oficio ja' esta' sendo criado: cancelar nao o desfaria
+    await criar.responder({ id: 9, numero_oficio: "CT-301-EX-2026" });
+    expect(screen.getByText("Ofício criado.").closest(".k-toast")!.textContent).toContain("CT-301-EX-2026");
+    expect(aoCriar).toHaveBeenCalledTimes(1);
+  });
+
+  it("recusado, o motivo aparece junto do botão e o número digitado fica", async () => {
+    api.mockRejectedValue(new ApiErro(409, "Já existe um pleito aberto deste ciclo"));
+    const { aoCriar } = abrir();
+    fireEvent.click(botao("Criar ofício"));
+    const recusa = await screen.findByRole("alert");
+    expect(recusa.textContent).toBe("Já existe um pleito aberto deste ciclo");
+    expect(recusa.nextElementSibling!.contains(botao("Criar ofício"))).toBe(true);
+    expect((screen.getByLabelText("Nº do ofício (CT)") as HTMLInputElement).value).toBe("301");
+    expect(aoCriar).not.toHaveBeenCalled();
   });
 });
