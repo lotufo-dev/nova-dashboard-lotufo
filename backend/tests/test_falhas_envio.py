@@ -76,10 +76,21 @@ def test_invalid_grant_vira_token_recusado_e_o_resto_continua_erro_comum(tmp_pat
     with pytest.raises(graph.TokenRecusado):
         graph.Token("org", "c", arq, "Mail.Send", timeout=6).acesso()
     assert vistos == [6]                                      # o teto curto chega ao pedido
-    monkeypatch.setattr(graph, "_post_form", lambda url, campos, timeout=60: {"error": "temporarily_unavailable"})
-    with pytest.raises(graph.ErroGraph) as e:
+    monkeypatch.setattr(graph, "_post_form", lambda url, campos, timeout=60: {"error": "interaction_required"})
+    with pytest.raises(graph.ErroGraph, match="conecte de novo em Minha conta") as e:
         graph.Token("org", "c", arq, "Mail.Send").acesso()
     assert not isinstance(e.value, graph.TokenRecusado)
+
+
+@pytest.mark.parametrize("codigo", ["temporarily_unavailable", "server_error"])
+def test_login_fora_do_ar_com_codigo_nao_manda_reconectar(tmp_path, monkeypatch, codigo):
+    """A Microsoft esta' instavel e diz isso no corpo: nao e' recusa da conta, e quem clicou nao e' mandado reconectar."""
+    arq = tmp_path / "t.txt"
+    arq.write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(graph, "_post_form", lambda url, campos, timeout=60: {"error": codigo})
+    with pytest.raises(graph.ErroGraph) as e:
+        graph.Token("org", "c", arq, "Mail.Send").acesso()
+    assert "inacessível" in str(e.value) and "Minha conta" not in str(e.value)
 
 
 # --- conferencia ao abrir Minha conta ------------------------------------------------------------------------
@@ -321,6 +332,14 @@ def test_motivo_em_envios_so_manda_reconectar_enquanto_a_conta_precisa(client, e
 @pytest.mark.parametrize("detalhe, texto", [
     ("Login Microsoft inacessível (URLError)", "O serviço de e-mail não respondeu."),
     ("Login Microsoft respondeu HTTP 503", "O serviço de e-mail não respondeu."),
+    ("Login Microsoft respondeu HTTP 429", "O serviço de e-mail não respondeu."),
+    ("Login Microsoft respondeu HTTP 403", "O serviço de e-mail não respondeu."),      # pagina de um filtro da rede
+    ("Token Microsoft recusado (temporarily_unavailable): conecte de novo em Minha conta",
+     "O serviço de e-mail não respondeu."),
+    ("Token Microsoft recusado (server_error): conecte de novo em Minha conta", "O serviço de e-mail não respondeu."),
+    ("Token Microsoft recusado (interaction_required): conecte de novo em Minha conta",
+     "A Microsoft recusou a conta de quem envia."),
+    ("Login Microsoft respondeu HTTP 400", "A Microsoft recusou a conta de quem envia."),
     ("Graph inacessível (TimeoutError)", "O serviço de e-mail não respondeu."),
     ("Graph respondeu HTTP 502 ao enviar o e-mail", "O serviço de e-mail não respondeu."),
     ("Graph respondeu HTTP 429 ao enviar o e-mail", "O serviço de e-mail recusou o envio."),

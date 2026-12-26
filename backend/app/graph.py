@@ -22,6 +22,8 @@ log = logging.getLogger(__name__)
 GRAPH = "https://graph.microsoft.com/v1.0"
 LOGIN = "https://login.microsoftonline.com"
 TIMEOUT = 60
+# Codigos com que o login da Microsoft diz que ELE esta' fora do ar: nada sobre a conta da pessoa
+LOGIN_FORA = ("temporarily_unavailable", "server_error")
 
 
 class ErroGraph(Exception):
@@ -167,6 +169,8 @@ class Token:
             # senha com revogacao...). A saida e' refazer o login; nada aqui e' segredo.
             if r.get("error") == "invalid_grant":
                 raise TokenRecusado("Token Microsoft recusado (invalid_grant): conecte de novo em Minha conta")
+            if r.get("error") in LOGIN_FORA:
+                raise ErroGraph(f"Login Microsoft inacessível ({r['error']})")
             raise ErroGraph(f"Token Microsoft recusado ({r.get('error', 'sem access_token')}): "
                             "conecte de novo em Minha conta")
         self._acesso = r["access_token"]
