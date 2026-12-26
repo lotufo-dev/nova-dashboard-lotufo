@@ -227,7 +227,7 @@ def cadastro_da_obra(conn: sqlite3.Connection, contrato_id: int) -> dict:
         i["dados"] = json.loads(i["dados"] or "{}")
     return {"datas_base": linhas("SELECT mes, indice, aplica_a FROM contrato_datas_base WHERE contrato_id=? ORDER BY mes"),
             "fiscais": linhas("SELECT nome, email, desde, cargo, tratamento, portaria FROM contrato_fiscais "
-                              "WHERE contrato_id=? ORDER BY desde, id"),
+                              "WHERE contrato_id=? AND fora_do_cadastro_em IS NULL ORDER BY desde, id"),
             "aditivos": linhas("SELECT id, chave_cadastro, forma, tipo, numero, data_assinatura, delta_valor_centavos, "
                                "nova_execucao_fim, nova_vigencia_fim, status FROM aditivos WHERE contrato_id=? "
                                "ORDER BY data_assinatura, id"),

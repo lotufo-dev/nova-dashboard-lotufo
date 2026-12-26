@@ -156,7 +156,7 @@ describe("Cartas da medição (#953)", () => {
       if (url.endsWith("/cartas/reajuste/montar")) return { ...ESTADO, numero_oficio: "CT-405-LT-2026" };
       throw new Error(`sem resposta: ${url}`);
     });
-    const aoMudar = montar();
+    const aoMudar = montar({ ...ESTADO, cartas: [ESTADO.cartas[0], { ...ESTADO.cartas[1], ac_sugerido: ["Sr. Fiscal do Cadastro"] }] });
     const linhas = within(screen.getByRole("table", { name: "Cartas da medição" })).getAllByRole("row").slice(1);
     fireEvent.click(within(linhas[1]).getByRole("button", { name: "Montar PDF" }));
     const janela = screen.getByRole("dialog");
@@ -177,7 +177,8 @@ describe("Cartas da medição (#953)", () => {
     const pedido = api.mock.calls.find(([u]) => String(u).endsWith("/cartas/reajuste/montar"))!;
     expect(pedido[1].method).toBe("POST");
     expect(JSON.parse(pedido[1].body)).toEqual({ numero_oficio: "405", data: "2026-12-06", destinatario: ["À Secretaria de Exemplo"],
-      ac: ["Sra. Fiscal Exemplo"], referencia: "Contrato 045/2025", assunto: "Carta do reajuste da 13ª medição", vocativo: "Prezados,", corpo: "Texto corrigido." });
+      ac: ["Sra. Fiscal Exemplo"], referencia: "Contrato 045/2025", assunto: "Carta do reajuste da 13ª medição", vocativo: "Prezados,", corpo: "Texto corrigido.",
+      ac_sugerido: ["Sr. Fiscal do Cadastro"] });         // o do cadastro quando a janela abriu, nao o editado
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(aoMudar).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("Carta CT/405/LT/2026.")).toBeTruthy();
@@ -358,6 +359,30 @@ describe("Cartas da medição (#953)", () => {
     expect(baixarArquivo.mock.calls.map(c => c.slice(0, 2))).toEqual([
       ["/api/medicoes/5/cartas/41/montado", "Carta da medição"], ["/api/medicoes/5/planilha-arquivos/8", "planilha.pdf"]]);
     await waitFor(() => expect(screen.getAllByText("Baixado: CT-404-LT-2026.pdf")).toHaveLength(2));
+  });
+
+  it("revisão com o PDF da planilha de outra versão: a carta diz que falta o desta", () => {
+    montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], faltam: [{ rotulo: "PDF da planilha desta versão", exigido: true }] }] });
+    expect(screen.getByText("Carta da medição sem PDF da planilha desta versão")).toBeTruthy();
+  });
+
+  it("página com o nome da diretoria e sem o campo de assinatura: o aviso do servidor aparece na carta", () => {
+    montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], montada: { ...MONTADA, sem_campo: "Página 2 com o nome da diretoria e sem o campo de assinatura" } }] });
+    expect(screen.getByText("Carta da medição: Página 2 com o nome da diretoria e sem o campo de assinatura")).toBeTruthy();
+  });
+
+  it("carta com o A/C que o cadastro trocou: o aviso do servidor aparece no bloco", () => {
+    const aviso = "Carta da medição diz A/C: Fiscal A, e o cadastro agora diz A/C: Fiscal B: confira e monte a carta de novo";
+    montar({ ...ESTADO, cartas: [{ ...ESTADO.cartas[0], montada: { ...MONTADA, ac_mudou: aviso } }] });
+    expect(screen.getByText(aviso)).toBeTruthy();
+  });
+
+  it("A/C escrito no texto da obra com o fiscal de antes: o aviso aparece no bloco e na janela de montar", () => {
+    const aviso = "Carta da medição aos cuidados de Fiscal A, e o fiscal da obra agora é Fiscal B: confira o A/C";
+    montar({ ...ESTADO, cartas: [carta("medicao", "Carta da medição", { ac_aviso: aviso })] });
+    expect(screen.getByText(aviso)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Montar PDF" }));
+    expect(within(screen.getByRole("dialog")).getByText(aviso)).toBeTruthy();
   });
 
   it("quem só consulta vê as cartas e baixa, sem botão", () => {

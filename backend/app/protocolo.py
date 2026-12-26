@@ -12,11 +12,11 @@ import datetime
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 
 from app import nome_obra
-from app import (arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
+from app import (ac_da_carta, arquivos, assinatura, auditoria, carta, cadastro_arquivos, checklist, correio, db,
                  documentos, envio_reserva, espelhos, frc, leitura_pdf, medicoes, oficios, pdfs, tempo)
 from app import ancoras_docusign, conferencia_cartas, destinatarios, html_email, reajuste, siga
 
@@ -628,6 +628,51 @@ def corpo_padrao(conn, protocolo_id: int) -> str:
         conn, p, c, familia, regras, _medicoes(conn, protocolo_id))).strip()
 
 
+def _ac(f: dict | None, familia: str) -> list[str]:
+    """O "A/C" da carta: o fiscal do cadastro."""
+    if not f:
+        return []
+    ac, cargo = [f"A/C: {f['nome']}"], f.get("cargo")
+    if familia == "mtpar":            # #1090 (decisao do dono, 16/12/2026): como no CT-472 do Word, "Fiscal de Obra"
+        ac.append(FISCAL_MTPAR)
+        cargo = None if cargo and "fiscal" in cargo.lower() else cargo
+    return ac + [x for x in (cargo, f.get("portaria")) if x]
+
+
+def _montagem(conn, p: dict) -> tuple[int, datetime.date, bool] | None:
+    """(linha da auditoria, data impressa na carta, se a pessoa informou essa data) da ultima montagem. A montagem de antes
+    de guardar `data_informada`: a data diferente do dia dela, menos a que a tela repetiu sozinha de uma montagem
+    anterior feita naquele dia."""
+    quando = ac_da_carta.marco(conn, "protocolo.montar", "protocolo", p["id"])
+    if quando is None:
+        return None
+    ultimo, dia, montagem = quando
+    data = datetime.date.fromisoformat(montagem["data_carta"]) if montagem.get("data_carta") else dia
+    informada = montagem.get("data_informada")
+    if informada is None:
+        informada = data != dia and data not in [
+            tempo.para_local(datetime.datetime.fromisoformat(r["criado_em"])).date() for r in conn.execute(
+                "SELECT criado_em FROM audit_log WHERE entidade='protocolo' AND entidade_id=? AND acao='protocolo.montar' "
+                "AND id<?", (str(p["id"]), ultimo))]
+    return ultimo, data, informada
+
+
+def _ac_mudou(conn, p: dict, familia: str, hoje: datetime.date) -> str | None:
+    """O aviso do pacote montado (ou ja' assinado) cuja carta diz um "A/C" que o cadastro trocou depois da montagem. A
+    carta com data informada (a de um envio que ja' aconteceu) segue o fiscal daquele dia."""
+    montagem = _montagem(conn, p)
+    if montagem is None:
+        return None
+    ultimo, data, informada = montagem
+    antes = _ac(ac_da_carta.fiscal(conn, p["contrato_id"], ultimo, data), familia)
+    agora = _ac(carta.fiscal_vigente(conn, p["contrato_id"], (data if informada else hoje).isoformat()), familia)
+    if informada and not agora and carta.fiscal_vigente(conn, p["contrato_id"], hoje.isoformat()):
+        # montar de novo com esta data tira o "A/C": o fiscal daquele dia deu lugar ao novo no arquivo
+        return (f"Carta {'diz ' + ', '.join(antes) if antes else 'sem A/C'}, e o cadastro não tem fiscal em "
+                f"{data.strftime('%d/%m/%Y')}: confira a data da carta")
+    return ac_da_carta.mudou("Carta", antes, agora) if antes != agora else None
+
+
 def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", oficio: str | None = None,
            docs: list[dict] | None = None, ancora: str | None = None) -> carta.Carta:
     """`corpo` ja' renderizado; `frase`, a do termo, entra tambem no assunto. `oficio` e `docs`: os de uma carta por NF
@@ -638,14 +683,7 @@ def _carta(conn, p: dict, corpo: str, hoje: datetime.date, frase: str = "", ofic
     ms = _medicoes(conn, p["id"])
     campos = _campos(conn, p, c, familia, regras, ms, frase, oficio, docs)
     f = carta.fiscal_vigente(conn, c["id"], hoje.isoformat())
-    ac = []
-    if f:
-        ac.append(f"A/C: {f['nome']}")
-        cargo = f.get("cargo")
-        if familia == "mtpar":            # #1090 (decisao do dono, 16/12/2026): como no CT-472 do Word, "Fiscal de Obra"
-            ac.append(FISCAL_MTPAR)
-            cargo = None if cargo and "fiscal" in cargo.lower() else cargo
-        ac += [x for x in (cargo, f.get("portaria")) if x]
+    ac = _ac(f, familia)
     vocativo = {"Senhor": "Prezado Senhor,", "Senhora": "Prezada Senhora,"}.get((f or {}).get("tratamento"),
                                                                               "Prezados Senhores,")
     ref = f"Ref.: Contrato n.º {campos['instrumento']}"
@@ -1191,10 +1229,9 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
     montado_oficios = ([{"numero_oficio": n, "nf": chave} for n, chave, _, _ in cartas_nf]
                        or [{"numero_oficio": p["numero_oficio"], "nf": None}])
     em = carta.emitente(conn, c["entidade_id"]) if c.get("entidade_id") else {}
-    partes: list[bytes] = []
+    partes: list[bytes | carta.Carta | list[str]] = []         # PDF pronto, carta a gerar ou linhas da capa/divisoria
     if e.capa:
-        partes.append(carta.pagina_titulo([" e ".join(titulo(m) for m in ms).upper(),
-                                           f"PERÍODO: {_periodo(conn, ms[0])}"], em))
+        partes.append([" e ".join(titulo(m) for m in ms).upper(), f"PERÍODO: {_periodo(conn, ms[0])}"])
     pecas = _pecas(conn, protocolo_id)
     config_pecas = _config_pecas(regras)
     frcs_no_pacote: list[int] | None = None
@@ -1204,9 +1241,9 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         if parte == "carta":
             if cartas_nf:          # P39: carta 1 + NF 1, carta 2 + NF 2...
                 for _, _, ds, ct in cartas_nf:
-                    partes += [carta.gerar(ct), *(_bytes(d["arquivo"]) for d in ds)]
+                    partes += [ct, *(_bytes(d["arquivo"]) for d in ds)]
             else:
-                partes.append(carta.gerar(a_assinar))
+                partes.append(a_assinar)
         elif parte == "notas":
             docs = docs_do_envio
             frcs_no_pacote = sorted(d["id"] for d in docs if d["tipo_doc"] == "fatura")   # issue #169 (041)
@@ -1214,12 +1251,12 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
             ja_foram = {d["id"] for _, _, ds, _ in cartas_nf for d in ds}
             docs = [d for d in docs if d["id"] not in ja_foram]          # a NF ja' foi atras da carta dela
             if docs and e.divisorias:
-                partes.append(carta.pagina_titulo(["NOTA FISCAL"], em))
+                partes.append(["NOTA FISCAL"])
             partes += [_bytes(d["arquivo"]) for d in docs]
         elif parte == "certidoes":
             certs, certidoes_no_pacote = _certidoes_pdf(conn, p, hoje)         # issue #956 (115)
             if certs and e.divisorias:
-                partes.append(carta.pagina_titulo(["CERTIDÕES"], em))
+                partes.append(["CERTIDÕES"])
             partes += certs
         elif parte == "pecas":
             conhecidos = set()
@@ -1227,11 +1264,14 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
                 conhecidos.add(cfg["tipo"])
                 das = [x for x in pecas if x["tipo"] == cfg["tipo"] and x["ext"] == "pdf" and not cfg["solto"]]
                 if das and e.divisorias:
-                    partes.append(carta.pagina_titulo([cfg["rotulo"].upper()], em))
+                    partes.append([cfg["rotulo"].upper()])
                 partes += [_bytes(x["arquivo"]) for x in das]
             partes += [_bytes(x["arquivo"]) for x in pecas
                        if x["ext"] == "pdf" and x["tipo"] not in conhecidos and x["tipo"] != ANEXO]
-    pdf, n = leitura_pdf.juntar_com_limite(partes)
+    marca = carta.marca_da_montagem(partes)
+    pdf, n = leitura_pdf.juntar_com_limite([
+        x if isinstance(x, bytes) else carta.pagina_titulo(x, em) if isinstance(x, list) else
+        carta.gerar(replace(x, marca=marca)) for x in partes])
     if len(pdf) > pdfs.TETO_BYTES_PACOTE:
         raise ValueError(f"Pacote de {len(pdf) // (1024 * 1024)} MB, acima do limite de "
                          f"{pdfs.TETO_BYTES_PACOTE // (1024 * 1024)} MB: separe as peças")
@@ -1255,7 +1295,7 @@ def montar(conn, usuario_id: int, protocolo_id: int, corpo: str | None = None,
         auditoria.registrar(conn, usuario_id, "protocolo.montar", "protocolo", protocolo_id, None,
                             {"sha256": sha, "paginas": n, "tamanho": len(pdf), "corpo": base,       # issue #448
                              "oficios": [x["numero_oficio"] for x in montado_oficios],               # issue #956
-                             "data_carta": dia.isoformat(),                                          # issue #1090
+                             "data_carta": dia.isoformat(), "data_informada": data_carta is not None,   # issue #1090
                              **({"certidoes": [x["chave"] for x in certidoes_no_pacote]}
                                 if certidoes_no_pacote is not None else {})})
     return {"arquivo": rel, "sha256": sha, "paginas": n, "tamanho": len(pdf), "nome": nome_arquivo(conn, p)}
@@ -1362,6 +1402,8 @@ def pendencias(conn, p: dict, hoje: datetime.date) -> list[dict]:
             # issue #956 (P20): a conferencia do assinado roda em segundo plano; o envio nao espera por ela, e a janela
             # de confirmacao lista o que ela apontou (a carta sem assinatura detectada), ou que ainda nao terminou
             out += conferencia_cartas.pendencias(p, None, codigo_aviso="conferencia")
+        if p["situacao"] in ("montado", "assinado") and (ac_mudou := _ac_mudou(conn, p, familia, hoje)):
+            out.append({"codigo": "carta_ac", "mensagem": ac_mudou})
         for numero in [x["numero_oficio"] for x in oficios_previstos(conn, p)] or [p["numero_oficio"]]:
             repetido = oficios.usos(conn, numero, ignorar=("protocolo", p["id"])) if numero else []
             if repetido:
@@ -1515,11 +1557,10 @@ def _texto_montado(conn, p: dict) -> str | None:
 
 
 def data_da_carta(conn, p: dict) -> str | None:
-    """Issue #1090: a data (ISO) que a ultima montagem imprimiu na carta, da auditoria; None se nunca montou ou se a
-    montagem e' de antes do campo."""
-    r = conn.execute("SELECT depois FROM audit_log WHERE acao='protocolo.montar' AND entidade='protocolo' "
-                     "AND entidade_id=? ORDER BY id DESC LIMIT 1", (str(p["id"]),)).fetchone()
-    return json.loads(r["depois"]).get("data_carta") if r and r["depois"] else None
+    """Issue #1090: a data (ISO) que a pessoa informou na ultima montagem (a de um envio que ja' aconteceu), para montar de
+    novo nao a perder; None quando a carta saiu com a data do dia: montada de novo, sai com a de hoje e o fiscal de hoje."""
+    montagem = _montagem(conn, p)
+    return montagem[1].isoformat() if montagem and montagem[2] else None
 
 
 # Issue #448 (revisor e gate Sol, rodada 1): o pacote montado antes desta versao nao guardou o texto da carta; enviado

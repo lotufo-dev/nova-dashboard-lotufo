@@ -8,7 +8,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from app import arquivos, auditoria, cobranca_orgao, contratos, cronograma, db, dinheiro, oficios, reajuste, tempo
+from app import ac_da_carta, arquivos, auditoria, carta, cobranca_orgao, contratos, cronograma, db, dinheiro, oficios, reajuste, tempo
 from app.cadastro_arquivos import (NATUREZAS, STATUS_FINAIS, TIPOS_ADITIVO, TIPOS_COM_NATUREZA, _corretor_de_valor,
                                    _reajuste_com_valor, competencias_do_apostilamento)
 
@@ -218,7 +218,7 @@ _CAMPOS_CONTRATO = ("nome_curto", "orgao", "orgao_id", "entidade_id", "objeto", 
                     "centros_custo_anteriores_rm", "objeto_carta", "garantia_apolice", "garantia_vigencia_fim",
                     "garantia_arquivo", "indice_reajuste", "pecas_no_oficio", "passos_medicao", "carta_medicao",
                     "tipos_cobranca_extras_rm", "centro_custo_empresa_rm", "numero_curto", "nome_exibicao")
-_CAMPOS_FISCAL = ("cargo", "tratamento", "portaria")
+_CAMPOS_FISCAL = ("nome", "cargo", "tratamento", "portaria")
 
 
 def _no_disco(pasta: str, caminho: str, ext: str, ensaio: bool) -> str:
@@ -420,12 +420,15 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
         mudou = True
         auditoria.registrar(conn, usuario_id, "cadastro.datas_base", "contrato", cid, atuais, desejadas)
 
-    # Fiscais: historico. So' acrescenta; o fiscal vigente e' o de `desde` mais recente.
+    # Fiscais: historico. Nenhuma linha se apaga; o fiscal vigente e' o de `desde` mais recente entre os do arquivo.
     # O e-mail e' opcional (migracao 094): sem ele, a linha e' a de mesmo nome e data, e o e-mail fica nulo.
-    for f in c["fiscais"]:
+    no_arquivo, pessoas = set(), _pessoas_na_lista(conn, cid) if ja is not None else None
+    for i, f in enumerate(c["fiscais"]):
+        if f["email"] is not None and any((x["email"], x["desde"]) == (f["email"], f["desde"]) for x in c["fiscais"][i + 1:]):
+            continue                    # o mesmo e-mail e a mesma data sao uma linha so': vale o ultimo do arquivo
         onde, args = ("email=?", (cid, f["email"], f["desde"])) if f["email"] is not None else \
             ("email IS NULL AND nome=?", (cid, f["nome"], f["desde"]))
-        sql_linha = f"SELECT id, cargo, tratamento, portaria FROM contrato_fiscais WHERE contrato_id=? AND {onde} AND desde=?"
+        sql_linha = f"SELECT id, nome, cargo, tratamento, portaria FROM contrato_fiscais WHERE contrato_id=? AND {onde} AND desde=?"
         if conn.execute(sql_linha, args).fetchone() is None:
             # O e-mail entrou ou saiu do cadastro: a linha do mesmo fiscal (nome e data) e' corrigida, em vez de o
             # fiscal aparecer duas vezes. Sai o endereco generico do orgao que so' preenchia o campo; entra o que
@@ -447,16 +450,22 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
                              (cid, f["nome"], f["email"], f["desde"]))
                 auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", cid, None, f)
             mudou = True
-        # Bloco 5: cargo, tratamento e portaria sao descricao do fiscal (vao na carta) e podem ser corrigidos.
+        # Bloco 5: cargo, tratamento e portaria sao descricao do fiscal (vao na carta) e podem ser corrigidos. O nome
+        # tambem: escrito errado, ou outra pessoa no e-mail geral do orgao.
         linha = conn.execute(sql_linha, args).fetchone()
+        no_arquivo.add(linha["id"])
         antes_f = {k: linha[k] for k in _CAMPOS_FISCAL}
         depois_f = {k: f.get(k) for k in _CAMPOS_FISCAL}
         if antes_f != depois_f:
-            conn.execute("UPDATE contrato_fiscais SET cargo=?, tratamento=?, portaria=? WHERE id=?",
-                         (depois_f["cargo"], depois_f["tratamento"], depois_f["portaria"], linha["id"]))
+            conn.execute("UPDATE contrato_fiscais SET nome=?, cargo=?, tratamento=?, portaria=? WHERE id=?",
+                         (*(depois_f[k] for k in _CAMPOS_FISCAL), linha["id"]))
             mudou = True
             auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", cid, antes_f,
-                                {"email": f["email"], **depois_f})
+                                {"email": f["email"], "desde": f["desde"], **depois_f})
+    ac = (c.get("carta_medicao") or {}).get("ac")
+    if _fiscais_fora_do_arquivo(conn, usuario_id, cid, c["nome_curto"], no_arquivo, ac, rel["avisos"]):
+        mudou = True
+    _ac_do_texto(conn, cid, c["nome_curto"], ac, pessoas, rel["avisos"])
 
     if ja is not None:
         if mudou:
@@ -470,6 +479,76 @@ def _contrato(conn, usuario_id, c, ids_orgao, ids_ent, rel) -> int:
     _cronograma(conn, usuario_id, cid, c, rel["cronograma"], rel["avisos"])
     _custo(conn, usuario_id, cid, c, rel["custo"])
     return cid
+
+
+def _marca_o_fiscal_de_fora(conn) -> bool:
+    """False no banco anterior a' migracao 128 (testes de migracao antiga)."""
+    return "fora_do_cadastro_em" in {r[1] for r in conn.execute("PRAGMA table_info(contrato_fiscais)")}
+
+
+def _fiscais_fora_do_arquivo(conn, usuario_id, contrato_id, obra: str, no_arquivo: set[int], ac: list[str] | None,
+                             avisos: list[str]) -> bool:
+    """O fiscal que o arquivo nao tem mais (posto na obra errada, e-mail trocado por engano) fica marcado e deixa de
+    valer na carta e no e-mail (`carta.fiscal_vigente`); a linha continua, como historico. O que volta ao arquivo volta
+    a valer. True se algo mudou."""
+    if not _marca_o_fiscal_de_fora(conn):
+        return False
+    mudou = False
+    linhas = conn.execute("SELECT id, nome, email, desde, fora_do_cadastro_em FROM contrato_fiscais WHERE contrato_id=? "
+                          "ORDER BY desde, id", (contrato_id,)).fetchall()
+    for r in linhas:
+        saiu = r["id"] not in no_arquivo
+        if saiu == (r["fora_do_cadastro_em"] is not None):
+            continue
+        conn.execute("UPDATE contrato_fiscais SET fora_do_cadastro_em=CASE WHEN ? THEN datetime('now') END WHERE id=?",
+                     (saiu, r["id"]))
+        quem = {"nome": r["nome"], "email": r["email"], "desde": r["desde"]}
+        auditoria.registrar(conn, usuario_id, "cadastro.fiscal", "contrato", contrato_id,
+                            {**quem, "no_cadastro": saiu}, {**quem, "no_cadastro": not saiu})
+        if saiu:
+            # a mesma pessoa em outra linha do arquivo (de preferencia a da mesma data): so' o e-mail ou a data mudou
+            segue = next(iter(sorted((x for x in linhas if x["id"] in no_arquivo and x["nome"] and x["nome"] == r["nome"]),
+                                     key=lambda x: x["desde"] != r["desde"])), None)
+            if segue is None:
+                avisos.append(f"{obra}: o fiscal {r['nome'] or r['email']} (desde {_data_br(r['desde'])}"
+                              f"{', ' + r['email'] if r['nome'] and r['email'] else ''}) saiu do arquivo e deixa de valer "
+                              + ("no e-mail e nas outras cartas" if ac else "na carta e no e-mail"))
+            else:
+                o_que = [(f"o e-mail {r['email'] or 'em branco'}", segue["email"] or "em branco")] \
+                    if r["email"] != segue["email"] else []
+                if r["desde"] != segue["desde"]:
+                    o_que.append((f"a data {_data_br(r['desde'])}", _data_br(segue["desde"])))
+                avisos.append(f"{obra}: {r['nome']} segue no arquivo; " + "; ".join(
+                    f"{velho} deixa de valer, e vale {novo}" for velho, novo in o_que))
+        mudou = True
+    return mudou
+
+
+def _pessoas_na_lista(conn, contrato_id) -> set[str]:
+    if not _marca_o_fiscal_de_fora(conn):
+        return set()
+    return {r[0] for r in conn.execute("SELECT COALESCE(NULLIF(nome, ''), email) FROM contrato_fiscais "
+                                       "WHERE contrato_id=? AND fora_do_cadastro_em IS NULL", (contrato_id,))}
+
+
+def _ac_do_texto(conn, contrato_id, obra: str, ac: list[str] | None, antes: set[str] | None, avisos: list[str]) -> None:
+    """O "A/C" escrito no texto da carta da obra (`carta_medicao.ac`) nao segue a lista de fiscais. Sem o fiscal vigente
+    nele, avisa a cada vez enquanto traz um fiscal de antes; o que nao se reconhece (setor, apelido), so' quando a lista
+    muda de pessoa. Com o vigente, so' quando sai outra pessoa que ele tambem traz. `antes`: a lista antes deste aplicar
+    (None na obra nova)."""
+    if not ac or not _marca_o_fiscal_de_fora(conn):
+        return
+    hoje, lista = tempo.hoje_local(), _pessoas_na_lista(conn, contrato_id)
+    f = carta.fiscal_vigente(conn, contrato_id, hoje.isoformat())
+    agora = (f["nome"] or f["email"]) if f else None
+    if ac_da_carta.cita(ac, agora):
+        # o nome corrigido na lista tambem "sai", mas e' de quem segue nela
+        avisar = any(ac_da_carta.cita(ac, x) and not any(ac_da_carta.cita([x], y) for y in lista) for x in (antes or set()) - lista)
+    else:
+        avisar = antes not in (None, lista) or ac_da_carta.fiscal_de_antes(conn, contrato_id, ac, hoje) is not None
+    if avisar:
+        avisos.append(f"{obra}: a carta da medição segue o A/C escrito em carta_medicao.ac ({', '.join(ac)}), e "
+                      + (f"o fiscal agora é {agora}" if agora else "a obra está sem fiscal vigente") + ": confira lá também")
 
 
 _CAMPOS_GRUPO = ("nome", "tarefas", "itens_planilha", "titulos_planilha", "item_chave")

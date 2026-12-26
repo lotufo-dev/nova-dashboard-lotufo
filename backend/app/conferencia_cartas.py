@@ -70,6 +70,10 @@ class Alvo:
     def com_montado(self, linha: dict) -> bool:
         return linha.get("origem", "montada") == "montada"
 
+    def sem_campo(self, linha: dict) -> list[int]:
+        """As paginas da carta da medicao com o nome da diretoria e sem a ancora (`cartas_medicao.montar`)."""
+        return json.loads(linha["texto"] or "{}").get("sem_campo") or [] if self.tabela == "medicao_cartas" else []
+
     def com_ancora(self, linha: dict) -> bool:
         """A carta da medicao sempre tem a ancora; o pacote do protocolo, so' o montado desde a migracao 116."""
         return self.tabela == "medicao_cartas" or linha.get("montado_oficios") is not None
@@ -156,7 +160,8 @@ def _conferir(conn, a: dict, rodada: str, alvo: Alvo = CARTA) -> dict | None:
         if _da_rodada(conn, a["id"], rodada, alvo) is None:
             return None
         r = leitura_pdf.com_limite(b"", "conferir_carta", TEMPO_S, {
-            "assinado": assinado, "montado": montado, "ancora": _ancora() if alvo.com_ancora(a) else None},
+            "assinado": assinado, "montado": montado, "ancora": _ancora() if alvo.com_ancora(a) else None,
+            "sem_campo": alvo.sem_campo(a)},
             ate=ate, vagas=threading.BoundedSemaphore(1))      # a vaga da conferencia ja' e' desta rodada
     except leitura_pdf.TextoInadequado:     # do servidor (prazo, memoria): o que e' do arquivo volta como aviso
         log.warning("conferencia da carta %s nao terminou", a["id"], exc_info=True)

@@ -59,6 +59,25 @@ def test_registra_o_reajuste_com_a_planilha_propria_e_o_passo(api):
     assert [x["papel"] for x in _estado(cl, mid)["cartas"]] == ["medicao"]
 
 
+def test_reajuste_atrasado_leva_o_periodo_da_ultima_versao_da_principal(api):
+    """O periodo da medicao congela no primeiro envio; a revisao que o corrigiu so' o tem na versao da planilha."""
+    cl, aplicar = api
+    textos = {**TEXTOS, "reajuste": {"assunto": "Assunto: reajuste da {numero} medição", "corpo":
+                                     "Encaminhamos o reajustamento da {numero_2} medição, período {periodo}.\n\nAtenciosamente,"}}
+    _, mid = _principal(cl, aplicar, carta_medicao={"reajuste": "carta_separada", "textos": textos})
+    r = cl.post(f"/api/medicoes/{mid}/planilhas", data={"periodo_inicio": "2026-06-16", "periodo_fim": "2026-07-15",
+                                                        "valor": "12.000,00", "motivo": "período corrigido"},
+                files={"planilha": ("planilha.xlsx", b"PK\x03\x04rev" + b"\x00" * 64, XLSX)})
+    assert r.status_code == 201, r.text
+    r = _atrasado(cl, mid)
+    assert r.status_code == 201, r.text
+    rid = r.json()["medicao_id"]
+    assert "período 16/06/2026 a 15/07/2026" in _estado(cl, rid)["cartas"][0]["corpo"]
+    for tabela, coluna in (("medicoes", "id"), ("medicao_planilhas", "medicao_id")):
+        (m,) = _linhas(f"SELECT periodo_inicio, periodo_fim FROM {tabela} WHERE {coluna}=?", rid)
+        assert (m["periodo_inicio"], m["periodo_fim"]) == ("2026-06-16", "2026-07-15")
+
+
 def test_reajuste_negativo_e_recusado_sem_gravar(api):
     cl, aplicar = api
     _, mid = _principal(cl, aplicar, carta_medicao=_carta())

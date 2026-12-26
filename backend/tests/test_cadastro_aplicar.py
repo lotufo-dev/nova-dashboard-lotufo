@@ -2688,3 +2688,105 @@ def test_email_que_muda_de_um_endereco_para_outro_continua_acrescentando(conn):
     cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=[ana])]))
     cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=[{**ana, "email": "a2@orgao-a.exemplo.com.br"}])]))
     assert [f[1] for f in _fiscais(conn)] == ["a1@orgao-a.exemplo.com.br", "a2@orgao-a.exemplo.com.br"]
+
+
+def test_fiscal_tirado_do_arquivo_deixa_de_valer_e_volta_se_o_arquivo_o_traz_de_novo(conn):
+    """O fiscal posto na obra errada, e o e-mail trocado por engano e desfeito: vale o do arquivo, e a linha fica."""
+    from app import carta, contratos
+    zeno = {"nome": "Zeno", "email": "z@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+    outra = {"nome": "Ana", "email": "ana@orgao-b.exemplo.com.br", "desde": "2026-06-01"}
+
+    def aplicar(*fiscais) -> list[str]:
+        return cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=list(fiscais))]))["avisos"]
+    vigente = lambda: carta.fiscal_vigente(conn, 1, "2026-12-01")["email"]                       # noqa: E731
+    aplicar(zeno, outra)
+    assert vigente() == outra["email"]
+    assert aplicar(zeno) == ["MT-402: o fiscal Ana (desde 01/06/2026, ana@orgao-b.exemplo.com.br) saiu do arquivo e "
+                             "deixa de valer na carta e no e-mail"]
+    assert vigente() == zeno["email"] and len(_fiscais(conn)) == 2
+    assert [f["nome"] for f in contratos.cadastro_da_obra(conn, 1)["fiscais"]] == ["Zeno"]
+    ev = conn.execute("SELECT antes, depois FROM audit_log WHERE acao='cadastro.fiscal' ORDER BY id DESC LIMIT 1").fetchone()
+    assert (json.loads(ev["antes"])["no_cadastro"], json.loads(ev["depois"])["no_cadastro"]) == (True, False)
+    assert aplicar(zeno) == []                                             # dito uma vez so'
+    aplicar(zeno, outra)
+    assert vigente() == outra["email"] and len(_fiscais(conn)) == 2
+    # quem segue no arquivo nao "saiu": o aviso diz so' o que mudou
+    ana = "MT-402: o fiscal Ana (desde 01/06/2026, ana@orgao-b.exemplo.com.br) saiu do arquivo e deixa de valer na carta e no e-mail"
+    assert aplicar({**zeno, "email": "errado@orgao-a.exemplo.com.br"}) == [
+        "MT-402: Zeno segue no arquivo; o e-mail z@orgao-a.exemplo.com.br deixa de valer, e vale "
+        "errado@orgao-a.exemplo.com.br", ana]
+    assert vigente() == "errado@orgao-a.exemplo.com.br"
+    assert aplicar({**zeno, "email": "errado@orgao-a.exemplo.com.br", "desde": "2026-02-01"}) == [
+        "MT-402: Zeno segue no arquivo; a data 01/01/2026 deixa de valer, e vale 01/02/2026"]
+    aplicar(zeno)
+    assert vigente() == zeno["email"]
+
+
+def test_nome_do_fiscal_corrigido_no_arquivo_e_gravado_e_dito(conn):
+    """Mesmo e-mail e mesma data com outro nome: a linha e' corrigida, e o relatorio nao diz "igual"."""
+    def aplicar(*fiscais) -> tuple[dict, list]:
+        r = cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[_contrato(fiscais=list(fiscais))]))["contratos"]
+        return r, [f[0] for f in conn.execute("SELECT nome FROM contrato_fiscais ORDER BY id")]
+    geral = {"nome": "Ana", "email": "fiscalizacao@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+    aplicar(geral)
+    r, nomes = aplicar({**geral, "nome": "Bia"})
+    assert (r["alterados"], r["iguais"], nomes) == (["MT-402"], 0, ["Bia"])
+    antes, depois = map(json.loads, conn.execute(
+        "SELECT antes, depois FROM audit_log WHERE acao='cadastro.fiscal' ORDER BY id DESC LIMIT 1").fetchone())
+    assert (antes["nome"], depois["nome"], depois["email"]) == ("Ana", "Bia", geral["email"])
+    # dois fiscais no mesmo e-mail e na mesma data sao uma linha so', a do ultimo: aplicar de novo nao muda nada
+    dois = [{**geral, "nome": "Bia"}, {**geral, "nome": "Caio", "cargo": "Arquiteto"}]
+    aplicar(*dois)
+    r, nomes = aplicar(*dois)
+    assert (r["alterados"], r["iguais"], nomes) == ([], 1, ["Caio"])
+
+
+def _aplicar_com_ac(conn, linha: str, *fiscais) -> list[str]:
+    """Os avisos do aplicar da obra com `linha` em `carta_medicao.ac`."""
+    texto = {"reajuste": "sem_carta", "destinatario": None, "ac": [linha], "assinatura": None, "referencia": None,
+             "vocativo": None, "textos": {"medicao": {"assunto": "a", "corpo": "c"}}}
+    return cadastro_aplicar.aplicar(conn, 1, _cad(contratos=[
+        _contrato(fiscais=list(fiscais), carta_medicao=texto)]))["avisos"]
+
+
+ANA = {"nome": "Ana Maria Exemplo", "email": "ana@orgao-a.exemplo.com.br", "desde": "2026-01-01"}
+BIA = {"nome": "Bia Exemplo", "email": "bia@orgao-a.exemplo.com.br", "desde": "2026-02-01"}
+ANA_SAIU = ("MT-402: o fiscal Ana Maria Exemplo (desde 01/01/2026, ana@orgao-a.exemplo.com.br) saiu do arquivo e deixa de "
+            "valer no e-mail e nas outras cartas")
+
+
+@pytest.mark.parametrize("linha", ["A/C: Ana Maria Exemplo", "A/C: Eng.ª Ana Exemplo"], ids=["igual", "de_outro_jeito"])
+def test_ac_escrito_no_texto_da_carta_com_o_fiscal_de_antes_e_dito_no_aplicar(conn, linha):
+    """O "A/C" de `carta_medicao.ac` vence a lista de fiscais: trocar so' a lista nao muda a carta da medicao, e o aplicar
+    diz isso em vez de "deixa de valer na carta", ate' o texto ser corrigido."""
+    segue = f"MT-402: a carta da medição segue o A/C escrito em carta_medicao.ac ({linha}), e o fiscal agora é Bia Exemplo: confira lá também"
+    assert _aplicar_com_ac(conn, linha, ANA) == []
+    assert _aplicar_com_ac(conn, linha, ANA, BIA) == [segue]
+    assert _aplicar_com_ac(conn, linha, BIA) == [ANA_SAIU, segue]
+    assert _aplicar_com_ac(conn, linha, BIA) == [segue]
+    assert _aplicar_com_ac(conn, "A/C: Eng.ª Bia Exemplo", BIA) == []
+
+
+def test_ac_do_texto_que_o_sistema_nao_reconhece_e_dito_na_troca_do_fiscal(conn):
+    """Setor, apelido ou nome com erro no "A/C": o aplicar mostra o texto quando a lista muda de pessoa, uma vez so'."""
+    linha = "A/C: Setor de Medições"
+    segue = f"MT-402: a carta da medição segue o A/C escrito em carta_medicao.ac ({linha}), e "
+    assert _aplicar_com_ac(conn, linha, ANA) == []                          # obra nova: a lista e o texto vieram juntos
+    assert _aplicar_com_ac(conn, linha, {**ANA, "email": "a2@orgao-a.exemplo.com.br", "cargo": "Fiscal"}) == [
+        "MT-402: Ana Maria Exemplo segue no arquivo; o e-mail ana@orgao-a.exemplo.com.br deixa de valer, e vale "
+        "a2@orgao-a.exemplo.com.br"]
+    assert _aplicar_com_ac(conn, linha, ANA, BIA)[-1] == segue + "o fiscal agora é Bia Exemplo: confira lá também"
+    assert _aplicar_com_ac(conn, linha, ANA, BIA) == []
+    assert _aplicar_com_ac(conn, linha)[-1] == segue + "a obra está sem fiscal vigente: confira lá também"
+    assert _aplicar_com_ac(conn, linha) == []
+
+
+def test_ac_do_texto_com_duas_pessoas_e_dito_quando_uma_sai(conn):
+    """A carta segue com o nome de quem saiu, mesmo trazendo tambem o fiscal vigente. Corrigir o nome nao e' sair."""
+    linha = "A/C: Ana Exemplo e Bia Exemplo"
+    assert _aplicar_com_ac(conn, linha, {**ANA, "nome": "Ana M. Exemplo"}, BIA) == []
+    assert _aplicar_com_ac(conn, linha, ANA, BIA) == []
+    assert _aplicar_com_ac(conn, linha, BIA) == [
+        ANA_SAIU, f"MT-402: a carta da medição segue o A/C escrito em carta_medicao.ac ({linha}), e o fiscal agora é "
+                  "Bia Exemplo: confira lá também"]
+    assert _aplicar_com_ac(conn, linha, BIA) == []

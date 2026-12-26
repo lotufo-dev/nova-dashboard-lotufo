@@ -23,6 +23,7 @@ class CartaIn(BaseModel):
     data: datetime.date | None = None
     destinatario: list[str] = Field(min_length=1, max_length=cartas_medicao.TETO_LINHAS)
     ac: list[str] = Field(default_factory=list, max_length=cartas_medicao.TETO_LINHAS)
+    ac_sugerido: list[str] | None = Field(default=None, max_length=cartas_medicao.TETO_LINHAS)   # o de quando a janela abriu
     referencia: str = Linha
     assunto: str = Linha
     vocativo: str = Linha
@@ -56,6 +57,8 @@ def _campos(dados: "CartaIn") -> dict:
     campos["data"] = dados.data.isoformat() if dados.data else None
     campos["destinatario"] = _linhas(dados.destinatario, "destinatario")
     campos["ac"] = _linhas(dados.ac, "ac")
+    if dados.ac_sugerido is not None:
+        campos["ac_sugerido"] = _linhas(dados.ac_sugerido, "ac_sugerido")
     if not campos["destinatario"]:
         raise HTTPException(422, "Informe o destinatário da carta")
     return campos

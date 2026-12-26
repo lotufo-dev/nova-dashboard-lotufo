@@ -565,7 +565,13 @@ def conferir_reajuste_atrasado(conn, principal_id: int, dados: dict) -> tuple[di
     return p, r, base, ciclo
 
 
-def _periodo_da_principal(p: dict) -> tuple[str, str]:
+def _periodo_da_principal(conn, p: dict) -> tuple[str, str]:
+    """O da ultima versao da planilha da principal (o da medicao congela no envio, e a revisao que o corrige so' o tem na
+    versao); sem versao, o da medicao, ou o mes dela."""
+    v = conn.execute("SELECT periodo_inicio, periodo_fim FROM medicao_planilhas WHERE medicao_id=? "
+                     "ORDER BY versao DESC LIMIT 1", (p["id"],)).fetchone()
+    if v is not None and v["periodo_inicio"] and v["periodo_fim"]:
+        return v["periodo_inicio"], v["periodo_fim"]
     if p["periodo_inicio"] and p["periodo_fim"]:
         return p["periodo_inicio"], p["periodo_fim"]
     from app import espelho
@@ -586,7 +592,7 @@ def registrar_reajuste_atrasado(conn, usuario_id: int, principal_id: int, dados:
         p, r, base, ciclo = conferir_reajuste_atrasado(conn, principal_id, dados)
         valor = dados["valor_centavos"]
         medicoes.conferir_sinal("reajuste", valor)
-        ini, fim = _periodo_da_principal(p)
+        ini, fim = _periodo_da_principal(conn, p)
         if r is None:
             rid = medicoes.criar(conn, usuario_id, {"contrato_id": p["contrato_id"], "numero": p["numero"],
                                                     "tipo": "reajuste", "competencia": p["competencia"],

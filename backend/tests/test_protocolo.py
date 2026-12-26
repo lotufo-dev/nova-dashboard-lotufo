@@ -10,7 +10,7 @@ import pytest
 import yaml
 from fpdf import FPDF
 
-from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db, documentos, envio_reserva, graph,
+from app import (arquivos, auth, cadastro_aplicar, carta, certidoes, correio, db, destinatarios, documentos, envio_reserva, graph,
                  leitura_pdf, protocolo, tempo)
 from app import assinatura as assinatura_pdf
 
@@ -306,6 +306,180 @@ def test_assinado_conferido_e_nao_assinado_vira_pendencia(cenario):
     assert d["situacao"] == "assinado" and any(x["codigo"] == "conferencia" for x in d["pendencias"])
     d = protocolo.receber_assinado(c, ids["uid"], pid, _assinar(montado))
     assert d["conferencia"]["ok"] and not [x for x in d["pendencias"] if x["codigo"] == "conferencia"]
+
+
+def test_assinado_com_a_certidao_de_antes_da_renovacao_vira_pendencia(cenario):
+    """A diretoria assinou o pacote com a certidao vencida; ela foi renovada, o pacote montado de novo, e o assinado que
+    volta e' o antigo. A janela aponta a pagina e a validade; a pagina das duas emissoes e' quase igual."""
+    c, ids = cenario
+    tipo = documentos.tipo_por_chave(c, "federal")["id"]
+    c.execute("DELETE FROM certidoes WHERE tipo_id=?", (tipo,)); c.commit()
+    miolo = ("CERTIDAO NEGATIVA DE DEBITOS RELATIVOS AOS TRIBUTOS FEDERAIS. Ressalvado o direito de a Fazenda cobrar e "
+             "inscrever quaisquer dividas que vierem a ser apuradas, e certificado que nao constam pendencias em nome da "
+             "empresa. Esta certidao vale para a matriz e as filiais. ") * 4
+
+    def certidao(emissao: str, validade: str) -> None:
+        d = FPDF(); d.add_page(); d.set_font("Helvetica", size=10)
+        br = [datetime.date.fromisoformat(x).strftime("%d/%m/%Y") for x in (emissao, validade)]
+        d.multi_cell(0, 6, f"{miolo}Emitida em {br[0]}. Valida ate {br[1]}.")
+        rel, sha = _gravar("certidoes", bytes(d.output()))
+        certidoes.registrar(c, ids["uid"], 1, tipo, emissao, validade, rel, sha, "upload", natureza="negativa",
+                            leitura="automatica")
+    certidao("2026-03-01", "2026-08-28")
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    antigo = _assinar(_montado(c, ids, pid))
+    certidao("2026-09-15", "2027-03-14")
+    novo = _montado(c, ids, pid)
+    protocolo.receber_assinado(c, ids["uid"], pid, antigo)
+    montagem, aviso = [x["mensagem"] for x in
+                       protocolo.previa_envio(c, [pid], hoje=datetime.date(2026, 9, 16))["pendencias"]]
+    assert montagem == assinatura_pdf.OUTRA_MONTAGEM
+    assert "não bate com o pacote montado" in aviso and "(data 01/03/2026 no assinado; 15/09/2026 no montado)" in aviso
+    assert protocolo.receber_assinado(c, ids["uid"], pid, _assinar(novo))["conferencia"]["ok"]
+
+
+def _digitalizada(*linhas: str) -> bytes:
+    """Uma pagina so' de imagem, como a que sai do scanner: o leitor nao acha texto nela."""
+    from PIL import Image, ImageDraw
+    im, buf = Image.new("RGB", (620, 877), "white"), io.BytesIO()
+    for i, t in enumerate(linhas):
+        ImageDraw.Draw(im).text((50, 60 + 20 * i), t, fill="black")
+    im.save(buf, format="PNG")
+    d = FPDF(); d.add_page(); d.image(io.BytesIO(buf.getvalue()), x=0, y=0, w=210)
+    return bytes(d.output())
+
+
+def test_assinado_com_a_certidao_digitalizada_vencida_vira_pendencia(cenario):
+    """A certidao digitalizada nao tem texto para comparar: quem acusa o assinado do pacote de antes e' o codigo
+    invisivel da montagem. O pacote montado de novo igual tem o mesmo codigo, e o assinado dele continua valendo."""
+    c, ids = cenario
+    tipo = documentos.tipo_por_chave(c, "federal")["id"]
+    c.execute("DELETE FROM certidoes WHERE tipo_id=?", (tipo,)); c.commit()
+
+    def certidao(emissao: str, validade: str) -> None:
+        rel, sha = _gravar("certidoes", _digitalizada("CERTIDAO NEGATIVA", f"Valida ate {validade}"))
+        certidoes.registrar(c, ids["uid"], 1, tipo, emissao, validade, rel, sha, "upload", natureza="negativa",
+                            leitura="automatica")
+    certidao("2026-03-01", "2026-08-28")
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    antigo = _assinar(_montado(c, ids, pid))
+    _montado(c, ids, pid)
+    assert protocolo.receber_assinado(c, ids["uid"], pid, antigo)["conferencia"]["ok"]
+    certidao("2026-09-15", "2027-03-14")
+    novo = _montado(c, ids, pid)
+    protocolo.receber_assinado(c, ids["uid"], pid, antigo)
+    pend = protocolo.previa_envio(c, [pid], hoje=D(2026, 9, 16))["pendencias"]
+    assert [x["mensagem"] for x in pend] == [assinatura_pdf.OUTRA_MONTAGEM]
+    assert protocolo.receber_assinado(c, ids["uid"], pid, _assinar(novo))["conferencia"]["ok"]
+
+
+FISCAL_CERTO = _contrato("Obra MTPAR", "mtpar", "099/2024/MTPAR")["fiscais"][0]
+
+
+def _aplicar_fiscais(c, ids, *fiscais):
+    """O `cadastro aplicar` da obra MTPAR do cenario com estes fiscais no arquivo."""
+    contrato = {**_contrato("Obra MTPAR", "mtpar", "099/2024/MTPAR"), "fiscais": list(fiscais)}
+    orgao = dict(c.execute("SELECT o.* FROM orgaos o JOIN contratos k ON k.orgao_id=o.id WHERE k.id=?",
+                           (ids["mtpar"],)).fetchone())
+    cadastro_aplicar.aplicar(c, ids["uid"], {
+        "orgaos": [{"chave": "mtpar", "nome": orgao["nome"], "familia": "mtpar", "cnpj": None,
+                    "regras": json.loads(orgao["regras"])}],
+        "entidades": [{"chave": "lotufo", "nome": "Lotufo Engenharia e Construções Ltda", "cnpj": "31200101000130",
+                       "papel": "lotufo", "coligada_rm": 1, "sigla_oficio": "LT", "nome_curto": "Lotufo"}],
+        "contratos": [contrato], "avisos": [], "geral": {"cartas": CARTAS}})
+
+
+def _botao_de_montar(c, pid) -> tuple[bool, bool]:
+    from app import notas_envio
+    d = notas_envio.detalhe_envio(c, pid)
+    return d["remontar"], d["remontar_liberado"]
+
+
+def test_carta_da_nota_com_o_fiscal_que_o_cadastro_trocou_e_apontada(cenario):
+    """A carta foi montada e assinada com o fiscal posto na obra errada. Corrigido o cadastro, a janela diz os dois nomes;
+    montada de novo, o aviso some. A carta com a data de um envio passado segue o fiscal daquele dia."""
+    c, ids = cenario
+    errado = {"nome": "Fiscal de Outra Obra", "email": "outra.obra@exemplo.gov.br", "desde": "2026-09-10"}
+
+    def avisos(pid):
+        return [x["mensagem"] for x in protocolo.previa_envio(c, [pid], hoje=D(2026, 9, 16))["pendencias"]
+                if x["codigo"] == "carta_ac"]
+    _aplicar_fiscais(c, ids, FISCAL_CERTO, errado)
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    protocolo.receber_assinado(c, ids["uid"], pid, _assinar(_montado(c, ids, pid)))
+    assert avisos(pid) == []
+    _aplicar_fiscais(c, ids, FISCAL_CERTO)
+    assert avisos(pid) == ["Carta diz A/C: Fiscal de Outra Obra, e o cadastro agora diz A/C: Beatriz Exemplo: "
+                           "confira e monte a carta de novo"]
+    # a tela do envio da nota so' mostra "Montar novamente" com `remontar`: o que o aviso manda fazer tem o botao
+    assert _botao_de_montar(c, pid) == (True, True)
+    _montado(c, ids, pid)
+    assert avisos(pid) == [] and _botao_de_montar(c, pid) == (False, False)
+    protocolo.montar(c, ids["uid"], pid, data_carta=D(2026, 9, 5))
+    _aplicar_fiscais(c, ids, FISCAL_CERTO, errado)
+    assert avisos(pid) == []
+
+
+def test_troca_de_fiscal_depois_do_envio_nao_pede_a_carta_da_nota_de_novo(cenario):
+    c, ids = cenario
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    _montado(c, ids, pid)
+    c.execute("UPDATE protocolos SET situacao='enviado' WHERE id=?", (pid,)); c.commit()
+    _aplicar_fiscais(c, ids, {"nome": "Carlos Exemplo", "email": "fiscal2@exemplo.gov.br", "desde": "2026-09-10"})
+    assert _botao_de_montar(c, pid) == (False, False)
+
+
+@pytest.mark.parametrize("antiga", [False, True])
+@pytest.mark.parametrize("trocado", [False, True], ids=["acrescentado", "bloco_trocado"])
+def test_carta_da_nota_montada_de_novo_em_outro_dia_sai_com_o_fiscal_de_agora(cenario, monkeypatch, trocado, antiga):
+    """A data que o sistema pos sozinho na carta nao volta como escolha da pessoa: montada de novo dias depois da troca de
+    fiscal, a carta sai com a data e o fiscal de hoje. `antiga`: as montagens de antes de a auditoria dizer se a data foi
+    informada, quando a tela repetia sozinha a data da primeira."""
+    from app import notas_envio
+    c, ids = cenario
+    novo = {"nome": "Carlos Exemplo", "email": "fiscal2@exemplo.gov.br", "desde": "2026-09-18", "cargo": "Engenheiro",
+            "tratamento": "Senhor"}
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+
+    def montar(dia, data=None) -> str:
+        monkeypatch.setattr(tempo, "hoje_local", lambda: dia)
+        texto = _textos(protocolo.montar(c, ids["uid"], pid, refazer_texto=True, data_carta=data)["arquivo"])[0]
+        c.execute("UPDATE audit_log SET criado_em=? WHERE id=(SELECT MAX(id) FROM audit_log WHERE acao='protocolo.montar')",
+                  (f"{dia} 15:00:00",))
+        if antiga:
+            c.execute("UPDATE audit_log SET depois=json_remove(depois, '$.data_informada') WHERE acao='protocolo.montar'")
+        c.commit()
+        return texto
+    montar(D(2026, 9, 16))
+    if antiga:
+        montar(D(2026, 9, 17), D(2026, 9, 16))
+    _aplicar_fiscais(c, ids, *([] if trocado else [FISCAL_CERTO]), novo)
+    monkeypatch.setattr(tempo, "hoje_local", lambda: D(2026, 9, 21))
+    d = notas_envio.detalhe_envio(c, pid)
+    assert "carta_ac" in [x["codigo"] for x in d["pendencias_itens"]] and d["carta"]["data"] is None
+    texto = montar(D(2026, 9, 21))
+    assert "A/C: Carlos Exemplo" in texto and "Prezado Senhor," in texto and "21 de setembro de 2026" in texto
+    assert "carta_ac" not in [x["codigo"] for x in notas_envio.detalhe_envio(c, pid)["pendencias_itens"]]
+    # a data que a pessoa escolheu (a de um envio que ja' aconteceu) se repete ao montar de novo
+    montar(D(2026, 9, 21), D(2026, 9, 19))
+    assert notas_envio.detalhe_envio(c, pid)["carta"]["data"] == "2026-09-19"
+
+
+def test_carta_da_nota_com_data_informada_sem_fiscal_no_cadastro_naquele_dia_e_apontada(cenario):
+    """O fiscal daquele dia deu lugar ao novo no arquivo: montar de novo tiraria o "A/C" sem dizer nada."""
+    c, ids = cenario
+    pid = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    avisos = lambda: [x["mensagem"] for x in protocolo.previa_envio(c, [pid], hoje=HOJE)["pendencias"]     # noqa: E731
+                      if x["codigo"] == "carta_ac"]
+    protocolo.montar(c, ids["uid"], pid, data_carta=D(2026, 9, 5))
+    assert avisos() == []
+    _aplicar_fiscais(c, ids, {"nome": "Carlos Exemplo", "email": "fiscal2@exemplo.gov.br", "desde": "2026-09-10"})
+    fim = "e o cadastro não tem fiscal em 05/09/2026: confira a data da carta"
+    assert avisos() == [f"Carta diz A/C: Beatriz Exemplo, Fiscal de Obra, {fim}"]
+    protocolo.montar(c, ids["uid"], pid, data_carta=D(2026, 9, 5))
+    assert avisos() == [f"Carta sem A/C, {fim}"]
+    _montado(c, ids, pid)
+    assert avisos() == []
 
 
 def test_enviar_mtpar_marca_protocolada_e_liga_o_envio(cenario):
@@ -1552,6 +1726,29 @@ def test_cadastro_novo_depois_do_ultimo_envio_entra_e_o_fiscal_trocado_sai(cenar
     else:
         assert pv["para"] == ["protocolo@orgao-b.exemplo.com.br", "fiscal2@exemplo.gov.br"]
     assert pv["copia"] == ["leo@l.com", "eng@l.com"]
+
+
+def test_fiscal_tirado_do_cadastro_sai_do_email_da_nota_mesmo_depois_de_um_envio_a_ele(cenario):
+    """O fiscal posto na obra errada recebeu a nota anterior. Tirado do cadastro, sai do Para, e o da obra volta mesmo ja'
+    tendo ido num envio. O endereco que o cadastro sugere por outro motivo (o protocolo do orgao) fica."""
+    c, ids = cenario
+    p1 = protocolo.criar(c, ids["uid"], ids["mtpar"], "unico", [ids["mtpar_exec"]], "301")
+    _enviar_editado(c, ids, p1, ["protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"], ["leo@l.com"])
+    primeiro = c.execute("SELECT MAX(id) FROM envios").fetchone()[0]
+    c.executemany("INSERT INTO contrato_fiscais (contrato_id, nome, email, desde, fora_do_cadastro_em) VALUES (?,?,?,?,?)", [
+        (ids["mtpar"], "Fiscal de Outra Obra", "outra.obra@exemplo.gov.br", "2026-06-01", "2026-09-16 10:00:00"),
+        (ids["mtpar"], "Protocolo", "protocolo@orgao-b.exemplo.com.br", "2026-02-01", "2026-09-16 10:00:00")])
+    # o segundo e-mail, com o fiscal errado no lugar do certo
+    envio = {**dict(c.execute("SELECT * FROM envios WHERE id=?", (primeiro,)).fetchone()), "id": primeiro + 1,
+             "para": json.dumps(["protocolo@orgao-b.exemplo.com.br", "outra.obra@exemplo.gov.br"]), "copia": "[]"}
+    ultimos = [envio, dict(c.execute("SELECT * FROM envios WHERE id=?", (primeiro,)).fetchone())]
+    sugestao = (["protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"], ["leo@l.com"])
+    para, copia = destinatarios.com_o_ultimo(c, sugestao, ultimos, ids["mtpar"], D(2026, 9, 16))
+    assert para == ["protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"] and copia == []
+    # so' o fiscal errado no Para: ele sai, e o Para nao fica vazio
+    ultimos[0]["para"] = json.dumps(["outra.obra@exemplo.gov.br"])
+    assert destinatarios.com_o_ultimo(c, sugestao, ultimos, ids["mtpar"], D(2026, 9, 16))[0] == [
+        "protocolo@orgao-b.exemplo.com.br", "fiscal@exemplo.gov.br"]
 
 
 @pytest.mark.parametrize("situacao", ["cancelada", "substituida"])

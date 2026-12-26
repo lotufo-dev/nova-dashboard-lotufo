@@ -548,6 +548,8 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
                 or protocolo.notas_do_pacote_mudaram(conn, p) is not None
                 or protocolo.certidoes_do_pacote_mudaram(conn, p, hoje) is not None or bool(renovadas)
                 or bool(anexadas)
+                # o "A/C" que o cadastro trocou: a janela manda montar a carta de novo
+                or any(x["codigo"] == "carta_ac" for x in pv["pendencias"])
                 # quinta rodada: a revogada que o pacote levou (a duvidosa do pacote antigo nao trava, mas pede montar)
                 or any(x.get("revogada") for x in protocolo.certidoes_oferecidas(conn, p, hoje)))
     carta = None
@@ -564,7 +566,8 @@ def detalhe_envio(conn, protocolo_id: int, remetente: str | None = None, hoje: d
                  "cartas": [{"numero_oficio": x["numero_oficio"], "na_carta": oficios.na_carta(x["numero_oficio"]),
                              "nf": x["nf"]} for x in cartas],
                  "conferencia": conferencia_cartas.ler(p["conferencia"]) if p["assinado_arquivo"] else None,
-                 # #1090: a data impressa na ultima montagem; a tela comeca o campo nela (montar de novo nao a perde)
+                 # #1090: a data que a pessoa informou na ultima montagem; a tela comeca o campo nela (montar de novo
+                 # nao a perde); sem ela, o campo comeca em hoje
                  "data": protocolo.data_da_carta(conn, p),
                  "corpo": protocolo.para_tela(corpo),                                           # issue #448
                  "paginas": _paginas(conn, p, familia, regras, hoje), "montado": bool(p["montado_arquivo"]),

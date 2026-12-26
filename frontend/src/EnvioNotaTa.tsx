@@ -63,7 +63,7 @@ type Pendencia = { codigo: string; mensagem: string };
 // A janela de confirmacao separa as pendencias pelo codigo do servidor (protocolo.pendencias): a vencida em alerta, os
 // avisos da carta assinada (o que a conferencia apontou, a que ainda roda e a que nao terminou: nada disso trava), o que
 // so' pede atencao e, no resto, o que falta.
-const ATENCAO = ["oficio_repetido", "limite", "tamanho", "ja_protocolada"];
+const ATENCAO = ["carta_ac", "oficio_repetido", "limite", "tamanho", "ja_protocolada"];
 const DA_CARTA = ["conferencia", "carta_conferindo", "carta_sem_conferencia"];
 const RELER_MS = 3000;
 // releituras seguidas que falham antes de parar (~6 min, o prazo da conferencia no servidor)
@@ -299,8 +299,8 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     setMudando(n => n + 1);
     try { await f(); } finally { setMudando(n => n - 1); }
   }
-  // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a da ultima montagem: montar de novo
-  // (certidao renovada) nao a perde; sem montagem, hoje
+  // #1090: a data impressa na carta (envio que ja' aconteceu). Sem escolha, a informada na ultima montagem: montar de
+  // novo (certidao renovada) nao a perde; sem ela, hoje
   const [dataEscolhida, setDataCarta] = useState<string | null>(null);
   const dataCarta = dataEscolhida ?? det?.carta?.data ?? hojeLocal();
   const [reserva, setReserva] = useState<Reserva | null>(null);
@@ -1036,6 +1036,10 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {(det?.anexadas ?? []).length > 0 && (
         <Aviso tom="alerta" linha papel="status"><strong>Certidão anexada depois da montagem:</strong> {det!.anexadas!.join("; ")}. Monte a carta de novo para levá-la.</Aviso>
       )}
+      {/* o fiscal trocado no cadastro depois da montagem: o aviso fica ao lado do "Montar novamente", nao so' na janela */}
+      {itensPendencia.filter(x => x.codigo === "carta_ac").map(x => (
+        <Aviso key={x.mensagem} tom="alerta" linha papel="status">{x.mensagem}</Aviso>
+      ))}
       {/* o envio retido que a leitura ja' traz (envio_reservado_em) tem o aviso e o "Liberar" da pagina; aqui, so' a
           recusa por reserva (409), junto da acao que a levou (`recusaDe`) */}
       {andando && (

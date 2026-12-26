@@ -4,11 +4,13 @@ mesma conversa de e-mail e com "RE:" no assunto. A carta de uma versao ja' envia
 import json
 import threading
 
+import pytest
+
 from app import correio, db
 from tests.test_api_medicoes import XLSX
 from tests.test_api_planilha_envio import _linha
-from tests.test_cartas_montadas import (_corpo, _estado, _medicao, _montar, _pdf, _previa, _revisar, _texto,
-                                        api)  # noqa: F401 (fixture)
+from tests.test_cartas_montadas import (PECAS_NO_OFICIO, _corpo, _estado, _medicao, _montar, _paginas, _pdf, _previa,
+                                        _revisar, _texto, api)  # noqa: F401 (fixture)
 from tests.test_cartas_medicao import _carta
 from tests.test_envio_reserva import CorreioFalso
 from tests.test_versoes_planilha import _ler, _planilha_lida, _resposta_com_planilha
@@ -218,6 +220,150 @@ def test_revisao_depois_da_versao_recebida_monta_a_carta_e_segue_a_sequencia(api
     assert any(" - Rev02" in a["nome"] for a in pv["anexos"])
     assert pv["assunto"].startswith("RE: ")
     assert _versoes(cl, mid) == [(1, "enviada"), (2, "recebida"), (3, "enviada")]
+
+
+# --- o PDF da planilha de outra versao ---------------------------------------------------------------------------
+
+def _com_pdf(cl, aplicar, texto="TOTAL 12.345,67", **contrato) -> int:
+    return _medicao(cl, aplicar(carta_medicao=_carta(), **contrato), arquivos={"planilha_pdf": _pdf(texto, "planilha.pdf")})
+
+
+def _na_carta(cl, mid, carta_id) -> str:
+    return " ".join(_paginas(cl.get(f"/api/medicoes/{mid}/cartas/{carta_id}/montado").content))
+
+
+@pytest.mark.parametrize("enviada", [False, True])
+def test_carta_da_revisao_nao_leva_o_pdf_da_planilha_anterior(api, enviada):
+    """O PDF impresso da versao 1 traz o total antigo: fica fora da carta da revisao e a janela diz que falta. Trocado
+    pelo da versao nova, entra. Depois do envio, a carta que saiu nao vira "desatualizada"."""
+    cl, aplicar = api
+    mid = _com_pdf(cl, aplicar)
+    assert _montar(cl, mid).status_code == 200
+    if enviada:
+        _enviar(cl, mid)
+    assert _revisar(cl, mid, valor="10.000,00").status_code == 201
+    m = _montar(cl, mid, numero="405").json()
+    falta = {"rotulo": "PDF da planilha desta versão", "exigido": True}
+    assert m["cartas"][0]["faltam"] == [falta] and m["arquivos"][0]["atual"]["desatualizado"]
+    assert "TOTAL 12.345,67" not in _na_carta(cl, mid, m["carta_id"])
+    assert {"codigo": "carta_falta", "mensagem": "Carta da medição sem PDF da planilha desta versão"} in \
+        _previa(cl, mid).json()["pendencias"]
+    r = cl.post(f"/api/medicoes/{mid}/planilha-arquivos", data={"tipo": "planilha_pdf"},
+                files={"arquivo": _pdf("TOTAL 10.000,00", "nova.pdf")})
+    assert r.status_code == 200 and r.json()["cartas"][0]["faltam"] == []
+    m = _montar(cl, mid, numero="405").json()
+    assert "TOTAL 10.000,00" in _na_carta(cl, mid, m["carta_id"])
+    assert "carta_falta" not in [p["codigo"] for p in _enviar(cl, mid)["pendencias"]]
+
+
+def test_carta_enviada_sem_o_pdf_desta_versao_nao_vira_desatualizada(api):
+    cl, aplicar = api
+    mid = _com_pdf(cl, aplicar)
+    assert _revisar(cl, mid, valor="10.000,00").status_code == 201
+    assert _montar(cl, mid).status_code == 200
+    _enviar(cl, mid)
+    assert not _estado(cl, mid)["cartas"][0]["montada"]["desatualizada"]
+
+
+def test_carta_enviada_antes_da_regra_com_o_pdf_anterior_fica_como_saiu(api, monkeypatch):
+    """A carta da revisao que ja' saiu com o PDF da versao anterior: a tela nao a da' como desatualizada nem sem o PDF."""
+    from app import cartas_medicao
+    cl, aplicar = api
+    mid = _com_pdf(cl, aplicar)
+    assert _revisar(cl, mid, valor="10.000,00").status_code == 201
+    with monkeypatch.context() as antes:
+        antes.setattr(cartas_medicao, "_de_outra_planilha", lambda *a: False)
+        assert _montar(cl, mid).status_code == 200
+        _enviar(cl, mid)
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert not carta["montada"]["desatualizada"] and carta["faltam"] == []
+
+
+def test_revisao_que_so_troca_a_carta_leva_o_mesmo_pdf_da_planilha(api):
+    """A mesma planilha registrada de novo: o PDF impresso dela continua valendo."""
+    cl, aplicar = api
+    mid = _com_pdf(cl, aplicar)
+    assert _montar(cl, mid).status_code == 200
+    _enviar(cl, mid)
+    r = cl.post(f"/api/medicoes/{mid}/planilhas",
+                files={"planilha": ("planilha.xlsx", b"PK\x03\x04" + b"4" + b"\x00" * 64, XLSX)},
+                data={"periodo_inicio": "2026-07-01", "periodo_fim": "2026-07-31", "valor": "12.345,67",
+                      "motivo": "destinatário errado"})
+    assert r.status_code == 201, r.text
+    m = _montar(cl, mid, numero="405").json()
+    assert m["cartas"][0]["faltam"] == [] and not m["arquivos"][0]["atual"]["desatualizado"]
+    assert "TOTAL 12.345,67" in _na_carta(cl, mid, m["carta_id"])
+
+
+def test_documento_da_carta_anexado_antes_da_revisao_pede_conferencia(api):
+    """A memoria de calculo da versao anterior continua na carta (pode ainda valer), e a janela pede para conferir."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(PECAS_NO_OFICIO, carta_medicao=_carta()))
+    r = cl.post(f"/api/medicoes/{mid}/envio-planilha/pecas", data={"tipo": "boletim"},
+                files={"arquivo": _pdf("memoria de calculo", "memoria.pdf")})
+    assert r.status_code == 200, r.text
+    assert _montar(cl, mid).status_code == 200
+    assert "carta_documento_antigo" not in [p["codigo"] for p in _previa(cl, mid).json()["pendencias"]]
+    c = db.get_conn()       # a revisao vem depois: no teste, tudo cai no mesmo segundo
+    c.execute("UPDATE medicao_planilha_pecas SET criado_em=datetime('now', '-1 hour')"); c.commit(); c.close()
+    assert _revisar(cl, mid).status_code == 201
+    assert _montar(cl, mid, numero="405").status_code == 200
+    avisos = [p["mensagem"] for p in _previa(cl, mid).json()["pendencias"] if p["codigo"] == "carta_documento_antigo"]
+    assert avisos == ["Carta da medição leva Memória de cálculo da medição de antes da planilha revisada: confira se "
+                      "ainda vale ou anexe o documento novo e monte a carta de novo"]
+
+
+# --- o periodo corrigido na revisao ----------------------------------------------------------------------------
+
+def _revisar_periodo(cl, mid, inicio="2026-06-16", fim="2026-07-15"):
+    r = cl.post(f"/api/medicoes/{mid}/planilhas",
+                files={"planilha": ("planilha.xlsx", b"PK\x03\x04rev" + b"\x00" * 64, XLSX)},
+                data={"periodo_inicio": inicio, "periodo_fim": fim, "valor": "12.000,00", "motivo": "período corrigido"})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("enviada", [False, True])
+def test_carta_da_revisao_traz_o_periodo_da_versao_nova(api, enviada):
+    """O texto conferido continua o ponto de partida da carta da revisao; o periodo e' o da planilha que vai."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    corpo = _estado(cl, mid)["cartas"][0]["corpo"].replace("Atenciosamente,", "Segue também o diário de obra.")
+    assert _montar(cl, mid, corpo=corpo).status_code == 200
+    if enviada:
+        _enviar(cl, mid)
+    _revisar_periodo(cl, mid)
+    (carta,) = _estado(cl, mid)["cartas"]
+    assert carta["corpo"] == corpo.replace("01/07/2026 a 31/07/2026", "16/06/2026 a 15/07/2026") != corpo
+    m = _montar(cl, mid, numero="405").json()
+    assert "16/06/2026 a 15/07/2026" in _na_carta(cl, mid, m["carta_id"])
+    pv = _previa(cl, mid).json()
+    assert "carta_periodo" not in [p["codigo"] for p in pv["pendencias"]]
+
+
+def test_carta_sugerida_depois_do_envio_por_fora_traz_o_periodo_da_revisao(api):
+    """Sem carta montada antes: a que o sistema escreve segue a versao vigente, nao a medicao, que congelou no envio."""
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    r = cl.post(f"/api/medicoes/{mid}/planilhas/envio-externo", data={"enviado_em": "2026-07-05", "meio": "SIGA"})
+    assert r.status_code == 201, r.text
+    _revisar_periodo(cl, mid)
+    assert "16/06/2026 a 15/07/2026" in _estado(cl, mid)["cartas"][0]["corpo"]
+
+
+def test_carta_que_cita_so_o_periodo_da_versao_anterior_vira_pendencia(api):
+    cl, aplicar = api
+    mid = _medicao(cl, aplicar(carta_medicao=_carta()))
+    antigo = _estado(cl, mid)["cartas"][0]["corpo"]
+    _revisar_periodo(cl, mid)
+    pendencias = lambda: [p["mensagem"] for p in _previa(cl, mid).json()["pendencias"]         # noqa: E731
+                          if p["codigo"] == "carta_periodo"]
+    assert _montar(cl, mid, corpo=antigo).status_code == 200
+    assert pendencias() == ["Carta da medição diz 01/07/2026 a 31/07/2026, e a planilha é de 16/06/2026 a 15/07/2026: "
+                            "confira o texto e monte a carta de novo"]
+    # o texto que explica a correcao cita os dois: nao se mexe nele nem se avisa
+    dois = "O período de 01/07/2026 a 31/07/2026 foi corrigido para 16/06/2026 a 15/07/2026."
+    assert _montar(cl, mid, corpo=dois).status_code == 200
+    assert pendencias() == [] and _estado(cl, mid)["cartas"][0]["corpo"] == dois
 
 
 # --- concorrencia (regra do envio) ---------------------------------------------------------------------------
