@@ -263,7 +263,8 @@ type AoChegar = (p: ProgressoAoBaixar) => void;
 
 /** Download que pode ser recusado (issue #169: FRC desatualizada). Um `<a href>` abriria o JSON do erro no lugar da
  * tela; aqui a recusa vira `ApiErro` com a mensagem do servidor, e o arquivo baixa com o nome que o servidor deu, que a
- * funcao devolve ("Baixado: <nome>"). `aoProgresso` conta o que chega, quando o servidor diz o tamanho. */
+ * funcao devolve ("Baixado: <nome>"). `aoProgresso` conta o que chega, quando o servidor diz o tamanho. Na tela, quem
+ * baixa e' a peca `Baixar` (arquivosKit.tsx), que ja' traz o retorno do clique. */
 export async function baixarArquivo(caminho: string, nomePadrao: string, aoProgresso?: AoChegar): Promise<string> {
   return salvarResposta(caminho, "GET", await pedir(caminho, { credentials: "include" }), nomePadrao, aoProgresso);
 }

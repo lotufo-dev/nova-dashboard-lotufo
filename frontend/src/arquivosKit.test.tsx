@@ -1,0 +1,317 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiErro, baixarArquivoJson } from "./api";
+import { Baixar, FalhaAoBaixar, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, useBaixar } from "./arquivosKit";
+import { Botao } from "./medicaoKit";
+import { ProvedorMensagens } from "./mensagemFlutuante";
+import { Janela } from "./pecasKit";
+
+// O retorno de baixar pelo caminho inteiro: o clique, o pedido (so' o fetch e' de mentira), o arquivo salvo e a mensagem.
+
+const CSV = "/api/contratos/7/medicoes.csv";
+const RECUSA = "As notas mudaram depois desta FRC: gere de novo antes de baixar";
+/** Os arquivos que o navegador salvou, pelo nome (o jsdom nao tem createObjectURL e o clique do <a download> navegaria). */
+let salvos: string[];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  salvos = [];
+  URL.createObjectURL = vi.fn(() => "blob:x");
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { salvos.push(this.download); });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+const passar = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const arquivo = (nome: string, corpo: BodyInit = "x", headers: Record<string, string> = {}) =>
+  new Response(corpo, { status: 200, headers: { "Content-Disposition": `attachment; filename="${nome}"`, ...headers } });
+const recusa = (status: number, detail: string) => new Response(JSON.stringify({ detail }), { status });
+/** O servidor que responde quando o teste manda. */
+function servidor() {
+  const respostas: ((r: Response | Error) => void)[] = [];
+  const pedir = vi.fn((_c: string, _i?: RequestInit) => new Promise<Response>((ok, erro) => { respostas.push(r => (r instanceof Error ? erro(r) : ok(r))); }));
+  vi.stubGlobal("fetch", pedir);
+  return { pedir, async responde(r: Response | Error) { respostas.shift()!(r); await passar(MS_MINIMO_BAIXANDO); } };
+}
+const Tela = ({ children }: { children: React.ReactNode }) => <ProvedorMensagens>{children}</ProvedorMensagens>;
+const regiaoDe = (link: HTMLElement) => link.nextElementSibling as HTMLElement;
+
+describe("Baixar", () => {
+  it("no clique vira “Baixando…” com o girador, avisa o leitor de tela e ignora o segundo clique; no fim, “Baixado” com o nome do servidor", async () => {
+    const s = servidor();
+    render(<Tela><Baixar cara="botao" pequeno href={CSV} nome="medicoes.csv">Exportar CSV</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Exportar CSV" });
+    expect(regiaoDe(link).getAttribute("aria-live")).toBe("polite");
+    expect(regiaoDe(link).textContent).toBe("");                 // a regiao viva existe antes do clique
+    fireEvent.click(link);
+    // na mesma volta do clique, sem esperar o servidor
+    expect(link.textContent).toBe("Baixando…");
+    expect(link.querySelector(".k-girador")).not.toBeNull();
+    expect(link.getAttribute("aria-busy")).toBe("true");
+    expect(regiaoDe(link).textContent).toBe("Baixando o arquivo.");
+    fireEvent.click(link);
+    expect(s.pedir).toHaveBeenCalledTimes(1);
+    expect(s.pedir.mock.calls[0][0]).toBe(CSV);
+    await s.responde(arquivo("medicoes-contrato-7.csv"));
+    expect(salvos).toEqual(["medicoes-contrato-7.csv"]);
+    expect(screen.getByRole("status").textContent).toBe("Baixado: medicoes-contrato-7.csv");
+    expect(link.textContent).toBe("Exportar CSV");
+    expect(link.getAttribute("aria-busy")).toBeNull();
+    expect(regiaoDe(link).textContent).toBe("");
+  });
+
+  it("na recusa, o motivo do servidor e “Tentar novamente”, sem sair da página; tentar de novo baixa, e o foco volta ao link", async () => {
+    const s = servidor();
+    const endereco = window.location.href;
+    render(<Tela><Baixar href="/api/medicoes/7/frc/pdf" nome="FRC.pdf">Baixar PDF</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar PDF" });
+    fireEvent.click(link);
+    await s.responde(recusa(409, RECUSA));
+    const alerta = screen.getByRole("alert");
+    expect(alerta.querySelector(".k-toast__titulo")!.textContent).toBe("Não foi possível baixar FRC.pdf");
+    expect(alerta.querySelector(".k-toast__texto")!.textContent).toBe(`${RECUSA}.`);
+    expect(window.location.href).toBe(endereco);
+    expect(salvos).toEqual([]);
+    expect(link.textContent).toBe("Baixar PDF");
+    for (let s = 0; s < 8; s++) await passar(1000);                // a falha espera ser lida: nao some nos 6 s das outras
+    fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Tentar novamente" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Baixando FRC.pdf…");   // a resposta onde a pessoa clicou
+    expect(link.textContent).toBe("Baixando…");
+    expect(document.activeElement).toBe(link);
+    await s.responde(arquivo("FRC 22.pdf"));
+    expect(screen.getAllByRole("status").map(m => m.textContent)).toEqual(["Baixado: FRC 22.pdf"]);
+    expect(salvos).toEqual(["FRC 22.pdf"]);
+  });
+
+  it.each([
+    ["sem rede", new TypeError("Failed to fetch"), "Sem conexão com o servidor."],
+    ["servidor fora, sem corpo", new Response("Bad Gateway", { status: 502 }), "Servidor indisponível — tente novamente em instantes."],
+    ["sessão que acabou", recusa(401, "Sessão inválida ou expirada"), "Sessão expirada: entre novamente para continuar."],
+  ])("%s: o motivo em português, nunca o texto técnico", async (_caso, resposta, motivo) => {
+    const s = servidor();
+    render(<Tela><Baixar href={CSV} nome="medicoes.csv">Baixar</Baixar></Tela>);
+    fireEvent.click(screen.getByRole("link", { name: "Baixar" }));
+    await s.responde(resposta);
+    expect(screen.getByRole("alert").querySelector(".k-toast__texto")!.textContent).toBe(motivo);
+  });
+
+  it("a tentativa nova que dá certo tira a falha antiga da tela", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href={CSV} nome="medicoes.csv">Baixar</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar" });
+    for (const r of [recusa(500, "Falhou"), recusa(500, "Falhou"), arquivo("medicoes.csv")]) {
+      fireEvent.click(link);
+      await s.responde(r);
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getAllByRole("status").map(m => m.textContent)).toEqual(["Baixado: medicoes.csv"]);
+  });
+
+  it("continua sendo link: abrir em outra aba e copiar o endereço ficam com o navegador, também enquanto baixa", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href={CSV} nome="medicoes.csv">Baixar</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar" }) as HTMLAnchorElement;
+    const segurados: boolean[] = [];
+    // o jsdom nao navega: anota se a peca segurou o clique e segura ela mesma
+    const ouvir = (ev: MouseEvent) => { segurados.push(ev.defaultPrevented); ev.preventDefault(); };
+    window.addEventListener("click", ouvir);
+    try {
+      for (const tecla of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) fireEvent.click(link, tecla);
+      expect(segurados).toEqual([false, false, false, false]);
+      expect(s.pedir).not.toHaveBeenCalled();
+      fireEvent.click(link);
+      fireEvent.click(link);
+      fireEvent.click(link, { ctrlKey: true });
+      expect(segurados.slice(4)).toEqual([true, true, false]);     // baixando, o clique simples nao abre a pagina do arquivo
+    } finally { window.removeEventListener("click", ouvir); }
+    expect(link.getAttribute("href")).toBe(CSV);
+    expect(s.pedir).toHaveBeenCalledTimes(1);
+  });
+
+  it("o clique duplo baixa um arquivo só, mesmo com o servidor respondendo entre os dois cliques", async () => {
+    const s = servidor();
+    render(<Tela><Baixar href={CSV} nome="medicoes.csv">Baixar</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar" });
+    fireEvent.click(link, { detail: 1 });
+    await s.responde(arquivo("medicoes.csv"));
+    fireEvent.click(link, { detail: 2 });
+    expect(s.pedir).toHaveBeenCalledTimes(1);
+    fireEvent.click(link, { detail: 1 });                          // outro clique, depois: baixa de novo
+    expect(s.pedir).toHaveBeenCalledTimes(2);
+  });
+
+  it("o arquivo que chega na hora não faz o texto piscar", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => arquivo("medicoes.csv")));
+    render(<Tela><Baixar href={CSV} nome="medicoes.csv">Baixar</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar" });
+    fireEvent.click(link);
+    await passar(MS_MINIMO_BAIXANDO - 1);
+    expect(salvos).toEqual(["medicoes.csv"]);                      // o arquivo nao espera
+    expect(link.textContent).toBe("Baixando…");
+    await passar(1);
+    expect(link.textContent).toBe("Baixar");
+  });
+
+  it("arquivo grande em rede lenta: a porcentagem, quando o servidor diz o tamanho", async () => {
+    let mandar!: (n: number) => void;
+    const corpo = new ReadableStream<Uint8Array>({ start(c) { mandar = n => (n ? c.enqueue(new Uint8Array(n)) : c.close()); } });
+    const s = servidor();
+    render(<Tela><Baixar href={CSV} nome="carta.pdf">Baixar</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Baixar" });
+    fireEvent.click(link);
+    await s.responde(arquivo("carta.pdf", corpo, { "Content-Length": "1000" }));
+    mandar(100);
+    await passar(1);
+    expect(link.textContent).toBe("Baixando…");                    // ainda nao demorou: o numero piscaria
+    await passar(MS_SEM_PORCENTAGEM);
+    mandar(299);
+    await passar(1);
+    expect(link.textContent).toBe("Baixando… 39%");
+    expect(regiaoDe(link).textContent).toBe("Baixando o arquivo.");   // o leitor de tela nao ouve cada numero
+    mandar(601);
+    mandar(0);
+    await passar(1);
+    expect(link.textContent).toBe("Baixar");
+    expect(salvos).toEqual(["carta.pdf"]);
+  });
+
+  it("sair da página no meio não dá erro: o arquivo chega e avisa; a falha também", async () => {
+    const erros = vi.spyOn(console, "error").mockImplementation(() => {});
+    function Paginas() {
+      const [fora, setFora] = useState(false);
+      return fora ? <p>Outra página</p> : <><Pagina /><button type="button" onClick={() => setFora(true)}>Sair</button></>;
+    }
+    function Pagina() {
+      const csv = useBaixar();
+      return <><FalhaAoBaixar controle={csv} /><Baixar controle={csv} href={CSV} nome="medicoes.csv">CSV</Baixar><Baixar href="/api/x" nome="carta.pdf">Carta</Baixar></>;
+    }
+    const s = servidor();
+    render(<Tela><Paginas /></Tela>);
+    fireEvent.click(screen.getByRole("link", { name: "CSV" }));
+    fireEvent.click(screen.getByRole("link", { name: "Carta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sair" }));
+    await s.responde(recusa(500, "Não foi possível montar o arquivo"));   // o lugar da falha saiu com a pagina: vai na mensagem
+    await s.responde(arquivo("carta.pdf"));
+    expect(screen.getByText("Outra página")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível baixar medicoes.csvNão foi possível montar o arquivo.");
+    expect(screen.getByRole("status").textContent).toBe("Baixado: carta.pdf");
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));   // sem a pagina, ainda se tenta de novo
+    await s.responde(arquivo("medicoes.csv"));
+    expect(salvos).toEqual(["carta.pdf", "medicoes.csv"]);
+    expect(erros).not.toHaveBeenCalled();
+  });
+
+  it("as três caras usam as classes do kit; só com o ícone, o nome vai no aria-label e, baixando, começa pelo que se vê", () => {
+    servidor();
+    render(<Tela>
+      <Baixar href="/a" nome="a.pdf" aria-label="Baixar a carta do reajuste" icone>Baixar</Baixar>
+      <Baixar cara="botao" tom="cheio" href="/b" nome="b.zip">Baixar ZIP</Baixar>
+      <Baixar cara="icone" href="/c" nome="c.docx" aria-label="Baixar o espelho 12" title="Baixar o espelho (.docx)" />
+    </Tela>);
+    const carta = screen.getByRole("link", { name: "Baixar a carta do reajuste" });
+    expect(carta.className).toBe("k-link k-link--icone");
+    expect(carta.textContent).toBe("Baixar");
+    expect(screen.getByRole("link", { name: "Baixar ZIP" }).className).toBe("k-botao k-botao--cheio");
+    const espelho = screen.getByRole("link", { name: "Baixar o espelho 12" });
+    expect(espelho.className).toBe("k-botao k-botao--texto k-botao--pequeno k-botao--icone");
+    expect(espelho.title).toBe("Baixar o espelho (.docx)");
+    fireEvent.click(carta);
+    fireEvent.click(espelho);
+    expect(screen.getByRole("link", { name: "Baixando…: Baixar a carta do reajuste" })).toBe(carta);
+    expect(screen.getByRole("link", { name: "Baixando…: Baixar o espelho 12" })).toBe(espelho);
+    expect(espelho.querySelector(".k-girador")).not.toBeNull();
+    expect(espelho.textContent).toBe("");
+  });
+
+  it("baixando, não encolhe: os vizinhos ficam no lugar", async () => {
+    const s = servidor();
+    render(<Tela><Baixar cara="botao" style={{ width: "139.6px" }} href={CSV} nome="medicoes.csv">Exportar CSV</Baixar></Tela>);
+    const link = screen.getByRole("link", { name: "Exportar CSV" });
+    expect(link.style.minWidth).toBe("");
+    fireEvent.click(link);
+    expect(link.style.minWidth).toBe("139.6px");
+    await s.responde(arquivo("medicoes.csv"));
+    expect(link.style.minWidth).toBe("");
+  });
+
+  it("numa janela, a falha aparece dentro dela (fora, o véu a esconderia)", async () => {
+    const s = servidor();
+    render(<Tela><Janela titulo="Comparar versões" aoFechar={() => {}}><Baixar href="/api/x" nome="planilha.xlsx">Planilha</Baixar></Janela></Tela>);
+    fireEvent.click(screen.getByRole("link", { name: "Planilha" }));
+    await s.responde(recusa(404, "Arquivo não encontrado"));
+    expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toContain("Arquivo não encontrado.");
+  });
+});
+
+describe("a falha no lugar que a tela deu", () => {
+  function Cartao({ aoFalhar }: { aoFalhar?: (e: unknown) => boolean | void }) {
+    const csv = useBaixar();
+    return (
+      <>
+        <FalhaAoBaixar controle={csv} />
+        <Baixar cara="botao" controle={csv} aoFalhar={aoFalhar} detalhe="uma linha por medição" href={CSV} nome="medicoes.csv">Exportar CSV</Baixar>
+      </>
+    );
+  }
+
+  it("com <FalhaAoBaixar>, aparece ali e não na mensagem flutuante; tentar de novo a tira e devolve o foco ao botão", async () => {
+    const s = servidor();
+    render(<Tela><Cartao /></Tela>);
+    const link = screen.getByRole("link", { name: "Exportar CSV" });
+    fireEvent.click(link);
+    await s.responde(recusa(503, "Banco de dados ocupado — tente novamente em instantes."));
+    const alertas = screen.getAllByRole("alert");
+    expect(alertas).toHaveLength(1);
+    expect(alertas[0].className).toBe("k-falha");
+    expect(alertas[0].querySelector(".k-falha__texto")!.textContent).toBe("Não foi possível baixar. Banco de dados ocupado — tente novamente em instantes.");
+    fireEvent.click(within(alertas[0]).getByRole("button", { name: "Tentar novamente" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(link);
+    await s.responde(arquivo("medicoes-contrato-7.csv"));
+    const feito = screen.getByRole("status");
+    expect(feito.querySelector(".k-toast__titulo")!.textContent).toBe("Baixado: medicoes-contrato-7.csv");
+    expect(feito.querySelector(".k-toast__texto")!.textContent).toBe("uma linha por medição");
+  });
+
+  it("a recusa que a tela resolve (o quadro que mudou) não vira falha", async () => {
+    const s = servidor();
+    const aoFalhar = vi.fn((e: unknown) => e instanceof ApiErro && e.status === 409);
+    render(<Tela><Cartao aoFalhar={aoFalhar} /></Tela>);
+    const link = screen.getByRole("link", { name: "Exportar CSV" });
+    fireEvent.click(link);
+    await s.responde(recusa(409, "O QDOP mudou."));
+    expect(aoFalhar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(link);
+    await s.responde(recusa(404, "Contrato não encontrado"));
+    expect(screen.getByRole("alert").textContent).toContain("Contrato não encontrado.");
+  });
+});
+
+describe("useBaixar no botão da tela (o arquivo que nasce de um POST)", () => {
+  function Previa() {
+    const pdf = useBaixar();
+    return (
+      <Botao ocupado={pdf.baixando} gerundio={pdf.texto} onClick={() => void pdf.baixar(
+        p => baixarArquivoJson("/api/medicoes/7/cartas/medicao/previa", "{}", "carta-previa.pdf", p), { nome: "carta-previa.pdf" })}>Baixar prévia</Botao>
+    );
+  }
+
+  it("o mesmo retorno: “Baixando…”, um pedido só, a mensagem no fim e na falha", async () => {
+    const s = servidor();
+    render(<Tela><Previa /></Tela>);
+    const botao = screen.getByRole("button", { name: "Baixar prévia" });
+    fireEvent.click(botao);
+    fireEvent.click(botao);
+    expect(botao.textContent).toBe("Baixando…");
+    expect(s.pedir).toHaveBeenCalledTimes(1);
+    expect(s.pedir.mock.calls[0][1]!.method).toBe("POST");
+    await s.responde(recusa(422, "Informe o número do ofício"));
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível baixar carta-previa.pdfInforme o número do ofício.");
+    fireEvent.click(screen.getByRole("button", { name: "Baixar prévia" }));
+    await s.responde(arquivo("Carta 301.pdf"));
+    expect(screen.getByRole("status").textContent).toBe("Baixado: Carta 301.pdf");
+  });
+});

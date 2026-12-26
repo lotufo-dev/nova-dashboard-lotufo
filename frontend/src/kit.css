@@ -326,7 +326,7 @@
      zero, em vermelho -700, escrito com o sinal de menos U+2212 ("−R$ 1.200,00").
    .k-link: o link azul, em <a> ou em <button> (Trocar, Remover, Ver PDF, Ver mais); --fraco: o link cinza de navegação
      ("← Voltar para…"); --perigo: a ação de link que apaga ("Remover"); --icone: com ícone; aria-disabled="true" ou
-     disabled: apagado. */
+     disabled: apagado; agindo ("Baixando…"): aria-busy="true" com aria-disabled="true" e o .k-girador, sem apagar. */
 .k-titulo-pagina { margin: 0; font-size: var(--ta-texto-20); line-height: 30px; font-weight: 600; color: var(--ta-cinza-800); }
 .k-apoio { margin: var(--k-espaco-1) 0 0; font-size: var(--ta-texto-14); line-height: 20px; font-weight: 400; color: var(--ta-cinza-500); }
 .k-apoio--pequeno { margin-top: 2px; font-size: var(--ta-texto-12); line-height: 16px; }
@@ -351,8 +351,12 @@
 .k-link--perigo, .k-link--perigo:hover, .k-link--perigo[data-estado~="passar"] { color: var(--ta-vermelho-700); }
 .k-pagina .k-link--perigo:focus-visible, .k-pagina .k-link--perigo[data-estado~="foco"] { outline-color: var(--ta-vermelho-600); }
 .k-link--icone { display: inline-flex; align-items: center; gap: var(--k-espaco-1); }
-.k-link[aria-disabled="true"], .k-link:disabled { color: var(--ta-cinza-400); text-decoration: none; cursor: not-allowed; }
-.k-link[aria-disabled="true"] { pointer-events: none; }
+.k-link[aria-disabled="true"]:where(:not([aria-busy="true"])), .k-link:disabled { color: var(--ta-cinza-400); text-decoration: none; cursor: not-allowed; }
+.k-link[aria-disabled="true"]:where(:not([aria-busy="true"])) { pointer-events: none; }
+/* agindo, a cor fica (é para ler) e o ponteiro também: sem ele, o segundo clique cairia na linha atrás do link. O girador no
+   link sem ícone entra no texto corrido, sem fazer dele uma caixa: a linha não muda de altura. */
+.k-link[aria-busy="true"] { text-decoration: none; white-space: nowrap; cursor: progress; font-variant-numeric: tabular-nums; }
+.k-link:not(.k-link--icone) > .k-girador { margin-right: var(--k-espaco-1); }
 /* área de toque do link solto ("Limpar filtros", "Ver todos", "Trocar"): 40 px sem mexer no desenho. Dentro de texto corrido
    o ::before sai, para não cobrir a linha de cima e a de baixo. */
 .k-link { position: relative; }
@@ -543,7 +547,7 @@
 .k-botao:not(.k-botao--icone):has(> .k-icone:first-child:not(:last-child)) { padding-left: var(--k-espaco-4); }
 .k-botao:not(.k-botao--icone):has(> .k-icone:last-child:not(:first-child)) { padding-right: var(--k-espaco-4); }
 .k-botao:disabled, .k-botao[aria-disabled="true"] { cursor: not-allowed; box-shadow: none; }
-.k-botao[aria-busy="true"] { cursor: progress; }
+.k-botao[aria-busy="true"] { cursor: progress; font-variant-numeric: tabular-nums; }   /* a porcentagem sobe sem o botão tremer */
 
 /* cheio: a ação principal */
 .k-botao--cheio { background: var(--ta-marca); border-color: var(--ta-marca); color: var(--ta-branco); }
@@ -3152,8 +3156,8 @@ dialog.k-janela:modal::backdrop { transition: opacity var(--duracao-media) var(-
   animation: k-anel var(--k-duracao-anel) var(--curva-entrar) var(--k-atraso-anel) both; }
 .k-toast--info .k-toast__icone { color: var(--ta-ceu-700); }
 .k-toast--alerta .k-toast__icone { color: var(--ta-ambar-600); }
-.k-toast__titulo { grid-column: 2; margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); }
-.k-toast__texto { grid-column: 2; margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); }
+.k-toast__titulo { grid-column: 2; margin: 0; font-size: var(--ta-texto-16); line-height: 24px; font-weight: 500; color: var(--ta-cinza-800); overflow-wrap: anywhere; }
+.k-toast__texto { grid-column: 2; margin: 0; font-size: var(--ta-texto-14); line-height: 20px; color: var(--ta-cinza-500); overflow-wrap: anywhere; }   /* nome de arquivo comprido */
 .k-toast__acoes { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--k-espaco-2); margin-top: var(--k-espaco-3); }
 .k-toast > .k-toast__fechar { position: absolute; top: 10px; right: 10px; }
 .k-toast--fixo { padding-right: var(--k-espaco-4); }
