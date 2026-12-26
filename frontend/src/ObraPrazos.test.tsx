@@ -135,3 +135,29 @@ describe("Janela com o PDF da carta", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO));
   });
 });
+
+// O servidor confirma com 204, sem corpo: a carta saia da lista e a janela dizia "Algo deu errado. Tente de novo."
+describe("Remover carta registrada, com a resposta de verdade do servidor", () => {
+  const comServidor = async (r: () => Promise<Response>) => {
+    vi.stubGlobal("fetch", vi.fn(r));
+    api.mockImplementation((await vi.importActual<typeof import("./api")>("./api")).api);
+    const v = abrir(CASOS[2]);
+    fireEvent.click(botao("Remover"));
+    return v;
+  };
+
+  it("204 sem corpo: a carta saiu, e a janela diz isso", async () => {
+    const { aoGravar } = await comServidor(async () => new Response(null, { status: 204 }));
+    await waitFor(() => expect(aoGravar).toHaveBeenCalledWith("Carta removida da lista: Ofício de aditivo CT-438-EX-2026."));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("recusa e queda continuam sendo recusa e queda", async () => {
+    const { aoGravar } = await comServidor(async () => new Response(JSON.stringify({ detail: "Carta não encontrada" }), { status: 404 }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Carta não encontrada");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    fireEvent.click(botao("Remover"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor."));
+    expect(aoGravar).not.toHaveBeenCalled();
+  });
+});

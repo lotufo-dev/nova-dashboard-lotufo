@@ -335,7 +335,9 @@ export function JanelaRemoverCarta({ carta, aoFechar, aoGravar }: { carta: Carta
     if (!pronto || gravando) return;
     setGravando(true); setErro("");
     try {
-      await api(`/api/cartas-externas/${carta.id}/remover`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) });
+      await api(`/api/cartas-externas/${carta.id}/remover`, { method: "POST", body: JSON.stringify({ motivo: motivo.trim() }) })
+        // o servidor confirma com 204, sem corpo, e `api` tropeca ao ler o JSON que nao veio; recusa e queda sao ApiErro
+        .catch(e => { if (e instanceof ApiErro) throw e; });
       aoGravar(`Carta removida da lista: ${carta.rotulo}${carta.numero_oficio ? ` ${carta.numero_oficio}` : ""}.`);
     } catch (e) { setErro(mensagemDeErro(e)); setGravando(false); }
   }
