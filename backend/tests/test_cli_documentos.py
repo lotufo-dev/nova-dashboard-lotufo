@@ -31,4 +31,12 @@ def test_importar_ensaio_e_real(tmp_path, monkeypatch, capsys):
     assert cli.main(args) == 0
     c = db.get_conn()
     assert c.execute("SELECT COUNT(*) FROM certidoes").fetchone()[0] == 1       # a CNDT (o FGTS de 09/08 venceu)
-    c.close()
+    # o PDF que alguem salvou na empresa errada nao entra, e o relatorio diz onde ele esta'
+    c.execute("INSERT INTO entidades (id, nome, cnpj, papel, nome_curto) VALUES "
+              "(902, 'Construtora Beta Ltda', '31200202000100', 'lotufo', 'Beta')")
+    c.execute("UPDATE certidoes SET entidade_id=902")
+    c.commit(); c.close()
+    capsys.readouterr()
+    assert cli.main(args) == 0
+    saida = capsys.readouterr().out
+    assert "repetidas: 1" in saida and "já está cadastrado como certidão vigente de Beta (trabalhista)" in saida

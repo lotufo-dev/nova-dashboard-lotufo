@@ -1005,8 +1005,8 @@ def importar_pasta(conn, usuario_id: int, pasta: Path, ensaio: bool, hoje: datet
                 try:
                     cid = gravar_certidao(conn, usuario_id, lido, f"certidoes/{sha}.pdf", sha, Path(nome).name,
                                           "automatica", ocr=ocr)
-                except ValueError:
-                    rel["repetidas"].append({"arquivo": nome})
+                except ValueError as e:
+                    rel["repetidas"].append({"arquivo": nome, "motivo": str(e)})
                     continue
                 rel["gravadas"].append({"arquivo": nome, "id": cid, "entidade": lido["entidade"],
                                         "tipo": lido["tipo"], "validade": lido["validade"],
