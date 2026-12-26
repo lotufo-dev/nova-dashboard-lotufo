@@ -1293,7 +1293,7 @@ a.alerta:hover { background: var(--cor-papel-sombreado); color: var(--cor-tinta)
   font: inherit; color: var(--cor-tinta); cursor: pointer; }
 .ol-rotulo:hover { background: var(--cor-papel-sombreado); }
 .ol-coluna { position: relative; flex: 1; min-width: 0; }      /* o campo, o aviso dele e, embaixo dos dois, a lista de sugestoes */
-.ol-coluna > .aviso { margin-top: var(--espaco-mini); }
+.ol-coluna > .aviso { margin-top: var(--espaco-mini); overflow-wrap: anywhere; }
 .ol-campo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 32px;
   border-bottom: 1px solid var(--cor-linha); cursor: text; }
 .ol-campo:focus-within { border-bottom: 2px solid var(--cor-foco); }

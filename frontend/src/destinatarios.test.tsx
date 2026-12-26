@@ -405,3 +405,7 @@ it("o aviso do e-mail no kit sai em vermelho, como o erro de campo da casa: dest
   expect(avisos.filter(a => !a.matches(vermelho)).map(a => a.textContent)).toEqual([]);
   cleanup(); api.mockReset();
 });
+
+it("tokens.css: o endereço comprido quebra dentro do aviso, em vez de sair da caixa na tela estreita", () => {
+  expect(readFileSync(join(__dirname, "tokens.css"), "utf8")).toMatch(/\.ol-coluna > \.aviso \{[^}]*overflow-wrap: anywhere/);
+});
