@@ -1281,9 +1281,9 @@ def pagas_sem_cobrir(conn) -> list[dict]:
 
 def pagas_antes_da_nota(conn) -> list[dict]:
     """As medicoes que esperam a baixa, com as notas pagas no RM, que `_recebimentos` recusa porque o dia do pagamento e'
-    anterior a' emissao da nota paga (`medicoes.nota_depois_do_pagamento`): data digitada errada no RM. Elas ficam como
-    estao e as outras seguem; isto as lista, para o aviso (`notas.avisos`): [{medicao_id, contrato_id, paga_em,
-    emissao}]. O filtro do SQL so' evita ler as que nao tem baixa anterior ao marco."""
+    anterior a' emissao da nota paga (`medicoes.nota_depois_do_pagamento`): quase sempre, data digitada errada no RM. Elas
+    ficam como estao e as outras seguem; isto as lista, para o aviso (`notas.avisos`): [{medicao_id, contrato_id,
+    paga_em, emissao}]. O filtro do SQL so' evita ler as que nao tem baixa anterior ao marco."""
     from app import diretoria   # import local: diretoria importa este modulo
     extras = cobranca_orgao.extras_por_contrato(conn)
     passos_de = medicoes.passos_das_medicoes(conn)

@@ -101,8 +101,8 @@ def test_baixa_anterior_a_nota_que_ela_paga_fica_na_medicao_e_as_outras_seguem(c
     assert conn.execute("SELECT COUNT(*) FROM notas_fiscais WHERE idmov=60").fetchone()[0] == 1
     av = [a for a in notas.avisos(conn) if a["tipo"] == "pagamento_antes_da_nota"]
     assert [(a["medicao_id"], a["mensagem"]) for a in av] == [
-        (mid, "o RM diz que a nota foi paga em 05/08/2026, antes da emissão dela (10/08/2026): a medição só vira "
-              "recebida com a data certa no RM")]
+        (mid, "o RM diz que a nota foi paga em 05/08/2026, antes da emissão dela (10/08/2026): confira a data no "
+              "RM; se estiver certa, o administrador registra o recebimento à mão, com data a partir da emissão")]
     assert [a["nivel"] for a in avisos.listar(conn, publico="todos") if a["tipo"] == "pagamento_antes_da_nota"] == ["critico"]
     r = sincronizacao_rm.sincronizar(conn, _simulador(tmp_path, nfs, [
         _baixa(1, 7, 650000.0, 650000.0, 1, _dia("2026-08-25")), baixa_outra]))
