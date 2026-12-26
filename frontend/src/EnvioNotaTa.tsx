@@ -292,7 +292,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   // a recusa aparece junto de onde a pessoa agiu, e nao no alto do passo, que pode estar fora da vista
   const [recusa, setRecusa] = useState<{ de: string; motivo: string } | null>(null);
   // o que muda o e-mail com andamento proprio (o arquivo que sobe, a escolha das certidoes, o Desfazer): nao trava as
-  // outras acoes, so' o Enviar
+  // outras acoes; so' o que sairia sem ele (Enviar, Registrar envio externo, Montar a carta e Juntar) espera
   const [mudando, setMudando] = useState(0);
   async function mudar(f: () => Promise<unknown>) {
     setRecusa(null); setReserva(null);
@@ -613,8 +613,9 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
   async function anexarAssinada(arquivos: File[]) {
     const [f] = arquivos;
     if (!f || pid === null) return;
-    const motivo = cartaAssinada.enviando ? ESPERE_A_CARTA : arquivos.length > 1 ? "Solte uma carta assinada por vez."
-      : ehPdf(f) ? "" : `Somente PDF: ${f.name}`;
+    // a montagem apaga a assinada que o servidor tem: a que chega no meio dela sumiria
+    const motivo = cartaAssinada.enviando ? ESPERE_A_CARTA : fazendo === "montar" ? "Espere a carta nova, que está sendo montada."
+      : arquivos.length > 1 ? "Solte uma carta assinada por vez." : ehPdf(f) ? "" : `Somente PDF: ${f.name}`;
     cartaAssinada.esquecer();
     setRecusa(motivo ? { de: "assinada", motivo } : null);
     if (motivo) return;
@@ -644,6 +645,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
     // esta tela nao mostra o texto da carta: o gravado sem o campo do termo da' lugar ao padrao
     await api(`/api/protocolos/${pid}/montar`, { method: "POST",
       body: JSON.stringify({ refazer_texto: true, ...(dataCarta && dataCarta !== hojeLocal() ? { data: dataCarta } : {}) }) });
+    setRecusa(null);                             // "Espere a carta nova" nao vale mais
     mostrar({ titulo: "Carta montada." });
     await carregar();
   });
@@ -976,7 +978,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
         <div className="k-botao-lista">
           {(det.situacao_protocolo === "rascunho" || det.remontar) && (
             <Botao tom={montado && !det.remontar ? "contorno" : "cheio"} pequeno gerundio="Montando…"
-              {...botaoDe("montar", cartaAssinada.enviando || (!!det.bloqueio && !det.remontar_liberado))}
+              {...botaoDe("montar", mudando > 0 || (!!det.bloqueio && !det.remontar_liberado))}
               onClick={() => void montar()}>{det.remontar ? "Montar novamente" : "Montar a carta"}</Botao>
           )}
           {montado && <Baixar cara="botao" pequeno controle={paraAssinar} href={pacote} nome={arquivoCarta}>Baixar para assinar</Baixar>}
@@ -1001,7 +1003,7 @@ function UmEnvio({ envio, todos, medicaoId, seletor, erroDaLista, outras, podeEd
       {seletor}
       {outrasAqui.map(o => (
         <Aviso key={o.chave} tom="info" linha papel="status"
-          acoes={<Botao pequeno {...botaoDe(`juntar:${o.chave}`)} gerundio="Juntando…" onClick={() => void juntar(o)}
+          acoes={<Botao pequeno {...botaoDe(`juntar:${o.chave}`, mudando > 0)} gerundio="Juntando…" onClick={() => void juntar(o)}
             aria-label={`${fazendo === `juntar:${o.chave}` ? "Juntando" : "Juntar"} ${o.descricao} neste e-mail`}>Juntar neste e-mail</Botao>}>
           Há 1 nota desta obra ainda não enviada: <strong>{resumoDoEnvio(o)}</strong>
         </Aviso>
@@ -1331,7 +1333,7 @@ function AnexarDocumento({ documentos, botaoDoLink, aoAdicionarLink, recusa }: {
     setTentou(true);
     if (!nome.trim()) { document.getElementById(`${id}-nome`)?.focus(); return; }
     if (!url.trim()) { document.getElementById(`${id}-url`)?.focus(); return; }
-    void aoAdicionarLink(nome.trim(), url.trim());
+    void aoAdicionarLink(nome.trim(), url.trim()).then(() => setTentou(false));
   }
 
   return (

@@ -166,7 +166,7 @@ describe("Envio da nota no kit", () => {
   });
 
   // cada gravacao da escolha fica na mao do teste; o servidor de mentira so' muda quando ela e' aceita
-  function escolhaNoServidor(inicio: string[]) {
+  function escolhaNoServidor(inicio: string[], extra: Record<string, unknown> = {}) {
     const servidor = { escolha: inicio, tamanhoDoZip: 1024, leitura: null as Promise<unknown> | null, posts: [] as { certidoes: string[]; aceitar: () => void; recusar: (e: unknown) => void }[] };
     responder(null, (caminho, opts) => {
       if (caminho === "/api/notas/envio/7/certidoes") {
@@ -174,7 +174,7 @@ describe("Envio da nota no kit", () => {
         return new Promise((ok, recusar) => servidor.posts.push({ certidoes, recusar, aceitar: () => { servidor.escolha = certidoes; ok({ ok: true }); } }));
       }
       if (caminho === "/api/notas/envio/7") {
-        return servidor.leitura ?? det({ pendencias: [], envio: PRONTO, certidoes: servidor.escolha, certidoes_oferecidas: OFERECIDAS_2.map(x => ({ ...x, marcada: servidor.escolha.includes(x.chave) })),
+        return servidor.leitura ?? det({ pendencias: [], envio: PRONTO, ...extra, certidoes: servidor.escolha, certidoes_oferecidas: OFERECIDAS_2.map(x => ({ ...x, marcada: servidor.escolha.includes(x.chave) })),
           previa: { ...det().previa, anexos: [...det().previa.anexos, { nome: "Certidoes.zip", tamanho: servidor.tamanhoDoZip, origem: "certidoes" }] } });
       }
       return undefined;
@@ -822,6 +822,9 @@ describe("Envio da nota no kit", () => {
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/protocolos/7/links", expect.objectContaining({ method: "POST" })));
     expect(JSON.parse(api.mock.calls.find(c => c[0] === "/api/protocolos/7/links")![1].body)).toEqual({ nome: "Fotos", url: "https://exemplo.sharepoint.com/f" });
     expect(await screen.findByText("Link adicionado.")).toBeTruthy();
+    // o formulario volta limpo, sem cobrar o proximo link
+    expect((screen.getByLabelText("Nome do arquivo") as HTMLInputElement).value).toBe("");
+    expect(screen.queryByText("Escreva o nome do arquivo.")).toBeNull();
   });
 
   it("o link recusado: “Adicionando…” no botão, e o motivo junto do campo, com o que foi escrito", async () => {
@@ -1014,11 +1017,22 @@ describe("Envio da nota no kit", () => {
     expect(api.mock.calls.filter(c => c[0] === "/api/notas/envio/7")).toHaveLength(antes + 1);
   });
 
+  const OUTRA: Envio = { ...ENVIO, chave: "c1:m12", medicao_ids: [12], descricao: "11ª medição", valor_centavos: 51230000,
+    notas: [{ numero: "2302", natureza: "execucao", valor_centavos: 51230000 }] };
+  it("enquanto um documento sobe, Juntar espera: o e-mail juntado é outro, e o documento ficaria no de antes", async () => {
+    responder(det());
+    const pedidos = pedidosDeArquivo();
+    montar({ outras: [OUTRA] });
+    await soltarDocumentos(pdf("diario.pdf"));
+    const juntar = () => screen.getByRole("button", { name: "Juntar 11ª medição neste e-mail" }) as HTMLButtonElement;
+    expect(juntar().disabled).toBe(true);
+    await act(async () => pedidos[0].responder({ id: 3 }));
+    expect(juntar().disabled).toBe(false);
+  });
+
   it("a outra nota desta obra ainda não enviada aparece logo de saída e se junta ao e-mail", async () => {
     responder(det());
-    const outra = { ...ENVIO, chave: "c1:m12", medicao_ids: [12], descricao: "11ª medição", valor_centavos: 51230000,
-      notas: [{ numero: "2302", natureza: "execucao", valor_centavos: 51230000 }] };
-    const { recarregarEnvios } = montar({ outras: [outra] });
+    const { recarregarEnvios } = montar({ outras: [OUTRA] });
     expect(await screen.findByText(/Há 1 nota desta obra ainda não enviada:/)).toBeTruthy();
     expect(screen.getByText("11ª medição · Nota 2302 · R$ 512.300,00")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Juntar 11ª medição neste e-mail" }));
@@ -1295,6 +1309,32 @@ describe("Envio da nota no kit", () => {
     expect(document.querySelectorAll("[aria-busy=true]")).toHaveLength(1);
     responde({});
     expect(await screen.findByText("Carta montada.")).toBeTruthy();
+  });
+
+  it("a carta não se monta no meio da gravação das certidões: sairia com a escolha de antes", async () => {
+    const servidor = escolhaNoServidor(["1:federal"], { carta: { oficio: "362/2026", paginas: ["Carta"] } });
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Escolher as certidões" }));
+    const montarCarta = () => screen.getByRole("button", { name: "Montar a carta" }) as HTMLButtonElement;
+    fireEvent.click(caixa(/CND Estadual/));
+    expect(montarCarta().disabled).toBe(true);
+    await act(async () => servidor.posts[0].aceitar());
+    expect(montarCarta().disabled).toBe(false);
+  });
+
+  it("a carta assinada solta enquanto a nova é montada não sobe: é a da carta de antes, e a montagem a apagaria", async () => {
+    let responde: (v: unknown) => void = () => {};
+    responder({ ...MONTADA(), remontar: true }, c => (c.endsWith("/montar") ? new Promise(r => { responde = r; }) : undefined));
+    const pedidos = pedidosDeArquivo();
+    montar({ envios: [{ ...PRONTO, familia: "mtpar" }] });
+    fireEvent.click(await screen.findByRole("button", { name: "Montar novamente" }));
+    await soltarCarta(pdf("assinada.pdf"));
+    expect(pedidos).toHaveLength(0);
+    expect(screen.getByRole("alert").textContent).toBe("Espere a carta nova, que está sendo montada.");
+    await act(async () => responde({}));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await soltarCarta(pdf("assinada.pdf"));
+    expect(pedidos).toHaveLength(1);
   });
 
   it("enquanto outra ação muda o e-mail, Enviar a nota fica parado e diz por quê, sem girar", async () => {
