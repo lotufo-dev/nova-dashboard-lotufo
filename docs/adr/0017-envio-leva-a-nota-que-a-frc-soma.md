@@ -67,8 +67,8 @@ tinha as de antes.
 
 ## Emendas de 25/12/2026
 
-Com elas, deixam de valer as consequências acima que dizem que a obra própria manda todos os PDFs de nota anexados e que
-nela não há como tirar um anexado por engano.
+Com elas, deixam de valer as consequências acima que dizem que a obra própria manda todos os PDFs de nota anexados, que
+nela não há como tirar um anexado por engano e que só a obra de consórcio bloqueia o pacote montado.
 
 - **A nota desligada da medição sai do envio e da FRC.** O vínculo desfeito à mão (`desligar_nf` da correção de
   cadastro) diz que a nota é de outra medição, então o PDF dela deixa de ir ao órgão com esta, na obra própria e na de
@@ -91,3 +91,8 @@ nela não há como tirar um anexado por engano.
 - **A nota ligada à medição cujo PDF não vai é dita no envio.** Com o PDF de uma nota no e-mail e o de outra faltando, o
   passo e a janela dizem o número da que falta (`protocolo.notas_sem_o_pdf`), e o e-mail só sai com a confirmação. Na
   obra de consórcio vale só para a nota da própria empresa; a que a FRC trocou por outra continua fora sem aviso.
+- **A nota que entra depois de montar pede montar de novo em qualquer obra.** Onde a nota vai dentro da carta assinada, a
+  tela listava a nota digitada, anexada ou refeita no RM depois da montagem, e o PDF saía sem ela. O envio e o anexo do
+  assinado agora esperam montar de novo (`protocolo.notas_do_pacote_mudaram`), como já era no consórcio. Na obra própria
+  outra impressão de uma nota que já está na carta não exige nova assinatura. A nota anexada por engano sai pela correção de
+  cadastro, e o pacote volta a valer como estava.

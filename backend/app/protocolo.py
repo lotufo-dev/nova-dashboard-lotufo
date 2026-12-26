@@ -1445,8 +1445,10 @@ PACOTE_NOTAS_MUDARAM = ("As notas que vão ao órgão mudaram depois que o pacot
 
 
 def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
-    """Um PDF que saiu da selecao nao pode continuar dentro do pacote ja montado.
-    No consorcio tambem importa a inclusao de uma nova nota da FRC (issue #873)."""
+    """Um PDF que saiu da selecao nao pode continuar dentro do pacote ja montado (issue #873), e a nota que entrou nela tem de
+    ir: senao a tela a lista e o PDF assinado sai sem ela. Na obra propria a nota se conhece pelo numero (`chave_nf`, como
+    nas cartas): outra impressao da que ja' esta' no pacote nao pede nova assinatura. No consorcio conta cada PDF, que e' o
+    que a FRC escolhe."""
     if not p.get("montado_arquivo") or p["situacao"] in ("enviado", "descartado"):
         return None
     e = _contexto(conn, p)[2]
@@ -1463,7 +1465,11 @@ def notas_do_pacote_mudaram(conn, p: dict) -> str | None:
         antes = set(json.loads(p["montado_notas"]))
     if antes - agora or (agora - antes and any(frc.de_consorcio(conn, i) for i in ids)):
         return PACOTE_NOTAS_MUDARAM
-    return None
+
+    def numeros(docs: set[int]) -> set[str]:
+        return {chave_nf(dict(d)).strip().lstrip("0") for i in docs for d in conn.execute(
+            "SELECT numero_nf, nome FROM medicao_documentos WHERE id=?", (i,))}
+    return PACOTE_NOTAS_MUDARAM if numeros(agora) - numeros(antes) else None
 
 
 def apostilamento_mudou(conn, p: dict) -> str | None:

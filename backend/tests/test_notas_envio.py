@@ -3569,6 +3569,16 @@ def test_pdf_de_nota_sem_leitura_fica_fora_do_envio_com_aviso_e_confirmacao(api,
     item = next(i for i in envio["itens"] if i["chave"] == "notas")
     assert item["sem_leitura"] == [] and "9024" in item["detalhe"]
     assert not [x for x in protocolo.pendencias(c, protocolo._linha(c, pid), HOJE) if x["codigo"] == "nota_sem_leitura"]
+    # a carta montada antes de digitar nao tem a nota: o envio pede montar de novo, e a nova a leva
+    assert envio["situacao"] == "bloqueado" and "monte de novo" in envio["aviso"]
+    d = cl.get(f"/api/notas/envio/{pid}").json()
+    assert d["remontar"] and protocolo.PACOTE_NOTAS_MUDARAM in d["bloqueio"]
+    assert cl.post(f"/api/notas/envio/{pid}/enviar", json=_corpo(d, confirmadas=d["pendencias"])).status_code == 409
+    assert not list((tmp_path / "sim").glob("enviados/*.json"))
+    protocolo.montar(c, 1, pid, hoje=HOJE)
+    assert not cl.get(f"/api/notas/envio/{pid}").json()["remontar"]
+    texto = " ".join(protocolo.assinatura.textos(protocolo._bytes(protocolo._linha(c, pid)["montado_arquivo"])))
+    assert "NOTA FISCAL DE LEIAUTE NOVO" in texto
 
 
 def test_consorcio_completo_nao_avisa_do_pdf_sem_leitura_que_a_frc_dispensa(conn, usuario, consorcio14, _texto):  # noqa: F811
