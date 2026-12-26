@@ -38,6 +38,7 @@ export type NotaAValidar = { nota_id: number; numero: number | string; emissao: 
   grupo: 1 | 2 | 3; pela_resposta: boolean; diferencas: Diferenca[] };
 type Dados = { esperadas: Esperada[]; notas: NotaVinculada[]; faltam: number;
   documentos_sem_nota?: { documento_id: number; nome: string; outra_empresa?: boolean }[]; pode_declarar: boolean; a_validar?: NotaAValidar[];
+  anexar_de_novo?: boolean;  // o RM corrigiu o numero da nota: o aviso da medicao pede o PDF de novo, mesmo com tudo anexado
   consorcio?: boolean };     // obra de consorcio: a nota digitada diz quem a emitiu (a da parceira e' so' arquivo)
 type Leitura = { ok: boolean; motivo: string | null; leiaute: string | null; numero?: number; avisos?: string[] };
 type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota_id: number | null;
@@ -48,7 +49,7 @@ type Anexado = { documento_id: number; repetido: boolean; leitura: Leitura; nota
   medicao_id?: number };
 
 /** Quantas notas esperadas ja' chegaram, para o selo "n de N" do passo (no par, somado nas duas metades). */
-export type ContagemNotas = { feitas: number; total: number };
+export type ContagemNotas = { feitas: number; total: number; deNovo?: boolean };     // `deNovo`: ver `anexar_de_novo`
 
 // a situacao no RM (coluna "No RM"), como no prototipo
 const NO_RM: Record<string, [string, "neutro" | "bom" | "ruim" | "alerta"]> = {
@@ -105,7 +106,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   rotulo?: string;          // issue #188: o bloco da execucao ou do reajuste na pagina da medicao
   comFrc?: boolean;         // obra de consorcio: a marca "é a fatura do consórcio (FRC)" ao lado da area de soltar
   forte?: boolean;          // espelho sem nota ha' 7 dias uteis ou mais: a area de soltar chama a atencao
-  feito?: boolean;          // passo feito: a area de soltar so' volta quando ainda falta nota
+  feito?: boolean;          // passo feito: a area de soltar so' volta quando ainda falta nota, ou se pede o PDF de novo
   faltaNaFrc?: boolean;     // obra de consorcio: a FRC ainda espera nota de consorciada (o passo fecha so' com as da Lotufo)
   aoContar?: (c: ContagemNotas) => void;
   faltaValidar?: string;    // issue #1014: no par, a nota da outra metade ainda espera o "Validar" (a pagina fica em Notas)
@@ -164,7 +165,8 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
   // o selo "n de N" do passo mora em quem chama (no par, a soma das duas metades)
   const feitas = dados ? dados.esperadas.filter(e => e.nota_id !== null).length : 0;
   const total = dados ? dados.esperadas.length : 0;
-  useEffect(() => { if (dados) aoContar?.({ feitas, total }); }, [dados, feitas, total, aoContar]);
+  const deNovo = dados?.anexar_de_novo;
+  useEffect(() => { if (dados) aoContar?.({ feitas, total, deNovo }); }, [dados, feitas, total, deNovo, aoContar]);
 
   const tentar = () => {
     setTentando(true);
@@ -320,7 +322,7 @@ export function Notas({ medicao, podeEditar, podeDesfazer = false, aoMudar, aoFe
     });
   };
 
-  const mostraSoltar = podeEditar && (soltar ?? (!feito || (dados?.faltam ?? 0) > 0 || faltaNaFrc));
+  const mostraSoltar = podeEditar && (soltar ?? (!feito || (dados?.faltam ?? 0) > 0 || faltaNaFrc || deNovo));
   // pedido do dono (16/12/2026): com a area de envio na tela, o "Anexar" de cada linha sai (ela faz o mesmo)
   const anexarNaLinha = podeEditar && !(comBalao ?? mostraSoltar);
   const porId = new Map((dados?.notas ?? []).map(n => [n.nota_id, n]));

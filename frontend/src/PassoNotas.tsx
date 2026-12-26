@@ -115,7 +115,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
   const [contagens, setContagens] = useState<Record<number, ContagemNotas>>({});
   const [consorcios, setConsorcios] = useState<Record<number, string>>({});
   const contar = useCallback((id: number, c: ContagemNotas) => setContagens(atual => (
-    atual[id]?.feitas === c.feitas && atual[id]?.total === c.total ? atual : { ...atual, [id]: c })), []);
+    atual[id]?.feitas === c.feitas && atual[id]?.total === c.total && atual[id]?.deNovo === c.deNovo ? atual : { ...atual, [id]: c })), []);
   // a FRC ainda espera nota de consorciada: o passo fecha so' com as notas da Lotufo, e a area de soltar tem de continuar
   const [faltaNaFrc, setFaltaNaFrc] = useState<Record<number, boolean>>({});
   const lerFrc = useCallback((id: number, s: SituacaoFrc) => {
@@ -135,7 +135,7 @@ export function PassoNotas({ metades, versaoNotas, versaoFrc, aoMudarNotas, aoMu
   const [recarga, setRecarga] = useState(0);
   const dona = [...metades].reverse().find(x => x.podeEditar)?.medicao.id;
   const par = metades.length > 1;
-  const comBalao = dona !== undefined && (!feito || feitas < total || ids.some(id => !!faltaNaFrc[id]));
+  const comBalao = dona !== undefined && (!feito || feitas < total || ids.some(id => !!faltaNaFrc[id] || !!contagens[id]?.deNovo));
   const nomes = Object.fromEntries(metades.map(x => [x.medicao.id, x.rotulo ?? ""]));
   const aoMudarMetade = () => { if (par) setRecarga(v => v + 1); aoMudarNotas(); };
   const leitura = metades.every(x => !x.podeEditar && !x.podeDesfazer && !x.podeEditarFrc);

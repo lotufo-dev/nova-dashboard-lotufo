@@ -347,6 +347,17 @@ describe("Notas: soltar os PDFs", () => {
     expect(document.querySelector(".k-soltar")).not.toBeNull();
   });
 
+  it("no passo feito, a área de soltar volta quando o aviso pede o PDF de novo; quem só consulta não a vê", async () => {
+    api.mockResolvedValue(comNota({}, { anexar_de_novo: true }));
+    const { unmount } = montar(<Notas medicao={medicao} podeEditar feito aoMudar={() => {}} />);
+    await screen.findByText("nº 2288");
+    expect(document.querySelector(".k-soltar")).not.toBeNull();
+    unmount();
+    montar(<Notas medicao={medicao} podeEditar={false} feito aoMudar={() => {}} />);
+    await screen.findByText("nº 2288");
+    expect(document.querySelector(".k-soltar")).toBeNull();
+  });
+
   // issue #188: a execucao e o reajuste em dois blocos; cada um anexa na sua medicao
   it("dois blocos: o título e o anexo de cada um vão para a medição do bloco", async () => {
     api.mockImplementation(async (url: string) => url === "/api/medicoes/1/notas" ? DADOS : { ...DADOS, faltam: 2,

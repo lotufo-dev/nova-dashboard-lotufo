@@ -872,15 +872,16 @@ DE_NOVO_CADA_PDF = "de novo o PDF de cada uma na medição dela"
 
 def _fora_da_medicao(conn) -> list[dict]:
     """O PDF e o lancamento do RM desencontrados em medicao aberta, que a sincronizacao nao junta sozinha
-    (`sincronizacao_rm.juntar_pdf_ao_lancamento`): [{nota_id, numero, medicao_id, contrato_id, mensagem}]. Cada mensagem diz
+    (`sincronizacao_rm.juntar_pdf_ao_lancamento`): [{nota_id, numero, medicao_id, contrato_id, mensagem, de_novo}], com
+    `de_novo` quando o que falta e' a pessoa anexar o PDF de novo nesta medicao. Cada mensagem diz
     onde a nota esta' e uma saida que o sistema aceita: o administrador nao desfaz o vinculo da nota em medicao encerrada,
     nem o da nota com PDF anexado na propria medicao (`sincronizacao_rm.desalocar`), e ai' quem a desliga e' o dono."""
     from app import sincronizacao_rm     # import local: sincronizacao_rm importa este modulo
     out, ditos = [], set()
 
-    def dizer(r, mensagem):
+    def dizer(r, mensagem, de_novo=False):
         out.append({"nota_id": r["id"], "numero": r["numero_int"], "medicao_id": r["medicao_id"],
-                    "contrato_id": r["contrato_id"], "mensagem": f"nota {r['numero_int']} {mensagem}"})
+                    "contrato_id": r["contrato_id"], "mensagem": f"nota {r['numero_int']} {mensagem}", "de_novo": de_novo})
 
     for r in conn.execute("""
         SELECT n.*, a.medicao_id, m.contrato_id FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id AND a.desfeita_em IS NULL
@@ -916,11 +917,11 @@ def _fora_da_medicao(conn) -> list[dict]:
         elif len({y["id"] for y in no_rm}) > 1:
             dizer(r, f"está em {len({y['id'] for y in no_rm})} lançamentos no RM: o faturamento cancela lá o repetido")
         elif de_outra:
-            dizer(r, f"já está no RM, mas com o PDF da nota {do_pdf}: anexe {DE_NOVO_CADA_PDF}")
+            dizer(r, f"já está no RM, mas com o PDF da nota {do_pdf}: anexe {DE_NOVO_CADA_PDF}", de_novo=True)
         elif None in (x["documento_id"], x["medicao_id"]) and x["valor_centavos"] != r["valor_centavos"]:
             dizer(r, f"está no RM por {dinheiro.format_brl(x['valor_centavos'])}, e o PDF diz "
                      f"{dinheiro.format_brl(r['valor_centavos'])}: confira o valor no RM; se o de lá está certo, anexe de novo "
-                     "o PDF aqui")
+                     "o PDF aqui", de_novo=True)
         elif x["medicao_id"] is None:
             dizer(r, "já está no RM, sem medição: confira na Conferência com o RM")
     # o lancamento que recebeu um PDF pelo numero e teve o numero trocado no RM depois, sem outro PDF a espera dele
@@ -938,8 +939,13 @@ def _fora_da_medicao(conn) -> list[dict]:
         dizer(r, f"do RM está com o PDF da nota {do_pdf}: "
               + (f"anexe {DE_NOVO_CADA_PDF}" if r["numero_int"] in aqui
                  else "confira o número no RM; se a nota é de outra medição, a correção de cadastro do dono a desliga desta, e "
-                      f"depois se anexa {DE_NOVO_CADA_PDF}"))
+                      f"depois se anexa {DE_NOVO_CADA_PDF}"), de_novo=r["numero_int"] in aqui)
     return out
+
+
+def pede_o_pdf_de_novo(conn, medicao_id: int) -> bool:
+    """O aviso desta medicao pede o PDF de novo: a tela mostra a area de envio, mesmo com o passo Notas feito."""
+    return any(x["de_novo"] and x["medicao_id"] == medicao_id for x in _fora_da_medicao(conn))
 
 
 def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
@@ -1009,7 +1015,7 @@ def avisos(conn, hoje: datetime.date | None = None) -> list[dict]:
                     "mensagem": f"recebida à mão com notas de {dinheiro.format_brl(x['notas_centavos'])}, que não cobrem "
                                 f"a medição ({dinheiro.format_brl(x['valor_centavos'])}): a nota que falta não liga sozinha"})
     fora = _fora_da_medicao(conn)
-    out += [{"tipo": "nota_fora_da_medicao", "dias": None, **x} for x in fora]
+    out += [{"tipo": "nota_fora_da_medicao", "dias": None, **{k: v for k, v in x.items() if k != "de_novo"}} for x in fora]
     # issue #914 (segunda revisao): este aviso e' da NOTA, nao o tempo parado da medicao, e conta do ULTIMO envio: na
     # reapresentacao a nota pode ter sido trocada, e a nova so' foi ao orgao no ultimo protocolo
     for r in conn.execute("""

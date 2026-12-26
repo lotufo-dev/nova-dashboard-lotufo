@@ -46,7 +46,7 @@ def test_anexar_nota_e_listar(client_admin, ambiente_api, monkeypatch):
     saida = next(s for s in esp["saidas"] if s["natureza"] == "medicao")
     mid = next(m["id"] for m in esp["medicoes"] if m["tipo"] == "execucao")
     antes = client_admin.get(f"/api/medicoes/{mid}/notas").json()
-    assert antes["faltam"] == 1 and antes["esperadas"][0]["nota_id"] is None and antes["pode_declarar"]
+    assert antes["faltam"] == 1 and antes["esperadas"][0]["nota_id"] is None and antes["pode_declarar"] and antes["anexar_de_novo"] is False
     _fixar_texto(monkeypatch, _nota_como({**saida, "municipio": "Cuiabá"}, 3106))
     r = client_admin.post(f"/api/medicoes/{mid}/notas", files={"arquivo": ("3106.pdf", PDF, "application/pdf")})
     assert r.status_code == 201, r.text

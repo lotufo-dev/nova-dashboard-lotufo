@@ -61,6 +61,7 @@ def listar(medicao_id: ID, _=Depends(exigir("ver_paineis", com_csrf=False)),
     return {"esperadas": notas.esperadas(conn, medicao_id),
             "notas": lista,
             "faltam": notas.faltam(conn, medicao_id),
+            "anexar_de_novo": notas.pede_o_pdf_de_novo(conn, medicao_id),
             # em consorcio, o dito de outra empresa fica na lista sem pedir os dados
             "documentos_sem_nota": [{**d, "outra_empresa": d["documento_id"] in de_outra} for d in sem_nota],
             "consorcio": frc.de_consorcio(conn, medicao_id),        # a nota digitada precisa dizer quem a emitiu

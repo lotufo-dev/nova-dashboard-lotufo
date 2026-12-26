@@ -208,6 +208,7 @@ def test_nota_ligada_pelo_valor_a_outra_medicao_volta_quando_o_administrador_des
     assert (_de(conn, mid), _de(conn, outra)) == ([(None, "pdf")], [(7, "saida_espelho")])
     assert _avisos(conn, mid) == ["nota 3106 já está no RM, ligada à 28ª Medição: se é desta medição, o administrador desfaz o "
                                   "vínculo lá"]
+    assert not notas.pede_o_pdf_de_novo(conn, mid)
     sincronizacao_rm.desalocar(conn, 1, outra, medicoes.detalhe(conn, outra)["notas"][0]["alocacao_id"], "é da 27ª")
     _rodada(conn, tmp_path, [_lancada(7, 3106)], [_aberto(1, 7)])
     assert (_de(conn, mid), _de(conn, outra), _avisos(conn, mid)) == ([(7, "pdf")], [], [])
@@ -314,12 +315,14 @@ def test_numero_da_nota_vizinha_corrigido_nao_trava_o_envio_e_o_aviso_diz_como_a
     assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
     assert _avisos(conn, mid) == ["nota 3106 já está no RM, mas com o PDF da nota 3107: anexe de novo o PDF de cada uma na "
                                   "medição dela"]
+    assert notas.pede_o_pdf_de_novo(conn, mid)             # a tela volta a mostrar a area de envio no passo ja' feito
     for s, n in zip(saidas, (3106, 3107)):
         _anexar_da_saida(conn, mid, _texto, s, n)
     _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
     assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
     assert sorted(_de(conn, mid)) == [(7, "pdf"), (8, "pdf")] and _avisos(conn, mid) == []
     assert notas.a_validar(conn, mid) == [] and [d["id"] for d in protocolo._docs_nota(conn, [mid])] == docs
+    assert not notas.pede_o_pdf_de_novo(conn, mid)
 
 
 def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_novo(conn, tmp_path, espelho_consorcio, _texto):  # noqa: F811
@@ -331,6 +334,7 @@ def test_numeros_trocados_entre_as_duas_notas_da_medicao_se_acertam_anexando_de_
     _rodada(conn, tmp_path, _duas(conn, mid, 3106, 3107), [])
     fim = ": anexe de novo o PDF de cada uma na medição dela"
     assert sorted(_avisos(conn, mid)) == [f"nota 3106 do RM está com o PDF da nota 3107{fim}", f"nota 3107 do RM está com o PDF da nota 3106{fim}"]
+    assert notas.pede_o_pdf_de_novo(conn, mid)
     for s, n in zip(saidas, (3106, 3107)):
         _anexar_da_saida(conn, mid, _texto, s, n)
     assert (_ativas(conn, 3106), _ativas(conn, 3107)) == ([(7, "confirmada", True)], [(8, "confirmada", True)])
@@ -428,6 +432,7 @@ def test_numero_corrigido_com_o_valor_ainda_diferente_espera_a_pessoa(conn, tmp_
     assert _de(conn, mid) == [(None, "pdf")]
     assert _avisos(conn, mid) == ["nota 3106 está no RM por R$ 71.919,07, e o PDF diz R$ 719.190,73: confira o valor no RM; se o de "
                                   "lá está certo, anexe de novo o PDF aqui"]
+    assert notas.pede_o_pdf_de_novo(conn, mid)
     _rodada(conn, tmp_path, [_lancada(7, 3106)], [])
     assert _de(conn, mid) == [(7, "pdf")] and _avisos(conn, mid) == []
 
