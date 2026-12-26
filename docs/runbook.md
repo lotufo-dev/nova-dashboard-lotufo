@@ -1048,7 +1048,8 @@ Levantamento das cartas reais: `docs/levantamento-protocolo-2026-09-24.md`.
 (`arquivo` é o PDF, dentro da pasta do cadastro, copiado por `aplicar`). Cada instrumento `endosso_garantia` com `vigencia_fim` e `apolice` (a do contrato; sem `apolice` o `cadastro validar` recusa) substitui a vigência
 da garantia (vale o de data mais recente; instrumento aplicado não muda, correção é instrumento novo). A garantia
 avisa aos 30 dias (ação aos 15, crítico vencida) para operação e diretoria, na tela Documentos e em Avisos, até
-o marco `baixa_garantia`; contrato sem `garantia` no cadastro não avisa. A ART saiu do contrato (#239): não há
+o marco `baixa_garantia`, também na obra suspensa (paralisada) ou em encerramento;
+contrato sem `garantia` no cadastro não avisa. A ART saiu do contrato (#239): não há
 número, PDF nem aviso, e `art:` preenchido no contrato é recusado pelo `cadastro validar` (`art: null` passa). A ART
 continua só como peça `art` do pacote do protocolo, em `pecas` do órgão em `orgaos.yaml`.
 

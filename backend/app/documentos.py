@@ -609,8 +609,9 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
     com_docs = {r[0] for r in conn.execute(
         "SELECT entidade_id FROM certidoes UNION SELECT entidade_id FROM regularidades")}
     ordem = {"lotufo": 0, "consorcio": 1, "consorciada": 2}
-    # a empresa contratada de toda obra ativa entra (a garantia dela mora na pagina da empresa, #161)
-    contratadas = {contratos.entidade_de(r) for r in conn.execute("SELECT entidade_id FROM contratos WHERE estado='ativo'")}
+    # a empresa contratada de toda obra ativa ou suspensa entra (a garantia dela mora na pagina da empresa, #161)
+    contratadas = {contratos.entidade_de(r) for r in conn.execute(
+        "SELECT entidade_id FROM contratos WHERE estado IN ('ativo','suspenso')")}
     ents = sorted((e for e in entidades.listar(conn)
                    if e["id"] in cert or e["id"] in regs or e["id"] in com_docs or e["id"] in contratadas),
                   key=lambda e: (ordem.get(e["papel"], 9), _nome(e)))
@@ -649,11 +650,12 @@ def painel(conn, hoje: datetime.date | None = None) -> dict:
                          # #651: mes anterior ao primeiro PDF da empresa nao e' cobrado (a lista acima tem teto)
                          "primeira_regularidade": conn.execute(
                              "SELECT MIN(competencia) FROM regularidades WHERE entidade_id=?", (e["id"],)).fetchone()[0]})
-    # Issue #65: garantia (com validade) por contrato ativo, junto das certidoes.
+    # Issue #65: garantia (com validade) por contrato ativo ou suspenso (a obra paralisada segue com a garantia ate' a
+    # baixa), junto das certidoes.
     obras = []
     for r in conn.execute("SELECT c.id, c.entidade_id, c.orgao, c.cno, c.art, c.garantia_apolice, c.garantia_arquivo, "
                           "c.cno_arquivo, o.familia, o.regras FROM contratos c "
-                          "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado='ativo' "
+                          "LEFT JOIN orgaos o ON o.id=c.orgao_id WHERE c.estado IN ('ativo','suspenso') "
                           f"ORDER BY {nome_obra.SQL_OBRA}, c.id"):
         g = garantias.garantia(conn, r["id"], hoje)
         obras.append({"contrato_id": r["id"], **nomes[r["id"]], "entidade_id": contratos.entidade_de(r),
