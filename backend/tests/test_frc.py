@@ -1056,6 +1056,7 @@ def test_cancelamento_da_nota_manual_tambem_retira_a_via_lida(conn, usuario, con
 # --- a FRC sem assinatura solta no lugar da assinada --------------------------------------------------------------
 
 GERADA = "sem assinatura"
+NAO_VIGENTE = r"^Este PDF não é a FRC nº {} vigente .*: baixe a FRC gerada, assine no DocuSign"
 
 
 def _frc_gerada(conn, mid) -> bytes:
@@ -1063,8 +1064,8 @@ def _frc_gerada(conn, mid) -> bytes:
 
 
 def test_frc_gerada_solta_no_lugar_da_assinada_e_recusada(conn, usuario, consorcio14, _texto):  # noqa: F811
-    """O PDF que "Baixar PDF" entrega traz o numero, os valores e as notas, e passava por assinado: agora e' recusado
-    tambem quando e' o de uma FRC anterior, e nada entra na medicao."""
+    """O PDF que "Baixar PDF" entrega traz o numero, os valores e as notas, e passava por assinado: agora e' recusado.
+    O de uma FRC trocada manda baixar a vigente, e nada entra na medicao."""
     cid, mid = consorcio14
     n = ULTIMA + 1
     _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
@@ -1073,11 +1074,62 @@ def test_frc_gerada_solta_no_lugar_da_assinada_e_recusada(conn, usuario, consorc
     with pytest.raises(ValueError, match=GERADA):
         notas.anexar_no_par(conn, usuario, mid, primeira, f"FRC {n}.pdf", "fatura")
     frc.gerar(conn, usuario, mid, n + 1)            # gerada de novo com outro numero: a anterior nao renumera nada
-    with pytest.raises(ValueError, match=GERADA):
+    with pytest.raises(ValueError, match=NAO_VIGENTE.format(n + 1)):
         notas.anexar_pdf(conn, usuario, mid, primeira, f"FRC {n}.pdf", tipo_doc="fatura")
     assert (frc._vigente(conn, mid)["numero"], _faturas(conn, mid)) == (n + 1, 0)
     item, faltas = _item_frc(conn, cid, mid)
     assert item["estado"] == "falta" and faltas == ["14ª Medição: FRC assinada não anexada"]
+
+
+def test_frc_gerada_antes_da_troca_da_nota_manda_baixar_a_vigente(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """A FRC 41 gerada duas vezes, com a nota trocada no meio: quem solta o PDF velho nao e' mandado assina-lo; quem solta
+    o de agora, sim."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    velha = _frc_gerada(conn, mid)
+    _anexar(conn, usuario, mid, _texto, [NOTA_TROCADA])
+    frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    for envia in (notas.anexar_no_par, notas.anexar_pdf):
+        with pytest.raises(ValueError, match=NAO_VIGENTE.format(ULTIMA + 1)):
+            envia(conn, usuario, mid, velha, "FRC 41.pdf", tipo_doc="fatura")
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_no_par(conn, usuario, mid, _frc_gerada(conn, mid), "FRC 41 (1).pdf", "fatura")
+    assert _faturas(conn, mid) == 0
+
+
+def test_frc_gerada_igual_a_vigente_manda_assinar(conn, usuario, consorcio14, _texto):  # noqa: F811
+    """Gerada de novo sem nada mudar: o PDF anterior imprime o mesmo que o vigente, e assina-lo serve."""
+    _, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    anterior = _frc_gerada(conn, mid) + b"\n%anterior"
+    conn.execute("UPDATE frcs SET pdf_sha256=?", (arquivos.sha_de(anterior),))
+    conn.commit()
+    frc.gerar(conn, usuario, mid, ULTIMA + 1)
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_pdf(conn, usuario, mid, anterior, "FRC 41.pdf", tipo_doc="fatura")
+
+
+def _medicao15_com_frc(conn, usuario, cid, _texto) -> int:  # noqa: F811
+    eid = espelhos.gerar(conn, usuario, cid, 15, "2026-09", {"medicao": _soma(3)})
+    mid = conn.execute("SELECT m.id FROM espelho_medicoes em JOIN medicoes m ON m.id=em.medicao_id "
+                       "WHERE em.espelho_id=? AND m.tipo='execucao'", (eid,)).fetchone()[0]
+    medicoes.marcar_espelho_enviado(conn, 1, mid)
+    _anexar(conn, usuario, mid, _texto, [(e, n + 1000, *v) for e, n, *v in NOTAS_FRC])
+    assert frc._vigente(conn, mid)["numero"] == ULTIMA + 2
+    return mid
+
+
+def test_frc_gerada_de_outra_medicao_manda_baixar_a_desta(conn, usuario, consorcio14, _texto, monkeypatch):  # noqa: F811
+    """A da 15a solta na 14a. So' quando a outra medicao e' a outra metade do par, que recebe a assinada pela mesma area,
+    a gerada dela so' falta assinar."""
+    cid, mid = consorcio14
+    _anexar(conn, usuario, mid, _texto, NOTAS_FRC)
+    outra = _medicao15_com_frc(conn, usuario, cid, _texto)
+    with pytest.raises(ValueError, match=NAO_VIGENTE.format(ULTIMA + 1)):
+        notas.anexar_no_par(conn, usuario, mid, _frc_gerada(conn, outra), "FRC 42.pdf", "fatura")
+    monkeypatch.setattr(medicoes, "outra_metade", lambda _conn, m: {"id": outra} if m["id"] == mid else None)
+    with pytest.raises(ValueError, match=GERADA):
+        notas.anexar_no_par(conn, usuario, mid, _frc_gerada(conn, outra), "FRC 42.pdf", "fatura")
 
 
 def test_frc_gerada_ja_anexada_como_assinada_deixa_de_valer(conn, usuario, consorcio14, _texto):  # noqa: F811

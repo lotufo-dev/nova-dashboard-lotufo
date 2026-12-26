@@ -322,11 +322,20 @@ def _faturas(conn, medicao_id: int) -> list[dict]:
         (medicao_id,))]
 
 
-def recusar_a_gerada(conn, pdf: bytes) -> None:
-    """Antes de ler e gravar o PDF anexado como FRC assinada: o que a propria dashboard gerou (a vigente ou uma
-    anterior, de qualquer medicao) nao tem assinatura."""
-    if conn.execute("SELECT 1 FROM frcs WHERE pdf_sha256=?", (arquivos.sha_de(pdf),)).fetchone():
-        raise ValueError(GERADA_SEM_ASSINATURA)
+def _nao_e_a_vigente(numero: int) -> str:
+    return (f"Este PDF não é a FRC nº {numero} vigente (número, notas ou valores não batem): baixe a FRC gerada, assine no "
+            "DocuSign e anexe a assinada dela")
+
+
+def recusar_a_gerada(conn, medicao_id: int, pdf: bytes) -> None:
+    """Antes de ler e gravar o PDF anexado como FRC assinada: o que a propria dashboard gerou nao tem assinatura. So'
+    manda assinar o que imprime a FRC vigente desta medicao; o de uma FRC trocada ou de outra medicao manda baixar a
+    vigente. Chamada depois de `precisa_ler`: a medicao tem FRC vigente."""
+    geradas = [dict(r) for r in conn.execute("SELECT * FROM frcs WHERE pdf_sha256=?", (arquivos.sha_de(pdf),))]
+    if geradas:
+        vig = _vigente(conn, medicao_id)
+        raise ValueError(GERADA_SEM_ASSINATURA if any(esperados(g) == esperados(vig) for g in geradas)
+                         else _nao_e_a_vigente(vig["numero"]))
 
 
 def sem_carimbo(conn, medicao_id: int) -> bool:
@@ -455,8 +464,7 @@ def para_assinar(conn, medicao_id: int, lida: dict | None) -> int | None:
     if not texto.strip():
         raise ValueError(SEM_TEXTO)
     if not no_texto(texto, vig):
-        raise ValueError(f"Este PDF não é a FRC nº {n} vigente (número, notas ou valores não batem): baixe a FRC "
-                         "gerada, assine no DocuSign e anexe a assinada dela")
+        raise ValueError(_nao_e_a_vigente(n))
     return vig["id"]
 
 

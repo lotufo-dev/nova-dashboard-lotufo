@@ -622,8 +622,9 @@ def anexar_no_par(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, t
                 raise
             try:
                 return {**anexar_pdf(conn, usuario, par["id"], pdf, nome, tipo_doc), "medicao_id": par["id"]}
-            except ValueError:
-                pass
+            except ValueError as e:
+                if str(e) == frc.GERADA_SEM_ASSINATURA:     # a gerada da outra metade, vigente: so' falta assinar
+                    raise
             raise
     lida = leitura_nfse.ler(leitura_pdf.texto_de_pdf_com_limite(pdf)) if tipo_doc == "nfs" else None
     destino = destino_no_par(conn, medicao_id, lida)
@@ -647,7 +648,7 @@ def anexar_pdf(conn, usuario: dict, medicao_id: int, pdf: bytes, nome: str, tipo
     # transacao; a conferencia, dentro (rodada 3 da PR #179).
     assinada = None
     if tipo_doc == "fatura" and frc.precisa_ler(conn, medicao_id):
-        frc.recusar_a_gerada(conn, pdf)
+        frc.recusar_a_gerada(conn, medicao_id, pdf)
         assinada = frc.ler_assinada(pdf)
     # issue #1027: a assinada feita por fora com outro numero (notas e valores iguais) gera de novo a FRC com o numero
     # dela; o desenho fica aqui, fora da transacao, e a gravacao, dentro, junto com o anexo
