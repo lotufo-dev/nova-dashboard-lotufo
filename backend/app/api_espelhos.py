@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app import anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, notas
+from app import (anexos_fora, arquivos, espelho_fora, auditoria, db, dinheiro, envio_reserva, espelho, espelhos, graph, medicoes,
+                 notas)
 from app.api_auth import conexao
 from app.api_medicoes import COMPETENCIA, ID, MAX_INT64, _contrato_existe, _medicao_existe, peca_validada
 from app.permissoes import exigir
@@ -211,19 +212,24 @@ def anexar_documento(medicao_id: ID, arquivo: UploadFile = File(...), tipo_doc: 
     nome = (arquivo.filename or "documento.pdf")[-200:]
     tamanho = arquivos.caminho_seguro(caminho).stat().st_size
     with db.mutacao(conn):
-        ja = conn.execute("SELECT id, tipo_doc, nome FROM medicao_documentos WHERE medicao_id=? AND item_id=?",
-                          (medicao_id, sha)).fetchone()
-        if ja is not None and ja["id"] in {d["documento_id"] for d in notas.documentos_sem_nota(conn, medicao_id)}:
-            # o PDF solto por engano em Notas, que nao foi lido nem digitado, volta a ser documento do orgao (o contrario
-            # de `notas._gravar_documento`)
-            conn.execute("UPDATE medicao_documentos SET tipo_doc='evidencia_orgao', nome=?, arquivo=? WHERE id=?",
-                         (nome, caminho, ja["id"]))
-            auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", medicao_id,
-                                {"documento_id": ja["id"], "tipo_doc": ja["tipo_doc"], "nome": ja["nome"]},
-                                {"documento_id": ja["id"], "tipo_doc": "evidencia_orgao", "nome": nome})
-            return {"documento_id": ja["id"], "repetido": False}
+        # o PDF solto por engano em Notas, que nao foi lido nem digitado, volta a ser documento do orgao (o contrario de
+        # `notas._gravar_documento`). No par, a area de Notas pode te-lo gravado na outra metade: sai de la' tambem.
+        par = medicoes.outra_metade(conn, conn.execute("SELECT * FROM medicoes WHERE id=?", (medicao_id,)).fetchone())
+        voltou = False
+        for mid in (medicao_id, *([par["id"]] if par is not None else [])):
+            sem_nota = {d["documento_id"] for d in notas.documentos_sem_nota(conn, mid)}
+            d = conn.execute("SELECT id, tipo_doc, nome FROM medicao_documentos WHERE medicao_id=? AND item_id=?",
+                             (mid, sha)).fetchone()
+            if d is not None and d["id"] in sem_nota:
+                conn.execute("UPDATE medicao_documentos SET tipo_doc='evidencia_orgao', nome=?, arquivo=? WHERE id=?",
+                             (nome, caminho, d["id"]))
+                auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", mid,
+                                    {"documento_id": d["id"], "tipo_doc": d["tipo_doc"], "nome": d["nome"]},
+                                    {"documento_id": d["id"], "tipo_doc": "evidencia_orgao", "nome": nome})
+                voltou = True
+        ja = conn.execute("SELECT id FROM medicao_documentos WHERE medicao_id=? AND item_id=?", (medicao_id, sha)).fetchone()
         if ja is not None:
-            return {"documento_id": ja["id"], "repetido": True}
+            return {"documento_id": ja["id"], "repetido": not voltou}
         cur = conn.execute(
             "INSERT INTO medicao_documentos (medicao_id, fonte, tipo_doc, nome, item_id, arquivo, sha256, tamanho) "
             "VALUES (?,'operacao','evidencia_orgao',?,?,?,?,?)", (medicao_id, nome, sha, caminho, sha, tamanho))

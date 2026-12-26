@@ -892,6 +892,48 @@ def reler_falhas(conn, usuario: dict, ensaio: bool = False) -> dict:
     return rel
 
 
+def _metade_da_digitada(conn, m: dict, par, lida: dict, coligada: int) -> int:
+    """A metade do par da nota digitada, como a da lida (`destino_no_par`): a que ja' tem a nota ligada, senao a que tem a
+    saida livre de valor exato igual, senao onde o PDF esta'."""
+    ligada = conn.execute("""SELECT a.medicao_id FROM notas_fiscais n JOIN nf_alocacoes a ON a.nota_id=n.id
+                             WHERE n.coligada=? AND n.numero_int=? AND n.situacao='ativa' AND a.desfeita_em IS NULL
+                               AND a.medicao_id IN (?,?) AND (n.idmov IS NULL OR n.emissao=? OR n.valor_centavos=?)
+                             ORDER BY a.medicao_id=? DESC LIMIT 1""",
+                          (coligada, lida["numero"], m["id"], par["id"], lida["emissao"], lida["valor_centavos"],
+                           m["id"])).fetchone()
+    if ligada is not None:
+        return ligada["medicao_id"]
+    livre = [i for i in (m["id"], par["id"]) if _livre_com_valor(conn, i, lida["valor_centavos"])]
+    return livre[0] if livre else m["id"]
+
+
+def _levar_a_outra_metade(conn, usuario, documento_id: int, de: int, par) -> int:
+    """O PDF sem leitura vai para a outra metade do par, com a nota. Se ela ja' tem o mesmo arquivo (solto antes em
+    "Anexar o que o orgao mandou"), os dois trocam de papel: o de la' vira a nota, e este, documento do orgao. Devolve o
+    documento que fica com a nota."""
+    doc = conn.execute("SELECT * FROM medicao_documentos WHERE id=?", (documento_id,)).fetchone()
+    la = conn.execute("SELECT id, tipo_doc, nome, numero_nf FROM medicao_documentos WHERE medicao_id=? AND item_id=?",
+                      (par["id"], doc["item_id"])).fetchone()
+    if la is None:
+        conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
+        auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],
+                            {"documento_id": documento_id, "medicao_id": de},
+                            {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
+        return documento_id
+    if la["tipo_doc"] != "evidencia_orgao" and la["id"] not in {d["documento_id"] for d in documentos_sem_nota(conn, par["id"])}:
+        raise ValueError(f"Este PDF já está na {medicoes.titulo(par)} como "
+                         + (f"a nota {la['numero_nf']}" if la["numero_nf"] else "outro documento")
+                         + ". Para tirar esta cópia do passo Notas, solte o PDF em Anexar o que o órgão mandou, no passo Espelhos")
+    conn.execute("UPDATE medicao_documentos SET tipo_doc='nfs', nome=?, arquivo=?, leitura=? WHERE id=?",
+                 (doc["nome"], doc["arquivo"], doc["leitura"], la["id"]))
+    conn.execute("UPDATE medicao_documentos SET tipo_doc='evidencia_orgao' WHERE id=?", (documento_id,))
+    for mid, x, tipo in ((par["id"], la, "nfs"), (de, doc, "evidencia_orgao")):
+        auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", mid,
+                            {"documento_id": x["id"], "tipo_doc": x["tipo_doc"], "nome": x["nome"]},
+                            {"documento_id": x["id"], "tipo_doc": tipo, "nome": doc["nome"], "motivo": "nota do par"})
+    return la["id"]
+
+
 def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, numero: int, emissao: str,
                      valor_centavos: int) -> dict:
     """PDF sem texto ou leiaute desconhecido: a pessoa digita numero, data e valor (spec §7.1)."""
@@ -912,18 +954,14 @@ def registrar_manual(conn, usuario: dict, medicao_id: int, documento_id: int, nu
         coligada = _coligada_lotufo(conn)
         if coligada is None:
             raise ValueError("Entidade Lotufo sem coligada do RM no cadastro")
-        # issue #1072: a nota digitada do PDF solto na area do par vai para a metade que tem a saida livre de valor
-        # exato igual, e o documento vai junto (fica na auditoria)
+        # issue #1072: a nota digitada do PDF solto na area do par vai para a metade a que pertence, e o documento vai
+        # junto (fica na auditoria)
         par = medicoes.outra_metade(conn, m)
         # (segunda revisao) o PDF que veio da resposta do faturamento fica na medicao da resposta
         da_resposta = conn.execute("SELECT 1 FROM medicao_resposta_notas WHERE documento_id=?",
                                    (documento_id,)).fetchone()
-        if (par is not None and da_resposta is None and not _livre_com_valor(conn, medicao_id, valor_centavos)
-                and _livre_com_valor(conn, par["id"], valor_centavos)):
-            conn.execute("UPDATE medicao_documentos SET medicao_id=? WHERE id=?", (par["id"], documento_id))
-            auditoria.registrar(conn, usuario["id"], "medicao.documento", "medicao", par["id"],
-                                {"documento_id": documento_id, "medicao_id": medicao_id},
-                                {"documento_id": documento_id, "medicao_id": par["id"], "motivo": "nota do par"})
+        if par is not None and da_resposta is None and _metade_da_digitada(conn, m, par, lida, coligada) == par["id"]:
+            documento_id = _levar_a_outra_metade(conn, usuario, documento_id, medicao_id, par)
             medicao_id, m = par["id"], medicoes.detalhe(conn, par["id"])
         nota_id = _upsert_nota_pdf(conn, coligada, lida, documento_id, "manual")
         conn.execute("UPDATE medicao_documentos SET numero_nf=? WHERE id=?", (str(numero), documento_id))
