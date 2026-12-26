@@ -63,8 +63,9 @@ paths:
   dele não viram versão nem nota, e o sino diz "E-mail não entregue" numa linha própria, com o
   próprio visto, sem dizer que alguém respondeu. O e-mail da nota que voltou também fica no alto da página da medição
   (`respostas_orgao.notas_devolvidas`) com todos os endereços de fora que voltaram
-  desde o último envio, até haver sinal de que ela chegou ou saiu de novo (a resposta automática de ausência e a
-  mensagem da consorciada em cópia não são esse sinal); o estado da medição não muda. Só conta a devolução do e-mail da
+  desde o último envio, até haver sinal de que ela chegou ou saiu de novo (a resposta automática de ausência, a
+  mensagem da consorciada em cópia e o "Registrar novo envio" clicado antes de o sistema ler que o reenvio pela conversa
+  também voltou não são esse sinal); o estado da medição não muda. Só conta a devolução do e-mail da
   nota ou do reenvio dela: a cobrança ou o encaminhamento que volta depois, e quem saiu de uma lista da empresa em
   cópia, não dizem que a nota voltou.
   Dos anexos, só a planilha .xlsx é baixada (#954), das mensagens achadas por essa mesma consulta, até o teto da

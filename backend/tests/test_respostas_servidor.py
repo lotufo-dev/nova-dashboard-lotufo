@@ -736,3 +736,56 @@ def test_cobranca_que_volta_depois_do_reenvio_que_chegou_nao_reacende_o_aviso(ap
                        f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 552 5.2.2")
     _rodada()
     assert _devolvidas(cl, cid)[mid] is None
+
+
+# --- o reenvio que tambem voltou, e o "Registrar novo envio" do aviso ----------------------------------------------
+
+def _registrou_novo_envio(mid, em):
+    c = db.get_conn()
+    c.execute("INSERT INTO medicao_protocolos (medicao_id, data, origem, etapa, criado_em) VALUES (?, ?, 'manual', 'nota', ?)",
+              (mid, em[:10], em))
+    c.commit(); c.close()
+
+
+def _lida_em(nome, em):
+    """A hora em que o sistema leu a mensagem: ele le a cada 10 minutos, e a devolucao chega em segundos."""
+    c = db.get_conn()
+    lidas = c.execute("UPDATE medicao_respostas_orgao SET criado_em=? WHERE mensagem_id=?",
+                      (em, f"<conversa-nota-1-{nome}@simulado>")).rowcount
+    c.commit(); c.close()
+    assert lidas == 1
+
+
+def test_reenvio_que_voltou_antes_do_registro_do_novo_envio_continua_avisando(api, tmp_path):
+    """A pessoa reenvia, o reenvio volta em segundos, e ela clica em "Registrar novo envio" antes de o sistema ler a devolucao."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO])
+    _enviada_em(mid, "2026-11-10 13:00:00")
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1", em="2026-11-10T13:00:20Z")
+    _rodada()
+    _mandou_pelo_outlook(tmp_path, "002", "2026-11-10T14:00:00Z", "ENC: nota fiscal")
+    _aviso_do_servidor(tmp_path, "003", "2026-11-10T14:00:15Z", "Não entregue: ENC: nota fiscal",
+                       f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1")
+    _registrou_novo_envio(mid, "2026-11-10 14:02:00")
+    assert _devolvidas(cl, cid)[mid] is None                # ninguem viu ainda que o reenvio voltou
+    _rodada()
+    _lida_em("003", "2026-11-10 14:10:00")
+    assert _quem_voltou(cl, cid, mid) == (PROTOCOLO, False)
+    # quem registra o novo envio depois de ver o aviso (entregou no balcao) o apaga
+    _registrou_novo_envio(mid, "2026-11-10 16:00:00")
+    assert _devolvidas(cl, cid)[mid] is None
+
+
+@pytest.mark.parametrize("reenviou", [False, True], ids=["num e-mail novo", "pela conversa"])
+def test_devolucao_da_nota_lida_depois_do_registro_do_novo_envio_nao_avisa(api, tmp_path, reenviou):
+    """A pessoa viu a devolucao no Outlook, mandou de novo e registrou, tudo antes de o sistema ler: o reenvio chegou."""
+    cl, cid, _ = api
+    mid = _nota_enviada(cl, cid, [PROTOCOLO])
+    _enviada_em(mid, "2026-11-10 13:00:00")
+    _voltou(tmp_path, f"Sua mensagem para {PROTOCOLO} não pôde ser entregue. 550 5.1.1", em="2026-11-10T13:00:20Z")
+    if reenviou:
+        _mandou_pelo_outlook(tmp_path, "002", "2026-11-10T13:05:00Z", "ENC: nota fiscal")
+    _registrou_novo_envio(mid, "2026-11-10 13:06:00")
+    _rodada()
+    _lida_em("001", "2026-11-10 13:10:00")
+    assert _devolvidas(cl, cid)[mid] is None
