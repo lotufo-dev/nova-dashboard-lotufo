@@ -126,6 +126,24 @@ describe("Licitações no kit (ADR 0030)", () => {
     expect(screen.getAllByText(/^(Rodovia|Ponte)$/).length).toBeGreaterThanOrEqual(2);
   });
 
+  it("Todas: enquanto o filtro novo não responde, a conta não afirma nada e a lista de antes fica em cinza", async () => {
+    const todas = (total: number, ids: number[]) => ({ ...PODER, leitura: leitura(), vista: "novas", total, ordem: "padrao", ordens: [], filtros: [],
+      linhas: ids.map(i => ({ ...linha(i), descarte: null })) }) as unknown as RespostaTodas;
+    let chegar: (r: RespostaTodas) => void = () => {};
+    servir({ "/api/licitacoes/todas": todas(3, [4, 5, 6]) });
+    const tela = (busca: Busca) => <Licitacoes aba="todas" busca={busca} ir={vi.fn()} usuario={ADMIN} />;
+    const { rerender } = render(tela({}));
+    expect(await screen.findByText("3 licitações")).toBeTruthy();
+    api.mockImplementation(() => new Promise(ok => { chegar = ok as typeof chegar; }));
+    rerender(tela({ tipo: "Rodovia" }));
+    expect(await screen.findByText("Lendo…")).toBeTruthy();
+    expect(screen.queryByText("3 de 3 licitações")).toBeNull();
+    expect(screen.getByRole("table").getAttribute("data-estado")).toBe("relendo");
+    chegar(todas(3, [5]));
+    expect(await screen.findByText("1 de 3 licitações")).toBeTruthy();
+    expect(screen.getByRole("table").getAttribute("data-estado")).toBeNull();
+  });
+
   it("Resultados: o funil diz Ganhas no lugar de Vencidas", async () => {
     const res: RespostaResultados = { leitura: leitura(), lido_em: "2026-11-24T13:05:00+00:00", resultados: {
       periodo: null, funil: [{ rotulo: "Participadas", n: 10 }, { rotulo: "Vencidas", n: 3 }], por_tipo: [], por_modalidade: [], perdas: [], descontos: [] } };
