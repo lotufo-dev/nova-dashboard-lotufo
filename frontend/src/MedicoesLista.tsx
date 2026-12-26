@@ -1,6 +1,7 @@
 import { secaoDoAto } from "./filaMedicoes";
 import { useCallback, useEffect, useState } from "react";
 import { api, mensagemDeErro } from "./api";
+import { lembrar, useRelendo, type Vigiar } from "./memoria";
 import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import {
@@ -38,23 +39,27 @@ const APOIO: Record<AbaMedicoes, string> = {
 };
 
 /** A leitura de uma resposta do servidor: os dados, a falha e o "Tentar novamente". `manter` deixa os dados de antes na
- *  tela enquanto a nova leitura nao chega (a troca de competencia do Mes). */
-export function useLeitura<T>(url: string | null) {
-  const [dados, setDados] = useState<T | null>(null);
+ *  tela enquanto a nova leitura nao chega (a troca de competencia do Mes). Com `vigiar` (`useRelendo`), e' a leitura de uma
+ *  tela de LISTA: abre com a ultima resposta desta aba (memoria.ts), se houver, e confere por tras. */
+export function useLeitura<T>(url: string | null, vigiar?: Vigiar) {
+  const [dados, setDados] = useState<T | null>(() => (vigiar ? lembrar<T>(url) : null) ?? null);
   const [erro, setErro] = useState("");
   const [lendo, setLendo] = useState(false);
   const [vez, setVez] = useState(0);
   useEffect(() => {
     if (url === null) return;
     let vivo = true;
-    setLendo(true);
+    const antes = vigiar ? lembrar<T>(url) : undefined;
+    if (antes) setDados(antes); else setLendo(true);
     setErro("");      // a falha de outro endereco (a competencia anterior do Mes) nao fica na tela
-    api<T>(url)
+    const leitura = api<T>(url)
       .then(d => { if (vivo) { setDados(d); setErro(""); } })
-      .catch(e => { if (vivo) setErro(mensagemDeErro(e)); })
+      // a conferencia que falhou: o numero de antes sai, para a falha aparecer
+      .catch(e => { if (vivo) { if (antes) setDados(null); setErro(mensagemDeErro(e)); } })
       .finally(() => { if (vivo) setLendo(false); });
+    if (antes) vigiar?.(leitura);
     return () => { vivo = false; };
-  }, [url, vez]);
+  }, [url, vez, vigiar]);
   const tentar = useCallback(() => { setErro(""); setVez(v => v + 1); }, []);
   return { dados, erro, lendo, tentar };
 }
@@ -157,7 +162,8 @@ function CabecaDaTabela() {
 }
 
 function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca; ir: Ir; aoContar: (n: number | null) => void }) {
-  const { dados, erro, tentar, lendo } = useLeitura<ListaMedicoes>("/api/medicoes/lista");
+  const [bloco, vigiar] = useRelendo();
+  const { dados, erro, tentar, lendo } = useLeitura<ListaMedicoes>("/api/medicoes/lista", vigiar);
   const [verConcluidas, setVerConcluidas] = useState(false);
   const opera = usuario.perfil !== "diretoria";
   const f = filtrosDaBusca(busca);
@@ -183,7 +189,7 @@ function Fila({ usuario, busca, ir, aoContar }: { usuario: Usuario; busca: Busca
       </div>
     </header>
   );
-  const cartao = (corpo: React.ReactNode) => <section className="k-cartao k-cartao--sem-recuo" aria-label="Fila de medições">{cabeca}{corpo}</section>;
+  const cartao = (corpo: React.ReactNode) => <section className="k-cartao k-cartao--sem-recuo" aria-label="Fila de medições" ref={bloco}>{cabeca}{corpo}</section>;
 
   if (!dados && erro) {
     return cartao(

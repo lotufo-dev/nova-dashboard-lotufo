@@ -5,6 +5,8 @@ import Financeiro from "./Financeiro";
 import { aParteVazia, emAberto, fechamento, linha } from "./financeiroTeste";
 import type { GrupoEmAberto, RespostaEmAberto } from "./financeiroDados";
 import type { Usuario } from "./Login";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { caminhoDe, useRota } from "./rota";
 
@@ -489,5 +491,33 @@ describe("Financeiro: Fechamento", () => {
     render(<ProvedorMensagens><Pagina perfil="engenharia" /></ProvedorMensagens>);
     expect(screen.getByRole("status").textContent).toBe("Carregando o Fechamento");
     await waitFor(() => expect(api).toHaveBeenCalledWith("/api/fechamento"));
+  });
+});
+
+describe("Financeiro com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => esquecer());
+  const reabrir = (url: string) => {
+    window.history.replaceState(null, "", url);
+    render(<ProvedorMensagens><Pagina perfil="engenharia" /></ProvedorMensagens>);
+  };
+
+  it.each([
+    ["Em aberto", "/financeiro", "/api/a-receber", () => emAberto(), "Notas em aberto"],
+    ["Em aberto de uma obra", "/financeiro?obra=7", "/api/a-receber?obra=7", () => emAberto(), "Notas em aberto"],
+    ["Fechamento", "/financeiro/fechamento", "/api/fechamento", () => fechamento(), "Números de 2026"],
+  ])("%s: volta com os valores na tela antes de o servidor responder, e pergunta de novo", async (_aba, url, caminho, dados, bloco) => {
+    await jaLidas({ [caminho]: dados() });
+    api.mockImplementation(calado);
+    expect(piscouEsqueleto(() => reabrir(url))).toBe(false);
+    expect(screen.getByRole("region", { name: bloco })).toBeTruthy();
+    expect(api.mock.calls.map(c => c[0])).toEqual([caminho]);
+  });
+
+  it("a conferência que falha aparece, no lugar dos valores de antes", async () => {
+    await jaLidas({ "/api/a-receber": emAberto() });
+    api.mockRejectedValue(new Error("caiu"));
+    reabrir("/financeiro");
+    expect(await screen.findByText("Não foi possível carregar o Em aberto.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Notas em aberto" })).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { ehDeLista, esquecer, lerLista, mudaListas } from "./memoria";
 import { contarPedido } from "./velocidade";
 
 let csrf: string | null = null;
@@ -32,7 +33,10 @@ export function setCsrf(token: string | null) {
 }
 
 /** O App diz quem esta' logado nesta aba (null ao sair). */
-export function definirPessoaDaSessao(id: number | null) { pessoaDaSessao = id; }
+export function definirPessoaDaSessao(id: number | null) {
+  if (pessoaDaSessao !== null && id !== pessoaDaSessao) esquecer();     // a memoria das listas e' de quem as leu
+  pessoaDaSessao = id;
+}
 
 /** `Retry-After` em segundos: o numero de segundos ou a data HTTP (RFC 9110). */
 export function lerRetryAfter(valor: string | null, agora = Date.now()): number | null {
@@ -130,6 +134,9 @@ export const TEMPO_ESGOTADO = "TEMPO_ESGOTADO";
 
 async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido): Promise<Resposta> {
   const minha = geracao;
+  // a gravacao apaga a memoria das listas (memoria.ts) antes de sair e, no fim, depois de voltar, de' certo ou nao
+  const grava = mudaListas(caminho, init.method);
+  if (grava) esquecer();
   const corte = limite ? new AbortController() : null;
   let esgotou = false;
   const relogio = corte && limite ? setTimeout(() => { esgotou = true; corte.abort(); }, limite.ms) : undefined;
@@ -146,6 +153,7 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
     throw new ApiErro(0, "Sem conexão com o servidor.");
   } finally {
     clearTimeout(relogio);
+    if (grava) esquecer();
   }
 }
 
@@ -154,6 +162,7 @@ async function pedir(caminho: string, init: RequestInit, limite?: LimiteDoPedido
 async function erroDaResposta(caminho: string, { r, geracao: doPedido }: Resposta, metodo: string): Promise<ApiErro> {
   const corpo = await r.json().catch(() => ({}));
   const retry = lerRetryAfter(r.headers?.get?.("Retry-After") ?? null);
+  if (r.status === 401) esquecer();
   const comAviso = !SEM_AVISO_DE_SESSAO.has(caminhoSemBusca(caminho));
   if (r.status === 401 && comAviso) {
     // 401 de um pedido que saiu antes de a pessoa entrar de novo: a sessao dele ja' acabou e a nova esta' valendo
@@ -187,9 +196,13 @@ export async function api<T = unknown>(caminho: string, opts: RequestInit & { li
   const { limite, ...init } = opts;
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(init.headers as any) };
   if (csrf) headers["X-CSRF-Token"] = csrf;
-  const resposta = await pedir(caminho, { credentials: "include", ...init, headers }, limite);
-  if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, (opts.method ?? "GET").toUpperCase());
-  return resposta.r.json();
+  const metodo = (opts.method ?? "GET").toUpperCase();
+  const responder = async () => {
+    const resposta = await pedir(caminho, { credentials: "include", ...init, headers }, limite);
+    if (!resposta.r.ok) throw await erroDaResposta(caminho, resposta, metodo);
+    return resposta.r;
+  };
+  return metodo === "GET" && ehDeLista(caminho) ? lerLista<T>(caminho, responder) : (await responder()).json();
 }
 
 /** #1044: a medida de abertura da tela para o log do servidor. Pedido que ninguem espera: fora da contagem dos pedidos da
@@ -235,6 +248,7 @@ export async function apiForm<T = unknown>(caminho: string, dados: FormData, aoP
 function pedirComProgresso(caminho: string, dados: FormData, headers: Record<string, string>,
   aoProgresso: (p: ProgressoDoEnvio) => void): Promise<Resposta> {
   const minha = geracao;
+  esquecer();
   return contarPedido(new Promise<Resposta>((resolver, rejeitar) => {
     const x = new XMLHttpRequest();
     x.open("POST", caminho);
@@ -254,7 +268,7 @@ function pedirComProgresso(caminho: string, dados: FormData, headers: Record<str
     x.onerror = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
     x.onabort = () => rejeitar(new ApiErro(0, "Sem conexão com o servidor."));
     x.send(dados);
-  }));
+  })).finally(esquecer);
 }
 
 /** Quanto do arquivo ja' chegou, em bytes, ao baixar (o envio e' o `ProgressoDoEnvio`). */

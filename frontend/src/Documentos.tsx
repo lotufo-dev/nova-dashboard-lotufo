@@ -13,6 +13,7 @@ import JanelaAnexo, { type AnexarRef, type Salvo } from "./JanelaAnexo";
 import JanelaZip from "./JanelaZip";
 import { Link } from "./Link";
 import type { Usuario } from "./Login";
+import { lembrar, useRelendo } from "./memoria";
 import { Abas, AnuncioCarga, CabecaPagina, CartaoNumero, Falha, Ficha, MaisAcoes, Numeros, Seletor, VeuSoltar, type ItemMenu } from "./pecasKit";
 import { pode } from "./permissoes";
 import type { Busca, Ir, PaginaDocumentos } from "./rota";
@@ -27,30 +28,37 @@ const ABAS: Record<PaginaDocumentos, string> = { certidoes: "Certidões", regula
 const GRUPO: Record<string, string> = { lotufo: "Própria", consorcio: "Consórcios", consorciada: "Consorciadas" };
 const ID = /^[1-9][0-9]{0,14}$/;
 
-type Leitura = { estado: "lendo" } | { estado: "erro" } | { estado: "ok"; painel: Painel };
+// `painel` fora do "ok": o ultimo lido, so' para a janela do anexo nao perder os PDFs que ja' estao nela
+type Leitura = { estado: "lendo" | "erro"; painel: Painel | null } | { estado: "ok"; painel: Painel };
 
 export default function Documentos({ pagina, busca, ir, usuario }: { pagina: PaginaDocumentos; busca: Busca; ir: Ir; usuario: Usuario }) {
-  const [leitura, setLeitura] = useState<Leitura>({ estado: "lendo" });
+  const [leitura, setLeitura] = useState<Leitura>(() => {
+    const antes = lembrar<Painel>("/api/documentos");
+    return antes ? { estado: "ok", painel: antes } : { estado: "lendo", painel: null };
+  });
+  const [bloco, vigiar] = useRelendo();
   const [recentes, setRecentes] = useState<Set<string>>(() => new Set());
   const [pendentes, setPendentes] = useState(0);
   const [zip, setZip] = useState(false);
   const [anuncio, setAnuncio] = useState("");
   const [antigo] = useState(tomarEnderecoAntigo);
   const anexar = useRef<AnexarRef>(null);
-  const painelRef = useRef<Painel | null>(null);
+  const painelRef = useRef<Painel | null>(leitura.painel);
   const grava = pode(usuario, "editar_cadastros");
   const admin = usuario.perfil === "admin";
 
   const carregar = useCallback(async () => {
     const p = await api<Painel>("/api/documentos");
     painelRef.current = p;
-    setLeitura({ estado: "ok", painel: p });
+    setLeitura(l => (l.estado === "ok" && l.painel === p ? l : { estado: "ok", painel: p }));
     return p;
   }, []);
   const tentar = useCallback(() => {
-    setLeitura({ estado: "lendo" });
-    carregar().catch(() => setLeitura({ estado: "erro" }));
-  }, [carregar]);
+    const deAntes = lembrar("/api/documentos");
+    if (!deAntes) setLeitura(l => ({ estado: "lendo", painel: l.painel }));
+    const conferencia = carregar().catch(() => setLeitura(l => ({ estado: "erro", painel: l.painel })));
+    if (deAntes) vigiar(conferencia);
+  }, [carregar, vigiar]);
   useEffect(() => { tentar(); }, [tentar]);
 
   // a marca "Salva agora" vale enquanto a pessoa fica na mesma vista
@@ -154,16 +162,16 @@ export default function Documentos({ pagina, busca, ir, usuario }: { pagina: Pag
               ...(ok && nReg ? { contagem: nReg, tomContagem: "alerta" as const, rotuloContagem: `${nReg} sem a competência esperada` } : {}) },
             { chave: "garantias", rotulo: "Garantias", ...(ok && nGar ? { contagem: nGar, tomContagem: "alerta" as const, rotuloContagem: `${nGar} com pendência` } : {}) },
           ]} />
-        <div className="k-abas__painel" id="doc-painel" role="tabpanel" aria-label={ABAS[pagina]}>{corpo}</div>
+        <div className="k-abas__painel" id="doc-painel" role="tabpanel" aria-label={ABAS[pagina]} ref={bloco}>{corpo}</div>
       </div>
       <p className="k-so-leitor" role="status" aria-live="polite">{anuncio}</p>
+      {grava && leitura.painel && (
+        <JanelaAnexo ref={anexar} empresas={leitura.painel.empresas} aoGravar={aoGravar} anunciar={setAnuncio} aoMudarPendentes={setPendentes} />
+      )}
       {grava && painel && (
-        <>
-          <JanelaAnexo ref={anexar} empresas={empresas} aoGravar={aoGravar} anunciar={setAnuncio} aoMudarPendentes={setPendentes} />
-          <VeuSoltar ativo={!zip} titulo="Solte para anexar"
-            texto="É possível soltar vários de uma vez; a leitura identifica se é certidão ou folha do DP."
-            aoSoltar={a => anexar.current?.receber(a, { voltar: null })} />
-        </>
+        <VeuSoltar ativo={!zip} titulo="Solte para anexar"
+          texto="É possível soltar vários de uma vez; a leitura identifica se é certidão ou folha do DP."
+          aoSoltar={a => anexar.current?.receber(a, { voltar: null })} />
       )}
       {zip && painel && (
         <JanelaZip empresas={empresas} hoje={hoje} filtro={empresa} grava={grava} aoFechar={() => setZip(false)}

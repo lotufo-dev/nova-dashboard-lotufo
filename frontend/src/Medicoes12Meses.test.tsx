@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CelulaDoze, DozeMeses } from "./listaMedicoes";
 import Medicoes12Meses from "./Medicoes12Meses";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ir, useRota } from "./rota";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
@@ -130,5 +132,18 @@ describe("Medições: os 12 meses no kit (#925)", () => {
     const alerta = await screen.findByRole("alert");
     fireEvent.click(within(alerta).getByRole("button", { name: "Tentar novamente" }));
     expect(await screen.findByRole("table", { name: "Situação por obra e competência" })).toBeTruthy();
+  });
+});
+
+describe("Medições: os 12 meses com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => { cleanup(); esquecer(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+
+  it("volta com a matriz na tela antes de o servidor responder, e pergunta de novo", async () => {
+    await jaLidas({ "/api/medicoes/12-meses": DOZE });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/medicoes/12-meses");
+    expect(piscouEsqueleto(() => render(<Tela />))).toBe(false);
+    expect(screen.getByRole("table", { name: "Situação por obra e competência" })).toBeTruthy();
+    expect(api.mock.calls.map(c => c[0])).toEqual(["/api/medicoes/12-meses"]);
   });
 });

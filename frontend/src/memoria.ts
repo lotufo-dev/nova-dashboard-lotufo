@@ -1,0 +1,84 @@
+import { useCallback, useRef } from "react";
+
+// A MEMORIA DAS LISTAS: a ultima resposta de cada tela de lista fica nesta aba. A tela abre com ela, faz ao servidor a
+// mesma pergunta de sempre e troca o que mudou; voltar a' lista deixa de passar pelo esqueleto. So' as listas (LISTAS): a
+// pagina da obra e a da medicao, onde se age, continuam esperando o servidor.
+//
+// As regras que impedem numero velho de passar por novo:
+// - vale MEMORIA_MS e morre com a aba (nada vai para o disco do navegador);
+// - toda gravacao apaga tudo, antes de sair e depois de voltar, de' certo ou nao (api.ts); a resposta pedida antes dela e
+//   chegada depois nao entra;
+// - trocar de pessoa, sair e 401 apagam tudo;
+// - a conferencia que falha apaga a resposta daquele endereco: a tela mostra a falha como quando abre sem memoria.
+const MEMORIA_MS = 5 * 60_000;
+
+/** Os enderecos que as telas de lista leem, sem o recorte (?competencia= do Mes, ?obra= do Em aberto). */
+const LISTAS = new Set([
+  "/api/medicoes/lista", "/api/medicoes/mes", "/api/medicoes/12-meses",
+  "/api/contratos", "/api/diretoria",
+  "/api/inicio/painel", "/api/inicio?vencimentos=1", "/api/siga/a-conferir",
+  "/api/siga", "/api/a-receber", "/api/fechamento", "/api/documentos",
+]);
+export const ehDeLista = (caminho: string) => LISTAS.has(caminho.replace(/\?(competencia|obra)=[\w-]+$/, ""));
+
+/** As gravacoes que a tela faz sozinha e nao mudam lista nenhuma. A leitura das respostas do orgao apaga so' quando traz
+ *  novidade (respostasOrgao.ts); a medida de velocidade (/api/velocidade) nem passa por `pedir`. */
+const SOZINHAS = new Set(["/api/inicio/janela-do-dia", "/api/correio/respostas/ler"]);
+export const mudaListas = (caminho: string, metodo = "GET") => !/^(GET|HEAD)$/i.test(metodo) && !SOZINHAS.has(caminho);
+
+type Guardada = { texto: string; dados: unknown; quando: number };
+const guardadas = new Map<string, Guardada>();
+let vez = 0;            // soma a cada `esquecer`: a resposta pedida numa vez anterior nao entra
+
+/** Apaga tudo o que a aba lembrava das listas. */
+export function esquecer() { vez += 1; guardadas.clear(); }
+
+/** A ultima resposta deste endereco nesta aba; nada, se passou do prazo ou foi apagada. */
+export function lembrar<T>(caminho: string | null): T | undefined {
+  const g = caminho === null ? undefined : guardadas.get(caminho);
+  return g && Date.now() - g.quando < MEMORIA_MS ? g.dados as T : undefined;
+}
+
+/** Le um endereco de lista e guarda a resposta. A que veio igual a' de antes devolve o MESMO objeto: a tela que ja' o
+ *  mostra nao se redesenha, e o texto nem e' lido de novo. Quem recebe a resposta nao mexe nela (copia antes de ordenar). */
+export async function lerLista<T>(caminho: string, ler: () => Promise<Response>): Promise<T> {
+  const minha = vez;
+  try {
+    const texto = await (await ler()).text();
+    const antes = guardadas.get(caminho);
+    const nova: Guardada = { texto, dados: antes?.texto === texto ? antes.dados : JSON.parse(texto), quando: Date.now() };
+    if (minha === vez) {
+      guardadas.set(caminho, nova);
+      setTimeout(() => { if (guardadas.get(caminho) === nova) guardadas.delete(caminho); }, MEMORIA_MS);   // a vencida nao ocupa memoria
+    }
+    return nova.dados as T;
+  } catch (e) {
+    guardadas.delete(caminho);
+    throw e;
+  }
+}
+
+/** O cinza de "relendo" do kit na lista que abriu com a resposta de antes: so' quando a conferencia passa da espera do
+ *  esqueleto (--k-espera-esqueleto). Vai direto no atributo dos blocos, como a marca que desliza (movimentoQueOrienta.ts):
+ *  a tabela grande nao se redesenha para mudar de cor. Com mais de uma conferencia no ar, sai com a ultima. */
+const ESPERA_MS = 300;
+export type Vigiar = (conferencia: Promise<unknown>) => void;
+export function useRelendo(): [bloco: (el: HTMLElement | null) => void, vigiar: Vigiar] {
+  const blocos = useRef(new Set<HTMLElement>());
+  const demoradas = useRef(0);
+  const bloco = useCallback((el: HTMLElement | null) => { if (el) blocos.current.add(el); }, []);
+  const vigiar = useCallback((conferencia: Promise<unknown>) => {
+    const mudar = (n: 1 | -1) => {
+      demoradas.current += n;
+      for (const el of blocos.current) {
+        if (demoradas.current > 0) { el.setAttribute("data-estado", "relendo"); el.setAttribute("aria-busy", "true"); }
+        else { el.removeAttribute("data-estado"); el.removeAttribute("aria-busy"); }
+      }
+    };
+    let demorou = false;
+    const relogio = setTimeout(() => { demorou = true; mudar(1); }, ESPERA_MS);
+    const fim = () => { clearTimeout(relogio); if (demorou) mudar(-1); };
+    conferencia.then(fim, fim);
+  }, []);
+  return [bloco, vigiar];
+}

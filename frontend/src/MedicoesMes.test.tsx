@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EtapaMes, LinhaDoMes, Mes, SigaDaLinha } from "./listaMedicoes";
 import type { Usuario } from "./Login";
 import MedicoesMes from "./MedicoesMes";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ir, trocarBusca, useRota } from "./rota";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
@@ -237,5 +239,43 @@ describe("Medições: o Mês no kit, etapa por etapa, no valor integral (#925)",
     expect(titulo.querySelector(".k-tabela__numero")?.textContent).toBe("082/2025 ·");
     const nova = linhasDa(tabela).find(tr => tr.querySelector(".k-tabela__titulo")?.textContent === "Ponte Nova")!;
     expect(texto(nova.querySelector("th .k-tabela__sub"))).toBe("sem medições");
+  });
+});
+
+describe("Medições: o Mês com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => { cleanup(); esquecer(); api.mockReset(); window.history.replaceState(null, "", "/"); });
+  const url = (c: string) => `/api/medicoes/mes?competencia=${c}`;
+
+  it("volta com a competência na tela antes de o servidor responder, e pergunta de novo", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    expect(piscouEsqueleto(() => render(<Tela />))).toBe(false);
+    expect(linhasDa(screen.getByRole("table", { name: "Obras da competência" })).length).toBeGreaterThan(0);
+    expect(api.mock.calls.map(c => c[0])).toEqual([url("2026-10")]);
+  });
+
+  it("ir a uma competência já vista mostra a dela na hora, sem o cinza da troca nem o número da outra", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10"), [url("2026-09")]: mes("2026-09") });
+    api.mockImplementation(calado);
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    act(() => trocarBusca({ competencia: "2026-09" }));
+    const tabela = screen.getByRole("table", { name: "Obras da competência" });
+    expect(tabela.hasAttribute("data-estado")).toBe(false);
+    expect(screen.getByRole("heading", { level: 2, name: "Setembro de 2026" })).toBeTruthy();
+    expect(screen.queryByRole("status", { name: /^Carregando/ })).toBeNull();
+    // a que nao foi vista continua como sempre: a anterior no cinza ate' chegar
+    act(() => trocarBusca({ competencia: "2026-08" }));
+    expect(screen.getByRole("table", { name: "Obras da competência" }).getAttribute("data-estado")).toBe("relendo");
+  });
+
+  it("a conferência que falha tira o número de antes e diz qual competência não foi lida", async () => {
+    await jaLidas({ [url("2026-10")]: mes("2026-10") });
+    api.mockRejectedValue(new Error("falhou"));
+    window.history.replaceState(null, "", "/medicoes/mes?competencia=2026-10");
+    render(<Tela />);
+    expect(await screen.findByText("Não foi possível ler outubro de 2026.")).toBeTruthy();
+    expect(screen.queryByRole("table", { name: "Obras da competência" })).toBeNull();
   });
 });

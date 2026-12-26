@@ -5,6 +5,7 @@ import { IconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { contratanteDaObra, ehDoContratante, mesesDoMedido, nomeDaObra, posicaoDe, type ObraLista } from "./listaObras";
 import { brl } from "./Medicoes";
+import { lembrar, useRelendo } from "./memoria";
 import { useMensagem } from "./mensagemFlutuante";
 import {
   buscaDoRecorte, casaBusca, casaFarol, casaTermina, csvDasObras, curto, emAbertoDe, estadoDe, faixaDoRanking, naSituacao,
@@ -234,22 +235,25 @@ function baixarTexto(texto: string, nome: string) {
 
 /** `siga`: o perfil abre a tela SIGA (`ver_siga`, #829); sem ela, o grupo nao leva o link dos processos. */
 export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; siga?: boolean; ir: Ir }) {
-  const [lista, setLista] = useState<ObraLista[] | null | undefined>(undefined);
+  const [lista, setLista] = useState<ObraLista[] | null | undefined>(() => lembrar<ObraLista[]>("/api/contratos"));
   const [erro, setErro] = useState("");
-  const [painel, setPainel] = useState<Painel | null | undefined>(undefined);
+  const [painel, setPainel] = useState<Painel | null | undefined>(() => lembrar<Painel>("/api/diretoria"));
   const [tentativa, setTentativa] = useState(0);
   const [reajAberto, setReajAberto] = useState(false);
   const [qdop, setQdop] = useState(false);
+  const [bloco, vigiar] = useRelendo();
   const mensagem = useMensagem();
 
   useEffect(() => {
     let vivo = true;
+    const deAntes = lembrar("/api/contratos");
     setErro("");
-    api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
+    const obras = api<ObraLista[]>("/api/contratos").then(l => { if (vivo) setLista(l); })
       .catch(e => { if (vivo) { setLista(null); setErro(mensagemDeErro(e)); } });
-    api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); });
+    const farol = api<Painel>("/api/diretoria").then(p => { if (vivo) setPainel(p); }).catch(() => { if (vivo) setPainel(null); });
+    if (deAntes) vigiar(Promise.all([obras, farol]));
     return () => { vivo = false; };
-  }, [tentativa]);
+  }, [tentativa, vigiar]);
   useEffect(() => { document.title = "Obras · grupolotufo"; }, []);
 
   const r = recorteDaBusca(busca);
@@ -558,7 +562,7 @@ export default function ObrasLista({ busca, siga = true, ir }: { busca: Busca; s
   );
 
   return (
-    <div className="k-pilha k-pilha--6">
+    <div className="k-pilha k-pilha--6" ref={bloco}>
       {cabeca}
       {r.contratante && !contratanteValido && <div className="k-aviso k-aviso--info" role="status"><IconeKit nome="info" className="k-aviso__icone" /><p className="k-aviso__titulo">Contratante não encontrado; a lista mostra todos.</p></div>}
       {semFarol && <div className="k-aviso k-aviso--alerta" role="alert"><IconeKit nome="alerta" className="k-aviso__icone" /><p className="k-aviso__titulo">O farol não foi carregado; Farol e Situação ficam sem os avisos.</p><div className="k-aviso__acoes"><button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => setTentativa(n => n + 1)}>Tentar novamente</button></div></div>}

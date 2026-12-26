@@ -13,6 +13,7 @@ import {
   Aprovado, BotaoAto, ChipsContratante, desde, Espera, Parada, Procura, SemData, SigaBloco, TextoComDica, TextoDaObra, Valor,
 } from "./MedicoesPecas";
 import { AnuncioCarga, Dica, Esqueleto, Falha, Vazio } from "./pecasKit";
+import { useRelendo } from "./memoria";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import { fmtDataHora, fmtDiaNoAno, mesAtualLocal } from "./tempo";
 
@@ -147,7 +148,8 @@ function LinhaMes({ l, primeira, opera, competencia, hoje, ir, trocando }: {
 
 export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; busca: Busca; ir: Ir }) {
   const pedida = [busca.competencia, busca.mes].find(c => COMPETENCIA.test(c ?? "")) ?? "";
-  const { dados, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`);
+  const [bloco, vigiar] = useRelendo();
+  const { dados, erro, tentar, lendo } = useLeitura<Mes>(`/api/medicoes/mes${pedida ? `?competencia=${pedida}` : ""}`, vigiar);
   const opera = usuario.perfil !== "diretoria";
   const contratante = busca.contratante || null;
   const etapa = etapaDaBusca(busca.etapa);
@@ -217,7 +219,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   }
 
   const cartaoComp = (
-    <section className="k-cartao k-cartao--sem-recuo med-comp" aria-label="Competência">
+    <section className="k-cartao k-cartao--sem-recuo med-comp" aria-label="Competência" ref={bloco}>
       <header className="k-cartao__cabeca">
         <div className="k-cartao__titulos">
           <div className="k-cartao__titulo-linha med-comp__linha">
@@ -420,7 +422,7 @@ export default function MedicoesMes({ usuario, busca, ir }: { usuario: Usuario; 
   return (
     <>
       {cartaoComp}
-      <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência">
+      <section className="k-cartao k-cartao--sem-recuo" aria-busy={trocando || !dados} aria-label="Tabela da competência" ref={bloco}>
         {cabT}
         {corpo}
       </section>

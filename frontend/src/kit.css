@@ -1400,6 +1400,13 @@
 .k-tabela[data-estado~="relendo"] > :is(tbody, tfoot) { pointer-events: none; }
 .k-tabela[data-estado~="relendo"] > :is(tbody, tfoot) > tr > *,
 .k-tabela[data-estado~="relendo"] :is(.k-tabela__titulo, .k-tabela__numero, .k-tabela__sub, .k-tabela__grupo-nome) { color: var(--ta-cinza-500); }
+/* No app: a tela de lista que abriu com a resposta de antes (memoria.ts) e ainda espera a conferência. O mesmo cinza, com o
+   estado no bloco em volta da tabela e dos números. Aqui o clique continua valendo: a pergunta é a mesma e a linha leva ao
+   mesmo lugar. */
+[data-estado~="relendo"] .k-tabela > :is(tbody, tfoot) > tr > *,
+[data-estado~="relendo"] .k-tabela :is(.k-tabela__titulo, .k-tabela__numero, .k-tabela__sub, .k-tabela__grupo-nome),
+[data-estado~="relendo"] .k-numero .k-numero__valor,
+[data-estado~="relendo"] .k-faixa-etapas .k-faixa-etapas__valor { color: var(--ta-cinza-500); }
 
 /* ------------------------------------------------------------------ cabeçalho
    .k-tabela__cabeca (thead): 44 px, rótulo 12/16 500 cinza-500 sem quebra, fundo --ta-cabeca-tabela, fio cinza-200 em cima e

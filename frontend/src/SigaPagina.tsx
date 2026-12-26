@@ -3,11 +3,12 @@ import { api, ApiErro, LIMITE_SIGA, mensagemDeErro } from "./api";
 import { Girador, IconeKit, type NomeIconeKit } from "./iconesKit";
 import { Link } from "./Link";
 import { nomeDaObra, type ObraLista } from "./listaObras";
+import { lembrar, useRelendo } from "./memoria";
 import { AnuncioCarga, Aviso, CabecaCartao, CabecaPagina, Chip, Chips, Dica, DicaIcone, Esqueleto, Janela, Parada } from "./pecasKit";
 import { trocarBusca, type Busca, type Ir } from "./rota";
 import {
   buscaDosFiltros, CATEGORIAS, codigoDoLink, diasUteis, ehNumeroDeProcesso, filtrosDaBusca, filtrosDoPainel, guardarBuscaDaLista, jaAcompanhado, naoLidoPorExtenso, naSituacao,
-  passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, situacaoDoBotao, textoDoAviso, tituloDoEvento,
+  passaNosFiltros, previaDoNome, roboAtivo, ROTULO_ENCERRADO_KIT, semRodada, situacaoDoBotao, textoDoAviso, tituloDoEvento,
   unidadesDe, type Categoria, type FiltrosSiga, type MedicaoDaObraSiga, type PainelSiga, type ProcessoSiga, type Robo, type SituacaoFiltro,
 } from "./siga";
 import { buscaDaOrdem, CabecaOrdenavel, ordemDaBusca, ordenarPor, useDeslize, type Chave, type OrdemColuna } from "./ordenacao";
@@ -487,11 +488,15 @@ function PainelFiltrar({ processos, filtros, visiveis, mudar, limpar }: {
 // `podeEditar`: os botoes que gravam (Acompanhar processo); o App passa `editar_cadastros` (#829). O Solicitar leitura
 // segue o `pode_atualizar` do servidor (robo configurado e quem pode pedir).
 export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Busca; ir: Ir; podeEditar?: boolean }) {
-  const [dados, setDados] = useState<PainelSiga | null>(null);
+  const [dados, setDados] = useState<PainelSiga | null>(() => {
+    const antes = lembrar<PainelSiga>("/api/siga");
+    return antes ? semRodada(antes) : null;
+  });
   const [erro, setErro] = useState("");
   const [tentando, setTentando] = useState(false);
-  const [falhaAtualizar, setFalhaAtualizar] = useState<{ hora: string; motivo: string } | null>(null);
-  const [lidaEm, setLidaEm] = useState<string | null>(null);
+  const [falhaAtualizar, setFalhaAtualizar] = useState<{ hora: string; motivo: string; lidaEm: string | null } | null>(null);
+  const lidaEm = useRef<string | null>(null);      // a ultima resposta do servidor nesta abertura; nula com a de antes na tela
+  const [bloco, vigiar] = useRelendo();
   const [texto, setTexto] = useState("");
   const [encAberto, setEncAberto] = useState(false);
   const [encMostrar, setEncMostrar] = useState(ENCERRADOS_POR_VEZ);
@@ -510,14 +515,20 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   const carregar = useCallback(async () => {
     try {
       const d = await api<PainelSiga>("/api/siga");
-      setDados(d); setErro(""); setFalhaAtualizar(null); setLidaEm(new Date().toISOString());
+      lidaEm.current = new Date().toISOString();
+      setDados(d); setErro(""); setFalhaAtualizar(null);
     } catch (e) {
       const motivo = mensagemDeErro(e).replace(/\.$/, "");
       setErro(motivo);
-      setFalhaAtualizar({ hora: fmtHora(new Date().toISOString()), motivo });
+      if (lidaEm.current === null) setDados(null);      // a conferencia que falhou: a lista de antes sai, para a falha aparecer
+      setFalhaAtualizar({ hora: fmtHora(new Date().toISOString()), motivo, lidaEm: lidaEm.current });
     }
   }, []);
-  useEffect(() => { void carregar(); }, [carregar]);
+  useEffect(() => {
+    const deAntes = lembrar("/api/siga");
+    const leitura = carregar();
+    if (deAntes) vigiar(leitura);
+  }, [carregar, vigiar]);
   const comRobo = dados !== null && roboAtivo(dados.robo);
   useEffect(() => {
     const relogio = window.setInterval(() => { void carregar(); }, comRobo ? RELER_COM_ROBO_MS : RELER_A_CADA_MS);
@@ -569,6 +580,16 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
     </div>
   );
 
+  const janelaAcompanhar = janela && (
+    <AcompanharProcesso processos={processos} aoFechar={() => setJanela(false)}
+      aoAbrirExistente={id => { setJanela(false); ir({ tela: "siga-processo", id }); }}
+      aoGravar={async (id, nome) => {
+        await carregar();
+        setJanela(false); setSucesso({ id, nome }); setDestaque(id);
+        rolarAte(`tr[data-id="${id}"]`);
+      }} />
+  );
+
   if (!dados) {
     if (erro) {
       // `aviso--falha`: a marca (sem estilo) que a prova usa para separar a falha de leitura do aviso de estado
@@ -579,7 +600,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
             {tentando ? <Girador className="k-icone--16" /> : <Icone nome="atualizar" tam={16} />}Tentar novamente</button>}>
           Os números e a lista aparecem quando a leitura for concluída.
         </Aviso>
-      </div></>;
+      </div>{janelaAcompanhar}</>;
     }
     return <>{cabeca()}<div className="k-pilha">
       <div className="k-numeros k-numeros--soltos k-numeros--4" data-estado="carregando" aria-busy="true"><div className="k-numeros__grade">
@@ -641,15 +662,6 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   const acompanhar = podeEditar && (
     <button type="button" className="k-botao k-botao--contorno" onClick={() => setJanela(true)}><IconeKit nome="somar" />Acompanhar processo</button>
   );
-  const janelaAcompanhar = janela && (
-    <AcompanharProcesso processos={processos} aoFechar={() => setJanela(false)}
-      aoAbrirExistente={id => { setJanela(false); ir({ tela: "siga-processo", id }); }}
-      aoGravar={async (id, nome) => {
-        await carregar();
-        setJanela(false); setSucesso({ id, nome }); setDestaque(id);
-        rolarAte(`tr[data-id="${id}"]`);
-      }} />
-  );
 
   // --- avisos da tela
   const avisosRobo = robo.avisos.filter(a => a.processo_id === null).map(textoDoAviso);
@@ -674,10 +686,10 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
           <p className="k-aviso__texto"><strong>Os dias e setores abaixo podem estar desatualizados.</strong> Solicitar leitura faz uma nova tentativa; a falha também aparece nos avisos da Administração.</p>
         </div>
       )}
-      {falhaAtualizar && lidaEm && (
+      {falhaAtualizar?.lidaEm && (
         <Aviso tom="alerta" titulo={`Não foi possível atualizar às ${falhaAtualizar.hora}: ${falhaAtualizar.motivo}.`} papel="alert"
           acoes={<button type="button" className="k-botao k-botao--contorno k-botao--pequeno" onClick={() => void carregar()}><Icone nome="atualizar" tam={16} />Tentar novamente</button>}>
-          A lista exibida é das {fmtHora(lidaEm)}{dados.lido_em ? ` e mostra a leitura automática das ${fmtHora(dados.lido_em)}` : ""}.
+          A lista exibida é das {fmtHora(falhaAtualizar.lidaEm)}{dados.lido_em ? ` e mostra a leitura automática das ${fmtHora(dados.lido_em)}` : ""}.
         </Aviso>
       )}
     </>
@@ -770,7 +782,7 @@ export default function SigaPagina({ busca, ir, podeEditar = true }: { busca: Bu
   return (
     <>
       {cabeca(acoes)}
-      <div className="k-pilha">
+      <div className="k-pilha" ref={bloco}>
         {avisos}
         <div className="k-numeros k-numeros--soltos k-numeros--4" role="group" aria-label="Filtrar pela situação"><div className="k-numeros__grade">
           {cartao(null, "Acompanhados", "orgao", "neutro")}

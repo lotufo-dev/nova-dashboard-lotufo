@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { leituraDeTeste } from "./andamentoTeste";
 import type { ObraLista } from "./listaObras";
+import { esquecer } from "./memoria";
+import { calado, jaLidas, piscouEsqueleto } from "./memoriaTeste";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import ObrasLista from "./ObrasLista";
 import { caminhoDe, useRota } from "./rota";
@@ -151,6 +153,32 @@ describe("a lista de Obras no kit", () => {
 
   it("a lista que não chega mostra a falha com Tentar de novo", async () => {
     abrir("/obras", { contratos: new Error("falhou") });
+    expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Tabela de obras" })).toBeNull();
+  });
+});
+
+describe("a lista de Obras com a resposta de antes (memoria.ts)", () => {
+  afterEach(() => esquecer());
+  const deAntes = () => jaLidas({ "/api/contratos": OBRAS, "/api/diretoria": PAINEL });
+
+  it("volta com as obras e o farol na tela antes de o servidor responder, e faz as mesmas perguntas", async () => {
+    abrir("/obras");
+    await screen.findByRole("region", { name: "Tabela de obras" });
+    const pedidos = api.mock.calls.map(c => c[0]);
+    cleanup();
+    await deAntes();
+    api.mockReset();
+    api.mockImplementation(calado);
+    expect(piscouEsqueleto(() => render(<ProvedorMensagens><Pagina /></ProvedorMensagens>))).toBe(false);
+    expect(tabela().getAllByText("Execução vence em 5 dias").length).toBeGreaterThan(0);
+    expect(api.mock.calls.map(c => c[0])).toEqual(pedidos);
+  });
+
+  it("a conferência que falha aparece, no lugar das obras de antes", async () => {
+    await deAntes();
+    abrir("/obras", { contratos: new Error("falhou") });
+    expect(screen.getByRole("region", { name: "Tabela de obras" })).toBeTruthy();
     expect(await screen.findByText("Não foi possível carregar as obras.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Tabela de obras" })).toBeNull();
   });

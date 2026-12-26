@@ -5,6 +5,7 @@ import FinanceiroEmAberto, { CarregandoEmAberto } from "./FinanceiroEmAberto";
 import FinanceiroFechamento, { CarregandoFechamento } from "./FinanceiroFechamento";
 import { Girador, IconeKit } from "./iconesKit";
 import type { Usuario } from "./Login";
+import { lembrar, useRelendo } from "./memoria";
 import { useMensagem } from "./mensagemFlutuante";
 import { Abas, CabecaPagina, Dica, Falha, Periodo } from "./pecasKit";
 import type { AbaFinanceiro, Busca, Ir } from "./rota";
@@ -17,6 +18,14 @@ import "./financeiro.css";
 // pagina guarda tambem o endereco de cada aba, para a volta cair onde a pessoa estava.
 
 type Leitura<T> = { estado: "lendo" } | { estado: "ok"; dado: T } | { estado: "erro"; erro: unknown };
+const rotaDoEmAberto = (obra: string) => `/api/a-receber${obra ? `?obra=${obra}` : ""}`;
+/** O que a aba mostra ate' a resposta chegar: a de antes (memoria.ts), se houver, ou o esqueleto. */
+const inicial = <T,>(caminho: string): Leitura<T> => {
+  const antes = lembrar<T>(caminho);
+  return antes ? { estado: "ok", dado: antes } : { estado: "lendo" };
+};
+/** A resposta que chegou; a mesma de antes deixa o estado como esta' (a tela nao se redesenha). */
+const lida = <T,>(l: Leitura<T> | null, dado: T): Leitura<T> => (l?.estado === "ok" && l.dado === dado ? l : { estado: "ok", dado });
 
 const SEM_ACESSO = (e: unknown) => e instanceof ApiErro && e.status === 403;
 
@@ -54,30 +63,44 @@ function BotaoCsv({ indo, desligado, recorte, aoClicar }: { indo: boolean; desli
 }
 
 export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanceiro; busca: Busca; ir: Ir; usuario: Usuario }) {
-  const [emAberto, setEmAberto] = useState<{ obra: string; leitura: Leitura<RespostaEmAberto> } | null>(null);
-  const [fech, setFech] = useState<Leitura<RespostaFechamento> | null>(null);
+  const [emAbertoLido, setEmAberto] = useState<{ obra: string; leitura: Leitura<RespostaEmAberto> } | null>(null);
+  const [fechLido, setFech] = useState<Leitura<RespostaFechamento> | null>(null);
   const [csv, setCsv] = useState<{ indo: AbaFinanceiro | null; erro: AbaFinanceiro | null }>({ indo: null, erro: null });
+  const [bloco, vigiar] = useRelendo();
   const mensagem = useMensagem();
   // o endereco de cada aba, para voltar a ela como estava
   const memoria = useRef<Record<AbaFinanceiro, Busca>>({ "em-aberto": {}, fechamento: {} });
   useEffect(() => { memoria.current[aba] = busca; }, [aba, busca]);
   const obra = /^[1-9][0-9]{0,14}$/.test(busca.obra ?? "") ? busca.obra : "";
+  // a aba que o efeito ainda vai pedir ja' desenha a resposta de antes, se houver: nem um quadro de esqueleto
+  const emAberto = aba === "em-aberto" && emAbertoLido?.obra !== obra
+    ? { obra, leitura: inicial<RespostaEmAberto>(rotaDoEmAberto(obra)) } : emAbertoLido;
+  const fech = aba === "fechamento" && !fechLido ? inicial<RespostaFechamento>("/api/fechamento") : fechLido;
 
   const lerEmAberto = useCallback((o: string) => {
-    setEmAberto({ obra: o, leitura: { estado: "lendo" } });
-    api<RespostaEmAberto>(`/api/a-receber${o ? `?obra=${o}` : ""}`)
-      .then(dado => setEmAberto(a => (a && a.obra === o ? { obra: o, leitura: { estado: "ok", dado } } : a)))
+    const caminho = rotaDoEmAberto(o);
+    const deAntes = inicial<RespostaEmAberto>(caminho);
+    setEmAberto({ obra: o, leitura: deAntes });
+    const leitura = api<RespostaEmAberto>(caminho)
+      .then(dado => setEmAberto(a => {
+        if (a?.obra !== o) return a;
+        const l = lida(a.leitura, dado);
+        return l === a.leitura ? a : { obra: o, leitura: l };
+      }))
       .catch(erro => setEmAberto(a => (a && a.obra === o ? { obra: o, leitura: { estado: "erro", erro } } : a)));
-  }, []);
+    if (deAntes.estado === "ok") vigiar(leitura);
+  }, [vigiar]);
   const lerFechamento = useCallback(() => {
-    setFech({ estado: "lendo" });
-    api<RespostaFechamento>("/api/fechamento").then(dado => setFech({ estado: "ok", dado })).catch(erro => setFech({ estado: "erro", erro }));
-  }, []);
+    const deAntes = inicial<RespostaFechamento>("/api/fechamento");
+    setFech(deAntes);
+    const leitura = api<RespostaFechamento>("/api/fechamento").then(dado => setFech(l => lida(l, dado))).catch(erro => setFech({ estado: "erro", erro }));
+    if (deAntes.estado === "ok") vigiar(leitura);
+  }, [vigiar]);
 
   useEffect(() => {
-    if (aba === "em-aberto" && (!emAberto || emAberto.obra !== obra)) lerEmAberto(obra);
-    if (aba === "fechamento" && !fech) lerFechamento();
-  }, [aba, obra, emAberto, fech, lerEmAberto, lerFechamento]);
+    if (aba === "em-aberto" && emAbertoLido?.obra !== obra) lerEmAberto(obra);
+    if (aba === "fechamento" && !fechLido) lerFechamento();
+  }, [aba, obra, emAbertoLido, fechLido, lerEmAberto, lerFechamento]);
 
   const irPara = (a: AbaFinanceiro, b: Busca) => ir(a === "fechamento" ? { tela: "financeiro", aba: "fechamento" } : { tela: "financeiro" }, { busca: b });
   const trocarAba = (a: AbaFinanceiro) => { if (a !== aba) irPara(a, memoria.current[a]); };
@@ -166,7 +189,7 @@ export default function Financeiro({ aba, busca, ir, usuario }: { aba: AbaFinanc
       <CabecaPagina titulo="Financeiro" apoio="Valores na participação da Lotufo." acoes={<Baixas b={baixas} />} />
       <Abas rotulo="Vistas do Financeiro" atual={aba} aoEscolher={trocarAba} idPainel="fin-painel" lado={periodo}
         abas={[{ chave: "em-aberto", rotulo: "Em aberto" }, { chave: "fechamento", rotulo: "Fechamento" }]} />
-      <div className="k-abas__painel k-grade" id="fin-painel" role="tabpanel" aria-label={aba === "fechamento" ? "Fechamento" : "Em aberto"}>
+      <div className="k-abas__painel k-grade" id="fin-painel" role="tabpanel" aria-label={aba === "fechamento" ? "Fechamento" : "Em aberto"} ref={bloco}>
         {painel}
       </div>
     </>
