@@ -2,12 +2,16 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiErro, baixarArquivoJson } from "./api";
-import { Baixar, FalhaAoBaixar, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, useBaixar } from "./arquivosKit";
-import { Botao } from "./medicaoKit";
+import {
+  Baixar, BarraDoEnvio, FalhaAoBaixar, FichaDoEnvio, MS_MINIMO_BAIXANDO, MS_SEM_PORCENTAGEM, SEM_RESPOSTA_DO_ENVIO, textoDoProgresso, useBaixar,
+  useEnvioDeArquivo,
+} from "./arquivosKit";
+import { Botao, Recusa } from "./medicaoKit";
 import { ProvedorMensagens } from "./mensagemFlutuante";
 import { Janela } from "./pecasKit";
 
-// O retorno de baixar pelo caminho inteiro: o clique, o pedido (so' o fetch e' de mentira), o arquivo salvo e a mensagem.
+// O retorno de baixar e de enviar pelo caminho inteiro: o clique, o pedido (so' o fetch e o XMLHttpRequest sao de mentira),
+// o arquivo e a mensagem.
 
 const CSV = "/api/contratos/7/medicoes.csv";
 const RECUSA = "As notas mudaram depois desta FRC: gere de novo antes de baixar";
@@ -313,5 +317,185 @@ describe("useBaixar no botão da tela (o arquivo que nasce de um POST)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Baixar prévia" }));
     await s.responde(arquivo("Carta 301.pdf"));
     expect(screen.getByRole("status").textContent).toBe("Baixado: Carta 301.pdf");
+  });
+});
+
+// ------------------------------------------------------------------------------------------------------------- enviar
+
+const MB = 1024 * 1024;
+/** O envio com progresso usa o XMLHttpRequest (o fetch nao conta o que sobe): aqui, o que o teste manda. */
+class Subida {
+  static todas: Subida[] = [];
+  status = 0; responseText = ""; withCredentials = false; dados: FormData | null = null; caminho = "";
+  upload: { onprogress?: (ev: { lengthComputable: boolean; loaded: number; total: number }) => void } = {};
+  onload?: () => void; onerror?: () => void; onabort?: () => void;
+  open(_metodo: string, caminho: string) { this.caminho = caminho; }
+  setRequestHeader() {}
+  getAllResponseHeaders() { return "content-type: application/json"; }
+  send(dados: FormData) { this.dados = dados; Subida.todas.push(this); }
+  subiu(enviados: number, total: number) { act(() => { this.upload.onprogress!({ lengthComputable: true, loaded: enviados, total }); }); }
+  async responde(status: number, corpo: unknown) { this.status = status; this.responseText = JSON.stringify(corpo); await act(async () => { this.onload!(); }); }
+  async cai() { await act(async () => { this.onerror!(); }); }
+}
+const pdf = (nome: string) => new File(["%PDF"], nome, { type: "application/pdf" });
+
+describe("enviar arquivo", () => {
+  beforeEach(() => { Subida.todas = []; vi.stubGlobal("XMLHttpRequest", Subida); });
+
+  /** O formulario com arquivo: o escolhido e' da tela, o andamento e a recusa sao do gancho. */
+  function Formulario({ aoRegistrar = () => {} }: { aoRegistrar?: (r: { versao: number }) => void }) {
+    const envio = useEnvioDeArquivo();
+    const [planilha, setPlanilha] = useState<File | null>(null);
+    const registrar = async () => {
+      const dados = new FormData();
+      dados.append("motivo", "pedido do órgão");
+      dados.append("planilha", planilha!);
+      let r: { versao: number };
+      try { r = await envio.enviar<{ versao: number }>("/api/medicoes/7/planilhas", dados); } catch { return; }
+      aoRegistrar(r);
+    };
+    return (
+      <form onSubmit={ev => { ev.preventDefault(); void registrar(); }}>
+        <input type="file" aria-label="Planilha" onChange={ev => setPlanilha(ev.target.files![0])} />
+        <p data-testid="escolhido">{planilha?.name}</p>
+        {envio.enviando && <BarraDoEnvio progresso={envio.progresso} arquivos={envio.arquivos.length} />}
+        {envio.erro && <Recusa>{envio.erro}</Recusa>}
+        <Botao type="submit" tom="cheio" ocupado={envio.enviando} gerundio={envio.texto}>Registrar revisão</Botao>
+      </form>
+    );
+  }
+  const escolher = (nome: string) => fireEvent.change(screen.getByLabelText("Planilha"), { target: { files: [pdf(nome)] } });
+  const botao = () => screen.getAllByRole("button").at(-1)!;
+
+  it("o botão trava e diz a porcentagem; com tudo entregue, “Conferindo…” enquanto o servidor lê o arquivo", async () => {
+    const aoRegistrar = vi.fn();
+    render(<Tela><Formulario aoRegistrar={aoRegistrar} /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    expect(botao().textContent).toBe("Enviando…");
+    expect(botao().getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(botao());
+    fireEvent.submit(document.querySelector("form")!);            // o Enter no campo tambem nao manda de novo
+    expect(Subida.todas).toHaveLength(1);
+    const [subida] = Subida.todas;
+    expect(subida.caminho).toBe("/api/medicoes/7/planilhas");
+    expect((subida.dados!.get("planilha") as File).name).toBe("Planilha 13.xlsx");
+    subida.subiu(7.2 * MB, 18 * MB);
+    expect(botao().textContent).toBe("Enviando… 40%");
+    const barra = screen.getByRole("progressbar", { name: "Envio dos arquivos" });
+    expect(barra.getAttribute("aria-valuenow")).toBe("40");
+    expect(barra.textContent!.replace(/\u00a0/g, " ")).toBe("Enviando 1 arquivo, 18,0 MB: 40%");
+    subida.subiu(18 * MB, 18 * MB);
+    expect(botao().textContent).toBe("Conferindo…");
+    expect(barra.textContent).toBe("Arquivo enviado. Conferindo…");
+    await subida.responde(200, { versao: 2 });
+    expect(aoRegistrar.mock.calls).toEqual([[{ versao: 2 }]]);     // uma vez: o segundo pedido foi ignorado por inteiro
+    expect(botao().textContent).toBe("Registrar revisão");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("na recusa, o motivo do servidor, e o arquivo escolhido continua lá para tentar de novo", async () => {
+    render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(MB, MB);
+    await Subida.todas[0].responde(422, { detail: "A planilha é de outra obra" });
+    expect(screen.getByRole("alert").textContent).toBe("A planilha é de outra obra");
+    expect(screen.getByTestId("escolhido").textContent).toBe("Planilha 13.xlsx");
+    fireEvent.click(botao());                                       // sem escolher de novo
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect((Subida.todas[1].dados!.get("planilha") as File).name).toBe("Planilha 13.xlsx");
+    await Subida.todas[1].responde(200, { versao: 2 });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a conexão que cai: no meio do envio, nada entrou; depois de entregue, pede para conferir antes de repetir", async () => {
+    render(<Tela><Formulario /></Tela>);
+    escolher("a.xlsx");
+    fireEvent.click(botao());
+    Subida.todas[0].subiu(1, MB);
+    await Subida.todas[0].cai();
+    expect(screen.getByRole("alert").textContent).toBe("Sem conexão com o servidor.");
+    fireEvent.click(botao());
+    Subida.todas[1].subiu(MB, MB);
+    await Subida.todas[1].cai();
+    expect(screen.getByRole("alert").textContent).toBe(SEM_RESPOSTA_DO_ENVIO);
+  });
+
+  it("quem saiu da página fica sabendo do envio que falhou", async () => {
+    const { rerender } = render(<Tela><Formulario /></Tela>);
+    escolher("Planilha 13.xlsx");
+    fireEvent.click(botao());
+    rerender(<Tela><p>Outra página</p></Tela>);
+    await Subida.todas[0].responde(413, { detail: "Arquivo grande demais" });
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível enviar Planilha 13.xlsxArquivo grande demais.");
+  });
+
+  /** O "Anexar" que envia assim que se escolhe: a ficha e' o lugar do andamento e da recusa. */
+  function Anexos() {
+    const envio = useEnvioDeArquivo();
+    const [anexados, setAnexados] = useState<string[]>([]);
+    const anexar = async (arquivo: File) => {
+      const dados = new FormData();
+      dados.append("arquivo", arquivo);
+      try { await envio.enviar("/api/protocolos/7/pecas", dados); } catch { return; }
+      setAnexados(a => [...a, arquivo.name]);
+    };
+    return (
+      <>
+        <input type="file" aria-label="Anexar" disabled={envio.enviando} onChange={ev => void anexar(ev.target.files![0])} />
+        <FichaDoEnvio envio={envio} aoTentar={anexar} />
+        <p data-testid="anexados">{anexados.join()}</p>
+      </>
+    );
+  }
+  const anexar = (nome: string) => fireEvent.change(screen.getByLabelText("Anexar"), { target: { files: [pdf(nome)] } });
+  const ficha = () => document.querySelector<HTMLElement>(".k-anexo-arquivo");
+
+  it("a ficha do arquivo: o nome, a porcentagem e “Conferindo…”; entregue, sai da tela", async () => {
+    render(<Tela><Anexos /></Tela>);
+    expect(ficha()).toBeNull();
+    const voz = document.querySelector<HTMLElement>('.k-so-leitor[aria-live="polite"]')!;   // existe antes do envio
+    expect(voz.textContent).toBe("");
+    anexar("assinado.pdf");
+    const [subida] = Subida.todas;
+    expect(ficha()!.getAttribute("data-estado")).toBe("enviando");
+    subida.subiu(1.5 * MB, 3 * MB);
+    expect(ficha()!.textContent!.replace(/\u00a0/g, " ")).toBe("assinado.pdfEnviando… 50% de 3,0 MB");
+    expect(voz.textContent).toBe("Enviando assinado.pdf.");         // sem cada porcentagem
+    const barra = screen.getByRole("progressbar", { name: "Envio de assinado.pdf" }) as HTMLProgressElement;
+    expect(barra.value).toBe(50);
+    subida.subiu(3 * MB, 3 * MB);
+    expect(ficha()!.querySelector(".k-anexo-arquivo__detalhe")!.textContent).toBe("Conferindo…");
+    expect(voz.textContent).toBe("assinado.pdf enviado. Conferindo.");
+    await subida.responde(200, {});
+    expect(ficha()).toBeNull();
+    expect(voz.textContent).toBe("");
+    expect(screen.getByTestId("anexados").textContent).toBe("assinado.pdf");
+  });
+
+  it("recusada, a ficha diz por quê e tenta de novo com o mesmo arquivo; o X desiste dele", async () => {
+    render(<Tela><Anexos /></Tela>);
+    anexar("assinado.pdf");
+    await Subida.todas[0].responde(422, { detail: "O PDF está protegido por senha" });
+    const recusada = screen.getByRole("alert");
+    expect(recusada).toBe(ficha());
+    expect(recusada.getAttribute("data-estado")).toBe("erro");
+    expect(recusada.textContent).toContain("assinado.pdfO PDF está protegido por senha");
+    fireEvent.click(within(recusada).getByRole("button", { name: "Tentar novamente" }));
+    expect((Subida.todas[1].dados!.get("arquivo") as File).name).toBe("assinado.pdf");
+    await Subida.todas[1].responde(422, { detail: "O PDF está protegido por senha" });
+    fireEvent.click(screen.getByRole("button", { name: "Desistir de assinado.pdf" }));
+    expect(ficha()).toBeNull();
+    expect(screen.getByTestId("anexados").textContent).toBe("");
+  });
+
+  it("as frases: as do kit, e as da tela que diz o que o servidor faz", () => {
+    const parte = { enviados: 0.4 * MB, total: MB }, tudo = { enviados: MB, total: MB };
+    expect([null, parte, tudo].map(p => textoDoProgresso(p))).toEqual(["Enviando…", "Enviando… 40%", "Conferindo…"]);
+    const daTela = { antes: "Registrando…", depois: "Gravando…" };
+    expect([null, parte, tudo].map(p => textoDoProgresso(p, daTela))).toEqual(["Registrando…", "Enviando… 40%", "Gravando…"]);
+    render(<BarraDoEnvio progresso={tudo} arquivos={2} depois="Arquivos enviados. Gravando a medição…" />);
+    expect(screen.getByRole("progressbar").textContent).toBe("Arquivos enviados. Gravando a medição…");
   });
 });

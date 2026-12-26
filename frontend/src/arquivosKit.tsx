@@ -1,14 +1,16 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode } from "react";
-import { baixarArquivo, comPontoFinal, mensagemDeErro, type ProgressoAoBaixar } from "./api";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactNode } from "react";
+import { ApiErro, apiForm, baixarArquivo, comPontoFinal, mensagemDeErro, type ProgressoAoBaixar, type ProgressoDoEnvio } from "./api";
+import { fmtTamanho } from "./formato";
 import { Girador, IconeKit } from "./iconesKit";
 import { useMensagem } from "./mensagemFlutuante";
 import { Falha } from "./pecasKit";
 import { cliqueSimples } from "./rota";
 
-// As pecas de arquivo do kit: baixar com retorno (pedido do dono, 25/12/2026: "quando eu clicar em baixar, aparecer um
-// retorno de que algo está baixando"). O link simples para a rota do arquivo nao dizia nada enquanto baixava e, na recusa,
-// trocava o sistema pelo texto tecnico do servidor. Aqui o clique responde na hora, e o fim e a falha tem lugar certo.
-// "Baixa" fica para o pagamento no RM (GLOSSARY.md): aqui e' sempre "baixar".
+// As pecas de arquivo do kit: baixar e enviar com retorno (pedido do dono, 25/12/2026: "quando eu clicar em baixar,
+// aparecer um retorno de que algo está baixando"). O link simples para a rota do arquivo nao dizia nada enquanto baixava
+// e, na recusa, trocava o sistema pelo texto tecnico do servidor; o formulario com arquivo so' girava. Aqui o clique
+// responde na hora, e o fim e a falha tem lugar certo. "Baixa" fica para o pagamento no RM (GLOSSARY.md): aqui e' sempre
+// "baixar". "Envio" sem mais nada e' o e-mail (AndamentoEnvio.tsx): aqui e' o envio de arquivo.
 
 const cx = (...partes: (string | false | null | undefined)[]) => partes.filter(Boolean).join(" ");
 
@@ -155,6 +157,134 @@ export function Baixar({
       {/* a regiao viva existe antes do clique (o leitor de tela so' anuncia a mudanca do que ja' estava la'); o fim e a
           falha sao anunciados pela mensagem */}
       <span className="k-so-leitor" aria-live="polite">{baixando ? "Baixando o arquivo." : ""}</span>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------------------- enviar
+
+/** `antes`: enquanto nenhum byte foi contado; `depois`: com tudo entregue, o que o servidor ainda faz com os arquivos. */
+export type FrasesDoEnvio = { antes?: string; depois?: string };
+
+const porcento = (p: ProgressoDoEnvio) => Math.min(100, Math.floor((p.enviados / p.total) * 100));
+
+/** O texto do botao enquanto o formulario envia (#1078): a porcentagem dos arquivos que ja' subiram; depois, a espera. */
+export function textoDoProgresso(p: ProgressoDoEnvio | null, { antes = "Enviando…", depois = "Conferindo…" }: FrasesDoEnvio = {}): string {
+  if (!p || p.total <= 0) return antes;
+  return p.enviados >= p.total ? depois : `Enviando… ${porcento(p)}%`;
+}
+
+/** #1078: o envio pesado (dois PDFs de ~18 MB levavam ~50 s) mostra quanto ja' subiu, junto do botao do formulario. */
+export function BarraDoEnvio({ progresso, arquivos, depois }: { progresso: ProgressoDoEnvio | null; arquivos: number; depois?: string }) {
+  const pct = progresso && progresso.total > 0 ? porcento(progresso) : 0;
+  const qtos = `${arquivos} ${arquivos === 1 ? "arquivo" : "arquivos"}`;
+  const texto = !progresso ? `Enviando ${qtos}…`
+    : pct >= 100 ? depois ?? `${arquivos === 1 ? "Arquivo enviado" : "Arquivos enviados"}. Conferindo…`
+      : `Enviando ${qtos}, ${fmtTamanho(progresso.total)}: ${pct}%`;
+  return (
+    <div className="k-progresso" role="progressbar" aria-label="Envio dos arquivos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <span className="k-progresso__cabeca"><span aria-live="polite">{texto}</span></span>
+      <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as CSSProperties} /></span>
+    </div>
+  );
+}
+
+/** A conexao que cai com tudo entregue: o servidor pode ter gravado sem conseguir responder, e repetir gravaria de novo. */
+export const SEM_RESPOSTA_DO_ENVIO = "O arquivo foi enviado, mas a resposta do servidor não chegou. Confira se ele entrou antes de enviar novamente.";
+
+export type EnvioDeArquivo = {
+  enviando: boolean;
+  progresso: ProgressoDoEnvio | null;
+  /** Do botao (`gerundio`): "Enviando…", "Enviando… 40%" e, com tudo entregue, "Conferindo…". */
+  texto: string;
+  /** Por que o ultimo envio nao entrou, em palavras da pessoa; "" sem recusa. */
+  erro: string;
+  /** Os arquivos do envio em curso e, na recusa, os mesmos: tentar de novo nao pede para escolher outra vez. */
+  arquivos: File[];
+  /** Igual a `apiForm`, com o retorno: devolve a resposta e rejeita na recusa, com `erro` ja' preenchido. Com um envio em
+   *  curso, o segundo pedido e' ignorado: nao sai, e o que vem depois dele em quem chamou nao roda. */
+  enviar: <T = unknown>(caminho: string, dados: FormData) => Promise<T>;
+  /** Tira a recusa da tela (quem desistiu do arquivo). */
+  esquecer: () => void;
+};
+
+type EstadoDoEnvio = Pick<EnvioDeArquivo, "enviando" | "progresso" | "erro" | "arquivos">;
+const SEM_ENVIO: EstadoDoEnvio = { enviando: false, progresso: null, erro: "", arquivos: [] };
+
+/** O envio de qualquer formulario com arquivo: o andamento, a trava do botao e a recusa com o motivo. O arquivo escolhido
+ *  e' da tela e fica como esta' na recusa: so' se limpa quando o envio da' certo. Quem ja' saiu da pagina fica sabendo da
+ *  recusa pela mensagem flutuante. */
+export function useEnvioDeArquivo(frases?: FrasesDoEnvio): EnvioDeArquivo {
+  const mostrar = useMensagem();
+  const [estado, setEstado] = useState<EstadoDoEnvio>(SEM_ENVIO);
+  const emCurso = useRef(false);
+  const naTela = useRef(false);
+  useEffect(() => { naTela.current = true; return () => { naTela.current = false; }; }, []);
+
+  const enviar = useCallback(<T,>(caminho: string, dados: FormData): Promise<T> => {
+    if (emCurso.current) return new Promise<T>(() => {});
+    emCurso.current = true;
+    const arquivos = [...dados.values()].filter((v): v is File => v instanceof File);
+    let entregue = false;
+    setEstado({ ...SEM_ENVIO, enviando: true, arquivos });
+    const envio = apiForm<T>(caminho, dados, progresso => {
+      entregue = progresso.enviados >= progresso.total;
+      setEstado(e => ({ ...e, progresso }));
+    }).then(r => { setEstado(SEM_ENVIO); return r; }, (e: unknown) => {
+      const recusa = entregue && e instanceof ApiErro && e.status === 0 ? new ApiErro(0, SEM_RESPOSTA_DO_ENVIO) : e;
+      const erro = mensagemDeErro(recusa);
+      setEstado({ ...SEM_ENVIO, erro, arquivos });
+      if (!naTela.current) {
+        mostrar({ titulo: `Não foi possível enviar ${arquivos[0]?.name ?? "o formulário"}`, texto: comPontoFinal(erro), tom: "alerta", permanente: true });
+      }
+      throw recusa;
+    }).finally(() => { emCurso.current = false; });
+    envio.catch(() => {});       // a recusa ja' esta' em `erro`: quem so' a mostra nao precisa segurar a promessa
+    return envio;
+  }, [mostrar]);
+
+  const esquecer = useCallback(() => setEstado(e => (e.enviando ? e : SEM_ENVIO)), []);
+
+  return { ...estado, texto: textoDoProgresso(estado.progresso, frases), enviar, esquecer };
+}
+
+/** A ficha do arquivo que sobe assim que se escolhe (o "Anexar" sem formulario): o nome, "Enviando… 40%" com a barra e
+ *  "Conferindo…"; na recusa, o motivo, "Tentar novamente" com o mesmo arquivo e o X que desiste dele. Fica sempre montada:
+ *  sem envio, nao desenha nada. */
+export function FichaDoEnvio({ envio, aoTentar }: { envio: EnvioDeArquivo; aoTentar: (arquivo: File) => void }) {
+  const { enviando, progresso, texto, erro, arquivos: [arquivo], esquecer } = envio;
+  const entregue = !!progresso && progresso.enviados >= progresso.total;
+  return (
+    <>
+      {arquivo && enviando && (
+        <div className="k-anexo-arquivo" data-estado="enviando">
+          <span className="k-anexo-arquivo__icone"><Girador /></span>
+          <span className="k-anexo-arquivo__texto">
+            <span className="k-anexo-arquivo__nome">{arquivo.name}</span>
+            <span className="k-anexo-arquivo__detalhe">{progresso && !entregue ? `${texto} de ${fmtTamanho(progresso.total)}` : texto}</span>
+          </span>
+          <progress className="k-anexo-arquivo__barra" aria-label={`Envio de ${arquivo.name}`} max={100} value={progresso ? porcento(progresso) : 0} />
+        </div>
+      )}
+      {arquivo && erro && (
+        <div className="k-anexo-arquivo" data-estado="erro" role="alert">
+          <span className="k-anexo-arquivo__icone"><IconeKit nome="erro" /></span>
+          <span className="k-anexo-arquivo__texto">
+            <span className="k-anexo-arquivo__nome">{arquivo.name}</span>
+            <span className="k-anexo-arquivo__detalhe">{erro}</span>
+          </span>
+          <span className="k-anexo-arquivo__acoes">
+            <button type="button" className="k-link" onClick={() => aoTentar(arquivo)}>Tentar novamente</button>
+            <button type="button" className="k-botao k-botao--texto k-botao--pequeno k-botao--icone" aria-label={`Desistir de ${arquivo.name}`} onClick={esquecer}>
+              <IconeKit nome="x" />
+            </button>
+          </span>
+        </div>
+      )}
+      {/* o leitor de tela ouve o comeco e a espera, nao cada porcentagem; a recusa e' o alerta acima */}
+      <span className="k-so-leitor" aria-live="polite">
+        {arquivo && enviando ? (entregue ? `${arquivo.name} enviado. Conferindo.` : `Enviando ${arquivo.name}.`) : ""}
+      </span>
     </>
   );
 }

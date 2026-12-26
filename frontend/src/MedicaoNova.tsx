@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, apiForm, mensagemDeErro, type ProgressoDoEnvio } from "./api";
+import { BarraDoEnvio, textoDoProgresso } from "./arquivosKit";
 import CampoValor from "./CampoValor";
 import { Extrato, MIN_JUSTIFICATIVA_SEM_BOLETIM, type Entrada, type Previa } from "./Espelho";
 import { competenciaDaTela, competenciaParaTela, mascaraCompetencia } from "./CampoCompetencia";
@@ -969,7 +970,7 @@ function FormularioPlanilha({ contratoId, cab, inicial, tipoInicial, porta, visi
           <div className="k-form__acoes k-botao-lista k-botao-lista--rodape nm-o-rodape">
             <button type="button" className="k-botao k-botao--contorno" disabled={registrando} onClick={aoCancelar}>Cancelar</button>
             <button type="submit" className="k-botao k-botao--cheio" disabled={lendo && !registrando} aria-busy={registrando || undefined} aria-disabled={registrando || undefined}>
-              {registrando ? textoDoProgresso(progresso) : "Registrar e abrir a medição"}
+              {registrando ? textoDoProgresso(progresso, { antes: "Registrando…", depois: "Gravando…" }) : "Registrar e abrir a medição"}
             </button>
           </div>
         </form>
@@ -1009,7 +1010,7 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai
       </>}>
       <div className="k-pilha k-pilha--4">
         {envio && <p className="k-texto">{envio}</p>}
-        {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} />}
+        {registrando && <BarraDoEnvio progresso={progresso ?? null} arquivos={vai.length} depois="Arquivos enviados. Gravando a medição…" />}
         <dl className="k-total k-total--lista">
           <div className="k-total__linha"><dt className="k-total__rotulo">Valor solicitado</dt><dd className="k-total__valor">{pedido ? brl(pedido) : "—"}</dd></div>
           {reajuste ? <div className="k-total__linha"><dt className="k-total__rotulo">Reajuste</dt><dd className="k-total__valor">{brl(reajuste)}</dd></div> : null}
@@ -1036,27 +1037,6 @@ function JanelaConfirmar({ numero, tipo, pedido, reajuste, envio, protocolo, vai
   );
 }
 const MIN_JUSTIFICATIVA_REAJUSTE = 10;    // `reajuste.MIN_JUSTIFICATIVA`
-
-/** O botao enquanto registra (#1078): a porcentagem dos arquivos que ja' subiram; depois, a gravacao. */
-function textoDoProgresso(p: ProgressoDoEnvio | null): string {
-  if (!p || p.total <= 0) return "Registrando…";
-  return p.enviados >= p.total ? "Gravando…" : `Enviando… ${Math.floor((p.enviados / p.total) * 100)}%`;
-}
-
-/** #1078: o envio pesado (dois PDFs de ~18 MB levavam ~50 s) mostra quanto ja' subiu, em vez de so' "Registrando…". */
-function BarraDoEnvio({ progresso, arquivos }: { progresso: ProgressoDoEnvio | null; arquivos: number }) {
-  const pct = progresso && progresso.total > 0 ? Math.min(100, Math.floor((progresso.enviados / progresso.total) * 100)) : 0;
-  const qtos = `${arquivos} ${arquivos === 1 ? "arquivo" : "arquivos"}`;
-  const texto = !progresso ? `Enviando ${qtos}…`
-    : pct >= 100 ? "Arquivos enviados. Gravando a medição…"
-      : `Enviando ${qtos}, ${fmtTamanho(progresso.total)}: ${pct}%`;
-  return (
-    <div className="k-progresso" role="progressbar" aria-label="Envio dos arquivos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-      <span className="k-progresso__cabeca"><span aria-live="polite">{texto}</span></span>
-      <span className="k-progresso__trilho"><span className="k-progresso__barra" style={{ "--k-progresso": `${pct}%` } as CSSProperties} /></span>
-    </div>
-  );
-}
 
 /** "AAAA-MM-DD" do dia seguinte (sem fuso: conta no calendario). */
 function diaSeguinte(iso: string): string {

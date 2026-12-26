@@ -69,11 +69,12 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
   raiz. A tela refeita no kit, com raiz `k-`, fica com a base do kit.
 - **O que a moldura usa e o kit não desenha** fica em `moldura.css`, com prefixo `moldura-`.
 - **Na tela refeita no kit, use as peças React do kit** (`pecasKit.tsx`, `mensagemFlutuante.tsx`, `arquivosKit.tsx`,
-  `emitirCertidao.tsx`, `JanelaAnexo.tsx`), não as antigas (`pecasTa.tsx`, `Janela.tsx`, `Selo.tsx`, `Falha.tsx`, `Contador.tsx`), que ficam nas
-  telas que ainda as usam até cada uma ser refeita. Peça que falta nasce em `pecasKit.tsx` (as de formulário e filtro em
-  `pecasKitCampos.tsx`, reexportadas por `pecasKit.tsx`), com o HTML do catálogo e só classes `k-`, e com teste de
-  comportamento e de acessibilidade ao lado. Os testes passam pela `<dialog>` de verdade: `src/testesNavegador.ts` dá ao
-  jsdom o `showModal`, o `close` e o Esc que ele não tem.
+  `emitirCertidao.tsx`, `JanelaAnexo.tsx`), não as antigas (`pecasTa.tsx`, `Janela.tsx`, `Selo.tsx`, `Falha.tsx`,
+  `Contador.tsx`), que ficam nas telas que ainda as usam até cada uma ser refeita. Peça que falta nasce em
+  `pecasKit.tsx` (as de formulário e filtro em `pecasKitCampos.tsx`, reexportadas por `pecasKit.tsx`; as de baixar e
+  enviar arquivo em `arquivosKit.tsx`), com o HTML do catálogo e só classes `k-`, e com teste de comportamento e de
+  acessibilidade ao lado. Os testes passam pela `<dialog>` de verdade: `src/testesNavegador.ts` dá ao jsdom o
+  `showModal`, o `close` e o Esc que ele não tem.
 
 | Para… | Use |
 |---|---|
@@ -105,6 +106,7 @@ histórico; tela nova usa as peças do kit (`pecasKit.tsx`, `docs/identidade-vis
 | aviso de estado (não falha) | `Aviso` |
 | confirmar um ato, com Desfazer quando houver volta | `useMensagem()` (`mensagemFlutuante.tsx`): 6 s; com `desfazer`, 15 s contando no botão (para com o foco dentro, não com o mouse). Empilham até 3, a mais nova embaixo, e um Desfazer pendente não some por outra mensagem. Nada conta com a aba escondida. `tom`: `sucesso` (padrão), `info` (`.k-toast--info`, ícone azul-céu), `alerta` (`.k-toast--alerta`, âmbar, `role="alert"`), com `permanente` quando a pessoa precisa voltar para ler. `acao` põe um botão nela ("Tentar novamente"); a mensagem nova com a mesma `chave` toma o lugar da antiga. Com uma `Janela` aberta, a pilha vai para dentro dela e sobe para a camada de cima. O provedor está na `Moldura`. Erro de formulário nunca vai nela |
 | baixar um arquivo | `Baixar` (`arquivosKit.tsx`) no lugar do `<a>` para a rota dele, com `href` e `nome` (o que a falha diz e o de reserva): `cara` "link", "botao" (`tom`, `pequeno`) ou "icone". No clique, "Baixando…" com o girador, e a porcentagem no que demora; no fim, "Baixado: " e o nome que o servidor deu. A falha leva o motivo e "Tentar novamente": na mensagem flutuante ou, com `useBaixar` e uma `<FalhaAoBaixar>` montada, no lugar que a tela der (acima do cartão, no corpo da janela). O arquivo que nasce de um POST usa `useBaixar` com o botão da tela |
+| enviar arquivo por um formulário | `useEnvioDeArquivo` (`arquivosKit.tsx`), com `envio.enviar(rota, FormData)` no lugar do `apiForm`. O botão leva `ocupado={envio.enviando}` e `gerundio={envio.texto}`: "Enviando… 40%" e, com tudo entregue, "Conferindo…" (o servidor ainda lê o arquivo). `envio.erro` é o motivo da recusa, e o arquivo escolhido só se limpa quando o envio dá certo. No formulário, `BarraDoEnvio` perto do botão; no "Anexar" que envia na hora, `FichaDoEnvio`, que tenta de novo com o mesmo arquivo |
 | emitir uma certidão no site do emissor | `BotaoEmitir` (`emitirCertidao.tsx`): abre o site em outra aba e copia o CNPJ, com a mensagem |
 | anexar PDF de certidão ou da folha do DP, de qualquer tela | `JanelaAnexo`, com `empresaPadrao` e `tipoPedido` quando a tela já sabe a empresa e o documento; `ref.escolher()` abre a escolha (ou reabre a fila pendente) e `ref.receber(arquivos)` recebe o que foi arrastado |
 
